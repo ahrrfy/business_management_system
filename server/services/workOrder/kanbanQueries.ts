@@ -1,7 +1,9 @@
 import { and, asc, eq, inArray, like, ne, notInArray, or, sql, type SQL } from "drizzle-orm";
 import { isDeadInvoiceStatus } from "@shared/invoiceStatus";
 import { extractUnifiedReceiptBaseCode } from "@shared/unifiedReceiptCode";
-import { customers, deliveryConsignments, invoices, workOrders } from "../../../drizzle/schema";
+import { customers, deliveryConsignments, invoices, workOrderEvents, workOrders } from "../../../drizzle/schema";
+import { fulfillmentCharges } from "../../../drizzle/fulfillmentSchema";
+import type { InvoiceExtraChargesSummary } from "@shared/checkoutCharges";
 import { getDb } from "../../db";
 import {
   namespaceAllowsTarget,
@@ -26,6 +28,212 @@ export interface SiblingWorkOrderItem {
   customerPhone: string | null;
 }
 
+export interface InvoiceExtraHandoverSummary {
+  extraTotal: string;
+  extraPaid: string;
+  extraUnpaid: string;
+}
+
+export async function loadInvoiceExtraHandoverSummaries(
+  invoiceIds: readonly number[],
+): Promise<Map<number, InvoiceExtraHandoverSummary>> {
+  const result = new Map<number, InvoiceExtraHandoverSummary>();
+  const cleanIds = Array.from(
+    new Set(invoiceIds.filter((id) => Number.isSafeInteger(id) && id > 0)),
+  );
+  if (cleanIds.length === 0) return result;
+  const db = getDb();
+  if (!db) return result;
+
+  const chargeRows = await db
+    .select({
+      invoiceId: fulfillmentCharges.invoiceId,
+      amount: fulfillmentCharges.amount,
+      paidAmount: fulfillmentCharges.paidAmount,
+      refundedAmount: fulfillmentCharges.refundedAmount,
+    })
+    .from(fulfillmentCharges)
+    .where(
+      and(
+        inArray(fulfillmentCharges.invoiceId, cleanIds),
+        inArray(fulfillmentCharges.status, ["APPROVED", "COMPLETED"]),
+      ),
+    );
+
+  const acc = new Map<
+    number,
+    {
+      total: ReturnType<typeof money>;
+      paid: ReturnType<typeof money>;
+      unpaid: ReturnType<typeof money>;
+    }
+  >();
+  for (const row of chargeRows) {
+    const invId = row.invoiceId != null ? Number(row.invoiceId) : 0;
+    if (!Number.isSafeInteger(invId) || invId <= 0) continue;
+    const amtD = money(row.amount ?? "0");
+    if (!amtD.gt(0)) continue;
+    const refundedD = money(row.refundedAmount ?? "0");
+    const paidRawD = money(row.paidAmount ?? "0");
+    const netTotalD = amtD.minus(refundedD);
+    const netPaidD = (amtD.lt(paidRawD) ? amtD : paidRawD).minus(refundedD);
+    const unpaidD = amtD.minus(paidRawD);
+    const cur = acc.get(invId) ?? {
+      total: money(0),
+      paid: money(0),
+      unpaid: money(0),
+    };
+    if (netTotalD.gt(0)) cur.total = cur.total.plus(netTotalD);
+    if (netPaidD.gt(0)) cur.paid = cur.paid.plus(netPaidD);
+    if (unpaidD.gt(0)) cur.unpaid = cur.unpaid.plus(unpaidD);
+    acc.set(invId, cur);
+  }
+  for (const [invId, sums] of Array.from(acc.entries())) {
+    result.set(invId, {
+      extraTotal: round2(sums.total).toFixed(2),
+      extraPaid: round2(sums.paid).toFixed(2),
+      extraUnpaid: round2(sums.unpaid).toFixed(2),
+    });
+  }
+  return result;
+}
+
+export async function loadWorkOrderLinkedChargesBeforeInvoice(
+  workOrderIds: readonly number[],
+): Promise<
+  Map<
+    number,
+    InvoiceExtraHandoverSummary & {
+      chargeIds: number[];
+      extraCharges: InvoiceExtraChargesSummary | null;
+    }
+  >
+> {
+  const result = new Map<
+    number,
+    InvoiceExtraHandoverSummary & {
+      chargeIds: number[];
+      extraCharges: InvoiceExtraChargesSummary | null;
+    }
+  >();
+  const cleanWoIds = Array.from(
+    new Set(workOrderIds.filter((id) => Number.isSafeInteger(id) && id > 0)),
+  );
+  if (cleanWoIds.length === 0) return result;
+  const db = getDb();
+  if (!db) return result;
+
+  const eventRows = await db
+    .select({
+      workOrderId: workOrderEvents.workOrderId,
+      payload: workOrderEvents.payload,
+    })
+    .from(workOrderEvents)
+    .where(
+      and(
+        inArray(workOrderEvents.workOrderId, cleanWoIds),
+        eq(workOrderEvents.eventType, "CHECKOUT_CHARGES_LINKED"),
+      ),
+    );
+  if (eventRows.length === 0) return result;
+
+  const chargeIdsByWo = new Map<number, number[]>();
+  const allChargeIds: number[] = [];
+  for (const ev of eventRows) {
+    let payload: unknown = ev.payload;
+    if (typeof payload === "string") {
+      try {
+        payload = JSON.parse(payload);
+      } catch {
+        payload = null;
+      }
+    }
+    const rawIds =
+      payload && typeof payload === "object" && Array.isArray((payload as { chargeIds?: unknown }).chargeIds)
+        ? (payload as { chargeIds: unknown[] }).chargeIds
+        : [];
+    const parsedIds = rawIds
+      .map((id) => Number(id))
+      .filter((id) => Number.isSafeInteger(id) && id > 0);
+    if (parsedIds.length === 0) continue;
+    const woId = Number(ev.workOrderId);
+    const existing = chargeIdsByWo.get(woId) ?? [];
+    for (const cid of parsedIds) {
+      if (!existing.includes(cid)) existing.push(cid);
+      if (!allChargeIds.includes(cid)) allChargeIds.push(cid);
+    }
+    chargeIdsByWo.set(woId, existing);
+  }
+  if (allChargeIds.length === 0) return result;
+
+  const chargeRows = await db
+    .select({
+      id: fulfillmentCharges.id,
+      invoiceId: fulfillmentCharges.invoiceId,
+      description: fulfillmentCharges.description,
+      amount: fulfillmentCharges.amount,
+      paidAmount: fulfillmentCharges.paidAmount,
+      refundedAmount: fulfillmentCharges.refundedAmount,
+      status: fulfillmentCharges.status,
+    })
+    .from(fulfillmentCharges)
+    .where(
+      and(
+        inArray(fulfillmentCharges.id, allChargeIds),
+        inArray(fulfillmentCharges.status, ["APPROVED", "COMPLETED"]),
+      ),
+    );
+  const chargeById = new Map(chargeRows.map((c) => [Number(c.id), c]));
+
+  for (const [woId, cids] of Array.from(chargeIdsByWo.entries())) {
+    let total = money(0);
+    let refunded = money(0);
+    let paid = money(0);
+    let unpaid = money(0);
+    const validIds: number[] = [];
+    const lines: Array<{ description: string; amount: string }> = [];
+    for (const cid of cids) {
+      const ch = chargeById.get(cid);
+      if (!ch || ch.invoiceId != null) continue;
+      const amtD = money(ch.amount ?? "0");
+      if (!amtD.gt(0)) continue;
+      const refD = money(ch.refundedAmount ?? "0");
+      const paidRawD = money(ch.paidAmount ?? "0");
+      const netTotalD = amtD.minus(refD);
+      const netPaidD = (amtD.lt(paidRawD) ? amtD : paidRawD).minus(refD);
+      const unpaidD = amtD.minus(paidRawD);
+      if (netTotalD.gt(0)) total = total.plus(netTotalD);
+      if (refD.gt(0)) refunded = refunded.plus(refD);
+      if (netPaidD.gt(0)) paid = paid.plus(netPaidD);
+      if (unpaidD.gt(0)) unpaid = unpaid.plus(unpaidD);
+      validIds.push(cid);
+      lines.push({
+        description: ch.description?.trim() || `أجر إضافي #${cid}`,
+        amount: round2(amtD).toFixed(2),
+      });
+    }
+    if (validIds.length === 0 || !total.gt(0)) continue;
+    const extraTotal = round2(total).toFixed(2);
+    const extraPaid = round2(paid.gt(0) ? paid : money(0)).toFixed(2);
+    const extraUnpaid = round2(unpaid.gt(0) ? unpaid : money(0)).toFixed(2);
+    result.set(woId, {
+      chargeIds: validIds,
+      extraTotal,
+      extraPaid,
+      extraUnpaid,
+      extraCharges: {
+        total: extraTotal,
+        ...(refunded.gt(0) ? { refundedTotal: round2(refunded).toFixed(2) } : {}),
+        paidAmount: extraPaid,
+        unpaidAmount: extraUnpaid,
+        lines,
+        payments: [],
+      },
+    });
+  }
+  return result;
+}
+
 /**
  * يستنتج الإجمالي الفعّال والمبلغ المسدَّد فعلياً لأمر شغل عند التسليم المباشر:
  * إذا كان لأمر الشغل فاتورة قائمة غير ميتة (مُنشأة عند إسناد سابق أُلغي أو أُرجع الطرد منه)،
@@ -44,7 +252,10 @@ export function resolveWorkOrderHandoverFinancials(
     returnedTotal?: string | null;
     paidAmount?: string | null;
   } | null,
+  extraSummary?: Pick<InvoiceExtraHandoverSummary, "extraTotal" | "extraPaid"> | null,
 ): { salePrice: string; deposit: string | null } {
+  const extraTotal = extraSummary ? round2(money(extraSummary.extraTotal ?? "0")) : money(0);
+  const extraPaid = extraSummary ? round2(money(extraSummary.extraPaid ?? "0")) : money(0);
   if (
     wo.invoiceId != null &&
     linkedInvoice != null &&
@@ -56,11 +267,19 @@ export function resolveWorkOrderHandoverFinancials(
         money(linkedInvoice.returnedTotal ?? "0"),
       ),
     );
-    const effectiveTotal = netTotal.gt(0) ? netTotal : money(0);
-    const effectivePaid = round2(money(linkedInvoice.paidAmount ?? "0"));
+    const effectiveTotal = (netTotal.gt(0) ? netTotal : money(0)).plus(extraTotal);
+    const effectivePaid = round2(money(linkedInvoice.paidAmount ?? "0")).plus(extraPaid);
     return {
       salePrice: effectiveTotal.toFixed(2),
       deposit: effectivePaid.toFixed(2),
+    };
+  }
+  if (extraSummary) {
+    const baseTotal = round2(money(wo.salePrice ?? "0"));
+    const basePaid = round2(money(wo.deposit ?? "0"));
+    return {
+      salePrice: baseTotal.plus(extraTotal).toFixed(2),
+      deposit: basePaid.plus(extraPaid).toFixed(2),
     };
   }
   return {
@@ -76,6 +295,9 @@ export interface WorkOrderEffectiveFinancials {
   invoiceTotal?: string | null;
   invoiceReturnedTotal?: string | null;
   invoicePaidAmount?: string | null;
+  extraTotal?: string;
+  extraPaid?: string;
+  extraUnpaid?: string;
 }
 
 /**
@@ -131,9 +353,26 @@ export async function loadWorkOrderListEffectiveFinancials(
     }
   }
 
+  const extraSummaryByInvoiceId = invoiceIds.length > 0
+    ? await loadInvoiceExtraHandoverSummaries(invoiceIds)
+    : new Map<number, InvoiceExtraHandoverSummary>();
+  const preInvoiceWoIds = rows
+    .filter((r) => r.invoiceId == null)
+    .map((r) => Number(r.id));
+  const woPreInvoiceExtraById = preInvoiceWoIds.length > 0
+    ? await loadWorkOrderLinkedChargesBeforeInvoice(preInvoiceWoIds)
+    : new Map();
+
   for (const r of rows) {
     const inv =
       r.invoiceId != null ? (invoiceById.get(Number(r.invoiceId)) ?? null) : null;
+    const isLiveInv = inv?.status != null && !isDeadInvoiceStatus(inv.status);
+    const extraSummary =
+      isLiveInv && r.invoiceId != null
+        ? (extraSummaryByInvoiceId.get(Number(r.invoiceId)) ?? null)
+        : r.invoiceId == null
+          ? (woPreInvoiceExtraById.get(Number(r.id)) ?? null)
+          : null;
     const resolved = resolveWorkOrderHandoverFinancials(
       {
         salePrice: String(r.salePrice),
@@ -141,6 +380,7 @@ export async function loadWorkOrderListEffectiveFinancials(
         invoiceId: r.invoiceId ?? null,
       },
       inv,
+      extraSummary,
     );
     result.set(Number(r.id), {
       effectiveSalePrice: resolved.salePrice,
@@ -149,6 +389,13 @@ export async function loadWorkOrderListEffectiveFinancials(
       invoiceTotal: inv?.total ?? null,
       invoiceReturnedTotal: inv?.returnedTotal ?? null,
       invoicePaidAmount: inv?.paidAmount ?? null,
+      ...(extraSummary
+        ? {
+            extraTotal: extraSummary.extraTotal,
+            extraPaid: extraSummary.extraPaid,
+            extraUnpaid: extraSummary.extraUnpaid,
+          }
+        : {}),
     });
   }
 
@@ -317,7 +564,20 @@ export async function findSiblingWorkOrdersByBaseCode(
     )
     .orderBy(asc(workOrders.id));
 
+  const siblingExtraByInvoiceId = await loadInvoiceExtraHandoverSummaries(
+    rows.map((r) => (r.invoiceId != null ? Number(r.invoiceId) : 0)),
+  );
+  const siblingPreInvoiceExtraByWoId = await loadWorkOrderLinkedChargesBeforeInvoice(
+    rows.filter((r) => r.invoiceId == null).map((r) => Number(r.id)),
+  );
+
   return rows.map((r) => {
+    const extraSummary =
+      r.invoiceId != null && r.invoiceStatus != null && !isDeadInvoiceStatus(r.invoiceStatus)
+        ? (siblingExtraByInvoiceId.get(Number(r.invoiceId)) ?? null)
+        : r.invoiceId == null
+          ? (siblingPreInvoiceExtraByWoId.get(Number(r.id)) ?? null)
+          : null;
     const financials = resolveWorkOrderHandoverFinancials(
       {
         salePrice: String(r.salePrice),
@@ -332,6 +592,7 @@ export async function findSiblingWorkOrdersByBaseCode(
             paidAmount: r.invoicePaidAmount,
           }
         : null,
+      extraSummary,
     );
     return {
       id: Number(r.id),

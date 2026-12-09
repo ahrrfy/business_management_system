@@ -9,7 +9,11 @@ import {
 import type { RouterOutputs } from '@/lib/trpc';
 import type { InvoicePrintData } from './printTemplates';
 import { invoiceRemaining, isDeadInvoice } from '@shared/predicates';
-import type { InvoiceExtraChargesSummary } from '@shared/checkoutCharges';
+import {
+  resolvePrintedExtraChargesTotals,
+  type InvoiceExtraChargesSummary,
+} from '@shared/checkoutCharges';
+import { normalizePrintedExtraCharges } from './receiptLayoutInvoiceAmounts';
 import { deriveInvoicePromoSummary } from './promoPrintSummary';
 
 type SavedInvoice = NonNullable<RouterOutputs['sales']['get']>;
@@ -141,13 +145,30 @@ export function invoiceDetailPrintData(data: PrintSource, companyTaxId: string |
         ? null
         : trimmedNotes;
 
-    const remainingStr = isDeadInvoice(data.status)
+    const normalizedExtra = normalizePrintedExtraCharges(data.extraCharges);
+    const dead = isDeadInvoice(data.status);
+    const remainingStr = dead
       ? '0.00'
       : round2(invoiceRemaining({ total: data.total, returnedTotal: data.returnedTotal, paidAmount: data.paidAmount })).clamp(0, Infinity).toFixed(2);
+    const currentTotalStr = dead
+      ? '0.00'
+      : round2(D(data.total).minus(D(data.returnedTotal))).clamp(0, Infinity).toFixed(2);
+    const extraTotals = resolvePrintedExtraChargesTotals({
+      goodsTotal: data.total,
+      goodsCurrentTotal: currentTotalStr,
+      goodsPaid: data.paidAmount,
+      goodsRemaining: remainingStr,
+      paymentMode: data.paymentMode,
+      collectCreditOnDelivery: data.collectCreditOnDelivery,
+      isDead: dead,
+      paymentMethod: data.paymentMethod,
+      extraCharges: normalizedExtra,
+      formatMethod: paymentMethodLabel,
+    });
     const isCodTerms = data.paymentMode === 'COD' || data.collectCreditOnDelivery === true;
     const resolvedPaymentMethod = data.paymentMethod
       ? paymentMethodLabel(data.paymentMethod)
-      : D(data.extraCharges?.total ?? 0).gt(0) && D(remainingStr).gt(0)
+      : !dead && D(normalizedExtra?.total ?? 0).gt(0) && D(extraTotals.combinedRemaining).gt(0)
         ? (isCodTerms ? 'دفع عند الاستلام (COD)' : 'آجل (حساب آجل)')
         : paymentMethodLabel(data.paymentMethod);
 
@@ -174,14 +195,14 @@ export function invoiceDetailPrintData(data: PrintSource, companyTaxId: string |
       paidAmount: data.paidAmount,
       status: data.status,
       returnedTotal: data.returnedTotal ?? '0',
-      currentTotal: isDeadInvoice(data.status) ? '0.00' : round2(D(data.total).minus(D(data.returnedTotal))).clamp(0, Infinity).toFixed(2),
+      currentTotal: currentTotalStr,
       remainingAmount: remainingStr,
       qrPayload: data.qrPayload ?? null,
       items: mappedItems,
       deliveryFee: data.deliveryFee,
       deliveryFree: data.deliveryFree,
       deliveryWaivedAmount: data.deliveryWaivedAmount,
-      extraCharges: data.extraCharges ?? null,
+      extraCharges: normalizedExtra,
       promoSummary: deriveInvoicePromoSummary(data),
       // ٨/٨ — توصيل الاستقبال (COURIER/COD): الأجرة على الإرسالية لا الفاتورة ⇒ نمرّرها للعرض
       // كي تُظهر الفاتورة المطبوعة «المجموع النهائي الذي يدفعه الزبون شاملاً التوصيل».

@@ -21,6 +21,7 @@ import type {
 import {
   composeCheckoutChargesInTx,
   hasCheckoutCharges,
+  type ExtraChargeExposure,
 } from "./checkoutCharges";
 import Decimal from "decimal.js";
 import { and, eq, inArray, sql } from "drizzle-orm";
@@ -189,6 +190,8 @@ export interface CreatePrintSaleInput extends CheckoutChargesInput {
    *  assertPeriodOpen)، تماماً كمسار البيع في sale/create. */
   offlineCapture?: { capturedAt: Date; offlineReceiptNumber: string; deviceId?: string | null;
   } | null;
+  /** داخلي: تعرض الأجور غير المدفوعة عند الدفع الموحد. */
+  extraChargeExposure?: ExtraChargeExposure | null;
 }
 
 export interface CreatePrintSaleResult {
@@ -240,11 +243,18 @@ export async function createPrintSaleInTx(
       actor,
       "PRINT_POS",
       async (resolved) => {
+        const positiveLegs = resolved.payments?.filter((l) => money(l.amount).gt(0));
+        const positiveSingle =
+          resolved.payment && money(resolved.payment.amount).gt(0)
+            ? resolved.payment
+            : undefined;
         const result = await createPrintSaleInTx(
           tx,
           {
             ...core,
-            ...resolved,
+            payment: positiveLegs?.length ? undefined : positiveSingle,
+            payments: positiveLegs?.length ? positiveLegs : undefined,
+            extraChargeExposure: resolved.extraChargeExposure ?? null,
             requireExternalPaymentAttempt: false,
           } as CreatePrintSaleInput,
           actor,
@@ -281,6 +291,7 @@ export async function createPrintSaleInTx(
     const {
       paymentMode: _fingerprintExcludedPaymentMode,
       priceApprovedBy: _fingerprintExcludedPriceApprovedBy,
+      extraChargeExposure: _fingerprintExcludedExtraChargeExposure,
       ...fingerprintInput
     } = input;
     const requestFingerprint = input.clientRequestId ? idempotencyHash(fingerprintInput) : null;
@@ -1037,6 +1048,13 @@ export async function createPrintSaleInTx(
     const paidNow = totalTenderedD.gt(effectiveTotalD) ? effectiveTotalD : totalTenderedD;
     const newMoneyD = round2(paidNow.minus(preCollectedD));
     const unpaid = effectiveTotalD.minus(paidNow);
+    const extraNewServiceUnpaid = round2(
+      money(input.extraChargeExposure?.newServiceUnpaid ?? "0"),
+    );
+    const extraTotalUnpaid = round2(
+      money(input.extraChargeExposure?.totalUnpaid ?? "0"),
+    );
+    const cumulativeCreditExposure = round2(unpaid.plus(extraNewServiceUnpaid));
     const lockedAttemptsByLegIdx = new Map<number, LockedExternalPaymentAttempt>();
     if (input.requireExternalPaymentAttempt && rawPaymentLegs.length > 0) {
       const seenAttemptIds = new Set<number>();
@@ -1091,7 +1109,7 @@ export async function createPrintSaleInTx(
     }
     // B5 (١٩/٦/٢٦): الموافقة لم تعد blanket — تحتاج (أ) creditApprovalId أو (ب) managerOverrideByUserId.
     let effectivePrintApprovalId = input.creditApprovalId;
-    if (unpaid.gt(0) && input.customerId) {
+    if (cumulativeCreditExposure.gt(0) && input.customerId) {
       if (input.receptionDeferredAuthorized === true) {
         // التفويض لا يأتي من printPosRouter؛ checkoutReception وحدها تضبطه بعد قفل هوية العميل.
       } else if (input.creditApproved) {
@@ -1105,14 +1123,14 @@ export async function createPrintSaleInTx(
           const created = await (await import("./creditApprovalService")).createApproval(tx, {
             customerId: input.customerId,
             branchId: input.branchId,
-            maxAmount: unpaid.toFixed(2),
+            maxAmount: cumulativeCreditExposure.toFixed(2),
             approvedBy: input.managerOverrideByUserId,
             ttlMinutes: 5,
             notes: "manager-verified override via print-sale router (auto-generated)",
           });
           effectivePrintApprovalId = created.id;
         }
-        const validatedApproval = await validateApproval(tx, effectivePrintApprovalId!, input.customerId, unpaid, {
+        const validatedApproval = await validateApproval(tx, effectivePrintApprovalId!, input.customerId, cumulativeCreditExposure, {
           branchId: input.branchId,
           consumerUserId: actor.userId,
         });
@@ -1135,7 +1153,7 @@ export async function createPrintSaleInTx(
             !creditApproverAuthority.isOwner &&
             explicitApproverCaps?.maxCreditSaleLimitIqd !== undefined &&
             !isCreditSaleWithinCap(
-              toDbMoney(unpaid),
+              toDbMoney(cumulativeCreditExposure),
               explicitApproverCaps,
             )
           ) {
@@ -1143,7 +1161,7 @@ export async function createPrintSaleInTx(
               code: "PRECONDITION_FAILED",
               message: appErrorMessage({
                 what: "تجاوز سقف البيع الاجل للمدير المعتمد — تلزم موافقة مدير اعلى",
-                why: `الذمة المتبقية (${unpaid.toFixed(2)} د.ع) تتجاوز سقف البيع الاجل المسموح للمدير المعتمد (${explicitApproverCaps.maxCreditSaleLimitIqd ?? "0.00"} د.ع)`,
+                why: `الذمة المتبقية (${cumulativeCreditExposure.toFixed(2)} د.ع) تتجاوز سقف البيع الاجل المسموح للمدير المعتمد (${explicitApproverCaps.maxCreditSaleLimitIqd ?? "0.00"} د.ع)`,
                 doThis: "اطلب اعتماد مالك او مدير بسقف ائتماني اعلى او حصل المبلغ نقدا",
               }),
             });
@@ -1159,13 +1177,13 @@ export async function createPrintSaleInTx(
           sellerAuthority &&
           !sellerAuthority.isOwner &&
           explicitSellerCaps?.maxCreditSaleLimitIqd !== undefined &&
-          !isCreditSaleWithinCap(toDbMoney(unpaid), explicitSellerCaps)
+          !isCreditSaleWithinCap(toDbMoney(cumulativeCreditExposure), explicitSellerCaps)
         ) {
           throw new TRPCError({
             code: "PRECONDITION_FAILED",
             message: appErrorMessage({
               what: "تجاوز سقف البيع الاجل — تلزم موافقة مدير",
-              why: `الذمة المتبقية (${unpaid.toFixed(2)} د.ع) تتجاوز سقف البيع الاجل المسموح لحسابك (${explicitSellerCaps.maxCreditSaleLimitIqd ?? "0.00"} د.ع)`,
+              why: `الذمة المتبقية (${cumulativeCreditExposure.toFixed(2)} د.ع) تتجاوز سقف البيع الاجل المسموح لحسابك (${explicitSellerCaps.maxCreditSaleLimitIqd ?? "0.00"} د.ع)`,
               doThis: "اطلب من المدير اعتماد التجاوز بسقف صريح او حصل كامل المبلغ نقدا",
             }),
           });
@@ -1195,7 +1213,7 @@ export async function createPrintSaleInTx(
         const effectivePrintPaymentMode =
           input.paymentMode ?? (input.isReservation ? "COD" : undefined);
         try {
-          await assertCreditLimit(tx, input.customerId, unpaid, input.branchId, effectivePrintPaymentMode);
+          await assertCreditLimit(tx, input.customerId, cumulativeCreditExposure, input.branchId, effectivePrintPaymentMode);
         } catch (creditErr) {
           if (creditErr instanceof TRPCError && creditErr.code === "FORBIDDEN") {
             throw new TRPCError({
@@ -1242,7 +1260,9 @@ export async function createPrintSaleInTx(
       // ⚠️ Codex #1006 P2 — فاتورةُ المطبعة في السلّة المختلطة تُدفَع كاملةً عمداً لتكون الفاتورةُ
       // العاديّة حاملةَ COD وحدها؛ فمتى لا متبقٍّ تحمله الإرساليّة فهي PREPAID لا COD (نشتقّه من المتبقّي).
       paymentMode:
-        (input.paymentMode ?? (input.isReservation ? "COD" : undefined)) === "COD" && unpaid.lte(0)
+        (input.paymentMode ?? (input.isReservation ? "COD" : undefined)) === "COD" &&
+        unpaid.lte(0) &&
+        !extraTotalUnpaid.gt(0)
           ? "PREPAID"
           : (input.paymentMode ?? (input.isReservation ? "COD" : "PREPAID")),
       paymentDate: paidNow.gt(0) ? new Date() : null,

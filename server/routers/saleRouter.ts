@@ -3401,10 +3401,17 @@ export const saleRouter = router({
         : null;
 
       const [refundCaps, exchangeAudit] = await Promise.all([
-        loadRefundCaps(db, Number(inv.id)),
+        loadRefundCaps(db, Number(inv.id), { includeExtraCharges: true }),
         loadInvoiceExchangeAudit(Number(inv.id)),
       ]);
       const extraCharges = await loadInvoiceExtraCharges(db, inv);
+      const extraPaidForCancel =
+        extraCharges?.paidAmount != null
+          ? money(extraCharges.paidAmount)
+          : (extraCharges?.payments?.reduce(
+              (s, p) => s.plus(money(p.amount)),
+              money(0),
+            ) ?? money(0));
       const refundPreview = {
         refundablePaidAmount: refundCaps.pool.toFixed(2),
         refundableByMethod: Object.fromEntries(
@@ -3413,6 +3420,7 @@ export const saleRouter = router({
             .map(([m, amt]) => [m, amt.toFixed(2)]),
         ),
         unpaidCodCancellationEligible: Number(inv.branchId) === Number(ctx.user.branchId) &&
+          !extraPaidForCancel.gt(0) &&
           isUnpaidCodCancellationSource(inv, refundCaps.grossIn, refundCaps.grossOut,
             refundCaps.unremittedDeliveryCustody, payments),
       };
@@ -3560,7 +3568,9 @@ export const saleRouter = router({
       const db = getDb();
       let mixedHasCardRail = false;
       if (input.refundPaymentMethod === "MIXED" && db) {
-        const caps = await loadRefundCaps(db, input.invoiceId);
+        const caps = await loadRefundCaps(db, input.invoiceId, {
+          includeExtraCharges: true,
+        });
         mixedHasCardRail = (caps.netByMethod.get("CARD") ?? money(0)).gt(0);
       }
       const involvesCardRail =

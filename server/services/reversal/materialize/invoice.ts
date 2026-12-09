@@ -65,14 +65,21 @@ async function reconcile(
  * يخرج دينارٌ من الدرج بينما الخدمة تقبل الطلب (R1 في `receptionDeposits.test.ts`: عجز −15,000).
  * مصدرٌ واحد للوعاء ⇒ ما يقبله السقف هو ما يُردّ فعلاً.
  */
-export async function invoicePaidPool(tx: Tx, invoiceId: number): Promise<{
+export async function invoicePaidPool(
+  tx: Tx,
+  invoiceId: number,
+  opts: { includeExtraCharges?: boolean } = {},
+): Promise<{
   totalIn: Decimal;
   outPrior: Decimal;
   byMethod: Record<string, string>;
   cashReceiptShiftIds: number[];
   cashByShift: Record<string, string>;
 }> {
-  const caps = await loadRefundCaps(tx, invoiceId, { lock: true });
+  const caps = await loadRefundCaps(tx, invoiceId, {
+    lock: true,
+    includeExtraCharges: opts.includeExtraCharges,
+  });
   const byMethod: Record<string, string> = {};
   caps.netByMethod.forEach((v, m) => { if (v.gt(0)) byMethod[m] = v.toFixed(2); });
   return {

@@ -52,7 +52,7 @@ import { withTx } from "../tx";
 import { loadShipmentMembersTx, operationalShipmentMembers } from "./shipments";
 import { unremittedCollectionForConsignmentTx } from "./collectionAccounting";
 import { shortfallAssignedForConsignmentTx } from "./openParcelPredicates";
-import { assignedGoodsCodDue, collectAssignedConsignmentClaimsTx, loadAssignedChargeClaimsTx } from "../fulfillment/chargeDelivery";
+import { assignedGoodsCodDue, attachUnattachedInvoiceChargesTx, collectAssignedConsignmentClaimsTx, loadAssignedChargeClaimsTx } from "../fulfillment/chargeDelivery";
 import { creditCollectionChoiceTx } from "./creditCollectionTerms";
 import { effectiveDeliveryLedgerEntrySql } from "./legacyLedger";
 import { extractInsertId } from "../../lib/insertId";
@@ -419,7 +419,8 @@ async function assignDeliveredStatementShortfallTx(
 ) {
   if (amount.lte(0)) return;
   const suffix = idempotencyHash({ statementKey, consignmentId: cn.id }).slice(0, 32);
-  if (cn.fulfillmentRequestId != null) {
+  const assigned = await loadAssignedChargeClaimsTx(tx, cn.id);
+  if (cn.fulfillmentRequestId != null || assigned.rows.length > 0) {
     // The classified-claim helper owns the allocation and its legacy fixed key.
     const existing = await tx.select({ id: deliveryLedgerEntries.id }).from(deliveryLedgerEntries)
       .where(eq(deliveryLedgerEntries.eventKey, `CN:${cn.id}:SHORTFALL_ASSIGNED`)).for("share").limit(1);
@@ -672,6 +673,17 @@ export async function recordCompanyStatement(
   // القراءة قبل الكتابة تحدّد **ما يحتاج إثباتاً فعلاً**؛ الأسطر المختومة سلفاً (بوّابة مندوب
   // أو كشف سابق) لا يُعاد ختمها؛ قد يلزم تحصيل متمم أو إسناد الجزء غير المثبت إلى الجهة.
   const { ids, byId } = await loadStatementConsignments(input, tx);
+  for (const id of ids) {
+    const current = byId.get(id);
+    if (!current) continue;
+    const updated = await attachUnattachedInvoiceChargesTx(tx, id, {
+      userId: actor.userId,
+      branchId: input.branchId,
+    });
+    if (updated.codAmount !== current.codAmount) {
+      current.codAmount = updated.codAmount;
+    }
+  }
   // The same physical shipment must be complete even after customer delivery.
   const statementIds = new Set(ids);
   const checkedMembers = new Set<number>();

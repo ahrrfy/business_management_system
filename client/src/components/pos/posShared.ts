@@ -169,6 +169,7 @@ export type Receipt = {
   /** تفصيل دفعات الفاتورة عند الدفع المختلط (MIXED) */
   paymentLegs?: ReceiptBrowserData["paymentLegs"];
   isCredit: boolean;
+  paymentMode?: "COD" | "CREDIT" | "PREPAID" | null;
   /** ش١٠: لقطات الكروت الرقمية من الخادم (اسم الكرت/المرجع/بيانات الطالب) — بلا أرقام داخلية. */
   digitalDetails?: DigitalReceiptDetail[] | null;
   /** م١ PR-B: كتلة التوصيل على الإيصال (إفصاحٌ للزبون: الجهة/الأجرة/مَن يقبض/العنوان). */
@@ -519,7 +520,7 @@ export function buildBrandedReceipt(r: Receipt): ReceiptBrowserData {
     // (بلا إدخال مبلغ) باقيه ٠ ⇒ لا سطر، بدل طباعة «الباقي: ‑الإجمالي» (باقٍ سالب لا معنى له).
     change: r.isCredit || r.change <= 0 ? null : r.change,
     credit: r.isCredit ? r.credit : null,
-    paymentMode: r.delivery ? "COD" : null,
+    paymentMode: r.paymentMode ?? (r.delivery ? "COD" : null),
     paymentMethod: r.method,
     paymentLegs: r.paymentLegs ?? null,
     // ش١٠: تفاصيل الكروت تأتي من الخادم بعد التثبيت (§١٢.٣) — لا من حالة React قبل الحفظ.

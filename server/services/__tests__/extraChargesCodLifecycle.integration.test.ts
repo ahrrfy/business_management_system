@@ -1,0 +1,965 @@
+import { COD_PICKUP_PAYMENT_ERROR_AR } from "@shared/codHandoverPolicy";
+import { and, eq } from "drizzle-orm";
+import { beforeEach, describe, expect, it } from "vitest";
+import * as s from "../../../drizzle/schema";
+import {
+  fulfillmentChargePayments,
+  fulfillmentCharges,
+} from "../../../drizzle/fulfillmentSchema";
+import { getDb } from "../../db";
+import {
+  createConfirmedPosSale,
+  type ConfirmedPosSaleInput,
+} from "../posExternalPayment";
+import { createPrintSale } from "../printSaleService";
+import { checkoutReception } from "../receptionCheckoutService";
+import { commitDraft, promoteDraft } from "../reception";
+import { cancelSale } from "../sale/cancel";
+import { correctSale } from "../sale/correct";
+import { processPayment } from "../sale/payment";
+import { dispatchInvoiceToDelivery } from "../delivery/dispatchInvoice";
+import {
+  confirmConsignmentDelivery,
+  transitionConsignmentParcel,
+} from "../delivery/courier";
+import { recordDeliveryRemittance } from "../delivery/remittance";
+import { listOpenConsignments, listPartyObligations } from "../delivery/queries";
+import {
+  listLegacyCodChargeCandidates,
+  reconcileLegacyCodCharges,
+} from "../delivery/reconcileLegacyExtraCharges";
+import {
+  loadInvoiceExtraHandoverSummaries,
+  resolveWorkOrderHandoverFinancials,
+} from "../workOrder/kanbanQueries";
+import { deliverWorkOrder } from "../workOrder/deliver";
+import { createDeliveryParty } from "../deliveryService";
+import { closeShift, computeExpectedCash } from "../shiftService";
+import { money } from "../money";
+import { truncateTables } from "./__testUtils__";
+
+const CASHIER = { userId: 1, branchId: 1, role: "cashier" } as const;
+const MANAGER = { userId: 2, branchId: 1, role: "admin", isOwner: true } as const;
+const COURIER = { userId: 3 } as const;
+const DEVICE = "COD-LIFECYCLE-DEV";
+
+let seq = 0;
+const key = (prefix = "COD-LC") => `${prefix}-${Date.now()}-${++seq}`;
+
+function db() {
+  const value = getDb();
+  if (!value) throw new Error("isolated test DB required");
+  return value;
+}
+
+async function shiftExpectedCash(shiftId: number): Promise<string> {
+  return (await computeExpectedCash(db() as never, shiftId, "0")).toFixed(2);
+}
+
+async function assertAllJournalsBalanced() {
+  const entries = await db().select().from(s.journalEntries);
+  const lines = await db().select().from(s.journalLines);
+  for (const entry of entries) {
+    const entryLines = lines.filter((l) => Number(l.journalId) === Number(entry.id));
+    expect(entryLines.length).toBeGreaterThan(0);
+    const totalDr = entryLines.reduce((sum, l) => sum.plus(money(l.debit)), money(0));
+    const totalCr = entryLines.reduce((sum, l) => sum.plus(money(l.credit)), money(0));
+    expect(totalDr.toFixed(2)).toBe(totalCr.toFixed(2));
+  }
+}
+
+async function confirmAndDeliverByCourier(consignmentId: number, collectedAmount?: string) {
+  for (const toStatus of ["ACCEPTED", "PICKED_UP", "OUT_FOR_DELIVERY"] as const) {
+    await transitionConsignmentParcel(
+      { consignmentId, toStatus, clientRequestId: key(`tr-${toStatus}`) },
+      COURIER,
+    );
+  }
+  return confirmConsignmentDelivery(
+    {
+      consignmentId,
+      clientRequestId: key("deliver"),
+      ...(collectedAmount !== undefined ? { collectedAmount } : {}),
+    },
+    COURIER,
+  );
+}
+
+let partyId: number;
+
+beforeEach(async () => {
+  await truncateTables([
+    "journalLines",
+    "journalEntries",
+    "doubleEntrySettings",
+    "fulfillmentChargePayments",
+    "fulfillmentCharges",
+    "fulfillmentRequestItems",
+    "fulfillmentRequests",
+    "externalPaymentAttempts",
+    "idempotencyKeys",
+    "accountingEntries",
+    "auditLogs",
+    "receipts",
+    "deliveryOutbox",
+    "deliveryEvents",
+    "deliveryLedgerEntries",
+    "deliveryRemittanceLines",
+    "deliveryConsignments",
+    "deliveryRemittances",
+    "deliveryPartyMembers",
+    "deliveryParties",
+    "receptionDraftLines",
+    "receptionDrafts",
+    "workOrderEvents",
+    "workOrderMaterials",
+    "workOrders",
+    "invoiceItems",
+    "invoices",
+    "inventoryMovements",
+    "branchStock",
+    "productPrices",
+    "productUnits",
+    "productVariants",
+    "products",
+    "shifts",
+    "customers",
+    "branches",
+    "users",
+  ]);
+
+  await db().insert(s.branches).values({ id: 1, name: "MAIN", code: "MAIN", type: "MAIN" });
+  await db().insert(s.users).values([
+    {
+      id: 1,
+      openId: "lc-cashier",
+      name: "كاشير",
+      role: "cashier",
+      branchId: 1,
+      operationalCaps: { maxServiceChargeAmountIqd: "100000" },
+    },
+    {
+      id: 2,
+      openId: "lc-admin",
+      name: "مدير",
+      role: "admin",
+      isOwner: true,
+      branchId: 1,
+    },
+    { id: 3, openId: "lc-courier", name: "مندوب", role: "courier", branchId: 1 },
+  ]);
+  await db().insert(s.customers).values([
+    { id: 1, name: "عميل مسجل", phone: "07701112233", creditLimit: "100000", currentBalance: "0.00" },
+    { id: 2, name: "عميل بسقف 50 الف", phone: "07701112244", creditLimit: "50000", currentBalance: "0.00" },
+    { id: 3, name: "عميل بديل", phone: "07701112255", creditLimit: "200000", currentBalance: "0.00" },
+  ]);
+  await db().insert(s.products).values([
+    { id: 1, name: "ألبوم صور" },
+    { id: 2, name: "طباعة قياس خاص", isService: true, productType: "PRINT_SERVICE" },
+  ]);
+  await db().insert(s.productVariants).values([
+    { id: 1, productId: 1, sku: "LC-ALBUM", costPrice: "20000" },
+    { id: 2, productId: 2, sku: "LC-PRINT", costPrice: "0" },
+  ]);
+  await db().insert(s.productUnits).values([
+    { id: 1, variantId: 1, unitName: "قطعة", conversionFactor: "1", isBaseUnit: true },
+    { id: 2, variantId: 2, unitName: "خدمة", conversionFactor: "1", isBaseUnit: true },
+  ]);
+  await db().insert(s.productPrices).values([
+    { productUnitId: 1, priceTier: "RETAIL", price: "45000" },
+    { productUnitId: 2, priceTier: "RETAIL", price: "45000" },
+  ]);
+  await db().insert(s.branchStock).values({ variantId: 1, branchId: 1, quantity: 50 });
+  await db().insert(s.shifts).values([
+    { id: 1, branchId: 1, userId: 1, shiftType: "RETAIL", openingBalance: "0", status: "OPEN", openGuard: "1:1:RETAIL" },
+    { id: 2, branchId: 1, userId: 1, shiftType: "RECEPTION", openingBalance: "0", status: "OPEN", openGuard: "1:1:RECEPTION" },
+    { id: 3, branchId: 1, userId: 1, shiftType: "PRINT_SERVICES", openingBalance: "0", status: "OPEN", openGuard: "1:1:PRINT_SERVICES" },
+  ]);
+  await db().insert(s.doubleEntrySettings).values({
+    id: 1,
+    mode: "SHADOW",
+    shadowCycleId: "extra-charges-cod-lifecycle",
+  });
+  partyId = (
+    await createDeliveryParty(
+      { partyType: "INDIVIDUAL", name: "ابراهيم احمد", defaultFee: "2000", userId: 3, branchId: 1 },
+      MANAGER,
+    )
+  ).id;
+});
+
+describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lifecycle (DB Integration)", () => {
+  it("(a) POS, PrintPOS & Reception COD with extra charges and 0 upfront (customer AND guest) put goods+extra into codAmount with 0 phantom cash", async () => {
+    // 1) POS Guest COD (45,000 goods + 45,000 extra)
+    const posGuestPayload: ConfirmedPosSaleInput = {
+      branchId: 1,
+      shiftId: 1,
+      deviceId: DEVICE,
+      sourceType: "POS",
+      clientRequestId: key("pos-guest-cod"),
+      paymentMode: "COD",
+      contactName: "زبون عابر",
+      contactPhone: "07709998877",
+      lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
+      serviceCharges: [{ description: "سحب ورق صور عدد 30", amount: "45000" }],
+      delivery: {
+        partyId,
+        assignedUserId: 3,
+        fee: "2000",
+        feeCollection: "COURIER",
+        recipientName: "زبون عابر",
+        recipientPhone: "07709998877",
+        address: "بغداد",
+      },
+    };
+    const posRes = await createConfirmedPosSale(posGuestPayload, CASHIER);
+    expect(posRes.checkoutReceipts).toEqual([]);
+    const [posCn] = await db()
+      .select()
+      .from(s.deliveryConsignments)
+      .where(eq(s.deliveryConsignments.invoiceId, posRes.invoiceId));
+    expect(posCn.codAmount).toBe("90000.00");
+    const [posCharge] = await db()
+      .select()
+      .from(fulfillmentCharges)
+      .where(eq(fulfillmentCharges.invoiceId, posRes.invoiceId));
+    expect(posCharge.customerId).toBeNull();
+    expect(posCharge.invoiceId).toBe(posRes.invoiceId);
+    expect(posCharge.paidAmount).toBe("0.00");
+
+    // 2) PrintPOS registered-customer deferred reservation + later dispatch
+    const printRes = await createPrintSale(
+      {
+        branchId: 1,
+        shiftId: 3,
+        customerId: 1,
+        isReservation: true,
+        paymentMode: "COD",
+        clientRequestId: key("print-cod"),
+        lines: [{ variantId: 2, productUnitId: 2, quantity: "1" }],
+        serviceCharges: [{ description: "تجليد خاص", amount: "15000" }],
+      },
+      CASHIER,
+    );
+    const [printInv] = await db().select().from(s.invoices).where(eq(s.invoices.id, printRes.invoiceId));
+    expect(printInv.paidAmount).toBe("0.00");
+    expect(printInv.paymentMode).toBe("COD");
+    const dispatchedPrint = await dispatchInvoiceToDelivery(
+      {
+        invoiceId: printRes.invoiceId,
+        partyId,
+        deliveryFee: "2000",
+        feeCollection: "COURIER",
+        clientRequestId: key("dispatch-print"),
+      },
+      CASHIER,
+    );
+    const [printCn] = await db()
+      .select()
+      .from(s.deliveryConsignments)
+      .where(eq(s.deliveryConsignments.id, dispatchedPrint.consignmentId));
+    expect(printCn.codAmount).toBe("60000.00");
+
+    // 3) Reception Guest COD delivery (45,000 + 45,000)
+    const recRes = await checkoutReception(
+      {
+        branchId: 1,
+        shiftId: 2,
+        contactName: "عابر استقبال",
+        contactPhone: "07705554433",
+        clientRequestId: key("rec-guest-cod"),
+        paidAmount: "0.00",
+        paymentMode: "COD",
+        regularSale: {
+          amount: "45000.00",
+          lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
+        },
+        serviceCharges: [{ description: "تصميم وغلاف", amount: "45000.00" }],
+        delivery: {
+          partyId,
+          fee: "2000.00",
+          feeCollection: "COURIER",
+          recipientName: "عابر استقبال",
+          recipientPhone: "07705554433",
+          address: "الكرادة",
+        },
+      },
+      CASHIER,
+    );
+    const recInvId = recRes.regularSale!.invoiceId;
+    const [recCn] = await db()
+      .select()
+      .from(s.deliveryConsignments)
+      .where(eq(s.deliveryConsignments.invoiceId, recInvId));
+    expect(recCn.codAmount).toBe("90000.00");
+
+    // Zero drawer cash receipts created across all three zero-upfront COD sales!
+    expect(await db().select().from(s.receipts)).toHaveLength(0);
+    expect(await shiftExpectedCash(1)).toBe("0.00");
+    expect(await shiftExpectedCash(2)).toBe("0.00");
+    expect(await shiftExpectedCash(3)).toBe("0.00");
+    await assertAllJournalsBalanced();
+  });
+
+  it("(b) partial upfront split, credit limit cumulative check, Z-Report zero ghost cash & balanced journals", async () => {
+    // Customer 2 has creditLimit = 50,000. Goods = 45,000 + Extra = 45,000 = 90,000 on CREDIT -> must fail!
+    await expect(
+      checkoutReception(
+        {
+          branchId: 1,
+          shiftId: 2,
+          customerId: 2,
+          clientRequestId: key("credit-over-limit"),
+          paidAmount: "0.00",
+          deferredDirect: true,
+          paymentMode: "CREDIT",
+          regularSale: {
+            amount: "45000.00",
+            lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
+          },
+          serviceCharges: [{ description: "سحب صور", amount: "45000.00" }],
+        },
+        CASHIER,
+      ),
+    ).rejects.toThrow();
+
+    // Partial upfront 40,000 (20k goods + 20k extra) leaves 50,000 <= 50,000 creditLimit -> succeeds!
+    const creditPartial = await checkoutReception(
+      {
+        branchId: 1,
+        shiftId: 2,
+        customerId: 2,
+        clientRequestId: key("credit-within-limit"),
+        paidAmount: "20000.00",
+        paymentMethod: "CASH",
+        deferredDirect: true,
+        paymentMode: "CREDIT",
+        regularSale: {
+          amount: "45000.00",
+          lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
+        },
+        serviceCharges: [{ description: "سحب صور", amount: "45000.00" }],
+        chargePayments: [{ paymentIndex: 0, amount: "20000.00" }],
+      },
+      CASHIER,
+    );
+    expect(creditPartial.checkoutPaymentSummary?.appliedAmount).toBe("40000.00");
+    const [cust2] = await db().select().from(s.customers).where(eq(s.customers.id, 2));
+    expect(cust2.currentBalance).toBe("50000.00");
+
+    // Z-Report expected cash on Shift 2 equals ONLY the 40,000 actually collected (zero ghost cash for unpaid 50,000)
+    expect(await shiftExpectedCash(2)).toBe("40000.00");
+    await assertAllJournalsBalanced();
+  });
+
+  it("(c) later dispatch + confirmConsignmentDelivery + recordDeliveryRemittance settles goods+extra once with zero double-counting", async () => {
+    const saleRes = await checkoutReception(
+      {
+        branchId: 1,
+        shiftId: 2,
+        customerId: 1,
+        clientRequestId: key("later-dispatch"),
+        paidAmount: "0.00",
+        deferredDirect: true,
+        paymentMode: "COD",
+        regularSale: {
+          amount: "45000.00",
+          lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
+        },
+        serviceCharges: [{ description: "سحب ورق صور عدد 30", amount: "45000.00" }],
+      },
+      CASHIER,
+    );
+    const invId = saleRes.regularSale!.invoiceId;
+    const dispatched = await dispatchInvoiceToDelivery(
+      {
+        invoiceId: invId,
+        partyId,
+        deliveryFee: "2000",
+        feeCollection: "COURIER",
+        clientRequestId: key("later-disp-cn"),
+      },
+      CASHIER,
+    );
+
+    const open = await listOpenConsignments(partyId, 1);
+    const row = open.rows.find((r) => r.id === dispatched.consignmentId);
+    expect(row).toBeDefined();
+    expect(row!.orderTotal).toBe("90000.00");
+    expect(row!.codDue).toBe("90000.00");
+
+    await confirmAndDeliverByCourier(dispatched.consignmentId, "90000.00");
+
+    const [invAfterDeliver] = await db().select().from(s.invoices).where(eq(s.invoices.id, invId));
+    expect(invAfterDeliver.paidAmount).toBe("45000.00");
+    expect(invAfterDeliver.status).toBe("PAID");
+    const [chargeAfterDeliver] = await db()
+      .select()
+      .from(fulfillmentCharges)
+      .where(eq(fulfillmentCharges.invoiceId, invId));
+    expect(chargeAfterDeliver.paidAmount).toBe("45000.00");
+
+    await recordDeliveryRemittance(
+      {
+        branchId: 1,
+        partyId,
+        shiftType: "RECEPTION",
+        lines: [{ consignmentId: dispatched.consignmentId, collectedAmount: "90000.00" }],
+        countedCash: "90000.00",
+        clientRequestId: key("remit"),
+      },
+      CASHIER,
+    );
+
+    const [invFinal] = await db().select().from(s.invoices).where(eq(s.invoices.id, invId));
+    expect(invFinal.paidAmount).toBe("45000.00");
+    const [partyFinal] = await db().select().from(s.deliveryParties).where(eq(s.deliveryParties.id, partyId));
+    expect(partyFinal.currentBalance).toBe("0.00");
+    const fcpRows = await db()
+      .select()
+      .from(fulfillmentChargePayments)
+      .where(eq(fulfillmentChargePayments.chargeId, chargeAfterDeliver.id));
+    expect(fcpRows.some((r) => r.kind === "COURIER_COLLECTION")).toBe(true);
+    expect(fcpRows.some((r) => r.kind === "COURIER_REMITTANCE")).toBe(true);
+
+    // Z-Report on shift 2 has the single 90,000.00 remittance cash inflow (no double count!)
+    expect(await shiftExpectedCash(2)).toBe("90000.00");
+    await assertAllJournalsBalanced();
+  });
+
+  it("(d) direct pickup (تسليم مباشر / handover) enforces COD full-payment and proportionally splits CREDIT partial handover before counter settlement", async () => {
+    // (i) COD direct pickup (hasDelivery=false) rejects partial 45k over combined 60k (45k + 15k)
+    const codPickupWo = await checkoutReception(
+      {
+        branchId: 1,
+        shiftId: 2,
+        customerId: 1,
+        clientRequestId: key("wo-cod-pickup-reject"),
+        paidAmount: "0.00",
+        deferredDirect: true,
+        paymentMode: "COD",
+        workOrders: [{ title: "أمر شغل COD", quantity: 1, salePrice: "45000.00" }],
+        serviceCharges: [{ description: "أجر تصميم COD", amount: "15000.00" }],
+      },
+      CASHIER,
+    );
+    const codWoId = codPickupWo.workOrders[0]!.workOrderId;
+    await db().update(s.workOrders).set({ status: "READY" }).where(eq(s.workOrders.id, codWoId));
+    await expect(
+      deliverWorkOrder(
+        {
+          workOrderId: codWoId,
+          payment: { amount: "45000.00", method: "CASH" },
+          addToCustomerDebt: true,
+          clientRequestId: key("wo-cod-partial-fail"),
+        },
+        MANAGER,
+      ),
+    ).rejects.toThrow(COD_PICKUP_PAYMENT_ERROR_AR("15000.00"));
+
+    // (ii) CREDIT direct pickup with addToCustomerDebt=true allows partial 45k -> proportional split (33,750 goods + 11,250 extra)
+    const woRes = await checkoutReception(
+      {
+        branchId: 1,
+        shiftId: 2,
+        customerId: 1,
+        clientRequestId: key("wo-handover"),
+        paidAmount: "0.00",
+        deferredDirect: true,
+        paymentMode: "CREDIT",
+        workOrders: [{ title: "أمر شغل مع أجور", quantity: 1, salePrice: "45000.00" }],
+        serviceCharges: [{ description: "أجر تصميم إضافي", amount: "15000.00" }],
+      },
+      CASHIER,
+    );
+    const woId = woRes.workOrders[0]!.workOrderId;
+
+    await db()
+      .update(s.workOrders)
+      .set({ status: "READY" })
+      .where(eq(s.workOrders.id, woId));
+
+    const delivered = await deliverWorkOrder(
+      {
+        workOrderId: woId,
+        payment: { amount: "45000.00", method: "CASH" },
+        addToCustomerDebt: true,
+        clientRequestId: key("wo-deliver"),
+      },
+      MANAGER,
+    );
+
+    const [woAfter] = await db().select().from(s.workOrders).where(eq(s.workOrders.id, woId));
+    expect(woAfter.status).toBe("DELIVERED");
+    const [invPartial] = await db()
+      .select()
+      .from(s.invoices)
+      .where(eq(s.invoices.id, delivered.invoiceId));
+    expect(invPartial.paidAmount).toBe("33750.00");
+
+    const summaries = await loadInvoiceExtraHandoverSummaries([delivered.invoiceId]);
+    const extraSummary = summaries.get(delivered.invoiceId);
+    expect(extraSummary).toEqual({
+      extraTotal: "15000.00",
+      extraPaid: "11250.00",
+      extraUnpaid: "3750.00",
+    });
+    const handoverFin = resolveWorkOrderHandoverFinancials(
+      { salePrice: "45000.00", deposit: "0.00", invoiceId: delivered.invoiceId },
+      invPartial,
+      extraSummary!,
+    );
+    expect(handoverFin.salePrice).toBe("60000.00");
+    expect(handoverFin.deposit).toBe("45000.00");
+
+    // Counter settlement of remaining 15,000.00 (11,250 goods + 3,750 extra)
+    await processPayment(
+      {
+        invoiceId: delivered.invoiceId,
+        amount: "15000.00",
+        method: "CASH",
+        shiftId: 2,
+        clientRequestId: key("wo-counter-extra"),
+      },
+      CASHIER,
+    );
+    const [invFinal] = await db()
+      .select()
+      .from(s.invoices)
+      .where(eq(s.invoices.id, delivered.invoiceId));
+    expect(invFinal.paidAmount).toBe("45000.00");
+    const [woChargeAfter] = await db()
+      .select()
+      .from(fulfillmentCharges)
+      .where(eq(fulfillmentCharges.invoiceId, delivered.invoiceId));
+    expect(woChargeAfter.paidAmount).toBe("15000.00");
+    expect(await shiftExpectedCash(2)).toBe("60000.00");
+
+    await assertAllJournalsBalanced();
+  });
+
+  it("(e) legacy open/in-transit unpaid extra charges AND closed-shift #1557/#124377 ADJUST reconciliation reject closed orders", async () => {
+    // Part 1: Legacy open consignment where charge is attached via invoiceId (or unattached) with paidAmount=0
+    const saleRes = await createConfirmedPosSale(
+      {
+        branchId: 1,
+        shiftId: 1,
+        deviceId: DEVICE,
+        sourceType: "POS",
+        clientRequestId: key("legacy-unpaid-open"),
+        customerId: 1,
+        paymentMode: "COD",
+        lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
+        delivery: {
+          partyId,
+          assignedUserId: 3,
+          fee: "2000",
+          feeCollection: "COURIER",
+          recipientName: "عميل قديم",
+          recipientPhone: "07701234567",
+          address: "بغداد",
+        },
+      },
+      CASHIER,
+    );
+    // Simulate legacy pre-fix state: unattached unpaid charge linked to invoiceId with codAmount still 45,000
+    await db().insert(fulfillmentCharges).values({
+      branchId: 1,
+      customerId: 1,
+      invoiceId: saleRes.invoiceId,
+      category: "SERVICE",
+      status: "COMPLETED",
+      description: "أجر قديم غير مضاف للطرْد",
+      amount: "45000.00",
+      paidAmount: "0.00",
+      createdBy: 1,
+      clientRequestId: key("legacy-fc"),
+      sourceHash: "0".repeat(64),
+    });
+
+    const openBefore = await listOpenConsignments(partyId, 1);
+    const legacyRow = openBefore.rows.find((r) => r.invoiceId === saleRes.invoiceId);
+    expect(legacyRow).toBeDefined();
+    expect(legacyRow!.orderTotal).toBe("90000.00");
+    expect(legacyRow!.codDue).toBe("90000.00");
+
+    const partyObs = await listPartyObligations(1);
+    const partyRow = partyObs.find((p) => Number(p.partyId) === partyId);
+    expect(money(partyRow?.codDueTotal ?? "0").gte(90000)).toBe(true);
+
+    // Part 2: Exact #1557/#124377 phantom-paid cash receipt in a CLOSED shift -> dryRun & CLOSED_SHIFT_ADJUST
+    const phantomKey = key("phantom-124377");
+    const phantomSale = await createConfirmedPosSale(
+      {
+        branchId: 1,
+        shiftId: 1,
+        deviceId: DEVICE,
+        sourceType: "POS",
+        clientRequestId: phantomKey,
+        customerId: 1,
+        paymentMode: "COD",
+        lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
+        payment: { method: "CASH", amount: "0.00" },
+        serviceCharges: [{ description: "سحب ورق صور عدد 30", amount: "45000.00" }],
+        chargePayments: [{ paymentIndex: 0, amount: "45000.00" }],
+        delivery: {
+          partyId,
+          assignedUserId: 3,
+          fee: "2000",
+          feeCollection: "COURIER",
+          recipientName: "زبون 124377",
+          recipientPhone: "07701234567",
+          address: "بغداد",
+        },
+      },
+      CASHIER,
+    );
+    const [phantomCn] = await db()
+      .select()
+      .from(s.deliveryConsignments)
+      .where(eq(s.deliveryConsignments.invoiceId, phantomSale.invoiceId));
+    expect(phantomCn.codAmount).toBe("45000.00");
+
+    // Close Shift 1 (so shift is CLOSED like #1909!)
+    const expectedShift1 = await shiftExpectedCash(1);
+    await closeShift({ shiftId: 1, countedCash: expectedShift1 }, MANAGER);
+
+    const candidates = await listLegacyCodChargeCandidates({ partyId, branchId: 1 });
+    const cand = candidates.find((c) => c.consignmentId === phantomCn.id);
+    expect(cand).toBeDefined();
+    expect(cand!.mode).toBe("CLOSED_SHIFT_ADJUST");
+    expect(cand!.projectedCodAmount).toBe("90000.00");
+
+    const preview = await reconcileLegacyCodCharges(
+      { consignmentId: phantomCn.id, dryRun: true },
+      MANAGER,
+    );
+    expect(preview.applied).toBe(false);
+    expect(preview.mode).toBe("CLOSED_SHIFT_ADJUST");
+    expect(preview.newCodAmount).toBe("90000.00");
+
+    const applied = await reconcileLegacyCodCharges(
+      { consignmentId: phantomCn.id, dryRun: false },
+      MANAGER,
+    );
+    expect(applied.applied).toBe(true);
+    expect(applied.mode).toBe("CLOSED_SHIFT_ADJUST");
+    expect(applied.newCodAmount).toBe("90000.00");
+    expect(applied.compensatingReceiptIds).toEqual([]);
+    expect(applied.accountingEntryIds.length).toBeGreaterThan(0);
+
+    // Idempotent replay
+    const replayed = await reconcileLegacyCodCharges(
+      { consignmentId: phantomCn.id, dryRun: false },
+      MANAGER,
+    );
+    expect(replayed.alreadyReconciled).toBe(true);
+    expect(replayed.applied).toBe(false);
+
+    // Settled/closed consignment rejection
+    await db()
+      .update(s.deliveryConsignments)
+      .set({ status: "DELIVERED", moneyStatus: "SETTLED" })
+      .where(eq(s.deliveryConsignments.id, legacyRow!.id));
+    await expect(
+      reconcileLegacyCodCharges({ consignmentId: legacyRow!.id }, MANAGER),
+    ).rejects.toThrow();
+
+    await assertAllJournalsBalanced();
+  });
+
+  it("(f) draftSave/draftCommit, invoice correction & cancellation preserve unified extra charges cleanly", async () => {
+    // 1) Draft commit with COD + extra charges (0 upfront)
+    const draft = await promoteDraft(
+      {
+        branchId: 1,
+        shiftId: 2,
+        clientRequestId: key("draft-promote"),
+        header: {
+          customerId: 1,
+          checkoutCharges: {
+            serviceCharges: [{ description: "خدمة مسودة", amount: "15000.00" }],
+          },
+        },
+        lines: [
+          {
+            lineKind: "GOODS",
+            variantId: 1,
+            productUnitId: 1,
+            quantity: "1",
+            unitPrice: "45000.00",
+            title: "ألبوم صور",
+          },
+        ],
+      },
+      CASHIER,
+    );
+    expect(await db().select().from(s.accountingEntries)).toHaveLength(0);
+
+    const committed = await commitDraft(
+      {
+        draftId: draft.draftId,
+        version: 1,
+        expectedTotal: "45000.00",
+        shiftId: 2,
+        paymentMode: "COD",
+        serviceCharges: [{ description: "خدمة مسودة", amount: "15000.00" }],
+      },
+      CASHIER,
+    );
+    const invId = committed.regularSale!.invoiceId;
+
+    // 2) Correct invoice (change customer 1 -> customer 3 while unpaid extra charge is bound!)
+    const corrected = await correctSale(
+      {
+        originalInvoiceId: invId,
+        customerId: 3,
+        lines: [{ variantId: 1, productUnitId: 1, quantity: "1", unitPriceOverride: "45000.00" }],
+        notes: "تصحيح العميل",
+        clientRequestId: key("correct-sale"),
+      },
+      MANAGER,
+    );
+    const [reboundCharge] = await db()
+      .select()
+      .from(fulfillmentCharges)
+      .where(eq(fulfillmentCharges.invoiceId, corrected.correctedInvoiceId));
+    expect(reboundCharge).toBeDefined();
+    expect(reboundCharge.customerId).toBe(3);
+
+    // 3) Cancel corrected unpaid COD invoice -> cancels unpaid extra charge & releases customer AR!
+    await cancelSale(
+      {
+        invoiceId: corrected.correctedInvoiceId,
+        refundPaymentMethod: "CASH",
+        reason: "إلغاء فاتورة COD",
+        unpaidCodOnly: true,
+        clientRequestId: key("cancel-cod"),
+      },
+      MANAGER,
+    );
+    const [cancelledCharge] = await db()
+      .select()
+      .from(fulfillmentCharges)
+      .where(eq(fulfillmentCharges.id, reboundCharge.id));
+    expect(cancelledCharge.status).toBe("CANCELLED");
+
+    const [cust1After] = await db().select().from(s.customers).where(eq(s.customers.id, 1));
+    const [cust3After] = await db().select().from(s.customers).where(eq(s.customers.id, 3));
+    expect(cust1After.currentBalance).toBe("0.00");
+    expect(cust3After.currentBalance).toBe("0.00");
+    await assertAllJournalsBalanced();
+  });
+
+  it("(g) Gate 2 cancellation & correction regressions: cancel after remittance, unremitted COURIER_COLLECTION, post-reconcileLegacyCodCharges, and null<->customer reclass", async () => {
+    // 1) Cancel after COD remittance (45k goods + 45k extra remitted 90k -> goodsPool=45k, total refund 90k, customer bal 0)
+    const remittedSale = await createConfirmedPosSale(
+      {
+        branchId: 1,
+        shiftId: 1,
+        deviceId: DEVICE,
+        sourceType: "POS",
+        clientRequestId: key("cancel-remitted-sale"),
+        customerId: 1,
+        paymentMode: "COD",
+        lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
+        serviceCharges: [{ description: "أجر مرسَل ومورَّد", amount: "45000.00" }],
+        delivery: {
+          partyId,
+          assignedUserId: 3,
+          fee: "2000",
+          feeCollection: "COURIER",
+          recipientName: "عميل 1",
+          recipientPhone: "07701112233",
+          address: "بغداد",
+        },
+      },
+      CASHIER,
+    );
+    const [remitCn] = await db()
+      .select()
+      .from(s.deliveryConsignments)
+      .where(eq(s.deliveryConsignments.invoiceId, remittedSale.invoiceId));
+    await confirmAndDeliverByCourier(remitCn.id, "90000.00");
+    await recordDeliveryRemittance(
+      {
+        branchId: 1,
+        partyId,
+        shiftType: "RETAIL",
+        lines: [{ consignmentId: remitCn.id, collectedAmount: "90000.00" }],
+        countedCash: "90000.00",
+        clientRequestId: key("cancel-remit"),
+      },
+      CASHIER,
+    );
+    const cancelRemitted = await cancelSale(
+      {
+        invoiceId: remittedSale.invoiceId,
+        refundPaymentMethod: "CASH",
+        refundShiftId: 1,
+        reason: "إلغاء بعد التوريد الكامل",
+        clientRequestId: key("cancel-after-remit"),
+      },
+      MANAGER,
+    );
+    expect(money(cancelRemitted.refundAmount ?? "0").toFixed(2)).toBe("90000.00");
+    const [remittedChargeAfterCancel] = await db()
+      .select()
+      .from(fulfillmentCharges)
+      .where(eq(fulfillmentCharges.invoiceId, remittedSale.invoiceId));
+    expect(remittedChargeAfterCancel.refundedAmount).toBe("45000.00");
+    expect((await db().select().from(s.customers).where(eq(s.customers.id, 1)))[0]!.currentBalance).toBe("0.00");
+
+    // 2) Cancel with unremitted COURIER_COLLECTION (90k collected by courier, not remitted)
+    const unremittedSale = await createConfirmedPosSale(
+      {
+        branchId: 1,
+        shiftId: 1,
+        deviceId: DEVICE,
+        sourceType: "POS",
+        clientRequestId: key("cancel-unremitted-sale"),
+        customerId: 1,
+        paymentMode: "COD",
+        lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
+        serviceCharges: [{ description: "أجر محصّل غير مورّد", amount: "45000.00" }],
+        delivery: {
+          partyId,
+          assignedUserId: 3,
+          fee: "2000",
+          feeCollection: "COURIER",
+          recipientName: "عميل 1",
+          recipientPhone: "07701112233",
+          address: "بغداد",
+        },
+      },
+      CASHIER,
+    );
+    const [unremitCn] = await db()
+      .select()
+      .from(s.deliveryConsignments)
+      .where(eq(s.deliveryConsignments.invoiceId, unremittedSale.invoiceId));
+    await confirmAndDeliverByCourier(unremitCn.id, "90000.00");
+    await cancelSale(
+      {
+        invoiceId: unremittedSale.invoiceId,
+        refundPaymentMethod: "CASH",
+        reason: "إلغاء مع تحصيل غير مورّد",
+        clientRequestId: key("cancel-unremitted"),
+      },
+      MANAGER,
+    );
+    const [unremittedChargeAfter] = await db()
+      .select()
+      .from(fulfillmentCharges)
+      .where(eq(fulfillmentCharges.invoiceId, unremittedSale.invoiceId));
+    expect(unremittedChargeAfter.status).toBe("CANCELLED");
+    expect((await db().select().from(s.customers).where(eq(s.customers.id, 1)))[0]!.currentBalance).toBe("0.00");
+
+    // 3) Cancel after reconcileLegacyCodCharges (LEGACY-RECLASS REFUND prevents stale COLLECTION error)
+    const legacySale = await createConfirmedPosSale(
+      {
+        branchId: 1,
+        shiftId: 1,
+        deviceId: DEVICE,
+        sourceType: "POS",
+        clientRequestId: key("legacy-cancel-sale"),
+        customerId: 1,
+        paymentMode: "COD",
+        lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
+        payment: { method: "CASH", amount: "0.00" },
+        serviceCharges: [{ description: "سحب ورق قديم", amount: "45000.00" }],
+        chargePayments: [{ paymentIndex: 0, amount: "45000.00" }],
+        delivery: {
+          partyId,
+          assignedUserId: 3,
+          fee: "2000",
+          feeCollection: "COURIER",
+          recipientName: "عميل قديم",
+          recipientPhone: "07701112233",
+          address: "بغداد",
+        },
+      },
+      CASHIER,
+    );
+    const [legacyCn] = await db()
+      .select()
+      .from(s.deliveryConsignments)
+      .where(eq(s.deliveryConsignments.invoiceId, legacySale.invoiceId));
+    await reconcileLegacyCodCharges({ consignmentId: legacyCn.id, dryRun: false }, MANAGER);
+    await cancelSale(
+      {
+        invoiceId: legacySale.invoiceId,
+        refundPaymentMethod: "CASH",
+        reason: "إلغاء بعد إعادة تصنيف الأجر القديم",
+        unpaidCodOnly: true,
+        clientRequestId: key("cancel-after-legacy-reclass"),
+      },
+      MANAGER,
+    );
+    const [legacyChargeAfterCancel] = await db()
+      .select()
+      .from(fulfillmentCharges)
+      .where(eq(fulfillmentCharges.invoiceId, legacySale.invoiceId));
+    expect(legacyChargeAfterCancel.status).toBe("CANCELLED");
+
+    // 4) correctSale switching customer null -> registered customer -> null with unpaid extra charges (OPENING_EQUITY nets to 0.00)
+    const guestCod = await createConfirmedPosSale(
+      {
+        branchId: 1,
+        shiftId: 1,
+        deviceId: DEVICE,
+        sourceType: "POS",
+        clientRequestId: key("guest-to-cust-correct"),
+        contactName: "عابر تصحيح",
+        contactPhone: "07701239999",
+        paymentMode: "COD",
+        lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
+        serviceCharges: [{ description: "خدمة تعديل عميل", amount: "15000.00" }],
+        delivery: {
+          partyId,
+          assignedUserId: 3,
+          fee: "2000",
+          feeCollection: "COURIER",
+          recipientName: "عابر تصحيح",
+          recipientPhone: "07701239999",
+          address: "بغداد",
+        },
+      },
+      CASHIER,
+    );
+    const corrToReg = await correctSale(
+      {
+        originalInvoiceId: guestCod.invoiceId,
+        customerId: 1,
+        lines: [{ variantId: 1, productUnitId: 1, quantity: "1", unitPriceOverride: "45000.00" }],
+        notes: "ربط بعميل مسجل",
+        clientRequestId: key("corr-null-to-reg"),
+      },
+      MANAGER,
+    );
+    const corrBackToGuest = await correctSale(
+      {
+        originalInvoiceId: corrToReg.correctedInvoiceId,
+        customerId: null,
+        contactName: "عابر تصحيح",
+        contactPhone: "07701239999",
+        lines: [{ variantId: 1, productUnitId: 1, quantity: "1", unitPriceOverride: "45000.00" }],
+        notes: "إعادة إلى عابر",
+        clientRequestId: key("corr-reg-to-null"),
+      },
+      MANAGER,
+    );
+    expect(
+      (await db().select().from(fulfillmentCharges).where(eq(fulfillmentCharges.invoiceId, corrBackToGuest.correctedInvoiceId)))[0]!
+        .customerId,
+    ).toBeNull();
+    expect((await db().select().from(s.customers).where(eq(s.customers.id, 1)))[0]!.currentBalance).toBe("0.00");
+
+    const openingEquityNet = (await db().select().from(s.journalLines))
+      .filter((l) => l.role === "OPENING_EQUITY")
+      .reduce((sum, l) => sum.plus(money(l.debit)).minus(money(l.credit)), money(0));
+    expect(openingEquityNet.toFixed(2)).toBe("0.00");
+
+    await assertAllJournalsBalanced();
+  });
+});

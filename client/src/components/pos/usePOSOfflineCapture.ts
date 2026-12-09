@@ -38,6 +38,7 @@ export interface POSSaleReceiptContext {
   change: number;
   credit: number;
   isCredit: boolean;
+  paymentMode?: "COD" | "CREDIT" | "PREPAID" | null;
   method: string;
   methodCode?: string;
   paymentLegs?: Receipt["paymentLegs"];
@@ -70,6 +71,7 @@ export function buildPosSaleReceiptContext(params: {
   paidD: Parameters<typeof computePosSaleReceiptSnapshot>[0]["paidD"];
   isCredit: boolean;
   codMode: boolean;
+  upfrontExtraD?: Parameters<typeof computePosSaleReceiptSnapshot>[0]["upfrontExtraD"];
   selectedCustomer?: { name?: string; phone?: string | null } | null;
   cashierName?: string;
   deliveryPayload?: {
@@ -94,6 +96,7 @@ export function buildPosSaleReceiptContext(params: {
     paidD,
     isCredit,
     codMode,
+    upfrontExtraD,
     selectedCustomer,
     cashierName,
     deliveryPayload,
@@ -106,6 +109,7 @@ export function buildPosSaleReceiptContext(params: {
     paidD,
     isCredit,
     codMode,
+    upfrontExtraD,
   });
   return {
     tabId: activeTab.id,
@@ -131,6 +135,7 @@ export function buildPosSaleReceiptContext(params: {
     change: snap.change,
     credit: snap.credit,
     isCredit: !codMode && isCredit,
+    paymentMode: snap.paymentMode,
     method: snap.method,
     methodCode: snap.effectiveMethodCode,
     paymentLegs: snap.paymentLegs,

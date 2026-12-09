@@ -37,6 +37,7 @@ import {
   returnCarrierRightsTx,
 } from "./returnReceipt";
 import { dispatchInvoiceInTx } from "../dispatchInvoice";
+import { attachUnattachedInvoiceChargesTx } from "../../fulfillment/chargeDelivery";
 import { deliveryConsignments, onlineOrders } from "../../../../drizzle/schema";
 import { appendDeliveryEvent } from "../lifecycle";
 import { money, round2 } from "../../money";
@@ -433,6 +434,16 @@ export async function mutateWorkflowAssignment(
               { heldReturnReissue, compositionAuthority },
             );
             effectiveConsignmentId = reassignedRequest.consignmentId;
+            for (const member of await loadShipmentMembersTx(
+              tx,
+              effectiveConsignmentId,
+            )) {
+              await attachUnattachedInvoiceChargesTx(
+                tx,
+                Number(member.id),
+                auth.actor,
+              );
+            }
           } else {
             const invoiceIds = members.flatMap((c) =>
               c.invoiceId == null ? [] : [c.invoiceId],
@@ -494,7 +505,7 @@ export async function mutateWorkflowAssignment(
           }
         } else {
           // Existing parcel reassignment preserves all source sale/custody/fee identities.
-          for (const member of members)
+          for (const member of members) {
             await reassignDeliveryConsignment(
               {
                 consignmentId: member.id,
@@ -507,6 +518,12 @@ export async function mutateWorkflowAssignment(
               tx,
               { shipmentMember: true },
             );
+            await attachUnattachedInvoiceChargesTx(
+              tx,
+              Number(member.id),
+              auth.actor,
+            );
+          }
         }
       }
       if (input.action === "cancelAssignment" || input.action === "declareReturn") {

@@ -1,5 +1,7 @@
+import { allocateCombinedPaymentLegs, type CheckoutChargesInput } from "@shared/checkoutCharges";
 import { D, roundCashIQD } from "@/lib/money";
-import { paymentMethodLabel } from "@/lib/paymentMethod";
+import { METHOD_LABEL, paymentMethodLabel } from "@/lib/paymentMethod";
+import { checkoutExtraTotal } from "@/components/pos/checkoutExtraAmounts";
 import { type PosPaymentLegDraft, type Receipt } from "@/components/pos/posShared";
 import { isSplitLegExternalConfirmed, parsePosLegAmountD } from "@/components/pos/posTotals";
 import type { PaymentMethod } from "./PrintPosCheckout";
@@ -23,16 +25,17 @@ export function computePrintPosSplitMetrics(params: {
           l.method === "CASH" ? sum : sum.plus(parsePosLegAmountD(l.amount)), D(0))
     : D(0);
   const splitHasCash = isSplitPayment && splitLegs.some((l) => l.method === "CASH");
+  const combinedDueD = params.chargeOnly
+    ? D(params.extraAmount ?? 0)
+    : D(params.total).plus(params.extraAmount ?? 0);
   const splitNonCashOverpay =
     isSplitPayment &&
-    (splitNonCashPaidD.gt(D(params.chargeOnly?params.extraAmount??0:params.total)) || (!splitHasCash && splitTotalPaidD.gt(D(params.chargeOnly?params.extraAmount??0:params.total))));
+    (splitNonCashPaidD.gt(combinedDueD) || (!splitHasCash && splitTotalPaidD.gt(combinedDueD)));
   const splitLegsValid =
     isSplitPayment &&
     splitLegs.length >= 2 &&
     !splitNonCashOverpay &&
-    splitLegs.every((l, index) => parsePosLegAmountD(l.amount).gt(0) && isSplitLegExternalConfirmed(l,
-          index === 0&&!params.chargeOnly ? D(params.extraAmount ?? 0) : D(0),
-        ));
+    splitLegs.every((l) => parsePosLegAmountD(l.amount).gt(0) && isSplitLegExternalConfirmed(l, D(0)));
   return {
     splitLegs,
     isSplitPayment,
@@ -142,6 +145,7 @@ export function patchPrintSplitLeg(
 export function buildPrintSplitSubmitPayload(params: {
   cart: CartLine[];
   splitLegs: PosPaymentLegDraft[];
+  extraCharges?: CheckoutChargesInput;
   total: number;
   rawTotal?: number;
   invoiceDiscount?: number;
@@ -149,45 +153,47 @@ export function buildPrintSplitSubmitPayload(params: {
   customerName?: string;
   customerPhone?: string;
 }) {
-  const { cart, splitLegs, total, rawTotal, invoiceDiscount, isReservation, customerName, customerPhone } = params;
+  const { cart, splitLegs, extraCharges, total, rawTotal, invoiceDiscount, isReservation, customerName, customerPhone } = params;
+  const extraChargeD = checkoutExtraTotal(extraCharges);
   const splitTotalPaidD = splitLegs.reduce((sum, l) => sum.plus(parsePosLegAmountD(l.amount)), D(0));
-  const splitNonCashPaidD = splitLegs.reduce(
-    (sum, l) =>
-      l.method === "CASH" ? sum : sum.plus(parsePosLegAmountD(l.amount)),
-    D(0),
-  );
-  const paid = splitTotalPaidD.toNumber();
-  const isCredit = !isReservation && paid < total;
+  const combinedTotalD = D(total).plus(extraChargeD);
   const splitMethods = new Set(splitLegs.map((l) => l.method));
   const effectiveMethod: PaymentMethod | "MIXED" =
     splitMethods.size > 1 ? "MIXED" : ((splitLegs[0]?.method as PaymentMethod | undefined) ?? "CASH");
   const allCashSplit = splitLegs.every((l) => l.method === "CASH");
   const cashTotal = allCashSplit ? roundCashIQD(total).toNumber() : total;
-  const cashFull = allCashSplit && !isCredit && !isReservation;
+  const cashCombinedD = D(cashTotal).plus(extraChargeD);
+  const cashFull = allCashSplit && !isReservation && splitTotalPaidD.gte(cashCombinedD);
+  const isCredit = !isReservation && !cashFull && splitTotalPaidD.plus(0.005).lt(combinedTotalD);
   const finalTotal = cashFull ? cashTotal : total;
-  let nonCashRemD = splitNonCashPaidD.gt(D(finalTotal)) ? D(finalTotal) : splitNonCashPaidD;
-  const cappedPaidD = splitTotalPaidD.gt(D(finalTotal)) ? D(finalTotal) : splitTotalPaidD;
-  const cashDiffD = cappedPaidD.minus(nonCashRemD);
-  let cashRemD = cashDiffD.gt(0) ? cashDiffD : D(0);
-  const receiptLegs: Receipt["paymentLegs"] = splitLegs
-    .map((l) => {
-      const rawD = parsePosLegAmountD(l.amount);
-      const netD =
-        l.method === "CASH"
-          ? rawD.gt(cashRemD)
-            ? cashRemD
-            : rawD
-          : rawD.gt(nonCashRemD)
-            ? nonCashRemD
-            : rawD;
-      if (l.method === "CASH") cashRemD = cashRemD.minus(netD);
-      else nonCashRemD = nonCashRemD.minus(netD);
-      return {
-        method: paymentMethodLabel(l.method),
-        amount: netD.toNumber(),
-        reference: l.paymentRef.trim() || null,
-      };
-    })
+  const splitPlan = allocateCombinedPaymentLegs({
+    goodsDue: finalTotal,
+    extraTotal: extraChargeD,
+    legs: splitLegs.map((l) => ({
+      ...l,
+      amount: parsePosLegAmountD(l.amount).toFixed(2),
+    })),
+  });
+  const upfrontGoodsD = D(splitPlan.split.upfrontGoods);
+  const upfrontExtraD = D(splitPlan.split.upfrontExtra);
+  const goodsPaidNum = upfrontGoodsD.toNumber();
+  const isZeroUpfront = goodsPaidNum <= 0 && upfrontExtraD.lte(0);
+  const paymentMode: "COD" | "CREDIT" | "PREPAID" = isReservation
+    ? "COD"
+    : isCredit
+      ? "CREDIT"
+      : "PREPAID";
+  const methodLabel = isZeroUpfront
+    ? isReservation
+      ? "دفع عند الاستلام (COD)"
+      : "آجل"
+    : METHOD_LABEL[effectiveMethod];
+  const receiptLegs: Receipt["paymentLegs"] = splitPlan.goodsLegs
+    .map((l) => ({
+      method: paymentMethodLabel(l.method),
+      amount: D(l.amount).toNumber(),
+      reference: l.paymentRef.trim() || null,
+    }))
     .filter((l) => l.amount > 0);
   const pendingSnapshot = {
     customerPhone,
@@ -200,19 +206,21 @@ export function buildPrintSplitSubmitPayload(params: {
     })),
     customerName,
     method: effectiveMethod,
+    methodLabel,
+    paymentMode,
     paymentLegs: receiptLegs,
     cashTotal: finalTotal,
     rawTotal: rawTotal ?? total,
     ...(invoiceDiscount && invoiceDiscount > 0 ? { invoiceDiscount } : {}),
     cashRounding: cashFull ? cashTotal - total : 0,
-    received: isReservation || isCredit ? paid : finalTotal,
-    change: isReservation || isCredit ? 0 : Math.max(0, paid - finalTotal),
-    credit: isReservation || isCredit ? Math.max(0, total - paid) : 0,
+    received: isReservation || isCredit ? goodsPaidNum : finalTotal,
+    change: isReservation || isCredit ? 0 : D(splitPlan.split.changeAmount).toNumber(),
+    credit: isReservation || isCredit ? Math.max(0, finalTotal - goodsPaidNum) : 0,
     isCredit: Boolean(isCredit || isReservation),
   };
   const splitDeviceId = splitLegs.find((l) => l.method !== "CASH")?.externalPayment?.deviceId;
-  const paymentsPayload = splitLegs.map((l) => ({
-    amount: parsePosLegAmountD(l.amount).toFixed(2),
+  const paymentsPayload = splitPlan.goodsLegs.map((l) => ({
+    amount: l.amount,
     method: l.method,
     ...(l.method !== "CASH"
       ? {
@@ -224,6 +232,8 @@ export function buildPrintSplitSubmitPayload(params: {
   return {
     isCredit,
     cashFull,
+    upfrontExtraD,
+    chargePayments: splitPlan.chargePayments,
     pendingSnapshot,
     splitDeviceId,
     paymentsPayload,

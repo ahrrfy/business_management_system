@@ -217,6 +217,7 @@ export const fulfillmentCharges = mysqlTable(
     id: id("id").autoincrement().primaryKey(),
     branchId: id("branchId").notNull(),
     requestId: id("requestId"),
+    invoiceId: id("invoiceId"),
     customerId: id("customerId"),
     category: mysqlEnum("category", FULFILLMENT_CHARGE_CATEGORIES).notNull(),
     status: mysqlEnum("status", FULFILLMENT_CHARGE_STATUSES)
@@ -251,6 +252,7 @@ export const fulfillmentCharges = mysqlTable(
     requestUq: unique("uq_fc_key").on(t.branchId, t.clientRequestId),
     scopeIdx: index("idx_fc_scope").on(t.branchId, t.status, t.createdAt),
     requestIdx: index("idx_fc_request").on(t.requestId),
+    invoiceIdx: index("idx_fc_invoice").on(t.invoiceId),
     customerIdx: index("idx_fc_customer").on(t.customerId),
     branchFk: foreignKey({
       name: "fk_fc_branch",
@@ -261,6 +263,11 @@ export const fulfillmentCharges = mysqlTable(
       name: "fk_fc_request",
       columns: [t.requestId],
       foreignColumns: [fulfillmentRequests.id],
+    }),
+    invoiceFk: foreignKey({
+      name: "fk_fc_invoice",
+      columns: [t.invoiceId],
+      foreignColumns: [invoices.id],
     }),
     customerFk: foreignKey({
       name: "fk_fc_customer",
@@ -312,7 +319,7 @@ export const fulfillmentCharges = mysqlTable(
     ),
     customerCheck: check(
       "chk_fc_customer",
-      sql`${t.amount} = 0 OR ${t.customerId} IS NOT NULL OR (${t.category} = 'SERVICE' AND ${t.status} IN ('APPROVED','COMPLETED') AND ${t.externalCost} = 0 AND ${t.paidAmount} = ${t.amount} AND ${t.payeeSupplierId} IS NULL AND ${t.payeePartyId} IS NULL AND ${t.payeeUserId} IS NULL AND ${t.payeeName} IS NULL)`,
+      sql`${t.amount} = 0 OR ${t.customerId} IS NOT NULL OR ${t.invoiceId} IS NOT NULL OR (${t.category} = 'SERVICE' AND ${t.status} IN ('APPROVED','COMPLETED') AND ${t.externalCost} = 0 AND ${t.paidAmount} = ${t.amount} AND ${t.payeeSupplierId} IS NULL AND ${t.payeePartyId} IS NULL AND ${t.payeeUserId} IS NULL AND ${t.payeeName} IS NULL)`,
     ),
     payeeCheck: check(
       "chk_fc_payee",

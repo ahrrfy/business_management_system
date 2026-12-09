@@ -184,7 +184,7 @@ export function PrintBottomToolbar({
 
   const hasCustomerInfo =
     customerId != null || contactName.trim().length > 0 || contactPhone.trim().length > 0;
-  const canReserve = cartLen > 0 && !hasZeroLine && hasCustomerInfo && !editingInvoice && (!splitMode || splitLegsValid);
+  const canReserve = cartLen > 0 && !hasZeroLine && hasCustomerInfo && !editingInvoice && !splitMode;
   const effectiveExtConfirmed = payInput.trim() === "" ? externalFullPaymentConfirmed : externalPaymentConfirmed;
   const canPay =
     cartLen > 0 &&
@@ -648,7 +648,7 @@ export function PrintBottomToolbar({
                       ? "أكمل مرجع البطاقة وتأكيده"
                       : editingInvoice
                         ? "اعتماد الفاتورة البديلة المعدلة وإغلاق السابقة"
-                        : `حفظ الفاتورة وطباعة (F4) — ${fmt(total)} د.ع`
+                        : `حفظ الفاتورة وطباعة (F4) — ${fmt(grandDue)} د.ع`
           }
           style={{
             display: "inline-flex",

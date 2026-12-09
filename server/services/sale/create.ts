@@ -438,6 +438,7 @@ async function createSaleInTxInner(
   const {
     paymentMode: _fingerprintExcludedPaymentMode,
     priceApprovedBy: _fingerprintExcludedPriceApprovedBy,
+    extraChargeExposure: _fingerprintExcludedExtraChargeExposure,
     ...fingerprintInput
   } = input;
   const requestFingerprint = input.clientRequestId
@@ -2511,10 +2512,17 @@ async function createSaleInTxInner(
     : totalTenderedD;
   const newMoneyD = round2(paidNow.minus(preCollectedD));
   const unpaid = effectiveTotalD.minus(paidNow);
+  const extraNewServiceUnpaid = round2(
+    money(input.extraChargeExposure?.newServiceUnpaid ?? "0"),
+  );
+  const extraTotalUnpaid = round2(
+    money(input.extraChargeExposure?.totalUnpaid ?? "0"),
+  );
+  const cumulativeCreditExposure = round2(unpaid.plus(extraNewServiceUnpaid));
   // ش٧ (قرار المالك ٦/٨): متبقّي فاتورة التوصيل COD ليس بيعاً آجلاً على زبونٍ عابر — إنّه
   // **عهدةٌ على المندوب** تُرفع في نفس المعاملة (dispatchInvoiceInTx). الاستثناء محصورٌ
   // بالعلم الداخليّ الذي ترفعه الخدمةُ المُسنِدة وحدها؛ حدّ ائتمان العميل المسجَّل يبقى نافذاً.
-  if (unpaid.gt(0) && !input.customerId && !input.codDispatchPending) {
+  if (cumulativeCreditExposure.gt(0) && !input.customerId && !input.codDispatchPending) {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: "البيع الآجل يتطلب عميلاً محدداً",
@@ -2528,11 +2536,11 @@ async function createSaleInTxInner(
   // الاستقبال/التنفيذ من فحص السقف/الموافقة. الدَّين يُرحَّل ذمّةً كاملة على العميل (AR) لكنه لا
   // يُرفض — يُرخَّى الحاجز لا التسجيل. مؤقّتٌ وينتهي بانتهاء النافذة (البيع الآجل يظلّ يتطلّب عميلاً).
   const receptionDeferredWaiver =
-    unpaid.gt(0) &&
+    cumulativeCreditExposure.gt(0) &&
     !!input.customerId &&
     input.receptionDeferredAuthorized === true;
   const openingCreditWaiver =
-    unpaid.gt(0) &&
+    cumulativeCreditExposure.gt(0) &&
     !!input.customerId &&
     !input.allowNegativeStock &&
     input.codDispatchPending !== true && // COD يبقى محكوماً بحدّ ائتمان العميل المسجَّل (main).
@@ -2573,7 +2581,7 @@ async function createSaleInTxInner(
       },
       "sale: إعفاء حدّ الائتمان أثناء وضع الافتتاح — الذمّة تُرحَّل على العميل كاملةً",
     );
-  } else if (unpaid.gt(0) && input.customerId) {
+  } else if (cumulativeCreditExposure.gt(0) && input.customerId) {
     if (input.creditApproved) {
       if (!input.creditApprovalId && !input.managerOverrideByUserId) {
         throw new TRPCError({
@@ -2583,13 +2591,13 @@ async function createSaleInTxInner(
         });
       }
       if (!effectiveApprovalId && input.managerOverrideByUserId) {
-        // تَنشئ Approval تلقائياً، مرتبطة بهذا العميل + سقف=unpaid (تماماً)، single-use.
+        // تَنشئ Approval تلقائياً، مرتبطة بهذا العميل + سقف=cumulativeCreditExposure (تماماً)، single-use.
         const created = await (
           await import("../creditApprovalService")
         ).createApproval(tx, {
           customerId: input.customerId,
           branchId: input.branchId,
-          maxAmount: unpaid.toFixed(2),
+          maxAmount: cumulativeCreditExposure.toFixed(2),
           approvedBy: input.managerOverrideByUserId,
           ttlMinutes: 5,
           notes: "manager-verified override via sale router (auto-generated)",
@@ -2601,7 +2609,7 @@ async function createSaleInTxInner(
         tx,
         effectiveApprovalId!,
         input.customerId,
-        unpaid,
+        cumulativeCreditExposure,
         {
           branchId: input.branchId,
           consumerUserId: actor.userId,
@@ -2626,7 +2634,7 @@ async function createSaleInTxInner(
           !creditApproverAuthority.isOwner &&
           explicitApproverCaps?.maxCreditSaleLimitIqd !== undefined &&
           !isCreditSaleWithinCap(
-            toDbMoney(unpaid),
+            toDbMoney(cumulativeCreditExposure),
             explicitApproverCaps,
           )
         ) {
@@ -2634,7 +2642,7 @@ async function createSaleInTxInner(
             code: input.offlineCapture ? "PRECONDITION_FAILED" : "FORBIDDEN",
             message: appErrorMessage({
               what: "مبلغ البيع الاجل يتجاوز سقف المدير المعتمد",
-              why: `الذمة المتبقية (${unpaid.toFixed(2)} د.ع) تتجاوز سقف البيع الاجل المسموح للمدير المعتمد (${explicitApproverCaps.maxCreditSaleLimitIqd ?? "0.00"} د.ع)`,
+              why: `الذمة المتبقية (${cumulativeCreditExposure.toFixed(2)} د.ع) تتجاوز سقف البيع الاجل المسموح للمدير المعتمد (${explicitApproverCaps.maxCreditSaleLimitIqd ?? "0.00"} د.ع)`,
               doThis: "اطلب اعتماد مالك او مدير بسقف ائتماني اعلى او حصل فرقا نقديا يغطي التجاوز",
             }),
           });
@@ -2651,13 +2659,16 @@ async function createSaleInTxInner(
         sellerAuthority &&
         !sellerAuthority.isOwner &&
         explicitSellerCaps?.maxCreditSaleLimitIqd !== undefined &&
-        !isCreditSaleWithinCap(toDbMoney(unpaid), explicitSellerCaps)
+        !isCreditSaleWithinCap(
+          toDbMoney(cumulativeCreditExposure),
+          explicitSellerCaps,
+        )
       ) {
         throw new TRPCError({
           code: input.offlineCapture ? "PRECONDITION_FAILED" : "FORBIDDEN",
           message: appErrorMessage({
             what: "البيع الاجل يتجاوز السقف التشغيلي — يتطلب موافقة مدير",
-            why: `الذمة المتبقية (${unpaid.toFixed(2)} د.ع) تتجاوز سقف البيع الاجل المسموح لحسابك (${explicitSellerCaps.maxCreditSaleLimitIqd ?? "0.00"} د.ع)`,
+            why: `الذمة المتبقية (${cumulativeCreditExposure.toFixed(2)} د.ع) تتجاوز سقف البيع الاجل المسموح لحسابك (${explicitSellerCaps.maxCreditSaleLimitIqd ?? "0.00"} د.ع)`,
             doThis: "اطلب موافقة مدير يملك سقف بيع اجل كافيا او حصل كامل قيمة الفاتورة نقدا",
           }),
         });
@@ -2667,7 +2678,7 @@ async function createSaleInTxInner(
       await assertCreditLimit(
         tx,
         input.customerId,
-        unpaid,
+        cumulativeCreditExposure,
         input.branchId,
         input.paymentMode ?? undefined,
       );
@@ -2747,7 +2758,7 @@ async function createSaleInTxInner(
     // (لا متبقٍّ تحمله الإرساليّة، ومنه فاتورةُ المطبعة المدفوعة في السلّة المختلطة) هو PREPAID لا COD.
     // نشتقّه من وجود متبقٍّ فعليّ لا من وجود التوصيل وحده (`withDeliveryDefaults` يختمه COD تفاؤلياً).
     paymentMode:
-      input.paymentMode === "COD" && unpaid.lte(0)
+      input.paymentMode === "COD" && unpaid.lte(0) && !extraTotalUnpaid.gt(0)
         ? "PREPAID"
         : (input.paymentMode ?? "PREPAID"),
     paymentDate: paidNow.gt(0) ? new Date() : null,
@@ -3492,6 +3503,7 @@ async function createSaleInTxInner(
         deliveryAddress: input.delivery.address ?? null,
         governorate: input.delivery.governorate ?? null,
         externalTrackingRef: input.delivery.externalTrackingRef ?? null,
+        extraChargeUnpaid: input.extraChargeExposure?.totalUnpaid ?? null,
         clientRequestId: input.clientRequestId
           ? `${input.clientRequestId}-dispatch`
           : null,

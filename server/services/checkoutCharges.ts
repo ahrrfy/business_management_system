@@ -1,6 +1,13 @@
 import { z } from "zod";
-import { and, eq, gt, inArray } from "drizzle-orm";
-import { receipts,invoices } from "../../drizzle/schema";
+import { and, desc, eq, gt, inArray, notInArray } from "drizzle-orm";
+import {
+  auditLogs,
+  deliveryConsignments,
+  deliveryEvents,
+  invoices,
+  receipts,
+  workOrderEvents,
+} from "../../drizzle/schema";
 import { fulfillmentCharges } from "../../drizzle/fulfillmentSchema";
 import type { FulfillmentCharge } from "../../drizzle/fulfillmentSchema";
 import { positiveMoneyString } from "../lib/schemas";
@@ -14,12 +21,19 @@ import type {
   CheckoutChargesResult,
   CheckoutReceiptAllocation,
 } from "../../shared/checkoutCharges";
+export type ExtraChargeExposure = {
+  totalUnpaid: string;
+  newServiceUnpaid: string;
+};
+import { logAuditTx } from "./auditService";
 import { money, toDbMoney } from "./money";
 import {
+  chargeRemaining,
   createCheckoutServicesInTx,
   lockCheckoutChargeAllocationsTx,
   collectCheckoutChargePortionTx,
 } from "./fulfillment/charges";
+import { appendDeliveryEvent } from "./delivery/lifecycle";
 import {
   fulfillmentError,
   fulfillmentMutationContext,
@@ -53,13 +67,25 @@ export function checkoutAllocationReferences(tx:Tx,actor:Actor,input:CheckoutCom
 export async function readCheckoutChargesMetadataTx(tx:Tx,input:{branchId:number;clientRequestId:string},actor:Actor,authorityPath:CheckoutAuthorityPath="workOrders.receptionCheckout"):Promise<Partial<CheckoutChargesResult>>{
   await assertCheckoutAuthorityTx(tx,actor,authorityPath);assertFulfillmentBranch(actor,input.branchId);
   const ref=await findIdempotentRefId(tx,`fulfillment.checkout.PRINT_POS.${input.branchId}`,input.clientRequestId);
-  if(!ref)return {};
-  const [receipt]=await tx.select().from(receipts).where(and(eq(receipts.id,ref),eq(receipts.branchId,input.branchId))).limit(1);
-  let saved:{checkoutResult?:CheckoutChargesResult}|null=null;
-  try{saved=receipt?.internalNote?JSON.parse(receipt.internalNote):null;}catch{throw fulfillmentError("دليل استرجاع تخصيص الأجور غير صالح؛ راجع الإيصال الأصلي","CONFLICT");}
-  if(!saved?.checkoutResult)throw fulfillmentError("إيصال التثبيت الأصلي لا يحمل تخصيصات الأجور المحفوظة","CONFLICT");
-  const {checkoutReceipts,checkoutPaymentSummary,chargeAllocations}=saved.checkoutResult;
-  return {checkoutReceipts,checkoutPaymentSummary,chargeAllocations};
+  if(ref){
+    const [receipt]=await tx.select().from(receipts).where(and(eq(receipts.id,ref),eq(receipts.branchId,input.branchId))).limit(1);
+    let saved:{checkoutResult?:CheckoutChargesResult}|null=null;
+    try{saved=receipt?.internalNote?JSON.parse(receipt.internalNote):null;}catch{throw fulfillmentError("دليل استرجاع تخصيص الأجور غير صالح؛ راجع الإيصال الأصلي","CONFLICT");}
+    if(!saved?.checkoutResult)throw fulfillmentError("إيصال التثبيت الأصلي لا يحمل تخصيصات الأجور المحفوظة","CONFLICT");
+    const {checkoutReceipts,checkoutPaymentSummary,chargeAllocations}=saved.checkoutResult;
+    return {checkoutReceipts,checkoutPaymentSummary,chargeAllocations};
+  }
+  const deferredRef=await findIdempotentRefId(tx,`fulfillment.checkout.deferred.PRINT_POS.${input.branchId}`,input.clientRequestId);
+  if(!deferredRef)return {};
+  return {
+    checkoutReceipts: [],
+    checkoutPaymentSummary: {
+      tenderedAmount: "0.00",
+      appliedAmount: "0.00",
+      changeAmount: "0.00",
+    },
+    chargeAllocations: [],
+  };
 }
 export const checkoutChargeOptionsSchema = z.object({
   branchId: z.number().int().positive(),
@@ -208,6 +234,10 @@ export type CheckoutCompositionInput = CheckoutChargesInput & {
   deviceId?: string | null;
   payment?: Leg | null;
   payments?: Leg[] | null;
+  paymentMode?: string | null;
+  isReservation?: boolean | null;
+  deferredDirect?: boolean | null;
+  delivery?: unknown;
   deliveryFeeHeld?: string | null;
   deliveryFeeTender?: {
     method: string;
@@ -235,7 +265,15 @@ export async function composeCheckoutChargesInTx<T>(
     payment?: Leg | null;
     payments?: Leg[] | null;
     deliveryFeeTender?: CheckoutCompositionInput["deliveryFeeTender"];
-  },proof:CheckoutAllocationProof) => Promise<{ result: T; receiptIds: number[];receiptAllocations?:Array<{receiptId:number;paymentIndex:number;kind?:CheckoutReceiptAllocation["kind"]}> }>,
+    extraChargeExposure?: ExtraChargeExposure | null;
+  },proof:CheckoutAllocationProof) => Promise<{
+    result: T;
+    receiptIds: number[];
+    invoiceId?: number | null;
+    workOrderId?: number | null;
+    workOrderIds?: number[] | null;
+    receiptAllocations?: Array<{receiptId:number;paymentIndex:number;kind?:CheckoutReceiptAllocation["kind"]}>;
+  }>,
   authorityPath: CheckoutAuthorityPath = channel === "PRINT_POS"
     ? "printPos.createSale"
     : "sales.create",
@@ -277,6 +315,75 @@ export async function composeCheckoutChargesInTx<T>(
     return { ...saved, result:saved.result&&typeof saved.result==="object"
       ? {...saved.result,idempotentReplay:true} : saved.result };
   }
+  const deferredCtx = fulfillmentMutationContext(
+    `checkout.deferred.${channel}.${input.branchId}`,
+    { clientRequestId: input.clientRequestId },
+    input,
+    actor,
+    input.branchId,
+  );
+  const deferredReplay = await findFulfillmentReplayTx(tx, deferredCtx);
+  if (deferredReplay) {
+    const [auditRow] = await tx
+      .select()
+      .from(auditLogs)
+      .where(
+        and(
+          eq(auditLogs.action, "checkoutCharges.deferred"),
+          eq(auditLogs.entityId, String(deferredReplay)),
+        ),
+      )
+      .orderBy(desc(auditLogs.id))
+      .limit(1);
+    const savedValue = auditRow?.newValue as
+      | ({
+          result?: T;
+        } & CheckoutChargesResult)
+      | null;
+    if (savedValue?.result && savedValue.checkoutPaymentSummary) {
+      return {
+        result:
+          typeof savedValue.result === "object"
+            ? { ...savedValue.result, idempotentReplay: true }
+            : savedValue.result,
+        chargeAllocations: savedValue.chargeAllocations ?? [],
+        checkoutReceipts: savedValue.checkoutReceipts ?? [],
+        checkoutPaymentSummary: savedValue.checkoutPaymentSummary,
+      };
+    }
+    const [invRow] = await tx
+      .select()
+      .from(invoices)
+      .where(eq(invoices.id, deferredReplay))
+      .limit(1);
+    if (!invRow) {
+      throw fulfillmentError(
+        "تعذر استرجاع الفاتورة المؤجلة الأصلية؛ راجع المستند ولا تكرر العملية",
+        "CONFLICT",
+      );
+    }
+    const reconstructedResult = {
+      invoiceId: invRow.id,
+      invoiceNumber: invRow.invoiceNumber,
+      total: invRow.total,
+      paidAmount: invRow.paidAmount,
+      remainingAmount: toDbMoney(
+        money(invRow.total).minus(invRow.returnedTotal).minus(invRow.paidAmount),
+      ),
+      status: invRow.status,
+      idempotentReplay: true,
+    } as unknown as T;
+    return {
+      result: reconstructedResult,
+      chargeAllocations: [],
+      checkoutReceipts: [],
+      checkoutPaymentSummary: {
+        tenderedAmount: "0.00",
+        appliedAmount: "0.00",
+        changeAmount: "0.00",
+      },
+    };
+  }
   const [priorInvoice]=await tx.select({id:invoices.id}).from(invoices).where(eq(invoices.sourceId,input.clientRequestId)).for("update").limit(1);
   if(priorInvoice)throw fulfillmentError("مفتاح العملية مرتبط بفاتورة سابقة بلا تخصيصات قبض موحدة؛ افتح مستندها ولا تسجل قبضاً جديداً على المفتاح نفسه","CONFLICT");
   const services = input.serviceCharges ?? [],
@@ -288,14 +395,19 @@ export async function composeCheckoutChargesInTx<T>(
       ? [input.payment]
       : [];
   if (
-    !legs.length ||
     legs.length > 10 ||
     new Set(extras.map((x) => x.paymentIndex)).size !== extras.length
   )
     throw fulfillmentError("حدد دفعات القبض وتخصيص أجر واحداً لكل دفعة");
-  const requested = services
-    .reduce((sum, x) => sum.plus(money(x.amount)), money("0"))
-    .plus(approved.reduce((sum, x) => sum.plus(money(x.amount)), money("0")));
+  const newServiceRequested = services.reduce(
+    (sum, x) => sum.plus(money(x.amount)),
+    money("0"),
+  );
+  const approvedRequested = approved.reduce(
+    (sum, x) => sum.plus(money(x.amount)),
+    money("0"),
+  );
+  const requested = newServiceRequested.plus(approvedRequested);
   const extraTotal = extras.reduce((sum, x) => {
     if (
       !Number.isInteger(x.paymentIndex) ||
@@ -306,10 +418,43 @@ export async function composeCheckoutChargesInTx<T>(
       throw fulfillmentError("تخصيص دفع الأجر غير صالح");
     return sum.plus(money(x.amount));
   }, money("0"));
-  if (!requested.gt(0) || !requested.eq(extraTotal))
+  for (let i = 0; i < legs.length; i++) {
+    const legCharge = extras.find((x) => x.paymentIndex === i)?.amount ?? "0";
+    if (!money(legs[i].amount).plus(legCharge).gt(0)) {
+      throw fulfillmentError("تخصيص دفع الأجر غير صالح");
+    }
+  }
+  if (!requested.gt(0) || extraTotal.gt(requested)) {
     throw fulfillmentError(
       "مجموع قبض الأجور يجب أن يساوي قيمة الخدمات والمطالبات المختارة",
     );
+  }
+  const unpaidExtra = requested.minus(extraTotal);
+  const hasDeliveryAnchor = Boolean(input.delivery);
+  const hasCodAnchor =
+    input.paymentMode === "COD" &&
+    (hasDeliveryAnchor || input.customerId != null);
+  const hasReservationAnchor = Boolean(input.isReservation);
+  const hasDeferredAnchor = Boolean(input.deferredDirect) && input.customerId != null;
+  const hasCustomerCreditAnchor =
+    input.customerId != null && input.paymentMode === "CREDIT";
+  const allowsUnpaidCharges =
+    hasDeliveryAnchor ||
+    hasCodAnchor ||
+    hasReservationAnchor ||
+    hasDeferredAnchor ||
+    hasCustomerCreditAnchor;
+  if (unpaidExtra.gt(0) && !allowsUnpaidCharges) {
+    throw fulfillmentError(
+      "مجموع قبض الأجور يجب أن يساوي قيمة الخدمات والمطالبات المختارة",
+    );
+  }
+  // Allocate upfront payment proportionally/FIFO across approved claims vs new services to compute newServiceUnpaid for credit check.
+  const upfrontPaidOnApproved = extraTotal.lt(approvedRequested)
+    ? extraTotal
+    : approvedRequested;
+  const upfrontPaidOnNewServices = extraTotal.minus(upfrontPaidOnApproved);
+  const newServiceUnpaid = newServiceRequested.minus(upfrontPaidOnNewServices);
   const approvedRows = await lockCheckoutChargeAllocationsTx(
     tx,
     {
@@ -320,6 +465,28 @@ export async function composeCheckoutChargesInTx<T>(
     },
     actor,
   );
+  const priorBoundInvoiceIds = Array.from(
+    new Set(
+      approvedRows
+        .map((r) => r.invoiceId)
+        .filter((id): id is number => id != null),
+    ),
+  );
+  if (priorBoundInvoiceIds.length) {
+    const boundInvoices = await tx
+      .select({ id: invoices.id, status: invoices.status })
+      .from(invoices)
+      .where(inArray(invoices.id, priorBoundInvoiceIds));
+    const activeBound = boundInvoices.find(
+      (inv) => !["CANCELLED", "RETURNED", "VOID"].includes(inv.status),
+    );
+    if (activeBound) {
+      throw fulfillmentError(
+        "أحد الأجور المعتمدة مرتبط بفاتورة أخرى بالفعل",
+        "CONFLICT",
+      );
+    }
+  }
   const groups = checkoutTenderGroups(input);
   const references = new Map<number, string>();
   const ids = new Set<number>();
@@ -355,19 +522,6 @@ export async function composeCheckoutChargesInTx<T>(
     );
     references.set(group.index, proof.externalReference);
   }
-  const serviceRows = services.length
-    ? await createCheckoutServicesInTx(
-        tx,
-        {
-          branchId: input.branchId,
-          customerId: input.customerId,
-          clientRequestId: input.clientRequestId,
-          services,
-          authorityPath,
-        },
-        actor,
-      )
-    : [];
   const resolvedLegs = legs.map((leg, index) => ({
     ...leg,
     reference: references.get(index) ?? leg.reference,
@@ -378,21 +532,131 @@ export async function composeCheckoutChargesInTx<T>(
         ...input.deliveryFeeTender,
         reference:
           references.get(feeIndex) ?? input.deliveryFeeTender.reference,
-        externalPaymentAttemptId: feeIndex>=0
-          ? legs[feeIndex].externalPaymentAttemptId
-          : input.deliveryFeeTender.externalPaymentAttemptId,
-        externalPaymentDeviceId:feeIndex>=0?legs[feeIndex].externalPaymentDeviceId??input.deviceId:input.deliveryFeeTender.externalPaymentDeviceId,
+        externalPaymentAttemptId:
+          feeIndex >= 0
+            ? legs[feeIndex].externalPaymentAttemptId
+            : input.deliveryFeeTender.externalPaymentAttemptId,
+        externalPaymentDeviceId:
+          feeIndex >= 0
+            ? (legs[feeIndex].externalPaymentDeviceId ?? input.deviceId)
+            : input.deliveryFeeTender.externalPaymentDeviceId,
       }
     : undefined;
-  const proof=Object.freeze({[proofMarker]:true as const});
-  activeProofs.set(proof,{tx,userId:actor.userId,branchId:input.branchId,requestId:input.clientRequestId,legsHash:proofLegsHash(input),fee:toDbMoney(money(input.deliveryFeeHeld??"0")),references:new Map(references)});
-  let goods:Awaited<ReturnType<typeof executeGoods>>;
-  try {goods=await executeGoods({
-    ...(input.payments?.length
-      ? { payments: resolvedLegs }
-      : { payment: resolvedLegs[0] }),
-    deliveryFeeTender: resolvedFee,
-  },proof);}finally{activeProofs.delete(proof);}
+  const extraChargeExposure: ExtraChargeExposure = {
+    totalUnpaid: toDbMoney(unpaidExtra),
+    newServiceUnpaid: toDbMoney(newServiceUnpaid),
+  };
+  const proof = Object.freeze({ [proofMarker]: true as const });
+  activeProofs.set(proof, {
+    tx,
+    userId: actor.userId,
+    branchId: input.branchId,
+    requestId: input.clientRequestId,
+    legsHash: proofLegsHash(input),
+    fee: toDbMoney(money(input.deliveryFeeHeld ?? "0")),
+    references: new Map(references),
+  });
+  let goods: Awaited<ReturnType<typeof executeGoods>>;
+  try {
+    goods = await executeGoods(
+      {
+        ...(input.payments?.length
+          ? { payments: resolvedLegs }
+          : resolvedLegs[0]
+            ? { payment: resolvedLegs[0] }
+            : {}),
+        deliveryFeeTender: resolvedFee,
+        extraChargeExposure,
+      },
+      proof,
+    );
+  } finally {
+    activeProofs.delete(proof);
+  }
+  const resultRecord =
+    goods.result && typeof goods.result === "object"
+      ? (goods.result as Record<string, unknown>)
+      : null;
+  const carrierInvoiceId =
+    goods.invoiceId ??
+    (typeof resultRecord?.invoiceId === "number"
+      ? (resultRecord.invoiceId as number)
+      : null);
+  const carrierWorkOrderId =
+    goods.workOrderId ??
+    (typeof resultRecord?.workOrderId === "number"
+      ? (resultRecord.workOrderId as number)
+      : null);
+  const carrierWorkOrderIds = goods.workOrderIds?.length
+    ? goods.workOrderIds
+    : carrierWorkOrderId != null
+      ? [carrierWorkOrderId]
+      : [];
+  const primaryWorkOrderId = carrierWorkOrderId ?? carrierWorkOrderIds[0] ?? null;
+  if (unpaidExtra.gt(0) && !input.customerId && carrierInvoiceId == null) {
+    throw fulfillmentError(
+      "الأجر غير المدفوع للزبون العابر يحتاج فاتورة مرتبطة أو عميلاً مسجلاً",
+    );
+  }
+  const isImmediateGuest = input.customerId == null && unpaidExtra.isZero();
+  const serviceRows = services.length
+    ? await createCheckoutServicesInTx(
+        tx,
+        {
+          branchId: input.branchId,
+          customerId: input.customerId,
+          invoiceId: carrierInvoiceId,
+          immediateGuest: isImmediateGuest,
+          clientRequestId: input.clientRequestId,
+          services,
+          authorityPath,
+        },
+        actor,
+      )
+    : [];
+  const boundApprovedRows: FulfillmentCharge[] = [];
+  for (const row of approvedRows) {
+    if (carrierInvoiceId != null && row.invoiceId !== carrierInvoiceId) {
+      const nextVersion = row.version + 1;
+      await tx
+        .update(fulfillmentCharges)
+        .set({
+          invoiceId: carrierInvoiceId,
+          version: nextVersion,
+        })
+        .where(eq(fulfillmentCharges.id, row.id));
+      boundApprovedRows.push({
+        ...row,
+        invoiceId: carrierInvoiceId,
+        version: nextVersion,
+      });
+    } else {
+      boundApprovedRows.push(row);
+    }
+  }
+  if (
+    carrierInvoiceId == null &&
+    primaryWorkOrderId != null &&
+    (serviceRows.length > 0 || boundApprovedRows.length > 0)
+  ) {
+    const linkedChargeIds = Array.from(
+      new Set([
+        ...serviceRows.map((r) => r.id),
+        ...boundApprovedRows.map((r) => r.id),
+      ]),
+    );
+    await tx.insert(workOrderEvents).values({
+      eventKey: `WO:${primaryWorkOrderId}:CHECKOUT_CHARGES_LINKED:${ctx.sourceHash.slice(0, 24)}`,
+      workOrderId: primaryWorkOrderId,
+      eventType: "CHECKOUT_CHARGES_LINKED",
+      payload: {
+        chargeIds: linkedChargeIds,
+        workOrderIds: carrierWorkOrderIds,
+      } as never,
+      actorUserId: actor.userId,
+      branchId: input.branchId,
+    });
+  }
   const rawReceipts = goods.receiptIds.length
     ? await tx
         .select()
@@ -404,10 +668,25 @@ export async function composeCheckoutChargesInTx<T>(
   let legIndex = 0;
   for (const receipt of rawReceipts) {
     const fee = receipt.referenceNumber?.startsWith("DLV-FEE-") === true;
-    const mapped=goods.receiptAllocations?.find(row=>row.receiptId===receipt.id);
-    if(goods.receiptAllocations&&!mapped)throw fulfillmentError("إيصال طلب الاستقبال غير موجود في تخصيص الدفعات الحقيقي");
-    if(!receipt.branchId||receipt.branchId!==input.branchId||receipt.createdBy!==actor.userId||receipt.direction!=="IN"||receipt.status!=="COMPLETED"||receipt.approvalStatus!=="APPROVED")throw fulfillmentError("مصدر إيصال القبض لا يطابق الفرع والفاعل الحاليين");
-    if (!fee&&!mapped) {
+    const mapped = goods.receiptAllocations?.find(
+      (row) => row.receiptId === receipt.id,
+    );
+    if (goods.receiptAllocations && !mapped)
+      throw fulfillmentError(
+        "إيصال طلب الاستقبال غير موجود في تخصيص الدفعات الحقيقي",
+      );
+    if (
+      !receipt.branchId ||
+      receipt.branchId !== input.branchId ||
+      receipt.createdBy !== actor.userId ||
+      receipt.direction !== "IN" ||
+      receipt.status !== "COMPLETED" ||
+      receipt.approvalStatus !== "APPROVED"
+    )
+      throw fulfillmentError(
+        "مصدر إيصال القبض لا يطابق الفرع والفاعل الحاليين",
+      );
+    if (!fee && !mapped) {
       while (
         legIndex < legs.length &&
         (!money(legs[legIndex].amount).gt(0) ||
@@ -419,27 +698,28 @@ export async function composeCheckoutChargesInTx<T>(
     }
     checkoutReceipts.push({
       receiptId: receipt.id,
-      paymentIndex:mapped?.paymentIndex??(fee ? feeIndex : legIndex++),
+      paymentIndex: mapped?.paymentIndex ?? (fee ? feeIndex : legIndex++),
       method: receipt.paymentMethod,
       amount: receipt.amount,
       reference: receipt.referenceNumber,
-      kind:mapped?.kind??(fee ? "HELD_DELIVERY" : "GOODS"),
+      kind: mapped?.kind ?? (fee ? "HELD_DELIVERY" : "GOODS"),
     });
   }
+  // Collect approved claims before new services so upfront collection matches newServiceUnpaid computation.
   const pending: Array<{
     row: FulfillmentCharge;
     remaining: ReturnType<typeof money>;
     immediateGuest: boolean;
   }> = [
-    ...serviceRows.map((row) => ({
-      row,
-      remaining: money(row.amount),
-      immediateGuest: row.customerId == null,
-    })),
-    ...approvedRows.map((row) => ({
+    ...boundApprovedRows.map((row) => ({
       row,
       remaining: money(approved.find((x) => x.chargeId === row.id)!.amount),
       immediateGuest: false,
+    })),
+    ...serviceRows.map((row) => ({
+      row,
+      remaining: money(row.amount),
+      immediateGuest: isImmediateGuest,
     })),
   ];
   const chargeAllocations: CheckoutChargesResult["chargeAllocations"] = [];
@@ -472,6 +752,8 @@ export async function composeCheckoutChargesInTx<T>(
       {
         branchId: input.branchId,
         customerId: input.customerId,
+        invoiceId: carrierInvoiceId,
+        skipCounterSettlement: true,
         clientRequestId: input.clientRequestId,
         sourceHash: ctx.sourceHash,
         paymentIndex: extra.paymentIndex,
@@ -492,11 +774,65 @@ export async function composeCheckoutChargesInTx<T>(
       method: leg.method,
       amount: extra.amount,
       reference: leg.reference ?? null,
-      kind: services.length ? "SERVICE" : "CHARGE",
+      kind: serviceRows.length ? "SERVICE" : "CHARGE",
     });
   }
-  if (pending.some((x) => !x.remaining.isZero()))
+  const pendingRemaining = pending.reduce(
+    (s, x) => s.plus(x.remaining),
+    money("0"),
+  );
+  if (!pendingRemaining.eq(unpaidExtra))
     throw fulfillmentError("لم تكتمل تخصيصات قبض الأجور");
+  if (carrierInvoiceId != null && unpaidExtra.gt(0)) {
+    const [activeCn] = await tx
+      .select({ id: deliveryConsignments.id })
+      .from(deliveryConsignments)
+      .where(
+        and(
+          eq(deliveryConsignments.invoiceId, carrierInvoiceId),
+          notInArray(deliveryConsignments.parcelStatus, [
+            "CANCELLED",
+            "RETURNED",
+          ]),
+        ),
+      )
+      .orderBy(desc(deliveryConsignments.id))
+      .limit(1);
+    if (activeCn) {
+      const invoiceCharges = await tx
+        .select()
+        .from(fulfillmentCharges)
+        .where(
+          and(
+            eq(fulfillmentCharges.invoiceId, carrierInvoiceId),
+            inArray(fulfillmentCharges.status, ["APPROVED", "COMPLETED"]),
+          ),
+        );
+      const unpaidChargeIds = invoiceCharges
+        .filter((r) => money(chargeRemaining(r)).gt(0))
+        .map((r) => r.id);
+      if (unpaidChargeIds.length) {
+        const eventKey = `FULFILLMENT_CHARGES_ASSIGNED:INV:${carrierInvoiceId}`;
+        const [existingEv] = await tx
+          .select({ id: deliveryEvents.id })
+          .from(deliveryEvents)
+          .where(eq(deliveryEvents.eventKey, eventKey))
+          .limit(1);
+        if (!existingEv) {
+          await appendDeliveryEvent(tx, {
+            eventKey,
+            consignmentId: activeCn.id,
+            eventType: "FULFILLMENT_CHARGES_ASSIGNED",
+            actorUserId: actor.userId,
+            payload: {
+              invoiceIds: [carrierInvoiceId],
+              chargeIds: unpaidChargeIds,
+            },
+          });
+        }
+      }
+    }
+  }
   await verifyCheckoutProofsTx(tx, input, actor, channel, checkoutReceipts);
   const tendered = groups.reduce(
     (sum, g) => sum.plus(money(g.amount)),
@@ -519,23 +855,40 @@ export async function composeCheckoutChargesInTx<T>(
     },
   };
   const primary = checkoutReceipts[0]?.receiptId;
-  if (!primary) throw fulfillmentError("لا يوجد إيصال للقبض الموحد");
-  const [primaryRow] = await tx
-    .select({ internalNote: receipts.internalNote })
-    .from(receipts)
-    .where(eq(receipts.id, primary))
-    .limit(1);
-  let note: Record<string, unknown> = {};
-  try {
-    note = primaryRow.internalNote ? JSON.parse(primaryRow.internalNote) : {};
-  } catch {
-    throw fulfillmentError("دليل إيصال القبض الأصلي غير قابل للاسترجاع");
+  if (primary) {
+    const [primaryRow] = await tx
+      .select({ internalNote: receipts.internalNote })
+      .from(receipts)
+      .where(eq(receipts.id, primary))
+      .limit(1);
+    let note: Record<string, unknown> = {};
+    try {
+      note = primaryRow.internalNote ? JSON.parse(primaryRow.internalNote) : {};
+    } catch {
+      throw fulfillmentError("دليل إيصال القبض الأصلي غير قابل للاسترجاع");
+    }
+    await tx
+      .update(receipts)
+      .set({ internalNote: JSON.stringify({ ...note, checkoutResult: result }) })
+      .where(eq(receipts.id, primary));
+    await recordFulfillmentMutationTx(tx, ctx, primary);
+    return result;
   }
-  await tx
-    .update(receipts)
-    .set({ internalNote: JSON.stringify({ ...note, checkoutResult: result }) })
-    .where(eq(receipts.id, primary));
-  await recordFulfillmentMutationTx(tx, ctx, primary);
+  const deferredAnchorId = carrierInvoiceId ?? carrierWorkOrderId;
+  if (!deferredAnchorId) {
+    throw fulfillmentError("لا يوجد إيصال أو فاتورة للقبض الموحد");
+  }
+  await logAuditTx(
+    tx,
+    { userId: actor.userId, branchId: input.branchId },
+    {
+      action: "checkoutCharges.deferred",
+      entityType: carrierInvoiceId ? "invoice" : "workOrder",
+      entityId: deferredAnchorId,
+      newValue: result,
+    },
+  );
+  await recordFulfillmentMutationTx(tx, deferredCtx, deferredAnchorId);
   return result;
 }
 

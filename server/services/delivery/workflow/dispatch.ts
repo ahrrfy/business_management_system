@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { mysqlCodeFrom } from "@shared/errorMap.ar";
 import {
   deliveryConsignments,
@@ -56,6 +56,7 @@ import {
   createShipmentDispatchDocumentSnapshotsTx,
 } from "../documentSnapshots";
 import { loadShipmentMembersTx } from "../shipments";
+import { attachUnattachedInvoiceChargesTx } from "../../fulfillment/chargeDelivery";
 
 function validateSources(sources: WorkflowDispatchSource[]) {
   if (
@@ -612,6 +613,43 @@ export async function dispatchWorkflowBatch(
         feeCollection: input.feeCollection,
         notes: input.notes,
       };
+      const findEligibleUnlinkedInvoiceChargesTx = async (
+        invIds: number[],
+        expectedCustomerId: number | null,
+      ) => {
+        if (!invIds.length || expectedCustomerId == null) return [];
+        const invRows = await tx
+          .select({ id: invoices.id, paymentMode: invoices.paymentMode })
+          .from(invoices)
+          .where(inArray(invoices.id, invIds));
+        const collectibleInvIds = invRows
+          .filter(
+            (inv) =>
+              inv.paymentMode !== "CREDIT" ||
+              input.collectCreditOnDelivery === true,
+          )
+          .map((inv) => inv.id);
+        if (!collectibleInvIds.length) return [];
+        const candidates = await tx
+          .select()
+          .from(fulfillmentCharges)
+          .where(
+            and(
+              inArray(fulfillmentCharges.invoiceId, collectibleInvIds),
+              isNull(fulfillmentCharges.requestId),
+              inArray(fulfillmentCharges.status, ["APPROVED", "COMPLETED"]),
+            ),
+          )
+          .for("update");
+        const eligible: typeof candidates = [];
+        for (const ch of candidates) {
+          if (ch.branchId !== branchId || ch.customerId !== expectedCustomerId)
+            continue;
+          const res = await chargeDispatchEligibilityTx(tx, ch);
+          if (res.eligible) eligible.push(ch);
+        }
+        return eligible;
+      };
       let request;
       let requestAuthority: WorkflowRequestCompositionAuthority;
       const requestId = first.relations.fulfillmentRequestId;
@@ -703,6 +741,17 @@ export async function dispatchWorkflowBatch(
             ),
           )
           .for("update");
+        const unlinkedInvoiceCharges =
+          await findEligibleUnlinkedInvoiceChargesTx(
+            items.flatMap((r) => (r.invoiceId != null ? [r.invoiceId] : [])),
+            existing.customerId ?? null,
+          );
+        const allChargeIds = Array.from(
+          new Set([
+            ...currentCharges.map((row) => row.id),
+            ...unlinkedInvoiceCharges.map((row) => row.id),
+          ]),
+        );
         requestAuthority = await authorizeWorkflowRequestCompositionTx(
           tx,
           auth.actor,
@@ -710,7 +759,7 @@ export async function dispatchWorkflowBatch(
             fields: { ...fields, sources: compositionSources },
             nativePaths,
             requestId,
-            chargeIds: currentCharges.map((row) => row.id),
+            chargeIds: allChargeIds,
           },
         );
         request = await updateFulfillmentRequestInTx(
@@ -729,6 +778,19 @@ export async function dispatchWorkflowBatch(
           auth.actor,
           requestAuthority,
         );
+        for (const ch of unlinkedInvoiceCharges) {
+          await tx
+            .update(fulfillmentCharges)
+            .set({ requestId: request.id, version: ch.version + 1 })
+            .where(eq(fulfillmentCharges.id, ch.id));
+          await logAuditTx(tx, auth.actor, {
+            action: "fulfillment.charge.linkDelivery",
+            entityType: "fulfillmentCharge",
+            entityId: ch.id,
+            oldValue: { requestId: null, version: ch.version },
+            newValue: { requestId: request.id, version: ch.version + 1 },
+          });
+        }
       } else {
         const sources = preview.sources
           .filter((p) => p.source.kind !== "charge")
@@ -743,6 +805,22 @@ export async function dispatchWorkflowBatch(
           throw fulfillmentError(
             "المصدر يحتاج طلب تجهيز قائماً أو مسار إسناده الأصلي",
           );
+        const explicitChargeIds = preview.sources
+          .filter((source) => source.source.kind === "charge")
+          .map((source) => source.source.id);
+        const unlinkedInvoiceCharges =
+          await findEligibleUnlinkedInvoiceChargesTx(
+            sources.flatMap((s) =>
+              s && "invoiceId" in s && s.invoiceId != null ? [s.invoiceId] : [],
+            ),
+            first.recipient.customerId ?? null,
+          );
+        const allChargeIds = Array.from(
+          new Set([
+            ...explicitChargeIds,
+            ...unlinkedInvoiceCharges.map((c) => c.id),
+          ]),
+        );
         requestAuthority = await authorizeWorkflowRequestCompositionTx(
           tx,
           auth.actor,
@@ -752,9 +830,7 @@ export async function dispatchWorkflowBatch(
               sources: sources.filter((source) => source != null),
             },
             nativePaths,
-            chargeIds: preview.sources
-              .filter((source) => source.source.kind === "charge")
-              .map((source) => source.source.id),
+            chargeIds: allChargeIds,
           },
         );
         request = await createFulfillmentRequestInTx(
@@ -767,13 +843,17 @@ export async function dispatchWorkflowBatch(
           auth.actor,
           requestAuthority,
         );
-        for (const source of preview.sources.filter(
-          (p) => p.source.kind === "charge",
-        )) {
+        const linkChargeIds = Array.from(
+          new Set([
+            ...explicitChargeIds,
+            ...unlinkedInvoiceCharges.map((c) => c.id),
+          ]),
+        );
+        for (const chargeId of linkChargeIds) {
           const [charge] = await tx
             .select()
             .from(fulfillmentCharges)
-            .where(eq(fulfillmentCharges.id, source.source.id))
+            .where(eq(fulfillmentCharges.id, chargeId))
             .for("update")
             .limit(1);
           if (
@@ -817,6 +897,9 @@ export async function dispatchWorkflowBatch(
         auth.actor,
         requestAuthority,
       );
+      for (const member of await loadShipmentMembersTx(tx, released.consignmentId)) {
+        await attachUnattachedInvoiceChargesTx(tx, Number(member.id), auth.actor);
+      }
       await recordFulfillmentMutationTx(tx, context, released.consignmentId);
       return resultTx(
         tx,

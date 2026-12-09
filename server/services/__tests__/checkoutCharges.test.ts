@@ -121,7 +121,7 @@ describe("actual cashier checkout charges",()=>{
     const rows=await db().select().from(s.receipts);expect(rows).toHaveLength(2);
     expect(rows.find(row=>row.paymentMethod==="CARD")).toMatchObject({amount:"1500.00",cashBucket:null});
     expect(rows.find(row=>row.paymentMethod==="CASH")).toMatchObject({amount:"1500.00",cashBucket:"DRAWER"});
-    const replay=await createChargeOnlyCheckout(payload,actor,channel);expect(replay).toMatchObject(result);expect(replay.idempotentReplay).toBe(true);
+    const replay=await createChargeOnlyCheckout(payload,actor,channel);expect(replay).toMatchObject({mode:result.mode,recoveryToken:result.recoveryToken,checkoutReceipts:result.checkoutReceipts});expect((replay as {idempotentReplay?:boolean}).idempotentReplay).toBe(true);
     await expect(createChargeOnlyCheckout({...payload,clientRequestId:key()},actor,channel)).rejects.toThrow();
     expect(await db().select().from(s.receipts)).toHaveLength(2);
     expect(await db().select().from(s.invoices)).toHaveLength(0);expect(await db().select().from(s.inventoryMovements)).toHaveLength(0);
@@ -159,5 +159,32 @@ describe("actual cashier checkout charges",()=>{
     const result=await refundFulfillmentCharge({...refund,reference:key()},manager);
     const receipt=(await db().select().from(s.receipts).where(eq(s.receipts.id,result.receiptId)))[0];expect(receipt.paymentMethod).toBe("CARD");expect(receipt.cashBucket).toBeNull();
     await expect(refundFulfillmentCharge({...refund,clientRequestId:key(),expectedVersion:row.version+1,reference:key()},manager)).rejects.toThrow();
+  });
+  it("zero-upfront COD POS delivery includes unpaid extra charges in codAmount with 0 drawer cash and idempotent deferred replay",async()=>{
+    const codPayload:ConfirmedPosSaleInput={branchId:1,shiftId:1,deviceId:device,sourceType:"POS",clientRequestId:key(),paymentMode:"COD",lines:[{variantId:1,productUnitId:1,quantity:"1"}],serviceCharges:[{description:"سحب ورق صور",amount:"45000"}],delivery:{partyId,assignedUserId:3,fee:"2000",feeCollection:"COURIER",recipientName:"Buyer",recipientPhone:"07700000000",address:"Baghdad"}};
+    await db().update(s.users).set({operationalCaps:{maxServiceChargeAmountIqd:"100000"}}).where(eq(s.users.id,1));
+    const res=await createConfirmedPosSale(codPayload,actor);
+    expect(res.checkoutReceipts).toEqual([]);
+    expect(res.checkoutPaymentSummary).toEqual({tenderedAmount:"0.00",appliedAmount:"0.00",changeAmount:"0.00"});
+    const [cn]=await db().select().from(s.deliveryConsignments).where(eq(s.deliveryConsignments.invoiceId,res.invoiceId));
+    expect(cn.codAmount).toBe("95000.00");
+    const [charge]=await db().select().from(fulfillmentCharges).where(eq(fulfillmentCharges.invoiceId,res.invoiceId));
+    expect(charge.paidAmount).toBe("0.00");
+    expect(await db().select().from(s.receipts)).toHaveLength(0);
+    const replay=await createConfirmedPosSale(codPayload,actor);
+    expect(replay.invoiceId).toBe(res.invoiceId);
+    expect(await db().select().from(fulfillmentCharges)).toHaveLength(1);
+  });
+  it("proportional partial-upfront COD splits payment across goods and extra charges with exact codAmount remainder",async()=>{
+    await db().update(s.users).set({operationalCaps:{maxServiceChargeAmountIqd:"100000"}}).where(eq(s.users.id,1));
+    const partialPayload:ConfirmedPosSaleInput={branchId:1,shiftId:1,deviceId:device,sourceType:"POS",clientRequestId:key(),paymentMode:"COD",lines:[{variantId:1,productUnitId:1,quantity:"1"}],payment:{method:"CASH",amount:"19000"},serviceCharges:[{description:"تغليف",amount:"45000"}],chargePayments:[{paymentIndex:0,amount:"9000"}],delivery:{partyId,assignedUserId:3,fee:"2000",feeCollection:"COURIER",recipientName:"Buyer",recipientPhone:"07700000000",address:"Baghdad"}};
+    const res=await createConfirmedPosSale(partialPayload,actor);
+    expect(res.checkoutPaymentSummary?.appliedAmount).toBe("28000.00");
+    const [inv]=await db().select().from(s.invoices).where(eq(s.invoices.id,res.invoiceId));
+    expect(inv.paidAmount).toBe("19000.00");
+    const [charge]=await db().select().from(fulfillmentCharges).where(eq(fulfillmentCharges.invoiceId,res.invoiceId));
+    expect(charge.paidAmount).toBe("9000.00");
+    const [cn]=await db().select().from(s.deliveryConsignments).where(eq(s.deliveryConsignments.invoiceId,res.invoiceId));
+    expect(cn.codAmount).toBe("67000.00");
   });
 });

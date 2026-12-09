@@ -223,4 +223,82 @@ describe("كاشير الاستقبال — عقود الدفع عند الاس�
     expect(materialized.delivery?.partyId).toBe(3);
     expect(materialized.deferredDirect).toBeUndefined();
   });
+
+  it("لا يرسل chargePayments أو payments وهمية عند الدفع عند الاستلام بأجور إضافية مع صفر مدفوع الآن", () => {
+    const res = buildReceptionCheckoutPayload(
+      makeBasePayloadArgs({
+        checkoutCharges: {
+          serviceCharges: [{ description: "سحب ورق صور عدد 30", amount: "45000.00" }],
+        },
+        upfrontExtraAmount: "0.00",
+        effectiveGrandD: D("45000.00"),
+        regularSumRawD: D("45000.00"),
+        appliedPaidD: D("0.00"),
+        orderDelivery: {
+          partyId: 2,
+          partyName: "ابراهيم احمد",
+          fee: "2000.00",
+          feeCollection: "COURIER",
+          recipientName: "زبون",
+          recipientPhone: "07701234567",
+          address: "بغداد",
+        },
+      }),
+    );
+    expect(res.checkoutPaymentMode).toBe("COD");
+    expect(res.directCheckoutPayload.deferredDirect).toBe(false);
+    expect(res.directCheckoutPayload.paidAmount).toBe("0.00");
+    expect(res.directCheckoutPayload.payments).toBeUndefined();
+    expect(res.directCheckoutPayload.paymentMethod).toBeUndefined();
+    expect((res.directCheckoutPayload as { serviceCharges?: unknown }).serviceCharges).toEqual([
+      { description: "سحب ورق صور عدد 30", amount: "45000.00" },
+    ]);
+    expect((res.directCheckoutPayload as { chargePayments?: unknown }).chargePayments).toBeUndefined();
+  });
+
+  it("يربط حصة الأجور الجزئية (proportional) فقط عند دفع جزء مقدم مع الدفع عند الاستلام", () => {
+    const res = buildReceptionCheckoutPayload(
+      makeBasePayloadArgs({
+        checkoutCharges: {
+          serviceCharges: [{ description: "سحب ورق صور عدد 30", amount: "45000.00" }],
+        },
+        upfrontExtraAmount: "10000.00",
+        effectiveGrandD: D("45000.00"),
+        regularSumRawD: D("45000.00"),
+        appliedPaidD: D("10000.00"),
+        orderDelivery: {
+          partyId: 2,
+          partyName: "ابراهيم احمد",
+          fee: "2000.00",
+          feeCollection: "COURIER",
+          recipientName: "زبون",
+          recipientPhone: "07701234567",
+          address: "بغداد",
+        },
+      }),
+    );
+    expect(res.checkoutPaymentMode).toBe("COD");
+    expect(res.directCheckoutPayload.paidAmount).toBe("10000.00");
+    expect(res.directCheckoutPayload.paymentMethod).toBe("CASH");
+    expect((res.directCheckoutPayload as { chargePayments?: unknown }).chargePayments).toEqual([
+      { paymentIndex: 0, amount: "10000.00" },
+    ]);
+  });
+
+  it("يدعم الدفع عند الاستلام المباشر بدون توصيل فوري مع أجور إضافية غير مدفوعة (deferredDirect=true)", () => {
+    const res = buildReceptionCheckoutPayload(
+      makeBasePayloadArgs({
+        checkoutCharges: {
+          serviceCharges: [{ description: "خدمة تصميم", amount: "15000.00" }],
+        },
+        upfrontExtraAmount: "0.00",
+        appliedPaidD: D("0.00"),
+        orderDelivery: null,
+      }),
+    );
+    expect(res.checkoutPaymentMode).toBe("COD");
+    expect(res.directCheckoutPayload.deferredDirect).toBe(true);
+    expect(res.directCheckoutPayload.delivery).toBeUndefined();
+    expect((res.directCheckoutPayload as { chargePayments?: unknown }).chargePayments).toBeUndefined();
+  });
 });

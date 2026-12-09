@@ -1544,10 +1544,18 @@ export async function createConfirmedPosSaleInTx(
       actor,
       "POS",
       async (resolved) => {
+        const positiveLegs = resolved.payments?.filter((l) => money(l.amount).gt(0));
+        const positiveSingle =
+          resolved.payment && money(resolved.payment.amount).gt(0)
+            ? resolved.payment
+            : undefined;
         const core = coreSaleInput({
           ...input,
           ...resolved,
+          payment: positiveLegs?.length ? undefined : positiveSingle,
+          payments: positiveLegs?.length ? positiveLegs : undefined,
         } as ConfirmedPosSaleInput);
+        core.extraChargeExposure = resolved.extraChargeExposure ?? null;
         const result = await createSaleInTx(tx, core, actor, capability);
         const preIds = new Set(input.preCollected?.receiptIds ?? []);
         const receiptIds = (

@@ -1,6 +1,6 @@
 import { creditCollectionChoiceTx } from "../delivery/creditCollectionTerms";
 import Decimal from "decimal.js";
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, ne, or, sql } from "drizzle-orm";
 import {
   deliveryConsignments,
   deliveryEvents,
@@ -13,9 +13,10 @@ import {
   fulfillmentCharges,
   fulfillmentChargePayments,
 } from "../../../drizzle/fulfillmentSchema";
-import type { Tx } from "../../db";
+import type { getDb, Tx } from "../../db";
 import type { Actor } from "../tx";
-import { money, toDbMoney } from "../money";
+import { money, round2, toDbMoney } from "../money";
+import { loadInvoiceExtraCharges } from "../invoiceExtraChargesRead";
 import {
   postEntry,
   adjustCustomerBalance,
@@ -81,6 +82,42 @@ export function assignedGoodsCodDue(
     : money(0);
 }
 
+async function activeConsignmentAssignedChargeIdsTx(
+  tx: Tx,
+  chargeIdsToCheck: number[],
+  excludeConsignmentId?: number,
+): Promise<Set<number>> {
+  const assigned = new Set<number>();
+  if (!chargeIdsToCheck.length) return assigned;
+  const rows = await tx
+    .select({
+      consignmentId: deliveryConsignments.id,
+      payload: deliveryEvents.payload,
+    })
+    .from(deliveryEvents)
+    .innerJoin(
+      deliveryConsignments,
+      eq(deliveryConsignments.id, deliveryEvents.consignmentId),
+    )
+    .where(
+      and(
+        eq(deliveryEvents.eventType, "FULFILLMENT_CHARGES_ASSIGNED"),
+        sql`${deliveryConsignments.status} NOT IN ('CANCELLED','RETURNED','WRITTEN_OFF')`,
+        sql`${deliveryConsignments.parcelStatus} NOT IN ('CANCELLED','RETURNED')`,
+        excludeConsignmentId != null
+          ? ne(deliveryConsignments.id, excludeConsignmentId)
+          : undefined,
+      ),
+    );
+  const checkSet = new Set(chargeIdsToCheck);
+  for (const row of rows) {
+    for (const cid of chargeIds(row.payload)) {
+      if (checkSet.has(cid)) assigned.add(cid);
+    }
+  }
+  return assigned;
+}
+
 export async function loadAssignedChargeClaimsTx(
   tx: Tx,
   consignmentId: number,
@@ -94,18 +131,83 @@ export async function loadAssignedChargeClaimsTx(
         eq(deliveryEvents.consignmentId, consignmentId),
         eq(deliveryEvents.eventType, "FULFILLMENT_CHARGES_ASSIGNED"),
       ),
-    );
-  const [event] = await (options.lock === false ? eventQuery : eventQuery.for("share")).limit(1);
-  const ids = chargeIds(event?.payload);
-  const chargeQuery = tx.select().from(fulfillmentCharges)
-    .where(inArray(fulfillmentCharges.id, ids)).orderBy(asc(fulfillmentCharges.id));
-  const rows = ids.length
-    ? await (options.lock === false ? chargeQuery : chargeQuery.for("update"))
+    )
+    .orderBy(asc(deliveryEvents.id));
+  const events = await (options.lock === false ? eventQuery : eventQuery.for("share"));
+  const event = events[0];
+  const eventChargeIds = Array.from(
+    new Set(events.flatMap((e) => chargeIds(e.payload))),
+  );
+  const eventChargeQuery = tx
+    .select()
+    .from(fulfillmentCharges)
+    .where(inArray(fulfillmentCharges.id, eventChargeIds))
+    .orderBy(asc(fulfillmentCharges.id));
+  const eventRows = eventChargeIds.length
+    ? await (options.lock === false ? eventChargeQuery : eventChargeQuery.for("update"))
     : [];
-  if (rows.length !== ids.length)
+  if (eventRows.length !== eventChargeIds.length)
     throw fulfillmentError(
       "إحدى مطالبات أجر الإرسالية مفقودة؛ لم ينفذ التحصيل",
     );
+
+  const cnQuery = tx
+    .select({
+      id: deliveryConsignments.id,
+      invoiceId: deliveryConsignments.invoiceId,
+      fulfillmentRequestId: deliveryConsignments.fulfillmentRequestId,
+    })
+    .from(deliveryConsignments)
+    .where(eq(deliveryConsignments.id, consignmentId));
+  const [cn] = await (options.lock === false ? cnQuery : cnQuery.for("share")).limit(1);
+
+  let invoiceRows: typeof eventRows = [];
+  if (cn?.invoiceId != null) {
+    const [inv] = await tx
+      .select({ id: invoices.id, paymentMode: invoices.paymentMode })
+      .from(invoices)
+      .where(eq(invoices.id, cn.invoiceId))
+      .limit(1);
+    const canCollect =
+      inv &&
+      (inv.paymentMode !== "CREDIT" ||
+        (await creditCollectionChoiceTx(tx, cn.id)));
+    if (canCollect) {
+      const invChargeQuery = tx
+        .select()
+        .from(fulfillmentCharges)
+        .where(
+          and(
+            eq(fulfillmentCharges.invoiceId, cn.invoiceId),
+            inArray(fulfillmentCharges.status, ["APPROVED", "COMPLETED"]),
+            cn.fulfillmentRequestId != null
+              ? or(
+                  sql`${fulfillmentCharges.requestId} IS NULL`,
+                  eq(fulfillmentCharges.requestId, cn.fulfillmentRequestId),
+                )
+              : sql`${fulfillmentCharges.requestId} IS NULL`,
+          ),
+        )
+        .orderBy(asc(fulfillmentCharges.id));
+      const candidates = await (options.lock === false
+        ? invChargeQuery
+        : invChargeQuery.for("update"));
+      const eventIdSet = new Set(eventChargeIds);
+      const unlinkedCandidates = candidates.filter((c) => !eventIdSet.has(c.id));
+      const activeElsewhere = await activeConsignmentAssignedChargeIdsTx(
+        tx,
+        unlinkedCandidates.map((c) => c.id),
+        cn.id,
+      );
+      invoiceRows = unlinkedCandidates.filter((c) => !activeElsewhere.has(c.id));
+    }
+  }
+
+  const byId = new Map<number, (typeof eventRows)[number]>();
+  for (const r of eventRows) byId.set(r.id, r);
+  for (const r of invoiceRows) byId.set(r.id, r);
+  const rows = Array.from(byId.values()).sort((a, b) => a.id - b.id);
+
   return {
     event,
     rows,
@@ -119,6 +221,533 @@ export async function loadAssignedChargeClaimsTx(
       money(0),
     ),
   };
+}
+
+export interface ConsignmentExtraChargesReadSummary {
+  extraTotalNet: Decimal;
+  extraPaidNet: Decimal;
+  extraUnpaid: Decimal;
+  unattachedExtraUnpaid: Decimal;
+  attachedChargeIds: number[];
+  unattachedChargeIds: number[];
+}
+
+/**
+ * Batch-reads invoice-linked and consignment-assigned extra charges across
+ * open/in-transit consignments (including fallback to legacy receipts.internalNote).
+ */
+export async function loadConsignmentExtraChargesSummaryMap(
+  dbOrTx: NonNullable<ReturnType<typeof getDb>> | Tx,
+  consignments: Array<{
+    id: number;
+    invoiceId: number | null;
+    fulfillmentRequestId?: number | null;
+    status: string;
+    parcelStatus: string;
+    returnDeclaredAt?: Date | string | null;
+  }>,
+): Promise<Map<number, ConsignmentExtraChargesReadSummary>> {
+  const out = new Map<number, ConsignmentExtraChargesReadSummary>();
+  if (!consignments.length) return out;
+
+  const cnIds = Array.from(new Set(consignments.map((c) => Number(c.id))));
+  const invoiceIds = Array.from(
+    new Set(
+      consignments
+        .map((c) => (c.invoiceId != null ? Number(c.invoiceId) : 0))
+        .filter((id) => id > 0),
+    ),
+  );
+  const requestIds = Array.from(
+    new Set(
+      consignments
+        .map((c) =>
+          c.fulfillmentRequestId != null ? Number(c.fulfillmentRequestId) : 0,
+        )
+        .filter((id) => id > 0),
+    ),
+  );
+
+  const [eventRows, invoiceRows, creditChoiceRows] = await Promise.all([
+    dbOrTx
+      .select({
+        consignmentId: deliveryEvents.consignmentId,
+        payload: deliveryEvents.payload,
+      })
+      .from(deliveryEvents)
+      .where(
+        and(
+          inArray(deliveryEvents.consignmentId, cnIds),
+          eq(deliveryEvents.eventType, "FULFILLMENT_CHARGES_ASSIGNED"),
+        ),
+      ),
+    invoiceIds.length
+      ? dbOrTx
+          .select({
+            id: invoices.id,
+            branchId: invoices.branchId,
+            sourceId: invoices.sourceId,
+            correctionOfInvoiceId: invoices.correctionOfInvoiceId,
+            paymentMode: invoices.paymentMode,
+          })
+          .from(invoices)
+          .where(inArray(invoices.id, invoiceIds))
+      : [],
+    cnIds.length
+      ? dbOrTx
+          .select({
+            consignmentId: deliveryEvents.consignmentId,
+            payload: deliveryEvents.payload,
+          })
+          .from(deliveryEvents)
+          .where(
+            and(
+              inArray(deliveryEvents.consignmentId, cnIds),
+              eq(deliveryEvents.eventType, "CREDIT_COLLECTION_CHOICE"),
+            ),
+          )
+      : [],
+  ]);
+
+  const attachedByCn = new Map<number, Set<number>>();
+  const allEventChargeIds = new Set<number>();
+  for (const ev of eventRows) {
+    const cid = Number(ev.consignmentId);
+    const set = attachedByCn.get(cid) ?? new Set<number>();
+    for (const chId of chargeIds(ev.payload)) {
+      set.add(chId);
+      allEventChargeIds.add(chId);
+    }
+    attachedByCn.set(cid, set);
+  }
+
+  const creditCollectByCn = new Map<number, boolean>();
+  for (const row of creditChoiceRows) {
+    const p = row.payload as { collectCreditOnDelivery?: unknown } | null;
+    if (p && typeof p.collectCreditOnDelivery === "boolean") {
+      creditCollectByCn.set(Number(row.consignmentId), p.collectCreditOnDelivery);
+    }
+  }
+
+  const invById = new Map(invoiceRows.map((i) => [Number(i.id), i]));
+
+  const chargeConds = [];
+  if (invoiceIds.length) {
+    chargeConds.push(inArray(fulfillmentCharges.invoiceId, invoiceIds));
+  }
+  if (requestIds.length) {
+    chargeConds.push(inArray(fulfillmentCharges.requestId, requestIds));
+  }
+  if (allEventChargeIds.size) {
+    chargeConds.push(inArray(fulfillmentCharges.id, Array.from(allEventChargeIds)));
+  }
+
+  const chargeRows = chargeConds.length
+    ? await dbOrTx
+        .select()
+        .from(fulfillmentCharges)
+        .where(
+          and(
+            inArray(fulfillmentCharges.status, ["APPROVED", "COMPLETED"]),
+            or(...chargeConds),
+          ),
+        )
+        .orderBy(asc(fulfillmentCharges.id))
+    : [];
+
+  const chargesById = new Map(chargeRows.map((c) => [Number(c.id), c]));
+  const chargesByInvoice = new Map<number, typeof chargeRows>();
+  const chargesByRequest = new Map<number, typeof chargeRows>();
+  for (const c of chargeRows) {
+    if (c.invoiceId != null) {
+      const list = chargesByInvoice.get(Number(c.invoiceId)) ?? [];
+      list.push(c);
+      chargesByInvoice.set(Number(c.invoiceId), list);
+    }
+    if (c.requestId != null) {
+      const list = chargesByRequest.get(Number(c.requestId)) ?? [];
+      list.push(c);
+      chargesByRequest.set(Number(c.requestId), list);
+    }
+  }
+
+  // Fallback for legacy pre-0443 invoices whose fulfillmentCharges have invoiceId = NULL
+  const legacyByInvoice = new Map<
+    number,
+    { extraTotalNet: Decimal; extraPaidNet: Decimal; extraUnpaid: Decimal }
+  >();
+  for (const inv of invoiceRows) {
+    if ((chargesByInvoice.get(Number(inv.id)) ?? []).length > 0) continue;
+    const summary = await loadInvoiceExtraCharges(
+      dbOrTx as NonNullable<ReturnType<typeof getDb>>,
+      {
+        id: Number(inv.id),
+        branchId: Number(inv.branchId),
+        sourceId: inv.sourceId ?? null,
+        correctionOfInvoiceId: inv.correctionOfInvoiceId ?? null,
+      },
+    );
+    if (summary) {
+      const totalNet = Decimal.max(
+        0,
+        money(summary.total).minus(money(summary.refundedTotal ?? "0")),
+      );
+      let paidNet = totalNet;
+      if (summary.paidAmount != null) {
+        paidNet = Decimal.min(totalNet, Decimal.max(0, money(summary.paidAmount)));
+      } else if (summary.payments !== undefined) {
+        const paySum = (summary.payments ?? []).reduce(
+          (s, p) => s.plus(Decimal.max(0, money(p.amount))),
+          money(0),
+        );
+        paidNet = Decimal.min(totalNet, paySum);
+      }
+      legacyByInvoice.set(Number(inv.id), {
+        extraTotalNet: round2(totalNet),
+        extraPaidNet: round2(paidNet),
+        extraUnpaid: round2(Decimal.max(0, totalNet.minus(paidNet))),
+      });
+    }
+  }
+
+  // Also check if any unlinked invoice charges are already assigned to *another* active consignment
+  const allUnattachedCheckIds = chargeRows
+    .filter((c) => c.invoiceId != null)
+    .map((c) => Number(c.id));
+  const activeAssignedByOther = new Map<number, Set<number>>();
+  if (allUnattachedCheckIds.length) {
+    const activeEventRows = await dbOrTx
+      .select({
+        consignmentId: deliveryConsignments.id,
+        payload: deliveryEvents.payload,
+      })
+      .from(deliveryEvents)
+      .innerJoin(
+        deliveryConsignments,
+        eq(deliveryConsignments.id, deliveryEvents.consignmentId),
+      )
+      .where(
+        and(
+          eq(deliveryEvents.eventType, "FULFILLMENT_CHARGES_ASSIGNED"),
+          sql`${deliveryConsignments.status} NOT IN ('CANCELLED','RETURNED','WRITTEN_OFF')`,
+          sql`${deliveryConsignments.parcelStatus} NOT IN ('CANCELLED','RETURNED')`,
+        ),
+      );
+    for (const row of activeEventRows) {
+      const cid = Number(row.consignmentId);
+      for (const chId of chargeIds(row.payload)) {
+        const set = activeAssignedByOther.get(chId) ?? new Set<number>();
+        set.add(cid);
+        activeAssignedByOther.set(chId, set);
+      }
+    }
+  }
+
+  for (const cn of consignments) {
+    const cnId = Number(cn.id);
+    const invId = cn.invoiceId != null ? Number(cn.invoiceId) : null;
+    const reqId =
+      cn.fulfillmentRequestId != null ? Number(cn.fulfillmentRequestId) : null;
+    const inv = invId != null ? invById.get(invId) : undefined;
+    const attachedSet = attachedByCn.get(cnId) ?? new Set<number>();
+    const combined = new Map<number, (typeof chargeRows)[number]>();
+    for (const chId of Array.from(attachedSet)) {
+      const c = chargesById.get(chId);
+      if (c) combined.set(c.id, c);
+    }
+    if (reqId != null) {
+      for (const c of chargesByRequest.get(reqId) ?? []) {
+        combined.set(c.id, c);
+      }
+    }
+    if (invId != null) {
+      for (const c of chargesByInvoice.get(invId) ?? []) {
+        if (c.requestId == null || c.requestId === reqId) {
+          combined.set(c.id, c);
+        }
+      }
+    }
+
+    const rows = Array.from(combined.values());
+    if (rows.length > 0) {
+      let extraTotalNet = money(0);
+      let extraPaidNet = money(0);
+      let extraUnpaid = money(0);
+      let unattachedExtraUnpaid = money(0);
+      const attachedChargeIds: number[] = [];
+      const unattachedChargeIds: number[] = [];
+
+      const isOpenActive =
+        ["DISPATCHED", "PARTIAL"].includes(cn.status) &&
+        !["CANCELLED", "RETURNED"].includes(cn.parcelStatus) &&
+        cn.returnDeclaredAt == null;
+      const canCollect =
+        !inv ||
+        inv.paymentMode !== "CREDIT" ||
+        creditCollectByCn.get(cnId) === true;
+
+      for (const r of rows) {
+        const net = Decimal.max(
+          0,
+          money(r.amount).minus(r.refundedAmount ?? "0"),
+        );
+        const paidNet = Decimal.max(
+          0,
+          money(r.paidAmount).minus(r.refundedAmount ?? "0"),
+        );
+        const unpaid = Decimal.max(0, money(r.amount).minus(r.paidAmount));
+        extraTotalNet = extraTotalNet.plus(net);
+        extraPaidNet = extraPaidNet.plus(paidNet);
+        extraUnpaid = extraUnpaid.plus(unpaid);
+
+        const isAttachedHere = attachedSet.has(r.id);
+        const owners = activeAssignedByOther.get(r.id);
+        const attachedElsewhere =
+          !isAttachedHere &&
+          owners != null &&
+          Array.from(owners).some((ownerId) => ownerId !== cnId);
+
+        if (isAttachedHere) {
+          attachedChargeIds.push(r.id);
+        } else if (
+          isOpenActive &&
+          canCollect &&
+          unpaid.gt(0) &&
+          !attachedElsewhere &&
+          r.invoiceId === invId
+        ) {
+          unattachedExtraUnpaid = unattachedExtraUnpaid.plus(unpaid);
+          unattachedChargeIds.push(r.id);
+        }
+      }
+
+      out.set(cnId, {
+        extraTotalNet: round2(extraTotalNet),
+        extraPaidNet: round2(extraPaidNet),
+        extraUnpaid: round2(extraUnpaid),
+        unattachedExtraUnpaid: round2(unattachedExtraUnpaid),
+        attachedChargeIds,
+        unattachedChargeIds,
+      });
+    } else if (invId != null && legacyByInvoice.has(invId)) {
+      const leg = legacyByInvoice.get(invId)!;
+      const isOpenActive =
+        ["DISPATCHED", "PARTIAL"].includes(cn.status) &&
+        !["CANCELLED", "RETURNED"].includes(cn.parcelStatus) &&
+        cn.returnDeclaredAt == null;
+      const canCollect =
+        !inv ||
+        inv.paymentMode !== "CREDIT" ||
+        creditCollectByCn.get(cnId) === true;
+      out.set(cnId, {
+        extraTotalNet: leg.extraTotalNet,
+        extraPaidNet: leg.extraPaidNet,
+        extraUnpaid: leg.extraUnpaid,
+        unattachedExtraUnpaid:
+          isOpenActive && canCollect ? leg.extraUnpaid : money(0),
+        attachedChargeIds: [],
+        unattachedChargeIds: [],
+      });
+    } else {
+      out.set(cnId, {
+        extraTotalNet: money(0),
+        extraPaidNet: money(0),
+        extraUnpaid: money(0),
+        unattachedExtraUnpaid: money(0),
+        attachedChargeIds: [],
+        unattachedChargeIds: [],
+      });
+    }
+  }
+
+  return out;
+}
+
+/**
+ * Idempotently attaches any unattached unpaid invoice-linked fulfillmentCharges
+ * to an open/in-transit consignment before collection, confirmation, or remittance.
+ * Never touches closed/cancelled/returned consignments or already-paid charges.
+ */
+export async function attachUnattachedInvoiceChargesTx(
+  tx: Tx,
+  consignmentId: number,
+  actor: { userId: number; branchId?: number | null; role?: string | null },
+): Promise<typeof deliveryConsignments.$inferSelect> {
+  const [cn] = await tx
+    .select()
+    .from(deliveryConsignments)
+    .where(eq(deliveryConsignments.id, consignmentId))
+    .for("update")
+    .limit(1);
+  if (!cn) throw fulfillmentError("الإرسالية غير موجودة", "NOT_FOUND");
+  if (
+    cn.invoiceId == null ||
+    !["DISPATCHED", "PARTIAL"].includes(cn.status) ||
+    ["CANCELLED", "RETURNED"].includes(cn.parcelStatus) ||
+    cn.returnDeclaredAt != null
+  ) {
+    return cn;
+  }
+
+  const [invoice] = await tx
+    .select()
+    .from(invoices)
+    .where(eq(invoices.id, cn.invoiceId))
+    .for("update")
+    .limit(1);
+  if (
+    !invoice ||
+    ["CANCELLED", "RETURNED", "SUPERSEDED"].includes(invoice.status) ||
+    invoice.branchId !== cn.branchId
+  ) {
+    return cn;
+  }
+  const creditChoice =
+    invoice.paymentMode === "CREDIT"
+      ? await creditCollectionChoiceTx(tx, cn.id)
+      : false;
+  if (invoice.paymentMode === "CREDIT" && !creditChoice) {
+    return cn;
+  }
+
+  const existingEvents = await tx
+    .select()
+    .from(deliveryEvents)
+    .where(
+      and(
+        eq(deliveryEvents.consignmentId, cn.id),
+        eq(deliveryEvents.eventType, "FULFILLMENT_CHARGES_ASSIGNED"),
+      ),
+    )
+    .for("update");
+  const alreadyEventIds = new Set(
+    existingEvents.flatMap((ev) => chargeIds(ev.payload)),
+  );
+
+  const invoiceCharges = await tx
+    .select()
+    .from(fulfillmentCharges)
+    .where(
+      and(
+        eq(fulfillmentCharges.invoiceId, invoice.id),
+        inArray(fulfillmentCharges.status, ["APPROVED", "COMPLETED"]),
+        cn.fulfillmentRequestId != null
+          ? or(
+              sql`${fulfillmentCharges.requestId} IS NULL`,
+              eq(fulfillmentCharges.requestId, cn.fulfillmentRequestId),
+            )
+          : sql`${fulfillmentCharges.requestId} IS NULL`,
+      ),
+    )
+    .orderBy(asc(fulfillmentCharges.id))
+    .for("update");
+
+  const candidates = invoiceCharges.filter(
+    (c) =>
+      !alreadyEventIds.has(c.id) &&
+      money(c.amount).minus(c.paidAmount).gt(0),
+  );
+  if (!candidates.length) return cn;
+
+  const activeElsewhere = await activeConsignmentAssignedChargeIdsTx(
+    tx,
+    candidates.map((c) => c.id),
+    cn.id,
+  );
+  const unattached = candidates.filter((c) => !activeElsewhere.has(c.id));
+  if (!unattached.length) return cn;
+
+  const unattachedTotal = round2(
+    unattached.reduce(
+      (s, c) => s.plus(Decimal.max(0, money(c.amount).minus(c.paidAmount))),
+      money(0),
+    ),
+  );
+  if (unattachedTotal.lte(0)) return cn;
+
+  let alreadyAttachedRemaining = money(0);
+  if (alreadyEventIds.size > 0) {
+    const attachedRows = await tx
+      .select()
+      .from(fulfillmentCharges)
+      .where(inArray(fulfillmentCharges.id, Array.from(alreadyEventIds)));
+    alreadyAttachedRemaining = attachedRows.reduce(
+      (s, r) =>
+        s.plus(
+          ["APPROVED", "COMPLETED"].includes(r.status)
+            ? Decimal.max(0, money(r.amount).minus(r.paidAmount))
+            : money(0),
+        ),
+      money(0),
+    );
+  }
+
+  let deltaToAdd = unattachedTotal;
+  if (cn.parcelStatus !== "DELIVERED") {
+    const goodsDue = assignedGoodsCodDue(invoice, creditChoice);
+    const shortfall = await shortfallAssignedForConsignmentTx(tx, cn.id);
+    const codLive = round2(
+      money(cn.codAmount)
+        .minus(cn.collectedAmount ?? "0")
+        .minus(cn.counterSettledAmount ?? "0")
+        .minus(shortfall),
+    );
+    const expectedLive = round2(
+      goodsDue.plus(alreadyAttachedRemaining).plus(unattachedTotal),
+    );
+    deltaToAdd = Decimal.max(0, round2(expectedLive.minus(codLive)));
+  }
+
+  const eventKey = `CN:${cn.id}:INVOICE_CHARGES_ATTACHED:${unattached
+    .map((c) => c.id)
+    .join(",")}`;
+  const [dupEvent] = await tx
+    .select({ id: deliveryEvents.id })
+    .from(deliveryEvents)
+    .where(eq(deliveryEvents.eventKey, eventKey))
+    .limit(1);
+  if (dupEvent) return cn;
+
+  if (deltaToAdd.gt(0)) {
+    await tx
+      .update(deliveryConsignments)
+      .set({
+        codAmount: toDbMoney(round2(money(cn.codAmount).plus(deltaToAdd))),
+        codClaimVersion: cn.codClaimVersion + 1,
+        moneyStatus: "UNSETTLED",
+        settledAt: null,
+      })
+      .where(eq(deliveryConsignments.id, cn.id));
+    await appendDeliveryLedgerEntry(tx, {
+      eventKey,
+      consignmentId: cn.id,
+      partyId: cn.partyId,
+      branchId: cn.branchId,
+      entryType: "COD_ASSIGNED",
+      amount: toDbMoney(deltaToAdd),
+      actorUserId: actor.userId,
+      notes: `إلحاق أجور إضافية غير محصلة على الفاتورة ${invoice.invoiceNumber}`,
+    });
+  }
+
+  await appendDeliveryEvent(tx, {
+    eventKey,
+    consignmentId: cn.id,
+    eventType: "FULFILLMENT_CHARGES_ASSIGNED",
+    actorUserId: actor.userId,
+    payload: {
+      invoiceIds: [invoice.id],
+      chargeIds: unattached.map((c) => c.id),
+      legacyAttach: true,
+    },
+  });
+
+  const [updated] = await tx
+    .select()
+    .from(deliveryConsignments)
+    .where(eq(deliveryConsignments.id, cn.id))
+    .limit(1);
+  return updated ?? cn;
 }
 /** Assignment contains source IDs only; the financial amount remains in CN/ledger columns. */
 export async function attachFulfillmentRequestClaimsTx(
@@ -277,23 +906,33 @@ export async function collectAssignedConsignmentClaimsTx(
   if (!cn) throw fulfillmentError("إرسالية التحصيل غير موجودة");
   assertFulfillmentBranch(actor, cn.branchId);
   const assigned = await loadAssignedChargeClaimsTx(tx, cn.id);
-  if (!cn.fulfillmentRequestId) return null;
-  const request = await loadFulfillmentRequestTx(
-    tx,
-    cn.fulfillmentRequestId,
-    actor,
-    { lock: true },
-  );
-  if (
-    (assigned.rows.length > 0 && request.customerId == null) ||
-    request.branchId !== cn.branchId ||
-    (cn.endCustomerId != null && cn.endCustomerId !== request.customerId)
-  )
-    throw fulfillmentError("عميل وفرع الطلب لا يطابقان إرسالية التحصيل");
+  if (!cn.fulfillmentRequestId && assigned.rows.length === 0) return null;
+  const request =
+    cn.fulfillmentRequestId != null
+      ? await loadFulfillmentRequestTx(
+          tx,
+          cn.fulfillmentRequestId,
+          actor,
+          { lock: true },
+        )
+      : null;
+  if (request) {
+    if (
+      (assigned.rows.length > 0 &&
+        request.customerId == null &&
+        cn.invoiceId == null) ||
+      request.branchId !== cn.branchId ||
+      (cn.endCustomerId != null && cn.endCustomerId !== request.customerId)
+    )
+      throw fulfillmentError("عميل وفرع الطلب لا يطابقان إرسالية التحصيل");
+  }
   if (
     assigned.rows.some(
       (r) =>
-        r.branchId !== cn.branchId || r.requestId !== cn.fulfillmentRequestId,
+        r.branchId !== cn.branchId ||
+        (r.requestId != null
+          ? r.requestId !== cn.fulfillmentRequestId
+          : r.invoiceId !== cn.invoiceId),
     )
   )
     throw fulfillmentError("مصدر مطالبة الأجر لا يطابق إرسالية التحصيل");
@@ -305,6 +944,8 @@ export async function collectAssignedConsignmentClaimsTx(
         .for("update")
         .limit(1)
     : [];
+  if (!request && !invoice)
+    throw fulfillmentError("مصدر فاتورة إرسالية التحصيل غير موجود");
   if (
     invoice &&
     (["CANCELLED", "RETURNED", "SUPERSEDED"].includes(invoice.status) ||
@@ -338,10 +979,14 @@ export async function collectAssignedConsignmentClaimsTx(
     actualAmount: input.actualAmount,
   });
   const paymentKey = `cn:${cn.id}:${hash.slice(0, 40)}`;
-  const customerId = request.customerId;
+  const customerId = request
+    ? request.customerId
+    : (invoice?.customerId ?? cn.endCustomerId ?? null);
   if (
-    assigned.rows.some((r) => r.customerId !== customerId) ||
-    (invoice && invoice.customerId !== customerId)
+    assigned.rows.some(
+      (r) => (r.customerId ?? null) !== (customerId ?? null),
+    ) ||
+    (invoice && (invoice.customerId ?? null) !== (customerId ?? null))
   )
     throw fulfillmentError("مطالبات الإرسالية لا تخص عميل الطلب الحقيقي");
   if (goodsPaid.gt(0) && invoice) {
@@ -424,7 +1069,9 @@ export async function collectAssignedConsignmentClaimsTx(
       },
       notes: `تحصيل أجر ${charge.id} ضمن ${cn.consignmentNumber}`,
     });
-    await adjustCustomerBalance(tx, charge.customerId!, amount.negated());
+    if (charge.customerId != null) {
+      await adjustCustomerBalance(tx, charge.customerId, amount.negated());
+    }
   }
   if (excess.gt(0)) {
     await postEntry(tx, {
@@ -683,6 +1330,78 @@ export async function recordAssignedChargeRemittanceTx(
   return { allocatedAmount: toDbMoney(allocated) };
 }
 
+/**
+ * Fallback for legacy open/delivered consignments that never went through
+ * collectAssignedConsignmentClaimsTx (no COURIER_COLLECTION rows) and are
+ * settled directly at courier remittance.
+ */
+export async function settleLegacyRemittedChargesTx(
+  tx: Tx,
+  input: {
+    consignmentId: number;
+    partyId: number;
+    branchId: number;
+    receiptId: number;
+    amount: string;
+    remittanceId: number;
+  },
+  actor: Actor,
+): Promise<{ allocatedAmount: string }> {
+  const assigned = await loadAssignedChargeClaimsTx(tx, input.consignmentId);
+  if (!assigned.rows.length) return { allocatedAmount: "0.00" };
+  let left = round2(money(input.amount));
+  if (left.lte(0)) return { allocatedAmount: "0.00" };
+  const sourceHash = fulfillmentFingerprint(input);
+  const key = `lrm:${input.remittanceId}:${input.consignmentId}:${sourceHash.slice(0, 24)}`;
+  let allocated = money(0);
+  for (const charge of assigned.rows) {
+    if (!["APPROVED", "COMPLETED"].includes(charge.status)) continue;
+    const unpaid = Decimal.max(0, money(charge.amount).minus(charge.paidAmount));
+    const amount = Decimal.min(left, unpaid);
+    if (amount.lte(0)) continue;
+    left = round2(left.minus(amount));
+    allocated = round2(allocated.plus(amount));
+    await tx.insert(fulfillmentChargePayments).values({
+      chargeId: charge.id,
+      branchId: charge.branchId,
+      kind: "COURIER_REMITTANCE",
+      partyId: input.partyId,
+      consignmentId: input.consignmentId,
+      receiptId: input.receiptId,
+      amount: toDbMoney(amount),
+      createdBy: actor.userId,
+      clientRequestId: key,
+      sourceHash,
+    });
+    await tx
+      .update(fulfillmentCharges)
+      .set({
+        paidAmount: toDbMoney(money(charge.paidAmount).plus(amount)),
+        version: charge.version + 1,
+      })
+      .where(eq(fulfillmentCharges.id, charge.id));
+    await postEntry(tx, {
+      entryType: "PAYMENT_IN",
+      branchId: input.branchId,
+      customerId: charge.customerId,
+      deliveryPartyId: input.partyId,
+      amount,
+      createdBy: actor.userId,
+      dedupeKey: `FULFILLMENT_CHARGE_CUSTODY:REMIT:${input.remittanceId}:${input.consignmentId}:${charge.id}`,
+      postingIntent: chargeCustodyIntent(amount),
+      postingSourceComponents: {
+        roleDebits: { DELIVERY_FLOAT: toDbMoney(amount) },
+        roleCredits: { AR: toDbMoney(amount) },
+      },
+      notes: `تحصيل أجر ${charge.id} عند التوريد`,
+    });
+    if (charge.customerId != null) {
+      await adjustCustomerBalance(tx, charge.customerId, amount.negated());
+    }
+  }
+  return { allocatedAmount: toDbMoney(allocated) };
+}
+
 /** Called after the real counter receipt and allocation. Update the original live claim, request an ACK. */
 export async function settleAssignedChargeAtCounterTx(
   tx: Tx,
@@ -690,22 +1409,56 @@ export async function settleAssignedChargeAtCounterTx(
   actor: Actor,
 ) {
   const [charge] = await tx
-    .select({ requestId: fulfillmentCharges.requestId })
+    .select({
+      requestId: fulfillmentCharges.requestId,
+      invoiceId: fulfillmentCharges.invoiceId,
+    })
     .from(fulfillmentCharges)
     .where(eq(fulfillmentCharges.id, input.chargeId))
     .limit(1);
-  if (!charge?.requestId) return;
-  const [assignment] = await tx
-    .select()
-    .from(deliveryEvents)
-    .where(
-      eq(
-        deliveryEvents.eventKey,
-        `FULFILLMENT_CHARGES_ASSIGNED:${charge.requestId}`,
-      ),
-    )
-    .for("share")
-    .limit(1);
+  if (!charge?.requestId && !charge?.invoiceId) return;
+  let assignment: typeof deliveryEvents.$inferSelect | undefined;
+  if (charge.requestId != null) {
+    assignment = (
+      await tx
+        .select()
+        .from(deliveryEvents)
+        .where(
+          eq(
+            deliveryEvents.eventKey,
+            `FULFILLMENT_CHARGES_ASSIGNED:${charge.requestId}`,
+          ),
+        )
+        .for("share")
+        .limit(1)
+    )[0];
+  } else if (charge.invoiceId != null) {
+    const [activeCn] = await tx
+      .select({ id: deliveryConsignments.id })
+      .from(deliveryConsignments)
+      .where(
+        and(
+          eq(deliveryConsignments.invoiceId, charge.invoiceId),
+          inArray(deliveryConsignments.status, ["DISPATCHED", "PARTIAL"]),
+        ),
+      )
+      .limit(1);
+    if (activeCn) {
+      const events = await tx
+        .select()
+        .from(deliveryEvents)
+        .where(
+          and(
+            eq(deliveryEvents.consignmentId, activeCn.id),
+            eq(deliveryEvents.eventType, "FULFILLMENT_CHARGES_ASSIGNED"),
+          ),
+        )
+        .for("share");
+      assignment = events.find((ev) =>
+        chargeIds(ev.payload).includes(input.chargeId),
+      );
+    }
+  }
   if (!assignment || !chargeIds(assignment.payload).includes(input.chargeId))
     return;
   const [cn] = await tx

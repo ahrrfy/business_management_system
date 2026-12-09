@@ -39,7 +39,7 @@ import { staffMarkFailed } from "./staffTransition";
 import type { DeliveryTxActor } from "./types";
 import { declareConsignmentReturn } from "./declaredReturn";
 import { physicalReturnReceiptTx } from "./workflow/returnReceipt";
-import { assignedGoodsCodDue, loadAssignedChargeClaimsTx } from "../fulfillment/chargeDelivery";
+import { assignedGoodsCodDue, attachUnattachedInvoiceChargesTx, loadAssignedChargeClaimsTx } from "../fulfillment/chargeDelivery";
 import { creditCollectionChoiceTx } from "./creditCollectionTerms";
 import { shortfallAssignedForConsignmentTx } from "./openParcelPredicates";
 
@@ -299,7 +299,13 @@ export async function confirmShipmentDelivery(
         invoiceRows.map((invoice) => [Number(invoice.id), invoice]),
       );
       const weights = [];
-      for (const row of rows) {
+      for (let i = 0; i < rows.length; i += 1) {
+        const row = await attachUnattachedInvoiceChargesTx(
+          tx,
+          Number(rows[i]!.id),
+          actor,
+        );
+        rows[i] = row;
         const invoice = row.invoiceId == null ? undefined : invoiceById.get(Number(row.invoiceId));
         if (!invoice && row.fulfillmentRequestId == null) reject("إحدى فواتير الشحنة غير موجودة");
         const charges = await loadAssignedChargeClaimsTx(tx, Number(row.id));

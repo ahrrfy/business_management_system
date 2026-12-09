@@ -2,7 +2,7 @@ import { loadCustomerReceiptAllocationSources } from "../customerReceiptProjecti
 import Decimal from "decimal.js";
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import {
   deliveryConsignments,
   deliveryLedgerEntries,
@@ -11,6 +11,8 @@ import {
   invoices,
   receipts,
 } from "../../../drizzle/schema";
+import { fulfillmentCharges } from "../../../drizzle/fulfillmentSchema";
+import { creditCollectionChoiceTx } from "./creditCollectionTerms";
 import type { Tx } from "../../db";
 import { adjustDeliveryBalance, postEntry } from "../ledgerService";
 import { money, round2, toDbMoney } from "../money";
@@ -222,8 +224,47 @@ export async function rebindCorrectedInvoiceDeliveryTx(
     await tx.select().from(invoices).where(eq(invoices.id, invoiceId)).limit(1)
   )[0];
   const remaining = round2(
-    Decimal.max(0, money(invoice.total).minus(money(invoice.paidAmount))),
+    Decimal.max(
+      0,
+      money(invoice.total)
+        .minus(money(invoice.returnedTotal ?? "0"))
+        .minus(money(invoice.paidAmount)),
+    ),
   );
+  const extraCharges = await tx
+    .select({
+      amount: fulfillmentCharges.amount,
+      refundedAmount: fulfillmentCharges.refundedAmount,
+      paidAmount: fulfillmentCharges.paidAmount,
+    })
+    .from(fulfillmentCharges)
+    .where(
+      and(
+        eq(fulfillmentCharges.invoiceId, invoiceId),
+        inArray(fulfillmentCharges.status, ["APPROVED", "COMPLETED"]),
+      ),
+    )
+    .for("update");
+  const collectCharges =
+    invoice.paymentMode !== "CREDIT" ||
+    (await creditCollectionChoiceTx(tx, Number(state.cn.id)));
+  const extraUnpaid = collectCharges
+    ? round2(
+        extraCharges.reduce(
+          (sum, row) =>
+            sum.plus(
+              Decimal.max(
+                0,
+                money(row.amount)
+                  .minus(money(row.refundedAmount))
+                  .minus(money(row.paidAmount)),
+              ),
+            ),
+          money(0),
+        ),
+      )
+    : money(0);
+  const totalRemaining = round2(remaining.plus(extraUnpaid));
   if (
     state.settled.gt(0) &&
     Number(state.customerId ?? 0) !== Number(invoice.customerId ?? 0)
@@ -251,7 +292,7 @@ export async function rebindCorrectedInvoiceDeliveryTx(
       });
     }
   }
-  const targetExposure = state.cn.status === "CANCELLED" ? money(0) : remaining;
+  const targetExposure = state.cn.status === "CANCELLED" ? money(0) : totalRemaining;
   const delta = round2(targetExposure.minus(state.outstanding));
   if (!delta.isZero()) {
     await appendDeliveryLedgerEntry(tx, {
@@ -284,12 +325,12 @@ export async function rebindCorrectedInvoiceDeliveryTx(
       ...(state.cn.status === "CANCELLED"
         ? {}
         : {
-            ...(state.cn.status === "DELIVERED" && remaining.gt(0)
+            ...(state.cn.status === "DELIVERED" && totalRemaining.gt(0)
               ? { status: "PARTIAL" as const, settledAt: null }
               : {}),
             moneyStatus: state.custody.gt(0)
               ? ("UNSETTLED" as const)
-              : remaining.gt(0)
+              : totalRemaining.gt(0)
                 ? ("UNSETTLED" as const)
                 : ("SETTLED" as const),
           }),

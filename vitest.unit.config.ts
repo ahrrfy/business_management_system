@@ -824,6 +824,8 @@ export const UNIT_TEST_FILES: string[] = [
   "server/__tests__/performanceRegressionBudgets.unit.test.ts",
   "server/__tests__/ensureDbAppUser.test.ts",
   "scripts/__tests__/archiveColdAuditLogs.unit.test.ts",
+  "client/src/components/pos/__tests__/checkoutExtraAmountsCod.test.ts",
+  "client/src/lib/printing/__tests__/receiptLayoutGeometry.test.ts",
 ];
 
 export default defineConfig({

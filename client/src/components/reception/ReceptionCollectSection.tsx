@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { RouterInputs, RouterOutputs } from "@/lib/trpc";
 import {
+  AlertTriangle,
   BarChart3,
   Building2,
   CheckCircle2,
@@ -238,6 +239,7 @@ export function ReceptionCollectSection({
   const canRecordCompanyStatement = useOperationPermission("delivery.recordCompanyStatement").allowed;
   const canStaffConfirm = useOperationPermission("delivery.staffConfirm").allowed;
   const canWorkflowConfirm = useOperationPermission("delivery.workflow.confirmDelivery").allowed;
+  const canReconcileLegacy = useOperationPermission("delivery.reconcileLegacyCodCharges").allowed && canCollectWithoutShift;
   const scanContextRef = useRef<HTMLDivElement | null>(null);
   const remittanceBoxRef = useRef<HTMLDivElement | null>(null);
   const staffConfirmPrintContext = useRef<{ data: InvoicePaymentReceiptData; window: Window | null;
@@ -338,6 +340,56 @@ export function ReceptionCollectSection({
     { branchId },
     { staleTime: 10_000, refetchInterval: false },
   );
+  const legacyCandidatesQ = trpc.delivery.listLegacyCodChargeCandidates.useQuery(
+    { partyId: selectedPartyId ?? undefined },
+    { enabled: canReconcileLegacy && !!selectedPartyId, staleTime: 15_000, refetchInterval: false },
+  );
+  const reconcileLegacyMut = trpc.delivery.reconcileLegacyCodCharges.useMutation({
+    onSuccess: () => {
+      notify.ok("تمت إعادة تصنيف الأجور الإضافية وإدراجها في مبلغ التحصيل (COD)");
+      void legacyCandidatesQ.refetch();
+      void obligationsQ.refetch();
+      void openConsQ.refetch();
+      void utils.delivery.invalidate();
+    },
+    onError: (err: unknown) => {
+      notify.err(err, "تعذّرت تسوية الأجور الإضافية السابقة");
+    },
+  });
+  const legacyCandidates = (legacyCandidatesQ.data ?? []) as Array<{
+    consignmentId: number;
+    consignmentNumber?: string | null;
+    invoiceNumber?: string | null;
+    chargeAmount?: string | number | null;
+    amount?: string | number | null;
+    shiftId?: number | null;
+    shiftStatus?: string | null;
+    currentCodAmount?: string | number | null;
+    projectedCodAmount?: string | number | null;
+  }>;
+  async function handleReconcileLegacyCandidate(candidate: (typeof legacyCandidates)[number]) {
+    if (!canReconcileLegacy || reconcileLegacyMut.isPending) return;
+    const label = candidate.consignmentNumber ?? `#${candidate.consignmentId}`;
+    const invLabel = candidate.invoiceNumber ? ` / فاتورة #${candidate.invoiceNumber}` : "";
+    const amt = String(candidate.chargeAmount ?? candidate.amount ?? "0");
+    const ok = await confirm({
+      variant: "warning",
+      title: "إعادة تصنيف أجور إضافية على طلب COD مفتوح",
+      description: [
+        `الإرسالية: ${label}${invLabel}`,
+        `مبلغ الأجور الإضافية المقيد نقداً بالخطأ: ${fmt(amt)} د.ع`,
+        candidate.projectedCodAmount != null
+          ? `سيصبح المطلوب عند الاستلام (COD): ${fmt(String(candidate.projectedCodAmount))} د.ع`
+          : "",
+        candidate.shiftId != null
+          ? `الوردية الأصلية #${candidate.shiftId} (${candidate.shiftStatus === "OPEN" ? "مفتوحة — عكس بالدرج" : "مغلقة — قيد تسوية محاسبي"})`
+          : "",
+      ].filter(Boolean).join("\n"),
+      confirmText: "تأكيد إعادة التصنيف",
+    });
+    if (!ok) return;
+    await reconcileLegacyMut.mutateAsync({ consignmentId: candidate.consignmentId });
+  }
   const selectedParty = (obligationsQ.data ?? []).find(
     (p: PartyObligation) => p.partyId === selectedPartyId,
   );
@@ -795,7 +847,7 @@ export function ReceptionCollectSection({
         invoiceNumber: isGrouped ? shipmentRefs : deliverySourceView(row).reference || row.consignmentNumber,
         customerName: row.customerName ?? null,
         customerPhone: rPhone,
-        invoiceTotal: isGrouped ? remainingDec.toFixed(2) : row.codAmount ?? remainingDec.toFixed(2),
+        invoiceTotal: isGrouped ? remainingDec.toFixed(2) : row.orderTotal ?? remainingDec.toFixed(2),
         amountPaid: remainingDec.toFixed(2),
         remainingAfter: "0.00",
         paymentMethod: "CASH",
@@ -1855,6 +1907,54 @@ export function ReceptionCollectSection({
                 )}
               </div>
 
+              {canReconcileLegacy && legacyCandidates.length > 0 && (
+                <div className="rounded-xl border border-[var(--sem-warn)]/45 bg-[var(--sem-warn-bg)] p-3.5 space-y-2.5">
+                  <div className="flex items-center gap-2 text-xs font-extrabold text-[var(--sem-warn)]">
+                    <AlertTriangle aria-hidden className="size-4 shrink-0" />
+                    <span>
+                      تسوية أجور إضافية سابقة مقيدة نقداً بالخطأ على طلبات COD ({legacyCandidates.length})
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">
+                    هذه الإرساليات المفتوحة فُصلت أجورها الإضافية تلقائياً قبل الإصلاح. أعد تصنيفها لتُحصَّل من جهة التوصيل ضمن المتبقي للتوريد.
+                  </p>
+                  <div className="space-y-2">
+                    {legacyCandidates.map((cand) => {
+                      const candAmt = String(cand.chargeAmount ?? cand.amount ?? "0");
+                      return (
+                        <div key={cand.consignmentId} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-background p-2.5 text-xs">
+                          <div className="space-y-0.5">
+                            <div className="font-bold">
+                              {cand.consignmentNumber ?? `#${cand.consignmentId}`}
+                              {cand.invoiceNumber ? ` · فاتورة #${cand.invoiceNumber}` : ""}
+                            </div>
+                            <div className="text-[11px] text-muted-foreground">
+                              أجور: <strong className="tabular-nums text-foreground">{fmt(candAmt)} د.ع</strong>
+                              {cand.projectedCodAmount != null && (
+                                <> · COD بعد التصنيف: <strong className="tabular-nums text-foreground">{fmt(String(cand.projectedCodAmount))} د.ع</strong></>
+                              )}
+                              {cand.shiftId != null && (
+                                <> · وردية #{cand.shiftId} ({cand.shiftStatus === "OPEN" ? "مفتوحة" : "مغلقة"})</>
+                              )}
+                            </div>
+                          </div>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-8 text-xs font-bold border-[var(--sem-warn)] text-[var(--sem-warn)]"
+                            disabled={reconcileLegacyMut.isPending}
+                            onClick={() => void handleReconcileLegacyCandidate(cand)}
+                          >
+                            إعادة تصنيف وإدراج بالـ COD
+                          </Button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {/* ─── وضع كشف شركة التوصيل ─── */}
               {settleMode === "company" ? (
                 <div className="space-y-4">
@@ -2203,6 +2303,11 @@ export function ReceptionCollectSection({
                                         شحنة · {row.shipmentInvoiceCount} فواتير
                                       </Badge>
                                     )}
+                                    {D((row as { extraTotal?: string | number | null }).extraTotal ?? 0).gt(0) && (
+                                      <Badge variant="secondary" className="text-[11px] font-bold tabular-nums">
+                                        أجور إضافية: {fmt(String((row as { extraTotal?: string | number | null }).extraTotal ?? 0))} د.ع
+                                      </Badge>
+                                    )}
                                     {(row.externalTrackingRef ?? row.shipmentTrackingRef) && (
                                       <span
                                         className="text-xs font-bold text-primary font-mono"
@@ -2243,12 +2348,20 @@ export function ReceptionCollectSection({
                                         </span>
                                       </span>
                                     )}
+                                    {row.orderTotal != null && (
+                                      <span>
+                                        قيمة الفاتورة:{" "}
+                                        <strong className="text-foreground tabular-nums">
+                                          {fmt(String(row.orderTotal))} د.ع
+                                        </strong>
+                                      </span>
+                                    )}
                                   </div>
                                 </div>
                               </div>
                               <div className="text-end">
                                 <span className="text-xs text-muted-foreground block">
-                                  المطلوب (COD)
+                                  المتبقي للتوريد (COD)
                                 </span>
                                 <span className="font-extrabold text-sm tabular-nums text-foreground">
                                   {fmt(cod.toFixed(2))} د.ع
@@ -2448,6 +2561,14 @@ export function ReceptionCollectSection({
                                   {isDelivered && D(row.cashInCourierCustody ?? "0").lte(0) && (
                                     <Badge variant="outline" className="text-[11px] font-bold">
                                       مُسلَّم آجل
+                                    </Badge>
+                                  )}
+                                  {D((row as { extraTotal?: string | number | null }).extraTotal ?? 0).gt(0) && (
+                                    <Badge variant="secondary" className="text-[11px] font-bold tabular-nums">
+                                      أجور إضافية: {fmt(String((row as { extraTotal?: string | number | null }).extraTotal ?? 0))} د.ع
+                                      {D((row as { extraUnpaid?: string | number | null }).extraUnpaid ?? 0).gt(0)
+                                        ? ` (متبقٍ ${fmt(String((row as { extraUnpaid?: string | number | null }).extraUnpaid ?? 0))})`
+                                        : ""}
                                     </Badge>
                                   )}
                                 </div>

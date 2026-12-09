@@ -176,8 +176,9 @@ describe("Extra Charges Unified Grand Total across Thermal Raster & Browser 80mm
     expect(rasterContent).toContain("مجموع الأصناف:");
     expect(rasterContent).toContain("• تغليف هدايا فاخر:");
     expect(rasterContent).toContain("• أجر معتمد CHG-15:");
-    expect(rasterContent).toContain("مجموع الأجور الإضافية:");
-    expect(rasterContent).toContain("+3,000 د.ع");
+    expect(rasterContent).toContain("إجمالي الأجور الإضافية:");
+    expect(rasterContent).toContain("3,000 د.ع");
+    expect(rasterContent).not.toContain("+3,000 د.ع");
     expect(rasterContent).not.toContain(REMOVED_INTERMEDIATE_TOTAL_LABEL);
     expect(rasterContent).toContain("الإجمالي النهائي:");
 
@@ -197,7 +198,7 @@ describe("Extra Charges Unified Grand Total across Thermal Raster & Browser 80mm
     expect(pairs).toContainEqual(["مجموع الأصناف", "10,000"]);
     expect(pairs).toContainEqual(["• تغليف هدايا فاخر", "2,000"]);
     expect(pairs).toContainEqual(["• أجر معتمد CHG-15", "1,000"]);
-    expect(pairs).toContainEqual(["مجموع الأجور الإضافية", "+3,000 د.ع"]);
+    expect(pairs).toContainEqual(["إجمالي الأجور الإضافية", "3,000 د.ع"]);
     expect(pairs).toContainEqual(["الإجمالي النهائي", "13,000 د.ع"]);
     expect(pairs).toContainEqual(["المبلغ المدفوع", "13,000"]);
     expect(text).toContain(formatArabicMoneyWords("13000.00"));
@@ -304,8 +305,9 @@ describe("Extra Charges Unified Grand Total across Thermal Raster & Browser 80mm
     expect(fixture.text[codIdx + 1]?.value).toBe("20,000 د.ع");
 
     // Courier collects 20,000 + 5,000 = 25,000 (NEVER 28,000!)
-    expect(rasterContent).toContain("يدفع الزبون شاملاً التوصيل:");
+    expect(rasterContent).toContain("المطلوب عند الاستلام شاملاً التوصيل:");
     expect(rasterContent).toContain("25,000 د.ع");
+    expect(rasterContent).toContain("(متبقي الفاتورة: 20,000 + أجرة التوصيل: 5,000)");
     expect(rasterContent).not.toContain("28,000");
 
     const html = buildBrowserReceiptHtml(codReceipt);
@@ -314,9 +316,9 @@ describe("Extra Charges Unified Grand Total across Thermal Raster & Browser 80mm
     expect(pairs).toContainEqual(["الإجمالي النهائي", "23,000 د.ع"]);
     expect(pairs).toContainEqual(["المبلغ المدفوع", "3,000"]);
     expect(pairs).toContainEqual(["المطلوب عند الاستلام (COD)", "20,000 د.ع"]);
-    expect(pairs).toContainEqual(["يدفع الزبون شاملاً التوصيل", "25,000 د.ع"]);
+    expect(pairs).toContainEqual(["المطلوب عند الاستلام شاملاً التوصيل", "25,000 د.ع"]);
     expect(text).not.toContain("28,000");
-    expect(pairs).toContainEqual(["طريقة الدفع", "نقدي (للأجور) · دفع عند الاستلام (COD)"]);
+    expect(pairs).toContainEqual(["طريقة الدفع", "نقدي · دفع عند الاستلام (COD)"]);
   });
 
   it("computes revised Current Total and tafqit accurately after partial return", async () => {
@@ -427,7 +429,11 @@ describe("A4 Sales Invoice & Reprint Converters (invoiceToReceipt / invoiceDetai
 
   it("forwards extraCharges through invoiceToReceipt for thermal reprints", () => {
     const reprinted = invoiceToReceipt(savedInvoiceWithExtras);
-    expect(reprinted.extraCharges).toEqual(savedInvoiceWithExtras.extraCharges);
+    expect(reprinted.extraCharges).toEqual({
+      ...savedInvoiceWithExtras.extraCharges,
+      paidAmount: "3000.00",
+      unpaidAmount: "0.00",
+    });
 
     const html = buildBrowserReceiptHtml(reprinted);
     const pairs = htmlTablePairs(html);
@@ -435,13 +441,17 @@ describe("A4 Sales Invoice & Reprint Converters (invoiceToReceipt / invoiceDetai
     expect(pairs).toContainEqual(["الإجمالي النهائي", "23,000 د.ع"]);
     expect(pairs).toContainEqual(["المبلغ المدفوع", "3,000"]);
     expect(pairs).toContainEqual(["المطلوب عند الاستلام (COD)", "20,000 د.ع"]);
-    expect(pairs).toContainEqual(["يدفع الزبون شاملاً التوصيل", "25,000 د.ع"]);
+    expect(pairs).toContainEqual(["المطلوب عند الاستلام شاملاً التوصيل", "25,000 د.ع"]);
     expect(html).toContain("/visa-mastercard.png");
   });
 
   it("forwards extraCharges through invoiceDetailPrintData into buildSalesInvoiceV2Html with enlarged 21px Grand Total bar", () => {
     const printInput = invoiceDetailPrintData(savedInvoiceWithExtras, "TAX-999");
-    expect(printInput.extraCharges).toEqual(savedInvoiceWithExtras.extraCharges);
+    expect(printInput.extraCharges).toEqual({
+      ...savedInvoiceWithExtras.extraCharges,
+      paidAmount: "3000.00",
+      unpaidAmount: "0.00",
+    });
 
     const a4Html = buildSalesInvoiceV2Html({
       ...printInput,
@@ -468,7 +478,7 @@ describe("A4 Sales Invoice & Reprint Converters (invoiceToReceipt / invoiceDetai
 
     // Tafqit reflects combinedCurrentTotal (23,000) and payment method discloses COD instead of trailing em-dash
     expect(text).toContain(formatArabicMoneyWords("23000.00"));
-    expect(text).toContain("بطاقة (للأجور) · دفع عند الاستلام (COD)");
+    expect(text).toContain("بطاقة · دفع عند الاستلام (COD)");
     expect(text).not.toContain("· —");
     expect(a4Html).toContain("/visa-mastercard.png");
 
@@ -480,7 +490,7 @@ describe("A4 Sales Invoice & Reprint Converters (invoiceToReceipt / invoiceDetai
       courierFee: null,
     });
     const creditHtml = buildBrowserReceiptHtml(creditReprinted);
-    expect(htmlSpacedText(creditHtml)).toContain("بطاقة (للأجور) · آجل");
+    expect(htmlSpacedText(creditHtml)).toContain("بطاقة · آجل");
   });
 });
 
@@ -535,7 +545,7 @@ describe("Post-sale ReceiptOverlays & Cashier Helpers SSR verification", () => {
     expect(codOverlayHtml).toContain("font-size:24px");
     expect(text).not.toContain(REMOVED_INTERMEDIATE_TOTAL_LABEL);
     expect(text).toContain("مجموع الأصناف: 20,000 د.ع");
-    expect(text).toContain("• تغليف حماية +3,000 د.ع");
+    expect(text).toContain("• تغليف حماية 3,000 د.ع");
     expect(text).toContain("الإجمالي النهائي: 23,000 د.ع");
     expect(text).toContain("المبلغ المدفوع (نقدي): 3,000 د.ع");
     // COD banner stays strictly 20,000 (receipt.total - receipt.received)
@@ -597,7 +607,7 @@ describe("Post-sale ReceiptOverlays & Cashier Helpers SSR verification", () => {
     expect(receptionHtml).toContain("text-xl font-black");
     expect(text).not.toContain(REMOVED_INTERMEDIATE_TOTAL_LABEL);
     expect(text).toContain("مجموع الأصناف / الطلبات 20,000 د.ع");
-    expect(text).toContain("• قص وتغليف +3,000 د.ع");
+    expect(text).toContain("• قص وتغليف 3,000 د.ع");
     expect(text).toContain("الإجمالي النهائي 23,000 د.ع");
     expect(text).toContain("المطلوب عند الاستلام (COD) 20,000");
   });
@@ -648,6 +658,8 @@ describe("Post-sale ReceiptOverlays & Cashier Helpers SSR verification", () => {
 
     expect(printRec.extraCharges).toEqual({
       total: "2500.00",
+      paidAmount: "2500.00",
+      unpaidAmount: "0.00",
       lines: [{ description: "تغليف", amount: "2500.00" }],
       payments: [
         {

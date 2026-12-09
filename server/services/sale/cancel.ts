@@ -30,7 +30,7 @@ import { appErrorMessage } from "@shared/errors";
 import { moduleAccessAllowed, type PermissionMap } from "@shared/permissions";
 import { isDeadInvoice } from "@shared/predicates";
 import Decimal from "decimal.js";
-import { and, eq, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import {
   digitalSaleDetails,
   installmentPlans,
@@ -40,6 +40,16 @@ import {
   receipts,
   shifts,
 } from "../../../drizzle/schema";
+import {
+  fulfillmentChargePayments,
+  fulfillmentCharges,
+} from "../../../drizzle/fulfillmentSchema";
+import {
+  cancelUnpaidInvoiceChargeInTx,
+  refundFulfillmentChargeInTx,
+  releaseUnremittedCourierCollectionOnCancelTx,
+  type ChargeTender,
+} from "../fulfillment/charges";
 import { checkIdempotency, idempotencyHash, recordIdempotencyKey } from "../idempotency";
 import { money, round2, toDbMoney } from "../money";
 import { assertPeriodOpen } from "../periodLockService";
@@ -367,7 +377,7 @@ export async function cancelSaleInTx(
       Boolean(input.refunds?.some((r) => r.method === "CASH"));
     const previewRefundCaps =
       !input.unpaidCodOnly && wantsCashOrMixed
-        ? await loadRefundCaps(tx, input.invoiceId)
+        ? await loadRefundCaps(tx, input.invoiceId, { includeExtraCharges: true })
         : null;
     const previewCashNet = previewRefundCaps?.netByMethod.get("CASH") ?? money(0);
     const expectsCashRefund =
@@ -510,7 +520,43 @@ export async function cancelSaleInTx(
         }),
       });
     }
-    const lockedPaidPool = await invoicePaidPool(tx, input.invoiceId);
+    const lockedPaidPool = await invoicePaidPool(tx, input.invoiceId, {
+      includeExtraCharges: true,
+    });
+    const lockedInvoiceCharges = await tx
+      .select()
+      .from(fulfillmentCharges)
+      .where(
+        and(
+          eq(fulfillmentCharges.invoiceId, input.invoiceId),
+          inArray(fulfillmentCharges.status, ["APPROVED", "COMPLETED"]),
+        ),
+      )
+      .orderBy(asc(fulfillmentCharges.id))
+      .for("update");
+    const lockedChargePayments = lockedInvoiceCharges.length
+      ? await tx
+          .select()
+          .from(fulfillmentChargePayments)
+          .where(
+            inArray(
+              fulfillmentChargePayments.chargeId,
+              lockedInvoiceCharges.map((c) => c.id),
+            ),
+          )
+          .orderBy(asc(fulfillmentChargePayments.id))
+          .for("update")
+      : [];
+    const extraPaidTotal = lockedInvoiceCharges.reduce(
+      (sum, c) =>
+        sum.plus(
+          Decimal.max(
+            0,
+            money(c.paidAmount).minus(money(c.refundedAmount)),
+          ),
+        ),
+      money(0),
+    );
     const deliveryAmendment = await invoiceDeliveryAmendmentTx(tx, input.invoiceId);
     // Refund caps intentionally exclude held delivery fees and unsupported rails.
     // This authority allows no collected funds, including pending money documents.
@@ -519,6 +565,7 @@ export async function cancelSaleInTx(
       .from(receipts).where(eq(receipts.invoiceId, input.invoiceId)).for("update") : [];
     if (input.unpaidCodOnly && (
       Number(inv.branchId) !== Number(actor.branchId) ||
+      extraPaidTotal.gt(0) ||
       !isUnpaidCodCancellationSource(inv, lockedPaidPool.totalIn, lockedPaidPool.outPrior,
         deliveryAmendment?.custody ?? money(0), cancellationReceipts)
     )) {
@@ -609,7 +656,7 @@ export async function cancelSaleInTx(
         hasDownstreamEffects: returnedTotalDec.gt(0),
         hasSourceDocument: true,
         refundAmountIqd: (failingLegEntry ? failingLegEntry[1] : refundable).toFixed(2),
-        sourcePaidAmountIqd: Decimal.max(money(inv.paidAmount), refundable, deliveryAmendment?.custody ?? money(0)).toFixed(2),
+        sourcePaidAmountIqd: Decimal.max(money(inv.paidAmount).plus(extraPaidTotal), refundable, deliveryAmendment?.custody ?? money(0)).toFixed(2),
         maxRefundAmountIqd: currentOperationalAuthority.caps.maxRefundAmountIqd,
         refundMethod: resolvedLegs
           ? legsMatchOriginalRails
@@ -799,6 +846,67 @@ export async function cancelSaleInTx(
         await adjustCustomerBalance(tx, Number(inv.customerId), reversedCustody);
       }
     }
+    const goodsPool = await invoicePaidPool(tx, input.invoiceId);
+    const goodsRefundable = round2(
+      Decimal.max(0, goodsPool.totalIn.minus(goodsPool.outPrior)),
+    );
+    let goodsRefundLegs: RefundLegDecision[] | null = null;
+    const remainingLegPool: Array<{
+      method: CancelRefundMethod;
+      remaining: Decimal;
+      reference: string | null;
+      cashSource: typeof prelockedCashSource;
+    }> = [];
+    if (resolvedLegs && resolvedLegs.length > 0) {
+      for (const leg of resolvedLegs) {
+        remainingLegPool.push({
+          method: leg.method,
+          remaining: round2(money(leg.amount)),
+          reference: leg.reference ?? null,
+          cashSource: leg.cashSource ?? null,
+        });
+      }
+      if (goodsRefundable.gt(0)) {
+        goodsRefundLegs = [];
+        let goodsNeed = goodsRefundable;
+        const goodsCapRemaining = new Map<string, Decimal>(
+          Object.entries(goodsPool.byMethod).map(([m, v]) => [m, money(v)]),
+        );
+        for (const item of remainingLegPool) {
+          if (!goodsNeed.gt(0)) break;
+          const methodCap = goodsCapRemaining.get(item.method) ?? money(0);
+          const take = Decimal.min(item.remaining, Decimal.min(methodCap, goodsNeed));
+          if (take.gt(0)) {
+            goodsRefundLegs.push({
+              method: item.method,
+              amount: take,
+              reference: item.reference,
+              cashSource: item.cashSource,
+            });
+            item.remaining = item.remaining.minus(take);
+            goodsCapRemaining.set(item.method, methodCap.minus(take));
+            goodsNeed = goodsNeed.minus(take);
+          }
+        }
+        if (goodsNeed.gt(0)) {
+          for (const item of remainingLegPool) {
+            if (!goodsNeed.gt(0)) break;
+            const take = Decimal.min(item.remaining, goodsNeed);
+            if (take.gt(0)) {
+              goodsRefundLegs.push({
+                method: item.method,
+                amount: take,
+                reference: item.reference,
+                cashSource: item.cashSource,
+              });
+              item.remaining = item.remaining.minus(take);
+              goodsNeed = goodsNeed.minus(take);
+            }
+          }
+        }
+      }
+    }
+
     const summary = await reverseInvoiceSaleInTx(
       tx,
       {
@@ -812,12 +920,184 @@ export async function cancelSaleInTx(
           reference: input.reference ?? null,
           cashSource: prelockedCashSource,
           requestFingerprint,
-          legs: resolvedLegs,
+          legs: goodsRefundLegs,
         },
       },
       actor,
     );
-    const refundAmount = summary.refundAmount;
+    let extraRefundedAmount = money(0);
+    if (lockedInvoiceCharges.length > 0) {
+      const reservedRefsInThisTx = new Set<string>();
+      if (goodsRefundable.gt(0)) {
+        if (goodsRefundLegs?.length) {
+          for (const gLeg of goodsRefundLegs) {
+            if (gLeg.method !== "CASH" && gLeg.amount.gt(0) && gLeg.reference?.trim()) {
+              reservedRefsInThisTx.add(`${gLeg.method}:${gLeg.reference.trim().toUpperCase()}`);
+            }
+          }
+        } else if (input.refundPaymentMethod !== "CASH" && input.refundPaymentMethod !== "MIXED" && input.reference?.trim()) {
+          reservedRefsInThisTx.add(`${input.refundPaymentMethod}:${input.reference.trim().toUpperCase()}`);
+        }
+      }
+      const refundedByOrigPaymentId = new Map<number, Decimal>();
+      for (const p of lockedChargePayments) {
+        if (p.kind !== "REFUND" || p.originalPaymentId == null) continue;
+        const origId = Number(p.originalPaymentId);
+        refundedByOrigPaymentId.set(
+          origId,
+          (refundedByOrigPaymentId.get(origId) ?? money(0)).plus(money(p.amount)),
+        );
+      }
+      const chargesById = new Map(lockedInvoiceCharges.map((c) => [c.id, c]));
+      const chargeReceiptIds = Array.from(
+        new Set(
+          lockedChargePayments
+            .filter((p) => (p.kind === "COLLECTION" || p.kind === "COURIER_REMITTANCE") && p.receiptId != null)
+            .map((p) => Number(p.receiptId)),
+        ),
+      );
+      const chargeReceiptMethodById = new Map<number, string>();
+      if (chargeReceiptIds.length) {
+        const crRows = await tx
+          .select({ id: receipts.id, paymentMethod: receipts.paymentMethod })
+          .from(receipts)
+          .where(inArray(receipts.id, chargeReceiptIds));
+        for (const cr of crRows) {
+          chargeReceiptMethodById.set(Number(cr.id), cr.paymentMethod);
+        }
+      }
+      for (const origPay of lockedChargePayments) {
+        if (origPay.kind !== "COLLECTION" && origPay.kind !== "COURIER_REMITTANCE") continue;
+        if (!origPay.receiptId) continue;
+        const charge = chargesById.get(origPay.chargeId);
+        if (!charge) continue;
+        const origNet = round2(
+          Decimal.max(
+            0,
+            money(origPay.amount).minus(refundedByOrigPaymentId.get(origPay.id) ?? money(0)),
+          ),
+        );
+        if (!origNet.gt(0)) continue;
+        let legToConsume: (typeof remainingLegPool)[number] | undefined;
+        if (remainingLegPool.length > 0) {
+          const origMethod = chargeReceiptMethodById.get(Number(origPay.receiptId));
+          legToConsume =
+            remainingLegPool.find((l) => l.remaining.gt(0) && l.method === origMethod) ??
+            remainingLegPool.find((l) => l.remaining.gt(0));
+        }
+        const refundMethod = (legToConsume?.method ??
+          (input.refundPaymentMethod === "MIXED"
+            ? chargeReceiptMethodById.get(Number(origPay.receiptId)) ?? "CASH"
+            : input.refundPaymentMethod)) as CancelRefundMethod;
+        if (!["CASH", "CARD", "TRANSFER", "WALLET"].includes(refundMethod)) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: "تعذّر رد أجر الفاتورة بهذه الوسيلة",
+              why: `وسيلة الاسترداد «${refundMethod}» غير مدعومة لرد الأجور الإضافية`,
+              doThis: "استخدم وسيلة نقدية أو إلكترونية مطابقة لأصل القبض",
+            }),
+          });
+        }
+        const refundRef = legToConsume?.reference ?? input.reference ?? null;
+        const cashSrc =
+          refundMethod === "CASH"
+            ? (legToConsume?.cashSource ?? prelockedCashSource)
+            : null;
+        const tenderOverride: ChargeTender = {
+          method: refundMethod as ChargeTender["method"],
+          cashBucket: cashSrc?.cashBucket ?? null,
+          shiftId: cashSrc?.shiftId ?? null,
+          reference: refundRef,
+        };
+        const refKey =
+          tenderOverride.method !== "CASH" && refundRef?.trim()
+            ? `${tenderOverride.method}:${refundRef.trim().toUpperCase()}`
+            : null;
+        const alreadyReservedInTx = refKey ? reservedRefsInThisTx.has(refKey) : false;
+        await refundFulfillmentChargeInTx(
+          tx,
+          {
+            id: charge.id,
+            expectedVersion: charge.version,
+            originalPaymentId: origPay.id,
+            amount: toDbMoney(origNet),
+            reason: reasonNote ?? `إلغاء فاتورة ${inv.invoiceNumber}`,
+            reference: refundRef,
+            tenderOverride,
+            skipExternalRefundConfirmation: alreadyReservedInTx,
+            skipBranchCheck: true,
+            clientRequestId: `CANCEL-INV:${input.invoiceId}:P:${origPay.id}`,
+          },
+          actor,
+        );
+        if (refKey) reservedRefsInThisTx.add(refKey);
+        charge.version += 1;
+        charge.refundedAmount = toDbMoney(money(charge.refundedAmount).plus(origNet));
+        if (legToConsume) {
+          legToConsume.remaining = Decimal.max(0, legToConsume.remaining.minus(origNet));
+        }
+        extraRefundedAmount = extraRefundedAmount.plus(origNet);
+      }
+      if (deliveryAmendment) {
+        const remittedOnChargeMap = new Map<number, Decimal>();
+        for (const p of lockedChargePayments) {
+          if (p.kind !== "COURIER_REMITTANCE") continue;
+          remittedOnChargeMap.set(
+            p.chargeId,
+            (remittedOnChargeMap.get(p.chargeId) ?? money(0)).plus(money(p.amount)),
+          );
+        }
+        const remainingRemitToAllocate = new Map(remittedOnChargeMap);
+        for (const collPay of lockedChargePayments) {
+          if (collPay.kind !== "COURIER_COLLECTION") continue;
+          const charge = chargesById.get(collPay.chargeId);
+          if (!charge) continue;
+          const alreadyRefunded = refundedByOrigPaymentId.get(collPay.id) ?? money(0);
+          let collLeft = Decimal.max(0, money(collPay.amount).minus(alreadyRefunded));
+          const remitLeft = remainingRemitToAllocate.get(collPay.chargeId) ?? money(0);
+          const absorbedByRemit = Decimal.min(collLeft, remitLeft);
+          collLeft = collLeft.minus(absorbedByRemit);
+          remainingRemitToAllocate.set(collPay.chargeId, remitLeft.minus(absorbedByRemit));
+          const netChargeRemaining = Decimal.max(
+            0,
+            money(charge.paidAmount).minus(money(charge.refundedAmount)),
+          );
+          const unremittedToRelease = round2(Decimal.min(collLeft, netChargeRemaining));
+          if (!unremittedToRelease.gt(0)) continue;
+          await releaseUnremittedCourierCollectionOnCancelTx(
+            tx,
+            {
+              id: charge.id,
+              originalPaymentId: collPay.id,
+              consignmentId: collPay.consignmentId ?? null,
+              partyId: collPay.partyId ?? null,
+              amount: toDbMoney(unremittedToRelease),
+              reason: reasonNote ?? `إلغاء فاتورة ${inv.invoiceNumber}`,
+              clientRequestId: `CANCEL-COURIER:${input.invoiceId}:P:${collPay.id}`,
+              skipBranchCheck: true,
+            },
+            actor,
+          );
+          charge.version += 1;
+          charge.refundedAmount = toDbMoney(
+            money(charge.refundedAmount).plus(unremittedToRelease),
+          );
+        }
+      }
+      for (const charge of lockedInvoiceCharges) {
+        await cancelUnpaidInvoiceChargeInTx(
+          tx,
+          {
+            id: charge.id,
+            reason: reasonNote ?? `إلغاء فاتورة ${inv.invoiceNumber}`,
+            skipBranchCheck: true,
+          },
+          actor,
+        );
+      }
+    }
+    const refundAmount = money(summary.refundAmount).plus(extraRefundedAmount).toFixed(2);
     const pendingRefundAmount = summary.pendingRefundAmount;
     const pendingRefundVoucherNumber = summary.pendingRefundVoucherNumber;
 

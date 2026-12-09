@@ -11,7 +11,7 @@ import { CardBrandLogos } from "@/components/ui/CardBrandLogos";
 import { PaymentReferenceField } from "@/components/pos/PaymentReferenceField";
 import { POS_EXTERNAL_PAYMENT_PROOF_HINT, isPosPaymentMethodEnabled } from "@shared/posPaymentPolicy";
 import { normalizeNumberInput } from "@shared/numberNormalize";
-import { D } from "@/lib/money";
+import { D, round2 } from "@/lib/money";
 import { type PaymentMethod, type NumMode, QUICK_AMTS, fmt, type PosColors as C } from "./posShared";
 import { PaymentTotals } from "./PaymentTotals";
 import { Numpad } from "./Numpad";
@@ -188,7 +188,7 @@ export function PaymentPanel({ C, total, subtotal, invoiceDiscountAmount, invoic
       )}
 
       {splitPayment && (
-        <SplitPaymentSection C={C} total={chargeOnlyDue??total} cartLen={cartLen||(chargeOnlyDue?1:0)} {...splitPayment} deliveryFeeHeld={deliveryFeeHeld} extraChargeAmount={cartLen > 0 ? extraChargeAmount : 0} />
+        <SplitPaymentSection C={C} total={chargeOnlyDue ?? round2(D(total).plus(extraChargeAmount)).toNumber()} cartLen={cartLen||(chargeOnlyDue?1:0)} {...splitPayment} deliveryFeeHeld={deliveryFeeHeld} extraChargeAmount={0} />
       )}
 
       {/* Amount display — حقل إدخال المبلغ وزر طي النمباد */}
@@ -370,7 +370,8 @@ export function PaymentPanel({ C, total, subtotal, invoiceDiscountAmount, invoic
 
       <PaymentActions
         C={C} dense={dense} ultra={ultra} fluid={fluid}
-        total={total} cartLen={cartLen} payInput={isSplitPayment ? String(paid) : payInput}
+        total={isSplitPayment ? total : D(total).plus(extraChargeAmount).toNumber()}
+        cartLen={cartLen} payInput={isSplitPayment ? String(paid) : payInput}
         isChange={isChange} isOwing={isOwing} change={change} credit={credit}
         showQuickPay={showQuickPay}
         codMode={codMode}

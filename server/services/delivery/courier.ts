@@ -31,7 +31,9 @@ import { computeOrderDeliveryOtp } from "../onlineOrderService";
 import Decimal from "decimal.js";
 import {
   assignedGoodsCodDue,
+  attachUnattachedInvoiceChargesTx,
   loadAssignedChargeClaimsTx,
+  loadConsignmentExtraChargesSummaryMap,
   collectAssignedConsignmentClaimsTx,
 } from "../fulfillment/chargeDelivery";
 import { fulfillmentError } from "../fulfillment/core";
@@ -386,27 +388,28 @@ export async function listMyDeliveries(
       : [],
   );
 
+  const extraChargesByCn = await loadConsignmentExtraChargesSummaryMap(db, cnRows);
+
   for (const r of cnRows) {
+    const extra = extraChargesByCn.get(Number(r.id));
     const consignmentDue = Decimal.max(
       money(r.codAmount)
         .minus(money(r.collectedAmount ?? "0"))
         .minus(money(r.counterSettledAmount ?? "0")),
       0,
-    );
+    ).plus(extra?.unattachedExtraUnpaid ?? 0);
     // Delivery settles the customer's invoice before the party remits its custody.
     // Delivered rows must retain the party's outstanding amount until remittance.
+    const goodsAndChargeCap = Decimal.max(
+      money(r.invTotal ?? "0")
+        .minus(money(r.invReturned ?? "0"))
+        .minus(money(r.invPaid ?? "0")),
+      0,
+    ).plus(extra?.extraUnpaid ?? 0);
     const due =
       r.parcelStatus === "DELIVERED" || r.fulfillmentRequestId != null
         ? consignmentDue
-        : Decimal.min(
-            consignmentDue,
-            Decimal.max(
-              money(r.invTotal ?? "0")
-                .minus(money(r.invReturned ?? "0"))
-                .minus(money(r.invPaid ?? "0")),
-              0,
-            ),
-          );
+        : Decimal.min(consignmentDue, goodsAndChargeCap);
     const isFree = r.deliveryFree === true || r.feeCollection === "SHOP";
     const row: MyDeliveryRow = {
       id: Number(r.id),
@@ -425,9 +428,15 @@ export async function listMyDeliveries(
       address: r.deliveryAddress ?? null,
       latitude: r.latitude ?? null,
       longitude: r.longitude ?? null,
-      orderTotal: r.invTotal == null ? toDbMoney(due) : toDbMoney(Decimal.max(
-        money(r.invTotal).minus(money(r.invReturned ?? "0")), 0,
-      )),
+      orderTotal:
+        r.invTotal == null
+          ? toDbMoney(due)
+          : toDbMoney(
+              Decimal.max(
+                money(r.invTotal).minus(money(r.invReturned ?? "0")),
+                0,
+              ).plus(extra?.extraTotalNet ?? 0),
+            ),
       codDue: toDbMoney(due),
       consignmentClaims: [{ consignmentId: Number(r.id), amount: toDbMoney(due), invoiceNumber: r.invNumber ?? null }],
       // COURIER = يقبض أجرته من الزبون بنفسه فوق COD؛ COUNTER/SHOP لا يقبض من الزبون شيئاً فوقه.
@@ -1595,8 +1604,18 @@ export async function confirmConsignmentDelivery(
         const invoiceById = new Map(
           invoiceRows.map((invoice) => [Number(invoice.id), invoice]),
         );
+        const leaderAckMissingBeforeAttach =
+          leader.codClaimVersion > 1 &&
+          leader.courierAckClaimVersion !== leader.codClaimVersion;
         const chargeRemainingByCn = new Map<number, Decimal>();
         const creditChoiceByCn = new Map<number, boolean>();
+        for (let i = 0; i < members.length; i += 1) {
+          members[i] = await attachUnattachedInvoiceChargesTx(
+            tx,
+            Number(members[i]!.id),
+            { userId: actor.userId, branchId: Number(members[i]!.branchId) },
+          );
+        }
         for (const member of members)
           chargeRemainingByCn.set(
             Number(member.id),
@@ -1635,17 +1654,19 @@ export async function confirmConsignmentDelivery(
         if (!amount.eq(totalDue)) throw fulfillmentError("يجب تحديد المبلغ لكل فاتورة في كشف الشركة؛ لا يمكن توزيع مبلغ جزئي على فواتير الشحنة تلقائياً");
         if (
           totalDue.gt(0) &&
-          leader.codClaimVersion > 1 &&
-          leader.courierAckClaimVersion !== leader.codClaimVersion
+          leaderAckMissingBeforeAttach
         )
           throw fulfillmentError(
             "أقر نسخة مطالبة الشحنة الحالية قبل التسليم العادي",
             "CONFLICT",
           );
+        const anyClassified =
+          leader.fulfillmentRequestId != null ||
+          Array.from(chargeRemainingByCn.values()).some((v) => v.gt(0));
         if (
           !amount.isFinite() ||
           amount.lt(0) ||
-          (amount.gt(totalDue) && leader.fulfillmentRequestId == null)
+          (amount.gt(totalDue) && !anyClassified)
         )
           throw new TRPCError({
             code: "BAD_REQUEST",
@@ -1702,7 +1723,7 @@ export async function confirmConsignmentDelivery(
         { currentRead: true },
       );
     }
-    const cn = (
+    let cn = (
       await tx
         .select()
         .from(deliveryConsignments)
@@ -1876,11 +1897,18 @@ export async function confirmConsignmentDelivery(
     }
 
     const deliveredAt = new Date();
+    const claimAckMissingBeforeAttach =
+      cn.codClaimVersion > 1 && cn.courierAckClaimVersion !== cn.codClaimVersion;
+    cn = await attachUnattachedInvoiceChargesTx(tx, Number(cn.id), {
+      userId: actor.userId,
+      branchId: Number(cn.branchId),
+    });
     const classifiedClaims = await loadAssignedChargeClaimsTx(
       tx,
       Number(cn.id),
     );
-    const classified = cn.fulfillmentRequestId != null;
+    const classified =
+      cn.fulfillmentRequestId != null || classifiedClaims.rows.length > 0;
     const [classifiedInvoice] =
       classified && cn.invoiceId != null
         ? await tx
@@ -1913,8 +1941,7 @@ export async function confirmConsignmentDelivery(
       (options.requireFullCollection || (input.collectionEvidence?.trim().length ?? 0) < 5) &&
       round2(money(cn.codAmount).minus(money(cn.collectedAmount ?? "0"))
         .minus(money(cn.counterSettledAmount ?? "0"))).gt(0) &&
-      cn.codClaimVersion > 1 &&
-      cn.courierAckClaimVersion !== cn.codClaimVersion
+      claimAckMissingBeforeAttach
     )
       throw fulfillmentError(
         "تغيرت مطالبة التحصيل؛ افتح تفاصيل الإرسالية وأقر النسخة الحالية قبل التسليم العادي. إن قبضت فعلياً فسجل المبلغ المقبوض بدليله",
@@ -2462,7 +2489,7 @@ export async function transitionConsignmentParcel(
         };
       }
     }
-    const cn = (
+    let cn = (
       await tx
         .select()
         .from(deliveryConsignments)
@@ -2893,7 +2920,7 @@ export async function recordSupplementaryStatementCollection(
             "أبلِغ المدير برقم الإرسالية ليُعيد إنشاء الجهة أو يُصحّح إسناد الطرد قبل تسجيل الكشف",
         }),
       });
-    const cn = (
+    let cn = (
       await tx
         .select()
         .from(deliveryConsignments)
@@ -2967,7 +2994,7 @@ export async function recordSupplementaryStatementCollection(
         "إرسالية المعالجة لا تحمل مطالبة على العميل؛ لا تقبل تحصيلاً متمماً",
       );
     const assigned = await loadAssignedChargeClaimsTx(tx, Number(cn.id));
-    if (cn.fulfillmentRequestId != null) {
+    if (cn.fulfillmentRequestId != null || assigned.rows.length > 0) {
       const replay = await checkIdempotency(
         tx,
         "courier.supplementaryCollection",

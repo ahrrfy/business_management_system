@@ -7,9 +7,15 @@ import {
   buildWorkOrderInvoiceItemName,
   type WorkOrderInvoiceSpecSnapshot,
 } from "@shared/workOrderInvoiceContract";
-import { invoicePrintAmounts } from "./receiptLayoutInvoiceAmounts";
+import {
+  invoicePrintAmounts,
+  normalizePrintedExtraCharges,
+} from "./receiptLayoutInvoiceAmounts";
 import { deriveInvoicePromoSummary } from "./promoPrintSummary";
-import type { InvoiceExtraChargesSummary } from "@shared/checkoutCharges";
+import {
+  resolvePrintedExtraChargesTotals,
+  type InvoiceExtraChargesSummary,
+} from "@shared/checkoutCharges";
 
 export interface InvoiceReceiptSource {
   id?: number;
@@ -116,12 +122,27 @@ function receiptSpecText(
  */
 export function invoiceToReceipt(d: InvoiceReceiptSource): ReceiptBrowserData {
   const paid = D(d.paidAmount ?? 0);
-  const amounts = invoicePrintAmounts(d);
+  const normalizedExtra = normalizePrintedExtraCharges(d.extraCharges);
+  const amounts = invoicePrintAmounts({ ...d, extraCharges: normalizedExtra });
+  const extraTotals = resolvePrintedExtraChargesTotals({
+    goodsTotal: d.total,
+    goodsCurrentTotal: amounts.currentTotal,
+    goodsPaid: d.paidAmount,
+    goodsRemaining: amounts.remainingAmount,
+    courierGoodsDue: amounts.courierGoodsDue,
+    paymentMode: d.paymentMode,
+    collectCreditOnDelivery: d.collectCreditOnDelivery,
+    isDead: amounts.dead,
+    paymentMethod: d.paymentMethod,
+    extraCharges: normalizedExtra,
+    formatMethod: paymentMethodLabel,
+  });
   const credit = D(amounts.remainingAmount);
+  const combinedRemaining = D(extraTotals.combinedRemaining);
   const isCod = d.paymentMode === "COD" || d.collectCreditOnDelivery === true;
   const paymentMethodDisplay = d.paymentMethod
     ? paymentMethodLabel(d.paymentMethod)
-    : (isCod && credit.gt(0))
+    : (isCod && combinedRemaining.gt(0))
       ? "دفع عند الاستلام (COD)"
       : null;
 
@@ -243,6 +264,6 @@ export function invoiceToReceipt(d: InvoiceReceiptSource): ReceiptBrowserData {
       : null,
     promoSummary: deriveInvoicePromoSummary(d),
     bounceBackCoupon: d.bounceBackCoupon ?? null,
-    extraCharges: d.extraCharges ?? null,
+    extraCharges: normalizedExtra,
   };
 }

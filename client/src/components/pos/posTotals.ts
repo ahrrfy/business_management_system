@@ -15,6 +15,7 @@ import {
   officialPromoDiscountOfItem,
 } from "./posShared";
 
+import { allocateCombinedPaymentLegs, allocateCombinedUpfrontSplit } from "@shared/checkoutCharges";
 import { toNormalizedNumber } from "@shared/numberNormalize";
 import { checkoutExtraTotal, splitCombinedCashierPaid } from "./checkoutExtraAmounts";
 
@@ -116,6 +117,13 @@ export function computePOSTotals({ cart, activeTab }: ComputePOSTotalsParams) {
       ? roundCashIQD(netAfterHeaderD.toFixed(2))
       : netAfterHeaderD;
 
+  const splitAlloc = isSplitPayment
+    ? allocateCombinedUpfrontSplit({
+        goodsDue: cashRoundedTotalD,
+        extraTotal: serviceChargeD,
+        paidNow: rawLegsPaidD,
+      })
+    : null;
   const combinedSplit = !isSplitPayment
     ? splitCombinedCashierPaid({
         payInput: activeTab.payInput,
@@ -126,7 +134,7 @@ export function computePOSTotals({ cart, activeTab }: ComputePOSTotalsParams) {
     : null;
   const underpaidExtra = Boolean(combinedSplit?.underpaidExtra);
   const paidD = isSplitPayment
-    ? rawLegsPaidD
+    ? D(splitAlloc!.upfrontGoods).plus(splitAlloc!.changeAmount)
     : combinedSplit?.hasExplicit
       ? combinedSplit.goodsTenderD
       : D(0);
@@ -155,7 +163,7 @@ export function computePOSTotals({ cart, activeTab }: ComputePOSTotalsParams) {
   const isChange =
     !underpaidExtra &&
     (isSplitPayment
-      ? paidD.gt(0)
+      ? rawLegsPaidD.gt(0)
       : Boolean(combinedSplit?.hasExplicit) && (serviceChargeD.gt(0) || paidD.gt(0))) &&
     paidD.gte(cashRoundedTotalD);
 
@@ -177,9 +185,10 @@ export function computePOSTotals({ cart, activeTab }: ComputePOSTotalsParams) {
   const splitInvalidLeg =
     isSplitPayment &&
     (paymentLegs.length < 2 || paymentLegs.some((l) => parsePosLegAmountD(l.amount).lte(0)));
+  const splitCombinedMaxD = effectiveTotalD.plus(serviceChargeD);
   const splitNonCashOverpay =
     isSplitPayment &&
-    (nonCashLegsPaidD.gt(chargeOnly?serviceChargeD:effectiveTotalD) || (!splitHasCash && paidD.gt(chargeOnly?serviceChargeD:effectiveTotalD)));
+    (nonCashLegsPaidD.gt(splitCombinedMaxD) || (!splitHasCash && rawLegsPaidD.gt(splitCombinedMaxD)));
 
   const deliveryFeeHeldD = deliveryPayload?.feeCollection === "COUNTER" ? D(deliveryPayload.fee) : D(0);
   const externalPaymentAmount = round2(D(isCredit ? paid : total).plus(deliveryFeeHeldD)
@@ -188,7 +197,7 @@ export function computePOSTotals({ cart, activeTab }: ComputePOSTotalsParams) {
   const externalPaymentConfirmed = isSplitPayment
     ? !splitInvalidLeg &&
       !splitNonCashOverpay &&
-      paymentLegs.every((leg, index) => isSplitLegExternalConfirmed(leg, index === 0&&!chargeOnly ? deliveryFeeHeldD.plus(serviceChargeD) : D(0)))
+      paymentLegs.every((leg, index) => isSplitLegExternalConfirmed(leg, index === 0 && !chargeOnly ? deliveryFeeHeldD : D(0)))
     : activeTab.method === "CASH" ||
       (activeTab.externalPayment?.state === "CONFIRMED" &&
         activeTab.externalPayment.fingerprint === externalPaymentFingerprint &&
@@ -242,6 +251,7 @@ export function computePosSaleReceiptSnapshot(params: {
   paidD: Decimal;
   isCredit: boolean;
   codMode: boolean;
+  upfrontExtraD?: Decimal;
 }) {
   const { activeTab, effectiveTotalD, cashRoundedPaidD, paidD, isCredit, codMode } = params;
   const legs = activeTab.paymentLegs ?? [];
@@ -257,34 +267,39 @@ export function computePosSaleReceiptSnapshot(params: {
     : activeTab.method;
   const { received: finalReceivedD, change: finalChangeD, credit: finalCreditD } =
     saleReceiptAmounts({ codMode, method: receiptCalcMethod, paidNow: displayPaidD, total: effectiveTotalD, isCredit });
-  let nonCashSumD = D(0);
-  for (const l of legs) {
-    if (l.method !== "CASH") nonCashSumD = nonCashSumD.plus(parsePosLegAmountD(l.amount));
-  }
-  let nonCashRem = nonCashSumD.gt(effectiveTotalD) ? effectiveTotalD : nonCashSumD;
-  const cappedPaidD = paidD.gt(effectiveTotalD) ? effectiveTotalD : paidD;
-  const cashDiffD = cappedPaidD.minus(nonCashRem);
-  let cashRem = cashDiffD.gt(0) ? cashDiffD : D(0);
+  const extraTotalD = checkoutExtraTotal(activeTab.extraCharges);
   const paymentLegs: Receipt["paymentLegs"] = splitActive
-    ? legs
-        .map((l) => {
-          const rawD = parsePosLegAmountD(l.amount);
-          const netD = l.method === "CASH"
-            ? rawD.gt(cashRem) ? cashRem : rawD
-              : rawD.gt(nonCashRem) ? nonCashRem : rawD;
-          if (l.method === "CASH") cashRem = cashRem.minus(netD);
-          else nonCashRem = nonCashRem.minus(netD);
-          return {
-            method: paymentMethodLabel(l.method),
-            amount: netD.toNumber(),
-            reference: l.paymentRef.trim() || null,
-          };
-        })
+    ? allocateCombinedPaymentLegs({
+        goodsDue: effectiveTotalD,
+        extraTotal: extraTotalD,
+        legs: legs.map((l) => ({
+          ...l,
+          amount: parsePosLegAmountD(l.amount).toFixed(2),
+        })),
+      })
+        .goodsLegs.map((l) => ({
+          method: paymentMethodLabel(l.method),
+          amount: D(l.amount).toNumber(),
+          reference: l.paymentRef.trim() || null,
+        }))
         .filter((l) => l.amount > 0)
     : undefined;
+  const hasUpfrontExtra = (params.upfrontExtraD ?? D(0)).gt(0);
+  const isZeroUpfront = round2(finalReceivedD).eq(0) && !hasUpfrontExtra;
+  const paymentMode: "COD" | "CREDIT" | "PREPAID" = codMode
+    ? "COD"
+    : isCredit
+      ? "CREDIT"
+      : "PREPAID";
+  const method = isZeroUpfront
+    ? codMode
+      ? "دفع عند الاستلام (COD)"
+      : "آجل"
+    : paymentMethodLabel(effectiveMethodCode);
   return {
     effectiveMethodCode,
-    method: paymentMethodLabel(effectiveMethodCode),
+    method,
+    paymentMode,
     total: round2(effectiveTotalD).toNumber(),
     received: round2(finalReceivedD).toNumber(),
     change: round2(finalChangeD).toNumber(),

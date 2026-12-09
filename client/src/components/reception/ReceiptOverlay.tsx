@@ -27,6 +27,12 @@ export function ReceiptOverlay({
 }) {
   const isCredit = Boolean(lastSale.creditStr && Number(lastSale.creditStr) > 0);
   const isCod = lastSale.paymentMode === "COD";
+  const extraTotalD = lastSale.extraCharges ? D(lastSale.extraCharges.total || 0) : D(0);
+  const combinedTotalD = D(lastSale.totalStr).plus(extraTotalD);
+  const combinedRemainingD = D(lastSale.creditStr ?? 0);
+  const combinedPaidD = combinedTotalD.gt(combinedRemainingD)
+    ? combinedTotalD.minus(combinedRemainingD)
+    : D(0);
   const allItems = (lastSale.receipts ?? []).flatMap((r) => r.items ?? []);
   const now = new Date();
   const timeStr = fmtTime(now);
@@ -189,14 +195,20 @@ export function ReceiptOverlay({
                 {lastSale.extraCharges.lines.map((line, i) => (
                   <div key={i} className="flex items-center justify-between text-[11px] text-slate-600">
                     <span>• {line.description}</span>
-                    <span className="font-bold tabular-nums" dir="ltr">+{fmt(line.amount)} د.ع</span>
+                    <span className="font-bold tabular-nums">
+                      <bdi dir="ltr">{fmt(line.amount)}</bdi> د.ع
+                    </span>
                   </div>
                 ))}
                 <div className="flex items-center justify-between border-t border-slate-300 pt-1.5 mt-1">
                   <span className="text-sm font-black text-slate-900">الإجمالي النهائي</span>
                   <span className="text-xl font-black tabular-nums text-slate-900" dir="ltr">
-                    {fmt(D(lastSale.totalStr).plus(lastSale.extraCharges.total).toFixed(2))} <span className="text-xs font-bold">د.ع</span>
+                    {fmt(combinedTotalD.toFixed(2))} <span className="text-xs font-bold">د.ع</span>
                   </span>
+                </div>
+                <div className="flex items-center justify-between text-[11px] font-bold text-slate-700">
+                  <span>المدفوع الآن</span>
+                  <span className="tabular-nums" dir="ltr">{fmt(combinedPaidD.toFixed(2))} د.ع</span>
                 </div>
                 {lastSale.extraCheckout && (
                   <button

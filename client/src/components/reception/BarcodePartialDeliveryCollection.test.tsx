@@ -48,6 +48,8 @@ vi.mock("@/lib/trpc", () => {
         staffConfirm: mutation,
         recordRemittance: mutation,
         recordCompanyStatement: mutation,
+        listLegacyCodChargeCandidates: { useQuery: () => ({ data: [], refetch: vi.fn() }) },
+        reconcileLegacyCodCharges: mutation,
         workflow: { confirmDelivery: { useMutation: (options: any) => { state.confirmOptions = options; return { isPending: false, mutate: state.mutate }; } } },
       },
     },

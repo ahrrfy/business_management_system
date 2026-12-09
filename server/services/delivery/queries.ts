@@ -23,6 +23,7 @@ import { computePartyExposure,
 } from "@shared/partyExposure";
 import { deliveryCashSource } from "./cashSource";
 import { loadScopedPartyExposureInputsTx } from "./scopedExposure";
+import { loadConsignmentExtraChargesSummaryMap } from "../fulfillment/chargeDelivery";
 import { getDeliveryFinancialSummary } from "./lifecycle";
 import { consignmentOpenCodDueSql, consignmentShortfallAssignedSql } from "./openParcelPredicates";
 import { deliverySearchSql } from "./readSearch";
@@ -73,6 +74,10 @@ async function withShipmentSummaries<T extends { id: number }>(rows: T[]) {
   const leaders = db && leaderIds.length ? await db.select({ id: deliveryConsignments.id, number: deliveryConsignments.consignmentNumber, tracking: deliveryConsignments.externalTrackingRef })
     .from(deliveryConsignments).where(inArray(deliveryConsignments.id, leaderIds)) : [];
   const memberRows = db && leaderIds.length ? await db.select({
+    id: deliveryConsignments.id,
+    invoiceId: deliveryConsignments.invoiceId,
+    fulfillmentRequestId: deliveryConsignments.fulfillmentRequestId,
+    returnDeclaredAt: deliveryConsignments.returnDeclaredAt,
     leaderId: deliveryShipmentMembers.leaderConsignmentId,
     status: deliveryConsignments.status,
     parcelStatus: deliveryConsignments.parcelStatus,
@@ -80,6 +85,10 @@ async function withShipmentSummaries<T extends { id: number }>(rows: T[]) {
   }).from(deliveryShipmentMembers)
     .innerJoin(deliveryConsignments, eq(deliveryConsignments.id, deliveryShipmentMembers.consignmentId))
     .where(inArray(deliveryShipmentMembers.leaderConsignmentId, leaderIds)) : [];
+  const memberExtras =
+    db && memberRows.length
+      ? await loadConsignmentExtraChargesSummaryMap(db, memberRows)
+      : new Map();
   const byId = new Map(membership.map((member) => [Number(member.consignmentId), Number(member.leaderConsignmentId)]));
   const summaries = new Map(leaders.map((leader) => {
     const lid = Number(leader.id);
@@ -88,7 +97,8 @@ async function withShipmentSummaries<T extends { id: number }>(rows: T[]) {
       if (["CANCELLED", "RETURNED", "WRITTEN_OFF"].includes(row.status) || ["CANCELLED", "RETURNED"].includes(row.parcelStatus)) {
         return sum;
       }
-      return sum.plus(money(row.openDue ?? "0"));
+      const unattached = memberExtras.get(Number(row.id))?.unattachedExtraUnpaid ?? money(0);
+      return sum.plus(money(row.openDue ?? "0")).plus(unattached);
     }, money(0))).toFixed(2);
     return [lid, { ...leader, count: Math.max(1, groupRows.length), collectibleDue }] as const;
   }));
@@ -398,15 +408,50 @@ export async function listOpenConsignments(partyId: number, branchId?: number | 
   const detached = await planDetachedShipmentFees(db, { partyId, branchId,
     consignmentIds: rows.map((row) => Number(row.id)), useCommission: party?.useCommission === true,
     includePending: true, allowBlockedPreview: true, feePolicy });
+  const extraByConsignment = await loadConsignmentExtraChargesSummaryMap(db, rows);
   const enriched = rows.map((r) => {
     const id = Number(r.id);
+    const extra = extraByConsignment.get(id);
+    const isLiveOpen =
+      ["DISPATCHED", "PARTIAL"].includes(r.status) &&
+      !["CANCELLED", "RETURNED"].includes(r.parcelStatus) &&
+      r.returnDeclaredAt == null;
+    const unattached = isLiveOpen
+      ? (extra?.unattachedExtraUnpaid ?? money(0))
+      : money(0);
+    const orderTotal =
+      r.invoiceId != null
+        ? round2(money(r.orderTotal ?? "0").plus(extra?.extraTotalNet ?? 0)).toFixed(2)
+        : String(r.orderTotal ?? "0.00");
+    const codAmount = round2(money(r.codAmount ?? "0").plus(unattached)).toFixed(2);
+    const codDue = isLiveOpen
+      ? round2(
+          Decimal.max(
+            0,
+            money(codAmount)
+              .minus(money(r.collectedAmount ?? "0"))
+              .minus(money(r.counterSettledAmount ?? "0"))
+              .minus(money(r.shortfallAssigned ?? "0")),
+          ),
+        ).toFixed(2)
+      : "0.00";
     const potentialDue = r.sourceType !== "AFTERCARE_EXECUTION" && r.feeCollection === "SHOP"
       ? money(r.parcelStatus === "DELIVERED" ? r.feeDue : r.feeSettledAt ? "0" : r.deliveryFee) : money(0);
-    const ownQuoted = quoteFee(potentialDue, money(r.orderTotal ?? "0"));
+    const ownQuoted = quoteFee(potentialDue, money(orderTotal));
     const projected = detached.projectedFromSource.get(id) ?? money(0);
     const cash = round2(Decimal.max(0, ownQuoted.minus(projected)));
-    return { ...r, id, feeWithholdingCash: round2(cash.plus(detached.allocations.get(id) ?? 0)).toFixed(2),
-      feeWithholdingBlocked: detached.blockedIds.has(id) || detached.uncoveredIds.has(id) };
+    return {
+      ...r,
+      id,
+      orderTotal,
+      codAmount,
+      codDue,
+      extraTotal: round2(extra?.extraTotalNet ?? 0).toFixed(2),
+      extraPaid: round2(extra?.extraPaidNet ?? 0).toFixed(2),
+      extraUnpaid: round2(extra?.extraUnpaid ?? 0).toFixed(2),
+      feeWithholdingCash: round2(cash.plus(detached.allocations.get(id) ?? 0)).toFixed(2),
+      feeWithholdingBlocked: detached.blockedIds.has(id) || detached.uncoveredIds.has(id),
+    };
   });
   return buildPageResult(await withShipmentSummaries(enriched), effLimit);
 }
@@ -525,7 +570,42 @@ export async function listInTransitConsignments(branchId: number | null, partyId
     .where(and(...conds))
     .orderBy(asc(deliveryConsignments.id))
     .limit(effLimit + 1);
-  return buildPageResult(await withShipmentSummaries(rows.map((r) => ({ ...r, id: Number(r.id) }))), effLimit);
+  const extraByConsignment = await loadConsignmentExtraChargesSummaryMap(db, rows);
+  return buildPageResult(
+    await withShipmentSummaries(
+      rows.map((r) => {
+        const id = Number(r.id);
+        const extra = extraByConsignment.get(id);
+        const isLiveOpen =
+          ["DISPATCHED", "PARTIAL"].includes(r.status) &&
+          !["CANCELLED", "RETURNED"].includes(r.parcelStatus) &&
+          r.returnDeclaredAt == null;
+        const unattached = isLiveOpen
+          ? (extra?.unattachedExtraUnpaid ?? money(0))
+          : money(0);
+        const orderTotal =
+          r.invoiceTotal != null
+            ? round2(
+                Decimal.max(
+                  0,
+                  money(r.invoiceTotal).minus(money(r.invoiceReturnedTotal ?? "0")),
+                ).plus(extra?.extraTotalNet ?? 0),
+              ).toFixed(2)
+            : null;
+        return {
+          ...r,
+          id,
+          codAmount: round2(money(r.codAmount ?? "0").plus(unattached)).toFixed(2),
+          codDue: round2(money(r.codDue ?? "0").plus(unattached)).toFixed(2),
+          orderTotal,
+          extraTotal: round2(extra?.extraTotalNet ?? 0).toFixed(2),
+          extraPaid: round2(extra?.extraPaidNet ?? 0).toFixed(2),
+          extraUnpaid: round2(extra?.extraUnpaid ?? 0).toFixed(2),
+        };
+      }),
+    ),
+    effLimit,
+  );
 }
 
 /** كل إرساليات جهة (تبويب «إرساليات الجهة» في شاشة التفاصيل) — بأرقام فواتيرها وتوريداتها. */
@@ -1252,9 +1332,70 @@ export async function listPartyObligations(branchId: number | null) {
     )
     .sort((a, b) => Number(b.oldestOpenAgeHours ?? -1) - Number(a.oldestOpenAgeHours ?? -1));
   // م١ (PR-3): أعمدة التعرّض من **الدالّة النقيّة** (كانت SQL موازيةً لـ`parties.ts` انحرفت عنها).
+  const keptPartyIds = kept.map((r) => Number(r.partyId));
+  const openParcelRows =
+    keptPartyIds.length > 0
+      ? await db
+          .select({
+            id: deliveryConsignments.id,
+            partyId: deliveryConsignments.partyId,
+            invoiceId: deliveryConsignments.invoiceId,
+            fulfillmentRequestId: deliveryConsignments.fulfillmentRequestId,
+            status: deliveryConsignments.status,
+            parcelStatus: deliveryConsignments.parcelStatus,
+            moneyStatus: deliveryConsignments.moneyStatus,
+            returnDeclaredAt: deliveryConsignments.returnDeclaredAt,
+          })
+          .from(deliveryConsignments)
+          .where(
+            and(
+              inArray(deliveryConsignments.partyId, keptPartyIds),
+              branchId == null
+                ? undefined
+                : eq(deliveryConsignments.branchId, branchId),
+              inArray(deliveryConsignments.status, ["DISPATCHED", "PARTIAL"]),
+              notInArray(deliveryConsignments.parcelStatus, [
+                "CANCELLED",
+                "RETURNED",
+              ]),
+              isNull(deliveryConsignments.returnDeclaredAt),
+            ),
+          )
+      : [];
+  const openParcelExtras = await loadConsignmentExtraChargesSummaryMap(
+    db,
+    openParcelRows,
+  );
+  const partyExtraTotals = new Map<
+    number,
+    { all: Decimal; inTransit: Decimal; deliveredUncollected: Decimal }
+  >();
+  for (const pRow of openParcelRows) {
+    const unattached =
+      openParcelExtras.get(Number(pRow.id))?.unattachedExtraUnpaid ?? money(0);
+    if (unattached.lte(0)) continue;
+    const pid = Number(pRow.partyId);
+    const entry = partyExtraTotals.get(pid) ?? {
+      all: money(0),
+      inTransit: money(0),
+      deliveredUncollected: money(0),
+    };
+    entry.all = entry.all.plus(unattached);
+    if ((PARCEL_IN_TRANSIT_STATUSES as readonly string[]).includes(pRow.parcelStatus)) {
+      entry.inTransit = entry.inTransit.plus(unattached);
+    }
+    if (
+      pRow.parcelStatus === "DELIVERED" &&
+      (pRow.moneyStatus === "UNSETTLED" || pRow.moneyStatus === "PARTIAL")
+    ) {
+      entry.deliveredUncollected = entry.deliveredUncollected.plus(unattached);
+    }
+    partyExtraTotals.set(pid, entry);
+  }
   const cashSource = deliveryCashSource();
   return kept.map((r) => {
     const inputs = exposureInputs.get(Number(r.partyId));
+    const partyExtra = partyExtraTotals.get(Number(r.partyId));
     const cashInHandStored = round2(money(r.currentBalance ?? "0")).toFixed(2);
     const cashInHandLedger = inputs?.cashInHandLedger ?? "0.00";
     const exposure = computePartyExposure({
@@ -1269,14 +1410,22 @@ export async function listPartyObligations(branchId: number | null) {
       currentBalance: String(r.currentBalance ?? "0.00"),
       openCount: Number(r.openCount ?? 0),
       deliveredAwaitingRemitCount: Number(r.deliveredAwaitingRemitCount ?? 0),
-      codDueTotal: String(r.codDueTotal ?? "0.00"),
+      codDueTotal: round2(
+        money(r.codDueTotal ?? "0.00").plus(partyExtra?.all ?? 0),
+      ).toFixed(2),
       oldestOpenAgeHours: r.oldestOpenAgeHours == null ? null : Number(r.oldestOpenAgeHours),
       feeDueTotal: String(r.feeDueTotal ?? "0.00"),
       lastRemittanceAt: r.lastRemittanceAt ?? null,
       hasPortal: Number(r.hasPortal ?? 0) > 0,
       // Slice DFP1 (٣٠/٨/٢٦) — أعمدة المسؤوليّة (٢ و٣ من partyExposure) — م١: من الدالّة النقيّة.
-      parcelsInTransitAmount: exposure.parcelsInTransit,
-      deliveredUncollectedAmount: exposure.deliveredUncollected,
+      parcelsInTransitAmount: round2(
+        money(exposure.parcelsInTransit).plus(partyExtra?.inTransit ?? 0),
+      ).toFixed(2),
+      deliveredUncollectedAmount: round2(
+        money(exposure.deliveredUncollected).plus(
+          partyExtra?.deliveredUncollected ?? 0,
+        ),
+      ).toFixed(2),
       // م١ (PR-3) — الطرح الظلّيّ: المصدران معاً وفرقهما.
       cashInHandLedger: round2(
         money(cashInHandLedger).minus(money(exposure.shortfallOwed)),
@@ -1403,6 +1552,9 @@ export interface PredictiveConsignmentItem {
   feeCollection?: "COURIER" | "COUNTER" | "SHOP" | null;
   cashInCourierCustody?: string | null;
   shortfallAssigned?: string;
+  extraTotal?: string;
+  extraPaid?: string;
+  extraUnpaid?: string;
   matchedOn: (
     | "PHONE" | "CUSTOMER_NAME" | "INVOICE_NUMBER" | "CONSIGNMENT_NUMBER" | "ADDRESS" | "ORDER_NUMBER")[];
   score: number;
@@ -1555,6 +1707,8 @@ export async function predictiveSearchConsignments(
     .orderBy(desc(search.score), desc(deliveryConsignments.id))
     .limit(effLimit);
 
+  const extraByConsignment = await loadConsignmentExtraChargesSummaryMap(db, rows);
+
   const scored = rows.map((r) => {
     const target = {
       names: [r.customerName],
@@ -1596,7 +1750,15 @@ export async function predictiveSearchConsignments(
     // Preserve the existing coarse score contract; full shared relevance ranks in SQL.
     const relevance = Number(r.searchScore);
     const score = relevance >= 800 ? 0 : relevance >= 300 ? 1 : 2;
-    const remaining = round2(money(r.remainingAmount)).toFixed(2);
+    const extra = extraByConsignment.get(Number(r.id));
+    const isLiveOpen =
+      ["DISPATCHED", "PARTIAL"].includes(r.status) &&
+      !["CANCELLED", "RETURNED"].includes(r.parcelStatus) &&
+      r.returnDeclaredAt == null;
+    const unattached = isLiveOpen
+      ? (extra?.unattachedExtraUnpaid ?? money(0))
+      : money(0);
+    const remaining = round2(money(r.remainingAmount).plus(unattached)).toFixed(2);
 
     return {
       id: Number(r.id),
@@ -1620,14 +1782,22 @@ export async function predictiveSearchConsignments(
       parcelStatus: r.parcelStatus,
       moneyStatus: r.moneyStatus,
       status: r.status,
-      codAmount: String(r.codAmount ?? "0.00"),
+      codAmount: round2(money(r.codAmount ?? "0").plus(unattached)).toFixed(2),
       collectedAmount: String(r.collectedAmount ?? "0.00"),
       counterSettledAmount: String(r.counterSettledAmount ?? "0.00"),
       remainingAmount: remaining,
       invoicePaymentMode: r.invoicePaymentMode,
       collectCreditOnDelivery: r.collectCreditOnDelivery,
       returnDeclaredAt: r.returnDeclaredAt,
-      invoiceRemainingAmount: r.invoiceRemainingAmount == null ? null : round2(money(r.invoiceRemainingAmount)).toFixed(2),
+      invoiceRemainingAmount:
+        r.invoiceRemainingAmount == null
+          ? null
+          : round2(
+              money(r.invoiceRemainingAmount).plus(extra?.extraUnpaid ?? 0),
+            ).toFixed(2),
+      extraTotal: round2(extra?.extraTotalNet ?? 0).toFixed(2),
+      extraPaid: round2(extra?.extraPaidNet ?? 0).toFixed(2),
+      extraUnpaid: round2(extra?.extraUnpaid ?? 0).toFixed(2),
       deliveryFee: r.deliveryFee,
       feeCollection: r.feeCollection,
       cashInCourierCustody: round2(money(r.cashInCourierCustody)).toFixed(2),

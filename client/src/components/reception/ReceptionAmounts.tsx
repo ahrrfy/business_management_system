@@ -277,35 +277,37 @@ export function useReceptionAmounts({
   const extraChargeD = checkoutExtraTotal(extraCharges);
   const combinedExpectedNowD = expectedNowD.plus(extraChargeD);
   const combinedExpectedNow = round2(combinedExpectedNowD).toNumber();
-  const combinedSplit = !splitPayment
-    ? splitCombinedCashierPaid({
-        payInput,
-        extraCharges,
-        goodsDue: expectedNowD.toFixed(2),
-      })
-    : null;
-  const underpaidExtra = Boolean(combinedSplit?.underpaidExtra);
-  const paidD = splitPayment
-    ? D(payInput || 0)
-    : combinedSplit?.hasExplicit
-      ? combinedSplit.goodsTenderD
-      : D(0);
+  const combinedSplit = splitCombinedCashierPaid({
+    payInput,
+    extraCharges,
+    goodsDue: expectedNowD.toFixed(2),
+    codMode: Boolean(orderDelivery),
+    deferred,
+  });
+  const underpaidExtra = Boolean(combinedSplit.underpaidExtra);
+  const paidD = combinedSplit.hasExplicit ? combinedSplit.goodsTenderD : D(0);
+  const upfrontExtraD = combinedSplit.hasExplicit ? combinedSplit.extraTenderD : D(0);
   const paid = round2(paidD).toNumber();
-  const changeD = underpaidExtra ? D(0) : paidD.minus(expectedNowD);
+  const changeD = underpaidExtra ? D(0) : combinedSplit.hasExplicit ? combinedSplit.changeD : D(0);
   const change = round2(changeD).toNumber();
   const remainingD = underpaidExtra
     ? extraChargeD.minus(D(payInput || 0))
-    : expectedNowD.minus(paidD);
+    : combinedSplit.hasExplicit
+      ? combinedSplit.remainingTotalD
+      : combinedExpectedNowD;
   const remaining = round2(remainingD).toNumber();
+  const combinedPaidInputD = D(payInput || 0);
   const isChange =
     !underpaidExtra &&
     (splitPayment ? splitPayment.hasCash : method === "CASH") &&
-    (splitPayment ? paidD.gt(0) : Boolean(combinedSplit?.hasExplicit)) &&
-    paidD.gte(expectedNowD);
+    (splitPayment
+      ? combinedPaidInputD.gt(0) && combinedPaidInputD.gte(combinedExpectedNowD)
+      : Boolean(combinedSplit.hasExplicit) && combinedPaidInputD.gte(combinedExpectedNowD));
   const isOwing =
     underpaidExtra ||
-    (splitPayment ? paidD.gt(0) : Boolean(combinedSplit?.hasExplicit)) &&
-      paidD.lt(expectedNowD);
+    (splitPayment
+      ? combinedPaidInputD.gt(0) && combinedPaidInputD.lt(combinedExpectedNowD)
+      : Boolean(combinedSplit.hasExplicit) && combinedPaidInputD.lt(combinedExpectedNowD));
 
   const hasCustom = cart.some(isCustomKind);
   // البيع متاح لكل عميل مرتبط بلا قيود حد ائتمان — التحصيل والنقود لها شاشات مستقلة
@@ -383,5 +385,6 @@ export function useReceptionAmounts({
     isOwing,
     underpaidExtra,
     combinedExpectedNow,
+    upfrontExtraD,
   };
 }

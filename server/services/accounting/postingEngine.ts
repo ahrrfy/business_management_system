@@ -180,6 +180,7 @@ export type PostingProfile =
   | "ADJUST_WO_RETRO_COGS"
   | "ADJUST_CASH"
   | "ADJUST_AR"
+  | "ADJUST_LEGACY_COD_CHARGE_RECLASS"
   | "ADJUST_AP"
   | "ADJUST_ROUNDING"
   | "ADJUST_DEPRECIATION"
@@ -394,6 +395,7 @@ export const ENTRY_TYPE_PROFILES = freezeProfileRegistry({
     "ADJUST_WO_RETRO_COGS",
     "ADJUST_CASH",
     "ADJUST_AR",
+    "ADJUST_LEGACY_COD_CHARGE_RECLASS",
     "ADJUST_AP",
     "ADJUST_ROUNDING",
     "ADJUST_DEPRECIATION",
@@ -2107,6 +2109,15 @@ export const PROFILE_POLICIES = Object.freeze({
   ADJUST_AR: profilePolicy("ADJUST", ["AR"], ["OPENING_EQUITY"], {
     sourceAssertions: [sourceAssertion("amount", "DEBIT_MINUS_CREDIT", ["AR"])],
   }),
+  ADJUST_LEGACY_COD_CHARGE_RECLASS: profilePolicy(
+    "ADJUST",
+    ["AR"],
+    ["OTHER_LIABILITY"],
+    {
+      sourceAssertions: [sourceAssertion("amount", "DEBIT_MINUS_CREDIT", ["AR"])],
+      requireRoleComponents: ["AR", "OTHER_LIABILITY"],
+    },
+  ),
   ADJUST_AP: profilePolicy("ADJUST", ["OPENING_EQUITY"], ["AP"], {
     sourceAssertions: [sourceAssertion("amount", "CREDIT_MINUS_DEBIT", ["AP"])],
   }),
@@ -3216,6 +3227,7 @@ export const ACTIVATION_REQUIRED_POSTING_PROFILES = Object.freeze([
   "ADJUST_FIXED_ASSET_ACCRUAL_REVERSAL",
   "PAYMENT_OUT_FIXED_ASSET_ACCRUAL_SETTLEMENT",
   "ADJUST_EXCHANGE_CONTROL_RECLASS",
+  "ADJUST_LEGACY_COD_CHARGE_RECLASS",
 ] as const satisfies readonly PostingProfile[]);
 
 export const ACTIVATION_REQUIRED_ACCOUNT_ROLES = Object.freeze([

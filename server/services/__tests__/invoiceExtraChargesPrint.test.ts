@@ -89,9 +89,13 @@ describe("resolvePrintedExtraChargesTotals — مصفوفة طرق الدفع و
       hasExtraCharges: false,
       extraTotal: "0.00",
       extraRefunded: "0.00",
+      extraPaid: "0.00",
+      extraUnpaid: "0.00",
       combinedTotal: "10000.00",
       combinedCurrentTotal: "10000.00",
       combinedPaid: "10000.00",
+      combinedRemaining: "0.00",
+      combinedCourierDue: "0.00",
       combinedPaymentMethod: "نقدي",
       combinedPaymentLegs: null,
     });
@@ -172,7 +176,9 @@ describe("resolvePrintedExtraChargesTotals — مصفوفة طرق الدفع و
     });
     expect(res.combinedTotal).toBe("13000.00");
     expect(res.combinedPaid).toBe("3000.00");
-    expect(res.combinedPaymentMethod).toBe("نقدي (للأجور) · آجل");
+    expect(res.combinedRemaining).toBe("10000.00");
+    expect(res.combinedPaymentMethod).toBe("نقدي · آجل");
+    expect(res.combinedPaymentMethod).not.toContain("لل" + "أجور");
     expect(res.combinedPaymentLegs).toBeNull();
   });
 
@@ -191,7 +197,9 @@ describe("resolvePrintedExtraChargesTotals — مصفوفة طرق الدفع و
     expect(res.combinedTotal).toBe("17500.00");
     expect(res.combinedCurrentTotal).toBe("17500.00");
     expect(res.combinedPaid).toBe("2500.00");
-    expect(res.combinedPaymentMethod).toBe("بطاقة (للأجور) · الدفع عند الاستلام");
+    expect(res.combinedRemaining).toBe("15000.00");
+    expect(res.combinedPaymentMethod).toBe("بطاقة · الدفع عند الاستلام");
+    expect(res.combinedPaymentMethod).not.toContain("لل" + "أجور");
   });
 
   it("مرتجع جزئي على البضاعة واسترداد جزئي للأجر (Partial Return): يخصم كليهما من القيمة الحالية", () => {

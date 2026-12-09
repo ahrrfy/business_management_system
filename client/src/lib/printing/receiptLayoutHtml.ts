@@ -24,11 +24,16 @@ export function buildBrowserReceiptHtml(d: ReceiptBrowserData): string {
     status: d.status,
     paymentMode: d.paymentMode,
     collectCreditOnDelivery: d.collectCreditOnDelivery,
+    extraCharges: d.extraCharges,
   });
   const extra = resolvePrintedExtraChargesTotals({
     goodsTotal: d.total,
     goodsCurrentTotal: facts.currentTotal,
     goodsPaid: d.paid,
+    goodsRemaining: facts.remainingAmount,
+    courierGoodsDue: facts.courierGoodsDue,
+    paymentMode: d.paymentMode,
+    collectCreditOnDelivery: d.collectCreditOnDelivery,
     isDead: facts.dead,
     paymentMethod: d.paymentMethod,
     paymentLegs: d.paymentLegs,
@@ -107,10 +112,14 @@ export function buildBrowserReceiptHtml(d: ReceiptBrowserData): string {
                 ? "عرض توصيل مجاني على حساب المكتبة"
                 : "على المكتبة — مجاناً للزبون"
               : "يقبضها المندوب من الزبون";
-        const remainingMerchandise = D(facts.courierGoodsDue);
-        const hasCredit = D(facts.creditDue).gt(0);
+        const remainingInvoice = D(extra.combinedCourierDue);
+        const hasCredit =
+          !facts.dead &&
+          d.paymentMode === "CREDIT" &&
+          d.collectCreditOnDelivery !== true &&
+          D(extra.combinedRemaining).gt(0);
         const courierFee = dl.feeCollection === "COURIER" ? fee : D(0);
-        const totalToCollect = remainingMerchandise.plus(courierFee);
+        const totalToCollect = remainingInvoice.plus(courierFee);
 
         let customerDueRow = "";
         if (facts.dead) {
@@ -121,7 +130,7 @@ export function buildBrowserReceiptHtml(d: ReceiptBrowserData): string {
           <td style="border:1px solid #000;padding:1.2mm 1.5mm;">${hasCredit ? "المطلوب عند الاستلام" : "المطلوب من الزبون"}</td>
           <td style="border:1px solid #000;padding:1.2mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">0 د.ع${hasCredit ? "" : " (مدفوع بالكامل)"}</td>
         </tr>`;
-        } else if (remainingMerchandise.isZero() && courierFee.gt(0)) {
+        } else if (remainingInvoice.isZero() && courierFee.gt(0)) {
           customerDueRow = `
         <tr style="background:#000;color:#fff;font-weight:900;">
           <td style="border:1px solid #000;padding:1.2mm 1.5mm;">يدفع الزبون (أجرة التوصيل فقط)</td>
@@ -129,25 +138,25 @@ export function buildBrowserReceiptHtml(d: ReceiptBrowserData): string {
         </tr>
         <tr>
           <td colspan="2" style="border:1px solid #000;padding:1mm 1.5mm;text-align:center;font-weight:800;font-size:10px;background:#f5f5f5;">
-            ${hasCredit ? "رصيد البضاعة آجل؛ لا يحصله المندوب" : "البضاعة مدفوعة مسبقاً بالكامل"}
+            ${hasCredit ? "رصيد البضاعة آجل؛ لا يحصله المندوب" : extra.hasExtraCharges ? "الفاتورة مدفوعة مسبقاً بالكامل" : "البضاعة مدفوعة مسبقاً بالكامل"}
           </td>
         </tr>`;
         } else if (courierFee.gt(0)) {
           customerDueRow = `
         <tr style="background:#000;color:#fff;font-weight:900;">
-          <td style="border:1px solid #000;padding:1.2mm 1.5mm;">يدفع الزبون شاملاً التوصيل</td>
+          <td style="border:1px solid #000;padding:1.2mm 1.5mm;">المطلوب عند الاستلام شاملاً التوصيل</td>
           <td style="border:1px solid #000;padding:1.2mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(totalToCollect.toFixed(2))} د.ع</td>
         </tr>
         <tr>
           <td colspan="2" style="border:1px solid #000;padding:0.8mm 1.5mm;text-align:center;font-weight:700;font-size:9.5px;color:#333;">
-            (متبقي البضاعة: ${fmt(remainingMerchandise.toFixed(2))} + أجرة التوصيل: ${fmt(courierFee.toFixed(2))})
+            (متبقي الفاتورة: ${fmt(remainingInvoice.toFixed(2))} + أجرة التوصيل: ${fmt(courierFee.toFixed(2))})
           </td>
         </tr>`;
         } else {
           customerDueRow = `
         <tr style="background:#000;color:#fff;font-weight:900;">
-          <td style="border:1px solid #000;padding:1.2mm 1.5mm;">يدفع الزبون (متبقي البضاعة)</td>
-          <td style="border:1px solid #000;padding:1.2mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(remainingMerchandise.toFixed(2))} د.ع</td>
+          <td style="border:1px solid #000;padding:1.2mm 1.5mm;">${shop || fee.isZero() ? "المطلوب عند الاستلام (شامل التوصيل المجاني)" : "المطلوب عند الاستلام (متبقي الفاتورة)"}</td>
+          <td style="border:1px solid #000;padding:1.2mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(remainingInvoice.toFixed(2))} د.ع</td>
         </tr>`;
         }
 
@@ -156,7 +165,7 @@ export function buildBrowserReceiptHtml(d: ReceiptBrowserData): string {
         }
 
         return `
-    <table style="width:100%;font-size:11px;border-collapse:collapse;border:1.5px solid #000;margin:2mm 0;color:#000;">
+    <table style="width:100%;font-size:11px;border-collapse:collapse;border:1.5px solid #000;margin:2mm 0;color:#000;break-inside:avoid;page-break-inside:avoid;">
       <thead><tr style="background:#000;color:#fff;"><th colspan="2" style="padding:1.2mm;font-weight:900;border:1px solid #000;">بيانات التوصيل</th></tr></thead>
       <tbody>
         <tr><td style="width:35%;font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">الجهة</td><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">${esc(dl.partyName)}</td></tr>
@@ -170,7 +179,7 @@ export function buildBrowserReceiptHtml(d: ReceiptBrowserData): string {
 
   const cashRoundingVal = d.cashRounding != null ? moneyInput(d.cashRounding) : null;
 
-  const body = `<div class="compact-receipt" style="width:72mm;max-width:100%;margin:0 auto;overflow-wrap:anywhere">
+  const body = `<div class="compact-receipt" style="width:100%;max-width:74mm;margin:0 auto;overflow-wrap:anywhere">
 
   ${receiptHeaderHtml(d, barSvg)}
   ${d.workOrderNumber ? `<div style="border:1.5px solid #000;padding:0.8mm 1.5mm;margin:1.2mm 0;text-align:center;font-size:10.5px;font-weight:900;">أمر الشغل: #${esc(d.workOrderNumber)}</div>` : ""}
@@ -203,13 +212,13 @@ export function buildBrowserReceiptHtml(d: ReceiptBrowserData): string {
 
   ${facts.dead ? `<div style="font-weight:900">الحالة: ${esc(facts.statusLabel)}</div>` : ""}
   <!-- جدول الإجماليات والتفقيط -->
-  <table style="width:100%;font-size:11px;border-collapse:collapse;border:1.5px solid #000;margin:2mm 0;color:#000;">
+  <table style="width:100%;font-size:11px;border-collapse:collapse;border:1.5px solid #000;margin:2mm 0;color:#000;break-inside:avoid;page-break-inside:avoid;">
     <tbody>
       <tr><td style="width:55%;font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">${extra.hasExtraCharges ? "مجموع الأصناف" : "المجموع"}</td><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(d.subtotal)}</td></tr>
       ${moneyInput(d.discount).gt(0) ? `<tr><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">الخصم</td><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">-${fmt(d.discount)}</td></tr>` : ""}
       ${moneyInput(d.tax).gt(0) ? `<tr><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">الضريبة</td><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(d.tax)}</td></tr>` : ""}
       ${cashRoundingVal && !cashRoundingVal.isZero() ? `<tr><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">تقريب نقدي</td><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${cashRoundingVal.gt(0) ? "+" : ""}${fmt(d.cashRounding)}</td></tr>` : ""}
-      ${extra.hasExtraCharges && d.extraCharges ? `${d.extraCharges.lines.map((l) => `<tr><td style="font-weight:800;border:1px solid #000;padding:0.8mm 1.5mm;font-size:10.5px;">• ${esc(l.description)}</td><td style="font-weight:900;border:1px solid #000;padding:0.8mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;font-size:10.5px;">${fmt(l.amount)}</td></tr>`).join("")}<tr><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">مجموع الأجور الإضافية</td><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">+${fmt(extra.extraTotal)} د.ع</td></tr>` : ""}
+      ${extra.hasExtraCharges && d.extraCharges ? `${d.extraCharges.lines.map((l) => `<tr><td style="font-weight:800;border:1px solid #000;padding:0.8mm 1.5mm;font-size:10.5px;">• ${esc(l.description)}</td><td style="font-weight:900;border:1px solid #000;padding:0.8mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;font-size:10.5px;">${fmt(l.amount)}</td></tr>`).join("")}<tr><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">إجمالي الأجور الإضافية</td><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(extra.extraTotal)} د.ع</td></tr>` : ""}
       ${D(facts.returnedTotal).gt(0) ? `<tr><td style="border:1px solid #000;padding:1mm 1.5mm;">المرتجع</td><td dir="ltr" style="border:1px solid #000;padding:1mm 1.5mm;">${fmt(facts.returnedTotal)}</td></tr>` : ""}
       ${D(extra.extraRefunded).gt(0) ? `<tr><td style="border:1px solid #000;padding:1mm 1.5mm;">مسترد الأجور</td><td dir="ltr" style="border:1px solid #000;padding:1mm 1.5mm;">${fmt(extra.extraRefunded)}</td></tr>` : ""}
       ${revised ? `<tr><td style="border:1px solid #000;padding:1mm 1.5mm;">القيمة الحالية للفاتورة</td><td dir="ltr" style="border:1px solid #000;padding:1mm 1.5mm;">${fmt(extra.combinedCurrentTotal)}</td></tr>` : ""}
@@ -231,7 +240,7 @@ export function buildBrowserReceiptHtml(d: ReceiptBrowserData): string {
       ${extra.combinedPaid != null && (d.paid != null || extra.hasExtraCharges) ? `<tr><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">المبلغ المدفوع</td><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(extra.combinedPaid)}</td></tr>` : ""}
       ${d.change != null ? `<tr><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">المبلغ المتبقي (الفكة)</td><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(d.change)}</td></tr>` : ""}
       ${moneyInput(d.heldDeposits).gt(0) ? `<tr><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">عربون محتجز</td><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(d.heldDeposits)}</td></tr>` : ""}
-      ${D(facts.remainingAmount).gt(0) ? `<tr style="border:2px solid #000;"><td style="font-weight:900;border:1px solid #000;padding:1.2mm 1.5mm;">${(d.paymentMode === "COD" || d.collectCreditOnDelivery === true) ? "المطلوب عند الاستلام (COD)" : "متبقٍّ (حساب آجل)"}</td><td style="font-weight:900;border:1px solid #000;padding:1.2mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(facts.remainingAmount)} د.ع</td></tr>` : ""}
+      ${D(extra.combinedRemaining).gt(0) ? `<tr style="border:2px solid #000;"><td style="font-weight:900;border:1px solid #000;padding:1.2mm 1.5mm;">${(d.paymentMode === "COD" || d.collectCreditOnDelivery === true) ? "المطلوب عند الاستلام (COD)" : "متبقٍّ (حساب آجل)"}</td><td style="font-weight:900;border:1px solid #000;padding:1.2mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(extra.combinedRemaining)} د.ع</td></tr>` : ""}
     </tbody>
   </table>
 

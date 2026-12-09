@@ -2,6 +2,8 @@ import { receptionComposedPaymentsSchema } from "../services/reception/splitPaym
 import { recipeSelectionsSchema } from "@shared/recipeVariantSelection";
 import {checkoutChargesFields,hasCheckoutCharges} from "../services/checkoutCharges";
 import { TRPCError } from "@trpc/server";
+import type { InvoiceExtraChargesSummary } from "@shared/checkoutCharges";
+import { loadInvoiceExtraCharges } from "../services/invoiceExtraChargesRead";
 import { appErrorMessage } from "@shared/errors";
 import { isQuantity } from "@shared/quantity";
 import { hasOperationPolicy, operationDecision, operationRecordScope, summarizeOperationModules, type OperationUser } from "@shared/operationPermissions";
@@ -59,7 +61,7 @@ import { verifyManagerApproval } from "./saleRouter";
 import { managerApprovalSchema } from "@shared/managerApproval";
 import { reassignWorkOrder, releaseWorkOrder } from "../services/workOrder/lifecycle";
 import { setWorkOrderKanbanState } from "../services/workOrder/kanbanState";
-import { activeWorkOrderConsignmentJoinCondition, excludeDispatchedReadySql, findSiblingWorkOrdersByBaseCode, loadWorkOrderListEffectiveFinancials, resolveHandoverBarcodeTarget, resolveWorkOrderHandoverFinancials, resolveWorkOrderSiblingsSummary } from "../services/workOrder/kanbanQueries";
+import { activeWorkOrderConsignmentJoinCondition, excludeDispatchedReadySql, findSiblingWorkOrdersByBaseCode, loadWorkOrderLinkedChargesBeforeInvoice, loadWorkOrderListEffectiveFinancials, resolveHandoverBarcodeTarget, resolveWorkOrderHandoverFinancials, resolveWorkOrderSiblingsSummary } from "../services/workOrder/kanbanQueries";
 import { shelfAuditDeliverWorkOrders } from "../services/workOrder/shelfAudit";
 import {
   collapseLinkedDeliveryBarcodeCandidates,
@@ -1557,12 +1559,42 @@ export const workOrderRouter = router({
           paidAmount: string;
           remaining: string;
           isUnsettled: boolean;
+          extraTotal: string;
+          extraPaid: string;
+          extraUnpaid: string;
+          extraCharges: InvoiceExtraChargesSummary | null;
         } | null = null;
+        let woExtraTotal = "0.00";
+        let woExtraPaid = "0.00";
+        let woExtraUnpaid = "0.00";
+        let woExtraCharges: InvoiceExtraChargesSummary | null = null;
+        let woInvRow: {
+          status: string | null;
+          total: string | null;
+          returnedTotal?: string | null;
+          paidAmount?: string | null;
+        } | null = null;
+
+        if (row.invoiceId == null) {
+          const preMap = await loadWorkOrderLinkedChargesBeforeInvoice([
+            Number(row.id),
+          ]);
+          const pre = preMap.get(Number(row.id));
+          if (pre) {
+            woExtraTotal = pre.extraTotal;
+            woExtraPaid = pre.extraPaid;
+            woExtraUnpaid = pre.extraUnpaid;
+            woExtraCharges = pre.extraCharges;
+          }
+        }
 
         if (row.invoiceId != null) {
           const [invRow] = await db
             .select({
               id: invoices.id,
+              branchId: invoices.branchId,
+              sourceId: invoices.sourceId,
+              correctionOfInvoiceId: invoices.correctionOfInvoiceId,
               invoiceNumber: invoices.invoiceNumber,
               total: invoices.total,
               returnedTotal: invoices.returnedTotal,
@@ -1574,7 +1606,50 @@ export const workOrderRouter = router({
             .limit(1);
 
           if (invRow && !isDeadInvoiceStatus(invRow.status)) {
-            const fin = resolveWorkOrderHandoverFinancials({ salePrice: invRow.total, deposit: "0", invoiceId: Number(invRow.id) }, invRow);
+            woInvRow = invRow;
+            const linkedExtra = await loadInvoiceExtraCharges(db, {
+              id: Number(invRow.id),
+              branchId: Number(invRow.branchId),
+              sourceId: invRow.sourceId,
+              correctionOfInvoiceId: invRow.correctionOfInvoiceId,
+            });
+            const extraTotalD = linkedExtra
+              ? round2(
+                  money(linkedExtra.total).minus(
+                    money(linkedExtra.refundedTotal ?? "0"),
+                  ),
+                )
+              : money(0);
+            const extraPaidD = linkedExtra
+              ? round2(
+                  money(
+                    linkedExtra.paidAmount ??
+                      linkedExtra.payments?.reduce(
+                        (s, p) => s.plus(money(p.amount)),
+                        money(0),
+                      ) ??
+                      extraTotalD,
+                  ),
+                )
+              : money(0);
+            const extraUnpaidD = linkedExtra
+              ? round2(
+                  money(
+                    linkedExtra.unpaidAmount ??
+                      (extraTotalD.minus(extraPaidD).gt(0)
+                        ? extraTotalD.minus(extraPaidD)
+                        : money(0)),
+                  ),
+                )
+              : money(0);
+            woExtraTotal = (extraTotalD.gt(0) ? extraTotalD : money(0)).toFixed(2);
+            woExtraPaid = (extraPaidD.gt(0) ? extraPaidD : money(0)).toFixed(2);
+            woExtraUnpaid = (extraUnpaidD.gt(0) ? extraUnpaidD : money(0)).toFixed(2);
+            const fin = resolveWorkOrderHandoverFinancials(
+              { salePrice: invRow.total, deposit: "0", invoiceId: Number(invRow.id) },
+              invRow,
+              { extraTotal: woExtraTotal, extraPaid: woExtraPaid },
+            );
             const rem = round2(money(fin.salePrice).minus(money(fin.deposit ?? "0")));
             linkedInvoice = {
               id: Number(invRow.id),
@@ -1583,12 +1658,35 @@ export const workOrderRouter = router({
               paidAmount: fin.deposit ?? "0.00",
               remaining: (rem.gt(0) ? rem : money(0)).toFixed(2),
               isUnsettled: rem.gt(0),
+              extraTotal: woExtraTotal,
+              extraPaid: woExtraPaid,
+              extraUnpaid: woExtraUnpaid,
+              extraCharges: linkedExtra,
             };
+            woExtraCharges = linkedExtra;
           }
         }
 
+        const hasWoExtra =
+          money(woExtraTotal).gt(0) || money(woExtraPaid).gt(0);
+        const woFin = resolveWorkOrderHandoverFinancials(
+          {
+            salePrice: String(row.salePrice),
+            deposit: row.deposit != null ? String(row.deposit) : null,
+            invoiceId: row.invoiceId != null ? Number(row.invoiceId) : null,
+          },
+          woInvRow,
+          hasWoExtra ? { extraTotal: woExtraTotal, extraPaid: woExtraPaid } : null,
+        );
+
         return {
           ...row,
+          salePrice: woFin.salePrice,
+          deposit: woFin.deposit,
+          extraTotal: woExtraTotal,
+          extraPaid: woExtraPaid,
+          extraUnpaid: woExtraUnpaid,
+          extraCharges: woExtraCharges,
           siblingWorkOrders,
           linkedInvoice,
           qrPayload: workOrderBarcodeSet({
@@ -1616,6 +1714,8 @@ export const workOrderRouter = router({
       const [inv] = await db
         .select({
           id: invoices.id,
+          sourceId: invoices.sourceId,
+          correctionOfInvoiceId: invoices.correctionOfInvoiceId,
           sourceType: invoices.sourceType,
           orderNumber: invoices.invoiceNumber,
           title: sql<string>`CONCAT('فاتورة بيع #', ${invoices.invoiceNumber})`,
@@ -1669,6 +1769,44 @@ export const workOrderRouter = router({
           .limit(1);
 
         const rawInvoiceTotal = String(inv.salePrice);
+        const invExtra = isDeadInvoiceStatus(inv.status)
+          ? null
+          : await loadInvoiceExtraCharges(db, {
+              id: Number(inv.id),
+              branchId: Number(inv.branchId),
+              sourceId: inv.sourceId,
+              correctionOfInvoiceId: inv.correctionOfInvoiceId,
+            });
+        const invExtraTotalD = invExtra
+          ? round2(
+              money(invExtra.total).minus(money(invExtra.refundedTotal ?? "0")),
+            )
+          : money(0);
+        const invExtraPaidD = invExtra
+          ? round2(
+              money(
+                invExtra.paidAmount ??
+                  invExtra.payments?.reduce(
+                    (s, p) => s.plus(money(p.amount)),
+                    money(0),
+                  ) ??
+                  invExtraTotalD,
+              ),
+            )
+          : money(0);
+        const invExtraUnpaidD = invExtra
+          ? round2(
+              money(
+                invExtra.unpaidAmount ??
+                  (invExtraTotalD.minus(invExtraPaidD).gt(0)
+                    ? invExtraTotalD.minus(invExtraPaidD)
+                    : money(0)),
+              ),
+            )
+          : money(0);
+        const invExtraTotal = (invExtraTotalD.gt(0) ? invExtraTotalD : money(0)).toFixed(2);
+        const invExtraPaid = (invExtraPaidD.gt(0) ? invExtraPaidD : money(0)).toFixed(2);
+        const invExtraUnpaid = (invExtraUnpaidD.gt(0) ? invExtraUnpaidD : money(0)).toFixed(2);
         const invFin = resolveWorkOrderHandoverFinancials(
           { salePrice: inv.salePrice, deposit: "0", invoiceId: Number(inv.id) },
           {
@@ -1677,12 +1815,17 @@ export const workOrderRouter = router({
             paidAmount: inv.deposit,
             status: inv.status,
           },
+          { extraTotal: invExtraTotal, extraPaid: invExtraPaid },
         );
 
         return {
           ...inv,
           salePrice: invFin.salePrice,
           deposit: invFin.deposit ?? "0.00",
+          extraTotal: invExtraTotal,
+          extraPaid: invExtraPaid,
+          extraUnpaid: invExtraUnpaid,
+          extraCharges: invExtra,
           siblingWorkOrders,
           qrPayload: invoiceBarcodeSet({
             invoiceNumber: inv.orderNumber,

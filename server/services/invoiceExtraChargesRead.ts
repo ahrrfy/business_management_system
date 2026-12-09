@@ -334,7 +334,10 @@ export async function loadInvoiceExtraCharges(
     `fulfillment.checkout.PRINT_POS.${branchId}`,
   ];
 
+  let legacySummary: InvoiceExtraChargesSummary | null = null;
+
   for (const candidate of candidates) {
+    if (legacySummary) break;
     if (!candidate.sourceId) continue;
     const requestIds = candidateClientRequestIds(candidate.sourceId);
     if (requestIds.length === 0) continue;
@@ -381,7 +384,10 @@ export async function loadInvoiceExtraCharges(
         .select({
           id: fulfillmentCharges.id,
           description: fulfillmentCharges.description,
+          amount: fulfillmentCharges.amount,
+          paidAmount: fulfillmentCharges.paidAmount,
           refundedAmount: fulfillmentCharges.refundedAmount,
+          status: fulfillmentCharges.status,
         })
         .from(fulfillmentCharges)
         .where(
@@ -391,6 +397,7 @@ export async function loadInvoiceExtraCharges(
           ),
         );
 
+      const hasRealSchemaFields = chargeRows.some((c) => c.amount !== undefined);
       const refundRows =
         paymentIds.length > 0
           ? await db
@@ -438,9 +445,130 @@ export async function loadInvoiceExtraCharges(
         chargesById,
         ...(paymentIds.length > 0 ? { refundedByPaymentId } : {}),
       });
-      if (summary) return summary;
+      if (summary) {
+        if (!hasRealSchemaFields) {
+          return summary;
+        }
+        const totalD = safeMoney(summary.total);
+        const refundedD = safeMoney(summary.refundedTotal ?? 0);
+        const paidD = Decimal.max(0, totalD.minus(refundedD));
+        legacySummary = {
+          ...summary,
+          paidAmount: toDbMoney(paidD),
+          unpaidAmount: "0.00",
+          payments: summary.payments ?? [],
+        };
+        break;
+      }
     }
   }
 
-  return null;
+  const candidateInvoiceIds = candidates.map((c) => c.invoiceId);
+  const relationalRows = await db
+    .select({
+      id: fulfillmentCharges.id,
+      description: fulfillmentCharges.description,
+      amount: fulfillmentCharges.amount,
+      paidAmount: fulfillmentCharges.paidAmount,
+      refundedAmount: fulfillmentCharges.refundedAmount,
+      status: fulfillmentCharges.status,
+    })
+    .from(fulfillmentCharges)
+    .where(
+      and(
+        eq(fulfillmentCharges.branchId, branchId),
+        inArray(fulfillmentCharges.invoiceId, candidateInvoiceIds),
+        inArray(fulfillmentCharges.status, ["APPROVED", "COMPLETED"]),
+      ),
+    );
+
+  if (relationalRows.length === 0) return legacySummary;
+
+  const relChargeIds = relationalRows.map((r) => Number(r.id));
+  const paymentRows = await db
+    .select({
+      id: fulfillmentChargePayments.id,
+      kind: fulfillmentChargePayments.kind,
+      originalPaymentId: fulfillmentChargePayments.originalPaymentId,
+      amount: fulfillmentChargePayments.amount,
+      receiptId: fulfillmentChargePayments.receiptId,
+      paymentMethod: receipts.paymentMethod,
+      referenceNumber: receipts.referenceNumber,
+    })
+    .from(fulfillmentChargePayments)
+    .leftJoin(receipts, eq(fulfillmentChargePayments.receiptId, receipts.id))
+    .where(
+      and(
+        eq(fulfillmentChargePayments.branchId, branchId),
+        inArray(fulfillmentChargePayments.chargeId, relChargeIds),
+      ),
+    );
+
+  const refundedByOrigPaymentId = new Map<number, Decimal>();
+  for (const p of paymentRows) {
+    if (p.kind !== "REFUND" || p.originalPaymentId == null) continue;
+    const origId = Number(p.originalPaymentId);
+    refundedByOrigPaymentId.set(
+      origId,
+      (refundedByOrigPaymentId.get(origId) ?? new Decimal(0)).plus(
+        safeMoney(p.amount),
+      ),
+    );
+  }
+
+  const payments: InvoiceExtraChargePaymentLeg[] = [];
+  for (const p of paymentRows) {
+    if (p.kind !== "COLLECTION" && p.kind !== "COURIER_REMITTANCE") continue;
+    const netAmt = Decimal.max(
+      0,
+      safeMoney(p.amount).minus(refundedByOrigPaymentId.get(Number(p.id)) ?? 0),
+    );
+    if (!netAmt.gt(0) || !p.paymentMethod) continue;
+    payments.push({
+      method: p.paymentMethod,
+      amount: toDbMoney(netAmt),
+      reference: p.referenceNumber ?? null,
+      paymentIndex: null,
+    });
+  }
+
+  let totalD = new Decimal(0);
+  let refundedTotalD = new Decimal(0);
+  let paidD = new Decimal(0);
+  let unpaidD = new Decimal(0);
+  const lines: Array<{ description: string; amount: string }> = [];
+  for (const row of relationalRows) {
+    const amtD = Decimal.max(0, safeMoney(row.amount));
+    if (!amtD.gt(0)) continue;
+    const rowRefundedD = Decimal.min(
+      amtD,
+      Decimal.max(0, safeMoney(row.refundedAmount)),
+    );
+    const rowPaidD = Decimal.max(
+      0,
+      Decimal.min(amtD, safeMoney(row.paidAmount)).minus(rowRefundedD),
+    );
+    const rowUnpaidD = Decimal.max(0, amtD.minus(safeMoney(row.paidAmount)));
+    totalD = totalD.plus(amtD);
+    refundedTotalD = refundedTotalD.plus(rowRefundedD);
+    paidD = paidD.plus(rowPaidD);
+    unpaidD = unpaidD.plus(rowUnpaidD);
+    lines.push({
+      description: row.description?.trim() || `أجر إضافي #${row.id}`,
+      amount: toDbMoney(amtD),
+    });
+  }
+
+  if (!totalD.gt(0)) return null;
+
+  return {
+    total: toDbMoney(totalD),
+    ...(refundedTotalD.gt(0)
+      ? { refundedTotal: toDbMoney(refundedTotalD) }
+      : {}),
+    paidAmount: toDbMoney(paidD),
+    unpaidAmount: toDbMoney(unpaidD),
+    lines,
+    payments,
+  };
 }

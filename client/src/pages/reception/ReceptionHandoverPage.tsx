@@ -67,6 +67,9 @@ interface SiblingWorkOrder {
   status: string;
   salePrice: string;
   deposit: string | null;
+  extraTotal?: string | null;
+  extraPaid?: string | null;
+  extraUnpaid?: string | null;
   hasDelivery: boolean;
   customerName: string | null;
   customerPhone: string | null;
@@ -89,6 +92,9 @@ interface ScannedOrder {
   customerPhone: string | null;
   salePrice: string;
   deposit: string | null;
+  extraTotal?: string | null;
+  extraPaid?: string | null;
+  extraUnpaid?: string | null;
 }
 
 function siblingToScanned(item: SiblingWorkOrder, fallbackCustomer?: { name?: string | null; phone?: string | null }): ScannedOrder {
@@ -102,6 +108,9 @@ function siblingToScanned(item: SiblingWorkOrder, fallbackCustomer?: { name?: st
     customerPhone: item.customerPhone ?? fallbackCustomer?.phone ?? null,
     salePrice: item.salePrice,
     deposit: item.deposit,
+    extraTotal: item.extraTotal ?? null,
+    extraPaid: item.extraPaid ?? null,
+    extraUnpaid: item.extraUnpaid ?? null,
   };
 }
 
@@ -212,6 +221,13 @@ export default function ReceptionHandoverPage() {
         }
 
         if (wo.kind === "workOrder") {
+          const linkedExtra = wo.linkedInvoice as { extraTotal?: string | null; extraPaid?: string | null; extraUnpaid?: string | null } | null;
+          const woExtra = wo as { extraTotal?: string | null; extraPaid?: string | null; extraUnpaid?: string | null };
+          const extraFields = {
+            extraTotal: linkedExtra?.extraTotal ?? woExtra.extraTotal ?? null,
+            extraPaid: linkedExtra?.extraPaid ?? woExtra.extraPaid ?? null,
+            extraUnpaid: linkedExtra?.extraUnpaid ?? woExtra.extraUnpaid ?? null,
+          };
           if (wo.status === "DELIVERED") {
             if (wo.linkedInvoice?.isUnsettled) {
               notify.info(`الطلب #${wo.orderNumber} مسلّم مسبقاً وله متبقٍ غير مستحصل (${fmt(wo.linkedInvoice.remaining)} د.ع) على فاتورة #${wo.linkedInvoice.invoiceNumber}. تم تحويل الشاشة لتحصيله الآن.`);
@@ -225,6 +241,7 @@ export default function ReceptionHandoverPage() {
                 customerPhone: wo.customerPhone,
                 salePrice: wo.linkedInvoice.total,
                 deposit: wo.linkedInvoice.paidAmount,
+                ...extraFields,
               });
               setManualInput("");
               resetPaymentFields();
@@ -239,7 +256,7 @@ export default function ReceptionHandoverPage() {
               return;
             }
             setSiblingOrders([]);
-            setScanned({ id: wo.id, kind: "workOrder", alreadyCompleted: true, linkedInvoiceId: wo.linkedInvoice?.id ?? null, orderNumber: wo.orderNumber, title: wo.title, customerName: wo.customerName, customerPhone: wo.customerPhone, salePrice: wo.linkedInvoice ? wo.linkedInvoice.total : wo.salePrice, deposit: wo.linkedInvoice ? wo.linkedInvoice.paidAmount : (wo.deposit ?? wo.salePrice) });
+            setScanned({ id: wo.id, kind: "workOrder", alreadyCompleted: true, linkedInvoiceId: wo.linkedInvoice?.id ?? null, orderNumber: wo.orderNumber, title: wo.title, customerName: wo.customerName, customerPhone: wo.customerPhone, salePrice: wo.linkedInvoice ? wo.linkedInvoice.total : wo.salePrice, deposit: wo.linkedInvoice ? wo.linkedInvoice.paidAmount : (wo.deposit ?? wo.salePrice), ...extraFields });
             setManualInput("");
             resetPaymentFields();
             return;
@@ -256,7 +273,7 @@ export default function ReceptionHandoverPage() {
             }
             if (wo.status === "CANCELLED") { notify.err("هذا الطلب ملغى مسبقاً"); return; }
             setSiblingOrders([]);
-            setScanned({ id: wo.id, kind: "workOrder", nonReadyStatus: wo.status, orderNumber: wo.orderNumber, title: wo.title, customerName: wo.customerName, customerPhone: wo.customerPhone, salePrice: wo.linkedInvoice ? wo.linkedInvoice.total : wo.salePrice, deposit: wo.linkedInvoice ? wo.linkedInvoice.paidAmount : wo.deposit });
+            setScanned({ id: wo.id, kind: "workOrder", nonReadyStatus: wo.status, orderNumber: wo.orderNumber, title: wo.title, customerName: wo.customerName, customerPhone: wo.customerPhone, salePrice: wo.linkedInvoice ? wo.linkedInvoice.total : wo.salePrice, deposit: wo.linkedInvoice ? wo.linkedInvoice.paidAmount : wo.deposit, ...extraFields });
             setManualInput("");
             resetPaymentFields();
             return;
@@ -275,6 +292,7 @@ export default function ReceptionHandoverPage() {
             status: wo.status,
             salePrice: effectiveWoSalePrice,
             deposit: effectiveWoDeposit,
+            ...extraFields,
             hasDelivery: Boolean((wo as { hasDelivery?: boolean }).hasDelivery),
             customerName: wo.customerName,
             customerPhone: wo.customerPhone,
@@ -300,6 +318,7 @@ export default function ReceptionHandoverPage() {
             customerPhone: wo.customerPhone,
             salePrice: effectiveWoSalePrice,
             deposit: effectiveWoDeposit,
+            ...extraFields,
           });
           setManualInput("");
           resetPaymentFields();
@@ -317,6 +336,7 @@ export default function ReceptionHandoverPage() {
             notify.err("هذه الفاتورة مستبدلة بفاتورة مصححة ولا تقبل التسليم أو التحصيل");
             return;
           }
+          const invExtra = wo as { extraTotal?: string | null; extraPaid?: string | null; extraUnpaid?: string | null };
           const rem = round2(D(wo.salePrice).minus(D(wo.deposit ?? "0")));
           if (rem.lte(0)) {
             if (readyPickupSiblings.length > 0) {
@@ -329,7 +349,7 @@ export default function ReceptionHandoverPage() {
             }
             if (wo.status === "PAID") {
               setSiblingOrders([]);
-              setScanned({ id: wo.id, kind: "invoice", alreadyCompleted: true, sourceType: (wo as { sourceType?: string | null }).sourceType ?? null, orderNumber: wo.orderNumber, title: wo.title, customerName: wo.customerName, customerPhone: wo.customerPhone, salePrice: wo.salePrice, deposit: wo.deposit });
+              setScanned({ id: wo.id, kind: "invoice", alreadyCompleted: true, sourceType: (wo as { sourceType?: string | null }).sourceType ?? null, orderNumber: wo.orderNumber, title: wo.title, customerName: wo.customerName, customerPhone: wo.customerPhone, salePrice: wo.salePrice, deposit: wo.deposit, extraTotal: invExtra.extraTotal ?? null, extraPaid: invExtra.extraPaid ?? null, extraUnpaid: invExtra.extraUnpaid ?? null });
               setManualInput("");
               resetPaymentFields();
               return;
@@ -340,6 +360,7 @@ export default function ReceptionHandoverPage() {
           setSiblingOrders([]);
         }
 
+        const woExtraAny = wo as { extraTotal?: string | null; extraPaid?: string | null; extraUnpaid?: string | null };
         setScanned({
           id: wo.id,
           kind: wo.kind ?? "workOrder",
@@ -350,6 +371,9 @@ export default function ReceptionHandoverPage() {
           customerPhone: wo.customerPhone,
           salePrice: wo.salePrice,
           deposit: wo.deposit,
+          extraTotal: woExtraAny.extraTotal ?? null,
+          extraPaid: woExtraAny.extraPaid ?? null,
+          extraUnpaid: woExtraAny.extraUnpaid ?? null,
         });
         setManualInput("");
         resetPaymentFields();
@@ -865,10 +889,18 @@ export default function ReceptionHandoverPage() {
                       <p className="text-base font-bold">{fmt(scanned.salePrice)} د.ع إجمالاً</p>
                       {D(scanned.deposit ?? "0").gt(0) && (
                         <span className="rounded-full bg-green-50 px-2 py-0.5 text-xs font-bold text-green-600">
-                          عربون {fmt(scanned.deposit ?? "0")} د.ع
+                          مدفوع {fmt(scanned.deposit ?? "0")} د.ع
                         </span>
                       )}
                     </div>
+                    {D(scanned.extraTotal ?? "0").gt(0) && (
+                      <p className="mt-1 text-xs font-semibold text-muted-foreground">
+                        شامل أجور إضافية: <span className="tabular-nums font-bold text-foreground">{fmt(scanned.extraTotal ?? "0")} د.ع</span>
+                        {D(scanned.extraUnpaid ?? "0").gt(0)
+                          ? <> · المتبقي للأجور: <span className="tabular-nums font-bold text-[var(--sem-warn)]">{fmt(scanned.extraUnpaid ?? "0")} د.ع</span></>
+                          : " · مدفوعة بالكامل"}
+                      </p>
+                    )}
                   </div>
                 </div>
 

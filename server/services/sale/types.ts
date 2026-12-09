@@ -286,6 +286,8 @@ export interface CreateSaleInput {
   allowPreCollectedOverpay?: boolean;
   /** تصحيح الفاتورة (داخلي بحت): يسمح بإبقاء أسطر مقيّدة الاستخدام ضمن وحدتها وكميتها الأساس الأصلية. */
   grandfatheredRestrictedLineCaps?: ReadonlyMap<string, number>;
+  /** داخلي: تعرض الأجور غير المدفوعة عند الدفع الموحد (فحص الائتمان، COD، وإسناد التوصيل). */
+  extraChargeExposure?: import("../checkoutCharges").ExtraChargeExposure | null;
 }
 
 export interface CreateSaleResult {

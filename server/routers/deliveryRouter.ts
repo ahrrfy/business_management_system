@@ -1844,4 +1844,50 @@ export const deliveryRouter = router({
         toDate: input?.toDate,
       });
     }),
+
+  listLegacyCodChargeCandidates: deliveryManagerProcedure
+    .input(
+      z
+        .object({
+          partyId: z.number().int().positive().optional(),
+        })
+        .optional(),
+    )
+    .query(async ({ input, ctx }) => {
+      const { listLegacyCodChargeCandidates } = await import(
+        "../services/delivery/reconcileLegacyExtraCharges"
+      );
+      if (input?.partyId != null) {
+        await assertPartyInScope(input.partyId, scopedBranchOf(ctx));
+      }
+      return listLegacyCodChargeCandidates({
+        partyId: input?.partyId,
+        branchId: scopedBranchOf(ctx),
+      });
+    }),
+
+  reconcileLegacyCodCharges: deliveryManagerProcedure
+    .input(
+      z.object({
+        consignmentId: z.number().int().positive(),
+        dryRun: z.boolean().optional(),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const { reconcileLegacyCodCharges } = await import(
+        "../services/delivery/reconcileLegacyExtraCharges"
+      );
+      return retryOnDeadlock(() =>
+        retryOnDup(() =>
+          reconcileLegacyCodCharges(
+            {
+              consignmentId: input.consignmentId,
+              dryRun: input.dryRun,
+              scopedBranchId: scopedBranchOf(ctx),
+            },
+            actorOf(ctx),
+          ),
+        ),
+      );
+    }),
 });

@@ -4,6 +4,7 @@ import type { PaymentPanelProps } from "./PaymentPanel";
 export function ReceptionPaymentActions(
   props: PaymentPanelProps & {
     submitAllowed: boolean;
+    externalProofConfirmed?: boolean;
     noCollectionNow: boolean;
   },
 ) {
@@ -22,6 +23,7 @@ export function ReceptionPaymentActions(
     onSubmit,
   } = props;
 
+  const externalProofConfirmed = props.externalProofConfirmed ?? true;
   const baseDisabled =
     !submitAllowed ||
     cartEmpty ||
@@ -32,8 +34,10 @@ export function ReceptionPaymentActions(
     !splitTender?.active && !deferred && !hasCustom && paid <= 0 && !props.payInput.trim();
   const showCodButton = !splitTender?.active && !deferred;
   const codBlockedByDirectDeposit = !hasCustom && paid > 0;
-  const canCod = !baseDisabled && !codBlockedByDirectDeposit;
-  const canSaveOnly = !baseDisabled && !saveOnlyDisabled;
+  const codNeedsExternalProof = paid > 0 || props.payInput.trim() !== "" || props.heldDelivery > 0;
+  const canCod = !baseDisabled && !codBlockedByDirectDeposit && (!codNeedsExternalProof || externalProofConfirmed);
+  const canSaveOnly = !baseDisabled && !saveOnlyDisabled && externalProofConfirmed;
+  const canPrimary = !baseDisabled && externalProofConfirmed;
 
   const primaryLabel = deferred
     ? "حفظ الفاتورة (آجل) وطباعة"
@@ -83,7 +87,7 @@ export function ReceptionPaymentActions(
 
       <button
         type="button"
-        disabled={baseDisabled}
+        disabled={!canPrimary}
         onClick={() => onSubmit({ quickFullPay: implicitQuickFull })}
         title={`${primaryLabel} (F4)`}
         className="inline-flex h-11 min-w-48 items-center justify-center gap-2 rounded-lg bg-[var(--pos-cash)] px-5 text-sm font-black text-white shadow-md transition-colors hover:opacity-95 disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground disabled:shadow-none"

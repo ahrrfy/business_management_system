@@ -48,8 +48,13 @@ import {
   receipts,
   shifts,
 } from "../../../drizzle/schema";
-import { createPostingIntent, creditLine, debitLine,
+import {
+  fulfillmentChargePayments,
+  fulfillmentCharges,
+} from "../../../drizzle/fulfillmentSchema";
+import { createPostingIntent, creditLine, debitLine, signedPostingLines,
 } from "../accounting/postingEngine";
+import { chargeRemaining } from "../fulfillment/charges";
 import { assertCashOutAvailable, computeDrawerCashBalance, lockCashSourceForUpdate,
 } from "../cash/cashAvailability";
 import { loadCurrentOperationalAuthorityTx } from "../authorization/currentOperationalAuthority";
@@ -557,6 +562,7 @@ export async function correctSaleInTx(
       eq(receipts.status, "COMPLETED"),
       eq(receipts.approvalStatus, "APPROVED"),
       sql`NOT EXISTS (SELECT 1 FROM accountingEntries ae WHERE ae.receiptId = ${receipts.id} AND ae.entryType = 'DELIVERY_FEE_HELD')`,
+      sql`NOT EXISTS (SELECT 1 FROM fulfillmentChargePayments fcp WHERE fcp.receiptId = ${receipts.id})`,
     ),
       ).for("update");
     const allocatedAmount = await customerReceiptAllocatedAmountTx(tx, input.originalInvoiceId);
@@ -569,6 +575,7 @@ export async function correctSaleInTx(
         eq(receipts.status, "COMPLETED"), eq(receipts.approvalStatus, "APPROVED"),
         sql`(${receipts.internalNote} IS NULL OR ${receipts.internalNote} NOT LIKE 'SALE_CORRECTION_REVERSAL:%')`,
         sql`NOT EXISTS (SELECT 1 FROM accountingEntries ae WHERE ae.receiptId=${receipts.id} AND ae.entryType='DELIVERY_FEE_HELD')`,
+        sql`NOT EXISTS (SELECT 1 FROM fulfillmentChargePayments fcp WHERE fcp.receiptId = ${receipts.id})`,
       )).for("update");
     const refundAllocation = allocateCorrectionRefunds(payRcpts, priorRefunds, deliveryAmendment?.grossSettled ?? money(0));
     const priorRefundAmount = refundAllocation.receiptRefundAmount;
@@ -1142,6 +1149,123 @@ export async function correctSaleInTx(
         actor,
         requestKey: input.clientRequestId ?? `correct-${input.originalInvoiceId}`,
       });
+    }
+
+    const originalCharges = await tx
+      .select()
+      .from(fulfillmentCharges)
+      .where(
+        and(
+          eq(fulfillmentCharges.invoiceId, input.originalInvoiceId),
+          inArray(fulfillmentCharges.status, ["APPROVED", "COMPLETED"]),
+        ),
+      )
+      .for("update");
+    if (originalCharges.length > 0) {
+      const customerChanged = targetCustomerId !== originalCustomerId;
+      const unpaidChargesTotal = round2(
+        originalCharges.reduce(
+          (sum, row) => sum.plus(money(chargeRemaining(row))),
+          money(0),
+        ),
+      );
+      if (
+        customerChanged &&
+        unpaidChargesTotal.gt(0) &&
+        targetCustomerId == null &&
+        !deliveryAmendment &&
+        inv.paymentMode !== "COD"
+      ) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "تعذّر تغيير عميل الفاتورة إلى زبون عابر",
+            why: `توجد أجور إضافية غير مدفوعة بقيمة ${unpaidChargesTotal.toFixed(2)} د.ع على الفاتورة ولا يوجد توصيل أو تحصيل عند الاستلام`,
+            doThis: "أبقِ العميل محدداً أو حصّل الأجور الإضافية قبل تحويل الفاتورة إلى زبون عابر",
+          }),
+        });
+      }
+      for (const row of originalCharges) {
+        await tx
+          .update(fulfillmentCharges)
+          .set({
+            invoiceId: newId,
+            ...(customerChanged ? { customerId: targetCustomerId } : {}),
+            version: row.version + 1,
+          })
+          .where(eq(fulfillmentCharges.id, row.id));
+      }
+      const chargePayRcpts = await tx
+        .select({ receiptId: fulfillmentChargePayments.receiptId })
+        .from(fulfillmentChargePayments)
+        .where(
+          inArray(
+            fulfillmentChargePayments.chargeId,
+            originalCharges.map((c) => c.id),
+          ),
+        );
+      const chargeReceiptIds = Array.from(
+        new Set(
+          chargePayRcpts
+            .map((r) => r.receiptId)
+            .filter((id): id is number => id != null),
+        ),
+      );
+      if (chargeReceiptIds.length > 0) {
+        await tx
+          .update(receipts)
+          .set({ invoiceId: newId })
+          .where(
+            and(
+              inArray(receipts.id, chargeReceiptIds),
+              eq(receipts.invoiceId, input.originalInvoiceId),
+            ),
+          );
+      }
+      if (customerChanged && unpaidChargesTotal.gt(0)) {
+        if (originalCustomerId != null) {
+          await adjustCustomerBalance(
+            tx,
+            originalCustomerId,
+            unpaidChargesTotal.neg(),
+          );
+        }
+        if (targetCustomerId != null) {
+          await adjustCustomerBalance(tx, targetCustomerId, unpaidChargesTotal);
+        }
+        for (const [suffix, cid, targetInvId, signed, noteText] of [
+          [
+            "FROM",
+            originalCustomerId,
+            input.originalInvoiceId,
+            unpaidChargesTotal.neg(),
+            `نقل ذمة الأجور الإضافية من الفاتورة ${inv.invoiceNumber} بالتصحيح الموثق`,
+          ],
+          [
+            "TO",
+            targetCustomerId,
+            newId,
+            unpaidChargesTotal,
+            `قيد ذمة الأجور الإضافية على الفاتورة البديلة ${repost.invoiceNumber} بالتصحيح الموثق`,
+          ],
+        ] as const) {
+          await postEntry(tx, {
+            entryType: "ADJUST",
+            branchId: Number(inv.branchId),
+            invoiceId: targetInvId,
+            customerId: cid,
+            amount: signed,
+            createdBy: actor.userId,
+            dedupeKey: `CHARGE_CORRECTION_CUSTOMER_RECLASS:${input.originalInvoiceId}:${newId}:${suffix}`,
+            notes: noteText,
+            postingIntent: createPostingIntent(
+              "ADJUST_AR",
+              "ADJUST",
+              signedPostingLines("AR", "OPENING_EQUITY", signed),
+            ),
+          });
+        }
+      }
     }
 
     if (deliveryAmendment) {

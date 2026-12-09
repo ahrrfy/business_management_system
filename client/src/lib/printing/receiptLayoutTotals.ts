@@ -30,11 +30,16 @@ export function drawReceiptTotals(
     status: d.status,
     paymentMode: d.paymentMode,
     collectCreditOnDelivery: d.collectCreditOnDelivery,
+    extraCharges: d.extraCharges,
   });
   const extra = resolvePrintedExtraChargesTotals({
     goodsTotal: d.total,
     goodsCurrentTotal: facts.currentTotal,
     goodsPaid: d.paid,
+    goodsRemaining: facts.remainingAmount,
+    courierGoodsDue: facts.courierGoodsDue,
+    paymentMode: d.paymentMode,
+    collectCreditOnDelivery: d.collectCreditOnDelivery,
     isDead: facts.dead,
     paymentMethod: d.paymentMethod,
     paymentLegs: d.paymentLegs,
@@ -49,21 +54,74 @@ export function drawReceiptTotals(
   const totRow = (label: string, value: string, strong = false) => {
     y = receiptPair(ctx, y, label, value, strong);
   };
+  const drawWidePair = (label: string, value: string, font: string, rowStep = 30) => {
+    ctx.font = font;
+    const labelW = ctx.measureText(label).width;
+    const valW = ctx.measureText(value).width;
+    if (labelW + valW <= W - PAD * 2 - 16) {
+      ctx.textAlign = "right";
+      ctx.fillText(label, W - PAD, y);
+      ctx.textAlign = "left";
+      ctx.fillText(value, PAD, y);
+      y += rowStep;
+    } else {
+      const fontPxMatch = font.match(/(\d+(?:\.\d+)?)px/);
+      const fontPx = fontPxMatch ? Number(fontPxMatch[1]) : 22;
+      const valMetrics = ctx.measureText(value) as TextMetrics & {
+        actualBoundingBoxAscent?: number;
+        actualBoundingBoxDescent?: number;
+      };
+      const lineAscent = Math.max(
+        fontPx * 0.8,
+        Number.isFinite(valMetrics.actualBoundingBoxAscent)
+          ? Number(valMetrics.actualBoundingBoxAscent)
+          : 0,
+      );
+      const lineDescent = Math.max(
+        fontPx * 0.35,
+        Number.isFinite(valMetrics.actualBoundingBoxDescent)
+          ? Number(valMetrics.actualBoundingBoxDescent)
+          : 0,
+      );
+      const wrapStep = Math.max(32, rowStep, Math.ceil(lineAscent + lineDescent + 6));
+      const labelLines = receiptTextLines(ctx, label, W - PAD * 2);
+      ctx.textAlign = "right";
+      for (const line of labelLines) {
+        ctx.fillText(line, W - PAD, y);
+        y += wrapStep;
+      }
+      const valLines = receiptTextLines(ctx, value, W - PAD * 2);
+      ctx.textAlign = "left";
+      valLines.forEach((line, idx) => {
+        ctx.fillText(line, PAD, y + idx * wrapStep);
+      });
+      y += Math.max(valLines.length, 1) * wrapStep + 4;
+    }
+  };
+  const drawCenteredWrapped = (text: string, font: string, lineHeight = 22) => {
+    ctx.font = font;
+    ctx.textAlign = "center";
+    for (const line of receiptTextLines(ctx, text, W - PAD * 2)) {
+      ctx.fillText(line, W / 2, y);
+      y += lineHeight;
+    }
+  };
+
   totRow(extra.hasExtraCharges ? "مجموع الأصناف:" : "المجموع:", fmt(d.subtotal));
-  if (moneyInput(d.discount).gt(0)) totRow("الخصم:", `-${fmt(d.discount)}`);
+  if (moneyInput(d.discount).gt(0)) totRow("الخصم:", `\u2066-${fmt(d.discount)}\u2069`);
   if (moneyInput(d.tax).gt(0)) totRow("الضريبة:", fmt(d.tax));
   // تقريب نقديّ IQD (٢٢/٨) — إفصاحٌ عن تعديل التقريب كي يطابق حساب الإيصال إجماليه المطبوع:
   // (المجموع − الخصم + الضريبة ± التقريب = الإجمالي). قبل هذا كان المطبوع 2,800 − 280 = 2,500
-  // بينما الحساب 2,520، والفارقُ −20 مخفيّ. يظهر بإشارته (+/−) صراحةً.
+  // بينما الحساب 2,520، والفارقُ −20 مخفيّ. يظهر بإشارته (+/−) صراحةً مع عزل BiDi.
   if (d.cashRounding != null && !moneyInput(d.cashRounding).isZero()) {
     const val = moneyInput(d.cashRounding);
-    totRow("تقريب نقديّ:", `${val.gt(0) ? "+" : ""}${fmt(d.cashRounding)}`);
+    totRow("تقريب نقديّ:", `\u2066${val.gt(0) ? "+" : ""}${fmt(d.cashRounding)}\u2069`);
   }
   if (extra.hasExtraCharges && d.extraCharges) {
     for (const line of d.extraCharges.lines) {
       totRow(`• ${line.description}:`, fmt(line.amount));
     }
-    totRow("مجموع الأجور الإضافية:", `+${fmt(extra.extraTotal)} د.ع`, true);
+    totRow("إجمالي الأجور الإضافية:", `${fmt(extra.extraTotal)} د.ع`, true);
   }
 
   if (D(facts.returnedTotal).gt(0))
@@ -91,10 +149,26 @@ export function drawReceiptTotals(
       : "الإجمالي:";
   const grandValue = `${fmt(extra.combinedTotal)} د.ع`;
   ctx.font = "900 32px Cairo, sans-serif";
-  const labelW = ctx.measureText(grandLabel).width;
+  const labelMetrics = ctx.measureText(grandLabel) as TextMetrics & {
+    actualBoundingBoxDescent?: number;
+  };
+  const labelW = labelMetrics.width;
   ctx.font = "900 38px Cairo, sans-serif";
-  const valW = ctx.measureText(grandValue).width;
-  if (labelW + valW <= W - PAD * 2 - 16) {
+  const valMetrics = ctx.measureText(grandValue) as TextMetrics & {
+    actualBoundingBoxDescent?: number;
+  };
+  const valW = valMetrics.width;
+  const singleLineGrand = labelW + valW <= W - PAD * 2 - 16;
+  const grandDescent = Math.max(
+    14,
+    Number.isFinite(valMetrics.actualBoundingBoxDescent)
+      ? Number(valMetrics.actualBoundingBoxDescent)
+      : 0,
+    singleLineGrand && Number.isFinite(labelMetrics.actualBoundingBoxDescent)
+      ? Number(labelMetrics.actualBoundingBoxDescent)
+      : 0,
+  );
+  if (singleLineGrand) {
     ctx.font = "900 32px Cairo, sans-serif";
     ctx.textAlign = "right";
     ctx.fillText(grandLabel, W - PAD, y);
@@ -113,17 +187,44 @@ export function drawReceiptTotals(
   if (!facts.dead) {
     ctx.font = "700 17px Cairo, sans-serif";
     ctx.textAlign = "center";
-    for (const wordLine of receiptTextLines(
+    const tafqitLines = receiptTextLines(
       ctx,
       formatArabicMoneyWords(revised ? extra.combinedCurrentTotal : extra.combinedTotal),
-    )) {
-      y += 20;
-      ctx.fillText(wordLine, W / 2, y);
+    );
+    if (tafqitLines.length > 0) {
+      const firstTafqitMetrics = ctx.measureText(tafqitLines[0]!) as TextMetrics & {
+        actualBoundingBoxAscent?: number;
+      };
+      const tafqitAscent = Math.max(
+        16,
+        Number.isFinite(firstTafqitMetrics.actualBoundingBoxAscent)
+          ? Number(firstTafqitMetrics.actualBoundingBoxAscent)
+          : 0,
+      );
+      const minFirstAdvance = Math.max(34, Math.ceil(grandDescent + tafqitAscent + 8));
+      y += minFirstAdvance;
+      tafqitLines.forEach((wordLine, idx) => {
+        if (idx > 0) y += 22;
+        ctx.fillText(wordLine, W / 2, y);
+      });
+      const lastTafqitMetrics = ctx.measureText(
+        tafqitLines[tafqitLines.length - 1]!,
+      ) as TextMetrics & { actualBoundingBoxDescent?: number };
+      const lastDescent = Math.max(
+        6,
+        Number.isFinite(lastTafqitMetrics.actualBoundingBoxDescent)
+          ? Number(lastTafqitMetrics.actualBoundingBoxDescent)
+          : 0,
+      );
+      y += Math.ceil(lastDescent) + 8;
+    } else {
+      y += Math.ceil(grandDescent) + 8;
     }
+  } else {
+    y += Math.ceil(grandDescent) + 8;
   }
-  y += 6;
   receiptRule(ctx, y);
-  y += 19;
+  y += 22;
 
   const cardImg = assets.card;
   if (extra.combinedPaymentMethod) {
@@ -133,19 +234,36 @@ export function drawReceiptTotals(
         : extra.combinedPaymentMethod;
     if (isCardPaymentMethod(extra.combinedPaymentMethod)) {
       ctx.font = "900 22px Cairo, sans-serif";
-      ctx.textAlign = "right";
-      ctx.fillText("طريقة الدفع:", W - PAD, y);
-      ctx.font = "900 22px Cairo, sans-serif";
-      ctx.textAlign = "left";
+      const pmLabelW = ctx.measureText("طريقة الدفع:").width;
+      const pmValW = ctx.measureText(displayMethod).width;
       const logoW = 66;
       const logoH = 22;
-      if (cardImg) {
-        ctx.drawImage(cardImg, PAD, y - 18, logoW, logoH);
-        ctx.fillText(displayMethod, PAD + logoW + 8, y);
+      const logoSpan = cardImg ? logoW + 8 : 0;
+      if (pmLabelW + logoSpan + pmValW <= W - PAD * 2 - 12) {
+        ctx.textAlign = "right";
+        ctx.fillText("طريقة الدفع:", W - PAD, y);
+        ctx.textAlign = "left";
+        if (cardImg) {
+          ctx.drawImage(cardImg, PAD, y - 18, logoW, logoH);
+          ctx.fillText(displayMethod, PAD + logoW + 8, y);
+        } else {
+          ctx.fillText(displayMethod, PAD, y);
+        }
+        y += 30;
       } else {
-        ctx.fillText(displayMethod, PAD, y);
+        ctx.textAlign = "right";
+        ctx.fillText("طريقة الدفع:", W - PAD, y);
+        y += 30;
+        if (cardImg) {
+          ctx.drawImage(cardImg, PAD, y - 18, logoW, logoH);
+        }
+        const methodLines = receiptTextLines(ctx, displayMethod, W - PAD * 2 - logoSpan);
+        ctx.textAlign = "left";
+        methodLines.forEach((line, idx) => {
+          ctx.fillText(line, PAD + logoSpan, y + idx * 30);
+        });
+        y += Math.max(methodLines.length, 1) * 30 + 4;
       }
-      y += 30;
     } else {
       totRow("طريقة الدفع:", displayMethod, true);
     }
@@ -156,14 +274,21 @@ export function drawReceiptTotals(
       if (isCardPaymentMethod(leg.method) && cardImg) {
         const logoW = 54;
         const logoH = 18;
+        const amtText = fmt(leg.amount);
+        ctx.font = "800 22px Cairo, sans-serif";
+        const amtW = ctx.measureText(amtText).width;
+        const maxLabelW = Math.max(120, W - PAD * 2 - logoW - 14 - amtW);
         ctx.font = "700 20px Cairo, sans-serif";
+        const labelLines = receiptTextLines(ctx, legLabel, maxLabelW);
         ctx.textAlign = "right";
-        ctx.fillText(legLabel, W - PAD - logoW - 6, y);
+        labelLines.forEach((line, idx) => {
+          ctx.fillText(line, W - PAD - logoW - 6, y + idx * 26);
+        });
         ctx.drawImage(cardImg, W - PAD - logoW, y - 16, logoW, logoH);
         ctx.font = "800 22px Cairo, sans-serif";
         ctx.textAlign = "left";
-        ctx.fillText(fmt(leg.amount), PAD, y);
-        y += 30;
+        ctx.fillText(amtText, PAD, y);
+        y += Math.max(labelLines.length * 26, 30);
       } else {
         totRow(legLabel, fmt(leg.amount));
       }
@@ -174,19 +299,16 @@ export function drawReceiptTotals(
   if (d.change != null) totRow("الباقي:", fmt(d.change), true);
   if (moneyInput(d.heldDeposits).gt(0))
     totRow("عربون محتجز:", fmt(d.heldDeposits), true);
-  // G3: «متبقٍّ (آجل)» — سطرٌ خاصّ بارز مع خطٍّ متقطّع أعلاه، أكبر خطاً من بقيّة الإجماليات.
-  if (D(facts.remainingAmount).gt(0)) {
+  // G3: «متبقٍّ (آجل)» / «المطلوب عند الاستلام (COD)» — سطرٌ بارز مع خطٍّ متقطّع أعلاه.
+  if (D(extra.combinedRemaining).gt(0)) {
     y += 4;
     receiptRule(ctx, y, true);
     y += 30;
-    ctx.font = "900 26px Cairo, sans-serif";
     const creditLabel =
-      (d.paymentMode === "COD" || d.collectCreditOnDelivery === true) ? "المطلوب عند الاستلام (COD):" : "متبقٍّ (آجل):";
-    ctx.textAlign = "right";
-    ctx.fillText(creditLabel, W - PAD, y);
-    ctx.textAlign = "left";
-    ctx.fillText(`${fmt(facts.remainingAmount)} د.ع`, PAD, y);
-    y += 30;
+      (d.paymentMode === "COD" || d.collectCreditOnDelivery === true)
+        ? "المطلوب عند الاستلام (COD):"
+        : "متبقٍّ (آجل):";
+    drawWidePair(creditLabel, `${fmt(extra.combinedRemaining)} د.ع`, "900 26px Cairo, sans-serif", 30);
   }
 
   // بطاقة العروض والتوفير الترويجية على إيصال ESC/POS النقطي
@@ -206,15 +328,7 @@ export function drawReceiptTotals(
     ctx.fillText("مزايا العروض وتوفيرك اليوم", W / 2, y);
     y += 28;
     if (ps.offerNames && ps.offerNames.length > 0) {
-      ctx.font = "800 18px Cairo, sans-serif";
-      for (const line of receiptTextLines(
-        ctx,
-        `العروض: ${ps.offerNames.join(" • ")}`,
-      )) {
-        ctx.textAlign = "center";
-        ctx.fillText(line, W / 2, y);
-        y += 24;
-      }
+      drawCenteredWrapped(`العروض: ${ps.offerNames.join(" • ")}`, "800 18px Cairo, sans-serif", 24);
     }
     if (merchD.gt(0)) {
       totRow("توفير الأصناف:", `${fmt(merchD.toFixed(2))} د.ع`, true);
@@ -233,8 +347,7 @@ export function drawReceiptTotals(
     }
   }
 
-  // ٨/٨ — كتلة التوصيل: إفصاحٌ للزبون (الجهة/الأجرة/مَن يقبض/يدفع الزبون). الأجرة خارج `total`
-  // دائماً (تمريرٌ لا إيراد) — «يدفع الزبون» = الإجمالي + الأجرة (إلا SHOP فمجّاني).
+  // ٨/٨ — كتلة التوصيل: إفصاحٌ للزبون (الجهة/الأجرة/مَن يقبض/المطلوب عند الاستلام).
   if (d.delivery) {
     const dl = d.delivery;
     const fee = D(dl.fee || 0);
@@ -262,65 +375,71 @@ export function drawReceiptTotals(
       true,
     );
 
-    const remainingMerchandise = D(facts.courierGoodsDue);
-    const hasCredit = D(facts.creditDue).gt(0);
+    const remainingInvoice = D(extra.combinedCourierDue);
+    const hasCredit =
+      !facts.dead &&
+      d.paymentMode === "CREDIT" &&
+      d.collectCreditOnDelivery !== true &&
+      D(extra.combinedRemaining).gt(0);
     const courierFee = dl.feeCollection === "COURIER" ? fee : D(0);
-    const totalToCollect = remainingMerchandise.plus(courierFee);
+    const totalToCollect = remainingInvoice.plus(courierFee);
 
     if (!facts.dead) {
+      y += 4;
       if (totalToCollect.isZero()) {
-        ctx.font = "900 23px Cairo, sans-serif";
-        ctx.textAlign = "right";
-        ctx.fillText(hasCredit ? "المطلوب عند الاستلام:" : "المطلوب من الزبون:", W - PAD, y);
-        ctx.textAlign = "left";
-        ctx.fillText(hasCredit ? "0 د.ع" : "0 د.ع (مدفوع بالكامل)", PAD, y);
-        y += 32;
-      } else if (remainingMerchandise.isZero() && courierFee.gt(0)) {
-        ctx.font = "900 23px Cairo, sans-serif";
-        ctx.textAlign = "right";
-        ctx.fillText("يدفع الزبون (أجرة التوصيل فقط):", W - PAD, y);
-        ctx.textAlign = "left";
-        ctx.fillText(`${fmt(courierFee.toFixed(2))} د.ع`, PAD, y);
-        y += 28;
-        ctx.font = "700 17px Cairo, sans-serif";
-        ctx.textAlign = "center";
-        ctx.fillText(hasCredit ? "رصيد البضاعة آجل؛ لا يحصله المندوب" : "البضاعة مدفوعة مسبقاً بالكامل", W / 2, y);
-        y += 26;
-      } else if (courierFee.gt(0)) {
-        ctx.font = "900 24px Cairo, sans-serif";
-        ctx.textAlign = "right";
-        ctx.fillText("يدفع الزبون شاملاً التوصيل:", W - PAD, y);
-        ctx.textAlign = "left";
-        ctx.fillText(`${fmt(totalToCollect.toFixed(2))} د.ع`, PAD, y);
-        y += 28;
-        ctx.font = "700 16px Cairo, sans-serif";
-        ctx.textAlign = "center";
-        ctx.fillText(
-          `(متبقي البضاعة: ${fmt(remainingMerchandise.toFixed(2))} + أجرة التوصيل: ${fmt(courierFee.toFixed(2))})`,
-          W / 2,
-          y,
+        drawWidePair(
+          hasCredit ? "المطلوب عند الاستلام:" : "المطلوب من الزبون:",
+          hasCredit ? "0 د.ع" : "0 د.ع (مدفوع بالكامل)",
+          "900 23px Cairo, sans-serif",
+          32,
         );
-        y += 26;
+      } else if (remainingInvoice.isZero() && courierFee.gt(0)) {
+        drawWidePair(
+          "يدفع الزبون (أجرة التوصيل فقط):",
+          `${fmt(courierFee.toFixed(2))} د.ع`,
+          "900 23px Cairo, sans-serif",
+          28,
+        );
+        drawCenteredWrapped(
+          hasCredit
+            ? "رصيد البضاعة آجل؛ لا يحصله المندوب"
+            : extra.hasExtraCharges
+              ? "الفاتورة مدفوعة مسبقاً بالكامل"
+              : "البضاعة مدفوعة مسبقاً بالكامل",
+          "700 17px Cairo, sans-serif",
+          26,
+        );
+      } else if (courierFee.gt(0)) {
+        drawWidePair(
+          "المطلوب عند الاستلام شاملاً التوصيل:",
+          `${fmt(totalToCollect.toFixed(2))} د.ع`,
+          "900 23px Cairo, sans-serif",
+          28,
+        );
+        drawCenteredWrapped(
+          `(متبقي الفاتورة: ${fmt(remainingInvoice.toFixed(2))} + أجرة التوصيل: ${fmt(courierFee.toFixed(2))})`,
+          "700 16px Cairo, sans-serif",
+          24,
+        );
       } else {
-        ctx.font = "900 24px Cairo, sans-serif";
-        ctx.textAlign = "right";
-        ctx.fillText("يدفع الزبون (متبقي البضاعة):", W - PAD, y);
-        ctx.textAlign = "left";
-        ctx.fillText(`${fmt(remainingMerchandise.toFixed(2))} د.ع`, PAD, y);
-        y += 32;
+        drawWidePair(
+          shop || fee.isZero()
+            ? "المطلوب عند الاستلام (شامل التوصيل المجاني):"
+            : "المطلوب عند الاستلام (متبقي الفاتورة):",
+          `${fmt(remainingInvoice.toFixed(2))} د.ع`,
+          "900 23px Cairo, sans-serif",
+          32,
+        );
       }
       if (hasCredit && courierFee.isZero()) {
-        ctx.font = "700 17px Cairo, sans-serif";
-        ctx.textAlign = "center";
-        ctx.fillText("رصيد البضاعة آجل؛ لا يحصله المندوب", W / 2, y);
-        y += 26;
+        drawCenteredWrapped(
+          "رصيد البضاعة آجل؛ لا يحصله المندوب",
+          "700 17px Cairo, sans-serif",
+          26,
+        );
       }
     }
   }
-
-  y += 2;
-  receiptRule(ctx, y, true);
-  y += 38;
 
   return y;
 }
