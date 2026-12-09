@@ -14,6 +14,13 @@ import {
 } from "../StudioCameraCapture";
 import { StudioPreviewSubmitBar } from "../StudioPreviewSubmitBar";
 import { StudioContinuousWorkflow } from "../StudioContinuousWorkflow";
+import { ProductImageGallery } from "../ProductImageGallery";
+
+const { mockGalleryQuickSaveMutateAsync } = vi.hoisted(() => ({
+  mockGalleryQuickSaveMutateAsync: vi
+    .fn()
+    .mockResolvedValue({ success: true, message: "تم الحفظ" }),
+}));
 
 // 1. Mocking sonner toasts
 vi.mock("sonner", () => ({
@@ -28,13 +35,71 @@ vi.mock("sonner", () => ({
 vi.mock("@/lib/trpc", () => ({
   trpc: {
     useUtils: () => ({
-      productStudio: { invalidate: vi.fn() },
+      productStudio: {
+        invalidate: vi.fn(),
+        managerImages: { invalidate: vi.fn() },
+        productImages: { invalidate: vi.fn() },
+        quickBarcodeLookup: { invalidate: vi.fn() },
+        variantMatrix: { invalidate: vi.fn() },
+        tasks: { invalidate: vi.fn() },
+      },
       catalog: {
         adminList: { invalidate: vi.fn() },
         posList: { invalidate: vi.fn() },
+        getForVariantEdit: { invalidate: vi.fn() },
       },
     }),
+    auth: {
+      me: {
+        useQuery: () => ({
+          data: { id: 1, name: "مدير النظام", role: "manager", isOwner: true },
+          isLoading: false,
+        }),
+      },
+    },
     productStudio: {
+      managerImages: {
+        useQuery: () => ({
+          data: [
+            {
+              id: 501,
+              productId: 101,
+              variantId: null,
+              variantName: null,
+              url: "https://example.com/existing.webp",
+              isPrimary: true,
+              sortOrder: 0,
+            },
+          ],
+          isLoading: false,
+          isError: false,
+        }),
+      },
+      productImages: {
+        useQuery: () => ({
+          data: [],
+          isLoading: false,
+          isError: false,
+        }),
+      },
+      setImagePrimary: {
+        useMutation: () => ({
+          mutate: vi.fn(),
+          isPending: false,
+        }),
+      },
+      deleteImage: {
+        useMutation: () => ({
+          mutate: vi.fn(),
+          isPending: false,
+        }),
+      },
+      reorderImages: {
+        useMutation: () => ({
+          mutate: vi.fn(),
+          isPending: false,
+        }),
+      },
       quickBarcodeLookup: {
         useQuery: () => ({
           data: undefined,
@@ -45,7 +110,7 @@ vi.mock("@/lib/trpc", () => ({
       },
       quickSaveBarcodeProductImage: {
         useMutation: () => ({
-          mutateAsync: vi.fn().mockResolvedValue({ success: true, message: "تم الحفظ" }),
+          mutateAsync: mockGalleryQuickSaveMutateAsync,
           isPending: false,
         }),
       },
@@ -83,9 +148,21 @@ vi.mock("@/components/scan/CameraScanner", () => ({
     ) : null,
 }));
 
-// 4. Mocking createProductDisplayThumbnail
+// 4. Mocking createProductDisplayThumbnail & gallery flatten helpers
 vi.mock("@/lib/productImageThumbnail", () => ({
   createProductDisplayThumbnail: vi.fn().mockImplementation(async (url: string) => url),
+}));
+
+vi.mock("../quick-lookup/prepareMobileCapturedImage", () => ({
+  prepareMobileCapturedImage: vi
+    .fn()
+    .mockResolvedValue("data:image/jpeg;base64,rawCapturedBytesShouldNotBeSent"),
+}));
+
+vi.mock("@/lib/imageStudio/freePipeline", () => ({
+  runFreeStudioFlatten: vi.fn().mockResolvedValue({
+    dataUrl: "data:image/webp;base64,flattenedEditedBytes",
+  }),
 }));
 
 // 5. Mocking UnifiedSearchInput
@@ -721,7 +798,7 @@ describe("StudioContinuousWorkflow & Components Test Suite", () => {
         submitBtn.click();
       });
 
-      // التأكد من استدعاء mockSave بالمعاملات الصحيحة مع نمط AI التلقائي
+      // التأكد من استدعاء mockSave بالمعاملات الصحيحة مع نمط AI التلقائي وبدون رفع originalDataUrl
       expect(mockSave).toHaveBeenCalledTimes(1);
       expect(mockSave).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -730,6 +807,7 @@ describe("StudioContinuousWorkflow & Components Test Suite", () => {
           setAsPrimary: true,
         }),
       );
+      expect(mockSave.mock.calls[0]?.[0]).not.toHaveProperty("originalDataUrl");
 
       // التأكد من استدعاء onProductHandled
       expect(onHandled).toHaveBeenCalledWith(101);
@@ -815,6 +893,7 @@ describe("StudioContinuousWorkflow & Components Test Suite", () => {
           processedDataUrl: "data:image/jpeg;base64,enhancedStudioImage123",
         }),
       );
+      expect(mockSave.mock.calls[0]?.[0]).not.toHaveProperty("originalDataUrl");
     });
 
     it("allows employee to toggle between «تحسين بالذكاء الاصطناعي» and «بدون معالجة (الأصلية)» and submits selected mode", async () => {
@@ -878,7 +957,7 @@ describe("StudioContinuousWorkflow & Components Test Suite", () => {
         submitBtn.click();
       });
 
-      // التأكد من حفظ وضع FLATTEN الأصلي
+      // التأكد من حفظ وضع ORIGINAL بدون إرسال originalDataUrl الخام عبر الشبكة
       expect(mockSave).toHaveBeenCalledTimes(1);
       expect(mockSave).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -886,6 +965,7 @@ describe("StudioContinuousWorkflow & Components Test Suite", () => {
           mode: "ORIGINAL",
         }),
       );
+      expect(mockSave.mock.calls[0]?.[0]).not.toHaveProperty("originalDataUrl");
     });
 
     it("gracefully falls back to local processing when AI service fails or times out without blocking the employee", async () => {
@@ -950,6 +1030,110 @@ describe("StudioContinuousWorkflow & Components Test Suite", () => {
           mode: "ORIGINAL",
         }),
       );
+      expect(mockSave.mock.calls[0]?.[0]).not.toHaveProperty("originalDataUrl");
+    });
+
+    it("omits originalDataUrl when replacing an existing image in both StudioContinuousWorkflow and ProductImageGallery", async () => {
+      const mockSave = vi.fn().mockResolvedValue({ success: true });
+
+      await act(async () => {
+        root.render(
+          <StudioContinuousWorkflow
+            mockLookupData={{
+              product: sampleProduct,
+              images: [
+                {
+                  id: 77,
+                  url: "https://example.com/old.jpg",
+                  thumbDataUrl: "data:image/jpeg;base64,oldThumb",
+                  isPrimary: true,
+                  sortOrder: 0,
+                },
+              ],
+              activeJob: null,
+              lock: null,
+              canAutoApprove: true,
+            }}
+            mockOnSave={mockSave}
+          />,
+        );
+      });
+
+      const replaceBtn = host.querySelector(
+        '[data-testid="btn-replace-current-photo"]',
+      ) as HTMLButtonElement;
+      expect(replaceBtn).not.toBeNull();
+      await act(async () => {
+        replaceBtn.click();
+      });
+
+      const dummyFile = new File(["replace photo"], "replace.jpg", {
+        type: "image/jpeg",
+      });
+      const cameraInput = host.querySelector(
+        '[data-testid="camera-environment-input"]',
+      ) as HTMLInputElement;
+      await act(async () => {
+        Object.defineProperty(cameraInput, "files", {
+          value: [dummyFile],
+          writable: true,
+        });
+        cameraInput.dispatchEvent(new Event("change", { bubbles: true }));
+        await new Promise((r) => setTimeout(r, 60));
+      });
+
+      const submitBtn = host.querySelector(
+        '[data-testid="btn-submit-photo-one-click"]',
+      ) as HTMLButtonElement;
+      await act(async () => {
+        submitBtn.click();
+      });
+
+      expect(mockSave).toHaveBeenCalledTimes(1);
+      const workflowPayload = mockSave.mock.calls[0]?.[0];
+      expect(workflowPayload).toMatchObject({
+        productId: 101,
+        replaceImageId: 77,
+        setAsPrimary: true,
+      });
+      expect(workflowPayload).not.toHaveProperty("originalDataUrl");
+
+      // التحقق أيضاً من عدم إرسال originalDataUrl في استبدال معرض الصور ProductImageGallery
+      mockGalleryQuickSaveMutateAsync.mockClear();
+      await act(async () => {
+        root.render(<ProductImageGallery productId={101} />);
+      });
+
+      const galleryReplaceBtn = Array.from(host.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("استبدال بصورة جديدة"),
+      );
+      expect(galleryReplaceBtn).toBeTruthy();
+      await act(async () => {
+        galleryReplaceBtn?.click();
+      });
+
+      const galleryInput = host.querySelector('input[type="file"]') as HTMLInputElement;
+      expect(galleryInput).not.toBeNull();
+      await act(async () => {
+        Object.defineProperty(galleryInput, "files", {
+          value: [dummyFile],
+          writable: true,
+        });
+        galleryInput.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+
+      expect(mockGalleryQuickSaveMutateAsync).toHaveBeenCalledTimes(1);
+      const galleryPayload = mockGalleryQuickSaveMutateAsync.mock.calls[0]?.[0];
+      expect(galleryPayload).toEqual({
+        productId: 101,
+        variantId: null,
+        processedDataUrl: "data:image/webp;base64,flattenedEditedBytes",
+        thumbnailDataUrl: "data:image/webp;base64,flattenedEditedBytes",
+        mode: "FLATTEN",
+        setAsPrimary: true,
+        replaceImageId: 501,
+      });
+      expect(galleryPayload).not.toHaveProperty("originalDataUrl");
     });
 
     it("displays unregistered barcode warning when barcode is not in catalog", async () => {

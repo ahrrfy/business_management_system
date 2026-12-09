@@ -7,6 +7,11 @@ import {
   StudioAdminReviewPanel,
   type StudioAdminReviewTask,
 } from "../StudioAdminReviewPanel";
+import {
+  StudioStorageHygieneCard,
+  type StudioPurgeLegacyOriginalsResult,
+  type StudioStorageHygieneStatus,
+} from "../StudioStorageHygieneCard";
 import ProductImageStudio from "@/pages/ProductImageStudio";
 
 // 1. Mocking sonner toasts
@@ -30,16 +35,75 @@ vi.mock("wouter", () => ({
   ),
 }));
 
-const { mockBulkApproveMutateAsync, mockBulkRejectMutateAsync } = vi.hoisted(() => ({
+const {
+  mockBulkApproveMutateAsync,
+  mockBulkRejectMutateAsync,
+  mockPermOverrides,
+  mockCandidatePreviewState,
+  mockStorageHygieneQueryState,
+  mockStorageHygieneRefetch,
+  mockPurgeMutationState,
+  mockPurgeMutateSpy,
+  mockStorageHygieneInvalidate,
+} = vi.hoisted(() => ({
   mockBulkApproveMutateAsync: vi.fn().mockResolvedValue({ approvedCount: 2, taskIds: [101, 102] }),
   mockBulkRejectMutateAsync: vi.fn().mockResolvedValue({ rejectedCount: 1, taskIds: [101] }),
+  mockPermOverrides: {
+    current: null as Record<string, boolean> | null,
+  },
+  mockCandidatePreviewState: {
+    current: null as {
+      processedBase64: string | null;
+      processedMime: string | null;
+      originalBase64: string | null;
+      originalMime: string | null;
+    } | null,
+  },
+  mockStorageHygieneQueryState: {
+    enabled: false,
+    data: undefined as StudioStorageHygieneStatus | undefined,
+    isLoading: false,
+    isFetching: false,
+    isError: false,
+    error: null as { message?: string } | null,
+  },
+  mockStorageHygieneRefetch: vi.fn(),
+  mockPurgeMutationState: {
+    isPending: false,
+    nextResult: null as StudioPurgeLegacyOriginalsResult | null,
+    nextError: null as { message?: string } | null,
+  },
+  mockPurgeMutateSpy: vi.fn(),
+  mockStorageHygieneInvalidate: vi.fn(),
 }));
+
+vi.mock("@/hooks/useOperationPermission", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/hooks/useOperationPermission")>();
+  return {
+    ...actual,
+    useOperationPermission: (path: string) => {
+      if (mockPermOverrides.current && path in mockPermOverrides.current) {
+        const allowed = Boolean(mockPermOverrides.current[path]);
+        return {
+          allowed,
+          key: `operation.${path}`,
+          source: "policy" as const,
+          reason: allowed ? "مسموح للاختبار" : "مرفوض للاختبار",
+        };
+      }
+      return actual.useOperationPermission(path);
+    },
+  };
+});
 
 // 3. Mocking tRPC
 vi.mock("@/lib/trpc", () => ({
   trpc: {
     useUtils: () => ({
-      productStudio: { invalidate: vi.fn() },
+      productStudio: {
+        invalidate: vi.fn(),
+        storageHygieneStatus: { invalidate: mockStorageHygieneInvalidate },
+      },
       catalog: {
         adminList: { invalidate: vi.fn() },
         posList: { invalidate: vi.fn() },
@@ -70,6 +134,13 @@ vi.mock("@/lib/trpc", () => ({
           data: { items: [], nextCursor: null },
           isLoading: false,
           refetch: vi.fn(),
+        }),
+      },
+      candidatePreview: {
+        useQuery: () => ({
+          data: mockCandidatePreviewState.current ?? undefined,
+          isLoading: false,
+          isError: false,
         }),
       },
       productImages: {
@@ -121,6 +192,38 @@ vi.mock("@/lib/trpc", () => ({
           isPending: false,
         }),
       },
+      get storageHygieneStatus() {
+        if (!mockStorageHygieneQueryState.enabled) return undefined;
+        return {
+          useQuery: () => ({
+            data: mockStorageHygieneQueryState.data,
+            isLoading: mockStorageHygieneQueryState.isLoading,
+            isFetching: mockStorageHygieneQueryState.isFetching,
+            isError: mockStorageHygieneQueryState.isError,
+            error: mockStorageHygieneQueryState.error,
+            refetch: mockStorageHygieneRefetch,
+          }),
+        };
+      },
+      get purgeLegacyOriginals() {
+        if (!mockStorageHygieneQueryState.enabled) return undefined;
+        return {
+          useMutation: (opts?: {
+            onSuccess?: (res: StudioPurgeLegacyOriginalsResult) => void;
+            onError?: (err: { message?: string }) => void;
+          }) => ({
+            isPending: mockPurgeMutationState.isPending,
+            mutate: (input: { batchLimit?: number }) => {
+              mockPurgeMutateSpy(input);
+              if (mockPurgeMutationState.nextError) {
+                opts?.onError?.(mockPurgeMutationState.nextError);
+              } else if (mockPurgeMutationState.nextResult) {
+                opts?.onSuccess?.(mockPurgeMutationState.nextResult);
+              }
+            },
+          }),
+        };
+      },
     },
   },
 }));
@@ -164,6 +267,17 @@ beforeEach(() => {
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
+  mockPermOverrides.current = null;
+  mockCandidatePreviewState.current = null;
+  mockStorageHygieneQueryState.enabled = false;
+  mockStorageHygieneQueryState.data = undefined;
+  mockStorageHygieneQueryState.isLoading = false;
+  mockStorageHygieneQueryState.isFetching = false;
+  mockStorageHygieneQueryState.isError = false;
+  mockStorageHygieneQueryState.error = null;
+  mockPurgeMutationState.isPending = false;
+  mockPurgeMutationState.nextResult = null;
+  mockPurgeMutationState.nextError = null;
   vi.clearAllMocks();
 });
 
@@ -591,5 +705,230 @@ describe("StudioAdminReviewPanel & Studio Integration (Milestone 4)", () => {
     expect(mockSetLocation).toHaveBeenCalledWith(
       "/inventory/studio?productId=45&barcode=6928881234567",
     );
+  });
+
+  // Test 11: RemoteCandidatePreview renders processedBase64 cleanly when originalBase64 is null
+  it("Test 11: StudioAdminReviewPanel RemoteCandidatePreview renders processedBase64 cleanly when originalBase64 is null", async () => {
+    mockCandidatePreviewState.current = {
+      processedBase64: "UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoBAAEAAwA0JaQAA3AA/vuUAAA=",
+      processedMime: "image/webp",
+      originalBase64: null,
+      originalMime: null,
+    };
+
+    const candidateTasks: StudioAdminReviewTask[] = [
+      {
+        id: 701,
+        productId: 91,
+        productName: "الوان مائية 12 لون",
+        status: "PENDING_REVIEW",
+        mode: "AI",
+        hasCandidate: true,
+        previewUrl: null,
+      },
+    ];
+
+    await act(async () => {
+      root?.render(<StudioAdminReviewPanel mockTasks={candidateTasks} />);
+    });
+
+    const card = container?.querySelector('[data-testid="studio-review-card-701"]');
+    expect(card).toBeTruthy();
+    const img = card?.querySelector("img") as HTMLImageElement | null;
+    expect(img).toBeTruthy();
+    expect(img?.src).toContain("data:image/webp;base64,UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoBAAEAAwA0JaQAA3AA/vuUAAA=");
+  });
+
+  // Test 12: StudioStorageHygieneCard loading and error + retry states
+  it("Test 12: StudioStorageHygieneCard renders loading skeleton and error retry state cleanly", async () => {
+    mockPermOverrides.current = {
+      "productStudio.storageHygieneStatus": true,
+      "productStudio.purgeLegacyOriginals": true,
+    };
+    mockStorageHygieneQueryState.enabled = true;
+    mockStorageHygieneQueryState.isLoading = true;
+
+    await act(async () => {
+      root?.render(<StudioStorageHygieneCard />);
+    });
+
+    expect(container?.querySelector('[data-testid="storage-hygiene-loading"]')).toBeTruthy();
+
+    // التحول إلى حالة الخطأ والتحقق من زر إعادة المحاولة
+    mockStorageHygieneQueryState.isLoading = false;
+    mockStorageHygieneQueryState.isError = true;
+    mockStorageHygieneQueryState.error = { message: "فشل الاتصال بخدمة التخزين" };
+
+    await act(async () => {
+      root?.render(<StudioStorageHygieneCard />);
+    });
+
+    const errorBox = container?.querySelector('[data-testid="storage-hygiene-error"]');
+    expect(errorBox).toBeTruthy();
+    expect(errorBox?.textContent).toContain("فشل الاتصال بخدمة التخزين");
+
+    const retryBtn = container?.querySelector(
+      '[data-testid="storage-hygiene-retry-btn"]',
+    ) as HTMLButtonElement | null;
+    expect(retryBtn).toBeTruthy();
+    await act(async () => {
+      retryBtn?.click();
+    });
+    expect(mockStorageHygieneRefetch).toHaveBeenCalledTimes(1);
+  });
+
+  // Test 13: StudioStorageHygieneCard renders live metrics with Latin numerals inside ProductImageStudio Library tab and executes purge with Bucket Lock notice
+  it("Test 13: StudioStorageHygieneCard renders live metrics, policy badge, Latin numbers, and purge summary with Bucket Lock explanation", async () => {
+    mockPermOverrides.current = {
+      "productStudio.storageHygieneStatus": true,
+      "productStudio.purgeLegacyOriginals": true,
+    };
+    mockStorageHygieneQueryState.enabled = true;
+    mockStorageHygieneQueryState.data = {
+      editedOnlyPolicyActive: true,
+      storageOperational: true,
+      attachedProductImageOriginals: 1200,
+      attachedJobOriginals: 2000,
+      pendingStagingOriginals: 540,
+      totalRemainingOriginals: 3740,
+      publishedEditedCount: 1420,
+      publishedEditedBytes: Math.round(256.5 * 1024 * 1024),
+    };
+    mockPurgeMutationState.nextResult = {
+      detachedImageRefs: 1200,
+      detachedJobRefs: 2000,
+      attemptedR2Deletes: 500,
+      deletedFromR2: 315,
+      deferredByBucketLock: 185,
+      transientErrors: 0,
+      remainingPendingOriginals: 3425,
+      remainingAttachedRefs: 0,
+    };
+
+    await act(async () => {
+      root?.render(<ProductImageStudio mockCanManage={true} initialTab="library" />);
+    });
+
+    const card = container?.querySelector('[data-testid="studio-storage-hygiene-card"]');
+    expect(card).toBeTruthy();
+
+    const policyBadge = container?.querySelector('[data-testid="storage-hygiene-policy-badge"]');
+    expect(policyBadge?.textContent).toContain(
+      "حفظ الصور المعدلة واستوديو الذكاء فقط (لا يتم رفع الصور الاصلية)",
+    );
+
+    expect(
+      container?.querySelector('[data-testid="metric-published-edited-count"]')?.textContent,
+    ).toBe("1,420");
+    expect(
+      container?.querySelector('[data-testid="metric-published-edited-mib"]')?.textContent,
+    ).toBe("256.5 MiB");
+    expect(
+      container?.querySelector('[data-testid="metric-attached-originals-count"]')?.textContent,
+    ).toBe("3,200");
+    expect(
+      container?.querySelector('[data-testid="metric-pending-staging-originals-count"]')?.textContent,
+    ).toBe("540");
+
+    const purgeBtn = container?.querySelector(
+      '[data-testid="btn-purge-legacy-originals"]',
+    ) as HTMLButtonElement | null;
+    expect(purgeBtn).toBeTruthy();
+    expect(purgeBtn?.disabled).toBe(false);
+    expect(purgeBtn?.textContent).toContain("تطهير الصور الاصلية السابقة وتحرير السعة");
+
+    await act(async () => {
+      purgeBtn?.click();
+    });
+
+    expect(mockPurgeMutateSpy).toHaveBeenCalledWith({ batchLimit: 500 });
+    expect(mockStorageHygieneInvalidate).toHaveBeenCalledTimes(1);
+
+    const summary = container?.querySelector('[data-testid="storage-hygiene-purge-summary"]');
+    expect(summary).toBeTruthy();
+    expect(container?.querySelector('[data-testid="purge-summary-detached"]')?.textContent).toBe(
+      "3,200",
+    );
+    expect(container?.querySelector('[data-testid="purge-summary-deleted"]')?.textContent).toBe(
+      "315",
+    );
+    expect(container?.querySelector('[data-testid="purge-summary-remaining"]')?.textContent).toBe(
+      "3,425",
+    );
+
+    const lockNotice = container?.querySelector(
+      '[data-testid="storage-hygiene-bucket-lock-notice"]',
+    );
+    expect(lockNotice).toBeTruthy();
+    expect(lockNotice?.textContent).toContain("185");
+    expect(lockNotice?.textContent).toContain("Cloudflare Bucket Lock");
+    expect(lockNotice?.textContent).toContain("90");
+  });
+
+  // Test 14: StudioStorageHygieneCard disables purge when clean or offline and hides when unauthorized
+  it("Test 14: StudioStorageHygieneCard disables purge button when 0 originals remain or storage is offline, and hides when unauthorized", async () => {
+    mockPermOverrides.current = {
+      "productStudio.storageHygieneStatus": true,
+      "productStudio.purgeLegacyOriginals": true,
+    };
+    mockStorageHygieneQueryState.enabled = true;
+    mockStorageHygieneQueryState.data = {
+      editedOnlyPolicyActive: true,
+      storageOperational: true,
+      attachedProductImageOriginals: 0,
+      attachedJobOriginals: 0,
+      pendingStagingOriginals: 0,
+      totalRemainingOriginals: 0,
+      publishedEditedCount: 85,
+      publishedEditedBytes: 12 * 1024 * 1024,
+    };
+
+    await act(async () => {
+      root?.render(<StudioStorageHygieneCard />);
+    });
+
+    expect(container?.querySelector('[data-testid="storage-hygiene-clean-badge"]')).toBeTruthy();
+    let purgeBtn = container?.querySelector(
+      '[data-testid="btn-purge-legacy-originals"]',
+    ) as HTMLButtonElement | null;
+    expect(purgeBtn?.disabled).toBe(true);
+
+    // عند توقف خدمة التخزين السحابي حتى مع وجود ملفات قديمة، يظل الزر معطلاً مع تنبيه واضح
+    mockStorageHygieneQueryState.data = {
+      editedOnlyPolicyActive: true,
+      storageOperational: false,
+      attachedProductImageOriginals: 10,
+      attachedJobOriginals: 5,
+      pendingStagingOriginals: 20,
+      totalRemainingOriginals: 35,
+      publishedEditedCount: 85,
+      publishedEditedBytes: 12 * 1024 * 1024,
+    };
+
+    await act(async () => {
+      root?.render(<StudioStorageHygieneCard />);
+    });
+
+    expect(
+      container?.querySelector('[data-testid="storage-hygiene-offline-warning"]'),
+    ).toBeTruthy();
+    purgeBtn = container?.querySelector(
+      '[data-testid="btn-purge-legacy-originals"]',
+    ) as HTMLButtonElement | null;
+    expect(purgeBtn?.disabled).toBe(true);
+
+    // عند انعدام صلاحيات الإدارة لا تعرض البطاقة نهائياً
+    mockPermOverrides.current = {
+      "productStudio.storageHygieneStatus": false,
+      "productStudio.purgeLegacyOriginals": false,
+    };
+
+    await act(async () => {
+      root?.render(<StudioStorageHygieneCard />);
+    });
+
+    expect(
+      container?.querySelector('[data-testid="studio-storage-hygiene-card"]'),
+    ).toBeNull();
   });
 });

@@ -2,7 +2,7 @@ import cron, { type ScheduledTask } from "node-cron";
 import { logger } from "../logger";
 import { isImageStoreOperational } from "../lib/imageStore";
 import { isBackgroundOperationActive, runBackgroundJob } from "../lib/backgroundJobRunner";
-import { cleanupStudioStaging } from "./productStudioService";
+import { cleanupStudioStaging, sweepLegacyStudioOriginalsSystem } from "./productStudioService";
 
 /**
  * حجم المسح لكل دورة. رُفع من ٢٥ وصارت الدورة ساعيةً لا كل ٦ ساعات، لأنّ الكنس أُخرج
@@ -26,7 +26,22 @@ export async function sweepProductStudioStagingOnce(): Promise<number> {
     const runs = await runBackgroundJob("product_studio_staging", sweepProductStudioStagingOnce);
     return runs.reduce((sum, removed) => sum + removed, 0);
   }
-  return cleanupStudioStaging(SWEEP_BATCH);
+  let purgedOriginals = 0;
+  try {
+    const purgeSummary = await sweepLegacyStudioOriginalsSystem(SWEEP_BATCH);
+    purgedOriginals = purgeSummary.deletedFromR2;
+    if (
+      purgeSummary.deletedFromR2 > 0 ||
+      purgeSummary.detachedImageRefs > 0 ||
+      purgeSummary.detachedJobRefs > 0
+    ) {
+      logger.info(purgeSummary, "productStudio.staging.legacy_originals_swept");
+    }
+  } catch (error) {
+    logger.warn({ err: error }, "productStudio.staging.legacy_originals_sweep_failed");
+  }
+  const stagedRemoved = await cleanupStudioStaging(SWEEP_BATCH);
+  return stagedRemoved + purgedOriginals;
 }
 
 let task: ScheduledTask | null = null;
@@ -35,20 +50,21 @@ let running = false;
 export function startProductStudioStagingWorker(): void {
   if (process.env.NODE_ENV === "test") return;
   task?.stop();
-  void sweepProductStudioStagingOnce()
-    .then((removed) => removed > 0 && logger.info({ removed }, "productStudio.staging.swept"))
-    .catch((error) => logger.warn({ err: error }, "productStudio.staging.startup_sweep_failed"));
-  task = cron.schedule("17 * * * *", async () => {
+  const executeSweep = async (errEvent: string) => {
     if (running) return;
     running = true;
     try {
       const removed = await sweepProductStudioStagingOnce();
       if (removed > 0) logger.info({ removed }, "productStudio.staging.swept");
     } catch (error) {
-      logger.warn({ err: error }, "productStudio.staging.sweep_failed");
+      logger.warn({ err: error }, errEvent);
     } finally {
       running = false;
     }
+  };
+  void executeSweep("productStudio.staging.startup_sweep_failed");
+  task = cron.schedule("17 * * * *", () => {
+    void executeSweep("productStudio.staging.sweep_failed");
   }, { timezone: "UTC" });
 }
 

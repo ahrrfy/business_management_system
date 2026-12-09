@@ -17,6 +17,7 @@ import { acquireCatalogBarcodeWriteLock, addUnitBarcodeAliasTx, normalizedMatchA
 import { barcodesEquivalent, canonicalizeBarcodeInput } from "../../shared/barcodeNormalize";
 import { requireDb, withTx } from "./tx";
 import { assertValidImageDataUrl, canonicalImageMime, parseImageDimensions } from "../lib/imageValidation";
+import * as imageStoreModule from "../lib/imageStore";
 import { assertImageStoreOperationalConfiguration, contentHash, getImageStore, isImageStoreOperational, MAX_PUBLISHED_PRODUCT_IMAGE_BYTES, objectKeyFor, shortHash, studioObjectPrefix } from "../lib/imageStore";
 import { inventoryProductImageUrl } from "../imageRoute";
 import {
@@ -93,6 +94,60 @@ export {
 
 function isManager(actor: ProductStudioActor): boolean {
   return isStudioManager(actor);
+}
+
+function isRawOriginalKey(key: string | null | undefined): boolean {
+  if (typeof key !== "string" || key.length === 0) return false;
+  if (
+    "isLegacyRawStudioOriginalKey" in imageStoreModule &&
+    typeof imageStoreModule.isLegacyRawStudioOriginalKey === "function"
+  ) {
+    return imageStoreModule.isLegacyRawStudioOriginalKey(key);
+  }
+  if (key.includes("..") || key.includes("\\")) return false;
+  return (
+    key.startsWith(`${studioObjectPrefix("original")}/`) ||
+    /^company-[1-9][0-9]*\/studio\/original\//.test(key)
+  );
+}
+
+async function deleteUnlockedRawOriginalObject(
+  store: ReturnType<typeof getImageStore>,
+  key: string,
+): Promise<{ outcome: "DELETED" | "LOCKED_OR_DENIED" | "TRANSIENT_ERROR"; errorCode?: string }> {
+  if (
+    "tryDeleteUnlockedStudioObject" in imageStoreModule &&
+    typeof imageStoreModule.tryDeleteUnlockedStudioObject === "function"
+  ) {
+    return imageStoreModule.tryDeleteUnlockedStudioObject(store, key);
+  }
+  try {
+    if (typeof store.deleteIfUnlocked === "function") {
+      const outcome = await store.deleteIfUnlocked(key);
+      return { outcome };
+    }
+    await store.delete(key);
+    return { outcome: "DELETED" };
+  } catch (err) {
+    const e = err as {
+      name?: string;
+      Code?: string;
+      code?: string;
+      message?: string;
+      $metadata?: { httpStatusCode?: number };
+    };
+    const status = e?.$metadata?.httpStatusCode;
+    const code = String(e?.Code ?? e?.code ?? e?.name ?? "");
+    const msg = String(e?.message ?? "");
+    if (
+      status === 403 ||
+      ["AccessDenied", "ObjectLockConfigurationNotFoundError", "InvalidObjectState", "BypassGovernanceRetention"].includes(code) ||
+      ((status === 400 || status === 403) && /object.?lock|retention|governance/i.test(msg))
+    ) {
+      return { outcome: "LOCKED_OR_DENIED", errorCode: code || "HTTP_403" };
+    }
+    return { outcome: "TRANSIENT_ERROR", errorCode: code || "DELETE_FAILED" };
+  }
 }
 
 /**
@@ -4130,10 +4185,15 @@ async function stageStudioObject(objectKey: string): Promise<void> {
 const TERMINAL_JOB_STATUSES: StudioStatus[] = ["APPROVED", "REJECTED", "CANCELLED", "REVERTED", "FAILED"];
 
 async function isStagingObjectReferencedTx(tx: StudioTx, objectKey: string): Promise<boolean> {
+  const rawOriginal = isRawOriginalKey(objectKey);
   const imageRef = await tx
     .select({ id: productImages.id })
     .from(productImages)
-    .where(or(eq(productImages.objectKey, objectKey), eq(productImages.originalKey, objectKey)))
+    .where(
+      rawOriginal
+        ? eq(productImages.objectKey, objectKey)
+        : or(eq(productImages.objectKey, objectKey), eq(productImages.originalKey, objectKey)),
+    )
     .limit(1);
   if (imageRef.length > 0) return true;
 
@@ -4141,10 +4201,15 @@ async function isStagingObjectReferencedTx(tx: StudioTx, objectKey: string): Pro
   // 1) أي مهمة غير منتهية ما زالت بحاجة إلى أصولها.
   // 2) أي مهمة APPROVED ما زالت منشورة حالياً على صف في productImages (publishedStudioJobId = job.id)
   //    تُبقي لقطة أصلها ومخرجها محميّةً لمسار الاسترجاع revertStudioTask.
+  // 3) لمفاتيح studio/original الخام القديمة نتجاهل originalKey/originalObjectKey لكن نحمي أي صورة منشورة حية (objectKey/processedObjectKey).
   const matchingJobs = await tx
     .select({ id: productImageJobs.id, status: productImageJobs.status })
     .from(productImageJobs)
-    .where(or(eq(productImageJobs.originalObjectKey, objectKey), eq(productImageJobs.processedObjectKey, objectKey)));
+    .where(
+      rawOriginal
+        ? eq(productImageJobs.processedObjectKey, objectKey)
+        : or(eq(productImageJobs.originalObjectKey, objectKey), eq(productImageJobs.processedObjectKey, objectKey)),
+    );
   if (matchingJobs.length === 0) return false;
   if (matchingJobs.some((job) => !TERMINAL_JOB_STATUSES.includes(job.status))) {
     return true;
@@ -4239,6 +4304,7 @@ export async function cleanupStudioStaging(
     if (!eligible) continue;
     if (gcMode !== "delete") throw new Error("R2_GC_DELETE_AUTHORIZATION_REQUIRED");
     const authorization = await deletionAuthorization();
+    const isRawOrig = isRawOriginalKey(candidate.objectKey);
     // المرحلة الثانية: إعادة القفل وإعادة إثبات غياب المرجع قبل إزالة الصف، ثم تنفيذ حذف الكائن خارج المعاملة.
     const authorizedForDelete = await withStudioTx(async (tx) => {
       const staging = (await tx.select().from(productImageObjectStaging).where(eq(productImageObjectStaging.objectKey, candidate.objectKey)).limit(1).for("update"))[0];
@@ -4248,13 +4314,38 @@ export async function cleanupStudioStaging(
         return false;
       }
       authorization.authorize(candidate.objectKey);
-      await tx.delete(productImageObjectStaging).where(eq(productImageObjectStaging.objectKey, candidate.objectKey));
+      if (isRawOrig) {
+        await tx
+          .update(productImages)
+          .set({ originalKey: null })
+          .where(eq(productImages.originalKey, candidate.objectKey));
+        await tx
+          .update(productImageJobs)
+          .set({ originalObjectKey: null })
+          .where(eq(productImageJobs.originalObjectKey, candidate.objectKey));
+        await tx
+          .update(productImageObjectStaging)
+          .set({ state: "PENDING", touchedAt: now })
+          .where(eq(productImageObjectStaging.objectKey, candidate.objectKey));
+      } else {
+        await tx.delete(productImageObjectStaging).where(eq(productImageObjectStaging.objectKey, candidate.objectKey));
+      }
       return true;
     });
     if (authorizedForDelete) keysToDelete.push(candidate.objectKey);
   }
   for (let i = 0; i < keysToDelete.length; i++) {
     const objectKey = keysToDelete[i]!;
+    if (isRawOriginalKey(objectKey)) {
+      const { outcome } = await deleteUnlockedRawOriginalObject(getImageStore(), objectKey);
+      if (outcome === "DELETED") {
+        await requireDb()
+          .delete(productImageObjectStaging)
+          .where(eq(productImageObjectStaging.objectKey, objectKey));
+        removed++;
+      }
+      continue;
+    }
     try {
       await getImageStore().delete(objectKey);
       removed++;
@@ -4301,7 +4392,7 @@ async function prepareSourceSnapshot(productId: number, requested: number | null
     return null;
   }
 
-  if (source.objectKey && source.contentHash && source.mime) {
+  if (source.objectKey && !isRawOriginalKey(source.objectKey) && source.contentHash && source.mime) {
     if (!/^[0-9a-f]{64}$/i.test(source.contentHash) || !["image/png", "image/jpeg", "image/webp"].includes(canonicalImageMime(source.mime))) {
       throw new TRPCError({
         code: "PRECONDITION_FAILED",
@@ -4331,13 +4422,26 @@ async function prepareSourceSnapshot(productId: number, requested: number | null
       expected: source,
     };
   }
+  if (
+    isRawOriginalKey(source.objectKey) &&
+    !source.url?.startsWith("data:image/") &&
+    source.contentHash &&
+    /^[0-9a-f]{64}$/i.test(source.contentHash) &&
+    source.mime &&
+    ["image/png", "image/jpeg", "image/webp"].includes(canonicalImageMime(source.mime))
+  ) {
+    return {
+      sourceImageId: Number(source.id),
+      originalObjectKey: null,
+      sourceContentHash: source.contentHash,
+      originalMime: canonicalImageMime(source.mime),
+      expected: source,
+    };
+  }
   const decoded = decodeStudioImage(source.url);
-  const originalObjectKey = objectKeyFor(decoded.hash, decoded.mime, studioObjectPrefix("original"));
-  await stageStudioObject(originalObjectKey);
-  await getImageStore().put(originalObjectKey, decoded.bytes, decoded.mime);
   return {
     sourceImageId: Number(source.id),
-    originalObjectKey,
+    originalObjectKey: null,
     sourceContentHash: decoded.hash,
     originalMime: decoded.mime,
     expected: source,
@@ -4599,7 +4703,7 @@ export async function assignStudioTask(
           revision: sql`${productImageJobs.revision} + 1`,
         })
         .where(eq(productImageJobs.id, activeTask.id));
-      if (assignedSnapshot) {
+      if (assignedSnapshot?.originalObjectKey) {
         await tx.update(productImageObjectStaging).set({ state: "REFERENCED", referencedAt: new Date() }).where(eq(productImageObjectStaging.objectKey, assignedSnapshot.originalObjectKey));
       }
       await tx.insert(auditLogs).values(
@@ -4652,7 +4756,7 @@ export async function assignStudioTask(
           dueAt: input.dueAt?.toISOString() ?? null,
         }),
       );
-      if (snapshot) {
+      if (snapshot?.originalObjectKey) {
         await tx.update(productImageObjectStaging).set({ state: "REFERENCED", referencedAt: new Date() }).where(eq(productImageObjectStaging.objectKey, snapshot.originalObjectKey));
       }
       return { taskId, revision: 1, assigneeRole: assignee.role };
@@ -5740,48 +5844,29 @@ export async function submitStudioCandidate(
     }
     // الحجز قبل الرفع وداخل معاملة الحجز نفسها: لا يُكتب بايتٌ في المخزن قبل إثبات رصيده.
     // كان هذا المسار المجّاني بلا سقفٍ إطلاقاً بينما يكتب كائنَين لا يُستبدَلان ولا يُستردّان.
-    await tx
-      .update(productImageJobs)
-      .set({
-        uploadLeaseToken: token,
-        uploadLeaseExpiresAt: new Date(Date.now() + UPLOAD_LEASE_MS),
-      })
-      .where(eq(productImageJobs.id, input.taskId));
-    return {
-      originalObjectKey: task.originalObjectKey,
-      sourceContentHash: task.sourceContentHash,
-      originalMime: task.originalMime,
-      assignedTo: task.assignedTo,
-      overrideReason,
-    };
-  });
+      await tx
+        .update(productImageJobs)
+        .set({
+          uploadLeaseToken: token,
+          uploadLeaseExpiresAt: new Date(Date.now() + UPLOAD_LEASE_MS),
+        })
+        .where(eq(productImageJobs.id, input.taskId));
+      return {
+        assignedTo: task.assignedTo,
+        overrideReason,
+      };
+    });
 
   try {
     const processed = decodeStudioImage(input.processedDataUrl);
     const thumbnail = decodeStudioThumbnail(input.thumbnailDataUrl, processed);
-    const original = lease.originalObjectKey ? null : input.originalDataUrl ? decodeStudioImage(input.originalDataUrl) : null;
-    if (!lease.originalObjectKey && !original) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: appErrorMessage({
-          what: "تعذّر إرسال الصورة للمراجعة",
-          why: "هذا أوّل إرسالٍ للمهمّة ولم تُرفَق الصورة الأصلية، والأصل لقطةٌ لا تُستعاد بعدها",
-          doThis: "أرفِق الصورة الأصلية قبل المعالجة ثمّ أعد الإرسال؛ وإن كنتَ حدّثت الصفحة فأعد التقاطها من جديد",
-        }),
-      });
-    }
     const store = getImageStore();
-    const originalKey = lease.originalObjectKey ?? objectKeyFor(original!.hash, original!.mime, studioObjectPrefix("original"));
     const processedKey = objectKeyFor(processed.hash, processed.mime, studioObjectPrefix("candidate"));
-    if (original) {
-      await stageStudioObject(originalKey);
-      await store.put(originalKey, original.bytes, original.mime);
-    }
     await stageStudioObject(processedKey);
     await store.put(processedKey, processed.bytes, processed.mime);
 
     const result = await withStudioTx(async (tx) => {
-    await assertStudioOperationTx(tx, actor, "productStudio.submitCandidate");
+      await assertStudioOperationTx(tx, actor, "productStudio.submitCandidate");
       const task = await lockTask(tx, input.taskId);
       assertExpectedRevision(task, input.expectedRevision);
       assertTaskWriteAccess(actor, task, input.adminOverrideReason, input.requireBarcodeVerification);
@@ -5795,18 +5880,12 @@ export async function submitStudioCandidate(
           }),
         });
       }
-      const immutableOriginalHash = task.sourceContentHash ?? original?.hash;
-      const immutableOriginalMime = task.originalMime ?? original?.mime;
-      if (!immutableOriginalHash || !immutableOriginalMime) {
-        throw new TRPCError({
-          code: "PRECONDITION_FAILED",
-          message: appErrorMessage({
-            what: "تعذّر إتمام إرسال الصورة",
-            why: "لقطة الصورة الأصلية على المهمّة ناقصة (بلا بصمةٍ أو نوع ملفّ)، والاعتماد لاحقاً يُقاس عليها",
-            doThis: "أرفِق الصورة الأصلية وأعد الإرسال، واطلب من المدير إعادة إسناد المهمّة إن تكرّر",
-          }),
-        });
-      }
+      const preservedSourceKey =
+        task.originalObjectKey && !isRawOriginalKey(task.originalObjectKey)
+          ? task.originalObjectKey
+          : null;
+      const immutableOriginalHash = task.sourceContentHash ?? processed.hash;
+      const immutableOriginalMime = task.originalMime ?? processed.mime;
       const receiptHash = input.processingReceipt ? contentHash(Buffer.from(input.processingReceipt, "utf8")) : null;
       const managerPreparedContent = isManager(actor) && (input.proposedName !== undefined || input.proposedDescription !== undefined || input.proposedMarketingCopy !== undefined);
       let effectiveMode: "FLATTEN" | "CUT" | "PRO" | "AI" = input.mode;
@@ -5827,8 +5906,8 @@ export async function submitStudioCandidate(
       await tx
         .update(productImageJobs)
         .set({
-          // الأصل لقطة غير قابلة للكتابة: إن وُجد من الإسناد/الإرسال الأول لا يتغير بعد الرفض.
-          originalObjectKey: task.originalObjectKey ?? originalKey,
+          // لا نرفع الصور الأصلية الخام إلى R2؛ نُبقي فقط مفتاح صورة مصدر منشورة سابقة (candidate) إن وُجدت.
+          originalObjectKey: preservedSourceKey,
           sourceContentHash: immutableOriginalHash,
           originalMime: immutableOriginalMime,
           processedObjectKey: processedKey,
@@ -5878,7 +5957,7 @@ export async function submitStudioCandidate(
       await tx
         .update(productImageObjectStaging)
         .set({ state: "REFERENCED", referencedAt: new Date() })
-        .where(inArray(productImageObjectStaging.objectKey, original ? [originalKey, processedKey] : [processedKey]));
+        .where(inArray(productImageObjectStaging.objectKey, [processedKey]));
       return input.expectedRevision === undefined ? { ok: true as const } : { ok: true as const, revision: nextRevision(task) };
     });
     // الكنس ليس من عمل هذا الطلب. كان يُستدعى هنا بعد كل إرسال ناجح، وفي وضع الحذف
@@ -5914,7 +5993,10 @@ async function streamToBase64(key: string): Promise<string> {
   for await (const chunk of stream) {
     const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     total += bytes.length;
-    if (total > MAX_PREVIEW_BYTES) throw new TRPCError({ code: "PAYLOAD_TOO_LARGE" });
+    if (total > MAX_PREVIEW_BYTES) {
+      stream.destroy(new imageStoreModule.ImageStoreClientAbortError());
+      throw new TRPCError({ code: "PAYLOAD_TOO_LARGE" });
+    }
     chunks.push(bytes);
   }
   return Buffer.concat(chunks).toString("base64");
@@ -5939,7 +6021,7 @@ export async function getStudioCandidatePreview(actor: ProductStudioActor, taskI
   )[0];
   if (!task) throw new TRPCError({ code: "NOT_FOUND" });
   assertTaskAccess(actor, task, false, true);
-  if (!task.originalObjectKey || !task.processedObjectKey || !task.originalMime || !task.processedMime) {
+  if (!task.processedObjectKey || !task.processedMime) {
     throw new TRPCError({
       code: "NOT_FOUND",
       message: appErrorMessage({
@@ -5949,11 +6031,23 @@ export async function getStudioCandidatePreview(actor: ProductStudioActor, taskI
       }),
     });
   }
-  const [originalBase64, processedBase64] = await Promise.all([streamToBase64(task.originalObjectKey), streamToBase64(task.processedObjectKey)]);
+  const processedBase64 = await streamToBase64(task.processedObjectKey);
+  let originalBase64: string | null = null;
+  let originalMime: string | null = null;
+  if (task.originalObjectKey && !isRawOriginalKey(task.originalObjectKey) && task.originalMime) {
+    try {
+      originalBase64 = await streamToBase64(task.originalObjectKey);
+      originalMime = task.originalMime;
+    } catch (err) {
+      if (!(err instanceof TRPCError && err.code === "NOT_FOUND")) {
+        throw err;
+      }
+    }
+  }
   return {
     originalBase64,
     processedBase64,
-    originalMime: task.originalMime,
+    originalMime,
     processedMime: task.processedMime,
   };
 }
@@ -5966,6 +6060,7 @@ export async function getStudioSourcePreview(actor: ProductStudioActor, taskId: 
       .select({
         assignedTo: productImageJobs.assignedTo,
         branchId: productImageJobs.branchId,
+        sourceImageId: productImageJobs.sourceImageId,
         originalObjectKey: productImageJobs.originalObjectKey,
         originalMime: productImageJobs.originalMime,
       })
@@ -5975,20 +6070,48 @@ export async function getStudioSourcePreview(actor: ProductStudioActor, taskId: 
   )[0];
   if (!task) throw new TRPCError({ code: "NOT_FOUND" });
   assertTaskAccess(actor, task);
-  if (!task.originalObjectKey || !task.originalMime) {
-    throw new TRPCError({
-      code: "NOT_FOUND",
-      message: appErrorMessage({
-        what: "تعذّر عرض صورة المصدر",
-        why: "المهمّة أُسنِدت بلا صورة مصدرٍ سابقة — تُصوَّر من جديد لا تُعالَج من صورةٍ قائمة",
-        doThis: "التقط الصورة من محرّر الاستوديو مباشرةً بدل انتظار مصدر",
-      }),
-    });
+  if (task.originalObjectKey && !isRawOriginalKey(task.originalObjectKey) && task.originalMime) {
+    if (!task.sourceImageId || (await getImageStore().head(task.originalObjectKey)).exists) {
+      return {
+        base64: await streamToBase64(task.originalObjectKey),
+        mime: task.originalMime,
+      };
+    }
   }
-  return {
-    base64: await streamToBase64(task.originalObjectKey),
-    mime: task.originalMime,
-  };
+  if (task.sourceImageId != null) {
+    const [sourceRow] = await requireDb()
+      .select({
+        objectKey: productImages.objectKey,
+        mime: productImages.mime,
+        url: productImages.url,
+      })
+      .from(productImages)
+      .where(eq(productImages.id, task.sourceImageId))
+      .limit(1);
+    if (sourceRow) {
+      if (sourceRow.objectKey && !isRawOriginalKey(sourceRow.objectKey)) {
+        return {
+          base64: await streamToBase64(sourceRow.objectKey),
+          mime: sourceRow.mime ?? task.originalMime ?? "image/webp",
+        };
+      }
+      if (sourceRow.url?.startsWith("data:image/")) {
+        const decoded = decodeStudioImage(sourceRow.url);
+        return {
+          base64: decoded.bytes.toString("base64"),
+          mime: decoded.mime,
+        };
+      }
+    }
+  }
+  throw new TRPCError({
+    code: "NOT_FOUND",
+    message: appErrorMessage({
+      what: "تعذّر عرض صورة المصدر",
+      why: "المهمّة أُسنِدت بلا صورة مصدرٍ سابقة — تُصوَّر من جديد لا تُعالَج من صورةٍ قائمة",
+      doThis: "التقط الصورة من محرّر الاستوديو مباشرةً بدل انتظار مصدر",
+    }),
+  });
 }
 
 /** يعيد الصور المعتمدة السابقة للمنتج للمصور المصرّح له؛ تظهر في محطة التصوير لمنع تكرار الزوايا. */
@@ -6174,7 +6297,6 @@ export async function approveStudioTask(
     );
 
     let imageId: number;
-    let existingOriginalKey: string | null = null;
     let replacedImageId: number | null = null;
     if (task.sourceImageId) {
       if (replaceImageId != null && Number(replaceImageId) !== Number(task.sourceImageId)) {
@@ -6226,7 +6348,6 @@ export async function approveStudioTask(
         });
       }
       imageId = Number(image.id);
-      existingOriginalKey = image.originalKey;
       if (requestedSetAsPrimary) {
         const scope = and(
           eq(productImages.productId, task.productId),
@@ -6363,7 +6484,7 @@ export async function approveStudioTask(
       .set({
         url: imageUrl,
         objectKey: task.processedObjectKey,
-        originalKey: existingOriginalKey ?? task.originalObjectKey,
+        originalKey: null,
         contentHash: task.processedContentHash,
         mime: task.processedMime,
         width: task.processedWidth,
@@ -6387,6 +6508,7 @@ export async function approveStudioTask(
       .update(productImageJobs)
       .set({
         sourceImageId: imageId,
+        ...(isRawOriginalKey(task.originalObjectKey) ? { originalObjectKey: null } : {}),
         status: "APPROVED",
         reviewedBy: actor.userId,
         reviewedAt: new Date(),
@@ -6745,7 +6867,7 @@ export async function revertStudioTask(actor: ProductStudioActor, taskId: number
   if (!snapshot) throw new TRPCError({ code: "NOT_FOUND" });
   assertExpectedRevision(snapshot, expectedRevision);
   assertTaskAccess(actor, snapshot, true);
-  if (snapshot.status !== "APPROVED" || !snapshot.originalObjectKey || !snapshot.sourceContentHash || !snapshot.originalMime) {
+  if (snapshot.status !== "APPROVED" || !snapshot.originalObjectKey || isRawOriginalKey(snapshot.originalObjectKey) || !snapshot.sourceContentHash || !snapshot.originalMime) {
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
       message: appErrorMessage({
@@ -6770,7 +6892,10 @@ export async function revertStudioTask(actor: ProductStudioActor, taskId: number
   for await (const chunk of originalStream) {
     const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     total += bytes.length;
-    if (total > MAX_PREVIEW_BYTES) throw new TRPCError({ code: "PAYLOAD_TOO_LARGE" });
+    if (total > MAX_PREVIEW_BYTES) {
+      originalStream.destroy(new imageStoreModule.ImageStoreClientAbortError());
+      throw new TRPCError({ code: "PAYLOAD_TOO_LARGE" });
+    }
     chunks.push(bytes);
   }
   const originalBytes = Buffer.concat(chunks);
@@ -6793,7 +6918,7 @@ export async function revertStudioTask(actor: ProductStudioActor, taskId: number
     const task = await lockTask(tx, taskId);
     assertExpectedRevision(task, expectedRevision);
     assertTaskAccess(actor, task, true);
-    if (task.status !== "APPROVED" || !task.sourceImageId || !task.originalObjectKey || !task.sourceContentHash || !task.originalMime) {
+    if (task.status !== "APPROVED" || !task.sourceImageId || !task.originalObjectKey || isRawOriginalKey(task.originalObjectKey) || !task.sourceContentHash || !task.originalMime) {
       throw new TRPCError({
         code: "PRECONDITION_FAILED",
         message: appErrorMessage({
@@ -6832,6 +6957,7 @@ export async function revertStudioTask(actor: ProductStudioActor, taskId: number
       .set({
         url: await publishedImageUrl(Number(image.id), task.sourceContentHash),
         objectKey: publishedOriginalKey,
+        originalKey: null,
         contentHash: task.sourceContentHash,
         thumbDataUrl: null,
         mime: task.originalMime,
@@ -7746,10 +7872,9 @@ export async function quickSaveBarcodeProductImage(
     gate: "NONE",
   });
 
-  // فك ترميز وتخزين الصور
+  // فك ترميز وتخزين الصورة النهائية فقط (سياسة حفظ المعدلة واستوديو الذكاء فقط — لا رفع للصور الأصلية الخام)
   const processed = decodeStudioImage(input.processedDataUrl);
   const thumbnail = decodeStudioThumbnail(input.thumbnailDataUrl, processed);
-  const original = input.originalDataUrl ? decodeStudioImage(input.originalDataUrl) : null;
 
   const clientRequestId = input.clientRequestId?.trim() || null;
   const payloadHash = clientRequestId
@@ -7765,16 +7890,9 @@ export async function quickSaveBarcodeProductImage(
   const managerActor = await withTx((tx) => canAutoApproveStudioTx(tx, actor), { gate: "NONE" });
 
   const store = getImageStore();
-  // عند الاستبدال بصورة قديمة في الكتالوج، نُبقي لقطة الأصل من الصورة القديمة نفسها ليطابق contentHash مسار revertStudioTask.
-  const uploadOriginalCapture = input.replaceImageId == null && original != null;
-  const originalKey = uploadOriginalCapture ? objectKeyFor(original!.hash, original!.mime, studioObjectPrefix("original")) : null;
   const processedKey = objectKeyFor(processed.hash, processed.mime, studioObjectPrefix("candidate"));
-  const stagedObjectKeys = originalKey ? [originalKey, processedKey] : [processedKey];
+  const stagedObjectKeys = [processedKey];
 
-  if (uploadOriginalCapture && original && originalKey) {
-    await stageStudioObject(originalKey);
-    await store.put(originalKey, original.bytes, original.mime);
-  }
   await stageStudioObject(processedKey);
   await store.put(processedKey, processed.bytes, processed.mime);
 
@@ -7826,7 +7944,7 @@ export async function quickSaveBarcodeProductImage(
             : replaceTarget.objectKey?.endsWith(".png")
               ? "image/png"
               : null);
-      if (replaceTarget.objectKey) {
+      if (replaceTarget.objectKey && !isRawOriginalKey(replaceTarget.objectKey)) {
         const head = await store.head(replaceTarget.objectKey);
         if (head.exists) {
           if (replaceTarget.contentHash && inferredMime) {
@@ -7843,8 +7961,15 @@ export async function quickSaveBarcodeProductImage(
           const stream = await store.getStream(replaceTarget.objectKey);
           if (stream) {
             const chunks: Buffer[] = [];
+            let total = 0;
             for await (const chunk of stream) {
-              chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+              const part = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+              total += part.length;
+              if (total > MAX_PREVIEW_BYTES) {
+                stream.destroy(new imageStoreModule.ImageStoreClientAbortError());
+                throw new TRPCError({ code: "PAYLOAD_TOO_LARGE" });
+              }
+              chunks.push(part);
             }
             const bytes = Buffer.concat(chunks);
             const sniffedMime =
@@ -7870,16 +7995,13 @@ export async function quickSaveBarcodeProductImage(
       }
       if (replaceTarget.url?.startsWith("data:image/")) {
         const decoded = decodeStudioImage(replaceTarget.url);
-        const key = objectKeyFor(decoded.hash, decoded.mime, studioObjectPrefix("original"));
-        await stageStudioObject(key);
-        await store.put(key, decoded.bytes, decoded.mime);
         return {
           ...base,
           resolved: {
-            objectKey: key,
+            objectKey: null,
             mime: decoded.mime,
             contentHash: decoded.hash,
-            stagingKeyToReference: key,
+            stagingKeyToReference: null,
           },
         };
       }
@@ -7888,7 +8010,7 @@ export async function quickSaveBarcodeProductImage(
           ...base,
           resolved: {
             objectKey: null,
-            mime: null,
+            mime: inferredMime,
             contentHash: replaceTarget.contentHash,
             stagingKeyToReference: null,
           },
@@ -8075,10 +8197,10 @@ export async function quickSaveBarcodeProductImage(
           variantId: input.variantId ?? null,
           campaignId: null,
           branchId: resolvedBranchId,
-          sourceContentHash: replaceOriginalSnap?.contentHash ?? original?.hash ?? processed.hash,
-          originalObjectKey: replaceTarget ? (replaceOriginalSnap?.objectKey ?? null) : (originalKey ?? processedKey),
+          sourceContentHash: replaceOriginalSnap?.contentHash ?? processed.hash,
+          originalObjectKey: replaceTarget ? (replaceOriginalSnap?.objectKey ?? null) : null,
           processedObjectKey: processedKey,
-          originalMime: replaceTarget ? (replaceOriginalSnap?.mime ?? null) : (original?.mime ?? processed.mime),
+          originalMime: replaceTarget ? (replaceOriginalSnap?.mime ?? processed.mime) : processed.mime,
           processedMime: processed.mime,
           processedContentHash: processed.hash,
           processedBytes: processed.bytes.length,
@@ -8110,7 +8232,7 @@ export async function quickSaveBarcodeProductImage(
           isPrimary,
           sortOrder: nextSortOrder,
           objectKey: processedKey,
-          originalKey: replaceTarget?.originalKey ?? replaceOriginalSnap?.objectKey ?? originalKey ?? null,
+          originalKey: null,
           contentHash: processed.hash,
           thumbDataUrl: thumbnail.dataUrl,
           mime: processed.mime,
@@ -8353,10 +8475,10 @@ export async function quickSaveBarcodeProductImage(
           campaignId: null,
           branchId: resolvedBranchId,
           sourceImageId: replaceSourceImageId,
-          sourceContentHash: replaceOriginalSnap?.contentHash ?? original?.hash ?? processed.hash,
-          originalObjectKey: replaceSourceImageId != null ? (replaceOriginalSnap?.objectKey ?? null) : (originalKey ?? processedKey),
+          sourceContentHash: replaceOriginalSnap?.contentHash ?? processed.hash,
+          originalObjectKey: replaceSourceImageId != null ? (replaceOriginalSnap?.objectKey ?? null) : null,
           processedObjectKey: processedKey,
-          originalMime: replaceSourceImageId != null ? (replaceOriginalSnap?.mime ?? null) : (original?.mime ?? processed.mime),
+          originalMime: replaceSourceImageId != null ? (replaceOriginalSnap?.mime ?? processed.mime) : processed.mime,
           processedMime: processed.mime,
           processedContentHash: processed.hash,
           processedBytes: processed.bytes.length,
@@ -9322,7 +9444,7 @@ export async function bulkApproveStudioTasks(
           .set({
             url: publishedUrl,
             objectKey: task.processedObjectKey ?? undefined,
-            originalKey: task.originalObjectKey ?? undefined,
+            originalKey: null,
             contentHash: contentHashVal,
             thumbDataUrl: thumbnail.dataUrl,
             mime: task.processedMime ?? undefined,
@@ -9346,7 +9468,7 @@ export async function bulkApproveStudioTasks(
             isPrimary: shouldBePrimary,
             sortOrder: nextSortOrder,
             objectKey: task.processedObjectKey ?? null,
-            originalKey: task.originalObjectKey ?? null,
+            originalKey: null,
             contentHash: contentHashVal,
             thumbDataUrl: thumbnail.dataUrl,
             mime: task.processedMime ?? "image/jpeg",
@@ -9372,6 +9494,7 @@ export async function bulkApproveStudioTasks(
         .update(productImageJobs)
         .set({
           sourceImageId: imageId,
+          ...(isRawOriginalKey(task.originalObjectKey) ? { originalObjectKey: null } : {}),
           status: "APPROVED",
           reviewedBy: actor.userId,
           reviewedAt: new Date(),
@@ -9583,6 +9706,466 @@ export async function bulkRejectStudioTasks(
     rejectedCount: txResult.rejectedCount,
     taskIds: txResult.taskIds,
   };
+}
+
+export interface StudioStorageHygieneStatus {
+  editedOnlyPolicyActive: true;
+  storageOperational: boolean;
+  attachedProductImageOriginals: number;
+  attachedJobOriginals: number;
+  pendingStagingOriginals: number;
+  totalRemainingOriginals: number;
+  publishedEditedCount: number;
+  publishedEditedBytes: number;
+}
+
+export interface StudioLegacyOriginalsPurgeResult {
+  detachedImageRefs: number;
+  detachedJobRefs: number;
+  attemptedR2Deletes: number;
+  deletedFromR2: number;
+  deferredByBucketLock: number;
+  transientErrors: number;
+  remainingPendingOriginals: number;
+  remainingAttachedRefs: number;
+}
+
+const DETACHED_ORIGINAL_QUEUE_HEAD_AT = new Date("2000-01-01T00:00:00.000Z");
+const LEGACY_ORIGINALS_DETACH_MAX_BATCHES = 25;
+const LEGACY_ORIGINALS_DETACH_BATCH_SIZE = 500;
+const LEGACY_ORIGINALS_DELETE_CONCURRENCY = 4;
+
+let legacyOriginalsSweepChain: Promise<unknown> = Promise.resolve();
+
+function rawStudioOriginalPrefixCondition(
+  col:
+    | typeof productImages.originalKey
+    | typeof productImageJobs.originalObjectKey
+    | typeof productImageObjectStaging.objectKey,
+) {
+  return or(
+    like(col, `${studioObjectPrefix("original")}/%`),
+    like(col, "company-%/studio/original/%"),
+  );
+}
+
+async function loadProtectedLiveRawOriginalKeys(
+  dbOrTx: { select: StudioTx["select"] },
+  candidateKeys: readonly string[],
+): Promise<Set<string>> {
+  const protectedKeys = new Set<string>();
+  if (candidateKeys.length === 0) return protectedKeys;
+  const uniqueKeys = Array.from(new Set(candidateKeys));
+  for (let i = 0; i < uniqueKeys.length; i += LEGACY_ORIGINALS_DETACH_BATCH_SIZE) {
+    const chunk = uniqueKeys.slice(i, i + LEGACY_ORIGINALS_DETACH_BATCH_SIZE);
+    const [livePublishedImages, liveProcessedJobs] = await Promise.all([
+      dbOrTx
+        .select({ objectKey: productImages.objectKey })
+        .from(productImages)
+        .where(inArray(productImages.objectKey, chunk)),
+      dbOrTx
+        .select({ processedObjectKey: productImageJobs.processedObjectKey })
+        .from(productImageJobs)
+        .where(inArray(productImageJobs.processedObjectKey, chunk)),
+    ]);
+    for (const row of livePublishedImages) {
+      if (row.objectKey) protectedKeys.add(row.objectKey);
+    }
+    for (const row of liveProcessedJobs) {
+      if (row.processedObjectKey) protectedKeys.add(row.processedObjectKey);
+    }
+  }
+  return protectedKeys;
+}
+
+export async function getStudioStorageHygieneStatus(
+  actor: ProductStudioActor,
+): Promise<StudioStorageHygieneStatus> {
+  assertStudioOperationBinding(actor, "productStudio.storageHygieneStatus");
+  if (!isManager(actor)) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذّر قراءة حالة تخزين الاستوديو",
+        why: "صلاحية عرض مؤشرات تخزين الاستوديو مخصصة للمدير أو الإدارة فقط",
+        doThis: "اطلب من مدير النظام تفويض العملية المطلوبة لحسابك",
+      }),
+    });
+  }
+
+  return withStudioTx(async (tx) => {
+    await assertStudioOperationTx(tx, actor, "productStudio.storageHygieneStatus");
+
+    const [imageOrigRows, jobOrigRows, stagingOrigRows, publishedRows] = await Promise.all([
+      tx
+        .select({ originalKey: productImages.originalKey })
+        .from(productImages)
+        .where(rawStudioOriginalPrefixCondition(productImages.originalKey)),
+      tx
+        .select({ originalObjectKey: productImageJobs.originalObjectKey })
+        .from(productImageJobs)
+        .where(rawStudioOriginalPrefixCondition(productImageJobs.originalObjectKey)),
+      tx
+        .select({ objectKey: productImageObjectStaging.objectKey })
+        .from(productImageObjectStaging)
+        .where(rawStudioOriginalPrefixCondition(productImageObjectStaging.objectKey)),
+      tx
+        .select({
+          count: sql<number>`count(*)`,
+          totalBytes: sql<number>`coalesce(sum(${productImages.bytes}), 0)`,
+        })
+        .from(productImages)
+        .where(
+          and(
+            eq(productImages.reviewStatus, "APPROVED"),
+            or(
+              like(productImages.objectKey, `${studioObjectPrefix("candidate")}/%`),
+              like(productImages.objectKey, "company-%/studio/candidate/%"),
+            ),
+          ),
+        ),
+    ]);
+
+    const rawImageKeys = imageOrigRows
+      .map((r) => r.originalKey)
+      .filter((k): k is string => isRawOriginalKey(k));
+    const rawJobKeys = jobOrigRows
+      .map((r) => r.originalObjectKey)
+      .filter((k): k is string => isRawOriginalKey(k));
+    const allRawStagingKeys = stagingOrigRows
+      .map((r) => r.objectKey)
+      .filter((k): k is string => isRawOriginalKey(k));
+    const protectedStagingKeys = await loadProtectedLiveRawOriginalKeys(tx, allRawStagingKeys);
+    const rawStagingKeys = allRawStagingKeys.filter((k) => !protectedStagingKeys.has(k));
+    const distinctRemaining = new Set<string>([
+      ...rawImageKeys,
+      ...rawJobKeys,
+      ...rawStagingKeys,
+    ]);
+    const publishedRow = publishedRows[0];
+
+    return {
+      editedOnlyPolicyActive: true,
+      storageOperational: isImageStoreOperational(),
+      attachedProductImageOriginals: rawImageKeys.length,
+      attachedJobOriginals: rawJobKeys.length,
+      pendingStagingOriginals: rawStagingKeys.length,
+      totalRemainingOriginals: distinctRemaining.size,
+      publishedEditedCount: Number(publishedRow?.count ?? 0),
+      publishedEditedBytes: Number(publishedRow?.totalBytes ?? 0),
+    };
+  });
+}
+
+async function runSweepLegacyStudioOriginalsPass(
+  batchLimit: number,
+): Promise<StudioLegacyOriginalsPurgeResult> {
+  const effectiveBatchLimit = Math.max(1, Math.min(1000, Math.trunc(batchLimit) || 200));
+  let detachedImageRefs = 0;
+  let detachedJobRefs = 0;
+
+  // المرحلة 1: فصل المراجع من productImages و productImageJobs على دفعات قصيرة مقفلة (FOR UPDATE)
+  // مع إدراجها في productImageObjectStaging(PENDING) حفاظاً على التطابق الكامل مع مدقّق المصالحة الدوري.
+  for (let batchIdx = 0; batchIdx < LEGACY_ORIGINALS_DETACH_MAX_BATCHES; batchIdx++) {
+    const batchOutcome = await withStudioTx(async (tx) => {
+      const detachNow = new Date();
+      const [imgRows, jobRows] = await Promise.all([
+        tx
+          .select({
+            id: productImages.id,
+            originalKey: productImages.originalKey,
+          })
+          .from(productImages)
+          .where(rawStudioOriginalPrefixCondition(productImages.originalKey))
+          .orderBy(asc(productImages.id))
+          .limit(LEGACY_ORIGINALS_DETACH_BATCH_SIZE)
+          .for("update"),
+        tx
+          .select({
+            id: productImageJobs.id,
+            originalObjectKey: productImageJobs.originalObjectKey,
+          })
+          .from(productImageJobs)
+          .where(rawStudioOriginalPrefixCondition(productImageJobs.originalObjectKey))
+          .orderBy(asc(productImageJobs.id))
+          .limit(LEGACY_ORIGINALS_DETACH_BATCH_SIZE)
+          .for("update"),
+      ]);
+
+      const validImages = imgRows.filter((r) => isRawOriginalKey(r.originalKey));
+      const validJobs = jobRows.filter((r) => isRawOriginalKey(r.originalObjectKey));
+      if (validImages.length === 0 && validJobs.length === 0) {
+        return { detachedImgs: 0, detachedJobs: 0, hasMore: false };
+      }
+
+      const keysToStage = Array.from(
+        new Set<string>([
+          ...validImages.map((r) => r.originalKey!),
+          ...validJobs.map((r) => r.originalObjectKey!),
+        ]),
+      );
+
+      if (keysToStage.length > 0) {
+        await tx
+          .insert(productImageObjectStaging)
+          .values(
+            keysToStage.map((objectKey) => ({
+              objectKey,
+              state: "PENDING" as const,
+              referencedAt: detachNow,
+              touchedAt: DETACHED_ORIGINAL_QUEUE_HEAD_AT,
+            })),
+          )
+          .onDuplicateKeyUpdate({
+            set: {
+              state: "PENDING",
+              touchedAt: DETACHED_ORIGINAL_QUEUE_HEAD_AT,
+            },
+          });
+      }
+
+      if (validImages.length > 0) {
+        await tx
+          .update(productImages)
+          .set({ originalKey: null })
+          .where(
+            inArray(
+              productImages.id,
+              validImages.map((r) => Number(r.id)),
+            ),
+          );
+      }
+
+      if (validJobs.length > 0) {
+        await tx
+          .update(productImageJobs)
+          .set({ originalObjectKey: null })
+          .where(
+            inArray(
+              productImageJobs.id,
+              validJobs.map((r) => Number(r.id)),
+            ),
+          );
+      }
+
+      const hasMore =
+        imgRows.length >= LEGACY_ORIGINALS_DETACH_BATCH_SIZE ||
+        jobRows.length >= LEGACY_ORIGINALS_DETACH_BATCH_SIZE;
+      return {
+        detachedImgs: validImages.length,
+        detachedJobs: validJobs.length,
+        hasMore,
+      };
+    });
+
+    detachedImageRefs += batchOutcome.detachedImgs;
+    detachedJobRefs += batchOutcome.detachedJobs;
+    if (!batchOutcome.hasMore) break;
+  }
+
+  // تحويل أي صفوف REFERENCED قديمة لمفاتيح studio/original إلى PENDING في مقدمة طابور التطهير
+  const db = requireDb();
+  const transitionNow = new Date();
+  const referencedOriginalStaging = await db
+    .select({
+      objectKey: productImageObjectStaging.objectKey,
+      referencedAt: productImageObjectStaging.referencedAt,
+    })
+    .from(productImageObjectStaging)
+    .where(
+      and(
+        rawStudioOriginalPrefixCondition(productImageObjectStaging.objectKey),
+        eq(productImageObjectStaging.state, "REFERENCED"),
+      ),
+    )
+    .limit(5000);
+  const rawReferencedRows = referencedOriginalStaging.filter((r) =>
+    isRawOriginalKey(r.objectKey),
+  );
+  const rawReferencedWithDate = rawReferencedRows
+    .filter((r) => r.referencedAt != null)
+    .map((r) => r.objectKey);
+  const rawReferencedWithoutDate = rawReferencedRows
+    .filter((r) => r.referencedAt == null)
+    .map((r) => r.objectKey);
+
+  for (let i = 0; i < rawReferencedWithDate.length; i += LEGACY_ORIGINALS_DETACH_BATCH_SIZE) {
+    const chunk = rawReferencedWithDate.slice(i, i + LEGACY_ORIGINALS_DETACH_BATCH_SIZE);
+    await db
+      .update(productImageObjectStaging)
+      .set({
+        state: "PENDING",
+        touchedAt: DETACHED_ORIGINAL_QUEUE_HEAD_AT,
+      })
+      .where(inArray(productImageObjectStaging.objectKey, chunk));
+  }
+  for (let i = 0; i < rawReferencedWithoutDate.length; i += LEGACY_ORIGINALS_DETACH_BATCH_SIZE) {
+    const chunk = rawReferencedWithoutDate.slice(i, i + LEGACY_ORIGINALS_DETACH_BATCH_SIZE);
+    await db
+      .update(productImageObjectStaging)
+      .set({
+        state: "PENDING",
+        referencedAt: transitionNow,
+        touchedAt: DETACHED_ORIGINAL_QUEUE_HEAD_AT,
+      })
+      .where(inArray(productImageObjectStaging.objectKey, chunk));
+  }
+
+  // المرحلة 2: حذف الكائنات غير المقفلة من R2 بتوازي محدود (4) خارج أي معاملة قاعدة بيانات
+  let attemptedR2Deletes = 0;
+  let deletedFromR2 = 0;
+  let deferredByBucketLock = 0;
+  let transientErrors = 0;
+
+  if (isImageStoreOperational()) {
+    const stagingCandidates = await db
+      .select({ objectKey: productImageObjectStaging.objectKey })
+      .from(productImageObjectStaging)
+      .where(rawStudioOriginalPrefixCondition(productImageObjectStaging.objectKey))
+      .orderBy(asc(productImageObjectStaging.touchedAt))
+      .limit(effectiveBatchLimit);
+
+    const candidateKeys = stagingCandidates
+      .map((r) => r.objectKey)
+      .filter((k) => isRawOriginalKey(k));
+
+    if (candidateKeys.length > 0) {
+      const now = new Date();
+      const protectedLiveKeys = await loadProtectedLiveRawOriginalKeys(db, candidateKeys);
+      const skippedProtectedKeys = candidateKeys.filter((k) => protectedLiveKeys.has(k));
+      if (skippedProtectedKeys.length > 0) {
+        await db
+          .update(productImageObjectStaging)
+          .set({ state: "PENDING", touchedAt: now })
+          .where(inArray(productImageObjectStaging.objectKey, skippedProtectedKeys));
+      }
+
+      const eligibleKeys = candidateKeys.filter((k) => !protectedLiveKeys.has(k));
+      if (eligibleKeys.length > 0) {
+        const store = getImageStore();
+        let cursor = 0;
+        const workerCount = Math.min(LEGACY_ORIGINALS_DELETE_CONCURRENCY, eligibleKeys.length);
+        await Promise.all(
+          Array.from({ length: workerCount }, async () => {
+            while (true) {
+              const idx = cursor++;
+              if (idx >= eligibleKeys.length) break;
+              const key = eligibleKeys[idx]!;
+              attemptedR2Deletes++;
+              const { outcome } = await deleteUnlockedRawOriginalObject(store, key);
+              if (outcome === "DELETED") {
+                await db
+                  .delete(productImageObjectStaging)
+                  .where(eq(productImageObjectStaging.objectKey, key));
+                deletedFromR2++;
+              } else if (outcome === "LOCKED_OR_DENIED") {
+                await db
+                  .update(productImageObjectStaging)
+                  .set({ state: "PENDING", touchedAt: now })
+                  .where(eq(productImageObjectStaging.objectKey, key));
+                deferredByBucketLock++;
+              } else {
+                await db
+                  .update(productImageObjectStaging)
+                  .set({ state: "PENDING", touchedAt: now })
+                  .where(eq(productImageObjectStaging.objectKey, key));
+                transientErrors++;
+              }
+            }
+          }),
+        );
+      }
+    }
+  }
+
+  const [remainingImages, remainingJobs, remainingStaging] = await Promise.all([
+    db
+      .select({ originalKey: productImages.originalKey })
+      .from(productImages)
+      .where(rawStudioOriginalPrefixCondition(productImages.originalKey)),
+    db
+      .select({ originalObjectKey: productImageJobs.originalObjectKey })
+      .from(productImageJobs)
+      .where(rawStudioOriginalPrefixCondition(productImageJobs.originalObjectKey)),
+    db
+      .select({ objectKey: productImageObjectStaging.objectKey })
+      .from(productImageObjectStaging)
+      .where(rawStudioOriginalPrefixCondition(productImageObjectStaging.objectKey)),
+  ]);
+
+  const allRemainingStagingKeys = remainingStaging
+    .map((r) => r.objectKey)
+    .filter((k): k is string => isRawOriginalKey(k));
+  const protectedRemainingStaging = await loadProtectedLiveRawOriginalKeys(
+    db,
+    allRemainingStagingKeys,
+  );
+  const remainingPendingOriginals = allRemainingStagingKeys.filter(
+    (k) => !protectedRemainingStaging.has(k),
+  ).length;
+  const remainingAttachedRefs =
+    remainingImages.filter((r) => isRawOriginalKey(r.originalKey)).length +
+    remainingJobs.filter((r) => isRawOriginalKey(r.originalObjectKey)).length;
+
+  return {
+    detachedImageRefs,
+    detachedJobRefs,
+    attemptedR2Deletes,
+    deletedFromR2,
+    deferredByBucketLock,
+    transientErrors,
+    remainingPendingOriginals,
+    remainingAttachedRefs,
+  };
+}
+
+export async function sweepLegacyStudioOriginalsSystem(
+  batchLimit = 200,
+): Promise<StudioLegacyOriginalsPurgeResult> {
+  const run = () => runSweepLegacyStudioOriginalsPass(batchLimit);
+  const next = legacyOriginalsSweepChain.then(run, run);
+  legacyOriginalsSweepChain = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
+
+export async function purgeLegacyStudioOriginals(
+  actor: ProductStudioActor,
+  input?: { batchLimit?: number },
+): Promise<StudioLegacyOriginalsPurgeResult> {
+  assertStudioOperationBinding(actor, "productStudio.purgeLegacyOriginals");
+  if (!isManager(actor)) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذّر تطهير الصور الأصلية السابقة",
+        why: "صلاحية تطهير تخزين الاستوديو مخصصة للمدير أو الإدارة فقط",
+        doThis: "اطلب من مدير النظام تفويض العملية المطلوبة لحسابك",
+      }),
+    });
+  }
+
+  await withStudioTx(async (tx) => {
+    await assertStudioOperationTx(tx, actor, "productStudio.purgeLegacyOriginals");
+  });
+
+  const summary = await sweepLegacyStudioOriginalsSystem(input?.batchLimit ?? 250);
+
+  await withStudioTx(async (tx) => {
+    await assertStudioOperationTx(tx, actor, "productStudio.purgeLegacyOriginals");
+    await tx.insert(auditLogs).values({
+      userId: actor.userId,
+      branchId: actor.branchId ?? null,
+      action: "productStudio.purgeLegacyOriginals",
+      entityType: "productStudioStorage",
+      entityId: "legacy-originals",
+      newValue: summary,
+    });
+  });
+
+  return summary;
 }
 
 

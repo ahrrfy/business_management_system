@@ -1744,7 +1744,7 @@ describe("product studio governed workflow", () => {
     expect(pending?.status).toBe("PENDING_REVIEW");
     expect(pending?.contentPreparedBy).toBe(admin.userId);
     expect(pending?.contentPreparedByManager).toBe(true);
-    expect(pending?.originalObjectKey).toMatch(/^single\/studio\/original\//);
+    expect(pending?.originalObjectKey).toBeNull();
     expect(pending?.processedObjectKey).toMatch(/^single\/studio\/candidate\//);
     expect(pending?.processedUrl).toBe(WEBP_1X1);
     expect(JSON.stringify(pending)).not.toContain(PNG_1X1);
@@ -1765,7 +1765,7 @@ describe("product studio governed workflow", () => {
     expect(approvedJob?.processedUrl).toBeNull();
     expect(published?.reviewStatus).toBe("APPROVED");
     expect(published?.objectKey).toBe(approvedJob?.processedObjectKey);
-    expect(published?.originalKey).toBe(approvedJob?.originalObjectKey);
+    expect(published?.originalKey).toBeNull();
     expect(published?.url).toMatch(/^\/api\/img\/product\/\d+\?v=/);
     expect(published?.origin).toBe("STUDIO_AI");
     expect(published?.thumbDataUrl).toBe(WEBP_1X1);
@@ -1786,24 +1786,52 @@ describe("product studio governed workflow", () => {
     await expect(listStudioTasks(auditor, { scope: "HISTORY" })).resolves.toMatchObject({
       items: [expect.objectContaining({ id: taskId, status: "APPROVED" })],
     });
-    await expect(getStudioCandidatePreview(auditor, taskId)).resolves.toMatchObject({ processedMime: "image/png" });
+    await expect(getStudioCandidatePreview(auditor, taskId)).resolves.toMatchObject({
+      processedMime: "image/png",
+      originalBase64: null,
+      originalMime: null,
+    });
 
-    await revertStudioTask(manager, taskId);
+    // اللقطة الأولى بلا صورة مصدر سابقة في الكتالوج لا تخزن أصلاً خاماً في R2 فلا تقبل الاسترجاع
+    await expect(revertStudioTask(manager, taskId)).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+    });
+
+    // أما استبدال صورة كتالوج معتمدة فيحتفظ بمفتاحها السابق تحت studio/candidate ويقبل الاسترجاع الكامل
+    const replacement = await assignStudioTask(manager, {
+      productId: 1,
+      assigneeId: worker.userId,
+      sourceImageId: Number(published?.id),
+    });
+    await submitStudioCandidate(worker, {
+      taskId: replacement.taskId,
+      processedDataUrl: PNG_1X1_ALT,
+      mode: "CUT",
+    });
+    await approveStudioTask(manager, replacement.taskId);
+    const [replacementJob] = await db()
+      .select()
+      .from(s.productImageJobs)
+      .where(eq(s.productImageJobs.id, replacement.taskId));
+    expect(replacementJob?.originalObjectKey).toMatch(/^single\/studio\/candidate\//);
+
+    await revertStudioTask(manager, replacement.taskId);
     const [restored] = await db()
       .select()
       .from(s.productImages)
       .where(eq(s.productImages.id, Number(published?.id)));
     expect(restored?.objectKey).toMatch(/^single\/studio\/candidate\//);
-    expect(restored?.contentHash).toBe(approvedJob?.sourceContentHash);
+    expect(restored?.originalKey).toBeNull();
+    expect(restored?.contentHash).toBe(replacementJob?.sourceContentHash);
     expect(restored?.origin).toBe("ORIGINAL");
-    await expect(revertStudioTask(manager, taskId)).rejects.toMatchObject({
+    await expect(revertStudioTask(manager, replacement.taskId)).rejects.toMatchObject({
       code: "PRECONDITION_FAILED",
     });
     expect(
       await db()
         .select()
         .from(s.auditLogs)
-        .where(and(eq(s.auditLogs.entityId, String(taskId)), eq(s.auditLogs.action, "productStudio.revert"))),
+        .where(and(eq(s.auditLogs.entityId, String(replacement.taskId)), eq(s.auditLogs.action, "productStudio.revert"))),
     ).toHaveLength(1);
   });
 
@@ -2666,16 +2694,17 @@ describe("product studio governed workflow", () => {
     await expect(
       submitStudioCandidate(worker, {
         taskId: task.taskId,
-        originalDataUrl: jpgDataUrl,
-        processedDataUrl: JPEG_1X1,
+        processedDataUrl: jpgDataUrl,
         mode: "FLATTEN",
       }),
     ).resolves.toMatchObject({ ok: true });
     const [row] = await db().select().from(s.productImageJobs).where(eq(s.productImageJobs.id, task.taskId));
     // كان الاسم غير القياسيّ يُنتج مفتاح `.bin` (يُبطل إزالة التكرار) ثمّ يسقط بخطأ ٥٠٠.
+    expect(row!.processedMime).toBe("image/jpeg");
     expect(row!.originalMime).toBe("image/jpeg");
-    expect(row!.originalObjectKey).toMatch(/\.jpg$/);
-    expect(row!.originalObjectKey).not.toMatch(/\.bin$/);
+    expect(row!.originalObjectKey).toBeNull();
+    expect(row!.processedObjectKey).toMatch(/\.jpg$/);
+    expect(row!.processedObjectKey).not.toMatch(/\.bin$/);
   });
 
   it("حملةٌ بنطاق فئة تشمل فروعها ولا تتجاوزها إلى بقيّة الكتالوج", async () => {
@@ -2848,7 +2877,7 @@ describe("product studio governed workflow", () => {
         processingReceipt: receipt,
       });
       const preview = await getStudioCandidatePreview(worker, task.taskId);
-      expect(preview.originalBase64).toBe(originals[index].split(",")[1]);
+      expect(preview.originalBase64).toBeNull();
       expect(preview.processedBase64).toBe(candidates[index].split(",")[1]);
     }
     expect(new Set(receipts).size).toBe(3);
@@ -2857,12 +2886,12 @@ describe("product studio governed workflow", () => {
     for (const [index, task] of batch.tasks.entries()) {
       const row = pending.find((candidate) => Number(candidate.id) === task.taskId);
       expect(row).toMatchObject({ status: "PENDING_REVIEW", mode: "AI" });
-      expect(row?.sourceContentHash).toBe(contentHash(Buffer.from(originals[index].split(",")[1], "base64")));
+      expect(row?.originalObjectKey).toBeNull();
+      expect(row?.sourceContentHash).toBe(contentHash(Buffer.from(candidates[index].split(",")[1], "base64")));
       expect(row?.processedContentHash).toBe(contentHash(Buffer.from(candidates[index].split(",")[1], "base64")));
     }
     await rejectStudioTask(manager, batch.tasks[1].taskId, "أعد ضبط الإضاءة");
-    const source = await getStudioSourcePreview(worker, batch.tasks[1].taskId);
-    expect(source.base64).toBe(PNG_1X1_ALT.split(",")[1]);
+    await expect(getStudioSourcePreview(worker, batch.tasks[1].taskId)).rejects.toMatchObject({ code: "NOT_FOUND" });
     const retriedReceipt = await attestStudioProcessing(worker, batch.tasks[1].taskId, "AI");
     await bindStudioProcessingCandidate(worker, {
       taskId: batch.tasks[1].taskId,

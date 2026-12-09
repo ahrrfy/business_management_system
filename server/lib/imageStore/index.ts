@@ -21,7 +21,15 @@ export {
   MAX_PUBLIC_PRODUCT_THUMBNAIL_BYTES,
   PUBLIC_PRODUCT_IMAGE_WIDTHS,
 } from "./types";
-export type { ImageStore, ImageStoreReadOptions, ObjectHead, PublicProductImageWidth, PutResult } from "./types";
+export type {
+  DeleteIfUnlockedOutcome,
+  ImageStore,
+  ImageStoreReadOptions,
+  ObjectHead,
+  PublicProductImageWidth,
+  PutResult,
+  TryDeleteUnlockedStudioObjectResult,
+} from "./types";
 export { contentHash, extForMime, objectKeyFor, shortHash } from "./contentAddress";
 export { FsImageStore } from "./fsStore";
 export { R2ImageStore, readR2ImageStoreConfig } from "./r2Store";
@@ -48,8 +56,14 @@ export {
   imageStoreTenantPrefix,
   isCurrentTenantCandidateKey,
   isCurrentTenantCustomizerKey,
+  isLegacyRawStudioOriginalKey,
   studioObjectPrefix,
+  studioObjectRoot,
 } from "./tenantNamespace";
+export {
+  isR2LockedOrDeniedError,
+  tryDeleteUnlockedStudioObject,
+} from "./unlockedDelete";
 
 let cached: ImageStore | null = null;
 let cachedDriver: "fs" | "r2" | "hybrid_local_r2" | null = null;

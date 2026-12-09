@@ -24,6 +24,7 @@ import {
   type R2ResilienceSnapshot,
 } from "./resilience";
 import type { ImageStore, ImageStoreReadOptions, ObjectHead, PutResult } from "./types";
+import { isR2LockedOrDeniedError } from "./unlockedDelete";
 
 const ALLOWED_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif", "image/avif"]);
 const MAX_OBJECT_BYTES = 25 * 1024 * 1024;
@@ -319,6 +320,18 @@ export class R2ImageStore implements ImageStore {
       await this.send("delete", new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
     } catch (error) {
       if (!isNotFound(error)) throw error;
+    }
+  }
+
+  async deleteIfUnlocked(key: string): Promise<"DELETED" | "LOCKED_OR_DENIED"> {
+    try {
+      await this.delete(key);
+      return "DELETED";
+    } catch (error) {
+      if (isR2LockedOrDeniedError(error)) {
+        return "LOCKED_OR_DENIED";
+      }
+      throw error;
     }
   }
 

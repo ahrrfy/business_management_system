@@ -620,6 +620,8 @@ const STUDIO_SERVICE_ROLE_PATHS = new Set(
     "approve",
     "reject",
     "productImages",
+    "storageHygieneStatus",
+    "purgeLegacyOriginals",
   ].map((method) => `productStudio.${method}`),
 );
 
@@ -1232,6 +1234,9 @@ const WORDS = {
   reset: "إعادة ضبط",
   clear: "مسح",
   purge: "حذف نهائي",
+  hygiene: "تطهير",
+  originals: "الأصول",
+  storage: "التخزين",
   flagging: "الوسم",
   feedback: "التقييم",
   rating: "التقييم",

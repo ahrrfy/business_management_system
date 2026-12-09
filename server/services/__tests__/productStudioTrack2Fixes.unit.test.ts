@@ -539,20 +539,25 @@ describe("Track 2: atomic replacement, R2 GC reclaim, multi-variant deduplicatio
     expect(parentImgs[0].id).toBe(res.imageId);
     expect(parentImgs[0].isPrimary).toBe(true);
     expect(parentImgs[0].sortOrder).toBe(2);
+    expect(parentImgs[0].originalKey).toBeNull();
+    expect(state.productImageJobs.find((j) => j.id === 700)?.originalObjectKey).toBeNull();
   });
 
-  it("cleanupStudioStaging reclaims R2 keys of APPROVED jobs once their productImages row is deleted, while preserving active jobs and currently published rollback snapshots", async () => {
+  it("cleanupStudioStaging reclaims R2 keys of APPROVED jobs once their productImages row is deleted and never protects legacy raw originals, while preserving active jobs and candidate rollback snapshots", async () => {
     const old = new Date(Date.now() - 100 * 24 * 60 * 60_000);
     const deletedImgKey = "single/studio/candidate/deleted-approved.png";
     const activeJobKey = "single/studio/candidate/still-pending-review.png";
-    const publishedRollbackOrigKey = "single/studio/original/published-prev-processed.png";
+    const publishedRollbackOrigKey = "single/studio/candidate/published-prev-processed.png";
+    const legacyRawOrigKey = "single/studio/original/older-first-orig.png";
 
     storedObjects.set(deletedImgKey, { bytes: Buffer.from("a"), mime: "image/png" });
     storedObjects.set(activeJobKey, { bytes: Buffer.from("b"), mime: "image/png" });
     storedObjects.set(publishedRollbackOrigKey, { bytes: Buffer.from("c"), mime: "image/png" });
+    storedObjects.set(legacyRawOrigKey, { bytes: Buffer.from("d"), mime: "image/png" });
 
     // Terminal APPROVED job whose productImages row was already deleted/replaced,
-    // plus an active job and a currently published APPROVED job whose rollback snapshot differs from productImages.originalKey.
+    // plus an active job and a currently published APPROVED job whose candidate rollback snapshot is preserved,
+    // while legacy single/studio/original/* keys are never treated as referenced.
     state.productImageJobs.push(
       {
         id: 801,
@@ -582,7 +587,7 @@ describe("Track 2: atomic replacement, R2 GC reclaim, multi-variant deduplicatio
       variantId: null,
       url: "/api/img/product/88",
       objectKey: "single/studio/candidate/current-published.png",
-      originalKey: "single/studio/original/older-first-orig.png",
+      originalKey: legacyRawOrigKey,
       publishedStudioJobId: 803,
       reviewStatus: "APPROVED",
       isPrimary: true,
@@ -592,6 +597,7 @@ describe("Track 2: atomic replacement, R2 GC reclaim, multi-variant deduplicatio
       { objectKey: deletedImgKey, state: "PENDING", referencedAt: old, touchedAt: old },
       { objectKey: activeJobKey, state: "PENDING", referencedAt: old, touchedAt: old },
       { objectKey: publishedRollbackOrigKey, state: "REFERENCED", referencedAt: old, touchedAt: old },
+      { objectKey: legacyRawOrigKey, state: "PENDING", referencedAt: old, touchedAt: old },
     );
 
     process.env.R2_GC_MODE = "delete";
@@ -601,9 +607,10 @@ describe("Track 2: atomic replacement, R2 GC reclaim, multi-variant deduplicatio
       loadDeletionAuthorization: async () => ({ authorize: () => {} }),
     });
 
-    expect(removed).toBe(1);
-    expect(deletedStoreKeys).toEqual([deletedImgKey]);
+    expect(removed).toBe(2);
+    expect(deletedStoreKeys).toEqual([deletedImgKey, legacyRawOrigKey]);
     expect(storedObjects.has(deletedImgKey)).toBe(false);
+    expect(storedObjects.has(legacyRawOrigKey)).toBe(false);
     expect(storedObjects.has(activeJobKey)).toBe(true);
     expect(storedObjects.has(publishedRollbackOrigKey)).toBe(true);
   });
@@ -650,6 +657,7 @@ describe("Track 2: atomic replacement, R2 GC reclaim, multi-variant deduplicatio
     const storedOriginal = storedObjects.get(createdJob.originalObjectKey);
     expect(storedOriginal).toBeDefined();
     expect(createHash("sha256").update(storedOriginal!.bytes).digest("hex")).toBe(createdJob.sourceContentHash);
+    expect(Array.from(storedObjects.keys()).filter((k) => k.includes("/studio/original/"))).toEqual([]);
   });
 
   it("getOnlineOrderDetail never duplicates items across 3 variants with primary images and uses /api/img/inventory-product", async () => {

@@ -1,15 +1,22 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
+import {
+  productImageJobs,
+  productImageObjectStaging,
+  productImages,
+} from "../../../../drizzle/schema";
 import { COLD_MIRROR_CADENCE_SECONDS, HybridLocalR2ImageStore } from "../hybridLocalR2Store";
+import { tryDeleteUnlockedStudioObject } from "../index";
 import type { ImageStore, ObjectHead, PutResult } from "../types";
 
 class ControllableMockR2Store implements ImageStore {
   public wanOnline = true;
   public readonly objects = new Map<string, { body: Buffer; contentType: string }>();
+  public readonly lockedKeys = new Set<string>();
   public putCalls = 0;
 
   private checkWan(): void {
@@ -50,7 +57,26 @@ class ControllableMockR2Store implements ImageStore {
 
   async delete(key: string): Promise<void> {
     this.checkWan();
+    if (this.lockedKeys.has(key)) {
+      throw Object.assign(new Error("Bucket Lock WORM retention active"), {
+        name: "AccessDenied",
+        Code: "AccessDenied",
+        $metadata: { httpStatusCode: 403 },
+      });
+    }
     this.objects.delete(key);
+  }
+
+  async deleteIfUnlocked(key: string): Promise<"DELETED" | "LOCKED_OR_DENIED"> {
+    try {
+      await this.delete(key);
+      return "DELETED";
+    } catch (err) {
+      if ((err as { $metadata?: { httpStatusCode?: number } })?.$metadata?.httpStatusCode === 403) {
+        return "LOCKED_OR_DENIED";
+      }
+      throw err;
+    }
   }
 }
 
@@ -177,5 +203,189 @@ describe("HybridLocalR2ImageStore — durable WAN-off upload queue, cold-mirror 
     await store.put(key, bytes, "image/png");
     expect((await remoteR2.head(key)).exists).toBe(true);
     expect(remoteR2.objects.get(key)?.body.equals(bytes)).toBe(true);
+  });
+
+  it("deleteIfUnlocked returns LOCKED_OR_DENIED on remote 403 with zero FAILED_PERMANENT outbox entries, and unlinks local file + PUT receipt when DELETED", async () => {
+    const baseDir = await mkdtemp(path.join(tmpdir(), "hybrid-r2-locked-del-"));
+    roots.push(baseDir);
+    const localRoot = path.join(baseDir, "local-hybrid");
+    const remoteR2 = new ControllableMockR2Store();
+    const store = new HybridLocalR2ImageStore({
+      localRoot,
+      remoteStore: remoteR2,
+    });
+
+    const rawBytes = Buffer.from("\x89PNG\r\n\x1a\nlegacy-raw-studio-original");
+    const rawSha = createHash("sha256").update(rawBytes).digest("hex");
+    const rawKey = `single/studio/original/${rawSha.slice(0, 2)}/${rawSha}.png`;
+
+    // 1. Seed while WAN is OFF -> pending upload blocks deleteIfUnlocked cleanly
+    remoteR2.wanOnline = false;
+    await store.put(rawKey, rawBytes, "image/png");
+    await expect(store.deleteIfUnlocked(rawKey)).rejects.toMatchObject({ code: "PENDING_UPLOAD" });
+    await expect(tryDeleteUnlockedStudioObject(store, rawKey)).resolves.toEqual({
+      outcome: "TRANSIENT_ERROR",
+      errorCode: "PENDING_UPLOAD",
+    });
+
+    // 2. Sync upload to R2, then simulate <90d Bucket Lock (403 AccessDenied)
+    remoteR2.wanOnline = true;
+    await store.drainPendingOutbox({ ignoreBackoff: true });
+    remoteR2.lockedKeys.add(rawKey);
+
+    const lockedOutcome = await store.deleteIfUnlocked(rawKey);
+    expect(lockedOutcome).toBe("LOCKED_OR_DENIED");
+
+    // CRITICAL: zero PENDING_DELETE and zero FAILED_PERMANENT outbox files; lag alert stays HEALTHY; local file intact!
+    const outboxWhileLocked = await store.listOutboxEntries();
+    expect(outboxWhileLocked.filter((e) => e.status === "FAILED_PERMANENT")).toHaveLength(0);
+    expect(outboxWhileLocked.filter((e) => e.status === "PENDING_DELETE")).toHaveLength(0);
+    const lagWhileLocked = await store.computeLagSnapshot();
+    expect(lagWhileLocked.permanentFailureCount).toBe(0);
+    expect(lagWhileLocked.pendingDeleteCount).toBe(0);
+    expect(lagWhileLocked.alertLevel).toBe("HEALTHY");
+    expect(lagWhileLocked.alerts).toEqual([]);
+    const localObjectPath = path.join(localRoot, "objects", rawKey);
+    await expect(stat(localObjectPath)).resolves.toBeDefined();
+
+    // Also verify fallback when remoteStore lacks deleteIfUnlocked and throws raw 403 from delete()
+    const remoteWithoutPrimitive: ImageStore = {
+      put: (k, b, ct) => remoteR2.put(k, b, ct),
+      head: (k) => remoteR2.head(k),
+      getStream: (k) => remoteR2.getStream(k),
+      getBuffer: (k, eb) => remoteR2.getBuffer(k, eb),
+      delete: (k) => remoteR2.delete(k),
+    };
+    const storeFallback = new HybridLocalR2ImageStore({
+      localRoot,
+      remoteStore: remoteWithoutPrimitive,
+    });
+    await expect(storeFallback.deleteIfUnlocked(rawKey)).resolves.toBe("LOCKED_OR_DENIED");
+    expect((await storeFallback.computeLagSnapshot()).alertLevel).toBe("HEALTHY");
+
+    // 3. Bucket Lock window expires -> remote delete succeeds -> local file & PUT receipt are unlinked!
+    remoteR2.lockedKeys.delete(rawKey);
+    const unlockedOutcome = await store.deleteIfUnlocked(rawKey);
+    expect(unlockedOutcome).toBe("DELETED");
+    expect((await remoteR2.head(rawKey)).exists).toBe(false);
+    await expect(stat(localObjectPath)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await store.listOutboxEntries()).toEqual([]);
+    expect((await store.computeLagSnapshot()).alertLevel).toBe("HEALTHY");
+  });
+
+  it("reconcileWithDatabase ignores legacy raw studio/original keys in originalKey & originalObjectKey while enforcing studio/candidate parity", async () => {
+    const baseDir = await mkdtemp(path.join(tmpdir(), "hybrid-r2-reconcile-"));
+    roots.push(baseDir);
+    const localRoot = path.join(baseDir, "local-hybrid");
+    const remoteR2 = new ControllableMockR2Store();
+    const store = new HybridLocalR2ImageStore({
+      localRoot,
+      remoteStore: remoteR2,
+    });
+
+    const editedBytes = Buffer.from("\x89PNG\r\n\x1a\npublished-edited-candidate");
+    const editedSha = createHash("sha256").update(editedBytes).digest("hex");
+    const editedKey = `single/studio/candidate/${editedSha.slice(0, 2)}/${editedSha}.png`;
+
+    const replacedPrevBytes = Buffer.from("\x89PNG\r\n\x1a\nprevious-catalog-candidate");
+    const replacedPrevSha = createHash("sha256").update(replacedPrevBytes).digest("hex");
+    const replacedPrevCandidateKey = `single/studio/candidate/${replacedPrevSha.slice(0, 2)}/${replacedPrevSha}.png`;
+
+    await store.put(editedKey, editedBytes, "image/png");
+    await store.put(replacedPrevCandidateKey, replacedPrevBytes, "image/png");
+
+    // Raw studio originals are NOT stored anywhere (purged or never uploaded)
+    const purgedSingleRawKey = `single/studio/original/aa/${"a".repeat(64)}.jpg`;
+    const purgedCompanyRawKey = `company-2/studio/original/bb/${"b".repeat(64)}.png`;
+
+    const buildMockDb = (params: {
+      images: Array<{
+        objectKey: string | null;
+        originalKey: string | null;
+        contentHash: string | null;
+        bytes: number | null;
+      }>;
+      jobs: Array<{
+        originalObjectKey: string | null;
+        processedObjectKey: string | null;
+        processedContentHash: string | null;
+        processedBytes: number | null;
+      }>;
+      staging: Array<{ objectKey: string }>;
+    }) => ({
+      select: () => ({
+        from: (table: unknown) => ({
+          where: async () => {
+            if (table === productImages) return params.images;
+            if (table === productImageJobs) return params.jobs;
+            if (table === productImageObjectStaging) return params.staging;
+            return [];
+          },
+        }),
+      }),
+    });
+
+    // Case A: Raw studio/original keys on originalKey & originalObjectKey are ignored -> PARITY_VERIFIED!
+    const reportVerified = await store.reconcileWithDatabase(
+      buildMockDb({
+        images: [
+          {
+            objectKey: editedKey,
+            originalKey: purgedSingleRawKey,
+            contentHash: editedSha,
+            bytes: editedBytes.length,
+          },
+        ],
+        jobs: [
+          {
+            originalObjectKey: purgedCompanyRawKey,
+            processedObjectKey: editedKey,
+            processedContentHash: editedSha,
+            processedBytes: editedBytes.length,
+          },
+          {
+            originalObjectKey: replacedPrevCandidateKey,
+            processedObjectKey: editedKey,
+            processedContentHash: editedSha,
+            processedBytes: editedBytes.length,
+          },
+        ],
+        staging: [{ objectKey: editedKey }],
+      }),
+    );
+
+    expect(reportVerified.verdict).toBe("PARITY_VERIFIED");
+    expect(reportVerified.totalDistinctDbReferencedKeys).toBe(2);
+    expect(reportVerified.syncedLocalAndR2Keys).toEqual(
+      [editedKey, replacedPrevCandidateKey].sort(),
+    );
+    expect(reportVerified.missingEverywhereKeys).toEqual([]);
+
+    // Case B: If a non-raw studio/candidate key in originalObjectKey is missing everywhere, parity MUST flag CRITICAL_MEDIA_GAP!
+    const missingCandidateSourceKey = `single/studio/candidate/cc/${"c".repeat(64)}.webp`;
+    const reportGap = await store.reconcileWithDatabase(
+      buildMockDb({
+        images: [
+          {
+            objectKey: editedKey,
+            originalKey: purgedSingleRawKey,
+            contentHash: editedSha,
+            bytes: editedBytes.length,
+          },
+        ],
+        jobs: [
+          {
+            originalObjectKey: missingCandidateSourceKey,
+            processedObjectKey: editedKey,
+            processedContentHash: editedSha,
+            processedBytes: editedBytes.length,
+          },
+        ],
+        staging: [],
+      }),
+    );
+
+    expect(reportGap.verdict).toBe("CRITICAL_MEDIA_GAP");
+    expect(reportGap.missingEverywhereKeys).toEqual([missingCandidateSourceKey]);
   });
 });

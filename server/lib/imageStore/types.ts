@@ -36,6 +36,13 @@ export interface ImageStoreReadOptions {
   signal?: AbortSignal;
 }
 
+export type DeleteIfUnlockedOutcome = "DELETED" | "LOCKED_OR_DENIED";
+
+export interface TryDeleteUnlockedStudioObjectResult {
+  outcome: "DELETED" | "LOCKED_OR_DENIED" | "TRANSIENT_ERROR";
+  errorCode?: string;
+}
+
 export interface ImageStore {
   /** يودِع البايتات عند المفتاح؛ متعادِل (كائن موجود ⇒ لا كتابة، existed=true). */
   put(key: string, body: Buffer, contentType: string): Promise<PutResult>;
@@ -47,6 +54,8 @@ export interface ImageStore {
   getBuffer(key: string, expectedBytes: number, options?: ImageStoreReadOptions): Promise<Buffer | null>;
   /** يحذف الكائن (يُستعمَل من الكنس المعدود-مرجعياً فقط؛ لا حذف آنيّ عند cascade). */
   delete(key: string): Promise<void>;
+  /** يحذف الكائن إن لم يكن محمياً بقفل احتفاظ Bucket Lock (يعيد LOCKED_OR_DENIED عند رفض 403/قفل الكائن بدلاً من الرمي). */
+  deleteIfUnlocked?(key: string): Promise<"DELETED" | "LOCKED_OR_DENIED">;
   /** رابط موقَّع قصير العمر (اختياريّ — سائق R2؛ fs لا يدعمه). */
   signedUrl?(key: string, expiresSec?: number): Promise<string>;
 }

@@ -16,7 +16,7 @@ import { createProductDisplayThumbnail } from "@/lib/productImageThumbnail";
 import { resolveStudioImageSrc } from "@/lib/productImages";
 import { trpc } from "@/lib/trpc";
 import { ArrowDown, ArrowUp, Image as ImageIcon, RefreshCw, Star, Trash2 } from "lucide-react";
-import { useCallback, useMemo, useRef, useState } from "react";
+import React, { useCallback, useMemo, useRef, useState } from "react";
 import { prepareMobileCapturedImage } from "./quick-lookup/prepareMobileCapturedImage";
 
 export interface GalleryImageReplaceTarget {
@@ -140,7 +140,6 @@ export function ProductImageGallery({
       await quickSave.mutateAsync({
         productId,
         variantId: target.variantId,
-        originalDataUrl: rawDataUrl,
         processedDataUrl: flattened.dataUrl,
         thumbnailDataUrl,
         mode: "FLATTEN",
