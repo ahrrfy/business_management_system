@@ -1391,6 +1391,7 @@ export const saleRouter = router({
           dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "تاريخ غير صالح (YYYY-MM-DD)").optional(),
           // تقريب نقدي IQD للبيع النقدي الكامل (يُحسب على الخادم، يُسجَّل ADJUST لفرق التقريب).
           cashRoundIQD: z.boolean().optional(),
+          paymentMode: z.enum(["COD", "CREDIT", "PREPAID"]).optional(),
           clientRequestId: z.string().optional(),
           deviceId: z.string().trim().min(1).max(64).optional(),
           couponCode: z.string().trim().min(3).max(64).optional(),
@@ -1492,6 +1493,13 @@ export const saleRouter = router({
       const effectiveInput = {
         ...saleInput,
         branchId: effectiveBranchId,
+        paymentMode:
+          input.paymentMode ??
+          (input.delivery
+            ? ("COD" as const)
+            : input.customerId != null
+              ? ("CREDIT" as const)
+              : undefined),
         // دفاعٌ ثانٍ بعد الـspread: لا يصبح مصدر الفاتورة قابلاً للحقن إن اتّسع المخطط لاحقاً.
         sourceType: "POS" as const,
         creditApproved: approvedBy != null,

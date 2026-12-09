@@ -1260,7 +1260,8 @@ export async function createPrintSaleInTx(
       // ⚠️ Codex #1006 P2 — فاتورةُ المطبعة في السلّة المختلطة تُدفَع كاملةً عمداً لتكون الفاتورةُ
       // العاديّة حاملةَ COD وحدها؛ فمتى لا متبقٍّ تحمله الإرساليّة فهي PREPAID لا COD (نشتقّه من المتبقّي).
       paymentMode:
-        (input.paymentMode ?? (input.isReservation ? "COD" : undefined)) === "COD" &&
+        ((input.paymentMode ?? (input.isReservation ? "COD" : undefined)) === "COD" ||
+          input.paymentMode === "CREDIT") &&
         unpaid.lte(0) &&
         !extraTotalUnpaid.gt(0)
           ? "PREPAID"

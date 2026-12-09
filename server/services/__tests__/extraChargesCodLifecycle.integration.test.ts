@@ -22,7 +22,12 @@ import { loadRefundCaps } from "../returns/refundCaps";
 import { cancelDeliveryAssignment } from "../delivery/cancellation";
 import { dispatchToDelivery } from "../delivery/dispatch";
 import { dispatchInvoiceToDelivery } from "../delivery/dispatchInvoice";
-import { refundFulfillmentChargeInTx } from "../fulfillment/charges";
+import { listCheckoutChargeOptions } from "../checkoutCharges";
+import {
+  approveFulfillmentCharge,
+  createFulfillmentCharge,
+  refundFulfillmentChargeInTx,
+} from "../fulfillment/charges";
 import { withTx } from "../tx";
 import {
   confirmConsignmentDelivery,
@@ -129,6 +134,7 @@ beforeEach(async () => {
     "productVariants",
     "products",
     "shifts",
+    "creditApprovals",
     "customers",
     "branches",
     "users",
@@ -254,6 +260,7 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
       {
         invoiceId: printRes.invoiceId,
         partyId,
+        assignedUserId: 3,
         deliveryFee: "2000",
         feeCollection: "COURIER",
         clientRequestId: key("dispatch-print"),
@@ -308,21 +315,18 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
   });
 
   it("(b) partial upfront split, credit limit cumulative check, Z-Report zero ghost cash & balanced journals", async () => {
-    // Customer 2 has creditLimit = 50,000. Goods = 45,000 + Extra = 45,000 = 90,000 on CREDIT -> must fail!
+    // Customer 2 has creditLimit = 50,000. Goods = 45,000 + Extra = 45,000 = 90,000 on POS CREDIT -> must fail!
     await expect(
-      checkoutReception(
+      createConfirmedPosSale(
         {
           branchId: 1,
-          shiftId: 2,
-          customerId: 2,
+          shiftId: 1,
+          deviceId: DEVICE,
+          sourceType: "POS",
           clientRequestId: key("credit-over-limit"),
-          paidAmount: "0.00",
-          deferredDirect: true,
+          customerId: 2,
           paymentMode: "CREDIT",
-          regularSale: {
-            amount: "45000.00",
-            lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
-          },
+          lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
           serviceCharges: [{ description: "سحب صور", amount: "45000.00" }],
         },
         CASHIER,
@@ -330,11 +334,32 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
     ).rejects.toThrow();
 
     // Partial upfront 40,000 (20k goods + 20k extra) leaves 50,000 <= 50,000 creditLimit -> succeeds!
+    await createConfirmedPosSale(
+      {
+        branchId: 1,
+        shiftId: 1,
+        deviceId: DEVICE,
+        sourceType: "POS",
+        clientRequestId: key("credit-within-limit-pos"),
+        customerId: 2,
+        paymentMode: "CREDIT",
+        lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
+        payment: { method: "CASH", amount: "20000.00" },
+        serviceCharges: [{ description: "سحب صور", amount: "45000.00" }],
+        chargePayments: [{ paymentIndex: 0, amount: "20000.00" }],
+      },
+      CASHIER,
+    );
+    const [cust2] = await db().select().from(s.customers).where(eq(s.customers.id, 2));
+    expect(cust2.currentBalance).toBe("50000.00");
+    expect(await shiftExpectedCash(1)).toBe("40000.00");
+
+    // Reception partial split on Shift 2 -> Z-Report expected cash equals ONLY the 40,000 collected (zero ghost cash)
     const creditPartial = await checkoutReception(
       {
         branchId: 1,
         shiftId: 2,
-        customerId: 2,
+        customerId: 3,
         clientRequestId: key("credit-within-limit"),
         paidAmount: "20000.00",
         paymentMethod: "CASH",
@@ -350,8 +375,8 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
       CASHIER,
     );
     expect(creditPartial.checkoutPaymentSummary?.appliedAmount).toBe("40000.00");
-    const [cust2] = await db().select().from(s.customers).where(eq(s.customers.id, 2));
-    expect(cust2.currentBalance).toBe("50000.00");
+    const [cust3] = await db().select().from(s.customers).where(eq(s.customers.id, 3));
+    expect(cust3.currentBalance).toBe("50000.00");
 
     // Z-Report expected cash on Shift 2 equals ONLY the 40,000 actually collected (zero ghost cash for unpaid 50,000)
     expect(await shiftExpectedCash(2)).toBe("40000.00");
@@ -381,6 +406,7 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
       {
         invoiceId: invId,
         partyId,
+        assignedUserId: 3,
         deliveryFee: "2000",
         feeCollection: "COURIER",
         clientRequestId: key("later-disp-cn"),
@@ -490,9 +516,10 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
         workOrderId: woId,
         payment: { amount: "45000.00", method: "CASH" },
         addToCustomerDebt: true,
+        managerOverrideByUserId: MANAGER.userId,
         clientRequestId: key("wo-deliver"),
       },
-      MANAGER,
+      CASHIER,
     );
 
     const [woAfter] = await db().select().from(s.workOrders).where(eq(s.workOrders.id, woId));
@@ -1028,7 +1055,7 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
     const corrToReg = await correctSale(
       {
         originalInvoiceId: guestCod.invoiceId,
-        customerId: 1,
+        customerId: 3,
         lines: [{ variantId: 1, productUnitId: 1, quantity: "1", unitPriceOverride: "45000.00" }],
         notes: "ربط بعميل مسجل",
         clientRequestId: key("corr-null-to-reg"),
@@ -1051,7 +1078,7 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
       (await db().select().from(fulfillmentCharges).where(eq(fulfillmentCharges.invoiceId, corrBackToGuest.correctedInvoiceId)))[0]!
         .customerId,
     ).toBeNull();
-    expect((await db().select().from(s.customers).where(eq(s.customers.id, 1)))[0]!.currentBalance).toBe("0.00");
+    expect((await db().select().from(s.customers).where(eq(s.customers.id, 3)))[0]!.currentBalance).toBe("0.00");
 
     const openingEquityNet = (await db().select().from(s.journalLines))
       .filter((l) => l.role === "OPENING_EQUITY")
@@ -1072,7 +1099,17 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
         paidAmount: "0.00",
         deferredDirect: true,
         paymentMode: "COD",
-        workOrders: [{ title: "أمر شغل للتوصيل", quantity: 1, salePrice: "45000.00" }],
+        workOrders: [
+          {
+            title: "أمر شغل للتوصيل",
+            quantity: 1,
+            salePrice: "45000.00",
+            hasDelivery: true,
+            deliveryAddress: "بغداد",
+            deliveryPhone: "07701234567",
+            deliveryCost: "2000.00",
+          },
+        ],
         serviceCharges: [{ description: "أجر تصميم للتوصيل", amount: "15000.00" }],
       },
       CASHIER,
@@ -1083,6 +1120,7 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
       {
         workOrderId: dispatchWoId,
         partyId,
+        assignedUserId: 3,
         deliveryFee: "2000",
         recipientName: "عميل أمر شغل",
         recipientPhone: "07701234567",
@@ -1194,6 +1232,186 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
       .where(eq(s.deliveryConsignments.invoiceId, correctedAmend.correctedInvoiceId));
     // Goods remaining = 100 - 50 = 50.00; Extra remaining = amount (100) - paidAmount (50) = 50.00 (NOT 100 - 20 - 50 = 30.00!) -> 100.00 total
     expect(reboundCn!.codAmount).toBe("100.00");
+
+    await assertAllJournalsBalanced();
+  });
+
+  it("(i) Codex P2 regressions: omitted paymentMode POS credit limit, partial approvedChargeAllocations stays unbound, correctSale credit limit on cash-only customer, and retired unpaid balance excluded from listCheckoutChargeOptions", async () => {
+    // 1) Registered customer (customerId=2, creditLimit=50,000) partial upfront via createConfirmedPosSale (no delivery, omitted paymentMode) succeeds when totalUnpaid <= 50,000
+    const shift1Before = money(await shiftExpectedCash(1));
+    await createConfirmedPosSale(
+      {
+        branchId: 1,
+        shiftId: 1,
+        deviceId: DEVICE,
+        sourceType: "POS",
+        clientRequestId: key("pos-omitted-mode-within-limit"),
+        customerId: 2,
+        lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
+        payment: { method: "CASH", amount: "20000.00" },
+        serviceCharges: [{ description: "خدمة مجمعة ضمن السقف", amount: "45000.00" }],
+        chargePayments: [{ paymentIndex: 0, amount: "20000.00" }],
+      },
+      CASHIER,
+    );
+    const [cust2After] = await db().select().from(s.customers).where(eq(s.customers.id, 2));
+    expect(cust2After.currentBalance).toBe("50000.00");
+    expect(money(await shiftExpectedCash(1)).minus(shift1Before).toFixed(2)).toBe("40000.00");
+
+    // 2) Partial approvedChargeAllocations (40.00 paid out of 100.00 remaining) keeps invoiceId = null & remaining 60.00 standalone
+    const standalone = await createFulfillmentCharge(
+      {
+        branchId: 1,
+        customerId: 1,
+        category: "SERVICE",
+        description: "خدمة مستقلة جزئية",
+        amount: "100.00",
+        externalCost: "0.00",
+        clientRequestId: key("standalone-partial-alloc"),
+      },
+      MANAGER,
+    );
+    const approvedStandalone = await approveFulfillmentCharge(
+      {
+        id: standalone.id,
+        expectedVersion: standalone.version,
+        clientRequestId: key("approve-standalone-partial"),
+      },
+      MANAGER,
+    );
+    await createConfirmedPosSale(
+      {
+        branchId: 1,
+        shiftId: 1,
+        deviceId: DEVICE,
+        sourceType: "POS",
+        clientRequestId: key("pos-partial-approved-alloc"),
+        customerId: 1,
+        lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
+        payment: { method: "CASH", amount: "45000.00" },
+        approvedChargeAllocations: [
+          {
+            chargeId: approvedStandalone.id,
+            expectedVersion: approvedStandalone.version,
+            amount: "40.00",
+          },
+        ],
+        chargePayments: [{ paymentIndex: 0, amount: "40.00" }],
+      },
+      CASHIER,
+    );
+    const [standaloneAfter] = await db()
+      .select()
+      .from(fulfillmentCharges)
+      .where(eq(fulfillmentCharges.id, approvedStandalone.id));
+    expect(standaloneAfter.invoiceId).toBeNull();
+    expect(standaloneAfter.paidAmount).toBe("40.00");
+    const standaloneOpts = await listCheckoutChargeOptions(
+      { branchId: 1, customerId: 1 },
+      CASHIER,
+      "workOrders.receptionCheckout",
+    );
+    expect(standaloneOpts.find((o) => o.id === approvedStandalone.id)?.remainingAmount).toBe("60.00");
+
+    // 3) correctSale transferring unpaid extra charges (100.00) to a cash-only customer (creditLimit="0") rejects unless credit is approved
+    await db().insert(s.customers).values({
+      id: 4,
+      name: "عميل نقدي فقط",
+      phone: "07701112266",
+      creditLimit: "0",
+      currentBalance: "0.00",
+    });
+    const transferSrcSale = await createConfirmedPosSale(
+      {
+        branchId: 1,
+        shiftId: 1,
+        deviceId: DEVICE,
+        sourceType: "POS",
+        clientRequestId: key("transfer-charge-src"),
+        customerId: 3,
+        paymentMode: "CREDIT",
+        lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
+        payment: { method: "CASH", amount: "45000.00" },
+        serviceCharges: [{ description: "أجر غير مدفوع للنقل", amount: "100.00" }],
+      },
+      CASHIER,
+    );
+    await expect(
+      correctSale(
+        {
+          originalInvoiceId: transferSrcSale.invoiceId,
+          customerId: 4,
+          lines: [{ variantId: 1, productUnitId: 1, quantity: "1", unitPriceOverride: "45000.00" }],
+          notes: "محاولة نقل أجر آجل لعميل نقدي",
+          clientRequestId: key("corr-cash-only-reject"),
+        },
+        MANAGER,
+      ),
+    ).rejects.toThrow();
+
+    await correctSale(
+      {
+        originalInvoiceId: transferSrcSale.invoiceId,
+        customerId: 4,
+        lines: [{ variantId: 1, productUnitId: 1, quantity: "1", unitPriceOverride: "45000.00" }],
+        notes: "نقل أجر آجل لعميل نقدي بموافقة مدير",
+        creditApproved: true,
+        managerOverrideByUserId: MANAGER.userId,
+        clientRequestId: key("corr-cash-only-approved"),
+      },
+      MANAGER,
+    );
+    const [cust4After] = await db().select().from(s.customers).where(eq(s.customers.id, 4));
+    expect(cust4After.currentBalance).toBe("100.00");
+    const [cust3AfterTransfer] = await db().select().from(s.customers).where(eq(s.customers.id, 3));
+    expect(cust3AfterTransfer.currentBalance).toBe("0.00");
+
+    // 4) Bounded partial cancellation leaving 50.00 paid on a 100.00 SERVICE charge retires the unpaid 50.00 (charge.amount="50.00") so listCheckoutChargeOptions excludes it
+    await db().insert(s.products).values({ id: 5, name: "منتج سحب أجر 100" });
+    await db().insert(s.productVariants).values({ id: 5, productId: 5, sku: "LC-RET-100", costPrice: "40.00" });
+    await db().insert(s.productUnits).values({ id: 5, variantId: 5, unitName: "قطعة", conversionFactor: "1", isBaseUnit: true });
+    await db().insert(s.productPrices).values({ productUnitId: 5, priceTier: "RETAIL", price: "100.00" });
+    await db().insert(s.branchStock).values({ variantId: 5, branchId: 1, quantity: 10 });
+
+    const retireSale = await createConfirmedPosSale(
+      {
+        branchId: 1,
+        shiftId: 1,
+        deviceId: DEVICE,
+        sourceType: "POS",
+        clientRequestId: key("retire-unpaid-charge-sale"),
+        customerId: 1,
+        paymentMode: "CREDIT",
+        lines: [{ variantId: 5, productUnitId: 5, quantity: "1" }],
+        payment: { method: "CASH", amount: "100.00" },
+        serviceCharges: [{ description: "أجر 100 مدفوع منه 50", amount: "100.00" }],
+        chargePayments: [{ paymentIndex: 0, amount: "50.00" }],
+      },
+      CASHIER,
+    );
+    await cancelSale(
+      {
+        invoiceId: retireSale.invoiceId,
+        refundPaymentMethod: "CASH",
+        refunds: [{ method: "CASH", amount: "100.00" }],
+        refundShiftId: 1,
+        reason: "إلغاء الفاتورة مع رد البضاعة وتصفير الجزء غير المدفوع من الأجر",
+        clientRequestId: key("cancel-retire-unpaid-50"),
+      },
+      MANAGER,
+    );
+    const [retiredCharge] = await db()
+      .select()
+      .from(fulfillmentCharges)
+      .where(eq(fulfillmentCharges.invoiceId, retireSale.invoiceId));
+    expect(retiredCharge.amount).toBe("50.00");
+    expect(retiredCharge.paidAmount).toBe("50.00");
+    const optsAfterRetire = await listCheckoutChargeOptions(
+      { branchId: 1, customerId: 1 },
+      CASHIER,
+      "workOrders.receptionCheckout",
+    );
+    expect(optsAfterRetire.find((o) => o.id === retiredCharge.id)).toBeUndefined();
 
     await assertAllJournalsBalanced();
   });

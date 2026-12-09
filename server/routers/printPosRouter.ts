@@ -203,6 +203,7 @@ export const printPosRouter = router({
         deviceId: z.string().trim().min(1).max(64).optional(),
         dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "تاريخ غير صالح (YYYY-MM-DD)").optional(),
         cashRoundIQD: z.boolean().optional(),
+        paymentMode: z.enum(["COD", "CREDIT", "PREPAID"]).optional(),
         clientRequestId: z.string().optional(),
         notes: z.string().optional(),
         managerApproval: managerApprovalSchema.optional(),
@@ -252,6 +253,13 @@ export const printPosRouter = router({
       const effectiveInput = {
         ...saleInput,
         branchId: effectiveBranchId,
+        paymentMode:
+          input.paymentMode ??
+          (input.isReservation
+            ? ("COD" as const)
+            : input.customerId != null
+              ? ("CREDIT" as const)
+              : undefined),
         creditApproved: approvedBy != null,
         managerOverrideByUserId: approvedBy ?? undefined,
         priceApprovedBy: approvedBy ?? null,

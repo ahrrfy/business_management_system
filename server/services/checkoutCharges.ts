@@ -443,7 +443,9 @@ export async function composeCheckoutChargesInTx<T>(
   const hasReservationAnchor = Boolean(input.isReservation);
   const hasDeferredAnchor = Boolean(input.deferredDirect) && input.customerId != null;
   const hasCustomerCreditAnchor =
-    input.customerId != null && input.paymentMode === "CREDIT";
+    input.customerId != null &&
+    (input.paymentMode === "CREDIT" ||
+      (input.paymentMode == null && !hasDeliveryAnchor));
   const allowsUnpaidCharges =
     hasDeliveryAnchor ||
     hasCodAnchor ||
@@ -471,6 +473,28 @@ export async function composeCheckoutChargesInTx<T>(
     },
     actor,
   );
+  // Ensure partial approved allocations (requested < full charge remaining) are fully paid upfront,
+  // and track which rows are eligible to bind to carrierInvoiceId.
+  let remainingUpfrontForApproved = upfrontPaidOnApproved;
+  const fullBalanceApprovedIds = new Set<number>();
+  for (const row of approvedRows) {
+    const reqAmt = money(approved.find((x) => x.chargeId === row.id)!.amount);
+    const fullRem = money(chargeRemaining(row));
+    const rowUpfront = remainingUpfrontForApproved.lt(reqAmt)
+      ? remainingUpfrontForApproved
+      : reqAmt;
+    remainingUpfrontForApproved = remainingUpfrontForApproved.minus(rowUpfront);
+    if (reqAmt.lt(fullRem)) {
+      if (rowUpfront.lt(reqAmt)) {
+        throw fulfillmentError(
+          "تخصيص الأجر المعتمد الجزئي يجب سداده بالكامل أو ربط كامل الرصيد المتبقي بالفاتورة",
+          "BAD_REQUEST",
+        );
+      }
+    } else {
+      fullBalanceApprovedIds.add(row.id);
+    }
+  }
   const priorBoundInvoiceIds = Array.from(
     new Set(
       approvedRows
@@ -622,7 +646,11 @@ export async function composeCheckoutChargesInTx<T>(
     : [];
   const boundApprovedRows: FulfillmentCharge[] = [];
   for (const row of approvedRows) {
-    if (carrierInvoiceId != null && row.invoiceId !== carrierInvoiceId) {
+    if (
+      carrierInvoiceId != null &&
+      fullBalanceApprovedIds.has(row.id) &&
+      row.invoiceId !== carrierInvoiceId
+    ) {
       const nextVersion = row.version + 1;
       await tx
         .update(fulfillmentCharges)

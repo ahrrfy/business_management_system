@@ -1719,6 +1719,10 @@ export async function cancelUnpaidInvoiceChargeInTx(
     }
   }
   const canMarkCancelled = money(row.paidAmount).eq(money(row.refundedAmount));
+  const shouldRetireUnpaidAmount =
+    !canMarkCancelled &&
+    unpaid.gt(0) &&
+    (row.category === "SERVICE" || row.category === "OUTSOURCED");
   if (canMarkCancelled) {
     await tx
       .update(fulfillmentCharges)
@@ -1734,6 +1738,7 @@ export async function cancelUnpaidInvoiceChargeInTx(
     await tx
       .update(fulfillmentCharges)
       .set({
+        ...(shouldRetireUnpaidAmount ? { amount: row.paidAmount } : {}),
         version: row.version + 1,
       })
       .where(eq(fulfillmentCharges.id, row.id));

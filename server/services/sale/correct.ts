@@ -635,6 +635,38 @@ export async function correctSaleInTx(
     if ((allocatedAmount.gt(0) && needsSettlement) || (customerChanged && histCreditPaid.gt(0))) {
       throw new TRPCError({ code: "PRECONDITION_FAILED", message: appErrorMessage({ what: "تعذر نقل مقبوض الفاتورة إلى حساب آخر", why: "سند القبض موزع على عدة فواتير للعميل الأصلي", doThis: "اعكس سند القبض الأصلي أولاً ثم أعد تخصيص المقبوض لصاحب الحساب الصحيح" }) });
     }
+    const originalCharges = await tx
+      .select()
+      .from(fulfillmentCharges)
+      .where(
+        and(
+          eq(fulfillmentCharges.invoiceId, input.originalInvoiceId),
+          inArray(fulfillmentCharges.status, ["APPROVED", "COMPLETED"]),
+        ),
+      )
+      .for("update");
+    const unpaidChargesTotal = round2(
+      originalCharges.reduce(
+        (sum, row) => sum.plus(money(chargeRemaining(row))),
+        money(0),
+      ),
+    );
+    if (
+      customerChanged &&
+      unpaidChargesTotal.gt(0) &&
+      targetCustomerId == null &&
+      !deliveryAmendment &&
+      inv.paymentMode !== "COD"
+    ) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذّر تغيير عميل الفاتورة إلى زبون عابر",
+          why: `توجد أجور إضافية غير مدفوعة بقيمة ${unpaidChargesTotal.toFixed(2)} د.ع على الفاتورة ولا يوجد توصيل أو تحصيل عند الاستلام`,
+          doThis: "أبقِ العميل محدداً أو حصّل الأجور الإضافية قبل تحويل الفاتورة إلى زبون عابر",
+        }),
+      });
+    }
     // A physical OUT cannot be split or reassigned as two invented receipts.
     // Retain store refunds with their original IN/compensation; only wholly
     // courier-funded refunds follow the collection's consignment.
@@ -810,7 +842,15 @@ export async function correctSaleInTx(
       deferCustomerSettlement: allocatedAmount.gt(0),
       ...(deliveryAmendment
         ? { codDispatchPending: true, paymentMode: "COD" as const }
-        : {}),
+        : inv.paymentMode === "COD"
+          ? { paymentMode: "COD" as const }
+          : {}),
+      extraChargeExposure: unpaidChargesTotal.gt(0)
+        ? {
+            totalUnpaid: toDbMoney(unpaidChargesTotal),
+            newServiceUnpaid: customerChanged ? toDbMoney(unpaidChargesTotal) : "0.00",
+          }
+        : null,
       // حفظ منشئ البيع الأصلي؛ خطة المشاركين والأدوار تُورَّث كاملةً بعد الإنشاء أدناه.
       // هويّة المصحِّح محفوظةٌ في auditLogs (`sale.correctReissue`).
       attributeToUserId: inv.createdBy ?? null,
@@ -870,7 +910,11 @@ export async function correctSaleInTx(
     }
     if (currentOperationalAuthority && targetCustomerId != null && !deliveryAmendment) {
       const originalOutstanding = Decimal.max(0, money(inv.total).minus(originalPaid));
-      const replacementOutstanding = Decimal.max(0, newTotal.minus(carriedSum).minus(money(input.additionalPayment?.amount ?? "0")));
+      const transferredExtraCredit = customerChanged ? unpaidChargesTotal : money(0);
+      const replacementOutstanding = Decimal.max(
+        0,
+        newTotal.minus(carriedSum).minus(money(input.additionalPayment?.amount ?? "0")),
+      ).plus(transferredExtraCredit);
       const creditCap = currentOperationalAuthority.caps.maxCreditSaleLimitIqd;
       // Reducing an existing debt is allowed. New credit must fit today's cashier
       // authority even though the carried receipt used the preCollected path.
@@ -1151,40 +1195,7 @@ export async function correctSaleInTx(
       });
     }
 
-    const originalCharges = await tx
-      .select()
-      .from(fulfillmentCharges)
-      .where(
-        and(
-          eq(fulfillmentCharges.invoiceId, input.originalInvoiceId),
-          inArray(fulfillmentCharges.status, ["APPROVED", "COMPLETED"]),
-        ),
-      )
-      .for("update");
     if (originalCharges.length > 0) {
-      const customerChanged = targetCustomerId !== originalCustomerId;
-      const unpaidChargesTotal = round2(
-        originalCharges.reduce(
-          (sum, row) => sum.plus(money(chargeRemaining(row))),
-          money(0),
-        ),
-      );
-      if (
-        customerChanged &&
-        unpaidChargesTotal.gt(0) &&
-        targetCustomerId == null &&
-        !deliveryAmendment &&
-        inv.paymentMode !== "COD"
-      ) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: appErrorMessage({
-            what: "تعذّر تغيير عميل الفاتورة إلى زبون عابر",
-            why: `توجد أجور إضافية غير مدفوعة بقيمة ${unpaidChargesTotal.toFixed(2)} د.ع على الفاتورة ولا يوجد توصيل أو تحصيل عند الاستلام`,
-            doThis: "أبقِ العميل محدداً أو حصّل الأجور الإضافية قبل تحويل الفاتورة إلى زبون عابر",
-          }),
-        });
-      }
       for (const row of originalCharges) {
         await tx
           .update(fulfillmentCharges)

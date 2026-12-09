@@ -370,7 +370,7 @@ export function PaymentPanel({ C, total, subtotal, invoiceDiscountAmount, invoic
 
       <PaymentActions
         C={C} dense={dense} ultra={ultra} fluid={fluid}
-        total={isSplitPayment ? total : D(total).plus(extraChargeAmount).toNumber()}
+        total={D(total).plus(extraChargeAmount).toNumber()}
         cartLen={cartLen} payInput={isSplitPayment ? String(paid) : payInput}
         isChange={isChange} isOwing={isOwing} change={change} credit={credit}
         showQuickPay={showQuickPay}

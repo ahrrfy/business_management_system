@@ -2758,7 +2758,9 @@ async function createSaleInTxInner(
     // (لا متبقٍّ تحمله الإرساليّة، ومنه فاتورةُ المطبعة المدفوعة في السلّة المختلطة) هو PREPAID لا COD.
     // نشتقّه من وجود متبقٍّ فعليّ لا من وجود التوصيل وحده (`withDeliveryDefaults` يختمه COD تفاؤلياً).
     paymentMode:
-      input.paymentMode === "COD" && unpaid.lte(0) && !extraTotalUnpaid.gt(0)
+      (input.paymentMode === "COD" || input.paymentMode === "CREDIT") &&
+      unpaid.lte(0) &&
+      !extraTotalUnpaid.gt(0)
         ? "PREPAID"
         : (input.paymentMode ?? "PREPAID"),
     paymentDate: paidNow.gt(0) ? new Date() : null,
