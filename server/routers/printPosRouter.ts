@@ -229,6 +229,13 @@ export const printPosRouter = router({
           if (leg.method !== "CASH" && legCombined.gt(0) && !leg.externalPaymentAttemptId) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["payments", idx, "externalPaymentAttemptId"], message: "أكّد الدفع الخارجي قبل إتمام البيع" });
           if (leg.method === "CASH" && leg.externalPaymentAttemptId != null) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["payments", idx, "externalPaymentAttemptId"], message: "الدفع النقدي لا يحمل محاولة دفع خارجية" });
         }
+        if (input.paymentMode === "COD" && input.isReservation !== true) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["paymentMode"],
+            message: "الدفع عند الاستلام (COD) في نقطة الطباعة متاح لطلبات الحجز فقط",
+          });
+        }
       })
     )
     .mutation(async ({ input, ctx }) => {
@@ -254,12 +261,13 @@ export const printPosRouter = router({
         ...saleInput,
         branchId: effectiveBranchId,
         paymentMode:
-          input.paymentMode ??
-          (input.isReservation
+          input.isReservation === true
             ? ("COD" as const)
-            : input.customerId != null
-              ? ("CREDIT" as const)
-              : undefined),
+            : input.paymentMode === "PREPAID"
+              ? ("PREPAID" as const)
+              : input.customerId != null
+                ? ("CREDIT" as const)
+                : undefined,
         creditApproved: approvedBy != null,
         managerOverrideByUserId: approvedBy ?? undefined,
         priceApprovedBy: approvedBy ?? null,

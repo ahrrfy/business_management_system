@@ -1430,6 +1430,13 @@ export const saleRouter = router({
             if (leg.method !== "CASH" && !leg.externalPaymentAttemptId) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["payments", idx, "externalPaymentAttemptId"], message: "أكّد الدفع الخارجي قبل إتمام البيع" });
             if (leg.method === "CASH" && leg.externalPaymentAttemptId != null) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["payments", idx, "externalPaymentAttemptId"], message: "الدفع النقدي لا يحمل محاولة دفع خارجية" });
           }
+          if (input.paymentMode === "COD" && input.delivery == null) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ["paymentMode"],
+              message: "الدفع عند الاستلام (COD) في البيع المباشر يتطلب إسناد توصيل في نفس الطلب",
+            });
+          }
         }),
     )
     .mutation(async ({ input, ctx }) => {
@@ -1494,12 +1501,13 @@ export const saleRouter = router({
         ...saleInput,
         branchId: effectiveBranchId,
         paymentMode:
-          input.paymentMode ??
-          (input.delivery
+          input.delivery != null
             ? ("COD" as const)
-            : input.customerId != null
-              ? ("CREDIT" as const)
-              : undefined),
+            : input.paymentMode === "PREPAID"
+              ? ("PREPAID" as const)
+              : input.customerId != null
+                ? ("CREDIT" as const)
+                : undefined,
         // دفاعٌ ثانٍ بعد الـspread: لا يصبح مصدر الفاتورة قابلاً للحقن إن اتّسع المخطط لاحقاً.
         sourceType: "POS" as const,
         creditApproved: approvedBy != null,

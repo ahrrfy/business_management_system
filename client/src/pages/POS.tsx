@@ -334,6 +334,7 @@ export default function POS() {
     change,
     credit,
     cashRoundingDelta,
+    isCashFull,
     isSplitPayment,
     splitInvalidLeg,
     splitNonCashOverpay,
@@ -893,7 +894,7 @@ export default function POS() {
     const deviceId = isSplitPayment
       ? (splitLegs.find((l) => l.method !== "CASH")?.externalPayment?.deviceId ?? (await getDeviceCode().catch(() => undefined)))
       : activeTab.method === "CASH" ? await getDeviceCode().catch(() => undefined) : activeTab.externalPayment?.deviceId;
-    const cashFull = ((!isSplitPayment && activeTab.method === "CASH") || (isSplitPayment && splitLegs.length > 0 && splitLegs.every((l) => l.method === "CASH"))) && !isCredit && !codMode;
+    const cashFull = isCashFull;
     const payAmount = checkoutGoodsTenderAmount({ extraCharges: activeTab.extraCharges, method: activeTab.method, paidAmount: (activeTab.method === "CASH" ? posSplit.goodsTenderD : posSplit.upfrontGoodsD).toFixed(2), codMode, fallbackAmount: isCredit ? money(paid) : cashFull ? money(cashRoundedTotal) : money(total), upfrontExtraAmount: posSplit.upfrontExtraD.toFixed(2) });
     const sendsGoodsPayment = isSplitPayment || posSplit.sendsPayment;
     const onlineSubmitPayload = {

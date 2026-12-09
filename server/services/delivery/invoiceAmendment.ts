@@ -99,13 +99,16 @@ export async function invoiceDeliveryAmendmentTx(tx: Tx, invoiceId: number) {
     });
   }
   const custody = round2(Decimal.max(0, rawCustody));
-  const chargeIdsForInv = (
-    await tx
-      .select({ id: fulfillmentCharges.id })
-      .from(fulfillmentCharges)
-      .where(eq(fulfillmentCharges.invoiceId, invoiceId))
-      .for("share")
-  ).map((r) => Number(r.id));
+  const invChargeRows = await tx
+    .select({
+      id: fulfillmentCharges.id,
+      paidAmount: fulfillmentCharges.paidAmount,
+      refundedAmount: fulfillmentCharges.refundedAmount,
+    })
+    .from(fulfillmentCharges)
+    .where(eq(fulfillmentCharges.invoiceId, invoiceId))
+    .for("share");
+  const chargeIdsForInv = invChargeRows.map((r) => Number(r.id));
   const cnChargePayments = await tx
     .select({
       id: fulfillmentChargePayments.id,
@@ -134,16 +137,26 @@ export async function invoiceDeliveryAmendmentTx(tx: Tx, invoiceId: number) {
       (chargeRefundByOrigId.get(origId) ?? money(0)).plus(money(p.amount)),
     );
   }
+  const directCollectionNetByCharge = new Map<number, Decimal>();
   const netCollByCharge = new Map<number, Decimal>();
   const netRemitByCharge = new Map<number, Decimal>();
   for (const p of cnChargePayments) {
-    if (Number(p.consignmentId ?? 0) !== Number(cn.id)) continue;
-    if (p.kind !== "COURIER_COLLECTION" && p.kind !== "COURIER_REMITTANCE")
-      continue;
     const net = Decimal.max(
       0,
       money(p.amount).minus(chargeRefundByOrigId.get(Number(p.id)) ?? 0),
     );
+    if (p.kind === "COLLECTION") {
+      directCollectionNetByCharge.set(
+        Number(p.chargeId),
+        (directCollectionNetByCharge.get(Number(p.chargeId)) ?? money(0)).plus(
+          net,
+        ),
+      );
+      continue;
+    }
+    if (Number(p.consignmentId ?? 0) !== Number(cn.id)) continue;
+    if (p.kind !== "COURIER_COLLECTION" && p.kind !== "COURIER_REMITTANCE")
+      continue;
     const targetMap =
       p.kind === "COURIER_COLLECTION" ? netCollByCharge : netRemitByCharge;
     targetMap.set(
@@ -151,15 +164,33 @@ export async function invoiceDeliveryAmendmentTx(tx: Tx, invoiceId: number) {
       (targetMap.get(Number(p.chargeId)) ?? money(0)).plus(net),
     );
   }
+  const beyondDirectByCharge = new Map<number, Decimal>();
+  for (const ch of invChargeRows) {
+    const chargeNetPaid = Decimal.max(
+      0,
+      money(ch.paidAmount).minus(ch.refundedAmount),
+    );
+    const directNet =
+      directCollectionNetByCharge.get(Number(ch.id)) ?? money(0);
+    beyondDirectByCharge.set(
+      Number(ch.id),
+      Decimal.max(0, chargeNetPaid.minus(directNet)),
+    );
+  }
   const allChargeKeys = new Set([
     ...Array.from(netCollByCharge.keys()),
     ...Array.from(netRemitByCharge.keys()),
+    ...Array.from(beyondDirectByCharge.keys()),
   ]);
   let chargeCourierTotal = money(0);
   for (const cid of Array.from(allChargeKeys)) {
     const cNet = netCollByCharge.get(cid) ?? money(0);
     const rNet = netRemitByCharge.get(cid) ?? money(0);
-    chargeCourierTotal = chargeCourierTotal.plus(cNet.gt(rNet) ? cNet : rNet);
+    const fcpCourierNet = cNet.gt(rNet) ? cNet : rNet;
+    const beyondDirect = beyondDirectByCharge.get(cid) ?? money(0);
+    chargeCourierTotal = chargeCourierTotal.plus(
+      fcpCourierNet.gt(beyondDirect) ? fcpCourierNet : beyondDirect,
+    );
   }
   const extraSettled = round2(Decimal.min(grossSettled, chargeCourierTotal));
   const goodsGrossSettled = round2(

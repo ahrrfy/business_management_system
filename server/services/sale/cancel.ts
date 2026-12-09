@@ -534,20 +534,68 @@ export async function cancelSaleInTx(
       )
       .orderBy(asc(fulfillmentCharges.id))
       .for("update");
-    const lockedChargePayments = lockedInvoiceCharges.length
+    const unboundReceiptCollections = await tx
+      .select({
+        paymentId: fulfillmentChargePayments.id,
+        chargeId: fulfillmentChargePayments.chargeId,
+      })
+      .from(fulfillmentChargePayments)
+      .innerJoin(receipts, eq(fulfillmentChargePayments.receiptId, receipts.id))
+      .where(
+        and(
+          eq(receipts.invoiceId, input.invoiceId),
+          eq(receipts.direction, "IN"),
+          eq(receipts.status, "COMPLETED"),
+          eq(receipts.approvalStatus, "APPROVED"),
+          eq(fulfillmentChargePayments.kind, "COLLECTION"),
+        ),
+      );
+    const boundChargeIdSet = new Set(lockedInvoiceCharges.map((c) => c.id));
+    const unboundChargeIds = Array.from(
+      new Set(
+        unboundReceiptCollections
+          .map((r) => r.chargeId)
+          .filter((id) => !boundChargeIdSet.has(id)),
+      ),
+    ).sort((a, b) => a - b);
+    const lockedUnboundCharges = unboundChargeIds.length
+      ? await tx
+          .select()
+          .from(fulfillmentCharges)
+          .where(
+            and(
+              inArray(fulfillmentCharges.id, unboundChargeIds),
+              inArray(fulfillmentCharges.status, ["APPROVED", "COMPLETED"]),
+            ),
+          )
+          .orderBy(asc(fulfillmentCharges.id))
+          .for("update")
+      : [];
+    const allLockedCharges = [...lockedInvoiceCharges, ...lockedUnboundCharges];
+    const allLockedChargeIds = allLockedCharges.map((c) => c.id);
+    const unboundPaymentIdSet = new Set(
+      unboundReceiptCollections
+        .filter((r) => !boundChargeIdSet.has(r.chargeId))
+        .map((r) => r.paymentId),
+    );
+    const lockedChargePayments = allLockedChargeIds.length
       ? await tx
           .select()
           .from(fulfillmentChargePayments)
-          .where(
-            inArray(
-              fulfillmentChargePayments.chargeId,
-              lockedInvoiceCharges.map((c) => c.id),
-            ),
-          )
+          .where(inArray(fulfillmentChargePayments.chargeId, allLockedChargeIds))
           .orderBy(asc(fulfillmentChargePayments.id))
           .for("update")
       : [];
-    const extraPaidTotal = lockedInvoiceCharges.reduce(
+    const initialRefundedByOrigId = new Map<number, Decimal>();
+    for (const p of lockedChargePayments) {
+      if (p.kind !== "REFUND" || p.originalPaymentId == null) continue;
+      const origId = Number(p.originalPaymentId);
+      initialRefundedByOrigId.set(
+        origId,
+        (initialRefundedByOrigId.get(origId) ?? money(0)).plus(money(p.amount)),
+      );
+    }
+    const boundExtraPaid = lockedInvoiceCharges.reduce(
       (sum, c) =>
         sum.plus(
           Decimal.max(
@@ -557,6 +605,15 @@ export async function cancelSaleInTx(
         ),
       money(0),
     );
+    const unboundExtraPaid = lockedChargePayments.reduce((sum, p) => {
+      if (!unboundPaymentIdSet.has(p.id)) return sum;
+      const net = Decimal.max(
+        0,
+        money(p.amount).minus(initialRefundedByOrigId.get(p.id) ?? money(0)),
+      );
+      return sum.plus(net);
+    }, money(0));
+    const extraPaidTotal = round2(boundExtraPaid.plus(unboundExtraPaid));
     const deliveryAmendment = await invoiceDeliveryAmendmentTx(tx, input.invoiceId);
     // Refund caps intentionally exclude held delivery fees and unsupported rails.
     // This authority allows no collected funds, including pending money documents.
@@ -926,7 +983,7 @@ export async function cancelSaleInTx(
       actor,
     );
     let extraRefundedAmount = money(0);
-    if (lockedInvoiceCharges.length > 0) {
+    if (allLockedCharges.length > 0) {
       const reservedRefsInThisTx = new Set<string>();
       if (goodsRefundable.gt(0)) {
         if (goodsRefundLegs?.length) {
@@ -948,11 +1005,16 @@ export async function cancelSaleInTx(
           (refundedByOrigPaymentId.get(origId) ?? money(0)).plus(money(p.amount)),
         );
       }
-      const chargesById = new Map(lockedInvoiceCharges.map((c) => [c.id, c]));
+      const chargesById = new Map(allLockedCharges.map((c) => [c.id, c]));
       const chargeReceiptIds = Array.from(
         new Set(
           lockedChargePayments
-            .filter((p) => (p.kind === "COLLECTION" || p.kind === "COURIER_REMITTANCE") && p.receiptId != null)
+            .filter(
+              (p) =>
+                (boundChargeIdSet.has(p.chargeId)
+                  ? p.kind === "COLLECTION" || p.kind === "COURIER_REMITTANCE"
+                  : unboundPaymentIdSet.has(p.id)) && p.receiptId != null,
+            )
             .map((p) => Number(p.receiptId)),
         ),
       );
@@ -967,7 +1029,11 @@ export async function cancelSaleInTx(
         }
       }
       for (const origPay of lockedChargePayments) {
-        if (origPay.kind !== "COLLECTION" && origPay.kind !== "COURIER_REMITTANCE") continue;
+        if (boundChargeIdSet.has(origPay.chargeId)) {
+          if (origPay.kind !== "COLLECTION" && origPay.kind !== "COURIER_REMITTANCE") continue;
+        } else if (!unboundPaymentIdSet.has(origPay.id)) {
+          continue;
+        }
         if (!origPay.receiptId) continue;
         const charge = chargesById.get(origPay.chargeId);
         if (!charge) continue;

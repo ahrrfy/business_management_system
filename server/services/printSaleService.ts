@@ -328,6 +328,21 @@ export async function createPrintSaleInTx(
       (acc, leg) => mixedAwarePaymentMethod(acc, leg.method),
       null,
     );
+    if (
+      input.paymentMode === "COD" &&
+      input.isReservation !== true &&
+      input.codDispatchPending !== true &&
+      input.receptionDeferredAuthorized !== true
+    ) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذّر اعتماد الدفع عند الاستلام (COD)",
+          why: "الدفع عند الاستلام في خدمات الطباعة يتطلب أن يكون الطلب حجزاً أو مسنداً للتوصيل",
+          doThis: "فعّل الحجز (isReservation) أو اختر وسيلة الدفع النقدي/الآجل المعتمد",
+        }),
+      });
+    }
     // ١. Idempotency: أعِد الفاتورة القائمة لنفس clientRequestId (نقرة مزدوجة/إعادة إرسال).
     if (input.clientRequestId) {
       await checkIdempotency(tx, "printSale.create", input.clientRequestId, requestFingerprint);
@@ -1211,7 +1226,13 @@ export async function createPrintSaleInTx(
           });
         }
         const effectivePrintPaymentMode =
-          input.paymentMode ?? (input.isReservation ? "COD" : undefined);
+          input.isReservation || input.codDispatchPending || input.receptionDeferredAuthorized
+            ? (input.paymentMode ?? (input.isReservation ? "COD" : undefined))
+            : input.paymentMode === "PREPAID"
+              ? "PREPAID"
+              : input.customerId != null
+                ? "CREDIT"
+                : undefined;
         try {
           await assertCreditLimit(tx, input.customerId, cumulativeCreditExposure, input.branchId, effectivePrintPaymentMode);
         } catch (creditErr) {

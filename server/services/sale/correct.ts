@@ -865,7 +865,7 @@ export async function correctSaleInTx(
       ...(deliveryAmendment
         ? { codDispatchPending: true, paymentMode: "COD" as const }
         : inv.paymentMode === "COD"
-          ? { paymentMode: "COD" as const }
+          ? { receptionDeferredAuthorized: true, paymentMode: "COD" as const }
           : {}),
       extraChargeExposure:
         unpaidChargesTotal.gt(0) || chargesTotalNet.gt(0)

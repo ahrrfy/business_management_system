@@ -851,4 +851,112 @@ describe("Unified COD, Partial-Upfront & Credit Extra Charges across POS, PrintP
     expect(res.editRemainingDueD.toFixed(2)).toBe("100.00");
     expect(res.editCombinedRemainingDueD.toFixed(2)).toBe("200.00");
   });
+
+  it("computePOSTotals and resolvePosCheckoutSplit agree identically on partial CASH and partial CASH-only split with non-250 IQD goods total (45100 + 10000, paid 30000)", () => {
+    const sampleRow: PosRow = {
+      productUnitId: 1,
+      variantId: 1,
+      productId: 1,
+      productName: "منتج غير مقرب",
+      unitName: "قطعة",
+      sku: "NON250-1",
+      barcode: null,
+      price: "45100.00",
+      costPrice: "20000.00",
+      conversionFactor: "1",
+      stock: 10,
+      isService: false,
+      productType: "PHYSICAL",
+      priceTier: "RETAIL",
+    } as unknown as PosRow;
+    const cart: CartItem[] = [{ row: sampleRow, qty: 1 }];
+    const extra10k: CheckoutChargesInput = {
+      serviceCharges: [{ description: "تغليف", amount: "10000" }],
+    };
+    const makeCashTab = (overrides: Partial<POSTab>): POSTab => ({
+      id: 1,
+      label: "1",
+      cart,
+      payInput: "",
+      method: "CASH",
+      selId: null,
+      numMode: "PAY",
+      customerId: 1,
+      tierOverride: null,
+      clientRequestId: "cash-partial-non250",
+      couponInput: "",
+      couponCode: null,
+      couponLabel: null,
+      paymentRef: "",
+      externalPayment: null,
+      dueDate: "",
+      invoiceDiscountPct: "",
+      extraCharges: extra10k,
+      delivery: null,
+      ...overrides,
+    });
+
+    // Single CASH partial payment: 30,000 on 45,100 + 10,000
+    const singleTab = makeCashTab({ payInput: "30000" });
+    const singleTotals = computePOSTotals({ cart, activeTab: singleTab });
+    const singleSplit = resolvePosCheckoutSplit({
+      payInput: singleTab.payInput,
+      extraCharges: singleTab.extraCharges,
+      goodsDue: singleTotals.effectiveTotalD,
+      codMode: singleTotals.codMode,
+      isSplitPayment: false,
+      method: "CASH",
+    });
+    const singleSnap = computePosSaleReceiptSnapshot({
+      activeTab: singleTab,
+      effectiveTotalD: singleTotals.effectiveTotalD,
+      cashRoundedPaidD: singleTotals.cashRoundedPaidD,
+      paidD: singleTotals.paidD,
+      isCredit: singleTotals.isCredit,
+      codMode: singleTotals.codMode,
+      upfrontExtraD: singleSplit.upfrontExtraD,
+    });
+    expect(singleTotals.total).toBe(45100);
+    expect(singleTotals.isCashFull).toBe(false);
+    expect(singleTotals.isCredit).toBe(true);
+    expect(singleTotals.cashRoundingDelta).toBe(0);
+    expect(singleTotals.paid).toBe(singleSplit.upfrontGoodsD.toNumber());
+    expect(D(singleTotals.paid).plus(singleSplit.upfrontExtraD).toFixed(2)).toBe("30000.00");
+    expect(singleSnap.received).toBe(singleTotals.paid);
+    expect(D(singleSnap.received).plus(singleSplit.upfrontExtraD).toFixed(2)).toBe("30000.00");
+
+    // Split CASH-only partial payment: [CASH 20000, CASH 10000] on 45,100 + 10,000
+    const splitLegs: PosPaymentLegDraft[] = [
+      { id: "c1", method: "CASH", amount: "20000", paymentRef: "", externalPayment: null },
+      { id: "c2", method: "CASH", amount: "10000", paymentRef: "", externalPayment: null },
+    ];
+    const splitTab = makeCashTab({ paymentLegs: splitLegs });
+    const splitTotals = computePOSTotals({ cart, activeTab: splitTab });
+    const splitRes = resolvePosCheckoutSplit({
+      payInput: "",
+      extraCharges: splitTab.extraCharges,
+      goodsDue: splitTotals.effectiveTotalD,
+      codMode: splitTotals.codMode,
+      isSplitPayment: true,
+      splitLegs,
+      method: "CASH",
+    });
+    const splitSnap = computePosSaleReceiptSnapshot({
+      activeTab: splitTab,
+      effectiveTotalD: splitTotals.effectiveTotalD,
+      cashRoundedPaidD: splitTotals.cashRoundedPaidD,
+      paidD: splitTotals.paidD,
+      isCredit: splitTotals.isCredit,
+      codMode: splitTotals.codMode,
+      upfrontExtraD: splitRes.upfrontExtraD,
+    });
+    expect(splitTotals.total).toBe(45100);
+    expect(splitTotals.isCashFull).toBe(false);
+    expect(splitTotals.isCredit).toBe(true);
+    expect(splitTotals.cashRoundingDelta).toBe(0);
+    expect(splitTotals.paid).toBe(splitRes.upfrontGoodsD.toNumber());
+    expect(D(splitTotals.paid).plus(splitRes.upfrontExtraD).toFixed(2)).toBe("30000.00");
+    expect(splitSnap.received).toBe(splitTotals.paid);
+    expect(D(splitSnap.received).plus(splitRes.upfrontExtraD).toFixed(2)).toBe("30000.00");
+  });
 });

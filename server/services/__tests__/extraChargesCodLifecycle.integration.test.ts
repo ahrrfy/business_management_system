@@ -61,7 +61,7 @@ const COURIER = { userId: 3 } as const;
 const DEVICE = "COD-LIFECYCLE-DEV";
 
 let seq = 0;
-const key = (prefix = "COD-LC") => `${prefix}-${Date.now()}-${++seq}`;
+const key = (prefix = "COD-LC") => `${prefix.slice(0, 18)}-${Date.now().toString(36)}-${++seq}`;
 
 function db() {
   const value = getDb();
@@ -356,7 +356,7 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
         shiftId: 1,
         deviceId: DEVICE,
         sourceType: "POS",
-        clientRequestId: key("credit-within-limit-pos"),
+        clientRequestId: key("cred-within-pos"),
         customerId: 2,
         paymentMode: "CREDIT",
         lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
@@ -876,7 +876,7 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
         shiftId: 1,
         deviceId: DEVICE,
         sourceType: "POS",
-        clientRequestId: key("unremitted-custody-sale"),
+        clientRequestId: key("unremit-custody"),
         customerId: 1,
         paymentMode: "COD",
         lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
@@ -945,7 +945,7 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
         refundPaymentMethod: "CASH",
         reason: "إلغاء فاتورة بعد إلغاء إسناد التوصيل",
         unpaidCodOnly: true,
-        clientRequestId: key("cancel-after-unassign"),
+        clientRequestId: key("cancel-unassign"),
       },
       MANAGER,
     );
@@ -968,7 +968,7 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
         shiftId: 1,
         deviceId: DEVICE,
         sourceType: "POS",
-        clientRequestId: key("codex-p1-partial-cancel"),
+        clientRequestId: key("p1-part-cancel"),
         customerId: 1,
         paymentMode: "PREPAID",
         lines: [{ variantId: 3, productUnitId: 3, quantity: "1" }],
@@ -1033,7 +1033,7 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
         refundPaymentMethod: "CASH",
         refundShiftId: 1,
         reason: "إلغاء بعد إعادة تصنيف الأجر القديم",
-        clientRequestId: key("cancel-after-legacy-reclass"),
+        clientRequestId: key("cancel-legacy-rec"),
       },
       MANAGER,
     );
@@ -1050,7 +1050,7 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
         shiftId: 1,
         deviceId: DEVICE,
         sourceType: "POS",
-        clientRequestId: key("guest-to-cust-correct"),
+        clientRequestId: key("guest-cust-corr"),
         contactName: "عابر تصحيح",
         contactPhone: "07701239999",
         paymentMode: "COD",
@@ -1111,7 +1111,7 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
         branchId: 1,
         shiftId: 2,
         customerId: 1,
-        clientRequestId: key("wo-deferred-dispatch"),
+        clientRequestId: key("wo-def-dispatch"),
         paidAmount: "0.00",
         deferredDirect: true,
         paymentMode: "COD",
@@ -1228,7 +1228,7 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
           tenderOverride: { method: "CASH", cashBucket: "DRAWER", shiftId: 1 },
           skipBranchCheck: true,
           skipDrawerOwnerCheck: true,
-          clientRequestId: key("amend-charge-refund-20"),
+          clientRequestId: key("amend-chg-ref-20"),
         },
         MANAGER,
       );
@@ -1240,7 +1240,7 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
         priorPaymentReceivedAmount: "50.00",
         lines: [{ variantId: 4, productUnitId: 4, quantity: "1", unitPriceOverride: "100.00" }],
         notes: "تصحيح بعد رد جزئي للأجر",
-        clientRequestId: key("correct-after-partial-charge-refund"),
+        clientRequestId: key("corr-part-chg-ref"),
       },
       MANAGER,
     );
@@ -1263,7 +1263,7 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
         shiftId: 1,
         deviceId: DEVICE,
         sourceType: "POS",
-        clientRequestId: key("pos-omitted-mode-within-limit"),
+        clientRequestId: key("pos-omit-mode"),
         customerId: 2,
         lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
         payment: { method: "CASH", amount: "20000.00" },
@@ -1285,7 +1285,7 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
         description: "خدمة مستقلة جزئية",
         amount: "100.00",
         externalCost: "0.00",
-        clientRequestId: key("standalone-partial-alloc"),
+        clientRequestId: key("standalone-alloc"),
       },
       MANAGER,
     );
@@ -1293,7 +1293,7 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
       {
         id: standalone.id,
         expectedVersion: standalone.version,
-        clientRequestId: key("approve-standalone-partial"),
+        clientRequestId: key("appr-standalone"),
       },
       MANAGER,
     );
@@ -1303,7 +1303,7 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
         shiftId: 1,
         deviceId: DEVICE,
         sourceType: "POS",
-        clientRequestId: key("pos-partial-approved-alloc"),
+        clientRequestId: key("pos-part-appr"),
         customerId: 1,
         lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
         payment: { method: "CASH", amount: "45000.00" },
@@ -1362,7 +1362,7 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
           priorPaymentReceivedAmount: "45000.00",
           lines: [{ variantId: 1, productUnitId: 1, quantity: "1", unitPriceOverride: "45000.00" }],
           notes: "محاولة نقل أجر آجل لعميل نقدي",
-          clientRequestId: key("corr-cash-only-reject"),
+          clientRequestId: key("corr-cash-rej"),
         },
         MANAGER,
       ),
@@ -1377,7 +1377,7 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
         notes: "نقل أجر آجل لعميل نقدي بموافقة مدير",
         creditApproved: true,
         managerOverrideByUserId: MANAGER.userId,
-        clientRequestId: key("corr-cash-only-approved"),
+        clientRequestId: key("corr-cash-appr"),
       },
       CASHIER,
     );
@@ -1399,7 +1399,7 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
         shiftId: 1,
         deviceId: DEVICE,
         sourceType: "POS",
-        clientRequestId: key("retire-unpaid-charge-sale"),
+        clientRequestId: key("retire-unpaid"),
         customerId: 1,
         paymentMode: "CREDIT",
         lines: [{ variantId: 5, productUnitId: 5, quantity: "1" }],
@@ -1416,7 +1416,7 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
         refunds: [{ method: "CASH", amount: "100.00" }],
         refundShiftId: 1,
         reason: "إلغاء الفاتورة مع رد البضاعة وتصفير الجزء غير المدفوع من الأجر",
-        clientRequestId: key("cancel-retire-unpaid-50"),
+        clientRequestId: key("cancel-retire-50"),
       },
       MANAGER,
     );
@@ -1511,7 +1511,7 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
             tenderOverride: { method: "CASH", cashBucket: "DRAWER", shiftId: 2 },
             skipBranchCheck: true,
             skipDrawerOwnerCheck: true,
-            clientRequestId: key("wo-rev-double-refund-block"),
+            clientRequestId: key("wo-rev-dbl-block"),
           },
           MANAGER,
         ),
@@ -1531,7 +1531,7 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
         shiftId: 1,
         deviceId: DEVICE,
         sourceType: "POS",
-        clientRequestId: key("inline-dispatch-snapshot"),
+        clientRequestId: key("inline-disp-snap"),
         customerId: 1,
         paymentMode: "COD",
         lines: [{ variantId: 6, productUnitId: 6, quantity: "1" }],
@@ -1579,7 +1579,7 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
         shiftId: 1,
         deviceId: DEVICE,
         sourceType: "POS",
-        clientRequestId: key("courier-paid-cod-corr"),
+        clientRequestId: key("cour-paid-cod"),
         customerId: 1,
         paymentMode: "COD",
         lines: [{ variantId: 6, productUnitId: 6, quantity: "1" }],
@@ -1608,7 +1608,7 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
         priorPaymentReceivedAmount: "100.00",
         lines: [{ variantId: 6, productUnitId: 6, quantity: "1", unitPriceOverride: "100.00" }],
         notes: "تصحيح بعد تحصيل المندوب للبضاعة والأجر",
-        clientRequestId: key("corr-courier-collected-goods-extra"),
+        clientRequestId: key("corr-cour-cod"),
       },
       MANAGER,
     );
@@ -1631,9 +1631,9 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
         shiftId: 1,
         deviceId: DEVICE,
         sourceType: "POS",
-        clientRequestId: key("preview-partial-refund"),
+        clientRequestId: key("prev-part-refund"),
         customerId: 1,
-        paymentMode: "COD",
+        paymentMode: "CREDIT",
         lines: [{ variantId: 6, productUnitId: 6, quantity: "1" }],
         payment: { method: "CASH", amount: "50.00" },
         serviceCharges: [{ description: "أجر معاينة بعد رد جزئي", amount: "100.00" }],
@@ -1661,7 +1661,7 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
           tenderOverride: { method: "CASH", cashBucket: "DRAWER", shiftId: 1 },
           skipBranchCheck: true,
           skipDrawerOwnerCheck: true,
-          clientRequestId: key("preview-charge-refund-20"),
+          clientRequestId: key("prev-chg-ref-20"),
         },
         MANAGER,
       );
@@ -1675,6 +1675,165 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
       MANAGER,
     );
     expect(dispatchPreview.money.serviceCharges).toBe("50.00");
+
+    // 5) Codex P1: COD paymentMode without delivery/codDispatchPending/receptionDeferredAuthorized rejects
+    await expect(
+      createConfirmedPosSale(
+        {
+          branchId: 1,
+          shiftId: 1,
+          deviceId: DEVICE,
+          sourceType: "POS",
+          clientRequestId: key("cod-bypass-reject"),
+          customerId: 1,
+          paymentMode: "COD",
+          lines: [{ variantId: 6, productUnitId: 6, quantity: "1" }],
+          payment: { method: "CASH", amount: "0.00" },
+        },
+        CASHIER,
+      ),
+    ).rejects.toThrow();
+
+    // 6) Codex P2: cancelSale refunds unbound standalone approvedChargeAllocations (40 of 100) while preserving standalone APPROVED 100.00 charge
+    const unboundStandalone = await createFulfillmentCharge(
+      {
+        branchId: 1,
+        customerId: 1,
+        category: "SERVICE",
+        description: "أجر مستقل لإلغاء فاتورة جزئية",
+        amount: "100.00",
+        externalCost: "0.00",
+        clientRequestId: key("unbound-cancel-src"),
+      },
+      MANAGER,
+    );
+    const approvedUnbound = await approveFulfillmentCharge(
+      {
+        id: unboundStandalone.id,
+        expectedVersion: unboundStandalone.version,
+        clientRequestId: key("appr-unbound-can"),
+      },
+      MANAGER,
+    );
+    const unboundCancelSale = await createConfirmedPosSale(
+      {
+        branchId: 1,
+        shiftId: 1,
+        deviceId: DEVICE,
+        sourceType: "POS",
+        clientRequestId: key("sale-unbound-can"),
+        customerId: 1,
+        lines: [{ variantId: 6, productUnitId: 6, quantity: "1" }],
+        payment: { method: "CASH", amount: "100.00" },
+        approvedChargeAllocations: [
+          {
+            chargeId: approvedUnbound.id,
+            expectedVersion: approvedUnbound.version,
+            amount: "40.00",
+          },
+        ],
+        chargePayments: [{ paymentIndex: 0, amount: "40.00" }],
+      },
+      CASHIER,
+    );
+    const [unboundBeforeCancel] = await db()
+      .select()
+      .from(fulfillmentCharges)
+      .where(eq(fulfillmentCharges.id, approvedUnbound.id));
+    expect(unboundBeforeCancel.invoiceId).toBeNull();
+    const cancelUnboundRes = await cancelSale(
+      {
+        invoiceId: unboundCancelSale.invoiceId,
+        refundPaymentMethod: "CASH",
+        refundShiftId: 1,
+        reason: "إلغاء مع رد المبلغ المدفوع على الأجر المستقل",
+        clientRequestId: key("cancel-unbound-140"),
+      },
+      MANAGER,
+    );
+    expect(money(cancelUnboundRes.refundAmount).toFixed(2)).toBe("140.00");
+    const [unboundAfterCancel] = await db()
+      .select()
+      .from(fulfillmentCharges)
+      .where(eq(fulfillmentCharges.id, approvedUnbound.id));
+    expect(unboundAfterCancel.status).toBe("APPROVED");
+    expect(unboundAfterCancel.amount).toBe("100.00");
+    expect(unboundAfterCancel.invoiceId).toBeNull();
+    expect(unboundAfterCancel.paidAmount).toBe("40.00");
+    expect(unboundAfterCancel.refundedAmount).toBe("40.00");
+    expect(
+      money(unboundAfterCancel.paidAmount).minus(unboundAfterCancel.refundedAmount).toFixed(2),
+    ).toBe("0.00");
+
+    // 7) Codex P2: shortfall-settled courier delivery (100 collected + 100 shortfall on 200 COD) allows correctSale cleanly
+    const shortfallSale = await createConfirmedPosSale(
+      {
+        branchId: 1,
+        shiftId: 1,
+        deviceId: DEVICE,
+        sourceType: "POS",
+        clientRequestId: key("shortfall-cod-sale"),
+        customerId: 1,
+        paymentMode: "COD",
+        lines: [{ variantId: 6, productUnitId: 6, quantity: "1" }],
+        serviceCharges: [{ description: "أجر تسليم بعجز", amount: "100.00" }],
+        delivery: {
+          partyId,
+          assignedUserId: 3,
+          fee: "2000",
+          feeCollection: "COURIER",
+          recipientName: "عميل عجز",
+          recipientPhone: "07701234567",
+          address: "بغداد",
+        },
+      },
+      CASHIER,
+    );
+    const [shortfallCn] = await db()
+      .select()
+      .from(s.deliveryConsignments)
+      .where(eq(s.deliveryConsignments.invoiceId, shortfallSale.invoiceId));
+    for (const toStatus of ["ACCEPTED", "PICKED_UP", "OUT_FOR_DELIVERY"] as const) {
+      await transitionConsignmentParcel(
+        { consignmentId: shortfallCn!.id, toStatus, clientRequestId: key(`sf-${toStatus}`) },
+        COURIER,
+      );
+    }
+    await confirmConsignmentDelivery(
+      {
+        consignmentId: shortfallCn!.id,
+        collectedAmount: "100.00",
+        shortfallReason: "OTHER",
+        clientRequestId: key("sf-deliver-100"),
+      },
+      COURIER,
+    );
+    const correctedShortfall = await correctSale(
+      {
+        originalInvoiceId: shortfallSale.invoiceId,
+        customerId: 3,
+        priorPaymentReceivedAmount: "100.00",
+        lines: [{ variantId: 6, productUnitId: 6, quantity: "1", unitPriceOverride: "100.00" }],
+        notes: "تصحيح بعد تسليم بعجز المندوب",
+        clientRequestId: key("corr-shortfall-cod"),
+      },
+      MANAGER,
+    );
+    const [correctedShortfallInv] = await db()
+      .select()
+      .from(s.invoices)
+      .where(eq(s.invoices.id, correctedShortfall.correctedInvoiceId));
+    const [correctedShortfallCharge] = await db()
+      .select()
+      .from(fulfillmentCharges)
+      .where(eq(fulfillmentCharges.invoiceId, correctedShortfall.correctedInvoiceId));
+    const [reboundShortfallCn] = await db()
+      .select()
+      .from(s.deliveryConsignments)
+      .where(eq(s.deliveryConsignments.invoiceId, correctedShortfall.correctedInvoiceId));
+    expect(correctedShortfallInv.paidAmount).toBe("100.00");
+    expect(correctedShortfallCharge.paidAmount).toBe("100.00");
+    expect(reboundShortfallCn.codAmount).toBe("0.00");
 
     await assertAllJournalsBalanced();
   });

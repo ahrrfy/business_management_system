@@ -427,6 +427,21 @@ async function createSaleInTxInner(
   capability?: typeof DIGITAL_SALE_CAPABILITY,
 ): Promise<CreateSaleResult> {
   const input = withDeliveryDefaults(rawInput);
+  if (
+    input.paymentMode === "COD" &&
+    !input.delivery &&
+    input.codDispatchPending !== true &&
+    input.receptionDeferredAuthorized !== true
+  ) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تعذّر اعتماد الدفع عند الاستلام (COD)",
+        why: "الدفع عند الاستلام في البيع المباشر يتطلب إسناد توصيل في نفس الطلب",
+        doThis: "أضف بيانات التوصيل في نفس الطلب أو اختر وسيلة الدفع النقدي/الآجل المعتمد",
+      }),
+    });
+  }
   const effectiveSellerUserId = input.attributeToUserId ?? actor.userId;
   const hasExplicitLegs =
     Array.isArray(input.payments) && input.payments.length > 0;

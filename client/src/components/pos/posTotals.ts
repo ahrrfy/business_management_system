@@ -109,17 +109,29 @@ export function computePOSTotals({ cart, activeTab }: ComputePOSTotalsParams) {
       )
     : D(0);
 
-  const cashRoundedTotalD =
-    (isSplitPayment ? splitHasCash && !splitHasNonCash
-      : activeTab.method === "CASH") &&
+  const canCashRound =
+    (isSplitPayment ? splitHasCash && !splitHasNonCash : activeTab.method === "CASH") &&
     !cartHasDigital &&
-    !codMode
-      ? roundCashIQD(netAfterHeaderD.toFixed(2))
-      : netAfterHeaderD;
+    !codMode;
+  const cashRoundedTotalD = canCashRound
+    ? roundCashIQD(netAfterHeaderD.toFixed(2))
+    : netAfterHeaderD;
+  const trimmedPayInput = activeTab.payInput.trim();
+  const hasExplicitPayInput = trimmedPayInput !== "";
+  const explicitPayInputD =
+    hasExplicitPayInput && /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(trimmedPayInput)
+      ? D(trimmedPayInput)
+      : D(0);
+  const isCashFull =
+    canCashRound &&
+    (isSplitPayment
+      ? rawLegsPaidD.gte(cashRoundedTotalD.plus(serviceChargeD))
+      : !hasExplicitPayInput || explicitPayInputD.gte(cashRoundedTotalD.plus(serviceChargeD)));
+  const effectiveTotalD = isCashFull ? cashRoundedTotalD : netAfterHeaderD;
 
   const splitAlloc = isSplitPayment
     ? allocateCombinedUpfrontSplit({
-        goodsDue: cashRoundedTotalD,
+        goodsDue: effectiveTotalD,
         extraTotal: serviceChargeD,
         paidNow: rawLegsPaidD,
       })
@@ -128,7 +140,7 @@ export function computePOSTotals({ cart, activeTab }: ComputePOSTotalsParams) {
     ? splitCombinedCashierPaid({
         payInput: activeTab.payInput,
         extraCharges: activeTab.extraCharges,
-        goodsDue: cashRoundedTotalD.toFixed(2),
+        goodsDue: effectiveTotalD.toFixed(2),
         codMode,
       })
     : null;
@@ -139,13 +151,9 @@ export function computePOSTotals({ cart, activeTab }: ComputePOSTotalsParams) {
       ? combinedSplit.goodsTenderD
       : D(0);
 
-  const cashRoundedPaidD =
-    (isSplitPayment ? splitHasCash && !splitHasNonCash
-      : activeTab.method === "CASH") &&
-    !cartHasDigital &&
-    !codMode
-      ? roundCashIQD(paidD.toFixed(2))
-      : paidD;
+  const cashRoundedPaidD = isCashFull
+    ? roundCashIQD(paidD.toFixed(2))
+    : paidD;
 
   const cashRoundedTotal = cashRoundedTotalD.toNumber();
   const cashRoundedPaid = cashRoundedPaidD.toNumber();
@@ -154,33 +162,26 @@ export function computePOSTotals({ cart, activeTab }: ComputePOSTotalsParams) {
     !isSplitPayment &&
     !underpaidExtra &&
     activeTab.customerId != null &&
-    activeTab.payInput.trim() !== "" &&
+    hasExplicitPayInput &&
     paidD.eq(0) &&
-    cashRoundedTotalD.gt(0);
+    effectiveTotalD.gt(0);
   const isCredit = isSplitPayment
-    ? cashRoundedTotalD.gt(0) && paidD.lt(cashRoundedTotalD)
-    : !underpaidExtra && (isZeroPayCredit || (paidD.gt(0) && paidD.lt(cashRoundedTotalD)));
+    ? effectiveTotalD.gt(0) && paidD.lt(effectiveTotalD)
+    : !underpaidExtra && (isZeroPayCredit || (paidD.gt(0) && paidD.lt(effectiveTotalD)));
   const isChange =
     !underpaidExtra &&
     (isSplitPayment
       ? rawLegsPaidD.gt(0)
       : Boolean(combinedSplit?.hasExplicit) && (serviceChargeD.gt(0) || paidD.gt(0))) &&
-    paidD.gte(cashRoundedTotalD);
+    paidD.gte(effectiveTotalD);
 
-  const effectiveTotalD =
-    (isSplitPayment ? splitHasCash && !splitHasNonCash
-      : activeTab.method === "CASH") && !isCredit
-      ? cashRoundedTotalD
-      : netAfterHeaderD;
   const total = round2(effectiveTotalD).toNumber();
   const paid = round2(paidD).toNumber();
   const change = round2(paidD.minus(effectiveTotalD)).toNumber();
   const credit = round2(effectiveTotalD.minus(paidD)).toNumber();
-  const cashRoundingDelta =
-    (isSplitPayment ? splitHasCash && !splitHasNonCash
-      : activeTab.method === "CASH")
-      ? cashRoundedTotalD.minus(netAfterHeaderD).toNumber()
-      : 0;
+  const cashRoundingDelta = isCashFull
+    ? cashRoundedTotalD.minus(netAfterHeaderD).toNumber()
+    : 0;
 
   const splitInvalidLeg =
     isSplitPayment &&
@@ -194,7 +195,7 @@ export function computePOSTotals({ cart, activeTab }: ComputePOSTotalsParams) {
   const externalPaymentAmountD = round2(
     (combinedSplit
       ? combinedSplit.hasExplicit
-        ? combinedSplit.goodsTenderD.clamp(0, cashRoundedTotalD).plus(combinedSplit.extraTenderD)
+        ? combinedSplit.goodsTenderD.clamp(0, effectiveTotalD).plus(combinedSplit.extraTenderD)
         : codMode
           ? D(0)
           : D(total).plus(serviceChargeD)
@@ -236,6 +237,7 @@ export function computePOSTotals({ cart, activeTab }: ComputePOSTotalsParams) {
     cashRoundedPaid,
     isCredit,
     isChange,
+    isCashFull,
     effectiveTotalD,
     total,
     serviceChargeD,
