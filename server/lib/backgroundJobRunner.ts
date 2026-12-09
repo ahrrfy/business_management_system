@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { mysqlCodeFrom, toArabicMessage } from "@shared/errorMap.ar";
 import { runtimeWorkDrain } from "./workDrain";
 import { logAudit } from "../services/auditService";
 
@@ -73,7 +74,23 @@ async function auditBackgroundResult(job: string, result: unknown): Promise<void
   );
 }
 
-async function auditBackgroundFailure(job: string): Promise<void> {
+async function auditBackgroundFailure(job: string, error?: unknown): Promise<void> {
+  const errObj = error instanceof Error ? error : undefined;
+  const dbCode = mysqlCodeFrom(errObj?.cause ?? error);
+  const rawCode =
+    dbCode ??
+    (typeof (error as { code?: unknown } | null)?.code === "string"
+      ? String((error as { code: string }).code)
+      : errObj?.name || "JOB_FAILURE");
+  const errorCode = rawCode.trim().slice(0, 64) || "JOB_FAILURE";
+  const messageAr = toArabicMessage({
+    trpcCode: "INTERNAL_SERVER_ERROR",
+    originalMessage: errObj?.message,
+    cause: errObj?.cause ?? error,
+  })
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 300);
   await logAudit(
     { user: null },
     {
@@ -82,6 +99,8 @@ async function auditBackgroundFailure(job: string): Promise<void> {
       entityId: job.slice(0, 50),
       actor: { source: "system", label: "عامل النظام" },
       outcome: "FAILURE",
+      error: { code: errorCode, messageAr },
+      newValue: { errorCode, errorMessage: messageAr },
     },
   );
 }
@@ -101,7 +120,7 @@ export async function runBackgroundJob<T>(
       await auditBackgroundResult(job, result);
       return [result];
     } catch (error) {
-      await auditBackgroundFailure(job);
+      await auditBackgroundFailure(job, error);
       throw error;
     }
   });

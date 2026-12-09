@@ -15,13 +15,13 @@ import { appErrorMessage } from "@shared/errors";
 import { formatDocumentNumber, stripDocPrefix } from "@shared/documentNumber";
 import { eq } from "drizzle-orm";
 import {
-  auditLogs,
   customers,
   invoices,
   receipts,
   shifts,
   workOrders as workOrdersTable,
 } from "../../drizzle/schema";
+import { logAuditTx } from "./auditService";
 import type { SaleLineInput, PaymentMethod } from "./sale/types";
 import {
   recordInvoiceAttributionsInTx,
@@ -1057,19 +1057,21 @@ async function checkoutReceptionCoreInTx(
           .minus(saleApplied)
           .plus(money(printSale?.total ?? "0").minus(printApplied)),
       );
-      await tx.insert(auditLogs).values({
-        userId: actor.userId,
-        branchId: input.branchId,
-        action: "reception.deferredDirect",
-        entityType: "receptionCheckout",
-        entityId: input.clientRequestId,
-        newValue: JSON.stringify({
-          customerId: input.customerId,
-          deferredAmount: deferredAmount.toFixed(2),
-          regularInvoiceId: regularSale?.invoiceId ?? null,
-          printInvoiceId: printSale?.invoiceId ?? null,
-        }),
-      });
+      await logAuditTx(
+        tx,
+        { userId: actor.userId, branchId: input.branchId },
+        {
+          action: "reception.deferredDirect",
+          entityType: "receptionCheckout",
+          entityId: input.clientRequestId,
+          newValue: {
+            customerId: input.customerId,
+            deferredAmount: deferredAmount.toFixed(2),
+            regularInvoiceId: regularSale?.invoiceId ?? null,
+            printInvoiceId: printSale?.invoiceId ?? null,
+          },
+        },
+      );
     }
 
     // ش٦ (V15) — أمانة أجرة توصيل الطلب: إيصال IN نقديّ + قيد DELIVERY_FEE_HELD مربوطان
@@ -1218,17 +1220,20 @@ async function checkoutReceptionCoreInTx(
         discountAmount:
           (l as { discountAmount?: string }).discountAmount ?? null,
       }));
-      await tx.insert(auditLogs).values({
-        userId: actor.userId,
-        branchId: input.branchId,
-        action: "reception.priceOverride",
-        entityType: "invoice",
-        entityId: String(regularSale?.invoiceId ?? printSale?.invoiceId ?? 0),
-        newValue: JSON.stringify({
-          approvedBy: input.priceApprovedBy,
-          lines: overriddenLines,
-        }),
-      });
+      await logAuditTx(
+        tx,
+        { userId: actor.userId, branchId: input.branchId },
+        {
+          action: "reception.priceOverride",
+          entityType: "invoice",
+          entityId: String(regularSale?.invoiceId ?? printSale?.invoiceId ?? 0),
+          newValue: {
+            approvedBy: input.priceApprovedBy,
+            lines: overriddenLines,
+          },
+          preserveFullStructure: true,
+        },
+      );
     }
 
     if (input.delivery && normalizedWorkOrders.length > 0) {

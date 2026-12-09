@@ -16,7 +16,6 @@ import { TRPCError } from "@trpc/server";
 import { createHash } from "node:crypto";
 import { and, asc, eq, inArray, lt, ne, sql } from "drizzle-orm";
 import {
-  auditLogs,
   branches,
   digitalCurrentPrices,
   digitalOfferingBranches,
@@ -63,7 +62,7 @@ import {
   loadDigitalIntentScopeTx,
   type DigitalIntentActor,
 } from "./intentOperationScope";
-import { redactAuditValue } from "../auditService";
+import { logAuditTx } from "../auditService";
 import { rethrowIfTransactionFatal } from "../../lib/txFatalError";
 import { closeRejectedDigitalSale, prepareCapturedDigitalSale } from "./unadmittedCaptureService";
 import { assertExternalPaymentReplay, lockConfirmedExternalPaymentAttempt } from "../posExternalPayment";
@@ -188,14 +187,16 @@ function normalizeSaleStudent(input: SaleStudentSnapshot): SaleStudentSnapshot {
 
 async function auditLog(tx: Tx, actor: Actor, action: string, entityId: number, details: unknown): Promise<void> {
   try {
-    await tx.insert(auditLogs).values({
-      userId: actor.userId,
-      branchId: actor.branchId,
-      action,
-      entityType: "digitalSaleIntent",
-      entityId: String(entityId),
-      newValue: redactAuditValue(details),
-    });
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: actor.branchId },
+      {
+        action,
+        entityType: "digitalSaleIntent",
+        entityId: String(entityId),
+        newValue: details,
+      },
+    );
   } catch (err) {
     rethrowIfTransactionFatal(err);
     // best-effort

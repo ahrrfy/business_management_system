@@ -2,6 +2,7 @@ import { TRPCError } from "@trpc/server";
 import { and, eq, inArray, or } from "drizzle-orm";
 import { z } from "zod";
 import { auditLogs, externalPaymentAttempts, receipts, productVariants, products } from "../../../drizzle/schema";
+import { logAuditTx } from "../auditService";
 import { appErrorMessage } from "@shared/errors";
 import type { ReceptionPaymentAllocation, ReceptionPaymentLeg, ReceptionPaymentMetadata, ReceptionPaymentSummary } from "@shared/receptionPayments";
 import { positiveMoneyString,nonNegMoneyString } from "../../lib/schemas";
@@ -202,6 +203,16 @@ export async function finishReceptionSplit(tx: Tx, input: ReceptionCheckoutInput
   }
   if (plan.feeBinding&&!allocationProof) await consumeExternalReceiptAllocationsTx(tx, plan.feeBinding, feeRows.map(r => Number(r.id)), actor);
   const metadata = { paymentSummary: plan.summary, paymentAllocations: allocations };
-  await tx.insert(auditLogs).values({ branchId: input.branchId, userId: actor.userId, action: ACTION, entityType: "receptionCheckout", entityId: input.clientRequestId, newValue: JSON.stringify(metadata) });
+  await logAuditTx(
+    tx,
+    { userId: actor.userId, branchId: input.branchId },
+    {
+      action: ACTION,
+      entityType: "receptionCheckout",
+      entityId: input.clientRequestId,
+      newValue: metadata,
+      preserveFullStructure: true,
+    },
+  );
   return metadata;
 }

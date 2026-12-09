@@ -2,13 +2,13 @@ import { TRPCError } from "@trpc/server";
 import { and, desc, eq, inArray, like, or } from "drizzle-orm";
 import { appErrorMessage } from "@shared/errors";
 import {
-  auditLogs,
   deliveryConsignments,
   deliveryParties,
   deliveryShipmentMembers,
   invoices,
   receipts,
 } from "../../../drizzle/schema";
+import { logAuditTx } from "../auditService";
 import type { Tx } from "../../db";
 import { extractInsertId } from "../../lib/insertId";
 import {
@@ -355,14 +355,16 @@ export async function requestReturnedInvoiceFeeRefund(
       input.consignmentId,
       fingerprint,
     );
-    await tx.insert(auditLogs).values({
-      userId: actor.userId,
-      branchId: Number(cn.branchId),
-      action: "delivery.feeRefund.request",
-      entityType: "deliveryConsignment",
-      entityId: String(cn.id),
-      newValue: JSON.stringify({ reason: input.reason, ...result }),
-    });
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: Number(cn.branchId) },
+      {
+        action: "delivery.feeRefund.request",
+        entityType: "deliveryConsignment",
+        entityId: String(cn.id),
+        newValue: { reason: input.reason, ...result },
+      },
+    );
     return { consignmentId: input.consignmentId, ...result, replayed: false };
   });
 }
@@ -652,20 +654,22 @@ export async function approveDeliveryPaymentRefund(
         actor,
       );
     }
-    await tx.insert(auditLogs).values({
-      userId: actor.userId,
-      branchId: Number(refund.branchId),
-      action: "delivery.refund.execute",
-      entityType: "receipt",
-      entityId: String(input.receiptId),
-      newValue: JSON.stringify({
-        kind: note.kind,
-        providerReference: reference,
-        amount: toDbMoney(amount),
-        makerUserId: refund.createdBy,
-        approverUserId: actor.userId,
-      }),
-    });
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: Number(refund.branchId) },
+      {
+        action: "delivery.refund.execute",
+        entityType: "receipt",
+        entityId: String(input.receiptId),
+        newValue: {
+          kind: note.kind,
+          providerReference: reference,
+          amount: toDbMoney(amount),
+          makerUserId: refund.createdBy,
+          approverUserId: actor.userId,
+        },
+      },
+    );
     await recordIdempotencyKey(
       tx,
       "delivery.refund.execute",

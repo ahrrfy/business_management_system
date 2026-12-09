@@ -4,6 +4,7 @@ import { appErrorMessage } from "@shared/errors";
 import { assertSafeAttachmentUrl } from "@shared/attachmentUrl";
 import { failOpaque } from "../lib/opaqueFailure";
 import { z } from "zod";
+import { noteIdempotentAuditReplay } from "../services/ambientAuditContext";
 import { logAudit, logAuditTx } from "../services/auditService";
 import {
   approveVoucher,
@@ -210,6 +211,8 @@ export const voucherRouter = router({
           undefined,
           ctx.user.name,
         );
+      } else {
+        noteIdempotentAuditReplay();
       }
       return res;
     }),
@@ -285,6 +288,8 @@ export const voucherRouter = router({
             attempt: res.attempt,
           },
         });
+      } else {
+        noteIdempotentAuditReplay();
       }
       return res;
     }),

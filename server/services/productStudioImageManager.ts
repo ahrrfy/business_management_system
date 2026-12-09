@@ -16,7 +16,8 @@ import { assertStudioOperationBinding, assertStudioOperationTx, isStudioManager 
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
-import { auditLogs, productImages, productVariants } from "../../drizzle/schema";
+import { productImages, productVariants } from "../../drizzle/schema";
+import { logAuditTx } from "./auditService";
 import { inventoryProductImageUrl } from "../imageRoute";
 import { requireDb, withTx } from "./tx";
 import { logger } from "../logger";
@@ -146,15 +147,17 @@ export async function deleteProductImage(
         promotedNewPrimary = true;
       }
     }
-    await tx.insert(auditLogs).values({
-      userId: actor.userId,
-      branchId: actor.branchId,
-      action: "productStudio.image.delete",
-      entityType: "productImage",
-      entityId: String(input.imageId),
-      oldValue: { productId: image.productId, variantId: image.variantId, objectKey: image.objectKey, isPrimary: image.isPrimary, sortOrder: image.sortOrder },
-      newValue: { deleted: true, promotedNewPrimary, reason },
-    });
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: actor.branchId },
+      {
+        action: "productStudio.image.delete",
+        entityType: "productImage",
+        entityId: String(input.imageId),
+        oldValue: { productId: image.productId, variantId: image.variantId, objectKey: image.objectKey, isPrimary: image.isPrimary, sortOrder: image.sortOrder },
+        newValue: { deleted: true, promotedNewPrimary, reason },
+      },
+    );
     invalidateProductStudioCaches(Number((actor as { companyId?: number | null }).companyId ?? companyId) || 1, [Number(image.productId)]);
     return { imageId: input.imageId, promotedNewPrimary };
   });
@@ -214,14 +217,16 @@ export async function setPrimaryProductImage(actor: ProductStudioActor, imageId:
         ),
       );
     await tx.update(productImages).set({ isPrimary: true }).where(eq(productImages.id, imageId));
-    await tx.insert(auditLogs).values({
-      userId: actor.userId,
-      branchId: actor.branchId,
-      action: "productStudio.image.setPrimary",
-      entityType: "productImage",
-      entityId: String(imageId),
-      newValue: { productId: image.productId, variantId: image.variantId },
-    });
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: actor.branchId },
+      {
+        action: "productStudio.image.setPrimary",
+        entityType: "productImage",
+        entityId: String(imageId),
+        newValue: { productId: image.productId, variantId: image.variantId },
+      },
+    );
     invalidateProductStudioCaches(Number((actor as { companyId?: number | null }).companyId ?? companyId) || 1, [Number(image.productId)]);
     return { imageId, changed: true as const };
   });
@@ -268,14 +273,16 @@ export async function reorderProductImages(
         .where(inArray(productImages.id, validIds));
     }
     const position = validIds.length;
-    await tx.insert(auditLogs).values({
-      userId: actor.userId,
-      branchId: actor.branchId,
-      action: "productStudio.image.reorder",
-      entityType: "product",
-      entityId: String(input.productId),
-      newValue: { orderedImageIds: validIds },
-    });
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: actor.branchId },
+      {
+        action: "productStudio.image.reorder",
+        entityType: "product",
+        entityId: String(input.productId),
+        newValue: { orderedImageIds: validIds },
+      },
+    );
     invalidateProductStudioCaches(Number((actor as { companyId?: number | null }).companyId ?? companyId) || 1, [Number(input.productId)]);
     return { updatedCount: position };
   });

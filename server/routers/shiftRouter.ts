@@ -190,13 +190,10 @@ export const shiftRouter = router({
     .mutation(({ input, ctx }) =>
       cancelShiftFundingRequest(input, {
         userId: ctx.user.id,
-        branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : -1,
+        branchId: ctx.user.branchId != null && Number(ctx.user.branchId) > 0 ? Number(ctx.user.branchId) : 0,
         role: ctx.user.role,
         isOwner: ctx.user.isOwner,
-        ipAddress:
-          (ctx.req.headers["x-forwarded-for"] as string | undefined)
-            ?.split(",")[0]
-            ?.trim() ?? ctx.req.ip ?? null,
+        ipAddress: ctx.req.ip ?? null,
       }),
     ),
 
@@ -216,13 +213,10 @@ export const shiftRouter = router({
       retryOnDup(() =>
         requestAdditionalShiftFunding(input, {
           userId: ctx.user.id,
-          branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : -1,
+          branchId: ctx.user.branchId != null && Number(ctx.user.branchId) > 0 ? Number(ctx.user.branchId) : 0,
           role: ctx.user.role,
           isOwner: ctx.user.isOwner,
-          ipAddress:
-            (ctx.req.headers["x-forwarded-for"] as string | undefined)
-              ?.split(",")[0]
-              ?.trim() ?? ctx.req.ip ?? null,
+          ipAddress: ctx.req.ip ?? null,
         }),
       ),
     ),
@@ -252,13 +246,10 @@ export const shiftRouter = router({
     .mutation(({ input, ctx }) =>
       respondToShiftFundingRequest(input, {
         userId: ctx.user.id,
-        branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : -1,
+        branchId: ctx.user.branchId != null && Number(ctx.user.branchId) > 0 ? Number(ctx.user.branchId) : 0,
         role: ctx.user.role,
         isOwner: ctx.user.isOwner,
-        ipAddress:
-          (ctx.req.headers["x-forwarded-for"] as string | undefined)
-            ?.split(",")[0]
-            ?.trim() ?? ctx.req.ip ?? null,
+        ipAddress: ctx.req.ip ?? null,
       }),
     ),
 
@@ -360,13 +351,10 @@ export const shiftRouter = router({
           ],
           {
             userId: ctx.user.id,
-            branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : -1,
+            branchId: ctx.user.branchId != null && Number(ctx.user.branchId) > 0 ? Number(ctx.user.branchId) : 0,
             role: ctx.user.role,
             isOwner: ctx.user.isOwner,
-            ipAddress:
-              (ctx.req.headers["x-forwarded-for"] as string | undefined)
-                ?.split(",")[0]
-                ?.trim() ?? ctx.req.ip ?? null,
+            ipAddress: ctx.req.ip ?? null,
           },
         );
         const corrected = batch.items[0];

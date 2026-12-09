@@ -3,11 +3,11 @@ import { TRPCError } from "@trpc/server";
 import { and, asc, eq } from "drizzle-orm";
 import {
   accountingEntries,
-  auditLogs,
   receipts,
   shifts,
   users,
 } from "../../drizzle/schema";
+import { logAuditTx } from "./auditService";
 import type { Tx } from "../db";
 import { extractInsertId } from "../lib/insertId";
 import {
@@ -651,32 +651,37 @@ export async function remediateAndCloseLegacyNegativeShifts(
         })
         .where(eq(shifts.id, item.shiftId));
 
-      await tx.insert(auditLogs).values({
-        userId: owner.id,
-        branchId: Number(sh.branchId),
-        action: "shift.legacy_negative_remediation",
-        entityType: "shift",
-        entityId: String(item.shiftId),
-        oldValue: {
-          status: sh.status,
-          expectedCash: toDbMoney(expected),
-          sourceTreasuryReceiptId: source?.id ?? null,
-          sourceFingerprint: source?.fingerprint ?? null,
+      await logAuditTx(
+        tx,
+        {
+          userId: owner.id,
+          branchId: Number(sh.branchId),
+          ipAddress: actor.ipAddress ?? undefined,
         },
-        newValue: {
-          status: "CLOSED",
-          expectedCash: "0.00",
-          countedCash: "0.00",
-          variance: "0.00",
-          treasuryOutReceiptId,
-          drawerInReceiptId,
-          fundingAmount: toDbMoney(deficit),
-          sourceResidualInTreasury: source?.residual ?? null,
-          payloadHash,
-          evidenceNote: item.evidenceNote,
+        {
+          action: "shift.legacy_negative_remediation",
+          entityType: "shift",
+          entityId: String(item.shiftId),
+          oldValue: {
+            status: sh.status,
+            expectedCash: toDbMoney(expected),
+            sourceTreasuryReceiptId: source?.id ?? null,
+            sourceFingerprint: source?.fingerprint ?? null,
+          },
+          newValue: {
+            status: "CLOSED",
+            expectedCash: "0.00",
+            countedCash: "0.00",
+            variance: "0.00",
+            treasuryOutReceiptId,
+            drawerInReceiptId,
+            fundingAmount: toDbMoney(deficit),
+            sourceResidualInTreasury: source?.residual ?? null,
+            payloadHash,
+            evidenceNote: item.evidenceNote,
+          },
         },
-        ipAddress: actor.ipAddress ?? null,
-      });
+      );
 
       results.push({
         shiftId: item.shiftId,

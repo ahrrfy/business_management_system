@@ -49,7 +49,7 @@ const actorOf = (user: {
   isOwner?: boolean;
 }): Actor => ({
   userId: user.id,
-  branchId: Number(user.branchId ?? 0),
+  branchId: user.branchId != null && Number(user.branchId) > 0 ? Number(user.branchId) : 0,
   role: user.role,
   isOwner: user.isOwner,
 });

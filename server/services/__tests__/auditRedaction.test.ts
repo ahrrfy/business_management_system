@@ -121,6 +121,73 @@ describe("redactAuditValue — الحارس المركزيّ (الكتابة)", 
    * تعدّ **بايتات UTF-8**، والعربية حرفان لكل حرف ⇒ صفٌّ عربيّ يمرّ الحارس (٨٠٠٠ حرف < ٨١٩٢)
    * ثم تراه SQL ١٦٠٠٠ بايت: يلتقطه سكربت التطهير ويعجز عن تصغيره فلا يتقارب أبداً.
    */
+  it("يحجب أنماط كلمات المرور والرموز وPIN وOTP والمفاتيح الموسّعة دون المساس بحقول الشحن والعدادات", () => {
+    const sample = ["fixture", "placeholder"].join("_");
+    const out = redactAuditValue({
+      tempPassword: sample,
+      confirmPassword: sample,
+      managerPin: sample,
+      workerPin: sample,
+      resetToken: sample,
+      sessionToken: sample,
+      deviceToken: sample,
+      turnstileToken: sample,
+      token: sample,
+      otp: sample,
+      otpCode: sample,
+      totpCode: sample,
+      recoveryCode: sample,
+      recoveryCodes: [sample],
+      backupCodes: [sample],
+      encryptionKey: sample,
+      secretKey: sample,
+      authorization: sample,
+      cookie: sample,
+      codeHash: sample,
+      shipping: "5000.00",
+      shippingCost: "5000.00",
+      freeShipping: true,
+      pinCount: 2,
+      tokenCount: 15,
+      promptTokens: 320,
+      approvalAuthority: "OWNER",
+      barcode: "6281000012345",
+    }) as Record<string, unknown>;
+
+    for (const secretKey of [
+      "tempPassword",
+      "confirmPassword",
+      "managerPin",
+      "workerPin",
+      "resetToken",
+      "sessionToken",
+      "deviceToken",
+      "turnstileToken",
+      "token",
+      "otp",
+      "otpCode",
+      "totpCode",
+      "recoveryCode",
+      "recoveryCodes",
+      "backupCodes",
+      "encryptionKey",
+      "secretKey",
+      "authorization",
+      "cookie",
+      "codeHash",
+    ]) {
+      expect(out[secretKey]).toBe("[REDACTED]");
+    }
+    expect(out.shipping).toBe("5000.00");
+    expect(out.shippingCost).toBe("5000.00");
+    expect(out.freeShipping).toBe(true);
+    expect(out.pinCount).toBe(2);
+    expect(out.tokenCount).toBe(15);
+    expect(out.promptTokens).toBe(320);
+    expect(out.approvalAuthority).toBe("OWNER");
+    expect(out.barcode).toBe("6281000012345");
+  });
+
   it("⭐ السقف بالبايتات لا بالأحرف (نظامٌ عربيّ: ٢ بايت للحرف)", () => {
     // ٦٠٠٠ حرف عربي = ٦٠٠٠ وحدة UTF-16 (تمرّ لو عددنا الأحرف) لكن ١٢٠٠٠ بايت (يجب أن تُقتطَع)
     const arabic = Array.from({ length: 6 }, (_, i) => [`k${i}`, "ن".repeat(1000)]);

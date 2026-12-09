@@ -1,7 +1,8 @@
 import { TRPCError } from "@trpc/server";
 import { and, eq, sql } from "drizzle-orm";
 import { digitalIntentSettlements, digitalRefundPayments } from "../../../drizzle/digitalSettlementSchema";
-import { accountingEntries, auditLogs, cashVarianceCases, cashVarianceCaseEvents, digitalOfferings, digitalSaleIntents, digitalSaleIntentItems, receipts, shifts } from "../../../drizzle/schema";
+import { accountingEntries, cashVarianceCases, cashVarianceCaseEvents, digitalOfferings, digitalSaleIntents, digitalSaleIntentItems, receipts, shifts } from "../../../drizzle/schema";
+import { logAuditTx } from "../auditService";
 import { appErrorMessage } from "../../../shared/errors";
 import { digitalRefundMethodAllowed, type DigitalCardRefundControl, type DigitalRefundMethod, type DigitalRefundTender } from "../../../shared/digitalPaymentSettlement";
 import type { Tx } from "../../db";
@@ -73,8 +74,16 @@ export async function requestDigitalSettlement(tx: Tx, intent: typeof digitalSal
     if (recovery.reason.length<5) blocked("سبب الاستدراك مطلوب");
     await validateRecoveryContext(tx,intent,recovery,amounts.capturedAmount);
     await tx.update(digitalSaleIntents).set({checkoutSnapshot:{...intent.checkoutSnapshot,captureRecovery:recovery}}).where(eq(digitalSaleIntents.id,intent.id));
-    await tx.insert(auditLogs).values({userId:actor.userId,branchId:Number(intent.branchId),action:"digitalCards.capture.recoveryRequested",
-      entityType:"digitalSaleIntent",entityId:String(intent.id),newValue:{originalShiftId:intent.shiftId,originalOperatorId:intent.createdBy,attemptId:intent.externalPaymentAttemptId,...recovery}});
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: Number(intent.branchId) },
+      {
+        action: "digitalCards.capture.recoveryRequested",
+        entityType: "digitalSaleIntent",
+        entityId: String(intent.id),
+        newValue: { originalShiftId: intent.shiftId, originalOperatorId: intent.createdBy, attemptId: intent.externalPaymentAttemptId, ...recovery },
+      },
+    );
   } else if(options.recovery) blocked("الوردية الأصلية مفتوحة؛ لا تنقل عهدتها إلى وردية أخرى");
   await tx.insert(digitalIntentSettlements).values({ intentId: Number(intent.id), resolutionId,
     customerId: intent.checkoutSnapshot?.customerId ?? null, ...amounts,

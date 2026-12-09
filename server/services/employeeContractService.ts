@@ -1,7 +1,8 @@
 import { and, desc, eq, isNotNull, lt, lte, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
-import { auditLogs, employeeContracts, employees, type EmployeeContract } from "../../drizzle/schema";
+import { employeeContracts, employees, type EmployeeContract } from "../../drizzle/schema";
+import { logAuditTx } from "./auditService";
 import { getDb, type Tx } from "../db";
 import { withTx, type MaybeScopedActor } from "./tx";
 import { baghdadToday } from "./businessDay";
@@ -77,7 +78,17 @@ async function activateEmployeeContractTx(tx: Tx, c: EmployeeContract): Promise<
   if (c.allowances != null) update.allowances = toDbMoney(money(c.allowances));
   if (c.jobTitle?.trim()) update.position = c.jobTitle.trim();
   if (Object.keys(update).length) await tx.update(employees).set(update).where(eq(employees.id, c.employeeId));
-  await tx.insert(auditLogs).values({ action: "employeeContract.activate", entityType: "employeeContract", entityId: String(c.id), userId: c.approvedById, branchId: c.branchId, oldValue: { wage: wageProfileOf(before ?? {}) }, newValue: { employeeId: c.employeeId, effectiveDate: c.startDate, status: "ACTIVE", salary: c.basicSalary, allowances: c.allowances } });
+  await logAuditTx(
+    tx,
+    { userId: c.approvedById, branchId: c.branchId },
+    {
+      action: "employeeContract.activate",
+      entityType: "employeeContract",
+      entityId: String(c.id),
+      oldValue: { wage: wageProfileOf(before ?? {}) },
+      newValue: { employeeId: c.employeeId, effectiveDate: c.startDate, status: "ACTIVE", salary: c.basicSalary, allowances: c.allowances },
+    },
+  );
   return true;
 }
 
@@ -152,22 +163,27 @@ export async function applyDueEmployeeContracts(tx: Tx, asOf: string, employeeId
       .update(employeeContracts)
       .set({ status: "EXPIRED" })
       .where(eq(employeeContracts.id, lockedContract.id));
-    await tx.insert(auditLogs).values({
-      action: "employeeContract.expire",
-      entityType: "employeeContract",
-      entityId: String(lockedContract.id),
-      userId: lockedContract.approvedById ?? lockedContract.createdById ?? null,
-      branchId: lockedContract.branchId,
-      oldValue: {
-        status: "ACTIVE",
-        endDate: lockedContract.endDate,
+    await logAuditTx(
+      tx,
+      {
+        userId: lockedContract.approvedById ?? lockedContract.createdById ?? null,
+        branchId: lockedContract.branchId,
       },
-      newValue: {
-        employeeId: lockedContract.employeeId,
-        status: "EXPIRED",
-        endDate: lockedContract.endDate,
+      {
+        action: "employeeContract.expire",
+        entityType: "employeeContract",
+        entityId: String(lockedContract.id),
+        oldValue: {
+          status: "ACTIVE",
+          endDate: lockedContract.endDate,
+        },
+        newValue: {
+          employeeId: lockedContract.employeeId,
+          status: "EXPIRED",
+          endDate: lockedContract.endDate,
+        },
       },
-    });
+    );
   }
 
   return applied;
@@ -405,7 +421,16 @@ export async function renewEmployeeContract(
       status: "DRAFT",
       createdById: currentActor.userId,
     });
-    await tx.insert(auditLogs).values({ action: "employeeContract.renewalDraft", entityType: "employeeContract", entityId: String(res.insertId), userId: currentActor.userId, branchId: old.branchId, newValue: { renewedFromId: old.id, effectiveDate: startDate, basicSalary: newBasicSalary, status: "DRAFT" } });
+    await logAuditTx(
+      tx,
+      { userId: currentActor.userId, branchId: old.branchId },
+      {
+        action: "employeeContract.renewalDraft",
+        entityType: "employeeContract",
+        entityId: String(res.insertId),
+        newValue: { renewedFromId: old.id, effectiveDate: startDate, basicSalary: newBasicSalary, status: "DRAFT" },
+      },
+    );
     return { oldContractId: old.id, newContractId: res.insertId, status: "DRAFT" as const };
   });
 }
@@ -480,7 +505,17 @@ export async function terminateEmployeeContract(
       const terms = affected.id === c.id ? updatedTerms : `${affected.terms || ""}\n[أُلغي التجديد أو العقد المؤجل بتاريخ ${todayStr} بإنهاء العقد #${id}: ${reason?.trim() || "إنهاء العقد الساري"}]`.trim();
       await tx.update(employeeContracts).set({ status: "TERMINATED", endDate: todayStr, terms }).where(eq(employeeContracts.id, affected.id));
     }
-    await tx.insert(auditLogs).values({ action: "employeeContract.terminate", entityType: "employeeContract", entityId: String(id), userId: currentActor.userId, branchId: c.branchId, oldValue: { status: c.status, endDate: c.endDate, approvedById: c.approvedById, approvedAt: c.approvedAt }, newValue: { mode: reviewedDraft ? "CANCEL_SCHEDULED" : "TERMINATE_ACTIVE", status: "TERMINATED", effectiveDate: todayStr, reason: reason?.trim() || null, cancelledPendingContractIds: pending.map(row => row.id) } });
+    await logAuditTx(
+      tx,
+      { userId: currentActor.userId, branchId: c.branchId },
+      {
+        action: "employeeContract.terminate",
+        entityType: "employeeContract",
+        entityId: String(id),
+        oldValue: { status: c.status, endDate: c.endDate, approvedById: c.approvedById, approvedAt: c.approvedAt },
+        newValue: { mode: reviewedDraft ? "CANCEL_SCHEDULED" : "TERMINATE_ACTIVE", status: "TERMINATED", effectiveDate: todayStr, reason: reason?.trim() || null, cancelledPendingContractIds: pending.map(row => row.id) },
+      },
+    );
 
     return { id, status: "TERMINATED", cancelledScheduled: reviewedDraft };
   });

@@ -1,7 +1,8 @@
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
-import { auditLogs, employeeAdvances, employeeCustody, employees } from "../../drizzle/schema";
+import { employeeAdvances, employeeCustody, employees } from "../../drizzle/schema";
+import { logAuditTx } from "./auditService";
 import { getDb } from "../db";
 import { withTx, type Actor, type MaybeScopedActor } from "./tx";
 import { baghdadToday } from "./businessDay";
@@ -325,20 +326,22 @@ export async function returnEmployeeCustody(
         returnNotesToSave = returnNotesToSave
           ? `${returnNotesToSave} — ${waiverTag}`
           : waiverTag;
-        await tx.insert(auditLogs).values({
-          action: "employeeCustody.damageWaiver",
-          entityType: "employeeCustody",
-          entityId: String(c.id),
-          userId: currentActor.userId,
-          branchId: c.branchId ?? employee.branchId ?? null,
-          oldValue: { status: c.status, itemName: c.itemName, employeeId: c.employeeId },
-          newValue: {
-            status: finalStatus,
-            waiveDamage: true,
-            waiverReason,
-            damageAmount: "0.00",
+        await logAuditTx(
+          tx,
+          { userId: currentActor.userId, branchId: c.branchId ?? employee.branchId ?? null },
+          {
+            action: "employeeCustody.damageWaiver",
+            entityType: "employeeCustody",
+            entityId: String(c.id),
+            oldValue: { status: c.status, itemName: c.itemName, employeeId: c.employeeId },
+            newValue: {
+              status: finalStatus,
+              waiveDamage: true,
+              waiverReason,
+              damageAmount: "0.00",
+            },
           },
-        });
+        );
       }
       if (lossAmount.gt(0)) {
         const branchId = c.branchId ?? employee.branchId;

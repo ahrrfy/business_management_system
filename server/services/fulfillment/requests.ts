@@ -14,6 +14,7 @@ import type {
 import { extractInsertId } from "../../lib/insertId";
 import { canonicalIraqiMobile } from "../../lib/phone";
 import { retryOnDup } from "../../lib/retryDup";
+import { noteIdempotentAuditReplay } from "../ambientAuditContext";
 import { logAuditTx } from "../auditService";
 import { money, toDbMoney } from "../money";
 import { withTx, type Actor } from "../tx";
@@ -384,6 +385,7 @@ export async function createFulfillmentRequestInTx(
   };
   const replay = await findReplay();
   if (replay) {
+    noteIdempotentAuditReplay();
     bindWorkflowRequest(compositionAuthority, replay.id);
     return replay;
   }
@@ -394,6 +396,7 @@ export async function createFulfillmentRequestInTx(
   });
   const afterLocks = await findReplay();
   if (afterLocks) {
+    noteIdempotentAuditReplay();
     bindWorkflowRequest(compositionAuthority, afterLocks.id);
     return afterLocks;
   }
@@ -424,7 +427,7 @@ export async function createFulfillmentRequestInTx(
         status: r.ready ? ("READY" as const) : ("WAITING" as const),
       })),
     );
-  await logAuditTx(tx, actor, {
+  await logAuditTx(tx, { ...actor, branchId: header.branchId }, {
     action: "fulfillment.request.create",
     entityType: "fulfillmentRequest",
     entityId: id,
@@ -467,8 +470,10 @@ export async function updateFulfillmentRequestInTx(
     actor,
     request.branchId,
   );
-  if (await findFulfillmentReplayTx(tx, context))
+  if (await findFulfillmentReplayTx(tx, context)) {
+    noteIdempotentAuditReplay();
     return loadFulfillmentRequestTx(tx, input.id, actor);
+  }
   assertFulfillmentVersion(request, input.expectedVersion);
   assertEditable(request);
   if (header.branchId !== request.branchId)
@@ -497,7 +502,7 @@ export async function updateFulfillmentRequestInTx(
     .set({ ...header, status: "DRAFT", version: request.version + 1 })
     .where(eq(fulfillmentRequests.id, input.id));
   await recordFulfillmentMutationTx(tx, context, input.id);
-  await logAuditTx(tx, actor, {
+  await logAuditTx(tx, { ...actor, branchId: request.branchId }, {
     action: "fulfillment.request.update",
     entityType: "fulfillmentRequest",
     entityId: input.id,
@@ -523,8 +528,10 @@ export async function readyFulfillmentRequest(
       actor,
       request.branchId,
     );
-    if (await findFulfillmentReplayTx(tx, context))
+    if (await findFulfillmentReplayTx(tx, context)) {
+      noteIdempotentAuditReplay();
       return loadFulfillmentRequestTx(tx, input.id, actor);
+    }
     assertFulfillmentVersion(request, input.expectedVersion);
     assertEditable(request);
     const items = await tx
@@ -570,7 +577,7 @@ export async function readyFulfillmentRequest(
       })
       .where(eq(fulfillmentRequests.id, input.id));
     await recordFulfillmentMutationTx(tx, context, input.id);
-    await logAuditTx(tx, actor, {
+    await logAuditTx(tx, { ...actor, branchId: request.branchId }, {
       action: "fulfillment.request.ready",
       entityType: "fulfillmentRequest",
       entityId: input.id,
@@ -598,8 +605,10 @@ export async function cancelFulfillmentRequest(
       actor,
       request.branchId,
     );
-    if (await findFulfillmentReplayTx(tx, context))
+    if (await findFulfillmentReplayTx(tx, context)) {
+      noteIdempotentAuditReplay();
       return loadFulfillmentRequestTx(tx, input.id, actor);
+    }
     assertFulfillmentVersion(request, input.expectedVersion);
     const partial = request.status === "PARTIALLY_RELEASED";
     if (!partial) assertEditable(request);
@@ -625,7 +634,7 @@ export async function cancelFulfillmentRequest(
       })
       .where(eq(fulfillmentRequests.id, input.id));
     await recordFulfillmentMutationTx(tx, context, input.id);
-    await logAuditTx(tx, actor, {
+    await logAuditTx(tx, { ...actor, branchId: request.branchId }, {
       action: "fulfillment.request.cancel",
       entityType: "fulfillmentRequest",
       entityId: input.id,
@@ -691,12 +700,14 @@ export async function releaseFulfillmentRequestInTx(
     request.branchId,
   );
   const replay = await findFulfillmentReplayTx(tx, context);
-  if (replay)
+  if (replay) {
+    noteIdempotentAuditReplay();
     return {
       request: await loadFulfillmentRequestTx(tx, input.id, actor),
       consignmentId: replay,
       idempotentReplay: true,
     };
+  }
   assertFulfillmentVersion(request, input.expectedVersion);
   if (
     !["DRAFT", "PREPARING", "READY", "PARTIALLY_RELEASED"].includes(
@@ -902,7 +913,7 @@ export async function releaseFulfillmentRequestInTx(
     })
     .where(eq(fulfillmentRequests.id, input.id));
   await recordFulfillmentMutationTx(tx, context, shipment.consignmentId);
-  await logAuditTx(tx, actor, {
+  await logAuditTx(tx, { ...actor, branchId: request.branchId }, {
     action: "fulfillment.request.release",
     entityType: "fulfillmentRequest",
     entityId: input.id,
@@ -985,12 +996,14 @@ export async function reassignFulfillmentRequestInTx(
     request.branchId,
   );
   const replay = await findFulfillmentReplayTx(tx, context);
-  if (replay)
+  if (replay) {
+    noteIdempotentAuditReplay();
     return {
       request: await loadFulfillmentRequestTx(tx, request.id, actor),
       consignmentId: replay,
       idempotentReplay: true,
     };
+  }
   assertFulfillmentVersion(request, input.expectedVersion);
   if (!["RELEASED", "PARTIALLY_RELEASED"].includes(request.status))
     throw fulfillmentError(

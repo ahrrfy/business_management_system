@@ -12,12 +12,11 @@ import {
   digitalWalletTransactions,
   branches,
   suppliers,
-  auditLogs,
 } from "../../../drizzle/schema";
 import type { DB, Tx } from "../../db";
 import { extractInsertId } from "../../lib/insertId";
 import type { Actor } from "../tx";
-import { redactAuditValue } from "../auditService";
+import { logAuditTx } from "../auditService";
 import { rethrowIfTransactionFatal } from "../../lib/txFatalError";
 import { money } from "../money";
 
@@ -51,14 +50,16 @@ async function auditLog(
   details: unknown,
 ): Promise<void> {
   try {
-    await tx.insert(auditLogs).values({
-      userId: actor.userId,
-      branchId: actor.branchId,
-      action,
-      entityType: "digitalWallet",
-      entityId: String(entityId),
-      newValue: redactAuditValue(details),
-    });
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: actor.branchId },
+      {
+        action,
+        entityType: "digitalWallet",
+        entityId: String(entityId),
+        newValue: details,
+      },
+    );
   } catch (err) {
     rethrowIfTransactionFatal(err);
     // best-effort

@@ -9,6 +9,7 @@ import {
   type OperationUser,
 } from "../../shared/operationPermissions";
 import { canCrossBranches } from "../lib/branchAuthority";
+import { noteIdempotentAuditReplay } from "./ambientAuditContext";
 import { logAuditTx, type AuditMetadata } from "./auditService";
 import { withTx, type MaybeScopedActor } from "./tx";
 
@@ -187,6 +188,7 @@ export async function authorizeInvoicePrint(
           saved?.purpose !== input.purpose
         )
           deny("معرّف طلب الطباعة استُخدم لمستند أو غرض مختلف");
+        noteIdempotentAuditReplay();
         return {
           authorized: true as const,
           requestId: input.requestId,

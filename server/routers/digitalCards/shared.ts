@@ -31,7 +31,7 @@ export type Ctx = {
 export function actorOf(ctx: Ctx): Actor {
   return {
     userId: ctx.user.id,
-    branchId: Number(ctx.user.branchId ?? 0),
+    branchId: ctx.user.branchId != null && Number(ctx.user.branchId) > 0 ? Number(ctx.user.branchId) : 0,
     role: ctx.user.role,
     isOwner: Boolean(ctx.user.isOwner),
     operationalCaps: ctx.user.resolvedOperationalCaps ?? null,

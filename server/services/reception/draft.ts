@@ -557,15 +557,17 @@ export async function syncDraft(
     // ش٦ (كاشف «خفض إجماليٍّ بعد قبض»): الخفض ضمن المسموح (فوق المحتجز) مشروعٌ لكنه إشارة
     // شذوذ تُسجَّل حدثَ تدقيقٍ داخل المعاملة — يقرؤه كاشف D12 (anomalyWatch) مجمَّعاً بالفاعل.
     if (row.moneyLocked && totals.total.lt(money(String(row.total)))) {
-      await tx.insert(auditLogs).values({
-        userId: actor.userId,
-        branchId: Number(row.branchId),
-        action: "reception.fundedTotalReduced",
-        entityType: "receptionDraft",
-        entityId: String(input.draftId),
-        oldValue: JSON.stringify({ total: String(row.total) }),
-        newValue: JSON.stringify({ total: totals.total.toFixed(2) }),
-      });
+      await logAuditTx(
+        tx,
+        { userId: actor.userId, branchId: Number(row.branchId) },
+        {
+          action: "reception.fundedTotalReduced",
+          entityType: "receptionDraft",
+          entityId: String(input.draftId),
+          oldValue: { total: String(row.total) },
+          newValue: { total: totals.total.toFixed(2) },
+        },
+      );
     }
 
     await tx.delete(receptionDraftLines).where(eq(receptionDraftLines.draftId, input.draftId));

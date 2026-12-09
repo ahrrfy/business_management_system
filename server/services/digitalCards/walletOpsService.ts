@@ -15,7 +15,6 @@ import { TRPCError } from "@trpc/server";
 import { and, asc, desc, eq, gte, lt, lte, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/mysql-core";
 import {
-  auditLogs,
   branches,
   digitalProviders,
   digitalWalletReconciliations,
@@ -31,7 +30,7 @@ import { postEntry } from "../ledgerService";
 import { lockCashSourceForUpdate } from "../cash/cashAvailability";
 import { money, sumMoney, toDbMoney } from "../money";
 import type { Actor } from "../tx";
-import { redactAuditValue } from "../auditService";
+import { logAuditTx } from "../auditService";
 import { rethrowIfTransactionFatal } from "../../lib/txFatalError";
 import {
   createSystemPaymentRequestTx,
@@ -52,14 +51,16 @@ function signedAmount(type: string, direction: string, amount: string) {
 
 async function auditLog(tx: Tx, actor: Actor, action: string, entityId: number, details: unknown): Promise<void> {
   try {
-    await tx.insert(auditLogs).values({
-      userId: actor.userId,
-      branchId: actor.branchId,
-      action,
-      entityType: "digitalWallet",
-      entityId: String(entityId),
-      newValue: redactAuditValue(details),
-    });
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: actor.branchId },
+      {
+        action,
+        entityType: "digitalWallet",
+        entityId: String(entityId),
+        newValue: details,
+      },
+    );
   } catch (err) {
     rethrowIfTransactionFatal(err);
     // best-effort

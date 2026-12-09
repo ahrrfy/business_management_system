@@ -2,7 +2,6 @@ import { and, eq, inArray, or } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { normalizeBarcodeScannerInput } from "@shared/barcodeScanner";
 import {
-  auditLogs,
   accountingEntries,
   deliveryConsignments,
   deliveryLedgerEntries,
@@ -12,6 +11,7 @@ import {
   users,
   workOrders,
 } from "../../../drizzle/schema";
+import { logAuditTx } from "../auditService";
 import type { Tx } from "../../db";
 import { type Actor, withTx } from "../tx";
 import {
@@ -442,21 +442,23 @@ export async function requestExcessFeeRefund(
       Number(result.id),
       hash,
     );
-    await tx.insert(auditLogs).values({
-      userId: actor.userId,
-      branchId: actor.branchId,
-      action: "delivery.excessFeeRefund.request",
-      entityType: input.sourceKind === "INVOICE" ? "invoice" : "workOrder",
-      entityId: String(input.sourceId),
-      newValue: JSON.stringify({
-        sourceReceiptId: current.receipt.id,
-        refundReceiptId: Number(result.id),
-        amount: current.amount,
-        method: current.receipt.paymentMethod,
-        reason: input.reason,
-        approvedByManagerId: input.approvedByManagerId ?? null,
-      }),
-    });
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: actor.branchId },
+      {
+        action: "delivery.excessFeeRefund.request",
+        entityType: input.sourceKind === "INVOICE" ? "invoice" : "workOrder",
+        entityId: String(input.sourceId),
+        newValue: {
+          sourceReceiptId: current.receipt.id,
+          refundReceiptId: Number(result.id),
+          amount: current.amount,
+          method: current.receipt.paymentMethod,
+          reason: input.reason,
+          approvedByManagerId: input.approvedByManagerId ?? null,
+        },
+      },
+    );
     return { receiptId: Number(result.id), replayed: false };
   });
 }

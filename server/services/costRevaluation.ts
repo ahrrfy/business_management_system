@@ -3,7 +3,8 @@ import Decimal from "decimal.js";
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
 import { eq, sql } from "drizzle-orm";
-import { auditLogs, branchStock, productVariants, products } from "../../drizzle/schema";
+import { branchStock, productVariants, products } from "../../drizzle/schema";
+import { logAuditTx } from "./auditService";
 import type { Tx } from "../db";
 import { canCrossBranches } from "../lib/branchAuthority";
 import { createPostingIntent, creditLine, debitLine } from "./accounting/postingEngine";
@@ -89,15 +90,17 @@ export async function postCostRevaluation(
   //  • branchId: فرعُ الفاعل — كي تظهر هذه السجلّات تحت فلتر الفرع في auditRouter.list (Codex).
   //  • reason: سبب تغيير التكلفة الإلزاميّ للتغيّرات الكبيرة (assertCostChangeReasonOrThrow) — يُلتقَط
   //    هنا كي يكون السجلّ مكتفياً بذاته (لا يلزم تقاطعُه مع سجلّ product.update).
-  await tx.insert(auditLogs).values({
-    userId: actor.userId,
-    branchId: actor.branchId ?? null,
-    action: "product.costChange",
-    entityType: "productVariant",
-    entityId: String(variantId),
-    oldValue: { costPrice: liveCost.toFixed(2) },
-    newValue: { costPrice: money(newCost ?? 0).toFixed(2), reason: reason?.trim() || null },
-  });
+  await logAuditTx(
+    tx,
+    { userId: actor.userId, branchId: actor.branchId ?? null },
+    {
+      action: "product.costChange",
+      entityType: "productVariant",
+      entityId: String(variantId),
+      oldValue: { costPrice: liveCost.toFixed(2) },
+      newValue: { costPrice: money(newCost ?? 0).toFixed(2), reason: reason?.trim() || null },
+    },
+  );
 
   // بضاعة الأمانة مستثناةٌ من أصل المخزون في الميزانية (isConsignment=false) — ليست ملك المكتبة،
   // فتعديل «حصّة المودِع» ليس إعادة تقييمٍ لأصلٍ لدينا ⇒ لا قيد (وإلّا سطرُ ربح/خسارةٍ بلا أصلٍ مقابل).

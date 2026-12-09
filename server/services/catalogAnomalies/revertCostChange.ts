@@ -8,11 +8,11 @@
 import { TRPCError } from "@trpc/server";
 import { eq, inArray, sql } from "drizzle-orm";
 import {
-  auditLogs,
   productPrices,
   productUnits,
   productVariants,
 } from "../../../drizzle/schema";
+import { logAuditTx } from "../auditService";
 import type { Tx } from "../../db";
 import {
   assertVariantSanityOrThrow,
@@ -162,20 +162,25 @@ export async function revertCatalogCostChange(
       SET reverted = TRUE, revertedAt = NOW()
       WHERE id = ${logId}
     `);
-    await tx.insert(auditLogs).values({
-      userId: actor.userId,
-      branchId: actor.branchId ?? null,
-      action: "catalogAnomaly.revertCostChange",
-      entityType: "productVariant",
-      entityId: String(row.variantId),
-      oldValue: { costPrice: loggedNewCost.toFixed(2) },
-      newValue: {
-        costPrice: restoredCost.toFixed(2),
-        revertedLogId: logId,
-        reason,
+    await logAuditTx(
+      tx,
+      {
+        userId: actor.userId,
+        branchId: actor.branchId ?? null,
+        ipAddress: actor.ipAddress ?? undefined,
       },
-      ipAddress: actor.ipAddress ?? null,
-    });
+      {
+        action: "catalogAnomaly.revertCostChange",
+        entityType: "productVariant",
+        entityId: String(row.variantId),
+        oldValue: { costPrice: loggedNewCost.toFixed(2) },
+        newValue: {
+          costPrice: restoredCost.toFixed(2),
+          revertedLogId: logId,
+          reason,
+        },
+      },
+    );
 
     return { ok: true };
   });

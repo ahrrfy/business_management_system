@@ -17,7 +17,6 @@ import { TRPCError } from "@trpc/server";
 import { routeOperationAuthority, type ServiceOperationActor } from "../authorization/operationAuthority";
 import { and, asc, eq, sql } from "drizzle-orm";
 import {
-  auditLogs,
   digitalOfferingBranches,
   digitalOfferings,
   digitalProviders,
@@ -51,7 +50,7 @@ import {
   loadDigitalIntentScopeTx,
   type DigitalIntentActor,
 } from "./intentOperationScope";
-import { redactAuditValue } from "../auditService";
+import { logAuditTx } from "../auditService";
 import { rethrowIfTransactionFatal } from "../../lib/txFatalError";
 import { assertExternalPaymentReplay, createConfirmedPosSaleInTx } from "../posExternalPayment";
 import { checkoutSnapshotToSaleLines } from "./mixedCartService";
@@ -133,14 +132,16 @@ export interface DigitalReceiptLine {
 
 async function auditLog(tx: Tx, actor: Actor, action: string, entityId: number, details: unknown): Promise<void> {
   try {
-    await tx.insert(auditLogs).values({
-      userId: actor.userId,
-      branchId: actor.branchId,
-      action,
-      entityType: "digitalSaleIntent",
-      entityId: String(entityId),
-      newValue: redactAuditValue(details),
-    });
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: actor.branchId },
+      {
+        action,
+        entityType: "digitalSaleIntent",
+        entityId: String(entityId),
+        newValue: details,
+      },
+    );
   } catch (err) {
     rethrowIfTransactionFatal(err);
     // best-effort

@@ -86,6 +86,7 @@ import {
   clearAccountAuthenticationFailures,
 } from "../services/accountAuthenticationLockout";
 import { evaluateManagerApprovalAuthority } from "../services/userService";
+import { noteIdempotentAuditReplay } from "../services/ambientAuditContext";
 import { logAudit, logAuditTx } from "../services/auditService";
 import { processPayment } from "../services/saleService";
 import { loadInvoiceExchangeAudit } from "../services/sale/controlRequests";
@@ -1561,6 +1562,8 @@ export const saleRouter = router({
                 entityId: res.invoiceId,
                 newValue: { dips: res.negativeDips },
               });
+          } else {
+            noteIdempotentAuditReplay();
           }
           return res;
         } catch (e: any) {
@@ -1838,6 +1841,7 @@ export const saleRouter = router({
                 inv.id,
                 input.clientRequestId,
               );
+              noteIdempotentAuditReplay();
               return {
                 invoiceId: inv.id,
                 paidAmount: inv.paidAmount,
@@ -3586,6 +3590,7 @@ export const saleRouter = router({
         ? await replaySalesControlRequest(controlRequestInput, actor)
         : null;
       if (controlReplay) {
+        noteIdempotentAuditReplay();
         if (controlReplay.status === "APPROVED" && controlReplay.cancellation) {
           return {
             mode: "EXECUTED" as const,

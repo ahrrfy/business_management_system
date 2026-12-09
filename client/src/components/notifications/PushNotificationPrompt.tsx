@@ -1,5 +1,5 @@
 import { Bell, Share2, X, Smartphone, Check } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { notify } from "@/lib/notify";
 import {
@@ -9,6 +9,7 @@ import {
   isPushSupported,
   isStandalonePwa,
   subscribeToPush,
+  type SubscriptionKeys,
 } from "@/lib/push";
 import { trpc } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
@@ -35,16 +36,79 @@ function setDismissedPeriod(): void {
   }
 }
 
+async function getExistingBrowserPushEndpoint(): Promise<string | null> {
+  if (!isPushSupported()) return null;
+  try {
+    const reg = await navigator.serviceWorker.getRegistration();
+    if (!reg) return null;
+    const sub = await reg.pushManager.getSubscription();
+    return sub?.endpoint ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export interface SilentPushSyncDeps {
+  getExistingEndpoint: () => Promise<string | null>;
+  checkEndpointStatus: (endpoint: string) => Promise<{
+    activeCount: number;
+    endpointOwnedByAnotherUser?: boolean;
+  }>;
+  resubscribeBrowser: (vapidPublicKey: string) => Promise<SubscriptionKeys | null>;
+  registerOnServer: (sub: SubscriptionKeys) => Promise<unknown>;
+  onSynced?: () => Promise<void> | void;
+}
+
+export type SilentPushSyncOutcome =
+  | "skipped_foreign_endpoint"
+  | "skipped_no_subscription"
+  | "synced"
+  | "failed_silently";
+
+/**
+ * مزامنة خلفية هادئة وآمنة لمحطات العمل المشتركة:
+ * تفحص أولاً عبر استعلام قراءة (`push.myStatus`) إن كان `endpoint` المتصفح مسجّلاً لحساب موظف آخر
+ * على نفس الحاسوب، فتتخطّى التسجيل بصمت تامّ دون رمي `CONFLICT` في `auditLogs` أو إظهار تنبيه خطأ.
+ */
+export async function syncGrantedBrowserPushSubscription(
+  vapidPublicKey: string,
+  deps: SilentPushSyncDeps,
+): Promise<SilentPushSyncOutcome> {
+  try {
+    const existingEndpoint = await deps.getExistingEndpoint();
+    if (existingEndpoint) {
+      const precheck = await deps.checkEndpointStatus(existingEndpoint);
+      if (precheck.endpointOwnedByAnotherUser) {
+        return "skipped_foreign_endpoint";
+      }
+    }
+    const sub = await deps.resubscribeBrowser(vapidPublicKey);
+    if (!sub) return "skipped_no_subscription";
+    if (sub.endpoint !== existingEndpoint) {
+      const postcheck = await deps.checkEndpointStatus(sub.endpoint);
+      if (postcheck.endpointOwnedByAnotherUser) {
+        return "skipped_foreign_endpoint";
+      }
+    }
+    await deps.registerOnServer(sub);
+    await deps.onSynced?.();
+    return "synced";
+  } catch {
+    return "failed_silently";
+  }
+}
+
 /**
  * مكوّن ذكي لطلب إذن إشعارات Web Push للموظفين بهيئة مطابقة للتطبيقات الأصلية:
  * 1. لمستخدمي Safari على iOS: يوجّههم لإضافة التطبيق إلى الشاشة الرئيسية لفتح إمكانية Push.
  * 2. لمستخدمي PWA المثبتين (أو متصفحات تدعم Push): يعرض بطاقة واضحة لتفعيل الإشعارات بنقرة واحدة رسمية.
- * 3. للأجهزة الممنوحة إذن مسبقاً: يضمن تسجيلها تلقائياً بالخلفية بدون إزعاج.
+ * 3. للأجهزة الممنوحة إذن مسبقاً: يضمن تسجيلها تلقائياً بالخلفية بدون إزعاج (مع تخطّي المتصفحات المشتركة المربوطة بحساب زميل آخر).
  */
 export function PushNotificationPrompt({ className }: { className?: string }) {
   const [dismissed, setDismissed] = useState<boolean>(true);
   const [busy, setBusy] = useState(false);
   const [permState, setPermState] = useState<NotificationPermission | "unsupported">("unsupported");
+  const silentSyncAttemptedRef = useRef(false);
 
   const pushKey = trpc.push.publicKey.useQuery(undefined, {
     staleTime: 5 * 60 * 1000,
@@ -53,34 +117,33 @@ export function PushNotificationPrompt({ className }: { className?: string }) {
     staleTime: 60 * 1000,
   });
   const utils = trpc.useUtils();
-  const subscribeMut = trpc.push.subscribe.useMutation({
-    onSuccess: async () => {
-      await utils.push.myStatus.invalidate();
-      notify.ok("تم تفعيل إشعارات الهاتف بنجاح");
-      setDismissed(true);
-    },
-    onError: (err) => {
-      notify.err(err.message || "تعذّر تفعيل الإشعارات على هذا الجهاز");
-    },
-  });
+  const subscribeMut = trpc.push.subscribe.useMutation();
 
   useEffect(() => {
     setPermState(getPermissionState());
     setDismissed(isDismissed());
   }, []);
 
-  // المزامنة الهادئة: إن كان الإذن ممنوحاً مسبقاً على الجهاز لكنه غير مسجل بالخادم
+  // المزامنة الهادئة: إن كان الإذن ممنوحاً مسبقاً على الجهاز الشخصي وغير مسجّل لحساب آخر على محطة مشتركة
   useEffect(() => {
-    if (!pushKey.data?.enabled || !pushKey.data.publicKey) return;
+    const publicKey = pushKey.data?.enabled ? pushKey.data.publicKey : null;
+    if (!publicKey) return;
     if (permState !== "granted") return;
-    if (myStatus.data && myStatus.data.activeCount === 0) {
-      void autoResubscribeIfPermissionGranted(pushKey.data.publicKey).then((sub) => {
-        if (sub) {
-          void subscribeMut.mutateAsync(sub);
-        }
-      });
-    }
-  }, [pushKey.data, permState, myStatus.data]);
+    if (!myStatus.data || myStatus.data.activeCount !== 0) return;
+    if (silentSyncAttemptedRef.current) return;
+    silentSyncAttemptedRef.current = true;
+
+    void syncGrantedBrowserPushSubscription(publicKey, {
+      getExistingEndpoint: getExistingBrowserPushEndpoint,
+      checkEndpointStatus: (endpoint) => utils.push.myStatus.fetch({ endpoint }),
+      resubscribeBrowser: autoResubscribeIfPermissionGranted,
+      registerOnServer: (sub) => subscribeMut.mutateAsync(sub),
+      onSynced: async () => {
+        await utils.push.myStatus.invalidate();
+        setDismissed(true);
+      },
+    });
+  }, [pushKey.data, permState, myStatus.data, subscribeMut, utils.push.myStatus]);
 
   if (dismissed) return null;
   if (!pushKey.data?.enabled || !pushKey.data.publicKey) return null;
@@ -134,6 +197,9 @@ export function PushNotificationPrompt({ className }: { className?: string }) {
     try {
       const sub = await subscribeToPush(pushKey.data.publicKey);
       await subscribeMut.mutateAsync(sub);
+      await utils.push.myStatus.invalidate();
+      notify.ok("تم تفعيل إشعارات الهاتف بنجاح");
+      setDismissed(true);
       setPermState("granted");
     } catch (err) {
       setPermState(getPermissionState());

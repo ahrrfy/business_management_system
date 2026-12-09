@@ -713,7 +713,7 @@ export function docTableV2(
           const align = "text-align:center";
           const font = isMoney
             ? "direction:ltr;unicode-bidi:isolate;white-space:nowrap;font-variant-numeric:tabular-nums;"
-            : "";
+            : "overflow-wrap:anywhere;word-break:break-word;";
           const weight = c.emphasize
             ? "font-weight:800"
             : isMoney

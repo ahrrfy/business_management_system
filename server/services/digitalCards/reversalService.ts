@@ -23,7 +23,6 @@ import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { appErrorMessage } from "@shared/errors";
 import {
   accountingEntries,
-  auditLogs,
   digitalProviders,
   digitalSaleDetails,
   digitalWalletTransactions,
@@ -37,7 +36,7 @@ import { lockCashSourceForUpdate } from "../cash/cashAvailability";
 import { createPostingIntent, creditLine, debitLine, signedPostingLines } from "../accounting/postingEngine";
 import { money, sumMoney, toDbMoney } from "../money";
 import type { Actor } from "../tx";
-import { redactAuditValue } from "../auditService";
+import { logAuditTx } from "../auditService";
 import { rethrowIfTransactionFatal } from "../../lib/txFatalError";
 import type { DigitalCardRefundControl, DigitalRefundTender } from "../../../shared/digitalPaymentSettlement";
 import { completeDigitalReturnItems, controlDigitalCardRefund, digitalRefundReplay, executeDigitalRefund, invoiceDigitalRefundContext, type DigitalRefundContext } from "./refundPayments";
@@ -74,14 +73,16 @@ export async function evidenceForRefund(tx: Tx, input: { invoiceId: number; deta
 
 async function auditLog(tx: Tx, actor: Actor, action: string, entityId: number, details: unknown): Promise<void> {
   try {
-    await tx.insert(auditLogs).values({
-      userId: actor.userId,
-      branchId: actor.branchId,
-      action,
-      entityType: "digitalSaleDetail",
-      entityId: String(entityId),
-      newValue: redactAuditValue(details),
-    });
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: actor.branchId },
+      {
+        action,
+        entityType: "digitalSaleDetail",
+        entityId: String(entityId),
+        newValue: details,
+      },
+    );
   } catch (err) {
     rethrowIfTransactionFatal(err);
     // best-effort

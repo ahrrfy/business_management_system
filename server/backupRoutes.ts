@@ -44,22 +44,56 @@ export function backupRouter(): Router {
         .json({ error: auth.status === 401 ? "تنزيل النسخ متاح للمدير فقط." : auth.error });
     }
     const user = auth.user;
+    const name = String(req.query.name ?? "");
     if (user.role !== "admin" && !user.isOwner) {
+      await logAudit(
+        { user, req },
+        {
+          action: "system.backup.download",
+          entityType: "system",
+          entityId: path.basename(name).slice(0, 50) || null,
+          outcome: "FAILURE",
+          error: { code: "FORBIDDEN", messageAr: "تنزيل النسخ متاح للمدير فقط." },
+          newValue: { reason: "forbidden_role" },
+        },
+      );
       return res.status(403).json({ error: "تنزيل النسخ متاح للمدير فقط." });
     }
-    const name = String(req.query.name ?? "");
     try {
       const downloadId = String(req.query.downloadId ?? "");
       const abs = downloadId ? undefined : await resolveBackupFile(name);
-      if (!downloadId && !abs)
+      if (!downloadId && !abs) {
+        await logAudit(
+          { user, req },
+          {
+            action: "system.backup.download",
+            entityType: "system",
+            entityId: name.slice(0, 50) || null,
+            outcome: "FAILURE",
+            error: { code: "BAD_REQUEST", messageAr: "اسم نسخة غير صالح أو غير موجود." },
+            newValue: { reason: "invalid_backup_name" },
+          },
+        );
         return res
           .status(400)
           .json({ error: "اسم نسخة غير صالح أو غير موجود." });
+      }
       const file = await getBackupDownload({ directory: backupsDir(), sourcePath: abs ?? undefined, name, userId: user.id, companyId: null, downloadId: downloadId || undefined });
       // The final URL pins native browser retries as well as streamed saves.
       if (!downloadId) {
         res.setHeader("Cache-Control", "no-store");
         return res.redirect(307, `${req.baseUrl}/download?name=${encodeURIComponent(name)}&downloadId=${file.id}`);
+      }
+      if (!req.headers.range) {
+        await logAudit(
+          { user, req },
+          {
+            action: "system.backup.download",
+            entityType: "system",
+            entityId: path.basename(name).slice(0, 50) || file.id.slice(0, 50),
+            newValue: { fileName: path.basename(name), sizeBytes: file.size, downloadId: file.id },
+          },
+        );
       }
       res.setHeader("Content-Type", "application/sql");
       res.setHeader("Cache-Control", "no-store");
@@ -88,6 +122,16 @@ export function backupRouter(): Router {
         },
       );
     } catch (error) {
+      await logAudit(
+        { user, req },
+        {
+          action: "system.backup.download",
+          entityType: "system",
+          entityId: path.basename(name).slice(0, 50) || null,
+          outcome: "FAILURE",
+          newValue: { fileName: path.basename(name).slice(0, 255) },
+        },
+      );
       logger.error({ err: error, backup: name }, "backup download failed");
       if (!res.headersSent)
         res.status(error instanceof BackupDownloadError ? error.status : 500).json({ error: error instanceof BackupDownloadError ? error.message : "تعذّر قراءة النسخة؛ أعد المحاولة." });

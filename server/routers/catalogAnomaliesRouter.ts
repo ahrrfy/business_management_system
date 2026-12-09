@@ -331,13 +331,10 @@ export const catalogAnomaliesRouter = router({
       }
       return revertCatalogCostChange(input.logId, {
         userId: ctx.user.id,
-        branchId: ctx.user.branchId,
+        branchId: ctx.user.branchId != null && Number(ctx.user.branchId) > 0 ? Number(ctx.user.branchId) : null,
         role: ctx.user.role,
         isOwner: ctx.user.isOwner,
-        ipAddress:
-          (ctx.req?.headers?.["x-forwarded-for"] as string | undefined)?.split(",")[0]?.trim() ??
-          ctx.req?.ip ??
-          null,
+        ipAddress: ctx.req?.ip ?? null,
       });
     }),
 });

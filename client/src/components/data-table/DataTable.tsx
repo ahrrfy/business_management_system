@@ -45,7 +45,7 @@ import { TablePager } from "@/components/table/TablePager";
 import { cn } from "@/lib/utils";
 import { WorkspaceBar, WorkspaceStatusBar } from "@/components/workspace/OperationalWorkspace";
 import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
-import { ActorCell } from "@/components/data-table/ActorCell";
+import { ActorCell, actorLabel } from "@/components/data-table/ActorCell";
 import { LiveValue } from "@/components/financial/LiveValue";
 import {
   OperationActionCell,
@@ -422,14 +422,18 @@ export function DataTable<T, K = string>({
         ];
       }
       return [
-        ...columns,
+        {
+          id: "operationTime",
+          header: operation.labels?.time ?? "متى",
+          accessorFn: (row) => { const op = operation.getOperation(row); return operationTimeLabel(op.at, op.atFormatted); },
+          cell: ({ row }) => { const op = operation.getOperation(row.original); return <OperationTimeCell at={op.at} atFormatted={op.atFormatted} />; },
+          enableSorting: false,
+          meta: { kind: "text", align: "center", width: "date" },
+        },
         {
           id: "operationActor",
           header: operation.labels?.actor ?? "من قام",
-          accessorFn: (row) => {
-            const value = operation.getOperation(row).actor;
-            return value?.name ?? value?.userId ?? value?.source ?? "";
-          },
+          accessorFn: (row) => actorLabel(operation.getOperation(row).actor),
           cell: ({ row }) => <ActorCell actor={operation.getOperation(row.original).actor} />,
           enableSorting: false,
           meta: { kind: "actor" },
@@ -440,7 +444,7 @@ export function DataTable<T, K = string>({
           accessorFn: (row) => operationActionLabel(operation.getOperation(row)),
           cell: ({ row }) => <OperationActionCell operation={operation.getOperation(row.original)} />,
           enableSorting: false,
-          meta: { kind: "text", width: "wide", wrap: true },
+          meta: { kind: "text", wrap: true },
         },
         {
           id: "operationSubject",
@@ -448,16 +452,9 @@ export function DataTable<T, K = string>({
           accessorFn: (row) => operationSubjectLabel(operation.getOperation(row).subject),
           cell: ({ row }) => <OperationSubjectCell subject={operation.getOperation(row.original).subject} />,
           enableSorting: false,
-          meta: { kind: "text", width: "wide" },
+          meta: { kind: "text", wrap: true },
         },
-        {
-          id: "operationTime",
-          header: operation.labels?.time ?? "متى",
-          accessorFn: (row) => operationTimeLabel(operation.getOperation(row).at),
-          cell: ({ row }) => <OperationTimeCell at={operation.getOperation(row.original).at} />,
-          enableSorting: false,
-          meta: { kind: "text", align: "center", width: "date" },
-        },
+        ...columns,
       ];
     }
     return columns;

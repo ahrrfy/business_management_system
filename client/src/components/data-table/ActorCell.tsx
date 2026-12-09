@@ -1,5 +1,6 @@
 import { cn } from "@/lib/utils";
-import { UserRound } from "lucide-react";
+import { Bot, Cpu, Globe, UserRound } from "lucide-react";
+import * as React from "react";
 
 export type OperationActor = {
   userId?: number | null;
@@ -19,13 +20,21 @@ export function actorLabel(actor: OperationActor | null | undefined): string {
   return actor.source === "legacy" ? "بيانات قديمة" : "غير موثّق";
 }
 
-/** عرض موحّد لمن قام بالعملية؛ لا يخفي السجلات القديمة خلف شرطة مبهمة. */
+/** عرض موحّد لمن قام بالعملية؛ لا يخفي السجلات القديمة خلف شرطة مبهمة ويعزل اتجاه النص عند الاقتطاع. */
 export function ActorCell({ actor, className }: { actor: OperationActor | null | undefined; className?: string }) {
   const label = actorLabel(actor);
+  const Icon =
+    actor?.source === "system"
+      ? Bot
+      : actor?.source === "external"
+        ? Globe
+        : actor?.source === "device"
+          ? Cpu
+          : UserRound;
   return (
-    <span className={cn("inline-flex max-w-40 items-center gap-1.5 text-start", className)} title={label}>
-      <UserRound aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-      <span className="truncate">{label}</span>
+    <span className={cn("inline-flex max-w-44 items-center gap-1.5 text-start", className)} title={label}>
+      <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+      <bdi className="truncate">{label}</bdi>
     </span>
   );
 }

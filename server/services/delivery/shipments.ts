@@ -20,7 +20,6 @@ import {
   type SQLWrapper,
 } from "drizzle-orm";
 import {
-  auditLogs,
   customers,
   deliveryConsignments,
   deliveryParties,
@@ -29,6 +28,7 @@ import {
   workOrders,
   type DeliveryConsignment,
 } from "../../../drizzle/schema";
+import { logAuditTx } from "../auditService";
 import type { Tx } from "../../db";
 import { canonicalIraqiMobile } from "../../lib/phone";
 import { publishRealtimeEvent } from "../../realtime";
@@ -890,22 +890,24 @@ export async function dispatchInvoiceShipmentInTx(
         },
         actor,
       );
-  await tx.insert(auditLogs).values({
-    userId: actor.userId,
-    branchId: Number(anchor.branchId),
-    action: "delivery.dispatchInvoiceShipment",
-    entityType: "deliveryShipment",
-    entityId: String(leaderId),
-    newValue: {
-      invoiceIds: ids,
-      leaderInvoiceId,
-      consignmentIds: dispatched.map((row) => row.consignmentId),
-      partyId: input.partyId,
-      codAmount: details.codAmount,
-      deliveryFee: details.deliveryFee,
-      notes: input.notes ?? null,
+  await logAuditTx(
+    tx,
+    { userId: actor.userId, branchId: Number(anchor.branchId) },
+    {
+      action: "delivery.dispatchInvoiceShipment",
+      entityType: "deliveryShipment",
+      entityId: String(leaderId),
+      newValue: {
+        invoiceIds: ids,
+        leaderInvoiceId,
+        consignmentIds: dispatched.map((row) => row.consignmentId),
+        partyId: input.partyId,
+        codAmount: details.codAmount,
+        deliveryFee: details.deliveryFee,
+        notes: input.notes ?? null,
+      },
     },
-  });
+  );
   await recordIdempotencyKey(
     tx,
     SHIPMENT_OPERATION,

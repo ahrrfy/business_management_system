@@ -1,526 +1,202 @@
-import { Card, CardContent, CardHeader } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
+import {
+  AuditForensicDrawer,
+  extractAuditEnvelopeMeta,
+  fmtAuditDateTime,
+  resolveEffectiveAuditActor,
+  resolveEffectiveAuditOutcome,
+  resolveEffectiveBranchAr,
+  type AuditListRow,
+  type AuditOperationEnvelopeMeta,
+} from "@/components/audit/AuditForensicDrawer";
+import { actorLabel } from "@/components/data-table/ActorCell";
+import { DataTable } from "@/components/data-table/DataTable";
+import { FilterField } from "@/components/list/FilterField";
+import { ListToolbar } from "@/components/list/ListToolbar";
 import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
 import { AppSelect } from "@/components/ui/AppSelect";
-import { DataTable } from "@/components/data-table/DataTable";
-import type { OperationActor } from "@/components/data-table/ActorCell";
-import { ListToolbar } from "@/components/list/ListToolbar";
-import { FilterField } from "@/components/list/FilterField";
-import { fetchAllPaged } from "@/lib/fetchAllRows";
-import { fmtDateTime } from "@/lib/date";
-import { printReportDoc } from "@/lib/printing/reportDoc";
-import { trpc, type RouterOutputs } from "@/lib/trpc";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useUrlFilters } from "@/hooks/useUrlFilters";
+import { notify } from "@/lib/notify";
+import { printReportDoc } from "@/lib/printing/reportDoc";
+import { trpc } from "@/lib/trpc";
+import { cn } from "@/lib/utils";
+import {
+  resolveAuditActionAr,
+  resolveAuditCategoryAr,
+  resolveAuditEntityAr,
+  resolveScreenPathAr,
+  summarizeAuditChangeAr,
+} from "@shared/auditPresentation";
+import { AUDIT_STATIC_SCREENS } from "@shared/auditScreenData";
 import type { ColumnDef } from "@tanstack/react-table";
-import { useMemo } from "react";
+import { AlertTriangle, Bot, CheckCircle2, Clock3, Layers, Users } from "lucide-react";
+import React, { useEffect, useMemo, useState } from "react";
 
-type AuditRow = RouterOutputs["audit"]["list"]["rows"][number];
-type AuditOperationMeta = {
-  actor?: { source?: OperationActor["source"]; label?: string | null };
-  outcome?: "SUCCESS" | "FAILURE";
-  screenPath?: string;
-};
+type AuditRow = AuditListRow;
+type AuditScope = "operational" | "automation" | "all";
+type AuditOutcomeFilter = "" | "SUCCESS" | "FAILURE" | "UNKNOWN";
 
-function auditOperationMeta(row: Pick<AuditRow, "operation" | "newValue">): AuditOperationMeta {
-  const direct = row.operation;
-  if (direct !== null && typeof direct === "object" && !Array.isArray(direct)) {
-    return direct as AuditOperationMeta;
+const EXPORT_BATCH_SIZE = 500;
+const EXPORT_MAX_ROWS = 50_000;
+
+/** استخراج مظروف الإسناد الموحّد مع التوافق مع السجلات السابقة. */
+function auditOperationMeta(row: Pick<AuditRow, "operation" | "newValue">): AuditOperationEnvelopeMeta {
+  return extractAuditEnvelopeMeta(row);
+}
+
+function outcomeStatusText(outcome: "SUCCESS" | "FAILURE" | "UNKNOWN"): string {
+  if (outcome === "FAILURE") return "فشلت";
+  if (outcome === "SUCCESS") return "نجحت";
+  return "مسجّلة (تاريخي)";
+}
+
+function scopeDescriptionAr(scope: AuditScope): string {
+  if (scope === "operational") return "حركات الموظفين والعمليات";
+  if (scope === "automation") return "المهام الآلية للنظام";
+  return "كل السجلات";
+}
+
+function outcomeFilterLabelAr(outcome: AuditOutcomeFilter): string {
+  if (outcome === "FAILURE") return "محاولة فاشلة أو مرفوضة";
+  if (outcome === "SUCCESS") return "العمليات الناجحة فقط";
+  if (outcome === "UNKNOWN") return "سجلات تاريخية (قبل توثيق النتيجة)";
+  return "كل النتائج";
+}
+
+/** قائمة النوافذ الإدارية الموحّدة لفلتر الشاشة بالعربية (نفضّل المسار النشط الأخير عند تشارك التسمية مع مسارات تحويل قديمة). */
+const CANONICAL_SCREEN_OPTIONS: ReadonlyArray<{ path: string; label: string }> = (() => {
+  const byLabel = new Map<string, string>();
+  for (const [path, label] of Object.entries(AUDIT_STATIC_SCREENS)) {
+    byLabel.set(label, path);
   }
-  // توافق مؤقت مع أي صفوف كُتبت من نسخة تجريبية سبقت فصل العقد عن newValue.
-  if (row.newValue === null || typeof row.newValue !== "object" || Array.isArray(row.newValue)) return {};
-  const raw = (row.newValue as Record<string, unknown>)._operation;
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return {};
-  return raw as AuditOperationMeta;
-}
+  const items = Array.from(byLabel.entries()).map(([label, path]) => ({ path, label }));
+  items.sort((a, b) => a.label.localeCompare(b.label, "ar"));
+  return items;
+})();
 
-// ترجمة الأفعال الموصولة فعلياً بـlogAudit عبر الخادم (راجع grep -rn "action:" server/routers server/services
-// — الأكواد أدناه مطابقة حرفياً لما يُكتب في auditLogs.action، لا تخمين). مُجمَّعة حسب الوحدة لسهولة الصيانة؛
-// أي فعلٍ جديد يُضاف هنا فور ظهوره خاماً في السجلّ (الاحتياط أدناه في actionLabel يُبقي القيمة مقروءة مؤقّتاً).
-const ACTION_AR: Record<string, string> = {
-  // المصادقة
-  "auth.login": "تسجيل دخول",
-  "auth.login.failed": "محاولة دخول فاشلة",
-  "auth.login.locked": "دخول مرفوض — الحساب مقفل",
-  "auth.login.ip_throttled": "دخول مرفوض — محاولات كثيرة من هذا العنوان",
-  "auth.login.expired_temp": "دخول مرفوض — كلمة المرور المؤقّتة منتهية",
-  "auth.login.2fa_challenge": "تحدّي المصادقة الثنائية",
-  "auth.login.2fa_failed": "فشل رمز المصادقة الثنائية",
-  "auth.2fa.recovery_used": "استخدام رمز استرداد 2FA",
-  "auth.2fa.setup_start": "بدء تفعيل المصادقة الثنائية",
-  "auth.2fa.enabled": "تفعيل المصادقة الثنائية",
-  "auth.2fa.disable_failed": "فشل تعطيل المصادقة الثنائية",
-  "auth.2fa.disabled": "تعطيل المصادقة الثنائية",
-  "auth.2fa.recovery_regenerated": "تجديد رموز استرداد 2FA",
-  "auth.logout": "تسجيل خروج",
-  "auth.changePassword": "تغيير كلمة المرور",
-  "auth.resetPassword": "إعادة تعيين كلمة المرور (للمدير)",
-  "auth.revokeSessions": "إبطال كل جلسات الحساب",
-  "auth.revokeSession": "إبطال جلسة واحدة",
-  // المستخدمون
-  "user.create": "إنشاء مستخدم",
-  "user.update": "تعديل مستخدم",
-  "user.delete": "حذف مستخدم",
-  "user.activate": "تفعيل مستخدم",
-  "user.deactivate": "تعطيل مستخدم",
-  "user.resetPassword": "إعادة تعيين كلمة مرور مستخدم",
-  "user.resetTwoFactor": "تصفير المصادقة الثنائية لمستخدم",
-  "user.revokeSessions": "إبطال كل جلسات مستخدم",
-  "user.revokeSession": "إبطال جلسة مستخدم واحدة",
-  "user.changePassword": "تغيير كلمة مرور المستخدم نفسه",
-  // الأدوار والصلاحيات
-  "role.create": "إنشاء دور مخصّص",
-  "role.update": "تعديل دور",
-  "role.activate": "تفعيل دور",
-  "role.deactivate": "تعطيل دور",
-  "role.delete": "حذف دور",
-  // الفروع
-  "branch.create": "إنشاء فرع",
-  "branch.update": "تعديل فرع",
-  // البيع والمرتجعات
-  "sale.create": "بيع",
-  "sale.pay": "تسديد فاتورة",
-  "sale.creditOverride": "تجاوز حدّ الائتمان",
-  "sale.creditOverride.rateLimited": "تجاوز ائتمان مرفوض — محاولات كثيرة",
-  "sale.creditOverride.fail": "فشل تجاوز حدّ الائتمان",
-  "sale.creditOverride.adminCrossBranch": "تجاوز ائتمان أدمن بين الفروع",
-  "sale.priceOverride": "تعديل سعر يدوي عند البيع",
-  "sale.openingNegative": "بيع بالسالب — وضع الافتتاح",
-  "sale.offlineReplay": "ترحيل بيع أوفلاين",
-  "return.create": "مرتجع",
-  // المشتريات
-  "purchase.createOrder": "أمر شراء",
-  "purchase.confirmOrder": "اعتماد أمر شراء",
-  "purchase.receive": "استلام مشتريات",
-  "purchase.settleUsdDirect": "تسوية مشتريات دولار مباشرة",
-  "purchase.cancelOrder": "إلغاء أمر شراء",
-  "purchaseReturn.create": "مرتجع مشتريات",
-  // المخزون
-  "inventory.transfer": "تحويل مخزون",
-  "inventory.transferBatch": "تحويل مخزون بالجملة",
-  "inventory.transferReceive": "استلام تحويل مخزون",
-  "inventory.transferCancel": "إلغاء تحويل مخزون",
-  "inventory.adjust": "تسوية مخزون",
-  "inventory.adjustRequest": "طلب تسوية مخزون",
-  "inventory.adjustApprove": "اعتماد تسوية مخزون",
-  "inventory.adjustReject": "رفض تسوية مخزون",
-  "inventory.movement": "حركة مخزون يدوية",
-  "inventory.setReorderThresholds": "ضبط حدود إعادة الطلب",
-  "inventory.createReorderDraft": "إنشاء مسوّدة إعادة طلب",
-  "inventory.setSeasonTarget": "ضبط هدف موسمي",
-  // الكاتالوج
-  "product.create": "إنشاء منتج",
-  "product.update": "تعديل منتج",
-  "product.delete": "حذف منتج",
-  "product.assignBarcode": "ربط باركود",
-  "product.reassignCategory": "نقل منتج لفئة أخرى",
-  "productUnit.addBarcodeAlias": "إضافة باركود بديل",
-  "productUnit.removeBarcodeAlias": "حذف باركود بديل",
-  "category.create": "إنشاء فئة",
-  "category.update": "تعديل فئة",
-  "category.delete": "حذف فئة",
-  "category.merge": "دمج فئتين",
-  "catalogAnomaly.markIntentional": "تمييز شذوذ سعر كمقصود",
-  "catalogAnomaly.markIgnored": "تجاهل شذوذ سعر",
-  "catalogAnomaly.clearOverride": "إلغاء تصنيف شذوذ سعر",
-  "catalogAnomaly.revertCostChange": "التراجع عن تغيير تكلفة",
-  // العملاء
-  "customer.create": "إنشاء عميل",
-  "customer.update": "تعديل عميل",
-  "customer.deactivate": "تعطيل عميل",
-  "customer.activate": "تفعيل عميل",
-  "customer.delete": "حذف عميل",
-  "customer.contractPrice.remove": "حذف سعر تعاقدي لعميل",
-  "customer.waConsent.set": "ضبط موافقة واتساب للعميل",
-  // الموردون
-  "supplier.create": "إنشاء مورّد",
-  "supplier.update": "تعديل مورّد",
-  "supplier.deactivate": "تعطيل مورّد",
-  "supplier.activate": "تفعيل مورّد",
-  "supplier.delete": "حذف مورّد",
-  // الورديات
-  "shift.open": "فتح وردية",
-  "shift.close": "إغلاق وردية",
-  "shift.cashDrop": "سحب نقدي من الوردية",
-  // المصاريف
-  "expense.create": "مصروف",
-  "expense.cancel": "إلغاء مصروف",
-  // خدمة العملاء / أوامر الشغل
-  "workOrder.create": "طلب خدمة",
-  "workOrder.assign": "إسناد طلب خدمة",
-  "workOrder.claim": "استلام طلب خدمة",
-  "workOrder.start": "بدء طلب خدمة",
-  "workOrder.markReady": "تجهيز طلب خدمة",
-  "workOrder.receptionCheckout": "تسليم استقبال",
-  "workOrder.deliver": "تسليم طلب خدمة",
-  "workOrder.cancel": "إلغاء طلب خدمة",
-  // عروض الأسعار
-  "quotation.create": "عرض سعر",
-  "quotation.update": "تعديل عرض سعر",
-  "quotation.setStatus": "تغيير حالة عرض",
-  "quotation.convert": "تحويل عرض لفاتورة",
-  // الاستيراد
-  "import.customers": "استيراد عملاء",
-  "import.suppliers": "استيراد موردين",
-  "import.products": "استيراد منتجات",
-  // السندات والخزينة
-  "voucher.approve": "اعتماد سند",
-  "voucher.reject": "رفض سند",
-  "voucher.cancel": "إلغاء سند",
-  "voucherCategory.create": "إنشاء تصنيف سندات",
-  "voucherCategory.update": "تعديل تصنيف سندات",
-  "voucherCategory.merge": "دمج تصنيفَي سندات",
-  "treasury.fund": "تمويل خزينة",
-  "treasury.handover.accept": "قبول تسليم عهدة خزينة",
-  "cashTransfer.send": "إرسال تحويل نقدي بين الفروع",
-  "cashTransfer.receive": "استلام تحويل نقدي بين الفروع",
-  "cashTransfer.cancel": "إلغاء تحويل نقدي بين الفروع",
-  "cardAccount.reconcile": "مطابقة حساب البطاقة/البنك",
-  // الأقساط
-  "installment.plan.create": "إنشاء خطة أقساط",
-  "installment.line.pay": "تحصيل قسط",
-  "installment.line.bounce": "ارتداد قسط",
-  "installment.plan.cancel": "إلغاء خطة أقساط",
-  // بضاعة الأمانة
-  "consignment.settlementCreate": "إنشاء تسوية أمانة",
-  // الصيرفة
-  "exchange.create": "إنشاء بيت صيرفة",
-  "exchange.update": "تعديل بيت صيرفة",
-  "exchange.setActive": "تفعيل/تعطيل بيت صيرفة",
-  "exchange.deposit": "إيداع صيرفة",
-  "exchange.withdraw": "سحب صيرفة",
-  "exchange.buyUsd": "شراء دولار",
-  "exchange.settle": "تسوية صيرفة",
-  "exchange.reverse": "عكس عملية صيرفة",
-  "exchange.approveDeposit": "اعتماد إيداع صيرفة",
-  // التوصيل
-  "delivery.party.create": "إنشاء جهة توصيل",
-  "delivery.party.update": "تعديل جهة توصيل",
-  "delivery.party.setActive": "تفعيل/تعطيل جهة توصيل",
-  "delivery.dispatch": "إرسال شحنة توصيل",
-  "delivery.remit": "توريد مستحقات توصيل",
-  "delivery.return": "إرجاع شحنة توصيل",
-  "delivery.settle": "تسوية توصيل",
-  "delivery.writeOff": "شطب توصيل",
-  "courier.confirmDelivery": "تأكيد تسليم مندوب",
-  "courier.failDelivery": "فشل تسليم مندوب",
-  // الائتمان
-  "creditApproval.create": "طلب تجاوز ائتمان",
-  "creditApproval.cancel": "إلغاء طلب تجاوز ائتمان",
-  // CRM والتسويق
-  "crm.campaign.create": "إنشاء حملة تسويقية",
-  "crm.campaign.transition": "تغيير حالة حملة",
-  "crm.couponProgram.create": "إنشاء برنامج كوبونات",
-  "crm.couponProgram.status": "تغيير حالة برنامج كوبونات",
-  "crm.coupon.issue": "إصدار كوبون",
-  "crm.coupon.void": "إلغاء كوبون",
-  "customerNote.create": "إضافة ملاحظة عميل",
-  "customerNote.update": "تعديل ملاحظة عميل",
-  "customerNote.resolve": "إغلاق ملاحظة عميل",
-  "customerNote.delete": "حذف ملاحظة عميل",
-  "contactPerson.create": "إضافة شخص تواصل",
-  "contactPerson.update": "تعديل شخص تواصل",
-  "contactPerson.setInactive": "تعطيل شخص تواصل",
-  // مركز واتساب
-  "conversation.sendTemplate": "إرسال قالب واتساب",
-  "conversation.linkCustomer": "ربط محادثة بعميل",
-  "broadcast.create": "إنشاء بثّ تسويقي",
-  "broadcast.launch": "إطلاق بثّ تسويقي",
-  "broadcast.approve": "اعتماد بثّ تسويقي",
-  "broadcast.pause": "إيقاف بثّ تسويقي مؤقّتاً",
-  "broadcast.cancel": "إلغاء بثّ تسويقي",
-  "broadcast.resume": "استئناف بثّ تسويقي",
-  "document.sendWhatsAppPdf": "إرسال مستند PDF عبر واتساب",
-  "integration.verify": "التحقّق من تكامل",
-  "integration.disable": "تعطيل تكامل",
-  "integration.enable": "تفعيل تكامل",
-  "integration.delete": "حذف تكامل",
-  "integration.syncTemplates": "مزامنة قوالب واتساب",
-  "waHubSettings.update": "تعديل إعدادات مركز واتساب",
-  // استوديو الصور
-  "imageStudio.updateSettings": "تعديل إعدادات استوديو الصور",
-  "imageStudio.verifyConnection": "التحقّق من اتصال استوديو الصور",
-  "imageStudio.updateAiSettings": "تعديل إعدادات الذكاء الاصطناعي للصور",
-  "imageStudio.verifyAiConnection": "التحقّق من اتصال الذكاء الاصطناعي",
-  // أجهزة الكشك والحضور
-  "kiosk.deviceLogin": "دخول جهاز كشك",
-  "kiosk.deviceLogin.failed": "فشل دخول جهاز كشك",
-  "kiosk.device.create": "إضافة جهاز كشك",
-  "kiosk.device.rotate": "تدوير مفتاح جهاز كشك",
-  "kiosk.device.delete": "حذف جهاز كشك",
-  "hrDevice.create": "إضافة جهاز حضور",
-  "hrDevice.update": "تعديل جهاز حضور",
-  "hrDevice.migrate": "ترحيل جهاز حضور",
-  "hrDevice.mapUser": "ربط بصمة بموظف",
-  "hrDevice.command": "أمر لجهاز حضور",
-  "hrDevice.approve": "اعتماد جهاز حضور",
-  "hrDevice.delete": "حذف جهاز حضور",
-  "hrDevice.processFolds": "معالجة بصمات الطابور",
-  "attendance.updateSettings": "تعديل إعدادات الحضور",
-  "attendance.record": "تسجيل حضور",
-  "attendance.recomputeRates": "إعادة احتساب أسعار الحضور",
-  // الموارد البشرية
-  "leave.create": "طلب إجازة",
-  "leave.decide": "البتّ في طلب إجازة",
-  "leave.cancel": "إلغاء إجازة",
-  "payroll.generate": "توليد مسيّر رواتب",
-  "payroll.updateItem": "تعديل بند راتب",
-  "payroll.approve": "اعتماد مسيّر رواتب",
-  "payroll.pay": "دفع رواتب",
-  "payroll.cancel": "إلغاء مسيّر رواتب",
-  "payroll.updateLegalSettings": "تعديل الإعدادات القانونية للرواتب",
-  "payroll.advanceGrant": "منح سلفة راتب",
-  "payroll.advanceCancel": "إلغاء سلفة راتب",
-  "employee.create": "إنشاء موظف",
-  "employee.linkAccount": "ربط موظف بحساب دخول",
-  "employee.unlinkAccount": "فكّ ربط موظف بحساب دخول",
-  "employee.update": "تعديل موظف",
-  "employee.setStatus": "تغيير حالة موظف",
-  "employee.delete": "حذف موظف",
-  // الأصول الثابتة
-  "asset.create": "إضافة أصل ثابت",
-  "asset.depreciation.post": "ترحيل استهلاك أصل",
-  "asset.update": "تعديل أصل ثابت",
-  "asset.handover": "تسليم عهدة أصل",
-  "asset.maintenance": "صيانة أصل",
-  "asset.return": "إرجاع أصل",
-  "asset.dispose": "استبعاد أصل",
-  "asset.document.add": "إرفاق مستند أصل",
-  "asset.document.delete": "حذف مستند أصل",
-  // الإنتاج (المطبعة)
-  "production.create": "أمر إنتاج",
-  "production.cancel": "إلغاء أمر إنتاج",
-  "production.recipe.create": "إنشاء وصفة إنتاج",
-  "production.recipe.update": "تعديل وصفة إنتاج",
-  "production.recipe.delete": "حذف وصفة إنتاج",
-  // تسعير الطباعة
-  "printPricing.updateSettings": "تعديل إعدادات تسعير الطباعة",
-  "printPricing.upsertFacePrice": "ضبط سعر وجه طباعة",
-  "printPricing.deleteFacePrice": "حذف سعر وجه طباعة",
-  "printPricing.createPaperUpcharge": "إضافة فرق سعر ورق",
-  "printPricing.updatePaperUpcharge": "تعديل فرق سعر ورق",
-  "printPricing.createWideMedia": "إضافة وسيط طباعة عريضة",
-  "printPricing.updateWideMedia": "تعديل وسيط طباعة عريضة",
-  "printPricing.createFinishing": "إضافة خدمة تشطيب",
-  "printPricing.updateFinishing": "تعديل خدمة تشطيب",
-  "printPos.sale": "بيع من كاشير الطباعة",
-  "printPos.creditOverride": "تجاوز ائتمان من كاشير الطباعة",
-  "printPos.priceOverride": "تعديل سعر يدوي من كاشير الطباعة",
-  // الفترات المحاسبية
-  "period.lock": "قفل فترة محاسبية",
-  "period.unlock": "فتح فترة محاسبية",
-  "yearEnd.close": "إقفال سنة مالية",
-  // الأهداف والعمولات
-  "commissions.planCreate": "إنشاء خطة عمولات",
-  "commissions.planUpdate": "تعديل خطة عمولات",
-  "commissions.planSetActive": "تفعيل/تعطيل خطة عمولات",
-  "commissions.assign": "إسناد خطة عمولات لموظف",
-  "commissions.endAssignment": "إنهاء إسناد خطة عمولات",
-  "commissions.targetsSave": "حفظ أهداف شهرية",
-  "commissions.targetsCopy": "نسخ أهداف من شهر سابق",
-  "commissions.runCompute": "احتساب تشغيلة عمولات",
-  "commissions.runApprove": "اعتماد تشغيلة عمولات",
-  "commissions.runUnapprove": "التراجع عن اعتماد تشغيلة عمولات",
-  "commissions.runDelete": "حذف تشغيلة عمولات",
-  // الباقات والعروض الترويجية
-  "bundle.setComponents": "ضبط مكوّنات باقة",
-  "promotion.create": "إنشاء عرض ترويجي",
-  "promotion.deactivate": "تعطيل عرض ترويجي",
-  "promotion.reactivate": "إعادة تفعيل عرض ترويجي",
-  "promotion.update": "تعديل عرض ترويجي",
-  "priceWave.apply": "تطبيق موجة تسعير",
-  // الحجوزات
-  "reservation.create": "إنشاء حجز",
-  "reservation.cancel": "إلغاء حجز",
-  "reservation.extend": "تمديد حجز",
-  "reservation.convert": "تحويل حجز لفاتورة",
-  // تذكيرات الذمم
-  "arReminder.sent": "إرسال تذكير ذمم مدينة",
-  "arReminder.sentViaApi": "إرسال تذكير ذمم مدينة (API)",
-  "arReminder.skipped": "تخطّي تذكير ذمم مدينة",
-  "apReminder.sent": "إرسال تذكير ذمم دائنة",
-  "apReminder.sentViaApi": "إرسال تذكير ذمم دائنة (API)",
-  "apReminder.skipped": "تخطّي تذكير ذمم دائنة",
-  // الجرد
-  "stocktake.portalAuth": "دخول بوّابة الجرد",
-  "stocktake.portalAuth.failed": "فشل دخول بوّابة الجرد",
-  "stocktake.count": "تسجيل عدّ جرد",
-  "stocktake.submitAssignment": "تسليم مهمّة جرد",
-  "stocktake.requestRecount": "طلب إعادة عدّ",
-  "stocktake.resolveConflict": "حسم تعارض جرد",
-  "stocktake.decide": "قرار جرد (تسوية/إبقاء)",
-  "stocktake.approveItems": "اعتماد مرحلي لمنتجات الجرد",
-  "stocktake.reopenItemReview": "إلغاء اعتماد مرحلي وإعادة فتح منتج الجرد",
-  "stocktake.firstSign": "توقيع أول على الجرد",
-  "stocktake.approve": "اعتماد الجرد",
-  "stocktake.forceReview": "إجبار مراجعة الجرد",
-  "stocktake.cancel": "إلغاء جلسة جرد",
-  "stocktake.regeneratePin": "تجديد رمز بوّابة الجرد",
-  "stocktake.addWorker": "إضافة عامل جرد",
-  "stocktake.removeWorker": "إزالة عامل جرد مع حفظ العدّات",
-  // المتجر الإلكتروني
-  "store.order.setStatus": "تغيير حالة طلب المتجر",
-  "store.order.dispatch": "إرسال طلب المتجر لمندوب",
-  "store.banner.create": "إضافة بانر متجر",
-  "store.banner.update": "تعديل بانر متجر",
-  "store.banner.delete": "حذف بانر متجر",
-  "store.settings.update": "تعديل إعدادات المتجر",
-  "store.category.create": "إنشاء فئة متجر",
-  "store.category.update": "تعديل فئة متجر",
-  "store.category.delete": "حذف فئة متجر",
-  "store.category.visibility": "تغيير ظهور فئة متجر",
-  "store.category.reorder": "إعادة ترتيب فئات المتجر",
-  "store.category.assignProducts": "إسناد منتجات لفئة متجر",
-  "store.catalog.featured": "تمييز منتج في المتجر",
-  "store.catalog.visibility": "تغيير ظهور منتج في المتجر",
-  "store.catalog.stockRequest": "طلب توفّر منتج في المتجر",
-  "store.catalog.image": "تعديل صورة منتج في المتجر",
-  "store.promotion.create": "إنشاء عرض متجر",
-  "store.promotion.deactivate": "تعطيل عرض متجر",
-  // النظام
-  "system.backup": "نسخة احتياطية",
-  "system.backup.delete": "حذف نسخة احتياطية",
-  "system.restore.begin": "بدء استعادة نسخة احتياطية",
-  "system.restore": "استعادة نسخة احتياطية",
-  "system.restore.upload.begin": "بدء رفع نسخة للاستعادة",
-  "system.restore.upload": "رفع نسخة للاستعادة",
-  "system.reset.begin": "بدء تصفير النظام",
-  "system.reset": "تصفير النظام",
-  "system.taxSettings.update": "تعديل إعدادات الضريبة",
-  // المهام
-  "task.create": "إنشاء مهمّة",
-  "task.claim": "استلام مهمّة",
-  "task.setWaiting": "تعليق مهمّة (بانتظار)",
-  "task.resume": "استئناف مهمّة",
-  "task.resolve": "إنهاء مهمّة",
-  "task.comment": "تعليق على مهمّة",
-  "task.assign": "إسناد مهمّة",
-  "task.reopen": "إعادة فتح مهمّة",
-  "task.cancel": "إلغاء مهمّة",
-  // الإشعارات
-  "push.subscribed": "الاشتراك بالإشعارات",
-  "push.unsubscribed": "إلغاء الاشتراك بالإشعارات",
-};
-
-const ENTITY_AR: Record<string, string> = {
-  accounting: "المحاسبة", accountingEntry: "قيد محاسبي", announcements: "الإعلانات", approval: "اعتماد", auth: "الهوية والجلسات", branch: "فرع", branches: "الفروع",
-  cardAccount: "حساب البطاقة", catalog: "المنتجات", commission: "عمولة", custody: "عهدة", customer: "عميل", customers: "العملاء", delivery: "التوصيل",
-  expense: "مصروف", expenses: "المصاريف", exchange: "الصيرفة", goodsReceipt: "إيصال استلام", inventory: "المخزون", invoice: "فاتورة",
-  invoices: "الفواتير", journalEntry: "قيد يومية", lead: "عميل محتمل", opportunity: "فرصة بيع", payroll: "الرواتب", product: "منتج", productVariant: "صنف منتج",
-  purchase: "مشتريات", purchaseOrder: "أمر شراء", purchaseRequisition: "طلب شراء داخلي", purchaseReturn: "مرتجع شراء", purchases: "المشتريات",
-  reports: "التقارير", return: "مرتجع", role: "دور وصلاحيات", sale: "مبيعات", saleReturn: "مرتجع بيع", shift: "وردية", shifts: "الورديات",
-  stocktake: "الجرد", supplier: "مورّد", supplierInvoice: "فاتورة مورّد", supplierPayment: "سداد مورّد", system: "النظام", task: "مهمّة", tasks: "المهام", treasury: "الخزينة",
-  user: "مستخدم", users: "المستخدمون", voucher: "سند", workOrder: "طلب خدمة", workOrders: "طلبات الخدمة",
-};
-const RPC_VERB_AR: Record<string, string> = {
-  acknowledge: "تأكيد الاطلاع", approve: "اعتماد", assign: "إسناد", cancel: "إلغاء", close: "إغلاق",
-  collect: "تحصيل", complete: "إكمال", create: "إنشاء", delete: "حذف", import: "استيراد", markRead: "تحديد كمقروء",
-  open: "فتح", pay: "تسديد", receive: "استلام", reject: "رفض", remove: "إزالة", restore: "استعادة",
-  reverse: "عكس", save: "حفظ", send: "إرسال", setActive: "تغيير حالة التفعيل", settle: "تسوية",
-  submit: "إرسال للمراجعة", sync: "مزامنة", update: "تعديل",
-};
-function entityLabel(type: string): string {
-  return ENTITY_AR[type] ?? type.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[._-]+/g, " ");
-}
-/** ترجمة فعل — يشمل تلقائياً كل حركة جديدة يلتقطها العقد العام rpc.module.method. */
-function actionLabel(a: string): string {
-  if (a.startsWith("rpc.")) {
-    const parts = a.slice(4).split(".").filter(Boolean);
-    const moduleKey = parts[0] ?? "operation";
-    const method = parts.at(-1) ?? "mutation";
-    const verb = RPC_VERB_AR[method] ?? method.replace(/([a-z])([A-Z])/g, "$1 $2");
-    return `${verb} — ${entityLabel(moduleKey)}`;
-  }
-  return ACTION_AR[a] ?? a.replace(/\./g, " › ");
-}
-
-// أعمدة تصدير Excel — مشتركة بين زرّ التصدير (تُغذّى بكل النتائج المطابقة للفلاتر).
-function exportColumns() {
+export function exportColumns() {
   return [
-    { key: "createdAt", header: "التاريخ والوقت", map: (r: AuditRow) => dt(r.createdAt as unknown as string) },
-    { key: "userName", header: "المستخدم", map: (r: AuditRow) => r.userName ?? (r.userId ? `مستخدم #${r.userId}` : "") },
-    { key: "action", header: "الفعل", map: (r: AuditRow) => actionLabel(r.action) },
-    { key: "entityType", header: "الكيان", map: (r: AuditRow) => entityLabel(r.entityType) },
-    { key: "entityId", header: "المعرّف", map: (r: AuditRow) => r.entityId ?? "" },
-    { key: "branchName", header: "الفرع", map: (r: AuditRow) => r.branchName ?? (r.branchId ? `فرع #${r.branchId}` : "") },
-    { key: "outcome", header: "النتيجة", map: (r: AuditRow) => {
-      const outcome = auditOperationMeta(r).outcome;
-      return outcome === "FAILURE" ? "فشلت" : outcome === "SUCCESS" ? "نجحت" : "غير موثّقة";
-    } },
-    { key: "screenPath", header: "الشاشة المبلّغ عنها", map: (r: AuditRow) => r.screenPath ?? auditOperationMeta(r).screenPath ?? "" },
-    { key: "oldValue", header: "القيمة القديمة", map: (r: AuditRow) => jsonStr(r.oldValue) },
-    { key: "newValue", header: "القيمة الجديدة", map: (r: AuditRow) => jsonStr(r.newValue) },
-    { key: "ipAddress", header: "IP", map: (r: AuditRow) => r.ipAddress ?? "" },
+    { key: "createdAt", header: "التاريخ والوقت", map: (r: AuditRow) => fmtAuditDateTime(r.createdAt as unknown as string) },
+    {
+      key: "actor",
+      header: "من قام",
+      map: (r: AuditRow) => actorLabel(resolveEffectiveAuditActor(r, auditOperationMeta(r))),
+    },
+    { key: "category", header: "القسم الإداري", map: (r: AuditRow) => resolveAuditCategoryAr(r.action, r.entityType) },
+    {
+      key: "action",
+      header: "ماذا فعل",
+      map: (r: AuditRow) => {
+        const meta = auditOperationMeta(r);
+        return resolveAuditActionAr(r.action, resolveEffectiveAuditOutcome(r, meta), r.newValue);
+      },
+    },
+    {
+      key: "subject",
+      header: "على ماذا",
+      map: (r: AuditRow) =>
+        (r.resolvedTarget ?? resolveAuditEntityAr(r.entityType, r.entityId, r.action, r.resolvedRefs)).fullLabelAr,
+    },
+    {
+      key: "outcome",
+      header: "النتيجة",
+      map: (r: AuditRow) => outcomeStatusText(resolveEffectiveAuditOutcome(r, auditOperationMeta(r))),
+    },
+    {
+      key: "change",
+      header: "بيان العملية والتغييرات",
+      map: (r: AuditRow) => {
+        const meta = auditOperationMeta(r);
+        return summarizeAuditChangeAr(r.oldValue, r.newValue, {
+          action: r.action,
+          entityType: r.entityType,
+          outcome: resolveEffectiveAuditOutcome(r, meta),
+          operation: r.operation,
+          resolvedRefs: r.resolvedRefs,
+          maxSummaryFields: 8,
+        });
+      },
+    },
+    {
+      key: "screenPath",
+      header: "النافذة",
+      map: (r: AuditRow) => {
+        const meta = auditOperationMeta(r);
+        const actor = resolveEffectiveAuditActor(r, meta);
+        return resolveScreenPathAr(r.screenPath ?? meta.screenPath, actor.source, r.action);
+      },
+    },
+    {
+      key: "branchName",
+      header: "الفرع",
+      map: (r: AuditRow) => {
+        const actor = resolveEffectiveAuditActor(r, auditOperationMeta(r));
+        return resolveEffectiveBranchAr(r, actor.source);
+      },
+    },
+    { key: "ipAddress", header: "عنوان الجهاز IP", map: (r: AuditRow) => r.ipAddress ?? "" },
+    { key: "requestId", header: "معرّف الطلب التقني", map: (r: AuditRow) => auditOperationMeta(r).requestId ?? "" },
   ];
-}
-
-function dt(d: string | Date | null | undefined): string {
-  return fmtDateTime(d);
-}
-
-function jsonStr(v: unknown): string {
-  if (v == null) return "";
-  if (typeof v === "string") return v;
-  try {
-    return JSON.stringify(v);
-  } catch {
-    return String(v);
-  }
-}
-
-function auditFieldLabel(key: string): string {
-  switch (key) {
-    case "supplierId": return "المورّد";
-    case "purchaseOrderId": return "أمر الشراء";
-    case "poNumber": return "رقم أمر الشراء";
-    case "items": return "الأصناف";
-    case "total": return "الإجمالي";
-    case "usdTotal": return "الإجمالي ($)";
-    case "agreedCurrency": return "العملة";
-    case "agreedRate": return "سعر الصرف";
-    case "shippingCost": return "الشحن";
-    case "customsCost": return "الكمرك";
-    case "status": return "الحالة";
-    case "requestStatus": return "حالة الطلب";
-    case "reason": return "السبب";
-    case "amount": return "المبلغ";
-    case "settlementType": return "التسوية";
-    default: return key;
-  }
-}
-
-// عرض مختصر لقيمة JSON — يستخرج أبرز ٤ مفاتيح بمسميات عربية لتبقى الخلية مقروءة.
-function shortValue(v: unknown): string {
-  if (v == null) return "";
-  if (typeof v !== "object") return String(v);
-  try {
-    const entries = Object.entries(v as Record<string, unknown>).filter(([key]) => !key.startsWith("_")).slice(0, 4);
-    return entries.map(([k, val]) => `${auditFieldLabel(k)}: ${jsonStr(val)}`).join(" · ");
-  } catch {
-    return jsonStr(v);
-  }
 }
 
 export default function AuditLogs() {
   const utils = trpc.useUtils();
+  const [selectedRow, setSelectedRow] = useState<AuditRow | null>(null);
 
-  // فلاتر الشاشة محفوظة في الرابط (useUrlFilters) — نمط Users.tsx نفسه: تعيش مع فتح التفاصيل
-  // والرجوع، وقابلة للمشاركة. كل القيم نصوص، نشتقّ الأنواع الفعلية أدناه.
   const [f, setF, resetF] = useUrlFilters({
-    action: "", entityType: "", entityId: "", screenPath: "", userId: "", branchId: "", from: "", to: "", page: "0",
+    scope: "operational",
+    outcome: "",
+    q: "",
+    action: "",
+    entityType: "",
+    entityId: "",
+    screenPath: "",
+    userId: "",
+    branchId: "",
+    from: "",
+    to: "",
+    page: "0",
   });
+
+  const [searchDraft, setSearchDraft] = useState(f.q);
+  useEffect(() => {
+    setSearchDraft(f.q);
+  }, [f.q]);
+  const debouncedSearch = useDebouncedValue(searchDraft.trim(), 250);
+  useEffect(() => {
+    if (debouncedSearch !== f.q) {
+      setF({ q: debouncedSearch, page: "0" });
+    }
+  }, [debouncedSearch, f.q, setF]);
+
+  const rawScope: AuditScope =
+    f.scope === "all" || f.scope === "automation" || f.scope === "operational"
+      ? f.scope
+      : "operational";
+  // إن اختار المستخدم فعلاً آلياً صريحاً (system.job.*) مع بقاء النطاق الافتراضي، نوسّع النطاق تلقائياً كي لا تختفي النتائج.
+  const effectiveScope: AuditScope =
+    rawScope === "operational" && f.action.startsWith("system.job.") ? "all" : rawScope;
+  const outcomeFilter: AuditOutcomeFilter =
+    f.outcome === "SUCCESS" || f.outcome === "FAILURE" || f.outcome === "UNKNOWN" ? f.outcome : "";
+
   const userId = f.userId ? Number(f.userId) : undefined;
   const branchId = f.branchId ? Number(f.branchId) : undefined;
   const page = Number(f.page) || 0;
   const limit = 50;
+
   function setPage(updater: number | ((p: number) => number)) {
     const next = typeof updater === "function" ? updater(page) : updater;
     setF({ page: String(Math.max(0, next)) });
   }
 
-  // مدخلات الفلترة المشتركة (بلا limit/offset) — للاستعلام وللتصدير الشامل، فلا يخالف المُصدَّر ما
-  // على الشاشة.
   const filterInput = useMemo(
     () => ({
+      scope: effectiveScope,
+      outcome: outcomeFilter || undefined,
+      q: debouncedSearch || undefined,
       action: f.action || undefined,
       entityType: f.entityType || undefined,
       entityId: f.entityId.trim() || undefined,
@@ -530,7 +206,7 @@ export default function AuditLogs() {
       from: f.from || undefined,
       to: f.to || undefined,
     }),
-    [f.action, f.entityType, f.entityId, f.screenPath, userId, branchId, f.from, f.to],
+    [effectiveScope, outcomeFilter, debouncedSearch, f.action, f.entityType, f.entityId, f.screenPath, userId, branchId, f.from, f.to],
   );
 
   const facets = trpc.audit.facets.useQuery();
@@ -538,12 +214,84 @@ export default function AuditLogs() {
   const list = trpc.audit.list.useQuery({ ...filterInput, limit, offset: page * limit });
   const rows = list.data?.rows ?? [];
   const total = list.data?.total ?? 0;
-  const activeFilterCount = [f.action, f.entityType, f.entityId, f.screenPath, f.userId, f.branchId, f.from, f.to].filter(Boolean).length;
 
-  // طباعة A4 بهوية المستند بدل window.print() الذي كان يطبع الشاشة كما تُرى (شريط الأدوات
-  // والفلاتر والقائمة الجانبية) بلا ترويسةٍ ولا فلاترَ موثَّقة. الصفوف هي المعروضة نفسها
-  // (صفحة الخادم الحالية) بلا استعلامٍ جديد — والنطاق مُعلَنٌ في الرأس كي لا يظنّ القارئ أنّ
-  // الورقة تحمل كل المطابقات.
+  const activeFilterCount = [
+    rawScope !== "operational" ? rawScope : "",
+    outcomeFilter,
+    f.action,
+    f.entityType,
+    f.entityId.trim(),
+    f.screenPath.trim(),
+    f.userId,
+    f.branchId,
+    f.from,
+    f.to,
+  ].filter(Boolean).length;
+
+  const sortedActionOptions = useMemo(() => {
+    const codes = facets.data?.actions ?? [];
+    const labelCounts = new Map<string, number>();
+    const rawItems = codes.map((code) => {
+      const label = resolveAuditActionAr(code);
+      labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
+      return { code, label, category: resolveAuditCategoryAr(code) };
+    });
+    return rawItems
+      .map((item) => ({
+        code: item.code,
+        display: (labelCounts.get(item.label) ?? 0) > 1 ? `${item.label} (${item.category})` : item.label,
+      }))
+      .sort((a, b) => a.display.localeCompare(b.display, "ar"));
+  }, [facets.data?.actions]);
+
+  const sortedEntityOptions = useMemo(() => {
+    const types = facets.data?.entityTypes ?? [];
+    const labelCounts = new Map<string, number>();
+    const items = types.map((type) => {
+      const label = resolveAuditEntityAr(type).typeLabelAr;
+      labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
+      return { type, label };
+    });
+    return items
+      .map((item) => ({
+        type: item.type,
+        display: item.label,
+      }))
+      .sort((a, b) => a.display.localeCompare(b.display, "ar"));
+  }, [facets.data?.entityTypes]);
+
+  const screenOptions = useMemo(() => {
+    const current = f.screenPath.trim();
+    if (!current || CANONICAL_SCREEN_OPTIONS.some((opt) => opt.path === current)) {
+      return CANONICAL_SCREEN_OPTIONS;
+    }
+    return [{ path: current, label: resolveScreenPathAr(current) }, ...CANONICAL_SCREEN_OPTIONS];
+  }, [f.screenPath]);
+
+  async function fetchAllAuditRowsByCursor(): Promise<AuditRow[]> {
+    const collected: AuditRow[] = [];
+    let cursor: number | undefined = undefined;
+    while (collected.length < EXPORT_MAX_ROWS) {
+      const batchLen = Math.min(EXPORT_BATCH_SIZE, EXPORT_MAX_ROWS - collected.length);
+      const res = await utils.audit.list.fetch({
+        ...filterInput,
+        limit: batchLen,
+        cursor,
+      });
+      const pageRows = (res.rows ?? []) as AuditRow[];
+      if (pageRows.length === 0) break;
+      collected.push(...pageRows);
+      if (!res.hasMore || res.nextCursor == null) break;
+      cursor = Number(res.nextCursor);
+    }
+    if (collected.length >= EXPORT_MAX_ROWS && total > EXPORT_MAX_ROWS) {
+      notify.warn(
+        `تم تصدير أحدث ${EXPORT_MAX_ROWS.toLocaleString("ar-IQ-u-nu-latn")} سجل مطابق — ضيّق الفترة الزمنية لتصدير دفعات أقدم.`,
+      );
+    }
+    return collected;
+  }
+
   function printAuditLog() {
     const branchName = (branches.data ?? []).find((b) => String(b.id) === f.branchId)?.name;
     const userName = (facets.data?.users ?? []).find((u) => String(u.id) === f.userId)?.name;
@@ -552,51 +300,47 @@ export default function AuditLogs() {
       orientation: "landscape",
       headerExtra: [
         { label: "النطاق", value: `الصفحة المعروضة — ${rows.length.toLocaleString("ar-IQ-u-nu-latn")} من ${total.toLocaleString("ar-IQ-u-nu-latn")}` },
+        { label: "تصنيف السجلات", value: scopeDescriptionAr(effectiveScope) },
+        { label: "النتيجة", value: outcomeFilterLabelAr(outcomeFilter) },
         { label: "الفترة", value: f.from || f.to ? `${f.from || "البداية"} — ${f.to || "اليوم"}` : "كل الفترات" },
         { label: "الفرع", value: branchName ?? (f.branchId ? `فرع #${f.branchId}` : "كل الفروع") },
         { label: "المستخدم", value: userName ?? (f.userId ? `#${f.userId}` : "كل المستخدمين") },
-        { label: "الفعل", value: f.action ? actionLabel(f.action) : "كل الأفعال" },
-        { label: "الكيان", value: f.entityType ? entityLabel(f.entityType) : "كل الكيانات" },
-        // فلترا النصّ الحرّ يُذكَران **حين يكونان مضبوطَين فقط**: سطرٌ غائبٌ = بلا تضييق.
-        // إسقاطُهما دائماً كان يُنتج ورقةً تقول «كل الكيانات» بينما الصفوف مقصورةٌ على مستندٍ
-        // واحدٍ أو شاشةٍ واحدة — وهي أخطرُ ما يكون في مستندٍ يُقرأ دليلاً.
+        { label: "الفعل", value: f.action ? resolveAuditActionAr(f.action) : "كل الأفعال" },
+        { label: "الكيان", value: f.entityType ? resolveAuditEntityAr(f.entityType).typeLabelAr : "كل الكيانات" },
+        ...(debouncedSearch ? [{ label: "البحث", value: debouncedSearch }] : []),
         ...(f.entityId.trim() ? [{ label: "معرّف الكيان", value: f.entityId.trim() }] : []),
-        ...(f.screenPath.trim() ? [{ label: "مسار الشاشة", value: f.screenPath.trim() }] : []),
+        ...(f.screenPath.trim() ? [{ label: "النافذة", value: resolveScreenPathAr(f.screenPath.trim()) }] : []),
       ],
       columns: [
-        { key: "at", label: "متى" },
-        { key: "actor", label: "من قام" },
-        { key: "action", label: "ماذا فعل" },
-        { key: "subject", label: "على ماذا" },
-        // عمودُ الشاشة الأوّل — وهو جوهرُ سجلّ التدقيق: ماذا كانت القيمة وماذا صارت.
-        // إسقاطُه يُنتج ورقةً تقول «من فعل ماذا» ولا تقول **ما الذي تغيّر** ⇒ مستندٌ لا يصلح
-        // دليلاً. النصّ هو نصُّ الخليّة حرفياً (`shortValue` نفسها، بلا اقتطاعٍ إضافي).
-        { key: "change", label: "تفاصيل التغيير" },
-        { key: "branch", label: "الفرع" },
-        { key: "outcome", label: "النتيجة", align: "center" },
-        { key: "screenPath", label: "الشاشة المبلّغ عنها" },
-        { key: "ip", label: "عنوان الجهاز IP" },
+        { key: "at", label: "متى", width: "118px" },
+        { key: "actor", label: "من قام", width: "118px" },
+        { key: "action", label: "ماذا فعل", width: "155px" },
+        { key: "subject", label: "على ماذا", width: "148px" },
+        { key: "outcome", label: "النتيجة", width: "74px", align: "center" },
+        { key: "change", label: "بيان العملية والتغييرات" },
+        { key: "screenPath", label: "النافذة", width: "125px" },
+        { key: "branch", label: "الفرع", width: "88px" },
       ],
       rows: rows.map((r) => {
         const meta = auditOperationMeta(r);
+        const outcome = resolveEffectiveAuditOutcome(r, meta);
+        const actor = resolveEffectiveAuditActor(r, meta);
+        const target = r.resolvedTarget ?? resolveAuditEntityAr(r.entityType, r.entityId, r.action, r.resolvedRefs);
         return {
-          at: dt(r.createdAt as unknown as string),
-          actor: r.userName ?? (r.userId ? `#${r.userId}` : (meta.actor?.label ?? "هوية غير مؤكدة")),
-          action: `${meta.outcome === "FAILURE" ? "محاولة فاشلة — " : ""}${actionLabel(r.action)}`,
-          subject: `${entityLabel(r.entityType)}${r.entityId ? ` #${r.entityId}` : ""}`,
-          // نفسُ اشتقاق خليّة «تفاصيل التغيير» على الشاشة حرفياً (سطر بسطر) — لا صياغةٌ ثانية تنجرف.
-          change:
-            r.oldValue && r.newValue
-              ? `قديم: ${shortValue(r.oldValue)} ← جديد: ${shortValue(r.newValue)}`
-              : r.newValue
-                ? shortValue(r.newValue)
-                : r.oldValue
-                  ? `قديم: ${shortValue(r.oldValue)}`
-                  : "لا تفاصيل إضافية",
-          branch: r.branchName ?? (r.branchId ? `فرع #${r.branchId}` : "غير محدد"),
-          outcome: meta.outcome === "FAILURE" ? "فشلت" : meta.outcome === "SUCCESS" ? "نجحت" : "غير موثّقة",
-          screenPath: r.screenPath ?? meta.screenPath ?? "غير موثّقة",
-          ip: r.ipAddress ?? "غير متاح",
+          at: fmtAuditDateTime(r.createdAt as unknown as string),
+          actor: actorLabel(actor),
+          action: resolveAuditActionAr(r.action, outcome, r.newValue),
+          subject: target.fullLabelAr,
+          outcome: outcomeStatusText(outcome),
+          change: summarizeAuditChangeAr(r.oldValue, r.newValue, {
+            action: r.action,
+            entityType: r.entityType,
+            outcome,
+            operation: r.operation,
+            resolvedRefs: r.resolvedRefs,
+          }),
+          screenPath: resolveScreenPathAr(r.screenPath ?? meta.screenPath, actor.source, r.action),
+          branch: resolveEffectiveBranchAr(r, actor.source),
         };
       }),
       emptyText: "لا سجلّات مطابقة.",
@@ -605,46 +349,130 @@ export default function AuditLogs() {
 
   const columns = useMemo<ColumnDef<AuditRow, unknown>[]>(() => [
     {
-      id: "change", header: "تفاصيل التغيير", accessorFn: (row) => shortValue(row.newValue ?? row.oldValue),
+      id: "outcome",
+      header: "النتيجة",
+      accessorFn: (row) => outcomeStatusText(resolveEffectiveAuditOutcome(row, auditOperationMeta(row))),
+      cell: ({ row }) => {
+        const outcome = resolveEffectiveAuditOutcome(row.original, auditOperationMeta(row.original));
+        if (outcome === "FAILURE") {
+          return (
+            <span className="inline-flex items-center gap-1 rounded-full border border-[var(--sem-danger)]/35 bg-[var(--sem-danger-bg)] px-2 py-0.5 text-xs font-bold text-[var(--sem-danger)]">
+              <AlertTriangle aria-hidden className="size-3" /> فشلت
+            </span>
+          );
+        }
+        if (outcome === "SUCCESS") {
+          return (
+            <span className="inline-flex items-center gap-1 rounded-full border border-[var(--sem-pos)]/35 bg-[var(--sem-pos-bg)] px-2 py-0.5 text-xs font-bold text-[var(--sem-pos)]">
+              <CheckCircle2 aria-hidden className="size-3" /> نجحت
+            </span>
+          );
+        }
+        return (
+          <span
+            className="inline-flex items-center gap-1 rounded-full border bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground"
+            title="عملية مسجّلة قبل تفعيل حقل النتيجة التفصيلي"
+          >
+            <Clock3 aria-hidden className="size-3" /> مسجّلة
+          </span>
+        );
+      },
+      enableSorting: false,
+      meta: { kind: "text", align: "center" },
+    },
+    {
+      id: "change",
+      header: "بيان العملية والتغييرات",
+      accessorFn: (row) => {
+        const meta = auditOperationMeta(row);
+        return summarizeAuditChangeAr(row.oldValue, row.newValue, {
+          action: row.action,
+          entityType: row.entityType,
+          outcome: resolveEffectiveAuditOutcome(row, meta),
+          operation: row.operation,
+          resolvedRefs: row.resolvedRefs,
+        });
+      },
       cell: ({ row }) => {
         const record = row.original;
-        const detail = record.oldValue && record.newValue
-          ? `قديم: ${shortValue(record.oldValue)} ← جديد: ${shortValue(record.newValue)}`
-          : record.newValue ? shortValue(record.newValue) : record.oldValue ? `قديم: ${shortValue(record.oldValue)}` : "لا تفاصيل إضافية";
-        const fullTitle = record.oldValue || record.newValue
-          ? `قديم: ${jsonStr(record.oldValue)}\nجديد: ${jsonStr(record.newValue)}` : detail;
-        return <span className="block max-w-80 whitespace-normal text-xs text-muted-foreground [overflow-wrap:anywhere]" title={fullTitle}>{detail}</span>;
+        const meta = auditOperationMeta(record);
+        const outcome = resolveEffectiveAuditOutcome(record, meta);
+        const summary = summarizeAuditChangeAr(record.oldValue, record.newValue, {
+          action: record.action,
+          entityType: record.entityType,
+          outcome,
+          operation: record.operation,
+          resolvedRefs: record.resolvedRefs,
+        });
+        return (
+          <span
+            className={cn(
+              "block max-w-72 whitespace-normal text-xs leading-relaxed [overflow-wrap:anywhere]",
+              outcome === "FAILURE" ? "font-medium text-[var(--sem-danger)]" : "text-foreground/85",
+            )}
+            title="اضغط على الصف لعرض بطاقة التحقيق وجدول المقارنة الكامل"
+          >
+            {summary}
+          </span>
+        );
       },
-      enableSorting: false, meta: { kind: "text", width: "wide", wrap: true },
+      enableSorting: false,
+      meta: { kind: "text", width: "wide", wrap: true },
     },
     {
-      accessorKey: "branchName", header: "الفرع",
-      cell: ({ row }) => row.original.branchName ?? (row.original.branchId ? `فرع #${row.original.branchId}` : "غير محدد"),
-      enableSorting: false, meta: { kind: "text" },
-    },
-    {
-      id: "outcome", header: "النتيجة", accessorFn: (row) => auditOperationMeta(row).outcome ?? "UNKNOWN",
+      id: "screenPath",
+      header: "النافذة",
+      accessorFn: (row) => {
+        const meta = auditOperationMeta(row);
+        const actor = resolveEffectiveAuditActor(row, meta);
+        return resolveScreenPathAr(row.screenPath ?? meta.screenPath, actor.source, row.action);
+      },
       cell: ({ row }) => {
-        const outcome = auditOperationMeta(row.original).outcome;
-        return outcome === "FAILURE"
-          ? <span className="font-medium text-destructive">فشلت</span>
-          : outcome === "SUCCESS"
-            ? <span className="font-medium text-money-positive">نجحت</span>
-            : <span className="font-medium text-muted-foreground">غير موثّقة</span>;
+        const record = row.original;
+        const meta = auditOperationMeta(record);
+        const actor = resolveEffectiveAuditActor(record, meta);
+        const rawPath = record.screenPath ?? meta.screenPath ?? null;
+        const labelAr = resolveScreenPathAr(rawPath, actor.source, record.action);
+        const isUnrecorded = !rawPath && actor.source !== "system" && actor.source !== "device" && !record.action.startsWith("system.job.");
+        return (
+          <span
+            className={cn(
+              "block max-w-44 whitespace-normal text-xs leading-snug",
+              isUnrecorded ? "text-muted-foreground" : "font-medium text-foreground",
+            )}
+            title={rawPath ? `${labelAr} (${rawPath})` : labelAr}
+          >
+            {labelAr}
+          </span>
+        );
       },
-      enableSorting: false, meta: { kind: "status", align: "center" },
+      enableSorting: false,
+      meta: { kind: "text", wrap: true },
     },
     {
-      id: "screenPath", header: "الشاشة المبلّغ عنها", accessorFn: (row) => row.screenPath ?? auditOperationMeta(row).screenPath ?? "",
+      id: "branchName",
+      header: "الفرع",
+      accessorFn: (row) => resolveEffectiveBranchAr(row, resolveEffectiveAuditActor(row, auditOperationMeta(row)).source),
       cell: ({ row }) => {
-        const path = row.original.screenPath ?? auditOperationMeta(row.original).screenPath;
-        return path ? <bdi dir="ltr" className="text-sm">{path}</bdi> : <span className="text-sm text-muted-foreground">غير موثّقة</span>;
+        const record = row.original;
+        const actor = resolveEffectiveAuditActor(record, auditOperationMeta(record));
+        const label = resolveEffectiveBranchAr(record, actor.source);
+        return (
+          <span className={cn("text-xs", record.branchName ? "font-medium text-foreground" : "text-muted-foreground")}>
+            {label}
+          </span>
+        );
       },
-      enableSorting: false, meta: { kind: "code", width: "wide" },
+      enableSorting: false,
+      meta: { kind: "text" },
     },
     {
-      accessorKey: "ipAddress", header: "عنوان الجهاز IP", cell: ({ row }) => row.original.ipAddress ?? "غير متاح",
-      enableSorting: false, meta: { kind: "code" },
+      id: "ipAddress",
+      accessorKey: "ipAddress",
+      header: "عنوان الجهاز IP",
+      cell: ({ row }) => row.original.ipAddress ?? "غير متاح",
+      enableSorting: false,
+      meta: { kind: "code" },
     },
   ], []);
 
@@ -652,20 +480,80 @@ export default function AuditLogs() {
     mode: "columns" as const,
     getOperation: (row: AuditRow) => {
       const meta = auditOperationMeta(row);
-      const failed = meta.outcome === "FAILURE";
+      const outcome = resolveEffectiveAuditOutcome(row, meta);
+      const actor = resolveEffectiveAuditActor(row, meta);
+      const target = row.resolvedTarget ?? resolveAuditEntityAr(row.entityType, row.entityId, row.action, row.resolvedRefs);
       return {
-        actor: row.userId != null
-          ? { userId: Number(row.userId), name: row.userName, source: "user" as const }
-          : meta.actor?.source
-            ? { name: meta.actor.label, source: meta.actor.source }
-            : row.action.startsWith("system.") ? { source: "system" as const } : { name: "هوية غير مؤكدة", source: "legacy" as const },
-        action: { code: row.action, label: `${failed ? "محاولة فاشلة — " : ""}${actionLabel(row.action)}` },
-        subject: { type: row.entityType, label: entityLabel(row.entityType), id: row.entityId },
+        actor,
+        action: {
+          code: row.action,
+          label: resolveAuditActionAr(row.action, outcome, row.newValue),
+          category: resolveAuditCategoryAr(row.action, row.entityType),
+        },
+        subject: {
+          type: row.entityType,
+          label: target.typeLabelAr,
+          id: row.entityId,
+          displayId: target.displayId,
+          fullLabel: target.fullLabelAr,
+          href: target.defaultHref,
+        },
         at: row.createdAt,
+        atFormatted: fmtAuditDateTime(row.createdAt as unknown as string),
       };
     },
-    labels: { actor: "من قام", action: "ماذا فعل", subject: "على ماذا", time: "متى" },
+    labels: { time: "متى", actor: "من قام", action: "ماذا فعل", subject: "على ماذا" },
   }), []);
+
+  const isOperationalPill = effectiveScope === "operational" && outcomeFilter === "";
+  const isFailuresPill = outcomeFilter === "FAILURE";
+  const isAutomationPill = effectiveScope === "automation" && outcomeFilter === "";
+  const isAllPill = effectiveScope === "all" && outcomeFilter === "";
+
+  const quickScopePills = (
+    <div className="flex flex-wrap items-center gap-1" role="group" aria-label="تصفية سريعة لسجل التدقيق">
+      <Button
+        type="button"
+        size="sm"
+        variant={isOperationalPill ? "default" : "outline"}
+        className="h-8 gap-1.5 text-xs"
+        onClick={() => setF({ scope: "operational", outcome: "", page: "0" })}
+      >
+        <Users aria-hidden className="size-3.5" />
+        حركات الموظفين والعمليات
+      </Button>
+      <Button
+        type="button"
+        size="sm"
+        variant={isFailuresPill ? "destructive" : "outline"}
+        className="h-8 gap-1.5 text-xs"
+        onClick={() => setF({ scope: "all", outcome: "FAILURE", page: "0" })}
+      >
+        <AlertTriangle aria-hidden className="size-3.5" />
+        المحاولات الفاشلة والمرفوضة
+      </Button>
+      <Button
+        type="button"
+        size="sm"
+        variant={isAutomationPill ? "default" : "outline"}
+        className="h-8 gap-1.5 text-xs"
+        onClick={() => setF({ scope: "automation", outcome: "", page: "0" })}
+      >
+        <Bot aria-hidden className="size-3.5" />
+        المهام الآلية للنظام
+      </Button>
+      <Button
+        type="button"
+        size="sm"
+        variant={isAllPill ? "default" : "outline"}
+        className="h-8 gap-1.5 text-xs"
+        onClick={() => setF({ scope: "all", outcome: "", page: "0" })}
+      >
+        <Layers aria-hidden className="size-3.5" />
+        كل السجلات
+      </Button>
+    </div>
+  );
 
   return (
     <div className="space-y-4">
@@ -676,19 +564,59 @@ export default function AuditLogs() {
             pageTitle
             count={total}
             loading={list.isLoading}
+            search={{
+              value: searchDraft,
+              onChange: (v) => setSearchDraft(v),
+              placeholder: "ابحث باسم الموظف، نوع العملية بالعربية، رقم المستند، أو عنوان IP...",
+              ariaLabel: "بحث في سجل التدقيق",
+            }}
+            quickFilters={quickScopePills}
             filters={
               <>
+                <FilterField label="تصنيف السجلات">
+                  <AppSelect
+                    size="sm"
+                    value={effectiveScope}
+                    onValueChange={(v) => { setF({ scope: v, page: "0" }); }}
+                    aria-label="تصنيف السجلات"
+                    className="h-8 w-full"
+                  >
+                    <option value="operational">حركات الموظفين والعمليات</option>
+                    <option value="automation">المهام الآلية للنظام</option>
+                    <option value="all">كل السجلات (شامل المهام الآلية)</option>
+                  </AppSelect>
+                </FilterField>
+                <FilterField label="النتيجة">
+                  <AppSelect
+                    size="sm"
+                    value={outcomeFilter || "ALL"}
+                    onValueChange={(v) => { setF({ outcome: v === "ALL" ? "" : v, page: "0" }); }}
+                    aria-label="النتيجة"
+                    className="h-8 w-full"
+                  >
+                    <option value="ALL">كل النتائج</option>
+                    <option value="SUCCESS">نجحت فقط</option>
+                    <option value="FAILURE">محاولة فاشلة أو مرفوضة</option>
+                    <option value="UNKNOWN">مسجّلة تاريخياً (قبل توثيق النتيجة)</option>
+                  </AppSelect>
+                </FilterField>
                 <FilterField label="الفعل">
                   <AppSelect
                     size="sm"
                     value={f.action || "ALL"}
-                    onValueChange={(v) => { setF({ action: v === "ALL" ? "" : v }); setPage(0); }}
+                    onValueChange={(v) => {
+                      const nextAction = v === "ALL" ? "" : v;
+                      const nextScope = nextAction.startsWith("system.job.") && rawScope === "operational" ? "all" : rawScope;
+                      setF({ action: nextAction, scope: nextScope, page: "0" });
+                    }}
                     aria-label="الفعل"
-                    className="h-8 w-auto min-w-36"
+                    searchable
+                    searchPlaceholder="ابحث في الأفعال بالعربية..."
+                    className="h-8 w-full"
                   >
                     <option value="ALL">كل الأفعال</option>
-                    {(facets.data?.actions ?? []).map((a) => (
-                      <option key={a} value={a}>{actionLabel(a)}</option>
+                    {sortedActionOptions.map((item) => (
+                      <option key={item.code} value={item.code}>{item.display}</option>
                     ))}
                   </AppSelect>
                 </FilterField>
@@ -696,49 +624,56 @@ export default function AuditLogs() {
                   <AppSelect
                     size="sm"
                     value={f.entityType || "ALL"}
-                    onValueChange={(v) => { setF({ entityType: v === "ALL" ? "" : v }); setPage(0); }}
-                    aria-label="نوع الكيان" searchable searchPlaceholder="ابحث عن كيان..."
-                    className="h-8 w-auto min-w-32"
+                    onValueChange={(v) => { setF({ entityType: v === "ALL" ? "" : v, page: "0" }); }}
+                    aria-label="نوع الكيان"
+                    searchable
+                    searchPlaceholder="ابحث عن كيان بالعربية..."
+                    className="h-8 w-full"
                   >
                     <option value="ALL">كل الكيانات</option>
-                    {(facets.data?.entityTypes ?? []).map((t) => (
-                      <option key={t} value={t}>{entityLabel(t)}</option>
+                    {sortedEntityOptions.map((item) => (
+                      <option key={item.type} value={item.type}>{item.display}</option>
                     ))}
                   </AppSelect>
                 </FilterField>
                 <FilterField label="معرّف الهدف">
                   <UnifiedSearchInput
                     value={f.entityId}
-                    onChange={(v) => { setF({ entityId: v }); setPage(0); }}
+                    onChange={(v) => { setF({ entityId: v, page: "0" }); }}
                     placeholder="رقم السجل"
                     barcode={false}
                     debounceMs={0}
                     size="compact"
-                    className="w-32"
+                    className="w-full"
                     dir="ltr"
                     aria-label="معرّف الهدف"
                   />
                 </FilterField>
-                <FilterField label="الشاشة المبلّغ عنها">
-                  <UnifiedSearchInput
-                    value={f.screenPath}
-                    onChange={(v) => { setF({ screenPath: v }); setPage(0); }}
-                    placeholder="/مسار-الشاشة"
-                    barcode={false}
-                    debounceMs={0}
-                    size="compact"
-                    className="w-40"
-                    dir="ltr"
-                    aria-label="مسار الشاشة"
-                  />
+                <FilterField label="النافذة">
+                  <AppSelect
+                    size="sm"
+                    value={f.screenPath || "ALL"}
+                    onValueChange={(v) => { setF({ screenPath: v === "ALL" ? "" : v, page: "0" }); }}
+                    aria-label="النافذة"
+                    searchable
+                    searchPlaceholder="ابحث عن نافذة بالعربية..."
+                    className="h-8 w-full"
+                  >
+                    <option value="ALL">كل النوافذ</option>
+                    {screenOptions.map((opt) => (
+                      <option key={opt.path} value={opt.path}>{opt.label}</option>
+                    ))}
+                  </AppSelect>
                 </FilterField>
                 <FilterField label="المستخدم">
                   <AppSelect
                     size="sm"
                     value={f.userId || "ALL"}
-                    onValueChange={(v) => { setF({ userId: v === "ALL" ? "" : v }); setPage(0); }}
-                    aria-label="المستخدم" searchable searchPlaceholder="ابحث عن مستخدم..."
-                    className="h-8 w-auto min-w-32"
+                    onValueChange={(v) => { setF({ userId: v === "ALL" ? "" : v, page: "0" }); }}
+                    aria-label="المستخدم"
+                    searchable
+                    searchPlaceholder="ابحث عن مستخدم..."
+                    className="h-8 w-full"
                   >
                     <option value="ALL">كل المستخدمين</option>
                     {(facets.data?.users ?? []).map((u) => (
@@ -750,9 +685,9 @@ export default function AuditLogs() {
                   <AppSelect
                     size="sm"
                     value={f.branchId || "ALL"}
-                    onValueChange={(v) => { setF({ branchId: v === "ALL" ? "" : v }); setPage(0); }}
+                    onValueChange={(v) => { setF({ branchId: v === "ALL" ? "" : v, page: "0" }); }}
                     aria-label="الفرع"
-                    className="h-8 w-auto min-w-28"
+                    className="h-8 w-full"
                   >
                     <option value="ALL">كل الفروع</option>
                     {(branches.data ?? []).map((b) => (
@@ -762,22 +697,31 @@ export default function AuditLogs() {
                 </FilterField>
                 <FilterField label="من تاريخ">
                   <Input
-                    type="date" dir="ltr" value={f.from}
-                    onChange={(e) => { setF({ from: e.target.value }); setPage(0); }}
-                    className="h-8 w-36" aria-label="من تاريخ"
+                    type="date"
+                    dir="ltr"
+                    value={f.from}
+                    onChange={(e) => { setF({ from: e.target.value, page: "0" }); }}
+                    className="h-8 w-full"
+                    aria-label="من تاريخ"
                   />
                 </FilterField>
                 <FilterField label="إلى تاريخ">
                   <Input
-                    type="date" dir="ltr" value={f.to}
-                    onChange={(e) => { setF({ to: e.target.value }); setPage(0); }}
-                    className="h-8 w-36" aria-label="إلى تاريخ"
+                    type="date"
+                    dir="ltr"
+                    value={f.to}
+                    onChange={(e) => { setF({ to: e.target.value, page: "0" }); }}
+                    className="h-8 w-full"
+                    aria-label="إلى تاريخ"
                   />
                 </FilterField>
               </>
             }
             activeFilterCount={activeFilterCount}
-            onResetFilters={() => { resetF(); setPage(0); }}
+            onResetFilters={() => {
+              setSearchDraft("");
+              resetF();
+            }}
             onRefresh={() => void list.refetch()}
             refreshing={list.isFetching}
             onPrint={printAuditLog}
@@ -786,15 +730,7 @@ export default function AuditLogs() {
               rows,
               formats: ["xlsx", "csv"],
               columns: exportColumns(),
-              // تصدير كل السجلّات المطابقة للفلاتر (لا الصفحة المعروضة فقط) — نفس filterInput حتماً.
-              fetchAll: () =>
-                fetchAllPaged<AuditRow>(
-                  (offset, lim) =>
-                    utils.audit.list
-                      .fetch({ ...filterInput, limit: lim, offset })
-                      .then((r) => ({ rows: (r.rows ?? []) as AuditRow[], total: r.total })),
-                  { pageSize: 200 },
-                ),
+              fetchAll: fetchAllAuditRowsByCursor,
             }}
           />
         </CardHeader>
@@ -803,17 +739,63 @@ export default function AuditLogs() {
             columns={columns}
             data={rows}
             operation={operation}
+            defaultColumnVisibility={{ ipAddress: false }}
             searchable={false}
+            externalFiltersActive={activeFilterCount > 0 || Boolean(debouncedSearch)}
             loading={list.isLoading}
             errorState={{ isError: list.isError, message: "تعذّر تحميل سجلّ التدقيق.", onRetry: () => void list.refetch() }}
             emptyText="لا سجلّات مطابقة."
-            viewKey="audit-log"
+            viewKey="audit-log-v2"
             getRowId={(row) => String(row.id)}
-            serverPagination={{ page, onPageChange: setPage, pageSize: limit, total }}
+            onRowClick={(row) => setSelectedRow(row)}
+            getRowClassName={(row) =>
+              resolveEffectiveAuditOutcome(row, auditOperationMeta(row)) === "FAILURE"
+                ? "bg-[var(--sem-danger-bg)]/45"
+                : undefined
+            }
+            serverPagination={{
+              page,
+              onPageChange: setPage,
+              pageSize: limit,
+              total,
+              isFetching: list.isFetching,
+            }}
           />
         </CardContent>
       </Card>
 
+      <AuditForensicDrawer
+        row={selectedRow}
+        onClose={() => setSelectedRow(null)}
+        onFilterEntity={(entityType, entityId) => {
+          setSearchDraft("");
+          setF({
+            scope: "all",
+            outcome: "",
+            action: "",
+            screenPath: "",
+            userId: "",
+            q: "",
+            entityType,
+            entityId,
+            page: "0",
+          });
+        }}
+        onFilterUser={(uid) => {
+          setSearchDraft("");
+          setF({
+            scope: "all",
+            outcome: "",
+            action: "",
+            entityType: "",
+            entityId: "",
+            screenPath: "",
+            q: "",
+            userId: String(uid),
+            page: "0",
+          });
+        }}
+      />
     </div>
   );
 }

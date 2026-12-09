@@ -7,6 +7,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { and, eq } from "drizzle-orm";
 import { employeePenalties, payrollItems, payrollRuns } from "../../drizzle/schema";
+import { noteIdempotentAuditReplay } from "../services/ambientAuditContext";
 import { logAudit } from "../services/auditService";
 import { createAppNotification } from "../services/appNotificationService";
 import { actorSuffix } from "@shared/notificationActorLabel";
@@ -373,6 +374,7 @@ export const payrollRouter = router({
         },
       );
       if (!run.replayed) await logAudit(ctx, { action: "payroll.approve", entityType: "payrollRun", entityId: input.id, newValue: { period: run?.period, approvedBy: ctx.user.id } });
+      else noteIdempotentAuditReplay();
       if (!run.replayed && run?.period) await notifyPayrollUsers(input.id, run.period, "approved", ctx.user.name);
       return run;
     }),
@@ -419,6 +421,8 @@ export const payrollRouter = router({
             itemIds: input.itemIds ?? null,
           },
         });
+      } else {
+        noteIdempotentAuditReplay();
       }
       if (!run.replayed && run?.period) {
         const notifyFilter =
@@ -469,6 +473,7 @@ export const payrollRouter = router({
         entityId: result.eventId,
         newValue: { originalEventId: input.accountingEventId, receiptId: result.receiptId ?? null, reason: input.reason },
       });
+      else noteIdempotentAuditReplay();
       return result;
     }),
 
@@ -536,6 +541,7 @@ export const payrollRouter = router({
         entityId: Number(result.id),
         newValue: { kind: input.kind, amount: input.amount, payingBranchId },
       });
+      else noteIdempotentAuditReplay();
       return result;
     }),
 
@@ -549,6 +555,7 @@ export const payrollRouter = router({
         isOwner: !!ctx.user.isOwner,
       });
       if (!result.replayed) await logAudit(ctx, { action: "payroll.remittance.approve", entityType: "payrollRemittanceRequest", entityId: input.id });
+      else noteIdempotentAuditReplay();
       return result;
     }),
 
@@ -562,6 +569,7 @@ export const payrollRouter = router({
         isOwner: !!ctx.user.isOwner,
       });
       if (!result.replayed) await logAudit(ctx, { action: "payroll.remittance.reject", entityType: "payrollRemittanceRequest", entityId: input.id, newValue: { reason: input.reason } });
+      else noteIdempotentAuditReplay();
       return result;
     }),
 
@@ -583,6 +591,7 @@ export const payrollRouter = router({
         isOwner: !!ctx.user.isOwner,
       });
       if (!result.replayed) await logAudit(ctx, { action: "payroll.remittance.pay", entityType: "payrollRemittanceRequest", entityId: input.requestId, newValue: { receiptId: result.receiptId } });
+      else noteIdempotentAuditReplay();
       return result;
     }),
 
@@ -605,6 +614,7 @@ export const payrollRouter = router({
         isOwner: !!ctx.user.isOwner,
       }, input);
       if (!result.replayed) await logAudit(ctx, { action: "payroll.remittance.return", entityType: "payrollRemittanceRequest", entityId: input.requestId, newValue: { receiptId: result.receiptId, reason: input.reason } });
+      else noteIdempotentAuditReplay();
       return result;
     }),
 
@@ -787,6 +797,7 @@ export const payrollRouter = router({
           amount: input.amount,
         },
       });
+      else noteIdempotentAuditReplay();
       return result;
     }),
 
@@ -805,6 +816,7 @@ export const payrollRouter = router({
         entityId: Number(result.id),
         newValue: { originalRequestId: input.originalRequestId },
       });
+      else noteIdempotentAuditReplay();
       return result;
     }),
 
@@ -823,6 +835,7 @@ export const payrollRouter = router({
         entityId: input.id,
         newValue: { receiptId: result.receiptId, accountingEntryId: result.accountingEntryId },
       });
+      else noteIdempotentAuditReplay();
       return result;
     }),
 
@@ -841,6 +854,7 @@ export const payrollRouter = router({
         entityId: input.id,
         newValue: { reason: input.reason },
       });
+      else noteIdempotentAuditReplay();
       return result;
     }),
 

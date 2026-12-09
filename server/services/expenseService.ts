@@ -39,6 +39,7 @@ import type {
 } from "@shared/financialProvenance";
 import { computeProvenanceReconciliation } from "@shared/financialProvenance";
 import { localDayStart } from "./dateRange";
+import { logAuditTx } from "./auditService";
 import { getDb, type Tx } from "../db";
 import { escLike } from "../lib/sqlLike";
 import { applyMovement, applyValuedInboundMovement, convertToBaseQuantity } from "./inventoryService";
@@ -496,15 +497,17 @@ async function insertExpenseAudit(
   oldValue: unknown,
   newValue: unknown,
 ) {
-  await tx.insert(auditLogs).values({
-    userId: actor.userId,
-    branchId,
-    action,
-    entityType: "expense",
-    entityId: String(expenseId),
-    oldValue,
-    newValue,
-  });
+  await logAuditTx(
+    tx,
+    { userId: actor.userId, branchId },
+    {
+      action,
+      entityType: "expense",
+      entityId: String(expenseId),
+      oldValue,
+      newValue,
+    },
+  );
 }
 
 /** صرف من المخزون (نثرية/تلف): يُخصَم بالكلفة عبر applyMovement + قيد INTERNAL_USE/WASTAGE — بلا receipt ولا صندوق. */

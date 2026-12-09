@@ -135,6 +135,7 @@ export const countPortalRouter = router({
             action: "stocktake.portalAuth.failed",
             entityType: "stocktake",
             entityId: null,
+            outcome: "FAILURE",
             newValue: { sessionCode: input.sessionCode, reason: e.code },
           });
         }

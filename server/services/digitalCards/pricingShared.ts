@@ -16,7 +16,7 @@ import {
 import type { DB, Tx } from "../../db";
 import { money, toDbMoney } from "../money";
 import type { Actor } from "../tx";
-import { redactAuditValue } from "../auditService";
+import { logAuditTx } from "../auditService";
 import { computeSellPrice, type PricingMode } from "./pricingCalc";
 
 export interface SheetScope {
@@ -58,14 +58,16 @@ export async function auditLog(
   entityId: number,
   details: unknown,
 ): Promise<void> {
-  await tx.insert(auditLogs).values({
-    userId: actor.userId,
-    branchId: actor.branchId,
-    action,
-    entityType: "digitalPriceBatch",
-    entityId: String(entityId),
-    newValue: redactAuditValue(details),
-  });
+  await logAuditTx(
+    tx,
+    { userId: actor.userId, branchId: actor.branchId },
+    {
+      action,
+      entityType: "digitalPriceBatch",
+      entityId: String(entityId),
+      newValue: details,
+    },
+  );
 }
 
 export async function latestBigChangeApproval(tx: Tx, batchId: number) {

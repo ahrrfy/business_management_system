@@ -11,7 +11,6 @@ import {
 import { and, asc, desc, eq, getTableColumns, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/mysql-core";
 import {
-  auditLogs,
   invoices,
   externalPaymentAttempts,
   idempotencyKeys,
@@ -22,6 +21,7 @@ import {
   shifts,
   users,
 } from "../../../drizzle/schema";
+import { logAuditTx } from "../auditService";
 import { isDeadInvoice, invoiceRemaining } from "@shared/predicates";
 import { appErrorMessage } from "@shared/errors";
 import type { SalesControlType } from "@shared/salesControl";
@@ -655,12 +655,17 @@ export async function requestSalesControl(
           const [request] = await tx.select().from(salesControlRequests).where(eq(salesControlRequests.id, id));
           await recordExchangeTx(tx, request, snapshot, corrected, payload, actor);
         }
-        await tx.insert(auditLogs).values({
-          userId: actor.userId, branchId: Number(invoice.branchId), action: "sale.reissue",
-          entityType: "invoice", entityId: String(input.invoiceId),
-          oldValue: { invoiceId: input.invoiceId, snapshotHash },
-          newValue: { ...corrected, requestId: id, reason, execution: unpaid ? "UNPAID_DIRECT" : "PAID_DIRECT", paidAmount: invoice.paidAmount },
-        });
+        await logAuditTx(
+          tx,
+          { userId: actor.userId, branchId: Number(invoice.branchId) },
+          {
+            action: "sale.reissue",
+            entityType: "invoice",
+            entityId: String(input.invoiceId),
+            oldValue: { invoiceId: input.invoiceId, snapshotHash },
+            newValue: { ...corrected, requestId: id, reason, execution: unpaid ? "UNPAID_DIRECT" : "PAID_DIRECT", paidAmount: invoice.paidAmount },
+          },
+        );
         return { id, requestKey, invoiceId: input.invoiceId, branchId: Number(invoice.branchId),
           requestType: input.requestType, status: "APPROVED" as const, payloadHash, snapshotHash,
           reason, requestedBy: actor.userId, resultInvoiceId: corrected.correctedInvoiceId,
@@ -1112,15 +1117,17 @@ export async function releaseSalesCorrectionPaymentClaim(
       });
     }
     await clearCorrectionPaymentClaimsTx(tx, requestId, Number(claim.refId));
-    await tx.insert(auditLogs).values({
-      userId: actor.userId,
-      branchId: Number(request.branchId),
-      action: "sales.correctionPaymentClaim.released",
-      entityType: "salesControlRequest",
-      entityId: String(requestId),
-      oldValue: { reviewerId: Number(claim.refId), state: "CLAIMED" },
-      newValue: { state: "RELEASED", confirmation },
-    });
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: Number(request.branchId) },
+      {
+        action: "sales.correctionPaymentClaim.released",
+        entityType: "salesControlRequest",
+        entityId: String(requestId),
+        oldValue: { reviewerId: Number(claim.refId), state: "CLAIMED" },
+        newValue: { state: "RELEASED", confirmation },
+      },
+    );
     return { released: true as const, replayed: false as const };
   }, { gate: "NONE" });
 }
@@ -1357,12 +1364,17 @@ export async function approveSalesControlRequest(
       }, effectiveActor);
       effect = corrected;
       resultInvoiceId = corrected.correctedInvoiceId;
-      await tx.insert(auditLogs).values({
-        userId: actor.userId, branchId: Number(request.branchId), action: "sale.reissue",
-        entityType: "invoice", entityId: String(request.invoiceId),
-        oldValue: { invoiceId: Number(request.invoiceId), snapshotHash: request.snapshotHash },
-        newValue: { ...corrected, requestId, reason: request.reason, execution: "GOVERNED_APPROVAL" },
-      });
+      await logAuditTx(
+        tx,
+        { userId: actor.userId, branchId: Number(request.branchId) },
+        {
+          action: "sale.reissue",
+          entityType: "invoice",
+          entityId: String(request.invoiceId),
+          oldValue: { invoiceId: Number(request.invoiceId), snapshotHash: request.snapshotHash },
+          newValue: { ...corrected, requestId, reason: request.reason, execution: "GOVERNED_APPROVAL" },
+        },
+      );
       if (request.requestType === "SALES_EXCHANGE") {
         exchangeCommandId = await recordExchangeTx(
           tx,

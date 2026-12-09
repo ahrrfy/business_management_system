@@ -1,7 +1,8 @@
 import { appErrorMessage } from "../../../shared/errors";
 import { TRPCError } from "@trpc/server";
 import { eq } from "drizzle-orm";
-import { digitalSaleIntents, externalPaymentAttempts, auditLogs, shifts } from "../../../drizzle/schema";
+import { digitalSaleIntents, externalPaymentAttempts, shifts } from "../../../drizzle/schema";
+import { logAuditTx } from "../auditService";
 import type { Tx } from "../../db";
 import { extractInsertId } from "../../lib/insertId";
 import { money, toDbMoney } from "../money";
@@ -95,7 +96,15 @@ export async function closeRejectedDigitalSale(tx: Tx, input: PrepareInput, acto
       sourceType:input.sourceType,sourcePayload:input.sourcePayload,regularLines:[],expectedSubtotal:"0.00",
       noAdmissionClosed:{reason:rejection,confirmedNoPaymentBy:actor.userId,closedAt:expiresAt.toISOString()}}});
   const intentId=extractInsertId(inserted);
-  await tx.insert(auditLogs).values({userId:actor.userId,action:"digitalCards.admission.closedWithoutPayment",entityType:"digitalSaleIntent",entityId:String(intentId),
-    branchId:input.branchId,newValue:{reason:rejection,confirmedNoPayment:true,clientRequestId:input.clientRequestId}});
+  await logAuditTx(
+    tx,
+    { userId: actor.userId, branchId: input.branchId },
+    {
+      action: "digitalCards.admission.closedWithoutPayment",
+      entityType: "digitalSaleIntent",
+      entityId: String(intentId),
+      newValue: { reason: rejection, confirmedNoPayment: true, clientRequestId: input.clientRequestId },
+    },
+  );
   return {intentId,replay:false,expiresAt};
 }

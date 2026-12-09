@@ -1,5 +1,6 @@
 import { and, eq, like, or } from "drizzle-orm";
 import { accountingEntries, auditLogs, digitalSaleDetails, invoiceItems, invoices } from "../../../drizzle/schema";
+import { logAuditTx } from "../auditService";
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "../../../shared/errors";
 import type { Actor } from "../tx";
@@ -54,7 +55,7 @@ export async function allocatedReturnRounding(tx:Tx,invoice:{id:number;cashRound
      const share=boundary.minus(assigned);assigned=boundary;
      return {id:i.id,quantity:i.baseQuantity,returnedBefore:i.returnedBaseQuantity,rounding:toDbMoney(share),total:i.total};
    })};
-   if(mode==="WRITE")await tx.insert(auditLogs).values({userId:actor.userId,branchId:actor.branchId,action:"invoice.return.roundingAllocation.v1",entityType:"invoiceRoundingAllocation",entityId:String(invoice.id),newValue:plan});
+   if(mode==="WRITE")await logAuditTx(tx,{userId:actor.userId,branchId:actor.branchId},{action:"invoice.return.roundingAllocation.v1",entityType:"invoiceRoundingAllocation",entityId:String(invoice.id),newValue:plan,preserveFullStructure:true});
  }
  if(plan.version!==1 || !money(plan.original).eq(invoice.cashRoundingAdjustment!) || !Array.isArray(plan.lines))invalidRounding();
  let released=money(0);let selected=money(0);

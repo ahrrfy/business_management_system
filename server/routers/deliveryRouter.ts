@@ -98,7 +98,10 @@ const deliveryWriteOffInput = z
 function actorOf(ctx: { user: { id: number; branchId?: number | null; role?: string } }) {
   return {
     userId: ctx.user.id,
-    branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : undefined,
+    branchId:
+      ctx.user.branchId != null && Number(ctx.user.branchId) > 0
+        ? Number(ctx.user.branchId)
+        : undefined,
     role: ctx.user.role,
   };
 }
