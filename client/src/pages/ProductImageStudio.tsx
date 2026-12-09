@@ -13,6 +13,7 @@ import { StudioContinuousWorkflow } from "@/components/product-studio/StudioCont
 import { StudioAdminReviewPanel } from "@/components/product-studio/StudioAdminReviewPanel";
 import { StudioTempPhotographerCard } from "@/components/product-studio/StudioTempPhotographerCard";
 import { StudioStandaloneImageManagerCard } from "@/components/product-studio/StudioStandaloneImageManagerCard";
+import { StudioStorageHygieneCard } from "@/components/product-studio/StudioStorageHygieneCard";
 import { StudioImageExportPanel } from "@/components/product-studio/StudioImageExportPanel";
 import { trpc } from "@/lib/trpc";
 import { useOperationPermission } from "@/hooks/useOperationPermission";
@@ -88,6 +89,8 @@ export default function ProductImageStudio({
             "productStudio.bulkApproveStudioTasks",
             "productStudio.managerImages",
             "productStudio.listTemporaryStudioPhotographers",
+            "productStudio.storageHygieneStatus",
+            "productStudio.purgeLegacyOriginals",
           ].includes(operation.path) &&
           operationDecision(user, operation.path).allowed,
       );
@@ -249,6 +252,7 @@ export default function ProductImageStudio({
             data-testid="tab-content-library"
             className="space-y-4"
           >
+            <StudioStorageHygieneCard />
             <StudioStandaloneImageManagerCard />
           </TabsContent>
         )}

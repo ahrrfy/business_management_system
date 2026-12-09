@@ -32,6 +32,8 @@ export const STUDIO_MANAGER_OPERATIONS = new Set([
   "productStudio.listTemporaryStudioPhotographers",
   "productStudio.createTemporaryStudioPhotographer",
   "productStudio.revokeTemporaryStudioPhotographer",
+  "productStudio.storageHygieneStatus",
+  "productStudio.purgeLegacyOriginals",
 ]);
 
 function forbiddenStudioOperation(): TRPCError {

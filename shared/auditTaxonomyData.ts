@@ -22,6 +22,7 @@ export const AUDIT_SYSTEM_JOB_AR: Readonly<Record<string, string>> = {
 };
 
 export const AUDIT_ENTITY_AR: Readonly<Record<string, string>> = {
+  "productStudioStorage": "تخزين صور استوديو المنتجات",
   "accounting": "المحاسبة",
   "accountingEntry": "قيد محاسبي",
   "announcements": "إعلانات الموظفين",
@@ -399,6 +400,8 @@ export const AUDIT_ENTITY_AR: Readonly<Record<string, string>> = {
 };
 
 export const AUDIT_ACTION_AR: Readonly<Record<string, string>> = {
+  "productStudio.purgeLegacyOriginals": "تطهير الصور الأصلية القديمة غير المعدّلة من الاستوديو",
+  "rpc.productStudio.purgeLegacyOriginals": "تطهير الصور الأصلية القديمة غير المعدّلة من الاستوديو",
   "system.backup.download": "تحميل نسخة احتياطية كاملة لقاعدة البيانات",
   "productStudio.exportImages": "تصدير أرشيف صور استوديو المنتجات (ملف مضغوط)",
   "recruitment.downloadCv": "تحميل السيرة الذاتية لمتقدّم توظيف",

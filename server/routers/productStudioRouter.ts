@@ -23,6 +23,8 @@ import {
   releaseLock,
   bulkApproveStudioTasks,
   bulkRejectStudioTasks,
+  getStudioStorageHygieneStatus,
+  purgeLegacyStudioOriginals,
   type ProductStudioActor,
 } from "../services/productStudioService";
 import { deleteProductImage, listProductImagesForManager, reorderProductImages, setPrimaryProductImage } from "../services/productStudioImageManager";
@@ -212,4 +214,9 @@ export const productStudioRouter = router({
       }),
     )
     .mutation(({ ctx, input }) => bulkRejectStudioTasks(actor(ctx, "productStudio.bulkRejectStudioTasks"), input)),
+  storageHygieneStatus: productStudioManagerProcedure
+    .query(({ ctx }) => getStudioStorageHygieneStatus(actor(ctx, "productStudio.storageHygieneStatus"))),
+  purgeLegacyOriginals: productStudioManagerProcedure
+    .input(z.object({ batchLimit: z.number().int().min(1).max(1000).default(250) }).optional())
+    .mutation(({ ctx, input }) => purgeLegacyStudioOriginals(actor(ctx, "productStudio.purgeLegacyOriginals"), input)),
 });

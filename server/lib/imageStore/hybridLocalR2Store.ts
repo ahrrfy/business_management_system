@@ -21,7 +21,9 @@ import {
   productImages,
 } from "../../../drizzle/schema";
 import { classifyR2Failure, ImageStoreClientAbortError } from "./resilience";
+import { isLegacyRawStudioOriginalKey } from "./tenantNamespace";
 import type { ImageStore, ImageStoreReadOptions, ObjectHead, PutResult } from "./types";
+import { isR2LockedOrDeniedError } from "./unlockedDelete";
 
 export const COLD_MIRROR_CADENCE_SECONDS = 6 * 3600;
 const MAX_HYBRID_OBJECT_BYTES = 25 * 1024 * 1024;
@@ -532,6 +534,50 @@ export class HybridLocalR2ImageStore implements ImageStore {
     await this.tryExecuteOutboxEntry(delEntry);
   }
 
+  async deleteIfUnlocked(key: string): Promise<"DELETED" | "LOCKED_OR_DENIED"> {
+    assertSafeHybridKey(key);
+    const [entries, directPending] = await Promise.all([
+      this.listOutboxEntries(),
+      this.hasDirectPendingUploadForKey(key),
+    ]);
+    const hasPendingUpload =
+      directPending ||
+      entries.some((e) => e.key === key && e.status === "PENDING_UPLOAD");
+    if (hasPendingUpload) {
+      throw Object.assign(
+        new Error("HybridLocalR2ImageStore: رفض حذف ملف محلي له عملية رفع معلّقة في الطابور."),
+        { code: "PENDING_UPLOAD" },
+      );
+    }
+
+    let remoteOutcome: "DELETED" | "LOCKED_OR_DENIED";
+    try {
+      remoteOutcome = this.remote.deleteIfUnlocked
+        ? await this.remote.deleteIfUnlocked(key)
+        : (await this.remote.delete(key), "DELETED" as const);
+    } catch (err) {
+      if (isR2LockedOrDeniedError(err)) {
+        return "LOCKED_OR_DENIED";
+      }
+      throw err;
+    }
+
+    if (remoteOutcome === "LOCKED_OR_DENIED") {
+      return "LOCKED_OR_DENIED";
+    }
+
+    const primaryPath = this.resolveSafeUnder(this.objectsRoot, key);
+    await fs.unlink(primaryPath).catch(() => {});
+    const deleteOpId = computeStableOpId("DELETE", key, null);
+    await Promise.all([
+      fs.unlink(this.outboxFilePath(deleteOpId)).catch(() => {}),
+      ...entries
+        .filter((e) => (e.operation === "PUT" || e.operation === "DELETE") && e.key === key)
+        .map((e) => fs.unlink(this.outboxFilePath(e.opId)).catch(() => {})),
+    ]);
+    return "DELETED";
+  }
+
   /**
    * تنظيف الملفات المؤقتة أو الكاش المتقادم المزامَن فقط — لا يحذف أبداً أي ملف مرتبط بطابور
    * `PENDING_UPLOAD` أو `FAILED_PERMANENT` أو مذكور في مجموعة المفاتيح المحمية لقاعدة البيانات!
@@ -721,8 +767,11 @@ export class HybridLocalR2ImageStore implements ImageStore {
           bytes: r.bytes != null ? Number(r.bytes) : null,
         });
       }
-      if (r.originalKey && !expected.has(String(r.originalKey))) {
-        expected.set(String(r.originalKey), { sha256: null, bytes: null });
+      if (r.originalKey) {
+        const origKey = String(r.originalKey);
+        if (!isLegacyRawStudioOriginalKey(origKey) && !expected.has(origKey)) {
+          expected.set(origKey, { sha256: null, bytes: null });
+        }
       }
     }
 
@@ -748,8 +797,11 @@ export class HybridLocalR2ImageStore implements ImageStore {
           bytes: j.processedBytes != null ? Number(j.processedBytes) : null,
         });
       }
-      if (j.originalObjectKey && !expected.has(String(j.originalObjectKey))) {
-        expected.set(String(j.originalObjectKey), { sha256: null, bytes: null });
+      if (j.originalObjectKey) {
+        const jobOrigKey = String(j.originalObjectKey);
+        if (!isLegacyRawStudioOriginalKey(jobOrigKey) && !expected.has(jobOrigKey)) {
+          expected.set(jobOrigKey, { sha256: null, bytes: null });
+        }
       }
     }
 

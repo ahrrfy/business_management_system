@@ -719,11 +719,6 @@ export function StudioContinuousWorkflow({
 
         const clientRequestId = `studio-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 9)}`;
 
-        const safeOriginalDataUrl =
-          item.captured.originalDataUrl && item.captured.originalDataUrl.length <= 1_250_000
-            ? item.captured.originalDataUrl
-            : item.captured.processedDataUrl;
-
         const effectiveReplaceId =
           i === 0 && selectedAction === "REPLACE"
             ? (replaceTargetImageId ??
@@ -736,7 +731,6 @@ export function StudioContinuousWorkflow({
           productId: productData.id,
           variantId: productData.variantId ?? undefined,
           barcode: submittedBarcode || productData.barcode || undefined,
-          originalDataUrl: safeOriginalDataUrl,
           processedDataUrl: finalProcessedUrl,
           thumbnailDataUrl,
           mode: effectiveMode,

@@ -85,16 +85,33 @@ describe("exact Product Studio delegation reaches business authority", () => {
     ).not.toThrow();
   });
 
-  it("does not reuse approval for cancellation or account provisioning", () => {
+  it("does not reuse approval for cancellation, storage hygiene, or account provisioning", () => {
     const delegated = actor("productStudio.approve");
     for (const path of [
       "productStudio.cancel",
       "productStudio.grantStudioAccess",
       "productStudio.createTemporaryPhotographer",
       "productStudio.revokeTemporaryPhotographers",
+      "productStudio.storageHygieneStatus",
+      "productStudio.purgeLegacyOriginals",
     ]) {
       expect(() => assertStudioOperationBinding(delegated, path)).toThrow();
     }
+
+    const hygieneReader = actor("productStudio.storageHygieneStatus");
+    expect(isStudioManager(hygieneReader)).toBe(true);
+    expect(() =>
+      assertStudioOperationBinding(hygieneReader, "productStudio.storageHygieneStatus"),
+    ).not.toThrow();
+    expect(() =>
+      assertStudioOperationBinding(hygieneReader, "productStudio.purgeLegacyOriginals"),
+    ).toThrow();
+
+    const hygienePurger = actor("productStudio.purgeLegacyOriginals");
+    expect(isStudioManager(hygienePurger)).toBe(true);
+    expect(() =>
+      assertStudioOperationBinding(hygienePurger, "productStudio.purgeLegacyOriginals"),
+    ).not.toThrow();
   });
 
   it("does not accept a client-shaped fake proof or another actor's proof", () => {
