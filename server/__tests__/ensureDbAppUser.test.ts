@@ -34,7 +34,7 @@ describe("CRYPTO-03: ensure-db-app-user least-privilege provisioning & auditLogs
     expect(plan.mainSql).not.toMatch(/\b(DROP|ALTER|CREATE)\b[^\n]*ON `erp`\.\* TO 'erp_app'/);
   });
 
-  it("installs root-owned BEFORE UPDATE and BEFORE DELETE immutability triggers on auditLogs", () => {
+  it("installs root-owned BEFORE UPDATE and BEFORE DELETE immutability triggers on auditLogs and auditLogsArchive", () => {
     const plan = buildAppUserProvisioningPlan(baseEnv());
 
     expect(plan.auditImmutabilitySql).toContain(
@@ -42,6 +42,15 @@ describe("CRYPTO-03: ensure-db-app-user least-privilege provisioning & auditLogs
     );
     expect(plan.auditImmutabilitySql).toContain(
       "CREATE DEFINER='root'@'localhost' TRIGGER `trg_auditLogs_immutable_delete` BEFORE DELETE ON `auditLogs`",
+    );
+    expect(plan.auditImmutabilitySql).toContain(
+      "CREATE TABLE IF NOT EXISTS `auditLogsArchive`",
+    );
+    expect(plan.auditImmutabilitySql).toContain(
+      "CREATE DEFINER='root'@'localhost' TRIGGER `trg_auditLogsArchive_immutable_update` BEFORE UPDATE ON `auditLogsArchive`",
+    );
+    expect(plan.auditImmutabilitySql).toContain(
+      "CREATE DEFINER='root'@'localhost' TRIGGER `trg_auditLogsArchive_immutable_delete` BEFORE DELETE ON `auditLogsArchive`",
     );
     expect(plan.auditImmutabilitySql).toContain("SIGNAL SQLSTATE '45000'");
   });

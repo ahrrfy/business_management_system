@@ -32,12 +32,24 @@ import {
 } from "@shared/auditPresentation";
 import { AUDIT_STATIC_SCREENS } from "@shared/auditScreenData";
 import type { ColumnDef } from "@tanstack/react-table";
-import { AlertTriangle, Bot, CheckCircle2, Clock3, Layers, Users } from "lucide-react";
+import { AlertTriangle, Bot, CheckCircle2, Clock3, Database, Layers, ShieldCheck, Users } from "lucide-react";
 import React, { useEffect, useMemo, useState } from "react";
 
 type AuditRow = AuditListRow;
 type AuditScope = "operational" | "automation" | "all";
 type AuditOutcomeFilter = "" | "SUCCESS" | "FAILURE" | "UNKNOWN";
+type AuditStorageHealth = {
+  dataMb: number;
+  indexMb: number;
+  totalMb: number;
+  archiveRows: number;
+  coalescingActive: boolean;
+};
+
+function formatMegabytesAr(mb: number): string {
+  const safe = Number.isFinite(mb) && mb >= 0 ? mb : 0;
+  return safe.toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 1 });
+}
 
 const EXPORT_BATCH_SIZE = 500;
 const EXPORT_MAX_ROWS = 50_000;
@@ -210,6 +222,7 @@ export default function AuditLogs() {
   );
 
   const facets = trpc.audit.facets.useQuery();
+  const storageHealth = (facets.data as { storageHealth?: AuditStorageHealth } | undefined)?.storageHealth;
   const branches = trpc.branches.list.useQuery();
   const list = trpc.audit.list.useQuery({ ...filterInput, limit, offset: page * limit });
   const rows = list.data?.rows ?? [];
@@ -558,7 +571,7 @@ export default function AuditLogs() {
   return (
     <div className="space-y-4">
       <Card>
-        <CardHeader>
+        <CardHeader className="space-y-2.5">
           <ListToolbar
             title="سجلّ التدقيق"
             pageTitle
@@ -733,6 +746,50 @@ export default function AuditLogs() {
               fetchAll: fetchAllAuditRowsByCursor,
             }}
           />
+          {storageHealth && (
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+              <div
+                role="status"
+                data-testid="audit-storage-efficiency"
+                title={`لا يُحمّل المتصفح سوى 50 صفاً في الصفحة، وتُجمَّع نبضات الطوابير الخلفية تلقائياً لمنع تضخم القاعدة والنسخ الاحتياطية — البيانات: ${formatMegabytesAr(storageHealth.dataMb)} م.ب · الفهارس: ${formatMegabytesAr(storageHealth.indexMb)} م.ب`}
+                className="inline-flex flex-wrap items-center gap-1 rounded-lg border bg-muted/60 px-2.5 py-1 text-xs text-muted-foreground"
+              >
+                <Database aria-hidden className="size-3.5 shrink-0 text-primary/80" />
+                <span className="font-medium text-foreground/85">
+                  كفاءة التخزين:{" "}
+                  <bdi dir="ltr" className="tabular-nums">
+                    {formatMegabytesAr(storageHealth.totalMb)}
+                  </bdi>{" "}
+                  م.ب
+                </span>
+                <span aria-hidden> · </span>
+                <span>
+                  تحميل جزئي (<bdi dir="ltr" className="tabular-nums">{limit.toLocaleString("en-US")}</bdi>/صفحة)
+                </span>
+                {storageHealth.coalescingActive && (
+                  <>
+                    <span aria-hidden> · </span>
+                    <span className="inline-flex items-center gap-1">
+                      <ShieldCheck aria-hidden className="size-3.5 shrink-0 text-primary/80" />
+                      تجميع النبضات مفعل
+                    </span>
+                  </>
+                )}
+                {storageHealth.archiveRows > 0 && (
+                  <>
+                    <span aria-hidden> · </span>
+                    <span>
+                      الأرشيف البارد:{" "}
+                      <bdi dir="ltr" className="tabular-nums">
+                        {storageHealth.archiveRows.toLocaleString("en-US")}
+                      </bdi>{" "}
+                      سجل
+                    </span>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
         </CardHeader>
         <CardContent className="p-0">
           <DataTable

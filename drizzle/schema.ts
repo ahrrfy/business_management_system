@@ -9806,6 +9806,20 @@ export const auditLogs = mysqlTable(
     screenPath: varchar("screenPath", { length: 255 }),
     ipAddress: varchar("ipAddress", { length: 45 }),
     createdAt: timestamp("createdAt").defaultNow().notNull(),
+    /** عمود مولّد افتراضياً (0 بايت على صفحات البيانات) لعزل نبضات الأتمتة الخلفية في < 1ms بلا مسح JSON. */
+    isOperational: tinyint("isOperational").generatedAlwaysAs(
+      sql.raw(
+        "(CASE WHEN (`action` LIKE 'system.job.%' AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(`operation`, '$.outcome')), 'SUCCESS') <> 'FAILURE') OR `action` IN ('rpc.push.subscribe', 'push.subscribed', 'push.unsubscribed', 'rpc.workOrders.heartbeatLock', 'rpc.productStudio.heartbeatLock', 'rpc.productStudio.acquireOrCheckLock', 'rpc.productStudio.releaseLock') OR `action` LIKE 'rpc.storefront.track%' THEN 0 ELSE 1 END)",
+      ),
+      { mode: "virtual" },
+    ),
+    /** عمود مولّد افتراضياً (0 بايت) لتصفية نتيجة العملية (SUCCESS / FAILURE / UNKNOWN) بفهرس مباشر. */
+    outcomeCode: varchar("outcomeCode", { length: 10 }).generatedAlwaysAs(
+      sql.raw(
+        "(CASE WHEN JSON_UNQUOTE(JSON_EXTRACT(`operation`, '$.outcome')) = 'FAILURE' OR `action` LIKE '%.failed' THEN 'FAILURE' WHEN JSON_UNQUOTE(JSON_EXTRACT(`operation`, '$.outcome')) = 'SUCCESS' THEN 'SUCCESS' ELSE 'UNKNOWN' END)",
+      ),
+      { mode: "virtual" },
+    ),
   },
   (table) => ({
     // ملاحظة: idx_audit_user حُذف في 0440 — بادئة مكرّرة من idx_audit_user_action_date.
@@ -9833,11 +9847,64 @@ export const auditLogs = mysqlTable(
       table.entityId,
       table.id,
     ),
+    scopeIdIdx: index("idx_audit_scope_id").on(table.isOperational, table.id),
+    scopeOutcomeIdIdx: index("idx_audit_scope_outcome_id").on(
+      table.isOperational,
+      table.outcomeCode,
+      table.id,
+    ),
+    outcomeIdIdx: index("idx_audit_outcome_id").on(table.outcomeCode, table.id),
   }),
 );
 
 export type AuditLog = typeof auditLogs.$inferSelect;
 export type InsertAuditLog = typeof auditLogs.$inferInsert;
+
+/**
+ * أرشيف سجلّ التدقيق البارد (Cold Audit Archive) — مطابق ١:١ لأعمدة `auditLogs` الأساسية
+ * مع الاحتفاظ بالمعرّف الجنائي الأصلي `id` دون ترقيم تلقائي، ومحصّن بمشغّلات منع التعديل والحذف.
+ */
+export const auditLogsArchive = mysqlTable(
+  "auditLogsArchive",
+  {
+    id: bigint("id", { mode: "number" }).primaryKey(),
+    userId: int("userId"),
+    branchId: bigint("branchId", { mode: "number" }),
+    action: varchar("action", { length: 100 }).notNull(),
+    entityType: varchar("entityType", { length: 50 }).notNull(),
+    entityId: varchar("entityId", { length: 50 }),
+    oldValue: json("oldValue"),
+    newValue: json("newValue"),
+    operation: json("operation"),
+    screenPath: varchar("screenPath", { length: 255 }),
+    ipAddress: varchar("ipAddress", { length: 45 }),
+    createdAt: timestamp("createdAt").notNull(),
+    archivedAt: timestamp("archivedAt").defaultNow().notNull(),
+  },
+  (table) => ({
+    createdAtIdIdx: index("idx_audit_archive_created_id").on(
+      table.createdAt,
+      table.id,
+    ),
+    actionIdIdx: index("idx_audit_archive_action_id").on(
+      table.action,
+      table.id,
+    ),
+    entityIdIdx: index("idx_audit_archive_entity_id").on(
+      table.entityType,
+      table.entityId,
+      table.id,
+    ),
+    userIdIdx: index("idx_audit_archive_user_id").on(table.userId, table.id),
+    branchIdIdx: index("idx_audit_archive_branch_id").on(
+      table.branchId,
+      table.id,
+    ),
+  }),
+);
+
+export type AuditLogArchive = typeof auditLogsArchive.$inferSelect;
+export type InsertAuditLogArchive = typeof auditLogsArchive.$inferInsert;
 
 /* ============================ الجرد والتسوية (Stocktake) ============================ */
 

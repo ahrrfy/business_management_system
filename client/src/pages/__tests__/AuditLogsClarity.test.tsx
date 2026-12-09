@@ -140,6 +140,15 @@ const SAMPLE_ROWS: AuditListRow[] = [
 ] as unknown as AuditListRow[];
 
 let currentMockRows: AuditListRow[] = SAMPLE_ROWS;
+let currentMockStorageHealth:
+  | {
+      dataMb: number;
+      indexMb: number;
+      totalMb: number;
+      archiveRows: number;
+      coalescingActive: boolean;
+    }
+  | undefined = undefined;
 
 vi.mock("@/components/ui/sheet", () => ({
   Sheet: ({ children, open }: { children: React.ReactNode; open?: boolean }) =>
@@ -207,6 +216,7 @@ vi.mock("@/lib/trpc", () => ({
             ],
             entityTypes: ["delivery", "invoice", "systemJob"],
             users: [{ id: 12, name: "هاجر سعد" }],
+            ...(currentMockStorageHealth ? { storageHealth: currentMockStorageHealth } : {}),
           },
           isLoading: false,
         }),
@@ -263,6 +273,7 @@ describe("AuditLogs First-Glance Arabic Clarity & Forensic Drawer", () => {
     capturedListInputs.length = 0;
     capturedPrintHtml = "";
     currentMockRows = SAMPLE_ROWS;
+    currentMockStorageHealth = undefined;
     mockAuditListFetch.mockReset();
     mockExportRows.mockReset();
     mockOpenPrintWindow.mockClear();
@@ -472,5 +483,29 @@ describe("AuditLogs First-Glance Arabic Clarity & Forensic Drawer", () => {
     expect(fetchedAll).toHaveLength(3);
     expect(mockAuditListFetch).toHaveBeenNthCalledWith(1, expect.objectContaining({ limit: 500, cursor: undefined }));
     expect(mockAuditListFetch).toHaveBeenNthCalledWith(2, expect.objectContaining({ limit: 500, cursor: 902 }));
+  });
+
+  it("يعرض شارة كفاءة التخزين وتجميع النبضات والأرشيف البارد بوضوح عند توفّر storageHealth في facets", () => {
+    currentMockStorageHealth = {
+      dataMb: 112.1,
+      indexMb: 35.3,
+      totalMb: 147.4,
+      archiveRows: 12500,
+      coalescingActive: true,
+    };
+
+    act(() => {
+      root.render(<AuditLogs />);
+    });
+
+    const badge = host.querySelector<HTMLElement>('[data-testid="audit-storage-efficiency"]');
+    expect(badge).not.toBeNull();
+    expect(badge?.textContent).toContain("كفاءة التخزين: 147.4 م.ب");
+    expect(badge?.textContent).toContain("تحميل جزئي (50/صفحة)");
+    expect(badge?.textContent).toContain("تجميع النبضات مفعل");
+    expect(badge?.textContent).toContain("الأرشيف البارد: 12,500 سجل");
+    expect(badge?.getAttribute("title")).toContain(
+      "لا يُحمّل المتصفح سوى 50 صفاً في الصفحة، وتُجمَّع نبضات الطوابير الخلفية تلقائياً لمنع تضخم القاعدة والنسخ الاحتياطية",
+    );
   });
 });

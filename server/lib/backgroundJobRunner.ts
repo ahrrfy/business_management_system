@@ -59,9 +59,133 @@ export function backgroundOperationEffectCount(value: unknown): number {
   return count;
 }
 
+/**
+ * الطوابير عالية التردّد التي تُجمَّع نبضاتها الناجحة في نافذة ساعية واحدة لمنع تضخّم auditLogs،
+ * مع بقاء كل فشل فورياً (0ms) وتفريغ المجمّع عند الإغلاق الرشيق بلا فقدان أي أثر.
+ */
+export const COALESCED_OUTBOX_JOBS = new Set<string>([
+  "web_push_outbox",
+  "native_push_outbox",
+  "app_notification_outbox",
+  "delivery_outbox",
+  "whatsapp_outbox",
+]);
+
+export const OUTBOX_ROLLUP_WINDOW_MS = 60 * 60 * 1000;
+
+type CoalescedOutboxBucket = {
+  effectCount: number;
+  runsCount: number;
+  windowStartedAtMs: number;
+};
+
+const coalescedOutboxBuckets = new Map<string, CoalescedOutboxBucket>();
+let backgroundAuditClock: () => number = () => Date.now();
+
+/** أداة اختبار حتمية لضبط ساعة التجميع أو تصفير الدلاء المعزولة بين الاختبارات. */
+export function configureBackgroundAuditCoalescingForTests(options?: {
+  clock?: () => number;
+  reset?: boolean;
+}): void {
+  if (options?.reset) {
+    coalescedOutboxBuckets.clear();
+  }
+  backgroundAuditClock = options?.clock ?? (() => Date.now());
+}
+
+function restoreUnsentBucket(job: string, unsent: CoalescedOutboxBucket): void {
+  const current = coalescedOutboxBuckets.get(job);
+  if (!current) {
+    coalescedOutboxBuckets.set(job, unsent);
+    return;
+  }
+  coalescedOutboxBuckets.set(job, {
+    effectCount: current.effectCount + unsent.effectCount,
+    runsCount: current.runsCount + unsent.runsCount,
+    windowStartedAtMs: Math.min(current.windowStartedAtMs, unsent.windowStartedAtMs),
+  });
+}
+
+async function writeCoalescedBucketAudit(
+  job: string,
+  bucket: CoalescedOutboxBucket,
+  nowMs: number,
+): Promise<boolean> {
+  const windowMinutes = Math.max(1, Math.round((nowMs - bucket.windowStartedAtMs) / 60000));
+  return logAudit(
+    { user: null },
+    {
+      action: `system.job.${job}`.slice(0, 100),
+      entityType: "systemJob",
+      entityId: job.slice(0, 50),
+      actor: { source: "system", label: "عامل النظام" },
+      newValue: {
+        effectCount: bucket.effectCount,
+        runsCount: bucket.runsCount,
+        windowMinutes,
+      },
+    },
+  );
+}
+
+async function flushSingleCoalescedJob(job: string, nowMs = backgroundAuditClock()): Promise<void> {
+  const bucket = coalescedOutboxBuckets.get(job);
+  if (!bucket) return;
+  coalescedOutboxBuckets.delete(job);
+  const written = await writeCoalescedBucketAudit(job, bucket, nowMs);
+  if (!written) {
+    restoreUnsentBucket(job, bucket);
+  }
+}
+
+/** يفرّغ كافة دلاء الطوابير الخلفية المجمّعة قبل إغلاق مجمع اتصالات القاعدة (صفر فقدان). */
+export async function flushCoalescedBackgroundAudits(
+  nowMs = backgroundAuditClock(),
+): Promise<number> {
+  if (coalescedOutboxBuckets.size === 0) return 0;
+  const pendingEntries = Array.from(coalescedOutboxBuckets.entries());
+  coalescedOutboxBuckets.clear();
+  let flushed = 0;
+  for (const [job, bucket] of pendingEntries) {
+    try {
+      const ok = await writeCoalescedBucketAudit(job, bucket, nowMs);
+      if (ok) flushed += 1;
+    } catch {
+      // استمرار تفريغ بقية الدلاء عند الإغلاق بلا تعطيل closeDb
+    }
+  }
+  return flushed;
+}
+
 async function auditBackgroundResult(job: string, result: unknown): Promise<void> {
   const effectCount = backgroundOperationEffectCount(result);
-  if (effectCount <= 0) return;
+  const now = backgroundAuditClock();
+  if (effectCount <= 0) {
+    const pending = coalescedOutboxBuckets.get(job);
+    if (pending && now - pending.windowStartedAtMs >= OUTBOX_ROLLUP_WINDOW_MS) {
+      await flushSingleCoalescedJob(job, now);
+    }
+    return;
+  }
+  if (COALESCED_OUTBOX_JOBS.has(job)) {
+    const existing = coalescedOutboxBuckets.get(job);
+    const bucket: CoalescedOutboxBucket = existing
+      ? {
+          effectCount: existing.effectCount + effectCount,
+          runsCount: existing.runsCount + 1,
+          windowStartedAtMs: existing.windowStartedAtMs,
+        }
+      : {
+          effectCount,
+          runsCount: 1,
+          windowStartedAtMs: now,
+        };
+    coalescedOutboxBuckets.set(job, bucket);
+    if (now - bucket.windowStartedAtMs >= OUTBOX_ROLLUP_WINDOW_MS) {
+      await flushSingleCoalescedJob(job, now);
+    }
+    return;
+  }
   await logAudit(
     { user: null },
     {
@@ -75,6 +199,13 @@ async function auditBackgroundResult(job: string, result: unknown): Promise<void
 }
 
 async function auditBackgroundFailure(job: string, error?: unknown): Promise<void> {
+  if (coalescedOutboxBuckets.has(job)) {
+    try {
+      await flushSingleCoalescedJob(job, backgroundAuditClock());
+    } catch {
+      // لا نحجب تسجيل الفشل الفوري مهما حدث أثناء تفريغ النجاحات السابقة.
+    }
+  }
   const errObj = error instanceof Error ? error : undefined;
   const dbCode = mysqlCodeFrom(errObj?.cause ?? error);
   const rawCode =
