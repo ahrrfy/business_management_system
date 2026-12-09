@@ -25,6 +25,7 @@ import { canCrossBranches } from "../lib/branchAuthority";
 import { hasModuleAccess, type PermissionMap, type RoleKey } from "../../shared/permissions";
 import { twoFactorEnrollmentRequired } from "../trpc";
 import { logger } from "../logger";
+import { logAudit } from "../services/auditService";
 import { streamStudioImageExport, type StudioExportScope } from "../services/productStudioImageExport";
 import type { ProductStudioActor } from "../services/productStudioService";
 
@@ -65,30 +66,44 @@ export function studioExportRouter(): Router {
     const user = ctx?.user;
     if (!user) return res.status(401).json({ error: "مصادقةٌ مطلوبة" });
 
+    const denyForbidden = async (message: string, reason: string) => {
+      await logAudit(
+        { user, req },
+        {
+          action: "productStudio.exportImages",
+          entityType: "productStudio",
+          outcome: "FAILURE",
+          error: { code: "FORBIDDEN", messageAr: message },
+          newValue: { reason, preflight: req.query.preflight === "1" },
+        },
+      );
+      return res.status(403).json({ error: message });
+    };
+
     if (user.roleLockedByInactiveCustomRole) {
-      return res.status(403).json({ error: "تم تعطيل الدور المخصص المرتبط بهذا الحساب؛ راجع مسؤول النظام." });
+      return denyForbidden("تم تعطيل الدور المخصص المرتبط بهذا الحساب؛ راجع مسؤول النظام.", "inactive_custom_role");
     }
     if (user.mustChangePassword) {
-      return res.status(403).json({ error: "يجب تغيير كلمة المرور المؤقتة قبل المتابعة." });
+      return denyForbidden("يجب تغيير كلمة المرور المؤقتة قبل المتابعة.", "must_change_password");
     }
 
     // إلزامُ 2FA حين تكون السياسة سارية — مسارُ REST كان يفلت منها لأنّه خارج tRPC
     // (الجذر: مراجعة Codex P1 على PR #811). tRPC procedures تفحصه في كل نداء.
     if (twoFactorEnrollmentRequired(user)) {
-      return res.status(403).json({ error: "يلزم تفعيل المصادقة الثنائية (2FA) للمتابعة — سياسة إلزامية للمدير/المشرف." });
+      return denyForbidden("يلزم تفعيل المصادقة الثنائية (2FA) للمتابعة — سياسة إلزامية للمدير/المشرف.", "two_factor_required");
     }
 
     // التصدير مسارٌ إداريّ (يكشف كامل الكتالوج) — مقصورٌ على المدير كما قائمة الحملات.
     const isManagerRole = user.role === "admin" || user.role === "manager" || user.isOwner === true;
     const canonical = hasOperationPolicy(user);
     if (canonical ? !operationDecision(user, "productStudio.authorizeExport").allowed : !isManagerRole) {
-      return res.status(403).json({ error: "التصدير للمدير فقط" });
+      return denyForbidden("التصدير للمدير فقط", "forbidden_role");
     }
     if (!canCrossBranches(user) && user.branchId == null) {
-      return res.status(403).json({ error: "يلزم إسناد فرع للحساب قبل تصدير الصور" });
+      return denyForbidden("يلزم إسناد فرع للحساب قبل تصدير الصور", "missing_branch");
     }
     if (!canonical && !hasModuleAccess(user.role as RoleKey, (user.permissionsOverride ?? null) as PermissionMap | null, "productStudio", "READ")) {
-      return res.status(403).json({ error: "لا صلاحيةَ للاستوديو" });
+      return denyForbidden("لا صلاحيةَ للاستوديو", "missing_module_access");
     }
 
     const parsed = parseScope(req.query);
@@ -112,9 +127,47 @@ export function studioExportRouter(): Router {
       operationAuthority: routeOperationAuthority(user, "productStudio.authorizeExport"),
       scopedOwnerId: canonical && operationRecordScope(user, "productStudio.authorizeExport") === "OWN" ? user.id : null,
     };
+    const scopeEntityId =
+      parsed.scope.kind === "CATEGORY"
+        ? String(parsed.scope.categoryId)
+        : parsed.scope.kind === "PRODUCTS"
+          ? `products:${parsed.scope.productIds.length}`
+          : "ALL";
     try {
       await streamStudioImageExport(actor, parsed.scope, res);
+      await logAudit(
+        { user, req },
+        {
+          action: "productStudio.exportImages",
+          entityType: "productStudio",
+          entityId: scopeEntityId,
+          newValue:
+            parsed.scope.kind === "PRODUCTS"
+              ? {
+                  scope: "PRODUCTS",
+                  productCount: parsed.scope.productIds.length,
+                  productIds: parsed.scope.productIds.slice(0, 50),
+                }
+              : parsed.scope.kind === "CATEGORY"
+                ? { scope: "CATEGORY", categoryId: parsed.scope.categoryId }
+                : { scope: "ALL" },
+        },
+      );
     } catch (err) {
+      await logAudit(
+        { user, req },
+        {
+          action: "productStudio.exportImages",
+          entityType: "productStudio",
+          entityId: scopeEntityId,
+          outcome: "FAILURE",
+          error: {
+            code: err instanceof TRPCError ? err.code : "INTERNAL_SERVER_ERROR",
+            messageAr: "تعذّر تصدير الصور",
+          },
+          newValue: { scope: parsed.scope.kind },
+        },
+      );
       logger.error({ err, userId: actor.userId, scope: parsed.scope }, "studio-image-export: route error");
       if (!res.headersSent) res.status(err instanceof TRPCError && err.code === "FORBIDDEN" ? 403 : 500).json({ error: "تعذّر تصدير الصور" });
       else res.destroy(err as Error);

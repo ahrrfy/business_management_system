@@ -1,10 +1,8 @@
 // راوتر Web Push — يوفّر مفتاح VAPID العام + endpoints اشتراك/إبطال.
 // كل الإجراءات محميّة (protectedProcedure) — يجب تسجيل الدخول لتفعيل الإشعارات لحسابك.
-import { and, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
-import { pushSubscriptions } from "../../drizzle/schema";
-import { getDb } from "../db";
 import {
+  getPushStatusForUser,
   getVapidPublicKey,
   isPushEnabled,
   subscribeUserToPush,
@@ -22,18 +20,18 @@ export const pushRouter = router({
     return { enabled: true as const, publicKey: getVapidPublicKey() };
   }),
 
-  /** عدد اشتراكاتي النشطة (لعرض حالة «مفعّل على X أجهزة» في واجهة الحساب). */
-  myStatus: selfServiceProcedure.query(async ({ ctx }) => {
-    const db = getDb();
-    if (!db) return { activeCount: 0 };
-    const rows = await db
-      .select({ id: pushSubscriptions.id })
-      .from(pushSubscriptions)
-      .where(
-        and(eq(pushSubscriptions.userId, ctx.user.id), isNull(pushSubscriptions.revokedAt)),
-      );
-    return { activeCount: rows.length };
-  }),
+  /** عدد اشتراكاتي النشطة + فحص اختياري بلا كتابة لمعرفة هل endpoint المتصفح المشترك مملوك لحساب آخر. */
+  myStatus: selfServiceProcedure
+    .input(
+      z
+        .object({
+          endpoint: z.string().url().max(2048).optional(),
+        })
+        .optional(),
+    )
+    .query(async ({ input, ctx }) => {
+      return getPushStatusForUser(ctx.user.id, input?.endpoint);
+    }),
 
   /** اشتراك: يستدعيه العميل بعد subscribe() من PushManager. UPSERT على endpoint (نفس المتصفّح
    *  يعيد الاشتراك ⇒ نحدّث لا نُنشئ ثانياً). */

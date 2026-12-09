@@ -2,7 +2,8 @@ import { TRPCError } from "@trpc/server";
 import { createHash, randomUUID } from "node:crypto";
 import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import { digitalIntentSettlements, digitalRefundItems, digitalRefundPayments } from "../../../drizzle/digitalSettlementSchema";
-import { auditLogs, digitalSaleDetails, digitalSaleIntents, externalPaymentAttempts, invoices, receipts } from "../../../drizzle/schema";
+import { digitalSaleDetails, digitalSaleIntents, externalPaymentAttempts, invoices, receipts } from "../../../drizzle/schema";
+import { logAuditTx } from "../auditService";
 import { appErrorMessage } from "../../../shared/errors";
 import { digitalRefundMethodAllowed, type DigitalCardRefundControl, type DigitalRefundTender } from "../../../shared/digitalPaymentSettlement";
 import type { Tx } from "../../db";
@@ -180,10 +181,17 @@ export async function releaseDigitalCardRefund(tx: Tx, context: DigitalRefundCon
   }
   const claims = await tx.select().from(digitalRefundItems).where(eq(digitalRefundItems.refundId, row.id)).for("update");
   if (claims.some((item) => item.occurredAt != null)) refundError("الحجز مرتبط برد مالي مكتمل");
-  await tx.insert(auditLogs).values({ userId: actor.userId, branchId: context.branchId, action: "digitalCards.refund.reservationReleased",
-    entityType: context.intentId == null ? "digitalSaleDetail" : "digitalSaleIntent", entityId: String(context.intentId ?? context.invoiceId),
-    oldValue: JSON.stringify({ refundId: row.id, amount: row.amount, detailIds: row.detailIds, status: row.status }),
-    newValue: JSON.stringify({ noRefundConfirmed: true, reason: input.reason.trim() }) });
+  await logAuditTx(
+    tx,
+    { userId: actor.userId, branchId: context.branchId },
+    {
+      action: "digitalCards.refund.reservationReleased",
+      entityType: context.intentId == null ? "digitalSaleDetail" : "digitalSaleIntent",
+      entityId: String(context.intentId ?? context.invoiceId),
+      oldValue: { refundId: row.id, amount: row.amount, detailIds: row.detailIds, status: row.status },
+      newValue: { noRefundConfirmed: true, reason: input.reason.trim() },
+    },
+  );
   await tx.delete(digitalRefundItems).where(eq(digitalRefundItems.refundId, row.id));
   await tx.delete(digitalRefundPayments).where(and(eq(digitalRefundPayments.id, row.id), eq(digitalRefundPayments.status, "RESERVED")));
   return { released: true as const };

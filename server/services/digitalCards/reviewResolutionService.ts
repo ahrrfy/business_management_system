@@ -30,7 +30,7 @@ import {
 import { normalizeDigitalSaleReference } from "../../../shared/digitalSale";
 import type { DB, Tx } from "../../db";
 import { extractInsertId } from "../../lib/insertId";
-import { redactAuditValue } from "../auditService";
+import { logAuditTx } from "../auditService";
 import { money, toDbMoney } from "../money";
 import type { Actor } from "../tx";
 import { DIGITAL_SETTLEMENT_FINALIZATION, finalize, recoverNeedsReview } from "./finalizeService";
@@ -60,14 +60,16 @@ function assertBranch(branchId: number, actor: Actor): void {
 
 async function auditLog(tx: Tx, actor: Actor, action: string, intentId: number, details: unknown): Promise<void> {
   // سجل التدقيق جزء من ذرّية قرار المعالجة: إن تعذّر إثبات من فعل ماذا، لا يُنفّذ الأثر المالي.
-  await tx.insert(auditLogs).values({
-    userId: actor.userId,
-    branchId: actor.branchId,
-    action,
-    entityType: "digitalSaleIntent",
-    entityId: String(intentId),
-    newValue: redactAuditValue(details),
-  });
+  await logAuditTx(
+    tx,
+    { userId: actor.userId, branchId: actor.branchId },
+    {
+      action,
+      entityType: "digitalSaleIntent",
+      entityId: String(intentId),
+      newValue: details,
+    },
+  );
 }
 
 async function lockIntent(tx: Tx, intentId: number) {

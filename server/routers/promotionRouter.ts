@@ -5,6 +5,7 @@
  * ========================================================================== */
 import { z } from "zod";
 import { PAY_TYPE_KEYS, TERMINATION_TYPES } from "@shared/hr";
+import { noteIdempotentAuditReplay } from "../services/ambientAuditContext";
 import { logAudit } from "../services/auditService";
 import * as svc from "../services/promotionService";
 import { protectedProcedure, requireModule, router } from "../trpc";
@@ -341,6 +342,7 @@ export const promotionRouter = router({
           receiptId: result.receiptId,
         },
       });
+      else noteIdempotentAuditReplay();
       return result;
     }),
 
@@ -368,6 +370,7 @@ export const promotionRouter = router({
           replayed: result.replayed,
         },
       });
+      else noteIdempotentAuditReplay();
       return result;
     }),
 
@@ -390,6 +393,7 @@ export const promotionRouter = router({
         entityId: input.id,
         newValue: { reason: input.reason, eventId: result.eventId },
       });
+      else noteIdempotentAuditReplay();
       return result;
     }),
 });

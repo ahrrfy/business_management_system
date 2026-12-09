@@ -14,13 +14,13 @@ import {
 } from "drizzle-orm";
 import {
   accountingEntries,
-  auditLogs,
   branches,
   receipts,
   shiftFundingSourceLinks,
   shifts,
   users,
 } from "../../drizzle/schema";
+import { logAuditTx } from "./auditService";
 import type { Tx } from "../db";
 import { extractInsertId } from "../lib/insertId";
 import {
@@ -905,24 +905,29 @@ export async function requestAdditionalShiftFunding(
           branchId,
           state: "PENDING",
         });
-        await tx.insert(auditLogs).values({
-          userId: owner.id,
-          branchId,
-          action: "shift.funding.request",
-          entityType: "receipt",
-          entityId: String(requestReceiptId),
-          oldValue: null,
-          newValue: {
-            shiftId: input.shiftId,
-            amount: input.amountDb,
-            drawerBefore: toDbMoney(drawerBefore),
-            treasuryAvailable: availability.availableBefore,
-            sourceKind: input.sourceKind,
-            sourceTreasuryReceiptId: source?.id ?? null,
-            payloadHash,
+        await logAuditTx(
+          tx,
+          {
+            userId: owner.id,
+            branchId,
+            ipAddress: actor.ipAddress ?? undefined,
           },
-          ipAddress: actor.ipAddress ?? null,
-        });
+          {
+            action: "shift.funding.request",
+            entityType: "receipt",
+            entityId: String(requestReceiptId),
+            oldValue: null,
+            newValue: {
+              shiftId: input.shiftId,
+              amount: input.amountDb,
+              drawerBefore: toDbMoney(drawerBefore),
+              treasuryAvailable: availability.availableBefore,
+              sourceKind: input.sourceKind,
+              sourceTreasuryReceiptId: source?.id ?? null,
+              payloadHash,
+            },
+          },
+        );
         const [row] = await tx
           .select()
           .from(receipts)
@@ -1407,20 +1412,25 @@ export async function cancelShiftFundingRequest(
       })
       .where(eq(receipts.id, request.id));
     await releaseFundingSourceLink(tx, Number(request.id), metadata);
-    await tx.insert(auditLogs).values({
-      userId: owner.id,
-      branchId: metadata.branchId,
-      action: "shift.funding.cancel",
-      entityType: "receipt",
-      entityId: String(request.id),
-      oldValue: { status: "PENDING", approvalStatus: "PENDING_APPROVAL" },
-      newValue: {
-        status: "FAILED",
-        approvalStatus: "REJECTED",
-        cancellationReason,
+    await logAuditTx(
+      tx,
+      {
+        userId: owner.id,
+        branchId: metadata.branchId,
+        ipAddress: actor.ipAddress ?? undefined,
       },
-      ipAddress: actor.ipAddress ?? null,
-    });
+      {
+        action: "shift.funding.cancel",
+        entityType: "receipt",
+        entityId: String(request.id),
+        oldValue: { status: "PENDING", approvalStatus: "PENDING_APPROVAL" },
+        newValue: {
+          status: "FAILED",
+          approvalStatus: "REJECTED",
+          cancellationReason,
+        },
+      },
+    );
     const [failed] = await tx
       .select()
       .from(receipts)
@@ -1557,20 +1567,25 @@ export async function respondToShiftFundingRequest(
         })
         .where(eq(receipts.id, input.requestReceiptId));
       await releaseFundingSourceLink(tx, Number(request.id), currentMetadata);
-      await tx.insert(auditLogs).values({
-        userId: actor.userId,
-        branchId: metadata.branchId,
-        action: "shift.funding.reject",
-        entityType: "receipt",
-        entityId: String(request.id),
-        oldValue: { status: "PENDING", approvalStatus: "PENDING_APPROVAL" },
-        newValue: {
-          status: "FAILED",
-          approvalStatus: "REJECTED",
-          rejectionReason,
+      await logAuditTx(
+        tx,
+        {
+          userId: actor.userId,
+          branchId: metadata.branchId,
+          ipAddress: actor.ipAddress ?? undefined,
         },
-        ipAddress: actor.ipAddress ?? null,
-      });
+        {
+          action: "shift.funding.reject",
+          entityType: "receipt",
+          entityId: String(request.id),
+          oldValue: { status: "PENDING", approvalStatus: "PENDING_APPROVAL" },
+          newValue: {
+            status: "FAILED",
+            approvalStatus: "REJECTED",
+            rejectionReason,
+          },
+        },
+      );
       const [failed] = await tx
         .select()
         .from(receipts)
@@ -1776,27 +1791,32 @@ export async function respondToShiftFundingRequest(
       createdByNameSnapshot: target.name ?? null,
     });
     const drawerAfter = drawerBefore.plus(metadata.amount);
-    await tx.insert(auditLogs).values({
-      userId: actor.userId,
-      branchId: metadata.branchId,
-      action: "shift.funding.accept",
-      entityType: "receipt",
-      entityId: String(request.id),
-      oldValue: {
-        status: "PENDING",
-        approvalStatus: "PENDING_APPROVAL",
-        drawerBefore: toDbMoney(drawerBefore),
+    await logAuditTx(
+      tx,
+      {
+        userId: actor.userId,
+        branchId: metadata.branchId,
+        ipAddress: actor.ipAddress ?? undefined,
       },
-      newValue: {
-        status: "COMPLETED",
-        approvalStatus: "APPROVED",
-        drawerInReceiptId,
-        treasuryBalanceAfter: availability.availableAfter,
-        drawerAfter: toDbMoney(drawerAfter),
-        sourceTreasuryReceiptId: metadata.sourceTreasuryReceiptId,
+      {
+        action: "shift.funding.accept",
+        entityType: "receipt",
+        entityId: String(request.id),
+        oldValue: {
+          status: "PENDING",
+          approvalStatus: "PENDING_APPROVAL",
+          drawerBefore: toDbMoney(drawerBefore),
+        },
+        newValue: {
+          status: "COMPLETED",
+          approvalStatus: "APPROVED",
+          drawerInReceiptId,
+          treasuryBalanceAfter: availability.availableAfter,
+          drawerAfter: toDbMoney(drawerAfter),
+          sourceTreasuryReceiptId: metadata.sourceTreasuryReceiptId,
+        },
       },
-      ipAddress: actor.ipAddress ?? null,
-    });
+    );
     const [completed] = await tx
       .select()
       .from(receipts)

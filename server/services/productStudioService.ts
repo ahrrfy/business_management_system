@@ -15,6 +15,7 @@ import { foldDigitsSql } from "../lib/similarMatch";
 import { escLike } from "../lib/sqlLike";
 import { acquireCatalogBarcodeWriteLock, addUnitBarcodeAliasTx, normalizedMatchAny, resolveBarcodeOwnerResult } from "./catalog/barcodeAliases";
 import { barcodesEquivalent, canonicalizeBarcodeInput } from "../../shared/barcodeNormalize";
+import { logAuditTx } from "./auditService";
 import { requireDb, withTx } from "./tx";
 import { assertValidImageDataUrl, canonicalImageMime, parseImageDimensions } from "../lib/imageValidation";
 import { assertImageStoreOperationalConfiguration, contentHash, getImageStore, isImageStoreOperational, MAX_PUBLISHED_PRODUCT_IMAGE_BYTES, objectKeyFor, shortHash, studioObjectPrefix } from "../lib/imageStore";
@@ -300,9 +301,34 @@ function withStudioTx<T>(fn: (tx: StudioTx) => Promise<T>): Promise<T> {
   return withTx(fn, { gate: "NONE" });
 }
 
+async function writeStudioAuditTx(
+  tx: StudioTx,
+  entry: {
+    userId?: number | null;
+    branchId?: number | null;
+    action: string;
+    entityType: string;
+    entityId?: string | number | null;
+    oldValue?: unknown;
+    newValue?: unknown;
+  },
+): Promise<void> {
+  await logAuditTx(
+    tx,
+    { userId: entry.userId ?? null, branchId: entry.branchId ?? null },
+    {
+      action: entry.action,
+      entityType: entry.entityType,
+      entityId: entry.entityId,
+      oldValue: entry.oldValue,
+      newValue: entry.newValue,
+    },
+  );
+}
+
 async function recordAdminOverride(tx: StudioTx, actor: ProductStudioActor, taskId: number, action: string, reason: string | null, assignedTo: number | null): Promise<void> {
   if (!reason) return;
-  await tx.insert(auditLogs).values(
+  await writeStudioAuditTx(tx, 
     auditValues(actor, `productStudio.adminOverride.${action}`, taskId, {
       reason,
       assignedTo,
@@ -954,7 +980,7 @@ async function claimFreshCampaignTask(
         throw error;
       });
     const taskId = Number(created.id);
-    await tx.insert(auditLogs).values(auditValues(actor, "productStudio.claimByBarcode.created", taskId, { productId, variantId, campaignId: Number(campaign.id) }));
+    await writeStudioAuditTx(tx, auditValues(actor, "productStudio.claimByBarcode.created", taskId, { productId, variantId, campaignId: Number(campaign.id) }));
     return { taskId, productId, variantId, productName: displayName, claimed: true as const, revision: 1, ...(await studioImageProgress(tx, productId, Number(campaign.id), variantId)) };
   }
   // ترتيبُ التشخيص من الأخصّ إلى الأعمّ: «اكتملت» يسبق «خارج النطاق» يسبق «فرعٌ آخر»،
@@ -1042,7 +1068,7 @@ export async function claimStudioProductByBarcode(actor: ProductStudioActor, bar
         .update(productImageJobs)
         .set({ variantId, barcodeVerifiedBy: actor.userId, barcodeVerifiedAt: new Date(), revision: sql`${productImageJobs.revision} + 1` })
         .where(eq(productImageJobs.id, active.id));
-      await tx.insert(auditLogs).values(
+      await writeStudioAuditTx(tx, 
         auditValues(actor, "productStudio.claimByBarcode.upgradeVariant", Number(active.id), { productId, variantId, barcode: barcode.slice(0, 64) }),
       );
       return { taskId: Number(active.id), productId, variantId, productName: displayName, claimed: false as const, revision: Number(active.revision) + 1, ...(await studioImageProgress(tx, productId, active.campaignId == null ? null : Number(active.campaignId), variantId)) };
@@ -1102,7 +1128,7 @@ export async function claimStudioProductByBarcode(actor: ProductStudioActor, bar
             revision: sql`${productImageJobs.revision} + 1`,
           })
           .where(eq(productImageJobs.id, active.id));
-        await tx.insert(auditLogs).values(
+        await writeStudioAuditTx(tx, 
           auditValues(actor, "productStudio.claimByBarcode.reclaimStale", Number(active.id), {
             productId,
             variantId,
@@ -1183,7 +1209,7 @@ export async function claimStudioProductByBarcode(actor: ProductStudioActor, bar
         revision: sql`${productImageJobs.revision} + 1`,
       })
       .where(eq(productImageJobs.id, active.id));
-    await tx.insert(auditLogs).values(
+    await writeStudioAuditTx(tx, 
       auditValues(actor, "productStudio.claimByBarcode", Number(active.id), { productId, variantId, upgradedFromParent: upgradeVariant, barcode: barcode.slice(0, 64), campaignId: Number(active.campaignId) }),
     );
     return { taskId: Number(active.id), productId, variantId, productName: displayName, claimed: true as const, revision: Number(active.revision) + 1, ...(await studioImageProgress(tx, productId, Number(active.campaignId), variantId)) };
@@ -1487,7 +1513,7 @@ export async function grantStudioAccess(actor: ProductStudioActor, userId: numbe
       operationPolicy: nextPolicy,
       operationPolicyRevision: sql`${users.operationPolicyRevision} + 1`,
     }).where(eq(users.id, userId));
-    await tx.insert(auditLogs).values({
+    await writeStudioAuditTx(tx, {
       userId: actor.userId,
       branchId: actor.branchId,
       action: "productStudio.grantAccess",
@@ -1638,7 +1664,7 @@ export async function createStudioCampaign(
       await assertCampaignAssignees(tx, actor, branchId, assigneeIds);
       await tx.insert(productStudioCampaignAssignees).values(assigneeIds.map((userId) => ({ campaignId, userId, createdBy: actor.userId })));
     }
-    await tx.insert(auditLogs).values({
+    await writeStudioAuditTx(tx, {
       userId: actor.userId,
       branchId,
       action: "productStudio.campaign.create",
@@ -1785,7 +1811,7 @@ export async function transitionStudioCampaign(
       .update(productStudioCampaigns)
       .set({ status: input.status, startsAt, dueAt })
       .where(eq(productStudioCampaigns.id, input.campaignId));
-    await tx.insert(auditLogs).values({
+    await writeStudioAuditTx(tx, {
       userId: actor.userId,
       branchId: Number(campaign.branchId),
       action: "productStudio.campaign.transition",
@@ -2332,7 +2358,7 @@ export async function createStudioCampaignBacklog(
     // تعتمد الشكل `{createdCount, remaining}` فحسب؛ توسّعُ العقد يتبع الحاجة.
     const skippedDuplicates = missing.length - createdCount;
     const remaining = await countMissingStudioProducts(tx, campaign);
-    await tx.insert(auditLogs).values({
+    await writeStudioAuditTx(tx, {
       userId: actor.userId,
       branchId: Number(campaign.branchId),
       action: "productStudio.campaign.createBacklog",
@@ -2452,7 +2478,7 @@ export async function distributeCampaignTasks(
         .where(eq(productImageJobs.id, Number(task.id)));
     }
 
-    await tx.insert(auditLogs).values({
+    await writeStudioAuditTx(tx, {
       userId: actor.userId,
       branchId: Number(campaign.branchId),
       action: "productStudio.campaign.distributeTasks",
@@ -2683,7 +2709,7 @@ export async function updateStudioCampaignDetails(
       const value = patch[key];
       newSnapshot[key] = value instanceof Date ? value.toISOString() : value;
     }
-    await tx.insert(auditLogs).values({
+    await writeStudioAuditTx(tx, {
       userId: actor.userId,
       branchId: Number(campaign.branchId),
       action: "productStudio.campaign.updateDetails",
@@ -2755,7 +2781,7 @@ export async function updateCampaignAssignees(actor: ProductStudioActor, input: 
         .delete(productStudioCampaignAssignees)
         .where(and(eq(productStudioCampaignAssignees.campaignId, input.campaignId), inArray(productStudioCampaignAssignees.userId, toRemove)));
     }
-    await tx.insert(auditLogs).values({
+    await writeStudioAuditTx(tx, {
       userId: actor.userId,
       branchId: Number(campaign.branchId),
       action: "productStudio.campaign.updateAssignees",
@@ -2847,7 +2873,7 @@ export async function createTemporaryCampaignPhotographer(actor: ProductStudioAc
       .$returningId();
     const userId = Number(created.id);
     await tx.insert(productStudioCampaignAssignees).values({ campaignId: input.campaignId, userId, createdBy: actor.userId });
-    await tx.insert(auditLogs).values({
+    await writeStudioAuditTx(tx, {
       userId: actor.userId,
       branchId: Number(campaign.branchId),
       action: "productStudio.campaign.temporaryPhotographer",
@@ -2886,7 +2912,7 @@ export async function revokeTemporaryCampaignPhotographers(actor: ProductStudioA
     // ثلاثيّ الإبطال: `accessExpiresAt` يمنع دخولاً جديداً، `isActive` يُسقط الحساب،
     // و`sessionsValidFrom` يُبطل كل توكنٍ قائم — لا يُعوَّل على واحدٍ منها وحده.
     await tx.update(users).set({ accessExpiresAt: revokedAt, isActive: false, sessionsValidFrom: now }).where(inArray(users.id, ids));
-    await tx.insert(auditLogs).values({
+    await writeStudioAuditTx(tx, {
       userId: actor.userId,
       branchId: Number(campaign.branchId),
       action: "productStudio.campaign.revokeTemporary",
@@ -3031,7 +3057,7 @@ export async function createTemporaryStudioPhotographer(
           })
           .$returningId();
         const userId = Number(created.id);
-        await tx.insert(auditLogs).values({
+        await writeStudioAuditTx(tx, {
           userId: actor.userId,
           branchId,
           action: "productStudio.temporaryPhotographer.create",
@@ -3162,7 +3188,7 @@ export async function revokeTemporaryStudioPhotographer(actor: ProductStudioActo
       async (tx) => {
         await tx.delete(productPhotographyLocks).where(eq(productPhotographyLocks.userId, userId));
         await tx.delete(users).where(and(eq(users.id, userId), like(users.openId, "studio-temp:studio-%")));
-        await tx.insert(auditLogs).values({
+        await writeStudioAuditTx(tx, {
           userId: actor.userId,
           branchId: auditBranchId,
           action: "productStudio.temporaryPhotographer.revoke",
@@ -3191,7 +3217,7 @@ export async function revokeTemporaryStudioPhotographer(actor: ProductStudioActo
           .update(userSessions)
           .set({ revokedAt: now })
           .where(and(eq(userSessions.userId, userId), isNull(userSessions.revokedAt)));
-        await tx.insert(auditLogs).values({
+        await writeStudioAuditTx(tx, {
           userId: actor.userId,
           branchId: auditBranchId,
           action: "productStudio.temporaryPhotographer.revoke",
@@ -4602,7 +4628,7 @@ export async function assignStudioTask(
       if (assignedSnapshot) {
         await tx.update(productImageObjectStaging).set({ state: "REFERENCED", referencedAt: new Date() }).where(eq(productImageObjectStaging.objectKey, assignedSnapshot.originalObjectKey));
       }
-      await tx.insert(auditLogs).values(
+      await writeStudioAuditTx(tx, 
         auditValues(actor, "productStudio.assignBacklog", Number(activeTask.id), {
           productId: input.productId,
           assigneeId: input.assigneeId,
@@ -4643,7 +4669,7 @@ export async function assignStudioTask(
         })
         .$returningId();
       const taskId = Number(created.id);
-      await tx.insert(auditLogs).values(
+      await writeStudioAuditTx(tx, 
         auditValues(actor, "productStudio.assign", taskId, {
           productId: input.productId,
           assigneeId: input.assigneeId,
@@ -4861,7 +4887,7 @@ export async function bulkAssignStudioTasks(
       }
       throw error;
     }
-    await tx.insert(auditLogs).values({
+    await writeStudioAuditTx(tx, {
       ...auditValues(actor, "productStudio.bulkAssign", 0, {
         productIds,
         assigneeId: input.assigneeId,
@@ -4971,7 +4997,7 @@ export async function reassignStudioTask(
         revision: sql`${productImageJobs.revision} + 1`,
       })
       .where(eq(productImageJobs.id, input.taskId));
-    await tx.insert(auditLogs).values(
+    await writeStudioAuditTx(tx, 
       auditValues(actor, "productStudio.reassign", input.taskId, {
         oldAssigneeId: task.assignedTo,
         newAssigneeId: input.newAssigneeId,
@@ -5063,7 +5089,7 @@ export async function bulkReassignStudioTasks(
         .where(eq(productImageJobs.id, Number(t.id)));
       updated.push({ id: Number(t.id), revision: Number(t.revision) + 1 });
     }
-    await tx.insert(auditLogs).values({
+    await writeStudioAuditTx(tx, {
       ...auditValues(actor, "productStudio.bulkReassign", 0, {
         taskIds,
         newAssigneeId: input.newAssigneeId,
@@ -5117,7 +5143,7 @@ export async function bulkSetStudioPriority(
         revision: sql`${productImageJobs.revision} + 1`,
       })
       .where(inArray(productImageJobs.id, taskIds));
-    await tx.insert(auditLogs).values({
+    await writeStudioAuditTx(tx, {
       ...auditValues(actor, "productStudio.bulkSetPriority", 0, {
         taskIds,
         priority: input.priority,
@@ -5163,7 +5189,7 @@ export async function updateStudioTaskSchedule(
         revision: sql`${productImageJobs.revision} + 1`,
       })
       .where(eq(productImageJobs.id, input.taskId));
-    await tx.insert(auditLogs).values(
+    await writeStudioAuditTx(tx, 
       auditValues(actor, "productStudio.updateSchedule", input.taskId, {
         priority: input.priority,
         dueAt: input.dueAt?.toISOString() ?? null,
@@ -5242,7 +5268,7 @@ export async function saveStudioDraft(
         revision: sql`${productImageJobs.revision} + 1`,
       })
       .where(eq(productImageJobs.id, input.taskId));
-    await tx.insert(auditLogs).values(
+    await writeStudioAuditTx(tx, 
       auditValues(actor, "productStudio.saveDraft", input.taskId, {
         hasName: Boolean(input.proposedName?.trim()),
         hasDescription: Boolean(input.proposedDescription?.trim()),
@@ -5667,7 +5693,7 @@ export async function reserveStudioImageTasks(actor: ProductStudioActor, input: 
       used.add(activeSlot);
       const added = await lockTask(tx, Number(created.id));
       slots.push(added);
-      await tx.insert(auditLogs).values(auditValues(actor, "productStudio.reserveImage", Number(created.id), {
+      await writeStudioAuditTx(tx, auditValues(actor, "productStudio.reserveImage", Number(created.id), {
         sourceTaskId: task.id, campaignId: task.campaignId, activeSlot,
       }));
       await recordAdminOverride(tx, actor, Number(created.id), "reserveImage", overrideReason, task.assignedTo);
@@ -5864,7 +5890,7 @@ export async function submitStudioCandidate(
           revision: sql`${productImageJobs.revision} + 1`,
         })
         .where(eq(productImageJobs.id, input.taskId));
-      await tx.insert(auditLogs).values(
+      await writeStudioAuditTx(tx, 
         auditValues(actor, "productStudio.submit", input.taskId, {
           mode: effectiveMode,
           originalHash: immutableOriginalHash,
@@ -6399,7 +6425,7 @@ export async function approveStudioTask(
         revision: sql`${productImageJobs.revision} + 1`,
       })
       .where(eq(productImageJobs.id, taskId));
-    await tx.insert(auditLogs).values(
+    await writeStudioAuditTx(tx, 
       auditValues(actor, "productStudio.approve", taskId, {
         productId: task.productId,
         imageId,
@@ -6509,7 +6535,7 @@ export async function rejectStudioTask(actor: ProductStudioActor, taskId: number
         revision: sql`${productImageJobs.revision} + 1`,
       })
       .where(eq(productImageJobs.id, taskId));
-    await tx.insert(auditLogs).values(
+    await writeStudioAuditTx(tx, 
       auditValues(actor, "productStudio.reject", taskId, {
         reason: cleanReason,
       }),
@@ -6622,7 +6648,7 @@ export async function cancelStudioTask(actor: ProductStudioActor, input: { taskI
       .update(productImageJobs)
       .set(cancelledTaskFields(actor, cleanReason, new Date()))
       .where(eq(productImageJobs.id, input.taskId));
-    await tx.insert(auditLogs).values(
+    await writeStudioAuditTx(tx, 
       auditValues(actor, "productStudio.cancel", input.taskId, {
         reason: cleanReason,
         previousStatus: task.status,
@@ -6682,7 +6708,7 @@ async function cancelCampaignQueuedTasksInTx(
     .where(inArray(productImageJobs.id, ids));
   const [remainingRow] = await tx.select({ count: sql<number>`count(*)` }).from(productImageJobs).where(scope);
   const remaining = Number(remainingRow?.count ?? 0);
-  await tx.insert(auditLogs).values({
+  await writeStudioAuditTx(tx, {
     userId: actor.userId,
     branchId: campaign.branchId == null ? null : Number(campaign.branchId),
     action,
@@ -6854,7 +6880,7 @@ export async function revertStudioTask(actor: ProductStudioActor, taskId: number
       })
       .where(eq(productImageJobs.id, taskId));
     await tx.update(productImageObjectStaging).set({ state: "REFERENCED", referencedAt: new Date() }).where(eq(productImageObjectStaging.objectKey, publishedOriginalKey));
-    await tx.insert(auditLogs).values(
+    await writeStudioAuditTx(tx, 
       auditValues(actor, "productStudio.revert", taskId, {
         productId: task.productId,
         imageId: image.id,
@@ -8142,7 +8168,7 @@ export async function quickSaveBarcodeProductImage(
         .set({ state: "REFERENCED", referencedAt: new Date() })
         .where(inArray(productImageObjectStaging.objectKey, stagedObjectKeys));
 
-      await tx.insert(auditLogs).values(
+      await writeStudioAuditTx(tx, 
         auditValues(actor, "productStudio.quickCapture.managerApproved", imageId, {
           productId: input.productId,
           variantId: input.variantId ?? null,
@@ -8390,7 +8416,7 @@ export async function quickSaveBarcodeProductImage(
         .set({ state: "REFERENCED", referencedAt: new Date() })
         .where(inArray(productImageObjectStaging.objectKey, stagedObjectKeys));
 
-      await tx.insert(auditLogs).values(
+      await writeStudioAuditTx(tx, 
         auditValues(actor, "productStudio.quickCapture.submittedForReview", jobId, {
           productId: input.productId,
           variantId: input.variantId ?? null,
@@ -9144,7 +9170,7 @@ export async function setProductImagePrimaryStatus(
       .set({ isPrimary: true })
       .where(eq(productImages.id, input.imageId));
 
-    await tx.insert(auditLogs).values({
+    await writeStudioAuditTx(tx, {
       userId: actor.userId,
       branchId: actor.branchId,
       action: "productStudio.setPrimary",
@@ -9389,7 +9415,7 @@ export async function bulkApproveStudioTasks(
           .where(eq(productImageObjectStaging.objectKey, task.processedObjectKey));
       }
 
-      await tx.insert(auditLogs).values({
+      await writeStudioAuditTx(tx, {
         userId: actor.userId,
         branchId: actor.branchId,
         action: "productStudio.bulkApprove",
@@ -9538,7 +9564,7 @@ export async function bulkRejectStudioTasks(
         })
         .where(eq(productImageJobs.id, taskId));
 
-      await tx.insert(auditLogs).values({
+      await writeStudioAuditTx(tx, {
         userId: actor.userId,
         branchId: actor.branchId,
         action: "productStudio.bulkReject",

@@ -58,6 +58,19 @@ export async function resolveAuthorizedPrintUser(
   const user = rawUser;
   const hadCustomRoleId = Boolean(user.customRoleId);
   if (user.mustChangePassword) {
+    await logAudit(
+      { user, req },
+      {
+        action: "print.authorization",
+        entityType: "printer",
+        outcome: "FAILURE",
+        error: {
+          code: "FORBIDDEN",
+          messageAr: "يجب تغيير كلمة المرور المؤقتة قبل استخدام النظام.",
+        },
+        newValue: { operation: "invoicePrinting.authorizeBridge", reason: "must_change_password" },
+      },
+    );
     res.status(403).json({
       ok: false,
       error: "يجب تغيير كلمة المرور المؤقتة قبل استخدام النظام.",

@@ -83,6 +83,13 @@ const routerFiles = filesUnder("server/routers", ".ts");
 const mutationCount = routerFiles.reduce((sum, file) => sum + (read(file).match(/\.mutation\s*\(/g)?.length ?? 0), 0);
 
 const serverFiles = filesUnder("server", ".ts");
+for (const file of serverFiles) {
+  if (file === path.join("server", "services", "auditService.ts")) continue;
+  const source = read(file);
+  if (/\.insert\s*\(\s*auditLogs\s*\)|INSERT\s+INTO\s+[`"]?auditLogs\b/i.test(source)) {
+    fail(`${file}: إدراج مباشر في auditLogs خارج auditService.ts — استعمل logAudit أو logAuditTx حصراً.`);
+  }
+}
 const unsafeHttp = [];
 for (const file of serverFiles) {
   const source = read(file);

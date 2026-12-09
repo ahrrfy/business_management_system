@@ -4,6 +4,7 @@ import { appErrorMessage } from "@shared/errors";
 import { baghdadCurrentMonth } from "@shared/hr";
 import Decimal from "decimal.js";
 import { auditLogs, employees } from "../../../drizzle/schema";
+import { logAuditTx } from "../auditService";
 import { withTx, type Actor, type MaybeScopedActor } from "../tx";
 import { round2 } from "../money";
 
@@ -128,22 +129,24 @@ export async function accrueMonthlyLeave(
       .filter((e) => !e.hireDate)
       .map((e) => Number(e.id));
 
-    await tx.insert(auditLogs).values({
-      action: "leave.accrueMonth",
-      entityType: "leaveAccrual",
-      entityId: month,
-      userId: actor?.userId ?? null,
-      branchId: actor?.branchId ?? null,
-      newValue: {
-        month,
-        employeesAccrued: eligibleEmployees.length,
-        daysPerEmployee: accrualDays.toString(),
-        totalDaysAccrued: totalDaysAccrued.toString(),
-        employeeIds: eligibleEmployees.map((e) => e.id),
-        missingHireDateCount: missingHireDateEmployeeIds.length,
-        missingHireDateEmployeeIds,
+    await logAuditTx(
+      tx,
+      { userId: actor?.userId ?? null, branchId: actor?.branchId ?? null },
+      {
+        action: "leave.accrueMonth",
+        entityType: "leaveAccrual",
+        entityId: month,
+        newValue: {
+          month,
+          employeesAccrued: eligibleEmployees.length,
+          daysPerEmployee: accrualDays.toString(),
+          totalDaysAccrued: totalDaysAccrued.toString(),
+          employeeIds: eligibleEmployees.map((e) => e.id),
+          missingHireDateCount: missingHireDateEmployeeIds.length,
+          missingHireDateEmployeeIds,
+        },
       },
-    });
+    );
 
     return {
       month,

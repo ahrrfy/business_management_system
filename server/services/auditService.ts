@@ -4,11 +4,39 @@
 // التصميم: best-effort على مستوى الراوتر (لا يُلَفّ في tx العملية لتجنّب تمرير ctx
 // عبر كل الخدمات). فشل التسجيل لا يكسر العملية إطلاقاً (يُسجَّل تحذيراً فقط).
 import { auditLogs } from "../../drizzle/schema";
-import { AsyncLocalStorage } from "node:async_hooks";
 import type { TrpcContext } from "../context";
 import { getDb } from "../db";
 import { logger } from "../logger";
 import type { Tx } from "../db";
+import {
+  ambientAuditContextFromRequest,
+  auditScreenPath,
+  getAmbientAuditContext,
+  normalizedScreenPath,
+  noteAuditWrite,
+  noteIdempotentAuditReplay,
+  positiveBranchId,
+  runWithAmbientAuditContext,
+  sanitizeShortToken,
+  sanitizeUserAgent,
+  withMutationAuditScope,
+  type AmbientAuditContext,
+} from "./ambientAuditContext";
+
+export {
+  ambientAuditContextFromRequest,
+  auditScreenPath,
+  getAmbientAuditContext,
+  noteIdempotentAuditReplay,
+  runWithAmbientAuditContext,
+  withMutationAuditScope,
+  type AmbientAuditContext,
+};
+
+export type AuditErrorDescriptor = {
+  code: string;
+  messageAr: string;
+};
 
 export type AuditData = {
   action: string; // مثل "sale.create" / "product.update" / "inventory.transfer"
@@ -24,6 +52,10 @@ export type AuditData = {
   outcome?: "SUCCESS" | "FAILURE";
   /** مسار شاشة صريح؛ وإلا يُشتق من Referer مطابق لمضيف الطلب ومن دون query أو بيانات حساسة. */
   screenPath?: string | null;
+  /** سبب الفشل المعرّب والمعقّم عند outcome === "FAILURE". */
+  error?: AuditErrorDescriptor | null;
+  /** للسجلات الحاكمة التي تُقرأ لاحقاً كدليل حالة/إعادة (مثل تقريب المرتجعات وتخصيص الدفعات): يُعقّم الأسرار والصور مع الاحتفاظ بالبنية الكاملة دون استبدالها بـ _truncated عند 8KB. */
+  preserveFullStructure?: boolean;
 };
 
 export type AuditActorSource = "user" | "system" | "external" | "device" | "platform" | "legacy";
@@ -38,54 +70,34 @@ export type OperationAuditEnvelope = {
   actor: AuditActorDescriptor;
   outcome: "SUCCESS" | "FAILURE";
   screenPath?: string;
+  requestId?: string;
+  sessionId?: string;
+  userAgent?: string;
+  error?: AuditErrorDescriptor;
 };
 
 type AuditContext = {
   user?: TrpcContext["user"];
   req?: TrpcContext["req"];
+  sessionId?: TrpcContext["sessionId"] | string;
 };
 
 /**
  * بيانات تدقيق محايدة عن tRPC وExpress. الخدمات التشغيلية تستقبل هذه اللقطة فقط؛
- * الراوتر هو المسؤول عن استخراجها من سياق النقل.
+ * الراوتر أو نطاق الطلب المحيط (AsyncLocalStorage) هو المسؤول عن استخراجها من سياق النقل.
  */
 export type AuditMetadata = {
   userId?: number | null;
   branchId?: number | null;
   ipAddress?: string | null;
   screenPath?: string | null;
+  requestId?: string | null;
+  sessionId?: string | number | null;
+  userAgent?: string | null;
   actor?: AuditActorDescriptor;
 };
 
 type AuditSource = AuditContext | AuditMetadata;
-
-type MutationAuditScope = { writes: number };
-
-/**
- * نطاقٌ معزول لكل استدعاء tRPC. يسمح للطبقة العامة أن تعرف هل كتبت الحركة سجلاً متخصصاً
- * بالفعل، كي لا تضيف سطراً عاماً مكرراً. AsyncLocalStorage مهم هنا لأن طلبات batch قد تعمل
- * بالتوازي على كائن req واحد؛ علامة على req كانت ستخلط حركتين مستقلتين.
- */
-const mutationAuditScope = new AsyncLocalStorage<MutationAuditScope>();
-
-function noteAuditWrite(): void {
-  const scope = mutationAuditScope.getStore();
-  if (scope) scope.writes += 1;
-}
-
-/** يُعلِم النطاق أنّ الحركة إمّا سُجِّلت ذرّياً في الطلب الأصلي (إعادة idempotent) فلا يُنشأ سطرٌ عامٌّ ثانٍ. */
-export function noteIdempotentAuditReplay(): void {
-  noteAuditWrite();
-}
-export async function withMutationAuditScope<T>(work: () => Promise<T>): Promise<{
-  value: T;
-  specializedAuditWritten: boolean;
-}> {
-  return mutationAuditScope.run({ writes: 0 }, async () => {
-    const value = await work();
-    return { value, specializedAuditWritten: (mutationAuditScope.getStore()?.writes ?? 0) > 0 };
-  });
-}
 
 const ACTOR_ID_KEYS = new Set([
   "actorId",
@@ -93,10 +105,20 @@ const ACTOR_ID_KEYS = new Set([
   "approverId",
   "assignedTo",
   "branchId",
+  "clientRequestId",
+  "correlationId",
   "createdBy",
+  "cycleId",
+  "deviceId",
+  "externalPaymentAttemptId",
+  "externalPaymentDeviceId",
+  "idempotencyKey",
   "performedBy",
+  "posDeviceId",
+  "requestId",
   "requestedBy",
   "reviewerId",
+  "sessionId",
   "updatedBy",
 ]);
 
@@ -137,24 +159,35 @@ export function buildAutomaticAuditData(
   path: string,
   input: unknown,
   result: unknown,
-  options: { outcome?: "SUCCESS" | "FAILURE"; actor?: AuditActorDescriptor } = {},
+  options: {
+    outcome?: "SUCCESS" | "FAILURE";
+    actor?: AuditActorDescriptor;
+    error?: AuditErrorDescriptor;
+  } = {},
 ): AuditData {
   const normalizedPath = path.trim() || "unknown.mutation";
   const entityType = normalizedPath.split(".")[0]?.slice(0, 50) || "operation";
   const entityId = firstTargetId(result, entityType) ?? firstTargetId(input, entityType);
   const action = `rpc.${normalizedPath}`.slice(0, 100);
   const outcome = options.outcome ?? "SUCCESS";
+  const errorCode = options.error?.code?.trim().slice(0, 64);
+  const errorMessage = options.error?.messageAr?.replace(/\s+/g, " ").trim().slice(0, 300);
+  const normalizedError =
+    errorCode && errorMessage ? { code: errorCode, messageAr: errorMessage } : undefined;
   return {
     action,
     entityType,
     entityId,
     actor: options.actor,
     outcome,
+    ...(normalizedError ? { error: normalizedError } : {}),
     newValue: {
       _auditContract: "operation.v1",
       procedure: normalizedPath,
       outcome,
       target: entityId ? { entityType, entityId } : { entityType },
+      ...(errorCode ? { errorCode } : {}),
+      ...(errorMessage ? { errorMessage } : {}),
     },
   };
 }
@@ -168,52 +201,89 @@ export function automaticActorForProcedure(path: string, authenticated: boolean)
   return { source: "external", label: "قناة عامة غير مؤكدة" };
 }
 
-function normalizedScreenPath(value: string | null | undefined): string | null {
-  const path = value?.trim();
-  if (!path?.startsWith("/")) return null;
-  return path.split(/[?#]/, 1)[0]!.slice(0, 255);
-}
-
-/**
- * يلتقط pathname فقط؛ query قد يحمل بحثاً أو معرّفات لا حاجة لها في أثر الشاشة.
- * Referer إفادةٌ من العميل لا حقيقةٌ سلطوية، لذلك لا نقبله إلا إذا طابق مضيف الطلب الذي
- * مرّره الوكيل العكسي. اسم إجراء tRPC يبقى المصدر الحاكم لما نُفّذ فعلاً.
- */
-export function auditScreenPath(req: AuditContext["req"]): string | null {
-  const reported = req?.headers?.["x-erp-screen-path"];
-  if (typeof reported === "string") {
-    const path = normalizedScreenPath(reported);
-    if (path) return path;
-  }
-  const raw = req?.headers?.referer;
-  if (typeof raw !== "string" || !raw.trim()) return null;
-  try {
-    const url = new URL(raw);
-    const forwardedHost = req?.headers?.["x-forwarded-host"];
-    const expectedHost = (
-      (typeof forwardedHost === "string" ? forwardedHost.split(",", 1)[0] : undefined) ??
-      req?.headers?.host
-    )?.trim().toLowerCase();
-    if (!expectedHost || url.host.toLowerCase() !== expectedHost) return null;
-    return normalizedScreenPath(url.pathname);
-  } catch {
-    return null;
-  }
-}
-
 export function auditMetadataFromContext(ctx: AuditContext): AuditMetadata {
+  const ambient = getAmbientAuditContext();
+  const reqWithId = ctx.req as ({ id?: unknown } & NonNullable<AuditContext["req"]>) | undefined;
   return {
     userId: ctx.user?.id ?? null,
-    branchId: ctx.user?.branchId == null ? null : Number(ctx.user.branchId),
-    ipAddress: ctx.req?.ip ?? null,
-    screenPath: auditScreenPath(ctx.req),
+    branchId: positiveBranchId(ctx.user?.branchId),
+    ipAddress: ctx.req?.ip ?? ambient?.ipAddress ?? null,
+    screenPath: ctx.req ? (auditScreenPath(ctx.req) ?? ambient?.screenPath ?? null) : (ambient?.screenPath ?? null),
+    requestId: sanitizeShortToken(reqWithId?.id) ?? sanitizeShortToken(ambient?.requestId) ?? null,
+    sessionId:
+      ctx.sessionId !== undefined
+        ? (sanitizeShortToken(ctx.sessionId) ?? null)
+        : (ctx.user == null ? null : (sanitizeShortToken(ambient?.sessionId) ?? null)),
+    userAgent: sanitizeUserAgent(ctx.req?.headers?.["user-agent"]) ?? sanitizeUserAgent(ambient?.userAgent) ?? null,
   };
 }
 
-function normalizeAuditMetadata(source: AuditSource): AuditMetadata {
-  return "user" in source || "req" in source
-    ? auditMetadataFromContext(source)
-    : (source as AuditMetadata);
+function normalizeAuditMetadata(source: AuditSource, actorHint?: AuditActorDescriptor): AuditMetadata {
+  const ambient = getAmbientAuditContext();
+  if ("user" in source || "req" in source) {
+    const explicitSystemNoReq =
+      actorHint?.source === "system" &&
+      !("req" in source && source.req != null) &&
+      ("user" in source && source.user == null);
+    if (explicitSystemNoReq) {
+      return {
+        userId: null,
+        branchId: null,
+        ipAddress: null,
+        screenPath: null,
+        requestId: null,
+        sessionId: null,
+        userAgent: null,
+      };
+    }
+    const explicitUserNull = "user" in source && source.user === null;
+    const fromCtx = auditMetadataFromContext(source);
+    return {
+      userId: explicitUserNull ? null : (fromCtx.userId ?? ambient?.userId ?? null),
+      branchId:
+        positiveBranchId(fromCtx.branchId) ??
+        (explicitUserNull ? null : positiveBranchId(ambient?.branchId)) ??
+        null,
+      ipAddress: fromCtx.ipAddress ?? ambient?.ipAddress ?? null,
+      screenPath: fromCtx.screenPath ?? ambient?.screenPath ?? null,
+      requestId: fromCtx.requestId ?? sanitizeShortToken(ambient?.requestId) ?? null,
+      sessionId: explicitUserNull
+        ? null
+        : (fromCtx.sessionId ?? sanitizeShortToken(ambient?.sessionId) ?? null),
+      userAgent: fromCtx.userAgent ?? sanitizeUserAgent(ambient?.userAgent) ?? null,
+    };
+  }
+  const explicit = source as AuditMetadata;
+  const explicitUserNull = "userId" in explicit && explicit.userId === null;
+  const isSystemActor = (actorHint?.source ?? explicit.actor?.source) === "system" && explicitUserNull;
+  if (isSystemActor) {
+    return {
+      userId: null,
+      branchId: positiveBranchId(explicit.branchId),
+      ipAddress: explicit.ipAddress ?? null,
+      screenPath: explicit.screenPath ?? null,
+      requestId: sanitizeShortToken(explicit.requestId) ?? null,
+      sessionId: null,
+      userAgent: sanitizeUserAgent(explicit.userAgent) ?? null,
+    };
+  }
+  return {
+    userId: explicit.userId !== undefined ? (explicit.userId ?? null) : (ambient?.userId ?? null),
+    branchId:
+      positiveBranchId(explicit.branchId) ??
+      (explicitUserNull ? null : positiveBranchId(ambient?.branchId)) ??
+      null,
+    ipAddress: explicit.ipAddress ?? ambient?.ipAddress ?? null,
+    screenPath:
+      explicit.screenPath === undefined ? (ambient?.screenPath ?? null) : explicit.screenPath,
+    requestId: sanitizeShortToken(explicit.requestId) ?? sanitizeShortToken(ambient?.requestId) ?? null,
+    sessionId:
+      explicit.sessionId !== undefined
+        ? (sanitizeShortToken(explicit.sessionId) ?? null)
+        : (explicitUserNull ? null : (sanitizeShortToken(ambient?.sessionId) ?? null)),
+    userAgent: sanitizeUserAgent(explicit.userAgent) ?? sanitizeUserAgent(ambient?.userAgent) ?? null,
+    actor: explicit.actor,
+  };
 }
 
 function operationEnvelope(metadata: AuditMetadata, data: AuditData): OperationAuditEnvelope {
@@ -232,11 +302,26 @@ function operationEnvelope(metadata: AuditMetadata, data: AuditData): OperationA
   const screenPath = normalizedScreenPath(
     data.screenPath === undefined ? metadata.screenPath : data.screenPath,
   );
+  const requestId = sanitizeShortToken(metadata.requestId);
+  const sessionId = sanitizeShortToken(metadata.sessionId);
+  const userAgent = sanitizeUserAgent(metadata.userAgent);
+  const errorCode = data.error?.code?.trim().slice(0, 64);
+  const errorMessageAr = data.error?.messageAr?.replace(/\s+/g, " ").trim().slice(0, 300);
+  const error =
+    errorCode && errorMessageAr
+      ? { code: errorCode, messageAr: errorMessageAr }
+      : errorCode
+        ? { code: errorCode, messageAr: errorCode }
+        : undefined;
   return {
     version: "operation.v2",
     actor,
     outcome: data.outcome ?? "SUCCESS",
     ...(screenPath ? { screenPath } : {}),
+    ...(requestId ? { requestId } : {}),
+    ...(sessionId ? { sessionId } : {}),
+    ...(userAgent ? { userAgent } : {}),
+    ...(error ? { error } : {}),
   };
 }
 
@@ -271,7 +356,13 @@ const MAX_AUDIT_DEPTH = 32;
 const DATA_URL_RE = /^data:[a-z0-9.+/-]+;base64,/i;
 const MANAGER_BADGE_VALUE_RE = /^MGR-\d+-[A-Z0-9]{6,}$/i;
 const SENSITIVE_AUDIT_KEY_RE =
-  /^(?:password|newPassword|currentPassword|oldPassword|passwordHash|pin|pinHash|badgeBarcode|totpSecret|totpSecretEncrypted|grantToken|accessToken|refreshToken|apiKey|privateKey|webhookSecret|clientSecret)$/i;
+  /(?:password|passwd|^pwd$|secret|^(?:pin|pin_?hash|pin_?code)$|(?:^|_)pin(?:_hash|_code)?$|^(?:token|token_?hash)$|(?:^|_)token(?:_hash)?$|^(?:otp|totp)$|(?:^|_)(?:otp|totp)(?:_|$)|(?:recovery|backup)_?codes?$|(?:\b|_)(?:api|private|encryption|signing)[_-]?key$|^authorization$|^(?:set[-_]?)?cookie$|^badgeBarcode$|code_?hash$|^cf[-_]?turnstile[-_]?response$|^turnstileResponse$)/i;
+const SENSITIVE_CAMEL_AUDIT_KEY_RE =
+  /(?:[a-z0-9]Pin(?:Hash|Code)?$|[a-z0-9]Token(?:Hash)?$|(?:^|[a-z0-9])(?:Otp|Totp)(?:[A-Z0-9_]|$)|^(?:otp|totp)[A-Z0-9_]|(?:^|[a-z0-9])(?:Api|Private|Encryption|Signing)Key$|[a-z0-9]CodeHash$)/;
+
+function isSensitiveAuditKey(key: string): boolean {
+  return SENSITIVE_AUDIT_KEY_RE.test(key) || SENSITIVE_CAMEL_AUDIT_KEY_RE.test(key);
+}
 
 /**
  * `ancestors` = مسار الأجداد الحاليّ لا «كل ما زُرِف»: الدورة وحدها تُوقف الغوص. مجموعةُ
@@ -316,7 +407,7 @@ function redactDeep(value: unknown, depth: number, ancestors: Set<object>): unkn
     if (Array.isArray(value)) return value.map((v) => redactDeep(v, depth + 1, ancestors));
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      out[k] = SENSITIVE_AUDIT_KEY_RE.test(k)
+      out[k] = isSensitiveAuditKey(k)
         ? "[REDACTED]"
         : redactDeep(v, depth + 1, ancestors);
     }
@@ -327,7 +418,10 @@ function redactDeep(value: unknown, depth: number, ancestors: Set<object>): unkn
 }
 
 /** يُعقّم قيمة تدقيق قبل تخزينها. مُصدَّرة للاختبار ولسكربت تطهير الصفوف القائمة. */
-export function redactAuditValue(value: unknown): unknown {
+export function redactAuditValue(
+  value: unknown,
+  options?: { preserveFullStructure?: boolean },
+): unknown {
   if (value == null) return null;
   const redacted = redactDeep(value, 0, new Set<object>());
   // السقف النهائيّ: لا نثق بأنّ القاعدتين أعلاه غطّتا كل شكلٍ ممكن.
@@ -337,13 +431,8 @@ export function redactAuditValue(value: unknown): unknown {
   } catch {
     return { _unserializable: true };
   }
-  // ⚠️ **بالبايتات لا بالأحرف** (مراجعة Codex): `String.length` يعدّ وحدات UTF-16، و`LENGTH()`
-  // في MySQL تعدّ بايتات UTF-8. والعربية **حرفان لكل حرف** ⇒ نصٌّ من ٥٠٠٠ حرف = ١٠٠٠٠ بايت.
-  // بالعدّ الحرفيّ كان صفٌّ عربيّ يمرّ الحارس (٨٠٠٠ حرف < ٨١٩٢) ثم تراه SQL ١٦٠٠٠ بايت:
-  // فيلتقطه سكربت التطهير ويعجز عن تصغيره (يقيس بالأحرف أيضاً) فيخرج بفشلٍ لا يتقارب أبداً —
-  // في نظامٍ عربيّ بالكامل. الوحدة الآن واحدة على الطرفين.
   const bytes = serialized ? Buffer.byteLength(serialized, "utf8") : 0;
-  if (bytes > MAX_AUDIT_VALUE_BYTES) {
+  if (bytes > MAX_AUDIT_VALUE_BYTES && !options?.preserveFullStructure) {
     return { _truncated: true, _originalBytes: bytes, _preview: serialized!.slice(0, 512) };
   }
   return redacted;
@@ -354,13 +443,13 @@ export async function logAudit(source: AuditSource, data: AuditData): Promise<bo
   try {
     const db = getDb();
     if (!db) return false;
-    const metadata = normalizeAuditMetadata(source);
+    const metadata = normalizeAuditMetadata(source, data.actor);
     const operation = operationEnvelope(metadata, data);
     // req.ip وحده يحترم إعداد Express trust proxy=1؛ قراءة أول XFF مباشرة تسمح بالتزوير.
     const ip = metadata.ipAddress ?? null;
     await db.insert(auditLogs).values({
       userId: metadata.userId ?? null,
-      branchId: data.branchId ?? metadata.branchId ?? null,
+      branchId: positiveBranchId(data.branchId) ?? positiveBranchId(metadata.branchId),
       action: data.action,
       entityType: data.entityType,
       entityId: data.entityId != null ? String(data.entityId) : null,
@@ -373,7 +462,7 @@ export async function logAudit(source: AuditSource, data: AuditData): Promise<bo
     noteAuditWrite();
     return true;
   } catch (e) {
-    logger.warn({ err: e, action: data.action }, "تعذّر كتابة سجلّ التدقيق");
+    logger.warn?.({ err: e, action: data.action }, "تعذّر كتابة سجلّ التدقيق");
     return false;
   }
 }
@@ -387,17 +476,17 @@ export async function logAuditTx(
   source: AuditSource,
   data: AuditData,
 ): Promise<void> {
-  const metadata = normalizeAuditMetadata(source);
+  const metadata = normalizeAuditMetadata(source, data.actor);
   const operation = operationEnvelope(metadata, data);
   const ip = metadata.ipAddress ?? null;
   await tx.insert(auditLogs).values({
     userId: metadata.userId ?? null,
-    branchId: data.branchId ?? metadata.branchId ?? null,
+    branchId: positiveBranchId(data.branchId) ?? positiveBranchId(metadata.branchId),
     action: data.action,
     entityType: data.entityType,
     entityId: data.entityId != null ? String(data.entityId) : null,
-    oldValue: redactAuditValue(data.oldValue),
-    newValue: redactAuditValue(data.newValue),
+    oldValue: redactAuditValue(data.oldValue, { preserveFullStructure: data.preserveFullStructure }),
+    newValue: redactAuditValue(data.newValue, { preserveFullStructure: data.preserveFullStructure }),
     operation,
     screenPath: operation.screenPath ?? null,
     // داخل المعاملة لا نُخفي فشل قيمة غير صالحة: رفض السجل يجب أن يُرجع حركة العمل كلها.

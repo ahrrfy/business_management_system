@@ -10,11 +10,11 @@ import { quantityNumber } from "@shared/quantity";
 import { TRPCError } from "@trpc/server";
 import { asc, eq, inArray } from "drizzle-orm";
 import {
-  auditLogs,
   branchStock,
   productVariants,
   products,
 } from "../../../drizzle/schema";
+import { logAuditTx } from "../auditService";
 import { appErrorMessage } from "../../../shared/errors";
 import type { Tx } from "../../db";
 import { canCrossBranches } from "../../lib/branchAuthority";
@@ -260,26 +260,31 @@ export async function postLockedCostRevaluation(
     .set({ costPrice: toDbMoney(newCost) })
     .where(eq(productVariants.id, target.variantId));
 
-  await tx.insert(auditLogs).values({
-    userId: input.actor.userId,
-    branchId: input.actor.branchId > 0 ? input.actor.branchId : null,
-    action:
-      input.sourceType === "WAVE"
-        ? "product.costWaveRevaluation"
-        : "product.costRevaluation",
-    entityType: "productVariant",
-    entityId: String(target.variantId),
-    oldValue: { costPrice: target.oldCost.toFixed(2) },
-    newValue: {
-      costPrice: newCost.toFixed(2),
-      purpose: input.purpose,
-      reason: input.reason,
-      sourceType: input.sourceType,
-      sourceId: input.sourceId,
-      waveItemId: input.waveItemId ?? null,
-      requestedBy: input.requestedBy,
+  await logAuditTx(
+    tx,
+    {
+      userId: input.actor.userId,
+      branchId: input.actor.branchId > 0 ? input.actor.branchId : null,
     },
-  });
+    {
+      action:
+        input.sourceType === "WAVE"
+          ? "product.costWaveRevaluation"
+          : "product.costRevaluation",
+      entityType: "productVariant",
+      entityId: String(target.variantId),
+      oldValue: { costPrice: target.oldCost.toFixed(2) },
+      newValue: {
+        costPrice: newCost.toFixed(2),
+        purpose: input.purpose,
+        reason: input.reason,
+        sourceType: input.sourceType,
+        sourceId: input.sourceId,
+        waveItemId: input.waveItemId ?? null,
+        requestedBy: input.requestedBy,
+      },
+    },
+  );
 
   let postedEntries = 0;
   let totalDelta = new Decimal(0);

@@ -23,7 +23,6 @@ import { appErrorMessage } from "@shared/errors";
 import { assertServiceOperationTx, type ServiceOperationActor } from "../authorization/operationAuthority";
 import { and, eq, inArray } from "drizzle-orm";
 import {
-  auditLogs,
   digitalProviders,
   digitalSaleIntentItems,
   digitalSaleIntents,
@@ -36,7 +35,7 @@ import { adjustSupplierBalance, postEntry } from "../ledgerService";
 import { createPostingIntent, creditLine, debitLine } from "../accounting/postingEngine";
 import { money, sumMoney, toDbMoney } from "../money";
 import type { Actor } from "../tx";
-import { redactAuditValue } from "../auditService";
+import { logAuditTx } from "../auditService";
 import { rethrowIfTransactionFatal } from "../../lib/txFatalError";
 import { resolveApprovalActor } from "../approval/ownerGate";
 import { releaseIntentInventory } from "./inventoryReservationService";
@@ -44,14 +43,16 @@ import { assertCaptureResolvedBeforeClosure } from "./captureDisposition";
 
 async function auditLog(tx: Tx, actor: Actor, action: string, entityId: number, details: unknown): Promise<void> {
   try {
-    await tx.insert(auditLogs).values({
-      userId: actor.userId,
-      branchId: actor.branchId,
-      action,
-      entityType: "digitalSaleIntent",
-      entityId: String(entityId),
-      newValue: redactAuditValue(details),
-    });
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: actor.branchId },
+      {
+        action,
+        entityType: "digitalSaleIntent",
+        entityId: String(entityId),
+        newValue: details,
+      },
+    );
   } catch (err) {
     rethrowIfTransactionFatal(err);
     // best-effort — نفس اصطلاح بقية خدمات الوحدة (لا يُسقِط عمليةً مالية لأجل سطر تدقيق).

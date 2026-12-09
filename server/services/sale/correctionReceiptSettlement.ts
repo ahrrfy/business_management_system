@@ -25,11 +25,11 @@ import Decimal from "decimal.js";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { appErrorMessage } from "@shared/errors";
 import {
-  auditLogs,
   cashDailyReconciliations,
   receipts,
   shifts,
 } from "../../../drizzle/schema";
+import { logAuditTx } from "../auditService";
 import type { Tx } from "../../db";
 import { extractAffectedRows, extractInsertId } from "../../lib/insertId";
 import { createPostingIntent, creditLine, debitLine } from "../accounting/postingEngine";
@@ -451,33 +451,35 @@ export async function settlePriorPaymentsTx(
       reconciliationAfter,
     };
     shiftEffects.push(effect);
-    await tx.insert(auditLogs).values({
-      userId: actor.userId,
-      branchId: Number(input.branchId),
-      action: "shift.postCloseCorrectionAdjustment",
-      entityType: "shift",
-      entityId: String(shiftId),
-      oldValue: {
-        expectedCash: effect.expectedBefore,
-        variance: effect.varianceBefore,
-        reconciliationStatus: sh.reconciliationStatus,
-        varianceReasonCode: sh.varianceReasonCode,
-        varianceReason: sh.varianceReason,
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: Number(input.branchId) },
+      {
+        action: "shift.postCloseCorrectionAdjustment",
+        entityType: "shift",
+        entityId: String(shiftId),
+        oldValue: {
+          expectedCash: effect.expectedBefore,
+          variance: effect.varianceBefore,
+          reconciliationStatus: sh.reconciliationStatus,
+          varianceReasonCode: sh.varianceReasonCode,
+          varianceReason: sh.varianceReason,
+        },
+        newValue: {
+          expectedCash: effect.expectedAfter,
+          variance: effect.varianceAfter,
+          reconciliationStatus: reconciliationAfter,
+          cashDelta: effect.cashDelta,
+          invoiceId: input.invoiceId,
+          invoiceNumber: input.invoiceNumber,
+          reversedReceiptIds: reversedIds,
+          compensatingReceiptIds: compensatingIds,
+          reRecordedReceiptIds: reRecorded.map((r) => r.receiptId),
+          dailyReconciliationId: day?.id ?? null,
+          note: "تسوية موثّقة بعد الإغلاق: مقبوضٌ سُجِّل خطأً ولم يُستلم؛ لا إعادة فتح للوردية ولا مساس بالمعدود",
+        },
       },
-      newValue: {
-        expectedCash: effect.expectedAfter,
-        variance: effect.varianceAfter,
-        reconciliationStatus: reconciliationAfter,
-        cashDelta: effect.cashDelta,
-        invoiceId: input.invoiceId,
-        invoiceNumber: input.invoiceNumber,
-        reversedReceiptIds: reversedIds,
-        compensatingReceiptIds: compensatingIds,
-        reRecordedReceiptIds: reRecorded.map((r) => r.receiptId),
-        dailyReconciliationId: day?.id ?? null,
-        note: "تسوية موثّقة بعد الإغلاق: مقبوضٌ سُجِّل خطأً ولم يُستلم؛ لا إعادة فتح للوردية ولا مساس بالمعدود",
-      },
-    });
+    );
   }
 
   // ── حارس الاتزان: صافي أثر كل وردية = −(غير المستلَم المنسوب إليها)، والمجموع = −(المسجَّل − R) ──

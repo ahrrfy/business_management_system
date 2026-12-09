@@ -92,6 +92,10 @@ import { waMediaRouter } from "./routes/waMedia";
 import { jobApplicantCvRouter } from "./routes/jobApplicantCv";
 import { studioExportRouter } from "./routes/studioExportRouter";
 import { runWithLegacyHashScope } from "./services/idempotency";
+import {
+  ambientAuditContextFromRequest,
+  runWithAmbientAuditContext,
+} from "./services/ambientAuditContext";
 import { sweepStaleRestoreArtifacts } from "./services/maintenanceService";
 import { assertImageStoreStartupConfiguration } from "./lib/imageStore";
 import { assertStorefrontOrderingReadiness } from "./services/storefrontTurnstile";
@@ -257,7 +261,11 @@ async function startServer() {
 
   // نطاقُ مرشّحات البصمة القديمة لكلّ طلب (idempotency.ts، ٣/٩/٢٦): يجعل جسرَ البصمات ما قبل
   // الإصلاح محلّياً للطلب فلا يطرح طلبٌ متزامن مرشّحَ طلبٍ آخر، ويموت مع الطلب.
-  app.use((_req, _res, next) => runWithLegacyHashScope(next));
+  app.use((req, _res, next) =>
+    runWithAmbientAuditContext(ambientAuditContextFromRequest(req), () =>
+      runWithLegacyHashScope(next),
+    ),
+  );
 
   // حماية رؤوس HTTP. CSP مُفعَّل مع استثناء style-src unsafe-inline لـTailwind/SPA.
   // في وضع التطوير: 'unsafe-inline' + 'unsafe-eval' مطلوبان لـVite HMR و source maps.

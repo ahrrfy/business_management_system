@@ -2,7 +2,6 @@ import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import {
-  auditLogs,
   branches,
   productContentApprovalEvents,
   productContentDrafts,
@@ -14,7 +13,7 @@ import type {
   ProductChannelContentInput,
   ProductContentValidationSnapshot,
 } from "../../shared/productContentAi";
-import { redactAuditValue } from "./auditService";
+import { logAuditTx, redactAuditValue } from "./auditService";
 import { withTx } from "./tx";
 
 export type ProductContentActor = {
@@ -133,19 +132,20 @@ export async function saveProductContentDraft(
         note: "إنشاء مسودة محتوى.",
       });
 
-      await tx.insert(auditLogs).values({
-        userId: actor.userId,
-        branchId: actor.branchId ?? null,
-        action: "productContent.draft.submitted",
-        entityType: "productContentDraft",
-        entityId: String(draftId),
-        oldValue: null,
-        newValue: auditPayload({
-          productId: input.productId,
-          sourceFactsHash: input.sourceFactsHash,
-        }),
-        ipAddress: null,
-      });
+      await logAuditTx(
+        tx,
+        { userId: actor.userId, branchId: actor.branchId ?? null },
+        {
+          action: "productContent.draft.submitted",
+          entityType: "productContentDraft",
+          entityId: String(draftId),
+          oldValue: null,
+          newValue: auditPayload({
+            productId: input.productId,
+            sourceFactsHash: input.sourceFactsHash,
+          }),
+        },
+      );
 
       return { draftId };
     },
@@ -458,19 +458,20 @@ export async function applyContentDraft(
         note: `تطبيق مسودة على المنتج (${Object.keys(productPatch).length} حقلا).`,
       });
 
-      await tx.insert(auditLogs).values({
-        userId: actor.userId,
-        branchId: actor.branchId ?? null,
-        action: "productContent.draft.applied",
-        entityType: "productContentDraft",
-        entityId: String(draftId),
-        oldValue: auditPayload({ status: draft.status }),
-        newValue: auditPayload({
-          status: "APPLIED",
-          appliedFields: Object.keys(productPatch),
-        }),
-        ipAddress: null,
-      });
+      await logAuditTx(
+        tx,
+        { userId: actor.userId, branchId: actor.branchId ?? null },
+        {
+          action: "productContent.draft.applied",
+          entityType: "productContentDraft",
+          entityId: String(draftId),
+          oldValue: auditPayload({ status: draft.status }),
+          newValue: auditPayload({
+            status: "APPLIED",
+            appliedFields: Object.keys(productPatch),
+          }),
+        },
+      );
 
       return { draftId, productId, appliedFields: Object.keys(productPatch) };
     },
@@ -530,19 +531,20 @@ export async function decideProductContentDraft(
         note: note?.trim() || null,
       });
 
-      await tx.insert(auditLogs).values({
-        userId: actor.userId,
-        branchId: actor.branchId ?? null,
-        action: `productContent.draft.${decision.toLowerCase()}`,
-        entityType: "productContentDraft",
-        entityId: String(draftId),
-        oldValue: auditPayload({
-          status: draft.status,
-          content: draft.content,
-        }),
-        newValue: auditPayload({ status, note: note?.trim() || null }),
-        ipAddress: null,
-      });
+      await logAuditTx(
+        tx,
+        { userId: actor.userId, branchId: actor.branchId ?? null },
+        {
+          action: `productContent.draft.${decision.toLowerCase()}`,
+          entityType: "productContentDraft",
+          entityId: String(draftId),
+          oldValue: auditPayload({
+            status: draft.status,
+            content: draft.content,
+          }),
+          newValue: auditPayload({ status, note: note?.trim() || null }),
+        },
+      );
 
       return { draftId, status };
     },

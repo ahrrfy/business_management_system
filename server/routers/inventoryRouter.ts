@@ -22,6 +22,7 @@ import { addQuantities, isQuantity, subtractQuantities } from "@shared/quantity"
 import { branches, branchStock, bundleComponents, goodsReceipts, inventoryMovements, invoiceItems, invoices, productVariants, products, stockAdjustmentRequests, stockTransfers, users, variantBranchThresholds } from "../../drizzle/schema";
 import { getDb } from "../db";
 import { createAppNotification } from "../services/appNotificationService";
+import { noteIdempotentAuditReplay } from "../services/ambientAuditContext";
 import { logAudit } from "../services/auditService";
 import {
   cancelStockTransfer,
@@ -326,6 +327,8 @@ export const inventoryRouter = router({
             items: input.items,
           },
         });
+      } else {
+        noteIdempotentAuditReplay();
       }
       return res;
     }),
@@ -431,6 +434,8 @@ export const inventoryRouter = router({
           entityId: input.transferId,
           newValue: { lines: input.lines, discrepancyUnits: res.discrepancyUnits, receiveNotes: input.receiveNotes ?? null },
         });
+      } else {
+        noteIdempotentAuditReplay();
       }
       return res;
     }),
@@ -497,6 +502,7 @@ export const inventoryRouter = router({
       );
       if (res.idempotentReplay) {
         // إعادةُ إرسالٍ لطلبٍ قائم — لا سجلَّ تدقيقٍ ولا إشعارَ اعتمادٍ ثانياً.
+        noteIdempotentAuditReplay();
         return { requestId: res.requestId, status: res.status, idempotentReplay: true as const };
       }
       await logAudit(ctx, { action: "inventory.adjustRequest", entityType: "stockAdjustmentRequest", entityId: res.requestId, newValue: { variantId: input.variantId, branchId, target: input.targetQuantity } });

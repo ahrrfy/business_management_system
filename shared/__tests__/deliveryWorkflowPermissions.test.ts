@@ -59,6 +59,10 @@ describe("native companions for barcode and checkout stations", () => {
       "delivery.workflow.previewBySource",
       "delivery.workflow.previewBatch",
       "delivery.workflow.dispatchBatch",
+      "delivery.documents.list",
+      "delivery.documents.prepareShipmentPrintBundle",
+      "delivery.documents.requestPrint",
+      "delivery.documents.completePrint",
     ])
       expect(allowed(result, path)).toBe(true);
     for (const path of [
@@ -224,5 +228,97 @@ describe("native companions for barcode and checkout stations", () => {
     );
     expect(allowed(revoked, "sales.create")).toBe(false);
     expect(allowed(revoked, "sales.checkoutCharges")).toBe(false);
+  });
+
+  it("bridges shipment print bundle companions for saved reception roles and 1,229-key materialized user snapshots while honoring explicit denials", () => {
+    const documentPaths = [
+      "delivery.documents.list",
+      "delivery.documents.prepareShipmentPrintBundle",
+      "delivery.documents.requestPrint",
+      "delivery.documents.completePrint",
+    ] as const;
+
+    // 1. Saved reception custom role (1,142 keys predating delivery.documents.*)
+    const savedReceptionRoleGrants: Record<string, boolean> = {
+      "delivery.dispatch": true,
+      "delivery.dispatchInvoice": true,
+      "delivery.dispatchByBarcode": true,
+      "workOrders.receptionCheckout": true,
+    };
+    for (let i = 0; i < 1138; i++) {
+      savedReceptionRoleGrants[`legacy.role.op${i}`] = i % 3 === 0;
+    }
+
+    const fromSavedRoleOnly = resolve(savedReceptionRoleGrants);
+    for (const path of documentPaths) {
+      expect(allowed(fromSavedRoleOnly, path), `roleOnly:${path}`).toBe(true);
+    }
+
+    // 2. Mirror userId=22 (1,229 materialized user grants with workflow.dispatchBatch=true and delivery.documents.*=false)
+    const materializedReceptionUserGrants: Record<string, boolean> = {
+      ...savedReceptionRoleGrants,
+      "delivery.workflow.dispatchBatch": true,
+      "delivery.documents.list": false,
+      "delivery.documents.prepareShipmentPrintBundle": false,
+      "delivery.documents.requestPrint": false,
+      "delivery.documents.completePrint": false,
+    };
+    for (let i = 0; i < 82; i++) {
+      materializedReceptionUserGrants[`legacy.user.extra${i}`] = false;
+    }
+    expect(Object.keys(materializedReceptionUserGrants)).toHaveLength(1229);
+
+    const bridgedReceptionCashier = resolve(
+      savedReceptionRoleGrants,
+      materializedReceptionUserGrants,
+    );
+    for (const path of documentPaths) {
+      expect(
+        allowed(bridgedReceptionCashier, path),
+        `materialized1229:${path}`,
+      ).toBe(true);
+    }
+
+    // 3. Retail cashier without deliveryStationSources never gains delivery.documents.*
+    const retailRoleGrants: Record<string, boolean> = {
+      "sales.create": true,
+      "delivery.dispatch": false,
+      "delivery.dispatchInvoice": false,
+      "delivery.dispatchByBarcode": false,
+    };
+    for (let i = 0; i < 1217; i++) {
+      retailRoleGrants[`legacy.retail.op${i}`] = false;
+    }
+    const retailUserGrants: Record<string, boolean> = {
+      ...retailRoleGrants,
+      "delivery.workflow.dispatchBatch": false,
+      "delivery.documents.prepareShipmentPrintBundle": false,
+    };
+    const resolvedRetail = resolve(retailRoleGrants, retailUserGrants);
+    for (const path of documentPaths) {
+      expect(allowed(resolvedRetail, path), `retail:${path}`).toBe(false);
+    }
+
+    // 4. Sparse individual revocation and explicit current-role revocation still deny
+    expect(
+      allowed(
+        resolve(savedReceptionRoleGrants, {
+          "delivery.documents.prepareShipmentPrintBundle": false,
+        }),
+        "delivery.documents.prepareShipmentPrintBundle",
+      ),
+    ).toBe(false);
+    expect(
+      allowed(
+        resolve(
+          {
+            ...savedReceptionRoleGrants,
+            "delivery.documents.prepareShipmentPrintBundle": true,
+          },
+          materializedReceptionUserGrants,
+        ),
+        "delivery.documents.prepareShipmentPrintBundle",
+      ),
+    ).toBe(false);
   });
 });

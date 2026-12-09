@@ -3,6 +3,9 @@ import { defineConfig } from "vitest/config";
 
 /** اختبارات منطقية خالصة لا تحتاج قاعدة MySQL؛ تبقى منفصلة عن حزمة التكامل التي تنظف قاعدة الاختبار. */
 export const UNIT_TEST_FILES: string[] = [
+  "shared/__tests__/auditPresentation.test.ts",
+  "server/__tests__/pushSharedWorkstationGuard.unit.test.ts",
+  "client/src/pages/__tests__/AuditLogsClarity.test.tsx",
   "server/services/__tests__/invoiceExtraChargesPrint.test.ts",
   "client/src/lib/printing/__tests__/extraChargesPrintTotals.test.ts",
   "client/src/components/pos/__tests__/posPreflightReconciliation.test.tsx",

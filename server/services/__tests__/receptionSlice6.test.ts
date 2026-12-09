@@ -294,7 +294,9 @@ describe("S6 — §٩.٣: هويّة مُقِرّ السعر تُدقَّق دا
     const evt = (await db().select().from(s.auditLogs)
       .where(eq(s.auditLogs.action, "reception.priceOverride")))[0];
     expect(evt).toBeTruthy();
-    const payload = JSON.parse(String(evt.newValue ?? "{}"));
+    const payload = typeof evt.newValue === "string"
+      ? JSON.parse(evt.newValue)
+      : (evt.newValue as { approvedBy?: number; lines?: unknown[] });
     expect(payload.approvedBy).toBe(1);
     expect(Array.isArray(payload.lines)).toBe(true);
   });

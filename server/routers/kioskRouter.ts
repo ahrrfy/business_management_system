@@ -151,6 +151,7 @@ export const kioskRouter = router({
           action: "kiosk.deviceLogin.failed",
           entityType: "kioskDevice",
           entityId: null,
+          outcome: "FAILURE",
           newValue: { prefix: input.token.slice(0, 12) },
         });
         throw new TRPCError({ code: "UNAUTHORIZED", message: "رمز الجهاز غير صحيح أو مُلغى — اطلب من المدير تزويد رمز جديد." });

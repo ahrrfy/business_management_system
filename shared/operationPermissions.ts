@@ -664,8 +664,18 @@ export function resolveOperationPolicy(
     "delivery.fulfillment.aftercare.dispatch",
     "delivery.fulfillment.aftercare.cancelExecution",
   ];
+  const deliveryDocumentCompanionPaths = new Set<string>([
+    "delivery.documents.list",
+    "delivery.documents.prepareShipmentPrintBundle",
+    "delivery.documents.requestPrint",
+    "delivery.documents.completePrint",
+  ]);
   const stationCompanions: ReadonlyArray<readonly [string, readonly string[]]> =
     [
+      ["delivery.documents.list", deliveryStationSources],
+      ["delivery.documents.prepareShipmentPrintBundle", deliveryStationSources],
+      ["delivery.documents.requestPrint", deliveryStationSources],
+      ["delivery.documents.completePrint", deliveryStationSources],
       ["delivery.workflow.preview", deliveryStationSources],
       ["delivery.workflow.previewBySource", deliveryStationSources],
       ["delivery.workflow.previewBatch", deliveryStationSources],
@@ -750,8 +760,20 @@ export function resolveOperationPolicy(
   for (const [path, nativePaths] of stationCompanions) {
     const operation = getOperationPermission(path);
     if (!operation?.delegable) continue;
+    // Full-catalog legacy user snapshots (>= 500 keys) saved before delivery.documents.*
+    // joined stationCompanions materialized delivery.workflow.dispatchBatch=true alongside
+    // delivery.documents.*=false when the underlying saved role policy predated those keys.
+    // Ignore only that stale materialized false while preserving sparse user denials and
+    // explicit user denials over roles that already granted delivery.documents.*.
+    const isStaleMaterializedDeliveryDocDenial =
+      deliveryDocumentCompanionPaths.has(path) &&
+      userPolicy != null &&
+      Object.keys(userPolicy.grants).length >= 500 &&
+      userPolicy.grants["operation.delivery.workflow.dispatchBatch"] === true &&
+      (rolePolicy == null || rolePolicy.grants[operation.key] !== true);
     const explicitlyDenied =
-      userPolicy?.grants[operation.key] === false ||
+      (!isStaleMaterializedDeliveryDocDenial &&
+        userPolicy?.grants[operation.key] === false) ||
       (userPolicy?.grants[operation.key] !== true &&
         rolePolicy?.grants[operation.key] === false);
     grants[operation.key] =

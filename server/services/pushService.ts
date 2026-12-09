@@ -21,6 +21,7 @@ import {
   pushSubscriptions,
   pushNotificationLog,
 } from "../../drizzle/schema";
+import { getDb } from "../db";
 import { requireDb } from "./tx";
 
 /** أنواع الإشعارات المدعومة لقناة الويب والسوبر تطبيق. */
@@ -111,6 +112,44 @@ export function isPushEnabled(): boolean {
 export function getVapidPublicKey(): string {
   const { publicKey } = ensureVapidConfigured();
   return publicKey;
+}
+
+/**
+ * قراءة حالة اشتراكات المستخدم الحالية بلا أي أثر كتابي في القاعدة أو سجلّ التدقيق.
+ * عند تمرير `endpoint` الاختياري (من متصفّح محطة مشتركة)، يتحقّق هل هذه النقطة مسجّلة
+ * مسبقاً لحساب موظّف آخر كي تمتنع الواجهة عن إطلاق `push.subscribe` التلقائي بالخلفية.
+ */
+export async function getPushStatusForUser(
+  userId: number,
+  endpoint?: string | null,
+): Promise<{ activeCount: number; endpointOwnedByAnotherUser: boolean }> {
+  const db = getDb();
+  if (!db) return { activeCount: 0, endpointOwnedByAnotherUser: false };
+  const normalizedEndpoint = endpoint?.trim() || null;
+  const [activeRows, endpointRows] = await Promise.all([
+    db
+      .select({ id: pushSubscriptions.id })
+      .from(pushSubscriptions)
+      .where(
+        and(
+          eq(pushSubscriptions.userId, userId),
+          isNull(pushSubscriptions.revokedAt),
+        ),
+      ),
+    normalizedEndpoint
+      ? db
+          .select({ userId: pushSubscriptions.userId })
+          .from(pushSubscriptions)
+          .where(eq(pushSubscriptions.endpoint, normalizedEndpoint))
+          .limit(1)
+      : Promise.resolve([]),
+  ]);
+  const saved = endpointRows[0];
+  return {
+    activeCount: activeRows.length,
+    endpointOwnedByAnotherUser:
+      saved != null && Number(saved.userId) !== Number(userId),
+  };
 }
 
 export interface SubscribeInput {

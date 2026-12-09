@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import {
-  auditLogs,
   productVariants,
   products,
   stocktakeItemReviewEvents,
@@ -10,7 +9,7 @@ import {
   stocktakeSessions,
 } from "../../../drizzle/schema";
 import type { Tx } from "../../db";
-import { redactAuditValue } from "../auditService";
+import { logAuditTx } from "../auditService";
 import { money, toDbMoney } from "../money";
 import { withTx } from "../tx";
 import { chunk, lockSession, type DbLike } from "./internal";
@@ -418,31 +417,33 @@ export async function refreshOpeningValuationBasis(
       .set({ firstSignBy: null, firstSignAt: null })
       .where(eq(stocktakeSessions.id, args.sessionId));
 
-    await tx.insert(auditLogs).values({
-      userId: actor.userId,
-      branchId: Number(session.branchId),
-      action: "stocktake.refreshOpeningValuationBasis",
-      entityType: "stocktake",
-      entityId: String(args.sessionId),
-      oldValue: redactAuditValue({
-        digest: integrity.digest,
-        netValue: integrity.snapshotNetValue,
-        mismatchCount: integrity.mismatchCount,
-      }),
-      newValue: redactAuditValue({
-        reason: args.reason,
-        valuationAsOf: now,
-        netValue: integrity.currentBaseNetValue,
-        changedCount: integrity.mismatchCount,
-        reopenedCount,
-        topDeltas: integrity.rows.slice(0, 12).map((row) => ({
-          variantId: row.variantId,
-          oldCost: row.snapshotUnitCost,
-          newCost: row.currentBaseUnitCost,
-          delta: row.valueDelta,
-        })),
-      }),
-    });
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: Number(session.branchId) },
+      {
+        action: "stocktake.refreshOpeningValuationBasis",
+        entityType: "stocktake",
+        entityId: String(args.sessionId),
+        oldValue: {
+          digest: integrity.digest,
+          netValue: integrity.snapshotNetValue,
+          mismatchCount: integrity.mismatchCount,
+        },
+        newValue: {
+          reason: args.reason,
+          valuationAsOf: now,
+          netValue: integrity.currentBaseNetValue,
+          changedCount: integrity.mismatchCount,
+          reopenedCount,
+          topDeltas: integrity.rows.slice(0, 12).map((row) => ({
+            variantId: row.variantId,
+            oldCost: row.snapshotUnitCost,
+            newCost: row.currentBaseUnitCost,
+            delta: row.valueDelta,
+          })),
+        },
+      },
+    );
 
     const { rows: refreshedRows } = await loadReviewCore(
       tx,
