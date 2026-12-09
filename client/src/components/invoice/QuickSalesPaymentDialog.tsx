@@ -65,7 +65,13 @@ export function resolveInvoiceListPayState(row: {
   extraCharges?: { unpaidAmount?: string | number | null } | null;
 }) {
   const isDead = isDeadInvoiceStatus(row.status);
-  const codRem = row.consignmentStatus !== "CANCELLED" ? D(row.consignmentCodAmount ?? "0") : D(0);
+  const codRem =
+    !isDead &&
+    row.status !== "PAID" &&
+    row.consignmentStatus !== "CANCELLED" &&
+    row.consignmentStatus !== "DELIVERED"
+      ? D(row.consignmentCodAmount ?? "0").clamp(0, Infinity)
+      : D(0);
   const goodsRem = isDead
     ? D(0)
     : D(row.total).minus(D(row.paidAmount)).minus(D(row.returnedTotal ?? "0")).clamp(0, Infinity);

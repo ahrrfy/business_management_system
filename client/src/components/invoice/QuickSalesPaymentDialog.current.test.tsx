@@ -223,5 +223,29 @@ describe("quick payment uses the current invoice obligation", () => {
       extraUnpaidAmount: "45000.00",
     });
     expect(deadInvoice).toEqual({ settled: true, remainingAmount: "0.00" });
+
+    // Settled COD invoice retains historical consignmentCodAmount after DELIVERED + PAID
+    const settledDeliveredCod = resolveInvoiceListPayState({
+      status: "PAID",
+      total: "90000.00",
+      paidAmount: "90000.00",
+      returnedTotal: "0.00",
+      consignmentStatus: "DELIVERED",
+      consignmentCodAmount: "90000.00",
+      extraUnpaidAmount: "0.00",
+    });
+    expect(settledDeliveredCod).toEqual({ settled: true, remainingAmount: "0.00" });
+
+    // Delivered PAID-goods invoice with unpaid extras stays payable ONLY for the unpaid extra balance
+    const deliveredPaidGoodsUnpaidExtra = resolveInvoiceListPayState({
+      status: "PAID",
+      total: "45000.00",
+      paidAmount: "45000.00",
+      returnedTotal: "0.00",
+      consignmentStatus: "DELIVERED",
+      consignmentCodAmount: "90000.00",
+      extraUnpaidAmount: "45000.00",
+    });
+    expect(deliveredPaidGoodsUnpaidExtra).toEqual({ settled: false, remainingAmount: "45000.00" });
   });
 });

@@ -1839,7 +1839,9 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
       .where(eq(s.deliveryConsignments.invoiceId, correctedShortfall.correctedInvoiceId));
     expect(correctedShortfallInv.paidAmount).toBe("100.00");
     expect(correctedShortfallCharge.paidAmount).toBe("100.00");
-    expect(reboundShortfallCn.codAmount).toBe("0.00");
+    expect(reboundShortfallCn.codAmount).toBe("200.00");
+    expect(reboundShortfallCn.status).toBe("DELIVERED");
+    expect(reboundShortfallCn.moneyStatus).toBe("UNSETTLED");
 
     // 8) Codex P2: multi-invoice collectFulfillmentCharges sets shared receipt.invoiceId=null and cancelling A does not refund B's charge
     const multiInvA = await createConfirmedPosSale(
