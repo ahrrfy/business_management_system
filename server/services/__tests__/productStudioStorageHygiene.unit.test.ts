@@ -919,11 +919,50 @@ describe("Product Studio R2 Edited-Only Policy & Retroactive Storage Hygiene", (
     expect(purgeAudit).toBeDefined();
     expect(purgeAudit?.newValue).toEqual(purgeResult);
 
-    // Hourly worker finishes cleanup once Bucket Lock expires and transient error clears
+    // Default R2_GC_MODE=audit keeps automatic background sweep strictly non-destructive
+    const auditSwept = await sweepProductStudioStagingOnce({
+      env: { R2_GC_MODE: "audit" },
+    });
+    expect(auditSwept).toBe(0);
+    expect(storedObjects.has(rawLocked)).toBe(true);
+    expect(storedObjects.has(rawTransient)).toBe(true);
+
+    // Under R2_GC_MODE=delete + authorization, <90d rows are deferred by retention window, and >=90d rows are swept once unlocked
     deleteOutcomes.set(rawLocked, "DELETED");
     deleteOutcomes.set(rawTransient, "DELETED");
-    const sweptCount = await sweepProductStudioStagingOnce();
+    const preRetentionSwept = await sweepProductStudioStagingOnce({
+      env: { R2_GC_MODE: "delete", R2_GC_DELETE_CONFIRM: "DELETE_RETAINED_R2_OBJECTS" },
+      loadDeletionAuthorization: async () => ({ authorize: () => {} }),
+    });
+    expect(preRetentionSwept).toBe(0);
+    expect(storedObjects.has(rawLocked)).toBe(true);
+
+    const ninetyOneDaysLater = new Date(Date.now() + 91 * 24 * 60 * 60_000);
+    await expect(
+      sweepLegacyStudioOriginalsSystem(200, {
+        env: { R2_GC_MODE: "delete", R2_GC_DELETE_CONFIRM: "DELETE_RETAINED_R2_OBJECTS" },
+        now: ninetyOneDaysLater,
+        loadDeletionAuthorization: async () => ({
+          authorize: () => {
+            throw new Error("R2_GC_MIRROR_OBJECT_UNPROVEN");
+          },
+        }),
+      }),
+    ).rejects.toThrow("R2_GC_MIRROR_OBJECT_UNPROVEN");
+    expect(storedObjects.has(rawLocked)).toBe(true);
+
+    const authorizedKeys: string[] = [];
+    const sweptCount = await sweepProductStudioStagingOnce({
+      env: { R2_GC_MODE: "delete", R2_GC_DELETE_CONFIRM: "DELETE_RETAINED_R2_OBJECTS" },
+      now: ninetyOneDaysLater,
+      loadDeletionAuthorization: async () => ({
+        authorize: (objectKey: string) => {
+          authorizedKeys.push(objectKey);
+        },
+      }),
+    });
     expect(sweptCount).toBe(2);
+    expect(authorizedKeys.sort()).toEqual([rawLocked, rawTransient].sort());
 
     const afterStatus = await getStudioStorageHygieneStatus(manager);
     expect(afterStatus).toEqual({
@@ -1000,9 +1039,13 @@ describe("Product Studio R2 Edited-Only Policy & Retroactive Storage Hygiene", (
         },
       );
 
-      // Concurrent cron sweep + manager UI purge serialize cleanly without double-counting or races
+      // Concurrent authorized GC cron sweep + manager UI purge serialize cleanly without double-counting or races
       const [cronRes, managerRes] = await Promise.all([
-        sweepLegacyStudioOriginalsSystem(1),
+        sweepLegacyStudioOriginalsSystem(1, {
+          env: { R2_GC_MODE: "delete", R2_GC_DELETE_CONFIRM: "DELETE_RETAINED_R2_OBJECTS" },
+          now: new Date(Date.now() + 91 * 24 * 60 * 60_000),
+          loadDeletionAuthorization: async () => ({ authorize: () => {} }),
+        }),
         purgeLegacyStudioOriginals(manager, { batchLimit: 10 }),
       ]);
 

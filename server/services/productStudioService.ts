@@ -4233,18 +4233,20 @@ async function isStagingObjectReferencedTx(tx: StudioTx, objectKey: string): Pro
 export async function cleanupStudioStaging(
   limit = 5,
   options: {
+    env?: NodeJS.ProcessEnv;
     now?: Date;
     loadDeletionAuthorization?: typeof loadR2GcDeletionAuthorization;
   } = {},
 ): Promise<number> {
+  const env = options.env ?? process.env;
   const now = options.now ?? new Date();
   const cutoff = new Date(now.getTime() - STAGING_AUDIT_INTERVAL_MS);
-  const gcMode = resolveR2GcMode(process.env);
+  const gcMode = resolveR2GcMode(env);
   const loadDeletionAuthorization = options.loadDeletionAuthorization ?? loadR2GcDeletionAuthorization;
   // تحميلٌ كسولٌ مرّةً واحدة لكل مسح، وخارج أيّ معاملة. كان يُحمَّل في رأس الدالّة دائماً
   // — حتى حين لا مرشّح مؤهّلاً للحذف أصلاً — وهو قراءةٌ وتجزئةٌ قد تبلغ غيغابايتات.
   let authorizationOnce: Promise<{ authorize(objectKey: string): void }> | null = null;
-  const deletionAuthorization = () => (authorizationOnce ??= loadDeletionAuthorization(process.env, now, studioObjectRoot()));
+  const deletionAuthorization = () => (authorizationOnce ??= loadDeletionAuthorization(env, now, studioObjectRoot()));
   const candidates = await requireDb()
     .select({ objectKey: productImageObjectStaging.objectKey })
     .from(productImageObjectStaging)
@@ -9857,9 +9859,84 @@ export async function getStudioStorageHygieneStatus(
   });
 }
 
+export interface SweepLegacyStudioOriginalsOptions {
+  env?: NodeJS.ProcessEnv;
+  now?: Date;
+  loadDeletionAuthorization?: typeof loadR2GcDeletionAuthorization;
+}
+
+async function countRemainingLegacyOriginals(
+  db: ReturnType<typeof requireDb>,
+): Promise<{ remainingPendingOriginals: number; remainingAttachedRefs: number }> {
+  const [remainingImages, remainingJobs, remainingStaging] = await Promise.all([
+    db
+      .select({ originalKey: productImages.originalKey })
+      .from(productImages)
+      .where(rawStudioOriginalPrefixCondition(productImages.originalKey)),
+    db
+      .select({ originalObjectKey: productImageJobs.originalObjectKey })
+      .from(productImageJobs)
+      .where(rawStudioOriginalPrefixCondition(productImageJobs.originalObjectKey)),
+    db
+      .select({ objectKey: productImageObjectStaging.objectKey })
+      .from(productImageObjectStaging)
+      .where(rawStudioOriginalPrefixCondition(productImageObjectStaging.objectKey)),
+  ]);
+
+  const allRemainingStagingKeys = remainingStaging
+    .map((r) => r.objectKey)
+    .filter((k): k is string => isRawOriginalKey(k));
+  const protectedRemainingStaging = await loadProtectedLiveRawOriginalKeys(
+    db,
+    allRemainingStagingKeys,
+  );
+  const remainingPendingOriginals = allRemainingStagingKeys.filter(
+    (k) => !protectedRemainingStaging.has(k),
+  ).length;
+  const remainingAttachedRefs =
+    remainingImages.filter((r) => isRawOriginalKey(r.originalKey)).length +
+    remainingJobs.filter((r) => isRawOriginalKey(r.originalObjectKey)).length;
+
+  return { remainingPendingOriginals, remainingAttachedRefs };
+}
+
 async function runSweepLegacyStudioOriginalsPass(
   batchLimit: number,
+  mode: "AUTOMATIC_GC" | "EXPLICIT_PURGE",
+  options: SweepLegacyStudioOriginalsOptions = {},
 ): Promise<StudioLegacyOriginalsPurgeResult> {
+  const env = options.env ?? process.env;
+  const sweepNow = options.now ?? new Date();
+  const db = requireDb();
+
+  // في وضع الكنس الخلفي التلقائي (بدء التشغيل أو كل ساعة)، نلتزم ببوابة R2_GC_MODE=delete
+  // ونافذة الاحتفاظ (90 يوماً) وإثبات النسخة الاحتياطية وتمرين الاستعادة (loadR2GcDeletionAuthorization)
+  // كي تبقى البيئات الافتراضية (R2_GC_MODE=audit) غير تدميرية تماماً ما لم يطلب المدير التطهير صراحة.
+  const automaticGc = mode === "AUTOMATIC_GC";
+  if (automaticGc) {
+    const gcMode = resolveR2GcMode(env);
+    if (gcMode !== "delete") {
+      const { remainingPendingOriginals, remainingAttachedRefs } =
+        await countRemainingLegacyOriginals(db);
+      return {
+        detachedImageRefs: 0,
+        detachedJobRefs: 0,
+        attemptedR2Deletes: 0,
+        deletedFromR2: 0,
+        deferredByBucketLock: 0,
+        transientErrors: 0,
+        remainingPendingOriginals,
+        remainingAttachedRefs,
+      };
+    }
+  }
+
+  const loadDeletionAuthorization =
+    options.loadDeletionAuthorization ?? loadR2GcDeletionAuthorization;
+  let authorizationOnce: Promise<{ authorize(objectKey: string): void }> | null = null;
+  const deletionAuthorization = () =>
+    (authorizationOnce ??= loadDeletionAuthorization(env, sweepNow, studioObjectRoot()));
+
   const effectiveBatchLimit = Math.max(1, Math.min(1000, Math.trunc(batchLimit) || 200));
   let detachedImageRefs = 0;
   let detachedJobRefs = 0;
@@ -9868,7 +9945,7 @@ async function runSweepLegacyStudioOriginalsPass(
   // مع إدراجها في productImageObjectStaging(PENDING) حفاظاً على التطابق الكامل مع مدقّق المصالحة الدوري.
   for (let batchIdx = 0; batchIdx < LEGACY_ORIGINALS_DETACH_MAX_BATCHES; batchIdx++) {
     const batchOutcome = await withStudioTx(async (tx) => {
-      const detachNow = new Date();
+      const detachNow = options.now ?? new Date();
       const [imgRows, jobRows] = await Promise.all([
         tx
           .select({
@@ -9964,8 +10041,7 @@ async function runSweepLegacyStudioOriginalsPass(
   }
 
   // تحويل أي صفوف REFERENCED قديمة لمفاتيح studio/original إلى PENDING في مقدمة طابور التطهير
-  const db = requireDb();
-  const transitionNow = new Date();
+  const transitionNow = options.now ?? new Date();
   const referencedOriginalStaging = await db
     .select({
       objectKey: productImageObjectStaging.objectKey,
@@ -10019,18 +10095,22 @@ async function runSweepLegacyStudioOriginalsPass(
 
   if (isImageStoreOperational()) {
     const stagingCandidates = await db
-      .select({ objectKey: productImageObjectStaging.objectKey })
+      .select({
+        objectKey: productImageObjectStaging.objectKey,
+        state: productImageObjectStaging.state,
+        touchedAt: productImageObjectStaging.touchedAt,
+        referencedAt: productImageObjectStaging.referencedAt,
+      })
       .from(productImageObjectStaging)
       .where(rawStudioOriginalPrefixCondition(productImageObjectStaging.objectKey))
       .orderBy(asc(productImageObjectStaging.touchedAt))
       .limit(effectiveBatchLimit);
 
-    const candidateKeys = stagingCandidates
-      .map((r) => r.objectKey)
-      .filter((k) => isRawOriginalKey(k));
+    const candidateRows = stagingCandidates.filter((r) => isRawOriginalKey(r.objectKey));
+    const candidateKeys = candidateRows.map((r) => r.objectKey);
 
     if (candidateKeys.length > 0) {
-      const now = new Date();
+      const now = options.now ?? new Date();
       const protectedLiveKeys = await loadProtectedLiveRawOriginalKeys(db, candidateKeys);
       const skippedProtectedKeys = candidateKeys.filter((k) => protectedLiveKeys.has(k));
       if (skippedProtectedKeys.length > 0) {
@@ -10040,7 +10120,48 @@ async function runSweepLegacyStudioOriginalsPass(
           .where(inArray(productImageObjectStaging.objectKey, skippedProtectedKeys));
       }
 
-      const eligibleKeys = candidateKeys.filter((k) => !protectedLiveKeys.has(k));
+      const nonProtectedRows = candidateRows.filter(
+        (r) => !protectedLiveKeys.has(r.objectKey),
+      );
+      let eligibleKeys: string[] = [];
+
+      if (automaticGc) {
+        const retentionEligible: string[] = [];
+        for (const row of nonProtectedRows) {
+          const decision = evaluateStagingRetention({
+            state: row.state,
+            touchedAt: row.touchedAt,
+            referencedAt: row.referencedAt,
+            hasReference: false,
+            now,
+            deleteRequested: true,
+          });
+          if (decision.action !== "DELETE_ELIGIBLE") {
+            const nextReferencedAt =
+              decision.action === "MARK_REFERENCED" ? now : decision.retentionStartedAt;
+            await db
+              .update(productImageObjectStaging)
+              .set({
+                state: "PENDING",
+                referencedAt: nextReferencedAt,
+                touchedAt: now,
+              })
+              .where(eq(productImageObjectStaging.objectKey, row.objectKey));
+            continue;
+          }
+          retentionEligible.push(row.objectKey);
+        }
+        if (retentionEligible.length > 0) {
+          const authorization = await deletionAuthorization();
+          for (const key of retentionEligible) {
+            authorization.authorize(key);
+            eligibleKeys.push(key);
+          }
+        }
+      } else {
+        eligibleKeys = nonProtectedRows.map((r) => r.objectKey);
+      }
+
       if (eligibleKeys.length > 0) {
         const store = getImageStore();
         let cursor = 0;
@@ -10078,34 +10199,8 @@ async function runSweepLegacyStudioOriginalsPass(
     }
   }
 
-  const [remainingImages, remainingJobs, remainingStaging] = await Promise.all([
-    db
-      .select({ originalKey: productImages.originalKey })
-      .from(productImages)
-      .where(rawStudioOriginalPrefixCondition(productImages.originalKey)),
-    db
-      .select({ originalObjectKey: productImageJobs.originalObjectKey })
-      .from(productImageJobs)
-      .where(rawStudioOriginalPrefixCondition(productImageJobs.originalObjectKey)),
-    db
-      .select({ objectKey: productImageObjectStaging.objectKey })
-      .from(productImageObjectStaging)
-      .where(rawStudioOriginalPrefixCondition(productImageObjectStaging.objectKey)),
-  ]);
-
-  const allRemainingStagingKeys = remainingStaging
-    .map((r) => r.objectKey)
-    .filter((k): k is string => isRawOriginalKey(k));
-  const protectedRemainingStaging = await loadProtectedLiveRawOriginalKeys(
-    db,
-    allRemainingStagingKeys,
-  );
-  const remainingPendingOriginals = allRemainingStagingKeys.filter(
-    (k) => !protectedRemainingStaging.has(k),
-  ).length;
-  const remainingAttachedRefs =
-    remainingImages.filter((r) => isRawOriginalKey(r.originalKey)).length +
-    remainingJobs.filter((r) => isRawOriginalKey(r.originalObjectKey)).length;
+  const { remainingPendingOriginals, remainingAttachedRefs } =
+    await countRemainingLegacyOriginals(db);
 
   return {
     detachedImageRefs,
@@ -10119,16 +10214,24 @@ async function runSweepLegacyStudioOriginalsPass(
   };
 }
 
-export async function sweepLegacyStudioOriginalsSystem(
-  batchLimit = 200,
+function enqueueLegacyOriginalsSweep(
+  run: () => Promise<StudioLegacyOriginalsPurgeResult>,
 ): Promise<StudioLegacyOriginalsPurgeResult> {
-  const run = () => runSweepLegacyStudioOriginalsPass(batchLimit);
   const next = legacyOriginalsSweepChain.then(run, run);
   legacyOriginalsSweepChain = next.then(
     () => undefined,
     () => undefined,
   );
   return next;
+}
+
+export async function sweepLegacyStudioOriginalsSystem(
+  batchLimit = 200,
+  options: SweepLegacyStudioOriginalsOptions = {},
+): Promise<StudioLegacyOriginalsPurgeResult> {
+  return enqueueLegacyOriginalsSweep(() =>
+    runSweepLegacyStudioOriginalsPass(batchLimit, "AUTOMATIC_GC", options),
+  );
 }
 
 export async function purgeLegacyStudioOriginals(
@@ -10151,7 +10254,9 @@ export async function purgeLegacyStudioOriginals(
     await assertStudioOperationTx(tx, actor, "productStudio.purgeLegacyOriginals");
   });
 
-  const summary = await sweepLegacyStudioOriginalsSystem(input?.batchLimit ?? 250);
+  const summary = await enqueueLegacyOriginalsSweep(() =>
+    runSweepLegacyStudioOriginalsPass(input?.batchLimit ?? 250, "EXPLICIT_PURGE"),
+  );
 
   await withStudioTx(async (tx) => {
     await assertStudioOperationTx(tx, actor, "productStudio.purgeLegacyOriginals");

@@ -3201,18 +3201,28 @@ describe("product studio governed workflow", () => {
   });
 
   it("rejects reverting an older job after a newer job published identical bytes", async () => {
-    const first = await assignStudioTask(manager, {
+    const seed = await assignStudioTask(manager, {
       productId: 1,
       assigneeId: worker.userId,
       sourceImageId: null,
     });
     await submitStudioCandidate(worker, {
+      taskId: seed.taskId,
+      processedDataUrl: PNG_1X1_ALT,
+      mode: "FLATTEN",
+    });
+    const { imageId } = await approveStudioTask(manager, seed.taskId);
+    const first = await assignStudioTask(manager, {
+      productId: 1,
+      assigneeId: worker.userId,
+      sourceImageId: imageId,
+    });
+    await submitStudioCandidate(worker, {
       taskId: first.taskId,
-      originalDataUrl: PNG_1X1_ALT,
       processedDataUrl: PNG_1X1,
       mode: "FLATTEN",
     });
-    const { imageId } = await approveStudioTask(manager, first.taskId);
+    await approveStudioTask(manager, first.taskId);
     const second = await assignStudioTask(manager, {
       productId: 1,
       assigneeId: worker.userId,

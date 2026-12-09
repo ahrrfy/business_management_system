@@ -395,7 +395,7 @@ function StudioStorageHygieneCardContent({
                     {formatCount(lastPurgeResult.deferredByBucketLock)}
                   </strong>{" "}
                   ملف بسبب حماية قفل الحاوية Cloudflare Bucket Lock لمدة{" "}
-                  <span className="tabular-nums">90</span> يوما للملفات المرفوعة حديثا، ويقوم العامل الخلفي كل ساعة بحذفها تلقائيا فور انتهاء فترة القفل دون اي تدخل يدوي.
+                  <span className="tabular-nums">90</span> يوما للملفات المرفوعة حديثا؛ تبقى المراجع مفصولة بامان ويمكن اعادة التطهير بعد انقضاء مدة القفل او عبر نافذة الكنس المعتمد.
                 </span>
               </div>
             )}
