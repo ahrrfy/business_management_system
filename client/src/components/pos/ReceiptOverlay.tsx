@@ -94,7 +94,13 @@ export function ReceiptOverlay({ C, receipt, onDismiss, onPrint, onPrintLabel }:
     goodsTotal: receipt.total,
     goodsCurrentTotal: facts ? facts.currentTotal : receipt.total,
     goodsPaid: receipt.received,
-    goodsRemaining: isCredit ? credit : Math.max(0, receipt.total - receipt.received),
+    goodsRemaining: facts?.dead
+      ? 0
+      : facts
+        ? Math.max(0, D(facts.currentTotal).minus(receipt.received).toNumber())
+        : isCredit
+          ? credit
+          : Math.max(0, receipt.total - receipt.received),
     paymentMode,
     isDead: Boolean(facts?.dead),
     paymentMethod: receipt.method,

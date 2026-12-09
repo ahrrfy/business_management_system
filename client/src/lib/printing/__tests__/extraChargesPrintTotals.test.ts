@@ -894,4 +894,93 @@ describe("Post-sale ReceiptOverlays & Cashier Helpers SSR verification", () => {
     expect(text).toContain("المطلوب عند التسليم شاملاً التوصيل 25,000");
     expect(text).not.toContain("28,000");
   });
+
+  it("PosReceiptOverlay uses facts.currentTotal and facts.dead for goodsRemaining on partially returned and dead COD receipts", () => {
+    const partialSettledHtml = renderToStaticMarkup(
+      React.createElement(PosReceiptOverlay, {
+        C: POS_COLORS,
+        onDismiss: () => {},
+        onPrint: () => {},
+        receipt: {
+          invoiceNumber: "POS-RET-1",
+          status: "PARTIALLY_RETURNED",
+          returnedTotal: "5000.00",
+          delivery: { partyName: "شركة البراق" },
+          lines: [{ name: "صنف", qty: 1, total: 20000 }],
+          total: 20000,
+          received: 15000,
+          change: 0,
+          method: "نقدي",
+          extraCharges: {
+            total: "3000.00",
+            paidAmount: "3000.00",
+            unpaidAmount: "0.00",
+            lines: [{ description: "تغليف", amount: "3000.00" }],
+            payments: [{ method: "CASH", amount: "3000.00" }],
+          },
+        },
+      }),
+    );
+    const settledText = htmlSpacedText(partialSettledHtml);
+    expect(settledText).not.toContain("يُحصَّل عند التسليم");
+    expect(settledText).not.toContain("المتبقي للتحصيل");
+
+    const partialDueHtml = renderToStaticMarkup(
+      React.createElement(PosReceiptOverlay, {
+        C: POS_COLORS,
+        onDismiss: () => {},
+        onPrint: () => {},
+        receipt: {
+          invoiceNumber: "POS-RET-2",
+          status: "PARTIALLY_PAID",
+          returnedTotal: "5000.00",
+          delivery: { partyName: "شركة البراق" },
+          lines: [{ name: "صنف", qty: 1, total: 20000 }],
+          total: 20000,
+          received: 10000,
+          change: 0,
+          method: "نقدي",
+          extraCharges: {
+            total: "3000.00",
+            paidAmount: "0.00",
+            unpaidAmount: "3000.00",
+            lines: [{ description: "تغليف", amount: "3000.00" }],
+            payments: [],
+          },
+        },
+      }),
+    );
+    const dueText = htmlSpacedText(partialDueHtml);
+    expect(dueText).toContain("يُحصَّل عند التسليم (شركة البراق) 8,000 د.ع");
+    expect(dueText).not.toContain("13,000");
+
+    const deadHtml = renderToStaticMarkup(
+      React.createElement(PosReceiptOverlay, {
+        C: POS_COLORS,
+        onDismiss: () => {},
+        onPrint: () => {},
+        receipt: {
+          invoiceNumber: "POS-DEAD-3",
+          status: "CANCELLED",
+          returnedTotal: "0.00",
+          delivery: { partyName: "شركة البراق" },
+          lines: [{ name: "صنف", qty: 1, total: 20000 }],
+          total: 20000,
+          received: 0,
+          change: 0,
+          method: "نقدي",
+          extraCharges: {
+            total: "3000.00",
+            paidAmount: "0.00",
+            unpaidAmount: "3000.00",
+            lines: [{ description: "تغليف", amount: "3000.00" }],
+            payments: [],
+          },
+        },
+      }),
+    );
+    const deadText = htmlSpacedText(deadHtml);
+    expect(deadText).not.toContain("يُحصَّل عند التسليم");
+    expect(deadText).not.toContain("المتبقي للتحصيل");
+  });
 });

@@ -1105,6 +1105,8 @@ export async function cancelSaleInTx(
                 tenderOverride,
                 skipExternalRefundConfirmation: alreadyReservedInTx,
                 skipBranchCheck: true,
+                skipDrawerOwnerCheck: true,
+                skipTreasuryAuthorization: true,
                 clientRequestId:
                   sliceIdx === 0
                     ? `CANCEL-INV:${input.invoiceId}:P:${origPay.id}`
@@ -1163,6 +1165,8 @@ export async function cancelSaleInTx(
             tenderOverride,
             skipExternalRefundConfirmation: alreadyReservedInTx,
             skipBranchCheck: true,
+            skipDrawerOwnerCheck: true,
+            skipTreasuryAuthorization: true,
             clientRequestId: `CANCEL-INV:${input.invoiceId}:P:${origPay.id}`,
           },
           actor,
