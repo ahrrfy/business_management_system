@@ -191,14 +191,24 @@ export function computePOSTotals({ cart, activeTab }: ComputePOSTotalsParams) {
     (nonCashLegsPaidD.gt(splitCombinedMaxD) || (!splitHasCash && rawLegsPaidD.gt(splitCombinedMaxD)));
 
   const deliveryFeeHeldD = deliveryPayload?.feeCollection === "COUNTER" ? D(deliveryPayload.fee) : D(0);
-  const externalPaymentAmount = round2(D(isCredit ? paid : total).plus(deliveryFeeHeldD)
-      .plus(serviceChargeD)).toFixed(2);
+  const externalPaymentAmountD = round2(
+    (combinedSplit
+      ? combinedSplit.hasExplicit
+        ? combinedSplit.goodsTenderD.clamp(0, cashRoundedTotalD).plus(combinedSplit.extraTenderD)
+        : codMode
+          ? D(0)
+          : D(total).plus(serviceChargeD)
+      : D(isCredit ? paid : total).plus(serviceChargeD)
+    ).plus(deliveryFeeHeldD),
+  );
+  const externalPaymentAmount = externalPaymentAmountD.toFixed(2);
   const externalPaymentFingerprint = `${activeTab.method}|${externalPaymentAmount}|${(activeTab.paymentRef ?? "").trim().toUpperCase()}`;
   const externalPaymentConfirmed = isSplitPayment
     ? !splitInvalidLeg &&
       !splitNonCashOverpay &&
       paymentLegs.every((leg, index) => isSplitLegExternalConfirmed(leg, index === 0 && !chargeOnly ? deliveryFeeHeldD : D(0)))
     : activeTab.method === "CASH" ||
+      externalPaymentAmountD.lte(0) ||
       (activeTab.externalPayment?.state === "CONFIRMED" &&
         activeTab.externalPayment.fingerprint === externalPaymentFingerprint &&
         activeTab.externalPayment.attemptId != null);

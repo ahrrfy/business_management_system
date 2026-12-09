@@ -17,7 +17,13 @@ import { commitDraft, promoteDraft } from "../reception";
 import { cancelSale } from "../sale/cancel";
 import { correctSale } from "../sale/correct";
 import { processPayment } from "../sale/payment";
+import { returnSale } from "../returnService";
+import { loadRefundCaps } from "../returns/refundCaps";
+import { cancelDeliveryAssignment } from "../delivery/cancellation";
+import { dispatchToDelivery } from "../delivery/dispatch";
 import { dispatchInvoiceToDelivery } from "../delivery/dispatchInvoice";
+import { refundFulfillmentChargeInTx } from "../fulfillment/charges";
+import { withTx } from "../tx";
 import {
   confirmConsignmentDelivery,
   transitionConsignmentParcel,
@@ -568,7 +574,9 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
       customerId: 1,
       invoiceId: saleRes.invoiceId,
       category: "SERVICE",
-      status: "COMPLETED",
+      status: "APPROVED",
+      approvedBy: 1,
+      approvedAt: new Date(),
       description: "أجر قديم غير مضاف للطرْد",
       amount: "45000.00",
       paidAmount: "0.00",
@@ -699,7 +707,7 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
     const committed = await commitDraft(
       {
         draftId: draft.draftId,
-        version: 1,
+        version: draft.version,
         expectedTotal: "45000.00",
         shiftId: 2,
         paymentMode: "COD",
@@ -751,15 +759,15 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
     await assertAllJournalsBalanced();
   });
 
-  it("(g) Gate 2 cancellation & correction regressions: cancel after remittance, unremitted COURIER_COLLECTION, post-reconcileLegacyCodCharges, and null<->customer reclass", async () => {
-    // 1) Cancel after COD remittance (45k goods + 45k extra remitted 90k -> goodsPool=45k, total refund 90k, customer bal 0)
+  it("(g) Gate 2 return, cancellation & correction regressions: returnSale after remittance, unremitted custody split, cancelled-delivery cancel, Codex P1 partial refunds, post-reconcileLegacyCodCharges, and null<->customer reclass", async () => {
+    // 1) returnSale after COD remittance (45k goods + 45k extra remitted 90k -> loadRefundCaps goods pool = 45k, NOT 90k, refund 45k, customer bal 0)
     const remittedSale = await createConfirmedPosSale(
       {
         branchId: 1,
         shiftId: 1,
         deviceId: DEVICE,
         sourceType: "POS",
-        clientRequestId: key("cancel-remitted-sale"),
+        clientRequestId: key("return-remitted-sale"),
         customerId: 1,
         paymentMode: "COD",
         lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
@@ -788,36 +796,44 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
         shiftType: "RETAIL",
         lines: [{ consignmentId: remitCn.id, collectedAmount: "90000.00" }],
         countedCash: "90000.00",
-        clientRequestId: key("cancel-remit"),
+        clientRequestId: key("return-remit"),
       },
       CASHIER,
     );
-    const cancelRemitted = await cancelSale(
+    const remittedCaps = await loadRefundCaps(db() as never, remittedSale.invoiceId);
+    expect(remittedCaps.pool.toFixed(2)).toBe("45000.00");
+    const [remitItem] = await db()
+      .select()
+      .from(s.invoiceItems)
+      .where(eq(s.invoiceItems.invoiceId, remittedSale.invoiceId));
+    const returnRemitted = await returnSale(
       {
         invoiceId: remittedSale.invoiceId,
-        refundPaymentMethod: "CASH",
-        refundShiftId: 1,
-        reason: "إلغاء بعد التوريد الكامل",
-        clientRequestId: key("cancel-after-remit"),
+        lines: [{ invoiceItemId: remitItem!.id, baseQuantity: 1 }],
+        refund: { amount: "45000.00", method: "CASH", shiftId: 1 },
+        restock: true,
+        operatorReason: "مرتجع بضاعة بعد التحصيل والتوريد",
+        clientRequestId: key("return-after-remit"),
       },
       MANAGER,
     );
-    expect(money(cancelRemitted.refundAmount ?? "0").toFixed(2)).toBe("90000.00");
-    const [remittedChargeAfterCancel] = await db()
+    expect(money(returnRemitted.returnedTotal).toFixed(2)).toBe("45000.00");
+    const [remittedChargeAfterReturn] = await db()
       .select()
       .from(fulfillmentCharges)
       .where(eq(fulfillmentCharges.invoiceId, remittedSale.invoiceId));
-    expect(remittedChargeAfterCancel.refundedAmount).toBe("45000.00");
+    expect(remittedChargeAfterReturn.paidAmount).toBe("45000.00");
+    expect(remittedChargeAfterReturn.refundedAmount).toBe("0.00");
     expect((await db().select().from(s.customers).where(eq(s.customers.id, 1)))[0]!.currentBalance).toBe("0.00");
 
-    // 2) Cancel with unremitted COURIER_COLLECTION (90k collected by courier, not remitted)
+    // 2) Unremitted COURIER_COLLECTION custody split + cancelled-delivery cancelSale + Codex P1 bounded partial refunds
     const unremittedSale = await createConfirmedPosSale(
       {
         branchId: 1,
         shiftId: 1,
         deviceId: DEVICE,
         sourceType: "POS",
-        clientRequestId: key("cancel-unremitted-sale"),
+        clientRequestId: key("unremitted-custody-sale"),
         customerId: 1,
         paymentMode: "COD",
         lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
@@ -839,21 +855,103 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
       .from(s.deliveryConsignments)
       .where(eq(s.deliveryConsignments.invoiceId, unremittedSale.invoiceId));
     await confirmAndDeliverByCourier(unremitCn.id, "90000.00");
-    await cancelSale(
+    const unremitCaps = await loadRefundCaps(db() as never, unremittedSale.invoiceId);
+    expect(unremitCaps.pool.toFixed(2)).toBe("0.00");
+    expect(unremitCaps.unremittedDeliveryCustody.toFixed(2)).toBe("45000.00");
+
+    // Cancelled-delivery consignment -> cancelSale releases unpaid COD extra charge cleanly
+    const cancelAssignSale = await createConfirmedPosSale(
       {
-        invoiceId: unremittedSale.invoiceId,
-        refundPaymentMethod: "CASH",
-        reason: "إلغاء مع تحصيل غير مورّد",
-        clientRequestId: key("cancel-unremitted"),
+        branchId: 1,
+        shiftId: 1,
+        deviceId: DEVICE,
+        sourceType: "POS",
+        clientRequestId: key("cancel-assigned-sale"),
+        customerId: 1,
+        paymentMode: "COD",
+        lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
+        serviceCharges: [{ description: "أجر إلغاء إسناد", amount: "45000.00" }],
+        delivery: {
+          partyId,
+          assignedUserId: 3,
+          fee: "2000",
+          feeCollection: "COURIER",
+          recipientName: "عميل 1",
+          recipientPhone: "07701112233",
+          address: "بغداد",
+        },
+      },
+      CASHIER,
+    );
+    const [cancelAssignCn] = await db()
+      .select()
+      .from(s.deliveryConsignments)
+      .where(eq(s.deliveryConsignments.invoiceId, cancelAssignSale.invoiceId));
+    await cancelDeliveryAssignment(
+      {
+        consignmentId: cancelAssignCn!.id,
+        reason: "إلغاء الإسناد لإلغاء الفاتورة",
+        clientRequestId: key("cancel-assign-deliv"),
+        physicalHeldConfirmed: true,
       },
       MANAGER,
     );
-    const [unremittedChargeAfter] = await db()
+    await cancelSale(
+      {
+        invoiceId: cancelAssignSale.invoiceId,
+        refundPaymentMethod: "CASH",
+        reason: "إلغاء فاتورة بعد إلغاء إسناد التوصيل",
+        unpaidCodOnly: true,
+        clientRequestId: key("cancel-after-unassign"),
+      },
+      MANAGER,
+    );
+    const [cancelledAssignCharge] = await db()
       .select()
       .from(fulfillmentCharges)
-      .where(eq(fulfillmentCharges.invoiceId, unremittedSale.invoiceId));
-    expect(unremittedChargeAfter.status).toBe("CANCELLED");
-    expect((await db().select().from(s.customers).where(eq(s.customers.id, 1)))[0]!.currentBalance).toBe("0.00");
+      .where(eq(fulfillmentCharges.invoiceId, cancelAssignSale.invoiceId));
+    expect(cancelledAssignCharge.status).toBe("CANCELLED");
+
+    // Codex P1 bounded partial refunds legs ([CASH 50.00] on 100 goods + 100 extra paid upfront)
+    await db().insert(s.products).values({ id: 3, name: "منتج 100" });
+    await db().insert(s.productVariants).values({ id: 3, productId: 3, sku: "LC-100", costPrice: "40.00" });
+    await db().insert(s.productUnits).values({ id: 3, variantId: 3, unitName: "قطعة", conversionFactor: "1", isBaseUnit: true });
+    await db().insert(s.productPrices).values({ productUnitId: 3, priceTier: "RETAIL", price: "100.00" });
+    await db().insert(s.branchStock).values({ variantId: 3, branchId: 1, quantity: 10 });
+
+    const partialCancelSale = await createConfirmedPosSale(
+      {
+        branchId: 1,
+        shiftId: 1,
+        deviceId: DEVICE,
+        sourceType: "POS",
+        clientRequestId: key("codex-p1-partial-cancel"),
+        customerId: 1,
+        paymentMode: "PREPAID",
+        lines: [{ variantId: 3, productUnitId: 3, quantity: "1" }],
+        payment: { method: "CASH", amount: "200.00" },
+        serviceCharges: [{ description: "أجر 100", amount: "100.00" }],
+        chargePayments: [{ paymentIndex: 0, amount: "100.00" }],
+      },
+      CASHIER,
+    );
+    const partialCancelRes = await cancelSale(
+      {
+        invoiceId: partialCancelSale.invoiceId,
+        refundPaymentMethod: "CASH",
+        refunds: [{ method: "CASH", amount: "50.00" }],
+        refundShiftId: 1,
+        reason: "استرداد جزئي مقيد بـ 50",
+        clientRequestId: key("codex-p1-cancel-50"),
+      },
+      MANAGER,
+    );
+    expect(money(partialCancelRes.refundAmount).toFixed(2)).toBe("50.00");
+    const [partialCancelCharge] = await db()
+      .select()
+      .from(fulfillmentCharges)
+      .where(eq(fulfillmentCharges.invoiceId, partialCancelSale.invoiceId));
+    expect(partialCancelCharge.refundedAmount).toBe("0.00");
 
     // 3) Cancel after reconcileLegacyCodCharges (LEGACY-RECLASS REFUND prevents stale COLLECTION error)
     const legacySale = await createConfirmedPosSale(
@@ -890,8 +988,8 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
       {
         invoiceId: legacySale.invoiceId,
         refundPaymentMethod: "CASH",
+        refundShiftId: 1,
         reason: "إلغاء بعد إعادة تصنيف الأجر القديم",
-        unpaidCodOnly: true,
         clientRequestId: key("cancel-after-legacy-reclass"),
       },
       MANAGER,
@@ -959,6 +1057,143 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
       .filter((l) => l.role === "OPENING_EQUITY")
       .reduce((sum, l) => sum.plus(money(l.debit)).minus(money(l.credit)), money(0));
     expect(openingEquityNet.toFixed(2)).toBe("0.00");
+
+    await assertAllJournalsBalanced();
+  });
+
+  it("(h) Gemini/Codex regressions: work-order deferred dispatch codAmount includes extraUnpaid, repeated processPayment without clientRequestId succeeds, and invoiceAmendment keeps net remaining after partial charge refund", async () => {
+    // 1) Work-order-only Reception checkout with deferred serviceCharges -> dispatchToDelivery -> codAmount includes extraUnpaid
+    const woDispatchCheckout = await checkoutReception(
+      {
+        branchId: 1,
+        shiftId: 2,
+        customerId: 1,
+        clientRequestId: key("wo-deferred-dispatch"),
+        paidAmount: "0.00",
+        deferredDirect: true,
+        paymentMode: "COD",
+        workOrders: [{ title: "أمر شغل للتوصيل", quantity: 1, salePrice: "45000.00" }],
+        serviceCharges: [{ description: "أجر تصميم للتوصيل", amount: "15000.00" }],
+      },
+      CASHIER,
+    );
+    const dispatchWoId = woDispatchCheckout.workOrders[0]!.workOrderId;
+    await db().update(s.workOrders).set({ status: "READY" }).where(eq(s.workOrders.id, dispatchWoId));
+    const dispatchedWo = await dispatchToDelivery(
+      {
+        workOrderId: dispatchWoId,
+        partyId,
+        deliveryFee: "2000",
+        recipientName: "عميل أمر شغل",
+        recipientPhone: "07701234567",
+        deliveryAddress: "بغداد",
+        clientRequestId: key("wo-dispatch-cn"),
+      },
+      CASHIER,
+    );
+    expect(dispatchedWo.codAmount).toBe("60000.00");
+    const openWoRows = await listOpenConsignments(partyId, 1);
+    const openWoRow = openWoRows.rows.find((r) => r.id === dispatchedWo.consignmentId);
+    expect(openWoRow?.codDue).toBe("60000.00");
+
+    // 2) processPayment called twice WITHOUT clientRequestId on an invoice with extra charges (no uq_fcp_key collision!)
+    const multiPayCredit = await checkoutReception(
+      {
+        branchId: 1,
+        shiftId: 2,
+        customerId: 3,
+        clientRequestId: key("repeat-pay-sale"),
+        paidAmount: "0.00",
+        deferredDirect: true,
+        paymentMode: "CREDIT",
+        regularSale: {
+          amount: "45000.00",
+          lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
+        },
+        serviceCharges: [{ description: "أجر متكرر السداد", amount: "45000.00" }],
+      },
+      CASHIER,
+    );
+    const multiPayInvoiceId = multiPayCredit.regularSale!.invoiceId;
+    await processPayment({ invoiceId: multiPayInvoiceId, amount: "20000.00", method: "CASH", shiftId: 2 }, CASHIER);
+    await processPayment({ invoiceId: multiPayInvoiceId, amount: "20000.00", method: "CASH", shiftId: 2 }, CASHIER);
+    const [multiPayInv] = await db().select().from(s.invoices).where(eq(s.invoices.id, multiPayInvoiceId));
+    const [multiPayCharge] = await db().select().from(fulfillmentCharges).where(eq(fulfillmentCharges.invoiceId, multiPayInvoiceId));
+    expect(multiPayInv.paidAmount).toBe("20000.00");
+    expect(multiPayCharge.paidAmount).toBe("20000.00");
+
+    // 3) invoiceAmendment (rebindCorrectedInvoiceDeliveryTx) with partial refund on extra charge (amount=100, paid=50, refunded=20 -> remaining=50, not 30!)
+    await db().insert(s.products).values({ id: 4, name: "منتج تعديل 100" });
+    await db().insert(s.productVariants).values({ id: 4, productId: 4, sku: "LC-AMEND-100", costPrice: "40.00" });
+    await db().insert(s.productUnits).values({ id: 4, variantId: 4, unitName: "قطعة", conversionFactor: "1", isBaseUnit: true });
+    await db().insert(s.productPrices).values({ productUnitId: 4, priceTier: "RETAIL", price: "100.00" });
+    await db().insert(s.branchStock).values({ variantId: 4, branchId: 1, quantity: 10 });
+
+    const amendSale = await createConfirmedPosSale(
+      {
+        branchId: 1,
+        shiftId: 1,
+        deviceId: DEVICE,
+        sourceType: "POS",
+        clientRequestId: key("amend-partial-refund"),
+        customerId: 1,
+        paymentMode: "COD",
+        lines: [{ variantId: 4, productUnitId: 4, quantity: "1" }],
+        payment: { method: "CASH", amount: "100.00" },
+        serviceCharges: [{ description: "أجر تعديل 100", amount: "100.00" }],
+        chargePayments: [{ paymentIndex: 0, amount: "50.00" }],
+        delivery: {
+          partyId,
+          assignedUserId: 3,
+          fee: "2000",
+          feeCollection: "COURIER",
+          recipientName: "عميل تعديل",
+          recipientPhone: "07701234567",
+          address: "بغداد",
+        },
+      },
+      CASHIER,
+    );
+    const [amendCharge] = await db()
+      .select()
+      .from(fulfillmentCharges)
+      .where(eq(fulfillmentCharges.invoiceId, amendSale.invoiceId));
+    const [amendChargePay] = await db()
+      .select()
+      .from(fulfillmentChargePayments)
+      .where(eq(fulfillmentChargePayments.chargeId, amendCharge!.id));
+    await withTx(async (tx) => {
+      await refundFulfillmentChargeInTx(
+        tx,
+        {
+          id: amendCharge!.id,
+          expectedVersion: amendCharge!.version,
+          originalPaymentId: amendChargePay!.id,
+          amount: "20.00",
+          reason: "رد جزئي للأجر قبل التصحيح",
+          tenderOverride: { method: "CASH", cashBucket: "DRAWER", shiftId: 1 },
+          skipBranchCheck: true,
+          clientRequestId: key("amend-charge-refund-20"),
+        },
+        MANAGER,
+      );
+    });
+    const correctedAmend = await correctSale(
+      {
+        originalInvoiceId: amendSale.invoiceId,
+        customerId: 3,
+        lines: [{ variantId: 4, productUnitId: 4, quantity: "1", unitPriceOverride: "100.00" }],
+        notes: "تصحيح بعد رد جزئي للأجر",
+        clientRequestId: key("correct-after-partial-charge-refund"),
+      },
+      MANAGER,
+    );
+    const [reboundCn] = await db()
+      .select()
+      .from(s.deliveryConsignments)
+      .where(eq(s.deliveryConsignments.invoiceId, correctedAmend.correctedInvoiceId));
+    // Goods remaining = 100 - 50 = 50.00; Extra remaining = amount (100) - paidAmount (50) = 50.00 (NOT 100 - 20 - 50 = 30.00!) -> 100.00 total
+    expect(reboundCn!.codAmount).toBe("100.00");
 
     await assertAllJournalsBalanced();
   });

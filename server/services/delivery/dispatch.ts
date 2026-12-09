@@ -10,14 +10,16 @@ import {
 //
 // READY → DELIVERED + إرسالية: فاتورة عميل + SALE + عهدة COD على الجهة (D3).
 import { TRPCError } from "@trpc/server";
+import Decimal from "decimal.js";
 import { validateDeliveryDriverTx } from "./driverValidation";
 import { assertNoPendingHeldFeeRefundTx } from "./feeHeld";
 import { autoOffsetShopDeliveryFeeOnDispatchTx } from "./shopFeeAutoOffset";
 import { appErrorMessage } from "@shared/errors";
-import { and, desc, eq, isNull, notLike, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, notLike, or, sql } from "drizzle-orm";
 import {
   customers,
   deliveryConsignments,
+  deliveryEvents,
   deliveryParties,
   invoiceItems,
   invoices,
@@ -25,8 +27,10 @@ import {
   products,
   receipts,
   shifts as shiftsTable,
+  workOrderEvents,
   workOrders,
 } from "../../../drizzle/schema";
+import { fulfillmentCharges } from "../../../drizzle/fulfillmentSchema";
 import { extractInsertId } from "../../lib/insertId";
 import {
   checkIdempotency,
@@ -386,6 +390,111 @@ async function runWorkOrderDispatchTx(
     woPaymentMode === "CREDIT" && input.collectCreditOnDelivery !== true
       ? round2(money(0))
       : round2(salePrice.minus(depositPaid));
+  const linkedChargeEvents = await tx
+    .select({ payload: workOrderEvents.payload })
+    .from(workOrderEvents)
+    .where(
+      and(
+        eq(workOrderEvents.workOrderId, Number(wo.id)),
+        eq(workOrderEvents.eventType, "CHECKOUT_CHARGES_LINKED"),
+      ),
+    )
+    .for("update");
+  const linkedChargeIds: number[] = [];
+  for (const ev of linkedChargeEvents) {
+    let parsed: unknown = ev.payload;
+    if (typeof parsed === "string") {
+      try {
+        parsed = JSON.parse(parsed);
+      } catch {
+        parsed = null;
+      }
+    }
+    const rawIds =
+      parsed &&
+      typeof parsed === "object" &&
+      Array.isArray((parsed as { chargeIds?: unknown }).chargeIds)
+        ? (parsed as { chargeIds: unknown[] }).chargeIds
+        : [];
+    for (const rawId of rawIds) {
+      const numId = Number(rawId);
+      if (
+        Number.isSafeInteger(numId) &&
+        numId > 0 &&
+        !linkedChargeIds.includes(numId)
+      ) {
+        linkedChargeIds.push(numId);
+      }
+    }
+  }
+  const lockedWoCharges =
+    linkedChargeIds.length > 0 || wo.invoiceId != null
+      ? await tx
+          .select()
+          .from(fulfillmentCharges)
+          .where(
+            and(
+              or(
+                linkedChargeIds.length > 0
+                  ? and(
+                      inArray(fulfillmentCharges.id, linkedChargeIds),
+                      isNull(fulfillmentCharges.invoiceId),
+                    )
+                  : sql`1 = 0`,
+                wo.invoiceId != null
+                  ? eq(fulfillmentCharges.invoiceId, Number(wo.invoiceId))
+                  : sql`1 = 0`,
+              ),
+              inArray(fulfillmentCharges.status, ["APPROVED", "COMPLETED"]),
+            ),
+          )
+          .orderBy(asc(fulfillmentCharges.id))
+          .for("update")
+      : [];
+  const activeAssignedRows = lockedWoCharges.length
+    ? await tx
+        .select({ payload: deliveryEvents.payload })
+        .from(deliveryEvents)
+        .innerJoin(
+          deliveryConsignments,
+          eq(deliveryConsignments.id, deliveryEvents.consignmentId),
+        )
+        .where(
+          and(
+            eq(deliveryEvents.eventType, "FULFILLMENT_CHARGES_ASSIGNED"),
+            sql`${deliveryConsignments.status} NOT IN ('CANCELLED','RETURNED','WRITTEN_OFF')`,
+            sql`${deliveryConsignments.parcelStatus} NOT IN ('CANCELLED','RETURNED')`,
+          ),
+        )
+    : [];
+  const activeAssignedChargeIdSet = new Set<number>();
+  for (const ev of activeAssignedRows) {
+    const ids = (ev.payload as { chargeIds?: unknown } | null)?.chargeIds;
+    if (Array.isArray(ids)) {
+      for (const id of ids) {
+        const n = Number(id);
+        if (Number.isSafeInteger(n) && n > 0) activeAssignedChargeIdSet.add(n);
+      }
+    }
+  }
+  const woCollectibleCharges = lockedWoCharges.filter(
+    (c) =>
+      !activeAssignedChargeIdSet.has(Number(c.id)) &&
+      round2(Decimal.max(0, money(c.amount).minus(c.paidAmount))).gt(0),
+  );
+  const woExtraUnpaid =
+    woPaymentMode === "CREDIT" && input.collectCreditOnDelivery !== true
+      ? round2(money(0))
+      : round2(
+          woCollectibleCharges.reduce(
+            (sum, c) =>
+              sum.plus(Decimal.max(0, money(c.amount).minus(c.paidAmount))),
+            money(0),
+          ),
+        );
+  if (!prepareOnly && woExtraUnpaid.gt(0)) {
+    codAmount = round2(codAmount.plus(woExtraUnpaid));
+  }
   const fee = round2(money(input.deliveryFee ?? party.defaultFee ?? "0"));
   if (fee.lt(0)) {
     throw new TRPCError({
@@ -568,7 +677,8 @@ async function runWorkOrderDispatchTx(
       codAmount = round2(
         money(priorInvoice.total)
           .minus(money(priorInvoice.returnedTotal ?? "0"))
-          .minus(money(priorInvoice.paidAmount ?? "0")),
+          .minus(money(priorInvoice.paidAmount ?? "0"))
+          .plus(woExtraUnpaid),
       );
       if (codAmount.lt(0)) codAmount = round2(money(0));
     }
@@ -659,6 +769,21 @@ async function runWorkOrderDispatchTx(
   const invoiceId = reusingInvoice
     ? Number(priorInvoice!.id)
     : extractInsertId(invRes!);
+
+  const unlinkedWoChargeIdsToBind = lockedWoCharges
+    .filter((c) => c.invoiceId == null)
+    .map((c) => Number(c.id));
+  if (unlinkedWoChargeIdsToBind.length > 0) {
+    await tx
+      .update(fulfillmentCharges)
+      .set({ invoiceId })
+      .where(
+        and(
+          inArray(fulfillmentCharges.id, unlinkedWoChargeIdsToBind),
+          isNull(fulfillmentCharges.invoiceId),
+        ),
+      );
+  }
 
   // البنود والقيد والذمّة تُكتب **مرّةً واحدة** مع الفاتورة؛ إعادة التنشيط تتخطّاها كلّها.
   if (!reusingInvoice) {
@@ -893,6 +1018,20 @@ async function runWorkOrderDispatchTx(
     consignmentId, collectCreditOnDelivery: input.collectCreditOnDelivery === true, actorUserId: actor.userId,
     eventKey: `CN:${consignmentId}:CREDIT_TERMS:ASSIGN:${input.clientRequestId ?? dispatchedAt.getTime()}`,
   });
+  if (woExtraUnpaid.gt(0) && woCollectibleCharges.length > 0) {
+    await appendDeliveryEvent(tx, {
+      eventKey: reusableCn
+        ? `FULFILLMENT_CHARGES_ASSIGNED:WO:${wo.id}:CN:${consignmentId}:${input.clientRequestId ?? dispatchedAt.getTime()}`
+        : `FULFILLMENT_CHARGES_ASSIGNED:WO:${wo.id}:CN:${consignmentId}`,
+      consignmentId,
+      eventType: "FULFILLMENT_CHARGES_ASSIGNED",
+      actorUserId: actor.userId,
+      payload: {
+        invoiceIds: [invoiceId],
+        chargeIds: woCollectibleCharges.map((c) => Number(c.id)),
+      },
+    });
+  }
   const assignmentEventKey = reusableCn
     ? `CN:${consignmentId}:ASSIGNMENT_REACTIVATED:${input.clientRequestId ?? dispatchedAt.getTime()}`
     : `CN:${consignmentId}:OUT_FOR_DELIVERY`;

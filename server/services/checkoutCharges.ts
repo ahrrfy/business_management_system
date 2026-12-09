@@ -75,7 +75,7 @@ export async function readCheckoutChargesMetadataTx(tx:Tx,input:{branchId:number
     const {checkoutReceipts,checkoutPaymentSummary,chargeAllocations}=saved.checkoutResult;
     return {checkoutReceipts,checkoutPaymentSummary,chargeAllocations};
   }
-  const deferredRef=await findIdempotentRefId(tx,`fulfillment.checkout.deferred.PRINT_POS.${input.branchId}`,input.clientRequestId);
+  const deferredRef=await findIdempotentRefId(tx,`fulfillment.coDef.PRINT_POS.${input.branchId}`,input.clientRequestId);
   if(!deferredRef)return {};
   return {
     checkoutReceipts: [],
@@ -316,7 +316,7 @@ export async function composeCheckoutChargesInTx<T>(
       ? {...saved.result,idempotentReplay:true} : saved.result };
   }
   const deferredCtx = fulfillmentMutationContext(
-    `checkout.deferred.${channel}.${input.branchId}`,
+    `coDef.${channel}.${input.branchId}`,
     { clientRequestId: input.clientRequestId },
     input,
     actor,
@@ -324,20 +324,26 @@ export async function composeCheckoutChargesInTx<T>(
   );
   const deferredReplay = await findFulfillmentReplayTx(tx, deferredCtx);
   if (deferredReplay) {
-    const [auditRow] = await tx
+    const auditCandidates = await tx
       .select()
       .from(auditLogs)
       .where(
         and(
           eq(auditLogs.action, "checkoutCharges.deferred"),
           eq(auditLogs.entityId, String(deferredReplay)),
+          eq(auditLogs.branchId, input.branchId),
         ),
       )
       .orderBy(desc(auditLogs.id))
-      .limit(1);
-    const savedValue = auditRow?.newValue as
+      .limit(20);
+    const matchedAudit = auditCandidates.find((row) => {
+      const val = row.newValue as { mutationKey?: unknown } | null;
+      return val?.mutationKey === deferredCtx.sourceHash;
+    });
+    const savedValue = matchedAudit?.newValue as
       | ({
           result?: T;
+          mutationKey?: string;
         } & CheckoutChargesResult)
       | null;
     if (savedValue?.result && savedValue.checkoutPaymentSummary) {
@@ -885,7 +891,7 @@ export async function composeCheckoutChargesInTx<T>(
       action: "checkoutCharges.deferred",
       entityType: carrierInvoiceId ? "invoice" : "workOrder",
       entityId: deferredAnchorId,
-      newValue: result,
+      newValue: { ...result, mutationKey: deferredCtx.sourceHash },
     },
   );
   await recordFulfillmentMutationTx(tx, deferredCtx, deferredAnchorId);

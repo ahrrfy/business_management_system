@@ -978,17 +978,83 @@ export async function cancelSaleInTx(
           ),
         );
         if (!origNet.gt(0)) continue;
-        let legToConsume: (typeof remainingLegPool)[number] | undefined;
         if (remainingLegPool.length > 0) {
+          const totalRemainingBudget = remainingLegPool.reduce(
+            (sum, leg) => sum.plus(leg.remaining),
+            money(0),
+          );
+          let needForPay = round2(Decimal.min(origNet, totalRemainingBudget));
+          if (!needForPay.gt(0)) continue;
           const origMethod = chargeReceiptMethodById.get(Number(origPay.receiptId));
-          legToConsume =
-            remainingLegPool.find((l) => l.remaining.gt(0) && l.method === origMethod) ??
-            remainingLegPool.find((l) => l.remaining.gt(0));
+          let sliceIdx = 0;
+          while (needForPay.gt(0)) {
+            const legToConsume =
+              remainingLegPool.find((l) => l.remaining.gt(0) && l.method === origMethod) ??
+              remainingLegPool.find((l) => l.remaining.gt(0));
+            if (!legToConsume) break;
+            const take = round2(Decimal.min(needForPay, legToConsume.remaining));
+            if (!take.gt(0)) break;
+            const refundMethod = legToConsume.method as CancelRefundMethod;
+            if (!["CASH", "CARD", "TRANSFER", "WALLET"].includes(refundMethod)) {
+              throw new TRPCError({
+                code: "BAD_REQUEST",
+                message: appErrorMessage({
+                  what: "تعذّر رد أجر الفاتورة بهذه الوسيلة",
+                  why: `وسيلة الاسترداد «${refundMethod}» غير مدعومة لرد الأجور الإضافية`,
+                  doThis: "استخدم وسيلة نقدية أو إلكترونية مطابقة لأصل القبض",
+                }),
+              });
+            }
+            const refundRef = legToConsume.reference ?? input.reference ?? null;
+            const cashSrc =
+              refundMethod === "CASH"
+                ? (legToConsume.cashSource ?? prelockedCashSource)
+                : null;
+            const tenderOverride: ChargeTender = {
+              method: refundMethod as ChargeTender["method"],
+              cashBucket: cashSrc?.cashBucket ?? null,
+              shiftId: cashSrc?.shiftId ?? null,
+              reference: refundRef,
+            };
+            const refKey =
+              tenderOverride.method !== "CASH" && refundRef?.trim()
+                ? `${tenderOverride.method}:${refundRef.trim().toUpperCase()}`
+                : null;
+            const alreadyReservedInTx = refKey ? reservedRefsInThisTx.has(refKey) : false;
+            await refundFulfillmentChargeInTx(
+              tx,
+              {
+                id: charge.id,
+                expectedVersion: charge.version,
+                originalPaymentId: origPay.id,
+                amount: toDbMoney(take),
+                reason: reasonNote ?? `إلغاء فاتورة ${inv.invoiceNumber}`,
+                reference: refundRef,
+                tenderOverride,
+                skipExternalRefundConfirmation: alreadyReservedInTx,
+                skipBranchCheck: true,
+                clientRequestId:
+                  sliceIdx === 0
+                    ? `CANCEL-INV:${input.invoiceId}:P:${origPay.id}`
+                    : `CANCEL-INV:${input.invoiceId}:P:${origPay.id}:${sliceIdx}`,
+              },
+              actor,
+            );
+            if (refKey) reservedRefsInThisTx.add(refKey);
+            charge.version += 1;
+            charge.refundedAmount = toDbMoney(money(charge.refundedAmount).plus(take));
+            legToConsume.remaining = Decimal.max(0, legToConsume.remaining.minus(take));
+            needForPay = round2(needForPay.minus(take));
+            extraRefundedAmount = extraRefundedAmount.plus(take);
+            sliceIdx += 1;
+          }
+          continue;
         }
-        const refundMethod = (legToConsume?.method ??
-          (input.refundPaymentMethod === "MIXED"
+        const refundMethod = (
+          input.refundPaymentMethod === "MIXED"
             ? chargeReceiptMethodById.get(Number(origPay.receiptId)) ?? "CASH"
-            : input.refundPaymentMethod)) as CancelRefundMethod;
+            : input.refundPaymentMethod
+        ) as CancelRefundMethod;
         if (!["CASH", "CARD", "TRANSFER", "WALLET"].includes(refundMethod)) {
           throw new TRPCError({
             code: "BAD_REQUEST",
@@ -999,11 +1065,9 @@ export async function cancelSaleInTx(
             }),
           });
         }
-        const refundRef = legToConsume?.reference ?? input.reference ?? null;
+        const refundRef = input.reference ?? null;
         const cashSrc =
-          refundMethod === "CASH"
-            ? (legToConsume?.cashSource ?? prelockedCashSource)
-            : null;
+          refundMethod === "CASH" ? prelockedCashSource : null;
         const tenderOverride: ChargeTender = {
           method: refundMethod as ChargeTender["method"],
           cashBucket: cashSrc?.cashBucket ?? null,
@@ -1034,9 +1098,6 @@ export async function cancelSaleInTx(
         if (refKey) reservedRefsInThisTx.add(refKey);
         charge.version += 1;
         charge.refundedAmount = toDbMoney(money(charge.refundedAmount).plus(origNet));
-        if (legToConsume) {
-          legToConsume.remaining = Decimal.max(0, legToConsume.remaining.minus(origNet));
-        }
         extraRefundedAmount = extraRefundedAmount.plus(origNet);
       }
       if (deliveryAmendment) {

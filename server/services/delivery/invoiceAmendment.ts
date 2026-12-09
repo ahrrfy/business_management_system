@@ -255,9 +255,7 @@ export async function rebindCorrectedInvoiceDeliveryTx(
             sum.plus(
               Decimal.max(
                 0,
-                money(row.amount)
-                  .minus(money(row.refundedAmount))
-                  .minus(money(row.paidAmount)),
+                money(row.amount).minus(money(row.paidAmount)),
               ),
             ),
           money(0),

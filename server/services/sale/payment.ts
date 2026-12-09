@@ -1,4 +1,5 @@
 // تسجيل دفعة لاحقة على فاتورة آجلة؛ يُحدّث الحالة والذمم.
+import { randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
 import { and, asc, eq, inArray } from "drizzle-orm";
@@ -729,6 +730,10 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
           remaining: money(chargeRemaining(row)),
         }));
 
+        const effectiveChargeClientRequestId =
+          input.clientRequestId?.trim() ||
+          `SALE-PAY:${input.invoiceId}:${randomUUID()}`;
+
         const receiptIds: number[] = [];
         const receiptIdsByLegIndex: number[][] = legs.map(() => []);
         let nextPaymentMethod: string | null = inv.paymentMethod ?? null;
@@ -842,10 +847,10 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
                 branchId: Number(inv.branchId),
                 invoiceId: input.invoiceId,
                 customerId: inv.customerId,
-                clientRequestId: input.clientRequestId ?? `SALE-PAY:${input.invoiceId}`,
+                clientRequestId: effectiveChargeClientRequestId,
                 sourceHash: idempotencyHash({
                   invoiceId: input.invoiceId,
-                  clientRequestId: input.clientRequestId ?? null,
+                  clientRequestId: effectiveChargeClientRequestId,
                   idx,
                 }),
                 paymentIndex: idx,

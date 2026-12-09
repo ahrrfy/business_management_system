@@ -8,6 +8,7 @@ import {
   invoices,
   onlineOrders,
   receipts,
+  workOrderEvents,
   workOrders,
 } from "../../../../drizzle/schema";
 import {
@@ -821,6 +822,96 @@ export async function loadWorkflowPreviewTx(
             )
         ).filter((r) => !linkedChargeIds.has(r.id))
       : [];
+  const woIdsForLinkedCharges = !execution
+    ? Array.from(
+        new Set([
+          ...(order && !invoice ? [order.id] : []),
+          ...requestItems.flatMap((i) =>
+            i.invoiceId == null &&
+            i.materializedInvoiceId == null &&
+            i.workOrderId != null
+              ? [i.workOrderId]
+              : [],
+          ),
+        ]),
+      )
+    : [];
+  const woLinkedEvents = woIdsForLinkedCharges.length
+    ? await tx
+        .select({
+          workOrderId: workOrderEvents.workOrderId,
+          payload: workOrderEvents.payload,
+        })
+        .from(workOrderEvents)
+        .where(
+          and(
+            inArray(workOrderEvents.workOrderId, woIdsForLinkedCharges),
+            eq(workOrderEvents.eventType, "CHECKOUT_CHARGES_LINKED"),
+          ),
+        )
+    : [];
+  const woChargeIdsMap = new Map<number, number[]>();
+  const allWoChargeIds: number[] = [];
+  for (const ev of woLinkedEvents) {
+    let parsed: unknown = ev.payload;
+    if (typeof parsed === "string") {
+      try {
+        parsed = JSON.parse(parsed);
+      } catch {
+        parsed = null;
+      }
+    }
+    const ids =
+      parsed &&
+      typeof parsed === "object" &&
+      Array.isArray((parsed as { chargeIds?: unknown }).chargeIds)
+        ? (parsed as { chargeIds: unknown[] }).chargeIds
+        : [];
+    const list = woChargeIdsMap.get(Number(ev.workOrderId)) ?? [];
+    for (const rawId of ids) {
+      const n = Number(rawId);
+      if (Number.isSafeInteger(n) && n > 0) {
+        if (!list.includes(n)) list.push(n);
+        if (!allWoChargeIds.includes(n)) allWoChargeIds.push(n);
+      }
+    }
+    woChargeIdsMap.set(Number(ev.workOrderId), list);
+  }
+  const seenPreviewChargeIds = new Set([
+    ...linkedCharges.map((r) => r.id),
+    ...invoiceLinkedCharges.map((r) => r.id),
+  ]);
+  const woLinkedCharges = allWoChargeIds.length
+    ? (
+        await tx
+          .select({
+            id: fulfillmentCharges.id,
+            requestId: fulfillmentCharges.requestId,
+            invoiceId: fulfillmentCharges.invoiceId,
+            amount: fulfillmentCharges.amount,
+            refundedAmount: fulfillmentCharges.refundedAmount,
+            paidAmount: fulfillmentCharges.paidAmount,
+          })
+          .from(fulfillmentCharges)
+          .where(
+            and(
+              inArray(fulfillmentCharges.id, allWoChargeIds),
+              isNull(fulfillmentCharges.invoiceId),
+              isNull(fulfillmentCharges.requestId),
+              inArray(fulfillmentCharges.status, ["APPROVED", "COMPLETED"]),
+            ),
+          )
+      ).filter((r) => !seenPreviewChargeIds.has(r.id))
+    : [];
+  const woChargeById = new Map(woLinkedCharges.map((c) => [c.id, c]));
+  const woChargeRemFor = (woId: number | null | undefined) => {
+    if (woId == null) return money(0);
+    const ids = woChargeIdsMap.get(woId) ?? [];
+    return ids.reduce((sum, cid) => {
+      const c = woChargeById.get(cid);
+      return c ? sum.plus(chargeRem(c)) : sum;
+    }, money(0));
+  };
   const invoiceChargeRemFor = (invId: number | null | undefined) =>
     invId == null
       ? money(0)
@@ -890,6 +981,15 @@ export async function loadWorkflowPreviewTx(
       serviceCharges = serviceCharges.plus(invChargeRem);
     }
   }
+  if (!cn && !request && !invoice && order) {
+    const woChargeRem = woChargeRemFor(order.id);
+    if (paymentMode === "CREDIT") {
+      creditRemaining = creditRemaining.plus(woChargeRem);
+    }
+    if (paymentMode !== "CREDIT" || collectCreditOnDelivery) {
+      serviceCharges = serviceCharges.plus(woChargeRem);
+    }
+  }
   if (cn) {
     creditRemaining = money(0);
     cod = money(0);
@@ -921,7 +1021,9 @@ export async function loadWorkflowPreviewTx(
         paid = paid.plus(row.paidAmount);
       }
       if (isOperationalCollectable) {
-        const claims = await loadAssignedChargeClaimsTx(tx, member.id);
+        const claims = await loadAssignedChargeClaimsTx(tx, member.id, {
+          lock,
+        });
         serviceCharges = serviceCharges.plus(claims.remaining);
       }
     }
@@ -954,16 +1056,27 @@ export async function loadWorkflowPreviewTx(
             .where(eq(workOrders.id, item.workOrderId))
             .limit(1)
         )[0];
-        if (wo?.paymentMode === "CREDIT") creditRemaining = creditRemaining.plus(positive(money(wo.salePrice).minus(wo.deposit ?? "0")));
-        if (wo && (wo.paymentMode !== "CREDIT" || collectCreditOnDelivery))
+        const woChargeRem = woChargeRemFor(item.workOrderId);
+        if (wo?.paymentMode === "CREDIT") {
+          creditRemaining = creditRemaining
+            .plus(positive(money(wo.salePrice).minus(wo.deposit ?? "0")))
+            .plus(woChargeRem);
+        }
+        if (wo && (wo.paymentMode !== "CREDIT" || collectCreditOnDelivery)) {
           cod = cod.plus(
             positive(money(wo.salePrice).minus(wo.deposit ?? "0")),
           );
+          serviceCharges = serviceCharges.plus(woChargeRem);
+        }
       }
     }
   }
   cod = cod.plus(serviceCharges);
-  const allPreviewCharges = [...linkedCharges, ...invoiceLinkedCharges];
+  const allPreviewCharges = [
+    ...linkedCharges,
+    ...invoiceLinkedCharges,
+    ...woLinkedCharges,
+  ];
   if (allPreviewCharges.length > 0 && (request || cn || !execution)) {
     total = total.plus(
       allPreviewCharges.reduce((sum, row) => sum.plus(chargeNet(row)), money(0)),
@@ -1033,7 +1146,7 @@ export async function loadWorkflowPreviewTx(
               );
               const claims =
                 operationalMemberIds.has(memberId)
-                  ? await loadAssignedChargeClaimsTx(tx, memberId)
+                  ? await loadAssignedChargeClaimsTx(tx, memberId, { lock })
                   : { remaining: money(0) };
               return goodsCod.plus(claims.remaining);
             })(),

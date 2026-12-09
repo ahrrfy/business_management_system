@@ -11,6 +11,8 @@ import {
   splitCombinedCashierPaid,
 } from "../checkoutExtraAmounts";
 import { CheckoutExtraCharges } from "../CheckoutExtraCharges";
+import { computePOSTotals } from "../posTotals";
+import type { CartItem, PosRow, POSTab } from "../posShared";
 import { buildPrintPosReceipt } from "@/components/print-pos/printPosReceipt";
 import { buildReceptionCheckoutPayload } from "@/components/reception/ReceptionCheckoutPayload";
 import { D } from "@/lib/money";
@@ -390,5 +392,127 @@ describe("Unified COD, Partial-Upfront & Credit Extra Charges across POS, PrintP
       { paymentIndex: 0, amount: "5000.00" },
       { paymentIndex: 1, amount: "5000.00" },
     ]);
+  });
+
+  it("computePOSTotals externalPaymentAmount matches resolvePosCheckoutSplit across CARD partial credit, zero credit, zero COD, partial COD, and full upfront", () => {
+    const sampleRow: PosRow = {
+      productUnitId: 1,
+      variantId: 1,
+      productId: 1,
+      productName: "ألبوم صور",
+      unitName: "قطعة",
+      sku: "ALB-1",
+      barcode: null,
+      price: "45000.00",
+      costPrice: "20000.00",
+      conversionFactor: "1",
+      stock: 10,
+      isService: false,
+      productType: "PHYSICAL",
+      priceTier: "RETAIL",
+    } as unknown as PosRow;
+    const cart: CartItem[] = [{ row: sampleRow, qty: 1 }];
+    const makeTab = (overrides: Partial<POSTab>): POSTab => ({
+      id: 1,
+      label: "1",
+      cart,
+      payInput: "",
+      method: "CARD",
+      selId: null,
+      numMode: "PAY",
+      customerId: 1,
+      tierOverride: null,
+      clientRequestId: "pos-totals-test",
+      couponInput: "",
+      couponCode: null,
+      couponLabel: null,
+      paymentRef: "",
+      externalPayment: null,
+      dueDate: "",
+      invoiceDiscountPct: "",
+      extraCharges: photoExtra,
+      delivery: null,
+      ...overrides,
+    });
+    const codDelivery = {
+      governorate: "baghdad",
+      address: "بغداد",
+      partyId: 1,
+      partyType: "INDIVIDUAL" as const,
+      partyName: "مندوب",
+      driverRequired: false,
+      assignedUserId: 3,
+      externalTrackingRef: "",
+      fee: "2000",
+      feeManual: false,
+      feeCollection: "COURIER" as const,
+      recipientName: "زبون",
+      recipientPhone: "07701234567",
+      customerPhone: "07701234567",
+    };
+
+    // 1) Non-cash (CARD) partial credit: 20,000 paid on 45k goods + 45k extra
+    const partialCredit = computePOSTotals({ cart, activeTab: makeTab({ payInput: "20000" }) });
+    const partialCreditSplit = resolvePosCheckoutSplit({
+      payInput: "20000",
+      extraCharges: photoExtra,
+      goodsDue: "45000.00",
+      codMode: false,
+      isSplitPayment: false,
+      method: "CARD",
+    });
+    expect(partialCredit.externalPaymentAmount).toBe(
+      partialCreditSplit.upfrontGoodsD.plus(partialCreditSplit.upfrontExtraD).toFixed(2),
+    );
+    expect(partialCredit.externalPaymentAmount).toBe("20000.00");
+
+    // 2) Non-cash (CARD) zero credit: explicit "0"
+    const zeroCredit = computePOSTotals({ cart, activeTab: makeTab({ payInput: "0" }) });
+    const zeroCreditSplit = resolvePosCheckoutSplit({
+      payInput: "0",
+      extraCharges: photoExtra,
+      goodsDue: "45000.00",
+      codMode: false,
+      isSplitPayment: false,
+      method: "CARD",
+    });
+    expect(zeroCredit.externalPaymentAmount).toBe(
+      zeroCreditSplit.upfrontGoodsD.plus(zeroCreditSplit.upfrontExtraD).toFixed(2),
+    );
+    expect(zeroCredit.externalPaymentAmount).toBe("0.00");
+
+    // 3) Non-cash (CARD) zero COD: delivery mode with empty payInput
+    const zeroCod = computePOSTotals({ cart, activeTab: makeTab({ delivery: codDelivery, payInput: "" }) });
+    const zeroCodSplit = resolvePosCheckoutSplit({
+      payInput: "",
+      extraCharges: photoExtra,
+      goodsDue: "45000.00",
+      codMode: true,
+      isSplitPayment: false,
+      method: "CARD",
+    });
+    expect(zeroCod.externalPaymentAmount).toBe(
+      zeroCodSplit.upfrontGoodsD.plus(zeroCodSplit.upfrontExtraD).toFixed(2),
+    );
+    expect(zeroCod.externalPaymentAmount).toBe("0.00");
+
+    // 4) Non-cash (CARD) partial COD: delivery mode with 20,000 upfront
+    const partialCod = computePOSTotals({ cart, activeTab: makeTab({ delivery: codDelivery, payInput: "20000" }) });
+    const partialCodSplit = resolvePosCheckoutSplit({
+      payInput: "20000",
+      extraCharges: photoExtra,
+      goodsDue: "45000.00",
+      codMode: true,
+      isSplitPayment: false,
+      method: "CARD",
+    });
+    expect(partialCod.externalPaymentAmount).toBe(
+      partialCodSplit.upfrontGoodsD.plus(partialCodSplit.upfrontExtraD).toFixed(2),
+    );
+    expect(partialCod.externalPaymentAmount).toBe("20000.00");
+
+    // 5) Non-cash (CARD) full upfront: no delivery, empty payInput
+    const fullUpfront = computePOSTotals({ cart, activeTab: makeTab({ payInput: "" }) });
+    expect(fullUpfront.externalPaymentAmount).toBe("90000.00");
   });
 });

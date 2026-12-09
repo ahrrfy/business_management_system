@@ -265,7 +265,7 @@ export function resolvePosCheckoutSplit<
       chargePayments: splitPlan.chargePayments,
     };
   }
-  const defaultZeroUpfront = input.codMode && input.method === "CASH";
+  const defaultZeroUpfront = input.codMode;
   const split = splitCombinedCashierPaid({
     payInput: input.payInput,
     extraCharges: input.extraCharges,
