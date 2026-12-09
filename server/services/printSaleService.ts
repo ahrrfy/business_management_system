@@ -192,6 +192,8 @@ export interface CreatePrintSaleInput extends CheckoutChargesInput {
   } | null;
   /** داخلي: تعرض الأجور غير المدفوعة عند الدفع الموحد. */
   extraChargeExposure?: ExtraChargeExposure | null;
+  /** داخلي حصراً (يضبطه الراوتر): يفرض قيود سياق COD القادمة من العميل دون التأثير على نداءات الخدمة الداخلية. */
+  enforceRouterCodContext?: boolean;
 }
 
 export interface CreatePrintSaleResult {
@@ -292,6 +294,7 @@ export async function createPrintSaleInTx(
       paymentMode: _fingerprintExcludedPaymentMode,
       priceApprovedBy: _fingerprintExcludedPriceApprovedBy,
       extraChargeExposure: _fingerprintExcludedExtraChargeExposure,
+      enforceRouterCodContext: _fingerprintExcludedEnforceRouterCodContext,
       ...fingerprintInput
     } = input;
     const requestFingerprint = input.clientRequestId ? idempotencyHash(fingerprintInput) : null;
@@ -329,6 +332,7 @@ export async function createPrintSaleInTx(
       null,
     );
     if (
+      input.enforceRouterCodContext === true &&
       input.paymentMode === "COD" &&
       input.isReservation !== true &&
       input.codDispatchPending !== true &&
@@ -1226,7 +1230,10 @@ export async function createPrintSaleInTx(
           });
         }
         const effectivePrintPaymentMode =
-          input.isReservation || input.codDispatchPending || input.receptionDeferredAuthorized
+          input.enforceRouterCodContext !== true ||
+          input.isReservation ||
+          input.codDispatchPending ||
+          input.receptionDeferredAuthorized
             ? (input.paymentMode ?? (input.isReservation ? "COD" : undefined))
             : input.paymentMode === "PREPAID"
               ? "PREPAID"

@@ -649,6 +649,41 @@ export async function correctSaleInTx(
         ),
       )
       .for("update");
+    const unboundChargePayRcpts = await tx
+      .select({
+        receiptId: receipts.id,
+        kind: fulfillmentChargePayments.kind,
+        amount: fulfillmentChargePayments.amount,
+      })
+      .from(fulfillmentChargePayments)
+      .innerJoin(receipts, eq(fulfillmentChargePayments.receiptId, receipts.id))
+      .innerJoin(
+        fulfillmentCharges,
+        eq(fulfillmentChargePayments.chargeId, fulfillmentCharges.id),
+      )
+      .where(
+        and(
+          eq(receipts.invoiceId, input.originalInvoiceId),
+          isNull(fulfillmentCharges.invoiceId),
+          inArray(fulfillmentChargePayments.kind, ["COLLECTION", "REFUND"]),
+        ),
+      )
+      .for("update");
+    const unboundChargeReceiptIds = Array.from(
+      new Set(unboundChargePayRcpts.map((r) => Number(r.receiptId))),
+    );
+    const unboundExtraPaidNet = round2(
+      Decimal.max(
+        0,
+        unboundChargePayRcpts.reduce(
+          (sum, r) =>
+            r.kind === "COLLECTION"
+              ? sum.plus(money(r.amount))
+              : sum.minus(money(r.amount)),
+          money(0),
+        ),
+      ),
+    );
     const unpaidChargesTotal = round2(
       originalCharges.reduce(
         (sum, row) => sum.plus(money(chargeRemaining(row))),
@@ -656,22 +691,26 @@ export async function correctSaleInTx(
       ),
     );
     const chargesPaidNet = round2(
-      originalCharges.reduce(
-        (sum, row) =>
-          sum.plus(
-            Decimal.max(0, money(row.paidAmount).minus(money(row.refundedAmount))),
-          ),
-        money(0),
-      ),
+      originalCharges
+        .reduce(
+          (sum, row) =>
+            sum.plus(
+              Decimal.max(0, money(row.paidAmount).minus(money(row.refundedAmount))),
+            ),
+          money(0),
+        )
+        .plus(unboundExtraPaidNet),
     );
     const chargesTotalNet = round2(
-      originalCharges.reduce(
-        (sum, row) =>
-          sum.plus(
-            Decimal.max(0, money(row.amount).minus(money(row.refundedAmount))),
-          ),
-        money(0),
-      ),
+      originalCharges
+        .reduce(
+          (sum, row) =>
+            sum.plus(
+              Decimal.max(0, money(row.amount).minus(money(row.refundedAmount))),
+            ),
+          money(0),
+        )
+        .plus(unboundExtraPaidNet),
     );
     if (
       customerChanged &&
@@ -1220,6 +1259,7 @@ export async function correctSaleInTx(
       });
     }
 
+    const boundChargeReceiptIds: number[] = [];
     if (originalCharges.length > 0) {
       for (const row of originalCharges) {
         await tx
@@ -1240,23 +1280,8 @@ export async function correctSaleInTx(
             originalCharges.map((c) => c.id),
           ),
         );
-      const chargeReceiptIds = Array.from(
-        new Set(
-          chargePayRcpts
-            .map((r) => r.receiptId)
-            .filter((id): id is number => id != null),
-        ),
-      );
-      if (chargeReceiptIds.length > 0) {
-        await tx
-          .update(receipts)
-          .set({ invoiceId: newId })
-          .where(
-            and(
-              inArray(receipts.id, chargeReceiptIds),
-              eq(receipts.invoiceId, input.originalInvoiceId),
-            ),
-          );
+      for (const r of chargePayRcpts) {
+        if (r.receiptId != null) boundChargeReceiptIds.push(Number(r.receiptId));
       }
       if (customerChanged && unpaidChargesTotal.gt(0)) {
         if (originalCustomerId != null) {
@@ -1302,6 +1327,20 @@ export async function correctSaleInTx(
           });
         }
       }
+    }
+    const allChargeReceiptIds = Array.from(
+      new Set([...boundChargeReceiptIds, ...unboundChargeReceiptIds]),
+    );
+    if (allChargeReceiptIds.length > 0) {
+      await tx
+        .update(receipts)
+        .set({ invoiceId: newId })
+        .where(
+          and(
+            inArray(receipts.id, allChargeReceiptIds),
+            eq(receipts.invoiceId, input.originalInvoiceId),
+          ),
+        );
     }
 
     if (deliveryAmendment) {

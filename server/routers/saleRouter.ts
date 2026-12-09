@@ -1508,6 +1508,7 @@ export const saleRouter = router({
               : input.customerId != null
                 ? ("CREDIT" as const)
                 : undefined,
+        enforceRouterCodContext: true,
         // دفاعٌ ثانٍ بعد الـspread: لا يصبح مصدر الفاتورة قابلاً للحقن إن اتّسع المخطط لاحقاً.
         sourceType: "POS" as const,
         creditApproved: approvedBy != null,

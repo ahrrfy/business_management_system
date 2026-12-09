@@ -30,7 +30,7 @@ import { appErrorMessage } from "@shared/errors";
 import { moduleAccessAllowed, type PermissionMap } from "@shared/permissions";
 import { isDeadInvoice } from "@shared/predicates";
 import Decimal from "decimal.js";
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
   digitalSaleDetails,
   installmentPlans,
@@ -541,6 +541,10 @@ export async function cancelSaleInTx(
       })
       .from(fulfillmentChargePayments)
       .innerJoin(receipts, eq(fulfillmentChargePayments.receiptId, receipts.id))
+      .innerJoin(
+        fulfillmentCharges,
+        eq(fulfillmentChargePayments.chargeId, fulfillmentCharges.id),
+      )
       .where(
         and(
           eq(receipts.invoiceId, input.invoiceId),
@@ -548,6 +552,8 @@ export async function cancelSaleInTx(
           eq(receipts.status, "COMPLETED"),
           eq(receipts.approvalStatus, "APPROVED"),
           eq(fulfillmentChargePayments.kind, "COLLECTION"),
+          isNull(fulfillmentCharges.invoiceId),
+          inArray(fulfillmentCharges.status, ["APPROVED", "COMPLETED"]),
         ),
       );
     const boundChargeIdSet = new Set(lockedInvoiceCharges.map((c) => c.id));

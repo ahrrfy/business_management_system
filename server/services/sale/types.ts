@@ -288,6 +288,8 @@ export interface CreateSaleInput {
   grandfatheredRestrictedLineCaps?: ReadonlyMap<string, number>;
   /** داخلي: تعرض الأجور غير المدفوعة عند الدفع الموحد (فحص الائتمان، COD، وإسناد التوصيل). */
   extraChargeExposure?: import("../checkoutCharges").ExtraChargeExposure | null;
+  /** داخلي حصراً (يضبطه الراوتر): يفرض قيود سياق COD القادمة من العميل دون التأثير على نداءات الخدمة الداخلية. */
+  enforceRouterCodContext?: boolean;
 }
 
 export interface CreateSaleResult {

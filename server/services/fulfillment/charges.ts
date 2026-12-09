@@ -739,7 +739,7 @@ async function writeReceiptTx(
   direction: "IN" | "OUT",
   description: string,
   customer = true,
-  invoiceId: number | null = row.invoiceId ?? null,
+  invoiceId: number | null = null,
   tenderOpts?: {
     skipDrawerOwnerCheck?: boolean;
     skipTreasuryAuthorization?: boolean;
@@ -957,7 +957,7 @@ export async function collectCheckoutChargePortionTx(
   );
   const first = input.allocations[0]?.row;
   if (!first || !amount.gt(0)) throw fulfillmentError("تخصيص الأجور فارغ");
-  const resolvedInvoiceId = input.invoiceId ?? first.invoiceId ?? null;
+  const resolvedInvoiceId = input.invoiceId ?? null;
   const { receiptId, bucket } = await writeReceiptTx(
     tx,
     first,
@@ -1309,6 +1309,13 @@ export function collectFulfillmentCharges(
         );
         tender = { ...tender, reference: proof.externalReference };
       }
+      const distinctInvoiceIds = new Set(
+        rows.map((r) => r.invoiceId).filter((id): id is number => id != null),
+      );
+      const receiptInvoiceId =
+        rows.every((r) => r.invoiceId != null) && distinctInvoiceIds.size === 1
+          ? Array.from(distinctInvoiceIds)[0]!
+          : null;
       const { receiptId, bucket } = await writeReceiptTx(
         tx,
         first,
@@ -1317,6 +1324,8 @@ export function collectFulfillmentCharges(
         actor,
         "IN",
         `قبض أجور الطلب — ${input.allocations.map((a) => a.chargeId).join(", ")}`,
+        true,
+        receiptInvoiceId,
       );
       const cash = paymentAccountRole(tender.method, bucket, "IN");
       const excess = amount.minus(allocated),

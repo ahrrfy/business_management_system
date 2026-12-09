@@ -428,6 +428,7 @@ async function createSaleInTxInner(
 ): Promise<CreateSaleResult> {
   const input = withDeliveryDefaults(rawInput);
   if (
+    input.enforceRouterCodContext === true &&
     input.paymentMode === "COD" &&
     !input.delivery &&
     input.codDispatchPending !== true &&
@@ -454,6 +455,7 @@ async function createSaleInTxInner(
     paymentMode: _fingerprintExcludedPaymentMode,
     priceApprovedBy: _fingerprintExcludedPriceApprovedBy,
     extraChargeExposure: _fingerprintExcludedExtraChargeExposure,
+    enforceRouterCodContext: _fingerprintExcludedEnforceRouterCodContext,
     ...fingerprintInput
   } = input;
   const requestFingerprint = input.clientRequestId

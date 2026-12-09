@@ -27,6 +27,7 @@ import { previewWorkflowSource } from "../delivery/workflow/preview";
 import { listCheckoutChargeOptions } from "../checkoutCharges";
 import {
   approveFulfillmentCharge,
+  collectFulfillmentCharges,
   createFulfillmentCharge,
   refundFulfillmentChargeInTx,
 } from "../fulfillment/charges";
@@ -1625,26 +1626,30 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
     expect(correctedCourierCharge.paidAmount).toBe("100.00");
 
     // 4) Workflow dispatch preview after partial charge refund (amount=100, paid=50, refunded=20 -> 50.00 collectible remaining, not 30.00)
-    const previewRefundSale = await createConfirmedPosSale(
+    const previewRefundSale = await checkoutReception(
       {
         branchId: 1,
-        shiftId: 1,
-        deviceId: DEVICE,
-        sourceType: "POS",
-        clientRequestId: key("prev-part-refund"),
+        shiftId: 2,
         customerId: 1,
-        paymentMode: "CREDIT",
-        lines: [{ variantId: 6, productUnitId: 6, quantity: "1" }],
-        payment: { method: "CASH", amount: "50.00" },
+        clientRequestId: key("prev-part-refund"),
+        paidAmount: "50.00",
+        paymentMethod: "CASH",
+        deferredDirect: true,
+        paymentMode: "COD",
+        regularSale: {
+          amount: "100.00",
+          lines: [{ variantId: 6, productUnitId: 6, quantity: "1" }],
+        },
         serviceCharges: [{ description: "أجر معاينة بعد رد جزئي", amount: "100.00" }],
         chargePayments: [{ paymentIndex: 0, amount: "50.00" }],
       },
       CASHIER,
     );
+    const previewRefundInvId = previewRefundSale.regularSale!.invoiceId;
     const [previewCharge] = await db()
       .select()
       .from(fulfillmentCharges)
-      .where(eq(fulfillmentCharges.invoiceId, previewRefundSale.invoiceId));
+      .where(eq(fulfillmentCharges.invoiceId, previewRefundInvId));
     const [previewChargePay] = await db()
       .select()
       .from(fulfillmentChargePayments)
@@ -1658,7 +1663,7 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
           originalPaymentId: previewChargePay!.id,
           amount: "20.00",
           reason: "رد جزئي قبل معاينة الإرسال",
-          tenderOverride: { method: "CASH", cashBucket: "DRAWER", shiftId: 1 },
+          tenderOverride: { method: "CASH", cashBucket: "DRAWER", shiftId: 2 },
           skipBranchCheck: true,
           skipDrawerOwnerCheck: true,
           clientRequestId: key("prev-chg-ref-20"),
@@ -1668,7 +1673,7 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
     });
     const dispatchPreview = await previewWorkflowSource(
       {
-        source: { kind: "invoice", id: previewRefundSale.invoiceId },
+        source: { kind: "invoice", id: previewRefundInvId },
         station: "dispatch",
         branchId: 1,
       },
@@ -1676,7 +1681,7 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
     );
     expect(dispatchPreview.money.serviceCharges).toBe("50.00");
 
-    // 5) Codex P1: COD paymentMode without delivery/codDispatchPending/receptionDeferredAuthorized rejects
+    // 5) Codex P1: COD paymentMode without delivery/codDispatchPending/receptionDeferredAuthorized rejects under router context
     await expect(
       createConfirmedPosSale(
         {
@@ -1687,6 +1692,7 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
           clientRequestId: key("cod-bypass-reject"),
           customerId: 1,
           paymentMode: "COD",
+          enforceRouterCodContext: true,
           lines: [{ variantId: 6, productUnitId: 6, quantity: "1" }],
           payment: { method: "CASH", amount: "0.00" },
         },
@@ -1834,6 +1840,152 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
     expect(correctedShortfallInv.paidAmount).toBe("100.00");
     expect(correctedShortfallCharge.paidAmount).toBe("100.00");
     expect(reboundShortfallCn.codAmount).toBe("0.00");
+
+    // 8) Codex P2: multi-invoice collectFulfillmentCharges sets shared receipt.invoiceId=null and cancelling A does not refund B's charge
+    const multiInvA = await createConfirmedPosSale(
+      {
+        branchId: 1,
+        shiftId: 1,
+        deviceId: DEVICE,
+        sourceType: "POS",
+        clientRequestId: key("multi-coll-a"),
+        customerId: 1,
+        paymentMode: "CREDIT",
+        lines: [{ variantId: 6, productUnitId: 6, quantity: "1" }],
+        serviceCharges: [{ description: "أجر فاتورة A", amount: "50.00" }],
+      },
+      CASHIER,
+    );
+    const multiInvB = await createConfirmedPosSale(
+      {
+        branchId: 1,
+        shiftId: 1,
+        deviceId: DEVICE,
+        sourceType: "POS",
+        clientRequestId: key("multi-coll-b"),
+        customerId: 1,
+        paymentMode: "CREDIT",
+        lines: [{ variantId: 6, productUnitId: 6, quantity: "1" }],
+        serviceCharges: [{ description: "أجر فاتورة B", amount: "50.00" }],
+      },
+      CASHIER,
+    );
+    const [chargeA] = await db()
+      .select()
+      .from(fulfillmentCharges)
+      .where(eq(fulfillmentCharges.invoiceId, multiInvA.invoiceId));
+    const [chargeB] = await db()
+      .select()
+      .from(fulfillmentCharges)
+      .where(eq(fulfillmentCharges.invoiceId, multiInvB.invoiceId));
+    const multiCollect = await collectFulfillmentCharges(
+      {
+        branchId: 1,
+        clientRequestId: key("collect-ab"),
+        allocations: [
+          { chargeId: chargeA!.id, expectedVersion: chargeA!.version, amount: "50.00" },
+          { chargeId: chargeB!.id, expectedVersion: chargeB!.version, amount: "50.00" },
+        ],
+        amount: "100.00",
+        tender: { method: "CASH", cashBucket: "DRAWER", shiftId: 1 },
+      },
+      CASHIER,
+    );
+    const [sharedReceipt] = await db()
+      .select()
+      .from(s.receipts)
+      .where(eq(s.receipts.id, multiCollect.receiptId));
+    expect(sharedReceipt.invoiceId).toBeNull();
+    await cancelSale(
+      {
+        invoiceId: multiInvA.invoiceId,
+        refundPaymentMethod: "CASH",
+        refundShiftId: 1,
+        reason: "إلغاء فاتورة A فقط دون المساس بفاتورة B",
+        clientRequestId: key("cancel-multi-a"),
+      },
+      MANAGER,
+    );
+    const [chargeBAfter] = await db()
+      .select()
+      .from(fulfillmentCharges)
+      .where(eq(fulfillmentCharges.id, chargeB!.id));
+    expect(chargeBAfter.paidAmount).toBe("50.00");
+    expect(chargeBAfter.refundedAmount).toBe("0.00");
+    expect(chargeBAfter.status).toBe("APPROVED");
+
+    // 9) Codex P2: unbound standalone allocation (40 of 100) transfers across correctSale -> cancelSale refunds 140.00 cleanly
+    const unboundTransferChg = await createFulfillmentCharge(
+      {
+        branchId: 1,
+        customerId: 1,
+        category: "SERVICE",
+        description: "أجر مستقل للتصحيح ثم الإلغاء",
+        amount: "100.00",
+        externalCost: "0.00",
+        clientRequestId: key("unbound-corr-src"),
+      },
+      MANAGER,
+    );
+    const approvedUnboundTransfer = await approveFulfillmentCharge(
+      {
+        id: unboundTransferChg.id,
+        expectedVersion: unboundTransferChg.version,
+        clientRequestId: key("appr-unbound-corr"),
+      },
+      MANAGER,
+    );
+    const unboundCorrSrcSale = await createConfirmedPosSale(
+      {
+        branchId: 1,
+        shiftId: 1,
+        deviceId: DEVICE,
+        sourceType: "POS",
+        clientRequestId: key("sale-unbound-corr"),
+        customerId: 1,
+        lines: [{ variantId: 6, productUnitId: 6, quantity: "1" }],
+        payment: { method: "CASH", amount: "100.00" },
+        approvedChargeAllocations: [
+          {
+            chargeId: approvedUnboundTransfer.id,
+            expectedVersion: approvedUnboundTransfer.version,
+            amount: "40.00",
+          },
+        ],
+        chargePayments: [{ paymentIndex: 0, amount: "40.00" }],
+      },
+      CASHIER,
+    );
+    const correctedUnboundSale = await correctSale(
+      {
+        originalInvoiceId: unboundCorrSrcSale.invoiceId,
+        customerId: 1,
+        lines: [{ variantId: 6, productUnitId: 6, quantity: "1", unitPriceOverride: "100.00" }],
+        notes: "تصحيح فاتورة مع تخصيص أجر مستقل",
+        clientRequestId: key("corr-unbound-alloc"),
+      },
+      MANAGER,
+    );
+    const cancelCorrectedUnbound = await cancelSale(
+      {
+        invoiceId: correctedUnboundSale.correctedInvoiceId,
+        refundPaymentMethod: "CASH",
+        refundShiftId: 1,
+        reason: "إلغاء الفاتورة البديلة ورد الأجر المستقل",
+        clientRequestId: key("can-corr-unbound"),
+      },
+      MANAGER,
+    );
+    expect(money(cancelCorrectedUnbound.refundAmount).toFixed(2)).toBe("140.00");
+    const [unboundTransferAfter] = await db()
+      .select()
+      .from(fulfillmentCharges)
+      .where(eq(fulfillmentCharges.id, approvedUnboundTransfer.id));
+    expect(unboundTransferAfter.status).toBe("APPROVED");
+    expect(unboundTransferAfter.amount).toBe("100.00");
+    expect(unboundTransferAfter.invoiceId).toBeNull();
+    expect(unboundTransferAfter.paidAmount).toBe("40.00");
+    expect(unboundTransferAfter.refundedAmount).toBe("40.00");
 
     await assertAllJournalsBalanced();
   });

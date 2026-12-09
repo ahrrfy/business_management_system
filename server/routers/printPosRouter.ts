@@ -268,6 +268,7 @@ export const printPosRouter = router({
               : input.customerId != null
                 ? ("CREDIT" as const)
                 : undefined,
+        enforceRouterCodContext: true,
         creditApproved: approvedBy != null,
         managerOverrideByUserId: approvedBy ?? undefined,
         priceApprovedBy: approvedBy ?? null,
