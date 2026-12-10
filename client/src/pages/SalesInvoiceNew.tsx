@@ -247,6 +247,9 @@ export default function SalesInvoice() {
         discountType: "amount",
         note: "",
         ...(it.isGift ? { isGift: true as const } : {}),
+        ...((it as { recipeSelections?: InvoiceLine["recipeSelections"] }).recipeSelections?.length
+          ? { recipeSelections: (it as { recipeSelections?: InvoiceLine["recipeSelections"] }).recipeSelections }
+          : {}),
       }),
       ),
     });
@@ -609,6 +612,7 @@ export default function SalesInvoice() {
         return {
           variantId: l.variantId, productUnitId: l.productUnitId, quantity: moneyInput(l.qty).toString(),
           ...(l.digital ? { internalLineToken: l.digital.lineKey } : {}),
+          ...(l.recipeSelections?.length ? { recipeSelections: l.recipeSelections } : {}),
           ...(l.isGift ? { isGift: true as const } : {
             ...(isOverride ? { unitPriceOverride: round2(moneyInput(l.price)).toFixed(2) } : {}),
             discountPercent: l.discountType === "percent" ? round2(moneyInput(l.discount || "0")).toFixed(2) : undefined,

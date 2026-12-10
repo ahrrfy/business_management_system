@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Layers, Plus, Trash2 } from "lucide-react";
+import { AlertCircle, Layers, Loader2, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { ACTION_LABELS } from "@shared/actionLabels";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -120,7 +121,34 @@ export function CustomizationMaterialsPicker({
           placeholder="ابحث باسم الخامة أو SKU لإرفاقها بأمر الشغل..."
           className="h-8 text-xs"
         />
-        {query.trim().length >= 2 && (searchQ.data?.length ?? 0) > 0 && (
+        {query.trim().length >= 2 && searchQ.isLoading && (
+          <div className="mt-1 flex items-center gap-1.5 rounded-md border bg-card px-2.5 py-2 text-xs text-muted-foreground">
+            <Loader2 aria-hidden className="size-3.5 animate-spin text-primary" />
+            <span>{ACTION_LABELS.loading}</span>
+          </div>
+        )}
+        {query.trim().length >= 2 && searchQ.isError && (
+          <div
+            role="alert"
+            className="mt-1 flex items-center justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/5 px-2.5 py-1.5 text-xs text-destructive"
+          >
+            <span className="inline-flex items-center gap-1 font-semibold">
+              <AlertCircle aria-hidden className="size-3.5 shrink-0" />
+              <span>تعذّر البحث في الخامات المخزنية</span>
+            </span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void searchQ.refetch()}
+              className="h-6 gap-1 px-2 text-[11px]"
+            >
+              <RefreshCw aria-hidden className="size-3" />
+              <span>{ACTION_LABELS.retry}</span>
+            </Button>
+          </div>
+        )}
+        {query.trim().length >= 2 && !searchQ.isLoading && !searchQ.isError && (searchQ.data?.length ?? 0) > 0 && (
           <div className="mt-1 max-h-44 overflow-y-auto rounded-md border bg-card p-1 shadow-md space-y-0.5">
             {searchQ.data!.map((cand) => (
               <button

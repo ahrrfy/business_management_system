@@ -84,6 +84,8 @@ export interface InvoiceLine {
   isGift?: boolean;
   /** بيانات تنفيذ الكرت/الاشتراك كما ثُبّتت عند إضافته من سلة المزوّد. */
   digital?: DigitalCheckoutLineMeta;
+  /** اختيارات ألوان/متغيرات مواد الوصفة المحفوظة على البند عند تصحيح/إعادة إصدار الفاتورة. */
+  recipeSelections?: import("@shared/recipeVariantSelection").RecipeLineSelectionWithMeta[];
 }
 
 export interface InvoiceState {

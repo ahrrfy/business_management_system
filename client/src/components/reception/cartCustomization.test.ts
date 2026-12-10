@@ -88,6 +88,30 @@ describe("فصل القطعة الجاهزة عن تخصيص الاستقبال"
     expect(source.qty).toBe(2);
   });
 
+  it("preserves chosen recipe variant/color selections when splitting a plain piece from a customized line", () => {
+    const selections = [
+      {
+        recipeLineId: 9913,
+        variantId: 1627,
+        materialName: "ورق كانسون قياس 50×70",
+        label: "أسود",
+        color: "أسود",
+        colorHex: "#111827",
+      },
+    ];
+    const source: CartLine = {
+      ...customized(2),
+      custom: {
+        ...customized(2).custom!,
+        recipeSelections: selections,
+      },
+    };
+    const [plain, remaining] = addPlainCustomizationPiece([source], source.key, "plain");
+    expect(plain.custom).toBeUndefined();
+    expect(plain.recipeSelections).toEqual(selections);
+    expect(remaining.custom?.recipeSelections).toEqual(selections);
+  });
+
   it("adds a plain piece beside a single customized piece", () => {
     const source = customized(1);
     const next = addPlainCustomizationPiece([source], source.key, "plain");

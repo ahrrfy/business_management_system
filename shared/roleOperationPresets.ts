@@ -17,7 +17,7 @@ import {
 export const ROLE_DAILY_OPERATION_PATHS: Readonly<Record<string, readonly string[]>> = {
   cashier: [
     "expenses.openDrawers", "expenses.create", "expenses.executeFromOwnDrawer", "expenses.list",
-    "shifts.current", "shifts.open", "catalog.posList", "sales.create", "sales.cancel", "sales.cancelUnpaidCod", "printPos.cancelHeldSale",
+    "shifts.current", "shifts.open", "catalog.posList", "production.recipes.customizableLineOptions", "sales.create", "sales.cancel", "sales.cancelUnpaidCod", "printPos.cancelHeldSale",
     "salesControl.list", "salesControl.withdraw",
     "returns.create", "returns.withdrawRequest", "returns.executeSalesReturnCart", "returns.getOpenRefundDrawers",
     "returns.getInvoice", "returns.inspectInvoiceForReturn", "returns.lookupItemForReturn",
@@ -27,7 +27,7 @@ export const ROLE_DAILY_OPERATION_PATHS: Readonly<Record<string, readonly string
   ],
   retail_cashier: [
     "expenses.openDrawers", "expenses.create", "expenses.executeFromOwnDrawer", "expenses.list",
-    "shifts.current", "shifts.open", "catalog.posList", "sales.create", "sales.cancel",
+    "shifts.current", "shifts.open", "catalog.posList", "production.recipes.customizableLineOptions", "sales.create", "sales.cancel",
     "salesControl.list", "salesControl.withdraw",
     "returns.create", "returns.withdrawRequest", "returns.executeSalesReturnCart", "returns.getOpenRefundDrawers",
     "returns.getInvoice", "returns.inspectInvoiceForReturn", "returns.lookupItemForReturn",
@@ -37,7 +37,7 @@ export const ROLE_DAILY_OPERATION_PATHS: Readonly<Record<string, readonly string
   ],
   print_cashier: [
     "expenses.openDrawers", "expenses.create", "expenses.executeFromOwnDrawer", "expenses.list",
-    "shifts.current", "shifts.open", "printPos.createSale", "printPos.cancelHeldSale", "sales.cancel",
+    "shifts.current", "shifts.open", "printPos.services", "production.recipes.customizableLineOptions", "printPos.createSale", "printPos.cancelHeldSale", "sales.cancel",
     "salesControl.list", "salesControl.withdraw",
     "returns.create", "returns.withdrawRequest",
     "returns.executeSalesReturnCart", "returns.getOpenRefundDrawers", "returns.getInvoice",
@@ -48,7 +48,9 @@ export const ROLE_DAILY_OPERATION_PATHS: Readonly<Record<string, readonly string
   ],
   reception_clerk: [
     "expenses.openDrawers", "expenses.create", "expenses.executeFromOwnDrawer", "expenses.list",
-    "shifts.current", "shifts.open", "workOrders.list", "workOrders.counts",
+    "shifts.current", "shifts.open", "catalog.posList", "catalog.variantUnits", "production.recipes.customizableLineOptions",
+    "workOrders.searchMaterials", "workOrders.lookupMaterialByBarcode",
+    "workOrders.list", "workOrders.counts",
     "workOrders.get", "workOrders.getByNumber", "workOrders.assignableStaff", "workOrders.assign",
     "workOrders.receptionCheckout", "workOrders.claim", "workOrders.release",
     "workOrders.start", "workOrders.markReady", "workOrders.setKanbanState", "workOrders.deliver",
@@ -83,7 +85,7 @@ export const ROLE_DAILY_OPERATION_PATHS: Readonly<Record<string, readonly string
     "invoicePrinting.requestReprint", "shifts.report", "shifts.handoverRecipients", "shifts.close",
   ],
   sales_rep: [
-    "customers.list", "customers.create", "quotations.list", "quotations.create",
+    "customers.list", "customers.create", "production.recipes.customizableLineOptions", "quotations.list", "quotations.create",
     "quotations.update", "quotations.convert", "quotations.setStatus",
   ],
   purchasing: [
@@ -95,6 +97,7 @@ export const ROLE_DAILY_OPERATION_PATHS: Readonly<Record<string, readonly string
     "stocktakes.countSheets", "stocktakes.firstSign",
   ],
   print_operator: [
+    "production.recipes.customizableLineOptions", "workOrders.searchMaterials", "workOrders.lookupMaterialByBarcode",
     "workOrders.list", "workOrders.counts", "workOrders.get", "workOrders.getByNumber",
     "workOrders.claim", "workOrders.release", "workOrders.start", "workOrders.setMaterials",
     "workOrders.setKanbanState", "workOrders.markReady", "workOrders.timeline",

@@ -22,6 +22,11 @@ export function addPlainCustomizationPiece(
     row: { ...source.row, promotionId: null, promotionName: null, promotionEffectivePrice: null },
     qty: 1,
     origPrice: price,
+    ...(source.custom?.recipeSelections?.length
+      ? { recipeSelections: source.custom.recipeSelections }
+      : source.recipeSelections?.length
+        ? { recipeSelections: source.recipeSelections }
+        : {}),
   };
   return [plain, ...cart.map((line) => line.key === sourceKey && line.qty > 1 ? { ...line, qty: line.qty - 1 } : line)];
 }

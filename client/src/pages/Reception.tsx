@@ -34,7 +34,7 @@ import { CustomizationDialog, emptyCustomization } from "@/components/Customizat
 import { RecipeVariantPickerDialog } from "@/components/recipe/RecipeVariantPickerDialog";
 import type { CustomizableLineOption } from "@/components/recipe/RecipeVariantSelectorList";
 import { cacheCustomizableLineOptions, readCachedCustomizableLineOptions } from "@/lib/offline/printServicesCache";
-import { stripRecipeSelectionMeta, type RecipeLineSelectionWithMeta } from "@shared/recipeVariantSelection";
+import { stripRecipeSelectionMeta, type RecipeLineSelectionWithMeta } from "@shared/recipeVariantSelection"; import { variantDisplayName } from "@shared/variantDisplay";
 import { useInvoiceReceiptPrinter } from "@/hooks/useInvoiceReceiptPrinter";
 import { receptionOperationAllowed, receptionCheckoutPaths, receptionDeliveryAuthorityRequired } from "@/lib/receptionOperationAccess";
 import { canSeeGate } from "@/lib/navVisibility";
@@ -227,10 +227,10 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
     }
   }, [customizableOptionsQ.data, branchId]);
   useEffect(() => {
-    if (!offline || branchId <= 0) return;
-    void readCachedCustomizableLineOptions<CustomizableLineOption>(branchId).then((cached) => {
-      if (cached) setCachedCustomOptions(cached);
-    });
+    if (branchId <= 0) return;
+    let cancelled = false;
+    void readCachedCustomizableLineOptions<CustomizableLineOption>(branchId).then((cached) => { if (!cancelled && cached) setCachedCustomOptions((prev) => (prev.length > 0 ? prev : cached)); });
+    return () => { cancelled = true; };
   }, [offline, branchId]);
   const customizableLinesByVariantId = useMemo(() => {
     const source = customizableOptionsQ.data?.lines ?? cachedCustomOptions;
@@ -1316,12 +1316,12 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
       <ReceptionOrderDeliveryDialog open={deliveryDialogOpen} value={rawOrderDelivery} parties={(partiesQ.data ?? []) as never} defaultRecipientName={customer.name} defaultRecipientPhone={receptionPhone || customer.phone || ""} onClose={() => setDeliveryDialogOpen(false)} onSave={setOrderDelivery} />
 
       {/* ─── نافذة التخصيص ─── */}
-      {showCustomization && <CustomizationDialog open productName={showCustomization.row.productName} price={showCustomization.row.price ?? "0"} quantity={showCustomization.editingKey ? cart.find((c) => c.key === showCustomization.editingKey)?.qty ?? 1 : 1} productId={showCustomization.row.productId} variantId={showCustomization.row.variantId || undefined} branchId={branchId} conversionFactor={Number(showCustomization.row.conversionFactor) || 1} initial={showCustomization.editingKey ? cart.find((c) => c.key === showCustomization.editingKey)?.custom : emptyCustomization(showCustomization.row.productName)} staff={(staffQ.data ?? []).map((member) => ({ id: Number(member.id), name: member.name ?? null, role: member.role ?? null }))} canEditInternalCost={isElevatedRole} onAddPlain={!showCustomization.editingKey && showCustomization.row.variantId !== 0 ? (recipeSelections) => { addDirectLine(showCustomization.row, recipeSelections); setShowCustomization(null); searchRef.current?.focus(); } : undefined} onCancel={() => setShowCustomization(null)} onSave={saveCustomization} />}
+      {showCustomization && <CustomizationDialog open productName={variantDisplayName(showCustomization.row)} price={showCustomization.row.price ?? "0"} quantity={showCustomization.editingKey ? cart.find((c) => c.key === showCustomization.editingKey)?.qty ?? 1 : 1} productId={showCustomization.row.productId} variantId={showCustomization.row.variantId || undefined} branchId={branchId} conversionFactor={Number(showCustomization.row.conversionFactor) || 1} initial={showCustomization.editingKey ? cart.find((c) => c.key === showCustomization.editingKey)?.custom : emptyCustomization(variantDisplayName(showCustomization.row))} preloadedCustomizableLines={showCustomization.row.variantId ? customizableLinesByVariantId.get(Number(showCustomization.row.variantId)) : undefined} staff={(staffQ.data ?? []).map((member) => ({ id: Number(member.id), name: member.name ?? null, role: member.role ?? null }))} canEditInternalCost={isElevatedRole} onAddPlain={!showCustomization.editingKey && showCustomization.row.variantId !== 0 ? (recipeSelections) => { addDirectLine(showCustomization.row, recipeSelections); setShowCustomization(null); searchRef.current?.focus(); } : undefined} onCancel={() => setShowCustomization(null)} onSave={saveCustomization} />}
 
       {variantPicker && (
         <RecipeVariantPickerDialog
           open
-          title={`اختيار ألوان/متغيرات: ${variantPicker.row.productName}`}
+          title={`اختيار ألوان/متغيرات: ${variantDisplayName(variantPicker.row)}`}
           lines={variantPicker.lines}
           initialSelections={variantPicker.initialSelections}
           quantity={variantPicker.quantity ?? 1}

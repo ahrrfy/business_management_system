@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, FileText, Image as ImageIcon, Package, Palette, Ruler, Truck, Layers, UserRound } from "lucide-react";
+import { AlertCircle, Check, ChevronDown, FileText, Image as ImageIcon, Loader2, Package, Palette, RefreshCw, Ruler, Truck, Layers, UserRound } from "lucide-react";
+import { ACTION_LABELS } from "@shared/actionLabels";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -20,6 +21,7 @@ import {
   areAllCustomizableLinesSelected,
   pruneRecipeSelections,
   RecipeVariantSelectorList,
+  type CustomizableLineOption,
 } from "@/components/recipe/RecipeVariantSelectorList";
 import type { DraftMaterialInput } from "@shared/workOrderInvoiceContract";
 import { CustomizationMaterialsPicker } from "@/components/reception/CustomizationMaterialsPicker";
@@ -157,6 +159,7 @@ interface Props {
   branchId?: number;
   conversionFactor?: number;
   initial?: CustomizationData;
+  preloadedCustomizableLines?: readonly CustomizableLineOption[];
   staff?: Array<{ id: number; name: string | null; role?: string | null }>;
   canEditInternalCost?: boolean;
   /** إضافة الصنف بلا تخصيص (بسعره العادي، كصنفٍ جاهز) — غير مُمرَّرة عند تعديل تخصيصٍ موجود. */
@@ -165,10 +168,12 @@ interface Props {
   onSave: (data: CustomizationData) => void;
 }
 
-export function CustomizationDialog({ open, productName, price, quantity = 1, productId, variantId, branchId, conversionFactor = 1, initial, staff = [], canEditInternalCost = false, onAddPlain, onCancel, onSave }: Props) {
+export function CustomizationDialog({ open, productName, price, quantity = 1, productId, variantId, branchId, conversionFactor = 1, initial, preloadedCustomizableLines, staff = [], canEditInternalCost = false, onAddPlain, onCancel, onSave }: Props) {
   const [data, setData] = useState<CustomizationData>(() => initial ?? emptyCustomization(productName));
   // لقطة القيمة الأساس عند الفتح — لكشف «تغييرات غير محفوظة» قبل الإغلاق بالخطأ.
   const baselineRef = useRef<string>("");
+  const customizableQueryEnabled =
+    open && ((variantId != null && variantId > 0) || (productId != null && productId > 0));
 
   const customizableQ = trpc.production.recipes.customizableLineOptions.useQuery(
     {
@@ -177,11 +182,18 @@ export function CustomizationDialog({ open, productName, price, quantity = 1, pr
       branchId: branchId != null && branchId > 0 ? branchId : undefined,
     },
     {
-      enabled: open && ((variantId != null && variantId > 0) || (productId != null && productId > 0)),
+      enabled: customizableQueryEnabled,
       staleTime: 30_000,
     },
   );
-  const customizableLines = customizableQ.data?.lines ?? [];
+  const hasPreloadedLines = (preloadedCustomizableLines?.length ?? 0) > 0;
+  const customizableLines =
+    customizableQ.data?.lines ??
+    (hasPreloadedLines ? [...preloadedCustomizableLines!] : []);
+  const customizableLoading =
+    customizableQueryEnabled && customizableQ.isLoading && !hasPreloadedLines;
+  const customizableFailed =
+    customizableQueryEnabled && customizableQ.isError && !hasPreloadedLines;
 
   useEffect(() => {
     if (open) {
@@ -273,6 +285,14 @@ export function CustomizationDialog({ open, productName, price, quantity = 1, pr
 
   function handleSave() {
     setSaveError(null);
+    if (customizableLoading) {
+      setSaveError("يرجى الانتظار حتى يكتمل تحميل خيارات الألوان والمتغيرات للمادة");
+      return;
+    }
+    if (customizableFailed) {
+      setSaveError("تعذّر تحميل خيارات الألوان والمتغيرات للمادة؛ اضغط إعادة المحاولة قبل الحفظ");
+      return;
+    }
     const cleanedSelections = pruneRecipeSelections(data.recipeSelections, customizableLines);
     if (customizableLines.length > 0 && !areAllCustomizableLinesSelected(customizableLines, cleanedSelections)) {
       setSaveError("اختر اللون/المتغير المطلوب لكل مادة قبل الحفظ");
@@ -341,6 +361,33 @@ export function CustomizationDialog({ open, productName, price, quantity = 1, pr
           </div>
 
           {/* اختيار ألوان/متغيرات المواد عند الطلب أو الخامات المستهلكة للخدمات المخصصة */}
+          {customizableLoading && (
+            <div className="flex items-center gap-2 rounded-lg border bg-muted/20 px-3 py-2.5 text-xs text-muted-foreground">
+              <Loader2 aria-hidden className="size-4 animate-spin text-primary" />
+              <span>{ACTION_LABELS.loading}</span>
+            </div>
+          )}
+          {customizableFailed && (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2.5 text-xs text-destructive"
+            >
+              <span className="inline-flex items-center gap-1.5 font-semibold">
+                <AlertCircle aria-hidden className="size-4 shrink-0" />
+                <span>تعذّر تحميل خيارات الألوان والمتغيرات لهذا الصنف</span>
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void customizableQ.refetch()}
+                className="h-7 gap-1 px-2 text-xs"
+              >
+                <RefreshCw aria-hidden className="size-3.5" />
+                <span>{ACTION_LABELS.retry}</span>
+              </Button>
+            </div>
+          )}
           {customizableLines.length > 0 && (
             <RecipeVariantSelectorList
               lines={customizableLines}
@@ -351,7 +398,7 @@ export function CustomizationDialog({ open, productName, price, quantity = 1, pr
               allowShortageIntake
             />
           )}
-          {(!variantId || variantId === 0 || customizableLines.length === 0) && (
+          {!customizableLoading && !customizableFailed && (!variantId || variantId === 0 || customizableLines.length === 0) && (
             <CustomizationMaterialsPicker
               branchId={branchId}
               value={data.selectedMaterials}
@@ -641,6 +688,14 @@ export function CustomizationDialog({ open, productName, price, quantity = 1, pr
               type="button"
               variant="outline"
               onClick={() => {
+                if (customizableLoading) {
+                  setSaveError("يرجى الانتظار حتى يكتمل تحميل خيارات الألوان والمتغيرات للمادة");
+                  return;
+                }
+                if (customizableFailed) {
+                  setSaveError("تعذّر تحميل خيارات الألوان والمتغيرات للمادة؛ اضغط إعادة المحاولة قبل الإضافة");
+                  return;
+                }
                 if (customizableLines.length > 0 && !areAllCustomizableLinesSelected(customizableLines, data.recipeSelections)) {
                   setSaveError("اختر اللون/المتغير المطلوب لكل مادة قبل الإضافة");
                   return;

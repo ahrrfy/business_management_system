@@ -10,6 +10,7 @@ import {
 } from "@/components/form/OperationPermissionMatrix";
 import {
   buildOperationPolicyFromLegacy,
+  resolveOperationPolicy,
   summarizeOperationModules,
   type OperationPolicy,
 } from "@shared/operationPermissions";
@@ -84,15 +85,16 @@ export default function RoleEdit() {
     );
     const roleKey = String(row.key ?? base);
     const policy = editableOperationPolicy(
-      row.operationPolicy ??
-        (hasRoleOperationPreset(roleKey)
+      row.operationPolicy
+        ? resolveOperationPolicy(base, modules, row.operationPolicy, null)
+        : hasRoleOperationPreset(roleKey)
           ? buildDefaultRoleOperationPolicy(roleKey, base, modules)
           : buildOperationPolicyFromLegacy(
-          base,
-          modules,
-          row.atomicPermissions as Record<string, boolean> | null,
-          row.permissions as PermissionMap | null,
-        )),
+              base,
+              modules,
+              row.atomicPermissions as Record<string, boolean> | null,
+              row.permissions as PermissionMap | null,
+            ),
     );
     const caps = (row.operationalCaps as OperationalCaps | null) ?? {};
     setLabel(row.label ?? "");
