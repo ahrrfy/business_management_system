@@ -2473,12 +2473,27 @@ export async function getFinancialPosition(
           ELSE 0
         END), 0) AS CHAR) AS balance
         FROM exchangeTransactions et
-        WHERE et.exchangeTxnStatus = 'ACTIVE'
-          AND et.exchangeTxnCurrency = 'USD'
+        WHERE et.exchangeTxnCurrency = 'USD'
           AND et.branchId IS NOT NULL
           AND et.exchangeTxnType IN ('FX_BUY', 'WITHDRAW', 'DEPOSIT')
           ${bId ? sql`AND et.branchId = ${bId}` : sql``}
-          ${asOf ? sql`AND DATE(et.createdAt) <= ${asOf}` : sql``}
+          AND (
+            ${
+              asOf
+                ? sql`et.exchangeTxnStatus IN ('ACTIVE', 'REVERSED')
+                  AND COALESCE(et.executedAt, et.createdAt) <= ${asOf}
+                  AND (
+                    et.exchangeTxnStatus = 'ACTIVE'
+                    OR EXISTS (
+                      SELECT 1 FROM accountingEntries rev
+                      WHERE rev.exchangeHouseId = et.exchangeHouseId
+                        AND rev.dedupeKey LIKE CONCAT('EXREV:%:', et.txnNumber)
+                        AND rev.entryDate > ${asOf}
+                    )
+                  )`
+                : sql`et.exchangeTxnStatus = 'ACTIVE'`
+            }
+          )
       `),
       )[0] as { balance?: string } | undefined);
   const foreignCashUsdNet = money(foreignCashUsdRow?.balance ?? 0);

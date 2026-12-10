@@ -626,7 +626,7 @@ describe("حواجز الإلغاء", () => {
     const orig = (
       await db().select().from(s.receipts).where(eq(s.receipts.id, v.receiptId))
     )[0];
-    expect(orig.status).toBe("CANCELLED");
+    expect(orig.status).toBe("REVERSED");
     expect(Number(orig.shiftId)).toBe(shiftId);
     const cust = (
       await db().select().from(s.customers).where(eq(s.customers.id, 1))
