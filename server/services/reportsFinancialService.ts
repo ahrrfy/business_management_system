@@ -2481,7 +2481,7 @@ export async function getFinancialPosition(
             ${
               asOf
                 ? sql`et.exchangeTxnStatus IN ('ACTIVE', 'REVERSED')
-                  AND COALESCE(et.executedAt, et.createdAt) <= ${asOf}
+                  AND COALESCE(et.executedAt, et.createdAt) < DATE_ADD(${asOf}, INTERVAL 1 DAY)
                   AND (
                     et.exchangeTxnStatus = 'ACTIVE'
                     OR EXISTS (

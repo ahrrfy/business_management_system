@@ -1866,18 +1866,27 @@ export async function settleCashVarianceSurplus(
 
     let digitalRecovered = money(0);
     if (varianceReceiptId != null) {
+      await tx
+        .select({ id: receipts.id })
+        .from(receipts)
+        .where(eq(receipts.id, varianceReceiptId))
+        .for("update")
+        .limit(1);
       const digitalRows = await tx
-        .select({ capturedAmount: digitalIntentSettlements.capturedAmount })
+        .select({
+          status: digitalIntentSettlements.status,
+          capturedAmount: digitalIntentSettlements.capturedAmount,
+        })
         .from(digitalIntentSettlements)
-        .where(
-          and(
-            eq(digitalIntentSettlements.collectionReceiptId, varianceReceiptId),
-            eq(digitalIntentSettlements.status, "COMPLETED"),
-          ),
-        )
+        .where(eq(digitalIntentSettlements.collectionReceiptId, varianceReceiptId))
         .for("update");
       for (const d of digitalRows) {
-        digitalRecovered = digitalRecovered.add(money(d.capturedAmount ?? 0));
+        const captured = money(d.capturedAmount ?? 0);
+        const reserved =
+          d.status === "REQUESTED" || originalSurplus.gt(captured)
+            ? originalSurplus
+            : captured;
+        digitalRecovered = digitalRecovered.add(reserved);
       }
     }
 
