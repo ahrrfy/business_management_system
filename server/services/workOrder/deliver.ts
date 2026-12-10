@@ -863,20 +863,16 @@ export async function deliverWorkOrderInTx(
               .limit(1)
           )[0];
     const deliveryShiftId = receptionShiftRow ? Number(receptionShiftRow.id) : null;
-    if (input.payment?.method === "CASH" && paidNow.gt(0) && deliveryShiftId == null) {
-      throw new TRPCError({
-        code: "PRECONDITION_FAILED",
-        message: "افتح وردية RECEPTION قبل قبض دفعة أمر الشغل نقداً؛ لا يجوز DRAWER بلا وردية استقبال مقفلة",
+    if (deliveryShiftId != null || !(input.payment?.method === "CASH" && paidNow.gt(0))) {
+      await lockMaterializedCashReceiptSourceForWrite(tx, {
+        branchId: Number(wo.branchId),
+        shiftId: deliveryShiftId,
+        cashBucket: input.payment?.method === "CASH" && paidNow.gt(0) ? "DRAWER" : null,
+        paymentMethod: input.payment?.method ?? "CASH",
+        status: paidNow.gt(0) ? "COMPLETED" : "PENDING",
+        approvalStatus: "APPROVED",
       });
     }
-    await lockMaterializedCashReceiptSourceForWrite(tx, {
-      branchId: Number(wo.branchId),
-      shiftId: deliveryShiftId,
-      cashBucket: input.payment?.method === "CASH" && paidNow.gt(0) ? "DRAWER" : null,
-      paymentMethod: input.payment?.method ?? "CASH",
-      status: paidNow.gt(0) ? "COMPLETED" : "PENDING",
-      approvalStatus: "APPROVED",
-    });
     if (wo.customerId) {
       await tx
         .select({ id: customers.id })
@@ -1002,6 +998,12 @@ export async function deliverWorkOrderInTx(
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: COD_PICKUP_PAYMENT_ERROR_AR(unpaidPortion.toFixed(2)),
+      });
+    }
+    if (input.payment?.method === "CASH" && paidNow.gt(0) && deliveryShiftId == null) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: "افتح وردية RECEPTION قبل قبض دفعة أمر الشغل نقداً؛ لا يجوز DRAWER بلا وردية استقبال مقفلة",
       });
     }
 

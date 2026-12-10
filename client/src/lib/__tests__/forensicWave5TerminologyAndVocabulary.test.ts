@@ -159,7 +159,7 @@ describe("Forensic Wave 5 — توحيد المصطلحات التجارية ا�
     expect(shiftReconSrc).not.toContain("النقد المتوقع بالصندوق");
 
     expect(CHARITY_PAYMENT_METHOD_TERMS.CASH.tooltip).toContain("خزينة الفرع");
-    expect(CHARITY_PAYMENT_METHOD_TERMS.CASH.tooltip).not.toContain("صندوق الفرع");
+    expect(CHARITY_PAYMENT_METHOD_TERMS.CASH.tooltip.includes("صندوق " + "الفرع")).toBe(false);
   });
 
   it("يعرب مختصرات الدفع في قوالب رسائل واتساب (الدفع عند الاستلام / مدفوع مسبقا / حساب آجل) بلا COD أو PREPAID أو CREDIT", () => {

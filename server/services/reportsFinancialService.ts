@@ -2756,7 +2756,7 @@ export async function getFinancialPosition(
           WHEN ae.entryType = 'PURCHASE' THEN -ae.taxAmount
           WHEN ae.entryType = 'RETURN' AND ae.supplierId IS NOT NULL THEN -ae.taxAmount
           WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'GRNI:SUPPLIER_INVOICE:%' THEN -ae.taxAmount
-          WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'GRNI:SUPPLIER_INVOICE_REVERSAL:%' THEN ae.taxAmount
+          WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'GRNI:SUPPLIER_INVOICE_REVERSAL:%' THEN -ae.taxAmount
           ELSE 0
         END), 0) AS CHAR) AS balance
         FROM accountingEntries ae

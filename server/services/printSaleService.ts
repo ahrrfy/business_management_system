@@ -24,7 +24,7 @@ import {
   type ExtraChargeExposure,
 } from "./checkoutCharges";
 import Decimal from "decimal.js";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import {
   customers,
   invoiceItemServiceMaterials,
@@ -487,6 +487,19 @@ export async function createPrintSaleInTx(
     let customerTier: PriceTier | null = null;
     let lockedCustomer: typeof customers.$inferSelect | null = null;
     if (input.customerId) {
+      // قفل الفواتير المفتوحة أولاً بترتيب معرفاتها (invoices -> customers) لمنع ABBA deadlock
+      // مع مسارات سداد الفواتير و autoSettleCustomerAccountTx التي تقفل الفواتير قبل العميل.
+      await tx
+        .select({ id: invoices.id })
+        .from(invoices)
+        .where(
+          and(
+            eq(invoices.customerId, input.customerId),
+            sql`${invoices.status} IN ('PENDING', 'PARTIALLY_PAID')`,
+          ),
+        )
+        .orderBy(asc(invoices.id))
+        .for("update");
       const c = await tx.select().from(customers).where(eq(customers.id, input.customerId)).for("update").limit(1);
       if (!c[0]) throw new TRPCError({ code: "NOT_FOUND", message: "العميل غير موجود" });
       lockedCustomer = c[0];

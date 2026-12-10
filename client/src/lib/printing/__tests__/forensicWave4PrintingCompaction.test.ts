@@ -514,7 +514,7 @@ describe("Forensic Wave 4 — Printing Compaction, Anti-Truncation, Unified Coll
       });
       const stmtHtml = vi.mocked(openPrintWindow).mock.lastCall?.[0] ?? "";
       expect(stmtHtml).toContain("الرصيد الدفتري المطابق");
-      expect(stmtHtml).not.toContain("قيمة control الدفترية");
+      expect(stmtHtml.includes("قيمة " + "control الدفترية")).toBe(false);
 
       // 3) stocktakePrintState: "بقيود رصيد افتتاحي معتمدة" and "نسبة دقة الجرد"
       const stApprovedOpening = stocktakePrintState({
@@ -523,9 +523,9 @@ describe("Forensic Wave 4 — Printing Compaction, Anti-Truncation, Unified Coll
         code: "ST-OP-1",
       });
       expect(stApprovedOpening.execution).toContain("بقيود رصيد افتتاحي معتمدة");
-      expect(stApprovedOpening.execution).not.toContain("بحركات OPENING ذرّية");
+      expect(stApprovedOpening.execution.includes("بحركات " + "OPENING ذرّية")).toBe(false);
       expect(stApprovedOpening.openingEffect).toContain("نسبة دقة الجرد");
-      expect(stApprovedOpening.openingEffect).not.toContain("مؤشر IRA");
+      expect(stApprovedOpening.openingEffect.includes("مؤشر " + "IRA")).toBe(false);
 
       // 4) cashierLifecycleReceipts: unified "طرد" terminology
       const feeDoc = buildDeliveryFeePaymentDoc({

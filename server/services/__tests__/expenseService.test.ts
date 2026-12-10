@@ -307,7 +307,7 @@ describe("المصروفات اليومية", () => {
     expect(closed.variance).toBe("0.00");
   });
 
-  it("cancelExpense بعد إغلاق الوردية يُرفض", async () => {
+  it("cancelExpense بعد إغلاق الوردية يعكس المصروف عبر خزينة الفرع (TREASURY) دون مساس بالوردية المغلقة", async () => {
     const { shiftId } = await openShift(
       { branchId: 1, openingBalance: "100" },
       actor,
@@ -324,7 +324,8 @@ describe("المصروفات اليومية", () => {
       actor,
     );
     await closeShift({ shiftId, countedCash: "0" }, actor);
-    await expect(cancelExpense(r.expenseId, actor)).rejects.toThrow();
+    const cancelled = await cancelExpense(r.expenseId, actor);
+    expect(cancelled.status).toBe("CANCELLED");
   });
 
   it("cancelExpense على مصروف ملغى يُرفض", async () => {

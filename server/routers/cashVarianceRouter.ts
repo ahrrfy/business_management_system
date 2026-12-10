@@ -9,6 +9,7 @@ import {
   CASH_VARIANCE_REASON_CODES_BY_SOURCE,
 } from "../../shared/cashVariance";
 import { retryOnDup } from "../lib/retryDup";
+import { positiveMoneyString } from "../lib/schemas";
 import { auditMetadataFromContext } from "../services/auditService";
 import {
   approveCashVarianceCase,
@@ -18,8 +19,9 @@ import {
   proposeCashVarianceCase,
   registerCashVarianceEvidence,
   rejectCashVarianceCase,
+  settleCashVarianceSurplus,
 } from "../services/cashVarianceService";
-import { router, treasuryManagerProcedure } from "../trpc";
+import { ownerProcedure, router, treasuryManagerProcedure } from "../trpc";
 
 const id = z.number().int().positive();
 const clientRequestId = z.string().trim().min(8).max(64);
@@ -127,6 +129,20 @@ export const cashVarianceRouter = router({
       reason: z.string().trim().min(10).max(500),
     }))
     .mutation(({ input, ctx }) => retryOnDup(() => rejectCashVarianceCase(
+      input, actorOf(ctx), auditMetadataFromContext(ctx),
+    ))),
+
+  settleVariance: ownerProcedure
+    .input(z.object({
+      sourceKind: z.enum(["CASE", "SHIFT"]),
+      sourceId: id,
+      action: z.enum(["REFUND_TO_CLAIMANT", "RECLASSIFY_TO_REVENUE"]),
+      amount: positiveMoneyString.optional(),
+      claimantName: z.string().trim().min(2).max(120).nullish(),
+      reason: z.string().trim().min(10).max(500),
+      clientRequestId,
+    }))
+    .mutation(({ input, ctx }) => retryOnDup(() => settleCashVarianceSurplus(
       input, actorOf(ctx), auditMetadataFromContext(ctx),
     ))),
 });

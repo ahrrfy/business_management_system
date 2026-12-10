@@ -667,7 +667,7 @@ export async function refundDeposit(
     }
 
     const refundExternalReference =
-      input.reference?.trim() || opts.reference?.trim() || null;
+      input.reference?.trim() || opts.reference?.trim() || payment.referenceNumber?.trim() || null;
     if (method !== "CASH") {
       const hasManagerOrOwnerAuthority =
         currentAuthority.isOwner ||
