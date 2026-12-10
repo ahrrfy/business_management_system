@@ -166,15 +166,16 @@ export default function RoleEdit() {
     const sourceKey = String(source.key ?? base);
     changePolicy(
       editableOperationPolicy(
-        source.operationPolicy ??
-          (hasRoleOperationPreset(sourceKey)
+        source.operationPolicy
+          ? resolveOperationPolicy(base, modules, source.operationPolicy, null)
+          : hasRoleOperationPreset(sourceKey)
             ? buildDefaultRoleOperationPolicy(sourceKey, base, modules)
             : buildOperationPolicyFromLegacy(
                 base,
                 modules,
                 source.atomicPermissions as Record<string, boolean> | null,
                 source.permissions as PermissionMap | null,
-              )),
+              ),
       ),
     );
   }

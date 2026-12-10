@@ -123,6 +123,7 @@ describe("عقد نافذة التخصيص", () => {
 
   it("لا يمرّر الحفظ أو الإضافة الجاهزة بصمت أثناء تحميل خيارات الألوان أو عند تعذّر جلبها", () => {
     expect(source).toContain("preloadedCustomizableLines");
+    expect(source).toContain("preloadedCustomizableLines !== undefined");
     expect(source).toContain("if (customizableLoading)");
     expect(source).toContain("if (customizableFailed)");
     expect(source).toContain("تعذّر تحميل خيارات الألوان والمتغيرات لهذا الصنف");

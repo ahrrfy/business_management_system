@@ -186,10 +186,10 @@ export function CustomizationDialog({ open, productName, price, quantity = 1, pr
       staleTime: 30_000,
     },
   );
-  const hasPreloadedLines = (preloadedCustomizableLines?.length ?? 0) > 0;
+  const hasPreloadedLines = preloadedCustomizableLines !== undefined;
   const customizableLines =
     customizableQ.data?.lines ??
-    (hasPreloadedLines ? [...preloadedCustomizableLines!] : []);
+    (preloadedCustomizableLines ? [...preloadedCustomizableLines] : []);
   const customizableLoading =
     customizableQueryEnabled && customizableQ.isLoading && !hasPreloadedLines;
   const customizableFailed =

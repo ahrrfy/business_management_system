@@ -30,7 +30,7 @@ import { CheckCircle2, FilePenLine, ShoppingCart, Truck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { isValidIqMobile } from "@/components/form/PhoneDigitsInput";
 import { useCustomerByPhone } from "@/components/customers/useCustomerByPhone";
-import { CustomizationDialog, emptyCustomization } from "@/components/CustomizationDialog";
+import { CustomizationDialog } from "@/components/CustomizationDialog";
 import { RecipeVariantPickerDialog } from "@/components/recipe/RecipeVariantPickerDialog";
 import type { CustomizableLineOption } from "@/components/recipe/RecipeVariantSelectorList";
 import { cacheCustomizableLineOptions, readCachedCustomizableLineOptions } from "@/lib/offline/printServicesCache";
@@ -216,6 +216,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
     quantity?: number;
   } | null>(null);
   const [cachedCustomOptions, setCachedCustomOptions] = useState<CustomizableLineOption[]>([]);
+  const [customOptionsCacheHydrated, setCustomOptionsCacheHydrated] = useState(false);
   const customizableOptionsQ = trpc.production.recipes.customizableLineOptions.useQuery(
     { branchId },
     { enabled: !offline && branchId > 0, staleTime: 60_000 },
@@ -223,15 +224,18 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
   useEffect(() => {
     if (customizableOptionsQ.data?.lines) {
       setCachedCustomOptions(customizableOptionsQ.data.lines);
+      setCustomOptionsCacheHydrated(true);
       void cacheCustomizableLineOptions(branchId, customizableOptionsQ.data.lines);
     }
   }, [customizableOptionsQ.data, branchId]);
   useEffect(() => {
+    setCustomOptionsCacheHydrated(false);
     if (branchId <= 0) return;
     let cancelled = false;
-    void readCachedCustomizableLineOptions<CustomizableLineOption>(branchId).then((cached) => { if (!cancelled && cached) setCachedCustomOptions((prev) => (prev.length > 0 ? prev : cached)); });
+    void readCachedCustomizableLineOptions<CustomizableLineOption>(branchId).then((cached) => { if (!cancelled && cached) { setCachedCustomOptions((prev) => (prev.length > 0 ? prev : cached)); setCustomOptionsCacheHydrated(true); } });
     return () => { cancelled = true; };
   }, [offline, branchId]);
+  const hasKnownBranchCustomOptions = Boolean(customizableOptionsQ.data?.lines) || customOptionsCacheHydrated;
   const customizableLinesByVariantId = useMemo(() => {
     const source = customizableOptionsQ.data?.lines ?? cachedCustomOptions;
     const map = new Map<number, CustomizableLineOption[]>();
@@ -1316,7 +1320,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
       <ReceptionOrderDeliveryDialog open={deliveryDialogOpen} value={rawOrderDelivery} parties={(partiesQ.data ?? []) as never} defaultRecipientName={customer.name} defaultRecipientPhone={receptionPhone || customer.phone || ""} onClose={() => setDeliveryDialogOpen(false)} onSave={setOrderDelivery} />
 
       {/* ─── نافذة التخصيص ─── */}
-      {showCustomization && <CustomizationDialog open productName={variantDisplayName(showCustomization.row)} price={showCustomization.row.price ?? "0"} quantity={showCustomization.editingKey ? cart.find((c) => c.key === showCustomization.editingKey)?.qty ?? 1 : 1} productId={showCustomization.row.productId} variantId={showCustomization.row.variantId || undefined} branchId={branchId} conversionFactor={Number(showCustomization.row.conversionFactor) || 1} initial={showCustomization.editingKey ? cart.find((c) => c.key === showCustomization.editingKey)?.custom : emptyCustomization(variantDisplayName(showCustomization.row))} preloadedCustomizableLines={showCustomization.row.variantId ? customizableLinesByVariantId.get(Number(showCustomization.row.variantId)) : undefined} staff={(staffQ.data ?? []).map((member) => ({ id: Number(member.id), name: member.name ?? null, role: member.role ?? null }))} canEditInternalCost={isElevatedRole} onAddPlain={!showCustomization.editingKey && showCustomization.row.variantId !== 0 ? (recipeSelections) => { addDirectLine(showCustomization.row, recipeSelections); setShowCustomization(null); searchRef.current?.focus(); } : undefined} onCancel={() => setShowCustomization(null)} onSave={saveCustomization} />}
+      {showCustomization && <CustomizationDialog open productName={variantDisplayName(showCustomization.row)} price={showCustomization.row.price ?? "0"} quantity={showCustomization.editingKey ? cart.find((c) => c.key === showCustomization.editingKey)?.qty ?? 1 : 1} productId={showCustomization.row.productId} variantId={showCustomization.row.variantId || undefined} branchId={branchId} conversionFactor={Number(showCustomization.row.conversionFactor) || 1} initial={showCustomization.editingKey ? cart.find((c) => c.key === showCustomization.editingKey)?.custom : undefined} preloadedCustomizableLines={showCustomization.row.variantId && hasKnownBranchCustomOptions ? (customizableLinesByVariantId.get(Number(showCustomization.row.variantId)) ?? []) : undefined} staff={(staffQ.data ?? []).map((member) => ({ id: Number(member.id), name: member.name ?? null, role: member.role ?? null }))} canEditInternalCost={isElevatedRole} onAddPlain={!showCustomization.editingKey && showCustomization.row.variantId !== 0 ? (recipeSelections) => { addDirectLine(showCustomization.row, recipeSelections); setShowCustomization(null); searchRef.current?.focus(); } : undefined} onCancel={() => setShowCustomization(null)} onSave={saveCustomization} />}
 
       {variantPicker && (
         <RecipeVariantPickerDialog

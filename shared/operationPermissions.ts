@@ -695,9 +695,14 @@ export function resolveOperationPolicy(
     "workOrders.create",
     "workOrders.start",
     "workOrders.setMaterials",
+    "workOrders.requestControl",
     "reception.draftSync",
     "reception.draftCommit",
     "offline.replayReception",
+  ];
+  const workOrderMaterialBarcodeSources = [
+    "workOrders.setMaterials",
+    "workOrders.requestControl",
   ];
   const recipeAndMaterialCompanionPaths = new Set<string>([
     "production.recipes.customizableLineOptions",
@@ -759,7 +764,7 @@ export function resolveOperationPolicy(
         customizableRecipeOptionStationSources,
       ],
       ["workOrders.searchMaterials", workOrderMaterialPickerSources],
-      ["workOrders.lookupMaterialByBarcode", workOrderMaterialPickerSources],
+      ["workOrders.lookupMaterialByBarcode", workOrderMaterialBarcodeSources],
       [
         "storeAdmin.orders.pendingNotificationPrint",
         [
@@ -816,20 +821,12 @@ export function resolveOperationPolicy(
       userPolicy != null &&
       Object.keys(userPolicy.grants).length >= 500 &&
       nativePaths.some((native) => grants[`operation.${native}`] === true) &&
-      (rolePolicy == null || rolePolicy.grants[operation.key] !== true);
-    const isStaleMaterializedRecipeCompanionRoleDenial =
-      recipeAndMaterialCompanionPaths.has(path) &&
-      rolePolicy != null &&
-      Object.keys(rolePolicy.grants).length >= 500 &&
-      nativePaths.some(
-        (native) => rolePolicy.grants[`operation.${native}`] === true,
-      );
+      (rolePolicy == null || !(operation.key in rolePolicy.grants));
     const explicitlyDenied =
       (!isStaleMaterializedDeliveryDocDenial &&
         !isStaleMaterializedRecipeCompanionUserDenial &&
         userPolicy?.grants[operation.key] === false) ||
       (userPolicy?.grants[operation.key] !== true &&
-        !isStaleMaterializedRecipeCompanionRoleDenial &&
         rolePolicy?.grants[operation.key] === false);
     grants[operation.key] =
       !explicitlyDenied &&

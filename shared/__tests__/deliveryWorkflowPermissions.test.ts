@@ -326,15 +326,22 @@ describe("native companions for barcode and checkout stations", () => {
     // 1. Saved Reception Cashier custom role (1,142 keys predating customizableLineOptions & searchMaterials)
     const savedReceptionRole: Record<string, boolean> = {
       "workOrders.receptionCheckout": true,
+      "workOrders.setMaterials": true,
       "reception.draftCommit": true,
     };
-    for (let i = 0; i < 1140; i++) {
+    for (let i = 0; i < 1139; i++) {
       savedReceptionRole[`legacy.reception.op${i}`] = i % 4 === 0;
     }
     const receptionFromRole = resolve(savedReceptionRole);
     expect(allowed(receptionFromRole, "production.recipes.customizableLineOptions")).toBe(true);
     expect(allowed(receptionFromRole, "workOrders.searchMaterials")).toBe(true);
     expect(allowed(receptionFromRole, "workOrders.lookupMaterialByBarcode")).toBe(true);
+
+    // 1b. Reception checkout without setMaterials/requestControl gains searchMaterials but not lookupMaterialByBarcode
+    expect(allowed(resolve({ "workOrders.receptionCheckout": true }), "workOrders.searchMaterials")).toBe(true);
+    expect(allowed(resolve({ "workOrders.receptionCheckout": true }), "workOrders.lookupMaterialByBarcode")).toBe(false);
+    expect(allowed(resolve({ "workOrders.requestControl": true }), "workOrders.searchMaterials")).toBe(true);
+    expect(allowed(resolve({ "workOrders.requestControl": true }), "workOrders.lookupMaterialByBarcode")).toBe(true);
 
     // 2. Saved Reception Cashier with 1,229-key materialized user snapshot (mirrors live userId=22,25,38)
     const materializedReceptionUser: Record<string, boolean> = {
@@ -351,6 +358,15 @@ describe("native companions for barcode and checkout stations", () => {
     expect(allowed(receptionMaterialized, "production.recipes.customizableLineOptions")).toBe(true);
     expect(allowed(receptionMaterialized, "workOrders.searchMaterials")).toBe(true);
     expect(allowed(receptionMaterialized, "workOrders.lookupMaterialByBarcode")).toBe(true);
+
+    // 3. Newly saved full-catalog RoleEdit explicit denial (1,228+ keys with key explicitly false) IS honored
+    const newlyEditedRoleWithExplicitDenial: Record<string, boolean> = {
+      ...savedReceptionRole,
+      "production.recipes.customizableLineOptions": false,
+    };
+    expect(
+      allowed(resolve(newlyEditedRoleWithExplicitDenial), "production.recipes.customizableLineOptions"),
+    ).toBe(false);
 
     // 3. Saved Retail Cashier (1,143 keys) & Print Cashier (1,143 keys): gain customizableLineOptions without workOrder material pickers
     const savedRetailRole: Record<string, boolean> = { "sales.create": true };

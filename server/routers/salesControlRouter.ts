@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { recipeSelectionsSchema } from "@shared/recipeVariantSelection";
 import { TRPCError } from "@trpc/server";
 import { hasOperationPolicy, operationDecision, type OperationUser } from "@shared/operationPermissions";
 import { routeOperationAuthority } from "../services/authorization/operationAuthority";
@@ -46,6 +47,7 @@ const correctionLine = z.object({
   promotionDiscount: nonNegMoneyString.optional(),
   cashierDiscountAmount: nonNegMoneyString.optional(),
   isGift: z.boolean().optional(),
+  recipeSelections: recipeSelectionsSchema.optional(),
 });
 const correctionPayload = z.object({
   customerId: z.number().int().positive().nullish(),

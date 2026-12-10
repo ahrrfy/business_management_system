@@ -324,4 +324,31 @@ describe("salesInvoiceWithPromotionsReducer promotion discount ownership", () =>
       autoPromoManaged: undefined,
     });
   });
+
+  it("يحفظ بنود الخدمة ذات اختيارات الألوان المختلفة منفصلةً عند ADD_ITEMS ويدمج المتطابقة فقط", () => {
+    const state = createInitialState("SALE");
+    const redLine = {
+      ...line(88, "2500.00"),
+      recipeSelections: [{ recipeLineId: 9913, variantId: 1627, label: "أحمر" }],
+    };
+    const blackLine = {
+      ...line(88, "2500.00"),
+      recipeSelections: [{ recipeLineId: 9913, variantId: 1628, label: "أسود" }],
+    };
+    const redDuplicate = {
+      ...line(88, "2500.00"),
+      recipeSelections: [{ recipeLineId: 9913, variantId: 1627, label: "أحمر" }],
+    };
+
+    const hydrated = invoiceReducer(state, {
+      type: "ADD_ITEMS",
+      items: [redLine, blackLine, redDuplicate],
+    });
+
+    expect(hydrated.items).toHaveLength(2);
+    expect(hydrated.items.map((item) => [item.qty, item.recipeSelections?.[0]?.variantId])).toEqual([
+      [2, 1627],
+      [1, 1628],
+    ]);
+  });
 });
