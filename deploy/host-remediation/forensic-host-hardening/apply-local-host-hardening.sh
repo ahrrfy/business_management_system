@@ -61,6 +61,7 @@ rollback_from_dir() {
   systemctl disable alroya-lan-status.service 2>/dev/null || true
   rm -f -- "${SYSTEMD_DIR}/alroya-lan-status.service"
   rm -f -- "${SLOT_DROPIN_DIR}/10-erp-group.conf"
+  rm -f -- "${SYSTEMD_DIR}/alroya-autodeploy.service.d/10-pnpm-store-rw.conf"
   systemctl daemon-reload
   if [[ -f "${bdir}/erp-runtime.env.meta" ]] && [[ -f "${RUNTIME_ENV}" ]]; then
     local orig_owner orig_mode
@@ -224,14 +225,31 @@ if builder_path.is_file():
                 return commit, overlay'''
     old_disk = 'record_deploy_status("WAITING_DISK_SPACE", rootFree=root_free, luksFree=luks_free, targetSha=target_sha)'
     new_disk = 'record_deploy_status("WAITING_DISK_SPACE", activeCommit=active_sha, rootFree=root_free, luksFree=luks_free, targetSha=target_sha)'
-    patched = src.replace(old_fn, new_fn, 1).replace(old_disk, new_disk, 1)
+    old_copy = '''                for rel_item in ("dist", "drizzle", "scripts", "patches", "package.json", "pnpm-lock.yaml", "node_modules"):
+                    src_p = work / rel_item
+                    dst_p = tmp_stage / rel_item
+                    if src_p.is_dir():'''
+    new_copy = '''                for rel_item in ("dist", "drizzle", "scripts", "patches", "package.json", "pnpm-lock.yaml", "node_modules"):
+                    src_p = work / rel_item
+                    if not src_p.exists():
+                        continue
+                    dst_p = tmp_stage / rel_item
+                    if src_p.is_dir():'''
+    patched = src.replace(old_fn, new_fn, 1).replace(old_disk, new_disk, 1).replace(old_copy, new_copy, 1)
     staged_builder = tmp_dir / "alroya-release-builder.py"
     staged_builder.write_text(patched, encoding="utf-8")
     py_compile.compile(str(staged_builder), doraise=True)
     os.chmod(staged_builder, 0o755)
     os.replace(staged_builder, builder_path)
 PY
-echo "[OK] Patched activeCommit tracking in alroya-autodeploy.py & alroya-release-builder.py"
+install -d -o root -g root -m 0755 "${SYSTEMD_DIR}/alroya-autodeploy.service.d"
+cat > "${TMP_DIR}/10-pnpm-store-rw.conf" <<EOF
+[Service]
+ReadWritePaths=/home/${RUNTIME_USER}/.local/share/pnpm/store
+EOF
+install -o root -g root -m 0644 "${TMP_DIR}/10-pnpm-store-rw.conf" "${SYSTEMD_DIR}/alroya-autodeploy.service.d/10-pnpm-store-rw.conf"
+systemctl daemon-reload
+echo "[OK] Patched activeCommit, optional patches/ guard, and pnpm store ReadWritePaths in alroya-autodeploy & alroya-release-builder"
 
 # 5. أرشفة ملفات البايثون الخمسة الميتة بأمان مع بصمات SHA256
 for py in "${DEAD_PYTHON_FILES[@]}"; do
