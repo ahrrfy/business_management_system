@@ -229,6 +229,25 @@ export async function loadRefundCaps(
   // Generic customer receipts keep their original invoiceId NULL. Only the
   // invoice's funded portion belongs to this pool, on its original cash rail.
   const allocationRows = await loadCustomerReceiptAllocationRows(exec, [invoiceId], opts);
+  const extraChargeReceiptRows = opts.includeExtraCharges
+    ? rowsOf(
+        await exec.execute(sql`
+          SELECT ${receipts.paymentMethod} AS rail,
+                 ${receipts.direction} AS direction,
+                 ${receipts.shiftId} AS shiftId,
+                 CAST(COALESCE(SUM(fcp.amount), 0) AS CHAR) AS amount
+          FROM ${fulfillmentChargePayments} fcp
+          JOIN ${fulfillmentCharges} fc ON fc.id = fcp.chargeId
+          JOIN ${receipts} ON ${receipts.id} = fcp.receiptId
+          WHERE fc.invoiceId = ${invoiceId}
+            AND fcp.kind IN ('COLLECTION', 'REFUND')
+            AND ${receipts.status} IN ('COMPLETED', 'REVERSED')
+            AND ${receipts.approvalStatus} = 'APPROVED'
+            AND (${receipts.invoiceId} IS NULL OR ${receipts.invoiceId} <> ${invoiceId})
+          GROUP BY ${receipts.paymentMethod}, ${receipts.direction}, ${receipts.shiftId}
+        `),
+      )
+    : [];
 
   // ② حصص العرابين المُطبَّقة على هذه الفاتورة (أو على أمر شغلها) التي **إيصال أمّها غير مختوم**
   //    بها — تدخل `paidAmount` ولا يراها ① ⇒ فاتورةٌ PAID كان مرتجعُها بلا مسار استرداد.
@@ -402,7 +421,7 @@ export async function loadRefundCaps(
   }
 
   return refundCapSnapshot(
-    [...receiptRows, ...allocationRows],
+    [...receiptRows, ...allocationRows, ...extraChargeReceiptRows],
     applicationRows,
     adjustedRemitted,
     adjustedUnremitted,
@@ -516,8 +535,26 @@ export async function loadRefundCapsByInvoiceIds(
         AND dr.shiftId IS NOT NULL
       GROUP BY cn.invoiceId, dr.shiftId
     `),
-    ...(!opts.includeExtraCharges
+    ...(opts.includeExtraCharges
       ? [
+          exec.execute(sql`
+            SELECT fc.invoiceId AS invoiceId,
+                   ${receipts.paymentMethod} AS rail,
+                   ${receipts.direction} AS direction,
+                   ${receipts.shiftId} AS shiftId,
+                   CAST(COALESCE(SUM(fcp.amount), 0) AS CHAR) AS amount
+            FROM ${fulfillmentChargePayments} fcp
+            JOIN ${fulfillmentCharges} fc ON fc.id = fcp.chargeId
+            JOIN ${receipts} ON ${receipts.id} = fcp.receiptId
+            WHERE fc.invoiceId IN (${idList})
+              AND fcp.kind IN ('COLLECTION', 'REFUND')
+              AND ${receipts.status} IN ('COMPLETED', 'REVERSED')
+              AND ${receipts.approvalStatus} = 'APPROVED'
+              AND (${receipts.invoiceId} IS NULL OR ${receipts.invoiceId} <> fc.invoiceId)
+            GROUP BY fc.invoiceId, ${receipts.paymentMethod}, ${receipts.direction}, ${receipts.shiftId}
+          `),
+        ]
+      : [
           exec.execute(sql`
             SELECT
               COALESCE(fc.invoiceId, cn.invoiceId) AS invoiceId,
@@ -545,13 +582,13 @@ export async function loadRefundCapsByInvoiceIds(
               AND fcp.kind = 'COURIER_REMITTANCE'
             GROUP BY COALESCE(fc.invoiceId, cn.invoiceId), r.shiftId
           `),
-        ]
-      : []),
+        ]),
   ]);
   const receiptRows = rowsOf(rawRows[0]);
   const applicationRows = rowsOf(rawRows[1]);
   const deliveryRows = rowsOf(rawRows[2]);
   const remittanceRows = rowsOf(rawRows[3]);
+  const extraChargeReceiptRows = opts.includeExtraCharges ? rowsOf(rawRows[4]) : [];
   const extraCourierRows = opts.includeExtraCharges ? [] : rowsOf(rawRows[4]);
   const extraCourierShiftRows = opts.includeExtraCharges ? [] : rowsOf(rawRows[5]);
 
@@ -568,6 +605,7 @@ export async function loadRefundCapsByInvoiceIds(
     target.set(invoiceId, current);
   };
   receiptRows.forEach((row) => append(groupedReceipts, row));
+  extraChargeReceiptRows.forEach((row) => append(groupedReceipts, row));
   applicationRows.forEach((row) => append(groupedApplications, row));
   remittanceRows.forEach((row) => append(groupedRemittances, row));
   for (const row of deliveryRows) {

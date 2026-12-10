@@ -1082,6 +1082,9 @@ export async function cancelSaleInTx(
               refundMethod === "CASH"
                 ? (legToConsume.cashSource ?? prelockedCashSource)
                 : null;
+            if (refundMethod === "CASH" && cashSrc == null) {
+              throw new CashRefundSourceChangedError();
+            }
             const tenderOverride: ChargeTender = {
               method: refundMethod as ChargeTender["method"],
               cashBucket: cashSrc?.cashBucket ?? null,
@@ -1142,6 +1145,9 @@ export async function cancelSaleInTx(
         const refundRef = input.reference ?? null;
         const cashSrc =
           refundMethod === "CASH" ? prelockedCashSource : null;
+        if (refundMethod === "CASH" && cashSrc == null) {
+          throw new CashRefundSourceChangedError();
+        }
         const tenderOverride: ChargeTender = {
           method: refundMethod as ChargeTender["method"],
           cashBucket: cashSrc?.cashBucket ?? null,

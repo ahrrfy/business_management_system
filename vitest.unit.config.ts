@@ -612,6 +612,7 @@ export const UNIT_TEST_FILES: string[] = [
   "server/services/__tests__/returnsAuditScenarios.test.ts",
   "server/services/decisions/sources/__tests__/returnRequestView.test.ts",
   "server/services/returns/refundCaps.batch.test.ts",
+  "server/services/__tests__/refundCapsExtraCharges.unit.test.ts",
   "client/src/pages/__tests__/salesReturnLegacyApproval.test.tsx",
   "shared/barcodeScanner.test.ts",
   "server/services/delivery/trackingRefPolicy.test.ts",
