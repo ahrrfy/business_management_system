@@ -54,7 +54,7 @@ describe("POS receipt builder browser parity", () => {
     printBrowserReceipt(receipt);
     const text = new JSDOM(vi.mocked(openPrintWindow).mock.calls[0]?.[0] ?? "").window.document.body.textContent ?? "";
     if (kind === "COD") {
-      expect(receipt.paymentMode).toBe("COD"); expect(text).toContain("المطلوب عند الاستلام (COD)"); expect(text).not.toContain("آجل"); expect(text).toContain("12,000 د.ع");
+      expect(receipt.paymentMode).toBe("COD"); expect(text).toContain("متبقي الفاتورة (قبل التوصيل)"); expect(text).toContain("المطلوب عند الاستلام شاملاً التوصيل"); expect(text).not.toContain("COD"); expect(text).not.toContain("آجل"); expect(text).toContain("12,000 د.ع");
     } else if (kind === "CREDIT") {
       expect(text).toContain("متبقٍّ (حساب آجل)"); expect(text).toContain("6,000 د.ع"); expect(text).not.toContain("COD");
     } else {
@@ -624,9 +624,9 @@ describe("printInvoiceA4 — رصيد العميل السابق والنهائي
 
     expect(openPrintWindow).toHaveBeenCalledOnce();
     const html = vi.mocked(openPrintWindow).mock.calls[0]?.[0] ?? "";
-    expect(html).toContain("الرصيد السابق");
+    expect(html).toContain("الرصيد قبل الحركة");
     expect(html).toContain("90,000 د.ع");
-    expect(html).toContain("الرصيد النهائي (الحساب الكلي)");
+    expect(html).toContain("الرصيد بعد الحركة");
     expect(html).toContain("150,000");
     expect(html).toContain("لنا");
     expect(html).toContain("المتبقّي");
@@ -647,7 +647,7 @@ describe("printInvoiceA4 — رصيد العميل السابق والنهائي
 
     expect(openPrintWindow).toHaveBeenCalledOnce();
     const html = vi.mocked(openPrintWindow).mock.calls[0]?.[0] ?? "";
-    expect(html).toContain("الرصيد النهائي (الحساب الكلي)");
+    expect(html).toContain("الرصيد بعد الحركة");
     expect(html).toContain("خالص");
   });
 
@@ -665,7 +665,8 @@ describe("printInvoiceA4 — رصيد العميل السابق والنهائي
 
     expect(openPrintWindow).toHaveBeenCalledOnce();
     const html = vi.mocked(openPrintWindow).mock.calls[0]?.[0] ?? "";
-    expect(html).not.toContain("الرصيد النهائي");
+    expect(html).not.toContain("الرصيد بعد الحركة");
+    expect(html).not.toContain("data-balance-snapshot");
   });
 });
 

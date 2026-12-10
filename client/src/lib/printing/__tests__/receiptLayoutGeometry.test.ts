@@ -259,7 +259,11 @@ function assertGeometryInvariants(
 
   // 2) Zero 2D pairwise bounding-box overlap across ALL drawn text boxes in totals + footer.
   const totalsStartIdx = drawn.findIndex(
-    (b) => b.value === "مجموع الأصناف:" || b.value === "المجموع:",
+    (b) =>
+      b.value === "مجموع الأصناف:" ||
+      b.value === "المجموع:" ||
+      b.value === "الإجمالي:" ||
+      b.value === "الإجمالي النهائي:",
   );
   expect(totalsStartIdx).toBeGreaterThan(-1);
   const totalsAndFooterBoxes = drawn.slice(totalsStartIdx);
@@ -296,9 +300,9 @@ function assertGeometryInvariants(
   expect(firstTafqit!.top).toBeGreaterThanOrEqual(grandValue!.bottom);
   expect(firstTafqit!.top).toBeGreaterThanOrEqual(grandLabel!.bottom);
 
-  // 5) Bottom quiet zone: at least 20px clear margin below the lowest footer text.
+  // 5) Bottom quiet zone: sleek >=8px clear margin below the lowest footer text.
   const maxFooterBottom = Math.max(...drawn.map((b) => b.bottom));
-  expect(rasterHeight - maxFooterBottom).toBeGreaterThanOrEqual(20);
+  expect(rasterHeight - maxFooterBottom).toBeGreaterThanOrEqual(8);
 
   // 6) Footer phone & policy integrity: never truncated off the bottom.
   const allText = drawn.map((b) => b.value).join(" ");
@@ -393,8 +397,10 @@ describe("80mm Receipt Layout Geometry, No-Overlap, Bottom Quiet Zone & Simplifi
     expect(rasterText).toContain("إجمالي الأجور الإضافية: 45,000 د.ع");
     expect(rasterText).not.toContain("+45,000");
     expect(rasterText).toContain("الإجمالي النهائي: 90,000 د.ع");
-    expect(rasterText).toContain("طريقة الدفع: دفع عند الاستلام (COD)");
+    expect(rasterText).toContain("طريقة الدفع: الدفع عند الاستلام");
+    expect(rasterText).not.toContain("(COD)");
     expect(rasterText).toContain("المدفوع: 0");
+    expect(rasterText).toContain("متبقي الفاتورة (قبل التوصيل): 90,000 د.ع");
     expect(rasterText).toContain("المطلوب عند الاستلام شاملاً التوصيل: 92,000 د.ع");
     expect(rasterText).toContain("(متبقي الفاتورة: 90,000 + أجرة التوصيل: 2,000)");
     expect(rasterText).not.toContain("متبقي " + "البضاعة");
@@ -420,25 +426,25 @@ describe("80mm Receipt Layout Geometry, No-Overlap, Bottom Quiet Zone & Simplifi
     expect(htmlPartial).not.toContain("(" + "لل" + "أجور)");
   });
 
-  it("ESC/POS emits 6 feed lines (0x0a x 6) before GS V cut across EscPos and print.ts", () => {
+  it("ESC/POS emits compact 2 feed lines (0x0a x 2) before GS V cut across EscPos and print.ts", () => {
     const bytes = new EscPos()
       .init()
       .raster({ width: 8, height: 1, data: new Uint8Array([0xff]) })
-      .feed(6)
+      .feed(2)
       .cut()
       .bytes();
 
     const cutIdx = bytes.findIndex(
       (b, idx) => b === 0x1d && bytes[idx + 1] === 0x56 && bytes[idx + 2] === 0x42,
     );
-    expect(cutIdx).toBeGreaterThanOrEqual(6);
-    const feedSlice = Array.from(bytes.slice(cutIdx - 6, cutIdx));
-    expect(feedSlice).toEqual([0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a]);
+    expect(cutIdx).toBeGreaterThanOrEqual(2);
+    const feedSlice = Array.from(bytes.slice(cutIdx - 2, cutIdx));
+    expect(feedSlice).toEqual([0x0a, 0x0a]);
 
     const printTsPath = path.resolve(import.meta.dirname, "../print.ts");
     const printTsSource = fs.readFileSync(printTsPath, "utf8");
-    const feedSixCutMatches = printTsSource.match(/\.feed\(6\)\.cut\(\)/g) ?? [];
-    expect(feedSixCutMatches.length).toBe(4);
-    expect(printTsSource).not.toMatch(/\.feed\(3\)\.cut\(\)/);
+    const feedTwoCutMatches = printTsSource.match(/\.feed\(2\)\.cut\(\)/g) ?? [];
+    expect(feedTwoCutMatches.length).toBe(4);
+    expect(printTsSource).not.toMatch(/\.feed\(6\)\.cut\(\)/);
   });
 });

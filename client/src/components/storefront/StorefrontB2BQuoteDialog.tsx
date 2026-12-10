@@ -207,7 +207,7 @@ export default function StorefrontB2BQuoteDialog({
   );
   const lineLimitError = useMemo(() => {
     if (normalizedLines.length > MAX_B2B_QUOTE_DISTINCT_UNITS) {
-      return `تحتوي السلة على ${normalizedLines.length} صنفاً مختلفاً، بينما الحد الأقصى لطلب عرض السعر الواحد هو ${MAX_B2B_QUOTE_DISTINCT_UNITS} صنفاً. يرجى تقسيم السلة أو تنزيل العرض التقديري (B2B PDF).`;
+      return `تحتوي السلة على ${normalizedLines.length} صنفاً مختلفاً، بينما الحد الأقصى لطلب عرض السعر الواحد هو ${MAX_B2B_QUOTE_DISTINCT_UNITS} صنفاً. يرجى تقسيم السلة أو تنزيل عرض سعر رسمي (PDF).`;
     }
     if (normalizedLines.some((line) => line.quantity > MAX_B2B_QUOTE_UNIT_QUANTITY)) {
       return `تتجاوز كمية أحد الأصناف الحد الأقصى المسموح للطلب الواحد (${MAX_B2B_QUOTE_UNIT_QUANTITY} وحدة). يرجى تقليل الكمية أو توضيح الكمية الكلية في تفاصيل الطلب.`;

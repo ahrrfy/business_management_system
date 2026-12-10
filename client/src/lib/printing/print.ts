@@ -44,7 +44,7 @@ function closeUnusedPrintWindow(options?: PrintWindowOptions): void {
 async function buildReceiptBytes(doc: PrintDoc): Promise<Uint8Array | null> {
   const raster = await docToRaster(doc); // async: توليد QR وCode128 على Canvas
   if (!raster) return null;
-  return new EscPos().init().raster(raster).feed(6).cut().bytes();
+  return new EscPos().init().raster(raster).feed(2).cut().bytes();
 }
 
 /**
@@ -141,7 +141,7 @@ export async function printReceipt(
   if (bridgeEnabled || isPaired()) {
     const raster = await receiptToRaster(d);
     if (raster) {
-      const command = new EscPos().init().raster(raster).feed(6).cut();
+      const command = new EscPos().init().raster(raster).feed(2).cut();
       if (options.openDrawer !== false) command.openDrawer();
       const bytes = command.bytes();
       if (bridgeEnabled) {
@@ -266,7 +266,7 @@ export async function printWorkOrderReceipt(
   if ((await isServerBridgeEnabled()) || isPaired()) {
     const raster = await workOrderToRaster(d);
     if (raster) {
-      const bytes = new EscPos().init().raster(raster).feed(6).cut().bytes();
+      const bytes = new EscPos().init().raster(raster).feed(2).cut().bytes();
       if (await isServerBridgeEnabled()) {
         try {
           await sendRawToServer(bytes);
@@ -313,7 +313,7 @@ async function printShiftRaster(
   if ((await isServerBridgeEnabled()) || isPaired()) {
     const raster = await buildRaster();
     if (raster) {
-      const bytes = new EscPos().init().raster(raster).feed(6).cut().bytes();
+      const bytes = new EscPos().init().raster(raster).feed(2).cut().bytes();
       if (await isServerBridgeEnabled()) {
         try {
           await sendRawToServer(bytes);

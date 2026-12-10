@@ -145,7 +145,7 @@ export function CartSalesRepButton({
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base font-bold">
               <UserCheck className="size-5 text-primary" aria-hidden />
-              اختيار بائع صالة العرض (Sales Rep Attribution)
+              اختيار بائع صالة العرض (نسب المبيعات للمندوب)
             </DialogTitle>
             <DialogDescription className="text-xs text-muted-foreground">
               إسناد الفاتورة لبائع الصالة المباشر لاحتساب عمولته العادلة أو

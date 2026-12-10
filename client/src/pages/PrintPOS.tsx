@@ -831,11 +831,13 @@ export default function PrintPOS() {
       hasInvoiceDiscount: invoiceDiscountAmountD.gt(0),
       formattedDiscount: invoiceDiscountAmountD.toFixed(2),
     });
+    const currentUserId = me.data?.id != null ? Number(me.data.id) : undefined;
     const stored = await enqueueOfflineItem({
       kind: "PRINT_SALE",
       payload,
       offlineReceiptNumber: receiptNumber,
       total: cashTotal.toFixed(2),
+      capturedByUserId: currentUserId,
     });
     if (!stored) {
       setMessage({ kind: "err", text: "تعذّر حفظ العملية محلياً (مساحة المتصفح؟) — لا تُسلّم العمل قبل عودة الاتصال." });

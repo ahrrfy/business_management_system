@@ -2,6 +2,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import type Decimal from "decimal.js";
 import {
   customers,
+  invoices,
   suppliers,
   users,
   deliveryParties,
@@ -42,6 +43,7 @@ import {
 } from "../ledgerService";
 import {
   assertCashOutAvailable,
+  assertTreasuryOutException,
   lockMaterializedCashReceiptSourceForWrite,
   authorizeExternalTreasuryDisbursement,
   assertApprovedTreasuryOutAvailable,
@@ -722,6 +724,19 @@ async function lockTenderTx(
     throw fulfillmentError("مرجع العملية غير النقدية الفعلي مطلوب");
   return bucket;
 }
+async function lockChargeInvoiceIfPresentTx(
+  tx: Tx,
+  invoiceId: number | null | undefined,
+): Promise<void> {
+  if (invoiceId == null) return;
+  await tx
+    .select({ id: invoices.id })
+    .from(invoices)
+    .where(eq(invoices.id, Number(invoiceId)))
+    .for("update")
+    .limit(1);
+}
+
 async function writeReceiptTx(
   tx: Tx,
   row: Pick<
@@ -743,17 +758,21 @@ async function writeReceiptTx(
   tenderOpts?: {
     skipDrawerOwnerCheck?: boolean;
     skipTreasuryAuthorization?: boolean;
+    prelockedBucket?: "DRAWER" | "TREASURY" | null;
   },
 ) {
-  const bucket = await lockTenderTx(
-    tx,
-    tender,
-    row.branchId,
-    actor,
-    direction,
-    amount,
-    tenderOpts,
-  );
+  const bucket =
+    tenderOpts?.prelockedBucket !== undefined
+      ? tenderOpts.prelockedBucket
+      : await lockTenderTx(
+          tx,
+          tender,
+          row.branchId,
+          actor,
+          direction,
+          amount,
+          tenderOpts,
+        );
   const result = await tx.insert(receipts).values({
     branchId: row.branchId,
     shiftId: bucket === "TREASURY" ? null : (tender.shiftId ?? null),
@@ -1083,6 +1102,21 @@ export async function collectInvoiceChargesInTx(
 }> {
   if (!input.allocations.length)
     throw fulfillmentError("تخصيصات قبض أجور الفاتورة فارغة");
+  const totalAmount = input.allocations.reduce(
+    (sum, item) => sum.plus(positive(item.amount)),
+    zero(),
+  );
+  if (!totalAmount.gt(0)) throw fulfillmentError("مبلغ قبض الأجور يجب أن يكون موجباً");
+  // C-03: الترتيب القياسي الموحد للأقفال: shift/cashSource -> invoice -> fulfillmentCharge -> receipt
+  const prelockedBucket = await lockTenderTx(
+    tx,
+    input.tender,
+    input.branchId,
+    actor,
+    "IN",
+    totalAmount,
+  );
+  await lockChargeInvoiceIfPresentTx(tx, input.invoiceId);
   const sortedIds = Array.from(
     new Set(input.allocations.map((a) => a.chargeId)),
   ).sort((a, b) => a - b);
@@ -1098,11 +1132,6 @@ export async function collectInvoiceChargesInTx(
     }
     lockedRows.set(id, row);
   }
-  const totalAmount = input.allocations.reduce(
-    (sum, item) => sum.plus(positive(item.amount)),
-    zero(),
-  );
-  if (!totalAmount.gt(0)) throw fulfillmentError("مبلغ قبض الأجور يجب أن يكون موجباً");
   const first = lockedRows.get(input.allocations[0].chargeId)!;
   const { receiptId, bucket } = await writeReceiptTx(
     tx,
@@ -1114,6 +1143,7 @@ export async function collectInvoiceChargesInTx(
     `قبض أجور فاتورة #${input.invoiceId} — ${input.clientRequestId}`,
     true,
     input.invoiceId,
+    { prelockedBucket },
   );
   const cash = paymentAccountRole(input.tender.method, bucket, "IN");
   const result: Array<{
@@ -1275,17 +1305,9 @@ export function collectFulfillmentCharges(
     withTx(async (tx) => {
       await assertChargeOperationTx(tx, actor, "collect");
       assertFulfillmentBranch(actor, input.branchId);
-      const rows = await lockAllocationsTx(
-          tx,
-          input.allocations,
-          actor,
-          input.branchId,
-        ),
-        first = rows[0];
       const ctx = context("collect", input, actor, input.branchId);
       const replay = await findFulfillmentReplayTx(tx, ctx);
       if (replay) return { receiptId: replay, replayed: true };
-      assertAllocations(rows, input.allocations);
       const allocated = input.allocations.reduce(
           (sum, a) => sum.plus(positive(a.amount)),
           zero(),
@@ -1309,6 +1331,33 @@ export function collectFulfillmentCharges(
         );
         tender = { ...tender, reference: proof.externalReference };
       }
+      // C-03: قفل الوردية/الخزينة ثم الفاتورة قبل قفل الرسوم (shift/cashSource -> invoice -> fulfillmentCharge -> receipt)
+      const prelockedBucket = await lockTenderTx(
+        tx,
+        tender,
+        input.branchId,
+        actor,
+        "IN",
+        amount,
+      );
+      const previewInvoiceIds = new Set<number>();
+      for (const id of input.allocations.map((a) => a.chargeId).sort((a, b) => a - b)) {
+        const preview = await loadFulfillmentChargeTx(tx, id, actor);
+        if (preview.invoiceId != null) {
+          previewInvoiceIds.add(Number(preview.invoiceId));
+        }
+      }
+      for (const invId of Array.from(previewInvoiceIds).sort((a, b) => a - b)) {
+        await lockChargeInvoiceIfPresentTx(tx, invId);
+      }
+      const rows = await lockAllocationsTx(
+          tx,
+          input.allocations,
+          actor,
+          input.branchId,
+        ),
+        first = rows[0];
+      assertAllocations(rows, input.allocations);
       const distinctInvoiceIds = new Set(
         rows.map((r) => r.invoiceId).filter((id): id is number => id != null),
       );
@@ -1326,6 +1375,7 @@ export function collectFulfillmentCharges(
         `قبض أجور الطلب — ${input.allocations.map((a) => a.chargeId).join(", ")}`,
         true,
         receiptInvoiceId,
+        { prelockedBucket },
       );
       const cash = paymentAccountRole(tender.method, bucket, "IN");
       const excess = amount.minus(allocated),
@@ -1428,6 +1478,7 @@ export async function refundFulfillmentChargeInTx(
     amount: string;
     reason: string;
     reference?: string | null;
+    cashBucket?: "DRAWER" | "TREASURY" | null;
     tenderOverride?: ChargeTender;
     skipExternalRefundConfirmation?: boolean;
     skipBranchCheck?: boolean;
@@ -1436,6 +1487,139 @@ export async function refundFulfillmentChargeInTx(
   },
   actor: Actor,
 ): Promise<{ receiptId: number }> {
+  const previewRow = input.skipBranchCheck
+    ? (
+        await tx
+          .select()
+          .from(fulfillmentCharges)
+          .where(eq(fulfillmentCharges.id, input.id))
+          .limit(1)
+      )[0]
+    : await loadFulfillmentChargeTx(tx, input.id, actor);
+  if (!previewRow) throw fulfillmentError("مستند الأجور غير موجود", "NOT_FOUND");
+  const ctx = context("refund", input, actor, previewRow.branchId);
+  const replay = await findFulfillmentReplayTx(tx, ctx);
+  if (replay) return { receiptId: replay };
+  assertFulfillmentVersion(previewRow, input.expectedVersion);
+  if (
+    !["APPROVED", "COMPLETED"].includes(previewRow.status) ||
+    input.reason.trim().length < 3
+  )
+    throw fulfillmentError("الرد يحتاج أجرًا معتمداً وسبباً موثقاً");
+  const [originalPreview] = await tx
+    .select()
+    .from(fulfillmentChargePayments)
+    .where(eq(fulfillmentChargePayments.id, input.originalPaymentId))
+    .limit(1);
+  if (
+    !originalPreview ||
+    originalPreview.chargeId !== previewRow.id ||
+    !["COLLECTION", "COURIER_REMITTANCE"].includes(originalPreview.kind) ||
+    !originalPreview.receiptId
+  )
+    throw fulfillmentError(
+      "الرد يحتاج تخصيص قبض أصلياً؛ ورد عهدة المندوب أولاً إن لم يكن قد وردها",
+    );
+  const [receipt] = await tx
+    .select()
+    .from(receipts)
+    .where(eq(receipts.id, originalPreview.receiptId))
+    .limit(1);
+  if (
+    !receipt ||
+    receipt.branchId !== previewRow.branchId ||
+    receipt.direction !== "IN" ||
+    receipt.status !== "COMPLETED" ||
+    receipt.approvalStatus !== "APPROVED"
+  )
+    throw fulfillmentError("إيصال القبض الأصلي غير صالح للرد");
+  const amount = positive(input.amount);
+  let tender: ChargeTender;
+  let treasuryRefundFallback = false;
+  if (input.tenderOverride) {
+    tender = input.tenderOverride;
+  } else {
+    if (
+      !["CASH", "CARD", "TRANSFER", "WALLET"].includes(receipt.paymentMethod)
+    )
+      throw fulfillmentError("وسيلة القبض الأصلية تحتاج مسار رد متخصص");
+    let shiftId: number | null = null;
+    let resolvedCashBucket = receipt.cashBucket;
+    if (receipt.paymentMethod === "CASH") {
+      if (input.cashBucket === "TREASURY" || receipt.cashBucket === "TREASURY") {
+        resolvedCashBucket = "TREASURY";
+        shiftId = null;
+        treasuryRefundFallback = true;
+      } else {
+        const [origShift] =
+          receipt.shiftId != null
+            ? await tx
+                .select({ status: shifts.status })
+                .from(shifts)
+                .where(eq(shifts.id, Number(receipt.shiftId)))
+                .limit(1)
+            : [];
+        const originalShiftClosed =
+          origShift != null && origShift.status === "CLOSED";
+        if (originalShiftClosed) {
+          resolvedCashBucket = "TREASURY";
+          shiftId = null;
+          treasuryRefundFallback = true;
+        } else {
+          const [shift] = await tx
+            .select({ id: shifts.id })
+            .from(shifts)
+            .where(
+              and(
+                eq(shifts.userId, actor.userId),
+                eq(shifts.branchId, previewRow.branchId),
+                eq(shifts.status, "OPEN"),
+              ),
+            )
+            .orderBy(shifts.id)
+            .limit(1);
+          if (shift?.id != null) {
+            shiftId = shift.id;
+            resolvedCashBucket = "DRAWER";
+          } else {
+            resolvedCashBucket = "TREASURY";
+            shiftId = null;
+            treasuryRefundFallback = true;
+          }
+        }
+      }
+    }
+    tender = {
+      method: receipt.paymentMethod as ChargeTender["method"],
+      cashBucket: resolvedCashBucket,
+      shiftId,
+      reference: input.reference,
+    };
+  }
+  if (treasuryRefundFallback) {
+    assertTreasuryOutException("WORK_ORDER_CANCELLATION_COMPENSATION");
+  }
+  if (tender.method !== "CASH" && !tender.reference?.trim())
+    throw fulfillmentError(
+      "سجل مرجع رد المزوّد المنفذ على وسيلة القبض الأصلية",
+    );
+  const previewInvoiceId = previewRow.invoiceId ?? receipt.invoiceId ?? null;
+  const tenderOpts = {
+    skipDrawerOwnerCheck: input.skipDrawerOwnerCheck,
+    skipTreasuryAuthorization:
+      input.skipTreasuryAuthorization || treasuryRefundFallback,
+  };
+  // C-03: الترتيب القياسي للأقفال: shift/cashSource -> invoice -> fulfillmentCharge -> payment
+  const prelockedBucket = await lockTenderTx(
+    tx,
+    tender,
+    previewRow.branchId,
+    actor,
+    "OUT",
+    amount,
+    tenderOpts,
+  );
+  await lockChargeInvoiceIfPresentTx(tx, previewInvoiceId);
   const row = input.skipBranchCheck
     ? (
         await tx
@@ -1449,14 +1633,8 @@ export async function refundFulfillmentChargeInTx(
         lock: true,
       });
   if (!row) throw fulfillmentError("مستند الأجور غير موجود", "NOT_FOUND");
-  const ctx = context("refund", input, actor, row.branchId);
-  const replay = await findFulfillmentReplayTx(tx, ctx);
-  if (replay) return { receiptId: replay };
   assertFulfillmentVersion(row, input.expectedVersion);
-  if (
-    !["APPROVED", "COMPLETED"].includes(row.status) ||
-    input.reason.trim().length < 3
-  )
+  if (!["APPROVED", "COMPLETED"].includes(row.status))
     throw fulfillmentError("الرد يحتاج أجرًا معتمداً وسبباً موثقاً");
   const [original] = await tx
     .select()
@@ -1473,19 +1651,6 @@ export async function refundFulfillmentChargeInTx(
     throw fulfillmentError(
       "الرد يحتاج تخصيص قبض أصلياً؛ ورد عهدة المندوب أولاً إن لم يكن قد وردها",
     );
-  const [receipt] = await tx
-    .select()
-    .from(receipts)
-    .where(eq(receipts.id, original.receiptId))
-    .limit(1);
-  if (
-    !receipt ||
-    receipt.branchId !== row.branchId ||
-    receipt.direction !== "IN" ||
-    receipt.status !== "COMPLETED" ||
-    receipt.approvalStatus !== "APPROVED"
-  )
-    throw fulfillmentError("إيصال القبض الأصلي غير صالح للرد");
   const previous = await tx
     .select({ amount: fulfillmentChargePayments.amount })
     .from(fulfillmentChargePayments)
@@ -1495,8 +1660,7 @@ export async function refundFulfillmentChargeInTx(
         eq(fulfillmentChargePayments.kind, "REFUND"),
       ),
     );
-  const amount = positive(input.amount),
-    refunded = previous.reduce((s, p) => s.plus(money(p.amount)), zero());
+  const refunded = previous.reduce((s, p) => s.plus(money(p.amount)), zero());
   if (
     amount.plus(refunded).gt(money(original.amount)) ||
     amount.plus(money(row.refundedAmount)).gt(money(row.paidAmount))
@@ -1511,41 +1675,6 @@ export async function refundFulfillmentChargeInTx(
     throw fulfillmentError(
       "دُفع هذا الجزء للمستفيد؛ وثق استعادته من الجهة قبل رد الأمانة",
     );
-  let tender: ChargeTender;
-  if (input.tenderOverride) {
-    tender = input.tenderOverride;
-  } else {
-    if (
-      !["CASH", "CARD", "TRANSFER", "WALLET"].includes(receipt.paymentMethod)
-    )
-      throw fulfillmentError("وسيلة القبض الأصلية تحتاج مسار رد متخصص");
-    let shiftId: number | null = null;
-    if (receipt.paymentMethod === "CASH" && receipt.cashBucket === "DRAWER") {
-      const [shift] = await tx
-        .select({ id: shifts.id })
-        .from(shifts)
-        .where(
-          and(
-            eq(shifts.userId, actor.userId),
-            eq(shifts.branchId, row.branchId),
-            eq(shifts.status, "OPEN"),
-          ),
-        )
-        .orderBy(shifts.id)
-        .limit(1);
-      shiftId = shift?.id ?? null;
-    }
-    tender = {
-      method: receipt.paymentMethod as ChargeTender["method"],
-      cashBucket: receipt.cashBucket,
-      shiftId,
-      reference: input.reference,
-    };
-  }
-  if (tender.method !== "CASH" && !tender.reference?.trim())
-    throw fulfillmentError(
-      "سجل مرجع رد المزوّد المنفذ على وسيلة القبض الأصلية",
-    );
   const resolvedInvoiceId = row.invoiceId ?? receipt.invoiceId ?? null;
   const { receiptId, bucket } = await writeReceiptTx(
     tx,
@@ -1558,8 +1687,8 @@ export async function refundFulfillmentChargeInTx(
     true,
     resolvedInvoiceId,
     {
-      skipDrawerOwnerCheck: input.skipDrawerOwnerCheck,
-      skipTreasuryAuthorization: input.skipTreasuryAuthorization,
+      ...tenderOpts,
+      prelockedBucket,
     },
   );
   if (!input.skipExternalRefundConfirmation) {
@@ -1910,18 +2039,122 @@ export function refundFulfillmentChargeExcess(
     amount: string;
     reason: string;
     reference?: string | null;
+    cashBucket?: "DRAWER" | "TREASURY" | null;
   },
   actor: Actor,
 ) {
   return retryOnDup(() =>
     withTx(async (tx) => {
       await assertChargeOperationTx(tx, actor, "refundExcess");
-      const row = await loadFulfillmentChargeTx(tx, input.id, actor, {
-          lock: true,
-        }),
-        ctx = context("excessRefund", input, actor, row.branchId);
+      const previewRow = await loadFulfillmentChargeTx(tx, input.id, actor),
+        ctx = context("excessRefund", input, actor, previewRow.branchId);
       const replay = await findFulfillmentReplayTx(tx, ctx);
       if (replay) return { receiptId: replay };
+      assertFulfillmentVersion(previewRow, input.expectedVersion);
+      const [sourcePreview] = await tx
+        .select()
+        .from(receipts)
+        .where(eq(receipts.id, input.originalReceiptId))
+        .limit(1);
+      if (
+        !sourcePreview ||
+        sourcePreview.branchId !== previewRow.branchId ||
+        sourcePreview.partyType !== "CUSTOMER" ||
+        sourcePreview.partyId !== previewRow.customerId ||
+        sourcePreview.direction !== "IN" ||
+        sourcePreview.status !== "COMPLETED" ||
+        sourcePreview.approvalStatus !== "APPROVED"
+      )
+        throw fulfillmentError(
+          "حدد إيصال قبض الأجور الأصلي لهذا العميل والفرع",
+        );
+      if (
+        !["CASH", "CARD", "TRANSFER", "WALLET"].includes(
+          sourcePreview.paymentMethod,
+        )
+      )
+        throw fulfillmentError("وسيلة الأصل تحتاج مسار رد متخصص");
+      const amount = positive(input.amount);
+      if (input.reason.trim().length < 5)
+        throw fulfillmentError(
+          "الرد يتجاوز فائض القبض غير المردود أو يفتقد سبباً موثقاً",
+        );
+      let excessShiftId: number | null = null;
+      let excessCashBucket = sourcePreview.cashBucket;
+      let excessTreasuryFallback = false;
+      if (sourcePreview.paymentMethod === "CASH") {
+        if (
+          input.cashBucket === "TREASURY" ||
+          sourcePreview.cashBucket === "TREASURY"
+        ) {
+          excessCashBucket = "TREASURY";
+          excessShiftId = null;
+          excessTreasuryFallback = true;
+        } else {
+          const [origShift] =
+            sourcePreview.shiftId != null
+              ? await tx
+                  .select({ status: shifts.status })
+                  .from(shifts)
+                  .where(eq(shifts.id, Number(sourcePreview.shiftId)))
+                  .limit(1)
+              : [];
+          const originalShiftClosed =
+            origShift != null && origShift.status === "CLOSED";
+          if (originalShiftClosed) {
+            excessCashBucket = "TREASURY";
+            excessShiftId = null;
+            excessTreasuryFallback = true;
+          } else {
+            const [shift] = await tx
+              .select({ id: shifts.id })
+              .from(shifts)
+              .where(
+                and(
+                  eq(shifts.branchId, previewRow.branchId),
+                  eq(shifts.userId, actor.userId),
+                  eq(shifts.status, "OPEN"),
+                ),
+              )
+              .orderBy(shifts.id)
+              .limit(1);
+            if (shift?.id != null) {
+              excessShiftId = shift.id;
+              excessCashBucket = "DRAWER";
+            } else {
+              excessCashBucket = "TREASURY";
+              excessShiftId = null;
+              excessTreasuryFallback = true;
+            }
+          }
+        }
+      }
+      if (excessTreasuryFallback) {
+        assertTreasuryOutException("WORK_ORDER_CANCELLATION_COMPENSATION");
+      }
+      const tender: ChargeTender = {
+        method: sourcePreview.paymentMethod as ChargeTender["method"],
+        cashBucket: excessCashBucket,
+        shiftId: excessShiftId,
+        reference: input.reference,
+      };
+      // C-03: الترتيب القياسي للأقفال: shift/cashSource -> invoice -> fulfillmentCharge -> receipt
+      const prelockedBucket = await lockTenderTx(
+        tx,
+        tender,
+        previewRow.branchId,
+        actor,
+        "OUT",
+        amount,
+        { skipTreasuryAuthorization: excessTreasuryFallback },
+      );
+      await lockChargeInvoiceIfPresentTx(
+        tx,
+        previewRow.invoiceId ?? sourcePreview.invoiceId ?? null,
+      );
+      const row = await loadFulfillmentChargeTx(tx, input.id, actor, {
+        lock: true,
+      });
       assertFulfillmentVersion(row, input.expectedVersion);
       const [source] = await tx
         .select()
@@ -1962,39 +2195,13 @@ export function refundFulfillmentChargeExcess(
             eq(receipts.status, "COMPLETED"),
           ),
         );
-      const amount = positive(input.amount),
-        excess = money(source.amount)
-          .minus(allocated.reduce((s, a) => s.plus(money(a.amount)), zero()))
-          .minus(prior.reduce((s, a) => s.plus(money(a.amount)), zero()));
-      if (amount.gt(excess) || input.reason.trim().length < 5)
+      const excess = money(source.amount)
+        .minus(allocated.reduce((s, a) => s.plus(money(a.amount)), zero()))
+        .minus(prior.reduce((s, a) => s.plus(money(a.amount)), zero()));
+      if (amount.gt(excess))
         throw fulfillmentError(
           "الرد يتجاوز فائض القبض غير المردود أو يفتقد سبباً موثقاً",
         );
-      if (
-        !["CASH", "CARD", "TRANSFER", "WALLET"].includes(source.paymentMethod)
-      )
-        throw fulfillmentError("وسيلة الأصل تحتاج مسار رد متخصص");
-      const [shift] =
-        source.paymentMethod === "CASH" && source.cashBucket === "DRAWER"
-          ? await tx
-              .select({ id: shifts.id })
-              .from(shifts)
-              .where(
-                and(
-                  eq(shifts.branchId, row.branchId),
-                  eq(shifts.userId, actor.userId),
-                  eq(shifts.status, "OPEN"),
-                ),
-              )
-              .orderBy(shifts.id)
-              .limit(1)
-          : [];
-      const tender: ChargeTender = {
-        method: source.paymentMethod as ChargeTender["method"],
-        cashBucket: source.cashBucket,
-        shiftId: shift?.id ?? null,
-        reference: input.reference,
-      };
       const { receiptId, bucket } = await writeReceiptTx(
         tx,
         row,
@@ -2004,6 +2211,11 @@ export function refundFulfillmentChargeExcess(
         "OUT",
         `رد فائض إيصال ${source.id}: ${input.reason}`,
         false,
+        null,
+        {
+          skipTreasuryAuthorization: excessTreasuryFallback,
+          prelockedBucket,
+        },
       );
       await reserveChargeRefundConfirmationTx(tx, receiptId, tender);
       await tx
@@ -2258,26 +2470,24 @@ export function settleFulfillmentChargePayee(
           "سداد المستفيد يتطلب صلاحية عرض التكلفة والربح الحالية",
           "FORBIDDEN",
         );
-      const row = await loadFulfillmentChargeTx(tx, input.id, actor, {
-          lock: true,
-        }),
-        ctx = context("payee", input, actor, row.branchId);
+      const previewRow = await loadFulfillmentChargeTx(tx, input.id, actor),
+        ctx = context("payee", input, actor, previewRow.branchId);
       const replay = await findFulfillmentReplayTx(tx, ctx);
       if (replay) return { receiptId: replay };
-      assertFulfillmentVersion(row, input.expectedVersion);
-      const payableReady =
-        row.category === "OUTSOURCED"
-          ? row.status === "COMPLETED" || !!row.legacyPostedAt
-          : ["APPROVED", "COMPLETED"].includes(row.status);
+      assertFulfillmentVersion(previewRow, input.expectedVersion);
+      const previewPayableReady =
+        previewRow.category === "OUTSOURCED"
+          ? previewRow.status === "COMPLETED" || !!previewRow.legacyPostedAt
+          : ["APPROVED", "COMPLETED"].includes(previewRow.status);
       const selfApproved =
-        row.approvedBy != null &&
-        Number(row.approvedBy) === Number(row.createdBy);
+        previewRow.approvedBy != null &&
+        Number(previewRow.approvedBy) === Number(previewRow.createdBy);
       const approverIsActiveOwner = selfApproved
         ? Boolean(
             (
               await loadCurrentOperationalAuthorityTx(
                 tx,
-                Number(row.approvedBy),
+                Number(previewRow.approvedBy),
               ).catch((err) => {
                 if (
                   err &&
@@ -2293,17 +2503,39 @@ export function settleFulfillmentChargePayee(
           )
         : false;
       if (
-        !payableReady ||
-        !row.approvedBy ||
+        !previewPayableReady ||
+        !previewRow.approvedBy ||
         (selfApproved && !approverIsActiveOwner)
       )
         throw fulfillmentError(
           "سداد الجهة يحتاج استحقاقاً معتمداً من مسؤول مستقل عن منشئه",
         );
-      const amount = positive(input.amount),
-        available = money(row.externalCost)
-          .minus(row.payeePaidAmount)
-          .minus(row.category === "PASS_THROUGH" ? row.refundedAmount : "0");
+      const amount = positive(input.amount);
+      // C-03: الترتيب القياسي للأقفال: shift/cashSource -> invoice -> fulfillmentCharge -> receipt
+      const prelockedBucket = await lockTenderTx(
+        tx,
+        input.tender,
+        previewRow.branchId,
+        actor,
+        "OUT",
+        amount,
+      );
+      await lockChargeInvoiceIfPresentTx(tx, previewRow.invoiceId);
+      const row = await loadFulfillmentChargeTx(tx, input.id, actor, {
+        lock: true,
+      });
+      assertFulfillmentVersion(row, input.expectedVersion);
+      const payableReady =
+        row.category === "OUTSOURCED"
+          ? row.status === "COMPLETED" || !!row.legacyPostedAt
+          : ["APPROVED", "COMPLETED"].includes(row.status);
+      if (!payableReady || !row.approvedBy)
+        throw fulfillmentError(
+          "سداد الجهة يحتاج استحقاقاً معتمداً من مسؤول مستقل عن منشئه",
+        );
+      const available = money(row.externalCost)
+        .minus(row.payeePaidAmount)
+        .minus(row.category === "PASS_THROUGH" ? row.refundedAmount : "0");
       if (amount.gt(available))
         throw fulfillmentError("السداد يتجاوز استحقاق المستفيد غير المبرأ");
       if (
@@ -2324,6 +2556,8 @@ export function settleFulfillmentChargePayee(
         "OUT",
         `سداد مستفيد أجر ${row.id}: ${row.description}`,
         false,
+        null,
+        { prelockedBucket },
       );
       const payable =
         row.category === "PASS_THROUGH"
@@ -2532,12 +2766,29 @@ export function remitFulfillmentChargeCourier(
   return retryOnDup(() =>
     withTx(async (tx) => {
       await assertChargeOperationTx(tx, actor, "remitCourier");
-      const row = await loadFulfillmentChargeTx(tx, input.id, actor, {
-          lock: true,
-        }),
-        ctx = context("remit", input, actor, row.branchId);
+      const previewRow = await loadFulfillmentChargeTx(tx, input.id, actor),
+        ctx = context("remit", input, actor, previewRow.branchId);
       const replay = await findFulfillmentReplayTx(tx, ctx);
       if (replay) return { receiptId: replay };
+      assertFulfillmentVersion(previewRow, input.expectedVersion);
+      const amount = positive(input.amount);
+      if (input.tender.method !== "CASH")
+        throw fulfillmentError(
+          "توريد المندوب يتطلب النقد الفعلي؛ التحويل يحتاج مسار إثبات مستقل",
+        );
+      // C-03: الترتيب القياسي للأقفال: shift/cashSource -> invoice -> fulfillmentCharge -> payment
+      const prelockedBucket = await lockTenderTx(
+        tx,
+        input.tender,
+        previewRow.branchId,
+        actor,
+        "IN",
+        amount,
+      );
+      await lockChargeInvoiceIfPresentTx(tx, previewRow.invoiceId);
+      const row = await loadFulfillmentChargeTx(tx, input.id, actor, {
+        lock: true,
+      });
       assertFulfillmentVersion(row, input.expectedVersion);
       const [original] = await tx
         .select()
@@ -2565,7 +2816,6 @@ export function remitFulfillmentChargeCourier(
             eq(fulfillmentChargePayments.kind, "COURIER_REMITTANCE"),
           ),
         );
-      const amount = positive(input.amount);
       const collections = await tx
         .select({ amount: fulfillmentChargePayments.amount })
         .from(fulfillmentChargePayments)
@@ -2585,10 +2835,6 @@ export function remitFulfillmentChargeCourier(
           .gt(collections.reduce((sum, p) => sum.plus(money(p.amount)), zero()))
       )
         throw fulfillmentError("التوريد يتجاوز العهدة غير الموردة");
-      if (input.tender.method !== "CASH")
-        throw fulfillmentError(
-          "توريد المندوب يتطلب النقد الفعلي؛ التحويل يحتاج مسار إثبات مستقل",
-        );
       const { receiptId, bucket } = await writeReceiptTx(
         tx,
         row,
@@ -2598,6 +2844,8 @@ export function remitFulfillmentChargeCourier(
         "IN",
         `توريد عهدة أجور ${row.id} من الجهة ${original.partyId}`,
         false,
+        null,
+        { prelockedBucket },
       );
       // Remittance is a transfer of custody. It never creates a second customer collection.
       await tx

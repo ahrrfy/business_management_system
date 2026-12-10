@@ -13,6 +13,10 @@ import {
   resolveScopedBranchFilter,
 } from "@/components/form/ScopedBranchSelect";
 import { moduleAccessAllowed } from "@shared/permissions";
+import {
+  TREASURY_MOVEMENT_WARNING_LABELS,
+  TREASURY_PERIOD_LABELS,
+} from "@shared/terms";
 import { treasuryOperationAllowed } from "@/lib/treasuryOperationAccess";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -74,12 +78,7 @@ const PaymentMethodDonut = lazy(() =>
 type Period = "today" | "yesterday" | "week" | "month";
 type PendingHandover = RouterOutputs["treasury"]["pendingHandoverReceipts"][number];
 
-const PERIOD_AR: Record<Period, string> = {
-  today: "اليوم",
-  yesterday: "أمس",
-  week: "آخر ٧ أيام",
-  month: "آخر ٣٠ يوماً",
-};
+const PERIOD_AR: Record<Period, string> = TREASURY_PERIOD_LABELS;
 
 const selectCls =
   "h-8 rounded-md border border-input bg-transparent px-3 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
@@ -140,14 +139,7 @@ interface MovementRow {
   provenance?: FinancialCellProvenancePayload;
 }
 
-const MOVEMENT_WARNING_LABEL: Record<string, string> = {
-  DESCRIPTION_MISSING: "لا يوجد شرح للعملية",
-  ACTOR_MISSING: "منفذ العملية غير موثق",
-  CASH_SOURCE_MISSING: "مصدر النقد غير محدد",
-  DRAWER_WITHOUT_SHIFT: "حركة درج بلا وردية",
-  TREASURY_WITH_SHIFT: "حركة خزينة مرتبطة بورديّة",
-  LEDGER_ENTRY_MISSING: "لا يوجد قيد محاسبي مرتبط",
-};
+const MOVEMENT_WARNING_LABEL: Record<string, string> = TREASURY_MOVEMENT_WARNING_LABELS;
 
 const MOV_PAGE = 20;
 
@@ -314,20 +306,20 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
         header: "المستند والروابط",
         accessorKey: "id",
         cell: ({ row }) => (
-          <div className="min-w-32 space-y-0.5 text-[11px]" dir="ltr">
+          <div className="min-w-32 space-y-0.5 text-[11px]" dir="rtl">
             <div className="font-mono font-semibold">
-              {row.original.source === "RECEIPT" ? "R" : "EXP"}#
+              {row.original.source === "RECEIPT" ? "إيصال #" : "مصروف #"}
               {row.original.rawId}
             </div>
             {row.original.voucherNumber && (
-              <div className="font-mono">{row.original.voucherNumber}</div>
+              <div className="font-mono" dir="ltr">{row.original.voucherNumber}</div>
             )}
             <div className="flex flex-wrap gap-x-2 text-muted-foreground">
               {row.original.expenseId && (
-                <span>EXP#{row.original.expenseId}</span>
+                <span>مصروف #{row.original.expenseId}</span>
               )}
               {(row.original.invoiceNumber || row.original.invoiceId) && (
-                <span>
+                <span dir="ltr">
                   {row.original.invoiceNumber
                     ? row.original.invoiceNumber.startsWith("INV-")
                       ? row.original.invoiceNumber
@@ -336,7 +328,7 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
                 </span>
               )}
               {(row.original.workOrderNumber || row.original.workOrderId) && (
-                <span>
+                <span dir="ltr">
                   {row.original.workOrderNumber
                     ? row.original.workOrderNumber.startsWith("WO-")
                       ? row.original.workOrderNumber
@@ -345,10 +337,10 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
                 </span>
               )}
               {row.original.reservationId && (
-                <span>RSV#{row.original.reservationId}</span>
+                <span dir="ltr">RSV#{row.original.reservationId}</span>
               )}
               {row.original.ledgerEntryId && (
-                <span>JE#{row.original.ledgerEntryId}</span>
+                <span>قيد #{row.original.ledgerEntryId}</span>
               )}
             </div>
             {row.original.referenceNumber && (
@@ -905,7 +897,7 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
                 });
               }}
             >
-              {acceptHandover.isPending ? "جارٍ حفظ العد…" : "حفظ العد ومحاولة القبول"}
+              {acceptHandover.isPending ? "جارٍ حفظ الجرد…" : "حفظ الجرد واعتماده"}
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -15,6 +15,7 @@ import {
 import {
   PAYMENT_METHOD_SOURCE_ENUMS,
   PAYMENT_METHOD_TERMS,
+  SHIFT_STATUS_LABELS,
 } from "@shared/terms";
 import { SHIFT_TYPE_AR } from "@/lib/labels";
 import { fmt } from "@/lib/money";
@@ -126,14 +127,8 @@ export const FUNDING_META = EXPENSE_FUNDING_META;
 
 /** نوعُ الوردية مفهومٌ مشترَك تملكه `@/lib/labels` — لا نسخةَ هنا. */
 export const SHIFT_TYPE_LABEL: Record<string, string> = SHIFT_TYPE_AR;
-/**
- * حالةُ الوردية: لا مصدرَ مشترَكاً لها بعدُ (شاشةُ الورديات تُعرّفها محلّياً بنفس النصّ
- * حرفياً)، فتبقى هنا حتى تُوحَّد في موجةٍ تملك تلك الشاشة — نقلُها وحدَنا يُبقي نسختين.
- */
-export const SHIFT_STATUS_LABEL: Record<string, string> = {
-  OPEN: "مفتوحة",
-  CLOSED: "مغلقة",
-};
+/** حالةُ الوردية الموحّدة من `@shared/terms`. */
+export const SHIFT_STATUS_LABEL: Record<string, string> = SHIFT_STATUS_LABELS;
 /** حالةُ اعتماد **سند الصرف** المرافق (`receipts.approvalStatus`) لا حالةُ المصروف نفسه. */
 export const APPROVAL_LABEL: Record<string, string> = EXPENSE_APPROVAL_AR;
 

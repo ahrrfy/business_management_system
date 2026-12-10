@@ -11,6 +11,10 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import { ACTION_LABELS } from "@shared/actionLabels";
+import {
+  STORE_QUOTE_REQUEST_STATUS_LABELS,
+  STORE_QUOTE_REQUEST_TYPE_LABELS,
+} from "@shared/terms";
 import { formatQuantity } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { trpc } from "@/lib/trpc";
@@ -18,19 +22,8 @@ import { trpc } from "@/lib/trpc";
 type Status = "PENDING" | "CONTACTED" | "QUOTED" | "CLOSED" | "CANCELLED";
 type ManualStatus = Exclude<Status, "QUOTED">;
 
-const STATUS_LABEL: Record<Status, string> = {
-  PENDING: "وارد جديد",
-  CONTACTED: "تم التواصل",
-  QUOTED: "أُرسل عرض رسمي",
-  CLOSED: "مكتمل",
-  CANCELLED: "ملغى",
-};
-const TYPE_LABEL: Record<string, string> = {
-  BULK: "طلب كمية",
-  CUSTOM_PRINT: "طباعة وتخصيص",
-  BUSINESS: "شركة أو مكتب",
-  GENERAL: "طلب مبيعات",
-};
+const STATUS_LABEL: Record<Status, string> = STORE_QUOTE_REQUEST_STATUS_LABELS;
+const TYPE_LABEL: Record<string, string> = STORE_QUOTE_REQUEST_TYPE_LABELS;
 const NEXT_STATUS: Partial<Record<Status, ManualStatus>> = {
   PENDING: "CONTACTED",
   CONTACTED: "CLOSED",

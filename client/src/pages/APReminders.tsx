@@ -3,6 +3,7 @@
 // مع snapshots لحظية للتدقيق. تبريد ٧ أيام يمنع تكرار المورد. لا cron ولا أيّ مراسلة خارجية.
 import { useMemo, useState } from "react";
 import { baghdadTodayYmd } from "@shared/hr";
+import { WA_AP_SEND_SKIP_REASON_LABELS } from "@shared/terms";
 import { FILTER_LABELS } from "@shared/uiContracts";
 import { CheckCircle2, SkipForward, Clock, RotateCcw, History, CalendarClock, Info, Bot, Printer, Download } from "lucide-react";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
@@ -39,15 +40,7 @@ function fmtAmount(v: string | number): string {
 /** أَسباب تَخطّي flowNotify (رُموز إنجليزية — راجِع server/services/whatsapp/flowNotify.ts) مُترجَمة
  *  لِلعَربية. بَعض الأَسباب المُرسَلة مِن الخادِم عَربية جاهِزة أَصلاً (مِثلاً «لا رَقم هاتف...») ⇒
  *  تَمُرّ كَما هي (fallback). مِرآة ARReminders.tsx. */
-const SEND_VIA_API_REASON_AR: Record<string, string> = {
-  kill_switch: "الإرسال الآلي مُوقَف مؤقّتاً (إيقاف الطوارئ) — فعِّله من إعدادات مركز واتساب.",
-  disabled: "الإرسال الآلي معطّل — فعِّله من إعدادات المركز (مفتاح تذكير الذمم).",
-  no_integration: "لا تكامل واتساب فعّال على هذا الفرع.",
-  no_phone: "لا رقم هاتف مسجَّل.",
-  opted_out: "المورّد ألغى الاشتراك في رسائل واتساب.",
-  template_unavailable: "القالب غير معتمَد بعد عند Meta — زامنه من إعدادات المركز.",
-  error: "تعذّر الإرسال — حاول لاحقاً.",
-};
+const SEND_VIA_API_REASON_AR: Record<string, string> = WA_AP_SEND_SKIP_REASON_LABELS;
 function sendViaApiReasonAr(reason: string): string {
   return SEND_VIA_API_REASON_AR[reason] ?? reason;
 }

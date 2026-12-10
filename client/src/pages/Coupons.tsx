@@ -22,6 +22,10 @@ import { printGiftVoucherDoc } from "@/lib/printing/giftVoucherPrint";
 import { downloadPdfFromBase64 } from "@/lib/printing/couponCardPdf";
 import { formatPromotionSummary } from "@shared/promotionEngine";
 import { formatActiveDays, todayYmdBaghdad, type PromotionDesignMeta } from "@shared/promotionScheduling";
+import {
+  COUPON_PROGRAM_STATUS_LABELS,
+  COUPON_VOUCHER_STATUS_LABELS,
+} from "@shared/terms";
 import { storefrontUrl } from "@/lib/siteHosts";
 import { CustomerDossierDrawer } from "@/components/crm/CustomerDossierDrawer";
 import { WhatsAppShare } from "@/components/WhatsAppShare";
@@ -37,8 +41,8 @@ type CouponStatusFilter = "ALL" | "ACTIVE" | "REDEEMED" | "VOID";
 type LastIssue = { codes: string[]; batchReference: string; issuedAt: Date };
 
 const PAGE_SIZE = 50;
-const PROGRAM_STATUS_AR: Record<string, string> = { DRAFT: "مسوّدة", ACTIVE: "نشط", PAUSED: "موقوف", ENDED: "منتهٍ" };
-const COUPON_STATUS_AR: Record<string, string> = { ACTIVE: "نشط", REDEEMED: "مستخدم", VOID: "ملغى" };
+const PROGRAM_STATUS_AR: Record<string, string> = COUPON_PROGRAM_STATUS_LABELS;
+const COUPON_STATUS_AR: Record<string, string> = COUPON_VOUCHER_STATUS_LABELS;
 
 const PROGRAM_STATUS_CLASSES: Record<string, string> = {
   DRAFT: "bg-muted text-muted-foreground border-border",

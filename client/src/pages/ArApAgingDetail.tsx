@@ -16,12 +16,13 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { D, fmtAr } from "@/lib/money";
 import { exportRows } from "@/lib/export";
 import { printReportDoc } from "@/lib/printing/reportDoc";
+import { AGING_SIDE_LABELS } from "@shared/terms";
 
 type Side = "AR" | "AP";
 type Row = RouterOutputs["reports"]["arApAgingDetail"]["rows"][number];
 
 
-const SIDE_LABEL: Record<Side, string> = { AR: "ذمم مدينة (لنا عليهم)", AP: "ذمم دائنة (لهم علينا)" };
+const SIDE_LABEL: Record<Side, string> = AGING_SIDE_LABELS;
 
 const BUCKET_CLS: Record<string, string> = {
   "0-30": "badge-status-active",

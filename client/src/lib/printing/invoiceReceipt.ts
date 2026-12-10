@@ -1,4 +1,5 @@
 import { fmtDate, fmtDateTime, fmtTime, type DateInput } from "@/lib/date";
+import { governorateById } from "@shared/governorates";
 import { D, round2 } from "@/lib/money";
 import { paymentMethodLabel } from "@/lib/paymentMethod";
 import type { ReceiptBrowserData } from "./print";
@@ -22,6 +23,12 @@ export interface InvoiceReceiptSource {
   invoiceNumber: string;
   invoiceDate: DateInput;
   customerName?: string | null;
+  customerPhone?: string | null;
+  customerAddress?: string | null;
+  recipientName?: string | null;
+  recipientPhone?: string | null;
+  deliveryAddress?: string | null;
+  deliveryGovernorate?: string | null;
   salespersonName?: string | null;
   /** G3 (١١/٨): رقم الوردية التي أُنشئت عليها الفاتورة — يُطبع في ترويسة إيصال إعادة الطباعة
    *  ليوثّق أصل المعاملة (invoices.shiftId). */
@@ -144,7 +151,7 @@ export function invoiceToReceipt(d: InvoiceReceiptSource): ReceiptBrowserData {
   const paymentMethodDisplay = d.paymentMethod
     ? paymentMethodLabel(d.paymentMethod)
     : (isCod && combinedRemaining.gt(0))
-      ? "دفع عند الاستلام (COD)"
+      ? "الدفع عند الاستلام"
       : null;
 
   const derivedLegs = d.paymentLegs && d.paymentLegs.length > 0
@@ -224,13 +231,28 @@ export function invoiceToReceipt(d: InvoiceReceiptSource): ReceiptBrowserData {
       ? null
       : trimmedNotes;
 
+  const govName = d.deliveryGovernorate?.trim()
+    ? (governorateById(d.deliveryGovernorate.trim())?.name ?? d.deliveryGovernorate.trim())
+    : "";
+  const rawAddr = d.deliveryAddress?.trim() || d.customerAddress?.trim() || "";
+  const resolvedAddress =
+    govName && rawAddr && !rawAddr.includes(govName)
+      ? `${govName} — ${rawAddr}`
+      : rawAddr || govName || null;
+  const resolvedPhone =
+    d.recipientPhone?.trim() || d.customerPhone?.trim() || null;
+  const resolvedCustomerName =
+    d.customerName?.trim() || d.recipientName?.trim() || null;
+
   return {
     receiptNumber: d.invoiceNumber,
     ...(d.id != null ? { invoiceId: d.id } : {}),
     date: fmtDate(d.invoiceDate),
     time: fmtTime(d.invoiceDate),
     cashierName: d.salespersonName ?? null,
-    customerName: d.customerName ?? null,
+    customerName: resolvedCustomerName,
+    ...(resolvedPhone ? { customerPhone: resolvedPhone } : {}),
+    ...(resolvedAddress ? { customerAddress: resolvedAddress } : {}),
     shiftId: d.shiftId ?? null,
     workOrderNumber: resolvedWoNumber,
     notes: dedupedNotes,
@@ -264,9 +286,17 @@ export function invoiceToReceipt(d: InvoiceReceiptSource): ReceiptBrowserData {
           : null,
       approvedAt: d.correctionAudit.reviewedAt ? fmtDateTime(d.correctionAudit.reviewedAt) : null,
     } : null,
-    delivery: d.courierName && D(d.courierFee ?? 0).gt(0) && d.consignmentStatus !== "CANCELLED"
-      ? { partyName: d.courierName, fee: d.courierFee ?? "0", feeCollection: d.courierFeeCollection ?? "COURIER" }
-      : null,
+    delivery:
+      d.courierName &&
+      d.consignmentStatus !== "CANCELLED" &&
+      (D(d.courierFee ?? 0).gt(0) || d.deliveryFree === true || Boolean(resolvedAddress))
+        ? {
+            partyName: d.courierName,
+            fee: d.courierFee ?? "0",
+            feeCollection: d.courierFeeCollection ?? "COURIER",
+            ...(resolvedAddress ? { address: resolvedAddress } : {}),
+          }
+        : null,
     promoSummary: deriveInvoicePromoSummary(d),
     bounceBackCoupon: d.bounceBackCoupon ?? null,
     extraCharges: normalizedExtra,

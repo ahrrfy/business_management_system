@@ -24,15 +24,9 @@ import { invoiceStatusBadgeVariant, invoiceStatusLabel } from "@shared/invoiceSt
 import { orderStatusBadgeVariant, orderStatusLabel } from "@shared/onlineOrderStatus";
 import { workOrderStatusLabel } from "@shared/workOrderStatus";
 import { purchaseOrderStatusLabel } from "@shared/purchaseOrderEventType";
+import { CONSIGNMENT_VERIFICATION_STATUS_LABELS } from "@shared/terms";
 
-const CONSIGNMENT_STATUS_AR: Record<string, string> = {
-  PENDING: "قيد الاعداد",
-  DISPATCHED: "قيد التوصيل",
-  DELIVERED: "تم التسليم",
-  SETTLED: "مسواة ماليا",
-  RETURNED: "مرتجعة",
-  CANCELLED: "ملغاة",
-};
+const CONSIGNMENT_STATUS_AR: Record<string, string> = CONSIGNMENT_VERIFICATION_STATUS_LABELS;
 
 function getDocumentStatusBadge(docType?: string, status?: string | null) {
   if (!status) return null;

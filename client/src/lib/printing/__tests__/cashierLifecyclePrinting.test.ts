@@ -148,9 +148,9 @@ describe("Cashier Lifecycle Thermal 80mm & Shipping Label Suite", () => {
       }),
     );
 
-    expect(cancelAssignHtml).toContain("محضر إلغاء إسناد شحنة");
+    expect(cancelAssignHtml).toContain("محضر إلغاء إسناد طرد");
     expect(cancelAssignHtml).toContain("لا يلغي الفاتورة ولا يرد نقداً للعميل");
-    expect(declareReturnHtml).toContain("محضر إعلان رجوع شحنة");
+    expect(declareReturnHtml).toContain("محضر إعلان رجوع طرد");
     expect(declareReturnHtml).toContain("بانتظار الاستلام والفحص المادي");
   });
 
@@ -241,7 +241,8 @@ describe("Cashier Lifecycle Thermal 80mm & Shipping Label Suite", () => {
 
     expect(res.ok).toBe(true);
     expect(writtenHtml).toContain("AE-709");
-    expect(writtenHtml).toContain("PREPAID");
+    expect(writtenHtml).toContain("مدفوع مسبقا");
+    expect(writtenHtml).not.toContain("PREPAID");
     expect(writtenHtml).toContain("لا يُحصَّل أي مبلغ نقدي من المستلم");
   });
 

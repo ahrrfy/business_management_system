@@ -34,7 +34,7 @@ export const CHARITY_PAYMENT_METHOD_TERMS: Record<CharityPaymentMethodCode, Term
   CASH: {
     compact: "نقدي",
     prose: "صرفٌ نقديّ من الخزينة",
-    tooltip: "صرف نقدي موثق بسند صرف رسمي من الخزينة المركزية أو صندوق الفرع.",
+    tooltip: "صرف نقدي موثق بسند صرف رسمي من الخزينة المركزية أو خزينة الفرع.",
   },
   TRANSFER: {
     compact: "حوالة مصرفية",

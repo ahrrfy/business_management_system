@@ -48,6 +48,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearch } from "wouter";
 import { ACTION_LABELS } from "@shared/actionLabels";
+import { SHIFT_STATION_TYPE_LABELS, SHIFT_STATUS_LABELS } from "@shared/terms";
 
 /* ═══════════ سجلّ الورديات + إعادة طباعة Z-report ═══════════
    يستهلك shifts.list (branch-scoped): ورديات الكاشير مع فُتحت/أُغلقت/المتوقع/المعدود/الفرق.
@@ -58,19 +59,12 @@ const PAGE = 50;
 const selectCls =
   "h-8 rounded-md border border-input bg-transparent px-3 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
 
-const STATUS_LABEL: Record<string, string> = {
-  OPEN: "مفتوحة",
-  CLOSED: "مغلقة",
-};
+const STATUS_LABEL: Record<string, string> = SHIFT_STATUS_LABELS;
 const STATUS_CLS: Record<string, string> = {
   OPEN: "badge-status-pending",
   CLOSED: "badge-status-active",
 };
-const SHIFT_TYPE_LABEL: Record<string, string> = {
-  RETAIL: "تجزئة",
-  RECEPTION: "خدمة العملاء",
-  PRINT_SERVICES: "خدمات طباعة",
-};
+const SHIFT_TYPE_LABEL: Record<string, string> = SHIFT_STATION_TYPE_LABELS;
 
 const fmtDT = (d: string | number | Date | null | undefined) => fmtDateTime(d);
 

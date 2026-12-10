@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "../../shared/errors";
 import { assertOperationAuthorityTx } from "./authorization/operationAuthority";
-import { and, asc, desc, eq, gt, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, like, lt, or, sql } from "drizzle-orm";
+import { digitalIntentSettlements } from "../../drizzle/digitalSettlementSchema";
 import {
   accountingEntries,
   branches,
@@ -41,7 +43,9 @@ import {
   type PostingSourceComponents,
 } from "./accounting/postingEngine";
 import {
+  assertApprovedTreasuryOutAvailable,
   assertCashOutAvailable,
+  authorizeExternalTreasuryDisbursement,
   lockCashSourceForUpdate,
 } from "./cash/cashAvailability";
 import { buildDailyCashEvidenceTx } from "./cashDailyReconciliationService";
@@ -925,6 +929,14 @@ async function lockDecisionSourceTx(tx: Tx, candidate: typeof cashVarianceCases.
   }
 }
 
+async function insertVarianceReceiptTx(
+  tx: Tx,
+  values: typeof receipts.$inferInsert,
+): Promise<number> {
+  const inserted = await tx.insert(receipts).values(values);
+  return extractInsertId(inserted);
+}
+
 export async function approveCashVarianceCase(
   input: DecideCashVarianceInput,
   actor: Actor,
@@ -1116,7 +1128,7 @@ export async function approveCashVarianceCase(
         operation: "تسوية عجز نقد معتمدة",
       });
     }
-    const adjustmentInsert = await tx.insert(receipts).values({
+    const adjustmentReceiptId = await insertVarianceReceiptTx(tx, {
       branchId: Number(row.branchId),
       direction: plan.direction,
       amount: plan.adjustmentAmount,
@@ -1137,7 +1149,6 @@ export async function approveCashVarianceCase(
       internalNote: `المصدر ${row.sourceReference}؛ الدليل ${row.evidenceReference}`,
       createdBy: Number(row.proposedByUserId),
     });
-    const adjustmentReceiptId = extractInsertId(adjustmentInsert);
 
     // LOCK ORDER 6/6: posting is last; any period/journal failure rolls back every prior write.
     const postingIntent = createPostingIntent(
@@ -1600,4 +1611,487 @@ export async function listCashVarianceResponsibleUsers(branchId: number, actor: 
       .orderBy(users.name, users.id)
       .limit(500);
   }, { gate: "NONE" });
+}
+
+export type VarianceSurplusSettlementAction =
+  | "REFUND_TO_CLAIMANT"
+  | "RECLASSIFY_TO_REVENUE";
+
+export interface SettleCashVarianceSurplusInput {
+  sourceKind: "CASE" | "SHIFT";
+  sourceId: number;
+  action: VarianceSurplusSettlementAction;
+  amount?: string | null;
+  claimantName?: string | null;
+  reason: string;
+  clientRequestId: string;
+}
+
+export async function settleCashVarianceSurplus(
+  input: SettleCashVarianceSurplusInput,
+  actor: Actor,
+  auditCtx: AuditMetadata = { userId: actor.userId, branchId: actor.branchId },
+) {
+  if (!Number.isInteger(input.sourceId) || input.sourceId <= 0) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "معرّف مصدر فائض النقد غير صالح",
+        why: `القيمة الممررة (${String(input.sourceId)}) ليست معرّفاً رقمياً موجباً`,
+        doThis: "اختر قضية فرق نقد أو وردية مغلقة صحيحة من قائمة الفروقات ثم أعد المحاولة",
+      }),
+    });
+  }
+  const reason = normalizeRequiredText(
+    input.reason,
+    "سبب تسوية فائض النقد",
+    10,
+    500,
+  );
+  const clientRequestId = normalizeRequiredText(
+    input.clientRequestId,
+    "معرّف طلب تسوية الفائض",
+    3,
+    128,
+  );
+  const claimantName =
+    input.action === "REFUND_TO_CLAIMANT"
+      ? normalizeRequiredText(
+          input.claimantName ?? "",
+          "اسم المطالب بفائض النقد",
+          2,
+          120,
+        )
+      : input.claimantName?.trim() || null;
+  const settleDedupeKey = `VARIANCE_SURPLUS_SETTLE:${input.sourceKind}:${input.sourceId}:${clientRequestId}`;
+  const revenueDedupeKey = `VARIANCE_SURPLUS_REVENUE:${input.sourceKind}:${input.sourceId}:${clientRequestId}`;
+
+  return withTx(async (tx) => {
+    let branchId = 0;
+    let sourceLabel = "";
+    if (input.sourceKind === "CASE") {
+      const [candidate] = await tx
+        .select({
+          id: cashVarianceCases.id,
+          branchId: cashVarianceCases.branchId,
+          sourceReference: cashVarianceCases.sourceReference,
+        })
+        .from(cashVarianceCases)
+        .where(eq(cashVarianceCases.id, input.sourceId))
+        .limit(1);
+      if (!candidate) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: appErrorMessage({
+            what: "حالة فرق النقد غير موجودة",
+            why: `لم يُعثر على قضية فرق نقد بالمعرّف #${input.sourceId}`,
+            doThis: "حدّث قائمة فروقات الخزينة وتحقق من رقم القضية قبل تنفيذ التسوية",
+          }),
+        });
+      }
+      branchId = Number(candidate.branchId);
+      sourceLabel = `قضية فرق نقد #${candidate.id} (${candidate.sourceReference})`;
+    } else {
+      const [candidate] = await tx
+        .select({
+          id: shifts.id,
+          branchId: shifts.branchId,
+        })
+        .from(shifts)
+        .where(eq(shifts.id, input.sourceId))
+        .limit(1);
+      if (!candidate) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: appErrorMessage({
+            what: "الوردية غير موجودة",
+            why: `لم يُعثر على وردية بالمعرّف #${input.sourceId}`,
+            doThis: "تحقق من رقم الوردية المغلقة في سجل الورديات ثم أعد المحاولة",
+          }),
+        });
+      }
+      branchId = Number(candidate.branchId);
+      sourceLabel = `فائض وردية #${candidate.id}`;
+    }
+
+    assertBranchScope(actor, branchId);
+
+    // اعتماد المالك النشط الإلزامي وقفل خزينة الفرع أولاً (احترام ترتيب الأقفال المركزي).
+    const treasuryApproval = await authorizeExternalTreasuryDisbursement(tx, {
+      branchIds: [branchId],
+      makerUserIds: [],
+      actor,
+      operation:
+        input.action === "REFUND_TO_CLAIMANT"
+          ? "رد فائض نقد معلق لصاحبه المطالب"
+          : "ترحيل فائض نقد غير مطالب به إلى إيرادات أخرى",
+    });
+
+    // فحص الإعادة بنفس clientRequestId قبل أي قيد جديد.
+    const [existingSettle] = await tx
+      .select()
+      .from(accountingEntries)
+      .where(eq(accountingEntries.dedupeKey, settleDedupeKey))
+      .limit(1);
+    if (existingSettle) {
+      const [existingRevenue] =
+        input.action === "RECLASSIFY_TO_REVENUE"
+          ? await tx
+              .select()
+              .from(accountingEntries)
+              .where(eq(accountingEntries.dedupeKey, revenueDedupeKey))
+              .limit(1)
+          : [undefined];
+      if (
+        (input.action === "RECLASSIFY_TO_REVENUE" && !existingRevenue) ||
+        (input.amount != null &&
+          !money(existingSettle.amount).eq(money(input.amount)))
+      ) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "معرّف طلب تسوية الفائض مستعمل لعملية مختلفة",
+            why: "وصل طلب بمعرّف عملية مسجل سابقاً ولكن بنوع إجراء أو مبلغ مغاير",
+            doThis: "أعد فتح نافذة التسوية لتوليد طلب جديد وتحقق من سجل القيود قبل الإرسال",
+          }),
+        });
+      }
+      return {
+        sourceKind: input.sourceKind,
+        sourceId: input.sourceId,
+        action: input.action,
+        settledAmount: toDbMoney(money(existingSettle.amount)),
+        remainingSurplus: "0.00",
+        outReceiptId:
+          existingSettle.receiptId != null
+            ? Number(existingSettle.receiptId)
+            : null,
+        inReceiptId:
+          existingRevenue?.receiptId != null
+            ? Number(existingRevenue.receiptId)
+            : null,
+        settlementEntryId: Number(existingSettle.id),
+        revenueEntryId:
+          existingRevenue?.id != null ? Number(existingRevenue.id) : null,
+        idempotent: true,
+      };
+    }
+
+    let originalSurplus = money(0);
+    let varianceReceiptId: number | null = null;
+
+    if (input.sourceKind === "CASE") {
+      const [lockedCase] = await tx
+        .select()
+        .from(cashVarianceCases)
+        .where(eq(cashVarianceCases.id, input.sourceId))
+        .for("update")
+        .limit(1);
+      const latest = await latestEventTx(tx, input.sourceId, true);
+      if (
+        !lockedCase ||
+        !latest ||
+        latest.eventType !== "APPROVED" ||
+        latest.counterAccountRole !== "OTHER_LIABILITY"
+      ) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "لا يوجد فائض نقد معتمد كالتزام في هذه القضية لتسويته",
+            why: `القضية #${input.sourceId} إما غير معتمدة بعد أو لم تُرحَّل إلى حساب الأمانات المعلقة`,
+            doThis: "اعتمد قضية الفائض أولاً كالتزام معلق قبل رد الفائض أو ترحيله للإيرادات",
+          }),
+        });
+      }
+      originalSurplus = money(
+        String(latest.resolvedVariance ?? lockedCase.variance ?? 0),
+      );
+      varianceReceiptId =
+        latest.adjustmentReceiptId != null
+          ? Number(latest.adjustmentReceiptId)
+          : null;
+    } else {
+      const [lockedShift] = await tx
+        .select()
+        .from(shifts)
+        .where(eq(shifts.id, input.sourceId))
+        .for("update")
+        .limit(1);
+      if (!lockedShift || lockedShift.status !== "CLOSED") {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "لا يمكن تسوية فائض وردية قبل إغلاقها وتسليم نقدها للخزينة",
+            why: `الوردية #${input.sourceId} ما تزال مفتوحة ولم يُحسم جرد درجها بعد`,
+            doThis: "أغلق الوردية واستلم نقدها في الخزينة أولاً ثم نفّذ تسوية الفائض",
+          }),
+        });
+      }
+      const [surplusEntry] = await tx
+        .select()
+        .from(accountingEntries)
+        .where(
+          eq(
+            accountingEntries.dedupeKey,
+            `SHIFT_VARIANCE_SURPLUS:${input.sourceId}`,
+          ),
+        )
+        .for("update")
+        .limit(1);
+      if (!surplusEntry || !money(surplusEntry.amount).gt(0)) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "لا يوجد فائض أمانات مسجل لهذه الوردية",
+            why: `لم يُسجَّل قيد فائض موجب للوردية #${input.sourceId} عند الإغلاق`,
+            doThis: "راجع تقرير إغلاق الوردية للتحقق من وجود فائض نقدي فعلي",
+          }),
+        });
+      }
+      originalSurplus = money(surplusEntry.amount);
+      varianceReceiptId =
+        surplusEntry.receiptId != null ? Number(surplusEntry.receiptId) : null;
+    }
+
+    if (!originalSurplus.gt(0)) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "قيمة فائض النقد غير صالحة للتسوية",
+          why: `إجمالي الفائض المسجل (${toDbMoney(originalSurplus)}) ليس موجباً`,
+          doThis: "تأكد من اختيار سجل فائض نقدي موجب لا حالة عجز",
+        }),
+      });
+    }
+
+    let digitalRecovered = money(0);
+    if (varianceReceiptId != null) {
+      const digitalRows = await tx
+        .select({ capturedAmount: digitalIntentSettlements.capturedAmount })
+        .from(digitalIntentSettlements)
+        .where(
+          and(
+            eq(digitalIntentSettlements.collectionReceiptId, varianceReceiptId),
+            eq(digitalIntentSettlements.status, "COMPLETED"),
+          ),
+        )
+        .for("update");
+      for (const d of digitalRows) {
+        digitalRecovered = digitalRecovered.add(money(d.capturedAmount ?? 0));
+      }
+    }
+
+    const priorSettlements = await tx
+      .select({ amount: accountingEntries.amount })
+      .from(accountingEntries)
+      .where(
+        like(
+          accountingEntries.dedupeKey,
+          `VARIANCE_SURPLUS_SETTLE:${input.sourceKind}:${input.sourceId}:%`,
+        ),
+      )
+      .for("update");
+    let previouslySettled = money(0);
+    for (const s of priorSettlements) {
+      previouslySettled = previouslySettled.add(money(s.amount ?? 0));
+    }
+
+    const remainingSurplus = originalSurplus
+      .sub(digitalRecovered)
+      .sub(previouslySettled);
+    if (!remainingSurplus.gt(0)) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تمت تسوية كامل فائض النقد المعلق مسبقاً",
+          why: `الفائض الأصلي (${toDbMoney(originalSurplus)}) استُنفد بالكامل بالتسويات السابقة`,
+          doThis: "راجع دفتر القيود للتحقق من إيصال رد الفائض أو قيد ترحيله للإيرادات",
+        }),
+      });
+    }
+
+    const settleAmount =
+      input.amount != null && String(input.amount).trim() !== ""
+        ? money(input.amount)
+        : remainingSurplus;
+    if (!settleAmount.isFinite() || !settleAmount.gt(0)) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "مبلغ تسوية الفائض يجب أن يكون موجباً",
+          why: `المبلغ المدخل (${String(input.amount)}) صفر أو سالب أو غير رقمي`,
+          doThis: "أدخل مبلغاً موجباً لا يتجاوز الفائض المتبقي أو اتركه فارغاً لتسوية المتبقي كاملاً",
+        }),
+      });
+    }
+    if (settleAmount.gt(remainingSurplus)) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "مبلغ التسوية يتجاوز الفائض المتبقي غير المسوّى",
+          why: `المبلغ المطلوب (${toDbMoney(settleAmount)}) أكبر من الرصيد المعلق المتاح (${toDbMoney(remainingSurplus)})`,
+          doThis: `خفّض مبلغ التسوية ليكون بحد أقصى ${toDbMoney(remainingSurplus)} د.ع`,
+        }),
+      });
+    }
+
+    const now = new Date();
+    const voucherDay = new Date(`${todayUtcDate()}T00:00:00.000Z`);
+    const refTag = `${input.sourceKind === "CASE" ? "C" : "S"}${input.sourceId}-${createHash("sha256").update(clientRequestId).digest("hex").slice(0, 8).toUpperCase()}`;
+
+    let inReceiptId: number | null = null;
+    let revenueEntryId: number | null = null;
+
+    if (input.action === "REFUND_TO_CLAIMANT") {
+      await assertApprovedTreasuryOutAvailable(
+        tx,
+        {
+          branchId,
+          amount: toDbMoney(settleAmount),
+          operation: "رد فائض نقد معلق لصاحبه المطالب",
+        },
+        treasuryApproval,
+      );
+    } else {
+      // ترحيل الفائض غير المطالب به لإيرادات أخرى عبر ساق قبض خزينة متوازنة مع ساق تصفية الالتزام
+      // ليبقى رصيد الخزينة المادي ثابتاً تماماً ويُصفَّر التزام OTHER_LIABILITY لصالح OTHER_REVENUE.
+      inReceiptId = await insertVarianceReceiptTx(tx, {
+        branchId,
+        shiftId: null,
+        direction: "IN",
+        amount: toDbMoney(settleAmount),
+        paymentMethod: "CASH",
+        cashBucket: "TREASURY",
+        referenceNumber: `VSS-IN-${refTag}`,
+        status: "COMPLETED",
+        approvalStatus: "APPROVED",
+        approvedBy: treasuryApproval.approverId,
+        approvedAt: now,
+        voucherDate: voucherDay,
+        createdAt: now,
+        partyType: "OTHER",
+        counterpartyName: null,
+        description: `ترحيل فائض نقد غير مطالب به لإيرادات أخرى (${sourceLabel}) — ${reason}`,
+        internalNote: `تسوية فائض ${input.sourceKind}#${input.sourceId}`,
+        createdBy: actor.userId,
+      });
+      const revComponents: PostingSourceComponents = {
+        roleDebits: { TREASURY_CASH: toDbMoney(settleAmount) },
+        roleCredits: { OTHER_REVENUE: toDbMoney(settleAmount) },
+      };
+      revenueEntryId = await postEntry(tx, {
+        entryType: "PAYMENT_IN",
+        postingIntent: createPostingIntent(
+          "PAYMENT_IN_OTHER",
+          "PAYMENT_IN",
+          [
+            debitLine("TREASURY_CASH", settleAmount),
+            creditLine("OTHER_REVENUE", settleAmount),
+          ],
+          revComponents,
+        ),
+        postingSourceComponents: revComponents,
+        branchId,
+        receiptId: inReceiptId,
+        amount: settleAmount,
+        revenue: settleAmount,
+        cost: money(0),
+        profit: settleAmount,
+        paymentMethod: "CASH",
+        dedupeKey: revenueDedupeKey,
+        createdBy: actor.userId,
+        notes: `إثبات إيرادات أخرى من فائض نقد غير مطالب به (${sourceLabel}): ${reason}`,
+      });
+    }
+
+    const outReceiptId = await insertVarianceReceiptTx(tx, {
+      branchId,
+      shiftId: null,
+      direction: "OUT",
+      amount: toDbMoney(settleAmount),
+      paymentMethod: "CASH",
+      cashBucket: "TREASURY",
+      referenceNumber:
+        input.action === "REFUND_TO_CLAIMANT"
+          ? `VSS-REF-${refTag}`
+          : `VSS-OUT-${refTag}`,
+      status: "COMPLETED",
+      approvalStatus: "APPROVED",
+      approvedBy: treasuryApproval.approverId,
+      approvedAt: now,
+      voucherDate: voucherDay,
+      createdAt: now,
+      partyType: "OTHER",
+      counterpartyName: claimantName,
+      description:
+        input.action === "REFUND_TO_CLAIMANT"
+          ? `رد فائض نقد معلق للمطالب (${claimantName}) — ${sourceLabel} — ${reason}`
+          : `تصفية التزام فائض نقد غير مطالب به مقابل إيرادات أخرى (${sourceLabel}) — ${reason}`,
+      internalNote: `تسوية فائض ${input.sourceKind}#${input.sourceId}`,
+      createdBy: actor.userId,
+    });
+    const settleComponents: PostingSourceComponents = {
+      roleDebits: { OTHER_LIABILITY: toDbMoney(settleAmount) },
+      roleCredits: { TREASURY_CASH: toDbMoney(settleAmount) },
+    };
+    const settlementEntryId = await postEntry(tx, {
+      entryType: "PAYMENT_OUT",
+      postingIntent: createPostingIntent(
+        "PAYMENT_OUT_OTHER",
+        "PAYMENT_OUT",
+        [
+          debitLine("OTHER_LIABILITY", settleAmount),
+          creditLine("TREASURY_CASH", settleAmount),
+        ],
+        settleComponents,
+      ),
+      postingSourceComponents: settleComponents,
+      branchId,
+      receiptId: outReceiptId,
+      amount: settleAmount,
+      revenue: money(0),
+      cost: money(0),
+      profit: money(0),
+      paymentMethod: "CASH",
+      dedupeKey: settleDedupeKey,
+      createdBy: actor.userId,
+      notes:
+        input.action === "REFUND_TO_CLAIMANT"
+          ? `رد فائض نقد معلق للمطالب ${claimantName} (${sourceLabel}): ${reason}`
+          : `إقفال التزام فائض نقد غير مطالب به (${sourceLabel}): ${reason}`,
+    });
+
+    const remainingAfter = remainingSurplus.sub(settleAmount);
+    await logAuditTx(tx, auditCtx, {
+      action: "treasury.cash_variance.settle_surplus",
+      entityType:
+        input.sourceKind === "CASE" ? "cash_variance_case" : "shift",
+      entityId: input.sourceId,
+      branchId,
+      newValue: {
+        action: input.action,
+        settledAmount: toDbMoney(settleAmount),
+        remainingSurplus: toDbMoney(remainingAfter),
+        claimantName,
+        reason,
+        outReceiptId,
+        inReceiptId,
+        settlementEntryId,
+        revenueEntryId,
+      },
+    });
+
+    return {
+      sourceKind: input.sourceKind,
+      sourceId: input.sourceId,
+      action: input.action,
+      settledAmount: toDbMoney(settleAmount),
+      remainingSurplus: toDbMoney(remainingAfter),
+      outReceiptId,
+      inReceiptId,
+      settlementEntryId,
+      revenueEntryId,
+      idempotent: false,
+    };
+  });
 }

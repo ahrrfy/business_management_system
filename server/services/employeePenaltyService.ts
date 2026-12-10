@@ -18,6 +18,7 @@ import { getDb, type Tx } from "../db";
 import { extractInsertId } from "../lib/insertId";
 import { withTx, type MaybeScopedActor } from "./tx";
 import { money, round2, toDbMoney } from "./money";
+import { nextCounterValue } from "./numbering";
 import { logAuditTx } from "./auditService";
 import {
   checkIdempotency,
@@ -95,29 +96,43 @@ async function lockPenaltyPeriodGateTx(tx: Tx): Promise<void> {
   await lockFinancialPostingGate(tx);
 }
 
-async function generateNextPenaltyDecisionNumberTx(
+export async function generateNextPenaltyDecisionNumberTx(
   tx: Tx,
   decisionDate: string,
 ): Promise<string> {
   const yyyymm = decisionDate.slice(0, 7).replace("-", "");
   const prefix = `PEN-${yyyymm}-`;
-  // Current read (`for("share")`) under Step 5 `payrollLegalSettings(id=1) FOR UPDATE`
-  // guarantees visibility of committed rows from prior serialized transactions even under REPEATABLE READ.
-  const rows = await tx
-    .select({ decisionNumber: employeePenalties.decisionNumber })
-    .from(employeePenalties)
-    .where(sql`${employeePenalties.decisionNumber} LIKE ${`${prefix}%`}`)
-    .for("share");
+  const prefixLen = prefix.length;
+  const suffixExpr = sql`SUBSTRING(${employeePenalties.decisionNumber}, ${prefixLen + 1})`;
+  const rows: Array<{ maxSeq?: unknown; decisionNumber?: string | null }> =
+    await (tx as any)
+      .select({
+        maxSeq: sql<number>`COALESCE(MAX(CASE WHEN ${suffixExpr} REGEXP '^[0-9]+$' THEN CAST(${suffixExpr} AS UNSIGNED) ELSE 0 END), 0)`,
+      })
+      .from(employeePenalties)
+      .where(sql`${employeePenalties.decisionNumber} LIKE ${`${prefix}%`}`);
   let maxSeq = 0;
   const re = new RegExp(`^PEN-${yyyymm}-(\\d+)$`);
-  for (const row of rows) {
-    const match = re.exec(String(row.decisionNumber ?? "").trim());
-    if (match) {
-      const n = Number(match[1]);
-      if (Number.isInteger(n) && n > maxSeq) maxSeq = n;
+  for (const row of rows ?? []) {
+    if (row && "maxSeq" in row && row.maxSeq != null) {
+      const parsedMax = Number(row.maxSeq);
+      if (Number.isSafeInteger(parsedMax) && parsedMax > maxSeq) {
+        maxSeq = parsedMax;
+      }
+    } else if (row?.decisionNumber != null) {
+      const match = re.exec(String(row.decisionNumber).trim());
+      if (match) {
+        const n = Number(match[1]);
+        if (Number.isInteger(n) && n > maxSeq) maxSeq = n;
+      }
     }
   }
-  return `${prefix}${String(maxSeq + 1).padStart(4, "0")}`;
+  const nextSeq = await nextCounterValue(
+    tx,
+    `employee_penalty:${yyyymm}`,
+    maxSeq,
+  );
+  return `${prefix}${String(nextSeq).padStart(4, "0")}`;
 }
 
 function auditObject(value: unknown): Record<string, unknown> | null {

@@ -174,7 +174,7 @@ export const storefrontRouter = router({
     }))
     .mutation(({ input }) => deleteMyStorefrontAccount(input)),
 
-  /** طلب حذف الحساب عبر الويب دون تعداد أرقام العملاء ومع حماية Turnstile عند تفعيلها. */
+  /** طلب حذف الحساب عبر الويب دون تعداد أرقام العملاء ومع حماية التحقق الأمني عند تفعيلها. */
   requestAccountDeletion: storefrontPublicWriteProcedure
     .input(z.object({
       phone: z.string().trim().min(5).max(20),
@@ -188,7 +188,7 @@ export const storefrontRouter = router({
             code: "BAD_REQUEST",
             message: appErrorMessage({
               what: "رمز التحقق الأمني مطلوب",
-              why: "نظام حماية المتجر يتطلب إتمام فحص الأمان Turnstile قبل إرسال طلب حذف الحساب",
+              why: "نظام حماية المتجر يتطلب إتمام التحقق الأمني قبل إرسال طلب حذف الحساب",
               doThis: "أعد تحميل الصفحة وأكمل اختبار الأمان ثم أعد إرسال الطلب",
             }),
           });
@@ -203,14 +203,40 @@ export const storefrontRouter = router({
       });
     }),
 
-  /** رفع مرفق تخصيص (شعار العميل أو معاينة الإنتاج) مع فحص الترويسة الثنائية وحدّ 2MB. */
+  /** رفع مرفق تخصيص (شعار العميل أو معاينة الإنتاج) مع فحص الترويسة الثنائية وحدّ 2MB وحصة لكل IP. */
   uploadCustomizationAsset: storefrontPublicWriteProcedure
     .input(z.object({
       kind: z.enum(["LOGO", "PREVIEW"]),
       mimeType: z.enum(["image/png", "image/jpeg", "image/webp"]),
       dataBase64: z.string().min(16).max(MAX_CUSTOMIZATION_BASE64_CHARS),
+      turnstileToken: z.string().trim().min(1).max(STOREFRONT_TURNSTILE_TOKEN_MAX_LENGTH).nullish(),
     }))
-    .mutation(({ input }) => uploadStorefrontCustomizationAsset(input)),
+    .mutation(async ({ input, ctx }) => {
+      const uploadTurnstileRequired = process.env.STOREFRONT_UPLOAD_TURNSTILE_REQUIRED === "1";
+      const turnstileEnabled = process.env.STOREFRONT_TURNSTILE_ENABLED === "1";
+      if (uploadTurnstileRequired) {
+        if (!input.turnstileToken) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: "رمز التحقق الأمني مطلوب",
+              why: "نظام حماية المتجر يتطلب إتمام التحقق الأمني قبل رفع مرفق التخصيص",
+              doThis: "أكمل التحقق الأمني ثم أعد رفع المرفق",
+            }),
+          });
+        }
+        await verifyStorefrontTurnstile(input.turnstileToken, { allowWhenOrderingDisabled: true });
+      } else if (input.turnstileToken && turnstileEnabled) {
+        await verifyStorefrontTurnstile(input.turnstileToken, { allowWhenOrderingDisabled: true });
+      }
+      const requestedIp = ctx.req.ip || ctx.req.socket?.remoteAddress || null;
+      return uploadStorefrontCustomizationAsset({
+        kind: input.kind,
+        mimeType: input.mimeType,
+        dataBase64: input.dataBase64,
+        requestedIp,
+      });
+    }),
 
   /**
    * رصيد الولاء والقسائم الشخصية بعد تحقق الجلسة الموقعة فقط؛ لا تقبل هاتفاً يرسله التطبيق.
@@ -345,7 +371,7 @@ export const storefrontRouter = router({
             code: "BAD_REQUEST",
             message: appErrorMessage({
               what: "رمز التحقق الأمني مطلوب",
-              why: "نظام حماية المتجر يتطلب إتمام فحص الأمان Turnstile قبل إرسال المراجعة",
+              why: "نظام حماية المتجر يتطلب إتمام التحقق الأمني قبل إرسال المراجعة",
               doThis: "أعد تحميل الصفحة وأكمل اختبار الأمان ثم اضغط إرسال",
             }),
           });

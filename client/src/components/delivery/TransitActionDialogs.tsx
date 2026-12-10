@@ -165,7 +165,7 @@ export function StaffConfirmDialog({ row, pending, onCancel, onConfirm }: { row:
         {otpRequired && (
           <div className="mb-3 rounded-xl border border-[var(--sem-info)]/40 bg-[var(--sem-info-bg)] p-2.5">
             <Label htmlFor="handshake-otp-input" className="text-xs font-bold text-foreground">
-              رمز تسليم العميل السري (Handshake OTP - الزامي لطلبات المتجر)
+              رمز استلام الطلب (إلزامي لطلبات المتجر)
             </Label>
             <Input
               id="handshake-otp-input"

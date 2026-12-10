@@ -1,4 +1,8 @@
 import { canLifecycleOperation } from "@/lib/lifecycleOperationAccess";
+import {
+  PURCHASE_REQUISITION_STATUS_LABELS,
+  WORK_PRIORITY_FEMININE_LABELS,
+} from "@shared/terms";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "wouter";
 import type { ColumnDef } from "@tanstack/react-table";
@@ -69,22 +73,9 @@ const EMPTY_DRAFT: Draft = {
   items: [],
 };
 
-const STATUS_LABEL: Record<string, string> = {
-  DRAFT: "مسودة",
-  SUBMITTED: "مرسل للاعتماد",
-  APPROVED: "معتمد",
-  PARTIALLY_ORDERED: "مرتبط جزئياً بأمر",
-  FULLY_ORDERED: "مرتبط بالكامل بأمر",
-  FULFILLED: "مكتمل الاستلام",
-  REJECTED: "مرفوض",
-  CANCELLED: "ملغى",
-};
+const STATUS_LABEL: Record<string, string> = PURCHASE_REQUISITION_STATUS_LABELS;
 
-const PRIORITY_LABEL: Record<string, string> = {
-  LOW: "منخفضة",
-  NORMAL: "عادية",
-  URGENT: "عاجلة",
-};
+const PRIORITY_LABEL: Record<string, string> = WORK_PRIORITY_FEMININE_LABELS;
 
 function dateValue(value: unknown) {
   if (!value) return "";

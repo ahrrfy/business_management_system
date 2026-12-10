@@ -8,6 +8,11 @@ import { D, fmtAr } from "./money";
 import { formatQuantity } from "@shared/quantityFormat";
 import { invoiceStatusLabel, isDeadInvoiceStatus } from "@shared/invoiceStatus";
 import { buildGoogleMapsUrl } from "@shared/geoCoordinates";
+import {
+  PAYMENT_MODE_LABELS,
+  paymentModeLabel,
+  type PaymentModeCode,
+} from "@shared/terms";
 
 const COMPANY_NAME = "المكتبة العربية للطباعة والقرطاسية";
 
@@ -395,11 +400,26 @@ export function buildStorefrontCartMessage(items: StorefrontCartLine[], subtotal
   return L.join("\n");
 }
 
+export const WHATSAPP_PAYMENT_MODE_LABELS = PAYMENT_MODE_LABELS;
+
+export type WhatsAppPaymentMode = PaymentModeCode;
+
+export function whatsappPaymentModeLabel(
+  mode?: WhatsAppPaymentMode | string | null,
+): string {
+  if (!mode) return PAYMENT_MODE_LABELS.COD;
+  return (
+    PAYMENT_MODE_LABELS[mode as PaymentModeCode] ??
+    paymentModeLabel(PAYMENT_MODE_LABELS.COD)
+  );
+}
+
 export interface OnlineOrderFollowupData {
   orderNumber: string;
   customerName?: string | null;
   total: string | number;
   status?: string;
+  paymentMode?: WhatsAppPaymentMode | string | null;
 }
 
 /**
@@ -416,7 +436,7 @@ export function buildOnlineOrderFollowupMessage(d: OnlineOrderFollowupData): str
       : "لتأكيد طلبك وإتمام التوصيل، يرجى الردّ على هذه الرسالة.";
   const L: string[] = [`*بخصوص طلبك #${d.orderNumber}*`, COMPANY_NAME, ""];
   if (d.customerName) L.push(`مرحباً ${d.customerName}،`);
-  L.push(line, "", `الإجمالي (الدفع عند الاستلام): ${fmtMoney(d.total)} د.ع.`, "", "للاستفسار تواصلوا معنا.");
+  L.push(line, "", `الإجمالي (${whatsappPaymentModeLabel(d.paymentMode)}): ${fmtMoney(d.total)} د.ع.`, "", "للاستفسار تواصلوا معنا.");
   return L.join("\n");
 }
 
@@ -589,6 +609,7 @@ export interface CourierAssignmentMessageData {
   deliveryFee?: string | number | null;
   /** COURIER يجمع الأجرة مع COD ⇒ نعرض الإجماليّ صراحةً. غيرها ⇒ COD فقط. */
   feeCollection?: "COURIER" | "COUNTER" | "SHOP" | null;
+  paymentMode?: WhatsAppPaymentMode | string | null;
 }
 
 export function buildCourierAssignmentMessage(d: CourierAssignmentMessageData): string {
@@ -609,7 +630,7 @@ export function buildCourierAssignmentMessage(d: CourierAssignmentMessageData): 
   if (assignMapUrl) L.push(`موقع الخريطة: ${assignMapUrl}`);
   L.push("");
   if (cod > 0) {
-    L.push(`مبلغ التحصيل (COD): ${fmtMoney(cod)} د.ع`);
+    L.push(`مبلغ التحصيل (${WHATSAPP_PAYMENT_MODE_LABELS.COD}): ${fmtMoney(cod)} د.ع`);
     if (feeD > 0) {
       L.push(`أجرة التوصيل: ${fmtMoney(feeD)} د.ع`);
       if (feeCollection === "COURIER") {
@@ -617,7 +638,11 @@ export function buildCourierAssignmentMessage(d: CourierAssignmentMessageData): 
       }
     }
   } else {
-    L.push(`مبلغ التحصيل (البضاعة): مدفوعة مسبقاً بالكامل (0 د.ع)`);
+    L.push(
+      d.paymentMode === "CREDIT"
+        ? `حالة الدفع (${WHATSAPP_PAYMENT_MODE_LABELS.CREDIT}): لا تحصيل للبضاعة عند التسليم (0 د.ع)`
+        : `مبلغ التحصيل (البضاعة): ${WHATSAPP_PAYMENT_MODE_LABELS.PREPAID} بالكامل (0 د.ع)`,
+    );
     if (feeD > 0) {
       L.push(`أجرة التوصيل: ${fmtMoney(feeD)} د.ع`);
       if (feeCollection === "COURIER") {
@@ -772,6 +797,7 @@ export interface CourierUrgentDispatchData {
   codAmount: string | number;
   deliveryFee?: string | number | null;
   feeCollection?: "COURIER" | "COUNTER" | "SHOP" | null;
+  paymentMode?: WhatsAppPaymentMode | string | null;
 }
 
 /** رسالة شحنة عاجلة للمندوب بأولوية قصوى. */
@@ -793,7 +819,13 @@ export function buildCourierUrgentDispatchMessage(d: CourierUrgentDispatchData):
   const urgentMapUrl = buildGoogleMapsUrl(d.latitude, d.longitude);
   if (urgentMapUrl) L.push(`موقع الخريطة: ${urgentMapUrl}`);
   L.push("");
-  L.push(`مبلغ التحصيل (COD): ${fmtMoney(cod)} د.ع`);
+  L.push(
+    cod > 0
+      ? `مبلغ التحصيل (${WHATSAPP_PAYMENT_MODE_LABELS.COD}): ${fmtMoney(cod)} د.ع`
+      : d.paymentMode === "CREDIT"
+        ? `حالة الدفع (${WHATSAPP_PAYMENT_MODE_LABELS.CREDIT}): 0 د.ع`
+        : `مبلغ التحصيل (${WHATSAPP_PAYMENT_MODE_LABELS.PREPAID}): 0 د.ع`,
+  );
   if (feeD > 0) {
     L.push(`أجرة التوصيل: ${fmtMoney(feeD)} د.ع`);
     if (feeCollection === "COURIER") {
@@ -848,7 +880,7 @@ export function buildCourierSettlementReminderMessage(d: CourierSettlementRemind
     "نرجو التكرم بمراجعة قسم الحسابات/الكاشير لتوريد مبالغ الشحنات التي تم تسليمها وإغلاق عهدتها:",
     "",
     `عدد الشحنات قيد التوريد: ${d.openConsignmentsCount}`,
-    `*إجمالي مبالغ التحصيل (COD) المستحقة: ${fmtMoney(d.totalCodAmount)} د.ع*`,
+    `*إجمالي مبالغ التحصيل (${WHATSAPP_PAYMENT_MODE_LABELS.COD}) المستحقة: ${fmtMoney(d.totalCodAmount)} د.ع*`,
     "",
     `شكراً لحرصكم والتزامكم الدائم — ${COMPANY_NAME}`,
   ];

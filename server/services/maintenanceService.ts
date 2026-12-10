@@ -10,7 +10,8 @@ import path from "node:path";
 import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Readable } from "node:stream";
-import { SignJWT, jwtVerify } from "jose";
+import { SignJWT } from "jose";
+import { deriveDomainJwtKey, jwtDomainKid, verifyDomainJwt } from "../auth/jwtKeys";
 import { appErrorMessage } from "../../shared/errors";
 import {
   inspectBackupReadiness, isBackupSqlName, matchesBackupPrefix, parseBackupDatabaseName, readBackupAttempt,
@@ -729,10 +730,12 @@ export class RestoreUploadValidationError extends Error {
   }
 }
 
-function restoreTicketSecret(): Uint8Array {
+const RESTORE_TICKET_SECRET_ERR = "JWT_SECRET is required for restore upload tickets";
+
+function restoreTicketRawSecret(): string {
   const secret = process.env.JWT_SECRET;
-  if (!secret || secret.length < 32) throw new Error("JWT_SECRET is required for restore upload tickets");
-  return new TextEncoder().encode(secret);
+  if (!secret || secret.length < 32) throw new Error(RESTORE_TICKET_SECRET_ERR);
+  return secret;
 }
 
 export function normalizeRestoreFileName(fileName: string): string {
@@ -769,6 +772,7 @@ export async function issueRestoreUploadTicket(input: RestoreUploadTicket): Prom
   if (input.fileSize > MAX_RESTORE_UPLOAD_BYTES) {
     throw new RestoreUploadValidationError("الملف أكبر من الحدّ المسموح (200 م.ب).", 413);
   }
+  const rawSecret = restoreTicketRawSecret();
   return new SignJWT({
     purpose: RESTORE_TICKET_AUDIENCE,
     uid: input.userId,
@@ -777,23 +781,29 @@ export async function issueRestoreUploadTicket(input: RestoreUploadTicket): Prom
     name: fileName,
     size: input.fileSize,
   })
-    .setProtectedHeader({ alg: "HS256", typ: "JWT" })
+    .setProtectedHeader({ alg: "HS256", typ: "JWT", kid: jwtDomainKid("maintenance_restore") })
     .setIssuer(RESTORE_TICKET_ISSUER)
     .setAudience(RESTORE_TICKET_AUDIENCE)
     .setJti(randomUUID())
     .setIssuedAt()
     .setExpirationTime("2m")
-    .sign(restoreTicketSecret());
+    .sign(deriveDomainJwtKey(rawSecret, "maintenance_restore"));
 }
 
 export async function verifyRestoreUploadTicket(token: string): Promise<RestoreUploadTicket | null> {
   try {
-    const { payload } = await jwtVerify(token, restoreTicketSecret(), {
-      algorithms: ["HS256"],
-      issuer: RESTORE_TICKET_ISSUER,
-      audience: RESTORE_TICKET_AUDIENCE,
-      clockTolerance: 5,
-    });
+    restoreTicketRawSecret();
+    const { payload } = await verifyDomainJwt(
+      token,
+      "maintenance_restore",
+      {
+        algorithms: ["HS256"],
+        issuer: RESTORE_TICKET_ISSUER,
+        audience: RESTORE_TICKET_AUDIENCE,
+        clockTolerance: 5,
+      },
+      RESTORE_TICKET_SECRET_ERR,
+    );
     if (payload.purpose !== RESTORE_TICKET_AUDIENCE) return null;
     const ticketId = typeof payload.jti === "string" && /^[0-9a-f-]{36}$/i.test(payload.jti)
       ? payload.jti

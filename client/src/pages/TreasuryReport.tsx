@@ -2,6 +2,7 @@
 // عرض + تصدير Excel + طباعة A4 (ReportShell + PeriodFilter + printReportDoc).
 // ⚠️ أساس نقدي: من المقبوضات/المدفوعات المكتملة (receipts COMPLETED) لا الاستحقاق.
 import { useMemo, useState } from "react";
+import { SHIFT_RECONCILIATION_LABELS, SHIFT_STATION_TYPE_LABELS } from "@shared/terms";
 import { DataTable } from "@/components/data-table/DataTable";
 import type { ColumnDef } from "@tanstack/react-table";
 import { AppSelect } from "@/components/ui/AppSelect";
@@ -25,16 +26,8 @@ const NOTE =
   "أساس نقدي مباشر: من المقبوضات/المدفوعات المكتملة (لا أساس الاستحقاق). الفروقات حسب الورديات المفتوحة في الفترة (تاريخ الفتح). النقد حسب الفرع المحدّد.";
 const selectCls =
   "h-9 rounded-md border border-input bg-transparent px-3 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
-const SHIFT_TYPE_LABEL: Record<string, string> = {
-  RETAIL: "تجزئة",
-  RECEPTION: "استقبال",
-  PRINT_SERVICES: "خدمات طباعة",
-};
-const RECONCILIATION_LABEL: Record<string, string> = {
-  MATCHED: "مطابقة",
-  EXPLAINED: "فرق مفسّر",
-  MANAGER_APPROVED: "معتمدة إدارياً",
-};
+const SHIFT_TYPE_LABEL: Record<string, string> = SHIFT_STATION_TYPE_LABELS;
+const RECONCILIATION_LABEL: Record<string, string> = SHIFT_RECONCILIATION_LABELS;
 
 export default function TreasuryReport() {
   const utils = trpc.useUtils();

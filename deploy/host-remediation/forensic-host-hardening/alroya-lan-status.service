@@ -1,0 +1,29 @@
+[Unit]
+Description=Alroya Isolated Local ERP Readiness Status Screen (:18992)
+After=network.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=alroya-proxy
+Group=alroya-proxy
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+LimitCORE=0
+MemoryMax=128M
+MemorySwapMax=0
+ReadOnlyPaths=-/run/alroya-erp -/run/alroya-ops -/run/alroya-db
+ExecStart=/usr/bin/python3 -I -B /usr/local/libexec/alroya/alroya-lan-status.py
+Restart=always
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

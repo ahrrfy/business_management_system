@@ -147,6 +147,22 @@ function fail(
   throw new TRPCError({ code, message });
 }
 
+async function isSoleActiveOwnerTx(
+  tx: Tx,
+  ownerUserId: number,
+): Promise<boolean> {
+  const activeOwners = await tx
+    .select({ id: users.id })
+    .from(users)
+    .where(and(eq(users.isActive, true), eq(users.isOwner, true)))
+    .for("share")
+    .limit(2);
+  return (
+    activeOwners.length === 1 &&
+    Number(activeOwners[0]?.id) === Number(ownerUserId)
+  );
+}
+
 function normalizeRequest(input: RequestShiftFundingInput) {
   const amount = money(input.amount);
   if (!amount.isFinite() || amount.lte(0)) {
@@ -813,10 +829,15 @@ export async function requestAdditionalShiftFunding(
           fail("إنشاء تمويل إضافي للوردية محصور بحساب مالك نشط", "FORBIDDEN");
         }
         if (Number(shift.userId) === Number(owner.id)) {
-          fail(
-            "لا يجوز لصاحب الوردية تمويل درج نفسه؛ يلزم مالك آخر يسلّمه النقد",
-            "FORBIDDEN",
-          );
+          const allowSoleOwnerTreasuryFunding =
+            input.sourceKind === "TREASURY" &&
+            (await isSoleActiveOwnerTx(tx, Number(owner.id)));
+          if (!allowSoleOwnerTreasuryFunding) {
+            fail(
+              "لا يجوز لصاحب الوردية تمويل درج نفسه؛ يلزم مالك آخر يسلّمه النقد",
+              "FORBIDDEN",
+            );
+          }
         }
 
         const [pendingLink] = await tx
@@ -1720,10 +1741,16 @@ export async function respondToShiftFundingRequest(
     if (!target?.isActive || Number(target.branchId) !== metadata.branchId) {
       fail("صاحب الوردية غير نشط أو لم يعد تابعاً لفرع الوردية", "FORBIDDEN");
     }
+    const sameUserMakerChecker = Number(maker?.id) === Number(target.id);
+    const allowSoleOwnerSelfAccept =
+      sameUserMakerChecker &&
+      Boolean(maker?.isActive && maker?.isOwner) &&
+      metadata.sourceKind === "TREASURY" &&
+      (await isSoleActiveOwnerTx(tx, Number(maker!.id)));
     if (
       !maker?.isActive ||
       !maker.isOwner ||
-      Number(maker.id) === Number(target.id)
+      (sameUserMakerChecker && !allowSoleOwnerSelfAccept)
     ) {
       fail("صانع طلب التمويل لم يعد مالكاً نشطاً مستقلاً", "FORBIDDEN");
     }

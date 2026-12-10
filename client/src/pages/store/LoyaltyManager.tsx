@@ -14,6 +14,10 @@ import { DataTable } from "@/components/data-table/DataTable";
 import type { ColumnDef } from "@tanstack/react-table";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { ACTION_LABELS } from "@shared/actionLabels";
+import {
+  LOYALTY_LEDGER_ENTRY_TYPE_LABELS,
+  LOYALTY_PROGRAM_STATUS_LABELS,
+} from "@shared/terms";
 
 type FormState = {
   id?: number;
@@ -44,20 +48,9 @@ const initial: FormState = {
   expiresAfterDays: "",
 };
 
-const STATUS_AR: Record<FormState["status"], string> = {
-  DRAFT: "مسودة",
-  ACTIVE: "نشط",
-  PAUSED: "موقوف",
-};
+const STATUS_AR: Record<FormState["status"], string> = LOYALTY_PROGRAM_STATUS_LABELS;
 
-const ENTRY_TYPE_AR: Record<string, string> = {
-  ORDER_EARN: "اكتساب طلب",
-  ORDER_REVERSE: "استرداد مرتجع/تصحيح",
-  REDEEM: "استبدال بقسيمة",
-  ADJUSTMENT: "تسوية يدوية",
-  MANUAL_ADJUST: "تسوية يدوية",
-  EXPIRE: "انتهاء صلاحية",
-};
+const ENTRY_TYPE_AR: Record<string, string> = LOYALTY_LEDGER_ENTRY_TYPE_LABELS;
 
 /** صفُّ رصيد نقاط عميل — مشتقٌّ من عقد `storeAdmin.loyalty.overview`. */
 type LoyaltyAccountRow =
