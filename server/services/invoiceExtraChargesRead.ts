@@ -134,6 +134,7 @@ export function extractExtraChargesFromCheckoutNote(params: {
     { description: string; refundedAmount?: string | number | null }
   >;
   refundedByPaymentId?: ReadonlyMap<number, string | number>;
+  excludeChargeIds?: ReadonlySet<number>;
 }): InvoiceExtraChargesSummary | null {
   const checkoutResult = parseSavedCheckoutResult(params.internalNote);
   if (!checkoutResult) return null;
@@ -147,16 +148,25 @@ export function extractExtraChargesFromCheckoutNote(params: {
   const allocatedByChargeId = new Map<number, Decimal>();
   const refundedAttributedByChargeId = new Map<number, Decimal>();
   const consumedRefundByPaymentId = new Map<number, Decimal>();
+  const includedAllocs: Array<{
+    chargeId: number;
+    amountD: Decimal;
+    refundedD: Decimal;
+    receiptId: number | null;
+    paymentIndex: number | null;
+  }> = [];
   for (const item of rawAllocations) {
     if (!item || typeof item !== "object") continue;
     const chargeId = Number((item as { chargeId?: unknown }).chargeId);
     if (!Number.isInteger(chargeId) || chargeId <= 0) continue;
+    if (params.excludeChargeIds?.has(chargeId)) continue;
     const amountD = safeMoney((item as { amount?: unknown }).amount);
     if (!amountD.gt(0)) continue;
     allocatedByChargeId.set(
       chargeId,
       (allocatedByChargeId.get(chargeId) ?? new Decimal(0)).plus(amountD),
     );
+    let allocRefundedD = new Decimal(0);
     if (params.refundedByPaymentId) {
       const paymentId = Number((item as { paymentId?: unknown }).paymentId);
       if (Number.isInteger(paymentId) && paymentId > 0) {
@@ -172,6 +182,7 @@ export function extractExtraChargesFromCheckoutNote(params: {
         );
         const attributedD = Decimal.min(amountD, remainingPaymentRefundD);
         if (attributedD.gt(0)) {
+          allocRefundedD = attributedD;
           consumedRefundByPaymentId.set(
             paymentId,
             alreadyConsumedD.plus(attributedD),
@@ -185,6 +196,19 @@ export function extractExtraChargesFromCheckoutNote(params: {
         }
       }
     }
+    const rawReceiptId = Number((item as { receiptId?: unknown }).receiptId);
+    const rawPaymentIdx = (item as { paymentIndex?: unknown }).paymentIndex;
+    includedAllocs.push({
+      chargeId,
+      amountD,
+      refundedD: allocRefundedD,
+      receiptId:
+        Number.isInteger(rawReceiptId) && rawReceiptId > 0 ? rawReceiptId : null,
+      paymentIndex:
+        typeof rawPaymentIdx === "number" && Number.isInteger(rawPaymentIdx)
+          ? rawPaymentIdx
+          : null,
+    });
   }
 
   let totalD = new Decimal(0);
@@ -218,7 +242,113 @@ export function extractExtraChargesFromCheckoutNote(params: {
 
   const rawReceipts = checkoutResult.checkoutReceipts;
   const payments: InvoiceExtraChargePaymentLeg[] = [];
-  if (Array.isArray(rawReceipts)) {
+  if (params.excludeChargeIds) {
+    const receiptMetaRows: Array<{
+      receiptId: number | null;
+      method: string;
+      reference: string | null;
+      paymentIndex: number | null;
+    }> = [];
+    if (Array.isArray(rawReceipts)) {
+      for (const r of rawReceipts) {
+        if (!r || typeof r !== "object") continue;
+        const rec = r as {
+          receiptId?: unknown;
+          kind?: unknown;
+          method?: unknown;
+          amount?: unknown;
+          reference?: unknown;
+          paymentIndex?: unknown;
+        };
+        if (rec.kind !== "SERVICE" && rec.kind !== "CHARGE") continue;
+        const amtD = safeMoney(rec.amount);
+        if (!amtD.gt(0)) continue;
+        if (typeof rec.method !== "string" || !rec.method.trim()) continue;
+        const recId = Number(rec.receiptId);
+        receiptMetaRows.push({
+          receiptId: Number.isInteger(recId) && recId > 0 ? recId : null,
+          method: rec.method.trim(),
+          reference: typeof rec.reference === "string" ? rec.reference : null,
+          paymentIndex:
+            typeof rec.paymentIndex === "number" &&
+            Number.isInteger(rec.paymentIndex)
+              ? rec.paymentIndex
+              : null,
+        });
+      }
+    }
+    const remainingUnattributedRefundByCharge = new Map<number, Decimal>();
+    if (!params.refundedByPaymentId) {
+      for (const [chargeId, allocatedD] of Array.from(
+        allocatedByChargeId.entries(),
+      )) {
+        const charge = params.chargesById.get(chargeId);
+        const capRefund = Decimal.min(
+          allocatedD,
+          Decimal.max(0, safeMoney(charge?.refundedAmount ?? 0)),
+        );
+        if (capRefund.gt(0)) {
+          remainingUnattributedRefundByCharge.set(chargeId, capRefund);
+        }
+      }
+    }
+    const legMap = new Map<
+      string,
+      {
+        method: string;
+        amountD: Decimal;
+        reference: string | null;
+        paymentIndex: number | null;
+      }
+    >();
+    for (const alloc of includedAllocs) {
+      let refundForAlloc = alloc.refundedD;
+      if (!params.refundedByPaymentId) {
+        const remRef =
+          remainingUnattributedRefundByCharge.get(alloc.chargeId) ??
+          new Decimal(0);
+        const takeRef = Decimal.min(alloc.amountD, remRef);
+        refundForAlloc = takeRef;
+        remainingUnattributedRefundByCharge.set(
+          alloc.chargeId,
+          remRef.minus(takeRef),
+        );
+      }
+      const netAllocD = Decimal.max(0, alloc.amountD.minus(refundForAlloc));
+      if (!netAllocD.gt(0)) continue;
+      const meta =
+        (alloc.receiptId != null
+          ? receiptMetaRows.find((m) => m.receiptId === alloc.receiptId)
+          : undefined) ??
+        (alloc.paymentIndex != null
+          ? receiptMetaRows.find((m) => m.paymentIndex === alloc.paymentIndex)
+          : undefined) ??
+        (receiptMetaRows.length === 1 ? receiptMetaRows[0] : undefined);
+      if (!meta) continue;
+      const resolvedPaymentIndex = alloc.paymentIndex ?? meta.paymentIndex;
+      const key = `${resolvedPaymentIndex ?? "null"}|${meta.method}|${meta.reference ?? ""}`;
+      const prev = legMap.get(key);
+      if (prev) {
+        prev.amountD = prev.amountD.plus(netAllocD);
+      } else {
+        legMap.set(key, {
+          method: meta.method,
+          amountD: netAllocD,
+          reference: meta.reference,
+          paymentIndex: resolvedPaymentIndex,
+        });
+      }
+    }
+    for (const entry of Array.from(legMap.values())) {
+      if (!entry.amountD.gt(0)) continue;
+      payments.push({
+        method: entry.method,
+        amount: toDbMoney(entry.amountD),
+        reference: entry.reference,
+        paymentIndex: entry.paymentIndex,
+      });
+    }
+  } else if (Array.isArray(rawReceipts)) {
     for (const r of rawReceipts) {
       if (!r || typeof r !== "object") continue;
       const rec = r as {
@@ -334,7 +464,19 @@ export async function loadInvoiceExtraCharges(
     `fulfillment.checkout.PRINT_POS.${branchId}`,
   ];
 
+  let legacySummary: InvoiceExtraChargesSummary | null = null;
+  let legacyNoteContext: {
+    internalNote: string;
+    targetInvoiceId: number;
+    chargesById: Map<
+      number,
+      { description: string; refundedAmount?: string | number | null }
+    >;
+    refundedByPaymentId?: Map<number, string>;
+  } | null = null;
+
   for (const candidate of candidates) {
+    if (legacySummary) break;
     if (!candidate.sourceId) continue;
     const requestIds = candidateClientRequestIds(candidate.sourceId);
     if (requestIds.length === 0) continue;
@@ -381,7 +523,10 @@ export async function loadInvoiceExtraCharges(
         .select({
           id: fulfillmentCharges.id,
           description: fulfillmentCharges.description,
+          amount: fulfillmentCharges.amount,
+          paidAmount: fulfillmentCharges.paidAmount,
           refundedAmount: fulfillmentCharges.refundedAmount,
+          status: fulfillmentCharges.status,
         })
         .from(fulfillmentCharges)
         .where(
@@ -391,6 +536,7 @@ export async function loadInvoiceExtraCharges(
           ),
         );
 
+      const hasRealSchemaFields = chargeRows.some((c) => c.amount !== undefined);
       const refundRows =
         paymentIds.length > 0
           ? await db
@@ -438,9 +584,159 @@ export async function loadInvoiceExtraCharges(
         chargesById,
         ...(paymentIds.length > 0 ? { refundedByPaymentId } : {}),
       });
-      if (summary) return summary;
+      if (summary) {
+        if (!hasRealSchemaFields) {
+          return summary;
+        }
+        legacyNoteContext = {
+          internalNote: receiptRow.internalNote,
+          targetInvoiceId: candidate.invoiceId,
+          chargesById,
+          ...(paymentIds.length > 0 ? { refundedByPaymentId } : {}),
+        };
+        const totalD = safeMoney(summary.total);
+        const refundedD = safeMoney(summary.refundedTotal ?? 0);
+        const paidD = Decimal.max(0, totalD.minus(refundedD));
+        legacySummary = {
+          ...summary,
+          paidAmount: toDbMoney(paidD),
+          unpaidAmount: "0.00",
+          payments: summary.payments ?? [],
+        };
+        break;
+      }
     }
   }
 
-  return null;
+  const candidateInvoiceIds = candidates.map((c) => c.invoiceId);
+  const relationalRows = await db
+    .select({
+      id: fulfillmentCharges.id,
+      description: fulfillmentCharges.description,
+      amount: fulfillmentCharges.amount,
+      paidAmount: fulfillmentCharges.paidAmount,
+      refundedAmount: fulfillmentCharges.refundedAmount,
+      status: fulfillmentCharges.status,
+    })
+    .from(fulfillmentCharges)
+    .where(
+      and(
+        eq(fulfillmentCharges.branchId, branchId),
+        inArray(fulfillmentCharges.invoiceId, candidateInvoiceIds),
+        inArray(fulfillmentCharges.status, ["APPROVED", "COMPLETED"]),
+      ),
+    );
+
+  if (relationalRows.length === 0) return legacySummary;
+
+  const relChargeIds = relationalRows.map((r) => Number(r.id));
+  const paymentRows = await db
+    .select({
+      id: fulfillmentChargePayments.id,
+      kind: fulfillmentChargePayments.kind,
+      originalPaymentId: fulfillmentChargePayments.originalPaymentId,
+      amount: fulfillmentChargePayments.amount,
+      receiptId: fulfillmentChargePayments.receiptId,
+      paymentMethod: receipts.paymentMethod,
+      referenceNumber: receipts.referenceNumber,
+    })
+    .from(fulfillmentChargePayments)
+    .leftJoin(receipts, eq(fulfillmentChargePayments.receiptId, receipts.id))
+    .where(
+      and(
+        eq(fulfillmentChargePayments.branchId, branchId),
+        inArray(fulfillmentChargePayments.chargeId, relChargeIds),
+      ),
+    );
+
+  const refundedByOrigPaymentId = new Map<number, Decimal>();
+  for (const p of paymentRows) {
+    if (p.kind !== "REFUND" || p.originalPaymentId == null) continue;
+    const origId = Number(p.originalPaymentId);
+    refundedByOrigPaymentId.set(
+      origId,
+      (refundedByOrigPaymentId.get(origId) ?? new Decimal(0)).plus(
+        safeMoney(p.amount),
+      ),
+    );
+  }
+
+  const payments: InvoiceExtraChargePaymentLeg[] = [];
+  for (const p of paymentRows) {
+    if (p.kind !== "COLLECTION" && p.kind !== "COURIER_REMITTANCE") continue;
+    const netAmt = Decimal.max(
+      0,
+      safeMoney(p.amount).minus(refundedByOrigPaymentId.get(Number(p.id)) ?? 0),
+    );
+    if (!netAmt.gt(0) || !p.paymentMethod) continue;
+    payments.push({
+      method: p.paymentMethod,
+      amount: toDbMoney(netAmt),
+      reference: p.referenceNumber ?? null,
+      paymentIndex: null,
+    });
+  }
+
+  let totalD = new Decimal(0);
+  let refundedTotalD = new Decimal(0);
+  let paidD = new Decimal(0);
+  let unpaidD = new Decimal(0);
+  const lines: Array<{ description: string; amount: string }> = [];
+  for (const row of relationalRows) {
+    const amtD = Decimal.max(0, safeMoney(row.amount));
+    if (!amtD.gt(0)) continue;
+    const rowRefundedD = Decimal.min(
+      amtD,
+      Decimal.max(0, safeMoney(row.refundedAmount)),
+    );
+    const rowPaidD = Decimal.max(
+      0,
+      Decimal.min(amtD, safeMoney(row.paidAmount)).minus(rowRefundedD),
+    );
+    const rowUnpaidD = Decimal.max(0, amtD.minus(safeMoney(row.paidAmount)));
+    totalD = totalD.plus(amtD);
+    refundedTotalD = refundedTotalD.plus(rowRefundedD);
+    paidD = paidD.plus(rowPaidD);
+    unpaidD = unpaidD.plus(rowUnpaidD);
+    lines.push({
+      description: row.description?.trim() || `أجر إضافي #${row.id}`,
+      amount: toDbMoney(amtD),
+    });
+  }
+
+  const relChargeIdSet = new Set(relChargeIds);
+  const unboundLegacySummary = legacyNoteContext
+    ? extractExtraChargesFromCheckoutNote({
+        ...legacyNoteContext,
+        excludeChargeIds: relChargeIdSet,
+      })
+    : null;
+  if (unboundLegacySummary) {
+    const uTotalD = safeMoney(unboundLegacySummary.total);
+    const uRefundedD = safeMoney(unboundLegacySummary.refundedTotal ?? 0);
+    const uPaidD = Decimal.max(0, uTotalD.minus(uRefundedD));
+    totalD = totalD.plus(uTotalD);
+    refundedTotalD = refundedTotalD.plus(uRefundedD);
+    paidD = paidD.plus(uPaidD);
+    lines.push(
+      ...unboundLegacySummary.lines.map((l) => ({
+        description: l.description,
+        amount: toDbMoney(safeMoney(l.amount)),
+      })),
+    );
+    payments.push(...(unboundLegacySummary.payments ?? []));
+  }
+
+  if (!totalD.gt(0)) return null;
+
+  return {
+    total: toDbMoney(totalD),
+    ...(refundedTotalD.gt(0)
+      ? { refundedTotal: toDbMoney(refundedTotalD) }
+      : {}),
+    paidAmount: toDbMoney(paidD),
+    unpaidAmount: toDbMoney(unpaidD),
+    lines,
+    payments,
+  };
 }

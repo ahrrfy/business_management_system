@@ -35,6 +35,7 @@ const RECEIPT_INSERT_INVENTORY: Readonly<Record<string, number>> = {
   "delivery/feeHeld.ts": 1,
   "delivery/fees.ts": 2,
   "delivery/paymentRefunds.ts": 1,
+  "delivery/reconcileLegacyExtraCharges.ts": 1,
   "delivery/remittance.ts": 2,
   "delivery/returns.ts": 2,
   "delivery/settle.ts": 2,

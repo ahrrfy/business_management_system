@@ -52,6 +52,8 @@ export interface OfficialDocumentPdfData {
    * لأنّ المرتجع الجزئيّ لفاتورة حيّة يُنقص المطالبة كذلك (لا يمسّ `paidAmount` أبداً).
    */
   returnedTotal?: string | number | null;
+  paymentMode?: string | null;
+  collectCreditOnDelivery?: boolean | null;
   extraCharges?: InvoiceExtraChargesSummary | null;
   notes?: string | null;
   items: Array<{
@@ -104,6 +106,7 @@ const HISTORICAL_BANNER_TEXT = "نسخة تاريخية — غير صالحة ل
 function resolvePdfExtraChargesTotals(
   data: OfficialDocumentPdfData,
   isDead: boolean,
+  goodsRemaining?: string | null,
 ) {
   if (data.kind !== "INVOICE") {
     return resolvePrintedExtraChargesTotals({
@@ -121,6 +124,9 @@ function resolvePdfExtraChargesTotals(
     goodsTotal: data.total ?? 0,
     goodsCurrentTotal: goodsCurrentD.toFixed(2),
     goodsPaid: data.paidAmount,
+    goodsRemaining,
+    paymentMode: data.paymentMode,
+    collectCreditOnDelivery: data.collectCreditOnDelivery,
     isDead,
     extraCharges: data.extraCharges,
   });
@@ -166,10 +172,12 @@ export function computeInvoiceClaim(data: OfficialDocumentPdfData): InvoiceClaim
   const returned = new Decimal(returnedRaw || "0");
   const rawClaim = total.minus(paid).minus(returned);
   const claim = rawClaim.gt(0) ? rawClaim : new Decimal(0);
-  const currentClaim = historical ? 0 : Math.round(claim.toNumber());
   const returnedPositive = returned.gt(0);
   const paidKnown = data.paidAmount != null;
-  const extra = resolvePdfExtraChargesTotals(data, dead);
+  const extra = resolvePdfExtraChargesTotals(data, dead, claim.toFixed(2));
+  const currentClaim = historical
+    ? 0
+    : Math.round(new Decimal(extra.combinedRemaining).toNumber());
   const effectivePaidAmount = extra.hasExtraCharges
     ? (extra.combinedPaid ?? paidRaw)
     : paidRaw;

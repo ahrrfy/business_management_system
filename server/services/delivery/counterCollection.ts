@@ -37,6 +37,7 @@ import {
   assertCounterCollectionPrelocked,
   hasFulfillmentCounterContractTx,
 } from "./guards";
+import { attachUnattachedInvoiceChargesTx } from "../fulfillment/chargeDelivery";
 
 export interface CounterCollectionInput {
   invoiceId: number;
@@ -94,7 +95,13 @@ export async function registerCounterCollectionTx(
           or(
             eq(deliveryConsignments.parcelStatus, "DELIVERED"),
             and(
-              isNotNull(deliveryConsignments.fulfillmentRequestId),
+              or(
+                isNotNull(deliveryConsignments.fulfillmentRequestId),
+                and(
+                  isNotNull(deliveryConsignments.invoiceId),
+                  sql`EXISTS (SELECT 1 FROM fulfillmentCharges fc WHERE fc.invoiceId = ${deliveryConsignments.invoiceId} AND fc.status IN ('APPROVED', 'COMPLETED'))`,
+                ),
+              ),
               inArray(deliveryConsignments.parcelStatus, [
                 "ASSIGNED",
                 "ACCEPTED",
@@ -113,7 +120,7 @@ export async function registerCounterCollectionTx(
   // القفل بالمفتاح الأوّليّ ثم **إعادة فحص الأهلية تحت القفل**: بين القراءتين قد يكون
   // توريدٌ متزامن أغلقها (صارت DELIVERED/SETTLED) — عندها لا شيء يُدوَّن، والقبض على
   // الفاتورة يبقى سليماً (سقفه متبقّي الفاتورة المقفول في processPayment).
-  const cn = (
+  let cn = (
     await tx
       .select()
       .from(deliveryConsignments)
@@ -190,6 +197,10 @@ export async function registerCounterCollectionTx(
   // قبضٍ فوقه يحرّر نفس التعرّض مرّتين ويجعل الاسترجاع الفعليّ متعذّراً. حالةٌ متناقضة
   // (طردٌ «مُسلَّم» و«راجع» معاً) تُرفض بصوتٍ عالٍ لا تخطٍّ صامت — قرارها للمدير.
   assertNotReturnDeclared(cn, "collect");
+  cn = await attachUnattachedInvoiceChargesTx(tx, Number(cn.id), {
+    userId: input.actorUserId,
+    branchId: Number(cn.branchId),
+  });
 
   // idempotency على refKey: الفهرس الفريد على eventKey هو الإنفاذ النهائيّ، والفحص الصريح
   // هنا يجعل الإعادة no-op هادئاً بدل إسقاط معاملة القبض كلّها بـER_DUP_ENTRY.

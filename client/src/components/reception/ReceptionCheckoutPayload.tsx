@@ -23,6 +23,8 @@ import { applyFreeShippingToOrderDelivery } from "@/components/reception/useRece
 
 export interface ReceptionCheckoutPayloadInput {
   checkoutCharges?:import("@shared/checkoutCharges").CheckoutChargesInput;
+  upfrontExtraAmount?: import("decimal.js").Decimal.Value;
+  chargePaymentsOverride?: Array<{ paymentIndex: number; amount: string }>;
   payments?: TenderPayment[];
   heldDelivery: string;
   deliveryFeeTender: ReceptionDeliveryFeeTender | null;
@@ -88,7 +90,7 @@ export interface ReceptionCheckoutPayloadInput {
   freeShippingPromoName?: string | null;
 }
 export function buildReceptionCheckoutPayload({
-  payments, checkoutCharges,
+  payments, checkoutCharges, upfrontExtraAmount, chargePaymentsOverride,
   heldDelivery,
   deliveryFeeTender,
   goodsExternalPayment,
@@ -268,7 +270,7 @@ export function buildReceptionCheckoutPayload({
     (deferred || isReserve || customer.customerId != null);
 
   const directCheckoutPayload = {
-    ...checkoutExtraPayload(checkoutCharges),
+    ...checkoutExtraPayload(checkoutCharges, upfrontExtraAmount, chargePaymentsOverride),
     branchId,
     shiftId: shift.id,
     customerId: customerId ?? undefined,

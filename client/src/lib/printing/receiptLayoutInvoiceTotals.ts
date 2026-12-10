@@ -43,12 +43,20 @@ export function salesInvoiceTotals(
     goodsTotal: data.total,
     goodsCurrentTotal: facts.currentTotal,
     goodsPaid: data.paidAmount,
+    goodsRemaining: facts.remainingAmount,
+    courierGoodsDue: facts.courierGoodsDue,
+    paymentMode: data.paymentMode,
+    collectCreditOnDelivery: data.collectCreditOnDelivery,
     isDead: facts.dead,
     extraCharges: data.extraCharges,
   });
-  const remaining = D(facts.remainingAmount);
-  const courierGoodsDue = D(facts.courierGoodsDue);
-  const hasCredit = D(facts.creditDue).gt(0);
+  const remaining = D(extra.combinedRemaining);
+  const courierGoodsDue = D(extra.combinedCourierDue);
+  const isPureCredit =
+    data.paymentMode === "CREDIT" && data.collectCreditOnDelivery !== true;
+  const creditDue =
+    !facts.dead && isPureCredit ? D(extra.combinedRemaining) : D(0);
+  const hasCredit = creditDue.gt(0);
   const returned = D(facts.returnedTotal);
   const extraRefunded = D(extra.extraRefunded);
   const after = facts.balanceAfter == null ? null : D(facts.balanceAfter);
@@ -180,7 +188,7 @@ export function salesInvoiceTotals(
                   ? [
                       {
                         label: "المطلوب من الزبون (متبقي الفاتورة)",
-                        value: money(facts.courierGoodsDue),
+                        value: money(extra.combinedCourierDue),
                       },
                     ]
                   : [
@@ -190,7 +198,7 @@ export function salesInvoiceTotals(
                       },
                     ]),
             ...(hasCredit
-              ? [{ label: "رصيد البضاعة آجل؛ لا يحصله المندوب", value: money(facts.creditDue) }]
+              ? [{ label: "رصيد البضاعة آجل؛ لا يحصله المندوب", value: money(creditDue.toFixed(2)) }]
               : []),
           ]
         : []),
@@ -206,7 +214,7 @@ export function salesInvoiceTotals(
         ? { label: "المدفوع", value: money(extra.combinedPaid) }
         : null,
     remaining: remaining.gt(0)
-      ? { label: hasCredit ? "المتبقّي (حساب آجل)" : "المتبقّي", value: money(facts.remainingAmount) }
+      ? { label: hasCredit ? "المتبقّي (حساب آجل)" : "المتبقّي", value: money(extra.combinedRemaining) }
       : null,
     balance: after
       ? {

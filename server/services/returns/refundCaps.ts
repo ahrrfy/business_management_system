@@ -27,6 +27,10 @@
 import Decimal from "decimal.js";
 import { sql, type SQL } from "drizzle-orm";
 import { receipts } from "../../../drizzle/schema";
+import {
+  fulfillmentChargePayments,
+  fulfillmentCharges,
+} from "../../../drizzle/fulfillmentSchema";
 import { digitalIntentSettlements } from "../../../drizzle/digitalSettlementSchema";
 import { customerReceiptAllocationRowsSql, loadCustomerReceiptAllocationRows } from "../customerReceiptProjection";
 import { money } from "../money";
@@ -187,9 +191,16 @@ export interface RefundCapSnapshot {
 export async function loadRefundCaps(
   exec: SqlExecutor,
   invoiceId: number,
-  opts: { lock?: boolean } = {},
+  opts: { lock?: boolean; includeExtraCharges?: boolean } = {},
 ): Promise<RefundCapSnapshot> {
   const lockClause = opts.lock ? sql` FOR UPDATE` : sql``;
+  const excludeChargeReceiptsClause = opts.includeExtraCharges
+    ? sql``
+    : sql`
+        AND NOT EXISTS (
+          SELECT 1 FROM fulfillmentChargePayments fcp
+          WHERE fcp.receiptId = ${receipts.id}
+        )`;
 
   // ① إيصالات الفاتورة المختومة بها — مادّية ومعتمَدة فقط.
   //    استبعاد **أمانة أجرة التوصيل**: مالُ طرفٍ ثالث مختومٌ بالفاتورة تشغيلياً ولم يمسّ
@@ -211,13 +222,32 @@ export async function loadRefundCaps(
         AND NOT EXISTS (
           SELECT 1 FROM accountingEntries ae
           WHERE ae.receiptId = ${receipts.id} AND ae.entryType = 'DELIVERY_FEE_HELD'
-        )${lockClause}
+        )${excludeChargeReceiptsClause}${lockClause}
     `),
   );
 
   // Generic customer receipts keep their original invoiceId NULL. Only the
   // invoice's funded portion belongs to this pool, on its original cash rail.
   const allocationRows = await loadCustomerReceiptAllocationRows(exec, [invoiceId], opts);
+  const extraChargeReceiptRows = opts.includeExtraCharges
+    ? rowsOf(
+        await exec.execute(sql`
+          SELECT ${receipts.paymentMethod} AS rail,
+                 ${receipts.direction} AS direction,
+                 ${receipts.shiftId} AS shiftId,
+                 CAST(COALESCE(SUM(fcp.amount), 0) AS CHAR) AS amount
+          FROM ${fulfillmentChargePayments} fcp
+          JOIN ${fulfillmentCharges} fc ON fc.id = fcp.chargeId
+          JOIN ${receipts} ON ${receipts.id} = fcp.receiptId
+          WHERE fc.invoiceId = ${invoiceId}
+            AND fcp.kind IN ('COLLECTION', 'REFUND')
+            AND ${receipts.status} IN ('COMPLETED', 'REVERSED')
+            AND ${receipts.approvalStatus} = 'APPROVED'
+            AND (${receipts.invoiceId} IS NULL OR ${receipts.invoiceId} <> ${invoiceId})
+          GROUP BY ${receipts.paymentMethod}, ${receipts.direction}, ${receipts.shiftId}
+        `),
+      )
+    : [];
 
   // ② حصص العرابين المُطبَّقة على هذه الفاتورة (أو على أمر شغلها) التي **إيصال أمّها غير مختوم**
   //    بها — تدخل `paidAmount` ولا يراها ① ⇒ فاتورةٌ PAID كان مرتجعُها بلا مسار استرداد.
@@ -289,12 +319,113 @@ export async function loadRefundCaps(
     `),
   );
 
+  let adjustedRemitted = deliveryRows[0]?.remittedAmount;
+  let adjustedUnremitted = deliveryRows[0]?.unremittedAmount;
+  let adjustedRemittanceRows: RefundInputRow[] = remittanceRows;
+
+  if (!opts.includeExtraCharges) {
+    const extraCourierSummaryRows = rowsOf(
+      await exec.execute(sql`
+        SELECT
+          CAST(COALESCE(SUM(CASE WHEN fcp.kind = 'COURIER_REMITTANCE' THEN fcp.amount ELSE 0 END), 0) AS CHAR) AS remittedExtra,
+          CAST(COALESCE(SUM(CASE WHEN fcp.kind = 'COURIER_COLLECTION' THEN fcp.amount ELSE 0 END), 0) AS CHAR) AS collectedExtra,
+          CAST(COALESCE(SUM(CASE WHEN fcp.kind = 'REFUND' AND orig.kind = 'COURIER_COLLECTION' THEN fcp.amount ELSE 0 END), 0) AS CHAR) AS refundedCollExtra
+        FROM ${fulfillmentChargePayments} fcp
+        LEFT JOIN ${fulfillmentCharges} fc ON fc.id = fcp.chargeId
+        LEFT JOIN ${fulfillmentChargePayments} orig ON orig.id = fcp.originalPaymentId
+        WHERE (
+          fc.invoiceId = ${invoiceId}
+          OR fcp.consignmentId IN (
+            SELECT cn.id FROM deliveryConsignments cn WHERE cn.invoiceId = ${invoiceId}
+          )
+        )
+          AND fcp.kind IN ('COURIER_REMITTANCE', 'COURIER_COLLECTION', 'REFUND')
+      `),
+    );
+    const extraCourierRemittedD = money(
+      String(extraCourierSummaryRows[0]?.remittedExtra ?? "0"),
+    );
+    const extraCourierCollectedD = money(
+      String(extraCourierSummaryRows[0]?.collectedExtra ?? "0"),
+    );
+    const extraCourierRefundedCollD = money(
+      String(extraCourierSummaryRows[0]?.refundedCollExtra ?? "0"),
+    );
+    const extraCourierUnremittedD = Decimal.max(
+      0,
+      extraCourierCollectedD
+        .minus(extraCourierRemittedD)
+        .minus(extraCourierRefundedCollD),
+    );
+    if (extraCourierRemittedD.gt(0) || extraCourierUnremittedD.gt(0)) {
+      adjustedRemitted = Decimal.max(
+        0,
+        money(String(adjustedRemitted ?? "0")).minus(extraCourierRemittedD),
+      ).toFixed(2);
+      adjustedUnremitted = Decimal.max(
+        0,
+        money(String(adjustedUnremitted ?? "0")).minus(extraCourierUnremittedD),
+      ).toFixed(2);
+      const extraShiftRows = rowsOf(
+        await exec.execute(sql`
+          SELECT r.shiftId AS shiftId,
+                 CAST(COALESCE(SUM(fcp.amount), 0) AS CHAR) AS amount
+          FROM ${fulfillmentChargePayments} fcp
+          LEFT JOIN ${fulfillmentCharges} fc ON fc.id = fcp.chargeId
+          LEFT JOIN ${receipts} r ON r.id = fcp.receiptId
+          WHERE (
+            fc.invoiceId = ${invoiceId}
+            OR fcp.consignmentId IN (
+              SELECT cn.id FROM deliveryConsignments cn WHERE cn.invoiceId = ${invoiceId}
+            )
+          )
+            AND fcp.kind = 'COURIER_REMITTANCE'
+          GROUP BY r.shiftId
+        `),
+      );
+      const extraByShift = new Map<number, Decimal>();
+      let unattributedExtra = money(0);
+      for (const sr of extraShiftRows) {
+        const amtD = money(String(sr.amount ?? "0"));
+        if (!amtD.gt(0)) continue;
+        const sid = sr.shiftId != null ? Number(sr.shiftId) : null;
+        if (sid != null && Number.isSafeInteger(sid)) {
+          extraByShift.set(sid, (extraByShift.get(sid) ?? money(0)).plus(amtD));
+        } else {
+          unattributedExtra = unattributedExtra.plus(amtD);
+        }
+      }
+      const nextRemitRows: RefundInputRow[] = [];
+      for (const rr of remittanceRows) {
+        const sid = rr.shiftId != null ? Number(rr.shiftId) : null;
+        let remAmt = money(String(rr.amount ?? "0"));
+        if (sid != null && extraByShift.has(sid)) {
+          const deduct = Decimal.min(remAmt, extraByShift.get(sid)!);
+          remAmt = remAmt.minus(deduct);
+          const leftForShift = extraByShift.get(sid)!.minus(deduct);
+          extraByShift.set(sid, leftForShift);
+          if (leftForShift.gt(0)) unattributedExtra = unattributedExtra.plus(leftForShift);
+        }
+        nextRemitRows.push({ ...rr, amount: remAmt.toFixed(2) });
+      }
+      if (unattributedExtra.gt(0)) {
+        for (let i = 0; i < nextRemitRows.length && unattributedExtra.gt(0); i++) {
+          const cur = money(String(nextRemitRows[i]!.amount ?? "0"));
+          const take = Decimal.min(cur, unattributedExtra);
+          nextRemitRows[i] = { ...nextRemitRows[i]!, amount: cur.minus(take).toFixed(2) };
+          unattributedExtra = unattributedExtra.minus(take);
+        }
+      }
+      adjustedRemittanceRows = nextRemitRows.filter((r) => money(String(r.amount ?? "0")).gt(0));
+    }
+  }
+
   return refundCapSnapshot(
-    [...receiptRows, ...allocationRows],
+    [...receiptRows, ...allocationRows, ...extraChargeReceiptRows],
     applicationRows,
-    deliveryRows[0]?.remittedAmount,
-    deliveryRows[0]?.unremittedAmount,
-    remittanceRows,
+    adjustedRemitted,
+    adjustedUnremitted,
+    adjustedRemittanceRows,
   );
 }
 
@@ -306,10 +437,18 @@ export async function loadRefundCaps(
 export async function loadRefundCapsByInvoiceIds(
   exec: SqlExecutor,
   requestedInvoiceIds: number[],
+  opts: { includeExtraCharges?: boolean } = {},
 ): Promise<Map<number, RefundCapSnapshot>> {
   const invoiceIds = Array.from(new Set(requestedInvoiceIds.filter(Number.isSafeInteger)));
   if (!invoiceIds.length) return new Map();
   const idList = sql.join(invoiceIds.map((id) => sql`${id}`), sql`, `);
+  const excludeChargeReceiptsClause = opts.includeExtraCharges
+    ? sql``
+    : sql`
+        AND NOT EXISTS (
+          SELECT 1 FROM fulfillmentChargePayments fcp
+          WHERE fcp.receiptId = ${receipts.id}
+        )`;
 
   const rawRows = await Promise.all([
     exec.execute(sql`
@@ -325,7 +464,7 @@ export async function loadRefundCapsByInvoiceIds(
         AND NOT EXISTS (
           SELECT 1 FROM accountingEntries ae
           WHERE ae.receiptId = ${receipts.id} AND ae.entryType = 'DELIVERY_FEE_HELD'
-        )
+        )${excludeChargeReceiptsClause}
       GROUP BY ${receipts.invoiceId}, ${receipts.paymentMethod}, ${receipts.direction}, ${receipts.shiftId}
       UNION ALL
       ${customerReceiptAllocationRowsSql(invoiceIds)}
@@ -396,11 +535,62 @@ export async function loadRefundCapsByInvoiceIds(
         AND dr.shiftId IS NOT NULL
       GROUP BY cn.invoiceId, dr.shiftId
     `),
+    ...(opts.includeExtraCharges
+      ? [
+          exec.execute(sql`
+            SELECT fc.invoiceId AS invoiceId,
+                   ${receipts.paymentMethod} AS rail,
+                   ${receipts.direction} AS direction,
+                   ${receipts.shiftId} AS shiftId,
+                   CAST(COALESCE(SUM(fcp.amount), 0) AS CHAR) AS amount
+            FROM ${fulfillmentChargePayments} fcp
+            JOIN ${fulfillmentCharges} fc ON fc.id = fcp.chargeId
+            JOIN ${receipts} ON ${receipts.id} = fcp.receiptId
+            WHERE fc.invoiceId IN (${idList})
+              AND fcp.kind IN ('COLLECTION', 'REFUND')
+              AND ${receipts.status} IN ('COMPLETED', 'REVERSED')
+              AND ${receipts.approvalStatus} = 'APPROVED'
+              AND (${receipts.invoiceId} IS NULL OR ${receipts.invoiceId} <> fc.invoiceId)
+            GROUP BY fc.invoiceId, ${receipts.paymentMethod}, ${receipts.direction}, ${receipts.shiftId}
+          `),
+        ]
+      : [
+          exec.execute(sql`
+            SELECT
+              COALESCE(fc.invoiceId, cn.invoiceId) AS invoiceId,
+              CAST(COALESCE(SUM(CASE WHEN fcp.kind = 'COURIER_REMITTANCE' THEN fcp.amount ELSE 0 END), 0) AS CHAR) AS remittedExtra,
+              CAST(COALESCE(SUM(CASE WHEN fcp.kind = 'COURIER_COLLECTION' THEN fcp.amount ELSE 0 END), 0) AS CHAR) AS collectedExtra,
+              CAST(COALESCE(SUM(CASE WHEN fcp.kind = 'REFUND' AND orig.kind = 'COURIER_COLLECTION' THEN fcp.amount ELSE 0 END), 0) AS CHAR) AS refundedCollExtra
+            FROM ${fulfillmentChargePayments} fcp
+            LEFT JOIN ${fulfillmentCharges} fc ON fc.id = fcp.chargeId
+            LEFT JOIN deliveryConsignments cn ON cn.id = fcp.consignmentId
+            LEFT JOIN ${fulfillmentChargePayments} orig ON orig.id = fcp.originalPaymentId
+            WHERE (fc.invoiceId IN (${idList}) OR cn.invoiceId IN (${idList}))
+              AND fcp.kind IN ('COURIER_REMITTANCE', 'COURIER_COLLECTION', 'REFUND')
+            GROUP BY COALESCE(fc.invoiceId, cn.invoiceId)
+          `),
+          exec.execute(sql`
+            SELECT
+              COALESCE(fc.invoiceId, cn.invoiceId) AS invoiceId,
+              r.shiftId AS shiftId,
+              CAST(COALESCE(SUM(fcp.amount), 0) AS CHAR) AS amount
+            FROM ${fulfillmentChargePayments} fcp
+            LEFT JOIN ${fulfillmentCharges} fc ON fc.id = fcp.chargeId
+            LEFT JOIN deliveryConsignments cn ON cn.id = fcp.consignmentId
+            LEFT JOIN ${receipts} r ON r.id = fcp.receiptId
+            WHERE (fc.invoiceId IN (${idList}) OR cn.invoiceId IN (${idList}))
+              AND fcp.kind = 'COURIER_REMITTANCE'
+            GROUP BY COALESCE(fc.invoiceId, cn.invoiceId), r.shiftId
+          `),
+        ]),
   ]);
   const receiptRows = rowsOf(rawRows[0]);
   const applicationRows = rowsOf(rawRows[1]);
   const deliveryRows = rowsOf(rawRows[2]);
   const remittanceRows = rowsOf(rawRows[3]);
+  const extraChargeReceiptRows = opts.includeExtraCharges ? rowsOf(rawRows[4]) : [];
+  const extraCourierRows = opts.includeExtraCharges ? [] : rowsOf(rawRows[4]);
+  const extraCourierShiftRows = opts.includeExtraCharges ? [] : rowsOf(rawRows[5]);
 
   const groupedReceipts = new Map<number, RefundInputRow[]>();
   const groupedApplications = new Map<number, RefundInputRow[]>();
@@ -415,6 +605,7 @@ export async function loadRefundCapsByInvoiceIds(
     target.set(invoiceId, current);
   };
   receiptRows.forEach((row) => append(groupedReceipts, row));
+  extraChargeReceiptRows.forEach((row) => append(groupedReceipts, row));
   applicationRows.forEach((row) => append(groupedApplications, row));
   remittanceRows.forEach((row) => append(groupedRemittances, row));
   for (const row of deliveryRows) {
@@ -425,6 +616,69 @@ export async function loadRefundCapsByInvoiceIds(
         (row as any).remittedAmount ?? (row as any).amount,
       );
       unremittedByInvoice.set(invoiceId, (row as any).unremittedAmount ?? "0");
+    }
+  }
+  if (!opts.includeExtraCharges && extraCourierRows.length > 0) {
+    const extraShiftMap = new Map<number, { byShift: Map<number, Decimal>; unattributed: Decimal }>();
+    for (const sr of extraCourierShiftRows) {
+      const invId = Number(sr.invoiceId);
+      if (!Number.isSafeInteger(invId)) continue;
+      const amtD = money(String(sr.amount ?? "0"));
+      if (!amtD.gt(0)) continue;
+      const entry = extraShiftMap.get(invId) ?? { byShift: new Map(), unattributed: money(0) };
+      const sid = sr.shiftId != null ? Number(sr.shiftId) : null;
+      if (sid != null && Number.isSafeInteger(sid)) {
+        entry.byShift.set(sid, (entry.byShift.get(sid) ?? money(0)).plus(amtD));
+      } else {
+        entry.unattributed = entry.unattributed.plus(amtD);
+      }
+      extraShiftMap.set(invId, entry);
+    }
+    for (const er of extraCourierRows) {
+      const invId = Number(er.invoiceId);
+      if (!Number.isSafeInteger(invId)) continue;
+      const remExtra = money(String(er.remittedExtra ?? "0"));
+      const collExtra = money(String(er.collectedExtra ?? "0"));
+      const refCollExtra = money(String(er.refundedCollExtra ?? "0"));
+      const unremExtra = Decimal.max(0, collExtra.minus(remExtra).minus(refCollExtra));
+      if (remExtra.gt(0)) {
+        remittedByInvoice.set(
+          invId,
+          Decimal.max(0, money(String(remittedByInvoice.get(invId) ?? "0")).minus(remExtra)).toFixed(2),
+        );
+        const shiftEntry = extraShiftMap.get(invId);
+        const origRows = groupedRemittances.get(invId) ?? [];
+        if (shiftEntry && origRows.length > 0) {
+          let leftExtra = shiftEntry.unattributed;
+          const nextRows = origRows.map((rr) => {
+            const sid = rr.shiftId != null ? Number(rr.shiftId) : null;
+            let amt = money(String(rr.amount ?? "0"));
+            if (sid != null && shiftEntry.byShift.has(sid)) {
+              const deduct = Decimal.min(amt, shiftEntry.byShift.get(sid)!);
+              amt = amt.minus(deduct);
+              const remShift = shiftEntry.byShift.get(sid)!.minus(deduct);
+              if (remShift.gt(0)) leftExtra = leftExtra.plus(remShift);
+            }
+            return { ...rr, amount: amt.toFixed(2) };
+          });
+          for (let i = 0; i < nextRows.length && leftExtra.gt(0); i++) {
+            const cur = money(String(nextRows[i]!.amount ?? "0"));
+            const take = Decimal.min(cur, leftExtra);
+            nextRows[i] = { ...nextRows[i]!, amount: cur.minus(take).toFixed(2) };
+            leftExtra = leftExtra.minus(take);
+          }
+          groupedRemittances.set(
+            invId,
+            nextRows.filter((r) => money(String(r.amount ?? "0")).gt(0)),
+          );
+        }
+      }
+      if (unremExtra.gt(0)) {
+        unremittedByInvoice.set(
+          invId,
+          Decimal.max(0, money(String(unremittedByInvoice.get(invId) ?? "0")).minus(unremExtra)).toFixed(2),
+        );
+      }
     }
   }
 

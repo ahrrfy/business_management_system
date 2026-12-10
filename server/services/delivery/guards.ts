@@ -8,7 +8,10 @@ import {
   invoices,
   deliveryShipmentMembers,
 } from "../../../drizzle/schema";
-import { fulfillmentRequests } from "../../../drizzle/fulfillmentSchema";
+import {
+  fulfillmentCharges,
+  fulfillmentRequests,
+} from "../../../drizzle/fulfillmentSchema";
 import { appErrorMessage } from "@shared/errors";
 import type { Tx } from "../../db";
 import { money, round2 } from "../money";
@@ -136,23 +139,54 @@ export async function hasFulfillmentCounterContractTx(
     invoiceId: number | null;
   },
 ) {
-  if (cn.fulfillmentRequestId == null || cn.invoiceId == null) return false;
-  const [row] = await tx
+  if (cn.invoiceId == null) return false;
+  if (cn.fulfillmentRequestId != null) {
+    const [row] = await tx
+      .select({
+        requestBranch: fulfillmentRequests.branchId,
+        requestCustomer: fulfillmentRequests.customerId,
+        invoiceBranch: invoices.branchId,
+        invoiceCustomer: invoices.customerId,
+      })
+      .from(fulfillmentRequests)
+      .innerJoin(invoices, eq(invoices.id, cn.invoiceId))
+      .where(eq(fulfillmentRequests.id, cn.fulfillmentRequestId))
+      .limit(1);
+    return (
+      !!row &&
+      row.requestBranch === cn.branchId &&
+      row.invoiceBranch === cn.branchId &&
+      (row.requestCustomer ?? null) === (row.invoiceCustomer ?? null)
+    );
+  }
+  const [invRow] = await tx
     .select({
-      requestBranch: fulfillmentRequests.branchId,
-      requestCustomer: fulfillmentRequests.customerId,
       invoiceBranch: invoices.branchId,
       invoiceCustomer: invoices.customerId,
     })
-    .from(fulfillmentRequests)
-    .innerJoin(invoices, eq(invoices.id, cn.invoiceId))
-    .where(eq(fulfillmentRequests.id, cn.fulfillmentRequestId))
+    .from(invoices)
+    .where(eq(invoices.id, cn.invoiceId))
     .limit(1);
+  if (!invRow || invRow.invoiceBranch !== cn.branchId) return false;
+  const chargeRows = await tx
+    .select({
+      branchId: fulfillmentCharges.branchId,
+      customerId: fulfillmentCharges.customerId,
+    })
+    .from(fulfillmentCharges)
+    .where(
+      and(
+        eq(fulfillmentCharges.invoiceId, cn.invoiceId),
+        inArray(fulfillmentCharges.status, ["APPROVED", "COMPLETED"]),
+      ),
+    );
   return (
-    !!row &&
-    row.requestBranch === cn.branchId &&
-    row.invoiceBranch === cn.branchId &&
-    (row.requestCustomer ?? null) === (row.invoiceCustomer ?? null)
+    chargeRows.length > 0 &&
+    chargeRows.every(
+      (ch) =>
+        ch.branchId === cn.branchId &&
+        (ch.customerId ?? null) === (invRow.invoiceCustomer ?? null),
+    )
   );
 }
 

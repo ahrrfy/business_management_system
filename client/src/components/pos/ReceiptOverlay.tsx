@@ -2,6 +2,7 @@
 // استُخرجت من client/src/pages/POS.tsx بلا تغيير سلوكيّ مع تحسين تجربة المستخدم والحركة المتزامنة.
 
 import { invoicePrintAmounts } from "@/lib/printing/receiptLayoutInvoiceAmounts";
+import { resolvePrintedExtraChargesTotals } from "@shared/checkoutCharges";
 import { D } from "@/lib/money";
 import { useState, useEffect } from "react";
 import { Printer, Check, Vault, Truck, Package } from "lucide-react";
@@ -34,6 +35,7 @@ export interface GenericReceipt {
   consignmentNumber?: string | null;
   delivery?: { partyName: string } | null;
   isCredit?: boolean;
+  paymentMode?: "COD" | "CREDIT" | "PREPAID" | null;
   credit?: number;
   customerName?: string | null;
   lines: GenericReceiptLine[];
@@ -74,7 +76,6 @@ export function ReceiptOverlay({ C, receipt, onDismiss, onPrint, onPrintLabel }:
   // يجب ألّا يدّعيا الدفعَ الكامل بينما يظهر المتبقّي مستحقّاً أدناه (تناقضٌ يربك الكاشير والزبون).
   const facts=receipt.status ? invoicePrintAmounts({total:receipt.total,paidAmount:receipt.received,returnedTotal:receipt.returnedTotal,status:receipt.status}) : null;
   const revised=!!facts && (facts.dead || D(facts.returnedTotal).gt(0));
-  const codOutstanding = !!delivery && receipt.total > receipt.received;
   const isCredit = "isCredit" in receipt ? receipt.isCredit : false;
   const credit = "credit" in receipt ? receipt.credit : 0;
   const customerName = "customerName" in receipt ? receipt.customerName : null;
@@ -86,6 +87,31 @@ export function ReceiptOverlay({ C, receipt, onDismiss, onPrint, onPrintLabel }:
     extraCharges?.refundedTotal != null
       ? D(extraCharges.refundedTotal || 0).clamp(0, extraTotalD)
       : D(0);
+  const paymentMode =
+    ("paymentMode" in receipt ? receipt.paymentMode : null) ??
+    (delivery ? "COD" : isCredit ? "CREDIT" : "PREPAID");
+  const resolvedExtra = resolvePrintedExtraChargesTotals({
+    goodsTotal: receipt.total,
+    goodsCurrentTotal: facts ? facts.currentTotal : receipt.total,
+    goodsPaid: receipt.received,
+    goodsRemaining: facts?.dead
+      ? 0
+      : facts
+        ? Math.max(0, D(facts.currentTotal).minus(receipt.received).toNumber())
+        : isCredit
+          ? credit
+          : Math.max(0, receipt.total - receipt.received),
+    paymentMode,
+    isDead: Boolean(facts?.dead),
+    paymentMethod: receipt.method,
+    paymentLegs: paymentLegs ?? null,
+    extraCharges,
+  });
+  const combinedTotalNum = D(resolvedExtra.combinedTotal).toNumber();
+  const combinedPaidNum = D(resolvedExtra.combinedPaid ?? receipt.received).toNumber();
+  const combinedRemainingNum = D(resolvedExtra.combinedRemaining).toNumber();
+  const displayMethodLabel = resolvedExtra.combinedPaymentMethod ?? receipt.method;
+  const codOutstanding = (paymentMode === "COD" || !!delivery) && combinedRemainingNum > 0;
   const hasCardPayment =
     isCardPaymentMethod(receipt.method) ||
     Boolean(paymentLegs?.some((leg) => isCardPaymentMethod(leg.method))) ||
@@ -271,23 +297,25 @@ export function ReceiptOverlay({ C, receipt, onDismiss, onPrint, onPrintLabel }:
             </div>
 
             {/* م١ PR-B: بيعٌ بتوصيل — المتبقّي يُحصَّل عند التسليم مع المندوب (COD) */}
-            {delivery && receipt.total > receipt.received && (
+            {delivery && combinedRemainingNum > 0 && (
               <div style={{ background: "#f0f9ff", border: "1.5px solid #0284c7", borderRadius: 8, padding: "8px 12px", marginBottom: 10, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                 <span style={{ fontSize: 12, fontWeight: 800, color: "#0369a1", display: "inline-flex", alignItems: "center", gap: 5 }}>
                   <Truck aria-hidden size={15} /> يُحصَّل عند التسليم ({delivery.partyName})
                 </span>
                 <span style={{ fontSize: 16, fontWeight: 900, color: "#0369a1", direction: "ltr" }}>
-                  {fmt(receipt.total - receipt.received)} <span style={{ fontSize: 10 }}>د.ع</span>
+                  {fmt(combinedRemainingNum)} <span style={{ fontSize: 10 }}>د.ع</span>
                 </span>
               </div>
             )}
 
             {/* آجل على العميل إن وجد */}
-            {isCredit && (credit ?? 0) > 0 && (
+            {isCredit && combinedRemainingNum > 0 && (
               <div style={{ background: "#fffbeb", border: "1.5px solid #d97706", borderRadius: 8, padding: "8px 12px", marginBottom: 10, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <span style={{ fontSize: 12, fontWeight: 800, color: "#b45309" }}>آجل على {customerName ?? "العميل"}</span>
+                <span style={{ fontSize: 12, fontWeight: 800, color: "#b45309" }}>
+                  {delivery ? "المتبقي ذمة" : "المتبقي على"} {customerName ?? "العميل"}
+                </span>
                 <span style={{ fontSize: 16, fontWeight: 900, color: "#b45309", direction: "ltr" }}>
-                  {fmt(credit ?? 0)} <span style={{ fontSize: 10 }}>د.ع</span>
+                  {fmt(combinedRemainingNum)} <span style={{ fontSize: 10 }}>د.ع</span>
                 </span>
               </div>
             )}
@@ -343,14 +371,14 @@ export function ReceiptOverlay({ C, receipt, onDismiss, onPrint, onPrintLabel }:
                     {extraCharges.lines.map((line, i) => (
                       <div key={i} style={{ display: "flex", justifyContent: "space-between", color: "#334155", marginBottom: 2 }}>
                         <span>• {line.description}</span>
-                        <span style={{ fontWeight: 700, direction: "ltr" }}>+{fmt(D(line.amount).toNumber())} د.ع</span>
+                        <span style={{ fontWeight: 700 }}><bdi dir="ltr">{fmt(D(line.amount).toNumber())}</bdi> د.ع</span>
                       </div>
                     ))}
                   </div>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 6, padding: "4px 0", borderBottom: "1px dashed #cbd5e1" }}>
                     <span style={{ fontSize: 14, fontWeight: 900, color: "#0f172a" }}>الإجمالي النهائي:</span>
                     <span style={{ fontSize: 24, fontWeight: 900, color: "#0f172a", direction: "ltr" }}>
-                      {fmt(D(receipt.total).plus(extraTotalD).toNumber())} <span style={{ fontSize: 12, fontWeight: 700 }}>د.ع</span>
+                      {fmt(combinedTotalNum)} <span style={{ fontSize: 12, fontWeight: 700 }}>د.ع</span>
                     </span>
                   </div>
                   {extraCheckout && (
@@ -377,11 +405,17 @@ export function ReceiptOverlay({ C, receipt, onDismiss, onPrint, onPrintLabel }:
               {revised && <div className="space-y-1 text-sm"><div className="flex justify-between"><span>المرتجع:</span><bdi>{fmt(D(facts!.returnedTotal).toNumber())} د.ع</bdi></div><div className="flex justify-between font-semibold"><span>القيمة الحالية للفاتورة:</span><bdi>{fmt(facts!.dead ? 0 : D(facts!.currentTotal).plus(extraTotalD.minus(extraRefundedD)).toNumber())} د.ع</bdi></div></div>}
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 11.5, color: "#475569" }}>
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                  <span>المبلغ المدفوع ({receipt.method}):</span>
+                  <span>المبلغ المدفوع ({displayMethodLabel}):</span>
                   {hasCardPayment && <CardBrandLogos size="xs" pill={false} />}
                 </span>
-                <span style={{ fontWeight: 700, direction: "ltr" }}>{fmt(D(receipt.received).plus(extraTotalD).toNumber())} د.ع</span>
+                <span style={{ fontWeight: 700, direction: "ltr" }}>{fmt(combinedPaidNum)} د.ع</span>
               </div>
+              {!delivery && !isCredit && combinedRemainingNum > 0 && (
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12, color: "#0369a1", fontWeight: 700, marginTop: 3 }}>
+                  <span>المتبقي للتحصيل:</span>
+                  <span style={{ fontSize: 14, fontWeight: 900, direction: "ltr" }}>{fmt(combinedRemainingNum)} د.ع</span>
+                </div>
+              )}
               {receipt.change > 0 && (
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12, color: "#16a34a", fontWeight: 700, marginTop: 3 }}>
                   <span>الباقي للعميل:</span>

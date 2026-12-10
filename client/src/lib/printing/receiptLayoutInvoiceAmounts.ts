@@ -1,4 +1,9 @@
+import Decimal from "decimal.js";
 import { D, round2 } from "@/lib/money";
+import {
+  resolvePrintedExtraChargesTotals,
+  type InvoiceExtraChargesSummary,
+} from "@shared/checkoutCharges";
 import { invoiceStatusLabel, isDeadInvoiceStatus } from "@shared/invoiceStatus";
 import { invoiceDeliveryCollection } from "@shared/invoiceDeliveryCollection";
 
@@ -15,6 +20,42 @@ export interface InvoicePrintAmountsInput {
   customerBalance?: PrintMoney;
   customerBalanceBefore?: PrintMoney;
   customerBalanceAfter?: PrintMoney;
+  extraCharges?: InvoiceExtraChargesSummary | null;
+}
+
+/** Ensures printed builders always emit explicit `paidAmount` and `payments` (`[]` when unpaid). */
+export function normalizePrintedExtraCharges(
+  extra: InvoiceExtraChargesSummary | null | undefined,
+): InvoiceExtraChargesSummary | null {
+  if (!extra) return null;
+  const totalD = Decimal.max(0, D(extra.total ?? 0));
+  const payments = Array.isArray(extra.payments) ? extra.payments : [];
+  let paidD: Decimal;
+  if (extra.paidAmount != null) {
+    paidD = Decimal.min(totalD, Decimal.max(0, D(extra.paidAmount)));
+  } else if (extra.payments !== undefined) {
+    paidD = Decimal.min(
+      totalD,
+      payments.reduce(
+        (sum, leg) => (D(leg.amount ?? 0).gt(0) ? sum.plus(D(leg.amount)) : sum),
+        new Decimal(0),
+      ),
+    );
+  } else {
+    paidD = totalD;
+  }
+  const refundedD = Decimal.min(totalD, Decimal.max(0, D(extra.refundedTotal ?? 0)));
+  const currentD = Decimal.max(0, totalD.minus(refundedD));
+  const unpaidD =
+    extra.unpaidAmount != null
+      ? Decimal.max(0, D(extra.unpaidAmount))
+      : Decimal.max(0, currentD.minus(paidD));
+  return {
+    ...extra,
+    paidAmount: paidD.toFixed(2),
+    unpaidAmount: unpaidD.toFixed(2),
+    payments,
+  };
 }
 
 /** Historical total stays unchanged; live obligations use explicit current facts when supplied. */
@@ -37,21 +78,39 @@ export function invoicePrintAmounts(data: InvoicePrintAmountsInput) {
           : current.minus(D(data.paidAmount ?? 0))
         ).clamp(0, Infinity),
       );
-  const afterRaw = data.customerBalanceAfter ?? data.customerBalance;
-  const after =
-    afterRaw == null || afterRaw === "" ? null : round2(D(afterRaw));
-  const before =
-    data.customerBalanceBefore != null
-      ? round2(D(data.customerBalanceBefore))
-      : (after?.minus(remaining) ?? null);
-  const cod = data.paymentMode === "COD" || data.collectCreditOnDelivery === true;
-  const paid = D(data.paidAmount ?? 0).gt(0);
   const collection = invoiceDeliveryCollection({
     remainingAmount: remaining.toFixed(2),
     paymentMode: data.paymentMode,
     collectCreditOnDelivery: data.collectCreditOnDelivery,
     status: data.status,
   });
+  const extraResolved = data.extraCharges
+    ? resolvePrintedExtraChargesTotals({
+        goodsTotal: data.total,
+        goodsCurrentTotal: current.toFixed(2),
+        goodsPaid: data.paidAmount,
+        goodsRemaining: remaining.toFixed(2),
+        courierGoodsDue: collection.goodsDue,
+        paymentMode: data.paymentMode,
+        collectCreditOnDelivery: data.collectCreditOnDelivery,
+        isDead: dead,
+        extraCharges: data.extraCharges,
+      })
+    : null;
+  const effectiveRemaining = extraResolved
+    ? round2(D(extraResolved.combinedRemaining))
+    : remaining;
+  const effectivePaid = extraResolved
+    ? D(extraResolved.combinedPaid ?? 0).gt(0)
+    : D(data.paidAmount ?? 0).gt(0);
+  const afterRaw = data.customerBalanceAfter ?? data.customerBalance;
+  const after =
+    afterRaw == null || afterRaw === "" ? null : round2(D(afterRaw));
+  const before =
+    data.customerBalanceBefore != null
+      ? round2(D(data.customerBalanceBefore))
+      : (after?.minus(effectiveRemaining) ?? null);
+  const cod = data.paymentMode === "COD" || data.collectCreditOnDelivery === true;
   return {
     dead,
     currentTotal: current.toFixed(2),
@@ -63,20 +122,20 @@ export function invoicePrintAmounts(data: InvoicePrintAmountsInput) {
     balanceBefore: before?.toFixed(2) ?? null,
     statusLabel: dead
       ? invoiceStatusLabel(data.status)
-      : remaining.isZero()
+      : effectiveRemaining.isZero()
         ? "مدفوعة"
         : cod
           ? "دفع عند الاستلام (COD)"
-          : paid
+          : effectivePaid
             ? "مدفوعة جزئياً"
             : "آجلة",
     statusColor: dead
       ? "#8A1F11"
-      : remaining.isZero()
+      : effectiveRemaining.isZero()
         ? "#0D6B52"
         : cod
           ? "#0284C7"
-          : paid
+          : effectivePaid
             ? "#92400E"
             : "#8A1F11",
   };

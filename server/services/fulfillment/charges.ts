@@ -640,10 +640,14 @@ async function lockTenderTx(
   actor: Actor,
   direction: "IN" | "OUT",
   amount: Decimal,
+  opts?: {
+    skipDrawerOwnerCheck?: boolean;
+    skipTreasuryAuthorization?: boolean;
+  },
 ) {
   const bucket =
     tender.method === "CASH" ? (tender.cashBucket ?? "DRAWER") : null;
-  if (bucket === "TREASURY") {
+  if (bucket === "TREASURY" && !opts?.skipTreasuryAuthorization) {
     const current = await loadOperationUserTx(tx, actor.userId);
     if (
       !current ||
@@ -675,7 +679,7 @@ async function lockTenderTx(
       !shift ||
       shift.status !== "OPEN" ||
       shift.branchId !== branchId ||
-      shift.userId !== actor.userId
+      (!opts?.skipDrawerOwnerCheck && shift.userId !== actor.userId)
     )
       throw fulfillmentError(
         "اختر ورديتك المفتوحة في فرع المستند لتنفيذ حركة الدرج",
@@ -689,7 +693,11 @@ async function lockTenderTx(
       cashBucket: bucket,
       status: "COMPLETED",
     });
-    if (direction === "OUT" && bucket === "TREASURY") {
+    if (
+      direction === "OUT" &&
+      bucket === "TREASURY" &&
+      !opts?.skipTreasuryAuthorization
+    ) {
       const approval = await authorizeExternalTreasuryDisbursement(tx, {
         actor,
         makerUserIds: [],
@@ -724,13 +732,18 @@ async function writeReceiptTx(
     | "payeeSupplierId"
     | "payeeName"
     | "approvedBy"
-  >,
+  > & { invoiceId?: number | null },
   tender: ChargeTender,
   amount: Decimal,
   actor: Actor,
   direction: "IN" | "OUT",
   description: string,
   customer = true,
+  invoiceId: number | null = null,
+  tenderOpts?: {
+    skipDrawerOwnerCheck?: boolean;
+    skipTreasuryAuthorization?: boolean;
+  },
 ) {
   const bucket = await lockTenderTx(
     tx,
@@ -739,10 +752,12 @@ async function writeReceiptTx(
     actor,
     direction,
     amount,
+    tenderOpts,
   );
   const result = await tx.insert(receipts).values({
     branchId: row.branchId,
     shiftId: bucket === "TREASURY" ? null : (tender.shiftId ?? null),
+    invoiceId: invoiceId ?? null,
     direction,
     amount: toDbMoney(amount),
     paymentMethod: tender.method,
@@ -778,6 +793,8 @@ export async function createCheckoutServicesInTx(
   input: {
     branchId: number;
     customerId?: number | null;
+    invoiceId?: number | null;
+    immediateGuest?: boolean;
     clientRequestId: string;
     services: CheckoutServiceCharge[];
     authorityPath?: CheckoutAuthorityPath;
@@ -791,6 +808,15 @@ export async function createCheckoutServicesInTx(
     input.services,
     input.authorityPath,
   );
+  const isImmediateGuest = input.immediateGuest ?? input.customerId == null;
+  if (isImmediateGuest && input.customerId != null) {
+    throw fulfillmentError("الخدمة الفورية للزبون العابر لا تخص عميلاً مسجلاً");
+  }
+  if (!isImmediateGuest && !input.customerId && !input.invoiceId) {
+    throw fulfillmentError(
+      "الأجر المؤجل أو غير المدفوع بالكامل يحتاج عميلاً مسجلاً أو فاتورة مرتبطة",
+    );
+  }
   const rows: FulfillmentCharge[] = [];
   if (
     input.customerId &&
@@ -806,19 +832,27 @@ export async function createCheckoutServicesInTx(
     throw fulfillmentError("العميل غير موجود");
   for (let index = 0; index < input.services.length; index++) {
     const line = input.services[index];
-    const identity = { ...input, index };
+    const identity = {
+      branchId: input.branchId,
+      customerId: input.customerId,
+      clientRequestId: input.clientRequestId,
+      services: input.services,
+      authorityPath: input.authorityPath,
+      index,
+    };
     const ctx = context("checkoutService", identity, actor, input.branchId);
     const completedAt = new Date();
     const result = await tx.insert(fulfillmentCharges).values({
       branchId: input.branchId,
+      invoiceId: input.invoiceId ?? null,
       customerId: input.customerId ?? null,
       category: "SERVICE",
       status: "COMPLETED",
       description: line.description.trim(),
       amount: toDbMoney(money(line.amount)),
       externalCost: "0.00",
-      // Guests can exist only as fully collected immediate services, within this transaction.
-      paidAmount: input.customerId ? "0.00" : toDbMoney(money(line.amount)),
+      // Immediate guests collect 100% within this transaction; accrued/invoice-linked charges start unpaid.
+      paidAmount: isImmediateGuest ? toDbMoney(money(line.amount)) : "0.00",
       createdBy: actor.userId,
       approvedBy: actor.userId,
       approvedAt: completedAt,
@@ -834,12 +868,12 @@ export async function createCheckoutServicesInTx(
       actor,
       { lock: true },
     );
-    if (row.customerId) {
+    if (!isImmediateGuest) {
       const amount = money(row.amount);
       await postEntry(tx, {
         entryType: "ADJUST",
         branchId: row.branchId,
-        customerId: row.customerId,
+        customerId: row.customerId ?? null,
         amount,
         revenue: amount,
         profit: amount,
@@ -852,10 +886,14 @@ export async function createCheckoutServicesInTx(
           roleCredits: { OTHER_REVENUE: row.amount },
         },
       });
-      await adjustCustomerBalance(tx, row.customerId, amount);
+      if (row.customerId) {
+        await adjustCustomerBalance(tx, row.customerId, amount);
+      }
     }
     await audit(tx, actor, "checkoutService", row, {
       ...proof,
+      invoiceId: input.invoiceId ?? null,
+      immediateGuest: isImmediateGuest,
       description: row.description,
       amount: row.amount,
     });
@@ -899,6 +937,8 @@ export async function collectCheckoutChargePortionTx(
   input: {
     branchId: number;
     customerId?: number | null;
+    invoiceId?: number | null;
+    skipCounterSettlement?: boolean;
     clientRequestId: string;
     sourceHash: string;
     paymentIndex: number;
@@ -917,6 +957,7 @@ export async function collectCheckoutChargePortionTx(
   );
   const first = input.allocations[0]?.row;
   if (!first || !amount.gt(0)) throw fulfillmentError("تخصيص الأجور فارغ");
+  const resolvedInvoiceId = input.invoiceId ?? null;
   const { receiptId, bucket } = await writeReceiptTx(
     tx,
     first,
@@ -925,6 +966,8 @@ export async function collectCheckoutChargePortionTx(
     actor,
     "IN",
     `قبض أجور العملية ${input.clientRequestId}`,
+    true,
+    resolvedInvoiceId,
   );
   const result: CheckoutChargeAllocation[] = [];
   for (const item of input.allocations) {
@@ -985,11 +1028,13 @@ export async function collectCheckoutChargePortionTx(
           version: row.version + 1,
         })
         .where(eq(fulfillmentCharges.id, row.id));
-    await settleAssignedChargeAtCounterTx(
-      tx,
-      { chargeId: row.id, amount: toDbMoney(value), receiptId },
-      actor,
-    );
+    if (!input.skipCounterSettlement) {
+      await settleAssignedChargeAtCounterTx(
+        tx,
+        { chargeId: row.id, amount: toDbMoney(value), receiptId },
+        actor,
+      );
+    }
     result.push({
       chargeId: row.id,
       paymentId: extractInsertId(inserted),
@@ -1014,6 +1059,156 @@ export async function collectCheckoutChargePortionTx(
     })
     .where(eq(receipts.id, receiptId));
   return { receiptId, allocations: result };
+}
+
+/** Counter/invoice payment collection across unpaid invoice-linked charges (supports guest COD & customer invoices). */
+export async function collectInvoiceChargesInTx(
+  tx: Tx,
+  input: {
+    branchId: number;
+    invoiceId: number;
+    customerId?: number | null;
+    clientRequestId: string;
+    sourceHash: string;
+    paymentIndex: number;
+    tender: ChargeTender;
+    allocations: Array<{ chargeId: number; amount: string }>;
+    skipCounterSettlement?: boolean;
+  },
+  actor: Actor,
+): Promise<{
+  receiptId: number;
+  totalCollected: string;
+  allocations: Array<{ chargeId: number; paymentId: number; receiptId: number; amount: string }>;
+}> {
+  if (!input.allocations.length)
+    throw fulfillmentError("تخصيصات قبض أجور الفاتورة فارغة");
+  const sortedIds = Array.from(
+    new Set(input.allocations.map((a) => a.chargeId)),
+  ).sort((a, b) => a - b);
+  const lockedRows = new Map<number, FulfillmentCharge>();
+  for (const id of sortedIds) {
+    const row = await loadFulfillmentChargeTx(tx, id, actor, { lock: true });
+    if (
+      row.branchId !== input.branchId ||
+      row.invoiceId !== input.invoiceId ||
+      !["APPROVED", "COMPLETED"].includes(row.status)
+    ) {
+      throw fulfillmentError("أجر الفاتورة غير صالح للقبض");
+    }
+    lockedRows.set(id, row);
+  }
+  const totalAmount = input.allocations.reduce(
+    (sum, item) => sum.plus(positive(item.amount)),
+    zero(),
+  );
+  if (!totalAmount.gt(0)) throw fulfillmentError("مبلغ قبض الأجور يجب أن يكون موجباً");
+  const first = lockedRows.get(input.allocations[0].chargeId)!;
+  const { receiptId, bucket } = await writeReceiptTx(
+    tx,
+    first,
+    input.tender,
+    totalAmount,
+    actor,
+    "IN",
+    `قبض أجور فاتورة #${input.invoiceId} — ${input.clientRequestId}`,
+    true,
+    input.invoiceId,
+  );
+  const cash = paymentAccountRole(input.tender.method, bucket, "IN");
+  const result: Array<{
+    chargeId: number;
+    paymentId: number;
+    receiptId: number;
+    amount: string;
+  }> = [];
+  for (const item of input.allocations) {
+    const row = lockedRows.get(item.chargeId)!;
+    const value = positive(item.amount);
+    if (value.gt(money(chargeRemaining(row)))) {
+      throw fulfillmentError("مبلغ القبض يتجاوز المتبقي من أجر الفاتورة");
+    }
+    await postEntry(tx, {
+      entryType: "PAYMENT_IN",
+      branchId: row.branchId,
+      customerId: row.customerId,
+      invoiceId: input.invoiceId,
+      receiptId,
+      amount: value,
+      revenue: zero(),
+      profit: zero(),
+      paymentMethod: input.tender.method,
+      createdBy: actor.userId,
+      dedupeKey: `INVOICE_CHARGE_COLLECTION:${row.id}:R:${receiptId}`,
+      notes: row.description,
+      postingIntent: chargeCollectionIntent(
+        value,
+        value,
+        input.tender.method,
+        bucket,
+      ),
+      postingSourceComponents: {
+        roleDebits: { [cash]: toDbMoney(value) },
+        roleCredits: { AR: toDbMoney(value) },
+      },
+    });
+    if (row.customerId) {
+      await adjustCustomerBalance(tx, row.customerId, value.negated());
+    }
+    const inserted = await tx.insert(fulfillmentChargePayments).values({
+      chargeId: row.id,
+      branchId: row.branchId,
+      kind: "COLLECTION",
+      receiptId,
+      amount: toDbMoney(value),
+      createdBy: actor.userId,
+      clientRequestId: `INV-PAY:${input.sourceHash}:${input.paymentIndex}`,
+      sourceHash: input.sourceHash,
+    });
+    const nextPaid = money(row.paidAmount).plus(value);
+    const nextVersion = row.version + 1;
+    await tx
+      .update(fulfillmentCharges)
+      .set({
+        paidAmount: toDbMoney(nextPaid),
+        version: nextVersion,
+      })
+      .where(eq(fulfillmentCharges.id, row.id));
+    lockedRows.set(row.id, {
+      ...row,
+      paidAmount: toDbMoney(nextPaid),
+      version: nextVersion,
+    });
+    if (!input.skipCounterSettlement) {
+      await settleAssignedChargeAtCounterTx(
+        tx,
+        { chargeId: row.id, amount: toDbMoney(value), receiptId },
+        actor,
+      );
+    }
+    result.push({
+      chargeId: row.id,
+      paymentId: extractInsertId(inserted),
+      receiptId,
+      amount: toDbMoney(value),
+    });
+  }
+  await tx
+    .update(receipts)
+    .set({
+      internalNote: JSON.stringify({
+        externalPaymentReference: input.tender.reference ?? null,
+        externalPaymentAttemptId: input.tender.externalPaymentAttemptId ?? null,
+        invoiceChargeCollection: {
+          invoiceId: input.invoiceId,
+          requestId: input.clientRequestId,
+          allocatedAmount: toDbMoney(totalAmount),
+          allocations: result,
+        },
+      }),
+    })
+    .where(eq(receipts.id, receiptId));
+  return { receiptId, totalCollected: toDbMoney(totalAmount), allocations: result };
 }
 /** Reserve the actual OUT receipt globally before any refund ledger/allocation effect. */
 async function reserveChargeRefundConfirmationTx(
@@ -1114,6 +1309,13 @@ export function collectFulfillmentCharges(
         );
         tender = { ...tender, reference: proof.externalReference };
       }
+      const distinctInvoiceIds = new Set(
+        rows.map((r) => r.invoiceId).filter((id): id is number => id != null),
+      );
+      const receiptInvoiceId =
+        rows.every((r) => r.invoiceId != null) && distinctInvoiceIds.size === 1
+          ? Array.from(distinctInvoiceIds)[0]!
+          : null;
       const { receiptId, bucket } = await writeReceiptTx(
         tx,
         first,
@@ -1122,6 +1324,8 @@ export function collectFulfillmentCharges(
         actor,
         "IN",
         `قبض أجور الطلب — ${input.allocations.map((a) => a.chargeId).join(", ")}`,
+        true,
+        receiptInvoiceId,
       );
       const cash = paymentAccountRole(tender.method, bucket, "IN");
       const excess = amount.minus(allocated),
@@ -1216,6 +1420,472 @@ export function collectFulfillmentCharges(
   );
 }
 
+/** Refund a single fulfillment charge payment inside an existing transaction (supports guest immediate, guest accrued invoice-linked, and customer charges). */
+export async function refundFulfillmentChargeInTx(
+  tx: Tx,
+  input: Transition & {
+    originalPaymentId: number;
+    amount: string;
+    reason: string;
+    reference?: string | null;
+    tenderOverride?: ChargeTender;
+    skipExternalRefundConfirmation?: boolean;
+    skipBranchCheck?: boolean;
+    skipDrawerOwnerCheck?: boolean;
+    skipTreasuryAuthorization?: boolean;
+  },
+  actor: Actor,
+): Promise<{ receiptId: number }> {
+  const row = input.skipBranchCheck
+    ? (
+        await tx
+          .select()
+          .from(fulfillmentCharges)
+          .where(eq(fulfillmentCharges.id, input.id))
+          .for("update")
+          .limit(1)
+      )[0]
+    : await loadFulfillmentChargeTx(tx, input.id, actor, {
+        lock: true,
+      });
+  if (!row) throw fulfillmentError("مستند الأجور غير موجود", "NOT_FOUND");
+  const ctx = context("refund", input, actor, row.branchId);
+  const replay = await findFulfillmentReplayTx(tx, ctx);
+  if (replay) return { receiptId: replay };
+  assertFulfillmentVersion(row, input.expectedVersion);
+  if (
+    !["APPROVED", "COMPLETED"].includes(row.status) ||
+    input.reason.trim().length < 3
+  )
+    throw fulfillmentError("الرد يحتاج أجرًا معتمداً وسبباً موثقاً");
+  const [original] = await tx
+    .select()
+    .from(fulfillmentChargePayments)
+    .where(eq(fulfillmentChargePayments.id, input.originalPaymentId))
+    .for("update")
+    .limit(1);
+  if (
+    !original ||
+    original.chargeId !== row.id ||
+    !["COLLECTION", "COURIER_REMITTANCE"].includes(original.kind) ||
+    !original.receiptId
+  )
+    throw fulfillmentError(
+      "الرد يحتاج تخصيص قبض أصلياً؛ ورد عهدة المندوب أولاً إن لم يكن قد وردها",
+    );
+  const [receipt] = await tx
+    .select()
+    .from(receipts)
+    .where(eq(receipts.id, original.receiptId))
+    .limit(1);
+  if (
+    !receipt ||
+    receipt.branchId !== row.branchId ||
+    receipt.direction !== "IN" ||
+    receipt.status !== "COMPLETED" ||
+    receipt.approvalStatus !== "APPROVED"
+  )
+    throw fulfillmentError("إيصال القبض الأصلي غير صالح للرد");
+  const previous = await tx
+    .select({ amount: fulfillmentChargePayments.amount })
+    .from(fulfillmentChargePayments)
+    .where(
+      and(
+        eq(fulfillmentChargePayments.originalPaymentId, original.id),
+        eq(fulfillmentChargePayments.kind, "REFUND"),
+      ),
+    );
+  const amount = positive(input.amount),
+    refunded = previous.reduce((s, p) => s.plus(money(p.amount)), zero());
+  if (
+    amount.plus(refunded).gt(money(original.amount)) ||
+    amount.plus(money(row.refundedAmount)).gt(money(row.paidAmount))
+  )
+    throw fulfillmentError("مبلغ الرد يتجاوز صافي تخصيص القبض الأصلي");
+  if (
+    row.category === "PASS_THROUGH" &&
+    money(row.externalCost)
+      .minus(row.payeePaidAmount)
+      .lt(amount.plus(row.refundedAmount))
+  )
+    throw fulfillmentError(
+      "دُفع هذا الجزء للمستفيد؛ وثق استعادته من الجهة قبل رد الأمانة",
+    );
+  let tender: ChargeTender;
+  if (input.tenderOverride) {
+    tender = input.tenderOverride;
+  } else {
+    if (
+      !["CASH", "CARD", "TRANSFER", "WALLET"].includes(receipt.paymentMethod)
+    )
+      throw fulfillmentError("وسيلة القبض الأصلية تحتاج مسار رد متخصص");
+    let shiftId: number | null = null;
+    if (receipt.paymentMethod === "CASH" && receipt.cashBucket === "DRAWER") {
+      const [shift] = await tx
+        .select({ id: shifts.id })
+        .from(shifts)
+        .where(
+          and(
+            eq(shifts.userId, actor.userId),
+            eq(shifts.branchId, row.branchId),
+            eq(shifts.status, "OPEN"),
+          ),
+        )
+        .orderBy(shifts.id)
+        .limit(1);
+      shiftId = shift?.id ?? null;
+    }
+    tender = {
+      method: receipt.paymentMethod as ChargeTender["method"],
+      cashBucket: receipt.cashBucket,
+      shiftId,
+      reference: input.reference,
+    };
+  }
+  if (tender.method !== "CASH" && !tender.reference?.trim())
+    throw fulfillmentError(
+      "سجل مرجع رد المزوّد المنفذ على وسيلة القبض الأصلية",
+    );
+  const resolvedInvoiceId = row.invoiceId ?? receipt.invoiceId ?? null;
+  const { receiptId, bucket } = await writeReceiptTx(
+    tx,
+    row,
+    tender,
+    amount,
+    actor,
+    "OUT",
+    `رد أجر ${row.id} من تخصيص ${original.id} / إيصال ${receipt.id}: ${input.reason}`,
+    true,
+    resolvedInvoiceId,
+    {
+      skipDrawerOwnerCheck: input.skipDrawerOwnerCheck,
+      skipTreasuryAuthorization: input.skipTreasuryAuthorization,
+    },
+  );
+  if (!input.skipExternalRefundConfirmation) {
+    await reserveChargeRefundConfirmationTx(tx, receiptId, tender);
+  }
+  const recognized = row.status === "COMPLETED" || !!row.legacyPostedAt;
+  const debit =
+    row.category === "PASS_THROUGH"
+      ? "OTHER_LIABILITY"
+      : !recognized &&
+          (row.category === "SERVICE" || row.category === "OUTSOURCED")
+        ? "DEFERRED_REVENUE"
+        : "OTHER_REVENUE";
+  const credit = chargeCreditIntent(row.category, amount, recognized),
+    intent = chargeRefundIntent(amount, tender.method, bucket);
+  const revenue =
+    row.category === "PASS_THROUGH" || !recognized
+      ? zero()
+      : amount.negated();
+  let isImmediateGuest = !row.customerId;
+  if (!row.customerId && resolvedInvoiceId != null) {
+    const [accrualEntry] = await tx
+      .select({ id: accountingEntries.id })
+      .from(accountingEntries)
+      .where(eq(accountingEntries.dedupeKey, `FULFILLMENT_CHARGE_ACCRUAL:${row.id}`))
+      .limit(1);
+    if (accrualEntry) {
+      isImmediateGuest = false;
+    }
+  }
+  if (isImmediateGuest) {
+    if (row.category !== "SERVICE" || !money(row.externalCost).isZero())
+      throw fulfillmentError(
+        "رد أجر عابر يتطلب خدمة مكتبة مدفوعة بلا تكلفة خارجية",
+      );
+    const cash = paymentAccountRole(tender.method, bucket, "OUT");
+    await postEntry(tx, {
+      entryType: "PAYMENT_OUT",
+      branchId: row.branchId,
+      invoiceId: resolvedInvoiceId,
+      receiptId,
+      amount,
+      revenue,
+      profit: revenue,
+      paymentMethod: tender.method,
+      createdBy: actor.userId,
+      dedupeKey: `FULFILLMENT_SERVICE_REFUND:R:${receiptId}`,
+      notes: input.reason,
+      postingIntent: immediateServiceIntent(
+        amount,
+        tender.method,
+        bucket,
+        true,
+      ),
+      postingSourceComponents: {
+        roleDebits: { OTHER_REVENUE: toDbMoney(amount) },
+        roleCredits: { [cash]: toDbMoney(amount) },
+      },
+    });
+  } else {
+    await postEntry(tx, {
+      entryType: "ADJUST",
+      branchId: row.branchId,
+      customerId: row.customerId,
+      invoiceId: resolvedInvoiceId,
+      amount: amount.negated(),
+      revenue,
+      profit: revenue,
+      createdBy: actor.userId,
+      dedupeKey: `FULFILLMENT_CHARGE_CREDIT:R:${receiptId}`,
+      notes: input.reason,
+      postingIntent: credit,
+      postingSourceComponents: {
+        roleDebits: { [debit]: toDbMoney(amount) },
+        roleCredits: { AR: toDbMoney(amount) },
+      },
+    });
+    await postEntry(tx, {
+      entryType: "PAYMENT_OUT",
+      branchId: row.branchId,
+      customerId: row.customerId,
+      invoiceId: resolvedInvoiceId,
+      receiptId,
+      amount,
+      paymentMethod: tender.method,
+      createdBy: actor.userId,
+      dedupeKey: `FULFILLMENT_CHARGE_REFUND:R:${receiptId}`,
+      notes: input.reason,
+      postingIntent: intent,
+      postingSourceComponents: {
+        roleDebits: { AR: toDbMoney(amount) },
+        roleCredits: {
+          [paymentAccountRole(tender.method, bucket, "OUT")]: toDbMoney(amount),
+        },
+      },
+    });
+  }
+  await tx.insert(fulfillmentChargePayments).values({
+    chargeId: row.id,
+    branchId: row.branchId,
+    kind: "REFUND",
+    originalPaymentId: original.id,
+    receiptId,
+    amount: toDbMoney(amount),
+    createdBy: actor.userId,
+    clientRequestId: input.clientRequestId,
+    sourceHash: ctx.sourceHash,
+  });
+  await tx
+    .update(fulfillmentCharges)
+    .set({
+      refundedAmount: toDbMoney(money(row.refundedAmount).plus(amount)),
+      version: row.version + 1,
+    })
+    .where(eq(fulfillmentCharges.id, row.id));
+  await recordFulfillmentMutationTx(tx, ctx, receiptId);
+  await audit(tx, actor, "refund", row, {
+    originalPaymentId: original.id,
+    receiptId,
+    amount: toDbMoney(amount),
+    reason: input.reason,
+  });
+  return { receiptId };
+}
+
+/** Cancel the unpaid accrued portion of an invoice-linked fulfillment charge during invoice cancellation. */
+export async function cancelUnpaidInvoiceChargeInTx(
+  tx: Tx,
+  input: {
+    id: number;
+    reason: string;
+    skipBranchCheck?: boolean;
+  },
+  actor: Actor,
+): Promise<{ reversedUnpaid: string; cancelled: boolean }> {
+  const row = input.skipBranchCheck
+    ? (
+        await tx
+          .select()
+          .from(fulfillmentCharges)
+          .where(eq(fulfillmentCharges.id, input.id))
+          .for("update")
+          .limit(1)
+      )[0]
+    : await loadFulfillmentChargeTx(tx, input.id, actor, {
+        lock: true,
+      });
+  if (!row) throw fulfillmentError("مستند الأجور غير موجود", "NOT_FOUND");
+  if (row.status === "CANCELLED") {
+    return { reversedUnpaid: "0.00", cancelled: true };
+  }
+  const unpaid = money(row.amount).minus(row.paidAmount);
+  if (unpaid.gt(0)) {
+    const recognized = row.status === "COMPLETED" || !!row.legacyPostedAt;
+    const debit =
+      row.category === "PASS_THROUGH"
+        ? "OTHER_LIABILITY"
+        : !recognized &&
+            (row.category === "SERVICE" || row.category === "OUTSOURCED")
+          ? "DEFERRED_REVENUE"
+          : "OTHER_REVENUE";
+    const revenue =
+      row.category === "PASS_THROUGH" || !recognized
+        ? zero()
+        : unpaid.negated();
+    await postEntry(tx, {
+      entryType: "ADJUST",
+      branchId: row.branchId,
+      customerId: row.customerId,
+      invoiceId: row.invoiceId,
+      amount: unpaid.negated(),
+      revenue,
+      profit: revenue,
+      createdBy: actor.userId,
+      dedupeKey: `FULFILLMENT_CHARGE_CANCEL:${row.id}`,
+      notes: input.reason,
+      postingIntent: chargeCreditIntent(row.category, unpaid, recognized),
+      postingSourceComponents: {
+        roleDebits: { [debit]: toDbMoney(unpaid) },
+        roleCredits: { AR: toDbMoney(unpaid) },
+      },
+    });
+    if (row.customerId) {
+      await adjustCustomerBalance(tx, row.customerId, unpaid.negated());
+    }
+  }
+  const canMarkCancelled = money(row.paidAmount).eq(money(row.refundedAmount));
+  const shouldRetireUnpaidAmount =
+    !canMarkCancelled &&
+    unpaid.gt(0) &&
+    (row.category === "SERVICE" || row.category === "OUTSOURCED");
+  if (canMarkCancelled) {
+    await tx
+      .update(fulfillmentCharges)
+      .set({
+        status: "CANCELLED",
+        cancelledBy: actor.userId,
+        cancelledAt: new Date(),
+        reason: input.reason,
+        version: row.version + 1,
+      })
+      .where(eq(fulfillmentCharges.id, row.id));
+  } else {
+    await tx
+      .update(fulfillmentCharges)
+      .set({
+        ...(shouldRetireUnpaidAmount ? { amount: row.paidAmount } : {}),
+        version: row.version + 1,
+      })
+      .where(eq(fulfillmentCharges.id, row.id));
+  }
+  await audit(tx, actor, "cancelInvoiceCharge", row, {
+    invoiceId: row.invoiceId,
+    reversedUnpaid: toDbMoney(unpaid.gt(0) ? unpaid : zero()),
+    cancelled: canMarkCancelled,
+    reason: input.reason,
+  });
+  return {
+    reversedUnpaid: toDbMoney(unpaid.gt(0) ? unpaid : zero()),
+    cancelled: canMarkCancelled,
+  };
+}
+
+/** Release unremitted courier-collected extra charge when its delivery consignment custody is reversed on invoice cancellation. */
+export async function releaseUnremittedCourierCollectionOnCancelTx(
+  tx: Tx,
+  input: {
+    id: number;
+    originalPaymentId: number;
+    consignmentId?: number | null;
+    partyId?: number | null;
+    amount: string;
+    reason: string;
+    clientRequestId: string;
+    skipBranchCheck?: boolean;
+  },
+  actor: Actor,
+): Promise<{ releasedAmount: string }> {
+  const row = input.skipBranchCheck
+    ? (
+        await tx
+          .select()
+          .from(fulfillmentCharges)
+          .where(eq(fulfillmentCharges.id, input.id))
+          .for("update")
+          .limit(1)
+      )[0]
+    : await loadFulfillmentChargeTx(tx, input.id, actor, {
+        lock: true,
+      });
+  if (!row) throw fulfillmentError("مستند الأجور غير موجود", "NOT_FOUND");
+  if (row.status === "CANCELLED") return { releasedAmount: "0.00" };
+  const amount = positive(input.amount);
+  const netPaidRemaining = money(row.paidAmount).minus(row.refundedAmount);
+  if (amount.gt(netPaidRemaining)) {
+    throw fulfillmentError("مبلغ عكس تحصيل المندوب يتجاوز صافي المدفوع للأجر");
+  }
+  const recognized = row.status === "COMPLETED" || !!row.legacyPostedAt;
+  const debit =
+    row.category === "PASS_THROUGH"
+      ? "OTHER_LIABILITY"
+      : !recognized &&
+          (row.category === "SERVICE" || row.category === "OUTSOURCED")
+        ? "DEFERRED_REVENUE"
+        : "OTHER_REVENUE";
+  const revenue =
+    row.category === "PASS_THROUGH" || !recognized
+      ? zero()
+      : amount.negated();
+  await postEntry(tx, {
+    entryType: "ADJUST",
+    branchId: row.branchId,
+    customerId: row.customerId,
+    invoiceId: row.invoiceId,
+    amount: amount.negated(),
+    revenue,
+    profit: revenue,
+    createdBy: actor.userId,
+    dedupeKey: `FULFILLMENT_CHARGE_COURIER_CANCEL:${row.id}:${input.originalPaymentId}`,
+    notes: input.reason,
+    postingIntent: chargeCreditIntent(row.category, amount, recognized),
+    postingSourceComponents: {
+      roleDebits: { [debit]: toDbMoney(amount) },
+      roleCredits: { AR: toDbMoney(amount) },
+    },
+  });
+  if (row.customerId) {
+    await adjustCustomerBalance(tx, row.customerId, amount.negated());
+  }
+  const sourceHash = fulfillmentMutationContext(
+    `charge.courierCancel.${row.branchId}`,
+    { clientRequestId: input.clientRequestId },
+    input,
+    actor,
+    row.branchId,
+  ).sourceHash;
+  await tx.insert(fulfillmentChargePayments).values({
+    chargeId: row.id,
+    branchId: row.branchId,
+    kind: "REFUND",
+    originalPaymentId: input.originalPaymentId,
+    consignmentId: input.consignmentId ?? null,
+    partyId: input.partyId ?? null,
+    receiptId: null,
+    amount: toDbMoney(amount),
+    createdBy: actor.userId,
+    clientRequestId: input.clientRequestId,
+    sourceHash,
+  });
+  const nextRefunded = money(row.refundedAmount).plus(amount);
+  await tx
+    .update(fulfillmentCharges)
+    .set({
+      refundedAmount: toDbMoney(nextRefunded),
+      version: row.version + 1,
+    })
+    .where(eq(fulfillmentCharges.id, row.id));
+  await audit(tx, actor, "courierCancelInvoiceCharge", row, {
+    invoiceId: row.invoiceId,
+    originalPaymentId: input.originalPaymentId,
+    releasedAmount: toDbMoney(amount),
+    reason: input.reason,
+  });
+  return { releasedAmount: toDbMoney(amount) };
+}
+
 export function refundFulfillmentCharge(
   input: Transition & {
     originalPaymentId: number;
@@ -1228,215 +1898,7 @@ export function refundFulfillmentCharge(
   return retryOnDup(() =>
     withTx(async (tx) => {
       await assertChargeOperationTx(tx, actor, "refund");
-      const row = await loadFulfillmentChargeTx(tx, input.id, actor, {
-          lock: true,
-        }),
-        ctx = context("refund", input, actor, row.branchId);
-      const replay = await findFulfillmentReplayTx(tx, ctx);
-      if (replay) return { receiptId: replay };
-      assertFulfillmentVersion(row, input.expectedVersion);
-      if (
-        !["APPROVED", "COMPLETED"].includes(row.status) ||
-        input.reason.trim().length < 5
-      )
-        throw fulfillmentError("الرد يحتاج أجرًا معتمداً وسبباً موثقاً");
-      const [original] = await tx
-        .select()
-        .from(fulfillmentChargePayments)
-        .where(eq(fulfillmentChargePayments.id, input.originalPaymentId))
-        .for("update")
-        .limit(1);
-      if (
-        !original ||
-        original.chargeId !== row.id ||
-        !["COLLECTION", "COURIER_REMITTANCE"].includes(original.kind) ||
-        !original.receiptId
-      )
-        throw fulfillmentError(
-          "الرد يحتاج تخصيص قبض أصلياً؛ ورد عهدة المندوب أولاً إن لم يكن قد وردها",
-        );
-      const [receipt] = await tx
-        .select()
-        .from(receipts)
-        .where(eq(receipts.id, original.receiptId))
-        .limit(1);
-      if (
-        !receipt ||
-        receipt.branchId !== row.branchId ||
-        receipt.direction !== "IN" ||
-        receipt.status !== "COMPLETED" ||
-        receipt.approvalStatus !== "APPROVED"
-      )
-        throw fulfillmentError("إيصال القبض الأصلي غير صالح للرد");
-      const previous = await tx
-        .select({ amount: fulfillmentChargePayments.amount })
-        .from(fulfillmentChargePayments)
-        .where(
-          and(
-            eq(fulfillmentChargePayments.originalPaymentId, original.id),
-            eq(fulfillmentChargePayments.kind, "REFUND"),
-          ),
-        );
-      const amount = positive(input.amount),
-        refunded = previous.reduce((s, p) => s.plus(money(p.amount)), zero());
-      if (
-        amount.plus(refunded).gt(money(original.amount)) ||
-        amount.plus(money(row.refundedAmount)).gt(money(row.paidAmount))
-      )
-        throw fulfillmentError("مبلغ الرد يتجاوز صافي تخصيص القبض الأصلي");
-      if (
-        row.category === "PASS_THROUGH" &&
-        money(row.externalCost)
-          .minus(row.payeePaidAmount)
-          .lt(amount.plus(row.refundedAmount))
-      )
-        throw fulfillmentError(
-          "دُفع هذا الجزء للمستفيد؛ وثق استعادته من الجهة قبل رد الأمانة",
-        );
-      if (
-        !["CASH", "CARD", "TRANSFER", "WALLET"].includes(receipt.paymentMethod)
-      )
-        throw fulfillmentError("وسيلة القبض الأصلية تحتاج مسار رد متخصص");
-      let shiftId: number | null = null;
-      if (receipt.paymentMethod === "CASH" && receipt.cashBucket === "DRAWER") {
-        const [shift] = await tx
-          .select({ id: shifts.id })
-          .from(shifts)
-          .where(
-            and(
-              eq(shifts.userId, actor.userId),
-              eq(shifts.branchId, row.branchId),
-              eq(shifts.status, "OPEN"),
-            ),
-          )
-          .orderBy(shifts.id)
-          .limit(1);
-        shiftId = shift?.id ?? null;
-      }
-      const tender: ChargeTender = {
-        method: receipt.paymentMethod as ChargeTender["method"],
-        cashBucket: receipt.cashBucket,
-        shiftId,
-        reference: input.reference,
-      };
-      if (tender.method !== "CASH" && !input.reference?.trim())
-        throw fulfillmentError(
-          "سجل مرجع رد المزوّد المنفذ على وسيلة القبض الأصلية",
-        );
-      const { receiptId, bucket } = await writeReceiptTx(
-        tx,
-        row,
-        tender,
-        amount,
-        actor,
-        "OUT",
-        `رد أجر ${row.id} من تخصيص ${original.id} / إيصال ${receipt.id}: ${input.reason}`,
-      );
-      await reserveChargeRefundConfirmationTx(tx, receiptId, tender);
-      const recognized = row.status === "COMPLETED" || !!row.legacyPostedAt;
-      const debit =
-        row.category === "PASS_THROUGH"
-          ? "OTHER_LIABILITY"
-          : !recognized &&
-              (row.category === "SERVICE" || row.category === "OUTSOURCED")
-            ? "DEFERRED_REVENUE"
-            : "OTHER_REVENUE";
-      const credit = chargeCreditIntent(row.category, amount, recognized),
-        intent = chargeRefundIntent(amount, tender.method, bucket);
-      const revenue =
-        row.category === "PASS_THROUGH" || !recognized
-          ? zero()
-          : amount.negated();
-      if (!row.customerId) {
-        if (row.category !== "SERVICE" || !money(row.externalCost).isZero())
-          throw fulfillmentError(
-            "رد أجر عابر يتطلب خدمة مكتبة مدفوعة بلا تكلفة خارجية",
-          );
-        const cash = paymentAccountRole(tender.method, bucket, "OUT");
-        await postEntry(tx, {
-          entryType: "PAYMENT_OUT",
-          branchId: row.branchId,
-          receiptId,
-          amount,
-          revenue,
-          profit: revenue,
-          paymentMethod: tender.method,
-          createdBy: actor.userId,
-          dedupeKey: `FULFILLMENT_SERVICE_REFUND:R:${receiptId}`,
-          notes: input.reason,
-          postingIntent: immediateServiceIntent(
-            amount,
-            tender.method,
-            bucket,
-            true,
-          ),
-          postingSourceComponents: {
-            roleDebits: { OTHER_REVENUE: input.amount },
-            roleCredits: { [cash]: input.amount },
-          },
-        });
-      } else {
-        await postEntry(tx, {
-          entryType: "ADJUST",
-          branchId: row.branchId,
-          customerId: row.customerId,
-          amount: amount.negated(),
-          revenue,
-          profit: revenue,
-          createdBy: actor.userId,
-          dedupeKey: `FULFILLMENT_CHARGE_CREDIT:R:${receiptId}`,
-          notes: input.reason,
-          postingIntent: credit,
-          postingSourceComponents: {
-            roleDebits: { [debit]: input.amount },
-            roleCredits: { AR: input.amount },
-          },
-        });
-        await postEntry(tx, {
-          entryType: "PAYMENT_OUT",
-          branchId: row.branchId,
-          customerId: row.customerId,
-          receiptId,
-          amount,
-          paymentMethod: tender.method,
-          createdBy: actor.userId,
-          dedupeKey: `FULFILLMENT_CHARGE_REFUND:R:${receiptId}`,
-          notes: input.reason,
-          postingIntent: intent,
-          postingSourceComponents: {
-            roleDebits: { AR: input.amount },
-            roleCredits: {
-              [paymentAccountRole(tender.method, bucket, "OUT")]: input.amount,
-            },
-          },
-        });
-      }
-      await tx.insert(fulfillmentChargePayments).values({
-        chargeId: row.id,
-        branchId: row.branchId,
-        kind: "REFUND",
-        originalPaymentId: original.id,
-        receiptId,
-        amount: toDbMoney(amount),
-        createdBy: actor.userId,
-        clientRequestId: input.clientRequestId,
-        sourceHash: ctx.sourceHash,
-      });
-      await tx
-        .update(fulfillmentCharges)
-        .set({
-          refundedAmount: toDbMoney(money(row.refundedAmount).plus(amount)),
-          version: row.version + 1,
-        })
-        .where(eq(fulfillmentCharges.id, row.id));
-      await recordFulfillmentMutationTx(tx, ctx, receiptId);
-      await audit(tx, actor, "refund", row, {
-        originalPaymentId: original.id,
-        receiptId,
-        amount: input.amount,
-        reason: input.reason,
-      });
-      return { receiptId };
+      return refundFulfillmentChargeInTx(tx, input, actor);
     }),
   );
 }

@@ -10,7 +10,7 @@ import type {
 } from "@shared/checkoutCharges";
 import { printCheckoutAllocationReceipt } from "./printChargeReceipt";
 
-import { checkoutExtraTotal } from "./checkoutExtraAmounts";
+import { checkoutExtraTotal, type CashierCollectionMode } from "./checkoutExtraAmounts";
 export function CheckoutExtraCharges(props: {
   branchId: number;
   customerId: number | null;
@@ -22,6 +22,10 @@ export function CheckoutExtraCharges(props: {
   onChargeOnly?: () => void;
   onSplitChargeOnly?:()=>void;
   goodsTender?: string;
+  collectionMode?: CashierCollectionMode;
+  upfrontExtraAmount?: string;
+  deferredExtraAmount?: string;
+  firstMethodLabel?: string;
   lastResult?: { result: CheckoutChargesResult; recoveryToken: string } | null;
 }) {
   const [open, setOpen] = useState(false);
@@ -29,6 +33,29 @@ export function CheckoutExtraCharges(props: {
     services = value.serviceCharges ?? [],
     approved = value.approvedChargeAllocations ?? [];
   const total = checkoutExtraTotal(value);
+  const mode: CashierCollectionMode = props.collectionMode ?? "UPFRONT";
+  const upfrontExtraD =
+    props.upfrontExtraAmount != null
+      ? D(props.upfrontExtraAmount || 0)
+      : mode === "UPFRONT"
+        ? total
+        : D(0);
+  const deferredExtraD =
+    props.deferredExtraAmount != null
+      ? D(props.deferredExtraAmount || 0)
+      : total.minus(upfrontExtraD).gt(0)
+        ? total.minus(upfrontExtraD)
+        : D(0);
+  const helperCopy =
+    mode === "COD"
+      ? "مشمولة في إجمالي الفاتورة وتُحصَّل عند التسليم (COD) مع جهة التوصيل."
+      : mode === "CREDIT"
+        ? "مشمولة في إجمالي الفاتورة وتُقيَّد على حساب العميل (آجل) أو تُحصَّل جزئياً حسب المدفوع."
+        : mode === "PARTIAL"
+          ? `المقبوض الآن من الأجور: ${formatIqd(upfrontExtraD.toFixed(2))} (نسبة من البضاعة والأجور) · المتبقي للتحصيل: ${formatIqd(deferredExtraD.toFixed(2))}.`
+          : props.firstMethodLabel
+            ? `تشمل الفاتورة الموحّدة وتُحصَّل مع إجمالي العملية عبر ${props.firstMethodLabel}.`
+            : "تشمل الفاتورة الموحّدة وتُحصَّل مع إجمالي العملية.";
   return (
     <div
       className={
@@ -112,18 +139,32 @@ export function CheckoutExtraCharges(props: {
             إضافة خدمة
           </Button>
           {props.customerId != null && <ApprovedCheckoutCharges key={props.lastResult?.recoveryToken} branchId={props.branchId} customerId={props.customerId} channel={props.channel} open={open} disabled={props.disabled} value={value} approved={approved} onChange={props.onChange}/> }
-          <p className="text-muted-foreground">
-            أجور الخدمة ضمن السقف المعتمد، بلا تكلفة خارجية. تُضاف إلى وسيلة
-            القبض الأولى في العملية نفسها.
-          </p>
+          <p className="text-muted-foreground">{helperCopy}</p>
           {total.gt(0) && (
             <p className="font-semibold">
-              الأجور {formatIqd(total.toFixed(2))} · قبض الوسيلة الأولى مع
-              الأجور{" "}
-              {formatIqd(
-                D(props.goodsTender || 0)
-                  .plus(total)
-                  .toFixed(2),
+              {mode === "UPFRONT" ? (
+                <>
+                  الأجور {formatIqd(total.toFixed(2))} · إجمالي المقبوض شاملاً
+                  الأجور{" "}
+                  {formatIqd(
+                    D(props.goodsTender || 0)
+                      .plus(upfrontExtraD)
+                      .toFixed(2),
+                  )}
+                </>
+              ) : mode === "PARTIAL" ? (
+                <>
+                  الأجور {formatIqd(total.toFixed(2))} · المقبوض من الأجور الآن{" "}
+                  {formatIqd(upfrontExtraD.toFixed(2))} · المتبقي{" "}
+                  {formatIqd(deferredExtraD.toFixed(2))}
+                </>
+              ) : (
+                <>
+                  الأجور {formatIqd(total.toFixed(2))} ·{" "}
+                  {mode === "COD"
+                    ? "مشمولة في المطلوب عند التسليم (لا قبضَ الآن)"
+                    : "مشمولة في رصيد الآجل"}
+                </>
               )}
             </p>
           )}

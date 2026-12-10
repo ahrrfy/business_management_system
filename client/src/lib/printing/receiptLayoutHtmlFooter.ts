@@ -13,13 +13,13 @@ export function receiptFooterHtml(data: ReceiptBrowserData): string {
   ).join("");
   const coupon = data.bounceBackCoupon;
   return `<style>
-    .receipt-footer{text-align:center;font-weight:800;border-top:0.2mm solid #000;padding-top:1mm;line-height:1.35}
+    .receipt-footer{text-align:center;font-weight:800;border-top:0.2mm solid #000;padding-top:1.5mm;padding-bottom:2mm;line-height:1.35;overflow-wrap:anywhere;break-inside:avoid;page-break-inside:avoid}
     .receipt-storefront-qr{margin:1mm auto;width:${store.sizeMm.toFixed(3)}mm;height:${store.sizeMm.toFixed(3)}mm}
     .receipt-storefront-qr svg{display:block;width:100%;height:100%}
-    .receipt-contacts{display:grid;grid-template-columns:1fr 1fr;gap:0.5mm 2mm;margin:1mm 0;font-size:8.5px}
+    .receipt-contacts{display:grid;grid-template-columns:1fr 1fr;gap:0.8mm 2mm;margin:1.2mm 0;font-size:8.5px;break-inside:avoid;page-break-inside:avoid}
     .receipt-contacts b{display:block;font-size:10px;unicode-bidi:isolate}
-    .receipt-policy{border-top:0.2mm dashed #000;padding-top:1mm;margin-top:1mm;font-size:8.5px}
-    .receipt-coupon{border-top:0.2mm dashed #000;margin-top:1mm;padding-top:1mm;overflow-wrap:anywhere}
+    .receipt-policy{border-top:0.2mm dashed #000;padding-top:1.2mm;margin-top:1.2mm;font-size:8.5px;break-inside:avoid;page-break-inside:avoid}
+    .receipt-coupon{border-top:0.2mm dashed #000;margin-top:1.2mm;padding-top:1.2mm;overflow-wrap:anywhere;break-inside:avoid;page-break-inside:avoid}
   </style><footer class="receipt-footer">
     <div>شكراً لتسوقكم معنا</div>
     <div class="receipt-storefront-qr">${receiptStorefrontSvg()}</div>

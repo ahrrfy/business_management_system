@@ -85,7 +85,7 @@ export function usePOSExternalPayment(options: UsePOSExternalPaymentOptions) {
     }
     const feeForLeg =
       leg && cart.length > 0 && activeTab.paymentLegs?.[0]?.id === leg.id
-        ? deliveryFeeHeldD.plus(checkoutExtraTotal(activeTab.extraCharges))
+        ? deliveryFeeHeldD
         : D(0);
     const amountStr = leg ? parsePosLegAmountD(leg.amount).plus(feeForLeg).toFixed(2) : externalPaymentAmount;
     const fingerprint = leg ? computeSplitLegFingerprint(leg, feeForLeg) : externalPaymentFingerprint;

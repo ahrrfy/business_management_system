@@ -11,7 +11,11 @@ describe("charge-only actual tender mapping",()=>{
     expect({...tab,...clearedChargeOnlyTender("PRINT_POS")}).toEqual({splitMode:false,splitLegs:[],payInput:"",paymentRef:"",externalPayment:null});
   });
   it("COD with zero goods collected keeps an explicit zero leg and the full separate service allocation",()=>{
-    const payload={...checkoutExtraPayload(service),payment:{method:"CASH",amount:checkoutGoodsTenderAmount({extraCharges:service,method:"CASH",paidAmount:"0",codMode:true,fallbackAmount:"50000.00"})}};
+    const extraPayload = checkoutExtraPayload(service) as {
+      serviceCharges?: Array<{ description: string; amount: string }>;
+      chargePayments?: Array<{ paymentIndex: number; amount: string }>;
+    };
+    const payload={...extraPayload,payment:{method:"CASH",amount:checkoutGoodsTenderAmount({extraCharges:service,method:"CASH",paidAmount:"0",codMode:true,fallbackAmount:"50000.00"})}};
     expect(payload.payment).toEqual({method:"CASH",amount:"0.00"});
     expect(payload.chargePayments).toEqual([{paymentIndex:0,amount:"3000.00"}]);
     expect(payload.serviceCharges).toEqual(service.serviceCharges);
@@ -47,9 +51,17 @@ describe("charge-only actual tender mapping",()=>{
     expect(blankDefault.underpaidExtra).toBe(false);
     expect(blankDefault.goodsTenderD.toFixed(2)).toBe("10000.00");
 
-    const underpaid = splitCombinedCashierPaid({ payInput: "2000", extraCharges: service, goodsDue: "10000" });
-    expect(underpaid.underpaidExtra).toBe(true);
-    expect(underpaid.goodsTenderD.toFixed(2)).toBe("0.00");
+    const partialNormal = splitCombinedCashierPaid({ payInput: "2000", extraCharges: service, goodsDue: "10000" });
+    expect(partialNormal.underpaidExtra).toBe(false);
+    expect(partialNormal.splitMode).toBe("PARTIAL_UPFRONT");
+    expect(partialNormal.goodsTenderD.toFixed(2)).toBe("1538.46");
+    expect(partialNormal.extraTenderD.toFixed(2)).toBe("461.54");
+    expect(partialNormal.remainingGoodsD.toFixed(2)).toBe("8461.54");
+    expect(partialNormal.remainingExtraD.toFixed(2)).toBe("2538.46");
+
+    const chargeOnlyUnderpaid = splitCombinedCashierPaid({ payInput: "2000", extraCharges: service, goodsDue: "0" });
+    expect(chargeOnlyUnderpaid.underpaidExtra).toBe(true);
+    expect(chargeOnlyUnderpaid.goodsTenderD.toFixed(2)).toBe("0.00");
 
     const chargeOnlyExact = splitCombinedCashierPaid({ payInput: "3000", extraCharges: service, goodsDue: "0" });
     expect(chargeOnlyExact.underpaidExtra).toBe(false);

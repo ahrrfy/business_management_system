@@ -4,8 +4,10 @@ import {
   chargeOnlyCheckoutSchema,
   createChargeOnlyCheckout,
   checkoutChargeOptionsSchema,
+  hasCheckoutCharges,
   listCheckoutChargeOptions,
 } from "../services/checkoutCharges";
+import { loadInvoiceExtraCharges } from "../services/invoiceExtraChargesRead";
 import { appErrorMessage } from "@shared/errors";
 import { z } from "zod";
 import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
@@ -197,10 +199,11 @@ export const printPosRouter = router({
         lines: z.array(lineSchema).min(1),
         invoiceDiscount: nonNegMoneyString.optional(),
         payment: z.object({ amount: nonNegMoneyString, method, externalPaymentAttemptId: z.number().int().positive().optional() }).optional(),
-        payments: z.array(z.object({ amount: positiveMoneyString, method, externalPaymentAttemptId: z.number().int().positive().optional() })).min(1).max(10).optional(),
+        payments: z.array(z.object({ amount: nonNegMoneyString, method, externalPaymentAttemptId: z.number().int().positive().optional() })).min(1).max(10).optional(),
         deviceId: z.string().trim().min(1).max(64).optional(),
         dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "تاريخ غير صالح (YYYY-MM-DD)").optional(),
         cashRoundIQD: z.boolean().optional(),
+        paymentMode: z.enum(["COD", "CREDIT", "PREPAID"]).optional(),
         clientRequestId: z.string().optional(),
         notes: z.string().optional(),
         managerApproval: managerApprovalSchema.optional(),
@@ -213,10 +216,25 @@ export const printPosRouter = router({
           ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["payment", "externalPaymentAttemptId"], message: "الدفع النقدي لا يحمل محاولة دفع خارجية" });
         }
         const legs = input.payments ?? [];
+        const allowsZeroGoodsLeg = hasCheckoutCharges(input);
         for (let idx = 0; idx < legs.length; idx++) {
           const leg = legs[idx]!;
-          if (leg.method !== "CASH" && !leg.externalPaymentAttemptId) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["payments", idx, "externalPaymentAttemptId"], message: "أكّد الدفع الخارجي قبل إتمام البيع" });
+          const legChargeAmt = input.chargePayments?.find((cp) => cp.paymentIndex === idx)?.amount ?? "0";
+          const legCombined = money(leg.amount).plus(money(legChargeAmt));
+          if (!allowsZeroGoodsLeg && !money(leg.amount).gt(0)) {
+            ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["payments", idx, "amount"], message: "مبلغ الدفعة يجب أن يكون موجباً" });
+          } else if (!legCombined.gt(0)) {
+            ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["payments", idx, "amount"], message: "مبلغ الدفعة يجب أن يكون موجباً" });
+          }
+          if (leg.method !== "CASH" && legCombined.gt(0) && !leg.externalPaymentAttemptId) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["payments", idx, "externalPaymentAttemptId"], message: "أكّد الدفع الخارجي قبل إتمام البيع" });
           if (leg.method === "CASH" && leg.externalPaymentAttemptId != null) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["payments", idx, "externalPaymentAttemptId"], message: "الدفع النقدي لا يحمل محاولة دفع خارجية" });
+        }
+        if (input.paymentMode === "COD" && input.isReservation !== true) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["paymentMode"],
+            message: "الدفع عند الاستلام (COD) في نقطة الطباعة متاح لطلبات الحجز فقط",
+          });
         }
       })
     )
@@ -242,6 +260,15 @@ export const printPosRouter = router({
       const effectiveInput = {
         ...saleInput,
         branchId: effectiveBranchId,
+        paymentMode:
+          input.isReservation === true
+            ? ("COD" as const)
+            : input.paymentMode === "PREPAID"
+              ? ("PREPAID" as const)
+              : input.customerId != null
+                ? ("CREDIT" as const)
+                : undefined,
+        enforceRouterCodContext: true,
         creditApproved: approvedBy != null,
         managerOverrideByUserId: approvedBy ?? undefined,
         priceApprovedBy: approvedBy ?? null,
@@ -301,6 +328,9 @@ export const printPosRouter = router({
       const rows = await db
         .select({
           id: invoices.id,
+          branchId: invoices.branchId,
+          sourceId: invoices.sourceId,
+          correctionOfInvoiceId: invoices.correctionOfInvoiceId,
           invoiceNumber: invoices.invoiceNumber,
           status: invoices.status,
           total: invoices.total,
@@ -363,13 +393,66 @@ export const printPosRouter = router({
         itemsByInv.set(baseItem.invoiceId, arr);
       }
 
+      const extraChargesByInv = new Map(
+        await Promise.all(
+          rows.map(async (r) => {
+            const extra = await loadInvoiceExtraCharges(db, {
+              id: Number(r.id),
+              branchId: Number(r.branchId),
+              sourceId: r.sourceId,
+              correctionOfInvoiceId: r.correctionOfInvoiceId,
+            });
+            return [r.id, extra] as const;
+          }),
+        ),
+      );
+
       return rows.map((r) => {
-        const remainingD = round2(money(r.total).minus(money(r.paidAmount)));
+        const extraCharges = extraChargesByInv.get(r.id) ?? null;
+        const extraTotalD = extraCharges
+          ? round2(
+              money(extraCharges.total).minus(
+                money(extraCharges.refundedTotal ?? "0"),
+              ),
+            )
+          : money(0);
+        const extraPaidD = extraCharges
+          ? round2(
+              money(
+                extraCharges.paidAmount ??
+                  extraCharges.payments?.reduce(
+                    (s, p) => s.plus(money(p.amount)),
+                    money(0),
+                  ) ??
+                  extraTotalD,
+              ),
+            )
+          : money(0);
+        const extraUnpaidD = extraCharges
+          ? round2(
+              money(
+                extraCharges.unpaidAmount ??
+                  (extraTotalD.minus(extraPaidD).gt(0)
+                    ? extraTotalD.minus(extraPaidD)
+                    : money(0)),
+              ),
+            )
+          : money(0);
+        const goodsRemD = round2(money(r.total).minus(money(r.paidAmount)));
+        const remainingD = round2(
+          (goodsRemD.gt(0) ? goodsRemD : money(0)).plus(
+            extraUnpaidD.gt(0) ? extraUnpaidD : money(0),
+          ),
+        );
         return {
           ...r,
           customerDisplayName: r.customerName || r.contactName || "زبون عابر",
           customerDisplayPhone: r.customerPhone || r.contactPhone || "",
           remainingAmount: remainingD.gt(0) ? remainingD.toFixed(2) : "0.00",
+          extraTotal: (extraTotalD.gt(0) ? extraTotalD : money(0)).toFixed(2),
+          extraPaid: (extraPaidD.gt(0) ? extraPaidD : money(0)).toFixed(2),
+          extraUnpaid: (extraUnpaidD.gt(0) ? extraUnpaidD : money(0)).toFixed(2),
+          extraCharges,
           lines: itemsByInv.get(r.id) ?? [],
         };
       });
@@ -400,6 +483,8 @@ export const printPosRouter = router({
       const [inv] = await db
         .select({
           id: invoices.id,
+          sourceId: invoices.sourceId,
+          correctionOfInvoiceId: invoices.correctionOfInvoiceId,
           invoiceNumber: invoices.invoiceNumber,
           status: invoices.status,
           total: invoices.total,
@@ -460,13 +545,57 @@ export const printPosRouter = router({
         return selections?.length ? { ...baseLine, recipeSelections: selections } : baseLine;
       });
 
-      const remainingD = round2(money(inv.total).minus(money(inv.paidAmount)));
+      const extraCharges = await loadInvoiceExtraCharges(db, {
+        id: Number(inv.id),
+        branchId: Number(inv.branchId),
+        sourceId: inv.sourceId,
+        correctionOfInvoiceId: inv.correctionOfInvoiceId,
+      });
+      const extraTotalD = extraCharges
+        ? round2(
+            money(extraCharges.total).minus(
+              money(extraCharges.refundedTotal ?? "0"),
+            ),
+          )
+        : money(0);
+      const extraPaidD = extraCharges
+        ? round2(
+            money(
+              extraCharges.paidAmount ??
+                extraCharges.payments?.reduce(
+                  (s, p) => s.plus(money(p.amount)),
+                  money(0),
+                ) ??
+                extraTotalD,
+            ),
+          )
+        : money(0);
+      const extraUnpaidD = extraCharges
+        ? round2(
+            money(
+              extraCharges.unpaidAmount ??
+                (extraTotalD.minus(extraPaidD).gt(0)
+                  ? extraTotalD.minus(extraPaidD)
+                  : money(0)),
+            ),
+          )
+        : money(0);
+      const goodsRemD = round2(money(inv.total).minus(money(inv.paidAmount)));
+      const remainingD = round2(
+        (goodsRemD.gt(0) ? goodsRemD : money(0)).plus(
+          extraUnpaidD.gt(0) ? extraUnpaidD : money(0),
+        ),
+      );
 
       return {
         ...inv,
         customerDisplayName: inv.customerName || inv.contactName || "زبون عابر",
         customerDisplayPhone: inv.customerPhone || inv.contactPhone || "",
         remainingAmount: remainingD.gt(0) ? remainingD.toFixed(2) : "0.00",
+        extraTotal: (extraTotalD.gt(0) ? extraTotalD : money(0)).toFixed(2),
+        extraPaid: (extraPaidD.gt(0) ? extraPaidD : money(0)).toFixed(2),
+        extraUnpaid: (extraUnpaidD.gt(0) ? extraUnpaidD : money(0)).toFixed(2),
+        extraCharges,
         lines,
       };
     }),

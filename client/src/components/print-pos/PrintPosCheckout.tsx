@@ -1,7 +1,11 @@
 import React from "react";
 import { Pencil, Percent, Undo2, X } from "lucide-react";
-import { D, round2 } from "@/lib/money";
-import { CASHIER_INVOICE_DISCOUNT_MAX_PCT, computeInvoiceDiscount } from "@/components/pos/posShared";
+import { D, round2, roundCashIQD } from "@/lib/money";
+import { fmtDate, fmtDateTime, fmtTime } from "@/lib/date";
+import { METHOD_LABEL } from "@/lib/paymentMethod";
+import type { CheckoutChargesInput, InvoiceExtraChargesSummary } from "@shared/checkoutCharges";
+import { checkoutExtraPayload, checkoutExtraTotal, splitCombinedCashierPaid, UNDERPAID_EXTRA_CHARGES_ERROR } from "@/components/pos/checkoutExtraAmounts";
+import { CASHIER_INVOICE_DISCOUNT_MAX_PCT, computeInvoiceDiscount, type Receipt } from "@/components/pos/posShared";
 import { PrintCartList, type PrintCartLine as CartLine } from "@/components/print-pos/PrintCartList";
 import type { RecipeLineSelectionWithMeta } from "@shared/recipeVariantSelection";
 
@@ -16,6 +20,7 @@ export function mapHeldOrderToPrintTabPatch(
     customerId: number | null;
     contactName?: string | null;
     contactPhone?: string | null;
+    extraCharges?: InvoiceExtraChargesSummary | null;
     lines: Array<{
       productUnitId: number;
       variantId: number;
@@ -62,7 +67,7 @@ export function mapHeldOrderToPrintTabPatch(
     contactName: order.contactName ?? "",
     contactPhone: order.contactPhone ?? "",
     channel,
-    editingInvoice: { id: order.id, invoiceNumber: order.invoiceNumber, preCollected: order.paidAmount, originalTotal: order.total },
+    editingInvoice: { id: order.id, invoiceNumber: order.invoiceNumber, preCollected: order.paidAmount, originalTotal: order.total, extraCharges: order.extraCharges ?? null },
     payInput: "",
     selUid: lines[0]?.uid ?? null,
     invoiceDiscountType: (discNum > 0 ? "amount" : "percent") as "percent" | "amount",
@@ -98,6 +103,192 @@ export function computePrintPosTotals(
   };
 }
 
+export function computePrintEditFinancials(
+  editingInvoice: EditingInvoiceInfo | null,
+  total: number,
+  extraCharges?: InvoiceExtraChargesSummary | null,
+  extraTotalFallback = D(0),
+) {
+  const editExtra = editingInvoice?.extraCharges ?? extraCharges ?? null;
+  const editExtraTotalD = editExtra ? D(editExtra.total || 0) : D(0);
+  const editExtraPaidD = editExtra ? D(editExtra.paidAmount ?? 0) : D(0);
+  const editExtraUnpaidD = editExtra
+    ? (editExtra.unpaidAmount != null ? D(editExtra.unpaidAmount) : editExtraTotalD.minus(editExtraPaidD)).clamp(0, editExtraTotalD)
+    : D(0);
+  const effectiveExtraD = editingInvoice ? editExtraTotalD : extraTotalFallback;
+  const editPreCollectedD = editingInvoice ? D(editingInvoice.preCollected || 0) : D(0);
+  const editRemainingDueD = editingInvoice
+    ? D(Math.max(0, D(total).minus(editPreCollectedD).toNumber()))
+    : D(0);
+  const editCombinedRemainingDueD = editingInvoice
+    ? editRemainingDueD.plus(editExtraUnpaidD)
+    : D(0);
+  return {
+    editExtra,
+    editExtraTotalD,
+    editExtraPaidD,
+    editExtraUnpaidD,
+    effectiveExtraD,
+    editRemainingDueD,
+    editCombinedRemainingDueD,
+  };
+}
+
+export function buildCorrectedPrintReceipt(input: {
+  correctedInvoiceId: number;
+  correctedInvoiceNumber: string;
+  serverTotal: string | number;
+  serverPaid?: string | number | null;
+  serverExtraCharges?: InvoiceExtraChargesSummary | null;
+  priorExtraCharges?: InvoiceExtraChargesSummary | null;
+  preCollected?: string;
+  additionalPayInput?: string;
+  cart: CartLine[];
+  rawTotal: number;
+  invoiceDiscountAmount: number;
+  cashierName?: string;
+  customerName?: string;
+  customerPhone?: string;
+  shiftId: number | null;
+  method: PaymentMethod;
+}): { receipt: Receipt; grandTotal: number } {
+  const now = new Date();
+  const resolvedExtra = input.serverExtraCharges ?? input.priorExtraCharges ?? null;
+  const resolvedExtraTotalD = resolvedExtra ? D(resolvedExtra.total || 0) : D(0);
+  const resolvedExtraPaidD = resolvedExtra ? D(resolvedExtra.paidAmount ?? 0) : D(0);
+  const resolvedExtraUnpaidD = resolvedExtra
+    ? (resolvedExtra.unpaidAmount != null ? D(resolvedExtra.unpaidAmount) : resolvedExtraTotalD.minus(resolvedExtraPaidD)).clamp(0, resolvedExtraTotalD)
+    : D(0);
+  const goodsTotalNum = Number(input.serverTotal);
+  const goodsPaidNum = input.serverPaid != null
+    ? Number(input.serverPaid)
+    : Number(input.preCollected || 0) + Number(input.additionalPayInput || 0);
+  const receipt: Receipt = {
+    invoiceId: input.correctedInvoiceId,
+    invoiceNumber: input.correctedInvoiceNumber,
+    num: input.correctedInvoiceNumber,
+    date: fmtDateTime(now),
+    printDate: fmtDate(now),
+    printTime: fmtTime(now),
+    cashierName: input.cashierName,
+    customerName: input.customerName,
+    customerPhone: input.customerPhone,
+    shiftId: input.shiftId,
+    lines: input.cart.map((c) => ({ name: c.svc.productName, unit: c.svc.unitName, qty: c.qty, price: c.price, total: c.price * c.qty })),
+    subtotal: input.rawTotal,
+    ...(input.invoiceDiscountAmount > 0 ? { invoiceDiscount: input.invoiceDiscountAmount } : {}),
+    cashRounding: 0,
+    total: goodsTotalNum,
+    received: goodsPaidNum,
+    change: 0,
+    credit: Math.max(0, goodsTotalNum - goodsPaidNum),
+    method: METHOD_LABEL[input.method],
+    methodCode: input.method,
+    isCredit: goodsTotalNum + resolvedExtraUnpaidD.toNumber() > goodsPaidNum,
+    ...(resolvedExtra ? { extraCharges: resolvedExtra } : {}),
+  };
+  return { receipt, grandTotal: round2(D(goodsTotalNum).plus(resolvedExtraTotalD)).toNumber() };
+}
+
+export function preparePrintSingleSubmit(input: {
+  tabId: number;
+  payInput: string;
+  method: PaymentMethod;
+  extraCharges?: CheckoutChargesInput;
+  total: number;
+  rawTotal: number;
+  invoiceDiscountAmount: number;
+  forceFullPayment: boolean;
+  implicitFull: boolean;
+  isReservation: boolean;
+  confirmedForAmount: boolean;
+  customerId: number | null;
+  contactName: string;
+  contactPhone: string;
+  selectedCustomerName?: string;
+  selectedCustomerPhone?: string;
+  cart: CartLine[];
+  externalAttemptId?: number | null;
+}): { error?: string; pendingSnapshot?: any; upfrontExtraD?: ReturnType<typeof D>; cashFull?: boolean; hasUpfrontPayment?: boolean; goodsPaymentAmount?: string } {
+  const extraChargeD = checkoutExtraTotal(input.extraCharges);
+  const rawGoodsTotal = input.total;
+  const roundedCashGoods =
+    input.method === "CASH" && !input.isReservation
+      ? roundCashIQD(rawGoodsTotal).toNumber()
+      : rawGoodsTotal;
+  const trimmedPay = input.forceFullPayment ? "" : input.payInput.trim();
+  const useCashRoundedSplit =
+    input.method === "CASH" &&
+    !input.isReservation &&
+    (input.implicitFull ||
+      (trimmedPay !== "" &&
+        /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(trimmedPay) &&
+        D(trimmedPay).gte(D(roundedCashGoods).plus(extraChargeD))));
+  const splitGoodsDue = useCashRoundedSplit ? roundedCashGoods : rawGoodsTotal;
+  const submitSplit = splitCombinedCashierPaid({
+    payInput: input.forceFullPayment ? "" : input.payInput,
+    extraCharges: input.extraCharges,
+    goodsDue: splitGoodsDue.toFixed(2),
+    codMode: input.isReservation,
+  });
+  if (submitSplit.underpaidExtra) return { error: UNDERPAID_EXTRA_CHARGES_ERROR };
+  const upfrontGoodsD = input.implicitFull ? D(splitGoodsDue) : submitSplit.goodsTenderD;
+  const upfrontExtraD = input.implicitFull ? extraChargeD : submitSplit.extraTenderD;
+  const hasUpfrontPayment = upfrontGoodsD.gt(0) || upfrontExtraD.gt(0);
+  if (input.method !== "CASH" && hasUpfrontPayment && !input.confirmedForAmount) {
+    return { error: "أدخل مرجع العملية وثبّت نجاح الدفع لدى المزوّد للمبلغ الحالي قبل الإتمام." };
+  }
+  const appliedGoodsPaid = Math.min(upfrontGoodsD.toNumber(), splitGoodsDue);
+  const isCredit = !input.implicitFull && !input.isReservation && appliedGoodsPaid < splitGoodsDue;
+  if (input.isReservation) {
+    if (input.customerId == null && !input.contactName.trim() && !input.contactPhone.trim()) {
+      return { error: "الدفع عند الاستلام يتطلّب تحديد عميل مسجل أو إدخال اسم/هاتف الزبون." };
+    }
+  } else if (isCredit && input.customerId == null) {
+    return { error: "البيع الآجل يتطلّب اختيار عميل مسجّل ذو ذمة وحساب." };
+  }
+  const cashFull = useCashRoundedSplit && !isCredit && !input.isReservation;
+  const goodsPaymentAmount = cashFull ? upfrontGoodsD.toFixed(2) : D(appliedGoodsPaid).toFixed(2);
+  const finalTotal = cashFull ? roundedCashGoods : rawGoodsTotal;
+  const isZeroUpfront = appliedGoodsPaid <= 0 && upfrontExtraD.lte(0);
+  const paymentMode: "COD" | "CREDIT" | "PREPAID" = input.isReservation
+    ? "COD"
+    : isCredit
+      ? "CREDIT"
+      : "PREPAID";
+  const methodLabel = isZeroUpfront
+    ? input.isReservation
+      ? "دفع عند الاستلام (COD)"
+      : "آجل"
+    : METHOD_LABEL[input.method];
+  const tenderedGoodsNum = (input.implicitFull ? upfrontGoodsD : submitSplit.goodsTenderD).toNumber();
+  return {
+    upfrontExtraD,
+    cashFull,
+    hasUpfrontPayment,
+    goodsPaymentAmount,
+    pendingSnapshot: {
+      tabId: input.tabId,
+      extraChargesSnapshot: input.extraCharges,
+      lines: input.cart.map((c) => ({ name: c.svc.productName, unit: c.svc.unitName, qty: c.qty, price: c.price, total: c.price * c.qty })),
+      customerName: input.selectedCustomerName ?? (input.contactName.trim() || undefined),
+      customerPhone: input.contactPhone.trim() || input.selectedCustomerPhone || undefined,
+      method: input.method,
+      methodLabel,
+      paymentMode,
+      cashTotal: finalTotal,
+      rawTotal: input.rawTotal,
+      ...(input.invoiceDiscountAmount > 0 ? { invoiceDiscount: input.invoiceDiscountAmount } : {}),
+      cashRounding: cashFull ? roundedCashGoods - rawGoodsTotal : 0,
+      received: input.isReservation || isCredit ? appliedGoodsPaid : finalTotal,
+      change: input.isReservation || isCredit ? 0 : Math.max(0, tenderedGoodsNum - finalTotal),
+      credit: input.isReservation || isCredit ? Math.max(0, input.total - appliedGoodsPaid) : 0,
+      isCredit: Boolean(isCredit || input.isReservation),
+    },
+  };
+}
+export { checkoutExtraPayload };
+
 export type PaymentMethod = "CASH" | "CARD" | "TRANSFER" | "WALLET";
 
 export type EditingInvoiceInfo = {
@@ -105,6 +296,7 @@ export type EditingInvoiceInfo = {
   invoiceNumber: string;
   preCollected: string;
   originalTotal: string;
+  extraCharges?: InvoiceExtraChargesSummary | null;
 };
 
 export interface CheckoutProps {
@@ -188,6 +380,29 @@ export function CheckoutColumn(props: CheckoutProps) {
             <Undo2 size={12} />
             إلغاء التعديل
           </button>
+        </div>
+      )}
+      {props.editingInvoice?.extraCharges && D(props.editingInvoice.extraCharges.total || 0).gt(0) && (
+        <div
+          style={{
+            padding: "6px 10px",
+            borderRadius: 8,
+            border: `1px solid ${props.C.border}`,
+            background: props.C.muted,
+            fontSize: 11.5,
+            flexShrink: 0,
+          }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 800, marginBottom: 2 }}>
+            <span>أجور إضافية محفوظة على الفاتورة</span>
+            <span dir="ltr">{fmt(Number(props.editingInvoice.extraCharges.total))} د.ع</span>
+          </div>
+          {props.editingInvoice.extraCharges.lines.map((line, idx) => (
+            <div key={idx} style={{ display: "flex", justifyContent: "space-between", color: props.C.mutedFg }}>
+              <span>• {line.description}</span>
+              <span dir="ltr">{fmt(Number(line.amount))} د.ع</span>
+            </div>
+          ))}
         </div>
       )}
       <PrintCartList

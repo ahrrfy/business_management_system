@@ -33,8 +33,8 @@ beforeEach(async () => {
     { id: 2, productId: 2, sku: "SPLIT-PRINT", costPrice: "0" },
   ]);
   await db().insert(s.productUnits).values([
-    { id: 1, variantId: 1, unitName: "piece", conversionFactor: 1, isBaseUnit: true },
-    { id: 2, variantId: 2, unitName: "service", conversionFactor: 1, isBaseUnit: true },
+    { id: 1, variantId: 1, unitName: "piece", conversionFactor: "1", isBaseUnit: true },
+    { id: 2, variantId: 2, unitName: "service", conversionFactor: "1", isBaseUnit: true },
   ]);
   await db().insert(s.productPrices).values([
     { productUnitId: 1, priceTier: "RETAIL", price: "1000" },
@@ -128,5 +128,21 @@ describe("actual Reception unified checkout",()=>{
   await expect(commitDraft({...payload,serviceCharges:[{description:"changed",amount:"3000"}]},actor)).rejects.toThrow();
   await db().update(s.users).set({operationalCaps:{maxServiceChargeAmountIqd:"0"}}).where(eq(s.users.id,2));
   await expect(commitDraft(payload,actor)).rejects.toThrow();expect(await db().select().from(s.receipts)).toHaveLength(0);expect(await db().select().from(fulfillmentCharges)).toHaveLength(0);
+ });
+ it("Reception deferredDirect COD without delivery allows unpaid extra charges bound to invoiceId with zero phantom cash",async()=>{
+  const payload={branchId:1,shiftId:1,customerId:1,clientRequestId:key(),regularSale:goods("1","45000"),paidAmount:"0.00",deferredDirect:true,paymentMode:"COD" as const,serviceCharges:[{description:"سحب ورق صور عدد 30",amount:"45000.00"}]};
+  await db().update(s.productPrices).set({price:"45000"}).where(eq(s.productPrices.productUnitId,1));
+  await db().update(s.users).set({operationalCaps:{maxServiceChargeAmountIqd:"100000"}}).where(eq(s.users.id,2));
+  const result=await checkoutReception(payload,actor);
+  expect(result.checkoutReceipts).toEqual([]);
+  expect(result.checkoutPaymentSummary).toEqual({tenderedAmount:"0.00",appliedAmount:"0.00",changeAmount:"0.00"});
+  expect(await db().select().from(s.receipts)).toHaveLength(0);
+  const [inv]=await db().select().from(s.invoices);
+  expect(inv.total).toBe("45000.00");
+  expect(inv.paidAmount).toBe("0.00");
+  expect(inv.paymentMode).toBe("COD");
+  const [charge]=await db().select().from(fulfillmentCharges);
+  expect(charge.invoiceId).toBe(inv.id);
+  expect(charge.paidAmount).toBe("0.00");
  });
 });

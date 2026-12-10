@@ -49,7 +49,7 @@ import { buildInvoiceMessage } from "@/lib/whatsapp";
 import { normalizeKnownSystemBarcode } from "@/lib/barcodeScannerInput";
 import { InvoiceDetailDrawer } from "@/components/invoice/InvoiceDetailDrawer";
 import { canUserReadModule } from "@/components/invoice/InvoiceCrossLinksBar";
-import { QuickSalesPaymentDialog } from "@/components/invoice/QuickSalesPaymentDialog";
+import { QuickSalesPaymentDialog, resolveInvoiceListPayState } from "@/components/invoice/QuickSalesPaymentDialog";
 
 import { QuickCancelInvoiceDialog } from "@/components/invoice/QuickCancelInvoiceDialog";
 
@@ -686,8 +686,7 @@ export default function Invoices() {
         enableSorting: false,
         cell: (c) => {
           const r = c.row.original;
-          // مسوّاة = لا دفعات بعدها؛ غير قابلة للإرجاع = ملغاة/مرتجعة بالكامل أو أمر شغل (يُعكس من شاشة أمر الشغل).
-          const settled = r.status === "PAID" || r.status === "CANCELLED" || r.status === "RETURNED" || r.status === "SUPERSEDED";
+          const { settled } = resolveInvoiceListPayState(r);
           const returnable = r.status !== "CANCELLED" && r.status !== "RETURNED" && r.status !== "SUPERSEDED" && r.sourceType !== "WORKORDER";
           return (
             <RowActions
@@ -1289,11 +1288,7 @@ export default function Invoices() {
           invoiceId={payTarget.id}
           invoiceNumber={payTarget.invoiceNumber}
           customerName={payTarget.customerName}
-          remainingAmount={round2(
-            D(payTarget.total)
-              .minus(D(payTarget.paidAmount))
-              .minus(D(payTarget.returnedTotal ?? "0")),
-          ).toFixed(2)}
+          remainingAmount={resolveInvoiceListPayState(payTarget).remainingAmount}
           totalAmount={payTarget.total}
           paidAmount={payTarget.paidAmount}
           branchId={Number(payTarget.branchId)}

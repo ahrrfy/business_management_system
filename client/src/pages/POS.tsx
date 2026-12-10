@@ -68,7 +68,7 @@ import { TabBar } from "@/components/pos/TabBar";
 import { CartPanel } from "@/components/pos/CartPanel";
 import { PaymentPanel } from "@/components/pos/PaymentPanel";
 import { useCashierExtraCharges, savedCheckout } from "@/components/pos/useCashierExtraCharges";
-import {buildPrintedExtraCharges,checkoutExtraTotal,checkoutExtraPayload,clearedChargeOnlyTender,checkoutGoodsTenderAmount,validateCheckoutExtraCharges,UNDERPAID_EXTRA_CHARGES_ERROR} from "@/components/pos/checkoutExtraAmounts";
+import {buildPosSingleOrSplitPaymentFields,buildPrintedExtraCharges,checkoutExtraTotal,checkoutExtraPayload,clearedChargeOnlyTender,checkoutGoodsTenderAmount,resolvePosCheckoutSplit,validateCheckoutExtraCharges,UNDERPAID_EXTRA_CHARGES_ERROR} from "@/components/pos/checkoutExtraAmounts";
 import { POSOverlays } from "@/components/pos/POSOverlays";
 import { RetailPosHeaderActions } from "@/components/pos/RetailPosHeaderActions";
 import type { ManagerApprovalInput } from "@shared/managerApproval";
@@ -334,13 +334,19 @@ export default function POS() {
     change,
     credit,
     cashRoundingDelta,
+    isCashFull,
     isSplitPayment,
     splitInvalidLeg,
     splitNonCashOverpay,
-    externalPaymentAmount, deliveryFeeHeldD,
-    externalPaymentFingerprint,
+    deliveryFeeHeldD,
     externalPaymentConfirmed,
   } = computePOSTotals({ cart, activeTab });
+  const posSplit = resolvePosCheckoutSplit({
+    payInput: activeTab.payInput, extraCharges: activeTab.extraCharges, goodsDue: effectiveTotalD,
+    codMode, isSplitPayment, splitLegs: activeTab.paymentLegs, method: activeTab.method,
+    deliveryFeeHeld: deliveryFeeHeldD, paymentRef: activeTab.paymentRef,
+    externalPayment: activeTab.externalPayment, splitExternalConfirmed: externalPaymentConfirmed,
+  });
   const offlinePermSnap = useSyncExternalStore(
     subscribeOfflineUnlock,
     () => getCachedOfflinePermSnapshotSync(offlineBoot?.userId ?? null),
@@ -646,6 +652,7 @@ export default function POS() {
     return buildPosSaleReceiptContext({
       activeTab, cart, subtotal, invoiceDiscountAmount, cashRoundingDelta,
       effectiveTotalD, cashRoundedPaidD, paidD, isCredit, codMode,
+      upfrontExtraD: posSplit.upfrontExtraD,
       selectedCustomer, cashierName: me.data?.name ?? offlineBoot?.name ?? undefined,
       deliveryPayload, freeShippingPromoName,
     });
@@ -701,7 +708,7 @@ export default function POS() {
         invoiceDiscount: ctx.invoiceDiscount,
         cashRounding: ctx.cashRounding,
         total: ctx.total, received: ctx.received, change: ctx.change,
-        credit: ctx.credit, isCredit: ctx.isCredit,
+        credit: ctx.credit, isCredit: ctx.isCredit, paymentMode: ctx.paymentMode ?? null,
         method: ctx.method, methodCode: ctx.methodCode,
         paymentLegs: ctx.paymentLegs,
         delivery: effDelivery,
@@ -787,8 +794,10 @@ export default function POS() {
 
   const extraCheckout=useCashierExtraCharges({
     channel:"POS",branchId,shiftId:shift?.id,token:activeTab.clientRequestId,tab:activeTab,splitLegs:isSplitPayment?activeTab.paymentLegs:undefined,onSplitChargeOnly:()=>enableSplitPayment(checkoutExtraTotal(activeTab.extraCharges).toNumber()),
-    enabled:canSubmitSale && !cartHasDigital && (!me.data || lifecycleActionAllowed(me.data, "sales.checkoutCharges", true)),connected:!offline,confirmed:externalPaymentConfirmed,cartLength:cart.length,
-    goodsTender:(isSplitPayment?activeTab.paymentLegs?.[0]?.amount:checkoutGoodsTenderAmount({extraCharges:activeTab.extraCharges,method:activeTab.method,paidAmount:paidD.toFixed(2),codMode,fallbackAmount:activeTab.payInput.trim()?paidD.toFixed(2):String(total)}))??"0",busy:sale.isPending,
+    enabled:canSubmitSale && !cartHasDigital && (!me.data || lifecycleActionAllowed(me.data, "sales.checkoutCharges", true)),connected:!offline,confirmed:posSplit.externalConfirmed,cartLength:cart.length,
+    goodsTender:(isSplitPayment?posSplit.upfrontGoodsD.toFixed(2):checkoutGoodsTenderAmount({extraCharges:activeTab.extraCharges,method:activeTab.method,paidAmount:posSplit.goodsTenderD.toFixed(2),codMode,fallbackAmount:activeTab.payInput.trim()?posSplit.goodsTenderD.toFixed(2):String(total),upfrontExtraAmount:posSplit.upfrontExtraD.toFixed(2)}))??"0",busy:sale.isPending,
+    collectionMode:posSplit.collectionMode, upfrontExtraAmount:posSplit.upfrontExtraD.toFixed(2), deferredExtraAmount:posSplit.remainingExtraD.toFixed(2),
+    firstMethodLabel:isSplitPayment&&activeTab.paymentLegs?.[0]?paymentMethodLabel(activeTab.paymentLegs[0].method):paymentMethodLabel(activeTab.method),
     onChange:extraCharges=>patchActive({extraCharges,externalPayment:null,paymentLegs:(activeTab.paymentLegs??[]).map(leg=>({...leg,externalPayment:null}))}),
     onCommitted:(id,lastCheckout)=>patchTab(id,{extraCharges:undefined,...clearedChargeOnlyTender("POS"),clientRequestId:newClientRequestId(),lastCheckout}),
     refresh:()=>void shiftQ.refetch(),
@@ -796,7 +805,7 @@ export default function POS() {
   const {submitChargesOnly}=extraCheckout;
   const { confirmCurrentExternalPayment, externalPaymentPending } = usePOSExternalPayment({
     branchId, shift, activeTab, cart, cartHasDigital, isSplitPayment, total,
-    deliveryFeeHeldD, externalPaymentAmount, externalPaymentFingerprint,
+    deliveryFeeHeldD, externalPaymentAmount: posSplit.externalAmount, externalPaymentFingerprint: posSplit.externalFingerprint,
     patchTab, patchLegExternalPayment, setConfirmingLegId, startDigitalFulfillment,
   });
 
@@ -850,7 +859,7 @@ export default function POS() {
       return;
     }
     const validationErr = validatePosSaleBeforeSubmit({
-      activeTab, cart, codMode, isSplitPayment, splitInvalidLeg, splitNonCashOverpay, externalPaymentConfirmed, isCredit,
+      activeTab, cart, codMode, isSplitPayment, splitInvalidLeg, splitNonCashOverpay, externalPaymentConfirmed: posSplit.externalConfirmed, isCredit,
     });
     if (validationErr) { notify.err(validationErr); return; }
     // الفاتورة المختلطة تمر بالنواة الرقمية التي تثبت جميع بنودها في معاملة واحدة.
@@ -860,7 +869,7 @@ export default function POS() {
     }
     // الحدّ قبل الوعد (١٩/٨): فحص سقف الائتمان وموافقة المدير قبل إرسال البيع بالآجل
     if (!approval && !codMode) {
-      const creditMsg = evaluatePosCreditPrompt({ selectedCustomer, isCredit, creditAmount: credit });
+      const creditMsg = evaluatePosCreditPrompt({ selectedCustomer, isCredit, creditAmount: isSplitPayment ? credit : posSplit.creditLimitExposureD.toNumber() });
       if (creditMsg) {
         creditSkipPrintRef.current = skipPrint;
         setCreditPrompt(creditMsg);
@@ -885,47 +894,17 @@ export default function POS() {
     const deviceId = isSplitPayment
       ? (splitLegs.find((l) => l.method !== "CASH")?.externalPayment?.deviceId ?? (await getDeviceCode().catch(() => undefined)))
       : activeTab.method === "CASH" ? await getDeviceCode().catch(() => undefined) : activeTab.externalPayment?.deviceId;
-    const cashFull =
-      ((!isSplitPayment && activeTab.method === "CASH") ||
-        (isSplitPayment &&
-          splitLegs.length > 0 &&
-          splitLegs.every((l) => l.method === "CASH"))) &&
-      !isCredit &&
-      !codMode;
-    const payAmount = checkoutGoodsTenderAmount({extraCharges:activeTab.extraCharges,method:activeTab.method,paidAmount:paidD.toFixed(2),codMode,
-      fallbackAmount:isCredit ? money(paid) : cashFull ? money(cashRoundedTotal) : money(total)});
-    const sendsGoodsPayment =
-      checkoutExtraTotal(activeTab.extraCharges).gt(0) ||
-      isSplitPayment || !((codMode && !deliverySendsPayment(activeTab.method, paidD)) || (isCredit && paidD.eq(0)));
+    const cashFull = isCashFull;
+    const payAmount = checkoutGoodsTenderAmount({ extraCharges: activeTab.extraCharges, method: activeTab.method, paidAmount: (activeTab.method === "CASH" ? posSplit.goodsTenderD : posSplit.upfrontGoodsD).toFixed(2), codMode, fallbackAmount: isCredit ? money(paid) : cashFull ? money(cashRoundedTotal) : money(total), upfrontExtraAmount: posSplit.upfrontExtraD.toFixed(2) });
+    const sendsGoodsPayment = isSplitPayment || posSplit.sendsPayment;
     const onlineSubmitPayload = {
-      ...checkoutExtraPayload(activeTab.extraCharges),
+      ...checkoutExtraPayload(activeTab.extraCharges, posSplit.upfrontExtraD, isSplitPayment ? posSplit.chargePayments : undefined),
       branchId, shiftId: shift.id, sourceType: "POS" as const, clientRequestId: activeTab.clientRequestId,
       ...(activeTab.salesRepId ? { salesRepId: activeTab.salesRepId, attribution: { repId: activeTab.salesRepId, mode: "DIRECT" as const } } : {}),
-      deviceId,
-      customerId: activeTab.customerId ?? undefined,
-      priceTier: effectiveTier,
-      lines: cart.map(buildSaleLine),
+      deviceId, customerId: activeTab.customerId ?? undefined, priceTier: effectiveTier, lines: cart.map(buildSaleLine),
       ...(invoiceDiscountAmountD.gt(0) ? { invoiceDiscount: invoiceDiscountAmountD.toFixed(2) } : {}),
-      ...(isSplitPayment
-        ? {
-            payments: splitLegs.map((l) => ({
-              amount: parsePosLegAmountD(l.amount).toFixed(2),
-              method: l.method,
-              ...(l.method !== "CASH" ? { reference: l.paymentRef.trim(), externalPaymentAttemptId: l.externalPayment!.attemptId! } : {}),
-            })),
-          }
-        : !sendsGoodsPayment
-          ? {}
-          : {
-              payment: {
-                amount: payAmount,
-                method: activeTab.method,
-                ...(activeTab.method !== "CASH" ? { externalPaymentAttemptId: activeTab.externalPayment!.attemptId! } : {}),
-              },
-            }),
-      // م١ PR-B: الطرد يُسند داخل معاملة البيع نفسها؛ أجرة COUNTER تُقبض الآن أمانةً وتساوي الأجرة بالضبط.
-      ...(deliveryPayload ? { delivery: deliveryPayload, ...(deliveryPayload.feeCollection === "COUNTER" ? { deliveryFeeHeld: deliveryPayload.fee, deliveryFeeTender: deliveryFeeTenderForGoods(isSplitPayment ? splitLegs[0].method : activeTab.method, sendsGoodsPayment) } : {}) } : {}),
-      // تاريخ الاستحقاق للآجل فقط — يُحفظ invoices.dueDate ويصحّح أعمار الذمم والتذكيرات.
+      ...buildPosSingleOrSplitPaymentFields({ isSplitPayment, splitLegs: isSplitPayment ? posSplit.splitGoodsLegs : splitLegs, chargePayments: isSplitPayment ? posSplit.chargePayments : undefined, sendsGoodsPayment, payAmount, method: activeTab.method, attemptId: activeTab.externalPayment?.attemptId }),
+      ...(deliveryPayload ? { delivery: deliveryPayload, ...(deliveryPayload.feeCollection === "COUNTER" ? { deliveryFeeHeld: deliveryPayload.fee, deliveryFeeTender: { ...deliveryFeeTenderForGoods(isSplitPayment ? splitLegs[0].method : activeTab.method, sendsGoodsPayment), ...(!isSplitPayment && !sendsGoodsPayment && activeTab.method !== "CASH" && activeTab.externalPayment?.attemptId ? { externalPaymentAttemptId: activeTab.externalPayment.attemptId, externalPaymentDeviceId: activeTab.externalPayment.deviceId } : {}) } } : {}) } : {}),
       ...(isCredit && activeTab.dueDate ? { dueDate: activeTab.dueDate } : {}),
       ...(activeTab.couponCode ? { couponCode: activeTab.couponCode } : {}),
       ...(cashFull ? { cashRoundIQD: true } : {}),
@@ -1097,7 +1076,7 @@ export default function POS() {
     !splitInvalidLeg &&
     !splitNonCashOverpay &&
     ((!isSplitPayment && activeTab.payInput === "") || paid >= total || (!cartHasDigital && isCredit && activeTab.customerId != null)) &&
-    externalPaymentConfirmed &&
+    posSplit.externalConfirmed &&
     // م١ PR-B: وضع التوصيل يشترط طرداً مكتملاً (جهة + عنوان) وعميلاً مربوطاً بالهاتف واتصالاً حيّاً.
     (!codMode || (deliveryPayload != null && activeTab.customerId != null && !offline));
 
@@ -1213,12 +1192,12 @@ export default function POS() {
           cashRoundingDelta={cashRoundingDelta}
           payInput={activeTab.payInput}
           setPayInput={setPayInput}
-          paid={paid} change={change} credit={credit}
+          paid={paid} change={change} credit={posSplit.remainingTotalD.toNumber()}
           isChange={isChange} isOwing={isCredit}
           method={activeTab.method} setMethod={setMethod}
           paymentRef={activeTab.paymentRef ?? ""}
           setPaymentRef={(v) => patchActive({ paymentRef: v, externalPayment: null })}
-          externalPaymentConfirmed={externalPaymentConfirmed}
+          externalPaymentConfirmed={posSplit.externalConfirmed}
           externalPaymentPending={externalPaymentPending}
           onConfirmExternalPayment={() => { void confirmCurrentExternalPayment(); }}
           dueDate={activeTab.dueDate ?? ""}
@@ -1243,8 +1222,8 @@ export default function POS() {
           onClearCoupon={clearAppliedCoupon}
           couponPending={couponPreview.isPending || cartHasDigital}
           splitPayment={!cartHasDigital ? {
-            paymentLegs: activeTab.paymentLegs ?? [], onEnableSplit: () => enableSplitPayment(cart.length?total:checkoutExtraTotal(activeTab.extraCharges).toNumber()), onDisableSplit: disableSplitPayment,
-            onAddLeg: () => addPaymentLeg(cart.length ? credit : Math.max(0, serviceCharge - paid)), onUpdateLeg: (legId, patch) => updatePaymentLeg(legId, patch, cart.length ? total : serviceCharge), onRemoveLeg: removePaymentLeg,
+            paymentLegs: activeTab.paymentLegs ?? [], onEnableSplit: () => enableSplitPayment(cart.length?D(total).plus(serviceCharge).toDecimalPlaces(2).toNumber():checkoutExtraTotal(activeTab.extraCharges).toNumber()), onDisableSplit: disableSplitPayment,
+            onAddLeg: () => addPaymentLeg(cart.length ? posSplit.remainingTotalD.toNumber() : Math.max(0, serviceCharge - paid)), onUpdateLeg: (legId, patch) => updatePaymentLeg(legId, patch, cart.length ? D(total).plus(serviceCharge).toDecimalPlaces(2).toNumber() : serviceCharge), onRemoveLeg: removePaymentLeg,
             onConfirmLegExternalPayment: (legId) => { void confirmCurrentExternalPayment(legId); }, confirmingLegId, splitNonCashOverpay,
           } : undefined}
         />

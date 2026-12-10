@@ -40,6 +40,8 @@ import { invoiceToShippingLabel } from "@/lib/printing/invoiceShippingLabel";
 import { preopenShippingLabelWindow, printShippingLabel } from "@/lib/printing/shippingLabel";
 import { invoiceDetailPrintData } from "@/lib/printing/invoiceDetailPrintData";
 import { D, fmt, round2 } from "@/lib/money";
+import { resolvePrintedExtraChargesTotals, type InvoiceExtraChargesSummary } from "@shared/checkoutCharges";
+import { isDeadInvoice } from "@shared/predicates";
 import { DataTable } from "@/components/data-table/DataTable";
 import { trpc } from "@/lib/trpc";
 import { useQueryClient } from "@tanstack/react-query";
@@ -138,18 +140,43 @@ export default function InvoiceDetail() {
   const [cancelRequestId, setCancelRequestId] = useState(() => crypto.randomUUID());
   const workflowPrinter = useWorkflowDocumentPrinter(inv.data?.branchId);
   const actionPrintWinRef = useRef<Window | null>(null);
-  const lastPaySnapRef = useRef<{ amount: string; method: string; reference?: string; remainingAfter: string } | null>(null);
+  const lastPaySnapRef = useRef<{ amount: string; method: string; reference?: string; invoiceTotal: string; paidBefore: string; remainingAfter: string } | null>(null);
+
+  function resolveInvoiceObligation(doc: {
+    total: string | number;
+    paidAmount: string | number;
+    returnedTotal?: string | number | null;
+    status?: string | null;
+    paymentMode?: string | null;
+    collectCreditOnDelivery?: boolean | null;
+    extraCharges?: InvoiceExtraChargesSummary | null;
+  }) {
+    const dead = isDeadInvoice(doc.status);
+    const goodsCurrent = dead ? D(0) : round2(D(doc.total).minus(D(doc.returnedTotal ?? "0")).clamp(0, Infinity));
+    const goodsRemaining = dead ? D(0) : round2(goodsCurrent.minus(D(doc.paidAmount)).clamp(0, Infinity));
+    const extra = resolvePrintedExtraChargesTotals({
+      goodsTotal: doc.total,
+      goodsCurrentTotal: goodsCurrent.toFixed(2),
+      goodsPaid: doc.paidAmount,
+      goodsRemaining: goodsRemaining.toFixed(2),
+      paymentMode: doc.paymentMode,
+      collectCreditOnDelivery: doc.collectCreditOnDelivery,
+      isDead: dead,
+      extraCharges: doc.extraCharges,
+    });
+    return {
+      goodsRemaining,
+      remaining: dead ? D(0) : round2(D(extra.combinedRemaining)),
+      combinedTotal: extra.combinedTotal,
+      combinedPaid: extra.combinedPaid ?? String(doc.paidAmount),
+      hasExtraCharges: extra.hasExtraCharges,
+    };
+  }
 
   // Default the payment amount to remaining balance once data loads.
   useEffect(() => {
     if (!inv.data) return;
-    // #1 (تدقيق التثبيت): المتبقّي = total − returnedTotal − paidAmount؛ تجاهُل المرتجعات كان
-    // يُملأ بمبلغٍ أكبر من الحقيقي ⇒ تحصيل زائد ورصيد عميل سالب (ذمة وهمية).
-    const remaining = round2(
-      D(inv.data.total)
-        .minus(D(inv.data.returnedTotal ?? "0"))
-        .minus(D(inv.data.paidAmount)),
-    );
+    const { remaining } = resolveInvoiceObligation(inv.data);
     setPayAmount(remaining.gt(0) ? remaining.toFixed(2) : "");
     if (inv.data.paymentMethod === "MIXED") {
       setCancelMethod("MIXED");
@@ -159,7 +186,7 @@ export default function InvoiceDetail() {
   const pay = trpc.sales.pay.useMutation({
     onSuccess: async (r) => {
       const win = actionPrintWinRef.current; actionPrintWinRef.current = null; const snap = lastPaySnapRef.current; lastPaySnapRef.current = null;
-      if (inv.data && snap) void printInvoicePaymentReceipt({ receiptNumber: (r as { receiptNumber?: string | null }).receiptNumber ?? null, invoiceNumber: inv.data.invoiceNumber, customerName: inv.data.customerName, customerPhone: inv.data.customerPhone, invoiceTotal: inv.data.total, paidBefore: inv.data.paidAmount, amountPaid: snap.amount, remainingAfter: snap.remainingAfter, paymentMethod: snap.method, reference: snap.reference, cashierName: me.data?.name ?? null }, { into: win }).catch(() => {});
+      if (inv.data && snap) void printInvoicePaymentReceipt({ receiptNumber: (r as { receiptNumber?: string | null }).receiptNumber ?? null, invoiceNumber: inv.data.invoiceNumber, customerName: inv.data.customerName, customerPhone: inv.data.customerPhone, invoiceTotal: snap.invoiceTotal, paidBefore: snap.paidBefore, amountPaid: snap.amount, remainingAfter: snap.remainingAfter, paymentMethod: snap.method, reference: snap.reference, cashierName: me.data?.name ?? null }, { into: win }).catch(() => {});
       else { try { win?.close(); } catch { /* noop */ } }
       setDone(`تم تسجيل الدفعة. الحالة: ${invoiceStatusLabel(r.status)}. ${"notice" in r ? r.notice : ""}`); setError("");
       await Promise.all([utils.sales.get.invalidate({ invoiceId }), utils.sales.list.invalidate()]);
@@ -278,12 +305,7 @@ export default function InvoiceDetail() {
   const data = inv.data;
   const canPrintShippingLabel = !["CANCELLED", "RETURNED", "SUPERSEDED"].includes(data.status)
     && !["DELIVERED", "CANCELLED"].includes(data.onlineOrderStatus ?? "");
-  // #1: المتبقّي الحقيقي = total − returnedTotal − paidAmount (يمنع التحصيل الزائد بعد مرتجع جزئي).
-  const remaining = round2(
-    D(data.total)
-      .minus(D(data.returnedTotal ?? "0"))
-      .minus(D(data.paidAmount)),
-  );
+  const { goodsRemaining, remaining, combinedTotal, combinedPaid, hasExtraCharges } = resolveInvoiceObligation(data);
   const normalizedPayAmount = round2(D(payAmount || "0")).toFixed(2);
   const externalNeeded = payMethod !== "CASH" && D(payAmount || "0").gt(0);
   const externalFingerprint = `SALES_COLLECTION|${data.branchId}|${payMethod}|${normalizedPayAmount}|${payReference.trim()}`;
@@ -291,7 +313,7 @@ export default function InvoiceDetail() {
     !externalNeeded ||
     (externalAttempt?.confirmed === true &&
       externalAttempt.fingerprint === externalFingerprint);
-  const canPay = data.status === "PENDING" || data.status === "PARTIALLY_PAID";
+  const canPay = !isDeadInvoice(data.status) && remaining.gt(0);
   // الإلغاء صار طلباً صفري الأثر؛ موظف sales=FULL يطلب، ومديرٌ مستقل يعتمد وينفّذ.
   const canDispatchInvoice =
     canDispatch &&
@@ -578,7 +600,7 @@ export default function InvoiceDetail() {
       }))
     )
       return;
-    lastPaySnapRef.current = { amount: amt.toFixed(2), method: payMethod, reference: payMethod === "CASH" ? undefined : payReference.trim(), remainingAfter: round2(remaining.minus(amt)).toFixed(2) }; actionPrintWinRef.current = preopenDocumentWindow();
+    lastPaySnapRef.current = { amount: amt.toFixed(2), method: payMethod, reference: payMethod === "CASH" ? undefined : payReference.trim(), invoiceTotal: hasExtraCharges ? combinedTotal : data.total, paidBefore: hasExtraCharges ? combinedPaid : data.paidAmount, remainingAfter: round2(remaining.minus(amt)).toFixed(2) }; actionPrintWinRef.current = preopenDocumentWindow();
     pay.mutate({ invoiceId,
       amount: amt.toFixed(2),
       method: payMethod,
@@ -697,8 +719,8 @@ export default function InvoiceDetail() {
                 unitName: it.unitName,
                 total: it.total,
               })),
-              total: data.total,
-              paidAmount: data.paidAmount,
+              total: hasExtraCharges ? combinedTotal : data.total,
+              paidAmount: hasExtraCharges ? combinedPaid : data.paidAmount,
               returnedTotal: data.returnedTotal,
               remaining: remaining.toFixed(2),
               // بلا الحالة كانت الفاتورة الملغاة/المرتجعة/المستبدلة تُرسِل «المتبقّي» كمطالبة.
@@ -729,8 +751,8 @@ export default function InvoiceDetail() {
               subtotal: data.subtotal,
               discount: data.discountAmount,
               tax: data.taxAmount,
-              total: data.total,
-              paid: data.paidAmount,
+              total: hasExtraCharges ? combinedTotal : data.total,
+              paid: hasExtraCharges ? combinedPaid : data.paidAmount,
               remaining: remaining.toFixed(2),
             })}
           />
@@ -876,7 +898,7 @@ export default function InvoiceDetail() {
       {/* بطاقة الترويسة: بيانات وصفية + لوحة ملخّص مالي */}
       <InvoiceHeaderCard
         data={data}
-        remaining={remaining}
+        remaining={goodsRemaining}
         canOpenStatement={canOpenStatement}
         canReadWorkOrders={canUserReadModule(me.data, "workorders")}
         canReadTreasury={canUserReadModule(me.data, "treasury")}

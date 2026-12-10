@@ -2,7 +2,7 @@ import { loadCustomerReceiptAllocationSources } from "../customerReceiptProjecti
 import Decimal from "decimal.js";
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, or, sql } from "drizzle-orm";
 import {
   deliveryConsignments,
   deliveryLedgerEntries,
@@ -11,6 +11,11 @@ import {
   invoices,
   receipts,
 } from "../../../drizzle/schema";
+import {
+  fulfillmentChargePayments,
+  fulfillmentCharges,
+} from "../../../drizzle/fulfillmentSchema";
+import { creditCollectionChoiceTx } from "./creditCollectionTerms";
 import type { Tx } from "../../db";
 import { adjustDeliveryBalance, postEntry } from "../ledgerService";
 import { money, round2, toDbMoney } from "../money";
@@ -94,6 +99,103 @@ export async function invoiceDeliveryAmendmentTx(tx: Tx, invoiceId: number) {
     });
   }
   const custody = round2(Decimal.max(0, rawCustody));
+  const invChargeRows = await tx
+    .select({
+      id: fulfillmentCharges.id,
+      paidAmount: fulfillmentCharges.paidAmount,
+      refundedAmount: fulfillmentCharges.refundedAmount,
+    })
+    .from(fulfillmentCharges)
+    .where(eq(fulfillmentCharges.invoiceId, invoiceId))
+    .for("share");
+  const chargeIdsForInv = invChargeRows.map((r) => Number(r.id));
+  const cnChargePayments = await tx
+    .select({
+      id: fulfillmentChargePayments.id,
+      chargeId: fulfillmentChargePayments.chargeId,
+      kind: fulfillmentChargePayments.kind,
+      amount: fulfillmentChargePayments.amount,
+      originalPaymentId: fulfillmentChargePayments.originalPaymentId,
+      consignmentId: fulfillmentChargePayments.consignmentId,
+    })
+    .from(fulfillmentChargePayments)
+    .where(
+      chargeIdsForInv.length
+        ? or(
+            eq(fulfillmentChargePayments.consignmentId, Number(cn.id)),
+            inArray(fulfillmentChargePayments.chargeId, chargeIdsForInv),
+          )
+        : eq(fulfillmentChargePayments.consignmentId, Number(cn.id)),
+    )
+    .for("share");
+  const chargeRefundByOrigId = new Map<number, Decimal>();
+  for (const p of cnChargePayments) {
+    if (p.kind !== "REFUND" || p.originalPaymentId == null) continue;
+    const origId = Number(p.originalPaymentId);
+    chargeRefundByOrigId.set(
+      origId,
+      (chargeRefundByOrigId.get(origId) ?? money(0)).plus(money(p.amount)),
+    );
+  }
+  const directCollectionNetByCharge = new Map<number, Decimal>();
+  const netCollByCharge = new Map<number, Decimal>();
+  const netRemitByCharge = new Map<number, Decimal>();
+  for (const p of cnChargePayments) {
+    const net = Decimal.max(
+      0,
+      money(p.amount).minus(chargeRefundByOrigId.get(Number(p.id)) ?? 0),
+    );
+    if (p.kind === "COLLECTION") {
+      directCollectionNetByCharge.set(
+        Number(p.chargeId),
+        (directCollectionNetByCharge.get(Number(p.chargeId)) ?? money(0)).plus(
+          net,
+        ),
+      );
+      continue;
+    }
+    if (Number(p.consignmentId ?? 0) !== Number(cn.id)) continue;
+    if (p.kind !== "COURIER_COLLECTION" && p.kind !== "COURIER_REMITTANCE")
+      continue;
+    const targetMap =
+      p.kind === "COURIER_COLLECTION" ? netCollByCharge : netRemitByCharge;
+    targetMap.set(
+      Number(p.chargeId),
+      (targetMap.get(Number(p.chargeId)) ?? money(0)).plus(net),
+    );
+  }
+  const beyondDirectByCharge = new Map<number, Decimal>();
+  for (const ch of invChargeRows) {
+    const chargeNetPaid = Decimal.max(
+      0,
+      money(ch.paidAmount).minus(ch.refundedAmount),
+    );
+    const directNet =
+      directCollectionNetByCharge.get(Number(ch.id)) ?? money(0);
+    beyondDirectByCharge.set(
+      Number(ch.id),
+      Decimal.max(0, chargeNetPaid.minus(directNet)),
+    );
+  }
+  const allChargeKeys = new Set([
+    ...Array.from(netCollByCharge.keys()),
+    ...Array.from(netRemitByCharge.keys()),
+    ...Array.from(beyondDirectByCharge.keys()),
+  ]);
+  let chargeCourierTotal = money(0);
+  for (const cid of Array.from(allChargeKeys)) {
+    const cNet = netCollByCharge.get(cid) ?? money(0);
+    const rNet = netRemitByCharge.get(cid) ?? money(0);
+    const fcpCourierNet = cNet.gt(rNet) ? cNet : rNet;
+    const beyondDirect = beyondDirectByCharge.get(cid) ?? money(0);
+    chargeCourierTotal = chargeCourierTotal.plus(
+      fcpCourierNet.gt(beyondDirect) ? fcpCourierNet : beyondDirect,
+    );
+  }
+  const extraSettled = round2(Decimal.min(grossSettled, chargeCourierTotal));
+  const goodsGrossSettled = round2(
+    Decimal.max(0, grossSettled.minus(extraSettled)),
+  );
   const invoice = (
     await tx
       .select({ customerId: invoices.customerId })
@@ -111,17 +213,20 @@ export async function invoiceDeliveryAmendmentTx(tx: Tx, invoiceId: number) {
         eq(receipts.approvalStatus, "APPROVED"),
         sql`(${receipts.internalNote} IS NULL OR ${receipts.internalNote} NOT LIKE 'SALE_CORRECTION_REVERSAL:%')`,
         sql`NOT EXISTS (SELECT 1 FROM accountingEntries ae WHERE ae.receiptId=${receipts.id} AND ae.entryType='DELIVERY_FEE_HELD')`,
+        sql`NOT EXISTS (SELECT 1 FROM fulfillmentChargePayments fcp WHERE fcp.receiptId = ${receipts.id})`,
       ),
     )
     .for("update");
   const fundedSources = [...materializedReceipts.filter(row => row.direction === "IN"), ...await loadCustomerReceiptAllocationSources(tx, invoiceId)];
   const allocation = allocateCorrectionRefunds(fundedSources,
-    materializedReceipts.filter(row => row.direction === "OUT"), grossSettled);
+    materializedReceipts.filter(row => row.direction === "OUT"), goodsGrossSettled);
   return {
     cn,
     customerId: invoice?.customerId == null ? null : Number(invoice.customerId),
     grossSettled,
-    settled: round2(grossSettled.minus(allocation.courierRefundAmount)),
+    goodsGrossSettled,
+    extraSettled,
+    settled: round2(goodsGrossSettled.minus(allocation.courierRefundAmount)),
     custody,
     shortfall: round2(
       Decimal.min(
@@ -146,8 +251,12 @@ export async function reverseInvoiceDeliveryExcessTx(
   amount: Decimal,
   actor: Actor,
   key: string,
+  options: { includeExtraCustody?: boolean } = {},
 ): Promise<Decimal> {
-  const reversed = round2(Decimal.min(Decimal.max(0, amount), state.custody));
+  const maxReversible = options.includeExtraCustody
+    ? state.custody
+    : Decimal.min(state.custody, state.settled);
+  const reversed = round2(Decimal.min(Decimal.max(0, amount), maxReversible));
   if (reversed.isZero()) return reversed;
   const party = (
     await tx
@@ -222,8 +331,45 @@ export async function rebindCorrectedInvoiceDeliveryTx(
     await tx.select().from(invoices).where(eq(invoices.id, invoiceId)).limit(1)
   )[0];
   const remaining = round2(
-    Decimal.max(0, money(invoice.total).minus(money(invoice.paidAmount))),
+    Decimal.max(
+      0,
+      money(invoice.total)
+        .minus(money(invoice.returnedTotal ?? "0"))
+        .minus(money(invoice.paidAmount)),
+    ),
   );
+  const extraCharges = await tx
+    .select({
+      amount: fulfillmentCharges.amount,
+      refundedAmount: fulfillmentCharges.refundedAmount,
+      paidAmount: fulfillmentCharges.paidAmount,
+    })
+    .from(fulfillmentCharges)
+    .where(
+      and(
+        eq(fulfillmentCharges.invoiceId, invoiceId),
+        inArray(fulfillmentCharges.status, ["APPROVED", "COMPLETED"]),
+      ),
+    )
+    .for("update");
+  const collectCharges =
+    invoice.paymentMode !== "CREDIT" ||
+    (await creditCollectionChoiceTx(tx, Number(state.cn.id)));
+  const extraUnpaid = collectCharges
+    ? round2(
+        extraCharges.reduce(
+          (sum, row) =>
+            sum.plus(
+              Decimal.max(
+                0,
+                money(row.amount).minus(money(row.paidAmount)),
+              ),
+            ),
+          money(0),
+        ),
+      )
+    : money(0);
+  const totalRemaining = round2(remaining.plus(extraUnpaid));
   if (
     state.settled.gt(0) &&
     Number(state.customerId ?? 0) !== Number(invoice.customerId ?? 0)
@@ -251,7 +397,7 @@ export async function rebindCorrectedInvoiceDeliveryTx(
       });
     }
   }
-  const targetExposure = state.cn.status === "CANCELLED" ? money(0) : remaining;
+  const targetExposure = state.cn.status === "CANCELLED" ? money(0) : totalRemaining;
   const delta = round2(targetExposure.minus(state.outstanding));
   if (!delta.isZero()) {
     await appendDeliveryLedgerEntry(tx, {
@@ -284,12 +430,12 @@ export async function rebindCorrectedInvoiceDeliveryTx(
       ...(state.cn.status === "CANCELLED"
         ? {}
         : {
-            ...(state.cn.status === "DELIVERED" && remaining.gt(0)
+            ...(state.cn.status === "DELIVERED" && totalRemaining.gt(0)
               ? { status: "PARTIAL" as const, settledAt: null }
               : {}),
             moneyStatus: state.custody.gt(0)
               ? ("UNSETTLED" as const)
-              : remaining.gt(0)
+              : totalRemaining.gt(0)
                 ? ("UNSETTLED" as const)
                 : ("SETTLED" as const),
           }),
@@ -341,6 +487,7 @@ export async function cancelInvoiceDeliveryTx(
     state.custody,
     actor,
     key,
+    { includeExtraCustody: true },
   );
   if (state.outstanding.gt(0)) {
     await appendDeliveryLedgerEntry(tx, {

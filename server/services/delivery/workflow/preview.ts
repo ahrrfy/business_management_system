@@ -1,5 +1,5 @@
 import { creditCollectionChoiceTx } from "../creditCollectionTerms";
-import { and, asc, desc, eq, inArray, like, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, like, ne, or, sql, type SQL } from "drizzle-orm";
 import {
   customers,
   deliveryConsignments,
@@ -8,6 +8,7 @@ import {
   invoices,
   onlineOrders,
   receipts,
+  workOrderEvents,
   workOrders,
 } from "../../../../drizzle/schema";
 import {
@@ -664,7 +665,7 @@ export async function loadWorkflowPreviewTx(
       : order
         ? money(order.salePrice)
         : charge
-          ? money(charge.amount)
+          ? positive(money(charge.amount).minus(charge.refundedAmount))
           : online
             ? money(online.total).minus(online.shippingCost)
             : money(0);
@@ -675,12 +676,16 @@ export async function loadWorkflowPreviewTx(
       : order
         ? money(order.deposit ?? "0")
         : charge
-          ? money(charge.paidAmount)
+          ? positive(money(charge.paidAmount).minus(charge.refundedAmount))
           : money(0);
   const linkedCharges = request
     ? await tx
         .select({
+          id: fulfillmentCharges.id,
+          requestId: fulfillmentCharges.requestId,
+          invoiceId: fulfillmentCharges.invoiceId,
           amount: fulfillmentCharges.amount,
+          refundedAmount: fulfillmentCharges.refundedAmount,
           paidAmount: fulfillmentCharges.paidAmount,
         })
         .from(fulfillmentCharges)
@@ -691,8 +696,15 @@ export async function loadWorkflowPreviewTx(
           ),
         )
     : [];
+  const chargeNet = (row: { amount: string; refundedAmount: string }) =>
+    positive(money(row.amount).minus(row.refundedAmount));
+  const chargeRem = (row: {
+    amount: string;
+    refundedAmount: string;
+    paidAmount: string;
+  }) => positive(money(row.amount).minus(row.paidAmount));
   let serviceCharges = linkedCharges.reduce(
-    (sum, row) => sum.plus(positive(money(row.amount).minus(row.paidAmount))),
+    (sum, row) => sum.plus(chargeRem(row)),
     money(0),
   );
   const requestItems = request
@@ -787,6 +799,125 @@ export async function loadWorkflowPreviewTx(
       ),
     ]),
   );
+  const linkedChargeIds = new Set(linkedCharges.map((r) => r.id));
+  const invoiceLinkedCharges =
+    !execution && feeInvoiceIds.length
+      ? (
+          await tx
+            .select({
+              id: fulfillmentCharges.id,
+              requestId: fulfillmentCharges.requestId,
+              invoiceId: fulfillmentCharges.invoiceId,
+              amount: fulfillmentCharges.amount,
+              refundedAmount: fulfillmentCharges.refundedAmount,
+              paidAmount: fulfillmentCharges.paidAmount,
+            })
+            .from(fulfillmentCharges)
+            .where(
+              and(
+                inArray(fulfillmentCharges.invoiceId, feeInvoiceIds),
+                isNull(fulfillmentCharges.requestId),
+                inArray(fulfillmentCharges.status, ["APPROVED", "COMPLETED"]),
+              ),
+            )
+        ).filter((r) => !linkedChargeIds.has(r.id))
+      : [];
+  const woIdsForLinkedCharges = !execution
+    ? Array.from(
+        new Set([
+          ...(order && !invoice ? [order.id] : []),
+          ...requestItems.flatMap((i) =>
+            i.invoiceId == null &&
+            i.materializedInvoiceId == null &&
+            i.workOrderId != null
+              ? [i.workOrderId]
+              : [],
+          ),
+        ]),
+      )
+    : [];
+  const woLinkedEvents = woIdsForLinkedCharges.length
+    ? await tx
+        .select({
+          workOrderId: workOrderEvents.workOrderId,
+          payload: workOrderEvents.payload,
+        })
+        .from(workOrderEvents)
+        .where(
+          and(
+            inArray(workOrderEvents.workOrderId, woIdsForLinkedCharges),
+            eq(workOrderEvents.eventType, "CHECKOUT_CHARGES_LINKED"),
+          ),
+        )
+    : [];
+  const woChargeIdsMap = new Map<number, number[]>();
+  const allWoChargeIds: number[] = [];
+  for (const ev of woLinkedEvents) {
+    let parsed: unknown = ev.payload;
+    if (typeof parsed === "string") {
+      try {
+        parsed = JSON.parse(parsed);
+      } catch {
+        parsed = null;
+      }
+    }
+    const ids =
+      parsed &&
+      typeof parsed === "object" &&
+      Array.isArray((parsed as { chargeIds?: unknown }).chargeIds)
+        ? (parsed as { chargeIds: unknown[] }).chargeIds
+        : [];
+    const list = woChargeIdsMap.get(Number(ev.workOrderId)) ?? [];
+    for (const rawId of ids) {
+      const n = Number(rawId);
+      if (Number.isSafeInteger(n) && n > 0) {
+        if (!list.includes(n)) list.push(n);
+        if (!allWoChargeIds.includes(n)) allWoChargeIds.push(n);
+      }
+    }
+    woChargeIdsMap.set(Number(ev.workOrderId), list);
+  }
+  const seenPreviewChargeIds = new Set([
+    ...linkedCharges.map((r) => r.id),
+    ...invoiceLinkedCharges.map((r) => r.id),
+  ]);
+  const woLinkedCharges = allWoChargeIds.length
+    ? (
+        await tx
+          .select({
+            id: fulfillmentCharges.id,
+            requestId: fulfillmentCharges.requestId,
+            invoiceId: fulfillmentCharges.invoiceId,
+            amount: fulfillmentCharges.amount,
+            refundedAmount: fulfillmentCharges.refundedAmount,
+            paidAmount: fulfillmentCharges.paidAmount,
+          })
+          .from(fulfillmentCharges)
+          .where(
+            and(
+              inArray(fulfillmentCharges.id, allWoChargeIds),
+              isNull(fulfillmentCharges.invoiceId),
+              isNull(fulfillmentCharges.requestId),
+              inArray(fulfillmentCharges.status, ["APPROVED", "COMPLETED"]),
+            ),
+          )
+      ).filter((r) => !seenPreviewChargeIds.has(r.id))
+    : [];
+  const woChargeById = new Map(woLinkedCharges.map((c) => [c.id, c]));
+  const woChargeRemFor = (woId: number | null | undefined) => {
+    if (woId == null) return money(0);
+    const ids = woChargeIdsMap.get(woId) ?? [];
+    return ids.reduce((sum, cid) => {
+      const c = woChargeById.get(cid);
+      return c ? sum.plus(chargeRem(c)) : sum;
+    }, money(0));
+  };
+  const invoiceChargeRemFor = (invId: number | null | undefined) =>
+    invId == null
+      ? money(0)
+      : invoiceLinkedCharges
+          .filter((c) => c.invoiceId === invId)
+          .reduce((sum, row) => sum.plus(chargeRem(row)), money(0));
   const linkedFeeOrders = feeInvoiceIds.length
     ? await tx
         .select({ id: workOrders.id })
@@ -841,6 +972,24 @@ export async function loadWorkflowPreviewTx(
     execution || (paymentMode === "CREDIT" && !collectCreditOnDelivery)
       ? money(0)
       : positive(total.minus(paid));
+  if (!cn && !request && invoice) {
+    const invChargeRem = invoiceChargeRemFor(invoice.id);
+    if (paymentMode === "CREDIT") {
+      creditRemaining = creditRemaining.plus(invChargeRem);
+    }
+    if (paymentMode !== "CREDIT" || collectCreditOnDelivery) {
+      serviceCharges = serviceCharges.plus(invChargeRem);
+    }
+  }
+  if (!cn && !request && !invoice && order) {
+    const woChargeRem = woChargeRemFor(order.id);
+    if (paymentMode === "CREDIT") {
+      creditRemaining = creditRemaining.plus(woChargeRem);
+    }
+    if (paymentMode !== "CREDIT" || collectCreditOnDelivery) {
+      serviceCharges = serviceCharges.plus(woChargeRem);
+    }
+  }
   if (cn) {
     creditRemaining = money(0);
     cod = money(0);
@@ -862,13 +1011,19 @@ export async function loadWorkflowPreviewTx(
           assignedGoodsCodDue(row, await creditCollectionChoiceTx(tx, member.id)),
         );
       }
-      if (row?.paymentMode === "CREDIT") creditRemaining = creditRemaining.plus(positive(money(row.total).minus(row.returnedTotal).minus(row.paidAmount)));
+      if (row?.paymentMode === "CREDIT") {
+        creditRemaining = creditRemaining
+          .plus(positive(money(row.total).minus(row.returnedTotal).minus(row.paidAmount)))
+          .plus(invoiceChargeRemFor(row.id));
+      }
       if (row && !execution) {
         total = total.plus(positive(money(row.total).minus(row.returnedTotal)));
         paid = paid.plus(row.paidAmount);
       }
       if (isOperationalCollectable) {
-        const claims = await loadAssignedChargeClaimsTx(tx, member.id);
+        const claims = await loadAssignedChargeClaimsTx(tx, member.id, {
+          lock,
+        });
         serviceCharges = serviceCharges.plus(claims.remaining);
       }
     }
@@ -879,13 +1034,20 @@ export async function loadWorkflowPreviewTx(
     for (const item of requestItems) {
       const invId = item.invoiceId ?? item.materializedInvoiceId;
       const row = invId == null ? undefined : await readInvoice(invId);
-      if (row?.paymentMode === "CREDIT") creditRemaining = creditRemaining.plus(positive(money(row.total).minus(row.returnedTotal).minus(row.paidAmount)));
-      if (row && (row.paymentMode !== "CREDIT" || collectCreditOnDelivery))
+      const invChargeRem = invoiceChargeRemFor(invId);
+      if (row?.paymentMode === "CREDIT") {
+        creditRemaining = creditRemaining
+          .plus(positive(money(row.total).minus(row.returnedTotal).minus(row.paidAmount)))
+          .plus(invChargeRem);
+      }
+      if (row && (row.paymentMode !== "CREDIT" || collectCreditOnDelivery)) {
         cod = cod.plus(
           positive(
             money(row.total).minus(row.returnedTotal).minus(row.paidAmount),
           ),
         );
+        serviceCharges = serviceCharges.plus(invChargeRem);
+      }
       if (invId == null && item.workOrderId != null) {
         const wo = (
           await tx
@@ -894,21 +1056,37 @@ export async function loadWorkflowPreviewTx(
             .where(eq(workOrders.id, item.workOrderId))
             .limit(1)
         )[0];
-        if (wo?.paymentMode === "CREDIT") creditRemaining = creditRemaining.plus(positive(money(wo.salePrice).minus(wo.deposit ?? "0")));
-        if (wo && (wo.paymentMode !== "CREDIT" || collectCreditOnDelivery))
+        const woChargeRem = woChargeRemFor(item.workOrderId);
+        if (wo?.paymentMode === "CREDIT") {
+          creditRemaining = creditRemaining
+            .plus(positive(money(wo.salePrice).minus(wo.deposit ?? "0")))
+            .plus(woChargeRem);
+        }
+        if (wo && (wo.paymentMode !== "CREDIT" || collectCreditOnDelivery)) {
           cod = cod.plus(
             positive(money(wo.salePrice).minus(wo.deposit ?? "0")),
           );
+          serviceCharges = serviceCharges.plus(woChargeRem);
+        }
       }
     }
   }
   cod = cod.plus(serviceCharges);
-  if (request) {
+  const allPreviewCharges = [
+    ...linkedCharges,
+    ...invoiceLinkedCharges,
+    ...woLinkedCharges,
+  ];
+  if (allPreviewCharges.length > 0 && (request || cn || !execution)) {
     total = total.plus(
-      linkedCharges.reduce((sum, row) => sum.plus(row.amount), money(0)),
+      allPreviewCharges.reduce((sum, row) => sum.plus(chargeNet(row)), money(0)),
     );
     paid = paid.plus(
-      linkedCharges.reduce((sum, row) => sum.plus(row.paidAmount), money(0)),
+      allPreviewCharges.reduce(
+        (sum, row) =>
+          sum.plus(positive(money(row.paidAmount).minus(row.refundedAmount))),
+        money(0),
+      ),
     );
   }
   const [activeLinkedCase] =
@@ -962,13 +1140,20 @@ export async function loadWorkflowPreviewTx(
     ...(invoice && members.length > 1
       ? {
           sourceCodAmount: workflowMoney(
-            assignedGoodsCodDue(
-              invoice,
-              await creditCollectionChoiceTx(
-                tx,
+            await (async () => {
+              const memberId = Number(
                 members.find((m) => m.invoiceId === invoice.id)?.id ?? cn!.id,
-              ),
-            ),
+              );
+              const goodsCod = assignedGoodsCodDue(
+                invoice,
+                await creditCollectionChoiceTx(tx, memberId),
+              );
+              const claims =
+                operationalMemberIds.has(memberId)
+                  ? await loadAssignedChargeClaimsTx(tx, memberId, { lock })
+                  : { remaining: money(0) };
+              return goodsCod.plus(claims.remaining);
+            })(),
           ),
         }
       : {}),

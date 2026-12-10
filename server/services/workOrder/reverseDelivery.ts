@@ -15,6 +15,8 @@ import {
   deliveryParties,
   deliveryRemittanceLines,
   deliveryRemittances,
+  fulfillmentChargePayments,
+  fulfillmentCharges,
   invoiceItems,
   invoices,
   receipts,
@@ -49,6 +51,11 @@ import {
   workOrderFeeHeldCashNet,
   workOrderFeeHeldNet,
 } from "./deliveryFeeRefund";
+import {
+  cancelUnpaidInvoiceChargeInTx,
+  refundFulfillmentChargeInTx,
+  releaseUnremittedCourierCollectionOnCancelTx,
+} from "../fulfillment/charges";
 
 type ReceiptMethod = typeof receipts.$inferSelect["paymentMethod"];
 type RefundMethod = Exclude<ReceiptMethod, "EXCHANGE" | "TELECOM">;
@@ -166,11 +173,172 @@ function parseOutgoingSource(internalNote: string | null): {
   };
 }
 
+interface WorkOrderInvoiceChargeState {
+  charges: Array<typeof fulfillmentCharges.$inferSelect>;
+  payments: Array<typeof fulfillmentChargePayments.$inferSelect>;
+  refundedByOrigPaymentId: Map<number, Decimal>;
+  methodByReceiptId: Map<number, ReceiptMethod>;
+  collectionChargeReceiptIds: Set<number>;
+  refundChargeReceiptIds: Set<number>;
+  courierRemitByReceiptId: Map<number, Decimal>;
+  hasCashRefundNeeded: boolean;
+  nonCashRefundSources: Array<{
+    chargeId: number;
+    receiptId: number;
+    method: ReceiptMethod;
+    amount: string;
+  }>;
+}
+
+const NON_CASH_EXTRA_CHARGE_REVERSAL_REASON =
+  "يتضمن أمر الشغل أجوراً إضافية مقبوضة بوسيلة غير نقدية؛ ردّها من سجل الأجور الإضافية بمرجع المزود قبل عكس التسليم";
+
+async function loadWorkOrderInvoiceChargeStateTx(
+  tx: Tx,
+  invoiceId: number,
+  lock: boolean,
+): Promise<WorkOrderInvoiceChargeState> {
+  const chargesQuery = tx
+    .select()
+    .from(fulfillmentCharges)
+    .where(
+      and(
+        eq(fulfillmentCharges.invoiceId, invoiceId),
+        inArray(fulfillmentCharges.status, ["APPROVED", "COMPLETED"]),
+      ),
+    )
+    .orderBy(asc(fulfillmentCharges.id));
+  const charges = lock ? await chargesQuery.for("update") : await chargesQuery;
+  const cnRows = await tx
+    .select({ id: deliveryConsignments.id })
+    .from(deliveryConsignments)
+    .where(eq(deliveryConsignments.invoiceId, invoiceId));
+  const chargeIds = charges.map((c) => c.id);
+  const cnIds = cnRows.map((c) => Number(c.id));
+  const conds = [
+    ...(chargeIds.length
+      ? [inArray(fulfillmentChargePayments.chargeId, chargeIds)]
+      : []),
+    ...(cnIds.length
+      ? [inArray(fulfillmentChargePayments.consignmentId, cnIds)]
+      : []),
+  ];
+  const payments = conds.length
+    ? await (lock
+        ? tx
+            .select()
+            .from(fulfillmentChargePayments)
+            .where(or(...conds))
+            .orderBy(asc(fulfillmentChargePayments.id))
+            .for("update")
+        : tx
+            .select()
+            .from(fulfillmentChargePayments)
+            .where(or(...conds))
+            .orderBy(asc(fulfillmentChargePayments.id)))
+    : [];
+
+  const refundedByOrigPaymentId = new Map<number, Decimal>();
+  const collectionChargeReceiptIds = new Set<number>();
+  const refundChargeReceiptIds = new Set<number>();
+  const courierRemitByReceiptId = new Map<number, Decimal>();
+  for (const p of payments) {
+    if (p.kind === "REFUND") {
+      if (p.receiptId != null) refundChargeReceiptIds.add(Number(p.receiptId));
+      if (p.originalPaymentId != null) {
+        refundedByOrigPaymentId.set(
+          p.originalPaymentId,
+          round2(
+            (refundedByOrigPaymentId.get(p.originalPaymentId) ?? money(0)).plus(
+              money(p.amount),
+            ),
+          ),
+        );
+      }
+    } else if (p.kind === "COLLECTION" && p.receiptId != null) {
+      collectionChargeReceiptIds.add(Number(p.receiptId));
+    } else if (p.kind === "COURIER_REMITTANCE" && p.receiptId != null) {
+      const rId = Number(p.receiptId);
+      courierRemitByReceiptId.set(
+        rId,
+        round2(
+          (courierRemitByReceiptId.get(rId) ?? money(0)).plus(money(p.amount)),
+        ),
+      );
+    }
+  }
+
+  const chargeIdsSet = new Set(chargeIds);
+  const receiptIdsToInspect = Array.from(
+    new Set(
+      payments
+        .filter(
+          (p) =>
+            chargeIdsSet.has(p.chargeId) &&
+            (p.kind === "COLLECTION" || p.kind === "COURIER_REMITTANCE") &&
+            p.receiptId != null,
+        )
+        .map((p) => Number(p.receiptId)),
+    ),
+  );
+  const methodByReceiptId = new Map<number, ReceiptMethod>();
+  if (receiptIdsToInspect.length > 0) {
+    const rRows = await tx
+      .select({ id: receipts.id, paymentMethod: receipts.paymentMethod })
+      .from(receipts)
+      .where(inArray(receipts.id, receiptIdsToInspect));
+    for (const r of rRows) {
+      methodByReceiptId.set(Number(r.id), r.paymentMethod);
+    }
+  }
+
+  let hasCashRefundNeeded = false;
+  const nonCashRefundSources: WorkOrderInvoiceChargeState["nonCashRefundSources"] =
+    [];
+  for (const p of payments) {
+    if (!chargeIdsSet.has(p.chargeId)) continue;
+    if (p.kind !== "COLLECTION" && p.kind !== "COURIER_REMITTANCE") continue;
+    if (p.receiptId == null) continue;
+    const origNet = round2(
+      Decimal.max(
+        0,
+        money(p.amount).minus(refundedByOrigPaymentId.get(p.id) ?? money(0)),
+      ),
+    );
+    if (!origNet.gt(0)) continue;
+    const rId = Number(p.receiptId);
+    const method = methodByReceiptId.get(rId);
+    if (p.kind === "COURIER_REMITTANCE" || method === "CASH") {
+      hasCashRefundNeeded = true;
+    } else if (method) {
+      nonCashRefundSources.push({
+        chargeId: p.chargeId,
+        receiptId: rId,
+        method,
+        amount: toDbMoney(origNet),
+      });
+    }
+  }
+
+  return {
+    charges,
+    payments,
+    refundedByOrigPaymentId,
+    methodByReceiptId,
+    collectionChargeReceiptIds,
+    refundChargeReceiptIds,
+    courierRemitByReceiptId,
+    hasCashRefundNeeded,
+    nonCashRefundSources,
+  };
+}
+
 async function collectionSources(
   tx: Tx,
   workOrderId: number,
   invoiceId: number,
   lock: boolean,
+  chargeState: WorkOrderInvoiceChargeState,
 ): Promise<CollectionSource[]> {
   const directQuery = tx
     .select({ id: receipts.id, amount: receipts.amount, method: receipts.paymentMethod })
@@ -241,13 +409,27 @@ async function collectionSources(
   }
   for (const row of directRows) {
     const receiptId = Number(row.id);
-    if (appliedIds.has(receiptId)) continue;
+    if (
+      appliedIds.has(receiptId) ||
+      chargeState.collectionChargeReceiptIds.has(receiptId)
+    )
+      continue;
+    const remitExtra = chargeState.courierRemitByReceiptId.get(receiptId);
+    const amount = round2(
+      Decimal.max(0, money(row.amount).minus(remitExtra ?? money(0))),
+    );
+    if (amount.lte(0)) continue;
     directIds.add(receiptId);
-    byReceipt.set(receiptId, { receiptId, amount: round2(money(row.amount)), method: row.method });
+    byReceipt.set(receiptId, { receiptId, amount, method: row.method });
   }
   for (const row of postingRows) {
     const receiptId = Number(row.id);
-    if (appliedIds.has(receiptId) || directIds.has(receiptId)) continue;
+    if (
+      appliedIds.has(receiptId) ||
+      directIds.has(receiptId) ||
+      chargeState.collectionChargeReceiptIds.has(receiptId)
+    )
+      continue;
     const amount = round2(money(row.amount ?? "0"));
     if (amount.lte(0)) continue;
     const prior = byReceipt.get(receiptId);
@@ -261,7 +443,10 @@ async function collectionSources(
     const receiptId = Number(row.id);
     // إن كان لنفس الإيصال تخصيص PAYMENT_IN صريح، فهو الأدق ويمنع العدّ المزدوج.
     if (byReceipt.has(receiptId)) continue;
-    const amount = round2(money(row.amount ?? "0"));
+    const remitExtra = chargeState.courierRemitByReceiptId.get(receiptId);
+    const amount = round2(
+      Decimal.max(0, money(row.amount ?? "0").minus(remitExtra ?? money(0))),
+    );
     if (amount.lte(0)) continue;
     byReceipt.set(receiptId, { receiptId, amount, method: row.method });
   }
@@ -273,6 +458,7 @@ async function outgoingEvidence(
   workOrderId: number,
   invoiceId: number,
   lock: boolean,
+  chargeState: WorkOrderInvoiceChargeState,
 ): Promise<OutgoingEvidence[]> {
   const query = tx
     .select({
@@ -293,20 +479,39 @@ async function outgoingEvidence(
       or(isNull(receipts.referenceNumber), notLike(receipts.referenceNumber, "DLV-FEE-%")),
     ));
   const rows = lock ? await query.for("update") : await query;
-  return rows.map((row) => ({
-    receiptId: Number(row.id),
-    amount: round2(money(row.amount)),
-    status: row.status as "COMPLETED" | "PENDING",
-    ...parseOutgoingSource(row.internalNote),
-  }));
+  return rows
+    .filter((row) => !chargeState.refundChargeReceiptIds.has(Number(row.id)))
+    .map((row) => ({
+      receiptId: Number(row.id),
+      amount: round2(money(row.amount)),
+      status: row.status as "COMPLETED" | "PENDING",
+      ...parseOutgoingSource(row.internalNote),
+    }));
 }
 
 async function reverseEvidence(
   tx: Tx,
   args: { workOrderId: number; invoiceId: number; deposit: string | null; lock: boolean },
-): Promise<ReverseEvidence> {
-  const sources = await collectionSources(tx, args.workOrderId, args.invoiceId, args.lock);
-  const outs = await outgoingEvidence(tx, args.workOrderId, args.invoiceId, args.lock);
+): Promise<ReverseEvidence & { chargeState: WorkOrderInvoiceChargeState }> {
+  const chargeState = await loadWorkOrderInvoiceChargeStateTx(
+    tx,
+    args.invoiceId,
+    args.lock,
+  );
+  const sources = await collectionSources(
+    tx,
+    args.workOrderId,
+    args.invoiceId,
+    args.lock,
+    chargeState,
+  );
+  const outs = await outgoingEvidence(
+    tx,
+    args.workOrderId,
+    args.invoiceId,
+    args.lock,
+    chargeState,
+  );
   const totalIn = round2(sources.reduce((sum, source) => sum.plus(source.amount), money(0)));
   const completedOut = round2(outs.filter((row) => row.status === "COMPLETED")
     .reduce((sum, row) => sum.plus(row.amount), money(0)));
@@ -371,6 +576,7 @@ async function reverseEvidence(
     netPaid: round2(totalIn.minus(completedOut)),
     plans: normalizedPlans(plans),
     unsupportedMethods,
+    chargeState,
   };
 }
 
@@ -490,7 +696,7 @@ export async function getWorkOrderReverseDeliveryPreflightInTx(
     parcelStatus: consignment.parcelStatus, moneyStatus: consignment.moneyStatus,
     invoiceId: Number(consignment.invoiceId),
   } : null;
-  if (evidence.unsupportedMethods.length > 0) {
+  if (evidence.unsupportedMethods.length > 0 || evidence.chargeState.nonCashRefundSources.length > 0) {
     return {
       eligible: false as const,
       workOrderId,
@@ -498,7 +704,10 @@ export async function getWorkOrderReverseDeliveryPreflightInTx(
       status: wo.status,
       version: Number(wo.version),
       invoiceId,
-      ineligibleReason: "يتضمن المقبوض سند صيرفة EXCHANGE لا يملك قناة رد عميل موثقة؛ سوِّ السند أولاً",
+      ineligibleReason:
+        evidence.unsupportedMethods.length > 0
+          ? "يتضمن المقبوض سند صيرفة EXCHANGE لا يملك قناة رد عميل موثقة؛ سوِّ السند أولاً"
+          : NON_CASH_EXTRA_CHARGE_REVERSAL_REASON,
       netPaid: evidence.netPaid.toFixed(2),
       heldDeliveryFee,
       heldCashDeliveryFee,
@@ -618,9 +827,23 @@ export async function lockReverseDeliveryApprovalResourcesInTx(
   const hasCashFeeRefund =
     input.reopen !== true &&
     (await workOrderFeeHeldCashNet(tx, Number(input.workOrderId))).gt(0);
-  const cashSource = requestedPlans.some((plan) => plan.refundMethod === "CASH") || hasCashFeeRefund
-    ? await resolveLockedReceptionCashSource(tx, Number(hint.branchId), input.refundShiftId ?? null, actor, input.forceTreasury === true)
-    : null;
+  const hasCashExtraChargeRefund =
+    hint.invoiceId != null &&
+    (
+      await loadWorkOrderInvoiceChargeStateTx(tx, Number(hint.invoiceId), false)
+    ).hasCashRefundNeeded;
+  const cashSource =
+    requestedPlans.some((plan) => plan.refundMethod === "CASH") ||
+    hasCashFeeRefund ||
+    hasCashExtraChargeRefund
+      ? await resolveLockedReceptionCashSource(
+          tx,
+          Number(hint.branchId),
+          input.refundShiftId ?? null,
+          actor,
+          input.forceTreasury === true,
+        )
+      : null;
   if (hint.invoiceId != null) {
     await reverseEvidence(tx, {
       workOrderId: Number(input.workOrderId),
@@ -748,6 +971,16 @@ export async function reverseWorkOrderDeliveryInTx(
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
       message: "يتضمن المقبوض سند صيرفة EXCHANGE لا يملك قناة رد عميل موثقة؛ سوِّ السند أولاً",
+    });
+  }
+  if (evidence.chargeState.nonCashRefundSources.length > 0) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: appErrorMessage({
+        what: "تعذّر عكس تسليم أمر الشغل",
+        why: "يتضمن الأمر أجوراً إضافية مقبوضة بوسيلة غير نقدية لم تُردّ بعد",
+        doThis: "افتح سجل الأجور الإضافية ونفّذ الردّ بمرجع المزود أولاً ثم أعد العكس",
+      }),
     });
   }
   if (idempotencyHash(evidence.plans) !== idempotencyHash(requestedPlans)) {
@@ -1091,6 +1324,141 @@ export async function reverseWorkOrderDeliveryInTx(
     actorUserId: actor.userId,
     reason: `عكس فاتورة أمر الشغل: ${reason}`,
   });
+  if (evidence.chargeState.charges.length > 0) {
+    const chargesById = new Map(
+      evidence.chargeState.charges.map((c) => [c.id, { ...c }]),
+    );
+    const chargeReason = `عكس تسليم أمر الشغل #${wo.orderNumber}: ${reason}`;
+    for (const origPay of evidence.chargeState.payments) {
+      if (origPay.kind !== "COLLECTION" && origPay.kind !== "COURIER_REMITTANCE")
+        continue;
+      if (origPay.receiptId == null) continue;
+      const charge = chargesById.get(origPay.chargeId);
+      if (!charge) continue;
+      const origNet = round2(
+        Decimal.max(
+          0,
+          money(origPay.amount).minus(
+            evidence.chargeState.refundedByOrigPaymentId.get(origPay.id) ??
+              money(0),
+          ),
+        ),
+      );
+      if (!origNet.gt(0)) continue;
+      if (
+        cashBucket == null ||
+        (cashBucket === "DRAWER" && cashShiftId == null)
+      ) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: `تعذّر ردّ مقبوض الأجر الإضافي لأمر الشغل ${wo.orderNumber} نقداً`,
+            why: "مصدر درج الرد النقدي غير مقفل",
+            doThis: "أعد اعتماد الطلب مع تحديد وردية الاستقبال المفتوحة أو الخزينة",
+          }),
+        });
+      }
+      if (cashBucket === "TREASURY") {
+        assertTreasuryOutException("WORK_ORDER_REVERSE_DELIVERY_COMPENSATION");
+      }
+      await refundFulfillmentChargeInTx(
+        tx,
+        {
+          id: charge.id,
+          expectedVersion: charge.version,
+          originalPaymentId: origPay.id,
+          amount: toDbMoney(origNet),
+          reason: chargeReason,
+          reference: null,
+          tenderOverride: {
+            method: "CASH",
+            cashBucket,
+            shiftId: cashShiftId,
+            reference: null,
+          },
+          skipBranchCheck: true,
+          skipDrawerOwnerCheck: true,
+          skipTreasuryAuthorization: cashBucket === "TREASURY",
+          clientRequestId: `WO-REV-CHG:${workOrderId}:${invoiceId}:P:${origPay.id}`,
+        },
+        actor,
+      );
+      charge.version += 1;
+      charge.refundedAmount = toDbMoney(
+        money(charge.refundedAmount).plus(origNet),
+      );
+    }
+    if (consignment) {
+      const remittedOnChargeMap = new Map<number, Decimal>();
+      for (const p of evidence.chargeState.payments) {
+        if (p.kind !== "COURIER_REMITTANCE") continue;
+        remittedOnChargeMap.set(
+          p.chargeId,
+          (remittedOnChargeMap.get(p.chargeId) ?? money(0)).plus(
+            money(p.amount),
+          ),
+        );
+      }
+      const remainingRemitToAllocate = new Map(remittedOnChargeMap);
+      for (const collPay of evidence.chargeState.payments) {
+        if (collPay.kind !== "COURIER_COLLECTION") continue;
+        const charge = chargesById.get(collPay.chargeId);
+        if (!charge) continue;
+        const alreadyRefunded =
+          evidence.chargeState.refundedByOrigPaymentId.get(collPay.id) ??
+          money(0);
+        let collLeft = Decimal.max(
+          0,
+          money(collPay.amount).minus(alreadyRefunded),
+        );
+        const remitLeft =
+          remainingRemitToAllocate.get(collPay.chargeId) ?? money(0);
+        const absorbedByRemit = Decimal.min(collLeft, remitLeft);
+        collLeft = collLeft.minus(absorbedByRemit);
+        remainingRemitToAllocate.set(
+          collPay.chargeId,
+          remitLeft.minus(absorbedByRemit),
+        );
+        const netChargeRemaining = Decimal.max(
+          0,
+          money(charge.paidAmount).minus(money(charge.refundedAmount)),
+        );
+        const unremittedToRelease = round2(
+          Decimal.min(collLeft, netChargeRemaining),
+        );
+        if (!unremittedToRelease.gt(0)) continue;
+        await releaseUnremittedCourierCollectionOnCancelTx(
+          tx,
+          {
+            id: charge.id,
+            originalPaymentId: collPay.id,
+            consignmentId: collPay.consignmentId ?? null,
+            partyId: collPay.partyId ?? null,
+            amount: toDbMoney(unremittedToRelease),
+            reason: chargeReason,
+            clientRequestId: `WO-REV-CHG-CR:${workOrderId}:${invoiceId}:P:${collPay.id}`,
+            skipBranchCheck: true,
+          },
+          actor,
+        );
+        charge.version += 1;
+        charge.refundedAmount = toDbMoney(
+          money(charge.refundedAmount).plus(unremittedToRelease),
+        );
+      }
+    }
+    for (const charge of evidence.chargeState.charges) {
+      await cancelUnpaidInvoiceChargeInTx(
+        tx,
+        {
+          id: charge.id,
+          reason: chargeReason,
+          skipBranchCheck: true,
+        },
+        actor,
+      );
+    }
+  }
   if (input.reopen !== true) {
     const heldFee = await workOrderFeeHeldNet(tx, workOrderId);
     if (heldFee.gt(0)) {

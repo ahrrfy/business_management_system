@@ -4,7 +4,7 @@ import {notify} from "@/lib/notify";
 import type {CheckoutChargesInput,CheckoutChargesResult} from "@shared/checkoutCharges";
 import type {ExternalPaymentDraft,PaymentMethod,PosPaymentLegDraft} from "./posShared";
 import {CheckoutExtraCharges} from "./CheckoutExtraCharges";
-import {buildChargeOnlyTender,checkoutExtraPayload,checkoutExtraTotal,extractExtraChargeLines,validateCheckoutExtraCharges} from "./checkoutExtraAmounts";
+import {buildChargeOnlyTender,checkoutExtraPayload,checkoutExtraTotal,extractExtraChargeLines,validateCheckoutExtraCharges,type CashierCollectionMode} from "./checkoutExtraAmounts";
 import {computeSplitLegFingerprint} from "./posTotals";
 import {releaseReservedPrintWindow,reservePrintWindow} from "@/lib/printing/brand";
 import {printCheckoutAllocationReceipt} from "./printChargeReceipt";
@@ -17,6 +17,10 @@ export function useCashierExtraCharges(props:{
   channel:"POS"|"PRINT_POS";branchId:number;shiftId?:number;token:string;
   tab:{id:number;customerId:number|null;method:PaymentMethod;payInput:string;externalPayment:ExternalPaymentDraft|null;extraCharges?:CheckoutChargesInput;lastCheckout?:SavedCheckout};
   enabled:boolean;connected:boolean;confirmed:boolean;cartLength:number;goodsTender:string;busy:boolean;
+  collectionMode?:CashierCollectionMode;
+  upfrontExtraAmount?:string;
+  deferredExtraAmount?:string;
+  firstMethodLabel?:string;
   splitLegs?:readonly PosPaymentLegDraft[];
   onSplitChargeOnly?:()=>void;
   onChange:(value:CheckoutChargesInput)=>void;onCommitted:(tabId:number,saved:SavedCheckout)=>void;refresh:()=>void;
@@ -52,6 +56,6 @@ export function useCashierExtraCharges(props:{
     }catch(error){releaseReservedPrintWindow();notify.err(error);}
   }
   const slot=<CheckoutExtraCharges branchId={props.branchId} customerId={props.tab.customerId} channel={props.channel} value={props.tab.extraCharges} onChange={props.onChange}
-    disabled={!props.enabled||!props.connected||props.busy||mutation.isPending} chargeOnly={!props.cartLength} onChargeOnly={()=>void submitChargesOnly()} onSplitChargeOnly={props.onSplitChargeOnly} goodsTender={props.cartLength?props.goodsTender:"0"} lastResult={props.tab.lastCheckout}/>;
+    disabled={!props.enabled||!props.connected||props.busy||mutation.isPending} chargeOnly={!props.cartLength} onChargeOnly={()=>void submitChargesOnly()} onSplitChargeOnly={props.onSplitChargeOnly} goodsTender={props.cartLength?props.goodsTender:"0"} collectionMode={props.collectionMode} upfrontExtraAmount={props.upfrontExtraAmount} deferredExtraAmount={props.deferredExtraAmount} firstMethodLabel={props.firstMethodLabel} lastResult={props.tab.lastCheckout}/>;
   return {slot,submitChargesOnly,pending:mutation.isPending};
 }

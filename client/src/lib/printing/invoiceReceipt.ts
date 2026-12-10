@@ -7,9 +7,15 @@ import {
   buildWorkOrderInvoiceItemName,
   type WorkOrderInvoiceSpecSnapshot,
 } from "@shared/workOrderInvoiceContract";
-import { invoicePrintAmounts } from "./receiptLayoutInvoiceAmounts";
+import {
+  invoicePrintAmounts,
+  normalizePrintedExtraCharges,
+} from "./receiptLayoutInvoiceAmounts";
 import { deriveInvoicePromoSummary } from "./promoPrintSummary";
-import type { InvoiceExtraChargesSummary } from "@shared/checkoutCharges";
+import {
+  resolvePrintedExtraChargesTotals,
+  type InvoiceExtraChargesSummary,
+} from "@shared/checkoutCharges";
 
 export interface InvoiceReceiptSource {
   id?: number;
@@ -86,6 +92,7 @@ export interface InvoiceReceiptSource {
     amount: string | number;
     paymentMethod?: string | null;
     referenceNumber?: string | null;
+    isExtraCharge?: boolean | null;
   }> | null;
 }
 
@@ -116,12 +123,27 @@ function receiptSpecText(
  */
 export function invoiceToReceipt(d: InvoiceReceiptSource): ReceiptBrowserData {
   const paid = D(d.paidAmount ?? 0);
-  const amounts = invoicePrintAmounts(d);
+  const normalizedExtra = normalizePrintedExtraCharges(d.extraCharges);
+  const amounts = invoicePrintAmounts({ ...d, extraCharges: normalizedExtra });
+  const extraTotals = resolvePrintedExtraChargesTotals({
+    goodsTotal: d.total,
+    goodsCurrentTotal: amounts.currentTotal,
+    goodsPaid: d.paidAmount,
+    goodsRemaining: amounts.remainingAmount,
+    courierGoodsDue: amounts.courierGoodsDue,
+    paymentMode: d.paymentMode,
+    collectCreditOnDelivery: d.collectCreditOnDelivery,
+    isDead: amounts.dead,
+    paymentMethod: d.paymentMethod,
+    extraCharges: normalizedExtra,
+    formatMethod: paymentMethodLabel,
+  });
   const credit = D(amounts.remainingAmount);
+  const combinedRemaining = D(extraTotals.combinedRemaining);
   const isCod = d.paymentMode === "COD" || d.collectCreditOnDelivery === true;
   const paymentMethodDisplay = d.paymentMethod
     ? paymentMethodLabel(d.paymentMethod)
-    : (isCod && credit.gt(0))
+    : (isCod && combinedRemaining.gt(0))
       ? "دفع عند الاستلام (COD)"
       : null;
 
@@ -129,7 +151,11 @@ export function invoiceToReceipt(d: InvoiceReceiptSource): ReceiptBrowserData {
     ? d.paymentLegs
     : (() => {
         const inPayments = (d.payments ?? []).filter(
-          (p) => (p.direction ?? "IN") === "IN" && (!p.status || p.status === "COMPLETED") && D(p.amount ?? 0).gt(0),
+          (p) =>
+            (p.direction ?? "IN") === "IN" &&
+            (!p.status || p.status === "COMPLETED") &&
+            p.isExtraCharge !== true &&
+            D(p.amount ?? 0).gt(0),
         );
         if (inPayments.length <= 1 && d.paymentMethod !== "MIXED") return null;
         return inPayments.map((p) => ({
@@ -222,7 +248,7 @@ export function invoiceToReceipt(d: InvoiceReceiptSource): ReceiptBrowserData {
     paymentMode: d.paymentMode ?? null,
     collectCreditOnDelivery: d.collectCreditOnDelivery,
     paymentMethod: paymentMethodDisplay,
-    ...(derivedLegs && derivedLegs.length > 1 ? { paymentLegs: derivedLegs } : {}),
+    ...(derivedLegs && derivedLegs.length > 0 ? { paymentLegs: derivedLegs } : {}),
     revision: d.correctionAudit ? {
       originalReceiptNumber: d.correctionAudit.originalInvoiceNumber,
       revisedAt: d.correctionAudit.requestedAt ? fmtDateTime(d.correctionAudit.requestedAt) : "غير موثّق",
@@ -243,6 +269,6 @@ export function invoiceToReceipt(d: InvoiceReceiptSource): ReceiptBrowserData {
       : null,
     promoSummary: deriveInvoicePromoSummary(d),
     bounceBackCoupon: d.bounceBackCoupon ?? null,
-    extraCharges: d.extraCharges ?? null,
+    extraCharges: normalizedExtra,
   };
 }

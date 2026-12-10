@@ -64,9 +64,9 @@ import { type OrderChannel } from "@/components/print-pos/PrintPosHeader";
 import { HeldOrdersDrawer, type HeldSaleOrder } from "@/components/print-pos/HeldOrdersDrawer";
 import { PrintPosHeader, PrintPosHeaderActions } from "@/components/print-pos/PrintPosHeader";
 import {buildPrintPosReceipt,type PrintReceiptSnapshot} from "@/components/print-pos/printPosReceipt";
-import { CheckoutColumn, computePrintPosTotals, mapHeldOrderToPrintTabPatch, type PaymentMethod, type EditingInvoiceInfo } from "@/components/print-pos/PrintPosCheckout";
+import { buildCorrectedPrintReceipt, CheckoutColumn, computePrintEditFinancials, computePrintPosTotals, mapHeldOrderToPrintTabPatch, preparePrintSingleSubmit, type PaymentMethod, type EditingInvoiceInfo } from "@/components/print-pos/PrintPosCheckout";
 import { useCashierExtraCharges, savedCheckout } from "@/components/pos/useCashierExtraCharges";
-import {checkoutExtraTotal,checkoutExtraPayload,clearedChargeOnlyTender,splitCombinedCashierPaid,validateCheckoutExtraCharges,UNDERPAID_EXTRA_CHARGES_ERROR} from "@/components/pos/checkoutExtraAmounts";
+import {checkoutExtraTotal,checkoutExtraPayload,clearedChargeOnlyTender,resolvePosCheckoutSplit,splitCombinedCashierPaid,validateCheckoutExtraCharges,UNDERPAID_EXTRA_CHARGES_ERROR} from "@/components/pos/checkoutExtraAmounts";
 import { lifecycleActionAllowed } from "@/lib/lifecycleActionPermission";
 import type {CheckoutChargesInput,CheckoutChargesResult} from "@shared/checkoutCharges";
 import { PrintBottomToolbar } from "@/components/print-pos/PrintBottomToolbar";
@@ -263,17 +263,29 @@ export default function PrintPOS() {
     extraAmount: checkoutExtraTotal(tab.extraCharges).toFixed(2),chargeOnly:cart.length===0,
   });
   const [confirmingLegId, setConfirmingLegId] = useState<string | null>(null);
-  const extraChargeD = tab.editingInvoice ? D(0) : checkoutExtraTotal(tab.extraCharges);
-  const printCombinedSplit = splitCombinedCashierPaid({ payInput: tab.payInput, extraCharges: tab.editingInvoice ? undefined : tab.extraCharges, goodsDue: (tab.method === "CASH" ? riqd(total) : total).toFixed(2) });
-  const paymentInputAmount = printCombinedSplit.hasExplicit ? printCombinedSplit.goodsTenderD.toNumber() : 0;
-  const paymentIsCredit = printCombinedSplit.hasExplicit && !printCombinedSplit.underpaidExtra && paymentInputAmount < total;
-  const editPreCollectedD = tab.editingInvoice ? D(tab.editingInvoice.preCollected || 0) : D(0);
-  const editRemainingDueD = tab.editingInvoice
-    ? D(Math.max(0, D(total).minus(editPreCollectedD).toNumber()))
-    : D(0);
+  const { effectiveExtraD: extraChargeD, editRemainingDueD } = computePrintEditFinancials(
+    tab.editingInvoice,
+    total,
+    tab.editingInvoice?.extraCharges,
+    checkoutExtraTotal(tab.extraCharges),
+  );
+  const combinedDue = round2(D(total).plus(extraChargeD)).toNumber();
+  const printSplitGoodsDue =
+    tab.method === "CASH" &&
+    (tab.payInput.trim() === "" ||
+      (/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(tab.payInput.trim()) &&
+        D(tab.payInput.trim()).gte(D(riqd(total)).plus(extraChargeD))))
+      ? riqd(total)
+      : total;
+  const printSplit = resolvePosCheckoutSplit({
+    payInput: tab.payInput,
+    extraCharges: tab.editingInvoice ? undefined : tab.extraCharges,
+    goodsDue: printSplitGoodsDue,
+    codMode: false, isSplitPayment, splitLegs, method: tab.method,
+  });
   const externalPaymentAmount = tab.editingInvoice
     ? (tab.payInput.trim() !== "" ? D(Math.max(0, Number(tab.payInput || 0))) : editRemainingDueD).toFixed(2)
-    : D(paymentIsCredit ? paymentInputAmount : total).plus(extraChargeD).toFixed(2);
+    : printSplit.externalAmount;
   const externalPaymentFingerprint = `${tab.method}|${externalPaymentAmount}|${(tab.paymentRef ?? "").trim().toUpperCase()}`;
   const externalFullPaymentFingerprint = `${tab.method}|${D(total).plus(extraChargeD).toFixed(2)}|${(tab.paymentRef ?? "").trim().toUpperCase()}`;
   const externalPaymentConfirmed = tab.method === "CASH"
@@ -411,11 +423,11 @@ export default function PrintPOS() {
       });
       return;
     }
-    patch({ splitMode: true, splitLegs: buildInitialPrintSplitLegs({ payInput: tab.payInput, total:cart.length?total:checkoutExtraTotal(tab.extraCharges).toNumber(), method: tab.method, paymentRef: tab.paymentRef }) });
+    patch({ splitMode: true, splitLegs: buildInitialPrintSplitLegs({ payInput: tab.payInput, total: cart.length ? combinedDue : checkoutExtraTotal(tab.extraCharges).toNumber(), method: tab.method, paymentRef: tab.paymentRef }) });
   }
-  const addSplitLeg = () => patch({ splitLegs: appendPrintSplitLeg(tab.splitLegs ?? [], cart.length ? total : extraChargeD.toNumber(), splitTotalPaidD.toNumber()) });
+  const addSplitLeg = () => patch({ splitLegs: appendPrintSplitLeg(tab.splitLegs ?? [], cart.length ? combinedDue : extraChargeD.toNumber(), splitTotalPaidD.toNumber()) });
   const updateSplitLeg = (legId: string, legPatch: Partial<Pick<PosPaymentLegDraft, "method" | "amount" | "paymentRef">>) =>
-    patch({ splitLegs: patchPrintSplitLeg(tab.splitLegs ?? [], legId, legPatch, cart.length ? total : extraChargeD.toNumber()) });
+    patch({ splitLegs: patchPrintSplitLeg(tab.splitLegs ?? [], legId, legPatch, cart.length ? combinedDue : extraChargeD.toNumber()) });
   function removeSplitLeg(legId: string) {
     const remaining = (tab.splitLegs ?? []).filter((l) => l.id !== legId);
     if (remaining.length <= 1) {
@@ -584,7 +596,11 @@ export default function PrintPOS() {
   const extraCheckout=useCashierExtraCharges({
     channel:"PRINT_POS",branchId,shiftId:shift?.id,token:tab.checkoutRequestId??clientRequestId,tab,splitLegs:isSplitPayment?splitLegs:undefined,
     onSplitChargeOnly:toggleSplitMode,enabled:tab.editingInvoice==null && (!me.data || lifecycleActionAllowed(me.data, "printPos.checkoutCharges", true)),connected:!offline,confirmed:externalPaymentConfirmed,cartLength:cart.length,
-    goodsTender:(isSplitPayment?tab.splitLegs?.[0]?.amount:(printCombinedSplit.hasExplicit?printCombinedSplit.goodsTenderD.toFixed(2):String(total)))??"0",busy:sale.isPending,
+    goodsTender:(isSplitPayment?printSplit.upfrontGoodsD.toFixed(2):printSplit.goodsTenderD.toFixed(2))??"0",busy:sale.isPending,
+    collectionMode:printSplit.collectionMode,
+    upfrontExtraAmount:printSplit.upfrontExtraD.toFixed(2),
+    deferredExtraAmount:printSplit.remainingExtraD.toFixed(2),
+    firstMethodLabel:isSplitPayment&&splitLegs[0]?METHOD_LABEL[splitLegs[0].method]:METHOD_LABEL[tab.method],
     onChange:extraCharges=>patch({extraCharges,checkoutRequestId:tab.checkoutRequestId??crypto.randomUUID(),externalPayment:null,splitLegs:(tab.splitLegs??[]).map(leg=>({...leg,externalPayment:null}))}),
     onCommitted:(id,lastCheckout)=>{patchTab(id,{extraCharges:undefined,checkoutRequestId:undefined,...clearedChargeOnlyTender("PRINT_POS"),lastCheckout});setClientRequestId(crypto.randomUUID());},
     refresh:()=>void shiftQ.refetch(),
@@ -610,8 +626,7 @@ export default function PrintPOS() {
       return;
     }
 
-    const extra =
-      leg && cart.length>0 && tab.splitLegs?.[0]?.id === leg.id ? extraChargeD : D(0);
+    const extra = D(0);
     const amountStr = leg ? legAmtD!.plus(extra).toFixed(2) : externalPaymentAmount;
     if (!leg && Number(amountStr) <= 0) {
       setMessage({ kind: "err", text: "لا يوجد مبلغ إضافي مستحق لتأكيده إلكترونياً." });
@@ -666,33 +681,19 @@ export default function PrintPOS() {
 
   const correctSaleMut = trpc.printPos.correctHeldSale.useMutation({
     onSuccess: async (r) => {
-      const now = new Date();
-      const rec: Receipt = {
-        invoiceId: r.correctedInvoiceId,
-        invoiceNumber: r.correctedInvoiceNumber,
-        num: r.correctedInvoiceNumber,
-        date: fmtDateTime(now),
-        printDate: fmtDate(now),
-        printTime: fmtTime(now),
-        cashierName: me.data?.name ?? undefined,
+      const priorExtra = tab.editingInvoice?.extraCharges ?? null;
+      const correctedInv = priorExtra ? await utils.sales.get.fetch({ invoiceId: r.correctedInvoiceId }).catch(() => null) : null;
+      const { receipt: rec, grandTotal } = buildCorrectedPrintReceipt({
+        correctedInvoiceId: r.correctedInvoiceId, correctedInvoiceNumber: r.correctedInvoiceNumber,
+        serverTotal: r.total, serverPaid: correctedInv?.paidAmount, serverExtraCharges: correctedInv?.extraCharges,
+        priorExtraCharges: priorExtra, preCollected: tab.editingInvoice?.preCollected, additionalPayInput: tab.payInput,
+        cart, rawTotal, invoiceDiscountAmount, cashierName: me.data?.name ?? undefined,
         customerName: selectedCustomer?.name ?? (tab.contactName.trim() || undefined),
         customerPhone: tab.contactPhone.trim() || selectedCustomer?.whatsapp || selectedCustomer?.phone || undefined,
-        shiftId: shift?.id ?? null,
-        lines: cart.map((c) => ({ name: c.svc.productName, unit: c.svc.unitName, qty: c.qty, price: c.price, total: c.price * c.qty })),
-        subtotal: rawTotal,
-        ...(invoiceDiscountAmount > 0 ? { invoiceDiscount: invoiceDiscountAmount } : {}),
-        cashRounding: 0,
-        total: Number(r.total),
-        received: Number(tab.editingInvoice?.preCollected || 0) + Number(tab.payInput || 0),
-        change: 0,
-        credit: Math.max(0, Number(r.total) - (Number(tab.editingInvoice?.preCollected || 0) + Number(tab.payInput || 0))),
-        method: METHOD_LABEL[tab.method],
-        methodCode: tab.method,
-        isCredit: Number(r.total) >
-          Number(tab.editingInvoice?.preCollected || 0) + Number(tab.payInput || 0),
-      };
+        shiftId: shift?.id ?? null, method: tab.method,
+      });
       setReceipt(rec);
-      setLastInv({ num: r.correctedInvoiceNumber, total: Number(r.total) });
+      setLastInv({ num: r.correctedInvoiceNumber, total: grandTotal });
       patch({ editingInvoice: null, cart: [], payInput: "", customerId: null, contactName: "", contactPhone: "", channel: "WALK_IN", selUid: null, paymentRef: "", externalPayment: null, splitMode: false, splitLegs: [], invoiceDiscountType: "percent", invoiceDiscountValue: "" });
       setClientRequestId(crypto.randomUUID());
       const printed = await printAuthorizedReceipt(rec).catch((error) => { notify.err(error); return { ok: false as const, via: "browser" as const }; });
@@ -710,8 +711,23 @@ export default function PrintPOS() {
   });
 
   function handleEditHeldOrder(order: HeldSaleOrder) {
-    patch(mapHeldOrderToPrintTabPatch(order as any, services as any, () => UID++));
+    const orderPatch = mapHeldOrderToPrintTabPatch(order as any, services as any, () => UID++);
+    const targetTabId = tab.id;
+    patch(orderPatch);
     setHeldDrawerOpen(false);
+    if (!orderPatch.editingInvoice.extraCharges) {
+      void utils.sales.get.fetch({ invoiceId: order.id }).then((inv) => {
+        if (inv?.extraCharges && D(inv.extraCharges.total || 0).gt(0)) {
+          setTabs((prev) =>
+            prev.map((t) =>
+              t.id === targetTabId && t.editingInvoice?.id === order.id
+                ? { ...t, editingInvoice: { ...t.editingInvoice, extraCharges: inv.extraCharges } }
+                : t,
+            ),
+          );
+        }
+      }).catch(() => undefined);
+    }
     notify.ok(`تم تحميل الفاتورة #${order.invoiceNumber} للتعديل`);
   }
 
@@ -894,17 +910,17 @@ export default function PrintPOS() {
     }
 
     if (isSplitPayment) {
+      if (isReservation) { releaseReservedPrintWindow(); setMessage({ kind: "err", text: "الدفع عند الاستلام غير متاح في وضع تقسيم الدفع." }); return; }
       if (!splitLegsValid) { releaseReservedPrintWindow(); setMessage({ kind: "err", text: splitNonCashOverpay ? "مجموع الدفعات غير النقدية يتجاوز إجمالي الفاتورة." : "أكمل مبالغ الدفعات وثبّت مراجع الدفعات غير النقدية أولاً." }); return; }
-      const splitSub = buildPrintSplitSubmitPayload({ cart, splitLegs, total, rawTotal, invoiceDiscount: invoiceDiscountAmount, isReservation: Boolean(isReservation), customerName: selectedCustomer?.name ?? (tab.contactName.trim() || undefined), customerPhone: tab.contactPhone.trim() || selectedCustomer?.whatsapp || selectedCustomer?.phone || undefined });
-      if (isReservation && tab.customerId == null && !tab.contactName.trim() && !tab.contactPhone.trim()) { releaseReservedPrintWindow(); setMessage({ kind: "err", text: "الدفع عند الاستلام يتطلّب تحديد عميل مسجل أو إدخال اسم/هاتف الزبون." }); return; }
-      if (!isReservation && splitSub.isCredit && tab.customerId == null) { releaseReservedPrintWindow(); setMessage({ kind: "err", text: "البيع الآجل يتطلّب اختيار عميل مسجّل ذو ذمة وحساب." }); return; }
+      const splitSub = buildPrintSplitSubmitPayload({ cart, splitLegs, extraCharges: tab.extraCharges, total, rawTotal, invoiceDiscount: invoiceDiscountAmount, isReservation: false, customerName: selectedCustomer?.name ?? (tab.contactName.trim() || undefined), customerPhone: tab.contactPhone.trim() || selectedCustomer?.whatsapp || selectedCustomer?.phone || undefined });
+      if (splitSub.isCredit && tab.customerId == null) { releaseReservedPrintWindow(); setMessage({ kind: "err", text: "البيع الآجل يتطلّب اختيار عميل مسجّل ذو ذمة وحساب." }); return; }
       pendingRef.current = {...splitSub.pendingSnapshot,tabId:tab.id,extraChargesSnapshot:tab.extraCharges} as typeof pendingRef.current;
       sale.mutate({
-        ...checkoutExtraPayload(tab.extraCharges),
+        ...checkoutExtraPayload(tab.extraCharges, splitSub.upfrontExtraD, splitSub.chargePayments),
         branchId, shiftId: shift.id, clientRequestId:extraChargeD.gt(0)?tab.checkoutRequestId??clientRequestId:clientRequestId,
         ...(splitSub.splitDeviceId ? { deviceId: splitSub.splitDeviceId } : {}),
         customerId: tab.customerId ?? undefined, contactName: tab.contactName.trim() || undefined, contactPhone: tab.contactPhone.trim() || undefined,
-        channel: tab.channel, isReservation: isReservation ? true : undefined, priceTier: "RETAIL",
+        channel: tab.channel, priceTier: "RETAIL",
         lines: toPrintSaleLines(cart),
         ...(invoiceDiscountAmountD.gt(0) ? { invoiceDiscount: invoiceDiscountAmountD.toFixed(2) } : {}),
         payments: splitSub.paymentsPayload,
@@ -914,65 +930,25 @@ export default function PrintPOS() {
       return;
     }
 
-    // Quick pay or empty payInput (for non-reservation) means full payment, matching Retail POS.
-    const method: PaymentMethod = tab.method;
-    const confirmedForAmount = implicitFull ? externalFullPaymentConfirmed : externalPaymentConfirmed;
-    if (method !== "CASH" && !confirmedForAmount && (!isReservation || extraChargeD.gt(0))) { releaseReservedPrintWindow(); setMessage({ kind: "err", text: "أدخل مرجع العملية وثبّت نجاح الدفع لدى المزوّد للمبلغ الحالي قبل الإتمام." }); return; }
-    const cashTotal = method === "CASH" ? riqd(total) : total;
-    const submitSplit = splitCombinedCashierPaid({ payInput: forceFullPayment ? "" : tab.payInput, extraCharges: tab.extraCharges, goodsDue: cashTotal.toFixed(2), codMode: Boolean(isReservation) });
-    if (submitSplit.underpaidExtra) { releaseReservedPrintWindow(); setMessage({ kind: "err", text: UNDERPAID_EXTRA_CHARGES_ERROR }); return; }
-    const paid = implicitFull ? cashTotal : submitSplit.goodsTenderD.toNumber();
-    const isCredit = !implicitFull && !isReservation && paid < cashTotal;
-
-    if (isReservation) {
-      if (tab.customerId == null && !tab.contactName.trim() && !tab.contactPhone.trim()) { releaseReservedPrintWindow(); setMessage({ kind: "err", text: "الدفع عند الاستلام يتطلّب تحديد عميل مسجل أو إدخال اسم/هاتف الزبون." }); return; }
-    } else if (isCredit && tab.customerId == null) {
-      releaseReservedPrintWindow(); setMessage({ kind: "err", text: "البيع الآجل يتطلّب اختيار عميل مسجّل ذو ذمة وحساب." }); return;
-    }
-
-    const cashFull = method === "CASH" && !isCredit && !isReservation;
-    const amount = isReservation ? paid > 0 ? paid.toFixed(2) : "0.00"
-      : isCredit ? paid.toFixed(2) : total.toFixed(2);
-    // النقد المُسلَّم فعلاً: للدفع الكامل بلا إدخال = الإجمالي المقرّب (لا باقي)؛ ومع إدخالٍ صريح = المُدخَل.
-    const tendered = forceFullPayment ? cashTotal : tab.payInput === "" ? cashTotal : paid;
-    const finalTotal = cashFull ? cashTotal : total;
-    pendingRef.current = {
-      tabId:tab.id,
-      extraChargesSnapshot: tab.extraCharges,
-      lines: cart.map((c) => ({ name: c.svc.productName, unit: c.svc.unitName, qty: c.qty, price: c.price, total: c.price * c.qty })),
-      customerName: selectedCustomer?.name ?? (tab.contactName.trim() || undefined),
-      customerPhone: tab.contactPhone.trim() || selectedCustomer?.whatsapp || selectedCustomer?.phone || undefined,
-      method,
-      cashTotal: finalTotal,
-      rawTotal,
-      ...(invoiceDiscountAmount > 0 ? { invoiceDiscount: invoiceDiscountAmount } : {}),
-      cashRounding: cashFull ? cashTotal - total : 0,
-      received: isReservation || isCredit ? paid : finalTotal, // ما يسجّله الخادم paidAmount (نقد كامل = المقرّب)
-      change: isReservation || isCredit ? 0 : Math.max(0, tendered - finalTotal),
-      credit: isReservation || isCredit ? Math.max(0, total - paid) : 0,
-      isCredit: Boolean(isCredit || isReservation),
-    };
+    const prep = preparePrintSingleSubmit({
+      tabId: tab.id, payInput: tab.payInput, method: tab.method, extraCharges: tab.extraCharges,
+      total, rawTotal, invoiceDiscountAmount, forceFullPayment, implicitFull, isReservation: Boolean(isReservation),
+      confirmedForAmount: implicitFull ? externalFullPaymentConfirmed : externalPaymentConfirmed,
+      customerId: tab.customerId, contactName: tab.contactName, contactPhone: tab.contactPhone,
+      selectedCustomerName: selectedCustomer?.name, selectedCustomerPhone: selectedCustomer?.whatsapp || selectedCustomer?.phone || undefined,
+      cart, externalAttemptId: tab.externalPayment?.attemptId,
+    });
+    if (prep.error) { releaseReservedPrintWindow(); setMessage({ kind: "err", text: prep.error }); return; }
+    pendingRef.current = prep.pendingSnapshot;
     sale.mutate({
-      ...checkoutExtraPayload(tab.extraCharges),
+      ...checkoutExtraPayload(tab.extraCharges, prep.upfrontExtraD),
       branchId, shiftId: shift.id, clientRequestId:extraChargeD.gt(0)?tab.checkoutRequestId??clientRequestId:clientRequestId,
-      ...(method !== "CASH" && tab.externalPayment?.deviceId ? { deviceId: tab.externalPayment.deviceId } : {}),
-      customerId: tab.customerId ?? undefined,
-      contactName: tab.contactName.trim() || undefined,
-      contactPhone: tab.contactPhone.trim() || undefined,
-      channel: tab.channel,
-      isReservation: isReservation ? true : undefined,
-      priceTier: "RETAIL",
-      lines: toPrintSaleLines(cart),
+      ...(tab.method !== "CASH" && prep.hasUpfrontPayment && tab.externalPayment?.deviceId ? { deviceId: tab.externalPayment.deviceId } : {}),
+      customerId: tab.customerId ?? undefined, contactName: tab.contactName.trim() || undefined, contactPhone: tab.contactPhone.trim() || undefined,
+      channel: tab.channel, isReservation: isReservation ? true : undefined, priceTier: "RETAIL", lines: toPrintSaleLines(cart),
       ...(invoiceDiscountAmountD.gt(0) ? { invoiceDiscount: invoiceDiscountAmountD.toFixed(2) } : {}),
-      payment: {
-        amount:
-          extraChargeD.gt(0) && method === "CASH" && !isReservation && !isCredit
-            ? tendered.toFixed(2)
-            : amount,
-        method,
-        ...(method !== "CASH" && tab.externalPayment?.attemptId ? { externalPaymentAttemptId: tab.externalPayment.attemptId } : {}),
-      },
-      ...(cashFull ? { cashRoundIQD: true } : {}),
+      ...(prep.hasUpfrontPayment ? { payment: { amount: prep.goodsPaymentAmount!, method: tab.method, ...(tab.method !== "CASH" && tab.externalPayment?.attemptId ? { externalPaymentAttemptId: tab.externalPayment.attemptId } : {}) } } : {}),
+      ...(prep.cashFull ? { cashRoundIQD: true } : {}),
       ...(approval ? { managerApproval: approval } : {}),
     });
   }
@@ -1231,7 +1207,7 @@ export default function PrintPOS() {
         <div style={{ borderTop: `1px solid ${C.border}`, background: C.card, padding: "4px 12px", maxHeight: 240, overflowY: "auto", flexShrink: 0 }}>
           <SplitPaymentSection
             C={POS_COLORS}
-            total={cart.length?total:extraChargeD.toNumber()}
+            total={cart.length?combinedDue:extraChargeD.toNumber()}
             cartLen={cart.length||(extraChargeD.gt(0)?1:0)}
             paymentLegs={splitLegs}
             onEnableSplit={toggleSplitMode}
@@ -1242,7 +1218,7 @@ export default function PrintPOS() {
             onConfirmLegExternalPayment={(legId) => { void confirmCurrentExternalPayment(legId); }}
             confirmingLegId={confirmingLegId}
             splitNonCashOverpay={splitNonCashOverpay}
-            extraChargeAmount={cart.length ? extraChargeD.toNumber() : 0}
+            extraChargeAmount={0}
           />
         </div>
       )}

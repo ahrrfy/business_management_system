@@ -1,6 +1,6 @@
 import {useReceptionCheckoutCharges} from "@/components/reception/useReceptionCheckoutCharges";
-import {buildPrintedExtraCharges,checkoutExtraPayload,checkoutExtraTotal,validateCheckoutExtraCharges,UNDERPAID_EXTRA_CHARGES_ERROR} from "@/components/pos/checkoutExtraAmounts";
-import type {CheckoutChargesInput} from "@shared/checkoutCharges";
+import {buildPrintedExtraCharges,checkoutExtraPayload,checkoutExtraTotal,resolveReceptionUpfrontExtra,validateCheckoutExtraCharges,type CashierCollectionMode} from "@/components/pos/checkoutExtraAmounts";
+import {allocateCombinedPaymentLegs,type CheckoutChargesInput} from "@shared/checkoutCharges";
 import { useSplitTender } from "@/components/payments/useSplitTender";
 import { FulfillmentShortcuts } from "@/components/fulfillment/FulfillmentShortcuts";
 import { useReceptionCartEditing } from "@/components/reception/useReceptionCartEditing";
@@ -24,7 +24,7 @@ import type { OrderDeliveryValue } from "@/components/reception/ReceptionTypes";
 import { useReceptionAmounts } from "@/components/reception/ReceptionAmounts";
 import type { StartOrderFromConversation } from "@/pages/Inbox";
 import { type WorkOrderChannel } from "@shared/receptionChannel";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { cloneElement, isValidElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useSearch } from "wouter";
 import { CheckCircle2, FilePenLine, ShoppingCart, Truck } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -57,7 +57,7 @@ import { ACTION_LABELS } from "@shared/actionLabels";
 import { Contact360Panel } from "@/components/contacts/Contact360Panel";
 import { ReceptionCartDuplicateAlert } from "@/components/reception/ReceptionCartDuplicateAlert";
 import { applyReceptionCouponPreview, clearReceptionCouponPricing, createReceptionDraftSyncQueue, isDefinitiveReceptionPromotionRejection, prepareReceptionConversationStart, prepareReceptionDepositDraft, type ReceptionDraftSyncOutcome as DraftSyncOutcome, type ReceptionDraftSyncQueue, type ReceptionLocalWorkspaceSnapshot, type ReceptionServerDraftPointer, useReceptionWorkspacePersistence } from "@/lib/receptionWorkspaceState";
-import { cumulativeManualDiscountPct, effectivePrice, formatDiscountPct, isCustomKind, lineTotal, officialReceptionPromoInfo, type CartLine, type LastSaleSummary, type PayMethod, type PosRow, type Tier, withReceptionLineDiscount, withReceptionLineQty } from "@/components/reception/cartMath";
+import { cumulativeManualDiscountPct, effectivePrice, formatDiscountPct, isCustomKind, lineTotal, officialReceptionPromoInfo, PAY_METHOD_LABEL, type CartLine, type LastSaleSummary, type PayMethod, type PosRow, type Tier, withReceptionLineDiscount, withReceptionLineQty } from "@/components/reception/cartMath";
 import { applyFreeShippingToOrderDelivery, freezeReceptionDraftCart, useReceptionCartPromotions } from "@/components/reception/useReceptionCartPromotions";
 import { CartTable } from "@/components/reception/CartTable";
 import { PaymentPanel } from "@/components/reception/PaymentPanel";
@@ -416,12 +416,33 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
   }, [pageSearch, workspaceState]);
   function resetAfterCommittedWorkspace(): boolean { if (!clearPersistedWorkspace()) { setWorkspaceSafetyBlocked(true); notify.warn("تمت العملية، لكن تعذّر تنظيف حالتها المحلية", "لا تعِد الإرسال. أعد تحميل الصفحة أو فرّغ الحالة المحفوظة قبل عملية جديدة."); return false; } feePayment.reset(); splitTender.reset(true); reqIdRef.current = crypto.randomUUID(); resetScreen(); return true; }
   const { connectPrinter, testServerPrint } = useReceptionPrinter({ setPrinterReady, setBridge });
-  const splitTender = useSplitTender({ branchId, ownerId: me.data?.id, sessionKey: reqIdRef.current, channel: "RECEPTION", additionalFirstPaymentAmount:cart.length?extraChargeAmount.toFixed(2):"0", canConfirm: canAction("reception.initiateExternalPayment") && canAction("reception.confirmExternalPayment"), disabled: offline || submitting || cart.some(line => line.digital) });
+  const splitTender = useSplitTender({ branchId, ownerId: me.data?.id, sessionKey: reqIdRef.current, channel: "RECEPTION", additionalFirstPaymentAmount: "0", canConfirm: canAction("reception.initiateExternalPayment") && canAction("reception.confirmExternalPayment"), disabled: offline || submitting || cart.some(line => line.digital) });
   const splitPayInput = splitTender.active ? splitTender.tendered : payInput;
-  const { expectedNow, sumDirectNetD, sumCustomD, hasCustom, heldD, hasDigitalCards, rawInvoiceDiscountPctD, paidD, expectedNowD, mixedRoundEligible, effectiveGrandD, mixedDeltaD, cashRoundActive, regularSumRawD, printSumRawD, invoiceDiscountAmountD, saleInvoiceDiscountD, printInvoiceDiscountD, woInvoiceDiscountD, mixedCarrier, orderFeeHeldD, grandTotalD, heldDelivery, sumDirectD, cartCount, grandTotal, deferredAvailable, deferredDisabledReason, needPaymentRef, cashRoundingDelta, sumDirect, sumCustom, cashDueNow, deliveryDisclosure, paid, invoiceDiscountAmount, invoiceDiscountAllowed, CASHIER_INVOICE_DISCOUNT_MAX_PCT, effectiveHeaderCapPct, regularSumRaw, discountableSumRaw, change, remaining, isChange, isOwing, underpaidExtra, combinedExpectedNow } = useReceptionAmounts({ cart, orderDelivery, activeDraft, offline, invoiceDiscountPct, draftHeld, method, payInput: splitPayInput, splitPayment: splitTender.active ? { hasCash: splitTender.hasCash, hasNonCash: splitTender.hasNonCash } : undefined, customer, phoneResolution, deferred, setDeferred, extraCharges: checkoutCharges });
+  const { expectedNow, sumDirectNetD, sumCustomD, hasCustom, heldD, hasDigitalCards, rawInvoiceDiscountPctD, paidD, expectedNowD, mixedRoundEligible, effectiveGrandD, mixedDeltaD, cashRoundActive, regularSumRawD, printSumRawD, invoiceDiscountAmountD, saleInvoiceDiscountD, printInvoiceDiscountD, woInvoiceDiscountD, mixedCarrier, orderFeeHeldD, grandTotalD, heldDelivery, sumDirectD, cartCount, grandTotal, deferredAvailable, deferredDisabledReason, needPaymentRef, cashRoundingDelta, sumDirect, sumCustom, cashDueNow, deliveryDisclosure, paid, invoiceDiscountAmount, invoiceDiscountAllowed, CASHIER_INVOICE_DISCOUNT_MAX_PCT, effectiveHeaderCapPct, regularSumRaw, discountableSumRaw, change, remaining, isChange, isOwing, underpaidExtra, combinedExpectedNow, upfrontExtraD } = useReceptionAmounts({ cart, orderDelivery, activeDraft, offline, invoiceDiscountPct, draftHeld, method, payInput: splitPayInput, splitPayment: splitTender.active ? { hasCash: splitTender.hasCash, hasNonCash: splitTender.hasNonCash } : undefined, customer, phoneResolution, deferred, setDeferred, extraCharges: checkoutCharges });
   useEffect(() => { setDigitalCaptureConfirmed(false); }, [cart, method, paymentReference, payInput, branchId, customer.customerId, shift?.id]);
   const paymentPreview = receptionPaymentAmounts({ paid: paidD.toFixed(2), expectedNow: expectedNowD.toFixed(2), hasExplicitAmount: Boolean(splitPayInput), directNet: sumDirectNetD.toFixed(2), deferred, quickFullPay: false, isReservation: false, method: splitTender.active ? "CASH" : method });
-  const feePayment = useDeliveryFeeTender({ branchId,ownerId:me.data?.id, method, goodsAmount: splitTender.active ? "0.00" : paymentPreview.appliedPaidD.toFixed(2), feeHeld: D(heldDelivery).plus(!splitTender.active?extraChargeAmount:0).toFixed(2), reference: paymentReference, clientRequestId: reqIdRef.current, hasCombinedExtraCharges: !splitTender.active && extraChargeAmount.gt(0) });
+  const previewUpfrontExtraD = splitTender.active
+    ? upfrontExtraD
+    : payInput.trim() !== ""
+      ? upfrontExtraD
+      : !deferred && !orderDelivery && sumDirectNetD.gt(0)
+        ? extraChargeAmount
+        : D(0);
+  const feePaymentExtraD = splitTender.active ? D(0) : previewUpfrontExtraD;
+  const previewGoodsAmountD = splitTender.active
+    ? D(0)
+    : !deferred && !orderDelivery && !payInput.trim() && sumDirectNetD.gt(0)
+      ? expectedNowD
+      : paidD.gt(expectedNowD)
+        ? expectedNowD
+        : paidD;
+  const expectingUpfrontCollection =
+    !deferred &&
+    !splitTender.active &&
+    !orderDelivery &&
+    (sumDirectNetD.gt(0) || (!cart.length && extraChargeAmount.gt(0))) &&
+    previewGoodsAmountD.plus(previewUpfrontExtraD).gt(0);
+  const feePayment = useDeliveryFeeTender({ branchId,ownerId:me.data?.id, method, goodsAmount: previewGoodsAmountD.toFixed(2), feeHeld: D(heldDelivery).plus(feePaymentExtraD).toFixed(2), reference: paymentReference, clientRequestId: reqIdRef.current, hasCombinedExtraCharges: feePaymentExtraD.gt(0) });
 
   useEffect(()=>{if(feePayment.restoredReference&&!paymentReference)setPaymentReference(feePayment.restoredReference);},[feePayment.restoredReference,paymentReference]);
   const extraCheckout=useReceptionCheckoutCharges({branchId,shiftId:shift?.id,customerId:customer.customerId??null,token:reqIdRef.current,value:checkoutCharges,setValue:setCheckoutCharges,disabled:offline||submitting||hasDigitalCards||!canAction("workOrders.receptionCheckout")||draftTransitionPending||draftPromotionPending||detachedRecoveryPending,goodsTender:paymentPreview.appliedPaidD.toFixed(2),cartLength:cart.length,onSubmit:()=>void handleSubmit({quickFullPay:true}),onSplit:()=>{if(!splitTender.active)splitTender.enable(extraChargeAmount.toFixed(2));splitTender.setEditorOpen(true);},resetCommitted:resetAfterCommittedWorkspace});
@@ -758,21 +779,35 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
     if (blockingDialogOpen) return;
     const extraErr = validateCheckoutExtraCharges(checkoutCharges);
     if (extraErr) return notify.err(extraErr);
-    if (underpaidExtra && !splitTender.active) return notify.err(UNDERPAID_EXTRA_CHARGES_ERROR);
     if(extraChargeAmount.gt(0)&&(offline||hasDigitalCards))return notify.err("الأجور الإضافية تحتاج اتصالاً بالخادم ولا تشمل الكروت الرقمية");
     if (!receptionCheckoutPaths(hasDigitalCards, !!activeDraftRef.current, offline, assignsDelivery).every(canActionRef.current)) return notify.err("تفويضات تنفيذ هذه العملية غير مكتملة");
     if (draftTransitionPending || draftPromotionFlightRef.current) return; if (draftPromotionPending) { notify.warn("نتيجة حفظ الطلب غير محسومة", "أعد الضغط على حفظ الطلب للتحقق قبل أي تثبيت."); return; } if (detachedRecoveryPending) { notify.warn("لا تثبّت نسخة الاسترداد مباشرةً", "راجعها ثم احفظها كطلب محفوظ جديد؛ هذا يمنع تكرار طلب ربما وصلت بعض تعديلاته إلى الخادم."); return; }
     if (splitTender.active && (offline || hasDigitalCards)) return notify.err("تقسيم الدفع يحتاج اتصالاً بالخادم ولا يشمل الكروت الرقمية.");
-    const splitPayments = splitTender.active ? splitTender.payments((cart.length?expectedNowD:extraChargeAmount).toFixed(2)) : undefined;
-    if (splitTender.active && !splitPayments) return notify.err(splitTender.problem((cart.length?expectedNowD:extraChargeAmount).toFixed(2)) ?? "راجع الدفعات المقسّمة.");
+    const splitTargetStr = (cart.length ? expectedNowD.plus(extraChargeAmount) : extraChargeAmount).toFixed(2);
+    const rawSplitPayments = splitTender.active ? splitTender.payments(splitTargetStr) : undefined;
+    if (splitTender.active && !rawSplitPayments) return notify.err(splitTender.problem(splitTargetStr) ?? "راجع الدفعات المقسّمة.");
+    const splitAllocation = splitTender.active && rawSplitPayments && cart.length
+      ? allocateCombinedPaymentLegs({ goodsDue: expectedNowD, extraTotal: extraChargeAmount, legs: rawSplitPayments })
+      : null;
+    const splitPayments = splitAllocation ? splitAllocation.goodsLegs : rawSplitPayments;
+    const splitChargePayments = splitAllocation?.chargePayments;
     if(!cart.length&&extraChargeAmount.gt(0)){if(phoneResolution==="CHECKING"||phoneCustomer.isPending)return notify.warn("انتظر اكتمال حسم العميل قبل القبض");if(activeDraftRef.current)return notify.err("أكمل بنود الطلب المحفوظ أو فرغه قبل قبض أجور منفصلة");await extraCheckout.submitOnly({payments:splitPayments??undefined,method,payInput,proof:feePayment.tender,confirmed:splitTender.active||feePayment.confirmed});return;}
     const preparation = await prepareReceptionSubmission({ activeDraftRef, activeDraft, couponCode, phoneResolution, phoneCustomer, couponPreview, method: splitTender.active ? "CASH" : method, cart, shift, setSelKey, offline, connState, orderDelivery, deferred, rawInvoiceDiscountPctD, woInvoiceDiscountD, opts: splitTender.active ? { ...opts, quickFullPay: false } : opts, paidD, payInput: splitPayInput, sumDirectNetD, expectedNowD, paymentReference, mixedRoundEligible, heldD, effectiveGrandD, mixedDeltaD, cashRoundActive, customer, receptionPhone, customerSectionRef, canCreateCustomer });
     if (!preparation || !shift) return;
     const { hadActiveDraftAtSubmit, hasCustomLines, isReserve, mixedRoundApplied, mixedDeltaAppliedD, printLines, customWithDeposits, effectiveWoDelivery, regularLines, hasGrandShortfall, hasDirectShortfall, appliedPaidD, routeDeliveryToWO, digitalLines, draftAtSubmit, inputPaidD } = preparation;
-    // تَفعيل قَفل الإرسال **قبل** ensureCustomerId لمنع سباق نَقر مَزدوج يُنشئ عميلاً مكرَّراً
-    if ((heldDelivery > 0 || extraChargeAmount.gt(0) || (!splitTender.active && !hasDigitalCards && method !== "CASH" && appliedPaidD.gt(0))) && (!feePayment.confirmed || (!splitTender.active && method !== "CASH" && !D(feePayment.goodsAmount).eq(appliedPaidD)))) {
-      setPayInput(appliedPaidD.toFixed(2));
-      notify.warn("أكّد مبلغ القبض قبل التثبيت", "راجع مبلغ البضاعة وأجرة التوصيل، ثم أكّد عملية الدفع الظاهرة وأعد التثبيت.");
+    const submitUpfrontExtraD = splitAllocation
+      ? D(splitAllocation.split.upfrontExtra)
+      : splitTender.active
+        ? extraChargeAmount
+        : resolveReceptionUpfrontExtra({ extraCharges: checkoutCharges, goodsDue: expectedNowD, payInput: splitPayInput, deferred, isReserve, quickFullPay: opts.quickFullPay, hasDirect: sumDirectNetD.gt(0), hasDelivery: Boolean(orderDelivery) });
+    const needsExternalProof = heldDelivery > 0 || (!splitTender.active && !hasDigitalCards && method !== "CASH" && (appliedPaidD.gt(0) || submitUpfrontExtraD.gt(0)));
+    const expectedFeeGoodsD = splitTender.active ? D(0) : appliedPaidD;
+    const expectedFeeCapturedD = expectedFeeGoodsD.plus(heldDelivery).plus(splitTender.active ? 0 : submitUpfrontExtraD);
+    if (needsExternalProof && (!feePayment.confirmed || !D(feePayment.goodsAmount).eq(expectedFeeGoodsD) || !D(feePayment.capturedAmount).eq(expectedFeeCapturedD))) {
+      if (!payInput.trim() && (appliedPaidD.gt(0) || submitUpfrontExtraD.gt(0))) {
+        setPayInput(appliedPaidD.plus(submitUpfrontExtraD).toFixed(2));
+      }
+      notify.warn("أكّد مبلغ القبض قبل التثبيت", "راجع مبلغ البضاعة والأجور وأجرة التوصيل، ثم أكّد عملية الدفع الظاهرة وأعد التثبيت.");
       return;
     }
     // (ensureCustomerId يَحتوي عميلية confirm() غير متزامنة).
@@ -828,7 +863,11 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
       // ٢٣/٨: مبلغُ البيع = صافي أسطر البيع بعد خصم رأس الفاتورة (regularSumRawD − invoiceDiscountAmountD)
       // + فرق التقريب إن وُجد. الخادم يستقبل الخصمَ مطلقاً في `regularSale.invoiceDiscount` ويعيد
       // computeInvoiceTotals، فينتج نفس الرقم بالضبط ⇒ توزيعُ المدفوع لا يُخطئ التخصيص.
-      const { directCheckoutPayload, deliveryPayload, saleAmount, printAmount, checkoutPaymentMode, hasCarrierInvoice } = buildReceptionCheckoutPayload({ payments: splitPayments ?? (extraChargeAmount.gt(0)?[{amount:inputPaidD.toFixed(2),method:method as "CASH"|"CARD"|"TRANSFER"|"WALLET",externalPaymentAttemptId:feePayment.tender?.externalPaymentAttemptId,externalPaymentDeviceId:feePayment.tender?.externalPaymentDeviceId}]:undefined), checkoutCharges, heldDelivery: D(heldDelivery).toFixed(2), deliveryFeeTender:heldDelivery>0?feePayment.tender:null, goodsExternalPayment:!splitTender.active&&heldDelivery===0&&!extraChargeAmount.gt(0)&&method!=="CASH"&&appliedPaidD.gt(0)?feePayment.tender:null, branchId, cashRoundActive, effectiveGrandD, regularSumRawD, printSumRawD, invoiceDiscountAmountD, saleInvoiceDiscountD, printInvoiceDiscountD, mixedRoundApplied, mixedCarrier, mixedDeltaAppliedD, printLines, customWithDeposits, effectiveWoDelivery, method, paymentReference, channel, channelHandle, receptionPhone, regularLines, orderDelivery, hasGrandShortfall, isReserve, hasDirectShortfall, deferred, customer, shift, customerId, customerName, receiptPhone, appliedPaidD, orderFeeHeldD, routeDeliveryToWO, opts, mgrCredsRef, reqIdRef, effectiveTier, couponCode, freeShippingPromoName });
+      const hasSingleUpfrontTender = !splitPayments && (inputPaidD.gt(0) || submitUpfrontExtraD.gt(0));
+      const singlePaymentLeg = hasSingleUpfrontTender
+        ? [{ amount: (method === "CASH" ? inputPaidD : appliedPaidD).toFixed(2), method: method as "CASH" | "CARD" | "TRANSFER" | "WALLET", externalPaymentAttemptId: feePayment.tender?.externalPaymentAttemptId, externalPaymentDeviceId: feePayment.tender?.externalPaymentDeviceId }]
+        : undefined;
+      const { directCheckoutPayload, deliveryPayload, saleAmount, printAmount, checkoutPaymentMode, hasCarrierInvoice } = buildReceptionCheckoutPayload({ payments: splitPayments ?? singlePaymentLeg, checkoutCharges, upfrontExtraAmount: submitUpfrontExtraD, chargePaymentsOverride: splitChargePayments, heldDelivery: D(heldDelivery).toFixed(2), deliveryFeeTender:heldDelivery>0?feePayment.tender:null, goodsExternalPayment:!splitTender.active&&heldDelivery===0&&!submitUpfrontExtraD.gt(0)&&method!=="CASH"&&appliedPaidD.gt(0)?feePayment.tender:null, branchId, cashRoundActive, effectiveGrandD, regularSumRawD, printSumRawD, invoiceDiscountAmountD, saleInvoiceDiscountD, printInvoiceDiscountD, mixedRoundApplied, mixedCarrier, mixedDeltaAppliedD, printLines, customWithDeposits, effectiveWoDelivery, method, paymentReference, channel, channelHandle, receptionPhone, regularLines, orderDelivery, hasGrandShortfall, isReserve, hasDirectShortfall, deferred, customer, shift, customerId, customerName, receiptPhone, appliedPaidD, orderFeeHeldD, routeDeliveryToWO, opts, mgrCredsRef, reqIdRef, effectiveTier, couponCode, freeShippingPromoName });
       if (digitalLines.length > 0) {
         if (!digitalCaptureConfirmed) { notify.err("تحقق من استلام النقد أو نجاح دفع البطاقة فعلاً، ثم أكد القبض قبل إصدار الكروت"); return; }
         if (method !== "CASH" && method !== "CARD") return;
@@ -902,7 +941,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
               version: commitVersion,
               expectedTotal: round2(grandTotalD).toFixed(2),
               shiftId: shift.id,
-              ...checkoutExtraPayload(checkoutCharges),
+              ...checkoutExtraPayload(checkoutCharges, submitUpfrontExtraD, splitChargePayments),
               payments: directCheckoutPayload.payments,
               collectNow: !directCheckoutPayload.payments && appliedPaidD.gt(0)
                 ? { amount: round2(appliedPaidD).toFixed(2), method, reference: method === "CASH" ? undefined : paymentReference.trim(), ...(method !== "CASH" && feePayment.tender?.externalPaymentAttemptId != null ? { externalPaymentAttemptId: feePayment.tender.externalPaymentAttemptId, externalPaymentDeviceId: feePayment.tender.externalPaymentDeviceId } : {}) }
@@ -972,10 +1011,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
       // بلا خصمٍ ولا هاتفٍ ولا آجل) فيخرج ناقص المعلومات مقارنةً بإيصال التجزئة الذي يمرّ بمُحوّلٍ
       // موحّد. صار يُبنى بمُحوّلٍ واحد هنا يحمل الحقيقة كاملةً: الخصم على السطر، هاتف الزبون،
       // الفكّة الحقيقية على أول إيصال، والمتبقّي آجلاً إن وُجد.
-      const { printedChange, printedCredit, receiptsToPrint, workOrdersToPrint } = buildReceptionCheckoutReceipts({ customerName, receiptPhone, method: splitTender.active && splitTender.hasCash ? "CASH" : method, inputPaidD, expectedNowD, appliedPaidD, result, shift, orderDelivery, printLines, regularLines, saleAmount, printAmount, checkoutPaymentMode, printedAt, me, hasCarrierInvoice, invoiceDiscountAmountD, saleInvoiceDiscountD, printInvoiceDiscountD, customWithDeposits, effectiveWoDelivery });
-      if (extraChargesSummary && receiptsToPrint.length > 0) {
-        receiptsToPrint[0] = { ...receiptsToPrint[0], extraCharges: extraChargesSummary };
-      }
+      const { printedChange, printedCredit, receiptsToPrint, workOrdersToPrint } = buildReceptionCheckoutReceipts({ customerName, receiptPhone, method: splitTender.active && splitTender.hasCash ? "CASH" : method, inputPaidD, expectedNowD, appliedPaidD, result, shift, orderDelivery, printLines, regularLines, saleAmount, printAmount, checkoutPaymentMode, printedAt, me, hasCarrierInvoice, invoiceDiscountAmountD, saleInvoiceDiscountD, printInvoiceDiscountD, extraCharges: extraChargesSummary, customWithDeposits, effectiveWoDelivery });
       // نجاح الحفظ لا يُلغى إذا تعذّرت الطابعة. نحاول المسارات بالترتيب الموحّد:
       // جسر الخادم ← WebUSB ← نافذة طباعة المتصفح، ثم نُفرغ السلة دائماً.
       await presentReceptionCheckout({ receiptsToPrint, printAuthorizedReceiptData, workOrdersToPrint, invoiceId, createdWoIds, isReserve, result, setLastSale, effectiveGrandD, printedChange, printedCredit, checkoutPaymentMode, setShowReceiptOverlay, resetAfterCommittedWorkspace, utils, skipPrint: Boolean(opts.skipPrint), deferFirstPrint, extraCharges: extraChargesSummary, extraCheckout: savedExtraCheckout ?? null });
@@ -1204,8 +1240,8 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
       {/* ─ لوحة الدفع — شريطٌ ثابتٌ حافّة-لحافّة أسفل الصفحة (خارج حشوة عمود السلة) ─
           آخر عنصرٍ في عمود الصفحة الجذر (flex-col)؛ منطقة السلة أعلاه وحدها flex-1/تُمرَّر،
           فزرّا الدفع لا يُدفَعان خارج الشاشة أبداً مهما ضاق الارتفاع أو تغيّر تكبير المتصفّح. */}
-      <PaymentPanel chargesOnly={!cart.length&&extraChargeAmount.gt(0)} extraChargesSlot={extraCheckout.slot} extraChargeAmount={extraChargeAmount.toNumber()}
-        deliveryFeePayment={heldDelivery > 0 || (!splitTender.active&&(extraChargeAmount.gt(0)||(!hasDigitalCards&&method!=="CASH"&&paid>0))) ? feePayment : undefined}
+      <PaymentPanel chargesOnly={!cart.length&&extraChargeAmount.gt(0)} expectingUpfrontCollection={expectingUpfrontCollection} extraChargesSlot={isValidElement(extraCheckout.slot) ? cloneElement(extraCheckout.slot as React.ReactElement<Record<string, unknown>>, { collectionMode: (deferred ? (previewUpfrontExtraD.gt(0) ? "PARTIAL" : "CREDIT") : orderDelivery ? (previewUpfrontExtraD.gt(0) ? (previewUpfrontExtraD.lt(extraChargeAmount) ? "PARTIAL" : "UPFRONT") : "COD") : (splitTender.active || payInput.trim() !== "") && previewUpfrontExtraD.lt(extraChargeAmount) ? (previewUpfrontExtraD.gt(0) ? "PARTIAL" : "CREDIT") : hasCustom && sumDirect === 0 && !payInput.trim() && !splitTender.active ? "COD" : "UPFRONT") as CashierCollectionMode, upfrontExtraAmount: previewUpfrontExtraD.toFixed(2), deferredExtraAmount: (extraChargeAmount.minus(previewUpfrontExtraD).gt(0) ? extraChargeAmount.minus(previewUpfrontExtraD) : D(0)).toFixed(2), firstMethodLabel: splitTender.active ? undefined : PAY_METHOD_LABEL[method] }) : extraCheckout.slot} extraChargeAmount={extraChargeAmount.toNumber()}
+        deliveryFeePayment={heldDelivery > 0 || (!splitTender.active && !hasDigitalCards && method !== "CASH" && (previewGoodsAmountD.gt(0) || previewUpfrontExtraD.gt(0))) ? feePayment : undefined}
         payInput={splitPayInput}
         setPayInput={setPayInput}
         deferred={deferred}

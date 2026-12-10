@@ -1,3 +1,5 @@
+import Decimal from "decimal.js";
+import type { InvoiceExtraChargesSummary } from "@shared/checkoutCharges";
 import { receptionDocumentPaymentLegs } from "@/components/payments/receptionReceiptPayments";
 import type { RouterOutputs } from "@/lib/trpc";
 import type { OrderDeliveryValue } from "@/components/reception/ReceptionTypes";
@@ -51,6 +53,7 @@ export interface ReceptionCheckoutReceiptsInput {
   invoiceDiscountAmountD: import("decimal.js").Decimal;
   saleInvoiceDiscountD?: import("decimal.js").Decimal;
   printInvoiceDiscountD?: import("decimal.js").Decimal;
+  extraCharges?: InvoiceExtraChargesSummary | null;
   customWithDeposits: {
     c: import("@/components/reception/cartMath").CartLine;
     depositStr: string;
@@ -89,6 +92,7 @@ export function buildReceptionCheckoutReceipts({
   invoiceDiscountAmountD,
   saleInvoiceDiscountD,
   printInvoiceDiscountD,
+  extraCharges,
   customWithDeposits,
   effectiveWoDelivery,
 }: ReceptionCheckoutReceiptsInput) {
@@ -118,7 +122,11 @@ export function buildReceptionCheckoutReceipts({
     inputPaidD.toFixed(2),
     expectedNowD.toFixed(2),
   );
-  const creditD = round2(expectedNowD.minus(appliedPaidD));
+  const extraTotalD = extraCharges ? D(extraCharges.total || 0) : D(0);
+  const extraRefundedD = extraCharges?.refundedTotal != null ? D(extraCharges.refundedTotal || 0).clamp(0, extraTotalD) : D(0);
+  const extraPaidD = extraCharges?.paidAmount != null ? D(extraCharges.paidAmount || 0).clamp(0, extraTotalD) : D(0);
+  const extraUnpaidD = Decimal.max(0, extraTotalD.minus(extraRefundedD).minus(extraPaidD));
+  const creditD = round2(expectedNowD.minus(appliedPaidD).plus(extraUnpaidD));
   const printedCredit = creditD.gt(0) ? creditD.toFixed(2) : null;
   const receiptLine = (c: CartLine) => ({
     name: `${c.row.productName} (${c.row.unitName})${c.disc ? ` −${c.disc}%` : ""}`,
@@ -319,6 +327,10 @@ export function buildReceptionCheckoutReceipts({
         : null), paymentNote].filter(Boolean).join(" · ") || null,
     });
   });
+
+  if (extraCharges && receiptsToPrint.length > 0) {
+    receiptsToPrint[0] = { ...receiptsToPrint[0], extraCharges };
+  }
 
   return { printedChange, printedCredit, receiptsToPrint, workOrdersToPrint };
 }

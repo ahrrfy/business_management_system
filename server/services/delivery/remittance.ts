@@ -3,7 +3,13 @@
 import { TRPCError } from "@trpc/server";
 import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
 import Decimal from "decimal.js";
-import { recordAssignedChargeRemittanceTx } from "../fulfillment/chargeDelivery";
+import {
+  attachUnattachedInvoiceChargesTx,
+  loadAssignedChargeClaimsTx,
+  loadConsignmentExtraChargesSummaryMap,
+  recordAssignedChargeRemittanceTx,
+  settleLegacyRemittedChargesTx,
+} from "../fulfillment/chargeDelivery";
 import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
 import { appErrorMessage } from "@shared/errors";
 import {
@@ -493,12 +499,14 @@ export async function recordDeliveryRemittanceInTx(
     for (const line of input.lines) {
       if (checked.has(line.consignmentId) || money(line.collectedAmount).lte(0)) continue;
       const members = operationalShipmentMembers(await loadShipmentMembersTx(tx, line.consignmentId, { currentRead: true }));
+      const memberExtras = await loadConsignmentExtraChargesSummaryMap(tx, members);
       for (const member of members) {
         checked.add(Number(member.id));
         if (Number(member.partyId) !== input.partyId || Number(member.branchId) !== input.branchId) {
           throw new TRPCError({ code: "PRECONDITION_FAILED", message: appErrorMessage({ what: "تعذر توريد الشحنة", why: "أحد أعضائها يخص جهة أو فرعاً آخر", doThis: "راجع جهة وفرع كل فاتورة مرتبطة بالشحنة" }) });
         }
-        const due = round2(money(member.codAmount).minus(money(member.collectedAmount))
+        const memberExtra = memberExtras.get(Number(member.id));
+        const due = round2(money(member.codAmount).plus(memberExtra?.unattachedExtraUnpaid ?? 0).minus(money(member.collectedAmount))
           .minus(money(member.counterSettledAmount ?? "0"))
           .minus(await shortfallAssignedForConsignmentTx(tx, Number(member.id), { partyId: input.partyId, branchId: input.branchId })));
         if (due.gt(0) && (partialStatement
@@ -518,6 +526,7 @@ export async function recordDeliveryRemittanceInTx(
     invoiceId: number | null;
     collected: Decimal;
     invoiceCredit: Decimal;
+    hasAssignedCharges: boolean;
     newCollected: Decimal;
     delivered: boolean;
     remaining: Decimal;
@@ -532,7 +541,7 @@ export async function recordDeliveryRemittanceInTx(
     (a, b) => a.consignmentId - b.consignmentId,
   );
   for (const line of sortedLines) {
-    const cn = (
+    let cn = (
       await tx
         .select()
         .from(deliveryConsignments)
@@ -574,6 +583,7 @@ export async function recordDeliveryRemittanceInTx(
         message: `الإرسالية ${cn.consignmentNumber} غير قابلة للتوريد المالي`,
       });
     }
+    const fromMoneyStatus: "UNSETTLED" | "PARTIAL" = cn.moneyStatus;
     const collected = round2(money(line.collectedAmount));
     if (collected.lt(0))
       throw new TRPCError({ code: "BAD_REQUEST", message: "مبلغ سالب" });
@@ -582,6 +592,14 @@ export async function recordDeliveryRemittanceInTx(
     // («يُرجَع فقط إرسالٌ لم يُحصَّل منه شيء») على بضاعةٍ لم يُحصَّل منها شيء فعلاً.
     // غير المحصَّل ليس توريداً — يبقى DISPATCHED كما هو (يُرجَع أو يُورَّد لاحقاً).
     if (collected.isZero()) continue;
+    cn = await attachUnattachedInvoiceChargesTx(tx, cn.id, {
+      userId: actor.userId,
+      branchId: input.branchId,
+      role: actor.role,
+    });
+    const assignedClaims = await loadAssignedChargeClaimsTx(tx, cn.id);
+    const extraSummaryMap = await loadConsignmentExtraChargesSummaryMap(tx, [cn]);
+    const extraSummary = extraSummaryMap.get(Number(cn.id));
     // المتبقّي **الحيّ** للإرسالية = codAmount − collectedAmount − counterSettledAmount
     // (٢٢/٨، عمود 0249): ما سدّده الزبون بالكاونتر بعد ثبوت التسليم لم يمرّ بيد الجهة،
     // فلا يُطالَب به المندوب ولا يُقبل توريده — سقفُ السطر بدونه كان يقبل نقداً عن مبلغٍ
@@ -723,16 +741,17 @@ export async function recordDeliveryRemittanceInTx(
         ? Decimal.max(
             0,
             money(invRow.total).minus(money(invRow.returnedTotal ?? "0")),
-          )
+          ).plus(extraSummary?.extraTotalNet ?? 0)
         : money(0),
       id: Number(cn.id),
       invoiceId: cn.invoiceId == null ? null : Number(cn.invoiceId),
       collected,
       invoiceCredit,
+      hasAssignedCharges: assignedClaims.rows.length > 0,
       newCollected,
       delivered,
       remaining,
-      fromMoneyStatus: cn.moneyStatus,
+      fromMoneyStatus,
       fromStatus: cn.status,
     });
     collectedTotal = collectedTotal.plus(collected);
@@ -1299,8 +1318,8 @@ export async function recordDeliveryRemittanceInTx(
       }
     }
     const offset = offsets.get(w.id);
-    if (receiptInId != null && remitCash.gt(0))
-      await recordAssignedChargeRemittanceTx(
+    if (receiptInId != null && remitCash.gt(0)) {
+      const chargeRemitted = await recordAssignedChargeRemittanceTx(
         tx,
         {
           consignmentId: w.id,
@@ -1310,6 +1329,27 @@ export async function recordDeliveryRemittanceInTx(
         },
         { userId: actor.userId, branchId: input.branchId, role: actor.role },
       );
+      if (money(chargeRemitted.allocatedAmount).isZero() && w.hasAssignedCharges) {
+        const legacyChargeBudget = Decimal.max(
+          0,
+          Decimal.min(remitCash, w.collected.minus(w.invoiceCredit)),
+        );
+        if (legacyChargeBudget.gt(0)) {
+          await settleLegacyRemittedChargesTx(
+            tx,
+            {
+              consignmentId: w.id,
+              partyId: input.partyId,
+              branchId: input.branchId,
+              receiptId: receiptInId,
+              amount: toDbMoney(legacyChargeBudget),
+              remittanceId,
+            },
+            { userId: actor.userId, branchId: input.branchId, role: actor.role },
+          );
+        }
+      }
+    }
     if (offset) {
       await postFeePayment(
         tx,

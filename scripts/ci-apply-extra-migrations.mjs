@@ -271,6 +271,9 @@ const EXTRA_MIGRATIONS = [
   "drizzle/migrations/0442_hr_salary_closed_loop.sql",
   // أعمدة auditLogs المولّدة افتراضياً (isOperational, outcomeCode) وفهارسها المركّبة + جدول الأرشيف البارد auditLogsArchive (0443).
   "drizzle/migrations/0443_audit_scale_virtual_index_and_cold_archive.sql",
+  // ربط الأجور الإضافية بالفواتير (invoiceId) وتحديث chk_fc_customer بعد 0405 حتى لا تعيد
+  // 0405 كتابة القيد القديم بدون invoiceId IS NOT NULL.
+  "drizzle/migrations/0444_invoice_extra_charges_cod.sql",
 ];
 
 // Production deploys may need one narrowly-scoped, idempotent repair without

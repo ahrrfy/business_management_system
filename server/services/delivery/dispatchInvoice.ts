@@ -7,10 +7,12 @@ import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
 // يُنتج فاتورةً بلا أيّ أمر شغل ⇒ لا صفَّ له في الطابور ولا طريقةَ لإسناده لمندوب إطلاقاً.
 // هنا نربط فاتورةً موجودةً بإرسالية: نفس محاسبة العهدة، بلا إنشاء فاتورةٍ ثانية وبلا لمس قيد
 // SALE الأصليّ (الإيراد اعتُرف به لحظة البيع؛ التوصيل تسليمٌ لا بيع).
+import Decimal from "decimal.js";
 import { TRPCError } from "@trpc/server";
 import { and, asc, eq, inArray, notInArray, or, sql } from "drizzle-orm";
 import {
   deliveryConsignments,
+  deliveryEvents,
   deliveryParties,
   deliveryShipmentMembers,
   invoices,
@@ -48,7 +50,7 @@ import { REALTIME_EVENT_TYPES } from "@shared/realtimeEvents";
 
 import { appErrorMessage } from "@shared/errors";
 import { isDeadInvoiceStatus } from "@shared/invoiceStatus";
-import { fulfillmentRequests } from "../../../drizzle/fulfillmentSchema";
+import { fulfillmentCharges, fulfillmentRequests } from "../../../drizzle/fulfillmentSchema";
 import { assertNoPendingHeldFeeRefundTx } from "./feeHeld";
 import { validateDeliveryDriverTx } from "./driverValidation";
 import { heldCustomerParcelReissueTx } from "./workflow/returnReceipt";
@@ -147,6 +149,12 @@ export interface DispatchInvoiceInput {
   notes?: string | null;
   /** Internal linkage only; original INVOICE/WORK_ORDER source identity is retained. */
   fulfillmentRequestId?: number;
+  /** Inline checkout passes pre-computed unpaid extra charges before fulfillmentCharges rows are inserted. */
+  extraChargeUnpaid?: string | null;
+  /** Inline checkout passes pre-computed total net extra charges before fulfillmentCharges rows are inserted. */
+  extraChargeTotal?: string | null;
+  /** Inline checkout passes pre-computed paid net extra charges before fulfillmentCharges rows are inserted. */
+  extraChargePaid?: string | null;
 }
 
 export async function dispatchInvoiceToDelivery(
@@ -264,6 +272,15 @@ export async function dispatchInvoiceInTx(
       externalTrackingRef: normalizedTrackingRef,
       ...(input.fulfillmentRequestId != null
         ? { fulfillmentRequestId: input.fulfillmentRequestId }
+        : {}),
+      ...(input.extraChargeUnpaid != null && money(input.extraChargeUnpaid).gt(0)
+        ? { extraChargeUnpaid: toDbMoney(round2(money(input.extraChargeUnpaid))) }
+        : {}),
+      ...(input.extraChargeTotal != null && money(input.extraChargeTotal).gt(0)
+        ? { extraChargeTotal: toDbMoney(round2(money(input.extraChargeTotal))) }
+        : {}),
+      ...(input.extraChargePaid != null && money(input.extraChargePaid).gt(0)
+        ? { extraChargePaid: toDbMoney(round2(money(input.extraChargePaid))) }
         : {}),
     });
     if (input.clientRequestId) {
@@ -615,7 +632,93 @@ export async function dispatchInvoiceInTx(
         code: "BAD_REQUEST",
         message: "الفاتورة مدفوعةٌ بأكثر من قيمتها — راجعها قبل الإسناد",
       });
-    const codAmount = inv.paymentMode === "CREDIT" && input.collectCreditOnDelivery !== true ? money(0) : remaining;
+    const canCollectInvoiceCharges =
+      inv.paymentMode !== "CREDIT" || input.collectCreditOnDelivery === true;
+    let extraUnpaid = money(0);
+    let attachedInvoiceChargeRows: Array<typeof fulfillmentCharges.$inferSelect> = [];
+    let invoiceChargeTotalNet = money(0);
+    let invoiceChargePaidNet = money(0);
+    if (input.extraChargeUnpaid != null) {
+      extraUnpaid = round2(Decimal.max(0, money(input.extraChargeUnpaid)));
+      invoiceChargeTotalNet =
+        input.extraChargeTotal != null
+          ? round2(Decimal.max(0, money(input.extraChargeTotal)))
+          : extraUnpaid;
+      invoiceChargePaidNet =
+        input.extraChargePaid != null
+          ? round2(Decimal.max(0, money(input.extraChargePaid)))
+          : round2(Decimal.max(0, invoiceChargeTotalNet.minus(extraUnpaid)));
+    } else {
+      const invChargeRows = await tx
+        .select()
+        .from(fulfillmentCharges)
+        .where(
+          and(
+            eq(fulfillmentCharges.invoiceId, Number(inv.id)),
+            inArray(fulfillmentCharges.status, ["APPROVED", "COMPLETED"]),
+          ),
+        )
+        .orderBy(asc(fulfillmentCharges.id))
+        .for("update");
+      const eligibleRows = invChargeRows.filter(
+        (r) =>
+          r.requestId == null ||
+          (input.fulfillmentRequestId != null &&
+            r.requestId !== input.fulfillmentRequestId),
+      );
+      const activeEventRows = eligibleRows.length
+        ? await tx
+            .select({
+              consignmentId: deliveryConsignments.id,
+              payload: deliveryEvents.payload,
+            })
+            .from(deliveryEvents)
+            .innerJoin(
+              deliveryConsignments,
+              eq(deliveryConsignments.id, deliveryEvents.consignmentId),
+            )
+            .where(
+              and(
+                eq(deliveryEvents.eventType, "FULFILLMENT_CHARGES_ASSIGNED"),
+                sql`${deliveryConsignments.status} NOT IN ('CANCELLED','RETURNED','WRITTEN_OFF')`,
+                sql`${deliveryConsignments.parcelStatus} NOT IN ('CANCELLED','RETURNED')`,
+                already != null
+                  ? sql`${deliveryConsignments.id} <> ${Number(already.id)}`
+                  : undefined,
+              ),
+            )
+        : [];
+      const activeChargeIdSet = new Set<number>();
+      for (const ev of activeEventRows) {
+        const p = ev.payload as { chargeIds?: unknown } | null;
+        if (Array.isArray(p?.chargeIds)) {
+          for (const id of p.chargeIds) {
+            if (typeof id === "number") activeChargeIdSet.add(id);
+          }
+        }
+      }
+      for (const r of invChargeRows) {
+        invoiceChargeTotalNet = invoiceChargeTotalNet.plus(
+          Decimal.max(0, money(r.amount).minus(r.refundedAmount ?? "0")),
+        );
+        invoiceChargePaidNet = invoiceChargePaidNet.plus(
+          Decimal.max(0, money(r.paidAmount).minus(r.refundedAmount ?? "0")),
+        );
+      }
+      attachedInvoiceChargeRows = eligibleRows.filter((r) => {
+        if (activeChargeIdSet.has(r.id)) return false;
+        return round2(Decimal.max(0, money(r.amount).minus(r.paidAmount))).gt(0);
+      });
+      extraUnpaid = round2(
+        attachedInvoiceChargeRows.reduce(
+          (sum, r) => sum.plus(Decimal.max(0, money(r.amount).minus(r.paidAmount))),
+          money(0),
+        ),
+      );
+    }
+    const codAmount = !canCollectInvoiceCharges
+      ? money(0)
+      : round2(remaining.plus(extraUnpaid));
     if (input.fulfillmentRequestId != null) {
       const [request] = await tx
         .select()
@@ -800,6 +903,24 @@ export async function dispatchInvoiceInTx(
       consignmentId, collectCreditOnDelivery: input.collectCreditOnDelivery === true, actorUserId: actor.userId,
       eventKey: `CN:${consignmentId}:CREDIT_TERMS:ASSIGN:${input.clientRequestId ?? dispatchedAt.getTime()}`,
     });
+    if (
+      input.extraChargeUnpaid == null &&
+      canCollectInvoiceCharges &&
+      attachedInvoiceChargeRows.length > 0
+    ) {
+      await appendDeliveryEvent(tx, {
+        eventKey: already
+          ? `FULFILLMENT_CHARGES_ASSIGNED:INV:${inv.id}:CN:${consignmentId}:${input.clientRequestId ?? dispatchedAt.getTime()}`
+          : `FULFILLMENT_CHARGES_ASSIGNED:INV:${inv.id}:CN:${consignmentId}`,
+        consignmentId,
+        eventType: "FULFILLMENT_CHARGES_ASSIGNED",
+        actorUserId: actor.userId,
+        payload: {
+          invoiceIds: [Number(inv.id)],
+          chargeIds: attachedInvoiceChargeRows.map((c) => c.id),
+        },
+      });
+    }
     const assignmentEventKey = already
       ? `CN:${consignmentId}:ASSIGNMENT_REACTIVATED:${input.clientRequestId ?? dispatchedAt.getTime()}`
       : `CN:${consignmentId}:OUT_FOR_DELIVERY`;
@@ -872,7 +993,9 @@ export async function dispatchInvoiceInTx(
               : Number(inv.id)
           : Number(already.sourceId);
       const currentTotal = round2(
-        money(inv.total).minus(money(inv.returnedTotal ?? "0")),
+        money(inv.total)
+          .minus(money(inv.returnedTotal ?? "0"))
+          .plus(invoiceChargeTotalNet),
       );
       await createShipmentDispatchDocumentSnapshotsTx(tx, {
         consignmentId,
@@ -928,7 +1051,9 @@ export async function dispatchInvoiceInTx(
             feeCollection,
             customerCollectionAtDispatch: "0.00",
             currentTotal: currentTotal.toFixed(2),
-            paidAmount: round2(money(inv.paidAmount ?? "0")).toFixed(2),
+            paidAmount: round2(
+              money(inv.paidAmount ?? "0").plus(invoiceChargePaidNet),
+            ).toFixed(2),
           },
           invoiceIds: [Number(inv.id)],
           invoices: [

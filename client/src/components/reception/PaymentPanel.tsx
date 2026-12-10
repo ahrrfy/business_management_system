@@ -47,6 +47,7 @@ import { CardBrandLogos } from "@/components/ui/CardBrandLogos";
  */
 export interface PaymentPanelProps {
   chargesOnly?: boolean;
+  expectingUpfrontCollection?: boolean;
   extraChargesSlot?: React.ReactNode;
   extraChargeAmount?: number;
   splitTender?: SplitTenderDraft;
@@ -195,11 +196,11 @@ export function PaymentPanel(props: PaymentPanelProps) {
   const splitDue = String(
     props.chargesOnly
       ? (props.extraChargeAmount ?? 0)
-      : Math.max(0, expectedNow - (props.extraChargeAmount ?? 0)),
+      : expectedNow,
   );
+  const externalProofConfirmed = deliveryFeePayment?.confirmed ?? true;
   const submitAllowed =
     suppliedSubmitAllowed &&
-    (deliveryFeePayment?.confirmed ?? true) &&
     (!splitTender?.active || splitTender.problem(splitDue) == null);
   // ٢٣/٨ (Codex P1 v2): حقلُ المبلغ يفصل «العرض» عن «القيمة الملتزمة». هذا يحلّ ثلاث حالات:
   // (١) الكاشير يكتب `1,` كخطوةٍ في الطريق إلى `1,5` أو `1,234` — نُبقي الحرفَ ظاهراً في الحقل
@@ -232,7 +233,7 @@ export function PaymentPanel(props: PaymentPanelProps) {
    * لا تُرسَل طريقةٌ للخادم فتُختَم الفاتورة `paymentMethod = NULL` = «آجل» بالاشتقاق، ولا
    * تُعرَض طريقةٌ في الواجهة كي لا تُقرأ العملية مدفوعةً وهي ليست كذلك (بلاغ المالك).
    */
-  const noCollectionNow = !deferred && !(paid > 0) && !((props.extraChargeAmount??0)>0) && !(heldDelivery>0);
+  const noCollectionNow = !deferred && !props.chargesOnly && !props.expectingUpfrontCollection && !(paid > 0) && !(heldDelivery > 0);
 
   return (
     <div
@@ -316,9 +317,10 @@ export function PaymentPanel(props: PaymentPanelProps) {
           setDisplayPay={setDisplayPay}
         />
 
-        {props.chargesOnly?<Button type="button" size="lg" disabled={!submitAllowed||submitting||!hasShift} onClick={()=>onSubmit({quickFullPay:false})}>{submitting?"جارٍ الإرسال…":"قبض الأجور وطباعة"}</Button>:<ReceptionPaymentActions
+        {props.chargesOnly?<Button type="button" size="lg" disabled={!submitAllowed||!externalProofConfirmed||submitting||!hasShift} onClick={()=>onSubmit({quickFullPay:false})}>{submitting?"جارٍ الإرسال…":"قبض الأجور وطباعة"}</Button>:<ReceptionPaymentActions
           {...props}
           submitAllowed={submitAllowed}
+          externalProofConfirmed={externalProofConfirmed}
           noCollectionNow={noCollectionNow}
         />}
       </div>

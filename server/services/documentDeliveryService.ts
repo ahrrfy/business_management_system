@@ -109,6 +109,7 @@ export async function loadOfficialDocumentSnapshot(
           // هذين الحقلين لم يكونا محمولَين في اللقطة.
           status: invoices.status,
           returnedTotal: invoices.returnedTotal,
+          paymentMode: invoices.paymentMode,
           notes: invoices.notes,
           sourceId: invoices.sourceId,
           correctionOfInvoiceId: invoices.correctionOfInvoiceId,
@@ -296,6 +297,7 @@ export async function loadOfficialDocumentSnapshot(
         paidAmount: row.paidAmount,
         status: row.status,
         returnedTotal: row.returnedTotal,
+        paymentMode: row.paymentMode,
         extraCharges,
         notes: pdfNotes,
         items: mappedPdfItems,
@@ -628,6 +630,9 @@ export async function enqueueOfficialDocumentWhatsApp(input: {
       moneyForMessage(
         resolvePrintedExtraChargesTotals({
           goodsTotal: input.document.pdfData.total,
+          goodsPaid: input.document.pdfData.paidAmount,
+          paymentMode: input.document.pdfData.paymentMode,
+          collectCreditOnDelivery: input.document.pdfData.collectCreditOnDelivery,
           extraCharges: input.document.pdfData.extraCharges,
         }).combinedTotal,
       ),

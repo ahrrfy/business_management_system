@@ -6,6 +6,7 @@ import { retryOnDup } from "../../../lib/retryDup";
 import { assertOperationAuthorityTx } from "../../authorization/operationAuthority";
 import {
   assignedGoodsCodDue,
+  attachUnattachedInvoiceChargesTx,
   loadAssignedChargeClaimsTx,
 } from "../../fulfillment/chargeDelivery";
 import {
@@ -119,21 +120,26 @@ export function confirmWorkflowDelivery(
         due: ReturnType<typeof money>;
       }> = [];
       for (const row of members) {
+        const attachedRow = await attachUnattachedInvoiceChargesTx(
+          tx,
+          Number(row.id),
+          auth.actor,
+        );
         const invoice =
-          row.invoiceId == null
+          attachedRow.invoiceId == null
             ? undefined
             : (
                 await tx
                   .select()
                   .from(invoices)
-                  .where(eq(invoices.id, row.invoiceId))
+                  .where(eq(invoices.id, attachedRow.invoiceId))
                   .for("update")
                   .limit(1)
               )[0];
-        const charges = await loadAssignedChargeClaimsTx(tx, row.id);
+        const charges = await loadAssignedChargeClaimsTx(tx, attachedRow.id);
         claims.push({
-          row,
-          due: round2(assignedGoodsCodDue(invoice, await creditCollectionChoiceTx(tx, row.id)).plus(charges.remaining)),
+          row: attachedRow,
+          due: round2(assignedGoodsCodDue(invoice, await creditCollectionChoiceTx(tx, attachedRow.id)).plus(charges.remaining)),
         });
       }
       const totalDue = round2(

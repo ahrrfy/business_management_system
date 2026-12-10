@@ -48,8 +48,13 @@ import {
   receipts,
   shifts,
 } from "../../../drizzle/schema";
-import { createPostingIntent, creditLine, debitLine,
+import {
+  fulfillmentChargePayments,
+  fulfillmentCharges,
+} from "../../../drizzle/fulfillmentSchema";
+import { createPostingIntent, creditLine, debitLine, signedPostingLines,
 } from "../accounting/postingEngine";
+import { chargeRemaining } from "../fulfillment/charges";
 import { assertCashOutAvailable, computeDrawerCashBalance, lockCashSourceForUpdate,
 } from "../cash/cashAvailability";
 import { loadCurrentOperationalAuthorityTx } from "../authorization/currentOperationalAuthority";
@@ -557,6 +562,7 @@ export async function correctSaleInTx(
       eq(receipts.status, "COMPLETED"),
       eq(receipts.approvalStatus, "APPROVED"),
       sql`NOT EXISTS (SELECT 1 FROM accountingEntries ae WHERE ae.receiptId = ${receipts.id} AND ae.entryType = 'DELIVERY_FEE_HELD')`,
+      sql`NOT EXISTS (SELECT 1 FROM fulfillmentChargePayments fcp WHERE fcp.receiptId = ${receipts.id})`,
     ),
       ).for("update");
     const allocatedAmount = await customerReceiptAllocatedAmountTx(tx, input.originalInvoiceId);
@@ -569,8 +575,13 @@ export async function correctSaleInTx(
         eq(receipts.status, "COMPLETED"), eq(receipts.approvalStatus, "APPROVED"),
         sql`(${receipts.internalNote} IS NULL OR ${receipts.internalNote} NOT LIKE 'SALE_CORRECTION_REVERSAL:%')`,
         sql`NOT EXISTS (SELECT 1 FROM accountingEntries ae WHERE ae.receiptId=${receipts.id} AND ae.entryType='DELIVERY_FEE_HELD')`,
+        sql`NOT EXISTS (SELECT 1 FROM fulfillmentChargePayments fcp WHERE fcp.receiptId = ${receipts.id})`,
       )).for("update");
-    const refundAllocation = allocateCorrectionRefunds(payRcpts, priorRefunds, deliveryAmendment?.grossSettled ?? money(0));
+    const refundAllocation = allocateCorrectionRefunds(
+      payRcpts,
+      priorRefunds,
+      deliveryAmendment?.goodsGrossSettled ?? deliveryAmendment?.grossSettled ?? money(0),
+    );
     const priorRefundAmount = refundAllocation.receiptRefundAmount;
     // Historical IN/OUT keep their amounts, shifts and actors. Only their net
     // paid pool is carried; a previous actual refund must never be paid twice.
@@ -627,6 +638,95 @@ export async function correctSaleInTx(
     );
     if ((allocatedAmount.gt(0) && needsSettlement) || (customerChanged && histCreditPaid.gt(0))) {
       throw new TRPCError({ code: "PRECONDITION_FAILED", message: appErrorMessage({ what: "تعذر نقل مقبوض الفاتورة إلى حساب آخر", why: "سند القبض موزع على عدة فواتير للعميل الأصلي", doThis: "اعكس سند القبض الأصلي أولاً ثم أعد تخصيص المقبوض لصاحب الحساب الصحيح" }) });
+    }
+    const originalCharges = await tx
+      .select()
+      .from(fulfillmentCharges)
+      .where(
+        and(
+          eq(fulfillmentCharges.invoiceId, input.originalInvoiceId),
+          inArray(fulfillmentCharges.status, ["APPROVED", "COMPLETED"]),
+        ),
+      )
+      .for("update");
+    const unboundChargePayRcpts = await tx
+      .select({
+        receiptId: receipts.id,
+        kind: fulfillmentChargePayments.kind,
+        amount: fulfillmentChargePayments.amount,
+      })
+      .from(fulfillmentChargePayments)
+      .innerJoin(receipts, eq(fulfillmentChargePayments.receiptId, receipts.id))
+      .innerJoin(
+        fulfillmentCharges,
+        eq(fulfillmentChargePayments.chargeId, fulfillmentCharges.id),
+      )
+      .where(
+        and(
+          eq(receipts.invoiceId, input.originalInvoiceId),
+          isNull(fulfillmentCharges.invoiceId),
+          inArray(fulfillmentChargePayments.kind, ["COLLECTION", "REFUND"]),
+        ),
+      )
+      .for("update");
+    const unboundChargeReceiptIds = Array.from(
+      new Set(unboundChargePayRcpts.map((r) => Number(r.receiptId))),
+    );
+    const unboundExtraPaidNet = round2(
+      Decimal.max(
+        0,
+        unboundChargePayRcpts.reduce(
+          (sum, r) =>
+            r.kind === "COLLECTION"
+              ? sum.plus(money(r.amount))
+              : sum.minus(money(r.amount)),
+          money(0),
+        ),
+      ),
+    );
+    const unpaidChargesTotal = round2(
+      originalCharges.reduce(
+        (sum, row) => sum.plus(money(chargeRemaining(row))),
+        money(0),
+      ),
+    );
+    const chargesPaidNet = round2(
+      originalCharges
+        .reduce(
+          (sum, row) =>
+            sum.plus(
+              Decimal.max(0, money(row.paidAmount).minus(money(row.refundedAmount))),
+            ),
+          money(0),
+        )
+        .plus(unboundExtraPaidNet),
+    );
+    const chargesTotalNet = round2(
+      originalCharges
+        .reduce(
+          (sum, row) =>
+            sum.plus(
+              Decimal.max(0, money(row.amount).minus(money(row.refundedAmount))),
+            ),
+          money(0),
+        )
+        .plus(unboundExtraPaidNet),
+    );
+    if (
+      customerChanged &&
+      unpaidChargesTotal.gt(0) &&
+      targetCustomerId == null &&
+      !deliveryAmendment &&
+      inv.paymentMode !== "COD"
+    ) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذّر تغيير عميل الفاتورة إلى زبون عابر",
+          why: `توجد أجور إضافية غير مدفوعة بقيمة ${unpaidChargesTotal.toFixed(2)} د.ع على الفاتورة ولا يوجد توصيل أو تحصيل عند الاستلام`,
+          doThis: "أبقِ العميل محدداً أو حصّل الأجور الإضافية قبل تحويل الفاتورة إلى زبون عابر",
+        }),
+      });
     }
     // A physical OUT cannot be split or reassigned as two invented receipts.
     // Retain store refunds with their original IN/compensation; only wholly
@@ -803,7 +903,18 @@ export async function correctSaleInTx(
       deferCustomerSettlement: allocatedAmount.gt(0),
       ...(deliveryAmendment
         ? { codDispatchPending: true, paymentMode: "COD" as const }
-        : {}),
+        : inv.paymentMode === "COD"
+          ? { receptionDeferredAuthorized: true, paymentMode: "COD" as const }
+          : {}),
+      extraChargeExposure:
+        unpaidChargesTotal.gt(0) || chargesTotalNet.gt(0)
+          ? {
+              totalUnpaid: toDbMoney(unpaidChargesTotal),
+              newServiceUnpaid: customerChanged ? toDbMoney(unpaidChargesTotal) : "0.00",
+              totalCharges: toDbMoney(chargesTotalNet),
+              totalPaidUpfront: toDbMoney(chargesPaidNet),
+            }
+          : null,
       // حفظ منشئ البيع الأصلي؛ خطة المشاركين والأدوار تُورَّث كاملةً بعد الإنشاء أدناه.
       // هويّة المصحِّح محفوظةٌ في auditLogs (`sale.correctReissue`).
       attributeToUserId: inv.createdBy ?? null,
@@ -863,7 +974,11 @@ export async function correctSaleInTx(
     }
     if (currentOperationalAuthority && targetCustomerId != null && !deliveryAmendment) {
       const originalOutstanding = Decimal.max(0, money(inv.total).minus(originalPaid));
-      const replacementOutstanding = Decimal.max(0, newTotal.minus(carriedSum).minus(money(input.additionalPayment?.amount ?? "0")));
+      const transferredExtraCredit = customerChanged ? unpaidChargesTotal : money(0);
+      const replacementOutstanding = Decimal.max(
+        0,
+        newTotal.minus(carriedSum).minus(money(input.additionalPayment?.amount ?? "0")),
+      ).plus(transferredExtraCredit);
       const creditCap = currentOperationalAuthority.caps.maxCreditSaleLimitIqd;
       // Reducing an existing debt is allowed. New credit must fit today's cashier
       // authority even though the carried receipt used the preCollected path.
@@ -1142,6 +1257,90 @@ export async function correctSaleInTx(
         actor,
         requestKey: input.clientRequestId ?? `correct-${input.originalInvoiceId}`,
       });
+    }
+
+    const boundChargeReceiptIds: number[] = [];
+    if (originalCharges.length > 0) {
+      for (const row of originalCharges) {
+        await tx
+          .update(fulfillmentCharges)
+          .set({
+            invoiceId: newId,
+            ...(customerChanged ? { customerId: targetCustomerId } : {}),
+            version: row.version + 1,
+          })
+          .where(eq(fulfillmentCharges.id, row.id));
+      }
+      const chargePayRcpts = await tx
+        .select({ receiptId: fulfillmentChargePayments.receiptId })
+        .from(fulfillmentChargePayments)
+        .where(
+          inArray(
+            fulfillmentChargePayments.chargeId,
+            originalCharges.map((c) => c.id),
+          ),
+        );
+      for (const r of chargePayRcpts) {
+        if (r.receiptId != null) boundChargeReceiptIds.push(Number(r.receiptId));
+      }
+      if (customerChanged && unpaidChargesTotal.gt(0)) {
+        if (originalCustomerId != null) {
+          await adjustCustomerBalance(
+            tx,
+            originalCustomerId,
+            unpaidChargesTotal.neg(),
+          );
+        }
+        if (targetCustomerId != null) {
+          await adjustCustomerBalance(tx, targetCustomerId, unpaidChargesTotal);
+        }
+        for (const [suffix, cid, targetInvId, signed, noteText] of [
+          [
+            "FROM",
+            originalCustomerId,
+            input.originalInvoiceId,
+            unpaidChargesTotal.neg(),
+            `نقل ذمة الأجور الإضافية من الفاتورة ${inv.invoiceNumber} بالتصحيح الموثق`,
+          ],
+          [
+            "TO",
+            targetCustomerId,
+            newId,
+            unpaidChargesTotal,
+            `قيد ذمة الأجور الإضافية على الفاتورة البديلة ${repost.invoiceNumber} بالتصحيح الموثق`,
+          ],
+        ] as const) {
+          await postEntry(tx, {
+            entryType: "ADJUST",
+            branchId: Number(inv.branchId),
+            invoiceId: targetInvId,
+            customerId: cid,
+            amount: signed,
+            createdBy: actor.userId,
+            dedupeKey: `CHARGE_CORRECTION_CUSTOMER_RECLASS:${input.originalInvoiceId}:${newId}:${suffix}`,
+            notes: noteText,
+            postingIntent: createPostingIntent(
+              "ADJUST_AR",
+              "ADJUST",
+              signedPostingLines("AR", "OPENING_EQUITY", signed),
+            ),
+          });
+        }
+      }
+    }
+    const allChargeReceiptIds = Array.from(
+      new Set([...boundChargeReceiptIds, ...unboundChargeReceiptIds]),
+    );
+    if (allChargeReceiptIds.length > 0) {
+      await tx
+        .update(receipts)
+        .set({ invoiceId: newId })
+        .where(
+          and(
+            inArray(receipts.id, allChargeReceiptIds),
+            eq(receipts.invoiceId, input.originalInvoiceId),
+          ),
+        );
     }
 
     if (deliveryAmendment) {

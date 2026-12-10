@@ -56,7 +56,7 @@ import { toDbMoney } from "./money";
 import { assertOfflineReplayNotDiscardedTx } from "./offline/replayStatus";
 import type { ReceptionPaymentLeg } from "@shared/receptionPayments";
 import { normalizeReceptionPayments, lockReceptionSplitProofs, finishReceptionSplit } from "./reception/splitPayments";
-import {composeCheckoutChargesInTx,hasCheckoutCharges,checkoutAllocationReferences,type CheckoutAllocationProof,type CheckoutCompositionInput} from "./checkoutCharges";
+import {composeCheckoutChargesInTx,hasCheckoutCharges,checkoutAllocationReferences,type CheckoutAllocationProof,type CheckoutCompositionInput,type ExtraChargeExposure} from "./checkoutCharges";
 import type {CheckoutChargesInput,CheckoutChargesResult} from "../../shared/checkoutCharges";
 import {fulfillmentError} from "./fulfillment/core";
 import type {CheckoutAuthorityPath} from "./checkoutChargesPolicy";
@@ -171,6 +171,8 @@ export interface ReceptionCheckoutInput extends CheckoutChargesInput {
     receiptIds?: number[];
     paymentIds?: number[];
   } | null;
+  /** داخلي: تعرض الأجور غير المدفوعة من checkoutCharges. */
+  extraChargeExposure?: ExtraChargeExposure | null;
 }
 
 /** حصص المال المقبوض سلفاً لكل هدفٍ بعد التوزيع الجشع — يستهلكها allocateAtCommit (ش٤). */
@@ -277,17 +279,54 @@ export async function checkoutReceptionInTx(
   authorityPath:CheckoutAuthorityPath="workOrders.receptionCheckout",
 ):Promise<Awaited<ReturnType<typeof checkoutReceptionCoreInTx>>&Partial<CheckoutChargesResult>> {
   if(!hasCheckoutCharges(input))return checkoutReceptionCoreInTx(tx,input,actor);
-  const payments=input.payments??(input.paymentMethod?[{amount:input.paidAmount??"0",method:input.paymentMethod,externalPaymentAttemptId:input.paymentExternalPaymentAttemptId,externalPaymentDeviceId:input.paymentExternalPaymentDeviceId}]:[{amount:input.paidAmount??"0",method:"CASH" as const}]);
-  const composition:CheckoutCompositionInput={...input,payments};
+  const hasPositivePaidAmount = money(input.paidAmount ?? "0").gt(0);
+  const payments =
+    input.payments ??
+    (input.paymentMethod
+      ? [
+          {
+            amount: input.paidAmount ?? "0",
+            method: input.paymentMethod,
+            externalPaymentAttemptId: input.paymentExternalPaymentAttemptId,
+            externalPaymentDeviceId: input.paymentExternalPaymentDeviceId,
+          },
+        ]
+      : hasPositivePaidAmount || (input.chargePayments?.length ?? 0) > 0
+        ? [{ amount: input.paidAmount ?? "0", method: "CASH" as const }]
+        : []);
+  const isReservation = Boolean(
+    input.paymentMode === "COD" && input.delivery == null && input.customerId != null,
+  );
+  const composition: CheckoutCompositionInput = {
+    ...input,
+    payments,
+    isReservation,
+  };
   const composed=await composeCheckoutChargesInTx(tx,composition,actor,"PRINT_POS",async(resolved,proof)=>{
     const {serviceCharges:_services,approvedChargeAllocations:_approved,chargePayments:_chargePayments,...source}=input;
-    const coreInput:ReceptionCheckoutInput={...source,payments:resolved.payments as ReceptionPaymentLeg[],paymentMethod:undefined,paymentReference:undefined,paymentExternalPaymentAttemptId:undefined,paymentExternalPaymentDeviceId:undefined,deliveryFeeTender:resolved.deliveryFeeTender as DeliveryFeeTender|undefined};
+    const coreInput: ReceptionCheckoutInput = {
+      ...source,
+      payments: resolved.payments as ReceptionPaymentLeg[] | undefined,
+      paymentMethod: undefined,
+      paymentReference: undefined,
+      paymentExternalPaymentAttemptId: undefined,
+      paymentExternalPaymentDeviceId: undefined,
+      deliveryFeeTender: resolved.deliveryFeeTender as DeliveryFeeTender | undefined,
+      extraChargeExposure: resolved.extraChargeExposure ?? null,
+    };
     const result=await checkoutReceptionCoreInTx(tx,coreInput,actor,proof);
     const mapping=(result.paymentAllocations??[]).map(row=>({receiptId:row.receiptId,paymentIndex:row.paymentIndex,kind:row.workOrderId!=null?"DEPOSIT" as const:"GOODS" as const}));
     const invoiceIds=[result.regularSale?.invoiceId,result.printSale?.invoiceId].filter((id):id is number=>id!=null),orderIds=result.workOrders.map(row=>row.workOrderId);
     const conditions=[...(invoiceIds.length?[inArray(receipts.invoiceId,invoiceIds)]:[]),...(orderIds.length?[inArray(receipts.workOrderId,orderIds)]:[])];
     const feeRows=conditions.length?(await tx.select().from(receipts).where(and(eq(receipts.direction,"IN"),or(...conditions))).orderBy(receipts.id)).filter(row=>row.referenceNumber?.startsWith("DLV-FEE-")&&row.status==="COMPLETED"&&row.approvalStatus==="APPROVED"):[];
-    return {result,receiptIds:[...mapping.map(row=>row.receiptId),...feeRows.map(row=>row.id)],receiptAllocations:[...mapping,...feeRows.map(row=>({receiptId:row.id,paymentIndex:input.deliveryFeeTender?.combinedWithPaymentIndex??-1,kind:"HELD_DELIVERY" as const}))]};
+    return {
+      result,
+      invoiceId: result.regularSale?.invoiceId ?? result.printSale?.invoiceId ?? null,
+      workOrderId: result.workOrders[0]?.workOrderId ?? null,
+      workOrderIds: result.workOrders.map((row) => row.workOrderId),
+      receiptIds:[...mapping.map(row=>row.receiptId),...feeRows.map(row=>row.id)],
+      receiptAllocations:[...mapping,...feeRows.map(row=>({receiptId:row.id,paymentIndex:input.deliveryFeeTender?.combinedWithPaymentIndex??-1,kind:"HELD_DELIVERY" as const}))],
+    };
   },authorityPath);
   return {...composed.result,checkoutPaymentSummary:composed.checkoutPaymentSummary,checkoutReceipts:composed.checkoutReceipts,chargeAllocations:composed.chargeAllocations};
 }
@@ -583,7 +622,9 @@ async function checkoutReceptionCoreInTx(
           : money(input.paidAmount ?? "0"),
       );
       const estimatedDeferredUnpaid = round2(
-        estimatedCartGross.minus(estimatedPaid),
+        estimatedCartGross
+          .minus(estimatedPaid)
+          .plus(money(input.extraChargeExposure?.newServiceUnpaid ?? "0")),
       );
       if (
         input.paymentMode !== "COD" &&
@@ -885,6 +926,7 @@ async function checkoutReceptionCoreInTx(
           allowNegativeStock: input.offlineCapture != null,
           creditApproved: false,
           receptionDeferredAuthorized,
+          extraChargeExposure: input.extraChargeExposure ?? null,
           priceApprovedBy: input.priceApprovedBy ?? null,
           priceOverrideApproved: input.priceOverrideApproved === true,
           attribution:
@@ -944,6 +986,7 @@ async function checkoutReceptionCoreInTx(
           offlineCapture: input.offlineCapture ?? null,
           creditApproved: false,
           receptionDeferredAuthorized,
+          extraChargeExposure: input.regularSale ? null : (input.extraChargeExposure ?? null),
           priceApprovedBy: input.priceApprovedBy ?? null,
           priceOverrideApproved: input.priceOverrideApproved === true,
         },
@@ -1055,7 +1098,8 @@ async function checkoutReceptionCoreInTx(
       const deferredAmount = round2(
         money(regularSale?.total ?? "0")
           .minus(saleApplied)
-          .plus(money(printSale?.total ?? "0").minus(printApplied)),
+          .plus(money(printSale?.total ?? "0").minus(printApplied))
+          .plus(money(input.extraChargeExposure?.newServiceUnpaid ?? "0")),
       );
       await logAuditTx(
         tx,
@@ -1175,6 +1219,9 @@ async function checkoutReceptionCoreInTx(
               input.delivery.recipientPhone ?? input.contactPhone ?? null,
             deliveryAddress: input.delivery.address ?? null,
             externalTrackingRef: input.delivery.externalTrackingRef ?? null,
+            extraChargeUnpaid: input.extraChargeExposure?.totalUnpaid ?? null,
+            extraChargeTotal: input.extraChargeExposure?.totalCharges ?? null,
+            extraChargePaid: input.extraChargeExposure?.totalPaidUpfront ?? null,
             clientRequestId: `${input.clientRequestId}-dispatch`,
           },
           {

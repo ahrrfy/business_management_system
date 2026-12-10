@@ -16,7 +16,8 @@ import { POS_COLORS } from "@/components/pos/posShared";
 import { buildPrintPosReceipt } from "@/components/print-pos/printPosReceipt";
 import { restorePosReceiptContextFromPreflightIntent } from "@/components/pos/usePOSOfflineCapture";
 import type { SavedCheckout } from "@/components/pos/useCashierExtraCharges";
-import type { InvoiceExtraChargesSummary } from "@shared/checkoutCharges";
+import { paymentMethodLabel } from "@/lib/paymentMethod";
+import { resolvePrintedExtraChargesTotals, type InvoiceExtraChargesSummary } from "@shared/checkoutCharges";
 
 beforeAll(() => {
   (globalThis as Record<string, unknown>).React = React;
@@ -176,8 +177,9 @@ describe("Extra Charges Unified Grand Total across Thermal Raster & Browser 80mm
     expect(rasterContent).toContain("مجموع الأصناف:");
     expect(rasterContent).toContain("• تغليف هدايا فاخر:");
     expect(rasterContent).toContain("• أجر معتمد CHG-15:");
-    expect(rasterContent).toContain("مجموع الأجور الإضافية:");
-    expect(rasterContent).toContain("+3,000 د.ع");
+    expect(rasterContent).toContain("إجمالي الأجور الإضافية:");
+    expect(rasterContent).toContain("3,000 د.ع");
+    expect(rasterContent).not.toContain("+3,000 د.ع");
     expect(rasterContent).not.toContain(REMOVED_INTERMEDIATE_TOTAL_LABEL);
     expect(rasterContent).toContain("الإجمالي النهائي:");
 
@@ -197,7 +199,7 @@ describe("Extra Charges Unified Grand Total across Thermal Raster & Browser 80mm
     expect(pairs).toContainEqual(["مجموع الأصناف", "10,000"]);
     expect(pairs).toContainEqual(["• تغليف هدايا فاخر", "2,000"]);
     expect(pairs).toContainEqual(["• أجر معتمد CHG-15", "1,000"]);
-    expect(pairs).toContainEqual(["مجموع الأجور الإضافية", "+3,000 د.ع"]);
+    expect(pairs).toContainEqual(["إجمالي الأجور الإضافية", "3,000 د.ع"]);
     expect(pairs).toContainEqual(["الإجمالي النهائي", "13,000 د.ع"]);
     expect(pairs).toContainEqual(["المبلغ المدفوع", "13,000"]);
     expect(text).toContain(formatArabicMoneyWords("13000.00"));
@@ -304,8 +306,9 @@ describe("Extra Charges Unified Grand Total across Thermal Raster & Browser 80mm
     expect(fixture.text[codIdx + 1]?.value).toBe("20,000 د.ع");
 
     // Courier collects 20,000 + 5,000 = 25,000 (NEVER 28,000!)
-    expect(rasterContent).toContain("يدفع الزبون شاملاً التوصيل:");
+    expect(rasterContent).toContain("المطلوب عند الاستلام شاملاً التوصيل:");
     expect(rasterContent).toContain("25,000 د.ع");
+    expect(rasterContent).toContain("(متبقي الفاتورة: 20,000 + أجرة التوصيل: 5,000)");
     expect(rasterContent).not.toContain("28,000");
 
     const html = buildBrowserReceiptHtml(codReceipt);
@@ -314,9 +317,9 @@ describe("Extra Charges Unified Grand Total across Thermal Raster & Browser 80mm
     expect(pairs).toContainEqual(["الإجمالي النهائي", "23,000 د.ع"]);
     expect(pairs).toContainEqual(["المبلغ المدفوع", "3,000"]);
     expect(pairs).toContainEqual(["المطلوب عند الاستلام (COD)", "20,000 د.ع"]);
-    expect(pairs).toContainEqual(["يدفع الزبون شاملاً التوصيل", "25,000 د.ع"]);
+    expect(pairs).toContainEqual(["المطلوب عند الاستلام شاملاً التوصيل", "25,000 د.ع"]);
     expect(text).not.toContain("28,000");
-    expect(pairs).toContainEqual(["طريقة الدفع", "نقدي (للأجور) · دفع عند الاستلام (COD)"]);
+    expect(pairs).toContainEqual(["طريقة الدفع", "نقدي · دفع عند الاستلام (COD)"]);
   });
 
   it("computes revised Current Total and tafqit accurately after partial return", async () => {
@@ -427,7 +430,11 @@ describe("A4 Sales Invoice & Reprint Converters (invoiceToReceipt / invoiceDetai
 
   it("forwards extraCharges through invoiceToReceipt for thermal reprints", () => {
     const reprinted = invoiceToReceipt(savedInvoiceWithExtras);
-    expect(reprinted.extraCharges).toEqual(savedInvoiceWithExtras.extraCharges);
+    expect(reprinted.extraCharges).toEqual({
+      ...savedInvoiceWithExtras.extraCharges,
+      paidAmount: "3000.00",
+      unpaidAmount: "0.00",
+    });
 
     const html = buildBrowserReceiptHtml(reprinted);
     const pairs = htmlTablePairs(html);
@@ -435,13 +442,17 @@ describe("A4 Sales Invoice & Reprint Converters (invoiceToReceipt / invoiceDetai
     expect(pairs).toContainEqual(["الإجمالي النهائي", "23,000 د.ع"]);
     expect(pairs).toContainEqual(["المبلغ المدفوع", "3,000"]);
     expect(pairs).toContainEqual(["المطلوب عند الاستلام (COD)", "20,000 د.ع"]);
-    expect(pairs).toContainEqual(["يدفع الزبون شاملاً التوصيل", "25,000 د.ع"]);
+    expect(pairs).toContainEqual(["المطلوب عند الاستلام شاملاً التوصيل", "25,000 د.ع"]);
     expect(html).toContain("/visa-mastercard.png");
   });
 
   it("forwards extraCharges through invoiceDetailPrintData into buildSalesInvoiceV2Html with enlarged 21px Grand Total bar", () => {
     const printInput = invoiceDetailPrintData(savedInvoiceWithExtras, "TAX-999");
-    expect(printInput.extraCharges).toEqual(savedInvoiceWithExtras.extraCharges);
+    expect(printInput.extraCharges).toEqual({
+      ...savedInvoiceWithExtras.extraCharges,
+      paidAmount: "3000.00",
+      unpaidAmount: "0.00",
+    });
 
     const a4Html = buildSalesInvoiceV2Html({
       ...printInput,
@@ -468,7 +479,7 @@ describe("A4 Sales Invoice & Reprint Converters (invoiceToReceipt / invoiceDetai
 
     // Tafqit reflects combinedCurrentTotal (23,000) and payment method discloses COD instead of trailing em-dash
     expect(text).toContain(formatArabicMoneyWords("23000.00"));
-    expect(text).toContain("بطاقة (للأجور) · دفع عند الاستلام (COD)");
+    expect(text).toContain("بطاقة · دفع عند الاستلام (COD)");
     expect(text).not.toContain("· —");
     expect(a4Html).toContain("/visa-mastercard.png");
 
@@ -480,7 +491,132 @@ describe("A4 Sales Invoice & Reprint Converters (invoiceToReceipt / invoiceDetai
       courierFee: null,
     });
     const creditHtml = buildBrowserReceiptHtml(creditReprinted);
-    expect(htmlSpacedText(creditHtml)).toContain("بطاقة (للأجور) · آجل");
+    expect(htmlSpacedText(creditHtml)).toContain("بطاقة · آجل");
+  });
+
+  it("filters out isExtraCharge receipts from sales.get payments in invoiceDetailPrintData & invoiceToReceipt so legs total 200 instead of 300", () => {
+    const savedWithMixedReceipts = {
+      id: 777,
+      invoiceNumber: "INV-P2-777",
+      invoiceDate: new Date("2026-12-09T12:00:00.000Z"),
+      status: "PAID" as const,
+      customerName: "عميل نقدي",
+      paymentMethod: "CASH",
+      paymentMode: "PREPAID" as const,
+      subtotal: "100.00",
+      discountAmount: "0.00",
+      taxAmount: "0.00",
+      taxRatePercent: "0",
+      total: "100.00",
+      paidAmount: "100.00",
+      returnedTotal: "0.00",
+      payments: [
+        {
+          id: 1,
+          direction: "IN",
+          status: "COMPLETED",
+          amount: "100.00",
+          paymentMethod: "CASH",
+          referenceNumber: null,
+          isExtraCharge: false,
+        },
+        {
+          id: 2,
+          direction: "IN",
+          status: "COMPLETED",
+          amount: "100.00",
+          paymentMethod: "CASH",
+          referenceNumber: null,
+          isExtraCharge: true,
+        },
+      ],
+      extraCharges: {
+        total: "100.00",
+        paidAmount: "100.00",
+        unpaidAmount: "0.00",
+        lines: [{ description: "تغليف", amount: "100.00" }],
+        payments: [{ method: "CASH", amount: "100.00", reference: null, paymentIndex: 0 }],
+      },
+      items: [
+        {
+          productName: "منتج",
+          unitName: "قطعة",
+          quantity: "1",
+          unitPrice: "100.00",
+          total: "100.00",
+        },
+      ],
+    };
+
+    const printData = invoiceDetailPrintData(savedWithMixedReceipts as never, null);
+    expect(printData.paymentLegs).toBeNull();
+    const a4Resolved = resolvePrintedExtraChargesTotals({
+      goodsTotal: printData.total,
+      goodsPaid: printData.paidAmount,
+      paymentMethod: printData.paymentMethod,
+      paymentLegs: printData.paymentLegs,
+      extraCharges: printData.extraCharges,
+      formatMethod: paymentMethodLabel,
+    });
+    expect(a4Resolved.combinedPaid).toBe("200.00");
+    expect(a4Resolved.combinedPaymentLegs).toBeNull();
+    const a4Text = htmlSpacedText(buildSalesInvoiceV2Html(printData));
+    expect(a4Text).toContain("الإجمالي المستحق 200 د.ع");
+    expect(a4Text).toContain("المدفوع 200");
+    expect(a4Text).not.toMatch(/(?<!\d)300(?!\d)/);
+
+    const receiptData = invoiceToReceipt(savedWithMixedReceipts);
+    expect(receiptData.paymentLegs).toBeUndefined();
+    const receiptHtml = buildBrowserReceiptHtml(receiptData);
+    expect(htmlTablePairs(receiptHtml)).toContainEqual(["المبلغ المدفوع", "200"]);
+    expect(htmlSpacedText(receiptHtml)).not.toMatch(/(?<!\d)300(?!\d)/);
+
+    // Also verify MIXED mode (goods CASH 100 + extra CARD 100 marked isExtraCharge: true) emits exactly 200 across legs
+    const mixedSaved = {
+      ...savedWithMixedReceipts,
+      paymentMethod: "MIXED",
+      payments: [
+        {
+          id: 1,
+          direction: "IN",
+          status: "COMPLETED",
+          amount: "100.00",
+          paymentMethod: "CASH",
+          referenceNumber: null,
+          isExtraCharge: false,
+        },
+        {
+          id: 2,
+          direction: "IN",
+          status: "COMPLETED",
+          amount: "100.00",
+          paymentMethod: "CARD",
+          referenceNumber: "CARD-200",
+          isExtraCharge: true,
+        },
+      ],
+      extraCharges: {
+        total: "100.00",
+        paidAmount: "100.00",
+        unpaidAmount: "0.00",
+        lines: [{ description: "تغليف", amount: "100.00" }],
+        payments: [{ method: "CARD", amount: "100.00", reference: "CARD-200", paymentIndex: 1 }],
+      },
+    };
+    const mixedPrintData = invoiceDetailPrintData(mixedSaved as never, null);
+    expect(mixedPrintData.paymentLegs).toEqual([
+      { method: "نقدي", amount: "100.00", reference: null },
+    ]);
+    const mixedReceipt = invoiceToReceipt(mixedSaved);
+    expect(mixedReceipt.paymentLegs).toEqual([
+      { method: "نقدي", amount: "100.00", reference: null },
+    ]);
+    const mixedReceiptHtml = buildBrowserReceiptHtml(mixedReceipt);
+    const mixedPairs = htmlTablePairs(mixedReceiptHtml);
+    expect(mixedPairs).toContainEqual(["• نقدي", "100"]);
+    expect(mixedPairs).toContainEqual(["• بطاقة (CARD-200)", "100"]);
+    expect(mixedPairs).toContainEqual(["المبلغ المدفوع", "200"]);
+    expect(htmlSpacedText(mixedReceiptHtml)).not.toMatch(/(?<!\d)300(?!\d)/);
   });
 });
 
@@ -535,7 +671,7 @@ describe("Post-sale ReceiptOverlays & Cashier Helpers SSR verification", () => {
     expect(codOverlayHtml).toContain("font-size:24px");
     expect(text).not.toContain(REMOVED_INTERMEDIATE_TOTAL_LABEL);
     expect(text).toContain("مجموع الأصناف: 20,000 د.ع");
-    expect(text).toContain("• تغليف حماية +3,000 د.ع");
+    expect(text).toContain("• تغليف حماية 3,000 د.ع");
     expect(text).toContain("الإجمالي النهائي: 23,000 د.ع");
     expect(text).toContain("المبلغ المدفوع (نقدي): 3,000 د.ع");
     // COD banner stays strictly 20,000 (receipt.total - receipt.received)
@@ -597,7 +733,7 @@ describe("Post-sale ReceiptOverlays & Cashier Helpers SSR verification", () => {
     expect(receptionHtml).toContain("text-xl font-black");
     expect(text).not.toContain(REMOVED_INTERMEDIATE_TOTAL_LABEL);
     expect(text).toContain("مجموع الأصناف / الطلبات 20,000 د.ع");
-    expect(text).toContain("• قص وتغليف +3,000 د.ع");
+    expect(text).toContain("• قص وتغليف 3,000 د.ع");
     expect(text).toContain("الإجمالي النهائي 23,000 د.ع");
     expect(text).toContain("المطلوب عند الاستلام (COD) 20,000");
   });
@@ -648,6 +784,8 @@ describe("Post-sale ReceiptOverlays & Cashier Helpers SSR verification", () => {
 
     expect(printRec.extraCharges).toEqual({
       total: "2500.00",
+      paidAmount: "2500.00",
+      unpaidAmount: "0.00",
       lines: [{ description: "تغليف", amount: "2500.00" }],
       payments: [
         {
@@ -755,5 +893,94 @@ describe("Post-sale ReceiptOverlays & Cashier Helpers SSR verification", () => {
     expect(text).toContain("المتبقّي 20,000");
     expect(text).toContain("المطلوب عند التسليم شاملاً التوصيل 25,000");
     expect(text).not.toContain("28,000");
+  });
+
+  it("PosReceiptOverlay uses facts.currentTotal and facts.dead for goodsRemaining on partially returned and dead COD receipts", () => {
+    const partialSettledHtml = renderToStaticMarkup(
+      React.createElement(PosReceiptOverlay, {
+        C: POS_COLORS,
+        onDismiss: () => {},
+        onPrint: () => {},
+        receipt: {
+          invoiceNumber: "POS-RET-1",
+          status: "PARTIALLY_RETURNED",
+          returnedTotal: "5000.00",
+          delivery: { partyName: "شركة البراق" },
+          lines: [{ name: "صنف", qty: 1, total: 20000 }],
+          total: 20000,
+          received: 15000,
+          change: 0,
+          method: "نقدي",
+          extraCharges: {
+            total: "3000.00",
+            paidAmount: "3000.00",
+            unpaidAmount: "0.00",
+            lines: [{ description: "تغليف", amount: "3000.00" }],
+            payments: [{ method: "CASH", amount: "3000.00" }],
+          },
+        },
+      }),
+    );
+    const settledText = htmlSpacedText(partialSettledHtml);
+    expect(settledText).not.toContain("يُحصَّل عند التسليم");
+    expect(settledText).not.toContain("المتبقي للتحصيل");
+
+    const partialDueHtml = renderToStaticMarkup(
+      React.createElement(PosReceiptOverlay, {
+        C: POS_COLORS,
+        onDismiss: () => {},
+        onPrint: () => {},
+        receipt: {
+          invoiceNumber: "POS-RET-2",
+          status: "PARTIALLY_PAID",
+          returnedTotal: "5000.00",
+          delivery: { partyName: "شركة البراق" },
+          lines: [{ name: "صنف", qty: 1, total: 20000 }],
+          total: 20000,
+          received: 10000,
+          change: 0,
+          method: "نقدي",
+          extraCharges: {
+            total: "3000.00",
+            paidAmount: "0.00",
+            unpaidAmount: "3000.00",
+            lines: [{ description: "تغليف", amount: "3000.00" }],
+            payments: [],
+          },
+        },
+      }),
+    );
+    const dueText = htmlSpacedText(partialDueHtml);
+    expect(dueText).toContain("يُحصَّل عند التسليم (شركة البراق) 8,000 د.ع");
+    expect(dueText).not.toContain("13,000");
+
+    const deadHtml = renderToStaticMarkup(
+      React.createElement(PosReceiptOverlay, {
+        C: POS_COLORS,
+        onDismiss: () => {},
+        onPrint: () => {},
+        receipt: {
+          invoiceNumber: "POS-DEAD-3",
+          status: "CANCELLED",
+          returnedTotal: "0.00",
+          delivery: { partyName: "شركة البراق" },
+          lines: [{ name: "صنف", qty: 1, total: 20000 }],
+          total: 20000,
+          received: 0,
+          change: 0,
+          method: "نقدي",
+          extraCharges: {
+            total: "3000.00",
+            paidAmount: "0.00",
+            unpaidAmount: "3000.00",
+            lines: [{ description: "تغليف", amount: "3000.00" }],
+            payments: [],
+          },
+        },
+      }),
+    );
+    const deadText = htmlSpacedText(deadHtml);
+    expect(deadText).not.toContain("يُحصَّل عند التسليم");
+    expect(deadText).not.toContain("المتبقي للتحصيل");
   });
 });

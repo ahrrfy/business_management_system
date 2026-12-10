@@ -345,6 +345,8 @@ const EXACT_LABELS = {
   "workOrders.setDeliveryMethod": "تغيير طريقة استلام أو توصيل أمر الشغل",
   "delivery.approveWriteOffRequest": "اعتماد طلب شطب ذمة توصيل متعثرة",
   "delivery.convertShortfallToAdvance": "تحويل عجز مندوب التوصيل الداخلي إلى سلفة راتب",
+  "delivery.listLegacyCodChargeCandidates": "عرض مرشحي إعادة تصنيف رسوم طلبات COD القديمة",
+  "delivery.reconcileLegacyCodCharges": "إعادة تصنيف رسوم طلبات COD القديمة إلى مطالبة التوصيل",
   "hrEnterprise.spotBonuses.returnCash": "استرداد مكافأة استثنائية مصروفة مالياً",
   "hrEnterprise.penalties.waiveRemaining": "إعفاء المتبقي من عقوبة مالية للموظف",
   "hrEnterprise.leaveEncashment.list": "عرض سجل تعويضات إجازات الموظف",

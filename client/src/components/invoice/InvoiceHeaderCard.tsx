@@ -37,15 +37,24 @@ export function InvoiceHeaderCard({
 }: InvoiceHeaderCardProps) {
   const hasDiscount = D(data.discountAmount ?? "0").gt(0);
   const hasTax = D(data.taxAmount ?? "0").gt(0);
+  const dead = isDeadInvoice(data.status);
+  const goodsCurrent = dead
+    ? D(0)
+    : round2(D(data.total).minus(D(data.returnedTotal ?? 0)).clamp(0, Infinity));
   const extra = resolvePrintedExtraChargesTotals({
     goodsTotal: data.total,
+    goodsCurrentTotal: goodsCurrent.toFixed(2),
     goodsPaid: data.paidAmount,
-    isDead: isDeadInvoice(data.status),
+    goodsRemaining: remaining.toFixed(2),
+    paymentMode: data.paymentMode,
+    collectCreditOnDelivery: data.collectCreditOnDelivery,
+    isDead: dead,
     extraCharges: data.extraCharges,
   });
+  const combinedRemaining = round2(D(extra.combinedRemaining));
   const partialLabel = partialDeliveryStatusLabel({ status: data.consignmentStatus, parcelStatus: data.consignmentParcelStatus, partialReturnReceived: data.consignmentPartialReturnReceived, hasPartialReturn: D(data.returnedTotal ?? 0).gt(0) && D(data.returnedTotal ?? 0).lt(D(data.total)) });
   const awaitingDelivery = !["DELIVERED", "RETURNED", "CANCELLED"].includes(data.consignmentParcelStatus ?? "");
-  const collection = invoiceDeliveryCollection({ remainingAmount: remaining.toFixed(2), paymentMode: data.paymentMode, collectCreditOnDelivery: data.collectCreditOnDelivery, fee: data.courierFee, feeCollection: data.courierFeeCollection, status: data.status });
+  const collection = invoiceDeliveryCollection({ remainingAmount: combinedRemaining.toFixed(2), paymentMode: data.paymentMode, collectCreditOnDelivery: data.collectCreditOnDelivery, fee: data.courierFee, feeCollection: data.courierFeeCollection, status: data.status });
 
   return (
     <Card>
@@ -59,7 +68,7 @@ export function InvoiceHeaderCard({
               <span
                 className="text-xs rounded-full px-2.5 py-0.5 font-semibold badge-stock-low"
                 title={
-                  D(data.paidAmount).gt(0) && data.paymentMethod
+                  D(extra.combinedPaid ?? data.paidAmount ?? 0).gt(0) && data.paymentMethod
                     ? `المتبقّي يُحصَّل عند الاستلام — المقبوض سلفاً بطريقة: ${paymentMethodLabel(data.paymentMethod)}`
                     : "تُحصَّل عند الاستلام عبر المندوب ثم تُورَّد"
                 }
@@ -269,8 +278,8 @@ export function InvoiceHeaderCard({
             <SummaryRow label="المدفوع" value={extra.combinedPaid ?? data.paidAmount} />
             <SummaryRow
               label="المتبقّي"
-              value={remaining.toFixed(2)}
-              tone={remaining.gt(0) ? "amber" : "emerald"}
+              value={combinedRemaining.toFixed(2)}
+              tone={combinedRemaining.gt(0) ? "amber" : "emerald"}
             />
           </div>
         </div>

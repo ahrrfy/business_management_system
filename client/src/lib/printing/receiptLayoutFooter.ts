@@ -16,9 +16,9 @@ export function drawReceiptFooter(
   assets: ReceiptAssets,
   top: number,
 ): number {
-  let y = top + 6;
+  let y = top + 4;
   receiptRule(ctx, y);
-  y += 24;
+  y += 20;
   const centered = (text: string, font: string, lineHeight: number) => {
     ctx.font = font;
     ctx.textAlign = "center";
@@ -27,7 +27,7 @@ export function drawReceiptFooter(
       y += lineHeight;
     }
   };
-  centered("شكراً لتسوقكم معنا", "800 20px Cairo, sans-serif", 24);
+  centered("شكراً لتسوقكم معنا", "800 20px Cairo, sans-serif", 19);
   const store = receiptStorefrontModel();
   if (assets.storefront) {
     ctx.save();
@@ -40,25 +40,31 @@ export function drawReceiptFooter(
       store.sizeDots,
     );
     ctx.restore();
-    y += store.sizeDots + 18;
+    y += store.sizeDots + 25;
   }
   centered(
     "امسح الرمز للتسوق عبر متجرنا الإلكتروني",
     "800 18px Cairo, sans-serif",
-    22,
+    23,
   );
-  centered(store.displayUrl, "800 19px Cairo, sans-serif", 24);
+  centered(store.displayUrl, "800 19px Cairo, sans-serif", 22);
 
   const width = (W - PAD * 2 - 16) / 2;
   for (let index = 0; index < RECEIPT_PHONES.length; index += 2) {
     const contacts = RECEIPT_PHONES.slice(index, index + 2);
     const rows = contacts.map((contact) => {
       ctx.font = "700 16px Cairo, sans-serif";
-      return { contact, label: receiptTextLines(ctx, contact.l, width) };
+      const label = receiptTextLines(ctx, contact.l, width);
+      ctx.font = "900 20px Cairo, sans-serif";
+      const numbers = receiptTextLines(ctx, contact.n, width);
+      return { contact, label, numbers };
     });
     const labelHeight =
       Math.max(...rows.map((row) => row.label.length), 1) * 19;
-    rows.forEach(({ contact, label }, column) => {
+    const numberOffset = Math.max(labelHeight + 8, 26);
+    const numbersHeight =
+      Math.max(...rows.map((row) => row.numbers.length), 1) * 24;
+    rows.forEach(({ label, numbers }, column) => {
       const center = column === 0 ? W - PAD - width / 2 : PAD + width / 2;
       ctx.textAlign = "center";
       ctx.font = "700 16px Cairo, sans-serif";
@@ -66,12 +72,14 @@ export function drawReceiptFooter(
         ctx.fillText(line, center, y + lineIndex * 19),
       );
       ctx.font = "900 20px Cairo, sans-serif";
-      ctx.fillText(contact.n, center, y + labelHeight);
+      numbers.forEach((line, numIndex) =>
+        ctx.fillText(line, center, y + numberOffset + numIndex * 24),
+      );
     });
-    y += labelHeight + 26;
+    y += numberOffset + numbersHeight;
   }
-  centered(CO.address, "700 17px Cairo, sans-serif", 22);
-  receiptRule(ctx, y - 8, true);
+  centered(CO.address, "700 17px Cairo, sans-serif", 21);
+  receiptRule(ctx, y - 7, true);
   y += 12;
   centered(
     "نعتذر عن قبول الاسترجاع — والاستبدال متاح",
@@ -100,5 +108,5 @@ export function drawReceiptFooter(
       22,
     );
   }
-  return y + PAD;
+  return y;
 }

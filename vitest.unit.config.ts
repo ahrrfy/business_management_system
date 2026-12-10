@@ -612,6 +612,7 @@ export const UNIT_TEST_FILES: string[] = [
   "server/services/__tests__/returnsAuditScenarios.test.ts",
   "server/services/decisions/sources/__tests__/returnRequestView.test.ts",
   "server/services/returns/refundCaps.batch.test.ts",
+  "server/services/__tests__/refundCapsExtraCharges.unit.test.ts",
   "client/src/pages/__tests__/salesReturnLegacyApproval.test.tsx",
   "shared/barcodeScanner.test.ts",
   "server/services/delivery/trackingRefPolicy.test.ts",
@@ -824,6 +825,8 @@ export const UNIT_TEST_FILES: string[] = [
   "server/__tests__/performanceRegressionBudgets.unit.test.ts",
   "server/__tests__/ensureDbAppUser.test.ts",
   "scripts/__tests__/archiveColdAuditLogs.unit.test.ts",
+  "client/src/components/pos/__tests__/checkoutExtraAmountsCod.test.ts",
+  "client/src/lib/printing/__tests__/receiptLayoutGeometry.test.ts",
 ];
 
 export default defineConfig({

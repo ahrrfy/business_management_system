@@ -197,7 +197,7 @@ export async function receiptToCanvas(
   canvas.height = 1;
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
-  const height = Math.ceil(drawReceipt(ctx, d, assets)) + 4;
+  const height = Math.ceil(drawReceipt(ctx, d, assets)) + 24;
   canvas.height = height + 4;
   ctx.fillStyle = "#fff";
   ctx.fillRect(0, 0, W, canvas.height);

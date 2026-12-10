@@ -1,13 +1,16 @@
 // تسجيل دفعة لاحقة على فاتورة آجلة؛ يُحدّث الحالة والذمم.
+import { randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
-import { eq } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import { invoices, receipts, shifts } from "../../../drizzle/schema";
+import { fulfillmentCharges } from "../../../drizzle/fulfillmentSchema";
+import { allocateCombinedPaymentLegs } from "@shared/checkoutCharges";
 import { appErrorMessage } from "@shared/errors";
 import { invoiceStatusLabel } from "@shared/invoiceStatus";
 import { paymentMethodCompact } from "@shared/terms";
 import { extractInsertId } from "../../lib/insertId";
-import { findIdempotentRefId, recordIdempotencyKey } from "../idempotency";
+import { findIdempotentRefId, idempotencyHash, recordIdempotencyKey } from "../idempotency";
 import {
   adjustCustomerBalance,
   computeInvoiceStatus,
@@ -28,8 +31,10 @@ import type { PaymentMethod } from "./types";
 import { paymentAssetRole } from "./paymentPosting";
 import {
   assertExternalPaymentReplay,
-  consumeConfirmedExternalPaymentAttemptTx,
+  consumeExternalReceiptAllocationsTx,
+  lockConfirmedExternalPaymentAttempt,
 } from "../posExternalPayment";
+import { chargeRemaining, collectInvoiceChargesInTx } from "../fulfillment/charges";
 import { assertNoInTransitConsignment } from "../delivery/guards";
 import { prelockInvoiceCounterCollectionTx } from "../delivery/guards";
 import { registerCounterCollectionTx } from "../delivery/counterCollection";
@@ -156,15 +161,93 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
           input.clientRequestId,
         );
         if (existingRefId != null) {
-          if (legs.length === 1) {
+          const firstReplayRow = (
+            await tx
+              .select()
+              .from(receipts)
+              .where(eq(receipts.id, existingRefId))
+              .limit(1)
+          )[0];
+          let parsedPayMeta: {
+            salePayLegs?: Array<{
+              method: string;
+              amount: string;
+              receiptIds: number[];
+            }>;
+          } | null = null;
+          try {
+            parsedPayMeta = firstReplayRow?.internalNote
+              ? JSON.parse(firstReplayRow.internalNote)
+              : null;
+          } catch {
+            parsedPayMeta = null;
+          }
+          if (parsedPayMeta?.salePayLegs?.length) {
+            if (
+              !firstReplayRow ||
+              Number(firstReplayRow.invoiceId) !== Number(input.invoiceId)
+            ) {
+              throw new TRPCError({
+                code: "CONFLICT",
+                message: appErrorMessage({
+                  what: "تعذّر تسجيل الدفعة",
+                  why: `تعارض idempotency: مفتاح هذه العملية مستعمَلٌ سلفاً لدفعةٍ على فاتورةٍ أخرى (${firstReplayRow ? `رقم ${Number(firstReplayRow.invoiceId)}` : "لم يعد إيصالها موجوداً"})`,
+                  doThis:
+                    "أعِد تحميل شاشة الفاتورة وابدأ عملية تحصيلٍ جديدة — لا تُعِد إرسال الطلب نفسه؛ وتحقّق أولاً من كشف الفاتورة أنّ المبلغ لم يُقبَض فعلاً",
+                }),
+              });
+            }
+            if (parsedPayMeta.salePayLegs.length !== legs.length) {
+              throw new TRPCError({
+                code: "CONFLICT",
+                message: appErrorMessage({
+                  what: "تعذّر تسجيل الدفعة",
+                  why: "تعارض idempotency: تفاصيل الدفعات المجزأة لا تطابق العملية المسجَّلة سلفاً بهذا المفتاح",
+                  doThis:
+                    "أعِد تحميل الفاتورة وتحقّق من الإيصالات المُثبَتة قبل إرسال دفعةٍ جديدة",
+                }),
+              });
+            }
+            for (let idx = 0; idx < legs.length; idx++) {
+              const leg = legs[idx]!;
+              const savedLeg = parsedPayMeta.salePayLegs[idx]!;
+              if (
+                money(savedLeg.amount).toFixed(2) !==
+                  money(leg.amount).toFixed(2) ||
+                savedLeg.method !== leg.method ||
+                savedLeg.receiptIds.length === 0
+              ) {
+                throw new TRPCError({
+                  code: "CONFLICT",
+                  message: appErrorMessage({
+                    what: "تعذّر تسجيل الدفعة",
+                    why: "تعارض idempotency: تفاصيل الدفعات المجزأة لا تطابق العملية المسجَّلة سلفاً بهذا المفتاح",
+                    doThis:
+                      "أعِد تحميل الفاتورة وتحقّق من الإيصالات المُثبَتة قبل إرسال دفعةٍ جديدة",
+                  }),
+                });
+              }
+              if (leg.method !== "CASH") {
+                await assertExternalPaymentReplay(
+                  tx,
+                  input.invoiceId,
+                  {
+                    branchId: Number(firstReplayRow.branchId),
+                    channel: "SALES_COLLECTION",
+                    method: leg.method,
+                    amount: leg.amount,
+                    attemptId: leg.externalPaymentAttemptId,
+                    deviceId: leg.externalPaymentDeviceId,
+                    allocationReceiptIds: savedLeg.receiptIds,
+                  },
+                  actor,
+                  Number(savedLeg.receiptIds[0]!),
+                );
+              }
+            }
+          } else if (legs.length === 1) {
             const singleLeg = legs[0]!;
-            const r = (
-              await tx
-                .select()
-                .from(receipts)
-                .where(eq(receipts.id, existingRefId))
-                .limit(1)
-            )[0];
+            const r = firstReplayRow;
             if (!r || Number(r.invoiceId) !== Number(input.invoiceId)) {
               throw new TRPCError({
                 code: "CONFLICT",
@@ -504,7 +587,25 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
             }),
           });
         }
-        if (inv.status === "PAID") {
+        const lockedCharges = (
+          await tx
+            .select()
+            .from(fulfillmentCharges)
+            .where(
+              and(
+                eq(fulfillmentCharges.invoiceId, input.invoiceId),
+                inArray(fulfillmentCharges.status, ["APPROVED", "COMPLETED"]),
+              ),
+            )
+            .orderBy(asc(fulfillmentCharges.id))
+            .for("update")
+        ).filter((c) => money(chargeRemaining(c)).gt(0));
+        const extraUnpaid = lockedCharges.reduce(
+          (sum, c) => sum.plus(money(chargeRemaining(c))),
+          money(0),
+        );
+
+        if (inv.status === "PAID" && !extraUnpaid.gt(0)) {
           throw new TRPCError({
             code: "PRECONDITION_FAILED",
             message: appErrorMessage({
@@ -517,29 +618,36 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
             }),
           });
         }
-        const remaining = money(inv.total)
+        const goodsRemainingRaw = money(inv.total)
           .minus(money(inv.returnedTotal ?? "0"))
           .minus(money(inv.paidAmount));
-        if (remaining.lte(0)) {
+        const goodsRemaining = goodsRemainingRaw.gt(0)
+          ? goodsRemainingRaw
+          : money(0);
+        const totalRemaining =
+          goodsRemainingRaw.lt(0) && extraUnpaid.isZero()
+            ? goodsRemainingRaw
+            : goodsRemaining.plus(extraUnpaid);
+        if (totalRemaining.lte(0)) {
           throw new TRPCError({
             code: "PRECONDITION_FAILED",
             message: appErrorMessage({
               what: `لا يوجد مبلغ مستحق على الفاتورة ${inv.invoiceNumber}`,
-              why: `الإجمالي ${money(inv.total).toFixed(2)} والمرتجع منه ${money(inv.returnedTotal ?? "0").toFixed(2)} والمسدَّد ${money(inv.paidAmount).toFixed(2)}، فالمتبقّي ${remaining.toFixed(2)}`,
-              doThis: remaining.lt(0)
+              why: `الإجمالي ${money(inv.total).toFixed(2)} والمرتجع منه ${money(inv.returnedTotal ?? "0").toFixed(2)} والمسدَّد ${money(inv.paidAmount).toFixed(2)}، فالمتبقّي ${totalRemaining.toFixed(2)}`,
+              doThis: totalRemaining.lt(0)
                 ? "الزبون دفع زيادةً عن المستحقّ — ردّ الفرق بسند صرفٍ على حسابه بدل قبض المزيد"
                 : "لا تقبض شيئاً على هذه الفاتورة؛ افتح كشف حساب الزبون وحصّل على فاتورةٍ ما تزال مستحقّة",
             }),
           });
         }
-        if (amount.gt(remaining)) {
+        if (amount.gt(totalRemaining)) {
           throw new TRPCError({
             code: "BAD_REQUEST",
             message: appErrorMessage({
               // ⚠️ «تتجاوز المتبقي» متعاقَدٌ عليها: تطابقها ثلاثة اختبارات لحارس الدفع الزائد.
-              what: `الدفعة (${amount.toFixed(2)}) تتجاوز المتبقي على الفاتورة ${inv.invoiceNumber} (${remaining.toFixed(2)})`,
-              why: `الفرق ${amount.minus(remaining).toFixed(2)} زائدٌ عن المستحقّ، وقبضُه يقلب ذمّة الزبون إلى دائنٍ بلا مستند`,
-              doThis: `أنقص المبلغ إلى ${remaining.toFixed(2)}، واقبض الزائد على فاتورةٍ أخرى مستحقّة أو سجّله دفعةً مقدَّمة بسند قبضٍ على حساب الزبون`,
+              what: `الدفعة (${amount.toFixed(2)}) تتجاوز المتبقي على الفاتورة ${inv.invoiceNumber} (${totalRemaining.toFixed(2)})`,
+              why: `الفرق ${amount.minus(totalRemaining).toFixed(2)} زائدٌ عن المستحقّ، وقبضُه يقلب ذمّة الزبون إلى دائنٍ بلا مستند`,
+              doThis: `أنقص المبلغ إلى ${totalRemaining.toFixed(2)}، واقبض الزائد على فاتورةٍ أخرى مستحقّة أو سجّله دفعةً مقدَّمة بسند قبضٍ على حساب الزبون`,
             }),
           });
         }
@@ -606,66 +714,208 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
         });
         if (input.preInsertCheck) await input.preInsertCheck(tx);
 
+        const combinedPlan = allocateCombinedPaymentLegs({
+          goodsDue: goodsRemaining,
+          extraTotal: extraUnpaid,
+          legs: legs.map((l) => ({
+            method: l.method,
+            amount: l.amount,
+            reference: l.reference ?? null,
+            externalPaymentAttemptId: l.externalPaymentAttemptId ?? null,
+            externalPaymentDeviceId: l.externalPaymentDeviceId ?? null,
+          })),
+        });
+        const chargePendings = lockedCharges.map((row) => ({
+          row,
+          remaining: money(chargeRemaining(row)),
+        }));
+
+        const effectiveChargeClientRequestId =
+          input.clientRequestId?.trim() ||
+          `SALE-PAY:${input.invoiceId}:${randomUUID()}`;
+
         const receiptIds: number[] = [];
+        const receiptIdsByLegIndex: number[][] = legs.map(() => []);
         let nextPaymentMethod: string | null = inv.paymentMethod ?? null;
         let installmentPaidBefore = money(inv.paidAmount);
+        let goodsAppliedTotal = money(0);
         for (let idx = 0; idx < legs.length; idx++) {
           const leg = legs[idx]!;
-          const legAmount = money(leg.amount);
+          const splitAlloc = combinedPlan.allocations[idx]!;
+          const goodsLegAmount = money(splitAlloc.goodsAmount);
+          const chargeLegAmount = money(splitAlloc.chargeAmount);
           const legRef =
             leg.method === "CASH"
               ? leg.reference?.trim() || null
               : (referenceByLegIndex.get(idx) ?? null);
-          const rRes = await tx.insert(receipts).values({
-            invoiceId: input.invoiceId,
-            branchId: Number(inv.branchId),
-            shiftId: leg.method === "CASH" || leg.method === "CARD" ? shiftId : null,
-            // cashBucket=DRAWER للنقد، NULL لغير النقد — مرآة لـcreateSale ولـvoucherService.
-            cashBucket: leg.method === "CASH" ? "DRAWER" : null,
-            direction: "IN",
-            amount: toDbMoney(legAmount),
-            paymentMethod: leg.method,
-            referenceNumber: legRef,
-            status: "COMPLETED",
-            createdBy: actor.userId,
-          });
-          const legReceiptId = extractInsertId(rRes);
-          await applyInstallmentReceiptEffectTx(tx, { ...inv, paidAmount: toDbMoney(installmentPaidBefore) }, legAmount,
-            { sourceReceiptId: legReceiptId, effectReceiptId: legReceiptId, effectKey: `SALE:${legReceiptId}` });
-          installmentPaidBefore = installmentPaidBefore.plus(legAmount);
-          receiptIds.push(legReceiptId);
-          nextPaymentMethod = mixedAwarePaymentMethod(
-            nextPaymentMethod,
-            leg.method,
-          );
+          if (goodsLegAmount.gt(0)) {
+            const rRes = await tx.insert(receipts).values({
+              invoiceId: input.invoiceId,
+              branchId: Number(inv.branchId),
+              shiftId: leg.method === "CASH" || leg.method === "CARD" ? shiftId : null,
+              // cashBucket=DRAWER للنقد، NULL لغير النقد — مرآة لـcreateSale ولـvoucherService.
+              cashBucket: leg.method === "CASH" ? "DRAWER" : null,
+              direction: "IN",
+              amount: toDbMoney(goodsLegAmount),
+              paymentMethod: leg.method,
+              referenceNumber: legRef,
+              status: "COMPLETED",
+              createdBy: actor.userId,
+            });
+            const legReceiptId = extractInsertId(rRes);
+            await applyInstallmentReceiptEffectTx(
+              tx,
+              { ...inv, paidAmount: toDbMoney(installmentPaidBefore) },
+              goodsLegAmount,
+              {
+                sourceReceiptId: legReceiptId,
+                effectReceiptId: legReceiptId,
+                effectKey: `SALE:${legReceiptId}`,
+              },
+            );
+            installmentPaidBefore = installmentPaidBefore.plus(goodsLegAmount);
+            goodsAppliedTotal = goodsAppliedTotal.plus(goodsLegAmount);
+            receiptIds.push(legReceiptId);
+            receiptIdsByLegIndex[idx]!.push(legReceiptId);
+            nextPaymentMethod = mixedAwarePaymentMethod(
+              nextPaymentMethod,
+              leg.method,
+            );
 
-          const paymentRole = paymentAssetRole(
-            leg.method,
-            leg.method === "CASH" ? "DRAWER" : null,
-            "IN",
+            const paymentRole = paymentAssetRole(
+              leg.method,
+              leg.method === "CASH" ? "DRAWER" : null,
+              "IN",
+            );
+            const paymentPostingSource = {
+              roleDebits: { [paymentRole]: goodsLegAmount },
+              roleCredits: { AR: goodsLegAmount },
+            };
+            await postEntry(tx, {
+              entryType: "PAYMENT_IN",
+              branchId: Number(inv.branchId),
+              invoiceId: input.invoiceId,
+              receiptId: legReceiptId,
+              customerId: inv.customerId,
+              amount: goodsLegAmount,
+              postingIntent: createPostingIntent(
+                "PAYMENT_IN_CUSTOMER",
+                "PAYMENT_IN",
+                [
+                  debitLine(paymentRole, goodsLegAmount),
+                  creditLine("AR", goodsLegAmount),
+                ],
+                paymentPostingSource,
+              ),
+              postingSourceComponents: paymentPostingSource,
+            });
+          }
+          if (chargeLegAmount.gt(0)) {
+            if (
+              leg.method !== "CASH" &&
+              leg.method !== "CARD" &&
+              leg.method !== "TRANSFER" &&
+              leg.method !== "WALLET"
+            ) {
+              throw new TRPCError({
+                code: "BAD_REQUEST",
+                message: appErrorMessage({
+                  what: "تعذّر تحصيل الأجور الإضافية بهذه الوسيلة",
+                  why: `وسيلة الدفع «${paymentMethodCompact(leg.method)}» غير مفعلة لقبض الأجور المرتبطة بالفاتورة`,
+                  doThis: "اختر نقداً أو بطاقة أو تحويلاً أو محفظة إلكترونية",
+                }),
+              });
+            }
+            let remCharge = chargeLegAmount;
+            const chargeAllocs: Array<{ chargeId: number; amount: string }> = [];
+            for (const target of chargePendings) {
+              if (!remCharge.gt(0)) break;
+              if (!target.remaining.gt(0)) continue;
+              const take = remCharge.lt(target.remaining)
+                ? remCharge
+                : target.remaining;
+              chargeAllocs.push({
+                chargeId: target.row.id,
+                amount: toDbMoney(take),
+              });
+              target.remaining = target.remaining.minus(take);
+              remCharge = remCharge.minus(take);
+            }
+            const chargeCollection = await collectInvoiceChargesInTx(
+              tx,
+              {
+                branchId: Number(inv.branchId),
+                invoiceId: input.invoiceId,
+                customerId: inv.customerId,
+                clientRequestId: effectiveChargeClientRequestId,
+                sourceHash: idempotencyHash({
+                  invoiceId: input.invoiceId,
+                  clientRequestId: effectiveChargeClientRequestId,
+                  idx,
+                }),
+                paymentIndex: idx,
+                tender: {
+                  method: leg.method,
+                  cashBucket: leg.method === "CASH" ? "DRAWER" : null,
+                  shiftId: leg.method === "CASH" || leg.method === "CARD" ? shiftId : null,
+                  reference: legRef,
+                  externalPaymentAttemptId: leg.externalPaymentAttemptId ?? null,
+                },
+                allocations: chargeAllocs,
+                skipCounterSettlement: true,
+              },
+              actor,
+            );
+            receiptIds.push(chargeCollection.receiptId);
+            receiptIdsByLegIndex[idx]!.push(chargeCollection.receiptId);
+          }
+        }
+
+        for (const { leg, index } of nonCashIndexed) {
+          await consumeExternalReceiptAllocationsTx(
+            tx,
+            {
+              branchId: Number(inv.branchId),
+              channel: "SALES_COLLECTION",
+              method: leg.method,
+              amount: leg.amount,
+              attemptId: leg.externalPaymentAttemptId,
+              deviceId: leg.externalPaymentDeviceId,
+            },
+            receiptIdsByLegIndex[index]!,
+            actor,
           );
-          const paymentPostingSource = {
-            roleDebits: { [paymentRole]: legAmount },
-            roleCredits: { AR: legAmount },
-          };
-          await postEntry(tx, {
-            entryType: "PAYMENT_IN",
-            branchId: Number(inv.branchId),
-            invoiceId: input.invoiceId,
-            receiptId: legReceiptId,
-            customerId: inv.customerId,
-            amount: legAmount,
-            postingIntent: createPostingIntent(
-              "PAYMENT_IN_CUSTOMER",
-              "PAYMENT_IN",
-              [debitLine(paymentRole, legAmount), creditLine("AR", legAmount)],
-              paymentPostingSource,
-            ),
-            postingSourceComponents: paymentPostingSource,
-          });
         }
 
         const firstReceiptId = receiptIds[0]!;
+        if (input.clientRequestId && (extraUnpaid.gt(0) || receiptIds.length !== legs.length)) {
+          const [firstRow] = await tx
+            .select({ internalNote: receipts.internalNote })
+            .from(receipts)
+            .where(eq(receipts.id, firstReceiptId))
+            .limit(1);
+          let existingNote: Record<string, unknown> = {};
+          try {
+            existingNote = firstRow?.internalNote
+              ? JSON.parse(firstRow.internalNote)
+              : {};
+          } catch {
+            existingNote = {};
+          }
+          await tx
+            .update(receipts)
+            .set({
+              internalNote: JSON.stringify({
+                ...existingNote,
+                salePayLegs: legs.map((l, idx) => ({
+                  method: l.method,
+                  amount: toDbMoney(money(l.amount)),
+                  receiptIds: receiptIdsByLegIndex[idx]!,
+                })),
+              }),
+            })
+            .where(eq(receipts.id, firstReceiptId));
+        }
         if (input.clientRequestId) {
           await recordIdempotencyKey(
             tx,
@@ -675,24 +925,29 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
           );
         }
 
-        const newPaid = money(inv.paidAmount).plus(amount);
+        const newPaid = money(inv.paidAmount).plus(goodsAppliedTotal);
         const status = computeInvoiceStatus(
           inv.total,
           toDbMoney(newPaid),
           inv.returnedTotal ?? "0",
         );
-        await tx
-          .update(invoices)
-          .set({
-            paidAmount: toDbMoney(newPaid),
-            status,
-            paymentDate: new Date(),
-            paymentMethod: nextPaymentMethod,
-          })
-          .where(eq(invoices.id, input.invoiceId));
-
-        if (inv.customerId) {
-          await adjustCustomerBalance(tx, Number(inv.customerId), amount.neg());
+        if (goodsAppliedTotal.gt(0)) {
+          await tx
+            .update(invoices)
+            .set({
+              paidAmount: toDbMoney(newPaid),
+              status,
+              paymentDate: new Date(),
+              paymentMethod: nextPaymentMethod,
+            })
+            .where(eq(invoices.id, input.invoiceId));
+          if (inv.customerId) {
+            await adjustCustomerBalance(
+              tx,
+              Number(inv.customerId),
+              goodsAppliedTotal.neg(),
+            );
+          }
         }
         const deliveryClaimChanged = await registerCounterCollectionTx(tx, {
           invoiceId: input.invoiceId,
@@ -728,14 +983,8 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
 
       if (nonCashIndexed.length > 0) {
         const referenceByLegIndex = new Map<number, string | null>();
-        const consumeFrom = async (
-          cursor: number,
-        ): Promise<Awaited<ReturnType<typeof writePayment>>> => {
-          if (cursor >= nonCashIndexed.length) {
-            return writePayment(referenceByLegIndex);
-          }
-          const { leg, index } = nonCashIndexed[cursor]!;
-          return consumeConfirmedExternalPaymentAttemptTx(
+        for (const { leg, index } of nonCashIndexed) {
+          const lockedAttempt = await lockConfirmedExternalPaymentAttempt(
             tx,
             {
               branchId: Number(invPreview.branchId),
@@ -746,18 +995,10 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
               deviceId: leg.externalPaymentDeviceId,
             },
             actor,
-            async (attempt) => {
-              referenceByLegIndex.set(index, attempt.externalReference);
-              const value = await consumeFrom(cursor + 1);
-              return {
-                invoiceId: value.invoiceId,
-                receiptId: value.receiptIds[index] ?? value.receiptId,
-                value,
-              };
-            },
           );
-        };
-        return consumeFrom(0);
+          referenceByLegIndex.set(index, lockedAttempt.externalReference);
+        }
+        return writePayment(referenceByLegIndex);
       }
 
       return writePayment(new Map());

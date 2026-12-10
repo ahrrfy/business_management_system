@@ -1391,6 +1391,7 @@ export const saleRouter = router({
           dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "تاريخ غير صالح (YYYY-MM-DD)").optional(),
           // تقريب نقدي IQD للبيع النقدي الكامل (يُحسب على الخادم، يُسجَّل ADJUST لفرق التقريب).
           cashRoundIQD: z.boolean().optional(),
+          paymentMode: z.enum(["COD", "CREDIT", "PREPAID"]).optional(),
           clientRequestId: z.string().optional(),
           deviceId: z.string().trim().min(1).max(64).optional(),
           couponCode: z.string().trim().min(3).max(64).optional(),
@@ -1428,6 +1429,13 @@ export const saleRouter = router({
             const leg = legs[idx]!;
             if (leg.method !== "CASH" && !leg.externalPaymentAttemptId) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["payments", idx, "externalPaymentAttemptId"], message: "أكّد الدفع الخارجي قبل إتمام البيع" });
             if (leg.method === "CASH" && leg.externalPaymentAttemptId != null) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["payments", idx, "externalPaymentAttemptId"], message: "الدفع النقدي لا يحمل محاولة دفع خارجية" });
+          }
+          if (input.paymentMode === "COD" && input.delivery == null) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ["paymentMode"],
+              message: "الدفع عند الاستلام (COD) في البيع المباشر يتطلب إسناد توصيل في نفس الطلب",
+            });
           }
         }),
     )
@@ -1492,6 +1500,15 @@ export const saleRouter = router({
       const effectiveInput = {
         ...saleInput,
         branchId: effectiveBranchId,
+        paymentMode:
+          input.delivery != null
+            ? ("COD" as const)
+            : input.paymentMode === "PREPAID"
+              ? ("PREPAID" as const)
+              : input.customerId != null
+                ? ("CREDIT" as const)
+                : undefined,
+        enforceRouterCodContext: true,
         // دفاعٌ ثانٍ بعد الـspread: لا يصبح مصدر الفاتورة قابلاً للحقن إن اتّسع المخطط لاحقاً.
         sourceType: "POS" as const,
         creditApproved: approvedBy != null,
@@ -2364,6 +2381,7 @@ export const saleRouter = router({
               // التوصيل (٩/٨): شارة «توصيل — بيد فلان» وفلترها في شاشة الفواتير. صفّ واحد كحدّ
               // أقصى لكل فاتورة (uq_consignment_invoice) ⇒ لا مضاعفة صفوف.
               consignmentCodAmount: deliveryConsignments.codAmount, collectCreditOnDelivery: consignmentCreditCollectionSql,
+              extraUnpaidAmount: sql<string>`COALESCE((SELECT SUM(GREATEST(0, fc.amount - fc.paidAmount)) FROM fulfillmentCharges fc WHERE fc.invoiceId = ${invoices.id} AND fc.status IN ('APPROVED', 'COMPLETED')), 0)`,
               consignmentId: deliveryConsignments.id,
               consignmentParcelStatus: deliveryConsignments.parcelStatus,
               consignmentPartialReturnReceived: partialReturnReceivedSql(),
@@ -2482,6 +2500,7 @@ export const saleRouter = router({
               deviceId: invoices.posDeviceId,
               // التوصيل (٩/٨) — مرآة list حرفياً (نفس الشروط تتطلّب نفس الـjoin).
               consignmentCodAmount: deliveryConsignments.codAmount, collectCreditOnDelivery: consignmentCreditCollectionSql,
+              extraUnpaidAmount: sql<string>`COALESCE((SELECT SUM(GREATEST(0, fc.amount - fc.paidAmount)) FROM fulfillmentCharges fc WHERE fc.invoiceId = ${invoices.id} AND fc.status IN ('APPROVED', 'COMPLETED')), 0)`,
               consignmentId: deliveryConsignments.id,
               consignmentParcelStatus: deliveryConsignments.parcelStatus,
               consignmentPartialReturnReceived: partialReturnReceivedSql(),
@@ -2872,6 +2891,7 @@ export const saleRouter = router({
           // attachment-upload (٥/٧): سند مربوط بهذه الفاتورة (اختياري) — رقمه + مرفقه إن وُجدا.
           voucherNumber: receipts.voucherNumber,
           attachmentUrl: receipts.attachmentUrl,
+          isExtraCharge: sql<number>`EXISTS (SELECT 1 FROM fulfillmentChargePayments fcp WHERE fcp.receiptId = ${receipts.id})`,
         })
         .from(receipts)
         .where(eq(receipts.invoiceId, input.invoiceId))
@@ -2879,8 +2899,16 @@ export const saleRouter = router({
       const allocatedPayments = await loadCustomerReceiptInvoicePayments(db, input.invoiceId);
       const directPaymentIds = new Set(directPayments.map((payment) => Number(payment.id)));
       const payments = [
-        ...directPayments,
-        ...allocatedPayments.filter((payment) => !directPaymentIds.has(payment.id)),
+        ...directPayments.map((payment) => ({
+          ...payment,
+          isExtraCharge: Boolean(Number(payment.isExtraCharge)),
+        })),
+        ...allocatedPayments
+          .filter((payment) => !directPaymentIds.has(payment.id))
+          .map((payment) => ({
+            ...payment,
+            isExtraCharge: false,
+          })),
       ].sort((left, right) => Number(left.id) - Number(right.id));
       const returnEntries = await db
         .select({
@@ -3401,10 +3429,17 @@ export const saleRouter = router({
         : null;
 
       const [refundCaps, exchangeAudit] = await Promise.all([
-        loadRefundCaps(db, Number(inv.id)),
+        loadRefundCaps(db, Number(inv.id), { includeExtraCharges: true }),
         loadInvoiceExchangeAudit(Number(inv.id)),
       ]);
       const extraCharges = await loadInvoiceExtraCharges(db, inv);
+      const extraPaidForCancel =
+        extraCharges?.paidAmount != null
+          ? money(extraCharges.paidAmount)
+          : (extraCharges?.payments?.reduce(
+              (s, p) => s.plus(money(p.amount)),
+              money(0),
+            ) ?? money(0));
       const refundPreview = {
         refundablePaidAmount: refundCaps.pool.toFixed(2),
         refundableByMethod: Object.fromEntries(
@@ -3413,6 +3448,7 @@ export const saleRouter = router({
             .map(([m, amt]) => [m, amt.toFixed(2)]),
         ),
         unpaidCodCancellationEligible: Number(inv.branchId) === Number(ctx.user.branchId) &&
+          !extraPaidForCancel.gt(0) &&
           isUnpaidCodCancellationSource(inv, refundCaps.grossIn, refundCaps.grossOut,
             refundCaps.unremittedDeliveryCustody, payments),
       };
@@ -3560,7 +3596,9 @@ export const saleRouter = router({
       const db = getDb();
       let mixedHasCardRail = false;
       if (input.refundPaymentMethod === "MIXED" && db) {
-        const caps = await loadRefundCaps(db, input.invoiceId);
+        const caps = await loadRefundCaps(db, input.invoiceId, {
+          includeExtraCharges: true,
+        });
         mixedHasCardRail = (caps.netByMethod.get("CARD") ?? money(0)).gt(0);
       }
       const involvesCardRail =
