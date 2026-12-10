@@ -135,25 +135,37 @@ business_management_system/
 ### 1. المتطلبات الأساسية
 - **Node.js**: الإصدار `24.22.3` (مطابق لملف `.node-version` وحارس `runtime:verify`).
 - **pnpm**: الإصدار `9.15.9` (`corepack enable`).
-- **MySQL**: الإصدار `8.0` أو `8.4` (قاعدة تطوير محلية معزولة، وقاعدة اختبار منفصلة على المنفذ `3310` عند تشغيل اختبارات التكامل).
+- **Docker + MySQL**: حاوية `MySQL 8.0` محلية مخصّصة للتطوير بمعرّف حاوية ووسوم تطوير صريحة ومنفذ حلقة محلية منفصل خارج `3306/3307` (راجع خطوات إنشاء الحاوية في [`docs/local-inventory-init.md`](docs/local-inventory-init.md))، وقاعدة اختبار منفصلة على المنفذ `3310` عند تشغيل اختبارات التكامل.
 
-### 2. إعداد متغيرات البيئة
+### 2. إعداد متغيرات البيئة وحاوية التطوير
 
-انسخ ملف المثال `.env.example` إلى `.env` واضبط اتصال قاعدة البيانات المحلية ومفتاح الجلسة وكلمة مرور المدير:
+انسخ ملف المثال `.env.example` إلى `.env` واضبط وضع التطوير المحلي (`NODE_ENV=development` بدلاً من القيمة الإنتاجية الافتراضية في القالب) مع رابط قاعدة التطوير المخصّصة ومفتاح الجلسة وكلمة مرور المدير:
 
 ```bash
 cp .env.example .env
+# اضبط داخل .env:
+# NODE_ENV=development
+# DATABASE_URL="<رابط اتصال حاوية MySQL المحلية على 127.0.0.1 — راجع docs/local-inventory-init.md>"
+# JWT_SECRET="<STRONG_RANDOM_SECRET>"
+# ADMIN_PASSWORD="<STRONG_ADMIN_PASSWORD>"
 ```
 
 > [!IMPORTANT]
-> ترفض سياسة البذر المحروسة (`server/config/seedPolicy.ts`) كلمات المرور الافتراضية المنشورة أو الضعيفة (أقل من 10 خانات). اضبط قيمة `ADMIN_PASSWORD` قوية داخل `.env`، **واحرص على وضعها بين علامتَي اقتباس مزدوجتين `"..."` إذا احتوت على الرمز `#`** حتى لا يقتطعها محلل `dotenv`.
+> - يرفض حارس `scripts/db-push-guard.mjs` تشغيل `pnpm db:push` ما لم يكن `NODE_ENV=development` صراحةً.
+> - ترفض سياسة البذر المحروسة (`server/config/seedPolicy.ts`) كلمات المرور الافتراضية المنشورة أو الضعيفة (أقل من 10 خانات). اضبط قيمة `ADMIN_PASSWORD` قوية داخل `.env`، **واحرص على وضعها بين علامتَي اقتباس مزدوجتين `"..."` إذا احتوت على الرمز `#`** حتى لا يقتطعها محلل `dotenv`.
 
-### 3. تثبيت الاعتماديات وتهيئة المخطط والبذر
+### 3. تثبيت الاعتماديات وتهيئة المخطط والبذر وجاهزية المخزون
+
+بعد تجهيز حاوية التطوير المخصّصة واستخراج معرّف الخادم `@@server_uuid` وفق [`docs/local-inventory-init.md`](docs/local-inventory-init.md)، نفّذ التسلسل التالي لتفعيل جاهزية إسقاطات المخزون (`db:dev:inventory:init`) قبل تشغيل الخادم:
 
 ```bash
 pnpm install
 pnpm db:push
 CONFIRM_SAMPLE_DATA_SEED=1 pnpm seed
+pnpm db:dev:inventory:init \
+  --container "$DEV_INVENTORY_CONTAINER" \
+  --server-uuid "$DEV_INVENTORY_SERVER_UUID" \
+  --confirm-local-development
 pnpm dev
 ```
 
