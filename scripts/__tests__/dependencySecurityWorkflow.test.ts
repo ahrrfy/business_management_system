@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
@@ -36,7 +36,7 @@ describe("dependency security coverage", () => {
     expect(rootOverrides["source-map-js@<1.2.2"]).toBe("1.2.2");
     expect(rootOverrides["qs@<6.16.1"]).toBe("6.16.1");
     expect(rootOverrides["esbuild@>=0.26.0 <0.28.2"]).toBe("0.28.2");
-    expect(rootOverrides["@imgly/background-removal>zod"]).toBe("$zod");
+    expect(rootOverrides["@imgly/background-removal>zod"]).toBeUndefined();
     expect(rootOverrides["cross-spawn@<7.1.1"]).toBe("7.1.1");
     expect(rootOverrides["glob@>=9.0.0 <14.0.6"]).toBe("14.0.6");
     expect(rootOverrides["@eslint/config-array>minimatch"]).toBe("11.0.10");
@@ -181,5 +181,61 @@ describe("dependency security coverage", () => {
     expect(dependabot.match(/- minor\s+- patch/g)).toHaveLength(1);
     expect(dependabot.match(/dependency-name: "\*"/g)).toHaveLength(1);
     expect(dependabot.match(/"version-update:semver-major"/g)).toHaveLength(1);
+  });
+
+  it("يجتث حزمة @imgly/background-removal الميتة ورقعتها ويوحد إصدارات @trpc/* الثلاثة", () => {
+    const rootPackageJson = JSON.parse(read("package.json")) as {
+      scripts?: Record<string, string>;
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+      pnpm?: {
+        overrides?: Record<string, string>;
+        patchedDependencies?: Record<string, string>;
+      };
+    };
+
+    expect(rootPackageJson.dependencies?.["@imgly/background-removal"]).toBeUndefined();
+    expect(rootPackageJson.devDependencies?.["@imgly/background-removal"]).toBeUndefined();
+    expect(rootPackageJson.scripts?.["imgly:fetch"]).toBeUndefined();
+    expect(
+      rootPackageJson.pnpm?.overrides?.["@imgly/background-removal>zod"],
+    ).toBeUndefined();
+    expect(
+      rootPackageJson.pnpm?.patchedDependencies?.[
+        "@imgly/background-removal@1.7.0"
+      ],
+    ).toBeUndefined();
+    expect(
+      existsSync(
+        resolve(process.cwd(), "patches/@imgly__background-removal@1.7.0.patch"),
+      ),
+    ).toBe(false);
+    expect(
+      existsSync(resolve(process.cwd(), "scripts/fetch-imgly-assets.mjs")),
+    ).toBe(false);
+
+    const trpcClient = rootPackageJson.dependencies?.["@trpc/client"];
+    const trpcReactQuery = rootPackageJson.dependencies?.["@trpc/react-query"];
+    const trpcServer = rootPackageJson.dependencies?.["@trpc/server"];
+    expect(trpcClient).toBe("^11.36.5");
+    expect(trpcReactQuery).toBe(trpcClient);
+    expect(trpcServer).toBe(trpcClient);
+
+    const lockSource = read("pnpm-lock.yaml").replaceAll("\r\n", "\n");
+    expect(lockSource).not.toContain("@imgly/background-removal");
+    const extractBaseVersion = (pkgName: string) => {
+      const escaped = pkgName.replace("/", "\\/");
+      const match = new RegExp(
+        `^      '${escaped}':\\n        specifier: [^\\n]+\\n        version: (\\d+\\.\\d+\\.\\d+)`,
+        "m",
+      ).exec(lockSource);
+      return match?.[1];
+    };
+    const lockClientVer = extractBaseVersion("@trpc/client");
+    const lockReactQueryVer = extractBaseVersion("@trpc/react-query");
+    const lockServerVer = extractBaseVersion("@trpc/server");
+    expect(lockClientVer).toBe("11.36.5");
+    expect(lockReactQueryVer).toBe(lockClientVer);
+    expect(lockServerVer).toBe(lockClientVer);
   });
 });

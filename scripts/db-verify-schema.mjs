@@ -8,7 +8,8 @@
 // الاستخدام:  pnpm db:verify   (تُستدعى آلياً ضمن pnpm prod:deploy بعد الهجرة)
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import {
   assertConnectionTarget,
   withLocalPublicKeyRetrievalUrl,
@@ -31,7 +32,7 @@ const BLOCKING_REFERENTIAL_RULES = new Set(["RESTRICT", "NO ACTION"]);
  * فحص snapshot العام. هذه الدالة تستقبل metadata المقروءة من information_schema
  * وتتحقق من البنية والدلالة المرجعية، لا من مجرد وجود اسم العمود.
  */
-function collectOperationalSchemaContractErrors({
+export function collectOperationalSchemaContractErrors({
   databaseName,
   fulfillmentColumns,
   fulfillmentIndexes,
@@ -351,7 +352,473 @@ function collectRecipeActiveContractErrors({
   return errors;
 }
 
-function runOperationalContractSelftest({ quiet = false } = {}) {
+/**
+ * عقود الجداول الحيوية الحديثة المطبّقة فعلياً حتى 0444:
+ *   - 0436: منظومة الزكاة والصدقة الجارية (6 جداول في zakatSadaqahSchema.ts).
+ *   - 0403 + 0405 + 0444: رسوم التجهيز ودفعاتها (fulfillmentCharges + fulfillmentChargePayments).
+ *   - 0299: نسخ تصميم أوامر الشغل (workOrderDesignRevisions).
+ *
+ * ملاحظة سلامة الإنتاج: جدول workOrderDesignApprovals وقيده chk_wo_design_approval_maker_checker
+ * أُسقطا رسمياً في الهجرة المطبّقة 0437_wave5_retire_dead_tables.sql، لذلك يُحظَر اشتراطهما هنا
+ * حتى لا يفشل فحص المخطط قبل التفعيل في alroya-release-builder.py.
+ */
+export const ZAKAT_AND_FULFILLMENT_REQUIRED_COLUMNS = Object.freeze({
+  sadaqahRules: Object.freeze([
+    "id",
+    "name",
+    "isActive",
+    "sadaqahMode",
+    "minInvoiceAmount",
+    "ratePercent",
+    "fixedAmount",
+    "branchScopeId",
+    "version",
+    "updatedBy",
+    "createdAt",
+    "updatedAt",
+  ]),
+  sadaqahMonthlyRuns: Object.freeze([
+    "id",
+    "month",
+    "branchId",
+    "scopeKey",
+    "grossAllocated",
+    "carryoverDeducted",
+    "netPayable",
+    "paidAmount",
+    "remainingCarryoverOut",
+    "qualifiedInvoiceCount",
+    "sadaqahRunStatus",
+    "snapshotHash",
+    "carryoverAllocationsJson",
+    "notes",
+    "createdBy",
+    "approvedBy",
+    "approvedAt",
+    "createdAt",
+    "updatedAt",
+  ]),
+  sadaqahInvoiceAllocations: Object.freeze([
+    "id",
+    "invoiceId",
+    "branchId",
+    "ruleId",
+    "ruleVersion",
+    "sadaqahAllocRuleMode",
+    "minInvoiceSnapshot",
+    "ratePercentSnapshot",
+    "fixedAmountSnapshot",
+    "accrualMonth",
+    "netSaleAmount",
+    "realizedProfit",
+    "allocatedAmount",
+    "sadaqahAllocStatus",
+    "settledInRunId",
+    "lastAccountingEntryId",
+    "revision",
+    "reasonSnapshot",
+    "createdAt",
+    "updatedAt",
+  ]),
+  sadaqahCarryovers: Object.freeze([
+    "id",
+    "invoiceId",
+    "branchId",
+    "originRunId",
+    "originMonth",
+    "deltaAmount",
+    "appliedAmount",
+    "appliedInRunId",
+    "accountingEntryId",
+    "reason",
+    "createdBy",
+    "createdAt",
+  ]),
+  charityBeneficiaries: Object.freeze([
+    "id",
+    "name",
+    "charityBeneficiaryCategory",
+    "contactPhone",
+    "locationNote",
+    "notes",
+    "isActive",
+    "createdBy",
+    "createdAt",
+    "updatedAt",
+  ]),
+  zakatAssessments: Object.freeze([
+    "id",
+    "assessmentNumber",
+    "label",
+    "asOfDate",
+    "zakatCalendarType",
+    "zakatInvValMode",
+    "zakatEquitySource",
+    "goldPrice24kIqd",
+    "nisabAmountIqd",
+    "manualInventoryAdjustmentIqd",
+    "doubtfulReceivablesDeductionIqd",
+    "totalZakatableAssets",
+    "totalDeductibleLiabilities",
+    "netZakatableBase",
+    "isAboveNisab",
+    "appliedRatePercent",
+    "zakatDueAmount",
+    "paidAmount",
+    "zakatAssessmentStatus",
+    "snapshotJson",
+    "calculationJson",
+    "snapshotHash",
+    "accrualEntryId",
+    "notes",
+    "createdBy",
+    "approvedBy",
+    "approvedAt",
+    "createdAt",
+    "updatedAt",
+  ]),
+  charityDisbursements: Object.freeze([
+    "id",
+    "charityDisbursementKind",
+    "sadaqahRunId",
+    "zakatAssessmentId",
+    "branchId",
+    "beneficiaryId",
+    "beneficiaryNameSnapshot",
+    "amount",
+    "paymentMethod",
+    "cashBucket",
+    "referenceNumber",
+    "receiptId",
+    "accountingEntryId",
+    "clientRequestId",
+    "notes",
+    "executedBy",
+    "executedAt",
+  ]),
+  fulfillmentCharges: Object.freeze([
+    "id",
+    "branchId",
+    "requestId",
+    "invoiceId",
+    "customerId",
+    "category",
+    "status",
+    "description",
+    "amount",
+    "externalCost",
+    "paidAmount",
+    "refundedAmount",
+    "payeePaidAmount",
+    "payeeSupplierId",
+    "payeePartyId",
+    "payeeUserId",
+    "payeeName",
+    "payeePhone",
+    "createdBy",
+    "approvedBy",
+    "approvedAt",
+    "completedBy",
+    "completedAt",
+    "completionEvidence",
+    "legacyPostedAt",
+    "cancelledBy",
+    "cancelledAt",
+    "reason",
+    "clientRequestId",
+    "sourceHash",
+    "version",
+    "createdAt",
+    "updatedAt",
+  ]),
+  fulfillmentChargePayments: Object.freeze([
+    "id",
+    "chargeId",
+    "branchId",
+    "receiptId",
+    "kind",
+    "amount",
+    "originalPaymentId",
+    "consignmentId",
+    "partyId",
+    "createdBy",
+    "clientRequestId",
+    "sourceHash",
+    "createdAt",
+  ]),
+  workOrderDesignRevisions: Object.freeze([
+    "id",
+    "workOrderId",
+    "branchId",
+    "revision",
+    "customizationSnapshot",
+    "contentHash",
+    "reason",
+    "createdBy",
+    "createdAt",
+  ]),
+});
+
+export const ZAKAT_AND_FULFILLMENT_REQUIRED_ENUMS = Object.freeze([
+  ["sadaqahRules", "sadaqahMode", ["PROFIT_PERCENTAGE", "FIXED_AMOUNT"]],
+  [
+    "sadaqahMonthlyRuns",
+    "sadaqahRunStatus",
+    ["DRAFT", "PENDING_APPROVAL", "APPROVED", "DISBURSED"],
+  ],
+  [
+    "sadaqahInvoiceAllocations",
+    "sadaqahAllocStatus",
+    [
+      "ELIGIBLE_ACCRUED",
+      "PROTECTED_ZERO",
+      "BELOW_THRESHOLD",
+      "NOT_COMPLETED",
+      "RETURNED_DROPPED",
+      "INACTIVE_RULE",
+    ],
+  ],
+  [
+    "charityBeneficiaries",
+    "charityBeneficiaryCategory",
+    [
+      "POOR_FAMILIES",
+      "ORPHANS",
+      "STUDENTS",
+      "PATIENTS",
+      "CHARITY_ORG",
+      "PUBLIC_RELIEF",
+      "OTHER",
+    ],
+  ],
+  ["zakatAssessments", "zakatCalendarType", ["HIJRI", "GREGORIAN"]],
+  ["zakatAssessments", "zakatInvValMode", ["SELLING_PRICE", "WAVG_COST"]],
+  [
+    "zakatAssessments",
+    "zakatEquitySource",
+    ["RETAINED_EARNINGS", "OWNER_CURRENT"],
+  ],
+  [
+    "zakatAssessments",
+    "zakatAssessmentStatus",
+    ["DRAFT", "PENDING_APPROVAL", "APPROVED", "PARTIALLY_PAID", "PAID"],
+  ],
+  [
+    "charityDisbursements",
+    "charityDisbursementKind",
+    ["SADAQAH_RUN", "ZAKAT_ASSESSMENT"],
+  ],
+  [
+    "fulfillmentCharges",
+    "category",
+    ["SERVICE", "OUTSOURCED", "PASS_THROUGH", "SHOP_EXPENSE"],
+  ],
+  [
+    "fulfillmentCharges",
+    "status",
+    ["DRAFT", "APPROVED", "COMPLETED", "CANCELLED"],
+  ],
+  [
+    "fulfillmentChargePayments",
+    "kind",
+    [
+      "COLLECTION",
+      "REFUND",
+      "PAYEE_PAYMENT",
+      "COURIER_COLLECTION",
+      "COURIER_REMITTANCE",
+    ],
+  ],
+]);
+
+export const ZAKAT_AND_FULFILLMENT_REQUIRED_INDEXES = Object.freeze([
+  ["sadaqahRules", "idx_sadaqah_rules_active"],
+  ["sadaqahMonthlyRuns", "uq_sad_run_month_scope"],
+  ["sadaqahMonthlyRuns", "idx_sad_run_status"],
+  ["sadaqahInvoiceAllocations", "uq_sad_alloc_invoice"],
+  ["sadaqahInvoiceAllocations", "idx_sad_alloc_month_status"],
+  ["sadaqahInvoiceAllocations", "idx_sad_alloc_run"],
+  ["sadaqahCarryovers", "idx_sad_carry_open"],
+  ["charityBeneficiaries", "idx_charity_benef_active"],
+  ["zakatAssessments", "uq_zakat_cert_num"],
+  ["zakatAssessments", "idx_zakat_cert_status"],
+  ["charityDisbursements", "uq_charity_disb_receipt"],
+  ["charityDisbursements", "uq_charity_disb_entry"],
+  ["charityDisbursements", "uq_charity_disb_req"],
+  ["charityDisbursements", "idx_charity_disb_run"],
+  ["charityDisbursements", "idx_charity_disb_zakat"],
+  ["fulfillmentCharges", "uq_fc_key"],
+  ["fulfillmentCharges", "idx_fc_scope"],
+  ["fulfillmentCharges", "idx_fc_request"],
+  ["fulfillmentCharges", "idx_fc_invoice"],
+  ["fulfillmentCharges", "idx_fc_customer"],
+  ["fulfillmentChargePayments", "uq_fcp_key"],
+  ["fulfillmentChargePayments", "uq_fcp_allocation"],
+  ["fulfillmentChargePayments", "idx_fcp_charge"],
+  ["workOrderDesignRevisions", "uq_wo_design_revision"],
+]);
+
+export const ZAKAT_AND_FULFILLMENT_REQUIRED_CHECKS = Object.freeze([
+  ["sadaqahRules", "chk_sad_rule_min_nonneg"],
+  ["sadaqahMonthlyRuns", "chk_sad_run_amounts"],
+  ["sadaqahInvoiceAllocations", "chk_sad_alloc_nonneg"],
+  ["sadaqahCarryovers", "chk_sad_carry_amounts"],
+  ["zakatAssessments", "chk_zakat_cert_amounts"],
+  ["charityDisbursements", "chk_ch_disb_target"],
+  ["fulfillmentCharges", "chk_fc_money"],
+  ["fulfillmentCharges", "chk_fc_category"],
+  ["fulfillmentCharges", "chk_fc_customer"],
+  ["fulfillmentCharges", "chk_fc_payee"],
+  ["fulfillmentCharges", "chk_fc_version"],
+  ["fulfillmentCharges", "chk_fc_lifecycle"],
+  ["fulfillmentChargePayments", "chk_fcp_amount"],
+  ["fulfillmentChargePayments", "chk_fcp_receipt"],
+  ["fulfillmentChargePayments", "chk_fcp_refund"],
+]);
+
+export function buildValidZakatAndFulfillmentContractInput() {
+  const enumMap = new Map(
+    ZAKAT_AND_FULFILLMENT_REQUIRED_ENUMS.map(([t, c, vals]) => [
+      `${t}.${c}`,
+      `enum(${vals.map((v) => `'${v}'`).join(",")})`,
+    ]),
+  );
+  const columnRows = [];
+  for (const [tableName, cols] of Object.entries(
+    ZAKAT_AND_FULFILLMENT_REQUIRED_COLUMNS,
+  )) {
+    for (const columnName of cols) {
+      columnRows.push({
+        tableName,
+        columnName,
+        columnType: enumMap.get(`${tableName}.${columnName}`) ?? "varchar(255)",
+      });
+    }
+  }
+  const indexRows = ZAKAT_AND_FULFILLMENT_REQUIRED_INDEXES.map(
+    ([tableName, indexName]) => ({ tableName, indexName }),
+  );
+  const checkRows = ZAKAT_AND_FULFILLMENT_REQUIRED_CHECKS.map(
+    ([tableName, constraintName]) => ({
+      tableName,
+      constraintName,
+      checkClause:
+        tableName === "fulfillmentCharges" && constraintName === "chk_fc_customer"
+          ? "((`amount` = 0) or (`customerId` is not null) or (`invoiceId` is not null))"
+          : "(`id` is not null)",
+    }),
+  );
+  return { columnRows, indexRows, checkRows };
+}
+
+export function collectZakatAndFulfillmentSchemaContractErrors({
+  columnRows = [],
+  indexRows = [],
+  checkRows = [],
+} = {}) {
+  const errors = [];
+  const columnsByTable = new Map();
+
+  for (const row of columnRows) {
+    const tableName = String(row?.tableName ?? row?.TABLE_NAME ?? "");
+    const columnName = String(row?.columnName ?? row?.COLUMN_NAME ?? "");
+    if (!tableName || !columnName) continue;
+    const rawColumnType = row?.columnType ?? row?.COLUMN_TYPE;
+    let tableMap = columnsByTable.get(tableName);
+    if (!tableMap) {
+      tableMap = new Map();
+      columnsByTable.set(tableName, tableMap);
+    }
+    tableMap.set(
+      columnName,
+      rawColumnType == null ? undefined : String(rawColumnType),
+    );
+  }
+
+  for (const [tableName, requiredCols] of Object.entries(
+    ZAKAT_AND_FULFILLMENT_REQUIRED_COLUMNS,
+  )) {
+    const tableMap = columnsByTable.get(tableName);
+    if (!tableMap) {
+      errors.push(`الجدول الحيوي ${tableName} مفقود من المخطط المطبق.`);
+      continue;
+    }
+    for (const col of requiredCols) {
+      if (!tableMap.has(col)) {
+        errors.push(`العمود الحيوي ${tableName}.${col} مفقود من المخطط المطبق.`);
+      }
+    }
+  }
+
+  for (const [tableName, columnName, expectedValues] of ZAKAT_AND_FULFILLMENT_REQUIRED_ENUMS) {
+    const tableMap = columnsByTable.get(tableName);
+    if (!tableMap || !tableMap.has(columnName)) continue;
+    const rawType = String(tableMap.get(columnName) ?? "");
+    const actualValues = [...rawType.matchAll(/'((?:''|[^'])*)'/g)].map((m) =>
+      m[1].replaceAll("''", "'"),
+    );
+    const missingValues = expectedValues.filter(
+      (val) => !actualValues.includes(val),
+    );
+    if (!rawType.toLowerCase().startsWith("enum(") || missingValues.length > 0) {
+      errors.push(
+        `قيم enum مفقودة أو منحرفة في ${tableName}.${columnName}: ينقص [${missingValues.join(", ") || expectedValues.join(", ")}]، والحالي ${rawType || "(غير محدد)"}.`,
+      );
+    }
+  }
+
+  const haveIndexes = new Set(
+    indexRows.map(
+      (row) =>
+        `${row?.tableName ?? row?.TABLE_NAME}.${row?.indexName ?? row?.INDEX_NAME}`,
+    ),
+  );
+  for (const [tableName, indexName] of ZAKAT_AND_FULFILLMENT_REQUIRED_INDEXES) {
+    if (!haveIndexes.has(`${tableName}.${indexName}`)) {
+      errors.push(`الفهرس/القيد الفريد ${tableName}.${indexName} مفقود.`);
+    }
+  }
+
+  const checksByKey = new Map();
+  for (const row of checkRows) {
+    const tableName = String(row?.tableName ?? row?.TABLE_NAME ?? "");
+    const constraintName = String(
+      row?.constraintName ?? row?.CONSTRAINT_NAME ?? "",
+    );
+    if (!tableName || !constraintName) continue;
+    checksByKey.set(
+      `${tableName}.${constraintName}`,
+      String(row?.checkClause ?? row?.CHECK_CLAUSE ?? ""),
+    );
+  }
+
+  for (const [tableName, constraintName] of ZAKAT_AND_FULFILLMENT_REQUIRED_CHECKS) {
+    const key = `${tableName}.${constraintName}`;
+    if (!checksByKey.has(key)) {
+      errors.push(`قيد CHECK الحيوي ${key} مفقود.`);
+    }
+  }
+
+  if (checksByKey.has("fulfillmentCharges.chk_fc_customer")) {
+    const normalizedCustomerCheck = String(
+      checksByKey.get("fulfillmentCharges.chk_fc_customer") ?? "",
+    )
+      .replaceAll("`", "")
+      .replace(/(?<!['"\w])_(?:utf8mb[34]|latin1|binary|utf8)\\?'/gi, "'")
+      .replaceAll("\\'", "'")
+      .replace(/\s+/g, " ")
+      .toUpperCase();
+    if (!normalizedCustomerCheck.includes("INVOICEID IS NOT NULL")) {
+      errors.push(
+        "قيد fulfillmentCharges.chk_fc_customer قديم ولا يحوي invoiceId IS NOT NULL (الهجرة 0444 ناقصة).",
+      );
+    }
+  }
+
+  return errors;
+}
+
+export function runOperationalContractSelftest({ quiet = false } = {}) {
   const validInput = {
     databaseName: "erp_contract_test",
     fulfillmentColumns: [
@@ -658,20 +1125,56 @@ function runOperationalContractSelftest({ quiet = false } = {}) {
     unsafeRecipeStateErrors.some((error) => error.includes("الانتقالية")),
   );
 
+  const validZakatAndFulfillment = buildValidZakatAndFulfillmentContractInput();
+  assert.deepEqual(
+    collectZakatAndFulfillmentSchemaContractErrors(validZakatAndFulfillment),
+    [],
+  );
+  assert.ok(
+    collectZakatAndFulfillmentSchemaContractErrors({
+      ...validZakatAndFulfillment,
+      columnRows: validZakatAndFulfillment.columnRows.filter(
+        (r) => r.tableName !== "zakatAssessments",
+      ),
+    }).some((e) => e.includes("zakatAssessments")),
+  );
+  assert.ok(
+    collectZakatAndFulfillmentSchemaContractErrors({
+      ...validZakatAndFulfillment,
+      columnRows: validZakatAndFulfillment.columnRows.filter(
+        (r) =>
+          !(
+            r.tableName === "fulfillmentCharges" && r.columnName === "invoiceId"
+          ),
+      ),
+    }).some((e) => e.includes("fulfillmentCharges.invoiceId")),
+  );
+  assert.ok(
+    collectZakatAndFulfillmentSchemaContractErrors({
+      ...validZakatAndFulfillment,
+      checkRows: validZakatAndFulfillment.checkRows.map((r) =>
+        r.constraintName === "chk_fc_customer"
+          ? { ...r, checkClause: "(`amount` = 0 or `customerId` is not null)" }
+          : r,
+      ),
+    }).some((e) => e.includes("0444")),
+  );
+
   if (!quiet) console.log("db schema operational contracts selftest: OK");
 }
 
-if (process.argv.includes("--selftest")) {
-  runOperationalContractSelftest();
-  process.exit(0);
-}
+async function runLiveSchemaVerification() {
+  if (process.argv.includes("--selftest")) {
+    runOperationalContractSelftest();
+    process.exit(0);
+  }
 
-// CI وprod:deploy يستدعيان db:verify مباشرة؛ لذلك تعمل اختبارات الدلالة في كل تشغيل،
-// وليس فقط عند تذكّر تشغيل ملف اختبار منفصل.
-runOperationalContractSelftest({ quiet: true });
+  // CI وprod:deploy يستدعيان db:verify مباشرة؛ لذلك تعمل اختبارات الدلالة في كل تشغيل،
+  // وليس فقط عند تذكّر تشغيل ملف اختبار منفصل.
+  runOperationalContractSelftest({ quiet: true });
 
-await import("dotenv/config");
-const { createConnection } = await import("mysql2/promise");
+  await import("dotenv/config");
+  const { createConnection } = await import("mysql2/promise");
 
 // 1) أحدث snapshot = المخطط المرجعي الكامل بعد كل الهجرات.
 const snapFiles = readdirSync(META_DIR)
@@ -1605,6 +2108,61 @@ try {
     process.exit(1);
   }
 
+  // ── عقود منظومة الزكاة والصدقات (0436) ورسوم التجهيز ودفعاتها (0403/0405/0444)
+  //    ونسخ تصميم أوامر الشغل (0299؛ دون اشتراط workOrderDesignApprovals المتقاعد في 0437).
+  const zakatAndFulfillmentTables = Object.keys(
+    ZAKAT_AND_FULFILLMENT_REQUIRED_COLUMNS,
+  );
+  const [zakatFulfillmentColumnRows] = await conn.query(
+    `SELECT TABLE_NAME AS tableName,
+            COLUMN_NAME AS columnName,
+            COLUMN_TYPE AS columnType
+       FROM information_schema.COLUMNS
+      WHERE TABLE_SCHEMA = ?
+        AND TABLE_NAME IN (?)`,
+    [dbName, zakatAndFulfillmentTables],
+  );
+  const [zakatFulfillmentIndexRows] = await conn.query(
+    `SELECT TABLE_NAME AS tableName,
+            INDEX_NAME AS indexName
+       FROM information_schema.STATISTICS
+      WHERE TABLE_SCHEMA = ?
+        AND TABLE_NAME IN (?)
+      GROUP BY TABLE_NAME, INDEX_NAME`,
+    [dbName, zakatAndFulfillmentTables],
+  );
+  const [zakatFulfillmentCheckRows] = await conn.query(
+    `SELECT tc.TABLE_NAME AS tableName,
+            tc.CONSTRAINT_NAME AS constraintName,
+            cc.CHECK_CLAUSE AS checkClause
+       FROM information_schema.TABLE_CONSTRAINTS tc
+       JOIN information_schema.CHECK_CONSTRAINTS cc
+         ON cc.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA
+        AND cc.CONSTRAINT_NAME = tc.CONSTRAINT_NAME
+      WHERE tc.TABLE_SCHEMA = ?
+        AND tc.CONSTRAINT_TYPE = 'CHECK'
+        AND tc.TABLE_NAME IN (?)`,
+    [dbName, zakatAndFulfillmentTables],
+  );
+  const zakatAndFulfillmentErrors =
+    collectZakatAndFulfillmentSchemaContractErrors({
+      columnRows: zakatFulfillmentColumnRows,
+      indexRows: zakatFulfillmentIndexRows,
+      checkRows: zakatFulfillmentCheckRows,
+    });
+  if (zakatAndFulfillmentErrors.length) {
+    console.error(
+      "⛔ عقود الزكاة والصدقات ورسوم التجهيز ونسخ التصميم فشلت — الهجرة ناقصة أو البنية منجرفة:",
+    );
+    for (const error of zakatAndFulfillmentErrors)
+      console.error(`   - ${error}`);
+    console.error(
+      "   عالِج: راجع الهجرات 0299 و0403 و0405 و0436 و0444 ثم طبّق pnpm db:migrate:safe.",
+    );
+    await conn.end();
+    process.exit(1);
+  }
+
   console.log(
     `✓ تحقّق المخطط: ${Object.keys(expected).length} جدولاً مطابقة لـ snapshot (${snapFiles[snapFiles.length - 1]}).`,
   );
@@ -1629,6 +2187,9 @@ try {
     "✓ تحقّق 0429: promotions تدعم الأنواع الستة والقنوات الثلاث وقيود chk_promo_shape وchk_promo_target_grain مطابقة.",
   );
   console.log(
+    `✓ عقود الزكاة والصدقات ورسوم التجهيز ونسخ التصميم: ${zakatAndFulfillmentTables.length} جداول حيوية وقيودها وفهارسها مطابقة.`,
+  );
+  console.log(
     `✓ تحقّق كائنات ما بعد 0034: ${CRITICAL_TABLES.length} جدولاً + ${CRITICAL_COLUMNS.length} عموداً (سدّ النقطة العمياء).`,
   );
   await conn.end();
@@ -1636,4 +2197,13 @@ try {
   await conn.end().catch(() => {});
   console.error("✗ تحقّق المخطط تعذّر:", e?.message ?? e);
   process.exit(1);
+}
+}
+
+const isDirectEntry =
+  Boolean(process.argv[1]) &&
+  import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
+
+if (isDirectEntry) {
+  await runLiveSchemaVerification();
 }

@@ -1,0 +1,417 @@
+import { paymentMethodTerm } from "@shared/terms";
+import { fmtDate, fmtDateTime } from "../../date";
+import { moneyInput, round2 } from "../../money";
+import {
+  CAIRO_FONT,
+  CO,
+  FONT_ORIGIN,
+  RECEIPT_PHONES,
+  esc,
+  fmt,
+  logoUrl,
+  openPrintWindow,
+  type PrintWindowOptions,
+} from "../brand";
+import { cardBrandLogosHtml, isCardPaymentMethod } from "../cardBrandLogos";
+import { wrapReceiptDoc } from "../docHtml";
+import { formatArabicMoneyWords } from "../tafqit";
+
+function calcDuration(openedAt: Date | string | null, closedAt: Date): string {
+  if (!openedAt) return "—";
+  const ms = closedAt.getTime() - new Date(openedAt).getTime();
+  if (ms < 0) return "—";
+  const h = Math.floor(ms / 3600000);
+  const m = Math.floor((ms % 3600000) / 60000);
+  if (h === 0) return `${m} دقيقة`;
+  return m > 0 ? `${h} ساعة ${m} دقيقة` : `${h} ساعة`;
+}
+
+/**
+ * غلاف خاص بإيصالات الوردية على Epson 80mm (عرض الطباعة الفعلي في TM-T20III هو 72mm).
+ */
+function wrapShiftReceiptDoc(title: string, bodyContent: string): string {
+  return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<title>${esc(title)}</title>
+${CAIRO_FONT}
+<style>
+  *,*::before,*::after{margin:0;padding:0;box-sizing:border-box}
+  *{-webkit-print-color-adjust:exact !important;print-color-adjust:exact !important;color-adjust:exact !important}
+  @page{size:auto;margin:0}
+  html{direction:rtl;background:#fff}
+  body{font-family:'Cairo',sans-serif;width:72mm;max-width:72mm;background:#fff;color:#000;
+    margin:0 auto;padding:2mm;font-size:11px;line-height:1.6;direction:rtl;overflow:visible}
+  .shift-close-report{width:100%;direction:rtl;overflow:visible}
+  .shift-close-report>*,.shift-close-report div,.shift-close-report span{min-width:0}
+  .shift-close-report [style*="direction:ltr"]{unicode-bidi:isolate;white-space:nowrap}
+  .shift-close-report [data-shift-row]{column-gap:8px;line-height:1.55;min-height:27px}
+  .shift-close-report [data-shift-row]>:last-child{max-width:64%;overflow-wrap:anywhere}
+  .shift-close-report [data-payment-row]{column-gap:4px;line-height:1.55;min-height:27px}
+  @media print{
+    html,body{width:72mm;max-width:72mm}
+    body{margin:0 auto;padding:2mm}
+  }
+</style>
+</head>
+<body data-auto-print="true" data-auto-close="true" data-print-delay="100"><main class="shift-close-report">${bodyContent}</main>
+<script src="${FONT_ORIGIN}/vendor/doc-toolbar.js"></script>
+</body></html>`;
+}
+
+export interface ShiftOpenData {
+  shiftId: number;
+  openingBalance: number;
+  cashierName: string;
+  branchName: string;
+  openedAt: Date;
+  departmentName?: string;
+}
+
+export function buildShiftOpenHtml(d: ShiftOpenData): string {
+  const logo = logoUrl();
+  const date = fmtDate(d.openedAt);
+  const time = fmtDateTime(d.openedAt).split("، ")[1] ?? "—";
+  const printed = fmtDateTime(d.openedAt);
+
+  const metaRows = [
+    ["رقم الوردية", `#${d.shiftId}`],
+    ...(d.departmentName ? [["القسم", esc(d.departmentName)]] : []),
+    ["التاريخ", date],
+    ["وقت الفتح", time],
+    ["الكاشير", esc(d.cashierName)],
+    ["الفرع", esc(d.branchName)],
+    ["طُبعت في", esc(printed)],
+  ]
+    .map(
+      ([l, v]) => `
+    <tr>
+      <td style="width:38%;font-weight:900;border:1px solid #000;padding:1mm 1.5mm;font-size:11px;">${l}</td>
+      <td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;font-size:11px;">${v}</td>
+    </tr>
+  `,
+    )
+    .join("");
+
+  const phones = RECEIPT_PHONES.slice(0, 2)
+    .map((p) => `<div>${esc(p.l)}: <strong>${esc(p.n)}</strong></div>`)
+    .join("");
+
+  const body = `
+  <div style="text-align:center;padding:2mm 0;">
+    <img src="${esc(logo)}" style="width:40px;height:40px;object-fit:contain;margin-bottom:2px;filter:grayscale(100%) contrast(1000%);"
+         alt="" onerror="this.style.display='none'">
+    <div style="font-size:17px;font-weight:900;color:#000;">${esc(CO.short || CO.sub)}</div>
+    <div style="font-size:12px;font-weight:900;margin-top:1px;color:#000;">${esc(CO.subtitle)}</div>
+    <div style="font-size:9.5px;font-weight:800;margin-top:2px;line-height:1.3;color:#000;">
+      ${esc(CO.name)}<br>${esc(CO.address)}
+    </div>
+  </div>
+
+  <div style="border-top:2px solid #000;border-bottom:2px solid #000;text-align:center;padding:1.5mm 0;margin:2mm 0;">
+    <div style="font-size:15px;font-weight:900;letter-spacing:.5px;color:#000;">فتح الوردية</div>
+    <div style="font-size:11px;font-weight:800;color:#000;">بيان الرصيد الافتتاحي للصندوق</div>
+  </div>
+
+  <table style="width:100%;border-collapse:collapse;border:1.5px solid #000;margin:2mm 0;color:#000;">
+    <tbody>${metaRows}</tbody>
+  </table>
+
+  <div style="border:2.5px solid #000;text-align:center;padding:2.5mm 2mm;margin:2.5mm 0;background:#fff;color:#000;">
+    <div style="font-size:11px;font-weight:900;color:#000;margin-bottom:1mm;">الرصيد الافتتاحي للصندوق</div>
+    <div style="font-size:32px;font-weight:900;direction:ltr;line-height:1;letter-spacing:-1px;font-variant-numeric:tabular-nums;color:#000;">${fmt(d.openingBalance)}</div>
+    <div style="font-size:12px;font-weight:900;color:#000;margin-top:1mm;">دينار عراقي</div>
+    <div style="font-size:10px;font-weight:900;color:#000;margin-top:1.5mm;padding-top:1.5mm;border-top:1px dashed #000;">
+      ${formatArabicMoneyWords(d.openingBalance)}
+    </div>
+  </div>
+
+  <table style="width:100%;border-collapse:collapse;border:1.5px solid #000;margin:2mm 0;color:#000;">
+    <thead><tr style="background:#000;color:#fff;"><th colspan="2" style="padding:1mm;font-weight:900;font-size:11px;border:1px solid #000;">إقرار الكاشير باستلام العهدة النقدية</th></tr></thead>
+    <tbody>
+      <tr>
+        <td style="width:45%;font-weight:900;padding:1.5mm;border:1px solid #000;font-size:11.5px;">المبلغ المستلم نقداً</td>
+        <td style="font-weight:900;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;padding:1.5mm;border:1px solid #000;font-size:13px;">${fmt(d.openingBalance)} د.ع</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <table style="width:100%;border-collapse:collapse;border:1.5px solid #000;margin:3mm 0;color:#000;">
+    <thead><tr style="background:#000;color:#fff;"><th colspan="2" style="padding:1mm;font-weight:900;font-size:10.5px;border:1px solid #000;">التوقيع والاعتماد الميداني</th></tr></thead>
+    <tbody>
+      <tr>
+        <td style="width:50%;text-align:center;padding:2mm 1.5mm;border:1px solid #000;">
+          <div style="font-size:9.5px;font-weight:900;margin-bottom:12mm;">توقيع الكاشير المستلم</div>
+          <div style="border-top:1px solid #000;padding-top:1mm;font-size:9px;font-weight:800;">الاسم: ${esc(d.cashierName)}</div>
+        </td>
+        <td style="width:50%;text-align:center;padding:2mm 1.5mm;border:1px solid #000;">
+          <div style="font-size:9.5px;font-weight:900;margin-bottom:12mm;">توقيع المشرف / الإدارة</div>
+          <div style="border-top:1px solid #000;padding-top:1mm;font-size:9px;font-weight:800;">الختم أو الاعتماد</div>
+        </td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div style="height:1.5px;background:#000;margin:2mm 0;"></div>
+
+  <div style="text-align:center;font-size:10px;font-weight:800;line-height:1.5;padding-bottom:1mm;color:#000;">
+    <div style="font-weight:900;font-size:11.5px;">${esc(CO.footer)}</div>
+    ${phones}
+  </div>`;
+
+  return wrapReceiptDoc(`فتح الوردية #${d.shiftId}`, body);
+}
+
+export function printShiftOpenBrowser(
+  d: ShiftOpenData,
+  options?: PrintWindowOptions,
+): void {
+  if (options) {
+    openPrintWindow(buildShiftOpenHtml(d), "width=380,height=720", options);
+  } else {
+    openPrintWindow(buildShiftOpenHtml(d), "width=380,height=720");
+  }
+}
+
+export interface ShiftCloseData {
+  shiftId: number;
+  openedAt: Date | string | null;
+  closedAt: Date;
+  cashierName: string;
+  branchName: string;
+  departmentName?: string;
+  openingBalance: string | number;
+  invoiceCount: number;
+  salesTotal: string | number;
+  discountsTotal?: string | number | null;
+  returnsTotal?: string | number | null;
+  payments: {
+    method: string;
+    direction: "IN" | "OUT";
+    count: number;
+    total: string | number;
+  }[];
+  expectedCash: string | number;
+  countedCash: string | number;
+  variance: string | number;
+  heldDepositsCount?: number | null;
+  heldDepositsTotal?: string | number | null;
+  treasuryReturn?: {
+    amount: string | number;
+    referenceNumber: string;
+  } | null;
+}
+
+export function buildShiftCloseHtml(d: ShiftCloseData): string {
+  const logo = logoUrl();
+  const openedStr = d.openedAt ? fmtDateTime(d.openedAt) : "—";
+  const closedStr = fmtDateTime(d.closedAt);
+  const duration = calcDuration(d.openedAt, d.closedAt);
+  const iqdHtml = (val: string | number, prefix = "") =>
+    `<span style="unicode-bidi:isolate;" dir="ltr">${prefix}${fmt(val)}</span> د.ع`;
+
+  const metaRows: [string, string, "rtl" | "ltr"][] = [
+    ["رقم الوردية", `#${d.shiftId}`, "ltr"],
+  ];
+  if (d.departmentName) {
+    metaRows.push(["القسم", esc(d.departmentName), "rtl"]);
+  }
+  metaRows.push(
+    ["الكاشير", esc(d.cashierName), "rtl"],
+    ["الفرع", esc(d.branchName), "rtl"],
+    ["فُتحت", esc(openedStr), "rtl"],
+    ["أُغلقت", esc(closedStr), "rtl"],
+    ["مدة الوردية", esc(duration), "rtl"],
+  );
+  const metaRowsHtml = metaRows
+    .map(
+      ([l, v, direction]) => `
+    <tr>
+      <td style="width:36%;font-weight:800;border-bottom:1px dashed #ccc;padding:1.1mm 0.5mm;font-size:10.5px;color:#333;">${l}</td>
+      <td dir="${direction}" style="font-weight:900;border-bottom:1px dashed #ccc;padding:1.1mm 0.5mm;font-size:11px;text-align:left;direction:${direction};unicode-bidi:isolate;color:#000;">${v}</td>
+    </tr>
+  `,
+    )
+    .join("");
+
+  const activePayments = d.payments.filter((p) => !moneyInput(p.total).isZero());
+  let cardInTotal = round2(moneyInput(0));
+  let cardOutTotal = round2(moneyInput(0));
+  let hasCardRow = false;
+  for (const p of activePayments) {
+    if (!isCardPaymentMethod(p.method)) continue;
+    hasCardRow = true;
+    if (p.direction === "IN") cardInTotal = round2(cardInTotal.plus(moneyInput(p.total)));
+    else cardOutTotal = round2(cardOutTotal.plus(moneyInput(p.total)));
+  }
+  const cardNetTotal = round2(cardInTotal.minus(cardOutTotal));
+
+  const payRows = activePayments
+    .map((p) => {
+      const label = `${paymentMethodTerm(p.method)?.compact ?? p.method} ${p.direction === "IN" ? "وارد" : "صادر"}`;
+      const amtStr = p.direction === "OUT" ? `( ${fmt(p.total)} )` : fmt(p.total);
+      const labelHtml = isCardPaymentMethod(p.method)
+        ? `<span style="display:inline-flex;align-items:center;gap:4px;vertical-align:middle;"><span>${esc(label)}</span>${cardBrandLogosHtml({ heightPx: 13 })}</span>`
+        : esc(label);
+      return `<tr>
+        <td style="padding:1.2mm 1mm;font-weight:900;font-size:11px;border-bottom:1px dashed #bbb;">${labelHtml}</td>
+        <td dir="ltr" style="text-align:center;padding:1.2mm 1mm;font-weight:800;font-size:11px;border-bottom:1px dashed #bbb;unicode-bidi:isolate;">${p.count}</td>
+        <td dir="ltr" style="text-align:left;direction:ltr;unicode-bidi:isolate;font-weight:900;font-size:11.5px;font-variant-numeric:tabular-nums;white-space:nowrap;padding:1.2mm 1mm;border-bottom:1px dashed #bbb;">${amtStr}</td>
+      </tr>`;
+    })
+    .join("");
+
+  const discounts = round2(moneyInput(d.discountsTotal));
+  const returns = round2(moneyInput(d.returnsTotal));
+  const netSales = round2(moneyInput(d.salesTotal).minus(returns));
+
+  const varDec = round2(moneyInput(d.variance));
+  const varIsZero = varDec.isZero();
+  const varLabel = varIsZero
+    ? "مطابق تماماً"
+    : varDec.gt(0)
+      ? "الفرق (زيادة بالصندوق)"
+      : "الفرق (عجز بالصندوق)";
+  const varValHtml = varIsZero
+    ? iqdHtml(0)
+    : iqdHtml(varDec.abs().toFixed(2), varDec.gt(0) ? "+" : "−");
+  const handoverAmount = d.treasuryReturn?.amount ?? d.countedCash;
+
+  const phones = RECEIPT_PHONES.slice(0, 2)
+    .map(
+      (p) =>
+        `<div>${esc(p.l)}: <strong dir="ltr" style="unicode-bidi:isolate;">${esc(p.n)}</strong></div>`,
+    )
+    .join("");
+
+  const sectionTitle = (title: string) =>
+    `<div style="font-size:11.5px;font-weight:900;background:#f2f2f2;border-right:3px solid #000;padding:1mm 2mm;margin:2.5mm 0 1mm;color:#000;">${title}</div>`;
+
+  const kvRow = (label: string, valHtml: string, bold = false) => `
+    <tr>
+      <td style="padding:1.1mm 0.5mm;font-weight:${bold ? 900 : 800};font-size:${bold ? "11.5px" : "11px"};border-bottom:1px dashed #ccc;color:#000;">${label}</td>
+      <td style="padding:1.1mm 0.5mm;font-weight:900;font-size:${bold ? "12.5px" : "11.5px"};text-align:left;direction:rtl;font-variant-numeric:tabular-nums;white-space:nowrap;border-bottom:1px dashed #ccc;color:#000;">${valHtml}</td>
+    </tr>`;
+
+  const body = `
+  <div style="text-align:center;padding:1.5mm 0;">
+    <img src="${esc(logo)}" style="width:38px;height:38px;object-fit:contain;margin-bottom:2px;filter:grayscale(100%) contrast(1000%);"
+         alt="" onerror="this.style.display='none'">
+    <div style="font-size:16px;font-weight:900;color:#000;">${esc(CO.short || CO.sub)}</div>
+    <div style="font-size:11.5px;font-weight:800;margin-top:1px;color:#000;">${esc(CO.subtitle)}</div>
+  </div>
+
+  <div style="border-top:2px solid #000;border-bottom:2px solid #000;text-align:center;padding:1.2mm 0;margin:1.5mm 0;">
+    <div style="font-size:14.5px;font-weight:900;">تقرير إغلاق الوردية (Z)</div>
+  </div>
+
+  <div style="border:2px solid #000;border-radius:4px;padding:2mm;margin:2mm 0;background:#fff;color:#000;">
+    <div style="text-align:center;font-size:11px;font-weight:800;margin-bottom:1mm;">
+      ${d.treasuryReturn ? "المبلغ النقدي المسلّم للخزينة" : "صافي النقد المعدود في الدرج"}
+    </div>
+    <div style="text-align:center;font-size:20px;font-weight:900;font-variant-numeric:tabular-nums;padding:0.5mm 0;border-bottom:1.5px solid #000;margin-bottom:1.5mm;">
+      ${iqdHtml(handoverAmount)}
+    </div>
+    <table style="width:100%;border-collapse:collapse;color:#000;">
+      <tbody>
+        ${kvRow("الرصيد الافتتاحي بالدرج", iqdHtml(d.openingBalance))}
+        ${kvRow("النقد المتوقع بالدرج", iqdHtml(d.expectedCash), true)}
+        ${kvRow("النقد الفعلي المعدود", iqdHtml(d.countedCash), true)}
+        <tr>
+          <td style="padding:1.2mm 0.5mm 0.4mm;font-weight:900;font-size:11.5px;">${esc(varLabel)}</td>
+          <td style="padding:1.2mm 0.5mm 0.4mm;font-weight:900;font-size:13px;text-align:left;direction:rtl;font-variant-numeric:tabular-nums;white-space:nowrap;">${varValHtml}</td>
+        </tr>
+        ${
+          d.treasuryReturn
+            ? `
+        <tr>
+          <td style="padding:1mm 0.5mm 0;font-weight:800;font-size:10px;color:#333;">رقم سند الترحيل</td>
+          <td dir="ltr" style="padding:1mm 0.5mm 0;font-weight:900;font-size:10.5px;text-align:left;unicode-bidi:isolate;">${esc(d.treasuryReturn.referenceNumber)}</td>
+        </tr>`
+            : ""
+        }
+      </tbody>
+    </table>
+  </div>
+
+  ${sectionTitle("بيانات الوردية")}
+  <table style="width:100%;border-collapse:collapse;color:#000;">
+    <tbody>${metaRowsHtml}</tbody>
+  </table>
+
+  ${sectionTitle("ملخّص المبيعات")}
+  <table style="width:100%;border-collapse:collapse;color:#000;">
+    <tbody>
+      ${kvRow("عدد الفواتير", `${d.invoiceCount} فاتورة`)}
+      ${kvRow("إجمالي المبيعات", iqdHtml(d.salesTotal))}
+      ${discounts.gt(0) ? kvRow("خصومات ممنوحة (ضمن الإجمالي)", iqdHtml(discounts.toFixed(2))) : ""}
+      ${returns.gt(0) ? kvRow("المرتجعات", iqdHtml(returns.toFixed(2), "−")) : ""}
+      ${moneyInput(d.heldDepositsCount).gt(0) ? kvRow(`عرابين طلبات محجوزة (${d.heldDepositsCount})`, iqdHtml(d.heldDepositsTotal ?? 0)) : ""}
+      <tr style="background:#000;color:#fff;">
+        <td style="padding:1.4mm 1.5mm;font-weight:900;font-size:12px;">صافي المبيعات</td>
+        <td style="padding:1.4mm 1.5mm;font-weight:900;font-size:13.5px;text-align:left;direction:rtl;font-variant-numeric:tabular-nums;white-space:nowrap;">${iqdHtml(netSales.toFixed(2))}</td>
+      </tr>
+      <tr>
+        <td colspan="2" style="text-align:center;font-weight:800;font-size:9.5px;padding:1mm 0.5mm;color:#222;">
+          ${formatArabicMoneyWords(netSales.toFixed(2))}
+        </td>
+      </tr>
+    </tbody>
+  </table>
+
+  ${sectionTitle("تفصيل طرق الدفع")}
+  <table style="width:100%;font-size:11px;border-collapse:collapse;color:#000;">
+    <thead>
+      <tr style="border-bottom:1.5px solid #000;">
+        <th style="text-align:right;padding:1mm;font-weight:900;">الطريقة</th>
+        <th style="text-align:center;padding:1mm;font-weight:900;width:36px;">عدد</th>
+        <th style="text-align:left;padding:1mm;font-weight:900;width:84px;">المبلغ</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${payRows || '<tr><td colspan="3" style="font-size:11px;padding:2mm;text-align:center;">لا توجد حركات قبض أو صرف</td></tr>'}
+      ${
+        hasCardRow
+          ? `
+      <tr style="background:#f5f5f5;">
+        <td colspan="2" style="padding:1.2mm 1mm;font-weight:900;font-size:11px;border-top:1px solid #000;">صافي مقبوضات البطاقة</td>
+        <td style="padding:1.2mm 1mm;font-weight:900;font-size:11.5px;text-align:left;direction:rtl;font-variant-numeric:tabular-nums;white-space:nowrap;border-top:1px solid #000;">${iqdHtml(cardNetTotal.toFixed(2))}</td>
+      </tr>`
+          : ""
+      }
+    </tbody>
+  </table>
+
+  <div style="display:flex;justify-content:space-between;gap:4mm;margin:4mm 0 2mm;padding-top:2mm;color:#000;">
+    <div style="flex:1;text-align:center;">
+      <div style="font-size:10px;font-weight:900;margin-bottom:10mm;">توقيع الكاشير</div>
+      <div style="border-top:1px solid #000;padding-top:1mm;font-size:9px;font-weight:800;">${esc(d.cashierName)}</div>
+    </div>
+    <div style="flex:1;text-align:center;">
+      <div style="font-size:10px;font-weight:900;margin-bottom:10mm;">توقيع المشرف</div>
+      <div style="border-top:1px solid #000;padding-top:1mm;font-size:9px;font-weight:800;">الاعتماد</div>
+    </div>
+  </div>
+
+  <div style="text-align:center;font-size:9.5px;font-weight:800;margin:2mm 0;color:#000;">
+    تاريخ الإغلاق: <span dir="rtl" style="font-weight:900;unicode-bidi:isolate;">${esc(closedStr)}</span> · نسخة رسمية
+  </div>
+
+  <div style="height:1.5px;background:#000;margin:1.5mm 0;"></div>
+
+  <div style="text-align:center;font-size:10.5px;font-weight:800;line-height:1.5;padding-bottom:1mm;color:#000;">
+    <div style="font-weight:900;font-size:11.5px;">نهاية الوردية — شكراً لجهودكم</div>
+    ${phones}
+  </div>`;
+
+  return wrapShiftReceiptDoc(`إغلاق الوردية #${d.shiftId}`, body);
+}
+
+export function printShiftCloseBrowser(
+  d: ShiftCloseData,
+  options?: PrintWindowOptions,
+): void {
+  if (options) {
+    openPrintWindow(buildShiftCloseHtml(d), "width=380,height=920", options);
+  } else {
+    openPrintWindow(buildShiftCloseHtml(d), "width=380,height=920");
+  }
+}

@@ -35,6 +35,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { assertMonotonicDescent } from "./ratchet-core.mjs";
+import { readDrizzleSchemaSource } from "./lib/read-drizzle-schema.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
@@ -250,10 +251,10 @@ function collect() {
     axisTotals.set(axis, (axisTotals.get(axis) ?? 0) + n);
   };
 
-  // ── D1 — لحام الحالات في المخطّط
-  const schemaPath = path.join(REPO_ROOT, "drizzle", "schema.ts");
-  if (existsSync(schemaPath)) {
-    for (const [table, n] of detectStatusFusion(readFileSync(schemaPath, "utf8"))) {
+  // ── D1 — لحام الحالات في المخطّط (drizzle/schema.ts + drizzle/schema/*.ts)
+  const schemaSrc = readDrizzleSchemaSource(REPO_ROOT);
+  if (schemaSrc) {
+    for (const [table, n] of detectStatusFusion(schemaSrc)) {
       bump("D1", table, n);
     }
   }
