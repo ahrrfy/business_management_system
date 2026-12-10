@@ -670,6 +670,45 @@ export function resolveOperationPolicy(
     "delivery.documents.requestPrint",
     "delivery.documents.completePrint",
   ]);
+  const customizableRecipeOptionStationSources = [
+    "sales.create",
+    "sales.correct",
+    "sales.reissue",
+    "salesControl.requestExchange",
+    "offline.replaySale",
+    "printPos.createSale",
+    "printPos.correctHeldSale",
+    "offline.replayPrintSale",
+    "workOrders.receptionCheckout",
+    "workOrders.create",
+    "workOrders.start",
+    "workOrders.setMaterials",
+    "reception.draftSync",
+    "reception.draftCommit",
+    "offline.replayReception",
+    "quotations.create",
+    "quotations.update",
+    "quotations.convert",
+  ];
+  const workOrderMaterialPickerSources = [
+    "workOrders.receptionCheckout",
+    "workOrders.create",
+    "workOrders.start",
+    "workOrders.setMaterials",
+    "workOrders.requestControl",
+    "reception.draftSync",
+    "reception.draftCommit",
+    "offline.replayReception",
+  ];
+  const workOrderMaterialBarcodeSources = [
+    "workOrders.setMaterials",
+    "workOrders.requestControl",
+  ];
+  const recipeAndMaterialCompanionPaths = new Set<string>([
+    "production.recipes.customizableLineOptions",
+    "workOrders.searchMaterials",
+    "workOrders.lookupMaterialByBarcode",
+  ]);
   const stationCompanions: ReadonlyArray<readonly [string, readonly string[]]> =
     [
       ["delivery.documents.list", deliveryStationSources],
@@ -721,6 +760,12 @@ export function resolveOperationPolicy(
         ["workOrders.receptionCheckout", "reception.draftCommit"],
       ],
       [
+        "production.recipes.customizableLineOptions",
+        customizableRecipeOptionStationSources,
+      ],
+      ["workOrders.searchMaterials", workOrderMaterialPickerSources],
+      ["workOrders.lookupMaterialByBarcode", workOrderMaterialBarcodeSources],
+      [
         "storeAdmin.orders.pendingNotificationPrint",
         [
           "storeAdmin.orders.list",
@@ -771,8 +816,15 @@ export function resolveOperationPolicy(
       Object.keys(userPolicy.grants).length >= 500 &&
       userPolicy.grants["operation.delivery.workflow.dispatchBatch"] === true &&
       (rolePolicy == null || rolePolicy.grants[operation.key] !== true);
+    const isStaleMaterializedRecipeCompanionUserDenial =
+      recipeAndMaterialCompanionPaths.has(path) &&
+      userPolicy != null &&
+      Object.keys(userPolicy.grants).length >= 500 &&
+      nativePaths.some((native) => grants[`operation.${native}`] === true) &&
+      (rolePolicy == null || !(operation.key in rolePolicy.grants));
     const explicitlyDenied =
       (!isStaleMaterializedDeliveryDocDenial &&
+        !isStaleMaterializedRecipeCompanionUserDenial &&
         userPolicy?.grants[operation.key] === false) ||
       (userPolicy?.grants[operation.key] !== true &&
         rolePolicy?.grants[operation.key] === false);

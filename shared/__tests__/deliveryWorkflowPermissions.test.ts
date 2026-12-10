@@ -321,4 +321,97 @@ describe("native companions for barcode and checkout stations", () => {
       ),
     ).toBe(false);
   });
+
+  it("bridges customizableLineOptions and workOrder material pickers for saved reception/retail/print cashier snapshots while honoring sparse denials", () => {
+    // 1. Saved Reception Cashier custom role (1,142 keys predating customizableLineOptions & searchMaterials)
+    const savedReceptionRole: Record<string, boolean> = {
+      "workOrders.receptionCheckout": true,
+      "workOrders.setMaterials": true,
+      "reception.draftCommit": true,
+    };
+    for (let i = 0; i < 1139; i++) {
+      savedReceptionRole[`legacy.reception.op${i}`] = i % 4 === 0;
+    }
+    const receptionFromRole = resolve(savedReceptionRole);
+    expect(allowed(receptionFromRole, "production.recipes.customizableLineOptions")).toBe(true);
+    expect(allowed(receptionFromRole, "workOrders.searchMaterials")).toBe(true);
+    expect(allowed(receptionFromRole, "workOrders.lookupMaterialByBarcode")).toBe(true);
+
+    // 1b. Reception checkout without setMaterials/requestControl gains searchMaterials but not lookupMaterialByBarcode
+    expect(allowed(resolve({ "workOrders.receptionCheckout": true }), "workOrders.searchMaterials")).toBe(true);
+    expect(allowed(resolve({ "workOrders.receptionCheckout": true }), "workOrders.lookupMaterialByBarcode")).toBe(false);
+    expect(allowed(resolve({ "workOrders.requestControl": true }), "workOrders.searchMaterials")).toBe(true);
+    expect(allowed(resolve({ "workOrders.requestControl": true }), "workOrders.lookupMaterialByBarcode")).toBe(true);
+
+    // 2. Saved Reception Cashier with 1,229-key materialized user snapshot (mirrors live userId=22,25,38)
+    const materializedReceptionUser: Record<string, boolean> = {
+      ...savedReceptionRole,
+      "production.recipes.customizableLineOptions": false,
+      "workOrders.searchMaterials": false,
+      "workOrders.lookupMaterialByBarcode": false,
+    };
+    for (let i = 0; i < 84; i++) {
+      materializedReceptionUser[`legacy.reception.userExtra${i}`] = false;
+    }
+    expect(Object.keys(materializedReceptionUser)).toHaveLength(1229);
+    const receptionMaterialized = resolve(savedReceptionRole, materializedReceptionUser);
+    expect(allowed(receptionMaterialized, "production.recipes.customizableLineOptions")).toBe(true);
+    expect(allowed(receptionMaterialized, "workOrders.searchMaterials")).toBe(true);
+    expect(allowed(receptionMaterialized, "workOrders.lookupMaterialByBarcode")).toBe(true);
+
+    // 3. Newly saved full-catalog RoleEdit explicit denial (1,228+ keys with key explicitly false) IS honored
+    const newlyEditedRoleWithExplicitDenial: Record<string, boolean> = {
+      ...savedReceptionRole,
+      "production.recipes.customizableLineOptions": false,
+    };
+    expect(
+      allowed(resolve(newlyEditedRoleWithExplicitDenial), "production.recipes.customizableLineOptions"),
+    ).toBe(false);
+
+    // 3. Saved Retail Cashier (1,143 keys) & Print Cashier (1,143 keys): gain customizableLineOptions without workOrder material pickers
+    const savedRetailRole: Record<string, boolean> = { "sales.create": true };
+    for (let i = 0; i < 1142; i++) savedRetailRole[`legacy.retail.op${i}`] = false;
+    const retailResolved = resolve(savedRetailRole);
+    expect(allowed(retailResolved, "production.recipes.customizableLineOptions")).toBe(true);
+    expect(allowed(retailResolved, "workOrders.searchMaterials")).toBe(false);
+
+    const savedPrintRole: Record<string, boolean> = { "printPos.createSale": true };
+    for (let i = 0; i < 1142; i++) savedPrintRole[`legacy.print.op${i}`] = false;
+    const printResolved = resolve(savedPrintRole);
+    expect(allowed(printResolved, "production.recipes.customizableLineOptions")).toBe(true);
+
+    // 4. Courier/read-only role without any ordering or workOrder creation grant stays denied
+    expect(allowed(resolve({ "delivery.staffConfirm": true }), "production.recipes.customizableLineOptions")).toBe(false);
+
+    // 5. Sparse explicit role denial and sparse individual user denial still deny
+    expect(
+      allowed(
+        resolve({
+          "workOrders.receptionCheckout": true,
+          "production.recipes.customizableLineOptions": false,
+        }),
+        "production.recipes.customizableLineOptions",
+      ),
+    ).toBe(false);
+    expect(
+      allowed(
+        resolve(savedReceptionRole, {
+          "production.recipes.customizableLineOptions": false,
+        }),
+        "production.recipes.customizableLineOptions",
+      ),
+    ).toBe(false);
+    expect(
+      allowed(
+        resolve(
+          {
+            ...savedReceptionRole,
+            "production.recipes.customizableLineOptions": true,
+          },
+          materializedReceptionUser,
+        ),
+        "production.recipes.customizableLineOptions",
+      ),
+    ).toBe(false);
+  });
 });

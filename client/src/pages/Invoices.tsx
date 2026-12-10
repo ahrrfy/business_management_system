@@ -472,6 +472,9 @@ export default function Invoices() {
             discount: D(it.discountAmount ?? 0).gt(0) ? String(it.discountAmount) : "0",
             discountType: "amount",
             note: "",
+            ...((it as { recipeSelections?: unknown[] }).recipeSelections?.length
+              ? { recipeSelections: (it as { recipeSelections?: unknown[] }).recipeSelections }
+              : {}),
           })),
         }),
       );
