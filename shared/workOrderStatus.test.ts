@@ -9,6 +9,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { readDrizzleSchemaSource } from "../scripts/lib/read-drizzle-schema.mjs";
 import {
   WORK_ORDER_STATUSES,
   WO_ACTIVE_STATUSES,
@@ -32,7 +33,7 @@ const read = (p: string) => readFileSync(join(ROOT, p), "utf8");
 
 /** قيم enum الحيّة من المخطّط — لا نسخةَ يدويّة. */
 function enumFromSchema(): string[] {
-  const src = read("drizzle/schema.ts");
+  const src = readDrizzleSchemaSource(ROOT);
   const m = /mysqlEnum\("workOrderStatus",\s*\[([^\]]*)\]/.exec(src);
   if (!m) throw new Error("تعذّر إيجاد mysqlEnum(\"workOrderStatus\") في drizzle/schema.ts");
   return [...m[1].matchAll(/"([A-Z_]+)"/g)].map((x) => x[1]);

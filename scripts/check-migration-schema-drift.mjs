@@ -27,11 +27,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { listDrizzleSchemaFiles } from "./lib/read-drizzle-schema.mjs";
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, "..");
 const MIGRATIONS_DIR = "drizzle/migrations";
 const JOURNAL_FILE = path.join(MIGRATIONS_DIR, "meta/_journal.json");
-const SCHEMA_FILES = [
-  "drizzle/schema.ts",
+const EXTRA_SCHEMA_FILES = [
   "drizzle/fulfillmentSchema.ts",
   "drizzle/digitalSettlementSchema.ts",
   "drizzle/fulfillmentRightsSchema.ts",
@@ -74,7 +76,7 @@ export function parseSchemaColumns(source) {
       inIndexCallback = true;
       continue;
     }
-    if (/^\);/.test(line)) { table = null; inIndexCallback = false; continue; }
+    if (/^\}?\);/.test(line)) { table = null; inIndexCallback = false; continue; }
     if (inIndexCallback) continue;
     const col = line.match(/^\s{2,}(\w+):\s*(\w+)\(\s*"([^"]+)"/);
     if (col && !INDEX_OR_CONSTRAINT_BUILDERS.has(col[2])) {
@@ -357,12 +359,17 @@ function selftest() {
 
 function main() {
   if (process.argv.includes("--selftest")) { selftest(); return; }
-  const schemaSource = SCHEMA_FILES
+  const schemaFiles = [
+    ...listDrizzleSchemaFiles(REPO_ROOT),
+    ...EXTRA_SCHEMA_FILES,
+  ].map((f) => path.join(REPO_ROOT, f));
+  const schemaSources = schemaFiles
     .filter((f) => fs.existsSync(f))
-    .map((f) => fs.readFileSync(f, "utf8"))
-    .join("\n");
-  const schemaColumns = parseSchemaColumns(schemaSource);
-  const schemaTables = parseSchemaTables(schemaSource);
+    .map((f) => fs.readFileSync(f, "utf8"));
+  const schemaColumns = schemaSources.flatMap((src) => parseSchemaColumns(src));
+  const schemaTables = new Set(
+    schemaSources.flatMap((src) => [...parseSchemaTables(src)]),
+  );
   const files = orderedMigrationFiles().map((f) => fs.readFileSync(f, "utf8"));
   const effective = resolveEffectiveColumns(files);
 

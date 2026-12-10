@@ -19,11 +19,12 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { listDrizzleSchemaFiles } from "./lib/read-drizzle-schema.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
 const SCHEMA_REL_PATHS = [
-  "drizzle/schema.ts",
+  ...listDrizzleSchemaFiles(REPO_ROOT),
   "drizzle/fulfillmentSchema.ts",
   "drizzle/digitalSettlementSchema.ts",
   "drizzle/fulfillmentRightsSchema.ts",

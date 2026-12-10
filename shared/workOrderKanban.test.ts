@@ -8,6 +8,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { readDrizzleSchemaSource } from "../scripts/lib/read-drizzle-schema.mjs";
 import {
   WO_KANBAN_STATES,
   isKanbanStateApplicable,
@@ -22,7 +23,7 @@ const ROOT = join(__dirname, "..");
 
 describe("workOrderKanban", () => {
   it("قيَم الـenum مطابقةٌ لعمود drizzle/schema.ts وSQL هجرة 0292", () => {
-    const schema = readFileSync(join(ROOT, "drizzle/schema.ts"), "utf8");
+    const schema = readDrizzleSchemaSource(ROOT);
     // نلتقط سطر تعريف mysqlEnum("kanbanState", [...]) — أوّل معامل = اسم العمود (لا اسم النوع).
     const match = schema.match(/mysqlEnum\("kanbanState",\s*\[([^\]]+)\]/);
     expect(match, "لم يُعثر على تعريف mysqlEnum(\"kanbanState\") في drizzle/schema.ts").toBeTruthy();

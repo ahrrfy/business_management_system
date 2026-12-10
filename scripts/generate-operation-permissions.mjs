@@ -1,5 +1,5 @@
 /** Canonical operation permissions are generated from mounted tRPC routes, never a guessed matrix. */
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
 import { resolve, dirname, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { execFileSync } from "node:child_process";
@@ -636,11 +636,29 @@ const STUDIO_IMAGE_MANAGER_PATHS = new Set([
 const serviceProofCache = new Map();
 function serviceSource(relativePath) {
   const file = resolve(ROOT, relativePath);
-  if (!serviceProofCache.has(file))
-    serviceProofCache.set(
-      file,
-      existsSync(file) ? readFileSync(file, "utf8") : "",
-    );
+  if (!serviceProofCache.has(file)) {
+    const chunks = [];
+    if (existsSync(file)) chunks.push(readFileSync(file, "utf8"));
+    if (relativePath === "server/services/productStudioService.ts") {
+      const studioDir = resolve(ROOT, "server/services/productStudio");
+      if (existsSync(studioDir)) {
+        const subFiles = readdirSync(studioDir, { withFileTypes: true })
+          .filter(
+            (e) =>
+              e.isFile() &&
+              e.name.endsWith(".ts") &&
+              !e.name.endsWith(".test.ts") &&
+              !e.name.endsWith(".d.ts"),
+          )
+          .map((e) => e.name)
+          .sort((a, b) => a.localeCompare(b));
+        for (const name of subFiles) {
+          chunks.push(readFileSync(resolve(studioDir, name), "utf8"));
+        }
+      }
+    }
+    serviceProofCache.set(file, chunks.join("\n"));
+  }
   return serviceProofCache.get(file);
 }
 export function serviceRoleReviewNeeded(path) {

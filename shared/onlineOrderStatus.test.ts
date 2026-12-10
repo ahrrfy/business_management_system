@@ -1,6 +1,6 @@
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it, expect } from "vitest";
+import { readDrizzleSchemaSource } from "../scripts/lib/read-drizzle-schema.mjs";
 import {
   ONLINE_ORDER_STATUSES,
   ONLINE_ORDER_STATUS_AR,
@@ -23,7 +23,7 @@ import {
  * دون تحديث القاموس المشترك سيُحمِّر هذا الملف تلقائياً — لا حاجة لتذكّرٍ بشريّ.
  */
 function enumFromSchema(): string[] {
-  const src = readFileSync(join(__dirname, "..", "drizzle/schema.ts"), "utf8");
+  const src = readDrizzleSchemaSource(join(__dirname, ".."));
   const m = /mysqlEnum\("orderStatus",\s*\[([^\]]*)\]/.exec(src);
   if (!m) throw new Error("تعذّر إيجاد mysqlEnum(\"orderStatus\") في drizzle/schema.ts");
   return [...m[1].matchAll(/"([A-Z_]+)"/g)].map((x) => x[1]);

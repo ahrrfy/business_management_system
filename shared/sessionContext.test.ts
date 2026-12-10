@@ -17,6 +17,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { readDrizzleSchemaSource } from "../scripts/lib/read-drizzle-schema.mjs";
 // الدالّةُ الخادميّةُ الحيّة نفسها — لا نسخةَ نصّها. سابقةٌ قائمة: shared/priceWaveRule.test.ts
 // يستورد server/services/money. (اختبارٌ فقط ⇒ لا يبلغ حزمةَ المتصفّح.)
 import { canCrossBranches as serverCanCrossBranches } from "../server/lib/branchAuthority";
@@ -578,7 +579,7 @@ describe("derivedAt — طابعٌ يُتحقَّق منه وإلّا لم يش�
 describe("القوائمُ مربوطةٌ بمصدرها لا منسوخةٌ بيد", () => {
   /** الفئاتُ كما يعرّفها المخطّط الحيّ — مصدرُ الحقيقة النهائيّ للعمود. */
   const schemaPriceTiers = (): string[] => {
-    const src = readFileSync(join(ROOT, "drizzle/schema.ts"), "utf8");
+    const src = readDrizzleSchemaSource(ROOT);
     const matches = [
       ...src.matchAll(/mysqlEnum\(\s*"priceTier"\s*,\s*\[([^\]]*)\]/g),
     ].map((m) => [...m[1].matchAll(/"([A-Z_]+)"/g)].map((x) => x[1]));

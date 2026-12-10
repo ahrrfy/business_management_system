@@ -9,6 +9,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { readDrizzleSchemaSource } from "../scripts/lib/read-drizzle-schema.mjs";
 import {
   EXPENSE_APPROVAL_AR,
   EXPENSE_APPROVAL_STATUSES,
@@ -38,7 +39,7 @@ const read = (p: string) => readFileSync(join(ROOT, p), "utf8");
 
 /** قيمُ enum الحيّة من المخطّط — لا نسخةَ يدويّة تشيخ بصمت. */
 function enumFromSchema(name: string): string[] {
-  const src = read("drizzle/schema.ts");
+  const src = readDrizzleSchemaSource(ROOT);
   const m = new RegExp(`mysqlEnum\\("${name}",\\s*\\[([^\\]]*)\\]`).exec(src);
   if (!m)
     throw new Error(`تعذّر إيجاد mysqlEnum("${name}") في drizzle/schema.ts`);
