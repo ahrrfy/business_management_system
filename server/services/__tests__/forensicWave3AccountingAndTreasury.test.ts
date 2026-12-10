@@ -1350,9 +1350,12 @@ describe("Forensic Wave 3 — Deep Accounting, Balance Sheet, Treasury Reversals
       const { voucherFinancialEffect } = await import(
         "../reports/financialActivity"
       );
-      const { createPostingIntent, creditLine, debitLine } = await import(
-        "../accounting/postingEngine"
-      );
+      const {
+        createPostingIntent,
+        createPostingIntentEvidence,
+        creditLine,
+        debitLine,
+      } = await import("../accounting/postingEngine");
       const { money } = await import("../money");
 
       const baseRow = {
@@ -1424,15 +1427,20 @@ describe("Forensic Wave 3 — Deep Accounting, Balance Sheet, Treasury Reversals
           roleCredits: { CASH: lossAmt },
         },
       );
+      const lossEvidence = createPostingIntentEvidence(lossIntent, {
+        amount: "5000.00",
+        roleDebits: { LOSSES: lossAmt },
+        roleCredits: { CASH: lossAmt },
+      });
       expect(
         voucherFinancialEffect({
           ...baseRow,
           entryType: "PAYMENT_OUT",
           amount: "5000.00",
           cost: "5000.00",
-          postingProfile: "PAYMENT_OUT_EXPENSE",
-          postingIntentJson: lossIntent.canonicalJson,
-          postingIntentHash: lossIntent.hash,
+          postingProfile: lossEvidence.postingProfile,
+          postingIntentJson: lossEvidence.postingIntentJson,
+          postingIntentHash: lossEvidence.postingIntentHash,
           referenceNumber: "SV-42",
           dedupeKey: "SHIFT_VARIANCE_SHORTAGE:42",
           employeeAdvance: 0,

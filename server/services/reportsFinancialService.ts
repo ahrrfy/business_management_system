@@ -2693,87 +2693,84 @@ export async function getFinancialPosition(
   const grniNet = money(grniRow?.balance ?? 0);
   const grniLiability = grniNet.gt(0) ? grniNet : money(0);
 
-  // المصاريف والأصول المستحقة غير المسددة (ACCRUED_EXPENSES، مع استثناء متعهدي fulfillment المحسوبين في fulfillmentPayeeLiability)
-  const accruedExpensesRow = usePayrollCycleJournal
-    ? (rowsOf(
-        await db.execute(sql`
-        SELECT CAST(COALESCE(SUM(jl.credit - jl.debit), 0) AS CHAR) AS balance
-        FROM journalLines jl
-        INNER JOIN journalEntries je ON je.id = jl.journalId
-        LEFT JOIN accountingEntries ae_src ON ae_src.id = je.entryId
-        WHERE je.status = 'POSTED'
-          AND je.cycleId = ${payrollMode!.cycleId!}
-          AND jl.role = 'ACCRUED_EXPENSES'
+  // المصاريف والأصول المستحقة غير المسددة (ACCRUED_EXPENSES، مع استثناء متعهدي fulfillment المحسوبين في fulfillmentPayeeLiability
+  // وعدم جمع قيد SHADOW_OPENING_V1 الإجمالي الذي يدمج مستحقات fulfillment الافتتاحية معها)
+  const accruedExpensesRow = rowsOf(
+    await db.execute(sql`
+      SELECT CAST(COALESCE(SUM(accrued_event.delta), 0) AS CHAR) AS balance
+      FROM (
+        SELECT ae.branchId AS branchId, ae.entryDate AS entryDate,
+          intent_line.credit - intent_line.debit AS delta
+        FROM accountingEntries ae
+        JOIN JSON_TABLE(
+          ae.postingIntentJson,
+          '$.lines[*]' COLUMNS (
+            role_name VARCHAR(64) PATH '$.role',
+            debit DECIMAL(15,2) PATH '$.debit',
+            credit DECIMAL(15,2) PATH '$.credit'
+          )
+        ) AS intent_line
+        WHERE ae.postingIntentJson IS NOT NULL
+          AND intent_line.role_name = 'ACCRUED_EXPENSES'
           AND (
-            ae_src.dedupeKey IS NULL
+            ae.dedupeKey IS NULL
             OR (
-              ae_src.dedupeKey NOT LIKE 'FULFILLMENT_CHARGE_COST:%'
-              AND ae_src.dedupeKey NOT LIKE 'FULFILLMENT_CHARGE_PAYEE:R:%'
+              ae.dedupeKey NOT LIKE 'FULFILLMENT_CHARGE_COST:%'
+              AND ae.dedupeKey NOT LIKE 'FULFILLMENT_CHARGE_PAYEE:R:%'
             )
           )
-          ${bId ? sql`AND je.branchId = ${bId}` : sql``}
-          ${asOf ? sql`AND je.entryDate <= ${asOf}` : sql``}
-      `),
-      )[0] as { balance?: string } | undefined)
-    : (rowsOf(
-        await db.execute(sql`
-        SELECT CAST(COALESCE(SUM(accrued_event.delta), 0) AS CHAR) AS balance
-        FROM (
-          SELECT ae.branchId AS branchId, ae.entryDate AS entryDate,
-            intent_line.credit - intent_line.debit AS delta
-          FROM accountingEntries ae
-          JOIN JSON_TABLE(
-            ae.postingIntentJson,
-            '$.lines[*]' COLUMNS (
-              role_name VARCHAR(64) PATH '$.role',
-              debit DECIMAL(15,2) PATH '$.debit',
-              credit DECIMAL(15,2) PATH '$.credit'
-            )
-          ) AS intent_line
-          WHERE ae.postingIntentJson IS NOT NULL
-            AND intent_line.role_name = 'ACCRUED_EXPENSES'
-            AND (
-              ae.dedupeKey IS NULL
-              OR (
-                ae.dedupeKey NOT LIKE 'FULFILLMENT_CHARGE_COST:%'
-                AND ae.dedupeKey NOT LIKE 'FULFILLMENT_CHARGE_PAYEE:R:%'
-              )
-            )
-            ${bId ? sql`AND ae.branchId = ${bId}` : sql``}
-            ${asOf ? sql`AND ae.entryDate <= ${asOf}` : sql``}
+          ${bId ? sql`AND ae.branchId = ${bId}` : sql``}
+          ${asOf ? sql`AND ae.entryDate <= ${asOf}` : sql``}
 
-          UNION ALL
+        UNION ALL
 
-          SELECT ao.branchId AS branchId,
-            COALESCE(ae.entryDate, DATE(aoe.createdAt)) AS entryDate,
-            CASE
-              WHEN aoe.eventType IN ('RECOGNIZED', 'SETTLEMENT_REVERSED') THEN aoe.amount
-              WHEN aoe.eventType IN ('PAYMENT_SETTLED', 'RECOGNITION_REVERSED') THEN -aoe.amount
-              ELSE 0
-            END AS delta
-          FROM accrualObligationEvents aoe
-          INNER JOIN accrualObligations ao ON ao.id = aoe.obligationId
-          LEFT JOIN accountingEntries ae ON ae.id = aoe.accountingEntryId
-          WHERE ao.kind <> 'ASSET_ACQUISITION_SUPPLIER'
-            AND (ae.id IS NULL OR ae.postingIntentJson IS NULL)
-            ${bId ? sql`AND ao.branchId = ${bId}` : sql``}
-            ${asOf ? sql`AND COALESCE(ae.entryDate, DATE(aoe.createdAt)) <= ${asOf}` : sql``}
+        SELECT ao.branchId AS branchId,
+          COALESCE(ae.entryDate, DATE(aoe.createdAt)) AS entryDate,
+          CASE
+            WHEN aoe.eventType IN ('RECOGNIZED', 'SETTLEMENT_REVERSED') THEN aoe.amount
+            WHEN aoe.eventType IN ('PAYMENT_SETTLED', 'RECOGNITION_REVERSED') THEN -aoe.amount
+            ELSE 0
+          END AS delta
+        FROM accrualObligationEvents aoe
+        INNER JOIN accrualObligations ao ON ao.id = aoe.obligationId
+        LEFT JOIN accountingEntries ae ON ae.id = aoe.accountingEntryId
+        WHERE ao.kind <> 'ASSET_ACQUISITION_SUPPLIER'
+          AND (ae.id IS NULL OR ae.postingIntentJson IS NULL)
+          ${bId ? sql`AND ao.branchId = ${bId}` : sql``}
+          ${asOf ? sql`AND COALESCE(ae.entryDate, DATE(aoe.createdAt)) <= ${asOf}` : sql``}
 
-          UNION ALL
+        UNION ALL
 
-          SELECT ae.branchId AS branchId, ae.entryDate AS entryDate, ae.amount AS delta
-          FROM accountingEntries ae
-          WHERE ae.postingIntentJson IS NULL
-            AND ae.entryType = 'ADJUST'
-            AND (
-              ae.dedupeKey LIKE 'PURCHASE_CHARGE_POST:%'
-              OR ae.dedupeKey LIKE 'PURCHASE_CHARGE_REVERSAL:%'
-            )
-            ${bId ? sql`AND ae.branchId = ${bId}` : sql``}
-            ${asOf ? sql`AND ae.entryDate <= ${asOf}` : sql``}
-        ) accrued_event
-      `),
-      )[0] as { balance?: string } | undefined);
+        SELECT ae.branchId AS branchId, ae.entryDate AS entryDate, ae.amount AS delta
+        FROM accountingEntries ae
+        WHERE ae.postingIntentJson IS NULL
+          AND ae.entryType = 'ADJUST'
+          AND (
+            ae.dedupeKey LIKE 'PURCHASE_CHARGE_POST:%'
+            OR ae.dedupeKey LIKE 'PURCHASE_CHARGE_REVERSAL:%'
+          )
+          ${bId ? sql`AND ae.branchId = ${bId}` : sql``}
+          ${asOf ? sql`AND ae.entryDate <= ${asOf}` : sql``}
+
+        ${
+          usePayrollCycleJournal
+            ? sql`UNION ALL
+        SELECT COALESCE(jl.branchId, je.branchId) AS branchId,
+          je.entryDate AS entryDate,
+          jl.credit - jl.debit AS delta
+        FROM journalLines jl
+        INNER JOIN journalEntries je ON je.id = jl.journalId
+        WHERE je.status = 'POSTED'
+          AND je.cycleId = ${payrollMode!.cycleId!}
+          AND je.postingProfile = 'MANUAL_JOURNAL'
+          AND jl.role = 'ACCRUED_EXPENSES'
+          ${bId ? sql`AND COALESCE(jl.branchId, je.branchId) = ${bId}` : sql``}
+          ${asOf ? sql`AND je.entryDate <= ${asOf}` : sql``}`
+            : sql``
+        }
+      ) accrued_event
+    `),
+  )[0] as { balance?: string } | undefined;
   const accruedExpensesNet = money(accruedExpensesRow?.balance ?? 0);
   const accruedExpensesLiability = accruedExpensesNet.gt(0)
     ? accruedExpensesNet

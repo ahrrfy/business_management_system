@@ -426,11 +426,11 @@ export async function purgeExpiredUnattachedCustomizationAssets(options?: {
         )
         .for("update")
         .limit(1);
-      if (!locked) return;
-      if (isImageStoreOperational()) {
-        await getImageStore()
-          .delete(locked.assetKey)
-          .catch(() => {});
+      if (!locked || !isImageStoreOperational()) return;
+      try {
+        await getImageStore().delete(locked.assetKey);
+      } catch {
+        return;
       }
       await tx
         .delete(storefrontCustomizationAssets)
