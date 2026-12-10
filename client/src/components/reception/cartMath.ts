@@ -1,4 +1,4 @@
-import { paymentMethodLabels } from "@shared/terms";
+import { paymentMethodLabels, PRICE_TIER_LABELS } from "@shared/terms";
 import type { InvoiceExtraChargesSummary } from "@shared/checkoutCharges";
 import type { RecipeLineSelectionWithMeta } from "@shared/recipeVariantSelection";
 import type { CustomizationData } from "@/components/CustomizationDialog";
@@ -34,7 +34,7 @@ export type LastSaleSummary = {
 };
 export const PAY_METHOD_LABEL: Record<PayMethod, string> = paymentMethodLabels(["CASH", "CARD", "TRANSFER", "WALLET", "TELECOM"] as const);
 export type Tier = "RETAIL" | "WHOLESALE" | "GOVERNMENT";
-export const TIER_LABEL: Record<Tier, string> = { RETAIL: "مفرد", WHOLESALE: "جملة", GOVERNMENT: "حكومي" };
+export const TIER_LABEL: Record<Tier, string> = PRICE_TIER_LABELS;
 
 export type CartLine = {
   key: string; // معرّف فريد للسطر (للأصناف المخصّصة المتعدّدة من نفس المنتج)

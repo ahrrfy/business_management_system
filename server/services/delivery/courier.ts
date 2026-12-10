@@ -16,7 +16,6 @@ import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
 // (أو الكاشير على الهاتف معه)، فلا مجال لرسالةٍ تصف الحالة وتقف. كلُّ رفضٍ رقميّ يذكر
 // **الرقمين والفرق واتّجاهه**، وكلُّ رفضٍ حالة يذكر **الحالة القائمة والخطوة الناقصة باسم زرّها
 // في شاشة «توصيلاتي»** («قبول الطلب» ⇐ «استلمت الطرد» ⇐ «خرج للتوصيل» ⇐ «تم التسليم»).
-import { timingSafeEqual } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
 import { assertNotReturnDeclared, declareConsignmentReturn } from "./declaredReturn";
@@ -27,7 +26,7 @@ import {
   shipmentCurrentPartyMembers,
 } from "./shipments";
 import { allocateProportionally } from "./remittance";
-import { computeOrderDeliveryOtp } from "../onlineOrderService";
+import { verifyOrderDeliveryOtp } from "../onlineOrderService";
 import Decimal from "decimal.js";
 import {
   assignedGoodsCodDue,
@@ -617,10 +616,7 @@ function assertVerifiedHandshakeOtp(
       }),
     });
   }
-  const expectedOtp = computeOrderDeliveryOtp(order.orderNumber, order.createdAt);
-  const cleanBuf = Buffer.from(clean, "utf8");
-  const expectedBuf = Buffer.from(expectedOtp, "utf8");
-  if (cleanBuf.length !== expectedBuf.length || !timingSafeEqual(cleanBuf, expectedBuf)) {
+  if (!verifyOrderDeliveryOtp(order.orderNumber, order.createdAt, clean)) {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: appErrorMessage({

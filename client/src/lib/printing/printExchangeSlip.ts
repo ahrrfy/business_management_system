@@ -16,8 +16,27 @@ import {
 } from "./docHtml";
 import { BRAND, openPrintWindow } from "./brand";
 import { qrCodeSvg } from "./qr";
-import { D, fmtAr } from "@/lib/money";
+import { D } from "@/lib/money";
 import { resolveDocBarcode } from "./printTemplatesV2";
+
+function toLatinDigits(s: string): string {
+  return s.replace(/[٠-٩]/g, (ch) => String(ch.charCodeAt(0) - 0x0660));
+}
+
+function fmtExchangeMoneyLtr(v: string | number): string {
+  const dec = D(v);
+  const absFormatted = toLatinDigits(
+    dec
+      .abs()
+      .toDecimalPlaces(2)
+      .toNumber()
+      .toLocaleString("ar-IQ-u-nu-latn", { maximumFractionDigits: 2 }),
+  );
+  if (dec.isNegative() && !dec.isZero()) {
+    return `\u2066−${absFormatted}\u2069`;
+  }
+  return absFormatted;
+}
 
 export type ExchangeSlipType = "DEPOSIT" | "WITHDRAW" | "FX_BUY" | "SETTLE" | "OPENING";
 export type ExchangeSlipStatus = "ACTIVE" | "REVERSED" | "PENDING_APPROVAL";
@@ -77,36 +96,36 @@ function detailFields(d: ExchangeSlipData): { label: string; value: string }[] {
   const f: { label: string; value: string }[] = [];
   const lbl = AMOUNT_LABEL[d.type];
   if (d.supplierName) f.push({ label: "المورّد", value: d.supplierName });
-  if (d.voucherNumber) f.push({ label: "سند الصرف المرتبط", value: d.voucherNumber });
-  if (!D(d.iqdAmount).isZero()) f.push({ label: lbl.iqd, value: `${fmtAr(d.iqdAmount)} د.ع` });
-  if (!D(d.usdAmount).isZero()) f.push({ label: lbl.usd, value: `${fmtAr(d.usdAmount)} $` });
-  if (d.exchangeRate && D(d.exchangeRate).gt(0)) f.push({ label: "سعر الصرف", value: fmtAr(d.exchangeRate) });
+  if (d.voucherNumber) f.push({ label: "سند الصرف المرتبط", value: toLatinDigits(d.voucherNumber) });
+  if (!D(d.iqdAmount).isZero()) f.push({ label: lbl.iqd, value: `${fmtExchangeMoneyLtr(d.iqdAmount)} د.ع` });
+  if (!D(d.usdAmount).isZero()) f.push({ label: lbl.usd, value: `${fmtExchangeMoneyLtr(d.usdAmount)} $` });
+  if (d.exchangeRate && D(d.exchangeRate).gt(0)) f.push({ label: "سعر الصرف", value: fmtExchangeMoneyLtr(d.exchangeRate) });
   if (d.commission && D(d.commission).gt(0)) {
-    f.push({ label: "العمولة", value: `${fmtAr(d.commission)} ${d.currency === "USD" ? "$" : "د.ع"}` });
+    f.push({ label: "العمولة", value: `${fmtExchangeMoneyLtr(d.commission)} ${d.currency === "USD" ? "$" : "د.ع"}` });
   }
   if (d.fxDiff && !D(d.fxDiff).isZero()) {
     const gain = D(d.fxDiff).isPositive();
-    f.push({ label: gain ? "مكسب صرف محقَّق" : "خسارة صرف محقَّقة", value: `${fmtAr(D(d.fxDiff).abs().toFixed(2))} د.ع` });
+    f.push({ label: gain ? "مكسب صرف محقَّق" : "خسارة صرف محقَّقة", value: `${fmtExchangeMoneyLtr(d.fxDiff)} د.ع` });
   }
   if (d.notes) f.push({ label: "ملاحظات", value: d.notes });
   if (d.createdByName) f.push({ label: "المُنشئ", value: d.createdByName });
   if (d.printedByName) f.push({ label: "طالب الطباعة", value: d.printedByName });
-  if (d.printRequestedAt) f.push({ label: "وقت طلب الطباعة", value: d.printRequestedAt });
+  if (d.printRequestedAt) f.push({ label: "وقت طلب الطباعة", value: toLatinDigits(d.printRequestedAt) });
   return f;
 }
 
 /** طباعة سند العملية الحرارية (٨٠مم) — تمرّ بـprintDoc لتستفيد من سلسلة الأولوية الكاملة. */
 export async function printExchangeSlipReceipt(d: ExchangeSlipData): Promise<{ via: "server" | "thermal" | "browser" }> {
   const st = STATUS_META[d.status];
-  const meta: string[] = [`رقم العملية: ${d.txnNumber}`, `التاريخ: ${d.createdAt}`];
+  const meta: string[] = [`رقم العملية: ${toLatinDigits(d.txnNumber)}`, `التاريخ: ${toLatinDigits(d.createdAt)}`];
   if (d.branchName) meta.push(`الفرع: ${d.branchName}`);
-  meta.push(`الصيرفة: ${d.houseName}${d.housePhone ? ` — ${d.housePhone}` : ""}`);
+  meta.push(`الصيرفة: ${d.houseName}${d.housePhone ? ` — ${toLatinDigits(d.housePhone)}` : ""}`);
   for (const f of detailFields(d)) meta.push(`${f.label}: ${f.value}`);
   meta.push(`الحالة: ${st.label}`);
 
   const totals: { label: string; value: string }[] = [
-    { label: "الرصيد بعد العملية (دينار)", value: fmtAr(d.balanceIqdAfter) },
-    { label: "الرصيد بعد العملية (دولار)", value: `${fmtAr(d.balanceUsdAfter)} $` },
+    { label: "الرصيد بعد العملية (دينار)", value: fmtExchangeMoneyLtr(d.balanceIqdAfter) },
+    { label: "الرصيد بعد العملية (دولار)", value: `${fmtExchangeMoneyLtr(d.balanceUsdAfter)} $` },
   ];
 
   return printDoc({
@@ -126,8 +145,8 @@ export async function printExchangeSlipA4(d: ExchangeSlipData): Promise<boolean>
   const header = pageHeader({
     title: `سند صيرفة — ${TYPE_LABEL[d.type]}`,
     fields: [
-      { label: "رقم العملية", value: d.txnNumber },
-      { label: "التاريخ", value: d.createdAt },
+      { label: "رقم العملية", value: toLatinDigits(d.txnNumber) },
+      { label: "التاريخ", value: toLatinDigits(d.createdAt) },
       ...(d.branchName ? [{ label: "الفرع", value: d.branchName }] : []),
     ],
     badge: { label: st.label, color: st.color },
@@ -140,9 +159,9 @@ export async function printExchangeSlipA4(d: ExchangeSlipData): Promise<boolean>
       variant: "green",
       fields: [
         { label: "الاسم", value: d.houseName },
-        ...(d.housePhone ? [{ label: "الهاتف", value: d.housePhone }] : []),
-        { label: "الرصيد بعد العملية (دينار)", value: `${fmtAr(d.balanceIqdAfter)} د.ع` },
-        { label: "الرصيد بعد العملية (دولار)", value: `${fmtAr(d.balanceUsdAfter)} $` },
+        ...(d.housePhone ? [{ label: "الهاتف", value: toLatinDigits(d.housePhone) }] : []),
+        { label: "الرصيد بعد العملية (دينار)", value: `${fmtExchangeMoneyLtr(d.balanceIqdAfter)} د.ع` },
+        { label: "الرصيد بعد العملية (دولار)", value: `${fmtExchangeMoneyLtr(d.balanceUsdAfter)} $` },
       ],
     },
     {

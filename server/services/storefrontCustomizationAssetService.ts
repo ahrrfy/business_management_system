@@ -24,8 +24,74 @@ import { requireDb, withTx } from "./tx";
 export const MAX_CUSTOMIZATION_ASSET_BYTES = 2 * 1024 * 1024;
 export const MAX_CUSTOMIZATION_BASE64_CHARS = 2_800_000;
 const MAX_CUSTOMIZATION_IMAGE_DIMENSION = 4096;
-const ORPHAN_ASSET_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-const DEFAULT_CUSTOMIZATION_ORPHAN_WINDOW_MAX = 120;
+export const ORPHAN_ASSET_TTL_MS = 24 * 60 * 60 * 1000;
+export const CUSTOMIZATION_ORPHAN_QUOTA_WINDOW_MS = 15 * 60 * 1000;
+export const DEFAULT_CUSTOMIZATION_PER_IP_ORPHAN_MAX = 15;
+export const DEFAULT_CUSTOMIZATION_GLOBAL_ORPHAN_WINDOW_MAX = 2_000;
+const MAX_TRACKED_UPLOAD_IP_BUCKETS = 10_000;
+
+const perIpOrphanUploadTimestamps = new Map<string, number[]>();
+
+function normalizeQuotaIpKey(rawIp?: string | null): string | null {
+  const trimmed = rawIp?.trim().toLowerCase() ?? "";
+  if (!trimmed) return null;
+  const unwrapped = trimmed.startsWith("::ffff:") ? trimmed.slice(7) : trimmed;
+  return unwrapped || null;
+}
+
+export function __resetCustomizationUploadQuotaForTests(): void {
+  perIpOrphanUploadTimestamps.clear();
+}
+
+export function assertCustomizationUploadIpQuota(
+  requestedIp?: string | null,
+  options?: { nowMs?: number; record?: boolean; maxPerIp?: number },
+): void {
+  const ipKey = normalizeQuotaIpKey(requestedIp);
+  if (!ipKey) return;
+  const maxPerIp = Number(
+    options?.maxPerIp ??
+      process.env.STOREFRONT_CUSTOMIZATION_PER_IP_ORPHAN_MAX ??
+      DEFAULT_CUSTOMIZATION_PER_IP_ORPHAN_MAX,
+  );
+  if (!Number.isFinite(maxPerIp) || maxPerIp <= 0) return;
+
+  const nowMs = options?.nowMs ?? Date.now();
+  const cutoffMs = nowMs - CUSTOMIZATION_ORPHAN_QUOTA_WINDOW_MS;
+  const existing = (perIpOrphanUploadTimestamps.get(ipKey) ?? []).filter((ts) => ts > cutoffMs);
+
+  if (existing.length >= maxPerIp) {
+    perIpOrphanUploadTimestamps.set(ipKey, existing);
+    throw new TRPCError({
+      code: "TOO_MANY_REQUESTS",
+      message: appErrorMessage({
+        what: "تعذّر رفع مرفق التخصيص حالياً",
+        why: "تم تجاوز الحدّ المؤقت لرفع المرفقات قيد الإعداد من هذا الاتصال",
+        doThis: "انتظر بضع دقائق أو أكمل إرسال طلبك الحالي ثم أعد المحاولة",
+      }),
+    });
+  }
+
+  if (options?.record !== false) {
+    existing.push(nowMs);
+    if (!perIpOrphanUploadTimestamps.has(ipKey) && perIpOrphanUploadTimestamps.size >= MAX_TRACKED_UPLOAD_IP_BUCKETS) {
+      for (const [k, list] of Array.from(perIpOrphanUploadTimestamps.entries())) {
+        const active = list.filter((ts) => ts > cutoffMs);
+        if (active.length === 0) perIpOrphanUploadTimestamps.delete(k);
+        else perIpOrphanUploadTimestamps.set(k, active);
+      }
+      if (perIpOrphanUploadTimestamps.size >= MAX_TRACKED_UPLOAD_IP_BUCKETS) {
+        const oldestKey = perIpOrphanUploadTimestamps.keys().next().value;
+        if (oldestKey !== undefined) perIpOrphanUploadTimestamps.delete(oldestKey);
+      }
+    }
+    perIpOrphanUploadTimestamps.set(ipKey, existing);
+  } else if (existing.length > 0) {
+    perIpOrphanUploadTimestamps.set(ipKey, existing);
+  } else {
+    perIpOrphanUploadTimestamps.delete(ipKey);
+  }
+}
 
 const STRICT_BASE64_RE =
   /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
@@ -38,6 +104,7 @@ export type UploadCustomizationAssetInput = {
   kind: CustomizationAssetKind;
   mimeType: CustomizationAssetMime;
   dataBase64: string;
+  requestedIp?: string | null;
 };
 
 export type UploadedCustomizationAssetResult = {
@@ -227,9 +294,11 @@ export async function uploadStorefrontCustomizationAsset(
       }).catch(() => {});
     }
 
+    assertCustomizationUploadIpQuota(input.requestedIp, { record: false });
+
     const orphanWindowMax = Number(
       process.env.STOREFRONT_CUSTOMIZATION_ORPHAN_WINDOW_MAX ??
-        Math.max(DEFAULT_CUSTOMIZATION_ORPHAN_WINDOW_MAX, 300),
+        DEFAULT_CUSTOMIZATION_GLOBAL_ORPHAN_WINDOW_MAX,
     );
     if (Number.isFinite(orphanWindowMax) && orphanWindowMax > 0) {
       const [recentOrphans] = await db
@@ -253,6 +322,8 @@ export async function uploadStorefrontCustomizationAsset(
         });
       }
     }
+
+    assertCustomizationUploadIpQuota(input.requestedIp, { record: true });
   }
 
   // المرحلة ١ (حجز انتقالي رتيب قبل الكتابة في المخزن):
@@ -315,6 +386,65 @@ export async function uploadStorefrontCustomizationAsset(
     mimeType: input.mimeType,
     byteLength: bytes.length,
   };
+}
+
+/**
+ * كناسة دورية آمنة للمرفقات اليتيمة غير المربوطة بأي طلب بعد انتهاء صلاحيتها (24 ساعة + هامش أمان 5 دقائق).
+ * تقفل كل صف مرشح بـ`FOR UPDATE` للتأكد من عدم ربطه بطلب (`expiresAt IS NULL`) بالتوازي قبل حذف الملف والصف.
+ */
+export async function purgeExpiredUnattachedCustomizationAssets(options?: {
+  batchSize?: number;
+}): Promise<{ purged: number }> {
+  const batchSize = Math.min(Math.max(Math.trunc(options?.batchSize ?? 50), 1), 250);
+  const db = requireDb();
+  const candidates = await db
+    .select({ id: storefrontCustomizationAssets.id })
+    .from(storefrontCustomizationAssets)
+    .where(
+      and(
+        isNotNull(storefrontCustomizationAssets.expiresAt),
+        sql`${storefrontCustomizationAssets.expiresAt} < DATE_SUB(NOW(), INTERVAL 5 MINUTE)`,
+      ),
+    )
+    .limit(batchSize);
+
+  let purged = 0;
+  for (const candidate of candidates) {
+    await withTx(async (tx) => {
+      const [locked] = await tx
+        .select({
+          id: storefrontCustomizationAssets.id,
+          assetKey: storefrontCustomizationAssets.assetKey,
+        })
+        .from(storefrontCustomizationAssets)
+        .where(
+          and(
+            eq(storefrontCustomizationAssets.id, candidate.id),
+            isNotNull(storefrontCustomizationAssets.expiresAt),
+            sql`${storefrontCustomizationAssets.expiresAt} < DATE_SUB(NOW(), INTERVAL 5 MINUTE)`,
+          ),
+        )
+        .for("update")
+        .limit(1);
+      if (!locked || !isImageStoreOperational()) return;
+      try {
+        await getImageStore().delete(locked.assetKey);
+      } catch {
+        return;
+      }
+      await tx
+        .delete(storefrontCustomizationAssets)
+        .where(
+          and(
+            eq(storefrontCustomizationAssets.id, locked.id),
+            isNotNull(storefrontCustomizationAssets.expiresAt),
+            sql`${storefrontCustomizationAssets.expiresAt} < DATE_SUB(NOW(), INTERVAL 5 MINUTE)`,
+          ),
+        );
+      purged += 1;
+    }).catch(() => {});
+  }
+  return { purged };
 }
 
 export async function findStorefrontCustomizationAssetForStaff(

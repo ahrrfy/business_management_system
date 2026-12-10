@@ -80,7 +80,7 @@ describe("Adversarial Empirical Stress-Testing: Milestone 3 Hub & Attribution", 
       expect(cartPanelSource).toContain("الكاشير مباشرة (بدون بائع صالة مستقل)");
       expect(cartPanelSource).toContain("بحث باسم بائع الصالة أو المسمى");
       expect(cartPanelSource).toContain("trpc.employees.posSalesReps.useQuery");
-      expect(cartPanelSource).toContain("اختيار بائع صالة العرض (Sales Rep Attribution)");
+      expect(cartPanelSource).toContain("اختيار بائع صالة العرض (نسب المبيعات للمندوب)");
     });
   });
 

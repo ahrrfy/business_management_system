@@ -965,7 +965,7 @@ function OnlineDeliveryModal({
           <label className="mb-1.5 flex items-center justify-between text-xs font-bold text-foreground">
             <span className="flex items-center gap-1">
               <KeyRound aria-hidden className="size-3.5 text-primary" />
-              رمز تسليم العميل (PIN)
+              رمز استلام الطلب
             </span>
             <span className="text-[11px] font-semibold text-destructive">(الزامي - 4 ارقام)</span>
           </label>

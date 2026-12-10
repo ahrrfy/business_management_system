@@ -122,7 +122,8 @@ function balanceSnapshotPrintHtml(input: {
   });
   const afterVal = input.after != null ? dMoney(input.after) : dMoney(snap.after);
   const afterAbs = fmtIQD(afterVal.abs().toFixed(2));
-  const afterDir = balanceDirectionLabel(input.partyType, afterVal);
+  const afterDir = afterVal.abs().lt('0.01') ? 'خالص' : balanceDirectionLabel(input.partyType, afterVal);
+  const beforeDir = dMoney(snap.before).abs().lt('0.01') ? 'خالص' : snap.beforeDirectionLabel;
   const debitD = dMoney(snap.debit);
   const creditD = dMoney(snap.credit);
   const deltaD = dMoney(input.after != null ? afterVal.minus(dMoney(snap.before)) : snap.delta);
@@ -134,7 +135,7 @@ function balanceSnapshotPrintHtml(input: {
     <div style="text-align:center">
       <div style="font-size:9px;color:${B.textFaint};font-weight:700">الرصيد قبل الحركة</div>
       <div style="font-size:12px;font-weight:800;color:#000;direction:ltr;unicode-bidi:isolate;font-variant-numeric:tabular-nums">${esc(fmtIQD(snap.beforeAbs))} ${esc(unit)}</div>
-      <div style="font-size:9.5px;color:${B.textFaint};font-weight:700">${esc(snap.beforeDirectionLabel)}</div>
+      <div style="font-size:9.5px;color:${B.textFaint};font-weight:700">${esc(beforeDir)}</div>
     </div>
     <div style="text-align:center;border-inline:1px dashed ${B.border};padding-inline:6px">
       <div style="font-size:9px;color:${B.textFaint};font-weight:700">${esc(effectKind)}</div>
@@ -374,19 +375,19 @@ export function buildSalesInvoiceV2Body(d: SalesInvoiceV2Data): string {
   const cols: DocTableCol[] = showBarcode
     ? [
         { key: 'name', label: 'المنتج' },
-        { key: 'unit', label: 'الوحدة', width: 50 },
-        { key: 'qty',  label: 'الكمية', width: 48 },
-        { key: 'price', label: 'السعر', width: 70 },
+        { key: 'unit', label: 'الوحدة', width: 52 },
+        { key: 'qty',  label: 'الكمية', width: 50 },
+        { key: 'price', label: 'السعر', width: 96 },
         { key: 'barcode', label: 'الباركود', width: 115, rawHtml: true },
-        { key: 'total', label: 'الإجمالي', width: 84, emphasize: true },
+        { key: 'total', label: 'الإجمالي', width: 108, emphasize: true },
       ]
     : [
         { key: 'name', label: 'المنتج' },
-        { key: 'unit', label: 'الوحدة', width: 58 },
+        { key: 'unit', label: 'الوحدة', width: 56 },
         { key: 'qty',  label: 'الكمية', width: 52 },
-        { key: 'price', label: 'السعر', width: 74 },
-        { key: 'tax', label: 'الضريبة', width: 62, color: B.orange },
-        { key: 'total', label: 'الإجمالي', width: 88, emphasize: true },
+        { key: 'price', label: 'السعر', width: 98 },
+        { key: 'tax', label: 'الضريبة', width: 76, color: B.orange },
+        { key: 'total', label: 'الإجمالي', width: 110, emphasize: true },
       ];
   const rows = d.items.map((it) => {
     const baseLabel = it.isGift ? `${it.productName} (هدية)` : it.productName;
@@ -404,12 +405,22 @@ export function buildSalesInvoiceV2Body(d: SalesInvoiceV2Data): string {
   const table = docTableV2(cols, rows);
   const promoBanner = renderA4PromoBannerHtml(d.promoSummary, fmtIQD, isDeadInvoice(d.status));
 
-  const totals = salesInvoiceTotals(d, fmtIQD, taxLabel);
+  // إلغاء تكرار رصيد العميل داخل totalsBox حتى يظهر مرة واحدة فقط في ملخص الرصيد الموحد بجانب الإجماليات
+  const totals = salesInvoiceTotals(
+    {
+      ...d,
+      customerBalance: null,
+      customerBalanceBefore: null,
+      customerBalanceAfter: null,
+    },
+    fmtIQD,
+    taxLabel,
+  ).replace('margin-top:10px', 'margin-top:0');
 
   let balanceStrip = '';
-  if (d.customerBalanceBefore != null && d.customerBalanceAfter != null) {
-    const beforeD = dMoney(d.customerBalanceBefore);
-    const afterD = dMoney(d.customerBalanceAfter);
+  if (amounts.balanceAfter != null) {
+    const beforeD = dMoney(amounts.balanceBefore ?? 0);
+    const afterD = dMoney(amounts.balanceAfter);
     const diffD = afterD.minus(beforeD);
     balanceStrip = balanceSnapshotPrintHtml({
       partyType: 'CUSTOMER',
@@ -417,22 +428,36 @@ export function buildSalesInvoiceV2Body(d: SalesInvoiceV2Data): string {
       after: afterD.toFixed(2),
       debit: diffD.gt(0) ? diffD.toFixed(2) : '0',
       credit: diffD.lt(0) ? diffD.abs().toFixed(2) : '0',
-    });
+    }).replace('margin-top:10px;', 'margin-top:0;');
   }
 
-  const tafqit = tafqitLine(formatArabicMoneyWords(extra.combinedCurrentTotal));
+  const tafqit = tafqitLine(formatArabicMoneyWords(extra.combinedCurrentTotal)).replace(
+    'margin-top:8px;',
+    'margin-top:0;',
+  );
 
   const sig = signaturesBlock({
     qrSvg: d.qrSvg ?? null,
     qrCaption: d.qrCaption ?? 'امسح للتحقق من مطابقة بيانات الفاتورة',
     items: [
-      { kind: 'sig', label: 'توقيع المستلم' },
-      { kind: 'stamp' },
-      { kind: 'sig', label: 'المفوّض بالبيع' },
+      { kind: 'sig', label: 'توقيع المستلم', width: 102 },
+      { kind: 'stamp', width: 44 },
+      { kind: 'sig', label: 'المفوّض بالبيع', width: 102 },
     ],
   });
 
-  return `${pageBodyOpen()}${header}${cards}${table}${promoBanner}${totals}${balanceStrip}${tafqit}${sig}${pageBodyClose()}${pageFooter(d.settings, { rightText: `REF ${d.invoiceNumber}` })}`;
+  const footerGrid = `<div data-a4-footer-grid style="display:grid;grid-template-columns:minmax(0,1fr) 294px;gap:14px;align-items:start;margin-top:10px;page-break-inside:avoid;break-inside:avoid">
+    <div data-a4-footer-meta style="display:flex;flex-direction:column;gap:8px;min-width:0">
+      ${tafqit}
+      ${balanceStrip}
+      ${sig}
+    </div>
+    <div data-a4-footer-totals style="min-width:0">
+      ${totals}
+    </div>
+  </div>`;
+
+  return `${pageBodyOpen()}${header}${cards}${table}${promoBanner}${footerGrid}${pageBodyClose()}${pageFooter(d.settings, { rightText: `REF ${d.invoiceNumber}` })}`;
 }
 
 export function buildSalesInvoiceV2Html(d: SalesInvoiceV2Data): string {
@@ -567,19 +592,19 @@ export function buildPurchaseInvoiceV2Body(d: PurchaseInvoiceV2Data): string {
   const cols: DocTableCol[] = showBarcode
     ? [
         { key: 'name', label: 'المنتج' },
-        { key: 'unit', label: 'الوحدة', width: 50 },
-        { key: 'qty', label: 'الكمية', width: 48 },
-        { key: 'price', label: 'السعر', width: 70 },
+        { key: 'unit', label: 'الوحدة', width: 52 },
+        { key: 'qty', label: 'الكمية', width: 50 },
+        { key: 'price', label: 'السعر', width: 96 },
         { key: 'barcode', label: 'الباركود', width: 115, rawHtml: true },
-        { key: 'total', label: 'الإجمالي', width: 84, emphasize: true },
+        { key: 'total', label: 'الإجمالي', width: 108, emphasize: true },
       ]
     : [
         { key: 'name', label: 'المنتج' },
-        { key: 'unit', label: 'الوحدة', width: 58 },
+        { key: 'unit', label: 'الوحدة', width: 56 },
         { key: 'qty', label: 'الكمية', width: 52 },
-        { key: 'price', label: 'السعر', width: 74 },
-        { key: 'tax', label: 'الضريبة', width: 62, color: B.orange },
-        { key: 'total', label: 'الإجمالي', width: 88, emphasize: true },
+        { key: 'price', label: 'السعر', width: 98 },
+        { key: 'tax', label: 'الضريبة', width: 76, color: B.orange },
+        { key: 'total', label: 'الإجمالي', width: 110, emphasize: true },
       ];
   const rows = d.items.map((it) => ({
     name: it.productName,
@@ -597,6 +622,7 @@ export function buildPurchaseInvoiceV2Body(d: PurchaseInvoiceV2Data): string {
     : dMoney(d.total).minus(dMoney(d.paidAmount));
   const balBeforeD = d.supplierBalanceBefore != null ? dMoney(d.supplierBalanceBefore) : null;
   const balAfterD = d.supplierBalanceAfter != null ? dMoney(d.supplierBalanceAfter) : null;
+  const hasSupplierSnapshot = balBeforeD != null && balAfterD != null;
 
   const totals = totalsBox({
     lines: [
@@ -607,7 +633,7 @@ export function buildPurchaseInvoiceV2Body(d: PurchaseInvoiceV2Data): string {
     grandTotal: { label: 'إجمالي أمر الشراء', value: fmtIQD(d.total) },
     paid: d.paidAmount != null ? { label: 'المدفوع', value: fmtIQD(d.paidAmount) } : null,
     remaining: remainingD.gt(0) ? { label: 'المتبقّي', value: fmtIQD(remainingD.toFixed(2)) } : null,
-    balance: balAfterD != null ? {
+    balance: !hasSupplierSnapshot && balAfterD != null ? {
       beforeLabel: 'الرصيد السابق',
       before: fmtIQD((balBeforeD ?? new Decimal(0)).toFixed(2)),
       afterLabel: 'الرصيد النهائي (المستحق للمورّد)',
@@ -615,10 +641,10 @@ export function buildPurchaseInvoiceV2Body(d: PurchaseInvoiceV2Data): string {
       direction: balanceDirSupplier(balAfterD),
       directionColor: B.alert,
     } : null,
-  });
+  }).replace('margin-top:10px', 'margin-top:0');
 
   let balanceStrip = '';
-  if (balBeforeD != null && balAfterD != null) {
+  if (hasSupplierSnapshot) {
     const diffD = balAfterD.minus(balBeforeD);
     balanceStrip = balanceSnapshotPrintHtml({
       partyType: 'SUPPLIER',
@@ -626,26 +652,41 @@ export function buildPurchaseInvoiceV2Body(d: PurchaseInvoiceV2Data): string {
       after: balAfterD.toFixed(2),
       credit: diffD.gt(0) ? diffD.toFixed(2) : '0',
       debit: diffD.lt(0) ? diffD.abs().toFixed(2) : '0',
-    });
+    }).replace('margin-top:10px;', 'margin-top:0;');
   }
 
-  const tafqit = tafqitLine(formatArabicMoneyWords(dMoney(d.total).toNumber()));
+  const tafqit = tafqitLine(formatArabicMoneyWords(dMoney(d.total).toNumber())).replace(
+    'margin-top:8px;',
+    'margin-top:0;',
+  );
 
   const sig = signaturesBlock({
     qrSvg: d.qrSvg ?? null,
     qrCaption: d.qrCaption ?? 'امسح للتحقق من مطابقة بيانات الفاتورة',
     items: [
-      { kind: 'sig', label: 'استلام المخزن' },
-      { kind: 'stamp' },
-      { kind: 'sig', label: 'مسؤول المشتريات' },
+      { kind: 'sig', label: 'استلام المخزن', width: 102 },
+      { kind: 'stamp', width: 44 },
+      { kind: 'sig', label: 'مسؤول المشتريات', width: 102 },
     ],
   });
 
   const reduction = dMoney(d.returnedAmount).gt(0)
-    ? `<p style="font-size:11px;color:${B.ink};margin:8px 0">تخفيض الذمة بعد الشراء: ${esc(fmtIQD(d.returnedAmount))}</p>` : '';
+    ? `<p style="font-size:11px;color:${B.ink};margin:4px 0 0">تخفيض الذمة بعد الشراء: ${esc(fmtIQD(d.returnedAmount))}</p>` : '';
   const recognition = d.recognizedAmount != null && !dMoney(d.recognizedAmount).eq(dMoney(d.total))
-    ? `<p style="font-size:11px;color:${B.ink};margin:8px 0">المفوتر بذمة المورد: ${esc(fmtIQD(d.recognizedAmount))}</p>` : '';
-  return `${pageBodyOpen()}${header}${cards}${usdEquation}${table}${totals}${balanceStrip}${reduction}${recognition}${tafqit}${sig}${pageBodyClose()}${pageFooter(d.settings, { rightText: `REF ${d.invoiceNumber}` })}`;
+    ? `<p style="font-size:11px;color:${B.ink};margin:4px 0 0">المفوتر بذمة المورد: ${esc(fmtIQD(d.recognizedAmount))}</p>` : '';
+  const purchaseFooterGrid = `<div data-a4-footer-grid style="display:grid;grid-template-columns:minmax(0,1fr) 294px;gap:14px;align-items:start;margin-top:10px;page-break-inside:avoid;break-inside:avoid">
+    <div data-a4-footer-meta style="display:flex;flex-direction:column;gap:8px;min-width:0">
+      ${tafqit}
+      ${balanceStrip}
+      ${reduction}
+      ${recognition}
+      ${sig}
+    </div>
+    <div data-a4-footer-totals style="min-width:0">
+      ${totals}
+    </div>
+  </div>`;
+  return `${pageBodyOpen()}${header}${cards}${usdEquation}${table}${purchaseFooterGrid}${pageBodyClose()}${pageFooter(d.settings, { rightText: `REF ${d.invoiceNumber}` })}`;
 }
 
 export function buildPurchaseInvoiceV2Html(d: PurchaseInvoiceV2Data): string {
@@ -890,19 +931,19 @@ export function printQuotationV2(
   const cols: DocTableCol[] = showBarcode
     ? [
         { key: 'name', label: 'المنتج' },
-        { key: 'unit', label: 'الوحدة', width: 50 },
-        { key: 'qty', label: 'الكمية', width: 48 },
-        { key: 'price', label: 'السعر', width: 70 },
+        { key: 'unit', label: 'الوحدة', width: 52 },
+        { key: 'qty', label: 'الكمية', width: 50 },
+        { key: 'price', label: 'السعر', width: 96 },
         { key: 'barcode', label: 'الباركود', width: 115, rawHtml: true },
-        { key: 'total', label: 'الإجمالي', width: 84, emphasize: true },
+        { key: 'total', label: 'الإجمالي', width: 108, emphasize: true },
       ]
     : [
         { key: 'name', label: 'المنتج' },
-        { key: 'unit', label: 'الوحدة', width: 58 },
+        { key: 'unit', label: 'الوحدة', width: 56 },
         { key: 'qty', label: 'الكمية', width: 52 },
-        { key: 'price', label: 'السعر', width: 74 },
-        { key: 'tax', label: 'الضريبة', width: 62, color: B.orange },
-        { key: 'total', label: 'الإجمالي', width: 88, emphasize: true },
+        { key: 'price', label: 'السعر', width: 98 },
+        { key: 'tax', label: 'الضريبة', width: 76, color: B.orange },
+        { key: 'total', label: 'الإجمالي', width: 110, emphasize: true },
       ];
   const rows = d.items.map((it) => ({
     name: it.productName,
@@ -1020,8 +1061,8 @@ export function printWorkOrderV2(d: WorkOrderV2Data): boolean {
     { key: 'name', label: 'البند' },
     { key: 'unit', label: 'الوحدة', width: 58 },
     { key: 'qty', label: 'الكمية', width: 60 },
-    { key: 'price', label: 'السعر', width: 84 },
-    { key: 'total', label: 'الإجمالي', width: 92, emphasize: true },
+    { key: 'price', label: 'السعر', width: 98 },
+    { key: 'total', label: 'الإجمالي', width: 110, emphasize: true },
   ];
   const rows = d.items.map((it) => ({
     name: it.name,

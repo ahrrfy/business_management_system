@@ -752,35 +752,104 @@ export async function approveVoucherTx(
     });
   }
   let employeeAdvanceDrawer: number | null = null;
+  let pinnedOutDrawerShiftId: number | null = null;
+  const resolveOpenShiftInBranchTx = async (
+    candidateShiftId: number | null | undefined,
+    expectedBranchId: number,
+  ): Promise<number | null> => {
+    if (candidateShiftId == null) return null;
+    const [lockedShift] = await tx
+      .select({
+        id: shifts.id,
+        status: shifts.status,
+        branchId: shifts.branchId,
+      })
+      .from(shifts)
+      .where(eq(shifts.id, Number(candidateShiftId)))
+      .for("update")
+      .limit(1);
+    if (
+      lockedShift &&
+      lockedShift.status === "OPEN" &&
+      Number(lockedShift.branchId) === expectedBranchId
+    ) {
+      return Number(lockedShift.id);
+    }
+    return null;
+  };
   if (
     systemRequestPreview?.kind === "EMPLOYEE_ADVANCE" &&
-    preview.approvalStatus !== "APPROVED"
+    preview.approvalStatus !== "APPROVED" &&
+    preview.paymentMethod === "CASH"
   ) {
-    employeeAdvanceDrawer = await requireOpenShiftIdTx(
-      tx,
-      actor.userId,
-      Number(preview.branchId),
-      "صرف سلفة موظف من درج المنفّذ",
-    );
-    if (
-      options?.cashSource &&
-      (options.cashSource.mode !== "DRAWER" ||
-        (options.cashSource.shiftId != null &&
-          options.cashSource.shiftId !== employeeAdvanceDrawer))
-    ) {
-      throw new TRPCError({
-        code: "PRECONDITION_FAILED",
-        message: appErrorMessage({
-          what: "مصدر صرف السلفة غير مطابق",
-          why: "سلفة الموظف تُصرف من درج وردية المنفّذ نفسه فقط",
-          doThis: "اختر درج ورديتك المفتوحة في فرع الموظف ثم أعد الصرف",
-        }),
-      });
+    const targetBranchId = Number(preview.branchId);
+    if (options?.cashSource?.mode === "TREASURY" || preview.cashBucket === "TREASURY") {
+      employeeAdvanceDrawer = null;
+      if (options?.cashSource) {
+        options = { ...options, cashSource: { mode: "TREASURY" } };
+      }
+    } else if (options?.cashSource?.mode === "DRAWER") {
+      if (options.cashSource.shiftId != null) {
+        employeeAdvanceDrawer = await resolveOpenShiftInBranchTx(
+          options.cashSource.shiftId,
+          targetBranchId,
+        );
+      } else if (preview.shiftId != null) {
+        employeeAdvanceDrawer = await resolveOpenShiftInBranchTx(
+          Number(preview.shiftId),
+          targetBranchId,
+        );
+      } else {
+        const [actorOpenShift] = await tx
+          .select({ id: shifts.id })
+          .from(shifts)
+          .where(
+            and(
+              eq(shifts.userId, actor.userId),
+              eq(shifts.branchId, targetBranchId),
+              eq(shifts.status, "OPEN"),
+            ),
+          )
+          .orderBy(asc(shifts.id))
+          .limit(1);
+        employeeAdvanceDrawer =
+          actorOpenShift != null
+            ? await resolveOpenShiftInBranchTx(
+                Number(actorOpenShift.id),
+                targetBranchId,
+              )
+            : null;
+      }
+      if (employeeAdvanceDrawer == null) {
+        options = { ...options, cashSource: { mode: "TREASURY" } };
+      } else {
+        pinnedOutDrawerShiftId = employeeAdvanceDrawer;
+      }
+    } else if (preview.shiftId != null) {
+      // لا تكتب shiftId الخاص بوردية المالك الشخصية فوق shiftId الكاشير الأصلي:
+      // إن كانت الوردية الأصلية ما تزال مفتوحة فاستخدمها، وإن أُغلقت فوجّه الصرف للخزينة.
+      employeeAdvanceDrawer = await resolveOpenShiftInBranchTx(
+        Number(preview.shiftId),
+        targetBranchId,
+      );
+      pinnedOutDrawerShiftId = employeeAdvanceDrawer;
+    } else {
+      employeeAdvanceDrawer = null;
     }
-    options = {
-      ...options,
-      cashSource: { mode: "DRAWER", shiftId: employeeAdvanceDrawer },
-    };
+  } else if (
+    cashOutPreview &&
+    preview.approvalStatus !== "APPROVED" &&
+    preview.shiftId != null &&
+    !options?.cashSource &&
+    !linkedSpotBonusPreview &&
+    systemRequestPreview?.kind !== "VOUCHER_CANCELLATION" &&
+    systemRequestPreview?.kind !== "PURCHASE_SHIPPING" &&
+    systemRequestPreview?.kind !== "TERMINATION_SETTLEMENT"
+  ) {
+    pinnedOutDrawerShiftId = await resolveOpenShiftInBranchTx(
+      Number(preview.shiftId),
+      Number(preview.branchId),
+    );
   }
   let cancellationOriginalPreview: typeof preview | null = null;
   let cancellationAttemptIdsPreview: number[] = [];
@@ -820,6 +889,10 @@ export async function approveVoucherTx(
     shiftId: number | null;
     cashBucket: "DRAWER" | "TREASURY";
   } | null = null;
+  let preResolvedCancellationOut: {
+    shiftId: number | null;
+    cashBucket: "DRAWER" | "TREASURY";
+  } | null = null;
   let externalTreasuryApproval: ExternalTreasuryDisbursementApproval | null =
     null;
   let prelockedExchangeHouse: typeof exchangeHouses.$inferSelect | null = null;
@@ -838,13 +911,24 @@ export async function approveVoucherTx(
         message: "طلب إلغاء الصرف النقدي لا يطابق مصدر النقد الأصلي",
       });
     }
-    preResolvedCashIn = {
-      shiftId:
-        cancellationOriginalPreview.shiftId != null
-          ? Number(cancellationOriginalPreview.shiftId)
-          : null,
-      cashBucket: cancellationBucket,
-    };
+    if (
+      cancellationBucket === "DRAWER" &&
+      cancellationOriginalPreview.shiftId != null
+    ) {
+      const openOriginalShiftId = await resolveOpenShiftInBranchTx(
+        Number(cancellationOriginalPreview.shiftId),
+        Number(cancellationOriginalPreview.branchId),
+      );
+      preResolvedCashIn =
+        openOriginalShiftId != null
+          ? { shiftId: openOriginalShiftId, cashBucket: "DRAWER" }
+          : { shiftId: null, cashBucket: "TREASURY" };
+    } else {
+      preResolvedCashIn = {
+        shiftId: null,
+        cashBucket: "TREASURY",
+      };
+    }
   }
   if (cashOutPreview) {
     const cancellationBucket = cancellationOriginalPreview?.cashBucket as
@@ -858,20 +942,37 @@ export async function approveVoucherTx(
         message: "طلب إلغاء قبض نقدي بلا مصدر نقد أصلي",
       });
     }
+    if (cancellationOriginalPreview) {
+      if (
+        cancellationBucket === "DRAWER" &&
+        cancellationOriginalPreview.shiftId != null
+      ) {
+        const openOriginalShiftId = await resolveOpenShiftInBranchTx(
+          Number(cancellationOriginalPreview.shiftId),
+          Number(cancellationOriginalPreview.branchId),
+        );
+        preResolvedCancellationOut =
+          openOriginalShiftId != null
+            ? { shiftId: openOriginalShiftId, cashBucket: "DRAWER" }
+            : { shiftId: null, cashBucket: "TREASURY" };
+      } else {
+        preResolvedCancellationOut = {
+          shiftId: null,
+          cashBucket: "TREASURY",
+        };
+      }
+    }
     const source: CashAccountRef = cancellationOriginalPreview
       ? {
           branchId: Number(cancellationOriginalPreview.branchId),
-          cashBucket: cancellationBucket as "DRAWER" | "TREASURY",
-          shiftId:
-            cancellationOriginalPreview.shiftId != null
-              ? Number(cancellationOriginalPreview.shiftId)
-              : null,
+          cashBucket: preResolvedCancellationOut!.cashBucket,
+          shiftId: preResolvedCancellationOut!.shiftId,
         }
-      : employeeAdvanceDrawer != null
+      : pinnedOutDrawerShiftId != null
         ? {
             branchId: Number(preview.branchId),
             cashBucket: "DRAWER" as const,
-            shiftId: employeeAdvanceDrawer,
+            shiftId: pinnedOutDrawerShiftId,
           }
       : systemRequestPreview?.kind === "PURCHASE_SHIPPING" &&
           systemRequestPreview.fundingSource === "DRAWER"
@@ -1963,11 +2064,19 @@ export async function approveVoucherTx(
   };
   if (paymentMethod === "CASH" && direction === "OUT") {
     if (cancellationOriginal) {
-      shiftId =
-        cancellationOriginal.shiftId != null
-          ? Number(cancellationOriginal.shiftId)
-          : null;
-      cashBucket = cancellationOriginal.cashBucket as "DRAWER" | "TREASURY";
+      if (preResolvedCancellationOut) {
+        shiftId = preResolvedCancellationOut.shiftId;
+        cashBucket = preResolvedCancellationOut.cashBucket;
+      } else {
+        shiftId =
+          cancellationOriginal.shiftId != null
+            ? Number(cancellationOriginal.shiftId)
+            : null;
+        cashBucket = cancellationOriginal.cashBucket as "DRAWER" | "TREASURY";
+      }
+    } else if (pinnedOutDrawerShiftId != null) {
+      shiftId = pinnedOutDrawerShiftId;
+      cashBucket = "DRAWER";
     } else if (
       linkedSpotBonus &&
       r.cashBucket === "DRAWER" &&

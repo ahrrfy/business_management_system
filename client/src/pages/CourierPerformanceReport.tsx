@@ -2,6 +2,7 @@
 // لطلبات المتجر الإلكتروني (COD) خلال فترة بتاريخ الطلب: مُسنَد/مُسلَّم/قيد التوصيل/متعذّر +
 // قيمة المُسلَّم + COD المُحصَّل + معدّل التعذّر + العهدة القائمة. عرض + تصدير Excel + طباعة A4.
 import { useMemo, useState } from "react";
+import { DELIVERY_PARTY_TYPE_LABELS } from "@shared/terms";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { Input } from "@/components/ui/input";
 import { type ColumnDef } from "@tanstack/react-table";
@@ -34,7 +35,7 @@ function defaultFrom(): string {
   return ymdLocal(d);
 }
 
-const PARTY_TYPE_LABEL: Record<string, string> = { INDIVIDUAL: "مندوب", COMPANY: "شركة توصيل" };
+const PARTY_TYPE_LABEL: Record<string, string> = DELIVERY_PARTY_TYPE_LABELS;
 
 export default function CourierPerformanceReport() {
   const [from, setFrom] = useState<string>(defaultFrom);

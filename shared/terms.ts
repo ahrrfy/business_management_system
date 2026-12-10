@@ -479,3 +479,295 @@ export const PRODUCT_RELATION_LABELS = {
   UPSELL: "اختيار أعلى",
 } as const;
 export type ProductRelationType = keyof typeof PRODUCT_RELATION_LABELS;
+
+/* ══════════════════════ ٣) قواميس التسميات الموحدة المشتركة (D6) ══════════════════════
+ * جميع التسميات المختصرة أدناه خالية تماما من التشكيل والشدة والتنوين التزاما بقاعدة
+ * وضوح الخط تحت 14px وحارس check:tashkeel.
+ */
+
+/** أنماط تحصيل الفاتورة والطلب (الدفع عند الاستلام / مدفوع مسبقا / حساب آجل). */
+export const PAYMENT_MODE_LABELS = {
+  COD: "الدفع عند الاستلام",
+  PREPAID: "مدفوع مسبقا",
+  CREDIT: "حساب آجل",
+} as const;
+export type PaymentModeCode = keyof typeof PAYMENT_MODE_LABELS;
+
+export function paymentModeLabel(value: string | null | undefined): string {
+  if (!value) return PAYMENT_MODE_LABELS.COD;
+  return PAYMENT_MODE_LABELS[value as PaymentModeCode] ?? value;
+}
+
+/** مصدر إصدار فاتورة البيع. */
+export const INVOICE_SOURCE_TYPE_LABELS = {
+  POS: "نقطة بيع",
+  ONLINE: "متجر إلكتروني",
+  ORDER: "طلب",
+  WORKORDER: "أمر شغل",
+} as const;
+
+/** حالة الوردية النقدية ومحطة الوردية وحالة مطابقة الجرد. */
+export const SHIFT_STATUS_LABELS = {
+  OPEN: "مفتوحة",
+  CLOSED: "مغلقة",
+} as const;
+export type ShiftStatusCode = keyof typeof SHIFT_STATUS_LABELS;
+
+export const SHIFT_STATION_TYPE_LABELS = {
+  RETAIL: "تجزئة",
+  RECEPTION: "استقبال",
+  PRINT_SERVICES: "خدمات طباعة",
+} as const;
+export type ShiftStationTypeCode = keyof typeof SHIFT_STATION_TYPE_LABELS;
+
+export const SHIFT_RECONCILIATION_LABELS = {
+  MATCHED: "مطابقة",
+  EXPLAINED: "فرق مفسر",
+  MANAGER_APPROVED: "معتمدة إداريا",
+} as const;
+
+/** تصنيف جهة التوصيل وحالات التحقق من الإرسالية. */
+export const DELIVERY_PARTY_TYPE_LABELS = {
+  INDIVIDUAL: "مندوب",
+  COMPANY: "شركة توصيل",
+} as const;
+
+export const CONSIGNMENT_VERIFICATION_STATUS_LABELS = {
+  PENDING: "قيد الإعداد",
+  DISPATCHED: "قيد التوصيل",
+  DELIVERED: "تم التسليم",
+  SETTLED: "مسواة ماليا",
+  RETURNED: "مرتجعة",
+  CANCELLED: "ملغاة",
+} as const;
+
+/** أولويات أوامر الشغل وطلبات الشراء ومراحل سير أمر الشغل. */
+export const WORK_PRIORITY_LABELS = {
+  LOW: "منخفض",
+  NORMAL: "عادي",
+  URGENT: "عاجل",
+} as const;
+
+export const WORK_PRIORITY_FEMININE_LABELS = {
+  LOW: "منخفضة",
+  NORMAL: "عادية",
+  URGENT: "عاجلة",
+} as const;
+
+export const WORK_ORDER_SECTION_PRIORITY_LABELS = {
+  LOW: "أولوية منخفضة",
+  NORMAL: "أولوية عادية",
+  URGENT: "عاجل",
+} as const;
+
+export const WORK_ORDER_FLOW_STEP_STATE_LABELS = {
+  DONE: "منجزة",
+  CURRENT: "الخطوة الحالية",
+  BLOCKED: "متوقفة",
+  PENDING: "لاحقة",
+} as const;
+
+/** حالات طلبات الشراء وحوكمة المشتريات وعكس الاستلام وأدلة سداد الموردين. */
+export const PURCHASE_REQUISITION_STATUS_LABELS = {
+  DRAFT: "مسودة",
+  SUBMITTED: "مرسل للاعتماد",
+  APPROVED: "معتمد",
+  PARTIALLY_ORDERED: "مرتبط جزئيا بأمر",
+  FULLY_ORDERED: "مرتبط بالكامل بأمر",
+  FULFILLED: "مكتمل الاستلام",
+  REJECTED: "مرفوض",
+  CANCELLED: "ملغى",
+} as const;
+
+export const PURCHASE_GOVERNANCE_STATUS_LABELS = {
+  PENDING: "بانتظار اعتماد مستقل",
+  APPROVED: "معتمد ومطبق",
+  REJECTED: "مرفوض بلا أثر",
+  STALE: "منتهي الصلاحية بلا أثر",
+  CANCELLED: "ملغى بلا أثر",
+} as const;
+
+export const GOODS_RECEIPT_REVERSAL_STATUS_LABELS = {
+  POSTED: "مستلم بالكامل",
+  PARTIALLY_REVERSED: "عكس جزئيا",
+  REVERSED: "معكوس بالكامل",
+} as const;
+
+export const SUPPLIER_PAYMENT_EVIDENCE_LABELS = {
+  CASH_ACKNOWLEDGEMENT: "إشعار استلام نقدي",
+  BANK_ADVICE: "إشعار مصرفي",
+  TRANSFER_RECEIPT: "إيصال تحويل",
+  PAYMENT_ORDER: "أمر دفع معتمد",
+  DOCUMENT_IMAGE: "صورة مستند",
+  PDF: "ملف PDF",
+  OTHER: "مستند آخر",
+} as const;
+
+/** تصنيفات الحسابات المحاسبية وأطراف القيود والذمم. */
+export const STATUTORY_CHART_STATUS_LABELS = {
+  DRAFT: "مسودة",
+  ACTIVE: "نافذ",
+  RETIRED: "موقوف",
+} as const;
+
+export const ACCOUNT_CATEGORY_PLURAL_LABELS = {
+  ASSET: "أصول",
+  LIABILITY: "التزامات",
+  EQUITY: "حقوق ملكية",
+  REVENUE: "إيرادات",
+  EXPENSE: "مصروفات",
+} as const;
+
+export const ACCOUNT_CATEGORY_SINGULAR_LABELS = {
+  ASSET: "أصل",
+  LIABILITY: "التزام",
+  EQUITY: "حقوق ملكية",
+  REVENUE: "إيراد",
+  EXPENSE: "مصروف",
+} as const;
+
+export const LEDGER_BALANCE_SIDE_LABELS = {
+  DEBIT: "مدين",
+  CREDIT: "دائن",
+  ZERO: "صفر",
+} as const;
+
+export const AGING_SIDE_LABELS = {
+  AR: "ذمم مدينة (لنا عليهم)",
+  AP: "ذمم دائنة (لهم علينا)",
+} as const;
+
+/** اتجاهات السندات وأطرافها وتحذيرات وحالات الخزينة والتحويلات وفروقات النقد. */
+export const VOUCHER_DIRECTION_LABELS = {
+  IN: "قبض",
+  OUT: "صرف",
+} as const;
+
+export const VOUCHER_CATEGORY_DIRECTION_LABELS = {
+  IN: "قبض فقط",
+  OUT: "صرف فقط",
+  BOTH: "قبض وصرف",
+} as const;
+
+export const VOUCHER_PARTY_TYPE_LABELS = {
+  CUSTOMER: "عميل",
+  SUPPLIER: "مورد",
+  OTHER: "متفرق",
+} as const;
+
+export const TREASURY_PERIOD_LABELS = {
+  today: "اليوم",
+  yesterday: "أمس",
+  week: "آخر ٧ أيام",
+  month: "آخر ٣٠ يوما",
+} as const;
+
+export const TREASURY_MOVEMENT_WARNING_LABELS = {
+  DESCRIPTION_MISSING: "لا يوجد شرح للعملية",
+  ACTOR_MISSING: "منفذ العملية غير موثق",
+  CASH_SOURCE_MISSING: "مصدر النقد غير محدد",
+  DRAWER_WITHOUT_SHIFT: "حركة درج بلا وردية",
+  TREASURY_WITH_SHIFT: "حركة خزينة مرتبطة بوردية",
+  LEDGER_ENTRY_MISSING: "لا يوجد قيد محاسبي مرتبط",
+} as const;
+
+export const TREASURY_TRANSFER_STATUS_LABELS = {
+  IN_TRANSIT: "في الطريق",
+  RECEIVED: "مستلم",
+  CANCELLED: "ملغى",
+} as const;
+
+export const TREASURY_TRANSFER_WARNING_LABELS = {
+  SENT_RECEIPT_MISSING: "إيصال الإرسال مفقود",
+  SENDER_MISSING: "المرسل غير موثق",
+  RECEIVED_RECEIPT_MISSING: "إيصال الاستلام مفقود",
+  RECEIVER_MISSING: "المستلم أو وقت الاستلام غير موثق",
+  REVERSAL_RECEIPT_MISSING: "إيصال عكس الإلغاء مفقود",
+  CANCELLER_MISSING: "منفذ الإلغاء غير موثق",
+  CANCELLATION_REASON_MISSING: "سبب الإلغاء غير موثق",
+} as const;
+
+export const CASH_VARIANCE_STATUS_LABELS = {
+  PROPOSED: "بانتظار الاعتماد",
+  APPROVED: "معتمدة",
+  REJECTED: "مرفوضة",
+} as const;
+
+/** تصنيفات مهام واتساب وأسباب تخطي الإرسال الآلي لتذكيرات الذمم. */
+export const WHATSAPP_TASK_KIND_LABELS = {
+  SERVICE_REQUEST: "طلب خدمة",
+  SUPPORT: "دعم",
+  INQUIRY: "استفسار",
+  FOLLOW_UP: "متابعة",
+  INTERNAL: "داخلية",
+} as const;
+
+export const WA_AR_SEND_SKIP_REASON_LABELS = {
+  kill_switch: "الإرسال الآلي متوقف مؤقتا (إيقاف الطوارئ) — فعله من إعدادات مركز واتساب.",
+  disabled: "الإرسال الآلي معطل — فعله من إعدادات المركز (مفتاح تذكير الذمم).",
+  no_integration: "لا تكامل واتساب فعال على هذا الفرع.",
+  no_phone: "لا رقم هاتف مسجل.",
+  opted_out: "العميل ألغى الاشتراك في رسائل واتساب.",
+  template_unavailable: "القالب غير معتمد بعد عند Meta — زامنه من إعدادات المركز.",
+  error: "تعذر الإرسال — حاول لاحقا.",
+} as const;
+
+export const WA_AP_SEND_SKIP_REASON_LABELS = {
+  kill_switch: "الإرسال الآلي متوقف مؤقتا (إيقاف الطوارئ) — فعله من إعدادات مركز واتساب.",
+  disabled: "الإرسال الآلي معطل — فعله من إعدادات المركز (مفتاح تذكير الذمم).",
+  no_integration: "لا تكامل واتساب فعال على هذا الفرع.",
+  no_phone: "لا رقم هاتف مسجل.",
+  opted_out: "المورد ألغى الاشتراك في رسائل واتساب.",
+  template_unavailable: "القالب غير معتمد بعد عند Meta — زامنه من إعدادات المركز.",
+  error: "تعذر الإرسال — حاول لاحقا.",
+} as const;
+
+/** حالات وأنواع طلبات عروض أسعار المتجر وبرامج الولاء والمراجعات والكوبونات. */
+export const STORE_QUOTE_REQUEST_STATUS_LABELS = {
+  PENDING: "وارد جديد",
+  CONTACTED: "تم التواصل",
+  QUOTED: "أرسل عرض رسمي",
+  CLOSED: "مكتمل",
+  CANCELLED: "ملغى",
+} as const;
+
+export const STORE_QUOTE_REQUEST_TYPE_LABELS = {
+  BULK: "طلب كمية",
+  CUSTOM_PRINT: "طباعة وتخصيص",
+  BUSINESS: "شركة أو مكتب",
+  GENERAL: "طلب مبيعات",
+} as const;
+
+export const LOYALTY_PROGRAM_STATUS_LABELS = {
+  DRAFT: "مسودة",
+  ACTIVE: "نشط",
+  PAUSED: "موقوف",
+} as const;
+
+export const LOYALTY_LEDGER_ENTRY_TYPE_LABELS = {
+  ORDER_EARN: "اكتساب طلب",
+  ORDER_REVERSE: "استرداد مرتجع/تصحيح",
+  REDEEM: "استبدال بقسيمة",
+  ADJUSTMENT: "تسوية يدوية",
+  MANUAL_ADJUST: "تسوية يدوية",
+  EXPIRE: "انتهاء صلاحية",
+} as const;
+
+export const STORE_PRODUCT_REVIEW_STATUS_LABELS = {
+  PENDING: "بانتظار الاعتماد",
+  APPROVED: "منشورة",
+  REJECTED: "مرفوضة",
+} as const;
+
+export const COUPON_PROGRAM_STATUS_LABELS = {
+  DRAFT: "مسودة",
+  ACTIVE: "نشط",
+  PAUSED: "موقوف",
+  ENDED: "منتهي",
+} as const;
+
+export const COUPON_VOUCHER_STATUS_LABELS = {
+  ACTIVE: "نشط",
+  REDEEMED: "مستخدم",
+  VOID: "ملغى",
+} as const;

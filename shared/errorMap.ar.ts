@@ -27,7 +27,7 @@ const MYSQL_AR: Record<string, string> = {
 /** أسماء عربية للأعمدة الشائعة — تُعرض في «الحقل …» (تكرار/فارغ/أطول من المسموح/zod). */
 const COLUMN_AR: Record<string, string> = {
   url: "الصورة",
-  sku: "SKU",
+  sku: "رمز الصنف",
   name: "الاسم",
   barcode: "الباركود",
   phone: "الهاتف",

@@ -12,25 +12,20 @@
  * الخادم يحتاج المفهوم نفسه في استعلاماته، فمكانُه `shared/` لا هنا. **لا تُعِد تعريفه.**
  */
 
+import {
+  INVOICE_SOURCE_TYPE_LABELS,
+  SHIFT_STATION_TYPE_LABELS,
+} from "@shared/terms";
+
 /** مصدر الفاتورة (invoices.sourceType). */
-export const SOURCE_TYPE_AR: Record<string, string> = {
-  POS: "نقطة بيع",
-  ONLINE: "متجر إلكتروني",
-  ORDER: "طلب",
-  WORKORDER: "أمر شغل",
-};
+export const SOURCE_TYPE_AR: Record<string, string> = INVOICE_SOURCE_TYPE_LABELS;
 export function sourceTypeLabel(s: string | null | undefined): string {
   if (!s) return "—";
   return SOURCE_TYPE_AR[s] ?? s;
 }
 
-/** نوع الوردية (`shifts.shiftType`) — كانت الدالّة مكرّرة حرفيّاً في ملفَّين،
- *  وثالثٌ (تفاصيل الفاتورة) كان يعرض قيمة الـenum الإنجليزيّة خامّاً للموظّف. */
-export const SHIFT_TYPE_AR: Record<string, string> = {
-  RETAIL: "تجزئة",
-  RECEPTION: "استقبال",
-  PRINT_SERVICES: "خدمات طباعة",
-};
+/** نوع الوردية (`shifts.shiftType`) — المصدر الموحّد في `@shared/terms`. */
+export const SHIFT_TYPE_AR: Record<string, string> = SHIFT_STATION_TYPE_LABELS;
 export function shiftTypeLabel(t: string | null | undefined): string {
   if (!t) return "—";
   return SHIFT_TYPE_AR[t] ?? "تجزئة";

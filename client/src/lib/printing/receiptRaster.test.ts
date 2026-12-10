@@ -84,7 +84,7 @@ describe("compact 80mm receipt", () => {
     await receiptToCanvas(receipt);
     const content = fixture.text.map((entry) => entry.value).join(" ");
     if (kind === "COD") {
-      expect(receipt.paymentMode).toBe("COD"); expect(content).toContain("المطلوب عند الاستلام (COD)"); expect(content).not.toContain("آجل"); expect(content).toContain("12,000 د.ع");
+      expect(receipt.paymentMode).toBe("COD"); expect(content).toContain("متبقي الفاتورة (قبل التوصيل):"); expect(content).toContain("المطلوب عند الاستلام شاملاً التوصيل:"); expect(content).not.toContain("COD"); expect(content).not.toContain("آجل"); expect(content).toContain("12,000 د.ع");
     } else if (kind === "CREDIT") {
       expect(content).toContain("متبقٍّ (آجل)"); expect(content).toContain("6,000 د.ع"); expect(content).not.toContain("COD");
     } else {
@@ -92,11 +92,11 @@ describe("compact 80mm receipt", () => {
     }
   });
 
-  it("prints a sharp physical QR around32mm while shortening the one-item receipt", async () => {
+  it("prints a sharp compact ~17.5mm QR while shortening the one-item receipt", async () => {
     const fixture = canvasFixture();
     const result = await receiptToCanvas(sale);
-    expect(result!.height).toBeLessThanOrEqual(1120);
-    expect(fixture.images.some((image) => image.width >= 250 && image.width === image.height && !image.smooth)).toBe(true);
+    expect(result!.height).toBeLessThanOrEqual(820);
+    expect(fixture.images.some((image) => image.width >= 135 && image.width <= 150 && image.width === image.height && !image.smooth)).toBe(true);
     expect(fixture.text.find((entry) => entry.value === "دفتر")!.font).toContain("22px");
     const { RECEIPT_PHONES } = await import("./brand");
     for (const contact of RECEIPT_PHONES) {

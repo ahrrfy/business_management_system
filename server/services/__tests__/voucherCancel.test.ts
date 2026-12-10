@@ -592,7 +592,7 @@ describe("حواجز الإلغاء", () => {
     expect(money(cust.currentBalance).eq(money("100.00"))).toBe(true);
   });
 
-  it("سند على وردية مغلقة يُرفض ولا يتغيّر شيء", async () => {
+  it("سند نقدي على وردية مغلقة يُلغى باعتماد المالك ويوجه العكس إلى الخزينة (TREASURY) مع حفظ shiftId التاريخي", async () => {
     const shiftId = await openShift();
     const v = await createVoucher(
       {
@@ -608,29 +608,37 @@ describe("حواجز الإلغاء", () => {
     );
     await closeShift({ shiftId, countedCash: "40.00" }, actor);
 
-    await expect(cancelVoucher(v.receiptId, actor)).rejects.toMatchObject({
-      code: "PRECONDITION_FAILED",
+    const cancelRes = await cancelVoucher(v.receiptId, actor);
+    expect(cancelRes.status).toBe("PENDING_APPROVAL");
+    // تغذية الخزينة بنقدٍ كافٍ لعكس السند بعد إغلاق الوردية ثم اعتماد المالك
+    await db().insert(s.receipts).values({
+      branchId: 1,
+      shiftId: null,
+      direction: "IN",
+      amount: "100.00",
+      paymentMethod: "CASH",
+      cashBucket: "TREASURY",
+      status: "COMPLETED",
+      approvalStatus: "APPROVED",
     });
+    await approveVoucher(Number(cancelRes.approvalReceiptId), ownerApprover);
 
-    // لا شيء تغيّر: الأصل COMPLETED، الرصيد كما بعد السند، لا تعويضي ولا قيد عكسي.
     const orig = (
       await db().select().from(s.receipts).where(eq(s.receipts.id, v.receiptId))
     )[0];
-    expect(orig.status).toBe("COMPLETED");
+    expect(orig.status).toBe("REVERSED");
+    expect(Number(orig.shiftId)).toBe(shiftId);
     const cust = (
       await db().select().from(s.customers).where(eq(s.customers.id, 1))
     )[0];
-    expect(money(cust.currentBalance).eq(money("60.00"))).toBe(true); // 100 − 40
-    const comps = await db()
+    expect(money(cust.currentBalance).eq(money("100.00"))).toBe(true);
+    const [rev] = await db()
       .select()
       .from(s.receipts)
-      .where(eq(s.receipts.referenceNumber, `CANCEL-VCH-${v.receiptId}`));
-    expect(comps).toHaveLength(0);
-    const outs = await db()
-      .select()
-      .from(s.accountingEntries)
-      .where(eq(s.accountingEntries.entryType, "PAYMENT_OUT"));
-    expect(outs).toHaveLength(0);
+      .where(eq(s.receipts.id, Number(cancelRes.approvalReceiptId)));
+    expect(rev.status).toBe("COMPLETED");
+    expect(rev.cashBucket).toBe("TREASURY");
+    expect(rev.shiftId).toBeNull();
   });
 
   it("سند مستقل مربوط بفاتورة بيع (invoiceId) يُلغى بأمان — تدقيق ١٧/٧ (كان الحارس يمنع كلّ سندٍ مربوط)", async () => {

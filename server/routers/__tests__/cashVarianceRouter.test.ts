@@ -11,6 +11,7 @@ const serviceMocks = vi.hoisted(() => ({
   proposeCashVarianceCase: vi.fn(),
   registerCashVarianceEvidence: vi.fn(),
   rejectCashVarianceCase: vi.fn(),
+  settleCashVarianceSurplus: vi.fn(),
 }));
 
 vi.mock("../../services/cashVarianceService", () => serviceMocks);
@@ -47,6 +48,7 @@ describe("عقد API لفروقات النقد", () => {
       "propose",
       "registerEvidence",
       "reject",
+      "settleVariance",
     ]);
   });
 

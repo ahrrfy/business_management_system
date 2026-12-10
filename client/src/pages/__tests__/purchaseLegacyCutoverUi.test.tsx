@@ -54,7 +54,7 @@ describe("تحويل واجهات المشتريات القديمة إلى ال�
     expect(detail).not.toContain("href={`/purchases/${d.id}/receive");
     expect(list).not.toContain("href: `/purchases/${p.id}/receive`");
     expect(list).toContain("href: `/purchases/${p.id}`");
-    expect(list).toContain('label: "عرض التفاصيل"');
+    expect(list).toContain('label: "فتح المستند"');
   });
 
   it("يحذف واجهة فاتورة المورد المستقلة وتبويبها", () => {

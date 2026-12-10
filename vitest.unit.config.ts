@@ -830,6 +830,10 @@ export const UNIT_TEST_FILES: string[] = [
   "server/services/__tests__/forensicWave1PrecisionAndCounters.test.ts",
   "client/src/lib/printing/__tests__/forensicWave1Printing.test.ts",
   "client/src/lib/offline/__tests__/forensicWave1OfflineAndGuards.test.ts",
+  "server/services/__tests__/forensicWave2SecurityAndCrypto.test.ts",
+  "server/services/__tests__/forensicWave3AccountingAndTreasury.test.ts",
+  "client/src/lib/printing/__tests__/forensicWave4PrintingCompaction.test.ts",
+  "client/src/lib/__tests__/forensicWave5TerminologyAndVocabulary.test.ts",
 ];
 
 export default defineConfig({

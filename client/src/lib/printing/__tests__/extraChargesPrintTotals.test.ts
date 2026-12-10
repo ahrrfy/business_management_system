@@ -145,7 +145,8 @@ describe("Extra Charges Unified Grand Total across Thermal Raster & Browser 80mm
 
     await receiptToCanvas(plainData);
     const rasterStrings = fixture.text.map((t) => t.value);
-    expect(rasterStrings).toContain("المجموع:");
+    // Plain receipt with subtotal == total omits duplicate subtotal line while keeping Grand Total
+    expect(rasterStrings).not.toContain("المجموع:");
     expect(rasterStrings).not.toContain("مجموع الأصناف:");
     expect(rasterStrings).toContain("الإجمالي:");
     const grandValEntry = fixture.text.find((t) => t.value === "10,000 د.ع");
@@ -153,9 +154,12 @@ describe("Extra Charges Unified Grand Total across Thermal Raster & Browser 80mm
     expect(fixture.rules.some((r) => r.lineWidth === 2)).toBe(true);
 
     const html = buildBrowserReceiptHtml(plainData);
-    expect(htmlTablePairs(html)).toContainEqual(["المجموع", "10,000"]);
+    expect(htmlTablePairs(html)).not.toContainEqual(["المجموع", "10,000"]);
     expect(html).not.toContain("مجموع الأصناف");
     expect(html).toContain("font-size: 18.5px; font-weight: 900;");
+
+    const discountedHtml = buildBrowserReceiptHtml({ ...plainData, discount: "1000", total: "9000", paid: "9000" });
+    expect(htmlTablePairs(discountedHtml)).toContainEqual(["المجموع", "10,000"]);
   });
 
   it("renders combined Grand Total, combined Paid, breakdown, and tafqit on full cash sale without duplicate intermediate row", async () => {
@@ -301,7 +305,7 @@ describe("Extra Charges Unified Grand Total across Thermal Raster & Browser 80mm
     expect(paidIdx).toBeGreaterThan(-1);
     expect(fixture.text[paidIdx + 1]?.value).toBe("3,000");
 
-    const codIdx = fixture.text.findIndex((t) => t.value === "المطلوب عند الاستلام (COD):");
+    const codIdx = fixture.text.findIndex((t) => t.value === "متبقي الفاتورة (قبل التوصيل):");
     expect(codIdx).toBeGreaterThan(-1);
     expect(fixture.text[codIdx + 1]?.value).toBe("20,000 د.ع");
 
@@ -316,10 +320,10 @@ describe("Extra Charges Unified Grand Total across Thermal Raster & Browser 80mm
     const text = htmlSpacedText(html);
     expect(pairs).toContainEqual(["الإجمالي النهائي", "23,000 د.ع"]);
     expect(pairs).toContainEqual(["المبلغ المدفوع", "3,000"]);
-    expect(pairs).toContainEqual(["المطلوب عند الاستلام (COD)", "20,000 د.ع"]);
+    expect(pairs).toContainEqual(["متبقي الفاتورة (قبل التوصيل)", "20,000 د.ع"]);
     expect(pairs).toContainEqual(["المطلوب عند الاستلام شاملاً التوصيل", "25,000 د.ع"]);
     expect(text).not.toContain("28,000");
-    expect(pairs).toContainEqual(["طريقة الدفع", "نقدي · دفع عند الاستلام (COD)"]);
+    expect(pairs).toContainEqual(["طريقة الدفع", "نقدي · الدفع عند الاستلام"]);
   });
 
   it("computes revised Current Total and tafqit accurately after partial return", async () => {
@@ -441,7 +445,7 @@ describe("A4 Sales Invoice & Reprint Converters (invoiceToReceipt / invoiceDetai
     expect(pairs).toContainEqual(["• تغليف خاص", "3,000"]);
     expect(pairs).toContainEqual(["الإجمالي النهائي", "23,000 د.ع"]);
     expect(pairs).toContainEqual(["المبلغ المدفوع", "3,000"]);
-    expect(pairs).toContainEqual(["المطلوب عند الاستلام (COD)", "20,000 د.ع"]);
+    expect(pairs).toContainEqual(["متبقي الفاتورة (قبل التوصيل)", "20,000 د.ع"]);
     expect(pairs).toContainEqual(["المطلوب عند الاستلام شاملاً التوصيل", "25,000 د.ع"]);
     expect(html).toContain("/visa-mastercard.png");
   });

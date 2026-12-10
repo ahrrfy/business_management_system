@@ -24,15 +24,12 @@ import { confirm } from "@/lib/confirm";
 import { notify } from "@/lib/notify";
 import { trpc } from "@/lib/trpc";
 import { ACTION_LABELS } from "@shared/actionLabels";
+import { STORE_PRODUCT_REVIEW_STATUS_LABELS } from "@shared/terms";
 
 type ReviewStatus = "PENDING" | "APPROVED" | "REJECTED";
 type ReviewDecision = Extract<ReviewStatus, "APPROVED" | "REJECTED">;
 
-const STATUS_AR: Record<ReviewStatus, string> = {
-  PENDING: "بانتظار الاعتماد",
-  APPROVED: "منشورة",
-  REJECTED: "مرفوضة",
-};
+const STATUS_AR: Record<ReviewStatus, string> = STORE_PRODUCT_REVIEW_STATUS_LABELS;
 
 const STATUS_DESCRIPTION: Record<ReviewStatus, string> = {
   PENDING:

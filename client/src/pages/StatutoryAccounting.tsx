@@ -39,6 +39,10 @@ import {
   type StatutoryAccountImportRow,
 } from "@/lib/statutoryAccountingImport";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
+import {
+  ACCOUNT_CATEGORY_PLURAL_LABELS,
+  STATUTORY_CHART_STATUS_LABELS,
+} from "@shared/terms";
 
 type Readiness = RouterOutputs["statutoryAccounting"]["readiness"];
 type AccountLedgerRows = Extract<
@@ -46,18 +50,8 @@ type AccountLedgerRows = Extract<
   { available: true }
 >["rows"];
 
-const STATUS_LABEL: Record<string, string> = {
-  DRAFT: "مسودة",
-  ACTIVE: "نافذ",
-  RETIRED: "موقوف",
-};
-const TYPE_LABEL: Record<string, string> = {
-  ASSET: "أصول",
-  LIABILITY: "التزامات",
-  EQUITY: "حقوق ملكية",
-  REVENUE: "إيرادات",
-  EXPENSE: "مصروفات",
-};
+const STATUS_LABEL: Record<string, string> = STATUTORY_CHART_STATUS_LABELS;
+const TYPE_LABEL: Record<string, string> = ACCOUNT_CATEGORY_PLURAL_LABELS;
 const UNMAPPED_VALUE = "__UNMAPPED__";
 
 function StatusBadge({ status }: { status: string }) {

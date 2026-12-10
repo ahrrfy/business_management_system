@@ -32,6 +32,7 @@ interface VoucherActivityRow {
   receiptId: number;
   entryType: string;
   amount: string;
+  cost?: string | null;
   postingProfile: string | null;
   postingIntentJson: unknown;
   postingIntentHash: string | null;
@@ -83,7 +84,32 @@ function isSpotBonusMovement(row: VoucherActivityRow | undefined): boolean {
   );
 }
 
+function isVarianceSurplusRevenueMovement(
+  row: VoucherActivityRow | undefined,
+): boolean {
+  if (!row) return false;
+  const dedupe = row.dedupeKey?.trim().toUpperCase() ?? "";
+  return dedupe.startsWith("VARIANCE_SURPLUS_REVENUE:");
+}
+
+function isShiftShortageLossMovement(
+  row: VoucherActivityRow | undefined,
+): boolean {
+  if (!row || row.employeeAdvance || row.entryType !== "PAYMENT_OUT") {
+    return false;
+  }
+  const dedupe = row.dedupeKey?.trim().toUpperCase() ?? "";
+  if (!dedupe.startsWith("SHIFT_VARIANCE_SHORTAGE:")) {
+    return false;
+  }
+  if (row.postingProfile != null) {
+    return row.postingProfile === "PAYMENT_OUT_EXPENSE";
+  }
+  return money(row.cost ?? 0).gt(0);
+}
+
 function isHrBalanceSheetMovement(row: VoucherActivityRow): boolean {
+  if (isShiftShortageLossMovement(row)) return false;
   const vNum = row.voucherNumber?.trim().toUpperCase() ?? "";
   const ref = row.referenceNumber?.trim().toUpperCase() ?? "";
   const dedupe = row.dedupeKey?.trim().toUpperCase() ?? "";
@@ -163,6 +189,19 @@ export function voucherFinancialEffect(row: VoucherActivityRow): {
       revenue: "0.00",
     };
   }
+  if (isVarianceSurplusRevenueMovement(row)) {
+    const inward = row.entryType === "PAYMENT_IN";
+    return {
+      expense: "0.00",
+      revenue: toDbMoney(money(row.amount).times(inward ? 1 : -1)),
+    };
+  }
+  if (isShiftShortageLossMovement(row)) {
+    return {
+      expense: toDbMoney(money(row.amount)),
+      revenue: "0.00",
+    };
+  }
   // A free voucher is the only legacy source for which its category selects the counter-account.
   // Anonymous return/drawer receipts and system payments must never become expenses via OTHER.
   if (
@@ -199,6 +238,7 @@ export async function readLegacyVoucherActivity(
 ) {
   const selection = sql`
     SELECT ae.receiptId, ae.entryType, CAST(ae.amount AS CHAR) AS amount,
+      CAST(ae.cost AS CHAR) AS cost,
       ae.postingProfile, ae.postingIntentJson, ae.postingIntentHash, ae.dedupeKey,
       r.voucherPartyType AS partyType, r.invoiceId, r.workOrderId, r.voucherNumber,
       vc.name AS category, vc.postingRole, r.referenceNumber, r.internalNote,
@@ -290,7 +330,9 @@ export async function readLegacyVoucherActivity(
     if (amount.isZero()) continue;
     const label = isSpotBonusMovement(original ?? row)
       ? "الرواتب والأجور"
-      : (original?.category ?? row.category ?? "مصروفات سندات متنوعة");
+      : isShiftShortageLossMovement(original ?? row)
+        ? "عجز خزينة معتمد"
+        : (original?.category ?? row.category ?? "مصروفات سندات متنوعة");
     expenseLines.set(label, (expenseLines.get(label) ?? money(0)).plus(amount));
   }
   return {

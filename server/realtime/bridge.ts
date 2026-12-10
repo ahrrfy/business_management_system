@@ -1,6 +1,7 @@
 import net from "node:net";
 import { EventEmitter } from "node:events";
 import { createHmac, hkdfSync, randomUUID, timingSafeEqual } from "node:crypto";
+import { deriveDomainJwtKey, isJwtRawFallbackDisabled } from "../auth/jwtKeys";
 import {
   REALTIME_BRIDGE_HOST,
   REALTIME_BRIDGE_PORT,
@@ -82,6 +83,7 @@ export class RealtimeBridgeManager {
   private expectedWorkerCount: number | null = null;
   private requireSharedBridge = false;
   private authKey: Buffer | null = null;
+  private legacyAuthKeys: Buffer[] = [];
   private seenNonces = new Map<string, number>();
   private static readonly MAX_SEEN_NONCES = 4096;
   private static readonly MAX_FRAME_DRIFT_MS = 60_000;
@@ -146,16 +148,22 @@ export class RealtimeBridgeManager {
       );
     }
     this.authKey = rawSecret
-      ? Buffer.from(
-          hkdfSync(
-            "sha256",
-            rawSecret,
-            "alroya.realtime.bridge.salt.v1",
-            "alroya:realtime-bridge:v1",
-            32,
-          ),
-        )
+      ? Buffer.from(deriveDomainJwtKey(rawSecret, "realtime_bridge"))
       : null;
+    this.legacyAuthKeys = rawSecret
+      ? [
+          Buffer.from(
+            hkdfSync(
+              "sha256",
+              rawSecret,
+              "alroya.realtime.bridge.salt.v1",
+              "alroya:realtime-bridge:v1",
+              32,
+            ),
+          ),
+          Buffer.from(rawSecret, "utf8"),
+        ]
+      : [];
     this.seenNonces.clear();
     if (options?.workerId) {
       this.workerId = options.workerId;
@@ -235,12 +243,20 @@ export class RealtimeBridgeManager {
       return null;
     }
     const coreJson = JSON.stringify(clean);
-    const expectedSig = createHmac("sha256", this.authKey)
-      .update(`${_ts}:${_nonce}:${coreJson}`)
-      .digest("hex");
+    const preimage = `${_ts}:${_nonce}:${coreJson}`;
     const sigBuf = Buffer.from(_sig, "utf8");
-    const expBuf = Buffer.from(expectedSig, "utf8");
-    if (sigBuf.length !== expBuf.length || !timingSafeEqual(sigBuf, expBuf)) {
+    const matchesKey = (key: Buffer): boolean => {
+      const expBuf = Buffer.from(
+        createHmac("sha256", key).update(preimage).digest("hex"),
+        "utf8",
+      );
+      return sigBuf.length === expBuf.length && timingSafeEqual(sigBuf, expBuf);
+    };
+    let validSig = matchesKey(this.authKey);
+    if (!validSig && !isJwtRawFallbackDisabled()) {
+      validSig = this.legacyAuthKeys.some(matchesKey);
+    }
+    if (!validSig) {
       return null;
     }
     if (this.seenNonces.size >= RealtimeBridgeManager.MAX_SEEN_NONCES) {

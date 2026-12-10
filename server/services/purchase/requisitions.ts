@@ -25,6 +25,7 @@ import {
   recordIdempotencyKey,
 } from "../idempotency";
 import { toDateStr } from "../money";
+import { nextCounterValue } from "../numbering";
 import { requireDb, withTx, type Actor } from "../tx";
 import type { PurchaseRevisionAllocationDraft } from "./revisions";
 
@@ -327,17 +328,41 @@ export async function createPurchaseRequisition(
           doThis: "افتح شاشة الفروع وتحقّق أنّ الفرع قائم، ثمّ أعد اختياره من القائمة",
         }),
       });
-    const prefix = `PR-${input.branchId}-${toDateStr().replace(/-/g, "")}-`;
-    const [last] = await tx
-      .select({ requisitionNumber: purchaseRequisitions.requisitionNumber })
+    const dayStr = toDateStr().replace(/-/g, "");
+    const prefix = `PR-${input.branchId}-${dayStr}-`;
+    const prefixLen = prefix.length;
+    const suffixExpr = sql`SUBSTRING(${purchaseRequisitions.requisitionNumber}, ${prefixLen + 1})`;
+    const floorRows: Array<{
+      maxSeq?: unknown;
+      requisitionNumber?: string | null;
+    }> = await (tx as any)
+      .select({
+        maxSeq: sql<number>`COALESCE(MAX(CASE WHEN ${suffixExpr} REGEXP '^[0-9]+$' THEN CAST(${suffixExpr} AS UNSIGNED) ELSE 0 END), 0)`,
+      })
       .from(purchaseRequisitions)
-      .where(like(purchaseRequisitions.requisitionNumber, `${prefix}%`))
-      .orderBy(desc(purchaseRequisitions.id))
-      .for("update")
-      .limit(1);
-    const sequence = last
-      ? Number.parseInt(last.requisitionNumber.slice(prefix.length), 10) + 1
-      : 1;
+      .where(like(purchaseRequisitions.requisitionNumber, `${prefix}%`));
+    let maxExisting = 0;
+    for (const row of floorRows ?? []) {
+      if (row && "maxSeq" in row && row.maxSeq != null) {
+        const parsedMax = Number(row.maxSeq);
+        if (Number.isSafeInteger(parsedMax) && parsedMax > maxExisting) {
+          maxExisting = parsedMax;
+        }
+      } else if (row?.requisitionNumber) {
+        const parsedSeq = Number.parseInt(
+          String(row.requisitionNumber).slice(prefixLen),
+          10,
+        );
+        if (Number.isSafeInteger(parsedSeq) && parsedSeq > maxExisting) {
+          maxExisting = parsedSeq;
+        }
+      }
+    }
+    const sequence = await nextCounterValue(
+      tx,
+      `purchase_requisition:${input.branchId}:${dayStr}`,
+      maxExisting,
+    );
     const requisitionNumber = `${prefix}${String(sequence).padStart(5, "0")}`;
     const result = await tx.insert(purchaseRequisitions).values({
       requisitionNumber,

@@ -1,97 +1,64 @@
-# Project: Comprehensive Atomic Permission Key-Tree Matrix System
+# Project: Comprehensive Atomic Permission Key-Tree Matrix & Operational Governance
 
-## Architecture
-A three-tier, highly ergonomic, backward-compatible atomic permission and operational governance architecture for Al-Roya Business Management System:
+## Architecture (Verified Actual State)
+A three-tier, backward-compatible atomic permission, operational cap, and sensitive data masking architecture for Al-Roya Business Management System:
 
-1. **Catalog & Taxonomy Layer (`shared/`)**:
-   - `shared/atomicPermissions.ts`: Defines `Domain.Resource.Action` key taxonomy (10 operational domains, 75+ atomic keys), operational caps schema (`OperationalCaps`), sensitive data masking controls, and default templates for all 11 system roles + 3 section cashier roles.
+1. **Catalog, Caps & Sensitive Masking Layer (`shared/`)**:
+   - `shared/atomicPermissions.ts`: Defines the `Domain.Resource.Action` key taxonomy (10 operational domains, 100+ atomic keys via `ENTERPRISE_ATOMIC_DEFINITIONS`), numeric execution/approval caps (`OperationalCaps`), and default templates for the 11 core system roles + 3 section cashier roles.
+   - `shared/sensitiveDataMasking.ts`: Implements runtime role- and owner-aware masking helpers (`resolveSensitiveDataMasking`, `maskPurchaseCost`, `maskSupplierPhone`, `maskCustomerPhone`, `maskSecretToken`) aligned with `canSeeCost` (`shared/permissions.ts`). Note: masking policy is enforced via role/ownership resolution and explicit runtime helpers rather than persisted toggle columns in `OperationalCapsPanel.tsx`.
    - Dual-resolution engine: Computes atomic permission grants and effective operational caps while preserving legacy 29-module coarse permissions (`FULL`/`READ`/`NONE`) without breaking existing server gates (`requireModuleGate`, `canSeeCostForUser`).
 
-2. **Storage & Persistence Layer (`server/` + `drizzle/`)**:
-   - MySQL 8 instant schema addition: Nullable JSON columns `atomicPermissions` and `operationalCaps` on both `roles` and `users` tables.
-   - Migration `0384_comprehensive_permission_matrix_caps`.
-   - Services (`userService.ts`, `roleService.ts`) and Routers (`userRouter.ts`, `roleRouter.ts`): Secure CRUD, audit logging (`logAudit`), and safe projection (`SAFE_COLUMNS`).
-   - Context resolution in `server/context.ts` injecting resolved atomic permissions and caps into session actor.
+2. **Storage, Persistence & Standby Schema Notes (`server/` + `drizzle/`)**:
+   - Nullable JSON columns `atomicPermissions` and `operationalCaps` on `roles` and `users` tables (`drizzle/migrations/0393_comprehensive_permission_matrix_caps.sql`, journal idx `393`).
+   - Services (`userService.ts`, `roleService.ts`) and Routers (`userRouter.ts`, `roleRouter.ts`): Validated CRUD, audit logging (`logAudit`), and safe projection (`SAFE_COLUMNS`).
+   - Context resolution in `server/context.ts` injecting resolved atomic permissions and operational caps into the authenticated actor context.
+   - **Image Studio Schema Status (`imageStudio*` tables in `drizzle/schema.ts`)**:
+     - `imageStudioSettings` is **active in production**, storing encrypted provider keys (`encryptedRemovebgKey`, `encryptedAiKey`) managed via `server/services/imageStudioSettingsService.ts`, while live concurrency throttling is enforced via tenant-scoped MySQL advisory locks (`GET_LOCK`) in `server/services/imageStudioUsageGuard.ts`.
+     - `imageStudioUsageDaily`, `imageStudioBranchBudgets`, `imageStudioBranchUsageDaily`, and `imageStudioUserRateState` are **standby/reserved schema tables** (present in `drizzle/schema.ts` for future per-day/per-branch quota accounting, currently unreferenced by runtime read/write paths).
 
-3. **High-Ergonomic Interactive UI Layer (`client/src/components/permissions/`)**:
-   - Modular decomposition (<400 lines per file):
+3. **Interactive Permission Matrix UI Layer (`client/src/components/permissions/`)**:
+   - Modular components (<400 lines per file):
      - `PermissionMatrix.tsx`: Master coordinator and tab wrapper.
-     - `PermissionPresetsBar.tsx`: 9 1-click smart presets (Cashier, Sales Rep, Warehouse Keeper, Accountant, Purchasing Specialist, Print Operator, Branch Manager, Auditor, Courier).
-     - `PermissionCategoryCard.tsx`: Collapsible domain/category cards with dynamic reactive grant counters (`granted / total`, e.g. "8/12") and bulk action toggles.
-     - `PermissionResourceRow.tsx` & `PermissionActionCell.tsx`: 8 standard atomic actions (عرض، إضافة، تعديل، إلغاء/عكس، طباعة، إعادة طباعة، تصدير، اعتماد) with Lucide icons.
-     - `PermissionMatrixFilters.tsx`: Live intelligent search (180ms debounce, no live trim, preserving Arabic spaces, local 60fps state, auto-expanding categories) and filter by overrides.
-     - `OperationalCapsPanel.tsx`: Digital caps inputs (`MoneyInput`) and sensitive data masking toggles.
-     - Distinct visual override highlighting: 4 clear states using Safa tokens (`--sem-pos-bg`, `--sem-neg-bg`).
-   - Seamless integration into `UserEdit.tsx`, `RoleEdit.tsx`, and `AccountFields.tsx`.
+     - `PermissionPresetsBar.tsx`: 1-click role presets bar.
+     - `PermissionCategoryCard.tsx`: Collapsible domain cards with reactive grant counters (`granted / total`) and bulk toggles.
+     - `PermissionResourceRow.tsx` & `PermissionActionCell.tsx`: 8 standard atomic actions (`view`, `create`, `edit`, `cancel`, `print`, `reprint`, `export`, `approve`).
+     - `PermissionMatrixFilters.tsx`: 180ms debounced live search preserving Arabic spaces and override filtering.
+     - `OperationalCapsPanel.tsx`: Monetary and percentage approval cap inputs (`maxDiscountPercent`, `maxDiscountAmountIqd`, `maxCreditSaleLimitIqd`, `maxPaymentVoucherAmountIqd`, `maxExpenseVoucherAmountIqd`, `maxRefundAmountIqd`, `maxServiceChargeAmountIqd`); does not persist UI masking toggles.
+   - Integrated into `UserEdit.tsx`, `RoleEdit.tsx`, and `AccountFields.tsx`.
 
-## Feature Inventory
-Every feature from user request and survey phase assigned to a milestone:
+## Feature Inventory (Actual Implementation Mapping)
 
-| # | Feature | Description | Milestone | Source |
-|---|---------|-------------|-----------|--------|
-| 1 | Domain.Resource.Action Taxonomy | 10 domains, 75+ atomic keys taxonomy with TypeScript types | M1 | Survey 1 (R1) |
-| 2 | Operational Caps Schema | Discount %, credit limit IQD, voucher IQD, expense IQD, refund IQD | M1 | Survey 1 (R1) |
-| 3 | Sensitive Data Masking Schema | Cost price, profit margin, supplier phone, customer contact | M1 | Survey 1 (R1) |
-| 4 | Role Default Presets & Resolution | Templates for 11 roles + 3 cashier roles with fallback logic | M1 | Survey 1 (R1) |
-| 5 | Drizzle Schema & Migration 0384 | Add `atomicPermissions` and `operationalCaps` to `users` and `roles` | M2 | Survey 2 (R3) |
-| 6 | Safe Columns & Service Integration | Update `userService.ts`, `roleService.ts`, `SAFE_COLUMNS`, audit logs | M2 | Survey 2 (R3) |
-| 7 | Routers & Context Resolution | Update `userRouter.ts`, `roleRouter.ts`, `server/context.ts` | M2 | Survey 2 (R3) |
-| 8 | Backward Compatibility Engine | 100% compatibility for legacy accounts, zero regression on existing gates | M2 | Survey 2 (R3) |
-| 9 | Modular Matrix Component Tree | Clean components under `client/src/components/permissions/` (<400 lines) | M3 | Survey 3 (R2) |
-| 10 | Collapsible Tree & Grant Counters | Domain cards with accordion collapse, dynamic counter badges ("8/12") | M3 | Survey 3 (R2) |
-| 11 | 8 Standard Atomic Action Toggles | Checkboxes/toggles for view, create, edit, cancel, print, reprint, export, approve | M3 | Survey 3 (R2) |
-| 12 | 1-Click Smart Presets Bar | 9 operational role presets with instant 1-click apply | M3 | Survey 3 (R2) |
-| 13 | Live Search with Arabic Spaces | 180ms debounced search, preserving Arabic spaces, auto-expand | M3 | Survey 3 (R2) |
-| 14 | Custom Override Highlighting | 4 visual states (+ grant in `--sem-pos`, - deny in `--sem-neg`, inherited) | M3 | Survey 3 (R2) |
-| 15 | Operational Caps & Masking UI | `MoneyInput` caps and sensitive data masking toggles panel | M3 | Survey 3 (R2) |
-| 16 | User & Role Screens Integration | Integrate new matrix into `UserEdit.tsx`, `RoleEdit.tsx`, `AccountFields.tsx` | M3 | Survey 3 (R2) |
-| 17 | E2E Testing Suite (Tiers 1-4) | Comprehensive opaque-box test suite for all features, publish `TEST_READY.md` | E2E-Track | Dual Track |
-| 18 | Final E2E Pass & Adversarial Hardening | 100% pass of E2E suite + Tier 5 coverage hardening | M4 | Dual Track |
-
-## Milestones
-| # | Name | Scope | Dependencies | Status |
-|---|------|-------|-------------|--------|
-| M1 | Atomic Taxonomy & Resolution Core | `shared/atomicPermissions.ts`, schemas, templates, resolution helpers, unit tests | None | DONE |
-| M2 | Schema Migration & Persistence | `drizzle/schema.ts`, migration `0393`, `userRouter`, `roleRouter`, `userService`, `context.ts` | M1 | DONE |
-| M3 | Interactive Matrix UI & Ergonomics | `client/src/components/permissions/*`, `UserEdit.tsx`, `RoleEdit.tsx`, `AccountFields.tsx` | M1, M2 | DONE |
-| E2E | E2E Testing Track | Independent requirement-driven test suite (Tiers 1-4) & `TEST_READY.md` | M1 | DONE |
-| M4 | Final E2E Pass & Coverage Hardening | 100% pass of E2E suite + Tier 5 adversarial hardening | M2, M3, E2E | DONE |
+| # | Feature | Actual Implementation Status & Location |
+|---|---------|-----------------------------------------|
+| 1 | Domain.Resource.Action Taxonomy | Implemented in `shared/atomicPermissions.ts` + `shared/atomicPermissionExtensions.ts` |
+| 2 | Operational Caps Schema | Implemented in `shared/atomicPermissions.ts` (`OperationalCaps` + `operationalCapsSchema`) |
+| 3 | Sensitive Data Masking | Runtime helpers implemented in `shared/sensitiveDataMasking.ts` (`maskPurchaseCost`, `maskSupplierPhone`, `maskCustomerPhone`, `maskSecretToken`) |
+| 4 | Role Default Presets & Resolution | Implemented in `shared/atomicPermissions.ts` (`resolveAtomicPermissions`, `resolveOperationalCaps`) |
+| 5 | Drizzle Schema & Migration 0393 | Implemented in `drizzle/schema.ts` & `drizzle/migrations/0393_comprehensive_permission_matrix_caps.sql` |
+| 6 | Safe Columns & Service Integration | Implemented in `server/services/userService.ts` & `server/services/roleService.ts` |
+| 7 | Routers & Context Resolution | Implemented in `server/routers/userRouter.ts`, `server/routers/roleRouter.ts`, `server/context.ts` |
+| 8 | Backward Compatibility Engine | Preserves legacy 29-module `FULL`/`READ`/`NONE` gates and `canSeeCost` checks |
+| 9 | Permission Matrix UI Components | Implemented under `client/src/components/permissions/*` (`OperationalCapsPanel.tsx` covers numeric caps only) |
+| 10 | Image Studio Standby Tables | `imageStudioSettings` active; `imageStudioUsageDaily`, `imageStudioBranchBudgets`, `imageStudioBranchUsageDaily`, `imageStudioUserRateState` reserved/standby |
 
 ## Interface Contracts
-### `shared/atomicPermissions.ts` ↔ Server & Client
+### `shared/atomicPermissions.ts`
 - `type AtomicPermissionKey = string;`
 - `type AtomicPermissionsMap = Record<AtomicPermissionKey, boolean>;`
-- `interface OperationalCaps { maxDiscountPercent?: number | null; maxDiscountAmountIqd?: string | null; maxCreditSaleLimitIqd?: string | null; maxPaymentVoucherAmountIqd?: string | null; maxExpenseVoucherAmountIqd?: string | null; maxRefundAmountIqd?: string | null; }`
-- `interface SensitiveDataMasking { maskPurchaseCost?: boolean | null; maskProfitMargin?: boolean | null; maskSupplierPhone?: boolean | null; maskCustomerContact?: boolean | null; }`
+- `interface OperationalCaps { maxDiscountPercent?: number | null; maxDiscountAmountIqd?: string | null; maxCreditSaleLimitIqd?: string | null; maxPaymentVoucherAmountIqd?: string | null; maxExpenseVoucherAmountIqd?: string | null; maxRefundAmountIqd?: string | null; maxServiceChargeAmountIqd?: string | null; }`
 - `function resolveAtomicPermissions(role: string, customRoleAtomic?: AtomicPermissionsMap | null, userAtomicOverrides?: AtomicPermissionsMap | null): AtomicPermissionsMap;`
 - `function resolveOperationalCaps(role: string, roleCaps?: OperationalCaps | null, userCapsOverrides?: OperationalCaps | null): Required<OperationalCaps>;`
 
-### `drizzle/schema.ts` ↔ `roles` & `users`
-- `roles.atomicPermissions: json("atomicPermissions")` (nullable)
-- `roles.operationalCaps: json("operationalCaps")` (nullable)
-- `users.atomicPermissions: json("atomicPermissions")` (nullable)
-- `users.operationalCaps: json("operationalCaps")` (nullable)
+### `shared/sensitiveDataMasking.ts`
+- `interface SensitiveDataMasking { maskPurchaseCost: boolean; maskProfitMargin: boolean; maskSupplierPhone: boolean; maskCustomerContact: boolean; }`
+- `function resolveSensitiveDataMasking(viewer?: string | SensitiveMaskingViewer | null, options?: OwnershipMaskingOptions): SensitiveDataMasking;`
+- `function maskPurchaseCost(cost: string | number | null | undefined, viewer?: string | SensitiveMaskingViewer | null, options?: OwnershipMaskingOptions): string | null;`
+- `function maskSupplierPhone(phone: string | null | undefined, viewer?: string | SensitiveMaskingViewer | null, options?: OwnershipMaskingOptions): string | null;`
+- `function maskCustomerPhone(phone: string | null | undefined, viewer?: string | SensitiveMaskingViewer | null, options?: OwnershipMaskingOptions): string | null;`
+- `function maskSecretToken(secret: string | null | undefined, viewer?: string | SensitiveMaskingViewer | null, options?: OwnershipMaskingOptions): string | null;`
 
-## Code Layout
-- `shared/atomicPermissions.ts`: Taxonomy, types, constants, default presets, resolution functions.
-- `shared/__tests__/atomicPermissions.test.ts`: Pure unit tests for taxonomy and resolution.
-- `drizzle/schema.ts`: Table definitions for `users` and `roles`.
-- `drizzle/migrations/0393_comprehensive_permission_matrix_caps.sql`: Migration script.
-- `drizzle/migrations/meta/_journal.json`: Migration journal entry (idx: 393).
-- `server/routers/userRouter.ts`: Validation schemas, input/output types.
-- `server/routers/roleRouter.ts`: Validation schemas, input/output types.
-- `server/services/userService.ts`: Data access, `SAFE_COLUMNS`, audit logging.
-- `server/services/roleService.ts`: Role persistence, audit logging.
-- `server/context.ts`: Session context enrichment.
-- `client/src/components/permissions/`:
-  - `PermissionMatrix.tsx`
-  - `PermissionPresetsBar.tsx`
-  - `PermissionCategoryCard.tsx`
-  - `PermissionResourceRow.tsx`
-  - `PermissionActionCell.tsx`
-  - `PermissionMatrixFilters.tsx`
-  - `OperationalCapsPanel.tsx`
-  - `types.ts`
-- `client/src/pages/UserEdit.tsx`: Integration.
-- `client/src/pages/RoleEdit.tsx`: Integration.
-- `client/src/components/form/AccountFields.tsx`: Integration.
+### `drizzle/schema.ts`
+- `roles.atomicPermissions` / `roles.operationalCaps`: nullable JSON columns
+- `users.atomicPermissions` / `users.operationalCaps`: nullable JSON columns
+- `imageStudioSettings`: active encrypted provider configuration table
+- `imageStudioUsageDaily`, `imageStudioBranchBudgets`, `imageStudioBranchUsageDaily`, `imageStudioUserRateState`: standby/reserved tables (not wired into active runtime execution)

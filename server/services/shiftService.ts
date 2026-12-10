@@ -616,13 +616,16 @@ export async function closeShift(
           .orderBy(desc(employees.id))
           .for("update")
           .limit(1);
-        if (!responsibleEmp) {
+        const ownerApprovedLoss =
+          Boolean(actorAuthority?.isOwner) ||
+          Boolean(varianceApproverAuthority?.isOwner);
+        if (!responsibleEmp && !ownerApprovedLoss) {
           throw new TRPCError({
             code: "PRECONDITION_FAILED",
             message: appErrorMessage({
               what: "تعذر تحميل عجز الوردية كذمة موظف",
               why: `حساب صاحب الوردية #${input.shiftId} (المستخدم #${sh.userId}) غير مربوط بسجل موظف نشط في الموارد البشرية`,
-              doThis: "اربط حساب المستخدم بسجل موظف نشط أولاً كي لا يُرحّل قيد ذمة موظف يتيم بلا استرداد",
+              doThis: "اربط حساب المستخدم بسجل موظف نشط أولاً كي لا يُرحّل قيد ذمة موظف يتيم بلا استرداد، أو اعتمد الإغلاق بحساب مالك نشط لترحيل العجز كخسارة عجز صندوق معتمدة",
             }),
           });
         }
@@ -631,7 +634,9 @@ export async function closeShift(
           cashBucket: "DRAWER",
           shiftId: input.shiftId,
           amount: shortageAmount,
-          operation: "تسجيل عجز وردية بذمة الموظف",
+          operation: responsibleEmp
+            ? "تسجيل عجز وردية بذمة الموظف"
+            : "تسجيل عجز وردية كخسارة عجز صندوق معتمدة من المالك",
         });
 
         const outRes = await tx.insert(receipts).values({
@@ -646,51 +651,80 @@ export async function closeShift(
           approvalStatus: "APPROVED",
           approvedBy: varianceApproverId,
           partyType: "OTHER",
-          description: `تسوية عجز وردية #${input.shiftId} بذمة الموظف — معتمد من المدير (${reasonCode}: ${reason})`,
+          description: responsibleEmp
+            ? `تسوية عجز وردية #${input.shiftId} بذمة الموظف — معتمد من المدير (${reasonCode}: ${reason})`
+            : `تسوية عجز وردية #${input.shiftId} كخسارة عجز صندوق معتمدة من المالك (${reasonCode}: ${reason})`,
           createdBy: actor.userId,
         });
         const outReceiptId = extractInsertId(outRes);
 
-        const sourceComponents: PostingSourceComponents = {
-          roleDebits: { EMPLOYEE_ADVANCES: shortageAmount },
-          roleCredits: { CASH: shortageAmount },
-        };
-        const postingIntent = createPostingIntent(
-          "PAYMENT_OUT_EMPLOYEE_ADVANCE",
-          "PAYMENT_OUT",
-          signedPostingLines("EMPLOYEE_ADVANCES", "CASH", shortageAmount),
-          sourceComponents,
-        );
-        const shortageEntryId = await postEntry(tx, {
-          entryType: "PAYMENT_OUT",
-          branchId: Number(sh.branchId),
-          receiptId: outReceiptId,
-          amount: shortageAmount,
-          paymentMethod: "CASH",
-          postingIntent,
-          postingSourceComponents: sourceComponents,
-          createdBy: actor.userId,
-          dedupeKey: `SHIFT_VARIANCE_SHORTAGE:${input.shiftId}`,
-          notes: `عجز وردية #${input.shiftId} بذمة الموظف — معتمد من المدير (${reasonCode}: ${reason})`,
-        });
+        if (responsibleEmp) {
+          const sourceComponents: PostingSourceComponents = {
+            roleDebits: { EMPLOYEE_ADVANCES: shortageAmount },
+            roleCredits: { CASH: shortageAmount },
+          };
+          const postingIntent = createPostingIntent(
+            "PAYMENT_OUT_EMPLOYEE_ADVANCE",
+            "PAYMENT_OUT",
+            signedPostingLines("EMPLOYEE_ADVANCES", "CASH", shortageAmount),
+            sourceComponents,
+          );
+          const shortageEntryId = await postEntry(tx, {
+            entryType: "PAYMENT_OUT",
+            branchId: Number(sh.branchId),
+            receiptId: outReceiptId,
+            amount: shortageAmount,
+            paymentMethod: "CASH",
+            postingIntent,
+            postingSourceComponents: sourceComponents,
+            createdBy: actor.userId,
+            dedupeKey: `SHIFT_VARIANCE_SHORTAGE:${input.shiftId}`,
+            notes: `عجز وردية #${input.shiftId} بذمة الموظف — معتمد من المدير (${reasonCode}: ${reason})`,
+          });
 
-        // ربط عجز الوردية بسجل سلفة فعلي (employeeAdvances) لصاحب الوردية ليُستقطع من مسير الرواتب
-        // ولا يبقى قيد EMPLOYEE_ADVANCES يتيماً في الدفتر بلا استرداد.
-        await tx.insert(employeeAdvances).values({
-          employeeId: Number(responsibleEmp.id),
-          branchId: Number(sh.branchId),
-          amount: toDbMoney(shortageAmount),
-          remaining: toDbMoney(shortageAmount),
-          monthlyDeduction: null,
-          sourceType: "OTHER_DEDUCTION",
-          payrollPeriod: null,
-          status: "ACTIVE",
-          receiptId: outReceiptId,
-          sourceEntryId: shortageEntryId,
-          note: `ذمة عجز وردية #${input.shiftId} — معتمد (${reasonCode}: ${reason})`.slice(0, 255),
-          createdBy: actor.userId,
-          grantedAt: new Date(),
-        });
+          // ربط عجز الوردية بسجل سلفة فعلي (employeeAdvances) لصاحب الوردية ليُستقطع من مسير الرواتب
+          // ولا يبقى قيد EMPLOYEE_ADVANCES يتيماً في الدفتر بلا استرداد.
+          await tx.insert(employeeAdvances).values({
+            employeeId: Number(responsibleEmp.id),
+            branchId: Number(sh.branchId),
+            amount: toDbMoney(shortageAmount),
+            remaining: toDbMoney(shortageAmount),
+            monthlyDeduction: null,
+            sourceType: "OTHER_DEDUCTION",
+            payrollPeriod: null,
+            status: "ACTIVE",
+            receiptId: outReceiptId,
+            sourceEntryId: shortageEntryId,
+            note: `ذمة عجز وردية #${input.shiftId} — معتمد (${reasonCode}: ${reason})`.slice(0, 255),
+            createdBy: actor.userId,
+            grantedAt: new Date(),
+          });
+        } else {
+          const lossComponents: PostingSourceComponents = {
+            roleDebits: { LOSSES: shortageAmount },
+            roleCredits: { CASH: shortageAmount },
+          };
+          const lossIntent = createPostingIntent(
+            "PAYMENT_OUT_EXPENSE",
+            "PAYMENT_OUT",
+            signedPostingLines("LOSSES", "CASH", shortageAmount),
+            lossComponents,
+          );
+          await postEntry(tx, {
+            entryType: "PAYMENT_OUT",
+            branchId: Number(sh.branchId),
+            receiptId: outReceiptId,
+            amount: shortageAmount,
+            cost: shortageAmount,
+            profit: shortageAmount.neg(),
+            paymentMethod: "CASH",
+            postingIntent: lossIntent,
+            postingSourceComponents: lossComponents,
+            createdBy: actor.userId,
+            dedupeKey: `SHIFT_VARIANCE_SHORTAGE:${input.shiftId}`,
+            notes: `عجز وردية #${input.shiftId} مرحّل كخسارة عجز صندوق معتمدة من المالك (${reasonCode}: ${reason})`,
+          });
+        }
       } else if (variance.isPositive()) {
         const surplusAmount = variance;
         const inRes = await tx.insert(receipts).values({

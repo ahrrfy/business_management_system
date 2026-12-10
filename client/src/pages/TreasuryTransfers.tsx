@@ -26,15 +26,15 @@ import { useEffect, useMemo, useState } from "react";
 import { treasuryOperationAllowed } from "@/lib/treasuryOperationAccess";
 import { Link } from "wouter";
 import { RowActions } from "@/components/list";
+import {
+  TREASURY_TRANSFER_STATUS_LABELS,
+  TREASURY_TRANSFER_WARNING_LABELS,
+} from "@shared/terms";
 
 type Tab = "outgoing" | "incoming" | "all";
 type Status = "" | "IN_TRANSIT" | "RECEIVED" | "CANCELLED";
 
-const STATUS_AR: Record<string, string> = {
-  IN_TRANSIT: "في الطريق",
-  RECEIVED: "مُستلَم",
-  CANCELLED: "ملغى",
-};
+const STATUS_AR: Record<string, string> = TREASURY_TRANSFER_STATUS_LABELS;
 
 const STATUS_CLS: Record<string, string> = {
   IN_TRANSIT: "badge-stock-low",
@@ -75,15 +75,7 @@ interface TransferRow {
   integrityWarnings: string[];
 }
 
-const TRANSFER_WARNING_LABEL: Record<string, string> = {
-  SENT_RECEIPT_MISSING: "إيصال الإرسال مفقود",
-  SENDER_MISSING: "المرسل غير موثق",
-  RECEIVED_RECEIPT_MISSING: "إيصال الاستلام مفقود",
-  RECEIVER_MISSING: "المستلم أو وقت الاستلام غير موثق",
-  REVERSAL_RECEIPT_MISSING: "إيصال عكس الإلغاء مفقود",
-  CANCELLER_MISSING: "منفذ الإلغاء غير موثق",
-  CANCELLATION_REASON_MISSING: "سبب الإلغاء غير موثق",
-};
+const TRANSFER_WARNING_LABEL: Record<string, string> = TREASURY_TRANSFER_WARNING_LABELS;
 
 const PAGE = 50;
 

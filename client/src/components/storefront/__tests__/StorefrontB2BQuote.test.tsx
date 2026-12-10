@@ -194,7 +194,7 @@ describe("StorefrontB2BQuoteButton & lazy official StorefrontB2BQuoteDialog", ()
     printQuotationV2Mock.mockReturnValue(true);
 
     const pdfBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("B2B PDF"),
+      b.textContent?.includes("عرض سعر رسمي (PDF)"),
     );
     expect(pdfBtn).toBeDefined();
     await act(async () => {

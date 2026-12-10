@@ -237,7 +237,7 @@ export function StorefrontTrackingPanel({
               <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-[#f5f5f7] p-3 dark:border-slate-700 dark:bg-slate-800/70">
                 <div>
                   <p className="text-xs font-black text-slate-900 dark:text-white">
-                    رمز تسليم الشحنة للمندوب (Handshake PIN)
+                    رمز استلام الطلب
                   </p>
                   <p className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
                     سلم هذا الرمز للمندوب يدا بيد عند استلام شحنتك

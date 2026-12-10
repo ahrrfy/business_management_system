@@ -60,10 +60,13 @@ export default function BalanceSheet() {
       { label: "رصيدنا لدى مزوّدي البطاقات", v: p.digitalWalletAsset },
       { label: "عهدة مناديب التوصيل (غير المدعومة بذمّة)", v: p.deliveryFloat },
       { label: "رصيدنا لدى الصرّافين", v: p.exchangeDebit },
+      { label: "نقد أجنبي بالصندوق (مقوّم بالدينار)", v: p.foreignCashUsdAsset },
+      { label: "نقد قيد التحويل بين الفروع", v: p.cashInTransit },
       { label: "الذمم المدينة (عملاء)", v: p.arDebit },
       { label: "سُلف للموردين", v: p.apDebit },
       { label: "تسوية مشتريات نقدية لنا", v: p.cashPurchaseClearingDebit },
       { label: "المخزون (بالتكلفة)", v: p.inventory },
+      { label: "إنتاج وأوامر شغل قيد التنفيذ", v: p.workInProgress },
       { label: "الأصول الثابتة (بالتكلفة)", v: p.fixedAssets },
       { label: "سلف مستحقة على الموظفين", v: p.employeeAdvanceReceivable },
       { label: "رصيد صدقات مسترد مرحّل للمقاصة", v: p.sadaqahPrepaidAsset },
@@ -72,6 +75,10 @@ export default function BalanceSheet() {
     const liabilities = [
       { label: "الذمم الدائنة (موردون)", v: p.apCredit },
       { label: "تسوية مشتريات نقدية معلّقة", v: p.cashPurchaseClearingCredit },
+      { label: "بضاعة مستلمة لم تُفوتر بعد", v: p.grniLiability },
+      { label: "مصاريف وأصول مستحقة غير مسددة", v: p.accruedExpensesLiability },
+      { label: "ضرائب مبيعات مستحقة", v: p.taxPayable },
+      { label: "أمانات فوائض نقد غير مسوّاة", v: p.shiftVarianceSurplusLiability },
       { label: "سُلف العملاء", v: p.arCredit },
       // FIN-05: عرابين طلبات خدمة العملاء غير المُسلَّمة — التزامٌ يقابل النقد الداخل (الخدمة لم تُنجَز بعد).
       // مراجعة PR #495: يشمل عرابين الطلبات المحفوظة المفتوحة (تُفصَّل في السطر التالي).

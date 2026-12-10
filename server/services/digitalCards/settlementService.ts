@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, like, sql } from "drizzle-orm";
 import { digitalIntentSettlements, digitalRefundPayments } from "../../../drizzle/digitalSettlementSchema";
 import { accountingEntries, cashVarianceCases, cashVarianceCaseEvents, digitalOfferings, digitalSaleIntents, digitalSaleIntentItems, receipts, shifts } from "../../../drizzle/schema";
 import { logAuditTx } from "../auditService";
@@ -190,26 +190,42 @@ async function validateRecoveryContext(tx:Tx,intent:typeof digitalSaleIntents.$i
     if(recovery.cashCustodyReceiptId)blocked("قبض البنك لا يربط بعهدة نقدية");
     return;
   }
-  const [receipt]=await tx.select().from(receipts).where(eq(receipts.id,recovery.cashCustodyReceiptId??0)).for("update").limit(1);
-  if(!receipt || receipt.branchId!==intent.branchId || receipt.direction!=="IN" || receipt.paymentMethod!=="CASH" ||
-     receipt.status!=="COMPLETED" || receipt.approvalStatus!=="APPROVED" || !money(receipt.amount).eq(amount) || receipt.invoiceId!=null)
+  const [receiptProbe]=await tx.select().from(receipts).where(eq(receipts.id,recovery.cashCustodyReceiptId??0)).limit(1);
+  if(!receiptProbe || receiptProbe.branchId!==intent.branchId || receiptProbe.direction!=="IN" || receiptProbe.paymentMethod!=="CASH" ||
+     receiptProbe.status!=="COMPLETED" || receiptProbe.approvalStatus!=="APPROVED" || !money(receiptProbe.amount).eq(amount) || receiptProbe.invoiceId!=null)
     blocked("النقد يتطلب سند زيادة أمانات معتمداً بمبلغ القبض كاملاً. طابق النقد في الخزينة وارفع دليله عبر حالات فرق النقد، ثم أدخل رقم سند الاعتماد");
-  const [used]=await tx.select({intentId:digitalIntentSettlements.intentId}).from(digitalIntentSettlements)
-    .where(eq(digitalIntentSettlements.collectionReceiptId,receipt.id)).for("update").limit(1);
-  if(used && used.intentId!==intent.id)blocked("دليل العهدة مرتبط بتسوية أخرى");
-  if(receipt.cashBucket==="TREASURY") {
+  if(receiptProbe.cashBucket==="TREASURY") {
     const [event]=await tx.select({event:cashVarianceCaseEvents,source:cashVarianceCases}).from(cashVarianceCaseEvents)
       .innerJoin(cashVarianceCases,eq(cashVarianceCases.id,cashVarianceCaseEvents.caseId))
-      .where(eq(cashVarianceCaseEvents.adjustmentReceiptId,receipt.id)).for("update").limit(1);
+      .where(eq(cashVarianceCaseEvents.adjustmentReceiptId,receiptProbe.id)).for("update").limit(1);
+    const [receipt]=await tx.select().from(receipts).where(eq(receipts.id,receiptProbe.id)).for("update").limit(1);
+    if(!receipt || receipt.status!=="COMPLETED" || receipt.approvalStatus!=="APPROVED" || receipt.invoiceId!=null)
+      blocked("تغيرت حالة سند زيادة الأمانات أثناء التحقق");
+    const [used]=await tx.select({intentId:digitalIntentSettlements.intentId}).from(digitalIntentSettlements)
+      .where(eq(digitalIntentSettlements.collectionReceiptId,receipt.id)).for("update").limit(1);
+    if(used && used.intentId!==intent.id)blocked("دليل العهدة مرتبط بتسوية أخرى");
     if(!event || event.event.eventType!=="APPROVED" || event.event.counterAccountRole!=="OTHER_LIABILITY" ||
        event.source.branchId!==intent.branchId || !money(event.source.variance).eq(amount) ||
        event.source.evidenceReference!=="DIGITAL_CAPTURE:"+intent.clientRequestId || !event.source.evidenceDocumentId ||
        !event.source.evidenceContentHash) blocked("دليل فرق النقد لا يربط القبض الأصلي؛ وثّق مرجع DIGITAL_CAPTURE:"+intent.clientRequestId+" في حالة زيادة معتمدة");
     const [entry]=await tx.select().from(accountingEntries).where(eq(accountingEntries.id,event.event.accountingEntryId!)).limit(1);
     if(!entry || entry.receiptId!==receipt.id || entry.dedupeKey!=="CASH_VARIANCE:"+event.source.id) blocked("قيد عهدة النقد غير مكتمل");
+    const settledCase=await tx.select({id:accountingEntries.id}).from(accountingEntries)
+      .where(like(accountingEntries.dedupeKey,`VARIANCE_SURPLUS_SETTLE:CASE:${event.source.id}:%`)).for("update");
+    if(settledCase.length>0) blocked("تمت تسوية أو رد فائض النقد المعلق مسبقاً ولا يمكن إعادة استخدامه في استدراك رقمي");
   } else {
-    if(receipt.shiftId!==intent.shiftId || receipt.referenceNumber!=="SV-"+intent.shiftId)blocked("سند النقد لا يثبت عهدة الأصل");
-    const [entry]=await tx.select().from(accountingEntries).where(eq(accountingEntries.dedupeKey,"SHIFT_VARIANCE_SURPLUS:"+intent.shiftId)).limit(1);
+    if(receiptProbe.shiftId!==intent.shiftId || receiptProbe.referenceNumber!=="SV-"+intent.shiftId)blocked("سند النقد لا يثبت عهدة الأصل");
+    await tx.select({id:shifts.id}).from(shifts).where(eq(shifts.id,Number(intent.shiftId))).for("update").limit(1);
+    const [entry]=await tx.select().from(accountingEntries).where(eq(accountingEntries.dedupeKey,"SHIFT_VARIANCE_SURPLUS:"+intent.shiftId)).for("update").limit(1);
+    const [receipt]=await tx.select().from(receipts).where(eq(receipts.id,receiptProbe.id)).for("update").limit(1);
+    if(!receipt || receipt.status!=="COMPLETED" || receipt.approvalStatus!=="APPROVED" || receipt.invoiceId!=null)
+      blocked("تغيرت حالة سند زيادة الوردية أثناء التحقق");
+    const [used]=await tx.select({intentId:digitalIntentSettlements.intentId}).from(digitalIntentSettlements)
+      .where(eq(digitalIntentSettlements.collectionReceiptId,receipt.id)).for("update").limit(1);
+    if(used && used.intentId!==intent.id)blocked("دليل العهدة مرتبط بتسوية أخرى");
+    const settledShift=await tx.select({id:accountingEntries.id}).from(accountingEntries)
+      .where(like(accountingEntries.dedupeKey,`VARIANCE_SURPLUS_SETTLE:SHIFT:${intent.shiftId}:%`)).for("update");
+    if(settledShift.length>0) blocked("تمت تسوية أو رد فائض الوردية المعلق مسبقاً ولا يمكن إعادة استخدامه في استدراك رقمي");
     const transfers=await tx.select().from(receipts).where(and(eq(receipts.shiftId,Number(intent.shiftId)),eq(receipts.direction,"OUT"),eq(receipts.cashBucket,"DRAWER"),eq(receipts.status,"COMPLETED"))).for("update");
     let handed=false;
     for(const out of transfers.filter(r=>r.referenceNumber?.startsWith("CH-") && money(r.amount).gte(amount))) {

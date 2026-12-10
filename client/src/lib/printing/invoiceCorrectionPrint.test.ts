@@ -120,7 +120,7 @@ describe("طباعة الفاتورة المعدلة", () => {
       expect(html).not.toContain("10,000");
       expect(html).not.toContain("تحصيل نقدي إلزامي");
       if (courierCollectsFee) expect(html).toContain("أجرة التوصيل فقط");
-      else expect(html).toContain("بضاعة آجلة");
+      else expect(html).toContain("آجل — بلا تحصيل");
     }
   });
 

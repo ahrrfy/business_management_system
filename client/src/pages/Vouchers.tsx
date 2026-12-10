@@ -266,7 +266,7 @@ export default function Vouchers() {
       description: isPayment
         ? isAccruedSystemPayment
           ? `الأصل أو المصروف وقيد استحقاقه مثبتان مسبقا. سيعيد الخادم فحص المصدر والرصيد ثم يسوي الالتزام بالسند ${r.voucherNumber ?? ""} بمبلغ ${fmt(r.amount)} د.ع من ${expectedSource} مرة واحدة فقط.`
-          : `سيتحقق الخادم من الرصيد ثم يعتمد ويصرف السند ${r.voucherNumber ?? ""} بمبلغ ${fmt(r.amount)} د.ع للطرف ${partyLabel} من ${expectedSource} ذريا. هل تتابع؟`
+          : `سيتحقق النظام من كفاية الرصيد ثم يعتمد السند ${r.voucherNumber ?? ""} ويصرفه مع قيده المحاسبي بمبلغ ${fmt(r.amount)} د.ع للطرف ${partyLabel} من ${expectedSource}. هل تتابع؟`
         : `سيصبح السند ${r.voucherNumber ?? ""} معتمدا ويسجل قيد الدفتر بمبلغ ${fmt(r.amount)} د.ع. هل تتابع؟`,
       confirmText: isPayment ? "اعتماد المالك وصرف" : "اعتماد المالك",
       cancelText: "تراجع",

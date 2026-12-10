@@ -18,6 +18,7 @@ import { DataTable } from "@/components/data-table/DataTable";
 import type { ColumnDef } from "@tanstack/react-table";
 import { fmtDate } from "@/lib/date";
 import { confirm } from "@/lib/confirm";
+import { VOUCHER_CATEGORY_DIRECTION_LABELS } from "@shared/terms";
 import { notify } from "@/lib/notify";
 import { printReportDoc } from "@/lib/printing/reportDoc";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
@@ -58,11 +59,7 @@ type Row = RouterOutputs["voucherCategories"]["list"][number];
 
 // توحيد التسمية مع نموذج الإضافة/التعديل أدناه (كان BOTH يُعرَض «كلاهما» هنا و«قبض وصرف» في النموذج
 // لنفس القيمة — تسمية غير متّسقة على الشاشة نفسها).
-const DIR_LABEL: Record<string, string> = {
-  IN: "قبض فقط",
-  OUT: "صرف فقط",
-  BOTH: "قبض وصرف",
-};
+const DIR_LABEL: Record<string, string> = VOUCHER_CATEGORY_DIRECTION_LABELS;
 
 export default function VoucherCategories() {
   const utils = trpc.useUtils();

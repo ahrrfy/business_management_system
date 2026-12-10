@@ -23,15 +23,13 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { ACTION_LABELS } from "@shared/actionLabels";
+import { CASH_VARIANCE_STATUS_LABELS } from "@shared/terms";
+import { CashVarianceSurplusSettleSection } from "./CashVarianceSurplusSettleSection";
 
 type VarianceCase = RouterOutputs["treasury"]["cashVariance"]["list"]["rows"][number];
 type SourceType = "CUSTODY" | "DAILY_TREASURY";
 
-const STATUS_LABEL = {
-  PROPOSED: "بانتظار الاعتماد",
-  APPROVED: "معتمدة",
-  REJECTED: "مرفوضة",
-} as const;
+const STATUS_LABEL = CASH_VARIANCE_STATUS_LABELS;
 
 function statusVariant(status: VarianceCase["status"]) {
   if (status === "APPROVED") return "success" as const;
@@ -373,13 +371,7 @@ export default function CashVarianceResolutionPanel() {
               <div className="flex flex-wrap items-center justify-between gap-2 border-t p-3 text-xs text-muted-foreground">
                 <span>إجمالي الحالات: {varianceTotal} — المحمّل: {varianceCases.length}</span>
                 {listQ.hasNextPage ? (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={listQ.isFetchingNextPage}
-                    onClick={() => void listQ.fetchNextPage()}
-                  >
+                  <Button type="button" size="sm" variant="outline" disabled={listQ.isFetchingNextPage} onClick={() => void listQ.fetchNextPage()}>
                     {listQ.isFetchingNextPage ? ACTION_LABELS.loading : "تحميل المزيد"}
                   </Button>
                 ) : null}
@@ -454,6 +446,9 @@ export default function CashVarianceResolutionPanel() {
                     <p className="text-xs text-muted-foreground">قرار فصل المهام صادر من الخادم ويُعاد التحقق منه داخل المعاملة عند الاعتماد.</p>
                   </div>
                 )}
+                {selected.status === "APPROVED" && Boolean(meQ.data?.isOwner) && D(selected.variance).gt(0) ? (
+                  <CashVarianceSurplusSettleSection caseId={selectedCaseId} varianceAmount={String(selected.variance)} onSettled={refresh} />
+                ) : null}
               </>
             ) : null}
           </CardContent>

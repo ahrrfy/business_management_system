@@ -22,7 +22,7 @@ async function barcodeImage(number: string): Promise<ReceiptAssets["barcode"]> {
   try {
     const barcode = code128Svg(number, {
       moduleWidth: 2,
-      height: 56,
+      height: 42,
       showText: false,
     });
     const image = await loadImage(

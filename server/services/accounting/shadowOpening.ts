@@ -57,6 +57,7 @@ export const CONFIRMED_OPERATIONAL_ROLES = [
   "WORK_IN_PROGRESS",
   "AR",
   "EMPLOYEE_ADVANCES",
+  "LOAN_RECEIVABLE",
   "FIXED_ASSETS",
   "ACCUMULATED_DEPRECIATION",
   "AP",
@@ -64,6 +65,7 @@ export const CONFIRMED_OPERATIONAL_ROLES = [
   "CONSIGNMENT_PAYABLE",
   "COURIER_PAYABLE",
   "OTHER_LIABILITY",
+  "DEFERRED_REVENUE",
   "TAX_PAYABLE",
   "DELIVERY_FLOAT",
   "EXCHANGE_WALLET_IQD",
@@ -122,11 +124,13 @@ export const BRANCH_OPERATIONAL_ROLES = new Set<ConfirmedOperationalRole>([
   "INVENTORY",
   "WORK_IN_PROGRESS",
   "EMPLOYEE_ADVANCES",
+  "LOAN_RECEIVABLE",
   "FIXED_ASSETS",
   "ACCUMULATED_DEPRECIATION",
   "GRNI",
   "COURIER_PAYABLE",
   "OTHER_LIABILITY",
+  "DEFERRED_REVENUE",
   "TAX_PAYABLE",
   "DELIVERY_FLOAT",
   "FOREIGN_CASH_USD",
@@ -990,13 +994,245 @@ export async function readOperationalBalanceSnapshot(
     WHERE gr.status IN ('POSTED','PARTIALLY_REVERSED')
     GROUP BY gr.branchId
   `);
-  const grniRows = (grniResult as unknown as [Array<{ branchId: number; balance: string }>])[0];
+  const grniRows =
+    (grniResult as unknown as [Array<{ branchId: number; balance: string }>])[0] ??
+    [];
   for (const row of grniRows) {
     add(
       "GRNI",
       Number(row.branchId),
       money(row.balance).negated(),
       "goodsReceiptItems.netUninvoicedValue",
+    );
+  }
+
+  // قروض وسلف حسنة قابلة للتحصيل لغير الموظفين (LOAN_RECEIVABLE)
+  const loanReceivableResult = await db.execute(sql`
+    SELECT r.branchId AS branchId,
+      CAST(COALESCE(SUM(CASE
+        WHEN r.direction = 'OUT' THEN r.amount
+        ELSE -r.amount
+      END), 0) AS CHAR) AS netDebit
+    FROM receipts r
+    INNER JOIN voucherCategories vc ON vc.id = r.voucherCategoryId
+    WHERE vc.postingRole = 'LOAN_RECEIVABLE'
+      AND r.receiptApprovalStatus = 'APPROVED'
+      AND r.receiptStatus IN ('COMPLETED', 'REVERSED')
+      AND r.createdAt < ${asOfExclusiveUtc}
+      AND NOT EXISTS (SELECT 1 FROM employeeAdvances ea WHERE ea.receiptId = r.id)
+      AND NOT EXISTS (SELECT 1 FROM employeeAdvanceRepaymentRequests ear WHERE ear.receiptId = r.id)
+    GROUP BY r.branchId
+  `);
+  const loanReceivableRows =
+    (
+      loanReceivableResult as unknown as [
+        Array<{ branchId: number | null; netDebit: string }>,
+      ]
+    )[0] ?? [];
+  for (const row of loanReceivableRows) {
+    add(
+      "LOAN_RECEIVABLE",
+      row.branchId == null ? null : Number(row.branchId),
+      row.netDebit,
+      "receipts.voucherCategory.LOAN_RECEIVABLE",
+    );
+  }
+
+  // أمانات فوائض الورديات والخزينة غير المسواة (SHIFT_VARIANCE_SURPLUS / CASH_VARIANCE → OTHER_LIABILITY)
+  const varianceSurplusResult = await db.execute(sql`
+    SELECT surplus_event.branchId AS branchId,
+      CAST(COALESCE(SUM(surplus_event.creditDelta), 0) AS CHAR) AS netCredit
+    FROM (
+      SELECT ae.branchId AS branchId, ae.entryDate AS entryDate, ae.amount AS creditDelta
+      FROM accountingEntries ae
+      WHERE ae.entryType = 'PAYMENT_IN'
+        AND ae.dedupeKey LIKE 'SHIFT_VARIANCE_SURPLUS:%'
+      UNION ALL
+      SELECT cvc.branchId AS branchId,
+        COALESCE(ae.entryDate, DATE(cve.createdAt)) AS entryDate,
+        COALESCE(cve.resolvedVariance, cvc.variance) AS creditDelta
+      FROM cashVarianceCaseEvents cve
+      INNER JOIN cashVarianceCases cvc ON cvc.id = cve.caseId
+      LEFT JOIN accountingEntries ae ON ae.id = cve.accountingEntryId
+      WHERE cve.cashVarianceEventType = 'APPROVED'
+        AND cve.cashVarianceCounterAccountRole = 'OTHER_LIABILITY'
+      UNION ALL
+      SELECT r_cov.branchId AS branchId,
+        DATE(COALESCE(ds.completedAt, ds.createdAt)) AS entryDate,
+        -ds.capturedAmount AS creditDelta
+      FROM digitalIntentSettlements ds
+      INNER JOIN receipts r_cov ON r_cov.id = ds.collectionReceiptId
+      WHERE ds.settlementStatus = 'COMPLETED'
+        AND (r_cov.referenceNumber LIKE 'SV-%' OR r_cov.referenceNumber LIKE 'CV-%')
+      UNION ALL
+      SELECT ae.branchId AS branchId, ae.entryDate AS entryDate, -ae.amount AS creditDelta
+      FROM accountingEntries ae
+      WHERE ae.dedupeKey LIKE 'VARIANCE_SURPLUS_SETTLE:%'
+    ) surplus_event
+    WHERE surplus_event.entryDate <= ${asOf}
+    GROUP BY surplus_event.branchId
+  `);
+  const varianceSurplusRows =
+    (
+      varianceSurplusResult as unknown as [
+        Array<{ branchId: number | null; netCredit: string }>,
+      ]
+    )[0] ?? [];
+  for (const row of varianceSurplusRows) {
+    const netCredit = money(row.netCredit);
+    if (netCredit.isZero()) continue;
+    add(
+      "OTHER_LIABILITY",
+      row.branchId == null ? null : Number(row.branchId),
+      netCredit.negated(),
+      "varianceSurplus.SHIFT_VARIANCE_SURPLUS+CASH_VARIANCE",
+    );
+  }
+
+  // أرصدة الأجور والخدمات المصنفة (PASS_THROUGH / CUSTOMER_CREDIT / PAYEE / DEFERRED_REVENUE)
+  const fulfillmentOperationalResult = await db.execute(sql`
+    SELECT fe.role AS role,
+      fe.branchId AS branchId,
+      CAST(COALESCE(SUM(fe.netDebit), 0) AS CHAR) AS netDebit
+    FROM (
+      -- PASS_THROUGH → OTHER_LIABILITY
+      SELECT 'OTHER_LIABILITY' AS role, ae.branchId AS branchId, -ae.amount AS netDebit
+      FROM accountingEntries ae
+      INNER JOIN fulfillmentCharges fc ON ae.dedupeKey = CONCAT('FULFILLMENT_CHARGE_ACCRUAL:', fc.id)
+      WHERE fc.category = 'PASS_THROUGH' AND ae.entryType = 'ADJUST' AND ae.entryDate <= ${asOf}
+      UNION ALL
+      SELECT 'OTHER_LIABILITY' AS role, ae.branchId AS branchId, -ae.amount AS netDebit
+      FROM accountingEntries ae
+      INNER JOIN fulfillmentChargePayments fcp
+        ON ae.dedupeKey = CONCAT('FULFILLMENT_CHARGE_CREDIT:R:', fcp.receiptId) AND fcp.kind = 'REFUND'
+      INNER JOIN fulfillmentCharges fc ON fc.id = fcp.chargeId
+      WHERE fc.category = 'PASS_THROUGH' AND ae.entryDate <= ${asOf}
+      UNION ALL
+      SELECT 'OTHER_LIABILITY' AS role, ae.branchId AS branchId, -ae.amount AS netDebit
+      FROM accountingEntries ae
+      INNER JOIN fulfillmentCharges fc ON ae.dedupeKey = CONCAT('FULFILLMENT_CHARGE_CANCEL:', fc.id)
+      WHERE fc.category = 'PASS_THROUGH' AND ae.entryType = 'ADJUST' AND ae.entryDate <= ${asOf}
+      UNION ALL
+      SELECT 'OTHER_LIABILITY' AS role, ae.branchId AS branchId, fcp.amount AS netDebit
+      FROM accountingEntries ae
+      INNER JOIN fulfillmentChargePayments fcp
+        ON fcp.receiptId = ae.receiptId AND fcp.kind = 'PAYEE_PAYMENT'
+      INNER JOIN fulfillmentCharges fc ON fc.id = fcp.chargeId
+      WHERE ae.dedupeKey = CONCAT('FULFILLMENT_CHARGE_PAYEE:R:', fcp.receiptId)
+        AND fc.category = 'PASS_THROUGH'
+        AND ae.entryDate <= ${asOf}
+
+      UNION ALL
+
+      -- فائض قبض رسوم الخدمات للعميل → OTHER_LIABILITY
+      SELECT 'OTHER_LIABILITY' AS role, ae.branchId AS branchId,
+        -(ae.amount - COALESCE((
+          SELECT SUM(fcp.amount) FROM fulfillmentChargePayments fcp
+          WHERE fcp.receiptId = ae.receiptId AND fcp.kind = 'COLLECTION'
+        ), 0)) AS netDebit
+      FROM accountingEntries ae
+      WHERE ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_COLLECTION:R:%' AND ae.entryDate <= ${asOf}
+      UNION ALL
+      SELECT 'OTHER_LIABILITY' AS role, ae.branchId AS branchId, ae.amount AS netDebit
+      FROM accountingEntries ae
+      WHERE ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_EXCESS_REFUND:R:%' AND ae.entryDate <= ${asOf}
+      UNION ALL
+      SELECT 'OTHER_LIABILITY' AS role, ae.branchId AS branchId, -ae.amount AS netDebit
+      FROM accountingEntries ae
+      WHERE ae.dedupeKey LIKE 'FULFILLMENT_COURIER_EXCESS:%' AND ae.entryDate <= ${asOf}
+
+      UNION ALL
+
+      -- متعهدو رسوم الخدمات خارج ذمم الموردين (COURIER_PAYABLE أو ACCRUED_EXPENSES)
+      SELECT CASE WHEN fc.payeePartyId IS NOT NULL THEN 'COURIER_PAYABLE' ELSE 'ACCRUED_EXPENSES' END AS role,
+        ae.branchId AS branchId,
+        -ae.cost AS netDebit
+      FROM accountingEntries ae
+      INNER JOIN fulfillmentCharges fc ON ae.dedupeKey = CONCAT('FULFILLMENT_CHARGE_COST:', fc.id)
+      WHERE fc.category <> 'PASS_THROUGH' AND fc.payeeSupplierId IS NULL
+        AND ae.entryType = 'ADJUST' AND ae.entryDate <= ${asOf}
+      UNION ALL
+      SELECT CASE WHEN fc.payeePartyId IS NOT NULL THEN 'COURIER_PAYABLE' ELSE 'ACCRUED_EXPENSES' END AS role,
+        ae.branchId AS branchId,
+        fcp.amount AS netDebit
+      FROM accountingEntries ae
+      INNER JOIN fulfillmentChargePayments fcp
+        ON fcp.receiptId = ae.receiptId AND fcp.kind = 'PAYEE_PAYMENT'
+      INNER JOIN fulfillmentCharges fc ON fc.id = fcp.chargeId
+      WHERE ae.dedupeKey = CONCAT('FULFILLMENT_CHARGE_PAYEE:R:', fcp.receiptId)
+        AND fc.category <> 'PASS_THROUGH' AND fc.payeeSupplierId IS NULL
+        AND ae.entryDate <= ${asOf}
+
+      UNION ALL
+
+      -- إيراد خدمات مؤجل (DEFERRED_REVENUE)
+      SELECT 'DEFERRED_REVENUE' AS role, ae.branchId AS branchId,
+        intent_line.debit - intent_line.credit AS netDebit
+      FROM accountingEntries ae
+      JOIN JSON_TABLE(
+        ae.postingIntentJson,
+        '$.lines[*]' COLUMNS (
+          role_name VARCHAR(64) PATH '$.role',
+          debit DECIMAL(15,2) PATH '$.debit',
+          credit DECIMAL(15,2) PATH '$.credit'
+        )
+      ) AS intent_line
+      WHERE ae.postingIntentJson IS NOT NULL
+        AND intent_line.role_name = 'DEFERRED_REVENUE'
+        AND ae.entryDate <= ${asOf}
+      UNION ALL
+      SELECT 'DEFERRED_REVENUE' AS role, ae.branchId AS branchId, -ae.amount AS netDebit
+      FROM accountingEntries ae
+      INNER JOIN fulfillmentCharges fc ON ae.dedupeKey = CONCAT('FULFILLMENT_CHARGE_ACCRUAL:', fc.id)
+      WHERE ae.postingIntentJson IS NULL
+        AND fc.category IN ('SERVICE', 'OUTSOURCED')
+        AND ae.revenue = 0
+        AND ae.entryDate <= ${asOf}
+      UNION ALL
+      SELECT 'DEFERRED_REVENUE' AS role, ae.branchId AS branchId, ae.amount AS netDebit
+      FROM accountingEntries ae
+      INNER JOIN fulfillmentCharges fc ON ae.dedupeKey = CONCAT('FULFILLMENT_CHARGE_RECOGNITION:', fc.id)
+      WHERE ae.postingIntentJson IS NULL
+        AND fc.category IN ('SERVICE', 'OUTSOURCED')
+        AND ae.entryDate <= ${asOf}
+      UNION ALL
+      SELECT 'DEFERRED_REVENUE' AS role, ae.branchId AS branchId, -ae.amount AS netDebit
+      FROM accountingEntries ae
+      INNER JOIN fulfillmentChargePayments fcp
+        ON ae.dedupeKey = CONCAT('FULFILLMENT_CHARGE_CREDIT:R:', fcp.receiptId) AND fcp.kind = 'REFUND'
+      INNER JOIN fulfillmentCharges fc ON fc.id = fcp.chargeId
+      WHERE ae.postingIntentJson IS NULL
+        AND fc.category IN ('SERVICE', 'OUTSOURCED')
+        AND ae.revenue = 0
+        AND ae.entryDate <= ${asOf}
+      UNION ALL
+      SELECT 'DEFERRED_REVENUE' AS role, ae.branchId AS branchId, -ae.amount AS netDebit
+      FROM accountingEntries ae
+      INNER JOIN fulfillmentCharges fc ON ae.dedupeKey = CONCAT('FULFILLMENT_CHARGE_CANCEL:', fc.id)
+      WHERE ae.postingIntentJson IS NULL
+        AND fc.category IN ('SERVICE', 'OUTSOURCED')
+        AND ae.entryType = 'ADJUST'
+        AND ae.revenue = 0
+        AND ae.entryDate <= ${asOf}
+    ) fe
+    GROUP BY fe.role, fe.branchId
+  `);
+  const fulfillmentOperationalRows =
+    (
+      fulfillmentOperationalResult as unknown as [
+        Array<{
+          role: ConfirmedOperationalRole;
+          branchId: number | null;
+          netDebit: string;
+        }>,
+      ]
+    )[0] ?? [];
+  for (const row of fulfillmentOperationalRows) {
+    add(
+      row.role,
+      row.branchId == null ? null : Number(row.branchId),
+      row.netDebit,
+      `fulfillmentCharges.${row.role}`,
     );
   }
 

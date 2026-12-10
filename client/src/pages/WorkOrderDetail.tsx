@@ -55,10 +55,11 @@ import { cancellationRefundNotice, durableRefundStatusNotice } from "@/lib/workO
 import { ErrorState, LoadingState } from "@/components/PageState";
 import { NextActionChip } from "@/components/nextAction/NextActionChip";
 import { serverAnsweredDeterministically } from "@/lib/refundDrawer";
+import { WORK_PRIORITY_LABELS } from "@shared/terms";
 
 
 /** إثراء سياق بطاقة الأمر (كان فقيراً — قناة/أولوية/منفّذ غائبة رغم توفّرها من الخادم). */
-const PRIORITY_LABEL: Record<string, string> = { LOW: "منخفض", NORMAL: "عادي", URGENT: "عاجل" };
+const PRIORITY_LABEL: Record<string, string> = WORK_PRIORITY_LABELS;
 
 
 type CancelInput = RouterInputs["workOrders"]["cancel"];

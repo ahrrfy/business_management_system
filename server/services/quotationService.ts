@@ -19,7 +19,12 @@ import { escLike } from "../lib/sqlLike";
 import { computeInvoiceTotals, computeLineTotal } from "./billing";
 import { localDayStart, localNextDayStart } from "./dateRange";
 import { convertToBaseQuantity } from "./inventoryService";
-import { money, round2, toDateStr } from "./money";
+import { money, round2, toDateStr, toDbMoney } from "./money";
+import { loadCurrentOperationalAuthorityTx } from "./authorization/currentOperationalAuthority";
+import {
+  isDiscountAmountWithinCap,
+  isDiscountPercentWithinCap,
+} from "@shared/atomicPermissions";
 import { nextCounterValue } from "./numbering";
 import {
   getUnitPrice,
@@ -801,6 +806,96 @@ export async function convertQuotation(input: ConvertQuotationInput, actor: Acto
     }
       }
 
+      let converterAuthority: Awaited<
+        ReturnType<typeof loadCurrentOperationalAuthorityTx>
+      > | null = null;
+      try {
+        converterAuthority = await loadCurrentOperationalAuthorityTx(
+          tx,
+          actor.userId,
+        );
+      } catch (err) {
+        if (
+          !(
+            err instanceof TRPCError &&
+            err.message.includes("حساب منفذ العملية غير موجود في سجل المستخدمين")
+          )
+        ) {
+          throw err;
+        }
+      }
+
+      let sumLineDiscountsD = money(0);
+      let grossBeforeLineDiscountsD = money(0);
+      let maxLineDiscountPct = 0;
+      for (const it of items) {
+        const lineDiscD = round2(money(it.discountAmount ?? "0"));
+        const lineGrossD = round2(
+          money(it.quantity).times(money(it.unitPrice)),
+        );
+        sumLineDiscountsD = round2(sumLineDiscountsD.plus(lineDiscD));
+        grossBeforeLineDiscountsD = round2(
+          grossBeforeLineDiscountsD.plus(lineGrossD),
+        );
+        if (lineGrossD.gt(0) && lineDiscD.gt(0)) {
+          const linePct = lineDiscD
+            .div(lineGrossD)
+            .times(100)
+            .toDecimalPlaces(4)
+            .toNumber();
+          if (linePct > maxLineDiscountPct) maxLineDiscountPct = linePct;
+        }
+      }
+      const headDiscountD = round2(money(q.discountAmount ?? "0"));
+      const totalQuotationDiscountD = round2(
+        sumLineDiscountsD.plus(headDiscountD),
+      );
+      const overallQuotationDiscountPct =
+        grossBeforeLineDiscountsD.gt(0) && totalQuotationDiscountD.gt(0)
+          ? totalQuotationDiscountD
+              .div(grossBeforeLineDiscountsD)
+              .times(100)
+              .toDecimalPlaces(4)
+              .toNumber()
+          : 0;
+      const effectiveQuotationDiscountPct = Math.max(
+        maxLineDiscountPct,
+        overallQuotationDiscountPct,
+      );
+      const explicitConverterCaps = converterAuthority?.explicitCaps;
+      if (
+        converterAuthority &&
+        !converterAuthority.isOwner &&
+        (totalQuotationDiscountD.gt(0) || effectiveQuotationDiscountPct > 0)
+      ) {
+        const pctOk =
+          explicitConverterCaps?.maxDiscountPercent === undefined ||
+          isDiscountPercentWithinCap(
+            effectiveQuotationDiscountPct,
+            explicitConverterCaps,
+          );
+        const amtOk =
+          explicitConverterCaps?.maxDiscountAmountIqd === undefined ||
+          isDiscountAmountWithinCap(
+            toDbMoney(totalQuotationDiscountD),
+            explicitConverterCaps,
+          );
+        if (!pctOk || !amtOk) {
+          const whyMsg = !pctOk
+            ? `نسبة الخصم في عرض السعر (${effectiveQuotationDiscountPct.toFixed(2)}%) تتجاوز السقف المسموح للمدير المحوِّل (${explicitConverterCaps?.maxDiscountPercent ?? 0}%)`
+            : `مبلغ الخصم في عرض السعر (${totalQuotationDiscountD.toFixed(2)} د.ع) يتجاوز السقف المسموح للمدير المحوِّل (${explicitConverterCaps?.maxDiscountAmountIqd ?? "0.00"} د.ع)`;
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: appErrorMessage({
+              what: "خصم عرض السعر يتجاوز السقف التشغيلي للمدير المحوِّل",
+              why: whyMsg,
+              doThis:
+                "اطلب تحويل العرض بحساب مالك نشط أو مدير يملك سقف خصم يغطي قيمة خصم العرض",
+            }),
+          });
+        }
+      }
+
       // (تدقيق ١٧/٧) نعيد نفس مدخلات الحساب المحفوظة كي يساوي إجمالي الفاتورة إجمالي العرض.
       const saleInput = {
       branchId: Number(q.branchId),
@@ -826,8 +921,10 @@ export async function convertQuotation(input: ConvertQuotationInput, actor: Acto
             }
           : null,
         notes: `محوّل من عرض السعر ${q.quoteNumber}`,
-        // SALES-01/02: التحويل إجراء مدير (convert=managerProcedure) والأسعار أُقِرّت عند إنشاء العرض.
+        // SALES-01/02: التحويل إجراء مدير (convert=managerProcedure)، لكن تخويل التجاوز يُقيَّد
+        // بسقف الخصم الصريح للمدير المحوِّل عبر priceApprovedBy ما لم يكن مالكاً نشطاً.
         priceOverrideApproved: true,
+        priceApprovedBy: converterAuthority ? actor.userId : undefined,
         attributeToUserId: q.createdBy != null ? Number(q.createdBy) : undefined,
     };
       let committedSaleInput = saleInput;

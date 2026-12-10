@@ -26,13 +26,10 @@ import { fmtAr, formatIqd } from "@/lib/money";
 import { printReportDoc } from "@/lib/printing/reportDoc";
 import { notify } from "@/lib/notify";
 import { RECEPTION_CHANNELS, receptionChannelLabel, type ReceptionChannel } from "@shared/receptionChannel";
-const KIND_LABEL: Record<string, string> = {
-  SERVICE_REQUEST: "طلب خدمة",
-  SUPPORT: "دعم",
-  INQUIRY: "استفسار",
-  FOLLOW_UP: "متابعة",
-  INTERNAL: "داخلية",
-};
+import { WHATSAPP_TASK_KIND_LABELS } from "@shared/terms";
+import { Star } from "lucide-react";
+
+const KIND_LABEL: Record<string, string> = WHATSAPP_TASK_KIND_LABELS;
 function resolveKindLabel(k: string): string {
   if (KIND_LABEL[k]) return KIND_LABEL[k];
   if ((RECEPTION_CHANNELS as readonly string[]).includes(k)) {
@@ -40,7 +37,6 @@ function resolveKindLabel(k: string): string {
   }
   return k;
 }
-import { Star } from "lucide-react";
 
 type TaskResponseData = RouterOutputs["reports"]["whatsappTaskResponse"];
 type KindRow = TaskResponseData["byKind"][number];

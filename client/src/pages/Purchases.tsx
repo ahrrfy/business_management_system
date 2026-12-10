@@ -1022,14 +1022,14 @@ export default function Purchases() {
                         {
                           key: "preview",
                           kind: "view",
-                          label: "معاينة التفاصيل",
+                          label: "ملخص سريع",
                           onSelect: () => setDrawerPoId(p.id),
                           gate: { module: "purchases", level: "READ" , operations: ["purchases.get"] },
                         },
                         {
                           key: "receive",
                           kind: "view",
-                          label: "عرض التفاصيل",
+                          label: "فتح المستند",
                           href: `/purchases/${p.id}`,
                           gate: { module: "purchases", level: "READ" , operations: ["purchases.get"] },
                         },

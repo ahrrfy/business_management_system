@@ -70,7 +70,7 @@ export function POSShiftOpenScreen({
           </div>
         )}
         <div style={{ marginBottom: 16 }}>
-          <label style={{ fontSize: 13.5, fontWeight: 700, display: "block", marginBottom: 6, color: C.fg }}>الرصيد الافتتاحي للصندوق (د.ع)</label>
+          <label style={{ fontSize: 13.5, fontWeight: 700, display: "block", marginBottom: 6, color: C.fg }}>الرصيد الافتتاحي لدرج الكاشير (د.ع)</label>
           <input
             dir="ltr" value={opening}
             onChange={(e) => setOpening(e.target.value)}

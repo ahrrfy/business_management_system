@@ -1,5 +1,5 @@
 // إنشاء أصل: ترقيم AST-#### + قيد اقتناء (AP لمورّد أو نقد خزينة) + عهدة ابتدائية اختيارية.
-import { desc, eq } from "drizzle-orm";
+import { desc, eq, like, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { accountingEntries, assetCustodyLog, branches, employees, fixedAssets, kioskDevices, suppliers } from "../../../drizzle/schema";
 import type { Tx } from "../../db";
@@ -7,6 +7,7 @@ import { extractInsertId } from "../../lib/insertId";
 import { createPostingIntent, creditLine, debitLine, signedPostingLines } from "../accounting/postingEngine";
 import { adjustSupplierBalance, postEntry } from "../ledgerService";
 import { money, toDateStr, toDbMoney } from "../money";
+import { nextCounterValue } from "../numbering";
 import { type Actor, withTx } from "../tx";
 import { companyBranchScope, resolveTargetBranch } from "../companyBranchScope";
 import { getAsset } from "./queries";
@@ -18,16 +19,32 @@ import type { AssetAcquisitionType } from "@shared/assets";
 import { appErrorMessage } from "@shared/errors";
 import type { Decimal } from "decimal.js";
 
-/** الرمز التالي AST-#### — قراءة مرتّبة تحت قفل FOR UPDATE تُضيّق السباق، وقيد UNIQUE هو الحارس النهائي. */
+/** الرمز التالي AST-#### — حجز ذرّي عبر documentCounters (nextCounterValue) مع أرضية أعلى رمز قائم بلا قفل فجوات ولا اعتماد على ترتيب auto_increment_increment. */
 export async function nextAssetCode(tx: Tx): Promise<string> {
-  const rows = await tx
-    .select({ code: fixedAssets.code })
+  const rows: Array<{ maxSeq?: unknown; code?: string | null }> = await (
+    tx as any
+  )
+    .select({
+      maxSeq: sql<number>`COALESCE(MAX(CASE WHEN ${fixedAssets.code} REGEXP '^AST-[0-9]+$' THEN CAST(SUBSTRING(${fixedAssets.code}, 5) AS UNSIGNED) ELSE 0 END), 0)`,
+    })
     .from(fixedAssets)
-    .orderBy(desc(fixedAssets.id))
-    .for("update")
-    .limit(1);
-  const last = rows[0] ? parseInt(rows[0].code.replace(/\D/g, ""), 10) || 1000 : 1000;
-  return "AST-" + (Math.max(1000, last) + 1);
+    .where(like(fixedAssets.code, "AST-%"));
+  let maxExisting = 1000;
+  for (const row of rows ?? []) {
+    if (row && "maxSeq" in row && row.maxSeq != null) {
+      const parsedMax = Number(row.maxSeq);
+      if (Number.isSafeInteger(parsedMax) && parsedMax > maxExisting) {
+        maxExisting = parsedMax;
+      }
+    } else if (row?.code) {
+      const parsedCode = Number.parseInt(String(row.code).replace(/\D/g, ""), 10);
+      if (Number.isSafeInteger(parsedCode) && parsedCode > maxExisting) {
+        maxExisting = parsedCode;
+      }
+    }
+  }
+  const seq = await nextCounterValue(tx, "fixed_asset", maxExisting);
+  return `AST-${seq}`;
 }
 
 export interface CreateAssetInput {

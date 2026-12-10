@@ -133,6 +133,20 @@ describe("Balance sheet payroll liabilities", () => {
     expect(page).toContain("p.employeeAdvanceReceivable");
     expect(page).toContain("سلف مستحقة على الموظفين");
   });
+
+  it("يعرض البنود السبعة المضافة (النقد الأجنبي، التحويلات العابرة، أوامر الشغل قيد التنفيذ، GRNI، المصاريف المستحقة، الضرائب، فوائض النقد) لتتطابق الصفوف مع الإجماليات", () => {
+    const freshPage = readFileSync(
+      resolve(process.cwd(), "client/src/pages/BalanceSheet.tsx"),
+      "utf8",
+    );
+    expect(freshPage).toContain("p.foreignCashUsdAsset");
+    expect(freshPage).toContain("p.cashInTransit");
+    expect(freshPage).toContain("p.workInProgress");
+    expect(freshPage).toContain("p.grniLiability");
+    expect(freshPage).toContain("p.accruedExpensesLiability");
+    expect(freshPage).toContain("p.taxPayable");
+    expect(freshPage).toContain("p.shiftVarianceSurplusLiability");
+  });
 });
 
 describe("Balance sheet review and export", () => {

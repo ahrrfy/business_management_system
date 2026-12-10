@@ -154,11 +154,33 @@ export async function cancelVoucher(
     const materialCash =
       preview.paymentMethod === "CASH" && previewBucket != null;
     if (materialCash) {
-      await lockCashSourceForUpdate(tx, {
-        branchId: Number(preview.branchId),
-        cashBucket: previewBucket,
-        shiftId: preview.shiftId != null ? Number(preview.shiftId) : null,
-      });
+      if (previewBucket === "DRAWER" && preview.shiftId != null) {
+        const [previewShift] = await tx
+          .select({ status: shifts.status })
+          .from(shifts)
+          .where(eq(shifts.id, Number(preview.shiftId)))
+          .for("update")
+          .limit(1);
+        if (previewShift?.status === "OPEN") {
+          await lockCashSourceForUpdate(tx, {
+            branchId: Number(preview.branchId),
+            cashBucket: "DRAWER",
+            shiftId: Number(preview.shiftId),
+          });
+        } else {
+          await lockCashSourceForUpdate(tx, {
+            branchId: Number(preview.branchId),
+            cashBucket: "TREASURY",
+            shiftId: null,
+          });
+        }
+      } else {
+        await lockCashSourceForUpdate(tx, {
+          branchId: Number(preview.branchId),
+          cashBucket: previewBucket,
+          shiftId: preview.shiftId != null ? Number(preview.shiftId) : null,
+        });
+      }
     }
     if (preview.invoiceId != null && preview.partyType === "CUSTOMER" && preview.status !== "REVERSED") {
       await tx.select({ id: invoices.id }).from(invoices).where(eq(invoices.id, preview.invoiceId)).for("update");
@@ -289,30 +311,6 @@ export async function cancelVoucher(
         throw new TRPCError({
           code: "FORBIDDEN",
           message: `الفترة المالية مُقفَلة حتى ${lock.cutoffDate} — لا يمكن إلغاء سند مؤرَّخ داخلها. يلزم فتح الفترة أوّلاً (admin).`,
-        });
-      }
-    }
-
-    if (
-      r.shiftId != null &&
-      r.paymentMethod === "CASH" &&
-      (r.cashBucket == null || r.cashBucket === "DRAWER")
-    ) {
-      const sh = (
-        await tx
-          .select({ status: shifts.status })
-          .from(shifts)
-          .where(eq(shifts.id, Number(r.shiftId)))
-          .limit(1)
-      )[0];
-      if (sh && sh.status === "CLOSED") {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: appErrorMessage({
-            what: "تعذر إلغاء السند النقدي",
-            why: "تمس حركة السند درج الكاشير على وردية مغلقة",
-            doThis: "أصدر حركة خزينة معتمدة أو سنداً عكسياً من وردية مفتوحة",
-          }),
         });
       }
     }

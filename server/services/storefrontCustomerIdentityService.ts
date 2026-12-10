@@ -3,6 +3,11 @@ import { withTxNamedLock } from "../lib/mysqlNamedLock";
 import { appErrorMessage } from "@shared/errors";
 import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { createRemoteJWKSet, jwtVerify, SignJWT } from "jose";
+import {
+  deriveDomainJwtKey,
+  jwtDomainKid,
+  verifyDomainJwtWithSecret,
+} from "../auth/jwtKeys";
 
 import {
   couponPrograms,
@@ -53,20 +58,26 @@ export type StorefrontCustomerSession = {
   customer: { id: number; name: string; phone: string };
 };
 
-function signingSecret(): Uint8Array {
+function signingMaterial(): { key: Uint8Array; kid: string } {
   const storefrontSecret = process.env.STOREFRONT_JWT_SECRET?.trim() ?? "";
   if (storefrontSecret.length > 0) {
     if (storefrontSecret.length < MIN_STOREFRONT_JWT_SECRET_LENGTH) {
       throw new Error("STOREFRONT_JWT_SECRET must be at least 32 characters when configured");
     }
-    return new TextEncoder().encode(storefrontSecret);
+    return {
+      key: deriveDomainJwtKey(storefrontSecret, "storefront_customer"),
+      kid: jwtDomainKid("storefront_customer"),
+    };
   }
   const value = process.env.JWT_SECRET;
   if (!value) throw new Error("JWT_SECRET is required for storefront customer sessions");
-  return new TextEncoder().encode(value);
+  return {
+    key: deriveDomainJwtKey(value, "storefront_customer"),
+    kid: jwtDomainKid("storefront_customer"),
+  };
 }
 
-function verificationSecrets(): Uint8Array[] {
+function verificationRawSecrets(): string[] {
   const storefrontSecret = process.env.STOREFRONT_JWT_SECRET?.trim() ?? "";
   const staffSecret = process.env.JWT_SECRET ?? "";
   const rawSecrets: string[] = [];
@@ -82,7 +93,7 @@ function verificationSecrets(): Uint8Array[] {
   if (rawSecrets.length === 0) {
     throw new Error("JWT_SECRET is required for storefront customer sessions");
   }
-  return rawSecrets.map((secret) => new TextEncoder().encode(secret));
+  return rawSecrets;
 }
 
 function cleanName(value: string): string {
@@ -300,6 +311,7 @@ export async function signStorefrontCustomerSession(input: {
   const expiresAt = Math.floor(Date.now() / 1000) + CUSTOMER_SESSION_TTL_SECONDS;
   const sessionVersion =
     input.sessionVersion === undefined ? 0 : Math.max(0, Math.trunc(Number(input.sessionVersion)));
+  const { key, kid } = signingMaterial();
   return new SignJWT({
     scope: "storefront-customer",
     cid: input.customerId,
@@ -307,12 +319,12 @@ export async function signStorefrontCustomerSession(input: {
     phone: input.phone,
     sv: sessionVersion,
   })
-    .setProtectedHeader({ alg: "HS256", typ: "JWT" })
+    .setProtectedHeader({ alg: "HS256", typ: "JWT", kid })
     .setIssuer(SESSION_ISSUER)
     .setAudience(SESSION_AUDIENCE)
     .setIssuedAt()
     .setExpirationTime(expiresAt)
-    .sign(signingSecret());
+    .sign(key);
 }
 
 export async function claimFirebaseStorefrontCustomer(input: { firebaseIdToken: string; displayName: string }): Promise<StorefrontCustomerSession> {
@@ -329,7 +341,7 @@ export async function claimFirebaseStorefrontCustomer(input: { firebaseIdToken: 
 }
 
 export async function verifyStorefrontCustomerSession(token: string): Promise<{ customerId: number; firebaseUid: string; phone: string }> {
-  const secrets = verificationSecrets();
+  const rawSecrets = verificationRawSecrets();
   let decodedClaims: {
     customerId: number;
     firebaseUid: string;
@@ -337,13 +349,18 @@ export async function verifyStorefrontCustomerSession(token: string): Promise<{ 
     tokenSv: number;
   } | null = null;
 
-  for (const secret of secrets) {
+  for (const rawSecret of rawSecrets) {
     try {
-      const { payload } = await jwtVerify(token, secret, {
-        algorithms: ["HS256"],
-        issuer: SESSION_ISSUER,
-        audience: SESSION_AUDIENCE,
-      });
+      const { payload } = await verifyDomainJwtWithSecret(
+        token,
+        rawSecret,
+        "storefront_customer",
+        {
+          algorithms: ["HS256"],
+          issuer: SESSION_ISSUER,
+          audience: SESSION_AUDIENCE,
+        },
+      );
       const customerId = Number(payload.cid);
       const firebaseUid = typeof payload.fuid === "string" ? payload.fuid : "";
       const phone = typeof payload.phone === "string" ? canonicalIraqiMobile(payload.phone) : null;

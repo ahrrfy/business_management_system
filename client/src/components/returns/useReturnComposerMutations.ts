@@ -154,7 +154,7 @@ export function useReturnComposerMutations(
    */
   async function captureOfflineReturn(
     submission: RouterInputs["returns"]["create"],
-    snapshot: { branchId?: number; isOwner: boolean } | undefined,
+    snapshot: { branchId?: number; isOwner: boolean; userId?: number } | undefined,
   ): Promise<boolean> {
     const capturedRefund =
       submission.refund ??
@@ -182,6 +182,8 @@ export function useReturnComposerMutations(
       return false;
     }
     const receiptNumber = await allocateOfflineReceiptNumber(snapshot.branchId);
+    const capturedByUserId =
+      snapshot?.userId ?? (me.data?.id != null ? Number(me.data.id) : undefined);
     const ok = await enqueueOfflineReturn({
       payload: {
         branchId: snapshot.branchId,
@@ -206,6 +208,7 @@ export function useReturnComposerMutations(
       },
       offlineReceiptNumber: receiptNumber,
       total: capturedRefund.amount,
+      capturedByUserId,
     });
     if (!ok) {
       notify.errBig(
@@ -228,6 +231,7 @@ export function useReturnComposerMutations(
     onMutate: () => ({
       branchId: inv?.branchId,
       isOwner: me.data?.isOwner === true,
+      userId: me.data?.id != null ? Number(me.data.id) : undefined,
     }),
     onSuccess: async (res, vars) => {
       resolveRequest(vars.clientRequestId);

@@ -70,8 +70,8 @@ export function buildDeliveryFeePaymentDoc(data: DeliveryFeePaymentReceiptData):
     ].filter(Boolean),
     ...(parcels.length
       ? {
-          columns: ["الإرسالية المشمولة", "الحالة"],
-          rows: parcels.map((cn) => [cn, "مشمولة بالصرف"]),
+          columns: ["الطرد المشمول", "الحالة"],
+          rows: parcels.map((cn) => [cn, "مشمول بالصرف"]),
         }
       : {}),
     totals: [
@@ -285,10 +285,10 @@ export function buildAssignmentCancelDoc(data: AssignmentCancelReceiptData): Pri
   return {
     kind: "receipt",
     includeBrandHeader: true,
-    title: isDeclare ? "محضر إعلان رجوع شحنة" : "محضر إلغاء إسناد شحنة",
+    title: isDeclare ? "محضر إعلان رجوع طرد" : "محضر إلغاء إسناد طرد",
     subtitle: data.consignmentNumber,
     meta: [
-      `رقم الإرسالية: ${data.consignmentNumber}`,
+      `رقم الطرد: ${data.consignmentNumber}`,
       data.sourceRef ? `المصدر: ${data.sourceRef}` : "",
       data.partyName ? `جهة التوصيل: ${data.partyName}` : "",
       data.recipientName ? `المستلم: ${data.recipientName}` : "",
@@ -306,7 +306,7 @@ export function buildAssignmentCancelDoc(data: AssignmentCancelReceiptData): Pri
     footer: isDeclare
       ? "يثبت إعلان رجوع الطرد بانتظار الاستلام والفحص المادي في محطة المرتجع."
       : "يثبت إلغاء إسناد الطرد وعودته لعهدة الفرع؛ لا يلغي الفاتورة ولا يرد نقداً للعميل.",
-    barcodeSet: safeCode128(data.consignmentNumber, `الإرسالية ${data.consignmentNumber}`),
+    barcodeSet: safeCode128(data.consignmentNumber, `الطرد ${data.consignmentNumber}`),
   };
 }
 

@@ -124,7 +124,7 @@ export async function findCustomerCreditAuditByRequestIdTx(
   } | null;
 }
 
-function customerEntryArNetExprSql() {
+export function customerEntryArNetExprSql() {
   return sql`CASE
           WHEN ${accountingEntries.entryType} IN ('SALE','RETURN','OPENING') THEN ${accountingEntries.amount}
           WHEN ${accountingEntries.entryType} = 'PAYMENT_IN' AND (
@@ -144,7 +144,8 @@ function customerEntryArNetExprSql() {
           WHEN ${accountingEntries.entryType} = 'PAYMENT_OUT' AND ${accountingEntries.dedupeKey} LIKE 'FULFILLMENT_CHARGE_EXCESS_REFUND:%' THEN 0
           WHEN ${accountingEntries.entryType} = 'PAYMENT_OUT' THEN ${accountingEntries.amount}
           WHEN ${accountingEntries.entryType} = 'ADJUST' AND (
-            ${accountingEntries.dedupeKey} LIKE 'INVOICE_CORRECTION_CUSTOMER_RECLASS:%'
+            ${accountingEntries.dedupeKey} LIKE 'ADJUST:IQD:%'
+            OR ${accountingEntries.dedupeKey} LIKE 'INVOICE_CORRECTION_CUSTOMER_RECLASS:%'
             OR ${accountingEntries.dedupeKey} LIKE 'FULFILLMENT_CHARGE_ACCRUAL:%'
             OR ${accountingEntries.dedupeKey} LIKE 'FULFILLMENT_CHARGE_CREDIT:%'
             OR ${accountingEntries.dedupeKey} LIKE 'CUSTOMER_INTERBRANCH_OUT:%'
