@@ -25,6 +25,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { listDrizzleSchemaFiles } from "./lib/read-drizzle-schema.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
@@ -131,10 +132,15 @@ export function collectLiveArchitectureFacts(repoRoot = REPO_ROOT) {
     { skipTestsDir: true },
   );
 
-  // 4) جداول وأسطر drizzle/schema.ts
-  const schemaSrc = readFileSync(path.join(repoRoot, "drizzle", "schema.ts"), "utf8");
-  const schemaTables = [...schemaSrc.matchAll(/\bmysqlTable\s*\(/g)].length;
-  const schemaLines = schemaSrc.split(/\r?\n/).length;
+  // 4) جداول وأسطر drizzle/schema.ts (+ drizzle/schema/*.ts)
+  const schemaFiles = listDrizzleSchemaFiles(repoRoot);
+  let schemaTables = 0;
+  let schemaLines = 0;
+  for (const relPath of schemaFiles) {
+    const src = readFileSync(path.join(repoRoot, relPath), "utf8");
+    schemaTables += [...src.matchAll(/\bmysqlTable\s*\(/g)].length;
+    schemaLines += src.split(/\r?\n/).length;
+  }
 
   // 5) الإجراءات/الأدوات المُصدَّرة في server/trpc.ts
   const trpcSrc = readFileSync(path.join(repoRoot, "server", "trpc.ts"), "utf8");
