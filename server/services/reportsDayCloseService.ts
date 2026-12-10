@@ -1568,6 +1568,30 @@ export async function getDayCloseReconciliation(opts: {
             lt(sentEventAt, endExclusive),
           ),
         );
+        const unmaterializedSentTransfer = and(
+          isNotNull(sentReceipt.id),
+          eq(sentReceipt.branchId, cashTransfers.fromBranchId),
+          eq(sentReceipt.direction, "OUT"),
+          eq(sentReceipt.paymentMethod, "CASH"),
+          isNull(sentReceipt.cashBucket),
+          eq(sentReceipt.amount, cashTransfers.amount),
+          sql`${sentReceipt.status} IN ('PENDING', 'FAILED', 'CANCELLED')`,
+          inArray(sentReceipt.approvalStatus, ["PENDING_APPROVAL", "REJECTED"]),
+          inArray(cashTransfers.status, ["IN_TRANSIT", "CANCELLED"]),
+          or(
+            eq(cashTransfers.status, "CANCELLED"),
+            and(
+              eq(sentReceipt.status, "PENDING"),
+              eq(sentReceipt.approvalStatus, "PENDING_APPROVAL"),
+            ),
+          ),
+          isNull(cashTransfers.receivedReceiptId),
+          isNull(cashTransfers.reversalReceiptId),
+          sql`NOT EXISTS (
+            SELECT 1 FROM accountingEntries dayCloseUnmatSentEntry
+            WHERE dayCloseUnmatSentEntry.receiptId = ${sentReceipt.id}
+          )`,
+        );
         const [invalidTransferEvidence] = scopedBranchIds.length === 0
           ? [{ count: 0 }]
           : await db
@@ -1578,6 +1602,7 @@ export async function getDayCloseReconciliation(opts: {
               .leftJoin(reversalReceipt, eq(reversalReceipt.id, cashTransfers.reversalReceiptId))
               .where(and(
                 transferValidationScope,
+                sql`NOT COALESCE((${unmaterializedSentTransfer!}), FALSE)`,
                 or(
                   isNull(sentReceipt.id),
                   sql`NOT COALESCE((${sentReceiptContract!}), FALSE)`,

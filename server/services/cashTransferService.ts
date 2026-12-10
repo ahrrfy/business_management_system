@@ -711,8 +711,43 @@ export async function listTransfers(
     userList.map((user) => [Number(user.id), user.name] as const),
   );
 
+  const sentReceiptIds = Array.from(
+    new Set(
+      rows
+        .map((r) => (r.sentReceiptId != null ? Number(r.sentReceiptId) : null))
+        .filter((id): id is number => id != null),
+    ),
+  );
+  const sentReceiptList = sentReceiptIds.length
+    ? await db
+        .select({
+          id: receipts.id,
+          cashBucket: receipts.cashBucket,
+          status: receipts.status,
+          approvalStatus: receipts.approvalStatus,
+        })
+        .from(receipts)
+        .where(inArray(receipts.id, sentReceiptIds))
+    : [];
+  const sentReceiptMap = new Map(
+    sentReceiptList.map((rec) => [Number(rec.id), rec] as const),
+  );
+
   return rows.map((r) => {
     const warnings: string[] = [];
+    const sentReceipt =
+      r.sentReceiptId != null
+        ? sentReceiptMap.get(Number(r.sentReceiptId))
+        : undefined;
+    const unmaterializedPreApproval =
+      sentReceipt != null &&
+      sentReceipt.cashBucket == null &&
+      ["PENDING", "FAILED", "CANCELLED"].includes(String(sentReceipt.status)) &&
+      ["PENDING_APPROVAL", "REJECTED"].includes(
+        String(sentReceipt.approvalStatus),
+      ) &&
+      r.receivedReceiptId == null &&
+      r.reversalReceiptId == null;
     if (r.sentReceiptId == null) warnings.push("SENT_RECEIPT_MISSING");
     if (!userMap.get(Number(r.sentBy))) warnings.push("SENDER_MISSING");
     if (r.status === "RECEIVED") {
@@ -722,7 +757,7 @@ export async function listTransfers(
         warnings.push("RECEIVER_MISSING");
     }
     if (r.status === "CANCELLED") {
-      if (r.reversalReceiptId == null)
+      if (r.reversalReceiptId == null && !unmaterializedPreApproval)
         warnings.push("REVERSAL_RECEIPT_MISSING");
       if (r.cancelledBy == null || r.cancelledAt == null)
         warnings.push("CANCELLER_MISSING");

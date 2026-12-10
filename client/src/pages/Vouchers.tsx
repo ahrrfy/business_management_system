@@ -196,7 +196,7 @@ export default function Vouchers() {
       notify.ok(
         res.status === "PENDING_APPROVAL"
           ? `أرسل طلب إلغاء السند ${res.voucherNumber} — يبقى أثره نافذا حتى اعتماد مالك آخر.`
-          : `ألغي الطلب غير المادي ${res.voucherNumber} بلا أثر مالي`,
+          : `ألغيت مسودة السند ${res.voucherNumber} بلا أثر مالي`,
       );
     },
     onError: (e) => notify.err(e),
@@ -303,7 +303,7 @@ export default function Vouchers() {
     const materialized = r.status === "COMPLETED" && r.approvalStatus === "APPROVED";
     const ok = await confirm({
       variant: "danger",
-      title: materialized ? "طلب إلغاء السند" : "إلغاء الطلب غير المادي",
+      title: materialized ? "طلب إلغاء السند" : "إلغاء مسودة السند",
       description: materialized
         ? `سينشأ طلب إلغاء معلق للسند ${r.voucherNumber ?? ""} بمبلغ ${fmt(r.amount)} د.ع (الطرف: ${partyLabel}) حتى اعتماد مالك نشط آخر.`
         : `الطلب ${r.voucherNumber ?? ""} لم يعتمد ولم ينشئ أثرا ماليا؛ سيعلم ملغى.`,

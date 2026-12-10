@@ -205,7 +205,7 @@ export async function workOrderToCanvas(
       ctx.font = "700 20px Cairo, sans-serif"; ctx.textAlign = "right";
       ctx.fillText("المواصفات:", W - PAD, y); y += 28;
       ctx.font = "600 19px Cairo, sans-serif";
-      const specLines = wrapLines(ctx, d.specs, W - PAD * 2, 4);
+      const specLines = wrapLines(ctx, d.specs, W - PAD * 2, 16);
       for (const l of specLines) { ctx.fillText(l, W - PAD, y); y += 26; }
     }
 
@@ -245,7 +245,7 @@ export async function workOrderToCanvas(
       ctx.font = "700 19px Cairo, sans-serif"; ctx.textAlign = "right";
       ctx.fillText("ملاحظات:", W - PAD, y); y += 26;
       ctx.font = "600 18px Cairo, sans-serif";
-      const noteLines = wrapLines(ctx, d.notes, W - PAD * 2, 5);
+      const noteLines = wrapLines(ctx, d.notes, W - PAD * 2, 12);
       for (const l of noteLines) { ctx.fillText(l, W - PAD, y); y += 24; }
       y += 8;
     }

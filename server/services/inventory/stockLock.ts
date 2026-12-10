@@ -7,7 +7,7 @@ export function hasInventoryVariantLocks(tx: Tx): boolean {
   return variantLocks.has(tx);
 }
 
-/** يضمن صفوف رصيد حقيقية بترتيب variantId قبل أيّ قفل تكلفة/إتاحة. */
+/** يضمن صفوف رصيد حقيقية بترتيب variantId قبل أيّ قفل تكلفة/إتاحة، دون حرق AUTO_INCREMENT للصفوف القائمة. */
 export async function ensureBranchStockRows(
   tx: Tx,
   variantIds: number[],
@@ -15,12 +15,34 @@ export async function ensureBranchStockRows(
 ): Promise<number[]> {
   const ordered = Array.from(new Set(variantIds)).sort((a, b) => a - b);
   if (!ordered.length) return ordered;
-  await tx
-    .insert(branchStock)
-    .values(ordered.map((variantId) => ({ variantId, branchId, quantity: 0 })))
-    .onDuplicateKeyUpdate({
-      set: { variantId: sql`${branchStock.variantId}` },
-    });
+  let missing = ordered;
+  if (typeof (tx as any).select === "function") {
+    const existingRows = await tx
+      .select({ variantId: branchStock.variantId })
+      .from(branchStock)
+      .where(
+        and(
+          eq(branchStock.branchId, branchId),
+          inArray(branchStock.variantId, ordered),
+        ),
+      );
+    if (Array.isArray(existingRows) && existingRows.length > 0) {
+      const existingIds = new Set(
+        existingRows.map((row) => Number(row.variantId)),
+      );
+      missing = ordered.filter((variantId) => !existingIds.has(variantId));
+    }
+  }
+  if (missing.length > 0) {
+    await tx
+      .insert(branchStock)
+      .values(
+        missing.map((variantId) => ({ variantId, branchId, quantity: 0 })),
+      )
+      .onDuplicateKeyUpdate({
+        set: { variantId: sql`${branchStock.variantId}` },
+      });
+  }
   return ordered;
 }
 
@@ -99,17 +121,16 @@ export async function lockInventoryVariants(
   return ordered;
 }
 
-/** يقفل variant أولاً، ثم يضمن ويقفل رصيد الفرع. */
+/** يقفل variant أولاً، ثم يقفل صفوف رصيد الفرع القائمة ولا يُدرج إلّا الناقصة منعاً لحرق AUTO_INCREMENT. */
 export async function ensureAndLockBranchStockRows(
   tx: Tx,
   variantIds: number[],
   branchId: number,
 ): Promise<number[]> {
   const ordered = await lockInventoryVariants(tx, variantIds);
-  await ensureBranchStockRows(tx, ordered, branchId);
   if (!ordered.length) return ordered;
-  await tx
-    .select({ id: branchStock.id })
+  const lockedRows = await tx
+    .select({ id: branchStock.id, variantId: branchStock.variantId })
     .from(branchStock)
     .where(
       and(
@@ -119,5 +140,32 @@ export async function ensureAndLockBranchStockRows(
     )
     .orderBy(asc(branchStock.variantId))
     .for("update");
+  const lockedIds = new Set(
+    (Array.isArray(lockedRows) ? lockedRows : []).map((row) =>
+      Number(row.variantId),
+    ),
+  );
+  const missing = ordered.filter((variantId) => !lockedIds.has(variantId));
+  if (missing.length > 0) {
+    await tx
+      .insert(branchStock)
+      .values(
+        missing.map((variantId) => ({ variantId, branchId, quantity: 0 })),
+      )
+      .onDuplicateKeyUpdate({
+        set: { variantId: sql`${branchStock.variantId}` },
+      });
+    await tx
+      .select({ id: branchStock.id })
+      .from(branchStock)
+      .where(
+        and(
+          eq(branchStock.branchId, branchId),
+          inArray(branchStock.variantId, ordered),
+        ),
+      )
+      .orderBy(asc(branchStock.variantId))
+      .for("update");
+  }
   return ordered;
 }

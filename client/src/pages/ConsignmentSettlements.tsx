@@ -161,9 +161,23 @@ export default function ConsignmentSettlements() {
       <table><thead><tr><th>المنتج</th><th>كمية</th><th>مُباع</th><th>حصّة</th><th>هامش</th></tr></thead>
       <tbody>${lineRows || `<tr><td colspan="5" class="muted">لا مبيعات في هذه الفترة.</td></tr>`}</tbody></table>
       <p class="muted">البضاعة المتبقية لدى المكتبة: ${esc(formatQuantity(s.remaining.qty))} قطعة — قيمتها بالحصّة ${esc(fmt(s.remaining.valueByShare))} د.ع.</p>
-      <script>setTimeout(()=>window.print(),300)</script>
       </body></html>`);
     w.document.close();
+    let printed = false;
+    const triggerPrint = () => {
+      if (printed || w.closed) return;
+      printed = true;
+      try {
+        w.focus();
+        w.print();
+      } catch {
+        // تجاهل إغلاق النافذة المبكر قبل فتح حوار الطباعة
+      }
+    };
+    w.addEventListener("load", () => {
+      window.setTimeout(triggerPrint, 150);
+    }, { once: true });
+    window.setTimeout(triggerPrint, 300);
   }
 
   const rows = balances.data ?? [];

@@ -49,7 +49,7 @@ type AccountLedgerRows = Extract<
 const STATUS_LABEL: Record<string, string> = {
   DRAFT: "مسودة",
   ACTIVE: "نافذ",
-  RETIRED: "متقاعد",
+  RETIRED: "موقوف",
 };
 const TYPE_LABEL: Record<string, string> = {
   ASSET: "أصول",

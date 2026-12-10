@@ -2,6 +2,7 @@
 // كل الإجراءات محميّة (protectedProcedure) — يجب تسجيل الدخول لتفعيل الإشعارات لحسابك.
 import { z } from "zod";
 import {
+  assertSafeWebPushEndpoint,
   getPushStatusForUser,
   getVapidPublicKey,
   isPushEnabled,
@@ -45,12 +46,13 @@ export const pushRouter = router({
       }),
     )
     .mutation(async ({ input, ctx }) => {
-      const r = await subscribeUserToPush(input, ctx.user.id);
+      const safeEndpoint = assertSafeWebPushEndpoint(input.endpoint);
+      const r = await subscribeUserToPush({ ...input, endpoint: safeEndpoint }, ctx.user.id);
       await logAudit(ctx, {
         action: "push.subscribed",
         entityType: "pushSubscription",
         entityId: r.id,
-        newValue: { endpoint: input.endpoint.slice(0, 60) + "…", userAgent: input.userAgent ?? null },
+        newValue: { endpoint: safeEndpoint.slice(0, 60) + "…", userAgent: input.userAgent ?? null },
       });
       return r;
     }),

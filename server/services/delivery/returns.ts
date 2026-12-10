@@ -7,6 +7,12 @@ import { createPendingDeliveryRefundTx, deliveryRefundError } from "./paymentRef
 // إرجاع إرسالية (البضاعة عادت): عكس SALE + إعادة مخزون + عكس العهدة + رد العربون.
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
+import {
+  addQuantities,
+  multiplyQuantities,
+  quantityDecimal,
+  quantityNumber,
+} from "@shared/quantity";
 import type Decimal from "decimal.js";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { accountingEntries, deliveryConsignments, deliveryParties, inventoryMovements, invoiceItemBundleComponents, invoiceItems, invoices, onlineOrders, productVariants, products, receipts, workOrderMaterials, workOrders } from "../../../drizzle/schema";
@@ -702,7 +708,7 @@ export async function returnConsignment(
         const list = bundleSnapshotByItem.get(itemId) ?? [];
         list.push({
           componentVariantId: Number(snapshot.componentVariantId),
-          componentBaseQuantity: Number(snapshot.componentBaseQuantity),
+          componentBaseQuantity: quantityNumber(snapshot.componentBaseQuantity),
           issueUnitCost: snapshot.issueUnitCost,
           issueLineCost: snapshot.issueLineCost,
         });
@@ -735,11 +741,18 @@ export async function returnConsignment(
             });
           }
           for (const snapshot of snapshots) {
-            const quantity = snapshot.componentBaseQuantity * Number(item.baseQuantity);
+            const quantity = multiplyQuantities(
+              snapshot.componentBaseQuantity,
+              item.baseQuantity,
+            );
             const historicalValue = snapshot.issueLineCost != null
               ? money(snapshot.issueLineCost)
               : snapshot.issueUnitCost != null
-                ? round2(money(snapshot.issueUnitCost).times(quantity))
+                ? round2(
+                    money(snapshot.issueUnitCost).times(
+                      quantityDecimal(quantity),
+                    ),
+                  )
                 : null;
             if (historicalValue == null) {
               throw new TRPCError({
@@ -755,7 +768,7 @@ export async function returnConsignment(
               quantity: 0,
               historicalValue: money(0),
             };
-            current.quantity += quantity;
+            current.quantity = addQuantities(current.quantity, quantity);
             current.historicalValue = current.historicalValue.plus(historicalValue);
             stockOps.set(snapshot.componentVariantId, current);
           }
@@ -766,7 +779,7 @@ export async function returnConsignment(
           quantity: 0,
           historicalValue: money(0),
         };
-        current.quantity += Number(item.baseQuantity);
+        current.quantity = addQuantities(current.quantity, item.baseQuantity);
         current.historicalValue = current.historicalValue.plus(money(item.lineCost));
         stockOps.set(variantId, current);
         restockedItemIds.add(itemId);
@@ -796,7 +809,10 @@ export async function returnConsignment(
     const issuedByVariant = new Map<number, number>();
     for (const movement of originalOut) {
       const variantId = Number(movement.variantId);
-      issuedByVariant.set(variantId, (issuedByVariant.get(variantId) ?? 0) + Number(movement.quantity));
+      issuedByVariant.set(
+        variantId,
+        addQuantities(issuedByVariant.get(variantId) ?? 0, movement.quantity),
+      );
     }
     for (const [variantId, operation] of Array.from(stockOps.entries())) {
       const issued = issuedByVariant.get(variantId) ?? 0;
@@ -1035,13 +1051,14 @@ export async function returnConsignment(
     // «المُعاد للرفّ» يتبع خطة العائد المادي أعلاه: السلعة المخزنية أو البكج الذي عادت
     // مكوّناته فقط. الخدمة وناتج أمر الشغل لا يسجلان عودة مخزنية.
     for (const item of items) {
+      const itemBaseQty = quantityNumber(item.baseQuantity);
       const restocked = restockedItemIds.has(Number(item.id))
-        ? Number(item.baseQuantity)
+        ? itemBaseQty
         : 0;
       await tx
         .update(invoiceItems)
         .set({
-          returnedBaseQuantity: Number(item.baseQuantity),
+          returnedBaseQuantity: itemBaseQty,
           returnedRestockedBaseQuantity: restocked,
         })
         .where(eq(invoiceItems.id, Number(item.id)));

@@ -360,6 +360,10 @@ export function usePOSOfflineCapture(options: UsePOSOfflineCaptureOptions) {
         },
         offlineReceiptNumber: receiptNumber,
         total: money(cashRoundedTotal),
+        capturedByUserId:
+          capturedByUserId != null && capturedByUserId > 0
+            ? capturedByUserId
+            : undefined,
       });
       if (!ok) {
         notify.errBig("تعذّر حفظ البيع محلياً (مساحة المتصفح؟) — لا تُسلّم البضاعة قبل عودة الاتصال.");

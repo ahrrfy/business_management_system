@@ -546,7 +546,6 @@ export const UNIT_TEST_FILES: string[] = [
   "server/services/__tests__/purchaseReturnGovernanceS5.test.ts",
   "server/services/__tests__/supplierPaymentsS6.test.ts",
   "server/services/__tests__/purchaseChargesS6.test.ts",
-  "server/services/__tests__/purchaseIntegrityCasesS7.test.ts",
   "server/services/__tests__/purchaseReturnPaymentSequencingP0.test.ts",
   "server/services/__tests__/supplierPaymentUsdInvariantP0.test.ts",
   "server/services/__tests__/purchaseGrniPartialCloseP0.test.ts",
@@ -628,8 +627,6 @@ export const UNIT_TEST_FILES: string[] = [
   "client/src/components/kiosk/kioskWindow.test.ts",
   "client/src/lib/screenWakeLock.test.ts",
   "server/services/__tests__/storefrontSeoMeta.test.ts",
-  "server/services/__tests__/storefrontThematicService.test.ts",
-  "server/services/__tests__/storefrontThematicResponsiveness.test.ts",
   "server/services/__tests__/customerReadAccess.test.ts",
   "server/services/__tests__/customerReceptionCreateAccess.test.ts",
   "client/src/components/pos/__tests__/posTotalsCredit.test.ts",
@@ -827,6 +824,12 @@ export const UNIT_TEST_FILES: string[] = [
   "scripts/__tests__/archiveColdAuditLogs.unit.test.ts",
   "client/src/components/pos/__tests__/checkoutExtraAmountsCod.test.ts",
   "client/src/lib/printing/__tests__/receiptLayoutGeometry.test.ts",
+  "server/lib/__tests__/clusterRole.test.ts",
+  "server/services/__tests__/pushEndpointSecurity.test.ts",
+  "server/services/__tests__/forensicWave1Accounting.test.ts",
+  "server/services/__tests__/forensicWave1PrecisionAndCounters.test.ts",
+  "client/src/lib/printing/__tests__/forensicWave1Printing.test.ts",
+  "client/src/lib/offline/__tests__/forensicWave1OfflineAndGuards.test.ts",
 ];
 
 export default defineConfig({

@@ -36,6 +36,7 @@
 import { readdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 import { assertMonotonicDescent } from "./ratchet-core.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -52,18 +53,68 @@ const REPORT_ONLY = process.argv.includes("--report");
 export const PAGE_SIZE_THRESHOLD = 1200;
 
 /**
- * يجرّد التعليقات (سطرية/كتلية/JSX) قبل العدّ. بسيطٌ عمداً على نمط `check-friction.mjs`:
- * لا يحلّل السلاسل النصّية — لو ابتلع تعليقاً داخل نصّ فالاتجاه آمنٌ (تقليلُ الإنذار
- * الكاذب) لا العكس.
+ * يجرّد التعليقات (سطرية/كتلية/JSX) عبر محلّل TypeScript الفعليّ (`ts.createScanner` + `TSX`)
+ * مع الحفاظ على فواصل الأسطر `\n` وعدم ابتلاع السلاسل النصّية مثل `"image/*"`.
  */
 export function stripComments(source) {
-  return source
-    // يمسك تعليقَ JSX المكتمل وحده. «النقطة المروَّضة» (tempered dot) في النمط أدناه تمنع
-    // تجاوزَ أوّل «*/»، فلا يُبتلَع جسمُ دالّةٍ يبدأ بتعليق JSDoc حتى أوّل «*/}» لاحق — وكان
-    // ذلك إنذاراً كاذباً بالنقصان (false negative) يُمرّر صفحاتٍ عملاقةً تحت العتبة.
-    .replace(/\{\s*\/\*(?:(?!\*\/)[\s\S])*?\*\/\s*\}/g, " ")
-    .replace(/\/\*[\s\S]*?\*\//g, " ")
-    .replace(/(^|[^:])\/\/[^\n]*/g, "$1 ");
+  const sf = ts.createSourceFile(
+    "source.tsx",
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX,
+  );
+  const scanner = ts.createScanner(
+    ts.ScriptTarget.Latest,
+    false,
+    ts.LanguageVariant.JSX,
+    source,
+  );
+  const ranges = [];
+  const scanTrivia = (from, to) => {
+    if (to <= from) return;
+    scanner.setTextPos(from);
+    while (true) {
+      const tok = scanner.scan();
+      const start = scanner.getTokenPos();
+      const end = scanner.getTextPos();
+      if (tok === ts.SyntaxKind.EndOfFileToken || start >= to) break;
+      if (
+        tok === ts.SyntaxKind.SingleLineCommentTrivia ||
+        tok === ts.SyntaxKind.MultiLineCommentTrivia
+      ) {
+        ranges.push([start, Math.min(end, to)]);
+      }
+      if (end >= to) break;
+    }
+  };
+  const visit = (node) => {
+    if (ts.isJsxExpression(node) && !node.expression) {
+      scanTrivia(node.getFullStart(), node.getStart(sf));
+      ranges.push([node.getStart(sf), node.getEnd()]);
+      return;
+    }
+    const children = node.getChildren(sf);
+    if (children.length === 0) {
+      scanTrivia(node.getFullStart(), node.getStart(sf));
+      return;
+    }
+    for (const ch of children) visit(ch);
+  };
+  visit(sf);
+  if (ranges.length === 0) return source;
+  ranges.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+  const out = [];
+  let cursor = 0;
+  for (const [s, e] of ranges) {
+    if (s < cursor) continue;
+    if (s > cursor) out.push(source.slice(cursor, s));
+    const newlines = source.slice(s, e).replace(/[^\n]/g, "");
+    out.push(newlines || " ");
+    cursor = e;
+  }
+  if (cursor < source.length) out.push(source.slice(cursor));
+  return out.join("");
 }
 
 /** يعدّ الأسطر غير الفارغة بعد تجريد التعليقات. */
@@ -155,6 +206,15 @@ function runSelfTest({ quiet }) {
   ].join("\n");
   eq("جسمُ دالّةٍ يبدأ بـJSDoc لا يُبتلَع", countCodeLines(jsdocBodySrc), 6);
 
+  // (٧) سلسلة `"image/*"` متبوعة بتعليق كتليّ لا تبتلع الشيفرة بينهما.
+  const imageAcceptSrc = [
+    'const el = <input type="file" accept="image/*" />;',
+    "const kept1 = 1;",
+    "const kept2 = 2;",
+    "/* real comment */",
+  ].join("\n");
+  eq('سلسلة "image/*" لا تبتلع الأسطر التالية', countCodeLines(imageAcceptSrc), 3);
+
   if (fails.length > 0) {
     console.error("✗ الاختبار الذاتيّ لحارس حجم الصفحة فشل:\n");
     for (const f of fails) console.error(`  ${f}`);
@@ -165,92 +225,97 @@ function runSelfTest({ quiet }) {
 
 // ───────────────────────────── التنفيذ ─────────────────────────────
 
-runSelfTest({ quiet: !SELFTEST_ONLY });
-if (SELFTEST_ONLY) process.exit(0);
+const IS_MAIN =
+  Boolean(process.argv[1]) &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
-const baseline = existsSync(BASELINE_PATH)
-  ? JSON.parse(readFileSync(BASELINE_PATH, "utf8"))
-  : {};
+if (IS_MAIN) {
+  runSelfTest({ quiet: !SELFTEST_ONLY });
+  if (SELFTEST_ONLY) process.exit(0);
 
-/** خريطة `{ path: lineCount }` لكلّ ملفّ **فوق العتبة** اليوم. */
-const current = {};
-const allSizes = new Map();
-for (const file of walkTsx(SCAN_ROOT)) {
-  const rel = relOf(file);
-  const n = countCodeLines(readFileSync(file, "utf8"));
-  allSizes.set(rel, n);
-  if (n > PAGE_SIZE_THRESHOLD) current[rel] = n;
-}
+  const baseline = existsSync(BASELINE_PATH)
+    ? JSON.parse(readFileSync(BASELINE_PATH, "utf8"))
+    : {};
 
-const sortedCurrent = Object.fromEntries(
-  Object.entries(current).sort(([a], [b]) => a.localeCompare(b)),
-);
-
-if (Object.keys(baseline).length > 0 || UPDATE) {
-  console.error("✗ خطّ الأساس scripts/page-size-baseline.json مُقفَل نهائياً عند الصفر ({}) — لا يُسمح بإعادة فتحه.");
-  process.exit(1);
-}
-
-if (REPORT_ONLY) {
-  console.log(
-    `تقرير حجم الصفحة (العتبة ${PAGE_SIZE_THRESHOLD}) — ${Object.keys(current).length} صفحة فوق العتبة:\n`,
-  );
-  const rows = Object.entries(current).sort((a, b) => b[1] - a[1]);
-  for (const [file, n] of rows) {
-    console.log(`  ${String(n).padStart(5)}  ${file}`);
+  /** خريطة `{ path: lineCount }` لكلّ ملفّ **فوق العتبة** اليوم. */
+  const current = {};
+  const allSizes = new Map();
+  for (const file of walkTsx(SCAN_ROOT)) {
+    const rel = relOf(file);
+    const n = countCodeLines(readFileSync(file, "utf8"));
+    allSizes.set(rel, n);
+    if (n > PAGE_SIZE_THRESHOLD) current[rel] = n;
   }
-  process.exit(0);
-}
 
-// (١) رصد الانتهاكات: ملفّ جديد فوق العتبة، أو ملفّ قائم ارتفع عن أساسه.
-const findings = [];
-for (const [file, n] of Object.entries(current)) {
-  const allowed = baseline[file];
-  if (allowed === undefined) {
-    findings.push({
-      file,
-      message: `${file}: ${n} سطر (جديد فوق العتبة ${PAGE_SIZE_THRESHOLD}) — قسّم الصفحة`,
-    });
-  } else if (n > allowed) {
-    findings.push({
-      file,
-      message: `${file}: ${n} سطر (الأساس ${allowed}، +${n - allowed}) — الصفحةُ تكبر لا تصغر`,
-    });
-  }
-}
-
-// (٢) المِسنَنة التنازلية: خطّ الأساس المُلتزَم لا يرتفع عن `origin/main`.
-const descent = assertMonotonicDescent({
-  baselinePath: BASELINE_REL,
-  baseline: sortedCurrent,
-  label: "حجم الصفحة",
-});
-if (!descent.ok) {
-  console.error(descent.message);
-  process.exit(1);
-}
-
-// (٣) بلاغ عن الملفّات التي هبطت تحت العتبة (يمكن حذفها من الأساس).
-const staleBaseline = Object.keys(baseline).filter((f) => !(f in current));
-
-if (findings.length === 0) {
-  console.log(
-    `✓ حجم الصفحة محفوظ — ${Object.keys(current).length} صفحة ضمن خطّ الأساس (العتبة ${PAGE_SIZE_THRESHOLD}).`,
+  const sortedCurrent = Object.fromEntries(
+    Object.entries(current).sort(([a], [b]) => a.localeCompare(b)),
   );
-  if (!descent.skipped) console.log(descent.message);
-  if (staleBaseline.length > 0) {
+
+  if (Object.keys(baseline).length > 0 || UPDATE) {
+    console.error("✗ خطّ الأساس scripts/page-size-baseline.json مُقفَل نهائياً عند الصفر ({}) — لا يُسمح بإعادة فتحه.");
+    process.exit(1);
+  }
+
+  if (REPORT_ONLY) {
     console.log(
-      `ℹ️  ${staleBaseline.length} صفحة هبطت تحت العتبة — احذفها من خطّ الأساس بـ:`,
+      `تقرير حجم الصفحة (العتبة ${PAGE_SIZE_THRESHOLD}) — ${Object.keys(current).length} صفحة فوق العتبة:\n`,
     );
-    console.log(`   node scripts/check-page-size.mjs --update-baseline`);
-    for (const f of staleBaseline) console.log(`   - ${f}`);
+    const rows = Object.entries(current).sort((a, b) => b[1] - a[1]);
+    for (const [file, n] of rows) {
+      console.log(`  ${String(n).padStart(5)}  ${file}`);
+    }
+    process.exit(0);
   }
-  process.exit(0);
-}
 
-console.error(`✗ حجم الصفحة — ${findings.length} انتهاك (العتبة ${PAGE_SIZE_THRESHOLD}):\n`);
-for (const f of findings) console.error(`  ${f.message}`);
-console.error(`
+  // (١) رصد الانتهاكات: ملفّ جديد فوق العتبة، أو ملفّ قائم ارتفع عن أساسه.
+  const findings = [];
+  for (const [file, n] of Object.entries(current)) {
+    const allowed = baseline[file];
+    if (allowed === undefined) {
+      findings.push({
+        file,
+        message: `${file}: ${n} سطر (جديد فوق العتبة ${PAGE_SIZE_THRESHOLD}) — قسّم الصفحة`,
+      });
+    } else if (n > allowed) {
+      findings.push({
+        file,
+        message: `${file}: ${n} سطر (الأساس ${allowed}، +${n - allowed}) — الصفحةُ تكبر لا تصغر`,
+      });
+    }
+  }
+
+  // (٢) المِسنَنة التنازلية: خطّ الأساس المُلتزَم لا يرتفع عن `origin/main`.
+  const descent = assertMonotonicDescent({
+    baselinePath: BASELINE_REL,
+    baseline: sortedCurrent,
+    label: "حجم الصفحة",
+  });
+  if (!descent.ok) {
+    console.error(descent.message);
+    process.exit(1);
+  }
+
+  // (٣) بلاغ عن الملفّات التي هبطت تحت العتبة (يمكن حذفها من الأساس).
+  const staleBaseline = Object.keys(baseline).filter((f) => !(f in current));
+
+  if (findings.length === 0) {
+    console.log(
+      `✓ حجم الصفحة محفوظ — ${Object.keys(current).length} صفحة ضمن خطّ الأساس (العتبة ${PAGE_SIZE_THRESHOLD}).`,
+    );
+    if (!descent.skipped) console.log(descent.message);
+    if (staleBaseline.length > 0) {
+      console.log(
+        `ℹ️  ${staleBaseline.length} صفحة هبطت تحت العتبة — احذفها من خطّ الأساس بـ:`,
+      );
+      console.log(`   node scripts/check-page-size.mjs --update-baseline`);
+      for (const f of staleBaseline) console.log(`   - ${f}`);
+    }
+    process.exit(0);
+  }
+
+  console.error(`✗ حجم الصفحة — ${findings.length} انتهاك (العتبة ${PAGE_SIZE_THRESHOLD}):\n`);
+  for (const f of findings) console.error(`  ${f.message}`);
+  console.error(`
 القاعدة: الصفحة فوق ${PAGE_SIZE_THRESHOLD} سطر عملاقةٌ بنيوياً — قسّمها إلى مكوّنات في:
   - client/src/components/<domain>/  (مكوّناتٌ خاصّةٌ بالنطاق)
   - client/src/components/ui/         (مكوّناتٌ مشتركة)
@@ -261,4 +326,5 @@ console.error(`
 إن كان الانتهاك قائماً في origin/main ولم يُدخِله فرعك: التحديث بعد الترحيل فقط:
   node scripts/check-page-size.mjs --update-baseline
 `);
-process.exit(1);
+  process.exit(1);
+}

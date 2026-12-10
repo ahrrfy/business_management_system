@@ -2269,7 +2269,34 @@ export function settleFulfillmentChargePayee(
         row.category === "OUTSOURCED"
           ? row.status === "COMPLETED" || !!row.legacyPostedAt
           : ["APPROVED", "COMPLETED"].includes(row.status);
-      if (!payableReady || !row.approvedBy || row.approvedBy === row.createdBy)
+      const selfApproved =
+        row.approvedBy != null &&
+        Number(row.approvedBy) === Number(row.createdBy);
+      const approverIsActiveOwner = selfApproved
+        ? Boolean(
+            (
+              await loadCurrentOperationalAuthorityTx(
+                tx,
+                Number(row.approvedBy),
+              ).catch((err) => {
+                if (
+                  err &&
+                  typeof err === "object" &&
+                  "code" in err &&
+                  (err as { code?: string }).code === "FORBIDDEN"
+                ) {
+                  return null;
+                }
+                throw err;
+              })
+            )?.isOwner,
+          )
+        : false;
+      if (
+        !payableReady ||
+        !row.approvedBy ||
+        (selfApproved && !approverIsActiveOwner)
+      )
         throw fulfillmentError(
           "سداد الجهة يحتاج استحقاقاً معتمداً من مسؤول مستقل عن منشئه",
         );

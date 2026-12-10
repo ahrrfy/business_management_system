@@ -98,9 +98,18 @@ function resolvePrefixFloorSpec(counterKey: string): PrefixFloorSpec | null {
  * لمنع أقفال الفجوات والجمود المتبادل)، على غرار cashTransferService وcashHandoverService.
  * يضمن هذا عدم تصادم العدّاد مع مستندات أُنشئت قبل ترحيل العدّادات أو تراجعت معاملتها.
  */
-async function resolveExistingCounterFloor(tx: Tx, counterKey: string): Promise<number> {
+async function resolveExistingCounterFloor(
+  tx: Tx,
+  counterKey: string,
+  existingCounterFloor = 0,
+): Promise<number> {
   if (typeof (tx as any).select !== "function") return 0;
   if (counterKey === "invoice") {
+    const knownCounterFloor =
+      existingCounterFloor > 0
+        ? existingCounterFloor
+        : await resolveDocumentCountersFloor(tx, "invoice");
+    if (knownCounterFloor > 0) return knownCounterFloor;
     const rows: Array<{ maxSeq: unknown }> = await (tx as any)
       .select({
         maxSeq: sql<number>`COALESCE(MAX(CAST(SUBSTRING_INDEX(${invoices.invoiceNumber}, '-', 1) AS UNSIGNED)), 0)`,
@@ -112,13 +121,21 @@ async function resolveExistingCounterFloor(tx: Tx, counterKey: string): Promise<
   }
   const spec = resolvePrefixFloorSpec(counterKey);
   if (!spec) return 0;
-  const rows: Array<{ n: string | null }> = await (tx as any)
-    .select({ n: spec.column })
+  const prefixLen = spec.prefix.length;
+  const suffixExpr = sql`SUBSTRING(${spec.column}, ${prefixLen + 1})`;
+  const rows: Array<{ maxSeq?: unknown; n?: string | null }> = await (tx as any)
+    .select({
+      maxSeq: sql<number>`COALESCE(MAX(CASE WHEN ${suffixExpr} REGEXP '^[0-9]+(-|$)' THEN CAST(SUBSTRING_INDEX(${suffixExpr}, '-', 1) AS UNSIGNED) ELSE 0 END), 0)`,
+    })
     .from(spec.table)
     .where(like(spec.column, `${spec.prefix}%`));
+  if (rows.length === 1 && rows[0] != null && "maxSeq" in rows[0]) {
+    const maxSeq = Number(rows[0].maxSeq ?? 0);
+    return Number.isSafeInteger(maxSeq) && maxSeq > 0 ? maxSeq : 0;
+  }
   let maxSeq = 0;
   for (const row of rows) {
-    const suffix = String(row.n ?? "").slice(spec.prefix.length);
+    const suffix = String(row?.n ?? "").slice(prefixLen);
     const seqMatch = /^(\d+)(?:-|$)/.exec(suffix);
     if (!seqMatch) continue;
     const seq = Number.parseInt(seqMatch[1], 10);
@@ -200,14 +217,21 @@ export async function nextCounterValue(
       `document counter "${counterKey}" received an invalid floor`,
     );
   }
+  const { nodeId, targetRemainder } = getDocumentCounterNode();
+  const existingCounterFloor =
+    nodeId !== null && targetRemainder !== null
+      ? await resolveDocumentCountersFloor(tx, counterKey)
+      : 0;
   const staticFloor = COUNTER_FLOORS[counterKey] ?? 0;
-  const dynamicFloor = await resolveExistingCounterFloor(tx, counterKey);
+  const dynamicFloor = await resolveExistingCounterFloor(
+    tx,
+    counterKey,
+    existingCounterFloor,
+  );
   const floor = Math.max(staticFloor, dynamicFloor, minimumPreviousValue);
   // `LAST_INSERT_ID(expr)` تضبط قيمة الجلسة **وتُعيدها** — فالفرعان (إدراجٌ أوّل / زيادةٌ على
   // قائم) يضبطانها معاً في عبارةٍ ذرّيّةٍ واحدة، بلا قفلٍ على جدول الهدف.
-  const { nodeId, targetRemainder } = getDocumentCounterNode();
   if (nodeId !== null && targetRemainder !== null) {
-    const existingCounterFloor = await resolveDocumentCountersFloor(tx, counterKey);
     const scopedCounterKey = `${counterKey}:${nodeId}`;
     const minNext = Math.max(floor, existingCounterFloor) + 1;
     const firstValid = minNext % 2 === targetRemainder ? minNext : minNext + 1;

@@ -135,8 +135,8 @@ export async function printVoucherReceipt(d: VoucherPrintData): Promise<{ via: "
   if (d.approvedByName) meta.push(`المعتمد: ${d.approvedByName}`);
   meta.push(`الحالة: ${STATUS_LABEL[d.approvalStatus]}`);
 
-  const totals: { label: string; value: string }[] = [
-    { label: "المبلغ (IQD)", value: d.amount },
+  const totals: { label: string; value: string; emphasize?: boolean }[] = [
+    { label: "المبلغ (IQD)", value: d.amount, emphasize: true },
     { label: "طريقة الدفع", value: d.paymentMethodLabel },
   ];
   if (d.referenceNumber) totals.push({ label: "الرقم المرجعي", value: d.referenceNumber });

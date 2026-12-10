@@ -211,7 +211,7 @@ export default function Expenses() {
     category
       ? {
           key: "category",
-          label: `الدلو: ${CATEGORY_LABEL[category] ?? category}`,
+          label: `التصنيف: ${CATEGORY_LABEL[category] ?? category}`,
           clear: () => setCategory(""),
         }
       : null,
@@ -486,7 +486,7 @@ export default function Expenses() {
       }
       const filterLabels = [
         `الفرع: ${resolveScopedBranchLabel(me.data, branches.data, branchId, "كل الفروع")}`,
-        category ? `الدلو: ${CATEGORY_LABEL[category] ?? category}` : null,
+        category ? `التصنيف: ${CATEGORY_LABEL[category] ?? category}` : null,
         expenseCategoryId
           ? `الفئة: ${
               (expenseCategoryOptions.data ?? []).find(

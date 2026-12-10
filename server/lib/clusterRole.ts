@@ -63,6 +63,8 @@ export function runtimeWorkerCounts(
 export function isBackgroundJobRunner(
   env: NodeJS.ProcessEnv = process.env,
 ): boolean {
+  const toggle = env.ENABLE_BACKGROUND_JOBS?.trim().toLowerCase();
+  if (toggle === "false" || toggle === "0") return false;
   if (webRuntimeRole(env) === "public") return false;
   const instance = env.NODE_APP_INSTANCE;
   return instance === undefined || instance === "0";

@@ -25,7 +25,60 @@ const GRAY_DARK = rgb(0.2, 0.2, 0.2);
 const GRAY_MUTED = rgb(0.4, 0.4, 0.4);
 const LIGHT_BG = rgb(0.97, 0.98, 0.98);
 
-const LTR_RUN = /[0-9A-Za-z][0-9A-Za-z+\-.,/%]*[0-9A-Za-z%]|[0-9A-Za-z]/g;
+const RTL_SCRIPT_RE = /[\u0621-\u064A\u066E-\u06D3\u06D5\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
+const RTL_BRACKET_MIRROR: Record<string, string> = {
+  "(": ")",
+  ")": "(",
+  "[": "]",
+  "]": "[",
+  "{": "}",
+  "}": "{",
+};
+
+function formatRtlBidiSegment(segment: string): string {
+  if (!segment) return segment;
+  if (!RTL_SCRIPT_RE.test(segment)) {
+    return Array.from(segment)
+      .reverse()
+      .map((ch) => RTL_BRACKET_MIRROR[ch] ?? ch)
+      .join("");
+  }
+  return segment.replace(/[()[\]{}]/g, (ch) => RTL_BRACKET_MIRROR[ch] ?? ch);
+}
+
+const LTR_ATOM_SRC = String.raw`(?:(?<![0-9A-Za-z\u0600-\u06FF])[+-](?=[0-9]))?[0-9A-Za-z]+(?:[+\-.,/:_@]+[0-9A-Za-z]+)*%?`;
+const LTR_PAREN_ATOM_SRC = String.raw`\(${LTR_ATOM_SRC}(?: +${LTR_ATOM_SRC})*\)|\[${LTR_ATOM_SRC}(?: +${LTR_ATOM_SRC})*\]`;
+const LTR_NOT_GLUED_SRC = String.raw`(?![\u0600-\u06FF]|[0-9A-Za-z%]|[+\-.,/:_@]+[0-9A-Za-z])`;
+const LTR_STANDALONE_SRC = String.raw`(?:${LTR_PAREN_ATOM_SRC}|${LTR_ATOM_SRC})${LTR_NOT_GLUED_SRC}`;
+const LTR_LATIN_STANDALONE_SRC = String.raw`(?=[^ ()[\]]*[A-Za-z])${LTR_STANDALONE_SRC}`;
+const LTR_INTL_PHONE_SRC = String.raw`(?<![0-9A-Za-z\u0600-\u06FF])\+[0-9][0-9\-]*${LTR_NOT_GLUED_SRC}(?: +[0-9][0-9\-]*${LTR_NOT_GLUED_SRC})+`;
+const LTR_RUN = new RegExp(
+  [
+    String.raw`${LTR_LATIN_STANDALONE_SRC}(?:(?: +|: +)${LTR_STANDALONE_SRC})*`,
+    String.raw`${LTR_STANDALONE_SRC}(?: +${LTR_LATIN_STANDALONE_SRC})(?:(?: +|: +)${LTR_STANDALONE_SRC})*`,
+    LTR_INTL_PHONE_SRC,
+    LTR_STANDALONE_SRC,
+    LTR_ATOM_SRC,
+  ].join("|"),
+  "g",
+);
+
+export function layoutRtlBidiSegments(text: string): Array<{ text: string; isLtr: boolean }> {
+  const out: Array<{ text: string; isLtr: boolean }> = [];
+  let last = 0;
+  for (const m of Array.from(text.matchAll(LTR_RUN))) {
+    const idx = m.index ?? 0;
+    if (idx > last) {
+      out.push({ text: formatRtlBidiSegment(text.slice(last, idx)), isLtr: false });
+    }
+    out.push({ text: m[0], isLtr: true });
+    last = idx + m[0].length;
+  }
+  if (last < text.length) {
+    out.push({ text: formatRtlBidiSegment(text.slice(last)), isLtr: false });
+  }
+  return out;
+}
 
 let cachedCairoBytes: Uint8Array | null = null;
 
@@ -77,19 +130,12 @@ function drawAr(
     if (bold) pg.drawText(t, { x: x + 0.25, y: yy, font, size, color });
   };
   let cursor = xRight;
-  const seg = (t: string) => {
-    if (!t) return;
-    const w = font.widthOfTextAtSize(t, size);
-    put(t, cursor - w);
+  for (const part of layoutRtlBidiSegments(text)) {
+    if (!part.text) continue;
+    const w = font.widthOfTextAtSize(part.text, size);
+    put(part.text, cursor - w);
     cursor -= w;
-  };
-  let last = 0;
-  for (const m of Array.from(text.matchAll(LTR_RUN))) {
-    seg(text.slice(last, m.index));
-    seg(m[0]);
-    last = (m.index ?? 0) + m[0].length;
   }
-  seg(text.slice(last));
 }
 
 function drawArCentered(
@@ -102,8 +148,60 @@ function drawArCentered(
   color = BLACK,
   bold = false,
 ) {
-  const width = font.widthOfTextAtSize(text, size);
+  const parts = layoutRtlBidiSegments(text);
+  const width = parts.reduce((sum, p) => sum + (p.text ? font.widthOfTextAtSize(p.text, size) : 0), 0);
   drawAr(pg, font, text, centerX + width / 2, yy, size, color, bold);
+}
+
+function fitTextSize(font: PDFFont, text: string, startSize: number, minSize: number, maxWidth: number): number {
+  let size = startSize;
+  while (size > minSize && font.widthOfTextAtSize(text, size) > maxWidth) {
+    size -= 0.5;
+  }
+  return size;
+}
+
+function wrapCouponTerms(font: PDFFont, text: string, size: number, maxWidth: number, maxLines = 2): string[] {
+  const words = text.split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  const lines: string[] = [];
+  let current = "";
+  for (const word of words) {
+    const candidate = current ? `${current} ${word}` : word;
+    if (font.widthOfTextAtSize(candidate, size) <= maxWidth) {
+      current = candidate;
+      continue;
+    }
+    if (current) {
+      lines.push(current);
+      current = "";
+    }
+    if (font.widthOfTextAtSize(word, size) <= maxWidth) {
+      current = word;
+    } else {
+      let rest = word;
+      while (rest) {
+        let cut = 1;
+        while (cut < rest.length && font.widthOfTextAtSize(rest.slice(0, cut + 1), size) <= maxWidth) cut += 1;
+        lines.push(rest.slice(0, cut));
+        rest = rest.slice(cut);
+      }
+    }
+  }
+  if (current) lines.push(current);
+  if (lines.length <= maxLines) return lines;
+
+  const capped = lines.slice(0, maxLines);
+  const lastWords = capped[maxLines - 1].split(/\s+/).filter(Boolean);
+  while (lastWords.length > 1 && font.widthOfTextAtSize(`${lastWords.join(" ")}…`, size) > maxWidth) {
+    lastWords.pop();
+  }
+  let truncated = lastWords.join(" ");
+  while (truncated.length > 1 && font.widthOfTextAtSize(`${truncated}…`, size) > maxWidth) {
+    truncated = truncated.slice(0, -1).trimEnd();
+  }
+  capped[maxLines - 1] = `${truncated}…`;
+  return capped;
 }
 
 export interface CouponPdfItem {
@@ -189,11 +287,15 @@ export async function generateCouponsStandalonePdf(
       borderWidth: 0.5,
     });
 
+    const innerWidth = frameW - 4;
+    const maxInnerTextW = innerWidth - 8;
     const centerX = CARD_WIDTH_PT / 2;
     let curY = CARD_HEIGHT_PT - marginPt - 12;
 
-    // 3. الترويسة: اسم الشركة
-    drawArCentered(page, cairoFont, CO.name || "شركة الرؤية العربية", centerX, curY, 8.5, accentRgb, true);
+    // 3. الترويسة: اسم الشركة (مختصر أو مُحجَّم داخل الإطار الزخرفي لمنع فيض البطاقة 54مم)
+    const companyTitle = CO.short || CO.name || "مكتبة العربية";
+    const companyTitleSize = fitTextSize(cairoFont, companyTitle, 8.5, 5.5, maxInnerTextW);
+    drawArCentered(page, cairoFont, companyTitle, centerX, curY, companyTitleSize, accentRgb, true);
     curY -= 10;
     drawArCentered(page, cairoFont, "قسيمة خصم رسمية", centerX, curY, 6.5, GRAY_MUTED);
 
@@ -209,10 +311,11 @@ export async function generateCouponsStandalonePdf(
     // 4. عنوان العرض والعنوان الفرعي
     curY -= 12;
     const cardTitle = item.title?.trim() || input.programName || "عرض ترويجي حصري";
-    drawArCentered(page, cairoFont, cardTitle, centerX, curY, 9.5, BLACK, true);
+    drawArCentered(page, cairoFont, cardTitle, centerX, curY, fitTextSize(cairoFont, cardTitle, 9.5, 6, maxInnerTextW), BLACK, true);
     if (item.subtitle?.trim()) {
       curY -= 10;
-      drawArCentered(page, cairoFont, item.subtitle.trim(), centerX, curY, 7, GRAY_DARK);
+      const subText = item.subtitle.trim();
+      drawArCentered(page, cairoFont, subText, centerX, curY, fitTextSize(cairoFont, subText, 7, 5.5, maxInnerTextW), GRAY_DARK);
     }
 
     // 5. شارة الخصم البارزة (Hero Discount Badge)
@@ -300,10 +403,13 @@ export async function generateCouponsStandalonePdf(
     }
     drawArCentered(page, cairoFont, validText, centerX, curY, 6.5, GRAY_MUTED);
 
-    // تذييل الشروط
+    // تذييل الشروط (التفاف/اختصار نظيف عند حدود الكلمات دون بتر منتصف الكلمة)
     const terms = item.terms?.trim() || "تطبق الشروط والأحكام · يُستخدم لمرة واحدة فقط";
-    curY -= 9;
-    drawArCentered(page, cairoFont, terms.slice(0, 50), centerX, curY, 5.5, GRAY_MUTED);
+    const termsLines = wrapCouponTerms(cairoFont, terms, 5.5, maxInnerTextW, 2);
+    for (let tIdx = 0; tIdx < termsLines.length; tIdx++) {
+      curY -= tIdx === 0 ? 9 : 7.5;
+      drawArCentered(page, cairoFont, termsLines[tIdx], centerX, curY, 5.5, GRAY_MUTED);
+    }
   }
 
   const pdfBytes = await pdfDoc.save();

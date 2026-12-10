@@ -1,5 +1,7 @@
 import { TRPCError } from "@trpc/server";
+import Decimal from "decimal.js";
 import { and, eq, inArray, lte, sql } from "drizzle-orm";
+import type { QuantityInput } from "@shared/quantity";
 import {
   goodsReceipts,
   purchaseCharges,
@@ -24,12 +26,19 @@ export interface PurchaseMonthCloseBlocker {
 }
 
 export function hasUncoveredGrniQuantity(
-  acceptedBaseQuantity: number,
-  reversedBaseQuantity: number,
-  returnedBaseQuantity: number,
-  matchedPostedBaseQuantity: number,
+  acceptedBaseQuantity: QuantityInput,
+  reversedBaseQuantity: QuantityInput,
+  returnedBaseQuantity: QuantityInput,
+  matchedPostedBaseQuantity: QuantityInput,
 ): boolean {
-  return Math.max(acceptedBaseQuantity - reversedBaseQuantity - returnedBaseQuantity, 0) > Math.max(matchedPostedBaseQuantity, 0);
+  const netAccepted = Decimal.max(
+    new Decimal(acceptedBaseQuantity)
+      .minus(new Decimal(reversedBaseQuantity))
+      .minus(new Decimal(returnedBaseQuantity)),
+    0,
+  );
+  const covered = Decimal.max(new Decimal(matchedPostedBaseQuantity), 0);
+  return netAccepted.gt(covered);
 }
 
 async function countRows(tx: Tx, table: any, where: any): Promise<number> {

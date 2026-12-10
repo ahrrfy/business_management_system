@@ -107,7 +107,7 @@ ${CAIRO_FONT}
   thead{display:table-header-group} tfoot{display:table-footer-group}
   tr,td,th{page-break-inside:avoid;break-inside:avoid}
   /* على الورق الفعلي: لا ظلال، إطار الزخرفة يُلغى (السبب أعلاه)، الحواف كما هي (التصميم مبنيّ عليها). */
-  @media print { *{box-shadow:none !important} body{background:#fff} .page-inset{display:none !important} .doc-toolbar{display:none !important} }
+  @media print { ${payslip ? "" : "@page { margin: 8mm 0; } .page { min-height: auto; } "}*{box-shadow:none !important} body{background:#fff} .page-inset{display:none !important} .doc-toolbar{display:none !important} }
   .doc-toolbar {
     position: sticky;
     top: 0;
@@ -708,13 +708,16 @@ export function docTableV2(
           const size = c.size ?? 12.25;
           const color = c.color ?? "#000";
           const isMoney =
-            /price|total|tax|amount|debit|credit|balance|remaining|paid/i.test(
+            /price|total|tax|amount|debit|credit|balance|remaining|paid|qty|quantity/i.test(
               c.key,
             );
+          const isUnit = /^(unit|unitName|uom)$/i.test(c.key);
           const align = "text-align:center";
           const font = isMoney
             ? "direction:ltr;unicode-bidi:isolate;white-space:nowrap;font-variant-numeric:tabular-nums;"
-            : "overflow-wrap:anywhere;word-break:break-word;";
+            : isUnit
+              ? "white-space:nowrap;"
+              : "overflow-wrap:anywhere;word-break:break-word;";
           const weight = c.emphasize
             ? "font-weight:800"
             : isMoney

@@ -268,6 +268,65 @@ export function officialDocumentFilename(kind: OfficialDocumentKind, number: str
 type Rgb = ReturnType<typeof rgb>;
 interface TextOpts { color?: Rgb; bold?: boolean }
 
+const RTL_SCRIPT_RE = /[\u0621-\u064A\u066E-\u06D3\u06D5\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
+const RTL_BRACKET_MIRROR: Record<string, string> = {
+  "(": ")",
+  ")": "(",
+  "[": "]",
+  "]": "[",
+  "{": "}",
+  "}": "{",
+};
+
+function formatRtlBidiSegment(segment: string): string {
+  if (!segment) return segment;
+  if (!RTL_SCRIPT_RE.test(segment)) {
+    return Array.from(segment)
+      .reverse()
+      .map((ch) => RTL_BRACKET_MIRROR[ch] ?? ch)
+      .join("");
+  }
+  return segment.replace(/[()[\]{}]/g, (ch) => RTL_BRACKET_MIRROR[ch] ?? ch);
+}
+
+const LTR_ATOM_SRC = String.raw`(?:(?<![0-9A-Za-z\u0600-\u06FF])[+-](?=[0-9]))?[0-9A-Za-z]+(?:[+\-.,/:_@]+[0-9A-Za-z]+)*%?`;
+const LTR_PAREN_ATOM_SRC = String.raw`\(${LTR_ATOM_SRC}(?: +${LTR_ATOM_SRC})*\)|\[${LTR_ATOM_SRC}(?: +${LTR_ATOM_SRC})*\]`;
+const LTR_NOT_GLUED_SRC = String.raw`(?![\u0600-\u06FF]|[0-9A-Za-z%]|[+\-.,/:_@]+[0-9A-Za-z])`;
+const LTR_STANDALONE_SRC = String.raw`(?:${LTR_PAREN_ATOM_SRC}|${LTR_ATOM_SRC})${LTR_NOT_GLUED_SRC}`;
+const LTR_LATIN_STANDALONE_SRC = String.raw`(?=[^ ()[\]]*[A-Za-z])${LTR_STANDALONE_SRC}`;
+const LTR_INTL_PHONE_SRC = String.raw`(?<![0-9A-Za-z\u0600-\u06FF])\+[0-9][0-9\-]*${LTR_NOT_GLUED_SRC}(?: +[0-9][0-9\-]*${LTR_NOT_GLUED_SRC})+`;
+const LTR_RUN = new RegExp(
+  [
+    String.raw`${LTR_LATIN_STANDALONE_SRC}(?:(?: +|: +)${LTR_STANDALONE_SRC})*`,
+    String.raw`${LTR_STANDALONE_SRC}(?: +${LTR_LATIN_STANDALONE_SRC})(?:(?: +|: +)${LTR_STANDALONE_SRC})*`,
+    LTR_INTL_PHONE_SRC,
+    LTR_STANDALONE_SRC,
+    LTR_ATOM_SRC,
+  ].join("|"),
+  "g",
+);
+
+/**
+ * تجزئة نص عربي RTL إلى مقاطع بترتيب الرسم من اليمين إلى اليسار،
+ * مع صون تسلسل الكلمات/الموديلات اللاتينية والإشارات (+/-) وعكس الأقواس في المقاطع العربية.
+ */
+export function layoutRtlBidiSegments(text: string): Array<{ text: string; isLtr: boolean }> {
+  const out: Array<{ text: string; isLtr: boolean }> = [];
+  let last = 0;
+  for (const m of Array.from(text.matchAll(LTR_RUN))) {
+    const idx = m.index ?? 0;
+    if (idx > last) {
+      out.push({ text: formatRtlBidiSegment(text.slice(last, idx)), isLtr: false });
+    }
+    out.push({ text: m[0], isLtr: true });
+    last = idx + m[0].length;
+  }
+  if (last < text.length) {
+    out.push({ text: formatRtlBidiSegment(text.slice(last)), isLtr: false });
+  }
+  return out;
+}
+
 export async function generateOfficialDocumentPdf(data: OfficialDocumentPdfData): Promise<Uint8Array> {
   const co = resolveCompanyIdentity(data.companyProfile ?? data.companyIdentity);
   const pdf = await PDFDocument.create();
@@ -307,16 +366,9 @@ export async function generateOfficialDocumentPdf(data: OfficialDocumentPdfData)
 
   // ── مساعدات رسم ──────────────────────────────────────────────────────────
   /**
-   * مقاطع LTR (أرقام/لاتيني، وقد تحوي فراغات وفواصل داخلية) ضمن نص عربي.
-   * pdf-lib بلا محرك bidi: رسم «ورق A4 80غم» كسلسلة واحدة كان يعكس الأرقام (80 ⇒ 08).
-   */
-  // بلا مسافات داخل المقطع: المسافة بين مقطعين لاتينيين محايدة تتبع اتجاه الفقرة RTL
-  // (يطابق UBA/المتصفح: «A4 80غم» ⇒ A4 يمين 80، و«07883000017 · 07838666999» يُقرأ الأول يميناً).
-  const LTR_RUN = /[0-9A-Za-z][0-9A-Za-z+\-.,/%]*[0-9A-Za-z%]|[0-9A-Za-z]/g;
-
-  /**
    * نص عربي RTL يُرسم منتهياً عند xRight، مع تفكيك مقاطع الأرقام/اللاتيني ورسمها LTR
-   * في موضعها البصري الصحيح. bold = رسم مزدوج بإزاحة 0.32pt (الخط المتغيّر بلا وزن ثانٍ).
+   * في موضعها البصري الصحيح وعكس الأقواس ضمن المقاطع العربية.
+   * bold = رسم مزدوج بإزاحة 0.32pt (الخط المتغيّر بلا وزن ثانٍ).
    */
   const drawAr = (pg: PDFPage, text: string, xRight: number, yy: number, size: number, opts: TextOpts = {}) => {
     const color = opts.color ?? BLACK;
@@ -325,22 +377,16 @@ export async function generateOfficialDocumentPdf(data: OfficialDocumentPdfData)
       if (opts.bold) pg.drawText(t, { x: x + 0.32, y: yy, font: cairo, size, color });
     };
     let cursor = xRight;
-    const seg = (t: string) => {
-      if (!t) return;
-      const w = cairo.widthOfTextAtSize(t, size);
-      put(t, cursor - w);
+    for (const part of layoutRtlBidiSegments(text)) {
+      if (!part.text) continue;
+      const w = cairo.widthOfTextAtSize(part.text, size);
+      put(part.text, cursor - w);
       cursor -= w;
-    };
-    let last = 0;
-    for (const m of Array.from(text.matchAll(LTR_RUN))) {
-      seg(text.slice(last, m.index));
-      seg(m[0]);
-      last = (m.index ?? 0) + m[0].length;
     }
-    seg(text.slice(last));
   };
   const drawArCentered = (pg: PDFPage, text: string, cx: number, yy: number, size: number, opts: TextOpts = {}) => {
-    const width = cairo.widthOfTextAtSize(text, size);
+    const parts = layoutRtlBidiSegments(text);
+    const width = parts.reduce((sum, p) => sum + (p.text ? cairo.widthOfTextAtSize(p.text, size) : 0), 0);
     drawAr(pg, text, cx + width / 2, yy, size, opts);
   };
   /** أرقام/لاتيني: Helvetica مع Bold حقيقي. يُرسم منتهياً عند xRight (محاذاة يمين للأعمدة المالية). */

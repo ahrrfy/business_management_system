@@ -252,15 +252,16 @@ async function checkRegistrationForUpdate(
  * ثم — وفقط عندها — نعيد فتح الصفحة. clientsClaim يبقى معطلاً كي لا يفرض
  * التحديث على تبويبات أخرى فيها إدخالات غير محفوظة.
  */
-/** سطح زائر المتجر على الدومين العام (فحص الحمل ٣٠/٨ — الجذر يُحوَّل إلى /store، و/apply عامة كذلك). */
-function isStorefrontSurfacePath(pathname: string): boolean {
-  return (
-    pathname === "/" ||
-    pathname === "/store" ||
-    pathname.startsWith("/store/") ||
-    pathname === "/apply" ||
-    pathname.startsWith("/apply/")
-  );
+/**
+ * يُسجَّل عامل الخدمة بعد اكتمال التحميل وخمول المتصفّح (`scheduleDeferredSwRegistration`)
+ * على كلٍّ من المتجر المستقلّ (`dist/storefront/sw.js`) والنظام الداخليّ (`dist/public/sw.js`).
+ */
+export function shouldRegisterPwaServiceWorker(input: {
+  hostname: string;
+  pathname: string;
+  hasServiceWorker: boolean;
+}): boolean {
+  return input.hasServiceWorker;
 }
 
 export function PwaUpdateManager() {
@@ -278,17 +279,6 @@ export function PwaUpdateManager() {
   const pathnameRef = useRef(pathname);
   pathnameRef.current = pathname;
 
-  /**
-   * قرار تسجيل عامل الخدمة — كسولٌ ويُقفَل مرّةً واحدة (فحص الحمل + مراجعة عدائية ٣٠/٨):
-   * - زائر المتجر/التوظيف على الدومين العام لا يُسجَّل له (التسجيل كان يسحب precache حزمة
-   *   ERP كاملة ~417 ملفاً/9MB لكل زائرٍ مجهول ويعيد سحبها كل نشرة).
-   * - تطبيق المناديب TWA المنشور يُقلع من "/" على الدومين نفسه ⇒ لا نقرّر بلقطة مسار
-   *   الإقلاع: أول وصولٍ لمسارٍ غير متجريّ (/my-deliveries…) يرفع المزلاج فيُسجَّل حينها.
-   * - متصفّحٌ يحمل تسجيلاً قائماً (مندوبٌ عائد، أو زائرٌ من قبل هذا التغيير) يُبقى ويُحدَّث
-   *   كالمعتاد — **لا unregister إطلاقاً**: إلغاء التسجيل يقتل اشتراكات الإشعارات ويترك
-   *   قشرةً مثبَّتة لا تتحدّث أبداً.
-   */
-  const [swEnabled, setSwEnabled] = useState(false);
   useEffect(() => {
     if (!("serviceWorker" in navigator)) return;
     const check = (event: MessageEvent) => {
@@ -310,33 +300,6 @@ export function PwaUpdateManager() {
     navigator.serviceWorker.addEventListener("message", check);
     return () => navigator.serviceWorker.removeEventListener("message", check);
   }, []);
-  useEffect(() => {
-    if (swEnabled) return;
-    if (!import.meta.env.PROD) {
-      setSwEnabled(true);
-      return;
-    }
-    if (!("serviceWorker" in navigator)) return;
-    if (
-      !(
-        isPublicHost(window.location.hostname) &&
-        isStorefrontSurfacePath(pathname)
-      )
-    ) {
-      setSwEnabled(true);
-      return;
-    }
-    let cancelled = false;
-    void navigator.serviceWorker
-      .getRegistration()
-      .then((registration) => {
-        if (!cancelled && registration) setSwEnabled(true);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [swEnabled, pathname]);
 
   const queueAutomaticUpdate = async (
     registration: ServiceWorkerRegistration,
@@ -419,11 +382,18 @@ export function PwaUpdateManager() {
   };
 
   useEffect(() => {
-    if (!swEnabled) return;
     if (!import.meta.env.PROD) {
       return;
     }
-    if (!("serviceWorker" in navigator)) return;
+    if (
+      !shouldRegisterPwaServiceWorker({
+        hostname: window.location.hostname,
+        pathname: pathnameRef.current,
+        hasServiceWorker: "serviceWorker" in navigator,
+      })
+    ) {
+      return;
+    }
     let disposed = false;
 
     const cancelSchedule = scheduleDeferredSwRegistration(() => {
@@ -483,7 +453,9 @@ export function PwaUpdateManager() {
       disposed = true;
       cancelSchedule();
     };
-  }, [swEnabled]);
+    // التسجيل المؤجّل يعمل مرة واحدة عند إقلاع التطبيق في الإنتاج.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // onNeedRefresh قد يصل بينما الزائر على الجذر العام ثم يحوّله الراوتر إلى /store؛ أعد تقييم
   // السياسة عند انتقال SPA بدل إبقاء العامل القديم منتظراً حتى إعادة تحميل يدوية.

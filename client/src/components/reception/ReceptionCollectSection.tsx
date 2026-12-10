@@ -901,7 +901,7 @@ export function ReceptionCollectSection({
       description: [
         `الجهة: ${selectedParty?.name ?? ""}`,
         `إجمالي مبالغ الفواتير: ${fmt(amount.toFixed(2))} د.ع`,
-        ...(fees.gt(0) ? [`أجور المتجر المستحقة: ${fmt(fees.toFixed(2))} د.ع`] : []),
+        ...(fees.gt(0) ? [`أجور التوصيل المستقطعة للمندوب: ${fmt(fees.toFixed(2))} د.ع`] : []),
         `النقد المستلَم: ${fmt(net.toFixed(2))} د.ع`,
         ...lines.map((line) => {
           const row = remittableRows.find((item) => item.id === line.consignmentId);
