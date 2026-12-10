@@ -19,17 +19,12 @@ import { exportRows } from "@/lib/export";
 import { cn } from "@/lib/utils";
 import { clampDoubleEntryReportPeriod } from "@/lib/doubleEntryReportPeriod";
 import { printReportDoc } from "@/lib/printing/reportDoc";
+import { ACCOUNT_CATEGORY_SINGULAR_LABELS } from "@shared/terms";
 
 type Report = RouterOutputs["reports"]["trialBalance"];
 type Row = Report["rows"][number];
 
-const TYPE_LABEL: Record<string, string> = {
-  ASSET: "أصل",
-  LIABILITY: "التزام",
-  EQUITY: "حقوق ملكية",
-  REVENUE: "إيراد",
-  EXPENSE: "مصروف",
-};
+const TYPE_LABEL: Record<string, string> = ACCOUNT_CATEGORY_SINGULAR_LABELS;
 const selectCls =
   "h-9 rounded-md border border-input bg-background px-3 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
 

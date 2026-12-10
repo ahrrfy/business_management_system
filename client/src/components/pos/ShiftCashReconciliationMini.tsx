@@ -221,7 +221,7 @@ export function ShiftCashReconciliationMini({
 
         {/* النتيجة النهائية المتوقعة */}
         <div className="pt-2 mt-1 border-t border-border flex items-center justify-between font-bold text-sm">
-          <span className="text-foreground">النقد المتوقع بالصندوق</span>
+          <span className="text-foreground">النقد المتوقع في درج الكاشير</span>
           {showExpected ? (
             <span className="text-primary text-base font-extrabold" dir="ltr">
               {fmt(Number(expectedCash))} د.ع
@@ -239,7 +239,7 @@ export function ShiftCashReconciliationMini({
         <div className="rounded-lg bg-amber-500/10 border border-amber-500/25 p-2.5 text-[11.5px] text-amber-700 dark:text-amber-300 flex items-start gap-2">
           <Info className="h-4 w-4 shrink-0 mt-0.5" />
           <div>
-            <strong>توضيح المبلغ المتوقع:</strong> لم تصدر فواتير بيع في هذه الوردية، لكن وُجدت مقبوضات نقدية (مثل تحصيل ديون سابقة أو استلام عربين) دخلت الصندوق مباشرة وتُطلب مطابقتها.
+            <strong>توضيح المبلغ المتوقع:</strong> لم تصدر فواتير بيع في هذه الوردية، لكن وُجدت مقبوضات نقدية (مثل تحصيل ديون سابقة أو استلام عربين) دخلت درج الكاشير مباشرة وتُطلب مطابقتها.
           </div>
         </div>
       )}
@@ -254,7 +254,7 @@ export function ShiftCashReconciliationMini({
           >
             <span className="flex items-center gap-1.5">
               <Receipt className="h-3.5 w-3.5 text-primary" />
-              تفاصيل الحركات النقدية بالصندوق ({allItems.length} حركة)
+              تفاصيل الحركات النقدية في درج الكاشير ({allItems.length} حركة)
             </span>
             {showDetails ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
           </button>

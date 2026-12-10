@@ -14,6 +14,11 @@
 import { TRPCError } from "@trpc/server";
 import { withTxNamedLock } from "../lib/mysqlNamedLock";
 import {
+  deriveDomainJwtKey,
+  isJwtRawFallbackDisabled,
+  safeEqualUtf8,
+} from "../auth/jwtKeys";
+import {
   createHash,
   createHmac,
   hkdfSync,
@@ -2724,6 +2729,31 @@ export function computeOrderDeliveryOtp(orderNumber: string, createdAt: Date | s
     throw new Error("JWT_SECRET or DELIVERY_OTP_SECRET is required to generate delivery handshake OTP");
   }
   const secretKey = Buffer.from(
+    deriveDomainJwtKey(baseSecret || "alroya_delivery_secret_dev", "online_order"),
+  );
+  const ts = new Date(createdAt).getTime();
+  const hmac = createHmac("sha256", secretKey).update(`${orderNumber}:${ts}`).digest("hex");
+  const num = (parseInt(hmac.slice(0, 8), 16) % 9000) + 1000;
+  return num.toString();
+}
+
+export function verifyOrderDeliveryOtp(
+  orderNumber: string,
+  createdAt: Date | string | number,
+  candidateOtp: string,
+): boolean {
+  const cleaned = candidateOtp.trim();
+  if (!/^\d{4}$/.test(cleaned)) return false;
+  if (safeEqualUtf8(cleaned, computeOrderDeliveryOtp(orderNumber, createdAt))) {
+    return true;
+  }
+  if (isJwtRawFallbackDisabled()) return false;
+  const isDevOrTest =
+    process.env.NODE_ENV === "development" || process.env.NODE_ENV === "test";
+  const baseSecret =
+    process.env.DELIVERY_OTP_SECRET?.trim() || process.env.JWT_SECRET?.trim();
+  if (!baseSecret && !isDevOrTest) return false;
+  const legacyKey = Buffer.from(
     hkdfSync(
       "sha256",
       Buffer.from(baseSecret || "alroya_delivery_secret_dev", "utf8"),
@@ -2733,9 +2763,9 @@ export function computeOrderDeliveryOtp(orderNumber: string, createdAt: Date | s
     ),
   );
   const ts = new Date(createdAt).getTime();
-  const hmac = createHmac("sha256", secretKey).update(`${orderNumber}:${ts}`).digest("hex");
-  const num = (parseInt(hmac.slice(0, 8), 16) % 9000) + 1000;
-  return num.toString();
+  const legacyHmac = createHmac("sha256", legacyKey).update(`${orderNumber}:${ts}`).digest("hex");
+  const legacyNum = ((parseInt(legacyHmac.slice(0, 8), 16) % 9000) + 1000).toString();
+  return safeEqualUtf8(cleaned, legacyNum);
 }
 
 /**

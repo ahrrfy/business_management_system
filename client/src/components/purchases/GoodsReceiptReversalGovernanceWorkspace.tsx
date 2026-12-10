@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { PackageCheck, PackageMinus, RotateCcw } from "lucide-react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { ACTION_LABELS } from "@shared/actionLabels";
+import { GOODS_RECEIPT_REVERSAL_STATUS_LABELS } from "@shared/terms";
 import { DataTable } from "@/components/data-table/DataTable";
 import {
   GovernanceApprovalQueue,
@@ -50,11 +51,8 @@ export type GoodsReceiptDetailItem = {
   returnedBaseQuantity: number;
 };
 
-const STATUS_LABEL: Record<GoodsReceiptListRow["status"], string> = {
-  POSTED: "مستلم بالكامل",
-  PARTIALLY_REVERSED: "عكس جزئيا",
-  REVERSED: "معكوس بالكامل",
-};
+const STATUS_LABEL: Record<GoodsReceiptListRow["status"], string> =
+  GOODS_RECEIPT_REVERSAL_STATUS_LABELS;
 
 export function GoodsReceiptReversalGovernanceWorkspace({
   operationUser,

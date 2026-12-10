@@ -15,10 +15,31 @@ import { drawReceiptFooter } from "./receiptLayoutFooter";
 import { drawReceiptTotals } from "./receiptLayoutTotals";
 const RECEIPT_THRESHOLD = 160;
 const COL_AMOUNT_X = PAD;
-const COL_PRICE_X = PAD + 138;
-const COL_QTY_CENTER = PAD + 280;
+const COL_AMOUNT_MAX_W = 132;
+const COL_PRICE_X = PAD + 140;
+const COL_PRICE_MAX_W = 122;
+const COL_QTY_CENTER = PAD + 299;
+const COL_QTY_MAX_W = 58;
 const COL_NAME_R = W - PAD;
-const COL_NAME_W = COL_NAME_R - (COL_QTY_CENTER + 42);
+const COL_NAME_W = COL_NAME_R - (COL_QTY_CENTER + 37);
+
+function fitItemColFont(
+  ctx: CanvasRenderingContext2D,
+  weight: number,
+  preferredPx: number,
+  minPx: number,
+  text: string,
+  maxW: number,
+): number {
+  let px = preferredPx;
+  while (px > minPx) {
+    ctx.font = `${weight} ${px}px Cairo, sans-serif`;
+    if (ctx.measureText(text).width <= maxW) return px;
+    px -= 1;
+  }
+  ctx.font = `${weight} ${minPx}px Cairo, sans-serif`;
+  return minPx;
+}
 async function ensureFonts(): Promise<void> {
   try {
     const fonts = (document as Document & { fonts?: FontFaceSet }).fonts;
@@ -100,7 +121,7 @@ function drawReceipt(
     y += 28;
   }
 
-  ctx.font = "900 22px Cairo, sans-serif";
+  ctx.font = "900 20px Cairo, sans-serif";
   ctx.textAlign = "right";
   ctx.fillText("المنتج", COL_NAME_R, y);
   ctx.textAlign = "center";
@@ -108,33 +129,63 @@ function drawReceipt(
   ctx.textAlign = "left";
   ctx.fillText("السعر", COL_PRICE_X, y);
   ctx.fillText("المبلغ", COL_AMOUNT_X, y);
-  y += 8;
+  y += 6;
   receiptRule(ctx, y);
-  y += 26;
+  y += 22;
   for (const item of d.items) {
     ctx.font = "800 22px Cairo, sans-serif";
     const lines = receiptTextLines(ctx, item.name, COL_NAME_W);
     ctx.textAlign = "right";
     lines.forEach((line, index) =>
-      ctx.fillText(line, COL_NAME_R, y + index * 28),
+      ctx.fillText(line, COL_NAME_R, y + index * 25),
     );
-    ctx.font = "900 22px Cairo, sans-serif";
+    const qtyText = fmtQty(item.quantity);
+    fitItemColFont(ctx, 900, 21, 13, qtyText, COL_QTY_MAX_W);
+    const qtyW = ctx.measureText(qtyText).width;
     ctx.textAlign = "center";
-    ctx.fillText(fmtQty(item.quantity), COL_QTY_CENTER, y);
-    ctx.font = "800 22px Cairo, sans-serif";
+    ctx.fillText(qtyText, COL_QTY_CENTER, y);
+
+    const priceText = fmt(item.price);
+    fitItemColFont(ctx, 800, 21, 12, priceText, COL_PRICE_MAX_W);
+    const priceFont = ctx.font;
+    const priceW = ctx.measureText(priceText).width;
+
+    const amountText = fmt(item.total);
+    fitItemColFont(ctx, 900, 22, 12, amountText, COL_AMOUNT_MAX_W);
+    const amountFont = ctx.font;
+    const amountW = ctx.measureText(amountText).width;
+
+    const qtyLeft = COL_QTY_CENTER - qtyW / 2;
+    const numbersCollide =
+      COL_AMOUNT_X + amountW + 4 > COL_PRICE_X ||
+      COL_PRICE_X + priceW + 4 > qtyLeft;
+
+    let extraNumericRows = 0;
     ctx.textAlign = "left";
-    ctx.fillText(fmt(item.price), COL_PRICE_X, y);
-    ctx.font = "900 23px Cairo, sans-serif";
-    ctx.fillText(fmt(item.total), COL_AMOUNT_X, y);
-    y += Math.max(lines.length, 1) * 28;
+    if (!numbersCollide) {
+      ctx.font = priceFont;
+      ctx.fillText(priceText, COL_PRICE_X, y);
+      ctx.font = amountFont;
+      ctx.fillText(amountText, COL_AMOUNT_X, y);
+    } else {
+      // عند المحاكاة بعرض ثابت ضخم جداً يتجاوز الميزانية حتى عند 12px: افصل السطر عمودياً لمنع أي تداخل
+      const priceY = y + lines.length * 25;
+      ctx.font = priceFont;
+      ctx.fillText(priceText, COL_PRICE_X, priceY);
+      const amountY = COL_AMOUNT_X + amountW + 6 > COL_PRICE_X ? priceY + 22 : priceY;
+      ctx.font = amountFont;
+      ctx.fillText(amountText, COL_AMOUNT_X, amountY);
+      extraNumericRows = COL_AMOUNT_X + amountW + 6 > COL_PRICE_X ? 44 : 22;
+    }
+    y += Math.max(lines.length, 1) * 25 + extraNumericRows;
     if (item.specText) {
-      ctx.font = "600 18px Cairo, sans-serif";
+      ctx.font = "600 17px Cairo, sans-serif";
       const specLines = receiptTextLines(ctx, item.specText, COL_NAME_W);
       ctx.textAlign = "right";
       specLines.forEach((sLine, idx) =>
-        ctx.fillText(sLine, COL_NAME_R, y + idx * 23),
+        ctx.fillText(sLine, COL_NAME_R, y + idx * 21),
       );
-      y += specLines.length * 23 + 4;
+      y += specLines.length * 21 + 3;
     }
   }
   // ───── ٤-ب) تفاصيل الكروت الرقمية (ش١٠) ─────
@@ -180,7 +231,7 @@ function drawReceipt(
 
   y += 2;
   receiptRule(ctx, y, true);
-  y += 26;
+  y += 22;
 
   y = drawReceiptTotals(ctx, d, assets, y);
   return drawReceiptFooter(ctx, d, assets, y);
@@ -197,7 +248,7 @@ export async function receiptToCanvas(
   canvas.height = 1;
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
-  const height = Math.ceil(drawReceipt(ctx, d, assets)) + 24;
+  const height = Math.ceil(drawReceipt(ctx, d, assets)) + 10;
   canvas.height = height + 4;
   ctx.fillStyle = "#fff";
   ctx.fillRect(0, 0, W, canvas.height);

@@ -28,6 +28,26 @@ export interface CryptoContextOptions {
   aad?: string;
   /** Force v2 output even when only single INTEGRATIONS_ENCRYPTION_KEY is set without AAD. */
   forceV2?: boolean;
+  /** Reject fallback to empty AAD `""` or legacy `v1` when a non-empty `aad` is supplied. */
+  strictAad?: boolean;
+}
+
+function normalizeCryptoOptions(
+  contextOrAad?: string | CryptoContextOptions,
+  extra?: { strictAad?: boolean },
+): { aad: string | undefined; forceV2: boolean; strictAad: boolean } {
+  if (typeof contextOrAad === "string") {
+    return {
+      aad: contextOrAad,
+      forceV2: false,
+      strictAad: Boolean(extra?.strictAad),
+    };
+  }
+  return {
+    aad: contextOrAad?.aad,
+    forceV2: Boolean(contextOrAad?.forceV2),
+    strictAad: Boolean(contextOrAad?.strictAad ?? extra?.strictAad),
+  };
 }
 
 interface CryptoKeyring {
@@ -123,17 +143,19 @@ export function isCryptoReady(): boolean {
  */
 export function encryptSecret(
   plaintext: string | null | undefined,
-  options?: CryptoContextOptions,
+  contextOrAad?: string | CryptoContextOptions,
 ): string | null {
   if (!plaintext) return null;
+  const opts = normalizeCryptoOptions(contextOrAad);
   const keyring = loadKeyring();
   const key = keyring.keys.get(keyring.activeKeyId)!;
   const iv = crypto.randomBytes(IV_BYTES);
   const cipher = crypto.createCipheriv(ALGO, key, iv);
-  const useV2 = Boolean(options?.aad || keyring.hasExplicitKeyring || options?.forceV2);
+  const hasNonEmptyAad = typeof opts.aad === "string" && opts.aad.length > 0;
+  const useV2 = Boolean(hasNonEmptyAad || keyring.hasExplicitKeyring || opts.forceV2);
 
   if (useV2) {
-    const aad = options?.aad ?? "";
+    const aad = hasNonEmptyAad ? opts.aad! : "";
     cipher.setAAD(Buffer.from(aad, "utf8"));
   }
   const enc = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
@@ -178,9 +200,12 @@ function decryptWithKey(
  */
 export function decryptSecret(
   stored: string | null | undefined,
-  options?: CryptoContextOptions,
+  contextOrAad?: string | CryptoContextOptions,
+  extraOptions?: { strictAad?: boolean },
 ): string | null {
   if (!stored) return null;
+  const opts = normalizeCryptoOptions(contextOrAad, extraOptions);
+  const requestedAad = opts.aad ?? "";
   const parts = stored.split(":");
   const version = parts[0];
 
@@ -205,8 +230,14 @@ export function decryptSecret(
     const enc = Buffer.from(encB64, "base64");
     if (iv.length !== IV_BYTES) throw new Error(`IV length mismatch: ${iv.length}`);
     if (tag.length !== TAG_BYTES) throw new Error(`Auth tag length mismatch: ${tag.length}`);
-    const aad = options?.aad ?? "";
-    return decryptWithKey(key, iv, tag, enc, aad);
+    try {
+      return decryptWithKey(key, iv, tag, enc, requestedAad);
+    } catch (primaryErr) {
+      if (requestedAad.length > 0 && !opts.strictAad) {
+        return decryptWithKey(key, iv, tag, enc, "");
+      }
+      throw primaryErr;
+    }
   }
 
   if (parts.length !== 4) {
@@ -214,6 +245,9 @@ export function decryptSecret(
   }
   if (version !== LEGACY_SCHEME_VERSION) {
     throw new Error(`Unknown encryption scheme version: ${version}`);
+  }
+  if (opts.strictAad && requestedAad.length > 0) {
+    throw new Error("Strict AAD verification rejected legacy v1 ciphertext without AAD");
   }
   const [, ivB64, tagB64, encB64] = parts;
   const keyring = loadKeyring();

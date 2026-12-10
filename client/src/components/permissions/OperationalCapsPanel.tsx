@@ -50,17 +50,33 @@ export const OperationalCapsPanel = memo(function OperationalCapsPanel({
 
   return (
     <div className="rounded-lg border border-border bg-card p-4 space-y-4">
-      <div className="flex items-center justify-between gap-2 border-b border-border pb-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5">
         <div className="flex items-center gap-2">
           <Sliders aria-hidden="true" className="size-4 text-primary" />
           <h4 className="text-sm font-semibold text-foreground">
             سقوف التنفيذ والاعتماد
           </h4>
         </div>
-        <span className="text-[11px] text-muted-foreground">
-          الحدود العليا للعمليات قبل طلب موافقة المدير
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[11px] text-muted-foreground">
+            الحدود العليا للعمليات قبل طلب موافقة المدير
+          </span>
+          {inheritedCaps && !disabled && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-7 text-[11px]"
+              onClick={() => onChange({ ...inheritedCaps })}
+            >
+              تعبئة السقوف الاسترشادية للدور
+            </Button>
+          )}
+        </div>
       </div>
+      <p className="rounded-md border border-border/70 bg-muted/40 px-3 py-2 text-[11px] text-muted-foreground">
+        اتركه فارغا لعدم تقييد الدور بسقف مخصص، أو أدخل القيمة لتفعيل السقف. الأرقام الاسترشادية للدور لا تقيد العمليات على الخادم تلقائيا ما لم تحفظ صراحة في الحقول أدناه.
+      </p>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         <div className="space-y-1.5">
@@ -119,7 +135,7 @@ export const OperationalCapsPanel = memo(function OperationalCapsPanel({
               ? "ممنوع من الخصم كلياً (0%)"
               : current.maxDiscountPercent
                 ? `الحد الأقصى للخصم اليدوي ${current.maxDiscountPercent}%`
-                : "غير محدد (يتبع قالب الدور)"}
+                : "اتركه فارغا لعدم تقييد الدور بسقف مخصص، أو أدخل القيمة لتفعيل السقف"}
           </p>
         </div>
 

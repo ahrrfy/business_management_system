@@ -21,6 +21,7 @@ import { exportRows } from "@/lib/export";
 import { printReportDoc } from "@/lib/printing/reportDoc";
 import { selectCls } from "@/lib/ui/formStyles";
 import { CASH_RECEIPT_SOURCE_LABEL_AR } from "@shared/cashReceiptSourceDocument";
+import { VOUCHER_DIRECTION_LABELS, VOUCHER_PARTY_TYPE_LABELS } from "@shared/terms";
 import { ROLE_LABEL } from "@/lib/roles";
 
 type CO = RouterOutputs["reports"]["cashOrphans"];
@@ -32,12 +33,8 @@ type Tab = "all" | "TREASURY" | "TRUE_ORPHAN";
 // `TYPE_LABEL` و`PARTY_LABEL`، وفيهما انحرافٌ قائم (`OTHER` هناك «أخرى» وهنا «متفرّق»).
 // ⇒ توحيدُهما قرارُ لفظٍ يمسّ شاشةً لا تملكها هذه الشريحة؛ رفعُه إلى `shared/` بلا كنس
 // مستهلكيه يُنتج مصدرَين اثنين بدل واحد — وهو العطبُ عينُه بثوبٍ أنظف.
-const DIR_LABEL: Record<string, string> = { IN: "قبض", OUT: "صرف" };
-const PARTY_LABEL: Record<string, string> = {
-  CUSTOMER: "عميل",
-  SUPPLIER: "مورّد",
-  OTHER: "متفرّق",
-};
+const DIR_LABEL: Record<string, string> = VOUCHER_DIRECTION_LABELS;
+const PARTY_LABEL: Record<string, string> = VOUCHER_PARTY_TYPE_LABELS;
 
 const NOTE =
   "تَبويب «الخزينة الإدارية» (admin/manager بـcashBucket=TREASURY) متوقَّع ومشروع — يَدخل تَسوية الخزينة الشهرية المستقلّة، لا تَسوية درج الكاشير. " +

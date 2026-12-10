@@ -5,6 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { D, fmt, round2 } from "@/lib/money";
 import { receptionChannelLabel } from "@shared/receptionChannel";
 import { workOrderStatusLabel } from "@shared/workOrderStatus";
+import { WORK_ORDER_SECTION_PRIORITY_LABELS } from "@shared/terms";
 import {
   buildWorkOrderInvoiceItemName,
   type CostVisibilityClientUser,
@@ -13,11 +14,7 @@ import {
 import { canUserReadModule } from "./InvoiceCrossLinksBar";
 import type { InvoiceDetailData, InvoiceItemRow } from "./InvoiceDetailComponents";
 
-const PRIORITY_LABELS: Record<string, string> = {
-  LOW: "أولوية منخفضة",
-  NORMAL: "أولوية عادية",
-  URGENT: "عاجل",
-};
+const PRIORITY_LABELS: Record<string, string> = WORK_ORDER_SECTION_PRIORITY_LABELS;
 
 /**
  * يضمن عدم ظهور «البنود (0)» للفواتير التاريخية التي صدرت قبل التعبئة الرجعية لجدول `invoiceItems`،

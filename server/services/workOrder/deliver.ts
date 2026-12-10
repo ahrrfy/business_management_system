@@ -329,6 +329,34 @@ export async function deliverWorkOrderInTx(
       );
       const woPaymentMode = (wo.paymentMode ?? "PREPAID") as CodPaymentMode;
       const isElevated = actor.role === "manager" || actor.role === "admin";
+      // C-03: قفل الفاتورة قبل العميل (workOrder -> shift/cashSource -> invoice -> customer -> charges)
+      // لمنع انقلاب ABBA مع مسارات تحصيل الفواتير والسندات التي تقفل الفاتورة قبل العميل.
+      const [existingInv] = await tx
+        .select()
+        .from(invoices)
+        .where(eq(invoices.id, Number(wo.invoiceId)))
+        .for("update")
+        .limit(1);
+      if (!existingInv) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: appErrorMessage({
+            what: "تعذّر تسليم الطلب — الفاتورة المرتبطة غير موجودة",
+            why: `أمر الشغل مرتبط بمعرّف فاتورة (${Number(wo.invoiceId)}) غير موجود في السجلات`,
+            doThis: "راجع سجل الفواتير المرتبطة بالطلب مع المدير قبل إعادة المحاولة",
+          }),
+        });
+      }
+      if (isDeadInvoiceStatus(existingInv.status)) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "تعذّر التسليم المباشر على فاتورةٌ صادرة سلفاً بحالة منتهية",
+            why: `الفاتورة المرتبطة ${existingInv.invoiceNumber} بحالة ${existingInv.status} (ملغاة أو مرتجعة)`,
+            doThis: "راجع حالة الفاتورة المرتبطة بالطلب قبل محاولة التسليم المباشر",
+          }),
+        });
+      }
       if (
         invPreview.customerId == null &&
         previewEffectiveCustomerId != null &&
@@ -355,33 +383,6 @@ export async function deliverWorkOrderInTx(
           .where(eq(customers.id, previewEffectiveCustomerId))
           .for("update")
           .limit(1);
-      }
-
-      const [existingInv] = await tx
-        .select()
-        .from(invoices)
-        .where(eq(invoices.id, Number(wo.invoiceId)))
-        .for("update")
-        .limit(1);
-      if (!existingInv) {
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: appErrorMessage({
-            what: "تعذّر تسليم الطلب — الفاتورة المرتبطة غير موجودة",
-            why: `أمر الشغل مرتبط بمعرّف فاتورة (${Number(wo.invoiceId)}) غير موجود في السجلات`,
-            doThis: "راجع سجل الفواتير المرتبطة بالطلب مع المدير قبل إعادة المحاولة",
-          }),
-        });
-      }
-      if (isDeadInvoiceStatus(existingInv.status)) {
-        throw new TRPCError({
-          code: "PRECONDITION_FAILED",
-          message: appErrorMessage({
-            what: "تعذّر التسليم المباشر على فاتورةٌ صادرة سلفاً بحالة منتهية",
-            why: `الفاتورة المرتبطة ${existingInv.invoiceNumber} بحالة ${existingInv.status} (ملغاة أو مرتجعة)`,
-            doThis: "راجع حالة الفاتورة المرتبطة بالطلب قبل محاولة التسليم المباشر",
-          }),
-        });
       }
 
       const lockedCharges = (
@@ -832,6 +833,59 @@ export async function deliverWorkOrderInTx(
         }
       }
     }
+    // Credit-sale guard & shift lock first (workOrder -> shift/cashSource -> customer -> charges -> receipts -> invoice)
+    const paidNow = money(input.payment?.amount ?? "0");
+    let paymentReference = input.payment?.reference?.trim() || null;
+    if (
+      paidNow.gt(0) &&
+      input.payment?.method !== "CASH" &&
+      !paymentReference &&
+      input.payment?.externalPaymentAttemptId == null
+    ) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "مرجع عملية البطاقة/التحويل مطلوب" });
+    }
+    if (paidNow.lt(0)) throw new TRPCError({ code: "BAD_REQUEST", message: "المبلغ المدفوع لا يمكن أن يكون سالباً" });
+
+    const receptionShiftRow =
+      input.skipShiftAttribution && paidNow.isZero()
+        ? undefined
+        : (
+            await tx
+              .select({ id: shifts.id })
+              .from(shifts)
+              .where(and(
+                eq(shifts.userId, actor.userId),
+                eq(shifts.branchId, Number(wo.branchId)),
+                eq(shifts.status, "OPEN"),
+                eq(shifts.shiftType, "RECEPTION"),
+              ))
+              .for("update")
+              .limit(1)
+          )[0];
+    const deliveryShiftId = receptionShiftRow ? Number(receptionShiftRow.id) : null;
+    if (input.payment?.method === "CASH" && paidNow.gt(0) && deliveryShiftId == null) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: "افتح وردية RECEPTION قبل قبض دفعة أمر الشغل نقداً؛ لا يجوز DRAWER بلا وردية استقبال مقفلة",
+      });
+    }
+    await lockMaterializedCashReceiptSourceForWrite(tx, {
+      branchId: Number(wo.branchId),
+      shiftId: deliveryShiftId,
+      cashBucket: input.payment?.method === "CASH" && paidNow.gt(0) ? "DRAWER" : null,
+      paymentMethod: input.payment?.method ?? "CASH",
+      status: paidNow.gt(0) ? "COMPLETED" : "PENDING",
+      approvalStatus: "APPROVED",
+    });
+    if (wo.customerId) {
+      await tx
+        .select({ id: customers.id })
+        .from(customers)
+        .where(eq(customers.id, Number(wo.customerId)))
+        .for("update")
+        .limit(1);
+    }
+
     const lockedWoCharges = linkedChargeIds.length
       ? await tx
           .select()
@@ -852,18 +906,6 @@ export async function deliverWorkOrderInTx(
     const woExtraUnpaid = round2(
       woUnpaidCharges.reduce((sum, c) => sum.plus(money(chargeRemaining(c))), money(0)),
     );
-
-    // Credit-sale guard. العربون المقبوض سابقاً (receipt+PAYMENT_IN عند الإنشاء) يُضمّ لمدفوع الفاتورة.
-    const paidNow = money(input.payment?.amount ?? "0");
-    let paymentReference = input.payment?.reference?.trim() || null;
-    if (
-      paidNow.gt(0) &&
-      input.payment?.method !== "CASH" &&
-      !paymentReference &&
-      input.payment?.externalPaymentAttemptId == null
-    ) {
-      throw new TRPCError({ code: "BAD_REQUEST", message: "مرجع عملية البطاقة/التحويل مطلوب" });
-    }
     const depositPaid = round2(money(wo.deposit ?? "0"));
     const appliedDepositParts = depositPaid.gt(0)
       ? await appliedCollectionsForWorkOrder(tx, Number(wo.id))
@@ -1005,57 +1047,11 @@ export async function deliverWorkOrderInTx(
     // الترتيب القانوني الوحيد: **وردية ← عميل ← عدّاد**، فيسبق هذا القفلُ كلَّ ما يمسّ العميل.
     // (أثرٌ جانبيّ مقصود: من لا وردية استقبالٍ له ويتجاوز سقف الائتمان معاً يرى رسالة الوردية
     // أوّلاً بدل رسالة الائتمان — كلتاهما حاجزٌ مشروع ولا أثر ماليّ للترتيب بينهما.)
-    const receptionShiftRow =
-      input.skipShiftAttribution && paidNow.isZero()
-        ? undefined
-        : (
-            await tx
-              .select({ id: shifts.id })
-              .from(shifts)
-              .where(and(
-                eq(shifts.userId, actor.userId),
-                eq(shifts.branchId, Number(wo.branchId)),
-                eq(shifts.status, "OPEN"),
-                eq(shifts.shiftType, "RECEPTION"),
-              ))
-              .for("update")
-              .limit(1)
-          )[0];
-    const deliveryShiftId = receptionShiftRow ? Number(receptionShiftRow.id) : null;
-    if (input.payment?.method === "CASH" && paidNow.gt(0) && deliveryShiftId == null) {
-      throw new TRPCError({
-        code: "PRECONDITION_FAILED",
-        message: "افتح وردية RECEPTION قبل قبض دفعة أمر الشغل نقداً؛ لا يجوز DRAWER بلا وردية استقبال مقفلة",
-      });
-    }
-    await lockMaterializedCashReceiptSourceForWrite(tx, {
-      branchId: Number(wo.branchId),
-      shiftId: deliveryShiftId,
-      cashBucket: input.payment?.method === "CASH" && paidNow.gt(0) ? "DRAWER" : null,
-      paymentMethod: input.payment?.method ?? "CASH",
-      status: paidNow.gt(0) ? "COMPLETED" : "PENDING",
-      approvalStatus: "APPROVED",
-    });
-
     if (wo.customerId && unpaidPortion.gt(0) && !(await readOpeningWindowState(tx)).active) {
       const hasCreditOverride = Boolean(input.addToCustomerDebt && (isElevated || input.managerOverrideByUserId != null));
       if (!hasCreditOverride) {
         await assertCreditLimit(tx, Number(wo.customerId), unpaidPortion, Number(wo.branchId), woPaymentMode);
       }
-    }
-
-    // ترتيب الأقفال القانوني (فحص الحمل ٣٠/٨/٢٦): صفّ العميل يُقفَل **قبل** عدّاد الترقيم دائماً،
-    // كما في sale/create (وردية ثم العميل ثم العدّاد). كان القفل هنا مشروطاً بحارس الائتمان أعلاه،
-    // فإذا تخطّاه المسار (نافذة الافتتاح أو COD) انقلب الترتيب: عدّاد ← عميل (adjustCustomerBalance
-    // أدناه) مقابل بيعٍ متزامنٍ عميل ← عدّاد ⇒ ABBA deadlock حتميّ الاحتمال. قفلٌ غير مشروط
-    // يوحّد الاتجاه؛ وإن سبقه حارسُ الائتمان فالصفّ محجوز أصلاً والقفل هنا لا يكلف شيئاً.
-    if (wo.customerId) {
-      await tx
-        .select({ id: customers.id })
-        .from(customers)
-        .where(eq(customers.id, Number(wo.customerId)))
-        .for("update")
-        .limit(1);
     }
 
     // Invoice number — collision-safe delivery invoice number inheriting unified tracking number

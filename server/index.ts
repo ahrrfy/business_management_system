@@ -1071,14 +1071,31 @@ async function startServer() {
     if (process.env.NODE_ENV !== "test") {
       const { sweepExpiredDrafts } = await import("./services/reception");
       const { expireStaleIntents } = await import("./services/digitalCards/intentService");
+      const { purgeExpiredUnattachedCustomizationAssets } = await import(
+        "./services/storefrontCustomizationAssetService"
+      );
       const { withTx } = await import("./services/tx");
       const { runBackgroundJob } = await import("./lib/backgroundJobRunner");
       const cron = (await import("node-cron")).default;
       void runBackgroundJob("reception_draft_sweep", sweepExpiredDrafts).catch(() => {
         /* الكنّاس لا يُسقط الإقلاع */
       });
+      void runBackgroundJob(
+        "storefront_customizer_orphan_purge",
+        () => purgeExpiredUnattachedCustomizationAssets(),
+      ).catch(() => {
+        /* الكنّاس لا يُسقط الإقلاع */
+      });
       cron.schedule("15 1 * * *", () => {
         void runBackgroundJob("reception_draft_sweep", sweepExpiredDrafts).catch(() => {
+          /* دورة قادمة */
+        });
+      });
+      cron.schedule("20 * * * *", () => {
+        void runBackgroundJob(
+          "storefront_customizer_orphan_purge",
+          () => purgeExpiredUnattachedCustomizationAssets(),
+        ).catch(() => {
           /* دورة قادمة */
         });
       });
@@ -1156,6 +1173,7 @@ async function startServer() {
     lagMonitor.stop();
     sseManager.closeAll();
     const listenerClosed = new Promise<void>((resolve) => server.close(() => resolve()));
+    server.closeIdleConnections?.();
     const force = setTimeout(() => {
       logger.warn("تجاوز مهلة الإغلاق (10ث) — خروج قسري.");
       process.exit(1);
@@ -1172,9 +1190,23 @@ async function startServer() {
       stopOnlineOrderExpirySweeper?.();
       stopPurchaseIntegrityMonitor?.();
       stopReconcileScheduler?.();
+      const hadHybridOutboxWorker = stopHybridImageOutboxWorker !== null;
       stopHybridImageOutboxWorker?.();
       await Promise.all([listenerClosed, appNotificationsStopped, campaignsStopped]);
       await runtimeWorkDrain.wait(Math.max(1, deadline - Date.now()));
+      if (hadHybridOutboxWorker) {
+        const { HybridLocalR2ImageStore, getImageStore } = await import("./lib/imageStore");
+        const store = getImageStore();
+        if (store instanceof HybridLocalR2ImageStore) {
+          const drainBudgetMs = Math.max(100, Math.min(3_000, deadline - Date.now()));
+          await Promise.race([
+            store.drainPendingOutbox(),
+            new Promise<void>((resolve) => setTimeout(resolve, drainBudgetMs).unref()),
+          ]).catch((err) => {
+            logger.warn({ err }, "تعذّر استنزاف طابور Hybrid R2 Outbox بالكامل قبل الإغلاق");
+          });
+        }
+      }
       await flushCoalescedBackgroundAudits();
       const remainingCoalescedAudits = pendingCoalescedBackgroundAuditCount();
       if (remainingCoalescedAudits > 0) {

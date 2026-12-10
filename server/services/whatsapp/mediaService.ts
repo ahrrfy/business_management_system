@@ -105,9 +105,60 @@ function isPrivateHost(host: string): boolean {
  *  (٣) قائمة بيضاء مغلقة (Fail-Closed): السماح فقط بمضيفات Meta الموثوقة أو مضيف apiBaseUrl المُهيّأ
  *      (ومضيفاته الفرعية) لمنع توجيه الخادم إلى مضيفات خارجية عشوائية أو DNS rebinding.
  */
+export interface GuardMediaUrlOptions {
+  /** عند إعادة التوجيه (3xx): يُمنع أي مضيف فرعي فضفاض `*.apiHost` ويُجرّد التوكن عند تغيّر المضيف. */
+  isRedirect?: boolean;
+  /** مضيف الخطوة الأولى لمقارنة بقاء المضيف نفسه عند التحويل. */
+  initialHost?: string;
+}
+
+function extractSafeApiHost(apiBaseUrl?: string | null): string {
+  if (!apiBaseUrl) return "";
+  try {
+    const parsedApi = new URL(apiBaseUrl);
+    if (parsedApi.protocol === "https:" && !isPrivateHost(parsedApi.hostname)) {
+      return parsedApi.hostname.toLowerCase();
+    }
+  } catch {
+    // ignore malformed apiBaseUrl
+  }
+  return "";
+}
+
+/**
+ * يقرّر ما إذا كان مسموحاً إرسال `Authorization: Bearer` فعلياً على السلك في `fetchInboundMedia`:
+ * - عند ضبط `apiBaseUrl` مخصّص: يُرسل التوكن حصراً للمضيف الدقيق `host === apiHost` (لا لأي `*.apiHost` ولا لمضيفات CDN).
+ * - عند استخدام Meta الافتراضي (دون `apiBaseUrl`): يُرسل في الطلب الأوّل لمضيف Meta الموثوق، ولا يُمرَّر أبداً عبر تحويل إلى مضيف مختلف.
+ */
+export function shouldSendMediaBearerAuth(
+  rawUrl: string,
+  apiBaseUrl?: string | null,
+  options?: GuardMediaUrlOptions,
+): boolean {
+  let host: string;
+  try {
+    host = new URL(rawUrl).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  if (isPrivateHost(host)) return false;
+  const apiHost = extractSafeApiHost(apiBaseUrl);
+  if (options?.isRedirect && options.initialHost && host !== options.initialHost.toLowerCase()) {
+    return false;
+  }
+  if (apiHost !== "") {
+    return host === apiHost;
+  }
+  if (options?.isRedirect) {
+    return false;
+  }
+  return TRUSTED_MEDIA_HOST_SUFFIXES.some((s) => host === s.slice(1) || host.endsWith(s));
+}
+
 export function guardMediaUrl(
   rawUrl: string,
-  apiBaseUrl?: string | null
+  apiBaseUrl?: string | null,
+  options?: GuardMediaUrlOptions,
 ): { ok: true; sendAuth: boolean } | { ok: false; detail: string } {
   let u: URL;
   try {
@@ -120,24 +171,22 @@ export function guardMediaUrl(
   if (u.port && u.port !== "443") return { ok: false, detail: "منفذ تنزيل الوسائط غير مسموح." };
   const host = u.hostname.toLowerCase();
   if (isPrivateHost(host)) return { ok: false, detail: "مضيف تنزيل الوسائط غير مسموح." };
-  let apiHost = "";
-  try {
-    if (apiBaseUrl) {
-      const parsedApi = new URL(apiBaseUrl);
-      if (parsedApi.protocol === "https:" && !isPrivateHost(parsedApi.hostname)) {
-        apiHost = parsedApi.hostname.toLowerCase();
-      }
-    }
-  } catch {
-    apiHost = "";
-  }
-  const trusted =
-    TRUSTED_MEDIA_HOST_SUFFIXES.some((s) => host === s.slice(1) || host.endsWith(s)) ||
-    (apiHost !== "" && (host === apiHost || host.endsWith(`.${apiHost}`)));
-  if (!trusted) {
+  const apiHost = extractSafeApiHost(apiBaseUrl);
+  const isMetaTrusted = TRUSTED_MEDIA_HOST_SUFFIXES.some(
+    (s) => host === s.slice(1) || host.endsWith(s),
+  );
+  const isApiTrusted =
+    apiHost !== "" &&
+    (host === apiHost || (!options?.isRedirect && host.endsWith(`.${apiHost}`)));
+  if (!isMetaTrusted && !isApiTrusted) {
     return { ok: false, detail: "مضيف تنزيل الوسائط خارج القائمة الموثوقة." };
   }
-  return { ok: true, sendAuth: true };
+  const sendAuth = options?.isRedirect
+    ? shouldSendMediaBearerAuth(rawUrl, apiBaseUrl, options)
+    : apiHost !== ""
+      ? isApiTrusted
+      : true;
+  return { ok: true, sendAuth };
 }
 
 export type DnsLookupFn = (
@@ -259,28 +308,75 @@ export async function fetchInboundMedia(
     return { ok: false, permanent: true, detail: "الوسائط أكبر من الحد 5MB." };
   }
 
-  // ٢) تنزيل البايتات — بعد التحقّق الصارم من القائمة البيضاء + فحص DNS (EDGE-05).
-  const urlGuard = guardMediaUrl(meta.url, integration.apiBaseUrl);
-  if (!urlGuard.ok) {
-    return { ok: false, permanent: true, detail: urlGuard.detail };
-  }
-  if (fetchImpl === globalThis.fetch || lookupImpl) {
-    const dnsGuard = await assertResolvedMediaHostSafe(meta.url, lookupImpl);
-    if (!dnsGuard.ok) {
-      return { ok: false, permanent: true, detail: dnsGuard.detail };
-    }
-  }
-  let downloadRes: Response;
+  // ٢) تنزيل البايتات — مع تحقّق القائمة البيضاء + فحص DNS + تتبّع يدوي للتحويلات لمنع تسريب Bearer أو DNS Rebinding.
+  const MAX_MEDIA_REDIRECTS = 3;
+  let currentUrl = meta.url;
+  let initialHost = "";
   try {
-    downloadRes = await fetchImpl(meta.url, {
-      ...(urlGuard.sendAuth
-        ? { headers: { Authorization: `Bearer ${integration.accessToken}` } }
-        : {}),
-      redirect: "error",
-      signal: AbortSignal.timeout(15_000),
+    initialHost = new URL(meta.url).hostname.toLowerCase();
+  } catch {
+    return { ok: false, permanent: true, detail: "رابط تنزيل الوسائط غير صالح." };
+  }
+
+  let downloadRes: Response | null = null;
+  for (let hop = 0; hop <= MAX_MEDIA_REDIRECTS; hop++) {
+    const isRedirect = hop > 0;
+    const urlGuard = guardMediaUrl(currentUrl, integration.apiBaseUrl, {
+      isRedirect,
+      initialHost,
     });
-  } catch (e: any) {
-    return { ok: false, permanent: false, detail: `تعذّر تنزيل الوسائط: ${e?.message ?? "خطأ شبكة"}` };
+    if (!urlGuard.ok) {
+      return { ok: false, permanent: true, detail: urlGuard.detail };
+    }
+    if (fetchImpl === globalThis.fetch || lookupImpl) {
+      const dnsGuard = await assertResolvedMediaHostSafe(currentUrl, lookupImpl);
+      if (!dnsGuard.ok) {
+        return { ok: false, permanent: true, detail: dnsGuard.detail };
+      }
+    }
+    const attachBearer =
+      urlGuard.sendAuth &&
+      shouldSendMediaBearerAuth(currentUrl, integration.apiBaseUrl, {
+        isRedirect,
+        initialHost,
+      });
+
+    let res: Response;
+    try {
+      res = await fetchImpl(currentUrl, {
+        ...(attachBearer
+          ? { headers: { Authorization: `Bearer ${integration.accessToken}` } }
+          : {}),
+        redirect: "manual",
+        signal: AbortSignal.timeout(15_000),
+      });
+    } catch (e: any) {
+      return { ok: false, permanent: false, detail: `تعذّر تنزيل الوسائط: ${e?.message ?? "خطأ شبكة"}` };
+    }
+
+    if (res.status >= 300 && res.status < 400) {
+      const locationHeader = res.headers.get("location");
+      await res.body?.cancel().catch(() => undefined);
+      if (!locationHeader) {
+        return { ok: false, permanent: true, detail: "استجابة تحويل الوسائط بلا وجهة Location." };
+      }
+      if (hop === MAX_MEDIA_REDIRECTS) {
+        return { ok: false, permanent: true, detail: "تجاوز تنزيل الوسائط الحد الأقصى للتحويلات." };
+      }
+      try {
+        currentUrl = new URL(locationHeader, currentUrl).toString();
+      } catch {
+        return { ok: false, permanent: true, detail: "رابط تحويل الوسائط غير صالح." };
+      }
+      continue;
+    }
+
+    downloadRes = res;
+    break;
+  }
+
+  if (!downloadRes) {
+    return { ok: false, permanent: true, detail: "تعذّر إتمام تنزيل الوسائط." };
   }
   if (!downloadRes.ok) {
     const retryable = downloadRes.status >= 500 || downloadRes.status === 429;

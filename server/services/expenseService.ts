@@ -2276,16 +2276,40 @@ export async function cancelExpense(expenseId: number, actor: Actor) {
       });
     }
 
+    let closedExpenseShiftFallbackToTreasury = false;
     if (
       expensePreview.source !== "STOCK" &&
       expensePreview.paymentMethod === "CASH" &&
       (expensePreview.cashBucket === "DRAWER" || expensePreview.cashBucket === "TREASURY")
     ) {
-      await lockCashSourceForUpdate(tx, {
-        branchId: Number(expensePreview.branchId),
-        cashBucket: expensePreview.cashBucket,
-        shiftId: expensePreview.shiftId != null ? Number(expensePreview.shiftId) : null,
-      });
+      if (expensePreview.cashBucket === "DRAWER" && expensePreview.shiftId != null) {
+        const [previewShift] = await tx
+          .select({ status: shifts.status })
+          .from(shifts)
+          .where(eq(shifts.id, Number(expensePreview.shiftId)))
+          .for("update")
+          .limit(1);
+        if (previewShift?.status === "OPEN") {
+          await lockCashSourceForUpdate(tx, {
+            branchId: Number(expensePreview.branchId),
+            cashBucket: "DRAWER",
+            shiftId: Number(expensePreview.shiftId),
+          });
+        } else {
+          closedExpenseShiftFallbackToTreasury = true;
+          await lockCashSourceForUpdate(tx, {
+            branchId: Number(expensePreview.branchId),
+            cashBucket: "TREASURY",
+            shiftId: null,
+          });
+        }
+      } else {
+        await lockCashSourceForUpdate(tx, {
+          branchId: Number(expensePreview.branchId),
+          cashBucket: expensePreview.cashBucket,
+          shiftId: expensePreview.shiftId != null ? Number(expensePreview.shiftId) : null,
+        });
+      }
     }
 
     const linkedReceipt = expensePreview.receiptId != null
@@ -2371,7 +2395,8 @@ export async function cancelExpense(expenseId: number, actor: Actor) {
       }
     }
 
-    if (exp.shiftId) {
+    let originalShiftClosed = closedExpenseShiftFallbackToTreasury;
+    if (exp.shiftId && !originalShiftClosed) {
       const s = (
         await tx
           .select({ status: shifts.status })
@@ -2380,11 +2405,9 @@ export async function cancelExpense(expenseId: number, actor: Actor) {
           .for("update")
           .limit(1)
       )[0];
-      if (s && s.status === "CLOSED")
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "لا يمكن إلغاء مصروف على وردية مغلقة",
-        });
+      if (s && s.status !== "OPEN") {
+        originalShiftClosed = true;
+      }
     }
 
     // production-slice: إلغاء صرف مخزون (نثرية/تلف) ⇒ إعادة المخزون + قيد معكوس، بلا صندوق/receipt.
@@ -2577,14 +2600,23 @@ export async function cancelExpense(expenseId: number, actor: Actor) {
     }
 
     // Compensating IN-receipt so cash totals nullify cleanly.
-    // cashBucket مرآة الأصل: مصروف TREASURY ⇒ تعويضه TREASURY (يَبقى خارج Z-report).
+    // إذا أُغلقت وردية الدرج الأصلية وانتقل نقدها للخزينة، يُوجَّه إيصال العكس إلى TREASURY دون تعديل shiftId التاريخي للمصروف.
+    const origCashBucket =
+      (exp as { cashBucket?: "DRAWER" | "TREASURY" | null }).cashBucket ?? null;
+    const reversalCashBucket: "DRAWER" | "TREASURY" | null =
+      exp.paymentMethod === "CASH" &&
+      (originalShiftClosed || origCashBucket === "TREASURY")
+        ? "TREASURY"
+        : origCashBucket;
+    const reversalShiftId: number | null =
+      originalShiftClosed || reversalCashBucket === "TREASURY"
+        ? null
+        : (exp.shiftId ?? null);
     const compRes = await tx.insert(receipts).values({
       invoiceId: null,
       branchId: Number(exp.branchId),
-      shiftId: exp.shiftId ?? null,
-      cashBucket:
-        (exp as { cashBucket?: "DRAWER" | "TREASURY" | null }).cashBucket ??
-        null,
+      shiftId: reversalShiftId,
+      cashBucket: reversalCashBucket,
       direction: "IN",
       amount: toDbMoney(exp.amount),
       paymentMethod: exp.paymentMethod,
@@ -2599,9 +2631,6 @@ export async function cancelExpense(expenseId: number, actor: Actor) {
 
     // G5 (١٩/٦/٢٦): قيد PAYMENT_IN بدل ADJUST (موجب) — متّسق مع نمط cancelVoucher
     // ويُغلق انحرافاً في cashReconcile الذي يتجاهل ADJUST عند حساب الرصيد من القيود.
-    const reversalCashBucket =
-      (exp as { cashBucket?: "DRAWER" | "TREASURY" | null }).cashBucket ??
-      null;
     if (recognizedSource) {
       const assetRole = paymentAssetRole(
         exp.paymentMethod,

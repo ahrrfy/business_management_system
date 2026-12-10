@@ -9,6 +9,7 @@
  * مكوّنُ عرضٍ محض: لا استعلام ولا طفرة، والقرارُ يبقى للشاشة.
  */
 import { Check, CircleDashed, Loader2, Lock } from "lucide-react";
+import { WORK_ORDER_FLOW_STEP_STATE_LABELS } from "@shared/terms";
 
 export type FlowStepState = "DONE" | "CURRENT" | "BLOCKED" | "PENDING";
 
@@ -27,12 +28,8 @@ const STATE_DOT: Record<FlowStepState, string> = {
   PENDING: "border-border bg-muted text-muted-foreground",
 };
 
-const STATE_LABEL: Record<FlowStepState, string> = {
-  DONE: "منجزة",
-  CURRENT: "الخطوة الحالية",
-  BLOCKED: "متوقّفة",
-  PENDING: "لاحقة",
-};
+const STATE_LABEL: Record<FlowStepState, string> =
+  WORK_ORDER_FLOW_STEP_STATE_LABELS;
 
 function StepIcon({ state }: { state: FlowStepState }) {
   if (state === "DONE") return <Check aria-hidden className="size-3.5" />;

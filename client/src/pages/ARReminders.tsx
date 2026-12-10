@@ -5,6 +5,7 @@
 // نافذة التبريد ٧ أيام تمنع تكرار العميل في القائمة قبل استحقاق تذكير جديد.
 import { useMemo, useState } from "react";
 import { normalizeSearchText } from "@shared/searchNormalize";
+import { WA_AR_SEND_SKIP_REASON_LABELS } from "@shared/terms";
 import { FILTER_LABELS } from "@shared/uiContracts";
 import { Send, SkipForward, Clock, RotateCcw, History, CalendarClock, Landmark, Info, Bot, Printer, Download, Phone, UserCheck, FileText } from "lucide-react";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
@@ -78,15 +79,7 @@ function fmtAmount(v: string | number): string {
 /** أَسباب تَخطّي flowNotify (رُموز إنجليزية — راجِع server/services/whatsapp/flowNotify.ts) مُترجَمة
  *  لِلعَربية. بَعض الأَسباب المُرسَلة مِن الخادِم عَربية جاهِزة أَصلاً (مِثلاً «لا رَقم هاتف...») ⇒
  *  تَمُرّ كَما هي (fallback). */
-const SEND_VIA_API_REASON_AR: Record<string, string> = {
-  kill_switch: "الإرسال الآلي مُوقَف مؤقّتاً (إيقاف الطوارئ) — فعِّله من إعدادات مركز واتساب.",
-  disabled: "الإرسال الآلي معطّل — فعِّله من إعدادات المركز (مفتاح تذكير الذمم).",
-  no_integration: "لا تكامل واتساب فعّال على هذا الفرع.",
-  no_phone: "لا رقم هاتف مسجَّل.",
-  opted_out: "العميل ألغى الاشتراك في رسائل واتساب.",
-  template_unavailable: "القالب غير معتمَد بعد عند Meta — زامنه من إعدادات المركز.",
-  error: "تعذّر الإرسال — حاول لاحقاً.",
-};
+const SEND_VIA_API_REASON_AR: Record<string, string> = WA_AR_SEND_SKIP_REASON_LABELS;
 function sendViaApiReasonAr(reason: string): string {
   return SEND_VIA_API_REASON_AR[reason] ?? reason;
 }

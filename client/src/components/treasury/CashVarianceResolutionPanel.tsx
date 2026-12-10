@@ -23,15 +23,12 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { ACTION_LABELS } from "@shared/actionLabels";
+import { CASH_VARIANCE_STATUS_LABELS } from "@shared/terms";
 
 type VarianceCase = RouterOutputs["treasury"]["cashVariance"]["list"]["rows"][number];
 type SourceType = "CUSTODY" | "DAILY_TREASURY";
 
-const STATUS_LABEL = {
-  PROPOSED: "بانتظار الاعتماد",
-  APPROVED: "معتمدة",
-  REJECTED: "مرفوضة",
-} as const;
+const STATUS_LABEL = CASH_VARIANCE_STATUS_LABELS;
 
 function statusVariant(status: VarianceCase["status"]) {
   if (status === "APPROVED") return "success" as const;

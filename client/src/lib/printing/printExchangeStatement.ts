@@ -103,7 +103,7 @@ export function printExchangeStatementDoc(d: ExchangeStatementPrintInput): boole
           value: `${fmtAr(d.summary.currentBalanceUsd)} $ ${D(d.summary.currentBalanceUsd).isNegative() ? "(علينا)" : "(لنا)"}`,
         },
         {
-          label: "قيمة control الدفترية",
+          label: "الرصيد الدفتري المطابق",
           value: `${fmtAr(d.summary.currentControlCarryingIqd)} د.ع`,
         },
       ],

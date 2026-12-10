@@ -41,6 +41,7 @@ import {
 } from "../shiftService";
 import {
   assertCashOutAvailable,
+  assertTreasuryOutException,
   lockMaterializedCashReceiptSourceForWrite,
 } from "../cash/cashAvailability";
 import { assertTelecomCollectAllowed } from "./telecom";
@@ -89,6 +90,9 @@ export interface RefundDepositInput {
   paymentId: number;
   amount: string;
   reason: string;
+  reference?: string | null;
+  cashBucket?: "DRAWER" | "TREASURY" | null;
+  refundShiftId?: number | null;
   clientRequestId: string;
 }
 
@@ -416,7 +420,12 @@ export async function collectDeposit(input: CollectDepositInput, actor: Actor & 
 export async function refundDeposit(
   input: RefundDepositInput,
   actor: Actor & { role?: string },
-  opts: { refundShiftId?: number | null; approvedByManagerId?: number | null } = {},
+  opts: {
+    refundShiftId?: number | null;
+    approvedByManagerId?: number | null;
+    cashBucket?: "DRAWER" | "TREASURY" | null;
+    reference?: string | null;
+  } = {},
 ) {
   return withTx(async (tx) => {
     const existingId = await findIdempotentRefId(tx, "reception.refundDeposit", input.clientRequestId);
@@ -638,11 +647,12 @@ export async function refundDeposit(
     //  • نقد (ويشمل زين المردود نقداً): ذاتيّ فقط ضمن **وردية القبض نفسها وهي مفتوحة** (المال ما زال
     //    في درج القابض). عبر ورديةٍ أخرى أو بعد إغلاق وردية القبض (المال عاد للخزينة بالعهدة الوسيطة)
     //    ⇒ اعتماد مدير — سطح الاحتيال النقديّ العابر للورديات أعلى. (admin/manager يمرّان ذاتياً.)
+    const collShiftId = payment.shiftId != null ? Number(payment.shiftId) : null;
+    const collShift = collShiftId != null
+      ? (await tx.select({ status: shifts.status, userId: shifts.userId }).from(shifts).where(eq(shifts.id, collShiftId)).limit(1))[0]
+      : undefined;
+
     if (method === "CASH" && !currentActorApprovalAllowed && !managerApprovalValidated) {
-      const collShiftId = payment.shiftId != null ? Number(payment.shiftId) : null;
-      const collShift = collShiftId != null
-        ? (await tx.select({ status: shifts.status, userId: shifts.userId }).from(shifts).where(eq(shifts.id, collShiftId)).limit(1))[0]
-        : undefined;
       const sameOpenShift = collShift != null && collShift.status === "OPEN" && Number(collShift.userId) === actor.userId;
       if (!sameOpenShift) {
         throw new TRPCError({
@@ -650,20 +660,98 @@ export async function refundDeposit(
           message: appErrorMessage({
             what: "يتطلب ردّ هذا العربون النقدي اعتماد مدير",
             why: `العربون قُبض على وردية #${collShiftId ?? "?"} وهي مغلقة الآن أو ليست ورديتك — المال عاد إلى الخزينة، وسطح الاحتيال النقديّ العابر للورديات أعلى`,
-            doThis: "أدخل اعتماد مدير في نافذة الرد، أو ردّه من نفس وردية القبض قبل إغلاقها (ردّ البطاقة ذاتيٌّ في أيّ وقت)",
+            doThis: "أدخل اعتماد مدير في نافذة الرد، أو ردّه من نفس وردية القبض قبل إغلاقها",
+          }),
+        });
+      }
+    }
+
+    const refundExternalReference =
+      input.reference?.trim() || opts.reference?.trim() || null;
+    if (method !== "CASH") {
+      const hasManagerOrOwnerAuthority =
+        currentAuthority.isOwner ||
+        currentAuthority.role === "admin" ||
+        currentAuthority.role === "manager" ||
+        currentActorApprovalAllowed ||
+        managerApprovalValidated;
+      if (!refundExternalReference && !hasManagerOrOwnerAuthority) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "يتطلب رد العربون غير النقدي مرجع استرداد خارجي أو صلاحية مدير/مالك",
+            why: "لا يُسمح لكاشير عادي بإثبات استرداد بطاقة أو تحويل فوري بلا مرجع عملية الاسترداد الخارجي أو اعتماد مدير/مالك",
+            doThis: "أدخل مرجع عملية الاسترداد الخارجي أو اطلب اعتماد مدير/مالك لإتمام الاسترداد",
           }),
         });
       }
     }
 
     let shiftId: number | null;
+    let refundCashBucket: "DRAWER" | "TREASURY" | null = null;
     if (method === "CASH") {
-      const resolved = await resolveBranchCashShiftTx(tx, Number(draft.branchId), opts.refundShiftId ?? null);
-      shiftId = resolved.shiftId;
-      await assertCashOutAvailable(tx, {
-        branchId: Number(draft.branchId), cashBucket: "DRAWER", shiftId,
-        amount: amountD, operation: "استرداد عربون طلب محفوظ",
-      });
+      const explicitShiftId = opts.refundShiftId ?? input.refundShiftId ?? null;
+      const requestedBucket = opts.cashBucket ?? input.cashBucket ?? null;
+      const openBranchShifts = await tx
+        .select({ id: shifts.id, userId: shifts.userId })
+        .from(shifts)
+        .where(
+          and(
+            eq(shifts.branchId, Number(draft.branchId)),
+            eq(shifts.status, "OPEN"),
+          ),
+        );
+      const actorHasOpenDrawer = openBranchShifts.some(
+        (s) => Number(s.userId) === actor.userId,
+      );
+      const originalShiftClosed =
+        collShift != null && collShift.status === "CLOSED";
+      const routeToTreasury =
+        requestedBucket === "TREASURY" ||
+        (explicitShiftId == null &&
+          requestedBucket !== "DRAWER" &&
+          (originalShiftClosed ||
+            openBranchShifts.length === 0 ||
+            (!actorHasOpenDrawer &&
+              (currentAuthority.isOwner ||
+                currentAuthority.role === "admin" ||
+                currentAuthority.role === "manager" ||
+                currentActorApprovalAllowed))));
+
+      if (routeToTreasury) {
+        assertTreasuryOutException("WORK_ORDER_CANCELLATION_COMPENSATION");
+        shiftId = null;
+        refundCashBucket = "TREASURY";
+        await lockMaterializedCashReceiptSourceForWrite(tx, {
+          branchId: Number(draft.branchId),
+          shiftId: null,
+          cashBucket: "TREASURY",
+          paymentMethod: "CASH",
+          status: "COMPLETED",
+        });
+        await assertCashOutAvailable(tx, {
+          branchId: Number(draft.branchId),
+          cashBucket: "TREASURY",
+          shiftId: null,
+          amount: amountD,
+          operation: "استرداد عربون طلب محفوظ من الخزينة",
+        });
+      } else {
+        const resolved = await resolveBranchCashShiftTx(
+          tx,
+          Number(draft.branchId),
+          explicitShiftId,
+        );
+        shiftId = resolved.shiftId;
+        refundCashBucket = "DRAWER";
+        await assertCashOutAvailable(tx, {
+          branchId: Number(draft.branchId),
+          cashBucket: "DRAWER",
+          shiftId,
+          amount: amountD,
+          operation: "استرداد عربون طلب محفوظ",
+        });
+      }
     } else {
       shiftId = await openShiftIdTx(tx, actor.userId, Number(draft.branchId), "RECEPTION");
     }
@@ -674,14 +762,17 @@ export async function refundDeposit(
       direction: "OUT",
       amount: toDbMoney(amountD),
       paymentMethod: method,
-      cashBucket: method === "CASH" ? "DRAWER" : null,
+      cashBucket: refundCashBucket,
       status: "COMPLETED",
-      referenceNumber: `DRF-REFUND-${Number(draft.id)}`,
+      referenceNumber:
+        method !== "CASH" && refundExternalReference
+          ? refundExternalReference
+          : `DRF-REFUND-${Number(draft.id)}`,
       description: `استرداد عربون طلب محفوظ ${draft.draftNumber}: ${input.reason}${collectedMethod === "TELECOM" ? " (أصل القبض: رصيد زين — رُدّ نقداً)" : ""}`,
       createdBy: actor.userId,
     });
     const refundReceiptId = extractInsertId(rRes);
-    const refundAssetRole = paymentAssetRole(method, method === "CASH" ? "DRAWER" : null, "OUT");
+    const refundAssetRole = paymentAssetRole(method, refundCashBucket, "OUT");
     const refundPostingSource = {
       roleDebits: { OTHER_LIABILITY: amountD },
       roleCredits: { [refundAssetRole]: amountD },
@@ -709,6 +800,7 @@ export async function refundDeposit(
       method,
       receiptId: refundReceiptId,
       shiftId,
+      referenceNumber: method !== "CASH" ? refundExternalReference : null,
       parentPaymentId: input.paymentId,
       clientRequestId: input.clientRequestId,
       createdBy: actor.userId,

@@ -15,6 +15,16 @@ import {
 } from "./receiptLayout";
 import { formatArabicMoneyWords } from "./tafqit";
 import { hasActivePromoSummary } from "./promoPrintSummary";
+
+function cleanCodArabic(raw: string): string {
+  return raw
+    .replace(/(?:ال)?دفع عند الاستلام\s*\(COD\)/gi, "الدفع عند الاستلام")
+    .replace(/\s*\(COD\)/gi, "")
+    .replace(/\bCOD\b/gi, "الدفع عند الاستلام")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
 export function drawReceiptTotals(
   ctx: CanvasRenderingContext2D,
   d: ReceiptBrowserData,
@@ -107,7 +117,17 @@ export function drawReceiptTotals(
     }
   };
 
-  totRow(extra.hasExtraCharges ? "مجموع الأصناف:" : "المجموع:", fmt(d.subtotal));
+  const hasSubtotalModifiers =
+    moneyInput(d.discount).gt(0) ||
+    moneyInput(d.tax).gt(0) ||
+    (d.cashRounding != null && !moneyInput(d.cashRounding).isZero()) ||
+    extra.hasExtraCharges ||
+    Boolean(d.delivery) ||
+    revised ||
+    !moneyInput(d.subtotal).eq(moneyInput(extra.combinedTotal));
+  if (hasSubtotalModifiers) {
+    totRow(extra.hasExtraCharges ? "مجموع الأصناف:" : "المجموع:", fmt(d.subtotal));
+  }
   if (moneyInput(d.discount).gt(0)) totRow("الخصم:", `\u2066-${fmt(d.discount)}\u2069`);
   if (moneyInput(d.tax).gt(0)) totRow("الضريبة:", fmt(d.tax));
   // تقريب نقديّ IQD (٢٢/٨) — إفصاحٌ عن تعديل التقريب كي يطابق حساب الإيصال إجماليه المطبوع:
@@ -228,10 +248,11 @@ export function drawReceiptTotals(
 
   const cardImg = assets.card;
   if (extra.combinedPaymentMethod) {
+    const normalizedMethod = cleanCodArabic(extra.combinedPaymentMethod);
     const displayMethod =
-      extra.combinedPaymentMethod.trim().toUpperCase() === "CARD"
+      normalizedMethod.trim().toUpperCase() === "CARD"
         ? "بطاقة"
-        : extra.combinedPaymentMethod;
+        : normalizedMethod;
     if (isCardPaymentMethod(extra.combinedPaymentMethod)) {
       ctx.font = "900 22px Cairo, sans-serif";
       const pmLabelW = ctx.measureText("طريقة الدفع:").width;
@@ -270,7 +291,8 @@ export function drawReceiptTotals(
   }
   if (extra.combinedPaymentLegs && extra.combinedPaymentLegs.length > 1) {
     for (const leg of extra.combinedPaymentLegs) {
-      const legLabel = `  • ${leg.method}${leg.reference ? ` (${leg.reference})` : ""}:`;
+      const legMethodAr = cleanCodArabic(leg.method);
+      const legLabel = `  • ${legMethodAr}${leg.reference ? ` (${leg.reference})` : ""}:`;
       if (isCardPaymentMethod(leg.method) && cardImg) {
         const logoW = 54;
         const logoH = 18;
@@ -299,16 +321,20 @@ export function drawReceiptTotals(
   if (d.change != null) totRow("الباقي:", fmt(d.change), true);
   if (moneyInput(d.heldDeposits).gt(0))
     totRow("عربون محتجز:", fmt(d.heldDeposits), true);
-  // G3: «متبقٍّ (آجل)» / «المطلوب عند الاستلام (COD)» — سطرٌ بارز مع خطٍّ متقطّع أعلاه.
+  const isCodMode = d.paymentMode === "COD" || d.collectCreditOnDelivery === true;
+  const hasActiveDelivery = Boolean(!facts.dead && d.delivery);
   if (D(extra.combinedRemaining).gt(0)) {
-    y += 4;
-    receiptRule(ctx, y, true);
-    y += 30;
-    const creditLabel =
-      (d.paymentMode === "COD" || d.collectCreditOnDelivery === true)
-        ? "المطلوب عند الاستلام (COD):"
+    if (isCodMode && hasActiveDelivery) {
+      drawWidePair("متبقي الفاتورة (قبل التوصيل):", `${fmt(extra.combinedRemaining)} د.ع`, "800 20px Cairo, sans-serif", 24);
+    } else {
+      y += 4;
+      receiptRule(ctx, y, true);
+      y += 28;
+      const creditLabel = isCodMode
+        ? "المطلوب عند الاستلام:"
         : "متبقٍّ (آجل):";
-    drawWidePair(creditLabel, `${fmt(extra.combinedRemaining)} د.ع`, "900 26px Cairo, sans-serif", 30);
+      drawWidePair(creditLabel, `${fmt(extra.combinedRemaining)} د.ع`, "900 25px Cairo, sans-serif", 28);
+    }
   }
 
   // بطاقة العروض والتوفير الترويجية على إيصال ESC/POS النقطي
@@ -354,13 +380,14 @@ export function drawReceiptTotals(
     const shop = dl.feeCollection === "SHOP";
     y += 4;
     receiptRule(ctx, y, true);
-    y += 32;
-    ctx.font = "800 24px Cairo, sans-serif";
+    y += 28;
+    ctx.font = "800 22px Cairo, sans-serif";
     ctx.textAlign = "center";
     ctx.fillText("التوصيل", W / 2, y);
-    y += 30;
+    y += 26;
     totRow("جهة التوصيل:", dl.partyName, true);
-    if (dl.address) totRow("العنوان:", dl.address);
+    const deliveryAddr = dl.address?.trim() || d.customerAddress?.trim();
+    if (deliveryAddr) totRow("العنوان:", deliveryAddr);
     const who =
       dl.feeCollection === "COUNTER"
         ? "مقبوضة الآن"
@@ -410,25 +437,43 @@ export function drawReceiptTotals(
           26,
         );
       } else if (courierFee.gt(0)) {
+        const boxTop = y - 22;
         drawWidePair(
           "المطلوب عند الاستلام شاملاً التوصيل:",
           `${fmt(totalToCollect.toFixed(2))} د.ع`,
           "900 23px Cairo, sans-serif",
           28,
         );
+        const boxHeight = y - boxTop - 16;
+        const bx = PAD - 4;
+        const bw = W - (PAD - 4) * 2;
+        const bh = Math.max(32, boxHeight);
+        ctx.save();
+        ctx.strokeStyle = "#000";
+        ctx.lineWidth = 2;
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.moveTo(bx, boxTop);
+        ctx.lineTo(bx + bw, boxTop);
+        ctx.lineTo(bx + bw, boxTop + bh);
+        ctx.lineTo(bx, boxTop + bh);
+        ctx.closePath();
+        ctx.stroke();
+        ctx.restore();
+        y += 4;
         drawCenteredWrapped(
           `(متبقي الفاتورة: ${fmt(remainingInvoice.toFixed(2))} + أجرة التوصيل: ${fmt(courierFee.toFixed(2))})`,
           "700 16px Cairo, sans-serif",
-          24,
+          22,
         );
       } else {
         drawWidePair(
           shop || fee.isZero()
             ? "المطلوب عند الاستلام (شامل التوصيل المجاني):"
-            : "المطلوب عند الاستلام (متبقي الفاتورة):",
+            : "المطلوب عند الاستلام:",
           `${fmt(remainingInvoice.toFixed(2))} د.ع`,
           "900 23px Cairo, sans-serif",
-          32,
+          28,
         );
       }
       if (hasCredit && courierFee.isZero()) {

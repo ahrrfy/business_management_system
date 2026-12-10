@@ -2,6 +2,7 @@
 // من تاريخ الإرسال (٠-٧ / ٨-١٤ / ١٥-٣٠ / +٣٠ يوماً) بقيمة متبقّي COD. كان الموجود «أقدم
 // مستحق» لكل جهة فقط — بلا توزيع مركزي يوجّه أولوية المتابعة.
 import { useMemo, useState } from "react";
+import { DELIVERY_PARTY_TYPE_LABELS } from "@shared/terms";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { type ColumnDef } from "@tanstack/react-table";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
@@ -21,7 +22,7 @@ const selectCls =
 const NOTE =
   "لقطة حالةٍ راهنة للإرساليات المفتوحة (بالطريق/حُصِّل جزئياً): القيمة = متبقّي COD، والعمر من تاريخ الإرسال. الأقدم أولاً — كل ما زاد العمر زادت أولوية التوريد أو الإرجاع أو الشطب الموجَّه.";
 
-const PARTY_TYPE_LABEL: Record<string, string> = { INDIVIDUAL: "مندوب", COMPANY: "شركة توصيل" };
+const PARTY_TYPE_LABEL: Record<string, string> = DELIVERY_PARTY_TYPE_LABELS;
 
 export default function DeliveryAgingReport() {
   const [branchId, setBranchId] = useState<number | "">("");

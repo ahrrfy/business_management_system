@@ -50,6 +50,7 @@ import { addQuantities } from "@shared/quantity";
 import { lockInventoryVariants } from "./inventory/stockLock";
 import { assertStockedOwnedMaterials } from "./inventory/materialEligibility";
 import { adjustCustomerBalance, computeInvoiceStatus, postEntry } from "./ledgerService";
+import { autoSettleCustomerAccountTx } from "./reconciliation/autoSettlementService";
 import { createPostingIntent, creditLine, debitLine, signedPostingLines } from "./accounting/postingEngine";
 import { money, round2, roundCashIQD, toDbMoney } from "./money";
 import { resolveInvoiceNumberTx } from "./sale/invoiceNumbering";
@@ -194,6 +195,8 @@ export interface CreatePrintSaleInput extends CheckoutChargesInput {
   extraChargeExposure?: ExtraChargeExposure | null;
   /** داخلي حصراً (يضبطه الراوتر): يفرض قيود سياق COD القادمة من العميل دون التأثير على نداءات الخدمة الداخلية. */
   enforceRouterCodContext?: boolean;
+  /** يؤجّل التسوية التلقائية لحساب العميل عندما تتولى عملية أم موحّدة التسوية بعد اكتمال الفواتير. */
+  deferCustomerSettlement?: boolean;
 }
 
 export interface CreatePrintSaleResult {
@@ -1263,7 +1266,7 @@ export async function createPrintSaleInTx(
       trackingNumber: input.trackingNumber,
       siblingIndex: input.siblingIndex,
     });
-    const status = computeInvoiceStatus(toDbMoney(effectiveTotalD), toDbMoney(paidNow));
+    let status = computeInvoiceStatus(toDbMoney(effectiveTotalD), toDbMoney(paidNow));
     const salespersonNameSnapshot = await userNameSnapshot(tx, actor.userId);
     const insRes = await tx.insert(invoices).values({
       invoiceNumber,
@@ -1495,6 +1498,26 @@ export async function createPrintSaleInTx(
     }
     if (input.customerId) {
       await adjustCustomerBalance(tx, input.customerId, effectiveTotalD.minus(paidNow));
+      if (effectiveTotalD.gt(paidNow) && !input.deferCustomerSettlement) {
+        const settled = await autoSettleCustomerAccountTx(tx, input.customerId, actor);
+        if (money(settled.totalSettledAmount).gt(0)) {
+          const [current] = await tx
+            .select({
+              total: invoices.total,
+              paid: invoices.paidAmount,
+              returned: invoices.returnedTotal,
+            })
+            .from(invoices)
+            .where(eq(invoices.id, invoiceId));
+          if (current) {
+            status = computeInvoiceStatus(
+              current.total,
+              current.paid,
+              current.returned ?? "0",
+            );
+          }
+        }
+      }
     }
     await syncInvoiceSadaqahInTx(tx, invoiceId, actor.userId);
     if (input.clientRequestId && requestFingerprint) {

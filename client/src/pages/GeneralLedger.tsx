@@ -22,6 +22,7 @@ import { printReportDoc } from "@/lib/printing/reportDoc";
 import { releaseReservedPrintWindow, reservePrintWindow } from "@/lib/printing/brand";
 import { notify } from "@/lib/notify";
 import { splitDocumentNotes } from "@/components/invoice/TermsAndNotes";
+import { LEDGER_BALANCE_SIDE_LABELS } from "@shared/terms";
 
 function cleanLedgerNotes(raw: string | null | undefined): string {
   if (!raw) return "";
@@ -36,11 +37,7 @@ type Account = RouterOutputs["accounts"]["list"][number];
 const PAGE_SIZE = 100;
 const selectCls =
   "h-9 rounded-md border border-input bg-background px-3 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
-const SIDE_LABEL: Record<string, string> = {
-  DEBIT: "مدين",
-  CREDIT: "دائن",
-  ZERO: "صفر",
-};
+const SIDE_LABEL: Record<string, string> = LEDGER_BALANCE_SIDE_LABELS;
 const ENTRY_LABEL: Record<string, string> = {
   SHADOW_OPENING: "رصيد افتتاح SHADOW",
   SALE: "بيع",

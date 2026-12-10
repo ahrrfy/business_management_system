@@ -20,7 +20,10 @@ import { D, fmt, moneyInput, round2 } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { trpc } from "@/lib/trpc";
 import { canLifecycleOperation } from "@/lib/lifecycleOperationAccess";
-import { paymentMethodCompact } from "@shared/terms";
+import {
+  paymentMethodCompact,
+  SUPPLIER_PAYMENT_EVIDENCE_LABELS,
+} from "@shared/terms";
 import { shiftTypeLabel } from "@/lib/labels";
 
 type Method = "CASH" | "CARD" | "TRANSFER" | "WALLET";
@@ -35,15 +38,8 @@ type PaymentEvidence =
 
 const METHODS: Method[] = ["CASH", "CARD", "TRANSFER", "WALLET"];
 
-const EVIDENCE_LABELS: Record<PaymentEvidence, string> = {
-  CASH_ACKNOWLEDGEMENT: "إشعار استلام نقدي",
-  BANK_ADVICE: "إشعار مصرفي",
-  TRANSFER_RECEIPT: "إيصال تحويل",
-  PAYMENT_ORDER: "أمر دفع معتمد",
-  DOCUMENT_IMAGE: "صورة مستند",
-  PDF: "ملف PDF",
-  OTHER: "مستند آخر",
-};
+const EVIDENCE_LABELS: Record<PaymentEvidence, string> =
+  SUPPLIER_PAYMENT_EVIDENCE_LABELS;
 
 export function deriveDefaultQuickCashSource(
   data:

@@ -1,3 +1,5 @@
+import { PURCHASE_GOVERNANCE_STATUS_LABELS } from "@shared/terms";
+
 /** Actual correction/refund states must not be displayed as an unpaid shipping bill. */
 export function purchaseShippingAdjustmentLabel(status?: string | null): string | null {
   if (status === "CORRECTION_PENDING") return "تصحيح مصروف الشحن قيد المراجعة";
@@ -15,13 +17,7 @@ export type GovernanceRequestStatus =
   | "CANCELLED";
 
 export const GOVERNANCE_STATUS_LABEL: Record<GovernanceRequestStatus, string> =
-  {
-    PENDING: "بانتظار اعتماد مستقل",
-    APPROVED: "معتمد ومطبّق",
-    REJECTED: "مرفوض بلا أثر",
-    STALE: "منتهي الصلاحية بلا أثر",
-    CANCELLED: "ملغى بلا أثر",
-  };
+  PURCHASE_GOVERNANCE_STATUS_LABELS;
 
 export function governanceStatusLabel(status: string): string {
   return GOVERNANCE_STATUS_LABEL[status as GovernanceRequestStatus] ?? status;

@@ -170,7 +170,7 @@ describe("invoiceToReceipt", () => {
 
     expect(receipt.paymentMode).toBe("COD");
     expect(receipt.credit).toBe("15000");
-    expect(receipt.paymentMethod).toBe("دفع عند الاستلام (COD)");
+    expect(receipt.paymentMethod).toBe("الدفع عند الاستلام");
   });
 
   it("extracts split paymentLegs when an invoice has multiple IN receipts (MIXED)", async () => {

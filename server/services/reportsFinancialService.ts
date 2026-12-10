@@ -1409,6 +1409,13 @@ export interface FinancialPosition {
   zakatPayable: string;
   /** رصيد السلف المستحق على الموظفين (طبيعة مدينة). */
   employeeAdvanceReceivable: string;
+  foreignCashUsdAsset: string;
+  cashInTransit: string;
+  workInProgress: string;
+  grniLiability: string;
+  accruedExpensesLiability: string;
+  taxPayable: string;
+  shiftVarianceSurplusLiability: string;
   dueFromBranches: string;
   dueToBranches: string;
   totalAssets: string;
@@ -1480,6 +1487,13 @@ export async function getFinancialPosition(
     sadaqahPrepaidAsset: zero,
     zakatPayable: zero,
     employeeAdvanceReceivable: zero,
+    foreignCashUsdAsset: zero,
+    cashInTransit: zero,
+    workInProgress: zero,
+    grniLiability: zero,
+    accruedExpensesLiability: zero,
+    taxPayable: zero,
+    shiftVarianceSurplusLiability: zero,
     dueFromBranches: zero,
     dueToBranches: zero,
     totalAssets: zero,
@@ -1543,7 +1557,14 @@ export async function getFinancialPosition(
               OR ae.dedupeKey LIKE 'FULFILLMENT_COURIER_EXCESS:%' THEN 0
             WHEN ae.entryType = 'SALE' THEN CAST(ae.amount AS DECIMAL(15,2))
             WHEN ae.entryType = 'RETURN' AND ae.supplierId IS NULL THEN CAST(ae.amount AS DECIMAL(15,2))
-            WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'ADJUST:IQD:%' THEN CAST(ae.amount AS DECIMAL(15,2))
+            WHEN ae.entryType = 'ADJUST' AND (
+              ae.dedupeKey LIKE 'ADJUST:IQD:%'
+              OR ae.dedupeKey LIKE 'INVOICE_CORRECTION_CUSTOMER_RECLASS:%'
+              OR ae.dedupeKey LIKE 'CUSTOMER_INTERBRANCH_OUT:%'
+              OR ae.dedupeKey LIKE 'NO-RECEIPT-CREDIT:%'
+            ) THEN CAST(ae.amount AS DECIMAL(15,2))
+            WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'CUSTOMER_INTERBRANCH_IN:%' THEN -CAST(ae.amount AS DECIMAL(15,2))
+            WHEN ae.entryType = 'DELIVERY_REMIT' AND ae.dedupeKey LIKE 'INVOICE_AMEND_CUSTODY:%' THEN CAST(ae.amount AS DECIMAL(15,2))
             WHEN ae.entryType = 'PAYMENT_IN' THEN -CAST(ae.amount AS DECIMAL(15,2))
             WHEN ae.entryType = 'PAYMENT_OUT' THEN CAST(ae.amount AS DECIMAL(15,2))
             WHEN ae.entryType = 'OPENING' THEN CAST(ae.amount AS DECIMAL(15,2))
@@ -1845,7 +1866,18 @@ export async function getFinancialPosition(
         SELECT
           CAST(COALESCE(SUM(CASE WHEN net > 0 THEN net ELSE 0 END), 0) AS CHAR) AS d,
           CAST(COALESCE(SUM(CASE WHEN net < 0 THEN -net ELSE 0 END), 0) AS CHAR) AS c
-        FROM (SELECT (balanceIqd + balanceUsd * usdCostRate) AS net FROM exchangeHouses WHERE isActive = TRUE) t
+        FROM (
+          SELECT (
+            balanceIqd + CASE
+              WHEN balanceUsd = 0 THEN 0
+              WHEN (balanceUsd > 0 AND balanceUsdCarryingIqd > 0)
+                OR (balanceUsd < 0 AND balanceUsdCarryingIqd < 0)
+                THEN balanceUsdCarryingIqd
+              ELSE ROUND(balanceUsd * usdCostRate, 2)
+            END
+          ) AS net
+          FROM exchangeHouses
+        ) t
       `),
       )[0] ?? { d: "0", c: "0" })
     : { d: "0", c: "0" };
@@ -2034,6 +2066,11 @@ export async function getFinancialPosition(
       JOIN fulfillmentCharges fc ON fc.id = fcp.chargeId
       WHERE fc.category = 'PASS_THROUGH' AND ae.dedupeKey = CONCAT('FULFILLMENT_CHARGE_CREDIT:R:', fcp.receiptId)
       UNION ALL
+      SELECT ae.branchId, ae.entryDate, 'PASS_THROUGH', ae.amount
+      FROM accountingEntries ae
+      JOIN fulfillmentCharges fc ON ae.dedupeKey = CONCAT('FULFILLMENT_CHARGE_CANCEL:', fc.id)
+      WHERE fc.category = 'PASS_THROUGH' AND ae.entryType = 'ADJUST'
+      UNION ALL
       SELECT ae.branchId, ae.entryDate,
         CASE WHEN fc.category = 'PASS_THROUGH' THEN 'PASS_THROUGH' ELSE 'PAYEE' END,
         -fcp.amount
@@ -2118,6 +2155,17 @@ export async function getFinancialPosition(
         JOIN fulfillmentCharges fc ON fc.id = fcp.chargeId
         WHERE ae.postingIntentJson IS NULL
           AND fc.category IN ('SERVICE', 'OUTSOURCED')
+          AND ae.revenue = 0
+
+        UNION ALL
+
+        SELECT ae.branchId, ae.entryDate, ae.amount
+        FROM accountingEntries ae
+        JOIN fulfillmentCharges fc
+          ON ae.dedupeKey = CONCAT('FULFILLMENT_CHARGE_CANCEL:', fc.id)
+        WHERE ae.postingIntentJson IS NULL
+          AND fc.category IN ('SERVICE', 'OUTSOURCED')
+          AND ae.entryType = 'ADJUST'
           AND ae.revenue = 0
       ) deferred_event
       WHERE 1 = 1
@@ -2403,8 +2451,372 @@ export async function getFinancialPosition(
       : { mode: "OFF", cycleId: null },
   });
 
+  // خزينة العملة الأجنبية النقدية (FOREIGN_CASH_USD) مقومة بالدينار الدفتري
+  const foreignCashUsdRow = usePayrollCycleJournal
+    ? (rowsOf(
+        await db.execute(sql`
+        SELECT CAST(COALESCE(SUM(jl.debit - jl.credit), 0) AS CHAR) AS balance
+        FROM journalLines jl
+        INNER JOIN journalEntries je ON je.id = jl.journalId
+        WHERE je.status = 'POSTED'
+          AND je.cycleId = ${payrollMode!.cycleId!}
+          AND jl.role = 'FOREIGN_CASH_USD'
+          ${bId ? sql`AND je.branchId = ${bId}` : sql``}
+          ${asOf ? sql`AND je.entryDate <= ${asOf}` : sql``}
+      `),
+      )[0] as { balance?: string } | undefined)
+    : (rowsOf(
+        await db.execute(sql`
+        SELECT CAST(COALESCE(SUM(CASE
+          WHEN et.exchangeTxnType IN ('FX_BUY', 'WITHDRAW') THEN et.iqdAmount
+          WHEN et.exchangeTxnType = 'DEPOSIT' THEN -et.iqdAmount
+          ELSE 0
+        END), 0) AS CHAR) AS balance
+        FROM exchangeTransactions et
+        WHERE et.exchangeTxnStatus = 'ACTIVE'
+          AND et.exchangeTxnCurrency = 'USD'
+          AND et.branchId IS NOT NULL
+          AND et.exchangeTxnType IN ('FX_BUY', 'WITHDRAW', 'DEPOSIT')
+          ${bId ? sql`AND et.branchId = ${bId}` : sql``}
+          ${asOf ? sql`AND DATE(et.createdAt) <= ${asOf}` : sql``}
+      `),
+      )[0] as { balance?: string } | undefined);
+  const foreignCashUsdNet = money(foreignCashUsdRow?.balance ?? 0);
+  const foreignCashUsdAsset = foreignCashUsdNet.gt(0)
+    ? foreignCashUsdNet
+    : money(0);
+
+  // النقد بالطريق الفعلي (CASH_IN_TRANSIT) للتحويلات النقدية المادية غير الملغاة قبل الاعتماد
+  const cashInTransitRow = usePayrollCycleJournal
+    ? (rowsOf(
+        await db.execute(sql`
+        SELECT CAST(COALESCE(SUM(jl.debit - jl.credit), 0) AS CHAR) AS balance
+        FROM journalLines jl
+        INNER JOIN journalEntries je ON je.id = jl.journalId
+        WHERE je.status = 'POSTED'
+          AND je.cycleId = ${payrollMode!.cycleId!}
+          AND jl.role = 'CASH_IN_TRANSIT'
+          ${bId ? sql`AND je.branchId = ${bId}` : sql``}
+          ${asOf ? sql`AND je.entryDate <= ${asOf}` : sql``}
+      `),
+      )[0] as { balance?: string } | undefined)
+    : (rowsOf(
+        await db.execute(sql`
+        SELECT CAST(COALESCE(SUM(t.amount), 0) AS CHAR) AS balance
+        FROM cashTransfers t
+        LEFT JOIN receipts sent ON sent.id = t.sentReceiptId
+        WHERE (
+            t.sentReceiptId IS NULL
+            OR (
+              sent.id IS NOT NULL
+              AND sent.cashBucket = 'TREASURY'
+              AND sent.receiptStatus ${MATERIALIZED_RECEIPT_STATUS_SQL}
+              AND sent.receiptApprovalStatus = 'APPROVED'
+            )
+          )
+          ${
+            asOf
+              ? sql`AND DATE(COALESCE(sent.cashEventAt, t.sentAt)) <= ${asOf}
+                    AND (t.receivedAt IS NULL OR DATE(t.receivedAt) > ${asOf})
+                    AND (t.cancelledAt IS NULL OR DATE(t.cancelledAt) > ${asOf})
+                    AND (t.cashTransferStatus <> 'CANCELLED' OR (t.cancelledAt IS NOT NULL AND DATE(t.cancelledAt) > ${asOf}))`
+              : sql`AND t.cashTransferStatus = 'IN_TRANSIT'`
+          }
+          ${bId ? sql`AND t.fromBranchId = ${bId}` : sql``}
+      `),
+      )[0] as { balance?: string } | undefined);
+  const cashInTransitNet = money(cashInTransitRow?.balance ?? 0);
+  const cashInTransit = cashInTransitNet.gt(0) ? cashInTransitNet : money(0);
+
+  // تكلفة أوامر الشغل قيد التنفيذ المسجلة بالدفتر (WORK_IN_PROGRESS)
+  const wipRow = usePayrollCycleJournal
+    ? (rowsOf(
+        await db.execute(sql`
+        SELECT CAST(COALESCE(SUM(jl.debit - jl.credit), 0) AS CHAR) AS balance
+        FROM journalLines jl
+        INNER JOIN journalEntries je ON je.id = jl.journalId
+        WHERE je.status = 'POSTED'
+          AND je.cycleId = ${payrollMode!.cycleId!}
+          AND jl.role = 'WORK_IN_PROGRESS'
+          ${bId ? sql`AND je.branchId = ${bId}` : sql``}
+          ${asOf ? sql`AND je.entryDate <= ${asOf}` : sql``}
+      `),
+      )[0] as { balance?: string } | undefined)
+    : (rowsOf(
+        await db.execute(sql`
+        SELECT CAST(COALESCE(SUM(wip_event.delta), 0) AS CHAR) AS balance
+        FROM (
+          SELECT ae.branchId AS branchId, ae.entryDate AS entryDate,
+            intent_line.debit - intent_line.credit AS delta
+          FROM accountingEntries ae
+          JOIN JSON_TABLE(
+            ae.postingIntentJson,
+            '$.lines[*]' COLUMNS (
+              role_name VARCHAR(64) PATH '$.role',
+              debit DECIMAL(15,2) PATH '$.debit',
+              credit DECIMAL(15,2) PATH '$.credit'
+            )
+          ) AS intent_line
+          WHERE ae.postingIntentJson IS NOT NULL
+            AND intent_line.role_name = 'WORK_IN_PROGRESS'
+            ${bId ? sql`AND ae.branchId = ${bId}` : sql``}
+            ${asOf ? sql`AND ae.entryDate <= ${asOf}` : sql``}
+
+          UNION ALL
+
+          SELECT ae.branchId AS branchId, ae.entryDate AS entryDate,
+            CASE
+              WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'WO-WIP-CONSUME:%' THEN ae.amount
+              WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey IS NULL AND ae.notes LIKE 'تعديل مواد أمر الشغل % — فرق تحويل إلى إنتاج تحت التشغيل%' THEN ae.amount
+              WHEN ae.entryType = 'ADJUST' AND (
+                ae.dedupeKey LIKE 'WO-WIP-CANCEL:%'
+                OR ae.dedupeKey LIKE 'WO-WIP-WASTE:%'
+                OR ae.dedupeKey LIKE 'WO-REVERSE-RESTOCK:%'
+                OR ae.dedupeKey LIKE 'WO-REVERSE-WASTE:%'
+              ) THEN -ae.amount
+              WHEN ae.entryType = 'SALE' AND (
+                ae.notes LIKE 'تكلفة أمر الشغل التحليلية=%'
+                OR (ae.invoiceId IS NOT NULL AND EXISTS (SELECT 1 FROM workOrders wo WHERE wo.invoiceId = ae.invoiceId))
+              ) THEN -ae.cost
+              WHEN ae.entryType = 'RETURN' AND ae.dedupeKey LIKE 'WO-REVERSE:%' THEN -ae.cost
+              WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'WO-RETRO-COGS:%' THEN -ae.cost
+              ELSE 0
+            END AS delta
+          FROM accountingEntries ae
+          WHERE ae.postingIntentJson IS NULL
+            ${bId ? sql`AND ae.branchId = ${bId}` : sql``}
+            ${asOf ? sql`AND ae.entryDate <= ${asOf}` : sql``}
+        ) wip_event
+      `),
+      )[0] as { balance?: string } | undefined);
+  const wipNet = money(wipRow?.balance ?? 0);
+  const workInProgress = wipNet.gt(0) ? wipNet : money(0);
+
+  // بضاعة مستلمة غير مفوترة (GRNI صافي الرصيد الدائن)
+  const grniRow = usePayrollCycleJournal
+    ? (rowsOf(
+        await db.execute(sql`
+        SELECT CAST(COALESCE(SUM(jl.credit - jl.debit), 0) AS CHAR) AS balance
+        FROM journalLines jl
+        INNER JOIN journalEntries je ON je.id = jl.journalId
+        WHERE je.status = 'POSTED'
+          AND je.cycleId = ${payrollMode!.cycleId!}
+          AND jl.role = 'GRNI'
+          ${bId ? sql`AND je.branchId = ${bId}` : sql``}
+          ${asOf ? sql`AND je.entryDate <= ${asOf}` : sql``}
+      `),
+      )[0] as { balance?: string } | undefined)
+    : (rowsOf(
+        await db.execute(sql`
+        SELECT CAST(COALESCE(SUM(grni_event.delta), 0) AS CHAR) AS balance
+        FROM (
+          SELECT ae.branchId AS branchId, ae.entryDate AS entryDate,
+            intent_line.credit - intent_line.debit AS delta
+          FROM accountingEntries ae
+          JOIN JSON_TABLE(
+            ae.postingIntentJson,
+            '$.lines[*]' COLUMNS (
+              role_name VARCHAR(64) PATH '$.role',
+              debit DECIMAL(15,2) PATH '$.debit',
+              credit DECIMAL(15,2) PATH '$.credit'
+            )
+          ) AS intent_line
+          WHERE ae.postingIntentJson IS NOT NULL
+            AND intent_line.role_name = 'GRNI'
+            ${bId ? sql`AND ae.branchId = ${bId}` : sql``}
+            ${asOf ? sql`AND ae.entryDate <= ${asOf}` : sql``}
+
+          UNION ALL
+
+          SELECT ae.branchId AS branchId, ae.entryDate AS entryDate,
+            CASE
+              WHEN ae.dedupeKey LIKE 'GRNI:RECEIPT:%' THEN ae.amount
+              WHEN ae.dedupeKey LIKE 'GRNI:RECEIPT_REVERSAL:%' THEN -ae.amount
+              WHEN ae.dedupeKey LIKE 'GRNI:SUPPLIER_INVOICE:%' THEN -ae.cost
+              WHEN ae.dedupeKey LIKE 'GRNI:SUPPLIER_INVOICE_REVERSAL:%' THEN ae.cost
+              ELSE 0
+            END AS delta
+          FROM accountingEntries ae
+          WHERE ae.postingIntentJson IS NULL
+            AND ae.entryType = 'ADJUST'
+            AND ae.dedupeKey LIKE 'GRNI:%'
+            ${bId ? sql`AND ae.branchId = ${bId}` : sql``}
+            ${asOf ? sql`AND ae.entryDate <= ${asOf}` : sql``}
+        ) grni_event
+      `),
+      )[0] as { balance?: string } | undefined);
+  const grniNet = money(grniRow?.balance ?? 0);
+  const grniLiability = grniNet.gt(0) ? grniNet : money(0);
+
+  // المصاريف والأصول المستحقة غير المسددة (ACCRUED_EXPENSES، مع استثناء متعهدي fulfillment المحسوبين في fulfillmentPayeeLiability)
+  const accruedExpensesRow = usePayrollCycleJournal
+    ? (rowsOf(
+        await db.execute(sql`
+        SELECT CAST(COALESCE(SUM(jl.credit - jl.debit), 0) AS CHAR) AS balance
+        FROM journalLines jl
+        INNER JOIN journalEntries je ON je.id = jl.journalId
+        LEFT JOIN accountingEntries ae_src ON ae_src.id = je.entryId
+        WHERE je.status = 'POSTED'
+          AND je.cycleId = ${payrollMode!.cycleId!}
+          AND jl.role = 'ACCRUED_EXPENSES'
+          AND (
+            ae_src.dedupeKey IS NULL
+            OR (
+              ae_src.dedupeKey NOT LIKE 'FULFILLMENT_CHARGE_COST:%'
+              AND ae_src.dedupeKey NOT LIKE 'FULFILLMENT_CHARGE_PAYEE:R:%'
+            )
+          )
+          ${bId ? sql`AND je.branchId = ${bId}` : sql``}
+          ${asOf ? sql`AND je.entryDate <= ${asOf}` : sql``}
+      `),
+      )[0] as { balance?: string } | undefined)
+    : (rowsOf(
+        await db.execute(sql`
+        SELECT CAST(COALESCE(SUM(accrued_event.delta), 0) AS CHAR) AS balance
+        FROM (
+          SELECT ae.branchId AS branchId, ae.entryDate AS entryDate,
+            intent_line.credit - intent_line.debit AS delta
+          FROM accountingEntries ae
+          JOIN JSON_TABLE(
+            ae.postingIntentJson,
+            '$.lines[*]' COLUMNS (
+              role_name VARCHAR(64) PATH '$.role',
+              debit DECIMAL(15,2) PATH '$.debit',
+              credit DECIMAL(15,2) PATH '$.credit'
+            )
+          ) AS intent_line
+          WHERE ae.postingIntentJson IS NOT NULL
+            AND intent_line.role_name = 'ACCRUED_EXPENSES'
+            AND (
+              ae.dedupeKey IS NULL
+              OR (
+                ae.dedupeKey NOT LIKE 'FULFILLMENT_CHARGE_COST:%'
+                AND ae.dedupeKey NOT LIKE 'FULFILLMENT_CHARGE_PAYEE:R:%'
+              )
+            )
+            ${bId ? sql`AND ae.branchId = ${bId}` : sql``}
+            ${asOf ? sql`AND ae.entryDate <= ${asOf}` : sql``}
+
+          UNION ALL
+
+          SELECT ao.branchId AS branchId,
+            COALESCE(ae.entryDate, DATE(aoe.createdAt)) AS entryDate,
+            CASE
+              WHEN aoe.eventType IN ('RECOGNIZED', 'SETTLEMENT_REVERSED') THEN aoe.amount
+              WHEN aoe.eventType IN ('PAYMENT_SETTLED', 'RECOGNITION_REVERSED') THEN -aoe.amount
+              ELSE 0
+            END AS delta
+          FROM accrualObligationEvents aoe
+          INNER JOIN accrualObligations ao ON ao.id = aoe.obligationId
+          LEFT JOIN accountingEntries ae ON ae.id = aoe.accountingEntryId
+          WHERE ao.kind <> 'ASSET_ACQUISITION_SUPPLIER'
+            AND (ae.id IS NULL OR ae.postingIntentJson IS NULL)
+            ${bId ? sql`AND ao.branchId = ${bId}` : sql``}
+            ${asOf ? sql`AND COALESCE(ae.entryDate, DATE(aoe.createdAt)) <= ${asOf}` : sql``}
+
+          UNION ALL
+
+          SELECT ae.branchId AS branchId, ae.entryDate AS entryDate, ae.amount AS delta
+          FROM accountingEntries ae
+          WHERE ae.postingIntentJson IS NULL
+            AND ae.entryType = 'ADJUST'
+            AND (
+              ae.dedupeKey LIKE 'PURCHASE_CHARGE_POST:%'
+              OR ae.dedupeKey LIKE 'PURCHASE_CHARGE_REVERSAL:%'
+            )
+            ${bId ? sql`AND ae.branchId = ${bId}` : sql``}
+            ${asOf ? sql`AND ae.entryDate <= ${asOf}` : sql``}
+        ) accrued_event
+      `),
+      )[0] as { balance?: string } | undefined);
+  const accruedExpensesNet = money(accruedExpensesRow?.balance ?? 0);
+  const accruedExpensesLiability = accruedExpensesNet.gt(0)
+    ? accruedExpensesNet
+    : money(0);
+
+  // ضرائب المبيعات المستحقة (TAX_PAYABLE)
+  const taxPayableRow = usePayrollCycleJournal
+    ? (rowsOf(
+        await db.execute(sql`
+        SELECT CAST(COALESCE(SUM(jl.credit - jl.debit), 0) AS CHAR) AS balance
+        FROM journalLines jl
+        INNER JOIN journalEntries je ON je.id = jl.journalId
+        WHERE je.status = 'POSTED'
+          AND je.cycleId = ${payrollMode!.cycleId!}
+          AND jl.role = 'TAX_PAYABLE'
+          ${bId ? sql`AND je.branchId = ${bId}` : sql``}
+          ${asOf ? sql`AND je.entryDate <= ${asOf}` : sql``}
+      `),
+      )[0] as { balance?: string } | undefined)
+    : (rowsOf(
+        await db.execute(sql`
+        SELECT CAST(COALESCE(SUM(CASE
+          WHEN ae.entryType = 'SALE' THEN ae.taxAmount
+          WHEN ae.entryType = 'RETURN' AND ae.supplierId IS NULL THEN ae.taxAmount
+          WHEN ae.entryType = 'PURCHASE' THEN -ae.taxAmount
+          WHEN ae.entryType = 'RETURN' AND ae.supplierId IS NOT NULL THEN -ae.taxAmount
+          WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'GRNI:SUPPLIER_INVOICE:%' THEN -ae.taxAmount
+          WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'GRNI:SUPPLIER_INVOICE_REVERSAL:%' THEN ae.taxAmount
+          ELSE 0
+        END), 0) AS CHAR) AS balance
+        FROM accountingEntries ae
+        WHERE ae.taxAmount <> 0
+          ${bId ? sql`AND ae.branchId = ${bId}` : sql``}
+          ${asOf ? sql`AND ae.entryDate <= ${asOf}` : sql``}
+      `),
+      )[0] as { balance?: string } | undefined);
+  const taxPayableNet = money(taxPayableRow?.balance ?? 0);
+  const taxPayable = taxPayableNet.gt(0) ? taxPayableNet : money(0);
+
+  // أمانات فوائض الورديات والخزينة غير المسواة (SHIFT_VARIANCE_SURPLUS / OTHER_LIABILITY)
+  const varianceSurplusRow = rowsOf(
+    await db.execute(sql`
+      SELECT CAST(COALESCE(SUM(surplus_event.delta), 0) AS CHAR) AS balance
+      FROM (
+        SELECT ae.branchId AS branchId, ae.entryDate AS entryDate, ae.amount AS delta
+        FROM accountingEntries ae
+        WHERE ae.entryType = 'PAYMENT_IN'
+          AND ae.dedupeKey LIKE 'SHIFT_VARIANCE_SURPLUS:%'
+
+        UNION ALL
+
+        SELECT cvc.branchId AS branchId,
+          COALESCE(ae.entryDate, DATE(cve.createdAt)) AS entryDate,
+          COALESCE(cve.resolvedVariance, cvc.variance) AS delta
+        FROM cashVarianceCaseEvents cve
+        INNER JOIN cashVarianceCases cvc ON cvc.id = cve.caseId
+        LEFT JOIN accountingEntries ae ON ae.id = cve.accountingEntryId
+        WHERE cve.cashVarianceEventType = 'APPROVED'
+          AND cve.cashVarianceCounterAccountRole = 'OTHER_LIABILITY'
+
+        UNION ALL
+
+        SELECT r_cov.branchId AS branchId,
+          DATE(COALESCE(ds.completedAt, ds.createdAt)) AS entryDate,
+          -ds.capturedAmount AS delta
+        FROM digitalIntentSettlements ds
+        INNER JOIN receipts r_cov ON r_cov.id = ds.collectionReceiptId
+        WHERE ds.settlementStatus = 'COMPLETED'
+          AND (r_cov.referenceNumber LIKE 'SV-%' OR r_cov.referenceNumber LIKE 'CV-%')
+
+        UNION ALL
+
+        SELECT ae.branchId AS branchId, ae.entryDate AS entryDate, -ae.amount AS delta
+        FROM accountingEntries ae
+        WHERE ae.dedupeKey LIKE 'VARIANCE_SURPLUS_SETTLE:%'
+      ) surplus_event
+      WHERE 1 = 1
+        ${bId ? sql`AND surplus_event.branchId = ${bId}` : sql``}
+        ${asOf ? sql`AND surplus_event.entryDate <= ${asOf}` : sql``}
+    `),
+  )[0] as { balance?: string } | undefined;
+  const varianceSurplusNet = money(varianceSurplusRow?.balance ?? 0);
+  const shiftVarianceSurplusLiability = varianceSurplusNet.gt(0)
+    ? varianceSurplusNet
+    : money(0);
+
   // الأصول = نقد + مدينون + سُلف للموردين (ذمة لنا) + مخزون + أصول ثابتة + رصيدنا لدى الصرّافين
-  //          + عهدة مناديب التوصيل (مالُ فواتيرَ بالطريق).
+  //          + عهدة مناديب التوصيل (مالُ فواتيرَ بالطريق) + خزينة الدولار + النقد بالطريق + WIP.
   const totalAssets = cash
     .add(card)
     .add(cheque)
@@ -2416,16 +2828,23 @@ export async function getFinancialPosition(
     .add(apDebit)
     .add(cashPurchaseClearingDebit)
     .add(inventory)
+    .add(workInProgress)
     .add(fixedAssets)
     .add(exchangeDebit)
+    .add(foreignCashUsdAsset)
+    .add(cashInTransit)
     .add(deliveryFloat)
     .add(employeeAdvanceReceivable)
     .add(sadaqahPrepaidAsset)
     .add(dueFromBranches);
   // الخصوم = دائنون + سُلف العملاء على الذمم + عرابين أوامر الشغل (FIN-05) + ما نَدين به للصرّافين
-  //          + أمانات أجور توصيل معلّقة (١٠/٨ — نقدها داخل «النقد» والتزامها للمندوب).
+  //          + أمانات أجور توصيل معلّقة + GRNI + المصاريف المستحقة + ضريبة المبيعات + فوائض النقد المعلّقة.
   const totalLiabilities = apCredit
     .add(cashPurchaseClearingCredit)
+    .add(grniLiability)
+    .add(accruedExpensesLiability)
+    .add(taxPayable)
+    .add(shiftVarianceSurplusLiability)
     .add(arCredit)
     .add(customerAdvances)
     .add(exchangeCredit)
@@ -2507,6 +2926,13 @@ export async function getFinancialPosition(
     sadaqahPrepaidAsset: toDbMoney(sadaqahPrepaidAsset),
     zakatPayable: toDbMoney(zakatPayable),
     employeeAdvanceReceivable: toDbMoney(employeeAdvanceReceivable),
+    foreignCashUsdAsset: toDbMoney(foreignCashUsdAsset),
+    cashInTransit: toDbMoney(cashInTransit),
+    workInProgress: toDbMoney(workInProgress),
+    grniLiability: toDbMoney(grniLiability),
+    accruedExpensesLiability: toDbMoney(accruedExpensesLiability),
+    taxPayable: toDbMoney(taxPayable),
+    shiftVarianceSurplusLiability: toDbMoney(shiftVarianceSurplusLiability),
     dueFromBranches: toDbMoney(dueFromBranches),
     dueToBranches: toDbMoney(dueToBranches),
     totalAssets: toDbMoney(totalAssets),

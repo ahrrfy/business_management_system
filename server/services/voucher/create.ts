@@ -1141,6 +1141,44 @@ export async function createVoucherTx(
     status: needsApproval ? "PENDING" : "COMPLETED",
     approvalStatus: needsApproval ? "PENDING_APPROVAL" : "APPROVED",
   });
+  // C-03: توحيد ترتيب الأقفال القياسي (shift/cashSource -> [invoice] -> party -> receipt)
+  // قبل إدراج صفّ الإيصال وتحديثه لمنع انقلاب ABBA مع مسارات البيع والتسوية.
+  if (!needsApproval) {
+    if (input.partyType === "CUSTOMER" && input.partyId) {
+      if (input.invoiceId != null) {
+        await tx
+          .select({ id: invoices.id })
+          .from(invoices)
+          .where(eq(invoices.id, input.invoiceId))
+          .for("update")
+          .limit(1);
+      }
+      await tx
+        .select({ id: customers.id })
+        .from(customers)
+        .where(eq(customers.id, input.partyId))
+        .for("update")
+        .limit(1);
+    } else if (input.partyType === "SUPPLIER" && input.partyId) {
+      await tx
+        .select({ id: suppliers.id })
+        .from(suppliers)
+        .where(eq(suppliers.id, input.partyId))
+        .for("update")
+        .limit(1);
+    } else if (
+      input.partyType === "DELIVERY_PARTY" &&
+      input.partyId &&
+      direction === "IN"
+    ) {
+      await tx
+        .select({ id: deliveryParties.id })
+        .from(deliveryParties)
+        .where(eq(deliveryParties.id, input.partyId))
+        .for("update")
+        .limit(1);
+    }
+  }
   const dpRow =
     input.partyType === "DELIVERY_PARTY" && input.partyId
       ? (
@@ -1189,6 +1227,27 @@ export async function createVoucherTx(
     approvalStatus: needsApproval ? "PENDING_APPROVAL" : "APPROVED",
   });
   const receiptId = extractInsertId(rRes);
+  if (needsApproval && exceedsPaymentVoucherCap) {
+    await logAuditTx(tx, actor, {
+      action: "voucher.approvalRequired",
+      entityType: "receipt",
+      entityId: String(receiptId),
+      branchId: input.branchId,
+      newValue: {
+        version: 1,
+        trigger:
+          voucherApprovalTrigger(
+            direction,
+            options?.systemRequest?.kind ?? null,
+          ) ?? "MONEY_OUT",
+        reason: "PAYMENT_VOUCHER_CAP_EXCEEDED",
+        exceedsPaymentVoucherCap: true,
+        maxPaymentVoucherAmountIqd:
+          actorAuthority?.caps.maxPaymentVoucherAmountIqd ?? null,
+        amount: toDbMoney(amount),
+      },
+    });
+  }
   if (supplierBookPlan) await recordSupplierBookVoucherMarkerTx(tx, receiptId, input, supplierBookPlan, actor);
   if (
     input.partyType === "SUPPLIER" &&
