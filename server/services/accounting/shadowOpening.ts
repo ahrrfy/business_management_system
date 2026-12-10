@@ -79,7 +79,6 @@ export const CONFIRMED_OPERATIONAL_ROLES = [
   "SOCIAL_SECURITY_PAYABLE",
   "EOS_PROVISION",
   "ACCRUED_EXPENSES",
-  "GRNI",
   "CAPITAL",
   "SADAQAH_PAYABLE",
   "ZAKAT_PAYABLE",
@@ -125,6 +124,7 @@ export const BRANCH_OPERATIONAL_ROLES = new Set<ConfirmedOperationalRole>([
   "EMPLOYEE_ADVANCES",
   "FIXED_ASSETS",
   "ACCUMULATED_DEPRECIATION",
+  "GRNI",
   "COURIER_PAYABLE",
   "OTHER_LIABILITY",
   "TAX_PAYABLE",
@@ -750,9 +750,20 @@ export async function readOperationalBalanceSnapshot(
         status: cashTransfers.status,
       })
       .from(cashTransfers)
+      .leftJoin(receipts, eq(receipts.id, cashTransfers.sentReceiptId))
       .where(
         sql`${cashTransfers.status} IN ('IN_TRANSIT', 'RECEIVED')
-              AND ${cashTransfers.sentAt} < ${asOfExclusiveUtc}`,
+              AND ${cashTransfers.sentAt} < ${asOfExclusiveUtc}
+              AND (
+                ${cashTransfers.sentReceiptId} IS NULL
+                OR (
+                  ${receipts.id} IS NOT NULL
+                  AND ${receipts.cashBucket} = 'TREASURY'
+                  AND ${receipts.status} IN ('COMPLETED', 'REVERSED')
+                  AND ${receipts.approvalStatus} = 'APPROVED'
+                  AND ${receipts.createdAt} < ${asOfExclusiveUtc}
+                )
+              )`,
       ),
     db
       .select({

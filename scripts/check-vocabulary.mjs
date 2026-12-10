@@ -55,6 +55,7 @@
 import { readdirSync, readFileSync, writeFileSync, existsSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 import { assertMonotonicDescent } from "./ratchet-core.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -101,13 +102,68 @@ const MIN_PAYMENT_KEYS = 4;
 const MIN_CHANNEL_KEYS = 3;
 
 /**
- * يجرّد التعليقات ويقنّع السلاسل النصّيّة — نفس معالجة `check-form-parity.mjs`:
- * تعليقٌ يذكر «CASH: نقدي» كتوثيقٍ لا يجب أن يُحسَب قاموساً.
+ * يجرّد التعليقات (سطرية/كتلية/JSX) عبر محلّل TypeScript الفعليّ (`ts.createScanner` + `TSX`)
+ * مع الحفاظ على فواصل الأسطر `\n` وعدم ابتلاع السلاسل النصّية مثل `"image/*"`.
  */
-function stripComments(src) {
-  return src
-    .replace(/\/\*[\s\S]*?\*\//g, "")
-    .replace(/(^|[^:])\/\/[^\n]*/g, (_, p) => p);
+export function stripComments(source) {
+  const sf = ts.createSourceFile(
+    "source.tsx",
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX,
+  );
+  const scanner = ts.createScanner(
+    ts.ScriptTarget.Latest,
+    false,
+    ts.LanguageVariant.JSX,
+    source,
+  );
+  const ranges = [];
+  const scanTrivia = (from, to) => {
+    if (to <= from) return;
+    scanner.setTextPos(from);
+    while (true) {
+      const tok = scanner.scan();
+      const start = scanner.getTokenPos();
+      const end = scanner.getTextPos();
+      if (tok === ts.SyntaxKind.EndOfFileToken || start >= to) break;
+      if (
+        tok === ts.SyntaxKind.SingleLineCommentTrivia ||
+        tok === ts.SyntaxKind.MultiLineCommentTrivia
+      ) {
+        ranges.push([start, Math.min(end, to)]);
+      }
+      if (end >= to) break;
+    }
+  };
+  const visit = (node) => {
+    if (ts.isJsxExpression(node) && !node.expression) {
+      scanTrivia(node.getFullStart(), node.getStart(sf));
+      ranges.push([node.getStart(sf), node.getEnd()]);
+      return;
+    }
+    const children = node.getChildren(sf);
+    if (children.length === 0) {
+      scanTrivia(node.getFullStart(), node.getStart(sf));
+      return;
+    }
+    for (const ch of children) visit(ch);
+  };
+  visit(sf);
+  if (ranges.length === 0) return source;
+  ranges.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+  const out = [];
+  let cursor = 0;
+  for (const [s, e] of ranges) {
+    if (s < cursor) continue;
+    if (s > cursor) out.push(source.slice(cursor, s));
+    const newlines = source.slice(s, e).replace(/[^\n]/g, "");
+    out.push(newlines || " ");
+    cursor = e;
+  }
+  if (cursor < source.length) out.push(source.slice(cursor));
+  return out.join("");
 }
 
 /** كشفُ الاستيراد من المصادر المشتركة — نفس مسارَي الاستيراد اللذين حدّدتهما المهمّة. */
@@ -232,6 +288,15 @@ function runSelfTest({ quiet }) {
     0,
   );
 
+  // ٩) سلسلة `"image/*"` متبوعة بتعليق لا تبتلع قاموساً حقيقياً بينهما.
+  eq(
+    'يمسك قاموساً بعد سلسلة "image/*" دون ابتلاعه',
+    detectLocalVocabDicts(
+      'const accept = "image/*";\nconst M = { CASH: "نقدي", CARD: "بطاقة", TRANSFER: "تحويل", WALLET: "محفظة" };\n/* trailing comment */',
+    ),
+    1,
+  );
+
   if (fails.length > 0) {
     console.error("✗ الاختبار الذاتيّ لحارس المفردات فشل:\n");
     for (const f of fails) console.error(`  ${f}`);
@@ -270,74 +335,79 @@ function scanRepository() {
 
 /* ══════════════════════════════ التنفيذ ══════════════════════════════ */
 
-runSelfTest({ quiet: !SELFTEST_ONLY });
-if (SELFTEST_ONLY) process.exit(0);
+const IS_MAIN =
+  Boolean(process.argv[1]) &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
-const BASELINE = existsSync(BASELINE_PATH)
-  ? JSON.parse(readFileSync(BASELINE_PATH, "utf8"))
-  : {};
+if (IS_MAIN) {
+  runSelfTest({ quiet: !SELFTEST_ONLY });
+  if (SELFTEST_ONLY) process.exit(0);
 
-const current = scanRepository();
-const currentObj = Object.fromEntries(
-  [...current.entries()].sort(([a], [b]) => a.localeCompare(b)),
-);
-const currentTotal = [...current.values()].reduce((s, n) => s + n, 0);
-const baselineTotal = Object.values(BASELINE).reduce((s, n) => s + (Number(n) || 0), 0);
+  const BASELINE = existsSync(BASELINE_PATH)
+    ? JSON.parse(readFileSync(BASELINE_PATH, "utf8"))
+    : {};
 
-if (Object.keys(BASELINE).length > 0 || UPDATE) {
-  console.error("✗ خطّ الأساس scripts/vocabulary-baseline.json مُقفَل نهائياً عند الصفر ({}) — لا يُسمح بإعادة فتحه.");
-  process.exit(1);
-}
-
-// ١) انتهاكاتٌ جديدة: ملفٌّ ليس في خطّ الأساس ولا يستورد من المصدر الموحّد.
-const newViolations = [];
-for (const [rel, count] of current) {
-  const allowed = Number(BASELINE[rel] ?? 0);
-  if (count > allowed) newViolations.push({ rel, was: allowed, now: count });
-}
-
-// ٢) المِسنَنة التنازليّة مقابل origin/main — يمنع رفعَ الأساس لتمرير انتهاك.
-const descent = assertMonotonicDescent({
-  baselinePath: BASELINE_REL,
-  baseline: currentObj,
-  label: "المفردات الموحّدة",
-});
-
-if (REPORT_ONLY) {
-  console.log("المفردات الموحّدة — تقريرٌ (لا يحجب):");
-  console.log(`   الملفّات المخالِفة اليوم: ${current.size}`);
-  console.log(`   القواميس المحلّية المعدودة: ${currentTotal}`);
-  console.log(`   خطّ الأساس المُلتزَم: ${Object.keys(BASELINE).length} ملفّاً · ${baselineTotal} قاموساً`);
-  if (newViolations.length > 0) {
-    console.log(`ℹ️  ${newViolations.length} ملفّ فوق خطّ الأساس:`);
-    for (const v of newViolations.slice(0, 20)) {
-      console.log(`   - ${v.rel}: ${v.was} ← ${v.now}`);
-    }
-  }
-  if (!descent.skipped) console.log(descent.message);
-  process.exit(0);
-}
-
-if (!descent.ok) {
-  console.error(descent.message);
-  process.exit(1);
-}
-
-if (newViolations.length === 0) {
-  console.log(
-    `✓ المفردات الموحّدة محفوظةٌ ضمن خطّ الأساس — ${current.size} ملفّاً · ${currentTotal} قاموساً محلّياً.`,
+  const current = scanRepository();
+  const currentObj = Object.fromEntries(
+    [...current.entries()].sort(([a], [b]) => a.localeCompare(b)),
   );
-  if (!descent.skipped) console.log(descent.message);
-  process.exit(0);
-}
+  const currentTotal = [...current.values()].reduce((s, n) => s + n, 0);
+  const baselineTotal = Object.values(BASELINE).reduce((s, n) => s + (Number(n) || 0), 0);
 
-console.error(
-  `✗ المفردات الموحّدة — ${newViolations.length} ملفّ فوق خطّ الأساس:\n`,
-);
-for (const v of newViolations) {
-  console.error(`  - ${v.rel}: ${v.was} ← ${v.now}`);
-}
-console.error(`
+  if (Object.keys(BASELINE).length > 0 || UPDATE) {
+    console.error("✗ خطّ الأساس scripts/vocabulary-baseline.json مُقفَل نهائياً عند الصفر ({}) — لا يُسمح بإعادة فتحه.");
+    process.exit(1);
+  }
+
+  // ١) انتهاكاتٌ جديدة: ملفٌّ ليس في خطّ الأساس ولا يستورد من المصدر الموحّد.
+  const newViolations = [];
+  for (const [rel, count] of current) {
+    const allowed = Number(BASELINE[rel] ?? 0);
+    if (count > allowed) newViolations.push({ rel, was: allowed, now: count });
+  }
+
+  // ٢) المِسنَنة التنازليّة مقابل origin/main — يمنع رفعَ الأساس لتمرير انتهاك.
+  const descent = assertMonotonicDescent({
+    baselinePath: BASELINE_REL,
+    baseline: currentObj,
+    label: "المفردات الموحّدة",
+  });
+
+  if (REPORT_ONLY) {
+    console.log("المفردات الموحّدة — تقريرٌ (لا يحجب):");
+    console.log(`   الملفّات المخالِفة اليوم: ${current.size}`);
+    console.log(`   القواميس المحلّية المعدودة: ${currentTotal}`);
+    console.log(`   خطّ الأساس المُلتزَم: ${Object.keys(BASELINE).length} ملفّاً · ${baselineTotal} قاموساً`);
+    if (newViolations.length > 0) {
+      console.log(`ℹ️  ${newViolations.length} ملفّ فوق خطّ الأساس:`);
+      for (const v of newViolations.slice(0, 20)) {
+        console.log(`   - ${v.rel}: ${v.was} ← ${v.now}`);
+      }
+    }
+    if (!descent.skipped) console.log(descent.message);
+    process.exit(0);
+  }
+
+  if (!descent.ok) {
+    console.error(descent.message);
+    process.exit(1);
+  }
+
+  if (newViolations.length === 0) {
+    console.log(
+      `✓ المفردات الموحّدة محفوظةٌ ضمن خطّ الأساس — ${current.size} ملفّاً · ${currentTotal} قاموساً محلّياً.`,
+    );
+    if (!descent.skipped) console.log(descent.message);
+    process.exit(0);
+  }
+
+  console.error(
+    `✗ المفردات الموحّدة — ${newViolations.length} ملفّ فوق خطّ الأساس:\n`,
+  );
+  for (const v of newViolations) {
+    console.error(`  - ${v.rel}: ${v.was} ← ${v.now}`);
+  }
+  console.error(`
 القاعدة: قاموسُ طريقة الدفع أو القناة **مصدرُه الوحيد** [\`shared/terms.ts\`](shared/terms.ts).
 كلُّ شاشةٍ تُعرِّف قاموساً محلّياً بمفاتيح CASH/CARD/TRANSFER/WALLET… أو بمفاتيح
 WHATSAPP/INSTAGRAM/WALK_IN… تنجرف حتماً — الجدولُ في رأس \`terms.ts\` يعدّ ١٤ قاموساً
@@ -361,4 +431,5 @@ WHATSAPP/INSTAGRAM/WALK_IN… تنجرف حتماً — الجدولُ في رأ
 خطّ الأساس (تنازليّ — لا يُرفَع): ${BASELINE_REL}
 التحديث بعد الترحيل: node scripts/check-vocabulary.mjs --update-baseline
 `);
-process.exit(1);
+  process.exit(1);
+}

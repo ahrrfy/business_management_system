@@ -70,6 +70,13 @@ import {
 } from "../services/accounting/postingEngine";
 import { classifyGiftPosting } from "../services/sale/giftPosting";
 import { allocateLineCost } from "../services/billing";
+import {
+  addQuantities,
+  multiplyQuantities,
+  quantityDecimal,
+  quantityNumber,
+  subtractQuantities,
+} from "@shared/quantity";
 import { money, round2, toDbMoney } from "../services/money";
 import {
   assertCashOutAvailable,
@@ -248,6 +255,50 @@ async function resolveReturnBaseQuantity(
     baseQuantity: item.quantity,
     conversionFactor: 1,
   };
+}
+
+function allocateQuantitySliceAmount(
+  totalAmount: string | Decimal,
+  totalBaseQuantity: number,
+  returnedBefore: number,
+  quantity: number,
+): Decimal {
+  if (
+    Number.isInteger(totalBaseQuantity) &&
+    Number.isInteger(returnedBefore) &&
+    Number.isInteger(quantity)
+  ) {
+    return allocateLineCost(
+      totalAmount,
+      totalBaseQuantity,
+      returnedBefore,
+      quantity,
+    );
+  }
+  const totalQ = quantityDecimal(totalBaseQuantity);
+  const beforeQ = quantityDecimal(returnedBefore);
+  const sliceQ = quantityDecimal(quantity);
+  if (
+    totalQ.lte(0) ||
+    beforeQ.lt(0) ||
+    sliceQ.lte(0) ||
+    beforeQ.plus(sliceQ).gt(totalQ)
+  ) {
+    return allocateLineCost(
+      totalAmount,
+      totalBaseQuantity,
+      returnedBefore,
+      quantity,
+    );
+  }
+  const total = round2(money(totalAmount));
+  const cumulative = (baseQty: Decimal) =>
+    baseQty.gte(totalQ)
+      ? total
+      : round2(total.times(baseQty).div(totalQ));
+  return round2(
+    cumulative(beforeQ.plus(sliceQ)).minus(cumulative(beforeQ)),
+  );
 }
 
 async function replaySalesReturnCartResult(
@@ -1289,7 +1340,10 @@ export const returnRouter = router({
           sku: r.sku,
         });
         const variantLabel = desc || r.sku || "";
-        const remaining = r.baseQuantity - r.returnedBaseQuantity;
+        const remaining = subtractQuantities(
+          r.baseQuantity ?? 0,
+          r.returnedBaseQuantity ?? 0,
+        );
         const conversionFactor = Number(r.conversionFactor ?? 1) || 1;
         const baseUnitName = r.isBundle ? "بكج" : "قطعة";
         return {
@@ -1758,9 +1812,12 @@ export const returnRouter = router({
       );
 
       const items = itemRows.map((r) => {
-        const totalBaseQty = Number(r.baseQuantity ?? 0);
-        const priorReturned = Number(r.returnedBaseQuantity ?? 0);
-        const remainingQuantity = Math.max(0, totalBaseQty - priorReturned);
+        const totalBaseQty = quantityNumber(r.baseQuantity ?? 0);
+        const priorReturned = quantityNumber(r.returnedBaseQuantity ?? 0);
+        const remainingQuantity = Math.max(
+          0,
+          subtractQuantities(totalBaseQty, priorReturned),
+        );
         const effectiveItemRevenue =
           netRevenueByItemId.get(Number(r.invoiceItemId)) ?? money(0);
         const effectiveItemTax =
@@ -1788,15 +1845,15 @@ export const returnRouter = router({
         const remainingLineTotal =
           remainingQuantity > 0
             ? round2(
-                cumulativeValue(priorReturned + remainingQuantity).minus(
-                  cumulativeValue(priorReturned),
-                ),
+                cumulativeValue(
+                  addQuantities(priorReturned, remainingQuantity),
+                ).minus(cumulativeValue(priorReturned)),
               )
             : new Decimal(0);
         const nextUnitEffectivePrice =
           remainingQuantity > 0
             ? round2(
-                cumulativeValue(priorReturned + 1).minus(
+                cumulativeValue(addQuantities(priorReturned, 1)).minus(
                   cumulativeValue(priorReturned),
                 ),
               )
@@ -3330,7 +3387,7 @@ export const returnRouter = router({
                 });
               }
 
-              const totalBaseQty = Number(targetItem.baseQuantity ?? 0);
+              const totalBaseQty = quantityNumber(targetItem.baseQuantity ?? 0);
               const effectiveItemRevenue =
                 netRevenueByItemId.get(Number(targetItem.id)) ?? money(0);
               const effectiveItemTax =
@@ -3370,9 +3427,11 @@ export const returnRouter = router({
 
               const priorReturned =
                 accumulatedReturnedByItemId.get(targetItem.id) ??
-                (targetItem.returnedBaseQuantity ?? 0);
-              const remainingBaseQty =
-                (targetItem.baseQuantity ?? 0) - priorReturned;
+                quantityNumber(targetItem.returnedBaseQuantity ?? 0);
+              const remainingBaseQty = subtractQuantities(
+                targetItem.baseQuantity ?? 0,
+                priorReturned,
+              );
 
               if (effectiveBaseQty > remainingBaseQty) {
                 throw new TRPCError({
@@ -3385,28 +3444,30 @@ export const returnRouter = router({
                 });
               }
 
-              accumulatedReturnedByItemId.set(
-                targetItem.id,
-                priorReturned + effectiveBaseQty,
+              const nextReturned = addQuantities(
+                priorReturned,
+                effectiveBaseQty,
               );
+              accumulatedReturnedByItemId.set(targetItem.id, nextReturned);
 
               const cumulativeReturnedValue = (returnedQty: number): Decimal => {
+                const returnedQtyDec = quantityDecimal(returnedQty);
                 if (totalBaseQty <= 0) {
-                  return round2(effectiveBaseUnitPrice.times(returnedQty));
+                  return round2(effectiveBaseUnitPrice.times(returnedQtyDec));
                 }
                 if (returnedQty >= totalBaseQty) {
                   return effectiveItemTotal;
                 }
-                return round2(effectiveBaseUnitPrice.times(returnedQty));
+                return round2(effectiveBaseUnitPrice.times(returnedQtyDec));
               };
               const expectedLineTotal = round2(
-                cumulativeReturnedValue(priorReturned + effectiveBaseQty).minus(
+                cumulativeReturnedValue(nextReturned).minus(
                   cumulativeReturnedValue(priorReturned),
                 ),
               );
               const allocatedSliceTotal =
                 totalBaseQty > 0
-                  ? allocateLineCost(
+                  ? allocateQuantitySliceAmount(
                       effectiveItemTotal,
                       totalBaseQty,
                       priorReturned,
@@ -3427,7 +3488,7 @@ export const returnRouter = router({
                 submittedLineTotal.eq(allocatedSliceTotal) ||
                 submittedUnitPrice.eq(expectedSubmittedUnitPrice) ||
                 submittedUnitPrice.eq(allocatedSubmittedUnitPrice) ||
-                (priorReturned + effectiveBaseQty >= totalBaseQty &&
+                (nextReturned >= totalBaseQty &&
                   conversionFactor === 1 &&
                   submittedUnitPrice.eq(effectiveBaseUnitPrice));
               if (!linePriceMatches) {
@@ -3446,7 +3507,7 @@ export const returnRouter = router({
                 : expectedLineTotal;
               const lineTax =
                 totalBaseQty > 0 && effectiveItemTax.gt(0)
-                  ? allocateLineCost(
+                  ? allocateQuantitySliceAmount(
                       effectiveItemTax,
                       totalBaseQty,
                       priorReturned,
@@ -3463,7 +3524,7 @@ export const returnRouter = router({
             }
 
             const isFullSelection = invoiceItemRows.every((item) =>
-              (accumulatedReturnedByItemId.get(Number(item.id)) ?? Number(item.returnedBaseQuantity ?? 0)) >= Number(item.baseQuantity));
+              (accumulatedReturnedByItemId.get(Number(item.id)) ?? quantityNumber(item.returnedBaseQuantity ?? 0)) >= quantityNumber(item.baseQuantity ?? 0));
             const itemExpectedTotal = round2(expectedInvoiceReturnTotal);
             const roundedExpectedInvoiceReturnTotal = isFullSelection
               ? round2(money(matchedInvoice.total).minus(money(matchedInvoice.returnedTotal ?? "0")))
@@ -3481,7 +3542,10 @@ export const returnRouter = router({
             }
             coreLines = invoiceItemRows.map((item) => ({
               invoiceItemId: Number(item.id),
-              baseQuantity: (accumulatedReturnedByItemId.get(Number(item.id)) ?? Number(item.returnedBaseQuantity ?? 0)) - Number(item.returnedBaseQuantity ?? 0),
+              baseQuantity: subtractQuantities(
+                accumulatedReturnedByItemId.get(Number(item.id)) ?? quantityNumber(item.returnedBaseQuantity ?? 0),
+                item.returnedBaseQuantity ?? 0,
+              ),
             })).filter((line) => line.baseQuantity > 0);
             useInvoiceReturnCore = (isFullSelection && !roundedExpectedInvoiceReturnTotal.eq(itemExpectedTotal)) ||
               (input.settlement.method === "CREDIT_OFFSET" && matchedInvoice.customerId == null);
@@ -3587,7 +3651,12 @@ export const returnRouter = router({
 
           const snapshotByItem = new Map<
             number,
-            Array<{ componentVariantId: number; componentBaseQuantity: number }>
+            Array<{
+              componentVariantId: number;
+              componentBaseQuantity: number;
+              issueUnitCost?: string | null;
+              issueLineCost?: string | null;
+            }>
           >();
           if (matchedInvoice && bundleVariantIds.length > 0) {
             const bdlItemIds = invoiceItemRows
@@ -3604,6 +3673,8 @@ export const returnRouter = router({
                     invoiceItemBundleComponents.componentVariantId,
                   componentBaseQuantity:
                     invoiceItemBundleComponents.componentBaseQuantity,
+                  issueUnitCost: invoiceItemBundleComponents.issueUnitCost,
+                  issueLineCost: invoiceItemBundleComponents.issueLineCost,
                 })
                 .from(invoiceItemBundleComponents)
                 .where(
@@ -3618,7 +3689,11 @@ export const returnRouter = router({
                 const list = snapshotByItem.get(iid) ?? [];
                 list.push({
                   componentVariantId: Number(r.componentVariantId),
-                  componentBaseQuantity: Number(r.componentBaseQuantity),
+                  componentBaseQuantity: quantityNumber(
+                    r.componentBaseQuantity,
+                  ),
+                  issueUnitCost: r.issueUnitCost ?? null,
+                  issueLineCost: r.issueLineCost ?? null,
                 });
                 snapshotByItem.set(iid, list);
               }
@@ -3696,11 +3771,15 @@ export const returnRouter = router({
             let components: Array<{
               componentVariantId: number;
               componentBaseQuantity: number;
+              issueUnitCost?: string | null;
+              issueLineCost?: string | null;
             }> = [];
 
             if (kind === "BUNDLE") {
               if (itm.invoiceItemId && snapshotByItem.has(itm.invoiceItemId)) {
                 components = snapshotByItem.get(itm.invoiceItemId)!;
+              } else if (targetItem && snapshotByItem.has(targetItem.id)) {
+                components = snapshotByItem.get(targetItem.id)!;
               } else if (matchedInvoice) {
                 const matchingInvItem = invoiceItemRows.find(
                   (ii) => ii.variantId === itm.variantId,
@@ -3715,7 +3794,9 @@ export const returnRouter = router({
                 const def = bundleDefs.get(itm.variantId) ?? [];
                 components = def.map((d: any) => ({
                   componentVariantId: Number(d.componentVariantId),
-                  componentBaseQuantity: Number(d.componentBaseQuantity),
+                  componentBaseQuantity: quantityNumber(
+                    d.componentBaseQuantity,
+                  ),
                 }));
               }
 
@@ -3732,28 +3813,78 @@ export const returnRouter = router({
             }
 
             let lineCostShare = money(0);
-            if (targetItem) {
-              const priorCostReturned =
-                accumulatedCostReturnedByItemId.get(targetItem.id) ??
-                Number(targetItem.returnedBaseQuantity ?? 0);
-              accumulatedCostReturnedByItemId.set(
-                targetItem.id,
-                priorCostReturned + effectiveBaseQty,
+            let priorCostReturned = 0;
+            const resolveBundleComponentHistoricalCost = (comp: {
+              componentBaseQuantity: number;
+              issueUnitCost?: string | null;
+              issueLineCost?: string | null;
+            }): Decimal | null => {
+              const compBaseQty = multiplyQuantities(
+                comp.componentBaseQuantity,
+                effectiveBaseQty,
               );
               if (
-                targetItem.lineCost != null &&
-                (targetItem.baseQuantity ?? 0) > 0
+                targetItem &&
+                comp.issueLineCost != null &&
+                quantityNumber(targetItem.baseQuantity ?? 0) > 0
               ) {
-                lineCostShare = allocateLineCost(
+                return allocateQuantitySliceAmount(
+                  comp.issueLineCost,
+                  quantityNumber(targetItem.baseQuantity),
+                  priorCostReturned,
+                  effectiveBaseQty,
+                );
+              }
+              if (comp.issueUnitCost != null) {
+                return round2(
+                  money(comp.issueUnitCost).times(quantityDecimal(compBaseQty)),
+                );
+              }
+              return null;
+            };
+
+            if (targetItem) {
+              priorCostReturned =
+                accumulatedCostReturnedByItemId.get(targetItem.id) ??
+                quantityNumber(targetItem.returnedBaseQuantity ?? 0);
+              accumulatedCostReturnedByItemId.set(
+                targetItem.id,
+                addQuantities(priorCostReturned, effectiveBaseQty),
+              );
+              const targetBaseQty = quantityNumber(
+                targetItem.baseQuantity ?? 0,
+              );
+              if (targetItem.lineCost != null && targetBaseQty > 0) {
+                lineCostShare = allocateQuantitySliceAmount(
                   targetItem.lineCost,
-                  Number(targetItem.baseQuantity),
+                  targetBaseQty,
                   priorCostReturned,
                   effectiveBaseQty,
                 );
               } else if (money(targetItem.unitCost ?? "0").gt(0)) {
                 lineCostShare = round2(
-                  money(targetItem.unitCost).times(effectiveBaseQty),
+                  money(targetItem.unitCost).times(
+                    quantityDecimal(effectiveBaseQty),
+                  ),
                 );
+              } else if (kind === "BUNDLE" && components.length > 0) {
+                for (const comp of components) {
+                  const compHist = resolveBundleComponentHistoricalCost(comp);
+                  if (compHist != null) {
+                    lineCostShare = lineCostShare.plus(compHist);
+                  } else {
+                    const compBaseQty = multiplyQuantities(
+                      comp.componentBaseQuantity,
+                      effectiveBaseQty,
+                    );
+                    const compUnitCost =
+                      costPriceByVariantId.get(comp.componentVariantId) ??
+                      money(0);
+                    lineCostShare = lineCostShare.plus(
+                      round2(compUnitCost.times(quantityDecimal(compBaseQty))),
+                    );
+                  }
+                }
               } else {
                 lineCostShare = money(0);
               }
@@ -3778,12 +3909,12 @@ export const returnRouter = router({
                     }),
                   });
                 }
+                const compBaseQty = multiplyQuantities(
+                  comp.componentBaseQuantity,
+                  effectiveBaseQty,
+                );
                 lineCostShare = lineCostShare.plus(
-                  round2(
-                    compUnitCost.times(
-                      comp.componentBaseQuantity * effectiveBaseQty,
-                    ),
-                  ),
+                  round2(compUnitCost.times(quantityDecimal(compBaseQty))),
                 );
               }
             } else if (kind !== "SERVICE") {
@@ -3805,7 +3936,9 @@ export const returnRouter = router({
                   }),
                 });
               }
-              lineCostShare = round2(variantUnitCost.times(effectiveBaseQty));
+              lineCostShare = round2(
+                variantUnitCost.times(quantityDecimal(effectiveBaseQty)),
+              );
             }
 
             if (isGiftLine) {
@@ -3839,18 +3972,47 @@ export const returnRouter = router({
 
             if (kind === "BUNDLE") {
               for (const comp of components) {
-                const compBaseQty =
-                  comp.componentBaseQuantity * effectiveBaseQty;
-                plannedReturnMovements.push({
-                  valued: false,
-                  variantId: comp.componentVariantId,
-                  baseQuantity: compBaseQty,
-                  notes: `إرجاع مكوّن بكج للرف [${returnNumber}] — مكوّن من «${itm.productName}» (${customerName})`,
-                });
+                const compBaseQty = multiplyQuantities(
+                  comp.componentBaseQuantity,
+                  effectiveBaseQty,
+                );
+                const compHistoricalValue =
+                  matchedInvoice != null
+                    ? resolveBundleComponentHistoricalCost(comp)
+                    : null;
+                const defaultCompValuation = round2(
+                  (
+                    costPriceByVariantId.get(comp.componentVariantId) ??
+                    money(0)
+                  ).times(quantityDecimal(compBaseQty)),
+                );
+                if (
+                  matchedInvoice != null &&
+                  cId == null &&
+                  compHistoricalValue != null &&
+                  !compHistoricalValue.eq(defaultCompValuation)
+                ) {
+                  plannedReturnMovements.push({
+                    valued: true,
+                    variantId: comp.componentVariantId,
+                    baseQuantity: compBaseQty,
+                    historicalValue: compHistoricalValue.toFixed(2),
+                    notes: `إرجاع مكوّن بكج للرف [${returnNumber}] — مكوّن من «${itm.productName}» (${customerName})`,
+                  });
+                } else {
+                  plannedReturnMovements.push({
+                    valued: false,
+                    variantId: comp.componentVariantId,
+                    baseQuantity: compBaseQty,
+                    notes: `إرجاع مكوّن بكج للرف [${returnNumber}] — مكوّن من «${itm.productName}» (${customerName})`,
+                  });
+                }
               }
             } else {
               const defaultValuation = round2(
-                (costPriceByVariantId.get(itm.variantId) ?? money(0)).times(effectiveBaseQty),
+                (costPriceByVariantId.get(itm.variantId) ?? money(0)).times(
+                  quantityDecimal(effectiveBaseQty),
+                ),
               );
               if (matchedInvoice != null && cId == null && !lineCostShare.eq(defaultValuation)) {
                 plannedReturnMovements.push({
@@ -4474,9 +4636,15 @@ export const returnRouter = router({
                   totalEffectiveBaseQty: 0,
                   totalRestockBaseQty: 0,
                 };
-                delta.totalEffectiveBaseQty += effectiveBaseQty;
+                delta.totalEffectiveBaseQty = addQuantities(
+                  delta.totalEffectiveBaseQty,
+                  effectiveBaseQty,
+                );
                 if (input.disposition === "RESTOCK" && kind !== "SERVICE") {
-                  delta.totalRestockBaseQty += effectiveBaseQty;
+                  delta.totalRestockBaseQty = addQuantities(
+                    delta.totalRestockBaseQty,
+                    effectiveBaseQty,
+                  );
                 }
                 deltaByInvoiceItemId.set(targetItem.id, delta);
               }
@@ -4496,13 +4664,15 @@ export const returnRouter = router({
                 .where(eq(invoiceItems.id, delta.targetItem.id));
 
               // تحديث النسخة المحفوظة في الذاكرة لصون الاتساق الداخلي للمعاملة
-              delta.targetItem.returnedBaseQuantity =
-                (delta.targetItem.returnedBaseQuantity ?? 0) +
-                delta.totalEffectiveBaseQty;
+              delta.targetItem.returnedBaseQuantity = addQuantities(
+                delta.targetItem.returnedBaseQuantity ?? 0,
+                delta.totalEffectiveBaseQty,
+              );
               if (delta.totalRestockBaseQty > 0) {
-                delta.targetItem.returnedRestockedBaseQuantity =
-                  (delta.targetItem.returnedRestockedBaseQuantity ?? 0) +
-                  delta.totalRestockBaseQty;
+                delta.targetItem.returnedRestockedBaseQuantity = addQuantities(
+                  delta.targetItem.returnedRestockedBaseQuantity ?? 0,
+                  delta.totalRestockBaseQty,
+                );
               }
             }
 
@@ -4513,8 +4683,8 @@ export const returnRouter = router({
               invoiceItemRows.length === 0 ||
               invoiceItemRows.every(
                 (ii) =>
-                  Number(ii.returnedBaseQuantity ?? 0) >=
-                  Number(ii.baseQuantity ?? 0),
+                  quantityNumber(ii.returnedBaseQuantity ?? 0) >=
+                  quantityNumber(ii.baseQuantity ?? 0),
               );
             const isFullyReturned =
               newReturnedTotal.gte(money(matchedInvoice.total)) &&

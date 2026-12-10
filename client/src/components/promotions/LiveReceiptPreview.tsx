@@ -331,18 +331,44 @@ export function LiveReceiptPreview({ data }: LiveReceiptPreviewProps) {
     <div>${esc(data.design.terms || "تُطبق الشروط والأحكام الخاصة بالعرض")}</div>
     <div>متجرنا الإلكتروني: ${esc(displayStoreHost)}</div>
   </div>
-
-  <script>
-    window.onload = function() {
-      setTimeout(function() { window.print(); window.close(); }, 200);
-    };
-  </script>
 </body>
 </html>`;
 
       win.document.open();
       win.document.write(receiptHtml);
       win.document.close();
+
+      let printed = false;
+      const targetWin = win;
+      const triggerPrint = () => {
+        if (printed || !targetWin || targetWin.closed) return;
+        printed = true;
+        try {
+          targetWin.addEventListener(
+            "afterprint",
+            () => {
+              try {
+                targetWin.close();
+              } catch {
+                // تجاهل أخطاء إغلاق النافذة المنبثقة بعد الطباعة
+              }
+            },
+            { once: true },
+          );
+          targetWin.focus();
+          targetWin.print();
+        } catch {
+          // تجاهل إغلاق النافذة المبكر أثناء تهيئة حوار الطباعة
+        }
+      };
+      targetWin.addEventListener(
+        "load",
+        () => {
+          window.setTimeout(triggerPrint, 150);
+        },
+        { once: true },
+      );
+      window.setTimeout(triggerPrint, 250);
 
       const cleanupTimer = setInterval(() => {
         if (!win || win.closed) {

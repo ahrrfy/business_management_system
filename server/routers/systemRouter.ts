@@ -233,7 +233,7 @@ export const systemRouter = router({
     }),
 
   /** تصفير «نظام فارغ» (مدمّر جداً): كلمة مرور + رمز تأكيد + نسخة أمان تلقائية. */
-  resetSystem: adminProcedure
+  resetSystem: ownerProcedure
     .input(z.object({ confirm: z.string(), password: z.string().min(1), seed: z.boolean().optional() }))
     .mutation(async ({ ctx, input }) => {
       assertOnlineMaintenanceAllowed();

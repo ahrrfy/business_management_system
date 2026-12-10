@@ -368,7 +368,7 @@ export async function shiftCloseToCanvas(
     handoverH = 34 + lineHeight * (1 + referenceLines.length + statusLines.length) + 38;
   }
 
-  const estH = 2280 + payList.length * 48 + (handoverH > 0 ? 80 + handoverH : 0);
+  const estH = 2400 + payList.length * 48 + (handoverH > 0 ? 80 + handoverH : 0);
   canvas.width = W;
   canvas.height = estH;
   ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, W, estH);
@@ -392,11 +392,61 @@ export async function shiftCloseToCanvas(
   y += 6;
   y = sectionHdr(ctx, y, "ملخّص المبيعات");
   const bigRow = (label: string, value: string) => {
-    ctx.fillStyle = "#000"; ctx.font = "600 24px Cairo, sans-serif"; ctx.textAlign = "right";
-    ctx.fillText(label, W - PAD, y);
-    ctx.font = "900 28px Cairo, sans-serif"; ctx.textAlign = "left";
+    const innerAvail = W - 40;
+    ctx.fillStyle = "#000";
+    ctx.font = "600 24px Cairo, sans-serif";
+    const rawLabelW = ctx.measureText(label).width;
+    ctx.font = "900 28px Cairo, sans-serif";
+    const rawValW = ctx.measureText(value).width;
+
+    if (rawLabelW + rawValW <= innerAvail) {
+      ctx.font = "600 24px Cairo, sans-serif"; ctx.textAlign = "right";
+      ctx.fillText(label, W - PAD, y);
+      ctx.font = "900 28px Cairo, sans-serif"; ctx.textAlign = "left";
+      fillTextDirection(ctx, value, PAD, y, valueDirection(value));
+      dashedLine(ctx, y + 12); y += 48;
+      return;
+    }
+
+    fitFont(ctx, 900, 28, 20, value, Math.max(210, innerAvail - Math.min(rawLabelW, innerAvail * 0.54)));
+    const valFont = ctx.font;
+    const fittedValW = ctx.measureText(value).width;
+
+    if (fittedValW + 160 > innerAvail) {
+      fitFont(ctx, 600, 24, 18, label, W - PAD * 2);
+      const labelFont = ctx.font;
+      const labelLines = ctx.measureText(label).width <= W - PAD * 2 ? [label] : wrapMeasuredText(ctx, label, W - PAD * 2);
+      ctx.textAlign = "right";
+      ctx.font = labelFont;
+      labelLines.forEach((line, idx) => {
+        ctx.fillText(line, W - PAD, y + idx * 28);
+      });
+      const valY = y + labelLines.length * 28 + 4;
+      fitFont(ctx, 900, 28, 20, value, W - PAD * 2);
+      ctx.textAlign = "left";
+      fillTextDirection(ctx, value, PAD, valY, valueDirection(value));
+      dashedLine(ctx, valY + 12);
+      y = valY + 48;
+      return;
+    }
+
+    const maxLabelW = Math.max(160, innerAvail - fittedValW);
+    fitFont(ctx, 600, 24, 18, label, maxLabelW);
+    const labelFont = ctx.font;
+    const labelLines = ctx.measureText(label).width <= maxLabelW ? [label] : wrapMeasuredText(ctx, label, maxLabelW);
+
+    ctx.textAlign = "right";
+    ctx.font = labelFont;
+    labelLines.forEach((line, idx) => {
+      ctx.fillText(line, W - PAD, y + idx * 28);
+    });
+
+    ctx.font = valFont;
+    ctx.textAlign = "left";
     fillTextDirection(ctx, value, PAD, y, valueDirection(value));
-    dashedLine(ctx, y + 12); y += 48;
+    const extraH = (labelLines.length - 1) * 28;
+    dashedLine(ctx, y + extraH + 12);
+    y += 48 + extraH;
   };
   bigRow("عدد الفواتير", `${d.invoiceCount} فاتورة`);
   bigRow("إجمالي المبيعات", `${fmt(d.salesTotal)} د.ع`);

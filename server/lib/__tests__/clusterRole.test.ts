@@ -43,6 +43,37 @@ describe("isBackgroundJobRunner — الوظائف الخلفيّة في عام�
       expect(runners.length).toBe(1);
     }
   });
+
+  it("ENABLE_BACKGROUND_JOBS=false/0 يعطّل الوظائف الخلفيّة فوراً حتى في العامل 0 أو fork (عزل Dual-Origin)", () => {
+    for (const flag of ["false", "FALSE", " False ", "0", " 0 "]) {
+      expect(isBackgroundJobRunner(env({ ENABLE_BACKGROUND_JOBS: flag }))).toBe(false);
+      expect(isBackgroundJobRunner(env({ ENABLE_BACKGROUND_JOBS: flag, NODE_APP_INSTANCE: "0" }))).toBe(false);
+      expect(
+        isBackgroundJobRunner(
+          env({
+            ENABLE_BACKGROUND_JOBS: flag,
+            WEB_RUNTIME_MODE: "split",
+            WEB_RUNTIME_ROLE: "admin",
+            NODE_APP_INSTANCE: "0",
+          }),
+        ),
+      ).toBe(false);
+    }
+  });
+
+  it("ENABLE_BACKGROUND_JOBS=true/1 يحافظ على حصر التشغيل في العامل 0 فقط ومنع public", () => {
+    for (const flag of ["true", "TRUE", " True ", "1", " 1 "]) {
+      expect(isBackgroundJobRunner(env({ ENABLE_BACKGROUND_JOBS: flag }))).toBe(true);
+      expect(isBackgroundJobRunner(env({ ENABLE_BACKGROUND_JOBS: flag, NODE_APP_INSTANCE: "0" }))).toBe(true);
+      expect(isBackgroundJobRunner(env({ ENABLE_BACKGROUND_JOBS: flag, NODE_APP_INSTANCE: "1" }))).toBe(false);
+      expect(isBackgroundJobRunner(env({ ENABLE_BACKGROUND_JOBS: flag, NODE_APP_INSTANCE: "3" }))).toBe(false);
+      expect(
+        isBackgroundJobRunner(
+          env({ ENABLE_BACKGROUND_JOBS: flag, WEB_RUNTIME_ROLE: "public", NODE_APP_INSTANCE: "0" }),
+        ),
+      ).toBe(false);
+    }
+  });
 });
 
 describe("isClustered — تمييز وضع العنقود من fork", () => {

@@ -91,7 +91,60 @@ const GRAY_DARK = rgb(0.2, 0.2, 0.2);
 const GRAY_MUTED = rgb(0.45, 0.45, 0.45);
 const BORDER_LIGHT = rgb(0.85, 0.85, 0.85);
 
-const LTR_RUN = /[0-9A-Za-z][0-9A-Za-z+\-.,/%]*[0-9A-Za-z%]|[0-9A-Za-z]/g;
+const RTL_SCRIPT_RE = /[\u0621-\u064A\u066E-\u06D3\u06D5\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
+const RTL_BRACKET_MIRROR: Record<string, string> = {
+  "(": ")",
+  ")": "(",
+  "[": "]",
+  "]": "[",
+  "{": "}",
+  "}": "{",
+};
+
+function formatRtlBidiSegment(segment: string): string {
+  if (!segment) return segment;
+  if (!RTL_SCRIPT_RE.test(segment)) {
+    return Array.from(segment)
+      .reverse()
+      .map((ch) => RTL_BRACKET_MIRROR[ch] ?? ch)
+      .join("");
+  }
+  return segment.replace(/[()[\]{}]/g, (ch) => RTL_BRACKET_MIRROR[ch] ?? ch);
+}
+
+const LTR_ATOM_SRC = String.raw`(?:(?<![0-9A-Za-z\u0600-\u06FF])[+-](?=[0-9]))?[0-9A-Za-z]+(?:[+\-.,/:_@]+[0-9A-Za-z]+)*%?`;
+const LTR_PAREN_ATOM_SRC = String.raw`\(${LTR_ATOM_SRC}(?: +${LTR_ATOM_SRC})*\)|\[${LTR_ATOM_SRC}(?: +${LTR_ATOM_SRC})*\]`;
+const LTR_NOT_GLUED_SRC = String.raw`(?![\u0600-\u06FF]|[0-9A-Za-z%]|[+\-.,/:_@]+[0-9A-Za-z])`;
+const LTR_STANDALONE_SRC = String.raw`(?:${LTR_PAREN_ATOM_SRC}|${LTR_ATOM_SRC})${LTR_NOT_GLUED_SRC}`;
+const LTR_LATIN_STANDALONE_SRC = String.raw`(?=[^ ()[\]]*[A-Za-z])${LTR_STANDALONE_SRC}`;
+const LTR_INTL_PHONE_SRC = String.raw`(?<![0-9A-Za-z\u0600-\u06FF])\+[0-9][0-9\-]*${LTR_NOT_GLUED_SRC}(?: +[0-9][0-9\-]*${LTR_NOT_GLUED_SRC})+`;
+const LTR_RUN = new RegExp(
+  [
+    String.raw`${LTR_LATIN_STANDALONE_SRC}(?:(?: +|: +)${LTR_STANDALONE_SRC})*`,
+    String.raw`${LTR_STANDALONE_SRC}(?: +${LTR_LATIN_STANDALONE_SRC})(?:(?: +|: +)${LTR_STANDALONE_SRC})*`,
+    LTR_INTL_PHONE_SRC,
+    LTR_STANDALONE_SRC,
+    LTR_ATOM_SRC,
+  ].join("|"),
+  "g",
+);
+
+export function layoutRtlBidiSegments(text: string): Array<{ text: string; isLtr: boolean }> {
+  const out: Array<{ text: string; isLtr: boolean }> = [];
+  let last = 0;
+  for (const m of Array.from(text.matchAll(LTR_RUN))) {
+    const idx = m.index ?? 0;
+    if (idx > last) {
+      out.push({ text: formatRtlBidiSegment(text.slice(last, idx)), isLtr: false });
+    }
+    out.push({ text: m[0], isLtr: true });
+    last = idx + m[0].length;
+  }
+  if (last < text.length) {
+    out.push({ text: formatRtlBidiSegment(text.slice(last)), isLtr: false });
+  }
+  return out;
+}
 
 let cachedCairoBytes: Uint8Array | null = null;
 
@@ -144,19 +197,12 @@ function drawAr(
     if (bold) pg.drawText(t, { x: x + 0.28, y: yy, font, size, color });
   };
   let cursor = xRight;
-  const seg = (t: string) => {
-    if (!t) return;
-    const w = font.widthOfTextAtSize(t, size);
-    put(t, cursor - w);
+  for (const part of layoutRtlBidiSegments(text)) {
+    if (!part.text) continue;
+    const w = font.widthOfTextAtSize(part.text, size);
+    put(part.text, cursor - w);
     cursor -= w;
-  };
-  let last = 0;
-  for (const m of Array.from(text.matchAll(LTR_RUN))) {
-    seg(text.slice(last, m.index));
-    seg(m[0]);
-    last = (m.index ?? 0) + m[0].length;
   }
-  seg(text.slice(last));
 }
 
 function drawArCentered(
@@ -169,7 +215,8 @@ function drawArCentered(
   color = BLACK,
   bold = false,
 ) {
-  const width = font.widthOfTextAtSize(text, size);
+  const parts = layoutRtlBidiSegments(text);
+  const width = parts.reduce((sum, p) => sum + (p.text ? font.widthOfTextAtSize(p.text, size) : 0), 0);
   drawAr(pg, font, text, centerX + width / 2, yy, size, color, bold);
 }
 
@@ -307,7 +354,7 @@ function renderSingleLabel(
     pg.drawRectangle({
       x: barcodeStartX + bar.x * moduleWidth,
       y: barY,
-      width: Math.max(0.6, bar.width * moduleWidth),
+      width: bar.width * moduleWidth,
       height: barHeight,
       color: BLACK,
     });
@@ -329,6 +376,7 @@ function renderSingleLabel(
   // 4. أسفل الملصق: السعر وهوية الشركة
   const footerY = oy + 4;
   const priceVal = allowPrice && input.retailPrice ? String(input.retailPrice).trim() : "";
+  let priceWidth = 0;
   if (priceVal && priceVal !== "0") {
     // تنسيق السعر بالأرقام اللاتينية مع د.ع
     const numPrice = Number(priceVal.replace(/[^0-9.]/g, ""));
@@ -337,22 +385,44 @@ function renderSingleLabel(
         ? `${numPrice.toLocaleString("en-US")} د.ع`
         : `${priceVal} د.ع`;
     const priceText = `السعر: ${formattedPrice}`;
+    let priceFontSize = 6.5;
+    while (priceFontSize > 5 && ctx.cairo.widthOfTextAtSize(priceText, priceFontSize) > w - 12) {
+      priceFontSize -= 0.5;
+    }
+    priceWidth = ctx.cairo.widthOfTextAtSize(priceText, priceFontSize);
     // يمين
-    drawAr(pg, ctx.cairo, priceText, ox + w - 6, footerY, 6.5, GRAY_DARK, true);
+    drawAr(pg, ctx.cairo, priceText, ox + w - 6, footerY, priceFontSize, GRAY_DARK, true);
   }
 
-  // يسار أسفل: هوية المؤسسة
-  const companyLabel = CO.sub || "الرؤية العربية";
-  drawAr(
-    pg,
-    ctx.cairo,
-    companyLabel,
-    ox + ctx.cairo.widthOfTextAtSize(companyLabel, 5.8) + 6,
-    footerY,
-    5.8,
-    GRAY_MUTED,
-    false,
-  );
+  // يسار أسفل: هوية المؤسسة (تُختصر أو تُحجب عند ضيق العرض لمنع التصادم الأفقي مع السعر)
+  const fullCompanyLabel = CO.sub || "الرؤية العربية";
+  const shortCompanyLabel = CO.short || "مكتبة العربية";
+  const companyFontSize = 5.8;
+  const minGap = priceWidth > 0 ? 16 : 12;
+  let companyLabel: string | null = fullCompanyLabel;
+  if (priceWidth > 0 && w < 100) {
+    companyLabel = null;
+  } else if (ctx.cairo.widthOfTextAtSize(fullCompanyLabel, companyFontSize) + priceWidth + minGap > w) {
+    if (ctx.cairo.widthOfTextAtSize(shortCompanyLabel, companyFontSize) + priceWidth + minGap <= w) {
+      companyLabel = shortCompanyLabel;
+    } else if (priceWidth > 0) {
+      companyLabel = null;
+    } else {
+      companyLabel = shortCompanyLabel;
+    }
+  }
+  if (companyLabel) {
+    drawAr(
+      pg,
+      ctx.cairo,
+      companyLabel,
+      ox + ctx.cairo.widthOfTextAtSize(companyLabel, companyFontSize) + 6,
+      footerY,
+      companyFontSize,
+      GRAY_MUTED,
+      false,
+    );
+  }
 }
 
 /**

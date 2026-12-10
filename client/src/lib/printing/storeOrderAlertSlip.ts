@@ -274,7 +274,23 @@ export async function renderStoreOrderAlertRaster(
   ctx.font = "900 22px Cairo, sans-serif";
   ctx.fillText(formatAlertItemsCount(d.itemsCount), pad + col3W / 2, valY);
   ctx.fillText(formatAlertDate(d.createdAt), xSplit1 + col2W / 2, valY);
-  ctx.fillText(d.orderNumber, xSplit2 + col1W / 2, valY);
+  const maxOrderW = col1W - 12;
+  let orderFontPx = 22;
+  ctx.font = `900 ${orderFontPx}px Cairo, sans-serif`;
+  while (orderFontPx > 16 && ctx.measureText(d.orderNumber).width > maxOrderW) {
+    orderFontPx -= 1;
+    ctx.font = `900 ${orderFontPx}px Cairo, sans-serif`;
+  }
+  if (ctx.measureText(d.orderNumber).width <= maxOrderW) {
+    ctx.fillText(d.orderNumber, xSplit2 + col1W / 2, valY);
+  } else {
+    let cut = 1;
+    while (cut < d.orderNumber.length && ctx.measureText(d.orderNumber.slice(0, cut + 1)).width <= maxOrderW) {
+      cut += 1;
+    }
+    ctx.fillText(d.orderNumber.slice(0, cut), xSplit2 + col1W / 2, valY - 10);
+    ctx.fillText(d.orderNumber.slice(cut), xSplit2 + col1W / 2, valY + 10);
+  }
   y += tableH + 26;
 
   // ٣) باركود مباشر سريع وفوري وواضح
@@ -338,7 +354,7 @@ export async function printStoreOrderAlertSilent(
   const raster = await renderStoreOrderAlertRaster(d);
   if (!raster) return "hardware_error";
   if (signal?.aborted) return "lease_lost";
-  const bytes = new EscPos().init().raster(raster).feed(2).cut().bytes();
+  const bytes = new EscPos().init().raster(raster).feed(6).cut().bytes();
 
   if (await isServerBridgeEnabled()) {
     if (signal?.aborted) return "lease_lost";

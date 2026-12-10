@@ -17,7 +17,7 @@
  * لا ذرّيٌّ عبر كامل الحدث، لكن **كل خطوة idempotent بذاتها** (dedup بـexternalId/dedupeKey) ⇒
  * إعادة معالجة حدثٍ فشل جزئياً تُكمل بأمان بلا ازدواج (الخطوات المكتملة سلفاً تصير no-op).
  */
-import { and, asc, desc, eq, inArray, isNull, like, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, like, lt, ne, or, sql } from "drizzle-orm";
 import { isDupEntry } from "@shared/errorMap.ar";
 import {
   channelIntegrations,
@@ -413,50 +413,64 @@ async function maybeCaptureCsatReply(params: {
     if (!/^[1-5]$/.test(trimmed)) return;
     const rating = Number(trimmed);
     const db = requireDb();
-    const [prompt] = await db
-      .select({ id: waOutbox.id, createdAt: waOutbox.createdAt })
-      .from(waOutbox)
-      .where(
-        and(
-          eq(waOutbox.conversationId, params.conversationId),
-          like(waOutbox.dedupeKey, "CSAT:%"),
-        ),
-      )
-      .orderBy(desc(waOutbox.id))
-      .limit(1);
-    if (!prompt) return;
+    const customerId = params.customerId;
+    const runTx =
+      typeof (db as { transaction?: unknown }).transaction === "function"
+        ? <T>(fn: (tx: typeof db) => Promise<T>) => db.transaction(fn as never)
+        : <T>(fn: (tx: typeof db) => Promise<T>) => fn(db);
 
-    const surveyMarker = `[WA_CSAT:${prompt.id}]`;
-    const [existing] = await db
-      .select({ id: customerFeedback.id })
-      .from(customerFeedback)
-      .where(
-        and(
-          eq(customerFeedback.customerId, params.customerId),
-          eq(customerFeedback.category, "GENERAL"),
-          like(customerFeedback.comment, `%${surveyMarker}%`),
-        ),
-      )
-      .limit(1);
-    if (existing) return;
+    await runTx(async (tx) => {
+      const promptQuery = tx
+        .select({ id: waOutbox.id, createdAt: waOutbox.createdAt })
+        .from(waOutbox)
+        .where(
+          and(
+            eq(waOutbox.conversationId, params.conversationId),
+            like(waOutbox.dedupeKey, "CSAT:%"),
+          ),
+        )
+        .orderBy(desc(waOutbox.id))
+        .limit(1);
+      const [prompt] = await (typeof promptQuery.for === "function"
+        ? promptQuery.for("update")
+        : promptQuery);
+      if (!prompt) return;
 
-    const [actorUser] = await db
-      .select({ id: users.id })
-      .from(users)
-      .where(eq(users.isActive, true))
-      .orderBy(asc(users.id))
-      .limit(1);
-    if (!actorUser) return;
+      const surveyMarker = `[WA_CSAT:${prompt.id}]`;
+      const existingQuery = tx
+        .select({ id: customerFeedback.id })
+        .from(customerFeedback)
+        .where(
+          and(
+            eq(customerFeedback.customerId, customerId),
+            eq(customerFeedback.category, "GENERAL"),
+            like(customerFeedback.comment, `%${surveyMarker}%`),
+          ),
+        )
+        .limit(1);
+      const [existing] = await (typeof existingQuery.for === "function"
+        ? existingQuery.for("update")
+        : existingQuery);
+      if (existing) return;
 
-    await db.insert(customerFeedback).values({
-      customerId: params.customerId,
-      branchId: params.branchId,
-      rating,
-      category: "GENERAL",
-      sentiment: rating >= 4 ? "POSITIVE" : rating === 3 ? "NEUTRAL" : "NEGATIVE",
-      comment: `رد استبيان CSAT عبر واتساب (${rating}/5) ${surveyMarker}`,
-      issueStatus: rating <= 2 ? "NEW" : rating === 3 ? "IN_PROGRESS" : "RESOLVED",
-      createdBy: Number(actorUser.id),
+      const [actorUser] = await tx
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.isActive, true))
+        .orderBy(asc(users.id))
+        .limit(1);
+      if (!actorUser) return;
+
+      await tx.insert(customerFeedback).values({
+        customerId,
+        branchId: params.branchId,
+        rating,
+        category: "GENERAL",
+        sentiment: rating >= 4 ? "POSITIVE" : rating === 3 ? "NEUTRAL" : "NEGATIVE",
+        comment: `رد استبيان CSAT عبر واتساب (${rating}/5) ${surveyMarker}`,
+        issueStatus: rating <= 2 ? "NEW" : rating === 3 ? "IN_PROGRESS" : "RESOLVED",
+        createdBy: Number(actorUser.id),
+      });
     });
   } catch (e) {
     logger.warn({ err: e instanceof Error ? e.message : String(e) }, "wa-webhook: تعذر تسجيل رد استبيان CSAT");
@@ -698,12 +712,36 @@ export async function persistWaEvent(payload: unknown, integrationId: number | n
   return { id: extractInsertId(res) };
 }
 
-/** يعالج حدثاً واحداً — idempotent (PROCESSED ⇒ خروج فوري). أي استثناء ⇒ الحدث كاملاً FAILED. */
-export async function processWaEvent(eventId: number): Promise<void> {
+function extractAffectedRows(result: unknown): number | undefined {
+  const raw =
+    (result as [{ affectedRows?: number }])?.[0]?.affectedRows ??
+    (result as { affectedRows?: number })?.affectedRows;
+  return typeof raw === "number" ? raw : undefined;
+}
+
+async function claimAndProcessWaEvent(eventId: number): Promise<boolean> {
   const db = requireDb();
   const event = (await db.select().from(waWebhookEvents).where(eq(waWebhookEvents.id, eventId)).limit(1))[0];
-  if (!event) return; // غير موجود — لا يُفترض حدوثه في الاستعمال الطبيعي؛ لا شيء لفعله.
-  if (event.status === "PROCESSED") return;
+  if (!event) return false; // غير موجود — لا يُفترض حدوثه في الاستعمال الطبيعي؛ لا شيء لفعله.
+  if (event.status === "PROCESSED") return false;
+
+  // حجز ذرّي مشروط يمنع معالجة الحدث ذاته بالتوازي بين عاملين أو بين استلام HTTP ونبضة الإعادة.
+  // أثناء التنفيذ يُختم processedAt=NOW() مع بقاء status='PENDING'، ويُصفَّر processedAt عند الفشل.
+  const claimResult = await db
+    .update(waWebhookEvents)
+    .set({ status: "PENDING", processedAt: sql`NOW()` })
+    .where(
+      and(
+        eq(waWebhookEvents.id, eventId),
+        ne(waWebhookEvents.status, "PROCESSED"),
+        or(
+          eq(waWebhookEvents.status, "FAILED"),
+          isNull(waWebhookEvents.processedAt),
+          sql`${waWebhookEvents.processedAt} < DATE_SUB(NOW(), INTERVAL 5 MINUTE)`,
+        ),
+      ),
+    );
+  if (extractAffectedRows(claimResult) === 0) return false;
 
   try {
     const payload = event.payloadJson as WaWebhookPayload;
@@ -736,10 +774,21 @@ export async function processWaEvent(eventId: number): Promise<void> {
     const message = (e instanceof Error ? e.message : String(e)).slice(0, 500);
     await db
       .update(waWebhookEvents)
-      .set({ status: "FAILED", attempts: sql`${waWebhookEvents.attempts} + 1`, lastError: message })
+      .set({
+        status: "FAILED",
+        attempts: sql`${waWebhookEvents.attempts} + 1`,
+        lastError: message,
+        processedAt: null,
+      })
       .where(eq(waWebhookEvents.id, eventId));
     logger.warn({ err: message, eventId }, "wa-webhook: processWaEvent فشلت — الحدث FAILED للإعادة");
   }
+  return true;
+}
+
+/** يعالج حدثاً واحداً — idempotent (PROCESSED ⇒ خروج فوري). أي استثناء ⇒ الحدث كاملاً FAILED. */
+export async function processWaEvent(eventId: number): Promise<void> {
+  await claimAndProcessWaEvent(eventId);
 }
 
 /** يعيد محاولة الأحداث الفاشلة (attempts<5) الأقدم فالأقدم — تُستدعى من نبضة outboxSweeper. */
@@ -756,12 +805,19 @@ export async function retryFailedWaEvents(limit = 10): Promise<{ retried: number
           and(
             eq(waWebhookEvents.status, "PENDING"),
             sql`${waWebhookEvents.receivedAt} < DATE_SUB(NOW(), INTERVAL 5 MINUTE)`,
+            or(
+              isNull(waWebhookEvents.processedAt),
+              sql`${waWebhookEvents.processedAt} < DATE_SUB(NOW(), INTERVAL 5 MINUTE)`,
+            ),
           ),
         ),
       ),
     )
     .orderBy(asc(waWebhookEvents.receivedAt))
     .limit(limit);
-  for (const r of rows) await processWaEvent(Number(r.id));
-  return { retried: rows.length };
+  let retried = 0;
+  for (const r of rows) {
+    if (await claimAndProcessWaEvent(Number(r.id))) retried++;
+  }
+  return { retried };
 }

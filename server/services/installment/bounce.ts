@@ -105,13 +105,13 @@ export async function bounceCheck(
         // فلا يشوّه أيّ Z-report ويسمح بارتداد شيكٍ حُصِّل في وردية مغلقة (الحالة الأشيع).
         assertNonPhysicalOutReceipt({
           classification: "NON_CASH_METHOD", paymentMethod: rec.paymentMethod,
-          cashBucket: "TREASURY", operation: "عكس شيك مرتد",
+          cashBucket: null, operation: "عكس شيك مرتد",
         });
         const compRes = await tx.insert(receipts).values({
           invoiceId: rec.invoiceId ?? null,
           branchId,
           shiftId: null,
-          cashBucket: "TREASURY",
+          cashBucket: null,
           direction: "OUT",
           amount: toDbMoney(amount),
           paymentMethod: rec.paymentMethod,

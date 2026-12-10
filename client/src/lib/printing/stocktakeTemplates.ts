@@ -272,7 +272,7 @@ export function printStocktakeReport(d: StocktakeReportPrintData): void {
   }));
   const adjTotalsStrip = d.adjusted.length
     ? `<div style="display:flex;justify-content:space-between;align-items:center;background:${B.green};color:#fff;
-        border-radius:0 0 4px 4px;padding:2.5mm 3mm;font-size:10px;font-weight:700;margin-top:-4mm;margin-bottom:4mm;">
+        border-radius:0 0 4px 4px;padding:2.5mm 3mm;font-size:10px;font-weight:700;margin-top:0;margin-bottom:4mm;">
         <span>${isOpening ? "قيمة التغيير الافتتاحي بالتكلفة" : "صافي قيمة التسوية (بالتكلفة)"}</span>
         <span><span style="opacity:.85;font-size:9px;">الكمية: <span dir="ltr">${esc(signedInt(d.adjustedNetQty))}</span></span>
           &nbsp;·&nbsp; <span dir="ltr" style="font-size:11px;">${esc(signedMoney(d.adjustedNetValue))}</span></span>

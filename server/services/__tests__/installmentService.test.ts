@@ -604,7 +604,7 @@ describe("bounceCheck", () => {
     expect(orig.status).toBe("COMPLETED");
     expect(orig.direction).toBe("IN");
 
-    // إيصال عكسٍ OUT مكتمل جديد بمرجع BOUNCE-CHK، على الخزينة، بلا وردية (شيفت-محايد).
+    // إيصال عكسٍ OUT مكتمل جديد بمرجع BOUNCE-CHK، غير نقدي (cashBucket = null)، بلا وردية (شيفت-محايد).
     const comp = (
       await db().select().from(s.receipts).where(eq(s.receipts.referenceNumber, `BOUNCE-CHK-${checkLine.id}`))
     )[0];
@@ -612,7 +612,7 @@ describe("bounceCheck", () => {
     expect(comp.direction).toBe("OUT");
     expect(comp.status).toBe("COMPLETED");
     expect(comp.amount).toBe("50000.00");
-    expect(comp.cashBucket).toBe("TREASURY");
+    expect(comp.cashBucket).toBeNull();
     expect(comp.shiftId).toBeNull();
     expect(comp.approvalStatus).toBe("APPROVED");
 

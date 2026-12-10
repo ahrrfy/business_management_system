@@ -33,6 +33,7 @@
 import { readdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 import { assertMonotonicDescent } from "./ratchet-core.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -51,18 +52,68 @@ const ENFORCE_AXES_ARG = process.argv
 // ───────────────────────────── أدوات مشتركة ─────────────────────────────
 
 /**
- * يجرّد التعليقات (سطرية/كتلية/JSX) قبل المطابقة.
- * بسيطٌ عمداً: لا يحلّل السلاسل النصّية — ولو ابتلع تعليقاً داخل نصّ فالاتجاه آمن
- * (تقليلُ الإنذار الكاذب) لا العكس.
+ * يجرّد التعليقات (سطرية/كتلية/JSX) عبر محلّل TypeScript الفعليّ (`ts.createScanner` + `TSX`)
+ * مع الحفاظ على فواصل الأسطر `\n` وعدم ابتلاع السلاسل النصّية مثل `"image/*"`.
  */
 export function stripComments(source) {
-  return source
-    // يمسك تعليقَ JSX المكتمل وحده. «النقطة المروَّضة» (tempered dot) في النمط أدناه تمنع
-    // تجاوزَ أوّل «*/»، فلا يُبتلَع جسمُ دالّةٍ يبدأ بتعليق JSDoc حتى أوّل «*/}» لاحق — وكان
-    // ذلك يطرح شيفرةً حقيقيةً فتعمى الكواشف عن مسندٍ أو إجراءٍ بعد الـJSDoc (false negative).
-    .replace(/\{\s*\/\*(?:(?!\*\/)[\s\S])*?\*\/\s*\}/g, " ")
-    .replace(/\/\*[\s\S]*?\*\//g, " ")
-    .replace(/(^|[^:])\/\/[^\n]*/g, "$1 ");
+  const sf = ts.createSourceFile(
+    "source.tsx",
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX,
+  );
+  const scanner = ts.createScanner(
+    ts.ScriptTarget.Latest,
+    false,
+    ts.LanguageVariant.JSX,
+    source,
+  );
+  const ranges = [];
+  const scanTrivia = (from, to) => {
+    if (to <= from) return;
+    scanner.setTextPos(from);
+    while (true) {
+      const tok = scanner.scan();
+      const start = scanner.getTokenPos();
+      const end = scanner.getTextPos();
+      if (tok === ts.SyntaxKind.EndOfFileToken || start >= to) break;
+      if (
+        tok === ts.SyntaxKind.SingleLineCommentTrivia ||
+        tok === ts.SyntaxKind.MultiLineCommentTrivia
+      ) {
+        ranges.push([start, Math.min(end, to)]);
+      }
+      if (end >= to) break;
+    }
+  };
+  const visit = (node) => {
+    if (ts.isJsxExpression(node) && !node.expression) {
+      scanTrivia(node.getFullStart(), node.getStart(sf));
+      ranges.push([node.getStart(sf), node.getEnd()]);
+      return;
+    }
+    const children = node.getChildren(sf);
+    if (children.length === 0) {
+      scanTrivia(node.getFullStart(), node.getStart(sf));
+      return;
+    }
+    for (const ch of children) visit(ch);
+  };
+  visit(sf);
+  if (ranges.length === 0) return source;
+  ranges.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+  const out = [];
+  let cursor = 0;
+  for (const [s, e] of ranges) {
+    if (s < cursor) continue;
+    if (s > cursor) out.push(source.slice(cursor, s));
+    const newlines = source.slice(s, e).replace(/[^\n]/g, "");
+    out.push(newlines || " ");
+    cursor = e;
+  }
+  if (cursor < source.length) out.push(source.slice(cursor));
+  return out.join("");
 }
 
 const SKIP_DIRS = new Set(["__tests__", "node_modules", "_legacy", "dist", ".git", "coverage"]);
@@ -442,6 +493,13 @@ function runSelfTest({ quiet }) {
   eq("stripper يحفظ الشيفرة بعد JSDoc", /paidAmount - returnedTotal/.test(stripComments(jsdocThenCode)), true);
   eq("الكاشف يرى المسندَ بعد JSDoc", detectOpenBalancePredicate(jsdocThenCode), 1);
 
+  const imageStringThenCode = [
+    'const accept = "image/*";',
+    "const open = total - paidAmount - returnedTotal;",
+    "/* trailing comment */",
+  ].join("\n");
+  eq('الكاشف يرى المسندَ بعد سلسلة "image/*"', detectOpenBalancePredicate(imageStringThenCode), 1);
+
   // parseEnforceAxes
   eq("parseEnforceAxes يقبل محوراً صالحاً", [...parseEnforceAxes("d5")], ["D5"]);
   let rejectedInvalidAxis = false;
@@ -462,106 +520,111 @@ function runSelfTest({ quiet }) {
 
 // ───────────────────────────── التنفيذ ─────────────────────────────
 
-runSelfTest({ quiet: !SELFTEST_ONLY });
-if (SELFTEST_ONLY) process.exit(0);
+const IS_MAIN =
+  Boolean(process.argv[1]) &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
-let enforcedAxes = null;
-try {
-  enforcedAxes = parseEnforceAxes(ENFORCE_AXES_ARG);
-} catch (err) {
-  console.error(`✗ ${err.message}`);
-  process.exit(1);
-}
+if (IS_MAIN) {
+  runSelfTest({ quiet: !SELFTEST_ONLY });
+  if (SELFTEST_ONLY) process.exit(0);
 
-const { current, axisTotals } = collect();
+  let enforcedAxes = null;
+  try {
+    enforcedAxes = parseEnforceAxes(ENFORCE_AXES_ARG);
+  } catch (err) {
+    console.error(`✗ ${err.message}`);
+    process.exit(1);
+  }
 
-if (UPDATE) {
-  const asObj = Object.fromEntries(
-    [...current.entries()].sort(([a], [b]) => a.localeCompare(b)),
-  );
-  writeFileSync(BASELINE_PATH, JSON.stringify(asObj, null, 2) + "\n", "utf8");
-  console.log(`✓ حُدِّث خطّ أساس الاحتكاك: ${current.size} موضعاً مجمَّداً.`);
-  printDashboard(axisTotals, current);
-  process.exit(0);
-}
+  const { current, axisTotals } = collect();
 
-const BASELINE = existsSync(BASELINE_PATH)
-  ? JSON.parse(readFileSync(BASELINE_PATH, "utf8"))
-  : {};
+  if (UPDATE) {
+    const asObj = Object.fromEntries(
+      [...current.entries()].sort(([a], [b]) => a.localeCompare(b)),
+    );
+    writeFileSync(BASELINE_PATH, JSON.stringify(asObj, null, 2) + "\n", "utf8");
+    console.log(`✓ حُدِّث خطّ أساس الاحتكاك: ${current.size} موضعاً مجمَّداً.`);
+    printDashboard(axisTotals, current);
+    process.exit(0);
+  }
 
-const findings = [];
-const enforcedFindings = [];
-const advisoryFindings = [];
-for (const [key, count] of current) {
-  const allowed = BASELINE[key] ?? 0;
-  if (count > allowed) {
-    const [axis, subject] = key.split("::");
-    const line =
-      allowed === 0
-        ? `[${axis}] ${subject}: ${count} (الأساس ٠) ⇒ ${AXIS_LABEL[axis]}`
-        : `[${axis}] ${subject}: ${count} (الأساس ${allowed}، +${count - allowed})`;
-    findings.push(line);
-    if (!enforcedAxes || enforcedAxes.has(axis)) {
-      enforcedFindings.push(line);
-    } else {
-      advisoryFindings.push(line);
+  const BASELINE = existsSync(BASELINE_PATH)
+    ? JSON.parse(readFileSync(BASELINE_PATH, "utf8"))
+    : {};
+
+  const findings = [];
+  const enforcedFindings = [];
+  const advisoryFindings = [];
+  for (const [key, count] of current) {
+    const allowed = BASELINE[key] ?? 0;
+    if (count > allowed) {
+      const [axis, subject] = key.split("::");
+      const line =
+        allowed === 0
+          ? `[${axis}] ${subject}: ${count} (الأساس ٠) ⇒ ${AXIS_LABEL[axis]}`
+          : `[${axis}] ${subject}: ${count} (الأساس ${allowed}، +${count - allowed})`;
+      findings.push(line);
+      if (!enforcedAxes || enforcedAxes.has(axis)) {
+        enforcedFindings.push(line);
+      } else {
+        advisoryFindings.push(line);
+      }
     }
   }
-}
 
-const descent = assertMonotonicDescent({
-  baselinePath: BASELINE_REL,
-  baseline: BASELINE,
-  label: "مقياس الاحتكاك",
-});
+  const descent = assertMonotonicDescent({
+    baselinePath: BASELINE_REL,
+    baseline: BASELINE,
+    label: "مقياس الاحتكاك",
+  });
 
-const stale = Object.keys(BASELINE).filter((k) => !current.has(k));
+  const stale = Object.keys(BASELINE).filter((k) => !current.has(k));
 
-if (REPORT_ONLY) {
-  console.log("مقياس الاحتكاك — تقريرٌ (لا يحجب):");
+  if (REPORT_ONLY) {
+    console.log("مقياس الاحتكاك — تقريرٌ (لا يحجب):");
+    printDashboard(axisTotals, current);
+    if (findings.length > 0) {
+      console.log(`ℹ️  ${findings.length} موضعاً فوق خطّ الأساس:`);
+      for (const f of findings.slice(0, 30)) console.log(`   ${f}`);
+      if (findings.length > 30) console.log(`   … و${findings.length - 30} غيرها`);
+    } else {
+      console.log("✓ لا موضعَ فوق خطّ الأساس.");
+    }
+    process.exit(0);
+  }
+
+  if (!descent.ok) {
+    console.error(descent.message);
+    process.exit(1);
+  }
+
+  if (enforcedFindings.length === 0) {
+    const scopeLabel = enforcedAxes
+      ? ` (المحاور المحروسة بالحجب: ${[...enforcedAxes].join("، ")})`
+      : "";
+    console.log(`✓ مقياس الاحتكاك ضمن خطّ الأساس${scopeLabel} — ${current.size} موضعاً.`);
+    printDashboard(axisTotals, current);
+    if (!descent.skipped) console.log(descent.message);
+    if (advisoryFindings.length > 0) {
+      console.log(
+        `ℹ️  ${advisoryFindings.length} موضعاً فوق خطّ الأساس في المحاور الاسترشادية (تُشدَّد تدريجياً):`,
+      );
+      for (const f of advisoryFindings.slice(0, 15)) console.log(`   ${f}`);
+      if (advisoryFindings.length > 15) console.log(`   … و${advisoryFindings.length - 15} غيرها`);
+    }
+    if (stale.length > 0) {
+      console.log(`ℹ️  ${stale.length} موضعاً نظيفاً يمكن حذفه من ${BASELINE_REL}:`);
+      for (const k of stale.slice(0, 20)) console.log(`   - ${k}`);
+      if (stale.length > 20) console.log(`   … و${stale.length - 20} غيرها`);
+    }
+    process.exit(0);
+  }
+
+  console.error(`✗ الاحتكاك ارتفع — ${enforcedFindings.length} موضعاً محروساً فوق خطّ الأساس:\n`);
+  for (const f of enforcedFindings.slice(0, 40)) console.error(`  ${f}`);
+  if (enforcedFindings.length > 40) console.error(`  … و${enforcedFindings.length - 40} غيرها`);
   printDashboard(axisTotals, current);
-  if (findings.length > 0) {
-    console.log(`ℹ️  ${findings.length} موضعاً فوق خطّ الأساس:`);
-    for (const f of findings.slice(0, 30)) console.log(`   ${f}`);
-    if (findings.length > 30) console.log(`   … و${findings.length - 30} غيرها`);
-  } else {
-    console.log("✓ لا موضعَ فوق خطّ الأساس.");
-  }
-  process.exit(0);
-}
-
-if (!descent.ok) {
-  console.error(descent.message);
-  process.exit(1);
-}
-
-if (enforcedFindings.length === 0) {
-  const scopeLabel = enforcedAxes
-    ? ` (المحاور المحروسة بالحجب: ${[...enforcedAxes].join("، ")})`
-    : "";
-  console.log(`✓ مقياس الاحتكاك ضمن خطّ الأساس${scopeLabel} — ${current.size} موضعاً.`);
-  printDashboard(axisTotals, current);
-  if (!descent.skipped) console.log(descent.message);
-  if (advisoryFindings.length > 0) {
-    console.log(
-      `ℹ️  ${advisoryFindings.length} موضعاً فوق خطّ الأساس في المحاور الاسترشادية (تُشدَّد تدريجياً):`,
-    );
-    for (const f of advisoryFindings.slice(0, 15)) console.log(`   ${f}`);
-    if (advisoryFindings.length > 15) console.log(`   … و${advisoryFindings.length - 15} غيرها`);
-  }
-  if (stale.length > 0) {
-    console.log(`ℹ️  ${stale.length} موضعاً نظيفاً يمكن حذفه من ${BASELINE_REL}:`);
-    for (const k of stale.slice(0, 20)) console.log(`   - ${k}`);
-    if (stale.length > 20) console.log(`   … و${stale.length - 20} غيرها`);
-  }
-  process.exit(0);
-}
-
-console.error(`✗ الاحتكاك ارتفع — ${enforcedFindings.length} موضعاً محروساً فوق خطّ الأساس:\n`);
-for (const f of enforcedFindings.slice(0, 40)) console.error(`  ${f}`);
-if (enforcedFindings.length > 40) console.error(`  … و${enforcedFindings.length - 40} غيرها`);
-printDashboard(axisTotals, current);
-console.error(`
+  console.error(`
 القاعدة: هذه المحاور الثمانية تنزل ولا تصعد. لكلٍّ منها علاجٌ مُعرَّفٌ في خطة v2:
 
   D1 ⇒ صفٌّ واحد = معنًى واحد؛ حالةٌ مخزَّنةٌ واحدة وما عداها طوابعُ زمنية.
@@ -576,4 +639,5 @@ console.error(`
 خطّ الأساس (تنازليّ — لا يُرفَع): ${BASELINE_REL}
 التحديث بعد الترحيل: node scripts/check-friction.mjs --update-baseline
 `);
-process.exit(1);
+  process.exit(1);
+}

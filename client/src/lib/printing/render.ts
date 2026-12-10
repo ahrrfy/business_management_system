@@ -22,7 +22,7 @@ export interface PrintDoc {
   rows?: string[][];
   /** بديلٌ منظّم لجدول الصفوف حين يحتاج البند أكثر من سطر بصريّ واحد. */
   itemBlocks?: PrintItemBlock[];
-  totals?: { label: string; value: string }[];
+  totals?: { label: string; value: string; emphasize?: boolean }[];
   footer?: string;
   /** مجموعة باركود/QR اختيارية — تُضمَّن في نهاية الإيصال */
   barcodeSet?: BarcodeSet;
@@ -254,24 +254,27 @@ export async function docToHtml(doc: PrintDoc): Promise<string> {
   const totals = doc.totals?.length
     ? `<table class="receipt-grid" style="margin:4px 0">
         <tbody>
-          ${doc.totals.map((t, idx, arr) => {
-            const isLast = idx === arr.length - 1;
-            const isTafqit = t.label.includes("كتابة") || t.label.trim() === "فقط" || t.label.includes("تفقيط");
-            if (isTafqit) {
-              return `<tr>
-                <td colspan="2" style="text-align:center;font-weight:900;font-size:10.5px;padding:3px;border:1px solid #000">${esc(t.value)}</td>
+          ${(() => {
+            const hasExplicitEmphasis = doc.totals.some((item) => item.emphasize === true);
+            return doc.totals.map((t, idx, arr) => {
+              const isEmphasized = hasExplicitEmphasis ? t.emphasize === true : idx === arr.length - 1;
+              const isTafqit = t.label.includes("كتابة") || t.label.trim() === "فقط" || t.label.includes("تفقيط");
+              if (isTafqit) {
+                return `<tr>
+                  <td colspan="2" style="text-align:center;font-weight:900;font-size:10.5px;padding:3px;border:1px solid #000">${esc(t.value)}</td>
+                </tr>`;
+              }
+              const isPayment = /طريقة الدفع|طريقة الصرف|طريقة الاسترداد|الطريقة/.test(t.label);
+              const isCardVal = isPayment && isCardPaymentMethod(t.value);
+              const renderedVal = isCardVal
+                ? formatPaymentMethodPrintHtml(t.value, esc, { heightPx: 14 })
+                : esc(t.value);
+              return `<tr style="${isEmphasized ? "background:#000;color:#fff;font-weight:900" : ""}">
+                <td style="width:55%;padding:3px;font-weight:900;border:1px solid #000">${esc(t.label)}</td>
+                <td style="width:45%;text-align:left;direction:${isCardVal ? "rtl" : "ltr"};font-variant-numeric:tabular-nums;font-weight:900;padding:3px;white-space:nowrap;border:1px solid #000;font-size:${isEmphasized ? "13.5px" : "11.5px"}">${renderedVal}</td>
               </tr>`;
-            }
-            const isPayment = /طريقة الدفع|طريقة الصرف|طريقة الاسترداد|الطريقة/.test(t.label);
-            const isCardVal = isPayment && isCardPaymentMethod(t.value);
-            const renderedVal = isCardVal
-              ? formatPaymentMethodPrintHtml(t.value, esc, { heightPx: 14 })
-              : esc(t.value);
-            return `<tr style="${isLast ? "background:#000;color:#fff;font-weight:900" : ""}">
-              <td style="width:55%;padding:3px;font-weight:900;border:1px solid #000">${esc(t.label)}</td>
-              <td style="width:45%;text-align:left;direction:${isCardVal ? "rtl" : "ltr"};font-variant-numeric:tabular-nums;font-weight:900;padding:3px;white-space:nowrap;border:1px solid #000;font-size:${isLast ? "13.5px" : "11.5px"}">${renderedVal}</td>
-            </tr>`;
-          }).join("")}
+            }).join("");
+          })()}
         </tbody>
       </table>`
     : "";
@@ -351,12 +354,32 @@ const ITEM_DETAIL_LINE = 32;
 const FOOTER_FONT = "600 26px Cairo, sans-serif";
 const FOOTER_LINE = 34;
 
+async function ensureFonts(): Promise<void> {
+  try {
+    const fonts = (document as Document & { fonts?: FontFaceSet }).fonts;
+    if (!fonts || typeof fonts.load !== "function") return;
+    const sample = "مكتبة العربية للطباعة 0123 IQD";
+    await Promise.all(
+      [
+        "600 26px Cairo",
+        "700 28px Cairo",
+        "800 30px Cairo",
+        "900 38px Cairo",
+        "900 44px Cairo",
+      ].map((f) => Promise.resolve(fonts.load(f, sample)).catch(() => undefined)),
+    );
+  } catch {
+    /* تدهور سلس — يُرسم بالخط المتاح */
+  }
+}
+
 /**
  * رسم المستند على Canvas وتحويله إلى نقطية ESC/POS.
  * async: تحتاج لتحميل صور QR وCode128 على Canvas.
  */
 export async function docToRaster(doc: PrintDoc, widthPx = 576): Promise<Raster | null> {
   if (typeof document === "undefined") return null;
+  await ensureFonts();
   const canvas = document.createElement("canvas");
   canvas.width = widthPx;
   let ctx = canvas.getContext("2d");
@@ -421,6 +444,7 @@ export async function docToRaster(doc: PrintDoc, widthPx = 576): Promise<Raster 
     // them: every monetary digit must survive the ESC/POS raster path.
     total: measured(ITEM_DETAIL_FONT, item.total, lastColumnWidth),
   }));
+  const hasExplicitTotalEmphasis = (doc.totals ?? []).some((t) => t.emphasize === true);
   const totalLayouts = (doc.totals ?? []).map((total, index, all) => {
     const isTafqit = total.label.includes("كتابة") || total.label.trim() === "فقط" || total.label.includes("تفقيط");
     if (isTafqit) {
@@ -428,20 +452,35 @@ export async function docToRaster(doc: PrintDoc, widthPx = 576): Promise<Raster 
       const lineHeight = 32;
       return {
         isTafqit: true,
-        font,
+        labelFont: font,
+        valueFont: font,
         lineHeight,
         label: [] as string[],
         value: measured(font, total.value, contentWidth, 3),
       };
     }
-    const font = index === all.length - 1 ? "900 44px Cairo, sans-serif" : HEADER_FONT;
-    const lineHeight = index === all.length - 1 ? 48 : HEADER_LINE;
+    const isEmphasized = hasExplicitTotalEmphasis ? total.emphasize === true : index === all.length - 1;
+    const labelFont = isEmphasized ? "900 44px Cairo, sans-serif" : HEADER_FONT;
+    const weight = isEmphasized ? 900 : 800;
+    let valuePx = isEmphasized ? 44 : 30;
+    let valueFont = `${weight} ${valuePx}px Cairo, sans-serif`;
+    const rawValue = String(total.value ?? "").trim();
+    if (rawValue) {
+      ctx!.font = valueFont;
+      while (valuePx > 18 && ctx!.measureText(rawValue).width > lastColumnWidth) {
+        valuePx -= 1;
+        valueFont = `${weight} ${valuePx}px Cairo, sans-serif`;
+        ctx!.font = valueFont;
+      }
+    }
+    const lineHeight = isEmphasized ? 48 : HEADER_LINE;
     return {
       isTafqit: false,
-      font,
+      labelFont,
+      valueFont,
       lineHeight,
-      label: measured(font, total.label, firstColumnWidth, 2),
-      value: measured(font, total.value, lastColumnWidth, 2),
+      label: measured(labelFont, total.label, firstColumnWidth, 2),
+      value: measured(valueFont, total.value, lastColumnWidth),
     };
   });
   const footerLines = doc.footer ? measured(FOOTER_FONT, doc.footer, contentWidth) : [];
@@ -506,14 +545,13 @@ export async function docToRaster(doc: PrintDoc, widthPx = 576): Promise<Raster 
       ctx!.fillText(line, x, y);
     }
   };
-  const drawColumns = (first: string[], last: string[], font: string, lineHeight: number) => {
-    ctx!.font = font;
+  const drawColumns = (first: string[], last: string[], font: string, lineHeight: number, lastFont = font) => {
     ctx!.fillStyle = "#000";
     const count = Math.max(first.length, last.length, 1);
     for (let index = 0; index < count; index += 1) {
       y += lineHeight;
-      if (first[index]) { ctx!.textAlign = "right"; ctx!.fillText(first[index], right, y); }
-      if (last[index]) { ctx!.textAlign = "left"; ctx!.fillText(last[index], left, y); }
+      if (first[index]) { ctx!.font = font; ctx!.textAlign = "right"; ctx!.fillText(first[index], right, y); }
+      if (last[index]) { ctx!.font = lastFont; ctx!.textAlign = "left"; ctx!.fillText(last[index], left, y); }
     }
   };
   const drawTableRow = (cells: string[][], font: string, lineHeight: number) => {
@@ -577,9 +615,9 @@ export async function docToRaster(doc: PrintDoc, widthPx = 576): Promise<Raster 
   }
   for (const total of totalLayouts) {
     if (total.isTafqit) {
-      drawLines(total.value, total.font, total.lineHeight, widthPx / 2, "center");
+      drawLines(total.value, total.valueFont, total.lineHeight, widthPx / 2, "center");
     } else {
-      drawColumns(total.label, total.value, total.font, total.lineHeight);
+      drawColumns(total.label, total.value, total.labelFont, total.lineHeight, total.valueFont);
     }
     y += 4;
   }

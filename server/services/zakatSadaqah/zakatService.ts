@@ -401,9 +401,19 @@ export async function readLiveZakatSnapshot(
   );
   const [cashInTransitRow] = rowsOf(
     await db.execute(sql`
-      SELECT CAST(COALESCE(SUM(amount), 0) AS CHAR) AS val
-      FROM cashTransfers
-      WHERE cashTransferStatus = 'IN_TRANSIT'
+      SELECT CAST(COALESCE(SUM(t.amount), 0) AS CHAR) AS val
+      FROM cashTransfers t
+      LEFT JOIN receipts sent ON sent.id = t.sentReceiptId
+      WHERE t.cashTransferStatus = 'IN_TRANSIT'
+        AND (
+          t.sentReceiptId IS NULL
+          OR (
+            sent.id IS NOT NULL
+            AND sent.cashBucket = 'TREASURY'
+            AND sent.receiptStatus ${MATERIALIZED_RECEIPT_STATUS_SQL}
+            AND sent.receiptApprovalStatus = 'APPROVED'
+          )
+        )
     `),
   );
   const [foreignCashUsdRow] = activeCycleId

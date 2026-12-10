@@ -79,7 +79,7 @@ export function POSUnconfirmedSaleBanner({
                 opacity: isReplaying ? 0.6 : 1,
               }}
             >
-              إعادة إرسال البيع بنفس المعرف
+              تأكيد البيع (إعادة المحاولة)
             </button>
           )}
           <button
@@ -99,7 +99,7 @@ export function POSUnconfirmedSaleBanner({
               opacity: isReplaying ? 0.6 : 1,
             }}
           >
-            تسييج وإلغاء الطلب غير الملتزم خادمياً
+            إلغاء المحاولة المعلقة وفتح سلة جديدة
           </button>
         </div>
       )}

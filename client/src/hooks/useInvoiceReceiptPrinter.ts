@@ -1,6 +1,10 @@
 import { useEffect, useRef } from "react";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { getMeta, setMeta } from "@/lib/offline/db";
+import {
+  resolveOfflinePermSnapshot,
+  type OfflineEffectivePermSnapshotV4,
+} from "@/lib/offline/pinLock";
 import { printReceipt, type PrintResult, type ReceiptBrowserData } from "@/lib/printing/print";
 import { releaseReservedPrintWindow } from "@/lib/printing/brand";
 import { beginInvoicePrintAttempt, completeInvoicePrintAttempt, type InvoicePrintPurpose } from "@/lib/printing/invoicePrintAttempt";
@@ -16,6 +20,19 @@ function fallbackInvoicePrintMutation() {
     mutate: () => {},
     mutateAsync: async () => ({} as never),
   };
+}
+
+export function isTemporaryOfflineReceiptSnapshotAllowed(
+  snap: OfflineEffectivePermSnapshotV4 | null,
+  path: "invoicePrinting.requestPrint" | "invoicePrinting.requestReprint",
+): boolean {
+  if (!snap) return false;
+  if (snap.isOwner) return true;
+  if (hasOperationPolicy(snap)) {
+    if (!snap.resolvedOperationPolicy) return false;
+    return operationDecision(snap, path).allowed;
+  }
+  return operationDecision(snap, path).allowed;
 }
 
 export function useInvoiceReceiptPrinter(
@@ -63,20 +80,28 @@ export function useInvoiceReceiptPrinter(
         const path = reprint
           ? "invoicePrinting.requestReprint"
           : "invoicePrinting.requestPrint";
-        let legacyOfflineSession = false;
-        if (!user) {
+        let offlineAuthorized = false;
+        if (!user && typeof offlineUserId === "number" && offlineUserId > 0) {
           try {
-            const saved = JSON.parse(
-              (await getMeta("invoicePrintPolicyMode")) ?? "null",
-            ) as { userId?: number; canonical?: boolean } | null;
-            legacyOfflineSession =
-              saved?.canonical === false && saved.userId === offlineUserId;
+            const permSnap = await resolveOfflinePermSnapshot(offlineUserId);
+            if (permSnap) {
+              offlineAuthorized = isTemporaryOfflineReceiptSnapshotAllowed(
+                permSnap,
+                path,
+              );
+            } else {
+              const saved = JSON.parse(
+                (await getMeta("invoicePrintPolicyMode")) ?? "null",
+              ) as { userId?: number; canonical?: boolean } | null;
+              offlineAuthorized =
+                saved?.canonical === false && saved.userId === offlineUserId;
+            }
           } catch {
             /* No verified policy mode: fail closed. */
           }
         }
         if (
-          (!user && !legacyOfflineSession) ||
+          (!user && !offlineAuthorized) ||
           (user &&
             !user.isOwner &&
             hasOperationPolicy(user) &&

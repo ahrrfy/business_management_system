@@ -625,7 +625,7 @@ export function printARAging(d: ARAgingPrintData): void {
     ? round2(D(t.unbucketed)).toFixed(2)
     : round2(D(t.currentBalance).minus(D(t.unpaidTotal))).toFixed(2);
   const totalsRow = `<div style="display:flex;background:${B.green};color:#fff;border-radius:0 0 4px 4px;
-    padding:2.5mm 3mm;font-size:10px;font-weight:700;margin-top:-4mm;margin-bottom:4mm;">
+    padding:2.5mm 3mm;font-size:10px;font-weight:700;margin-top:0;margin-bottom:4mm;">
     <span style="flex:1;">الإجمالي</span>
     <span style="width:17mm;text-align:left;">${fmt(t.d0_30)}</span>
     <span style="width:17mm;text-align:left;">${fmt(t.d31_60)}</span>
@@ -697,7 +697,7 @@ export function printAPAging(d: APAgingPrintData): void {
     ? round2(D(t.unbucketed)).toFixed(2)
     : round2(D(t.currentBalance).minus(D(t.unpaidTotal))).toFixed(2);
   const totalsRow = `<div style="display:flex;background:#DC2626;color:#fff;border-radius:0 0 4px 4px;
-    padding:2.5mm 3mm;font-size:10px;font-weight:700;margin-top:-4mm;margin-bottom:4mm;">
+    padding:2.5mm 3mm;font-size:10px;font-weight:700;margin-top:0;margin-bottom:4mm;">
     <span style="flex:1;">الإجمالي</span>
     <span style="width:17mm;text-align:left;">${fmt(t.d0_30)}</span>
     <span style="width:17mm;text-align:left;">${fmt(t.d31_60)}</span>

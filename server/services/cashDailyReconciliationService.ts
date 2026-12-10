@@ -565,6 +565,31 @@ async function buildDailyCashEvidencePairTx(
         AND reversalEntryCount.createdAt < ${endExclusive}
     ) = 1
   `;
+  const unmaterializedTransferAtCutoff = sql`
+    sent.id IS NOT NULL
+    AND sent.branchId = t.fromBranchId
+    AND sent.direction = 'OUT'
+    AND sent.paymentMethod = 'CASH'
+    AND sent.cashBucket IS NULL
+    AND sent.amount = t.amount
+    AND sent.receiptStatus IN ('PENDING', 'FAILED', 'CANCELLED')
+    AND sent.receiptApprovalStatus IN ('PENDING_APPROVAL', 'REJECTED')
+    AND t.cashTransferStatus IN ('IN_TRANSIT', 'CANCELLED')
+    AND (
+      t.cashTransferStatus = 'CANCELLED'
+      OR (
+        sent.receiptStatus = 'PENDING'
+        AND sent.receiptApprovalStatus = 'PENDING_APPROVAL'
+      )
+    )
+    AND t.receivedReceiptId IS NULL
+    AND t.reversalReceiptId IS NULL
+    AND NOT EXISTS (
+      SELECT 1
+      FROM accountingEntries unmatSentEntry
+      WHERE unmatSentEntry.receiptId = sent.id
+    )
+  `;
   const interbranchTransitCount = countFromResult(await tx.execute(sql`
     SELECT COUNT(*) AS count
     FROM cashTransfers t
@@ -587,6 +612,7 @@ async function buildDailyCashEvidencePairTx(
           AND sent.cashEventAt < ${endExclusive}
         )
       )
+      AND NOT COALESCE((${unmaterializedTransferAtCutoff}), 0)
       AND NOT COALESCE((
         sent.id IS NOT NULL
         AND sent.branchId = t.fromBranchId

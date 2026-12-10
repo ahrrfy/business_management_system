@@ -10,6 +10,7 @@
 //   • المفتاح الخاص VAPID_PRIVATE_KEY لا يخرج من الخادم أبداً. غيابه ⇒ الخدمة معطَّلة صراحةً.
 //   • محتوى الإشعار يحوي أعداداً فقط (aggregate) — لا أسماء/أرقام هواتف عملاء (يظهر في شريط الإشعارات).
 //   • Subscription tokens نفسها من browser push service — endpoint وحده ليس هوية (يحتاج VAPID للتوقيع).
+import { isIP } from "node:net";
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
 import webpush, {
@@ -159,6 +160,78 @@ export interface SubscribeInput {
   userAgent?: string | null;
 }
 
+function invalidWebPushEndpointError(): TRPCError {
+  return new TRPCError({
+    code: "BAD_REQUEST",
+    message: appErrorMessage({
+      what: "عنوان نقطة اشعارات الويب غير مسموح",
+      why: "يجب ان يكون رابط الاشتراك عبر HTTPS ومن مزود اشعارات متصفح رسمي معتمد بدون منافذ او بيانات مصادقة مضمنة",
+      doThis: "اعد تفعيل الاشعارات من متصفح رسمي مدعوم وحاول مجددا",
+    }),
+  });
+}
+
+function hasValidSubdomain(host: string, baseDomain: string): boolean {
+  if (!host.endsWith(`.${baseDomain}`)) return false;
+  const prefix = host.slice(0, -(baseDomain.length + 1));
+  return prefix.length > 0 && !prefix.startsWith(".") && !prefix.endsWith(".");
+}
+
+function isAllowedWebPushProviderHost(host: string): boolean {
+  return (
+    host === "fcm.googleapis.com" ||
+    hasValidSubdomain(host, "fcm.googleapis.com") ||
+    host === "android.googleapis.com" ||
+    hasValidSubdomain(host, "push.services.mozilla.com") ||
+    hasValidSubdomain(host, "push.apple.com") ||
+    hasValidSubdomain(host, "notify.windows.com") ||
+    hasValidSubdomain(host, "push.samsungosp.com")
+  );
+}
+
+/**
+ * يتحقّق من سلامة رابط WebPush لمنع SSRF الأعمى:
+ * يقبل HTTPS فقط على المنفذ الافتراضي وبلا بيانات اعتماد، ويحصر النطاقات بمزوّدي WebPush القياسيين.
+ */
+export function assertSafeWebPushEndpoint(rawUrl: string): string {
+  if (typeof rawUrl !== "string") throw invalidWebPushEndpointError();
+  const trimmed = rawUrl.trim();
+  if (!trimmed || /[\r\n\t\0]/.test(trimmed)) {
+    throw invalidWebPushEndpointError();
+  }
+  let u: URL;
+  try {
+    u = new URL(trimmed);
+  } catch {
+    throw invalidWebPushEndpointError();
+  }
+  if (u.protocol !== "https:") throw invalidWebPushEndpointError();
+  if (u.username !== "" || u.password !== "") throw invalidWebPushEndpointError();
+  if (u.port !== "" && u.port !== "443") throw invalidWebPushEndpointError();
+
+  const host = u.hostname.toLowerCase();
+  if (
+    !host ||
+    host.endsWith(".") ||
+    host.includes("..") ||
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal") ||
+    host.includes("[") ||
+    host.includes("]") ||
+    host.includes(":") ||
+    /^\d+\.\d+\.\d+\.\d+$/.test(host) ||
+    /^\d+$/.test(host) ||
+    isIP(host) !== 0 ||
+    !isAllowedWebPushProviderHost(host)
+  ) {
+    throw invalidWebPushEndpointError();
+  }
+
+  return u.toString();
+}
+
 /** UPSERT اشتراك — بحماية hijack (تدقيق ٥/٧):
  *  - endpoint موجودة **لنفس المستخدم** ⇒ حدّث المفاتيح/UA وأعِد التفعيل إن كانت مُبطَلة.
  *  - endpoint موجودة **لمستخدم آخر** ⇒ CONFLICT (حظر خطف الاشتراك: المهاجم يستطيع
@@ -180,12 +253,13 @@ export async function subscribeUserToPush(
       }),
     });
   }
+  const safeEndpoint = assertSafeWebPushEndpoint(input.endpoint);
   const db = requireDb();
   const userAgent = input.userAgent ?? null;
   return db.transaction(async (tx) => {
     await tx.execute(sql`
       INSERT INTO pushSubscriptions (userId, endpoint, p256dh, auth, userAgent, revokedAt)
-      VALUES (${userId}, ${input.endpoint}, ${input.p256dh}, ${input.auth}, ${userAgent}, NULL)
+      VALUES (${userId}, ${safeEndpoint}, ${input.p256dh}, ${input.auth}, ${userAgent}, NULL)
       ON DUPLICATE KEY UPDATE
         p256dh = IF(userId = VALUES(userId), VALUES(p256dh), p256dh),
         auth = IF(userId = VALUES(userId), VALUES(auth), auth),
@@ -195,7 +269,7 @@ export async function subscribeUserToPush(
     const [saved] = await tx
       .select({ id: pushSubscriptions.id, userId: pushSubscriptions.userId })
       .from(pushSubscriptions)
-      .where(eq(pushSubscriptions.endpoint, input.endpoint))
+      .where(eq(pushSubscriptions.endpoint, safeEndpoint))
       .for("update")
       .limit(1);
     if (!saved || saved.userId !== userId) {
@@ -328,8 +402,24 @@ export async function sendPushToUser(
   // اشتراك واحد لا يُبطئ البقيّة، ونحسب نفس العدّادات الثلاثة من نتائج التسويات.
   const settled = await Promise.allSettled(
     subs.map(async (s) => {
+      let safeEndpoint: string;
+      try {
+        safeEndpoint = assertSafeWebPushEndpoint(s.endpoint);
+      } catch {
+        // اشتراك قديم مخزّن برابط غير آمن: نُبطله فوراً دون إرسال خارجي ودون إسقاط الكنّاس.
+        await unsubscribeByEndpoint(s.endpoint);
+        await db.insert(pushNotificationLog).values({
+          userId,
+          kind: payload.kind,
+          payload: body,
+          status: "FAILED_GONE",
+          statusCode: null,
+          errorMessage: "UNSAFE_ENDPOINT_BLOCKED",
+        });
+        return { outcome: "FAILED_GONE" as const, subscriptionId: Number(s.id) };
+      }
       const subscription: WebPushSubscription = {
-        endpoint: s.endpoint,
+        endpoint: safeEndpoint,
         keys: { p256dh: s.p256dh, auth: s.auth },
       };
       let record: SendResultRecord;

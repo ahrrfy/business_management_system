@@ -1,6 +1,6 @@
 // مطابقة أرصدة: رصيدنا الدفتري (حتى تاريخ قطع اختياري) مقابل رصيد كشف الصيرفة الخارجي — قراءة فقط.
 import Decimal from "decimal.js";
-import { and, desc, eq, gte, lte, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { exchangeHouses, exchangeTransactions } from "../../../drizzle/schema";
 import { getDb } from "../../db";
 import { money, round2, toDbMoney } from "../money";
@@ -29,23 +29,57 @@ export async function reconcileExchange(input: ReconcileInput) {
     const cutoff = new Date(`${input.asOfDate}T23:59:59.999+03:00`);
     const effectiveAtExpr = sql<Date>`COALESCE(${exchangeTransactions.executedAt}, ${exchangeTransactions.createdAt})`;
     const effectiveSeqExpr = sql<number>`COALESCE(${exchangeTransactions.executionSeq}, ${exchangeTransactions.id})`;
-    // الرصيد حتى تاريخ القطع = لقطة آخر عملية نشطة ≤ القطع (balanceAfter).
-    const asOfTxn = (
-      await db
-        .select()
-        .from(exchangeTransactions)
-        .where(
-          and(
-            eq(exchangeTransactions.exchangeHouseId, input.exchangeHouseId),
-            eq(exchangeTransactions.status, "ACTIVE"),
-            sql`${effectiveAtExpr} <= ${cutoff}`,
-          ),
-        )
-        .orderBy(sql`${effectiveSeqExpr} DESC`, desc(exchangeTransactions.id))
-        .limit(1)
-    )[0];
-    ourIqd = asOfTxn ? money(asOfTxn.balanceIqdAfter) : new Decimal(0);
-    ourUsd = asOfTxn ? money(asOfTxn.balanceUsdAfter) : new Decimal(0);
+    // الرصيد حتى تاريخ القطع = مجموع كل العمليات النشطة ≤ القطع (يتفادى انحراف balanceAfter عند عكس حركة سابقة).
+    const asOfTxns = await db
+      .select({
+        type: exchangeTransactions.type,
+        currency: exchangeTransactions.currency,
+        iqdAmount: exchangeTransactions.iqdAmount,
+        usdAmount: exchangeTransactions.usdAmount,
+        commission: exchangeTransactions.commission,
+        commissionIqd: exchangeTransactions.commissionIqd,
+      })
+      .from(exchangeTransactions)
+      .where(
+        and(
+          eq(exchangeTransactions.exchangeHouseId, input.exchangeHouseId),
+          eq(exchangeTransactions.status, "ACTIVE"),
+          sql`${effectiveAtExpr} <= ${cutoff}`,
+        ),
+      )
+      .orderBy(sql`${effectiveSeqExpr} ASC`, exchangeTransactions.id);
+    let expectedIqd = new Decimal(0);
+    let expectedUsd = new Decimal(0);
+    for (const t of asOfTxns) {
+      const iqdAmt = money(t.iqdAmount);
+      const usdAmt = money(t.usdAmount);
+      const comm = money(t.commission);
+      const commIqd = money(t.commissionIqd);
+      switch (t.type) {
+        case "OPENING":
+          expectedIqd = expectedIqd.plus(iqdAmt);
+          if (!usdAmt.isZero()) expectedUsd = expectedUsd.plus(usdAmt);
+          break;
+        case "DEPOSIT":
+          if (t.currency === "USD") expectedUsd = expectedUsd.plus(usdAmt);
+          else expectedIqd = expectedIqd.plus(iqdAmt);
+          break;
+        case "WITHDRAW":
+          if (t.currency === "USD") expectedUsd = expectedUsd.minus(usdAmt);
+          else expectedIqd = expectedIqd.minus(iqdAmt);
+          break;
+        case "FX_BUY":
+          expectedUsd = expectedUsd.minus(usdAmt);
+          break;
+        case "SETTLE":
+          if (t.currency === "USD")
+            expectedUsd = expectedUsd.minus(usdAmt).minus(comm);
+          else expectedIqd = expectedIqd.minus(iqdAmt.plus(commIqd));
+          break;
+      }
+    }
+    ourIqd = round2(expectedIqd);
+    ourUsd = round2(expectedUsd);
 
     // البنود المعلّقة = عمليات نشطة بعد تاريخ القطع (تفسّر فروق التوقيت — لا تُسوّى).
     const afterStart = new Date(`${input.asOfDate}T00:00:00.000+03:00`);
