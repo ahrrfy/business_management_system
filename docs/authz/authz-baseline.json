@@ -132,7 +132,6 @@
     "systemRouter.getOpeningMode@server/routers/systemRouter.ts",
     "systemRouter.getOpeningProgress@server/routers/systemRouter.ts",
     "systemRouter.getTaxSettings@server/routers/systemRouter.ts",
-    "systemRouter.resetSystem@server/routers/systemRouter.ts",
     "systemRouter.updateOpeningMode@server/routers/systemRouter.ts",
     "systemRouter.updateTaxSettings@server/routers/systemRouter.ts",
     "treasuryRouter.acceptHandoverReceipt@server/routers/treasuryRouter.ts",

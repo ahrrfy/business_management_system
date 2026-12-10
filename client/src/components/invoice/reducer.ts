@@ -3,7 +3,19 @@
  * Mirrors `_design-bundle/project/invoice-app.jsx#invoiceReducer` with TS types.
  */
 import { baghdadTodayYmd } from "@shared/hr";
-import { INVOICE_TYPES, type InvoiceAction, type InvoiceState, type InvoiceType } from "./types";
+import { serializeRecipeSelectionsKey } from "@shared/recipeVariantSelection";
+import { INVOICE_TYPES, type InvoiceAction, type InvoiceLine, type InvoiceState, type InvoiceType } from "./types";
+
+function canMergeInvoiceLines(left: InvoiceLine, right: InvoiceLine): boolean {
+  return (
+    !left.digital &&
+    !right.digital &&
+    left.productUnitId === right.productUnitId &&
+    Boolean(left.isGift) === Boolean(right.isGift) &&
+    serializeRecipeSelectionsKey(left.recipeSelections) ===
+      serializeRecipeSelectionsKey(right.recipeSelections)
+  );
+}
 
 function generateInvoiceNumber(prefix: string): string {
   const d = new Date();
@@ -181,8 +193,8 @@ export function invoiceReducer(state: InvoiceState, action: InvoiceAction): Invo
       if (action.item.digital) {
         return { ...state, items: [...state.items, { ...action.item, qty: 1 }] };
       }
-      const existing = state.items.findIndex(
-        (i) => !i.digital && i.productUnitId === action.item.productUnitId,
+      const existing = state.items.findIndex((i) =>
+        canMergeInvoiceLines(i, action.item),
       );
       if (existing >= 0) {
         const items = [...state.items];
@@ -200,9 +212,7 @@ export function invoiceReducer(state: InvoiceState, action: InvoiceAction): Invo
           items.push({ ...newItem, qty: 1 });
           continue;
         }
-        const ix = items.findIndex(
-          (i) => !i.digital && i.productUnitId === newItem.productUnitId,
-        );
+        const ix = items.findIndex((i) => canMergeInvoiceLines(i, newItem));
         if (ix >= 0) items[ix] = { ...items[ix], qty: items[ix].qty + newItem.qty };
         else items.push(newItem);
       }

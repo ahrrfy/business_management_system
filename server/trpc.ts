@@ -543,12 +543,17 @@ export function requireModule(moduleKey: string, minLevel: AccessLevel) {
       moduleKey === "treasury" &&
       minLevel === "READ" &&
       (path === "refundRails.preflight" || path === "preflight");
-    if (
-      canonicalOperationAllowed(
-        ctx.user,
-        isRefundRailPreflight ? "refundRails.preflight" : path,
-      )
-    ) {
+    const isCustomizableRecipeLineOptions =
+      moduleKey === "products" &&
+      minLevel === "READ" &&
+      (path === "production.recipes.customizableLineOptions" ||
+        path === "recipes.customizableLineOptions");
+    const canonicalPath = isRefundRailPreflight
+      ? "refundRails.preflight"
+      : isCustomizableRecipeLineOptions
+        ? "production.recipes.customizableLineOptions"
+        : path;
+    if (canonicalOperationAllowed(ctx.user, canonicalPath)) {
       assertSessionSecurityReady(ctx.user, path);
       return next({ ctx: { ...ctx, user: ctx.user } });
     }
@@ -559,9 +564,16 @@ export function requireModule(moduleKey: string, minLevel: AccessLevel) {
     const override = (ctx.user as any).permissionsOverride as Record<string, AccessLevel> | null;
     const map = resolvePermissions(ctx.user.role as RoleKey, override);
     const level = map[moduleKey] ?? "NONE";
+    const stationCatalogReadAllowed =
+      isCustomizableRecipeLineOptions &&
+      (["workorders", "pos", "sales"] as const).some((stationKey) => {
+        const stationLevel = map[stationKey] ?? "NONE";
+        return stationLevel === "FULL" || stationLevel === "READ";
+      });
     const allowed =
       level === "FULL" ||
       (minLevel === "READ" && level === "READ") ||
+      stationCatalogReadAllowed ||
       (isRefundRailPreflight && returnOperationsAllowed(ctx.user));
     if (!allowed) throw new TRPCError({ code: "FORBIDDEN", message: FORBIDDEN_MSG });
     assertSessionSecurityReady(ctx.user, path);

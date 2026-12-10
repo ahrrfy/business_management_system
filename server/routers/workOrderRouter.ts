@@ -2929,7 +2929,11 @@ export const workOrderRouter = router({
         !operationDecision(ctx.user as OperationUser, "workOrders.setMaterials").allowed &&
         !operationDecision(ctx.user as OperationUser, "workOrders.requestControl").allowed &&
         !operationDecision(ctx.user as OperationUser, "workOrders.receptionCheckout").allowed &&
-        !operationDecision(ctx.user as OperationUser, "reception.draftSync").allowed
+        !operationDecision(ctx.user as OperationUser, "workOrders.create").allowed &&
+        !operationDecision(ctx.user as OperationUser, "workOrders.start").allowed &&
+        !operationDecision(ctx.user as OperationUser, "reception.draftSync").allowed &&
+        !operationDecision(ctx.user as OperationUser, "reception.draftCommit").allowed &&
+        !operationDecision(ctx.user as OperationUser, "offline.replayReception").allowed
       ) {
         throw new TRPCError({
           code: "FORBIDDEN",

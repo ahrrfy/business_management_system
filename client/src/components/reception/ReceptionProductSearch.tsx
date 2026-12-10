@@ -1,4 +1,5 @@
 import { ClipboardList, CreditCard, Package, Palette } from "lucide-react";
+import { variantDisplayName } from "@shared/variantDisplay";
 
 import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
 import { fmt } from "@/lib/money";
@@ -116,8 +117,15 @@ export function ReceptionProductSearch({
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
+                    {r.colorHex && (
+                      <span
+                        aria-hidden
+                        className="size-2.5 shrink-0 rounded-full border border-border"
+                        style={{ backgroundColor: r.colorHex }}
+                      />
+                    )}
                     <span className="truncate text-xs font-semibold">
-                      {r.productName}
+                      {variantDisplayName(r)}
                     </span>
                     <span
                       className={cn(

@@ -1,5 +1,6 @@
 import { INVOICE_CHANNELS } from "@shared/invoiceChannel"; import { consignmentCreditCollectionSql } from "../services/delivery/creditCollectionTerms";
 import { recipeSelectionsSchema } from "@shared/recipeVariantSelection";
+import { loadLineRecipeSelections } from "../services/serviceRecipeConsumption";
 import { partialReturnReceivedSql } from "../services/delivery/workflow/returnReceipt";
 import {
   checkoutChargesFields,
@@ -2833,7 +2834,7 @@ export const saleRouter = router({
       } else if (!invoiceViewScope) {
         return null;
       }
-      const items = await db
+      const rawItems = await db
         .select({
           id: invoiceItems.id,
           variantId: invoiceItems.variantId,
@@ -2856,6 +2857,7 @@ export const saleRouter = router({
           itemNameSnapshot: invoiceItems.itemNameSnapshot,
           specSnapshotJson: invoiceItems.specSnapshotJson,
           serviceMaterialsSnapshotted: invoiceItems.serviceMaterialsSnapshotted,
+          recipeSelections: invoiceItems.recipeSelections,
           productId: products.id,
 
           productName: sql<string>`COALESCE(NULLIF(${invoiceItems.itemNameSnapshot}, ''), ${products.name}, 'أمر شغل مخصص')`,
@@ -2879,6 +2881,15 @@ export const saleRouter = router({
         .leftJoin(productUnits, eq(invoiceItems.productUnitId, productUnits.id))
         .leftJoin(promotions, eq(invoiceItems.promotionId, promotions.id))
         .where(eq(invoiceItems.invoiceId, input.invoiceId));
+      const rawItemsWithVariant = rawItems.filter(
+        (item): item is (typeof rawItems)[number] & { variantId: number } =>
+          item.variantId != null,
+      );
+      const selectionsByItem = await loadLineRecipeSelections(db, rawItemsWithVariant);
+      const items = rawItems.map(({ recipeSelections: _rawSelections, ...baseItem }) => {
+        const selections = selectionsByItem.get(Number(baseItem.id));
+        return selections?.length ? { ...baseItem, recipeSelections: selections } : baseItem;
+      });
       const directPayments = await db
         .select({
           id: receipts.id,

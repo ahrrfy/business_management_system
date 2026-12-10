@@ -178,10 +178,12 @@ export function usePrintCustomizableLines<TSvc extends { variantId: number }>({
   }, [customizableOptionsQ.data, branchId]);
 
   useEffect(() => {
-    if (!offline || branchId <= 0) return;
+    if (branchId <= 0) return;
     let cancelled = false;
     void readCachedCustomizableLineOptions<CustomizableLineOption>(branchId).then((cached) => {
-      if (!cancelled && cached) setCachedCustomOptions(cached);
+      if (!cancelled && cached) {
+        setCachedCustomOptions((prev) => (prev.length > 0 ? prev : cached));
+      }
     });
     return () => {
       cancelled = true;
