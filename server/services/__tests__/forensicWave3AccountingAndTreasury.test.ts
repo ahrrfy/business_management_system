@@ -1345,5 +1345,112 @@ describe("Forensic Wave 3 — Deep Accounting, Balance Sheet, Treasury Reversals
       });
       expect(state.createSaleInTxMock).toHaveBeenCalledTimes(1);
     });
+
+    it("recognizes VARIANCE_SURPLUS_REVENUE and owner shift shortage losses in OFF and SHADOW legacy P&L while excluding employee-advance shortages", async () => {
+      const { voucherFinancialEffect } = await import(
+        "../reports/financialActivity"
+      );
+      const { createPostingIntent, creditLine, debitLine } = await import(
+        "../accounting/postingEngine"
+      );
+      const { money } = await import("../money");
+
+      const baseRow = {
+        receiptId: 501,
+        postingProfile: null,
+        postingIntentJson: null,
+        postingIntentHash: null,
+        partyType: "OTHER",
+        invoiceId: null,
+        workOrderId: null,
+        voucherNumber: null,
+        category: null,
+        postingRole: null,
+        internalNote: null,
+        representedExpense: 0,
+        returnSettlement: 0,
+        accrualSettlement: 0,
+        charitySettlement: 0,
+        payrollSettlement: 0,
+        advanceRepayment: 0,
+        employeeAdvance: 0,
+        spotBonus: 0,
+      };
+
+      // 1) OFF mode: VARIANCE_SURPLUS_REVENUE without persisted postingIntentJson or voucherNumber
+      expect(
+        voucherFinancialEffect({
+          ...baseRow,
+          entryType: "PAYMENT_IN",
+          amount: "15000.00",
+          cost: "0.00",
+          referenceNumber: "VSS-REV-C19-abc",
+          dedupeKey: "VARIANCE_SURPLUS_REVENUE:CASE:19:vss-reclass-19",
+        }),
+      ).toEqual({ expense: "0.00", revenue: "15000.00" });
+
+      // Liability settlement leg remains pure balance-sheet (0 P&L effect)
+      expect(
+        voucherFinancialEffect({
+          ...baseRow,
+          entryType: "PAYMENT_OUT",
+          amount: "15000.00",
+          cost: "0.00",
+          referenceNumber: "VSS-OUT-C19-abc",
+          dedupeKey: "VARIANCE_SURPLUS_SETTLE:CASE:19:vss-reclass-19",
+        }),
+      ).toEqual({ expense: "0.00", revenue: "0.00" });
+
+      // 2) OFF & SHADOW modes: owner shift shortage loss (no employeeAdvances row, cost > 0 / LOSSES intent)
+      expect(
+        voucherFinancialEffect({
+          ...baseRow,
+          entryType: "PAYMENT_OUT",
+          amount: "5000.00",
+          cost: "5000.00",
+          referenceNumber: "SV-42",
+          dedupeKey: "SHIFT_VARIANCE_SHORTAGE:42",
+          employeeAdvance: 0,
+        }),
+      ).toEqual({ expense: "5000.00", revenue: "0.00" });
+
+      const lossAmt = money("5000.00");
+      const lossIntent = createPostingIntent(
+        "PAYMENT_OUT_EXPENSE",
+        "PAYMENT_OUT",
+        [debitLine("LOSSES", lossAmt), creditLine("CASH", lossAmt)],
+        {
+          roleDebits: { LOSSES: lossAmt },
+          roleCredits: { CASH: lossAmt },
+        },
+      );
+      expect(
+        voucherFinancialEffect({
+          ...baseRow,
+          entryType: "PAYMENT_OUT",
+          amount: "5000.00",
+          cost: "5000.00",
+          postingProfile: "PAYMENT_OUT_EXPENSE",
+          postingIntentJson: lossIntent.canonicalJson,
+          postingIntentHash: lossIntent.hash,
+          referenceNumber: "SV-42",
+          dedupeKey: "SHIFT_VARIANCE_SHORTAGE:42",
+          employeeAdvance: 0,
+        }),
+      ).toEqual({ expense: "5000.00", revenue: "0.00" });
+
+      // 3) Employee-advance shift shortage remains balance-sheet (0 P&L effect)
+      expect(
+        voucherFinancialEffect({
+          ...baseRow,
+          entryType: "PAYMENT_OUT",
+          amount: "5000.00",
+          cost: "0.00",
+          referenceNumber: "SV-43",
+          dedupeKey: "SHIFT_VARIANCE_SHORTAGE:43",
+          employeeAdvance: 1,
+        }),
+      ).toEqual({ expense: "0.00", revenue: "0.00" });
+    });
   });
 });

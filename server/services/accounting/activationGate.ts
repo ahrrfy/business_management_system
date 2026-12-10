@@ -702,6 +702,19 @@ export async function canActivate(options?: {
   const cashHandoverCandidateReceiptIdSet = new Set(
     cashHandoverCandidateRows.map((row) => Number(row.id)),
   );
+  const varianceSurplusSettlementCandidateReceiptIdSet = new Set(
+    allReceiptRows
+      .filter(
+        (row) =>
+          row.partyType === "OTHER" &&
+          row.voucherCategoryId == null &&
+          row.invoiceId == null &&
+          row.voucherNumber == null &&
+          (/^VSS-(REF|REV|OUT)-/.test(row.referenceNumber ?? "") ||
+            /^CV-[1-9]\d*-[A-Z]+$/.test(row.referenceNumber ?? "")),
+      )
+      .map((row) => Number(row.id)),
+  );
 
   const manualUnclassifiedOtherReceiptIds = unclassifiedOtherRows
     .filter(
@@ -715,7 +728,8 @@ export async function canActivate(options?: {
         !shiftVarianceCandidateReceiptIdSet.has(Number(row.id)) &&
         !treasuryFundingCandidateReceiptIdSet.has(Number(row.id)) &&
         !shiftFloatCandidateReceiptIdSet.has(Number(row.id)) &&
-        !cashHandoverCandidateReceiptIdSet.has(Number(row.id)),
+        !cashHandoverCandidateReceiptIdSet.has(Number(row.id)) &&
+        !varianceSurplusSettlementCandidateReceiptIdSet.has(Number(row.id)),
     )
     .map((row) => Number(row.id));
   const canonicalAdvanceRequests = systemPaymentRows
@@ -1607,7 +1621,8 @@ export async function canActivate(options?: {
         return !(
           entry.entryType === "PAYMENT_OUT" &&
           (entry.postingProfile == null ||
-            entry.postingProfile === "PAYMENT_OUT_EMPLOYEE_ADVANCE")
+            entry.postingProfile === "PAYMENT_OUT_EMPLOYEE_ADVANCE" ||
+            entry.postingProfile === "PAYMENT_OUT_EXPENSE")
         );
       }
       return !(

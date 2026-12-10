@@ -773,6 +773,24 @@ export async function plSnapshot(
             amount: toDbMoney(amt),
           });
         }
+      } else if (cat === "عجز خزينة معتمد" || cat === "CASH_VARIANCE_LOSS") {
+        const existingLoss = expenseLines.find(
+          (l) => l.key === "CASH_VARIANCE_LOSS",
+        );
+        if (existingLoss) {
+          const merged = money(existingLoss.amount).add(amt);
+          if (merged.isZero()) {
+            expenseLines.splice(expenseLines.indexOf(existingLoss), 1);
+          } else {
+            existingLoss.amount = toDbMoney(merged);
+          }
+        } else {
+          expenseLines.push({
+            key: "CASH_VARIANCE_LOSS",
+            label: "عجز خزينة معتمد",
+            amount: toDbMoney(amt),
+          });
+        }
       } else {
         expenseLines.push({
           key: `VOUCHER:${cat}`,
@@ -868,11 +886,23 @@ export async function plSnapshot(
 
   const cashVarianceLoss = money(cashVarianceLossRow.amount ?? 0);
   if (!cashVarianceLoss.isZero()) {
-    expenseLines.push({
-      key: "CASH_VARIANCE_LOSS",
-      label: "عجز خزينة معتمد",
-      amount: toDbMoney(cashVarianceLoss),
-    });
+    const existingLoss = expenseLines.find(
+      (l) => l.key === "CASH_VARIANCE_LOSS",
+    );
+    if (existingLoss) {
+      const merged = money(existingLoss.amount).add(cashVarianceLoss);
+      if (merged.isZero()) {
+        expenseLines.splice(expenseLines.indexOf(existingLoss), 1);
+      } else {
+        existingLoss.amount = toDbMoney(merged);
+      }
+    } else {
+      expenseLines.push({
+        key: "CASH_VARIANCE_LOSS",
+        label: "عجز خزينة معتمد",
+        amount: toDbMoney(cashVarianceLoss),
+      });
+    }
     totalExpenses = totalExpenses.add(cashVarianceLoss);
   }
 
