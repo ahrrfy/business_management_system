@@ -1915,7 +1915,7 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
       .where(eq(fulfillmentCharges.id, chargeB!.id));
     expect(chargeBAfter.paidAmount).toBe("50.00");
     expect(chargeBAfter.refundedAmount).toBe("0.00");
-    expect(chargeBAfter.status).toBe("APPROVED");
+    expect(chargeBAfter.status).toBe("COMPLETED");
 
     // 9) Codex P2: unbound standalone allocation (40 of 100) transfers across correctSale -> cancelSale refunds 140.00 cleanly
     const unboundTransferChg = await createFulfillmentCharge(
