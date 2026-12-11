@@ -722,4 +722,89 @@ describe("CustomizationDialog — عزل متغيّرات الوصفات عن أ
     });
     expect(latestCart[0]?.custom?.recipeSelections).toEqual(poisoned);
   });
+
+  it("لا يحذف اختيارات الخدمة المحفوظة أثناء انتظار الاستعلام المباشر أونلاين حتى لو كان preloadedCustomizableLines متقادماً وفارغاً", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    let resolveTargetedQuery!: () => void;
+    const link: TRPCLink<AppRouter> = () => ({ op }) =>
+      observable((observer) => {
+        if (op.path === "production.recipes.customizableLineOptions") {
+          resolveTargetedQuery = () => {
+            observer.next({
+              result: {
+                type: "data",
+                data: { lines: [CANSON_LINE], byRecipeLineId: {} },
+              },
+            });
+            observer.complete();
+          };
+          return;
+        }
+        observer.next({ result: { type: "data", data: [] } });
+        observer.complete();
+      });
+    const trpcClient = trpc.createClient({ links: [link] });
+    const onSave = vi.fn<(data: CustomizationData) => void>();
+
+    await act(async () => {
+      root.render(
+        <trpc.Provider client={trpcClient} queryClient={queryClient}>
+          <QueryClientProvider client={queryClient}>
+            <CustomizationDialog
+              open
+              productName="طباعة كانسون"
+              price="2000"
+              productId={10}
+              variantId={20}
+              branchId={1}
+              isService
+              offline={false}
+              preloadedCustomizableLines={[]}
+              initial={{
+                ...emptyCustomization("طباعة كانسون"),
+                unitPrice: "1000",
+                recipeSelections: [
+                  {
+                    recipeLineId: 9913,
+                    variantId: 1627,
+                    materialName: "ورق كانسون قياس 50×70",
+                    label: "أسود",
+                    color: "أسود",
+                    colorHex: "#111827",
+                  },
+                ],
+              }}
+              onCancel={() => {}}
+              onSave={onSave}
+            />
+          </QueryClientProvider>
+        </trpc.Provider>,
+      );
+    });
+    await flushQueries();
+
+    // قبل اكتمال الاستعلام المباشر أونلاين لم تُحذف الاختيارات المحفوظة بسبب preload الفارغ المتقادم
+    await act(async () => {
+      resolveTargetedQuery();
+    });
+    await flushQueries();
+
+    const saveBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("حفظ التخصيص"),
+    )!;
+    await act(async () => {
+      saveBtn.click();
+    });
+
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onSave.mock.calls[0]?.[0]?.recipeSelections).toEqual([
+      expect.objectContaining({
+        recipeLineId: 9913,
+        variantId: 1627,
+        label: "أسود",
+      }),
+    ]);
+  });
 });

@@ -265,7 +265,7 @@ export function CustomizationDialog({ open, productName, price, quantity = 1, pr
   const canPruneSelections =
     !hasTargetCatalogItem ||
     customizableQ.isSuccess ||
-    (hasPreloadedLines && !customizableLoading && !customizableFailed);
+    (offline && hasPreloadedLines && !customizableFailed);
 
   useEffect(() => {
     if (!open || !canPruneSelections) return;
