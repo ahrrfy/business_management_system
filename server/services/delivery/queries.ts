@@ -950,9 +950,9 @@ export async function listPartyShopFeeMovements(
   if (dates.endExclusive) baseConds.push(lt(deliveryConsignments.dispatchedAt, dates.endExclusive));
 
   // ١) إجمالي الفترة الكاملة بلا LIMIT كي لا تختفي التزامات أو مقاصات الإرساليات الأقدم عند تجاوز حجم الصفحة.
-  const perCnEarnedSql = sql`COALESCE((SELECT SUM(CASE WHEN dle.entryType = 'FEE_EARNED' THEN dle.amount WHEN dle.entryType = 'FEE_REFUNDED' THEN -dle.amount ELSE 0 END) FROM deliveryLedgerEntries dle WHERE dle.consignmentId = ${deliveryConsignments.id} AND dle.partyId = ${partyId} AND dle.entryType IN ('FEE_EARNED','FEE_REFUNDED') AND (${effectiveDeliveryLedgerEntrySql()})), 0)`;
-  const perCnOffsetSql = sql`COALESCE((SELECT SUM(dle.amount) FROM deliveryLedgerEntries dle WHERE dle.consignmentId = ${deliveryConsignments.id} AND dle.partyId = ${partyId} AND dle.entryType = 'FEE_OFFSET' AND (${effectiveDeliveryLedgerEntrySql()})), 0)`;
-  const perCnPaidSql = sql`COALESCE((SELECT SUM(dle.amount) FROM deliveryLedgerEntries dle WHERE dle.consignmentId = ${deliveryConsignments.id} AND dle.partyId = ${partyId} AND dle.entryType = 'FEE_PAID' AND (${effectiveDeliveryLedgerEntrySql()})), 0)`;
+  const perCnEarnedSql = sql`COALESCE((SELECT SUM(CASE WHEN ${deliveryLedgerEntries.entryType} = 'FEE_EARNED' THEN ${deliveryLedgerEntries.amount} WHEN ${deliveryLedgerEntries.entryType} = 'FEE_REFUNDED' THEN -${deliveryLedgerEntries.amount} ELSE 0 END) FROM ${deliveryLedgerEntries} WHERE ${deliveryLedgerEntries.consignmentId} = ${deliveryConsignments.id} AND ${deliveryLedgerEntries.partyId} = ${partyId} AND ${deliveryLedgerEntries.entryType} IN ('FEE_EARNED','FEE_REFUNDED') AND (${effectiveDeliveryLedgerEntrySql()})), 0)`;
+  const perCnOffsetSql = sql`COALESCE((SELECT SUM(${deliveryLedgerEntries.amount}) FROM ${deliveryLedgerEntries} WHERE ${deliveryLedgerEntries.consignmentId} = ${deliveryConsignments.id} AND ${deliveryLedgerEntries.partyId} = ${partyId} AND ${deliveryLedgerEntries.entryType} = 'FEE_OFFSET' AND (${effectiveDeliveryLedgerEntrySql()})), 0)`;
+  const perCnPaidSql = sql`COALESCE((SELECT SUM(${deliveryLedgerEntries.amount}) FROM ${deliveryLedgerEntries} WHERE ${deliveryLedgerEntries.consignmentId} = ${deliveryConsignments.id} AND ${deliveryLedgerEntries.partyId} = ${partyId} AND ${deliveryLedgerEntries.entryType} = 'FEE_PAID' AND (${effectiveDeliveryLedgerEntrySql()})), 0)`;
 
   const [aggRow] = await db
     .select({
