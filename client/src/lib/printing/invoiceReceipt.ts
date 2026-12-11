@@ -289,7 +289,7 @@ export function invoiceToReceipt(d: InvoiceReceiptSource): ReceiptBrowserData {
     delivery:
       d.courierName &&
       d.consignmentStatus !== "CANCELLED" &&
-      (D(d.courierFee ?? 0).gt(0) || d.deliveryFree === true || Boolean(resolvedAddress))
+      (D(d.courierFee ?? 0).gt(0) || d.courierFeeCollection === "SHOP" || d.deliveryFree === true || Boolean(resolvedAddress))
         ? {
             partyName: d.courierName,
             fee: d.courierFee ?? "0",

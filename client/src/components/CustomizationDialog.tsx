@@ -382,6 +382,18 @@ export function CustomizationDialog({ open, productName, price, quantity = 1, pr
       setSaveError("تكلفة التوصيل لا يمكن أن تكون سالبة");
       return;
     }
+    if (
+      data.hasDelivery &&
+      (data.deliveryFeeCollection === "SHOP" || data.deliveryFeeCollection === "COUNTER") &&
+      D(data.deliveryCost || 0).lte(0)
+    ) {
+      setSaveError(
+        data.deliveryFeeCollection === "SHOP"
+          ? "التوصيل على المكتبة يتطلب إدخال أجرة جهة التوصيل (أكبر من صفر) ليتم استقطاعها أو دفعها للجهة"
+          : "قبض الأجرة الآن في الاستقبال يتطلب إدخال مبلغ أجرة أكبر من صفر",
+      );
+      return;
+    }
     if (cleanedSelections.length === 0 && data.recipeSelections === undefined) {
       onSave({ ...data, title: derivedTitle });
       return;

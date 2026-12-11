@@ -145,18 +145,20 @@ export function salesInvoiceTotals(
               },
             ]
           : []),
-      ...(courier && fee.gt(0) && D(data.deliveryFee ?? 0).isZero()
+      ...(courier && (fee.gt(0) || courier.feeCollection === "SHOP") && D(data.deliveryFee ?? 0).isZero()
         ? [
             data.deliveryFree && courier.feeCollection === "SHOP"
               ? {
                   label: `أجرة التوصيل${facts.dead ? "" : ` (${courier.partyName} — على المكتبة / هدية عرض ترويجي)`}`,
-                  value: `مجاناً (قيمته ${money(courier.fee)})`,
+                  value: fee.gt(0) ? `مجاناً (قيمته ${money(courier.fee)})` : "مجاناً (تتحمّلها المكتبة)",
                   color: B.green,
                 }
               : courier.feeCollection === "SHOP"
                 ? {
-                    label: `أجرة التوصيل${facts.dead ? "" : " (على المكتبة)"}`,
-                    value: "مجاناً (تتحمّلها المكتبة)",
+                    label: `أجرة التوصيل${facts.dead ? "" : ` (${courier.partyName ? `${courier.partyName} — ` : ""}على المكتبة)`}`,
+                    value: fee.gt(0)
+                      ? `مجاناً (تتحمّلها المكتبة) — ${money(courier.fee)}`
+                      : "مجاناً (تتحمّلها المكتبة)",
                     color: B.green,
                   }
                 : {

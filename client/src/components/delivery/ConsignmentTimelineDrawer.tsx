@@ -29,6 +29,7 @@ import { moduleAccessAllowed, type PermissionMap, type RoleKey } from "@shared/p
 // (تقريرٌ أو كشفُ جهة) بلا اختراع تسميةٍ موازية.
 import { deliveryEventAuthority, deliveryEventLabel, statementDifferenceEventDetails } from "@shared/deliveryEventType";
 import { isShortfallReason, SHORTFALL_REASON_LABEL_AR } from "@shared/shortfallReason";
+import { printShopFeeSettlementVoucher } from "./printRemittanceReceipt";
 import { deliveryLedgerEntryLabel, deliveryLedgerEntrySign } from "@shared/deliveryLedgerEntryType";
 import { ShipmentDetailsPanel } from "./ShipmentDetailsPanel";
 import { PartialDeliverySettlementButton } from "./PartialDeliverySettlementButton";
@@ -279,6 +280,69 @@ export function ConsignmentTimelineDrawer({ consignmentId, onClose }: Consignmen
                           {reason && (
                             <div className="mt-1 text-[11px] font-bold text-[var(--sem-danger)]">{reason}</div>
                           )}
+                          {ev.eventType === "SHOP_FEE_AUTO_OFFSET" && (() => {
+                            const p = ev.payload as {
+                              offsetAmount?: string;
+                              totalFee?: string;
+                              partyBalanceBefore?: string;
+                              partyBalanceAfter?: string;
+                              parcelAllocations?: Array<{ consignmentId: number; amount: string }>;
+                            } | null;
+                            if (!p?.offsetAmount) return null;
+                            return (
+                              <div className="mt-2 space-y-1.5 rounded border border-[var(--sem-pos)]/30 bg-[var(--sem-pos-bg)]/40 p-2 text-xs">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <span>
+                                    استُقطعت <strong dir="ltr" className="tabular-nums">{fmt(p.offsetAmount)} د.ع</strong> من ذمة جهة التوصيل مقابل أجرة التوصيل على المكتبة
+                                    {p.totalFee && Number(p.totalFee) > Number(p.offsetAmount) ? ` (من أصل ${fmt(p.totalFee)} د.ع)` : ""}.
+                                  </span>
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    className="h-7 px-2 text-[11px]"
+                                    onClick={() =>
+                                      printShopFeeSettlementVoucher(cn_.partyName ?? "جهة التوصيل", {
+                                        consignmentNumber: cn_.consignmentNumber,
+                                        referenceNumber: cn_.invoiceNumber ?? cn_.orderNumber ?? null,
+                                        recipientName: cn_.recipientName,
+                                        deliveryFee: p.totalFee ?? cn_.deliveryFee,
+                                        settledAmount: p.offsetAmount!,
+                                        settlementLabel: "استقطاع مقاصة تلقائية من ذمة جهة التوصيل",
+                                        voucherReference: `OFFSET-${cn_.consignmentNumber}`,
+                                        partyBalanceBefore: p.partyBalanceBefore ?? null,
+                                        partyBalanceAfter: p.partyBalanceAfter ?? null,
+                                        actorName: ev.actorName ?? null,
+                                        settledAt: ev.occurredAt as unknown as string,
+                                        branchId: cn_.branchId,
+                                      })
+                                    }
+                                  >
+                                    طباعة وصل المقاصة
+                                  </Button>
+                                </div>
+                                {p.partyBalanceBefore != null && p.partyBalanceAfter != null && (
+                                  <p className="text-[11px] text-muted-foreground">
+                                    ذمة جهة التوصيل: قبل الحركة <strong dir="ltr">{fmt(p.partyBalanceBefore)} د.ع</strong> ← بعد الحركة <strong dir="ltr">{fmt(p.partyBalanceAfter)} د.ع</strong>
+                                  </p>
+                                )}
+                                {Array.isArray(p.parcelAllocations) && p.parcelAllocations.length > 0 && (
+                                  <p className="text-[11px] text-muted-foreground">
+                                    خصمت من عهدة {p.parcelAllocations.length} إرسالية مسلمة مفتوحة ({p.parcelAllocations.map((a) => `#${a.consignmentId}: ${fmt(a.amount)} د.ع`).join(" · ")}).
+                                  </p>
+                                )}
+                              </div>
+                            );
+                          })()}
+                          {ev.eventType === "SHOP_FEE_AUTO_OFFSET_REVERSED" && (() => {
+                            const p = ev.payload as { restoredAmount?: string; reason?: string | null } | null;
+                            if (!p?.restoredAmount) return null;
+                            return (
+                              <div className="mt-2 rounded border border-[var(--sem-warn)]/30 bg-[var(--sem-warn-bg)]/40 p-2 text-xs">
+                                أُعيد مبلغ <strong dir="ltr" className="tabular-nums">{fmt(p.restoredAmount)} د.ع</strong> إلى ذمة جهة التوصيل لإلغاء المقاصة التلقائية.
+                              </div>
+                            );
+                          })()}
                           {ev.eventType === "STATEMENT_DIFFERENCE" && (difference ? (
                             <div className="mt-2 space-y-1 text-xs">
                               <p>كشف الشركة: <strong dir="ltr">{difference.statementNumber}</strong>

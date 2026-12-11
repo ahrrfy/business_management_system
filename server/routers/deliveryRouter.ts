@@ -528,6 +528,7 @@ export const deliveryRouter = router({
           .optional(),
         limit: z.number().int().positive().max(500).optional(),
         cursor: z.number().int().positive().optional(),
+        shopFeeCursor: z.number().int().positive().optional(),
       }),
     )
     .query(async ({ input, ctx }) => {
@@ -719,6 +720,7 @@ export const deliveryRouter = router({
         barcode: z.string().trim().min(1).max(200),
         partyId: z.number().int().positive(),
         deliveryFee: moneyStr.nullish(),
+        feeCollection: z.enum(["COURIER", "COUNTER", "SHOP"]).nullish(),
         assignedUserId: z.number().int().positive().nullish(), collectCreditOnDelivery: z.boolean().optional(),
         externalTrackingRef: z.string().trim().max(100).nullish(),
         clientRequestId: z.string().trim().min(8).max(64),
@@ -737,6 +739,7 @@ export const deliveryRouter = router({
             barcode: input.barcode,
             partyId: input.partyId,
             deliveryFee: input.deliveryFee,
+            feeCollection: input.feeCollection,
             assignedUserId: input.assignedUserId,
             collectCreditOnDelivery: input.collectCreditOnDelivery,
             externalTrackingRef: input.externalTrackingRef,

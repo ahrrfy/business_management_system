@@ -13,7 +13,7 @@ import { effectiveDeliveryLedgerEntrySql } from "./legacyLedger";
 import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, notInArray, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/mysql-core";
 import { DEAD_INVOICE_STATUSES } from "@shared/invoiceStatus";
-import { accountingEntries, customers, deliveryConsignments, deliveryEvents, deliveryLedgerEntries, deliveryParties, deliveryRemittanceLines, deliveryRemittances, deliveryShipmentMembers, invoices, onlineOrders, users, workOrders } from "../../../drizzle/schema";
+import { accountingEntries, customers, deliveryConsignments, deliveryEvents, deliveryLedgerEntries, deliveryParties, deliveryRemittanceLines, deliveryRemittances, deliveryShipmentMembers, invoices, onlineOrders, receipts, users, workOrders } from "../../../drizzle/schema";
 import Decimal from "decimal.js";
 import { getDb } from "../../db";
 import { money, round2 } from "../money";
@@ -435,7 +435,7 @@ export async function listOpenConsignments(partyId: number, branchId?: number | 
           ),
         ).toFixed(2)
       : "0.00";
-    const potentialDue = r.sourceType !== "AFTERCARE_EXECUTION" && r.feeCollection === "SHOP"
+    const potentialDue = r.sourceType === "ONLINE_ORDER" && r.feeCollection === "SHOP"
       ? money(r.parcelStatus === "DELIVERED" ? r.feeDue : r.feeSettledAt ? "0" : r.deliveryFee) : money(0);
     const ownQuoted = quoteFee(potentialDue, money(orderTotal));
     const projected = detached.projectedFromSource.get(id) ?? money(0);
@@ -744,6 +744,8 @@ export async function listConsignmentsForParty(partyId: number, openOnly = false
       remainingDue: remainingDueSql,
       deliveryFee: deliveryConsignments.deliveryFee,
       feeCollection: deliveryConsignments.feeCollection,
+      feeSettledAt: deliveryConsignments.feeSettledAt,
+      feeDue: consignmentFeeDueSql(),
       status: deliveryConsignments.status,
       parcelStatus: deliveryConsignments.parcelStatus,
       moneyStatus: deliveryConsignments.moneyStatus,
@@ -833,16 +835,402 @@ export async function listPartyRemittances(partyId: number, opts?: { from?: stri
 
 export async function listPartyRemittancesPage(
   partyId: number,
-  opts: NonNullable<Parameters<typeof listPartyRemittances>[1]> = {},
+  opts: NonNullable<Parameters<typeof listPartyRemittances>[1]> & {
+    shopFeeCursor?: number;
+  } = {},
 ) {
   const limit = resolvePageLimit(opts.limit);
-  const rows = await listPartyRemittances(partyId, {
-    ...opts,
-    limit: limit + 1,
-  });
+  const [rows, shopFeeMovements] = await Promise.all([
+    listPartyRemittances(partyId, {
+      ...opts,
+      limit: limit + 1,
+    }),
+    listPartyShopFeeMovements(partyId, {
+      from: opts.from,
+      to: opts.to,
+      limit: 50,
+      cursor: opts.shopFeeCursor,
+      scopedBranchId: opts.scopedBranchId,
+    }),
+  ]);
   return {
     ...buildPageResult(rows, limit),
     scopedBranchId: opts.scopedBranchId ?? null,
+    shopFeeMovements,
+  };
+}
+
+export type ShopFeeSettlementKind =
+  | "AUTO_OFFSET"
+  | "REMITTANCE_OFFSET"
+  | "CASH_PAID"
+  | "MIXED"
+  | "DUE"
+  | "IN_TRANSIT"
+  | "CANCELLED_OR_RETURNED";
+
+export interface ShopFeeMovementRow {
+  consignmentId: number;
+  consignmentNumber: string;
+  branchId: number;
+  sourceType: string;
+  referenceNumber: string | null;
+  recipientName: string | null;
+  parcelStatus: string;
+  dispatchedAt: Date;
+  courierDeliveredAt: Date | null;
+  feeSettledAt: Date | null;
+  deliveryFee: string;
+  feeEarned: string;
+  feeOffset: string;
+  feePaid: string;
+  feeDue: string;
+  remittanceNumber: string | null;
+  receiptNumber: string | null;
+  autoOffsetAmount: string;
+  autoOffsetAt: Date | null;
+  autoOffsetActorName: string | null;
+  partyBalanceBefore: string | null;
+  partyBalanceAfter: string | null;
+  settledParcelsCount: number;
+  settlementKind: ShopFeeSettlementKind;
+}
+
+/**
+ * سجلّ حركات وتسويات «أجور التوصيل على حساب المكتبة» (SHOP) لجهة توصيل:
+ * يعرض بوضوحٍ تامّ كلّ إرسالية تحمّلت المكتبةُ أجرتَها وكيف سُوِّيت:
+ * استقطاعٌ بمقاصةٍ تلقائية من ذمّة الجهة، أو استقطاعٌ ضمن سند توريد/كشف شركة،
+ * أو دفعٌ نقديٌّ مباشر بسند صرف، أو التزامٌ مستحقّ/قيد التوصيل.
+ */
+export async function listPartyShopFeeMovements(
+  partyId: number,
+  opts?: {
+    from?: string;
+    to?: string;
+    limit?: number;
+    cursor?: number;
+    summaryOnly?: boolean;
+    scopedBranchId?: number | null;
+  },
+): Promise<{
+  rows: ShopFeeMovementRow[];
+  hasMore: boolean;
+  nextCursor: number | null;
+  summary: {
+    totalShopFees: string;
+    offsetTotal: string;
+    cashPaidTotal: string;
+    dueNowTotal: string;
+    inTransitTotal: string;
+  };
+}> {
+  const empty = {
+    rows: [],
+    hasMore: false,
+    nextCursor: null,
+    summary: {
+      totalShopFees: "0.00",
+      offsetTotal: "0.00",
+      cashPaidTotal: "0.00",
+      dueNowTotal: "0.00",
+      inTransitTotal: "0.00",
+    },
+  };
+  const db = getDb();
+  if (!db) return empty;
+  const dates = deliveryReportDates(opts?.from, opts?.to);
+  const baseConds = [
+    eq(deliveryConsignments.partyId, partyId),
+    eq(deliveryConsignments.feeCollection, "SHOP"),
+  ];
+  if (opts?.scopedBranchId != null) {
+    baseConds.push(eq(deliveryConsignments.branchId, opts.scopedBranchId));
+  }
+  if (dates.start) baseConds.push(gte(deliveryConsignments.dispatchedAt, dates.start));
+  if (dates.endExclusive) baseConds.push(lt(deliveryConsignments.dispatchedAt, dates.endExclusive));
+
+  // ١) إجمالي الفترة الكاملة بلا LIMIT كي لا تختفي التزامات أو مقاصات الإرساليات الأقدم عند تجاوز حجم الصفحة.
+  const perCnEarnedSql = sql`COALESCE((SELECT SUM(CASE WHEN ${deliveryLedgerEntries.entryType} = 'FEE_EARNED' THEN ${deliveryLedgerEntries.amount} WHEN ${deliveryLedgerEntries.entryType} = 'FEE_REFUNDED' THEN -${deliveryLedgerEntries.amount} ELSE 0 END) FROM ${deliveryLedgerEntries} WHERE ${deliveryLedgerEntries.consignmentId} = ${deliveryConsignments.id} AND ${deliveryLedgerEntries.partyId} = ${partyId} AND ${deliveryLedgerEntries.entryType} IN ('FEE_EARNED','FEE_REFUNDED') AND (${effectiveDeliveryLedgerEntrySql()})), 0)`;
+  const perCnOffsetSql = sql`COALESCE((SELECT SUM(${deliveryLedgerEntries.amount}) FROM ${deliveryLedgerEntries} WHERE ${deliveryLedgerEntries.consignmentId} = ${deliveryConsignments.id} AND ${deliveryLedgerEntries.partyId} = ${partyId} AND ${deliveryLedgerEntries.entryType} = 'FEE_OFFSET' AND (${effectiveDeliveryLedgerEntrySql()})), 0)`;
+  const perCnPaidSql = sql`COALESCE((SELECT SUM(${deliveryLedgerEntries.amount}) FROM ${deliveryLedgerEntries} WHERE ${deliveryLedgerEntries.consignmentId} = ${deliveryConsignments.id} AND ${deliveryLedgerEntries.partyId} = ${partyId} AND ${deliveryLedgerEntries.entryType} = 'FEE_PAID' AND (${effectiveDeliveryLedgerEntrySql()})), 0)`;
+
+  const [aggRow] = await db
+    .select({
+      count: sql<number>`COUNT(*)`,
+      totalShopFees: sql<string>`COALESCE(SUM(CASE WHEN ${deliveryConsignments.parcelStatus} NOT IN ('CANCELLED','RETURNED') THEN ${deliveryConsignments.deliveryFee} ELSE 0 END), 0)`,
+      offsetTotal: sql<string>`COALESCE(SUM(${perCnOffsetSql}), 0)`,
+      cashPaidTotal: sql<string>`COALESCE(SUM(${perCnPaidSql}), 0)`,
+      dueNowTotal: sql<string>`COALESCE(SUM(GREATEST(${perCnEarnedSql} - ${perCnOffsetSql} - ${perCnPaidSql}, 0)), 0)`,
+      inTransitTotal: sql<string>`COALESCE(SUM(CASE WHEN ${deliveryConsignments.parcelStatus} NOT IN ('DELIVERED','CANCELLED','RETURNED') AND ${deliveryConsignments.feeSettledAt} IS NULL THEN GREATEST(${deliveryConsignments.deliveryFee} - ${perCnOffsetSql}, 0) ELSE 0 END), 0)`,
+    })
+    .from(deliveryConsignments)
+    .where(and(...baseConds));
+
+  const summary = {
+    totalShopFees: round2(money(aggRow?.totalShopFees ?? "0")).toFixed(2),
+    offsetTotal: round2(money(aggRow?.offsetTotal ?? "0")).toFixed(2),
+    cashPaidTotal: round2(money(aggRow?.cashPaidTotal ?? "0")).toFixed(2),
+    dueNowTotal: round2(money(aggRow?.dueNowTotal ?? "0")).toFixed(2),
+    inTransitTotal: round2(money(aggRow?.inTransitTotal ?? "0")).toFixed(2),
+  };
+
+  if (opts?.summaryOnly || Number(aggRow?.count ?? 0) === 0) {
+    return { rows: [], hasMore: false, nextCursor: null, summary };
+  }
+
+  const pageLimit = resolvePageLimit(opts?.limit ?? 50);
+  const pageConds = [...baseConds];
+  if (opts?.cursor != null) {
+    pageConds.push(lt(deliveryConsignments.id, opts.cursor));
+  }
+
+  const fetchedCnRows = await db
+    .select({
+      id: deliveryConsignments.id,
+      consignmentNumber: deliveryConsignments.consignmentNumber,
+      branchId: deliveryConsignments.branchId,
+      sourceType: deliveryConsignments.sourceType,
+      recipientName: deliveryConsignments.recipientName,
+      parcelStatus: deliveryConsignments.parcelStatus,
+      dispatchedAt: deliveryConsignments.dispatchedAt,
+      courierDeliveredAt: deliveryConsignments.courierDeliveredAt,
+      feeSettledAt: deliveryConsignments.feeSettledAt,
+      deliveryFee: deliveryConsignments.deliveryFee,
+      invoiceNumber: invoices.invoiceNumber,
+      workOrderNumber: workOrders.orderNumber,
+      onlineOrderNumber: onlineOrders.orderNumber,
+      payoutVoucherNumber: sql<string | null>`(SELECT COALESCE(${receipts.voucherNumber}, CONCAT('RCP-', ${receipts.id})) FROM ${accountingEntries} JOIN ${receipts} ON ${receipts.id} = ${accountingEntries.receiptId} WHERE ${accountingEntries.deliveryPartyId} = ${partyId} AND ${accountingEntries.entryType} = 'DELIVERY_FEE' AND ${accountingEntries.notes} LIKE CONCAT('%', ${deliveryConsignments.consignmentNumber}, '%') ORDER BY ${accountingEntries.id} DESC LIMIT 1)`,
+    })
+    .from(deliveryConsignments)
+    .leftJoin(invoices, eq(deliveryConsignments.invoiceId, invoices.id))
+    .leftJoin(workOrders, eq(deliveryConsignments.workOrderId, workOrders.id))
+    .leftJoin(
+      onlineOrders,
+      and(
+        eq(deliveryConsignments.sourceType, "ONLINE_ORDER"),
+        eq(deliveryConsignments.sourceId, onlineOrders.id),
+      ),
+    )
+    .where(and(...pageConds))
+    .orderBy(desc(deliveryConsignments.id))
+    .limit(pageLimit + 1);
+
+  const hasMore = fetchedCnRows.length > pageLimit;
+  const cnRows = hasMore ? fetchedCnRows.slice(0, pageLimit) : fetchedCnRows;
+  const nextCursor =
+    hasMore && cnRows.length > 0 ? Number(cnRows[cnRows.length - 1]!.id) : null;
+
+  if (cnRows.length === 0) {
+    return { rows: [], hasMore: false, nextCursor: null, summary };
+  }
+  const cnIds = cnRows.map((r) => Number(r.id));
+
+  const [ledgerRows, offsetEvents] = await Promise.all([
+    db
+      .select({
+        consignmentId: deliveryLedgerEntries.consignmentId,
+        entryType: deliveryLedgerEntries.entryType,
+        amount: deliveryLedgerEntries.amount,
+        remittanceNumber: deliveryRemittances.remittanceNumber,
+      })
+      .from(deliveryLedgerEntries)
+      .leftJoin(
+        deliveryRemittances,
+        eq(deliveryLedgerEntries.remittanceId, deliveryRemittances.id),
+      )
+      .where(
+        and(
+          eq(deliveryLedgerEntries.partyId, partyId),
+          inArray(deliveryLedgerEntries.consignmentId, cnIds),
+          inArray(deliveryLedgerEntries.entryType, [
+            "FEE_EARNED",
+            "FEE_REFUNDED",
+            "FEE_OFFSET",
+            "FEE_PAID",
+          ]),
+          effectiveDeliveryLedgerEntrySql(),
+        ),
+      ),
+    db
+      .select({
+        id: deliveryEvents.id,
+        consignmentId: deliveryEvents.consignmentId,
+        eventType: deliveryEvents.eventType,
+        payload: deliveryEvents.payload,
+        occurredAt: deliveryEvents.occurredAt,
+        actorName: users.name,
+      })
+      .from(deliveryEvents)
+      .leftJoin(users, eq(deliveryEvents.actorUserId, users.id))
+      .where(
+        and(
+          inArray(deliveryEvents.consignmentId, cnIds),
+          inArray(deliveryEvents.eventType, [
+            "SHOP_FEE_AUTO_OFFSET",
+            "SHOP_FEE_AUTO_OFFSET_REVERSED",
+          ]),
+        ),
+      )
+      .orderBy(asc(deliveryEvents.id)),
+  ]);
+
+  const ledgerByCn = new Map<
+    number,
+    {
+      earned: Decimal;
+      offset: Decimal;
+      paid: Decimal;
+      remittanceNumber: string | null;
+      receiptNumber: string | null;
+    }
+  >();
+  for (const l of ledgerRows) {
+    if (l.consignmentId == null) continue;
+    const cid = Number(l.consignmentId);
+    const cur = ledgerByCn.get(cid) ?? {
+      earned: money(0),
+      offset: money(0),
+      paid: money(0),
+      remittanceNumber: null,
+      receiptNumber: null,
+    };
+    const amt = money(l.amount ?? "0");
+    if (l.entryType === "FEE_EARNED") cur.earned = cur.earned.plus(amt);
+    else if (l.entryType === "FEE_REFUNDED") cur.earned = cur.earned.minus(amt);
+    else if (l.entryType === "FEE_OFFSET") {
+      cur.offset = cur.offset.plus(amt);
+      if (l.remittanceNumber) cur.remittanceNumber = l.remittanceNumber;
+    } else if (l.entryType === "FEE_PAID") {
+      cur.paid = cur.paid.plus(amt);
+    }
+    ledgerByCn.set(cid, cur);
+  }
+
+  const eventsByCn = new Map<number, typeof offsetEvents>();
+  for (const ev of offsetEvents) {
+    const cid = Number(ev.consignmentId);
+    const list = eventsByCn.get(cid) ?? [];
+    list.push(ev);
+    eventsByCn.set(cid, list);
+  }
+
+  let totalShopFees = money(0);
+  let offsetTotal = money(0);
+  let cashPaidTotal = money(0);
+  let dueNowTotal = money(0);
+  let inTransitTotal = money(0);
+
+  const rows: ShopFeeMovementRow[] = cnRows.map((cn) => {
+    const cid = Number(cn.id);
+    const leg = ledgerByCn.get(cid);
+    const earned = round2(Decimal.max(0, leg?.earned ?? money(0)));
+    const offset = round2(Decimal.max(0, leg?.offset ?? money(0)));
+    const paid = round2(Decimal.max(0, leg?.paid ?? money(0)));
+    const due = round2(Decimal.max(0, earned.minus(offset).minus(paid)));
+    const fee = round2(money(cn.deliveryFee ?? "0"));
+
+    const cnEvents = eventsByCn.get(cid) ?? [];
+    const reversedCycles = new Set<string>();
+    for (const ev of cnEvents) {
+      if (ev.eventType === "SHOP_FEE_AUTO_OFFSET_REVERSED") {
+        const p = ev.payload as { reversedCycleKey?: unknown } | null;
+        if (typeof p?.reversedCycleKey === "string") reversedCycles.add(p.reversedCycleKey);
+      }
+    }
+    let activeAuto: {
+      amount: string;
+      at: Date;
+      actorName: string | null;
+      before: string | null;
+      after: string | null;
+      parcelsCount: number;
+    } | null = null;
+    for (let i = cnEvents.length - 1; i >= 0; i--) {
+      const ev = cnEvents[i]!;
+      if (ev.eventType !== "SHOP_FEE_AUTO_OFFSET") continue;
+      const p = ev.payload as {
+        cycleKey?: unknown;
+        offsetAmount?: unknown;
+        partyBalanceBefore?: unknown;
+        partyBalanceAfter?: unknown;
+        parcelAllocations?: unknown[];
+      } | null;
+      if (
+        p &&
+        typeof p.cycleKey === "string" &&
+        !reversedCycles.has(p.cycleKey) &&
+        typeof p.offsetAmount === "string" &&
+        money(p.offsetAmount).gt(0)
+      ) {
+        activeAuto = {
+          amount: round2(money(p.offsetAmount)).toFixed(2),
+          at: ev.occurredAt,
+          actorName: ev.actorName ?? null,
+          before: typeof p.partyBalanceBefore === "string" ? p.partyBalanceBefore : null,
+          after: typeof p.partyBalanceAfter === "string" ? p.partyBalanceAfter : null,
+          parcelsCount: Array.isArray(p.parcelAllocations) ? p.parcelAllocations.length : 0,
+        };
+        break;
+      }
+    }
+
+    const deadParcel =
+      cn.parcelStatus === "CANCELLED" || cn.parcelStatus === "RETURNED";
+    const effectiveOffset = Decimal.max(
+      offset,
+      activeAuto ? money(activeAuto.amount) : money(0),
+    );
+    let settlementKind: ShopFeeSettlementKind;
+    if (deadParcel && effectiveOffset.lte(0) && paid.lte(0) && due.lte(0)) {
+      settlementKind = "CANCELLED_OR_RETURNED";
+    } else if (paid.gt(0) && effectiveOffset.gt(0)) {
+      settlementKind = "MIXED";
+    } else if (paid.gt(0) && due.lte(0)) {
+      settlementKind = "CASH_PAID";
+    } else if (effectiveOffset.gt(0) && leg?.remittanceNumber) {
+      settlementKind = "REMITTANCE_OFFSET";
+    } else if (effectiveOffset.gt(0) || activeAuto != null) {
+      settlementKind = "AUTO_OFFSET";
+    } else if (due.gt(0)) {
+      settlementKind = "DUE";
+    } else {
+      settlementKind = "IN_TRANSIT";
+    }
+
+    return {
+      consignmentId: cid,
+      consignmentNumber: cn.consignmentNumber,
+      branchId: Number(cn.branchId),
+      sourceType: cn.sourceType,
+      referenceNumber:
+        cn.invoiceNumber ?? cn.workOrderNumber ?? cn.onlineOrderNumber ?? null,
+      recipientName: cn.recipientName ?? null,
+      parcelStatus: cn.parcelStatus,
+      dispatchedAt: cn.dispatchedAt,
+      courierDeliveredAt: cn.courierDeliveredAt ?? null,
+      feeSettledAt: cn.feeSettledAt ?? null,
+      deliveryFee: fee.toFixed(2),
+      feeEarned: earned.toFixed(2),
+      feeOffset: round2(effectiveOffset).toFixed(2),
+      feePaid: paid.toFixed(2),
+      feeDue: due.toFixed(2),
+      remittanceNumber: leg?.remittanceNumber ?? null,
+      receiptNumber: cn.payoutVoucherNumber ?? null,
+      autoOffsetAmount: activeAuto?.amount ?? "0.00",
+      autoOffsetAt: activeAuto?.at ?? null,
+      autoOffsetActorName: activeAuto?.actorName ?? null,
+      partyBalanceBefore: activeAuto?.before ?? null,
+      partyBalanceAfter: activeAuto?.after ?? null,
+      settledParcelsCount: activeAuto?.parcelsCount ?? 0,
+      settlementKind,
+    };
+  });
+
+  return {
+    rows,
+    hasMore,
+    nextCursor,
+    summary,
   };
 }
 
@@ -960,6 +1348,12 @@ export async function getDeliveryPartyStatement(
     if (movement.gte(0)) periodTotals.debit = periodTotals.debit.plus(movement);
     else periodTotals.credit = periodTotals.credit.minus(movement);
   }
+  const shopFees = await listPartyShopFeeMovements(partyId, {
+    from,
+    to,
+    summaryOnly: true,
+    scopedBranchId,
+  });
   return {
     party: { name: party.name, partyType: party.partyType, phone: party.phone },
     scopedBranchId: scopedBranchId ?? null,
@@ -971,6 +1365,7 @@ export async function getDeliveryPartyStatement(
     closingBalance: round2(money(balances?.closingBalance ?? "0")).toFixed(2),
     debitTotal: round2(periodTotals.debit).toFixed(2),
     creditTotal: round2(periodTotals.credit).toFixed(2),
+    shopFeeSummary: shopFees.summary,
     entries,
   };
 }

@@ -93,7 +93,9 @@ describe("وضع «توصيل» في الكاشير — المنطق النقي�
     // «مقبوضة في الاستقبال» بأجرةٍ صفر = أمانةٌ بلا مال ⇒ مرفوضة (مرآة OrderDeliveryDialog).
     expect(validateDeliveryDraft(filled({ feeCollection: "COUNTER", fee: "0" }))).toEqual(["COUNTER_FEE_REQUIRED"]);
     expect(validateDeliveryDraft(filled({ feeCollection: "COUNTER", fee: "" }))).toEqual(["COUNTER_FEE_REQUIRED"]);
-    expect(validateDeliveryDraft(filled({ feeCollection: "SHOP", fee: "" }))).toEqual([]);
+    expect(validateDeliveryDraft(filled({ feeCollection: "SHOP", fee: "" }))).toEqual(["SHOP_FEE_REQUIRED"]);
+    expect(validateDeliveryDraft(filled({ feeCollection: "SHOP", fee: "0" }))).toEqual(["SHOP_FEE_REQUIRED"]);
+    expect(validateDeliveryDraft(filled({ feeCollection: "SHOP", fee: "5000" }))).toEqual([]);
   });
 
   it("شركة التوصيل تتطلّب رقم بوليصة وتحمله كنصّ مع الأصفار البادئة", () => {

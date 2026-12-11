@@ -47,6 +47,8 @@ describe("credit invoice delivery collection", () => {
         courierDelivery: { partyName: "ناقل", fee: "5000.00", feeCollection: "SHOP" },
       });
       expect(invoiceHtml).toContain("مجاناً (تتحمّلها المكتبة)");
+      expect(invoiceHtml).toContain("ناقل");
+      expect(invoiceHtml).toContain("5,000");
       expect(invoiceHtml).not.toContain("+ 5,000");
     }
   });

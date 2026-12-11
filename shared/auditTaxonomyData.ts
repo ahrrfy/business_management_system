@@ -848,6 +848,8 @@ export const AUDIT_ACTION_AR: Readonly<Record<string, string>> = {
   "delivery.companyStatement": "تسجيل كشف حساب ومطابقة شركة توصيل",
   "delivery.settleDaily": "تسوية يومية لتحصيلات مندوب التوصيل",
   "delivery.payPartyFees": "صرف أجور مستحقة لجهة توصيل",
+  "delivery.shop_fee_auto_offset": "مقاصة تلقائية لأجرة التوصيل على المكتبة من ذمة الجهة",
+  "delivery.shop_fee_auto_offset_reversed": "عكس مقاصة أجرة التوصيل على المكتبة وإعادة ذمة الجهة",
   "delivery.convertShortfallToAdvance": "تحويل عجز تحصيل المندوب إلى سلفة على راتبه",
   "delivery.creditCollectionTerms": "تحديد شروط تحصيل ذمّة على شحنة توصيل",
   "delivery.manualProof": "إرفاق إثبات تسليم يدوي لشحنة",

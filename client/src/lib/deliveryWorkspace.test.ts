@@ -133,6 +133,39 @@ describe("delivery company export and statements", () => {
     expect(statement.rows[3].debit).toBe("5.00");
     expect(statement.closingBalance).toBe("85.20");
   });
+  it("renders explicit Arabic descriptions for SHOP delivery fee accrual, auto-offset custody deduction, and reversal", () => {
+    const statement = buildDeliveryStatement(
+      [
+        {
+          id: 10,
+          type: "DELIVERY_FEE",
+          amount: "5000.00",
+          entryDate: "2026-12-11",
+          notes: "استحقاق أجرة توصيل على المكتبة CN-101",
+        },
+        {
+          id: 11,
+          type: "DELIVERY_REMIT",
+          amount: "5000.00",
+          entryDate: "2026-12-11",
+          notes: "تخفيض عهدة جهة التوصيل مقابل أجرة على المكتبة CN-101",
+        },
+        {
+          id: 12,
+          type: "DELIVERY_FEE",
+          amount: "5000.00",
+          entryDate: "2026-12-11",
+          notes: "تسوية تلقائية لأجرة التوصيل على المكتبة CN-101",
+        },
+      ],
+      "20000.00",
+    );
+    expect(statement.rows[0].description).toContain("التزام على المكتبة لجهة التوصيل");
+    expect(statement.rows[1].description).toContain("استقطاع أجرة توصيل على المكتبة من ذمة الجهة");
+    expect(statement.rows[1].balance).toBe("15000.00");
+    expect(statement.rows[2].description).toContain("استُقطعت من ذمة/توريد الجهة");
+    expect(statement.closingBalance).toBe("15000.00");
+  });
   it("preserves exact decimals, telephone and tracking text with CSV scope metadata", () => {
     const rows = [
       { due: "0.10", phone: "07701234567", tracking: "000012" },

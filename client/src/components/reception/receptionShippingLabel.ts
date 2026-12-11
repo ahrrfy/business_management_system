@@ -64,6 +64,10 @@ export function triggerReceptionShippingLabel(
   const origin = typeof window !== "undefined" ? window.location.origin : "";
   const qrUrl = validRef && origin ? `${origin}/verify?ref=${encodeURIComponent(validRef)}` : null;
 
+  const isShopBorne = deliveryDeparture?.feeCollection === "SHOP";
+  const waivedAmount =
+    isShopBorne && shippingFee ? shippingFee : null;
+
   return printShippingLabel({
     orderNumber: validRef || "—",
     barcodeValue: validRef || null,
@@ -71,9 +75,16 @@ export function triggerReceptionShippingLabel(
     customerPhone: cPhone || null,
     governorate: null,
     addressText: deliveryDeparture?.deliveryAddress ?? null,
+    deliveryPartyName: deliveryDeparture?.courierName ?? null,
     total: t,
     subtotal,
-    shippingFee,
+    shippingFee: isShopBorne ? "0.00" : shippingFee,
+    ...(isShopBorne
+      ? {
+          shopBorneDelivery: true,
+          waivedShippingAmount: waivedAmount,
+        }
+      : {}),
     paidAmount,
     paymentState: resolveShippingLabelPaymentState(dueDec.toNumber()),
     isReprint: options?.isReprint,

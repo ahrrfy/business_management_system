@@ -4,12 +4,15 @@ import { and, asc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { deriveCashInHandFromLedger } from "@shared/partyExposure";
 import {
   accountingEntries,
+  branches,
   deliveryConsignments,
   deliveryEvents,
   deliveryLedgerEntries,
   deliveryParties,
+  users,
 } from "../../../drizzle/schema";
 import type { Tx } from "../../db";
+import { logAuditTx } from "../auditService";
 import { adjustDeliveryBalance, postEntry } from "../ledgerService";
 import { money, round2, toDbMoney } from "../money";
 import { effectiveDeliveryLedgerEntrySql } from "./legacyLedger";
@@ -25,6 +28,7 @@ import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
 
 interface ParcelOffsetAllocation {
   consignmentId: number;
+  consignmentNumber?: string;
   amount: string;
   prevStatus: string;
   prevMoneyStatus: string;
@@ -34,10 +38,14 @@ interface ParcelOffsetAllocation {
 interface ShopFeeAutoOffsetPayload {
   cycleKey: string;
   partyId: number;
+  partyName?: string;
+  consignmentNumber?: string;
   branchId: number;
   invoiceId: number | null;
   offsetAmount: string;
   totalFee: string;
+  partyBalanceBefore?: string;
+  partyBalanceAfter?: string;
   remitAccountingAmount: string;
   fromShortfall: string;
   fromPartyLedgerCash: string;
@@ -531,13 +539,18 @@ export async function autoOffsetShopDeliveryFeeOnDispatchTx(
       .where(eq(deliveryConsignments.id, Number(cn.id)));
   }
 
+  const partyBalanceAfter = round2(Decimal.max(0, partyBalance.minus(offsetAmount)));
   const payload: ShopFeeAutoOffsetPayload = {
     cycleKey,
     partyId,
+    partyName: party.name,
+    consignmentNumber: cn.consignmentNumber,
     branchId,
     invoiceId,
     offsetAmount: toDbMoney(offsetAmount),
     totalFee: toDbMoney(fee),
+    partyBalanceBefore: toDbMoney(partyBalance),
+    partyBalanceAfter: toDbMoney(partyBalanceAfter),
     remitAccountingAmount: toDbMoney(remitAccountingAmount),
     fromShortfall: toDbMoney(fromShortfall),
     fromPartyLedgerCash: toDbMoney(fromPartyLedgerCash),
@@ -550,6 +563,38 @@ export async function autoOffsetShopDeliveryFeeOnDispatchTx(
     actorUserId: input.actor.userId,
     payload: payload as unknown as Record<string, unknown>,
   });
+
+  const [auditUser] =
+    input.actor.userId != null && input.actor.userId > 0
+      ? await tx.select({ id: users.id }).from(users).where(eq(users.id, input.actor.userId)).limit(1)
+      : [];
+  const [auditBranch] =
+    branchId > 0
+      ? await tx.select({ id: branches.id }).from(branches).where(eq(branches.id, branchId)).limit(1)
+      : [];
+  await logAuditTx(
+    tx,
+    {
+      userId: auditUser ? input.actor.userId : null,
+      branchId: auditBranch ? branchId : null,
+    },
+    {
+      action: "delivery.shop_fee_auto_offset",
+      entityType: "deliveryConsignment",
+      entityId: Number(cn.id),
+      branchId: auditBranch ? branchId : undefined,
+      newValue: {
+        consignmentNumber: cn.consignmentNumber,
+        partyId,
+        partyName: party.name,
+        deliveryFee: toDbMoney(fee),
+        offsetAmount: toDbMoney(offsetAmount),
+        partyBalanceBefore: toDbMoney(partyBalance),
+        partyBalanceAfter: toDbMoney(partyBalanceAfter),
+        settledParcelsCount: parcelAllocations.length,
+      },
+    },
+  );
 
   if (invoiceId != null) {
     affectedInvoiceIds.add(invoiceId);
@@ -731,6 +776,33 @@ export async function reverseAutoOffsetShopDeliveryFeeTx(
       reason: input.reason ?? null,
     },
   });
+
+  const [revAuditUser] =
+    input.actor.userId != null && input.actor.userId > 0
+      ? await tx.select({ id: users.id }).from(users).where(eq(users.id, input.actor.userId)).limit(1)
+      : [];
+  const [revAuditBranch] =
+    active.branchId > 0
+      ? await tx.select({ id: branches.id }).from(branches).where(eq(branches.id, active.branchId)).limit(1)
+      : [];
+  await logAuditTx(
+    tx,
+    {
+      userId: revAuditUser ? input.actor.userId : null,
+      branchId: revAuditBranch ? active.branchId : null,
+    },
+    {
+      action: "delivery.shop_fee_auto_offset_reversed",
+      entityType: "deliveryConsignment",
+      entityId: input.consignmentId,
+      branchId: revAuditBranch ? active.branchId : undefined,
+      newValue: {
+        partyId: active.partyId,
+        restoredAmount: toDbMoney(offsetAmount),
+        reason: input.reason ?? null,
+      },
+    },
+  );
 
   for (const affectedInvId of Array.from(revAffectedInvoiceIds)) {
     await syncInvoiceSadaqahInTx(tx, affectedInvId, input.actor.userId, {

@@ -553,6 +553,38 @@ export function DeliverySettleTab() {
         </div>
       </div>
 
+      {partyId && partyRow && (D(partyRow.feeDueTotal).gt(0) || list.some((c) => c.feeCollection === "SHOP" && D(c.deliveryFee).gt(0))) && (
+        <div className="rounded-lg border border-primary/30 bg-primary/5 px-3 py-2.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="space-y-0.5">
+              <p className="font-black text-foreground">
+                أجور «التوصيل على حساب المكتبة» مع {partyName}
+              </p>
+              <p className="text-muted-foreground">
+                الأجور التي تتحملها المكتبة تُستقطع تلقائياً من نقد التوريد للإرساليات المسلَّمة، أو تُصرف نقداً بسند صرف مستقل عبر زر «صرف كل الأجور» أعلاه إذا لم يوجد نقد تحصيل يغطيها.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {D(partyRow.feeDueTotal).gt(0) && (
+                <span className="rounded border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-2.5 py-1 font-bold text-[var(--sem-warn)]">
+                  مستحق صرف/استقطاع الآن: <span dir="ltr" className="tabular-nums">{fmt(partyRow.feeDueTotal)}</span> د.ع
+                </span>
+              )}
+              {(() => {
+                const pendingShopTotal = list
+                  .filter((c) => c.feeCollection === "SHOP" && c.parcelStatus !== "DELIVERED" && !c.feeSettledAt)
+                  .reduce((s, c) => s.plus(D(c.deliveryFee || 0)), D(0));
+                return pendingShopTotal.gt(0) ? (
+                  <span className="rounded border bg-background px-2.5 py-1 font-bold text-muted-foreground">
+                    أجور على المكتبة قيد التوصيل: <span dir="ltr" className="tabular-nums">{fmt(pendingShopTotal.toFixed(2))}</span> د.ع
+                  </span>
+                ) : null;
+              })()}
+            </div>
+          </div>
+        </div>
+      )}
+
       {!partyId ? null : cons.isLoading ? (
         <div className="p-8 text-center text-muted-foreground">{ACTION_LABELS.loading}</div>
       ) : cons.isError && list.length === 0 ? (

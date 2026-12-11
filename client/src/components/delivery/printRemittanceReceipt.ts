@@ -67,7 +67,10 @@ export function buildRemittanceReceiptDoc(
       value: `${fmt(r.collectedTotal)} د.ع`,
     },
     { label: "النقد المستلم فعلياً", value: `${fmt(actualCash)} د.ع` },
-    { label: "مستحق جهة التوصيل", value: `${fmt(r.feesTotal)} د.ع` },
+    {
+      label: "استقطاع أجور توصيل على المكتبة (مستحق الجهة)",
+      value: `${fmt(r.feesTotal)} د.ع`,
+    },
   ];
   if (r.courierCommissionAmount != null) {
     totals.push({
@@ -119,7 +122,11 @@ export function buildRemittanceReceiptDoc(
               [
                 line.recipientPhone ? `هاتف ${line.recipientPhone}` : null,
                 line.paymentMethod ? `دفع ${line.paymentMethod}` : null,
-                line.feeOffset != null ? `أجرة ${fmt(line.feeOffset)}` : null,
+                line.feeOffset != null && Number(line.feeOffset) > 0
+                  ? `استقطاع أجرة على المكتبة ${fmt(line.feeOffset)}`
+                  : line.feeOffset != null
+                    ? `أجرة ${fmt(line.feeOffset)}`
+                    : null,
               ]
                 .filter(Boolean)
                 .join(" · ") || "تخصيص مالي",
@@ -182,4 +189,105 @@ export async function printRemittanceReceiptAsync(
       "لا يوجد رقم سند توريد مثبت للطباعة؛ افتح السند الأصلي ثم أعد المحاولة",
     );
   return printDoc(doc, options);
+}
+
+export interface ShopFeeSettlementVoucherData extends DeliveryDocumentAudit {
+  readonly consignmentNumber: string;
+  readonly referenceNumber?: string | null;
+  readonly recipientName?: string | null;
+  readonly deliveryFee: string;
+  readonly settledAmount: string;
+  readonly offsetAmount?: string | null;
+  readonly cashPaidAmount?: string | null;
+  readonly settlementLabel: string;
+  readonly voucherReference?: string | null;
+  readonly partyBalanceBefore?: string | null;
+  readonly partyBalanceAfter?: string | null;
+  readonly actorName?: string | null;
+  readonly settledAt?: Date | string | null;
+  readonly branchId?: number | null;
+}
+
+export function buildShopFeeSettlementVoucherDoc(
+  partyName: string,
+  v: ShopFeeSettlementVoucherData,
+  now = new Date(),
+): PrintDoc {
+  const refCode =
+    v.voucherReference || `SHOP-FEE-${v.consignmentNumber}`;
+  const snapshot = createDeliveryDocumentSnapshot({
+    documentType: "SHOP_FEE_SETTLEMENT",
+    payload: v,
+    audit: {
+      eventAt: v.settledAt ?? v.eventAt,
+      printedAt: v.printedAt,
+      copy: v.copy,
+    },
+    now,
+  });
+  const rows: string[][] = [
+    ["الإرسالية", v.consignmentNumber],
+    ...(v.referenceNumber ? [["المرجع / الفاتورة", v.referenceNumber]] : []),
+    ...(v.recipientName ? [["المستلم", v.recipientName]] : []),
+    ["طريقة التسوية", v.settlementLabel],
+    ["أجرة التوصيل على المكتبة", `${fmt(v.deliveryFee)} د.ع`],
+    ...(v.offsetAmount != null && Number(v.offsetAmount) > 0 && v.cashPaidAmount != null && Number(v.cashPaidAmount) > 0
+      ? [
+          ["المستقطع من الذمة / التوريد", `${fmt(v.offsetAmount)} د.ع`],
+          ["المدفوع نقداً بسند صرف", `${fmt(v.cashPaidAmount)} د.ع`],
+        ]
+      : []),
+    ["المبلغ المسوّى الإجمالي", `${fmt(v.settledAmount)} د.ع`],
+    ...(v.partyBalanceBefore != null
+      ? [["ذمة الجهة قبل الحركة", `${fmt(v.partyBalanceBefore)} د.ع`]]
+      : []),
+    ...(v.partyBalanceAfter != null
+      ? [["ذمة الجهة بعد الحركة", `${fmt(v.partyBalanceAfter)} د.ع`]]
+      : []),
+  ];
+  return {
+    kind: "zreport",
+    title: "سند تسوية أجرة توصيل على المكتبة",
+    subtitle: refCode,
+    meta: [
+      `جهة التوصيل: ${partyName}`,
+      v.branchId != null ? `الفرع: #${v.branchId}` : "",
+      v.actorName ? `الموظف: ${v.actorName}` : "",
+      ...deliveryDocumentAuditLines("وقت الحركة", snapshot),
+    ].filter(Boolean),
+    columns: ["البيان", "القيمة"],
+    rows,
+    totals: [
+      {
+        label: "أجرة التوصيل على حساب المكتبة",
+        value: `${fmt(v.deliveryFee)} د.ع`,
+      },
+      {
+        label: "صافي المسوّى لجهة التوصيل",
+        value: `${fmt(v.settledAmount)} د.ع`,
+      },
+    ],
+    barcodeSet: {
+      qrPayload: "",
+      barcode128: refCode,
+      displayLabel: `تسوية أجرة على المكتبة: ${refCode}\nجهة التوصيل: ${partyName}`,
+    },
+    footer:
+      "يثبت هذا السند تحمّل المكتبة لأجرة التوصيل واستقطاعها من ذمة/توريد جهة التوصيل أو سدادها لها.\nتوقيع جهة التوصيل: ____________  توقيع الموظف: ____________",
+  };
+}
+
+export function printShopFeeSettlementVoucher(
+  partyName: string,
+  v: ShopFeeSettlementVoucherData,
+  options?: PrintWindowOptions,
+): void {
+  const doc = buildShopFeeSettlementVoucherDoc(partyName, v);
+  void printDoc(doc, options)
+    .then((res) => {
+      if (!res.ok) {
+        notify.err("حُجبت نافذة الطباعة؛ اسمح بالنوافذ المنبثقة لإعادة طباعة سند التسوية.");
+      }
+    })
+    .catch((err) => notify.err(err));
 }

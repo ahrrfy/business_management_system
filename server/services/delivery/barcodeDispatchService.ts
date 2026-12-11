@@ -38,6 +38,7 @@ export interface BarcodeDispatchInput {
   partyId: number;
   collectCreditOnDelivery?: boolean;
   deliveryFee?: string | null;
+  feeCollection?: "COURIER" | "COUNTER" | "SHOP" | null;
   externalTrackingRef?: string | null;
   assignedUserId?: number | null;
   clientRequestId?: string | null;
@@ -572,6 +573,8 @@ export async function dispatchByBarcode(
       contactName: invoices.contactName,
       contactPhone: invoices.contactPhone,
       deliveryFee: invoices.deliveryFee,
+      deliveryFree: invoices.deliveryFree,
+      deliveryWaivedAmount: invoices.deliveryWaivedAmount,
       customerAddress: customers.address,
       invoiceNotes: invoices.notes,
       invoiceDate: invoices.invoiceDate,
@@ -675,12 +678,22 @@ export async function dispatchByBarcode(
       });
     }
 
+    const inferredInvoiceFeeCollection =
+      input.feeCollection ?? (invoice.deliveryFree ? "SHOP" : undefined);
+    const inferredInvoiceFee =
+      input.deliveryFee ??
+      (invoice.deliveryFree && money(invoice.deliveryWaivedAmount ?? "0").gt(0)
+        ? invoice.deliveryWaivedAmount
+        : money(invoice.deliveryFee ?? "0").gt(0)
+          ? invoice.deliveryFee
+          : undefined);
     const res = await dispatchInvoiceToDelivery(
       {
         invoiceId: Number(invoice.id),
         partyId: input.partyId,
         collectCreditOnDelivery: input.collectCreditOnDelivery,
-        deliveryFee: input.deliveryFee ?? invoice.deliveryFee,
+        deliveryFee: inferredInvoiceFee,
+        ...(inferredInvoiceFeeCollection ? { feeCollection: inferredInvoiceFeeCollection } : {}),
         recipientName: input.recipientName ?? invoice.contactName ?? undefined,
         recipientPhone: input.recipientPhone ?? invoice.contactPhone ?? undefined,
         deliveryAddress: input.deliveryAddress ?? invoice.customerAddress ?? undefined,

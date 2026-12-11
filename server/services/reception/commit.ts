@@ -430,6 +430,20 @@ export function materialize(
       .sort((a, b) => a[0] - b[0])
       .filter(([, q]) => q.gt(0))
       .map(([mVid, q]) => ({ variantId: mVid, baseQuantity: q.toNumber() }));
+    const savedOrderDeliveryForWo = !hasRetail ? decodeDraftNotes(draft.notes).orderDelivery : null;
+    const inheritOrderDelivery = !s.hasDelivery && Boolean(savedOrderDeliveryForWo);
+    const effectiveWoHasDelivery = Boolean(s.hasDelivery) || inheritOrderDelivery;
+    const effectiveWoDeliveryCost =
+      s.hasDelivery && s.deliveryCost
+        ? money(s.deliveryCost).toFixed(2)
+        : inheritOrderDelivery && index === 0 && savedOrderDeliveryForWo?.fee
+          ? money(savedOrderDeliveryForWo.fee).toFixed(2)
+          : "0";
+    const effectiveWoFeeCollection = s.hasDelivery
+      ? (s.deliveryFeeCollection ?? "COURIER")
+      : inheritOrderDelivery
+        ? (savedOrderDeliveryForWo?.feeCollection ?? "COURIER")
+        : "COURIER";
     return {
       orderNumber,
       baseVariantId: variantId,
@@ -451,11 +465,11 @@ export function materialize(
       draftId: Number(draft.id),
       receptionChannel: toWorkOrderChannel(draft.channel),
       channelHandle: draft.channelHandle ?? null,
-      hasDelivery: !!s.hasDelivery,
-      deliveryAddress: s.deliveryAddress || null,
-      deliveryPhone: s.deliveryPhone || null,
-      deliveryCost: s.hasDelivery && s.deliveryCost ? money(s.deliveryCost).toFixed(2) : "0",
-      deliveryFeeCollection: s.hasDelivery ? (s.deliveryFeeCollection ?? "COURIER") : "COURIER",
+      hasDelivery: effectiveWoHasDelivery,
+      deliveryAddress: s.deliveryAddress || (inheritOrderDelivery ? savedOrderDeliveryForWo?.address || null : null),
+      deliveryPhone: s.deliveryPhone || (inheritOrderDelivery ? savedOrderDeliveryForWo?.recipientPhone || null : null),
+      deliveryCost: effectiveWoDeliveryCost,
+      deliveryFeeCollection: effectiveWoFeeCollection,
       designImages: designOnly.map((img, i) => ({ url: img.url, caption: img.caption ?? null, sortOrder: img.sortOrder ?? i })),
     };
   };

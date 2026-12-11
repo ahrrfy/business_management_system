@@ -304,6 +304,58 @@ export function companyConsignmentColumns(
         row.original.customerName ?? row.original.recipientName ?? "عميل نقدي",
     },
     moneyCol<ConsignmentRow>("cod", "COD", (c) => c.codAmount),
+    {
+      id: "deliveryFeeMode",
+      header: "أجرة التوصيل",
+      accessorFn: (c) => {
+        const fee = fmt(c.deliveryFee ?? "0");
+        return c.feeCollection === "SHOP"
+          ? `على المكتبة (${fee})`
+          : c.feeCollection === "COUNTER"
+            ? `مقبوضة بالاستقبال (${fee})`
+            : `من الزبون (${fee})`;
+      },
+      meta: { width: "wide", wrap: true },
+      cell: ({ row }) => {
+        const c = row.original;
+        const feeD = D(c.deliveryFee ?? 0);
+        if (c.feeCollection === "SHOP") {
+          const dead = c.parcelStatus === "CANCELLED" || c.parcelStatus === "RETURNED";
+          const feeDueD = D((c as { feeDue?: string | number | null }).feeDue ?? 0);
+          const settled = !dead && (c.feeSettledAt != null || (c.parcelStatus === "DELIVERED" && feeDueD.lte(0) && feeD.gt(0)));
+          const stateText = dead
+            ? "ملغاة / راجعة"
+            : settled
+              ? "سويت للجهة (استقطاع/صرف)"
+              : c.parcelStatus === "DELIVERED" && feeDueD.gt(0)
+                ? `مستحقة للجهة: ${fmt(feeDueD.toFixed(2))} د.ع`
+                : "قيد التوصيل (تستحق بالتسليم)";
+          return (
+            <div className="space-y-0.5 text-xs">
+              <span className="inline-block rounded border border-primary/40 bg-primary/10 px-1.5 py-0.5 font-extrabold text-primary">
+                على المكتبة · <span dir="ltr" className="tabular-nums">{fmt(feeD.toFixed(2))}</span> د.ع
+              </span>
+              <div className={cn("text-[11px]", settled ? "font-bold text-[var(--sem-pos)]" : c.parcelStatus === "DELIVERED" && feeDueD.gt(0) ? "font-bold text-[var(--sem-warn)]" : "text-muted-foreground")}>
+                {stateText}
+              </div>
+            </div>
+          );
+        }
+        if (c.feeCollection === "COUNTER") {
+          return (
+            <div className="text-xs">
+              <span className="font-bold">أمانة استقبال:</span>{" "}
+              <span dir="ltr" className="tabular-nums">{fmt(feeD.toFixed(2))}</span> د.ع
+            </div>
+          );
+        }
+        return (
+          <div className="text-xs text-muted-foreground">
+            من الزبون: <span dir="ltr" className="tabular-nums">{fmt(feeD.toFixed(2))}</span> د.ع
+          </div>
+        );
+      },
+    },
     moneyCol<ConsignmentRow>(
       "collected",
       "سوي بالتوريد",
