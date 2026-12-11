@@ -20,7 +20,11 @@ export interface DeliveryDocumentAudit {
 }
 
 export interface DeliveryDocumentSnapshot<TPayload> {
-  readonly documentType: "DISPATCH_SLIP" | "HANDOVER_MANIFEST" | "REMITTANCE_RECEIPT";
+  readonly documentType:
+    | "DISPATCH_SLIP"
+    | "HANDOVER_MANIFEST"
+    | "REMITTANCE_RECEIPT"
+    | "SHOP_FEE_SETTLEMENT";
   readonly eventAt: Date | string | null;
   readonly printedAt: Date | string;
   readonly copy: DeliveryDocumentCopy;

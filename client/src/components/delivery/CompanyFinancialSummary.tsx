@@ -70,7 +70,10 @@ export function PartyFinancialSummary({
       statement: true,
       value: s?.feeDue ?? party.feesOwedAmount,
       state: "ALL",
-      note: "أجور على المكتبة، منفصلة عن التحصيل",
+      note:
+        s && D(s.shopFeeInTransit ?? 0).gt(0)
+          ? `أجور على المكتبة مستحقة الآن (وقيد التوصيل: ${fmt(s.shopFeeInTransit)} د.ع)`
+          : "أجور على المكتبة مستحقة للجهة، تُستقطع أو تُدفع لها",
     },
   ];
   return (
@@ -108,7 +111,7 @@ export function PartyFinancialSummary({
           <summary className="cursor-pointer font-bold">
             الإجماليات التاريخية
           </summary>
-          <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <div>
               النقد المستلم فعلا: <b dir="ltr">{fmt(s.cashReceived)} د.ع</b>
             </div>
@@ -116,10 +119,16 @@ export function PartyFinancialSummary({
               إجمالي التسوية: <b dir="ltr">{fmt(s.grossSettled)} د.ع</b>
             </div>
             <div>
-              أجور مكتسبة: <b dir="ltr">{fmt(s.feeEarned)} د.ع</b>
+              أجور مكتسبة للجهة (على المكتبة): <b dir="ltr">{fmt(s.feeEarned)} د.ع</b>
             </div>
             <div>
-              أجور مدفوعة: <b dir="ltr">{fmt(s.feePaid)} د.ع</b>
+              أجور على المكتبة استُقطعت (مقاصة/توريد): <b dir="ltr">{fmt(s.feeOffsetTotal ?? "0.00")} د.ع</b>
+            </div>
+            <div>
+              أجور صُرفت نقداً للجهة: <b dir="ltr">{fmt(s.feePaidCash ?? "0.00")} د.ع</b>
+            </div>
+            <div>
+              أجور على المكتبة قيد التوصيل: <b dir="ltr">{fmt(s.shopFeeInTransit ?? "0.00")} د.ع</b>
             </div>
           </div>
           {D(s.feeDueRaw).lt(0) && (

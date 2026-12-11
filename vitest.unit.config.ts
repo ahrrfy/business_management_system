@@ -916,6 +916,7 @@ export const UNIT_TEST_FILES: string[] = [
   "shared/__tests__/forensicWave6AtomicPermissionsParity.test.ts",
   "server/services/__tests__/forensicWave6SchemaAndStudioModular.unit.test.ts",
   "client/src/lib/__tests__/forensicWave6ModularBarrels.unit.test.ts",
+  "client/src/components/delivery/__tests__/shopFeeVisibility.test.ts",
 ];
 
 export default defineConfig({

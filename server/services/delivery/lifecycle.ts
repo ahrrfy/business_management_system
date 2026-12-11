@@ -363,6 +363,9 @@ export async function getDeliveryFinancialSummary(partyId: number, assignedUserI
       cashInCustody: "0.00",
       feeEarned: "0.00",
       feePaid: "0.00",
+      feePaidCash: "0.00",
+      feeOffsetTotal: "0.00",
+      shopFeeInTransit: "0.00",
       feeDue: "0.00",
       feeDueRaw: "0.00",
       cashReceived: "0.00",
@@ -388,6 +391,8 @@ export async function getDeliveryFinancialSummary(partyId: number, assignedUserI
         shortfallSettled: sql<string>`COALESCE(SUM(CASE WHEN ${deliveryLedgerEntries.entryType} = 'SHORTFALL_SETTLED' THEN ${deliveryLedgerEntries.amount} ELSE 0 END),0)`,
         feeEarned: sql<string>`COALESCE(SUM(CASE WHEN ${deliveryLedgerEntries.entryType} = 'FEE_EARNED' THEN ${deliveryLedgerEntries.amount} WHEN ${deliveryLedgerEntries.entryType} = 'FEE_REFUNDED' THEN -${deliveryLedgerEntries.amount} ELSE 0 END),0)`,
         feePaid: sql<string>`COALESCE(SUM(CASE WHEN ${deliveryLedgerEntries.entryType} IN ('FEE_PAID','FEE_OFFSET') THEN ${deliveryLedgerEntries.amount} ELSE 0 END),0)`,
+        feePaidCash: sql<string>`COALESCE(SUM(CASE WHEN ${deliveryLedgerEntries.entryType} = 'FEE_PAID' THEN ${deliveryLedgerEntries.amount} ELSE 0 END),0)`,
+        feeOffsetTotal: sql<string>`COALESCE(SUM(CASE WHEN ${deliveryLedgerEntries.entryType} = 'FEE_OFFSET' THEN ${deliveryLedgerEntries.amount} ELSE 0 END),0)`,
       })
       .from(deliveryLedgerEntries)
       .leftJoin(deliveryConsignments, eq(deliveryConsignments.id, deliveryLedgerEntries.consignmentId))
@@ -451,7 +456,10 @@ export async function getDeliveryFinancialSummary(partyId: number, assignedUserI
       sql`((receipts.direction = 'IN' AND (EXISTS (SELECT 1 FROM accountingEntries ae WHERE ae.receiptId = receipts.id AND ae.deliveryPartyId = ${partyId} AND ae.entryType = 'DELIVERY_REMIT') OR EXISTS (SELECT 1 FROM deliveryRemittances dr WHERE dr.receiptInId = receipts.id AND dr.partyId = ${partyId})))
         OR (receipts.direction = 'OUT' AND EXISTS (SELECT 1 FROM deliveryRemittances dr WHERE dr.receiptOutId = receipts.id AND dr.partyId = ${partyId} AND dr.branchId = receipts.branchId)))`,
     )))[0] : undefined;
-  const remaining = (await db.select({ amount: sql<string>`COALESCE(SUM(GREATEST(${deliveryConsignments.codAmount} - ${deliveryConsignments.collectedAmount} - ${deliveryConsignments.counterSettledAmount} - ${consignmentShortfallAssignedSql},0)),0)` })
+  const remaining = (await db.select({
+    amount: sql<string>`COALESCE(SUM(GREATEST(${deliveryConsignments.codAmount} - ${deliveryConsignments.collectedAmount} - ${deliveryConsignments.counterSettledAmount} - ${consignmentShortfallAssignedSql},0)),0)`,
+    shopFeeInTransit: sql<string>`COALESCE(SUM(CASE WHEN ${deliveryConsignments.feeCollection} = 'SHOP' AND ${deliveryConsignments.feeSettledAt} IS NULL AND ${deliveryConsignments.parcelStatus} NOT IN ('DELIVERED','RETURNED','CANCELLED') THEN ${deliveryConsignments.deliveryFee} ELSE 0 END),0)`,
+  })
     .from(deliveryConsignments).where(and(
       eq(deliveryConsignments.partyId, partyId),
       sql`${deliveryConsignments.status} IN ('DISPATCHED','PARTIAL')`, isNull(deliveryConsignments.returnDeclaredAt),
@@ -500,6 +508,9 @@ export async function getDeliveryFinancialSummary(partyId: number, assignedUserI
     cashInCustody: custody.toFixed(2),
     feeEarned: earned.toFixed(2),
     feePaid: paid.toFixed(2),
+    feePaidCash: round2(n(row?.feePaidCash)).toFixed(2),
+    feeOffsetTotal: round2(n(row?.feeOffsetTotal)).toFixed(2),
+    shopFeeInTransit: round2(n(remaining?.shopFeeInTransit)).toFixed(2),
     feeDue: feeDue.toFixed(2),
     /** Slice DFP2: القيمة الخام قبل القصّ — للتنبيه ولا تُعرَض عادةً. */
     feeDueRaw: feeDueRaw.toFixed(2),

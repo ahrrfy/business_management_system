@@ -177,7 +177,17 @@ function shipmentManifest(
           ]),
       ...(payload.money.deliveryFee == null
         ? []
-        : [{ label: "أجرة التوصيل", value: payload.money.deliveryFee }]),
+        : [
+            {
+              label:
+                payload.money.feeCollection === "SHOP"
+                  ? "أجرة التوصيل (على المكتبة — تُستقطع أو تُدفع للجهة)"
+                  : payload.money.feeCollection === "COUNTER"
+                    ? "أجرة التوصيل (مقبوضة بالاستقبال أمانةً)"
+                    : "أجرة التوصيل",
+              value: payload.money.deliveryFee,
+            },
+          ]),
     ],
     notice:
       payload.evidence?.notice ??

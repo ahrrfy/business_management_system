@@ -64,7 +64,7 @@ export interface DeliveryPartyOption {
   driverUserIds?: number[];
 }
 
-export type DeliveryDraftIssue = "NO_PARTY" | "NO_DRIVER" | "NO_ADDRESS" | "NO_COMPANY_TRACKING" | "COUNTER_FEE_REQUIRED" | "BAD_FEE";
+export type DeliveryDraftIssue = "NO_PARTY" | "NO_DRIVER" | "NO_ADDRESS" | "NO_COMPANY_TRACKING" | "COUNTER_FEE_REQUIRED" | "SHOP_FEE_REQUIRED" | "BAD_FEE";
 
 export const DELIVERY_ISSUE_AR: Readonly<Record<DeliveryDraftIssue, string>> = Object.freeze({
   NO_PARTY: "اختر جهة التوصيل",
@@ -72,6 +72,7 @@ export const DELIVERY_ISSUE_AR: Readonly<Record<DeliveryDraftIssue, string>> = O
   NO_ADDRESS: "اكتب عنوان التوصيل — المندوب لا يصل بلا عنوان",
   NO_COMPANY_TRACKING: "امسح باركود بوليصة شركة التوصيل أو اكتب رقمها",
   COUNTER_FEE_REQUIRED: "«مقبوضة في الاستقبال» تتطلّب مبلغ أجرةٍ أكبر من صفر",
+  SHOP_FEE_REQUIRED: "«على المكتبة» يتطلّب إدخال أجرة جهة التوصيل (أكبر من صفر) لاستقطاعها أو دفعها للجهة",
   BAD_FEE: "أجرة التوصيل ليست مبلغاً صالحاً",
 });
 
@@ -138,6 +139,7 @@ export function validateDeliveryDraft(d: DeliveryDraft): DeliveryDraftIssue[] {
   const fee = normalizeFee(d.fee);
   if (fee == null) issues.push("BAD_FEE");
   else if (d.feeCollection === "COUNTER" && Number(fee) <= 0) issues.push("COUNTER_FEE_REQUIRED");
+  else if (d.feeCollection === "SHOP" && Number(fee) <= 0) issues.push("SHOP_FEE_REQUIRED");
   return issues;
 }
 

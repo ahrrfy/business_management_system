@@ -66,6 +66,8 @@ export interface ShippingLabelData {
   isReprint?: boolean;
   /** وسم عرض التوصيل المجاني على ملصق الطرد ليظهر بوضوح للعميل والمندوب. */
   freeShippingPromo?: boolean;
+  /** التوصيل على حساب المكتبة (SHOP) بدون عرض ترويجي. */
+  shopBorneDelivery?: boolean;
   waivedShippingAmount?: string | number | null;
   promoTitle?: string | null;
 }
@@ -183,7 +185,9 @@ export async function shippingLabelHtml(
   const freeShippingStripRow =
     !isClosed && o.freeShippingPromo
       ? `<tr data-testid="shipping-label-free-shipping-strip" style="background:#000;color:#fff;"><td colspan="2" style="border-top:1.5px solid #000;padding:0.35mm 0.8mm;text-align:center;font-size:6.2pt;font-weight:900;">عرض التوصيل المجاني${o.promoTitle ? ` (${esc(o.promoTitle)})` : ""} — التوصيل على حساب المكتبة${waivedShipD.gt(0) ? ` (وفّر العميل ${fmt(waivedShipD.toFixed(2))} د.ع)` : ""}</td></tr>`
-      : "";
+      : !isClosed && o.shopBorneDelivery
+        ? `<tr data-testid="shipping-label-free-shipping-strip" style="background:#000;color:#fff;"><td colspan="2" style="border-top:1.5px solid #000;padding:0.35mm 0.8mm;text-align:center;font-size:6.2pt;font-weight:900;">التوصيل على حساب المكتبة — لا تُحصَّل أجرة توصيل من الزبون${waivedShipD.gt(0) ? ` (أجرة الجهة: ${fmt(waivedShipD.toFixed(2))} د.ع)` : ""}</td></tr>`
+        : "";
   const logo = logoUrl();
 
   // حساب سعة الأصناف ديناميكياً حسب الارتفاع المتاح لمنع تجاوز صفحة واحدة
@@ -627,7 +631,7 @@ export async function shippingLabelHtml(
         <td ${qr ? "" : 'colspan="2"'} style="${qr ? "border-left:1.5px solid #000;" : ""}padding:0.5mm 0.8mm;text-align:right;vertical-align:middle;background:${isPrepaid ? "#000" : "#fff"};color:${isPrepaid ? "#fff" : "#000"};">
           <div style="display:flex;justify-content:space-between;align-items:baseline;gap:1mm;">
             <span style="font-size:6pt;font-weight:900;">${isClosed ? "مستند مغلق؛ لا تحصيل" : isCredit ? "آجل — بلا تحصيل" : isPrepaid ? "مدفوع مسبقا" : hasCredit && totalKnown ? "أجرة التوصيل فقط" : totalKnown ? "الدفع عند الاستلام" : "المبلغ غير متاح"}</span>
-            <span style="font-size:5.6pt;font-weight:800;white-space:nowrap;">${esc(o.deliveryPartyName || "توصيل")}${!isClosed && o.freeShippingPromo ? " • توصيل مجاني" : ""} • ${itemCount} قطعة</span>
+            <span style="font-size:5.6pt;font-weight:800;white-space:nowrap;">${esc(o.deliveryPartyName || "توصيل")}${!isClosed && o.freeShippingPromo ? " • توصيل مجاني" : !isClosed && o.shopBorneDelivery ? " • على المكتبة" : ""} • ${itemCount} قطعة</span>
           </div>
           <div style="font-size:12.5pt;font-weight:900;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;line-height:1.05;margin-top:0.2mm;">
             ${dueAmountText} ${totalKnown || isPrepaid ? '<span style="font-size:7pt;">د.ع</span>' : ""}

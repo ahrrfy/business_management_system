@@ -40,6 +40,9 @@ export interface DispatchableInvoice {
   customerName?: string | null;
   customerPhone?: string | null;
   deliveryAddress?: string | null;
+  deliveryFee?: string | number | null;
+  deliveryFree?: boolean | null;
+  deliveryWaivedAmount?: string | number | null;
 }
 
 export function InvoiceDispatchDialog({
@@ -88,6 +91,10 @@ export function InvoiceDispatchDialog({
       if (source) {
         setPartyId(String(source.partyId)); setFee(source.deliveryFee);
         setFeeCollection(source.feeCollection ?? "COURIER"); setExternalTrackingRef(source.externalTrackingRef ?? "");
+      } else if (candidatesQ.data.anchor.deliveryFree) {
+        setFeeCollection("SHOP");
+        const waived = new Decimal(candidatesQ.data.anchor.deliveryWaivedAmount ?? 0);
+        if (waived.gt(0)) setFee(waived.toFixed(2));
       }
     }
   }, [open, candidatesQ.data]);
@@ -167,6 +174,15 @@ export function InvoiceDispatchDialog({
       notify.err("رقم بوليصة شركة التوصيل مطلوب", "امسح الباركود المطبوع على البوليصة قبل الإسناد.");
       return;
     }
+    if ((feeCollection === "SHOP" || feeCollection === "COUNTER") && moneyInput(fee).lte(0)) {
+      notify.err(
+        "أدخل أجرة جهة التوصيل",
+        feeCollection === "SHOP"
+          ? "التوصيل على المكتبة يتطلب مبلغ أجرة أكبر من صفر ليتم استقطاعها أو دفعها للجهة."
+          : "الأجرة المقبوضة في الاستقبال تتطلب مبلغاً أكبر من صفر.",
+      );
+      return;
+    }
     const payload = {
       invoiceId: invoice.id,
       ...(invoiceIds.length > 1 || candidatesQ.data?.requiredInvoiceIds.length ? { invoiceIds } : {}),
@@ -195,9 +211,11 @@ export function InvoiceDispatchDialog({
     if (!open || !invoice) return;
     setPartialNotice(null);
     const source = candidatesQ.data?.retainedDispatch;
+    const isFreeOnShop = Boolean(candidatesQ.data?.anchor.deliveryFree ?? invoice.deliveryFree);
+    const waivedFee = new Decimal(candidatesQ.data?.anchor.deliveryWaivedAmount ?? invoice.deliveryWaivedAmount ?? 0);
     setPartyId(source ? String(source.partyId) : "");
-    setFee(source?.deliveryFee ?? "0");
-    setFeeCollection(source?.feeCollection ?? "COURIER");
+    setFee(source?.deliveryFee ?? (isFreeOnShop && waivedFee.gt(0) ? waivedFee.toFixed(2) : "0"));
+    setFeeCollection(source?.feeCollection ?? (isFreeOnShop ? "SHOP" : "COURIER"));
     setName(invoice.customerName ?? "");
     setPhone(invoice.customerPhone ?? "");
     setAddress(invoice.deliveryAddress ?? "");
@@ -257,7 +275,12 @@ export function InvoiceDispatchDialog({
                 setAssignedUserId("");
                 setExternalTrackingRef("");
                 const selected = parties.find((p) => String(p.id) === value);
-                if (selected) setFee(selected.defaultFee ?? "0");
+                if (selected) {
+                  const def = new Decimal(selected.defaultFee ?? 0);
+                  if (def.gt(0) || moneyInput(fee).lte(0)) {
+                    setFee(def.toFixed(2));
+                  }
+                }
               }}
               aria-label="جهة التوصيل"
               disabled={partiesQ.isLoading}

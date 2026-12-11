@@ -47,7 +47,7 @@ export async function planDetachedShipmentFees(
     .where(inArray(deliveryConsignments.id, standaloneIds)) : null;
   const standalone = standaloneQuery ? await (input.currentRead ? standaloneQuery.for("share") : standaloneQuery) : [];
   const feeMembers = [...members.map(({ cn }) => cn), ...standalone]
-    .filter((cn) => cn.sourceType === "ONLINE_ORDER" && cn.feeCollection === "SHOP");
+    .filter((cn) => cn.sourceType !== "AFTERCARE_EXECUTION" && cn.feeCollection === "SHOP");
   const feeMemberIds = Array.from(new Set(feeMembers.map((cn) => Number(cn.id))));
   const feeInvoiceIds = Array.from(new Set(feeMembers.flatMap((cn) => (cn.invoiceId == null ? [] : [Number(cn.invoiceId)]))));
   const invQuery = feeInvoiceIds.length ? db.select({
@@ -116,7 +116,7 @@ export async function planDetachedShipmentFees(
         return [id, round2(Decimal.max(0, input.capacityOverrides.get(id) ?? money(0)))] as const;
       }
       const balance = feeBalances.get(id);
-      const ownDue = row.cn.sourceType === "ONLINE_ORDER" && row.cn.feeCollection === "SHOP"
+      const ownDue = row.cn.sourceType !== "AFTERCARE_EXECUTION" && row.cn.feeCollection === "SHOP"
         ? (balance?.active ? balance.due : input.includePending && !row.cn.feeSettledAt ? money(row.cn.deliveryFee) : money(0))
         : money(0);
       const ownFee = quoteFee(ownDue, orderTotalFor(row.cn));

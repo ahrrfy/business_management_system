@@ -119,7 +119,13 @@ export function DispatchDialog({ order, parties, pending, onClose, onConfirm, on
     setAssignedUserId("");
     setExternalTrackingRef("");
     const p = parties.find((x) => String(x.id) === id);
-    if (p && !fixedOnlineFee) setFee(D(p.defaultFee).toFixed(2));
+    if (p && !fixedOnlineFee) {
+      const partyDef = D(p.defaultFee ?? 0);
+      const savedOrderFee = D(order.deliveryCost ?? 0);
+      if (partyDef.gt(0) || savedOrderFee.lte(0)) {
+        setFee(partyDef.toFixed(2));
+      }
+    }
   };
 
   // النافذة نفسها هي حوار التأكيد (تعرض الجهة والمبالغ و«لا رجعة» صراحةً) ⇒ لا نفتح حوار تأكيد
@@ -130,6 +136,10 @@ export function DispatchDialog({ order, parties, pending, onClose, onConfirm, on
     if ((requiresDriver && !assignedUserId) || invalidDriver) { notify.err("اختر مندوباً موظفاً نشطاً من فرع الطلب صراحةً"); return; }
     if (selectedParty?.partyType === "COMPANY" && !externalTrackingRef.trim()) {
       notify.err("رقم بوليصة شركة التوصيل مطلوب", "امسح باركود البوليصة أو أدخل الرقم المطبوع أسفله.");
+      return;
+    }
+    if (feeCollection === "SHOP" && feeNum.lte(0)) {
+      notify.err("أدخل أجرة جهة التوصيل", "التوصيل على المكتبة يتطلب تحديد أجرة جهة التوصيل (أكبر من صفر) ليتم استقطاعها أو دفعها للجهة.");
       return;
     }
     onConfirm({

@@ -603,6 +603,9 @@ export async function getCustomerStatement(
       discountAmount: invoices.discountAmount,
       taxAmount: invoices.taxAmount,
       deliveryFee: invoices.deliveryFee,
+      deliveryFree: invoices.deliveryFree,
+      deliveryWaivedAmount: invoices.deliveryWaivedAmount,
+      shopConsignmentFee: sql<string | null>`(SELECT dc.deliveryFee FROM deliveryConsignments dc WHERE dc.invoiceId = ${invoices.id} AND dc.consignmentFeeCollection = 'SHOP' AND dc.parcelStatus NOT IN ('CANCELLED','RETURNED') ORDER BY dc.id DESC LIMIT 1)`,
       cashRoundingAdjustment: invoices.cashRoundingAdjustment,
     })
     .from(invoices)
@@ -1085,6 +1088,23 @@ export async function getCustomerStatement(
             type: "adjustment",
           });
         }
+      }
+
+      if (
+        (!i.deliveryFee || money(i.deliveryFee).lte(0)) &&
+        (i.deliveryFree || money(i.shopConsignmentFee ?? "0").gt(0))
+      ) {
+        const waivedAmt = money(i.deliveryWaivedAmount ?? "0").gt(0)
+          ? money(i.deliveryWaivedAmount ?? "0")
+          : money(i.shopConsignmentFee ?? "0");
+        subItems.push({
+          id: `deliv-shop-${i.id}`,
+          label: waivedAmt.gt(0)
+            ? `توصيل مجاني على حساب المكتبة (تحمّلتها المكتبة: ${toDbMoney(waivedAmt)} د.ع)`
+            : "توصيل مجاني على حساب المكتبة",
+          amount: "0.00",
+          type: "shipping",
+        });
       }
 
       const reconciliation = computeProvenanceReconciliation(invTotal, subItems);

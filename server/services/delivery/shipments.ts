@@ -963,6 +963,9 @@ export async function listShipmentInvoiceCandidates(
     total: invoices.total,
     paidAmount: invoices.paidAmount,
     returnedTotal: invoices.returnedTotal,
+    deliveryFee: invoices.deliveryFee,
+    deliveryFree: invoices.deliveryFree,
+    deliveryWaivedAmount: invoices.deliveryWaivedAmount,
     status: invoices.status,
     customerId: invoices.customerId,
     customerName: sql<

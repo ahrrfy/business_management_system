@@ -73,6 +73,7 @@ export function DeliveryConsignmentsTable({
             <th className="p-3 text-right">العميل</th>
             <th className="p-3 text-end">العمر</th>
             <th className="p-3 text-left" title="مبلغُ COD المطلوب تحصيله من الزبون">المطلوب تحصيله</th>
+            <th className="p-3 text-right">أجرة التوصيل</th>
             <th className="p-3 text-center">قرار المندوب</th>
             <th className="p-3 text-left">المبلغ المقبوض</th>
           </tr>
@@ -111,6 +112,32 @@ export function DeliveryConsignmentsTable({
                   </span>
                 </td>
                 <td className="p-3 text-left tabular-nums" dir="ltr">{fmt(String(remaining))}</td>
+                <td className="p-3 text-right text-xs">
+                  {c.feeCollection === "SHOP" ? (
+                    <div className="space-y-0.5">
+                      <span className="inline-block rounded border border-primary/40 bg-primary/10 px-1.5 py-0.5 font-extrabold text-primary">
+                        على المكتبة · <span dir="ltr" className="tabular-nums">{fmt(c.deliveryFee ?? "0")}</span>
+                      </span>
+                      {D(c.feeWithholdingCash ?? 0).gt(0) ? (
+                        <div className="text-[11px] font-bold text-[var(--sem-pos)]">
+                          تستقطع من التوريد: <span dir="ltr">{fmt(c.feeWithholdingCash)}</span>
+                        </div>
+                      ) : c.feeSettledAt != null ? (
+                        <div className="text-[11px] font-bold text-[var(--sem-pos)]">سويت مسبقا</div>
+                      ) : feeDue > 0 ? (
+                        <div className="text-[11px] font-bold text-[var(--sem-warn)]">
+                          مستحقة صرف: <span dir="ltr">{fmt(String(feeDue))}</span>
+                        </div>
+                      ) : (
+                        <div className="text-[11px] text-muted-foreground">قيد التوصيل</div>
+                      )}
+                    </div>
+                  ) : c.feeCollection === "COUNTER" ? (
+                    <span>أمانة استقبال · <span dir="ltr" className="tabular-nums">{fmt(c.deliveryFee ?? "0")}</span></span>
+                  ) : (
+                    <span className="text-muted-foreground">من الزبون · <span dir="ltr" className="tabular-nums">{fmt(c.deliveryFee ?? "0")}</span></span>
+                  )}
+                </td>
                 <td className="p-3 text-center">
                   <div className="inline-flex gap-1">
                     {remittable && (

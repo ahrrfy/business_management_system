@@ -2002,6 +2002,20 @@ async function createSaleInTxInner(
   let effectiveDeliveryWaivedStr = input.deliveryWaivedAmount ?? "0";
   let effectiveCourierFeeCollection = shippingRef?.feeCollection ?? "COURIER";
 
+  // اختيار «على المكتبة» (SHOP) يدوياً في الكاشير أو الاستقبال: الزبون لا يدفع أجرة في الفاتورة
+  // (deliveryFee = 0) وتلتزم بها المكتبة لجهة التوصيل ⇒ نختم deliveryFree + deliveryWaivedAmount
+  // على الفاتورة كي يظهر الأثر في الفاتورة، الوصل، كشف الحساب، وإعادة الإسناد.
+  if (
+    shippingRef &&
+    effectiveCourierFeeCollection === "SHOP" &&
+    rawInputDeliveryFeeD.lte(0)
+  ) {
+    effectiveDeliveryFreeInput = true;
+    if (round2(money(effectiveDeliveryWaivedStr)).lte(0) && resolvedCourierFeeD.gt(0)) {
+      effectiveDeliveryWaivedStr = resolvedCourierFeeD.toFixed(2);
+    }
+  }
+
   if (authoritativeFreeShippingPromo) {
     if (
       shippingRef &&

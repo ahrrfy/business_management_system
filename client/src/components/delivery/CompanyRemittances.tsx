@@ -8,11 +8,47 @@ import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { fmtDateTime } from "@/lib/date";
 import { deliveryTotals, fetchAllDeliveryPages } from "@/lib/deliveryWorkspace";
 import { Button } from "@/components/ui/button";
-import { Printer } from "lucide-react";
-import { printRemittanceReceipt } from "./printRemittanceReceipt";
+import { Printer, Truck } from "lucide-react";
+import { fmt } from "@/lib/money";
+import {
+  printRemittanceReceipt,
+  printShopFeeSettlementVoucher,
+} from "./printRemittanceReceipt";
 type PartyRow = RouterOutputs["delivery"]["listParties"][number];
 type RemittanceRow =
   RouterOutputs["delivery"]["remittancesPage"]["rows"][number];
+type ShopFeeMovementRow =
+  NonNullable<RouterOutputs["delivery"]["remittancesPage"]["shopFeeMovements"]>["rows"][number];
+
+const SHOP_SETTLEMENT_KIND_AR: Record<
+  ShopFeeMovementRow["settlementKind"],
+  { label: string; cls: string }
+> = {
+  AUTO_OFFSET: {
+    label: "استقطعت مقاصة من ذمة الجهة",
+    cls: "border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]",
+  },
+  REMITTANCE_OFFSET: {
+    label: "استقطعت ضمن سند التوريد",
+    cls: "border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]",
+  },
+  CASH_PAID: {
+    label: "دفعت نقدا بسند صرف",
+    cls: "border-primary/40 bg-primary/10 text-primary",
+  },
+  DUE: {
+    label: "مستحقة للجهة (سلمت ولم تسو)",
+    cls: "border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] text-[var(--sem-warn)]",
+  },
+  IN_TRANSIT: {
+    label: "قيد التوصيل (تستحق عند التسليم)",
+    cls: "border-border bg-muted text-muted-foreground",
+  },
+  CANCELLED_OR_RETURNED: {
+    label: "ملغاة / راجعة (بلا استحقاق)",
+    cls: "border-border bg-muted/50 text-muted-foreground",
+  },
+};
 export function RemittancesTab({
   party,
   active,
@@ -41,6 +77,131 @@ export function RemittancesTab({
     { ...filters, cursor: cursors[page] },
     { enabled: active },
   );
+  const shopFees = q.data?.shopFeeMovements;
+  const shopFeeColumns: ColumnDef<ShopFeeMovementRow, unknown>[] = [
+    {
+      id: "consignment",
+      header: "الإرسالية / المرجع",
+      accessorFn: (m) => m.consignmentNumber,
+      meta: { kind: "code" },
+      cell: ({ row }) => (
+        <div className="font-mono text-xs font-bold" dir="ltr">
+          <div>{row.original.consignmentNumber}</div>
+          {row.original.referenceNumber && (
+            <div className="text-xs font-normal text-muted-foreground">
+              {row.original.referenceNumber}
+            </div>
+          )}
+        </div>
+      ),
+    },
+    {
+      id: "recipient",
+      header: "المستلم",
+      accessorFn: (m) => m.recipientName ?? "—",
+    },
+    {
+      id: "date",
+      header: "التاريخ",
+      accessorFn: (m) => fmtDateTime(m.autoOffsetAt ?? m.feeSettledAt ?? m.dispatchedAt),
+      meta: { kind: "datetime" },
+    },
+    moneyCol<ShopFeeMovementRow>("fee", "أجرة الجهة (على المكتبة)", (m) => m.deliveryFee),
+    {
+      id: "settlementKind",
+      header: "حالة وطريقة التسوية",
+      accessorFn: (m) => SHOP_SETTLEMENT_KIND_AR[m.settlementKind].label,
+      cell: ({ row }) => {
+        const meta = SHOP_SETTLEMENT_KIND_AR[row.original.settlementKind];
+        return (
+          <span className={`inline-block rounded border px-2 py-0.5 text-xs font-bold ${meta.cls}`}>
+            {meta.label}
+          </span>
+        );
+      },
+    },
+    {
+      id: "reference",
+      header: "مرجع السند / الأثر",
+      accessorFn: (m) => m.remittanceNumber ?? m.receiptNumber ?? "—",
+      cell: ({ row }) => {
+        const m = row.original;
+        if (m.remittanceNumber) {
+          return <span className="text-xs">سند توريد: <strong dir="ltr">{m.remittanceNumber}</strong></span>;
+        }
+        if (m.receiptNumber) {
+          return <span className="text-xs">سند صرف: <strong dir="ltr">{m.receiptNumber}</strong></span>;
+        }
+        if (m.settlementKind === "AUTO_OFFSET") {
+          return (
+            <span className="text-xs">
+              خصم <strong dir="ltr">{fmt(m.autoOffsetAmount)}</strong> د.ع من ذمة الجهة
+              {m.partyBalanceBefore != null && m.partyBalanceAfter != null && (
+                <> (<span dir="ltr">{fmt(m.partyBalanceBefore)} → {fmt(m.partyBalanceAfter)}</span>)</>
+              )}
+            </span>
+          );
+        }
+        if (Number(m.feeDue) > 0) {
+          return <span className="text-xs">متبقي للجهة: <strong dir="ltr">{fmt(m.feeDue)}</strong> د.ع</span>;
+        }
+        return <span className="text-xs text-muted-foreground">—</span>;
+      },
+    },
+    {
+      id: "voucher",
+      header: "الوصل",
+      enableSorting: false,
+      cell: ({ row }) => {
+        const m = row.original;
+        const meta = SHOP_SETTLEMENT_KIND_AR[m.settlementKind];
+        const settledAmt =
+          Number(m.feeOffset) > 0
+            ? m.feeOffset
+            : Number(m.feePaid) > 0
+              ? m.feePaid
+              : "0.00";
+        if (Number(settledAmt) <= 0) {
+          return <span className="text-xs text-muted-foreground">بعد التسوية</span>;
+        }
+        const voucherRef =
+          m.remittanceNumber ??
+          m.receiptNumber ??
+          (m.settlementKind === "AUTO_OFFSET" ? `OFFSET-${m.consignmentNumber}` : null);
+        return (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-8 gap-1 px-2 text-xs"
+            onClick={() =>
+              printShopFeeSettlementVoucher(party.name, {
+                consignmentNumber: m.consignmentNumber,
+                referenceNumber: m.referenceNumber,
+                recipientName: m.recipientName,
+                deliveryFee: m.deliveryFee,
+                settledAmount: settledAmt,
+                settlementLabel: meta.label,
+                voucherReference: voucherRef,
+                partyBalanceBefore: m.partyBalanceBefore,
+                partyBalanceAfter: m.partyBalanceAfter,
+                actorName: m.autoOffsetActorName,
+                settledAt: m.autoOffsetAt ?? m.feeSettledAt ?? m.dispatchedAt,
+                branchId: m.branchId,
+                copy: {
+                  kind: "REPRINT",
+                  reason: "طباعة سند تسوية أجرة توصيل على المكتبة",
+                },
+              })
+            }
+          >
+            <Printer aria-hidden className="size-3.5" />
+            وصل التسوية
+          </Button>
+        );
+      },
+    },
+  ];
   const columns: ColumnDef<RemittanceRow, unknown>[] = [
     {
       id: "number",
@@ -64,7 +225,11 @@ export function RemittancesTab({
       "النقد المستلم فعلا",
       (row) => row.cashReceived,
     ),
-    moneyCol<RemittanceRow>("fee", "الأجور", (row) => row.feesTotal),
+      moneyCol<RemittanceRow>(
+      "fee",
+      "أجور على المكتبة مستقطعة",
+      (row) => row.feesTotal,
+    ),
     moneyCol<RemittanceRow>(
       "net",
       "صافي التوريد المسجل",
@@ -244,6 +409,52 @@ export function RemittancesTab({
           },
         }}
       />
+
+      {/* سجل حركات وتسويات «التوصيل على المكتبة» (استقطاع مقاصة · استقطاع توريد · دفع نقدي · مستحق) */}
+      <section className="mt-6 space-y-3 rounded-xl border bg-card p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="flex items-center gap-1.5 text-sm font-black">
+              <Truck aria-hidden className="size-4 text-primary" />
+              حركات وتسويات أجور «التوصيل على حساب المكتبة»
+            </h3>
+            <p className="text-xs text-muted-foreground">
+              كل إرسالية تتحمل المكتبة أجرتها لجهة التوصيل — سواء استُقطعت من ذمة/توريد الجهة أو دُفعت لها نقداً أو ما زالت مستحقة.
+            </p>
+          </div>
+          {shopFees && (
+            <div className="flex flex-wrap gap-2 text-xs">
+              <span className="rounded-md border bg-muted/40 px-2.5 py-1 font-bold">
+                الإجمالي: <span dir="ltr" className="tabular-nums">{fmt(shopFees.summary.totalShopFees)}</span> د.ع
+              </span>
+              <span className="rounded-md border border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] px-2.5 py-1 font-bold text-[var(--sem-pos)]">
+                مستقطع من الذمة/التوريد: <span dir="ltr" className="tabular-nums">{fmt(shopFees.summary.offsetTotal)}</span> د.ع
+              </span>
+              <span className="rounded-md border border-primary/40 bg-primary/10 px-2.5 py-1 font-bold text-primary">
+                مدفوع نقدا: <span dir="ltr" className="tabular-nums">{fmt(shopFees.summary.cashPaidTotal)}</span> د.ع
+              </span>
+              {Number(shopFees.summary.dueNowTotal) > 0 && (
+                <span className="rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-2.5 py-1 font-bold text-[var(--sem-warn)]">
+                  مستحق الآن للجهة: <span dir="ltr" className="tabular-nums">{fmt(shopFees.summary.dueNowTotal)}</span> د.ع
+                </span>
+              )}
+              {Number(shopFees.summary.inTransitTotal) > 0 && (
+                <span className="rounded-md border bg-muted px-2.5 py-1 font-bold text-muted-foreground">
+                  قيد التوصيل: <span dir="ltr" className="tabular-nums">{fmt(shopFees.summary.inTransitTotal)}</span> د.ع
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+
+        <DataTable<ShopFeeMovementRow>
+          data={shopFees?.rows ?? []}
+          columns={shopFeeColumns}
+          searchable={false}
+          loading={q.isLoading}
+          emptyText="لا توجد إرساليات «توصيل على حساب المكتبة» لهذه الجهة في الفترة المحددة"
+        />
+      </section>
     </div>
   );
 }

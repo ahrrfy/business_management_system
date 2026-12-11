@@ -29,6 +29,7 @@ export function StatementTab({
     to: to || undefined,
   };
   const q = trpc.delivery.partyStatement.useQuery(filters, { enabled: active });
+  const shopFeeSummary = q.data?.shopFeeSummary;
   const built = useMemo(
     () =>
       q.data
@@ -161,6 +162,26 @@ export function StatementTab({
           ختام الفترة: <b dir="ltr">{fmt(q.data?.closingBalance)} د.ع</b>
         </div>
       </div>
+      {shopFeeSummary && Number(shopFeeSummary.totalShopFees) > 0 && (
+        <div className="grid gap-2 rounded-md border border-primary/30 bg-primary/5 p-3 text-xs sm:grid-cols-2 lg:grid-cols-4">
+          <div>
+            أجور التوصيل على المكتبة بالفترة:{" "}
+            <b dir="ltr" className="tabular-nums">{fmt(shopFeeSummary.totalShopFees)} د.ع</b>
+          </div>
+          <div className="text-[var(--sem-pos)]">
+            استقطعت من ذمة/توريد الجهة:{" "}
+            <b dir="ltr" className="tabular-nums">{fmt(shopFeeSummary.offsetTotal)} د.ع</b>
+          </div>
+          <div className="text-primary">
+            دفعت نقدا بسند صرف:{" "}
+            <b dir="ltr" className="tabular-nums">{fmt(shopFeeSummary.cashPaidTotal)} د.ع</b>
+          </div>
+          <div className={Number(shopFeeSummary.dueNowTotal) > 0 ? "text-[var(--sem-warn)]" : "text-muted-foreground"}>
+            مستحق للجهة حاليا:{" "}
+            <b dir="ltr" className="tabular-nums">{fmt(shopFeeSummary.dueNowTotal)} د.ع</b>
+          </div>
+        </div>
+      )}
       <DataTable<StatementRow>
         columns={columns}
         data={built?.rows ?? []}

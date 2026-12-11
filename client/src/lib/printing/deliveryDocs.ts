@@ -227,6 +227,12 @@ export async function printReadyOrderLabel(
       paymentState: resolveShippingLabelPaymentState(totalDueDec.toNumber()),
       deliveryPartyName: opts?.partyName ?? null,
       externalTrackingRef: opts?.externalTrackingRef ?? null,
+      ...(feeCollection === "SHOP"
+        ? {
+            shopBorneDelivery: true,
+            waivedShippingAmount: feeD.isPositive() ? feeD.toFixed(2) : null,
+          }
+        : {}),
       qrUrl: order.qrUrl ?? null,
       createdAt: opts?.eventAt ?? new Date(),
       printedAt: new Date(),

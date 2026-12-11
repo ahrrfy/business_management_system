@@ -114,10 +114,11 @@ export function buildDeliveryStatement(
     let credit: string | null = null;
     let description = entry.notes ?? entry.type;
     let info = false;
+    const rawNotes = (entry.notes ?? "").trim();
     if (entry.type === "DELIVERY_DISPATCH") {
       balance = balance.plus(amount);
       debit = amount.toFixed(2);
-      description = "إرسالية (عهدة COD)";
+      description = rawNotes ? `إرسالية (عهدة COD) — ${rawNotes}` : "إرسالية (عهدة COD)";
     } else if (
       entry.type === "DELIVERY_REMIT" ||
       entry.type === "DELIVERY_WRITEOFF"
@@ -125,21 +126,39 @@ export function buildDeliveryStatement(
       balance = balance.minus(amount);
       debit = amount.isNegative() ? amount.neg().toFixed(2) : null;
       credit = amount.isNegative() ? null : amount.toFixed(2);
-      description =
-        entry.type === "DELIVERY_REMIT"
-          ? "توريد / تسوية"
-          : amount.isNegative()
-            ? "عكس شطب (استرداد نقدي)"
-            : "شطب عجز";
+      if (entry.type === "DELIVERY_REMIT") {
+        if (/مقابل أجرة على المكتبة|مقاصة.*على المكتبة/.test(rawNotes)) {
+          description = `استقطاع أجرة توصيل على المكتبة من ذمة الجهة (${rawNotes})`;
+        } else if (/إعادة ذمة جهة التوصيل/.test(rawNotes)) {
+          description = `عكس استقطاع أجرة على المكتبة (${rawNotes})`;
+        } else {
+          description = rawNotes ? `توريد / تسوية — ${rawNotes}` : "توريد / تسوية";
+        }
+      } else {
+        description = amount.isNegative()
+          ? "عكس شطب (استرداد نقدي)"
+          : "شطب عجز";
+      }
     } else {
       info = true;
       credit = amount.abs().toFixed(2);
-      description =
-        entry.type === "DELIVERY_FEE"
-          ? "أجرة على المكتبة (إفصاح)"
-          : amount.gte(0)
-            ? "أمانة أجرة مقبوضة (إفصاح)"
-            : "أمانة أجرة مصروفة / مردودة (إفصاح)";
+      if (entry.type === "DELIVERY_FEE") {
+        if (/عكس/.test(rawNotes)) {
+          description = `عكس قيد أجرة توصيل على المكتبة (${rawNotes})`;
+        } else if (/استحقاق/.test(rawNotes)) {
+          description = `${rawNotes} (التزام على المكتبة لجهة التوصيل)`;
+        } else if (/تسوية تلقائية|مقاصة|حسم/.test(rawNotes)) {
+          description = `${rawNotes} (استُقطعت من ذمة/توريد الجهة)`;
+        } else if (rawNotes) {
+          description = `${rawNotes} (سداد أجرة توصيل على المكتبة)`;
+        } else {
+          description = "أجرة على المكتبة (إفصاح)";
+        }
+      } else {
+        description = amount.gte(0)
+          ? "أمانة أجرة مقبوضة (إفصاح)"
+          : "أمانة أجرة مصروفة / مردودة (إفصاح)";
+      }
     }
     return {
       id: entry.id,

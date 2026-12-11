@@ -98,6 +98,10 @@ export function ReceptionOrderDeliveryDialog({
       setValidationError("قبض الاجرة في الاستقبال يتطلب مبلغ اجرة اكبر من صفر.");
       return;
     }
+    if (feeCollection === "SHOP" && feeD.lte(0)) {
+      setValidationError("التوصيل على حساب المكتبة يتطلب ادخال اجرة جهة التوصيل (اكبر من صفر) ليتم استقطاعها او دفعها للجهة.");
+      return;
+    }
     onSave({
       partyId: pid,
       partyName: selectedParty.name,
@@ -164,7 +168,14 @@ export function ReceptionOrderDeliveryDialog({
             <AppSelect
               id="rec-dlv-coll"
               value={feeCollection}
-              onValueChange={(next) => setFeeCollection(next as "COURIER" | "COUNTER" | "SHOP")}
+              onValueChange={(next) => {
+                const mode = next as "COURIER" | "COUNTER" | "SHOP";
+                setFeeCollection(mode);
+                setValidationError(null);
+                if ((mode === "SHOP" || mode === "COUNTER") && (!fee || D(fee).lte(0)) && selectedParty?.defaultFee && D(selectedParty.defaultFee).gt(0)) {
+                  setFee(round2(D(selectedParty.defaultFee)).toFixed(2));
+                }
+              }}
             >
               <option value="COURIER">المندوب يقبضها عند التسليم</option>
               <option value="COUNTER">مقبوضة الان في الاستقبال</option>

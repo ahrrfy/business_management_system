@@ -397,7 +397,9 @@ export function drawReceiptTotals(
     totRow(
       "أجرة التوصيل:",
       shop
-        ? "مجاناً"
+        ? fee.gt(0)
+          ? `مجاناً — على المكتبة (${fmt(fee.toFixed(2))})`
+          : "مجاناً — على المكتبة"
         : `${fmt(fee.toFixed(2))}${facts.dead ? "" : ` (${who})`}`,
       true,
     );
