@@ -141,13 +141,19 @@ export interface DraftLineMeta {
   serviceByVariant: Map<number, boolean>;
 }
 
-async function loadDraftLineMeta(
+export async function loadDraftLineMeta(
   tx: Tx,
   lines: Array<typeof receptionDraftLines.$inferSelect>,
 ): Promise<DraftLineMeta> {
   const customs = lines.filter((l) => l.lineKind === "CUSTOM" && l.variantId != null);
   const unitIds = Array.from(new Set(customs.map((l) => Number(l.productUnitId)).filter((n) => Number.isFinite(n) && n > 0)));
-  const variantIds = Array.from(new Set(customs.map((l) => Number(l.variantId))));
+  const variantIds = Array.from(
+    new Set(
+      lines
+        .map((l) => (l.variantId != null ? Number(l.variantId) : NaN))
+        .filter((n) => Number.isInteger(n) && n > 0),
+    ),
+  );
   const factorByUnit = new Map<number, number>();
   const serviceByVariant = new Map<number, boolean>();
   if (unitIds.length) {
@@ -290,8 +296,20 @@ export function materialize(
     return stripRecipeSelectionMeta(parsed.recipeSelections);
   };
 
-  const printSaleLine = (l: (typeof lines)[number]) => {
-    const recipeSelections = parseRecipeSelections(l.printSpec, l.title);
+  const stripPoisonedColorHeader = (text: string | null | undefined): string | null => {
+    if (!text) return null;
+    const rawLines = text.split(/\r?\n/);
+    if (!rawLines[0]?.startsWith("[الألوان/المواد] ")) return text;
+    const rest = rawLines.slice(1);
+    if (rest[0] === "---") rest.shift();
+    const cleaned = rest.join("\n").trim();
+    return cleaned || null;
+  };
+
+  const baseSaleLine = (l: (typeof lines)[number], allowRecipeSelections: boolean) => {
+    const recipeSelections = allowRecipeSelections
+      ? parseRecipeSelections(l.printSpec, l.title)
+      : undefined;
     return {
       variantId: Number(l.variantId),
       productUnitId: Number(l.productUnitId),
@@ -303,6 +321,11 @@ export function materialize(
       ...(recipeSelections ? { recipeSelections } : {}),
     };
   };
+
+  const isServiceLine = (l: (typeof lines)[number]) =>
+    l.variantId != null && meta.serviceByVariant.get(Number(l.variantId)) === true;
+
+  const printSaleLine = (l: (typeof lines)[number]) => baseSaleLine(l, isServiceLine(l));
 
   const goodsSaleLine = (l: (typeof lines)[number]) => {
     const totalDisc = money(l.discountAmount ?? "0");
@@ -316,7 +339,7 @@ export function materialize(
         ? money("0")
         : round2(rawPromoDisc);
     return {
-      ...printSaleLine(l),
+      ...baseSaleLine(l, isServiceLine(l)),
       ...(l.promotionId != null && Number(l.promotionId) > 0 && promoDisc.gt(0)
         ? {
             promotionId: Number(l.promotionId),
@@ -367,7 +390,12 @@ export function materialize(
         ? formatDocumentNumber(draft.draftNumber, 0)
         : formatDocumentNumber(draft.draftNumber, index + 1)
       : undefined;
-    const recipeSelections = parseRecipeSelections(l.printSpec, l.title);
+    const rawParsedSelections = parseRecipeSelections(l.printSpec, l.title);
+    const recipeSelections = isServiceVariant ? rawParsedSelections : undefined;
+    const cleanCustomizationText =
+      !isServiceVariant && rawParsedSelections?.length
+        ? stripPoisonedColorHeader(l.customizationText)
+        : (l.customizationText ?? null);
     const rawExplicitMats: readonly DraftMaterialInput[] =
       Array.isArray(l.materialsJson) && l.materialsJson.length > 0
         ? l.materialsJson
@@ -407,7 +435,7 @@ export function materialize(
       baseVariantId: variantId,
       baseProductUnitId: l.productUnitId != null ? Number(l.productUnitId) : null,
       title: l.title ?? "خدمة / أمر شغل",
-      customizationText: l.customizationText ?? null,
+      customizationText: cleanCustomizationText,
       quantity: qtyInt,
       materials: resolvedMaterials,
       ...(recipeSelections ? { recipeSelections } : {}),

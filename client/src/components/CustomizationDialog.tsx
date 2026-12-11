@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { skipToken } from "@tanstack/react-query";
 import { AlertCircle, Check, ChevronDown, FileText, Image as ImageIcon, Loader2, Package, Palette, RefreshCw, Ruler, Truck, Layers, UserRound } from "lucide-react";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -123,6 +124,35 @@ export function emptyCustomization(productName: string): CustomizationData {
   };
 }
 
+function positiveIntOrNull(value: number | null | undefined): number | null {
+  const n = typeof value === "number" ? value : Number(value);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+/**
+ * يحصر خيارات متغيّرات الوصفة بالمنتج/المتغيّر المستهدف فقط، ويمنع تسرّب
+ * وصفات الفرع العامّة إلى أمر الشغل الحرّ (`variantId=0` / بلا منتج أساس) أو إلى صنف آخر.
+ */
+export function filterCustomizableLinesForTarget(
+  lines: readonly CustomizableLineOption[] | undefined,
+  target: { productId?: number | null; variantId?: number | null },
+): CustomizableLineOption[] {
+  if (!lines?.length) return [];
+  const targetVariantId = positiveIntOrNull(target.variantId);
+  const targetProductId = positiveIntOrNull(target.productId);
+  if (targetVariantId != null) {
+    return lines.filter(
+      (line) =>
+        Number(line.outputVariantId) === targetVariantId &&
+        (targetProductId == null || Number(line.outputProductId) === targetProductId),
+    );
+  }
+  if (targetProductId != null) {
+    return lines.filter((line) => Number(line.outputProductId) === targetProductId);
+  }
+  return [];
+}
+
 /** تركيب نصّ التخصيص النهائي مع رؤوس مهيكلة (مقاس/خامة/توصيل) + ملاحظة العميل. */
 export function composeCustomizationText(d: CustomizationData): string {
   const lines: string[] = [];
@@ -157,6 +187,8 @@ interface Props {
   productId?: number;
   variantId?: number;
   branchId?: number;
+  isService?: boolean;
+  offline?: boolean;
   conversionFactor?: number;
   initial?: CustomizationData;
   preloadedCustomizableLines?: readonly CustomizableLineOption[];
@@ -168,50 +200,87 @@ interface Props {
   onSave: (data: CustomizationData) => void;
 }
 
-export function CustomizationDialog({ open, productName, price, quantity = 1, productId, variantId, branchId, conversionFactor = 1, initial, preloadedCustomizableLines, staff = [], canEditInternalCost = false, onAddPlain, onCancel, onSave }: Props) {
-  const [data, setData] = useState<CustomizationData>(() => initial ?? emptyCustomization(productName));
+export function CustomizationDialog({ open, productName, price, quantity = 1, productId, variantId, branchId, isService = true, offline = false, conversionFactor = 1, initial, preloadedCustomizableLines, staff = [], canEditInternalCost = false, onAddPlain, onCancel, onSave }: Props) {
+  const targetVariantId = positiveIntOrNull(variantId);
+  const targetProductId = positiveIntOrNull(productId);
+  const targetBranchId = positiveIntOrNull(branchId);
+  const hasTargetCatalogItem =
+    isService !== false && (targetVariantId != null || targetProductId != null);
+  const [data, setData] = useState<CustomizationData>(() => {
+    const rawInit = initial ?? emptyCustomization(productName);
+    return !hasTargetCatalogItem && rawInit.recipeSelections !== undefined
+      ? { ...rawInit, recipeSelections: undefined }
+      : rawInit;
+  });
   // لقطة القيمة الأساس عند الفتح — لكشف «تغييرات غير محفوظة» قبل الإغلاق بالخطأ.
   const baselineRef = useRef<string>("");
-  const customizableQueryEnabled =
-    open && ((variantId != null && variantId > 0) || (productId != null && productId > 0));
+  const customizableQueryEnabled = open && !offline && hasTargetCatalogItem;
 
   const customizableQ = trpc.production.recipes.customizableLineOptions.useQuery(
-    {
-      productId: productId != null && productId > 0 ? productId : undefined,
-      variantId: variantId != null && variantId > 0 ? variantId : undefined,
-      branchId: branchId != null && branchId > 0 ? branchId : undefined,
-    },
+    customizableQueryEnabled
+      ? {
+          ...(targetProductId != null ? { productId: targetProductId } : {}),
+          ...(targetVariantId != null ? { variantId: targetVariantId } : {}),
+          ...(targetBranchId != null ? { branchId: targetBranchId } : {}),
+        }
+      : skipToken,
     {
       enabled: customizableQueryEnabled,
       staleTime: 30_000,
     },
   );
   const hasPreloadedLines = preloadedCustomizableLines !== undefined;
-  const customizableLines =
-    customizableQ.data?.lines ??
-    (preloadedCustomizableLines ? [...preloadedCustomizableLines] : []);
+  const rawCustomizableLines = hasTargetCatalogItem
+    ? (customizableQ.data?.lines ??
+      (preloadedCustomizableLines ? [...preloadedCustomizableLines] : []))
+    : [];
+  const customizableLines = useMemo(
+    () =>
+      filterCustomizableLinesForTarget(rawCustomizableLines, {
+        productId: targetProductId,
+        variantId: targetVariantId,
+      }),
+    [rawCustomizableLines, targetProductId, targetVariantId],
+  );
   const customizableLoading =
     customizableQueryEnabled && customizableQ.isLoading && !hasPreloadedLines;
   const customizableFailed =
-    customizableQueryEnabled && customizableQ.isError && !hasPreloadedLines;
+    !hasPreloadedLines &&
+    ((customizableQueryEnabled && customizableQ.isError) ||
+      (open && offline && hasTargetCatalogItem));
 
   useEffect(() => {
     if (open) {
-      const init = initial ?? emptyCustomization(productName);
+      const rawInit = initial ?? emptyCustomization(productName);
+      const init =
+        !hasTargetCatalogItem && rawInit.recipeSelections !== undefined
+          ? { ...rawInit, recipeSelections: undefined }
+          : rawInit;
       setData(init);
       baselineRef.current = JSON.stringify(init);
+      setSaveError(null);
     }
-  }, [open, productName, initial]);
+  }, [open, productName, initial, hasTargetCatalogItem]);
+
+  const canPruneSelections =
+    !hasTargetCatalogItem ||
+    customizableQ.isSuccess ||
+    (hasPreloadedLines && !customizableLoading && !customizableFailed);
 
   useEffect(() => {
-    if (!open || !customizableQ.isSuccess) return;
+    if (!open || !canPruneSelections) return;
     setData((d) => {
       if (!d.recipeSelections?.length) return d;
       const pruned = pruneRecipeSelections(d.recipeSelections, customizableLines);
       if (pruned.length === d.recipeSelections.length) return d;
-      return { ...d, recipeSelections: pruned.length > 0 ? pruned : undefined };
+      const wasUntouched = JSON.stringify(d) === baselineRef.current;
+      const next = { ...d, recipeSelections: pruned.length > 0 ? pruned : undefined };
+      if (wasUntouched) {
+        baselineRef.current = JSON.stringify(next);
+      }
+      return next;
     });
-  }, [open, customizableQ.isSuccess, customizableLines]);
+  }, [open, canPruneSelections, customizableLines]);
 
   // حارس فقد البيانات: عند محاولة إغلاق نافذة أمر شغل طويلة وفيها تعديلات، أكّد قبل التجاهل.
   async function requestClose() {
@@ -311,7 +380,16 @@ export function CustomizationDialog({ open, productName, price, quantity = 1, pr
       setSaveError("تكلفة التوصيل لا يمكن أن تكون سالبة");
       return;
     }
-    onSave({ ...data, title: derivedTitle });
+    if (cleanedSelections.length === 0 && data.recipeSelections === undefined) {
+      onSave({ ...data, title: derivedTitle });
+      return;
+    }
+    const { recipeSelections: _prevSelections, ...baseData } = data;
+    onSave({
+      ...baseData,
+      title: derivedTitle,
+      ...(cleanedSelections.length > 0 ? { recipeSelections: cleanedSelections } : {}),
+    });
   }
 
   return (
@@ -696,11 +774,12 @@ export function CustomizationDialog({ open, productName, price, quantity = 1, pr
                   setSaveError("تعذّر تحميل خيارات الألوان والمتغيرات للمادة؛ اضغط إعادة المحاولة قبل الإضافة");
                   return;
                 }
-                if (customizableLines.length > 0 && !areAllCustomizableLinesSelected(customizableLines, data.recipeSelections)) {
+                const cleanedPlainSelections = pruneRecipeSelections(data.recipeSelections, customizableLines);
+                if (customizableLines.length > 0 && !areAllCustomizableLinesSelected(customizableLines, cleanedPlainSelections)) {
                   setSaveError("اختر اللون/المتغير المطلوب لكل مادة قبل الإضافة");
                   return;
                 }
-                onAddPlain(data.recipeSelections?.length ? data.recipeSelections : undefined);
+                onAddPlain(cleanedPlainSelections.length ? cleanedPlainSelections : undefined);
               }}
               size="sm"
               className="inline-flex items-center gap-1"

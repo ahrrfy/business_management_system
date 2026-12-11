@@ -33,7 +33,7 @@ import { useCustomerByPhone } from "@/components/customers/useCustomerByPhone";
 import { CustomizationDialog } from "@/components/CustomizationDialog";
 import { RecipeVariantPickerDialog } from "@/components/recipe/RecipeVariantPickerDialog";
 import type { CustomizableLineOption } from "@/components/recipe/RecipeVariantSelectorList";
-import { cacheCustomizableLineOptions, readCachedCustomizableLineOptions } from "@/lib/offline/printServicesCache";
+import { usePrintCustomizableLines } from "@/components/recipe/usePrintCustomizableLines";
 import { stripRecipeSelectionMeta, type RecipeLineSelectionWithMeta } from "@shared/recipeVariantSelection"; import { variantDisplayName } from "@shared/variantDisplay";
 import { useInvoiceReceiptPrinter } from "@/hooks/useInvoiceReceiptPrinter";
 import { receptionOperationAllowed, receptionCheckoutPaths, receptionDeliveryAuthorityRequired } from "@/lib/receptionOperationAccess";
@@ -57,7 +57,7 @@ import { ACTION_LABELS } from "@shared/actionLabels";
 import { Contact360Panel } from "@/components/contacts/Contact360Panel";
 import { ReceptionCartDuplicateAlert } from "@/components/reception/ReceptionCartDuplicateAlert";
 import { applyReceptionCouponPreview, clearReceptionCouponPricing, createReceptionDraftSyncQueue, isDefinitiveReceptionPromotionRejection, prepareReceptionConversationStart, prepareReceptionDepositDraft, type ReceptionDraftSyncOutcome as DraftSyncOutcome, type ReceptionDraftSyncQueue, type ReceptionLocalWorkspaceSnapshot, type ReceptionServerDraftPointer, useReceptionWorkspacePersistence } from "@/lib/receptionWorkspaceState";
-import { cumulativeManualDiscountPct, effectivePrice, formatDiscountPct, isCustomKind, lineTotal, officialReceptionPromoInfo, PAY_METHOD_LABEL, type CartLine, type LastSaleSummary, type PayMethod, type PosRow, type Tier, withReceptionLineDiscount, withReceptionLineQty } from "@/components/reception/cartMath";
+import { canCarryReceptionRecipeSelections, cumulativeManualDiscountPct, effectivePrice, formatDiscountPct, isCustomKind, lineTotal, officialReceptionPromoInfo, PAY_METHOD_LABEL, type CartLine, type LastSaleSummary, type PayMethod, type PosRow, type Tier, withReceptionLineDiscount, withReceptionLineQty } from "@/components/reception/cartMath";
 import { applyFreeShippingToOrderDelivery, freezeReceptionDraftCart, useReceptionCartPromotions } from "@/components/reception/useReceptionCartPromotions";
 import { CartTable } from "@/components/reception/CartTable";
 import { PaymentPanel } from "@/components/reception/PaymentPanel";
@@ -215,45 +215,14 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
     initialSelections?: RecipeLineSelectionWithMeta[];
     quantity?: number;
   } | null>(null);
-  const [cachedCustomOptions, setCachedCustomOptions] = useState<CustomizableLineOption[]>([]);
-  const [customOptionsCacheHydrated, setCustomOptionsCacheHydrated] = useState(false);
-  const customizableOptionsQ = trpc.production.recipes.customizableLineOptions.useQuery(
-    { branchId },
-    { enabled: !offline && branchId > 0, staleTime: 60_000 },
-  );
-  useEffect(() => {
-    if (customizableOptionsQ.data?.lines) {
-      setCachedCustomOptions(customizableOptionsQ.data.lines);
-      setCustomOptionsCacheHydrated(true);
-      void cacheCustomizableLineOptions(branchId, customizableOptionsQ.data.lines);
-    }
-  }, [customizableOptionsQ.data, branchId]);
-  useEffect(() => {
-    setCustomOptionsCacheHydrated(false);
-    if (branchId <= 0) return;
-    let cancelled = false;
-    void readCachedCustomizableLineOptions<CustomizableLineOption>(branchId).then((cached) => { if (!cancelled && cached) { setCachedCustomOptions((prev) => (prev.length > 0 ? prev : cached)); setCustomOptionsCacheHydrated(true); } });
-    return () => { cancelled = true; };
-  }, [offline, branchId]);
-  const hasKnownBranchCustomOptions = Boolean(customizableOptionsQ.data?.lines) || customOptionsCacheHydrated;
-  const customizableLinesByVariantId = useMemo(() => {
-    const source = customizableOptionsQ.data?.lines ?? cachedCustomOptions;
-    const map = new Map<number, CustomizableLineOption[]>();
-    for (const line of source) {
-      const ov = Number(line.outputVariantId);
-      const list = map.get(ov) ?? [];
-      list.push(line);
-      map.set(ov, list);
-    }
-    return map;
-  }, [customizableOptionsQ.data, cachedCustomOptions]);
-  const customizableVariantIds = useMemo(
-    () => new Set<number>(customizableLinesByVariantId.keys()),
-    [customizableLinesByVariantId],
-  );
+  const {
+    customizableLinesByVariantId,
+    customizableVariantIds,
+    hasKnownBranchCustomOptions,
+  } = usePrintCustomizableLines<PosRow>({ branchId, offline });
   const onPickRecipeVariants = useCallback(
     (row: PosRow) => {
-      const lines = customizableLinesByVariantId.get(Number(row.variantId));
+      const lines = row.isService && Number(row.variantId) > 0 ? customizableLinesByVariantId.get(Number(row.variantId)) : undefined;
       if (!lines?.length) return false;
       setVariantPicker({ row, lines });
       return true;
@@ -895,7 +864,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
             const promotionId = promoInfo?.promotionId;
             const promoDiscount = promoInfo ? (promoInfo.promoDiscountD.gt(discAmt) ? discAmt : promoInfo.promoDiscountD) : D(0);
             const cashierDiscount = discAmt.gt(promoDiscount) ? round2(discAmt.minus(promoDiscount)) : D(0);
-            const recipeSelections = stripRecipeSelectionMeta(line.recipeSelections);
+            const recipeSelections = canCarryReceptionRecipeSelections(line) ? stripRecipeSelectionMeta(line.recipeSelections) : undefined;
             return {
               lineKey: `regular:${index}:${line.row.productUnitId}`,
               variantId: line.row.variantId,
@@ -1227,6 +1196,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
               onUnitChange={changeLineUnit}
               customizableVariantIds={customizableVariantIds}
               onChangeRecipeSelections={(line) => {
+                if (!canCarryReceptionRecipeSelections(line)) return;
                 const lines = customizableLinesByVariantId.get(Number(line.row.variantId));
                 if (!lines?.length) return;
                 setVariantPicker({
@@ -1320,7 +1290,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
       <ReceptionOrderDeliveryDialog open={deliveryDialogOpen} value={rawOrderDelivery} parties={(partiesQ.data ?? []) as never} defaultRecipientName={customer.name} defaultRecipientPhone={receptionPhone || customer.phone || ""} onClose={() => setDeliveryDialogOpen(false)} onSave={setOrderDelivery} />
 
       {/* ─── نافذة التخصيص ─── */}
-      {showCustomization && <CustomizationDialog open productName={variantDisplayName(showCustomization.row)} price={showCustomization.row.price ?? "0"} quantity={showCustomization.editingKey ? cart.find((c) => c.key === showCustomization.editingKey)?.qty ?? 1 : 1} productId={showCustomization.row.productId} variantId={showCustomization.row.variantId || undefined} branchId={branchId} conversionFactor={Number(showCustomization.row.conversionFactor) || 1} initial={showCustomization.editingKey ? cart.find((c) => c.key === showCustomization.editingKey)?.custom : undefined} preloadedCustomizableLines={showCustomization.row.variantId && hasKnownBranchCustomOptions ? (customizableLinesByVariantId.get(Number(showCustomization.row.variantId)) ?? []) : undefined} staff={(staffQ.data ?? []).map((member) => ({ id: Number(member.id), name: member.name ?? null, role: member.role ?? null }))} canEditInternalCost={isElevatedRole} onAddPlain={!showCustomization.editingKey && showCustomization.row.variantId !== 0 ? (recipeSelections) => { addDirectLine(showCustomization.row, recipeSelections); setShowCustomization(null); searchRef.current?.focus(); } : undefined} onCancel={() => setShowCustomization(null)} onSave={saveCustomization} />}
+      {showCustomization && <CustomizationDialog open productName={variantDisplayName(showCustomization.row)} price={showCustomization.row.price ?? "0"} quantity={showCustomization.editingKey ? cart.find((c) => c.key === showCustomization.editingKey)?.qty ?? 1 : 1} productId={Number(showCustomization.row.variantId) > 0 ? showCustomization.row.productId : undefined} variantId={Number(showCustomization.row.variantId) > 0 ? showCustomization.row.variantId : undefined} branchId={branchId} isService={showCustomization.row.isService} offline={offline} conversionFactor={Number(showCustomization.row.conversionFactor) > 0 ? Number(showCustomization.row.conversionFactor) : 1} initial={showCustomization.editingKey ? cart.find((c) => c.key === showCustomization.editingKey)?.custom : undefined} preloadedCustomizableLines={!showCustomization.row.isService || !(Number(showCustomization.row.variantId) > 0) ? [] : hasKnownBranchCustomOptions ? (customizableLinesByVariantId.get(Number(showCustomization.row.variantId)) ?? []) : undefined} staff={(staffQ.data ?? []).map((member) => ({ id: Number(member.id), name: member.name ?? null, role: member.role ?? null }))} canEditInternalCost={isElevatedRole} onAddPlain={!showCustomization.editingKey && Number(showCustomization.row.variantId) > 0 ? (recipeSelections) => { addDirectLine(showCustomization.row, recipeSelections); setShowCustomization(null); searchRef.current?.focus(); } : undefined} onCancel={() => setShowCustomization(null)} onSave={saveCustomization} />}
 
       {variantPicker && (
         <RecipeVariantPickerDialog

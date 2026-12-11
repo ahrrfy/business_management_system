@@ -1,6 +1,13 @@
 import { D, round2 } from "@/lib/money";
 import { stripRecipeSelectionMeta } from "@shared/recipeVariantSelection";
-import { customizationBasePrice, effectivePrice, resolveDraftGoodsPricing, type CartLine } from "./cartMath";
+import {
+  canCarryReceptionRecipeSelections,
+  customizationBasePrice,
+  effectivePrice,
+  resolveDraftGoodsPricing,
+  sanitizeReceptionCustomData,
+  type CartLine,
+} from "./cartMath";
 import { composeCustomizationText } from "@/components/CustomizationDialog";
 
 export interface DraftPayloadContext {
@@ -42,11 +49,12 @@ export function buildDraftPayload(ctx: DraftPayloadContext) {
   const lines = cart.map((c, i) => {
     const eff = round2(D(effectivePrice(c))).toFixed(2);
     if (c.custom) {
-      const receiptImg = c.custom.paymentReceiptImages[0];
+      const custom = sanitizeReceptionCustomData(c, c.custom);
+      const receiptImg = custom.paymentReceiptImages[0];
       const serializedImages = [
-        ...c.custom.designImages.map((img, ix) => ({ url: img.dataUrl, caption: img.name ?? null, sortOrder: ix })),
+        ...custom.designImages.map((img, ix) => ({ url: img.dataUrl, caption: img.name ?? null, sortOrder: ix })),
         ...(receiptImg?.dataUrl
-          ? [{ url: receiptImg.dataUrl, caption: receiptImg.name ?? null, sortOrder: c.custom.designImages.length, kind: "PAYMENT_RECEIPT" as const }]
+          ? [{ url: receiptImg.dataUrl, caption: receiptImg.name ?? null, sortOrder: custom.designImages.length, kind: "PAYMENT_RECEIPT" as const }]
           : []),
       ];
       const inlineReceipt = receiptImg?.dataUrl && receiptImg.dataUrl.length <= 8_000 ? [receiptImg] : [];
@@ -57,28 +65,30 @@ export function buildDraftPayload(ctx: DraftPayloadContext) {
         productUnitId: c.manualService ? null : (c.row.productUnitId || null),
         quantity: String(c.qty),
         unitPrice: eff,
-        title: c.custom.title.trim() || c.row.productName,
-        customizationText: composeCustomizationText(c.custom) || null,
+        title: custom.title.trim() || c.row.productName,
+        customizationText: composeCustomizationText(custom) || null,
         designImages: serializedImages.length ? JSON.stringify(serializedImages) : null,
         printSpec: JSON.stringify({
-          ...c.custom,
+          ...custom,
           customBasePrice: customizationBasePrice(c),
           designImages: [],
           paymentReceiptImages: inlineReceipt,
           ...(receiptImg?.dataUrl && receiptImg.dataUrl.length <= 8_000 ? { paymentReceiptUrl: receiptImg.dataUrl } : {}),
         }),
-        ...(c.custom.selectedMaterials?.length
+        ...(custom.selectedMaterials?.length
           ? {
-              materials: c.custom.selectedMaterials,
-              materialsJson: c.custom.selectedMaterials,
+              materials: custom.selectedMaterials,
+              materialsJson: custom.selectedMaterials,
             }
           : {}),
-        dueDate: c.custom.dueDate || null,
-        assignedTo: c.custom.assignedTo ?? null,
+        dueDate: custom.dueDate || null,
+        assignedTo: custom.assignedTo ?? null,
       };
     }
     if (c.row.isPrintService) {
-      const strippedSelections = stripRecipeSelectionMeta(c.recipeSelections);
+      const strippedSelections = canCarryReceptionRecipeSelections(c)
+        ? stripRecipeSelectionMeta(c.recipeSelections)
+        : undefined;
       return {
         lineKind: "PRINT" as const,
         sortOrder: i,
@@ -91,7 +101,9 @@ export function buildDraftPayload(ctx: DraftPayloadContext) {
       };
     }
     const goodsPricing = resolveDraftGoodsPricing(c);
-    const strippedGoodsSelections = stripRecipeSelectionMeta(c.recipeSelections);
+    const strippedGoodsSelections = canCarryReceptionRecipeSelections(c)
+      ? stripRecipeSelectionMeta(c.recipeSelections)
+      : undefined;
     return {
       lineKind: "GOODS" as const,
       sortOrder: i,

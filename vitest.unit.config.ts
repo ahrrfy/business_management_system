@@ -298,6 +298,7 @@ export const UNIT_TEST_FILES: string[] = [
   "client/src/lib/workOrderRefundPolicy.test.ts",
   "client/src/components/workOrders/ApprovalRefundRailPicker.test.ts",
   "client/src/components/CustomizationDialog.test.ts",
+  "client/src/components/__tests__/CustomizationDialogIsolation.test.tsx",
   "client/src/components/ui/layering.test.ts",
   "client/src/lib/refundDrawer.test.ts",
   "server/__tests__/devViteConfig.test.ts",

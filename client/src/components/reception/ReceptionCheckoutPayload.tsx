@@ -12,9 +12,11 @@ import Decimal from "decimal.js";
 import { D, round2 } from "@/lib/money";
 import { stripRecipeSelectionMeta } from "@shared/recipeVariantSelection";
 import {
+  canCarryReceptionRecipeSelections,
   effectivePrice,
   lineTotal,
   officialReceptionPromoInfo,
+  sanitizeReceptionCustomData,
   type CartLine,
   type PayMethod,
   type Tier,
@@ -161,7 +163,7 @@ export function buildReceptionCheckoutPayload({
   ).toFixed(2);
   const workOrderPayloads = customWithDeposits.map((x, woIndex) => {
     const c = x.c;
-    const custom = c.custom!;
+    const custom = sanitizeReceptionCustomData(c, c.custom!);
     const finalText = composeCustomizationText(custom);
     const eff = effectiveWoDelivery(custom, woIndex);
     // إصلاح P1 (٢٣/٦/٢٦): المنتجات المخصّصة ذات المخزون كانت تَخرج بلا materials ⇒ المخزون
@@ -327,7 +329,9 @@ export function buildReceptionCheckoutPayload({
                 : D(0);
               const cashierDiscount = Decimal.max(0, round2(discAmt.minus(promoDiscount)));
 
-              const strippedLineSelections = stripRecipeSelectionMeta(c.recipeSelections);
+              const strippedLineSelections = canCarryReceptionRecipeSelections(c)
+                ? stripRecipeSelectionMeta(c.recipeSelections)
+                : undefined;
               return {
                 variantId: c.row.variantId,
                 productUnitId: c.row.productUnitId,
@@ -350,7 +354,9 @@ export function buildReceptionCheckoutPayload({
               ? { invoiceDiscount: effectivePrintDiscD.toFixed(2) }
               : {}),
             lines: printLines.map((c) => {
-              const strippedPrintSelections = stripRecipeSelectionMeta(c.recipeSelections);
+              const strippedPrintSelections = canCarryReceptionRecipeSelections(c)
+                ? stripRecipeSelectionMeta(c.recipeSelections)
+                : undefined;
               return {
                 variantId: c.row.variantId,
                 productUnitId: c.row.productUnitId,

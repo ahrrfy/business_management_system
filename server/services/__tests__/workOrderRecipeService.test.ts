@@ -588,6 +588,11 @@ describe("خدمات ووصفات أوامر الشغل — اختبارات ت�
     expect(customOpts.lines[0]?.options.map((o) => o.variantId).sort((a, b) => a - b)).toEqual([200, 201]);
     expect(JSON.stringify(customOpts)).not.toContain("costPrice");
 
+    // variantId=0 / productId=0 أو صنف غير مرتبط بوصفة لا يعيد وصفات الفرع الأخرى أبداً
+    expect((await getCustomizableRecipeLineOptions({ branchId: 1, variantId: 0 })).lines).toEqual([]);
+    expect((await getCustomizableRecipeLineOptions({ branchId: 1, productId: 0 })).lines).toEqual([]);
+    expect((await getCustomizableRecipeLineOptions({ branchId: 1, variantId: 999999 })).lines).toEqual([]);
+
     await expect(
       createWorkOrder({
         branchId: 1,

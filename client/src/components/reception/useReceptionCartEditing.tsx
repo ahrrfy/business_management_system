@@ -8,7 +8,9 @@ import { type DigitalBasketCapture } from "@/components/pos/DigitalCardsPickerDi
 import { captureDigitalReceptionCartLines } from "@/components/pos/digitalBasket";
 import { updateRestoredReceptionCustomization } from "@/lib/receptionWorkspaceState";
 import {
+  canCarryReceptionRecipeSelections,
   isCustomKind,
+  sanitizeReceptionCartLine,
   TIER_LABEL,
   type CartLine,
   type PosRow,
@@ -71,7 +73,11 @@ export function useReceptionCartEditing({
   const addDirectLine = useCallback(
     (row: PosRow, recipeSelections?: RecipeLineSelectionWithMeta[]) => {
       clearCouponIfApplied();
-      const selKeyStr = serializeRecipeSelectionsKey(recipeSelections);
+      const safeSelections =
+        canCarryReceptionRecipeSelections({ row }) && recipeSelections?.length
+          ? recipeSelections
+          : undefined;
+      const selKeyStr = serializeRecipeSelectionsKey(safeSelections);
       setCart((prev) => {
         // دمج كميّات الصنف الجاهز المُكرَّر (مع تطابق اختيارات الألوان/المواد) وتصعيده لقمة السلة
         const i = prev.findIndex(
@@ -96,7 +102,7 @@ export function useReceptionCartEditing({
             key,
             row,
             qty: 1,
-            ...(recipeSelections?.length ? { recipeSelections } : {}),
+            ...(safeSelections ? { recipeSelections: safeSelections } : {}),
           },
           ...prev,
         ];
@@ -196,15 +202,16 @@ export function useReceptionCartEditing({
       );
     } else {
       const key = `c-${row.productUnitId}-${Date.now()}`;
+      const manualService = !(Number.isInteger(Number(row.variantId)) && Number(row.variantId) > 0);
       setCart((prev) => [
-        {
+        sanitizeReceptionCartLine({
           key,
           row,
           qty: 1,
           custom: data,
           customBasePrice: D(row.price).toNumber(),
-          manualService: row.variantId === 0,
-        },
+          manualService,
+        }),
         ...prev,
       ]);
       setSelKey(key);
@@ -222,14 +229,14 @@ export function useReceptionCartEditing({
           if (c.key !== lineKey) return c;
           if (c.digital) return c;
           const { origPrice: _oldUnitPrice, draftLineDiscount: _oldDraftDisc, draftPromo: _oldDraftPromo, ...rest } = c;
-          return {
+          return sanitizeReceptionCartLine({
             ...rest,
             row: {
               ...newRow,
               isCustomizable: c.row.isCustomizable,
             },
             disc: undefined,
-          };
+          });
         }),
       );
     },
@@ -258,6 +265,7 @@ export function useReceptionCartEditing({
     setCart((prev) =>
       prev.map((c) => {
         if (c.key !== lineKey) return c;
+        if (!canCarryReceptionRecipeSelections(c)) return sanitizeReceptionCartLine(c);
         if (c.custom) {
           return updateRestoredReceptionCustomization(c, {
             ...c.custom,

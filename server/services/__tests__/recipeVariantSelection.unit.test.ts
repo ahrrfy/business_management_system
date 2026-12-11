@@ -316,4 +316,26 @@ describe("recipe variant selection helpers & server validator", () => {
     });
     expect(snapshotLines[0]?.recipeSelections).toEqual([{ recipeLineId: 11, variantId: 201 }]);
   });
+
+  it("getCustomizableRecipeLineOptions short-circuits to empty without falling back to all branch recipes when variantId or productId is non-positive", async () => {
+    const { getCustomizableRecipeLineOptions } = await import("../recipeService");
+    await expect(
+      getCustomizableRecipeLineOptions({ branchId: 1, variantId: 0 }),
+    ).resolves.toEqual({ lines: [], byRecipeLineId: {} });
+    await expect(
+      getCustomizableRecipeLineOptions({ branchId: 1, variantId: -1 }),
+    ).resolves.toEqual({ lines: [], byRecipeLineId: {} });
+    await expect(
+      getCustomizableRecipeLineOptions({ branchId: 1, productId: 0 }),
+    ).resolves.toEqual({ lines: [], byRecipeLineId: {} });
+    await expect(
+      getCustomizableRecipeLineOptions({ branchId: 1, productId: Number.NaN }),
+    ).resolves.toEqual({ lines: [], byRecipeLineId: {} });
+    await expect(
+      getCustomizableRecipeLineOptions({ branchId: 1, variantId: 20, productId: 0 }),
+    ).resolves.toEqual({ lines: [], byRecipeLineId: {} });
+    await expect(
+      getCustomizableRecipeLineOptions({ branchId: 1, variantId: 20, productId: -5 }),
+    ).resolves.toEqual({ lines: [], byRecipeLineId: {} });
+  });
 });

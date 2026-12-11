@@ -14,6 +14,7 @@ import { notify } from "@/lib/notify";
 import { fmtDate, fmtTime } from "@/lib/date";
 import {
   allocateProportionalDiscount,
+  canCarryReceptionRecipeSelections,
   effectivePrice,
   isCustomKind,
   lineTotal,
@@ -204,7 +205,9 @@ export async function ReceptionOfflineCapture(
         ? {
             lines: regularLines.map((c) => {
               const promoInfo = officialReceptionPromoInfo(c);
-              const strippedLineSelections = stripRecipeSelectionMeta(c.recipeSelections);
+              const strippedLineSelections = canCarryReceptionRecipeSelections(c)
+                ? stripRecipeSelectionMeta(c.recipeSelections)
+                : undefined;
               const selectionsPatch = strippedLineSelections?.length ? { recipeSelections: strippedLineSelections } : {};
               if (!promoInfo) {
                 return {
@@ -243,7 +246,9 @@ export async function ReceptionOfflineCapture(
       printLines.length > 0
         ? {
             lines: printLines.map((c) => {
-              const strippedPrintSelections = stripRecipeSelectionMeta(c.recipeSelections);
+              const strippedPrintSelections = canCarryReceptionRecipeSelections(c)
+                ? stripRecipeSelectionMeta(c.recipeSelections)
+                : undefined;
               return {
                 variantId: c.row.variantId,
                 productUnitId: c.row.productUnitId,
