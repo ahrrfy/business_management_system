@@ -14,7 +14,7 @@ import {
 } from "@shared/atomicPermissions";
 import { initTRPC, TRPCError } from "@trpc/server";
 import { withStorefrontProcedureWork } from "./middleware/storefrontAdmission";
-import { canViewOperationData, hasOperationPolicy, operationDecision, operationRecordScope, type OperationUser } from "@shared/operationPermissions";
+import { canViewOperationData, getOperationPermission, hasOperationPolicy, operationDecision, operationRecordScope, type OperationUser } from "@shared/operationPermissions";
 import {
   assertCostAuthorized,
   assertOperationAuthorized,
@@ -753,9 +753,13 @@ export const branchScopedProcedure = protectedProcedure.use(({ ctx, next, path }
   //     كان المدير هنا ⇒ يرى كلّ الفروع؛ الآن يُقيَّد بفرعه المُسنَد (scopedBranchId=فرعه).
   //   • supervisor (يرى كلّ سجلّات فرعه لا ما أنشأه هو فقط) = المالك/الأدمن **والمدير**.
   const crossBranch = canCrossBranches(ctx.user);
-  const supervisor = hasOperationPolicy(ctx.user) && !ctx.user.isOwner
-    ? operationRecordScope(ctx.user, path) === "BRANCH"
-    : crossBranch || ctx.user.role === "manager";
+  const operation = getOperationPermission(path);
+  const supervisor =
+    hasOperationPolicy(ctx.user) &&
+    !ctx.user.isOwner &&
+    operation?.supportsRecordScope === true
+      ? operationRecordScope(ctx.user, path) === "BRANCH"
+      : crossBranch || ctx.user.role === "manager";
   if (!crossBranch && ctx.user.branchId == null) {
     throw new TRPCError({ code: "FORBIDDEN", message: "لا فرع مُسنَد لهذا المستخدم" });
   }

@@ -19,7 +19,7 @@ import {
   directPrintBridgeProcedure, invoiceViewProcedure, requireAtomicPermission, canViewReports,
   digitalCardsPosProcedure, receptionDuplicateReadProcedure,
   customerReadAllowed, customerReceptionCreateAllowed,
-  workordersCashierProcedure,
+  workordersCashierProcedure, workordersReadProcedure,
 } from "./trpc";
 
 function context(grants: Record<string, boolean>, overrides: Record<string, unknown> = {}): TrpcContext {
@@ -44,6 +44,7 @@ const api = router({
     create: salesCashierProcedure.input(z.object({ delivery: z.unknown().optional() }).optional()).mutation(({ ctx }) => ctx.user.id),
     correct: salesManagerProcedure.mutation(() => "correct"),
     list: salesReadProcedure.query(({ ctx }) => ({ branch: ctx.scopedBranchId, owner: ctx.scopedOwnerId })),
+    quotations: salesReadProcedure.query(({ ctx }) => ({ branch: ctx.scopedBranchId, owner: ctx.scopedOwnerId })),
     unregistered: salesCashierProcedure.mutation(() => "unclassified"),
   }),
   delivery: router({ dispatchInvoice: deliveryCashierProcedure.mutation(() => "assigned") }),
@@ -54,7 +55,12 @@ const api = router({
     requestReprint: invoiceViewProcedure.use(requireAtomicPermission("pos.invoice.reprint")).mutation(() => true),
   }),
   digitalCards: router({ sales: router({ prepare: digitalCardsPosProcedure.mutation(() => "prepared"), finalize: digitalCardsPosProcedure.mutation(() => "finalized") }) }),
-  workOrders: router({ receptionCheckout: receptionCheckoutProcedure }),
+  workOrders: router({
+    receptionCheckout: receptionCheckoutProcedure,
+    get: workordersReadProcedure.query(({ ctx }) => ({ branch: ctx.scopedBranchId, owner: ctx.scopedOwnerId })),
+    timeline: workordersReadProcedure.query(({ ctx }) => ({ branch: ctx.scopedBranchId, owner: ctx.scopedOwnerId })),
+    eventTimeline: workordersReadProcedure.query(({ ctx }) => ({ branch: ctx.scopedBranchId, owner: ctx.scopedOwnerId })),
+  }),
   reception: router({
     duplicateOrders: receptionDuplicateReadProcedure.query(() => "checked"),
     draftCommit: receptionCheckoutProcedure,
@@ -277,10 +283,44 @@ describe("actual procedure delegation", () => {
   });
   it("applies independent supported owner/branch record scopes", async () => {
     expect(getOperationPermission("sales.list")?.supportsRecordScope).toBe(true);
+    expect(getOperationPermission("workOrders.get")?.supportsRecordScope).toBe(true);
+    expect(getOperationPermission("workOrders.timeline")?.supportsRecordScope).toBe(true);
+    expect(getOperationPermission("workOrders.eventTimeline")?.supportsRecordScope).toBe(true);
     const ownCtx = context({ "operation.sales.list": true });
     expect(await api.createCaller(ownCtx).sales.list()).toEqual({ branch: 2, owner: 17 });
     ownCtx.user!.resolvedOperationPolicy!.recordScopes = { "operation.sales.list": "BRANCH" };
     expect(await api.createCaller(ownCtx).sales.list()).toEqual({ branch: 2, owner: null });
+
+    const woCtx = context(
+      {
+        "operation.workOrders.get": true,
+        "operation.workOrders.timeline": true,
+        "operation.workOrders.eventTimeline": true,
+      },
+      { role: "admin", isOwner: false },
+    );
+    woCtx.user!.resolvedOperationPolicy!.recordScopes = {
+      "operation.workOrders.get": "BRANCH",
+      "operation.workOrders.timeline": "BRANCH",
+      "operation.workOrders.eventTimeline": "BRANCH",
+    };
+    expect(await api.createCaller(woCtx).workOrders.get()).toEqual({ branch: null, owner: null });
+    expect(await api.createCaller(woCtx).workOrders.timeline()).toEqual({ branch: null, owner: null });
+    expect(await api.createCaller(woCtx).workOrders.eventTimeline()).toEqual({ branch: null, owner: null });
+  });
+  it("preserves supervisor scope for admin and manager on branchScopedProcedure endpoints without per-operation record scope", async () => {
+    expect(getOperationPermission("quotations.list")?.supportsRecordScope).toBe(false);
+    const quotApi = router({
+      quotations: router({
+        list: salesReadProcedure.query(({ ctx }) => ({ branch: ctx.scopedBranchId, owner: ctx.scopedOwnerId })),
+      }),
+    });
+    const adminCtx = context({ "operation.quotations.list": true }, { role: "admin", isOwner: false });
+    expect(await quotApi.createCaller(adminCtx).quotations.list()).toEqual({ branch: null, owner: null });
+    const managerCtx = context({ "operation.quotations.list": true }, { role: "manager", branchId: 2, isOwner: false });
+    expect(await quotApi.createCaller(managerCtx).quotations.list()).toEqual({ branch: 2, owner: null });
+    const repCtx = context({ "operation.quotations.list": true }, { role: "sales_rep", branchId: 2, isOwner: false });
+    expect(await quotApi.createCaller(repCtx).quotations.list()).toEqual({ branch: 2, owner: 17 });
   });
   it("enforces role-level atomic revocations on custom roles based on user or print_operator", async () => {
     const customRoleRevokedCtx = context(

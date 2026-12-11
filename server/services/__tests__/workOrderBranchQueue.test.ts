@@ -232,4 +232,119 @@ describe("طابور الفرع", () => {
       .where(eq(s.users.id, 20));
     await expect(tech.workOrders.claim({ workOrderId: hindRow.id })).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
+
+  it("حسابات مدير النظام غير المالك والمحاسبة ومشغّل المحطة تفتح تفاصيل وتسلسل أوامر الشغل في لوحتها بينما يظل القارئ المقيّد بـ OWN معزولاً", async () => {
+    const { resolveOperationPolicy } = await import("@shared/operationPermissions");
+    const { buildDefaultRoleOperationPolicy } = await import("@shared/roleOperationPresets");
+    const allRows = await db().select({ id: s.workOrders.id, orderNumber: s.workOrders.orderNumber }).from(s.workOrders);
+    const hindWo = allRows.find((r) => r.orderNumber === "WO-HIND")!;
+    const otherBranchWo = allRows.find((r) => r.orderNumber === "WO-OTHER")!;
+
+    // 1. مدير النظام غير المالك (مثل حساب «مروة خليل»): يرى اللوحة ويفتح تفاصيل وتسلسل أي أمر شغل
+    const adminDefault = buildDefaultRoleOperationPolicy("admin", "admin", ROLE_TEMPLATES.admin);
+    const marwaPolicy = resolveOperationPolicy("admin", ROLE_TEMPLATES.admin, adminDefault, null, null);
+    const marwaCaller = appRouter.createCaller({
+      req: { headers: {} } as unknown as TrpcContext["req"],
+      res: {} as unknown as TrpcContext["res"],
+      sessionId: null,
+      nativeClientId: null,
+      user: {
+        id: 31,
+        role: "admin",
+        isOwner: false,
+        branchId: 1,
+        name: "مروة خليل",
+        email: "marwa@t.test",
+        isActive: true,
+        operationPolicyEnabled: true,
+        resolvedOperationPolicy: marwaPolicy,
+      } as unknown as TrpcContext["user"],
+    });
+    const marwaDetail = await marwaCaller.workOrders.get({ workOrderId: hindWo.id });
+    expect(marwaDetail?.orderNumber).toBe("WO-HIND");
+    await expect(marwaCaller.workOrders.timeline({ workOrderId: hindWo.id })).resolves.toEqual([]);
+    await expect(marwaCaller.workOrders.eventTimeline({ workOrderId: hindWo.id })).resolves.toEqual([]);
+
+    // 2. حساب محاسبة بسياسة محفوظة مسبقاً (مثل حساب «تغريد» مع workOrders.list=BRANCH قبل إضافة نطاق get)
+    const accountantDefault = buildDefaultRoleOperationPolicy("accountant", "accountant", ROLE_TEMPLATES.accountant);
+    const taghreedPolicy = resolveOperationPolicy(
+      "accountant",
+      ROLE_TEMPLATES.accountant,
+      accountantDefault,
+      {
+        version: 1,
+        grants: {
+          "operation.workOrders.list": true,
+          "operation.workOrders.counts": true,
+          "operation.workOrders.get": true,
+          "operation.workOrders.timeline": true,
+          "operation.workOrders.eventTimeline": true,
+        },
+        recordScopes: {
+          "operation.workOrders.list": "BRANCH",
+          "operation.workOrders.counts": "BRANCH",
+        },
+      },
+      null,
+    );
+    const taghreedCaller = appRouter.createCaller({
+      req: { headers: {} } as unknown as TrpcContext["req"],
+      res: {} as unknown as TrpcContext["res"],
+      sessionId: null,
+      nativeClientId: null,
+      user: {
+        id: 32,
+        role: "accountant",
+        isOwner: false,
+        branchId: 1,
+        name: "تغريد",
+        email: "taghreed@t.test",
+        isActive: true,
+        operationPolicyEnabled: true,
+        resolvedOperationPolicy: taghreedPolicy,
+      } as unknown as TrpcContext["user"],
+    });
+    const taghreedDetail = await taghreedCaller.workOrders.get({ workOrderId: hindWo.id });
+    expect(taghreedDetail?.orderNumber).toBe("WO-HIND");
+    await expect(taghreedCaller.workOrders.timeline({ workOrderId: hindWo.id })).resolves.toEqual([]);
+    await expect(taghreedCaller.workOrders.eventTimeline({ workOrderId: hindWo.id })).resolves.toEqual([]);
+    // عزل الفرع يبقى حاكماً على غير الأدمن: أمر الفرع الآخر يُرجع null ولا يتسرّب
+    expect(await taghreedCaller.workOrders.get({ workOrderId: otherBranchWo.id })).toBeNull();
+
+    // 3. القارئ المقيّد بـ OWN فقط بلا صلاحية تشغيل المحطة (workorders:READ + OWN) يُحجب بـ FORBIDDEN
+    const restrictedReader = appRouter.createCaller({
+      req: { headers: {} } as unknown as TrpcContext["req"],
+      res: {} as unknown as TrpcContext["res"],
+      sessionId: null,
+      nativeClientId: null,
+      user: {
+        id: 10,
+        role: "cashier",
+        isOwner: false,
+        branchId: 1,
+        name: "سارة",
+        email: "sara@t.test",
+        isActive: true,
+        operationPolicyEnabled: true,
+        resolvedOperationPolicy: {
+          version: 1,
+          grants: {
+            "operation.workOrders.list": true,
+            "operation.workOrders.get": true,
+            "operation.workOrders.timeline": true,
+            "operation.workOrders.eventTimeline": true,
+          },
+          recordScopes: {
+            "operation.workOrders.list": "OWN",
+            "operation.workOrders.get": "OWN",
+            "operation.workOrders.timeline": "OWN",
+            "operation.workOrders.eventTimeline": "OWN",
+          },
+        },
+      } as unknown as TrpcContext["user"],
+    });
+    await expect(restrictedReader.workOrders.get({ workOrderId: hindWo.id })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(restrictedReader.workOrders.timeline({ workOrderId: hindWo.id })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(restrictedReader.workOrders.eventTimeline({ workOrderId: hindWo.id })).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
 });
