@@ -1,6 +1,7 @@
 [Unit]
 Description=Alroya Isolated Local ERP Readiness Status Screen (:18992)
-After=network.target
+After=network-online.target
+Wants=network-online.target
 StartLimitIntervalSec=0
 
 [Service]
@@ -21,7 +22,7 @@ LimitCORE=0
 MemoryMax=128M
 MemorySwapMax=0
 ReadOnlyPaths=-/run/alroya-erp -/run/alroya-ops -/run/alroya-db
-ExecStart=/usr/bin/python3 -I -B /usr/local/libexec/alroya/alroya-lan-status.py
+ExecStart=/usr/bin/python3 -I -B /usr/local/libexec/alroya/lan-status/lan-status.py
 Restart=always
 RestartSec=5s
 
