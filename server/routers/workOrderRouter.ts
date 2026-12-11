@@ -586,10 +586,9 @@ function assertWorkOrderRecordOwnerScope(
   if (ctx.scopedOwnerId == null) return;
   const isCreator = wo.createdBy != null && Number(wo.createdBy) === ctx.scopedOwnerId;
   const isAssignee = wo.assignedTo != null && Number(wo.assignedTo) === ctx.scopedOwnerId;
-  const canInspectBranchQueue =
-    workOrdersFullAccess(ctx.user, scopePath) ||
-    (hasOperationPolicy(ctx.user) && operationRecordScope(ctx.user, "workOrders.list") === "BRANCH");
-  if (!isCreator && !isAssignee && !canInspectBranchQueue) {
+  const canInspectUnassignedQueue =
+    wo.assignedTo == null && !hasOperationPolicy(ctx.user) && workOrdersFullAccess(ctx.user, scopePath);
+  if (!isCreator && !isAssignee && !canInspectUnassignedQueue) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: appErrorMessage({
@@ -2910,15 +2909,10 @@ export const workOrderRouter = router({
 
   cancellationRefundStatus: workordersReadProcedure
     .input(z.object({ workOrderId: z.number().int().positive() }))
-    .query(({ input, ctx }) => {
-      const canInspectBranchQueue =
-        workOrdersFullAccess(ctx.user, "workOrders.cancellationRefundStatus") ||
-        (hasOperationPolicy(ctx.user) && operationRecordScope(ctx.user, "workOrders.list") === "BRANCH");
-      return getWorkOrderCancellationRefundStatus(
-        input.workOrderId,
-        { branchId: ctx.scopedBranchId, ownerId: canInspectBranchQueue ? null : ctx.scopedOwnerId },
-      );
-    }),
+    .query(({ input, ctx }) => getWorkOrderCancellationRefundStatus(
+      input.workOrderId,
+      { branchId: ctx.scopedBranchId, ownerId: ctx.scopedOwnerId },
+    )),
 
   searchMaterials: workordersCashierProcedure
     .input(

@@ -346,5 +346,45 @@ describe("طابور الفرع", () => {
     await expect(restrictedReader.workOrders.get({ workOrderId: hindWo.id })).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(restrictedReader.workOrders.timeline({ workOrderId: hindWo.id })).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(restrictedReader.workOrders.eventTimeline({ workOrderId: hindWo.id })).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    // 4. تخصيص OWN صريح على workOrders.get يُحترم حتى لو كانت workOrders.list بنطاق BRANCH
+    const explicitGetOwnPolicy = resolveOperationPolicy(
+      "accountant",
+      ROLE_TEMPLATES.accountant,
+      accountantDefault,
+      {
+        version: 1,
+        grants: {
+          "operation.workOrders.list": true,
+          "operation.workOrders.get": true,
+          "operation.workOrders.timeline": true,
+        },
+        recordScopes: {
+          "operation.workOrders.list": "BRANCH",
+          "operation.workOrders.get": "OWN",
+        },
+      },
+      null,
+    );
+    const explicitGetOwnCaller = appRouter.createCaller({
+      req: { headers: {} } as unknown as TrpcContext["req"],
+      res: {} as unknown as TrpcContext["res"],
+      sessionId: null,
+      nativeClientId: null,
+      user: {
+        id: 33,
+        role: "accountant",
+        isOwner: false,
+        branchId: 1,
+        name: "مقيد بالتفاصيل",
+        email: "own-detail@t.test",
+        isActive: true,
+        operationPolicyEnabled: true,
+        resolvedOperationPolicy: explicitGetOwnPolicy,
+      } as unknown as TrpcContext["user"],
+    });
+    expect(numbers(await explicitGetOwnCaller.workOrders.list({ branchQueue: true }))).toEqual(["WO-HIND", "WO-SARA"]);
+    await expect(explicitGetOwnCaller.workOrders.get({ workOrderId: hindWo.id })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(explicitGetOwnCaller.workOrders.timeline({ workOrderId: hindWo.id })).resolves.toEqual([]);
   });
 });
