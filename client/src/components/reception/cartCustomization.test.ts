@@ -1,9 +1,26 @@
 import { describe, expect, it } from "vitest";
 import { D } from "@/lib/money";
 import { emptyCustomization } from "@/components/CustomizationDialog";
-import { prepareReceptionDraftCart, updateRestoredReceptionCustomization } from "@/lib/receptionWorkspaceState";
+import {
+  prepareReceptionDraftCart,
+  reconcileReceptionCartRows,
+  updateRestoredReceptionCustomization,
+} from "@/lib/receptionWorkspaceState";
 import { addPlainCustomizationPiece, canAddPlainCustomizationPiece } from "./cartCustomization";
-import { allocateProportionalDiscount, discountAmountToPct, discountPctToAmount, effectivePrice, formatDiscountPct, lineTotal, withReceptionLineDiscount, withReceptionLineQty, type CartLine, type PosRow } from "./cartMath";
+import {
+  allocateProportionalDiscount,
+  canCarryReceptionRecipeSelections,
+  discountAmountToPct,
+  discountPctToAmount,
+  effectivePrice,
+  formatDiscountPct,
+  lineTotal,
+  sanitizeReceptionCartLine,
+  withReceptionLineDiscount,
+  withReceptionLineQty,
+  type CartLine,
+  type PosRow,
+} from "./cartMath";
 import { buildDraftPayload } from "./draftPayloadBuilder";
 import { freezeReceptionDraftCart } from "./useReceptionCartPromotions";
 
@@ -99,17 +116,34 @@ describe("فصل القطعة الجاهزة عن تخصيص الاستقبال"
         colorHex: "#111827",
       },
     ];
-    const source: CartLine = {
-      ...customized(2),
+    const base = customized(2);
+    const serviceSource: CartLine = {
+      ...base,
+      row: { ...base.row, productName: "طباعة كانسون", sku: "CANSON-SVC", isService: true },
       custom: {
-        ...customized(2).custom!,
+        ...base.custom!,
         recipeSelections: selections,
       },
     };
-    const [plain, remaining] = addPlainCustomizationPiece([source], source.key, "plain");
+    const [plain, remaining] = addPlainCustomizationPiece([serviceSource], serviceSource.key, "plain");
     expect(plain.custom).toBeUndefined();
     expect(plain.recipeSelections).toEqual(selections);
     expect(remaining.custom?.recipeSelections).toEqual(selections);
+
+    const poisonedStockedSource: CartLine = {
+      ...base,
+      custom: {
+        ...base.custom!,
+        recipeSelections: selections,
+      },
+    };
+    const [plainStocked] = addPlainCustomizationPiece(
+      [poisonedStockedSource],
+      poisonedStockedSource.key,
+      "plain-stocked",
+    );
+    expect(plainStocked.custom).toBeUndefined();
+    expect(plainStocked.recipeSelections).toBeUndefined();
   });
 
   it("adds a plain piece beside a single customized piece", () => {
@@ -350,5 +384,259 @@ describe("فصل القطعة الجاهزة عن تخصيص الاستقبال"
     const shares = allocateProportionalDiscount(D(100), [D(300), D(300), D(300)]);
     expect(shares.map((s) => s.toNumber())).toEqual([33.34, 33.33, 33.33]);
     expect(shares.reduce((sum, s) => sum.plus(s), D(0)).toNumber()).toBe(100);
+  });
+
+  it("strips accidental recipeSelections from manual freeform service lines in drafts while preserving catalog service selections", () => {
+    const poisonedSelections = [
+      {
+        recipeLineId: 9913,
+        variantId: 1627,
+        materialName: "ورق كانسون قياس 50×70",
+        label: "أسود",
+        color: "أسود",
+        colorHex: "#111827",
+      },
+    ];
+    const manualLine: CartLine = {
+      key: "c-0-1",
+      row: {
+        variantId: 0,
+        productUnitId: 0,
+        productName: "خدمة / أمر شغل",
+        sku: "SERVICE",
+        unitName: "خدمة",
+        conversionFactor: "1",
+        price: "0",
+        stockBase: 0,
+        isService: true,
+        isPrintService: false,
+        isCustomizable: true,
+      } as PosRow,
+      qty: 1,
+      manualService: true,
+      customBasePrice: 0,
+      custom: {
+        ...emptyCustomization("خدمة / أمر شغل"),
+        unitPrice: "15000",
+        customizationText: "تصميم شعار شركة",
+        recipeSelections: poisonedSelections,
+      },
+    };
+    const cansonCatalogLine: CartLine = {
+      key: "c-200-2",
+      row: {
+        productId: 10,
+        variantId: 20,
+        productUnitId: 200,
+        productName: "طباعة كانسون",
+        sku: "CANSON-SVC",
+        unitName: "خدمة",
+        conversionFactor: "1",
+        price: "2000",
+        stockBase: 0,
+        isService: true,
+        isPrintService: false,
+        isCustomizable: true,
+      } as PosRow,
+      qty: 1,
+      customBasePrice: 2000,
+      custom: {
+        ...emptyCustomization("طباعة كانسون"),
+        unitPrice: "1000",
+        customizationText: "طباعة لوحة",
+        recipeSelections: poisonedSelections,
+      },
+    };
+
+    const draft = buildDraftPayload({
+      customer: {},
+      effectiveTier: "RETAIL",
+      channel: "WALK_IN",
+      channelHandle: "",
+      linkedConversationId: null,
+      cart: [manualLine, cansonCatalogLine],
+    });
+    const manualDraftLine = draft.lines[0]!;
+    const cansonDraftLine = draft.lines[1]!;
+    expect("customizationText" in manualDraftLine ? manualDraftLine.customizationText : null).toBe(
+      "تصميم شعار شركة",
+    );
+    expect("printSpec" in manualDraftLine ? JSON.parse(manualDraftLine.printSpec!).recipeSelections : undefined).toBeUndefined();
+    expect("customizationText" in cansonDraftLine ? cansonDraftLine.customizationText : null).toContain(
+      "ورق كانسون قياس 50×70: أسود",
+    );
+    expect("printSpec" in cansonDraftLine ? JSON.parse(cansonDraftLine.printSpec!).recipeSelections : undefined).toHaveLength(1);
+
+    // Also verifies restoring an older manual draft line whose DB printSpec already carried recipeSelections
+    const restoredFromPoisonedDb = prepareReceptionDraftCart(
+      [
+        {
+          id: 901,
+          lineKind: "CUSTOM",
+          quantity: "1",
+          unitPrice: "15000.00",
+          variantId: null,
+          productUnitId: null,
+          title: "تصميم شعار شركة",
+          printSpec: JSON.stringify({
+            ...manualLine.custom,
+            recipeSelections: poisonedSelections,
+          }),
+          designImages: null,
+        },
+      ],
+      [],
+    );
+    expect(restoredFromPoisonedDb.ok).toBe(true);
+    if (restoredFromPoisonedDb.ok) {
+      expect(restoredFromPoisonedDb.cart[0]?.manualService).toBe(true);
+      expect(restoredFromPoisonedDb.cart[0]?.custom?.recipeSelections).toBeUndefined();
+    }
+
+    // استعادة السلة المحلّية من sessionStorage تنظّف البنود اليدوية الملوّثة وتصون البنود الكتالوجية
+    const reconciledLocal = reconcileReceptionCartRows(
+      [manualLine, cansonCatalogLine],
+      [cansonCatalogLine.row],
+    );
+    expect(reconciledLocal.ok).toBe(true);
+    if (reconciledLocal.ok) {
+      expect(reconciledLocal.cart[0]?.custom?.recipeSelections).toBeUndefined();
+      expect(reconciledLocal.cart[1]?.custom?.recipeSelections).toEqual(poisonedSelections);
+    }
+  });
+
+  it("strips recipeSelections from non-service catalog items (isService=false, variantId>0) across reconciliation, draft save, and draft restore", () => {
+    const poisonedSelections = [
+      {
+        recipeLineId: 9913,
+        variantId: 1627,
+        materialName: "ورق كانسون قياس 50×70",
+        label: "أسود",
+        color: "أسود",
+        colorHex: "#111827",
+      },
+    ];
+    const awardRow = {
+      productId: 50,
+      variantId: 105,
+      productUnitId: 305,
+      productName: "درع تكريم كريستال",
+      sku: "AWARD-105",
+      unitName: "قطعة",
+      conversionFactor: "1",
+      price: "25000",
+      stockBase: 14,
+      isService: false,
+      isPrintService: false,
+      isCustomizable: true,
+    } as PosRow;
+    const notebookRow = {
+      productId: 51,
+      variantId: 106,
+      productUnitId: 306,
+      productName: "دفتر جامعي",
+      sku: "NB-106",
+      unitName: "قطعة",
+      conversionFactor: "1",
+      price: "5000",
+      stockBase: 30,
+      isService: false,
+      isPrintService: false,
+      isCustomizable: false,
+    } as PosRow;
+
+    const customAwardLine: CartLine = {
+      key: "c-305-award",
+      row: awardRow,
+      qty: 1,
+      customBasePrice: 25000,
+      custom: {
+        ...emptyCustomization("درع تكريم كريستال"),
+        unitPrice: "5000",
+        customizationText: "نقش ليزر",
+        recipeSelections: poisonedSelections,
+      },
+    };
+    const plainGoodsLine: CartLine = {
+      key: "d-306-nb",
+      row: notebookRow,
+      qty: 2,
+      recipeSelections: poisonedSelections,
+    };
+
+    expect(canCarryReceptionRecipeSelections(customAwardLine)).toBe(false);
+    expect(canCarryReceptionRecipeSelections(plainGoodsLine)).toBe(false);
+    expect(sanitizeReceptionCartLine(customAwardLine).custom?.recipeSelections).toBeUndefined();
+    expect(sanitizeReceptionCartLine(plainGoodsLine).recipeSelections).toBeUndefined();
+    expect(
+      updateRestoredReceptionCustomization(customAwardLine, {
+        ...customAwardLine.custom!,
+        recipeSelections: poisonedSelections,
+      }).custom?.recipeSelections,
+    ).toBeUndefined();
+
+    // ١) بناء مسوّدة الاستقبال يسقط الكانسون من الأمر المخزني ومن البضاعة الجاهزة معاً
+    const draft = buildDraftPayload({
+      customer: {},
+      effectiveTier: "RETAIL",
+      channel: "WALK_IN",
+      channelHandle: "",
+      linkedConversationId: null,
+      cart: [customAwardLine, plainGoodsLine],
+    });
+    const awardDraft = draft.lines[0]!;
+    const goodsDraft = draft.lines[1]!;
+    expect("customizationText" in awardDraft ? awardDraft.customizationText : null).toBe("نقش ليزر");
+    expect("printSpec" in awardDraft ? JSON.parse(awardDraft.printSpec!).recipeSelections : undefined).toBeUndefined();
+    expect("recipeSelections" in goodsDraft ? goodsDraft.recipeSelections : undefined).toBeUndefined();
+
+    // ٢) استئناف مسوّدة قديمة ملوّثة في القاعدة لمنتج مخزني (CUSTOM + GOODS) يمسح recipeSelections
+    const restored = prepareReceptionDraftCart(
+      [
+        {
+          id: 910,
+          lineKind: "CUSTOM",
+          quantity: "1",
+          unitPrice: "30000.00",
+          variantId: 105,
+          productUnitId: 305,
+          title: "درع تكريم كريستال",
+          printSpec: JSON.stringify({
+            ...customAwardLine.custom,
+            customBasePrice: 25000,
+            recipeSelections: poisonedSelections,
+          }),
+          designImages: null,
+        },
+        {
+          id: 911,
+          lineKind: "GOODS",
+          quantity: "2",
+          unitPrice: "5000.00",
+          variantId: 106,
+          productUnitId: 306,
+          title: "دفتر جامعي",
+          printSpec: JSON.stringify({ recipeSelections: poisonedSelections }),
+          designImages: null,
+        },
+      ],
+      [awardRow, notebookRow],
+    );
+    expect(restored.ok).toBe(true);
+    if (restored.ok) {
+      expect(restored.cart[0]?.custom?.recipeSelections).toBeUndefined();
+      expect(restored.cart[1]?.recipeSelections).toBeUndefined();
+    }
+
+    // ٣) مصالحة السلة المحلّية من sessionStorage تمسح recipeSelections من الصنفين المخزنيين
+    const reconciled = reconcileReceptionCartRows(
+      [customAwardLine, plainGoodsLine],
+      [awardRow, notebookRow],
+    );
+    expect(reconciled.ok).toBe(true);
+    if (reconciled.ok) {
+      expect(reconciled.cart[0]?.custom?.recipeSelections).toBeUndefined();
+      expect(reconciled.cart[1]?.recipeSelections).toBeUndefined();
+    }
   });
 });

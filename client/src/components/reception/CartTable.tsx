@@ -22,6 +22,7 @@ import { variantDisplayName } from "@shared/variantDisplay";
 import { canAddPlainCustomizationPiece } from "./cartCustomization";
 import {
   buildStockState,
+  canCarryReceptionRecipeSelections,
   customLineGrand,
   discountAmountToPct,
   discountPctToAmount,
@@ -271,7 +272,7 @@ export function CartTable({
                           ))}
                         </div>
                       )}
-                      {!isCustom && (l.recipeSelections?.length || (customizableVariantIds?.has(l.row.variantId) && onChangeRecipeSelections)) && (
+                      {!isCustom && canCarryReceptionRecipeSelections(l) && (l.recipeSelections?.length || (customizableVariantIds?.has(l.row.variantId) && onChangeRecipeSelections)) && (
                         <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                           {(l.recipeSelections ?? []).map((sel) => (
                             <span
@@ -305,7 +306,7 @@ export function CartTable({
                       {isCustom && (
                         <div className="mt-2 rounded-lg border border-violet-200 bg-violet-50/50 p-2.5">
                           <div className="flex flex-wrap gap-1.5">
-                            {(l.custom!.recipeSelections ?? []).map((sel) => (
+                            {(canCarryReceptionRecipeSelections(l) ? (l.custom!.recipeSelections ?? []) : []).map((sel) => (
                               <span
                                 key={`${sel.recipeLineId}-${sel.variantId}`}
                                 className="inline-flex items-center gap-1 rounded-md border bg-card px-2 py-0.5 text-[11px] font-bold"

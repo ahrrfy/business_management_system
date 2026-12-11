@@ -20,6 +20,7 @@ import {
   effectivePrice,
   lineTotal,
   PAY_METHOD_LABEL,
+  sanitizeReceptionCustomData,
   type CartLine,
   type PayMethod,
 } from "@/components/reception/cartMath";
@@ -280,7 +281,7 @@ export function buildReceptionCheckoutReceipts({
 
   customWithDeposits.forEach((x, index) => {
     const c = x.c;
-    const custom = c.custom!;
+    const custom = sanitizeReceptionCustomData(c, c.custom!);
     const finalText = composeCustomizationText(custom);
     const eff = effectiveWoDelivery(custom, index);
     // ش٤ (§١٠): العربون الموزَّع على الأمر من ردّ الخادم (الجشع الخادميّ هو الحقيقة) —

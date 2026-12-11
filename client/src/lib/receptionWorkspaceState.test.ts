@@ -1022,11 +1022,32 @@ describe("reception draft transition races", () => {
           designImages: null,
         },
       ],
-      input.cart.map((c) => c.row) as never,
+      input.cart.map((c) => ({ ...c.row, isService: true, isPrintService: true })) as never,
     );
     expect(restored.ok).toBe(true);
     if (restored.ok) {
       expect(restored.cart[0]?.recipeSelections).toEqual([{ recipeLineId: 12, variantId: 305 }]);
+    }
+
+    const restoredNonService = prepareReceptionDraftCart(
+      [
+        {
+          id: 102,
+          lineKind: "GOODS",
+          quantity: "1.000",
+          unitPrice: "2500.00",
+          variantId: 11,
+          productUnitId: 22,
+          title: "دفتر مخزني",
+          printSpec: JSON.stringify({ recipeSelections: [{ recipeLineId: 12, variantId: 305 }] }),
+          designImages: null,
+        },
+      ],
+      input.cart.map((c) => c.row) as never,
+    );
+    expect(restoredNonService.ok).toBe(true);
+    if (restoredNonService.ok) {
+      expect(restoredNonService.cart[0]?.recipeSelections).toBeUndefined();
     }
   });
 

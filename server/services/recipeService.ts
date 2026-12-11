@@ -2532,11 +2532,23 @@ export async function getCustomizableRecipeLineOptions(args: {
   productId?: number | null;
   variantId?: number | null;
 }): Promise<CustomizableRecipeLineOptionsResult> {
+  if (args.variantId != null) {
+    const vid = Number(args.variantId);
+    if (!Number.isInteger(vid) || vid <= 0) {
+      return { lines: [], byRecipeLineId: {} };
+    }
+  }
+  if (args.productId != null) {
+    const pid = Number(args.productId);
+    if (!Number.isInteger(pid) || pid <= 0) {
+      return { lines: [], byRecipeLineId: {} };
+    }
+  }
   return withTx(async (tx) => {
     let targetVariantIds: number[] | null = null;
-    if (args.variantId != null && args.variantId > 0) {
+    if (args.variantId != null) {
       targetVariantIds = [Number(args.variantId)];
-    } else if (args.productId != null && args.productId > 0) {
+    } else if (args.productId != null) {
       const pVars = await tx
         .select({ id: productVariants.id })
         .from(productVariants)
@@ -2560,6 +2572,7 @@ export async function getCustomizableRecipeLineOptions(args: {
           eq(products.isActive, true),
           eq(products.isService, true),
           targetVariantIds ? inArray(productionRecipes.outputVariantId, targetVariantIds) : sql`1=1`,
+          args.productId != null ? eq(productVariants.productId, Number(args.productId)) : sql`1=1`,
         ),
       )
       .orderBy(asc(productionRecipes.id));
