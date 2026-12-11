@@ -68,7 +68,7 @@ rollback_from_dir() {
   local r_uid
   r_uid="$(id -u "${RUNTIME_USER}" 2>/dev/null || true)"
   if [[ -n "${r_uid}" && -d "/run/user/${r_uid}" && -f "/home/${RUNTIME_USER}/.config/systemd/user/alroya-lan-status.service" ]]; then
-    sudo -u "${RUNTIME_USER}" XDG_RUNTIME_DIR="/run/user/${r_uid}" \
+    runuser -u "${RUNTIME_USER}" -- env XDG_RUNTIME_DIR="/run/user/${r_uid}" \
       systemctl --user enable --now alroya-lan-status.service 2>/dev/null || true
   fi
   if [[ -f "${bdir}/erp-runtime.env.meta" ]] && [[ -f "${RUNTIME_ENV}" ]]; then
@@ -140,14 +140,95 @@ if [[ -f "${RUNTIME_ENV}" ]]; then
   if [[ -z "${preserved_meta}" ]] && command -v getfacl >/dev/null 2>&1; then
     getfacl -p "${RUNTIME_ENV}" > "${BACKUP_DIR}/erp-runtime.env.acl" 2>/dev/null || true
   fi
-  # إزالة قوائم ACL المتقادمة قبل chmod 0640، وإلا غيّر chmod قناع mask::r-- وأبقى group::--- فتعذّرت قراءة الملف على alroya-release-builder
+  # إزالة قوائم ACL المتقادمة قبل chmod 0640، ثم منح قراءة صريحة للمستخدم التشغيلي (ahrrfy) بعد chmod
+  # حتى تعمل جلسات systemd --user الحيّة (مثل alroya-r2-delta-sync.service) دون اشتراط تسجيل خروج،
+  # وبلا اعتماد على sudo-rs في تهيئة المجموعات التكميلية، مع إبقاء المالك root وحجب alroya-proxy و other::---.
   setfacl -b "${RUNTIME_ENV}" 2>/dev/null || true
   chown "root:${ERP_GROUP}" "${RUNTIME_ENV}"
   chmod 0640 "${RUNTIME_ENV}"
-  if ! sudo -u "${RUNTIME_USER}" test -r "${RUNTIME_ENV}"; then
-    echo "ERROR: ${RUNTIME_USER} cannot read ${RUNTIME_ENV} via supplementary group ${ERP_GROUP}." >&2
-    exit 1
+  has_runtime_acl="0"
+  if command -v setfacl >/dev/null 2>&1; then
+    setfacl -m "u:${RUNTIME_USER}:r--,g::r--,m::r--,o::---" "${RUNTIME_ENV}"
+    has_runtime_acl="1"
   fi
+  python3 -I -B - "${RUNTIME_ENV}" "${RUNTIME_USER}" "${ERP_GROUP}" "${PROXY_USER}" "${has_runtime_acl}" <<'PY'
+import grp
+import os
+import pwd
+import stat
+import subprocess
+import sys
+
+env_path, runtime_user, erp_group, proxy_user, has_acl = sys.argv[1:6]
+rt_pw = pwd.getpwnam(runtime_user)
+erp_gr = grp.getgrnam(erp_group)
+proxy_pw = pwd.getpwnam(proxy_user)
+
+st = os.stat(env_path)
+if st.st_uid != 0 or st.st_gid != erp_gr.gr_gid or stat.S_IMODE(st.st_mode) != 0o640:
+    raise SystemExit(
+        f"ERROR: Unexpected mode/owner on {env_path}: uid={st.st_uid} gid={st.st_gid} mode={oct(stat.S_IMODE(st.st_mode))}"
+    )
+
+env_dir = os.path.dirname(env_path)
+env_name = os.path.basename(env_path)
+dfd = os.open(env_dir, os.O_RDONLY | os.O_DIRECTORY)
+
+
+def probe_access(uid: int, gid: int, groups: list[int], expect_allow: bool, use_dfd: bool, label: str) -> None:
+    pid = os.fork()
+    if pid == 0:
+        try:
+            os.setgroups(groups)
+            os.setgid(gid)
+            os.setuid(uid)
+            if use_dfd:
+                fd = os.open(env_name, os.O_RDONLY, dir_fd=dfd)
+                try:
+                    os.read(fd, 16)
+                finally:
+                    os.close(fd)
+            else:
+                with open(env_path, "rb") as fh:
+                    fh.read(16)
+            os._exit(0 if expect_allow else 2)
+        except PermissionError:
+            os._exit(3 if expect_allow else 0)
+        except BaseException:
+            os._exit(4)
+    _, status = os.waitpid(pid, 0)
+    code = os.waitstatus_to_exitcode(status)
+    if code != 0:
+        raise SystemExit(f"ERROR: Permission verification failed for {label} on {env_path} (code={code}).")
+
+
+try:
+    if has_acl == "1":
+        probe_access(rt_pw.pw_uid, rt_pw.pw_gid, [rt_pw.pw_gid], True, False, f"{runtime_user} (live session)")
+    else:
+        rt_groups = os.getgrouplist(runtime_user, rt_pw.pw_gid)
+        probe_access(rt_pw.pw_uid, rt_pw.pw_gid, rt_groups, True, False, f"{runtime_user} (initgroups)")
+    # Verify group::r-- (alroya-erp) grants inode read independent of owner/ahrrfy UID
+    probe_access(proxy_pw.pw_uid, erp_gr.gr_gid, [erp_gr.gr_gid], True, True, f"{erp_group} (inode group::r--)")
+    try:
+        erp_pw = pwd.getpwnam(erp_group)
+        slot_user = subprocess.run(
+            ["systemctl", "show", "-p", "User", "--value", "alroya-erp-slot@3000.service"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout.strip()
+        if slot_user == erp_group:
+            probe_access(erp_pw.pw_uid, erp_gr.gr_gid, [erp_gr.gr_gid], True, False, f"{erp_group} (service user path)")
+    except KeyError:
+        pass
+    # Verify alroya-proxy is denied both via full path and directly on the inode
+    probe_access(proxy_pw.pw_uid, proxy_pw.pw_gid, [proxy_pw.pw_gid], False, False, f"{proxy_user} (path deny)")
+    probe_access(proxy_pw.pw_uid, proxy_pw.pw_gid, [proxy_pw.pw_gid], False, True, f"{proxy_user} (inode deny)")
+finally:
+    os.close(dfd)
+PY
   install -d -o root -g root -m 0755 "${SLOT_DROPIN_DIR}"
   cat > "${TMP_DIR}/10-erp-group.conf" <<EOF
 [Service]
@@ -200,9 +281,9 @@ PY
 fi
 
 if [[ -d "/run/user/${RUNTIME_UID}" ]]; then
-  sudo -u "${RUNTIME_USER}" XDG_RUNTIME_DIR="/run/user/${RUNTIME_UID}" \
+  runuser -u "${RUNTIME_USER}" -- env XDG_RUNTIME_DIR="/run/user/${RUNTIME_UID}" \
     systemctl --user disable --now alroya-lan-status.service alroya-mdns-alias-user.service 2>/dev/null || true
-  sudo -u "${RUNTIME_USER}" XDG_RUNTIME_DIR="/run/user/${RUNTIME_UID}" \
+  runuser -u "${RUNTIME_USER}" -- env XDG_RUNTIME_DIR="/run/user/${RUNTIME_UID}" \
     systemctl --user mask alroya-mdns-alias-user.service 2>/dev/null || true
 else
   rm -f -- "${USER_UNIT_DIR}/default.target.wants/alroya-lan-status.service" \
