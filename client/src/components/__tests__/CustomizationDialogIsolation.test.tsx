@@ -747,6 +747,7 @@ describe("CustomizationDialog — عزل متغيّرات الوصفات عن أ
       });
     const trpcClient = trpc.createClient({ links: [link] });
     const onSave = vi.fn<(data: CustomizationData) => void>();
+    const onAddPlain = vi.fn();
 
     await act(async () => {
       root.render(
@@ -776,6 +777,7 @@ describe("CustomizationDialog — عزل متغيّرات الوصفات عن أ
                   },
                 ],
               }}
+              onAddPlain={onAddPlain}
               onCancel={() => {}}
               onSave={onSave}
             />
@@ -785,21 +787,46 @@ describe("CustomizationDialog — عزل متغيّرات الوصفات عن أ
     });
     await flushQueries();
 
-    // قبل اكتمال الاستعلام المباشر أونلاين لم تُحذف الاختيارات المحفوظة بسبب preload الفارغ المتقادم
+    // ١) النقر على حفظ التخصيص أو الإضافة الجاهزة *قبل* اكتمال الاستعلام المباشر أونلاين يصون الاختيارات القائمة ولا يشذّبها على preload الفارغ المتقادم
+    const saveBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("حفظ التخصيص"),
+    )!;
+    const plainBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("إضافة بلا تخصيص"),
+    )!;
+    await act(async () => {
+      saveBtn.click();
+      plainBtn.click();
+    });
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onSave.mock.calls[0]?.[0]?.recipeSelections).toEqual([
+      expect.objectContaining({
+        recipeLineId: 9913,
+        variantId: 1627,
+        label: "أسود",
+      }),
+    ]);
+    expect(onAddPlain).toHaveBeenCalledTimes(1);
+    expect(onAddPlain.mock.calls[0]?.[0]).toEqual([
+      expect.objectContaining({
+        recipeLineId: 9913,
+        variantId: 1627,
+        label: "أسود",
+      }),
+    ]);
+
+    // ٢) وبعد اكتمال الاستعلام المباشر أونلاين تبقى الاختيارات محفوظة وصحيحة
     await act(async () => {
       resolveTargetedQuery();
     });
     await flushQueries();
 
-    const saveBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("حفظ التخصيص"),
-    )!;
     await act(async () => {
       saveBtn.click();
     });
 
-    expect(onSave).toHaveBeenCalledTimes(1);
-    expect(onSave.mock.calls[0]?.[0]?.recipeSelections).toEqual([
+    expect(onSave).toHaveBeenCalledTimes(2);
+    expect(onSave.mock.calls[1]?.[0]?.recipeSelections).toEqual([
       expect.objectContaining({
         recipeLineId: 9913,
         variantId: 1627,

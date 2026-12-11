@@ -362,7 +362,9 @@ export function CustomizationDialog({ open, productName, price, quantity = 1, pr
       setSaveError("تعذّر تحميل خيارات الألوان والمتغيرات للمادة؛ اضغط إعادة المحاولة قبل الحفظ");
       return;
     }
-    const cleanedSelections = pruneRecipeSelections(data.recipeSelections, customizableLines);
+    const cleanedSelections = canPruneSelections
+      ? pruneRecipeSelections(data.recipeSelections, customizableLines)
+      : (data.recipeSelections ?? []);
     if (customizableLines.length > 0 && !areAllCustomizableLinesSelected(customizableLines, cleanedSelections)) {
       setSaveError("اختر اللون/المتغير المطلوب لكل مادة قبل الحفظ");
       return;
@@ -774,7 +776,9 @@ export function CustomizationDialog({ open, productName, price, quantity = 1, pr
                   setSaveError("تعذّر تحميل خيارات الألوان والمتغيرات للمادة؛ اضغط إعادة المحاولة قبل الإضافة");
                   return;
                 }
-                const cleanedPlainSelections = pruneRecipeSelections(data.recipeSelections, customizableLines);
+                const cleanedPlainSelections = canPruneSelections
+                  ? pruneRecipeSelections(data.recipeSelections, customizableLines)
+                  : (data.recipeSelections ?? []);
                 if (customizableLines.length > 0 && !areAllCustomizableLinesSelected(customizableLines, cleanedPlainSelections)) {
                   setSaveError("اختر اللون/المتغير المطلوب لكل مادة قبل الإضافة");
                   return;
