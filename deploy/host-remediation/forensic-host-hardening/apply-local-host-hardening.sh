@@ -170,27 +170,29 @@ if st.st_uid != 0 or st.st_gid != erp_gr.gr_gid or stat.S_IMODE(st.st_mode) != 0
         f"ERROR: Unexpected mode/owner on {env_path}: uid={st.st_uid} gid={st.st_gid} mode={oct(stat.S_IMODE(st.st_mode))}"
     )
 
-env_dir = os.path.dirname(env_path)
-env_name = os.path.basename(env_path)
-dfd = os.open(env_dir, os.O_RDONLY | os.O_DIRECTORY)
+if has_acl == "1":
+    acl_proc = subprocess.run(
+        ["getfacl", "-p", "-c", env_path],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    acl_entries = {line.strip() for line in acl_proc.stdout.splitlines() if line.strip() and not line.startswith("#")}
+    expected_acl = {"user::rw-", f"user:{runtime_user}:r--", "group::r--", "mask::r--", "other::---"}
+    if acl_entries != expected_acl:
+        raise SystemExit(f"ERROR: Unexpected POSIX ACL entries on {env_path}: {sorted(acl_entries)}")
 
 
-def probe_access(uid: int, gid: int, groups: list[int], expect_allow: bool, use_dfd: bool, label: str) -> None:
+def probe_path_open(uid: int, gid: int, groups: list[int], expect_allow: bool, label: str) -> None:
     pid = os.fork()
     if pid == 0:
         try:
             os.setgroups(groups)
             os.setgid(gid)
             os.setuid(uid)
-            if use_dfd:
-                fd = os.open(env_name, os.O_RDONLY, dir_fd=dfd)
-                try:
-                    os.read(fd, 16)
-                finally:
-                    os.close(fd)
-            else:
-                with open(env_path, "rb") as fh:
-                    fh.read(16)
+            with open(env_path, "rb") as fh:
+                fh.read(16)
             os._exit(0 if expect_allow else 2)
         except PermissionError:
             os._exit(3 if expect_allow else 0)
@@ -202,32 +204,26 @@ def probe_access(uid: int, gid: int, groups: list[int], expect_allow: bool, use_
         raise SystemExit(f"ERROR: Permission verification failed for {label} on {env_path} (code={code}).")
 
 
+if has_acl == "1":
+    probe_path_open(rt_pw.pw_uid, rt_pw.pw_gid, [rt_pw.pw_gid], True, f"{runtime_user} (live session)")
+rt_groups = os.getgrouplist(runtime_user, rt_pw.pw_gid)
+probe_path_open(rt_pw.pw_uid, rt_pw.pw_gid, rt_groups, True, f"{runtime_user} (initgroups)")
+
 try:
-    if has_acl == "1":
-        probe_access(rt_pw.pw_uid, rt_pw.pw_gid, [rt_pw.pw_gid], True, False, f"{runtime_user} (live session)")
-    else:
-        rt_groups = os.getgrouplist(runtime_user, rt_pw.pw_gid)
-        probe_access(rt_pw.pw_uid, rt_pw.pw_gid, rt_groups, True, False, f"{runtime_user} (initgroups)")
-    # Verify group::r-- (alroya-erp) grants inode read independent of owner/ahrrfy UID
-    probe_access(proxy_pw.pw_uid, erp_gr.gr_gid, [erp_gr.gr_gid], True, True, f"{erp_group} (inode group::r--)")
-    try:
-        erp_pw = pwd.getpwnam(erp_group)
-        slot_user = subprocess.run(
-            ["systemctl", "show", "-p", "User", "--value", "alroya-erp-slot@3000.service"],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            check=False,
-        ).stdout.strip()
-        if slot_user == erp_group:
-            probe_access(erp_pw.pw_uid, erp_gr.gr_gid, [erp_gr.gr_gid], True, False, f"{erp_group} (service user path)")
-    except KeyError:
-        pass
-    # Verify alroya-proxy is denied both via full path and directly on the inode
-    probe_access(proxy_pw.pw_uid, proxy_pw.pw_gid, [proxy_pw.pw_gid], False, False, f"{proxy_user} (path deny)")
-    probe_access(proxy_pw.pw_uid, proxy_pw.pw_gid, [proxy_pw.pw_gid], False, True, f"{proxy_user} (inode deny)")
-finally:
-    os.close(dfd)
+    erp_pw = pwd.getpwnam(erp_group)
+    slot_user = subprocess.run(
+        ["systemctl", "show", "-p", "User", "--value", "alroya-erp-slot@3000.service"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.strip()
+    if slot_user == erp_group:
+        probe_path_open(erp_pw.pw_uid, erp_gr.gr_gid, [erp_gr.gr_gid], True, f"{erp_group} (service user path)")
+except KeyError:
+    pass
+
+probe_path_open(proxy_pw.pw_uid, proxy_pw.pw_gid, [proxy_pw.pw_gid], False, f"{proxy_user} (path deny)")
 PY
   install -d -o root -g root -m 0755 "${SLOT_DROPIN_DIR}"
   cat > "${TMP_DIR}/10-erp-group.conf" <<EOF
