@@ -390,10 +390,20 @@ export const CASHIER_BRANCH_LIFECYCLE_SCOPE_PATHS = new Set<string>([
   "salesControl.requestExchange",
   "workOrders.cancellationRefundStatus",
   "workOrders.counts",
+  "workOrders.eventTimeline",
+  "workOrders.get",
   "workOrders.list",
   "workOrders.markReady",
   "workOrders.setKanbanState",
   "workOrders.start",
+  "workOrders.timeline",
+]);
+
+const WORK_ORDER_DETAIL_SCOPE_COMPANION_KEYS = new Set<string>([
+  "operation.workOrders.cancellationRefundStatus",
+  "operation.workOrders.eventTimeline",
+  "operation.workOrders.get",
+  "operation.workOrders.timeline",
 ]);
 
 export function legacyOperationPolicy(
@@ -485,11 +495,21 @@ export function resolveOperationPolicy(
         ? userPolicy.grants[operation.key] === true
         : roleGrant;
     if (operation.supportsRecordScope === true) {
-      recordScopes[operation.key] =
+      const inheritWorkOrderListScope =
+        WORK_ORDER_DETAIL_SCOPE_COMPANION_KEYS.has(operation.key);
+      const userScope =
         userPolicy?.recordScopes?.[operation.key] ??
-        (rolePolicy
-          ? (rolePolicy.recordScopes?.[operation.key] ?? "OWN")
-          : (legacy.recordScopes?.[operation.key] ?? "OWN"));
+        (inheritWorkOrderListScope
+          ? userPolicy?.recordScopes?.["operation.workOrders.list"]
+          : undefined);
+      const roleScope = rolePolicy
+        ? (rolePolicy.recordScopes?.[operation.key] ??
+          (inheritWorkOrderListScope
+            ? rolePolicy.recordScopes?.["operation.workOrders.list"]
+            : undefined) ??
+          "OWN")
+        : (legacy.recordScopes?.[operation.key] ?? "OWN");
+      recordScopes[operation.key] = userScope ?? roleScope;
     }
   }
   if (

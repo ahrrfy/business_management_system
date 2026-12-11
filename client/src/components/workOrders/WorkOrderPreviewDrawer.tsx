@@ -117,12 +117,25 @@ export function WorkOrderPreviewDrawer({
       <div className="wob-scrim" onClick={onClose} />
       <div className="wob-drawer" role="dialog" aria-modal="true" aria-label="تفاصيل طلب الخدمة">
         <button className="wob-dr-close" onClick={onClose} aria-label="إغلاق"><X aria-hidden className="size-4" /></button>
-        {detail.isError ? (
+        {detail.isPending ? (
+          <div className="wob-dr-body"><LoadingState message="جارٍ تحميل أمر الشغل…" /></div>
+        ) : detail.isError ? (
           <div className="wob-dr-body">
-            <ErrorState message="تعذّر تحميل أمر الشغل؛ لم يُفترض أنه غير موجود." onRetry={() => void detail.refetch()} />
+            <ErrorState
+              message={
+                detail.error.data?.code === "NOT_FOUND"
+                  ? "أمر الشغل غير موجود."
+                  : detail.error.data?.code === "FORBIDDEN"
+                    ? "لا تملك صلاحية قراءة أمر الشغل أو أنه يتبع فرعا آخر."
+                    : "تعذر تحميل أمر الشغل؛ يرجى إعادة المحاولة."
+              }
+              onRetry={() => void detail.refetch()}
+            />
           </div>
         ) : !d ? (
-          <div className="wob-dr-body"><LoadingState message="جارٍ تحميل أمر الشغل…" /></div>
+          <div className="wob-dr-body">
+            <ErrorState message="أمر الشغل غير موجود أو يتبع فرعا آخر." onRetry={() => void detail.refetch()} />
+          </div>
         ) : (
           <>
             <div className="wob-dr-head">

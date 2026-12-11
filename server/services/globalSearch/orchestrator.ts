@@ -2,6 +2,7 @@
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
 import {
+  getOperationPermission,
   hasOperationPolicy,
   operationRecordScope,
 } from "@shared/operationPermissions";
@@ -96,11 +97,15 @@ export async function executeGlobalSearch(
     canSeeType(input.role, type, override, input.operationUser);
   const ownerForType = (type: SearchEntityType): number | null => {
     const user = input.operationUser;
+    const readPath = SEARCH_SOURCE_READ_PATH[type];
+    const readOp = getOperationPermission(readPath);
     if (
       !user ||
       !hasOperationPolicy(user) ||
       user.isOwner ||
-      operationRecordScope(user, SEARCH_SOURCE_READ_PATH[type]) !== "OWN"
+      (readOp?.supportsRecordScope === true
+        ? operationRecordScope(user, readPath) !== "OWN"
+        : user.role === "admin" || user.role === "manager")
     )
       return null;
     // غياب هوية الفاعل يفشل مغلقاً، ولا يحوّل OWN إلى رؤية الفرع.

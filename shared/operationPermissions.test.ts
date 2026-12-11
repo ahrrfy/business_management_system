@@ -25,6 +25,11 @@ vi.mock("./operationPermissionCatalog.generated", () => {
       { ...metadata, key: "operation.delivery.dispatchInvoice", path: "delivery.dispatchInvoice", module: "store" },
       { ...metadata, key: "operation.delivery.invoiceCandidates", path: "delivery.invoiceCandidates", module: "store", kind: "query", level: "READ" },
       { ...metadata, key: "operation.workOrders.receptionCheckout", path: "workOrders.receptionCheckout", module: "workorders" },
+      { ...metadata, key: "operation.workOrders.list", path: "workOrders.list", kind: "query", module: "workorders", authority: "module-map", roles: [], level: "READ", branch: "scoped" },
+      { ...metadata, key: "operation.workOrders.get", path: "workOrders.get", kind: "query", module: "workorders", authority: "module-map", roles: [], level: "READ", branch: "scoped" },
+      { ...metadata, key: "operation.workOrders.timeline", path: "workOrders.timeline", kind: "query", module: "workorders", authority: "module-map", roles: [], level: "READ", branch: "scoped" },
+      { ...metadata, key: "operation.workOrders.eventTimeline", path: "workOrders.eventTimeline", kind: "query", module: "workorders", authority: "module-map", roles: [], level: "READ", branch: "scoped" },
+      { ...metadata, key: "operation.workOrders.cancellationRefundStatus", path: "workOrders.cancellationRefundStatus", kind: "query", module: "workorders", authority: "module-map", roles: [], level: "READ", branch: "scoped" },
       { ...metadata, key: "operation.purchases.pay", path: "purchases.pay", delegable: false, reservedKind: "RETIRED" },
       { ...metadata, key: "operation.purchaseReturns.create", path: "purchaseReturns.create", delegable: false, reservedKind: "RETIRED" },
       { ...metadata, key: "operation.reports.costRead", path: "reports.costRead", kind: "query", module: "reports", level: "READ", requiresCostVisibility: true },
@@ -849,6 +854,61 @@ describe("operation decision", () => {
         "refundRails.preflight",
       ),
     ).toMatchObject({ allowed: false, source: "legacy" });
+  });
+
+  it("inherits workOrders.list record scope onto work-order detail and timeline readers while honoring explicit OWN overrides", () => {
+    const adminModules = resolvePermissions("admin", null);
+    const accountantModules = resolvePermissions("accountant", { workorders: "READ" });
+
+    // Non-owner admin and cashier lifecycle presets default to BRANCH on detail/timeline readers.
+    const adminResolved = resolveOperationPolicy("admin", adminModules);
+    expect(adminResolved.recordScopes?.["operation.workOrders.get"]).toBe("BRANCH");
+    expect(adminResolved.recordScopes?.["operation.workOrders.timeline"]).toBe("BRANCH");
+    expect(adminResolved.recordScopes?.["operation.workOrders.eventTimeline"]).toBe("BRANCH");
+
+    const cashierResolved = resolveOperationPolicy("cashier", cashierModules);
+    expect(cashierResolved.recordScopes?.["operation.workOrders.get"]).toBe("BRANCH");
+    expect(cashierResolved.recordScopes?.["operation.workOrders.timeline"]).toBe("BRANCH");
+
+    // Pre-existing saved accountant userPolicy with BRANCH on workOrders.list inherits BRANCH onto get/timeline.
+    const savedAccountantUserPolicy: OperationPolicy = {
+      version: 1,
+      grants: {
+        "operation.workOrders.list": true,
+        "operation.workOrders.get": true,
+        "operation.workOrders.timeline": true,
+        "operation.workOrders.eventTimeline": true,
+      },
+      recordScopes: {
+        "operation.workOrders.list": "BRANCH",
+      },
+    };
+    const accountantResolved = resolveOperationPolicy(
+      "accountant",
+      accountantModules,
+      undefined,
+      savedAccountantUserPolicy,
+    );
+    expect(accountantResolved.recordScopes?.["operation.workOrders.get"]).toBe("BRANCH");
+    expect(accountantResolved.recordScopes?.["operation.workOrders.timeline"]).toBe("BRANCH");
+    expect(accountantResolved.recordScopes?.["operation.workOrders.eventTimeline"]).toBe("BRANCH");
+    expect(accountantResolved.recordScopes?.["operation.workOrders.cancellationRefundStatus"]).toBe("BRANCH");
+
+    // Explicit OWN override on workOrders.get still wins over workOrders.list BRANCH.
+    const explicitOwnResolved = resolveOperationPolicy(
+      "accountant",
+      accountantModules,
+      undefined,
+      {
+        ...savedAccountantUserPolicy,
+        recordScopes: {
+          "operation.workOrders.list": "BRANCH",
+          "operation.workOrders.get": "OWN",
+        },
+      },
+    );
+    expect(explicitOwnResolved.recordScopes?.["operation.workOrders.get"]).toBe("OWN");
+    expect(explicitOwnResolved.recordScopes?.["operation.workOrders.timeline"]).toBe("BRANCH");
   });
 });
 
