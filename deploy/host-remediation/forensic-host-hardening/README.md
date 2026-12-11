@@ -13,9 +13,9 @@
 ## ١. التفعيل على المضيف المحلي (`Local Host`)
 
 ```bash
-cd /home/ahrrfy/.gemini/antigravity/scratch/alroya-backup-remediation-worktrees/forensic-wave2-5/deploy/host-remediation/forensic-host-hardening
+cd /home/ahrrfy/.gemini/antigravity/scratch/alroya-backup-remediation/deploy/host-remediation/forensic-host-hardening
 chmod +x apply-local-host-hardening.sh
-sudo ./apply-local-host-hardening.sh
+sudo ./apply-local-host-hardening.sh --apply
 ```
 
 ### التحقق المحلي

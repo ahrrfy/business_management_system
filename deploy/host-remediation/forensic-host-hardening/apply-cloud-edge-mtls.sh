@@ -77,32 +77,67 @@ install -o root -g root -m 0644 "${ADMIN_CA_SRC}" "${ADMIN_CA_DEST}"
 install -o root -g root -m 0644 "${PUBLIC_CA_SRC}" "${PUBLIC_CUSTOM_CA_DEST}"
 install -o root -g root -m 0644 "${SCRIPT_DIR}/nginx-erp-mtls.snippet.conf" "${MTLS_SNIPPET_DEST}"
 
-python3 - "${ADMIN_SITE_CONF}" "${PUBLIC_SITE_CONF}" "${TMP_DIR}" <<'PY'
+python3 - "${ADMIN_SITE_CONF}" "${PUBLIC_SITE_CONF}" <<'PY'
 import os
 import pathlib
+import stat
 import sys
+import tempfile
 
 admin_conf = pathlib.Path(sys.argv[1])
 public_conf = pathlib.Path(sys.argv[2])
-tmp_dir = pathlib.Path(sys.argv[3])
 
 SNIPPET_INC = "    include snippets/alroya-erp-mtls.conf;"
 CUSTOM_PUBLIC_CA = "    ssl_client_certificate /etc/nginx/certs/alarabiya-custom-origin-pull-ca.pem;"
 
+
+def atomic_write_same_dir(dest: pathlib.Path, content: str, default_mode: int = 0o644) -> None:
+    uid, gid, mode = 0, 0, default_mode
+    if dest.exists():
+        st = dest.stat()
+        uid, gid, mode = st.st_uid, st.st_gid, stat.S_IMODE(st.st_mode)
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=dest.parent,
+            prefix=f".{dest.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as fh:
+            tmp_path = pathlib.Path(fh.name)
+            fh.write(content)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chown(tmp_path, uid, gid)
+        os.chmod(tmp_path, mode)
+        os.replace(tmp_path, dest)
+        dir_fd = os.open(dest.parent, os.O_RDONLY)
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
+    except BaseException:
+        if tmp_path is not None and tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+        raise
+
+
 if admin_conf.is_file():
-    txt = admin_conf.read_text(encoding="utf-8")
+    orig = admin_conf.read_text(encoding="utf-8")
+    txt = orig
     if "alroya-erp-mtls.conf" not in txt and "ssl_verify_client on;" not in txt:
         anchor = "    include snippets/alroya-proxy-secret.conf;"
         if anchor not in txt:
             raise SystemExit(f"Expected anchor not found in {admin_conf}")
         txt = txt.replace(anchor, f"{SNIPPET_INC}\n\n{anchor}", 1)
-        staged = tmp_dir / "admin.conf"
-        staged.write_text(txt, encoding="utf-8")
-        os.chmod(staged, 0o644)
-        os.replace(staged, admin_conf)
+    if txt != orig:
+        atomic_write_same_dir(admin_conf, txt)
 
 if public_conf.is_file():
-    txt = public_conf.read_text(encoding="utf-8")
+    orig = public_conf.read_text(encoding="utf-8")
+    txt = orig
     old_ca = "    ssl_client_certificate /etc/nginx/certs/cloudflare-origin-pull-ca.pem;"
     if old_ca in txt:
         txt = txt.replace(old_ca, CUSTOM_PUBLIC_CA, 1)
@@ -110,10 +145,8 @@ if public_conf.is_file():
         raise SystemExit(f"Expected ssl_client_certificate directive not found in {public_conf}")
     if "ssl_verify_client on;" not in txt:
         txt = txt.replace(CUSTOM_PUBLIC_CA, f"{CUSTOM_PUBLIC_CA}\n    ssl_verify_client on;", 1)
-    staged_pub = tmp_dir / "public.conf"
-    staged_pub.write_text(txt, encoding="utf-8")
-    os.chmod(staged_pub, 0o644)
-    os.replace(staged_pub, public_conf)
+    if txt != orig:
+        atomic_write_same_dir(public_conf, txt)
 PY
 
 if ! nginx -t; then

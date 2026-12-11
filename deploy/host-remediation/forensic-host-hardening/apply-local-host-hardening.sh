@@ -60,9 +60,17 @@ rollback_from_dir() {
   systemctl stop alroya-lan-status.service 2>/dev/null || true
   systemctl disable alroya-lan-status.service 2>/dev/null || true
   rm -f -- "${SYSTEMD_DIR}/alroya-lan-status.service"
+  rm -rf -- "${LIBEXEC_DIR}/lan-status"
+  rm -f -- "${LIBEXEC_DIR}/alroya-lan-status.py" "${LIBEXEC_DIR}/__pycache__"/alroya-lan-status.*.pyc
   rm -f -- "${SLOT_DROPIN_DIR}/10-erp-group.conf"
   rm -f -- "${SYSTEMD_DIR}/alroya-autodeploy.service.d/10-pnpm-store-rw.conf"
   systemctl daemon-reload
+  local r_uid
+  r_uid="$(id -u "${RUNTIME_USER}" 2>/dev/null || true)"
+  if [[ -n "${r_uid}" && -d "/run/user/${r_uid}" && -f "/home/${RUNTIME_USER}/.config/systemd/user/alroya-lan-status.service" ]]; then
+    sudo -u "${RUNTIME_USER}" XDG_RUNTIME_DIR="/run/user/${r_uid}" \
+      systemctl --user enable --now alroya-lan-status.service 2>/dev/null || true
+  fi
   if [[ -f "${bdir}/erp-runtime.env.meta" ]] && [[ -f "${RUNTIME_ENV}" ]]; then
     local orig_owner orig_mode
     orig_owner="$(awk 'NR==1{print $1}' "${bdir}/erp-runtime.env.meta")"
@@ -80,6 +88,9 @@ if [[ "${1:-}" == "--rollback" ]]; then
   fi
   rollback_from_dir "$2"
   exit 0
+elif [[ -n "${1:-}" && "${1:-}" != "--apply" ]]; then
+  echo "Usage: sudo $0 [--apply | --rollback /var/backups/alroya-host-hardening-<timestamp>]" >&2
+  exit 1
 fi
 
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -107,7 +118,21 @@ usermod -a -G "${ERP_GROUP}" "${RUNTIME_USER}"
 
 # 2. قفل erp-runtime.env بـ root:alroya-erp 0640 مع ضمان وراثة المجموعة لوحدات alroya-erp-slot@
 if [[ -f "${RUNTIME_ENV}" ]]; then
-  stat -c '%U:%G %a' "${RUNTIME_ENV}" > "${BACKUP_DIR}/erp-runtime.env.meta"
+  cur_meta="$(stat -c '%U:%G %a' "${RUNTIME_ENV}")"
+  preserved_meta=""
+  if [[ "${cur_meta%% *}" == "root:${ERP_GROUP}" ]]; then
+    shopt -s nullglob
+    for prev_meta in /var/backups/alroya-host-hardening-*/erp-runtime.env.meta; do
+      [[ "${prev_meta}" == "${BACKUP_DIR}/erp-runtime.env.meta" ]] && continue
+      cand="$(head -n 1 "${prev_meta}" 2>/dev/null || true)"
+      if [[ -n "${cand}" && "${cand%% *}" != "root:${ERP_GROUP}" ]]; then
+        preserved_meta="${cand}"
+        break
+      fi
+    done
+    shopt -u nullglob
+  fi
+  printf '%s\n' "${preserved_meta:-${cur_meta}}" > "${BACKUP_DIR}/erp-runtime.env.meta"
   chown "root:${ERP_GROUP}" "${RUNTIME_ENV}"
   chmod 0640 "${RUNTIME_ENV}"
   install -d -o root -g root -m 0755 "${SLOT_DROPIN_DIR}"
@@ -119,17 +144,45 @@ EOF
   echo "[OK] Locked ${RUNTIME_ENV} to root:${ERP_GROUP} 0640"
 fi
 
-# 3. نقل alroya-lan-status (:18992) إلى وحدة systemd نظامية معزولة وتعطيل alroya-mdns-alias-user.service المكررة
+# 3. نقل حزمة alroya-lan-status (:18992) بالكامل مع أصولها (preview.py, landing.html, assets/*) إلى وحدة systemd نظامية معزولة
 RUNTIME_UID="$(id -u "${RUNTIME_USER}")"
 USER_UNIT_DIR="/home/${RUNTIME_USER}/.config/systemd/user"
 USER_LAN_UNIT="${USER_UNIT_DIR}/alroya-lan-status.service"
+
+rm -f -- "${LIBEXEC_DIR}/alroya-lan-status.py" "${LIBEXEC_DIR}/__pycache__"/alroya-lan-status.*.pyc
 
 if [[ -f "${USER_LAN_UNIT}" ]]; then
   cp -a "${USER_LAN_UNIT}" "${BACKUP_DIR}/user-alroya-lan-status.service"
   SRC_LAN_PY="$(awk -F'ExecStart=' '/^ExecStart=/{print $2}' "${USER_LAN_UNIT}" | awk '{print $NF}')"
   if [[ -n "${SRC_LAN_PY}" && -f "${SRC_LAN_PY}" ]]; then
-    install -o root -g "${PROXY_USER}" -m 0750 "${SRC_LAN_PY}" "${LIBEXEC_DIR}/alroya-lan-status.py"
-    python3 -m py_compile "${LIBEXEC_DIR}/alroya-lan-status.py"
+    SRC_LAN_DIR="$(dirname -- "${SRC_LAN_PY}")"
+    for req_file in "lan-status.py" "preview.py" "landing.html"; do
+      if [[ ! -f "${SRC_LAN_DIR}/${req_file}" ]]; then
+        echo "ERROR: Missing required lan-status bundle file: ${SRC_LAN_DIR}/${req_file}" >&2
+        exit 1
+      fi
+    done
+    if [[ ! -d "${SRC_LAN_DIR}/assets" ]]; then
+      echo "ERROR: Missing required lan-status assets directory: ${SRC_LAN_DIR}/assets" >&2
+      exit 1
+    fi
+    install -d -o root -g "${PROXY_USER}" -m 0750 "${LIBEXEC_DIR}/lan-status" "${LIBEXEC_DIR}/lan-status/assets"
+    install -o root -g "${PROXY_USER}" -m 0750 "${SRC_LAN_DIR}/lan-status.py" "${LIBEXEC_DIR}/lan-status/lan-status.py"
+    install -o root -g "${PROXY_USER}" -m 0640 "${SRC_LAN_DIR}/preview.py" "${LIBEXEC_DIR}/lan-status/preview.py"
+    install -o root -g "${PROXY_USER}" -m 0640 "${SRC_LAN_DIR}/landing.html" "${LIBEXEC_DIR}/lan-status/landing.html"
+    shopt -s nullglob
+    for asset_f in "${SRC_LAN_DIR}/assets/"*; do
+      [[ -f "${asset_f}" ]] || continue
+      install -o root -g "${PROXY_USER}" -m 0640 "${asset_f}" "${LIBEXEC_DIR}/lan-status/assets/$(basename -- "${asset_f}")"
+    done
+    shopt -u nullglob
+    python3 -I -B - "${TMP_DIR}/lan-check.pyc" "${LIBEXEC_DIR}/lan-status/lan-status.py" "${LIBEXEC_DIR}/lan-status/preview.py" <<'PY'
+import py_compile
+import sys
+
+for target in sys.argv[2:]:
+    py_compile.compile(target, cfile=sys.argv[1], doraise=True)
+PY
   fi
 fi
 
@@ -146,14 +199,26 @@ fi
 
 install -o root -g root -m 0644 "${SCRIPT_DIR}/alroya-lan-status.service" "${SYSTEMD_DIR}/alroya-lan-status.service"
 systemctl daemon-reload
-if [[ -f "${LIBEXEC_DIR}/alroya-lan-status.py" ]]; then
-  systemctl enable --now alroya-lan-status.service
-  echo "[OK] Enabled isolated system alroya-lan-status.service"
+if [[ -f "${LIBEXEC_DIR}/lan-status/lan-status.py" ]]; then
+  systemctl enable alroya-lan-status.service
+  systemctl restart alroya-lan-status.service
+  sleep 1
+  if ! systemctl is-active --quiet alroya-lan-status.service; then
+    systemctl status alroya-lan-status.service --no-pager >&2 || true
+    echo "ERROR: alroya-lan-status.service failed to stay active." >&2
+    exit 1
+  fi
+  echo "[OK] Enabled and verified isolated system alroya-lan-status.service"
 fi
 
-# 4. تثبيت وحدة rolling_financial_checksum.py وتحديث activeCommit في alroya-autodeploy.py و alroya-release-builder.py
+# 4. تثبيت وحدة rolling_financial_checksum.py وتحديث activeCommit في alroya-autodeploy.py و alroya-release-builder.py ذرياً داخل نفس نظام الملفات
 install -o root -g root -m 0755 "${SCRIPT_DIR}/rolling_financial_checksum.py" "${LIBEXEC_DIR}/rolling_financial_checksum.py"
-python3 -m py_compile "${LIBEXEC_DIR}/rolling_financial_checksum.py"
+python3 -I -B - "${TMP_DIR}/rolling_financial_checksum.pyc" "${LIBEXEC_DIR}/rolling_financial_checksum.py" <<'PY'
+import py_compile
+import sys
+
+py_compile.compile(sys.argv[2], cfile=sys.argv[1], doraise=True)
+PY
 
 if [[ -f "${LIBEXEC_DIR}/alroya-autodeploy.py" ]]; then
   cp -a "${LIBEXEC_DIR}/alroya-autodeploy.py" "${BACKUP_DIR}/alroya-autodeploy.py"
@@ -162,15 +227,61 @@ if [[ -f "${LIBEXEC_DIR}/alroya-release-builder.py" ]]; then
   cp -a "${LIBEXEC_DIR}/alroya-release-builder.py" "${BACKUP_DIR}/alroya-release-builder.py"
 fi
 
-python3 - "${LIBEXEC_DIR}/alroya-autodeploy.py" "${LIBEXEC_DIR}/alroya-release-builder.py" "${TMP_DIR}" <<'PY'
+python3 -I -B - "${LIBEXEC_DIR}/alroya-autodeploy.py" "${LIBEXEC_DIR}/alroya-release-builder.py" "${TMP_DIR}" <<'PY'
+import os
 import pathlib
 import py_compile
-import os
+import stat
 import sys
+import tempfile
 
 autodeploy_path = pathlib.Path(sys.argv[1])
 builder_path = pathlib.Path(sys.argv[2])
 tmp_dir = pathlib.Path(sys.argv[3])
+
+
+def apply_patch_pair(src: str, old: str, new: str, label: str) -> str:
+    if new in src:
+        return src
+    if old not in src:
+        raise SystemExit(f"Expected patch anchor [{label}] not found")
+    return src.replace(old, new, 1)
+
+
+def atomic_write_python(dest: pathlib.Path, content: str, check_dir: pathlib.Path) -> None:
+    check_src = check_dir / dest.name
+    check_pyc = check_dir / f"{dest.name}.pyc"
+    check_src.write_text(content, encoding="utf-8")
+    py_compile.compile(str(check_src), cfile=str(check_pyc), doraise=True)
+
+    st = dest.stat()
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=dest.parent,
+            prefix=f".{dest.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as fh:
+            tmp_path = pathlib.Path(fh.name)
+            fh.write(content)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chown(tmp_path, st.st_uid, st.st_gid)
+        os.chmod(tmp_path, stat.S_IMODE(st.st_mode))
+        os.replace(tmp_path, dest)
+        dir_fd = os.open(dest.parent, os.O_RDONLY)
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
+    except BaseException:
+        if tmp_path is not None and tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+        raise
+
 
 if autodeploy_path.is_file():
     src = autodeploy_path.read_text(encoding="utf-8")
@@ -202,14 +313,10 @@ if autodeploy_path.is_file():
                 "lastSuccessUtc": utcnow(),
                 "updatedAtUtc": utcnow(),
             },'''
-    patched = src
-    if '"activeCommit": (cur.get("activeSlot")' not in patched:
-        patched = patched.replace(old_rollback, new_rollback, 1).replace(old_deployed, new_deployed, 1)
-    staged_auto = tmp_dir / "alroya-autodeploy.py"
-    staged_auto.write_text(patched, encoding="utf-8")
-    py_compile.compile(str(staged_auto), doraise=True)
-    os.chmod(staged_auto, 0o755)
-    os.replace(staged_auto, autodeploy_path)
+    patched = apply_patch_pair(src, old_rollback, new_rollback, "autodeploy:ROLLED_BACK_MANUAL")
+    patched = apply_patch_pair(patched, old_deployed, new_deployed, "autodeploy:DEPLOYED_ACTIVE")
+    if patched != src:
+        atomic_write_python(autodeploy_path, patched, tmp_dir)
 
 if builder_path.is_file():
     src = builder_path.read_text(encoding="utf-8")
@@ -235,12 +342,11 @@ if builder_path.is_file():
                         continue
                     dst_p = tmp_stage / rel_item
                     if src_p.is_dir():'''
-    patched = src.replace(old_fn, new_fn, 1).replace(old_disk, new_disk, 1).replace(old_copy, new_copy, 1)
-    staged_builder = tmp_dir / "alroya-release-builder.py"
-    staged_builder.write_text(patched, encoding="utf-8")
-    py_compile.compile(str(staged_builder), doraise=True)
-    os.chmod(staged_builder, 0o755)
-    os.replace(staged_builder, builder_path)
+    patched = apply_patch_pair(src, old_fn, new_fn, "builder:staging-release-manifest")
+    patched = apply_patch_pair(patched, old_disk, new_disk, "builder:WAITING_DISK_SPACE")
+    patched = apply_patch_pair(patched, old_copy, new_copy, "builder:optional-patches")
+    if patched != src:
+        atomic_write_python(builder_path, patched, tmp_dir)
 PY
 install -d -o root -g root -m 0755 "${SYSTEMD_DIR}/alroya-autodeploy.service.d"
 cat > "${TMP_DIR}/10-pnpm-store-rw.conf" <<EOF
@@ -255,11 +361,12 @@ echo "[OK] Patched activeCommit, optional patches/ guard, and pnpm store ReadWri
 for py in "${DEAD_PYTHON_FILES[@]}"; do
   target="${LIBEXEC_DIR}/${py}"
   if [[ -f "${target}" ]]; then
-    if grep -rn --exclude="${py}" --exclude="numbering_service.py" "${py%.py}" "${LIBEXEC_DIR}/" "${SYSTEMD_DIR}/" >/dev/null 2>&1; then
+    if grep -rn --exclude="${py}" --exclude="numbering_service.py" --exclude-dir="__pycache__" "${py%.py}" "${LIBEXEC_DIR}/" "${SYSTEMD_DIR}/" >/dev/null 2>&1; then
       echo "WARN: Skipping ${py} because an unexpected active reference was found." >&2
       continue
     fi
     mv -- "${target}" "${BACKUP_DIR}/dead-libexec-python/${py}"
+    rm -f -- "${LIBEXEC_DIR}/__pycache__/${py%.py}".*.pyc
     echo "[OK] Archived dead module ${py}"
   fi
 done
