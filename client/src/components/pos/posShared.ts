@@ -293,7 +293,14 @@ export const itemTotal = (item: CartItem): number => {
 // POS-ROUND (تدقيق ٢/٧): يبني سطر البيع للخادم بسعر وحدةٍ صحيح (دينار) مطابق تماماً لِما يعرضه
 // ويحصّله الكاشير، مع تمرير الخصم كمبلغٍ صريح.
 export const buildSaleLine = (c: CartItem) => {
-  const recipeSelections = stripRecipeSelectionMeta(c.recipeSelections);
+  const canCarryRecipeSelections =
+    !c.digital &&
+    c.row.isService === true &&
+    Number.isInteger(Number(c.row.variantId)) &&
+    Number(c.row.variantId) > 0;
+  const recipeSelections = canCarryRecipeSelections
+    ? stripRecipeSelectionMeta(c.recipeSelections)
+    : undefined;
   const listWhole = D(c.row.price ?? 0).toDecimalPlaces(0, 4 /* HALF_UP */);
   const listGross = listWhole.times(c.qty);
   if (c.cartPromo !== undefined) {

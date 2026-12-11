@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { trpc } from "@/lib/trpc";
 import { fmtDate, fmtDateTime, fmtTime } from "@/lib/date";
 import { METHOD_LABEL } from "@/lib/paymentMethod";
@@ -172,28 +172,33 @@ export function usePrintCustomizableLines<TSvc extends { variantId: number }>({
     branchId: number;
     lines: CustomizableLineOption[];
     hydrated: boolean;
-  }>({ branchId: -1, lines: [], hydrated: false });
-  const liveLoadedBranchRef = useRef<number | null>(null);
+    source: "none" | "cache" | "live";
+  }>({ branchId: -1, lines: [], hydrated: false, source: "none" });
 
   useEffect(() => {
-    if (branchId > 0 && customizableOptionsQ.data?.lines) {
-      liveLoadedBranchRef.current = branchId;
-      setCachedState({ branchId, lines: customizableOptionsQ.data.lines, hydrated: true });
+    if (!offline && branchId > 0 && customizableOptionsQ.data?.lines) {
+      setCachedState({
+        branchId,
+        lines: customizableOptionsQ.data.lines,
+        hydrated: true,
+        source: "live",
+      });
       void cacheCustomizableLineOptions(branchId, customizableOptionsQ.data.lines);
     }
-  }, [customizableOptionsQ.data, branchId]);
+  }, [offline, customizableOptionsQ.data, branchId]);
 
   useEffect(() => {
     if (branchId <= 0) {
-      liveLoadedBranchRef.current = null;
-      setCachedState({ branchId: -1, lines: [], hydrated: false });
+      setCachedState({ branchId: -1, lines: [], hydrated: false, source: "none" });
       return;
     }
     let cancelled = false;
     void readCachedCustomizableLineOptions<CustomizableLineOption>(branchId).then((cached) => {
       if (cancelled || !cached) return;
-      if (liveLoadedBranchRef.current === branchId) return;
-      setCachedState({ branchId, lines: cached, hydrated: true });
+      setCachedState((prev) => {
+        if (prev.branchId === branchId && prev.source === "live") return prev;
+        return { branchId, lines: cached, hydrated: true, source: "cache" };
+      });
     });
     return () => {
       cancelled = true;
@@ -201,9 +206,9 @@ export function usePrintCustomizableLines<TSvc extends { variantId: number }>({
   }, [offline, branchId]);
 
   const branchCachedLines = cachedState.branchId === branchId ? cachedState.lines : [];
-  const hasKnownBranchCustomOptions =
-    Boolean(!offline && customizableOptionsQ.data?.lines) ||
-    (cachedState.branchId === branchId && cachedState.hydrated);
+  const hasKnownBranchCustomOptions = offline
+    ? cachedState.branchId === branchId && cachedState.hydrated
+    : Boolean(customizableOptionsQ.data?.lines);
 
   const customizableLinesByVariantId = useMemo(() => {
     const source = offline
@@ -287,7 +292,14 @@ export function useRetailPosCustomizableLines({
 
   function commitCartRow(row: PosRow, recipeSelections?: RecipeLineSelectionWithMeta[]) {
     const currentRow = { ...row, branchId: row.branchId ?? branchId };
-    const selKey = recipeSelections?.length ? serializeRecipeSelectionsKey(recipeSelections) : "";
+    const safeSelections =
+      currentRow.isService &&
+      Number.isInteger(Number(currentRow.variantId)) &&
+      Number(currentRow.variantId) > 0 &&
+      recipeSelections?.length
+        ? recipeSelections
+        : undefined;
+    const selKey = safeSelections ? serializeRecipeSelectionsKey(safeSelections) : "";
     patchActive((tab) => {
       const prev = resetCouponItems(tab.cart);
       const couponReset = tab.couponCode
@@ -297,26 +309,26 @@ export function useRetailPosCustomizableLines({
         (c) =>
           !c.digital &&
           c.row.productUnitId === currentRow.productUnitId &&
-          serializeRecipeSelectionsKey(c.recipeSelections) === selKey,
+          serializeRecipeSelectionsKey(currentRow.isService ? c.recipeSelections : undefined) === selKey,
       );
       if (i >= 0) {
         const next = [...prev];
-        const existing = next[i];
+        const { recipeSelections: _oldSel, ...existingBase } = next[i];
         const updated: CartItem = {
-          ...existing,
+          ...existingBase,
           row: currentRow,
-          qty: existing.qty + 1,
-          ...(recipeSelections?.length ? { recipeSelections } : {}),
+          qty: existingBase.qty + 1,
+          ...(safeSelections ? { recipeSelections: safeSelections } : {}),
         };
         next.splice(i, 1);
         next.unshift(updated);
-        return { ...couponReset, cart: next, selId: lineIdOf(existing) };
+        return { ...couponReset, cart: next, selId: lineIdOf(next[0]) };
       }
-      const nextCustomId = recipeSelections?.length ? nextCartLineId(prev) : undefined;
+      const nextCustomId = safeSelections ? nextCartLineId(prev) : undefined;
       const inserted: CartItem = {
         row: currentRow,
         qty: 1,
-        ...(recipeSelections?.length ? { recipeSelections, customLineId: nextCustomId } : {}),
+        ...(safeSelections ? { recipeSelections: safeSelections, customLineId: nextCustomId } : {}),
       };
       return { ...couponReset, cart: [inserted, ...prev], selId: lineIdOf(inserted) };
     });

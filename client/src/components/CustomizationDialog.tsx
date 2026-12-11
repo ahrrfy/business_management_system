@@ -260,7 +260,7 @@ export function CustomizationDialog({ open, productName, price, quantity = 1, pr
       baselineRef.current = JSON.stringify(init);
       setSaveError(null);
     }
-  }, [open, productName, initial, hasTargetCatalogItem]);
+  }, [open, productName, initial, hasTargetCatalogItem, targetVariantId, targetProductId]);
 
   const canPruneSelections =
     !hasTargetCatalogItem ||

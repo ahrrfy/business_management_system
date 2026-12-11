@@ -985,6 +985,7 @@ describe("reception draft transition races", () => {
     ];
     const customLine = {
       ...input.cart[0]!,
+      row: { ...input.cart[0]!.row, isService: true },
       customBasePrice: 2000,
       origPrice: 2500,
       custom: { ...emptyCustomization("دفتر مخصص"), unitPrice: "500", recipeSelections: selections },
@@ -1081,6 +1082,85 @@ describe("reception draft transition races", () => {
         expect(parsed.payment.amount).toBe("10.");
         expect(parsed.invoiceDiscountPct).toBe(".5");
       }
+    }
+  });
+
+  it("يطهّر recipeSelections الملوّثة من أوامر الشغل الحرّة والأصناف غير الخدمية عند إنشاء وقراءة لقطة sessionStorage ويصونها للخدمات الكتالوجية", () => {
+    const now = Date.now();
+    const base = localInput();
+    const poisonedSelections = [{ recipeLineId: 9913, variantId: 1627, materialName: "ورق كانسون قياس 50×70", label: "أسود" }];
+    const baseStockedLine = base.cart[0]!;
+    const manualCustomLine = {
+      ...baseStockedLine,
+      key: "c-0-manual",
+      manualService: true,
+      row: {
+        ...baseStockedLine.row,
+        variantId: 0,
+        productUnitId: 0,
+        productName: "خدمة / أمر شغل",
+        sku: "SERVICE",
+        unitName: "خدمة",
+        price: "0",
+        isService: true,
+        isCustomizable: true,
+      },
+      custom: {
+        title: "تصميم شعار",
+        unitPrice: "15000",
+        laborCost: "0",
+        assignedTo: null,
+        size: "",
+        material: "",
+        customizationText: "شعار الشركة",
+        priority: "NORMAL" as const,
+        dueDate: "",
+        hasDelivery: false,
+        deliveryAddress: "",
+        deliveryPhone: "",
+        deliveryCost: "0",
+        deliveryFeeCollection: "COURIER" as const,
+        designImages: [],
+        paymentReceiptImages: [],
+        deposit: "0",
+        recipeSelections: poisonedSelections,
+      },
+    };
+    const stockedLineWithPoison = {
+      ...baseStockedLine,
+      key: "d-stocked",
+      row: { ...baseStockedLine.row, isService: false },
+      recipeSelections: poisonedSelections,
+    };
+    const validServiceLine = {
+      ...baseStockedLine,
+      key: "d-service",
+      row: { ...baseStockedLine.row, isService: true },
+      recipeSelections: poisonedSelections,
+    };
+
+    const created = createReceptionLocalSnapshot(
+      {
+        ...base,
+        cart: [manualCustomLine as never, stockedLineWithPoison as never, validServiceLine as never],
+      },
+      now,
+    );
+    expect(created.cart[0]?.custom?.recipeSelections).toBeUndefined();
+    expect(created.cart[1]?.recipeSelections).toBeUndefined();
+    expect(created.cart[2]?.recipeSelections).toEqual(poisonedSelections);
+
+    // لقطة قديمة مكتوبة قبل التطهير في sessionStorage تُطهَّر فوراً عند parseReceptionWorkspaceSnapshot
+    const legacyPoisonedRaw = JSON.stringify({
+      ...created,
+      cart: [manualCustomLine, stockedLineWithPoison, validServiceLine],
+    });
+    const parsedLocal = parseReceptionWorkspaceSnapshot(legacyPoisonedRaw, now);
+    expect(parsedLocal?.kind).toBe("LOCAL");
+    if (parsedLocal?.kind === "LOCAL") {
+      expect(parsedLocal.cart[0]?.custom?.recipeSelections).toBeUndefined();
+      expect(parsedLocal.cart[1]?.recipeSelections).toBeUndefined();
+      expect(parsedLocal.cart[2]?.recipeSelections).toEqual(poisonedSelections);
     }
   });
 });

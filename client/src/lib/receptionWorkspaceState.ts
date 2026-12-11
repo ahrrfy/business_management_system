@@ -696,7 +696,8 @@ export function createReceptionLocalSnapshot(
   input: ReceptionLocalWorkspaceInput,
   now = Date.now(),
 ): ReceptionLocalWorkspaceSnapshot {
-  const normalizedCart = input.cart.map((line) => {
+  const normalizedCart = input.cart.map((rawLine) => {
+    const line = sanitizeReceptionCartLine(rawLine);
     const { cartPromo: _transientCartPromo, ...persistedLine } = line;
     return {
       ...persistedLine,
@@ -1438,7 +1439,7 @@ export function parseReceptionWorkspaceSnapshot(
       || pendingLocal.clientRequestId !== value.clientRequestId
       || pendingLocal.savedAt !== value.savedAt
       || pendingLocal.expiresAt !== value.expiresAt) return null;
-    return value as ReceptionServerDraftPointer;
+    return { ...(value as ReceptionServerDraftPointer), pendingLocal };
   }
 
   if (value.kind !== "LOCAL") return null;
@@ -1491,7 +1492,10 @@ export function parseReceptionWorkspaceSnapshot(
     || !boundedString(value.channel.handle, 200)
     || !nullablePositiveInt(value.channel.linkedConversationId)) return null;
 
-    return value as ReceptionLocalWorkspaceSnapshot;
+    return {
+      ...(value as ReceptionLocalWorkspaceSnapshot),
+      cart: value.cart.map(sanitizeReceptionCartLine),
+    };
   } catch {
     return null;
   }

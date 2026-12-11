@@ -824,6 +824,7 @@ export function CartPanel({
                       </span>
                     )}
                     {!c.digital &&
+                      c.row.isService &&
                       (Boolean(c.recipeSelections?.length) ||
                         customizableVariantIds?.has(Number(c.row.variantId))) && (
                         <button

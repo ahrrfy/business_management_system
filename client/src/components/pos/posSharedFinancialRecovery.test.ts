@@ -5,7 +5,7 @@ import {ReceiptOverlay} from "./ReceiptOverlay";
 import {describe,it,expect,vi,beforeAll,afterAll} from "vitest";
 beforeAll(()=>vi.stubGlobal("React",React));
 afterAll(()=>vi.unstubAllGlobals());
-import {buildBrandedReceipt,digitalRecoveredReceiptMoney} from "./posShared";
+import {buildBrandedReceipt,buildSaleLine,digitalRecoveredReceiptMoney,type CartItem} from "./posShared";
 function receipt(method:string,overrides:Record<string,unknown>={}) {
  const sale={total:"10000",paidAmount:"10000",paymentMethod:method,returnedTotal:"0",invoiceStatus:"PAID",cashRoundingAdjustment:"0",
    settledCapture:{capturedAmount:"20000",refundAmount:"10000"},...overrides};
@@ -31,4 +31,44 @@ it("shows original/returned/current server facts and returned status on screen",
    onDismiss:()=>{},onPrint:()=>{}}));
  expect(html).toContain("المرتجع:");expect(html).toContain("القيمة الحالية للفاتورة:");
  expect(html).not.toContain("مدفوع • PAID");expect(html).not.toContain("الباقي للعميل:");
+});
+
+
+describe("buildSaleLine — recipeSelections service guard", () => {
+  const sampleSelections = [
+    {
+      recipeLineId: 9913,
+      variantId: 1627,
+      materialName: "ورق كانسون قياس 50×70",
+      label: "أسود",
+    },
+  ];
+  const baseRow = {
+    productId: 10,
+    variantId: 20,
+    productUnitId: 200,
+    productName: "صنف تجريبي",
+    sku: "SKU-1",
+    unitName: "قطعة",
+    conversionFactor: "1",
+    price: "2500",
+    stockBase: 10,
+    isService: false,
+  };
+
+  it("drops poisoned recipeSelections from non-service stocked items while preserving them for positive-variant services", () => {
+    const stockedLine = buildSaleLine({
+      row: { ...baseRow, isService: false },
+      qty: 2,
+      recipeSelections: sampleSelections,
+    } as unknown as CartItem);
+    expect("recipeSelections" in stockedLine ? stockedLine.recipeSelections : undefined).toBeUndefined();
+
+    const serviceLine = buildSaleLine({
+      row: { ...baseRow, isService: true },
+      qty: 2,
+      recipeSelections: sampleSelections,
+    } as unknown as CartItem);
+    expect(serviceLine.recipeSelections).toEqual([{ recipeLineId: 9913, variantId: 1627 }]);
+  });
 });
