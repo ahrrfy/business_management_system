@@ -435,7 +435,7 @@ export async function listOpenConsignments(partyId: number, branchId?: number | 
           ),
         ).toFixed(2)
       : "0.00";
-    const potentialDue = r.sourceType !== "AFTERCARE_EXECUTION" && r.feeCollection === "SHOP"
+    const potentialDue = r.sourceType === "ONLINE_ORDER" && r.feeCollection === "SHOP"
       ? money(r.parcelStatus === "DELIVERED" ? r.feeDue : r.feeSettledAt ? "0" : r.deliveryFee) : money(0);
     const ownQuoted = quoteFee(potentialDue, money(orderTotal));
     const projected = detached.projectedFromSource.get(id) ?? money(0);
@@ -835,7 +835,9 @@ export async function listPartyRemittances(partyId: number, opts?: { from?: stri
 
 export async function listPartyRemittancesPage(
   partyId: number,
-  opts: NonNullable<Parameters<typeof listPartyRemittances>[1]> = {},
+  opts: NonNullable<Parameters<typeof listPartyRemittances>[1]> & {
+    shopFeeCursor?: number;
+  } = {},
 ) {
   const limit = resolvePageLimit(opts.limit);
   const [rows, shopFeeMovements] = await Promise.all([
@@ -846,7 +848,8 @@ export async function listPartyRemittancesPage(
     listPartyShopFeeMovements(partyId, {
       from: opts.from,
       to: opts.to,
-      limit: 200,
+      limit: 50,
+      cursor: opts.shopFeeCursor,
       scopedBranchId: opts.scopedBranchId,
     }),
   ]);
@@ -861,6 +864,7 @@ export type ShopFeeSettlementKind =
   | "AUTO_OFFSET"
   | "REMITTANCE_OFFSET"
   | "CASH_PAID"
+  | "MIXED"
   | "DUE"
   | "IN_TRANSIT"
   | "CANCELLED_OR_RETURNED";
@@ -904,10 +908,14 @@ export async function listPartyShopFeeMovements(
     from?: string;
     to?: string;
     limit?: number;
+    cursor?: number;
+    summaryOnly?: boolean;
     scopedBranchId?: number | null;
   },
 ): Promise<{
   rows: ShopFeeMovementRow[];
+  hasMore: boolean;
+  nextCursor: number | null;
   summary: {
     totalShopFees: string;
     offsetTotal: string;
@@ -918,6 +926,8 @@ export async function listPartyShopFeeMovements(
 }> {
   const empty = {
     rows: [],
+    hasMore: false,
+    nextCursor: null,
     summary: {
       totalShopFees: "0.00",
       offsetTotal: "0.00",
@@ -929,17 +939,52 @@ export async function listPartyShopFeeMovements(
   const db = getDb();
   if (!db) return empty;
   const dates = deliveryReportDates(opts?.from, opts?.to);
-  const conds = [
+  const baseConds = [
     eq(deliveryConsignments.partyId, partyId),
     eq(deliveryConsignments.feeCollection, "SHOP"),
   ];
   if (opts?.scopedBranchId != null) {
-    conds.push(eq(deliveryConsignments.branchId, opts.scopedBranchId));
+    baseConds.push(eq(deliveryConsignments.branchId, opts.scopedBranchId));
   }
-  if (dates.start) conds.push(gte(deliveryConsignments.dispatchedAt, dates.start));
-  if (dates.endExclusive) conds.push(lt(deliveryConsignments.dispatchedAt, dates.endExclusive));
+  if (dates.start) baseConds.push(gte(deliveryConsignments.dispatchedAt, dates.start));
+  if (dates.endExclusive) baseConds.push(lt(deliveryConsignments.dispatchedAt, dates.endExclusive));
 
-  const cnRows = await db
+  // ١) إجمالي الفترة الكاملة بلا LIMIT كي لا تختفي التزامات أو مقاصات الإرساليات الأقدم عند تجاوز حجم الصفحة.
+  const perCnEarnedSql = sql`COALESCE((SELECT SUM(CASE WHEN dle.entryType = 'FEE_EARNED' THEN dle.amount WHEN dle.entryType = 'FEE_REFUNDED' THEN -dle.amount ELSE 0 END) FROM deliveryLedgerEntries dle WHERE dle.consignmentId = ${deliveryConsignments.id} AND dle.partyId = ${partyId} AND dle.entryType IN ('FEE_EARNED','FEE_REFUNDED') AND (${effectiveDeliveryLedgerEntrySql()})), 0)`;
+  const perCnOffsetSql = sql`COALESCE((SELECT SUM(dle.amount) FROM deliveryLedgerEntries dle WHERE dle.consignmentId = ${deliveryConsignments.id} AND dle.partyId = ${partyId} AND dle.entryType = 'FEE_OFFSET' AND (${effectiveDeliveryLedgerEntrySql()})), 0)`;
+  const perCnPaidSql = sql`COALESCE((SELECT SUM(dle.amount) FROM deliveryLedgerEntries dle WHERE dle.consignmentId = ${deliveryConsignments.id} AND dle.partyId = ${partyId} AND dle.entryType = 'FEE_PAID' AND (${effectiveDeliveryLedgerEntrySql()})), 0)`;
+
+  const [aggRow] = await db
+    .select({
+      count: sql<number>`COUNT(*)`,
+      totalShopFees: sql<string>`COALESCE(SUM(CASE WHEN ${deliveryConsignments.parcelStatus} NOT IN ('CANCELLED','RETURNED') THEN ${deliveryConsignments.deliveryFee} ELSE 0 END), 0)`,
+      offsetTotal: sql<string>`COALESCE(SUM(${perCnOffsetSql}), 0)`,
+      cashPaidTotal: sql<string>`COALESCE(SUM(${perCnPaidSql}), 0)`,
+      dueNowTotal: sql<string>`COALESCE(SUM(GREATEST(${perCnEarnedSql} - ${perCnOffsetSql} - ${perCnPaidSql}, 0)), 0)`,
+      inTransitTotal: sql<string>`COALESCE(SUM(CASE WHEN ${deliveryConsignments.parcelStatus} NOT IN ('DELIVERED','CANCELLED','RETURNED') AND ${deliveryConsignments.feeSettledAt} IS NULL THEN GREATEST(${deliveryConsignments.deliveryFee} - ${perCnOffsetSql}, 0) ELSE 0 END), 0)`,
+    })
+    .from(deliveryConsignments)
+    .where(and(...baseConds));
+
+  const summary = {
+    totalShopFees: round2(money(aggRow?.totalShopFees ?? "0")).toFixed(2),
+    offsetTotal: round2(money(aggRow?.offsetTotal ?? "0")).toFixed(2),
+    cashPaidTotal: round2(money(aggRow?.cashPaidTotal ?? "0")).toFixed(2),
+    dueNowTotal: round2(money(aggRow?.dueNowTotal ?? "0")).toFixed(2),
+    inTransitTotal: round2(money(aggRow?.inTransitTotal ?? "0")).toFixed(2),
+  };
+
+  if (opts?.summaryOnly || Number(aggRow?.count ?? 0) === 0) {
+    return { rows: [], hasMore: false, nextCursor: null, summary };
+  }
+
+  const pageLimit = resolvePageLimit(opts?.limit ?? 50);
+  const pageConds = [...baseConds];
+  if (opts?.cursor != null) {
+    pageConds.push(lt(deliveryConsignments.id, opts.cursor));
+  }
+
+  const fetchedCnRows = await db
     .select({
       id: deliveryConsignments.id,
       consignmentNumber: deliveryConsignments.consignmentNumber,
@@ -966,11 +1011,18 @@ export async function listPartyShopFeeMovements(
         eq(deliveryConsignments.sourceId, onlineOrders.id),
       ),
     )
-    .where(and(...conds))
+    .where(and(...pageConds))
     .orderBy(desc(deliveryConsignments.id))
-    .limit(Math.max(1, Math.min(opts?.limit ?? 200, 500)));
+    .limit(pageLimit + 1);
 
-  if (cnRows.length === 0) return empty;
+  const hasMore = fetchedCnRows.length > pageLimit;
+  const cnRows = hasMore ? fetchedCnRows.slice(0, pageLimit) : fetchedCnRows;
+  const nextCursor =
+    hasMore && cnRows.length > 0 ? Number(cnRows[cnRows.length - 1]!.id) : null;
+
+  if (cnRows.length === 0) {
+    return { rows: [], hasMore: false, nextCursor: null, summary };
+  }
   const cnIds = cnRows.map((r) => Number(r.id));
 
   const [ledgerRows, offsetEvents] = await Promise.all([
@@ -1124,29 +1176,25 @@ export async function listPartyShopFeeMovements(
 
     const deadParcel =
       cn.parcelStatus === "CANCELLED" || cn.parcelStatus === "RETURNED";
+    const effectiveOffset = Decimal.max(
+      offset,
+      activeAuto ? money(activeAuto.amount) : money(0),
+    );
     let settlementKind: ShopFeeSettlementKind;
-    if (deadParcel && offset.lte(0) && paid.lte(0) && due.lte(0)) {
+    if (deadParcel && effectiveOffset.lte(0) && paid.lte(0) && due.lte(0)) {
       settlementKind = "CANCELLED_OR_RETURNED";
+    } else if (paid.gt(0) && effectiveOffset.gt(0)) {
+      settlementKind = "MIXED";
     } else if (paid.gt(0) && due.lte(0)) {
       settlementKind = "CASH_PAID";
-    } else if (offset.gt(0) && leg?.remittanceNumber) {
+    } else if (effectiveOffset.gt(0) && leg?.remittanceNumber) {
       settlementKind = "REMITTANCE_OFFSET";
-    } else if (offset.gt(0) || activeAuto != null) {
+    } else if (effectiveOffset.gt(0) || activeAuto != null) {
       settlementKind = "AUTO_OFFSET";
     } else if (due.gt(0)) {
       settlementKind = "DUE";
     } else {
       settlementKind = "IN_TRANSIT";
-    }
-
-    if (!deadParcel) {
-      totalShopFees = totalShopFees.plus(fee);
-    }
-    offsetTotal = offsetTotal.plus(offset);
-    cashPaidTotal = cashPaidTotal.plus(paid);
-    dueNowTotal = dueNowTotal.plus(due);
-    if (!deadParcel && cn.parcelStatus !== "DELIVERED" && !cn.feeSettledAt && offset.lt(fee)) {
-      inTransitTotal = inTransitTotal.plus(Decimal.max(0, fee.minus(offset)));
     }
 
     return {
@@ -1163,7 +1211,7 @@ export async function listPartyShopFeeMovements(
       feeSettledAt: cn.feeSettledAt ?? null,
       deliveryFee: fee.toFixed(2),
       feeEarned: earned.toFixed(2),
-      feeOffset: offset.toFixed(2),
+      feeOffset: round2(effectiveOffset).toFixed(2),
       feePaid: paid.toFixed(2),
       feeDue: due.toFixed(2),
       remittanceNumber: leg?.remittanceNumber ?? null,
@@ -1180,13 +1228,9 @@ export async function listPartyShopFeeMovements(
 
   return {
     rows,
-    summary: {
-      totalShopFees: round2(totalShopFees).toFixed(2),
-      offsetTotal: round2(offsetTotal).toFixed(2),
-      cashPaidTotal: round2(cashPaidTotal).toFixed(2),
-      dueNowTotal: round2(dueNowTotal).toFixed(2),
-      inTransitTotal: round2(inTransitTotal).toFixed(2),
-    },
+    hasMore,
+    nextCursor,
+    summary,
   };
 }
 
@@ -1307,7 +1351,7 @@ export async function getDeliveryPartyStatement(
   const shopFees = await listPartyShopFeeMovements(partyId, {
     from,
     to,
-    limit: 500,
+    summaryOnly: true,
     scopedBranchId,
   });
   return {

@@ -528,6 +528,7 @@ export const deliveryRouter = router({
           .optional(),
         limit: z.number().int().positive().max(500).optional(),
         cursor: z.number().int().positive().optional(),
+        shopFeeCursor: z.number().int().positive().optional(),
       }),
     )
     .query(async ({ input, ctx }) => {

@@ -197,6 +197,8 @@ export interface ShopFeeSettlementVoucherData extends DeliveryDocumentAudit {
   readonly recipientName?: string | null;
   readonly deliveryFee: string;
   readonly settledAmount: string;
+  readonly offsetAmount?: string | null;
+  readonly cashPaidAmount?: string | null;
   readonly settlementLabel: string;
   readonly voucherReference?: string | null;
   readonly partyBalanceBefore?: string | null;
@@ -229,7 +231,13 @@ export function buildShopFeeSettlementVoucherDoc(
     ...(v.recipientName ? [["المستلم", v.recipientName]] : []),
     ["طريقة التسوية", v.settlementLabel],
     ["أجرة التوصيل على المكتبة", `${fmt(v.deliveryFee)} د.ع`],
-    ["المبلغ المسوّى / المستقطع", `${fmt(v.settledAmount)} د.ع`],
+    ...(v.offsetAmount != null && Number(v.offsetAmount) > 0 && v.cashPaidAmount != null && Number(v.cashPaidAmount) > 0
+      ? [
+          ["المستقطع من الذمة / التوريد", `${fmt(v.offsetAmount)} د.ع`],
+          ["المدفوع نقداً بسند صرف", `${fmt(v.cashPaidAmount)} د.ع`],
+        ]
+      : []),
+    ["المبلغ المسوّى الإجمالي", `${fmt(v.settledAmount)} د.ع`],
     ...(v.partyBalanceBefore != null
       ? [["ذمة الجهة قبل الحركة", `${fmt(v.partyBalanceBefore)} د.ع`]]
       : []),

@@ -56,6 +56,20 @@ describe("SHOP (التوصيل على المكتبة) end-to-end visibility & se
     expect(JSON.stringify(doc.rows)).toContain("35,000");
     expect(JSON.stringify(doc.rows)).toContain("30,000");
     expect(JSON.stringify(doc.totals)).toContain("5,000");
+
+    const mixedDoc = buildShopFeeSettlementVoucherDoc("شركة البراق للتوصيل", {
+      consignmentNumber: "CN-2026-992",
+      referenceNumber: "INV-2026-442",
+      deliveryFee: "5000.00",
+      settledAmount: "5000.00",
+      offsetAmount: "2000.00",
+      cashPaidAmount: "3000.00",
+      settlementLabel: "استقطاع + دفع نقدي",
+      voucherReference: "OFFSET-CN-2026-992 + RCP-105",
+    });
+    expect(mixedDoc.subtitle).toBe("OFFSET-CN-2026-992 + RCP-105");
+    expect(JSON.stringify(mixedDoc.rows)).toContain("2,000");
+    expect(JSON.stringify(mixedDoc.rows)).toContain("3,000");
   });
 
   it("labels deducted SHOP delivery fees explicitly on printed remittance receipts", () => {
