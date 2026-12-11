@@ -4,6 +4,7 @@ import {
   captureDigitalBasketLines,
   resolveDigitalInvoiceSettlement,
   toDigitalPrepareLine,
+  toDigitalPrepareRegularLine,
   validateDigitalInvoiceCheckout,
 } from "./digitalBasket";
 
@@ -150,5 +151,38 @@ describe("عقد سلة الكروت للقنوات غير التجزئة", () =
         totalTax: "0",
       },
     )).toMatch(/الأقساط الجزئية/);
+  });
+
+  it("يحذف recipeSelections من أسطر البضائع غير الخدمية في الفاتورة المختلطة ويصونها للخدمات والبذور غير المحسومة", () => {
+    const selections = [{ recipeLineId: 9913, variantId: 1627 }];
+    const nonService = toDigitalPrepareRegularLine(
+      {
+        productUnitId: 101,
+        variantId: 50,
+        qty: 1,
+        price: "5000.00",
+        discountType: "amount",
+        discount: "0",
+        isService: false,
+        recipeSelections: selections,
+      },
+      0,
+    );
+    expect(nonService.recipeSelections).toBeUndefined();
+
+    const service = toDigitalPrepareRegularLine(
+      {
+        productUnitId: 102,
+        variantId: 20,
+        qty: 1,
+        price: "2000.00",
+        discountType: "amount",
+        discount: "0",
+        isService: true,
+        recipeSelections: selections,
+      },
+      1,
+    );
+    expect(service.recipeSelections).toEqual(selections);
   });
 });

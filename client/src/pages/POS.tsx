@@ -393,23 +393,19 @@ export default function POS() {
         : {};
       const i = prev.findIndex((c) => !c.digital && lineIdOf(c) === oldLineId);
       if (i < 0) return couponReset;
-      const target = prev[i];
-      const targetKey = serializeRecipeSelectionsKey(target.recipeSelections);
-      const dupIdx = prev.findIndex(
-        (c, idx) =>
-          idx !== i &&
-          !c.digital &&
-          c.row.productUnitId === currentRow.productUnitId &&
-          serializeRecipeSelectionsKey(c.recipeSelections) === targetKey,
-      );
+      const { recipeSelections: rawSel, ...target } = prev[i];
+      const safeSel = currentRow.isService && rawSel?.length ? rawSel : undefined;
+      const targetKey = serializeRecipeSelectionsKey(safeSel);
+      const dupIdx = prev.findIndex((c, idx) => idx !== i && !c.digital && c.row.productUnitId === currentRow.productUnitId && serializeRecipeSelectionsKey(currentRow.isService ? c.recipeSelections : undefined) === targetKey);
       if (dupIdx >= 0) {
-        const merged = { ...prev[dupIdx], qty: prev[dupIdx].qty + target.qty, row: currentRow };
+        const { recipeSelections: _dupSel, ...dupBase } = prev[dupIdx];
+        const merged = { ...dupBase, ...(safeSel ? { recipeSelections: safeSel } : {}), qty: prev[dupIdx].qty + target.qty, row: currentRow };
         const next = prev.filter((_, idx) => idx !== i && idx !== dupIdx);
         next.unshift(merged);
         return { ...couponReset, cart: next, selId: lineIdOf(merged) };
       }
       const next = [...prev];
-      const updated = { ...target, row: currentRow, disc: undefined, origPrice: undefined };
+      const updated = { ...target, ...(safeSel ? { recipeSelections: safeSel } : {}), row: currentRow, disc: undefined, origPrice: undefined };
       next[i] = updated;
       return { ...couponReset, cart: next, selId: lineIdOf(updated) };
     });

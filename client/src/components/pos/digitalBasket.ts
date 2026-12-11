@@ -234,12 +234,16 @@ export function toDigitalPrepareRegularLine(line: {
   promotionId?: number | null;
   promotionDiscount?: string | null;
   isGift?: boolean;
+  isService?: boolean;
   recipeSelections?: readonly import("@shared/recipeVariantSelection").RecipeLineSelection[];
 }, index: number) {
   const isGift = line.isGift === true;
   const pId = !isGift && line.promotionId != null ? line.promotionId : undefined;
   const pDisc = !isGift && line.promotionDiscount && D(line.promotionDiscount).gt(0) ? line.promotionDiscount : undefined;
-  const cleanedRecipes = stripRecipeSelectionMeta(line.recipeSelections);
+  const cleanedRecipes =
+    line.isService !== false && Number.isInteger(Number(line.variantId)) && Number(line.variantId) > 0
+      ? stripRecipeSelectionMeta(line.recipeSelections)
+      : undefined;
   return {
     lineKey: `regular:${index}:${line.productUnitId}`,
     variantId: line.variantId,

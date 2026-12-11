@@ -99,5 +99,58 @@ describe("تحديث مخزون سلال الكاشير", () => {
 
     expect(refreshed[0].cart[0].row.productName).toBe("اسم المنتج المصحح من الخادم");
   });
+
+  it("يطهّر اختيارات وصفات الخدمة المتقادمة من سطر تجزئة حسمت اللقطة الحيّة أنه صنف مخزني غير خدمي ويصونها للخدمة", () => {
+    const selections = [{ recipeLineId: 9913, variantId: 1627, label: "أسود" }];
+    const tabs = [
+      {
+        id: 1,
+        cart: [
+          {
+            row: { branchId: 1, productUnitId: 11, stockBase: 10, isService: true },
+            qty: 1,
+            recipeSelections: selections,
+          },
+          {
+            row: { branchId: 1, productUnitId: 12, stockBase: 0, isService: true },
+            qty: 1,
+            recipeSelections: selections,
+          },
+        ],
+      },
+    ];
+
+    const refreshed = reconcilePosTabsStock(
+      tabs,
+      [
+        {
+          branchId: 1,
+          productUnitId: 11,
+          stockBase: 10,
+          reservedBase: 0,
+          availableBase: 10,
+          openedAt: null,
+          isService: false,
+          allowBackorder: false,
+        },
+        {
+          branchId: 1,
+          productUnitId: 12,
+          stockBase: 0,
+          reservedBase: 0,
+          availableBase: 0,
+          openedAt: null,
+          isService: true,
+          allowBackorder: true,
+        },
+      ],
+      1,
+    );
+
+    expect(refreshed[0].cart[0].row.isService).toBe(false);
+    expect(refreshed[0].cart[0].recipeSelections).toBeUndefined();
+    expect(refreshed[0].cart[1].row.isService).toBe(true);
+    expect(refreshed[0].cart[1].recipeSelections).toEqual(selections);
+  });
 });
 

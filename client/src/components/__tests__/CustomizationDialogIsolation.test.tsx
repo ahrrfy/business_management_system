@@ -586,6 +586,21 @@ describe("CustomizationDialog — عزل متغيّرات الوصفات عن أ
       await flushQueries();
       expect(latestKnown).toBe(true);
       expect(latestAvail).toBe(7);
+
+      // ٣) العودة إلى الفرع ١ دون اتصال بعد مسح كاش الذاكرة => يعيد ترطيب كاش الفرع ١ (45) ولا يفشل مغلقاً
+      queryClient.clear();
+      await act(async () => {
+        root.render(
+          <trpc.Provider client={trpcClient} queryClient={queryClient}>
+            <QueryClientProvider client={queryClient}>
+              <BranchProbe branchId={1} offline />
+            </QueryClientProvider>
+          </trpc.Provider>,
+        );
+      });
+      await flushQueries();
+      expect(latestKnown).toBe(true);
+      expect(latestAvail).toBe(45);
     } finally {
       readSpy.mockRestore();
       writeSpy.mockRestore();
@@ -833,5 +848,97 @@ describe("CustomizationDialog — عزل متغيّرات الوصفات عن أ
         label: "أسود",
       }),
     ]);
+  });
+
+  it("لا يعتمد كاش IndexedDB الفارغ أونلاين كـ hasKnownBranchCustomOptions قبل نجاح الاستعلام المباشر فلا يمرّر طباعة الكانسون بلا اختيار لون", async () => {
+    const readSpy = vi
+      .spyOn(printServicesCache, "readCachedCustomizableLineOptions")
+      .mockResolvedValue([] as never[]);
+    const writeSpy = vi
+      .spyOn(printServicesCache, "cacheCustomizableLineOptions")
+      .mockResolvedValue();
+
+    try {
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      const resolvers: Array<() => void> = [];
+      const link: TRPCLink<AppRouter> = () => ({ op }) =>
+        observable((observer) => {
+          if (op.path === "production.recipes.customizableLineOptions") {
+            resolvers.push(() => {
+              observer.next({
+                result: {
+                  type: "data",
+                  data: { lines: [CANSON_LINE], byRecipeLineId: {} },
+                },
+              });
+              observer.complete();
+            });
+            return;
+          }
+          observer.next({ result: { type: "data", data: [] } });
+          observer.complete();
+        });
+      const trpcClient = trpc.createClient({ links: [link] });
+      const onSave = vi.fn<(data: CustomizationData) => void>();
+
+      const OnlineReceptionHarness = () => {
+        const { customizableLinesByVariantId, hasKnownBranchCustomOptions } =
+          usePrintCustomizableLines<{ variantId: number }>({ branchId: 1, offline: false });
+        return (
+          <CustomizationDialog
+            open
+            productName="طباعة كانسون"
+            price="2000"
+            productId={10}
+            variantId={20}
+            branchId={1}
+            isService
+            offline={false}
+            preloadedCustomizableLines={
+              hasKnownBranchCustomOptions
+                ? (customizableLinesByVariantId.get(20) ?? [])
+                : undefined
+            }
+            onCancel={() => {}}
+            onSave={onSave}
+          />
+        );
+      };
+
+      await act(async () => {
+        root.render(
+          <trpc.Provider client={trpcClient} queryClient={queryClient}>
+            <QueryClientProvider client={queryClient}>
+              <OnlineReceptionHarness />
+            </QueryClientProvider>
+          </trpc.Provider>,
+        );
+      });
+      await flushQueries();
+
+      // رغم عودة كاش IndexedDB فارغاً فوراً، يظل الحفظ محجوباً ريثما يكتمل الاستعلام الحيّ أونلاين
+      const saveBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("حفظ التخصيص"),
+      )!;
+      await act(async () => {
+        saveBtn.click();
+      });
+      expect(onSave).not.toHaveBeenCalled();
+      expect(document.body.textContent).toContain(
+        "يرجى الانتظار حتى يكتمل تحميل خيارات الألوان والمتغيرات للمادة",
+      );
+
+      // عند اكتمال الاستعلام الحيّ تظهر ألوان الكانسون ويُطلَب اختيار اللون قبل الحفظ
+      await act(async () => {
+        for (const resolve of resolvers) resolve();
+      });
+      await flushQueries();
+      expect(document.body.textContent).toContain("ورق كانسون قياس 50×70");
+    } finally {
+      readSpy.mockRestore();
+      writeSpy.mockRestore();
+    }
   });
 });

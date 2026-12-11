@@ -75,8 +75,12 @@ rollback_from_dir() {
     local orig_owner orig_mode
     orig_owner="$(awk 'NR==1{print $1}' "${bdir}/erp-runtime.env.meta")"
     orig_mode="$(awk 'NR==1{print $2}' "${bdir}/erp-runtime.env.meta")"
+    setfacl -b "${RUNTIME_ENV}" 2>/dev/null || true
     chown "${orig_owner}" "${RUNTIME_ENV}"
     chmod "${orig_mode}" "${RUNTIME_ENV}"
+    if [[ -f "${bdir}/erp-runtime.env.acl" ]]; then
+      setfacl --restore="${bdir}/erp-runtime.env.acl" 2>/dev/null || true
+    fi
   fi
   echo "[ROLLBACK] Completed."
 }
@@ -133,8 +137,17 @@ if [[ -f "${RUNTIME_ENV}" ]]; then
     shopt -u nullglob
   fi
   printf '%s\n' "${preserved_meta:-${cur_meta}}" > "${BACKUP_DIR}/erp-runtime.env.meta"
+  if [[ -z "${preserved_meta}" ]] && command -v getfacl >/dev/null 2>&1; then
+    getfacl -p "${RUNTIME_ENV}" > "${BACKUP_DIR}/erp-runtime.env.acl" 2>/dev/null || true
+  fi
+  # إزالة قوائم ACL المتقادمة قبل chmod 0640، وإلا غيّر chmod قناع mask::r-- وأبقى group::--- فتعذّرت قراءة الملف على alroya-release-builder
+  setfacl -b "${RUNTIME_ENV}" 2>/dev/null || true
   chown "root:${ERP_GROUP}" "${RUNTIME_ENV}"
   chmod 0640 "${RUNTIME_ENV}"
+  if ! sudo -u "${RUNTIME_USER}" test -r "${RUNTIME_ENV}"; then
+    echo "ERROR: ${RUNTIME_USER} cannot read ${RUNTIME_ENV} via supplementary group ${ERP_GROUP}." >&2
+    exit 1
+  fi
   install -d -o root -g root -m 0755 "${SLOT_DROPIN_DIR}"
   cat > "${TMP_DIR}/10-erp-group.conf" <<EOF
 [Service]
