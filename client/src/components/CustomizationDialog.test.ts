@@ -13,7 +13,9 @@ import {
   composeCustomizationText,
   deriveWorkOrderTitle,
   emptyCustomization,
+  filterCustomizableLinesForTarget,
 } from "./CustomizationDialog";
+import type { CustomizableLineOption } from "@/components/recipe/RecipeVariantSelectorList";
 
 const base = { title: "", customizationText: "", size: "", material: "" };
 
@@ -128,5 +130,64 @@ describe("عقد نافذة التخصيص", () => {
     expect(source).toContain("if (customizableFailed)");
     expect(source).toContain("تعذّر تحميل خيارات الألوان والمتغيرات لهذا الصنف");
     expect(source).toContain("!customizableLoading && !customizableFailed");
+  });
+
+  it("يعزل استعلام متغيّرات الوصفة عبر skipToken وتصفية الهدف فلا تتسرّب وصفة الكانسون إلى كل أمر شغل", () => {
+    expect(source).toContain("skipToken");
+    expect(source).toContain("filterCustomizableLinesForTarget");
+    const cansonLine: CustomizableLineOption = {
+      recipeId: 1,
+      outputProductId: 10,
+      outputVariantId: 20,
+      recipeLineId: 9913,
+      inputProductId: 300,
+      defaultInputVariantId: 1627,
+      materialName: "ورق كانسون قياس 50×70",
+      qtyPerOutputBase: "1.0000",
+      options: [
+        { variantId: 1627, label: "أسود", color: "أسود", colorHex: "#111827", availableBase: 45 },
+      ],
+    };
+    const leatherNotebookLine: CustomizableLineOption = {
+      recipeId: 2,
+      outputProductId: 30,
+      outputVariantId: 40,
+      recipeLineId: 9914,
+      inputProductId: 400,
+      defaultInputVariantId: 1701,
+      materialName: "غلاف جلد",
+      qtyPerOutputBase: "1.0000",
+      options: [
+        { variantId: 1701, label: "أحمر", color: "أحمر", colorHex: "#dc2626", availableBase: 12 },
+      ],
+    };
+    const branchLines = [cansonLine, leatherNotebookLine];
+
+    // ١) أمر شغل حرّ («إضافة خدمة / أمر شغل») بلا منتج أو بمتغيّر 0/سالب/NaN => لا خيارات ألوان إطلاقاً
+    expect(filterCustomizableLinesForTarget(branchLines, {})).toEqual([]);
+    expect(filterCustomizableLinesForTarget(branchLines, { variantId: 0, productId: 0 })).toEqual([]);
+    expect(filterCustomizableLinesForTarget(branchLines, { variantId: -1, productId: null })).toEqual([]);
+    expect(filterCustomizableLinesForTarget(branchLines, { variantId: Number.NaN, productId: undefined })).toEqual([]);
+
+    // ٢) منتج/أمر شغل بلا ألوان أو اختيارات وصفة => فارغ تماماً ولا يظهر له الكانسون
+    expect(filterCustomizableLinesForTarget(branchLines, { productId: 50, variantId: 105 })).toEqual([]);
+
+    // ٣) متغيّر شقيق لنفس المنتج لا يملك وصفة لا يرث وصفة المتغيّر الآخر عند تحديد variantId
+    expect(filterCustomizableLinesForTarget(branchLines, { productId: 30, variantId: 41 })).toEqual([]);
+
+    // ٤) كل منتج له متغيّراته الخاصّة به فقط (الدفتر يعرض غلاف الجلد فقط، والكانسون يعرض الكانسون فقط)
+    expect(filterCustomizableLinesForTarget(branchLines, { productId: 30, variantId: 40 })).toEqual([
+      leatherNotebookLine,
+    ]);
+    expect(filterCustomizableLinesForTarget(branchLines, { productId: 30 })).toEqual([
+      leatherNotebookLine,
+    ]);
+    expect(filterCustomizableLinesForTarget(branchLines, { productId: 10, variantId: 20 })).toEqual([
+      cansonLine,
+    ]);
+    // ٥) تضارب productId مع variantId لمنتج آخر لا يسرّب وصفة المتغيّر الدخيل
+    expect(filterCustomizableLinesForTarget(branchLines, { productId: 50, variantId: 20 })).toEqual([]);
+    expect(filterCustomizableLinesForTarget(undefined, { productId: 10, variantId: 20 })).toEqual([]);
+    expect(filterCustomizableLinesForTarget([], { productId: 10, variantId: 20 })).toEqual([]);
   });
 });

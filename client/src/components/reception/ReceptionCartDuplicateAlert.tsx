@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { composeCustomizationText } from "@/components/CustomizationDialog";
-import type { CartLine } from "./cartMath";
+import { sanitizeReceptionCustomData, type CartLine } from "./cartMath";
 import { ReceptionDuplicateAlert } from "./ReceptionDuplicateAlert";
 import type { WorkOrderChannel } from "@shared/receptionChannel";
 import type { ReceptionDuplicateInput } from "@shared/receptionDuplicateOrders";
@@ -36,29 +36,32 @@ export function ReceptionCartDuplicateAlert({
       channel,
       excludeDraftId: draftId,
       total,
-      lines: cart.map((line) => ({
-        lineKind: line.custom
-          ? "CUSTOM"
-          : line.row.isPrintService
-            ? "PRINT"
-            : "GOODS",
-        variantId: line.manualService ? null : line.row.variantId || null,
-        productUnitId: line.manualService
-          ? null
-          : line.row.productUnitId || null,
-        quantity: String(line.qty),
-        title: line.custom?.title || line.row.productName,
-        customizationText: line.custom
-          ? composeCustomizationText(line.custom)
-          : null,
-        printSpec: line.custom
-          ? JSON.stringify({
-              ...line.custom,
-              designImages: [],
-              paymentReceiptImages: [],
-            })
-          : null,
-      })),
+      lines: cart.map((line) => {
+        const cleanCustom = line.custom ? sanitizeReceptionCustomData(line, line.custom) : null;
+        return {
+          lineKind: cleanCustom
+            ? "CUSTOM"
+            : line.row.isPrintService
+              ? "PRINT"
+              : "GOODS",
+          variantId: line.manualService ? null : line.row.variantId || null,
+          productUnitId: line.manualService
+            ? null
+            : line.row.productUnitId || null,
+          quantity: String(line.qty),
+          title: cleanCustom?.title || line.row.productName,
+          customizationText: cleanCustom
+            ? composeCustomizationText(cleanCustom)
+            : null,
+          printSpec: cleanCustom
+            ? JSON.stringify({
+                ...cleanCustom,
+                designImages: [],
+                paymentReceiptImages: [],
+              })
+            : null,
+        };
+      }),
     };
   }, [disabled, cart, channel, branchId, phone, customerId, draftId, total]);
   return (

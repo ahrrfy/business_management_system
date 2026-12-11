@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { trpc } from "@/lib/trpc";
 import { fmtDate, fmtDateTime, fmtTime } from "@/lib/date";
 import { METHOD_LABEL } from "@/lib/paymentMethod";
@@ -168,41 +168,57 @@ export function usePrintCustomizableLines<TSvc extends { variantId: number }>({
     { branchId },
     { enabled: !offline && branchId > 0, staleTime: 60_000 },
   );
-  const [cachedCustomOptions, setCachedCustomOptions] = useState<CustomizableLineOption[]>([]);
+  const [cachedState, setCachedState] = useState<{
+    branchId: number;
+    lines: CustomizableLineOption[];
+    hydrated: boolean;
+  }>({ branchId: -1, lines: [], hydrated: false });
+  const liveLoadedBranchRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (customizableOptionsQ.data?.lines) {
-      setCachedCustomOptions(customizableOptionsQ.data.lines);
+    if (branchId > 0 && customizableOptionsQ.data?.lines) {
+      liveLoadedBranchRef.current = branchId;
+      setCachedState({ branchId, lines: customizableOptionsQ.data.lines, hydrated: true });
       void cacheCustomizableLineOptions(branchId, customizableOptionsQ.data.lines);
     }
   }, [customizableOptionsQ.data, branchId]);
 
   useEffect(() => {
-    if (branchId <= 0) return;
+    if (branchId <= 0) {
+      liveLoadedBranchRef.current = null;
+      setCachedState({ branchId: -1, lines: [], hydrated: false });
+      return;
+    }
     let cancelled = false;
     void readCachedCustomizableLineOptions<CustomizableLineOption>(branchId).then((cached) => {
-      if (!cancelled && cached) {
-        setCachedCustomOptions((prev) => (prev.length > 0 ? prev : cached));
-      }
+      if (cancelled || !cached) return;
+      if (liveLoadedBranchRef.current === branchId) return;
+      setCachedState({ branchId, lines: cached, hydrated: true });
     });
     return () => {
       cancelled = true;
     };
   }, [offline, branchId]);
 
+  const branchCachedLines = cachedState.branchId === branchId ? cachedState.lines : [];
+  const hasKnownBranchCustomOptions =
+    Boolean(!offline && customizableOptionsQ.data?.lines) ||
+    (cachedState.branchId === branchId && cachedState.hydrated);
+
   const customizableLinesByVariantId = useMemo(() => {
     const source = offline
-      ? cachedCustomOptions
-      : (customizableOptionsQ.data?.lines ?? cachedCustomOptions);
+      ? branchCachedLines
+      : (customizableOptionsQ.data?.lines ?? branchCachedLines);
     const map = new Map<number, CustomizableLineOption[]>();
     for (const line of source) {
       const ov = Number(line.outputVariantId);
+      if (!Number.isInteger(ov) || ov <= 0) continue;
       const list = map.get(ov) ?? [];
       list.push(line);
       map.set(ov, list);
     }
     return map;
-  }, [offline, customizableOptionsQ.data, cachedCustomOptions]);
+  }, [offline, customizableOptionsQ.data, branchCachedLines]);
 
   const customizableVariantIds = useMemo(
     () => new Set<number>(customizableLinesByVariantId.keys()),
@@ -237,6 +253,7 @@ export function usePrintCustomizableLines<TSvc extends { variantId: number }>({
   return {
     customizableLinesByVariantId,
     customizableVariantIds,
+    hasKnownBranchCustomOptions,
     variantPicker,
     setVariantPicker,
     openForCartLine,
@@ -316,7 +333,7 @@ export function useRetailPosCustomizableLines({
   }
 
   function openForCartItem(item: CartItem) {
-    if (item.digital) return;
+    if (item.digital || !item.row.isService) return;
     const customLines = customizableLinesByVariantId.get(Number(item.row.variantId));
     if (!customLines?.length) return;
     setPicker({

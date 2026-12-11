@@ -5,7 +5,12 @@ import type {
   Tier,
 } from "@/components/reception/cartMath";
 import type { CustomizationData } from "@/components/CustomizationDialog";
-import { customizationBasePrice } from "@/components/reception/cartMath";
+import {
+  canCarryReceptionRecipeSelections,
+  customizationBasePrice,
+  sanitizeReceptionCartLine,
+  sanitizeReceptionCustomData,
+} from "@/components/reception/cartMath";
 import Decimal from "decimal.js";
 import { D, round2 } from "@/lib/money";
 import { isValidIqMobile, toLocalIqMobileDigits } from "@/components/form/PhoneDigitsInput";
@@ -952,7 +957,7 @@ export function reconcileReceptionCartRows(
   if (missing.length > 0) return { ok: false, missingUnitIds: missing };
 
   const reconciled = cart.map((line): CartLine => {
-    if (line.manualService === true) return line;
+    if (line.manualService === true) return sanitizeReceptionCartLine(line);
     const live = byUnit.get(Number(line.row.productUnitId))!;
     const row: PosRow = line.digital
       ? {
@@ -972,7 +977,7 @@ export function reconcileReceptionCartRows(
         : Number(row.promotionEffectivePrice ?? row.price);
       next.origPrice = liveBase;
     }
-    return next;
+    return sanitizeReceptionCartLine(next);
   });
   return { ok: true, cart: reconciled };
 }
@@ -1266,7 +1271,8 @@ export type ReceptionDraftCartPreparation =
   | { ok: false; missingCount: number };
 
 /** يصون السعر الأساس التاريخي للمسوّدة، مع السماح بتعديل إضافة التخصيص بعد الاستئناف. */
-export function updateRestoredReceptionCustomization(line: CartLine, custom: CustomizationData): CartLine {
+export function updateRestoredReceptionCustomization(line: CartLine, rawCustom: CustomizationData): CartLine {
+  const custom = sanitizeReceptionCustomData(line, rawCustom);
   const customBasePrice = customizationBasePrice(line);
   if (line.origPrice == null) return { ...line, custom, customBasePrice };
   const previousAddon = Number(line.custom?.unitPrice ?? 0);
@@ -1355,7 +1361,13 @@ export function prepareReceptionDraftCart(
         conversionFactor: "1", price: "0", stockBase: 0,
         isService: true, isPrintService: false, isCustomizable: true,
       } as PosRow);
-      const restored: CartLine = { key: `r-${line.id}`, row, qty: quantity, custom, manualService: line.variantId == null };
+      const restored: CartLine = sanitizeReceptionCartLine({
+        key: `r-${line.id}`,
+        row,
+        qty: quantity,
+        custom,
+        manualService: line.variantId == null || Number(line.variantId) <= 0,
+      });
       restored.customBasePrice = typeof customBasePrice === "number" ? customBasePrice : null;
       const storedPrice = Number(line.unitPrice);
       if (Number.isFinite(storedPrice) && storedPrice >= 0) restored.origPrice = storedPrice;
@@ -1365,7 +1377,7 @@ export function prepareReceptionDraftCart(
     const row = byUnit.get(Number(line.productUnitId));
     if (!row) { missingCount += 1; continue; }
     const restored: CartLine = { key: `r-${line.id}`, row, qty: quantity };
-    if (line.printSpec) {
+    if (line.printSpec && canCarryReceptionRecipeSelections(restored)) {
       try {
         const parsedSpec: unknown = JSON.parse(line.printSpec);
         if (isRecord(parsedSpec) && parsedSpec.recipeSelections !== undefined && isRecipeSelectionsArray(parsedSpec.recipeSelections) && (parsedSpec.recipeSelections as unknown[]).length > 0) {

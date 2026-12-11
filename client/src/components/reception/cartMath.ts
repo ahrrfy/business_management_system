@@ -455,6 +455,47 @@ export function lineCounterHeldFee(line: CartLine): number {
   return line.custom?.deliveryFeeCollection === "COUNTER" ? lineDeliveryFee(line) : 0;
 }
 
+/**
+ * هل يقبل السطر اختيارات متغيّرات وصفة الخدمة (`recipeSelections`)؟
+ * الخادم (`recipeService` + `workOrder/create` + `sale/create`) يحصر وصفات الألوان/المتغيّرات
+ * بالخدمات الكتالوجية ذات المتغيّر الموجب فقط؛ أمّا الخدمة الحرّة (`manualService` / `variantId <= 0`)
+ * والمنتجات المخزنية غير الخدمية (`isService === false`) فلا تقبلها إطلاقاً.
+ */
+export function canCarryReceptionRecipeSelections(
+  line: Pick<CartLine, "manualService" | "digital" | "row">,
+): boolean {
+  return (
+    !line.manualService &&
+    !line.digital &&
+    line.row.isService === true &&
+    Number.isInteger(Number(line.row.variantId)) &&
+    Number(line.row.variantId) > 0
+  );
+}
+
+export function sanitizeReceptionCustomData(
+  line: Pick<CartLine, "manualService" | "digital" | "row">,
+  custom: CustomizationData,
+): CustomizationData {
+  if (canCarryReceptionRecipeSelections(line) || custom.recipeSelections === undefined) {
+    return custom;
+  }
+  const { recipeSelections: _drop, ...rest } = custom;
+  return rest;
+}
+
+export function sanitizeReceptionCartLine(line: CartLine): CartLine {
+  if (canCarryReceptionRecipeSelections(line)) return line;
+  const needsLineStrip = line.recipeSelections !== undefined;
+  const needsCustomStrip = line.custom?.recipeSelections !== undefined;
+  if (!needsLineStrip && !needsCustomStrip) return line;
+  const { recipeSelections: _dropLine, ...restLine } = line;
+  return {
+    ...restLine,
+    ...(line.custom ? { custom: sanitizeReceptionCustomData(line, line.custom) } : {}),
+  };
+}
+
 /** حالة المخزون للأصناف الجاهزة (المخصَّصة لا مَخزون لها — إنتاج). يَحسب الطلب الكلّي للصنف
  *  عبر كل وحداته في السلّة (رصيد الفرع مُشترك بين القطعة/الدرزن/الكرتون). نَمط مُطابق POS.tsx. */
 export function buildStockState(cart: CartLine[]) {
