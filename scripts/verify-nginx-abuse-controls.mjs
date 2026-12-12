@@ -127,7 +127,7 @@ export function verifyNginxConfiguration(input) {
   }
 
   const sites = [
-    ["internal", internalSite, /server_name\s+srv1548487\.hstgr\.cloud;/],
+    ["internal", internalSite, /server_name\s+erp\.alarabiya\.online;/],
     ["public", publicSite, /server_name\s+alarabiya\.online\s+www\.alarabiya\.online;/],
   ];
   const appLocations = input.appLocations;
@@ -135,9 +135,41 @@ export function verifyNginxConfiguration(input) {
     requireMatch(errors, site, serverName, `${name} vhost has the wrong server_name`);
     requireMatch(errors, site, /include\s+snippets\/alroya-cloudflare-realip\.conf;/, `${name} vhost is missing Cloudflare real-IP`);
     requireMatch(errors, site, /include\s+snippets\/alroya-proxy-secret\.conf;/, `${name} vhost is missing the shared live secret`);
+    requireMatch(
+      errors,
+      site,
+      /ssl_client_certificate\s+\/etc\/nginx\/certs\/alarabiya-zone-origin-pull-ca\.pem;/,
+      `${name} vhost must enforce Zone-Level Custom AOP CA`,
+    );
+    requireMatch(
+      errors,
+      site,
+      /ssl_verify_client\s+on;/,
+      `${name} vhost must enforce ssl_verify_client on`,
+    );
+    requireMatch(
+      errors,
+      site,
+      /if\s*\(\s*\$ssl_server_name\s*!=\s*\$host\s*\)\s*\{\s*return\s+421;\s*\}/s,
+      `${name} vhost is missing multi-tenant SNI/Host mismatch guard (421)`,
+    );
+    requireMatch(
+      errors,
+      site,
+      /if\s*\(\s*\$ssl_client_verify\s*!=\s*SUCCESS\s*\)\s*\{\s*return\s+403;\s*\}/s,
+      `${name} vhost is missing mTLS client verification guard (403)`,
+    );
     if (/CHANGE_ME_INTERNAL_PROXY_SECRET/.test(site)) {
       errors.push(`${name} vhost embeds the placeholder secret instead of the protected snippet`);
     }
+  }
+
+  requireMatch(errors, internalSite, /server_name\s+srv1548487\.hstgr\.cloud;/, "internal vhost file must seal legacy srv1548487.hstgr.cloud");
+  requireMatch(errors, internalSite, /server_name\s+hr\.alarabiya\.online;/, "internal vhost file must seal legacy hr.alarabiya.online");
+  requireMatch(errors, internalSite, /ssl_reject_handshake\s+on;/, "hr.alarabiya.online :443 block must reject TLS handshakes directly");
+  const legacyTailStart = internalSite.indexOf("server_name srv1548487.hstgr.cloud;");
+  if (legacyTailStart >= 0 && /\bproxy_pass\b/.test(internalSite.slice(legacyTailStart).replace(/^\s*#.*$/gm, ""))) {
+    errors.push("sealed legacy blocks (srv1548487.hstgr.cloud / hr.alarabiya.online) must not contain proxy_pass");
   }
 
   requireMatch(errors, internalSite, /include\s+snippets\/alroya-app-locations\.conf;/, "internal vhost is missing full application locations");
@@ -199,8 +231,11 @@ export function verifyNginxConfiguration(input) {
   requireMatch(errors, appLocations, /limit_req\s+zone=alroya_webhooks\s+burst=60\s+nodelay;/, "webhooks must use shared zone");
   requireMatch(errors, internalSite, /^\s*server_tokens\s+off;/m, "internal vhost must disable nginx server_tokens");
   requireMatch(errors, publicSite, /^\s*server_tokens\s+off;/m, "public vhost must disable nginx server_tokens");
-  requireMatch(errors, publicSite, /limit_req\s+zone=alroya_auth\s+burst=30\s+nodelay;/, "public vhost auth limiter must use alroya_auth");
-  requireMatch(errors, publicSite, /limit_req\s+zone=alroya_password_recovery\s+burst=3\s+nodelay;/, "public vhost recovery limiter must use alroya_password_recovery");
+  const publicStripped = publicSite.replace(/^\s*#.*$/gm, "");
+  if (/auth\\\./.test(publicStripped) || /\bauth\./.test(publicStripped)) {
+    errors.push("public vhost must not expose any auth.* procedures on alarabiya.online");
+  }
+  requireMatch(errors, publicSite, /barcode\\\.verify/, "public vhost must allow barcode.verify for /verify");
 
   const appLocs = parseLocationBlocks(appLocations);
   const findZoneLocIndex = (locs, zone) =>
@@ -231,10 +266,39 @@ export function verifyNginxConfiguration(input) {
   const pubRecIdx = findZoneLocIndex(pubLocs, "alroya_password_recovery");
   const pubAuthIdx = findZoneLocIndex(pubLocs, "alroya_auth");
   const pubApiIdx = findZoneLocIndex(pubLocs, "alroya_api");
-  if (pubRecIdx < 0 || pubAuthIdx < 0 || pubApiIdx < 0) {
-    errors.push("public vhost: missing rate-limited trpc regex locations");
-  } else if (!(pubRecIdx < pubAuthIdx && pubAuthIdx < pubApiIdx)) {
-    errors.push("public vhost: regex location order must be password_recovery -> auth -> general trpc api (first regex match wins in nginx)");
+  if (pubRecIdx >= 0 || pubAuthIdx >= 0) {
+    errors.push("public vhost must not include password_recovery or auth tRPC locations");
+  }
+  if (pubApiIdx < 0 || pubLocs[pubApiIdx].modifier !== "~") {
+    errors.push("public vhost: missing case-sensitive regex (~) alroya_api trpc location");
+  } else {
+    try {
+      const pubApiRe = new RegExp(pubLocs[pubApiIdx].pattern);
+      for (const allowedUri of [
+        "/api/trpc/storefront.catalog",
+        "/api/trpc/recruitment.submit",
+        "/api/trpc/kiosk.publicBranches",
+        "/api/trpc/barcode.verify",
+        "/api/trpc/recruitment.openVacancies,kiosk.publicBranches",
+      ]) {
+        if (!pubApiRe.test(allowedUri)) {
+          errors.push(`public vhost trpc matcher does not cover ${allowedUri}`);
+        }
+      }
+      for (const blockedUri of [
+        "/api/trpc/auth.login",
+        "/api/trpc/auth.me",
+        "/api/trpc/auth.resetPasswordWithToken",
+        "/api/trpc/storefront.catalog,auth.login",
+        "/api/trpc/barcode.generate",
+      ]) {
+        if (pubApiRe.test(blockedUri)) {
+          errors.push(`public vhost trpc matcher unexpectedly accepts ${blockedUri}`);
+        }
+      }
+    } catch (err) {
+      errors.push(`invalid regex extracted from nginx-public.conf: ${err.message}`);
+    }
   }
 
   let authLocation = null;

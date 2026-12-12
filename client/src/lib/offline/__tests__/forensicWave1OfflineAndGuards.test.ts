@@ -131,7 +131,7 @@ type JsdomModule = {
 beforeEach(async () => {
   const { JSDOM } = nodeRequire("jsdom") as JsdomModule;
   const dom = new JSDOM("<!doctype html><html><body></body></html>", {
-    url: "https://srv1548487.hstgr.cloud/pos",
+    url: "https://erp.alarabiya.online/pos",
   });
   vi.stubGlobal("window", dom.window);
   vi.stubGlobal("document", dom.window.document);
@@ -385,7 +385,7 @@ describe("W-05 standalone storefront sw.js registration gate", () => {
     ).toBe(true);
     expect(
       shouldRegisterPwaServiceWorker({
-        hostname: "srv1548487.hstgr.cloud",
+        hostname: "erp.alarabiya.online",
         pathname: "/pos",
         hasServiceWorker: true,
       }),

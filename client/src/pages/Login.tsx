@@ -12,6 +12,7 @@ import { PASSWORD_MIN_LEN, isStrongPassword } from "@shared/const";
 import { trpc } from "@/lib/trpc";
 import { useQueryClient } from "@tanstack/react-query";
 import { INTERNAL_ORIGIN, isPublicHost } from "@/lib/siteHosts";
+import { TurnstileWidget } from "@/components/storefront/TurnstileWidget";
 import { useEffect, useState, useMemo, Suspense } from "react";
 import { lazyWithRetry as lazy } from "@/lib/lazyWithRetry";
 
@@ -108,6 +109,27 @@ export default function Login() {
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [resetDone, setResetDone] = useState(false);
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
+  const isLocalLanHost = useMemo(() => {
+    if (typeof window === "undefined") return false;
+    const h = window.location.hostname.toLowerCase();
+    return (
+      h === "localhost" ||
+      h === "127.0.0.1" ||
+      h === "::1" ||
+      h.endsWith(".local") ||
+      /^192\.168\.\d{1,3}\.\d{1,3}$/.test(h) ||
+      /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h)
+    );
+  }, []);
+  const settingsQ = trpc.storefront.settings.useQuery(undefined, {
+    staleTime: 5 * 60 * 1000,
+    enabled: !isLocalLanHost,
+  });
+  const turnstileSiteKey = isLocalLanHost
+    ? null
+    : (settingsQ.data?.turnstileSiteKey ?? null);
 
   // رصد زر Caps Lock لتنبيه المستخدم وتفادي أخطاء الإدخال غير المقصودة
   useEffect(() => {
@@ -175,7 +197,11 @@ export default function Login() {
       }
       await finishLogin(data);
     },
-    onError: (e) => setError(translateLoginError(e.message)),
+    onError: (e) => {
+      setTurnstileToken(null);
+      setTurnstileResetKey((k) => k + 1);
+      setError(translateLoginError(e.message));
+    },
   });
 
   const resetPassword = trpc.auth.resetPasswordWithToken.useMutation({
@@ -358,6 +384,10 @@ export default function Login() {
                   onSubmit={(e) => {
                     e.preventDefault();
                     setError("");
+                    if (turnstileSiteKey && !turnstileToken) {
+                      setError("يرجى إكمال التحقق الأمني قبل تسجيل الدخول.");
+                      return;
+                    }
                     try {
                       if (remember && identifier.trim()) {
                         localStorage.setItem(SAVED_IDENTIFIER_KEY, identifier.trim());
@@ -373,6 +403,9 @@ export default function Login() {
                       identifier: identifier.trim(),
                       password,
                       remember,
+                      ...(turnstileSiteKey && turnstileToken
+                        ? { turnstileToken }
+                        : {}),
                     });
                   }}
                   className="space-y-4 relative z-20"
@@ -450,10 +483,20 @@ export default function Login() {
                     </button>
                   </div>
 
+                  {turnstileSiteKey && (
+                    <div className="pt-1">
+                      <TurnstileWidget
+                        siteKey={turnstileSiteKey}
+                        resetKey={turnstileResetKey}
+                        onTokenChange={setTurnstileToken}
+                      />
+                    </div>
+                  )}
+
                   <Button
                     type="submit"
                     className="w-full h-12 rounded-2xl font-semibold text-sm bg-gradient-to-b from-[#2563eb] to-[#1d4ed8] hover:from-[#3b82f6] hover:to-[#2563eb] text-white shadow-[0_4px_18px_rgba(37,99,235,0.35),0_1px_0_rgba(255,255,255,0.25)_inset] border border-blue-400/30 active:scale-[0.98] transition-all duration-200 flex items-center justify-center gap-2 relative overflow-hidden group"
-                    disabled={login.isPending}
+                    disabled={login.isPending || Boolean(turnstileSiteKey && !turnstileToken)}
                   >
                     <span className="absolute inset-0 w-full h-full bg-gradient-to-r from-transparent via-white/20 to-transparent -translate-x-full group-hover:translate-x-full transition-transform duration-1000 ease-out pointer-events-none" />
                     {login.isPending ? (

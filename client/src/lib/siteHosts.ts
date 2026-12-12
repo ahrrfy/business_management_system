@@ -1,7 +1,7 @@
 // سياسة الدومينَين — مصدر الحقيقة الوحيد لفصل «العام للناس» عن «الخاص بالشركة» (قرار المالك ١٤/٧):
 //
-//   • الدومين العام  https://alarabiya.online        ⇒ كل ما يخدم الناس: المتجر + صفحة الوظائف.
-//   • دومين الشركة   https://srv1548487.hstgr.cloud  ⇒ كل ما هو داخلي: الدخول، لوحة الموظف، الكاشير،
+//   • الدومين العام  https://alarabiya.online      ⇒ كل ما يخدم الناس: المتجر + صفحة الوظائف + التحقق الرقمي.
+//   • دومين الشركة   https://erp.alarabiya.online  ⇒ كل ما هو داخلي خلف Cloudflare Access: الدخول، لوحة الموظف، الكاشير،
 //     التقارير، المخزون، لوحة المتجر (store-admin)، الكشك، بوّابة الجرد… إلخ.
 //
 // التطبيق واحد يُخدَم على المضيفَين (نفس عملية PM2 عبر كتلتَي nginx) ⇒ الفصل يُفرَض هنا في الواجهة:
@@ -19,9 +19,9 @@ export const PUBLIC_ORIGIN: string = trimSlash(
   (import.meta.env?.VITE_PUBLIC_SITE_ORIGIN as string | undefined) ?? "https://alarabiya.online",
 );
 
-/** أصل دومين الشركة (النظام الداخلي). */
+/** أصل دومين الشركة (النظام الداخلي خلف Cloudflare Zero Trust). */
 export const INTERNAL_ORIGIN: string = trimSlash(
-  (import.meta.env?.VITE_INTERNAL_SITE_ORIGIN as string | undefined) ?? "https://srv1548487.hstgr.cloud",
+  (import.meta.env?.VITE_INTERNAL_SITE_ORIGIN as string | undefined) ?? "https://erp.alarabiya.online",
 );
 
 function hostOf(origin: string): string {
@@ -47,19 +47,14 @@ export const PUBLIC_PATHS = [
   "/legal",
   "/shelf-lookup",
   "/price-check",
+  "/verify",
 ] as const;
 
 /**
- * مسارات **مشتركة**: مسموحة على المضيفَين ولا تُحوَّل:
- *  • `/login`   — الدخول المباشر دون قفزة أولية.
- *  • `/account` — «حسابي»: تغيير كلمة المرور. إلزاميّ: كل مستخدم جديد يُنشأ بـmustChangePassword
- *                  فأول دخول يقوده إلى `/account?mustChange=1` — تحويله كان يقذفه لمضيفٍ بلا
- *                  جلسة فينتهي بنموذج دخول فارغ بلا رجعة.
- *  • أُزيل `/my-deliveries` بعد إغلاق `courier.*` على الدومين العام (لا مناديب على TWA القديم)،
- *    فتحويله لدومين الشركة يمنع 404 صامتة على الدومين العام.
- * لا يُوسَّع لأي شاشة موظفين أخرى (الكاشير/التقارير/لوحة المتجر… داخلية وتُحوَّل).
+ * مسارات مشتركة بين المضيفَين: فارغة بعد حصر جميع مسارات دخول الموظفين وحساباتهم (`auth.*`)
+ * بنطاق `erp.alarabiya.online` المحمي ببوابة Cloudflare Zero Trust ونقل `/verify` إلى `PUBLIC_PATHS`.
  */
-export const SHARED_PATHS = ["/login", "/account", "/verify"] as const;
+export const SHARED_PATHS: readonly string[] = [];
 
 function matches(pathname: string, list: readonly string[]): boolean {
   return list.some((p) => pathname === p || pathname.startsWith(`${p}/`));
@@ -156,4 +151,30 @@ export function careersUrl(hostname: string = currentHost()): string {
 export function shelfLookupUrl(branchId?: number | null, hostname: string = currentHost()): string {
   const base = `${publicOriginFor(hostname)}/shelf-lookup`;
   return branchId ? `${base}?branch=${branchId}` : base;
+}
+
+/**
+ * أصل روابط التحقق الرقمي المطبوعة للزبائن على الفواتير والإيصالات والملصقات (`/verify`):
+ * يحوّل أي أصل داخلي أو شبكي محلي (`erp.alarabiya.online`, `srv1548487.hstgr.cloud`, `*.local`, `192.168.*`)
+ * إلى `PUBLIC_ORIGIN` (`https://alarabiya.online`) كي لا يصطدم الزبون ببوابة Cloudflare Access،
+ * مع الحفاظ على `localhost` والفراغ في التطوير والاختبارات.
+ */
+export function publicVerificationOrigin(
+  rawOrigin: string = currentOrigin(),
+): string {
+  const clean = trimSlash(rawOrigin.trim());
+  if (!clean) return "";
+  const host = hostOf(clean).toLowerCase();
+  if (!host) return clean;
+  if (
+    isPublicHost(host) ||
+    isInternalHost(host) ||
+    host === "srv1548487.hstgr.cloud" ||
+    host.endsWith(".local") ||
+    /^192\.168\.\d{1,3}\.\d{1,3}$/.test(host) ||
+    /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)
+  ) {
+    return PUBLIC_ORIGIN;
+  }
+  return clean;
 }

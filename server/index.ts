@@ -66,6 +66,7 @@ import {
   isPublicStorefrontRequest,
   publicStorefrontHostBoundary,
 } from "./middleware/publicStorefrontHost";
+import { createCloudflareAccessMiddleware } from "./middleware/cloudflareAccess";
 import { isBackgroundJobRunner, isClustered, runtimeWorkerCounts, webRuntimeRole } from "./lib/clusterRole";
 import { createAdminPublicHttpBoundary, isPublicHttpWork } from "./middleware/runtimeBoundary";
 import { getBridgeStatus } from "./realtime/bridge";
@@ -244,6 +245,8 @@ async function startServer() {
     });
   }
 
+  app.use(createCloudflareAccessMiddleware());
+
   app.get(OWNER_RESTORE_STATUS_PATH, readOwnerRestoreStatus);
   app.use(ownerRestoreMaintenanceBoundary());
 
@@ -334,6 +337,7 @@ async function startServer() {
   const CLOUD_NGINX_MANAGED_HOSTS = new Set([
     "alarabiya.online",
     "www.alarabiya.online",
+    "erp.alarabiya.online",
     "srv1548487.hstgr.cloud",
   ]);
   app.use((req, res, next) => {

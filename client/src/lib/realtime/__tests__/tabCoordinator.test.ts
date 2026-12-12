@@ -320,7 +320,7 @@ describe("RealtimeManager & TabCoordinator — تنسيق التبويبات ا�
   });
 
   it("يرفض اتصال SSE على جميع المسارات العامة وعلى جذر الدومين العام ويسمح به داخلياً", async () => {
-    expect(shouldConnectRealtime("/login", "srv1548487.hstgr.cloud")).toBe(false);
+    expect(shouldConnectRealtime("/login", "erp.alarabiya.online")).toBe(false);
     expect(shouldConnectRealtime("/login", "localhost")).toBe(false);
 
     for (const publicPath of [
@@ -331,22 +331,24 @@ describe("RealtimeManager & TabCoordinator — تنسيق التبويبات ا�
       "/legal/privacy",
       "/shelf-lookup",
       "/price-check",
+      "/verify",
+      "/verify/INV-10023",
     ]) {
       expect(shouldConnectRealtime(publicPath, "alarabiya.online")).toBe(false);
-      expect(shouldConnectRealtime(publicPath, "srv1548487.hstgr.cloud")).toBe(false);
+      expect(shouldConnectRealtime(publicPath, "erp.alarabiya.online")).toBe(false);
       expect(shouldConnectRealtime(publicPath, "localhost")).toBe(false);
     }
 
-    expect(shouldConnectRealtime("/login/", "srv1548487.hstgr.cloud")).toBe(false);
+    expect(shouldConnectRealtime("/login/", "erp.alarabiya.online")).toBe(false);
     expect(shouldConnectRealtime("/login//?next=%2Fpos", "localhost")).toBe(false);
     expect(shouldConnectRealtime("//", "alarabiya.online")).toBe(false);
 
     expect(shouldConnectRealtime("/", "alarabiya.online")).toBe(false);
     expect(shouldConnectRealtime("/", "www.alarabiya.online")).toBe(false);
 
-    expect(shouldConnectRealtime("/", "srv1548487.hstgr.cloud")).toBe(true);
+    expect(shouldConnectRealtime("/", "erp.alarabiya.online")).toBe(true);
     expect(shouldConnectRealtime("/", "localhost")).toBe(true);
-    expect(shouldConnectRealtime("/pos", "srv1548487.hstgr.cloud")).toBe(true);
+    expect(shouldConnectRealtime("/pos", "erp.alarabiya.online")).toBe(true);
     expect(shouldConnectRealtime("/orders", "localhost")).toBe(true);
 
     // التحقق من RealtimeManager.start() فعلياً على جذر الدومين العام ومسار /store:
@@ -379,7 +381,7 @@ describe("RealtimeManager & TabCoordinator — تنسيق التبويبات ا�
 
       // تبويب /login لا يجوز أن يحجز navigator.locks فيمنع تبويب /pos من استلام الأحداث
       (globalThis as any).window = {
-        location: { pathname: "/login", hostname: "srv1548487.hstgr.cloud" },
+        location: { pathname: "/login", hostname: "erp.alarabiya.online" },
       };
       tab1.stop();
       tab1 = new RealtimeManager("tab_login");
@@ -389,7 +391,7 @@ describe("RealtimeManager & TabCoordinator — تنسيق التبويبات ا�
       expect(esSpy).not.toHaveBeenCalled();
 
       (globalThis as any).window = {
-        location: { pathname: "/pos", hostname: "srv1548487.hstgr.cloud" },
+        location: { pathname: "/pos", hostname: "erp.alarabiya.online" },
       };
       tab2 = new RealtimeManager("tab_pos");
       tab2.start();
@@ -423,7 +425,7 @@ describe("RealtimeManager & TabCoordinator — تنسيق التبويبات ا�
     });
     (globalThis as any).EventSource = esSpy;
 
-    const locationState = { pathname: "/login/", hostname: "srv1548487.hstgr.cloud" };
+    const locationState = { pathname: "/login/", hostname: "erp.alarabiya.online" };
     (globalThis as any).window = { location: locationState };
 
     try {

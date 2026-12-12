@@ -269,6 +269,9 @@ describe("عقد تصريح بيئة PM2 لعامل الويب", () => {
       "DISABLE_LEGACY_SESSIONS",
       "BARCODE_SECRET",
       "ALLOWED_ORIGINS",
+      "CLOUDFLARE_ACCESS_ENFORCE",
+      "CLOUDFLARE_ACCESS_TEAM_DOMAIN",
+      "CLOUDFLARE_ACCESS_AUD",
     ]) {
       expect(ecosystem, `${secKey} غير مُدرَج في ecosystem.config.cjs`).toContain(`"${secKey}"`);
     }

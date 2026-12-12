@@ -73,10 +73,11 @@ describe("M9 — الإنفاذ الخادميّ فعّال (TWO_FACTOR_ENFORCEM
     await expect(caller("admin", { totpEnabledAt: new Date() }).customers.list()).resolves.toBeDefined();
   });
 
-  it("cashier (دور غير مُلزَم) بلا 2FA ⇒ لا يُحجب بسبب 2FA", async () => {
-    // قد يُرفَض لسببٍ آخر (صلاحية وحدة) لكن ليس برسالة 2FA.
+  it("cashier و accountant بلا 2FA ⇒ يُحجبان أيضاً بعد توسيع الأدوار الملزمة، بينما user (غير مُلزَم) لا يُحجب بسبب 2FA", async () => {
+    await expect(caller("cashier").customers.list()).rejects.toThrow(TWO_FA_REQUIRED);
+    await expect(caller("accountant").customers.list()).rejects.toThrow(TWO_FA_REQUIRED);
     try {
-      await caller("cashier").customers.list();
+      await caller("user").customers.list();
     } catch (e: any) {
       expect(String(e?.message)).not.toMatch(TWO_FA_REQUIRED);
     }
@@ -117,8 +118,68 @@ describe("M9 — منطق twoFactorEnrollmentRequired", () => {
     expect(twoFactorEnrollmentRequired({ role: "manager", totpEnabledAt: new Date() })).toBe(false);
   });
 
-  it("مُفعَّل + cashier (غير مُلزَم) ⇒ false", () => {
+  it("مُفعَّل + cashier و accountant (أدوار مالية وتشغيلية ملزمة) بلا 2FA ⇒ true، بينما user ⇒ false", () => {
     enforce(true);
-    expect(twoFactorEnrollmentRequired({ role: "cashier", totpEnabledAt: null })).toBe(false);
+    expect(twoFactorEnrollmentRequired({ role: "cashier", totpEnabledAt: null })).toBe(true);
+    expect(twoFactorEnrollmentRequired({ role: "accountant", totpEnabledAt: null })).toBe(true);
+    expect(twoFactorEnrollmentRequired({ role: "courier", totpEnabledAt: null })).toBe(true);
+    expect(twoFactorEnrollmentRequired({ role: "user", totpEnabledAt: null })).toBe(false);
+  });
+
+  it("منع تعطيل 2FA ذاتياً للأدوار الملزمة عند تفعيل TWO_FACTOR_ENFORCEMENT، وإلزام Turnstile على auth.login و recruitment.submit و uploadCustomizationAsset عند STOREFRONT_TURNSTILE_ENABLED=1", async () => {
+    enforce(true);
+    await db().insert(s.users).values({
+      id: 77,
+      openId: "local_cashier_2fa",
+      name: "كاشير مفعل",
+      email: "c2fa@test.local",
+      passwordHash: "dummy",
+      role: "cashier",
+      branchId: 1,
+      isActive: true,
+      totpEnabledAt: new Date(),
+    });
+    const enrolledCashier = appRouter.createCaller({
+      req: { headers: {} },
+      res: { cookie() {}, clearCookie() {} },
+      user: { id: 77, role: "cashier", branchId: 1, totpEnabledAt: new Date() },
+    } as any);
+    await expect(
+      enrolledCashier.auth.twoFactorDisable({ password: "Password1!", code: "123456" }),
+    ).rejects.toThrow(/لا يمكن تعطيل المصادقة الثنائية ذاتياً/);
+
+    const prevTurnstile = process.env.STOREFRONT_TURNSTILE_ENABLED;
+    process.env.STOREFRONT_TURNSTILE_ENABLED = "1";
+    try {
+      const anon = appRouter.createCaller({
+        req: { headers: {} },
+        res: { cookie() {}, clearCookie() {} },
+        user: null,
+      } as any);
+      await expect(
+        anon.auth.login({ email: "c2fa@test.local", password: "Password1!" }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      await expect(
+        anon.storefront.uploadCustomizationAsset({
+          kind: "LOGO",
+          mimeType: "image/png",
+          dataBase64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==",
+        }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      await expect(
+        anon.recruitment.submit({
+          name: "متقدم تجريبي",
+          phone: "+9647701234567",
+          birthDate: "1998-05-10",
+          residentialAddress: "بغداد — الكرادة",
+          degree: "بكالوريوس",
+          experience: "3 سنوات",
+          skills: "مبيعات وخدمة عملاء",
+        }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    } finally {
+      if (prevTurnstile === undefined) delete process.env.STOREFRONT_TURNSTILE_ENABLED;
+      else process.env.STOREFRONT_TURNSTILE_ENABLED = prevTurnstile;
+    }
   });
 });

@@ -13,6 +13,7 @@ import {
 import Decimal from "decimal.js";
 import { D } from "@/lib/money";
 import { paymentMethodProse } from "@shared/terms";
+import { publicVerificationOrigin } from "@/lib/siteHosts";
 import { fmtDate } from "../date";
 import { paymentMethodLabel } from "../paymentMethod";
 import { fmt } from "./brand";
@@ -1103,7 +1104,9 @@ export function buildPosDeliveryShippingLabelData(
   const creditDueD = D(collection.creditDue);
   const courierFee = D(collection.feeDue);
   const orderNum = rec.consignmentNumber || rec.invoiceNumber;
-  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const origin = publicVerificationOrigin(
+    typeof window !== "undefined" ? window.location.origin : "",
+  );
   const signedPayload = rec.qrPayload?.trim();
   const waivedShipping =
     rec.promoSummary?.waivedDeliveryAmount ??

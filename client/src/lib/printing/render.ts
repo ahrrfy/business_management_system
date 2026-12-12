@@ -1,4 +1,5 @@
 import { imageDataToRaster, type Raster } from "./escpos";
+import { publicVerificationOrigin } from "../siteHosts";
 import { code128Svg } from "./barcode";
 import { qrCodeSvg, qrCodeDataUrl } from "./qr";
 import type { BarcodeSet } from "@shared/barcodeTypes";
@@ -41,7 +42,9 @@ const htmlLines = (s: unknown): string =>
 export function resolveQrUrl(payload: string): string {
   if (!payload) return "";
   if (payload.startsWith("http://") || payload.startsWith("https://")) return payload;
-  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const origin = publicVerificationOrigin(
+    typeof window !== "undefined" ? window.location.origin : "",
+  );
   if (payload.startsWith("/")) {
     return origin ? `${origin}${payload}` : payload;
   }

@@ -10,6 +10,7 @@
  * إدخال يدوي، Poka-Yoke). كلّه أسود على أبيض بخطوطٍ ثقيلة وحدودٍ سميكة (آمنٌ للطباعة الحرارية).
  */
 import { GOVERNORATES, governorateById } from "@shared/governorates";
+import { publicVerificationOrigin } from "../siteHosts";
 import { fmtDate as formatDate } from "../date";
 import { D, moneyInput, round2 } from "../money";
 import { code128Svg } from "./barcode";
@@ -84,7 +85,7 @@ export function resolveShippingLabelQrTarget(
   }
   if (o.qrUrl?.trim()) return o.qrUrl.trim();
   const orderNumber = o.orderNumber.trim();
-  const verificationOrigin = origin.trim().replace(/\/+$/, "");
+  const verificationOrigin = publicVerificationOrigin(origin);
   // مسار التحقق يدعم مراجع الطلبات والفواتير وأوامر الشغل والشراء.
   // أرقام الإرساليات CN تبقى Code128 ما لم يصل رابط QR صريح أو خريطة.
   if (

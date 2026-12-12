@@ -118,6 +118,24 @@ export function getPublicStorefrontTurnstileSettings(
   };
 }
 
+export function isAuthLoginTurnstileRequired(
+  req: { hostname?: string; headers?: Record<string, unknown> } | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  if (env.AUTH_TURNSTILE_ENABLED === "1") return true;
+  if (env.STOREFRONT_TURNSTILE_ENABLED !== "1") return false;
+  if (env.CLOUDFLARE_ACCESS_ENFORCE === "1") return true;
+  const rawHeaderHost = req?.headers?.host;
+  const headerHost =
+    typeof rawHeaderHost === "string"
+      ? rawHeaderHost.split(",", 1)[0].trim().split(":", 1)[0].trim().toLowerCase()
+      : "";
+  const reqHost = (req?.hostname?.trim().toLowerCase() || headerHost);
+  if (!reqHost) return true;
+  const configured = readExactHostnames(env.STOREFRONT_TURNSTILE_HOSTNAMES);
+  return Boolean(configured?.includes(reqHost));
+}
+
 interface SiteverifyResponse {
   success?: boolean;
   action?: string;

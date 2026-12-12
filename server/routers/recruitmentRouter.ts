@@ -29,6 +29,8 @@ import {
   companyBranchScope,
   resolveTargetBranch,
 } from "../services/companyBranchScope";
+import { STOREFRONT_TURNSTILE_TOKEN_MAX_LENGTH } from "@shared/storefrontTurnstile";
+import { verifyStorefrontTurnstile } from "../services/storefrontTurnstile";
 
 const hrRead = protectedProcedure.use(requireModule("hr", "READ"));
 const hrWrite = protectedProcedure.use(requireModule("hr", "FULL"));
@@ -411,14 +413,30 @@ export const recruitmentRouter = router({
    * إن مرّر vacancyId صالحاً، يُربَط المتقدّم بالوظيفة ويؤخذ العنوان من سجلّها (الخدمة).
    */
   submit: publicProcedure
-    .input(z.object(publicApplicantFields).strict())
-    .mutation(({ input }) =>
-      svc.createApplicant({
-        ...input,
+    .input(
+      z
+        .object({
+          ...publicApplicantFields,
+          turnstileToken: z
+            .string()
+            .trim()
+            .min(1)
+            .max(STOREFRONT_TURNSTILE_TOKEN_MAX_LENGTH)
+            .nullish(),
+        })
+        .strict(),
+    )
+    .mutation(async ({ input }) => {
+      const { turnstileToken, ...applicantInput } = input;
+      await verifyStorefrontTurnstile(turnstileToken, {
+        allowWhenOrderingDisabled: true,
+      });
+      return svc.createApplicant({
+        ...applicantInput,
         source: "external",
         stage: "new",
-      } as svc.ApplicantInput),
-    ),
+      } as svc.ApplicantInput);
+    }),
 
   /* ===================== الوظائف الشاغرة ===================== */
 

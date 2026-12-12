@@ -329,7 +329,7 @@ describe("ث٩ — التعديل الجزئيّ لا يمسح ما لم يُر�
     await db()
       .update(s.hrFingerprintDevices)
       .set({
-        serverHost: "hr.alarabiya.online",
+        serverHost: "alroya-erp.local",
         serverPort: 7788,
         usersCount: 63,
         recordsCount: 37206,
@@ -342,7 +342,7 @@ describe("ث٩ — التعديل الجزئيّ لا يمسح ما لم يُر�
 
     const row = await deviceRow();
     expect(row.name).toBe("البصمة — المدخل");
-    expect(row.serverHost).toBe("hr.alarabiya.online");
+    expect(row.serverHost).toBe("alroya-erp.local");
     expect(row.serverPort).toBe(7788);
     expect(row.usersCount).toBe(63);
     expect(row.recordsCount).toBe(37206);

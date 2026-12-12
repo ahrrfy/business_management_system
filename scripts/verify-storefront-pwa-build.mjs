@@ -134,6 +134,7 @@ export function assertStorefrontPrecacheClosure({ manifest, swSource }) {
           "src/pages/LegalDocument.tsx",
           "src/pages/JobApply.tsx",
           "src/pages/ShelfPriceLookup.tsx",
+          "src/pages/VerifyDocument.tsx",
         ].includes(source)
       );
     })

@@ -2,11 +2,6 @@ import type { NextFunction, Request, Response } from "express";
 import { webRuntimeRole } from "../lib/clusterRole";
 
 const PUBLIC_HOSTS = new Set(["alarabiya.online", "www.alarabiya.online"]);
-
-// أُغلقت نقاط إدارة 2FA والجلسات الإدارية على النطاق العام (EDGE-04) مع إبقاء الحد الأدنى المتوافق مع عقد /login و/account.
-const PUBLIC_AUTH = new Set([
-  "me", "resetPasswordWithToken", "login", "twoFactorVerify", "changePassword",
-]);
 const PUBLIC_RECRUITMENT = new Set(["submit", "openVacancies"]);
 
 function extractHostname(host: string | undefined): string {
@@ -68,7 +63,8 @@ export function isPublicStorefrontProcedure(procedure: string): boolean {
   // `courier.*` و`push.*` أُزيلا من الدومين العام: تطبيق المناديب (TWA) حُذف ولا جهاز ميداني يستعمله،
   // وإشعارات الموظفين للـERP الداخلي وحده (إشعارات العملاء عبر storefront.registerPushDevice).
   if (namespace === "storefront") return true;
-  if (namespace === "auth") return PUBLIC_AUTH.has(operation);
+  // بوابة التحقق الرقمي من المستندات والفواتير (/verify) عامة على alarabiya.online؛ بينما auth.* محصورة بنطاق الموظفين erp.alarabiya.online خلف Cloudflare Access.
+  if (namespace === "barcode") return operation === "verify";
   // استمارة التوظيف العامة تحتاج أسماء الفروع النشطة ومعرّفاتها فقط، دون بقية عمليات الكشك.
   if (namespace === "kiosk") return operation === "publicBranches";
   return namespace === "recruitment" && PUBLIC_RECRUITMENT.has(operation);

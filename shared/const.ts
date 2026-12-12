@@ -33,11 +33,22 @@ export const UNAUTHED_ERR_MSG = "Please login (10001)";
 export const NOT_ADMIN_ERR_MSG = "You do not have required permission (10002)";
 
 /**
- * أدوارٌ يُلزَم أصحابها بتفعيل المصادقة الثنائية (2FA) قبل استعمال النظام (قرار المالك ٢٣/٧).
- * الإلزام «فشلٌ آمن»: يُطبَّق فقط إذا كان تشفير 2FA مضبوطاً على الخادم (isCryptoReady) — وإلّا لا إلزام
- * (لئلّا يُقفَل حسابٌ عالي الصلاحية على خادمٍ بلا مفتاح تشفير). الكاشير/البقية اختياريّ كما كان.
+ * أدوارٌ يُلزَم أصحابها بتفعيل المصادقة الثنائية (2FA) قبل استعمال النظام (توسيع المرحلة 4ج ليشمل
+ * جميع الأدوار الإدارية والمالية والتشغيلية؛ الدور العام المقيد `user` وحده خارج الإلزام).
+ * الإلزام «فشلٌ آمن»: يُطبَّق فقط إذا كان تشفير 2FA مضبوطاً على الخادم (isCryptoReady).
  */
-export const TWO_FACTOR_REQUIRED_ROLES: readonly string[] = ["admin", "manager"];
+export const TWO_FACTOR_REQUIRED_ROLES: readonly string[] = [
+  "admin",
+  "manager",
+  "accountant",
+  "cashier",
+  "warehouse",
+  "purchasing",
+  "print_operator",
+  "sales_rep",
+  "auditor",
+  "courier",
+];
 
 /**
  * اسم المستخدم — معرّف دخول بديل للبريد الإلكتروني (المالك يطلب «اما بريد او اسم مستخدم»).

@@ -47,6 +47,9 @@ export const INTERNAL_PROXY_SECRET_PATTERN = /^[a-f0-9]{64}$/iu;
 export const NGINX_TLS_DEPENDENCIES = Object.freeze([
   "/etc/letsencrypt/options-ssl-nginx.conf",
   "/etc/letsencrypt/ssl-dhparams.pem",
+  "/etc/nginx/certs/alarabiya-zone-origin-pull-ca.pem",
+  "/etc/letsencrypt/live/erp.alarabiya.online/fullchain.pem",
+  "/etc/letsencrypt/live/erp.alarabiya.online/privkey.pem",
   "/etc/letsencrypt/live/srv1548487.hstgr.cloud/fullchain.pem",
   "/etc/letsencrypt/live/srv1548487.hstgr.cloud/privkey.pem",
   "/etc/letsencrypt/live/alarabiya.online/fullchain.pem",
@@ -202,7 +205,15 @@ export function verifyRenderedNginxTopology(rendered, options = {}) {
   const nginxRoot = path.resolve(options.nginxRoot ?? "/etc/nginx");
   const expectedFiles = new Map([
     [
+      "erp.alarabiya.online",
+      path.join(nginxRoot, "sites-enabled", "alroya-erp"),
+    ],
+    [
       "srv1548487.hstgr.cloud",
+      path.join(nginxRoot, "sites-enabled", "alroya-erp"),
+    ],
+    [
+      "hr.alarabiya.online",
       path.join(nginxRoot, "sites-enabled", "alroya-erp"),
     ],
     [
@@ -214,6 +225,7 @@ export function verifyRenderedNginxTopology(rendered, options = {}) {
       path.join(nginxRoot, "sites-enabled", "alroya-public"),
     ],
   ]);
+  const managedFiles = new Set(expectedFiles.values());
   const occurrences = new Map(
     [...expectedFiles.keys()].map((host) => [host, []]),
   );
@@ -230,14 +242,18 @@ export function verifyRenderedNginxTopology(rendered, options = {}) {
     );
     if (!directive) continue;
     const tokens = directive[1].trim().toLowerCase().split(/\s+/u);
+    const hasWildcardOrRegex = tokens.some(
+      (token) => token.includes("*") || token.startsWith("~") || token.startsWith("."),
+    );
     const normalizedDirective = directive[1]
       .toLowerCase()
       .replaceAll("\\.", ".");
     for (const [host, expectedFile] of expectedFiles) {
-      if (
-        tokens.includes(host) ||
-        (currentFile !== expectedFile && normalizedDirective.includes(host))
-      ) {
+      const foreignOverlap =
+        currentFile !== expectedFile &&
+        (!managedFiles.has(currentFile) || hasWildcardOrRegex) &&
+        normalizedDirective.includes(host);
+      if (tokens.includes(host) || foreignOverlap) {
         occurrences.get(host).push(currentFile);
       }
     }

@@ -35,15 +35,84 @@ const TRUSTED_NODE_PATH = "/usr/bin/node";
 const OPERATION_LOCK_PATH = "/run/erp-nginx-contract.operation.lock";
 const PROXY_SECRET_EXAMPLE_RELATIVE_PATH =
   "deploy/nginx-proxy-secret.conf.example";
+export const CLOUDFLARE_ACCESS_SERVICE_TOKEN_PATH =
+  "/etc/erp/cloudflare-access-service-token.env";
+const ACCESS_ORIGIN_HOST = "erp.alarabiya.online";
+
+export function readCloudflareAccessServiceToken(
+  filePath = CLOUDFLARE_ACCESS_SERVICE_TOKEN_PATH,
+) {
+  if (!fs.existsSync(filePath)) return null;
+  const descriptor = fs.openSync(
+    filePath,
+    fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0),
+  );
+  let content;
+  try {
+    const stat = fs.fstatSync(descriptor);
+    if (
+      !stat.isFile() ||
+      stat.isSymbolicLink() ||
+      stat.size > 64 * 1024 ||
+      (process.platform !== "win32" && (stat.mode & 0o077) !== 0)
+    ) {
+      throw new Error("NGINX_ACCESS_SERVICE_TOKEN_FILE_INVALID");
+    }
+    content = fs.readFileSync(descriptor, "utf8");
+  } finally {
+    fs.closeSync(descriptor);
+  }
+  const values = new Map();
+  for (const rawLine of content.split(/\r?\n/u)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    const match =
+      /^(?:export\s+)?(CF_ACCESS_CLIENT_ID|CF_ACCESS_CLIENT_SECRET)\s*=\s*(.*)$/u.exec(
+        line,
+      );
+    if (!match) continue;
+    let val = match[2].trim();
+    if (
+      (val.startsWith('"') && val.endsWith('"')) ||
+      (val.startsWith("'") && val.endsWith("'"))
+    ) {
+      val = val.slice(1, -1);
+    }
+    values.set(match[1], val);
+  }
+  const clientId = values.get("CF_ACCESS_CLIENT_ID")?.trim() ?? "";
+  const clientSecret = values.get("CF_ACCESS_CLIENT_SECRET")?.trim() ?? "";
+  if (!clientId || !clientSecret) {
+    throw new Error("NGINX_ACCESS_SERVICE_TOKEN_CONTENT_INVALID");
+  }
+  return Object.freeze({ clientId, clientSecret });
+}
+
 function createExternalHealthScript(origins) {
   return String.raw`
+const chunks = [];
+for await (const chunk of process.stdin) chunks.push(chunk);
+const rawInput = Buffer.concat(chunks).toString("utf8").trim();
+const access = rawInput ? JSON.parse(rawInput) : null;
 const origins = ${JSON.stringify(origins)};
 for (const origin of origins) {
   let healthy = false;
+  const host = new URL(origin).hostname.toLowerCase();
+  const extraHeaders =
+    access?.clientId && access?.clientSecret && host === ${JSON.stringify(ACCESS_ORIGIN_HOST)}
+      ? {
+          "CF-Access-Client-Id": access.clientId,
+          "CF-Access-Client-Secret": access.clientSecret,
+        }
+      : {};
   for (let attempt = 0; attempt < 6; attempt++) {
     try {
       const response = await fetch(origin + "/healthz", {
-        headers: { Accept: "application/json", "User-Agent": "Alroya-Nginx-Contract-Smoke/1.0" },
+        headers: {
+          Accept: "application/json",
+          "User-Agent": "Alroya-Nginx-Contract-Smoke/1.0",
+          ...extraHeaders,
+        },
         redirect: "error",
         signal: AbortSignal.timeout(5000),
       });
@@ -62,11 +131,11 @@ for (const origin of origins) {
 }
 
 const NGINX_EXTERNAL_HEALTH_SCRIPT = createExternalHealthScript([
-  "https://srv1548487.hstgr.cloud",
+  "https://erp.alarabiya.online",
   "https://alarabiya.online",
 ]);
 const NGINX_ROLLBACK_HEALTH_SCRIPT = createExternalHealthScript([
-  "https://srv1548487.hstgr.cloud",
+  "https://erp.alarabiya.online",
 ]);
 const ROTATION_JOURNAL_NAME = "proxy-secret-rotation.pending.json";
 const ORIGIN_SECRET_CANARY_SCRIPT = String.raw`
@@ -111,11 +180,19 @@ const LOGGER_REDACTION_FETCH_SCRIPT = String.raw`
 const chunks = [];
 for await (const chunk of process.stdin) chunks.push(chunk);
 const input = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+const accessHeaders =
+  input.access?.clientId && input.access?.clientSecret
+    ? {
+        "CF-Access-Client-Id": input.access.clientId,
+        "CF-Access-Client-Secret": input.access.clientSecret,
+      }
+    : {};
 const response = await fetch(input.origin + "/healthz?probe=" + encodeURIComponent(input.marker), {
   headers: {
     Accept: "application/json",
     Authorization: "Bearer " + input.bearer,
     "User-Agent": "Alroya-Logger-Redaction-Probe/1.0",
+    ...accessHeaders,
   },
   redirect: "error",
   signal: AbortSignal.timeout(5000),
@@ -124,7 +201,7 @@ const payload = await response.json();
 if (!response.ok || payload?.ok !== true) throw new Error("LOGGER_REDACTION_HEALTH_FAILED");
 await new Promise((resolve) => setTimeout(resolve, 250));
 `;
-const LOGGER_REDACTION_ORIGIN = "https://srv1548487.hstgr.cloud";
+const LOGGER_REDACTION_ORIGIN = "https://erp.alarabiya.online";
 const LOGGER_REDACTION_MAX_APPEND = 2 * 1024 * 1024;
 const APP_ENV_OWNER_HELPER_SCRIPT = String.raw`
 import fs from "node:fs";
@@ -581,6 +658,7 @@ function runLoggerRedactionGate(projectRoot, secrets) {
     }
     const marker = `lrp-${randomBytes(16).toString("hex")}`;
     const bearer = randomBytes(32).toString("hex");
+    const access = readCloudflareAccessServiceToken();
     execFileSync(
       process.execPath,
       ["--input-type=module", "-e", LOGGER_REDACTION_FETCH_SCRIPT],
@@ -590,6 +668,7 @@ function runLoggerRedactionGate(projectRoot, secrets) {
           origin: LOGGER_REDACTION_ORIGIN,
           marker,
           bearer,
+          ...(access ? { access } : {}),
         }),
         stdio: ["pipe", "ignore", "ignore"],
         timeout: 15_000,
@@ -602,7 +681,7 @@ function runLoggerRedactionGate(projectRoot, secrets) {
       snapshot,
       marker,
       bearer,
-      secrets,
+      secrets: access ? [...secrets, access.clientSecret] : secrets,
     });
   } catch {
     throw installerError("NGINX_ROTATION_LOG_REDACTION_GATE_FAILED");
@@ -1833,13 +1912,16 @@ function recoverPendingInstall(contract, options) {
 }
 
 function defaultOperations(projectRoot) {
-  const externalHealth = (script) =>
-    execFileSync(process.execPath, ["--input-type=module", "-e", script], {
+  const externalHealth = (script) => {
+    const access = readCloudflareAccessServiceToken();
+    return execFileSync(process.execPath, ["--input-type=module", "-e", script], {
       cwd: projectRoot,
-      stdio: "inherit",
+      input: access ? JSON.stringify(access) : "",
+      stdio: ["pipe", "inherit", "inherit"],
       timeout: 60_000,
       env: runtimeEnvironment(),
     });
+  };
   return Object.freeze({
     staticCheck: (configuration) => {
       const errors = verifyNginxConfiguration(configuration);

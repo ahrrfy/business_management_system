@@ -1,13 +1,12 @@
 # حزمة تحصين المضيف المحلي والحافة السحابية (`S-01`, `S-04`, `W-01`, `C-01`)
 
-تحتوي هذه الحزمة على وحدات وسكربتات التنفيذ الجاهزة للتشغيل بصلاحية `sudo` لإغلاق ثغرات عزل الخدمات المحلية، قفل أسرار البيئة، ترقية البصمة المالية للمطابقة، وتفعيل `mTLS` الصارم على الخادم السحابي.
+تحتوي هذه الحزمة على وحدات وسكربتات التحصين للمضيف المحلي، بينما دُمج عقد `mTLS` وحماية `SNI/Host` للمستأجرين المشتركين وإغلاق الأبواب الجانبية رسمياً في قوالب `deploy/nginx-erp.conf` و`deploy/nginx-public.conf` المُدارة حصرياً عبر المثبت الجذري `/usr/local/libexec/erp/nginx/install-nginx-contract.mjs`.
 
 ## محتويات الحزمة
 - `alroya-lan-status.service`: وحدة `systemd` نظامية معزولة للمنفذ `:18992` (`User=alroya-proxy`, `ProtectSystem=strict`, `ProtectHome=yes`, `NoNewPrivileges=yes`).
 - `rolling_financial_checksum.py`: وحدة مطابقة البصمات المالية والمخزنية (`COUNT(*)`, `COALESCE(MAX(id),0)`, `SUM(...)`) للجداول الحقيقية (`invoices`, `receipts`, `accountingEntries`, `fulfillmentCharges`, `branchStock`, `inventoryMovements`).
 - `apply-local-host-hardening.sh`: سكربت التحصين المحلي المحروس مع لقطة تراجع تلقائية.
 - `fix-local-replica-applier-ddl.sh`: سكربت معالجة صلاحيات DDL المقصورة على `` `erp`.* `` لحساب `'alroya_applier'@'localhost'` واستئناف خيط `Replica_SQL` وترقية الإصدار المحلي المنتظر دون المساس بـ `RESET REPLICA` أو `super_read_only`.
-- `nginx-erp-mtls.snippet.conf` + `apply-cloud-edge-mtls.sh`: تفعيل `ssl_verify_client on` للأصل الإداري `srv1548487.hstgr.cloud` وشهادة `Custom Origin Pull CA` الخاصة بالنطاق لـ`nginx-public.conf`.
 
 ---
 
@@ -19,42 +18,25 @@ chmod +x apply-local-host-hardening.sh
 sudo ./apply-local-host-hardening.sh --apply
 ```
 
-### التحقق المحلي
-```bash
-systemctl status alroya-lan-status.service --no-pager
-stat -c '%U:%G %a %n' /srv/alroya/data/media/erp-runtime-v4/config/erp-runtime.env
-python3 -c "import sys; sys.path.insert(0, '/usr/local/libexec/alroya'); import rolling_financial_checksum as r; print(r.CRITICAL_FINANCIAL_TABLES)"
-sudo /usr/local/libexec/alroya/toshiba-smartctl-7.5 -l selftest /dev/disk/by-id/ata-TOSHIBA_DT01ACA100_X2U7BZDMS
-```
-
-### التراجع المحلي (`Rollback`)
-```bash
-sudo ./apply-local-host-hardening.sh --rollback /var/backups/alroya-host-hardening-<TIMESTAMP>
-```
-
 ---
 
-## ٢. التفعيل على الخادم السحابي (`Cloud VPS Edge mTLS`)
+## ٢. التفعيل على الخادم السحابي (`Cloud VPS Edge Contract & Custom AOP mTLS`)
 
-> **تنبيه تشغيلي:** ارفع شهادة `Custom Origin Pull` إلى منطقة النطاق في Cloudflare وفعّل `Authenticated Origin Pulls` قبل تشغيل السكربت لضمان عدم انقطاع الزيارات المشروعة عبر الحافة.
+> **العقد الرسمي الموحد:** أُلغيت السكربتات والمقتطفات اليدوية المنفصلة؛ يُطبَّق التحقق المتبادل `ssl_verify_client on;` بشهادة `/etc/nginx/certs/alarabiya-zone-origin-pull-ca.pem` وحارسا `$ssl_server_name != $host -> 421` و`$ssl_client_verify != SUCCESS -> 403` على كلٍّ من `erp.alarabiya.online` و`alarabiya.online` عبر عقد `Nginx` الذري:
 
 ```bash
-chmod +x apply-cloud-edge-mtls.sh
-sudo ./apply-cloud-edge-mtls.sh \
-  /etc/ssl/private/alroya-admin-origin-pull-ca.pem \
-  /etc/ssl/private/alarabiya-custom-origin-pull-ca.pem
+sudo install -o root -g root -m 0555 scripts/install-nginx-contract.mjs /usr/local/libexec/erp/nginx/install-nginx-contract.mjs
+sudo install -o root -g root -m 0444 scripts/nginx-contract.mjs /usr/local/libexec/erp/nginx/nginx-contract.mjs
+sudo install -o root -g root -m 0444 scripts/verify-nginx-abuse-controls.mjs /usr/local/libexec/erp/nginx/verify-nginx-abuse-controls.mjs
+sudo install -o root -g root -m 0444 deploy/nginx-release-manifest.json /usr/local/libexec/erp/nginx/nginx-release-manifest.json
+sudo /usr/bin/node /usr/local/libexec/erp/nginx/install-nginx-contract.mjs install
 ```
 
 ### التحقق السحابي
 ```bash
 sudo nginx -t
-# الاتصال المباشر إلى IP الأصل دون شهادة عميل صالحة يجب أن يُرفض بـ HTTP 400 / SSL alert:
-curl -sk -o /dev/null -w '%{http_code}\n' --resolve srv1548487.hstgr.cloud:443:127.0.0.1 https://srv1548487.hstgr.cloud/healthz
-```
-
-### التراجع السحابي (`Rollback`)
-```bash
-sudo ./apply-cloud-edge-mtls.sh --rollback /var/backups/alroya-cloud-mtls-<TIMESTAMP>
+# الاتصال المباشر إلى IP الأصل دون شهادة عميل Cloudflare صالحة يُرفض بـ 400/403، ومحاولة التلاعب بـ SNI تعيد 421/403:
+curl -sk -o /dev/null -w '%{http_code}\n' --resolve erp.alarabiya.online:443:127.0.0.1 https://erp.alarabiya.online/healthz
 ```
 
 ---

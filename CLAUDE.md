@@ -24,7 +24,7 @@ client/src/pages (٢٦٥ صفحة، wouter + TanStack Query)
 ```
 
 - **قاعدة الطبقات:** الراوتر بلا منطق أعمال، والخدمة **لا تقرأ `ctx`** — تستقبل `Actor { userId, branchId, role }` (`server/services/tx.ts`). كسرُ هذا يُعمي حرّاس الصلاحيات ويجعل الخدمة غير قابلة لإعادة الاستعمال من قناةٍ أخرى (أوفلاين/أندرويد/استيراد).
-- **مفردات التفويض = `server/trpc.ts`** (١١٤ إجراءً مُصدَّراً جاهزاً): **لا تكتب فحص صلاحيةٍ جديداً — اختر الإجراء المناسب.** الاصطلاح `query ⇒ READ` و`mutation ⇒ FULL`؛ `moduleProcedure(roles, moduleKey, level)` = بوّابة وحدة + إلزام فرعٍ مُسنَد؛ و`branchScopedProcedure` يحقن `scopedBranchId` (عزل الفرع) و`scopedOwnerId` (عزل سجلّات الموظف: يرى ما أنشأه فقط). الخريطة المشتركة مع الواجهة في `shared/permissions.ts` — والإنفاذ النهائيّ **خادميّ دائماً**.
+- **مفردات التفويض = `server/trpc.ts`** (١١٥ إجراءً مُصدَّراً جاهزاً): **لا تكتب فحص صلاحيةٍ جديداً — اختر الإجراء المناسب.** الاصطلاح `query ⇒ READ` و`mutation ⇒ FULL`؛ `moduleProcedure(roles, moduleKey, level)` = بوّابة وحدة + إلزام فرعٍ مُسنَد؛ و`branchScopedProcedure` يحقن `scopedBranchId` (عزل الفرع) و`scopedOwnerId` (عزل سجلّات الموظف: يرى ما أنشأه فقط). الخريطة المشتركة مع الواجهة في `shared/permissions.ts` — والإنفاذ النهائيّ **خادميّ دائماً**.
 - **المسارات المختصرة:** `@/*` ⇐ `client/src/*` و`@shared/*` ⇐ `shared/*` (مضبوطة في `tsconfig.json` + `vite.config.ts` + كلا ملفَّي vitest).
 
 ## ٣. التشغيل (Windows + PowerShell)
@@ -40,8 +40,8 @@ pnpm dev                          # http://localhost:3000
 pnpm check                        # فحص الأنواع (tsc --noEmit)
 pnpm check:guards                 # حزمة الحرّاس (٤٩ حارساً) — بوّابة ما قبل الدفع (§٣.١)
 pnpm test:db:init                 # تهيئة قاعدة اختبار هذه الشجرة طازجةً (بعد تغيّر المخطط)
-pnpm test                         # الحزمة الكاملة (vitest، TZ=UTC، ١٦٥٩ ملف اختبار)
-pnpm test:unit                    # ٩٠٩ ملف منطقيّ بلا قاعدة — ثوانٍ، للتكرار السريع
+pnpm test                         # الحزمة الكاملة (vitest، TZ=UTC، ١٦٦٠ ملف اختبار)
+pnpm test:unit                    # ٩١٠ ملف منطقيّ بلا قاعدة — ثوانٍ، للتكرار السريع
 pnpm build && pnpm start          # بناء الإنتاج (vite + esbuild) ثم تشغيله من dist/
 pnpm format                       # prettier — ⚠️ **بلا نطاق**: يُعيد تنسيق المستودع كلّه (~٢٥٩٦ ملفاً)
                                   #   فينتفخ فرقُك ويصير مغناطيسَ تعارض. `pre-commit` لا يستدعيه أصلاً.
@@ -141,7 +141,7 @@ pnpm exec cross-env TZ=UTC vitest run server/services/__tests__/sale.test.ts -t 
 3. **الدمج والنشر الآلي (Automated Merge & Deploy):**
    - بعد اجتياز جميع الفحوصات بنجاح تام وتحولها للأخضر، يتم دمج الفرع مع `main` وتنفيذ إجراءات النشر المعتمدة.
 
-## ٥. اتفاقيات الكود (مُلزمة — يحرسها ١٦٥٩ ملف اختبار + حرّاس §٣.١)
+## ٥. اتفاقيات الكود (مُلزمة — يحرسها ١٦٦٠ ملف اختبار + حرّاس §٣.١)
 - **الذرّية:** كل عملية أعمال داخل `withTx(tx => …)` (server/services/tx.ts)؛ أي throw ⇒ ROLLBACK كامل.
 - **المخزون:** بالوحدة الأساس `decimal(15,4)` لكل (variant × branch) في `branchStock`؛ مواد الوصفات تقبل الكسر حتى أربع منازل بلا تقريب، وحساب الكميات عبر `shared/quantity.ts` وDecimal. كل تغيير عبر `inventoryService.applyMovement` (حركة + رصيد تحت قفل `.for("update")`). كمية المنتج النهائي المباعة تبقى صحيحة بالأساس؛ التحويل الكسري متاح فقط في سياق المواد الصريح. يربط `drizzle/quantityColumn.ts` التخزين النصي العشري بعقود القراءة الرقمية المتحققة.
 - **الأموال:** كلها عبر `decimal.js` + `money.ts` (round2 HALF_UP، toDbMoney نصاً). **ممنوع** `parseFloat`/`Number` على الأموال.
@@ -158,7 +158,7 @@ pnpm exec cross-env TZ=UTC vitest run server/services/__tests__/sale.test.ts -t 
 
 > **سجلّ الحملات المنتهية** (كل ما كان في هذا القسم: الأمانة، الأوفلاين، العمولات، واتساب، الافتتاح التدريجي، SOD، الأداء… ) نُقل **كما هو بلا حذف** إلى [`docs/campaign-log.md`](docs/campaign-log.md) — يُقرأ عند الحاجة لا في كل جلسة. هنا **الحالة الحيّة والقيود السارية** وحدها.
 
-**🚀 الإنتاج:** `https://srv1548487.hstgr.cloud` على Hostinger VPS **مشترك** (⛔ سراج وأودو خطّ أحمر — لا يُلمسان؛ لا reboot/ufw/توقيت بلا موافقة المالك). MySQL حاوية على `127.0.0.1:3307` محجوبة عن الإنترنت + PM2 تحت مستخدم `deploy` (`pm2-deploy.service`، الويب cluster) + nginx/TLS/HSTS + نسخ ليليّ مشفَّر gpg + سحب يوميّ لجهاز المتجر (`backup:pull-vps`). **التحديث بأمر واحد: `pnpm prod:deploy`** — سكربت ذرّيّ (`git pull --ff-only` → `install --frozen-lockfile` → `db:backup` → `db:migrate:safe` → `db:verify` → `build` → `pm2 reload`) يتوقّف عند أوّل فشل بلا مسّ الخادم القديم. التفصيل: [`docs/deployment-vps.md`](docs/deployment-vps.md).
+**🚀 الإنتاج:** `https://erp.alarabiya.online` (للإدارة والموظفين خلف بوابة `Cloudflare Zero Trust Access` + `Custom AOP mTLS`) و`https://alarabiya.online` (للمتجر العام وبوابة التحقق `/verify`) على Hostinger VPS **مشترك** (⛔ سراج وأودو خطّ أحمر — لا يُلمسان؛ لا reboot/ufw/توقيت بلا موافقة المالك). MySQL حاوية على `127.0.0.1:3307` محجوبة عن الإنترنت + PM2 تحت مستخدم `deploy` (`pm2-deploy.service`، الويب cluster) + nginx/TLS/HSTS/mTLS + نسخ ليليّ مشفَّر gpg + سحب يوميّ لجهاز المتجر (`backup:pull-vps`). **التحديث بأمر واحد: `pnpm prod:deploy`** — سكربت ذرّيّ (`git pull --ff-only` → `install --frozen-lockfile` → `db:backup` → `db:migrate:safe` → `db:verify` → `build` → `pm2 reload`) يتوقّف عند أوّل فشل بلا مسّ الخادم القديم. التفصيل: [`docs/deployment-vps.md`](docs/deployment-vps.md).
 
 **🧭 حوكمة العمليات والنقد اليومي (١/٩/٢٦، PR #923، هجرات الشريحة 0296-0317):** أصبحت طلبات الخدمة/المطبعة وأوامر الشغل والمبيعات والمشتريات مساراتٍ محكومةً بدلاً من حالاتٍ نهائيةٍ عمياء: طلب/اعتماد/رفض/تعديل منضبط/إلغاء/عكس مع سببٍ وصلاحيةٍ وفصل مهام، وسجلّ تدقيقٍ ذريّ ذي بصمة دليلٍ غير قابلة للتبديل. المطابقة اليومية تحسب النقد المتوقع والمعدود فعلياً والفائض/العجز والنقد المحمول، وتمنع إقفال اليوم أو توريد الخزينة مع أيامٍ فائتةٍ أو فروقٍ غير معالجة؛ والتوريد يثبت ما دخل الخزينة حقيقةً ولا يخلط غير النقد بالدرج. أُضيفت أيضاً حوكمة موافقات التصميم وإعادة العمل والتسليم، التحصيلات الخارجية/الأقساط/COD/العمولات، ودورة الشراء من الطلب إلى الاستلام والمطابقة الثلاثية والمرتجع والسداد وإقفال الشهر. العرض والعمل متقيدان بدور المستخدم وفرعه، بينما يملك المدير مسارات التصحيح الموثقة لا محو التاريخ. رُقّيت `mysql2` إلى 3.23.1 ضمن الشريحة.
 
@@ -166,9 +166,9 @@ pnpm exec cross-env TZ=UTC vitest run server/services/__tests__/sale.test.ts -t 
 
 **🗃️ الهجرات:** ملفات SQL مولَّدة (`pnpm db:generate` محلياً) تُطبَّق عبر drizzle-orm migrator. ⛔ **لا رقمَ «آخر هجرة» هنا** — كان هذا السطر يقول `0220` بينما `main` عند `0238`، وهو نوع الادّعاء الذي يشيخ في ساعات ويُضلّل من يبني عليه. اشتقّ رقمك دائماً بـ§٧-٤ب: `git fetch origin main` + `SELECT MAX(created_at) FROM __drizzle_migrations` على الإنتاج + `pnpm check:migrations`. ⛔ ولا `db:push` عارياً على الإنتاج (حارس `db-push-guard.mjs`)، ولا `drizzle-kit migrate` (يفشل صامتاً).
 
-**📱 واجهة الويب وتغليف المتجر `TWA` (بلا تطبيقات هاتف أصلية):**
-- أُزيلت تطبيقات الهاتف (`expo/` و`android-native/`) نهائياً من الشيفرة لتخفيف الصيانة والتركيز على نظام الويب الأساسي ومتجر الويب التقدمي (`PWA`).
-- أُبقي على مشروع تغليف الويب الموثوق (`twa/` — Trusted Web Activity) ومسار التحقق `/.well-known/assetlinks.json` في `server/wellKnown.ts` وإشعارات `Web Push`.
+**🌐 واجهة الويب وتطبيق المتصفح التقدمي `Web PWA` (صفر تطبيقات هاتف أصلية أو أغلفة متاجر):**
+- أُزيلت جميع تطبيقات الهاتف الأصلية وأغلفتها (`expo/`, `android-native/`, `twa/`, `server/wellKnown.ts`, `MobileTurnstile.tsx`, وعامل `Expo Push`) جذرياً من الشيفرة.
+- يعمل النظام حصرياً عبر متصفح الويب وتطبيق الويب التقدمي للمتصفح (`VitePWA` / `manifest.webmanifest` / `sw.js`) مع إشعارات المتصفح القياسية للموظفين (`W3C VAPID Web Push`).
 
 
 **⚙️ وحدات مبنيّة كاملةً لكنها معطَّلة/مشروطة افتراضياً — لا تفترض أنها تعمل، ولا تحذفها ظنّاً أنها ميتة:**

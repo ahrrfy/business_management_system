@@ -87,7 +87,8 @@ export function isPublicStorefrontProcedure(path: string): boolean {
   return (
     path.startsWith("storefront.") ||
     path.startsWith("recruitment.") ||
-    path === "kiosk.publicBranches"
+    path === "kiosk.publicBranches" ||
+    path === "barcode.verify"
   );
 }
 

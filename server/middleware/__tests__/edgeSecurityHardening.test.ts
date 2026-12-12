@@ -111,9 +111,14 @@ describe("EDGE-03 & APP-04 — mixed batch isolation + login rate limiter", () =
   });
 });
 
-describe("EDGE-04 — public storefront host trims admin 2FA/session endpoints", () => {
-  it("blocks 2FA management and session revocation procedures on alarabiya.online", () => {
+describe("EDGE-04 — public storefront host blocks all staff auth/2FA/session endpoints", () => {
+  it("blocks all auth.* procedures on alarabiya.online while allowing barcode.verify", () => {
     for (const removed of [
+      "auth.me",
+      "auth.login",
+      "auth.twoFactorVerify",
+      "auth.changePassword",
+      "auth.resetPasswordWithToken",
       "auth.twoFactorStatus",
       "auth.twoFactorSetupStart",
       "auth.twoFactorSetupConfirm",
@@ -125,6 +130,7 @@ describe("EDGE-04 — public storefront host trims admin 2FA/session endpoints",
     ]) {
       expect(isPublicStorefrontProcedure(removed), removed).toBe(false);
     }
+    expect(isPublicStorefrontProcedure("barcode.verify")).toBe(true);
   });
 });
 

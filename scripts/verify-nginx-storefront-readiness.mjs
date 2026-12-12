@@ -6,8 +6,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const DEFAULT_ORIGINS = [
-  "https://srv1548487.hstgr.cloud",
   "https://alarabiya.online",
+  "https://www.alarabiya.online",
 ];
 
 function normalizeOrigin(raw) {

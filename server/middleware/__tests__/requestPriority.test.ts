@@ -11,7 +11,7 @@ import {
 } from "../requestPriority";
 
 const PUBLIC_HOST = "alarabiya.online";
-const ERP_HOST = "srv1548487.hstgr.cloud";
+const ERP_HOST = "erp.alarabiya.online";
 
 describe("trpcProceduresFromPath", () => {
   it("يفكّ الدفعة إلى أسماء إجراءات", () => {
@@ -56,11 +56,12 @@ describe("classifyRequestLane — الحارات الثلاث", () => {
     expect(classifyRequestLane("/api/trpc/courier.myDeliveries", PUBLIC_HOST)).toBe("normal");
     expect(classifyRequestLane("/api/trpc/auth.login", PUBLIC_HOST)).toBe("normal");
   });
-  it("مسارات الدخول المشتركة على الدومين العام normal، بينما مسار مندوب TWA القديم /my-deliveries صار storefront", () => {
+  it("مسارات الدخول والمندوب على الدومين العام تصنف storefront (تقدم قشرة التحويل لـ erp.alarabiya.online)، وعلى مضيف الشركة تبقى normal", () => {
     expect(classifyRequestLane("/my-deliveries", PUBLIC_HOST)).toBe("storefront");
-    expect(classifyRequestLane("/login", PUBLIC_HOST)).toBe("normal");
-    expect(classifyRequestLane("/account", PUBLIC_HOST)).toBe("normal");
-    expect(classifyRequestLane("/account/settings", PUBLIC_HOST)).toBe("normal");
+    expect(classifyRequestLane("/login", PUBLIC_HOST)).toBe("storefront");
+    expect(classifyRequestLane("/account", PUBLIC_HOST)).toBe("storefront");
+    expect(classifyRequestLane("/login", ERP_HOST)).toBe("normal");
+    expect(classifyRequestLane("/account", ERP_HOST)).toBe("normal");
   });
   it("مقدّمات الدفع الخارجي وبطاقة TELECOM داخل الحارة الحرجة (لا حماية للخاتمة وحدها)", () => {
     expect(classifyRequestLane("/api/trpc/sales.initiateExternalPayment", ERP_HOST)).toBe("critical");

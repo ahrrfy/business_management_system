@@ -20,7 +20,9 @@ import {
   onAuthSessionCacheInvalidate,
   onRolePolicyCacheInvalidate,
 } from "./auth/sessionCacheHooks";
+import { TWO_FACTOR_REQUIRED_ROLES } from "@shared/const";
 import { loadActiveCustomRole } from "./services/roleService";
+import { isCryptoReady } from "./services/cryptoService";
 
 const sessionCacheHooks = {
   isAuthSessionCacheEnabled,
@@ -59,6 +61,8 @@ export type AuthUser = User & {
   roleOperationPolicy?: OperationPolicy | null;
   /** Default courier profile keeps the historical one-screen delivery shell. */
   courierShellOnly?: boolean;
+  /** جلسة مقيدة بتفعيل المصادقة الثنائية فقط لحين استكمال الإعداد الأولي للأدوار الملزمة. */
+  twoFactorSetupRequired?: boolean;
 };
 
 export type TrpcContext = {
@@ -595,6 +599,19 @@ export async function createContext(
       normalizeOwnerAuthority(user);
     } else if (user) {
       await resolveCustomRole(user);
+    }
+    if (user) {
+      const rawEnf = process.env.TWO_FACTOR_ENFORCEMENT?.trim().toLowerCase();
+      const enforced =
+        rawEnf === "off" || rawEnf === "0" || rawEnf === "false"
+          ? false
+          : rawEnf === "on" || rawEnf === "1" || rawEnf === "true"
+            ? true
+            : isCryptoReady();
+      user.twoFactorSetupRequired =
+        enforced &&
+        TWO_FACTOR_REQUIRED_ROLES.includes(user.role) &&
+        (!isCryptoReady() || !user.totpEnabledAt);
     }
   } catch {
     user = null;

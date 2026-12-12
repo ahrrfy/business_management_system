@@ -708,7 +708,7 @@ describe("createStoreOrderAlertCoordinator — multi-station failover", () => {
 
 describe("Global Store Order Auto-Print — route coverage & root architecture", () => {
   it("enables auto-print on POS (all modes), reception, print-studio, dashboard, and internal hubs while blocking public/CFD/kiosk routes", () => {
-    const internalHost = "srv1548487.hstgr.cloud";
+    const internalHost = "erp.alarabiya.online";
     const devHost = "localhost";
     const publicHost = "alarabiya.online";
 

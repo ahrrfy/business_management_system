@@ -345,6 +345,7 @@ test("production dist/public CSS assets stay strictly under 300,000 bytes and pr
     "pages/LegalDocument.tsx",
     "pages/JobApply.tsx",
     "pages/ShelfPriceLookup.tsx",
+    "pages/VerifyDocument.tsx",
   ].map((p) => path.join(clientSrc, p));
 
   const excludedSpecs = new Set([

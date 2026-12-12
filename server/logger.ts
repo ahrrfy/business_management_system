@@ -14,6 +14,7 @@ const sensitiveKeySuffixes = Object.freeze([
   "passphrase",
   "token",
   "jwt",
+  "jwtassertion",
   "secret",
   "secretprevious",
   "apikey",

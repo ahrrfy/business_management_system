@@ -63,9 +63,9 @@ export const CRITICAL_CASHIER_PROCEDURES: ReadonlySet<string> = new Set([
 
 /**
  * مسارات الدخول المشتركة على الدومين العام (مرآة SHARED_PATHS في
- * client/src/lib/siteHosts.ts بعد إزالة مسار مندوب TWA القديم /my-deliveries).
+ * client/src/lib/siteHosts.ts — فارغة بعد حصر جميع مسارات الموظفين والدخول بنطاق erp.alarabiya.online).
  */
-const SHARED_STAFF_PATHS = ["/login", "/account"] as const;
+const SHARED_STAFF_PATHS: readonly string[] = [];
 
 function isSharedStaffPath(path: string): boolean {
   return SHARED_STAFF_PATHS.some((p) => path === p || path.startsWith(`${p}/`));

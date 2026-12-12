@@ -18,7 +18,7 @@ import {
 (globalThis as { React?: typeof React }).React = React;
 
 const PUBLIC_HOST = "alarabiya.online";
-const INTERNAL_HOST = "srv1548487.hstgr.cloud";
+const INTERNAL_HOST = "erp.alarabiya.online";
 const originalWindowDescriptor = Object.getOwnPropertyDescriptor(
   globalThis,
   "window",
@@ -77,6 +77,8 @@ describe("BootstrapApp public/ERP shell isolation", () => {
     expect(isStandalonePublicRoute("/legal/delete-account")).toBe(true);
     expect(isStandalonePublicRoute("/shelf-lookup?branch=1")).toBe(true);
     expect(isStandalonePublicRoute("/price-check")).toBe(true);
+    expect(isStandalonePublicRoute("/verify")).toBe(true);
+    expect(isStandalonePublicRoute("/verify/INV-10023")).toBe(true);
 
     expect(isStandalonePublicRoute("")).toBe(false);
     expect(isStandalonePublicRoute("/")).toBe(false);

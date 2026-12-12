@@ -21,7 +21,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { trpc } from "@/lib/trpc";
-import { TurnstileWidget } from "@/components/storefront/TurnstileWidget";
+import { TurnstileWidget } from "./TurnstileWidget";
 import {
   MAX_CUSTOMIZATION_ASSET_BYTES,
   estimateBase64ByteLength,
@@ -63,6 +63,7 @@ interface StorefrontCustomizerStudioProps {
   }) => void;
   onUploadStateChange?: (state: CustomizationStudioUploadState) => void;
   onPendingApprovalChange?: (hasUnappliedStudioChanges: boolean) => void;
+  turnstileSiteKey?: string | null;
   className?: string;
 }
 
@@ -98,6 +99,7 @@ export function StorefrontCustomizerStudio({
   onAssetsChange,
   onUploadStateChange,
   onPendingApprovalChange,
+  turnstileSiteKey: turnstileSiteKeyProp,
   className = "",
 }: StorefrontCustomizerStudioProps) {
   const uploadAssetM = trpc.storefront.uploadCustomizationAsset.useMutation();
@@ -106,14 +108,62 @@ export function StorefrontCustomizerStudio({
       settings?: {
         useQuery?: (
           input: undefined,
-          opts: { staleTime: number },
+          opts: { staleTime: number; enabled?: boolean },
         ) => { data?: { turnstileSiteKey?: string | null } };
       };
     }
-  ).settings?.useQuery?.(undefined, { staleTime: 300_000 });
-  const turnstileSiteKey = settingsQ?.data?.turnstileSiteKey ?? null;
-  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  ).settings?.useQuery?.(undefined, {
+    staleTime: 5 * 60 * 1000,
+    enabled: turnstileSiteKeyProp === undefined,
+  });
+  const turnstileSiteKey =
+    turnstileSiteKeyProp !== undefined
+      ? turnstileSiteKeyProp
+      : (settingsQ?.data?.turnstileSiteKey ?? null);
   const [turnstileResetKey, setTurnstileResetKey] = useState(0);
+  const turnstileTokenRef = useRef<string | null>(null);
+  const tokenWaitersRef = useRef<Array<(token: string | null) => void>>([]);
+
+  const handleTurnstileTokenChange = useCallback((token: string | null) => {
+    turnstileTokenRef.current = token;
+    if (token && tokenWaitersRef.current.length > 0) {
+      const nextWaiter = tokenWaitersRef.current.shift();
+      nextWaiter?.(token);
+    }
+  }, []);
+
+  const consumeTurnstileToken = useCallback(async (): Promise<string | undefined> => {
+    if (!turnstileSiteKey) return undefined;
+    if (turnstileTokenRef.current) {
+      const readyToken = turnstileTokenRef.current;
+      turnstileTokenRef.current = null;
+      setTurnstileResetKey((k) => k + 1);
+      return readyToken;
+    }
+    const awaited = await new Promise<string | null>((resolve) => {
+      let settled = false;
+      const waiter = (token: string | null) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(token);
+      };
+      const timer = setTimeout(() => {
+        const idx = tokenWaitersRef.current.indexOf(waiter);
+        if (idx >= 0) tokenWaitersRef.current.splice(idx, 1);
+        waiter(null);
+      }, 8_000);
+      tokenWaitersRef.current.push(waiter);
+    });
+    if (!awaited) {
+      throw new Error("يرجى إكمال التحقق الأمني للمتابعة ثم المحاولة مجددا.");
+    }
+    if (turnstileTokenRef.current === awaited) {
+      turnstileTokenRef.current = null;
+    }
+    setTurnstileResetKey((k) => k + 1);
+    return awaited;
+  }, [turnstileSiteKey]);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const mountedRef = useRef(true);
   const uploadEpochRef = useRef(0);
@@ -144,6 +194,9 @@ export function StorefrontCustomizerStudio({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      while (tokenWaitersRef.current.length > 0) {
+        tokenWaitersRef.current.shift()?.(null);
+      }
     };
   }, []);
 
@@ -431,23 +484,14 @@ export function StorefrontCustomizerStudio({
       setUploadError(null);
       setFailedAction(null);
       reportUploadState("uploading");
-      if (turnstileSiteKey && !turnstileToken) {
-        setFailedAction("LOGO");
-        setUploadError("يرجى إتمام اختبار الأمان أولاً قبل رفع الشعار.");
-        reportUploadState("error");
-        return null;
-      }
       try {
+        const turnstileToken = await consumeTurnstileToken();
         const uploaded = await uploadAssetM.mutateAsync({
           kind: "LOGO",
           mimeType: payload.mimeType,
           dataBase64: payload.dataBase64,
           ...(turnstileToken ? { turnstileToken } : {}),
         });
-        if (turnstileSiteKey) {
-          setTurnstileToken(null);
-          setTurnstileResetKey((k) => k + 1);
-        }
         if (!mountedRef.current || epoch !== uploadEpochRef.current) return null;
         if (pendingLogoRef.current === payload) {
           payload.uploadedAssetKey = uploaded.assetKey;
@@ -456,11 +500,11 @@ export function StorefrontCustomizerStudio({
         reportUploadState("uploaded");
         return uploaded.assetKey;
       } catch (error) {
-        if (!mountedRef.current || epoch !== uploadEpochRef.current) return null;
         if (turnstileSiteKey) {
-          setTurnstileToken(null);
+          turnstileTokenRef.current = null;
           setTurnstileResetKey((k) => k + 1);
         }
+        if (!mountedRef.current || epoch !== uploadEpochRef.current) return null;
         setFailedAction("LOGO");
         setUploadError(formatCustomizationUploadError(error));
         reportUploadState("error");
@@ -471,7 +515,7 @@ export function StorefrontCustomizerStudio({
         }
       }
     },
-    [emitAssets, reportUploadState, turnstileSiteKey, turnstileToken, uploadAssetM],
+    [consumeTurnstileToken, emitAssets, reportUploadState, turnstileSiteKey, uploadAssetM],
   );
 
   const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -547,7 +591,7 @@ export function StorefrontCustomizerStudio({
       await uploadLogoPayload(payload, epoch);
     } catch (error) {
       if (turnstileSiteKey) {
-        setTurnstileToken(null);
+        turnstileTokenRef.current = null;
         setTurnstileResetKey((k) => k + 1);
       }
       if (!mountedRef.current || epoch !== uploadEpochRef.current) return;
@@ -613,49 +657,31 @@ export function StorefrontCustomizerStudio({
         return;
       }
 
-      if (turnstileSiteKey && !turnstileToken) {
-        setFailedAction("PREVIEW");
-        setUploadError("يرجى إتمام اختبار الأمان أسفل الاستوديو قبل اعتماد التخصيص.");
-        reportUploadState("error");
-        return;
-      }
       const activeLogoPayload = pendingLogoRef.current;
       let currentLogoKey = activeLogoPayload
         ? activeLogoPayload.uploadedAssetKey
         : undefined;
       if (activeLogoPayload && !currentLogoKey) {
+        const logoTurnstileToken = await consumeTurnstileToken();
         const logoUploaded = await uploadAssetM.mutateAsync({
           kind: "LOGO",
           mimeType: activeLogoPayload.mimeType,
           dataBase64: activeLogoPayload.dataBase64,
-          ...(turnstileToken ? { turnstileToken } : {}),
+          ...(logoTurnstileToken ? { turnstileToken: logoTurnstileToken } : {}),
         });
-        if (turnstileSiteKey) {
-          setTurnstileToken(null);
-          setTurnstileResetKey((k) => k + 1);
-        }
         if (!mountedRef.current || epoch !== uploadEpochRef.current) return;
         activeLogoPayload.uploadedAssetKey = logoUploaded.assetKey;
         currentLogoKey = logoUploaded.assetKey;
         emitAssets(currentLogoKey, undefined);
-        if (turnstileSiteKey) {
-          setFailedAction("PREVIEW");
-          setUploadError("تم رفع الشعار بنجاح — أكمل اختبار الأمان مجدداً لإتمام رفع صورة المعاينة.");
-          reportUploadState("error");
-          return;
-        }
       }
 
+      const previewTurnstileToken = await consumeTurnstileToken();
       const previewUploaded = await uploadAssetM.mutateAsync({
         kind: "PREVIEW",
         mimeType: exported.mimeType,
         dataBase64: exported.dataBase64,
-        ...(turnstileToken ? { turnstileToken } : {}),
+        ...(previewTurnstileToken ? { turnstileToken: previewTurnstileToken } : {}),
       });
-      if (turnstileSiteKey) {
-        setTurnstileToken(null);
-        setTurnstileResetKey((k) => k + 1);
-      }
       if (!mountedRef.current || epoch !== uploadEpochRef.current) return;
 
       emitAssets(currentLogoKey, previewUploaded.assetKey);
@@ -678,7 +704,7 @@ export function StorefrontCustomizerStudio({
       setApplied(true);
     } catch (error) {
       if (turnstileSiteKey) {
-        setTurnstileToken(null);
+        turnstileTokenRef.current = null;
         setTurnstileResetKey((k) => k + 1);
       }
       if (!mountedRef.current || epoch !== uploadEpochRef.current) return;
@@ -949,7 +975,7 @@ export function StorefrontCustomizerStudio({
                 <TurnstileWidget
                   siteKey={turnstileSiteKey}
                   resetKey={turnstileResetKey}
-                  onTokenChange={setTurnstileToken}
+                  onTokenChange={handleTurnstileTokenChange}
                 />
               </div>
             )}

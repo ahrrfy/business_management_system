@@ -407,11 +407,9 @@ export const DEFAULT_VACANCY_ACCENT = { from: "#3f46d6", to: "#6366f1" } as cons
 export const vacancyAccent = (department?: string | null): { from: string; to: string } =>
   (department && VACANCY_ACCENTS[department]) || DEFAULT_VACANCY_ACCENT;
 
-/* ===== أجهزة الحضور — وجهة الاتصال (نطاق الرؤية المملوك، بدل المزوّد المدفوع) =====
- * الأجهزة تُوجَّه إلى هذا النطاق الفرعي في قائمة Server داخلها (Use domainNm=Yes)؛ استعمال نطاق
- * بدل IP خام يعني أن تغيّر عنوان الخادم يتطلّب تحديث DNS مرّة واحدة لا لمس كل جهاز.
- * ⚠️ يجب أن يشير سجلّ DNS لـhr.alarabiya.online إلى الـVPS، والمنفذ مفتوحاً على الجدار الناري. */
-export const HR_FINGERPRINT_TARGET = { host: "hr.alarabiya.online", port: 7788, label: "خادم الرؤية العربية" } as const;
+/* ===== أجهزة الحضور — وجهة الاتصال المحلية على شبكة الفرع (إغلاق المنفذ العام 7788 على السحابة) =====
+ * تُوجَّه أجهزة البصمة محلياً إلى خادم الفرع عبر mDNS/LAN (`alroya-erp.local:7788` / `192.168.100.135:7788`). */
+export const HR_FINGERPRINT_TARGET = { host: "alroya-erp.local", port: 7788, label: "خادم الفرع المحلي للرؤية العربية" } as const;
 
 export const HR_DEVICE_PROTOCOLS = [
   { key: "AIFACE_WS", label: "بصمة وجه (AiFace/AI518)" },

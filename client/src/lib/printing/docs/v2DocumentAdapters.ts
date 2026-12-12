@@ -12,6 +12,7 @@ import type { PromoPrintSummary } from "../promoPrintSummary";
 import { qrCodeSvg } from "../qr";
 import { invoicePrintAmounts } from "../receiptLayoutInvoiceAmounts";
 import { resolveQrUrl } from "../render";
+import { publicVerificationOrigin } from "@/lib/siteHosts";
 
 export const COMPANY_SETTINGS = {
   get taxId() {
@@ -116,7 +117,9 @@ export async function printInvoiceA4(
   d: InvoicePrintData,
   options?: PrintWindowOptions,
 ): Promise<boolean> {
-  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const origin = publicVerificationOrigin(
+    typeof window !== "undefined" ? window.location.origin : "",
+  );
   const qrTarget =
     d.qrUrl?.trim() ||
     (d.qrPayload?.trim()
@@ -233,7 +236,9 @@ export interface QuotationPrintData {
 }
 
 export async function printQuotation(d: QuotationPrintData): Promise<void> {
-  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const origin = publicVerificationOrigin(
+    typeof window !== "undefined" ? window.location.origin : "",
+  );
   const qrTarget =
     d.qrUrl?.trim() ||
     (d.qrPayload?.trim()

@@ -1,4 +1,5 @@
 import { D } from "@/lib/money";
+import { publicVerificationOrigin } from "@/lib/siteHosts";
 import { docBarcode } from "@shared/documentNumber";
 import {
   resolvePrintedExtraChargesTotals,
@@ -73,7 +74,9 @@ export function invoiceToShippingLabel(invoice: InvoiceShippingLabelSource): Shi
   });
   const cod = D(collection.atDoorDue);
   const creditDueD = D(collection.creditDue);
-  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const origin = publicVerificationOrigin(
+    typeof window !== "undefined" ? window.location.origin : "",
+  );
   return {
     orderNumber: invoice.invoiceNumber,
     barcodeValue: docBarcode("INV", invoice.invoiceNumber),

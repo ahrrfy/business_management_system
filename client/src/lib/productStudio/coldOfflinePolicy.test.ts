@@ -187,7 +187,7 @@ describe("cold offline product studio policy", () => {
       shouldMountGlobalStudioTools({
         location: "/",
         offline: false,
-        hostname: "srv1548487.hstgr.cloud",
+        hostname: "erp.alarabiya.online",
       }),
     ).toBe(true);
     expect(

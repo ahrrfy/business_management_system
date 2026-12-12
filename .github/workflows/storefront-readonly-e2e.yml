@@ -58,7 +58,7 @@ jobs:
           import { execFileSync } from "node:child_process";
 
           const HOST_RE = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
-          const INTERNAL_ORIGIN_HOST = "srv1548487.hstgr.cloud";
+          const INTERNAL_ORIGIN_HOST = "erp.alarabiya.online";
           const CANONICAL_PUBLIC_ORIGIN = "https://alarabiya.online";
 
           function isPublicIpv4(ip) {

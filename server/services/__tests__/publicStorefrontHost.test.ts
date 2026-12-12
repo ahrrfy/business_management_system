@@ -2,10 +2,14 @@ import { describe, expect, it, vi } from "vitest";
 import { isAllowedOnPublicStorefrontHost, isPublicStorefrontHost, isPublicStorefrontProcedure, publicStorefrontHostBoundary } from "../../middleware/publicStorefrontHost";
 
 describe("public storefront host boundary", () => {
-  it("يسمح فقط بإجراءات المتجر والتوظيف العام والدخول/الحساب الذاتي", () => {
-    for (const procedure of ["storefront.catalog", "storefront.createOrder", "recruitment.submit", "recruitment.openVacancies", "auth.login", "auth.changePassword"]) {
+  it("يسمح فقط بإجراءات المتجر والتوظيف العام والتحقق الرقمي من المستندات، ويرفض كل auth.* على الدومين العام", () => {
+    for (const procedure of ["storefront.catalog", "storefront.createOrder", "recruitment.submit", "recruitment.openVacancies", "barcode.verify"]) {
       expect(isPublicStorefrontProcedure(procedure)).toBe(true);
     }
+    for (const authProcedure of ["auth.me", "auth.login", "auth.twoFactorVerify", "auth.changePassword", "auth.resetPasswordWithToken", "auth.logout"]) {
+      expect(isPublicStorefrontProcedure(authProcedure), authProcedure).toBe(false);
+    }
+    expect(isPublicStorefrontProcedure("barcode.generate")).toBe(false);
   });
 
   it("يسمح بدفعة استمارة التوظيف مع أسماء الفروع العامة فقط من الكشك", () => {
@@ -45,6 +49,7 @@ describe("public storefront host boundary", () => {
   it("يتعرف على نطاق المتجر فقط، بما فيه www", () => {
     expect(isPublicStorefrontHost("alarabiya.online")).toBe(true);
     expect(isPublicStorefrontHost("www.alarabiya.online:443")).toBe(true);
+    expect(isPublicStorefrontHost("erp.alarabiya.online")).toBe(false);
     expect(isPublicStorefrontHost("srv1548487.hstgr.cloud")).toBe(false);
   });
 

@@ -284,9 +284,10 @@ const TWO_FACTOR_EXEMPT_PATHS = new Set<string>([
   "auth.twoFactorSetupStart",
   "auth.twoFactorSetupConfirm",
   "auth.twoFactorStatus",
+  "auth.changePassword",
 ]);
 
-function isTwoFactorEnforcementActive(): boolean {
+export function isTwoFactorEnforcementActive(): boolean {
   const raw = process.env.TWO_FACTOR_ENFORCEMENT?.trim().toLowerCase();
   if (raw === "off" || raw === "0" || raw === "false") return false; // بوّابة إنقاذ ٣
   if (raw === "on" || raw === "1" || raw === "true") return true;
@@ -320,7 +321,7 @@ function assertTwoFactorEnrolled(user: { role: string; totpEnabledAt?: Date | st
   if (twoFactorEnrollmentRequired(user)) {
     throw new TRPCError({
       code: "FORBIDDEN",
-      message: "يلزم تفعيل المصادقة الثنائية (2FA) للمتابعة — سياسة إلزامية للمدير/المشرف.",
+      message: "يلزم تفعيل المصادقة الثنائية (2FA) للمتابعة — سياسة إلزامية لهذا الدور.",
     });
   }
 }

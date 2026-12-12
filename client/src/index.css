@@ -9,6 +9,7 @@
 @source "./pages/LegalDocument.tsx";
 @source "./pages/JobApply.tsx";
 @source "./pages/ShelfPriceLookup.tsx";
+@source "./pages/VerifyDocument.tsx";
 @source "./pages/store";
 @source "./components/ConfirmHost.tsx";
 @source "./components/ErrorBoundary.tsx";
@@ -27,6 +28,7 @@
 @source "./components/ui/alert-dialog.tsx";
 @source "./components/ui/badge.tsx";
 @source "./components/ui/button.tsx";
+@source "./components/ui/card.tsx";
 @source "./components/ui/dialog.tsx";
 @source "./components/ui/input.tsx";
 @source "./components/ui/label.tsx";

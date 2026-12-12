@@ -14,7 +14,7 @@ import {
 
 const PUB = "alarabiya.online";
 const PUB_WWW = "www.alarabiya.online";
-const INT = "srv1548487.hstgr.cloud";
+const INT = "erp.alarabiya.online";
 
 describe("isPublicPath", () => {
   it("المتجر والوظائف والصفحات القانونية ومساراتها الفرعية عامة", () => {
@@ -25,6 +25,8 @@ describe("isPublicPath", () => {
     expect(isPublicPath("/legal/privacy")).toBe(true);
     expect(isPublicPath("/shelf-lookup")).toBe(true);
     expect(isPublicPath("/price-check")).toBe(true);
+    expect(isPublicPath("/verify")).toBe(true);
+    expect(isPublicPath("/verify/INV-10023")).toBe(true);
   });
   it("كل ما عداها داخليّ — بما فيه المسارات المتشابهة بالاسم", () => {
     expect(isPublicPath("/")).toBe(false);
@@ -48,17 +50,15 @@ describe("resolveHostRedirect", () => {
     expect(resolveHostRedirect(PUB, "/my-deliveries")).toBe("internal");
     expect(resolveHostRedirect(PUB_WWW, "/my-deliveries")).toBe("internal");
   });
-  it("مسارات الدخول وحسابي مشتركة — لا تُحوَّل في أي اتجاه", () => {
-    expect(resolveHostRedirect(PUB, "/login")).toBeNull();
-    // «حسابي» مشترك: أول دخولٍ لأي مستخدم جديد يقوده إلى /account?mustChange=1 — تحويله
-    // كان يقذف المستخدم لمضيفٍ بلا جلسة (الكوكي مقصور بالمضيف) فينتهي بنموذج دخول فارغ.
-    expect(resolveHostRedirect(PUB, "/account")).toBeNull();
+  it("مسارات الدخول وحسابي صارت داخلية على erp.alarabiya.online، وبوابة /verify صارت عامة على alarabiya.online", () => {
+    expect(resolveHostRedirect(PUB, "/login")).toBe("internal");
+    expect(resolveHostRedirect(PUB, "/account")).toBe("internal");
     expect(resolveHostRedirect(INT, "/login")).toBeNull();
     expect(resolveHostRedirect(INT, "/my-deliveries")).toBeNull();
     expect(resolveHostRedirect(INT, "/account")).toBeNull();
     expect(resolveHostRedirect(PUB, "/verify")).toBeNull();
     expect(resolveHostRedirect(PUB, "/verify/INV-10023")).toBeNull();
-    expect(resolveHostRedirect(INT, "/verify")).toBeNull();
+    expect(resolveHostRedirect(INT, "/verify")).toBe("public");
   });
   it("صفحة عامة على دومين الشركة ⇒ تُحوَّل للدومين العام", () => {
     expect(resolveHostRedirect(INT, "/apply")).toBe("public");

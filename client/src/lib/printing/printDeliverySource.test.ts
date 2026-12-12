@@ -146,9 +146,9 @@ describe("unified delivery documents", () => {
       expect(
         resolveShippingLabelQrTarget(
           { orderNumber },
-          "https://srv1548487.hstgr.cloud",
+          "https://erp.alarabiya.online",
         ),
-      ).toBe(`https://srv1548487.hstgr.cloud/verify?ref=${orderNumber}`);
+      ).toBe(`https://alarabiya.online/verify?ref=${orderNumber}`);
     },
   );
 
@@ -156,7 +156,7 @@ describe("unified delivery documents", () => {
     expect(
       resolveShippingLabelQrTarget(
         { orderNumber: "CN-1-20260917-00275" },
-        "https://srv1548487.hstgr.cloud",
+        "https://erp.alarabiya.online",
       ),
     ).toBeNull();
   });

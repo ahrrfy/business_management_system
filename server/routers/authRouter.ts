@@ -5,7 +5,9 @@ import {
   PASSWORD_REGEX,
   SESSION_DEFAULT_MS,
   SESSION_REMEMBER_MAX_MS,
+  TWO_FACTOR_REQUIRED_ROLES,
 } from "@shared/const";
+import { STOREFRONT_TURNSTILE_TOKEN_MAX_LENGTH } from "@shared/storefrontTurnstile";
 import { TRPCError } from "@trpc/server";
 import { createHash } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
@@ -50,12 +52,17 @@ import {
 } from "../services/passwordResetService";
 import {
   adminProcedure,
+  isTwoFactorEnforcementActive,
   protectedProcedure,
   publicProcedure,
   passwordResetTokenProcedure,
   router,
   twoFactorEnrollmentRequired,
 } from "../trpc";
+import {
+  isAuthLoginTurnstileRequired,
+  verifyStorefrontTurnstile,
+} from "../services/storefrontTurnstile";
 
 // مزامنة مع ALL_ROLES (shared/permissions) الذي يُمثّل الـenum الكامل في الـschema (١٠ أدوار).
 const ROLE = z.enum(ALL_ROLES as [RoleKey, ...RoleKey[]]);
@@ -209,6 +216,12 @@ export const authRouter = router({
           email: z.string().min(1).max(320).optional(),
           password: z.string().min(1).max(128),
           remember: z.boolean().optional(),
+          turnstileToken: z
+            .string()
+            .trim()
+            .min(1)
+            .max(STOREFRONT_TURNSTILE_TOKEN_MAX_LENGTH)
+            .nullish(),
         })
         .refine((d) => !!(d.identifier ?? d.email), {
           message: "أدخل البريد الإلكتروني أو اسم المستخدم",
@@ -216,6 +229,11 @@ export const authRouter = router({
         }),
     )
     .mutation(async ({ input, ctx }) => {
+      if (isAuthLoginTurnstileRequired(ctx.req)) {
+        await verifyStorefrontTurnstile(input.turnstileToken, {
+          allowWhenOrderingDisabled: true,
+        });
+      }
       const ip = getClientIp(ctx.req);
       const rateKey = `:${ip}`;
 
@@ -716,6 +734,17 @@ export const authRouter = router({
           message: "تعذّر التحقق — أعد المحاولة لاحقاً.",
         });
       }
+      const effectiveRole = fresh.isOwner ? "admin" : fresh.role;
+      if (
+        isTwoFactorEnforcementActive() &&
+        TWO_FACTOR_REQUIRED_ROLES.includes(effectiveRole)
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "لا يمكن تعطيل المصادقة الثنائية ذاتياً لحساب يخضع لسياسة الإلزام الأمنية — راجع مدير النظام عند استبدال الجهاز.",
+        });
+      }
       const passOk = await verifyPassword(input.password, fresh.passwordHash);
       let codeOk = false;
       if (passOk) {
@@ -777,6 +806,17 @@ export const authRouter = router({
         throw new TRPCError({
           code: "UNAUTHORIZED",
           message: "تعذّر التحقق — أعد المحاولة لاحقاً.",
+        });
+      }
+      const effectiveRole = fresh.isOwner ? "admin" : fresh.role;
+      if (
+        isTwoFactorEnforcementActive() &&
+        TWO_FACTOR_REQUIRED_ROLES.includes(effectiveRole)
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "لا يمكن تعطيل المصادقة الثنائية ذاتياً لحساب يخضع لسياسة الإلزام الأمنية — راجع مدير النظام عند استبدال الجهاز.",
         });
       }
       const passOk = await verifyPassword(input.password, fresh.passwordHash);

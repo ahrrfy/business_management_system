@@ -74,6 +74,7 @@ describe("tRPC browser transport", () => {
     expect(resolveErpTrpcLane("storefront.catalog")).toBe("storefront_public");
     expect(isPublicStorefrontProcedure("recruitment.openVacancies")).toBe(true);
     expect(isPublicStorefrontProcedure("kiosk.publicBranches")).toBe(true);
+    expect(isPublicStorefrontProcedure("barcode.verify")).toBe(true);
 
     for (const fastPath of [
       "auth.me",
@@ -127,7 +128,7 @@ describe("tRPC browser transport", () => {
         const headers = new Headers(init?.headers);
         expect(headers.get("x-erp-csrf")).toBe("1");
         expect(init?.credentials).toBe("include");
-        const parsed = new URL(url, "https://srv1548487.hstgr.cloud");
+        const parsed = new URL(url, "https://erp.alarabiya.online");
         const procs = parsed.pathname.replace(/^\/api\/trpc\//, "").split(",");
         if (procs.every((p) => p.startsWith("storefront."))) {
           return new Response(

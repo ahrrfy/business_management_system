@@ -13,7 +13,7 @@ import {
 import { isSharedPath, resolveHostRedirect } from "./lib/siteHosts";
 
 describe("standalone storefront release", () => {
-  it("keeps the current public and shared host policy", () => {
+  it("keeps the current public and internal host policy", () => {
     for (const route of [
       "/store",
       "/store/product/42",
@@ -21,20 +21,21 @@ describe("standalone storefront release", () => {
       "/legal/privacy",
       "/shelf-lookup",
       "/price-check",
+      "/verify",
+      "/verify/INV-10023",
     ]) {
       expect(isStandalonePublicRoute(route)).toBe(true);
       expect(shouldBootStandalonePublicShell(route, "alarabiya.online")).toBe(
         true,
       );
-      expect(resolveHostRedirect("srv1548487.hstgr.cloud", route)).toBe(
+      expect(resolveHostRedirect("erp.alarabiya.online", route)).toBe(
         "public",
       );
     }
-    for (const route of ["/login", "/account"]) {
-      expect(isSharedPath(route)).toBe(true);
-      expect(resolveHostRedirect("alarabiya.online", route)).toBe(null);
+    for (const route of ["/login", "/account", "/pos"]) {
+      expect(isSharedPath(route)).toBe(false);
+      expect(resolveHostRedirect("alarabiya.online", route)).toBe("internal");
     }
-    expect(resolveHostRedirect("alarabiya.online", "/pos")).toBe("internal");
   });
   it("has no ERP shell, studio overlay or ERP realtime boot in its entry modules", () => {
     for (const file of ["storefront-main.tsx", "StorefrontBootstrap.tsx"]) {

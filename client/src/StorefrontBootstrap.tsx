@@ -27,6 +27,7 @@ const Storefront = lazy(loadStorefrontPage);
 const LegalDocument = lazy(() => import("@/pages/LegalDocument"));
 const JobApply = lazy(() => import("@/pages/JobApply"));
 const ShelfPriceLookup = lazy(() => import("@/pages/ShelfPriceLookup"));
+const VerifyDocument = lazy(() => import("@/pages/VerifyDocument"));
 function normalizePathname(pathname: string): string {
   return (pathname || "/").split("?", 1)[0].split("#", 1)[0] || "/";
 }
@@ -116,6 +117,8 @@ export function PublicRoutes() {
       <Route path="/legal/delete-account" component={LegalDocument} />
       <Route path="/apply" component={JobApply} />
       <Route path="/shelf-lookup" component={ShelfPriceLookup} />
+      <Route path="/verify/:id" component={VerifyDocument} />
+      <Route path="/verify" component={VerifyDocument} />
       <Route path="/price-check">
         <Redirect to="/shelf-lookup" />
       </Route>

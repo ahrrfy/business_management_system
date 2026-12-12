@@ -25,6 +25,7 @@ import {
   IRAQ_GOVERNORATES, MARITAL_STATUSES, employmentTypeLabel, normalizeIraqiPhone,
 } from "@shared/hr";
 import { ACTION_LABELS } from "@shared/actionLabels";
+import { TurnstileWidget } from "@/components/storefront/TurnstileWidget";
 import { Check } from "lucide-react";
 
 const COMPANY = "الرؤية العربية للتجارة العامة";
@@ -558,6 +559,12 @@ function ApplyModal({ target, branches, onClose }: { target: Vacancy | "general"
   const [encodingCv, setEncodingCv] = useState(false);
   const [done, setDone] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
+  const settingsQ = trpc.storefront.settings.useQuery(undefined, {
+    staleTime: 5 * 60 * 1000,
+  });
+  const turnstileSiteKey = settingsQ.data?.turnstileSiteKey ?? null;
   const nameRef = useRef<HTMLInputElement>(null);
   const phoneRef = useRef<HTMLInputElement>(null);
   const doneCloseRef = useRef<HTMLButtonElement>(null);
@@ -577,7 +584,11 @@ function ApplyModal({ target, branches, onClose }: { target: Vacancy | "general"
 
   const apply = trpc.recruitment.submit.useMutation({
     onSuccess: () => setDone(true),
-    onError: (e) => setErr(errMsg(e)),
+    onError: (e) => {
+      setTurnstileToken(null);
+      setTurnstileResetKey((k) => k + 1);
+      setErr(errMsg(e));
+    },
   });
 
   function selectCv(file: File | undefined, input: HTMLInputElement) {
@@ -631,6 +642,14 @@ function ApplyModal({ target, branches, onClose }: { target: Vacancy | "general"
       setErr("أدخل رقم واتساب عراقي صحيحاً بصيغة +9647XXXXXXXXX أو اتركه فارغاً");
       return;
     }
+    if (settingsQ.isLoading) {
+      setErr("جار التحقق من إعدادات الحماية الأمنية، انتظر لحظة ثم أعد المحاولة");
+      return;
+    }
+    if (turnstileSiteKey && !turnstileToken) {
+      setErr("يرجى إكمال التحقق الأمني قبل إرسال طلب التوظيف");
+      return;
+    }
     let cv: { fileName: string; mimeType: typeof PDF_MIME | typeof DOCX_MIME; base64: string } | undefined;
     if (cvFile) {
       setEncodingCv(true);
@@ -674,6 +693,7 @@ function ApplyModal({ target, branches, onClose }: { target: Vacancy | "general"
       portfolioUrl: portfolioUrl.trim() || undefined,
       notes: notes.trim() || undefined,
       cv,
+      turnstileToken: turnstileSiteKey ? turnstileToken : undefined,
     });
   }
 
@@ -878,7 +898,16 @@ function ApplyModal({ target, branches, onClose }: { target: Vacancy | "general"
               </div>
             </div>
 
-            <button type="submit" className="cj-submit" disabled={apply.isPending || encodingCv}>
+            {turnstileSiteKey && (
+              <div style={{ marginTop: 14 }}>
+                <TurnstileWidget
+                  siteKey={turnstileSiteKey}
+                  resetKey={turnstileResetKey}
+                  onTokenChange={setTurnstileToken}
+                />
+              </div>
+            )}
+            <button type="submit" className="cj-submit" disabled={apply.isPending || encodingCv || Boolean(turnstileSiteKey && !turnstileToken)}>
               {apply.isPending || encodingCv ? ACTION_LABELS.sending : "إرسال الطلب"}
             </button>
             <p className="cj-note">

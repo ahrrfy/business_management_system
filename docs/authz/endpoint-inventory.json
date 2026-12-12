@@ -1251,7 +1251,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "WRITE_WITHOUT_MODULE_GATE",
-      "loc": "server/routers/authRouter.ts:837"
+      "loc": "server/routers/authRouter.ts:877"
     },
     {
       "surface": "trpc",
@@ -1270,7 +1270,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "WRITE_WITHOUT_MODULE_GATE|UNAUTHENTICATED",
-      "loc": "server/routers/authRouter.ts:203"
+      "loc": "server/routers/authRouter.ts:210"
     },
     {
       "surface": "trpc",
@@ -1289,7 +1289,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "WRITE_WITHOUT_MODULE_GATE|UNAUTHENTICATED",
-      "loc": "server/routers/authRouter.ts:802"
+      "loc": "server/routers/authRouter.ts:842"
     },
     {
       "surface": "trpc",
@@ -1308,7 +1308,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "READ_WITHOUT_MODULE_GATE|UNAUTHENTICATED",
-      "loc": "server/routers/authRouter.ts:116"
+      "loc": "server/routers/authRouter.ts:123"
     },
     {
       "surface": "trpc",
@@ -1327,7 +1327,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "READ_WITHOUT_MODULE_GATE",
-      "loc": "server/routers/authRouter.ts:918"
+      "loc": "server/routers/authRouter.ts:958"
     },
     {
       "surface": "trpc",
@@ -1346,7 +1346,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: reset",
       "flags": "SENSITIVE_ACTION",
-      "loc": "server/routers/authRouter.ts:181"
+      "loc": "server/routers/authRouter.ts:188"
     },
     {
       "surface": "trpc",
@@ -1365,7 +1365,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: revoke",
       "flags": "WRITE_WITHOUT_MODULE_GATE|SENSITIVE_ACTION",
-      "loc": "server/routers/authRouter.ts:889"
+      "loc": "server/routers/authRouter.ts:929"
     },
     {
       "surface": "trpc",
@@ -1384,7 +1384,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: revoke",
       "flags": "WRITE_WITHOUT_MODULE_GATE|SENSITIVE_ACTION",
-      "loc": "server/routers/authRouter.ts:932"
+      "loc": "server/routers/authRouter.ts:972"
     },
     {
       "surface": "trpc",
@@ -1403,7 +1403,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "WRITE_WITHOUT_MODULE_GATE",
-      "loc": "server/routers/authRouter.ts:684"
+      "loc": "server/routers/authRouter.ts:702"
     },
     {
       "surface": "trpc",
@@ -1422,7 +1422,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "WRITE_WITHOUT_MODULE_GATE",
-      "loc": "server/routers/authRouter.ts:753"
+      "loc": "server/routers/authRouter.ts:782"
     },
     {
       "surface": "trpc",
@@ -1441,7 +1441,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "WRITE_WITHOUT_MODULE_GATE",
-      "loc": "server/routers/authRouter.ts:671"
+      "loc": "server/routers/authRouter.ts:689"
     },
     {
       "surface": "trpc",
@@ -1460,7 +1460,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "WRITE_WITHOUT_MODULE_GATE",
-      "loc": "server/routers/authRouter.ts:622"
+      "loc": "server/routers/authRouter.ts:640"
     },
     {
       "surface": "trpc",
@@ -1479,7 +1479,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "READ_WITHOUT_MODULE_GATE",
-      "loc": "server/routers/authRouter.ts:617"
+      "loc": "server/routers/authRouter.ts:635"
     },
     {
       "surface": "trpc",
@@ -1498,7 +1498,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "WRITE_WITHOUT_MODULE_GATE|UNAUTHENTICATED",
-      "loc": "server/routers/authRouter.ts:434"
+      "loc": "server/routers/authRouter.ts:452"
     },
     {
       "surface": "trpc",
@@ -19092,7 +19092,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/recruitmentRouter.ts:296"
+      "loc": "server/routers/recruitmentRouter.ts:298"
     },
     {
       "surface": "trpc",
@@ -19111,7 +19111,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/recruitmentRouter.ts:291"
+      "loc": "server/routers/recruitmentRouter.ts:293"
     },
     {
       "surface": "trpc",
@@ -19130,7 +19130,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/recruitmentRouter.ts:279"
+      "loc": "server/routers/recruitmentRouter.ts:281"
     },
     {
       "surface": "trpc",
@@ -19149,7 +19149,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/recruitmentRouter.ts:264"
+      "loc": "server/routers/recruitmentRouter.ts:266"
     },
     {
       "surface": "trpc",
@@ -19168,7 +19168,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "READ_WITHOUT_MODULE_GATE|UNAUTHENTICATED",
-      "loc": "server/routers/recruitmentRouter.ts:426"
+      "loc": "server/routers/recruitmentRouter.ts:444"
     },
     {
       "surface": "trpc",
@@ -19187,7 +19187,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/recruitmentRouter.ts:367"
+      "loc": "server/routers/recruitmentRouter.ts:369"
     },
     {
       "surface": "trpc",
@@ -19206,7 +19206,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "WRITE_WITHOUT_MODULE_GATE|UNAUTHENTICATED",
-      "loc": "server/routers/recruitmentRouter.ts:413"
+      "loc": "server/routers/recruitmentRouter.ts:415"
     },
     {
       "surface": "trpc",
@@ -19225,7 +19225,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/recruitmentRouter.ts:328"
+      "loc": "server/routers/recruitmentRouter.ts:330"
     },
     {
       "surface": "trpc",
@@ -19244,7 +19244,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/recruitmentRouter.ts:436"
+      "loc": "server/routers/recruitmentRouter.ts:454"
     },
     {
       "surface": "trpc",
@@ -19263,7 +19263,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/recruitmentRouter.ts:440"
+      "loc": "server/routers/recruitmentRouter.ts:458"
     },
     {
       "surface": "trpc",
@@ -19282,7 +19282,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: delete",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE|SENSITIVE_ACTION",
-      "loc": "server/routers/recruitmentRouter.ts:513"
+      "loc": "server/routers/recruitmentRouter.ts:531"
     },
     {
       "surface": "trpc",
@@ -19301,7 +19301,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/recruitmentRouter.ts:429"
+      "loc": "server/routers/recruitmentRouter.ts:447"
     },
     {
       "surface": "trpc",
@@ -19320,7 +19320,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/recruitmentRouter.ts:494"
+      "loc": "server/routers/recruitmentRouter.ts:512"
     },
     {
       "surface": "trpc",
@@ -19339,7 +19339,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/recruitmentRouter.ts:464"
+      "loc": "server/routers/recruitmentRouter.ts:482"
     },
     {
       "surface": "trpc",
@@ -28460,7 +28460,7 @@
       "method": "GET",
       "path": "/healthz",
       "file": "server/index.ts",
-      "line": 528,
+      "line": 532,
       "authority": "public",
       "roles": "public",
       "sensitivity": "LOW",
@@ -28471,7 +28471,7 @@
       "method": "MOUNT",
       "path": "/api/trpc",
       "file": "server/index.ts",
-      "line": 593,
+      "line": 597,
       "authority": "mount",
       "roles": "",
       "sensitivity": "",
@@ -28482,7 +28482,7 @@
       "method": "MOUNT",
       "path": "/api/trpc",
       "file": "server/index.ts",
-      "line": 639,
+      "line": 643,
       "authority": "mount",
       "roles": "",
       "sensitivity": "",
@@ -28493,7 +28493,7 @@
       "method": "MOUNT",
       "path": "/api/trpc",
       "file": "server/index.ts",
-      "line": 652,
+      "line": 656,
       "authority": "mount",
       "roles": "",
       "sensitivity": "",
@@ -28504,7 +28504,7 @@
       "method": "MOUNT",
       "path": "/api/trpc",
       "file": "server/index.ts",
-      "line": 839,
+      "line": 843,
       "authority": "mount",
       "roles": "",
       "sensitivity": "",
@@ -28515,7 +28515,7 @@
       "method": "MOUNT",
       "path": "/api/trpc",
       "file": "server/index.ts",
-      "line": 847,
+      "line": 851,
       "authority": "mount",
       "roles": "",
       "sensitivity": "",
@@ -28526,7 +28526,7 @@
       "method": "MOUNT",
       "path": "/api/trpc",
       "file": "server/index.ts",
-      "line": 882,
+      "line": 886,
       "authority": "mount",
       "roles": "",
       "sensitivity": "",
@@ -28537,7 +28537,7 @@
       "method": "MOUNT",
       "path": "/api/trpc",
       "file": "server/index.ts",
-      "line": 883,
+      "line": 887,
       "authority": "mount",
       "roles": "",
       "sensitivity": "",
@@ -28548,7 +28548,7 @@
       "method": "MOUNT",
       "path": "/api/print",
       "file": "server/index.ts",
-      "line": 902,
+      "line": 906,
       "authority": "mount",
       "roles": "",
       "sensitivity": "",
@@ -28559,7 +28559,7 @@
       "method": "MOUNT",
       "path": "/api/img",
       "file": "server/index.ts",
-      "line": 905,
+      "line": 909,
       "authority": "mount",
       "roles": "",
       "sensitivity": "",
@@ -28570,7 +28570,7 @@
       "method": "MOUNT",
       "path": "/api/backups",
       "file": "server/index.ts",
-      "line": 924,
+      "line": 928,
       "authority": "mount",
       "roles": "",
       "sensitivity": "",
@@ -28581,7 +28581,7 @@
       "method": "MOUNT",
       "path": "/api/wa/media",
       "file": "server/index.ts",
-      "line": 928,
+      "line": 932,
       "authority": "mount",
       "roles": "",
       "sensitivity": "",
@@ -28592,7 +28592,7 @@
       "method": "MOUNT",
       "path": "/api/hr/applicant-cv",
       "file": "server/index.ts",
-      "line": 932,
+      "line": 936,
       "authority": "mount",
       "roles": "",
       "sensitivity": "",
@@ -28603,7 +28603,7 @@
       "method": "MOUNT",
       "path": "/api/studio",
       "file": "server/index.ts",
-      "line": 937,
+      "line": 941,
       "authority": "mount",
       "roles": "",
       "sensitivity": "",
@@ -28614,7 +28614,7 @@
       "method": "MOUNT",
       "path": "/api/webhooks",
       "file": "server/index.ts",
-      "line": 951,
+      "line": 955,
       "authority": "mount",
       "roles": "",
       "sensitivity": "",
@@ -28625,7 +28625,7 @@
       "method": "MOUNT",
       "path": "/api/realtime",
       "file": "server/index.ts",
-      "line": 952,
+      "line": 956,
       "authority": "mount",
       "roles": "",
       "sensitivity": "",
@@ -28641,17 +28641,17 @@
     {
       "kind": "cron",
       "file": "server/index.ts",
-      "line": 1090
+      "line": 1094
     },
     {
       "kind": "cron",
       "file": "server/index.ts",
-      "line": 1098
+      "line": 1102
     },
     {
       "kind": "cron",
       "file": "server/index.ts",
-      "line": 1108
+      "line": 1112
     },
     {
       "kind": "interval",
@@ -28671,7 +28671,7 @@
     {
       "kind": "interval",
       "file": "server/routers/authRouter.ts",
-      "line": 74
+      "line": 81
     },
     {
       "kind": "interval",

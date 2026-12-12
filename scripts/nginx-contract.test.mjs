@@ -38,16 +38,19 @@ assert.equal(
   const locations = [...publicSite.matchAll(/location\s+~\s+"([^"]+)"/gu)]
     .map((match) => new RegExp(match[1]));
   const matchedLocation = (uri) => locations.findIndex((location) => location.test(uri));
-  assert.equal(locations.length, 3, "public API must retain recovery, auth and general locations");
+  assert.equal(locations.length, 1, "public API must expose only the allowlisted public tRPC location (zero auth.*)");
   for (const uri of [
     "/api/trpc/kiosk.publicBranches",
+    "/api/trpc/barcode.verify",
     "/api/trpc/recruitment.openVacancies,kiosk.publicBranches",
     "/api/trpc/kiosk.publicBranches,recruitment.openVacancies",
-  ]) assert.equal(matchedLocation(uri), 2, `public recruitment request must reach Node: ${uri}`);
-  assert.equal(matchedLocation("/api/trpc/kiosk.publicBranches,auth.login"), 1,
-    "branch options must not bypass the auth limiter");
-  assert.equal(matchedLocation("/api/trpc/auth.resetPasswordWithToken,kiosk.publicBranches"), 0,
-    "branch options must not bypass the password recovery limiter");
+  ]) assert.equal(matchedLocation(uri), 0, `public request must reach Node: ${uri}`);
+  assert.equal(matchedLocation("/api/trpc/auth.login"), -1,
+    "staff login must be blocked on alarabiya.online");
+  assert.equal(matchedLocation("/api/trpc/kiosk.publicBranches,auth.login"), -1,
+    "branch options must not smuggle auth.login on alarabiya.online");
+  assert.equal(matchedLocation("/api/trpc/auth.resetPasswordWithToken,kiosk.publicBranches"), -1,
+    "password recovery must be blocked on alarabiya.online");
   for (const operation of ["banner", "lookup", "deviceLogin", "deviceMe", "deviceLogout", "devices.list", "publicBranchesExtra"]) {
     assert.equal(matchedLocation(`/api/trpc/recruitment.openVacancies,kiosk.${operation}`), -1,
       `other kiosk operations must remain blocked: ${operation}`);
@@ -160,8 +163,12 @@ function fixtureOptions(fixture, operations) {
       `# configuration file ${path.join(fixture.nginxRoot, "nginx.conf")}:`,
       "events {}",
       `# configuration file ${path.join(fixture.nginxRoot, "sites-enabled", "alroya-erp")}:`,
+      "server_name erp.alarabiya.online;",
+      "server_name erp.alarabiya.online;",
       "server_name srv1548487.hstgr.cloud;",
       "server_name srv1548487.hstgr.cloud;",
+      "server_name hr.alarabiya.online;",
+      "server_name hr.alarabiya.online;",
       `# configuration file ${path.join(fixture.nginxRoot, "sites-enabled", "alroya-public")}:`,
       "server_name alarabiya.online www.alarabiya.online;",
       "server_name alarabiya.online www.alarabiya.online;",

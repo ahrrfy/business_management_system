@@ -8,9 +8,10 @@ import { sendResourceError, withPublicHttpBoundaryWork } from "./storefrontAdmis
 
 export function isPublicWorkProcedure(path: string): boolean {
   return (
-    path.startsWith("storefront.") ||
+    (path.startsWith("storefront.") && path !== "storefront.settings") ||
     path.startsWith("recruitment.") ||
-    path === "kiosk.publicBranches"
+    path === "kiosk.publicBranches" ||
+    path === "barcode.verify"
   );
 }
 
@@ -44,6 +45,8 @@ export function isPublicHttpWork(req: Request): boolean {
     /^\/api\/img\/(?:banner\/[^/]+\/[^/]+|product\/[^/]+|company\/[^/]+\/product\/[^/]+)\/?$/.test(path) ||
     path === "/store" ||
     path.startsWith("/store/") ||
+    path === "/verify" ||
+    path.startsWith("/verify/") ||
     path.startsWith("/feeds/") ||
     path.startsWith("/api/feeds/") ||
     /^\/sitemap(?:[./-]|$)/i.test(path) ||

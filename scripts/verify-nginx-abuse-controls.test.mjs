@@ -82,6 +82,24 @@ assert.ok(
   "verifier must fail when a shared directive conflicts with a location override",
 );
 
+const missingSniGuardErrors = verifyNginxConfiguration({
+  ...baseInput,
+  internalSite: internal.replace(/if\s*\(\s*\$ssl_server_name\s*!=\s*\$host\s*\)\s*\{\s*return\s+421;\s*\}/g, ""),
+});
+assert.ok(
+  missingSniGuardErrors.some((error) => error.includes("SNI/Host mismatch guard (421)")),
+  "verifier must fail when multi-tenant SNI/Host guard is removed",
+);
+
+const leakedPublicAuthErrors = verifyNginxConfiguration({
+  ...baseInput,
+  publicSite: publicSite.replace("barcode\\.verify", "barcode\\.verify|auth\\.login"),
+});
+assert.ok(
+  leakedPublicAuthErrors.some((error) => error.includes("must not expose any auth.* procedures")),
+  "verifier must fail if auth.* is ever re-exposed on alarabiya.online",
+);
+
 const result = spawnSync(process.execPath, ["scripts/verify-nginx-abuse-controls.mjs"], {
   cwd: root,
   encoding: "utf8",

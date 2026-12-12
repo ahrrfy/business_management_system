@@ -86,7 +86,7 @@ describe("two-sided process boundary", () => {
         (
           await fetch(url + path, {
             headers: {
-              host: "srv1548487.hstgr.cloud",
+              host: "erp.alarabiya.online",
               "x-forwarded-host": "staff.invalid",
             },
           })
@@ -104,6 +104,7 @@ describe("two-sided process boundary", () => {
       "storefront.createOrder",
       "kiosk.publicBranches",
       "recruitment.submit",
+      "barcode.verify",
     ]) {
       expect(() => assertRuntimeProcedure(path, false)).toThrow();
       expect(() => assertRuntimeProcedure(path, true)).not.toThrow();
