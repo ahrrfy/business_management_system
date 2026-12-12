@@ -7,7 +7,7 @@ builds and production deployment reject another version. PM2 remains at 7.0.3.
 
 - Install the official Linux x64 archive under `/opt/alroya-erp/node-v24.22.1-linux-x64`, owned by root and not writable by deploy.
 - Verify the archive against the official HTTPS SHASUMS256.txt before extraction. The expected SHA-256 is `6c172a9ab6718f7b801fb5a7bd486af2ee5e32758086a04b84fcce2aa77095e6`.
-- Preserve `/usr/bin/node`, global npm packages, the root PM2 daemon, Docker, nginx, Odoo and Siraj.
+- Preserve `/usr/bin/node`, global npm packages, the root PM2 daemon, Docker, nginx, PostgreSQL, and Siraj.
 - Persist the ERP-only PATH prefix in the deploy account login profile; preserve its previous contents for rollback.
 - Prefix PATH with `/opt/alroya-erp/node-v24.22.1-linux-x64/bin` for ERP commands only. Run repository, pnpm and PM2 commands as deploy with `PM2_HOME=/home/deploy/.pm2`.
 
