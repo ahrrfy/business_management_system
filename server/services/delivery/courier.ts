@@ -96,7 +96,6 @@ import {
   SHORTFALL_REASONS,
   SHORTFALL_REASON_LABEL_AR,
 } from "@shared/shortfallReason";
-import { enqueueStorefrontOrderStatusPush } from "../storeAdmin/storefrontPushCampaignService";
 import { publishRealtimeEvent } from "../../realtime";
 import { REALTIME_EVENT_TYPES } from "@shared/realtimeEvents";
 
@@ -935,13 +934,6 @@ export async function confirmCourierDelivery(
       custodyAfter = custodyAfter.plus(collected);
     }
 
-    await enqueueStorefrontOrderStatusPush(tx, {
-      orderId: Number(order.id),
-      orderNumber: order.orderNumber,
-      customerId: order.customerId == null ? null : Number(order.customerId),
-      status: "DELIVERED",
-    });
-
     const ret = {
       orderId: order.id,
       orderNumber: order.orderNumber,
@@ -1400,13 +1392,6 @@ export async function syncConsignmentSourceDeliveredTx(
           total: String(prevOnline.total ?? "0"),
         });
       }
-      await enqueueStorefrontOrderStatusPush(tx, {
-        orderId: Number(prevOnline.id),
-        orderNumber: prevOnline.orderNumber,
-        customerId:
-          prevOnline.customerId == null ? null : Number(prevOnline.customerId),
-        status: "DELIVERED",
-      });
     }
   }
 }

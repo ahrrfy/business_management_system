@@ -1,6 +1,6 @@
 import { COOKIE_NAME, SESSION_DEFAULT_MS } from "@shared/const";
 import { parse as parseCookie } from "cookie";
-import { and, eq, inArray, isNull, lt } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import type { Request } from "express";
 import { SignJWT } from "jose";
 import { createHash } from "node:crypto";
@@ -10,23 +10,12 @@ import {
   verifyDomainJwt,
 } from "./jwtKeys";
 import {
-  idempotencyKeys,
   userSessions,
   users,
   type User,
   type UserSession,
 } from "../../drizzle/schema";
-import {
-  NATIVE_CLIENT_ID,
-  isCurrentNativeClient,
-  isNativeClientId,
-  isNativeClientRequest,
-  nativeClientIdFromRequest,
-  type NativeClientId,
-  verifyNativeRequestProof,
-} from "./deviceProof";
 import { getDb } from "../db";
-import { extractAffectedRows } from "../lib/insertId";
 import { logger } from "../logger";
 import { onBridgeEvent } from "../realtime/bridge";
 import { SSE_USER_EVICT_EVENT } from "../realtime/sseManager";
@@ -87,112 +76,6 @@ onBridgeEvent((event) => {
     invalidateAuthSessionCache(event.scope.userId);
   }
 });
-const NATIVE_PROOF_REPLAY_TTL_MS = 2 * 60 * 1000;
-const NATIVE_PROOF_DB_PRUNE_INTERVAL_MS = 30 * 1000;
-const consumedNativeProofNonces = new Map<string, number>();
-const lastNativeProofCounterByToken = new Map<string, number>();
-const lastNativeProofDbPruneByDb = new WeakMap<object, number>();
-
-async function consumeNativeProofReplayToken(
-  db: ReturnType<typeof getDb>,
-  sessionId: number,
-  sessionToken: string,
-  req: { method?: string; headers?: Record<string, unknown> },
-  counter: number,
-): Promise<boolean> {
-  const nowMs = Date.now();
-  consumedNativeProofNonces.forEach((expiresAtMs, key) => {
-    if (expiresAtMs <= nowMs) consumedNativeProofNonces.delete(key);
-  });
-  const tokenHash = createHash("sha256").update(sessionToken).digest("hex");
-  const tokenKey = `${sessionId}:${tokenHash}`;
-  const method = (req.method || "GET").toUpperCase();
-  const isMutation = method !== "GET" && method !== "HEAD";
-  if (isMutation) {
-    const prevCounter = lastNativeProofCounterByToken.get(tokenKey);
-    if (prevCounter != null && counter <= prevCounter) {
-      return false;
-    }
-  }
-  const counterKey = `${tokenKey}:c:${counter}`;
-  if (consumedNativeProofNonces.has(counterKey)) {
-    return false;
-  }
-  const rawNonce = req.headers?.["x-alrueya-device-nonce"];
-  const nonce =
-    typeof rawNonce === "string"
-      ? rawNonce
-      : Array.isArray(rawNonce)
-        ? String(rawNonce[0] ?? "")
-        : "";
-  const nonceKey = nonce ? `${tokenKey}:n:${nonce}` : null;
-  if (nonceKey && consumedNativeProofNonces.has(nonceKey)) {
-    return false;
-  }
-  if (db && typeof (db as { insert?: unknown }).insert === "function") {
-    try {
-      const dbKey = db as object;
-      const lastPruneMs = lastNativeProofDbPruneByDb.get(dbKey) ?? 0;
-      if (
-        typeof (db as { delete?: unknown }).delete === "function" &&
-        nowMs - lastPruneMs >= NATIVE_PROOF_DB_PRUNE_INTERVAL_MS
-      ) {
-        lastNativeProofDbPruneByDb.set(dbKey, nowMs);
-        const cutoff = new Date(nowMs - NATIVE_PROOF_REPLAY_TTL_MS);
-        await db
-          .delete(idempotencyKeys)
-          .where(
-            and(
-              inArray(idempotencyKeys.operation, [
-                "native.proof.counter",
-                "native.proof.nonce",
-              ]),
-              lt(idempotencyKeys.createdAt, cutoff),
-            ),
-          )
-          .catch(() => undefined);
-      }
-      const tokenPrefix = tokenHash.slice(0, 24);
-      const rowsToInsert: Array<{
-        operation: string;
-        clientRequestId: string;
-        refId: number;
-        payloadHash: string | null;
-      }> = [
-        {
-          operation: "native.proof.counter",
-          clientRequestId: `${sessionId}:${tokenPrefix}:c:${counter}`,
-          refId: sessionId,
-          payloadHash: nonce
-            ? createHash("sha256").update(nonce).digest("hex")
-            : null,
-        },
-      ];
-      if (nonce) {
-        rowsToInsert.push({
-          operation: "native.proof.nonce",
-          clientRequestId: `${sessionId}:${tokenPrefix}:n:${nonce}`,
-          refId: sessionId,
-          payloadHash: String(counter),
-        });
-      }
-      await db.insert(idempotencyKeys).values(rowsToInsert);
-    } catch {
-      return false;
-    }
-  }
-  consumedNativeProofNonces.set(counterKey, nowMs + NATIVE_PROOF_REPLAY_TTL_MS);
-  if (nonceKey) {
-    consumedNativeProofNonces.set(nonceKey, nowMs + NATIVE_PROOF_REPLAY_TTL_MS);
-  }
-  if (isMutation) {
-    const prevCounter = lastNativeProofCounterByToken.get(tokenKey) ?? 0;
-    if (counter > prevCounter) {
-      lastNativeProofCounterByToken.set(tokenKey, counter);
-    }
-  }
-  return true;
-}
 
 function getSigningMaterial() {
   return getJwtSigningMaterial("session", "JWT_SECRET is required for sessions");
@@ -286,10 +169,6 @@ export type SessionPayload = {
   tokenVersion?: number;
   /** Explicit reissue watermark matching users.sessionsValidFrom (seconds) on self password change. */
   rvw?: number;
-  /** SHA-256 thumbprint of the native app's non-exportable EC public key. */
-  dpk?: string;
-  /** Versioned allow-listed native client bound to a newly issued device session. */
-  dpc?: NativeClientId;
 };
 
 /**
@@ -309,8 +188,6 @@ export async function signSession(
   iatSec?: number,
   _unusedLegacyCompanyId?: number,
   sid?: number,
-  deviceKeyThumbprint?: string,
-  nativeClientId?: NativeClientId,
 ): Promise<string> {
   const hasExplicitIat =
     typeof iatSec === "number" && Number.isInteger(iatSec) && iatSec > 0;
@@ -322,21 +199,8 @@ export async function signSession(
   const claims: Record<string, unknown> = { uid };
   // البصمة تُحسب فقط عند توفّر الطلب. الاستدعاءات بلا req (اختبارات وحدة) تُصدر
   // توكناً بلا fp — ويعامله verifySession كـlegacy (لا مقارنة) لكي لا تنكسر.
-  if (req && !deviceKeyThumbprint) {
+  if (req) {
     claims.fp = computeSessionFingerprint(req);
-  }
-  if (deviceKeyThumbprint) {
-    if (!/^[A-Za-z0-9_-]{43}$/.test(deviceKeyThumbprint)) {
-      throw new Error("Invalid native device key thumbprint");
-    }
-    claims.dpk = deviceKeyThumbprint;
-    if (nativeClientId != null) {
-      if (!isNativeClientId(nativeClientId))
-        throw new Error("Invalid native client identity");
-      claims.dpc = nativeClientId;
-    }
-  } else if (nativeClientId != null) {
-    throw new Error("Native client identity requires a device-bound session");
   }
   // اختياري — معرّف سطر userSessions (راجع تعليق SessionPayload). الاستدعاءات بلا sid
   // (اختبارات وحدة/مسارات لا تُنشئ سطر جلسة) تُصدر توكناً بلا تتبّع فردي، سلوك legacy.
@@ -431,37 +295,19 @@ export async function verifySession(
       typeof rawTv === "number" && Number.isInteger(rawTv) && rawTv > 0
         ? rawTv
         : undefined;
-    const dpk =
-      typeof payload.dpk === "string" && /^[A-Za-z0-9_-]{43}$/.test(payload.dpk)
-        ? payload.dpk
-        : undefined;
-    const dpc = isNativeClientId(payload.dpc) ? payload.dpc : undefined;
 
-    // إن مُرّر طلب: ألزم تطابق fp دائماً ⇒ يحبط إعادة استعمال التوكن من جهاز آخر.
-    // المقارنة إلزامية حتى بلا ترويسة UA (بصمة الفراغ لن تطابق بصمة جهاز حقيقي) —
-    // كانت تُتخطّى عند غياب UA وIP معاً، وبعد إسقاط مكوّن IP من البصمة (٦/٧) صار
-    // التخطّي ثغرةً (تجريد UA = تجاوز الربط بالجهاز). الاستدعاء بلا req (اختبارات/
-    // استعمال داخلي) يبقى بلا مقارنة كما كان.
-    if (req) {
-      if (dpk) {
-        // Proof-bound cookies stay protected even if an attacker strips or spoofs headers.
-        const requestClientId = nativeClientIdFromRequest(req);
-        if (!sid || !requestClientId || !isCurrentNativeClient(req))
-          return null;
-        // Device-bound sessions created after the Expo client was introduced
-        // are tied to one explicit app identity. Older Android sessions have
-        // no claim and remain protected by their existing P-256 proof.
-        if (dpc && dpc !== requestClientId) return null;
-      } else {
-        // A declared native client must upgrade through authenticated key registration.
-        // Browser sessions retain their existing fingerprint behavior unchanged.
-        if (isNativeClientRequest(req)) return null;
-        const current = computeSessionFingerprint(req);
-        if (!fp || !safeEqualUtf8(current, fp)) return null;
-      }
+    // Retired native mobile device-bound tokens (dpk / dpc) are permanently rejected.
+    if (payload.dpk != null || payload.dpc != null) {
+      return null;
     }
 
-    return { uid, iat, fp, sid, tokenVersion, rvw, dpk, dpc };
+    // إن مُرّر طلب: ألزم تطابق fp دائماً ⇒ يحبط إعادة استعمال التوكن من جهاز آخر.
+    if (req) {
+      const current = computeSessionFingerprint(req);
+      if (!fp || !safeEqualUtf8(current, fp)) return null;
+    }
+
+    return { uid, iat, fp, sid, tokenVersion, rvw };
   } catch {
     return null;
   }
@@ -472,12 +318,6 @@ export async function verifySession(
 export type SessionContext = {
   user: User | null;
   sessionId: number | null;
-  /**
-   * Set only after the request has passed the device-bound session proof.
-   * Routers can use this to make a native-only surface fail closed instead of
-   * trusting a spoofable client header.
-   */
-  nativeClientId: NativeClientId | null;
 };
 
 /**
@@ -561,10 +401,10 @@ export async function getSessionContext(req: Request): Promise<SessionContext> {
   const cookies = parseCookie(req.headers.cookie ?? "");
   // نمرّر req ⇒ verifySession يُلزم تطابق بصمة الجهاز مع التوكن.
   const session = await verifySession(cookies[COOKIE_NAME], req);
-  if (!session) return { user: null, sessionId: null, nativeClientId: null };
+  if (!session) return { user: null, sessionId: null };
 
   const db = getDb();
-  if (!db) return { user: null, sessionId: null, nativeClientId: null };
+  if (!db) return { user: null, sessionId: null };
 
   // uid وsid (إن وُجد) كلاهما معروفان فور فكّ الـJWT أعلاه — لا تبعية بيانات فعلية بين
   // استعلامَي users وuserSessions ⇒ نُطلقهما معاً (مراجعة أداء ٣/٧: كانا متسلسلين فيضاعفان
@@ -572,10 +412,10 @@ export async function getSessionContext(req: Request): Promise<SessionContext> {
   // لا يُطلق الاستعلام الثاني إطلاقاً (لا صفّ يخصّه أساساً).
   const hasSid = typeof session.sid === "number";
   if (!isLegacySessionAllowed(hasSid)) {
-    return { user: null, sessionId: null, nativeClientId: null };
+    return { user: null, sessionId: null };
   }
 
-  const canCacheSession = isAuthSessionCacheEnabled() && !session.dpk;
+  const canCacheSession = isAuthSessionCacheEnabled();
   const cacheKey = `${session.uid}:${hasSid ? session.sid : "legacy"}`;
   let rows: User[] | undefined;
   let srows: UserSession[] | undefined;
@@ -659,7 +499,7 @@ export async function getSessionContext(req: Request): Promise<SessionContext> {
 
   const user = rows[0];
   if (!validateUserForSession(user, session.tokenVersion))
-    return { user: null, sessionId: null, nativeClientId: null };
+    return { user: null, sessionId: null };
 
   // إبطال فردي (AUTH-03): توكن يحمل sid ⇒ يجب أن يقابل سطراً حيّاً (غير مُبطَل/منتهٍ)
   // في userSessions. مكمِّل لا بديل لفحص sessionsValidFrom أدناه — يتيح طرد جهازٍ واحدٍ
@@ -670,7 +510,7 @@ export async function getSessionContext(req: Request): Promise<SessionContext> {
     const expired =
       !srow || srow.revokedAt != null || srow.expiresAt.getTime() < Date.now();
     if (!srow || srow.userId !== user.id || expired) {
-      return { user: null, sessionId: null, nativeClientId: null };
+      return { user: null, sessionId: null };
     }
     sessionId = srow.id;
   }
@@ -693,55 +533,10 @@ export async function getSessionContext(req: Request): Promise<SessionContext> {
     !isCurrentPasswordReissue &&
     isSessionRevokedByTimestamp(session.iat, validFromSec)
   ) {
-    return { user: null, sessionId: null, nativeClientId: null };
+    return { user: null, sessionId: null };
   }
 
   if (hasSid && srow) {
-    if (session.dpk) {
-      const currentMarker = srow.userAgent;
-      if (!currentMarker)
-        return { user: null, sessionId: null, nativeClientId: null };
-      const rawSessionToken = cookies[COOKIE_NAME]!;
-      let proof: { counter: number; nextMarker: string };
-      try {
-        proof = verifyNativeRequestProof({
-          req,
-          sessionToken: rawSessionToken,
-          expectedKeyThumbprint: session.dpk,
-          currentMarker,
-        });
-      } catch {
-        return { user: null, sessionId: null, nativeClientId: null };
-      }
-      if (
-        !(await consumeNativeProofReplayToken(
-          db,
-          srow.id,
-          rawSessionToken,
-          req,
-          proof.counter,
-        ))
-      ) {
-        return { user: null, sessionId: null, nativeClientId: null };
-      }
-      const method = (req.method || "GET").toUpperCase();
-      if (method !== "GET" && method !== "HEAD") {
-        const updateResult = await db
-          .update(userSessions)
-          .set({ userAgent: proof.nextMarker })
-          .where(
-            and(
-              eq(userSessions.id, srow.id),
-              eq(userSessions.userId, user.id),
-              eq(userSessions.userAgent, currentMarker),
-              isNull(userSessions.revokedAt),
-            ),
-          );
-        if (extractAffectedRows(updateResult) !== 1) {
-          return { user: null, sessionId: null, nativeClientId: null };
-        }
-      }
-    }
     // لمسة last-seen مُلطَّفة (best-effort، لا تُعطِّل الطلب إن فشلت) — لا كتابة على كل طلب.
     //
     // نُحدِّث معها `ipAddress` إن تغيّر: (١) شاشة «الجلسات النشطة» كانت تعرض عنوان لحظة الدخول
@@ -783,7 +578,6 @@ export async function getSessionContext(req: Request): Promise<SessionContext> {
   return {
     user,
     sessionId,
-    nativeClientId: session.dpk ? (session.dpc ?? NATIVE_CLIENT_ID) : null,
   };
 }
 

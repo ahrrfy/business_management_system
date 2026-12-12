@@ -121,7 +121,7 @@ function setInputValue(el: HTMLInputElement | HTMLTextAreaElement, value: string
 }
 
 describe("LegalDocument /legal/delete-account interactive deletion request", () => {
-  it("discloses 365-day accounting retention policy and mobile OTP immediate deletion option", () => {
+  it("discloses 365-day accounting retention policy and web account deletion workflow", () => {
     act(() => root.render(<LegalDocument />));
 
     expect(mockSettingsUseQuery).toHaveBeenCalledWith(
@@ -130,7 +130,7 @@ describe("LegalDocument /legal/delete-account interactive deletion request", () 
     );
     expect(container.textContent).toContain("365");
     expect(container.textContent).toContain("سنة واحدة");
-    expect(container.textContent).toContain("تطبيق الجوال");
+    expect(container.textContent).toContain("المتجر الإلكتروني");
   });
 
   it("does not query storefront.settings on non-deletion legal pages", () => {

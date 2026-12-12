@@ -121,7 +121,6 @@ const BACKGROUND_POLICIES = {
   startPurchaseIntegrityMonitor: "read-only forensic monitor",
   startReconcileScheduler: "read-only financial reconciliation",
   startReservationsSweeper: "durable reservationEvents + system summary",
-  startStorefrontPushCampaignWorker: "durable storefrontPushDeliveries",
   startWebPushOutboxWorker: "durable webPushOutbox + pushNotificationLog",
   startWaOutboxSweeper: "durable waOutbox/waWebhookEvents + system summary",
 };

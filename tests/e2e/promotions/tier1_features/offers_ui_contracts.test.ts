@@ -637,7 +637,7 @@ describe("Tier 1: Offers UI Contracts (F13–F18)", () => {
       expect(content).toContain("شاشة الاستقبال والفاتورة المتقدمة");
       expect(content).toContain("قارئ الأسعار وملصقات الرفوف والباركود");
       expect(content).toContain("موقع المتجر الإلكتروني (الويب)");
-      expect(content).toContain("تطبيق المتجر للهاتف (Android / iOS)");
+      expect(content).toContain("متصفح الهاتف وتطبيق الويب للمتجر (PWA)");
       expect(content).toContain("الفرع المستهدف");
       expect(content).toContain("ميزة التوصيل والشحن المصاحبة");
       expect(content).not.toContain('value="DISCOUNT"');

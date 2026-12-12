@@ -15,26 +15,19 @@ const ALL_PUBLIC_SENSITIVE_STOREFRONT_PROCEDURES = [
   "storefront.trackBanner",
   "storefront.trackConversion",
   "storefront.trackOrder",
-  "storefront.trackOrderPrivate",
   "storefront.trackOrderByToken",
-  "storefront.trackQuoteRequestPrivate",
   "storefront.trackQuoteRequestByToken",
-  "storefront.acceptQuoteRequestPrivate",
   "storefront.acceptQuoteRequestByToken",
-  "storefront.requestFirstOrderCoupon",
-  "storefront.cancelOrderPrivate",
   "storefront.cancelOrderByToken",
   "storefront.shelfLookup",
-  "storefront.claimFirebaseCustomer",
   "storefront.submitPublicProductReview",
-  "storefront.createWishlistShare",
   "storefront.createCartShare",
-  "storefront.registerPushDevice",
-  "storefront.deleteMe",
   "storefront.requestAccountDeletion",
   "storefront.uploadCustomizationAsset",
-  "storefront.redeemLoyaltyPoints",
   "kiosk.banner",
+  "kiosk.lookup",
+  "kiosk.promotions",
+  "barcode.verify",
 ] as const;
 
 describe("tRPC splitLink non-batched sensitive storefront transport", () => {
@@ -113,11 +106,6 @@ describe("tRPC splitLink non-batched sensitive storefront transport", () => {
         turnstileToken: "ts-token",
         lines: [{ productUnitId: 10, quantity: 50 }],
       }),
-      client.storefront.redeemLoyaltyPoints.mutate({
-        customerSessionToken: "s".repeat(48),
-        points: 100,
-        clientRequestId: "redeem-test-12345678",
-      }),
       client.storefront.settings.query(),
       client.storefront.categories.query(),
     ]);
@@ -126,7 +114,6 @@ describe("tRPC splitLink non-batched sensitive storefront transport", () => {
     expect(urls).toContain("/api/trpc/storefront.uploadCustomizationAsset");
     expect(urls).toContain("/api/trpc/storefront.requestAccountDeletion");
     expect(urls).toContain("/api/trpc/storefront.createQuoteRequest");
-    expect(urls).toContain("/api/trpc/storefront.redeemLoyaltyPoints");
 
     const batchedRead = urls.find((u) => u.includes("batch=1"));
     expect(batchedRead).toBe(

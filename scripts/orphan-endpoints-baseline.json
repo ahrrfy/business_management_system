@@ -8,18 +8,6 @@
     "hrEnterprise.update",
     "productStudio.approve",
     "productStudio.reject",
-    "storefront.acceptQuoteRequestPrivate",
-    "storefront.cancelOrderPrivate",
-    "storefront.claimFirebaseCustomer",
-    "storefront.customerBenefitsPrivate",
-    "storefront.deleteMe",
-    "storefront.redeemLoyaltyPoints",
-    "storefront.registerPushDevice",
-    "storefront.requestFirstOrderCoupon",
-    "storefront.submitProductReview",
-    "storefront.trackOrderPrivate",
-    "storefront.trackPushInteraction",
-    "storefront.trackQuoteRequestPrivate",
     "suppliers.autoSettleAll"
   ]
 }

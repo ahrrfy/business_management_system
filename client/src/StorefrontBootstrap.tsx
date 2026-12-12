@@ -24,7 +24,6 @@ if (typeof window !== "undefined" && import.meta.env.MODE !== "test") {
   }
 }
 const Storefront = lazy(loadStorefrontPage);
-const MobileTurnstile = lazy(() => import("@/pages/MobileTurnstile"));
 const LegalDocument = lazy(() => import("@/pages/LegalDocument"));
 const JobApply = lazy(() => import("@/pages/JobApply"));
 const ShelfPriceLookup = lazy(() => import("@/pages/ShelfPriceLookup"));
@@ -108,7 +107,6 @@ export function StorefrontBootstrap() {
 export function PublicRoutes() {
   return (
     <Switch>
-      <Route path="/store/mobile-turnstile" component={MobileTurnstile} />
       <Route path="/store/product/:productId" component={Storefront} />
       <Route path="/store/category/:categoryId" component={Storefront} />
       <Route path="/store" component={Storefront} />

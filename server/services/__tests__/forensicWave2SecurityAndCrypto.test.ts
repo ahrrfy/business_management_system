@@ -55,10 +55,6 @@ import {
   ORPHAN_ASSET_TTL_MS,
 } from "../storefrontCustomizationAssetService";
 import {
-  signStorefrontCustomerSession,
-  verifyStorefrontCustomerSession,
-} from "../storefrontCustomerIdentityService";
-import {
   fetchInboundMedia,
   guardMediaUrl,
   shouldSendMediaBearerAuth,
@@ -71,7 +67,6 @@ beforeEach(() => {
   vi.stubEnv("JWT_SECRET", TEST_JWT_SECRET);
   vi.stubEnv("INTEGRATIONS_ENCRYPTION_KEY", TEST_ENC_KEY_HEX);
   delete process.env.JWT_DISABLE_RAW_FALLBACK;
-  delete process.env.STOREFRONT_JWT_SECRET;
   delete process.env.DELIVERY_OTP_SECRET;
   delete process.env.INTEGRATIONS_ENCRYPTION_KEYRING;
   __resetKeyCacheForTests();
@@ -91,9 +86,7 @@ describe("S-05: HKDF-SHA256 JWT/HMAC domain separation across all 5 subsystems",
       "session",
       "2fa-ticket",
       "kiosk-session",
-      "native-device-challenge",
       "maintenance_restore",
-      "storefront_customer",
       "count_portal",
       "online_order",
       "realtime_bridge",
@@ -161,65 +154,6 @@ describe("S-05: HKDF-SHA256 JWT/HMAC domain separation across all 5 subsystems",
     vi.stubEnv("JWT_DISABLE_RAW_FALLBACK", "true");
     expect(await verifyRestoreUploadTicket(legacyRaw)).toBeNull();
     expect(await verifyRestoreUploadTicket(ticket)).toMatchObject({ userId: 1 });
-  });
-
-  it("isolates storefront_customer sessions from other HKDF domains and supports raw fallback", async () => {
-    const token = await signStorefrontCustomerSession({
-      customerId: 55,
-      firebaseUid: "fuid-55",
-      phone: "+9647701234567",
-      sessionVersion: 0,
-    });
-    expect(decodeProtectedHeader(token).kid).toBe(jwtDomainKid("storefront_customer"));
-    await expect(verifyStorefrontCustomerSession(token)).resolves.toEqual({
-      customerId: 55,
-      firebaseUid: "fuid-55",
-      phone: "+9647701234567",
-    });
-
-    // Forged customer token signed with count_portal domain key MUST be rejected
-    const forgedFromCountPortal = await new SignJWT({
-      scope: "storefront-customer",
-      cid: 55,
-      fuid: "fuid-55",
-      phone: "+9647701234567",
-      sv: 0,
-    })
-      .setProtectedHeader({
-        alg: "HS256",
-        typ: "JWT",
-        kid: jwtDomainKid("count_portal"),
-      })
-      .setIssuer("alarabiya-storefront")
-      .setAudience("customer-mobile")
-      .setIssuedAt()
-      .setExpirationTime("1h")
-      .sign(deriveDomainJwtKey(TEST_JWT_SECRET, "count_portal"));
-    await expect(verifyStorefrontCustomerSession(forgedFromCountPortal)).rejects.toMatchObject({
-      code: "UNAUTHORIZED",
-    });
-
-    // Legacy raw token works before disabling fallback, then fails when disabled
-    const legacyCustomerRaw = await new SignJWT({
-      scope: "storefront-customer",
-      cid: 88,
-      fuid: "fuid-88",
-      phone: "+9647801112233",
-    })
-      .setProtectedHeader({ alg: "HS256", typ: "JWT" })
-      .setIssuer("alarabiya-storefront")
-      .setAudience("customer-mobile")
-      .setIssuedAt()
-      .setExpirationTime("1h")
-      .sign(new TextEncoder().encode(TEST_JWT_SECRET));
-    await expect(verifyStorefrontCustomerSession(legacyCustomerRaw)).resolves.toMatchObject({
-      customerId: 88,
-    });
-
-    vi.stubEnv("JWT_DISABLE_RAW_FALLBACK", "true");
-    await expect(verifyStorefrontCustomerSession(legacyCustomerRaw)).rejects.toMatchObject({
-      code: "UNAUTHORIZED",
-    });
   });
 
   it("isolates count_portal tokens and supports legacy raw fallback", async () => {

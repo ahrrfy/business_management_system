@@ -17,7 +17,6 @@ const BannerManager = lazy(() => import("@/pages/store/BannerManager"));
 const StorePromotionsManager = lazy(() => import("@/pages/store/StorePromotionsManager"));
 const StoreSettingsPanel = lazy(() => import("@/pages/store/StoreSettingsPanel"));
 const LoyaltyManager = lazy(() => import("@/pages/store/LoyaltyManager"));
-const StorePushCampaignManager = lazy(() => import("@/pages/store/StorePushCampaignManager"));
 const StoreProductReviewManager = lazy(() => import("@/pages/store/StoreProductReviewManager"));
 const StoreQuoteRequests = lazy(() => import("@/pages/store/StoreQuoteRequests"));
 const StoreAccountDeletions = lazy(() => import("@/pages/store/StoreAccountDeletions"));
@@ -31,7 +30,6 @@ const TABS: HubTab[] = [
   { value: "analytics", label: "التحليلات", gate: { managerOnly: true }, Component: StoreAnalytics },
   { value: "banners", label: "البنرات", gate: { adminOnly: true }, Component: BannerManager },
   { value: "loyalty", label: "الولاء", gate: { adminOnly: true }, Component: LoyaltyManager },
-  { value: "notifications", label: "إشعارات العملاء", gate: { adminOnly: true }, Component: StorePushCampaignManager },
   { value: "reviews", label: "مراجعات العملاء", gate: { managerOnly: true }, Component: StoreProductReviewManager },
   { value: "quote-requests", label: "طلبات عروض الأسعار", gate: { managerOnly: true }, Component: StoreQuoteRequests },
   { value: "account-deletions", label: "طلبات حذف الحساب", gate: { adminOnly: true }, Component: StoreAccountDeletions },

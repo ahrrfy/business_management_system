@@ -40,7 +40,6 @@ const webTunableKeys = Object.freeze([
   // أوّل `pm2 start` فلا يُطفئ الطلبات وقت الطوارئ مهما عُدِّل `.env` ونُشر. (الأسرارُ — Turnstile/VAPID/
   // BARCODE_SECRET — لا تُدرَج: لا حاجة لتدويرها بنشرٍ عاديّ، ولا نُضاعف نسخها في بيئة PM2.)
   "STOREFRONT_ORDERING_ENABLED",
-  "STOREFRONT_MOBILE_PUSH_ENABLED",
   "STOREFRONT_TURNSTILE_ENABLED",
   "STOREFRONT_RATE_LIMIT_MAX",
   "STOREFRONT_ORDER_RATE_LIMIT_MAX",
@@ -225,7 +224,6 @@ module.exports = {
         ...webStudioEnvironment,
         DATABASE_URL: process.env.DATABASE_URL,
         JWT_SECRET: process.env.JWT_SECRET,
-        STOREFRONT_JWT_SECRET: process.env.STOREFRONT_JWT_SECRET ?? "",
       },
       // التقاط السجلّات إلى ملفات دوّارة (يحتاج pm2-logrotate).
       log_date_format: "YYYY-MM-DD HH:mm:ss",

@@ -14,7 +14,6 @@ type DbState = {
   productPhotographyLocks: any[];
   auditLogs: any[];
   crmCampaigns: any[];
-  storefrontPushCampaigns: any[];
   giftCampaigns: any[];
   products: any[];
   productVariants: any[];
@@ -37,7 +36,6 @@ function createInitialDbState(companyId: number = 1): DbState {
     productPhotographyLocks: [],
     auditLogs: [],
     crmCampaigns: [],
-    storefrontPushCampaigns: [],
     giftCampaigns: [],
     products: [],
     productVariants: [],
@@ -78,7 +76,6 @@ function getTableFromTarget(target: any): any[] {
   if (target === schema.productPhotographyLocks) return state.productPhotographyLocks;
   if (target === schema.auditLogs) return state.auditLogs;
   if (target === schema.crmCampaigns) return state.crmCampaigns;
-  if (target === schema.storefrontPushCampaigns) return state.storefrontPushCampaigns;
   if (target === schema.giftCampaigns) return state.giftCampaigns;
   if (target === schema.products) return state.products;
   if (target === schema.productVariants) return state.productVariants;

@@ -17,12 +17,10 @@ describe("standalone storefront release", () => {
     for (const route of [
       "/store",
       "/store/product/42",
-      "/store/mobile-turnstile",
       "/apply",
       "/legal/privacy",
       "/shelf-lookup",
       "/price-check",
-      "/s/w/token",
     ]) {
       expect(isStandalonePublicRoute(route)).toBe(true);
       expect(shouldBootStandalonePublicShell(route, "alarabiya.online")).toBe(

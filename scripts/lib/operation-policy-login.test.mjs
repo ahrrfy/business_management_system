@@ -16,7 +16,7 @@ before(async () => {
   fixtureDir = await mkdtemp(join(tmpdir(), TEMP_PREFIX));
   const outfile = join(fixtureDir, "fixture.mjs");
   const virtualModules = {
-    session: `export async function getSessionContext() { const state = globalThis[${JSON.stringify(FIXTURE_STATE)}]; return { user: structuredClone(state.user), sessionId: 7001, nativeClientId: null }; }`,
+    session: `export async function getSessionContext() { const state = globalThis[${JSON.stringify(FIXTURE_STATE)}]; return { user: structuredClone(state.user), sessionId: 7001 }; }`,
     role: `export async function loadActiveCustomRole(id) { const role = globalThis[${JSON.stringify(FIXTURE_STATE)}].role; return role?.id === id ? structuredClone(role) : null; }`,
   };
   const replacements = {

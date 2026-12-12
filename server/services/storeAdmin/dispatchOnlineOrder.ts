@@ -32,7 +32,6 @@ import { evaluateCartPromotions, type EvaluationItem } from "@shared/promotionEn
 import { todayYmdBaghdad } from "../../../shared/promotionScheduling";
 import { stripDocPrefix } from "@shared/documentNumber";
 import { consumeReservedCoupon, lockCouponForSale, prelockCouponForOnlineDispatch } from "../couponService";
-import { enqueueStorefrontOrderStatusPush } from "./storefrontPushCampaignService";
 import { onlineOrderDispatchSnapshotTx } from "./onlineOrderTracking";
 import { findFulfillmentReplayTx, recordFulfillmentMutationTx, fulfillmentError, type FulfillmentMutationContext } from "../fulfillment/core";
 
@@ -616,12 +615,6 @@ export async function dispatchOnlineOrder(input: DispatchOnlineOrderInput, actor
       status: "SHIPPED",
       ...(input.deliveryAddress?.trim() ? { shippingAddress: input.deliveryAddress.trim() } : {}),
     }).where(eq(onlineOrders.id, cur.id));
-    await enqueueStorefrontOrderStatusPush(tx, {
-      orderId: Number(cur.id),
-      orderNumber: cur.orderNumber,
-      customerId: cur.customerId == null ? null : Number(cur.customerId),
-      status: "SHIPPED",
-    });
     if (input.workflowMutation) await recordFulfillmentMutationTx(tx, input.workflowMutation, dispatchRes.consignmentId);
     return {
       cancelled: false as const,

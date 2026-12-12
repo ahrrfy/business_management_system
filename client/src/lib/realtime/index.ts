@@ -82,13 +82,6 @@ export function useRealtimeStatus(): RealtimeConnectionStatus {
 }
 
 /**
- * إشعار مدير اللحظية بتغيّر حالة تطبيق الهاتف المحمول (active / background / inactive)
- */
-export function setRealtimeAppState(state: "active" | "background" | "inactive"): void {
-  realtimeManager.setAppState(state);
-}
-
-/**
  * بث حدث محلي عبر BroadcastChannel لكافة التبويبات المفتوحة على هذا الجهاز
  */
 export function broadcastRealtimeEvent<T = unknown>(

@@ -342,7 +342,6 @@ test("production dist/public CSS assets stay strictly under 300,000 bytes and pr
     "main.tsx",
     "BootstrapApp.tsx",
     "pages/Storefront.tsx",
-    "pages/MobileTurnstile.tsx",
     "pages/LegalDocument.tsx",
     "pages/JobApply.tsx",
     "pages/ShelfPriceLookup.tsx",
@@ -449,8 +448,8 @@ test("production dist/public CSS assets stay strictly under 300,000 bytes and pr
   ];
 
   assert.ok(
-    expectedCanonicalErpRules.length > 4000,
-    `Expected > 4000 canonical ERP utility rules, got ${expectedCanonicalErpRules.length}`,
+    expectedCanonicalErpRules.length > 3500,
+    `Expected > 3500 canonical ERP utility rules, got ${expectedCanonicalErpRules.length}`,
   );
   assert.deepEqual(
     actualErpCombinedRules,

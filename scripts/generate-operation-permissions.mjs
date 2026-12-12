@@ -1467,7 +1467,6 @@ Object.assign(WORDS, {
   loyalty: "الولاء",
   quote: "عرض السعر",
   thematic: "الموضوعي",
-  expo: "التطبيق",
   push: "الإشعار",
   missed: "الفائت",
   skipped: "المتجاوز",

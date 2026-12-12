@@ -90,7 +90,6 @@ function makeCaller(user: {
     req: { headers: {}, ip: "127.0.0.1" } as never,
     res: {} as never,
     sessionId: null,
-    nativeClientId: null,
     user: {
       id: user.id,
       openId: `u-${user.id}`,

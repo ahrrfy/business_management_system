@@ -72,7 +72,6 @@ describe("BootstrapApp public/ERP shell isolation", () => {
     expect(isStandalonePublicRoute("/store")).toBe(true);
     expect(isStandalonePublicRoute("/store/product/123?coupon=EID")).toBe(true);
     expect(isStandalonePublicRoute("/store/category/7#top")).toBe(true);
-    expect(isStandalonePublicRoute("/store/mobile-turnstile")).toBe(true);
     expect(isStandalonePublicRoute("/apply")).toBe(true);
     expect(isStandalonePublicRoute("/legal/privacy")).toBe(true);
     expect(isStandalonePublicRoute("/legal/delete-account")).toBe(true);

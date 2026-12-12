@@ -62,14 +62,13 @@ export const CRITICAL_CASHIER_PROCEDURES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * مسارات تطبيق المناديب TWA على الدومين العام (مرآة SHARED_PATHS في
- * client/src/lib/siteHosts.ts): وثائق التطبيق نفسها يجب ألّا تُخفَّف بعتبة المتجر —
- * المندوب موظفٌ ميدانيّ لا زائرٌ مجهول.
+ * مسارات الدخول المشتركة على الدومين العام (مرآة SHARED_PATHS في
+ * client/src/lib/siteHosts.ts بعد إزالة مسار مندوب TWA القديم /my-deliveries).
  */
-const COURIER_APP_PATHS = ["/login", "/my-deliveries", "/account"] as const;
+const SHARED_STAFF_PATHS = ["/login", "/account"] as const;
 
-function isCourierAppPath(path: string): boolean {
-  return COURIER_APP_PATHS.some((p) => path === p || path.startsWith(`${p}/`));
+function isSharedStaffPath(path: string): boolean {
+  return SHARED_STAFF_PATHS.some((p) => path === p || path.startsWith(`${p}/`));
 }
 
 export type RequestPriorityLane = "critical" | "storefront" | "normal";
@@ -82,10 +81,9 @@ export function classifyRequestLane(path: string, hostname?: string): RequestPri
     return "storefront";
   }
   // على المضيف العام: كل ما ليس نداءَ tRPC (صفحات المتجر، /api/img/*) يُصنَّف متجراً —
-  // عدا وثائق تطبيق المناديب TWA. نداءات الموظفين المسموحة عبره (courier/auth/push/
-  // recruitment) تبقى عادية عمداً.
+  // عدا مسارات الدخول/الحساب المشتركة.
   if (!procedures && isPublicStorefrontHost(hostname)) {
-    return isCourierAppPath(path) ? "normal" : "storefront";
+    return isSharedStaffPath(path) ? "normal" : "storefront";
   }
   return "normal";
 }

@@ -17,7 +17,7 @@ const PUB_WWW = "www.alarabiya.online";
 const INT = "srv1548487.hstgr.cloud";
 
 describe("isPublicPath", () => {
-  it("المتجر والوظائف والمفضلة المشتركة ومساراتها الفرعية عامة", () => {
+  it("المتجر والوظائف والصفحات القانونية ومساراتها الفرعية عامة", () => {
     expect(isPublicPath("/store")).toBe(true);
     expect(isPublicPath("/store/abc")).toBe(true);
     expect(isPublicPath("/apply")).toBe(true);
@@ -25,13 +25,12 @@ describe("isPublicPath", () => {
     expect(isPublicPath("/legal/privacy")).toBe(true);
     expect(isPublicPath("/shelf-lookup")).toBe(true);
     expect(isPublicPath("/price-check")).toBe(true);
-    expect(isPublicPath("/s/w")).toBe(true);
-    expect(isPublicPath("/s/w/tok_abc123")).toBe(true);
   });
   it("كل ما عداها داخليّ — بما فيه المسارات المتشابهة بالاسم", () => {
     expect(isPublicPath("/")).toBe(false);
     expect(isPublicPath("/store-admin")).toBe(false); // ليست بادئة مسار (لا شرطة مائلة)
-    expect(isPublicPath("/s/wishlist")).toBe(false); // ليست /s/w أو /s/w/...
+    expect(isPublicPath("/s/w")).toBe(false);
+    expect(isPublicPath("/s/wishlist")).toBe(false);
     expect(isPublicPath("/pos")).toBe(false);
     expect(isPublicPath("/reports/anomaly-watch")).toBe(false);
     expect(isPublicPath("/login")).toBe(false);
@@ -64,15 +63,11 @@ describe("resolveHostRedirect", () => {
   it("صفحة عامة على دومين الشركة ⇒ تُحوَّل للدومين العام", () => {
     expect(resolveHostRedirect(INT, "/apply")).toBe("public");
     expect(resolveHostRedirect(INT, "/store")).toBe("public");
-    expect(resolveHostRedirect(INT, "/s/w")).toBe("public");
-    expect(resolveHostRedirect(INT, "/s/w/tok_abc123")).toBe("public");
   });
   it("الصفحة في مكانها الصحيح ⇒ بلا تحويل", () => {
     expect(resolveHostRedirect(PUB, "/store")).toBeNull();
     expect(resolveHostRedirect(PUB, "/apply")).toBeNull();
-    expect(resolveHostRedirect(PUB, "/s/w")).toBeNull();
-    expect(resolveHostRedirect(PUB, "/s/w/tok_abc123")).toBeNull();
-    expect(resolveHostRedirect(PUB_WWW, "/s/w/tok_abc123")).toBeNull();
+    expect(resolveHostRedirect(PUB_WWW, "/store")).toBeNull();
     expect(resolveHostRedirect(INT, "/pos")).toBeNull();
     expect(resolveHostRedirect(INT, "/reports")).toBeNull();
   });

@@ -22,6 +22,10 @@ const ISOLATED_SENSITIVE_PROCEDURES: ReadonlySet<string> = new Set([
  */
 const PUBLIC_SENSITIVE_PROCEDURES: ReadonlySet<string> = new Set([
   ...Array.from(ISOLATED_SENSITIVE_PROCEDURES),
+  "kiosk.lookup",
+  "kiosk.promotions",
+  "barcode.verify",
+  "count.auth",
   "storefront.createOrder",
   "storefront.createQuoteRequest",
   "storefront.quoteOrder",
@@ -29,30 +33,19 @@ const PUBLIC_SENSITIVE_PROCEDURES: ReadonlySet<string> = new Set([
   "storefront.trackBanner",
   "storefront.trackConversion",
   "storefront.trackOrder",
-  "storefront.trackOrderPrivate",
   "storefront.trackOrderByToken",
-  "storefront.trackQuoteRequestPrivate",
   "storefront.trackQuoteRequestByToken",
-  "storefront.acceptQuoteRequestPrivate",
   "storefront.acceptQuoteRequestByToken",
-  "storefront.requestFirstOrderCoupon",
-  "storefront.cancelOrderPrivate",
   "storefront.cancelOrderByToken",
   // كتابات/قراءات عامة تُضخَّم ×20 بالدفعة: كل نداء قد يكتب صفاً أو يكشف سعراً ومخزوناً.
   "storefront.shelfLookup",
   "storefront.labelSummary",
   "storefront.resolveLocationUrl",
   "storefront.trackRecommendationClick",
-  "storefront.trackPushInteraction",
-  "storefront.claimFirebaseCustomer",
   "storefront.submitPublicProductReview",
-  "storefront.createWishlistShare",
   "storefront.createCartShare",
-  "storefront.registerPushDevice",
-  "storefront.deleteMe",
   "storefront.requestAccountDeletion",
   "storefront.uploadCustomizationAsset",
-  "storefront.redeemLoyaltyPoints",
 ]);
 
 const CANONICAL_PROCEDURE = /^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*$/;

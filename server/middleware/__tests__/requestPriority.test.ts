@@ -56,8 +56,8 @@ describe("classifyRequestLane — الحارات الثلاث", () => {
     expect(classifyRequestLane("/api/trpc/courier.myDeliveries", PUBLIC_HOST)).toBe("normal");
     expect(classifyRequestLane("/api/trpc/auth.login", PUBLIC_HOST)).toBe("normal");
   });
-  it("وثائق تطبيق المناديب TWA على الدومين العام normal لا storefront", () => {
-    expect(classifyRequestLane("/my-deliveries", PUBLIC_HOST)).toBe("normal");
+  it("مسارات الدخول المشتركة على الدومين العام normal، بينما مسار مندوب TWA القديم /my-deliveries صار storefront", () => {
+    expect(classifyRequestLane("/my-deliveries", PUBLIC_HOST)).toBe("storefront");
     expect(classifyRequestLane("/login", PUBLIC_HOST)).toBe("normal");
     expect(classifyRequestLane("/account", PUBLIC_HOST)).toBe("normal");
     expect(classifyRequestLane("/account/settings", PUBLIC_HOST)).toBe("normal");

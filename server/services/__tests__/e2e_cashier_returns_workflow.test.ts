@@ -124,7 +124,6 @@ function createCaller(user: {
     res: { cookie() {}, clearCookie() {} } as any,
     user: authUser,
     sessionId: null,
-    nativeClientId: null,
   };
 
   return appRouter.createCaller(ctx);

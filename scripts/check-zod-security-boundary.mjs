@@ -28,7 +28,7 @@ function files(directory) {
   if (!fs.existsSync(directory)) return [];
   return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     if (
-      ["node_modules", ".git", ".expo", "android", "ios"].includes(entry.name)
+      ["node_modules", ".git"].includes(entry.name)
     )
       return [];
     const file = path.join(directory, entry.name);

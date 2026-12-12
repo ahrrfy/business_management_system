@@ -131,15 +131,11 @@ const PUBLIC_AUTH_ENTRY_PATHS = new Set<string>([
  */
 const PUBLIC_STOREFRONT_AUDIT_EXEMPT_PATHS = new Set<string>([
   "storefront.quoteOrderPrivate",
-  "storefront.customerBenefitsPrivate",
-  "storefront.trackOrderPrivate",
   "storefront.trackOrderByToken",
-  "storefront.trackQuoteRequestPrivate",
   "storefront.trackQuoteRequestByToken",
   "storefront.trackBanner",
   "storefront.trackConversion",
   "storefront.trackRecommendationClick",
-  "storefront.trackPushInteraction",
   "storefront.resolveLocationUrl",
 ]);
 

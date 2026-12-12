@@ -207,11 +207,12 @@ describe("csrfGuard — متصفحات تحجب Origin/Referer (علّة الل�
     expect(res.statusCode).toBe(403);
   });
 
-  it("Origin: null الحرفية (أصل مبهم) تعامَل كغياب: تُقبل مع Sec-Fetch-Site same-origin", () => {
-    const { nextCalled } = run(
+  it("يرفض Origin: null الحرفية (أصل sandbox/webview مبهم) حتى مع Sec-Fetch-Site same-origin", () => {
+    const { res, nextCalled } = run(
       mockReq({ headers: { origin: "null", "sec-fetch-site": "same-origin" } })
     );
-    expect(nextCalled).toBe(true);
+    expect(nextCalled).toBe(false);
+    expect(res.statusCode).toBe(403);
   });
 
   it("Origin: null الحرفية مع cross-site تُرفض (صفحة مهاجمة بأصل مبهم)", () => {

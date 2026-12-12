@@ -20,7 +20,6 @@ function caller() {
     req: { headers: {} } as TrpcContext["req"],
     res: {} as TrpcContext["res"],
     sessionId: null,
-    nativeClientId: null,
     user: {
       id: USER_ID,
       openId: "advance-monthly-owner",

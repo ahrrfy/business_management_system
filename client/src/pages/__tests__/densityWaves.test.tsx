@@ -34,16 +34,7 @@ vi.mock("@/lib/trpc", () => {
             ? []
             : path === "branches.list"
               ? [{ id: 2, name: "الفرع" }]
-              : path === "storeAdmin.notifications.list"
-                ? [1, 2].map((id) => ({
-                    id,
-                    name: `حملة ${id}`,
-                    title: "إشعار",
-                    status: "APPROVED",
-                    kind: "MARKETING",
-                    destination: "/",
-                  }))
-                : path === "digitalCards.dashboard.topOfferings"
+              : path === "digitalCards.dashboard.topOfferings"
                   ? []
                   : undefined;
     return {
@@ -154,7 +145,6 @@ vi.mock("@/components/ui/dialog", () => ({
 }));
 import StoreCatalog from "../store/StoreCatalog";
 import DigitalDashboard from "../digitalCards/DigitalDashboard";
-import StorePushCampaignManager from "../store/StorePushCampaignManager";
 import ReceptionDraftsPage from "../reception/ReceptionDraftsPage";
 import { OrderDispatchDialog } from "@/components/store-admin/OrderDispatchDialog";
 import {
@@ -275,28 +265,6 @@ describe("operational wave regressions", () => {
       state.calls.filter((call) => call.path === "reception.draftList").at(-1)!
         .input.staleOnly,
     ).toBe(true);
-  });
-  it("requires a separate explicit schedule for each selected campaign", async () => {
-    act(() => root.render(<StorePushCampaignManager />));
-    expect(container.querySelector('input[type="datetime-local"]')).toBeNull();
-    click("جدولة");
-    expect(container.textContent).toContain("جدولة الحملة: حملة 1");
-    const submit = [...container.querySelectorAll("button")].find(
-      (button) => button.textContent === "تأكيد الجدولة",
-    )!;
-    expect(submit.disabled).toBe(true);
-    change(
-      container.querySelector('input[type="datetime-local"]')!,
-      "2099-01-01T09:00",
-    );
-    await act(async () => click("تأكيد الجدولة"));
-    const sent = state.calls.find(
-      (call) => call.path === "storeAdmin.notifications.schedule",
-    );
-    expect(sent?.input).toEqual({
-      campaignId: 1,
-      scheduledAt: "2099-01-01T09:00:00.000Z",
-    });
   });
   it("honors explicit all-branch selection and safely disables incomplete date queries", () => {
     act(() => root.render(<DigitalDashboard />));

@@ -18,18 +18,14 @@ import {
 } from "../storeAdmin/orderFulfillmentService";
 import { dispatchOnlineOrder } from "../storeAdmin/dispatchOnlineOrder";
 import {
+  adjustLoyaltyPoints,
   awardDeliveredOnlineOrderPoints,
   listLoyaltyLedgerEntries,
-  redeemStorefrontLoyaltyPoints,
   reverseOnlineOrderLoyaltyPoints,
   saveLoyaltyProgram,
 } from "../storeAdmin/loyaltyService";
 import { getStoreAnalytics } from "../storeAdmin/storeAnalyticsService";
 import { getStoreCustomers } from "../storeAdmin/storeCustomerService";
-import {
-  signStorefrontCustomerSession,
-  storefrontCustomerBenefits,
-} from "../storefrontCustomerIdentityService";
 import { withTx } from "../tx";
 import { truncateAllTables } from "./__testUtils__";
 
@@ -466,18 +462,16 @@ describe("Wave 4 — دورة حياة دفتر الولاء المتكاملة 
       requestId: "w4-clamp-order",
     });
 
-    const sessionToken = await signStorefrontCustomerSession({
-      customerId: 101,
-      firebaseUid: "uid-zainab-101",
-      phone: CUSTOMER_PHONE,
-      sessionVersion: 0,
-    });
-    const redeemed = await redeemStorefrontLoyaltyPoints({
-      customerSessionToken: sessionToken,
-      points: 80,
-      clientRequestId: "redeem-before-return-80",
-    });
-    expect(redeemed.pointsBalance).toBe("20.00");
+    const adjusted = await adjustLoyaltyPoints(
+      {
+        customerId: 101,
+        pointsDelta: "-80.00",
+        reason: "تسوية خصم نقاط قبل المرتجع",
+        idempotencyKey: "adjust-before-return-80",
+      },
+      1,
+    );
+    expect(adjusted.balanceAfter).toBe("20.00");
 
     const invItem = (
       await d
@@ -513,196 +507,12 @@ describe("Wave 4 — دورة حياة دفتر الولاء المتكاملة 
       .orderBy(asc(s.loyaltyLedgerEntries.id));
     expect(ledgerRows.map((r) => [r.entryType, r.pointsDelta, r.balanceAfter])).toEqual([
       ["ORDER_EARN", "100.00", "100.00"],
-      ["REDEEM", "-80.00", "20.00"],
+      ["ADJUSTMENT", "-80.00", "20.00"],
       ["ORDER_REVERSE", "-20.00", "0.00"],
     ]);
     expect(ledgerRows[2]!.note).toContain("80.00");
-  });
 
-  it("يعتمد تاريخ بغداد (Asia/Baghdad) في storefrontCustomerBenefits عند منتصف الليل الصيفي (22:30 UTC)", async () => {
-    const d = db();
-    await d.insert(s.promotions).values([
-      {
-        id: 61,
-        name: "عرض غد بغداد",
-        type: "AMOUNT",
-        discountAmount: "1000.00",
-        discountPercent: "0.00",
-        scope: "ALL",
-        effectiveFrom: new Date("2026-07-16T00:00:00.000Z"),
-        effectiveTo: new Date("2026-07-20T00:00:00.000Z"),
-        minLineAmount: "0.00",
-        isActive: true,
-        applicationMode: "COUPON",
-      },
-      {
-        id: 62,
-        name: "عرض أمس بغداد المنتهي",
-        type: "AMOUNT",
-        discountAmount: "1000.00",
-        discountPercent: "0.00",
-        scope: "ALL",
-        effectiveFrom: new Date("2026-07-10T00:00:00.000Z"),
-        effectiveTo: new Date("2026-07-15T00:00:00.000Z"),
-        minLineAmount: "0.00",
-        isActive: true,
-        applicationMode: "COUPON",
-      },
-    ]);
-    await d.insert(s.couponPrograms).values([
-      {
-        id: 61,
-        promotionId: 61,
-        name: "قسيمة سارية في بغداد 16 تموز",
-        status: "ACTIVE",
-        validFrom: new Date("2026-07-16T00:00:00.000Z"),
-        validTo: new Date("2026-07-20T00:00:00.000Z"),
-        perCouponLimit: 1,
-        perCustomerLimit: 10,
-        codePrefix: "BGD",
-        createdBy: 1,
-      },
-      {
-        id: 62,
-        promotionId: 62,
-        name: "قسيمة منتهية في بغداد 15 تموز",
-        status: "ACTIVE",
-        validFrom: new Date("2026-07-10T00:00:00.000Z"),
-        validTo: new Date("2026-07-15T00:00:00.000Z"),
-        perCouponLimit: 1,
-        perCustomerLimit: 10,
-        codePrefix: "EXP",
-        createdBy: 1,
-      },
-    ]);
-    await d.insert(s.coupons).values([
-      {
-        id: 61,
-        programId: 61,
-        code: "BGD-ACTIVE-16",
-        codeHash: hashCouponCode("BGD-ACTIVE-16"),
-        customerId: 101,
-        status: "ACTIVE",
-      },
-      {
-        id: 62,
-        programId: 62,
-        code: "BGD-EXPIRED-15",
-        codeHash: hashCouponCode("BGD-EXPIRED-15"),
-        customerId: 101,
-        status: "ACTIVE",
-      },
-    ]);
-
-    // 2026-07-15T22:30:00Z = 2026-07-16 الساعة 01:30 صباحاً بتوقيت بغداد!
-    const benefits = await storefrontCustomerBenefits(
-      { customerId: 101, phone: CUSTOMER_PHONE },
-      { now: new Date("2026-07-15T22:30:00.000Z") },
-    );
-    expect(benefits.coupons.map((c) => c.code)).toEqual(["BGD-ACTIVE-16"]);
-  });
-
-  it("يستبدل النقاط بقسيمة شخصية فورية مع حماية الإعادة (idempotency) والحد الأدنى للطلب وقابلية الاستبدال المتكرر لطلب ثانٍ + دفتر الإدارة", async () => {
-    // نكسب 300 نقطة (60,000 د.ع × 0.01 = 600 نقطة؟ 6 × 5,000 = 30,000 د.ع -> 300 نقطة)
-    const delivered = await createAndDeliverOrder({
-      lines: [{ productUnitId: 1, quantity: 6 }], // 30,000 د.ع -> 300.00 نقطة
-      requestId: "w4-redeem-seed-order",
-    });
-
-    const sessionToken = await signStorefrontCustomerSession({
-      customerId: 101,
-      firebaseUid: "uid-zainab-101",
-      phone: CUSTOMER_PHONE,
-      sessionVersion: 0,
-    });
-
-    // رفض أقل من الحد الأدنى (minRedeemPoints = 50)
-    await expect(
-      redeemStorefrontLoyaltyPoints({
-        customerSessionToken: sessionToken,
-        points: 20,
-        clientRequestId: "redeem-too-low-20",
-      }),
-    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
-
-    // رفض تجاوز الرصيد المتاح (300)
-    await expect(
-      redeemStorefrontLoyaltyPoints({
-        customerSessionToken: sessionToken,
-        points: 500,
-        clientRequestId: "redeem-too-high-500",
-      }),
-    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
-
-    // استبدال أول: 100 نقطة -> خصم 5,000 د.ع، حد أدنى للطلب 10,000 د.ع (maxRedeemPercent = 50%)
-    const firstRedeem = await redeemStorefrontLoyaltyPoints({
-      customerSessionToken: sessionToken,
-      points: 100,
-      clientRequestId: "redeem-req-first-100",
-    });
-    expect(firstRedeem).toMatchObject({
-      outcome: "ISSUED",
-      discountIqd: "5000.00",
-      minOrderSpendIqd: "10000.00",
-      pointsRedeemed: 100,
-      pointsBalance: "200.00",
-    });
-    expect(firstRedeem.code).toMatch(/^LOY-/);
-
-    // إعادة نفس clientRequestId تعيد نفس الرمز ولا تخصم 100 نقطة إضافية
-    const replayed = await redeemStorefrontLoyaltyPoints({
-      customerSessionToken: sessionToken,
-      points: 100,
-      clientRequestId: "redeem-req-first-100",
-    });
-    expect(replayed).toMatchObject({
-      outcome: "REPLAYED",
-      code: firstRedeem.code,
-      discountIqd: "5000.00",
-      pointsBalance: "200.00",
-    });
-
-    // سلة أقل من 10,000 د.ع (قطعة واحدة بـ6,000 د.ع) تُرفض بسبب minOrderSpend
-    await expect(
-      quoteOnlineOrder({
-        governorate: "baghdad",
-        couponCode: firstRedeem.code,
-        authenticatedCustomer: { customerId: 101, phone: CUSTOMER_PHONE },
-        lines: [{ productUnitId: 2, quantity: 1 }], // 6,000 < 10,000
-      }),
-    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
-
-    // استخدام القسيمة الأولى على طلب متعدد القطع (2 × 6,000 = 12,000 د.ع) -> يُسقف الخصم عند 5,000 د.ع
-    const orderWithCoupon1 = await createAndDeliverOrder({
-      lines: [{ productUnitId: 2, quantity: 2 }], // 12,000 - 5,000 = 7,000 صافي (يكسب 70 نقطة إضافية!)
-      couponCode: firstRedeem.code,
-      requestId: "w4-order-using-loy-1",
-    });
-    expect(orderWithCoupon1.quote.couponDiscount).toBe("5000.00");
-    expect(orderWithCoupon1.quote.subtotal).toBe("7000.00");
-
-    // استبدال ثانٍ لنفس العميلة (100 نقطة أخرى) واستخدامها في طلب ثانٍ بنجاح (perCustomerLimit لا يمنع التكرار!)
-    const secondRedeem = await redeemStorefrontLoyaltyPoints({
-      customerSessionToken: sessionToken,
-      points: 100,
-      clientRequestId: "redeem-req-second-100",
-    });
-    expect(secondRedeem.outcome).toBe("ISSUED");
-    expect(secondRedeem.code).not.toBe(firstRedeem.code);
-
-    const quote2 = await quoteOnlineOrder({
-      governorate: "baghdad",
-      couponCode: secondRedeem.code,
-      authenticatedCustomer: { customerId: 101, phone: CUSTOMER_PHONE },
-      lines: [{ productUnitId: 2, quantity: 2 }],
-    });
-    expect(quote2.couponDiscount).toBe("5000.00");
-    expect(quote2.subtotal).toBe("7000.00");
-
-    // فحص قراءة دفتر حركات الولاء للإدارة
     const adminLedger = await listLoyaltyLedgerEntries({ limit: 20 });
-    expect(adminLedger.length).toBeGreaterThanOrEqual(4);
-    expect(adminLedger.some((row) => row.entryType === "REDEEM" && row.customerName === "زينب العميلة")).toBe(true);
     expect(
       adminLedger.some(
         (row) => row.entryType === "ORDER_EARN" && row.orderNumber === delivered.orderNumber,
@@ -710,7 +520,7 @@ describe("Wave 4 — دورة حياة دفتر الولاء المتكاملة 
     ).toBe(true);
   });
 
-  it("يتجاهل طلبات الضيوف/الحسابات المحذوفة بأمان، ويقبل المرتجع الكامل عند نفاد الرصيد 100% (pointsDelta = 0.00)، ويرفض تعارض clientRequestId", async () => {
+  it("يتجاهل طلبات الضيوف/الحسابات المحذوفة بأمان، ويقبل المرتجع الكامل عند نفاد الرصيد 100% (pointsDelta = 0.00)", async () => {
     const d = db();
 
     // 1) حارس customerId الفارغ + طلب لعميل محذوف/معطّل ينتقل إلى DELIVERED عبر setOnlineOrderStatus دون أي سقوط أو قيد ولاء
@@ -733,7 +543,6 @@ describe("Wave 4 — دورة حياة دفتر الولاء المتكاملة 
       creditLimit: "0.00",
       isActive: false,
       deletedAt: new Date(),
-      sessionVersion: 1,
     });
     const [guestInsert] = await d.insert(s.onlineOrders).values({
       orderNumber: "WEB-GUEST-001",
@@ -758,33 +567,22 @@ describe("Wave 4 — دورة حياة دفتر الولاء المتكاملة 
       .where(eq(s.loyaltyLedgerEntries.customerId, 909));
     expect(deletedCustomerLedger).toHaveLength(0);
 
-    // 2) العميل يكسب 100 نقطة، يستبدل 100% منها (الرصيد = 0.00)، ثم يختبر تعارض clientRequestId ثم المرتجع الكامل
+    // 2) العميل يكسب 100 نقطة، يُخصم 100% منها بتسوية إدارية (الرصيد = 0.00)، ثم المرتجع الكامل
     const delivered = await createAndDeliverOrder({
       lines: [{ productUnitId: 1, quantity: 2 }], // 10,000 د.ع -> 100.00 نقطة
       requestId: "w4-full-spend-before-return",
     });
 
-    const sessionToken = await signStorefrontCustomerSession({
-      customerId: 101,
-      firebaseUid: "uid-zainab-101",
-      phone: CUSTOMER_PHONE,
-      sessionVersion: 0,
-    });
-    const redeemedAll = await redeemStorefrontLoyaltyPoints({
-      customerSessionToken: sessionToken,
-      points: 100,
-      clientRequestId: "redeem-full-100-key",
-    });
-    expect(redeemedAll.pointsBalance).toBe("0.00");
-
-    // إعادة استخدام نفس clientRequestId بعدد نقاط مختلف (50 بدل 100) يُرفض بـ CONFLICT
-    await expect(
-      redeemStorefrontLoyaltyPoints({
-        customerSessionToken: sessionToken,
-        points: 50,
-        clientRequestId: "redeem-full-100-key",
-      }),
-    ).rejects.toMatchObject({ code: "CONFLICT" });
+    const adjustedAll = await adjustLoyaltyPoints(
+      {
+        customerId: 101,
+        pointsDelta: "-100.00",
+        reason: "تسوية رصيد النقاط بالكامل",
+        idempotencyKey: "adjust-full-100-key",
+      },
+      1,
+    );
+    expect(adjustedAll.balanceAfter).toBe("0.00");
 
     // إرجاع كامل البضاعة والرصيد 0.00 -> ينجح البيع المرتجع ويُسجل قيد ORDER_REVERSE بقيمة 0.00 مع توثيق العجز 100.00
     const invItem = (
@@ -819,7 +617,7 @@ describe("Wave 4 — دورة حياة دفتر الولاء المتكاملة 
       .orderBy(asc(s.loyaltyLedgerEntries.id));
     expect(ledgerRows.map((r) => [r.entryType, r.pointsDelta, r.balanceAfter])).toEqual([
       ["ORDER_EARN", "100.00", "100.00"],
-      ["REDEEM", "-100.00", "0.00"],
+      ["ADJUSTMENT", "-100.00", "0.00"],
       ["ORDER_REVERSE", "0.00", "0.00"],
     ]);
     expect(ledgerRows[2]!.note).toContain("100.00");
@@ -1011,56 +809,7 @@ describe("Wave 4 — دورة حياة دفتر الولاء المتكاملة 
     ]);
   });
 
-  it("يدعم مفتاح clientRequestId بطول 80 حرفاً مع معرّف عميل bigint طويل دون خطأ ER_DATA_TOO_LONG مع حماية الإعادة", async () => {
-    const d = db();
-    const bigCustomerId = 100_000_000_000_101;
-    const bigPhone = "+9647708889991";
-    await d.insert(s.customers).values({
-      id: bigCustomerId,
-      name: "عميل بمعرّف كبير",
-      phone: bigPhone,
-      customerType: "فرد",
-      defaultPriceTier: "RETAIL",
-      currentBalance: "0.00",
-      creditLimit: "9999999.00",
-      isActive: true,
-      sessionVersion: 0,
-    });
-    const program = (await d.select().from(s.loyaltyPrograms))[0]!;
-    await d.insert(s.loyaltyAccounts).values({
-      programId: Number(program.id),
-      customerId: bigCustomerId,
-      pointsBalance: "250.00",
-    });
-
-    const bigSession = await signStorefrontCustomerSession({
-      customerId: bigCustomerId,
-      firebaseUid: "uid-big-customer",
-      phone: bigPhone,
-      sessionVersion: 0,
-    });
-    const maxLenRequestId = `req-${"x".repeat(76)}`; // 80 chars exact
-    expect(maxLenRequestId).toHaveLength(80);
-
-    const issuedBig = await redeemStorefrontLoyaltyPoints({
-      customerSessionToken: bigSession,
-      points: 100,
-      clientRequestId: maxLenRequestId,
-    });
-    expect(issuedBig.outcome).toBe("ISSUED");
-    expect(issuedBig.pointsBalance).toBe("150.00");
-
-    const replayedBig = await redeemStorefrontLoyaltyPoints({
-      customerSessionToken: bigSession,
-      points: 100,
-      clientRequestId: maxLenRequestId,
-    });
-    expect(replayedBig.outcome).toBe("REPLAYED");
-    expect(replayedBig.code).toBe(issuedBig.code);
-    expect(replayedBig.pointsBalance).toBe("150.00");
-  });
-
-  it("لا تحجب برامج قسائم الولاء المولّدة (أكثر من 10 قيم استبدال مختلفة) برنامج قسيمة العودة العام النشط في issueBounceBackCouponTx", async () => {
+  it("لا تحجب برامج القسائم الإضافية غير التلقائية (أكثر من 10 برامج أحدث) برنامج قسيمة العودة العام النشط في issueBounceBackCouponTx", async () => {
     const d = db();
     const validFrom = new Date("2025-01-01T00:00:00.000Z");
 
@@ -1128,28 +877,21 @@ describe("Wave 4 — دورة حياة دفتر الولاء المتكاملة 
       createdBy: 1,
     });
 
-    const loyaltyProgram = (await d.select().from(s.loyaltyPrograms))[0]!;
-    await d.insert(s.loyaltyAccounts).values({
-      programId: Number(loyaltyProgram.id),
-      customerId: 101,
-      pointsBalance: "5000.00",
-    });
-
-    const customerSession = await signStorefrontCustomerSession({
-      customerId: 101,
-      firebaseUid: "uid-customer-101-crowding",
-      phone: CUSTOMER_PHONE,
-      sessionVersion: 0,
-    });
-
-    // تنفيذ 12 عملية استبدال بقيم نقاط مختلفة (100..111) لتوليد 12 برنامج LOY عام أحدث من برنامج العودة
+    // إدراج 12 برنامج LOY عام أحدث من برنامج العودة
     for (let pts = 100; pts <= 111; pts += 1) {
-      const redeemed = await redeemStorefrontLoyaltyPoints({
-        customerSessionToken: customerSession,
-        points: pts,
-        clientRequestId: `w4-crowding-redeem-${pts}`,
+      await d.insert(s.couponPrograms).values({
+        promotionId: bouncePromoId,
+        name: `برنامج مكافأة ${pts}`,
+        status: "ACTIVE",
+        branchId: null,
+        validFrom,
+        validTo: null,
+        perCouponLimit: 1,
+        perCustomerLimit: 999999,
+        isFirstOrderSelfService: false,
+        codePrefix: "LOY",
+        createdBy: 1,
       });
-      expect(redeemed.outcome).toBe("ISSUED");
     }
 
     const loyPrograms = await d
@@ -1423,14 +1165,7 @@ describe("Wave 4 — دورة حياة دفتر الولاء المتكاملة 
       });
     }
 
-    const sessionToken = await signStorefrontCustomerSession({
-      customerId: 101,
-      firebaseUid: "uid-customer-101-lock-order",
-      phone: CUSTOMER_PHONE,
-      sessionVersion: 0,
-    });
-
-    // تشغيل 3 عمليات استبدال نقاط + 3 عمليات تسليم طلبات لنفس العميل بالتوازي الكامل
+    // تشغيل 3 عمليات تسوية نقاط + 3 عمليات تسليم طلبات لنفس العميل بالتوازي الكامل
     const results = await Promise.all([
       ...pendingDeliveries.map((item) =>
         confirmConsignmentDelivery(
@@ -1446,21 +1181,33 @@ describe("Wave 4 — دورة حياة دفتر الولاء المتكاملة 
           ADMIN_ACTOR,
         ),
       ),
-      redeemStorefrontLoyaltyPoints({
-        customerSessionToken: sessionToken,
-        points: 100,
-        clientRequestId: "w4-race-redeem-101",
-      }),
-      redeemStorefrontLoyaltyPoints({
-        customerSessionToken: sessionToken,
-        points: 110,
-        clientRequestId: "w4-race-redeem-102",
-      }),
-      redeemStorefrontLoyaltyPoints({
-        customerSessionToken: sessionToken,
-        points: 120,
-        clientRequestId: "w4-race-redeem-103",
-      }),
+      adjustLoyaltyPoints(
+        {
+          customerId: 101,
+          pointsDelta: "-100.00",
+          reason: "تسوية متزامنة 101",
+          idempotencyKey: "w4-race-adjust-101",
+        },
+        1,
+      ),
+      adjustLoyaltyPoints(
+        {
+          customerId: 101,
+          pointsDelta: "-110.00",
+          reason: "تسوية متزامنة 102",
+          idempotencyKey: "w4-race-adjust-102",
+        },
+        1,
+      ),
+      adjustLoyaltyPoints(
+        {
+          customerId: 101,
+          pointsDelta: "-120.00",
+          reason: "تسوية متزامنة 103",
+          idempotencyKey: "w4-race-adjust-103",
+        },
+        1,
+      ),
     ]);
 
     expect(results).toHaveLength(6);

@@ -116,7 +116,6 @@ describe("actual session SQL settlement", () => {
     expect(await getSessionContext(request)).toEqual({
       user: null,
       sessionId: null,
-      nativeClientId: null,
     });
     expect(getDb).not.toHaveBeenCalled();
 

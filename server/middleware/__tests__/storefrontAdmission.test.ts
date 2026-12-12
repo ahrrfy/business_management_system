@@ -16,7 +16,6 @@ describe("public batch classification", () => {
     expect(storefrontResourceAdmission().policy.mode).toBe("observe");
   });
   it.each([
-    "storefront.submitProductReview",
     "storefront.submitPublicProductReview",
   ])(
     "adds the whole-operation review peak for %s to concurrent batch work",

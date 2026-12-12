@@ -443,9 +443,6 @@ export function ReceiptOverlay({ C, receipt, onDismiss, onPrint, onPrintLabel }:
                   alarabiya.online/store
                 </div>
                 <div style={{ fontSize: 9, color: "#64748b", marginTop: 2 }}>امسح الرمز للتصفح والطلب المباشر</div>
-                <div style={{ fontSize: 8.5, color: "#0284c7", fontWeight: 700, marginTop: 2 }}>
-                  تطبيقنا قريباً على Google Play & App Store
-                </div>
               </div>
               {qrSrc && (
                 <img

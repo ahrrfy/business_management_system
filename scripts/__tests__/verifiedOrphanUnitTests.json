@@ -47,7 +47,6 @@
   "server/services/__tests__/forensicTrace.test.ts",
   "server/services/__tests__/inboundPaymentPolicy.test.ts",
   "server/services/__tests__/moneyPrecision.test.ts",
-  "server/services/__tests__/nativeDeviceProof.test.ts",
   "server/services/__tests__/onlineOrderPhone.test.ts",
   "server/services/__tests__/payrollBiometricBridge.test.ts",
   "server/services/__tests__/productStudioNotificationWorker.test.ts",

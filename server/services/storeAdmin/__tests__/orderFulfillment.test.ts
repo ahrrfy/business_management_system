@@ -105,9 +105,6 @@ beforeEach(async () => {
     "deliveryConsignments",
     "deliveryParties",
     "invoices",
-    "storefrontPushDeliveries",
-    "storefrontPushCampaigns",
-    "storefrontPushDevices",
     "onlineOrderItems",
     "onlineOrders",
     "branchStock",
@@ -151,10 +148,6 @@ async function seedPrepaidDelivery() {
     moneyStatus: "SETTLED", status: "DISPATCHED",
   });
   await db().insert(s.loyaltyPrograms).values({ name: "نقاط التسليم", status: "ACTIVE", pointsPerIqd: "1.000000" });
-  await db().insert(s.storefrontPushDevices).values({
-    customerId: 1, tokenHash: "b".repeat(64), tokenCiphertext: "encrypted-test-token",
-    platform: "ANDROID", appVersion: "1.0.0", transactionalOptIn: true,
-  });
   return orderId;
 }
 
@@ -192,18 +185,16 @@ describe("setOnlineOrderStatus — physical delivery authority", () => {
     }
   });
 
-  it("rejects prepaid COD-zero redispatch before physical delivery without loyalty or delivered push", async () => {
+  it("rejects prepaid COD-zero redispatch before physical delivery without loyalty", async () => {
     const id = await seedPrepaidDelivery();
 
     await expect(setOnlineOrderStatus({ id, status: "DELIVERED", scopedBranchId: 1 }, 1))
       .rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect((await getOrder(id)).status).toBe("SHIPPED");
     expect(await db().select().from(s.loyaltyLedgerEntries)).toHaveLength(0);
-    expect(await db().select().from(s.storefrontPushCampaigns)).toHaveLength(0);
-    expect(await db().select().from(s.storefrontPushDeliveries)).toHaveLength(0);
   });
 
-  it("accepts locked delivered proof and repeats without duplicate loyalty or push", async () => {
+  it("accepts locked delivered proof and repeats without duplicate loyalty", async () => {
     const id = await seedPrepaidDelivery();
     await db().update(s.deliveryConsignments).set({ parcelStatus: "DELIVERED" }).where(eq(s.deliveryConsignments.id, 1));
     await setOnlineOrderStatus({ id, status: "DELIVERED", scopedBranchId: 1 }, 1);
@@ -212,8 +203,6 @@ describe("setOnlineOrderStatus — physical delivery authority", () => {
     const ledger = await db().select().from(s.loyaltyLedgerEntries);
     expect(ledger).toHaveLength(1);
     expect(ledger[0].entryType).toBe("ORDER_EARN");
-    expect(await db().select().from(s.storefrontPushCampaigns)).toHaveLength(1);
-    expect(await db().select().from(s.storefrontPushDeliveries)).toHaveLength(1);
   });
 
   it("rolls back promptly on an occupied parcel and releases the order for the parcel writer", async () => {
@@ -256,12 +245,9 @@ describe("setOnlineOrderStatus — physical delivery authority", () => {
     expect((await getOrder(id)).contactNotes).toBe("parcel writer progressed");
     expect(await db().select().from(s.loyaltyAccounts)).toHaveLength(0);
     expect(await db().select().from(s.loyaltyLedgerEntries)).toHaveLength(0);
-    expect(await db().select().from(s.storefrontPushCampaigns)).toHaveLength(0);
-    expect(await db().select().from(s.storefrontPushDeliveries)).toHaveLength(0);
     await setOnlineOrderStatus({ id, status: "DELIVERED", scopedBranchId: 1 }, 1);
     expect((await getOrder(id)).status).toBe("DELIVERED");
     expect(await db().select().from(s.loyaltyLedgerEntries)).toHaveLength(1);
-    expect(await db().select().from(s.storefrontPushCampaigns)).toHaveLength(1);
   });
 
   it("rejects a delivery-linked order with missing consignment proof", async () => {
@@ -339,35 +325,6 @@ describe("setOnlineOrderStatus — سبب الإلغاء + مرحلة التجه
     const res = await setOnlineOrderStatus({ id, status: "PROCESSING", scopedBranchId: null }, 1);
     expect(res.from).toBe("CONFIRMED");
     expect(res.to).toBe("PROCESSING");
-  });
-
-  it("يُنشئ إشعار حالة موجهاً لأجهزة العميل داخل نفس المعاملة ومن دون تكرار", async () => {
-    await db().insert(s.storefrontPushDevices).values({
-      customerId: 1,
-      tokenHash: "a".repeat(64),
-      tokenCiphertext: "encrypted-test-token",
-      platform: "ANDROID",
-      appVersion: "1.0.0",
-      marketingOptIn: false,
-      transactionalOptIn: true,
-    });
-    const id = await seedOrder("PENDING");
-
-    await setOnlineOrderStatus({ id, status: "CONFIRMED", scopedBranchId: null }, 1);
-    await setOnlineOrderStatus({ id, status: "CONFIRMED", scopedBranchId: null }, 1);
-
-    const campaigns = await db().select().from(s.storefrontPushCampaigns);
-    const deliveries = await db().select().from(s.storefrontPushDeliveries);
-    expect(campaigns).toHaveLength(1);
-    expect(campaigns[0]).toMatchObject({
-      eventKey: `storefront-order:${id}:status:CONFIRMED`,
-      kind: "TRANSACTIONAL",
-      status: "RUNNING",
-      destination: "/orders",
-      recipientCount: 1,
-    });
-    expect(campaigns[0].body).toContain((await getOrder(id)).orderNumber);
-    expect(deliveries).toHaveLength(1);
   });
 });
 
@@ -880,7 +837,6 @@ describe("autoAssignRoundRobinOnlineOrders — توزيع الورديات ال�
       .rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(await getOrder(id)).toEqual(beforeOrder);
     expect(await db().select().from(s.couponReservations)).toEqual(beforeCoupon);
-    expect(await db().select().from(s.storefrontPushCampaigns)).toHaveLength(0);
   });
 
   it.each(["manager", "cashier"] as const)("rejects branch override through the %s router caller without mutations", async (role) => {

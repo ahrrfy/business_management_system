@@ -47,7 +47,6 @@ describe("restore upload body parser boundary", () => {
     vi.spyOn(authSession, "getSessionContext").mockResolvedValue({
       user: { id: 1, isOwner, role: "admin" } as authSession.SessionContext["user"],
       sessionId: 10,
-      nativeClientId: null,
     });
     const verifyTicket = vi.spyOn(maintenance, "verifyRestoreUploadTicket");
     const readUpload = vi.spyOn(maintenance, "quarantineUploadStream");
@@ -72,7 +71,6 @@ describe("restore upload body parser boundary", () => {
     vi.spyOn(authSession, "getSessionContext").mockResolvedValue({
       user: { id: 1, isOwner: true, role: "admin" } as authSession.SessionContext["user"],
       sessionId: 10,
-      nativeClientId: null,
     });
     const app = express();
     applyBodyParsers(app);
@@ -91,7 +89,6 @@ describe("restore upload body parser boundary", () => {
     vi.spyOn(authSession, "getSessionContext").mockResolvedValue({
       user: { id: 1, isOwner: true, role: "admin" } as authSession.SessionContext["user"],
       sessionId: 10,
-      nativeClientId: null,
     });
     vi.spyOn(audit, "logAudit").mockResolvedValue(true);
     const body = Buffer.alloc(257, 120);

@@ -11,7 +11,6 @@ import {
 } from "../session";
 import { signTwoFactorTicket, verifyTwoFactorTicket } from "../twoFactorTicket";
 import { signKioskSession, verifyKioskSession } from "../kioskSession";
-import { issueNativeDeviceChallenge } from "../deviceProof";
 import { generateRecoveryCode } from "../totp";
 import {
   issueOfflineShiftCaptureGrant,
@@ -47,14 +46,10 @@ describe("CRYPTO-01: HKDF-SHA256 JWT domain separation & backwards compatibility
     const sessionJwt = await signSession(7, 60_000, req, undefined, undefined, 99);
     const twoFaJwt = await signTwoFactorTicket({ uid: 7, remember: false }, req);
     const kioskJwt = await signKioskSession(3, 1, "ksk_abc");
-    const nativeChallenge = await issueNativeDeviceChallenge(Date.now());
 
     expect(decodeProtectedHeader(sessionJwt).kid).toBe(jwtDomainKid("session"));
     expect(decodeProtectedHeader(twoFaJwt).kid).toBe(jwtDomainKid("2fa-ticket"));
     expect(decodeProtectedHeader(kioskJwt).kid).toBe(jwtDomainKid("kiosk-session"));
-    expect(decodeProtectedHeader(nativeChallenge.ticket).kid).toBe(
-      jwtDomainKid("native-device-challenge"),
-    );
 
     // Distinct derived keys across domains
     expect(

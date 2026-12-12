@@ -62,7 +62,6 @@ export class RealtimeManager {
   private isLockAcquiring = false;
   private isStarted = false;
   private connectivityUnsubscribe: (() => void) | null = null;
-  private appState: "active" | "background" | "inactive" = "active";
   private batchSalesTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingBatchSales: BatchSalesSyncedPayload | null = null;
   private pendingBatchScope?: RealtimeEvent["scope"];
@@ -708,7 +707,7 @@ export class RealtimeManager {
   retainPreventIdleDisconnect(): () => void {
     this.preventIdleDisconnectCount += 1;
     this.disarmIdleTimer();
-    if (this.status === "idle_disconnected" && this.appState !== "background") {
+    if (this.status === "idle_disconnected") {
       this.setStatus("disconnected");
       this.reconnectAttempts = 0;
       this.reconcileRouteEligibility();
@@ -826,39 +825,6 @@ export class RealtimeManager {
       event: event as RealtimeEvent,
     });
     return event;
-  }
-
-  /**
-   * تعيين حالة تطبيق الهاتف المحمول (Mobile AppState Integration — Wave 5)
-   * عند الانتقال للخلفية ('background')، يتم قطع مقبس SSE فوراً للحفاظ على البطارية والبيانات.
-   * وعند العودة ('active')، يُعاد الاتصال واستئناف انتخاب القائد بسلاسة.
-   */
-  setAppState(nextState: "active" | "background" | "inactive"): void {
-    if (this.appState === nextState) return;
-    this.appState = nextState;
-
-    if (nextState === "background") {
-      this.setStatus("idle_disconnected");
-      if (this.isLeader) {
-        this.stepDownFromLeader("mobile_background");
-      } else {
-        this.closeEventSource();
-      }
-    } else if (nextState === "active") {
-      if (this.status === "idle_disconnected") {
-        this.setStatus("disconnected");
-        this.reconnectAttempts = 0;
-        if (this.isLeader) {
-          this.connectEventSource();
-        } else {
-          this.initiateLeaderElection();
-        }
-      }
-    }
-  }
-
-  getAppState(): "active" | "background" | "inactive" {
-    return this.appState;
   }
 
   /**

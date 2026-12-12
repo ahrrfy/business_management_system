@@ -10,7 +10,6 @@ import {
 import { router, storefrontPublicWriteProcedure } from "../../trpc";
 import {
   submitPublicStorefrontReview,
-  submitStorefrontProductReview,
 } from "../../services/storefrontProductReviewService";
 
 const mocks = vi.hoisted(() => ({ getDb: vi.fn() }));
@@ -34,14 +33,6 @@ async function until(check: () => boolean) {
 // transactions. Only SQL and realtime delivery are synthetic; no provider runs.
 const reviewRouter = router({
   storefront: router({
-    submitProductReview: storefrontPublicWriteProcedure.mutation(() =>
-      submitStorefrontProductReview({
-        customerId: 1,
-        productId: 1,
-        rating: 5,
-        comment: "Useful synthetic review",
-      }),
-    ),
     submitPublicProductReview: storefrontPublicWriteProcedure.mutation(() =>
       submitPublicStorefrontReview({
         productId: 1,
@@ -57,9 +48,7 @@ beforeEach(() => vi.clearAllMocks());
 
 describe("review notification / common audit resource overlap", () => {
   it.each([
-    ["submitProductReview", "audit-first"],
     ["submitPublicProductReview", "audit-first"],
-    ["submitProductReview", "notifications-first"],
     ["submitPublicProductReview", "notifications-first"],
   ] as const)(
     "%s covers all pending SQL through %s settlement",

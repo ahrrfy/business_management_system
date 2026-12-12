@@ -14,7 +14,6 @@ import {
   type OperationalCaps,
 } from "@shared/atomicPermissions";
 import type { User } from "../drizzle/schema";
-import type { NativeClientId } from "./auth/deviceProof";
 import { getSessionContext } from "./auth/session";
 import {
   isAuthSessionCacheEnabled,
@@ -69,11 +68,6 @@ export type TrpcContext = {
   /** معرّف سطر الجلسة الفردية الحالية (userSessions.id) — null لتوكنات legacy بلا sid
    *  أو حين لا مستخدم. يُستعمل لتمييز «الجلسة الحالية» في شاشة عرض الجلسات ولإبطالها. */
   sessionId: number | null;
-  /**
-   * A verified device-bound native app identity. This is populated by the
-   * session verifier, never by accepting a client-provided header in a router.
-   */
-  nativeClientId: NativeClientId | null;
 };
 
 const cachedBasePermissionsByRole = new Map<RoleKey, PermissionMap>();
@@ -590,17 +584,14 @@ export async function createContext(
 ): Promise<TrpcContext> {
   let user: AuthUser | null = null;
   let sessionId: number | null = null;
-  let nativeClientId: NativeClientId | null = null;
   try {
     const sessionCtx = await getSessionContext(opts.req);
     user = sessionCtx.user as AuthUser | null;
     sessionId = sessionCtx.sessionId;
-    nativeClientId = sessionCtx.nativeClientId;
     if (user?.isOwner) {
       // The persisted owner flag is the system authority invariant. Normalize
       // the request context before any router/middleware sees it so a stale
-      // base/custom role or restrictive override cannot split owner access
-      // between the mobile BFF and the underlying operational APIs.
+      // base/custom role or restrictive override cannot split owner access.
       normalizeOwnerAuthority(user);
     } else if (user) {
       await resolveCustomRole(user);
@@ -608,13 +599,11 @@ export async function createContext(
   } catch {
     user = null;
     sessionId = null;
-    nativeClientId = null;
   }
   return {
     req: opts.req,
     res: opts.res,
     user,
     sessionId,
-    nativeClientId,
   };
 }

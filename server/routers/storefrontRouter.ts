@@ -24,20 +24,16 @@ import { storefrontCatalog, storefrontCategories, storefrontOffers, storefrontPr
 import {
   createOnlineOrder,
   cancelOnlineOrderByGuestToken,
-  cancelOnlineOrderForCustomer,
   findOwnedOnlineOrderReplay,
   quoteOnlineOrder,
   readOnlineOrderLabel,
   trackOnlineOrderByGuestToken,
-  trackOnlineOrderForCustomer,
 } from "../services/onlineOrderService";
 import {
   acceptStorefrontOfficialQuotationByGuestToken,
-  acceptStorefrontOfficialQuotationForCustomer,
   createStorefrontQuoteRequest,
   findOwnedStorefrontQuoteRequestReplay,
   trackStorefrontQuoteRequestByGuestToken,
-  trackStorefrontQuoteRequestForCustomer,
 } from "../services/storefrontQuoteRequestService";
 import { listActiveBanners } from "../services/storeAdmin/bannerService";
 import { getPublicStoreSettings } from "../services/storeAdmin/storeSettingsService";
@@ -47,17 +43,11 @@ import { verifyStorefrontTurnstile } from "../services/storefrontTurnstile";
 import { createVerifiedStorefrontOrder } from "../services/storefrontOrderGate";
 import { createVerifiedStorefrontQuoteRequest } from "../services/storefrontQuoteRequestGate"; import { quoteCustomizationAssetsInputSchema } from "../lib/quoteRequestCustomizationMeta";
 import { STOREFRONT_TURNSTILE_TOKEN_MAX_LENGTH } from "@shared/storefrontTurnstile";
-import { registerStorefrontPushDevice, trackStorefrontPushInteraction } from "../services/storeAdmin/storefrontPushCampaignService";
-import { claimFirebaseStorefrontCustomer, requireActiveStorefrontCustomer, storefrontCustomerBenefits } from "../services/storefrontCustomerIdentityService";
-import { redeemStorefrontLoyaltyPoints } from "../services/storeAdmin/loyaltyService";
-import { listStorefrontProductReviews, submitStorefrontProductReview, submitPublicStorefrontReview } from "../services/storefrontProductReviewService";
-import { requestStorefrontFirstOrderCoupon } from "../services/storefrontFirstOrderCouponService";
-import { createStorefrontWishlistShare, resolveStorefrontWishlistShare } from "../services/storefrontWishlistShareService";
+import { listStorefrontProductReviews, submitPublicStorefrontReview } from "../services/storefrontProductReviewService";
 import { createStorefrontCartShare, resolveStorefrontCartShare } from "../services/storefrontCartShareService";
 import { lookupShelfPrice } from "../services/shelfPriceService";
 import { recordShelfLookupEvent } from "../services/shelfAnalyticsService";
 import {
-  deleteMyStorefrontAccount,
   requestStorefrontAccountDeletion,
 } from "../services/storefrontAccountDeletionService";
 import {
@@ -161,19 +151,6 @@ export const storefrontRouter = router({
   /** إعدادات المتجر العامة (فتح/إغلاق + إعلان + واتساب) — آمنة للعرض. */
   settings: publicProcedure.query(() => getPublicStoreSettings()),
 
-  /** يربط Firebase Phone OTP بسجل العميل ويصدر جلسة متجر قصيرة منفصلة عن جلسات الإدارة. */
-  claimFirebaseCustomer: storefrontPublicWriteProcedure
-    .input(z.object({ firebaseIdToken: z.string().trim().min(100).max(8_000), displayName: z.string().trim().min(2).max(120) }))
-    .mutation(({ input }) => claimFirebaseStorefrontCustomer(input)),
-
-  /** حذف الحساب الفوري للتطبيق الأصيل بعد تحقق Firebase Phone OTP حيّ مع الاحتفاظ المحاسبي لمدة سنة. */
-  deleteMe: storefrontPublicWriteProcedure
-    .input(z.object({
-      firebaseIdToken: z.string().trim().min(1).max(8_000),
-      reason: z.string().trim().max(500).optional(),
-    }))
-    .mutation(({ input }) => deleteMyStorefrontAccount(input)),
-
   /** طلب حذف الحساب عبر الويب دون تعداد أرقام العملاء ومع حماية التحقق الأمني عند تفعيلها. */
   requestAccountDeletion: storefrontPublicWriteProcedure
     .input(z.object({
@@ -233,39 +210,6 @@ export const storefrontRouter = router({
         requestedIp,
       });
     }),
-
-  /**
-   * رصيد الولاء والقسائم الشخصية بعد تحقق الجلسة الموقعة فقط؛ لا تقبل هاتفاً يرسله التطبيق.
-   *
-   * لماذا mutation لا query؟ نستعمل tRPC POST كي يبقى customerSessionToken (JWT بعمر ٧ أيّام)
-   * في جسم الطلب، لا في `?input=...`. VPS Hostinger مشترك مع أودو/سراج، وnginx access.log
-   * يسجّل الـURL كاملاً لكلّ طلب — كان الرمز يظهر مع كلّ استعلام رصيد. التغيير آمن دلالياً:
-   * الإجراء قراءةٌ محضة بلا آثار جانبيّة (لا كتابة، تُخزَّن نتيجته بـcacheTtlMs في العميل).
-   * مسارٌ جديد لا استبدال ⇒ التوافق مع البُنى المنشورة القديمة يبقى (راجع customerBenefits أعلاه).
-   * راجع expo/customer-store-mobile/docs/erp-followups.md § ت-٣.
-   */
-  customerBenefitsPrivate: storefrontPublicWriteProcedure
-    .input(z.object({ customerSessionToken: z.string().trim().min(40).max(4_000) }))
-    .mutation(async ({ input }) => storefrontCustomerBenefits(await requireActiveStorefrontCustomer(input.customerSessionToken))),
-
-  /** لا يصدر إلا بطلب صاحب جلسة الهاتف، مرة واحدة وقبل أي طلب متجر سابق. */
-  requestFirstOrderCoupon: storefrontPublicWriteProcedure
-    .input(z.object({ customerSessionToken: z.string().trim().min(40).max(4_000) }))
-    .mutation(async ({ input }) => {
-      const customer = await requireActiveStorefrontCustomer(input.customerSessionToken);
-      return requestStorefrontFirstOrderCoupon(customer.customerId);
-    }),
-
-  /** استبدال نقاط الولاء بقسيمة خصم شخصية فورية للعميل الموثق (محمي بـ clientRequestId). */
-  redeemLoyaltyPoints: storefrontPublicWriteProcedure
-    .input(
-      z.object({
-        customerSessionToken: z.string().trim().min(40).max(4_000),
-        points: z.number().int().positive().max(1_000_000),
-        clientRequestId: z.string().trim().min(8).max(80),
-      }),
-    )
-    .mutation(({ input }) => redeemStorefrontLoyaltyPoints(input)),
 
   /** كتالوج المتجر: فلترة فئة + بحث نصّي + صفحات متسلسلة بلا اقتطاع صامت. */
   catalog: publicProcedure
@@ -330,24 +274,6 @@ export const storefrontRouter = router({
   productReviews: storefrontPublicReadProcedure
     .input(z.object({ productId: z.number().int().positive() }))
     .query(({ input }) => listStorefrontProductReviews(input.productId)),
-
-  /** يكتب مالك جلسة الهاتف مراجعة واحدة للمنتج بعد تسليم طلب اشتراه. */
-  submitProductReview: storefrontPublicWriteProcedure
-    .input(z.object({
-      customerSessionToken: z.string().trim().min(40).max(4_000),
-      productId: z.number().int().positive(),
-      rating: z.number().int().min(1).max(5),
-      comment: z.string().trim().min(8).max(1_000),
-    }))
-    // requireActiveStorefrontCustomer بدل verifyStorefrontCustomerSession وحده: يفحص isActive
-    // ومطابقة الهاتف بلحظة النشر — عميلٌ عُطِّل حسابه أو غيّر هاتفه لا يجوز أن ينشر مراجعةً بجلسته القديمة.
-    // راجع expo/customer-store-mobile/docs/erp-followups.md § ت-١٧.
-    .mutation(async ({ input }) => submitStorefrontProductReview({
-      customerId: (await requireActiveStorefrontCustomer(input.customerSessionToken)).customerId,
-      productId: input.productId,
-      rating: input.rating,
-      comment: input.comment,
-    })),
 
   /** يرسل زائر أو متسوق المتجر مراجعة وتقييماً بالنجوم؛ تدخل طابور الاعتماد بانتظار موافقة الإدارة. */
   submitPublicProductReview: storefrontPublicWriteProcedure
@@ -457,46 +383,17 @@ export const storefrontRouter = router({
     .query(({ input }) => quoteOnlineOrder(input)),
 
   /**
-   * تسعير آمن عبر POST: التخصيص ورمز القسيمة/جلسة العميل تبقى في body ولا تظهر في nginx URL.
-   * الجلسة اختيارية للقسيمة العامة، وإلزامية عملياً للشخصية لأن الخدمة تفشل مغلقة عند غياب المالك.
+   * تسعير آمن عبر POST: التخصيص ورمز القسيمة تبقى في body ولا تظهر في nginx URL.
    */
   quoteOrderPrivate: storefrontPublicWriteProcedure
     .input(z.object({
       couponCode: z.string().trim().min(1).max(64).optional(),
-      customerSessionToken: z.string().trim().min(40).max(4_000).nullish(),
       governorate: z.string().trim().min(1).max(40),
       lines: onlineOrderLinesInput,
     }))
     .mutation(async ({ input }) => {
-      const { customerSessionToken, ...quoteInput } = input;
-      const authenticatedCustomer = customerSessionToken
-        ? await requireActiveStorefrontCustomer(customerSessionToken)
-        : null;
-      return quoteOnlineOrder({ ...quoteInput, authenticatedCustomer });
+      return quoteOnlineOrder({ ...input, authenticatedCustomer: null });
     }),
-
-  /** تسجيل جهاز العميل بعد موافقته الصريحة فقط. الرمز مشفّر خادمياً ولا يرافقه هاتف أو معلومات طلب. */
-  registerPushDevice: storefrontPublicWriteProcedure
-    .input(z.object({
-      expoPushToken: z.string().trim().min(20).max(300),
-      marketingOptIn: z.boolean(),
-      transactionalOptIn: z.boolean(),
-      platform: z.enum(["IOS", "ANDROID"]),
-      appVersion: z.string().trim().min(1).max(64),
-      customerSessionToken: z.string().trim().min(40).max(4_000).optional(),
-    }))
-    .mutation(async ({ input }) => {
-      const { customerSessionToken, ...device } = input;
-      const customerId = customerSessionToken
-        ? (await requireActiveStorefrontCustomer(customerSessionToken)).customerId
-        : undefined;
-      return registerStorefrontPushDevice({ ...device, customerId });
-    }),
-
-  /** حدث فتح بلا هوية؛ يُقبل فقط لتسليم موجود من الحملة، ويحافظ على قياس الأداء من الداشبورد. */
-  trackPushInteraction: storefrontPublicWriteProcedure
-    .input(z.object({ deliveryId: z.number().int().positive(), event: z.enum(["OPEN", "CLICK"]) }))
-    .mutation(({ input }) => trackStorefrontPushInteraction(input)),
 
   /**
    * إنشاء طلب (الدفع عند الاستلام). **كتابة علنية** ⇒ محدودة معدّلاً بصرامة في index.ts.
@@ -508,7 +405,6 @@ export const storefrontRouter = router({
     .input(
       z.object({
         couponCode: z.string().trim().max(64).nullish(),
-        customerSessionToken: z.string().trim().min(40).max(4_000).nullish(),
         customerName: z.string().trim().min(1).max(255),
         customerPhone: z
           .string()
@@ -537,15 +433,12 @@ export const storefrontRouter = router({
       })
     )
     .mutation(async ({ input }) => {
-      const { turnstileToken, customerSessionToken, ...rawOrderInput } = input;
-      const authenticatedCustomer = customerSessionToken
-        ? await requireActiveStorefrontCustomer(customerSessionToken)
-        : null;
+      const { turnstileToken, ...rawOrderInput } = input;
       const orderInput = {
         ...rawOrderInput,
         latitude: rawOrderInput.latitude ?? null,
         longitude: rawOrderInput.longitude ?? null,
-        authenticatedCustomer,
+        authenticatedCustomer: null,
       };
       const result = await createVerifiedStorefrontOrder(
         orderInput,
@@ -569,7 +462,6 @@ export const storefrontRouter = router({
   createQuoteRequest: storefrontPublicWriteProcedure
     .input(
       z.object({
-        customerSessionToken: z.string().trim().min(40).max(4_000).nullish(),
         customerName: z.string().trim().min(1).max(255),
         customerPhone: z
           .string()
@@ -596,12 +488,9 @@ export const storefrontRouter = router({
       }),
     )
     .mutation(async ({ input }) => {
-      const { customerSessionToken, turnstileToken, ...request } = input;
-      const authenticatedCustomer = customerSessionToken
-        ? await requireActiveStorefrontCustomer(customerSessionToken)
-        : null;
+      const { turnstileToken, ...request } = input;
       return createVerifiedStorefrontQuoteRequest(
-        { ...request, authenticatedCustomer },
+        { ...request, authenticatedCustomer: null },
         turnstileToken,
         {
           findOwnedReplay: findOwnedStorefrontQuoteRequestReplay,
@@ -611,67 +500,20 @@ export const storefrontRouter = router({
       );
     }),
 
-  /** مالك موثق: رقم SRQ مرجع فقط، والهوية تأتي من جلسة الهاتف الموقعة. */
-  trackQuoteRequestPrivate: storefrontPublicWriteProcedure
-    .input(z.object({
-      customerSessionToken: z.string().trim().min(40).max(4_000),
-      requestNumber: z.string().trim().min(1).max(50),
-    }))
-    .mutation(async ({ input }) => {
-      const customer = await requireActiveStorefrontCustomer(input.customerSessionToken);
-      return trackStorefrontQuoteRequestForCustomer(input.requestNumber, customer.customerId);
-    }),
-
   /** الضيف لا يرسل SRQ أو هاتفاً؛ رمز تتبع طلب العرض هو الصلاحية الوحيدة. */
   trackQuoteRequestByToken: storefrontPublicWriteProcedure
     .input(z.object({ trackingToken: z.string().trim().min(60).max(160) }))
     .mutation(({ input }) => trackStorefrontQuoteRequestByGuestToken(input.trackingToken)),
-
-  /** قبول المالك للعرض الرسمي: الجلسة تثبت العميل، ورقم SRQ مرجع فقط لا يصلح للتخمين. */
-  acceptQuoteRequestPrivate: storefrontPublicWriteProcedure
-    .input(z.object({
-      customerSessionToken: z.string().trim().min(40).max(4_000),
-      requestNumber: z.string().trim().min(1).max(50),
-    }))
-    .mutation(async ({ input }) => {
-      const customer = await requireActiveStorefrontCustomer(input.customerSessionToken);
-      return acceptStorefrontOfficialQuotationForCustomer(
-        input.requestNumber,
-        customer.customerId,
-      );
-    }),
 
   /** الضيف لا يرسل رقم SRQ أو رقم العرض: رمز التتبع opaque هو التفويض الوحيد للقبول. */
   acceptQuoteRequestByToken: storefrontPublicWriteProcedure
     .input(z.object({ trackingToken: z.string().trim().min(60).max(160) }))
     .mutation(({ input }) => acceptStorefrontOfficialQuotationByGuestToken(input.trackingToken)),
 
-  /** تتبّع مالك موثّق؛ رقم الطلب selector فقط وcustomerId يأتي من جلسة Firebase الموقعة. */
-  trackOrderPrivate: storefrontPublicWriteProcedure
-    .input(z.object({
-      customerSessionToken: z.string().trim().min(40).max(4_000),
-      orderNumber: z.string().trim().min(1).max(50),
-    }))
-    .mutation(async ({ input }) => {
-      const customer = await requireActiveStorefrontCustomer(input.customerSessionToken);
-      return trackOnlineOrderForCustomer(input.orderNumber, customer.customerId);
-    }),
-
   /** تتبّع ضيف بالرمز opaque الصادر من createOrder؛ لا هاتف ولا رقم طلب في الإدخال. */
   trackOrderByToken: storefrontPublicWriteProcedure
     .input(z.object({ trackingToken: z.string().trim().min(60).max(160) }))
     .mutation(({ input }) => trackOnlineOrderByGuestToken(input.trackingToken)),
-
-  /** الإلغاء الذاتي يحمي العميل قبل أن يعتمد الموظف الطلب فقط؛ لا يسمح بتخطي دورة التجهيز. */
-  cancelOrderPrivate: storefrontPublicWriteProcedure
-    .input(z.object({
-      customerSessionToken: z.string().trim().min(40).max(4_000),
-      orderNumber: z.string().trim().min(1).max(50),
-    }))
-    .mutation(async ({ input }) => {
-      const customer = await requireActiveStorefrontCustomer(input.customerSessionToken);
-      return cancelOnlineOrderForCustomer(input.orderNumber, customer.customerId);
-    }),
 
   /** الضيف لا يقدّم رقم طلب قابل للتخمين؛ رمز تتبّعه الموقّع هو الصلاحية الوحيدة للإلغاء. */
   cancelOrderByToken: storefrontPublicWriteProcedure

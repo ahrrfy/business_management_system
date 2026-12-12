@@ -40,7 +40,7 @@ describe("financial refresh publication", () => {
       if (hinted) await withTx(async tx => enqueueFinancialRefresh(tx, 1));
       return { ok: true };
     }) }) }).createCaller({ user: { id: 2, role: "cashier", isOwner: false, branchId: 2 },
-      req: { headers: {} }, res: {}, nativeClientId: null } as unknown as TrpcContext);
+      req: { headers: {} }, res: {} } as unknown as TrpcContext);
     await api.inventory.transferReceive();
     await vi.advanceTimersByTimeAsync(400);
     expect(state.publish).toHaveBeenCalledExactlyOnceWith(REALTIME_EVENT_TYPES.FINANCIAL_DATA_CHANGED,
@@ -61,7 +61,7 @@ describe("financial refresh publication", () => {
       await withTx(async tx => { enqueueFinancialRefresh(tx, 3); throw new Error("rollback"); });
     }) }) });
     const caller = (id: number, branchId: number) => routes.createCaller({
-      user: { id, role: "cashier", isOwner: false, branchId }, req: { headers: {} }, res: {}, nativeClientId: null,
+      user: { id, role: "cashier", isOwner: false, branchId }, req: { headers: {} }, res: {},
     } as unknown as TrpcContext);
     const first = caller(1, 1).returns.create();
     await ready;
@@ -78,7 +78,7 @@ describe("financial refresh publication", () => {
       await withTx(async tx => enqueueFinancialRefresh(tx, 2));
       return { mode: "EXECUTED" };
     }) }) }).createCaller({ user: { id: 2, role: "cashier", isOwner: false, branchId: 2 },
-      req: { headers: {} }, res: {}, nativeClientId: null } as unknown as TrpcContext);
+      req: { headers: {} }, res: {} } as unknown as TrpcContext);
     await api.returns.create();
     await vi.advanceTimersByTimeAsync(400);
     expect(state.publish).toHaveBeenCalledExactlyOnceWith(REALTIME_EVENT_TYPES.FINANCIAL_DATA_CHANGED,
@@ -89,7 +89,7 @@ describe("financial refresh publication", () => {
       await withTx(async tx => enqueueFinancialRefresh(tx, 1));
       return { ok: true };
     }) }) }).createCaller({ user: { id: 1, role: "admin", isOwner: true, branchId: 1 },
-      req: { headers: {} }, res: {}, nativeClientId: null } as unknown as TrpcContext);
+      req: { headers: {} }, res: {} } as unknown as TrpcContext);
     await api.returns.executeSalesReturnCart();
     await vi.advanceTimersByTimeAsync(400);
     expect(state.publish).toHaveBeenCalledExactlyOnceWith(REALTIME_EVENT_TYPES.FINANCIAL_DATA_CHANGED,
@@ -98,7 +98,7 @@ describe("financial refresh publication", () => {
   it("scopes a successful cashier lifecycle fallback to that cashier's branch", async () => {
     const api = router({ returns: router({ create: publicProcedure.mutation(() => ({ mode: "EXECUTED" })) }) })
       .createCaller({ user: { id: 2, role: "cashier", isOwner: false, branchId: 2 },
-        req: { headers: {} }, res: {}, nativeClientId: null } as unknown as TrpcContext);
+        req: { headers: {} }, res: {} } as unknown as TrpcContext);
     await api.returns.create();
     await vi.advanceTimersByTimeAsync(400);
     expect(state.publish).toHaveBeenCalledExactlyOnceWith(REALTIME_EVENT_TYPES.FINANCIAL_DATA_CHANGED,
@@ -139,7 +139,7 @@ describe("financial refresh publication", () => {
   it("includes financial lifecycle and payroll changes without triggering for unrelated mutations", () => {
     for (const path of ["treasury.reassignHandoverReceipt", "shifts.open", "accounts.createManualJournal", "hrEnterprise.approveContract", "attendance.correct", "leaves.approve", "offline.sync", "returns.create", "returns.executeSalesReturnCart", "inventory.adjust", "storeAdmin.orders.dispatch", "storefront.cancelOrderByToken"])
       expect(isFinancialMutation(path)).toBe(true);
-    for (const path of ["auth.login", "productStudio.generate", "conversations.send", "push.subscribe", "storefront.trackOrderByToken", "storefront.trackOrderPrivate"])
+    for (const path of ["auth.login", "productStudio.generate", "conversations.send", "push.subscribe", "storefront.trackOrderByToken"])
       expect(isFinancialMutation(path)).toBe(false);
   });
 });

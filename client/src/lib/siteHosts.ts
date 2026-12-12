@@ -43,12 +43,10 @@ export const INTERNAL_HOSTS: string[] = INTERNAL_HOST ? [INTERNAL_HOST] : [];
 /** الصفحات العامة (بيتها الدومين العام) — تُحوَّل إليه إن فُتحت على دومين الشركة. */
 export const PUBLIC_PATHS = [
   "/store",
-  "/store/mobile-turnstile",
   "/apply",
   "/legal",
   "/shelf-lookup",
   "/price-check",
-  "/s/w",
 ] as const;
 
 /**
@@ -95,7 +93,7 @@ export function resolveHostRedirect(hostname: string, pathname: string): "public
   const onInternal = isInternalHost(hostname);
   if (!onPublic && !onInternal) return null; // تطوير/معاينة — لا سياسة
   if (pathname === "/") return null; // الجذر يعني شيئاً مختلفاً على كل مضيف (مقصود)
-  if (isSharedPath(pathname)) return null; // تطبيق المناديب (TWA) يعيش على الدومين العام
+  if (isSharedPath(pathname)) return null;
   if (onPublic && !isPublicPath(pathname)) return "internal";
   if (onInternal && isPublicPath(pathname)) return "public";
   return null;

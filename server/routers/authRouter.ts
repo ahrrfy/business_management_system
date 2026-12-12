@@ -12,15 +12,6 @@ import { and, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { employees, userSessions, users } from "../../drizzle/schema";
 import { DUMMY_STORED, verifyPassword } from "../auth/password";
-import {
-  createNativeSessionMarker,
-  nativeClientIdFromRequest,
-  nativeSessionDisplayName,
-  parseNativeSessionMarker,
-  verifiedNativeKeyThumbprint,
-  verifyNativeDeviceRegistration,
-  type NativeDeviceRegistration,
-} from "../auth/deviceProof";
 import { signSession } from "../auth/session";
 import { invalidateAuthSessionCache } from "../auth/sessionCacheHooks";
 import {
@@ -99,46 +90,6 @@ function getClientUserAgent(req: unknown): string | null {
   const r = req as { headers?: Record<string, unknown> } | undefined;
   const ua = r?.headers?.["user-agent"];
   return typeof ua === "string" ? ua : null;
-}
-
-async function nativeDeviceAfterAuthentication(
-  req: unknown,
-): Promise<NativeDeviceRegistration | null> {
-  try {
-    return await verifyNativeDeviceRegistration(
-      req as { headers?: Record<string, unknown> },
-    );
-  } catch {
-    throw new TRPCError({
-      code: "UNAUTHORIZED",
-      message:
-        "تعذر إثبات هوية جهاز التطبيق. أعد تسجيل الدخول من التطبيق المحدث.",
-    });
-  }
-}
-
-function inheritedNativeDeviceThumbprint(req: unknown): string | null {
-  try {
-    return verifiedNativeKeyThumbprint(
-      req as { headers?: Record<string, unknown> },
-    );
-  } catch {
-    throw new TRPCError({
-      code: "UNAUTHORIZED",
-      message: "تعذر إثبات هوية جهاز التطبيق.",
-    });
-  }
-}
-
-function sessionClientMarker(
-  req: unknown,
-  deviceKeyThumbprint: string | null,
-  clientId?: NativeDeviceRegistration["clientId"],
-  initialCounter = 0,
-): string | null {
-  return deviceKeyThumbprint
-    ? createNativeSessionMarker(initialCounter, clientId)
-    : getClientUserAgent(req);
 }
 
 /** هاش ٦ بايت (١٢ خانة hex) محايد للهوية — يربط الأحداث بلا كشف القيمة الخام. */
@@ -411,16 +362,11 @@ export const authRouter = router({
         const expiry = input.remember
           ? SESSION_REMEMBER_MAX_MS
           : SESSION_DEFAULT_MS;
-        const nativeDevice = await nativeDeviceAfterAuthentication(ctx.req);
         // سطر جلسة فردية (AUTH-03) — قبل التوقيع كي يُضمَّن معرّفه (sid) في الـJWT، فيتيح
         // لاحقاً إبطال هذا الجهاز تحديداً من شاشة «الجلسات النشطة» بلا مسّ بقية الأجهزة.
         const sessionId = await createUserSessionRecord({
           userId: user.id,
-          userAgent: sessionClientMarker(
-            ctx.req,
-            nativeDevice?.keyThumbprint ?? null,
-            nativeDevice?.clientId,
-          ),
+          userAgent: getClientUserAgent(ctx.req),
           ipAddress: ip,
           expiresAt: new Date(Date.now() + expiry),
         });
@@ -434,8 +380,6 @@ export const authRouter = router({
           undefined,
           undefined,
           sessionId,
-          nativeDevice?.keyThumbprint,
-          nativeDevice?.clientId,
         );
         ctx.res.cookie(COOKIE_NAME, token, {
           ...getSessionCookieOptions(ctx.req),
@@ -595,14 +539,9 @@ export const authRouter = router({
         const expiry = ticket.remember
           ? SESSION_REMEMBER_MAX_MS
           : SESSION_DEFAULT_MS;
-        const nativeDevice = await nativeDeviceAfterAuthentication(ctx.req);
         const sessionId = await createUserSessionRecord({
           userId: user.id,
-          userAgent: sessionClientMarker(
-            ctx.req,
-            nativeDevice?.keyThumbprint ?? null,
-            nativeDevice?.clientId,
-          ),
+          userAgent: getClientUserAgent(ctx.req),
           ipAddress: ip,
           expiresAt: new Date(Date.now() + expiry),
         });
@@ -613,8 +552,6 @@ export const authRouter = router({
           undefined,
           undefined,
           sessionId,
-          nativeDevice?.keyThumbprint,
-          nativeDevice?.clientId,
         );
         ctx.res.cookie(COOKIE_NAME, token, {
           ...getSessionCookieOptions(ctx.req),
@@ -909,38 +846,6 @@ export const authRouter = router({
       }),
     )
     .mutation(async ({ input, ctx }) => {
-      const db = getDb();
-      let preservedProofCounter = 0;
-      if (db && ctx.sessionId != null) {
-        const [existingSession] = await db
-          .select({ userAgent: userSessions.userAgent })
-          .from(userSessions)
-          .where(
-            and(
-              eq(userSessions.id, ctx.sessionId),
-              eq(userSessions.userId, ctx.user.id),
-            ),
-          )
-          .limit(1);
-        preservedProofCounter =
-          parseNativeSessionMarker(existingSession?.userAgent) ?? 0;
-      }
-      const headerCounterRaw = (
-        ctx.req as { headers?: Record<string, unknown> } | undefined
-      )?.headers?.["x-alrueya-device-counter"];
-      if (
-        typeof headerCounterRaw === "string" &&
-        /^\d{1,16}$/.test(headerCounterRaw)
-      ) {
-        const parsedHeaderCounter = Number(headerCounterRaw);
-        if (
-          Number.isSafeInteger(parsedHeaderCounter) &&
-          parsedHeaderCounter > preservedProofCounter
-        ) {
-          preservedProofCounter = parsedHeaderCounter;
-        }
-      }
-
       const { validFrom } = await changePasswordSvc(
         ctx.user.id,
         input.oldPassword,
@@ -953,20 +858,9 @@ export const authRouter = router({
       // وعلامة rvw === validFromSec (بلا تقديم iat في المستقبل) ⇒ يبقى التوكن الجديد صالحاً فوراً، بينما يُبطَل
       // فوراً بأيّ تسجيل خروج أو إبطال جلسات لاحق حتى في نفس الثانية.
       const reissueIatSec = Math.floor(validFrom.getTime() / 1000);
-      const nativeDeviceThumbprint = inheritedNativeDeviceThumbprint(ctx.req);
-      const nativeClientId = nativeDeviceThumbprint
-        ? (nativeClientIdFromRequest(
-            ctx.req as { headers?: Record<string, unknown> },
-          ) ?? undefined)
-        : undefined;
       const sessionId = await createUserSessionRecord({
         userId: ctx.user.id,
-        userAgent: sessionClientMarker(
-          ctx.req,
-          nativeDeviceThumbprint,
-          nativeClientId,
-          preservedProofCounter,
-        ),
+        userAgent: getClientUserAgent(ctx.req),
         ipAddress: getClientIp(ctx.req),
         expiresAt: new Date(Date.now() + SESSION_DEFAULT_MS),
         createdAt: new Date(reissueIatSec * 1000),
@@ -978,8 +872,6 @@ export const authRouter = router({
         reissueIatSec,
         undefined,
         sessionId,
-        nativeDeviceThumbprint ?? undefined,
-        nativeClientId,
       );
       ctx.res.cookie(COOKIE_NAME, token, {
         ...getSessionCookieOptions(ctx.req),
@@ -1027,7 +919,7 @@ export const authRouter = router({
     const rows = await listUserSessions(ctx.user.id);
     return rows.map((r) => ({
       id: r.id,
-      userAgent: nativeSessionDisplayName(r.userAgent) ?? r.userAgent,
+      userAgent: r.userAgent,
       ipAddress: r.ipAddress,
       createdAt: r.createdAt,
       lastSeenAt: r.lastSeenAt,
@@ -1062,52 +954,10 @@ async function reissueCurrentUserSession(
   },
   validFrom: Date,
 ): Promise<void> {
-  const db = getDb();
-  let preservedProofCounter = 0;
-  if (db && ctx.sessionId != null) {
-    const [existingSession] = await db
-      .select({ userAgent: userSessions.userAgent })
-      .from(userSessions)
-      .where(
-        and(
-          eq(userSessions.id, ctx.sessionId),
-          eq(userSessions.userId, ctx.user.id),
-        ),
-      )
-      .limit(1);
-    preservedProofCounter =
-      parseNativeSessionMarker(existingSession?.userAgent) ?? 0;
-  }
-  const headerCounterRaw = (
-    ctx.req as { headers?: Record<string, unknown> } | undefined
-  )?.headers?.["x-alrueya-device-counter"];
-  if (
-    typeof headerCounterRaw === "string" &&
-    /^\d{1,16}$/.test(headerCounterRaw)
-  ) {
-    const parsedHeaderCounter = Number(headerCounterRaw);
-    if (
-      Number.isSafeInteger(parsedHeaderCounter) &&
-      parsedHeaderCounter > preservedProofCounter
-    ) {
-      preservedProofCounter = parsedHeaderCounter;
-    }
-  }
   const reissueIatSec = Math.floor(validFrom.getTime() / 1000);
-  const nativeDeviceThumbprint = inheritedNativeDeviceThumbprint(ctx.req);
-  const nativeClientId = nativeDeviceThumbprint
-    ? (nativeClientIdFromRequest(
-        ctx.req as { headers?: Record<string, unknown> },
-      ) ?? undefined)
-    : undefined;
   const sessionId = await createUserSessionRecord({
     userId: ctx.user.id,
-    userAgent: sessionClientMarker(
-      ctx.req,
-      nativeDeviceThumbprint,
-      nativeClientId,
-      preservedProofCounter,
-    ),
+    userAgent: getClientUserAgent(ctx.req),
     ipAddress: getClientIp(ctx.req),
     expiresAt: new Date(Date.now() + SESSION_DEFAULT_MS),
     createdAt: new Date(reissueIatSec * 1000),
@@ -1119,8 +969,6 @@ async function reissueCurrentUserSession(
     reissueIatSec,
     undefined,
     sessionId,
-    nativeDeviceThumbprint ?? undefined,
-    nativeClientId,
   );
   ctx.res.cookie(COOKIE_NAME, token, {
     ...getSessionCookieOptions(ctx.req),

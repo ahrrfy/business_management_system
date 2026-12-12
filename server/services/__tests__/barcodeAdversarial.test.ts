@@ -444,7 +444,6 @@ describe("Adversarial QR Code Verification Suite", () => {
       req: { headers: {} } as unknown as TrpcContext["req"],
       res: {} as unknown as TrpcContext["res"],
       sessionId: null,
-      nativeClientId: null,
       user: {
         id: 1,
         name: "Admin",

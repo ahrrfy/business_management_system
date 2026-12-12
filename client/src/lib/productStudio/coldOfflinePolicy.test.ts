@@ -140,14 +140,11 @@ describe("cold offline product studio policy", () => {
     for (const publicLoc of [
       "/store",
       "/store?q=notebook",
-      "/store/mobile-turnstile",
       "/apply",
       "/legal",
       "/legal/privacy",
       "/shelf-lookup?branch=1",
       "/price-check",
-      "/s/w",
-      "/s/w/tok_abc123",
     ]) {
       expect(
         shouldMountGlobalStudioTools({
@@ -176,12 +173,6 @@ describe("cold offline product studio policy", () => {
         location: "//",
         offline: false,
         hostname: "alarabiya.online",
-      }),
-    ).toBe(false);
-    expect(
-      shouldMountGlobalStudioTools({
-        location: "/s/w/",
-        offline: false,
       }),
     ).toBe(false);
     expect(

@@ -86,10 +86,6 @@ GoogleService-Info.plist
 *service-account*.json
 *service_account*.json
 *firebase-adminsdk*.json
-*.aab
-*.apk
-/twa/
-/android-native/
 /ERP-Desktop.exe
 
 # حالة أدوات وبيئة محلّية — لا تُلتزَم.

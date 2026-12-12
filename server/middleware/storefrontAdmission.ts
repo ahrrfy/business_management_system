@@ -21,9 +21,7 @@ const ORDER_PATHS = new Set([
   "storefront.quoteOrderPrivate",
   "storefront.createOrder",
   "storefront.createQuoteRequest",
-  "storefront.acceptQuoteRequestPrivate",
   "storefront.acceptQuoteRequestByToken",
-  "storefront.cancelOrderPrivate",
   "storefront.cancelOrderByToken",
 ]);
 const HEAVY_PATHS = new Set([
@@ -35,19 +33,14 @@ const HEAVY_PATHS = new Set([
   "storefront.shelfLookup",
   "storefront.labelSummary",
   "storefront.thematicCollections",
-  "storefront.createWishlistShare",
-  "storefront.getWishlistShare",
   "storefront.getCartShare",
 ]);
 // Two detached notification transactions can overlap the common audit INSERT.
 const REVIEW_PATHS = new Set([
-  "storefront.submitProductReview",
   "storefront.submitPublicProductReview",
 ]);
 const FOUR_WAY_PATHS = new Set([
   "storefront.thematicCollections",
-  "storefront.createWishlistShare",
-  "storefront.getWishlistShare",
   "storefront.getCartShare",
   "storefront.resolveLocationUrl",
 ]);

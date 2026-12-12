@@ -6,7 +6,6 @@
 @source "./sentry.ts";
 @source "./BootstrapApp.tsx";
 @source "./pages/Storefront.tsx";
-@source "./pages/MobileTurnstile.tsx";
 @source "./pages/LegalDocument.tsx";
 @source "./pages/JobApply.tsx";
 @source "./pages/ShelfPriceLookup.tsx";

@@ -75,7 +75,6 @@
   "client/src/pages/__tests__/salesInvoiceDigitalIntegrity.test.ts": 1,
   "client/src/pages/__tests__/stackedEntityTablesOptimization.test.ts": 1,
   "client/src/pages/LegacyNegativeShiftClosure.test.ts": 1,
-  "client/src/pages/store/__tests__/StorePushCampaignManager.test.tsx": 3,
   "scripts/__tests__/safeDeliveryProtocols.test.ts": 2,
   "server/__tests__/challengerM4Stress.test.ts": 4,
   "server/__tests__/dfirMasterPoc.test.ts": 8,

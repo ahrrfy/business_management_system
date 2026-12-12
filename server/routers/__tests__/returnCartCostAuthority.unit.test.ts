@@ -158,7 +158,6 @@ const ctx = {
   req: {},
   res: {},
   sessionId: null,
-  nativeClientId: null,
   user: {
     id: 4,
     role: "warehouse",

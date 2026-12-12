@@ -184,14 +184,6 @@ export interface CrmCampaignRecord {
   status: string;
 }
 
-export interface StorefrontPushCampaignRecord {
-  id: number;
-  companyId: number;
-  name: string;
-  type: "PUSH";
-  status: string;
-}
-
 // ---------------------------------------------------------------------------
 // Standard Fixtures & Actors
 // ---------------------------------------------------------------------------
@@ -318,7 +310,6 @@ const idempotencyDb: Map<string, any> = new Map(); // key: `c:${companyId}:req:$
 
 const studioCampaignsDb: Map<number, StudioCampaignRecord> = new Map();
 const crmCampaignsDb: Map<number, CrmCampaignRecord> = new Map();
-const storefrontPushCampaignsDb: Map<number, StorefrontPushCampaignRecord> = new Map();
 
 let aiServiceMode: "ONLINE" | "RATE_LIMITED" | "TIMEOUT" | "DOWN" = "ONLINE";
 let customGeminiError: any = null;
@@ -358,7 +349,6 @@ export function resetHarnessState(): void {
   idempotencyDb.clear();
   studioCampaignsDb.clear();
   crmCampaignsDb.clear();
-  storefrontPushCampaignsDb.clear();
   aiServiceMode = "ONLINE";
   customGeminiError = null;
   nextProductId = 1000;
@@ -523,12 +513,10 @@ export async function seedMixedCampaignData(companyId: number = 1): Promise<{
   studioCampaignIds: number[];
   approvedImageIds: number[];
   crmCampaignIds: number[];
-  pushCampaignIds: number[];
 }> {
   const studioCampaignIds: number[] = [];
   const approvedImageIds: number[] = [];
   const crmCampaignIds: number[] = [];
-  const pushCampaignIds: number[] = [];
 
   // Studio campaigns
   for (let i = 1; i <= 2; i++) {
@@ -566,14 +554,7 @@ export async function seedMixedCampaignData(companyId: number = 1): Promise<{
     crmCampaignIds.push(cid);
   }
 
-  // Storefront Push campaigns (must NOT be touched!)
-  for (let i = 1; i <= 2; i++) {
-    const cid = nextCampaignId++;
-    storefrontPushCampaignsDb.set(cid, { id: cid, companyId, name: `إشعار تطبيق المتجر ${i}`, type: "PUSH", status: "SCHEDULED" });
-    pushCampaignIds.push(cid);
-  }
-
-  return { studioCampaignIds, approvedImageIds, crmCampaignIds, pushCampaignIds };
+  return { studioCampaignIds, approvedImageIds, crmCampaignIds };
 }
 
 export async function getPendingReviewTasks(companyId: number = 1): Promise<ProductImageJobRecord[]> {
@@ -590,12 +571,6 @@ export async function getStudioCampaigns(ids?: number[]): Promise<StudioCampaign
 
 export async function getCrmCampaigns(ids?: number[]): Promise<CrmCampaignRecord[]> {
   const all = Array.from(crmCampaignsDb.values());
-  if (!ids) return all;
-  return all.filter((c) => ids.includes(c.id));
-}
-
-export async function getPushCampaigns(ids?: number[]): Promise<StorefrontPushCampaignRecord[]> {
-  const all = Array.from(storefrontPushCampaignsDb.values());
   if (!ids) return all;
   return all.filter((c) => ids.includes(c.id));
 }
@@ -2024,7 +1999,6 @@ export async function createStudioTestHarness() {
     getPendingReviewTasks,
     getStudioCampaigns,
     getCrmCampaigns,
-    getPushCampaigns,
     getApprovedImages,
     getAuditLogs,
     seedMixedCampaignData,

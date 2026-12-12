@@ -5,9 +5,7 @@ export type JwtKeyDomain =
   | "session"
   | "2fa-ticket"
   | "kiosk-session"
-  | "native-device-challenge"
   | "maintenance_restore"
-  | "storefront_customer"
   | "count_portal"
   | "online_order"
   | "realtime_bridge";

@@ -41,9 +41,7 @@ export const AUDIT_STATIC_SCREENS: Readonly<Record<string, string>> = {
   "/kiosk": "جهاز الكشك الخارجي",
   "/cfd": "شاشة عرض العميل المقابلة",
   "/store": "المتجر الإلكتروني العام",
-  "/store/mobile-turnstile": "تحقّق أمان تطبيق الهاتف (المتجر)",
   "/store-admin": "إدارة المتجر الإلكتروني",
-  "/s/w": "مشاركة قائمة المتجر الإلكتروني",
   "/legal/privacy": "سياسة الخصوصية",
   "/legal/terms": "الشروط والأحكام",
   "/legal/returns": "سياسة الاستبدال والاسترجاع",
@@ -506,7 +504,6 @@ export const AUDIT_DYNAMIC_SCREEN_PATTERNS: readonly AuditDynamicScreenPattern[]
   { pattern: "/store/product/:productId", regex: new RegExp("^/store/product/([^/]+)$"), baseLabelAr: "المتجر الإلكتروني — صفحة منتج", templateAr: "المتجر الإلكتروني — صفحة منتج (#$1)", domainAr: "المتجر الإلكتروني" },
   { pattern: "/store/category/:categoryId", regex: new RegExp("^/store/category/([^/]+)$"), baseLabelAr: "المتجر الإلكتروني — قسم منتجات", templateAr: "المتجر الإلكتروني — قسم منتجات (#$1)", domainAr: "المتجر الإلكتروني" },
   { pattern: "/verify/:id", regex: new RegExp("^/verify/([^/]+)$"), baseLabelAr: "بوابة التحقق الرقمي من المستند", templateAr: "بوابة التحقق الرقمي من المستند ($1)", domainAr: "التحقق الرقمي" },
-  { pattern: "/s/w/:token", regex: new RegExp("^/s/w/([^/]+)$"), baseLabelAr: "مشاركة سلة/مفضّلة المتجر", templateAr: "مشاركة سلة/مفضّلة المتجر", domainAr: "المتجر الإلكتروني" },
   { pattern: "/tasks/:id", regex: new RegExp("^/tasks/([^/]+)$"), baseLabelAr: "تفاصيل مهمّة تشغيلية", templateAr: "تفاصيل مهمّة تشغيلية (#$1)", domainAr: "التشغيل والمهام" },
 ];
 

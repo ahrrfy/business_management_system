@@ -153,28 +153,6 @@ describe("Wave 5 Real-Time Events — تكامل تطبيقات الهاتف و�
     });
   });
 
-  describe("تكامل تطبيقات الهاتف وخمول الخلفية (Mobile AppState Lifecycle)", () => {
-    it("يقطع مقبس SSE ويتحول إلى idle_disconnected عند الانتقال إلى background", () => {
-      const manager = new RealtimeManager("test_mobile_tab");
-      const statusChanges: string[] = [];
-      manager.subscribeStatus((st) => statusChanges.push(st));
-
-      expect(manager.getAppState()).toBe("active");
-
-      // محاكاة انتقال تطبيق الهاتف إلى الخلفية
-      manager.setAppState("background");
-      expect(manager.getAppState()).toBe("background");
-      expect(manager.getStatus()).toBe("idle_disconnected");
-
-      // محاكاة عودة التطبيق للواجهة الأمامية
-      manager.setAppState("active");
-      expect(manager.getAppState()).toBe("active");
-      expect(manager.getStatus()).toBe("disconnected");
-
-      manager.stop();
-    });
-  });
-
   describe("تجميع وتخفيف تدفق المزامنة المجمعة (Batch Coalescing)", () => {
     it("يجمع أحداث المبيعات المتقاربة زمنياً في حدث واحد لتفادي عواصف التحديثات", async () => {
       vi.useFakeTimers();

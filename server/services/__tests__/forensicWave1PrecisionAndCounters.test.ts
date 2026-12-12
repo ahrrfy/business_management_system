@@ -202,7 +202,6 @@ describe("Forensic Wave 1 — Quantity Precision, GRNI Blockers, O(1) Counters &
         req: {},
         res: {},
         sessionId: null,
-        nativeClientId: null,
         user: {
           ...managerUserRow,
           totpEnabledAt: new Date(),

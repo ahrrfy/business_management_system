@@ -104,8 +104,8 @@ async function fixture(
         return { ok: true };
       }),
       offers: p.query(() => ({ ok: true })),
+      quoteOrder: p.query(() => ({ ok: true })),
       createOrder: p.mutation(() => ({ ok: true })),
-      submitProductReview: p.mutation(() => ({ ok: true })),
     }),
     privateRead: p.query(async () => {
       await opts.staffLoad?.();
@@ -229,23 +229,20 @@ describe("composed admin image admission", () => {
 
 describe("actual Express/tRPC resource lifecycle", () => {
   it.each(["observe", "enforce"] as const)(
-    "%s handles a real same-type order/review batch before context",
+    "%s handles a real same-type mixed order/read batch before context",
     async (mode) => {
       expect(
         hasOverfilledPublicSensitiveBatch(
-          "/storefront.createOrder,storefront.submitProductReview",
+          "/storefront.quoteOrder,storefront.offers",
         ),
       ).toBe(false);
       const f = await fixture({ mode });
       const response = await fetch(
-        `${f.url}storefront.createOrder,storefront.submitProductReview?batch=1`,
+        `${f.url}storefront.quoteOrder,storefront.offers?batch=1`,
         {
-          method: "POST",
           headers: {
-            "content-type": "application/json",
             "x-staff-priority": "1",
           },
-          body: "{}",
         },
       );
       expect(response.status).toBe(mode === "enforce" ? 429 : 200);

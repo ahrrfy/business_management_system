@@ -44,7 +44,6 @@ export function isPublicHttpWork(req: Request): boolean {
     /^\/api\/img\/(?:banner\/[^/]+\/[^/]+|product\/[^/]+|company\/[^/]+\/product\/[^/]+)\/?$/.test(path) ||
     path === "/store" ||
     path.startsWith("/store/") ||
-    path.startsWith("/s/w/") ||
     path.startsWith("/feeds/") ||
     path.startsWith("/api/feeds/") ||
     /^\/sitemap(?:[./-]|$)/i.test(path) ||

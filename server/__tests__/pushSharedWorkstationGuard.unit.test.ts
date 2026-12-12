@@ -78,7 +78,6 @@ describe("getPushStatusForUser + pushRouter.myStatus — فحص ملكية endpo
       req: { headers: {} } as never,
       res: {} as never,
       sessionId: 1,
-      nativeClientId: null,
       user: {
         id: 8,
         name: "مروة خليل",

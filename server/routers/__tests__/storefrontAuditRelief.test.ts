@@ -1,5 +1,4 @@
 import { eq } from "drizzle-orm";
-import { SignJWT } from "jose";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as s from "../../../drizzle/schema";
 import { getDb } from "../../db";
@@ -14,22 +13,6 @@ function db() {
   return value;
 }
 
-async function signCustomerToken(customerId: number, phone: string): Promise<string> {
-  const secret = process.env.STOREFRONT_JWT_SECRET?.trim() || process.env.JWT_SECRET || "test_secret";
-  return new SignJWT({
-    scope: "storefront-customer",
-    cid: customerId,
-    fuid: `fuid-${customerId}`,
-    phone,
-  })
-    .setProtectedHeader({ alg: "HS256", typ: "JWT" })
-    .setIssuer("alarabiya-storefront")
-    .setAudience("customer-mobile")
-    .setIssuedAt()
-    .setExpirationTime("1h")
-    .sign(new TextEncoder().encode(secret));
-}
-
 function makePublicCaller() {
   return appRouter.createCaller({
     req: { headers: {}, ip: "127.0.0.1" },
@@ -40,7 +23,6 @@ function makePublicCaller() {
 }
 
 describe("storefront automatic auditLogs relief — إعفاء القراءات والقياس العلني فقط", () => {
-  let customerToken = "";
   let orderNumber = "";
   let orderTrackingToken = "";
   let quoteRequestNumber = "";
@@ -67,7 +49,6 @@ describe("storefront automatic auditLogs relief — إعفاء القراءات 
       creditLimit: "0",
       currentBalance: "0",
       isActive: true,
-      clientRequestId: "firebase-phone:fuid-10",
     });
     await d.insert(s.products).values([
       { id: 1, name: "دفتر جامعي", showInStore: true, isActive: true },
@@ -97,8 +78,6 @@ describe("storefront automatic auditLogs relief — إعفاء القراءات 
       isActive: true,
       sortOrder: 1,
     });
-
-    customerToken = await signCustomerToken(10, "+9647701234567");
 
     const order = await createOnlineOrder({
       customerName: "زبون المتجر",
@@ -134,31 +113,13 @@ describe("storefront automatic auditLogs relief — إعفاء القراءات 
     const quoteRes = await caller.storefront.quoteOrderPrivate({
       governorate: "baghdad",
       lines: [{ productUnitId: 1, quantity: 2 }],
-      customerSessionToken: customerToken,
     });
     expect(Number(quoteRes.subtotal)).toBe(5000);
-
-    const benefitsRes = await caller.storefront.customerBenefitsPrivate({
-      customerSessionToken: customerToken,
-    });
-    expect(benefitsRes.customer.id).toBe(10);
-
-    const trackedPrivate = await caller.storefront.trackOrderPrivate({
-      orderNumber,
-      customerSessionToken: customerToken,
-    });
-    expect(trackedPrivate?.orderNumber).toBe(orderNumber);
 
     const trackedGuest = await caller.storefront.trackOrderByToken({
       trackingToken: orderTrackingToken,
     });
     expect(trackedGuest?.orderNumber).toBe(orderNumber);
-
-    const trackedQuotePrivate = await caller.storefront.trackQuoteRequestPrivate({
-      requestNumber: quoteRequestNumber,
-      customerSessionToken: customerToken,
-    });
-    expect(trackedQuotePrivate?.requestNumber).toBe(quoteRequestNumber);
 
     const trackedQuoteGuest = await caller.storefront.trackQuoteRequestByToken({
       trackingToken: quoteTrackingToken,
@@ -168,7 +129,6 @@ describe("storefront automatic auditLogs relief — إعفاء القراءات 
     await caller.storefront.trackBanner({ bannerId: 1, placement: "HERO", event: "IMPRESSION" });
     await caller.storefront.trackConversion({ event: "PRODUCT_VIEW" });
     await caller.storefront.trackRecommendationClick({ sourceProductId: 1, recommendedProductId: 2 });
-    await caller.storefront.trackPushInteraction({ deliveryId: 9999, event: "OPEN" });
 
     // حتى لو كان المتصفح نفسه يحمل جلسة موظف (ctx.user != null) أثناء تصفح المتجر، لا تضخّم هذه القراءات auditLogs
     const staffBrowsingCaller = appRouter.createCaller({

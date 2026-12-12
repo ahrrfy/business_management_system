@@ -247,7 +247,6 @@ describe("طابور الفرع", () => {
       req: { headers: {} } as unknown as TrpcContext["req"],
       res: {} as unknown as TrpcContext["res"],
       sessionId: null,
-      nativeClientId: null,
       user: {
         id: 31,
         role: "admin",
@@ -291,7 +290,6 @@ describe("طابور الفرع", () => {
       req: { headers: {} } as unknown as TrpcContext["req"],
       res: {} as unknown as TrpcContext["res"],
       sessionId: null,
-      nativeClientId: null,
       user: {
         id: 32,
         role: "accountant",
@@ -316,7 +314,6 @@ describe("طابور الفرع", () => {
       req: { headers: {} } as unknown as TrpcContext["req"],
       res: {} as unknown as TrpcContext["res"],
       sessionId: null,
-      nativeClientId: null,
       user: {
         id: 10,
         role: "cashier",
@@ -370,7 +367,6 @@ describe("طابور الفرع", () => {
       req: { headers: {} } as unknown as TrpcContext["req"],
       res: {} as unknown as TrpcContext["res"],
       sessionId: null,
-      nativeClientId: null,
       user: {
         id: 33,
         role: "accountant",

@@ -55,7 +55,6 @@ import {
   releaseCouponReservationForOnlineOrder,
   reserveCouponForOnlineOrder,
 } from "../couponService";
-import { enqueueStorefrontOrderStatusPush } from "./storefrontPushCampaignService";
 import {
   lockProductUnitsForOnlineAllocation,
   loadVariantAvailability,
@@ -909,14 +908,6 @@ export async function setOnlineOrderStatus(
         onlineOrderId: input.id,
         customerId: Number(order.customerId),
         total: String(order.total),
-      });
-    }
-    if (input.status !== "PENDING") {
-      await enqueueStorefrontOrderStatusPush(tx, {
-        orderId: input.id,
-        orderNumber: order.orderNumber,
-        customerId: order.customerId == null ? null : Number(order.customerId),
-        status: input.status,
       });
     }
     if (input.status === "DELIVERED") {
@@ -2060,15 +2051,6 @@ export async function claimOnlineOrder(
       })
       .where(eq(onlineOrders.id, input.id));
 
-    if (order.status === "PENDING") {
-      await enqueueStorefrontOrderStatusPush(tx, {
-        orderId: input.id,
-        orderNumber: order.orderNumber,
-        customerId: order.customerId == null ? null : Number(order.customerId),
-        status: "CONFIRMED",
-      });
-    }
-
     return {
       success: true,
       claimedByUserId: actor.userId,
@@ -2309,14 +2291,6 @@ export async function reviveAndConfirmOnlineOrder(
       await confirmCouponReservationForOnlineOrder(tx, input.id);
     }
 
-    // 5. إشعار المتجر بتحديث الحالة
-    await enqueueStorefrontOrderStatusPush(tx, {
-      orderId: input.id,
-      orderNumber: order.orderNumber,
-      customerId: order.customerId == null ? null : Number(order.customerId),
-      status: "CONFIRMED",
-    });
-
     return {
       success: true,
       orderId: order.id,
@@ -2421,15 +2395,6 @@ export async function updateOnlineOrderContact(
       .update(onlineOrders)
       .set(patch)
       .where(eq(onlineOrders.id, input.id));
-
-    if (isConfirming) {
-      await enqueueStorefrontOrderStatusPush(tx, {
-        orderId: input.id,
-        orderNumber: order.orderNumber,
-        customerId: order.customerId == null ? null : Number(order.customerId),
-        status: "CONFIRMED",
-      });
-    }
 
     return { success: true, contactStatus: input.contactStatus };
   });
@@ -2775,15 +2740,6 @@ export async function autoAssignRoundRobinOnlineOrders(
           status: order.status === "PENDING" ? "CONFIRMED" : order.status,
         })
         .where(eq(onlineOrders.id, order.id));
-
-      if (order.status === "PENDING") {
-        await enqueueStorefrontOrderStatusPush(tx, {
-          orderId: order.id,
-          orderNumber: order.orderNumber,
-          customerId: order.customerId == null ? null : Number(order.customerId),
-          status: "CONFIRMED",
-        });
-      }
 
       assignments.push({
         orderId: order.id,

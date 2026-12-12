@@ -93,7 +93,6 @@ const CustomerFacingDisplay = lazy(() => import("@/pages/CustomerFacingDisplay")
 const Kiosk = lazy(() => import("@/pages/Kiosk"));
 const Storefront = lazy(() => import("@/pages/Storefront"));
 const ShelfPriceLookup = lazy(() => import("@/pages/ShelfPriceLookup"));
-const MobileTurnstile = lazy(() => import("@/pages/MobileTurnstile"));
 const StoreHub = lazy(() => import("@/pages/StoreHub"));
 const SalesInvoiceNew = lazy(() => import("@/pages/SalesInvoiceNew"));
 const ProductEdit = lazy(() => import("@/pages/ProductEdit"));
@@ -424,13 +423,11 @@ export default function App() {
       <Route path="/kiosk" component={Kiosk} />
       {/* شاشة العميل المقابلة (Customer Facing Display - CFD) — بملء الشاشة بلا AppLayout وبلا دخول */}
       <Route path="/cfd" component={CustomerFacingDisplay} />
-      {/* تحقق ضيق لتطبيق الهاتف: يعيد رمز Turnstile فقط، ولا يعرض المتجر أو بيانات العميل. */}
-      <Route path="/store/mobile-turnstile" component={MobileTurnstile} />
       {/* متجر الزبون (B2C) — روابط مباشرة للمنتجات والأقسام للتسويق والـ SEO ومحركات البحث */}
       <Route path="/store/product/:productId" component={Storefront} />
       <Route path="/store/category/:categoryId" component={Storefront} />
       <Route path="/store" component={Storefront} />
-      {/* الصفحات القانونية وسياسة الخصوصية وحذف الحساب — عامة بلا دخول ومطلوبة لـ Google Play */}
+      {/* الصفحات القانونية وسياسة الخصوصية وطلب حذف الحساب للويب — عامة بلا دخول */}
       <Route path="/legal/privacy" component={LegalDocument} />
       <Route path="/legal/terms" component={LegalDocument} />
       <Route path="/legal/returns" component={LegalDocument} />

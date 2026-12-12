@@ -64,7 +64,6 @@ function makeCaller(user: typeof s.users.$inferSelect) {
     req: { headers: {} } as TrpcContext["req"],
     res: {} as TrpcContext["res"],
     sessionId: null,
-    nativeClientId: null,
     user: {
       ...user,
       totpEnabledAt: new Date("2026-01-01T00:00:00Z"),

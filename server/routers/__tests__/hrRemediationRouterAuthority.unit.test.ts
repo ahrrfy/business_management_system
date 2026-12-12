@@ -166,7 +166,6 @@ function makeCaller(
     req: { headers: {} } as TrpcContext["req"],
     res: { cookie() {}, clearCookie() {} } as unknown as TrpcContext["res"],
     sessionId: null,
-    nativeClientId: null,
     user: opts
       ? ({
           id: opts.id,

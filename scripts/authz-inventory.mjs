@@ -1350,13 +1350,6 @@ function classifyExpress(file, path, method) {
       note: "صور عامّة (بنر/منتج)",
     };
   }
-  if (f.endsWith("wellKnown.ts"))
-    return {
-      authority: "public",
-      roles: "public",
-      sensitivity: "LOW",
-      note: "عامّ بالتصميم",
-    };
   if (f.endsWith("jobApplicantCv.ts"))
     return {
       authority: "module-map",
@@ -1398,7 +1391,6 @@ function scanExpress(root) {
     "server/routes/waMedia.ts",
     "server/routes/jobApplicantCv.ts",
     "server/routes/studioExportRouter.ts",
-    "server/wellKnown.ts",
     "server/index.ts",
   ];
   for (const rel of files) {

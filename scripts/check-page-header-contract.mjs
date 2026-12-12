@@ -84,7 +84,7 @@ const RAW_BACK_BASELINE = {
  *     بدائيّ. تحويله إلى `PageHeader` **مستحيلٌ** — لا React في تلك النافذة.
  *
  *   • **صفحاتٌ عامّة خارج هيكل التطبيق** — `JobApply` (تقديمُ توظيفٍ للزائر) ·
- *     `MobileTurnstile` · `Storefront` (وهو `sr-only` أصلاً — عنوانٌ لقارئ الشاشة لا
+ *     `Storefront` (وهو `sr-only` أصلاً — عنوانٌ لقارئ الشاشة لا
  *     يُعرَض): لا شريطَ جانبياً ولا مسارَ رجوعٍ ولا هويّةَ نظامٍ داخليّة. `PageHeader` يفرض
  *     هويّةَ لوحةِ الإدارة على صفحةٍ تخاطب زبوناً — وهو ضررٌ لا إصلاح.
  *
@@ -122,7 +122,6 @@ const RAW_H1_BASELINE = {
   "client/src/pages/Dashboard.tsx": 2,
   "client/src/pages/Inbox.tsx": 1,
   "client/src/pages/JobApply.tsx": 1,
-  "client/src/pages/MobileTurnstile.tsx": 1,
   "client/src/pages/PointOfSale.tsx": 1,
   "client/src/pages/Reception.tsx": 1,
   "client/src/pages/ReservationsHub.tsx": 1,

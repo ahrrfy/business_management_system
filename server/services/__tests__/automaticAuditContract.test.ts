@@ -537,7 +537,6 @@ describe("العقد العام لتتبّع الحركات", () => {
       req: { id: "req-ephemeral-1", ip: "169.224.9.234", headers: { "x-erp-screen-path": "/work-orders" } },
       res: {},
       sessionId: 77,
-      nativeClientId: null,
       user: {
         id: 22,
         role: "admin",
@@ -578,7 +577,6 @@ describe("العقد العام لتتبّع الحركات", () => {
       req: { id: "req-denied-1", ip: "169.224.9.234", headers: { "x-erp-screen-path": "/reception/workflow" } },
       res: {},
       sessionId: 78,
-      nativeClientId: null,
       user: {
         id: 22,
         role: "cashier",

@@ -100,36 +100,24 @@ realtimeRouter.post(
  */
 realtimeRouter.get("/stream", async (req: Request, res: Response) => {
   try {
-    // 1. استخراج التوكن من الكوكي أو ترويسة Authorization فقط (حُذف query token لمنع تسريبه في السجلات)
+    // 1. استخراج التوكن من كوكي الجلسة حصراً (حُذف query token وAuthorization Bearer الخاصان بالهاتف)
     const cookies = parseCookie(req.headers.cookie ?? "");
     const cookieToken = cookies[COOKIE_NAME];
-    const authHeader = req.headers.authorization;
-    const bearerToken = authHeader?.startsWith("Bearer ")
-      ? authHeader.slice(7).trim()
-      : undefined;
 
     if (typeof req.query.token === "string" && req.query.token.trim() !== "") {
       res.status(400).json({
         error: "QUERY_TOKEN_FORBIDDEN",
-        message: "لا يُسمح بتمرير رمز الجلسة في رابط الاستعلام؛ استخدم الكوكي أو ترويسة Authorization.",
+        message: "لا يُسمح بتمرير رمز الجلسة في رابط الاستعلام؛ استخدم كوكي الجلسة.",
       });
       return;
     }
 
-    const token = cookieToken ?? bearerToken;
-    if (!token) {
+    if (!cookieToken) {
       res.status(401).json({
         error: "UNAUTHORIZED",
         message: "يجب تسجيل الدخول للاشتراك في قناة الأحداث اللحظية.",
       });
       return;
-    }
-
-    // إذا وُجد التوكن في ترويسة Authorization ولم يكن في الكوكي، نغذيه للطلب مع الحفاظ على بقية الكوكيز
-    if (!cookieToken && token) {
-      req.headers.cookie = req.headers.cookie
-        ? `${req.headers.cookie}; ${COOKIE_NAME}=${token}`
-        : `${COOKIE_NAME}=${token}`;
     }
 
     // 2. التحقق الخاطف لمرة واحدة من الجلسة + 2FA + الدور المخصص — يُغلق استعلام DB فوراً

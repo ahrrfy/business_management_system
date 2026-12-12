@@ -1,5 +1,4 @@
 import { TRPCError } from "@trpc/server";
-import { withTxNamedLock } from "../lib/mysqlNamedLock";
 import { appErrorMessage } from "@shared/errors";
 import { createHash, randomBytes } from "node:crypto";
 import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
@@ -10,7 +9,6 @@ import {
   loyaltyLedgerEntries,
   onlineOrders,
   storefrontAccountDeletionRequests,
-  storefrontPushDevices,
   users,
 } from "../../drizzle/schema";
 import { getDb, type Tx } from "../db";
@@ -19,7 +17,6 @@ import { retryOnDup } from "../lib/retryDup";
 import { createAppNotification } from "./appNotificationService";
 import { money, round2, toDbMoney } from "./money";
 import { currentOnlineOrderStatus } from "./storeAdmin/onlineOrderTracking";
-import { verifyFirebasePhoneToken } from "./storefrontCustomerIdentityService";
 import { withTx } from "./tx";
 
 export const ACCOUNT_DELETION_RETENTION_DAYS = 365 as const;
@@ -118,103 +115,6 @@ async function findMatchingActiveCustomers(tx: Tx, canonicalPhone: string) {
   return candidates.filter(
     (c) => c.deletedAt == null && rowMatchesCanonicalPhone(c, canonicalPhone),
   );
-}
-
-/**
- * حذف حساب العميل من التطبيق الأصيل (`storefront.deleteMe`) بعد تحقق Firebase OTP حيّ:
- * - يبمّم البيانات الشخصية فوراً ضمن حدود الأعمدة (`varchar(20)` للهاتف ⇒ NULL) ويُصفّر `clientRequestId`
- * - يرفع `sessionVersion` لإبطال كل توكنات الجلسات ذات الـ7 أيام فوراً
- * - يلغي ربط أجهزة الإشعارات، ويبطل القسائم الشخصية غير المستعملة، ويُنهي رصيد نقاط الولاء مع بقاء سجل الدفتر
- * - يحتفظ بالفواتير وإجماليات الطلبات وسجلات التدقيق لمدة سنة كاملة (365 يوماً) للامتثال المحاسبي.
- */
-export async function deleteMyStorefrontAccount(input: {
-  firebaseIdToken: string;
-  reason?: string;
-}): Promise<{ ok: true; deletedAt: string; retentionUntil: string }> {
-  const firebase = await verifyFirebasePhoneToken(input.firebaseIdToken);
-  const now = new Date();
-  const retentionUntil = addRetentionPeriod(now);
-
-  return withTx(async (tx) => {
-    const lockedCustomers = await withTxNamedLock(
-      tx,
-      `online-customer:${firebase.phone}`,
-      5,
-      () => {
-        throw new TRPCError({
-          code: "CONFLICT",
-          message: appErrorMessage({
-            what: "تعذّر إتمام حذف الحساب الآن",
-            why: "تزامن إجراء آخر على نفس رقم الهاتف في هذه اللحظة",
-            doThis: "انتظر لحظات ثم أعد المحاولة",
-          }),
-        });
-      },
-      async () => {
-        const initialMatches = await findMatchingActiveCustomers(tx, firebase.phone);
-        const currentPhoneRows = await tx
-          .select({ id: customers.id })
-          .from(customers)
-          .where(and(eq(customers.phone, firebase.phone), isNull(customers.deletedAt)))
-          .orderBy(asc(customers.id))
-          .for("update");
-
-        const candidateIds = Array.from(
-          new Set([
-            ...initialMatches.map((c) => Number(c.id)),
-            ...currentPhoneRows.map((c) => Number(c.id)),
-          ]),
-        ).sort((a, b) => a - b);
-
-        if (candidateIds.length === 0) return [];
-        return tx
-          .select({
-            id: customers.id,
-            currentBalance: customers.currentBalance,
-            deletedAt: customers.deletedAt,
-            phone: customers.phone,
-            phone2: customers.phone2,
-            phone3: customers.phone3,
-            whatsapp: customers.whatsapp,
-          })
-          .from(customers)
-          .where(inArray(customers.id, candidateIds))
-          .orderBy(asc(customers.id))
-          .for("update");
-      },
-    );
-
-    const activeMatches = lockedCustomers.filter(
-      (c) => c.deletedAt == null && rowMatchesCanonicalPhone(c, firebase.phone),
-    );
-    if (activeMatches.length === 0) {
-      return {
-        ok: true as const,
-        deletedAt: now.toISOString(),
-        retentionUntil: retentionUntil.toISOString(),
-      };
-    }
-
-    const targetIds = activeMatches.map((c) => Number(c.id));
-
-    await anonymizeCustomersForAccountDeletionTx(tx, activeMatches, now, retentionUntil);
-
-    await tx.insert(storefrontAccountDeletionRequests).values({
-      requestNumber: buildDeletionRequestNumber(now),
-      phoneHash: hashValueSha256(firebase.phone),
-      customerId: targetIds[0] ?? null,
-      reason: input.reason?.trim() ? input.reason.trim().slice(0, 500) : null,
-      status: "COMPLETED",
-      retentionUntil,
-      processedAt: now,
-    });
-
-    return {
-      ok: true as const,
-      deletedAt: now.toISOString(),
-      retentionUntil: retentionUntil.toISOString(),
-    };
-  });
 }
 
 function buildDeletionRequestNumber(now: Date): string {
@@ -384,19 +284,8 @@ async function anonymizeCustomersForAccountDeletionTx(
       isActive: false,
       deletedAt: now,
       retentionUntil,
-      sessionVersion: sql`${customers.sessionVersion} + 1`,
     })
     .where(inArray(customers.id, targetIds));
-
-  await tx
-    .update(storefrontPushDevices)
-    .set({
-      customerId: null,
-      marketingOptIn: false,
-      transactionalOptIn: false,
-      revokedAt: now,
-    })
-    .where(inArray(storefrontPushDevices.customerId, targetIds));
 
   await tx
     .update(coupons)

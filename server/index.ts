@@ -46,8 +46,6 @@ import { logger } from "./logger";
 import { appRouter } from "./routers";
 import { serveStatic, setupVite } from "./vite";
 import { createRuntimeStaticAssets } from "./middleware/runtimeStaticAssets";
-import { registerWellKnown } from "./wellKnown";
-import { registerStorefrontWishlistFallback } from "./storefrontWishlistFallback";
 import { sitemapRouter } from "./routes/sitemap";
 import { applyBodyParsers } from "./middleware/bodyParsers";
 import { csrfGuard } from "./middleware/csrf";
@@ -349,7 +347,7 @@ async function startServer() {
         "camera=(self), microphone=(), geolocation=(self), payment=(), usb=(self)",
       );
     }
-    if (/\/\.(?!well-known(?:\/|$))/i.test(req.path || "")) {
+    if (/\/\./.test(req.path || "")) {
       return res.status(403).end();
     }
     next();
@@ -779,11 +777,7 @@ async function startServer() {
       legacyHeaders: false,
       skip: (req) =>
         !req.path.includes("storefront.submitPublicProductReview") &&
-        !req.path.includes("storefront.submitProductReview") &&
-        !req.path.includes("storefront.resolveLocationUrl") &&
-        !req.path.includes("storefront.claimFirebaseCustomer") &&
-        !req.path.includes("storefront.redeemLoyaltyPoints") &&
-        !req.path.includes("storefront.requestFirstOrderCoupon"),
+        !req.path.includes("storefront.resolveLocationUrl"),
       handler: rateLimitHandler(
         "طلبات حسّاسة كثيرة خلال فترة قصيرة، انتظر قليلاً ثم أعد المحاولة.",
       ),
@@ -1002,7 +996,6 @@ async function startServer() {
   let stopMorningPushCron: (() => void) | null = null;
   let stopAppNotificationOutboxWorker: (() => Promise<void>) | null = null;
   let stopWebPushOutboxWorker: (() => void) | null = null;
-  let stopStorefrontPushCampaignWorker: (() => Promise<void>) | null = null;
   let stopDeliveryOutboxWorker: (() => void) | null = null;
   let stopProductStudioStagingWorker: (() => void) | null = null;
   let stopProductStudioNotificationWorker: (() => void) | null = null;
@@ -1034,17 +1027,10 @@ async function startServer() {
     startWaOutboxSweeper();
 
     // Web Push يمر بالطابور الدائم نفسه دلالياً: لا تضيع الرسالة عند عطل مؤقت في المزود.
-    // (أُوقِف عاملا nativePushOutboxWorker وsuperAppPushWorker بعد إزالة تطبيقات Expo وAndroid الأصلية)
+    // (أُوقِف عاملا nativePushOutboxWorker وsuperAppPushWorker وstorefrontPushCampaignService بعد إزالة تطبيقات الهاتف)
     const webPush = await import("./services/webPushOutboxWorker");
     webPush.startWebPushOutboxWorker();
     stopWebPushOutboxWorker = webPush.stopWebPushOutboxWorker;
-
-    // حملات متجر العملاء: صندوق Expo Push منفصل عن تطبيق الموظفين، مع موافقة العميل وحدود دفعات ثابتة.
-    const storefrontPush =
-      await import("./services/storeAdmin/storefrontPushCampaignService");
-    storefrontPush.startStorefrontPushCampaignWorker();
-    stopStorefrontPushCampaignWorker =
-      storefrontPush.stopStorefrontPushCampaignWorker;
 
     // أحداث التوصيل: إشعارات أعضاء الشركة/السائقين من outbox ذرّي قابل لإعادة المحاولة.
     const {
@@ -1207,7 +1193,6 @@ async function startServer() {
       stopMorningPushCron?.();
       const appNotificationsStopped = stopAppNotificationOutboxWorker?.();
       stopWebPushOutboxWorker?.();
-      const campaignsStopped = stopStorefrontPushCampaignWorker?.();
       stopDeliveryOutboxWorker?.();
       stopProductStudioStagingWorker?.();
       stopProductStudioNotificationWorker?.();
@@ -1216,7 +1201,7 @@ async function startServer() {
       stopReconcileScheduler?.();
       const hadHybridOutboxWorker = stopHybridImageOutboxWorker !== null;
       stopHybridImageOutboxWorker?.();
-      await Promise.all([listenerClosed, appNotificationsStopped, campaignsStopped]);
+      await Promise.all([listenerClosed, appNotificationsStopped]);
       await runtimeWorkDrain.wait(Math.max(1, deadline - Date.now()));
       if (hadHybridOutboxWorker) {
         const { HybridLocalR2ImageStore, getImageStore } = await import("./lib/imageStore");
@@ -1256,15 +1241,11 @@ async function startServer() {
     logger.error({ err: reason }, "unhandled promise rejection captured");
   });
 
-  // Digital Asset Links لـTWA — يُسجَّل **قبل** catch-all الـSPA (setupVite/serveStatic) كي يعيد
-  // JSON لا index.html على /.well-known/assetlinks.json (تغليف أندرويد على Play).
-  registerWellKnown(app);
   const adminPublicHttpBoundary = createAdminPublicHttpBoundary();
   app.use((req, res, next) => {
     if (webRuntimeRole() !== "admin" || !isPublicHttpWork(req)) return next();
     void withWorkDrain(req, res, () => adminPublicHttpBoundary(req, res, next));
   });
-  registerStorefrontWishlistFallback(app);
   app.use(sitemapRouter);
 
   if (process.env.NODE_ENV === "development") {

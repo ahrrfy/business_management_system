@@ -30,7 +30,6 @@ export default defineConfig({
       "server/middleware/__tests__/storefrontReviewResourceOverlap.test.ts",
       "server/services/__tests__/storeConversionResourceTail.test.ts",
       "server/services/__tests__/storefrontCartShareService.test.ts",
-      "server/services/__tests__/storefrontWishlistShareService.test.ts",
       "client/src/lib/storefrontRequestPolicy.test.ts",
       "client/src/sentry.test.ts",
       "client/src/components/PwaUpdateManager.test.ts",

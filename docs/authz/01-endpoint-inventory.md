@@ -17,7 +17,7 @@
 | Express | 15 مساراً | تحت 10 نقاط تركيب `/api/*` |
 | Webhooks | 5 | whatsapp × 2، instagram × 2، store × 1 |
 | مهام مجدولة/دورية | 5 | 2 cron + 3 setInterval |
-| **الإجمالي المحصور** | **691** (لقطة) | + المسارات الثابتة و`/healthz` و`.well-known` |
+| **الإجمالي المحصور** | **691** (لقطة) | + المسارات الثابتة و`/healthz` |
 
 ## 1.2 مصادر السلطة الفعلية — التوزيع
 
@@ -160,7 +160,7 @@ const hrWrite = protectedProcedure.use(requireModule("hr", "FULL"));
 | `GET /api/wa/media/:messageId` | جلسة مستخدم | `session` — وسائط محادثات (PII، حسّاس عالٍ) |
 | `POST /api/webhooks/whatsapp` · `/instagram` · `/store` | HMAC | `hmac` — Principal تكامل (كتابة صندوق وارد) |
 | `GET /api/webhooks/whatsapp` · `/instagram` | verify-token | `public` — تحقّق challenge فقط (لا HMAC ولا كتابة) |
-| `GET /.well-known/assetlinks.json` · `GET /healthz` | — | `public` — عامّ بالتصميم |
+| `GET /healthz` | — | `public` — عامّ بالتصميم |
 
 **تحديث (مراجعة Codex على PR #405):** صار الجرد يسجّل **السلطة الفعليّة لكل مسار Express** في الـCSV
 والـJSON (`authority`/`roles`/`sensitivity`/`note`) بدل ثابتٍ اصطناعيّ موحّد — فيميّز تنزيل النسخة

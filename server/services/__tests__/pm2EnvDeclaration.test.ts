@@ -139,7 +139,6 @@ const REQUIRED_WEB_ENV_KEYS = [
   "WEB_INSTANCES",
   "DATABASE_URL",
   "JWT_SECRET",
-  "STOREFRONT_JWT_SECRET",
   "PORT",
   "HOST",
 ] as const;
@@ -155,7 +154,6 @@ const REQUIRED_WEB_TUNABLES = [
   // مفاتيح المتجر العام: بعضها مفتاح إطفاء طارئ (STOREFRONT_ORDERING_ENABLED)؛ لو لم يُصرَّح هنا
   // لتجمّد على قيمة أوّل تشغيل فلا يطفئ المتجر وقت الطوارئ مهما عُدِّل .env ونُشر.
   "STOREFRONT_ORDERING_ENABLED",
-  "STOREFRONT_MOBILE_PUSH_ENABLED",
   "STOREFRONT_TURNSTILE_ENABLED",
   "STOREFRONT_RATE_LIMIT_MAX",
   "STOREFRONT_ORDER_RATE_LIMIT_MAX",
@@ -191,16 +189,6 @@ const FORBIDDEN_WEB_ENV_KEYS = [
 ] as const;
 
 describe("عقد تصريح بيئة PM2 لعامل الويب", () => {
-  it.each(["0", "1"])("exports the storefront mobile-push switch %s to every web role", (value) => {
-    const key = "STOREFRONT_MOBILE_PUSH_ENABLED";
-    for (const mode of ["legacy", "split"]) {
-      const apps = evaluate({ WEB_RUNTIME_MODE: mode, WEB_INSTANCES: mode === "split" ? "3" : "2", [key]: value })
-        .filter(app => ["erp-server", "erp-admin", "erp-public"].includes(app.name));
-      expect(apps.length).toBeGreaterThan(0);
-      for (const app of apps) expect(app.env[key]).toBe(value);
-    }
-    expect(evaluate({})[0].env).not.toHaveProperty(key);
-  });
   it("keeps legacy default and creates split1+2 with global membership and fixed role ports", () => {
     expect(evaluate({})[0].name).toBe("erp-server");
     const apps = evaluate({ WEB_RUNTIME_MODE: "split", WEB_INSTANCES: "3" });
@@ -229,26 +217,11 @@ describe("عقد تصريح بيئة PM2 لعامل الويب", () => {
     expect(() => evaluate({ ...env, WEB_RUNTIME_MODE: "split", WEB_INSTANCES: "3" })).toThrow("Invalid PUBLIC_STOREFRONT_RESOURCE_WAIT_MS");
     expect(evaluate(env)[0].env.STOREFRONT_RESOURCE_WAIT_MS).toBe("150");
   });
-  it.each(["0", "1"])("passes the mobile-push switch %s into the actual legacy web definition", value => {
-    const directory = mkdtempSync(path.join(tmpdir(), "erp-mobile-push-pm2-"));
-    const script = `const apps=require(${JSON.stringify(path.resolve("ecosystem.config.cjs"))}).apps.filter(app=>app.name==='erp-server');console.log(JSON.stringify(apps.map(app=>app.env.STOREFRONT_MOBILE_PUSH_ENABLED)));`;
-    const environment = Object.fromEntries(Object.entries({
-      PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP,
-      NODE_ENV: "production", HR_BRIDGE_ECOSYSTEM_ARTIFACT_SMOKE: "1", STOREFRONT_MOBILE_PUSH_ENABLED: value,
-    }).filter(([, item]) => item !== undefined));
-    const result = spawnSync(process.execPath, ["-e", script], { cwd: directory, env: environment, encoding: "utf8", timeout: 10000 });
-    expect(result.status, result.stderr).toBe(0);
-    expect(JSON.parse(result.stdout.trim())).toEqual([value]);
-  });
   it("كل مفتاح ضبطٍ تشغيليّ مُصرَّحٌ في كتلة env (وإلّا تجمّد على أوّل تشغيل)", () => {
     const block = webEnvBlock();
     for (const key of REQUIRED_WEB_ENV_KEYS) {
       expect(block, `${key} غير مُصرَّح ⇒ تعديلُه في .env لن يسري أبداً`).toContain(`${key}:`);
     }
-    expect(
-      block,
-      "STOREFRONT_JWT_SECRET يجب أن يمسح القيمة الموروثة عند إزالته من .env ليعود إلى JWT_SECRET",
-    ).toContain('STOREFRONT_JWT_SECRET: process.env.STOREFRONT_JWT_SECRET ?? ""');
     // المفاتيح العددية تُنشر عبر `...webTunables` لا بسطرٍ لكلٍّ منها.
     expect(block, "webTunables غير مبسوطة في كتلة env").toContain("...webTunables");
     for (const key of REQUIRED_WEB_TUNABLES) {

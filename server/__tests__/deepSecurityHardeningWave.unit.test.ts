@@ -163,7 +163,6 @@ describe("server/auth/session & server/trpc — temporary password expiry & chan
         req: { headers: {}, ip: "127.0.0.1" } as never,
         res: {} as never,
         sessionId: 1,
-        nativeClientId: null,
         user: {
           id: 42,
           openId: "local:test",

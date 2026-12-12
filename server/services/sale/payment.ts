@@ -45,7 +45,6 @@ import { retryOnDeadlock } from "../../lib/retryDeadlock";
 
 import { applyInstallmentReceiptEffectTx } from "../installment/receiptAllocations";
 import { awardDeliveredOnlineOrderPoints } from "../storeAdmin/loyaltyService";
-import { enqueueStorefrontOrderStatusPush } from "../storeAdmin/storefrontPushCampaignService";
 
 export interface PaymentSettlementLegInput {
   amount: string;
@@ -1218,12 +1217,6 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
                 total: String(ord.total),
               });
             }
-            await enqueueStorefrontOrderStatusPush(tx, {
-              orderId: Number(ord.id),
-              orderNumber: ord.orderNumber,
-              customerId: ord.customerId == null ? null : Number(ord.customerId),
-              status: "DELIVERED",
-            });
           }
         }
 

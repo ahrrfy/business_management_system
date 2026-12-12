@@ -96,13 +96,6 @@ import {
   listStorefrontAccountDeletionRequests,
   rejectStorefrontAccountDeletionRequest,
 } from "../services/storefrontAccountDeletionService";
-import {
-  approveStorefrontPushCampaign,
-  cancelStorefrontPushCampaign,
-  createStorefrontPushCampaign,
-  listStorefrontPushCampaigns,
-  scheduleStorefrontPushCampaign,
-} from "../services/storeAdmin/storefrontPushCampaignService";
 import { listStorefrontProductReviewsForAdmin, moderateStorefrontProductReview } from "../services/storeAdmin/storefrontProductReviewAdminService";
 import {
   getStorefrontQuoteRequestForOfficialQuotation,
@@ -991,51 +984,6 @@ const loyaltyRouter = router({
   }),
 });
 
-/** حملات إشعارات العملاء: فصل مسودة/اعتماد/جدولة يمنع إطلاق الإعلان من شاشة التحرير مباشرة. */
-const notificationsRouter = router({
-  list: storeGlobalAdminProcedure.query(() => listStorefrontPushCampaigns()),
-  create: storeGlobalAdminProcedure.input(z.object({
-    name: z.string().trim().min(2).max(160),
-    kind: z.enum(["MARKETING", "TRANSACTIONAL"]),
-    title: z.string().trim().min(2).max(80),
-    body: z.string().trim().min(2).max(180),
-    destination: z.string().trim().min(1).max(180),
-    throttlePerMinute: z.number().int().min(10).max(240).default(120),
-  })).mutation(async ({ input, ctx }) => {
-    const result = await createStorefrontPushCampaign(input, ctx.user.id);
-    await logAudit(ctx, { action: "store.notification_campaign.create", entityType: "storefrontPushCampaign", entityId: result.campaignId, newValue: { name: input.name, kind: input.kind, destination: input.destination } });
-    return result;
-  }),
-  approve: storeGlobalAdminProcedure.input(z.object({ campaignId: z.number().int().positive() })).mutation(async ({ input, ctx }) => {
-    const result = await approveStorefrontPushCampaign(input.campaignId, ctx.user.id, {
-      isOwner: Boolean((ctx.user as { isOwner?: boolean }).isOwner),
-    });
-    await logAudit(ctx, { action: "store.notification_campaign.approve", entityType: "storefrontPushCampaign", entityId: input.campaignId });
-    return result;
-  }),
-  schedule: storeGlobalAdminProcedure.input(z.object({ campaignId: z.number().int().positive(), scheduledAt: z.string().trim().min(10).max(40) })).mutation(async ({ input, ctx }) => {
-    const scheduledAt = new Date(input.scheduledAt);
-    if (Number.isNaN(scheduledAt.getTime()) || scheduledAt.getTime() < Date.now() - 60_000) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: appErrorMessage({
-          what: "تعذر جدولة حملة الاشعارات",
-          why: "موعد الحملة يجب ان يكون حاليا او في المستقبل",
-          doThis: "اختر موعدا مستقبليا صالحا ثم اعد حفظ الجدولة",
-        }),
-      });
-    }
-    const result = await scheduleStorefrontPushCampaign(input.campaignId, scheduledAt);
-    await logAudit(ctx, { action: "store.notification_campaign.schedule", entityType: "storefrontPushCampaign", entityId: input.campaignId, newValue: { scheduledAt: scheduledAt.toISOString() } });
-    return result;
-  }),
-  cancel: storeGlobalAdminProcedure.input(z.object({ campaignId: z.number().int().positive() })).mutation(async ({ input, ctx }) => {
-    const result = await cancelStorefrontPushCampaign(input.campaignId);
-    await logAudit(ctx, { action: "store.notification_campaign.cancel", entityType: "storefrontPushCampaign", entityId: input.campaignId });
-    return result;
-  }),
-});
-
 /** اعتماد المراجعات يسبق ظهورها علناً؛ لا يسمح بتعديل أو نشر تلقائي من العميل. */
 const reviewsRouter = router({
   list: storeManagerProcedure.input(z.object({ status: z.enum(["PENDING", "APPROVED", "REJECTED"]).default("PENDING") })).query(({ input }) => listStorefrontProductReviewsForAdmin(input.status)),
@@ -1159,7 +1107,6 @@ export const storeAdminRouter = router({
   analytics: analyticsRouter,
   customers: customersRouter,
   loyalty: loyaltyRouter,
-  notifications: notificationsRouter,
   reviews: reviewsRouter,
   quoteRequests: quoteRequestsRouter,
   accountDeletions: accountDeletionsRouter,

@@ -326,14 +326,11 @@ describe("RealtimeManager & TabCoordinator — تنسيق التبويبات ا�
     for (const publicPath of [
       "/store",
       "/store/item-1",
-      "/store/mobile-turnstile",
       "/apply",
       "/legal",
       "/legal/privacy",
       "/shelf-lookup",
       "/price-check",
-      "/s/w",
-      "/s/w/tok_abc123",
     ]) {
       expect(shouldConnectRealtime(publicPath, "alarabiya.online")).toBe(false);
       expect(shouldConnectRealtime(publicPath, "srv1548487.hstgr.cloud")).toBe(false);
@@ -343,7 +340,6 @@ describe("RealtimeManager & TabCoordinator — تنسيق التبويبات ا�
     expect(shouldConnectRealtime("/login/", "srv1548487.hstgr.cloud")).toBe(false);
     expect(shouldConnectRealtime("/login//?next=%2Fpos", "localhost")).toBe(false);
     expect(shouldConnectRealtime("//", "alarabiya.online")).toBe(false);
-    expect(shouldConnectRealtime("/s/w/", "localhost")).toBe(false);
 
     expect(shouldConnectRealtime("/", "alarabiya.online")).toBe(false);
     expect(shouldConnectRealtime("/", "www.alarabiya.online")).toBe(false);

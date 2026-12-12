@@ -109,7 +109,6 @@ function makeCaller(user: {
     req: { headers: {} } as unknown as TrpcContext["req"],
     res: {} as unknown as TrpcContext["res"],
     sessionId: null,
-    nativeClientId: null,
     user: {
       id: user.id,
       openId: `u-${user.id}`,

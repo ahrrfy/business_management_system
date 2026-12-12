@@ -64,7 +64,7 @@ function extractProcedures(file, varName) {
   return [...procs];
 }
 
-// (٣) استدعاءات الواجهة عبر client/src وAndroid/Expo:
+// (٣) استدعاءات الواجهة عبر client/src:
 // نربط كل استدعاء بمفتاح الراوتر المعنيّ (routerKey) لمنع الإعفاء العام عبر التطابق العرضيّ
 // لأسماء الإجراءات الشائعة (list, get, create, update, delete).
 const usedByRouter = new Map();
