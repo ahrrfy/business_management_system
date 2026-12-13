@@ -13,12 +13,22 @@ import {
   confirmConsignmentDelivery,
   transitionConsignmentParcel,
 } from "../delivery/courier";
+import { approveDeliveryPaymentRefund } from "../delivery/paymentRefunds";
+import { returnConsignment } from "../delivery/returns";
 import { createDeliveryParty } from "../deliveryService";
+import {
+  approveFulfillmentCharge,
+  createFulfillmentCharge,
+  settleFulfillmentChargePayee,
+} from "../fulfillment/charges";
 import { money } from "../money";
 import {
+  confirmExternalPaymentAttempt,
   createConfirmedPosSale,
+  initiateExternalPaymentAttempt,
   type ConfirmedPosSaleInput,
 } from "../posExternalPayment";
+import { loadRefundCaps } from "../returns/refundCaps";
 import { computeExpectedCash } from "../shiftService";
 import { truncateTables } from "./__testUtils__";
 
@@ -147,6 +157,7 @@ beforeEach(async () => {
     "accountingEntries",
     "auditLogs",
     "receipts",
+    "deliveryShipmentMembers",
     "deliveryOutbox",
     "deliveryEvents",
     "deliveryLedgerEntries",
@@ -171,6 +182,7 @@ beforeEach(async () => {
     "shifts",
     "creditApprovals",
     "customers",
+    "suppliers",
     "branches",
     "users",
   ]);
@@ -1266,6 +1278,204 @@ describe("Invoice Extra Charges Atomic Return, Post-RETURNED Recovery & Cash-Sou
       .from(s.customers)
       .where(eq(s.customers.id, 1));
     expect(custAfterMixed.currentBalance).toBe("0.00");
+
+    // 6G: Returned parcel with CARD-paid goods (45,000) + CARD-paid extra charge (45,000):
+    // approving the EXTRA_CHARGE refund first keeps the GOODS refund pool intact so GOODS approval succeeds!
+    const cardAttempt = await initiateExternalPaymentAttempt(
+      {
+        branchId: 1,
+        channel: "POS",
+        method: "CARD",
+        amount: "90000",
+        reference: key("card-90k-ref"),
+        requestId: key("card-90k-req"),
+        deviceId: DEVICE,
+      },
+      CASHIER,
+    );
+    await confirmExternalPaymentAttempt(
+      { attemptId: cardAttempt.attemptId, branchId: 1, channel: "POS", deviceId: DEVICE },
+      CASHIER,
+    );
+    const cardParcelSale = await createConfirmedPosSale(
+      {
+        branchId: 1,
+        shiftId: 1,
+        deviceId: DEVICE,
+        sourceType: "POS",
+        clientRequestId: key("card-parcel-90k"),
+        customerId: 1,
+        paymentMode: "PREPAID",
+        payment: {
+          method: "CARD",
+          amount: "45000.00",
+          externalPaymentAttemptId: cardAttempt.attemptId,
+        },
+        lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
+        serviceCharges: [{ description: "أجر بطاقة مع طرد مرتجع", amount: "45000.00" }],
+        chargePayments: [{ paymentIndex: 0, amount: "45000.00" }],
+        delivery: {
+          partyId,
+          assignedUserId: 3,
+          fee: "2000",
+          feeCollection: "COURIER",
+          recipientName: "كباب الفلوجة",
+          recipientPhone: "07834444519",
+          address: "العامرية",
+        },
+      },
+      CASHIER,
+    );
+    const [cardCn] = await db()
+      .select()
+      .from(s.deliveryConsignments)
+      .where(eq(s.deliveryConsignments.invoiceId, cardParcelSale.invoiceId));
+    await returnConsignment(cardCn.id, {
+      ...CASHIER,
+      clientRequestId: key("ret-card-parcel"),
+      returnReason: "رفض الاستلام",
+    });
+    const pendingCardRefunds = (
+      await db()
+        .select()
+        .from(s.receipts)
+        .where(eq(s.receipts.invoiceId, cardParcelSale.invoiceId))
+    ).filter((r) => r.direction === "OUT" && r.status === "PENDING");
+    expect(pendingCardRefunds).toHaveLength(2);
+    const pendingExtraReceipt = pendingCardRefunds.find((r) =>
+      r.referenceNumber?.startsWith("DLV-EXTRA-REFUND-"),
+    )!;
+    const pendingGoodsReceipt = pendingCardRefunds.find((r) =>
+      r.referenceNumber?.startsWith("DLV-GOODS-REFUND-"),
+    )!;
+    expect(pendingExtraReceipt).toBeDefined();
+    expect(pendingGoodsReceipt).toBeDefined();
+
+    // Approve EXTRA_CHARGE refund FIRST!
+    await approveDeliveryPaymentRefund(
+      {
+        receiptId: pendingExtraReceipt.id,
+        providerReference: "REF-EXTRA-CARD-1",
+        clientRequestId: key("appr-extra-card"),
+      },
+      ADMIN_OWNER,
+    );
+    const goodsCapAfterExtra = await loadRefundCaps(
+      db() as never,
+      cardParcelSale.invoiceId,
+      { includeExtraCharges: false },
+    );
+    expect(goodsCapAfterExtra.pool.toFixed(2)).toBe("45000.00");
+    const combinedCapAfterExtra = await loadRefundCaps(
+      db() as never,
+      cardParcelSale.invoiceId,
+      { includeExtraCharges: true },
+    );
+    expect(combinedCapAfterExtra.pool.toFixed(2)).toBe("45000.00");
+
+    // Approving GOODS refund SECOND must succeed cleanly!
+    await approveDeliveryPaymentRefund(
+      {
+        receiptId: pendingGoodsReceipt.id,
+        providerReference: "REF-GOODS-CARD-1",
+        clientRequestId: key("appr-goods-card"),
+      },
+      ADMIN_OWNER,
+    );
+
+    // 6H: PASS_THROUGH extra charge already paid to its beneficiary cannot be retired into STORE_CREDIT!
+    await db()
+      .insert(s.suppliers)
+      .values({ id: 1, name: "مستفيد الأمانة الخارجي", currentBalance: "0.00" });
+    const ptDraft = await createFulfillmentCharge(
+      {
+        branchId: 1,
+        customerId: 1,
+        category: "PASS_THROUGH",
+        description: "أمانة لطرف ثالث مسددة للمستفيد",
+        amount: "45000.00",
+        externalCost: "45000.00",
+        payeeSupplierId: 1,
+        clientRequestId: key("pt-chg-create"),
+      },
+      MANAGER,
+    );
+    const ptApproved = await approveFulfillmentCharge(
+      {
+        id: ptDraft.id,
+        expectedVersion: ptDraft.version,
+        clientRequestId: key("pt-chg-approve"),
+      },
+      MANAGER,
+    );
+    const ptSale = await createConfirmedPosSale(
+      {
+        branchId: 1,
+        shiftId: 1,
+        deviceId: DEVICE,
+        sourceType: "POS",
+        clientRequestId: key("pt-pos-sale"),
+        customerId: 1,
+        paymentMode: "PREPAID",
+        payment: { method: "CASH", amount: "45000.00" },
+        lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
+        approvedChargeAllocations: [
+          {
+            chargeId: ptApproved.id,
+            expectedVersion: ptApproved.version,
+            amount: "45000.00",
+          },
+        ],
+        chargePayments: [{ paymentIndex: 0, amount: "45000.00" }],
+      },
+      CASHIER,
+    );
+    const [ptAfterSale] = await db()
+      .select()
+      .from(fulfillmentCharges)
+      .where(eq(fulfillmentCharges.id, ptApproved.id));
+    await settleFulfillmentChargePayee(
+      {
+        id: ptApproved.id,
+        expectedVersion: ptAfterSale.version,
+        amount: "45000.00",
+        clientRequestId: key("pt-settle-payee"),
+        tender: { method: "CASH", shiftId: 1, cashBucket: "DRAWER" },
+      },
+      ADMIN_OWNER,
+    );
+    const [ptInv] = await db()
+      .select()
+      .from(s.invoices)
+      .where(eq(s.invoices.id, ptSale.invoiceId));
+    const ptInspected = await ownerCaller.returns.inspectInvoiceForReturn({
+      invoiceNumber: ptInv.invoiceNumber,
+    });
+    const ptItem = ptInspected!.items[0]!;
+    await expect(
+      ownerCaller.returns.executeSalesReturnCart({
+        invoiceNumber: ptInv.invoiceNumber,
+        customer: { customerId: 1, name: "كباب الفلوجة" },
+        disposition: "RESTOCK",
+        items: [
+          {
+            variantId: ptItem.variantId,
+            productUnitId: ptItem.productUnitId,
+            invoiceItemId: ptItem.invoiceItemId,
+            productName: ptItem.productName,
+            quantity: 1,
+            unitPrice: ptItem.effectiveUnitPrice || ptItem.unitPrice,
+          },
+        ],
+        extraChargeLines: [{ chargeId: ptApproved.id, amount: "45000.00" }],
+        settlement: {
+          method: "STORE_CREDIT",
+          totalAmount: "90000.00",
+        },
+        reason: "محاولة تحويل أمانة مسددة للمستفيد إلى رصيد متجر",
+        clientRequestId: key("pt-sc-blocked"),
+      }),
+    ).rejects.toThrow("دُفع هذا الجزء للمستفيد");
 
     await assertAllJournalsBalanced();
   });

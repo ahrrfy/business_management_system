@@ -1947,6 +1947,16 @@ export async function releaseUnremittedCourierCollectionOnCancelTx(
   if (amount.gt(netPaidRemaining)) {
     throw fulfillmentError("مبلغ عكس تحصيل المندوب يتجاوز صافي المدفوع للأجر");
   }
+  if (
+    row.category === "PASS_THROUGH" &&
+    money(row.externalCost)
+      .minus(row.payeePaidAmount)
+      .lt(amount.plus(row.refundedAmount))
+  ) {
+    throw fulfillmentError(
+      "دُفع هذا الجزء للمستفيد؛ وثق استعادته من الجهة قبل رد الأمانة",
+    );
+  }
   const recognized = row.status === "COMPLETED" || !!row.legacyPostedAt;
   const debit =
     row.category === "PASS_THROUGH"
@@ -2050,6 +2060,16 @@ export async function retireChargePaymentToStoreCreditInTx(
   const netPaidRemaining = money(row.paidAmount).minus(row.refundedAmount);
   if (amount.gt(netPaidRemaining)) {
     throw fulfillmentError("مبلغ إيداع رصيد المتجر يتجاوز صافي المدفوع للأجر");
+  }
+  if (
+    row.category === "PASS_THROUGH" &&
+    money(row.externalCost)
+      .minus(row.payeePaidAmount)
+      .lt(amount.plus(row.refundedAmount))
+  ) {
+    throw fulfillmentError(
+      "دُفع هذا الجزء للمستفيد؛ وثق استعادته من الجهة قبل رد الأمانة",
+    );
   }
   const recognized = row.status === "COMPLETED" || !!row.legacyPostedAt;
   const debit =
