@@ -26,7 +26,7 @@ overrides:
   deepmerge: npm:@stackline/deepmerge@1.1.0
   glob@>=9.0.0 <14.0.6: 14.0.6
   minimatch@>=9.0.0 <11.0.10: 11.0.10
-  unzipper@<0.12.4: 0.12.4
+  unzipper@<0.12.5: 0.12.5
 
 importers:
 
@@ -5495,8 +5495,8 @@ packages:
     resolution: {integrity: sha512-pjy2bYhSsufwWlKwPc+l3cN7+wuJlK6uz0YdJEOlQDbl6jo/YlPi4mb8agUkVC8BF7V8NuzeyPNqRksA3hztKQ==}
     engines: {node: '>= 0.8'}
 
-  unzipper@0.12.4:
-    resolution: {integrity: sha512-JK9AqSNfRHg++uGJNEsFoovW0yhVFZ0gBIuVFILeM25/s7GR6Tq+IuLMm8QVNHjeZ8pMo9ZlAiJMsBKHPb427g==}
+  unzipper@0.12.5:
+    resolution: {integrity: sha512-tXYOi9R57Uj/2Z25SOs5RRSzq886MBQj2gY8dPL+xl/kv6s6SvByoKfAtvfVeEuhntWDgjd2o9p2lb4TVPAz0A==}
 
   upath@1.2.0:
     resolution: {integrity: sha512-aZwGpamFO61g3OlfT7OQCHqhGnW43ieH9WZeP7QxN/G/jS4jfqUkZxoryvJgVPEcrl5NL/ggHsSmLMHuH64Lhg==}
@@ -9506,7 +9506,7 @@ snapshots:
       readable-stream: 3.6.2
       saxes: 5.0.1
       tmp: 0.2.7
-      unzipper: 0.12.4
+      unzipper: 0.12.5
       uuid: 14.0.2
 
   expect-type@1.4.0: {}
@@ -11254,7 +11254,7 @@ snapshots:
 
   unpipe@1.0.0: {}
 
-  unzipper@0.12.4:
+  unzipper@0.12.5:
     dependencies:
       bluebird: 3.7.2
       duplexer2: 0.1.4

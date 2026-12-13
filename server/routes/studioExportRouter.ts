@@ -26,7 +26,12 @@ import { hasModuleAccess, type PermissionMap, type RoleKey } from "../../shared/
 import { twoFactorEnrollmentRequired } from "../trpc";
 import { logger } from "../logger";
 import { logAudit } from "../services/auditService";
-import { streamStudioImageExport, type StudioExportScope } from "../services/productStudioImageExport";
+import {
+  getStudioImageExportSummary,
+  streamStudioImageExport,
+  type StudioExportOptions,
+  type StudioExportScope,
+} from "../services/productStudioImageExport";
 import type { ProductStudioActor } from "../services/productStudioService";
 
 function parseProductIds(raw: unknown): number[] {
@@ -39,21 +44,32 @@ function parseProductIds(raw: unknown): number[] {
   return ids;
 }
 
+function parseExportOptions(query: Request["query"]): StudioExportOptions {
+  const options: StudioExportOptions = {};
+  const rawOnlyPrimary = String(query.onlyPrimary ?? "").trim();
+  if (rawOnlyPrimary === "1" || rawOnlyPrimary === "true") {
+    options.onlyPrimary = true;
+  }
+  return options;
+}
+
 function parseScope(query: Request["query"]): { ok: true; scope: StudioExportScope } | { ok: false; message: string } {
+  const extra = parseExportOptions(query);
+
   const raw = String(query.scope ?? "");
-  if (raw === "ALL") return { ok: true, scope: { kind: "ALL" } };
+  if (raw === "ALL") return { ok: true, scope: { kind: "ALL", ...extra } };
   if (raw === "CATEGORY") {
     const categoryId = Number(query.categoryId);
     if (!Number.isSafeInteger(categoryId) || categoryId <= 0) {
       return { ok: false, message: "categoryId مطلوب لنطاق CATEGORY" };
     }
-    return { ok: true, scope: { kind: "CATEGORY", categoryId } };
+    return { ok: true, scope: { kind: "CATEGORY", categoryId, ...extra } };
   }
   if (raw === "PRODUCTS") {
     const productIds = parseProductIds(query.productIds);
     if (productIds.length === 0) return { ok: false, message: "productIds (CSV) مطلوبة لنطاق PRODUCTS" };
     if (productIds.length > 500) return { ok: false, message: "أقصى ٥٠٠ منتج لكل نداء" };
-    return { ok: true, scope: { kind: "PRODUCTS", productIds } };
+    return { ok: true, scope: { kind: "PRODUCTS", productIds, ...extra } };
   }
   return { ok: false, message: "scope غير معروف — استعمل ALL أو CATEGORY أو PRODUCTS" };
 }
@@ -109,16 +125,6 @@ export function studioExportRouter(): Router {
     const parsed = parseScope(req.query);
     if (!parsed.ok) return res.status(400).json({ error: parsed.message });
 
-    // وضعُ الاستعلام المسبق (preflight): يعيد ٢٠٠ فوراً بلا بثِّ أرشيفٍ أو استعلامِ صور
-    // — كي يتحقّق الواجهةُ عبر `fetch` من صلاحية الجلسة وسلامة النطاق قبل أن يُطلق تنزيلَ
-    // المتصفّح **الأصيل** (`<a href download>` أو `location.assign`) الذي يبثّ الأرشيفَ
-    // إلى القرص دون تحميله في ذاكرة JS. بلا هذا كنّا نلفّ الأرشيف كلَّه في Blob (يصل ١٫٨
-    // ج.ب لصادرات ٢٠٠٠ صورة) فيتفجّر Safari على iPhone (مراجعة Codex P1). القراءةُ فقط
-    // من حرّاس المسار أعلاه — لا تكلفةَ فعليّة (لا استعلامَ صورة، لا نداءَ R2).
-    if (req.query.preflight === "1") {
-      return res.status(200).json({ ok: true });
-    }
-
     const actor: ProductStudioActor = {
       userId: Number(user.id),
       branchId: user.branchId == null ? null : Number(user.branchId),
@@ -127,6 +133,29 @@ export function studioExportRouter(): Router {
       operationAuthority: routeOperationAuthority(user, "productStudio.authorizeExport"),
       scopedOwnerId: canonical && operationRecordScope(user, "productStudio.authorizeExport") === "OWN" ? user.id : null,
     };
+
+    // وضعُ الاستعلام المسبق (preflight): يعيد ٢٠٠ فوراً بلا بثِّ أرشيف، وعند طلب `summary=1`
+    // يعيد عدد الصور والمنتجات وعدد الأجزاء ونطاق الملكية الفعلي لعرضه بوضوح قبل التنزيل.
+    if (req.query.preflight === "1") {
+      if (req.query.summary === "1") {
+        try {
+          const summary = await getStudioImageExportSummary(actor, parsed.scope);
+          return res.status(200).json({ ok: true, summary });
+        } catch (err) {
+          logger.error({ err, userId: actor.userId, scope: parsed.scope }, "studio-image-export: summary error");
+          return res
+            .status(err instanceof TRPCError && err.code === "FORBIDDEN" ? 403 : 500)
+            .json({ error: "تعذّر حساب ملخص الصور المؤهلة للتصدير" });
+        }
+      }
+      return res.status(200).json({ ok: true });
+    }
+
+    // تعطيل مهلة الخمول على مقبس التنزيل حتى يكتمل بث الأرشيف الكامل أيا كان حجم الكتالوج.
+    req.setTimeout?.(0);
+    res.setTimeout?.(0);
+
+    const extraAuditFields = parsed.scope.onlyPrimary ? { onlyPrimary: true } : {};
     const scopeEntityId =
       parsed.scope.kind === "CATEGORY"
         ? String(parsed.scope.categoryId)
@@ -147,10 +176,11 @@ export function studioExportRouter(): Router {
                   scope: "PRODUCTS",
                   productCount: parsed.scope.productIds.length,
                   productIds: parsed.scope.productIds.slice(0, 50),
+                  ...extraAuditFields,
                 }
               : parsed.scope.kind === "CATEGORY"
-                ? { scope: "CATEGORY", categoryId: parsed.scope.categoryId }
-                : { scope: "ALL" },
+                ? { scope: "CATEGORY", categoryId: parsed.scope.categoryId, ...extraAuditFields }
+                : { scope: "ALL", ...extraAuditFields },
         },
       );
     } catch (err) {
