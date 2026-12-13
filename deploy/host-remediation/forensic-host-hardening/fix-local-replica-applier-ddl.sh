@@ -273,10 +273,24 @@ def parse_vertical_status(output: str) -> dict[str, str]:
     return out
 
 
-def get_ro_flags() -> tuple[int, int]:
-    raw = run_root_sql("SELECT @@global.read_only, @@global.super_read_only;").strip()
+def get_ro_and_pr_flags() -> tuple[int, int, int]:
+    raw = run_root_sql(
+        "SELECT @@global.read_only, @@global.super_read_only, COALESCE(@@global.partial_revokes, 0);"
+    ).strip()
     parts = raw.split("\t")
-    return int(parts[0]), int(parts[1])
+    return int(parts[0]), int(parts[1]), int(parts[2])
+
+
+def set_partial_revokes(enabled: bool) -> None:
+    val = "ON" if enabled else "OFF"
+    try:
+        run_root_sql(
+            f"SET SESSION sql_log_bin = 0;\nSET GLOBAL super_read_only = OFF;\nSET PERSIST partial_revokes = {val};"
+        )
+    except RuntimeError:
+        run_root_sql(
+            f"SET SESSION sql_log_bin = 0;\nSET GLOBAL super_read_only = OFF;\nSET GLOBAL partial_revokes = {val};"
+        )
 
 
 def restore_ro_flags(ro: int, sro: int) -> None:
@@ -313,32 +327,64 @@ if mode == "--rollback":
     saved = json.loads(state_path.read_text(encoding="utf-8"))
     orig_ro = int(saved.get("read_only", 1))
     orig_sro = int(saved.get("super_read_only", 1))
+    orig_pr = saved.get("partial_revokes")
     saved_grants = [g.rstrip(";") + ";" for g in (saved.get("grants") or []) if g.strip()]
-    cur_grants = get_applier_grants()
-    has_db_grant = any(f"ON `{target_db}`.*" in g or f"ON {target_db}.*" in g for g in cur_grants)
+    rb_repl = parse_vertical_status(run_root_sql("SHOW REPLICA STATUS\\G", extra_flags=["--raw"]))
+    was_sql_running = rb_repl.get("Replica_SQL_Running") == "Yes"
+    if was_sql_running:
+        run_root_sql("STOP REPLICA SQL_THREAD;")
     try:
+        if any(g.upper().startswith("REVOKE ") for g in saved_grants):
+            set_partial_revokes(True)
         sql_lines = [
             "SET SESSION sql_log_bin = 0;",
             "SET GLOBAL super_read_only = OFF;",
+            f"REVOKE ALL PRIVILEGES, GRANT OPTION FROM '{applier_user}'@'{applier_host}';",
+            *saved_grants,
+            "FLUSH NO_WRITE_TO_BINLOG PRIVILEGES;",
         ]
-        if has_db_grant:
-            sql_lines.append(
-                f"REVOKE SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, "
-                f"REFERENCES, CREATE VIEW, SHOW VIEW, TRIGGER "
-                f"ON `{target_db}`.* FROM '{applier_user}'@'{applier_host}';"
-            )
-        sql_lines.extend(saved_grants)
         run_root_sql("\n".join(sql_lines))
+        if orig_pr is not None and int(orig_pr) == 0:
+            rem_restrictions = run_root_sql(
+                "SELECT COUNT(*) FROM mysql.user WHERE CAST(User_attributes AS CHAR) LIKE '%\"Restrictions\"%';"
+            ).strip()
+            if rem_restrictions == "0":
+                set_partial_revokes(False)
     finally:
         restore_ro_flags(orig_ro, orig_sro)
-    ro_now, sro_now = get_ro_flags()
-    print(f"[ROLLBACK] Restored grants for '{applier_user}'@'{applier_host}' (read_only={ro_now}, super_read_only={sro_now}).")
+        if was_sql_running:
+            run_root_sql("START REPLICA SQL_THREAD;")
+    ro_now, sro_now, pr_now = get_ro_and_pr_flags()
+    print(
+        f"[ROLLBACK] Restored grants for '{applier_user}'@'{applier_host}' "
+        f"(read_only={ro_now}, super_read_only={sro_now}, partial_revokes={pr_now})."
+    )
     sys.exit(0)
 
 # --apply
-orig_ro, orig_sro = get_ro_flags()
+cloud_quiesce_flag = pathlib.Path("/run/alroya-ops/cloud-deploy-active")
+if cloud_quiesce_flag.exists():
+    print("[INFO] Waiting up to 120s for active Cloud deploy quiesce window to finish...")
+    q_deadline = time.time() + 120.0
+    while time.time() < q_deadline and cloud_quiesce_flag.exists():
+        time.sleep(1.5)
+    if cloud_quiesce_flag.exists():
+        raise SystemExit("ERROR: Cloud deploy quiesce flag (/run/alroya-ops/cloud-deploy-active) still active after 120s.")
+
+orig_ro, orig_sro, orig_pr = get_ro_and_pr_flags()
 pre_grants = get_applier_grants()
 pre_repl = parse_vertical_status(run_root_sql("SHOW REPLICA STATUS\\G", extra_flags=["--raw"]))
+applier_cfg = run_root_sql(
+    "SELECT COALESCE(PRIVILEGE_CHECKS_USER, 'NULL'), REQUIRE_ROW_FORMAT "
+    "FROM performance_schema.replication_applier_configuration;"
+).strip()
+tables_priv_rows = run_root_sql(
+    f"SELECT Db, Table_name, Table_priv FROM mysql.tables_priv WHERE User = '{applier_user}' AND Host = '{applier_host}';"
+).strip()
+print(
+    f"[INFO] Pre-flight replica ACL state: ro={orig_ro} sro={orig_sro} partial_revokes={orig_pr} "
+    f"applier_cfg=[{applier_cfg}] tables_priv=[{tables_priv_rows or 'none'}]"
+)
 
 state_file = backup_dir / "pre-state.json"
 state_file.write_text(
@@ -347,6 +393,7 @@ state_file.write_text(
             "applier": f"'{applier_user}'@'{applier_host}'",
             "read_only": orig_ro,
             "super_read_only": orig_sro,
+            "partial_revokes": orig_pr,
             "grants": pre_grants,
             "replica_status_before": {
                 "Replica_IO_Running": pre_repl.get("Replica_IO_Running"),
@@ -365,46 +412,96 @@ state_file.write_text(
 )
 os.chmod(state_file, 0o600)
 
-try:
-    grant_batch = "\n".join(
-        [
-            "SET SESSION sql_log_bin = 0;",
-            "SET GLOBAL super_read_only = OFF;",
-            (
-                "GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, "
-                f"REFERENCES, CREATE VIEW, SHOW VIEW, TRIGGER ON `{target_db}`.* "
-                f"TO '{applier_user}'@'{applier_host}';"
-            ),
-        ]
-    )
-    run_root_sql(grant_batch)
-finally:
-    restore_ro_flags(orig_ro, orig_sro)
-
-post_ro, post_sro = get_ro_flags()
-if (post_ro, post_sro) != (orig_ro, orig_sro):
-    raise SystemExit(
-        f"ERROR: read_only/super_read_only mismatch after grant: got {(post_ro, post_sro)}, expected {(orig_ro, orig_sro)}"
-    )
-
-post_grants = get_applier_grants()
-joined_grants = "\n".join(post_grants).upper()
-for req_priv in ("CREATE", "ALTER", "INDEX", "DROP", "REFERENCES", "TRIGGER"):
-    if req_priv not in joined_grants:
-        raise SystemExit(f"ERROR: Expected privilege {req_priv} missing from post-grant verification.")
-print(f"[OK] Granted schema-scoped DDL on `{target_db}`.* to '{applier_user}'@'{applier_host}' (super_read_only={post_sro}).")
-
-# استئناف النسخ المتماثل دون المساس بـ RESET REPLICA إطلاقاً
 quarantine_dir = pathlib.Path("/srv/alroya/data/quarantine")
 has_quarantine = quarantine_dir.is_dir() and any(quarantine_dir.glob("channel-quarantine-*.json"))
 if has_quarantine:
     print(
-        f"[WARN] Quarantine marker detected in /srv/alroya/data/quarantine; skipping START REPLICA and release promotion. Rollback snapshot: {backup_dir}",
+        f"[WARN] Quarantine marker detected in /srv/alroya/data/quarantine; skipping replica changes and release promotion. Rollback snapshot: {backup_dir}",
         file=sys.stderr,
     )
     sys.exit(75)
 
+# المرحلة أ: إيقاف القناة مؤقتاً لتحديث Security_context المخزن، ومنح صلاحيات DDL على `erp`.* مع FLUSH NO_WRITE_TO_BINLOG PRIVILEGES
+run_root_sql("STOP REPLICA;")
+try:
+    grant_phase_a = "\n".join(
+        [
+            "SET SESSION sql_log_bin = 0;",
+            "SET GLOBAL super_read_only = OFF;",
+            (
+                "GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, CREATE TEMPORARY TABLES, ALTER, INDEX, DROP, "
+                f"REFERENCES, CREATE VIEW, SHOW VIEW, TRIGGER, CREATE ROUTINE, ALTER ROUTINE, EXECUTE ON `{target_db}`.* "
+                f"TO '{applier_user}'@'{applier_host}';"
+            ),
+            "FLUSH NO_WRITE_TO_BINLOG PRIVILEGES;",
+        ]
+    )
+    run_root_sql(grant_phase_a)
+finally:
+    restore_ro_flags(orig_ro, orig_sro)
+
+post_ro, post_sro, _ = get_ro_and_pr_flags()
+if (post_ro, post_sro) != (orig_ro, orig_sro):
+    raise SystemExit(
+        f"ERROR: read_only/super_read_only mismatch after Phase A grant: got {(post_ro, post_sro)}, expected {(orig_ro, orig_sro)}"
+    )
+print(f"[OK] Phase A: refreshed channel & schema-scoped DDL on `{target_db}`.* (super_read_only={post_sro}).")
+
+def apply_phase_b_partial_revoke_ddl() -> None:
+    # المرحلة ب: معالجة سلوك MySQL 8.0.46 MTA Query_log_event حيث يتحقق check_access من sctx->master_access()
+    # عند تطابق Default database مع thd->db()؛ نمنح بتات DDL للكائنات فقط (بلا أي SELECT/INSERT/UPDATE/DELETE عامة
+    # وبلا أي صلاحية إدارية)، مع تفعيل partial_revokes وحجب تلك البتات صراحةً عن مخطط النظام `mysql`.*.
+    run_root_sql("STOP REPLICA;")
+    try:
+        set_partial_revokes(True)
+        has_mysql_db_grant = (
+            run_root_sql(
+                f"SELECT COUNT(*) FROM mysql.db WHERE User = '{applier_user}' AND Host = '{applier_host}' AND Db = 'mysql';"
+            ).strip()
+            != "0"
+        )
+        phase_b_lines = [
+            "SET SESSION sql_log_bin = 0;",
+            "SET GLOBAL super_read_only = OFF;",
+        ]
+        if has_mysql_db_grant:
+            phase_b_lines.append(f"REVOKE ALL PRIVILEGES ON `mysql`.* FROM '{applier_user}'@'{applier_host}';")
+        phase_b_lines.extend(
+            [
+                (
+                    "GRANT CREATE, CREATE TEMPORARY TABLES, ALTER, INDEX, DROP, REFERENCES, CREATE VIEW, SHOW VIEW, TRIGGER "
+                    f"ON *.* TO '{applier_user}'@'{applier_host}';"
+                ),
+                (
+                    "REVOKE CREATE, CREATE TEMPORARY TABLES, ALTER, INDEX, DROP, REFERENCES, CREATE VIEW, SHOW VIEW, TRIGGER "
+                    f"ON `mysql`.* FROM '{applier_user}'@'{applier_host}';"
+                ),
+                "FLUSH NO_WRITE_TO_BINLOG PRIVILEGES;",
+            ]
+        )
+        run_root_sql("\n".join(phase_b_lines))
+    finally:
+        restore_ro_flags(orig_ro, orig_sro)
+
+    post_ro_b, post_sro_b, post_pr_b = get_ro_and_pr_flags()
+    if (post_ro_b, post_sro_b) != (orig_ro, orig_sro) or post_pr_b != 1:
+        raise SystemExit(
+            f"ERROR: Post-Phase-B flag verification failed: ro={(post_ro_b, post_sro_b)} expected={(orig_ro, orig_sro)} partial_revokes={post_pr_b}"
+        )
+    post_grants_b = get_applier_grants()
+    if not any(re.search(r"^REVOKE\b.*\bON\s+`?MYSQL`?\.\*", g, re.I) for g in post_grants_b):
+        raise SystemExit("ERROR: Expected partial revoke on `mysql`.* missing from SHOW GRANTS after Phase B.")
+    print(
+        f"[OK] Phase B: enabled object-DDL with explicit partial revoke on `mysql`.* "
+        f"(read_only={post_ro_b}, super_read_only={post_sro_b}, partial_revokes={post_pr_b})."
+    )
+    run_root_sql("START REPLICA;")
+    time.sleep(0.4)
+
+
 run_root_sql("START REPLICA;")
+time.sleep(0.4)
+phase_b_applied = False
 deadline = time.time() + 45.0
 last_repl: dict[str, str] = {}
 while time.time() < deadline:
@@ -413,6 +510,15 @@ while time.time() < deadline:
     sql_ok = last_repl.get("Replica_SQL_Running") == "Yes"
     errno = int(last_repl.get("Last_SQL_Errno") or "0")
     sbs_raw = last_repl.get("Seconds_Behind_Source", last_repl.get("Seconds_Behind_Master", ""))
+    if not sql_ok and errno == 1142 and not phase_b_applied:
+        print(
+            "[INFO] Phase A hit MySQL 8.0.46 MTA Query_log_event sctx->db_access() denial (errno=1142); "
+            "applying Phase B (non-admin DDL with partial_revokes protecting `mysql`.*)..."
+        )
+        apply_phase_b_partial_revoke_ddl()
+        phase_b_applied = True
+        deadline = time.time() + 45.0
+        continue
     if not sql_ok and errno != 0:
         raise SystemExit(
             f"ERROR: Replica SQL stopped with errno={errno}: {last_repl.get('Last_SQL_Error', '')[:240]}"
