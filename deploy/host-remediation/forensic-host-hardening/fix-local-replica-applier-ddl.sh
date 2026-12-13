@@ -57,7 +57,9 @@ if [[ "${MODE}" == "--apply" ]]; then
   echo "[INFO] Backup directory initialized at ${BACKUP_DIR}"
 fi
 
-python3 -I -B - "${MODE}" "${BACKUP_DIR}" "${ROLLBACK_DIR}" "${DOCKER_LOCAL}" "${MYSQL_CONTAINER}" "${APPLIER_USER}" "${APPLIER_HOST}" "${TARGET_DB}" <<'PY'
+READY_FLAG="${TMP_DIR}/replica-ready.flag"
+
+python3 -I -B - "${MODE}" "${BACKUP_DIR}" "${ROLLBACK_DIR}" "${DOCKER_LOCAL}" "${MYSQL_CONTAINER}" "${APPLIER_USER}" "${APPLIER_HOST}" "${TARGET_DB}" "${READY_FLAG}" <<'PY'
 import configparser
 import json
 import os
@@ -69,9 +71,10 @@ import time
 import urllib.error
 import urllib.request
 
-mode, backup_dir_s, rollback_dir_s, docker_local, container, applier_user, applier_host, target_db = sys.argv[1:9]
+mode, backup_dir_s, rollback_dir_s, docker_local, container, applier_user, applier_host, target_db, ready_flag_s = sys.argv[1:10]
 backup_dir = pathlib.Path(backup_dir_s)
 rollback_dir = pathlib.Path(rollback_dir_s) if rollback_dir_s else None
+ready_flag = pathlib.Path(ready_flag_s)
 
 
 def docker_cmd(args: list[str], stdin_text: str | None = None, timeout: int = 30) -> subprocess.CompletedProcess[str]:
@@ -395,8 +398,11 @@ print(f"[OK] Granted schema-scoped DDL on `{target_db}`.* to '{applier_user}'@'{
 quarantine_dir = pathlib.Path("/srv/alroya/data/quarantine")
 has_quarantine = quarantine_dir.is_dir() and any(quarantine_dir.glob("channel-quarantine-*.json"))
 if has_quarantine:
-    print("[WARN] Quarantine marker detected in /srv/alroya/data/quarantine; skipping START REPLICA.")
-    sys.exit(0)
+    print(
+        f"[WARN] Quarantine marker detected in /srv/alroya/data/quarantine; skipping START REPLICA and release promotion. Rollback snapshot: {backup_dir}",
+        file=sys.stderr,
+    )
+    sys.exit(75)
 
 run_root_sql("START REPLICA;")
 deadline = time.time() + 45.0
@@ -482,6 +488,7 @@ while time.time() < telemetry_deadline:
     last_telemetry_detail = f"exporter[{exporter_state}] reconciler[{reconciler_state}]"
     if telemetry_ok:
         print(f"[OK] Local replication & schema parity telemetry refreshed ({last_telemetry_detail}).")
+        ready_flag.write_text("ready\n", encoding="utf-8")
         break
     time.sleep(1.5)
 else:
@@ -491,6 +498,10 @@ else:
 PY
 
 if [[ "${MODE}" == "--apply" ]]; then
+  if [[ ! -f "${READY_FLAG}" ]]; then
+    echo "ERROR: Replica readiness marker missing; refusing to run alroya-autodeploy.service." >&2
+    exit 75
+  fi
   if systemctl list-unit-files alroya-autodeploy.service >/dev/null 2>&1; then
     echo "[INFO] Triggering alroya-autodeploy.service to promote staged local release..."
     systemctl start alroya-autodeploy.service
