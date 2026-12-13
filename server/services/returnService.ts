@@ -1629,6 +1629,7 @@ export async function returnSaleInTx(
         );
       }
       if (
+        !options.componentRefunds &&
         refundMethod === "CARD" &&
         requestedRefund.gt(0) &&
         !(refund?.reference?.trim())
@@ -1761,17 +1762,61 @@ export async function returnSaleInTx(
         money(lockedExtraCharges.summary.storePaidRemaining),
       ),
     );
-    let goodsPayout = round2(Decimal.min(totalRefundRequest, goodsMax));
-    const extraPayout = round2(
-      Decimal.min(totalRefundRequest.minus(goodsPayout), extraMax),
+    const goodsDue = goodsReturnValue.gt(0)
+      ? round2(
+          Decimal.min(
+            goodsMax,
+            refundDueAfterReturn(
+              {
+                total: inv.total,
+                paidAmount: isUnremittedDelivery
+                  ? goodsOnlyCaps.pool.toFixed(2)
+                  : inv.paidAmount,
+                returnedTotal: inv.returnedTotal ?? "0",
+              },
+              goodsReturnValue.toString(),
+            ),
+          ),
+        )
+      : money(0);
+    let extraDueRaw = money(0);
+    const extraLineById = new Map(
+      lockedExtraCharges.summary.lines.map((l) => [l.chargeId, l]),
     );
-    const remainder = round2(
+    for (const sel of input.extraChargeLines ?? []) {
+      const line = extraLineById.get(Number(sel.chargeId));
+      if (!line) continue;
+      const reqAmt =
+        sel.amount != null
+          ? round2(money(sel.amount))
+          : round2(money(line.remainingAmount));
+      const nonStoreOnLine = Decimal.max(
+        0,
+        money(line.remainingAmount).minus(money(line.storePaidRemaining)),
+      );
+      extraDueRaw = extraDueRaw.plus(Decimal.max(0, reqAmt.minus(nonStoreOnLine)));
+    }
+    const extraDue = round2(Decimal.min(extraMax, extraDueRaw));
+
+    let extraPayout = round2(Decimal.min(totalRefundRequest, extraDue));
+    let goodsPayout = round2(
+      Decimal.min(totalRefundRequest.minus(extraPayout), goodsDue),
+    );
+    let remainder = round2(
       totalRefundRequest.minus(goodsPayout).minus(extraPayout),
     );
     if (remainder.gt(0)) {
-      goodsPayout = round2(
-        Decimal.min(goodsMax, goodsPayout.plus(remainder)),
+      const addExtra = round2(
+        Decimal.min(remainder, Decimal.max(0, extraMax.minus(extraPayout))),
       );
+      extraPayout = round2(extraPayout.plus(addExtra));
+      remainder = round2(remainder.minus(addExtra));
+    }
+    if (remainder.gt(0)) {
+      const addGoods = round2(
+        Decimal.min(remainder, Decimal.max(0, goodsMax.minus(goodsPayout))),
+      );
+      goodsPayout = round2(goodsPayout.plus(addGoods));
     }
     return { goodsPayout, extraPayout };
   }
@@ -1792,6 +1837,8 @@ export async function returnSaleInTx(
       selections: input.extraChargeLines,
       refundMethod: extraOnlyMethod,
       cashSource: prelockedRefundSource,
+      creditRemainderToCustomerId:
+        inv.customerId != null ? Number(inv.customerId) : null,
       reference: refund?.reference ?? null,
       maxPayout: extraOnlyRefundReq,
       allowCourierCustodyRelease: isUnremittedDelivery,
@@ -1967,6 +2014,8 @@ export async function returnSaleInTx(
                 ? refund.method
                 : "NONE",
             cashSource: prelockedRefundSource,
+            creditRemainderToCustomerId:
+              inv.customerId != null ? Number(inv.customerId) : null,
             reference: refund?.reference ?? null,
             maxPayout: fullExtraRefundRequest,
             allowCourierCustodyRelease: isUnremittedDelivery,
@@ -3276,6 +3325,8 @@ export async function returnSaleInTx(
               ? refund.method
               : "NONE",
           cashSource: prelockedRefundSource,
+          creditRemainderToCustomerId:
+            inv.customerId != null ? Number(inv.customerId) : null,
           reference: refund?.reference ?? null,
           maxPayout: partialExtraRefundRequest,
           allowCourierCustodyRelease: isUnremittedDelivery,

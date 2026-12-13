@@ -926,6 +926,8 @@ describe("Invoice Extra Charges Atomic Return, Post-RETURNED Recovery & Cash-Sou
       .from(s.customers)
       .where(eq(s.customers.id, 1));
     expect(custAfterSc.currentBalance).toBe("-90000.00");
+    const scAfterView = await ownerCaller.sales.get({ invoiceId: scSale.invoiceId });
+    expect(scAfterView?.refundablePaidAmount).toBe("0.00");
 
     // Attempting a second return of the retired extra charge must fail
     await expect(
@@ -1203,6 +1205,65 @@ describe("Invoice Extra Charges Atomic Return, Post-RETURNED Recovery & Cash-Sou
       .from(s.customers)
       .where(eq(s.customers.id, 1));
     expect(custAfterPartialExtra.currentBalance).toBe("0.00");
+
+    // 6F: Partially-paid goods (90,000 = 2 units * 45,000, with 55,000 paid and 35,000 unpaid)
+    // + fully-paid extra charge (45,000 paid): returning 1 unit of goods (45,000) + full extra charge (45,000)
+    // requires 55,000 refund (10,000 excess on goods + 45,000 on extra charge) and fully retires the extra charge!
+    const mixedPartialGoodsSale = await createConfirmedPosSale(
+      {
+        branchId: 1,
+        shiftId: 1,
+        deviceId: DEVICE,
+        sourceType: "POS",
+        clientRequestId: key("partial-goods-paid-extra"),
+        customerId: 1,
+        paymentMode: "CREDIT",
+        payment: { method: "CASH", amount: "55000.00" },
+        lines: [{ variantId: 1, productUnitId: 1, quantity: "2" }],
+        serviceCharges: [{ description: "أجر مدفوع بالكامل مع بضاعة جزئية", amount: "45000.00" }],
+        chargePayments: [{ paymentIndex: 0, amount: "45000.00" }],
+      },
+      CASHIER,
+    );
+    const mixedDet = await ownerCaller.returns.getInvoice({
+      invoiceId: mixedPartialGoodsSale.invoiceId,
+    });
+    const mixedChargeId = mixedDet!.extraCharges.lines[0]!.chargeId;
+
+    await ownerCaller.returns.create({
+      invoiceId: mixedPartialGoodsSale.invoiceId,
+      lines: [{ invoiceItemId: mixedDet!.items[0]!.invoiceItemId, baseQuantity: 1 }],
+      extraChargeLines: [{ chargeId: mixedChargeId, amount: "45000.00" }],
+      refund: {
+        amount: "55000.00",
+        method: "CASH",
+        cashBucket: "DRAWER",
+        shiftId: 1,
+      },
+      restock: true,
+      reason: "إرجاع وحدة بضاعة واحدة مع كامل الأجر الإضافي",
+      clientRequestId: key("ret-partial-goods-full-extra"),
+      directExecution: true,
+    });
+
+    const [mixedChargeAfter] = await db()
+      .select()
+      .from(fulfillmentCharges)
+      .where(eq(fulfillmentCharges.id, mixedChargeId));
+    expect(mixedChargeAfter.refundedAmount).toBe("45000.00");
+    expect(mixedChargeAfter.status).toBe("CANCELLED");
+
+    const [mixedInvAfter] = await db()
+      .select()
+      .from(s.invoices)
+      .where(eq(s.invoices.id, mixedPartialGoodsSale.invoiceId));
+    expect(mixedInvAfter.paidAmount).toBe("45000.00");
+
+    const [custAfterMixed] = await db()
+      .select()
+      .from(s.customers)
+      .where(eq(s.customers.id, 1));
+    expect(custAfterMixed.currentBalance).toBe("0.00");
 
     await assertAllJournalsBalanced();
   });

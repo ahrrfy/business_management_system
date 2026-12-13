@@ -2,6 +2,7 @@ import { useOperationPermission } from "@/hooks/useOperationPermission";
 import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { type RefundRailPickerState } from "@/components/ui/RefundRailPicker";
+import { D, round2 } from "@/lib/money";
 import { trpc } from "@/lib/trpc";
 import { ReturnComposerProps } from "./returnComposerTypes";
 
@@ -67,6 +68,7 @@ export function useReturnComposerState(props: ReturnComposerProps) {
 
   const [qty, setQty] = useState<Record<number, number>>({});
   const [selectedExtraIds, setSelectedExtraIds] = useState<Record<number, boolean>>({});
+  const [lockedExtraAmountsById, setLockedExtraAmountsById] = useState<Record<number, string>>({});
 
   const [fastBarcode, setFastBarcode] = useState("");
 
@@ -99,6 +101,7 @@ export function useReturnComposerState(props: ReturnComposerProps) {
   useEffect(() => {
     setQty({});
     setSelectedExtraIds({});
+    setLockedExtraAmountsById({});
     setFastBarcode("");
     setRestock(true);
     setManualAmount(null);
@@ -125,11 +128,20 @@ export function useReturnComposerState(props: ReturnComposerProps) {
     setQty(next);
     if (requestDetail.data.hasExplicitExtraSelection) {
       const nextExtra: Record<number, boolean> = {};
+      const nextExtraAmounts: Record<number, string> = {};
       for (const ch of requestDetail.data.extraChargeLines ?? []) {
         nextExtra[ch.chargeId] = true;
+        if (ch.amount != null) {
+          const prev = nextExtraAmounts[ch.chargeId];
+          nextExtraAmounts[ch.chargeId] = prev
+            ? round2(D(prev).plus(D(ch.amount))).toFixed(2)
+            : round2(D(ch.amount)).toFixed(2);
+        }
       }
       setSelectedExtraIds(nextExtra);
+      setLockedExtraAmountsById(nextExtraAmounts);
     } else if (detail.data?.extraCharges?.hasRemaining) {
+      setLockedExtraAmountsById({});
       // طلب قديم بصيغة مصفوفة لم يسجّل اختيار الأجور صراحةً: إن كان الطلب لكامل الأصناف المتبقّية نفعّل الأجور افتراضياً ونتركها مفتوحة لقرار المدير.
       const remainingGoods = (detail.data.items ?? []).filter((it) => it.remaining > 0);
       const isFullGoodsRequest =
@@ -231,6 +243,7 @@ export function useReturnComposerState(props: ReturnComposerProps) {
     setQty,
     selectedExtraIds,
     setSelectedExtraIds,
+    lockedExtraAmountsById,
     toggleExtraCharge,
     fillAllExtraCharges,
     fastBarcode,

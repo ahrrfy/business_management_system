@@ -274,6 +274,8 @@ const EXTRA_MIGRATIONS = [
   // ربط الأجور الإضافية بالفواتير (invoiceId) وتحديث chk_fc_customer بعد 0405 حتى لا تعيد
   // 0405 كتابة القيد القديم بدون invoiceId IS NOT NULL.
   "drizzle/migrations/0444_invoice_extra_charges_cod.sql",
+  // تحديث قيد chk_fcp_receipt للسماح بصفوف REFUND غير النقدية (عكس عهدة المندوب أو إيداع رصيد المتجر).
+  "drizzle/migrations/0445_fcp_refund_non_receipt.sql",
 ];
 
 // Production deploys may need one narrowly-scoped, idempotent repair without

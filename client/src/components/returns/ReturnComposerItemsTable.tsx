@@ -296,6 +296,9 @@ export function ReturnComposerItemsTable({
               {extraChargeItems.map((ch) => {
                 const rem = D(ch.remainingAmount);
                 const checked = Boolean(selectedExtraIds[ch.chargeId]) && rem.gt(0);
+                const selectedLine = selectedExtraChargeLines.find(
+                  (s) => s.chargeId === ch.chargeId,
+                );
                 return (
                   <tr
                     key={`extra-${ch.chargeId}`}
@@ -338,7 +341,7 @@ export function ReturnComposerItemsTable({
                           onClick={() => toggleExtraCharge(ch.chargeId)}
                         >
                           {checked
-                            ? `مشمول بالمرتجع (${fmt(ch.remainingAmount)})`
+                            ? `مشمول بالمرتجع (${fmt(selectedLine?.amount ?? ch.remainingAmount)})`
                             : `إرجاع الأجر (${fmt(ch.remainingAmount)})`}
                         </Button>
                       )}

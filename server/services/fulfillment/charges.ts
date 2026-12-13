@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type Decimal from "decimal.js";
 import {
@@ -1968,7 +1969,7 @@ export async function releaseUnremittedCourierCollectionOnCancelTx(
     profit: revenue,
     createdBy: actor.userId,
     dedupeKey: input.clientRequestId
-      ? `FULFILLMENT_CHARGE_COURIER_CANCEL:${row.id}:${input.originalPaymentId}:${input.clientRequestId}`
+      ? `FULFILLMENT_CHARGE_COURIER_CANCEL:${row.id}:${input.originalPaymentId}:${createHash("sha256").update(input.clientRequestId).digest("hex").slice(0, 16)}`
       : `FULFILLMENT_CHARGE_COURIER_CANCEL:${row.id}:${input.originalPaymentId}`,
     notes: input.reason,
     postingIntent: chargeCreditIntent(row.category, amount, recognized),
@@ -2063,6 +2064,10 @@ export async function retireChargePaymentToStoreCreditInTx(
       ? zero()
       : amount.negated();
   const normalizedReqId = input.clientRequestId.slice(0, 80);
+  const reqDigest = createHash("sha256")
+    .update(normalizedReqId)
+    .digest("hex")
+    .slice(0, 16);
   const entryId = await postEntry(tx, {
     entryType: "ADJUST",
     branchId: row.branchId,
@@ -2072,7 +2077,7 @@ export async function retireChargePaymentToStoreCreditInTx(
     revenue,
     profit: revenue,
     createdBy: actor.userId,
-    dedupeKey: `FULFILLMENT_CHARGE_STORE_CREDIT:${row.id}:${input.originalPaymentId}:${normalizedReqId}`,
+    dedupeKey: `FULFILLMENT_CHARGE_STORE_CREDIT:${row.id}:${input.originalPaymentId}:${reqDigest}`,
     notes: input.reason,
     postingIntent: chargeCreditIntent(row.category, amount, recognized),
     postingSourceComponents: {

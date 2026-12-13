@@ -12,6 +12,7 @@ export function useReturnComposerSettlement(
     | "withdrawLegacyPermission"
     | "qty"
     | "selectedExtraIds"
+    | "lockedExtraAmountsById"
     | "manualAmount"
     | "railState"
     | "inv"
@@ -25,6 +26,7 @@ export function useReturnComposerSettlement(
     withdrawLegacyPermission,
     qty,
     selectedExtraIds,
+    lockedExtraAmountsById,
     manualAmount,
     railState,
     inv,
@@ -37,13 +39,28 @@ export function useReturnComposerSettlement(
     () =>
       (inv?.extraCharges?.lines ?? [])
         .filter((ch) => D(ch.remainingAmount).gt(0) && selectedExtraIds[ch.chargeId])
-        .map((ch) => ({
-          chargeId: ch.chargeId,
-          description: ch.description,
-          amount: ch.remainingAmount,
-          storePaidRemaining: ch.storePaidRemaining,
-        })),
-    [inv?.extraCharges?.lines, selectedExtraIds],
+        .map((ch) => {
+          const remD = D(ch.remainingAmount);
+          const lockedRaw = lockedExtraAmountsById?.[ch.chargeId];
+          const lockedD = lockedRaw != null ? D(lockedRaw) : null;
+          const effAmtD =
+            lockedD != null
+              ? round2(remD.lt(lockedD) ? remD : lockedD)
+              : remD;
+          const nonStoreD = remD
+            .minus(D(ch.storePaidRemaining))
+            .clamp(0, Infinity);
+          const effStorePaidD = round2(
+            effAmtD.minus(nonStoreD).clamp(0, Infinity),
+          );
+          return {
+            chargeId: ch.chargeId,
+            description: ch.description,
+            amount: effAmtD.toFixed(2),
+            storePaidRemaining: effStorePaidD.toFixed(2),
+          };
+        }),
+    [inv?.extraCharges?.lines, selectedExtraIds, lockedExtraAmountsById],
   );
 
   const goodsReturnValue = useMemo(

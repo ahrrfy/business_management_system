@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import Decimal from "decimal.js";
 import { TRPCError } from "@trpc/server";
 import { and, asc, eq, inArray, isNull } from "drizzle-orm";
@@ -653,6 +654,7 @@ export async function reverseInvoiceExtraChargesInTx(
     refundMethod: "CASH" | "CARD" | "TRANSFER" | "WALLET" | "STORE_CREDIT" | "NONE";
     cashSource: { shiftId: number | null; cashBucket: "DRAWER" | "TREASURY" } | null;
     storeCreditCustomerId?: number | null;
+    creditRemainderToCustomerId?: number | null;
     reference?: string | null;
     maxPayout?: Decimal;
     allowCourierCustodyRelease?: boolean;
@@ -797,7 +799,7 @@ export async function reverseInvoiceExtraChargesInTx(
             revenue,
             profit: revenue,
             createdBy: actor.userId,
-            dedupeKey: `FULFILLMENT_CHARGE_PARTIAL_RETURN:${charge.id}:${params.requestKeyPrefix}`,
+            dedupeKey: `FULFILLMENT_CHARGE_PARTIAL_RETURN:${charge.id}:${createHash("sha256").update(params.requestKeyPrefix).digest("hex").slice(0, 16)}`,
             notes: params.reason,
             postingIntent: chargeCreditIntent(charge.category, unpaidTake, recognized),
             postingSourceComponents: {
@@ -986,6 +988,47 @@ export async function reverseInvoiceExtraChargesInTx(
         refundedByOrigPaymentId.set(Number(origPay.id), alreadyRefunded.plus(take));
         refundedPayoutAmount = refundedPayoutAmount.plus(take);
         payoutBudget = round2(Decimal.max(0, payoutBudget.minus(take)));
+        needLeft = round2(needLeft.minus(take));
+      }
+    }
+
+    // 3b) When a registered customer chooses a partial/zero cash refund on a store-paid extra charge,
+    // retire the unrefunded remainder to customer AR credit (matching goods balanceRelief semantics).
+    if (needLeft.gt(0) && params.creditRemainderToCustomerId != null) {
+      const storePaymentsForCredit = locked.chargePayments.filter((p) => {
+        if (Number(p.chargeId) !== chargeId) return false;
+        if (p.kind !== "COLLECTION" && p.kind !== "COURIER_REMITTANCE") return false;
+        if (p.receiptId == null) return false;
+        if (line.isUnbound && !locked.unboundPaymentIdSet.has(Number(p.id))) return false;
+        return true;
+      });
+      for (const origPay of storePaymentsForCredit) {
+        if (!needLeft.gt(0)) break;
+        const alreadyRefunded = refundedByOrigPaymentId.get(Number(origPay.id)) ?? money(0);
+        const origNet = round2(Decimal.max(0, money(origPay.amount).minus(alreadyRefunded)));
+        const chargeNetLeft = round2(
+          Decimal.max(0, money(charge.paidAmount).minus(money(charge.refundedAmount))),
+        );
+        const take = round2(Decimal.min(needLeft, Decimal.min(origNet, chargeNetLeft)));
+        if (!take.gt(0)) continue;
+        const scRes = await retireChargePaymentToStoreCreditInTx(
+          tx,
+          {
+            id: charge.id,
+            originalPaymentId: origPay.id,
+            customerId: Number(params.creditRemainderToCustomerId),
+            amount: toDbMoney(take),
+            reason: params.reason,
+            clientRequestId: `${params.requestKeyPrefix}:CR:${origPay.id}`,
+            skipBranchCheck: true,
+          },
+          actor,
+        );
+        if (scRes.entryId > 0) entryIds.push(scRes.entryId);
+        charge.version += 1;
+        charge.refundedAmount = toDbMoney(money(charge.refundedAmount).plus(take));
+        refundedByOrigPaymentId.set(Number(origPay.id), alreadyRefunded.plus(take));
+        storeCreditedAmount = storeCreditedAmount.plus(take);
         needLeft = round2(needLeft.minus(take));
       }
     }
