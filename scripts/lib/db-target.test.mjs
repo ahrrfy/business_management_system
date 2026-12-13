@@ -562,3 +562,73 @@ for (const phase of ["migrate", "verify"]) {
     assert.equal(calls.identityReads, 0);
   });
 }
+
+test("migrate skips redundant CREATE TABLE IF NOT EXISTS __drizzle_migrations DDL when table already exists", async () => {
+  const helpers = await import("./db-target.mjs");
+  const source = readFileSync(
+    new URL("../db-migrate-apply.mjs", import.meta.url),
+    "utf8",
+  );
+  const execution = source.slice(
+    source.indexOf("const url = process.env.DATABASE_URL;"),
+  );
+
+  async function runScenario(tableExists) {
+    const executedSql = [];
+    const connection = {
+      query: async (sqlText) => {
+        if (String(sqlText).includes("information_schema.tables")) {
+          return [tableExists ? [{ ok: 1 }] : []];
+        }
+        return [[{ serverUuid: "server-b", db: "erp" }]];
+      },
+      end: async () => {},
+    };
+    const fakeDb = {
+      dialect: {
+        sqlToQuery: (q) => ({ sql: String(q?.rawSql ?? "") }),
+      },
+      session: {
+        execute: async (q) => {
+          executedSql.push(String(q?.rawSql ?? ""));
+          return [[]];
+        },
+      },
+    };
+    const context = vm.createContext({
+      URL,
+      assertConnectionTarget: helpers.assertConnectionTarget,
+      withLocalPublicKeyRetrievalUrl: helpers.withLocalPublicKeyRetrievalUrl,
+      createConnection: async () => connection,
+      drizzle: () => fakeDb,
+      migrate: async (dbInstance) => {
+        await dbInstance.session.execute({
+          rawSql: "create table if not exists `__drizzle_migrations` (id serial primary key)",
+        });
+        await dbInstance.session.execute({
+          rawSql: "ALTER TABLE `invoices` ADD INDEX `idx_test` (`branchId`)",
+        });
+      },
+      console: { log() {}, error() {} },
+      process: {
+        env: { DATABASE_URL: "mysql://root:pw@127.0.0.1:3310/erp" },
+        exit: (code) => {
+          throw new Error(`EXIT:${code}`);
+        },
+      },
+    });
+    await vm.runInContext(`(async () => { ${execution} })()`, context);
+    return executedSql;
+  }
+
+  const whenExisting = await runScenario(true);
+  assert.deepEqual(whenExisting, [
+    "ALTER TABLE `invoices` ADD INDEX `idx_test` (`branchId`)",
+  ]);
+
+  const whenFresh = await runScenario(false);
+  assert.deepEqual(whenFresh, [
+    "create table if not exists `__drizzle_migrations` (id serial primary key)",
+    "ALTER TABLE `invoices` ADD INDEX `idx_test` (`branchId`)",
+  ]);
+});

@@ -6,6 +6,7 @@
 - `alroya-lan-status.service`: وحدة `systemd` نظامية معزولة للمنفذ `:18992` (`User=alroya-proxy`, `ProtectSystem=strict`, `ProtectHome=yes`, `NoNewPrivileges=yes`).
 - `rolling_financial_checksum.py`: وحدة مطابقة البصمات المالية والمخزنية (`COUNT(*)`, `COALESCE(MAX(id),0)`, `SUM(...)`) للجداول الحقيقية (`invoices`, `receipts`, `accountingEntries`, `fulfillmentCharges`, `branchStock`, `inventoryMovements`).
 - `apply-local-host-hardening.sh`: سكربت التحصين المحلي المحروس مع لقطة تراجع تلقائية.
+- `fix-local-replica-applier-ddl.sh`: سكربت معالجة صلاحيات DDL المقصورة على `` `erp`.* `` لحساب `'alroya_applier'@'localhost'` واستئناف خيط `Replica_SQL` وترقية الإصدار المحلي المنتظر دون المساس بـ `RESET REPLICA` أو `super_read_only`.
 - `nginx-erp-mtls.snippet.conf` + `apply-cloud-edge-mtls.sh`: تفعيل `ssl_verify_client on` للأصل الإداري `srv1548487.hstgr.cloud` وشهادة `Custom Origin Pull CA` الخاصة بالنطاق لـ`nginx-public.conf`.
 
 ---
@@ -54,4 +55,19 @@ curl -sk -o /dev/null -w '%{http_code}\n' --resolve srv1548487.hstgr.cloud:443:1
 ### التراجع السحابي (`Rollback`)
 ```bash
 sudo ./apply-cloud-edge-mtls.sh --rollback /var/backups/alroya-cloud-mtls-<TIMESTAMP>
+```
+
+---
+
+## ٣. معالجة صلاحيات DDL لحساب النسخ المتماثل المحلي (`alroya_applier`)
+
+يمنح السكربت صلاحيات DDL المقصورة حصراً على قاعدة `` `erp`.* `` لحساب `'alroya_applier'@'localhost'` مع `SET SESSION sql_log_bin = 0` واسترجاع `super_read_only = ON` ذرياً في كتلة `finally`، ثم يستأنف `START REPLICA` حتى يصل التأخير إلى `0s` ويشغّل `alroya-autodeploy.service` لترقية الإصدار المحلي المُجهَّز.
+
+```bash
+sudo bash /home/ahrrfy/.gemini/antigravity/scratch/alroya-backup-remediation/deploy/host-remediation/forensic-host-hardening/fix-local-replica-applier-ddl.sh --apply
+```
+
+### التراجع عن صلاحيات `alroya_applier` (`Rollback`)
+```bash
+sudo bash /home/ahrrfy/.gemini/antigravity/scratch/alroya-backup-remediation/deploy/host-remediation/forensic-host-hardening/fix-local-replica-applier-ddl.sh --rollback /var/backups/alroya-replica-applier-<TIMESTAMP>
 ```
