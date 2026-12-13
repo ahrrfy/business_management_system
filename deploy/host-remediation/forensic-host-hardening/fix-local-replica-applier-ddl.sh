@@ -421,9 +421,6 @@ if has_quarantine:
     )
     sys.exit(75)
 
-pre_log_file = pre_repl.get("Relay_Source_Log_File") or pre_repl.get("Relay_Master_Log_File") or ""
-pre_exec_pos = int(pre_repl.get("Exec_Source_Log_Pos") or pre_repl.get("Exec_Master_Log_Pos") or "0")
-
 # المرحلة أ: إيقاف القناة مؤقتاً لتحديث Security_context المخزن، ومنح صلاحيات DDL على `erp`.* مع FLUSH NO_WRITE_TO_BINLOG PRIVILEGES
 run_root_sql("STOP REPLICA;")
 try:
@@ -450,37 +447,7 @@ if (post_ro, post_sro) != (orig_ro, orig_sro):
     )
 print(f"[OK] Phase A: refreshed channel & schema-scoped DDL on `{target_db}`.* (super_read_only={post_sro}).")
 
-run_root_sql("START REPLICA;")
-time.sleep(0.4)
-phase_a_start = time.time()
-phase_a_deadline = phase_a_start + 8.0
-need_phase_b = False
-while time.time() < phase_a_deadline:
-    probe_repl = parse_vertical_status(run_root_sql("SHOW REPLICA STATUS\\G", extra_flags=["--raw"]))
-    io_ok = probe_repl.get("Replica_IO_Running") == "Yes"
-    sql_ok = probe_repl.get("Replica_SQL_Running") == "Yes"
-    errno = int(probe_repl.get("Last_SQL_Errno") or "0")
-    cur_file = probe_repl.get("Relay_Source_Log_File") or probe_repl.get("Relay_Master_Log_File") or ""
-    cur_pos = int(probe_repl.get("Exec_Source_Log_Pos") or probe_repl.get("Exec_Master_Log_Pos") or "0")
-    sbs_raw = probe_repl.get("Seconds_Behind_Source", probe_repl.get("Seconds_Behind_Master", ""))
-    if not sql_ok and errno == 1142:
-        need_phase_b = True
-        print(
-            "[INFO] Phase A hit MySQL 8.0.46 MTA Query_log_event sctx->db_access() denial (errno=1142); "
-            "applying Phase B (non-admin DDL with partial_revokes protecting `mysql`.*)..."
-        )
-        break
-    if not sql_ok and errno != 0:
-        raise SystemExit(
-            f"ERROR: Replica SQL stopped in Phase A with errno={errno}: {probe_repl.get('Last_SQL_Error', '')[:240]}"
-        )
-    if sql_ok and ((cur_file and cur_file != pre_log_file) or cur_pos > pre_exec_pos):
-        break
-    if io_ok and sql_ok and sbs_raw.isdigit() and int(sbs_raw) == 0 and (time.time() - phase_a_start) >= 2.0:
-        break
-    time.sleep(0.5)
-
-if need_phase_b:
+def apply_phase_b_partial_revoke_ddl() -> None:
     # المرحلة ب: معالجة سلوك MySQL 8.0.46 MTA Query_log_event حيث يتحقق check_access من sctx->master_access()
     # عند تطابق Default database مع thd->db()؛ نمنح بتات DDL للكائنات فقط (بلا أي SELECT/INSERT/UPDATE/DELETE عامة
     # وبلا أي صلاحية إدارية)، مع تفعيل partial_revokes وحجب تلك البتات صراحةً عن مخطط النظام `mysql`.*.
@@ -529,7 +496,12 @@ if need_phase_b:
         f"(read_only={post_ro_b}, super_read_only={post_sro_b}, partial_revokes={post_pr_b})."
     )
     run_root_sql("START REPLICA;")
+    time.sleep(0.4)
 
+
+run_root_sql("START REPLICA;")
+time.sleep(0.4)
+phase_b_applied = False
 deadline = time.time() + 45.0
 last_repl: dict[str, str] = {}
 while time.time() < deadline:
@@ -538,6 +510,15 @@ while time.time() < deadline:
     sql_ok = last_repl.get("Replica_SQL_Running") == "Yes"
     errno = int(last_repl.get("Last_SQL_Errno") or "0")
     sbs_raw = last_repl.get("Seconds_Behind_Source", last_repl.get("Seconds_Behind_Master", ""))
+    if not sql_ok and errno == 1142 and not phase_b_applied:
+        print(
+            "[INFO] Phase A hit MySQL 8.0.46 MTA Query_log_event sctx->db_access() denial (errno=1142); "
+            "applying Phase B (non-admin DDL with partial_revokes protecting `mysql`.*)..."
+        )
+        apply_phase_b_partial_revoke_ddl()
+        phase_b_applied = True
+        deadline = time.time() + 45.0
+        continue
     if not sql_ok and errno != 0:
         raise SystemExit(
             f"ERROR: Replica SQL stopped with errno={errno}: {last_repl.get('Last_SQL_Error', '')[:240]}"
