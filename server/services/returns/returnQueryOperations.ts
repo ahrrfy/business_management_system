@@ -39,7 +39,12 @@ import { todayUtcDate } from "../businessDay";
 import { resolveBarcodeOwner } from "../catalog/barcodeAliases";
 import { money, round2 } from "../money";
 import { getOpenShifts } from "../treasury/openShifts";
+import { computeTreasuryCashBalance } from "../cash/cashAvailability";
+import { maySeeDrawerCash } from "@shared/workOrderControlAuthority";
 import { withTx } from "../tx";
+import {
+  loadInvoiceReturnableExtraCharges,
+} from "./invoiceExtraChargesReversal";
 import { RETURN_EXECUTED_AUDIT_ACTION } from "./auditActions";
 import {
   combineReturnAudits,
@@ -439,18 +444,24 @@ export async function getReturnableInvoiceDetail(
     };
   });
 
-  const caps = await loadRefundCaps(db, Number(inv.id));
+  const [goodsCaps, combinedCaps, extraCharges] = await Promise.all([
+    loadRefundCaps(db, Number(inv.id)),
+    loadRefundCaps(db, Number(inv.id), { includeExtraCharges: true }),
+    loadInvoiceReturnableExtraCharges(db, Number(inv.id)),
+  ]);
+  const caps = extraCharges.hasRemaining ? combinedCaps : goodsCaps;
   const paidByMethod: Array<{ method: string; amount: string }> = [];
   caps.netByMethod.forEach((v, m) => {
     if (v.gt(0)) paidByMethod.push({ method: m, amount: v.toFixed(2) });
   });
   const isWalkIn = inv.customerId == null;
   const surfacedMethods = SURFACED_REFUND_METHODS;
+  const hasMultiRail = paidByMethod.length > 1 || inv.paymentMethod === "MIXED";
   const refundOptions = surfacedMethods.map((m) => {
     const rawCap = caps.capByMethod.get(m) ?? money(0);
     const rawPaid = caps.netByMethod.get(m) ?? money(0);
     const effectiveCap =
-      inv.paymentMethod === "MIXED" && m !== "CASH"
+      hasMultiRail && m !== "CASH"
         ? Decimal.min(rawCap, rawPaid)
         : rawCap;
     return {
@@ -467,17 +478,34 @@ export async function getReturnableInvoiceDetail(
     };
   });
 
-  const openShifts = await getOpenShifts(
-    {},
-    {
-      scopedBranchId: Number(inv.branchId),
-      role:
-        actor.role === "admin" || actor.role === "manager"
-          ? actor.role
-          : "cashier",
-      userId: actor.id,
-    },
-  );
+  const canUseTreasury =
+    actor.role === "admin" || actor.role === "manager" || actor.isOwner === true;
+  const exposeTreasuryCash =
+    canUseTreasury ||
+    maySeeDrawerCash(
+      actor.role ?? "",
+      (actor.permissionsOverride ?? null) as PermissionMap | null,
+    );
+  const [openShifts, treasuryBalance] = await Promise.all([
+    getOpenShifts(
+      {},
+      {
+        scopedBranchId: Number(inv.branchId),
+        role:
+          actor.role === "admin" || actor.role === "manager"
+            ? actor.role
+            : "cashier",
+        userId: actor.id,
+      },
+    ),
+    canUseTreasury && exposeTreasuryCash
+      ? computeTreasuryCashBalance(db as never, Number(inv.branchId))
+      : Promise.resolve(null),
+  ]);
+  const sourceShiftIdSet = new Set<number>([
+    ...caps.cashReceiptShiftIds,
+    ...(inv.shiftId != null && Number(inv.shiftId) > 0 ? [Number(inv.shiftId)] : []),
+  ]);
   const refundShifts = openShifts.map((s) => ({
     shiftId: s.shiftId,
     userId: s.userId,
@@ -485,6 +513,7 @@ export async function getReturnableInvoiceDetail(
     shiftType: s.shiftType,
     expectedCash: s.expectedCash,
     isMine: Number(s.userId) === Number(actor.id),
+    isSourceShift: sourceShiftIdSet.has(Number(s.shiftId)),
   }));
 
   const invoiceCreatedBy =
@@ -566,8 +595,12 @@ export async function getReturnableInvoiceDetail(
       ),
     },
     refundPool: caps.pool.toFixed(2),
+    goodsRefundPool: goodsCaps.pool.toFixed(2),
     refundOptions,
     refundShifts,
+    sourceShiftIds: Array.from(sourceShiftIdSet),
+    canUseTreasury,
+    treasuryCash: treasuryBalance != null ? round2(treasuryBalance).toFixed(2) : null,
     pendingRequest: governedPending
       ? {
           source: "CONTROL" as const,
@@ -625,15 +658,22 @@ export async function getReturnableInvoiceDetail(
     taxAmount: inv.taxAmount,
     total: inv.total,
     paidAmount: inv.paidAmount,
+    combinedTotal: round2(money(inv.total).plus(money(extraCharges.total))).toFixed(2),
+    combinedPaidAmount: round2(money(inv.paidAmount).plus(money(extraCharges.paidAmount))).toFixed(2),
+    combinedReturnedTotal: round2(
+      money(inv.returnedTotal ?? "0").plus(money(extraCharges.refundedTotal)),
+    ).toFixed(2),
     refundablePaidAmount: caps.pool.toFixed(2),
     sourcePaidAmountIqd: Decimal.max(
-      money(inv.paidAmount),
+      money(inv.paidAmount).plus(money(extraCharges.netPaidRemaining)),
       caps.pool,
       caps.unremittedDeliveryCustody,
     ).toFixed(2),
+    unremittedDeliveryCustody: round2(caps.unremittedDeliveryCustody).toFixed(2),
     returnedTotal: inv.returnedTotal ?? "0",
     paymentMethod: inv.paymentMethod,
     paidByMethod,
+    extraCharges,
     items,
   };
 }
@@ -746,15 +786,27 @@ export async function inspectInvoiceForSalesReturn(
     inv.branchId != null &&
     Number(inv.branchId) !== Number(actorBranchId);
 
-  const isDead = isDeadInvoice(inv.status);
-  const remainingInvoiceTotal = Decimal.max(
+  const [goodsCaps, combinedCaps, extraCharges] = await Promise.all([
+    loadRefundCaps(db, Number(inv.id)),
+    loadRefundCaps(db, Number(inv.id), { includeExtraCharges: true }),
+    loadInvoiceReturnableExtraCharges(db, Number(inv.id)),
+  ]);
+  const caps = extraCharges.hasRemaining ? combinedCaps : goodsCaps;
+  const isDead =
+    inv.status === "CANCELLED" ||
+    (isDeadInvoice(inv.status) && !extraCharges.hasRemaining);
+  const goodsRemainingTotal = Decimal.max(
     0,
     money(inv.total).minus(money(inv.returnedTotal ?? "0")),
   );
-  const paidDec = money(inv.paidAmount ?? "0");
-  const caps = await loadRefundCaps(db, Number(inv.id));
+  const extraRemainingTotal = money(extraCharges.remainingTotal);
+  const remainingInvoiceTotal = round2(goodsRemainingTotal.plus(extraRemainingTotal));
+  const paidDec = round2(
+    money(inv.paidAmount ?? "0").plus(money(extraCharges.netPaidRemaining)),
+  );
   const maxRefundable = Decimal.min(remainingInvoiceTotal, caps.pool);
-  const unpaidAmount = Decimal.max(0, remainingInvoiceTotal.minus(paidDec));
+  const goodsUnpaid = Decimal.max(0, goodsRemainingTotal.minus(money(inv.paidAmount ?? "0")));
+  const unpaidAmount = round2(goodsUnpaid.plus(money(extraCharges.unpaidRemaining)));
   const maxCreditOffsetAmount = round2(
     unpaidAmount.plus(caps.unremittedDeliveryCustody),
   );
@@ -1129,11 +1181,19 @@ export async function inspectInvoiceForSalesReturn(
     },
   );
 
+  const canUseTreasury =
+    actor.role === "admin" || actor.role === "manager" || actor.isOwner === true;
+  const treasuryBalance = canUseTreasury
+    ? await computeTreasuryCashBalance(db as never, Number(inv.branchId))
+    : null;
   const hasRemainingItems = items.some((i) => i.remainingQuantity > 0);
   const isFullyReturned =
-    inv.status === "RETURNED" ||
     isDead ||
-    (remainingInvoiceTotal.lte(0) && !hasRemainingItems);
+    (!hasRemainingItems && !extraCharges.hasRemaining && remainingInvoiceTotal.lte(0));
+  const combinedTotal = round2(money(inv.total).plus(money(extraCharges.total)));
+  const combinedReturned = round2(
+    money(inv.returnedTotal ?? "0").plus(money(extraCharges.refundedTotal)),
+  );
 
   return {
     id: Number(inv.id),
@@ -1149,16 +1209,25 @@ export async function inspectInvoiceForSalesReturn(
     customerPhone: inv.customerPhone ?? null,
     customerBalance:
       inv.customerBalance != null ? String(inv.customerBalance) : null,
-    total: String(inv.total),
+    total: combinedTotal.toFixed(2),
+    goodsTotal: String(inv.total),
     discountAmount: String(inv.discountAmount ?? "0"),
-    paidAmount: String(inv.paidAmount ?? "0"),
-    returnedTotal: String(inv.returnedTotal ?? "0"),
+    paidAmount: paidDec.toFixed(2),
+    goodsPaidAmount: String(inv.paidAmount ?? "0"),
+    returnedTotal: combinedReturned.toFixed(2),
+    goodsReturnedTotal: String(inv.returnedTotal ?? "0"),
     unpaidAmount: unpaidAmount.toFixed(2),
     remainingInvoiceTotal: remainingInvoiceTotal.toFixed(2),
+    goodsRemainingTotal: goodsRemainingTotal.toFixed(2),
     maxRefundable: maxRefundable.toFixed(2),
     paymentMethod: inv.paymentMethod,
     createdAt: inv.createdAt,
     items,
+    extraCharges,
+    sourceShiftIds: caps.cashReceiptShiftIds,
+    canUseTreasury,
+    treasuryCash: treasuryBalance != null ? round2(treasuryBalance).toFixed(2) : null,
+    unremittedDeliveryCustody: round2(caps.unremittedDeliveryCustody).toFixed(2),
     previousReturns,
     scannedInvoiceNumber,
     refundablePaidAmount: caps.pool.toFixed(2),

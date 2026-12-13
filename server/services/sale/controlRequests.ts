@@ -50,6 +50,7 @@ import {
 import { createConfirmedExternalPaymentAttemptTx } from "../posExternalPayment";
 import { correctionRequestBlockReasonTx } from "./correctionLookup";
 import { loadRefundCaps } from "../returns/refundCaps";
+import { loadInvoiceReturnableExtraCharges } from "../returns/invoiceExtraChargesReversal";
 import { loadCurrentOperationalAuthorityTx } from "../authorization/currentOperationalAuthority";
 import { OperationalApprovalRequiredError } from "@shared/operationalDecision";
 import { openShiftIdTx } from "../shiftService";
@@ -501,13 +502,24 @@ export async function requestSalesControl(
         message: "فاتورة أمر الشغل تُعالج من مسار عكس التسليم الخاص بأمر الشغل",
       });
     }
-    if (isDeadInvoice(invoice)) {
+    const extraSummaryForControl =
+      (input.requestType === "SALES_CANCEL" || input.requestType === "SALES_RETURN") &&
+      invoice.status !== "CANCELLED" &&
+      invoice.status !== "SUPERSEDED"
+        ? await loadInvoiceReturnableExtraCharges(tx, Number(invoice.id))
+        : null;
+    const hasUnreversedExtra = extraSummaryForControl?.hasRemaining === true;
+    if (
+      invoice.status === "CANCELLED" ||
+      invoice.status === "SUPERSEDED" ||
+      (isDeadInvoice(invoice) && !hasUnreversedExtra)
+    ) {
       throw new TRPCError({ code: "PRECONDITION_FAILED", message: "الفاتورة نهائية ولا تقبل طلب تحكم جديداً" });
     }
     if (input.requestType === "SALES_CANCEL") {
       const returnedTotalDec = money(invoice.returnedTotal ?? "0");
       const totalDec = money(invoice.total);
-      if (totalDec.gt(0) && returnedTotalDec.gte(totalDec)) {
+      if (totalDec.gt(0) && returnedTotalDec.gte(totalDec) && !hasUnreversedExtra) {
         throw new TRPCError({
           code: "BAD_REQUEST",
           message: appErrorMessage({
@@ -522,7 +534,10 @@ export async function requestSalesControl(
     if (input.requestType === "SALES_RETURN") {
       const returnedTotalDec = money(invoice.returnedTotal ?? "0");
       const totalDec = money(invoice.total);
-      if (invoice.status === "RETURNED" || (totalDec.gt(0) && returnedTotalDec.gte(totalDec))) {
+      if (
+        (invoice.status === "RETURNED" || (totalDec.gt(0) && returnedTotalDec.gte(totalDec))) &&
+        !hasUnreversedExtra
+      ) {
         throw new TRPCError({
           code: "BAD_REQUEST",
           message: appErrorMessage({
@@ -901,23 +916,40 @@ function applyCashRouting(
   payload: SalesReturnControlPayload,
   routing: SalesControlCashRouting | null | undefined,
 ): SalesReturnControlPayload {
-  if (!routing || (routing.shiftId == null && routing.reference === undefined && !routing.clearShift)) {
+  if (
+    !routing ||
+    (routing.shiftId == null &&
+      routing.reference === undefined &&
+      !routing.clearShift &&
+      !routing.cashBucket)
+  ) {
     return payload;
   }
-  // المسحُ يغلب: `clearShift` يعني «أعِد اشتقاق المصدر الآن» فيُمرَّر `null` صراحةً.
-  const nextShiftId = routing.clearShift ? null : routing.shiftId ?? undefined;
+  // المسحُ يغلب: `clearShift` أو `cashBucket === "TREASURY"` يعني الصرف من الخزينة أو إعادة الاشتقاق.
+  const useTreasury = routing.cashBucket === "TREASURY";
+  const nextShiftId =
+    useTreasury || routing.clearShift ? null : routing.shiftId ?? undefined;
+  const nextBucket =
+    routing.cashBucket ?? (routing.shiftId != null ? "DRAWER" : undefined);
   const next: SalesReturnControlPayload = { ...payload };
   if (next.refund) {
     next.refund = {
       ...next.refund,
       ...(nextShiftId !== undefined ? { shiftId: nextShiftId } : {}),
+      ...(nextBucket !== undefined ? { cashBucket: nextBucket } : {}),
       ...(routing.reference !== undefined ? { reference: routing.reference } : {}),
     };
   }
-  if (next.resolution && (nextShiftId !== undefined || routing.reference !== undefined)) {
+  if (
+    next.resolution &&
+    (nextShiftId !== undefined ||
+      nextBucket !== undefined ||
+      routing.reference !== undefined)
+  ) {
     next.resolution = {
       ...next.resolution,
       ...(nextShiftId !== undefined ? { shiftId: nextShiftId } : {}),
+      ...(nextBucket !== undefined ? { cashBucket: nextBucket } : {}),
       ...(routing.reference !== undefined ? { reference: routing.reference } : {}),
     };
   }

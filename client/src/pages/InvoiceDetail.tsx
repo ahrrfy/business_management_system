@@ -11,14 +11,7 @@ import { PaymentReferenceField } from "@/components/pos/PaymentReferenceField";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { BarcodeDisplay } from "@/components/BarcodeDisplay";
 import { DocumentWhatsAppDialog } from "@/components/DocumentWhatsAppDialog";
 import { CopyInline } from "@/components/CopyButton";
@@ -40,6 +33,7 @@ import { invoiceToShippingLabel } from "@/lib/printing/invoiceShippingLabel";
 import { preopenShippingLabelWindow, printShippingLabel } from "@/lib/printing/shippingLabel";
 import { invoiceDetailPrintData } from "@/lib/printing/invoiceDetailPrintData";
 import { D, fmt, round2 } from "@/lib/money";
+import { InvoiceCancelCashSourcePicker, InvoiceCancelProvenanceBanner, resolveDefaultCancelMethod, useInvoiceCancelCashSource } from "@/components/invoice/QuickCancelInvoiceDialog";
 import { resolvePrintedExtraChargesTotals, type InvoiceExtraChargesSummary } from "@shared/checkoutCharges";
 import { isDeadInvoice } from "@shared/predicates";
 import { DataTable } from "@/components/data-table/DataTable";
@@ -58,28 +52,14 @@ import { InvoiceMaterialsPanel } from "@/components/invoice/InvoiceMaterialsPane
 import { InvoiceCostProfitCard } from "@/components/invoice/InvoiceCostProfitCard";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useParams, useSearch } from "wouter";
-import {
-  ChevronDown,
-  Download,
-  FileText,
-  FileWarning,
-  Package,
-  Pencil,
-  Printer,
-  RotateCcw,
-  Truck,
-} from "lucide-react";
+import { ChevronDown, Download, FileText, FileWarning, Package, Pencil, Printer, RotateCcw, Truck } from "lucide-react";
 import { SalesReturnDrawer } from "@/components/invoice/SalesReturnDrawer";
 import { downloadOfficialPdf } from "@/lib/exportPdf";
 import { notify } from "@/lib/notify";
 import { getDeviceCode } from "@/lib/offline/outbox";
 import { ACTION_LABELS } from "@shared/actionLabels";
-import {
-  POS_METHODS as METHODS,
-  paymentMethodLabel,
-} from "@/lib/paymentMethod";
-import { isPosPaymentMethodEnabled, posPaymentRejectionMessage,
-} from "@shared/posPaymentPolicy";
+import { POS_METHODS as METHODS, paymentMethodLabel } from "@/lib/paymentMethod";
+import { isPosPaymentMethodEnabled, posPaymentRejectionMessage } from "@shared/posPaymentPolicy";
 import { NextActionChip } from "@/components/nextAction/NextActionChip";
 import { invoiceStatusLabel } from "@shared/invoiceStatus";
 import { InvoiceHeaderCard } from "@/components/invoice/InvoiceHeaderCard";
@@ -150,10 +130,15 @@ export default function InvoiceDetail() {
     paymentMode?: string | null;
     collectCreditOnDelivery?: boolean | null;
     extraCharges?: InvoiceExtraChargesSummary | null;
+    hasRemainingExtraCharges?: boolean | null;
   }) {
-    const dead = isDeadInvoice(doc.status);
-    const goodsCurrent = dead ? D(0) : round2(D(doc.total).minus(D(doc.returnedTotal ?? "0")).clamp(0, Infinity));
-    const goodsRemaining = dead ? D(0) : round2(goodsCurrent.minus(D(doc.paidAmount)).clamp(0, Infinity));
+    const dead =
+      doc.status === "CANCELLED" ||
+      doc.status === "SUPERSEDED" ||
+      (isDeadInvoice(doc.status) && !doc.hasRemainingExtraCharges);
+    const goodsDead = isDeadInvoice(doc.status);
+    const goodsCurrent = goodsDead ? D(0) : round2(D(doc.total).minus(D(doc.returnedTotal ?? "0")).clamp(0, Infinity));
+    const goodsRemaining = goodsDead ? D(0) : round2(goodsCurrent.minus(D(doc.paidAmount)).clamp(0, Infinity));
     const extra = resolvePrintedExtraChargesTotals({
       goodsTotal: doc.total,
       goodsCurrentTotal: goodsCurrent.toFixed(2),
@@ -178,9 +163,12 @@ export default function InvoiceDetail() {
     if (!inv.data) return;
     const { remaining } = resolveInvoiceObligation(inv.data);
     setPayAmount(remaining.gt(0) ? remaining.toFixed(2) : "");
-    if (inv.data.paymentMethod === "MIXED") {
-      setCancelMethod("MIXED");
-    }
+    setCancelMethod(
+      resolveDefaultCancelMethod(
+        inv.data.paymentMethod,
+        (inv.data as { refundableByMethod?: Record<string, string> }).refundableByMethod,
+      ),
+    );
   }, [inv.data]);
 
   const pay = trpc.sales.pay.useMutation({
@@ -210,7 +198,10 @@ export default function InvoiceDetail() {
           : `أُرسل طلب الإلغاء #${r.requestId} للاعتماد — لم يتغير المخزون أو المال بعد.`,
       );
       const win = actionPrintWinRef.current; actionPrintWinRef.current = null;
-      if (r.mode === "EXECUTED" && inv.data) void printOrderCancellationReceipt({ documentNumber: inv.data.invoiceNumber, orderKind: "INVOICE", customerName: inv.data.customerName, customerPhone: inv.data.customerPhone, originalTotal: inv.data.total, refundedAmount: r.refundAmount ?? "0", pendingRefundAmount: r.pendingRefundAmount ?? "0", pendingRefundRef: r.refundVoucherNumber ?? null, refundMethod: cancelMethod, reason: cancelReason, cashierName: me.data?.name ?? null }, { into: win }).catch(() => {});
+      if (r.mode === "EXECUTED" && inv.data) {
+        const origTotal = round2(D(inv.data.total ?? "0").plus(D(inv.data.extraCharges?.total ?? "0"))).toFixed(2);
+        void printOrderCancellationReceipt({ documentNumber: inv.data.invoiceNumber, orderKind: "INVOICE", customerName: inv.data.customerName, customerPhone: inv.data.customerPhone, originalTotal: origTotal, refundedAmount: r.refundAmount ?? "0", pendingRefundAmount: r.pendingRefundAmount ?? "0", pendingRefundRef: r.refundVoucherNumber ?? null, refundMethod: cancelMethod, refundCashBucket: (r as { refundCashBucket?: string | null }).refundCashBucket ?? null, refundShiftId: (r as { refundShiftId?: number | null }).refundShiftId ?? null, refundShiftUserName: (r as { refundShiftUserName?: string | null }).refundShiftUserName ?? null, reason: cancelReason, cashierName: me.data?.name ?? null }, { into: win }).catch(() => {});
+      }
       else { try { win?.close(); } catch { /* noop */ } }
       setError(""); setCancelOpen(false); setCancelReason("");
       await Promise.all(
@@ -243,6 +234,19 @@ export default function InvoiceDetail() {
   // بـ403 — بنفس دالة الخادم moduleAccessAllowed (لا قائمة أدوار حرفية) ⇒ لا تباعُد.
   const me = trpc.auth.me.useQuery();
   const { canFirstPrint, canReprint, canOpenStatement, canOpenVouchers, canCorrectInvoice, canReadCorrectionHistory, canLookupFullCorrection, canFullReissue, canRecordPayment, canInitiatePayment, canConfirmPayment, canReadDigital, canCancelInvoice, canCancelUnpaidCodInvoice, canDispatch, canCancelAssignment, canReverseWorkOrder, canRequestDueDateChange, canReturnInvoice, canDownloadPdf } = useInvoiceActionPermissions(me.data);
+  const cancelData = inv.data;
+  const cancelByMethod = (cancelData as { refundableByMethod?: Record<string, string> } | undefined)?.refundableByMethod ?? {};
+  const cancelPaidRefundable = round2(D(cancelData?.refundablePaidAmount ?? "0"));
+  const involvesCashCancel = cancelPaidRefundable.gt(0) && (cancelMethod === "CASH" || (cancelMethod === "MIXED" && D(cancelByMethod.CASH ?? "0").gt(0)));
+  const cancelCash = useInvoiceCancelCashSource({
+    open: cancelOpen,
+    invoiceId: Number.isFinite(invoiceId) ? invoiceId : null,
+    userId: me.data?.id,
+    userRole: me.data?.role,
+    isOwner: me.data?.isOwner,
+    involvesCash: involvesCashCancel,
+    useLimitedCancellation: Boolean(!canCancelInvoice && canCancelUnpaidCodInvoice && cancelData?.unpaidCodCancellationEligible),
+  });
   const [returnDrawerMode, setReturnDrawerMode] = useState<"FULL" | "PARTIAL" | null>(null);
   const canRetryA4 = canReprint || (canFirstPrint && hasPendingFirstInvoicePrint(me.data?.id, invoiceId, "A4"));
   const canRetryThermal = canReprint || (canFirstPrint && hasPendingFirstInvoicePrint(me.data?.id, invoiceId, "THERMAL"));
@@ -334,9 +338,10 @@ export default function InvoiceDetail() {
       ? "الطرد مُسلّم؛ سجّل عودته من مسار المرتجعات قبل إعادة البضاعة إلى المخزون."
       : data.consignmentStatus === "WRITTEN_OFF" || data.consignmentStatus === "RETURNED"
         ? "للإرسالية عكس أو شطب سابق؛ راجع مستند التوصيل قبل إلغاء الفاتورة." : null;
+  const hasRemainingExtraCharges = Boolean((data as { hasRemainingExtraCharges?: boolean }).hasRemainingExtraCharges);
   const isCancellable =
     data.status !== "CANCELLED" &&
-    data.status !== "RETURNED" &&
+    (data.status !== "RETURNED" || hasRemainingExtraCharges) &&
     data.status !== "SUPERSEDED" &&
     data.sourceType !== "WORKORDER" &&
     deliveryCancellationBlockReason == null;
@@ -356,10 +361,9 @@ export default function InvoiceDetail() {
   const useLimitedCancellation = !canCancelInvoice && canCancelUnpaidCodInvoice && data.unpaidCodCancellationEligible;
   const canCancelCurrentInvoice = canCancelInvoice || useLimitedCancellation;
   const cancellationPending = cancel.isPending || cancelUnpaidCod.isPending;
-  const refundableByMethod =
-    (data as { refundableByMethod?: Record<string, string> }).refundableByMethod ?? {};
+  const refundableByMethod = cancelByMethod;
   const isMixedRefundable =
-    data.paymentMethod === "MIXED" || Object.keys(refundableByMethod).length > 1;
+    data.paymentMethod === "MIXED" || Object.keys(refundableByMethod).filter((k) => D(refundableByMethod[k] ?? "0").gt(0)).length > 1;
   // مرجع جهاز الدفع إلزاميّ لِـCARD وحدها (تفرضه الخدمة) — ومقصورٌ على حالة وجود استردادٍ فعليّ
   // كي لا يحجب فاتورةً بلا استرداد بسبب طريقةٍ متبقّية من فتحةٍ سابقة للحوار.
   const needsCardReference =
@@ -828,7 +832,7 @@ export default function InvoiceDetail() {
           </DropdownMenu>
           {canReturnInvoice &&
             data.status !== "CANCELLED" &&
-            data.status !== "RETURNED" &&
+            (data.status !== "RETURNED" || hasRemainingExtraCharges) &&
             data.status !== "SUPERSEDED" &&
             data.sourceType !== "WORKORDER" && (
               <Button variant="outline" size="sm" onClick={() => setReturnDrawerMode("FULL")}>
@@ -841,9 +845,8 @@ export default function InvoiceDetail() {
               variant="destructive"
               size="sm"
               onClick={() => {
-                setCancelMethod((data.paymentMethod as (typeof METHODS)[number]["v"] | null) ?? "CASH");
-                setCancelReason("");
-               
+                setCancelMethod(resolveDefaultCancelMethod(data.paymentMethod, refundableByMethod));
+                setCancelReason("تراجع الزبون");
                 setError("");
                 setCancelOpen(true);
               }}
@@ -1172,24 +1175,27 @@ export default function InvoiceDetail() {
           </DialogHeader>
 
           <div className="space-y-3">
+            <InvoiceCancelProvenanceBanner preflight={cancelCash.preflight} />
             {paidAmountForRefund.gt(0) && (
-              <div className="space-y-1">
-                <Label htmlFor="cancel-method">جهة الاسترداد (إلزاميّة)</Label>
-                <AppSelect
-                  id="cancel-method"
-                  className="h-9"
-                  value={cancelMethod}
-                  onValueChange={(value) => setCancelMethod(value as typeof cancelMethod)}
-                >
-                  {isMixedRefundable && (
-                    <option value="MIXED">دفع مختلط (عكس تلقائي حسب طرق القبض الأصلية)</option>
-                  )}
-                  {METHODS.map((m) => (
-                    <option key={m.v} value={m.v}>{m.label}</option>))}
-                </AppSelect>
-                <p className="text-xs text-muted-foreground">
-                  النقد يخرج من درج الوردية المفتوحة (أو من الخزينة الإدارية إن كنت مديراً بلا وردية).
-                </p>
+              <div className="space-y-2.5 rounded-lg border bg-muted/30 p-3">
+                <div className="space-y-1">
+                  <Label htmlFor="cancel-method">جهة الاسترداد (إلزامية)</Label>
+                  <AppSelect
+                    id="cancel-method"
+                    className="h-9"
+                    value={cancelMethod}
+                    onValueChange={(value) => setCancelMethod(value as typeof cancelMethod)}
+                  >
+                    {isMixedRefundable && (
+                      <option value="MIXED">دفع مختلط (عكس تلقائي حسب طرق القبض الأصلية)</option>
+                    )}
+                    {METHODS.map((m) => (
+                      <option key={m.v} value={m.v}>{m.label}</option>))}
+                  </AppSelect>
+                </div>
+                {involvesCashCancel ? (
+                  <InvoiceCancelCashSourcePicker state={cancelCash} disabled={cancellationPending} selectId="detail-cancel-shift" />
+                ) : null}
               </div>
             )}
             {needsCardReference && (
@@ -1211,7 +1217,7 @@ export default function InvoiceDetail() {
           <DialogFooter className="gap-2 sm:justify-between">
             <Button variant="outline" onClick={() => setCancelOpen(false)}>رجوع</Button>
             <Button variant="destructive"
-              disabled={cancellationPending || cancelReason.trim().length < 3}
+              disabled={cancellationPending || cancelReason.trim().length < 3 || cancelCash.blockReason != null}
               onClick={() => {
                 actionPrintWinRef.current = preopenDocumentWindow();
                 if (useLimitedCancellation) {
@@ -1220,6 +1226,7 @@ export default function InvoiceDetail() {
                 }
                 cancel.mutate({
                   invoiceId, refundPaymentMethod: paidAmountForRefund.isZero() ? "CASH" : cancelMethod,
+                  ...cancelCash.mutationRouting,
                   reason: cancelReason.trim(), clientRequestId: cancelRequestId,
                 });
               }}

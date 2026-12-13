@@ -34,18 +34,13 @@ export interface RefundDrawerOption {
   userName: string;
   shiftType: string;
   expectedCash?: string | null;
+  sufficient?: boolean;
+  isSourceShift?: boolean;
 }
 
 /**
- * الدرجُ الافتراضيّ — **درج المنفّذ نفسه إن كان مفتوحاً** (قرار المالك، نمط
- * [`ReturnComposer`](../components/returns/ReturnComposer.tsx))، وإلّا الوحيدُ المفتوح.
- *
- * وحين يتعدّد الدرجُ ولا يملك المنفّذ واحداً ⇒ `null`: **لا تخمين**. نسبةُ نقدٍ خارجٍ إلى
- * درجٍ لم يخرج منه تُفسد تسوية درجَين معاً (§٥ — لكلّ دينارٍ مسارٌ منسوبٌ لفاعله).
- *
- * `restrictToOwnDrawer`: في مرتجع البيع المباشر (`SALE_RETURN`)، الكاشير مقيّد بوردية نفسه حصراً،
- * فلا يرث درج غيره ولو كان وحيداً في الفرع. أمّا في إرجاع الأمانات وباقي السياقات فالخادم يقبل
- * أيّ درج مفتوح في الفرع.
+ * الدرجُ الافتراضيّ — **درج المنفّذ نفسه إن كان مفتوحاً** (مع تفضيل وردية قبض الفاتورة أو الكافية)،
+ * وإلّا وردية قبض الفاتورة المفتوحة الكافية، وإلّا الوحيدُ المفتوح.
  */
 export function pickDefaultRefundDrawer(
   drawers: readonly RefundDrawerOption[],
@@ -55,11 +50,22 @@ export function pickDefaultRefundDrawer(
 ): number | null {
   if (drawers.length === 0) return null;
   if (currentUserId != null) {
-    const mine = drawers.find((d) => d.userId === currentUserId);
-    if (mine) return mine.shiftId;
+    const myDrawers = drawers.filter((d) => d.userId === currentUserId);
+    if (myDrawers.length > 0) {
+      const mySourceSufficient = myDrawers.find((d) => d.isSourceShift && d.sufficient !== false);
+      if (mySourceSufficient) return mySourceSufficient.shiftId;
+      const mySufficient = myDrawers.find((d) => d.sufficient !== false);
+      return (mySufficient ?? myDrawers[0]!).shiftId;
+    }
     if (restrictToOwnDrawer && role === "cashier") return null;
   }
-  return (restrictToOwnDrawer && role === "cashier") ? null : (drawers.length === 1 ? drawers[0].shiftId : null);
+  if (restrictToOwnDrawer && role === "cashier") return null;
+  const sourceSufficient = drawers.filter((d) => d.isSourceShift && d.sufficient !== false);
+  if (sourceSufficient.length === 1) return sourceSufficient[0]!.shiftId;
+  if (drawers.length === 1) return drawers[0]!.shiftId;
+  const onlySufficient = drawers.filter((d) => d.sufficient === true);
+  if (onlySufficient.length === 1) return onlySufficient[0]!.shiftId;
+  return null;
 }
 
 /**

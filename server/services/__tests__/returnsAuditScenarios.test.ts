@@ -48,7 +48,7 @@ describe("١. تدقيق الأثر المالي والمخزني والتسجي
       "executeSalesReturnCart: returnsProcedure",
     );
     expect(routerSrc).toContain(
-      'min(1, "يجب تحديد صنف واحد على الأقل للإرجاع")',
+      "يجب تحديد صنف واحد أو أجر إضافي واحد على الأقل للإرجاع",
     );
     expect(routerSrc).toContain('z.enum(["RESTOCK", "DAMAGED"])');
     expect(routerSrc).toContain('z.enum(["CASH", "CARD", "STORE_CREDIT", "CREDIT_OFFSET"])');

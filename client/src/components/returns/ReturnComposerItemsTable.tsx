@@ -25,13 +25,18 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import { fmt } from "@/lib/money";
+import { D, fmt } from "@/lib/money";
 import type { ReturnComposerModel } from "./useReturnComposer";
 import { returnQuantityLabel } from "./returnComposerTypes";
 
 type Props = Pick<
   ReturnComposerModel,
   | "qty"
+  | "selectedExtraIds"
+  | "toggleExtraCharge"
+  | "fillAllExtraCharges"
+  | "extraChargeItems"
+  | "selectedExtraChargeLines"
   | "fastBarcode"
   | "setFastBarcode"
   | "items"
@@ -47,6 +52,11 @@ type Props = Pick<
 >;
 export function ReturnComposerItemsTable({
   qty,
+  selectedExtraIds,
+  toggleExtraCharge,
+  fillAllExtraCharges,
+  extraChargeItems,
+  selectedExtraChargeLines,
   fastBarcode,
   setFastBarcode,
   items,
@@ -60,6 +70,9 @@ export function ReturnComposerItemsTable({
   handleFastItemScan,
   triggerExpressReturn,
 }: Props) {
+  const hasEligibleGoods = items.some((it) => it.remaining > 0);
+  const hasEligibleExtras = extraChargeItems.some((ch) => D(ch.remainingAmount).gt(0));
+  const hasAnyEligible = hasEligibleGoods || hasEligibleExtras;
   return (
     <Card>
       <CardHeader className="p-3 pb-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 space-y-0">
@@ -67,6 +80,9 @@ export function ReturnComposerItemsTable({
           <CardTitle className="text-base">بنود الإرجاع</CardTitle>
           <Badge variant="secondary" className="text-xs font-mono">
             {selectedLines.length} من {items.length} صنف
+            {extraChargeItems.length > 0
+              ? ` · ${selectedExtraChargeLines.length} من ${extraChargeItems.length} أجر إضافي`
+              : ""}
           </Badge>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -104,8 +120,11 @@ export function ReturnComposerItemsTable({
             size="sm"
             variant="outline"
             className="h-8 text-xs font-semibold"
-            onClick={fillAll}
-            disabled={isLocked || qtyLocked || items.every((it) => it.remaining <= 0)}
+            onClick={() => {
+              fillAll();
+              fillAllExtraCharges();
+            }}
+            disabled={isLocked || qtyLocked || !hasAnyEligible}
           >
             تحديد الكل
           </Button>
@@ -118,7 +137,7 @@ export function ReturnComposerItemsTable({
             disabled={
               isLocked ||
               qtyLocked ||
-              items.every((it) => it.remaining <= 0) ||
+              !hasAnyEligible ||
               create.isPending ||
               approve.isPending
             }
@@ -267,6 +286,59 @@ export function ReturnComposerItemsTable({
                             الكل
                           </Button>
                         </div>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+              {extraChargeItems.map((ch) => {
+                const rem = D(ch.remainingAmount);
+                const checked = Boolean(selectedExtraIds[ch.chargeId]) && rem.gt(0);
+                return (
+                  <tr
+                    key={`extra-${ch.chargeId}`}
+                    className={`border-t ${checked ? "bg-[var(--sem-info-bg)]/40" : "bg-muted/15"}`}
+                  >
+                    <td className="p-2">
+                      <div className="flex flex-wrap items-center gap-1.5 font-semibold">
+                        <span>{ch.description || "أجور إضافية"}</span>
+                        <Badge variant="outline" className="text-[10px]">
+                          أجور إضافية
+                        </Badge>
+                      </div>
+                      <div className="text-[11px] text-muted-foreground">
+                        تُعكس وتُسترد ذريا مع الفاتورة ضمن الإجمالي المالي
+                      </div>
+                    </td>
+                    <td className="p-2 text-center text-xs text-muted-foreground">
+                      1 بند خدمة
+                    </td>
+                    <td className="p-2 text-center text-xs">
+                      {D(ch.refundedAmount).gt(0)
+                        ? `${fmt(ch.refundedAmount)} د.ع`
+                        : "—"}
+                    </td>
+                    <td className="p-2 text-end tabular-nums font-bold" dir="ltr">
+                      {fmt(ch.amount)}
+                    </td>
+                    <td className="p-2 text-center">
+                      {rem.lte(0) ? (
+                        <div className="text-center text-xs text-muted-foreground">
+                          أُرجع بالكامل
+                        </div>
+                      ) : (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant={checked ? "default" : "outline"}
+                          className="h-8 text-xs font-bold"
+                          disabled={isLocked || qtyLocked}
+                          onClick={() => toggleExtraCharge(ch.chargeId)}
+                        >
+                          {checked
+                            ? `مشمول بالمرتجع (${fmt(ch.remainingAmount)})`
+                            : `إرجاع الأجر (${fmt(ch.remainingAmount)})`}
+                        </Button>
                       )}
                     </td>
                   </tr>

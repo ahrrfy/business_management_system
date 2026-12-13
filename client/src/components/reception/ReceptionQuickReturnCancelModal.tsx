@@ -85,7 +85,7 @@ export function ReceptionQuickReturnCancelModal({
       (invoicesQ.data?.rows ?? []).filter(
         (r) =>
           r.status !== "CANCELLED" &&
-          r.status !== "RETURNED" &&
+          (r.status !== "RETURNED" || Boolean((r as { hasRemainingExtraCharges?: boolean }).hasRemainingExtraCharges)) &&
           r.status !== "SUPERSEDED",
       ),
     [invoicesQ.data?.rows],

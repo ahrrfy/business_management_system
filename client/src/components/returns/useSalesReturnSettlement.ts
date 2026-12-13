@@ -12,6 +12,7 @@
 import { useEffect, useMemo } from "react";
 import { D, moneyInput, round2 } from "@/lib/money";
 import Decimal from "decimal.js";
+import { SALES_RETURN_TREASURY_CHOICE } from "./salesReturnPortalTypes";
 import type { useSalesReturnState } from "./useSalesReturnState";
 export function useSalesReturnSettlement(
   ctx: Pick<
@@ -33,15 +34,29 @@ export function useSalesReturnSettlement(
     invoiceState,
   } = ctx;
 
+  const goodsCart = useMemo(
+    () => salesCart.filter((i) => i.extraChargeId == null),
+    [salesCart],
+  );
+  const extraCart = useMemo(
+    () => salesCart.filter((i) => i.extraChargeId != null),
+    [salesCart],
+  );
+
   const salesTotal = useMemo(() => {
     const remainingItems =
       inspectedInvoice?.items.filter((item) => item.remainingQuantity > 0) ??
       [];
+    const remainingExtras =
+      inspectedInvoice?.extraCharges?.lines.filter((ch) =>
+        D(ch.remainingAmount).gt(0),
+      ) ?? [];
     const completesInvoice =
-      remainingItems.length > 0 &&
-      salesCart.length === remainingItems.length &&
+      (remainingItems.length > 0 || remainingExtras.length > 0) &&
+      goodsCart.length === remainingItems.length &&
+      extraCart.length === remainingExtras.length &&
       remainingItems.every((item) => {
-        const selected = salesCart.find(
+        const selected = goodsCart.find(
           (line) => line.invoiceItemId === item.invoiceItemId,
         );
         return (
@@ -51,49 +66,97 @@ export function useSalesReturnSettlement(
             item.effectiveUnitPrice || item.unitPrice,
           )
         );
+      }) &&
+      remainingExtras.every((ch) => {
+        const selected = extraCart.find(
+          (line) => line.extraChargeId === ch.chargeId,
+        );
+        return (
+          selected != null &&
+          moneyInput(selected.unitPrice).eq(ch.remainingAmount)
+        );
       });
     if (completesInvoice)
       return round2(D(inspectedInvoice!.remainingInvoiceTotal)).toNumber();
-    return round2(
-      salesCart.reduce((sum, item) => {
-        const matchedInvItem = inspectedInvoice?.items.find((it) =>
-          item.invoiceItemId
-            ? it.invoiceItemId === item.invoiceItemId
-            : it.variantId === item.variantId,
-        );
-        if (
-          matchedInvItem &&
-          item.quantity === matchedInvItem.remainingQuantity &&
-          matchedInvItem.remainingLineTotal != null &&
-          moneyInput(item.unitPrice || "0").eq(
-            D(
-              matchedInvItem.effectiveUnitPrice ||
-                matchedInvItem.unitPrice ||
-                0,
-            ),
-          )
-        ) {
-          return sum.plus(D(matchedInvItem.remainingLineTotal));
-        }
-        return sum.plus(round2(moneyInput(item.unitPrice).times(item.quantity)));
-      }, D(0)),
-    ).toNumber();
-  }, [salesCart, inspectedInvoice]);
+    const goodsSum = goodsCart.reduce((sum, item) => {
+      const matchedInvItem = inspectedInvoice?.items.find((it) =>
+        item.invoiceItemId
+          ? it.invoiceItemId === item.invoiceItemId
+          : it.variantId === item.variantId,
+      );
+      if (
+        matchedInvItem &&
+        item.quantity === matchedInvItem.remainingQuantity &&
+        matchedInvItem.remainingLineTotal != null &&
+        moneyInput(item.unitPrice || "0").eq(
+          D(
+            matchedInvItem.effectiveUnitPrice ||
+              matchedInvItem.unitPrice ||
+              0,
+          ),
+        )
+      ) {
+        return sum.plus(D(matchedInvItem.remainingLineTotal));
+      }
+      return sum.plus(round2(moneyInput(item.unitPrice).times(item.quantity)));
+    }, D(0));
+    const extraSum = extraCart.reduce(
+      (sum, item) => sum.plus(round2(moneyInput(item.unitPrice))),
+      D(0),
+    );
+    return round2(goodsSum.plus(extraSum)).toNumber();
+  }, [goodsCart, extraCart, inspectedInvoice]);
 
   const hasIncompletePrice = salesCart.some(
     (item) => !/^\d+(\.\d{1,2})?$/.test(item.unitPrice),
   );
 
   const salesTotalPieces = useMemo(() => {
-    return salesCart.reduce((sum, item) => sum + item.quantity, 0);
-  }, [salesCart]);
+    return goodsCart.reduce((sum, item) => sum + item.quantity, 0);
+  }, [goodsCart]);
+
+  const usesTreasury = selectedShiftId === SALES_RETURN_TREASURY_CHOICE;
 
   const selectedDrawer = useMemo(() => {
+    if (usesTreasury) return null;
     return openDrawers.find((d) => d.shiftId === selectedShiftId) ?? null;
-  }, [openDrawers, selectedShiftId]);
+  }, [openDrawers, selectedShiftId, usesTreasury]);
 
   const autoDebtOffsetPortion = useMemo(() => {
     if (!inspectedInvoice) return 0;
+    if (extraCart.length > 0 && inspectedInvoice.extraCharges) {
+      const extraLinesById = new Map(
+        inspectedInvoice.extraCharges.lines.map((l) => [l.chargeId, l]),
+      );
+      const extraOffset = extraCart.reduce((acc, item) => {
+        const line = extraLinesById.get(item.extraChargeId ?? -1);
+        if (!line) return acc;
+        const cap = D(line.unpaidRemaining).plus(D(line.unremittedCourierRemaining));
+        return acc.plus(Decimal.min(moneyInput(item.unitPrice), cap));
+      }, D(0));
+      const extraTotalValue = extraCart.reduce(
+        (acc, item) => acc.plus(moneyInput(item.unitPrice)),
+        D(0),
+      );
+      const goodsReturnPortion = Decimal.max(0, D(salesTotal).minus(extraTotalValue));
+      const totalCreditCap = Decimal.max(
+        0,
+        D(
+          inspectedInvoice.maxCreditOffsetAmount ??
+            inspectedInvoice.unpaidAmount ??
+            "0",
+        ),
+      );
+      const goodsCreditCap = Decimal.max(
+        0,
+        totalCreditCap
+          .minus(D(inspectedInvoice.extraCharges.unpaidRemaining ?? "0"))
+          .minus(D(inspectedInvoice.extraCharges.unremittedCourierRemaining ?? "0")),
+      );
+      return round2(
+        Decimal.min(goodsReturnPortion, goodsCreditCap).plus(extraOffset),
+      ).toNumber();
+    }
     const unpaidD = Decimal.max(
       0,
       D(
@@ -103,7 +166,7 @@ export function useSalesReturnSettlement(
       ),
     );
     return round2(Decimal.min(D(salesTotal), unpaidD)).toNumber();
-  }, [inspectedInvoice, salesTotal]);
+  }, [inspectedInvoice, salesTotal, extraCart]);
 
   const effectiveCashOrCardRefund = useMemo(() => {
     if (!inspectedInvoice) return salesTotal;
@@ -135,12 +198,24 @@ export function useSalesReturnSettlement(
     noCashRequired && inspectedInvoice?.customerId == null;
 
   const isInsufficientCash = useMemo(() => {
+    if (salesRefundMethod !== "CASH") return false;
+    if (usesTreasury) {
+      return (
+        inspectedInvoice?.treasuryCash != null &&
+        D(inspectedInvoice.treasuryCash).lt(effectiveCashOrCardRefund)
+      );
+    }
     return (
-      salesRefundMethod === "CASH" &&
       selectedDrawer != null &&
       D(selectedDrawer.expectedCash || 0).lt(effectiveCashOrCardRefund)
     );
-  }, [salesRefundMethod, selectedDrawer, effectiveCashOrCardRefund]);
+  }, [
+    salesRefundMethod,
+    usesTreasury,
+    inspectedInvoice?.treasuryCash,
+    selectedDrawer,
+    effectiveCashOrCardRefund,
+  ]);
 
   const isOverInvoiceLimit = useMemo(() => {
     if (!inspectedInvoice) return false;
@@ -171,10 +246,11 @@ export function useSalesReturnSettlement(
 
   const isInvoiceFullyReturned = useMemo(() => {
     if (!inspectedInvoice) return false;
+    const hasRemainingExtras = Boolean(inspectedInvoice.extraCharges?.hasRemaining);
     return (
       inspectedInvoice.isFullyReturned === true ||
       inspectedInvoice.isDead === true ||
-      inspectedInvoice.status === "RETURNED" ||
+      (inspectedInvoice.status === "RETURNED" && !hasRemainingExtras) ||
       Number(inspectedInvoice.remainingInvoiceTotal || 0) <= 0
     );
   }, [inspectedInvoice]);

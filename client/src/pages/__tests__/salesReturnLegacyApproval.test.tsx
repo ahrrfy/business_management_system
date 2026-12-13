@@ -58,7 +58,8 @@ describe("مسار اعتماد طلبات مرتجع البيع القديمة"
     expect(legacySource).not.toContain('trigger: "MONEY_OUT"');
     expect(legacySource).toContain('openActionLabel: "مراجعة واعتماد"');
     expect(legacySource).toContain("refundableReturnRequestsByInvoice");
-    expect(salesSource).toContain("loadRefundCapsByInvoiceIds(db, invoiceIds)");
+    expect(salesSource).toContain("loadRefundCapsByInvoiceIds(");
+    expect(salesSource).toContain("includeExtraCharges: true");
     expect(salesSource).not.toContain("loadRefundCaps(db, invoiceId)");
   });
 

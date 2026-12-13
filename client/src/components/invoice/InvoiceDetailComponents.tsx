@@ -35,6 +35,19 @@ export const cmpTime = (a: DateInput, b: DateInput) => {
   return ta === tb ? 0 : ta < tb ? -1 : 1;
 };
 
+function formatCashSourceCell(row: {
+  cashBucket?: string | null;
+  shiftId?: number | null;
+  shiftUserName?: string | null;
+}): string {
+  if (row.cashBucket === "TREASURY") return "خزينة الفرع";
+  if (row.shiftId != null) {
+    return `وردية #${row.shiftId}${row.shiftUserName ? ` — ${row.shiftUserName}` : ""}`;
+  }
+  if (row.cashBucket === "DRAWER") return "درج الوردية";
+  return "—";
+}
+
 export const invoiceReturnColumns: ColumnDef<InvoiceReturnRow, unknown>[] = [
   {
     id: "returnNumber",
@@ -92,6 +105,16 @@ export const invoiceReturnColumns: ColumnDef<InvoiceReturnRow, unknown>[] = [
     header: "المصروف للزبون",
     accessorFn: (r) => r.payoutAmount == null ? "—" : fmt(r.payoutAmount),
     cell: ({ row }) => row.original.payoutAmount == null ? "—" : `${fmt(row.original.payoutAmount)} د.ع`,
+  },
+  {
+    id: "cashSource",
+    header: "مصدر الصرف",
+    accessorFn: (r) => formatCashSourceCell(r as { cashBucket?: string | null; shiftId?: number | null; shiftUserName?: string | null }),
+    cell: ({ row }) => (
+      <span className="text-xs font-medium text-foreground">
+        {formatCashSourceCell(row.original as { cashBucket?: string | null; shiftId?: number | null; shiftUserName?: string | null })}
+      </span>
+    ),
   },
   {
     id: "items",
@@ -250,6 +273,16 @@ export function invoicePaymentColumns(canOpenVouchers: boolean): ColumnDef<Invoi
         <span className="inline-flex items-center gap-1.5">
           {row.original.paymentMethod === "CARD" && <CardBrandLogos size="xs" />}
           <span>{paymentMethodLabel(row.original.paymentMethod)}</span>
+        </span>
+      ),
+    },
+    {
+      id: "cashSource",
+      header: "مصدر القبض / الصرف",
+      accessorFn: (p) => formatCashSourceCell(p as { cashBucket?: string | null; shiftId?: number | null; shiftUserName?: string | null }),
+      cell: ({ row }) => (
+        <span className="text-xs font-medium text-foreground">
+          {formatCashSourceCell(row.original as { cashBucket?: string | null; shiftId?: number | null; shiftUserName?: string | null })}
         </span>
       ),
     },

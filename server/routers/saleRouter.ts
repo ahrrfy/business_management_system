@@ -111,6 +111,7 @@ import {
 } from "@shared/workOrderInvoiceContract";
 import { loadRefundCaps } from "../services/returns/refundCaps";
 import { loadInvoiceExtraCharges } from "../services/invoiceExtraChargesRead";
+import { loadInvoiceIdsWithRemainingExtraCharges } from "../services/returns/invoiceExtraChargesReversal";
 import { loadCustomerReceiptInvoicePayments } from "../services/customerReceiptProjection";
 import { OperationalApprovalRequiredError } from "@shared/operationalDecision";
 import { RETURN_EXECUTED_AUDIT_ACTION } from "../services/returns/auditActions";
@@ -2428,7 +2429,16 @@ export const saleRouter = router({
             .limit(lim)
             .offset(off),
       });
-      return page.rows;
+      const returnedListIds = page.rows
+        .filter((r) => r.status === "RETURNED")
+        .map((r) => Number(r.id));
+      const listExtraRemSet = returnedListIds.length
+        ? await loadInvoiceIdsWithRemainingExtraCharges(db, returnedListIds)
+        : new Set<number>();
+      return page.rows.map((r) => ({
+        ...r,
+        hasRemainingExtraCharges: listExtraRemSet.has(Number(r.id)),
+      }));
     }),
 
   // S3+S4 (٣٠/٦): listPage — صياغة keyset رسمية تُعيد `{rows, nextCursor, hasMore}`.
@@ -2547,7 +2557,17 @@ export const saleRouter = router({
             .limit(lim)
             .offset(off),
       });
-      return { rows, nextCursor, hasMore };
+      const returnedPageIds = rows
+        .filter((r) => r.status === "RETURNED")
+        .map((r) => Number(r.id));
+      const pageExtraRemSet = returnedPageIds.length
+        ? await loadInvoiceIdsWithRemainingExtraCharges(db, returnedPageIds)
+        : new Set<number>();
+      const enrichedRows = rows.map((r) => ({
+        ...r,
+        hasRemainingExtraCharges: pageExtraRemSet.has(Number(r.id)),
+      }));
+      return { rows: enrichedRows, nextCursor, hasMore };
     }),
 
   /** موظفو المبيعات الذين لديهم فواتير ضمن نطاق صلاحية المستدعي — لتغذية الفلتر بلا كشف دليل المستخدمين. */
@@ -2890,12 +2910,17 @@ export const saleRouter = router({
         const selections = selectionsByItem.get(Number(baseItem.id));
         return selections?.length ? { ...baseItem, recipeSelections: selections } : baseItem;
       });
+      const receiptShift = alias(shifts, "receiptShift");
+      const receiptShiftUser = alias(users, "receiptShiftUser");
       const directPayments = await db
         .select({
           id: receipts.id,
           direction: receipts.direction,
           amount: receipts.amount,
           paymentMethod: receipts.paymentMethod,
+          cashBucket: receipts.cashBucket,
+          shiftId: receipts.shiftId,
+          shiftUserName: receiptShiftUser.name,
           status: receipts.status,
           createdAt: receipts.createdAt,
           referenceNumber: receipts.referenceNumber,
@@ -2905,6 +2930,8 @@ export const saleRouter = router({
           isExtraCharge: sql<number>`EXISTS (SELECT 1 FROM fulfillmentChargePayments fcp WHERE fcp.receiptId = ${receipts.id})`,
         })
         .from(receipts)
+        .leftJoin(receiptShift, eq(receiptShift.id, receipts.shiftId))
+        .leftJoin(receiptShiftUser, eq(receiptShiftUser.id, receiptShift.userId))
         .where(eq(receipts.invoiceId, input.invoiceId))
         .orderBy(asc(receipts.id));
       const allocatedPayments = await loadCustomerReceiptInvoicePayments(db, input.invoiceId);
@@ -2918,6 +2945,9 @@ export const saleRouter = router({
           .filter((payment) => !directPaymentIds.has(payment.id))
           .map((payment) => ({
             ...payment,
+            cashBucket: null as "DRAWER" | "TREASURY" | null,
+            shiftId: null as number | null,
+            shiftUserName: null as string | null,
             isExtraCharge: false,
           })),
       ].sort((left, right) => Number(left.id) - Number(right.id));
@@ -2978,10 +3008,31 @@ export const saleRouter = router({
           matchReturnAudit(entry, returnEntries, resultAudits));
         return { entry, audit, receiptId: returnReceiptId(entry, audit) };
       });
+      const historyShift = alias(shifts, "historyShift");
+      const historyShiftUser = alias(users, "historyShiftUser");
       const historyReceiptIds = Array.from(new Set(historyContexts.flatMap((row) => row.receiptId == null ? [] : [row.receiptId])));
-      const historyReceipts = historyReceiptIds.length ? await db.select({ id: receipts.id, amount: receipts.amount, paymentMethod: receipts.paymentMethod,
-        referenceNumber: receipts.referenceNumber }).from(receipts)
-        .where(and(inArray(receipts.id, historyReceiptIds), eq(receipts.invoiceId, input.invoiceId), eq(receipts.direction, "OUT"))) : [];
+      const historyReceipts = historyReceiptIds.length
+        ? await db
+            .select({
+              id: receipts.id,
+              amount: receipts.amount,
+              paymentMethod: receipts.paymentMethod,
+              cashBucket: receipts.cashBucket,
+              shiftId: receipts.shiftId,
+              shiftUserName: historyShiftUser.name,
+              referenceNumber: receipts.referenceNumber,
+            })
+            .from(receipts)
+            .leftJoin(historyShift, eq(historyShift.id, receipts.shiftId))
+            .leftJoin(historyShiftUser, eq(historyShiftUser.id, historyShift.userId))
+            .where(
+              and(
+                inArray(receipts.id, historyReceiptIds),
+                eq(receipts.invoiceId, input.invoiceId),
+                eq(receipts.direction, "OUT"),
+              ),
+            )
+        : [];
       const receiptById = new Map(historyReceipts.map((row) => [Number(row.id), row]));
 
       const returns = historyContexts.map(({ entry, audit, receiptId }) => {
@@ -3037,6 +3088,9 @@ export const saleRouter = router({
           performedByName: entry.performedByName,
           createdAt: entry.createdAt,
           receiptId: receipt ? Number(receipt.id) : null,
+          cashBucket: receipt?.cashBucket ?? null,
+          shiftId: receipt?.shiftId != null ? Number(receipt.shiftId) : null,
+          shiftUserName: receipt?.shiftUserName ?? null,
           referenceNumber: receipt?.referenceNumber ?? null,
           notes: entry.notes,
           items: returnedLineItems,
@@ -3451,6 +3505,12 @@ export const saleRouter = router({
               (s, p) => s.plus(money(p.amount)),
               money(0),
             ) ?? money(0));
+      const extraChargesRemainingD = extraCharges
+        ? Decimal.max(
+            0,
+            money(extraCharges.total).minus(money(extraCharges.refundedTotal ?? "0")),
+          )
+        : money(0);
       const refundPreview = {
         refundablePaidAmount: refundCaps.pool.toFixed(2),
         refundableByMethod: Object.fromEntries(
@@ -3458,6 +3518,8 @@ export const saleRouter = router({
             .filter(([, amt]) => amt.gt(0))
             .map(([m, amt]) => [m, amt.toFixed(2)]),
         ),
+        hasRemainingExtraCharges: extraChargesRemainingD.gt(0),
+        extraChargesRemaining: extraChargesRemainingD.toFixed(2),
         unpaidCodCancellationEligible: Number(inv.branchId) === Number(ctx.user.branchId) &&
           !extraPaidForCancel.gt(0) &&
           isUnpaidCodCancellationSource(inv, refundCaps.grossIn, refundCaps.grossOut,
@@ -3580,6 +3642,9 @@ export const saleRouter = router({
           .optional(),
         // مرجع عملية جهاز الدفع — إلزاميّ للردّ بالبطاقة (تفرضه الخدمة، لا مجرّد تزيين واجهة).
         reference: z.string().trim().min(1).max(100).optional(),
+        /** مصدر الصرف النقدي المحدَّد من منتقي روافد الردّ (درج وردية محددة أو خزينة الفرع). */
+        refundCashBucket: z.enum(["DRAWER", "TREASURY"]).optional(),
+        refundShiftId: z.number().int().positive().optional(),
         reason: z.string().trim().min(3).max(500),
         // idempotency: نفس المفتاح ⇒ إلغاءٌ واحد (لا استرداد/عكس مزدوج عند النقر المزدوج/إعادة الشبكة).
         clientRequestId: z.string().min(1).max(80).optional(),
@@ -3623,6 +3688,8 @@ export const saleRouter = router({
         reason: input.reason,
         payload: {
           refundPaymentMethod: input.refundPaymentMethod,
+          ...(input.refundCashBucket ? { refundCashBucket: input.refundCashBucket } : {}),
+          ...(input.refundShiftId != null ? { refundShiftId: input.refundShiftId } : {}),
           ...(input.refunds
             ? {
                 refunds: input.refunds.map((r) => ({
@@ -3702,6 +3769,9 @@ export const saleRouter = router({
           refundAmount: executed.refundAmount,
           refundVoucherNumber: executed.refundVoucherNumber,
           pendingRefundAmount: executed.pendingRefundAmount,
+          refundCashBucket: executed.refundCashBucket ?? null,
+          refundShiftId: executed.refundShiftId ?? null,
+          refundShiftUserName: executed.refundShiftUserName ?? null,
           decision: executed.operationalDecision,
         };
       } catch (error) {

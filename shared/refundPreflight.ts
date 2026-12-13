@@ -43,6 +43,8 @@ export interface RefundDrawerCandidate {
    * يكفي لاختيارٍ صائب بلا كشفِ رصيد.
    */
   sufficient: boolean;
+  /** هل هذا الدرج هو الوردية التي قُبضت فيها الفاتورة أصلاً؟ */
+  isSourceShift?: boolean;
 }
 
 export interface RefundPreflight {
@@ -69,6 +71,22 @@ export interface RefundPreflight {
    * أجرة تُردّ نقداً حتماً) — فاختيارُها يُنشئ طلبَ تحكّمٍ يستحيل اعتمادُه. الشاشةُ تُخفيها.
    */
   cardRefundAllowed: boolean;
+  /** معرّفات الورديات التي قُبض فيها نقد الفاتورة أصلاً (لتمييز درج القبض الأصلي). */
+  sourceShiftIds?: number[];
+  /** عهدة تحصيل توصيل غير مورّدة بعد ستُعكس آلياً من عهدة جهة التوصيل (دون سحب من الصندوق). */
+  unremittedDeliveryCustody?: string;
+  /** اسم جهة التوصيل حاملة العهدة أو الطرد إن وجدت. */
+  deliveryPartyName?: string | null;
+  /** مديونية آجلة غير مقبوضة ستُسقَط من ذمة العميل آلياً عند الإلغاء/المرتجع. */
+  customerDebtRelief?: string;
+  /** اسم العميل المرتبط بذمة الفاتورة إن وجد. */
+  customerName?: string | null;
+  /** تلميح مسار التنفيذ المتوقع للفاعل الحالي (تنفيذ فوري أم طلب موافقة). */
+  executionModeHint?: "DIRECT" | "APPROVAL_REQUIRED";
+  /** سبب الإحالة للموافقة إن كان المسار APPROVAL_REQUIRED. */
+  approvalReason?: string | null;
+  /** تفصيل المبالغ القابلة للاسترداد حسب وسيلة القبض الأصلية عند تعدد الوسائل. */
+  mixedRails?: Array<{ method: string; amount: string }>;
 }
 
 /** عمليّاتُ أمر الشغل التي قد تُخرج نقداً. */

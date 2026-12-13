@@ -84,6 +84,7 @@ export function useReturnComposerGuard(
     | "hasIncompleteRefund"
     | "overCap"
     | "selectedLines"
+    | "selectedExtraChargeLines"
     | "isLocked"
     | "pending"
     | "invoiceId"
@@ -108,6 +109,7 @@ export function useReturnComposerGuard(
     hasIncompleteRefund,
     overCap,
     selectedLines,
+    selectedExtraChargeLines,
     isLocked,
     pending,
     invoiceId,
@@ -171,7 +173,8 @@ export function useReturnComposerGuard(
     }
     // The server preflight authorizes the selected drawer/treasury; a base-role check
     // here would reject owners and permitted alternative drawers before that decision.
-    if (!selectedLines.length) return "حدّد كمية إرجاع واحدة على الأقل.";
+    if (!selectedLines.length && !selectedExtraChargeLines.length)
+      return "حدد كمية إرجاع واحدة أو أجرا إضافيا واحدا على الأقل.";
     if (isWalkIn && !returnValue.gt(0))
       return "قيمة المرتجع صفر؛ لا يمكن إنشاء تسوية نقدية لزبون عابر.";
     if (
@@ -213,6 +216,7 @@ export function useReturnComposerGuard(
     invoiceId,
     lockedLines,
     selectedLines.length,
+    selectedExtraChargeLines.length,
     isWalkIn,
     returnValue,
     noRefundNeeded,

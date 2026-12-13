@@ -330,10 +330,26 @@ export interface OrderCancellationReceiptData {
   pendingRefundAmount?: string | number | null;
   pendingRefundRef?: string | null;
   refundMethod?: string | null;
+  refundCashBucket?: "DRAWER" | "TREASURY" | string | null;
+  refundShiftId?: number | string | null;
+  refundShiftUserName?: string | null;
   reason?: string | null;
   branchName?: string | null;
   cashierName?: string | null;
   cancelledAt?: Date | string | null;
+}
+
+export function formatRefundCashSourceLabel(params: {
+  cashBucket?: string | null;
+  shiftId?: number | string | null;
+  shiftUserName?: string | null;
+}): string | null {
+  if (params.cashBucket === "TREASURY") return "خزينة الفرع";
+  if (params.shiftId != null && String(params.shiftId).trim() !== "") {
+    return `درج وردية #${params.shiftId}${params.shiftUserName ? ` (${params.shiftUserName})` : ""}`;
+  }
+  if (params.cashBucket === "DRAWER") return "درج الوردية";
+  return null;
 }
 
 export function buildOrderCancellationDoc(data: OrderCancellationReceiptData): PrintDoc {
@@ -370,6 +386,16 @@ export function buildOrderCancellationDoc(data: OrderCancellationReceiptData): P
         : hasPendingRefund && data.refundMethod
           ? `طريقة الاسترداد المطلوبة: ${paymentMethodLabel(data.refundMethod)}`
           : "",
+      hasCashRefund
+        ? (() => {
+            const src = formatRefundCashSourceLabel({
+              cashBucket: data.refundCashBucket,
+              shiftId: data.refundShiftId,
+              shiftUserName: data.refundShiftUserName,
+            });
+            return src ? `مصدر الصرف النقدي: ${src}` : "";
+          })()
+        : "",
       data.pendingRefundRef?.trim() ? `مرجع طلب الصرف المعلّق: ${data.pendingRefundRef.trim()}` : "",
       data.branchName ? `الفرع: ${data.branchName}` : "",
       data.cashierName ? `الكاشير: ${data.cashierName}` : "",
@@ -410,6 +436,9 @@ export function buildExecutedReturnReceiptPayload(params: {
   returnedTotal?: string | number | null;
   requestedRefundAmount?: string | number | null;
   refundMethod?: string | null;
+  refundCashBucket?: "DRAWER" | "TREASURY" | string | null;
+  refundShiftId?: number | string | null;
+  refundShiftUserName?: string | null;
   pendingRefundAmount?: string | number | null;
   pendingRefundVoucherNumber?: string | null;
   reason?: string | null;
@@ -435,6 +464,9 @@ export function buildExecutedReturnReceiptPayload(params: {
     pendingRefundAmount: pending.gt(0) ? pending.toFixed(2) : null,
     pendingRefundRef: params.pendingRefundVoucherNumber ?? null,
     refundMethod: params.refundMethod ?? null,
+    refundCashBucket: params.refundCashBucket ?? null,
+    refundShiftId: params.refundShiftId ?? null,
+    refundShiftUserName: params.refundShiftUserName ?? null,
     reason: params.reason ?? null,
     cashierName: params.cashierName ?? null,
   };

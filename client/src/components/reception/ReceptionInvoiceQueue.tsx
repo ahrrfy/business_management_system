@@ -266,8 +266,9 @@ export function ReceptionInvoiceQueue({
                 })();
                 const isWorkOrderInvoice =
                   row.sourceType === "WORKORDER" || parsedWorkOrderId != null;
+                const hasRemainingExtra = Boolean((row as { hasRemainingExtraCharges?: boolean }).hasRemainingExtraCharges);
                 const isLiveRow =
-                  row.status !== "RETURNED" &&
+                  (row.status !== "RETURNED" || hasRemainingExtra) &&
                   row.status !== "CANCELLED" &&
                   row.status !== "SUPERSEDED";
                 const canCancelRow =

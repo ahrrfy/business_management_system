@@ -4,6 +4,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { fmt } from "@/lib/money";
 import { cn } from "@/lib/utils";
+import { SALES_RETURN_TREASURY_CHOICE } from "./salesReturnPortalTypes";
 import type { SalesReturnPortalModel } from "./useSalesReturnPortal";
 import { SalesReturnSettlementMethods } from "./SalesReturnSettlementMethods";
 type Props = Pick<
@@ -84,7 +85,8 @@ export function SalesReturnSettlementPanel({
             <span className="text-xs font-bold">د.ع</span>
           </div>
           <span className="text-[11px] text-muted-foreground">
-            إجمالي الأصناف: {salesCart.length} ({salesTotalPieces} قطعة)
+            إجمالي البنود: {salesCart.length}
+            {salesTotalPieces > 0 ? ` (${salesTotalPieces} قطعة)` : ""}
           </span>
           {(salesRefundMethod === "CASH" || salesRefundMethod === "CARD") &&
             autoDebtOffsetPortion > 0 &&
@@ -109,7 +111,9 @@ export function SalesReturnSettlementPanel({
                   <span>
                     • صافي المسترد للعميل (
                     {salesRefundMethod === "CASH"
-                      ? "نقداً من الدرج"
+                      ? selectedShiftId === SALES_RETURN_TREASURY_CHOICE
+                        ? "نقدا من خزينة الفرع"
+                        : "نقدا من الدرج"
                       : "بالبطاقة"}
                     ):
                   </span>

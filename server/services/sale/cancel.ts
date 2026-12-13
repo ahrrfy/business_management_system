@@ -39,6 +39,7 @@ import {
   onlineOrders,
   receipts,
   shifts,
+  users,
 } from "../../../drizzle/schema";
 import {
   fulfillmentChargePayments,
@@ -67,6 +68,7 @@ import { reverseInvoiceSaleInTx } from "../reversal/invoiceReversal";
 import { invoicePaidPool } from "../reversal/materialize/invoice";
 import type { RefundLegDecision } from "../reversal/types";
 import { loadRefundCaps } from "../returns/refundCaps";
+import { resolveSmartManagerCashSourceTx } from "../returns/invoiceExtraChargesReversal";
 import { userNameSnapshot } from "../userSnapshot";
 import { assertInvoiceCancellationDeliverySafeTx } from "./invoiceCancellationGuard";
 import type { Tx } from "../../db";
@@ -148,6 +150,12 @@ export interface CancelSaleResult {
   refundVoucherNumber: string | null;
   /** طلب غير نقدي بقي صفري الأثر حتى اعتماده وتنفيذه خارج هذه العملية. */
   pendingRefundAmount?: string;
+  /** دلو مصدر الصرف النقدي الفعلي عند تنفيذ رد نقدي (DRAWER أو TREASURY). */
+  refundCashBucket?: CashBucket | null;
+  /** رقم الوردية التي خرج منها النقد فعلياً إن كان المصدر درج وردية. */
+  refundShiftId?: number | null;
+  /** اسم موظف الوردية التي خرج منها النقد فعلياً. */
+  refundShiftUserName?: string | null;
   /** true عند إعادة تشغيل idempotency لنفس المفتاح. */
   idempotentReplay?: true;
   operationalDecision?: OperationalDecision;
@@ -236,13 +244,15 @@ export async function cancelSaleInTx(
             status: receipts.status,
             approvalStatus: receipts.approvalStatus,
             voucherNumber: receipts.voucherNumber,
+            cashBucket: receipts.cashBucket,
+            shiftId: receipts.shiftId,
           })
           .from(receipts)
           .where(
             and(
               eq(receipts.invoiceId, input.invoiceId),
               eq(receipts.direction, "OUT"),
-              eq(receipts.description, `استرداد إلغاء فاتورة ${rInv.invoiceNumber}`),
+              sql`(${receipts.description} = ${`استرداد إلغاء فاتورة ${rInv.invoiceNumber}`} OR ${receipts.description} LIKE 'رد أجر %')`,
             ),
           )
           .orderBy(sql`${receipts.id} DESC`);
@@ -254,6 +264,7 @@ export async function cancelSaleInTx(
           .reduce((acc, r) => acc.plus(money(r.amount)), money(0));
         const replayedVoucherNumber =
           priorRefunds.find((r) => r.voucherNumber != null)?.voucherNumber ?? null;
+        const firstCashOut = priorRefunds.find((r) => r.cashBucket != null);
         return {
           invoiceId: input.invoiceId,
           invoiceNumber: rInv.invoiceNumber,
@@ -261,6 +272,8 @@ export async function cancelSaleInTx(
           refundAmount: replayedRefundAmount.toFixed(2),
           refundVoucherNumber: replayedVoucherNumber,
           pendingRefundAmount: replayedPendingAmount.toFixed(2),
+          refundCashBucket: (firstCashOut?.cashBucket as CashBucket | null) ?? null,
+          refundShiftId: firstCashOut?.shiftId != null ? Number(firstCashOut.shiftId) : null,
           idempotentReplay: true,
         };
       }
@@ -363,13 +376,8 @@ export async function cancelSaleInTx(
         }),
       });
     }
-    if (input.refundCashBucket != null && input.controlExpectedSnapshot == null) {
-      throw new TRPCError({
-        code: "FORBIDDEN",
-        message: "توجيه مصدر رد الإلغاء محصور بمسار اعتماد طلب التحكم",
-      });
-    }
     let prelockedCashSource: Awaited<ReturnType<typeof shiftIdForCashTx>> | null = null;
+    let prelockedCashShiftUserName: string | null = null;
     let prelockedCashAccount: Awaited<ReturnType<typeof lockCashSourceForUpdate>> | null = null;
     const wantsCashOrMixed =
       input.refundPaymentMethod === "CASH" ||
@@ -380,6 +388,14 @@ export async function cancelSaleInTx(
         ? await loadRefundCaps(tx, input.invoiceId, { includeExtraCharges: true })
         : null;
     const previewCashNet = previewRefundCaps?.netByMethod.get("CASH") ?? money(0);
+    const previewExpectedCashNeed =
+      input.refunds && input.refunds.length > 0
+        ? input.refunds
+            .filter((r) => r.method === "CASH")
+            .reduce((acc, r) => acc.plus(money(r.amount || 0)), money(0))
+        : input.refundPaymentMethod === "MIXED"
+          ? previewCashNet
+          : (previewRefundCaps?.pool ?? money(0));
     const expectsCashRefund =
       !input.unpaidCodOnly &&
       previewRefundCaps != null &&
@@ -393,15 +409,38 @@ export async function cancelSaleInTx(
         currentOperationalAuthority != null &&
         !currentApprovalAllowed;
       if (directLimitsApply) {
-        const shiftId = await openShiftIdTx(
-          tx,
-          actor.userId,
-          Number(invPreview.branchId),
-          invPreview.shiftType ?? "RETAIL",
-        );
-        prelockedCashSource = shiftId == null
-          ? null
-          : { shiftId, cashBucket: "DRAWER" as const };
+        if (input.refundCashBucket === "TREASURY") {
+          // الكاشير طلب الصرف من الخزينة صراحةً ⇒ يُحال لطلب موافقة المدير بلا رفض قاطع.
+          prelockedCashSource = null;
+        } else if (input.refundShiftId != null) {
+          const [ownRequestedShift] = await tx
+            .select({ id: shifts.id, userName: users.name })
+            .from(shifts)
+            .leftJoin(users, eq(users.id, shifts.userId))
+            .where(
+              and(
+                eq(shifts.id, input.refundShiftId),
+                eq(shifts.branchId, Number(invPreview.branchId)),
+                eq(shifts.userId, actor.userId),
+                eq(shifts.status, "OPEN"),
+              ),
+            )
+            .limit(1);
+          prelockedCashSource = ownRequestedShift
+            ? { shiftId: Number(ownRequestedShift.id), cashBucket: "DRAWER" as const }
+            : null;
+          prelockedCashShiftUserName = ownRequestedShift?.userName ?? null;
+        } else {
+          const shiftId = await openShiftIdTx(
+            tx,
+            actor.userId,
+            Number(invPreview.branchId),
+            invPreview.shiftType ?? "RETAIL",
+          );
+          prelockedCashSource = shiftId == null
+            ? null
+            : { shiftId, cashBucket: "DRAWER" as const };
+        }
       } else if (input.refundCashBucket === "TREASURY") {
         prelockedCashSource = { shiftId: null, cashBucket: "TREASURY" };
       } else if (input.refundShiftId != null) {
@@ -412,12 +451,27 @@ export async function cancelSaleInTx(
         );
         prelockedCashSource = { shiftId: resolved.shiftId, cashBucket: "DRAWER" };
       } else {
-        prelockedCashSource = await shiftIdForCashTx(
-          tx,
-          actor,
-          Number(invPreview.branchId),
-          "استرداد إلغاء فاتورة",
-        );
+        const smartSource = await resolveSmartManagerCashSourceTx(tx, {
+          branchId: Number(invPreview.branchId),
+          actorUserId: actor.userId,
+          neededAmount: previewExpectedCashNeed,
+          preferredShiftIds: previewRefundCaps?.cashReceiptShiftIds ?? [],
+          preferredShiftType: invPreview.shiftType ?? null,
+        });
+        prelockedCashSource = {
+          shiftId: smartSource.shiftId,
+          cashBucket: smartSource.cashBucket,
+        };
+        prelockedCashShiftUserName = smartSource.shiftUserName ?? null;
+      }
+      if (prelockedCashSource?.shiftId != null && !prelockedCashShiftUserName) {
+        const [shUser] = await tx
+          .select({ name: users.name })
+          .from(shifts)
+          .leftJoin(users, eq(users.id, shifts.userId))
+          .where(eq(shifts.id, prelockedCashSource.shiftId))
+          .limit(1);
+        prelockedCashShiftUserName = shUser?.name ?? null;
       }
       if (prelockedCashSource) {
         prelockedCashAccount = await lockCashSourceForUpdate(tx, {
@@ -462,67 +516,9 @@ export async function cancelSaleInTx(
     }
     await assertLockedInvoiceControlSnapshotTx(tx, inv, input.controlExpectedSnapshot);
 
-    // ═══ حارس حالة الفاتورة والتعشيق الذري المالي (F6: Atomic Cancellation Interlock) ═══
-    // ١) فحص المستند الميت (CANCELLED / RETURNED / SUPERSEDED) وفق عقد رسائل الخطأ الموحد
-    if (isDeadInvoice(inv)) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message:
-          inv.status === "CANCELLED"
-            ? appErrorMessage({
-                what: `تعذّر إلغاء الفاتورة ${inv.invoiceNumber}`,
-                why: "الفاتورة ملغاة مسبقاً",
-                doThis: "تحقّق من سجلّ الفاتورة في قائمة المبيعات للتأكّد من تفاصيل الإلغاء السابقة",
-                action: { label: "سجل المبيعات", href: "/invoices" },
-              })
-            : inv.status === "SUPERSEDED"
-              ? appErrorMessage({
-                  what: `تعذّر إلغاء الفاتورة ${inv.invoiceNumber}`,
-                  why: "الفاتورة مستبدلة بفاتورة مصححة ولا يجوز إلغاؤها",
-                  doThis: "افتح الفاتورة المصحّحة البديلة من سجلّ الفاتورة تحت «استُبدلت بـ» إن كنت بحاجة لتعديلها أو إلغائها",
-                  action: { label: "تفاصيل الفاتورة", href: `/invoices/${inv.id}` },
-                })
-              : appErrorMessage({
-                  what: `تعذّر إلغاء الفاتورة ${inv.invoiceNumber}`,
-                  why: "الفاتورة مُرتجَعة بالكامل — لا حاجة للإلغاء (المخزون والذمة مُصفَّران)",
-                  doThis: "راجع سجلّ المرتجعات للتأكّد ممّا استُرِدّ للزبون وتصفير بنود الفاتورة",
-                  action: { label: "سجل المرتجعات", href: "/sales-returns" },
-                }),
-      });
-    }
-
-    // ٢) التحقق المالي الحاسم: منع إلغاء فاتورة استُنفدت كامل قيمتها عبر المرتجعات التراكمية
-    const returnedTotalDec = money(inv.returnedTotal ?? "0");
-    const totalDec = money(inv.total);
-    if (totalDec.gt(0) && returnedTotalDec.gte(totalDec)) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: appErrorMessage({
-          what: `تعذّر إلغاء الفاتورة ${inv.invoiceNumber}`,
-          why: `الفاتورة مُرتجَعة بالكامل مالياً: إجمالي المرتجع (${returnedTotalDec.toFixed(2)} د.ع) استنفد كامل قيمة الفاتورة (${totalDec.toFixed(2)} د.ع)`,
-          doThis: "راجع سجلّ المرتجعات للتأكّد من المبالغ المستردة قبل اتخاذ أي إجراء إداري",
-          action: { label: "سجل المرتجعات", href: "/sales-returns" },
-        }),
-      });
-    }
-    // Codex P1 (١٢/٨) — حارس الفترة على تاريخ الفاتورة الأصليّ: فاتورة داخل شهرٍ مُقفَلٍ لا تُلغى بيومٍ لاحق
-    // مفتوح (assertPeriodOpen على new Date() لا يمنعه) لأن الحالة CANCELLED رجعياً تحذفها من تقارير
-    // شهر الإصدار (monthlyClosePack يفلتر CANCELLED) فتتغيّر أرقام شهرٍ مُغلَق ماليّاً بلا فتح صريح.
-    await assertPeriodOpen(tx, inv.invoiceDate);
-    // ملكية الفرع: مدير فرع لا يُلغي فاتورة فرع آخر (تُخرج نقداً من صندوقه/خزينته لفاتورة لا تخصّه).
-    if (actor.role !== "admin" && Number(inv.branchId) !== Number(actor.branchId)) {
-      throw new TRPCError({
-        code: "FORBIDDEN",
-        message: appErrorMessage({
-          what: "تعذر إلغاء الفاتورة",
-          why: "الفاتورة لا تخصّ فرعك",
-          doThis: "سجّل الدخول بحساب الفرع المالك للفاتورة أو راجع الإدارة المركزية",
-        }),
-      });
-    }
-    const lockedPaidPool = await invoicePaidPool(tx, input.invoiceId, {
-      includeExtraCharges: true,
-    });
+    // ═══ حارس حالة الفاتورة والتعشيق الذري المالي + فحص الأجور الإضافية المتبقية ═══
+    // نقفل الأجور الإضافية هنا بالترتيب القياسي (cashSource -> delivery -> invoices -> fulfillmentCharges -> fulfillmentChargePayments)
+    // حتى لا نغلق الباب أمام فواتير أُرجعت أصنافها (RETURNED) وبقيت عليها أجورٌ إضافية غير ملغاة أو غير مستردة.
     const lockedInvoiceCharges = await tx
       .select()
       .from(fulfillmentCharges)
@@ -611,6 +607,16 @@ export async function cancelSaleInTx(
         ),
       money(0),
     );
+    const boundExtraUnpaid = lockedInvoiceCharges.reduce(
+      (sum, c) =>
+        sum.plus(
+          Decimal.max(
+            0,
+            money(c.amount).minus(money(c.paidAmount)),
+          ),
+        ),
+      money(0),
+    );
     const unboundExtraPaid = lockedChargePayments.reduce((sum, p) => {
       if (!unboundPaymentIdSet.has(p.id)) return sum;
       const net = Decimal.max(
@@ -620,6 +626,65 @@ export async function cancelSaleInTx(
       return sum.plus(net);
     }, money(0));
     const extraPaidTotal = round2(boundExtraPaid.plus(unboundExtraPaid));
+    const extraRemainingTotal = round2(extraPaidTotal.plus(boundExtraUnpaid));
+    const hasRemainingExtraCharges = extraRemainingTotal.gt(0);
+
+    if (inv.status === "CANCELLED" || inv.status === "SUPERSEDED" || (isDeadInvoice(inv) && !hasRemainingExtraCharges)) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message:
+          inv.status === "CANCELLED"
+            ? appErrorMessage({
+                what: `تعذّر إلغاء الفاتورة ${inv.invoiceNumber}`,
+                why: "الفاتورة ملغاة مسبقاً",
+                doThis: "تحقّق من سجلّ الفاتورة في قائمة المبيعات للتأكّد من تفاصيل الإلغاء السابقة",
+                action: { label: "سجل المبيعات", href: "/invoices" },
+              })
+            : inv.status === "SUPERSEDED"
+              ? appErrorMessage({
+                  what: `تعذّر إلغاء الفاتورة ${inv.invoiceNumber}`,
+                  why: "الفاتورة مستبدلة بفاتورة مصححة ولا يجوز إلغاؤها",
+                  doThis: "افتح الفاتورة المصحّحة البديلة من سجلّ الفاتورة تحت «استُبدلت بـ» إن كنت بحاجة لتعديلها أو إلغائها",
+                  action: { label: "تفاصيل الفاتورة", href: `/invoices/${inv.id}` },
+                })
+              : appErrorMessage({
+                  what: `تعذّر إلغاء الفاتورة ${inv.invoiceNumber}`,
+                  why: "الفاتورة مُرتجَعة بالكامل — لا حاجة للإلغاء (المخزون والذمة مُصفَّران)",
+                  doThis: "راجع سجلّ المرتجعات للتأكّد ممّا استُرِدّ للزبون وتصفير بنود الفاتورة",
+                  action: { label: "سجل المرتجعات", href: "/sales-returns" },
+                }),
+      });
+    }
+
+    const returnedTotalDec = money(inv.returnedTotal ?? "0");
+    const totalDec = money(inv.total);
+    const goodsAlreadyFullyReturned =
+      inv.status === "RETURNED" || (totalDec.gt(0) && returnedTotalDec.gte(totalDec));
+    if (goodsAlreadyFullyReturned && !hasRemainingExtraCharges) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: `تعذّر إلغاء الفاتورة ${inv.invoiceNumber}`,
+          why: `الفاتورة مُرتجَعة بالكامل مالياً: إجمالي المرتجع (${returnedTotalDec.toFixed(2)} د.ع) استنفد كامل قيمة الفاتورة (${totalDec.toFixed(2)} د.ع)`,
+          doThis: "راجع سجلّ المرتجعات للتأكّد من المبالغ المستردة قبل اتخاذ أي إجراء إداري",
+          action: { label: "سجل المرتجعات", href: "/sales-returns" },
+        }),
+      });
+    }
+    await assertPeriodOpen(tx, inv.invoiceDate);
+    if (actor.role !== "admin" && Number(inv.branchId) !== Number(actor.branchId)) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "تعذر إلغاء الفاتورة",
+          why: "الفاتورة لا تخصّ فرعك",
+          doThis: "سجّل الدخول بحساب الفرع المالك للفاتورة أو راجع الإدارة المركزية",
+        }),
+      });
+    }
+    const lockedPaidPool = await invoicePaidPool(tx, input.invoiceId, {
+      includeExtraCharges: true,
+    });
     const deliveryAmendment = await invoiceDeliveryAmendmentTx(tx, input.invoiceId);
     // Refund caps intentionally exclude held delivery fees and unsupported rails.
     // This authority allows no collected funds, including pending money documents.
@@ -859,11 +924,12 @@ export async function cancelSaleInTx(
       });
     }
 
-    // ═══ ٢) الفاتورة يلزمها بندٌ — الإلغاءُ يعمل بإعادة كلّ بندٍ متبقٍّ ═══
+    // ═══ ٢) الفاتورة يلزمها بندٌ أو أجورٌ إضافية فعّالة ═══
     const itemCount = (
       await tx.select({ n: sql<number>`COUNT(*)` }).from(invoiceItems).where(eq(invoiceItems.invoiceId, input.invoiceId))
     )[0];
-    if (!Number(itemCount?.n ?? 0)) {
+    const hasGoodsItems = Number(itemCount?.n ?? 0) > 0;
+    if (!hasGoodsItems && allLockedCharges.length === 0) {
       throw new TRPCError({
         code: "PRECONDITION_FAILED",
         message: appErrorMessage({
@@ -970,24 +1036,32 @@ export async function cancelSaleInTx(
       }
     }
 
-    const summary = await reverseInvoiceSaleInTx(
-      tx,
-      {
-        invoiceId: input.invoiceId,
-        flavor: "CANCEL",
-        reason: `إلغاء فاتورة ${inv.invoiceNumber}${reasonNote ? ` — ${reasonNote.slice(0, 120)}` : ""}`,
-        reasonNote,
-        restock: true,
-        refund: {
-          method: input.refundPaymentMethod === "MIXED" ? "CASH" : input.refundPaymentMethod,
-          reference: input.reference ?? null,
-          cashSource: prelockedCashSource,
-          requestFingerprint,
-          legs: goodsRefundLegs,
-        },
-      },
-      actor,
-    );
+    const summary =
+      hasGoodsItems && !goodsAlreadyFullyReturned
+        ? await reverseInvoiceSaleInTx(
+            tx,
+            {
+              invoiceId: input.invoiceId,
+              flavor: "CANCEL",
+              reason: `إلغاء فاتورة ${inv.invoiceNumber}${reasonNote ? ` — ${reasonNote.slice(0, 120)}` : ""}`,
+              reasonNote,
+              restock: true,
+              refund: {
+                method: input.refundPaymentMethod === "MIXED" ? "CASH" : input.refundPaymentMethod,
+                reference: input.reference ?? null,
+                cashSource: prelockedCashSource,
+                requestFingerprint,
+                legs: goodsRefundLegs,
+              },
+            },
+            actor,
+          )
+        : {
+            refundAmount: money(0),
+            pendingRefundAmount: money(0),
+            pendingRefundVoucherNumber: null as string | null,
+            remainingDocumentTotal: money(0),
+          };
     let extraRefundedAmount = money(0);
     if (allLockedCharges.length > 0) {
       const reservedRefsInThisTx = new Set<string>();
@@ -1077,7 +1151,14 @@ export async function cancelSaleInTx(
                 }),
               });
             }
-            const refundRef = legToConsume.reference ?? input.reference ?? null;
+            const explicitRef = (legToConsume.reference ?? input.reference ?? "").trim() || null;
+            const refundRef =
+              refundMethod === "CASH"
+                ? null
+                : explicitRef ??
+                  (refundMethod === "TRANSFER" || refundMethod === "WALLET"
+                    ? `CANCEL-${inv.invoiceNumber}-P${origPay.id}`
+                    : null);
             const cashSrc =
               refundMethod === "CASH"
                 ? (legToConsume.cashSource ?? prelockedCashSource)
@@ -1095,7 +1176,9 @@ export async function cancelSaleInTx(
               tenderOverride.method !== "CASH" && refundRef?.trim()
                 ? `${tenderOverride.method}:${refundRef.trim().toUpperCase()}`
                 : null;
-            const alreadyReservedInTx = refKey ? reservedRefsInThisTx.has(refKey) : false;
+            const alreadyReservedInTx =
+              (refundMethod !== "CARD" && !explicitRef) ||
+              (refKey ? reservedRefsInThisTx.has(refKey) : false);
             await refundFulfillmentChargeInTx(
               tx,
               {
@@ -1142,7 +1225,14 @@ export async function cancelSaleInTx(
             }),
           });
         }
-        const refundRef = input.reference ?? null;
+        const explicitRef = (input.reference ?? "").trim() || null;
+        const refundRef =
+          refundMethod === "CASH"
+            ? null
+            : explicitRef ??
+              (refundMethod === "TRANSFER" || refundMethod === "WALLET"
+                ? `CANCEL-${inv.invoiceNumber}-P${origPay.id}`
+                : null);
         const cashSrc =
           refundMethod === "CASH" ? prelockedCashSource : null;
         if (refundMethod === "CASH" && cashSrc == null) {
@@ -1158,7 +1248,9 @@ export async function cancelSaleInTx(
           tenderOverride.method !== "CASH" && refundRef?.trim()
             ? `${tenderOverride.method}:${refundRef.trim().toUpperCase()}`
             : null;
-        const alreadyReservedInTx = refKey ? reservedRefsInThisTx.has(refKey) : false;
+        const alreadyReservedInTx =
+          (refundMethod !== "CARD" && !explicitRef) ||
+          (refKey ? reservedRefsInThisTx.has(refKey) : false);
         await refundFulfillmentChargeInTx(
           tx,
           {
@@ -1316,6 +1408,9 @@ export async function cancelSaleInTx(
       refundAmount: new Decimal(refundAmount).toFixed(2),
       refundVoucherNumber: pendingRefundVoucherNumber,
       pendingRefundAmount: new Decimal(pendingRefundAmount).toFixed(2),
+      refundCashBucket: hasCashRefund ? (prelockedCashSource?.cashBucket ?? null) : null,
+      refundShiftId: hasCashRefund ? (prelockedCashSource?.shiftId ?? null) : null,
+      refundShiftUserName: hasCashRefund ? prelockedCashShiftUserName : null,
       ...(directDecision ? { operationalDecision: directDecision } : {}),
     };
 }

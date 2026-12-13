@@ -8,6 +8,7 @@ import { ErrorState, LoadingState } from "@/components/PageState";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { AppSelect } from "@/components/ui/AppSelect";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -260,6 +261,10 @@ export default function SalesControlApprovals() {
   const pending = trpc.salesControl.list.useQuery(
     canReview ? { status: "PENDING" } : { mine: true },
   );
+  const openRefundDrawers = trpc.returns.getOpenRefundDrawers.useQuery(undefined, {
+    enabled: canReview,
+    staleTime: 10_000,
+  });
   const [comparisonFor, setComparisonFor] = useState<number | null>(null);
   useEffect(() => {
     if (comparisonFor != null || !pending.data) return;
@@ -473,7 +478,7 @@ export default function SalesControlApprovals() {
         approvalCancelWinRef.current = null;
         const reqPayload = result.request.payload as
           | { refund?: { amount?: string; method?: string }; resolution?: { amount?: string; method?: string }; expectedRefund?: string; refundPaymentMethod?: string }
-          | undefined; const eff = (result as { effect?: { returnedTotal?: string; refundAmount?: string; pendingRefundAmount?: string; pendingRefundVoucherNumber?: string | null; refundVoucherNumber?: string | null } }).effect;
+          | undefined; const eff = (result as { effect?: { returnedTotal?: string; refundAmount?: string; pendingRefundAmount?: string; pendingRefundVoucherNumber?: string | null; refundVoucherNumber?: string | null; refundCashBucket?: string | null; refundShiftId?: number | null; refundShiftUserName?: string | null } }).effect;
         void printOrderCancellationReceipt(
           {
             documentNumber:
@@ -484,6 +489,9 @@ export default function SalesControlApprovals() {
               result.request.requestType === "SALES_RETURN" ? buildExecutedReturnReceiptPayload({ documentNumber: "#", returnedTotal: eff?.returnedTotal ?? "0", requestedRefundAmount: reqPayload?.refund?.amount ?? reqPayload?.resolution?.amount ?? "0", pendingRefundAmount: eff?.pendingRefundAmount ?? "0" }).refundedAmount : (eff?.refundAmount ?? (D(eff?.pendingRefundAmount ?? 0).gt(0) ? "0" : (reqPayload?.expectedRefund ?? "0"))), isReturn: result.request.requestType === "SALES_RETURN", returnedGoodsValue: result.request.requestType === "SALES_RETURN" ? (eff?.returnedTotal ?? null) : null, accountSettlementAmount: result.request.requestType === "SALES_RETURN" ? buildExecutedReturnReceiptPayload({ documentNumber: "#", returnedTotal: eff?.returnedTotal ?? "0", requestedRefundAmount: reqPayload?.refund?.amount ?? reqPayload?.resolution?.amount ?? "0", pendingRefundAmount: eff?.pendingRefundAmount ?? "0" }).accountSettlementAmount : null, pendingRefundAmount: eff?.pendingRefundAmount ?? null, pendingRefundRef: eff?.pendingRefundVoucherNumber ?? eff?.refundVoucherNumber ?? null,
             refundMethod:
               reqPayload?.refund?.method ?? reqPayload?.resolution?.method ?? reqPayload?.refundPaymentMethod ?? null,
+            refundCashBucket: eff?.refundCashBucket ?? null,
+            refundShiftId: eff?.refundShiftId ?? null,
+            refundShiftUserName: eff?.refundShiftUserName ?? null,
             reason:
               result.request.reason ??
               (result.request.requestType === "SALES_RETURN"
@@ -592,8 +600,9 @@ export default function SalesControlApprovals() {
       return;
     }
     const deviceId = needsExternalCorrectionPayment ? routingDeviceId : undefined;
-    const clearShift = editingThis && type === "SALES_RETURN" && routingUseTreasury ? true : undefined;
-    const cashBucket = editingThis && type === "SALES_CANCEL"
+    const isCancelOrReturn = type === "SALES_CANCEL" || type === "SALES_RETURN";
+    const clearShift = editingThis && isCancelOrReturn && routingUseTreasury ? true : undefined;
+    const cashBucket = editingThis && isCancelOrReturn
       ? routingUseTreasury ? "TREASURY" as const : shiftId != null ? "DRAWER" as const : undefined
       : undefined;
     const cashRouting = shiftId != null || clearShift || referenceOverride !== undefined || deviceId != null || cashBucket != null
@@ -634,7 +643,7 @@ export default function SalesControlApprovals() {
       variant: "danger",
       title: `اعتماد ${SALES_CONTROL_TYPE_LABELS[type]}`,
       description: `سيُنفَّذ الأثر الآن على الفاتورة ${invoiceNumber} داخل معاملة واحدة.${
-        shiftId ? ` النقد يخرج من الدرج #${shiftId}.` : ""
+        cashBucket === "TREASURY" ? " النقد يخرج من خزينة الفرع." : shiftId ? ` النقد يخرج من الدرج #${shiftId}.` : ""
       }${referenceOverride ? ` مرجع جهاز الدفع: ${referenceOverride}.` : ""}${
         referenceOverride === null ? " مسحتَ المرجع المعروض — سيُرفض الاعتماد إن كانت الطريقة بطاقة." : ""
       } لا يمكن للطالب أو منشئ الفاتورة اعتمادها.`,
@@ -1009,7 +1018,7 @@ export default function SalesControlApprovals() {
                 </div>
               )}
               {canReview && (returnNeedsCashRouting || cancelNeedsCashRouting) && !reviewerConflict && (
-                <div className="space-y-1 rounded-md border border-dashed p-3">
+                <div className="space-y-2 rounded-md border border-dashed p-3">
                   <Label htmlFor={`routing-${request.id}`} className="text-xs">
                     مصدر خروج النقد المعتمد
                   </Label>
@@ -1027,22 +1036,49 @@ export default function SalesControlApprovals() {
                     </div>
                   ) : null}
                   {!useTreasuryForThisRequest ? (
-                    <Input
-                      id={`routing-${request.id}`}
-                      dir="ltr"
-                      inputMode="numeric"
-                      className="h-8 w-32 tabular-nums"
-                      placeholder="رقم الوردية"
-                      value={routingFor === Number(request.id) ? routingShiftId : ""}
-                      onChange={(event) => {
-                        beginRouting(Number(request.id));
-                        setRoutingUseTreasury(false);
-                        setRoutingShiftId(event.target.value.replace(/[^\d]/g, ""));
-                      }}
-                    />
-                  ) : null}
+                    (openRefundDrawers.data?.length ?? 0) > 0 ? (
+                      <AppSelect
+                        id={`routing-${request.id}`}
+                        size="sm"
+                        className="text-xs font-bold"
+                        value={routingFor === Number(request.id) ? routingShiftId : ""}
+                        onValueChange={(val) => {
+                          beginRouting(Number(request.id));
+                          setRoutingUseTreasury(false);
+                          setRoutingShiftId(val);
+                        }}
+                      >
+                        <option value="">اختيار ذكي تلقائي (الوردية المقترحة / درج ممول / الخزينة)</option>
+                        {(openRefundDrawers.data ?? []).map((dr) => (
+                          <option key={dr.shiftId} value={String(dr.shiftId)}>
+                            وردية #{dr.shiftId} — {dr.userName}
+                            {dr.isMine ? " (ورديتك)" : ""}
+                            {` · النقد المتاح ${fmt(dr.expectedCash)} د.ع`}
+                          </option>
+                        ))}
+                      </AppSelect>
+                    ) : (
+                      <Input
+                        id={`routing-${request.id}`}
+                        dir="ltr"
+                        inputMode="numeric"
+                        className="h-8 w-44 tabular-nums"
+                        placeholder="رقم الوردية أو تلقائي"
+                        value={routingFor === Number(request.id) ? routingShiftId : ""}
+                        onChange={(event) => {
+                          beginRouting(Number(request.id));
+                          setRoutingUseTreasury(false);
+                          setRoutingShiftId(event.target.value.replace(/[^\d]/g, ""));
+                        }}
+                      />
+                    )
+                  ) : (
+                    <div className="rounded-md border bg-muted/30 px-2.5 py-1.5 text-xs font-medium">
+                      سيُصرف الاسترداد النقدي من خزينة الفرع الإدارية مباشرة.
+                    </div>
+                  )}
                   <p className="text-[11px] text-muted-foreground">
-                    حدّد درجاً مفتوحاً وممولاً، أو اختر خزينة الفرع عند اعتماد إلغاء لا يغطيه درج المراجع. المبلغ والطريقة لا يتغيّران.
+                    حدد وردية مفتوحة وممولة، أو اختر خزينة الفرع، أو اتركه تلقائيا ليختار النظام الوردية المناسبة الممولة ثم الخزينة.
                   </p>
                 </div>
               )}

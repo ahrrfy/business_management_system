@@ -102,6 +102,12 @@ import {
   type ForensicInvoiceScope,
 } from "./forensicTraceService";
 import { loadRefundCaps } from "./refundCaps";
+import {
+  lockInvoiceExtraChargesForReversalTx,
+  reverseInvoiceExtraChargesInTx,
+  type ExtraChargeReturnSelection,
+  type LockedInvoiceExtraChargesState,
+} from "./invoiceExtraChargesReversal";
 
 export type SalesReturnCartInput = {
   invoiceNumber?: string | null;
@@ -120,10 +126,12 @@ export type SalesReturnCartInput = {
     quantity: number;
     unitPrice: string;
   }>;
+  extraChargeLines?: ExtraChargeReturnSelection[];
   settlement: {
     method: "CASH" | "CARD" | "STORE_CREDIT" | "CREDIT_OFFSET";
     totalAmount: string;
     shiftId?: number | null;
+    cashBucket?: "DRAWER" | "TREASURY" | null;
     reference?: string | null;
   };
   reason?: string | null;
@@ -695,6 +703,21 @@ export async function executeSalesReturnCartOperation(
           (input.disposition === "RESTOCK"
             ? "مرتجع مبيعات — إعادة للرف"
             : "مرتجع مبيعات — إتلاف وتسجيل خسارة");
+        const hasExtraChargeLines = Boolean(
+          input.extraChargeLines && input.extraChargeLines.length > 0,
+        );
+        if (hasExtraChargeLines && !input.invoiceNumber?.trim()) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: "تعذر إرجاع الأجور الإضافية بدون فاتورة",
+              why: "بنود الأجور الإضافية مرتبطة بفاتورة محددة ولا تُرجع في المرتجع العابر بلا فاتورة",
+              doThis: "أدخل رقم الفاتورة الأصلية ثم نفّذ المرتجع",
+            }),
+          });
+        }
+        let lockedCartExtraCharges: LockedInvoiceExtraChargesState | null = null;
+        let selectedCartExtraValue = money(0);
         const returnTotalDec = new Decimal(input.settlement.totalAmount);
         if (returnTotalDec.lte(0)) {
           throw new TRPCError({
@@ -963,6 +986,7 @@ export async function executeSalesReturnCartOperation(
         let matchedSourcePaid = money(0);
         let matchedDebtAndCustodyCap = money(0);
         let matchedActualPayout = money(0);
+        let matchedActualDebtOffset = money(0);
         let useInvoiceReturnCore = false;
         let coreLines: Array<{ invoiceItemId: number; baseQuantity: number }> =
           [];
@@ -1195,7 +1219,60 @@ export async function executeSalesReturnCartOperation(
             }
           }
 
-          if (isDeadInvoice(found.status)) {
+          lockedCartExtraCharges =
+            hasExtraChargeLines || found.status === "RETURNED"
+              ? await lockInvoiceExtraChargesForReversalTx(tx, Number(found.id))
+              : null;
+          if (hasExtraChargeLines && lockedCartExtraCharges) {
+            const lineById = new Map(
+              lockedCartExtraCharges.summary.lines.map((l) => [l.chargeId, l]),
+            );
+            const seenIds = new Set<number>();
+            for (const sel of input.extraChargeLines!) {
+              if (seenIds.has(Number(sel.chargeId))) {
+                throw new TRPCError({
+                  code: "BAD_REQUEST",
+                  message: appErrorMessage({
+                    what: "تعذر تنفيذ المرتجع",
+                    why: `الأجر الإضافي #${sel.chargeId} مكرر في السلة`,
+                    doThis: "احذف التكرار ثم أعد المحاولة",
+                  }),
+                });
+              }
+              seenIds.add(Number(sel.chargeId));
+              const line = lineById.get(Number(sel.chargeId));
+              if (!line || money(line.remainingAmount).lte(0)) {
+                throw new TRPCError({
+                  code: "BAD_REQUEST",
+                  message: appErrorMessage({
+                    what: "بند الأجر الإضافي غير صالح للإرجاع",
+                    why: `الأجر الإضافي #${sel.chargeId} غير مرتبط بالفاتورة أو سبق إرجاعه`,
+                    doThis: "حدّث الفاتورة وأعد المحاولة",
+                  }),
+                });
+              }
+              const maxRem = round2(money(line.remainingAmount));
+              const amt =
+                sel.amount != null ? round2(money(sel.amount)) : maxRem;
+              if (amt.lte(0) || amt.gt(maxRem)) {
+                throw new TRPCError({
+                  code: "BAD_REQUEST",
+                  message: appErrorMessage({
+                    what: "مبلغ الأجر الإضافي يتجاوز المتبقي",
+                    why: `المطلوب (${amt.toFixed(2)} د.ع) يتجاوز المتبقي (${maxRem.toFixed(2)} د.ع)`,
+                    doThis: `أدخل مبلغاً لا يتجاوز ${maxRem.toFixed(2)} د.ع`,
+                  }),
+                });
+              }
+              selectedCartExtraValue = round2(selectedCartExtraValue.plus(amt));
+            }
+          }
+          const allowExtraOnlyOnReturned =
+            found.status === "RETURNED" &&
+            hasExtraChargeLines &&
+            input.items.length === 0 &&
+            Boolean(lockedCartExtraCharges?.summary.hasRemaining);
+          if (isDeadInvoice(found.status) && !allowExtraOnlyOnReturned) {
             throw new TRPCError({
               code: "BAD_REQUEST",
               message: appErrorMessage({
@@ -1275,12 +1352,23 @@ export async function executeSalesReturnCartOperation(
             operationLabel: "إرجاع الفاتورة كلياً أو جزئياً",
           });
 
-          const paidAmount = money(matchedInvoice.paidAmount ?? "0");
-          const remainingUnpaidAmount = Decimal.max(
-            0,
-            money(matchedInvoice.total)
-              .minus(money(matchedInvoice.returnedTotal ?? "0"))
-              .minus(paidAmount),
+          const goodsPaidAmount = money(matchedInvoice.paidAmount ?? "0");
+          const extraPaidNet =
+            hasExtraChargeLines && lockedCartExtraCharges
+              ? money(lockedCartExtraCharges.summary.netPaidRemaining)
+              : money(0);
+          const extraUnpaidNet =
+            hasExtraChargeLines && lockedCartExtraCharges
+              ? money(lockedCartExtraCharges.summary.unpaidRemaining)
+              : money(0);
+          const paidAmount = round2(goodsPaidAmount.plus(extraPaidNet));
+          const remainingUnpaidAmount = round2(
+            Decimal.max(
+              0,
+              money(matchedInvoice.total)
+                .minus(money(matchedInvoice.returnedTotal ?? "0"))
+                .minus(goodsPaidAmount),
+            ).plus(extraUnpaidNet),
           );
           const unremittedDeliveryCustody = matchedDeliveryPreview
             ? (
@@ -1297,18 +1385,72 @@ export async function executeSalesReturnCartOperation(
           const lockedRefundCaps = await loadRefundCaps(
             tx,
             Number(matchedInvoice.id),
-            { lock: true },
+            { lock: true, includeExtraCharges: hasExtraChargeLines },
           );
           matchedSourcePaid = Decimal.max(
             paidAmount,
             lockedRefundCaps.pool,
             unremittedDeliveryCustody,
           );
-          const debtOffsetPortionDec =
+          let debtOffsetPortionDec = money(0);
+          if (
             input.settlement.method === "CASH" ||
             input.settlement.method === "CARD"
+          ) {
+            if (hasExtraChargeLines && lockedCartExtraCharges) {
+              const goodsReturnPortion = Decimal.max(
+                0,
+                returnTotalDec.minus(selectedCartExtraValue),
+              );
+              const goodsUnremittedCustody = Decimal.max(
+                0,
+                unremittedDeliveryCustody.minus(
+                  money(
+                    lockedCartExtraCharges.summary.unremittedCourierRemaining ??
+                      "0",
+                  ),
+                ),
+              );
+              const goodsUnpaidAndCustodyCap = round2(
+                Decimal.max(
+                  0,
+                  money(matchedInvoice.total)
+                    .minus(money(matchedInvoice.returnedTotal ?? "0"))
+                    .minus(goodsPaidAmount),
+                ).plus(goodsUnremittedCustody),
+              );
+              const extraById = new Map(
+                lockedCartExtraCharges.summary.lines.map((l) => [l.chargeId, l]),
+              );
+              let selectedExtraUnpaidAndCustody = money(0);
+              for (const sel of input.extraChargeLines ?? []) {
+                const line = extraById.get(Number(sel.chargeId));
+                if (!line) continue;
+                const selAmt =
+                  sel.amount != null ? money(sel.amount) : money(line.remainingAmount);
+                const lineNonCashCap = money(line.unpaidRemaining).plus(
+                  money(line.unremittedCourierRemaining),
+                );
+                selectedExtraUnpaidAndCustody = selectedExtraUnpaidAndCustody.plus(
+                  Decimal.min(selAmt, lineNonCashCap),
+                );
+              }
+              debtOffsetPortionDec = round2(
+                Decimal.min(goodsReturnPortion, goodsUnpaidAndCustodyCap).plus(
+                  selectedExtraUnpaidAndCustody,
+                ),
+              );
+            } else {
+              debtOffsetPortionDec = Decimal.min(
+                returnTotalDec,
+                maxCreditOffsetAmount,
+              );
+            }
+          }
+          matchedActualDebtOffset =
+            input.settlement.method === "CREDIT_OFFSET"
               ? Decimal.min(returnTotalDec, maxCreditOffsetAmount)
-              : money(0);
+              : debtOffsetPortionDec;
           const actualRefundPayoutDec =
             input.settlement.method === "CASH" ||
             input.settlement.method === "CARD"
@@ -1473,7 +1615,8 @@ export async function executeSalesReturnCartOperation(
                 Number(matchedInvoice.createdBy) === Number(actor.id),
               cashSourceReady:
                 input.settlement.method !== "CASH" ||
-                effectiveShiftId != null,
+                (input.settlement.cashBucket !== "TREASURY" &&
+                  effectiveShiftId != null),
               sameOpenShift:
                 input.settlement.method !== "CASH" ||
                 (effectiveShiftId != null &&
@@ -1517,11 +1660,18 @@ export async function executeSalesReturnCartOperation(
             }
           }
 
-          const remainingInvoiceTotal = Decimal.max(
+          const goodsRemainingInvoiceTotal = Decimal.max(
             0,
             money(matchedInvoice.total).minus(
               money(matchedInvoice.returnedTotal ?? "0"),
             ),
+          );
+          const extraRemainingForCart =
+            hasExtraChargeLines && lockedCartExtraCharges
+              ? money(lockedCartExtraCharges.summary.remainingTotal)
+              : money(0);
+          const remainingInvoiceTotal = round2(
+            goodsRemainingInvoiceTotal.plus(extraRemainingForCart),
           );
           if (remainingInvoiceTotal.lte(0)) {
             throw new TRPCError({
@@ -1769,20 +1919,25 @@ export async function executeSalesReturnCartOperation(
               expectedInvoiceReturnTotal.plus(matchedLineTotal);
           }
 
-          const isFullSelection = invoiceItemRows.every(
-            (item) =>
-              (accumulatedReturnedByItemId.get(Number(item.id)) ??
-                quantityNumber(item.returnedBaseQuantity ?? 0)) >=
-              quantityNumber(item.baseQuantity ?? 0),
-          );
+          const isFullSelection =
+            input.items.length > 0 &&
+            invoiceItemRows.every(
+              (item) =>
+                (accumulatedReturnedByItemId.get(Number(item.id)) ??
+                  quantityNumber(item.returnedBaseQuantity ?? 0)) >=
+                quantityNumber(item.baseQuantity ?? 0),
+            );
           const itemExpectedTotal = round2(expectedInvoiceReturnTotal);
-          const roundedExpectedInvoiceReturnTotal = isFullSelection
+          const goodsExpectedTotal = isFullSelection
             ? round2(
                 money(matchedInvoice.total).minus(
                   money(matchedInvoice.returnedTotal ?? "0"),
                 ),
               )
             : itemExpectedTotal;
+          const roundedExpectedInvoiceReturnTotal = round2(
+            goodsExpectedTotal.plus(selectedCartExtraValue),
+          );
           if (!round2(returnTotalDec).eq(roundedExpectedInvoiceReturnTotal)) {
             throw new TRPCError({
               code: "BAD_REQUEST",
@@ -1805,8 +1960,11 @@ export async function executeSalesReturnCartOperation(
             }))
             .filter((line) => line.baseQuantity > 0);
           useInvoiceReturnCore =
+            ((hasExtraChargeLines ||
+              input.settlement.cashBucket === "TREASURY") &&
+              input.settlement.method !== "STORE_CREDIT") ||
             (isFullSelection &&
-              !roundedExpectedInvoiceReturnTotal.eq(itemExpectedTotal)) ||
+              !goodsExpectedTotal.eq(itemExpectedTotal)) ||
             (input.settlement.method === "CREDIT_OFFSET" &&
               matchedInvoice.customerId == null);
         }
@@ -1828,7 +1986,11 @@ export async function executeSalesReturnCartOperation(
               ? {
                   amount: matchedActualPayout.toFixed(2),
                   method: input.settlement.method as "CASH" | "CARD",
-                  shiftId: input.settlement.shiftId ?? null,
+                  shiftId:
+                    input.settlement.cashBucket === "TREASURY"
+                      ? null
+                      : (input.settlement.shiftId ?? null),
+                  cashBucket: input.settlement.cashBucket ?? null,
                   reference: input.settlement.reference ?? null,
                 }
               : undefined;
@@ -1837,6 +1999,9 @@ export async function executeSalesReturnCartOperation(
             {
               invoiceId: Number(matchedInvoice.id),
               lines: coreLines,
+              ...(hasExtraChargeLines
+                ? { extraChargeLines: input.extraChargeLines }
+                : {}),
               restock: input.disposition === "RESTOCK",
               operatorReason: coreReason,
               ...(matchedInvoice.customerId == null
@@ -1847,7 +2012,11 @@ export async function executeSalesReturnCartOperation(
                       method: cashOrCard
                         ? (input.settlement.method as "CASH" | "CARD")
                         : ("CASH" as const),
-                      shiftId: input.settlement.shiftId ?? null,
+                      shiftId:
+                        input.settlement.cashBucket === "TREASURY"
+                          ? null
+                          : (input.settlement.shiftId ?? null),
+                      cashBucket: input.settlement.cashBucket ?? null,
                       reference: input.settlement.reference ?? null,
                       reason: coreReason,
                       disposition: input.disposition,
@@ -1865,7 +2034,7 @@ export async function executeSalesReturnCartOperation(
                 directLimitsApply && matchedSourcePaid.isZero(),
             },
           );
-          const [entry] = await tx
+          let [entry] = await tx
             .select({ id: accountingEntries.id })
             .from(accountingEntries)
             .where(
@@ -1877,6 +2046,14 @@ export async function executeSalesReturnCartOperation(
             )
             .orderBy(desc(accountingEntries.id))
             .limit(1);
+          if (!entry && coreLines.length === 0 && hasExtraChargeLines) {
+            [entry] = await tx
+              .select({ id: accountingEntries.id })
+              .from(accountingEntries)
+              .where(eq(accountingEntries.invoiceId, matchedInvoice.id))
+              .orderBy(desc(accountingEntries.id))
+              .limit(1);
+          }
           if (!entry) {
             throw new TRPCError({
               code: "INTERNAL_SERVER_ERROR",
@@ -3100,7 +3277,7 @@ export async function executeSalesReturnCartOperation(
           ? (matchedInvoice ? matchedActualPayout : returnTotalDec).toFixed(2)
           : "0.00";
         const debtOffsetAmount = matchedInvoice
-          ? Decimal.min(returnTotalDec, matchedDebtAndCustodyCap).toFixed(2)
+          ? matchedActualDebtOffset.toFixed(2)
           : "0.00";
 
         if (
@@ -3133,6 +3310,31 @@ export async function executeSalesReturnCartOperation(
             disposition: input.disposition,
           },
         });
+
+        if (
+          !useInvoiceReturnCore &&
+          hasExtraChargeLines &&
+          lockedCartExtraCharges &&
+          matchedInvoice
+        ) {
+          // STORE_CREDIT path with extra charges: retire/reverse the extra charges without cash drawer payout
+          await reverseInvoiceExtraChargesInTx(tx, {
+            invoiceId: Number(matchedInvoice.id),
+            invoiceNumber: matchedInvoice.invoiceNumber,
+            locked: lockedCartExtraCharges,
+            selections: input.extraChargeLines,
+            refundMethod: "NONE",
+            cashSource: null,
+            allowCourierCustodyRelease: Boolean(matchedDeliveryPreview),
+            reason: `${returnReason} [${returnNumber}]`,
+            requestKeyPrefix: `CART-SC-EXTRA:${returnNumber}`,
+            actor: {
+              userId: actor.id,
+              branchId: actorBranchId,
+              role: actor.role,
+            },
+          });
+        }
 
         if (clientRequestId) {
           await recordIdempotencyKey(

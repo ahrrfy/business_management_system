@@ -30,6 +30,7 @@ export function useReturnComposerSubmission(
     usesTreasury,
     refundD,
     selectedLines,
+    selectedExtraChargeLines,
     approve,
     create,
     noRefundNeeded,
@@ -51,7 +52,12 @@ export function useReturnComposerSubmission(
         ? {
             amount: round2(refundD).toFixed(2),
             method,
-            ...(method === "CASH" && shiftId != null ? { shiftId } : {}),
+            ...(method === "CASH"
+              ? {
+                  cashBucket: usesTreasury ? ("TREASURY" as const) : ("DRAWER" as const),
+                  ...(!usesTreasury && shiftId != null ? { shiftId } : {}),
+                }
+              : {}),
             ...(method === "CARD" && cardReference.trim()
               ? { reference: cardReference.trim() }
               : {}),
@@ -62,8 +68,11 @@ export function useReturnComposerSubmission(
           kind: "IMMEDIATE_REFUND" as const,
           method,
           amount: round2(refundD).toFixed(2),
-          ...(method === "CASH" && shiftId != null && !noRefundNeeded
-            ? { shiftId }
+          ...(method === "CASH" && !noRefundNeeded
+            ? {
+                cashBucket: usesTreasury ? ("TREASURY" as const) : ("DRAWER" as const),
+                ...(!usesTreasury && shiftId != null ? { shiftId } : {}),
+              }
             : {}),
           ...(method === "CARD" && refundD.gt(0) && cardReference.trim()
             ? { reference: cardReference.trim() }
@@ -102,7 +111,19 @@ export function useReturnComposerSubmission(
           )}`
         : `${formatQuantity(line.baseQuantity)} وحدة`;
     });
-    const scope = `${selectedLines.length === 1 ? "صنفٌ واحد" : `${selectedLines.length} أصناف`} (${quantities.join("، ")})`;
+    const extraSummaries = selectedExtraChargeLines.map(
+      (ch) => `أجر إضافي (${ch.description}): ${fmt(ch.amount)} د.ع`,
+    );
+    const scopeParts: string[] = [];
+    if (selectedLines.length > 0) {
+      scopeParts.push(
+        `${selectedLines.length === 1 ? "صنف واحد" : `${selectedLines.length} أصناف`} (${quantities.join("، ")})`,
+      );
+    }
+    if (extraSummaries.length > 0) {
+      scopeParts.push(extraSummaries.join("، "));
+    }
+    const scope = scopeParts.join(" + ");
 
     /**
      * ⭐ حوارُ التأكيد يقول الحقيقة (تدقيق ١/٩/٢٦ — بلاغ «المرتجع وهميّ»).
@@ -133,9 +154,18 @@ export function useReturnComposerSubmission(
     )
       return;
 
+    const extraPayload =
+      selectedExtraChargeLines.length > 0
+        ? selectedExtraChargeLines.map((ch) => ({
+            chargeId: ch.chargeId,
+            amount: ch.amount,
+          }))
+        : undefined;
+
     if (approvingRequestId) {
       approve.mutate({
         requestId: approvingRequestId,
+        ...(extraPayload ? { extraChargeLines: extraPayload } : {}),
         refund,
         resolution,
         ...(!isWalkIn ? { restock } : {}),
@@ -146,6 +176,7 @@ export function useReturnComposerSubmission(
     create.mutate({
       invoiceId: inv.id,
       lines: selectedLines,
+      ...(extraPayload ? { extraChargeLines: extraPayload } : {}),
       refund,
       resolution,
       ...(!isWalkIn ? { restock } : {}),

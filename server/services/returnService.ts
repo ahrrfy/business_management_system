@@ -124,6 +124,12 @@ import {
   isSurfacedRefundMethod,
   loadRefundCaps,
 } from "./returns/refundCaps";
+import {
+  lockInvoiceExtraChargesForReversalTx,
+  resolveSmartManagerCashSourceTx,
+  reverseInvoiceExtraChargesInTx,
+  type ExtraChargeReturnSelection,
+} from "./returns/invoiceExtraChargesReversal";
 import { withTx, type Actor } from "./tx";
 import { loadCurrentOperationalAuthorityTx } from "./authorization/currentOperationalAuthority";
 import { reverseInvoiceSaleInTx } from "./reversal/invoiceReversal"; // ق٧: المرتجعُ الكامل يمرّ بمحرّك العكس
@@ -193,6 +199,7 @@ export interface WalkInReturnResolution {
   method: PaymentMethod;
   amount: string;
   shiftId?: number | null;
+  cashBucket?: "DRAWER" | "TREASURY" | null;
   reference?: string | null;
   reason: string;
   disposition: ReturnDisposition;
@@ -205,11 +212,14 @@ export interface ReturnLineInput {
 export interface ReturnSaleInput {
   invoiceId: number;
   lines: ReturnLineInput[];
+  /** بنود الأجور الإضافية المطلوب إرجاعها وعكسها ذرّياً مع الفاتورة. */
+  extraChargeLines?: ExtraChargeReturnSelection[];
   /** `reference` = مرجع عملية جهاز الدفع، إلزاميّ للردّ بالبطاقة (إثباتٌ لا إقفال). */
   refund?: {
     amount: string;
     method: PaymentMethod;
     shiftId?: number | null;
+    cashBucket?: "DRAWER" | "TREASURY" | null;
     reference?: string | null;
   } | null;
   /** إلزاميّ فقط حين لا تملك الفاتورة customerId؛ النطاق الحالي ردّ CASH فوري كامل. */
@@ -484,11 +494,15 @@ export async function returnSaleInTx(
 ) {
   // `refund` يبقى عقد العملاء المسجّلين كما هو. أمّا العابر فـresolution هو مصدر الحقيقة
   // ويُحوَّل داخلياً إلى نفس مسار الإيصال/القيد، فلا ننشئ سكّة مالية ثانية.
+  const hasExtraChargeLines = Boolean(
+    input.extraChargeLines && input.extraChargeLines.length > 0,
+  );
   const refund = input.resolution
     ? {
         amount: input.resolution.amount,
         method: input.resolution.method,
         shiftId: input.resolution.shiftId ?? null,
+        cashBucket: input.resolution.cashBucket ?? null,
         reference: input.resolution.reference ?? null,
       }
     : input.refund;
@@ -637,7 +651,7 @@ export async function returnSaleInTx(
       const fullyReturnedReplay = replayResult?.fullyReturned ?? fullyReturnedReplayFallback;
       // يجب أن يكون التراكمي على الفاتورة شاملاً قيمة هذا المرتجع (وإلا فبصمة الكيان مختلفة).
       const cumulativeReturned = money(replayInv.returnedTotal ?? "0");
-      if (cumulativeReturned.lt(replayOperationTotal)) {
+      if (!hasExtraChargeLines && cumulativeReturned.lt(replayOperationTotal)) {
         throw new TRPCError({
           code: "CONFLICT",
           message: appErrorMessage({
@@ -796,80 +810,100 @@ export async function returnSaleInTx(
     const branchForRefund = Number(invPreview.branchId);
     const isNonManagerCashier =
       actor.role !== "admin" && actor.role !== "manager";
-    let explicitShiftId = cashRefund.shiftId ?? null;
-    if (explicitShiftId == null && isNonManagerCashier) {
-      const callerOpenShifts = await tx
-        .select({ id: shifts.id })
-        .from(shifts)
-        .where(
-          and(
-            eq(shifts.branchId, branchForRefund),
-            eq(shifts.userId, actor.userId),
-            eq(shifts.status, "OPEN"),
-          ),
-        );
-      if (callerOpenShifts.length === 1) {
-        explicitShiftId = Number(callerOpenShifts[0].id);
-      } else if (callerOpenShifts.length > 1) {
-        throw new TRPCError({
-          code: "PRECONDITION_FAILED",
-          message: appErrorMessage({
-            what: "تعدّد أدراج الكاشير المفتوحة",
-            why: `لديك أكثر من وردية مفتوحة في هذا الفرع (${callerOpenShifts.length}) — حدّد درج الوردية المستهدف للاسترداد صراحةً`,
-            doThis:
-              "اختر الوردية التي سيخرج منها النقد فعلياً قبل تأكيد المرتجع",
-          }),
-        });
-      }
-    }
-    const openShiftCount =
-      explicitShiftId != null
-        ? 1
-        : (
-            await tx
-              .select({ id: shifts.id })
-              .from(shifts)
-              .where(
-                and(
-                  eq(shifts.branchId, branchForRefund),
-                  eq(shifts.status, "OPEN"),
-                ),
-              )
-          ).length;
-    if (explicitShiftId != null || openShiftCount > 0) {
-      const resolved = await resolveBranchCashShiftTx(
-        tx,
-        branchForRefund,
-        explicitShiftId,
-      );
-      if (isNonManagerCashier && resolved.userId !== actor.userId) {
+    if (cashRefund.cashBucket === "TREASURY") {
+      if (isNonManagerCashier) {
         throw new TRPCError({
           code: "FORBIDDEN",
           message: appErrorMessage({
-            what: "تعذّر صرف الاسترداد النقدي من درج وردية أخرى",
-            why: "كاشير الصرف مقيّد بدرج ورديته المفتوحة ولا يمكنه صرف النقد من درج كاشير آخر",
-            doThis:
-              "اختر درج ورديتك المفتوحة الخاصة بك لصرف الاسترداد النقدي",
+            what: "تعذّر صرف الاسترداد النقدي من خزينة الفرع",
+            why: "الصرف المباشر من الخزينة الإدارية محصور بالمدير أو الأدمن",
+            doThis: "اختر درج ورديتك المفتوحة أو أرسل طلب المرتجع لاعتماد المدير",
           }),
         });
       }
+      assertTreasuryOutException("SALE_RETURN_COMPENSATION");
       prelockedRefundSource = {
-        shiftId: resolved.shiftId,
-        cashBucket: "DRAWER",
+        shiftId: null,
+        cashBucket: "TREASURY",
       };
     } else {
-      // بلا ورديةٍ مفتوحة: `shiftIdForCashTx` يقرّر بالدور — خزينةٌ للإداريّ، ورفضٌ للكاشير.
-      const routed = await shiftIdForCashTx(
-        tx,
-        {
-          userId: actor.userId,
+      let explicitShiftId = cashRefund.shiftId ?? null;
+      if (explicitShiftId == null && isNonManagerCashier) {
+        const callerOpenShifts = await tx
+          .select({ id: shifts.id })
+          .from(shifts)
+          .where(
+            and(
+              eq(shifts.branchId, branchForRefund),
+              eq(shifts.userId, actor.userId),
+              eq(shifts.status, "OPEN"),
+            ),
+          );
+        if (callerOpenShifts.length === 1) {
+          explicitShiftId = Number(callerOpenShifts[0].id);
+        } else if (callerOpenShifts.length > 1) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: appErrorMessage({
+              what: "تعدّد أدراج الكاشير المفتوحة",
+              why: `لديك أكثر من وردية مفتوحة في هذا الفرع (${callerOpenShifts.length}) — حدّد درج الوردية المستهدف للاسترداد صراحةً`,
+              doThis:
+                "اختر الوردية التي سيخرج منها النقد فعلياً قبل تأكيد المرتجع",
+            }),
+          });
+        }
+      }
+      if (explicitShiftId != null) {
+        const resolved = await resolveBranchCashShiftTx(
+          tx,
+          branchForRefund,
+          explicitShiftId,
+        );
+        if (isNonManagerCashier && resolved.userId !== actor.userId) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: appErrorMessage({
+              what: "تعذّر صرف الاسترداد النقدي من درج وردية أخرى",
+              why: "كاشير الصرف مقيّد بدرج ورديته المفتوحة ولا يمكنه صرف النقد من درج كاشير آخر",
+              doThis:
+                "اختر درج ورديتك المفتوحة الخاصة بك لصرف الاسترداد النقدي",
+            }),
+          });
+        }
+        prelockedRefundSource = {
+          shiftId: resolved.shiftId,
+          cashBucket: "DRAWER",
+        };
+      } else if (!isNonManagerCashier) {
+        const previewCapsForShift = await loadRefundCaps(tx, input.invoiceId, {
+          includeExtraCharges: hasExtraChargeLines,
+        });
+        const smart = await resolveSmartManagerCashSourceTx(tx, {
           branchId: branchForRefund,
-          role: isNonManagerCashier ? "cashier" : actor.role,
-        },
-        branchForRefund,
-        "استرداد مرتجع البيع نقداً",
-      );
-      prelockedRefundSource = routed;
+          actorUserId: actor.userId,
+          neededAmount: money(cashRefund.amount),
+          preferredShiftIds: previewCapsForShift.cashReceiptShiftIds,
+        });
+        if (smart.cashBucket === "TREASURY") {
+          assertTreasuryOutException("SALE_RETURN_COMPENSATION");
+        }
+        prelockedRefundSource = {
+          shiftId: smart.shiftId,
+          cashBucket: smart.cashBucket,
+        };
+      } else {
+        const routed = await shiftIdForCashTx(
+          tx,
+          {
+            userId: actor.userId,
+            branchId: branchForRefund,
+            role: "cashier",
+          },
+          branchForRefund,
+          "استرداد مرتجع البيع نقداً",
+        );
+        prelockedRefundSource = routed;
+      }
     }
     await lockCashSourceForUpdate(tx, {
       branchId: branchForRefund,
@@ -1125,7 +1159,60 @@ export async function returnSaleInTx(
   // المُستبدَلة كانت محجوبةً **بالمصادفة** لا بالتصميم: التصحيح يعكس كل الأسطر فيصير المتبقّي
   // صفراً، فيسقط الطلب برسالة «كمية الإرجاع تتجاوز المتبقّي للبند ####» — رحلةٌ تنتهي بخطأ
   // تقنيّ غامض بدل توجيهٍ صريح. ولو أُضيف بندٌ بعد التصحيح لتغيّر الحساب وسقط الدفاع.
-  if (isDeadInvoice(inv)) {
+  const lockedExtraCharges =
+    hasExtraChargeLines || inv.status === "RETURNED"
+      ? await lockInvoiceExtraChargesForReversalTx(tx, input.invoiceId)
+      : null;
+  let selectedExtraValue = money(0);
+  if (hasExtraChargeLines && lockedExtraCharges) {
+    const lineById = new Map(
+      lockedExtraCharges.summary.lines.map((l) => [l.chargeId, l]),
+    );
+    const seenChargeIds = new Set<number>();
+    for (const sel of input.extraChargeLines!) {
+      if (seenChargeIds.has(Number(sel.chargeId))) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "تعذّر تسجيل المرتجع",
+            why: `الأجر الإضافي رقم #${sel.chargeId} مكرّر أكثر من مرّة في طلب المرتجع`,
+            doThis: "احذف التكرار ثم أعد المحاولة",
+          }),
+        });
+      }
+      seenChargeIds.add(Number(sel.chargeId));
+      const line = lineById.get(Number(sel.chargeId));
+      if (!line || money(line.remainingAmount).lte(0)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "بند الأجر الإضافي غير قابل للإرجاع",
+            why: `الأجر الإضافي رقم #${sel.chargeId} غير مرتبط بهذه الفاتورة أو سبق إرجاعه بالكامل`,
+            doThis: "حدّث بيانات الفاتورة وأعد المحاولة",
+          }),
+        });
+      }
+      const maxRem = round2(money(line.remainingAmount));
+      const amt = sel.amount != null ? round2(money(sel.amount)) : maxRem;
+      if (amt.lte(0) || amt.gt(maxRem)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "مبلغ إرجاع الأجر الإضافي غير صالح",
+            why: `المبلغ المطلوب (${amt.toFixed(2)} د.ع) للبند «${line.description}» يتجاوز المتبقي (${maxRem.toFixed(2)} د.ع)`,
+            doThis: `أدخل مبلغاً لا يتجاوز ${maxRem.toFixed(2)} د.ع`,
+          }),
+        });
+      }
+      selectedExtraValue = round2(selectedExtraValue.plus(amt));
+    }
+  }
+  const allowExtraOnlyOnReturnedInvoice =
+    inv.status === "RETURNED" &&
+    hasExtraChargeLines &&
+    input.lines.length === 0 &&
+    Boolean(lockedExtraCharges?.summary.hasRemaining);
+  if (isDeadInvoice(inv) && !allowExtraOnlyOnReturnedInvoice) {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message:
@@ -1173,7 +1260,10 @@ export async function returnSaleInTx(
   // locks. A collection that arrived after the initial decision must not turn
   // an unpaid cancellation into an unreviewed customer credit.
   if (options.requireUnpaidSource) {
-    const caps = await loadRefundCaps(tx, input.invoiceId, { lock: true });
+    const caps = await loadRefundCaps(tx, input.invoiceId, {
+      lock: true,
+      includeExtraCharges: hasExtraChargeLines,
+    });
     if (Decimal.max(money(inv.paidAmount), caps.pool, caps.unremittedDeliveryCustody).gt(0)) {
       throw new OperationalApprovalRequiredError({
         result: "APPROVAL_REQUIRED",
@@ -1362,7 +1452,7 @@ export async function returnSaleInTx(
     ? input.resolution.disposition === "RESTOCK"
     : input.restock !== false;
   const restock = inv.sourceType === "WORKORDER" ? false : requestedRestock;
-  if (!input.lines.length) {
+  if (!input.lines.length && !hasExtraChargeLines) {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: appErrorMessage({
@@ -1512,20 +1602,26 @@ export async function returnSaleInTx(
       });
     }
     const refundMethod = refund?.method;
+    const combinedReturnDocValue = round2(
+      returnedTotalForRefund.plus(selectedExtraValue),
+    );
     let refundCap = new Decimal(0);
     let refundableStorePool = money(0);
     if (refundMethod) {
       // `lock: true` إلزاميّ هنا: current read بعد قفل المصدر — لا نعتمد لقطةً قد يستهلكها
       // استردادٌ متزامنٌ على الفاتورة نفسها بين القراءة والكتابة.
-      const caps = await loadRefundCaps(tx, input.invoiceId, { lock: true });
+      const caps = await loadRefundCaps(tx, input.invoiceId, {
+        lock: true,
+        includeExtraCharges: hasExtraChargeLines,
+      });
       refundableStorePool = caps.pool;
       refundCap = effectiveRefundCap(
         caps,
         refundMethod,
-        returnedTotalForRefund,
+        combinedReturnDocValue,
       );
       if (options.componentRefunds)
-        refundCap = Decimal.min(caps.pool, returnedTotalForRefund);
+        refundCap = Decimal.min(caps.pool, combinedReturnDocValue);
       if (
         !options.componentRefunds &&
         inv.paymentMethod === "MIXED" &&
@@ -1536,19 +1632,61 @@ export async function returnSaleInTx(
           caps.netByMethod.get(refundMethod) ?? money(0),
         );
       }
+      if (
+        refundMethod === "CASH" &&
+        requestedRefund.gt(0) &&
+        prelockedRefundSource != null
+      ) {
+        if (prelockedRefundSource.cashBucket === "TREASURY") {
+          assertTreasuryOutException("SALE_RETURN_COMPENSATION");
+        }
+        await assertCashOutAvailable(tx, {
+          branchId: Number(inv.branchId),
+          cashBucket: prelockedRefundSource.cashBucket,
+          shiftId: prelockedRefundSource.shiftId,
+          amount: requestedRefund,
+          operation: "استرداد مرتجع البيع نقداً",
+        });
+      }
+      if (
+        refundMethod === "CARD" &&
+        requestedRefund.gt(0) &&
+        !(refund?.reference?.trim())
+      ) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "تعذّر تسجيل استرداد المرتجع على البطاقة",
+            why: `مرجع العملية من جهاز الدفع لم يصل، وهو الأثر الوحيد الذي يربط ${requestedRefund.toFixed(2)} د.ع خرجت من حسابنا البنكيّ بمستندها`,
+            doThis:
+              "نفّذ الاسترداد على جهاز الدفع أوّلاً، ثمّ أدخِل رقم العملية أو كود الموافقة المطبوع على قسيمة الجهاز في حقل المرجع",
+          }),
+        });
+      }
     }
+    const extraTotalForWalkIn = hasExtraChargeLines && lockedExtraCharges
+      ? money(lockedExtraCharges.summary.total)
+      : money(0);
+    const extraPaidForWalkIn = hasExtraChargeLines && lockedExtraCharges
+      ? money(lockedExtraCharges.summary.paidAmount)
+      : money(0);
+    const extraRefundedForWalkIn = hasExtraChargeLines && lockedExtraCharges
+      ? money(lockedExtraCharges.summary.refundedTotal)
+      : money(0);
     // ⭐ الزبون العابر: الرد يساوي فقط ما صار زائداً من المال المقبوض بعد المرتجع.
     // فاتورة COD غير المدفوعة = صفر، والإلغاء الكامل بعد عربون = العربون فقط.
     const requiredWalkInRefund = refundDueAfterReturn(
       {
-        total: inv.total,
-        // عند التوصيل غير المورّد يشمل `invoice.paidAmount` عهدةً في يد المندوب؛
-      // الردّ من المتجر يُحسب من الوعاء الذي دخل المتجر فعلاً فقط.
-      paidAmount: isUnremittedDelivery
-        ? refundableStorePool.toString()
-        : inv.paidAmount,
-      returnedTotal: inv.returnedTotal,
-    }, returnedTotalForRefund.toString());
+        total: round2(money(inv.total).plus(extraTotalForWalkIn)).toFixed(2),
+        paidAmount: isUnremittedDelivery
+          ? refundableStorePool.toString()
+          : round2(money(inv.paidAmount).plus(extraPaidForWalkIn)).toFixed(2),
+        returnedTotal: round2(
+          money(inv.returnedTotal ?? "0").plus(extraRefundedForWalkIn),
+        ).toFixed(2),
+      },
+      combinedReturnDocValue.toString(),
+    );
     if (
       isWalkInReturn &&
       !requestedRefund.eq(requiredWalkInRefund)
@@ -1569,9 +1707,7 @@ export async function returnSaleInTx(
         refundMethod === "CASH"
           ? "الأقل من قيمة المرتجع والمتبقّي من المقبوض على الفاتورة بكل الطرق"
           : "الأقل من قيمة المرتجع والمقبوض بهذه الطريقة والمتبقّي من المقبوض إجمالاً";
-      // أيُّ الحدّين قصّ السقف فعلاً؟ مساواتُه لقيمة المرتجع تعني أنّ الحدّ هو المرتجع نفسه،
-      // وإلّا فالحدّ ما تبقّى من مقبوض الفاتورة — وهما مخرجان مختلفان تماماً للموظّف.
-      const cappedByReturnValue = refundCap.eq(returnedTotalForRefund);
+      const cappedByReturnValue = refundCap.eq(combinedReturnDocValue);
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: appErrorMessage({
@@ -1579,8 +1715,8 @@ export async function returnSaleInTx(
           why:
             `المطلوب ردّه بـ${refundMethod ?? "—"} هو ${requestedRefund.toFixed(2)} د.ع، وهو يتجاوز المسموح ${refundCap.toFixed(2)} د.ع بزيادة ${requestedRefund.minus(refundCap).toFixed(2)} د.ع — والمسموح هو ${poolNote}` +
             (cappedByReturnValue
-              ? `، والحدّ هنا قيمة المرتجع نفسها ${returnedTotalForRefund.toFixed(2)} د.ع`
-              : `، والحدّ هنا ما تبقّى من مقبوض الفاتورة لا قيمة المرتجع ${returnedTotalForRefund.toFixed(2)} د.ع`),
+              ? `، والحدّ هنا قيمة المرتجع نفسها ${combinedReturnDocValue.toFixed(2)} د.ع`
+              : `، والحدّ هنا ما تبقّى من مقبوض الفاتورة لا قيمة المرتجع ${combinedReturnDocValue.toFixed(2)} د.ع`),
           doThis: refundCap.isZero()
             ? "لم يبقَ على الفاتورة مقبوضٌ يُردّ (لم تُدفع بعد أو استُرِدّ مقبوضها كلّه سابقاً): سجّل المرتجع بمبلغ استردادٍ صفر ليسقط المبلغ من ذمّة العميل بدل خروج نقدٍ من الدرج"
             : `أنقص مبلغ الاسترداد إلى ${refundCap.toFixed(2)} د.ع أو أقلّ؛ وما زاد عنه يُسوّى على ذمّة العميل لا نقداً من الدرج`,
@@ -1588,6 +1724,131 @@ export async function returnSaleInTx(
       });
     }
     return { refundCap, refundRequest: requestedRefund };
+  }
+
+  async function splitGoodsAndExtraRefundPayoutTx(
+    goodsReturnValue: Decimal,
+    totalRefundRequest: Decimal,
+  ): Promise<{ goodsPayout: Decimal; extraPayout: Decimal }> {
+    if (!hasExtraChargeLines || !lockedExtraCharges || !totalRefundRequest.gt(0)) {
+      return { goodsPayout: totalRefundRequest, extraPayout: money(0) };
+    }
+    const goodsOnlyCaps = await loadRefundCaps(tx, input.invoiceId, { lock: true });
+    const goodsMax = round2(Decimal.min(goodsReturnValue, goodsOnlyCaps.pool));
+    const extraMax = round2(
+      Decimal.min(
+        selectedExtraValue,
+        money(lockedExtraCharges.summary.storePaidRemaining),
+      ),
+    );
+    let goodsPayout = round2(Decimal.min(totalRefundRequest, goodsMax));
+    const extraPayout = round2(
+      Decimal.min(totalRefundRequest.minus(goodsPayout), extraMax),
+    );
+    const remainder = round2(
+      totalRefundRequest.minus(goodsPayout).minus(extraPayout),
+    );
+    if (remainder.gt(0)) {
+      goodsPayout = round2(
+        Decimal.min(goodsMax, goodsPayout.plus(remainder)),
+      );
+    }
+    return { goodsPayout, extraPayout };
+  }
+
+  // ═══ مسار إرجاع الأجور الإضافية وحدها (مثلاً على فاتورة أُرجعت أصنافها سابقاً وبقيت أجورها معلّقة) ═══
+  if (input.lines.length === 0 && hasExtraChargeLines && lockedExtraCharges) {
+    const { refundRequest: extraOnlyRefundReq } = await validateRefundAgainstCaps(
+      money(0),
+    );
+    const extraOnlyMethod =
+      refund && extraOnlyRefundReq.gt(0) && refund.method !== "CHECK"
+        ? refund.method
+        : "NONE";
+    const extraReversed = await reverseInvoiceExtraChargesInTx(tx, {
+      invoiceId: input.invoiceId,
+      invoiceNumber: inv.invoiceNumber,
+      locked: lockedExtraCharges,
+      selections: input.extraChargeLines,
+      refundMethod: extraOnlyMethod,
+      cashSource: prelockedRefundSource,
+      reference: refund?.reference ?? null,
+      maxPayout: extraOnlyRefundReq,
+      allowCourierCustodyRelease: isUnremittedDelivery,
+      reason:
+        resolutionReason ??
+        `إرجاع أجور إضافية للفاتورة ${inv.invoiceNumber}`,
+      requestKeyPrefix: `RET-EXTRA:${input.invoiceId}:${requestFingerprint?.slice(0, 20) ?? Date.now()}`,
+      actor,
+    });
+    const allExtraCoveredNow = selectedExtraValue.gte(
+      money(lockedExtraCharges.summary.remainingTotal),
+    );
+    const allGoodsAlreadyReturned =
+      inv.status === "RETURNED" ||
+      items.every((it) => (it.returnedBaseQuantity ?? 0) >= it.baseQuantity);
+    if (
+      isUnremittedDelivery &&
+      deliveryPreview &&
+      extraReversed.releasedCourierAmount.gt(0)
+    ) {
+      const deliveryReversal = await reverseUnremittedDeliveryConsignment(
+        tx,
+        deliveryPreview,
+        input.invoiceId,
+        inv.customerId == null ? null : Number(inv.customerId),
+        inv.invoiceNumber,
+        actor.userId,
+        extraReversed.releasedCourierAmount,
+        extraReversed.cancelledUnpaidAmount,
+        allGoodsAlreadyReturned && allExtraCoveredNow,
+        requestFingerprint?.slice(0, 20) ?? `extra-only-${input.invoiceId}`,
+        resolutionReason,
+      );
+      if (inv.customerId != null && deliveryReversal.reversedCustody.gt(0)) {
+        await adjustCustomerBalance(
+          tx,
+          Number(inv.customerId),
+          deliveryReversal.reversedCustody,
+        );
+      }
+    } else if (!input.internalCorrectionReversal && !isUnremittedDelivery) {
+      await reconcileDeliveryOnReturnTx(tx, {
+        invoiceId: input.invoiceId,
+        returnedTotal: selectedExtraValue,
+        isFullReturn: allGoodsAlreadyReturned && allExtraCoveredNow,
+        actor,
+        clientRequestId: input.clientRequestId,
+      });
+    }
+    if (input.clientRequestId) {
+      await recordIdempotencyKey(
+        tx,
+        RETURN_AMOUNT_IDEMPOTENCY_OPERATION,
+        input.clientRequestId,
+        returnResultRefId(
+          selectedExtraValue,
+          allGoodsAlreadyReturned && allExtraCoveredNow,
+        ),
+        requestFingerprint,
+      );
+      await recordIdempotencyKey(
+        tx,
+        "sale.return",
+        input.clientRequestId,
+        input.invoiceId,
+        requestFingerprint,
+      );
+    }
+    return {
+      invoiceId: input.invoiceId,
+      returnedTotal: selectedExtraValue.toFixed(2),
+      fullyReturned: allGoodsAlreadyReturned && allExtraCoveredNow,
+      refundReceiptId: extraReversed.receiptIds[0] ?? null,
+      refundReceiptIds: extraReversed.receiptIds,
+      pendingRefundAmount: "0.00",
+      pendingRefundVoucherNumber: null,
+    };
   }
 
 
@@ -1632,6 +1893,13 @@ export async function returnSaleInTx(
     );
     const { refundRequest: fullRefundRequest } =
       await validateRefundAgainstCaps(returnedTotalFull);
+    const {
+      goodsPayout: fullGoodsRefundRequest,
+      extraPayout: fullExtraRefundRequest,
+    } = await splitGoodsAndExtraRefundPayoutTx(
+      returnedTotalFull,
+      fullRefundRequest,
+    );
     const summary = await reverseInvoiceSaleInTx(
       tx,
       {
@@ -1641,10 +1909,10 @@ export async function returnSaleInTx(
         reasonNote: resolutionReason,
         restock,
         refund:
-          refund && fullRefundRequest.gt(0)
+          refund && fullGoodsRefundRequest.gt(0)
             ? {
                 method: refund.method,
-                amount: fullRefundRequest,
+                amount: fullGoodsRefundRequest,
                 reference: refund.reference ?? null,
                 cashSource: prelockedRefundSource,
                 requestFingerprint,
@@ -1656,9 +1924,47 @@ export async function returnSaleInTx(
       },
       actor,
     );
+    const fullExtraReversed =
+      hasExtraChargeLines && lockedExtraCharges
+        ? await reverseInvoiceExtraChargesInTx(tx, {
+            invoiceId: input.invoiceId,
+            invoiceNumber: inv.invoiceNumber,
+            locked: lockedExtraCharges,
+            selections: input.extraChargeLines,
+            refundMethod:
+              refund && fullExtraRefundRequest.gt(0) && refund.method !== "CHECK"
+                ? refund.method
+                : "NONE",
+            cashSource: prelockedRefundSource,
+            reference: refund?.reference ?? null,
+            maxPayout: fullExtraRefundRequest,
+            allowCourierCustodyRelease: isUnremittedDelivery,
+            reason:
+              resolutionReason ??
+              `مرتجع كامل للفاتورة ${inv.invoiceNumber}`,
+            requestKeyPrefix: `RET-FULL-EXTRA:${input.invoiceId}:${requestFingerprint?.slice(0, 20) ?? Date.now()}`,
+            actor,
+          })
+        : null;
+    const allExtraCoveredOnFull =
+      !lockedExtraCharges?.summary.hasRemaining ||
+      (hasExtraChargeLines &&
+        selectedExtraValue.gte(money(lockedExtraCharges.summary.remainingTotal)));
+    const combinedFullReturnedDocTotal = round2(
+      returnedTotalFull.plus(selectedExtraValue),
+    );
     let fullReversedDeliveryCustody = money(0);
+    let goodsReversedDeliveryCustody = money(0);
     if (isUnremittedDelivery && deliveryPreview) {
       const fullAllocation = allocateReturnAgainstInvoice(inv, returnedTotalFull);
+      const goodsCustodyToReverse = Decimal.max(
+        0,
+        fullAllocation.paidRelief.minus(fullGoodsRefundRequest),
+      );
+      const extraCustodyToReverse =
+        fullExtraReversed?.releasedCourierAmount ?? money(0);
+      const extraUnpaidToRelease =
+        fullExtraReversed?.cancelledUnpaidAmount ?? money(0);
       const deliveryReversal = await reverseUnremittedDeliveryConsignment(
         tx,
         deliveryPreview,
@@ -1666,13 +1972,17 @@ export async function returnSaleInTx(
         inv.customerId == null ? null : Number(inv.customerId),
         inv.invoiceNumber,
         actor.userId,
-        Decimal.max(0, fullAllocation.paidRelief.minus(fullRefundRequest)),
-        fullAllocation.unpaidRelief,
-        true,
+        round2(goodsCustodyToReverse.plus(extraCustodyToReverse)),
+        round2(fullAllocation.unpaidRelief.plus(extraUnpaidToRelease)),
+        allExtraCoveredOnFull,
         requestFingerprint?.slice(0, 20) ?? `full-${input.invoiceId}-${deliveryPreview.counterSettledAmount ?? "0"}`,
         resolutionReason,
       );
       fullReversedDeliveryCustody = deliveryReversal.reversedCustody;
+      goodsReversedDeliveryCustody = Decimal.min(
+        goodsCustodyToReverse,
+        fullReversedDeliveryCustody,
+      );
       if (inv.customerId != null && deliveryReversal.reversedCustody.gt(0)) {
         await adjustCustomerBalance(
           tx,
@@ -1695,7 +2005,7 @@ export async function returnSaleInTx(
                   0,
                   money(inv.paidAmount)
                     .minus(summary.refundAmount)
-                    .minus(fullReversedDeliveryCustody),
+                    .minus(goodsReversedDeliveryCustody),
                 ),
               ),
             }
@@ -1737,8 +2047,8 @@ export async function returnSaleInTx(
     if (!input.internalCorrectionReversal && !isUnremittedDelivery) {
       await reconcileDeliveryOnReturnTx(tx, {
         invoiceId: input.invoiceId,
-        returnedTotal: returnedTotalFull,
-        isFullReturn: true,
+        returnedTotal: combinedFullReturnedDocTotal,
+        isFullReturn: allExtraCoveredOnFull,
         actor,
         clientRequestId: input.clientRequestId,
       });
@@ -1748,7 +2058,7 @@ export async function returnSaleInTx(
         tx,
         RETURN_AMOUNT_IDEMPOTENCY_OPERATION,
         input.clientRequestId,
-        returnResultRefId(returnedTotalFull, true),
+        returnResultRefId(combinedFullReturnedDocTotal, allExtraCoveredOnFull),
         requestFingerprint,
       );
       await recordIdempotencyKey(
@@ -1761,9 +2071,10 @@ export async function returnSaleInTx(
     }
     return {
       invoiceId: input.invoiceId,
-      returnedTotal: returnedTotalFull.toFixed(2),
-      fullyReturned: true,
-      refundReceiptId: summary.refundReceiptId,
+      returnedTotal: combinedFullReturnedDocTotal.toFixed(2),
+      fullyReturned: allExtraCoveredOnFull,
+      refundReceiptId:
+        summary.refundReceiptId ?? fullExtraReversed?.receiptIds[0] ?? null,
       pendingRefundAmount: summary.pendingRefundAmount.toFixed(2),
       pendingRefundVoucherNumber: summary.pendingRefundVoucherNumber,
     };
@@ -2697,21 +3008,28 @@ export async function returnSaleInTx(
   }
 
   // سقفُ الاسترداد والزبونُ العابر — الدالّةُ المشتركة أعلاه (نصوصٌ واحدة للمسارين).
-  const { refundCap, refundRequest } =
+  const { refundCap, refundRequest: totalPartialRefundRequest } =
     await validateRefundAgainstCaps(returnedTotal);
   void refundCap;
+  const {
+    goodsPayout: partialGoodsRefundRequest,
+    extraPayout: partialExtraRefundRequest,
+  } = await splitGoodsAndExtraRefundPayoutTx(
+    returnedTotal,
+    totalPartialRefundRequest,
+  );
+  const goodsRefundLegs: ComponentRightsRefundLeg[] =
+    hasExtraChargeLines && !options.componentRefunds && refund
+      ? partialGoodsRefundRequest.gt(0)
+        ? [{ ...refund, amount: partialGoodsRefundRequest.toFixed(2) }]
+        : []
+      : refundLegs;
   const refundMethod = refund?.method;
-  const requestedRefund = refundRequest;
-  // ⭐ قرار المالك (١٧/٨/٢٦): **رافدا الردّ الفوريّ نقدٌ أو بطاقة**. الردّ بالبطاقة يُنفَّذ على
-  // جهاز الدفع فعلياً ثمّ يُوثَّق بمرجعه هنا ⇒ مالٌ خرج حقيقةً، فيجب أن **يتجسّد** (يُنقص
-  // `paidAmount` ويُرحَّل PAYMENT_OUT على CARD_BANK). تسجيلُه «معلَّقاً» كان يكذب على الواقع:
-  // الزبون استلم مالَه والدفتر يقول إنّ سنداً ينتظر الاعتماد. وهو مرآةٌ للسياسة الواردة —
-  // «البوّابة إثباتٌ لا إقفال» ([[inbound-payment-policy-2026-08-16]]): مرجع الجهاز إلزاميّ.
-  // الطرق الأخرى (تحويل/صك/محفظة) غير معروضةٍ في الشاشة وتبقى على مسار السند المعلَّق.
-  const isImmediateRefundRail = refundLegs.every(
+  const requestedRefund = partialGoodsRefundRequest;
+  const isImmediateRefundRail = goodsRefundLegs.every(
     (leg) => isSurfacedRefundMethod(leg.method) && leg.pendingExternal !== true,
   );
-  const materializedRefund = refundLegs.reduce(
+  const materializedRefund = goodsRefundLegs.reduce(
     (sum, leg) =>
       sum.plus(
         isSurfacedRefundMethod(leg.method) && leg.pendingExternal !== true
@@ -2723,7 +3041,7 @@ export async function returnSaleInTx(
   let firstPendingRefundVoucherNumber: string | null = null;
   let createdRefundReceiptId: number | null = null;
   const createdRefundReceiptIds: number[] = [];
-  for (const [refundIndex, refund] of Array.from(refundLegs.entries())) {
+  for (const [refundIndex, refund] of Array.from(goodsRefundLegs.entries())) {
     let pendingRefundVoucherNumber: string | null = null;
     const refundRequest = money(refund.amount);
     if (!refundRequest.gt(0)) continue;
@@ -2910,9 +3228,51 @@ export async function returnSaleInTx(
   // returnedTotal تراكمي عبر مرتجعات جزئية ⇒ يمنع انحراف AR في reconcile/aging.
   // G7 (١٩/٦/٢٦): clamp ≥ 0 — refundCap نظرياً يضمن `cashRefund ≤ paidAmount`، لكن لو
   // انحرف الحساب لأي سبب (مرتجع قديم مُسجَّل بطريقة مختلفة، حالة حدّية) نمنع paidAmount السالب.
+  const partialExtraReversed =
+    hasExtraChargeLines && lockedExtraCharges
+      ? await reverseInvoiceExtraChargesInTx(tx, {
+          invoiceId: input.invoiceId,
+          invoiceNumber: inv.invoiceNumber,
+          locked: lockedExtraCharges,
+          selections: input.extraChargeLines,
+          refundMethod:
+            refund && partialExtraRefundRequest.gt(0) && refund.method !== "CHECK"
+              ? refund.method
+              : "NONE",
+          cashSource: prelockedRefundSource,
+          reference: refund?.reference ?? null,
+          maxPayout: partialExtraRefundRequest,
+          allowCourierCustodyRelease: isUnremittedDelivery,
+          reason:
+            resolutionReason ??
+            `مرتجع جزئي للفاتورة ${inv.invoiceNumber}`,
+          requestKeyPrefix: `RET-PARTIAL-EXTRA:${input.invoiceId}:${requestFingerprint?.slice(0, 20) ?? Date.now()}`,
+          actor,
+        })
+      : null;
+  if (partialExtraReversed && partialExtraReversed.receiptIds.length > 0) {
+    createdRefundReceiptId ??= partialExtraReversed.receiptIds[0]!;
+    createdRefundReceiptIds.push(...partialExtraReversed.receiptIds);
+  }
+  const allExtraCoveredPartial =
+    !lockedExtraCharges?.summary.hasRemaining ||
+    (hasExtraChargeLines &&
+      selectedExtraValue.gte(money(lockedExtraCharges.summary.remainingTotal)));
+  const combinedPartialReturnedDocTotal = round2(
+    returnedTotal.plus(selectedExtraValue),
+  );
+
   let reversedDeliveryCustody = money(0);
   if (isUnremittedDelivery && deliveryPreview) {
     const returnAllocation = allocateReturnAgainstInvoice(inv, returnedTotal);
+    const goodsCustodyPortion = Decimal.max(
+      0,
+      returnAllocation.paidRelief.minus(materializedRefund),
+    );
+    const extraCustodyPortion =
+      partialExtraReversed?.releasedCourierAmount ?? money(0);
+    const extraUnpaidPortion =
+      partialExtraReversed?.cancelledUnpaidAmount ?? money(0);
     const deliveryReversal = await reverseUnremittedDeliveryConsignment(
       tx,
       deliveryPreview,
@@ -2920,13 +3280,27 @@ export async function returnSaleInTx(
       inv.customerId == null ? null : Number(inv.customerId),
       inv.invoiceNumber,
       actor.userId,
-      Decimal.max(0, returnAllocation.paidRelief.minus(materializedRefund)),
-      returnAllocation.unpaidRelief,
-      fullyReturned,
+      round2(goodsCustodyPortion.plus(extraCustodyPortion)),
+      round2(returnAllocation.unpaidRelief.plus(extraUnpaidPortion)),
+      fullyReturned && allExtraCoveredPartial,
       requestFingerprint?.slice(0, 20) ?? `partial-${input.invoiceId}-${deliveryPreview.counterSettledAmount ?? "0"}`,
       resolutionReason,
     );
-    reversedDeliveryCustody = deliveryReversal.reversedCustody;
+    reversedDeliveryCustody = Decimal.min(
+      goodsCustodyPortion,
+      deliveryReversal.reversedCustody,
+    );
+    const extraCustodyReversedActual = Decimal.max(
+      0,
+      deliveryReversal.reversedCustody.minus(reversedDeliveryCustody),
+    );
+    if (inv.customerId != null && extraCustodyReversedActual.gt(0)) {
+      await adjustCustomerBalance(
+        tx,
+        Number(inv.customerId),
+        extraCustodyReversedActual,
+      );
+    }
   }
   const paidMinusReturnSettlements = money(inv.paidAmount)
     .minus(materializedRefund)
@@ -3022,8 +3396,8 @@ export async function returnSaleInTx(
   if (!input.internalCorrectionReversal && !isUnremittedDelivery) {
     await reconcileDeliveryOnReturnTx(tx, {
       invoiceId: input.invoiceId,
-      returnedTotal,
-      isFullReturn: fullyReturned,
+      returnedTotal: combinedPartialReturnedDocTotal,
+      isFullReturn: fullyReturned && allExtraCoveredPartial,
       actor,
       clientRequestId: input.clientRequestId,
     });
@@ -3037,7 +3411,10 @@ export async function returnSaleInTx(
       tx,
       RETURN_AMOUNT_IDEMPOTENCY_OPERATION,
       input.clientRequestId,
-      returnResultRefId(returnedTotal, fullyReturned),
+      returnResultRefId(
+        combinedPartialReturnedDocTotal,
+        fullyReturned && allExtraCoveredPartial,
+      ),
       requestFingerprint,
     );
     await recordIdempotencyKey(
@@ -3051,14 +3428,14 @@ export async function returnSaleInTx(
 
   return {
     invoiceId: input.invoiceId,
-    returnedTotal: returnedTotal.toFixed(2),
-    fullyReturned,
+    returnedTotal: combinedPartialReturnedDocTotal.toFixed(2),
+    fullyReturned: fullyReturned && allExtraCoveredPartial,
     refundReceiptId: createdRefundReceiptId,
     refundReceiptIds: createdRefundReceiptIds,
     // «معلَّق» = ما لم يخرج فعلاً بعد. رافدا الردّ الفوريّ (نقد/بطاقة) خرجا حقيقةً ⇒ صفر معلَّق.
     pendingRefundAmount: isImmediateRefundRail
       ? "0.00"
-      : refundRequest.minus(materializedRefund).toFixed(2),
+      : requestedRefund.minus(materializedRefund).toFixed(2),
     pendingRefundVoucherNumber: firstPendingRefundVoucherNumber,
   };
 }
@@ -3552,6 +3929,13 @@ export async function returnSaleDirect(
           .limit(1);
 
         const targetBranchId = invRow?.branchId ?? actor.branchId;
+        if (needsCashShift && directRefund?.cashBucket === "TREASURY") {
+          throw new OperationalApprovalRequiredError({
+            result: "APPROVAL_REQUIRED",
+            reason: "الصرف المباشر من خزينة الفرع يتطلب اعتماد المدير",
+            approvalOperation: "salesControl.requestReturn",
+          });
+        }
         let openShiftId: number | null = null;
         if (needsCashShift) {
           if (directRefund?.shiftId != null) {
@@ -3637,6 +4021,7 @@ export async function returnSaleDirect(
         }
         const lockedRefundCaps = await loadRefundCaps(tx, coreInput.invoiceId, {
           lock: true,
+          includeExtraCharges: Boolean(coreInput.extraChargeLines?.length),
         });
         const originalPaymentMethods = Array.from(lockedRefundCaps.netByMethod.entries())
           .filter(([, amount]) => amount.gt(0))

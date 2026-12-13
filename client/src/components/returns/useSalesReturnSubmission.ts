@@ -23,6 +23,7 @@ import {
 import {
   SalesReturnPortalProps,
   ReturnSubmission,
+  SALES_RETURN_TREASURY_CHOICE,
 } from "./salesReturnPortalTypes";
 import type { useSalesReturnState } from "./useSalesReturnState";
 import type { useSalesReturnSettlement } from "./useSalesReturnSettlement";
@@ -174,22 +175,25 @@ export function useSalesReturnSubmission(
       }
     }
 
+    const usesTreasury = selectedShiftId === SALES_RETURN_TREASURY_CHOICE;
     if (settlementMethod === "CASH" && effectiveCashOrCardRefund > 0) {
-      if (openDrawers.length === 0) {
+      if (!usesTreasury && openDrawers.length === 0) {
         notify.warn(
-          "لا توجد وردية كاشير مفتوحة حالياً في الفرع لصرف النقد منها — افتح وردية أولاً أو اختر طريقة أخرى",
+          "لا توجد وردية كاشير مفتوحة حالياً في الفرع لصرف النقد منها — افتح وردية أولاً أو اختر خزينة الفرع أو طريقة أخرى",
         );
         return;
       }
       if (!selectedShiftId) {
         notify.warn(
-          "يرجى اختيار درج النقدية / الوردية التي سيتم صرف المبلغ منها",
+          "يرجى اختيار مصدر الصرف النقدي (الوردية أو خزينة الفرع)",
         );
         return;
       }
       if (isInsufficientCash) {
         notify.err(
-          `رصيد الدرج المتاح (${fmt(selectedDrawer?.expectedCash || "0")} د.ع) غير كافٍ لصرف صافي مبلغ المرتجع (${fmt(String(effectiveCashOrCardRefund))} د.ع). يرجى تغذية الدرج بنقدية أو اختيار طريقة استرداد أخرى.`,
+          usesTreasury
+            ? `رصيد خزينة الفرع المتاح (${fmt(inspectedInvoice?.treasuryCash || "0")} د.ع) غير كافٍ لصرف صافي مبلغ المرتجع (${fmt(String(effectiveCashOrCardRefund))} د.ع).`
+            : `رصيد الدرج المتاح (${fmt(selectedDrawer?.expectedCash || "0")} د.ع) غير كافٍ لصرف صافي مبلغ المرتجع (${fmt(String(effectiveCashOrCardRefund))} د.ع). يرجى تغذية الدرج أو اختيار خزينة الفرع.`,
         );
         return;
       }
@@ -227,7 +231,9 @@ export function useSalesReturnSubmission(
     const drawerNotice = noCashNoAccount
       ? "تخفيض المتبقي على الفاتورة — بلا استرداد مالي"
       : settlementMethod === "CASH"
-        ? `استرداد نقدي من درج [${selectedDrawer?.userName || "الكاشير"}]`
+        ? usesTreasury
+          ? "استرداد نقدي من [خزينة الفرع]"
+          : `استرداد نقدي من درج [وردية #${selectedShiftId} — ${selectedDrawer?.userName || "الكاشير"}]`
         : settlementMethod === "CARD"
           ? "استرداد بالبطاقة"
           : settlementMethod === "STORE_CREDIT"
@@ -238,12 +244,21 @@ export function useSalesReturnSubmission(
       (salesRefundMethod === "CASH" || salesRefundMethod === "CARD") &&
       autoDebtOffsetPortion > 0 &&
       effectiveCashOrCardRefund > 0
-        ? ` (تسوية ذرية مركبة: إسقاط ذمة آجلة بقيمة ${fmt(String(autoDebtOffsetPortion))} د.ع + صرف صافي ${fmt(String(effectiveCashOrCardRefund))} د.ع بطريقة [${drawerNotice}])`
+        ? ` (تسوية ذرية مركبة: إسقاط ذمة بقيمة ${fmt(String(autoDebtOffsetPortion))} د.ع + صرف صافي ${fmt(String(effectiveCashOrCardRefund))} د.ع بطريقة [${drawerNotice}])`
         : ` بطريقة [${drawerNotice}]`;
+
+    const goodsCart = salesCart.filter((i) => i.extraChargeId == null);
+    const extraCart = salesCart.filter((i) => i.extraChargeId != null);
+    const scopeText =
+      goodsCart.length > 0 && extraCart.length > 0
+        ? `${salesTotalPieces} قطعة + ${extraCart.length} أجر إضافي`
+        : goodsCart.length > 0
+          ? `${salesTotalPieces} قطعة`
+          : `${extraCart.length} أجر إضافي`;
 
     const ok = await confirm({
       title: "تأكيد تنفيذ مرتجع المبيعات",
-      description: `سيتم إرجاع ${salesTotalPieces} قطعة بإجمالي ${fmt(String(salesTotal))} د.ع${splitSummaryText}. هل تؤكد التنفيذ الذري فوراً؟`,
+      description: `سيتم إرجاع ${scopeText} بإجمالي ${fmt(String(salesTotal))} د.ع${splitSummaryText}. هل تؤكد التنفيذ الذري فوراً؟`,
       confirmText: "تأكيد وطباعة الإيصال",
       variant: "info",
     });
@@ -262,7 +277,7 @@ export function useSalesReturnSubmission(
         phone: salesCustomerPhone.trim() || undefined,
       },
       disposition: salesDisposition,
-      items: salesCart.map((i) => ({
+      items: goodsCart.map((i) => ({
         variantId: i.variantId,
         productUnitId: i.productUnitId,
         invoiceItemId: i.invoiceItemId,
@@ -271,13 +286,26 @@ export function useSalesReturnSubmission(
         quantity: i.quantity,
         unitPrice: i.unitPrice,
       })),
+      ...(extraCart.length > 0
+        ? {
+            extraChargeLines: extraCart.map((e) => ({
+              chargeId: e.extraChargeId!,
+              amount: e.unitPrice,
+            })),
+          }
+        : {}),
       settlement: {
         method: settlementMethod,
         totalAmount: String(salesTotal),
-        shiftId:
+        cashBucket:
           settlementMethod === "CASH" && effectiveCashOrCardRefund > 0
-            ? (selectedShiftId ?? undefined)
+            ? usesTreasury
+              ? "TREASURY"
+              : "DRAWER"
             : undefined,
+        shiftId: settlementMethod === "CASH" && effectiveCashOrCardRefund > 0 && !usesTreasury
+          ? (selectedShiftId ?? undefined)
+          : undefined,
         reference: salesCardRef.trim() || undefined,
       },
       reason: salesReason.trim() || undefined,
@@ -295,6 +323,19 @@ export function useSalesReturnSubmission(
 
       notify.ok(`تم تنفيذ مرتجع المبيعات بنجاح: ${res.returnNumber}`);
 
+      const submittedExtraItems = (submission.extraChargeLines ?? []).map(
+        (el) => {
+          const matched = inspectedInvoice?.extraCharges?.lines.find(
+            (l) => l.chargeId === el.chargeId,
+          );
+          return {
+            name: `${matched?.description || "أجور إضافية"} (أجر إضافي)`,
+            quantity: 1,
+            unitPrice: el.amount ?? matched?.remainingAmount ?? "0.00",
+            barcode: null,
+          };
+        },
+      );
       const printData: PrintSalesReturnData = {
         returnNumber: res.returnNumber,
         originalInvoiceNumber: res.originalInvoiceNumber,
@@ -302,9 +343,15 @@ export function useSalesReturnSubmission(
         customerPhone: res.customerPhone,
         disposition: res.disposition,
         method: res.method,
+        cashBucket: submission.settlement.cashBucket ?? null,
+        shiftId: submission.settlement.shiftId ?? null,
+        shiftUserName:
+          submission.settlement.cashBucket === "DRAWER"
+            ? (selectedDrawer?.userName ?? null)
+            : null,
         reference: res.reference,
         totalAmount: res.totalAmount,
-        items: res.items,
+        items: [...res.items, ...submittedExtraItems],
         noCashNoAccount: res.noCashNoAccount === true,
         payoutAmount: res.payoutAmount,
         debtOffsetAmount: res.debtOffsetAmount,

@@ -78,11 +78,12 @@ export function InvoiceDetailDrawer({
     canRecordPayment,
   } = useInvoiceActionPermissions(me.data);
 
+  const hasRemainingExtra = Boolean((inv as { hasRemainingExtraCharges?: boolean } | undefined)?.hasRemainingExtraCharges);
   const isInvoiceFullyReturned = Boolean(
-    inv && (inv.status === "RETURNED" || (D(inv.returnedTotal ?? "0").gte(D(inv.total)) && D(inv.total).gt(0))),
+    inv && !hasRemainingExtra && (inv.status === "RETURNED" || (D(inv.returnedTotal ?? "0").gte(D(inv.total)) && D(inv.total).gt(0))),
   );
   const isLiveStatus = Boolean(
-    inv && inv.status !== "CANCELLED" && inv.status !== "RETURNED" && inv.status !== "SUPERSEDED",
+    inv && inv.status !== "CANCELLED" && (inv.status !== "RETURNED" || hasRemainingExtra) && inv.status !== "SUPERSEDED",
   );
   const canReturn = Boolean(canReturnInvoice && isLiveStatus && inv?.sourceType !== "WORKORDER" && !isInvoiceFullyReturned);
   const canCancel = Boolean(

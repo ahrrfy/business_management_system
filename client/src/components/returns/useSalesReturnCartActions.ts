@@ -134,7 +134,13 @@ export function useSalesReturnCartActions(
   };
 
   const handleAddInspectedItemToCart = (
-    item: NonNullable<typeof inspectedInvoice>["items"][number],
+    item:
+      | NonNullable<typeof inspectedInvoice>["items"][number]
+      | {
+          extraChargeId: number;
+          description: string;
+          remainingAmount: string;
+        },
   ) => {
     if (inspectedInvoice?.isOtherBranch) {
       notify.err(
@@ -145,6 +151,42 @@ export function useSalesReturnCartActions(
     if (isInvoiceFullyReturned) {
       notify.warn(
         "هذه الفاتورة مسترجعة بالكامل مسبقاً ولا تقبل مرتجعات إضافية",
+      );
+      return;
+    }
+    if ("extraChargeId" in item) {
+      if (Number(item.remainingAmount) <= 0) {
+        notify.warn("تم إرجاع هذا الأجر الإضافي بالكامل مسبقاً");
+        return;
+      }
+      const exists = salesCart.some((c) => c.extraChargeId === item.extraChargeId);
+      setSalesCart((prev) => {
+        if (prev.some((c) => c.extraChargeId === item.extraChargeId)) {
+          return prev.filter((c) => c.extraChargeId !== item.extraChargeId);
+        }
+        const newId = `extra-${item.extraChargeId}`;
+        setLastAddedId(newId);
+        return [
+          {
+            id: newId,
+            variantId: 0,
+            extraChargeId: item.extraChargeId,
+            productName: `${item.description || "أجور إضافية"} (أجر إضافي)`,
+            barcode: null,
+            quantity: 1,
+            maxAllowedQuantity: 1,
+            unitPrice: item.remainingAmount,
+            originalUnitPrice: item.remainingAmount,
+            unit: "أجر إضافي",
+            conversionFactor: 1,
+          },
+          ...prev,
+        ];
+      });
+      notify.ok(
+        exists
+          ? `أُزيل الأجر الإضافي «${item.description}» من السلة`
+          : `أُضيف للسلة: ${item.description}`,
       );
       return;
     }
@@ -201,7 +243,7 @@ export function useSalesReturnCartActions(
   };
 
   const handleAddAllRemainingItems = () => {
-    if (!inspectedInvoice || inspectedInvoice.items.length === 0) return;
+    if (!inspectedInvoice) return;
     if (inspectedInvoice.isOtherBranch) {
       notify.err(
         `لا يمكن إضافة أصناف: الفاتورة #${inspectedInvoice.invoiceNumber} صادرة من فرع آخر (فرع #${inspectedInvoice.originBranchId}) ولا يمكن إرجاعها من هنا`,
@@ -217,8 +259,11 @@ export function useSalesReturnCartActions(
     const availableItems = inspectedInvoice.items.filter(
       (i) => i.remainingQuantity > 0,
     );
-    if (availableItems.length === 0) {
-      notify.warn("لا توجد بنود متبقية قابلة للإرجاع في هذه الفاتورة");
+    const availableExtras = (inspectedInvoice.extraCharges?.lines ?? []).filter(
+      (ch) => Number(ch.remainingAmount) > 0,
+    );
+    if (availableItems.length === 0 && availableExtras.length === 0) {
+      notify.warn("لا توجد بنود أو أجور إضافية متبقية قابلة للإرجاع في هذه الفاتورة");
       return;
     }
 
@@ -228,7 +273,9 @@ export function useSalesReturnCartActions(
         const existingIdx = nextCart.findIndex(
           (i) =>
             i.invoiceItemId === item.invoiceItemId ||
-            (!i.invoiceItemId && i.variantId === item.variantId),
+            (!i.invoiceItemId &&
+              i.extraChargeId == null &&
+              i.variantId === item.variantId),
         );
         if (existingIdx >= 0) {
           nextCart[existingIdx] = {
@@ -261,11 +308,34 @@ export function useSalesReturnCartActions(
           });
         }
       }
+      for (const ch of availableExtras) {
+        const existingExtraIdx = nextCart.findIndex(
+          (i) => i.extraChargeId === ch.chargeId,
+        );
+        const extraItem = {
+          id: `extra-${ch.chargeId}`,
+          variantId: 0,
+          extraChargeId: ch.chargeId,
+          productName: `${ch.description || "أجور إضافية"} (أجر إضافي)`,
+          barcode: null,
+          quantity: 1,
+          maxAllowedQuantity: 1,
+          unitPrice: ch.remainingAmount,
+          originalUnitPrice: ch.remainingAmount,
+          unit: "أجر إضافي",
+          conversionFactor: 1,
+        };
+        if (existingExtraIdx >= 0) {
+          nextCart[existingExtraIdx] = extraItem;
+        } else {
+          nextCart.push(extraItem);
+        }
+      }
       return nextCart;
     });
 
     notify.ok(
-      `تمت إضافة ${availableItems.length} بند بكامل الكميات المتبقية للسلة`,
+      `تمت إضافة كامل المتبقي (${availableItems.length} صنف${availableExtras.length > 0 ? ` + ${availableExtras.length} أجر إضافي` : ""}) للسلة`,
     );
   };
   return {

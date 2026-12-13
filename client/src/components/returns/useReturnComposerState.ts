@@ -66,6 +66,7 @@ export function useReturnComposerState(props: ReturnComposerProps) {
   );
 
   const [qty, setQty] = useState<Record<number, number>>({});
+  const [selectedExtraIds, setSelectedExtraIds] = useState<Record<number, boolean>>({});
 
   const [fastBarcode, setFastBarcode] = useState("");
 
@@ -97,6 +98,7 @@ export function useReturnComposerState(props: ReturnComposerProps) {
   // تبديل الفاتورة يصفّر كل قرارٍ سابق (وإلّا سُجّل مرتجعٌ بكميّات فاتورةٍ أخرى).
   useEffect(() => {
     setQty({});
+    setSelectedExtraIds({});
     setFastBarcode("");
     setRestock(true);
     setManualAmount(null);
@@ -129,26 +131,56 @@ export function useReturnComposerState(props: ReturnComposerProps) {
     !!inv?.walkInResolutionPolicy?.deliveryCustodyReversal;
 
   const items = inv?.items ?? [];
+  const extraChargeItems = inv?.extraCharges?.lines ?? [];
+  const hasRemainingExtraCharges = Boolean(inv?.extraCharges?.hasRemaining);
+
+  function toggleExtraCharge(chargeId: number) {
+    setSelectedExtraIds((prev) => ({
+      ...prev,
+      [chargeId]: !prev[chargeId],
+    }));
+    setManualAmount(null);
+    setError("");
+    setDone("");
+  }
+
+  function fillAllExtraCharges() {
+    const next: Record<number, boolean> = {};
+    for (const ch of extraChargeItems) {
+      if (Number(ch.remainingAmount) > 0) {
+        next[ch.chargeId] = true;
+      }
+    }
+    setSelectedExtraIds(next);
+  }
 
   useEffect(() => {
     if (
       initialMode !== "FULL" ||
       approvingRequestId ||
       !inv ||
-      inv.status === "RETURNED" ||
-      inv.status === "CANCELLED"
+      inv.status === "CANCELLED" ||
+      (inv.status === "RETURNED" && !inv.extraCharges?.hasRemaining)
     ) {
       return;
     }
     const eligible = inv.items.filter((it) => it.remaining > 0);
-    if (eligible.length === 0) return;
+    const eligibleExtras = (inv.extraCharges?.lines ?? []).filter(
+      (ch) => Number(ch.remainingAmount) > 0,
+    );
+    if (eligible.length === 0 && eligibleExtras.length === 0) return;
     const next: Record<number, number> = {};
     for (const it of eligible) {
       next[it.invoiceItemId] = it.remaining;
     }
+    const nextExtras: Record<number, boolean> = {};
+    for (const ch of eligibleExtras) {
+      nextExtras[ch.chargeId] = true;
+    }
     setQty(next);
+    setSelectedExtraIds(nextExtras);
     setReason((prev) => prev.trim() || "إرجاع كامل الفاتورة");
-  }, [initialMode, approvingRequestId, inv?.id]);
+  }, [initialMode, approvingRequestId, inv?.id, inv?.status, inv?.extraCharges?.hasRemaining]);
 
   const itemsById = useMemo(
     () => new Map((inv?.items ?? []).map((item) => [item.invoiceItemId, item])),
@@ -174,6 +206,10 @@ export function useReturnComposerState(props: ReturnComposerProps) {
     requestDetail,
     qty,
     setQty,
+    selectedExtraIds,
+    setSelectedExtraIds,
+    toggleExtraCharge,
+    fillAllExtraCharges,
     fastBarcode,
     setFastBarcode,
     restock,
@@ -195,6 +231,8 @@ export function useReturnComposerState(props: ReturnComposerProps) {
     isWalkIn,
     isDeliveryReversal,
     items,
+    extraChargeItems,
+    hasRemainingExtraCharges,
     itemsById,
   };
 }

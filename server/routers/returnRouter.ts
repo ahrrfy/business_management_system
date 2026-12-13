@@ -74,11 +74,17 @@ import {
 } from "../trpc";
 
 const method = z.enum(["CASH", "CARD", "CHECK", "TRANSFER", "WALLET"]);
+const cashBucketSchema = z.enum(["DRAWER", "TREASURY"]).nullish();
+const extraChargeLineSchema = z.object({
+  chargeId: z.number().int().positive(),
+  amount: nonNegMoneyString.optional(),
+});
 const walkInResolution = z.object({
   kind: z.literal("IMMEDIATE_REFUND"),
   method,
   amount: nonNegMoneyString,
   shiftId: z.number().int().positive().optional(),
+  cashBucket: cashBucketSchema,
   reference: z.string().trim().min(1).max(100).optional(),
   reason: z
     .string()
@@ -197,30 +203,35 @@ async function writeSalesReturnCartAudit(
 export const returnRouter = router({
   create: returnsProcedure
     .input(
-      z.object({
-        invoiceId: z.number().int().positive(),
-        lines: z
-          .array(
+      z
+        .object({
+          invoiceId: z.number().int().positive(),
+          lines: z.array(
             z.object({
               invoiceItemId: z.number().int().positive(),
               baseQuantity: z.number().int().positive(),
             }),
-          )
-          .min(1),
-        refund: z
-          .object({
-            amount: nonNegMoneyString,
-            method,
-            shiftId: z.number().int().positive().optional(),
-            reference: z.string().trim().min(1).max(100).optional(),
-          })
-          .optional(),
-        resolution: walkInResolution.optional(),
-        restock: z.boolean().optional(),
-        reason: z.string().trim().min(3).max(500).optional(),
-        clientRequestId: z.string().min(1).max(80).optional(),
-        directExecution: z.boolean().optional(),
-      }),
+          ),
+          extraChargeLines: z.array(extraChargeLineSchema).max(50).optional(),
+          refund: z
+            .object({
+              amount: nonNegMoneyString,
+              method,
+              shiftId: z.number().int().positive().optional(),
+              cashBucket: cashBucketSchema,
+              reference: z.string().trim().min(1).max(100).optional(),
+            })
+            .optional(),
+          resolution: walkInResolution.optional(),
+          restock: z.boolean().optional(),
+          reason: z.string().trim().min(3).max(500).optional(),
+          clientRequestId: z.string().min(1).max(80).optional(),
+          directExecution: z.boolean().optional(),
+        })
+        .refine(
+          (v) => v.lines.length > 0 || (v.extraChargeLines?.length ?? 0) > 0,
+          { message: "يجب تحديد صنف واحد أو أجر إضافي واحد على الأقل للإرجاع" },
+        ),
     )
     .mutation(async ({ input, ctx }) => {
       if (ctx.user.branchId == null && ctx.user.role !== "admin") {
@@ -549,6 +560,7 @@ export const returnRouter = router({
             amount: nonNegMoneyString,
             method,
             shiftId: z.number().int().positive().optional(),
+            cashBucket: cashBucketSchema,
             reference: z.string().trim().min(1).max(100).optional(),
           })
           .optional(),
@@ -856,18 +868,18 @@ export const returnRouter = router({
 
   executeSalesReturnCart: returnsProcedure
     .input(
-      z.object({
-        invoiceNumber: z.string().trim().max(64).nullish(),
-        customer: z
-          .object({
-            customerId: z.number().int().positive().nullish(),
-            name: z.string().trim().max(120).nullish(),
-            phone: z.string().trim().max(40).nullish(),
-          })
-          .nullish(),
-        disposition: z.enum(["RESTOCK", "DAMAGED"]).default("RESTOCK"),
-        items: z
-          .array(
+      z
+        .object({
+          invoiceNumber: z.string().trim().max(64).nullish(),
+          customer: z
+            .object({
+              customerId: z.number().int().positive().nullish(),
+              name: z.string().trim().max(120).nullish(),
+              phone: z.string().trim().max(40).nullish(),
+            })
+            .nullish(),
+          disposition: z.enum(["RESTOCK", "DAMAGED"]).default("RESTOCK"),
+          items: z.array(
             z.object({
               variantId: z.number().int().positive(),
               productUnitId: z.number().int().positive().optional(),
@@ -877,17 +889,22 @@ export const returnRouter = router({
               quantity: z.number().int().positive(),
               unitPrice: nonNegMoneyString,
             }),
-          )
-          .min(1, "يجب تحديد صنف واحد على الأقل للإرجاع"),
-        settlement: z.object({
-          method: z.enum(["CASH", "CARD", "STORE_CREDIT", "CREDIT_OFFSET"]),
-          totalAmount: nonNegMoneyString,
-          shiftId: z.number().int().positive().nullish(),
-          reference: z.string().trim().max(120).nullish(),
-        }),
-        reason: z.string().trim().max(500).nullish(),
-        clientRequestId: z.string().min(1).max(80).optional(),
-      }),
+          ),
+          extraChargeLines: z.array(extraChargeLineSchema).max(50).optional(),
+          settlement: z.object({
+            method: z.enum(["CASH", "CARD", "STORE_CREDIT", "CREDIT_OFFSET"]),
+            totalAmount: nonNegMoneyString,
+            shiftId: z.number().int().positive().nullish(),
+            cashBucket: cashBucketSchema,
+            reference: z.string().trim().max(120).nullish(),
+          }),
+          reason: z.string().trim().max(500).nullish(),
+          clientRequestId: z.string().min(1).max(80).optional(),
+        })
+        .refine(
+          (v) => v.items.length > 0 || (v.extraChargeLines?.length ?? 0) > 0,
+          { message: "يجب تحديد صنف واحد أو أجر إضافي واحد على الأقل للإرجاع" },
+        ),
     )
     .mutation(async ({ input, ctx }) => {
       const audit = auditMetadataFromContext(ctx);

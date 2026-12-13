@@ -54,6 +54,7 @@ export const REFUND_SOURCE_DOC_TYPES = [
   "WORKORDER_REVERSE_DELIVERY",
   "CONSIGNMENT_RETURN",
   "SALE_RETURN",
+  "SALE_CANCEL",
 ] as const;
 
 export type RefundSourceDocType = (typeof REFUND_SOURCE_DOC_TYPES)[number];
@@ -64,6 +65,7 @@ export const REFUND_SOURCE_DOC_LABEL: Record<RefundSourceDocType, string> = {
   WORKORDER_REVERSE_DELIVERY: "عكسُ تسليم طلب خدمة",
   CONSIGNMENT_RETURN: "إرجاعُ إرسالية توصيل",
   SALE_RETURN: "مرتجع بيع",
+  SALE_CANCEL: "إلغاء فاتورة بيع",
 };
 
 /**
@@ -79,6 +81,7 @@ export const RefundRailContextSchema = z.object({
   sourceDocId: z.number().int().positive(),
   amount: z.string().regex(/^\d+(\.\d{1,2})?$/, "مبلغ غير صالح").optional(),
   workOrderDisposition: z.enum(["RETURN_TO_READY", "CANCEL_FINAL"]).optional(),
+  includeExtraCharges: z.boolean().optional(),
 });
 export type RefundRailContext = z.infer<typeof RefundRailContextSchema>;
 
@@ -177,14 +180,13 @@ export function refundRailAvailability(
         CARD: { available: false, reason: "إرجاعُ الإرسالية يردّ ما قُبض نقداً ولا يقبل بطاقة" },
       };
     case "SALE_RETURN":
+    case "SALE_CANCEL":
       return {
         DRAWER: hasOpenDrawer ? OK : { available: false, reason: "لا وردية مفتوحة في هذا الفرع يخرج منها النقد" },
-        // مرآةُ `shiftIdForCashTx`: الخزينةُ مخرجُ الإداريّ حين لا وردية مفتوحة — لا بديلٌ يُختار بجانب الدرج.
-        TREASURY: hasOpenDrawer
-          ? { available: false, reason: "توجد وردية مفتوحة — يخرج النقد من درجها لا من الخزينة" }
-          : actorMayUseTreasury
-            ? OK
-            : { available: false, reason: "الصرفُ من الخزينة بلا وردية مفتوحة صلاحيةُ المدير أو الأدمن — افتح وردية أو اطلب من المدير تنفيذ المرتجع" },
+        // المدير/الأدمن يملك الاختيار الصريح بين أي درج مفتوح أو الخزينة الإدارية (تجنّباً للباب المسدود عند عجز الدرج).
+        TREASURY: actorMayUseTreasury
+          ? OK
+          : { available: false, reason: "الصرفُ المباشر من الخزينة صلاحيةُ المدير أو الأدمن — افتح وردية أو اطلب من المدير التنفيذ" },
         CARD: card,
       };
   }

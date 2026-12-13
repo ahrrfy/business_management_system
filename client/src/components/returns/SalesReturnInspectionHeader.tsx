@@ -82,7 +82,8 @@ export function SalesReturnInspectionHeader({
       <div className="flex items-center gap-1.5 flex-wrap">
         {!isInvoiceFullyReturned &&
           !inspectedInvoice.isOtherBranch &&
-          inspectedInvoice.items.some((i) => i.remainingQuantity > 0) && (
+          (inspectedInvoice.items.some((i) => i.remainingQuantity > 0) ||
+            Boolean(inspectedInvoice.extraCharges?.hasRemaining)) && (
             <>
               <Button
                 type="button"
@@ -96,8 +97,8 @@ export function SalesReturnInspectionHeader({
                 }}
                 className="h-7 text-xs px-2.5 bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xs"
               >
-                <RotateCcw className="size-3 ml-1" />
-                مرتجع كامل للفاتورة (إرجاع كافة البنود المتبقية)
+                <RotateCcw className="size-3 me-1" />
+                مرتجع كامل للفاتورة (الأصناف + الأجور الإضافية)
               </Button>
               {salesCart.length > 0 && (
                 <Button

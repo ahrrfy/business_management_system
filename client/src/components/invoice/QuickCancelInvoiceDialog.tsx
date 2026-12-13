@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, FileWarning } from "lucide-react";
+import { AlertCircle, ArrowRightLeft, FileWarning, Wallet } from "lucide-react";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { invoiceStatusLabel } from "@shared/invoiceStatus";
 import { Button } from "@/components/ui/button";
@@ -16,9 +16,10 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useInvoiceActionPermissions } from "@/hooks/useInvoiceActionPermissions";
-import { D, fmt, round2 } from "@/lib/money";
+import { D, fmt, fmtAr, round2 } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { POS_METHODS as METHODS } from "@/lib/paymentMethod";
+import { pickDefaultRefundDrawer } from "@/lib/refundDrawer";
 import { preopenDocumentWindow } from "@/lib/printing/brand";
 import { printOrderCancellationReceipt } from "@/lib/printing/cashierLifecycleReceipts";
 import { invalidateFinancialQueries } from "@/lib/realtime/financialQueries";
@@ -33,6 +34,284 @@ const CANCEL_REASON_PRESETS = [
 ] as const;
 
 type CancelMethod = (typeof METHODS)[number]["v"] | "MIXED";
+
+export function resolveDefaultCancelMethod(
+  paymentMethod: string | null | undefined,
+  refundableByMethod?: Record<string, string>,
+): CancelMethod {
+  const byMethod = refundableByMethod ?? {};
+  const activeKeys = Object.keys(byMethod).filter((k) => D(byMethod[k] ?? "0").gt(0));
+  if (paymentMethod === "MIXED" || activeKeys.length > 1) return "MIXED";
+  if (activeKeys.length === 1 && METHODS.some((m) => m.v === activeKeys[0])) {
+    return activeKeys[0] as CancelMethod;
+  }
+  if (paymentMethod && METHODS.some((m) => m.v === paymentMethod)) {
+    return paymentMethod as CancelMethod;
+  }
+  return "CASH";
+}
+
+export function useInvoiceCancelCashSource(params: {
+  open: boolean;
+  invoiceId: number | null;
+  userId?: number | null;
+  userRole?: string | null;
+  isOwner?: boolean | null;
+  involvesCash: boolean;
+  useLimitedCancellation: boolean;
+}) {
+  const { open, invoiceId, userId, userRole, isOwner, involvesCash, useLimitedCancellation } = params;
+  const preflightQ = trpc.refundRails.preflight.useQuery(
+    { sourceDocType: "SALE_CANCEL", sourceDocId: invoiceId ?? 0 },
+    {
+      enabled: open && Boolean(invoiceId && invoiceId > 0),
+      staleTime: 0,
+      refetchOnWindowFocus: false,
+      retry: 1,
+    },
+  );
+  const [cashBucket, setCashBucket] = useState<"DRAWER" | "TREASURY">("DRAWER");
+  const [shiftId, setShiftId] = useState<number | null>(null);
+  const seededForRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      setCashBucket("DRAWER");
+      setShiftId(null);
+      seededForRef.current = null;
+    }
+  }, [open, invoiceId]);
+
+  const preflight = preflightQ.data ?? null;
+  useEffect(() => {
+    if (!open || !preflight || !invoiceId) return;
+    if (seededForRef.current === invoiceId) return;
+    seededForRef.current = invoiceId;
+    const drawers = preflight.drawers ?? [];
+    const preset = pickDefaultRefundDrawer(drawers, userId ?? undefined, userRole ?? undefined, false);
+    if (preset != null) setShiftId(preset);
+    const anyDrawerFits = drawers.some((d) => d.sufficient);
+    if ((drawers.length === 0 || !anyDrawerFits) && preflight.rails?.TREASURY?.available && preflight.treasurySufficient !== false) {
+      setCashBucket("TREASURY");
+    } else {
+      setCashBucket("DRAWER");
+    }
+  }, [open, preflight, invoiceId, userId, userRole]);
+
+  const isApproverRole = userRole === "admin" || userRole === "manager" || Boolean(isOwner);
+  const openDrawers = preflight?.drawers ?? [];
+  const selectedDrawer = openDrawers.find((d) => d.shiftId === shiftId) ?? null;
+  const blockReason =
+    !useLimitedCancellation && involvesCash && cashBucket === "DRAWER" && isApproverRole && openDrawers.length === 0
+      ? "لا توجد وردية نقدية مفتوحة في الفرع — اختر خزينة الفرع أو افتح وردية."
+      : !useLimitedCancellation && involvesCash && cashBucket === "DRAWER" && openDrawers.length > 1 && shiftId == null
+        ? "حدد الوردية التي يخرج منها النقد."
+        : null;
+  const mutationRouting = involvesCash
+    ? {
+        refundCashBucket: cashBucket,
+        ...(cashBucket === "DRAWER" && shiftId != null ? { refundShiftId: shiftId } : {}),
+      }
+    : {};
+
+  return {
+    preflight,
+    cashBucket,
+    setCashBucket,
+    shiftId,
+    setShiftId,
+    isApproverRole,
+    openDrawers,
+    selectedDrawer,
+    blockReason,
+    mutationRouting,
+    userId,
+  };
+}
+
+export function InvoiceCancelProvenanceBanner({
+  preflight,
+}: {
+  preflight: ReturnType<typeof useInvoiceCancelCashSource>["preflight"];
+}) {
+  if (
+    !(preflight?.unremittedDeliveryCustody && Number(preflight.unremittedDeliveryCustody) > 0) &&
+    !(preflight?.customerDebtRelief && Number(preflight.customerDebtRelief) > 0)
+  ) {
+    return null;
+  }
+  return (
+    <div className="space-y-1 rounded-md border border-[var(--sem-info)]/40 bg-[var(--sem-info-bg)]/30 px-3 py-2 text-xs">
+      {preflight?.unremittedDeliveryCustody && Number(preflight.unremittedDeliveryCustody) > 0 ? (
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-muted-foreground">
+            عكس عهدة التوصيل لدى {preflight.deliveryPartyName ?? "جهة التوصيل"}
+          </span>
+          <span dir="ltr" className="font-bold tabular-nums">
+            {fmtAr(preflight.unremittedDeliveryCustody)} د.ع
+          </span>
+        </div>
+      ) : null}
+      {preflight?.customerDebtRelief && Number(preflight.customerDebtRelief) > 0 ? (
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-muted-foreground">
+            إسقاط من ذمة العميل{preflight.customerName ? ` (${preflight.customerName})` : ""}
+          </span>
+          <span dir="ltr" className="font-bold tabular-nums">
+            {fmtAr(preflight.customerDebtRelief)} د.ع
+          </span>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function InvoiceCancelCashSourcePicker({
+  state,
+  disabled,
+  selectId = "quick-cancel-shift",
+}: {
+  state: ReturnType<typeof useInvoiceCancelCashSource>;
+  disabled?: boolean;
+  selectId?: string;
+}) {
+  const {
+    preflight,
+    cashBucket,
+    setCashBucket,
+    shiftId,
+    setShiftId,
+    isApproverRole,
+    openDrawers,
+    selectedDrawer,
+    blockReason,
+    userId,
+  } = state;
+  return (
+    <div className="space-y-2 rounded-md border bg-background p-2.5">
+      <Label className="inline-flex items-center gap-1.5 text-xs font-bold">
+        <Wallet aria-hidden className="size-3.5" />
+        من أين يخرج النقد؟
+      </Label>
+      <div className="flex flex-wrap gap-1.5">
+        <button
+          type="button"
+          onClick={() => setCashBucket("DRAWER")}
+          disabled={disabled}
+          aria-pressed={cashBucket === "DRAWER"}
+          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-bold transition-colors ${
+            cashBucket === "DRAWER"
+              ? "border-transparent bg-primary text-primary-foreground"
+              : "hover:bg-muted"
+          }`}
+        >
+          <ArrowRightLeft aria-hidden className="size-3" />
+          درج الوردية
+        </button>
+        <button
+          type="button"
+          onClick={() => setCashBucket("TREASURY")}
+          disabled={disabled}
+          aria-pressed={cashBucket === "TREASURY"}
+          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-bold transition-colors ${
+            cashBucket === "TREASURY"
+              ? "border-transparent bg-primary text-primary-foreground"
+              : "hover:bg-muted"
+          }`}
+        >
+          <ArrowRightLeft aria-hidden className="size-3" />
+          خزينة الفرع
+        </button>
+      </div>
+
+      {cashBucket === "DRAWER" ? (
+        openDrawers.length === 0 ? (
+          <div className="rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-2.5 py-2 text-xs text-[var(--sem-warn)]">
+            لا توجد وردية نقدية مفتوحة في الفرع حاليا — يمكنك اختيار خزينة الفرع لصرف الاسترداد.
+          </div>
+        ) : openDrawers.length === 1 ? (
+          <div className="rounded-md border bg-muted/30 px-2.5 py-2 text-xs">
+            <div className="font-bold text-foreground">
+              وردية #{openDrawers[0].shiftId} — {openDrawers[0].userName}
+              {openDrawers[0].isSourceShift ? " (وردية قبض الفاتورة)" : ""}
+            </div>
+            {openDrawers[0].expectedCash != null ? (
+              <div className="mt-0.5 text-muted-foreground">
+                النقد المتاح في الدرج:{" "}
+                <span dir="ltr" className="font-bold tabular-nums text-foreground">
+                  {fmtAr(openDrawers[0].expectedCash)}
+                </span>{" "}
+                د.ع
+              </div>
+            ) : null}
+          </div>
+        ) : (
+          <div className="space-y-1">
+            <Label htmlFor={selectId} className="text-xs">
+              حدد الوردية المفتوحة
+            </Label>
+            <AppSelect
+              id={selectId}
+              size="sm"
+              className="text-xs font-bold"
+              value={shiftId != null ? String(shiftId) : ""}
+              onValueChange={(v) => setShiftId(v ? Number(v) : null)}
+            >
+              <option value="">اختر الوردية...</option>
+              {openDrawers.map((sh) => (
+                <option key={sh.shiftId} value={String(sh.shiftId)}>
+                  وردية #{sh.shiftId} — {sh.userName}
+                  {sh.isSourceShift ? " (وردية قبض الفاتورة)" : ""}
+                  {sh.expectedCash != null ? ` · النقد المتاح ${fmtAr(sh.expectedCash)} د.ع` : ""}
+                </option>
+              ))}
+            </AppSelect>
+          </div>
+        )
+      ) : (
+        <div className="rounded-md border bg-muted/30 px-2.5 py-2 text-xs">
+          <div className="font-bold text-foreground">خزينة الفرع الإدارية</div>
+          {preflight?.treasuryCash != null ? (
+            <div className="mt-0.5 text-muted-foreground">
+              النقد المتاح في الخزينة:{" "}
+              <span dir="ltr" className="font-bold tabular-nums text-foreground">
+                {fmtAr(preflight.treasuryCash)}
+              </span>{" "}
+              د.ع
+            </div>
+          ) : null}
+          {!isApproverRole ? (
+            <div className="mt-0.5 text-muted-foreground">
+              سيُرسل طلب إلغاء بالصرف من خزينة الفرع لاعتماد المدير.
+            </div>
+          ) : null}
+        </div>
+      )}
+
+      {cashBucket === "DRAWER" && selectedDrawer && selectedDrawer.sufficient === false ? (
+        <div className="rounded-md bg-[var(--sem-warn-bg)] px-2.5 py-1.5 text-xs text-[var(--sem-warn)]">
+          النقد المتاح في هذه الوردية أقل من المطلوب — اختر وردية أخرى أو خزينة الفرع.
+        </div>
+      ) : null}
+
+      {!isApproverRole &&
+      cashBucket === "DRAWER" &&
+      selectedDrawer &&
+      userId != null &&
+      selectedDrawer.userId !== userId ? (
+        <div className="text-xs text-muted-foreground">
+          اختيار وردية موظف آخر يُرسل كطلب إلغاء لاعتماد المدير.
+        </div>
+      ) : null}
+
+      {blockReason ? (
+        <div className="rounded-md bg-[var(--sem-warn-bg)] px-2.5 py-1.5 text-xs font-bold text-[var(--sem-warn)]">
+          {blockReason}
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 export interface QuickCancelInvoiceDialogProps {
   invoiceId: number | null;
@@ -85,20 +364,12 @@ function QuickCancelInvoiceDialogInner({
 
   useEffect(() => {
     if (!data) return;
-    const byMethod =
-      (data as { refundableByMethod?: Record<string, string> }).refundableByMethod ?? {};
-    const mixed =
-      data.paymentMethod === "MIXED" || Object.keys(byMethod).length > 1;
-    if (mixed) {
-      setCancelMethod("MIXED");
-      return;
-    }
-    const raw = data.paymentMethod as CancelMethod | null;
-    if (raw && METHODS.some((m) => m.v === raw)) {
-      setCancelMethod(raw);
-    } else {
-      setCancelMethod("CASH");
-    }
+    setCancelMethod(
+      resolveDefaultCancelMethod(
+        data.paymentMethod,
+        (data as { refundableByMethod?: Record<string, string> }).refundableByMethod,
+      ),
+    );
   }, [data]);
 
   async function refreshAfterCancel(branchId?: number | null, executed = true) {
@@ -127,17 +398,23 @@ function QuickCancelInvoiceDialogInner({
           : `أُرسل طلب إلغاء الفاتورة (#${r.requestId}) لموافقة المدير`;
 
       if (r.mode === "EXECUTED" && data) {
+        const combinedOriginal = round2(
+          D(data.total ?? "0").plus(D(data.extraCharges?.total ?? "0")),
+        ).toFixed(2);
         void printOrderCancellationReceipt(
           {
             documentNumber: data.invoiceNumber,
             orderKind: "INVOICE",
             customerName: data.customerName,
             customerPhone: data.customerPhone,
-            originalTotal: data.total,
+            originalTotal: combinedOriginal,
             refundedAmount: r.refundAmount ?? "0",
             pendingRefundAmount: r.pendingRefundAmount ?? "0",
             pendingRefundRef: r.refundVoucherNumber ?? null,
             refundMethod: cancelMethod,
+            refundCashBucket: (r as { refundCashBucket?: string | null }).refundCashBucket ?? null,
+            refundShiftId: (r as { refundShiftId?: number | null }).refundShiftId ?? null,
+            refundShiftUserName: (r as { refundShiftUserName?: string | null }).refundShiftUserName ?? null,
             reason: reason.trim(),
             cashierName: me.data?.name ?? null,
           },
@@ -208,16 +485,35 @@ function QuickCancelInvoiceDialogInner({
   });
 
   const paidAmountForRefund = round2(D(data?.refundablePaidAmount ?? "0"));
+  const combinedInvoiceTotal = data
+    ? round2(D(data.total ?? "0").plus(D(data.extraCharges?.total ?? "0"))).toFixed(2)
+    : "0.00";
   const refundableByMethod =
     (data as { refundableByMethod?: Record<string, string> } | undefined)?.refundableByMethod ?? {};
+  const activeRefundMethodKeys = Object.keys(refundableByMethod).filter((k) =>
+    D(refundableByMethod[k] ?? "0").gt(0),
+  );
   const isMixedRefundable =
-    data?.paymentMethod === "MIXED" || Object.keys(refundableByMethod).length > 1;
+    data?.paymentMethod === "MIXED" || activeRefundMethodKeys.length > 1;
+  const involvesCashSource =
+    paidAmountForRefund.gt(0) &&
+    (cancelMethod === "CASH" ||
+      (cancelMethod === "MIXED" && D(refundableByMethod.CASH ?? "0").gt(0)));
   const useLimitedCancellation =
     Boolean(data) &&
     !canCancelInvoice &&
     canCancelUnpaidCodInvoice &&
     Boolean(data?.unpaidCodCancellationEligible);
-  const canProceed = canCancelInvoice || useLimitedCancellation;
+  const cancelCash = useInvoiceCancelCashSource({
+    open,
+    invoiceId,
+    userId: me.data?.id,
+    userRole: me.data?.role,
+    isOwner: me.data?.isOwner,
+    involvesCash: involvesCashSource,
+    useLimitedCancellation,
+  });
+  const canProceed = (canCancelInvoice || useLimitedCancellation) && cancelCash.blockReason == null;
   const isBusy = cancelMutation.isPending || cancelUnpaidCodMutation.isPending;
 
   const linkedWorkOrderId = (() => {
@@ -251,6 +547,7 @@ function QuickCancelInvoiceDialogInner({
     cancelMutation.mutate({
       invoiceId,
       refundPaymentMethod: paidAmountForRefund.isZero() ? "CASH" : cancelMethod,
+      ...cancelCash.mutationRouting,
       reason: reason.trim(),
       clientRequestId: requestId,
     });
@@ -273,7 +570,7 @@ function QuickCancelInvoiceDialogInner({
           </DialogTitle>
           <DialogDescription>
             {data
-              ? `${data.customerName ?? "زبون نقدي"} · الإجمالي ${fmt(data.total)} · ${invoiceStatusLabel(data.status)}`
+              ? `${data.customerName ?? "زبون نقدي"} · الإجمالي ${fmt(combinedInvoiceTotal)} · ${invoiceStatusLabel(data.status)}`
               : "تأكيد إلغاء الفاتورة وإعادة الأصناف للمخزون."}
           </DialogDescription>
         </DialogHeader>
@@ -334,8 +631,10 @@ function QuickCancelInvoiceDialogInner({
         ) : (
           <>
             <div className="space-y-3">
+              <InvoiceCancelProvenanceBanner preflight={cancelCash.preflight} />
+
               {paidAmountForRefund.gt(0) ? (
-                <div className="rounded-lg border bg-muted/30 p-3 space-y-2">
+                <div className="rounded-lg border bg-muted/30 p-3 space-y-2.5">
                   <div className="flex items-center justify-between text-sm">
                     <span className="text-muted-foreground">المبلغ المسترد للزبون</span>
                     <span className="font-mono font-bold text-destructive">
@@ -344,7 +643,7 @@ function QuickCancelInvoiceDialogInner({
                   </div>
                   <div className="space-y-1">
                     <Label htmlFor="quick-cancel-method" className="text-xs">
-                      طريقة ردّ المبلغ
+                      طريقة رد المبلغ
                     </Label>
                     <AppSelect
                       id="quick-cancel-method"
@@ -353,7 +652,7 @@ function QuickCancelInvoiceDialogInner({
                       onValueChange={(v) => setCancelMethod(v as CancelMethod)}
                     >
                       {isMixedRefundable ? (
-                        <option value="MIXED">نفس طرق الدفع الأصلية تلقائياً</option>
+                        <option value="MIXED">نفس طرق الدفع الأصلية تلقائيا</option>
                       ) : null}
                       {METHODS.map((m) => (
                         <option key={m.v} value={m.v}>
@@ -362,10 +661,19 @@ function QuickCancelInvoiceDialogInner({
                       ))}
                     </AppSelect>
                   </div>
+
+                  {involvesCashSource ? (
+                    <InvoiceCancelCashSourcePicker state={cancelCash} disabled={isBusy} selectId="quick-cancel-shift" />
+                  ) : cancelMethod === "CARD" ||
+                    (cancelMethod === "MIXED" && D(refundableByMethod.CARD ?? "0").gt(0)) ? (
+                    <div className="rounded-md border bg-background px-2.5 py-2 text-xs text-muted-foreground">
+                      استرداد البطاقة يُرسل كطلب اعتماد لينفذه المراجع على جهاز الدفع ويثبت مرجعه.
+                    </div>
+                  ) : null}
                 </div>
               ) : (
                 <div className="rounded-md border bg-muted/25 px-3 py-2 text-xs text-muted-foreground">
-                  لا يوجد مبلغ مدفوع على الفاتورة — ستُلغى الفاتورة وتُعاد الأصناف للمخزون مباشرة.
+                  لا يوجد مبلغ مدفوع للاسترداد النقدي — ستُلغى الفاتورة وتُسوى آثارها مباشرة.
                 </div>
               )}
 

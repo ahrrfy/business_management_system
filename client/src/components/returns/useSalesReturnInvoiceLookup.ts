@@ -77,9 +77,12 @@ export function useSalesReturnInvoiceLookup(
         Number(inv.remainingInvoiceTotal || 0) > 0
       ) {
         const availableItems = inv.items.filter((i) => i.remainingQuantity > 0);
-        if (availableItems.length > 0) {
-          setSalesCart(
-            availableItems.map((item) => ({
+        const availableExtras = (inv.extraCharges?.lines ?? []).filter(
+          (ch) => Number(ch.remainingAmount) > 0,
+        );
+        if (availableItems.length > 0 || availableExtras.length > 0) {
+          setSalesCart([
+            ...availableItems.map((item) => ({
               id: `${item.variantId}-${Date.now()}-${Math.random()}`,
               variantId: item.variantId,
               productUnitId: item.productUnitId,
@@ -94,7 +97,20 @@ export function useSalesReturnInvoiceLookup(
               unit: item.unitName,
               conversionFactor: item.conversionFactor,
             })),
-          );
+            ...availableExtras.map((ch) => ({
+              id: `extra-${ch.chargeId}`,
+              variantId: 0,
+              extraChargeId: ch.chargeId,
+              productName: `${ch.description || "أجور إضافية"} (أجر إضافي)`,
+              barcode: null,
+              quantity: 1,
+              maxAllowedQuantity: 1,
+              unitPrice: ch.remainingAmount,
+              originalUnitPrice: ch.remainingAmount,
+              unit: "أجر إضافي",
+              conversionFactor: 1,
+            })),
+          ]);
           setSalesReason((prev) => prev.trim() || "إرجاع كامل الفاتورة");
         }
       }
