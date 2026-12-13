@@ -1729,6 +1729,12 @@ export async function returnSaleInTx(
         }),
       });
     }
+    if (!options.componentRefunds && hasExtraChargeLines && requestedRefund.gt(0)) {
+      await splitGoodsAndExtraRefundPayoutTx(
+        returnedTotalForRefund,
+        requestedRefund,
+      );
+    }
     if (
       refundMethod === "CASH" &&
       requestedRefund.gt(0) &&
@@ -1757,12 +1763,30 @@ export async function returnSaleInTx(
     }
     const goodsOnlyCaps = await loadRefundCaps(tx, input.invoiceId, { lock: true });
     const goodsMax = round2(Decimal.min(goodsReturnValue, goodsOnlyCaps.pool));
-    const extraMax = round2(
-      Decimal.min(
-        selectedExtraValue,
-        money(lockedExtraCharges.summary.storePaidRemaining),
-      ),
+    let selectedExtraPayoutCap = money(0);
+    const extraLineById = new Map(
+      lockedExtraCharges.summary.lines.map((l) => [l.chargeId, l]),
     );
+    for (const sel of input.extraChargeLines ?? []) {
+      const line = extraLineById.get(Number(sel.chargeId));
+      if (!line) continue;
+      const reqAmt =
+        sel.amount != null
+          ? round2(money(sel.amount))
+          : round2(money(line.remainingAmount));
+      const nonStoreAbsorbedFirst = isUnremittedDelivery
+        ? Decimal.max(
+            0,
+            money(line.remainingAmount).minus(money(line.storePaidRemaining)),
+          )
+        : money(line.unpaidRemaining);
+      const linePayoutCap = Decimal.min(
+        money(line.storePaidRemaining),
+        Decimal.max(0, reqAmt.minus(nonStoreAbsorbedFirst)),
+      );
+      selectedExtraPayoutCap = selectedExtraPayoutCap.plus(linePayoutCap);
+    }
+    const extraMax = round2(selectedExtraPayoutCap);
     const goodsDue = goodsReturnValue.gt(0)
       ? round2(
           Decimal.min(
@@ -1780,24 +1804,7 @@ export async function returnSaleInTx(
           ),
         )
       : money(0);
-    let extraDueRaw = money(0);
-    const extraLineById = new Map(
-      lockedExtraCharges.summary.lines.map((l) => [l.chargeId, l]),
-    );
-    for (const sel of input.extraChargeLines ?? []) {
-      const line = extraLineById.get(Number(sel.chargeId));
-      if (!line) continue;
-      const reqAmt =
-        sel.amount != null
-          ? round2(money(sel.amount))
-          : round2(money(line.remainingAmount));
-      const nonStoreOnLine = Decimal.max(
-        0,
-        money(line.remainingAmount).minus(money(line.storePaidRemaining)),
-      );
-      extraDueRaw = extraDueRaw.plus(Decimal.max(0, reqAmt.minus(nonStoreOnLine)));
-    }
-    const extraDue = round2(Decimal.min(extraMax, extraDueRaw));
+    const extraDue = extraMax;
 
     let extraPayout = round2(Decimal.min(totalRefundRequest, extraDue));
     let goodsPayout = round2(
@@ -1818,6 +1825,20 @@ export async function returnSaleInTx(
         Decimal.min(remainder, Decimal.max(0, goodsMax.minus(goodsPayout))),
       );
       goodsPayout = round2(goodsPayout.plus(addGoods));
+      remainder = round2(remainder.minus(addGoods));
+    }
+    if (remainder.gt(0)) {
+      const actualMaxPayout = round2(goodsMax.plus(extraMax));
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "مبلغ الاسترداد يتجاوز السقف الفعلي القابل للصرف للبنود المختارة",
+          why: `طلبت ردّ ${totalRefundRequest.toFixed(2)} د.ع، بينما أقصى مبلغ مدفوع قابل للصرف عن الأصناف والأجور المختارة هو ${actualMaxPayout.toFixed(2)} د.ع`,
+          doThis: actualMaxPayout.isZero()
+            ? "سجّل المرتجع بدون صرف نقدي (يُسقط الجزء غير المدفوع تلقائياً)"
+            : `عدّل مبلغ الاسترداد ليكون ${actualMaxPayout.toFixed(2)} د.ع أو أقل`,
+        }),
+      });
     }
     return { goodsPayout, extraPayout };
   }
@@ -1849,6 +1870,19 @@ export async function returnSaleInTx(
       requestKeyPrefix: `RET-EXTRA:${input.invoiceId}:${requestFingerprint?.slice(0, 20) ?? Date.now()}`,
       actor,
     });
+    if (
+      extraOnlyRefundReq.gt(0) &&
+      !extraReversed.refundedPayoutAmount.eq(extraOnlyRefundReq)
+    ) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذّر مطابقة مبلغ الاسترداد مع المقبوض الفعلي للأجور المختارة",
+          why: `طلبت ردّ ${extraOnlyRefundReq.toFixed(2)} د.ع بينما المتاح للصرف على الأجور المختارة هو ${extraReversed.refundedPayoutAmount.toFixed(2)} د.ع`,
+          doThis: `أعد المحاولة بمبلغ استرداد لا يتجاوز ${extraReversed.refundedPayoutAmount.toFixed(2)} د.ع`,
+        }),
+      });
+    }
     const allExtraCoveredNow = selectedExtraValue.gte(
       money(lockedExtraCharges.summary.remainingTotal),
     );

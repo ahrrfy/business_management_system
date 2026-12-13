@@ -120,9 +120,16 @@ export function useReturnComposerExpressReturn(
     const fullCustomerOwedBack = round2(
       fullGoodsOwedBack.plus(fullExtraOwedBack),
     );
-    const fullRailCap = fullReturnValue.lte(D(activeOption?.cap ?? "0"))
+    const expressOptionPool =
+      eligibleExtras.length > 0
+        ? (inv?.combinedRefundOptions ?? inv?.refundOptions)
+        : (inv?.goodsRefundOptions ?? inv?.refundOptions);
+    const expressActiveOption =
+      expressOptionPool?.find((o) => o.method === method) ?? activeOption;
+    const expressOptionCap = D(expressActiveOption?.cap ?? "0");
+    const fullRailCap = fullReturnValue.lte(expressOptionCap)
       ? fullReturnValue
-      : D(activeOption?.cap ?? "0");
+      : expressOptionCap;
     const fullSuggestedRefund = fullCustomerOwedBack.lt(fullRailCap)
       ? fullCustomerOwedBack
       : fullRailCap;

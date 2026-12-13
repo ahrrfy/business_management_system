@@ -181,104 +181,106 @@ export async function listSalesReturnEntries(
   const offset = input?.offset ?? 0;
 
   const aeConds = [
-    sql`ae.entryType = 'RETURN'`,
-    sql`ae.supplierId IS NULL`,
-    sql`ae.invoiceId IS NOT NULL`,
-    sql`inv.status <> 'SUPERSEDED'`,
+    sql`${accountingEntries.entryType} = 'RETURN'`,
+    sql`${accountingEntries.supplierId} IS NULL`,
+    sql`${accountingEntries.invoiceId} IS NOT NULL`,
+    sql`${invoices.status} <> 'SUPERSEDED'`,
   ];
   const exConds = [
-    sql`al.action = 'sale.return_extra_charges'`,
-    sql`al.entityType = 'invoice'`,
-    sql`inv.status <> 'SUPERSEDED'`,
+    sql`${auditLogs.action} = 'sale.return_extra_charges'`,
+    sql`${auditLogs.entityType} = 'invoice'`,
+    sql`${invoices.status} <> 'SUPERSEDED'`,
   ];
   if (input?.customerId) {
-    aeConds.push(sql`ae.customerId = ${input.customerId}`);
-    exConds.push(sql`inv.customerId = ${input.customerId}`);
+    aeConds.push(sql`${accountingEntries.customerId} = ${input.customerId}`);
+    exConds.push(sql`${invoices.customerId} = ${input.customerId}`);
   }
   if (branchId) {
-    aeConds.push(sql`ae.branchId = ${branchId}`);
-    exConds.push(sql`COALESCE(al.branchId, inv.branchId) = ${branchId}`);
+    aeConds.push(sql`${accountingEntries.branchId} = ${branchId}`);
+    exConds.push(
+      sql`COALESCE(${auditLogs.branchId}, ${invoices.branchId}) = ${branchId}`,
+    );
   }
   if (input?.from) {
     const fromDt = new Date(input.from + "T00:00:00.000Z");
-    aeConds.push(sql`ae.entryDate >= ${fromDt}`);
-    exConds.push(sql`al.createdAt >= ${fromDt}`);
+    aeConds.push(sql`${accountingEntries.entryDate} >= ${fromDt}`);
+    exConds.push(sql`${auditLogs.createdAt} >= ${fromDt}`);
   }
   if (input?.to) {
     const toDt = new Date(input.to + "T00:00:00.000Z");
-    aeConds.push(sql`ae.entryDate <= ${toDt}`);
-    exConds.push(sql`al.createdAt <= ${toDt}`);
+    aeConds.push(sql`${accountingEntries.entryDate} <= ${toDt}`);
+    exConds.push(sql`${auditLogs.createdAt} <= ${toDt}`);
   }
   if (input?.createdBy) {
-    aeConds.push(sql`ae.createdBy = ${input.createdBy}`);
-    exConds.push(sql`al.userId = ${input.createdBy}`);
+    aeConds.push(sql`${accountingEntries.createdBy} = ${input.createdBy}`);
+    exConds.push(sql`${auditLogs.userId} = ${input.createdBy}`);
   }
   if (input?.q) {
     const pat = `%${escLike(input.q)}%`;
-    aeConds.push(sql`inv.invoiceNumber LIKE ${pat} ESCAPE '!'`);
-    exConds.push(sql`inv.invoiceNumber LIKE ${pat} ESCAPE '!'`);
+    aeConds.push(sql`${invoices.invoiceNumber} LIKE ${pat} ESCAPE '!'`);
+    exConds.push(sql`${invoices.invoiceNumber} LIKE ${pat} ESCAPE '!'`);
   }
 
   const unionSql = sql`
     SELECT
-      ae.id AS id,
-      ae.entryDate AS entryDate,
-      ae.branchId AS branchId,
-      ae.invoiceId AS invoiceId,
-      inv.invoiceNumber AS invoiceNumber,
-      ae.customerId AS customerId,
-      cust.name AS customerName,
-      COALESCE(NULLIF(cust.whatsapp, ''), NULLIF(cust.phone, ''), NULLIF(cust.phone2, ''), NULLIF(cust.phone3, '')) AS customerPhone,
-      CAST(ae.amount AS CHAR) AS amount,
-      ae.notes AS notes,
-      ae.createdAt AS createdAt,
-      ae.createdBy AS performedBy,
-      ae.createdByNameSnapshot AS performedByName
-    FROM ${accountingEntries} ae
-    LEFT JOIN ${invoices} inv ON ae.invoiceId = inv.id
-    LEFT JOIN ${customers} cust ON ae.customerId = cust.id
+      ${accountingEntries.id} AS id,
+      ${accountingEntries.entryDate} AS entryDate,
+      ${accountingEntries.branchId} AS branchId,
+      ${accountingEntries.invoiceId} AS invoiceId,
+      ${invoices.invoiceNumber} AS invoiceNumber,
+      ${accountingEntries.customerId} AS customerId,
+      ${customers.name} AS customerName,
+      COALESCE(NULLIF(${customers.whatsapp}, ''), NULLIF(${customers.phone}, ''), NULLIF(${customers.phone2}, ''), NULLIF(${customers.phone3}, '')) AS customerPhone,
+      CAST(${accountingEntries.amount} AS CHAR) AS amount,
+      ${accountingEntries.notes} AS notes,
+      ${accountingEntries.createdAt} AS createdAt,
+      ${accountingEntries.createdBy} AS performedBy,
+      ${accountingEntries.createdByNameSnapshot} AS performedByName
+    FROM ${accountingEntries}
+    LEFT JOIN ${invoices} ON ${accountingEntries.invoiceId} = ${invoices.id}
+    LEFT JOIN ${customers} ON ${accountingEntries.customerId} = ${customers.id}
     WHERE ${sql.join(aeConds, sql` AND `)}
     UNION ALL
     SELECT
       CASE
-        WHEN JSON_TYPE(JSON_EXTRACT(al.newValue, '$.entryId')) = 'INTEGER'
-          THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(al.newValue, '$.entryId')) AS UNSIGNED)
-        ELSE al.id
+        WHEN JSON_TYPE(JSON_EXTRACT(${auditLogs.newValue}, '$.entryId')) = 'INTEGER'
+          THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(${auditLogs.newValue}, '$.entryId')) AS UNSIGNED)
+        ELSE ${auditLogs.id}
       END AS id,
-      al.createdAt AS entryDate,
-      COALESCE(al.branchId, inv.branchId) AS branchId,
-      inv.id AS invoiceId,
-      inv.invoiceNumber AS invoiceNumber,
-      inv.customerId AS customerId,
-      cust.name AS customerName,
-      COALESCE(NULLIF(cust.whatsapp, ''), NULLIF(cust.phone, ''), NULLIF(cust.phone2, ''), NULLIF(cust.phone3, '')) AS customerPhone,
+      ${auditLogs.createdAt} AS entryDate,
+      COALESCE(${auditLogs.branchId}, ${invoices.branchId}) AS branchId,
+      ${invoices.id} AS invoiceId,
+      ${invoices.invoiceNumber} AS invoiceNumber,
+      ${invoices.customerId} AS customerId,
+      ${customers.name} AS customerName,
+      COALESCE(NULLIF(${customers.whatsapp}, ''), NULLIF(${customers.phone}, ''), NULLIF(${customers.phone2}, ''), NULLIF(${customers.phone3}, '')) AS customerPhone,
       CONCAT(
         '-',
         CASE
-          WHEN JSON_TYPE(JSON_EXTRACT(al.newValue, '$.totalAmount')) = 'STRING'
-            THEN JSON_UNQUOTE(JSON_EXTRACT(al.newValue, '$.totalAmount'))
+          WHEN JSON_TYPE(JSON_EXTRACT(${auditLogs.newValue}, '$.totalAmount')) = 'STRING'
+            THEN JSON_UNQUOTE(JSON_EXTRACT(${auditLogs.newValue}, '$.totalAmount'))
           ELSE '0.00'
         END
       ) AS amount,
       CASE
-        WHEN JSON_TYPE(JSON_EXTRACT(al.newValue, '$.reason')) = 'STRING'
-          THEN JSON_UNQUOTE(JSON_EXTRACT(al.newValue, '$.reason'))
+        WHEN JSON_TYPE(JSON_EXTRACT(${auditLogs.newValue}, '$.reason')) = 'STRING'
+          THEN JSON_UNQUOTE(JSON_EXTRACT(${auditLogs.newValue}, '$.reason'))
         ELSE NULL
       END AS notes,
-      al.createdAt AS createdAt,
-      al.userId AS performedBy,
+      ${auditLogs.createdAt} AS createdAt,
+      ${auditLogs.userId} AS performedBy,
       COALESCE(
         CASE
-          WHEN JSON_TYPE(JSON_EXTRACT(al.newValue, '$.performedByName')) = 'STRING'
-            THEN NULLIF(JSON_UNQUOTE(JSON_EXTRACT(al.newValue, '$.performedByName')), '')
+          WHEN JSON_TYPE(JSON_EXTRACT(${auditLogs.newValue}, '$.performedByName')) = 'STRING'
+            THEN NULLIF(JSON_UNQUOTE(JSON_EXTRACT(${auditLogs.newValue}, '$.performedByName')), '')
           ELSE NULL
         END,
-        u.name
+        ${users.name}
       ) AS performedByName
-    FROM ${auditLogs} al
-    INNER JOIN ${invoices} inv ON inv.id = CAST(al.entityId AS UNSIGNED)
-    LEFT JOIN ${customers} cust ON inv.customerId = cust.id
-    LEFT JOIN ${users} u ON al.userId = u.id
+    FROM ${auditLogs}
+    INNER JOIN ${invoices} ON ${invoices.id} = CAST(${auditLogs.entityId} AS UNSIGNED)
+    LEFT JOIN ${customers} ON ${invoices.customerId} = ${customers.id}
+    LEFT JOIN ${users} ON ${auditLogs.userId} = ${users.id}
     WHERE ${sql.join(exConds, sql` AND `)}
   `;
 

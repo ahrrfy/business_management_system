@@ -1442,7 +1442,7 @@ describe("Invoice Extra Charges Atomic Return, Post-RETURNED Recovery & Cash-Sou
         clientRequestId: key("pt-settle-payee"),
         tender: { method: "CASH", shiftId: 1, cashBucket: "DRAWER" },
       },
-      ADMIN_OWNER,
+      CASHIER,
     );
     const [ptInv] = await db()
       .select()
@@ -1574,6 +1574,45 @@ describe("Invoice Extra Charges Atomic Return, Post-RETURNED Recovery & Cash-Sou
       )[0]!.currentBalance,
     );
     expect(custAfter6J.minus(custBefore6J).toFixed(2)).toBe("-45000.00");
+
+    // 6K: Extra-charge-only refund cannot exceed the selected extra charge's actual paid capacity
+    // even when paid goods exist in the invoice's combined payment pool (pool = 70,000, return doc = 45,000, charge paid = 25,000)!
+    const overPayoutSale = await createConfirmedPosSale(
+      {
+        branchId: 1,
+        shiftId: 1,
+        deviceId: DEVICE,
+        sourceType: "POS",
+        clientRequestId: key("extra-only-over-cap-sale"),
+        customerId: 1,
+        paymentMode: "CREDIT",
+        payment: { method: "CASH", amount: "45000.00" },
+        lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
+        serviceCharges: [{ description: "أجر مدفوع جزئياً 25 ألف من 45 ألف", amount: "45000.00" }],
+        chargePayments: [{ paymentIndex: 0, amount: "25000.00" }],
+      },
+      CASHIER,
+    );
+    const overPayoutDet = await ownerCaller.returns.getInvoice({
+      invoiceId: overPayoutSale.invoiceId,
+    });
+    const overPayoutChargeId = overPayoutDet!.extraCharges.lines[0]!.chargeId;
+    await expect(
+      ownerCaller.returns.create({
+        invoiceId: overPayoutSale.invoiceId,
+        lines: [],
+        extraChargeLines: [{ chargeId: overPayoutChargeId, amount: "45000.00" }],
+        refund: {
+          amount: "45000.00",
+          method: "CASH",
+          cashBucket: "DRAWER",
+          shiftId: 1,
+        },
+        reason: "محاولة استرداد يتجاوز المدفوع الفعلي للأجر المختار",
+        clientRequestId: key("extra-only-over-charge-paid"),
+        directExecution: true,
+      }),
+    ).rejects.toThrow("يتجاوز السقف الفعلي");
 
     await assertAllJournalsBalanced();
   });
