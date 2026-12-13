@@ -66,6 +66,7 @@ import re
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 
 mode, backup_dir_s, rollback_dir_s, docker_local, container, applier_user, applier_host, target_db = sys.argv[1:9]
@@ -426,44 +427,89 @@ else:
     )
 
 # انتظار تحديث مُصدِّر حالة النسخ المتماثل (5s) وغرفة العمليات (:28010 / 30s) قبل استدعاء alroya-autodeploy
-telemetry_deadline = time.time() + 40.0
+telemetry_deadline = time.time() + 65.0
 repl_json = pathlib.Path("/run/alroya-db/replication-status.json")
+last_telemetry_detail = "uninitialized"
 while time.time() < telemetry_deadline:
-    exporter_ready = True
-    if repl_json.is_file():
+    exporter_present = repl_json.is_file()
+    exporter_ready = False
+    exporter_state = "absent"
+    if exporter_present:
         try:
             rj = json.loads(repl_json.read_text(encoding="utf-8"))
-            exporter_ready = rj.get("sql_running") == "Yes"
-        except Exception:
+            exporter_ready = rj.get("sql_running") == "Yes" and rj.get("quarantined") is not True
+            exporter_state = f"sql_running={rj.get('sql_running')},quarantined={rj.get('quarantined')}"
+        except Exception as exc:
             exporter_ready = False
+            exporter_state = f"parse_error={type(exc).__name__}"
 
-    reconciler_ready = True
+    reconciler_reachable = False
+    reconciler_ready = False
+    reconciler_state = "unprobed"
     try:
         with urllib.request.urlopen("http://127.0.0.1:28010/status", timeout=3) as resp:
             ops = json.loads(resp.read().decode("utf-8"))
+        reconciler_reachable = True
         rep = ops.get("replication") or {}
         sp = ops.get("schemaParity") or {}
-        reconciler_ready = bool(rep.get("sqlRunning")) and (
-            not ops.get("cloudReachable")
-            or (sp.get("migrationsInSync") is not False and sp.get("tablesInSync") is not False)
+        reconciler_ready = (
+            bool(rep.get("sqlRunning"))
+            and rep.get("quarantined") is not True
+            and ops.get("quarantined") is not True
+            and (
+                not ops.get("cloudReachable")
+                or (sp.get("migrationsInSync") is not False and sp.get("tablesInSync") is not False)
+            )
         )
-    except Exception:
-        reconciler_ready = exporter_ready
+        reconciler_state = (
+            f"sqlRunning={rep.get('sqlRunning')},quarantined={ops.get('quarantined')},"
+            f"cloudReachable={ops.get('cloudReachable')},schemaParity={sp}"
+        )
+    except urllib.error.HTTPError as exc:
+        reconciler_reachable = True
+        reconciler_state = f"http_error({exc.code})"
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        reconciler_state = f"unreachable({type(exc).__name__})"
+    except Exception as exc:
+        reconciler_reachable = True
+        reconciler_state = f"parse_error({type(exc).__name__})"
 
-    if exporter_ready and reconciler_ready:
-        print("[OK] Local replication & schema parity telemetry refreshed.")
+    telemetry_ok = (
+        (reconciler_ready and (exporter_ready or not exporter_present))
+        if reconciler_reachable
+        else (exporter_present and exporter_ready)
+    )
+    last_telemetry_detail = f"exporter[{exporter_state}] reconciler[{reconciler_state}]"
+    if telemetry_ok:
+        print(f"[OK] Local replication & schema parity telemetry refreshed ({last_telemetry_detail}).")
         break
     time.sleep(1.5)
+else:
+    raise SystemExit(
+        f"ERROR: Local replication/schema parity telemetry did not become ready within 65s: {last_telemetry_detail}"
+    )
 PY
 
 if [[ "${MODE}" == "--apply" ]]; then
   if systemctl list-unit-files alroya-autodeploy.service >/dev/null 2>&1; then
     echo "[INFO] Triggering alroya-autodeploy.service to promote staged local release..."
     systemctl start alroya-autodeploy.service
-    echo "[OK] alroya-autodeploy.service completed."
+    echo "[OK] alroya-autodeploy.service execution finished."
   fi
   if [[ -f /run/alroya-ops/autodeploy-status.json ]]; then
     cat /run/alroya-ops/autodeploy-status.json
+    python3 -I -B - /run/alroya-ops/autodeploy-status.json <<'PYCHECK'
+import json
+import pathlib
+import sys
+
+st = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+state = str(st.get("state") or "")
+if state == "ACTIVATION_FAILED_ROLLED_BACK" or state.startswith("WAITING_"):
+    raise SystemExit(
+        f"ERROR: alroya-autodeploy remained in non-promoted state={state!r} reason={st.get('reason') or st.get('error')}"
+    )
+PYCHECK
   fi
   echo "[DONE] Local replica applier remediation & promotion completed. Rollback snapshot: ${BACKUP_DIR}"
 fi
