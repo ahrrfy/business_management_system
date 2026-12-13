@@ -655,6 +655,13 @@ export async function reverseInvoiceExtraChargesInTx(
     cashSource: { shiftId: number | null; cashBucket: "DRAWER" | "TREASURY" } | null;
     storeCreditCustomerId?: number | null;
     creditRemainderToCustomerId?: number | null;
+    onlyOriginalMethodsForImmediatePayout?: ReadonlySet<string>;
+    deferNonCashRefund?: (leg: {
+      method: "CARD" | "TRANSFER" | "WALLET" | "CHECK";
+      amount: string;
+      sourceReceiptIds: number[];
+    }) => Promise<number>;
+    deferredCustomerId?: number | null;
     reference?: string | null;
     maxPayout?: Decimal;
     allowCourierCustodyRelease?: boolean;
@@ -756,6 +763,10 @@ export async function reverseInvoiceExtraChargesInTx(
   const receiptIds: number[] = [];
   const entryIds: number[] = [];
   const reservedRefsInThisTx = new Set<string>();
+  const deferredNonCashByMethod = new Map<
+    "CARD" | "TRANSFER" | "WALLET" | "CHECK",
+    { amount: Decimal; sourceReceiptIds: Set<number> }
+  >();
 
   for (const [chargeId, requestedTotal] of Array.from(targetByChargeId.entries())) {
     const charge = chargeById.get(chargeId);
@@ -880,6 +891,10 @@ export async function reverseInvoiceExtraChargesInTx(
         if (p.kind !== "COLLECTION" && p.kind !== "COURIER_REMITTANCE") return false;
         if (p.receiptId == null) return false;
         if (line.isUnbound && !locked.unboundPaymentIdSet.has(Number(p.id))) return false;
+        if (params.onlyOriginalMethodsForImmediatePayout) {
+          const origMethod = locked.receiptMethodById.get(Number(p.receiptId)) ?? "CASH";
+          if (!params.onlyOriginalMethodsForImmediatePayout.has(origMethod)) return false;
+        }
         return true;
       });
 
@@ -1033,6 +1048,69 @@ export async function reverseInvoiceExtraChargesInTx(
       }
     }
 
+    // 3c) When returning a delivery parcel, retire non-cash paid extra charges and queue pending external refunds per rail
+    if (needLeft.gt(0) && params.deferNonCashRefund) {
+      const nonCashPayments = locked.chargePayments.filter((p) => {
+        if (Number(p.chargeId) !== chargeId) return false;
+        if (p.kind !== "COLLECTION" && p.kind !== "COURIER_REMITTANCE") return false;
+        if (p.receiptId == null) return false;
+        if (line.isUnbound && !locked.unboundPaymentIdSet.has(Number(p.id))) return false;
+        const origMethod = locked.receiptMethodById.get(Number(p.receiptId)) ?? "";
+        return (
+          origMethod === "CARD" ||
+          origMethod === "TRANSFER" ||
+          origMethod === "WALLET" ||
+          origMethod === "CHECK"
+        );
+      });
+      for (const origPay of nonCashPayments) {
+        if (!needLeft.gt(0)) break;
+        const alreadyRefunded = refundedByOrigPaymentId.get(Number(origPay.id)) ?? money(0);
+        const origNet = round2(Decimal.max(0, money(origPay.amount).minus(alreadyRefunded)));
+        const chargeNetLeft = round2(
+          Decimal.max(0, money(charge.paidAmount).minus(money(charge.refundedAmount))),
+        );
+        const take = round2(Decimal.min(needLeft, Decimal.min(origNet, chargeNetLeft)));
+        if (!take.gt(0)) continue;
+        const origMethod = locked.receiptMethodById.get(Number(origPay.receiptId)) as
+          | "CARD"
+          | "TRANSFER"
+          | "WALLET"
+          | "CHECK";
+        const defRes = await retireChargePaymentToStoreCreditInTx(
+          tx,
+          {
+            id: charge.id,
+            originalPaymentId: origPay.id,
+            customerId:
+              params.deferredCustomerId !== undefined
+                ? params.deferredCustomerId
+                : charge.customerId != null
+                  ? Number(charge.customerId)
+                  : null,
+            amount: toDbMoney(take),
+            reason: params.reason,
+            clientRequestId: `${params.requestKeyPrefix}:DEF:${origPay.id}`,
+            skipBranchCheck: true,
+          },
+          actor,
+        );
+        if (defRes.entryId > 0) entryIds.push(defRes.entryId);
+        charge.version += 1;
+        charge.refundedAmount = toDbMoney(money(charge.refundedAmount).plus(take));
+        refundedByOrigPaymentId.set(Number(origPay.id), alreadyRefunded.plus(take));
+        storeCreditedAmount = storeCreditedAmount.plus(take);
+        needLeft = round2(needLeft.minus(take));
+        const bucket = deferredNonCashByMethod.get(origMethod) ?? {
+          amount: money(0),
+          sourceReceiptIds: new Set<number>(),
+        };
+        bucket.amount = round2(bucket.amount.plus(take));
+        bucket.sourceReceiptIds.add(Number(origPay.receiptId));
+        deferredNonCashByMethod.set(origMethod, bucket);
+      }
+    }
+
     // 4) Finalize full unpaid cancellation / status transition to CANCELLED when fully reversed
     if (!line.isUnbound) {
       const stillUnpaid = Decimal.max(
@@ -1055,6 +1133,18 @@ export async function reverseInvoiceExtraChargesInTx(
         );
         cancelledUnpaidAmount = cancelledUnpaidAmount.plus(money(cancelled.reversedUnpaid));
       }
+    }
+  }
+
+  if (params.deferNonCashRefund && deferredNonCashByMethod.size > 0) {
+    for (const [method, bucket] of Array.from(deferredNonCashByMethod.entries())) {
+      if (!bucket.amount.gt(0)) continue;
+      const pendingId = await params.deferNonCashRefund({
+        method,
+        amount: toDbMoney(bucket.amount),
+        sourceReceiptIds: Array.from(bucket.sourceReceiptIds),
+      });
+      receiptIds.push(pendingId);
     }
   }
 

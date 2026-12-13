@@ -124,7 +124,7 @@ export function useSalesReturnSettlement(
 
   const autoDebtOffsetPortion = useMemo(() => {
     if (!inspectedInvoice) return 0;
-    if (extraCart.length > 0 && inspectedInvoice.extraCharges) {
+    if (inspectedInvoice.extraCharges) {
       const extraLinesById = new Map(
         inspectedInvoice.extraCharges.lines.map((l) => [l.chargeId, l]),
       );

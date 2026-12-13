@@ -1155,7 +1155,7 @@ export async function returnConsignment(
     // عكس/ردّ أي أجور إضافية مرتبطة بالفاتورة عند إرجاع الطرد حتى لا تبقى معلّقة على العميل أو الفاتورة.
     const lockedReturnExtra = await lockInvoiceExtraChargesForReversalTx(tx, Number(inv.id));
     if (lockedReturnExtra.summary.hasRemaining) {
-      await reverseInvoiceExtraChargesInTx(tx, {
+      const extraReversedOnReturn = await reverseInvoiceExtraChargesInTx(tx, {
         invoiceId: Number(inv.id),
         invoiceNumber: inv.invoiceNumber,
         locked: lockedReturnExtra,
@@ -1167,6 +1167,21 @@ export async function returnConsignment(
           prelockedReturnShift != null
             ? { shiftId: prelockedReturnShift.shiftId, cashBucket: "DRAWER" }
             : null,
+        onlyOriginalMethodsForImmediatePayout: new Set(["CASH"]),
+        deferredCustomerId: invCustomerId,
+        deferNonCashRefund: ({ method, amount, sourceReceiptIds }) =>
+          createPendingDeliveryRefundTx(
+            tx,
+            {
+              cn,
+              kind: "EXTRA_CHARGE",
+              method,
+              amount,
+              sourceReceiptIds,
+              customerId: invCustomerId,
+            },
+            actor,
+          ),
         allowCourierCustodyRelease: true,
         reason: actor.returnReason ?? `إرجاع إرسالية ${cn.consignmentNumber}`,
         requestKeyPrefix: `DLV-RET-EXTRA:${consignmentId}`,
@@ -1176,6 +1191,20 @@ export async function returnConsignment(
           role: actor.role,
         },
       });
+      for (const rId of extraReversedOnReturn.receiptIds) {
+        if (!pendingGoodsRefundReceiptIds.includes(rId)) {
+          // Only pending non-cash refund receipts (created when prelockedReturnShift didn't pay them in CASH)
+          // are surfaced alongside pendingGoodsRefundReceiptIds if their status is PENDING.
+          const [rec] = await tx
+            .select({ status: receipts.status })
+            .from(receipts)
+            .where(eq(receipts.id, rId))
+            .limit(1);
+          if (rec?.status === "PENDING") {
+            pendingGoodsRefundReceiptIds.push(rId);
+          }
+        }
+      }
     }
 
     // تدقيق ٦/٨ (ث٢) — **ردّ أمانة أجرة التوصيل** إن قُبضت في الاستقبال ولم تُصرف للمندوب:

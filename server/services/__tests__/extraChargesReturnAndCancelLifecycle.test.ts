@@ -927,7 +927,9 @@ describe("Invoice Extra Charges Atomic Return, Post-RETURNED Recovery & Cash-Sou
       .where(eq(s.customers.id, 1));
     expect(custAfterSc.currentBalance).toBe("-90000.00");
     const scAfterView = await ownerCaller.sales.get({ invoiceId: scSale.invoiceId });
-    expect(scAfterView?.refundablePaidAmount).toBe("0.00");
+    expect(scAfterView?.hasRemainingExtraCharges).toBe(false);
+    expect(scAfterView?.extraChargesRemaining).toBe("0.00");
+    expect(scAfterView?.refundablePaidAmount).toBe("45000.00");
 
     // Attempting a second return of the retired extra charge must fail
     await expect(

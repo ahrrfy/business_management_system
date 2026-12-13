@@ -253,7 +253,11 @@ export async function loadRefundCaps(
             )
             AND ${receipts.status} IN ('COMPLETED', 'REVERSED')
             AND ${receipts.approvalStatus} = 'APPROVED'
-            AND (${receipts.invoiceId} IS NULL OR ${receipts.invoiceId} <> ${invoiceId})
+            AND (
+              fcp.receiptId IS NULL
+              OR ${receipts.invoiceId} IS NULL
+              OR ${receipts.invoiceId} <> ${invoiceId}
+            )
           GROUP BY ${receipts.paymentMethod},
                    CASE WHEN fcp.kind = 'REFUND' THEN 'OUT' ELSE ${receipts.direction} END,
                    ${receipts.shiftId}
@@ -572,7 +576,11 @@ export async function loadRefundCapsByInvoiceIds(
               )
               AND ${receipts.status} IN ('COMPLETED', 'REVERSED')
               AND ${receipts.approvalStatus} = 'APPROVED'
-              AND (${receipts.invoiceId} IS NULL OR ${receipts.invoiceId} <> fc.invoiceId)
+              AND (
+                fcp.receiptId IS NULL
+                OR ${receipts.invoiceId} IS NULL
+                OR ${receipts.invoiceId} <> fc.invoiceId
+              )
             GROUP BY fc.invoiceId,
                      ${receipts.paymentMethod},
                      CASE WHEN fcp.kind = 'REFUND' THEN 'OUT' ELSE ${receipts.direction} END,

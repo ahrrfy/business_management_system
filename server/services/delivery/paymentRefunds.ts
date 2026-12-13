@@ -42,7 +42,7 @@ import type { DeliveryTxActor } from "./types";
 
 type NonCashRail = "CARD" | "TRANSFER" | "WALLET" | "CHECK";
 type RefundNote = {
-  kind: "FEE" | "GOODS";
+  kind: "FEE" | "GOODS" | "EXTRA_CHARGE";
   consignmentId: number | null;
   invoiceId: number;
   purpose?: "CONSOLIDATION";
@@ -66,7 +66,7 @@ function parseNote(raw: string | null): RefundNote | null {
     if (v && typeof v === "object" && "deliveryRefund" in v) {
       const n = v.deliveryRefund as RefundNote;
       return n &&
-        (n.kind === "FEE" || n.kind === "GOODS") &&
+        (n.kind === "FEE" || n.kind === "GOODS" || n.kind === "EXTRA_CHARGE") &&
         (Number.isInteger(n.consignmentId) ||
           (n.consignmentId === null &&
             n.purpose === "CONSOLIDATION" &&
@@ -94,7 +94,7 @@ export async function createPendingDeliveryRefundTx(
       branchId: number;
       sourceNumber: string;
     };
-    kind: "FEE" | "GOODS";
+    kind: "FEE" | "GOODS" | "EXTRA_CHARGE";
     method: NonCashRail;
     amount: string;
     sourceReceiptIds: number[];
@@ -164,9 +164,11 @@ export async function createPendingDeliveryRefundTx(
     referenceNumber:
       input.kind === "FEE"
         ? `DLV-FEE-INV-${Number(invoiceId)}`
-        : `DLV-GOODS-REFUND-${consignmentId}`,
+        : input.kind === "EXTRA_CHARGE"
+          ? `DLV-EXTRA-REFUND-${consignmentId}`
+          : `DLV-GOODS-REFUND-${consignmentId}`,
     internalNote: JSON.stringify({ deliveryRefund: note }),
-    description: `طلب استرداد ${input.kind === "FEE" ? "أمانة الأجرة" : "البضاعة"} — ${input.cn?.consignmentNumber ?? input.invoiceSource?.sourceNumber} — بانتظار اعتماد التنفيذ الخارجي`,
+    description: `طلب استرداد ${input.kind === "FEE" ? "أمانة الأجرة" : input.kind === "EXTRA_CHARGE" ? "الأجور الإضافية" : "البضاعة"} — ${input.cn?.consignmentNumber ?? input.invoiceSource?.sourceNumber} — بانتظار اعتماد التنفيذ الخارجي`,
     createdBy: actor.userId,
   });
   return extractInsertId(inserted);
@@ -573,6 +575,52 @@ export async function approveDeliveryPaymentRefund(
         throw deliveryRefundError(
           "الرد يتجاوز صافي أمانة الأجرة أو يخالف وسيلة القبض الأصلية",
         );
+    } else if (note.kind === "EXTRA_CHARGE") {
+      const sources = await tx
+        .select()
+        .from(receipts)
+        .where(
+          and(
+            inArray(receipts.id, note.sourceReceiptIds),
+            eq(receipts.direction, "IN"),
+            eq(receipts.status, "COMPLETED"),
+            eq(receipts.approvalStatus, "APPROVED"),
+          ),
+        )
+        .for("update");
+      const outs = await tx
+        .select({ amount: receipts.amount })
+        .from(receipts)
+        .where(
+          and(
+            eq(receipts.invoiceId, note.invoiceId),
+            eq(
+              receipts.referenceNumber,
+              `DLV-EXTRA-REFUND-${note.consignmentId}`,
+            ),
+            eq(receipts.paymentMethod, refund.paymentMethod),
+            eq(receipts.direction, "OUT"),
+            eq(receipts.status, "COMPLETED"),
+            eq(receipts.approvalStatus, "APPROVED"),
+          ),
+        )
+        .for("update");
+      if (
+        sources.length !== new Set(note.sourceReceiptIds).size ||
+        sources.some(
+          (r) =>
+            r.paymentMethod !== refund.paymentMethod ||
+            r.branchId !== refund.branchId,
+        ) ||
+        amount.gt(
+          sources
+            .reduce((s, r) => s.plus(money(r.amount)), money(0))
+            .minus(outs.reduce((s, r) => s.plus(money(r.amount)), money(0))),
+        )
+      )
+        throw deliveryRefundError(
+          "الرد يتجاوز صافي مقبوضات الأجور الإضافية أو يخالف وسيلة القبض الأصلية",
+        );
     } else {
       const cap = await loadRefundCaps(tx, note.invoiceId, { lock: true });
       if (
@@ -653,6 +701,8 @@ export async function approveDeliveryPaymentRefund(
         },
         actor,
       );
+    } else if (note.kind === "EXTRA_CHARGE" && inv.customerId != null) {
+      await adjustCustomerBalance(tx, Number(inv.customerId), amount);
     }
     await logAuditTx(
       tx,

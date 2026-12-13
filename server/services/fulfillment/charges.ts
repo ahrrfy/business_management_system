@@ -2024,7 +2024,7 @@ export async function retireChargePaymentToStoreCreditInTx(
   input: {
     id: number;
     originalPaymentId: number;
-    customerId: number;
+    customerId: number | null;
     amount: string;
     reason: string;
     clientRequestId: string;
@@ -2085,7 +2085,9 @@ export async function retireChargePaymentToStoreCreditInTx(
       roleCredits: { AR: toDbMoney(amount) },
     },
   });
-  await adjustCustomerBalance(tx, input.customerId, amount.negated());
+  if (input.customerId != null) {
+    await adjustCustomerBalance(tx, input.customerId, amount.negated());
+  }
   const sourceHash = fulfillmentMutationContext(
     `charge.storeCredit.${row.branchId}`,
     { clientRequestId: normalizedReqId },
