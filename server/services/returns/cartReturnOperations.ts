@@ -3228,15 +3228,19 @@ export async function executeSalesReturnCartOperation(
                 )) &&
               (liveDeliveryCustody.gt(0) || hasPriorDeliveryCustodyReturn);
 
-            if (isUnremittedDelivery && matchedDeliveryPreview) {
+            if (
+              isUnremittedDelivery &&
+              matchedDeliveryPreview &&
+              manualGoodsDocDec.gt(0)
+            ) {
               const fullAllocation = allocateReturnAgainstInvoice(
                 matchedInvoice,
-                returnTotalDec,
+                manualGoodsDocDec,
               );
               const refundAmountForCustody =
                 input.settlement.method === "CASH" ||
                 input.settlement.method === "CARD"
-                  ? effectivePayoutDec
+                  ? Decimal.min(manualGoodsDocDec, effectivePayoutDec)
                   : money(0);
               const deliveryReversal =
                 await reverseUnremittedDeliveryConsignment(
@@ -3253,7 +3257,7 @@ export async function executeSalesReturnCartOperation(
                     fullAllocation.paidRelief.minus(refundAmountForCustody),
                   ),
                   fullAllocation.unpaidRelief,
-                  isFullyReturned,
+                  isFullyReturned && allExtraCoveredManual,
                   clientRequestId?.slice(0, 20) ??
                     `cart-${matchedInvoice.id}-${matchedDeliveryPreview.counterSettledAmount ?? "0"}`,
                   "مرتجع مبيعات عبر سلة المرتجعات",
@@ -3351,11 +3355,73 @@ export async function executeSalesReturnCartOperation(
             },
           });
           if (
-            (!Number.isSafeInteger(returnLedgerEntryId) ||
-              returnLedgerEntryId <= 0) &&
-            scExtraRes.entryIds.length > 0
+            !Number.isSafeInteger(returnLedgerEntryId) ||
+            returnLedgerEntryId <= 0
           ) {
-            returnLedgerEntryId = scExtraRes.entryIds[0]!;
+            if (scExtraRes.entryIds.length > 0) {
+              returnLedgerEntryId = scExtraRes.entryIds[0]!;
+            } else {
+              const [latestExtraEntry] = await tx
+                .select({ id: accountingEntries.id })
+                .from(accountingEntries)
+                .where(eq(accountingEntries.invoiceId, matchedInvoice.id))
+                .orderBy(desc(accountingEntries.id))
+                .limit(1);
+              if (latestExtraEntry) {
+                returnLedgerEntryId = Number(latestExtraEntry.id);
+              }
+            }
+          }
+          if (input.items.length === 0) {
+            const extraLineById = new Map(
+              lockedCartExtraCharges.summary.lines.map((l) => [l.chargeId, l]),
+            );
+            await logAuditTx(tx, actor.audit, {
+              action: "sale.return_extra_charges",
+              entityType: "invoice",
+              entityId: String(matchedInvoice.id),
+              newValue: {
+                invoiceId: Number(matchedInvoice.id),
+                branchId: Number(matchedInvoice.branchId),
+                customerId:
+                  matchedInvoice.customerId != null
+                    ? Number(matchedInvoice.customerId)
+                    : null,
+                returnNumber,
+                totalAmount: selectedCartExtraValue.toFixed(2),
+                payoutAmount: "0.00",
+                debtOffsetAmount: round2(
+                  scExtraRes.cancelledUnpaidAmount.plus(
+                    scExtraRes.releasedCourierAmount,
+                  ),
+                ).toFixed(2),
+                storeCreditAmount: scExtraRes.storeCreditedAmount.toFixed(2),
+                method: input.settlement.method,
+                disposition: input.disposition,
+                receiptId: scExtraRes.receiptIds[0] ?? null,
+                entryId:
+                  Number.isSafeInteger(returnLedgerEntryId) &&
+                  returnLedgerEntryId > 0
+                    ? returnLedgerEntryId
+                    : null,
+                reason: `${returnReason} [${returnNumber}]`,
+                performedByName: actor.name ?? null,
+                items: (input.extraChargeLines ?? []).map((sel) => {
+                  const line = extraLineById.get(Number(sel.chargeId));
+                  const amt =
+                    sel.amount != null
+                      ? round2(money(sel.amount)).toFixed(2)
+                      : (line?.remainingAmount ?? "0.00");
+                  return {
+                    name: line?.description
+                      ? `أجر إضافي: ${line.description}`
+                      : `أجر إضافي #${sel.chargeId}`,
+                    quantity: 1,
+                    unitPrice: amt,
+                  };
+                }),
+              },
+            });
           }
         }
 

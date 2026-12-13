@@ -137,6 +137,7 @@ import { repairDeliveryCustodyFromRecordedEventsTx } from "./delivery/custody";
 import { deliveryCustodyReturnIntent } from "./delivery/posting";
 import type { Tx } from "../db";
 import { extractInsertId } from "../lib/insertId";
+import { logAuditTx } from "./auditService";
 import { userNameSnapshot } from "./userSnapshot";
 import { classifyGiftPosting } from "./sale/giftPosting";
 import { postDamagedReturnReclassificationTx } from "./returns/damagedReturnReclassification";
@@ -1898,6 +1899,73 @@ export async function returnSaleInTx(
         actor,
         clientRequestId: input.clientRequestId,
       });
+    }
+    if (!input.internalCorrectionReversal) {
+      let extraOnlyEntryId: number | null = extraReversed.entryIds[0] ?? null;
+      if (extraOnlyEntryId == null) {
+        const [latestExtraEntry] = await tx
+          .select({ id: accountingEntries.id })
+          .from(accountingEntries)
+          .where(eq(accountingEntries.invoiceId, input.invoiceId))
+          .orderBy(sql`${accountingEntries.id} DESC`)
+          .limit(1);
+        if (latestExtraEntry) extraOnlyEntryId = Number(latestExtraEntry.id);
+      }
+      const extraReasonText =
+        resolutionReason ??
+        `إرجاع أجور إضافية للفاتورة ${inv.invoiceNumber}`;
+      const srMatch = /\[(SR-[^\]]+)\]/.exec(extraReasonText);
+      const extraLineByIdForAudit = new Map(
+        lockedExtraCharges.summary.lines.map((l) => [l.chargeId, l]),
+      );
+      const performerSnapshot = await userNameSnapshot(tx, actor.userId);
+      await logAuditTx(
+        tx,
+        { userId: actor.userId, branchId: Number(inv.branchId) },
+        {
+          action: "sale.return_extra_charges",
+          entityType: "invoice",
+          entityId: String(input.invoiceId),
+          newValue: {
+            invoiceId: input.invoiceId,
+            branchId: Number(inv.branchId),
+            customerId: inv.customerId != null ? Number(inv.customerId) : null,
+            returnNumber: srMatch?.[1] ?? null,
+            totalAmount: selectedExtraValue.toFixed(2),
+            payoutAmount:
+              extraOnlyMethod === "CASH" || extraOnlyMethod === "CARD"
+                ? extraReversed.refundedPayoutAmount.toFixed(2)
+                : "0.00",
+            debtOffsetAmount: extraOnlyCodRelief.toFixed(2),
+            storeCreditAmount: extraReversed.storeCreditedAmount.toFixed(2),
+            method:
+              extraOnlyMethod === "CASH" || extraOnlyMethod === "CARD"
+                ? extraOnlyMethod
+                : extraReversed.storeCreditedAmount.gt(0)
+                  ? "STORE_CREDIT"
+                  : "CREDIT_OFFSET",
+            disposition: null,
+            receiptId: extraReversed.receiptIds[0] ?? null,
+            entryId: extraOnlyEntryId,
+            reason: extraReasonText,
+            performedByName: performerSnapshot,
+            items: (input.extraChargeLines ?? []).map((sel) => {
+              const line = extraLineByIdForAudit.get(Number(sel.chargeId));
+              const amt =
+                sel.amount != null
+                  ? round2(money(sel.amount)).toFixed(2)
+                  : (line?.remainingAmount ?? "0.00");
+              return {
+                name: line?.description
+                  ? `أجر إضافي: ${line.description}`
+                  : `أجر إضافي #${sel.chargeId}`,
+                quantity: 1,
+                unitPrice: amt,
+              };
+            }),
+          },
+        },
+      );
     }
     if (input.clientRequestId) {
       await recordIdempotencyKey(

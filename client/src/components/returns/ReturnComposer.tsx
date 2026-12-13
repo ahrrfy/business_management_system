@@ -103,6 +103,7 @@ export function ReturnComposer(props: ReturnComposerProps) {
     handleFastItemScan,
     noRefundNeeded,
     requiresExecutableRail,
+    hasSelectedExtraCharges,
     blockReason,
     submit,
     triggerExpressReturn,
@@ -202,7 +203,13 @@ export function ReturnComposer(props: ReturnComposerProps) {
               className="font-bold tabular-nums text-money-positive"
               dir="ltr"
             >
-              {fmt(inv.refundPool)}
+              {fmt(
+                hasSelectedExtraCharges
+                  ? inv.refundPool
+                  : selectedLines.length > 0
+                    ? (inv.goodsRefundPool ?? inv.refundPool)
+                    : inv.refundPool,
+              )}
             </div>
           </div>
           <div>
@@ -338,6 +345,7 @@ export function ReturnComposer(props: ReturnComposerProps) {
             create,
             noRefundNeeded,
             requiresExecutableRail,
+            hasSelectedExtraCharges,
           }}
         />
       </div>

@@ -276,6 +276,7 @@ async function saleInvoicePreflight(
         sourceType: invoices.sourceType,
         total: invoices.total,
         returnedTotal: invoices.returnedTotal,
+        paymentMethod: invoices.paymentMethod,
         shiftType: shifts.shiftType,
       })
       .from(invoices)
@@ -330,7 +331,11 @@ async function saleInvoicePreflight(
   const requested = ctx.amount != null ? money(ctx.amount) : caps.pool;
   const cashOut = round2(Decimal.min(requested, caps.pool));
   const needsCashDrawer = cashOut.gt(0);
-  const cardCap = caps.capByMethod.get("CARD") ?? money(0);
+  const rawCardCap = caps.capByMethod.get("CARD") ?? money(0);
+  const cardCap =
+    mode === "RETURN" && inv.paymentMethod === "MIXED"
+      ? Decimal.min(rawCardCap, caps.netByMethod.get("CARD") ?? money(0))
+      : rawCardCap;
   const sourceShiftIds = Array.from(
     new Set([
       ...caps.cashReceiptShiftIds,
@@ -380,7 +385,8 @@ async function saleInvoicePreflight(
     drawers,
     treasuryCash: needsCashDrawer && exposeCash ? toDbMoney(round2(treasury)) : null,
     treasurySufficient: needsCashDrawer ? treasury.gte(cashOut) : false,
-    cardRefundAllowed: cardCap.gt(0),
+    cardRefundAllowed:
+      cardCap.gt(0) && (mode === "CANCEL" || cashOut.lte(cardCap)),
     sourceShiftIds,
     ...(unremittedCustody.gt(0)
       ? {

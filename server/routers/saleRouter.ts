@@ -3011,9 +3011,39 @@ export const saleRouter = router({
           matchReturnAudit(entry, returnEntries, resultAudits));
         return { entry, audit, receiptId: returnReceiptId(entry, audit) };
       });
+      const extraOnlyAudits = await db
+        .select({
+          id: auditLogs.id,
+          userId: auditLogs.userId,
+          userName: users.name,
+          newValue: auditLogs.newValue,
+          createdAt: auditLogs.createdAt,
+        })
+        .from(auditLogs)
+        .leftJoin(users, eq(auditLogs.userId, users.id))
+        .where(
+          and(
+            eq(auditLogs.action, "sale.return_extra_charges"),
+            eq(auditLogs.entityType, "invoice"),
+            eq(auditLogs.entityId, String(input.invoiceId)),
+          ),
+        )
+        .orderBy(asc(auditLogs.id));
+      const extraOnlyReceiptIds = extraOnlyAudits.flatMap((row) => {
+        const nv = row.newValue as { receiptId?: unknown } | null;
+        const rid = Number(nv?.receiptId);
+        return Number.isSafeInteger(rid) && rid > 0 ? [rid] : [];
+      });
       const historyShift = alias(shifts, "historyShift");
       const historyShiftUser = alias(users, "historyShiftUser");
-      const historyReceiptIds = Array.from(new Set(historyContexts.flatMap((row) => row.receiptId == null ? [] : [row.receiptId])));
+      const historyReceiptIds = Array.from(
+        new Set([
+          ...historyContexts.flatMap((row) =>
+            row.receiptId == null ? [] : [row.receiptId],
+          ),
+          ...extraOnlyReceiptIds,
+        ]),
+      );
       const historyReceipts = historyReceiptIds.length
         ? await db
             .select({
@@ -3031,7 +3061,7 @@ export const saleRouter = router({
             .where(
               and(
                 inArray(receipts.id, historyReceiptIds),
-                eq(receipts.invoiceId, input.invoiceId),
+                or(eq(receipts.invoiceId, input.invoiceId), isNull(receipts.invoiceId)),
                 eq(receipts.direction, "OUT"),
               ),
             )
@@ -3099,6 +3129,73 @@ export const saleRouter = router({
           items: returnedLineItems,
         };
       });
+      for (const exRow of extraOnlyAudits) {
+        const nv = (exRow.newValue ?? {}) as {
+          entryId?: number | null;
+          returnNumber?: string | null;
+          totalAmount?: string;
+          payoutAmount?: string;
+          debtOffsetAmount?: string;
+          method?: string | null;
+          disposition?: "RESTOCK" | "DAMAGED" | null;
+          receiptId?: number | null;
+          reason?: string | null;
+          performedByName?: string | null;
+          items?: Array<{ name?: string; quantity?: number; unitPrice?: string }>;
+        };
+        const rid =
+          nv.receiptId != null && Number(nv.receiptId) > 0
+            ? Number(nv.receiptId)
+            : null;
+        const receipt = rid != null ? receiptById.get(rid) : undefined;
+        const entryId =
+          nv.entryId != null && Number(nv.entryId) > 0
+            ? Number(nv.entryId)
+            : Number(exRow.id);
+        returns.push({
+          id: entryId,
+          returnNumber:
+            nv.returnNumber ||
+            returnNumberFromText(nv.reason ?? null) ||
+            `SR-${entryId}`,
+          amount: money(nv.totalAmount ?? "0").abs().toFixed(2),
+          amountSource: "RETURN_TOTAL" as const,
+          payoutAmount:
+            nv.payoutAmount != null
+              ? money(nv.payoutAmount).toFixed(2)
+              : receipt
+                ? money(receipt.amount).toFixed(2)
+                : null,
+          debtOffsetAmount:
+            nv.debtOffsetAmount != null
+              ? money(nv.debtOffsetAmount).toFixed(2)
+              : null,
+          method: receipt?.paymentMethod || (nv.method ? String(nv.method) : null),
+          disposition:
+            nv.disposition === "RESTOCK" || nv.disposition === "DAMAGED"
+              ? nv.disposition
+              : null,
+          performedBy: exRow.userId != null ? Number(exRow.userId) : null,
+          performedByName: nv.performedByName || exRow.userName || null,
+          createdAt: exRow.createdAt,
+          receiptId: receipt ? Number(receipt.id) : null,
+          cashBucket: receipt?.cashBucket ?? null,
+          shiftId: receipt?.shiftId != null ? Number(receipt.shiftId) : null,
+          shiftUserName: receipt?.shiftUserName ?? null,
+          referenceNumber: receipt?.referenceNumber ?? null,
+          notes: nv.reason ?? null,
+          items: Array.isArray(nv.items)
+            ? nv.items.map((ai) => ({
+                name: String(ai.name || "أجر إضافي"),
+                quantity: Number(ai.quantity || 1),
+                unitPrice: String(ai.unitPrice || "0"),
+              }))
+            : [],
+        });
+      }
+      returns.sort(
+        (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
+      );
 
       // أثر التعديل المنشور: المعرّفات ثابتة للتدقيق، والأسماء الحالية للعرض، مع الزمن ورقم الأصل.
       const correctionAudit =

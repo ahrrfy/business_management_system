@@ -100,7 +100,17 @@ export function useReturnComposerSettlement(
 
   const usesTreasury = pickedRail === "TREASURY";
 
-  const options = inv?.refundOptions ?? [];
+  const hasRemainingGoodsItems = (inv?.items ?? []).some(
+    (it) => it.remaining > 0,
+  );
+  const hasSelectedExtraCharges =
+    selectedExtraChargeLines.length > 0 ||
+    (!hasRemainingGoodsItems && Boolean(inv?.extraCharges?.hasRemaining));
+
+  const options =
+    (hasSelectedExtraCharges
+      ? (inv?.combinedRefundOptions ?? inv?.refundOptions)
+      : (inv?.goodsRefundOptions ?? inv?.refundOptions)) ?? [];
 
   // الزبون العابر لا يملك ذمّةً معلّقة؛ نعرض فقط رافدي الردّ الفوريّ المعتمدين.
   const visibleRefundOptions = isWalkIn
@@ -236,6 +246,7 @@ export function useReturnComposerSettlement(
     overCap,
     selectedLines,
     selectedExtraChargeLines,
+    hasSelectedExtraCharges,
     goodsReturnValue,
     extraReturnValue,
     qtyLocked,

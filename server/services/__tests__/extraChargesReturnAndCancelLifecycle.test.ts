@@ -1406,7 +1406,7 @@ describe("Invoice Extra Charges Atomic Return, Post-RETURNED Recovery & Cash-Sou
         expectedVersion: ptDraft.version,
         clientRequestId: key("pt-chg-approve"),
       },
-      MANAGER,
+      ADMIN_OWNER,
     );
     const ptSale = await createConfirmedPosSale(
       {
@@ -1476,6 +1476,104 @@ describe("Invoice Extra Charges Atomic Return, Post-RETURNED Recovery & Cash-Sou
         clientRequestId: key("pt-sc-blocked"),
       }),
     ).rejects.toThrow("دُفع هذا الجزء للمستفيد");
+
+    // 6I: Extra-charge-only returns appear in returns.list, returns.performers, and sales.get().returns
+    const returnListRes = await ownerCaller.returns.list({
+      q: walkInDetail!.invoiceNumber,
+    });
+    expect(returnListRes.total).toBeGreaterThanOrEqual(1);
+    expect(
+      returnListRes.rows.some(
+        (r) =>
+          r.invoiceId === walkInCodExtra.invoiceId &&
+          r.amount === "-45000.00",
+      ),
+    ).toBe(true);
+    const performersList = await ownerCaller.returns.performers({ branchId: 1 });
+    expect(performersList.some((p) => p.id === 4)).toBe(true);
+    const walkInSaleDetail = await ownerCaller.sales.get({
+      invoiceId: walkInCodExtra.invoiceId,
+    });
+    expect(
+      walkInSaleDetail?.returns.some((r) => r.amount === "45000.00"),
+    ).toBe(true);
+
+    // 6J: Extra-charge-only STORE_CREDIT return on delivered unremitted COD goods does NOT discharge courier goods custody!
+    const codGoodsPrepaidExtra = await createConfirmedPosSale(
+      {
+        branchId: 1,
+        shiftId: 1,
+        deviceId: DEVICE,
+        sourceType: "POS",
+        clientRequestId: key("cod-goods-prepaid-extra-sc"),
+        customerId: 1,
+        paymentMode: "COD",
+        payment: { method: "CASH", amount: "0.00" },
+        lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
+        serviceCharges: [{ description: "أجر مدفوع لرصيد المتجر", amount: "45000.00" }],
+        chargePayments: [{ paymentIndex: 0, amount: "45000.00" }],
+        delivery: {
+          partyId,
+          assignedUserId: 3,
+          fee: "2000",
+          feeCollection: "COURIER",
+          recipientName: "كباب الفلوجة",
+          recipientPhone: "07834444519",
+          address: "العامرية",
+        },
+      },
+      CASHIER,
+    );
+    const [codGoodsCn] = await db()
+      .select()
+      .from(s.deliveryConsignments)
+      .where(eq(s.deliveryConsignments.invoiceId, codGoodsPrepaidExtra.invoiceId));
+    await confirmAndDeliverByCourier(codGoodsCn.id, "47000.00");
+    const [invAfterCourierDeliver] = await db()
+      .select()
+      .from(s.invoices)
+      .where(eq(s.invoices.id, codGoodsPrepaidExtra.invoiceId));
+    expect(invAfterCourierDeliver.paidAmount).toBe("45000.00");
+
+    const codGoodsInspected = await ownerCaller.returns.inspectInvoiceForReturn({
+      invoiceNumber: invAfterCourierDeliver.invoiceNumber,
+    });
+    const codExtraId = codGoodsInspected!.extraCharges.lines[0]!.chargeId;
+    const custBefore6J = money(
+      (
+        await db()
+          .select()
+          .from(s.customers)
+          .where(eq(s.customers.id, 1))
+      )[0]!.currentBalance,
+    );
+    await ownerCaller.returns.executeSalesReturnCart({
+      invoiceNumber: invAfterCourierDeliver.invoiceNumber,
+      customer: { customerId: 1, name: "كباب الفلوجة" },
+      disposition: "RESTOCK",
+      items: [],
+      extraChargeLines: [{ chargeId: codExtraId, amount: "45000.00" }],
+      settlement: {
+        method: "STORE_CREDIT",
+        totalAmount: "45000.00",
+      },
+      reason: "إرجاع الأجر المدفوع فقط لرصيد المتجر دون مساس عهدة البضاعة",
+      clientRequestId: key("extra-only-sc-keep-custody"),
+    });
+    const [invAfterExtraSc] = await db()
+      .select()
+      .from(s.invoices)
+      .where(eq(s.invoices.id, codGoodsPrepaidExtra.invoiceId));
+    expect(invAfterExtraSc.paidAmount).toBe("45000.00");
+    const custAfter6J = money(
+      (
+        await db()
+          .select()
+          .from(s.customers)
+          .where(eq(s.customers.id, 1))
+      )[0]!.currentBalance,
+    );
+    expect(custAfter6J.minus(custBefore6J).toFixed(2)).toBe("-45000.00");
 
     await assertAllJournalsBalanced();
   });
