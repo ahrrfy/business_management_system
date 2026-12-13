@@ -53,6 +53,7 @@ export interface StudioExportSummary {
 
 export interface StudioExportRetryPolicy {
   maxAttempts?: number;
+  maxAdmissionWaits?: number;
   baseBackoffMs?: number;
   circuitOpenWaitMs?: number;
   concurrency?: number;
@@ -312,10 +313,14 @@ export async function fetchExportImageWithRetry(
   policy: StudioExportRetryPolicy = {},
 ): Promise<FetchObjectResult> {
   const maxAttempts = Math.max(1, policy.maxAttempts ?? EXPORT_MAX_FETCH_ATTEMPTS);
+  const maxAdmissionWaits = Math.max(1, policy.maxAdmissionWaits ?? 10);
   const baseBackoffMs = Math.max(0, policy.baseBackoffMs ?? 500);
-  const circuitOpenWaitMs = Math.max(0, policy.circuitOpenWaitMs ?? 11_000);
+  const circuitOpenWaitMs = Math.max(0, policy.circuitOpenWaitMs ?? 5_000);
 
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+  let upstreamAttempts = 0;
+  let admissionWaits = 0;
+
+  while (upstreamAttempts < maxAttempts) {
     if (signal.aborted) return { kind: "aborted" };
     try {
       const stream = await store.getStream(objectKey, { signal });
@@ -327,7 +332,30 @@ export async function fetchExportImageWithRetry(
       if (signal.aborted || isImageStoreClientAbortError(err)) {
         return { kind: "aborted" };
       }
-      const isCircuitOpen = isImageStoreUnavailableError(err) && err.reason === "circuit_open";
+      const isAdmissionRejection =
+        isImageStoreUnavailableError(err) &&
+        (err.reason === "circuit_open" ||
+          err.reason === "queue_full" ||
+          err.reason === "queue_timeout");
+
+      if (isAdmissionRejection) {
+        admissionWaits++;
+        if (admissionWaits > maxAdmissionWaits) {
+          logger.warn(
+            { err, objectKey, admissionWaits, upstreamAttempts },
+            "studio-image-export: admission wait budget exhausted",
+          );
+          return { kind: "failed" };
+        }
+        const delayMs =
+          err.reason === "circuit_open"
+            ? circuitOpenWaitMs
+            : Math.min(circuitOpenWaitMs || baseBackoffMs, baseBackoffMs * Math.min(4, admissionWaits));
+        await sleepAbortable(delayMs, signal);
+        continue;
+      }
+
+      upstreamAttempts++;
       const underlyingCause =
         err && typeof err === "object" && "cause" in err
           ? (err as { cause?: unknown }).cause
@@ -337,14 +365,12 @@ export async function fetchExportImageWithRetry(
         classifyR2Failure(err) === "transient" ||
         (underlyingCause !== undefined && classifyR2Failure(underlyingCause) === "transient");
 
-      if (!isTransient || attempt >= maxAttempts) {
-        logger.warn({ err, objectKey, attempt }, "studio-image-export: image fetch failed");
+      if (!isTransient || upstreamAttempts >= maxAttempts) {
+        logger.warn({ err, objectKey, attempt: upstreamAttempts }, "studio-image-export: image fetch failed");
         return { kind: "failed" };
       }
 
-      const delayMs = isCircuitOpen
-        ? circuitOpenWaitMs
-        : baseBackoffMs * Math.pow(2, attempt - 1);
+      const delayMs = baseBackoffMs * Math.pow(2, upstreamAttempts - 1);
       await sleepAbortable(delayMs, signal);
     }
   }

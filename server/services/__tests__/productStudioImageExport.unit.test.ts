@@ -242,6 +242,76 @@ describe("productStudioImageExport resilience & full-catalog streaming", () => {
     expect(calls).toBe(3);
   });
 
+  it("لا يستنزف محاولات الصورة الثانية في الدفعة المتوازية أثناء فحص half-open probe للصورة الأولى", async () => {
+    const resilience = new R2ResilienceController({
+      maxConcurrency: 4,
+      maxQueue: 8,
+      queueTimeoutMs: 1_000,
+      failureThreshold: 2,
+      openMs: 35,
+    });
+    let healthy = false;
+    const store: ImageStore = {
+      async put() {
+        throw new Error("unused");
+      },
+      async head() {
+        return { exists: true };
+      },
+      async getStream(key, options) {
+        return resilience.runStream(
+          "get",
+          async () => {
+            if (!healthy) {
+              throw Object.assign(new Error("upstream down"), { code: "ECONNRESET" });
+            }
+            // محاكاة مسبار half-open يستغرق 20ms بحيث تُرفض الصورة المرافقة بـ circuit_open أثناء الفحص
+            await new Promise((r) => setTimeout(r, 20));
+            return Readable.from([Buffer.from(`ok:${key}`, "utf8")]);
+          },
+          { signal: options?.signal },
+        );
+      },
+      async getBuffer() {
+        throw new Error("unused");
+      },
+      async delete() {
+        throw new Error("unused");
+      },
+      async deleteIfUnlocked() {
+        return "DELETED";
+      },
+      async signedUrl() {
+        return "https://example.invalid";
+      },
+    };
+
+    // فتح القاطع فعليا بعد خطأين عابرين
+    await expect(store.getStream("trip-1")).rejects.toThrow();
+    await expect(store.getStream("trip-2")).rejects.toThrow();
+    expect(resilience.snapshot().state).toBe("open");
+    healthy = true;
+
+    const signal = new AbortController().signal;
+    const policy = {
+      maxAttempts: 4,
+      maxAdmissionWaits: 10,
+      baseBackoffMs: 5,
+      circuitOpenWaitMs: 12,
+    };
+    const [first, second] = await Promise.all([
+      fetchExportImageWithRetry(store, "batch-a.jpg", signal, policy),
+      fetchExportImageWithRetry(store, "batch-b.jpg", signal, policy),
+    ]);
+
+    expect(first.kind).toBe("ok");
+    expect(second.kind).toBe("ok");
+    if (first.kind === "ok" && second.kind === "ok") {
+      expect(first.buffer.toString("utf8")).toBe("ok:batch-a.jpg");
+      expect(second.buffer.toString("utf8")).toBe("ok:batch-b.jpg");
+    }
+  });
+
   it("لا يعيد المحاولة عبثا عند غياب الكائن الفعلي (404 null)", async () => {
     let calls = 0;
     const store = makeFakeStore(async () => {
