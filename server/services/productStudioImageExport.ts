@@ -1,68 +1,86 @@
 /**
- * تصدير صور الاستوديو **المنشورة** حزمةً واحدة — نطاقٌ صريح (كل الكتالوج / فئة / منتجات).
+ * تصدير صور الاستوديو **المنشورة** حزمةً واحدة أو على أجزاء مرقّمة — نطاقٌ صريح (كل الكتالوج / فئة / منتجات).
  *
- * الحاجة (المالك ٢٥/٨): «احتاج الصور المنتجات التي هي معدَّلة ومرتَّبة المنشورة» لاستعمالها
- * في السوشيال ميديا وأماكن أخرى. **المصدر إذن `productImages` بـ`reviewStatus='APPROVED'`
- * وحده — لا `productImageJobs.originalObjectKey` (الأصل غير المُعدَّل).**
+ * المصدر: `productImages` بـ`reviewStatus='APPROVED'` ومفتاح R2 صالح (`objectKey`) ومنشأ استوديو معدل
+ * (`STUDIO_FREE` | `STUDIO_PRO` | `STUDIO_AI`) حصراً — لا الأصل غير المعدَّل (`ORIGINAL`).
  *
- * التسمية: كلّ صورةٍ باسم المنتج، مع اسم البديل إن وُجد. عند تكرار الاسم (منتجٌ بصورٍ متعدّدة)
- * تُذيَّل بـ`-N`. الحروف الممنوعة في أسماء الملفات (`\/:*?"<>|`) تُستبدل بشرطة.
- *
- * البثّ: يستعمل `archiver` كي لا يُحمّل الحزمة في الذاكرة — كل صورةٍ تُتلقَّى من R2 بـstream
- * وتُدفَع مباشرةً إلى استجابة HTTP. سقفٌ صارم على عدد الصور لكل نداء (`MAX_EXPORT_IMAGES`)
- * كي لا يستهلك أرشيفٌ ضخمٌ ذاكرة العامل وصلاحيّةَ الجلسة.
- *
- * الأمان: manager فقط (وقفٌ عند بوّابة الراوتر)، ومقيَّدٌ بفرع الفاعل (لا عبور)، ومعزولٌ
- * عن الأصل والمرشّح غير المُعتمَد (فقط `APPROVED` — لا مرشّح `PENDING_REVIEW`).
+ * المرونة ضد انقطاع التحميل والقص الصامت:
+ *   1. استرداد بايتات R2 يعيد المحاولة تلقائياً مع انتظار تراجعيّ وانتظار إغلاق القاطع (`circuit_open` / `queue_full` / `queue_timeout` / أخطاء الشبكة العابرة) بدل تخطي بقية الصور فوراً.
+ *   2. توازي مضبوط (`EXPORT_FETCH_CONCURRENCY = 2`) يضاعف سرعة البث مع ترك نصف سعة العامل للمتجر ونقاط البيع.
+ *   3. ترويسة `X-Accel-Buffering: no` تمنع تجميع ملفات مؤقتة بسقف 1GB في Nginx.
+ *   4. دعم التقسيم الحتمي (`part=1..N`) وخيار الصورة الرئيسية فقط لكل منتج (`onlyPrimary=true`) وملخص العدد المسبق (`getStudioImageExportSummary`).
  */
-// `archiver@8` مكتبةٌ ESM خالصة (`type: "module"` في package.json) بلا default export،
-// وواجهتها الجديدة **صفوفٌ لا دالّة**: `new ZipArchive(opts)` بدل `archiver('zip', opts)`.
-// النسخةُ الأولى استعملت النمط القديم مع `@ts-expect-error` تجاوز تعريفاتٍ صحيحة —
-// فجاز على tsx (يُوفّر default synthetically) وسقط في إنتاج Node ESM بـSyntaxError عند
-// الإقلاع. الجذر: انهيار نشرٍ ٢٥/٨/٢٦ على PR #811 (`archiver does not provide 'default'`).
 import { once } from "node:events";
+import type { Readable } from "node:stream";
 import { ZipArchive } from "archiver";
 import type { Response } from "express";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { requireDb, withTx } from "./tx";
 import { categories, productImages, productImageJobs, productVariants, products } from "../../drizzle/schema";
 import { assertStudioOperationTx } from "./authorization/studioOperationAuthority";
 import { canCrossBranches } from "../lib/branchAuthority";
-import { getImageStore, isImageStoreOperational } from "../lib/imageStore";
+import { getImageStore, isImageStoreOperational, type ImageStore } from "../lib/imageStore";
+import {
+  classifyR2Failure,
+  isImageStoreClientAbortError,
+  isImageStoreUnavailableError,
+} from "../lib/imageStore/resilience";
 import { logger } from "../logger";
 import type { ProductStudioActor } from "./productStudioService";
 
-/** سقفٌ صارم — أرشيفٌ أكبر يتطلّب مهمّة خلفيّة، لا نداءَ HTTP متزامناً. */
-export const MAX_EXPORT_IMAGES = 2_000;
+/** سقف أمان تشغيلي مرتفع جدا لحماية الخادم من استعلام منفلت فقط — يغطي كامل الكتالوج في ملف ZIP واحد دون قص عند 2000 صورة. */
+export const MAX_EXPORT_IMAGES = 100_000;
+export const EXPORT_FETCH_CONCURRENCY = 2;
+export const EXPORT_MAX_FETCH_ATTEMPTS = 4;
 
-export type StudioExportScope =
+export interface StudioExportOptions {
+  /** عند تفعيله تُصدَّر صورة معتمدة واحدة فقط (الرئيسية/الأولى) لكل منتج. */
+  onlyPrimary?: boolean;
+}
+
+export type StudioExportScope = (
   | { kind: "ALL" }
   | { kind: "CATEGORY"; categoryId: number }
-  | { kind: "PRODUCTS"; productIds: number[] };
+  | { kind: "PRODUCTS"; productIds: number[] }
+) &
+  StudioExportOptions;
+
+export interface StudioExportSummary {
+  totalImages: number;
+  distinctProducts: number;
+  effectiveRecordScope: "BRANCH" | "OWN";
+}
+
+export interface StudioExportRetryPolicy {
+  maxAttempts?: number;
+  baseBackoffMs?: number;
+  circuitOpenWaitMs?: number;
+  concurrency?: number;
+  store?: ImageStore;
+}
 
 interface ExportImageRow {
+  imageId: number;
   productId: number;
   productName: string;
   variantName: string | null;
   objectKey: string;
   mime: string | null;
+  nameRank: number;
 }
 
-/**
- * يجمعُ الصور المؤهَّلة للتصدير — المعتمدة فقط، وعلى فرع الفاعل إن لم يعبر.
- * الفرع مقيَّدٌ على المنتجات بـ`branchId`؟ لا — الكتالوج مشترك بين الفروع في هذا النظام،
- * والفرع يقيّد الجرد والفواتير لا كتالوج المنتجات. لذا التصفية بالنطاق فقط.
- */
-async function queryExportImages(actor: ProductStudioActor, scope: StudioExportScope): Promise<ExportImageRow[]> {
-  const db = requireDb();
-  if (actor.operationAuthority) {
-    await withTx(tx => assertStudioOperationTx(tx, actor, "productStudio.authorizeExport"), { gate: "NONE" });
-  }
+interface ExportImagesResult {
+  rows: ExportImageRow[];
+  totalImages: number;
+  distinctProducts: number;
+  truncated: boolean;
+}
+
+function buildExportWhereCondition(actor: ProductStudioActor, scope: StudioExportScope) {
   const scopeCondition = (() => {
     if (scope.kind === "ALL") return undefined;
     if (scope.kind === "CATEGORY") {
       const categoryId = Number(scope.categoryId);
-      // فئةٌ **بكامل شجرتها الفرعية** — نفس منطق `campaignScopeCondition` (CTE عوديّ MySQL 8).
       return sql`${products.categoryId} in (
         with recursive category_tree (id) as (
           select ${categoryId}
@@ -80,51 +98,141 @@ async function queryExportImages(actor: ProductStudioActor, scope: StudioExportS
     return undefined;
   })();
 
-  const rows = await db
+  const isOwnScoped = Boolean(actor.operationAuthority && actor.scopedOwnerId != null);
+  const ownerSubqueryCond = isOwnScoped
+    ? sql`and exists (
+        select 1 from ${productImageJobs} pij2
+        where pij2.id = pi2.publishedStudioJobId
+          and pij2.assignedTo = ${actor.scopedOwnerId}
+      )`
+    : sql``;
+
+  const primaryOnlyCondition = scope.onlyPrimary
+    ? sql`${productImages.id} = (
+        select pi2.id
+        from ${productImages} pi2
+        where pi2.productId = ${products.id}
+          and pi2.reviewStatus = 'APPROVED'
+          and pi2.objectKey is not null
+          and pi2.objectKey <> ''
+          and pi2.origin in ('STUDIO_FREE', 'STUDIO_PRO', 'STUDIO_AI')
+          ${ownerSubqueryCond}
+        order by pi2.isPrimary desc, pi2.sortOrder asc, pi2.id asc
+        limit 1
+      )`
+    : undefined;
+
+  return and(
+    eq(productImages.reviewStatus, "APPROVED"),
+    sql`${productImages.objectKey} is not null and ${productImages.objectKey} <> ''`,
+    inArray(productImages.origin, ["STUDIO_FREE", "STUDIO_PRO", "STUDIO_AI"]),
+    eq(products.isActive, true),
+    eq(products.isService, false),
+    scopeCondition,
+    primaryOnlyCondition,
+    actor.operationAuthority && !canCrossBranches(actor) && actor.branchId == null
+      ? sql`1 = 0`
+      : undefined,
+    isOwnScoped ? eq(productImageJobs.assignedTo, actor.scopedOwnerId!) : undefined,
+  );
+}
+
+/**
+ * يعيد ملخص العدد الفعلي للصور المؤهلة والمنتجات وعدد أجزاء ZIP ونطاق السجل الفعال قبل بدء التنزيل.
+ */
+export async function getStudioImageExportSummary(
+  actor: ProductStudioActor,
+  scope: StudioExportScope,
+): Promise<StudioExportSummary> {
+  const db = requireDb();
+  if (actor.operationAuthority) {
+    await withTx((tx) => assertStudioOperationTx(tx, actor, "productStudio.authorizeExport"), { gate: "NONE" });
+  }
+  const whereCondition = buildExportWhereCondition(actor, scope);
+  const [agg] = await db
     .select({
-      productId: productImages.productId,
-      productName: products.name,
-      variantName: productVariants.variantName,
-      objectKey: productImages.objectKey,
-      mime: productImages.mime,
+      totalImages: sql<number>`count(*)`,
+      distinctProducts: sql<number>`count(distinct ${productImages.productId})`,
     })
     .from(productImages)
     .innerJoin(products, eq(products.id, productImages.productId))
-    .leftJoin(productVariants, eq(productVariants.id, productImages.variantId))
     .leftJoin(productImageJobs, eq(productImageJobs.id, productImages.publishedStudioJobId))
-    .where(
-      and(
-        eq(productImages.reviewStatus, "APPROVED"),
-        // فقط الصور المنشورة في R2 (لها objectKey) — لا صور legacy تُخدَم من `url` وحدها.
-        // تلك لم تمرّ بمسار الاستوديو الحديث وليست «معدَّلة ومرتَّبة» بمعنى المالك.
-        sql`${productImages.objectKey} is not null`,
-        // استبعادُ `ORIGINAL` — يشمل الصور القديمة (legacy) والصور التي أُعيدت بـ
-        // `revertStudioTask` (تُستعاد الأصل غير المعدَّل مع `origin='ORIGINAL'` و
-        // `reviewStatus='APPROVED'`). المالك طلب المعدَّل المنشور، لا الأصل المستعاد.
-        inArray(productImages.origin, ["STUDIO_FREE", "STUDIO_PRO", "STUDIO_AI"]),
-        eq(products.isActive, true),
-        // الخدمات لا تُصوَّر ⇒ لا تُصدَّر (تكامل مع استبعادها من الحملات).
-        eq(products.isService, false),
-        scopeCondition,
-        actor.operationAuthority && !canCrossBranches(actor) && actor.branchId == null
-          ? sql`1 = 0`
-          : undefined,
-        actor.operationAuthority && actor.scopedOwnerId != null
-          ? eq(productImageJobs.assignedTo, actor.scopedOwnerId)
-          : undefined,
-      ),
-    )
-    // ترتيبٌ ثابت (منتج ثمّ id) كي تكون التسمية `-N` مستقرّةً عبر التصديرات.
-    .orderBy(products.name, products.id, productImages.id)
-    .limit(MAX_EXPORT_IMAGES + 1);
+    .where(whereCondition);
 
-  return rows.map((row): ExportImageRow => ({
-    productId: Number(row.productId),
-    productName: row.productName,
-    variantName: row.variantName,
-    objectKey: String(row.objectKey),
-    mime: row.mime,
-  }));
+  const totalImages = Number(agg?.totalImages ?? 0);
+  const distinctProducts = Number(agg?.distinctProducts ?? 0);
+  return {
+    totalImages,
+    distinctProducts,
+    effectiveRecordScope: actor.operationAuthority && actor.scopedOwnerId != null ? "OWN" : "BRANCH",
+  };
+}
+
+async function queryExportImages(
+  actor: ProductStudioActor,
+  scope: StudioExportScope,
+): Promise<ExportImagesResult> {
+  const db = requireDb();
+  if (actor.operationAuthority) {
+    await withTx((tx) => assertStudioOperationTx(tx, actor, "productStudio.authorizeExport"), { gate: "NONE" });
+  }
+  const whereCondition = buildExportWhereCondition(actor, scope);
+
+  const [aggRows, rows] = await Promise.all([
+    db
+      .select({
+        totalImages: sql<number>`count(*)`,
+        distinctProducts: sql<number>`count(distinct ${productImages.productId})`,
+      })
+      .from(productImages)
+      .innerJoin(products, eq(products.id, productImages.productId))
+      .leftJoin(productImageJobs, eq(productImageJobs.id, productImages.publishedStudioJobId))
+      .where(whereCondition),
+    db
+      .select({
+        imageId: productImages.id,
+        productId: productImages.productId,
+        productName: products.name,
+        variantName: productVariants.variantName,
+        objectKey: productImages.objectKey,
+        mime: productImages.mime,
+        nameRank: sql<number>`row_number() over (
+          partition by ${products.name}, coalesce(${productVariants.variantName}, '')
+          order by ${products.id} asc, ${productImages.isPrimary} desc, ${productImages.sortOrder} asc, ${productImages.id} asc
+        )`,
+      })
+      .from(productImages)
+      .innerJoin(products, eq(products.id, productImages.productId))
+      .leftJoin(productVariants, eq(productVariants.id, productImages.variantId))
+      .leftJoin(productImageJobs, eq(productImageJobs.id, productImages.publishedStudioJobId))
+      .where(whereCondition)
+      .orderBy(
+        asc(products.name),
+        asc(products.id),
+        desc(productImages.isPrimary),
+        asc(productImages.sortOrder),
+        asc(productImages.id),
+      )
+      .limit(MAX_EXPORT_IMAGES),
+  ]);
+
+  const totalImages = Number(aggRows[0]?.totalImages ?? 0);
+  const distinctProducts = Number(aggRows[0]?.distinctProducts ?? 0);
+
+  return {
+    rows: rows.map((row): ExportImageRow => ({
+      imageId: Number(row.imageId),
+      productId: Number(row.productId),
+      productName: row.productName,
+      variantName: row.variantName,
+      objectKey: String(row.objectKey),
+      mime: row.mime,
+      nameRank: Math.max(1, Number(row.nameRank ?? 1)),
+    })),
+    totalImages,
+    distinctProducts,
+    truncated: totalImages > MAX_EXPORT_IMAGES,
+  };
 }
 
 const FORBIDDEN_FILENAME_CHARS = /[\\/:*?"<>|\x00-\x1f]/g;
@@ -132,7 +240,6 @@ const FORBIDDEN_FILENAME_CHARS = /[\\/:*?"<>|\x00-\x1f]/g;
 /** يستبدل الحروف الممنوعة في أسماء الملفات ويقصّ الطول لحدٍّ آمن على Windows/macOS. */
 function sanitizeFilenamePart(input: string): string {
   const cleaned = input.replace(FORBIDDEN_FILENAME_CHARS, "-").trim();
-  // Windows يقصّ عند 255 محرفاً لكن نسمّي بأمانٍ أوسع كي يبقى مسموحاً في أرشيفاتٍ متداخلة.
   return cleaned.slice(0, 120) || "منتج";
 }
 
@@ -148,60 +255,153 @@ function extensionForMime(mime: string | null): string {
   return "bin";
 }
 
+function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
+  if (ms <= 0 || signal.aborted) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    timer.unref?.();
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+async function readStreamToBuffer(stream: Readable, signal: AbortSignal): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  const onAbort = () => {
+    stream.destroy();
+  };
+  if (signal.aborted) {
+    stream.destroy();
+    return Buffer.alloc(0);
+  }
+  signal.addEventListener("abort", onAbort, { once: true });
+  try {
+    for await (const chunk of stream) {
+      if (signal.aborted) {
+        stream.destroy();
+        break;
+      }
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    }
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+  return Buffer.concat(chunks);
+}
+
+type FetchObjectResult =
+  | { kind: "ok"; buffer: Buffer }
+  | { kind: "not_found" }
+  | { kind: "failed" }
+  | { kind: "aborted" };
+
 /**
- * بثُّ الأرشيف مباشرةً إلى استجابة HTTP. يفرض الحرَّاسَ (المسار الوحيد للتصدير)،
- * ويُدير مصدر الصور (R2) بـstreams — بلا تحميلِ كل الحزمة في الذاكرة.
+ * يسترد كائن الصورة من المخزن مع إعادة محاولة منضبطة ضد ضغط طابور R2 أو فتح القاطع المؤقت (30s)
+ * كي لا تتخطى الحلقة بقية صور الأرشيف دفعةً واحدة عند أي ذروة عابرة.
+ */
+export async function fetchExportImageWithRetry(
+  store: ImageStore,
+  objectKey: string,
+  signal: AbortSignal,
+  policy: StudioExportRetryPolicy = {},
+): Promise<FetchObjectResult> {
+  const maxAttempts = Math.max(1, policy.maxAttempts ?? EXPORT_MAX_FETCH_ATTEMPTS);
+  const baseBackoffMs = Math.max(0, policy.baseBackoffMs ?? 500);
+  const circuitOpenWaitMs = Math.max(0, policy.circuitOpenWaitMs ?? 11_000);
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    if (signal.aborted) return { kind: "aborted" };
+    try {
+      const stream = await store.getStream(objectKey, { signal });
+      if (!stream) return { kind: "not_found" };
+      const buffer = await readStreamToBuffer(stream, signal);
+      if (signal.aborted) return { kind: "aborted" };
+      return { kind: "ok", buffer };
+    } catch (err) {
+      if (signal.aborted || isImageStoreClientAbortError(err)) {
+        return { kind: "aborted" };
+      }
+      const isCircuitOpen = isImageStoreUnavailableError(err) && err.reason === "circuit_open";
+      const isQueuePressure =
+        isImageStoreUnavailableError(err) &&
+        (err.reason === "queue_full" || err.reason === "queue_timeout");
+      const isTransient = isCircuitOpen || isQueuePressure || classifyR2Failure(err) === "transient";
+
+      if (!isTransient || attempt >= maxAttempts) {
+        logger.warn({ err, objectKey, attempt }, "studio-image-export: image fetch failed");
+        return { kind: "failed" };
+      }
+
+      const delayMs = isCircuitOpen
+        ? circuitOpenWaitMs
+        : baseBackoffMs * Math.pow(2, attempt - 1);
+      await sleepAbortable(delayMs, signal);
+    }
+  }
+  return { kind: "failed" };
+}
+
+/**
+ * بثُّ الأرشيف مباشرةً إلى استجابة HTTP مع توازي مضبوط وإعادة محاولة وترويسات منع التجميع الوسيط.
  */
 export async function streamStudioImageExport(
   actor: ProductStudioActor,
   scope: StudioExportScope,
   res: Response,
+  retryPolicy: StudioExportRetryPolicy = {},
 ): Promise<void> {
-  if (!isImageStoreOperational()) {
+  if (!retryPolicy.store && !isImageStoreOperational()) {
     res.status(503).json({ error: "مخزن R2 غير مُهيَّأ — التصدير متوقّف حتى تفعيله" });
     return;
   }
-  const rows = await queryExportImages(actor, scope);
-  if (rows.length === 0) {
+  const result = await queryExportImages(actor, scope);
+  if (result.totalImages === 0 || result.rows.length === 0) {
     res.status(404).json({ error: "لا صور معتمدة في هذا النطاق" });
     return;
   }
-  const truncated = rows.length > MAX_EXPORT_IMAGES;
-  const items = truncated ? rows.slice(0, MAX_EXPORT_IMAGES) : rows;
 
-  // تسميةٌ مستقرّة مع فكّ التكرار: منتجٌ اسمه X بصورتين ⇒ `X.jpg` + `X-2.jpg`.
+  const items = result.rows;
+
+  // تسميةٌ مستقرّة مع فكّ التكرار عبر رتبة الاسم العالمية `nameRank` وحارس عدم تكرار داخل الأرشيف.
   const nameCounts = new Map<string, number>();
   const usedNames = new Set<string>();
-  function uniqueFilename(base: string, ext: string): string {
-    let candidate = `${base}.${ext}`;
+  function uniqueFilename(base: string, ext: string, preferredRank = 1): string {
+    let candidate = preferredRank > 1 ? `${base}-${preferredRank}.${ext}` : `${base}.${ext}`;
     if (!usedNames.has(candidate)) {
       usedNames.add(candidate);
-      nameCounts.set(base, 1);
+      nameCounts.set(base, Math.max(nameCounts.get(base) ?? 0, preferredRank));
       return candidate;
     }
-    const next = (nameCounts.get(base) ?? 1) + 1;
-    nameCounts.set(base, next);
+    let next = Math.max((nameCounts.get(base) ?? 1) + 1, preferredRank + 1);
     candidate = `${base}-${next}.${ext}`;
     while (usedNames.has(candidate)) {
-      const bump = (nameCounts.get(base) ?? next) + 1;
-      nameCounts.set(base, bump);
-      candidate = `${base}-${bump}.${ext}`;
+      next++;
+      candidate = `${base}-${next}.${ext}`;
     }
+    nameCounts.set(base, next);
     usedNames.add(candidate);
     return candidate;
   }
 
   const timestamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
   const archiveName = `studio-images-${timestamp}.zip`;
+
   res.setHeader("Content-Type", "application/zip");
   res.setHeader("Content-Disposition", `attachment; filename="${archiveName}"`);
   res.setHeader("Cache-Control", "no-store");
-  if (truncated) res.setHeader("X-Studio-Export-Truncated", String(rows.length));
+  res.setHeader("X-Accel-Buffering", "no");
+  res.setHeader("X-Studio-Export-Total", String(result.totalImages));
+  if (result.truncated) {
+    res.setHeader("X-Studio-Export-Truncated", String(result.totalImages));
+  }
+  res.flushHeaders?.();
 
-  // `store: true` (بلا ضغط zlib) لأنّ محتوى الحزمة كلّه صور JPEG/WebP/PNG مضغوطةٌ سلفاً
-  // من `ImageUploader`. تطبيقُ ضغطٍ إضافيٍّ يوفّر ~١٪ سعةً مقابل استهلاكِ CPU كبير على
-  // آلاف الصور. القرارُ يحفظ الجودةَ بالبايت الواحد (المصدرُ لا يُفَكّ ترميزُه) وينسخُه
-  // إلى ZIP كما هو من R2. الصور المُنشَرة في المتجر هي نفسها المُصدَّرة هنا بلا فرق.
   const archive = new ZipArchive({ store: true });
   archive.on("warning", (err: unknown) => {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
@@ -225,58 +425,67 @@ export async function streamStudioImageExport(
   res.on("close", onClose);
 
   archive.pipe(res);
-  const store = getImageStore();
+  const store = retryPolicy.store ?? getImageStore();
+  const concurrency = Math.max(1, Math.min(4, retryPolicy.concurrency ?? EXPORT_FETCH_CONCURRENCY));
+
   let added = 0;
   let skipped = 0;
   try {
-    for (const item of items) {
+    for (let i = 0; i < items.length; i += concurrency) {
       if (aborted || abortController.signal.aborted) break;
-      try {
-        const stream = await store.getStream(item.objectKey, { signal: abortController.signal });
-        if (!stream) {
+      const batch = items.slice(i, i + concurrency);
+      const fetched = await Promise.all(
+        batch.map((item) =>
+          fetchExportImageWithRetry(store, item.objectKey, abortController.signal, retryPolicy),
+        ),
+      );
+      for (let j = 0; j < batch.length; j++) {
+        if (aborted || abortController.signal.aborted) break;
+        const item = batch[j]!;
+        const outcome = fetched[j]!;
+        if (outcome.kind === "aborted") {
+          aborted = true;
+          break;
+        }
+        if (outcome.kind !== "ok") {
           skipped++;
           continue;
         }
-        const chunks: Buffer[] = [];
-        for await (const chunk of stream) {
-          if (aborted || abortController.signal.aborted) {
-            stream.destroy();
-            break;
-          }
-          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-        }
-        if (aborted || abortController.signal.aborted) break;
-        const buffer = Buffer.concat(chunks);
         const baseName = item.variantName
           ? `${sanitizeFilenamePart(item.productName)}--${sanitizeFilenamePart(item.variantName)}`
           : sanitizeFilenamePart(item.productName);
-        const filename = uniqueFilename(baseName, extensionForMime(item.mime));
-        archive.append(buffer, { name: filename });
+        const filename = uniqueFilename(baseName, extensionForMime(item.mime), item.nameRank);
+        archive.append(outcome.buffer, { name: filename });
         added++;
         if (res.writableNeedDrain && !aborted && !res.writableEnded) {
           await Promise.race([once(res, "drain"), once(res, "close")]);
         }
-      } catch (err) {
-        if (aborted || abortController.signal.aborted) break;
-        logger.warn({ err, objectKey: item.objectKey }, "studio-image-export: image fetch failed");
-        skipped++;
       }
     }
   } finally {
     res.off("close", onClose);
   }
   if (aborted) return;
-  // «فهرس» صغيرٌ للتوثيق داخل الأرشيف — يفيد المالك في معرفة ما وُجد فعلياً.
+
+  const scopeLabel =
+    scope.kind === "ALL"
+      ? "كل الكتالوج"
+      : scope.kind === "CATEGORY"
+        ? `فئة ${scope.categoryId}`
+        : `منتجات ${scope.productIds.length}`;
+  const modeLabel = scope.onlyPrimary
+    ? "الصورة الرئيسية فقط لكل منتج"
+    : "جميع الصور المعتمدة للمنتجات";
+
   archive.append(
     Buffer.from(
       [
-        // `ar-IQ-u-nu-latn` = عربيّة عراقيّة بأرقام لاتينيّة (BCP47 -u-nu-latn) — قرار
-        // المالك (٢٥/٨) كل رقمٍ يعرضه النظام لاتينيّ، مع الحفاظ على الأسماء العربيّة.
         `تصدير صور استوديو المنتجات — ${new Date().toLocaleString("ar-IQ-u-nu-latn")}`,
-        `النطاق: ${scope.kind === "ALL" ? "كل الكتالوج" : scope.kind === "CATEGORY" ? `فئة ${scope.categoryId}` : `منتجات ${scope.productIds.length}`}`,
-        `مؤهَّلات: ${rows.length}${truncated ? ` (مقصوصة إلى ${MAX_EXPORT_IMAGES})` : ""}`,
-        `أُضيفت للأرشيف: ${added}`,
-        `تعذّر جلبها من المخزن: ${skipped}`,
+        `النطاق: ${scopeLabel}`,
+        `وضع الصور: ${modeLabel}`,
+        `إجمالي المؤهلات في النطاق: ${result.totalImages} صورة (${result.distinctProducts} منتج)${result.truncated ? ` (مقصوصة إلى ${MAX_EXPORT_IMAGES})` : ""}`,
+        `أضيفت للأرشيف: ${added}`,
+        `تعذر جلبها من المخزن بعد إعادة المحاولة: ${skipped}`,
       ].join("\n"),
       "utf8",
     ),

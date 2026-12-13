@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   routeOperationAuthority: vi.fn(),
   hasModuleAccess: vi.fn(),
   twoFactorEnrollmentRequired: vi.fn(),
+  getStudioImageExportSummary: vi.fn(),
   streamStudioImageExport: vi.fn(),
 }));
 
@@ -41,6 +42,7 @@ vi.mock("../../trpc", () => ({
 }));
 vi.mock("../../logger", () => ({ logger: { error: vi.fn() } }));
 vi.mock("../../services/productStudioImageExport", () => ({
+  getStudioImageExportSummary: mocks.getStudioImageExportSummary,
   streamStudioImageExport: mocks.streamStudioImageExport,
 }));
 
@@ -83,6 +85,11 @@ describe("studio image export route", () => {
     });
     mocks.hasModuleAccess.mockReturnValue(true);
     mocks.twoFactorEnrollmentRequired.mockReturnValue(false);
+    mocks.getStudioImageExportSummary.mockResolvedValue({
+      totalImages: 5120,
+      distinctProducts: 4050,
+      effectiveRecordScope: "BRANCH",
+    });
     mocks.streamStudioImageExport.mockImplementation(
       async (_actor, _scope, res) => {
         res.status(200).type("application/zip").end("zip");
@@ -234,5 +241,42 @@ describe("studio image export route", () => {
       expect(response.status).toBe(403);
     });
     expect(mocks.streamStudioImageExport).not.toHaveBeenCalled();
+  });
+
+  it("يعيد ملخص العدد الكامل للكتالوج ونطاق الصلاحية عند طلب preflight=1&summary=1 دون بدء البث", async () => {
+    await withStudioExportServer(async (baseUrl) => {
+      const response = await fetch(
+        `${baseUrl}/api/studio/export.zip?scope=ALL&onlyPrimary=1&preflight=1&summary=1`,
+      );
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toEqual({
+        ok: true,
+        summary: {
+          totalImages: 5120,
+          distinctProducts: 4050,
+          effectiveRecordScope: "BRANCH",
+        },
+      });
+    });
+    expect(mocks.getStudioImageExportSummary).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 7, branchId: 1, role: "manager" }),
+      { kind: "ALL", onlyPrimary: true },
+    );
+    expect(mocks.streamStudioImageExport).not.toHaveBeenCalled();
+  });
+
+  it("يمرر خيار الصورة الرئيسية فقط لكل منتج (onlyPrimary=1) إلى بث الأرشيف الكامل", async () => {
+    await withStudioExportServer(async (baseUrl) => {
+      const response = await fetch(
+        `${baseUrl}/api/studio/export.zip?scope=ALL&onlyPrimary=1`,
+      );
+      expect(response.status).toBe(200);
+      await expect(response.text()).resolves.toBe("zip");
+    });
+    expect(mocks.streamStudioImageExport).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 7, branchId: 1, role: "manager" }),
+      { kind: "ALL", onlyPrimary: true },
+      expect.anything(),
+    );
   });
 });
