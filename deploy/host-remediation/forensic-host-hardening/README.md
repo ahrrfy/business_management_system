@@ -61,7 +61,9 @@ sudo ./apply-cloud-edge-mtls.sh --rollback /var/backups/alroya-cloud-mtls-<TIMES
 
 ## ٣. معالجة صلاحيات DDL لحساب النسخ المتماثل المحلي (`alroya_applier`)
 
-يمنح السكربت صلاحيات DDL المقصورة حصراً على قاعدة `` `erp`.* `` لحساب `'alroya_applier'@'localhost'` مع `SET SESSION sql_log_bin = 0` واسترجاع `super_read_only = ON` ذرياً في كتلة `finally`، ثم يستأنف `START REPLICA` حتى يصل التأخير إلى `0s` ويشغّل `alroya-autodeploy.service` لترقية الإصدار المحلي المُجهَّز.
+يعالج السكربت توقف خيط `Replica_SQL` (`MY-001142`) على مرحلتين محروستين مع `SET SESSION sql_log_bin = 0` واسترجاع `read_only`/`super_read_only` ذرياً في كتلة `finally`:
+1. **المرحلة أ:** إيقاف القناة مؤقتاً (`STOP REPLICA`)، وتحديث صلاحيات `DDL` على `` `erp`.* `` مع `FLUSH NO_WRITE_TO_BINLOG PRIVILEGES`.
+2. **المرحلة ب (عند رفض `MySQL 8.0.46` المتوازي `MTA Query_log_event` بسبب فحص `sctx->master_access()` عند تطابق `Default database`):** منح بتات `DDL` للكائنات فقط (بلا أي `SELECT`/`INSERT`/`UPDATE`/`DELETE` عامة وبلا أي صلاحية إدارية) مع تفعيل `partial_revokes = ON` وحجب تلك البتات صراحةً عن مخطط النظام `` `mysql`.* ``، ثم استئناف `START REPLICA` حتى يصل التأخير إلى `0s` وتشغيل `alroya-autodeploy.service`.
 
 ```bash
 sudo bash /home/ahrrfy/.gemini/antigravity/scratch/alroya-backup-remediation/deploy/host-remediation/forensic-host-hardening/fix-local-replica-applier-ddl.sh --apply
