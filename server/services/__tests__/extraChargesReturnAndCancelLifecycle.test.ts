@@ -265,7 +265,7 @@ beforeEach(async () => {
   await db().insert(s.doubleEntrySettings).values({
     id: 1,
     mode: "SHADOW",
-    shadowCycleId: "extra-charges-return-cancel-lifecycle",
+    shadowCycleId: "extra-chg-lifecycle",
   });
   partyId = (
     await createDeliveryParty(
@@ -765,12 +765,13 @@ describe("Invoice Extra Charges Atomic Return, Post-RETURNED Recovery & Cash-Sou
     expect(cancelPreflight.drawers[0]?.shiftId).toBe(1);
     expect(cancelPreflight.drawers[0]?.isSourceShift).toBe(true);
 
-    // 5A: Manager cancels WITHOUT specifying refundShiftId/refundCashBucket while Treasury is 0.00
-    // Smart resolution picks Cashier's open source shift #1 instead of crashing on 0.00 Treasury!
+    // 5A: Manager cancels using the preflight-recommended funded source shift #1 while Treasury is 0.00
     const smartCancel = await managerCaller.sales.cancel({
       invoiceId: sale1.invoiceId,
       refundPaymentMethod: "CASH",
-      reason: "إلغاء فاتورة نقدية باختيار ذكي لمصدر الصرف",
+      refundCashBucket: "DRAWER",
+      refundShiftId: cancelPreflight.drawers[0]!.shiftId,
+      reason: "إلغاء فاتورة نقدية بتحديد درج الوردية الممولة صراحة",
       clientRequestId: key("mgr-smart-cancel"),
     });
     expect(smartCancel.mode).toBe("EXECUTED");
@@ -844,6 +845,364 @@ describe("Invoice Extra Charges Atomic Return, Post-RETURNED Recovery & Cash-Sou
       expect(r.cashBucket).toBe("TREASURY");
       expect(r.shiftId).toBeNull();
     }
+
+    await assertAllJournalsBalanced();
+  });
+
+  it("⑥ retires paid extra charges on STORE_CREDIT cart returns, handles partial unpaid/courier returns, walk-in extra-only COD returns, and legacy returnRequests approval", async () => {
+    const ownerCaller = makeCaller({
+      id: 4,
+      role: "admin",
+      branchId: 1,
+      name: "المالك العام",
+      isOwner: true,
+    });
+    const managerCaller = makeCaller({
+      id: 2,
+      role: "manager",
+      branchId: 1,
+      name: "مدير الفرع",
+    });
+
+    // 6A: STORE_CREDIT return of paid goods + paid extra charge retires the extra charge (cannot be returned twice)
+    const scSale = await createConfirmedPosSale(
+      {
+        branchId: 1,
+        shiftId: 1,
+        deviceId: DEVICE,
+        sourceType: "POS",
+        clientRequestId: key("sc-90k-sale"),
+        customerId: 1,
+        paymentMode: "PREPAID",
+        payment: { method: "CASH", amount: "45000.00" },
+        lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
+        serviceCharges: [{ description: "أجر تصميم لرصيد المتجر", amount: "45000.00" }],
+        chargePayments: [{ paymentIndex: 0, amount: "45000.00" }],
+      },
+      CASHIER,
+    );
+    const [scInv] = await db()
+      .select()
+      .from(s.invoices)
+      .where(eq(s.invoices.id, scSale.invoiceId));
+    const scInspected = await ownerCaller.returns.inspectInvoiceForReturn({
+      invoiceNumber: scInv.invoiceNumber,
+    });
+    const scItem = scInspected!.items[0]!;
+    const scExtra = scInspected!.extraCharges.lines[0]!;
+
+    await ownerCaller.returns.executeSalesReturnCart({
+      invoiceNumber: scInv.invoiceNumber,
+      customer: { customerId: 1, name: "كباب الفلوجة" },
+      disposition: "RESTOCK",
+      items: [
+        {
+          variantId: scItem.variantId,
+          productUnitId: scItem.productUnitId,
+          invoiceItemId: scItem.invoiceItemId,
+          productName: scItem.productName,
+          quantity: 1,
+          unitPrice: scItem.effectiveUnitPrice || scItem.unitPrice,
+        },
+      ],
+      extraChargeLines: [{ chargeId: scExtra.chargeId, amount: "45000.00" }],
+      settlement: {
+        method: "STORE_CREDIT",
+        totalAmount: "90000.00",
+      },
+      reason: "مرتجع كامل إلى رصيد المتجر مع الأجور",
+      clientRequestId: key("sc-90k-ret"),
+    });
+
+    const [scChargeAfter] = await db()
+      .select()
+      .from(fulfillmentCharges)
+      .where(eq(fulfillmentCharges.id, scExtra.chargeId));
+    expect(scChargeAfter.refundedAmount).toBe("45000.00");
+    expect(scChargeAfter.status).toBe("CANCELLED");
+
+    const [custAfterSc] = await db()
+      .select()
+      .from(s.customers)
+      .where(eq(s.customers.id, 1));
+    expect(custAfterSc.currentBalance).toBe("-90000.00");
+
+    // Attempting a second return of the retired extra charge must fail
+    await expect(
+      ownerCaller.returns.create({
+        invoiceId: scSale.invoiceId,
+        lines: [],
+        extraChargeLines: [{ chargeId: scExtra.chargeId, amount: "45000.00" }],
+        reason: "محاولة إرجاع مزدوج للأجر",
+        clientRequestId: key("sc-double-ret"),
+        directExecution: true,
+      }),
+    ).rejects.toThrow();
+
+    // Reset customer balance back to 0.00 for clean checks below
+    await db()
+      .update(s.customers)
+      .set({ currentBalance: "0.00" })
+      .where(eq(s.customers.id, 1));
+
+    // 6B: Walk-in COD goods (45,000 unpaid) + store-prepaid extra charge (45,000 CASH):
+    // Returning ONLY the 45,000 paid extra charge refunds 45,000 CASH and does NOT release the 45,000 goods COD consignment!
+    const walkInCodExtra = await createConfirmedPosSale(
+      {
+        branchId: 1,
+        shiftId: 1,
+        deviceId: DEVICE,
+        sourceType: "POS",
+        clientRequestId: key("walkin-cod-prepaid-extra"),
+        contactName: "زبون عابر توصيل",
+        contactPhone: "07708881111",
+        paymentMode: "COD",
+        payment: { method: "CASH", amount: "0.00" },
+        lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
+        serviceCharges: [{ description: "أجر مدفوع مقدماً", amount: "45000.00" }],
+        chargePayments: [{ paymentIndex: 0, amount: "45000.00" }],
+        delivery: {
+          partyId,
+          assignedUserId: 3,
+          fee: "2000",
+          feeCollection: "COURIER",
+          recipientName: "زبون عابر توصيل",
+          recipientPhone: "07708881111",
+          address: "حي الجامعة",
+        },
+      },
+      CASHIER,
+    );
+    const [cnBeforeExtraRet] = await db()
+      .select()
+      .from(s.deliveryConsignments)
+      .where(eq(s.deliveryConsignments.invoiceId, walkInCodExtra.invoiceId));
+    expect(cnBeforeExtraRet.codAmount).toBe("45000.00");
+    expect(cnBeforeExtraRet.counterSettledAmount).toBe("0.00");
+
+    const walkInDetail = await ownerCaller.returns.getInvoice({
+      invoiceId: walkInCodExtra.invoiceId,
+    });
+    const walkInExtraId = walkInDetail!.extraCharges.lines[0]!.chargeId;
+
+    await ownerCaller.returns.create({
+      invoiceId: walkInCodExtra.invoiceId,
+      lines: [],
+      extraChargeLines: [{ chargeId: walkInExtraId, amount: "45000.00" }],
+      resolution: {
+        kind: "IMMEDIATE_REFUND",
+        method: "CASH",
+        amount: "45000.00",
+        shiftId: 1,
+        reason: "إرجاع الأجر المدفوع مقدماً فقط مع بقاء البضاعة قيد التوصيل",
+        disposition: "RESTOCK",
+      },
+      reason: "إرجاع الأجر المدفوع مقدماً فقط مع بقاء البضاعة قيد التوصيل",
+      clientRequestId: key("walkin-extra-only-ret"),
+      directExecution: true,
+    });
+
+    const [cnAfterExtraRet] = await db()
+      .select()
+      .from(s.deliveryConsignments)
+      .where(eq(s.deliveryConsignments.invoiceId, walkInCodExtra.invoiceId));
+    expect(cnAfterExtraRet.counterSettledAmount).toBe("0.00");
+
+    // 6C: Two-step partial return of unremitted courier-collected extra charge (20,000 then 25,000) succeeds without dedupeKey collision
+    const partialCourierSale = await createConfirmedPosSale(
+      {
+        branchId: 1,
+        shiftId: 1,
+        deviceId: DEVICE,
+        sourceType: "POS",
+        clientRequestId: key("partial-courier-extra-sale"),
+        contactName: "زبون تجزئة عهدة",
+        contactPhone: "07707772222",
+        paymentMode: "COD",
+        lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
+        serviceCharges: [{ description: "أجر محصل بيد المندوب", amount: "45000.00" }],
+        delivery: {
+          partyId,
+          assignedUserId: 3,
+          fee: "2000",
+          feeCollection: "COURIER",
+          recipientName: "زبون تجزئة عهدة",
+          recipientPhone: "07707772222",
+          address: "المنصور",
+        },
+      },
+      CASHIER,
+    );
+    const [cnCourier] = await db()
+      .select()
+      .from(s.deliveryConsignments)
+      .where(eq(s.deliveryConsignments.invoiceId, partialCourierSale.invoiceId));
+    await confirmAndDeliverByCourier(cnCourier.id);
+    const courierDet = await ownerCaller.returns.getInvoice({
+      invoiceId: partialCourierSale.invoiceId,
+    });
+    const courierChargeId = courierDet!.extraCharges.lines[0]!.chargeId;
+
+    await ownerCaller.returns.create({
+      invoiceId: partialCourierSale.invoiceId,
+      lines: [],
+      extraChargeLines: [{ chargeId: courierChargeId, amount: "20000.00" }],
+      resolution: {
+        kind: "IMMEDIATE_REFUND",
+        method: "CASH",
+        amount: "0.00",
+        reason: "عكس دفعة أولى من أجر المندوب",
+        disposition: "RESTOCK",
+      },
+      reason: "عكس دفعة أولى من أجر المندوب",
+      clientRequestId: key("courier-extra-step-1"),
+      directExecution: true,
+    });
+    await ownerCaller.returns.create({
+      invoiceId: partialCourierSale.invoiceId,
+      lines: [],
+      extraChargeLines: [{ chargeId: courierChargeId, amount: "25000.00" }],
+      resolution: {
+        kind: "IMMEDIATE_REFUND",
+        method: "CASH",
+        amount: "0.00",
+        reason: "عكس الدفعة المتبقية من أجر المندوب",
+        disposition: "RESTOCK",
+      },
+      reason: "عكس الدفعة المتبقية من أجر المندوب",
+      clientRequestId: key("courier-extra-step-2"),
+      directExecution: true,
+    });
+    const [courierChargeAfter] = await db()
+      .select()
+      .from(fulfillmentCharges)
+      .where(eq(fulfillmentCharges.id, courierChargeId));
+    expect(courierChargeAfter.status).toBe("CANCELLED");
+
+    // 6D: Legacy station returns.request -> returns.getRequest -> returns.approveRequest preserves and reverses extraChargeLines
+    // Created by admin (userId=4), requested by cashier (userId=1), approved by manager (userId=2) -> strict 3-way SoD
+    await db().insert(s.shifts).values({
+      id: 2,
+      branchId: 1,
+      userId: 4,
+      shiftType: "RETAIL",
+      openingBalance: "0",
+      status: "OPEN",
+      openGuard: "1:4:RETAIL",
+    });
+    const reqSale = await createConfirmedPosSale(
+      {
+        branchId: 1,
+        shiftId: 2,
+        deviceId: DEVICE,
+        sourceType: "POS",
+        clientRequestId: key("legacy-req-extra-sale"),
+        customerId: 1,
+        paymentMode: "PREPAID",
+        payment: { method: "CASH", amount: "45000.00" },
+        lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
+        serviceCharges: [{ description: "أجر ضمن طلب محطة", amount: "45000.00" }],
+        chargePayments: [{ paymentIndex: 0, amount: "45000.00" }],
+      },
+      ADMIN_OWNER,
+    );
+    const cashierCaller = makeCaller({
+      id: 1,
+      role: "cashier",
+      branchId: 1,
+      name: "هبة محمد النعيمي",
+    });
+    const reqInvDet = await ownerCaller.returns.getInvoice({
+      invoiceId: reqSale.invoiceId,
+    });
+    const createdReq = await cashierCaller.returns.request({
+      invoiceId: reqSale.invoiceId,
+      lines: [
+        { invoiceItemId: reqInvDet!.items[0]!.invoiceItemId, baseQuantity: 1 },
+      ],
+      extraChargeLines: [
+        {
+          chargeId: reqInvDet!.extraCharges.lines[0]!.chargeId,
+          amount: "45000.00",
+        },
+      ],
+      reason: "طلب مرتجع من الاستقبال شامل الأجور الإضافية",
+    });
+    const fetchedReq = await managerCaller.returns.getRequest({
+      requestId: createdReq.requestId,
+    });
+    expect(fetchedReq?.hasExplicitExtraSelection).toBe(true);
+    expect(fetchedReq?.extraChargeLines).toEqual([
+      {
+        chargeId: reqInvDet!.extraCharges.lines[0]!.chargeId,
+        amount: "45000.00",
+      },
+    ]);
+
+    await managerCaller.returns.approveRequest({
+      requestId: createdReq.requestId,
+      refund: {
+        amount: "90000.00",
+        method: "CASH",
+        cashBucket: "DRAWER",
+        shiftId: 2,
+      },
+      restock: true,
+      clientRequestId: key("approve-legacy-req-extra"),
+    });
+    const [reqChargeAfter] = await db()
+      .select()
+      .from(fulfillmentCharges)
+      .where(eq(fulfillmentCharges.id, reqInvDet!.extraCharges.lines[0]!.chargeId));
+    expect(reqChargeAfter.refundedAmount).toBe("45000.00");
+    expect(reqChargeAfter.status).toBe("CANCELLED");
+    expect(await shiftExpectedCash(2)).toBe("0.00");
+
+    // 6E: Partially-paid extra charge (45,000 amount, 25,000 paid, 20,000 unpaid):
+    // Returning ONLY the 20,000 unpaid portion reduces charge.amount to 25,000.00 and drops 20,000.00 from customer AR
+    const partialPaidExtraSale = await createConfirmedPosSale(
+      {
+        branchId: 1,
+        shiftId: 1,
+        deviceId: DEVICE,
+        sourceType: "POS",
+        clientRequestId: key("partial-paid-extra-sale"),
+        customerId: 1,
+        paymentMode: "CREDIT",
+        payment: { method: "CASH", amount: "45000.00" },
+        lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
+        serviceCharges: [{ description: "أجر مدفوع جزئياً", amount: "45000.00" }],
+        chargePayments: [{ paymentIndex: 0, amount: "25000.00" }],
+      },
+      CASHIER,
+    );
+    const partialPaidDet = await ownerCaller.returns.getInvoice({
+      invoiceId: partialPaidExtraSale.invoiceId,
+    });
+    const partialPaidChargeId = partialPaidDet!.extraCharges.lines[0]!.chargeId;
+
+    await ownerCaller.returns.create({
+      invoiceId: partialPaidExtraSale.invoiceId,
+      lines: [],
+      extraChargeLines: [{ chargeId: partialPaidChargeId, amount: "20000.00" }],
+      reason: "إسقاط الجزء الآجل غير المدفوع من الأجر الإضافي",
+      clientRequestId: key("partial-paid-extra-unpaid-slice"),
+      directExecution: true,
+    });
+
+    const [partialPaidChargeAfter] = await db()
+      .select()
+      .from(fulfillmentCharges)
+      .where(eq(fulfillmentCharges.id, partialPaidChargeId));
+    expect(partialPaidChargeAfter.amount).toBe("25000.00");
+    expect(partialPaidChargeAfter.paidAmount).toBe("25000.00");
+    expect(partialPaidChargeAfter.status).not.toBe("CANCELLED");
+
+    const [custAfterPartialExtra] = await db()
+      .select()
+      .from(s.customers)
+      .where(eq(s.customers.id, 1));
+    expect(custAfterPartialExtra.currentBalance).toBe("0.00");
 
     await assertAllJournalsBalanced();
   });

@@ -1967,7 +1967,9 @@ export async function releaseUnremittedCourierCollectionOnCancelTx(
     revenue,
     profit: revenue,
     createdBy: actor.userId,
-    dedupeKey: `FULFILLMENT_CHARGE_COURIER_CANCEL:${row.id}:${input.originalPaymentId}`,
+    dedupeKey: input.clientRequestId
+      ? `FULFILLMENT_CHARGE_COURIER_CANCEL:${row.id}:${input.originalPaymentId}:${input.clientRequestId}`
+      : `FULFILLMENT_CHARGE_COURIER_CANCEL:${row.id}:${input.originalPaymentId}`,
     notes: input.reason,
     postingIntent: chargeCreditIntent(row.category, amount, recognized),
     postingSourceComponents: {
@@ -2013,6 +2015,108 @@ export async function releaseUnremittedCourierCollectionOnCancelTx(
     reason: input.reason,
   });
   return { releasedAmount: toDbMoney(amount) };
+}
+
+/** Retire a store-collected extra charge payment into customer store credit (no cash/card payout). */
+export async function retireChargePaymentToStoreCreditInTx(
+  tx: Tx,
+  input: {
+    id: number;
+    originalPaymentId: number;
+    customerId: number;
+    amount: string;
+    reason: string;
+    clientRequestId: string;
+    skipBranchCheck?: boolean;
+  },
+  actor: Actor,
+): Promise<{ creditedAmount: string; entryId: number }> {
+  const row = input.skipBranchCheck
+    ? (
+        await tx
+          .select()
+          .from(fulfillmentCharges)
+          .where(eq(fulfillmentCharges.id, input.id))
+          .for("update")
+          .limit(1)
+      )[0]
+    : await loadFulfillmentChargeTx(tx, input.id, actor, {
+        lock: true,
+      });
+  if (!row) throw fulfillmentError("مستند الأجور غير موجود", "NOT_FOUND");
+  if (row.status === "CANCELLED") return { creditedAmount: "0.00", entryId: 0 };
+  const amount = positive(input.amount);
+  const netPaidRemaining = money(row.paidAmount).minus(row.refundedAmount);
+  if (amount.gt(netPaidRemaining)) {
+    throw fulfillmentError("مبلغ إيداع رصيد المتجر يتجاوز صافي المدفوع للأجر");
+  }
+  const recognized = row.status === "COMPLETED" || !!row.legacyPostedAt;
+  const debit =
+    row.category === "PASS_THROUGH"
+      ? "OTHER_LIABILITY"
+      : !recognized &&
+          (row.category === "SERVICE" || row.category === "OUTSOURCED")
+        ? "DEFERRED_REVENUE"
+        : "OTHER_REVENUE";
+  const revenue =
+    row.category === "PASS_THROUGH" || !recognized
+      ? zero()
+      : amount.negated();
+  const normalizedReqId = input.clientRequestId.slice(0, 80);
+  const entryId = await postEntry(tx, {
+    entryType: "ADJUST",
+    branchId: row.branchId,
+    customerId: input.customerId,
+    invoiceId: row.invoiceId,
+    amount: amount.negated(),
+    revenue,
+    profit: revenue,
+    createdBy: actor.userId,
+    dedupeKey: `FULFILLMENT_CHARGE_STORE_CREDIT:${row.id}:${input.originalPaymentId}:${normalizedReqId}`,
+    notes: input.reason,
+    postingIntent: chargeCreditIntent(row.category, amount, recognized),
+    postingSourceComponents: {
+      roleDebits: { [debit]: toDbMoney(amount) },
+      roleCredits: { AR: toDbMoney(amount) },
+    },
+  });
+  await adjustCustomerBalance(tx, input.customerId, amount.negated());
+  const sourceHash = fulfillmentMutationContext(
+    `charge.storeCredit.${row.branchId}`,
+    { clientRequestId: normalizedReqId },
+    input,
+    actor,
+    row.branchId,
+  ).sourceHash;
+  await tx.insert(fulfillmentChargePayments).values({
+    chargeId: row.id,
+    branchId: row.branchId,
+    kind: "REFUND",
+    originalPaymentId: input.originalPaymentId,
+    consignmentId: null,
+    partyId: null,
+    receiptId: null,
+    amount: toDbMoney(amount),
+    createdBy: actor.userId,
+    clientRequestId: normalizedReqId,
+    sourceHash,
+  });
+  const nextRefunded = money(row.refundedAmount).plus(amount);
+  await tx
+    .update(fulfillmentCharges)
+    .set({
+      refundedAmount: toDbMoney(nextRefunded),
+      version: row.version + 1,
+    })
+    .where(eq(fulfillmentCharges.id, row.id));
+  await audit(tx, actor, "storeCreditInvoiceCharge", row, {
+    invoiceId: row.invoiceId,
+    customerId: input.customerId,
+    originalPaymentId: input.originalPaymentId,
+    creditedAmount: toDbMoney(amount),
+    reason: input.reason,
+  });
+  return { creditedAmount: toDbMoney(amount), entryId };
 }
 
 export function refundFulfillmentCharge(

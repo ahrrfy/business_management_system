@@ -113,15 +113,38 @@ export function useReturnComposerState(props: ReturnComposerProps) {
   const lockedLines = approvingRequestId
     ? (requestDetail.data?.lines ?? null)
     : null;
+  const extraQtyLocked = Boolean(
+    approvingRequestId && requestDetail.data?.hasExplicitExtraSelection,
+  );
 
-  // تُملأ الكمّيات من الطلب مرّةً عند وصولها، فتحسب الشاشة (القيمة/السقف/الحوار) على ما سيُنفَّذ.
+  // تُملأ الكمّيات وبنود الأجور الإضافية من الطلب عند وصولها، فتحسب الشاشة (القيمة/السقف/الحوار) على ما سيُنفَّذ.
   useEffect(() => {
     if (!lockedLines || !requestDetail.data) return;
     const next: Record<number, number> = {};
     for (const l of lockedLines) next[l.invoiceItemId] = l.baseQuantity;
     setQty(next);
+    if (requestDetail.data.hasExplicitExtraSelection) {
+      const nextExtra: Record<number, boolean> = {};
+      for (const ch of requestDetail.data.extraChargeLines ?? []) {
+        nextExtra[ch.chargeId] = true;
+      }
+      setSelectedExtraIds(nextExtra);
+    } else if (detail.data?.extraCharges?.hasRemaining) {
+      // طلب قديم بصيغة مصفوفة لم يسجّل اختيار الأجور صراحةً: إن كان الطلب لكامل الأصناف المتبقّية نفعّل الأجور افتراضياً ونتركها مفتوحة لقرار المدير.
+      const remainingGoods = (detail.data.items ?? []).filter((it) => it.remaining > 0);
+      const isFullGoodsRequest =
+        remainingGoods.length > 0 &&
+        remainingGoods.every((it) => (next[it.invoiceItemId] ?? 0) >= it.remaining);
+      if (isFullGoodsRequest) {
+        const nextExtra: Record<number, boolean> = {};
+        for (const ch of detail.data.extraCharges.lines) {
+          if (Number(ch.remainingAmount) > 0) nextExtra[ch.chargeId] = true;
+        }
+        setSelectedExtraIds(nextExtra);
+      }
+    }
     setReason(requestDetail.data.reason);
-  }, [lockedLines, requestDetail.data]);
+  }, [lockedLines, requestDetail.data, detail.data?.id]);
 
   const inv = detail.data;
 
@@ -227,6 +250,7 @@ export function useReturnComposerState(props: ReturnComposerProps) {
     clientRequestId,
     setClientRequestId,
     lockedLines,
+    extraQtyLocked,
     inv,
     isWalkIn,
     isDeliveryReversal,

@@ -42,6 +42,7 @@ type Props = Pick<
   | "items"
   | "selectedLines"
   | "qtyLocked"
+  | "extraQtyLocked"
   | "isLocked"
   | "approve"
   | "create"
@@ -62,6 +63,7 @@ export function ReturnComposerItemsTable({
   items,
   selectedLines,
   qtyLocked,
+  extraQtyLocked,
   isLocked,
   approve,
   create,
@@ -332,7 +334,7 @@ export function ReturnComposerItemsTable({
                           size="sm"
                           variant={checked ? "default" : "outline"}
                           className="h-8 text-xs font-bold"
-                          disabled={isLocked || qtyLocked}
+                          disabled={isLocked || extraQtyLocked}
                           onClick={() => toggleExtraCharge(ch.chargeId)}
                         >
                           {checked

@@ -1495,6 +1495,35 @@ export async function executeSalesReturnCartOperation(
             });
           }
           if (
+            input.settlement.method === "STORE_CREDIT" &&
+            hasExtraChargeLines &&
+            lockedCartExtraCharges
+          ) {
+            const extraStorePaidCap = money(
+              lockedCartExtraCharges.summary.storePaidRemaining,
+            );
+            const goodsStorePaidCap = round2(
+              Decimal.max(0, paidAmount.minus(extraStorePaidCap)),
+            );
+            const goodsPortionForSc = round2(
+              Decimal.max(0, returnTotalDec.minus(selectedCartExtraValue)),
+            );
+            if (
+              selectedCartExtraValue.gt(extraStorePaidCap) ||
+              goodsPortionForSc.gt(goodsStorePaidCap)
+            ) {
+              throw new TRPCError({
+                code: "BAD_REQUEST",
+                message: appErrorMessage({
+                  what: "مبلغ رصيد المتجر يتجاوز المدفوع الفعلي للبند المحدّد",
+                  why: `رصيد المتجر يُمنح فقط عن المبالغ المسدّدة فعلاً لكل مكوّن (مسدّد الأصناف: ${goodsStorePaidCap.toFixed(2)} د.ع، مسدّد الأجور الإضافية: ${extraStorePaidCap.toFixed(2)} د.ع)`,
+                  doThis:
+                    "استخدم معادلة الذمة للأجزاء غير المدفوعة واقتصر في رصيد المتجر على ما دُفع فعلياً",
+                }),
+              });
+            }
+          }
+          if (
             input.settlement.method === "CARD" &&
             lockedRefundCaps.pool.gt(0) &&
             (!directLimitsApply ||
@@ -2762,11 +2791,16 @@ export async function executeSalesReturnCartOperation(
                 }),
               });
             }
-            await adjustCustomerBalance(
-              tx,
-              input.customer.customerId,
-              returnTotalDec.neg(),
-            );
+            const goodsManualReturnDec = hasExtraChargeLines
+              ? round2(Decimal.max(0, returnTotalDec.minus(selectedCartExtraValue)))
+              : returnTotalDec;
+            if (goodsManualReturnDec.gt(0)) {
+              await adjustCustomerBalance(
+                tx,
+                input.customer.customerId,
+                goodsManualReturnDec.neg(),
+              );
+            }
           }
 
           const restock = input.disposition === "RESTOCK";
@@ -2817,8 +2851,11 @@ export async function executeSalesReturnCartOperation(
               )
             : new Decimal(0);
 
+          const manualGoodsDocDec = hasExtraChargeLines
+            ? round2(Decimal.max(0, returnTotalDec.minus(selectedCartExtraValue)))
+            : returnTotalDec;
           const returnedRevenueDec = round2(
-            returnTotalDec.minus(returnedTaxDec),
+            manualGoodsDocDec.minus(returnedTaxDec),
           );
           let stationeryRevenue = money(0);
           let printRevenue = money(0);
@@ -2883,7 +2920,7 @@ export async function executeSalesReturnCartOperation(
               INVENTORY: ownedReversedCost,
             },
             roleCredits: {
-              AR: returnTotalDec,
+              AR: manualGoodsDocDec,
               COGS: ownedReversedCost,
             },
           };
@@ -2900,8 +2937,8 @@ export async function executeSalesReturnCartOperation(
               ...(returnedTaxDec.gt(0)
                 ? [debitLine("TAX_PAYABLE", returnedTaxDec)]
                 : []),
-              ...(returnTotalDec.gt(0)
-                ? [creditLine("AR", returnTotalDec)]
+              ...(manualGoodsDocDec.gt(0)
+                ? [creditLine("AR", manualGoodsDocDec)]
                 : []),
               ...(ownedReversedCost.gt(0)
                 ? [
@@ -2913,31 +2950,33 @@ export async function executeSalesReturnCartOperation(
             salesReturnSource,
           );
 
-          returnLedgerEntryId = await postEntry(tx, {
-            entryType: "RETURN",
-            branchId: actorBranchId,
-            invoiceId: matchedInvoice?.id ?? null,
-            receiptId: generatedReceiptId,
-            customerId: ledgerCustomerId,
-            amount: returnTotalDec.neg(),
-            revenue: returnedRevenueDec.neg(),
-            taxAmount: returnedTaxDec.neg(),
-            cost: ownedReversedCost.neg(),
-            profit: returnedRevenueDec.minus(ownedReversedCost).neg(),
-            notes: `مرتجع مبيعات سلة [${returnNumber}] — ${customerName} (${
-              input.settlement.method === "CASH"
-                ? `نقدي من درج #${input.settlement.shiftId}`
-                : input.settlement.method === "CARD"
-                  ? "بطاقة"
-                  : input.settlement.method === "CREDIT_OFFSET"
-                    ? "معادلة ذمة"
-                    : "رصيد متجر"
-            })`,
-            createdBy: actor.id,
-            createdByNameSnapshot: actor.name ?? "كاشير",
-            postingIntent: salesReturnIntent,
-            postingSourceComponents: salesReturnSource,
-          });
+          if (manualGoodsDocDec.gt(0) || ownedReversedCost.gt(0)) {
+            returnLedgerEntryId = await postEntry(tx, {
+              entryType: "RETURN",
+              branchId: actorBranchId,
+              invoiceId: matchedInvoice?.id ?? null,
+              receiptId: generatedReceiptId,
+              customerId: ledgerCustomerId,
+              amount: manualGoodsDocDec.neg(),
+              revenue: returnedRevenueDec.neg(),
+              taxAmount: returnedTaxDec.neg(),
+              cost: ownedReversedCost.neg(),
+              profit: returnedRevenueDec.minus(ownedReversedCost).neg(),
+              notes: `مرتجع مبيعات سلة [${returnNumber}] — ${customerName} (${
+                input.settlement.method === "CASH"
+                  ? `نقدي من درج #${input.settlement.shiftId}`
+                  : input.settlement.method === "CARD"
+                    ? "بطاقة"
+                    : input.settlement.method === "CREDIT_OFFSET"
+                      ? "معادلة ذمة"
+                      : "رصيد متجر"
+              })`,
+              createdBy: actor.id,
+              createdByNameSnapshot: actor.name ?? "كاشير",
+              postingIntent: salesReturnIntent,
+              postingSourceComponents: salesReturnSource,
+            });
+          }
 
           if (financiallyReversedGiftCost.gt(0)) {
             const giftPosting = classifyGiftPosting(
@@ -3128,7 +3167,7 @@ export async function executeSalesReturnCartOperation(
 
             const newReturnedTotal = money(
               matchedInvoice.returnedTotal ?? "0",
-            ).plus(returnTotalDec);
+            ).plus(manualGoodsDocDec);
             const allItemsReturned =
               invoiceItemRows.length === 0 ||
               invoiceItemRows.every(
@@ -3136,6 +3175,12 @@ export async function executeSalesReturnCartOperation(
                   quantityNumber(ii.returnedBaseQuantity ?? 0) >=
                   quantityNumber(ii.baseQuantity ?? 0),
               );
+            const allExtraCoveredManual =
+              !lockedCartExtraCharges?.summary.hasRemaining ||
+              (hasExtraChargeLines &&
+                selectedCartExtraValue.gte(
+                  money(lockedCartExtraCharges.summary.remainingTotal),
+                ));
             const isFullyReturned =
               newReturnedTotal.gte(money(matchedInvoice.total)) &&
               allItemsReturned;
@@ -3224,11 +3269,14 @@ export async function executeSalesReturnCartOperation(
                   deliveryReversal.reversedCustody,
                 );
               }
-            } else {
+            } else if (
+              manualGoodsDocDec.gt(0) ||
+              (isFullyReturned && allExtraCoveredManual)
+            ) {
               await reconcileDeliveryOnReturnTx(tx, {
                 invoiceId: matchedInvoice.id,
-                returnedTotal: returnTotalDec,
-                isFullReturn: isFullyReturned,
+                returnedTotal: manualGoodsDocDec,
+                isFullReturn: isFullyReturned && allExtraCoveredManual,
                 actor: {
                   userId: actor.id,
                   branchId: actorBranchId,
@@ -3267,6 +3315,47 @@ export async function executeSalesReturnCartOperation(
                 status: newStatus,
               })
               .where(eq(invoices.id, matchedInvoice.id));
+          }
+        }
+
+        if (
+          !useInvoiceReturnCore &&
+          hasExtraChargeLines &&
+          lockedCartExtraCharges &&
+          matchedInvoice
+        ) {
+          // STORE_CREDIT path with extra charges: retire store-paid extra charges into customer store credit
+          const scExtraRes = await reverseInvoiceExtraChargesInTx(tx, {
+            invoiceId: Number(matchedInvoice.id),
+            invoiceNumber: matchedInvoice.invoiceNumber,
+            locked: lockedCartExtraCharges,
+            selections: input.extraChargeLines,
+            refundMethod:
+              input.settlement.method === "STORE_CREDIT"
+                ? "STORE_CREDIT"
+                : "NONE",
+            cashSource: null,
+            storeCreditCustomerId:
+              input.customer?.customerId ??
+              (matchedInvoice.customerId != null
+                ? Number(matchedInvoice.customerId)
+                : null),
+            maxPayout: selectedCartExtraValue,
+            allowCourierCustodyRelease: false,
+            reason: `${returnReason} [${returnNumber}]`,
+            requestKeyPrefix: `CART-SC-EXTRA:${returnNumber}`,
+            actor: {
+              userId: actor.id,
+              branchId: actorBranchId,
+              role: actor.role,
+            },
+          });
+          if (
+            (!Number.isSafeInteger(returnLedgerEntryId) ||
+              returnLedgerEntryId <= 0) &&
+            scExtraRes.entryIds.length > 0
+          ) {
+            returnLedgerEntryId = scExtraRes.entryIds[0]!;
           }
         }
 
@@ -3310,31 +3399,6 @@ export async function executeSalesReturnCartOperation(
             disposition: input.disposition,
           },
         });
-
-        if (
-          !useInvoiceReturnCore &&
-          hasExtraChargeLines &&
-          lockedCartExtraCharges &&
-          matchedInvoice
-        ) {
-          // STORE_CREDIT path with extra charges: retire/reverse the extra charges without cash drawer payout
-          await reverseInvoiceExtraChargesInTx(tx, {
-            invoiceId: Number(matchedInvoice.id),
-            invoiceNumber: matchedInvoice.invoiceNumber,
-            locked: lockedCartExtraCharges,
-            selections: input.extraChargeLines,
-            refundMethod: "NONE",
-            cashSource: null,
-            allowCourierCustodyRelease: Boolean(matchedDeliveryPreview),
-            reason: `${returnReason} [${returnNumber}]`,
-            requestKeyPrefix: `CART-SC-EXTRA:${returnNumber}`,
-            actor: {
-              userId: actor.id,
-              branchId: actorBranchId,
-              role: actor.role,
-            },
-          });
-        }
 
         if (clientRequestId) {
           await recordIdempotencyKey(

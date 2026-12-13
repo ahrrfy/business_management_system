@@ -31,6 +31,10 @@ import { appErrorMessage } from "@shared/errors";
 import { moduleAccessAllowed, type PermissionMap, type RoleKey } from "@shared/permissions";
 import { assertOperationAuthorityTx } from "../authorization/operationAuthority";
 import { logAuditTx } from "../auditService";
+import {
+  loadInvoiceReturnableExtraCharges,
+  type ExtraChargeReturnSelection,
+} from "./invoiceExtraChargesReversal";
 
 export interface ReturnRequestLine {
   invoiceItemId: number;
@@ -40,7 +44,53 @@ export interface ReturnRequestLine {
 export interface CreateReturnRequestInput {
   invoiceId: number;
   lines: ReturnRequestLine[];
+  extraChargeLines?: ExtraChargeReturnSelection[];
   reason: string;
+}
+
+export function parseReturnRequestLinesJson(raw: unknown): {
+  lines: ReturnRequestLine[];
+  extraChargeLines: ExtraChargeReturnSelection[];
+  hasExplicitExtraSelection: boolean;
+} {
+  let parsed = raw;
+  if (typeof parsed === "string") {
+    try {
+      parsed = JSON.parse(parsed);
+    } catch {
+      parsed = [];
+    }
+  }
+  if (Array.isArray(parsed)) {
+    return {
+      lines: parsed.map((l) => ({
+        invoiceItemId: Number((l as { invoiceItemId?: unknown }).invoiceItemId),
+        baseQuantity: Number((l as { baseQuantity?: unknown }).baseQuantity),
+      })),
+      extraChargeLines: [],
+      hasExplicitExtraSelection: false,
+    };
+  }
+  if (parsed && typeof parsed === "object") {
+    const obj = parsed as { lines?: unknown; extraChargeLines?: unknown };
+    const lines = Array.isArray(obj.lines)
+      ? obj.lines.map((l) => ({
+          invoiceItemId: Number((l as { invoiceItemId?: unknown }).invoiceItemId),
+          baseQuantity: Number((l as { baseQuantity?: unknown }).baseQuantity),
+        }))
+      : [];
+    const hasExplicitExtraSelection = Array.isArray(obj.extraChargeLines);
+    const extraChargeLines = hasExplicitExtraSelection
+      ? (obj.extraChargeLines as Array<{ chargeId?: unknown; amount?: unknown }>).map(
+          (c) => ({
+            chargeId: Number(c.chargeId),
+            ...(c.amount != null ? { amount: String(c.amount) } : {}),
+          }),
+        )
+      : [];
+    return { lines, extraChargeLines, hasExplicitExtraSelection };
+  }
+  return { lines: [], extraChargeLines: [], hasExplicitExtraSelection: false };
 }
 
 function db() {
@@ -59,8 +109,8 @@ export async function createReturnRequest(input: CreateReturnRequestInput, actor
     throw new TRPCError({ code: "BAD_REQUEST", message: "سبب الإرجاع مطلوب (رفض العميل، صنف خاطئ، تلف…)",
     });
   }
-  if (!input.lines.length) {
-    throw new TRPCError({ code: "BAD_REQUEST", message: "حدّد الأصناف المُرجَعة",
+  if (!input.lines.length && !(input.extraChargeLines?.length)) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "حدّد الأصناف أو الأجور الإضافية المُرجَعة",
     });
   }
 
@@ -72,10 +122,16 @@ export async function createReturnRequest(input: CreateReturnRequestInput, actor
     });
   }
   if (isDeadInvoice(inv)) {
-    throw new TRPCError({
-      code: "PRECONDITION_FAILED",
-      message: `الفاتورة ${invoiceStatusLabel(inv.status)} — لا يُطلَب إرجاعٌ عليها`,
-    });
+    const extraCheck =
+      inv.status === "RETURNED"
+        ? await loadInvoiceReturnableExtraCharges(d, input.invoiceId)
+        : null;
+    if (!extraCheck?.hasRemaining) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: `الفاتورة ${invoiceStatusLabel(inv.status)} — لا يُطلَب إرجاعٌ عليها`,
+      });
+    }
   }
   /**
    * ⭐ فاتورة أمر الشغل خارج هذا الطابور (تدقيق ١/٩/٢٦).
@@ -119,29 +175,61 @@ export async function createReturnRequest(input: CreateReturnRequestInput, actor
   }
 
   // الأسطر تخصّ هذه الفاتورة، والكميات ضمن المتبقّي (تحقّقٌ استرشاديّ؛ الحسم عند التنفيذ).
-  const itemIds = input.lines.map((l) => Number(l.invoiceItemId));
-  const items = await d
-    .select({
-      id: invoiceItems.id,
-      invoiceId: invoiceItems.invoiceId,
-      baseQuantity: invoiceItems.baseQuantity,
-      returnedBaseQuantity: invoiceItems.returnedBaseQuantity,
-    })
-    .from(invoiceItems)
-    .where(inArray(invoiceItems.id, itemIds));
-  const byId = new Map(items.map((i) => [Number(i.id), i]));
-  for (const line of input.lines) {
-    const item = byId.get(Number(line.invoiceItemId));
-    if (!item || Number(item.invoiceId) !== Number(input.invoiceId)) {
-      throw new TRPCError({ code: "BAD_REQUEST", message: `البند ${line.invoiceItemId} لا يخصّ هذه الفاتورة`,
-      });
+  if (input.lines.length > 0) {
+    const itemIds = input.lines.map((l) => Number(l.invoiceItemId));
+    const items = await d
+      .select({
+        id: invoiceItems.id,
+        invoiceId: invoiceItems.invoiceId,
+        baseQuantity: invoiceItems.baseQuantity,
+        returnedBaseQuantity: invoiceItems.returnedBaseQuantity,
+      })
+      .from(invoiceItems)
+      .where(inArray(invoiceItems.id, itemIds));
+    const byId = new Map(items.map((i) => [Number(i.id), i]));
+    for (const line of input.lines) {
+      const item = byId.get(Number(line.invoiceItemId));
+      if (!item || Number(item.invoiceId) !== Number(input.invoiceId)) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: `البند ${line.invoiceItemId} لا يخصّ هذه الفاتورة`,
+        });
+      }
+      const remaining = Number(item.baseQuantity) - Number(item.returnedBaseQuantity ?? 0);
+      if (line.baseQuantity <= 0 || line.baseQuantity > remaining) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `كمية البند ${line.invoiceItemId} خارج المتبقّي القابل للإرجاع (${remaining})`,
+        });
+      }
     }
-    const remaining = Number(item.baseQuantity) - Number(item.returnedBaseQuantity ?? 0);
-    if (line.baseQuantity <= 0 || line.baseQuantity > remaining) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: `كمية البند ${line.invoiceItemId} خارج المتبقّي القابل للإرجاع (${remaining})`,
-      });
+  }
+  if (input.extraChargeLines && input.extraChargeLines.length > 0) {
+    const extraSummary = await loadInvoiceReturnableExtraCharges(d, input.invoiceId);
+    const extraById = new Map(extraSummary.lines.map((l) => [l.chargeId, l]));
+    for (const sel of input.extraChargeLines) {
+      const line = extraById.get(Number(sel.chargeId));
+      if (!line || money(line.remainingAmount).lte(0)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "تعذّر إنشاء طلب المرتجع",
+            why: `الأجر الإضافي رقم #${sel.chargeId} غير مرتبط بهذه الفاتورة أو سبق إرجاعه بالكامل`,
+            doThis: "حدّث بيانات الفاتورة واختر الأجور المتبقية القابلة للإرجاع فقط",
+          }),
+        });
+      }
+      if (sel.amount != null) {
+        const reqAmt = round2(money(sel.amount));
+        if (reqAmt.lte(0) || reqAmt.gt(money(line.remainingAmount))) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: "تعذّر إنشاء طلب المرتجع",
+              why: `مبلغ الأجر الإضافي رقم #${sel.chargeId} (${reqAmt.toFixed(2)} د.ع) خارج المتبقّي القابل للإرجاع (${line.remainingAmount} د.ع)`,
+              doThis: `عدّل مبلغ الأجر الإضافي ليكون ضمن المتبقي (${line.remainingAmount} د.ع) ثم أعد الإرسال`,
+            }),
+          });
+        }
+      }
     }
   }
 
@@ -183,13 +271,24 @@ async function insertReturnRequestTx(
     });
   }
 
+  const normalizedLines = input.lines.map((l) => ({
+    invoiceItemId: Number(l.invoiceItemId),
+    baseQuantity: Number(l.baseQuantity),
+  }));
+  const storedPayload =
+    input.extraChargeLines !== undefined
+      ? {
+          lines: normalizedLines,
+          extraChargeLines: input.extraChargeLines.map((c) => ({
+            chargeId: Number(c.chargeId),
+            ...(c.amount != null ? { amount: round2(money(c.amount)).toFixed(2) } : {}),
+          })),
+        }
+      : normalizedLines;
   const res = await d.insert(returnRequests).values({
     invoiceId: input.invoiceId,
     branchId: Number(inv.branchId),
-    linesJson: input.lines.map((l) => ({
-      invoiceItemId: Number(l.invoiceItemId),
-      baseQuantity: Number(l.baseQuantity),
-    })),
+    linesJson: storedPayload,
     reason,
     invoiceReturnedSnapshot: round2(money(inv.returnedTotal ?? "0")).toFixed(2),
     createdBy: actor.userId,
@@ -317,9 +416,12 @@ async function assertApprovable(
       message: `تغيّر مرتجع الفاتورة منذ الطلب (${req.invoiceReturnedSnapshot} ← ${liveReturned.toFixed(2)}) — أعِد الطلب بالكميات الصحيحة`,
     });
   }
+  const parsed = parseReturnRequestLinesJson(req.linesJson);
   return {
     request: req,
-    lines: (req.linesJson as ReturnRequestLine[]) ?? [],
+    lines: parsed.lines,
+    extraChargeLines: parsed.extraChargeLines,
+    hasExplicitExtraSelection: parsed.hasExplicitExtraSelection,
     invoiceId: Number(req.invoiceId),
   };
 }

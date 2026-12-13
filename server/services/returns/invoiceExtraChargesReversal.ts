@@ -20,6 +20,7 @@ import {
   cancelUnpaidInvoiceChargeInTx,
   refundFulfillmentChargeInTx,
   releaseUnremittedCourierCollectionOnCancelTx,
+  retireChargePaymentToStoreCreditInTx,
 } from "../fulfillment/charges";
 import { money, round2, toDbMoney } from "../money";
 import type { Actor } from "../tx";
@@ -649,8 +650,9 @@ export async function reverseInvoiceExtraChargesInTx(
     invoiceNumber: string;
     locked: LockedInvoiceExtraChargesState;
     selections?: readonly ExtraChargeReturnSelection[];
-    refundMethod: "CASH" | "CARD" | "TRANSFER" | "WALLET" | "NONE";
+    refundMethod: "CASH" | "CARD" | "TRANSFER" | "WALLET" | "STORE_CREDIT" | "NONE";
     cashSource: { shiftId: number | null; cashBucket: "DRAWER" | "TREASURY" } | null;
+    storeCreditCustomerId?: number | null;
     reference?: string | null;
     maxPayout?: Decimal;
     allowCourierCustodyRelease?: boolean;
@@ -661,18 +663,22 @@ export async function reverseInvoiceExtraChargesInTx(
 ): Promise<{
   totalReversedValue: Decimal;
   refundedPayoutAmount: Decimal;
+  storeCreditedAmount: Decimal;
   releasedCourierAmount: Decimal;
   cancelledUnpaidAmount: Decimal;
   receiptIds: number[];
+  entryIds: number[];
 }> {
   const { locked, actor } = params;
   if (!locked.summary.hasRemaining) {
     return {
       totalReversedValue: money(0),
       refundedPayoutAmount: money(0),
+      storeCreditedAmount: money(0),
       releasedCourierAmount: money(0),
       cancelledUnpaidAmount: money(0),
       receiptIds: [],
+      entryIds: [],
     };
   }
 
@@ -742,9 +748,11 @@ export async function reverseInvoiceExtraChargesInTx(
       ? round2(Decimal.max(0, params.maxPayout))
       : new Decimal("999999999999.99");
   let refundedPayoutAmount = money(0);
+  let storeCreditedAmount = money(0);
   let releasedCourierAmount = money(0);
   let cancelledUnpaidAmount = money(0);
   const receiptIds: number[] = [];
+  const entryIds: number[] = [];
   const reservedRefsInThisTx = new Set<string>();
 
   for (const [chargeId, requestedTotal] of Array.from(targetByChargeId.entries())) {
@@ -760,10 +768,14 @@ export async function reverseInvoiceExtraChargesInTx(
         0,
         money(charge.amount).minus(money(charge.paidAmount)),
       );
+      const hasNetPaid = money(charge.paidAmount)
+        .minus(money(charge.refundedAmount))
+        .gt(0);
       const unpaidTake = round2(Decimal.min(needLeft, unpaidAvail));
       if (unpaidTake.gt(0)) {
-        if (unpaidTake.lt(unpaidAvail)) {
-          // Partial reduction of unpaid accrual
+        if (unpaidTake.lt(unpaidAvail) || hasNetPaid) {
+          // Persist unpaid accrual reduction immediately whenever partial OR when a paid portion exists
+          // (so returning only the unpaid portion of a partially-paid charge is never skipped).
           const recognized = charge.status === "COMPLETED" || !!charge.legacyPostedAt;
           const debit =
             charge.category === "PASS_THROUGH"
@@ -776,7 +788,7 @@ export async function reverseInvoiceExtraChargesInTx(
             charge.category === "PASS_THROUGH" || !recognized
               ? money(0)
               : unpaidTake.negated();
-          await postEntry(tx, {
+          const unpaidEntryId = await postEntry(tx, {
             entryType: "ADJUST",
             branchId: charge.branchId,
             customerId: charge.customerId,
@@ -793,6 +805,7 @@ export async function reverseInvoiceExtraChargesInTx(
               roleCredits: { AR: toDbMoney(unpaidTake) },
             },
           });
+          entryIds.push(unpaidEntryId);
           if (charge.customerId != null) {
             await adjustCustomerBalance(tx, Number(charge.customerId), unpaidTake.negated());
           }
@@ -808,8 +821,8 @@ export async function reverseInvoiceExtraChargesInTx(
           charge.version += 1;
           cancelledUnpaidAmount = cancelledUnpaidAmount.plus(unpaidTake);
         }
-        // Note: when unpaidTake === unpaidAvail, `cancelUnpaidInvoiceChargeInTx` at step 4 below
-        // retires the full unpaid balance and transitions status to CANCELLED once paid == refunded.
+        // Note: when !hasNetPaid && unpaidTake === unpaidAvail, `cancelUnpaidInvoiceChargeInTx` at step 4 below
+        // retires the full unpaid balance and transitions status to CANCELLED.
         needLeft = round2(needLeft.minus(unpaidTake));
       }
     }
@@ -881,6 +894,42 @@ export async function reverseInvoiceExtraChargesInTx(
         if (!take.gt(0)) continue;
 
         const method = params.refundMethod;
+        if (method === "STORE_CREDIT") {
+          const targetCustomerId =
+            params.storeCreditCustomerId ??
+            (charge.customerId != null ? Number(charge.customerId) : null);
+          if (!targetCustomerId) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: appErrorMessage({
+                what: "تعذّر إيداع الأجر الإضافي كرصيد متجر",
+                why: "طريقة رصيد المتجر تتطلب تحديد عميل مسجل لإيداع الرصيد في حسابه",
+                doThis: "اختر العميل من CRM أو حدد طريقة استرداد نقدي/بطاقة",
+              }),
+            });
+          }
+          const scRes = await retireChargePaymentToStoreCreditInTx(
+            tx,
+            {
+              id: charge.id,
+              originalPaymentId: origPay.id,
+              customerId: targetCustomerId,
+              amount: toDbMoney(take),
+              reason: params.reason,
+              clientRequestId: `${params.requestKeyPrefix}:SC:${origPay.id}`,
+              skipBranchCheck: true,
+            },
+            actor,
+          );
+          if (scRes.entryId > 0) entryIds.push(scRes.entryId);
+          charge.version += 1;
+          charge.refundedAmount = toDbMoney(money(charge.refundedAmount).plus(take));
+          refundedByOrigPaymentId.set(Number(origPay.id), alreadyRefunded.plus(take));
+          storeCreditedAmount = storeCreditedAmount.plus(take);
+          payoutBudget = round2(Decimal.max(0, payoutBudget.minus(take)));
+          needLeft = round2(needLeft.minus(take));
+          continue;
+        }
         if (method === "CASH" && !params.cashSource) {
           throw new TRPCError({
             code: "PRECONDITION_FAILED",
@@ -968,11 +1017,16 @@ export async function reverseInvoiceExtraChargesInTx(
 
   return {
     totalReversedValue: round2(
-      refundedPayoutAmount.plus(releasedCourierAmount).plus(cancelledUnpaidAmount),
+      refundedPayoutAmount
+        .plus(storeCreditedAmount)
+        .plus(releasedCourierAmount)
+        .plus(cancelledUnpaidAmount),
     ),
     refundedPayoutAmount: round2(refundedPayoutAmount),
+    storeCreditedAmount: round2(storeCreditedAmount),
     releasedCourierAmount: round2(releasedCourierAmount),
     cancelledUnpaidAmount: round2(cancelledUnpaidAmount),
     receiptIds,
+    entryIds,
   };
 }

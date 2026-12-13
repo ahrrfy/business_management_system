@@ -111,7 +111,10 @@ import {
 } from "@shared/workOrderInvoiceContract";
 import { loadRefundCaps } from "../services/returns/refundCaps";
 import { loadInvoiceExtraCharges } from "../services/invoiceExtraChargesRead";
-import { loadInvoiceIdsWithRemainingExtraCharges } from "../services/returns/invoiceExtraChargesReversal";
+import {
+  loadInvoiceIdsWithRemainingExtraCharges,
+  loadInvoiceReturnableExtraCharges,
+} from "../services/returns/invoiceExtraChargesReversal";
 import { loadCustomerReceiptInvoicePayments } from "../services/customerReceiptProjection";
 import { OperationalApprovalRequiredError } from "@shared/operationalDecision";
 import { RETURN_EXECUTED_AUDIT_ACTION } from "../services/returns/auditActions";
@@ -3493,9 +3496,10 @@ export const saleRouter = router({
           }
         : null;
 
-      const [refundCaps, exchangeAudit] = await Promise.all([
+      const [refundCaps, exchangeAudit, returnableExtraCharges] = await Promise.all([
         loadRefundCaps(db, Number(inv.id), { includeExtraCharges: true }),
         loadInvoiceExchangeAudit(Number(inv.id)),
+        loadInvoiceReturnableExtraCharges(db, Number(inv.id)),
       ]);
       const extraCharges = await loadInvoiceExtraCharges(db, inv);
       const extraPaidForCancel =
@@ -3520,6 +3524,7 @@ export const saleRouter = router({
         ),
         hasRemainingExtraCharges: extraChargesRemainingD.gt(0),
         extraChargesRemaining: extraChargesRemainingD.toFixed(2),
+        returnableExtraCharges,
         unpaidCodCancellationEligible: Number(inv.branchId) === Number(ctx.user.branchId) &&
           !extraPaidForCancel.gt(0) &&
           isUnpaidCodCancellationSource(inv, refundCaps.grossIn, refundCaps.grossOut,

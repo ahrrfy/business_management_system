@@ -1048,7 +1048,7 @@ export default function SalesControlApprovals() {
                           setRoutingShiftId(val);
                         }}
                       >
-                        <option value="">اختيار ذكي تلقائي (الوردية المقترحة / درج ممول / الخزينة)</option>
+                        <option value="">المصدر المحفوظ في الطلب (أو الافتراضي: ورديتك / الخزينة)</option>
                         {(openRefundDrawers.data ?? []).map((dr) => (
                           <option key={dr.shiftId} value={String(dr.shiftId)}>
                             وردية #{dr.shiftId} — {dr.userName}
@@ -1078,7 +1078,7 @@ export default function SalesControlApprovals() {
                     </div>
                   )}
                   <p className="text-[11px] text-muted-foreground">
-                    حدد وردية مفتوحة وممولة، أو اختر خزينة الفرع، أو اتركه تلقائيا ليختار النظام الوردية المناسبة الممولة ثم الخزينة.
+                    اختر درج وردية مفتوحة وممولة أو خزينة الفرع لتوجيه الصرف صراحة، أو اتركه على المصدر المحفوظ في الطلب.
                   </p>
                 </div>
               )}

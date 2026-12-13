@@ -68,7 +68,6 @@ import { reverseInvoiceSaleInTx } from "../reversal/invoiceReversal";
 import { invoicePaidPool } from "../reversal/materialize/invoice";
 import type { RefundLegDecision } from "../reversal/types";
 import { loadRefundCaps } from "../returns/refundCaps";
-import { resolveSmartManagerCashSourceTx } from "../returns/invoiceExtraChargesReversal";
 import { userNameSnapshot } from "../userSnapshot";
 import { assertInvoiceCancellationDeliverySafeTx } from "./invoiceCancellationGuard";
 import type { Tx } from "../../db";
@@ -451,18 +450,12 @@ export async function cancelSaleInTx(
         );
         prelockedCashSource = { shiftId: resolved.shiftId, cashBucket: "DRAWER" };
       } else {
-        const smartSource = await resolveSmartManagerCashSourceTx(tx, {
-          branchId: Number(invPreview.branchId),
-          actorUserId: actor.userId,
-          neededAmount: previewExpectedCashNeed,
-          preferredShiftIds: previewRefundCaps?.cashReceiptShiftIds ?? [],
-          preferredShiftType: invPreview.shiftType ?? null,
-        });
-        prelockedCashSource = {
-          shiftId: smartSource.shiftId,
-          cashBucket: smartSource.cashBucket,
-        };
-        prelockedCashShiftUserName = smartSource.shiftUserName ?? null;
+        prelockedCashSource = await shiftIdForCashTx(
+          tx,
+          actor,
+          Number(invPreview.branchId),
+          "استرداد إلغاء فاتورة",
+        );
       }
       if (prelockedCashSource?.shiftId != null && !prelockedCashShiftUserName) {
         const [shUser] = await tx

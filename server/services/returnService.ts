@@ -126,7 +126,6 @@ import {
 } from "./returns/refundCaps";
 import {
   lockInvoiceExtraChargesForReversalTx,
-  resolveSmartManagerCashSourceTx,
   reverseInvoiceExtraChargesInTx,
   type ExtraChargeReturnSelection,
 } from "./returns/invoiceExtraChargesReversal";
@@ -853,7 +852,21 @@ export async function returnSaleInTx(
           });
         }
       }
-      if (explicitShiftId != null) {
+      const openShiftCount =
+        explicitShiftId != null
+          ? 1
+          : (
+              await tx
+                .select({ id: shifts.id })
+                .from(shifts)
+                .where(
+                  and(
+                    eq(shifts.branchId, branchForRefund),
+                    eq(shifts.status, "OPEN"),
+                  ),
+                )
+            ).length;
+      if (explicitShiftId != null || openShiftCount > 0) {
         const resolved = await resolveBranchCashShiftTx(
           tx,
           branchForRefund,
@@ -874,30 +887,13 @@ export async function returnSaleInTx(
           shiftId: resolved.shiftId,
           cashBucket: "DRAWER",
         };
-      } else if (!isNonManagerCashier) {
-        const previewCapsForShift = await loadRefundCaps(tx, input.invoiceId, {
-          includeExtraCharges: hasExtraChargeLines,
-        });
-        const smart = await resolveSmartManagerCashSourceTx(tx, {
-          branchId: branchForRefund,
-          actorUserId: actor.userId,
-          neededAmount: money(cashRefund.amount),
-          preferredShiftIds: previewCapsForShift.cashReceiptShiftIds,
-        });
-        if (smart.cashBucket === "TREASURY") {
-          assertTreasuryOutException("SALE_RETURN_COMPENSATION");
-        }
-        prelockedRefundSource = {
-          shiftId: smart.shiftId,
-          cashBucket: smart.cashBucket,
-        };
       } else {
         const routed = await shiftIdForCashTx(
           tx,
           {
             userId: actor.userId,
             branchId: branchForRefund,
-            role: "cashier",
+            role: isNonManagerCashier ? "cashier" : actor.role,
           },
           branchForRefund,
           "استرداد مرتجع البيع نقداً",
@@ -1633,22 +1629,6 @@ export async function returnSaleInTx(
         );
       }
       if (
-        refundMethod === "CASH" &&
-        requestedRefund.gt(0) &&
-        prelockedRefundSource != null
-      ) {
-        if (prelockedRefundSource.cashBucket === "TREASURY") {
-          assertTreasuryOutException("SALE_RETURN_COMPENSATION");
-        }
-        await assertCashOutAvailable(tx, {
-          branchId: Number(inv.branchId),
-          cashBucket: prelockedRefundSource.cashBucket,
-          shiftId: prelockedRefundSource.shiftId,
-          amount: requestedRefund,
-          operation: "استرداد مرتجع البيع نقداً",
-        });
-      }
-      if (
         refundMethod === "CARD" &&
         requestedRefund.gt(0) &&
         !(refund?.reference?.trim())
@@ -1664,28 +1644,52 @@ export async function returnSaleInTx(
         });
       }
     }
-    const extraTotalForWalkIn = hasExtraChargeLines && lockedExtraCharges
-      ? money(lockedExtraCharges.summary.total)
+    const extraStorePoolForWalkIn =
+      hasExtraChargeLines && lockedExtraCharges
+        ? money(lockedExtraCharges.summary.storePaidRemaining)
+        : money(0);
+    const goodsStorePoolForWalkIn = Decimal.max(
+      0,
+      refundableStorePool.minus(extraStorePoolForWalkIn),
+    );
+    const goodsWalkInRefund = returnedTotalForRefund.gt(0)
+      ? refundDueAfterReturn(
+          {
+            total: inv.total,
+            paidAmount: isUnremittedDelivery
+              ? goodsStorePoolForWalkIn.toFixed(2)
+              : inv.paidAmount,
+            returnedTotal: inv.returnedTotal ?? "0",
+          },
+          returnedTotalForRefund.toString(),
+        )
       : money(0);
-    const extraPaidForWalkIn = hasExtraChargeLines && lockedExtraCharges
-      ? money(lockedExtraCharges.summary.paidAmount)
-      : money(0);
-    const extraRefundedForWalkIn = hasExtraChargeLines && lockedExtraCharges
-      ? money(lockedExtraCharges.summary.refundedTotal)
-      : money(0);
-    // ⭐ الزبون العابر: الرد يساوي فقط ما صار زائداً من المال المقبوض بعد المرتجع.
-    // فاتورة COD غير المدفوعة = صفر، والإلغاء الكامل بعد عربون = العربون فقط.
-    const requiredWalkInRefund = refundDueAfterReturn(
-      {
-        total: round2(money(inv.total).plus(extraTotalForWalkIn)).toFixed(2),
-        paidAmount: isUnremittedDelivery
-          ? refundableStorePool.toString()
-          : round2(money(inv.paidAmount).plus(extraPaidForWalkIn)).toFixed(2),
-        returnedTotal: round2(
-          money(inv.returnedTotal ?? "0").plus(extraRefundedForWalkIn),
-        ).toFixed(2),
-      },
-      combinedReturnDocValue.toString(),
+    let extraWalkInRefund = money(0);
+    if (hasExtraChargeLines && lockedExtraCharges && input.extraChargeLines) {
+      const extraLineById = new Map(
+        lockedExtraCharges.summary.lines.map((l) => [l.chargeId, l]),
+      );
+      for (const sel of input.extraChargeLines) {
+        const line = extraLineById.get(Number(sel.chargeId));
+        if (!line) continue;
+        const reqAmt =
+          sel.amount != null
+            ? round2(money(sel.amount))
+            : round2(money(line.remainingAmount));
+        // Unpaid accrual + unremitted courier custody absorb first on each charge before store cash/card refund
+        const nonStoreOnLine = Decimal.max(
+          0,
+          money(line.remainingAmount).minus(money(line.storePaidRemaining)),
+        );
+        extraWalkInRefund = extraWalkInRefund.plus(
+          Decimal.max(0, reqAmt.minus(nonStoreOnLine)),
+        );
+      }
+    }
+    // ⭐ الزبون العابر: الرد يساوي مجموع ما صار زائداً من المال المقبوض فعلاً في المتجر لكل مكوّن
+    // (بضاعة الفاتورة + الأجور الإضافية المختارة)، كي لا يُبتلع أجرٌ مدفوعٌ نقداً في بضاعةٍ غير مدفوعة.
+    const requiredWalkInRefund = round2(
+      goodsWalkInRefund.plus(extraWalkInRefund),
     );
     if (
       isWalkInReturn &&
@@ -1721,6 +1725,22 @@ export async function returnSaleInTx(
             ? "لم يبقَ على الفاتورة مقبوضٌ يُردّ (لم تُدفع بعد أو استُرِدّ مقبوضها كلّه سابقاً): سجّل المرتجع بمبلغ استردادٍ صفر ليسقط المبلغ من ذمّة العميل بدل خروج نقدٍ من الدرج"
             : `أنقص مبلغ الاسترداد إلى ${refundCap.toFixed(2)} د.ع أو أقلّ؛ وما زاد عنه يُسوّى على ذمّة العميل لا نقداً من الدرج`,
         }),
+      });
+    }
+    if (
+      refundMethod === "CASH" &&
+      requestedRefund.gt(0) &&
+      prelockedRefundSource != null
+    ) {
+      if (prelockedRefundSource.cashBucket === "TREASURY") {
+        assertTreasuryOutException("SALE_RETURN_COMPENSATION");
+      }
+      await assertCashOutAvailable(tx, {
+        branchId: Number(inv.branchId),
+        cashBucket: prelockedRefundSource.cashBucket,
+        shiftId: prelockedRefundSource.shiftId,
+        amount: requestedRefund,
+        operation: "استرداد مرتجع البيع نقداً",
       });
     }
     return { refundCap, refundRequest: requestedRefund };
@@ -1787,6 +1807,13 @@ export async function returnSaleInTx(
     const allGoodsAlreadyReturned =
       inv.status === "RETURNED" ||
       items.every((it) => (it.returnedBaseQuantity ?? 0) >= it.baseQuantity);
+    const extraOnlyCodRelief = round2(
+      extraReversed.cancelledUnpaidAmount.plus(
+        extraReversed.releasedCourierAmount,
+      ),
+    );
+    const isFullReturnAfterExtraOnly =
+      allGoodsAlreadyReturned && allExtraCoveredNow;
     if (
       isUnremittedDelivery &&
       deliveryPreview &&
@@ -1801,7 +1828,7 @@ export async function returnSaleInTx(
         actor.userId,
         extraReversed.releasedCourierAmount,
         extraReversed.cancelledUnpaidAmount,
-        allGoodsAlreadyReturned && allExtraCoveredNow,
+        isFullReturnAfterExtraOnly,
         requestFingerprint?.slice(0, 20) ?? `extra-only-${input.invoiceId}`,
         resolutionReason,
       );
@@ -1812,11 +1839,15 @@ export async function returnSaleInTx(
           deliveryReversal.reversedCustody,
         );
       }
-    } else if (!input.internalCorrectionReversal && !isUnremittedDelivery) {
+    } else if (
+      !input.internalCorrectionReversal &&
+      !isUnremittedDelivery &&
+      (extraOnlyCodRelief.gt(0) || isFullReturnAfterExtraOnly)
+    ) {
       await reconcileDeliveryOnReturnTx(tx, {
         invoiceId: input.invoiceId,
-        returnedTotal: selectedExtraValue,
-        isFullReturn: allGoodsAlreadyReturned && allExtraCoveredNow,
+        returnedTotal: extraOnlyCodRelief,
+        isFullReturn: isFullReturnAfterExtraOnly,
         actor,
         clientRequestId: input.clientRequestId,
       });
@@ -2045,9 +2076,14 @@ export async function returnSaleInTx(
       }
     }
     if (!input.internalCorrectionReversal && !isUnremittedDelivery) {
+      const fullExtraCodRelief = round2(
+        (fullExtraReversed?.cancelledUnpaidAmount ?? money(0)).plus(
+          fullExtraReversed?.releasedCourierAmount ?? money(0),
+        ),
+      );
       await reconcileDeliveryOnReturnTx(tx, {
         invoiceId: input.invoiceId,
-        returnedTotal: combinedFullReturnedDocTotal,
+        returnedTotal: round2(returnedTotalFull.plus(fullExtraCodRelief)),
         isFullReturn: allExtraCoveredOnFull,
         actor,
         clientRequestId: input.clientRequestId,
@@ -3394,9 +3430,14 @@ export async function returnSaleInTx(
 
   // تسوية إرسالية التوصيل النشطة إن وُجدت (R1 & R2).
   if (!input.internalCorrectionReversal && !isUnremittedDelivery) {
+    const partialExtraCodRelief = round2(
+      (partialExtraReversed?.cancelledUnpaidAmount ?? money(0)).plus(
+        partialExtraReversed?.releasedCourierAmount ?? money(0),
+      ),
+    );
     await reconcileDeliveryOnReturnTx(tx, {
       invoiceId: input.invoiceId,
-      returnedTotal: combinedPartialReturnedDocTotal,
+      returnedTotal: round2(returnedTotal.plus(partialExtraCodRelief)),
       isFullReturn: fullyReturned && allExtraCoveredPartial,
       actor,
       clientRequestId: input.clientRequestId,

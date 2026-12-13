@@ -462,18 +462,22 @@ export const returnRouter = router({
 
   request: workordersCashierProcedure
     .input(
-      z.object({
-        invoiceId: z.number().int().positive(),
-        lines: z
-          .array(
+      z
+        .object({
+          invoiceId: z.number().int().positive(),
+          lines: z.array(
             z.object({
               invoiceItemId: z.number().int().positive(),
               baseQuantity: z.number().int().positive(),
             }),
-          )
-          .min(1),
-        reason: z.string().trim().min(3).max(500),
-      }),
+          ),
+          extraChargeLines: z.array(extraChargeLineSchema).max(50).optional(),
+          reason: z.string().trim().min(3).max(500),
+        })
+        .refine(
+          (v) => v.lines.length > 0 || (v.extraChargeLines?.length ?? 0) > 0,
+          { message: "حدّد الأصناف أو الأجور الإضافية المُرجَعة" },
+        ),
     )
     .mutation(async ({ input, ctx }) => {
       if (ctx.user.branchId == null) {
@@ -555,6 +559,7 @@ export const returnRouter = router({
     .input(
       z.object({
         requestId: z.number().int().positive(),
+        extraChargeLines: z.array(extraChargeLineSchema).max(50).optional(),
         refund: z
           .object({
             amount: nonNegMoneyString,
@@ -588,11 +593,20 @@ export const returnRouter = router({
             branchId: ctx.user.branchId ?? null,
             role: ctx.user.role,
           } as never;
-          const { request, lines, invoiceId } = await loadApprovableRequestTx(
+          const {
+            request,
+            lines,
+            extraChargeLines: storedExtraLines,
+            hasExplicitExtraSelection,
+            invoiceId,
+          } = await loadApprovableRequestTx(
             tx,
             input.requestId,
             probe,
           );
+          const effectiveExtraChargeLines = hasExplicitExtraSelection
+            ? storedExtraLines
+            : input.extraChargeLines;
           const actor = {
             userId: ctx.user.id,
             branchId: Number(request.branchId),
@@ -603,6 +617,9 @@ export const returnRouter = router({
             {
               invoiceId,
               lines,
+              ...(effectiveExtraChargeLines && effectiveExtraChargeLines.length > 0
+                ? { extraChargeLines: effectiveExtraChargeLines }
+                : {}),
               refund: input.refund,
               resolution: input.resolution,
               restock: input.restock,

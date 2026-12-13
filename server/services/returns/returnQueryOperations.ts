@@ -42,6 +42,7 @@ import { getOpenShifts } from "../treasury/openShifts";
 import { computeTreasuryCashBalance } from "../cash/cashAvailability";
 import { maySeeDrawerCash } from "@shared/workOrderControlAuthority";
 import { withTx } from "../tx";
+import { parseReturnRequestLinesJson } from "./requests";
 import {
   loadInvoiceReturnableExtraCharges,
 } from "./invoiceExtraChargesReversal";
@@ -129,15 +130,7 @@ export async function getReturnRequestDetail(
       }),
     });
   }
-  const lines = (
-    (req.linesJson as Array<{
-      invoiceItemId: number;
-      baseQuantity: number;
-    }>) ?? []
-  ).map((l) => ({
-    invoiceItemId: Number(l.invoiceItemId),
-    baseQuantity: Number(l.baseQuantity),
-  }));
+  const parsed = parseReturnRequestLinesJson(req.linesJson);
   return {
     id: Number(req.id),
     invoiceId: Number(req.invoiceId),
@@ -145,7 +138,9 @@ export async function getReturnRequestDetail(
     reason: req.reason,
     createdBy: Number(req.createdBy),
     createdByName: req.createdByName ?? null,
-    lines,
+    lines: parsed.lines,
+    extraChargeLines: parsed.extraChargeLines,
+    hasExplicitExtraSelection: parsed.hasExplicitExtraSelection,
   };
 }
 
