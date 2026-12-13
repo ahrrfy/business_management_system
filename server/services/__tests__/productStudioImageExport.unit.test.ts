@@ -2,7 +2,7 @@ import { PassThrough, Readable } from "node:stream";
 import type { Response } from "express";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ImageStore } from "../../lib/imageStore";
-import { ImageStoreUnavailableError } from "../../lib/imageStore/resilience";
+import { ImageStoreUnavailableError, R2ResilienceController } from "../../lib/imageStore/resilience";
 
 const dbMocks = vi.hoisted(() => ({
   aggRow: { totalImages: 0, distinctProducts: 0 },
@@ -185,6 +185,61 @@ describe("productStudioImageExport resilience & full-catalog streaming", () => {
     if (r2.kind === "ok") {
       expect(r2.buffer.toString("utf8")).toBe("ok:midstream-reset:2");
     }
+  });
+
+  it("يعيد المحاولة عند تغليف خطأ الشبكة العابر داخل ImageStoreUnavailableError(upstream) من R2ResilienceController الحقيقي", async () => {
+    const resilience = new R2ResilienceController({
+      maxConcurrency: 4,
+      maxQueue: 8,
+      queueTimeoutMs: 1_000,
+      failureThreshold: 5,
+      openMs: 5_000,
+    });
+    let calls = 0;
+    const store: ImageStore = {
+      async put() {
+        throw new Error("unused");
+      },
+      async head() {
+        return { exists: true };
+      },
+      async getStream(key, options) {
+        return resilience.runStream(
+          "get",
+          async () => {
+            calls++;
+            if (calls <= 2) {
+              throw Object.assign(new Error(`upstream reset on ${key}`), { code: "ECONNRESET" });
+            }
+            return Readable.from([Buffer.from(`recovered:${key}:${calls}`, "utf8")]);
+          },
+          { signal: options?.signal },
+        );
+      },
+      async getBuffer() {
+        throw new Error("unused");
+      },
+      async delete() {
+        throw new Error("unused");
+      },
+      async deleteIfUnlocked() {
+        return "DELETED";
+      },
+      async signedUrl() {
+        return "https://example.invalid";
+      },
+    };
+
+    const res = await fetchExportImageWithRetry(store, "wrapped-upstream.jpg", new AbortController().signal, {
+      maxAttempts: 4,
+      baseBackoffMs: 1,
+      circuitOpenWaitMs: 2,
+    });
+    expect(res.kind).toBe("ok");
+    if (res.kind === "ok") {
+      expect(res.buffer.toString("utf8")).toBe("recovered:wrapped-upstream.jpg:3");
+    }
+    expect(calls).toBe(3);
   });
 
   it("لا يعيد المحاولة عبثا عند غياب الكائن الفعلي (404 null)", async () => {

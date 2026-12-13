@@ -328,10 +328,14 @@ export async function fetchExportImageWithRetry(
         return { kind: "aborted" };
       }
       const isCircuitOpen = isImageStoreUnavailableError(err) && err.reason === "circuit_open";
-      const isQueuePressure =
-        isImageStoreUnavailableError(err) &&
-        (err.reason === "queue_full" || err.reason === "queue_timeout");
-      const isTransient = isCircuitOpen || isQueuePressure || classifyR2Failure(err) === "transient";
+      const underlyingCause =
+        err && typeof err === "object" && "cause" in err
+          ? (err as { cause?: unknown }).cause
+          : undefined;
+      const isTransient =
+        isImageStoreUnavailableError(err) ||
+        classifyR2Failure(err) === "transient" ||
+        (underlyingCause !== undefined && classifyR2Failure(underlyingCause) === "transient");
 
       if (!isTransient || attempt >= maxAttempts) {
         logger.warn({ err, objectKey, attempt }, "studio-image-export: image fetch failed");
