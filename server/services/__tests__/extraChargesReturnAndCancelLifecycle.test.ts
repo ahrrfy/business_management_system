@@ -32,6 +32,7 @@ import {
   loadRefundCaps,
   loadRefundCapsByInvoiceIds,
 } from "../returns/refundCaps";
+import { returnSale } from "../returnService";
 import { computeExpectedCash } from "../shiftService";
 import { truncateTables } from "./__testUtils__";
 
@@ -1706,6 +1707,31 @@ describe("Invoice Extra Charges Atomic Return, Post-RETURNED Recovery & Cash-Sou
     expect(stBatchCaps.get(stPartSale.invoiceId)?.pool.toFixed(2)).toBe(
       "45000.00",
     );
+
+    // 6M: Rejects CHECK refund when extra-charge payout > 0 rather than silently converting extra portion to store credit
+    await expect(
+      returnSale(
+        {
+          invoiceId: overPayoutSale.invoiceId,
+          lines: [
+            {
+              invoiceItemId: overPayoutDet!.items[0]!.invoiceItemId,
+              baseQuantity: 1,
+            },
+          ],
+          extraChargeLines: [{ chargeId: overPayoutChargeId, amount: "45000.00" }],
+          refund: {
+            amount: "70000.00",
+            method: "CHECK",
+            reference: "CHK-EXTRA-1",
+          },
+          restock: true,
+          operatorReason: "محاولة استرداد شيك مؤجل يشمل أجراً إضافياً",
+          clientRequestId: key("chk-extra-blocked"),
+        },
+        ADMIN_OWNER,
+      ),
+    ).rejects.toThrow("بشيك مؤجّل");
 
     await assertAllJournalsBalanced();
   });

@@ -1730,10 +1730,21 @@ export async function returnSaleInTx(
       });
     }
     if (!options.componentRefunds && hasExtraChargeLines && requestedRefund.gt(0)) {
-      await splitGoodsAndExtraRefundPayoutTx(
+      const payoutSplit = await splitGoodsAndExtraRefundPayoutTx(
         returnedTotalForRefund,
         requestedRefund,
       );
+      if (refundMethod === "CHECK" && payoutSplit.extraPayout.gt(0)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "تعذّر تسجيل استرداد الأجور الإضافية بشيك مؤجّل",
+            why: "استرداد الأجور الإضافية يدعم الصرف الفوري نقداً أو بالبطاقة أو التسوية على رصيد العميل، ولا يدعم إصدار شيك مؤجّل",
+            doThis:
+              "اختر الاسترداد نقداً أو بالبطاقة، أو اترك مبلغ استرداد الأجور صفراً لتسويته في رصيد العميل",
+          }),
+        });
+      }
     }
     if (
       refundMethod === "CASH" &&

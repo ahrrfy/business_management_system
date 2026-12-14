@@ -223,6 +223,7 @@ export async function listSalesReturnEntries(
 
   const unionSql = sql`
     SELECT
+      'RETURN' AS rowKind,
       ${accountingEntries.id} AS id,
       ${accountingEntries.entryDate} AS entryDate,
       ${accountingEntries.branchId} AS branchId,
@@ -231,19 +232,7 @@ export async function listSalesReturnEntries(
       ${accountingEntries.customerId} AS customerId,
       ${customers.name} AS customerName,
       COALESCE(NULLIF(${customers.whatsapp}, ''), NULLIF(${customers.phone}, ''), NULLIF(${customers.phone2}, ''), NULLIF(${customers.phone3}, '')) AS customerPhone,
-      COALESCE(
-        (
-          SELECT CONCAT('-', JSON_UNQUOTE(JSON_EXTRACT(${auditLogs.newValue}, '$.totalAmount')))
-          FROM ${auditLogs}
-          WHERE ${auditLogs.entityType} = 'accountingEntry'
-            AND ${auditLogs.entityId} = CAST(${accountingEntries.id} AS CHAR)
-            AND ${auditLogs.action} IN ('sale.return_cart.result', 'sale.return_combined_doc')
-            AND JSON_TYPE(JSON_EXTRACT(${auditLogs.newValue}, '$.totalAmount')) = 'STRING'
-          ORDER BY CASE WHEN ${auditLogs.action} = 'sale.return_cart.result' THEN 0 ELSE 1 END, ${auditLogs.id} DESC
-          LIMIT 1
-        ),
-        CAST(${accountingEntries.amount} AS CHAR)
-      ) AS amount,
+      CAST(${accountingEntries.amount} AS CHAR) AS amount,
       ${accountingEntries.notes} AS notes,
       ${accountingEntries.createdAt} AS createdAt,
       ${accountingEntries.createdBy} AS performedBy,
@@ -254,6 +243,7 @@ export async function listSalesReturnEntries(
     WHERE ${sql.join(aeConds, sql` AND `)}
     UNION ALL
     SELECT
+      'EXTRA_ONLY' AS rowKind,
       CASE
         WHEN JSON_TYPE(JSON_EXTRACT(${auditLogs.newValue}, '$.entryId')) = 'INTEGER'
           THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(${auditLogs.newValue}, '$.entryId')) AS UNSIGNED)
@@ -302,6 +292,44 @@ export async function listSalesReturnEntries(
     LIMIT ${limit} OFFSET ${offset}
   `);
   const rawList = (Array.isArray(rawExec) && Array.isArray(rawExec[0]) ? rawExec[0] : rawExec) as Array<Record<string, unknown>>;
+  const returnEntryIds = rawList
+    .filter((r) => r.rowKind === "RETURN")
+    .map((r) => String(r.id));
+  const combinedTotalByEntryId = new Map<string, string>();
+  if (returnEntryIds.length > 0) {
+    const docAudits = await db
+      .select({
+        action: auditLogs.action,
+        entityId: auditLogs.entityId,
+        newValue: auditLogs.newValue,
+      })
+      .from(auditLogs)
+      .where(
+        and(
+          inArray(auditLogs.action, [
+            SALES_RETURN_CART_RESULT_ACTION,
+            "sale.return_combined_doc",
+          ]),
+          eq(auditLogs.entityType, "accountingEntry"),
+          inArray(auditLogs.entityId, returnEntryIds),
+        ),
+      )
+      .orderBy(desc(auditLogs.id));
+    for (const da of docAudits) {
+      const eid = String(da.entityId ?? "");
+      const nv = da.newValue as { totalAmount?: unknown } | null;
+      if (typeof nv?.totalAmount !== "string" || !nv.totalAmount) continue;
+      if (
+        !combinedTotalByEntryId.has(eid) ||
+        da.action === SALES_RETURN_CART_RESULT_ACTION
+      ) {
+        combinedTotalByEntryId.set(
+          eid,
+          `-${money(nv.totalAmount).abs().toFixed(2)}`,
+        );
+      }
+    }
+  }
   const rows = rawList.map((r) => ({
     id: Number(r.id),
     entryDate: r.entryDate instanceof Date ? r.entryDate : new Date(String(r.entryDate)),
@@ -311,7 +339,10 @@ export async function listSalesReturnEntries(
     customerId: r.customerId != null ? Number(r.customerId) : null,
     customerName: r.customerName != null ? String(r.customerName) : null,
     customerPhone: r.customerPhone != null ? String(r.customerPhone) : null,
-    amount: String(r.amount ?? "0.00"),
+    amount:
+      (r.rowKind === "RETURN"
+        ? combinedTotalByEntryId.get(String(r.id))
+        : undefined) ?? String(r.amount ?? "0.00"),
     notes: r.notes != null ? String(r.notes) : null,
     createdAt: r.createdAt instanceof Date ? r.createdAt : new Date(String(r.createdAt)),
     performedBy: r.performedBy != null ? Number(r.performedBy) : null,
