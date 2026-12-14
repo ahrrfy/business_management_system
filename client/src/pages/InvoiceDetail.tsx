@@ -339,6 +339,8 @@ export default function InvoiceDetail() {
       : data.consignmentStatus === "WRITTEN_OFF" || data.consignmentStatus === "RETURNED"
         ? "للإرسالية عكس أو شطب سابق؛ راجع مستند التوصيل قبل إلغاء الفاتورة." : null;
   const hasRemainingExtraCharges = Boolean((data as { hasRemainingExtraCharges?: boolean }).hasRemainingExtraCharges);
+  // Backend `cancelSaleInTx` (`server/services/sale/cancel.ts`) guards `goodsAlreadyFullyReturned`:
+  // on a `RETURNED` invoice with unreturned extra charges, it skips merchandise reversal and cancels/refunds ONLY the remaining extra charges.
   const isCancellable =
     data.status !== "CANCELLED" &&
     (data.status !== "RETURNED" || hasRemainingExtraCharges) &&

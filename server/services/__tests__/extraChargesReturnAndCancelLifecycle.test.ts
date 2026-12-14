@@ -1790,11 +1790,11 @@ describe("Invoice Extra Charges Atomic Return, Post-RETURNED Recovery & Cash-Sou
       .update(s.invoices)
       .set({ status: "SUPERSEDED" })
       .where(eq(s.invoices.id, histCheckSale.invoiceId));
-    const supersededDet = await ownerCaller.returns.getInvoice({
-      invoiceId: histCheckSale.invoiceId,
-    });
-    expect(supersededDet?.status).toBe("SUPERSEDED");
-    expect(supersededDet?.extraCharges.hasRemaining).toBe(true);
+    await expect(
+      ownerCaller.returns.getInvoice({
+        invoiceId: histCheckSale.invoiceId,
+      }),
+    ).rejects.toThrow("الفاتورة المصححة");
     await expect(
       returnSale(
         {

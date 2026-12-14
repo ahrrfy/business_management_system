@@ -100,17 +100,23 @@ export function useInvoiceCancelCashSource(params: {
 
   const isApproverRole = userRole === "admin" || userRole === "manager" || Boolean(isOwner);
   const openDrawers = preflight?.drawers ?? [];
-  const selectedDrawer = openDrawers.find((d) => d.shiftId === shiftId) ?? null;
+  const validExplicitShiftId =
+    shiftId != null && openDrawers.some((d) => d.shiftId === shiftId) ? shiftId : null;
+  const effectiveShiftId =
+    validExplicitShiftId ?? (openDrawers.length === 1 ? openDrawers[0]!.shiftId : null);
+  const selectedDrawer = openDrawers.find((d) => d.shiftId === effectiveShiftId) ?? null;
   const blockReason =
-    !useLimitedCancellation && involvesCash && cashBucket === "DRAWER" && isApproverRole && openDrawers.length === 0
-      ? "لا توجد وردية نقدية مفتوحة في الفرع — اختر خزينة الفرع أو افتح وردية."
-      : !useLimitedCancellation && involvesCash && cashBucket === "DRAWER" && openDrawers.length > 1 && shiftId == null
+    !useLimitedCancellation && involvesCash && cashBucket === "DRAWER" && openDrawers.length === 0
+      ? isApproverRole
+        ? "لا توجد وردية نقدية مفتوحة في الفرع — اختر خزينة الفرع أو افتح وردية."
+        : "لا توجد وردية نقدية مفتوحة لصرف الاسترداد."
+      : !useLimitedCancellation && involvesCash && cashBucket === "DRAWER" && effectiveShiftId == null
         ? "حدد الوردية التي يخرج منها النقد."
         : null;
   const mutationRouting = involvesCash
     ? {
         refundCashBucket: cashBucket,
-        ...(cashBucket === "DRAWER" && shiftId != null ? { refundShiftId: shiftId } : {}),
+        ...(cashBucket === "DRAWER" && effectiveShiftId != null ? { refundShiftId: effectiveShiftId } : {}),
       }
     : {};
 
@@ -118,7 +124,7 @@ export function useInvoiceCancelCashSource(params: {
     preflight,
     cashBucket,
     setCashBucket,
-    shiftId,
+    shiftId: effectiveShiftId,
     setShiftId,
     isApproverRole,
     openDrawers,

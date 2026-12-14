@@ -267,6 +267,7 @@ export function ReceptionInvoiceQueue({
                 const isWorkOrderInvoice =
                   row.sourceType === "WORKORDER" || parsedWorkOrderId != null;
                 const hasRemainingExtra = Boolean((row as { hasRemainingExtraCharges?: boolean }).hasRemainingExtraCharges);
+                // `cancelSaleInTx` guards `goodsAlreadyFullyReturned` so cancelling a `RETURNED` invoice with remaining extra charges only reverses the remaining extra charges.
                 const isLiveRow =
                   (row.status !== "RETURNED" || hasRemainingExtra) &&
                   row.status !== "CANCELLED" &&
