@@ -1790,12 +1790,29 @@ describe("Invoice Extra Charges Atomic Return, Post-RETURNED Recovery & Cash-Sou
       .update(s.invoices)
       .set({ status: "SUPERSEDED" })
       .where(eq(s.invoices.id, histCheckSale.invoiceId));
-    const supersededInspected = await ownerCaller.returns.inspectInvoiceForReturn({
-      invoiceNumber: histCheckDet!.invoiceNumber,
+    const supersededDet = await ownerCaller.returns.getInvoice({
+      invoiceId: histCheckSale.invoiceId,
     });
-    expect(supersededInspected?.status).toBe("SUPERSEDED");
-    expect(supersededInspected?.isDead).toBe(true);
-    expect(supersededInspected?.isFullyReturned).toBe(true);
+    expect(supersededDet?.status).toBe("SUPERSEDED");
+    expect(supersededDet?.extraCharges.hasRemaining).toBe(true);
+    await expect(
+      returnSale(
+        {
+          invoiceId: histCheckSale.invoiceId,
+          lines: [],
+          extraChargeLines: [{ chargeId: histCheckChargeId, amount: "45000.00" }],
+          restock: true,
+          operatorReason: "محاولة إرجاع أجر من فاتورة مستبدلة",
+          clientRequestId: key("superseded-extra-blocked"),
+        },
+        ADMIN_OWNER,
+      ),
+    ).rejects.toThrow("مستبدَلة");
+    await expect(
+      ownerCaller.returns.inspectInvoiceForReturn({
+        invoiceNumber: histCheckDet!.invoiceNumber,
+      }),
+    ).rejects.toThrow("الفاتورة المصححة");
 
     // 6N: Partial extra-charge refund (20,000 out of 45,000) followed by invoice cancellation + idempotent replay
     // reports ONLY the cancellation's refund (45,000 goods + 25,000 remaining extra = 70,000), never historical 20,000!
