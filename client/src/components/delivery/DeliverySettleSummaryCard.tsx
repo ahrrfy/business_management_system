@@ -20,6 +20,7 @@ export function DeliverySettleSummaryCard({
   totals: {
     collected: number;
     fees: number;
+    payoutFees?: number;
     net: number;
     deductions: number;
     shortfall: number;
@@ -37,6 +38,7 @@ export function DeliverySettleSummaryCard({
   statementNumber: string;
   onSubmit: () => void;
 }) {
+  const isFeePayoutOnly = !statementMode && totals.collected === 0 && (totals.payoutFees ?? 0) > 0;
   const cashDiff = countedCash - totals.net;
   const isMatch = Math.abs(cashDiff) < 0.01;
   const needsInput = totals.net > 0.01 && countedCash === 0;
@@ -64,6 +66,12 @@ export function DeliverySettleSummaryCard({
           <div className="flex justify-between border-b py-1.5">
             <span>أجور الجهة المحسومة من التوريد</span>
             <span dir="ltr" className="tabular-nums">{fmt(String(totals.fees))} د.ع</span>
+          </div>
+        )}
+        {(totals.payoutFees ?? 0) > 0 && (
+          <div className="flex justify-between border-b py-1.5 font-bold text-[var(--sem-warn)]">
+            <span>أجور مستحقة للمندوب (تُصرف من الدرج)</span>
+            <span dir="ltr" className="tabular-nums">{fmt(String(totals.payoutFees))} د.ع</span>
           </div>
         )}
         {totals.deductions > 0 && (
@@ -111,7 +119,9 @@ export function DeliverySettleSummaryCard({
                 ? "جار تحميل باقي الإرساليات…"
                 : statementMode
                   ? `تسجيل كشف الشركة ${statementNumber.trim()} وتوريد الصافي`
-                  : "تأكيد التسوية وتوريد الصافي"}
+                  : isFeePayoutOnly
+                    ? `صرف أجور الشحنات المحددة (${fmt(String(totals.payoutFees))} د.ع)`
+                    : "تأكيد التسوية وتوريد الصافي"}
           </Button>
         )}
       </div>

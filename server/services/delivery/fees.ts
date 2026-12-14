@@ -441,6 +441,7 @@ export interface PayPartyDeliveryFeesInput {
   partyId: number;
   branchId: number;
   shiftId: number;
+  consignmentIds?: number[];
   clientRequestId: string;
 }
 
@@ -526,12 +527,17 @@ export async function payPartyDeliveryFees(
 
     // المرشّحون بلا قفل أولاً (المستحقّ يُعاد حسابه تحت القفل) — القفل الفعلي واحدةً واحدة
     // بترتيب المعرّف التصاعدي، وكلُّ صفٍّ يُعاد التحقق من أهليته بعد قفله (نمط التوريد).
+    const requestedIds =
+      input.consignmentIds && input.consignmentIds.length > 0
+        ? Array.from(new Set(input.consignmentIds.map((id) => Number(id))))
+        : null;
     const candidates = await tx
       .select({ id: deliveryConsignments.id })
       .from(deliveryConsignments)
       .where(and(
         eq(deliveryConsignments.partyId, Number(input.partyId)),
         eq(deliveryConsignments.branchId, Number(input.branchId)),
+        ...(requestedIds ? [inArray(deliveryConsignments.id, requestedIds)] : []),
         or(shipmentFeeDeliveryProvenExpr(), and(eq(deliveryConsignments.sourceType, "AFTERCARE_EXECUTION"), sql`${consignmentFeeDueSql()} > 0`)),
       ))
       .orderBy(deliveryConsignments.id);

@@ -1092,6 +1092,20 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
               : null,
           confirmDeliveryIfZeroRemaining: Boolean(input.confirmDeliveryNow),
         });
+        if (
+          deliveryFeeIncluded.gt(0) &&
+          !deliveryClaimChanged?.feeConvertedToCounter
+        ) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: appErrorMessage({
+              what: "تعذر قبض أجرة التوصيل من الكاونتر لهذه الفاتورة",
+              why: "الإرسالية المرتبطة بالفاتورة ليست قيد التوصيل بأجرة مندوب قابلة للتحويل (ربما سُلِّمت أو سُوّيت أو أُلغيت للتو)",
+              doThis:
+                "حدّث شاشة الفاتورة وألغِ شمول أجرة التوصيل ثم حصّل متبقي البضاعة فقط",
+            }),
+          });
+        }
 
         await syncInvoiceSadaqahInTx(tx, input.invoiceId, actor.userId);
 

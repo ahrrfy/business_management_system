@@ -273,6 +273,7 @@ export function DeliverySettleTab() {
         },
         win ? { into: win } : undefined,
       );
+      resetAfterSettle();
       void utils.delivery.invalidate();
     },
     onError: (e) => {
@@ -389,11 +390,14 @@ export function DeliverySettleTab() {
     const fees = statementMode
       ? (declaredDeduction.gt(0) ? declaredDeduction : feePreview.total)
       : Decimal.min(collected, rawFees);
+    const payoutFees = statementMode
+      ? D(0)
+      : Decimal.max(0, rawFees.minus(collected));
     const deductions = D(0);
     const rawNet = collected.minus(fees).minus(deductions);
     const net = rawNet.isNegative() ? D(0): rawNet;
     // Existing summary/cash-counter presentation contract is numeric; calculations stay Decimal.
-    return { collected: collected.toNumber(), fees: fees.toNumber(), net: net.toNumber(), deductions: deductions.toNumber(), shortfall: expected .minus(collected).toNumber(), expected: expected.toNumber(), leftInTransit, selectedCount };
+    return { collected: collected.toNumber(), fees: fees.toNumber(), payoutFees: payoutFees.toNumber(), net: net.toNumber(), deductions: deductions.toNumber(), shortfall: expected .minus(collected).toNumber(), expected: expected.toNumber(), leftInTransit, selectedCount };
   }, [list, rows, statementMode, statementDeductions]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -427,7 +431,11 @@ export function DeliverySettleTab() {
   const submit = async () => {
     if (pendingStatement && !companyStatement.isPending) { companyStatement.mutate(pendingStatement); return; }
     if (pendingRemittance && !remit.isPending) { remit.mutate(pendingRemittance); return; }
-    if (!(statementMode ? canRecordStatement : canRemit)) { notify.err("صلاحية تسجيل الكشف أو التوريد غير ممنوحة لحسابك"); return; }
+    const isFeePayoutOnly = !statementMode && D(totals.collected).isZero() && D(totals.payoutFees).gt(0);
+    if (!(statementMode ? canRecordStatement : isFeePayoutOnly ? canPayPartyFees : canRemit)) {
+      notify.err(isFeePayoutOnly ? "صلاحية صرف أجور جهة التوصيل غير ممنوحة لحسابك" : "صلاحية تسجيل الكشف أو التوريد غير ممنوحة لحسابك");
+      return;
+    }
     if (listStillLoading) {
       notify.err("لا يمكن التسوية قبل اكتمال تحميل قائمة الإرساليات");
       return;
@@ -465,10 +473,30 @@ export function DeliverySettleTab() {
       : lines.filter((line) => {
           if (D(line.collectedAmount).gt(0)) return true;
           const matched = selected.find((x) => x.id === line.consignmentId);
-          return D(totals.collected).gt(0) && D(matched?.feeWithholdingCash ?? "0").gt(0);
+          return D(matched?.feeWithholdingCash ?? "0").gt(0);
         });
     if (validLines.length === 0) {
       notify.err("لا أسطر للتسوية — حدّد ما حُصِّل فعلاً");
+      return;
+    }
+    if (isFeePayoutOnly) {
+      if (!activeShift?.id) {
+        notify.err("افتح وردية لصرف أجور المندوب من درج موثّق");
+        return;
+      }
+      const okFee = await confirm({
+        title: "تأكيد صرف أجور الشحنات المدفوعة مسبقاً",
+        description: `لا نقدَ محصّلاً بيد المندوب في هذه الشحنات (${validLines.length} شحنة). سيتم صرف أجور المندوب المستحقة ${fmt(String(totals.payoutFees))} د.ع عن ${partyName} من درج الوردية #${activeShift.id}.`,
+        confirmText: "صرف الأجور",
+      });
+      if (!okFee) return;
+      feeWinRef.current = preopenDocumentWindow();
+      payPartyFees.mutate({
+        partyId: Number(partyId),
+        shiftId: activeShift.id,
+        consignmentIds: validLines.map((line) => line.consignmentId),
+        clientRequestId: remitReqId,
+      });
       return;
     }
     const hasPositiveNet = D(totals.net).gt(0);
@@ -884,7 +912,7 @@ export function DeliverySettleTab() {
             countedCash={countedCash}
             countedBreakdown={countedBreakdown}
             onCountedChange={(c, total) => { if (draftBusyRef.current) return; setCountedBreakdown(c); setCountedCash(D(total).toNumber()); }}
-            canRemit={statementMode ? canRecordStatement && !feePreview.insufficient && !feeMismatch && !statementDeduction.gt(D(totals.collected)) : canRemit}
+            canRemit={statementMode ? canRecordStatement && !feePreview.insufficient && !feeMismatch && !statementDeduction.gt(D(totals.collected)) : (totals.collected === 0 && totals.payoutFees > 0 ? canPayPartyFees : canRemit)}
             isPending={remit.isPending || companyStatement.isPending || pendingStatement != null || pendingRemittance != null}
             listStillLoading={listStillLoading}
             statementMode={statementMode}

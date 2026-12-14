@@ -137,7 +137,42 @@ export async function registerCounterCollectionTx(
       )
       .limit(1)
   )[0];
-  if (!candidate) return null;
+  if (!candidate) {
+    if (input.convertCourierFeeToCounter != null) {
+      const terminalOrMissing = (
+        await tx
+          .select()
+          .from(deliveryConsignments)
+          .where(eq(deliveryConsignments.invoiceId, input.invoiceId))
+          .for("update")
+          .limit(1)
+      )[0];
+      if (
+        terminalOrMissing &&
+        (terminalOrMissing.status === "DELIVERED" ||
+          terminalOrMissing.parcelStatus === "DELIVERED" ||
+          terminalOrMissing.feeSettledAt != null)
+      ) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "تعذر تحويل أجرة التوصيل إلى مقبوضة بالكاونتر بعد تسليم الطرد",
+            why: "الطرد ثُبِّت تسليمه أو سُوّيت أجرته المباشرة لدى المندوب أثناء فتح نافذة الدفع، فتحويل الأجرة الآن يُحدث قبضاً مزدوجاً بلا رصيد صرف للمندوب",
+            doThis: "حدّث الفاتورة وألغِ خيار شمول أجرة التوصيل بالبطاقة ثم حصّل متبقي البضاعة فقط",
+          }),
+        });
+      }
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذر قبض أجرة التوصيل من الكاونتر لهذه الفاتورة",
+          why: "لا توجد إرسالية توصيل نشطة قيد الطريق على هذه الفاتورة (ربما أُلغيت أو أُرجعت للتو)",
+          doThis: "حدّث شاشة الفاتورة وألغِ شمول أجرة التوصيل ثم حصّل متبقي البضاعة فقط",
+        }),
+      });
+    }
+    return null;
+  }
 
   // القفل بالمفتاح الأوّليّ ثم **إعادة فحص الأهلية تحت القفل**: بين القراءتين قد يكون
   // توريدٌ متزامن أغلقها (صارت DELIVERED/SETTLED) — عندها لا شيء يُدوَّن، والقبض على
@@ -162,6 +197,31 @@ export async function registerCounterCollectionTx(
       "FAILED",
     ].includes(cn.parcelStatus)
   ) {
+    if (input.convertCourierFeeToCounter != null) {
+      if (
+        cn &&
+        (cn.status === "DELIVERED" ||
+          cn.parcelStatus === "DELIVERED" ||
+          cn.feeSettledAt != null)
+      ) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "تعذر تحويل أجرة التوصيل إلى مقبوضة بالكاونتر بعد تسليم الطرد",
+            why: "الطرد ثُبِّت تسليمه أو سُوّيت أجرته المباشرة لدى المندوب أثناء فتح نافذة الدفع، فتحويل الأجرة الآن يُحدث قبضاً مزدوجاً بلا رصيد صرف للمندوب",
+            doThis: "حدّث الفاتورة وألغِ خيار شمول أجرة التوصيل بالبطاقة ثم حصّل متبقي البضاعة فقط",
+          }),
+        });
+      }
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذر قبض أجرة التوصيل من الكاونتر لهذه الفاتورة",
+          why: "لا توجد إرسالية توصيل نشطة قيد الطريق على هذه الفاتورة (ربما أُلغيت أو أُرجعت للتو)",
+          doThis: "حدّث شاشة الفاتورة وألغِ شمول أجرة التوصيل ثم حصّل متبقي البضاعة فقط",
+        }),
+      });
+    }
     return null;
   }
   const wasInTransit = cn.parcelStatus !== "DELIVERED";
@@ -313,9 +373,17 @@ export async function registerCounterCollectionTx(
         }),
       });
     }
-    if (cn.feeCollection === "COURIER") {
-      feeConvertedToCounter = true;
+    if (cn.feeCollection !== "COURIER") {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعذر قبض أجرة التوصيل من العميل مرّة ثانية",
+          why: "أجرة التوصيل لهذه الإرسالية مقبوضة بالكاونتر مسبقاً ولا يصحّ تكرار قبضها",
+          doThis: "حدّث الفاتورة وألغِ خيار شمول أجرة التوصيل ثم حصّل متبقي البضاعة فقط",
+        }),
+      });
     }
+    feeConvertedToCounter = true;
   }
 
   const wantsZeroRemainingDeliveryConfirm =

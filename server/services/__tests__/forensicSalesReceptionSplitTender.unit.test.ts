@@ -1387,6 +1387,17 @@ describe("Forensic Sales Lifecycle, Reception, Offline & 14-Surface Split-Tender
       const collectSecSrc = readRepoFile("client/src/components/reception/ReceptionCollectSection.tsx");
       expect(collectSecSrc).toContain("tenderSessionKey={`stmt:${m.selectedPartyId ?? 0}:${m.statementSessionNonce}`}");
       expect(collectSecSrc).toContain("tenderSessionKey={`remit:${m.selectedPartyId ?? 0}:${m.remitSessionNonce}`}");
+
+      expect(settleTabRound9Src).toContain("payoutFees: payoutFees.toNumber()");
+      expect(settleTabRound9Src).toContain("consignmentIds: validLines.map((line) => line.consignmentId)");
+      const summaryCardSrc = readRepoFile("client/src/components/delivery/DeliverySettleSummaryCard.tsx");
+      expect(summaryCardSrc).toContain("أجور مستحقة للمندوب (تُصرف من الدرج)");
+
+      const paymentSrc = readRepoFile("server/services/sale/payment.ts");
+      expect(paymentSrc).toContain("!deliveryClaimChanged?.feeConvertedToCounter");
+      const counterColRound10Src = readRepoFile("server/services/delivery/counterCollection.ts");
+      expect(counterColRound10Src).toContain("terminalOrMissing.status === \"DELIVERED\"");
+      expect(counterColRound10Src).toContain("cn.feeCollection !== \"COURIER\"");
     });
   });
 });

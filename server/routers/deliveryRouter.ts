@@ -1253,6 +1253,7 @@ export const deliveryRouter = router({
       partyId: z.number().int().positive(),
       branchId: z.number().int().positive().nullish(),
       shiftId: z.number().int().positive(),
+      consignmentIds: z.array(z.number().int().positive()).min(1).max(500).optional(),
       clientRequestId: z.string().trim().min(8).max(100),
     }))
     .mutation(async ({ input, ctx }) => {
@@ -1262,6 +1263,7 @@ export const deliveryRouter = router({
         partyId: input.partyId,
         branchId,
         shiftId: input.shiftId,
+        ...(input.consignmentIds ? { consignmentIds: input.consignmentIds } : {}),
         clientRequestId: input.clientRequestId,
       }, actorOf(ctx)));
       await logAudit(ctx, {
