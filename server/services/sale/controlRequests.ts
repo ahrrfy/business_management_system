@@ -89,6 +89,7 @@ export type SalesReissueControlPayload = Omit<
   | "priceOverrideApproved"
   | "controlExpectedSnapshot"
   | "enforceOperationalDecision"
+  | "authorizedExternalPaymentOwnerUserId"
 >;
 export interface SalesDueDateChangeControlPayload {
   dueDate: string | null;
@@ -661,6 +662,63 @@ export async function requestSalesControl(
             doThis: "نفّذ الإجراء المذكور ثم امسح الفاتورة من جديد قبل إرسال الطلب",
           }),
         });
+      }
+      const preconfirmedCorrectionLegs = resolvePayloadAdditionalLegs(
+        correctionPayload,
+      ).filter(
+        (leg) =>
+          leg.method !== "CASH" &&
+          (leg.externalPaymentAttemptId != null ||
+            Boolean(leg.externalPaymentDeviceId?.trim())),
+      );
+      for (const leg of preconfirmedCorrectionLegs) {
+        if (
+          !leg.externalPaymentAttemptId ||
+          !leg.externalPaymentDeviceId?.trim()
+        ) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: "تعذّر إنشاء طلب تعديل الفاتورة",
+              why: "إثبات الدفع بالبطاقة غير مكتمل (ينقص معرّف المحاولة أو الجهاز)",
+              doThis: "أكّد عملية البطاقة على الجهاز أولاً ثم أعد إرسال الطلب",
+            }),
+          });
+        }
+        const [attemptRow] = await tx
+          .select()
+          .from(externalPaymentAttempts)
+          .where(
+            eq(
+              externalPaymentAttempts.id,
+              Number(leg.externalPaymentAttemptId),
+            ),
+          )
+          .for("share")
+          .limit(1);
+        if (
+          !attemptRow ||
+          Number(attemptRow.createdBy) !== Number(actor.userId) ||
+          Number(attemptRow.branchId) !== Number(invoice.branchId) ||
+          attemptRow.channel !== "SALES_COLLECTION" ||
+          attemptRow.paymentMethod !== leg.method ||
+          !money(attemptRow.amount).eq(round2(money(leg.amount))) ||
+          (attemptRow.deviceId ?? null) !== leg.externalPaymentDeviceId.trim() ||
+          attemptRow.state !== "CONFIRMED" ||
+          attemptRow.confirmedAt == null ||
+          attemptRow.invoiceId != null ||
+          attemptRow.receiptId != null ||
+          attemptRow.consumedAt != null
+        ) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: appErrorMessage({
+              what: "تعذّر إرفاق إثبات البطاقة بطلب التعديل",
+              why: "إثبات البطاقة غير مؤكّد لحسابك على نفس الفرع والمبلغ والجهاز أو استُهلك سلفاً",
+              doThis: "أكّد الدفع من حسابك وجهازك بالمبلغ المطلوب ثم أعد إرسال طلب التعديل",
+            }),
+          });
+        }
       }
     }
     if (input.requestType === "SALES_DUE_DATE_CHANGE") {
@@ -1587,6 +1645,7 @@ export async function approveSalesControlRequest(
         ...routedPayload,
         originalInvoiceId: Number(request.invoiceId),
         clientRequestId: `sales-control-${requestId}`,
+        authorizedExternalPaymentOwnerUserId: Number(request.requestedBy),
         // مُصدر قرار الائتمان = طالب الطلب (request.requestedBy)؛ المستهلك = المعتمِد (actor.userId).
         // `assertReviewerSeparation` فوق تضمن actor ≠ requestedBy لغير المالك — الفصل حقيقيّ لا شكلي.
         ...(selfExecuted

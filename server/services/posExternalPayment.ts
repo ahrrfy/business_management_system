@@ -86,6 +86,8 @@ export interface ExternalPaymentBindingInput {
   businessBinding?: ExternalPaymentBusinessBinding | null;
   /** Server-computed receipt allocations; never accepted from a router. */
   allocationReceiptIds?: number[];
+  /** Server-only: verified salesControlRequests requester whose confirmed SELF_TERMINAL proof is executed by an independent reviewer. */
+  authorizedAttemptOwnerUserId?: number | null;
 }
 
 export type LockedExternalPaymentAttempt = typeof externalPaymentAttempts.$inferSelect;
@@ -195,6 +197,7 @@ function assertAttemptActorAuthority(
   policy: ExternalPaymentVerificationPolicy,
   actor: Actor,
   trustedDigitalRecovery: boolean,
+  authorizedAttemptOwnerUserId?: number | null,
 ): void {
   if (trustedDigitalRecovery) return;
   if (policy === "INDEPENDENT_APPROVAL") {
@@ -233,7 +236,15 @@ function assertAttemptActorAuthority(
     }
     return;
   }
-  if (Number(row.createdBy) !== actor.userId) {
+  const allowedOwners = new Set<number>([actor.userId]);
+  if (
+    authorizedAttemptOwnerUserId != null &&
+    Number.isSafeInteger(authorizedAttemptOwnerUserId) &&
+    authorizedAttemptOwnerUserId > 0
+  ) {
+    allowedOwners.add(authorizedAttemptOwnerUserId);
+  }
+  if (!allowedOwners.has(Number(row.createdBy))) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: appErrorMessage({
@@ -1013,6 +1024,7 @@ export async function lockConfirmedExternalPaymentAttempt(
     verificationPolicy,
     actor,
     trustedDigitalRecovery,
+    input.authorizedAttemptOwnerUserId,
   );
   return row;
 }
@@ -1175,7 +1187,13 @@ export async function assertExternalPaymentReplay(
     linkedIntentId = Number(linkedIntent.id);
   }
   const trustedDigitalRecovery = linkedIntentId != null && (actor.role === "admin" || actor.role === "manager");
-  assertAttemptActorAuthority(row, verificationPolicy, actor, trustedDigitalRecovery);
+  assertAttemptActorAuthority(
+    row,
+    verificationPolicy,
+    actor,
+    trustedDigitalRecovery,
+    input.authorizedAttemptOwnerUserId,
+  );
 }
 
 /** A primary charge receipt must prove actual allocation rows and their exact financial entries. */

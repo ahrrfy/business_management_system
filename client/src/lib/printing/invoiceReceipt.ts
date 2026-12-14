@@ -268,7 +268,29 @@ export function invoiceToReceipt(d: InvoiceReceiptSource): ReceiptBrowserData {
     discount: d.discountAmount ?? null,
     tax: d.taxAmount ?? null,
     cashRounding: d.cashRounding ?? d.cashRoundingAdjustment ?? null,
-    ...(d.heldDeliveryFee != null ? { heldDeliveryFee: d.heldDeliveryFee } : {}),
+    ...(d.heldDeliveryFee != null
+      ? { heldDeliveryFee: d.heldDeliveryFee }
+      : Array.isArray(d.payments)
+        ? {
+            heldDeliveryFee: round2(
+              d.payments
+                .filter(
+                  (p) =>
+                    (!p.status || p.status === "COMPLETED") &&
+                    typeof p.referenceNumber === "string" &&
+                    /^DLV-FEE-(?:INV|WO)-\d+$/.test(p.referenceNumber.trim()),
+                )
+                .reduce(
+                  (sum, p) =>
+                    p.direction === "OUT"
+                      ? sum.minus(D(p.amount ?? 0))
+                      : sum.plus(D(p.amount ?? 0)),
+                  D(0),
+                )
+                .clamp(0, Infinity),
+            ).toFixed(2),
+          }
+        : {}),
     total: d.total,
     status: d.status ?? null,
     returnedTotal: amounts.returnedTotal,

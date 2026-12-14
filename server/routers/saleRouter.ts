@@ -3675,11 +3675,51 @@ export const saleRouter = router({
           }
         : null;
 
-      const [refundCaps, exchangeAudit, returnableExtraCharges] = await Promise.all([
+      const [refundCaps, exchangeAudit, returnableExtraCharges, heldFeeReceiptRows] = await Promise.all([
         loadRefundCaps(db, Number(inv.id), { includeExtraCharges: true }),
         loadInvoiceExchangeAudit(Number(inv.id)),
         loadInvoiceReturnableExtraCharges(db, Number(inv.id)),
+        db
+          .select({
+            direction: receipts.direction,
+            amount: receipts.amount,
+          })
+          .from(receipts)
+          .where(
+            and(
+              eq(receipts.status, "COMPLETED"),
+              or(
+                and(
+                  eq(receipts.invoiceId, Number(inv.id)),
+                  eq(receipts.referenceNumber, `DLV-FEE-INV-${Number(inv.id)}`),
+                ),
+                ...(inv.workOrderId != null
+                  ? [
+                      and(
+                        eq(receipts.workOrderId, Number(inv.workOrderId)),
+                        eq(
+                          receipts.referenceNumber,
+                          `DLV-FEE-WO-${Number(inv.workOrderId)}`,
+                        ),
+                      ),
+                    ]
+                  : []),
+              ),
+            ),
+          ),
       ]);
+      const heldDeliveryFee = round2(
+        Decimal.max(
+          0,
+          heldFeeReceiptRows.reduce(
+            (sum, row) =>
+              row.direction === "IN"
+                ? sum.plus(money(row.amount))
+                : sum.minus(money(row.amount)),
+            money(0),
+          ),
+        ),
+      ).toFixed(2);
       const extraCharges = await loadInvoiceExtraCharges(db, inv);
       const extraPaidForCancel =
         extraCharges?.paidAmount != null
@@ -3749,6 +3789,7 @@ export const saleRouter = router({
         return {
           ...invNoCost,
           ...refundPreview,
+          heldDeliveryFee,
           items: itemsNoCost,
           serviceMaterials: materialsNoCost,
           workOrder: workOrderNoCost,
@@ -3770,6 +3811,7 @@ export const saleRouter = router({
       return {
         ...invoiceForView,
         ...refundPreview,
+        heldDeliveryFee,
         items,
         serviceMaterials: serviceMaterialsFull,
         workOrder: workOrderFull,

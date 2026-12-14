@@ -154,6 +154,8 @@ export interface CorrectSaleInput {
   controlExpectedSnapshot?: InvoiceControlSnapshot | null;
   /** Server-only: enforce current cashier authority, refund limits and own drawer. */
   enforceOperationalDecision?: boolean;
+  /** Server-only: verified salesControlRequests requester whose confirmed card attempt is consumed on approval. */
+  authorizedExternalPaymentOwnerUserId?: number | null;
 }
 
 export interface CorrectSaleResult {
@@ -335,6 +337,8 @@ export async function correctSaleInTx(
               amount: leg.amount,
               attemptId: leg.externalPaymentAttemptId,
               deviceId: leg.externalPaymentDeviceId,
+              authorizedAttemptOwnerUserId:
+                input.authorizedExternalPaymentOwnerUserId,
             },
             actor,
           );
@@ -443,6 +447,8 @@ export async function correctSaleInTx(
           amount: leg.amount,
           attemptId: leg.externalPaymentAttemptId,
           deviceId: leg.externalPaymentDeviceId,
+          authorizedAttemptOwnerUserId:
+            input.authorizedExternalPaymentOwnerUserId,
         },
         actor,
       );

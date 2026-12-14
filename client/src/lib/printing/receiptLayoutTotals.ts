@@ -327,11 +327,11 @@ export function drawReceiptTotals(
   if (extra.combinedPaid != null && (d.paid != null || extra.hasExtraCharges))
     totRow("المدفوع:", fmt(extra.combinedPaid), true);
   const heldOrCounterFeeD = !facts.dead
-    ? D(
-        d.heldDeliveryFee ??
-          (d.delivery?.feeCollection === "COUNTER" ? d.delivery.fee : 0) ??
-          0,
-      )
+    ? d.heldDeliveryFee != null
+      ? D(d.heldDeliveryFee).clamp(0, Infinity)
+      : d.delivery?.feeCollection === "COUNTER"
+        ? D(d.delivery.fee ?? 0).clamp(0, Infinity)
+        : D(0)
     : D(0);
   if (heldOrCounterFeeD.gt(0) && D(extra.combinedPaid ?? 0).gt(0)) {
     const totalWithDelivery = D(extra.combinedPaid ?? 0).plus(heldOrCounterFeeD);

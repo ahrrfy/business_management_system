@@ -67,11 +67,13 @@ export function salesInvoiceTotals(
   const fee = D(courier?.fee ?? 0);
   const cashRoundD = D(data.cashRounding ?? data.cashRoundingAdjustment ?? 0);
   const heldOrCounterFeeD = !facts.dead
-    ? D(
-        data.heldDeliveryFee ??
-          (courier?.feeCollection === "COUNTER" ? courier.fee : 0) ??
-          0,
-      )
+    ? data.heldDeliveryFee != null
+      ? D(data.heldDeliveryFee).clamp(0, Infinity)
+      : courier?.feeCollection === "COUNTER"
+        ? D(courier.fee ?? 0)
+            .minus(D(data.deliveryWaivedAmount ?? 0))
+            .clamp(0, Infinity)
+        : D(0)
     : D(0);
   const totalCollectedWithDeliveryD =
     heldOrCounterFeeD.gt(0) && D(extra.combinedPaid ?? 0).gt(0)

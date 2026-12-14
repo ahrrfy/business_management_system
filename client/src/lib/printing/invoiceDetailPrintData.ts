@@ -200,7 +200,28 @@ export function invoiceDetailPrintData(data: PrintSource, companyTaxId: string |
       taxAmount: data.taxAmount,
       taxRate: Number(data.taxRatePercent ?? 0),
       cashRoundingAdjustment: data.cashRoundingAdjustment ?? data.cashRounding ?? null,
-      heldDeliveryFee: data.heldDeliveryFee ?? null,
+      heldDeliveryFee:
+        data.heldDeliveryFee != null
+          ? data.heldDeliveryFee
+          : Array.isArray(data.payments)
+            ? round2(
+                data.payments
+                  .filter(
+                    (p) =>
+                      (!p.status || p.status === 'COMPLETED') &&
+                      typeof p.referenceNumber === 'string' &&
+                      /^DLV-FEE-(?:INV|WO)-\d+$/.test(p.referenceNumber.trim()),
+                  )
+                  .reduce(
+                    (sum, p) =>
+                      p.direction === 'OUT'
+                        ? sum.minus(D(p.amount ?? 0))
+                        : sum.plus(D(p.amount ?? 0)),
+                    D(0),
+                  )
+                  .clamp(0, Infinity),
+              ).toFixed(2)
+            : null,
       total: data.total,
       paidAmount: data.paidAmount,
       status: data.status,

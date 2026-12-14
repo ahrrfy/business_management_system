@@ -1264,6 +1264,105 @@ describe("Forensic Sales Lifecycle, Reception, Offline & 14-Surface Split-Tender
       expect(arAgingSrc).toContain("PAYMENT_IN:CUST_OVERPAY:CARD:%");
       const partiesSrc = readRepoFile("server/services/delivery/parties.ts");
       expect(partiesSrc).toContain(".set({ deliveryPartyId: newPartyId })");
+
+      // 8) Round-8 invariants: reject delivered counter-fee conversion, authorizedAttemptOwnerUserId handoff on reviewed corrections, and receipt-evidenced heldDeliveryFee printing
+      const counterCollSrc = readRepoFile(
+        "server/services/delivery/counterCollection.ts",
+      );
+      expect(counterCollSrc).toContain(
+        "!wasInTransit ||\n      cn.status === \"DELIVERED\" ||\n      cn.feeSettledAt != null",
+      );
+
+      const controlReqSrc = readRepoFile(
+        "server/services/sale/controlRequests.ts",
+      );
+      expect(controlReqSrc).toContain(
+        "authorizedExternalPaymentOwnerUserId: Number(request.requestedBy)",
+      );
+      const posExtSrc = readRepoFile("server/services/posExternalPayment.ts");
+      expect(posExtSrc).toContain("authorizedAttemptOwnerUserId");
+
+      const saleRouterSrc = readRepoFile("server/routers/saleRouter.ts");
+      expect(saleRouterSrc).toContain("DLV-FEE-INV-");
+      expect(saleRouterSrc).toContain("heldDeliveryFee,");
+
+      const { invoiceDetailPrintData } = await import(
+        "../../../client/src/lib/printing/invoiceDetailPrintData"
+      );
+      const { invoiceToReceipt } = await import(
+        "../../../client/src/lib/printing/invoiceReceipt"
+      );
+      const { buildSalesInvoiceV2Html } = await import(
+        "../../../client/src/lib/printing/printTemplatesV2"
+      );
+      const { buildBrowserReceiptHtml } = await import(
+        "../../../client/src/lib/printing/receiptLayoutHtml"
+      );
+      const sampleAbsorbedDiffInvoice = {
+        id: 771,
+        invoiceNumber: "INV-COUNTER-DIFF-1",
+        invoiceDate: "2026-12-14T10:00:00.000Z",
+        status: "PAID" as const,
+        subtotal: "10000.00",
+        total: "10000.00",
+        paidAmount: "10000.00",
+        returnedTotal: "0.00",
+        paymentMethod: "CARD" as const,
+        paymentMode: "CASH" as const,
+        courierName: "مندوب التوصيل",
+        courierFee: "7000.00",
+        courierFeeCollection: "COUNTER" as const,
+        consignmentStatus: "DISPATCHED" as const,
+        payments: [
+          {
+            id: 1,
+            direction: "IN",
+            status: "COMPLETED",
+            amount: "10000.00",
+            paymentMethod: "CARD",
+            referenceNumber: "POS-10000",
+            createdAt: new Date("2026-12-14T10:00:00.000Z"),
+            voucherNumber: null,
+            attachmentUrl: null,
+            cashBucket: null,
+            shiftId: 1,
+            shiftUserName: "كاشير",
+          },
+          {
+            id: 2,
+            direction: "IN",
+            status: "COMPLETED",
+            amount: "5000.00",
+            paymentMethod: "CARD",
+            referenceNumber: "DLV-FEE-INV-771",
+            createdAt: new Date("2026-12-14T10:00:00.000Z"),
+            voucherNumber: null,
+            attachmentUrl: null,
+            cashBucket: null,
+            shiftId: 1,
+            shiftUserName: "كاشير",
+          },
+        ],
+        items: [
+          {
+            quantity: "1",
+            unitPrice: "10000.00",
+            total: "10000.00",
+            productName: "دفتر",
+          },
+        ],
+      };
+      const a4Data = invoiceDetailPrintData(sampleAbsorbedDiffInvoice as never, null);
+      expect(a4Data.heldDeliveryFee).toBe("5000.00");
+      const a4Html = buildSalesInvoiceV2Html(a4Data);
+      expect(a4Html).toContain("15,000");
+      expect(a4Html).not.toContain("17,000");
+
+      const thermalData = invoiceToReceipt(sampleAbsorbedDiffInvoice as never);
+      expect(thermalData.heldDeliveryFee).toBe("5000.00");
+      const thermalHtml = buildBrowserReceiptHtml(thermalData);
+      expect(thermalHtml).toContain("15,000 د.ع");
+      expect(thermalHtml).not.toContain("17,000");
     });
   });
 });

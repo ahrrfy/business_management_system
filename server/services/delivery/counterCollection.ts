@@ -288,6 +288,20 @@ export async function registerCounterCollectionTx(
         }),
       });
     }
+    if (
+      !wasInTransit ||
+      cn.status === "DELIVERED" ||
+      cn.feeSettledAt != null
+    ) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعذر تحويل أجرة التوصيل إلى مقبوضة بالكاونتر بعد تسليم الطرد",
+          why: "الطرد ثُبِّت تسليمه أو سُوّيت أجرته المباشرة لدى المندوب أثناء فتح نافذة الدفع، فتحويل الأجرة الآن يُحدث قبضاً مزدوجاً بلا رصيد صرف للمندوب",
+          doThis: "حدّث الفاتورة وألغِ خيار شمول أجرة التوصيل بالبطاقة ثم حصّل متبقي البضاعة فقط",
+        }),
+      });
+    }
     const existingCnFee = round2(money(cn.deliveryFee ?? "0"));
     if (existingCnFee.gt(0) && !existingCnFee.eq(convertedFeeAmount)) {
       throw new TRPCError({
