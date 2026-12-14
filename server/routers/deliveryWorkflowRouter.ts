@@ -32,13 +32,23 @@ const source = z.object({
 });
 const branchId = z.number().int().positive().optional();
 const clientRequestId = z.string().trim().min(8).max(56);
+import { canUserWaiveDeliveryFee } from "@shared/deliveryFeeCollection";
+
 function actorOf(ctx: {
-  user: { id: number; branchId?: number | null; role?: string };
+  user: {
+    id: number;
+    branchId?: number | null;
+    role?: string;
+    isOwner?: boolean | null;
+    resolvedAtomicPermissions?: Record<string, boolean | undefined> | null;
+    atomicPermissions?: unknown;
+  };
 }) {
   return {
     userId: ctx.user.id,
     branchId: ctx.user.branchId ?? 0,
     role: ctx.user.role,
+    canWaiveShipping: canUserWaiveDeliveryFee(ctx.user),
   };
 }
 export const deliveryWorkflowRouter = router({

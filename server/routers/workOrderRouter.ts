@@ -5,6 +5,7 @@ import { TRPCError } from "@trpc/server";
 import type { InvoiceExtraChargesSummary } from "@shared/checkoutCharges";
 import { loadInvoiceExtraCharges } from "../services/invoiceExtraChargesRead";
 import { appErrorMessage } from "@shared/errors";
+import { canUserWaiveDeliveryFee } from "@shared/deliveryFeeCollection";
 import { isQuantity } from "@shared/quantity";
 import { hasOperationPolicy, operationDecision, operationRecordScope, summarizeOperationModules, type OperationUser } from "@shared/operationPermissions";
 import { failOpaque } from "../lib/opaqueFailure";
@@ -2192,12 +2193,17 @@ export const workOrderRouter = router({
       if (input.customerId != null && input.workOrders.length > 0) {
         await assertWorkOrderCustomerReady(input.customerId);
       }
-      const actor = { userId: ctx.user.id, branchId: effectiveBranchId, role: ctx.user.role };
       const { branchId: _branchId, managerApproval, ...checkoutInput } = input;
       // ش١ (م٦): كاشير بخصمٍ >١٠٪ يلتقط اعتماد المدير استباقياً في الواجهة ويُتحقَّق منه هنا —
       // نفس verifyManagerApproval (قفل تخمين + تدقيق) التي يستعملها sales.create حرفياً.
       let approvedBy: number | null = null;
       if (managerApproval) approvedBy = await verifyManagerApproval(managerApproval, ctx, effectiveBranchId);
+      const actor = {
+        userId: ctx.user.id,
+        branchId: effectiveBranchId,
+        role: ctx.user.role,
+        canWaiveShipping: canUserWaiveDeliveryFee(ctx.user) || approvedBy != null,
+      };
 
       let result: Awaited<ReturnType<typeof checkoutReception>> | undefined;
       for (let attempt = 0; attempt < 3; attempt += 1) {

@@ -658,6 +658,7 @@ const MANAGER_KEYS: AtomicPermissionKey[] = [
   "delivery.failure.record",
   "delivery.cod.settle",
   "delivery.shortfall.assign",
+  "delivery.fee.waive_shipping",
   "hr.employee.view",
   "hr.attendance.record",
   "hr.attendance.adjust",

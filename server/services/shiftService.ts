@@ -7,6 +7,7 @@ import {
   accrualObligationEvents,
   accrualObligations,
   cashCustodyCounts,
+  deliveryConsignments,
   digitalSaleIntents,
   employeeAdvances,
   employeePenalties,
@@ -1433,6 +1434,38 @@ export async function getShiftReport(
       )
   )[0];
 
+  const shopDlvRow = (
+    await db
+      .select({
+        totalCount: sql<number>`COUNT(*)`,
+        totalAmount: sql<string>`COALESCE(SUM(${deliveryConsignments.deliveryFee}), 0)`,
+        promoCount: sql<number>`COALESCE(SUM(CASE WHEN ${invoices.freeShippingPromotionId} IS NOT NULL THEN 1 ELSE 0 END), 0)`,
+        promoAmount: sql<string>`COALESCE(SUM(CASE WHEN ${invoices.freeShippingPromotionId} IS NOT NULL THEN ${deliveryConsignments.deliveryFee} ELSE 0 END), 0)`,
+        manualWaiverCount: sql<number>`COALESCE(SUM(CASE WHEN ${invoices.freeShippingPromotionId} IS NULL THEN 1 ELSE 0 END), 0)`,
+        manualWaiverAmount: sql<string>`COALESCE(SUM(CASE WHEN ${invoices.freeShippingPromotionId} IS NULL THEN ${deliveryConsignments.deliveryFee} ELSE 0 END), 0)`,
+      })
+      .from(deliveryConsignments)
+      .innerJoin(invoices, eq(invoices.id, deliveryConsignments.invoiceId))
+      .where(
+        and(
+          eq(invoices.shiftId, shiftId),
+          activeInvoiceCond,
+          eq(deliveryConsignments.feeCollection, "SHOP"),
+          notInArray(deliveryConsignments.status, ["CANCELLED", "RETURNED"]),
+          notInArray(deliveryConsignments.parcelStatus, ["CANCELLED", "RETURNED"]),
+          sql`COALESCE(${invoices.deliveryFee}, 0) <= 0`,
+        ),
+      )
+  )[0];
+  const shopPaidDeliverySummary = {
+    totalCount: Number(shopDlvRow?.totalCount ?? 0),
+    totalAmount: toDbMoney(money(shopDlvRow?.totalAmount ?? "0.00")),
+    promoCount: Number(shopDlvRow?.promoCount ?? 0),
+    promoAmount: toDbMoney(money(shopDlvRow?.promoAmount ?? "0.00")),
+    manualWaiverCount: Number(shopDlvRow?.manualWaiverCount ?? 0),
+    manualWaiverAmount: toDbMoney(money(shopDlvRow?.manualWaiverAmount ?? "0.00")),
+  };
+
   // ش٤ (I14) + CR-10: فصل عرابين المسودات النقدية (orderPayMethod = 'CASH' بصافي موجب > 0)
   // التي تدخل الدرج فعلياً عن عرابين البطاقة/غير النقدية (orderPayMethod <> 'CASH') كي لا يوهم
   // سطر إفصاح العرابين الكاشيرَ بوجود نقد في الدرج هو في الحقيقة مقبوضٌ على جهاز البطاقة.
@@ -1654,6 +1687,7 @@ export async function getShiftReport(
           ),
         ),
       },
+      shopPaidDeliverySummary,
     };
   }
 
@@ -1767,6 +1801,7 @@ export async function getShiftReport(
         ),
       ),
     },
+    shopPaidDeliverySummary,
   };
 }
 

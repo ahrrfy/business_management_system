@@ -1197,9 +1197,9 @@ export function WorkflowDispatchStation({
                   change("feeCollection", value);
               }}
             >
-              <option value="COURIER">يقبضها الناقل من العميل</option>
-              <option value="COUNTER">مقبوضة في الكاشير</option>
-              <option value="SHOP">على المكتبة</option>
+              <option value="COURIER">يدفعها الزبون للمندوب عند التسليم</option>
+              <option value="COUNTER">مدفوعة مسبقا مع الفاتورة (امانة للمندوب)</option>
+              <option value="SHOP">مجانا للزبون (تتحملها المكتبة)</option>
             </AppSelect>
           </label>
           {selectedParty?.partyType === "COMPANY" && (

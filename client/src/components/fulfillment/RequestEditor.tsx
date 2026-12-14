@@ -417,9 +417,9 @@ export function RequestEditor({
                 change("feeCollection", v as Header["feeCollection"])
               }
             >
-              <option value="COURIER">يقبضها الناقل من المستلم</option>
-              <option value="COUNTER">مقبوضة مسبقاً بإيصال حقيقي</option>
-              <option value="SHOP">على المكتبة</option>
+              <option value="COURIER">يدفعها الزبون للمندوب عند التسليم</option>
+              <option value="COUNTER">مدفوعة مسبقا مع الفاتورة (امانة للمندوب)</option>
+              <option value="SHOP">مجانا للزبون (تتحملها المكتبة)</option>
             </AppSelect>
           </label>
         </div>

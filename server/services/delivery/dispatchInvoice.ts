@@ -122,10 +122,11 @@ async function resolveGovernorateTariffFeeTx(
 export async function loadInvoiceDeliveryFeeHeldTx(
   tx: Parameters<Parameters<typeof withTx>[0]>[0],
   invoiceIds: number[],
+  opts?: { lock?: boolean },
 ) {
   const held = new Map<number, ReturnType<typeof money>>();
   if (!invoiceIds.length) return held;
-  const rows = await tx
+  const baseQuery = tx
     .select({
       invoiceId: receipts.invoiceId,
       direction: receipts.direction,
@@ -146,8 +147,8 @@ export async function loadInvoiceDeliveryFeeHeldTx(
         eq(receipts.status, "COMPLETED"),
       ),
     )
-    .orderBy(asc(receipts.id))
-    .for("share");
+    .orderBy(asc(receipts.id));
+  const rows = opts?.lock === false ? await baseQuery : await baseQuery.for("share");
   for (const row of rows) {
     if (row.invoiceId == null) continue;
     const id = Number(row.invoiceId);
@@ -606,12 +607,32 @@ export async function dispatchInvoiceInTx(
     const isFollower = shipment?.sharedTrackingLeaderId != null;
     const isFreeDelivery =
       inv.deliveryFree === true || shipment?.groupDeliveryFree === true;
+    const headerBilledDeliveryFeeD = !isFreeDelivery && held.isZero()
+      ? round2(money(inv.deliveryFee ?? "0"))
+      : money(0);
+    if (
+      !isFollower &&
+      headerBilledDeliveryFeeD.gt(0) &&
+      input.feeCollection === "COURIER"
+    ) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذر إسناد الفاتورة بتحصيل أجرة مزدوج على الزبون",
+          why: `الفاتورة ${inv.invoiceNumber} تتضمن أجرة توصيل مدرجة ضمن إجماليها (${headerBilledDeliveryFeeD.toFixed(2)} د.ع)، واختيار تحصيلها عبر المندوب يحمّل الزبون الأجرة مرتين`,
+          doThis:
+            "اترك تحصيل الأجرة مضبوطاً تلقائياً لصالح المندوب من قيمة الفاتورة دون مطالبة الزبون مرة ثانية",
+        }),
+      });
+    }
     const effectiveFeeCollection: "COURIER" | "COUNTER" | "SHOP" =
       isFreeDelivery && held.isZero()
         ? "SHOP"
         : isFollower && inv.deliveryFree === true && held.isZero()
           ? "SHOP"
-          : feeCollection;
+          : headerBilledDeliveryFeeD.gt(0) && input.feeCollection == null
+            ? "SHOP"
+            : feeCollection;
 
     const explicitInputFee =
       input.deliveryFee != null ? round2(money(input.deliveryFee)) : null;
@@ -622,6 +643,14 @@ export async function dispatchInvoiceInTx(
       });
     }
 
+    const waivedOnInv = round2(money(inv.deliveryWaivedAmount ?? "0"));
+    const govTariff = await resolveGovernorateTariffFeeTx(
+      tx,
+      input.governorate,
+      Number(inv.branchId),
+    );
+    const partyDefault = round2(money(party.defaultFee ?? "0"));
+
     let fee: Decimal;
     if (isFollower) {
       fee = round2(money(input.deliveryFee ?? "0"));
@@ -629,35 +658,66 @@ export async function dispatchInvoiceInTx(
       isFreeDelivery &&
       (explicitInputFee == null || explicitInputFee.isZero())
     ) {
-      const waivedOnInv = round2(money(inv.deliveryWaivedAmount ?? "0"));
-      const govTariff = await resolveGovernorateTariffFeeTx(
-        tx,
-        input.governorate,
-        Number(inv.branchId),
-      );
-      const partyDefault = round2(money(party.defaultFee ?? "0"));
       fee = waivedOnInv.gt(0)
         ? waivedOnInv
         : govTariff.gt(0)
           ? govTariff
           : partyDefault;
+    } else if (
+      headerBilledDeliveryFeeD.gt(0) &&
+      (explicitInputFee == null || explicitInputFee.isZero())
+    ) {
+      fee = headerBilledDeliveryFeeD;
     } else if (explicitInputFee != null) {
       fee = explicitInputFee;
     } else {
-      const govTariff = await resolveGovernorateTariffFeeTx(
-        tx,
-        input.governorate,
-        Number(inv.branchId),
-      );
-      fee = govTariff.gt(0)
-        ? govTariff
-        : round2(money(party.defaultFee ?? "0"));
+      fee = govTariff.gt(0) ? govTariff : partyDefault;
     }
     if (fee.lt(0))
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: "أجرة التوصيل لا تصحّ أن تكون سالبة",
       });
+    if (
+      !isFollower &&
+      effectiveFeeCollection === "SHOP" &&
+      actor.canWaiveShipping === false
+    ) {
+      if (!isFreeDelivery && !headerBilledDeliveryFeeD.gt(0)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "لا تملك صلاحية منح توصيل مجاني على حساب المكتبة",
+            why: `الفاتورة ${inv.invoiceNumber} غير مشمولة بعرض أو كوبون توصيل مجاني فعّال، والإعفاء اليدوي من أجرة التوصيل مقيّد بصلاحية الإدارة`,
+            doThis:
+              "إذا دفع الزبون أجرة التوصيل مع الفاتورة فاقبضها من نافذة تحصيل الفاتورة أولاً، أو اختر تحصيلها عبر المندوب عند التسليم، أو اطلب اعتماد المدير",
+          }),
+        });
+      }
+      if (headerBilledDeliveryFeeD.gt(0) && !isFreeDelivery && fee.gt(headerBilledDeliveryFeeD)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذر تجاوز أجرة التوصيل المقبوضة في الفاتورة",
+            why: `أجرة المندوب المُدخلة (${fee.toFixed(2)} د.ع) تتجاوز أجرة الشحن المدرجة بالفاتورة (${headerBilledDeliveryFeeD.toFixed(2)} د.ع) مما يحمّل المكتبة فرقاً غير مصرّح به`,
+            doThis: `اضبط أجرة التوصيل على ${headerBilledDeliveryFeeD.toFixed(2)} د.ع أو اطلب إسنادها عبر مدير مفوّض`,
+          }),
+        });
+      }
+      if (isFreeDelivery) {
+        const officialCapD = Decimal.max(waivedOnInv, govTariff, partyDefault);
+        if (officialCapD.gt(0) && fee.gt(officialCapD)) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: appErrorMessage({
+              what: "تعذر تجاوز التسعيرة المعتمدة لأجرة التوصيل على المكتبة",
+              why: `أجرة المندوب المُدخلة (${fee.toFixed(2)} د.ع) تتجاوز السقف الرسمي المعتمد (${officialCapD.toFixed(2)} د.ع) في طلب تتحمّل المكتبة أجرته`,
+              doThis: `اضبط أجرة التوصيل على التسعيرة المعتمدة (${officialCapD.toFixed(2)} د.ع) أو اطلب اعتماد مدير مفوّض`,
+            }),
+          });
+        }
+      }
+    }
     if (!isFollower && isFreeDelivery && fee.lte(0)) {
       throw new TRPCError({
         code: "BAD_REQUEST",

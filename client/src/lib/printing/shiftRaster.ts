@@ -438,6 +438,18 @@ export async function shiftCloseToCanvas(
   if (moneyInput(d.heldDepositsCount).gt(0)) {
     bigRow(`عرابين طلبات لم تُثبَّت (${d.heldDepositsCount})`, `${fmt(d.heldDepositsTotal ?? 0)} د.ع`);
   }
+  if (d.shopPaidDeliverySummary && d.shopPaidDeliverySummary.totalCount > 0) {
+    bigRow(
+      `توصيل على المكتبة بعرض (${d.shopPaidDeliverySummary.promoCount})`,
+      `${fmt(d.shopPaidDeliverySummary.promoAmount)} د.ع`,
+    );
+    if (d.shopPaidDeliverySummary.manualWaiverCount > 0) {
+      bigRow(
+        `توصيل على المكتبة باعفاء يدوي (${d.shopPaidDeliverySummary.manualWaiverCount})`,
+        `${fmt(d.shopPaidDeliverySummary.manualWaiverAmount)} د.ع`,
+      );
+    }
+  }
 
   const netH = 44;
   invertedBlock(ctx, y, netH);
