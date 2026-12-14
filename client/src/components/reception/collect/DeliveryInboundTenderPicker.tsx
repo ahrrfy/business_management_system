@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Banknote, CheckCircle2, CreditCard, Loader2, Split } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { D, fmt } from "@/lib/money";
@@ -77,17 +77,34 @@ function ActiveCardOrSplitController({
     }
   }, [draft.ready, draft.parts.length, due, mode]);
 
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  const lastEmittedRef = useRef<string>("");
+
+  const partsSignature = draft.parts
+    .map(
+      (p) =>
+        `${p.id}:${p.method}:${p.amount}:${p.reference}:${p.proof?.attemptId ?? ""}:${p.proof?.deviceId ?? ""}:${p.proof?.confirmed ? 1 : 0}`,
+    )
+    .join("|");
+
   useEffect(() => {
     if (!draft.ready) return;
+    const emitSelection = (next: InboundTenderSelection) => {
+      const serialized = JSON.stringify(next);
+      if (lastEmittedRef.current === serialized) return;
+      lastEmittedRef.current = serialized;
+      onChangeRef.current(next);
+    };
     const dueStr = D(due || "0").toFixed(2);
     if (D(dueStr).lte(0)) {
-      onChange({ mode, paymentMethod: "CARD", hasCashLeg: false, ready: true, problem: null });
+      emitSelection({ mode, paymentMethod: "CARD", hasCashLeg: false, ready: true, problem: null });
       return;
     }
     const problem = draft.problem(dueStr);
     const totals = draft.totals(dueStr);
     if (problem || totals.remaining.gt(0)) {
-      onChange({
+      emitSelection({
         mode,
         hasCashLeg: mode === "SPLIT" ? draft.hasCash : false,
         ready: false,
@@ -97,7 +114,7 @@ function ActiveCardOrSplitController({
     }
     const applied = draft.appliedPayments(dueStr);
     if (!applied) {
-      onChange({
+      emitSelection({
         mode,
         hasCashLeg: mode === "SPLIT" ? draft.hasCash : false,
         ready: false,
@@ -106,7 +123,7 @@ function ActiveCardOrSplitController({
       return;
     }
     if (mode === "CARD" && applied.singleLeg?.method === "CARD") {
-      onChange({
+      emitSelection({
         mode: "CARD",
         paymentMethod: "CARD",
         reference: applied.singleLeg.reference,
@@ -120,14 +137,14 @@ function ActiveCardOrSplitController({
       return;
     }
     const hasCash = applied.legs.some((l) => l.method === "CASH" && D(l.amount).gt(0));
-    onChange({
+    emitSelection({
       mode,
       payments: applied.legs,
       hasCashLeg: hasCash,
       ready: true,
       problem: null,
     });
-  }, [draft.ready, draft.parts, draft.error, due, mode]);
+  }, [draft.ready, partsSignature, draft.error, due, mode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const cardPart = mode === "CARD" ? draft.parts[0] : null;
   if (mode === "CARD") {

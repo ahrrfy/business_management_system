@@ -206,7 +206,10 @@ export async function settleDeliveryBalance(
           existing.referenceNumber !== expectedReference ||
           (!money(existing.amount).eq(amount) &&
             !money(existing.amount).eq(tenderPlan.cashTotal) &&
-            !money(existing.amount).eq(tenderPlan.cardTotal))
+            !money(existing.amount).eq(tenderPlan.cardTotal) &&
+            !tenderPlan.cardLegs.some((leg) =>
+              money(existing.amount).eq(leg.amount),
+            ))
         ) {
           throw new TRPCError({
             code: "CONFLICT",

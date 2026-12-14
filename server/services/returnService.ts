@@ -225,6 +225,8 @@ export interface ReturnSaleInput {
   /** إلزاميّ فقط حين لا تملك الفاتورة customerId؛ النطاق الحالي ردّ CASH فوري كامل. */
   resolution?: WalkInReturnResolution | null;
   restock?: boolean;
+  /** استقطاع أجرة التوصيل المجاني من استرداد المرتجع حين سقوط شرط العرض بعد التسليم الفعلي. */
+  deductDeliveryFee?: boolean;
   /** Idempotency: نفس المفتاح يُعاد تشغيله بنتيجة المرتجع الأول (لا استرداد/إرجاع مزدوج). */
   clientRequestId?: string | null;
   /** لقطة داخلية من طلب التحكم؛ تُطابَق بعد قفل الفاتورة وقبل أول أثر. */
@@ -263,6 +265,8 @@ export type UnremittedDeliverySnapshot = {
     | "WRITTEN_OFF";
   remittanceId: number | null;
   custodyRecognizedAt?: Date | null;
+  deliveryFee?: string | null;
+  feeCollection?: string | null;
 };
 
 export type RemainingDeliveryCustody = {
@@ -769,6 +773,8 @@ export async function returnSaleInTx(
           moneyStatus: deliveryConsignments.moneyStatus,
           remittanceId: deliveryConsignments.remittanceId,
           custodyRecognizedAt: deliveryConsignments.custodyRecognizedAt,
+          deliveryFee: deliveryConsignments.deliveryFee,
+          feeCollection: deliveryConsignments.feeCollection,
         })
         .from(deliveryConsignments)
         .where(
@@ -944,6 +950,8 @@ export async function returnSaleInTx(
           moneyStatus: deliveryConsignments.moneyStatus,
           remittanceId: deliveryConsignments.remittanceId,
           custodyRecognizedAt: deliveryConsignments.custodyRecognizedAt,
+          deliveryFee: deliveryConsignments.deliveryFee,
+          feeCollection: deliveryConsignments.feeCollection,
         })
         .from(deliveryConsignments)
         .where(eq(deliveryConsignments.id, Number(deliveryPreview.id)))
@@ -1580,9 +1588,77 @@ export async function returnSaleInTx(
    * ⭐ قرار المالك (١٧/٨/٢٦): الاسترداد **النقديّ** متاحٌ من الوعاء كلّه مهما كان رافد القبض،
    * وغيرُ النقد يبقى محدوداً برافده **وبالوعاء معاً** فلا استرداد مزدوج.
    */
+  let maxRecoupableDeliveryFee = money(0);
+  if (input.deductDeliveryFee === true && !input.internalCorrectionReversal) {
+    const [priorFeeDeduct] = await tx
+      .select({ id: accountingEntries.id })
+      .from(accountingEntries)
+      .where(
+        eq(
+          accountingEntries.dedupeKey,
+          `FULFILLMENT_CHARGE_ACCRUAL:RETURN_FEE_DEDUCT:INV:${inv.id}`,
+        ),
+      )
+      .for("share")
+      .limit(1);
+    const candidateWaivedFee = round2(
+      money(inv.deliveryWaivedAmount ?? "0").gt(0)
+        ? money(inv.deliveryWaivedAmount ?? "0")
+        : money(deliveryPreview?.deliveryFee ?? inv.deliveryFee ?? "0"),
+    );
+    const isEligibleFreeShipping =
+      priorFeeDeduct == null &&
+      candidateWaivedFee.gt(0) &&
+      (Boolean(inv.deliveryFree) ||
+        money(inv.deliveryWaivedAmount ?? "0").gt(0) ||
+        deliveryPreview?.feeCollection === "SHOP") &&
+      deliveryPreview?.status !== "CANCELLED" &&
+      deliveryPreview?.parcelStatus !== "CANCELLED" &&
+      (deliveryPreview == null ||
+        ["DELIVERED", "PARTIAL"].includes(deliveryPreview.status) ||
+        ["DELIVERED", "PARTIAL"].includes(deliveryPreview.parcelStatus));
+    if (isEligibleFreeShipping) {
+      maxRecoupableDeliveryFee = candidateWaivedFee;
+    }
+  }
+
+  async function postRecoupedDeliveryFeeTx(feeDeduction: Decimal): Promise<void> {
+    if (!feeDeduction.gt(0)) return;
+    const sourceComponents = {
+      roleDebits: { AR: feeDeduction },
+      roleCredits: { OTHER_REVENUE: feeDeduction },
+    };
+    await postEntry(tx, {
+      entryType: "ADJUST",
+      dedupeKey: `FULFILLMENT_CHARGE_ACCRUAL:RETURN_FEE_DEDUCT:INV:${inv.id}`,
+      branchId: Number(inv.branchId),
+      invoiceId: Number(inv.id),
+      customerId: inv.customerId == null ? null : Number(inv.customerId),
+      amount: feeDeduction,
+      revenue: feeDeduction,
+      profit: feeDeduction,
+      notes: `استقطاع أجرة توصيل مجاني عند مرتجع الفاتورة ${inv.invoiceNumber}`,
+      createdBy: actor.userId,
+      postingIntent: createPostingIntent(
+        "FULFILLMENT_CHARGE_ACCRUAL",
+        "ADJUST",
+        [
+          debitLine("AR", feeDeduction),
+          creditLine("OTHER_REVENUE", feeDeduction),
+        ],
+        sourceComponents,
+      ),
+      postingSourceComponents: sourceComponents,
+    });
+  }
+
   async function validateRefundAgainstCaps(
     returnedTotalForRefund: Decimal,
-  ): Promise<{ refundCap: Decimal; refundRequest: Decimal }> {
+  ): Promise<{
+    refundCap: Decimal;
+    refundRequest: Decimal;
+    effectiveFeeDeduction: Decimal;
+  }> {
     const requestedRefund = refundLegs.reduce(
       (sum, leg) => sum.plus(leg.amount),
       money(0),
@@ -1599,8 +1675,18 @@ export async function returnSaleInTx(
       });
     }
     const refundMethod = refund?.method;
+    const effectiveFeeDeduction = round2(
+      Decimal.min(
+        maxRecoupableDeliveryFee,
+        Decimal.max(0, returnedTotalForRefund),
+      ),
+    );
     const combinedReturnDocValue = round2(
       returnedTotalForRefund.plus(selectedExtraValue),
+    );
+    const netCombinedReturnDocValue = Decimal.max(
+      0,
+      round2(combinedReturnDocValue.minus(effectiveFeeDeduction)),
     );
     let refundCap = new Decimal(0);
     let refundableStorePool = money(0);
@@ -1615,10 +1701,10 @@ export async function returnSaleInTx(
       refundCap = effectiveRefundCap(
         caps,
         refundMethod,
-        combinedReturnDocValue,
+        netCombinedReturnDocValue,
       );
       if (options.componentRefunds)
-        refundCap = Decimal.min(caps.pool, combinedReturnDocValue);
+        refundCap = Decimal.min(caps.pool, netCombinedReturnDocValue);
       if (
         !options.componentRefunds &&
         inv.paymentMethod === "MIXED" &&
@@ -1690,8 +1776,13 @@ export async function returnSaleInTx(
     }
     // ⭐ الزبون العابر: الرد يساوي مجموع ما صار زائداً من المال المقبوض فعلاً في المتجر لكل مكوّن
     // (بضاعة الفاتورة + الأجور الإضافية المختارة)، كي لا يُبتلع أجرٌ مدفوعٌ نقداً في بضاعةٍ غير مدفوعة.
-    const requiredWalkInRefund = round2(
-      goodsWalkInRefund.plus(extraWalkInRefund),
+    const requiredWalkInRefund = Decimal.max(
+      0,
+      round2(
+        goodsWalkInRefund
+          .plus(extraWalkInRefund)
+          .minus(effectiveFeeDeduction),
+      ),
     );
     if (
       isWalkInReturn &&
@@ -1762,7 +1853,11 @@ export async function returnSaleInTx(
         operation: "استرداد مرتجع البيع نقداً",
       });
     }
-    return { refundCap, refundRequest: requestedRefund };
+    return {
+      refundCap,
+      refundRequest: requestedRefund,
+      effectiveFeeDeduction,
+    };
   }
 
   async function splitGoodsAndExtraRefundPayoutTx(
@@ -1773,7 +1868,17 @@ export async function returnSaleInTx(
       return { goodsPayout: totalRefundRequest, extraPayout: money(0) };
     }
     const goodsOnlyCaps = await loadRefundCaps(tx, input.invoiceId, { lock: true });
-    const goodsMax = round2(Decimal.min(goodsReturnValue, goodsOnlyCaps.pool));
+    const goodsFeeDeduction = round2(
+      Decimal.min(maxRecoupableDeliveryFee, Decimal.max(0, goodsReturnValue)),
+    );
+    const goodsMax = Decimal.max(
+      0,
+      round2(
+        Decimal.min(goodsReturnValue, goodsOnlyCaps.pool).minus(
+          goodsFeeDeduction,
+        ),
+      ),
+    );
     let selectedExtraPayoutCap = money(0);
     const extraLineById = new Map(
       lockedExtraCharges.summary.lines.map((l) => [l.chargeId, l]),
@@ -1802,15 +1907,18 @@ export async function returnSaleInTx(
       ? round2(
           Decimal.min(
             goodsMax,
-            refundDueAfterReturn(
-              {
-                total: inv.total,
-                paidAmount: isUnremittedDelivery
-                  ? goodsOnlyCaps.pool.toFixed(2)
-                  : inv.paidAmount,
-                returnedTotal: inv.returnedTotal ?? "0",
-              },
-              goodsReturnValue.toString(),
+            Decimal.max(
+              0,
+              refundDueAfterReturn(
+                {
+                  total: inv.total,
+                  paidAmount: isUnremittedDelivery
+                    ? goodsOnlyCaps.pool.toFixed(2)
+                    : inv.paidAmount,
+                  returnedTotal: inv.returnedTotal ?? "0",
+                },
+                goodsReturnValue.toString(),
+              ).minus(goodsFeeDeduction),
             ),
           ),
         )
@@ -2117,8 +2225,13 @@ export async function returnSaleInTx(
     const returnedTotalFull = round2(
       money(inv.total).minus(money(priorFull?.amt ?? "0").neg()),
     );
-    const { refundRequest: fullRefundRequest } =
-      await validateRefundAgainstCaps(returnedTotalFull);
+    const {
+      refundRequest: fullRefundRequest,
+      effectiveFeeDeduction: fullFeeDeduction,
+    } = await validateRefundAgainstCaps(returnedTotalFull);
+    const goodsPoolBeforeFull = fullFeeDeduction.gt(0)
+      ? (await loadRefundCaps(tx, input.invoiceId, { lock: true })).pool
+      : money(0);
     const {
       goodsPayout: fullGoodsRefundRequest,
       extraPayout: fullExtraRefundRequest,
@@ -2145,8 +2258,16 @@ export async function returnSaleInTx(
                 descriptionNote: input.resolution
                   ? input.resolution.reason.trim()
                   : null,
+                ...(fullFeeDeduction.gt(0)
+                  ? { retainedFeeAmount: fullFeeDeduction }
+                  : {}),
               }
-            : { method: "NONE" },
+            : {
+                method: "NONE",
+                ...(fullFeeDeduction.gt(0)
+                  ? { retainedFeeAmount: fullFeeDeduction }
+                  : {}),
+              },
       },
       actor,
     );
@@ -2187,7 +2308,9 @@ export async function returnSaleInTx(
       const fullAllocation = allocateReturnAgainstInvoice(inv, returnedTotalFull);
       const goodsCustodyToReverse = Decimal.max(
         0,
-        fullAllocation.paidRelief.minus(fullGoodsRefundRequest),
+        fullAllocation.paidRelief
+          .minus(fullGoodsRefundRequest)
+          .minus(fullFeeDeduction),
       );
       const extraCustodyToReverse =
         fullExtraReversed?.releasedCourierAmount ?? money(0);
@@ -2233,13 +2356,29 @@ export async function returnSaleInTx(
                   0,
                   money(inv.paidAmount)
                     .minus(summary.refundAmount)
-                    .minus(goodsReversedDeliveryCustody),
+                    .minus(goodsReversedDeliveryCustody)
+                    .minus(fullFeeDeduction),
                 ),
               ),
             }
           : {}),
       })
       .where(eq(invoices.id, input.invoiceId));
+    if (fullFeeDeduction.gt(0)) {
+      await postRecoupedDeliveryFeeTx(fullFeeDeduction);
+      if (inv.customerId != null) {
+        const retainedFromStorePool = Decimal.min(
+          fullFeeDeduction,
+          Decimal.max(0, goodsPoolBeforeFull.minus(fullGoodsRefundRequest)),
+        );
+        const arAddition = round2(
+          Decimal.max(0, fullFeeDeduction.minus(retainedFromStorePool)),
+        );
+        if (arAddition.gt(0)) {
+          await adjustCustomerBalance(tx, Number(inv.customerId), arAddition);
+        }
+      }
+    }
     if (inv.sourceType === "ONLINE") {
       const linkedOrders = await tx
         .select({ id: onlineOrders.id, orderNumber: onlineOrders.orderNumber })
@@ -3265,8 +3404,11 @@ export async function returnSaleInTx(
   }
 
   // سقفُ الاسترداد والزبونُ العابر — الدالّةُ المشتركة أعلاه (نصوصٌ واحدة للمسارين).
-  const { refundCap, refundRequest: totalPartialRefundRequest } =
-    await validateRefundAgainstCaps(returnedTotal);
+  const {
+    refundCap,
+    refundRequest: totalPartialRefundRequest,
+    effectiveFeeDeduction: partialFeeDeduction,
+  } = await validateRefundAgainstCaps(returnedTotal);
   void refundCap;
   const {
     goodsPayout: partialGoodsRefundRequest,
@@ -3526,7 +3668,9 @@ export async function returnSaleInTx(
     const returnAllocation = allocateReturnAgainstInvoice(inv, returnedTotal);
     const goodsCustodyPortion = Decimal.max(
       0,
-      returnAllocation.paidRelief.minus(materializedRefund),
+      returnAllocation.paidRelief
+        .minus(materializedRefund)
+        .minus(partialFeeDeduction),
     );
     const extraCustodyPortion =
       partialExtraReversed?.releasedCourierAmount ?? money(0);
@@ -3561,13 +3705,24 @@ export async function returnSaleInTx(
       );
     }
   }
-  const paidMinusReturnSettlements = money(inv.paidAmount)
+  const newReturnedTotal = money(inv.returnedTotal ?? "0").plus(returnedTotal);
+  const remainingGoodsAfterPartial = Decimal.max(
+    0,
+    money(inv.total).minus(newReturnedTotal),
+  );
+  const rawPaidMinusReturn = money(inv.paidAmount)
     .minus(materializedRefund)
     .minus(reversedDeliveryCustody);
+  const paidConsumedByFee = partialFeeDeduction.gt(0)
+    ? Decimal.min(
+        partialFeeDeduction,
+        Decimal.max(0, rawPaidMinusReturn.minus(remainingGoodsAfterPartial)),
+      )
+    : money(0);
+  const paidMinusReturnSettlements = rawPaidMinusReturn.minus(paidConsumedByFee);
   const newPaid = paidMinusReturnSettlements.lt(0)
     ? money(0)
     : paidMinusReturnSettlements;
-  const newReturnedTotal = money(inv.returnedTotal ?? "0").plus(returnedTotal);
   // INVOICE-STATUS (تدقيق ٢/٧): الحالة على الصافي بعد المرتجعات ⇒ فاتورة مُرتجَعة جزئياً وسُدّد
   // صافيها تصبح PAID لا PARTIALLY_PAID الأبدية.
   const status = fullyReturned
@@ -3649,6 +3804,16 @@ export async function returnSaleInTx(
       Number(inv.customerId),
       balanceRelief.neg(),
     );
+  }
+  if (partialFeeDeduction.gt(0)) {
+    await postRecoupedDeliveryFeeTx(partialFeeDeduction);
+    if (inv.customerId) {
+      await adjustCustomerBalance(
+        tx,
+        Number(inv.customerId),
+        partialFeeDeduction,
+      );
+    }
   }
 
   // تسوية إرسالية التوصيل النشطة إن وُجدت (R1 & R2).

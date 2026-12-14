@@ -105,14 +105,33 @@ export const invoiceRefundExecutor: EffectExecutor = async (tx, effects, run) =>
       });
     }
 
-    // ═══ لا ردَّ الآن: المقبوضُ كلُّه يبقى رصيداً دائناً للعميل ═══
+    const rawRetainedFee = round2(
+      Decimal.max(0, decision.retainedFeeAmount ?? new Decimal(0)),
+    );
+
+    // ═══ لا ردَّ الآن: المقبوضُ كلُّه يبقى رصيداً دائناً للعميل (مطروحاً منه أي أجرة توصيل مستقطعة) ═══
     if (decision.method === "NONE" && (!decision.legs || decision.legs.length === 0)) {
-      await keepAsCustomerCredit(tx, run, { customerId, amount: refundable, scope: "credit", receiptId: null, method: "NONE", voucherNumber: null, branchId, invoiceNumber: inv.invoiceNumber });
+      const retainedFromPaid = Decimal.min(rawRetainedFee, refundable);
+      const creditAmount = round2(refundable.minus(retainedFromPaid));
+      if (retainedFromPaid.gt(0)) {
+        await tx
+          .update(invoices)
+          .set({
+            paidAmount: sql`GREATEST(${invoices.paidAmount} - ${toDbMoney(retainedFromPaid)}, 0)`,
+          })
+          .where(eq(invoices.id, run.documentId));
+      }
+      await keepAsCustomerCredit(tx, run, { customerId, amount: creditAmount, scope: "credit", receiptId: null, method: "NONE", voucherNumber: null, branchId, invoiceNumber: inv.invoiceNumber });
       writeRefundState(run, { materialized: new Decimal(0), deferred: null, deferredLegs: [], refundReceiptId: null, pendingVoucherNumber: null });
       outcomes.push({
         status: "LEFT_OPEN",
-        why: `لم يُطلب ردٌّ نقديّ — ${refundable.toFixed(2)} د.ع تبقى رصيداً دائناً للعميل على الفاتورة ${inv.invoiceNumber}`,
-        payloadJson: { keptAsCredit: refundable.toFixed(2) },
+        why: retainedFromPaid.gt(0)
+          ? `لم يُطلب ردٌّ نقديّ — استُقطع ${retainedFromPaid.toFixed(2)} د.ع أجرة توصيل وبقي ${creditAmount.toFixed(2)} د.ع رصيداً دائناً للعميل على الفاتورة ${inv.invoiceNumber}`
+          : `لم يُطلب ردٌّ نقديّ — ${refundable.toFixed(2)} د.ع تبقى رصيداً دائناً للعميل على الفاتورة ${inv.invoiceNumber}`,
+        payloadJson: {
+          keptAsCredit: creditAmount.toFixed(2),
+          ...(retainedFromPaid.gt(0) ? { retainedDeliveryFee: retainedFromPaid.toFixed(2) } : {}),
+        },
       });
       continue;
     }
@@ -136,7 +155,17 @@ export const invoiceRefundExecutor: EffectExecutor = async (tx, effects, run) =>
           }),
         });
       }
-      const remainderAsCredit = round2(refundable.minus(requested));
+      const unrefundedLegsGap = round2(refundable.minus(requested));
+      const retainedFromPaidLegs = Decimal.min(rawRetainedFee, unrefundedLegsGap);
+      const remainderAsCredit = round2(unrefundedLegsGap.minus(retainedFromPaidLegs));
+      if (retainedFromPaidLegs.gt(0)) {
+        await tx
+          .update(invoices)
+          .set({
+            paidAmount: sql`GREATEST(${invoices.paidAmount} - ${toDbMoney(retainedFromPaidLegs)}, 0)`,
+          })
+          .where(eq(invoices.id, run.documentId));
+      }
       const fingerprint = decision.requestFingerprint?.slice(0, 12) ?? "LEGACY";
       const descriptionNote = (decision.descriptionNote ?? "").trim();
 
@@ -425,12 +454,27 @@ export const invoiceRefundExecutor: EffectExecutor = async (tx, effects, run) =>
 
     // ═══ لا ردَّ الآن: المقبوضُ كلُّه يبقى رصيداً دائناً للعميل ═══
     if (decision.method === "NONE") {
-      await keepAsCustomerCredit(tx, run, { customerId, amount: refundable, scope: "credit", receiptId: null, method: "NONE", voucherNumber: null, branchId, invoiceNumber: inv.invoiceNumber });
+      const retainedFromPaid = Decimal.min(rawRetainedFee, refundable);
+      const creditAmount = round2(refundable.minus(retainedFromPaid));
+      if (retainedFromPaid.gt(0)) {
+        await tx
+          .update(invoices)
+          .set({
+            paidAmount: sql`GREATEST(${invoices.paidAmount} - ${toDbMoney(retainedFromPaid)}, 0)`,
+          })
+          .where(eq(invoices.id, run.documentId));
+      }
+      await keepAsCustomerCredit(tx, run, { customerId, amount: creditAmount, scope: "credit", receiptId: null, method: "NONE", voucherNumber: null, branchId, invoiceNumber: inv.invoiceNumber });
       writeRefundState(run, { materialized: new Decimal(0), deferred: null, deferredLegs: [], refundReceiptId: null, pendingVoucherNumber: null });
       outcomes.push({
         status: "LEFT_OPEN",
-        why: `لم يُطلب ردٌّ نقديّ — ${refundable.toFixed(2)} د.ع تبقى رصيداً دائناً للعميل على الفاتورة ${inv.invoiceNumber}`,
-        payloadJson: { keptAsCredit: refundable.toFixed(2) },
+        why: retainedFromPaid.gt(0)
+          ? `لم يُطلب ردٌّ نقديّ — استُقطع ${retainedFromPaid.toFixed(2)} د.ع أجرة توصيل وبقي ${creditAmount.toFixed(2)} د.ع رصيداً دائناً للعميل على الفاتورة ${inv.invoiceNumber}`
+          : `لم يُطلب ردٌّ نقديّ — ${refundable.toFixed(2)} د.ع تبقى رصيداً دائناً للعميل على الفاتورة ${inv.invoiceNumber}`,
+        payloadJson: {
+          keptAsCredit: creditAmount.toFixed(2),
+          ...(retainedFromPaid.gt(0) ? { retainedDeliveryFee: retainedFromPaid.toFixed(2) } : {}),
+        },
       });
       continue;
     }
@@ -446,11 +490,30 @@ export const invoiceRefundExecutor: EffectExecutor = async (tx, effects, run) =>
         }),
       });
     }
-    const remainderAsCredit = round2(refundable.minus(requested));
+    const unrefundedGap = round2(refundable.minus(requested));
+    const retainedFromPaid = Decimal.min(rawRetainedFee, unrefundedGap);
+    const remainderAsCredit = round2(unrefundedGap.minus(retainedFromPaid));
     if (requested.lte(0)) {
+      if (retainedFromPaid.gt(0)) {
+        await tx
+          .update(invoices)
+          .set({
+            paidAmount: sql`GREATEST(${invoices.paidAmount} - ${toDbMoney(retainedFromPaid)}, 0)`,
+          })
+          .where(eq(invoices.id, run.documentId));
+      }
       await keepAsCustomerCredit(tx, run, { customerId, amount: remainderAsCredit, scope: "credit", receiptId: null, method: decision.method, voucherNumber: null, branchId, invoiceNumber: inv.invoiceNumber });
       writeRefundState(run, { materialized: new Decimal(0), deferred: null, deferredLegs: [], refundReceiptId: null, pendingVoucherNumber: null });
-      outcomes.push({ status: "LEFT_OPEN", why: `لم يُردّ شيءٌ الآن — ${remainderAsCredit.toFixed(2)} د.ع رصيدٌ دائن للعميل`, payloadJson: { keptAsCredit: remainderAsCredit.toFixed(2) } });
+      outcomes.push({
+        status: "LEFT_OPEN",
+        why: retainedFromPaid.gt(0)
+          ? `لم يُردّ شيءٌ الآن — استُقطع ${retainedFromPaid.toFixed(2)} د.ع أجرة توصيل و${remainderAsCredit.toFixed(2)} د.ع رصيدٌ دائن للعميل`
+          : `لم يُردّ شيءٌ الآن — ${remainderAsCredit.toFixed(2)} د.ع رصيدٌ دائن للعميل`,
+        payloadJson: {
+          keptAsCredit: remainderAsCredit.toFixed(2),
+          ...(retainedFromPaid.gt(0) ? { retainedDeliveryFee: retainedFromPaid.toFixed(2) } : {}),
+        },
+      });
       continue;
     }
 
@@ -593,21 +656,46 @@ export const invoiceRefundExecutor: EffectExecutor = async (tx, effects, run) =>
         postingIntent: createPostingIntent("PAYMENT_OUT_CUSTOMER_REFUND", "PAYMENT_OUT", [debitLine("AR", requested), creditLine(refundAssetRole, requested)], refundPostingSource),
         postingSourceComponents: refundPostingSource,
       });
-      // المدفوعُ على الفاتورة ينقص بما خرج فعلاً (ولا يهبط تحت الصفر).
+      // المدفوعُ على الفاتورة ينقص بما خرج فعلاً وبأي أجرة توصيل مستقطعة من المقبوض (ولا يهبط تحت الصفر).
+      const paidReduction = round2(requested.plus(retainedFromPaid));
       await tx
         .update(invoices)
-        .set({ paidAmount: sql`GREATEST(${invoices.paidAmount} - ${toDbMoney(requested)}, 0)` })
+        .set({ paidAmount: sql`GREATEST(${invoices.paidAmount} - ${toDbMoney(paidReduction)}, 0)` })
         .where(eq(invoices.id, run.documentId));
-      // ما لم يُردّ من الوعاء يبقى رصيداً دائناً للعميل المسجَّل.
+      // ما لم يُردّ من الوعاء (بعد طرح المستقطع) يبقى رصيداً دائناً للعميل المسجَّل.
       await keepAsCustomerCredit(tx, run, { customerId, amount: remainderAsCredit, scope: "credit", receiptId: null, method: decision.method, voucherNumber: null, branchId, invoiceNumber: inv.invoiceNumber });
       writeRefundState(run, { materialized: requested, deferred: null, deferredLegs: [], refundReceiptId: receiptId, pendingVoucherNumber: null });
-      const payload = { method: decision.method, cashBucket, shiftId, reference: cardReference, keptAsCredit: remainderAsCredit.toFixed(2) };
+      const payload = {
+        method: decision.method,
+        cashBucket,
+        shiftId,
+        reference: cardReference,
+        keptAsCredit: remainderAsCredit.toFixed(2),
+        ...(retainedFromPaid.gt(0) ? { retainedDeliveryFee: retainedFromPaid.toFixed(2) } : {}),
+      };
       outcomes.push(
-        remainderAsCredit.gt(0)
-          ? { status: "PARTIAL", why: `رُدّ ${requested.toFixed(2)} د.ع و${remainderAsCredit.toFixed(2)} د.ع بقيت رصيداً دائناً للعميل`, signedAmount: requested.neg(), effectTable: "receipts", effectRowId: receiptId, payloadJson: payload }
+        !requested.eq(refundable)
+          ? {
+              status: "PARTIAL",
+              why: retainedFromPaid.gt(0)
+                ? `رُدّ ${requested.toFixed(2)} د.ع واستُقطع ${retainedFromPaid.toFixed(2)} د.ع أجرة توصيل و${remainderAsCredit.toFixed(2)} د.ع بقيت رصيداً دائناً للعميل`
+                : `رُدّ ${requested.toFixed(2)} د.ع و${remainderAsCredit.toFixed(2)} د.ع بقيت رصيداً دائناً للعميل`,
+              signedAmount: requested.neg(),
+              effectTable: "receipts",
+              effectRowId: receiptId,
+              payloadJson: payload,
+            }
           : { status: "REVERSED", signedAmount: requested.neg(), effectTable: "receipts", effectRowId: receiptId, payloadJson: payload },
       );
     } else {
+      if (retainedFromPaid.gt(0)) {
+        await tx
+          .update(invoices)
+          .set({
+            paidAmount: sql`GREATEST(${invoices.paidAmount} - ${toDbMoney(retainedFromPaid)}, 0)`,
+          })
+          .where(eq(invoices.id, run.documentId));
+      }
       // المالُ لم يغادر الحساب بعد ⇒ يبقى ديناً علينا للعميل (رصيدٌ دائن) حتى يُصرَف السند المعلَّق،
       // ويُسجَّل أثراً مفتوحاً مستقلاً يُغلقه اعتمادُ السند لا هذه المعاملة.
       await keepAsCustomerCredit(tx, run, { customerId, amount: requested, scope: "refund-pending", receiptId, method: decision.method, voucherNumber: pendingRefundVoucherNumber, branchId, invoiceNumber: inv.invoiceNumber });

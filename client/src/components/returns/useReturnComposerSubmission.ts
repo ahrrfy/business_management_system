@@ -22,6 +22,8 @@ export function useReturnComposerSubmission(
     inv,
     isWalkIn,
     isDeliveryReversal,
+    deductDeliveryFee,
+    deliveryFeeDeductionD,
     itemsById,
     pickedRail,
     method,
@@ -86,17 +88,24 @@ export function useReturnComposerSubmission(
       ? REFUND_RAIL_LABEL[pickedRail]
       : REFUND_RAIL_LABEL.DRAWER;
     const cashSource = usesTreasury ? "من خزينة الفرع" : "من الدرج المحدّد";
-    const moneySentence = resolution
-      ? refundD.gt(0)
-        ? `يسترد الزبون العابر ${fmt(resolution.amount)} د.ع ${method === "CASH" ? cashSource : `عبر ${railLabel}`}${isDeliveryReversal ? "، وتُعكس عهدة التوصيل عن الباقي آلياً" : ""}`
-        : isDeliveryReversal
-          ? "بلا إرجاع نقود؛ تُعكس عهدة التوصيل آلياً"
-          : "بلا إرجاع نقود؛ لم يُقبض ما يستوجب الرد"
-      : refund
-        ? `يستلم الزبون ${fmt(refund.amount)} د.ع عبر ${railLabel}`
-        : isDeliveryReversal
-          ? "بلا إرجاع نقود؛ تُعكس عهدة التوصيل آلياً"
-          : "بلا إرجاع نقود (تُخصَم من ذمّة العميل فقط)";
+    const feeDeductionNote = deliveryFeeDeductionD.gt(0)
+      ? ` (بعد استقطاع أجرة التوصيل ${fmt(deliveryFeeDeductionD.toFixed(2))} د.ع)`
+      : "";
+    const moneySentence = `${
+      resolution
+        ? refundD.gt(0)
+          ? `يسترد الزبون العابر ${fmt(resolution.amount)} د.ع ${method === "CASH" ? cashSource : `عبر ${railLabel}`}${isDeliveryReversal ? "، وتُعكس عهدة التوصيل عن الباقي آلياً" : ""}`
+          : isDeliveryReversal
+            ? "بلا إرجاع نقود؛ تُعكس عهدة التوصيل آلياً"
+            : deliveryFeeDeductionD.gt(0)
+              ? "بلا إرجاع نقود؛ استُقطعت أجرة التوصيل من قيمة المرتجع"
+              : "بلا إرجاع نقود؛ لم يُقبض ما يستوجب الرد"
+        : refund
+          ? `يستلم الزبون ${fmt(refund.amount)} د.ع عبر ${railLabel}`
+          : isDeliveryReversal
+            ? "بلا إرجاع نقود؛ تُعكس عهدة التوصيل آلياً"
+            : "بلا إرجاع نقود (تُخصَم من ذمّة العميل فقط)"
+    }${feeDeductionNote}`;
     const stockSentence = restock
       ? "والبضاعة تعود للرفّ"
       : "والبضاعة تالفة لا تعود للمخزون";
@@ -166,6 +175,7 @@ export function useReturnComposerSubmission(
       approve.mutate({
         requestId: approvingRequestId,
         ...(extraPayload ? { extraChargeLines: extraPayload } : {}),
+        ...(deductDeliveryFee ? { deductDeliveryFee: true } : {}),
         refund,
         resolution,
         ...(!isWalkIn ? { restock } : {}),
@@ -177,6 +187,7 @@ export function useReturnComposerSubmission(
       invoiceId: inv.id,
       lines: selectedLines,
       ...(extraPayload ? { extraChargeLines: extraPayload } : {}),
+      ...(deductDeliveryFee ? { deductDeliveryFee: true } : {}),
       refund,
       resolution,
       ...(!isWalkIn ? { restock } : {}),

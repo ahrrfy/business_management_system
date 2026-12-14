@@ -1170,5 +1170,71 @@ describe("Forensic Sales Lifecycle, Reception, Offline & 14-Surface Split-Tender
         bindExternalPaymentAttempt(txOrphan as never, 77, null, 303),
       ).rejects.toMatchObject({ code: "CONFLICT" });
     });
+
+    it("enforces Round-5 invariants: zero-net tender reset, stable tender partsSignature, multi-card settle replay, COUNTER_DIFF held preservation, and deductDeliveryFee settlement", async () => {
+      // 1) DeliverySettleTab resets stale CARD/SPLIT tender on zero-net fee-offset remittances
+      const settleTabSrc = readRepoFile(
+        "client/src/components/delivery/DeliverySettleTab.tsx",
+      );
+      expect(settleTabSrc).toContain("const hasPositiveNet = D(totals.net).gt(0);");
+      expect(settleTabSrc).toContain("if (hasPositiveNet && !settleTender.ready)");
+      expect(settleTabSrc).toContain("setSettleTender(DEFAULT_CASH_TENDER)");
+
+      // 2) DeliveryInboundTenderPicker stabilizes useSplitTender parts via primitive partsSignature & emitSelection
+      const pickerSrc = readRepoFile(
+        "client/src/components/reception/collect/DeliveryInboundTenderPicker.tsx",
+      );
+      expect(pickerSrc).toContain("const partsSignature = draft.parts");
+      expect(pickerSrc).toContain("if (lastEmittedRef.current === serialized) return;");
+      expect(pickerSrc).not.toContain("[draft.ready, draft.parts, draft.error, due, mode]");
+
+      // 3) delivery/settle.ts allows multi-card settlement replay matching any leg in tenderPlan.cardLegs
+      const deliverySettleSrc = readRepoFile("server/services/delivery/settle.ts");
+      expect(deliverySettleSrc).toContain(
+        "!tenderPlan.cardLegs.some((leg) =>",
+      );
+
+      // 4) delivery/fees.ts computes counterShopPortion from DELIVERY_FEE_ACCRUAL:COUNTER_DIFF so WO-held fees stay DELIVERY_FEE_HELD
+      const feesSrc = readRepoFile("server/services/delivery/fees.ts");
+      expect(feesSrc).toContain("`DELIVERY_FEE_ACCRUAL:COUNTER_DIFF:${cn.id}`");
+      expect(feesSrc).not.toContain("eq(accountingEntries.invoiceId, Number(cn.invoiceId))");
+
+      // 5) End-to-end deductDeliveryFee wiring across drawer, composer, router, query, refundCaps, reversal, and returnService
+      const drawerSrc = readRepoFile(
+        "client/src/components/invoice/SalesReturnDrawer.tsx",
+      );
+      expect(drawerSrc).toContain(
+        "deductDeliveryFee={isDeliveredFreeShipping && deductDeliveryFee}",
+      );
+      expect(drawerSrc).not.toContain("as Record<string, unknown>");
+
+      const settlementHookSrc = readRepoFile(
+        "client/src/components/returns/useReturnComposerSettlement.ts",
+      );
+      expect(settlementHookSrc).toContain("deliveryFeeDeductionD");
+      expect(settlementHookSrc).toContain("eligibleDeliveryFeeDeduction");
+
+      const submissionHookSrc = readRepoFile(
+        "client/src/components/returns/useReturnComposerSubmission.ts",
+      );
+      expect(submissionHookSrc).toContain(
+        "...(deductDeliveryFee ? { deductDeliveryFee: true } : {})",
+      );
+
+      const returnRouterSrc = readRepoFile("server/routers/returnRouter.ts");
+      expect(returnRouterSrc).toContain("deductDeliveryFee: z.boolean().optional()");
+
+      const returnServiceSrc = readRepoFile("server/services/returnService.ts");
+      expect(returnServiceSrc).toContain(
+        "`FULFILLMENT_CHARGE_ACCRUAL:RETURN_FEE_DEDUCT:INV:${inv.id}`",
+      );
+      expect(returnServiceSrc).toContain("retainedFeeAmount: fullFeeDeduction");
+
+      const refundExecSrc = readRepoFile(
+        "server/services/reversal/executors/invoiceRefund.ts",
+      );
+      expect(refundExecSrc).toContain("decision.retainedFeeAmount");
+      expect(refundExecSrc).toContain("!requested.eq(refundable)");
+    });
   });
 });

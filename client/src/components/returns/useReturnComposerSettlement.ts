@@ -18,6 +18,7 @@ export function useReturnComposerSettlement(
     | "inv"
     | "isWalkIn"
     | "isDeliveryReversal"
+    | "deductDeliveryFee"
     | "approvingRequestId"
   >,
 ) {
@@ -32,6 +33,7 @@ export function useReturnComposerSettlement(
     inv,
     isWalkIn,
     isDeliveryReversal,
+    deductDeliveryFee,
     approvingRequestId,
   } = ctx;
 
@@ -83,6 +85,21 @@ export function useReturnComposerSettlement(
     [goodsReturnValue, extraReturnValue],
   );
 
+  const deliveryFeeDeductionD = useMemo(() => {
+    if (!deductDeliveryFee || !goodsReturnValue.gt(0)) return D(0);
+    const eligible = round2(
+      D(inv?.eligibleDeliveryFeeDeduction ?? "0").clamp(0, Infinity),
+    );
+    return round2(
+      eligible.lt(goodsReturnValue) ? eligible : goodsReturnValue,
+    );
+  }, [deductDeliveryFee, goodsReturnValue, inv?.eligibleDeliveryFeeDeduction]);
+
+  const netReturnValueAfterFee = useMemo(
+    () => round2(returnValue.minus(deliveryFeeDeductionD).clamp(0, Infinity)),
+    [returnValue, deliveryFeeDeductionD],
+  );
+
   /**
    * الرافدُ المختار في المنتقي ⇒ طريقةُ الردّ في عقد الخادم: الدرجُ والخزينةُ نقدٌ (`CASH`)،
    * والفرقُ بينهما درجٌ يُرسَل أو لا (بلا درجٍ يوجّه الخادمُ الإداريَّ إلى الخزينة).
@@ -121,11 +138,11 @@ export function useReturnComposerSettlement(
 
   const activeOption = options.find((o) => o.method === method);
 
-  /** السقف الفعليّ = الأقلّ من قيمة المرتجع وسقف الرافد — **نفس معادلة الخادم حرفياً**. */
+  /** السقف الفعليّ = الأقلّ من صافي قيمة المرتجع (بعد استقطاع الأجرة إن فُعّل) وسقف الرافد — **نفس معادلة الخادم حرفياً**. */
   const railCap = useMemo(() => {
     const cap = D(activeOption?.cap ?? "0");
-    return returnValue.lte(cap) ? returnValue : cap;
-  }, [activeOption?.cap, returnValue]);
+    return netReturnValueAfterFee.lte(cap) ? netReturnValueAfterFee : cap;
+  }, [activeOption?.cap, netReturnValueAfterFee]);
 
   /**
    * المستحقّ للزبون فعلاً = ما دفعه فوق ما يبقى عليه **بعد** هذا المرتجع.
@@ -153,7 +170,9 @@ export function useReturnComposerSettlement(
     );
     const componentOwed = round2(goodsOwed.plus(extraOwed));
     if (isWalkIn) {
-      return componentOwed;
+      return round2(
+        componentOwed.minus(deliveryFeeDeductionD).clamp(0, Infinity),
+      );
     }
     const combinedOwed = refundDueAfterReturn(
       {
@@ -165,7 +184,10 @@ export function useReturnComposerSettlement(
       },
       returnValue.toString(),
     );
-    return combinedOwed.lt(componentOwed) ? round2(combinedOwed) : componentOwed;
+    const baseOwed = combinedOwed.lt(componentOwed)
+      ? round2(combinedOwed)
+      : componentOwed;
+    return round2(baseOwed.minus(deliveryFeeDeductionD).clamp(0, Infinity));
   }, [
     inv?.combinedTotal,
     inv?.total,
@@ -180,6 +202,7 @@ export function useReturnComposerSettlement(
     returnValue,
     goodsReturnValue,
     selectedExtraChargeLines,
+    deliveryFeeDeductionD,
   ]);
 
   /** الوجه المقابل: ما يبقى على العميل بعد المرتجع (صفر إن صار دائنا). */
@@ -187,7 +210,10 @@ export function useReturnComposerSettlement(
     const effTotal = D(inv?.combinedTotal ?? inv?.total ?? "0");
     const effReturned = D(inv?.combinedReturnedTotal ?? inv?.returnedTotal ?? "0");
     const effPaid = D(inv?.combinedPaidAmount ?? inv?.paidAmount ?? "0");
-    const netAfter = effTotal.minus(effReturned).minus(returnValue);
+    const netAfter = effTotal
+      .minus(effReturned)
+      .minus(returnValue)
+      .plus(deliveryFeeDeductionD);
     const owes = netAfter.minus(effPaid);
     return owes.gt(0) ? owes : D(0);
   }, [
@@ -198,6 +224,7 @@ export function useReturnComposerSettlement(
     inv?.combinedPaidAmount,
     inv?.paidAmount,
     returnValue,
+    deliveryFeeDeductionD,
   ]);
 
   /**
@@ -247,6 +274,7 @@ export function useReturnComposerSettlement(
       : withdrawLegacyPermission.allowed);
   return {
     returnValue,
+    deliveryFeeDeductionD,
     pickedRail,
     method,
     shiftId,

@@ -33,6 +33,8 @@ export type ReturnComposerSubmissionContext = Pick<
   | "inv"
   | "isWalkIn"
   | "isDeliveryReversal"
+  | "deductDeliveryFee"
+  | "deliveryFeeDeductionD"
   | "items"
   | "itemsById"
   | "pickedRail"

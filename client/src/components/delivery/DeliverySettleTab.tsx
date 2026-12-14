@@ -393,11 +393,32 @@ export function DeliverySettleTab() {
   }, [list, rows, statementMode, statementDeductions]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
+    if (!D(totals.net).gt(0)) {
+      if (
+        settleTender.mode !== "CASH" ||
+        !settleTender.ready ||
+        Boolean(settleTender.payments?.length) ||
+        Boolean(settleTender.reference) ||
+        settleTender.externalPaymentAttemptId != null
+      ) {
+        setSettleTender(DEFAULT_CASH_TENDER);
+      }
+      setCountedCash(0);
+      setAllowCashRounding(false);
+      return;
+    }
     if (settleTender.mode !== "CASH") {
       setCountedCash(totals.net);
       setAllowCashRounding(false);
     }
-  }, [settleTender.mode, totals.net]);
+  }, [
+    settleTender.mode,
+    settleTender.ready,
+    settleTender.payments?.length,
+    settleTender.reference,
+    settleTender.externalPaymentAttemptId,
+    totals.net,
+  ]);
 
   const submit = async () => {
     if (pendingStatement && !companyStatement.isPending) { companyStatement.mutate(pendingStatement); return; }
@@ -446,18 +467,31 @@ export function DeliverySettleTab() {
       notify.err("لا أسطر للتسوية — حدّد ما حُصِّل فعلاً");
       return;
     }
-    if (!settleTender.ready) {
+    const hasPositiveNet = D(totals.net).gt(0);
+    if (hasPositiveNet && !settleTender.ready) {
       notify.err(settleTender.problem ?? "أكمل تأكيد وسيلة الدفع قبل الحفظ");
       return;
     }
-    const effectiveCounted = settleTender.mode === "CASH" ? D(countedCash) : D(totals.net);
+    const effectiveCounted =
+      !hasPositiveNet || settleTender.mode !== "CASH"
+        ? D(totals.net)
+        : D(countedCash);
     const cashDiff = D(totals.net).minus(effectiveCounted).abs();
-    if (!effectiveCounted.eq(D(totals.net)) && !(allowCashRounding && settleTender.mode === "CASH" && cashDiff.lte(250))) {
+    if (
+      !effectiveCounted.eq(D(totals.net)) &&
+      !(
+        allowCashRounding &&
+        hasPositiveNet &&
+        settleTender.mode === "CASH" &&
+        cashDiff.lte(250)
+      )
+    ) {
       notify.err(`النقد المعدود لا يطابق الصافي المتوقع. المعدود ${fmt(String(countedCash))} والمتوقع ${fmt(String(totals.net))} د.ع`);
       return;
     }
-    const tenderFields =
-      settleTender.mode === "SPLIT" && settleTender.payments?.length
+    const tenderFields = !hasPositiveNet
+      ? {}
+      : settleTender.mode === "SPLIT" && settleTender.payments?.length
         ? { payments: settleTender.payments }
         : settleTender.mode === "CARD"
           ? {
@@ -471,6 +505,7 @@ export function DeliverySettleTab() {
                 : {}),
             }
           : {};
+    const useCashShift = !hasPositiveNet || settleTender.hasCashLeg;
     const ok = await confirm({
       variant: "danger",
       title: "تأكيد تسوية تحصيلات المندوب",
@@ -485,7 +520,7 @@ export function DeliverySettleTab() {
       stmtWinRef.current = { win: preopenDocumentWindow(), count: validLines.length };
       const submitted = {
         partyId: Number(partyId),
-        ...(activeShift?.id && settleTender.hasCashLeg ? { targetShiftId: activeShift.id } : {}),
+        ...(activeShift?.id && useCashShift ? { targetShiftId: activeShift.id } : {}),
         statementNumber: statementNumber.trim(),
         appendToStatement,
         statementDate: appendToStatement ? null : statementDate || null,
@@ -503,10 +538,10 @@ export function DeliverySettleTab() {
     remitWinRef.current = preopenDocumentWindow();
     const submitted = {
       partyId: Number(partyId),
-      ...(activeShift?.id && settleTender.hasCashLeg ? { targetShiftId: activeShift.id } : {}),
+      ...(activeShift?.id && useCashShift ? { targetShiftId: activeShift.id } : {}),
       lines: validLines,
       countedCash: effectiveCounted.toFixed(2),
-      ...(allowCashRounding && settleTender.hasCashLeg ? { allowCashRounding: true } : {}),
+      ...(allowCashRounding && hasPositiveNet && settleTender.hasCashLeg ? { allowCashRounding: true } : {}),
       ...tenderFields,
       clientRequestId: remitReqId,
     };

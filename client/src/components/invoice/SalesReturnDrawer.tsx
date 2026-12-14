@@ -29,6 +29,10 @@ export function SalesReturnDrawer({
     { invoiceId: invoiceId ?? 0 },
     { enabled: isOpen },
   );
+  const returnInvQ = trpc.returns.getInvoice.useQuery(
+    { invoiceId: invoiceId ?? 0 },
+    { enabled: isOpen },
+  );
   const inv = invQ.data as
     | (NonNullable<typeof invQ.data> & {
         deliveryFree?: boolean | null;
@@ -39,17 +43,29 @@ export function SalesReturnDrawer({
       })
     | undefined;
 
-  const waivedFeeD = round2(
+  const serverEligibleFeeD =
+    returnInvQ.data != null
+      ? round2(
+          D(returnInvQ.data.eligibleDeliveryFeeDeduction ?? "0").clamp(
+            0,
+            Infinity,
+          ),
+        )
+      : null;
+  const fallbackWaivedFeeD = round2(
     D(inv?.deliveryWaivedAmount ?? inv?.courierFee ?? "0").clamp(0, Infinity),
   );
+  const waivedFeeD = serverEligibleFeeD ?? fallbackWaivedFeeD;
   const isDeliveredFreeShipping =
-    Boolean(inv?.deliveryFree || waivedFeeD.gt(0)) &&
-    inv?.consignmentStatus !== "CANCELLED" &&
-    inv?.consignmentParcelStatus !== "CANCELLED" &&
-    (inv?.consignmentStatus === "DELIVERED" ||
-      inv?.consignmentParcelStatus === "DELIVERED" ||
-      inv?.consignmentStatus === "PARTIAL" ||
-      inv?.consignmentId == null);
+    serverEligibleFeeD != null
+      ? serverEligibleFeeD.gt(0)
+      : Boolean(inv?.deliveryFree || fallbackWaivedFeeD.gt(0)) &&
+        inv?.consignmentStatus !== "CANCELLED" &&
+        inv?.consignmentParcelStatus !== "CANCELLED" &&
+        (inv?.consignmentStatus === "DELIVERED" ||
+          inv?.consignmentParcelStatus === "DELIVERED" ||
+          inv?.consignmentStatus === "PARTIAL" ||
+          inv?.consignmentId == null);
 
   return (
     <Sheet open={isOpen} onOpenChange={(open) => !open && onClose()}>
@@ -97,7 +113,7 @@ export function SalesReturnDrawer({
           <ReturnComposer
             invoiceId={invoiceId}
             initialMode={initialMode}
-            {...(deductDeliveryFee ? ({ deductDeliveryFee: true } as Record<string, unknown>) : {})}
+            deductDeliveryFee={isDeliveredFreeShipping && deductDeliveryFee}
             onDone={() => {
               onSuccess?.();
               onClose();

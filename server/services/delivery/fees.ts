@@ -190,27 +190,37 @@ export async function postFeePayment(
       : null;
   const assetRole = paymentAccountRole(settlementMethod, cashBucket, "OUT");
   if (cn.feeCollection === "COUNTER") {
-    let counterHeldPortion = amount;
-    let counterShopPortion = money(0);
-    if (cn.invoiceId != null) {
-      const [heldSumRow] = await tx
-        .select({
-          netHeld: sql<string>`COALESCE(SUM(${accountingEntries.amount}), 0)`,
-        })
-        .from(accountingEntries)
-        .where(
-          and(
-            eq(accountingEntries.entryType, "DELIVERY_FEE_HELD"),
-            eq(accountingEntries.invoiceId, Number(cn.invoiceId)),
+    const accrualExact = `DELIVERY_FEE_ACCRUAL:COUNTER_DIFF:${cn.id}`;
+    const accrualCycled = `DELIVERY_FEE_ACCRUAL:COUNTER_DIFF:${cn.id}:%`;
+    const paidPrefix = `DELIVERY_FEE_PAID:COUNTER_DIFF:${cn.id}:%`;
+    const offsetPrefix = `DELIVERY_FEE_OFFSET:COUNTER_DIFF:${cn.id}:%`;
+    const [diffRow] = await tx
+      .select({
+        unpaidDiff: sql<string>`COALESCE(SUM(CASE
+          WHEN ${accountingEntries.dedupeKey} = ${accrualExact}
+            OR ${accountingEntries.dedupeKey} LIKE ${accrualCycled} THEN ${accountingEntries.amount}
+          WHEN ${accountingEntries.dedupeKey} LIKE ${paidPrefix}
+            OR ${accountingEntries.dedupeKey} LIKE ${offsetPrefix} THEN -${accountingEntries.amount}
+          ELSE 0 END), 0)`,
+      })
+      .from(accountingEntries)
+      .where(
+        and(
+          eq(accountingEntries.entryType, "DELIVERY_FEE"),
+          or(
+            eq(accountingEntries.dedupeKey, accrualExact),
+            sql`${accountingEntries.dedupeKey} LIKE ${accrualCycled}`,
+            sql`${accountingEntries.dedupeKey} LIKE ${paidPrefix}`,
+            sql`${accountingEntries.dedupeKey} LIKE ${offsetPrefix}`,
           ),
-        );
-      const availableHeld = Decimal.max(
-        0,
-        round2(money(heldSumRow?.netHeld ?? "0")),
+        ),
       );
-      counterHeldPortion = Decimal.min(amount, availableHeld);
-      counterShopPortion = round2(amount.minus(counterHeldPortion));
-    }
+    const unpaidShopDiff = Decimal.max(
+      0,
+      round2(money(diffRow?.unpaidDiff ?? "0")),
+    );
+    const counterShopPortion = Decimal.min(amount, unpaidShopDiff);
+    const counterHeldPortion = round2(amount.minus(counterShopPortion));
     if (counterHeldPortion.gt(0)) {
       await postEntry(tx, {
         entryType: "DELIVERY_FEE_HELD",
