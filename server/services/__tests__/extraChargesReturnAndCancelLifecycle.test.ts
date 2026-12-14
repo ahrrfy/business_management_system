@@ -1877,6 +1877,55 @@ describe("Invoice Extra Charges Atomic Return, Post-RETURNED Recovery & Cash-Sou
     expect(replayedCancelRes.replayed).toBe(true);
     expect(replayedCancelRes.refundAmount).toBe("70000.00");
 
+    // 6O: Multi-charge STORE_CREDIT validation enforces per-selected-charge store-paid capacity
+    const multiChargeScSale = await createConfirmedPosSale(
+      {
+        branchId: 1,
+        shiftId: 1,
+        deviceId: DEVICE,
+        sourceType: "POS",
+        clientRequestId: key("multi-charge-sc-cap-sale"),
+        customerId: 1,
+        paymentMode: "CREDIT",
+        payment: { method: "CASH", amount: "45000.00" },
+        lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
+        serviceCharges: [
+          { description: "أجر B مسدد نقداً للمحل", amount: "30000.00" },
+          { description: "أجر A غير مسدد للمحل", amount: "30000.00" },
+        ],
+        chargePayments: [{ paymentIndex: 0, amount: "30000.00" }],
+      },
+      CASHIER,
+    );
+    const mcDet = await ownerCaller.returns.getInvoice({
+      invoiceId: multiChargeScSale.invoiceId,
+    });
+    const paidExtraLine = mcDet!.extraCharges.lines.find(
+      (l) => l.storePaidRemaining === "30000.00",
+    )!;
+    const unbackedExtraLine = mcDet!.extraCharges.lines.find(
+      (l) => l.storePaidRemaining === "0.00",
+    )!;
+    expect(paidExtraLine).toBeDefined();
+    expect(unbackedExtraLine).toBeDefined();
+    await expect(
+      ownerCaller.returns.executeSalesReturnCart({
+        invoiceNumber: mcDet!.invoiceNumber,
+        customer: { customerId: 1, name: "كباب الفلوجة" },
+        disposition: "RESTOCK",
+        items: [],
+        extraChargeLines: [
+          { chargeId: unbackedExtraLine.chargeId, amount: "30000.00" },
+        ],
+        settlement: {
+          method: "STORE_CREDIT",
+          totalAmount: "30000.00",
+        },
+        reason: "محاولة تحويل أجر غير مسدد للمحل إلى رصيد متجر اعتماداً على أجر آخر",
+        clientRequestId: key("mc-sc-unbacked-blocked"),
+      }),
+    ).rejects.toThrow("مبلغ رصيد المتجر يتجاوز المدفوع الفعلي للبند المحدّد");
+
     await assertAllJournalsBalanced();
   });
 });

@@ -1147,7 +1147,7 @@ export async function reverseInvoiceExtraChargesInTx(
       );
       const targetCoveredAllRemaining = requestedTotal.gte(money(line.remainingAmount));
       if (
-        targetCoveredAllRemaining ||
+        (needLeft.isZero() && targetCoveredAllRemaining) ||
         (stillUnpaid.isZero() && money(charge.paidAmount).eq(money(charge.refundedAmount)))
       ) {
         const cancelled = await cancelUnpaidInvoiceChargeInTx(

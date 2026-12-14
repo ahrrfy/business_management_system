@@ -1499,26 +1499,47 @@ export async function executeSalesReturnCartOperation(
             hasExtraChargeLines &&
             lockedCartExtraCharges
           ) {
-            const extraStorePaidCap = money(
+            const totalExtraStorePaidCap = money(
               lockedCartExtraCharges.summary.storePaidRemaining,
             );
             const goodsStorePaidCap = round2(
-              Decimal.max(0, paidAmount.minus(extraStorePaidCap)),
+              Decimal.max(0, paidAmount.minus(totalExtraStorePaidCap)),
             );
             const goodsPortionForSc = round2(
               Decimal.max(0, returnTotalDec.minus(selectedCartExtraValue)),
             );
+            const extraLineByIdForSc = new Map(
+              lockedCartExtraCharges.summary.lines.map((l) => [l.chargeId, l]),
+            );
+            let selectedExtraStorePaidCap = money(0);
+            let hasOverCapExtraLine = false;
+            for (const sel of input.extraChargeLines ?? []) {
+              const line = extraLineByIdForSc.get(Number(sel.chargeId));
+              if (!line) continue;
+              const reqAmt =
+                sel.amount != null
+                  ? round2(money(sel.amount))
+                  : round2(money(line.remainingAmount));
+              const lineStorePaid = round2(money(line.storePaidRemaining));
+              selectedExtraStorePaidCap = round2(
+                selectedExtraStorePaidCap.plus(lineStorePaid),
+              );
+              if (reqAmt.gt(lineStorePaid)) {
+                hasOverCapExtraLine = true;
+              }
+            }
             if (
-              selectedCartExtraValue.gt(extraStorePaidCap) ||
+              hasOverCapExtraLine ||
+              selectedCartExtraValue.gt(selectedExtraStorePaidCap) ||
               goodsPortionForSc.gt(goodsStorePaidCap)
             ) {
               throw new TRPCError({
                 code: "BAD_REQUEST",
                 message: appErrorMessage({
                   what: "مبلغ رصيد المتجر يتجاوز المدفوع الفعلي للبند المحدّد",
-                  why: `رصيد المتجر يُمنح فقط عن المبالغ المسدّدة فعلاً لكل مكوّن (مسدّد الأصناف: ${goodsStorePaidCap.toFixed(2)} د.ع، مسدّد الأجور الإضافية: ${extraStorePaidCap.toFixed(2)} د.ع)`,
+                  why: `رصيد المتجر يُمنح فقط عن المبالغ المسدّدة فعلاً للمحل لكل مكوّن محدّد (مسدّد الأصناف: ${goodsStorePaidCap.toFixed(2)} د.ع، مسدّد الأجور المختارة: ${selectedExtraStorePaidCap.toFixed(2)} د.ع)`,
                   doThis:
-                    "استخدم معادلة الذمة للأجزاء غير المدفوعة واقتصر في رصيد المتجر على ما دُفع فعلياً",
+                    "استخدم معادلة الذمة للأجزاء غير المدفوعة أو عهدة المندوب غير المورّدة، واقتصر في رصيد المتجر على ما قبضه المحل فعلياً",
                 }),
               });
             }
@@ -3354,6 +3375,22 @@ export async function executeSalesReturnCartOperation(
               role: actor.role,
             },
           });
+          if (
+            input.settlement.method === "STORE_CREDIT" &&
+            !round2(scExtraRes.storeCreditedAmount).eq(
+              round2(selectedCartExtraValue),
+            )
+          ) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: appErrorMessage({
+                what: "مبلغ رصيد المتجر يتجاوز المدفوع الفعلي للبند المحدّد",
+                why: `تعذّر تحويل كامل الأجور الإضافية المختارة (${selectedCartExtraValue.toFixed(2)} د.ع) إلى رصيد متجر؛ المتاح الفعلي هو ${scExtraRes.storeCreditedAmount.toFixed(2)} د.ع`,
+                doThis:
+                  "استخدم معادلة الذمة للأجزاء غير المدفوعة أو عهدة المندوب غير المورّدة، واقتصر في رصيد المتجر على ما قبضه المحل فعلياً",
+              }),
+            });
+          }
           if (
             !Number.isSafeInteger(returnLedgerEntryId) ||
             returnLedgerEntryId <= 0
