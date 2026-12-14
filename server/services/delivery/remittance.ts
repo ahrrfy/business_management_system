@@ -1296,6 +1296,17 @@ export async function recordDeliveryRemittanceInTx(
     shortfallReason = reason;
     status = "SHORT";
   }
+  if (overpayAmount.gt(tenderPlan.grandTotal)) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "مبلغ فائض العميل يتجاوز إجمالي المبلغ المورّد فعلياً",
+        why: `فائض العميل المصرّح به (${overpayAmount.toFixed(2)} د.ع) أكبر من مجموع النقدي والبطاقة المسلّم فعلياً (${tenderPlan.grandTotal.toFixed(2)} د.ع)`,
+        doThis:
+          "أدخل مبلغ التوريد الفعلي الكامل شاملاً الفائض أو خفّض مبلغ الفائض المصرّح به ليطابق المقبوض فعلياً",
+      }),
+    });
+  }
   const overpayFromCash = Decimal.min(overpayAmount, tenderPlan.cashTotal);
   const overpayFromCard = round2(overpayAmount.minus(overpayFromCash));
   const remitNetCash = round2(tenderPlan.cashTotal.minus(overpayFromCash));
@@ -1424,6 +1435,11 @@ export async function recordDeliveryRemittanceInTx(
     description: `توريد تحصيلات مندوب ${remittanceNumber}`,
     lockedCardAttempts,
     actor,
+    deliveryCollection: {
+      kind: "REMITTANCE",
+      partyId: input.partyId,
+      remittanceId,
+    },
   });
   if (receiptInId == null && cardReceiptIds.length > 0) {
     receiptInId = cardReceiptIds[0]!;

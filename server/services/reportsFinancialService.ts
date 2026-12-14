@@ -2084,7 +2084,25 @@ export async function getFinancialPosition(
         ${asOf ? sql`AND DATE(dle.occurredAt) <= ${asOf}` : sql``}
     `),
   )[0] ?? { v: "0" };
-  const feeDueNet = money(feeDueRow.v ?? 0);
+  const counterDiffDueRow = rowsOf(
+    await db.execute(sql`
+      SELECT CAST(COALESCE(SUM(CASE
+        WHEN ae.dedupeKey LIKE 'DELIVERY_FEE_ACCRUAL:COUNTER_DIFF:%' THEN ae.amount
+        WHEN ae.dedupeKey LIKE 'DELIVERY_FEE_PAID:COUNTER_DIFF:%'
+          OR ae.dedupeKey LIKE 'DELIVERY_FEE_OFFSET:COUNTER_DIFF:%' THEN -ae.amount
+        ELSE 0 END), 0) AS CHAR) AS v
+      FROM accountingEntries ae
+      WHERE ae.entryType = 'DELIVERY_FEE'
+        AND ae.dedupeKey LIKE 'DELIVERY_FEE_%:COUNTER_DIFF:%'
+        ${bId ? sql`AND ae.branchId = ${bId}` : sql``}
+        ${asOf ? sql`AND ae.entryDate <= ${asOf}` : sql``}
+    `),
+  )[0] ?? { v: "0" };
+  const rawCounterDiffDue = money(counterDiffDueRow.v ?? 0);
+  const counterDiffDueNet = rawCounterDiffDue.gt(0)
+    ? rawCounterDiffDue
+    : money(0);
+  const feeDueNet = money(feeDueRow.v ?? 0).plus(counterDiffDueNet);
   const deliveryFeeDueLiability = feeDueNet.gt(0) ? feeDueNet : money(0);
 
   // OFF has no persisted journal roles. Reconstruct only the explicit new writer

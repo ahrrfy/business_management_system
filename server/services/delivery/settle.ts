@@ -360,6 +360,10 @@ export async function settleDeliveryBalance(
       description: input.notes ?? `تسوية عهدة جهة توصيل #${input.partyId}`,
       lockedCardAttempts,
       actor,
+      deliveryCollection: {
+        kind: "BALANCE_SETTLE",
+        partyId: input.partyId,
+      },
     });
     const receiptId = cashReceiptId ?? cardReceiptIds[0]!;
     const receiptIds = [

@@ -781,19 +781,37 @@ export async function correctSaleInTx(
         )
         .plus(unboundExtraPaidNet),
     );
+    const requestedNewServicesTotal = round2(
+      (input.extraCharges ?? []).reduce(
+        (sum, svc) => sum.plus(Decimal.max(0, money(svc.amount ?? "0"))),
+        money(0),
+      ),
+    );
+    const totalUnpaidWithNewServices = round2(
+      unpaidChargesTotal.plus(requestedNewServicesTotal),
+    );
+    const totalChargesWithNewServices = round2(
+      chargesTotalNet.plus(requestedNewServicesTotal),
+    );
+    const newServiceUnpaidExposure = round2(
+      (customerChanged ? unpaidChargesTotal : money(0)).plus(
+        requestedNewServicesTotal,
+      ),
+    );
     if (
-      customerChanged &&
-      unpaidChargesTotal.gt(0) &&
       targetCustomerId == null &&
-      !deliveryAmendment &&
-      inv.paymentMode !== "COD"
+      (requestedNewServicesTotal.gt(0) ||
+        (customerChanged &&
+          unpaidChargesTotal.gt(0) &&
+          !deliveryAmendment &&
+          inv.paymentMode !== "COD"))
     ) {
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: appErrorMessage({
-          what: "تعذّر تغيير عميل الفاتورة إلى زبون عابر",
-          why: `توجد أجور إضافية غير مدفوعة بقيمة ${unpaidChargesTotal.toFixed(2)} د.ع على الفاتورة ولا يوجد توصيل أو تحصيل عند الاستلام`,
-          doThis: "أبقِ العميل محدداً أو حصّل الأجور الإضافية قبل تحويل الفاتورة إلى زبون عابر",
+          what: "تعذّر تقييد أجور إضافية غير مدفوعة على زبون عابر",
+          why: `توجد أجور إضافية غير مدفوعة بقيمة ${totalUnpaidWithNewServices.toFixed(2)} د.ع على الفاتورة ولا يوجد عميل مسجّل أو توصيل نشط`,
+          doThis: "أبقِ العميل محدداً أو حصّل الأجور الإضافية قبل إتمام التصحيح",
         }),
       });
     }
@@ -1016,14 +1034,17 @@ export async function correctSaleInTx(
       ...(deliveryAmendment
         ? { codDispatchPending: true, paymentMode: "COD" as const }
         : inv.paymentMode === "COD"
-          ? { receptionDeferredAuthorized: true, paymentMode: "COD" as const }
+          ? {
+              receptionDeferredAuthorized: !requestedNewServicesTotal.gt(0),
+              paymentMode: "COD" as const,
+            }
           : {}),
       extraChargeExposure:
-        unpaidChargesTotal.gt(0) || chargesTotalNet.gt(0)
+        totalUnpaidWithNewServices.gt(0) || totalChargesWithNewServices.gt(0)
           ? {
-              totalUnpaid: toDbMoney(unpaidChargesTotal),
-              newServiceUnpaid: customerChanged ? toDbMoney(unpaidChargesTotal) : "0.00",
-              totalCharges: toDbMoney(chargesTotalNet),
+              totalUnpaid: toDbMoney(totalUnpaidWithNewServices),
+              newServiceUnpaid: toDbMoney(newServiceUnpaidExposure),
+              totalCharges: toDbMoney(totalChargesWithNewServices),
               totalPaidUpfront: toDbMoney(chargesPaidNet),
             }
           : null,
@@ -1097,17 +1118,31 @@ export async function correctSaleInTx(
     const totalAddAmt = round2(
       additionalLegs.reduce((sum, leg) => sum.plus(money(leg.amount)), money(0)),
     );
-    if (currentOperationalAuthority && targetCustomerId != null && !deliveryAmendment) {
-      const originalOutstanding = Decimal.max(0, money(inv.total).minus(originalPaid));
-      const transferredExtraCredit = customerChanged ? unpaidChargesTotal : money(0);
-      const replacementOutstanding = Decimal.max(
-        0,
-        newTotal.minus(carriedSum).minus(totalAddAmt),
-      ).plus(transferredExtraCredit);
+    if (
+      currentOperationalAuthority &&
+      targetCustomerId != null &&
+      (!deliveryAmendment || requestedNewServicesTotal.gt(0))
+    ) {
+      const originalOutstanding = deliveryAmendment
+        ? money(0)
+        : Decimal.max(0, money(inv.total).minus(originalPaid));
+      const transferredExtraCredit = deliveryAmendment
+        ? requestedNewServicesTotal
+        : newServiceUnpaidExposure;
+      const goodsReplacementOutstanding = deliveryAmendment
+        ? money(0)
+        : Decimal.max(0, newTotal.minus(carriedSum).minus(totalAddAmt));
+      const replacementOutstanding = goodsReplacementOutstanding.plus(
+        transferredExtraCredit,
+      );
       const creditCap = currentOperationalAuthority.caps.maxCreditSaleLimitIqd;
       // Reducing an existing debt is allowed. New credit must fit today's cashier
       // authority even though the carried receipt used the preCollected path.
-      if (replacementOutstanding.gt(originalOutstanding) && creditCap != null && replacementOutstanding.gt(money(creditCap))) {
+      if (
+        replacementOutstanding.gt(originalOutstanding) &&
+        creditCap != null &&
+        replacementOutstanding.gt(money(creditCap))
+      ) {
         throw new OperationalApprovalRequiredError({
           result: "APPROVAL_REQUIRED",
           reason: `ذمة الفاتورة بعد التعديل ${replacementOutstanding.toFixed(2)} د.ع تتجاوز سقف البيع الآجل ${money(creditCap).toFixed(2)} د.ع`,

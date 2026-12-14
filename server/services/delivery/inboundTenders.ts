@@ -231,6 +231,9 @@ export async function insertAndConsumeCardReceiptsTx(
     actor: DeliveryTxActor;
     partyType?: "OTHER" | "CUSTOMER";
     partyId?: number | null;
+    deliveryCollection?:
+      | { kind: "REMITTANCE"; partyId: number; remittanceId: number }
+      | { kind: "BALANCE_SETTLE"; partyId: number };
   },
 ): Promise<number[]> {
   const receiptIds: number[] = [];
@@ -259,6 +262,9 @@ export async function insertAndConsumeCardReceiptsTx(
       internalNote: JSON.stringify({
         externalPaymentReference: item.reference,
         externalPaymentAttemptId: item.binding.attemptId,
+        ...(params.deliveryCollection
+          ? { deliveryCollection: params.deliveryCollection }
+          : {}),
       }),
       createdBy: params.actor.userId,
     });

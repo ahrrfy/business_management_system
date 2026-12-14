@@ -16,6 +16,8 @@ import {
   digitalSaleIntents,
   accountingEntries,
   auditLogs,
+  deliveryParties,
+  deliveryRemittances,
   externalPaymentAttempts,
   invoices,
   receipts,
@@ -1208,6 +1210,8 @@ export async function bindExternalPaymentAttempt(
     ? (await tx.select({branchId:workOrders.branchId}).from(workOrders).where(eq(workOrders.id,Number(receipt.workOrderId))).limit(1))[0] : null;
   let realChargeCollection = false;
   let realDigitalCollection = false;
+  let realDeliveryCollection = false;
+  let realVoucherCollection = false;
   if (invoiceId == null && receipt && proof) {
     const [source] = await tx.select({ settlement: digitalIntentSettlements, intent: digitalSaleIntents })
       .from(digitalIntentSettlements).innerJoin(digitalSaleIntents, eq(digitalSaleIntents.id, digitalIntentSettlements.intentId))
@@ -1245,10 +1249,88 @@ export async function bindExternalPaymentAttempt(
       && declared?.allocatedAmount===allocated.toFixed(2)&&declared?.excessLiabilityAmount===excess.toFixed(2)
       && (!excess.gt(0)||entry.notes?.includes(`فائض أمانة عميل ${excess.toFixed(2)}`)===true);
     if(!realChargeCollection)realChargeCollection=await isUnifiedCheckoutChargeReceiptTx(tx,receipt);
+    if (
+      !realChargeCollection &&
+      proof &&
+      receipt.partyType === "OTHER" &&
+      money(proof.amount).eq(money(receipt.amount))
+    ) {
+      let deliveryMeta:
+        | { kind?: string; partyId?: number; remittanceId?: number | null }
+        | undefined;
+      try {
+        const parsed: unknown = JSON.parse(receipt.internalNote ?? "null");
+        if (parsed && typeof parsed === "object" && "deliveryCollection" in parsed) {
+          deliveryMeta = (parsed as { deliveryCollection?: typeof deliveryMeta })
+            .deliveryCollection;
+        }
+      } catch {
+        /* Malformed delivery metadata fails closed */
+      }
+      if (
+        deliveryMeta?.kind === "REMITTANCE" &&
+        typeof deliveryMeta.remittanceId === "number" &&
+        typeof deliveryMeta.partyId === "number"
+      ) {
+        const [rm] = await tx
+          .select({
+            id: deliveryRemittances.id,
+            branchId: deliveryRemittances.branchId,
+            partyId: deliveryRemittances.partyId,
+            remittanceNumber: deliveryRemittances.remittanceNumber,
+          })
+          .from(deliveryRemittances)
+          .where(eq(deliveryRemittances.id, deliveryMeta.remittanceId))
+          .limit(1);
+        realDeliveryCollection =
+          rm != null &&
+          Number(rm.branchId) === Number(receipt.branchId) &&
+          Number(rm.partyId) === deliveryMeta.partyId &&
+          rm.remittanceNumber === receipt.referenceNumber;
+      } else if (
+        deliveryMeta?.kind === "BALANCE_SETTLE" &&
+        typeof deliveryMeta.partyId === "number" &&
+        receipt.referenceNumber === `DLV-SETTLE-${deliveryMeta.partyId}`
+      ) {
+        const [dp] = await tx
+          .select({ id: deliveryParties.id, branchId: deliveryParties.branchId })
+          .from(deliveryParties)
+          .where(eq(deliveryParties.id, deliveryMeta.partyId))
+          .limit(1);
+        realDeliveryCollection =
+          dp != null &&
+          (dp.branchId == null || Number(dp.branchId) === Number(receipt.branchId));
+      }
+    }
+    if (
+      !realChargeCollection &&
+      !realDeliveryCollection &&
+      proof &&
+      receipt.voucherNumber != null &&
+      money(proof.amount).eq(money(receipt.amount))
+    ) {
+      const [vEntry] = await tx
+        .select({
+          branchId: accountingEntries.branchId,
+          amount: accountingEntries.amount,
+        })
+        .from(accountingEntries)
+        .where(
+          and(
+            eq(accountingEntries.receiptId, receiptId),
+            eq(accountingEntries.entryType, "PAYMENT_IN"),
+          ),
+        )
+        .limit(1);
+      realVoucherCollection =
+        vEntry != null &&
+        Number(vEntry.branchId) === Number(receipt.branchId) &&
+        money(vEntry.amount).eq(money(receipt.amount));
+    }
   }
   if (!receipt || !proof || receipt.direction !== "IN" || receipt.status !== "COMPLETED" || receipt.approvalStatus !== "APPROVED"
     || receipt.paymentMethod !== proof.paymentMethod || Number(receipt.branchId) !== Number(proof.branchId)
-    || (invoiceId != null ? Number(receipt.invoiceId) !== invoiceId : receipt.invoiceId != null || (!realDigitalCollection && !realChargeCollection && (!workOrder || Number(workOrder.branchId) !== Number(proof.branchId))))) {
+    || (invoiceId != null ? Number(receipt.invoiceId) !== invoiceId : receipt.invoiceId != null || (!realDigitalCollection && !realChargeCollection && !realDeliveryCollection && !realVoucherCollection && (!workOrder || Number(workOrder.branchId) !== Number(proof.branchId))))) {
     throw feeTenderError("رأس إثبات القبض يجب أن يرتبط بإيصال منفذ من نفس الفرع والوسيلة ومصدر فاتورة أو أمر شغل أو تخصيص أجور حقيقي");
   }
   const result: any = await tx

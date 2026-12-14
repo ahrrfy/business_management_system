@@ -19,7 +19,12 @@ import {
   suppliers,
 } from "../../../drizzle/schema";
 import { extractInsertId } from "../../lib/insertId";
-import { findIdempotentRefId, recordIdempotencyKey } from "../idempotency";
+import {
+  checkIdempotency,
+  findIdempotentRefId,
+  idempotencyHash,
+  recordIdempotencyKey,
+} from "../idempotency";
 import {
   adjustCustomerBalance,
   adjustDeliveryBalance,
@@ -605,6 +610,21 @@ export async function createVoucherTx(
   // المفتاح immutable حتى بعد الرفض/العكس: إعادة الإصدار تحتاج مفتاحاً جديداً صريحاً. حذف المفتاح
   // القديم كان يسمح لمحاولة شبكة متأخرة بإحياء السند الميت وإعادة تحريك النقد/الذمة.
   if (input.clientRequestId) {
+    const existingSplitConflict = await findIdempotentRefId(
+      tx,
+      "voucher.create.split",
+      input.clientRequestId,
+    );
+    if (existingSplitConflict != null) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعارض مفتاح عدم التكرار مع سند مقسّم سابق",
+          why: "مفتاح الطلب استُخدم سابقاً لإنشاء سند قبض مقسّم ولا يمكن إعادة استخدامه لسند فردي مختلف",
+          doThis: "حدّث الشاشة لتوليد مفتاح طلب جديد قبل حفظ السند",
+        }),
+      });
+    }
     const existingRefId = await findIdempotentRefId(tx, "voucher.create", input.clientRequestId);
     if (existingRefId != null) {
       const r = (
@@ -1744,18 +1764,62 @@ export async function createVoucher(
       })));
 
   if (splitLegs) {
+    const splitTotalStr = splitLegs
+      .reduce((acc, l) => acc.plus(money(l.amount)), money(0))
+      .toFixed(2);
+    const splitEnvelopeHash = idempotencyHash({
+      branchId: Number(input.branchId),
+      voucherType: input.voucherType,
+      partyType: input.partyType ?? null,
+      partyId: input.partyId ?? null,
+      invoiceId: input.invoiceId ?? null,
+      voucherCategoryId: input.voucherCategoryId ?? null,
+      description: input.description?.trim() ?? null,
+      totalAmount: splitTotalStr,
+      legs: splitLegs.map((l) => ({
+        method: l.method,
+        amount: toDbMoney(money(l.amount)),
+        attemptId: l.externalPaymentAttemptId ?? null,
+        deviceId: l.externalPaymentDeviceId ?? null,
+        referenceNumber: l.referenceNumber?.trim() || null,
+        cardLastFour: l.cardLastFour?.trim() || null,
+      })),
+    });
     return withMysqlDeadlockRetry(() =>
       withSupplierBookVoucherTx(needsSupplierBookGate, async (tx) => {
+        let splitEnvelopeReplay: number | null = null;
+        if (input.clientRequestId) {
+          const singleConflict = await findIdempotentRefId(
+            tx,
+            "voucher.create",
+            input.clientRequestId,
+          );
+          if (singleConflict != null) {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: appErrorMessage({
+                what: "تعارض مفتاح عدم التكرار مع سند فردي سابق",
+                why: "مفتاح الطلب استُخدم سابقاً لسند فردي ولا يمكن إعادة إرساله كسند مقسّم",
+                doThis: "حدّث الشاشة لتوليد مفتاح طلب جديد قبل حفظ السند المقسّم",
+              }),
+            });
+          }
+          splitEnvelopeReplay = await checkIdempotency(
+            tx,
+            "voucher.create.split",
+            input.clientRequestId,
+            splitEnvelopeHash,
+          );
+        }
         const legResults: VoucherResult[] = [];
         for (let idx = 0; idx < splitLegs.length; idx++) {
           const leg = splitLegs[idx]!;
-          const legReqId =
-            idx === 0
-              ? input.clientRequestId
-              : `${input.clientRequestId}:leg:${idx}`;
-          const existingLegRefId = legReqId
-            ? await findIdempotentRefId(tx, "voucher.create", legReqId)
-            : null;
+          const legReqId = `${input.clientRequestId}:leg:${idx}`;
+          const existingLegRefId = await findIdempotentRefId(
+            tx,
+            "voucher.create",
+            legReqId,
+          );
           let resolvedRef = leg.referenceNumber?.trim() || input.referenceNumber?.trim() || null;
           let lockedChannel: "POS" | "PRINT_POS" | "SALES_COLLECTION" | null = null;
           if (leg.method !== "CASH" && leg.externalPaymentAttemptId != null) {
@@ -1838,6 +1902,15 @@ export async function createVoucher(
         }
         const first = legResults[0]!;
         const last = legResults[legResults.length - 1]!;
+        if (input.clientRequestId && splitEnvelopeReplay == null) {
+          await recordIdempotencyKey(
+            tx,
+            "voucher.create.split",
+            input.clientRequestId,
+            first.receiptId,
+            splitEnvelopeHash,
+          );
+        }
         return {
           ...first,
           receiptIds: legResults.map((r) => r.receiptId),

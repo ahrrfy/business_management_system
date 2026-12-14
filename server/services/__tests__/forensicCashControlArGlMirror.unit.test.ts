@@ -1450,8 +1450,8 @@ describe("Forensic Cash Control, Shifts/Treasury, AR/GL Mirror, Profitability & 
       expect(restoredCharges[0]).toEqual({ paidAmount: "10000.00", version: 3 });
 
       const voucherCreateSrc = readRepoFile("server/services/voucher/create.ts");
-      expect(voucherCreateSrc).toContain(
-        'findIdempotentRefId(tx, "voucher.create", legReqId)',
+      expect(voucherCreateSrc).toMatch(
+        /findIdempotentRefId\(\s*tx,\s*"voucher\.create",\s*legReqId/,
       );
       expect(voucherCreateSrc).toContain("consumeExternalReceiptAllocationsTx");
       expect(voucherCreateSrc).toContain("resolvedInternalNote");

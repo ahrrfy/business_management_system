@@ -992,6 +992,181 @@ describe("Forensic Sales Lifecycle, Reception, Offline & 14-Surface Split-Tender
         "recordReturnTripPhysicalReceiptIfNeededTx",
       );
       expect(deliveryReturnsSrc).toContain("eventType: PHYSICAL_RETURN_RECEIVED");
+
+      // Round-3 Codex review guards:
+      // 1) posExternalPayment.bindExternalPaymentAttempt supports validated REMITTANCE, BALANCE_SETTLE, and standalone voucher receipts
+      const posExtSrc = readRepoFile("server/services/posExternalPayment.ts");
+      expect(posExtSrc).toContain("realDeliveryCollection");
+      expect(posExtSrc).toContain("realVoucherCollection");
+
+      // 2) voucher/create.ts enforces splitEnvelopeHash ("voucher.create.split") & cross-shape conflict guard
+      const voucherCreateSrc = readRepoFile("server/services/voucher/create.ts");
+      expect(voucherCreateSrc).toContain('"voucher.create.split"');
+      expect(voucherCreateSrc).toContain("splitEnvelopeHash");
+
+      // 3) delivery/remittance.ts rejects overpayAmount > tenderPlan.grandTotal
+      const remitSrc = readRepoFile("server/services/delivery/remittance.ts");
+      expect(remitSrc).toContain("overpayAmount.gt(tenderPlan.grandTotal)");
+
+      // 4) delivery/fees.ts & reportsFinancialService.ts split COUNTER held vs shop-absorbed COUNTER_DIFF fee portions
+      const feesSrc = readRepoFile("server/services/delivery/fees.ts");
+      expect(feesSrc).toContain("counterHeldPortion");
+      expect(feesSrc).toContain("counterShopPortion");
+      const finPosSrc = readRepoFile("server/services/reportsFinancialService.ts");
+      expect(finPosSrc).toContain("DELIVERY_FEE_ACCRUAL:COUNTER_DIFF:%");
+
+      // 5) sale/correct.ts folds requestedNewServicesTotal into extraChargeExposure & cashier operational credit cap
+      const correctSaleSrc = readRepoFile("server/services/sale/correct.ts");
+      expect(correctSaleSrc).toContain("requestedNewServicesTotal");
+      expect(correctSaleSrc).toContain("newServiceUnpaidExposure");
+    });
+
+    it("executes real bindExternalPaymentAttempt for REMITTANCE and BALANCE_SETTLE delivery CARD receipts and rejects unlinked OTHER receipts", async () => {
+      const { bindExternalPaymentAttempt } = await import("../posExternalPayment");
+
+      const makeBindTx = (opts: {
+        receipt: Record<string, unknown>;
+        proof: Record<string, unknown>;
+        remittance?: Record<string, unknown> | null;
+        party?: Record<string, unknown> | null;
+      }) => {
+        const makeChain = (rows: unknown[]) => {
+          const chain: Record<string, unknown> = {
+            from: (tbl: unknown) => {
+              const name =
+                typeof tbl === "object" && tbl != null
+                  ? getTableName(tbl as Table)
+                  : "";
+              let tableRows = rows;
+              if (name === "receipts") tableRows = [opts.receipt];
+              else if (name === "externalPaymentAttempts") tableRows = [opts.proof];
+              else if (name === "deliveryRemittances")
+                tableRows = opts.remittance ? [opts.remittance] : [];
+              else if (name === "deliveryParties")
+                tableRows = opts.party ? [opts.party] : [];
+              else tableRows = [];
+              return makeChain(tableRows);
+            },
+            innerJoin: () => chain,
+            where: () => chain,
+            orderBy: () => chain,
+            for: () => chain,
+            limit: () => chain,
+            then: (
+              onFulfilled: (r: unknown[]) => unknown,
+              onRejected?: (e: unknown) => unknown,
+            ) => Promise.resolve(rows).then(onFulfilled, onRejected),
+          };
+          return chain;
+        };
+        return {
+          select: vi.fn(() => makeChain([])),
+          update: vi.fn(() => ({
+            set: () => ({
+              where: async () => [{ affectedRows: 1 }],
+            }),
+          })),
+        };
+      };
+
+      const baseProof = {
+        id: 77,
+        branchId: 1,
+        paymentMethod: "CARD",
+        amount: "25000.00",
+        state: "CONFIRMED",
+      };
+
+      // 1) Valid REMITTANCE card receipt succeeds
+      const txRemit = makeBindTx({
+        receipt: {
+          id: 301,
+          branchId: 1,
+          invoiceId: null,
+          workOrderId: null,
+          voucherNumber: null,
+          direction: "IN",
+          status: "COMPLETED",
+          approvalStatus: "APPROVED",
+          paymentMethod: "CARD",
+          partyType: "OTHER",
+          amount: "25000.00",
+          referenceNumber: "RMT-2026-0001",
+          internalNote: JSON.stringify({
+            externalPaymentReference: "POS-REF-77",
+            externalPaymentAttemptId: 77,
+            deliveryCollection: {
+              kind: "REMITTANCE",
+              partyId: 10,
+              remittanceId: 500,
+            },
+          }),
+        },
+        proof: baseProof,
+        remittance: {
+          id: 500,
+          branchId: 1,
+          partyId: 10,
+          remittanceNumber: "RMT-2026-0001",
+        },
+      });
+      await expect(
+        bindExternalPaymentAttempt(txRemit as never, 77, null, 301),
+      ).resolves.toBeUndefined();
+
+      // 2) Valid BALANCE_SETTLE card receipt succeeds
+      const txSettle = makeBindTx({
+        receipt: {
+          id: 302,
+          branchId: 1,
+          invoiceId: null,
+          workOrderId: null,
+          voucherNumber: null,
+          direction: "IN",
+          status: "COMPLETED",
+          approvalStatus: "APPROVED",
+          paymentMethod: "CARD",
+          partyType: "OTHER",
+          amount: "25000.00",
+          referenceNumber: "DLV-SETTLE-10",
+          internalNote: JSON.stringify({
+            externalPaymentReference: "POS-REF-77",
+            externalPaymentAttemptId: 77,
+            deliveryCollection: {
+              kind: "BALANCE_SETTLE",
+              partyId: 10,
+            },
+          }),
+        },
+        proof: baseProof,
+        party: { id: 10, branchId: 1 },
+      });
+      await expect(
+        bindExternalPaymentAttempt(txSettle as never, 77, null, 302),
+      ).resolves.toBeUndefined();
+
+      // 3) Unlinked OTHER receipt without validated deliveryCollection fails closed
+      const txOrphan = makeBindTx({
+        receipt: {
+          id: 303,
+          branchId: 1,
+          invoiceId: null,
+          workOrderId: null,
+          voucherNumber: null,
+          direction: "IN",
+          status: "COMPLETED",
+          approvalStatus: "APPROVED",
+          paymentMethod: "CARD",
+          partyType: "OTHER",
+          amount: "25000.00",
+          referenceNumber: "ORPHAN-1",
+          internalNote: null,
+        },
+        proof: baseProof,
+      });
+      await expect(
+        bindExternalPaymentAttempt(txOrphan as never, 77, null, 303),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
     });
   });
 });
