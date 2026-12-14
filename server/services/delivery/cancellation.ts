@@ -627,16 +627,12 @@ export async function cancelDeliveryAssignmentInTx(
             });
           }
 
-          if (inv.customerId != null) {
-            const balanceDelta =
-              inv.paymentMode === "CREDIT" ? heldNet : excessCredit;
-            if (balanceDelta.gt(0)) {
-              await adjustCustomerBalance(
-                tx,
-                Number(inv.customerId),
-                balanceDelta.neg(),
-              );
-            }
+          if (inv.customerId != null && heldNet.gt(0)) {
+            await adjustCustomerBalance(
+              tx,
+              Number(inv.customerId),
+              heldNet.neg(),
+            );
           }
 
           if (method === "CASH" && bucket != null) {

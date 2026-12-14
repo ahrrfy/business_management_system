@@ -32,6 +32,7 @@ import { assertCreditLimit } from "../../lib/credit";
 import { withTx, type Actor } from "../tx";
 import { money, toDbMoney } from "../money";
 import { logAuditTx } from "../auditService";
+import { findIdempotentRefId } from "../idempotency";
 import { reserveExternalRefundConfirmationTx } from "../externalRefundConfirmation";
 import { assertOperationAuthorityTx, loadOperationUserTx } from "../authorization/operationAuthority";
 import { loadCurrentOperationalAuthorityTx } from "../authorization/currentOperationalAuthority";
@@ -1619,6 +1620,17 @@ export function collectFulfillmentCharges(
       await assertChargeOperationTx(tx, actor, "collect");
       assertFulfillmentBranch(actor, input.branchId);
       if (!input.tenders || input.tenders.length <= 1) {
+        if (
+          (await findIdempotentRefId(
+            tx,
+            `charge.collect.split.${input.branchId}`,
+            input.clientRequestId,
+          )) != null
+        ) {
+          throw fulfillmentError(
+            "مفتاح الطلب مستخدم مسبقاً لقبض أجر مقسّم ولا يقبل إعادة إرسال فردية",
+          );
+        }
         const singleLeg = input.tenders?.[0];
         return collectFulfillmentChargesSingleLegInTx(
           tx,
@@ -1632,6 +1644,19 @@ export function collectFulfillmentCharges(
           actor,
         );
       }
+      if (
+        (await findIdempotentRefId(
+          tx,
+          `charge.collect.${input.branchId}`,
+          input.clientRequestId,
+        )) != null
+      ) {
+        throw fulfillmentError(
+          "مفتاح الطلب مستخدم مسبقاً لقبض أجر فردي ولا يقبل إعادة إرسال مقسّمة",
+        );
+      }
+      const splitCtx = context("collect.split", input, actor, input.branchId);
+      const splitReplay = await findFulfillmentReplayTx(tx, splitCtx);
       const totalAllocated = input.allocations.reduce(
         (sum, a) => sum.plus(positive(a.amount)),
         zero(),
@@ -1671,10 +1696,7 @@ export function collectFulfillmentCharges(
         if (legAllocations.length === 0) {
           throw fulfillmentError("أحد أشطر الدفع المقسّم لا يقابله تخصيص متبقٍ على الأجر");
         }
-        const legKey =
-          idx === 0
-            ? input.clientRequestId
-            : `${input.clientRequestId}:leg-${idx}`;
+        const legKey = `${input.clientRequestId}:leg-${idx}`;
         const legRes = await collectFulfillmentChargesSingleLegInTx(
           tx,
           {
@@ -1689,10 +1711,13 @@ export function collectFulfillmentCharges(
         receiptIds.push(legRes.receiptId);
         if (!legRes.replayed) allReplayed = false;
       }
+      if (!splitReplay) {
+        await recordFulfillmentMutationTx(tx, splitCtx, receiptIds[0]!);
+      }
       return {
         receiptId: receiptIds[0]!,
         receiptIds,
-        replayed: allReplayed,
+        replayed: Boolean(splitReplay) || allReplayed,
       };
     }),
   );

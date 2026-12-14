@@ -459,16 +459,32 @@ export async function initiateExternalPaymentAttempt(input: ExternalPaymentAttem
           )[0];
           if (!linkedIntent) {
             const nextAmount = toDbMoney(amount);
+            const amountUnchanged = money(existing.amount).eq(amount);
+            const isIndependentApproval =
+              verificationPolicyOf(existing) === "INDEPENDENT_APPROVAL";
+            const approvalPatch = amountUnchanged
+              ? {}
+              : isIndependentApproval
+                ? {
+                    state: "INITIATED" as const,
+                    confirmedAt: null,
+                    confirmedBy: null,
+                  }
+                : existing.state === "CONFIRMED"
+                  ? { confirmedAt: new Date(), confirmedBy: actor.userId }
+                  : {};
             await tx
               .update(externalPaymentAttempts)
               .set({
                 amount: nextAmount,
-                ...(existing.state === "CONFIRMED"
-                  ? { confirmedAt: new Date(), confirmedBy: actor.userId }
-                  : {}),
+                ...approvalPatch,
               })
               .where(eq(externalPaymentAttempts.id, existing.id));
-            return publicAttempt({ ...existing, amount: nextAmount });
+            return publicAttempt({
+              ...existing,
+              amount: nextAmount,
+              ...approvalPatch,
+            });
           }
         }
         throw new TRPCError({ code: "CONFLICT", message: appErrorMessage({
@@ -507,20 +523,33 @@ export async function initiateExternalPaymentAttempt(input: ExternalPaymentAttem
           )[0];
           if (!linkedIntent) {
             const nextAmount = toDbMoney(amount);
+            const amountUnchanged = money(byReference.amount).eq(amount);
+            const isIndependentApproval =
+              verificationPolicyOf(byReference) === "INDEPENDENT_APPROVAL";
+            const approvalPatch = amountUnchanged
+              ? {}
+              : isIndependentApproval
+                ? {
+                    state: "INITIATED" as const,
+                    confirmedAt: null,
+                    confirmedBy: null,
+                  }
+                : byReference.state === "CONFIRMED"
+                  ? { confirmedAt: new Date(), confirmedBy: actor.userId }
+                  : {};
             await tx
               .update(externalPaymentAttempts)
               .set({
                 amount: nextAmount,
                 requestId,
-                ...(byReference.state === "CONFIRMED"
-                  ? { confirmedAt: new Date(), confirmedBy: actor.userId }
-                  : {}),
+                ...approvalPatch,
               })
               .where(eq(externalPaymentAttempts.id, byReference.id));
             return publicAttempt({
               ...byReference,
               amount: nextAmount,
               requestId,
+              ...approvalPatch,
             });
           }
         }

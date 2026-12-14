@@ -947,12 +947,14 @@ describe("Forensic Sales Lifecycle, Reception, Offline & 14-Surface Split-Tender
         "server/services/fulfillment/charges.ts",
       );
       expect(chargesServiceSrc).toContain("input.tenders.length");
+      expect(chargesServiceSrc).toContain('context("collect.split"');
       expect(chargesServiceSrc).toContain("receiptIds");
       const chargesUiSrc = readRepoFile(
         "client/src/components/fulfillment/ChargesWorkspace.tsx",
       );
       expect(chargesUiSrc).toContain("tenders: mappedTenders");
-      expect(chargesUiSrc).toContain("finally {");
+      expect(chargesUiSrc).toContain("await execute({");
+      expect(chargesUiSrc).toContain("persistedLegs");
 
       const collectDialogSrc = readRepoFile(
         "client/src/components/delivery/CollectConsignmentDialog.tsx",
