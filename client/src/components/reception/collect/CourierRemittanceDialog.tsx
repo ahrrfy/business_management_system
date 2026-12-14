@@ -29,6 +29,7 @@ export interface CourierRemittanceDialogProps {
   remitPending: boolean;
   hasPendingRemittance: boolean;
   tender?: InboundTenderSelection;
+  tenderSessionKey?: string;
   onTenderChange?: (next: InboundTenderSelection) => void;
   allowCashRounding?: boolean;
   onAllowCashRoundingChange?: (next: boolean) => void;
@@ -53,6 +54,7 @@ export function CourierRemittanceDialog({
   remitPending,
   hasPendingRemittance,
   tender = DEFAULT_CASH_TENDER,
+  tenderSessionKey,
   onTenderChange,
   allowCashRounding = false,
   onAllowCashRoundingChange,
@@ -145,7 +147,7 @@ export function CourierRemittanceDialog({
                 {onTenderChange && netExpected.gt(0) && (
                   <DeliveryInboundTenderPicker
                     branchId={branchId}
-                    sessionKey={`remit:${selectedPartyId ?? 0}`}
+                    sessionKey={tenderSessionKey ?? `remit:${selectedPartyId ?? 0}`}
                     due={netExpected.toFixed(2)}
                     disabled={remitPending || hasPendingRemittance}
                     value={tender}

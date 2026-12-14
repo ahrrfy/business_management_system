@@ -167,7 +167,7 @@ export default function ReceptionHandoverPage() {
   const confirmExternal = trpc.reception.confirmExternalPayment.useMutation();
   const effectiveBranchForSplit = shift?.branchId ?? branchId ?? null;
   const splitTender = useSplitTender({ branchId: effectiveBranchForSplit, ownerId: me.data?.id, sessionKey: scanned ? `handover:${scanned.kind ?? "wo"}:${scanned.id}` : "handover:idle", channel: "SALES_COLLECTION", station: "RECEPTION", canConfirm: true, disabled: !scanned || !effectiveBranchForSplit });
-  const resetPaymentFields = useCallback(() => { setMethod("CASH"); setReference(""); setExternalAttempt(null); splitTender.reset(); }, []);
+  const resetPaymentFields = useCallback((committed = false) => { setMethod("CASH"); setReference(""); setExternalAttempt(null); splitTender.reset(committed); }, []);
 
   // ─── مسح الباركود ────────────────────────────────────────────────────────
 
@@ -387,7 +387,7 @@ export default function ReceptionHandoverPage() {
           ? siblingOrders.filter((s) => s.id !== deliveredWorkOrderId)
           : siblingOrders;
       setSiblingOrders(nextSiblings);
-      resetPaymentFields();
+      resetPaymentFields(true);
       void utils.workOrders.invalidate();
       void shiftQ.refetch();
 

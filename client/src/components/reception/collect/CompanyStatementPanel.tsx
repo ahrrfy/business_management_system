@@ -61,6 +61,7 @@ export interface CompanyStatementPanelProps {
   statementSelectedCodTotal: Decimal;
   statementNetExpected: Decimal;
   statementTender?: InboundTenderSelection;
+  tenderSessionKey?: string;
   onStatementTenderChange?: (next: InboundTenderSelection) => void;
   releaseStatementGroupKeys: (
     rowsToRelease: ReadonlyArray<{ id: number; shipmentLeaderConsignmentId?: number | null }>,
@@ -276,7 +277,7 @@ export function CompanyStatementPanel(p: CompanyStatementPanelProps) {
           {p.onStatementTenderChange && p.statementNetExpected.gt(0) && p.branchId != null && p.branchId > 0 && (
             <DeliveryInboundTenderPicker
               branchId={p.branchId}
-              sessionKey={`stmt:${p.selectedPartyId}`}
+              sessionKey={p.tenderSessionKey ?? `stmt:${p.selectedPartyId}`}
               due={p.statementNetExpected.toFixed(2)}
               disabled={statementBusy}
               value={tender}

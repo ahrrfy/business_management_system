@@ -44,6 +44,8 @@ export interface UseCollectMutationsParams {
     SetStateAction<{ partyId: number; ids: number[]; groupKey: string } | null>
   >;
   setStatementQueueIds: Dispatch<SetStateAction<number[]>>;
+  onRemittanceCommitted?: () => void;
+  onCompanyStatementCommitted?: () => void;
   refetchAll: () => void;
 }
 
@@ -150,6 +152,7 @@ export function useCollectMutations(p: UseCollectMutationsParams) {
       p.setPendingRemittance(null);
       p.acceptedGroups.current.clear();
       p.remittanceRetry.current = null;
+      p.onRemittanceCommitted?.();
       p.refetchAll();
       void utils.delivery.invalidate();
     },
@@ -175,8 +178,12 @@ export function useCollectMutations(p: UseCollectMutationsParams) {
           remittanceNumber: r.remittanceNumber,
           deliveriesConfirmed: r.deliveriesConfirmed,
           collectedTotal: r.collectedTotal,
-          deductionsTotal: (r as { feesTotal?: string }).feesTotal ?? context?.deductionsTotal,
+          feesTotal: r.feesTotal,
+          deductionsTotal: r.feesTotal ?? context?.deductionsTotal,
           netRemitted: r.netRemitted,
+          cashRemitted: r.cashRemitted,
+          cardRemitted: r.cardRemitted,
+          paymentMethod: r.paymentMethod,
           statementConsignmentCount: context?.statementConsignmentCount,
           notes: context?.notes,
         },
@@ -200,6 +207,7 @@ export function useCollectMutations(p: UseCollectMutationsParams) {
       p.setStatementQueueIds([]);
       p.setPendingStatement(null);
       p.statementRetry.current = null;
+      p.onCompanyStatementCommitted?.();
       p.refetchAll();
       void utils.delivery.invalidate();
     },

@@ -191,6 +191,7 @@ export function ReceptionCollectSection(props: ReceptionCollectSectionProps) {
                   statementSelectedCodTotal={m.statementSelectedCodTotal}
                   statementNetExpected={m.statementNetExpected}
                   statementTender={m.statementTender}
+                  tenderSessionKey={`stmt:${m.selectedPartyId ?? 0}:${m.statementSessionNonce}`}
                   onStatementTenderChange={m.setStatementTender}
                   releaseStatementGroupKeys={m.releaseStatementGroupKeys}
                   onSubmitStatement={m.handleCompanyStatementCollect}
@@ -236,6 +237,7 @@ export function ReceptionCollectSection(props: ReceptionCollectSectionProps) {
                     remitPending={m.remitMut.isPending}
                     hasPendingRemittance={m.pendingRemittance != null}
                     tender={m.remittanceTender}
+                    tenderSessionKey={`remit:${m.selectedPartyId ?? 0}:${m.remitSessionNonce}`}
                     onTenderChange={m.setRemittanceTender}
                     allowCashRounding={m.allowCashRounding}
                     onAllowCashRoundingChange={m.setAllowCashRounding}

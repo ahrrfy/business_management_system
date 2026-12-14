@@ -498,8 +498,12 @@ export function CollectConsignmentDialog({
               deliveriesConfirmed: res.deliveriesConfirmed,
               statementConsignmentCount: submitted.payload.lines.length,
               collectedTotal: res.collectedTotal,
-              deductionsTotal: (res as { feesTotal?: string }).feesTotal ?? submitted.payload.deductionsTotal ?? "0",
+              feesTotal: res.feesTotal,
+              deductionsTotal: res.feesTotal ?? submitted.payload.deductionsTotal ?? "0",
               netRemitted: res.netRemitted,
+              cashRemitted: res.cashRemitted,
+              cardRemitted: res.cardRemitted,
+              paymentMethod: res.paymentMethod,
             },
             remitWin ? { into: remitWin } : undefined,
           );
@@ -522,6 +526,7 @@ export function CollectConsignmentDialog({
         }
       }
       setSubmittedRemittance(null);
+      setTender(DEFAULT_CASH_TENDER);
       setClientRequestId(crypto.randomUUID());
       onOpenChange(false);
       onCompleted?.();
@@ -972,7 +977,7 @@ export function CollectConsignmentDialog({
               {effectiveBranchId != null && effectiveBranchId > 0 && (
                 <DeliveryInboundTenderPicker
                   branchId={effectiveBranchId}
-                  sessionKey={`collect-dlg:${effectivePartyId ?? 0}:${consignment?.id ?? "all"}`}
+                  sessionKey={`collect-dlg:${effectivePartyId ?? 0}:${consignment?.id ?? "all"}:${clientRequestId}`}
                   due={expectedTotalDec.toFixed(2)}
                   disabled={intentLocked}
                   value={tender}

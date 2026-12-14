@@ -1363,6 +1363,30 @@ describe("Forensic Sales Lifecycle, Reception, Offline & 14-Surface Split-Tender
       const thermalHtml = buildBrowserReceiptHtml(thermalData);
       expect(thermalHtml).toContain("15,000 د.ع");
       expect(thermalHtml).not.toContain("17,000");
+
+      const settleTabRound9Src = readRepoFile("client/src/components/delivery/DeliverySettleTab.tsx");
+      expect(settleTabRound9Src).toContain("cashRemitted: r.cashRemitted,");
+      expect(settleTabRound9Src).toContain("cardRemitted: r.cardRemitted,");
+      expect(settleTabRound9Src).toContain("paymentMethod: r.paymentMethod,");
+      expect(settleTabRound9Src).toContain("sessionKey={`settle-tab:${partyId}:${remitReqId}`}");
+
+      const collectMutSrc = readRepoFile("client/src/components/reception/collect/useCollectMutations.ts");
+      expect(collectMutSrc).toContain("cashRemitted: r.cashRemitted,");
+      expect(collectMutSrc).toContain("cardRemitted: r.cardRemitted,");
+      expect(collectMutSrc).toContain("paymentMethod: r.paymentMethod,");
+
+      const collectDlgSrc = readRepoFile("client/src/components/delivery/CollectConsignmentDialog.tsx");
+      expect(collectDlgSrc).toContain("cashRemitted: res.cashRemitted,");
+      expect(collectDlgSrc).toContain("cardRemitted: res.cardRemitted,");
+      expect(collectDlgSrc).toContain("paymentMethod: res.paymentMethod,");
+      expect(collectDlgSrc).toContain(":${clientRequestId}`");
+
+      const partyDetailSrc = readRepoFile("client/src/pages/DeliveryPartyDetail.tsx");
+      expect(partyDetailSrc).toContain("sessionKey={`party-shortfall:${party.id}:${reqId}`}");
+
+      const collectSecSrc = readRepoFile("client/src/components/reception/ReceptionCollectSection.tsx");
+      expect(collectSecSrc).toContain("tenderSessionKey={`stmt:${m.selectedPartyId ?? 0}:${m.statementSessionNonce}`}");
+      expect(collectSecSrc).toContain("tenderSessionKey={`remit:${m.selectedPartyId ?? 0}:${m.remitSessionNonce}`}");
     });
   });
 });

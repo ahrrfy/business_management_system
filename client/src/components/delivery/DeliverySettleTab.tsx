@@ -210,8 +210,12 @@ export function DeliverySettleTab() {
           deliveriesConfirmed: r.deliveriesConfirmed,
           statementConsignmentCount: snap?.count,
           collectedTotal: r.collectedTotal,
-          deductionsTotal: (r as { feesTotal?: string }).feesTotal ?? (statementDeductions ? String(statementDeductions) : "0.00"),
+          feesTotal: r.feesTotal,
+          deductionsTotal: r.feesTotal ?? (statementDeductions ? String(statementDeductions) : "0.00"),
           netRemitted: r.netRemitted,
+          cashRemitted: r.cashRemitted,
+          cardRemitted: r.cardRemitted,
+          paymentMethod: r.paymentMethod,
           notes: statementNotes.trim() || null,
         },
         snap?.win ? { into: snap.win } : undefined,
@@ -854,7 +858,7 @@ export function DeliverySettleTab() {
               {D(totals.net).gt(0) && branchId != null && branchId > 0 && (
                 <DeliveryInboundTenderPicker
                   branchId={branchId}
-                  sessionKey={`settle-tab:${partyId}`}
+                  sessionKey={`settle-tab:${partyId}:${remitReqId}`}
                   due={D(totals.net).toFixed(2)}
                   disabled={draftBusyRef.current}
                   value={settleTender}

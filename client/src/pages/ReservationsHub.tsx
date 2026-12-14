@@ -271,6 +271,7 @@ export default function ReservationsHub({ embedded = false, fixedBranchId, curre
     onSuccess: (r) => {
       notify.ok(r.idempotentReplay ? `استُردت الفاتورة ${r.invoiceNumber}` : `أُنشئت الفاتورة ${r.invoiceNumber}`);
       if (r.idempotentReplay) setDetailId(r.reservationId);
+      splitTender.reset(true);
       closeConversionDialog();
       utils.reservations.list.invalidate();
     },

@@ -424,7 +424,7 @@ function ShortfallSettlementCard({
       </div>
       <DeliveryInboundTenderPicker
         branchId={branchId}
-        sessionKey={`party-shortfall:${party.id}`}
+        sessionKey={`party-shortfall:${party.id}:${reqId}`}
         due={amtDec.gt(0) ? amtDec.toFixed(2) : "0.00"}
         disabled={settleMut.isPending}
         value={tender}

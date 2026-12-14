@@ -317,6 +317,44 @@ describe("Forensic Operational & Print Parity Suite (PR-01..PR-09, OP-01..OP-06,
     expect(cardStmtDump).toContain("المسدّد بالبطاقة (مرجع #MC-7744)");
     expect(cardStmtDump).toContain("75,000 د.ع");
 
+    // 1b) Server recordCompanyStatement scalar response (cashRemitted/cardRemitted/paymentMethod without payments[])
+    const serverCardStmt = buildCompanyStatementReceiptDoc({
+      companyName: "شركة البرق",
+      statementNumber: "STMT-2026-99",
+      remittanceNumber: "REM-99",
+      deliveriesConfirmed: 2,
+      collectedTotal: "12000.00",
+      feesTotal: "2000.00",
+      deductionsTotal: "2000.00",
+      netRemitted: "10000.00",
+      cashRemitted: "0.00",
+      cardRemitted: "10000.00",
+      paymentMethod: "CARD",
+    });
+    const serverCardStmtDump = JSON.stringify(serverCardStmt);
+    expect(serverCardStmtDump).toContain("النقد الفعلي الداخل للدرج");
+    expect(serverCardStmtDump).toContain("0 د.ع");
+    expect(serverCardStmtDump).toContain("المسدّد بالبطاقة");
+    expect(serverCardStmtDump).toContain("10,000 د.ع");
+
+    const serverSplitStmt = buildCompanyStatementReceiptDoc({
+      companyName: "شركة البرق",
+      statementNumber: "STMT-2026-100",
+      remittanceNumber: "REM-100",
+      deliveriesConfirmed: 2,
+      collectedTotal: "12000.00",
+      feesTotal: "2000.00",
+      deductionsTotal: "2000.00",
+      netRemitted: "10000.00",
+      cashRemitted: "4000.00",
+      cardRemitted: "6000.00",
+      paymentMethod: "MIXED",
+    });
+    const serverSplitStmtDump = JSON.stringify(serverSplitStmt);
+    expect(serverSplitStmtDump).toContain("4,000 د.ع");
+    expect(serverSplitStmtDump).toContain("6,000 د.ع");
+    expect(serverSplitStmtDump).toContain("مقسّم (نقدي + بطاقة)");
+
     // 2) SPLIT (CASH + CARD) remittance receipt with zero shortfall
     const splitRemit = buildRemittanceReceiptDoc("مندوب الكرخ", {
       remittanceNumber: "REM-SPLIT-01",

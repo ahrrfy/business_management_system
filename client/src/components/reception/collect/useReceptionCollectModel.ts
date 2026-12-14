@@ -62,6 +62,8 @@ export function useReceptionCollectModel(props: ReceptionCollectSectionProps) {
   const [remittanceTender, setRemittanceTender] = useState<InboundTenderSelection>(DEFAULT_CASH_TENDER);
   const [allowCashRounding, setAllowCashRounding] = useState(false);
   const [statementTender, setStatementTender] = useState<InboundTenderSelection>(DEFAULT_CASH_TENDER);
+  const [remitSessionNonce, setRemitSessionNonce] = useState(() => crypto.randomUUID());
+  const [statementSessionNonce, setStatementSessionNonce] = useState(() => crypto.randomUUID());
 
   const remittanceRetry = useRef<FinancialRetry | null>(null);
   const statementRetry = useRef<FinancialRetry | null>(null);
@@ -125,6 +127,8 @@ export function useReceptionCollectModel(props: ReceptionCollectSectionProps) {
         setRemittanceTender(DEFAULT_CASH_TENDER);
         setAllowCashRounding(false);
         setStatementTender(DEFAULT_CASH_TENDER);
+        setRemitSessionNonce(crypto.randomUUID());
+        setStatementSessionNonce(crypto.randomUUID());
       }
       setSettleMode(nextPartyType === "COMPANY" ? "company" : "courier");
     },
@@ -269,6 +273,15 @@ export function useReceptionCollectModel(props: ReceptionCollectSectionProps) {
     setStatementNumber, setAppendToStatement, setStatementDeductions, setStatementNotes,
     setSelectedStatementLines, setStatementAmounts, setClaimSnapshots, setStatementDecisions,
     setPendingCompanySelection, setStatementQueueIds,
+    onRemittanceCommitted: () => {
+      setRemittanceTender(DEFAULT_CASH_TENDER);
+      setAllowCashRounding(false);
+      setRemitSessionNonce(crypto.randomUUID());
+    },
+    onCompanyStatementCommitted: () => {
+      setStatementTender(DEFAULT_CASH_TENDER);
+      setStatementSessionNonce(crypto.randomUUID());
+    },
     refetchAll: () => {
       void legacyCandidatesQ.refetch();
       void obligationsQ.refetch();
@@ -330,6 +343,8 @@ export function useReceptionCollectModel(props: ReceptionCollectSectionProps) {
     setRemittanceTender(DEFAULT_CASH_TENDER);
     setAllowCashRounding(false);
     setStatementTender(DEFAULT_CASH_TENDER);
+    setRemitSessionNonce(crypto.randomUUID());
+    setStatementSessionNonce(crypto.randomUUID());
     remittanceRetry.current = null;
     statementRetry.current = null;
     confirmRetry.current = null;
@@ -358,7 +373,7 @@ export function useReceptionCollectModel(props: ReceptionCollectSectionProps) {
     statementSelectedRows, statementFeeBlocked, statementFeeNeedsExplicit, statementFeeMismatch,
     statementDeductionsNum, statementAutomaticFees, statementSelectedCodTotal, statementNetExpected,
     remittanceTender, setRemittanceTender, allowCashRounding, setAllowCashRounding,
-    statementTender, setStatementTender,
+    statementTender, setStatementTender, remitSessionNonce, statementSessionNonce,
     switchCollectParty, resetLookup, ...muts, ...scanner, ...actions,
   };
 }
