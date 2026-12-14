@@ -1390,6 +1390,8 @@ describe("Forensic Sales Lifecycle, Reception, Offline & 14-Surface Split-Tender
 
       expect(settleTabRound9Src).toContain("payoutFees: payoutFees.toNumber()");
       expect(settleTabRound9Src).toContain("consignmentIds: validLines.map((line) => line.consignmentId)");
+      expect(settleTabRound9Src).toContain("hasCoexistingFeePayout");
+      expect(settleTabRound9Src).toContain("clientRequestId: `${remitReqId}:fee-payout`");
       const summaryCardSrc = readRepoFile("client/src/components/delivery/DeliverySettleSummaryCard.tsx");
       expect(summaryCardSrc).toContain("أجور مستحقة للمندوب (تُصرف من الدرج)");
 

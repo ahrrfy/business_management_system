@@ -121,7 +121,9 @@ export function DeliverySettleSummaryCard({
                   ? `تسجيل كشف الشركة ${statementNumber.trim()} وتوريد الصافي`
                   : isFeePayoutOnly
                     ? `صرف أجور الشحنات المحددة (${fmt(String(totals.payoutFees))} د.ع)`
-                    : "تأكيد التسوية وتوريد الصافي"}
+                    : (totals.payoutFees ?? 0) > 0
+                      ? `تأكيد التسوية وصرف فرق الأجور (${fmt(String(totals.payoutFees))} د.ع)`
+                      : "تأكيد التسوية وتوريد الصافي"}
           </Button>
         )}
       </div>

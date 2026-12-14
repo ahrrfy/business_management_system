@@ -123,6 +123,7 @@ export function DeliverySettleTab() {
   const [statementQueueIds, setStatementQueueIds] = useState<number[]>([]);
   const [pendingStatement, setPendingStatement] = useState<RouterInputs["delivery"]["recordCompanyStatement"] | null>(null);
   const [pendingRemittance, setPendingRemittance] = useState<RouterInputs["delivery"]["recordRemittance"] | null>(null);
+  const [pendingFeePayout, setPendingFeePayout] = useState<RouterInputs["delivery"]["payPartyFees"] | null>(null);
   const [countedBreakdown, setCountedBreakdown] = useState<Record<number, number>>({});
   const [countedCash, setCountedCash] = useState(0);
   const [remitReqId, setRemitReqId] = useState(() => crypto.randomUUID());
@@ -169,6 +170,8 @@ export function DeliverySettleTab() {
   const resetAfterSettle = () => {
     setPendingStatement(null);
     setPendingRemittance(null);
+    setPendingFeePayout(null);
+    queuedFeePayoutRef.current = null;
     setRows({});
     setClaimSnapshots({});
     setStatementDecisions({});
@@ -193,6 +196,7 @@ export function DeliverySettleTab() {
   const stmtWinRef = useRef<{ win: Window | null; count: number } | null>(null);
   const remitWinRef = useRef<Window | null>(null);
   const feeWinRef = useRef<Window | null>(null);
+  const queuedFeePayoutRef = useRef<RouterInputs["delivery"]["payPartyFees"] | null>(null);
   const retWinRef = useRef<{ win: Window | null; row: OpenConsignment | undefined; consignmentId: number } | null>(null);
 
   const companyStatement = trpc.delivery.recordCompanyStatement.useMutation({
@@ -244,13 +248,26 @@ export function DeliverySettleTab() {
       );
       const pName = obligations.data?.find((p) => String(p.partyId) === partyId)?.name ?? "";
       printRemittanceReceipt(pName, r, win ? { into: win } : undefined);
+      const nextFeePayout = queuedFeePayoutRef.current;
+      queuedFeePayoutRef.current = null;
+      if (nextFeePayout) {
+        setPendingRemittance(null);
+        setPendingFeePayout(nextFeePayout);
+        payPartyFees.mutate(nextFeePayout);
+        return;
+      }
       resetAfterSettle();
     },
     onError: (e) => {
       try { remitWinRef.current?.close(); } catch { /* noop */ }
       remitWinRef.current = null;
       const status = e.data?.httpStatus;
-      if (status != null && status >= 400 && status < 500 && status !== 408 && status !== 499) setPendingRemittance(null);
+      if (status != null && status >= 400 && status < 500 && status !== 408 && status !== 499) {
+        setPendingRemittance(null);
+        queuedFeePayoutRef.current = null;
+        try { feeWinRef.current?.close(); } catch { /* noop */ }
+        feeWinRef.current = null;
+      }
       notify.err(e, "إذا انقطع الاتصال فاستخدم استعادة نتيجة التوريد بالطلب المحفوظ");
     },
   });
@@ -279,7 +296,12 @@ export function DeliverySettleTab() {
     onError: (e) => {
       try { feeWinRef.current?.close(); } catch { /* noop */ }
       feeWinRef.current = null;
-      notify.err(e);
+      const status = e.data?.httpStatus;
+      if (status != null && status >= 400 && status < 500 && status !== 408 && status !== 499 && pendingFeePayout) {
+        setPendingFeePayout(null);
+        resetAfterSettle();
+      }
+      notify.err(e, pendingFeePayout ? "التوريد مثبت؛ إذا انقطع الاتصال فاستعد صرف فرق الأجور بالطلب المحفوظ أو من زر صرف كل الأجور" : undefined);
     },
   });
 
@@ -326,6 +348,7 @@ export function DeliverySettleTab() {
     remit.isPending ||
     pendingStatement != null ||
     pendingRemittance != null ||
+    pendingFeePayout != null ||
     ret.isPending ||
     payPartyFees.isPending;
 
@@ -431,9 +454,12 @@ export function DeliverySettleTab() {
   const submit = async () => {
     if (pendingStatement && !companyStatement.isPending) { companyStatement.mutate(pendingStatement); return; }
     if (pendingRemittance && !remit.isPending) { remit.mutate(pendingRemittance); return; }
-    const isFeePayoutOnly = !statementMode && D(totals.collected).isZero() && D(totals.payoutFees).gt(0);
-    if (!(statementMode ? canRecordStatement : isFeePayoutOnly ? canPayPartyFees : canRemit)) {
-      notify.err(isFeePayoutOnly ? "صلاحية صرف أجور جهة التوصيل غير ممنوحة لحسابك" : "صلاحية تسجيل الكشف أو التوريد غير ممنوحة لحسابك");
+    if (pendingFeePayout && !payPartyFees.isPending) { payPartyFees.mutate(pendingFeePayout); return; }
+    const hasFeePayout = !statementMode && D(totals.payoutFees).gt(0);
+    const isFeePayoutOnly = hasFeePayout && D(totals.collected).isZero();
+    const hasCoexistingFeePayout = hasFeePayout && D(totals.collected).gt(0);
+    if (!(statementMode ? canRecordStatement : isFeePayoutOnly ? canPayPartyFees : hasCoexistingFeePayout ? (canRemit && canPayPartyFees) : canRemit)) {
+      notify.err(hasFeePayout && !canPayPartyFees ? "صلاحية صرف أجور جهة التوصيل غير ممنوحة لحسابك" : "صلاحية تسجيل الكشف أو التوريد غير ممنوحة لحسابك");
       return;
     }
     if (listStillLoading) {
@@ -491,12 +517,18 @@ export function DeliverySettleTab() {
       });
       if (!okFee) return;
       feeWinRef.current = preopenDocumentWindow();
-      payPartyFees.mutate({
+      const feePayload = {
         partyId: Number(partyId),
         shiftId: activeShift.id,
         consignmentIds: validLines.map((line) => line.consignmentId),
         clientRequestId: remitReqId,
-      });
+      };
+      setPendingFeePayout(feePayload);
+      payPartyFees.mutate(feePayload);
+      return;
+    }
+    if (hasCoexistingFeePayout && !activeShift?.id) {
+      notify.err("افتح وردية لصرف فرق أجور المندوب المتبقي من درج موثّق");
       return;
     }
     const hasPositiveNet = D(totals.net).gt(0);
@@ -543,6 +575,9 @@ export function DeliverySettleTab() {
       title: "تأكيد تسوية تحصيلات المندوب",
       description: [statementMode ? (appendToStatement ? `إكمال الكشف ${statementNumber} بدفعة جديدة` : `تسجيل أول دفعة للكشف ${statementNumber}`) : "توريد الشحنات المحددة",
         `عدد الفواتير المحددة: ${validLines.length}. تحصيل المندوب ${fmt(String(totals.collected))} − أجوره بالمقاصة ${fmt(String(totals.fees))} = الصافي المسلم ${fmt(effectiveCounted.toFixed(2))} د.ع.`,
+        ...(hasCoexistingFeePayout && activeShift?.id
+          ? [`وسيُصرف فرق أجور المندوب المتبقي (${fmt(String(totals.payoutFees))} د.ع) بسند صرف مستقل من درج الوردية #${activeShift.id}.`]
+          : []),
         ...validLines.map((line) => statementLineSummary(selected.find((c) => c.id === line.consignmentId)!, line.collectedAmount, statementDecisions[line.consignmentId])),
         "تبقى الشحنات غير المحددة خارج هذا التوريد."].join("\n"),
       confirmText: "تأكيد التسوية",
@@ -568,6 +603,17 @@ export function DeliverySettleTab() {
       return;
     }
     remitWinRef.current = preopenDocumentWindow();
+    if (hasCoexistingFeePayout && activeShift?.id) {
+      feeWinRef.current = preopenDocumentWindow();
+      queuedFeePayoutRef.current = {
+        partyId: Number(partyId),
+        shiftId: activeShift.id,
+        consignmentIds: validLines.map((line) => line.consignmentId),
+        clientRequestId: `${remitReqId}:fee-payout`,
+      };
+    } else {
+      queuedFeePayoutRef.current = null;
+    }
     const submitted = {
       partyId: Number(partyId),
       ...(activeShift?.id && useCashShift ? { targetShiftId: activeShift.id } : {}),
@@ -620,9 +666,9 @@ export function DeliverySettleTab() {
       />
 
       {/* ─── تسوية الجهة المختارة ─── */}
-      {(pendingStatement || pendingRemittance) && <div role="alert" className="rounded border p-3 text-sm space-y-2">
+      {(pendingStatement || pendingRemittance || pendingFeePayout) && <div role="alert" className="rounded border p-3 text-sm space-y-2">
         <p>نتيجة العملية غير مؤكدة. استعدها بإعادة إرسال الطلب الأصلي نفسه قبل إجراء تسوية أخرى.</p>
-        <Button type="button" disabled={companyStatement.isPending || remit.isPending} onClick={() => void submit()}>استعادة نتيجة التوريد</Button>
+        <Button type="button" disabled={companyStatement.isPending || remit.isPending || payPartyFees.isPending} onClick={() => void submit()}>استعادة نتيجة التوريد</Button>
       </div>}
       <div className="rounded-xl border bg-card p-4">
         <label htmlFor="delivery-settle-party" className="mb-1.5 block text-sm font-bold">اختر جهة التوصيل</label>
@@ -912,8 +958,8 @@ export function DeliverySettleTab() {
             countedCash={countedCash}
             countedBreakdown={countedBreakdown}
             onCountedChange={(c, total) => { if (draftBusyRef.current) return; setCountedBreakdown(c); setCountedCash(D(total).toNumber()); }}
-            canRemit={statementMode ? canRecordStatement && !feePreview.insufficient && !feeMismatch && !statementDeduction.gt(D(totals.collected)) : (totals.collected === 0 && totals.payoutFees > 0 ? canPayPartyFees : canRemit)}
-            isPending={remit.isPending || companyStatement.isPending || pendingStatement != null || pendingRemittance != null}
+            canRemit={statementMode ? canRecordStatement && !feePreview.insufficient && !feeMismatch && !statementDeduction.gt(D(totals.collected)) : (totals.payoutFees > 0 ? (totals.collected === 0 ? canPayPartyFees : canRemit && canPayPartyFees) : canRemit)}
+            isPending={remit.isPending || companyStatement.isPending || payPartyFees.isPending || pendingStatement != null || pendingRemittance != null || pendingFeePayout != null}
             listStillLoading={listStillLoading}
             statementMode={statementMode}
             statementNumber={statementNumber}
