@@ -538,8 +538,13 @@ export async function payLine(
                 ),
               );
             if (!attPreview) installmentConflict("محاولة الدفع الخارجي مفقودة");
-            const isInstallmentBound =
-              attPreview.providerCode === INSTALLMENT_EXTERNAL_PAYMENT_PROVIDER;
+            if (
+              attPreview.providerCode !== INSTALLMENT_EXTERNAL_PAYMENT_PROVIDER
+            ) {
+              installmentConflict(
+                "محاولة الدفع الخارجي غير مقيدة بخط الأقساط أو لم تخضع لاعتماد مستقل",
+              );
+            }
             lockedBinding = {
               branchId: state.plan.branchId,
               channel:
@@ -551,15 +556,11 @@ export async function payLine(
               amount: toDbMoney(money(leg.amount)),
               attemptId: leg.externalPaymentAttemptId,
               deviceId: leg.deviceId?.trim() || input.deviceId?.trim() || null,
-              ...(isInstallmentBound
-                ? {
-                    verificationPolicy: "INDEPENDENT_APPROVAL" as const,
-                    businessBinding: {
-                      type: "INSTALLMENT_LINE" as const,
-                      id: input.lineId,
-                    },
-                  }
-                : {}),
+              verificationPolicy: "INDEPENDENT_APPROVAL" as const,
+              businessBinding: {
+                type: "INSTALLMENT_LINE" as const,
+                id: input.lineId,
+              },
             };
             const lockedAttempt = await lockConfirmedExternalPaymentAttempt(
               tx,

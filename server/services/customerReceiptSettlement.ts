@@ -1675,6 +1675,7 @@ export async function clearCustomerCreditInterbranchTx(
     amount?: string;
     requestKey: string;
     note?: string;
+    historicalOnly?: boolean;
   },
   actor: Actor,
 ): Promise<{
@@ -1727,19 +1728,21 @@ export async function clearCustomerCreditInterbranchTx(
   }
   const balanceBefore = toDbMoney(cust.currentBalance ?? "0");
 
-  const sources = await tx
-    .select()
-    .from(settlements)
-    .where(
-      and(
-        eq(settlements.customerId, input.customerId),
-        eq(settlements.branchId, input.sourceBranchId),
-        isNull(settlements.reversalReceiptId),
-        sql`${settlements.unallocatedAmount} > 0`,
-      ),
-    )
-    .orderBy(asc(settlements.id))
-    .for("update");
+  const sources = input.historicalOnly
+    ? []
+    : await tx
+        .select()
+        .from(settlements)
+        .where(
+          and(
+            eq(settlements.customerId, input.customerId),
+            eq(settlements.branchId, input.sourceBranchId),
+            isNull(settlements.reversalReceiptId),
+            sql`${settlements.unallocatedAmount} > 0`,
+          ),
+        )
+        .orderBy(asc(settlements.id))
+        .for("update");
 
   const deliveryBlocked = targetInvoices.length
     ? await activeDeliveryInvoiceIdsTx(

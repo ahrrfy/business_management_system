@@ -12,6 +12,26 @@ import type { Tx } from "../../db";
  * plan, so this plan-row lock closes return/reissue/customer-change races without
  * introducing a plan -> invoice lock inversion.
  */
+export async function hasActiveInstallmentPlanAfterInvoiceLockTx(
+  tx: Tx,
+  invoiceId: number,
+): Promise<boolean> {
+  const active = (
+    await tx
+      .select({ id: installmentPlans.id })
+      .from(installmentPlans)
+      .where(
+        and(
+          eq(installmentPlans.invoiceId, invoiceId),
+          eq(installmentPlans.status, "ACTIVE"),
+        ),
+      )
+      .for("update")
+      .limit(1)
+  )[0];
+  return Boolean(active);
+}
+
 export async function assertNoActiveInstallmentPlanAfterInvoiceLockTx(
   tx: Tx,
   input: {

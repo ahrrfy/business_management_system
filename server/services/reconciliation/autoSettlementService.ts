@@ -8,7 +8,7 @@ import {
   computeCustomerBranchScopeTx,
   customerReceiptCreditTotalTx,
 } from "../customerReceiptSettlement";
-import { assertNoActiveInstallmentPlanAfterInvoiceLockTx } from "../installment/guards";
+import { hasActiveInstallmentPlanAfterInvoiceLockTx } from "../installment/guards";
 import { consumeRetainedSupplierBookExcessTx } from "../purchase/supplierBookSettlement";
 /**
  * خدمة التسوية التلقائية والمطابقة الذكية لذمم العملاء والموردين (FIFO Auto-Settlement).
@@ -205,10 +205,9 @@ export async function autoSettleCustomerAccountTx(
     const missingFundedAmount = Decimal.max(0, targetPaid.minus(currentPaid));
 
     if (uncredited.gt(0)) {
-      await assertNoActiveInstallmentPlanAfterInvoiceLockTx(tx, {
-        invoiceId: inv.id,
-        operationLabel: "التسوية التلقائية لتحصيل توصيل الفاتورة",
-      });
+      if (await hasActiveInstallmentPlanAfterInvoiceLockTx(tx, inv.id)) {
+        continue;
+      }
       // المبلغ حُصّل من العميل عبر التوصيل ولم يُقيّد دفترياً على حسابه:
       // ١) نثبت قيد PAYMENT_IN ذري بالدفتر
       // ٢) نخفض رصيد العميل بالدفتر
@@ -258,10 +257,9 @@ export async function autoSettleCustomerAccountTx(
       // المبلغ حُصّل وقُيّد في ذمة العميل سابقاً ولكن الفاتورة ظلت معلقة أو غير مكتملة الدفع
       const missingOnInvoice = Decimal.min(invoiceNeeded, missingFundedAmount);
       if (missingOnInvoice.gt(0)) {
-        await assertNoActiveInstallmentPlanAfterInvoiceLockTx(tx, {
-          invoiceId: inv.id,
-          operationLabel: "التسوية التلقائية لتحصيل توصيل الفاتورة",
-        });
+        if (await hasActiveInstallmentPlanAfterInvoiceLockTx(tx, inv.id)) {
+          continue;
+        }
         const newPaid = currentPaid.plus(missingOnInvoice);
         const newStatus = computeInvoiceStatus(inv.total, toDbMoney(newPaid), inv.returnedTotal ?? "0");
 
@@ -349,10 +347,9 @@ export async function autoSettleCustomerAccountTx(
       const needed = net.minus(currentPaid);
       if (needed.lte(0)) continue;
 
-      await assertNoActiveInstallmentPlanAfterInvoiceLockTx(tx, {
-        invoiceId: inv.id,
-        operationLabel: "التسوية التلقائية لذمة الفاتورة",
-      });
+      if (await hasActiveInstallmentPlanAfterInvoiceLockTx(tx, inv.id)) {
+        continue;
+      }
 
       const tracked = await applyCustomerReceiptCreditTx(tx, inv.id, needed, actor);
       const histCap = Decimal.min(
@@ -394,14 +391,14 @@ export async function autoSettleCustomerAccountTx(
           .filter(
             (sc) =>
               sc.branchId !== Number(inv.branchId) &&
-              sc.sameBranchAdditionalHistorical.gt(0),
+              sc.crossBranchAdditionalHistorical.gt(0),
           )
           .sort((a, b) => a.branchId - b.branchId);
         for (const sc of sourceScopes) {
           if (neededLeft.lte(0) || legacyCredit.lte(0)) break;
           const stepCap = Decimal.min(
             neededLeft,
-            Decimal.min(legacyCredit, sc.sameBranchAdditionalHistorical),
+            Decimal.min(legacyCredit, sc.crossBranchAdditionalHistorical),
           );
           if (stepCap.lte(0)) continue;
           const paidAnchor = toDbMoney(
@@ -417,6 +414,7 @@ export async function autoSettleCustomerAccountTx(
               amount: toDbMoney(stepCap),
               requestKey: `autoSettle:${customerId}:${inv.id}:${sc.branchId}:${paidAnchor}`,
               note: `تسوية تلقائية لفاتورة #${inv.invoiceNumber} من رصيد تاريخي لفرع ${sc.branchId}`,
+              historicalOnly: true,
             },
             actor,
           );

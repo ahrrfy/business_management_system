@@ -48,7 +48,10 @@ import type { DeliveryTxActor } from "./types";
 import type { Tx } from "../../db";
 import { assertStandaloneConsignmentTx } from "./shipments";
 import { reverseAutoOffsetShopDeliveryFeeTx } from "./shopFeeAutoOffset";
-import { physicalReturnReceiptTx } from "./workflow/returnReceipt";
+import {
+  PHYSICAL_RETURN_RECEIVED,
+  physicalReturnReceiptTx,
+} from "./workflow/returnReceipt";
 import { repairDeliveryCustodyFromRecordedEventsTx } from "./custody";
 import { requestNoncashWorkOrderFeeRefundTx } from "../workOrder/deliveryFeeRefund";
 import { deactivateReleasedFulfillmentItemForConsignmentTx } from "../fulfillment/itemLifecycle";
@@ -291,6 +294,57 @@ export async function refundHeldInvoiceFeeTx(
 export interface CourierReturnTripFeeOption {
   earnForCourier: boolean;
   borneBy?: "SHOP" | "CUSTOMER_HELD";
+}
+
+export async function recordReturnTripPhysicalReceiptIfNeededTx(
+  tx: Tx,
+  cn: typeof deliveryConsignments.$inferSelect,
+  hasPriorPhysicalReceipt: boolean,
+  actor: DeliveryTxActor & {
+    clientRequestId?: string | null;
+    returnReason?: string | null;
+    courierReturnTripFee?: CourierReturnTripFeeOption | null;
+  },
+): Promise<void> {
+  if (
+    hasPriorPhysicalReceipt ||
+    actor.courierReturnTripFee?.earnForCourier !== true ||
+    round2(money(cn.deliveryFee ?? "0")).lte(0) ||
+    cn.feeSettledAt != null
+  ) {
+    return;
+  }
+  const rawReason = (actor.returnReason ?? "").trim();
+  const receiptEvidence =
+    rawReason.length >= 5
+      ? rawReason
+      : `استلام طرد راجع${rawReason ? `: ${rawReason}` : " مع إثبات مشوار التوصيل"}`;
+  await appendDeliveryEvent(tx, {
+    eventKey: `CN:${cn.id}:WORKFLOW_RETURN_RECEIVED:${actor.clientRequestId ?? "return-trip"}`,
+    consignmentId: Number(cn.id),
+    eventType: PHYSICAL_RETURN_RECEIVED,
+    fromParcelStatus: cn.parcelStatus,
+    toParcelStatus: "RETURNED",
+    actorUserId: actor.userId,
+    payload: {
+      version: 1,
+      inspected: true,
+      branchId: Number(cn.branchId),
+      sourceType: cn.sourceType,
+      sourceId: Number(cn.sourceId),
+      invoiceId: cn.invoiceId == null ? null : Number(cn.invoiceId),
+      workOrderId: cn.workOrderId == null ? null : Number(cn.workOrderId),
+      fulfillmentRequestId:
+        cn.fulfillmentRequestId == null
+          ? null
+          : Number(cn.fulfillmentRequestId),
+      claimVersion: Number(cn.codClaimVersion ?? 1),
+      dispatchedAt: cn.dispatchedAt.toISOString(),
+      ownerCustomerId: cn.endCustomerId ?? null,
+      evidence: receiptEvidence,
+      commercialActionPending: false,
+    },
+  });
 }
 
 export async function applyCourierReturnTripFeeOrRefundHeldTx(
@@ -672,14 +726,14 @@ export async function returnConsignment(
         }
       }
 
-      const { feeAlreadyPaidToCourier, pendingFeeRefundReceiptId, feeRefunded } =
-        await applyCourierReturnTripFeeOrRefundHeldTx(tx, cn, actor, prelockedReturnShift);
       await reverseAutoOffsetShopDeliveryFeeTx(tx, {
         consignmentId,
         actor,
         operationKey: `delivery.returnToReady:${actor.clientRequestId ?? consignmentId}`,
         reason: actor.returnReason ?? null,
       });
+      const { feeAlreadyPaidToCourier, pendingFeeRefundReceiptId, feeRefunded } =
+        await applyCourierReturnTripFeeOrRefundHeldTx(tx, cn, actor, prelockedReturnShift);
 
       assertConsignmentStatusTransition(cn.status, "RETURNED");
       const returnedAt = new Date();
@@ -693,6 +747,12 @@ export async function returnConsignment(
           settledAt: returnedAt,
         })
         .where(eq(deliveryConsignments.id, consignmentId));
+      await recordReturnTripPhysicalReceiptIfNeededTx(
+        tx,
+        cn,
+        Boolean(physicalReceipt),
+        actor,
+      );
       await deactivateReleasedFulfillmentItemForConsignmentTx(tx, cn);
 
       await tx
@@ -1332,13 +1392,13 @@ export async function returnConsignment(
     //   (٢) صافي الإيصالات يشمل صرف الأجرة برقم الإرسالية أيضاً (تصفيةٌ ذاتية للحالات القديمة).
     // ما دُفع للمندوب فعلاً ثم أراد المالك ردّه للزبون = **مصروفٌ على المكتبة** بسند صرفٍ
     // صريح، لا تحريرٌ ثانٍ لنفس الأمانة. (يُعلَن للواجهة بـ`feeAlreadyPaidToCourier`.)
-    const { feeAlreadyPaidToCourier,pendingFeeRefundReceiptId } = await applyCourierReturnTripFeeOrRefundHeldTx(tx, cn, actor, prelockedReturnShift);
     await reverseAutoOffsetShopDeliveryFeeTx(tx, {
       consignmentId,
       actor,
       operationKey: `delivery.return:${actor.clientRequestId ?? consignmentId}`,
       reason: actor.returnReason ?? null,
     });
+    const { feeAlreadyPaidToCourier,pendingFeeRefundReceiptId } = await applyCourierReturnTripFeeOrRefundHeldTx(tx, cn, actor, prelockedReturnShift);
 
     assertConsignmentStatusTransition(cn.status, "RETURNED");
     const returnedAt = new Date();
@@ -1349,6 +1409,12 @@ export async function returnConsignment(
       returnedAt,
       settledAt: returnedAt,
     }).where(eq(deliveryConsignments.id, consignmentId));
+    await recordReturnTripPhysicalReceiptIfNeededTx(
+      tx,
+      cn,
+      Boolean(physicalReceipt),
+      actor,
+    );
     await deactivateReleasedFulfillmentItemForConsignmentTx(tx, cn);
     if (cn.workOrderId != null) {
       await tx.update(workOrders).set({

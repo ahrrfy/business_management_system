@@ -974,6 +974,24 @@ describe("Forensic Sales Lifecycle, Reception, Offline & 14-Surface Split-Tender
         "assertNoActiveInstallmentPlanAfterInvoiceLockTx(tx, {",
       );
       expect(cancelDeliverySrc).toContain("inv.customerId == null");
+
+      const installmentPaySrc = readRepoFile(
+        "server/services/installment/payment.ts",
+      );
+      expect(installmentPaySrc).toContain(
+        "attPreview.providerCode !== INSTALLMENT_EXTERNAL_PAYMENT_PROVIDER",
+      );
+      expect(installmentPaySrc).toContain(
+        'verificationPolicy: "INDEPENDENT_APPROVAL"',
+      );
+
+      const deliveryReturnsSrc = readRepoFile(
+        "server/services/delivery/returns.ts",
+      );
+      expect(deliveryReturnsSrc).toContain(
+        "recordReturnTripPhysicalReceiptIfNeededTx",
+      );
+      expect(deliveryReturnsSrc).toContain("eventType: PHYSICAL_RETURN_RECEIVED");
     });
   });
 });

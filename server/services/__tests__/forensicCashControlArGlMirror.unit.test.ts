@@ -15,7 +15,9 @@ type MockDbShape = {
 
 const mockState = vi.hoisted(() => ({
   db: null as MockDbShape | null,
-  installmentGuardMock: vi.fn(async () => undefined),
+  installmentGuardMock: vi.fn(
+    async (_tx?: unknown, _input?: unknown) => undefined,
+  ),
   clearInterbranchMock: vi.fn(async () => ({
     settledAmount: "15000.00",
     outEntryId: 901,
@@ -53,6 +55,16 @@ vi.mock("../installment/guards", async (importOriginal) => {
     ...actual,
     assertNoActiveInstallmentPlanAfterInvoiceLockTx:
       mockState.installmentGuardMock,
+    hasActiveInstallmentPlanAfterInvoiceLockTx: vi.fn(
+      async (tx: unknown, invoiceId: number) => {
+        try {
+          await mockState.installmentGuardMock(tx, { invoiceId });
+          return false;
+        } catch {
+          return true;
+        }
+      },
+    ),
   };
 });
 
@@ -463,7 +475,7 @@ describe("Forensic Cash Control, Shifts/Treasury, AR/GL Mirror, Profitability & 
       return { tx: tx as unknown as Tx, updatedInvoices };
     }
 
-    it("XR-03: blocks auto-settlement when assertNoActiveInstallmentPlanAfterInvoiceLockTx rejects an active installment invoice", async () => {
+    it("XR-03: skips active installment invoices during auto-settlement without mutating their paidAmount or aborting checkout", async () => {
       mockState.installmentGuardMock.mockRejectedValueOnce(
         new Error("ACTIVE_INSTALLMENT_PLAN_BLOCKED"),
       );
@@ -483,14 +495,16 @@ describe("Forensic Cash Control, Shifts/Treasury, AR/GL Mirror, Profitability & 
         ],
       });
 
-      await expect(
-        autoSettleCustomerAccountTx(tx, 10, { userId: 1, branchId: 1 }),
-      ).rejects.toThrow("ACTIVE_INSTALLMENT_PLAN_BLOCKED");
+      const res = await autoSettleCustomerAccountTx(tx, 10, {
+        userId: 1,
+        branchId: 1,
+      });
       expect(mockState.installmentGuardMock).toHaveBeenCalledWith(
         tx,
         expect.objectContaining({ invoiceId: 501 }),
       );
       expect(updatedInvoices).toHaveLength(0);
+      expect(res.totalSettledAmount).toBe("0.00");
     });
 
     it("LM-03: routes cross-branch customer credit through clearCustomerCreditInterbranchTx instead of raw cross-branch paidAmount double-spend", async () => {
@@ -504,6 +518,7 @@ describe("Forensic Cash Control, Shifts/Treasury, AR/GL Mirror, Profitability & 
               customerId: 10,
               branchId: 1,
               totalCrossBranchCredit: new Decimal("25000.00"),
+              crossBranchAdditionalHistorical: new Decimal("15000.00"),
               sameBranchAdditionalHistorical: new Decimal("15000.00"),
             },
           ],
@@ -513,6 +528,7 @@ describe("Forensic Cash Control, Shifts/Treasury, AR/GL Mirror, Profitability & 
               customerId: 10,
               branchId: 2,
               totalCrossBranchCredit: new Decimal("0.00"),
+              crossBranchAdditionalHistorical: new Decimal("0.00"),
               sameBranchAdditionalHistorical: new Decimal("0.00"),
             },
           ],
@@ -553,6 +569,7 @@ describe("Forensic Cash Control, Shifts/Treasury, AR/GL Mirror, Profitability & 
           targetBranchId: 2,
           invoiceId: 602,
           amount: "15000.00",
+          historicalOnly: true,
         }),
         { userId: 1, branchId: 1 },
       );
