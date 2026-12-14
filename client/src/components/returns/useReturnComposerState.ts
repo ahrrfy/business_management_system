@@ -2,6 +2,7 @@ import { useOperationPermission } from "@/hooks/useOperationPermission";
 import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { type RefundRailPickerState } from "@/components/ui/RefundRailPicker";
+import { isDeadInvoiceStatus } from "@shared/invoiceStatus";
 import { D, round2 } from "@/lib/money";
 import { trpc } from "@/lib/trpc";
 import { ReturnComposerProps } from "./returnComposerTypes";
@@ -194,8 +195,8 @@ export function useReturnComposerState(props: ReturnComposerProps) {
       initialMode !== "FULL" ||
       approvingRequestId ||
       !inv ||
-      inv.status === "CANCELLED" ||
-      (inv.status === "RETURNED" && !inv.extraCharges?.hasRemaining)
+      (isDeadInvoiceStatus(inv.status) &&
+        !(inv.status === "RETURNED" && Boolean(inv.extraCharges?.hasRemaining)))
     ) {
       return;
     }

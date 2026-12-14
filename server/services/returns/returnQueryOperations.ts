@@ -937,8 +937,8 @@ export async function inspectInvoiceForSalesReturn(
   ]);
   const caps = extraCharges.hasRemaining ? combinedCaps : goodsCaps;
   const isDead =
-    inv.status === "CANCELLED" ||
-    (isDeadInvoice(inv.status) && !extraCharges.hasRemaining);
+    isDeadInvoice(inv.status) &&
+    !(inv.status === "RETURNED" && extraCharges.hasRemaining);
   const goodsRemainingTotal = Decimal.max(
     0,
     money(inv.total).minus(money(inv.returnedTotal ?? "0")),

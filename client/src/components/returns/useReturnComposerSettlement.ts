@@ -215,8 +215,8 @@ export function useReturnComposerSettlement(
   const qtyLocked = !!approvingRequestId;
 
   const isLocked =
-    inv?.status === "CANCELLED" ||
-    (isDeadInvoiceStatus(inv?.status) && !inv?.extraCharges?.hasRemaining);
+    isDeadInvoiceStatus(inv?.status) &&
+    !(inv?.status === "RETURNED" && Boolean(inv?.extraCharges?.hasRemaining));
 
   /** الطلب المعلّق على هذه الفاتورة (الحوكميّ أو القديم) — الخادم مصدرُه، لا اشتقاقٌ في الشاشة. */
   const pending = inv?.pendingRequest ?? null;

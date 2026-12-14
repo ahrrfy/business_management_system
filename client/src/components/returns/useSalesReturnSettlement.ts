@@ -10,6 +10,7 @@
  *  - طباعة حرارية فورية 80مم/58مم
  */
 import { useEffect, useMemo } from "react";
+import { isDeadInvoiceStatus } from "@shared/invoiceStatus";
 import { D, moneyInput, round2 } from "@/lib/money";
 import Decimal from "decimal.js";
 import { SALES_RETURN_TREASURY_CHOICE } from "./salesReturnPortalTypes";
@@ -250,7 +251,8 @@ export function useSalesReturnSettlement(
     return (
       inspectedInvoice.isFullyReturned === true ||
       inspectedInvoice.isDead === true ||
-      (inspectedInvoice.status === "RETURNED" && !hasRemainingExtras) ||
+      (isDeadInvoiceStatus(inspectedInvoice.status) &&
+        !(inspectedInvoice.status === "RETURNED" && hasRemainingExtras)) ||
       Number(inspectedInvoice.remainingInvoiceTotal || 0) <= 0
     );
   }, [inspectedInvoice]);

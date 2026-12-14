@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, or } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as s from "../../../drizzle/schema";
 import {
@@ -1708,18 +1708,63 @@ describe("Invoice Extra Charges Atomic Return, Post-RETURNED Recovery & Cash-Sou
       "45000.00",
     );
 
-    // 6M: Rejects CHECK refund when extra-charge payout > 0 rather than silently converting extra portion to store credit
+    // 6M: Historical CHECK-paid invoice rejects CHECK refund when extra-charge payout > 0 rather than silently converting extra portion to store credit,
+    // and SUPERSEDED invoices remain dead/locked even when extra charges have remaining balance.
+    const histCheckSale = await createConfirmedPosSale(
+      {
+        branchId: 1,
+        shiftId: 1,
+        deviceId: DEVICE,
+        sourceType: "POS",
+        clientRequestId: key("hist-check-extra-sale"),
+        customerId: 1,
+        paymentMode: "PREPAID",
+        payment: { method: "CARD", amount: "45000.00", reference: "CHK-HIST-IN" },
+        lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
+        serviceCharges: [{ description: "أجر مقبوض بشيك تاريخي", amount: "45000.00" }],
+        chargePayments: [{ paymentIndex: 0, amount: "45000.00" }],
+      },
+      CASHIER,
+    );
+    const histCheckDet = await ownerCaller.returns.getInvoice({
+      invoiceId: histCheckSale.invoiceId,
+    });
+    const histCheckChargeId = histCheckDet!.extraCharges.lines[0]!.chargeId;
+    const histFcpRows = await db()
+      .select({ receiptId: fulfillmentChargePayments.receiptId })
+      .from(fulfillmentChargePayments)
+      .where(eq(fulfillmentChargePayments.chargeId, histCheckChargeId));
+    const histFcpReceiptIds = histFcpRows
+      .map((r) => r.receiptId)
+      .filter((id): id is number => id != null);
+    await db()
+      .update(s.receipts)
+      .set({ paymentMethod: "CHECK", cashBucket: null })
+      .where(
+        histFcpReceiptIds.length > 0
+          ? or(
+              eq(s.receipts.invoiceId, histCheckSale.invoiceId),
+              inArray(s.receipts.id, histFcpReceiptIds),
+            )
+          : eq(s.receipts.invoiceId, histCheckSale.invoiceId),
+      );
+    const histCheckCaps = await loadRefundCaps(
+      db() as never,
+      histCheckSale.invoiceId,
+      { includeExtraCharges: true },
+    );
+    expect(histCheckCaps.capByMethod.get("CHECK")?.toFixed(2)).toBe("90000.00");
     await expect(
       returnSale(
         {
-          invoiceId: overPayoutSale.invoiceId,
+          invoiceId: histCheckSale.invoiceId,
           lines: [
             {
-              invoiceItemId: overPayoutDet!.items[0]!.invoiceItemId,
+              invoiceItemId: histCheckDet!.items[0]!.invoiceItemId,
               baseQuantity: 1,
             },
           ],
-          extraChargeLines: [{ chargeId: overPayoutChargeId, amount: "45000.00" }],
+          extraChargeLines: [{ chargeId: histCheckChargeId, amount: "45000.00" }],
           refund: {
             amount: "70000.00",
             method: "CHECK",
@@ -1732,6 +1777,17 @@ describe("Invoice Extra Charges Atomic Return, Post-RETURNED Recovery & Cash-Sou
         ADMIN_OWNER,
       ),
     ).rejects.toThrow("بشيك مؤجّل");
+
+    await db()
+      .update(s.invoices)
+      .set({ status: "SUPERSEDED" })
+      .where(eq(s.invoices.id, histCheckSale.invoiceId));
+    const supersededInspected = await ownerCaller.returns.inspectInvoiceForReturn({
+      invoiceNumber: histCheckDet!.invoiceNumber,
+    });
+    expect(supersededInspected?.status).toBe("SUPERSEDED");
+    expect(supersededInspected?.isDead).toBe(true);
+    expect(supersededInspected?.isFullyReturned).toBe(true);
 
     // 6N: Partial extra-charge refund (20,000 out of 45,000) followed by invoice cancellation + idempotent replay
     // reports ONLY the cancellation's refund (45,000 goods + 25,000 remaining extra = 70,000), never historical 20,000!
