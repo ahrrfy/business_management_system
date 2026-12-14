@@ -206,6 +206,14 @@ export interface ShiftCloseData {
     amount: string | number;
     referenceNumber: string;
   } | null;
+  shopPaidDeliverySummary?: {
+    totalCount: number;
+    totalAmount: string | number;
+    promoCount: number;
+    promoAmount: string | number;
+    manualWaiverCount: number;
+    manualWaiverAmount: string | number;
+  } | null;
 }
 
 export function buildShiftCloseHtml(d: ShiftCloseData): string {
@@ -407,6 +415,21 @@ export function buildShiftCloseHtml(d: ShiftCloseData): string {
       <tbody>
         ${kvRow("عدد حركات البطاقة", `${cardTxCount} حركة`)}
         ${kvRow("صافي شريط البطاقة", iqdHtml(cardNetTotal.toFixed(2)), true)}
+      </tbody>
+    </table>
+  </div>`
+      : ""
+  }
+
+  ${
+    d.shopPaidDeliverySummary && d.shopPaidDeliverySummary.totalCount > 0
+      ? `
+  <div style="border:1.5px solid #000;border-radius:4px;padding:1.8mm 2mm;margin:2.5mm 0;background:#fff;color:#000;">
+    <div style="font-size:11px;font-weight:900;text-align:center;border-bottom:1px solid #000;padding-bottom:1mm;margin-bottom:1mm;">افصاح التوصيل المجاني على المكتبة</div>
+    <table style="width:100%;border-collapse:collapse;color:#000;">
+      <tbody>
+        ${kvRow("توصيل مجاني بعرض تلقائي", `${d.shopPaidDeliverySummary.promoCount} طلب · ${iqdHtml(d.shopPaidDeliverySummary.promoAmount)}`)}
+        ${kvRow("توصيل مجاني باعفاء يدوي", `${d.shopPaidDeliverySummary.manualWaiverCount} طلب · ${iqdHtml(d.shopPaidDeliverySummary.manualWaiverAmount)}`, d.shopPaidDeliverySummary.manualWaiverCount > 0)}
       </tbody>
     </table>
   </div>`

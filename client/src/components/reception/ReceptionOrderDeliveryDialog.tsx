@@ -7,6 +7,10 @@ import { MoneyInput } from "@/components/form/MoneyInput";
 import { IntlPhoneInput } from "@/components/form/IntlPhoneInput";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { D, round2 } from "@/lib/money";
+import {
+  DELIVERY_FEE_COLLECTION_HINT_AR,
+  DELIVERY_FEE_COLLECTION_LABEL_AR,
+} from "@shared/deliveryFeeCollection";
 import type { OrderDeliveryValue } from "./ReceptionTypes";
 
 export interface ReceptionDeliveryPartyItem {
@@ -22,6 +26,8 @@ export function ReceptionOrderDeliveryDialog({
   parties,
   defaultRecipientName,
   defaultRecipientPhone,
+  canWaiveShipping = true,
+  freeShippingPromoName = null,
   onClose,
   onSave,
 }: {
@@ -30,13 +36,16 @@ export function ReceptionOrderDeliveryDialog({
   parties: ReceptionDeliveryPartyItem[];
   defaultRecipientName: string;
   defaultRecipientPhone: string;
+  canWaiveShipping?: boolean;
+  freeShippingPromoName?: string | null;
   onClose: () => void;
   onSave: (next: OrderDeliveryValue | null) => void;
 }) {
+  const isPromoFreeShipping = Boolean(freeShippingPromoName);
   const [partyId, setPartyId] = useState<string>(value?.partyId ? String(value.partyId) : "");
   const [fee, setFee] = useState<string>(value?.fee ?? "");
   const [feeCollection, setFeeCollection] = useState<"COURIER" | "COUNTER" | "SHOP">(
-    value?.feeCollection ?? "COURIER",
+    isPromoFreeShipping ? "SHOP" : (value?.feeCollection ?? "COURIER"),
   );
   const [recipientName, setRecipientName] = useState<string>(
     value?.recipientName ?? defaultRecipientName ?? "",
@@ -54,13 +63,13 @@ export function ReceptionOrderDeliveryDialog({
     if (!open) return;
     setPartyId(value?.partyId ? String(value.partyId) : "");
     setFee(value?.fee ?? "");
-    setFeeCollection(value?.feeCollection ?? "COURIER");
+    setFeeCollection(isPromoFreeShipping ? "SHOP" : (value?.feeCollection ?? "COURIER"));
     setRecipientName(value?.recipientName ?? defaultRecipientName ?? "");
     setRecipientPhone(value?.recipientPhone ?? defaultRecipientPhone ?? "");
     setAddress(value?.address ?? "");
     setExternalTrackingRef(value?.externalTrackingRef ?? "");
     setValidationError(null);
-  }, [open, value, defaultRecipientName, defaultRecipientPhone]);
+  }, [open, value, defaultRecipientName, defaultRecipientPhone, isPromoFreeShipping]);
 
   if (!open) return null;
 
@@ -105,6 +114,14 @@ export function ReceptionOrderDeliveryDialog({
         : rawFeeD;
     if (feeCollection === "COUNTER" && feeD.lte(0)) {
       setValidationError("قبض الاجرة في الاستقبال يتطلب مبلغ اجرة اكبر من صفر.");
+      return;
+    }
+    if (feeCollection === "SHOP" && !isPromoFreeShipping && !canWaiveShipping) {
+      setValidationError("لا تملك صلاحية منح توصيل مجاني على حساب المكتبة بلا عرض فعال؛ اختر يدفعها الزبون الان مع الفاتورة او عند التسليم.");
+      return;
+    }
+    if (feeCollection === "SHOP" && !canWaiveShipping && partyDefaultD.gt(0) && feeD.gt(partyDefaultD)) {
+      setValidationError(`اجرة المندوب المدخلة (${feeD.toFixed(2)}) تتجاوز التسعيرة المعتمدة للجهة (${partyDefaultD.toFixed(2)}).`);
       return;
     }
     if (feeCollection === "SHOP" && hasParty && feeD.lte(0)) {
@@ -183,8 +200,10 @@ export function ReceptionOrderDeliveryDialog({
             <AppSelect
               id="rec-dlv-coll"
               value={feeCollection}
+              disabled={isPromoFreeShipping}
               onValueChange={(next) => {
                 const mode = next as "COURIER" | "COUNTER" | "SHOP";
+                if (mode === "SHOP" && !isPromoFreeShipping && !canWaiveShipping) return;
                 setFeeCollection(mode);
                 setValidationError(null);
                 if ((mode === "SHOP" || mode === "COUNTER") && (!fee || D(fee).lte(0)) && selectedParty?.defaultFee && D(selectedParty.defaultFee).gt(0)) {
@@ -194,12 +213,15 @@ export function ReceptionOrderDeliveryDialog({
                 }
               }}
             >
-              <option value="COURIER">المندوب يقبضها عند التسليم</option>
-              <option value="COUNTER">مقبوضة الان في الاستقبال</option>
-              <option value="SHOP">على حساب المكتبة (مجاني للزبون)</option>
+              <option value="COURIER">{DELIVERY_FEE_COLLECTION_LABEL_AR.COURIER}</option>
+              <option value="COUNTER">{DELIVERY_FEE_COLLECTION_LABEL_AR.COUNTER}</option>
+              {(isPromoFreeShipping || canWaiveShipping || feeCollection === "SHOP") && (
+                <option value="SHOP">{DELIVERY_FEE_COLLECTION_LABEL_AR.SHOP}</option>
+              )}
             </AppSelect>
           </div>
         </div>
+        <p className="text-[11px] text-muted-foreground">{DELIVERY_FEE_COLLECTION_HINT_AR[feeCollection]}</p>
 
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           <div className="space-y-1">

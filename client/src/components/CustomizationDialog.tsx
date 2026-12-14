@@ -690,10 +690,14 @@ export function CustomizationDialog({ open, productName, price, quantity = 1, pr
                   <div className="flex gap-1.5">
                     {(
                       [
-                        { v: "COURIER", label: "المندوب من الزبون", hint: "لا تدخل الدرج" },
-                        { v: "COUNTER", label: "الكاشير الآن", hint: "أمانة تُسلَّم للمندوب" },
-                        { v: "SHOP", label: "على المكتبة", hint: "توصيل مجّاني للزبون" },
-                      ] as const
+                        { v: "COURIER" as const, label: "يدفعها الزبون للمندوب", hint: "عند التسليم" },
+                        { v: "COUNTER" as const, label: "يدفعها الزبون الان", hint: "مع الفاتورة (امانة للمندوب)" },
+                        ...(canEditInternalCost
+                          ? [{ v: "SHOP" as const, label: "مجانا للزبون", hint: "تتحملها المكتبة" }]
+                          : data.deliveryFeeCollection === "SHOP"
+                            ? [{ v: "SHOP" as const, label: "مجانا للزبون", hint: "تتحملها المكتبة" }]
+                            : []),
+                      ]
                     ).map((opt) => (
                       <button
                         key={opt.v}

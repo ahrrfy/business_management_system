@@ -22,6 +22,7 @@ import {
   DELIVERY_FEE_COLLECTIONS,
   DELIVERY_FEE_COLLECTION_HINT_AR,
   DELIVERY_FEE_COLLECTION_LABEL_AR,
+  canUserWaiveDeliveryFee,
   type DeliveryFeeCollection,
 } from "@shared/deliveryFeeCollection";
 import {
@@ -50,6 +51,9 @@ const LABEL = "mb-1 block text-[10px] font-bold text-muted-foreground";
 
 export function DeliveryModeFields({ branchId, draft, onChange, suggestedPartyId = null, disabledReason = null, freeShippingPromoName = null }: DeliveryModeFieldsProps) {
   const disabled = !!disabledReason;
+  const meQ = trpc.auth?.me?.useQuery ? trpc.auth.me.useQuery(undefined, { staleTime: 60_000 }) : null;
+  const canWaiveShipping = meQ?.data ? canUserWaiveDeliveryFee(meQ.data) : true;
+  const isPromoFreeShipping = Boolean(freeShippingPromoName);
   const partiesQ = trpc.delivery.listParties.useQuery({ activeOnly: true }, { staleTime: 60_000, enabled: !disabled });
   const quoteQ = trpc.delivery.previewDeliveryQuoteByGovernorate.useQuery(
     { governorate: draft.governorate },
@@ -248,21 +252,29 @@ export function DeliveryModeFields({ branchId, draft, onChange, suggestedPartyId
           <MoneyInput
             id="pos-delivery-fee"
             value={draft.fee}
-            // تحرير الأجرة يدوياً يَسِمها feeManual كي لا يطمسها تبديلُ الجهة/المحافظة (تدقيق Codex P1)؛
-            // وتفريغُها يُعيدها اشتقاقاً تلقائياً (المستخدم يعدّل لا يبتدئ).
-            onChange={(v) => onChange({ ...draft, fee: v, feeManual: v.trim() !== "" })}
+            onChange={(v) => {
+              const quoteCapD = D(quoteQ.data?.fee ?? 0);
+              const partyCapD = D(selectedParty?.defaultFee ?? 0);
+              const officialCapD = quoteCapD.gt(partyCapD) ? quoteCapD : partyCapD;
+              if (draft.feeCollection === "SHOP" && !canWaiveShipping && officialCapD.gt(0) && v.trim() !== "" && D(v || 0).gt(officialCapD)) {
+                onChange({ ...draft, fee: officialCapD.toFixed(2), feeManual: false });
+                return;
+              }
+              onChange({ ...draft, fee: v, feeManual: v.trim() !== "" });
+            }}
             ariaLabel="أجرة التوصيل"
             className="h-9 text-xs"
             disabled={disabled}
           />
         </div>
         <div>
-          <label className={LABEL} htmlFor="pos-delivery-fee-collection">مَن يقبضها؟</label>
+          <label className={LABEL} htmlFor="pos-delivery-fee-collection">تحصيل أجرة التوصيل</label>
           <AppSelect
             id="pos-delivery-fee-collection"
             value={draft.feeCollection}
             onValueChange={(v) => {
               const nextCollection = v as DeliveryFeeCollection;
+              if (nextCollection === "SHOP" && !isPromoFreeShipping && !canWaiveShipping) return;
               const partyDef = selectedParty?.defaultFee ? String(selectedParty.defaultFee) : "";
               const quoteFee = quoteQ.data?.fee != null ? String(quoteQ.data.fee) : "";
               const nextFee =
@@ -285,9 +297,11 @@ export function DeliveryModeFields({ branchId, draft, onChange, suggestedPartyId
             }}
             aria-label="من يقبض أجرة التوصيل"
             className="h-9 text-xs"
-            disabled={disabled}
+            disabled={disabled || isPromoFreeShipping}
           >
-            {DELIVERY_FEE_COLLECTIONS.map((k) => (
+            {DELIVERY_FEE_COLLECTIONS.filter(
+              (k) => k !== "SHOP" || isPromoFreeShipping || canWaiveShipping || draft.feeCollection === "SHOP",
+            ).map((k) => (
               <option key={k} value={k}>{DELIVERY_FEE_COLLECTION_LABEL_AR[k]}</option>
             ))}
           </AppSelect>

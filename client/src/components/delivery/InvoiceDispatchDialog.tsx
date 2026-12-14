@@ -29,6 +29,10 @@ import { useWorkflowDocumentPrinter } from "@/hooks/useWorkflowDocumentPrinter";
 import { preopenDocumentWindow } from "@/lib/printing/print";
 import { preopenShippingLabelWindow } from "@/lib/printing/shippingLabel";
 import { CreditCollectionChoice } from "./CreditCollectionChoice";
+import {
+  DELIVERY_FEE_COLLECTION_DISPATCH_LABEL_AR,
+  canUserWaiveDeliveryFee,
+} from "@shared/deliveryFeeCollection";
 
 export interface DispatchableInvoice {
   id: number;
@@ -45,6 +49,7 @@ export interface DispatchableInvoice {
   deliveryFee?: string | number | null;
   deliveryFree?: boolean | null;
   deliveryWaivedAmount?: string | number | null;
+  heldDeliveryFee?: string | number | null;
 }
 
 export function InvoiceDispatchDialog({
@@ -59,6 +64,8 @@ export function InvoiceDispatchDialog({
   onCompleted?: () => void;
 }) {
   const utils = trpc.useUtils();
+  const meQ = trpc.auth?.me?.useQuery ? trpc.auth.me.useQuery(undefined, { staleTime: 60_000 }) : null;
+  const canWaiveShipping = meQ?.data ? canUserWaiveDeliveryFee(meQ.data) : true;
   const partiesQ = trpc.delivery.listParties.useQuery(
     { activeOnly: true },
     { enabled: open, staleTime: 60_000, retry: false },
@@ -100,6 +107,38 @@ export function InvoiceDispatchDialog({
       ),
     [availableInvoices, candidatesQ.data?.anchor.deliveryFree, invoice?.deliveryFree, invoiceIds],
   );
+  const heldDeliveryFeeD = useMemo(() => {
+    const selectedRows = availableInvoices.filter((row) => invoiceIds.includes(row.id));
+    if (selectedRows.length > 0) {
+      return selectedRows.reduce(
+        (sum, row) =>
+          sum.plus(
+            Decimal.max(
+              0,
+              new Decimal(
+                ("heldDeliveryFee" in row ? row.heldDeliveryFee : null) ?? 0,
+              ),
+            ),
+          ),
+        new Decimal(0),
+      );
+    }
+    return Decimal.max(
+      0,
+      new Decimal(
+        (candidatesQ.data?.anchor as { heldDeliveryFee?: string | null } | undefined)?.heldDeliveryFee ??
+          invoice?.heldDeliveryFee ??
+          0,
+      ),
+    );
+  }, [availableInvoices, candidatesQ.data?.anchor, invoice?.heldDeliveryFee, invoiceIds]);
+  const headerBilledFeeD = useMemo(() => {
+    if (isFreeShipping || heldDeliveryFeeD.gt(0)) return new Decimal(0);
+    const anchorHeader = new Decimal(candidatesQ.data?.anchor.deliveryFee ?? invoice?.deliveryFee ?? 0);
+    return Decimal.max(0, anchorHeader);
+  }, [candidatesQ.data?.anchor.deliveryFee, heldDeliveryFeeD, invoice?.deliveryFee, isFreeShipping]);
+  const hasAutoHeldFee = heldDeliveryFeeD.gt(0);
+  const hasHeaderBilledFee = headerBilledFeeD.gt(0);
   useEffect(() => {
     if (!open || !candidatesQ.data) return;
     setInvoiceIds((prev) =>
@@ -109,25 +148,52 @@ export function InvoiceDispatchDialog({
           ? prev
           : [candidatesQ.data.anchor.id],
     );
+    const anchorHeld = Decimal.max(
+      0,
+      new Decimal(
+        (candidatesQ.data.anchor as { heldDeliveryFee?: string | null }).heldDeliveryFee ?? 0,
+      ),
+    );
+    const anchorHeaderFee = Decimal.max(0, new Decimal(candidatesQ.data.anchor.deliveryFee ?? 0));
     const source = candidatesQ.data.retainedDispatch;
-    if (source) {
+    if (anchorHeld.gt(0)) {
+      if (source) {
+        setPartyId(String(source.partyId));
+        setExternalTrackingRef(source.externalTrackingRef ?? "");
+      }
+      setFeeCollection("COUNTER");
+      setFee(anchorHeld.toFixed(2));
+    } else if (source) {
       setPartyId(String(source.partyId));
       setFee(source.deliveryFee);
       setFeeCollection(
-        candidatesQ.data.anchor.deliveryFree ? "SHOP" : (source.feeCollection ?? "COURIER"),
+        candidatesQ.data.anchor.deliveryFree || anchorHeaderFee.gt(0)
+          ? "SHOP"
+          : (source.feeCollection ?? "COURIER"),
       );
       setExternalTrackingRef(source.externalTrackingRef ?? "");
     } else if (candidatesQ.data.anchor.deliveryFree) {
       setFeeCollection("SHOP");
       const waived = new Decimal(candidatesQ.data.anchor.deliveryWaivedAmount ?? 0);
       if (waived.gt(0)) setFee(waived.toFixed(2));
+    } else if (anchorHeaderFee.gt(0)) {
+      setFeeCollection("SHOP");
+      setFee(anchorHeaderFee.toFixed(2));
     }
   }, [open, candidatesQ.data]);
   useEffect(() => {
-    if (isFreeShipping && feeCollection !== "SHOP") {
-      setFeeCollection("SHOP");
+    if (hasAutoHeldFee) {
+      if (feeCollection !== "COUNTER") setFeeCollection("COUNTER");
+      if (moneyInput(fee).lte(0)) setFee(heldDeliveryFeeD.toFixed(2));
+      return;
     }
-  }, [isFreeShipping, feeCollection]);
+    if ((isFreeShipping || hasHeaderBilledFee) && feeCollection !== "SHOP") {
+      setFeeCollection("SHOP");
+      if (hasHeaderBilledFee && moneyInput(fee).lte(0)) {
+        setFee(headerBilledFeeD.toFixed(2));
+      }
+    }
+  }, [fee, feeCollection, hasAutoHeldFee, hasHeaderBilledFee, headerBilledFeeD, heldDeliveryFeeD, isFreeShipping]);
 
   const parties = partiesQ.data ?? [];
   const party = parties.find((p) => String(p.id) === partyId);
@@ -200,7 +266,11 @@ export function InvoiceDispatchDialog({
     },
   });
 
-  const effectiveFeeCollection = isFreeShipping ? "SHOP" : feeCollection;
+  const effectiveFeeCollection = hasAutoHeldFee
+    ? "COUNTER"
+    : isFreeShipping || hasHeaderBilledFee
+      ? "SHOP"
+      : feeCollection;
 
   const submit = (partialDispatchConfirmed?: boolean, forceAbsorbHeldDiff?: boolean) => {
     if (!invoice || !candidatesQ.data || !feeValid || (requiresDriver && !assignedUserId) || invalidDriver) return;
@@ -253,9 +323,35 @@ export function InvoiceDispatchDialog({
     const source = candidatesQ.data?.retainedDispatch;
     const isFreeOnShop = Boolean(candidatesQ.data?.anchor.deliveryFree ?? invoice.deliveryFree);
     const waivedFee = new Decimal(candidatesQ.data?.anchor.deliveryWaivedAmount ?? invoice.deliveryWaivedAmount ?? 0);
+    const initHeld = Decimal.max(
+      0,
+      new Decimal(
+        (candidatesQ.data?.anchor as { heldDeliveryFee?: string | null } | undefined)?.heldDeliveryFee ??
+          invoice.heldDeliveryFee ??
+          0,
+      ),
+    );
+    const initHeaderFee = !isFreeOnShop && initHeld.lte(0)
+      ? Decimal.max(0, new Decimal(candidatesQ.data?.anchor.deliveryFee ?? invoice.deliveryFee ?? 0))
+      : new Decimal(0);
     setPartyId(source ? String(source.partyId) : "");
-    setFee(source?.deliveryFee ?? (isFreeOnShop && waivedFee.gt(0) ? waivedFee.toFixed(2) : "0"));
-    setFeeCollection(isFreeOnShop ? "SHOP" : (source?.feeCollection ?? "COURIER"));
+    setFee(
+      initHeld.gt(0)
+        ? initHeld.toFixed(2)
+        : source?.deliveryFee ??
+          (isFreeOnShop && waivedFee.gt(0)
+            ? waivedFee.toFixed(2)
+            : initHeaderFee.gt(0)
+              ? initHeaderFee.toFixed(2)
+              : "0"),
+    );
+    setFeeCollection(
+      initHeld.gt(0)
+        ? "COUNTER"
+        : isFreeOnShop || initHeaderFee.gt(0)
+          ? "SHOP"
+          : (source?.feeCollection ?? "COURIER"),
+    );
     setName(invoice.customerName ?? "");
     setPhone(invoice.customerPhone ?? "");
     setAddress(invoice.deliveryAddress ?? "");
@@ -375,6 +471,30 @@ export function InvoiceDispatchDialog({
             </div>
           )}
 
+          {hasAutoHeldFee && (
+            <div
+              role="status"
+              data-testid="invoice-dispatch-auto-held-banner"
+              className="flex items-start gap-2 rounded-md border border-emerald-500/40 bg-emerald-500/10 p-2.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300"
+            >
+              <CheckCircle2 aria-hidden className="mt-0.5 size-4 shrink-0" />
+              <span>
+                اجرة التوصيل (<span dir="ltr">{fmt(heldDeliveryFeeD.toFixed(2))}</span> د.ع) مقبوضة مسبقا مع الفاتورة — تم ضبطها تلقائيا امانة للمندوب ولا تطلب من الزبون مرة ثانية
+              </span>
+            </div>
+          )}
+          {hasHeaderBilledFee && (
+            <div
+              role="status"
+              data-testid="invoice-dispatch-header-fee-banner"
+              className="flex items-start gap-2 rounded-md border border-emerald-500/40 bg-emerald-500/10 p-2.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300"
+            >
+              <CheckCircle2 aria-hidden className="mt-0.5 size-4 shrink-0" />
+              <span>
+                اجرة التوصيل (<span dir="ltr">{fmt(headerBilledFeeD.toFixed(2))}</span> د.ع) مدرجة ضمن اجمالي الفاتورة — تم ضبطها تلقائيا لصالح المندوب دون مطالبة الزبون مرة ثانية
+              </span>
+            </div>
+          )}
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1">
               <Label>اسم المستلم</Label>
@@ -440,22 +560,26 @@ export function InvoiceDispatchDialog({
               />
             </div>
             <div className="space-y-1">
-              <Label>من يقبض الأجرة؟</Label>
+              <Label>تحصيل أجرة التوصيل</Label>
               <AppSelect
                 value={effectiveFeeCollection}
-                disabled={isFreeShipping}
+                disabled={isFreeShipping || hasAutoHeldFee || hasHeaderBilledFee}
                 onValueChange={(v) => {
-                  if (!isFreeShipping) {
-                    setFeeCollection(v as "COURIER" | "SHOP" | "COUNTER");
+                  if (!isFreeShipping && !hasAutoHeldFee && !hasHeaderBilledFee) {
+                    const next = v as "COURIER" | "SHOP" | "COUNTER";
+                    if (next === "SHOP" && !canWaiveShipping) return;
+                    setFeeCollection(next);
                   }
                 }}
                 aria-label="من يقبض أجرة التوصيل"
               >
-                <option value="COURIER">المندوب من الزبون</option>
-                <option value="SHOP">على المكتبة</option>
-                <option value="COUNTER">مقبوضة مسبقاً في الاستقبال</option>
+                <option value="COURIER">{DELIVERY_FEE_COLLECTION_DISPATCH_LABEL_AR.COURIER}</option>
+                <option value="COUNTER">{DELIVERY_FEE_COLLECTION_DISPATCH_LABEL_AR.COUNTER}</option>
+                {(isFreeShipping || hasHeaderBilledFee || canWaiveShipping || effectiveFeeCollection === "SHOP") && (
+                  <option value="SHOP">{DELIVERY_FEE_COLLECTION_DISPATCH_LABEL_AR.SHOP}</option>
+                )}
               </AppSelect>
-              {effectiveFeeCollection === "COUNTER" && <p className="text-xs text-muted-foreground">أدخل الأجرة المقبوضة سابقاً؛ تطابق مع إيصالها ولا تقبض مرة ثانية.</p>}
+              {effectiveFeeCollection === "COUNTER" && <p className="text-xs text-muted-foreground">الأجرة مقبوضة سابقاً مع الفاتورة؛ تطابق مع إيصالها ولا تقبض من الزبون مرة ثانية.</p>}
             </div>
           </div>
           {creditChoiceRequired && <CreditCollectionChoice creditAmount={creditRemaining.toFixed(2)} otherGoodsAmount={otherGoods.toFixed(2)} fee={fee} feeCollection={effectiveFeeCollection} value={collectCreditOnDelivery} onChange={setCollectCreditOnDelivery} disabled={dispatch.isPending} />}

@@ -1070,13 +1070,25 @@ export async function listShipmentInvoiceCandidates(
             .limit(1)
         )[0]
       : null;
+    const candidateRows = cancelled
+      ? surviving
+          .filter((row) => Number(row.invoice.id) !== invoiceId)
+          .map((row) => row.invoice)
+      : [];
+    const heldMap = await loadInvoiceDeliveryFeeHeldTx(
+      db as never,
+      [Number(anchorRow.id), ...candidateRows.map((row) => Number(row.id))],
+      { lock: false },
+    );
     return {
-      anchor: anchorRow,
-      candidates: cancelled
-        ? surviving
-            .filter((row) => Number(row.invoice.id) !== invoiceId)
-            .map((row) => row.invoice)
-        : [],
+      anchor: {
+        ...anchorRow,
+        heldDeliveryFee: (heldMap.get(Number(anchorRow.id)) ?? money(0)).toFixed(2),
+      },
+      candidates: candidateRows.map((row) => ({
+        ...row,
+        heldDeliveryFee: (heldMap.get(Number(row.id)) ?? money(0)).toFixed(2),
+      })),
       requiredInvoiceIds: cancelled
         ? surviving.map((row) => Number(row.invoice.id))
         : [],
@@ -1138,9 +1150,20 @@ export async function listShipmentInvoiceCandidates(
     )
     .orderBy(desc(invoices.id))
     .limit(MAX_SHIPMENT_INVOICES - 1);
+  const heldMap = await loadInvoiceDeliveryFeeHeldTx(
+    db as never,
+    [Number(anchorRow.id), ...rows.map((row) => Number(row.id))],
+    { lock: false },
+  );
   return {
-    anchor: anchorRow,
-    candidates: rows,
+    anchor: {
+      ...anchorRow,
+      heldDeliveryFee: (heldMap.get(Number(anchorRow.id)) ?? money(0)).toFixed(2),
+    },
+    candidates: rows.map((row) => ({
+      ...row,
+      heldDeliveryFee: (heldMap.get(Number(row.id)) ?? money(0)).toFixed(2),
+    })),
     requiredInvoiceIds: [] as number[],
     retainedDispatch: null,
   };

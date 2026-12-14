@@ -220,6 +220,8 @@ export type Actor = {
   isOwner?: boolean;
   /** السقوف المحلولة بعد دمج قالب الدور والاستثناء الفردي. */
   operationalCaps?: Required<OperationalCaps> | null;
+  /** صلاحية منح توصيل مجاني على حساب المكتبة يدوياً أو تجاوز سقف التسعيرة الرسمية. */
+  canWaiveShipping?: boolean;
 };
 
 /** فاعل قد يكون مرتبطاً بفرع أو عاماً للمنشأة (كالمالك أو الإدارة العامة). */
@@ -228,4 +230,5 @@ export type MaybeScopedActor = {
   branchId: number | null;
   role?: string;
   isOwner?: boolean;
+  canWaiveShipping?: boolean;
 };

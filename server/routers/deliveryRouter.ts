@@ -64,6 +64,7 @@ import { routeOperationAuthority } from "../services/authorization/operationAuth
 import { logAudit } from "../services/auditService";
 import { GOVERNORATE_IDS } from "@shared/governorates";
 import { appErrorMessage } from "@shared/errors";
+import { canUserWaiveDeliveryFee } from "@shared/deliveryFeeCollection";
 import { listPartyBoardTx, suggestPartyForZoneTx } from "../services/delivery/board";
 import { previewDailySettlementTx, settleDailyTx } from "../services/delivery/dailySettlement";
 import { withTx } from "../services/tx";
@@ -103,7 +104,7 @@ const deliveryWriteOffInput = z
     path: ["evidenceNote"],
   });
 
-function actorOf(ctx: { user: { id: number; branchId?: number | null; role?: string } }) {
+function actorOf(ctx: { user: { id: number; branchId?: number | null; role?: string; isOwner?: boolean | null; resolvedAtomicPermissions?: Record<string, boolean | undefined> | null; atomicPermissions?: unknown } }) {
   return {
     userId: ctx.user.id,
     branchId:
@@ -111,6 +112,7 @@ function actorOf(ctx: { user: { id: number; branchId?: number | null; role?: str
         ? Number(ctx.user.branchId)
         : undefined,
     role: ctx.user.role,
+    canWaiveShipping: canUserWaiveDeliveryFee(ctx.user),
   };
 }
 function governanceActorOf(ctx: { user: { id: number; branchId?: number | null; role?: string } }) {

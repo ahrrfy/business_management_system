@@ -14,20 +14,61 @@ export type DeliveryFeeCollection = "COURIER" | "COUNTER" | "SHOP";
 
 export const DELIVERY_FEE_COLLECTIONS: readonly DeliveryFeeCollection[] = ["COURIER", "COUNTER", "SHOP"] as const;
 
-/** تسمية الخيار في القوائم المنسدلة (واجهة الموظّف). */
+/** تسمية الخيار عند الإنشاء أو الدفع المباشر (واضحة لا تقبل أكثر من معنى). */
 export const DELIVERY_FEE_COLLECTION_LABEL_AR: Readonly<Record<DeliveryFeeCollection, string>> = Object.freeze({
-  COURIER: "المندوب من الزبون",
-  COUNTER: "مقبوضة في الاستقبال الآن",
-  SHOP: "على المكتبة",
+  COURIER: "يدفعها الزبون للمندوب عند التسليم",
+  COUNTER: "يدفعها الزبون الآن مع الفاتورة",
+  SHOP: "مجانا للزبون (تتحملها المكتبة)",
 });
 
-/** شرحٌ قصير يظهر تحت الخيار المختار — يذكّر الكاشير بالأثر النقديّ. */
+/** تسمية الخيار عند إسناد فاتورة أو طلب موجود مسبقا للمندوب. */
+export const DELIVERY_FEE_COLLECTION_DISPATCH_LABEL_AR: Readonly<Record<DeliveryFeeCollection, string>> = Object.freeze({
+  COURIER: "يدفعها الزبون للمندوب عند التسليم",
+  COUNTER: "مدفوعة مسبقا مع الفاتورة (امانة للمندوب)",
+  SHOP: "مجانا للزبون (تتحملها المكتبة)",
+});
+
+/** شرح قصير يظهر تحت الخيار المختار — يذكر الموظف بالأثر النقدي بلا لبس. */
 export const DELIVERY_FEE_COLLECTION_HINT_AR: Readonly<Record<DeliveryFeeCollection, string>> = Object.freeze({
-  COURIER: "يقبضها المندوب من الزبون عند التسليم — لا تدخل درجك.",
-  COUNTER: "تُقبض الأجرة الآن بوسيلة الدفع المختارة وتبقى أمانةً للناقل — النقد وحده يدخل الدرج.",
-  SHOP: "الأجرة على المكتبة — الزبون لا يدفعها، وتُستقطع من ذمّة/توريد جهة التوصيل أو تُدفع لها.",
+  COURIER: "يقبضها المندوب من الزبون عند التسليم — لا تضاف للفاتورة ولا تدخل درجك.",
+  COUNTER: "تقبض الاجرة الان مع دفعة الزبون (نقدي او بطاقة) وتبقى امانة للمندوب — لا تطلب من الزبون عند التسليم.",
+  SHOP: "الأجرة على المكتبة (توصيل مجاني للزبون) — الزبون لا يدفعها، وتُستقطع من ذمّة/توريد جهة التوصيل أو تُدفع لها.",
 });
 
 export function isDeliveryFeeCollection(v: unknown): v is DeliveryFeeCollection {
   return typeof v === "string" && (DELIVERY_FEE_COLLECTIONS as readonly string[]).includes(v);
+}
+
+/**
+ * فحص صلاحية منح توصيل مجاني على حساب المكتبة (SHOP) يدويا أو تجاوز سقف تسعيرة الأجرة الرسمية.
+ * يُسمح تلقائيا للمالك/الأدمن والمدير ولمن يحمل الصلاحية الذرية `delivery.fee.waive_shipping`.
+ */
+export function canUserWaiveDeliveryFee(
+  user:
+    | {
+        role?: string | null;
+        isOwner?: boolean | null;
+        resolvedAtomicPermissions?: Record<string, boolean | undefined> | null;
+        atomicPermissions?: unknown;
+      }
+    | null
+    | undefined,
+): boolean {
+  if (!user) return false;
+  if (user.isOwner === true || user.role === "admin") return true;
+  const resolved = user.resolvedAtomicPermissions;
+  const raw =
+    user.atomicPermissions && typeof user.atomicPermissions === "object"
+      ? (user.atomicPermissions as Record<string, boolean | undefined>)
+      : null;
+  if (resolved?.["delivery.fee.waive_shipping"] === false || raw?.["delivery.fee.waive_shipping"] === false) {
+    return false;
+  }
+  if (resolved?.["delivery.fee.waive_shipping"] === true || raw?.["delivery.fee.waive_shipping"] === true) {
+    return true;
+  }
+  if (resolved?.["governance.limit.override"] === true || raw?.["governance.limit.override"] === true) {
+    return true;
+  }
+  return user.role === "manager";
 }

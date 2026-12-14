@@ -89,6 +89,7 @@ export function ShiftCloseDialog({ C, shift, branchId, onClose, onClosed, me, br
         returnsTotal:   rep?.returnsTotal ?? "0",
         heldDepositsCount: rep?.heldDepositsCount ?? 0,
         heldDepositsTotal: rep?.heldDepositsTotal ?? "0",
+        shopPaidDeliverySummary: rep?.shopPaidDeliverySummary ?? null,
         payments:       (rep?.payments ?? []).map((p) => ({
           method:    p.method,
           direction: p.direction as "IN" | "OUT",

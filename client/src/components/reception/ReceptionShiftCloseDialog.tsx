@@ -114,6 +114,7 @@ export function ReceptionShiftCloseDialog({
         // ش٤ (I14): إفصاح عرابين الطلبات غير المُثبَّتة على Z المطبوع أيضاً.
         heldDepositsCount: rep?.heldDepositsCount ?? 0,
         heldDepositsTotal: rep?.heldDepositsTotal ?? "0",
+        shopPaidDeliverySummary: rep?.shopPaidDeliverySummary ?? null,
         treasuryReturn: r.treasuryReturn
           ? {
               amount: r.countedCash,

@@ -12,6 +12,7 @@ import { WORK_ORDER_CHANNELS } from "@shared/receptionChannel";
 import { isQuantity } from "@shared/quantity";
 import { PRINT_MATERIAL_CONSUMPTION_BASES } from "@shared/workOrderInvoiceContract";
 import { appErrorMessage } from "@shared/errors";
+import { canUserWaiveDeliveryFee } from "@shared/deliveryFeeCollection";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { nonNegMoneyString, positiveMoneyString } from "../lib/schemas";
@@ -462,6 +463,7 @@ export const receptionRouter = router({
         branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : null,
         role: ctx.user.role,
         isOwner: ctx.user.isOwner,
+        canWaiveShipping: canUserWaiveDeliveryFee(ctx.user),
       };
       const result = await collectOnReceptionInvoice(input, actor as never);
       // إفصاح «قَبَضَها» (§٩.٣): كل تسديدٍ يسمّي فاعله ووردية درجه — الرقابة اللاحقة أرخص من المنع.
@@ -579,6 +581,7 @@ export const receptionRouter = router({
         branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : null,
         role: ctx.user.role,
         isOwner: ctx.user.isOwner,
+        canWaiveShipping: canUserWaiveDeliveryFee(ctx.user),
       };
       const result = await retryOnDeadlock(() =>
         collectDeposit(
@@ -645,6 +648,7 @@ export const receptionRouter = router({
         branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : null,
         role: ctx.user.role,
         isOwner: ctx.user.isOwner,
+        canWaiveShipping: canUserWaiveDeliveryFee(ctx.user),
       };
       // اعتماد المدير (اختياريّ): يُتحقَّق بالمُتحقِّق القانونيّ الوحيد verifyManagerApproval
       // (حدّ معدّل + توقيت ثابت + SOD «لا اعتماد ذاتيّ» + عزل فرع). تُمرّر الهوية للخدمة
@@ -692,6 +696,7 @@ export const receptionRouter = router({
         branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : null,
         role: ctx.user.role,
         isOwner: ctx.user.isOwner,
+        canWaiveShipping: canUserWaiveDeliveryFee(ctx.user),
       };
       return listDraftPayments(input.draftId, actor as never);
     }),
@@ -884,6 +889,7 @@ export const receptionRouter = router({
         branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : null,
         role: ctx.user.role,
         isOwner: ctx.user.isOwner,
+        canWaiveShipping: canUserWaiveDeliveryFee(ctx.user) || approvedBy != null,
       };
       // ش٥ (مراجعة عدائية ٦/٨): سلّتا زين متزامنتان تتصادمان حتماً على قفل فجوة نطاق TELECOM
       // (فحص الكود الأحاديّ على نطاقٍ فارغ) — retryOnDeadlock يعيد الخاسرة نظيفةً (المفاتيح

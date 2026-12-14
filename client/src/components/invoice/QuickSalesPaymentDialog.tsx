@@ -18,6 +18,7 @@ import { PaymentReferenceField } from "@/components/pos/PaymentReferenceField";
 import { SplitTenderButton } from "@/components/payments/SplitTenderButton";
 import { useSplitTender } from "@/components/payments/useSplitTender";
 import { D, fmt, moneyInput, round2 } from "@/lib/money";
+import { deliveryFeeFor } from "@shared/governorates";
 import { notify } from "@/lib/notify";
 import { preopenDocumentWindow } from "@/lib/printing/print";
 import { printInvoicePaymentReceipt } from "@/lib/printing/cashierLifecycleReceipts";
@@ -198,6 +199,10 @@ export function QuickSalesPaymentDialog({
         consignmentParcelStatus?: string | null;
         courierFee?: string | null;
         courierFeeCollection?: "COURIER" | "COUNTER" | "SHOP" | null;
+        heldDeliveryFee?: string | null;
+        deliveryFee?: string | null;
+        deliveryFree?: boolean | null;
+        governorate?: string | null;
         contactPhone?: string | null;
         customerPhone?: string | null;
       })
@@ -211,6 +216,16 @@ export function QuickSalesPaymentDialog({
     effConsignmentParcelStatus !== "DELIVERED" &&
     (IN_TRANSIT_CONSIGNMENT_STATUSES.has(effConsignmentStatus ?? "") ||
       IN_TRANSIT_CONSIGNMENT_STATUSES.has(effConsignmentParcelStatus ?? ""));
+  const hasAnyConsignment = Boolean(effConsignmentStatus || effConsignmentParcelStatus);
+  const existingHeldFeeD = round2(D(invAny?.heldDeliveryFee ?? "0"));
+  const headerBilledFeeD = round2(D(invAny?.deliveryFee ?? "0"));
+  const isInvFreeDelivery = Boolean(invAny?.deliveryFree);
+  const canCollectPreDispatchFee =
+    !isInvoiceDead &&
+    !hasAnyConsignment &&
+    !isInvFreeDelivery &&
+    existingHeldFeeD.lte(0) &&
+    headerBilledFeeD.lte(0);
   const effCourierFeeCollection =
     invAny?.courierFeeCollection ?? courierFeeCollection ?? null;
   const effCourierFeeD = round2(D(invAny?.courierFee ?? courierFee ?? "0"));
@@ -223,6 +238,7 @@ export function QuickSalesPaymentDialog({
   const [method, setMethod] = useState<Method>("CASH");
   const [reference, setReference] = useState("");
   const [includeDeliveryFee, setIncludeDeliveryFee] = useState(false);
+  const [preDispatchFeeInput, setPreDispatchFeeInput] = useState("");
   const [confirmDeliveryNow, setConfirmDeliveryNow] = useState(false);
   const [clientRequestId, setClientRequestId] = useState<string>(() => crypto.randomUUID());
   const intentScope: FinancialIntentScope | null = me.data?.id && branchId > 0 && invoiceId > 0
@@ -251,6 +267,9 @@ export function QuickSalesPaymentDialog({
         }
         setReference(saved.payload.command.reference ?? "");
         setIncludeDeliveryFee(Boolean(saved.payload.command.includeDeliveryFeeAmount));
+        if (saved.payload.command.includeDeliveryFeeAmount) {
+          setPreDispatchFeeInput(saved.payload.command.includeDeliveryFeeAmount);
+        }
         setConfirmDeliveryNow(Boolean(saved.payload.command.confirmDeliveryNow));
         setClientRequestId(saved.id);
       }
@@ -268,8 +287,14 @@ export function QuickSalesPaymentDialog({
     confirmed: boolean;
   } | null>(null);
 
-  const addedCourierFeeD =
-    includeDeliveryFee && canIncludeCourierFee ? effCourierFeeD : D(0);
+  const preDispatchFeeD = round2(moneyInput(preDispatchFeeInput).clamp(0, Infinity));
+  const addedCourierFeeD = includeDeliveryFee
+    ? canIncludeCourierFee
+      ? effCourierFeeD
+      : canCollectPreDispatchFee
+        ? preDispatchFeeD
+        : D(0)
+    : D(0);
 
   const canConfirmExternalForStation =
     !me.data?.role ||
@@ -297,6 +322,7 @@ export function QuickSalesPaymentDialog({
       setMethod("CASH");
       setReference("");
       setIncludeDeliveryFee(false);
+      setPreDispatchFeeInput("");
       setConfirmDeliveryNow(false);
       setClientRequestId(crypto.randomUUID());
       setExternalAttempt(null);
@@ -346,13 +372,18 @@ export function QuickSalesPaymentDialog({
     ? splitTotals.applied
     : round2(Decimal.min(parsedAmount.clamp(0, Infinity), remObligationD));
   const invRemAfterD = round2(Decimal.max(0, remObligationD.minus(appliedInvoiceNowD)));
+  const feeGoesToCash = splitTender.active ? !splitTender.hasNonCash : method === "CASH";
   const cashIntoDrawerD = splitTender.active
-    ? round2(Decimal.max(0, D(splitSummary.cashTotal).minus(splitTotals.change)))
+    ? round2(
+        Decimal.max(0, D(splitSummary.cashTotal).minus(splitTotals.change)).plus(
+          feeGoesToCash ? addedCourierFeeD : D(0),
+        ),
+      )
     : method === "CASH"
-      ? round2(parsedAmount.clamp(0, Infinity))
+      ? round2(parsedAmount.clamp(0, Infinity).plus(addedCourierFeeD))
       : D(0);
   const cardRecordedD = splitTender.active
-    ? round2(D(splitSummary.cardTotal).plus(addedCourierFeeD))
+    ? round2(D(splitSummary.cardTotal).plus(feeGoesToCash ? D(0) : addedCourierFeeD))
     : method === "CARD"
       ? round2(parsedAmount.clamp(0, Infinity).plus(addedCourierFeeD))
       : D(0);
@@ -543,6 +574,11 @@ export function QuickSalesPaymentDialog({
       notify.err("مرجع العملية مطلوب", "أدخل رقم إشعار جهاز الدفع أو الحوالة أولاً.");
       return;
     }
+    if (includeDeliveryFee && canCollectPreDispatchFee && preDispatchFeeD.lte(0)) {
+      closePayWin();
+      notify.err("أدخل أجرة التوصيل", "أدخل مبلغ أجرة التوصيل المراد قبضها مع الدفعة أو ألغ تحديد الخيار.");
+      return;
+    }
     if (!parsedAmount.gt(0) && !addedCourierFeeD.gt(0)) {
       closePayWin();
       notify.err("المبلغ مطلوب", "أدخل مبلغ الدفعة قبل تأكيد العملية الخارجية.");
@@ -675,13 +711,17 @@ export function QuickSalesPaymentDialog({
       notify.err("فاتورة مقفلة", "لا يمكن تسجيل دفعة على فاتورة ملغاة أو مرتجعة أو مستبدلة.");
       return;
     }
+    if (includeDeliveryFee && canCollectPreDispatchFee && preDispatchFeeD.lte(0)) {
+      notify.err("أدخل أجرة التوصيل", "أدخل مبلغ أجرة التوصيل المراد قبضها مع الدفعة أو ألغ تحديد الخيار.");
+      return;
+    }
     if (splitTender.active) {
       const rawLegs = splitTender.paymentsWithReference(remObligationD.toFixed(2));
       if (!rawLegs) {
         notify.err("راجع تقسيم الدفع", splitTender.problem(remObligationD.toFixed(2)) ?? "أكمل تأكيد الدفعات المقسّمة أولاً.");
         return;
       }
-      if (!splitTotals.applied.gt(0)) {
+      if (!splitTotals.applied.gt(0) && !addedCourierFeeD.gt(0)) {
         notify.err("مبلغ غير صالح", "يجب أن يكون مجموع الدفعات أكبر من صفر.");
         return;
       }
@@ -742,8 +782,8 @@ export function QuickSalesPaymentDialog({
       notify.err("تجاوز الرصيد", "مبلغ الدفعة أكبر من الرصيد المتبقي على الفاتورة.");
       return;
     }
-    if (addedCourierFeeD.gt(0) && method === "CASH") {
-      notify.err("أجرة التوصيل بالبطاقة", "شمول أجرة التوصيل لصالح المندوب يتطلب الدفع بالبطاقة أو تقسيم الدفع.");
+    if (isInTransitConsignment && addedCourierFeeD.gt(0) && method === "CASH") {
+      notify.err("أجرة التوصيل بالبطاقة", "شمول أجرة التوصيل لصالح المندوب والطرد بالطريق يتطلب الدفع بالبطاقة أو تقسيم الدفع.");
       return;
     }
     if (method !== "CASH") {
@@ -937,6 +977,48 @@ export function QuickSalesPaymentDialog({
                   {!canConfirmDeliveryCheckbox ? " (عند سداد الرصيد كاملاً)" : ""}
                 </span>
               </label>
+            </div>
+          ) : canCollectPreDispatchFee && !pendingIntent ? (
+            <div
+              data-testid="pre-dispatch-delivery-options"
+              className="space-y-2 rounded-md border border-primary/25 bg-primary/5 p-2.5 text-xs"
+            >
+              <label className="flex cursor-pointer items-center gap-2 font-bold text-primary">
+                <input
+                  type="checkbox"
+                  checked={includeDeliveryFee}
+                  disabled={cannotClose}
+                  onChange={(e) => {
+                    const next = e.target.checked;
+                    setIncludeDeliveryFee(next);
+                    setExternalAttempt(null);
+                    if (next && !preDispatchFeeInput.trim() && invAny?.governorate) {
+                      const q = deliveryFeeFor(invAny.governorate);
+                      if (q > 0) setPreDispatchFeeInput(D(q).toFixed(2));
+                    }
+                  }}
+                  className="size-3.5"
+                />
+                <Truck aria-hidden className="size-3.5 shrink-0" />
+                <span>قبض اجرة التوصيل الان مع الدفعة (امانة للمندوب عند الاسناد)</span>
+              </label>
+              {includeDeliveryFee ? (
+                <div className="space-y-1">
+                  <MoneyInput
+                    value={preDispatchFeeInput}
+                    disabled={cannotClose}
+                    onChange={(val) => {
+                      setPreDispatchFeeInput(val);
+                      setExternalAttempt(null);
+                    }}
+                    placeholder="مثال: 5000"
+                    ariaLabel="مبلغ اجرة التوصيل"
+                  />
+                  <p className="text-[11px] text-muted-foreground">
+                    تقبض الان مع الدفعة وتتعرف عليها نافذة الاسناد تلقائيا بلا مطالبة الزبون مرة ثانية.
+                  </p>
+                </div>
+              ) : null}
             </div>
           ) : null}
 

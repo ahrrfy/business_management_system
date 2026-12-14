@@ -101,6 +101,7 @@ function buildShiftCloseBreakdownProps(rep: RouterOutputs["shifts"]["report"] | 
     cashRefundsTotal: refundsAndOtherOut.toFixed(2),
     expensesTotal: D(br.expenses ?? 0).toFixed(2),
     cashDropsTotal: D(br.cashDrops ?? 0).toFixed(2),
+    shopPaidDeliverySummary: rep?.shopPaidDeliverySummary ?? null,
     varianceReason,
   };
 }

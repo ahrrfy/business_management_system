@@ -51,6 +51,7 @@ import { isOpenConsignmentStatus } from "@shared/deliveryOpenParcel";
 import { nextActionTerminalReason } from "@shared/nextAction";
 import { moduleAccessAllowed, type PermissionMap } from "@shared/permissions";
 import { appErrorMessage } from "@shared/errors";
+import { canUserWaiveDeliveryFee } from "@shared/deliveryFeeCollection";
 import { deriveInvoiceNextAction } from "../services/nextActionDerivation";
 import { canCrossBranches } from "../lib/branchAuthority";
 import { z } from "zod";
@@ -1526,9 +1527,13 @@ export const saleRouter = router({
         priceOverrideApproved: priceOverrideApprovedBy != null,
         requireExternalPaymentAttempt: true,
       };
+      const effectiveActor = {
+        ...actor,
+        canWaiveShipping: canUserWaiveDeliveryFee(ctx.user) || approvedBy != null,
+      };
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
-          const res = await createConfirmedPosSale(effectiveInput, actor);
+          const res = await createConfirmedPosSale(effectiveInput, effectiveActor);
           // AUDIT-REPLAY (تدقيق ٢/٧): إعادة التشغيل الـidempotent لا تُنشئ بيعاً جديداً ⇒ لا نكتب سطر
           // تدقيق مكرَّراً في كل مرة (كان يضخّم السجلّ بأحداث «بيع» وهميّة لعملية واحدة).
           if (!res.idempotentReplay) {

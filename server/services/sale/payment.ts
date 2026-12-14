@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
 import { and, asc, eq, inArray } from "drizzle-orm";
-import { invoices, receipts, shifts } from "../../../drizzle/schema";
+import { deliveryConsignments, invoices, receipts, shifts } from "../../../drizzle/schema";
 import { fulfillmentCharges } from "../../../drizzle/fulfillmentSchema";
 import { allocateCombinedPaymentLegs } from "@shared/checkoutCharges";
 import { appErrorMessage } from "@shared/errors";
@@ -38,6 +38,7 @@ import { chargeRemaining, collectInvoiceChargesInTx } from "../fulfillment/charg
 import { assertNoInTransitConsignment } from "../delivery/guards";
 import { prelockInvoiceCounterCollectionTx } from "../delivery/guards";
 import { registerCounterCollectionTx } from "../delivery/counterCollection";
+import { loadInvoiceDeliveryFeeHeldTx } from "../delivery/dispatchInvoice";
 import { recordDeliveryFeeHeldInTx } from "../delivery/feeHeld";
 import { retryOnDeadlock } from "../../lib/retryDeadlock";
 
@@ -662,6 +663,59 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
         );
 
         const isFeeOnlyCollection = amount.isZero() && deliveryFeeIncluded.gt(0);
+        let hasActiveOrDeliveredConsignment = false;
+        if (deliveryFeeIncluded.gt(0)) {
+          const existingConsignments = await tx
+            .select({
+              id: deliveryConsignments.id,
+              status: deliveryConsignments.status,
+              parcelStatus: deliveryConsignments.parcelStatus,
+            })
+            .from(deliveryConsignments)
+            .where(eq(deliveryConsignments.invoiceId, input.invoiceId))
+            .for("update");
+          hasActiveOrDeliveredConsignment = existingConsignments.some(
+            (c) =>
+              (c.status !== "CANCELLED" && c.status !== "RETURNED") ||
+              c.parcelStatus === "DELIVERED",
+          );
+          if (!hasActiveOrDeliveredConsignment) {
+            if (inv.deliveryFree === true) {
+              throw new TRPCError({
+                code: "CONFLICT",
+                message: appErrorMessage({
+                  what: "تعذر قبض أجرة توصيل على فاتورة مشمولة بالتوصيل المجاني",
+                  why: `الفاتورة ${inv.invoiceNumber} معفاة من أجرة التوصيل على الزبون ولا يجوز تحصيل أجرة عليها`,
+                  doThis: "ألغ شمول أجرة التوصيل وحصل متبقي قيمة الفاتورة فقط",
+                }),
+              });
+            }
+            if (round2(money(inv.deliveryFee ?? "0")).gt(0)) {
+              throw new TRPCError({
+                code: "CONFLICT",
+                message: appErrorMessage({
+                  what: "أجرة التوصيل مدرجة أصلاً ضمن إجمالي الفاتورة",
+                  why: `الفاتورة ${inv.invoiceNumber} تتضمن أجرة توصيل (${round2(money(inv.deliveryFee ?? "0")).toFixed(2)} د.ع) ضمن قيمتها الإجمالية`,
+                  doThis: "ألغ شمول أجرة التوصيل الإضافية وحصل رصيد الفاتورة فقط لمنع التحصيل المزدوج",
+                }),
+              });
+            }
+            const alreadyHeld =
+              (await loadInvoiceDeliveryFeeHeldTx(tx, [input.invoiceId])).get(
+                input.invoiceId,
+              ) ?? money(0);
+            if (alreadyHeld.gt(0)) {
+              throw new TRPCError({
+                code: "CONFLICT",
+                message: appErrorMessage({
+                  what: "أجرة التوصيل مقبوضة مسبقاً على هذه الفاتورة",
+                  why: `يوجد إيصال أمانة أجرة توصيل مثبت على الفاتورة بقيمة ${alreadyHeld.toFixed(2)} د.ع`,
+                  doThis: "ألغ شمول أجرة التوصيل وحصل متبقي البضاعة فقط، وستُربط الأمانة تلقائياً عند إسناد المندوب",
+                }),
+              });
+            }
+          }
+        }
         if (inv.status === "PAID" && !extraUnpaid.gt(0) && !isFeeOnlyCollection) {
           throw new TRPCError({
             code: "PRECONDITION_FAILED",
@@ -1094,6 +1148,7 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
         });
         if (
           deliveryFeeIncluded.gt(0) &&
+          hasActiveOrDeliveredConsignment &&
           !deliveryClaimChanged?.feeConvertedToCounter
         ) {
           throw new TRPCError({

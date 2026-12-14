@@ -23,6 +23,7 @@ import {
   shifts,
 } from "../../../drizzle/schema";
 import { dispatchInvoiceInTx } from "../delivery/dispatchInvoice";
+import { deliveryFeeFor } from "@shared/governorates";
 import {
   assertDeliveryFeeHeldConsistent,
   recordDeliveryFeeHeldInTx,
@@ -1350,18 +1351,17 @@ async function createSaleInTxInner(
   void resolvePromotionForLine;
   const shippingRef = input.delivery ?? input.externalDeliveryContext ?? null;
   let resolvedDeliveryFee: string | null = null;
+  let shippingPartyDefaultFeeD = money(0);
   if (shippingRef) {
-    resolvedDeliveryFee = shippingRef.fee ?? null;
-    if (resolvedDeliveryFee == null) {
-      const dp = (
-        await tx
-          .select({ defaultFee: deliveryParties.defaultFee })
-          .from(deliveryParties)
-          .where(eq(deliveryParties.id, shippingRef.partyId))
-          .limit(1)
-      )[0];
-      resolvedDeliveryFee = dp?.defaultFee ?? "0";
-    }
+    const dp = (
+      await tx
+        .select({ defaultFee: deliveryParties.defaultFee })
+        .from(deliveryParties)
+        .where(eq(deliveryParties.id, shippingRef.partyId))
+        .limit(1)
+    )[0];
+    shippingPartyDefaultFeeD = round2(money(dp?.defaultFee ?? "0"));
+    resolvedDeliveryFee = shippingRef.fee ?? dp?.defaultFee ?? "0";
   }
   const hasShippingContext =
     Boolean(shippingRef) ||
@@ -2170,6 +2170,55 @@ async function createSaleInTxInner(
     authoritativeFreeShippingPromo?.source === "COUPON" && isFreeDelivery
       ? waivedDelivery
       : couponPartialShippingSavedD;
+
+  if (actor.canWaiveShipping === false) {
+    const hasPromoOrCouponFullWaiver =
+      authoritativeFreeShippingPromo != null ||
+      (shippingRef != null
+        ? resolvedCourierFeeD.gt(0) && couponPartialShippingSavedD.gte(resolvedCourierFeeD)
+        : rawInputDeliveryFeeD.gt(0) && couponPartialShippingSavedD.gte(rawInputDeliveryFeeD));
+    if (shippingRef != null && effectiveCourierFeeCollection === "SHOP") {
+      const coveredByHeaderDeliveryFee =
+        deliveryFeeD.gt(0) && deliveryFeeD.gte(resolvedCourierFeeD);
+      if (!hasPromoOrCouponFullWaiver && !coveredByHeaderDeliveryFee) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "لا تملك صلاحية منح توصيل مجاني على حساب المكتبة",
+            why: "هذا الطلب غير مشمول بعرض أو كوبون توصيل مجاني فعّال، والإعفاء اليدوي من أجرة التوصيل مقيّد بصلاحية الإدارة لمنع تحميل المكتبة مصروفاً بلا عرض",
+            doThis:
+              "إذا دفع الزبون أجرة التوصيل مع الفاتورة فاختر «يدفعها الزبون الآن مع الفاتورة»، أو اختر «يدفعها الزبون للمندوب عند التسليم»، أو اطلب اعتماد المدير",
+          }),
+        });
+      }
+      if (hasPromoOrCouponFullWaiver && !coveredByHeaderDeliveryFee) {
+        const shippingGov =
+          "governorate" in shippingRef ? shippingRef.governorate : null;
+        const govQuoteNum = shippingGov ? deliveryFeeFor(shippingGov) : 0;
+        const govTariffD = govQuoteNum > 0 ? round2(money(govQuoteNum)) : money(0);
+        const officialCapD = Decimal.max(govTariffD, shippingPartyDefaultFeeD);
+        if (officialCapD.gt(0) && resolvedCourierFeeD.gt(officialCapD)) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: appErrorMessage({
+              what: "تعذر تجاوز التسعيرة المعتمدة لأجرة التوصيل على المكتبة",
+              why: `أجرة المندوب المُدخلة (${resolvedCourierFeeD.toFixed(2)} د.ع) تتجاوز التسعيرة الرسمية المعتمدة (${officialCapD.toFixed(2)} د.ع) في طلب تتحمّل المكتبة أجرته`,
+              doThis: `اضبط أجرة التوصيل على التسعيرة المعتمدة (${officialCapD.toFixed(2)} د.ع) أو اطلب اعتماد مدير مفوّض`,
+            }),
+          });
+        }
+      }
+    } else if (!shippingRef && isFreeDelivery && !hasPromoOrCouponFullWaiver) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "لا تملك صلاحية منح توصيل مجاني على حساب المكتبة",
+          why: "الفاتورة غير مشمولة بعرض أو كوبون توصيل مجاني فعّال، والإعفاء اليدوي مقيّد بصلاحية الإدارة",
+          doThis: "أدخل أجرة التوصيل المستحقة أو اطلب اعتماد مدير مفوّض",
+        }),
+      });
+    }
+  }
 
   const couponLines = lockedCoupon
     ? computed.filter((line) => line.promotionId === lockedCoupon.promotionId)
