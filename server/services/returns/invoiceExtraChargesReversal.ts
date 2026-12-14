@@ -20,6 +20,7 @@ import { chargeCreditIntent } from "../fulfillment/chargePosting";
 import {
   cancelUnpaidInvoiceChargeInTx,
   refundFulfillmentChargeInTx,
+  releaseCourierShortfallOnChargeTx,
   releaseUnremittedCourierCollectionOnCancelTx,
   retireChargePaymentToStoreCreditInTx,
 } from "../fulfillment/charges";
@@ -118,21 +119,8 @@ function summarizeExtraCharges(
     }
     storeNet = round2(Decimal.min(netPaid, storeNet));
 
-    const remittedTotal = cPayments
-      .filter((p) => p.kind === "COURIER_REMITTANCE")
-      .reduce((s, p) => s.plus(money(p.amount)), money(0));
-    let remitLeft = remittedTotal;
-    let courierNet = money(0);
-    for (const p of cPayments) {
-      if (p.kind !== "COURIER_COLLECTION") continue;
-      const pRef = refundedByOrigPaymentId.get(Number(p.id)) ?? money(0);
-      let left = Decimal.max(0, money(p.amount).minus(pRef));
-      const absorbed = Decimal.min(left, remitLeft);
-      left = left.minus(absorbed);
-      remitLeft = remitLeft.minus(absorbed);
-      courierNet = courierNet.plus(left);
-    }
-    courierNet = round2(Decimal.min(Decimal.max(0, netPaid.minus(storeNet)), courierNet));
+    // Include courier-assigned shortfalls (which increment charge.paidAmount without creating a COURIER_COLLECTION row)
+    const courierNet = round2(Decimal.max(0, netPaid.minus(storeNet)));
     const remaining = round2(netPaid.plus(unpaid));
 
     totalD = totalD.plus(gross);
@@ -881,6 +869,46 @@ export async function reverseInvoiceExtraChargesInTx(
         );
         releasedCourierAmount = releasedCourierAmount.plus(take);
         needLeft = round2(needLeft.minus(take));
+      }
+      // 2b) Release any remaining courier-assigned shortfall on this charge (settled without a COURIER_COLLECTION row)
+      if (needLeft.gt(0)) {
+        let storeLeftOnCharge = money(0);
+        for (const p of locked.chargePayments) {
+          if (Number(p.chargeId) !== chargeId) continue;
+          if (p.kind !== "COLLECTION" && p.kind !== "COURIER_REMITTANCE") continue;
+          const pRef = refundedByOrigPaymentId.get(Number(p.id)) ?? money(0);
+          storeLeftOnCharge = storeLeftOnCharge.plus(
+            Decimal.max(0, money(p.amount).minus(pRef)),
+          );
+        }
+        const netChargeRemAfterColl = Decimal.max(
+          0,
+          money(charge.paidAmount).minus(money(charge.refundedAmount)),
+        );
+        const shortfallCourierLeft = round2(
+          Decimal.max(0, netChargeRemAfterColl.minus(storeLeftOnCharge)),
+        );
+        const shortfallTake = round2(Decimal.min(needLeft, shortfallCourierLeft));
+        if (shortfallTake.gt(0)) {
+          const sfRes = await releaseCourierShortfallOnChargeTx(
+            tx,
+            {
+              id: charge.id,
+              amount: toDbMoney(shortfallTake),
+              reason: params.reason,
+              clientRequestId: `${params.requestKeyPrefix}:SHORTFALL:${charge.id}`,
+              skipBranchCheck: true,
+            },
+            actor,
+          );
+          if (sfRes.entryId > 0) entryIds.push(sfRes.entryId);
+          charge.version += 1;
+          charge.refundedAmount = toDbMoney(
+            money(charge.refundedAmount).plus(shortfallTake),
+          );
+          releasedCourierAmount = releasedCourierAmount.plus(shortfallTake);
+          needLeft = round2(needLeft.minus(shortfallTake));
+        }
       }
     }
 

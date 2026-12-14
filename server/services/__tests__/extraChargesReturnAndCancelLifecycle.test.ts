@@ -1546,7 +1546,7 @@ describe("Invoice Extra Charges Atomic Return, Post-RETURNED Recovery & Cash-Sou
       .select()
       .from(s.deliveryConsignments)
       .where(eq(s.deliveryConsignments.invoiceId, codGoodsPrepaidExtra.invoiceId));
-    await confirmAndDeliverByCourier(codGoodsCn.id, "47000.00");
+    await confirmAndDeliverByCourier(codGoodsCn.id);
     const [invAfterCourierDeliver] = await db()
       .select()
       .from(s.invoices)
@@ -1732,6 +1732,69 @@ describe("Invoice Extra Charges Atomic Return, Post-RETURNED Recovery & Cash-Sou
         ADMIN_OWNER,
       ),
     ).rejects.toThrow("بشيك مؤجّل");
+
+    // 6N: Partial extra-charge refund (20,000 out of 45,000) followed by invoice cancellation + idempotent replay
+    // reports ONLY the cancellation's refund (45,000 goods + 25,000 remaining extra = 70,000), never historical 20,000!
+    const partialThenCancelSale = await createConfirmedPosSale(
+      {
+        branchId: 1,
+        shiftId: 1,
+        deviceId: DEVICE,
+        sourceType: "POS",
+        clientRequestId: key("partial-extra-then-cancel"),
+        customerId: 1,
+        paymentMode: "PREPAID",
+        payment: { method: "CASH", amount: "45000.00" },
+        lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
+        serviceCharges: [{ description: "أجر يُردّ جزئياً ثم تُلغى الفاتورة", amount: "45000.00" }],
+        chargePayments: [{ paymentIndex: 0, amount: "45000.00" }],
+      },
+      CASHIER,
+    );
+    const ptcDet = await ownerCaller.returns.getInvoice({
+      invoiceId: partialThenCancelSale.invoiceId,
+    });
+    const ptcChargeId = ptcDet!.extraCharges.lines[0]!.chargeId;
+    await ownerCaller.returns.create({
+      invoiceId: partialThenCancelSale.invoiceId,
+      lines: [],
+      extraChargeLines: [{ chargeId: ptcChargeId, amount: "20000.00" }],
+      refund: {
+        amount: "20000.00",
+        method: "CASH",
+        cashBucket: "DRAWER",
+        shiftId: 1,
+      },
+      reason: "رد جزئي للأجر قبل الإلغاء",
+      clientRequestId: key("ptc-part-ret"),
+      directExecution: true,
+    });
+    const cancelReplayKey = key("ptc-cancel-replay");
+    const firstCancelRes = await ownerCaller.sales.cancel({
+      invoiceId: partialThenCancelSale.invoiceId,
+      reason: "إلغاء بعد رد جزئي للأجر",
+      refundPaymentMethod: "CASH",
+      refundCashBucket: "DRAWER",
+      refundShiftId: 1,
+      clientRequestId: cancelReplayKey,
+    });
+    if (firstCancelRes.mode !== "EXECUTED") {
+      throw new Error("expected EXECUTED cancellation");
+    }
+    expect(firstCancelRes.refundAmount).toBe("70000.00");
+    const replayedCancelRes = await ownerCaller.sales.cancel({
+      invoiceId: partialThenCancelSale.invoiceId,
+      reason: "إلغاء بعد رد جزئي للأجر",
+      refundPaymentMethod: "CASH",
+      refundCashBucket: "DRAWER",
+      refundShiftId: 1,
+      clientRequestId: cancelReplayKey,
+    });
+    if (replayedCancelRes.mode !== "EXECUTED") {
+      throw new Error("expected EXECUTED replayed cancellation");
+    }
+    expect(replayedCancelRes.replayed).toBe(true);
+    expect(replayedCancelRes.refundAmount).toBe("70000.00");
 
     await assertAllJournalsBalanced();
   });

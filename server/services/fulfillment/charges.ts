@@ -2028,6 +2028,99 @@ export async function releaseUnremittedCourierCollectionOnCancelTx(
   return { releasedAmount: toDbMoney(amount) };
 }
 
+/** Release courier-assigned shortfall settled on an extra charge (which incremented paidAmount without creating a fulfillmentChargePayments row). */
+export async function releaseCourierShortfallOnChargeTx(
+  tx: Tx,
+  input: {
+    id: number;
+    amount: string;
+    reason: string;
+    clientRequestId: string;
+    skipBranchCheck?: boolean;
+  },
+  actor: Actor,
+): Promise<{ releasedAmount: string; entryId: number }> {
+  const row = input.skipBranchCheck
+    ? (
+        await tx
+          .select()
+          .from(fulfillmentCharges)
+          .where(eq(fulfillmentCharges.id, input.id))
+          .for("update")
+          .limit(1)
+      )[0]
+    : await loadFulfillmentChargeTx(tx, input.id, actor, {
+        lock: true,
+      });
+  if (!row) throw fulfillmentError("مستند الأجور غير موجود", "NOT_FOUND");
+  if (row.status === "CANCELLED") return { releasedAmount: "0.00", entryId: 0 };
+  const amount = positive(input.amount);
+  const netPaidRemaining = money(row.paidAmount).minus(row.refundedAmount);
+  if (amount.gt(netPaidRemaining)) {
+    throw fulfillmentError("مبلغ عكس عجز المندوب يتجاوز صافي المدفوع للأجر");
+  }
+  if (
+    row.category === "PASS_THROUGH" &&
+    money(row.externalCost)
+      .minus(row.payeePaidAmount)
+      .lt(amount.plus(row.refundedAmount))
+  ) {
+    throw fulfillmentError(
+      "دُفع هذا الجزء للمستفيد؛ وثق استعادته من الجهة قبل رد الأمانة",
+    );
+  }
+  const recognized = row.status === "COMPLETED" || !!row.legacyPostedAt;
+  const debit =
+    row.category === "PASS_THROUGH"
+      ? "OTHER_LIABILITY"
+      : !recognized &&
+          (row.category === "SERVICE" || row.category === "OUTSOURCED")
+        ? "DEFERRED_REVENUE"
+        : "OTHER_REVENUE";
+  const revenue =
+    row.category === "PASS_THROUGH" || !recognized
+      ? zero()
+      : amount.negated();
+  const reqDigest = createHash("sha256")
+    .update(input.clientRequestId)
+    .digest("hex")
+    .slice(0, 16);
+  const entryId = await postEntry(tx, {
+    entryType: "ADJUST",
+    branchId: row.branchId,
+    customerId: row.customerId,
+    invoiceId: row.invoiceId,
+    amount: amount.negated(),
+    revenue,
+    profit: revenue,
+    createdBy: actor.userId,
+    dedupeKey: `FULFILLMENT_CHARGE_SHORTFALL_CANCEL:${row.id}:${reqDigest}`,
+    notes: input.reason,
+    postingIntent: chargeCreditIntent(row.category, amount, recognized),
+    postingSourceComponents: {
+      roleDebits: { [debit]: toDbMoney(amount) },
+      roleCredits: { AR: toDbMoney(amount) },
+    },
+  });
+  if (row.customerId) {
+    await adjustCustomerBalance(tx, row.customerId, amount.negated());
+  }
+  const nextRefunded = money(row.refundedAmount).plus(amount);
+  await tx
+    .update(fulfillmentCharges)
+    .set({
+      refundedAmount: toDbMoney(nextRefunded),
+      version: row.version + 1,
+    })
+    .where(eq(fulfillmentCharges.id, row.id));
+  await audit(tx, actor, "courierShortfallCancelInvoiceCharge", row, {
+    invoiceId: row.invoiceId,
+    releasedAmount: toDbMoney(amount),
+    reason: input.reason,
+  });
+  return { releasedAmount: toDbMoney(amount), entryId };
+}
+
 /** Retire a store-collected extra charge payment into customer store credit (no cash/card payout). */
 export async function retireChargePaymentToStoreCreditInTx(
   tx: Tx,

@@ -48,6 +48,7 @@ import {
 import {
   cancelUnpaidInvoiceChargeInTx,
   refundFulfillmentChargeInTx,
+  releaseCourierShortfallOnChargeTx,
   releaseUnremittedCourierCollectionOnCancelTx,
   type ChargeTender,
 } from "../fulfillment/charges";
@@ -251,7 +252,12 @@ export async function cancelSaleInTx(
             and(
               eq(receipts.invoiceId, input.invoiceId),
               eq(receipts.direction, "OUT"),
-              sql`(${receipts.description} = ${`استرداد إلغاء فاتورة ${rInv.invoiceNumber}`} OR ${receipts.description} LIKE 'رد أجر %')`,
+              sql`(${receipts.description} = ${`استرداد إلغاء فاتورة ${rInv.invoiceNumber}`} OR EXISTS (
+                SELECT 1 FROM ${fulfillmentChargePayments} fcp
+                WHERE fcp.receiptId = ${receipts.id}
+                  AND fcp.kind = 'REFUND'
+                  AND fcp.clientRequestId LIKE ${`CANCEL-INV:${input.invoiceId}:P:%`}
+              ))`,
             ),
           )
           .orderBy(sql`${receipts.id} DESC`);
@@ -1310,6 +1316,30 @@ export async function cancelSaleInTx(
           charge.version += 1;
           charge.refundedAmount = toDbMoney(
             money(charge.refundedAmount).plus(unremittedToRelease),
+          );
+        }
+        for (const charge of lockedInvoiceCharges) {
+          const shortfallRemaining = round2(
+            Decimal.max(
+              0,
+              money(charge.paidAmount).minus(money(charge.refundedAmount)),
+            ),
+          );
+          if (!shortfallRemaining.gt(0)) continue;
+          await releaseCourierShortfallOnChargeTx(
+            tx,
+            {
+              id: charge.id,
+              amount: toDbMoney(shortfallRemaining),
+              reason: reasonNote ?? `إلغاء فاتورة ${inv.invoiceNumber}`,
+              clientRequestId: `CANCEL-SHORTFALL:${input.invoiceId}:C:${charge.id}`,
+              skipBranchCheck: true,
+            },
+            actor,
+          );
+          charge.version += 1;
+          charge.refundedAmount = toDbMoney(
+            money(charge.refundedAmount).plus(shortfallRemaining),
           );
         }
       }

@@ -1943,7 +1943,9 @@ export async function returnSaleInTx(
     if (
       isUnremittedDelivery &&
       deliveryPreview &&
-      extraReversed.releasedCourierAmount.gt(0)
+      (extraReversed.releasedCourierAmount.gt(0) ||
+        extraReversed.cancelledUnpaidAmount.gt(0) ||
+        isFullReturnAfterExtraOnly)
     ) {
       const deliveryReversal = await reverseUnremittedDeliveryConsignment(
         tx,
