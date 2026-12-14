@@ -231,7 +231,19 @@ export async function listSalesReturnEntries(
       ${accountingEntries.customerId} AS customerId,
       ${customers.name} AS customerName,
       COALESCE(NULLIF(${customers.whatsapp}, ''), NULLIF(${customers.phone}, ''), NULLIF(${customers.phone2}, ''), NULLIF(${customers.phone3}, '')) AS customerPhone,
-      CAST(${accountingEntries.amount} AS CHAR) AS amount,
+      COALESCE(
+        (
+          SELECT CONCAT('-', JSON_UNQUOTE(JSON_EXTRACT(${auditLogs.newValue}, '$.totalAmount')))
+          FROM ${auditLogs}
+          WHERE ${auditLogs.entityType} = 'accountingEntry'
+            AND ${auditLogs.entityId} = CAST(${accountingEntries.id} AS CHAR)
+            AND ${auditLogs.action} IN ('sale.return_cart.result', 'sale.return_combined_doc')
+            AND JSON_TYPE(JSON_EXTRACT(${auditLogs.newValue}, '$.totalAmount')) = 'STRING'
+          ORDER BY CASE WHEN ${auditLogs.action} = 'sale.return_cart.result' THEN 0 ELSE 1 END, ${auditLogs.id} DESC
+          LIMIT 1
+        ),
+        CAST(${accountingEntries.amount} AS CHAR)
+      ) AS amount,
       ${accountingEntries.notes} AS notes,
       ${accountingEntries.createdAt} AS createdAt,
       ${accountingEntries.createdBy} AS performedBy,
@@ -1132,7 +1144,7 @@ export async function inspectInvoiceForSalesReturn(
     )
     .orderBy(desc(auditLogs.id));
 
-  const resultAudits = previousReturnEntries.length
+  const rawResultAudits = previousReturnEntries.length
     ? await db
         .select({
           id: auditLogs.id,
@@ -1144,7 +1156,10 @@ export async function inspectInvoiceForSalesReturn(
         .from(auditLogs)
         .where(
           and(
-            eq(auditLogs.action, SALES_RETURN_CART_RESULT_ACTION),
+            inArray(auditLogs.action, [
+              SALES_RETURN_CART_RESULT_ACTION,
+              "sale.return_combined_doc",
+            ]),
             eq(auditLogs.entityType, "accountingEntry"),
             inArray(
               auditLogs.entityId,
@@ -1153,6 +1168,15 @@ export async function inspectInvoiceForSalesReturn(
           ),
         )
     : [];
+  const resultAuditByEntity = new Map<string, (typeof rawResultAudits)[number]>();
+  for (const row of rawResultAudits) {
+    const keyId = String(row.entityId ?? "");
+    const existing = resultAuditByEntity.get(keyId);
+    if (!existing || row.action === SALES_RETURN_CART_RESULT_ACTION) {
+      resultAuditByEntity.set(keyId, row);
+    }
+  }
+  const resultAudits = Array.from(resultAuditByEntity.values());
 
   const historyContexts = previousReturnEntries.map((entry) => {
     const auditMatch = combineReturnAudits(

@@ -28,7 +28,10 @@ import {
   initiateExternalPaymentAttempt,
   type ConfirmedPosSaleInput,
 } from "../posExternalPayment";
-import { loadRefundCaps } from "../returns/refundCaps";
+import {
+  loadRefundCaps,
+  loadRefundCapsByInvoiceIds,
+} from "../returns/refundCaps";
 import { computeExpectedCash } from "../shiftService";
 import { truncateTables } from "./__testUtils__";
 
@@ -1440,9 +1443,9 @@ describe("Invoice Extra Charges Atomic Return, Post-RETURNED Recovery & Cash-Sou
         expectedVersion: ptAfterSale.version,
         amount: "45000.00",
         clientRequestId: key("pt-settle-payee"),
-        tender: { method: "CASH", shiftId: 1, cashBucket: "DRAWER" },
+        tender: { method: "TRANSFER", reference: "PAYEE-WIRE-1" },
       },
-      CASHIER,
+      ADMIN_OWNER,
     );
     const [ptInv] = await db()
       .select()
@@ -1477,7 +1480,7 @@ describe("Invoice Extra Charges Atomic Return, Post-RETURNED Recovery & Cash-Sou
       }),
     ).rejects.toThrow("دُفع هذا الجزء للمستفيد");
 
-    // 6I: Extra-charge-only returns appear in returns.list, returns.performers, and sales.get().returns
+    // 6I: Extra-charge-only returns AND combined goods+extra returns appear with full document total in returns.list
     const returnListRes = await ownerCaller.returns.list({
       q: walkInDetail!.invoiceNumber,
     });
@@ -1487,6 +1490,20 @@ describe("Invoice Extra Charges Atomic Return, Post-RETURNED Recovery & Cash-Sou
         (r) =>
           r.invoiceId === walkInCodExtra.invoiceId &&
           r.amount === "-45000.00",
+      ),
+    ).toBe(true);
+    const [mixedInvRow] = await db()
+      .select()
+      .from(s.invoices)
+      .where(eq(s.invoices.id, mixedPartialGoodsSale.invoiceId));
+    const combinedListRes = await ownerCaller.returns.list({
+      q: mixedInvRow.invoiceNumber,
+    });
+    expect(
+      combinedListRes.rows.some(
+        (r) =>
+          r.invoiceId === mixedPartialGoodsSale.invoiceId &&
+          r.amount === "-90000.00",
       ),
     ).toBe(true);
     const performersList = await ownerCaller.returns.performers({ branchId: 1 });
@@ -1613,6 +1630,82 @@ describe("Invoice Extra Charges Atomic Return, Post-RETURNED Recovery & Cash-Sou
         directExecution: true,
       }),
     ).rejects.toThrow("يتجاوز السقف الفعلي");
+
+    // 6L: Partially-allocated standalone charge (fc.invoiceId === null) retired to STORE_CREDIT
+    // deducts from both loadRefundCaps and loadRefundCapsByInvoiceIds via original checkout receipt!
+    const stDraft = await createFulfillmentCharge(
+      {
+        branchId: 1,
+        customerId: 1,
+        category: "SERVICE",
+        description: "أجر مستقل جزئي 100 ألف",
+        amount: "100000.00",
+        externalCost: "0.00",
+        clientRequestId: key("st-part-create"),
+      },
+      MANAGER,
+    );
+    const stApproved = await approveFulfillmentCharge(
+      {
+        id: stDraft.id,
+        expectedVersion: stDraft.version,
+        clientRequestId: key("st-part-approve"),
+      },
+      ADMIN_OWNER,
+    );
+    const stPartSale = await createConfirmedPosSale(
+      {
+        branchId: 1,
+        shiftId: 1,
+        deviceId: DEVICE,
+        sourceType: "POS",
+        clientRequestId: key("st-part-pos"),
+        customerId: 1,
+        paymentMode: "PREPAID",
+        payment: { method: "CASH", amount: "45000.00" },
+        lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
+        approvedChargeAllocations: [
+          {
+            chargeId: stApproved.id,
+            expectedVersion: stApproved.version,
+            amount: "40000.00",
+          },
+        ],
+        chargePayments: [{ paymentIndex: 0, amount: "40000.00" }],
+      },
+      CASHIER,
+    );
+    const [stPartInv] = await db()
+      .select()
+      .from(s.invoices)
+      .where(eq(s.invoices.id, stPartSale.invoiceId));
+    await ownerCaller.returns.executeSalesReturnCart({
+      invoiceNumber: stPartInv.invoiceNumber,
+      customer: { customerId: 1, name: "كباب الفلوجة" },
+      disposition: "RESTOCK",
+      items: [],
+      extraChargeLines: [{ chargeId: stApproved.id, amount: "40000.00" }],
+      settlement: {
+        method: "STORE_CREDIT",
+        totalAmount: "40000.00",
+      },
+      reason: "إرجاع تخصيص الأجر المستقل لرصيد المتجر",
+      clientRequestId: key("st-part-sc-ret"),
+    });
+    const stCombinedCap = await loadRefundCaps(
+      db() as never,
+      stPartSale.invoiceId,
+      { includeExtraCharges: true },
+    );
+    expect(stCombinedCap.pool.toFixed(2)).toBe("45000.00");
+    const stBatchCaps = await loadRefundCapsByInvoiceIds(
+      db() as never,
+      [stPartSale.invoiceId],
+      { includeExtraCharges: true },
+    );
+    expect(stBatchCaps.get(stPartSale.invoiceId)?.pool.toFixed(2)).toBe(
+      "45000.00",
+    );
 
     await assertAllJournalsBalanced();
   });

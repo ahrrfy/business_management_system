@@ -1843,6 +1843,39 @@ export async function returnSaleInTx(
     return { goodsPayout, extraPayout };
   }
 
+  async function recordCombinedReturnDocumentAuditTx(
+    returnEntryId: number | null,
+    combinedDocTotal: Decimal,
+    totalPayout: Decimal,
+    primaryReceiptId: number | null,
+  ) {
+    if (
+      input.internalCorrectionReversal ||
+      !hasExtraChargeLines ||
+      !selectedExtraValue.gt(0) ||
+      !returnEntryId ||
+      returnEntryId <= 0
+    ) {
+      return;
+    }
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: Number(inv.branchId) },
+      {
+        action: "sale.return_combined_doc",
+        entityType: "accountingEntry",
+        entityId: String(returnEntryId),
+        newValue: {
+          returnEntryId,
+          totalAmount: combinedDocTotal.toFixed(2),
+          payoutAmount: totalPayout.toFixed(2),
+          receiptId: primaryReceiptId,
+          method: refund?.method ?? null,
+        },
+      },
+    );
+  }
+
   // ═══ مسار إرجاع الأجور الإضافية وحدها (مثلاً على فاتورة أُرجعت أصنافها سابقاً وبقيت أجورها معلّقة) ═══
   if (input.lines.length === 0 && hasExtraChargeLines && lockedExtraCharges) {
     const { refundRequest: extraOnlyRefundReq } = await validateRefundAgainstCaps(
@@ -2239,6 +2272,30 @@ export async function returnSaleInTx(
         actor,
         clientRequestId: input.clientRequestId,
       });
+    }
+    if (!input.internalCorrectionReversal && hasExtraChargeLines && selectedExtraValue.gt(0)) {
+      const [fullGoodsReturnEntry] = await tx
+        .select({ id: accountingEntries.id })
+        .from(accountingEntries)
+        .where(
+          and(
+            eq(accountingEntries.invoiceId, input.invoiceId),
+            eq(accountingEntries.entryType, "RETURN"),
+            sql`${accountingEntries.supplierId} IS NULL`,
+          ),
+        )
+        .orderBy(sql`${accountingEntries.id} DESC`)
+        .limit(1);
+      await recordCombinedReturnDocumentAuditTx(
+        fullGoodsReturnEntry ? Number(fullGoodsReturnEntry.id) : null,
+        combinedFullReturnedDocTotal,
+        round2(
+          summary.refundAmount.plus(
+            fullExtraReversed?.refundedPayoutAmount ?? money(0),
+          ),
+        ),
+        summary.refundReceiptId ?? fullExtraReversed?.receiptIds[0] ?? null,
+      );
     }
     if (input.clientRequestId) {
       await recordIdempotencyKey(
@@ -3598,6 +3655,17 @@ export async function returnSaleInTx(
   }
 
   await syncInvoiceSadaqahInTx(tx, input.invoiceId, actor.userId);
+
+  await recordCombinedReturnDocumentAuditTx(
+    createdReturnEntryId,
+    combinedPartialReturnedDocTotal,
+    round2(
+      materializedRefund.plus(
+        partialExtraReversed?.refundedPayoutAmount ?? money(0),
+      ),
+    ),
+    createdRefundReceiptId ?? null,
+  );
 
   // Idempotency: سجّل المفتاح بعد نجاح الكتابة (refId = الفاتورة).
   if (input.clientRequestId) {

@@ -3000,11 +3000,37 @@ export const saleRouter = router({
           ),
         );
 
-      const resultAudits = returnEntries.length
-        ? await db.select({ action: auditLogs.action, entityId: auditLogs.entityId, newValue: auditLogs.newValue }).from(auditLogs)
-          .where(and(eq(auditLogs.action, SALES_RETURN_CART_RESULT_ACTION), eq(auditLogs.entityType, "accountingEntry"),
-            inArray(auditLogs.entityId, returnEntries.map((row) => String(row.id)))))
+      const rawResultAudits = returnEntries.length
+        ? await db
+            .select({
+              action: auditLogs.action,
+              entityId: auditLogs.entityId,
+              newValue: auditLogs.newValue,
+            })
+            .from(auditLogs)
+            .where(
+              and(
+                inArray(auditLogs.action, [
+                  SALES_RETURN_CART_RESULT_ACTION,
+                  "sale.return_combined_doc",
+                ]),
+                eq(auditLogs.entityType, "accountingEntry"),
+                inArray(
+                  auditLogs.entityId,
+                  returnEntries.map((row) => String(row.id)),
+                ),
+              ),
+            )
         : [];
+      const resultAuditByEntity = new Map<string, (typeof rawResultAudits)[number]>();
+      for (const row of rawResultAudits) {
+        const keyId = String(row.entityId ?? "");
+        const existing = resultAuditByEntity.get(keyId);
+        if (!existing || row.action === SALES_RETURN_CART_RESULT_ACTION) {
+          resultAuditByEntity.set(keyId, row);
+        }
+      }
+      const resultAudits = Array.from(resultAuditByEntity.values());
 
       const historyContexts = returnEntries.map((entry) => {
         const audit = combineReturnAudits(matchReturnAudit(entry, returnEntries, returnAuditLogs),

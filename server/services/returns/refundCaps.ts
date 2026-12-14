@@ -241,7 +241,7 @@ export async function loadRefundCaps(
           JOIN ${fulfillmentCharges} fc ON fc.id = fcp.chargeId
           LEFT JOIN ${fulfillmentChargePayments} orig ON orig.id = fcp.originalPaymentId
           JOIN ${receipts} ON ${receipts.id} = COALESCE(fcp.receiptId, orig.receiptId)
-          WHERE fc.invoiceId = ${invoiceId}
+          WHERE COALESCE(fc.invoiceId, ${receipts.invoiceId}) = ${invoiceId}
             AND (
               fcp.kind = 'COLLECTION'
               OR (
@@ -556,7 +556,7 @@ export async function loadRefundCapsByInvoiceIds(
     ...(opts.includeExtraCharges
       ? [
           exec.execute(sql`
-            SELECT fc.invoiceId AS invoiceId,
+            SELECT COALESCE(fc.invoiceId, ${receipts.invoiceId}) AS invoiceId,
                    ${receipts.paymentMethod} AS rail,
                    CASE WHEN fcp.kind = 'REFUND' THEN 'OUT' ELSE ${receipts.direction} END AS direction,
                    ${receipts.shiftId} AS shiftId,
@@ -565,7 +565,7 @@ export async function loadRefundCapsByInvoiceIds(
             JOIN ${fulfillmentCharges} fc ON fc.id = fcp.chargeId
             LEFT JOIN ${fulfillmentChargePayments} orig ON orig.id = fcp.originalPaymentId
             JOIN ${receipts} ON ${receipts.id} = COALESCE(fcp.receiptId, orig.receiptId)
-            WHERE fc.invoiceId IN (${idList})
+            WHERE COALESCE(fc.invoiceId, ${receipts.invoiceId}) IN (${idList})
               AND (
                 fcp.kind = 'COLLECTION'
                 OR (
@@ -581,9 +581,9 @@ export async function loadRefundCapsByInvoiceIds(
               AND (
                 fcp.receiptId IS NULL
                 OR ${receipts.invoiceId} IS NULL
-                OR ${receipts.invoiceId} <> fc.invoiceId
+                OR ${receipts.invoiceId} <> COALESCE(fc.invoiceId, ${receipts.invoiceId})
               )
-            GROUP BY fc.invoiceId,
+            GROUP BY COALESCE(fc.invoiceId, ${receipts.invoiceId}),
                      ${receipts.paymentMethod},
                      CASE WHEN fcp.kind = 'REFUND' THEN 'OUT' ELSE ${receipts.direction} END,
                      ${receipts.shiftId}
