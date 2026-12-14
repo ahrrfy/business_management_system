@@ -85,7 +85,6 @@ function refundCapSnapshot(
   remittedAmount: unknown,
   unremittedAmount?: unknown,
   remittanceRows: RefundInputRow[] = [],
-  retainedFeeAmount: unknown = "0",
 ): RefundCapSnapshot {
   const inByMethod = new Map<RefundMethod, Decimal>();
   const outByMethod = new Map<RefundMethod, Decimal>();
@@ -106,7 +105,14 @@ function refundCapSnapshot(
     add(isIn ? inByMethod : outByMethod, m, amount);
     if (m === "CASH") addCashShift(r, isIn ? amount : amount.negated());
   }
+  let retainedFee = money(0);
   for (const r of applicationRows) {
+    if (String(r.rail ?? "") === "RET_FEE_DEDUCT") {
+      retainedFee = retainedFee.plus(
+        Decimal.max(money(0), money(String(r.amount ?? "0"))),
+      );
+      continue;
+    }
     const m = railToRefundMethod(String(r.rail ?? "") as InboundRail);
     if (!m) continue;
     const amount = money(String(r.amount ?? "0"));
@@ -120,10 +126,6 @@ function refundCapSnapshot(
   add(inByMethod, "CASH", money(String(remittedAmount ?? "0")));
   for (const r of remittanceRows) addCashShift(r, money(String(r.amount ?? "0")));
 
-  const retainedFee = Decimal.max(
-    money(0),
-    money(String(retainedFeeAmount ?? "0")),
-  );
   if (retainedFee.gt(0)) {
     let leftToConsume = retainedFee;
     for (const m of REFUND_METHODS) {
@@ -317,6 +319,13 @@ export async function loadRefundCaps(
     WHERE ds.invoiceId = ${invoiceId} AND ds.settlementStatus = 'COMPLETED'
       AND ${receipts.status} = 'COMPLETED' AND ${receipts.approvalStatus} = 'APPROVED'
       AND ${receipts.invoiceId} IS NULL
+    UNION ALL
+    SELECT 'RET_FEE_DEDUCT' AS rail, NULL AS shiftId,
+           CAST(ae.amount AS CHAR) AS amount
+    FROM accountingEntries ae
+    WHERE ae.invoiceId = ${invoiceId}
+      AND ae.entryType = 'ADJUST'
+      AND ae.dedupeKey = CONCAT('FULFILLMENT_CHARGE_ACCRUAL:RETURN_FEE_DEDUCT:INV:', ${invoiceId})
   `)));
 
   // ③ ما ورّده المندوب فعلاً: إيصال التوريد مجمَّعٌ لعدّة فواتير بلا `invoiceId` فلا يراه ①.
@@ -457,23 +466,12 @@ export async function loadRefundCaps(
     }
   }
 
-  const retainedFeeRows = rowsOf(
-    await exec.execute(sql`
-      SELECT CAST(COALESCE(SUM(ae.amount), 0) AS CHAR) AS retainedFee
-      FROM accountingEntries ae
-      WHERE ae.invoiceId = ${invoiceId}
-        AND ae.entryType = 'ADJUST'
-        AND ae.dedupeKey = CONCAT('FULFILLMENT_CHARGE_ACCRUAL:RETURN_FEE_DEDUCT:INV:', ${invoiceId})
-    `),
-  );
-
   return refundCapSnapshot(
     [...receiptRows, ...allocationRows, ...extraChargeReceiptRows],
     applicationRows,
     adjustedRemitted,
     adjustedUnremitted,
     adjustedRemittanceRows,
-    retainedFeeRows[0]?.retainedFee ?? "0",
   );
 }
 
@@ -553,6 +551,15 @@ export async function loadRefundCapsByInvoiceIds(
         AND ${receipts.status} = 'COMPLETED'
         AND ${receipts.approvalStatus} = 'APPROVED'
         AND ${receipts.invoiceId} IS NULL
+      UNION ALL
+      SELECT ae.invoiceId AS invoiceId,
+             'RET_FEE_DEDUCT' AS rail,
+             NULL AS shiftId,
+             CAST(ae.amount AS CHAR) AS amount
+      FROM accountingEntries ae
+      WHERE ae.invoiceId IN (${idList})
+        AND ae.entryType = 'ADJUST'
+        AND ae.dedupeKey = CONCAT('FULFILLMENT_CHARGE_ACCRUAL:RETURN_FEE_DEDUCT:INV:', ae.invoiceId)
     `),
     exec.execute(sql`
       SELECT x.invoiceId,
@@ -748,25 +755,6 @@ export async function loadRefundCapsByInvoiceIds(
     }
   }
 
-  const retainedFeeBatchRows = rowsOf(
-    await exec.execute(sql`
-      SELECT ae.invoiceId AS invoiceId,
-             CAST(COALESCE(SUM(ae.amount), 0) AS CHAR) AS retainedFee
-      FROM accountingEntries ae
-      WHERE ae.invoiceId IN (${idList})
-        AND ae.entryType = 'ADJUST'
-        AND ae.dedupeKey = CONCAT('FULFILLMENT_CHARGE_ACCRUAL:RETURN_FEE_DEDUCT:INV:', ae.invoiceId)
-      GROUP BY ae.invoiceId
-    `),
-  );
-  const retainedFeeByInvoice = new Map<number, unknown>();
-  for (const row of retainedFeeBatchRows) {
-    const invId = Number(row.invoiceId);
-    if (Number.isSafeInteger(invId)) {
-      retainedFeeByInvoice.set(invId, row.retainedFee ?? "0");
-    }
-  }
-
   return new Map(invoiceIds.map((invoiceId) => [
     invoiceId,
     refundCapSnapshot(
@@ -775,7 +763,6 @@ export async function loadRefundCapsByInvoiceIds(
       remittedByInvoice.get(invoiceId) ?? "0",
       unremittedByInvoice.get(invoiceId) ?? "0",
       groupedRemittances.get(invoiceId) ?? [],
-      retainedFeeByInvoice.get(invoiceId) ?? "0",
     ),
   ]));
 }

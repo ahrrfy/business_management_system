@@ -29,7 +29,7 @@ export function SalesReturnDrawer({
     { invoiceId: invoiceId ?? 0 },
     { enabled: isOpen },
   );
-  const returnInvQ = trpc.returns.getInvoice.useQuery(
+  const returnInvQ = trpc.returns?.getInvoice?.useQuery?.(
     { invoiceId: invoiceId ?? 0 },
     { enabled: isOpen },
   );
@@ -44,7 +44,7 @@ export function SalesReturnDrawer({
     | undefined;
 
   const serverEligibleFeeD =
-    returnInvQ.data != null
+    returnInvQ?.data != null
       ? round2(
           D(returnInvQ.data.eligibleDeliveryFeeDeduction ?? "0").clamp(
             0,
