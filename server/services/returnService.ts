@@ -1594,9 +1594,9 @@ export async function returnSaleInTx(
       .select({ id: accountingEntries.id })
       .from(accountingEntries)
       .where(
-        eq(
-          accountingEntries.dedupeKey,
-          `FULFILLMENT_CHARGE_ACCRUAL:RETURN_FEE_DEDUCT:INV:${inv.id}`,
+        and(
+          eq(accountingEntries.invoiceId, Number(inv.id)),
+          sql`${accountingEntries.dedupeKey} LIKE ${`FULFILLMENT_CHARGE_ACCRUAL:RETURN_FEE_DEDUCT%:INV:${inv.id}`}`,
         ),
       )
       .for("share")
@@ -1622,34 +1622,54 @@ export async function returnSaleInTx(
     }
   }
 
-  async function postRecoupedDeliveryFeeTx(feeDeduction: Decimal): Promise<void> {
-    if (!feeDeduction.gt(0)) return;
-    const sourceComponents = {
-      roleDebits: { AR: feeDeduction },
-      roleCredits: { OTHER_REVENUE: feeDeduction },
+  async function postRecoupedDeliveryFeeTx(
+    totalFeeDeduction: Decimal,
+    paidConsumedPortion: Decimal,
+  ): Promise<void> {
+    if (!totalFeeDeduction.gt(0)) return;
+    const paidPortion = round2(
+      Decimal.min(totalFeeDeduction, Decimal.max(0, paidConsumedPortion)),
+    );
+    const unpaidPortion = round2(
+      Decimal.max(0, totalFeeDeduction.minus(paidPortion)),
+    );
+    const postLeg = async (legAmount: Decimal, dedupeKey: string) => {
+      if (!legAmount.gt(0)) return;
+      const sourceComponents = {
+        roleDebits: { AR: legAmount },
+        roleCredits: { OTHER_REVENUE: legAmount },
+      };
+      await postEntry(tx, {
+        entryType: "ADJUST",
+        dedupeKey,
+        branchId: Number(inv.branchId),
+        invoiceId: Number(inv.id),
+        customerId: inv.customerId == null ? null : Number(inv.customerId),
+        amount: legAmount,
+        revenue: legAmount,
+        profit: legAmount,
+        notes: `استقطاع أجرة توصيل مجاني عند مرتجع الفاتورة ${inv.invoiceNumber}`,
+        createdBy: actor.userId,
+        postingIntent: createPostingIntent(
+          "FULFILLMENT_CHARGE_ACCRUAL",
+          "ADJUST",
+          [
+            debitLine("AR", legAmount),
+            creditLine("OTHER_REVENUE", legAmount),
+          ],
+          sourceComponents,
+        ),
+        postingSourceComponents: sourceComponents,
+      });
     };
-    await postEntry(tx, {
-      entryType: "ADJUST",
-      dedupeKey: `FULFILLMENT_CHARGE_ACCRUAL:RETURN_FEE_DEDUCT:INV:${inv.id}`,
-      branchId: Number(inv.branchId),
-      invoiceId: Number(inv.id),
-      customerId: inv.customerId == null ? null : Number(inv.customerId),
-      amount: feeDeduction,
-      revenue: feeDeduction,
-      profit: feeDeduction,
-      notes: `استقطاع أجرة توصيل مجاني عند مرتجع الفاتورة ${inv.invoiceNumber}`,
-      createdBy: actor.userId,
-      postingIntent: createPostingIntent(
-        "FULFILLMENT_CHARGE_ACCRUAL",
-        "ADJUST",
-        [
-          debitLine("AR", feeDeduction),
-          creditLine("OTHER_REVENUE", feeDeduction),
-        ],
-        sourceComponents,
-      ),
-      postingSourceComponents: sourceComponents,
-    });
+    await postLeg(
+      paidPortion,
+      `FULFILLMENT_CHARGE_ACCRUAL:RETURN_FEE_DEDUCT_PAID:INV:${inv.id}`,
+    );
+    await postLeg(
+      unpaidPortion,
+      `FULFILLMENT_CHARGE_ACCRUAL:RETURN_FEE_DEDUCT:INV:${inv.id}`,
+    );
   }
 
   async function validateRefundAgainstCaps(
@@ -2365,12 +2385,23 @@ export async function returnSaleInTx(
       })
       .where(eq(invoices.id, input.invoiceId));
     if (fullFeeDeduction.gt(0)) {
-      await postRecoupedDeliveryFeeTx(fullFeeDeduction);
+      const retainedFromStorePool = Decimal.min(
+        fullFeeDeduction,
+        Decimal.max(0, goodsPoolBeforeFull.minus(fullGoodsRefundRequest)),
+      );
+      const paidReducedByFeeFull = isUnremittedDelivery
+        ? Decimal.min(
+            fullFeeDeduction,
+            Decimal.max(
+              0,
+              money(inv.paidAmount)
+                .minus(summary.refundAmount)
+                .minus(goodsReversedDeliveryCustody),
+            ),
+          )
+        : retainedFromStorePool;
+      await postRecoupedDeliveryFeeTx(fullFeeDeduction, paidReducedByFeeFull);
       if (inv.customerId != null) {
-        const retainedFromStorePool = Decimal.min(
-          fullFeeDeduction,
-          Decimal.max(0, goodsPoolBeforeFull.minus(fullGoodsRefundRequest)),
-        );
         const arAddition = round2(
           Decimal.max(0, fullFeeDeduction.minus(retainedFromStorePool)),
         );
@@ -3806,7 +3837,7 @@ export async function returnSaleInTx(
     );
   }
   if (partialFeeDeduction.gt(0)) {
-    await postRecoupedDeliveryFeeTx(partialFeeDeduction);
+    await postRecoupedDeliveryFeeTx(partialFeeDeduction, paidConsumedByFee);
     if (inv.customerId) {
       await adjustCustomerBalance(
         tx,

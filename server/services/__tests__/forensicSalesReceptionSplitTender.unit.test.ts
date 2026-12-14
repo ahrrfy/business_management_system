@@ -1235,6 +1235,26 @@ describe("Forensic Sales Lifecycle, Reception, Offline & 14-Surface Split-Tender
       );
       expect(refundExecSrc).toContain("decision.retainedFeeAmount");
       expect(refundExecSrc).toContain("!requested.eq(refundable)");
+
+      // 6) Round-6 invariants: ReservationsHub previewConversion payments parity, remittance replay tender normalization, and AR reconciliation deduplication
+      const reservationsHubSrc = readRepoFile("client/src/pages/ReservationsHub.tsx");
+      expect(reservationsHubSrc).toMatch(
+        /previewConversion\.fetch\(\{\s*reservationId:\s*targetId,\s*shiftId:\s*currentShiftId,\s*payment,\s*\.\.\.\(payments\s*\?\s*\{\s*payments\s*\}\s*:\s*\{\}\)/,
+      );
+
+      const remittanceSrc = readRepoFile("server/services/delivery/remittance.ts");
+      expect(remittanceSrc).not.toContain(
+        "const replayTender = normalizeInboundDeliveryTenders(\n    money(rm.netRemitted),",
+      );
+      expect(remittanceSrc).toContain("customerOverpayCredited: replayOverpay.toFixed(2)");
+
+      const reconcileSrc = readRepoFile("server/services/reconcileService.ts");
+      expect(reconcileSrc).toContain(
+        "FULFILLMENT_CHARGE_ACCRUAL:RETURN_FEE_DEDUCT_PAID:INV:%",
+      );
+      expect(returnServiceSrc).toContain(
+        "`FULFILLMENT_CHARGE_ACCRUAL:RETURN_FEE_DEDUCT_PAID:INV:${inv.id}`",
+      );
     });
   });
 });

@@ -418,7 +418,10 @@ export default function ReservationsHub({ embedded = false, fixedBranchId, curre
         return;
       }
       const pricing = await utils.reservations.previewConversion.fetch({
-        reservationId: targetId, shiftId: currentShiftId, payment,
+        reservationId: targetId,
+        shiftId: currentShiftId,
+        payment,
+        ...(payments ? { payments } : {}),
       }, { staleTime: 0 });
       if (activeConvertTargetIdRef.current !== targetId) return;
       setConversionPricing(pricing);

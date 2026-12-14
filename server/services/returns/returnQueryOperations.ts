@@ -730,9 +730,9 @@ export async function getReturnableInvoiceDetail(
     .select({ id: accountingEntries.id })
     .from(accountingEntries)
     .where(
-      eq(
-        accountingEntries.dedupeKey,
-        `FULFILLMENT_CHARGE_ACCRUAL:RETURN_FEE_DEDUCT:INV:${Number(inv.id)}`,
+      and(
+        eq(accountingEntries.invoiceId, Number(inv.id)),
+        sql`${accountingEntries.dedupeKey} LIKE ${`FULFILLMENT_CHARGE_ACCRUAL:RETURN_FEE_DEDUCT%:INV:${Number(inv.id)}`}`,
       ),
     )
     .limit(1);

@@ -590,6 +590,7 @@ export async function reconcileCustomerBalances(): Promise<ReconcileResult[]> {
   const chargeSum = await db.select({
     customerId: accountingEntries.customerId,
     net: sql<string>`COALESCE(SUM(CASE
+      WHEN ${accountingEntries.dedupeKey} LIKE 'FULFILLMENT_CHARGE_ACCRUAL:RETURN_FEE_DEDUCT_PAID:INV:%' THEN 0
       WHEN ${accountingEntries.dedupeKey} LIKE 'CUSTOMER_CREDIT_APPLY:HIST_REV:%'
         OR ${accountingEntries.dedupeKey} LIKE 'CUSTOMER_INTERBRANCH_OUT:HIST_REV:%' THEN -${accountingEntries.amount}
       ELSE ${accountingEntries.amount}

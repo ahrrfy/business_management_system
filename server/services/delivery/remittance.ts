@@ -432,9 +432,30 @@ export async function findDeliveryRemittanceReplayInTx(
     });
   }
   const replayTender = normalizeInboundDeliveryTenders(
-    money(rm.netRemitted),
+    round2(money(input.countedCash)),
     input,
   );
+  const replayCountedCash =
+    input.payments && input.payments.length > 0
+      ? replayTender.grandTotal
+      : round2(money(input.countedCash));
+  const replayOverpay =
+    input.customerOverpayCredit != null
+      ? round2(money(input.customerOverpayCredit.amount))
+      : money(0);
+  const replayExpected = round2(money(rm.netRemitted).plus(replayOverpay));
+  const rawReplayDiff = round2(replayExpected.minus(replayCountedCash));
+  const replayRoundingDiff =
+    input.allowCashRounding === true &&
+    replayTender.cashTotal.gt(0) &&
+    !rawReplayDiff.isZero() &&
+    rawReplayDiff.abs().lte(250)
+      ? rawReplayDiff
+      : money(0);
+  const overpayFromCash = Decimal.min(replayOverpay, replayTender.cashTotal);
+  const overpayFromCard = round2(replayOverpay.minus(overpayFromCash));
+  const replayNetCash = round2(replayTender.cashTotal.minus(overpayFromCash));
+  const replayNetCard = round2(replayTender.cardTotal.minus(overpayFromCard));
   return {
     remittanceId: existingId,
     remittanceNumber: rm.remittanceNumber,
@@ -446,11 +467,11 @@ export async function findDeliveryRemittanceReplayInTx(
         ? String(rm.courierCommissionAmount)
         : null,
     netRemitted: String(rm.netRemitted),
-    cashRemitted: replayTender.cashTotal.toFixed(2),
-    cardRemitted: replayTender.cardTotal.toFixed(2),
+    cashRemitted: replayNetCash.toFixed(2),
+    cardRemitted: replayNetCard.toFixed(2),
     paymentMethod: replayTender.effectiveMethod,
-    cashRoundingAmount: "0.00",
-    customerOverpayCredited: "0.00",
+    cashRoundingAmount: replayRoundingDiff.toFixed(2),
+    customerOverpayCredited: replayOverpay.toFixed(2),
     shortfallTotal: String(rm.shortfallTotal),
     status: rm.status,
     idempotentReplay: true as const,

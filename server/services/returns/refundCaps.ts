@@ -323,9 +323,9 @@ export async function loadRefundCaps(
     SELECT 'RET_FEE_DEDUCT' AS rail, NULL AS shiftId,
            CAST(ae.amount AS CHAR) AS amount
     FROM accountingEntries ae
-    WHERE ae.invoiceId = ${invoiceId}
-      AND ae.entryType = 'ADJUST'
-      AND ae.dedupeKey = CONCAT('FULFILLMENT_CHARGE_ACCRUAL:RETURN_FEE_DEDUCT:INV:', ${invoiceId})
+      WHERE ae.invoiceId = ${invoiceId}
+        AND ae.entryType = 'ADJUST'
+        AND ae.dedupeKey = CONCAT('FULFILLMENT_CHARGE_ACCRUAL:RETURN_FEE_DEDUCT_PAID:INV:', ${invoiceId})
   `)));
 
   // ③ ما ورّده المندوب فعلاً: إيصال التوريد مجمَّعٌ لعدّة فواتير بلا `invoiceId` فلا يراه ①.
@@ -559,7 +559,7 @@ export async function loadRefundCapsByInvoiceIds(
       FROM accountingEntries ae
       WHERE ae.invoiceId IN (${idList})
         AND ae.entryType = 'ADJUST'
-        AND ae.dedupeKey = CONCAT('FULFILLMENT_CHARGE_ACCRUAL:RETURN_FEE_DEDUCT:INV:', ae.invoiceId)
+        AND ae.dedupeKey = CONCAT('FULFILLMENT_CHARGE_ACCRUAL:RETURN_FEE_DEDUCT_PAID:INV:', ae.invoiceId)
     `),
     exec.execute(sql`
       SELECT x.invoiceId,
