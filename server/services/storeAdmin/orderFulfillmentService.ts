@@ -1707,23 +1707,9 @@ export async function updateOnlineOrder(
         }
       }
 
-      const baselineByUnit = new Map<number, number>();
-      for (const bItem of baselineItems) {
-        const uId = Number(bItem.productUnitId);
-        const bQty = Math.floor(Number(bItem.quantity));
-        baselineByUnit.set(uId, (baselineByUnit.get(uId) ?? 0) + bQty);
-      }
-      const isPureOutOfStockReduction =
-        order.deliveryFree === true &&
-        lines.every((l) => {
-          const origQty = baselineByUnit.get(l.productUnitId);
-          return origQty !== undefined && l.quantity <= origQty;
-        }) &&
-        (lines.length < baselineByUnit.size ||
-          lines.some((l) => l.quantity < (baselineByUnit.get(l.productUnitId) ?? 0)));
       const shouldPreserveEarnedFreeShipping =
         order.deliveryFree === true &&
-        (input.preserveFreeShippingOnShortage === true || isPureOutOfStockReduction);
+        input.preserveFreeShippingOnShortage === true;
 
       const retailSubtotal = round2(
         pricing.items.reduce(

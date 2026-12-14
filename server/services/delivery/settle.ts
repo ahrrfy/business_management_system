@@ -157,6 +157,16 @@ export async function settleDeliveryBalance(
     assertBranchAssigned(input.branchId, "تسوية العهدة");
     const amount = round2(money(input.amount));
     const tenderPlan = normalizeInboundDeliveryTenders(amount, input);
+    if (amount.gt(0) && !tenderPlan.grandTotal.eq(amount)) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "مجموع تقسيم الدفع لا يطابق مبلغ التسوية",
+          why: `مجموع أشطر الدفع (${tenderPlan.grandTotal.toFixed(2)} د.ع) لا يطابق مبلغ تسوية العهدة (${amount.toFixed(2)} د.ع)`,
+          doThis: "اضبط مبالغ النقدي والبطاقة ليتساوى مجموعهما تماماً مع مبلغ التسوية المحدد ثم أعد الحفظ",
+        }),
+      });
+    }
     const payloadHash = idempotencyHash({
       branchId: Number(input.branchId),
       partyId: Number(input.partyId),

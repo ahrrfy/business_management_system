@@ -85,7 +85,6 @@ async function assertWorkOrderCustomerReadyTx(tx: Tx, customerId: number) {
       .select({
         id: customers.id,
         isActive: customers.isActive,
-        phone: sql<string | null>`COALESCE(NULLIF(${customers.whatsapp}, ''), NULLIF(${customers.phone}, ''), NULLIF(${customers.phone2}, ''), NULLIF(${customers.phone3}, ''))`,
       })
       .from(customers)
       .where(eq(customers.id, customerId))
@@ -98,16 +97,6 @@ async function assertWorkOrderCustomerReadyTx(tx: Tx, customerId: number) {
         what: "العميل غير موجود أو معطّل",
         why: "أمر الشغل المخصّص يشترط ربطه بعميل نشط مسجّل للتواصل والتسليم",
         doThis: "فعّل سجل العميل أو اختر عميلاً نشطاً ثم أعد تثبيت الطلب",
-      }),
-    });
-  }
-  if (!customer.phone || customer.phone.replace(/\D/g, "").length < 6) {
-    throw new TRPCError({
-      code: "BAD_REQUEST",
-      message: appErrorMessage({
-        what: "رقم هاتف العميل مطلوب قبل حفظ أمر الشغل",
-        why: "ملف العميل المرتبط بالمسوّدة خالٍ من رقم هاتف صالح لإشعارات التجهيز والاستلام",
-        doThis: "أضف رقم هاتف صحيحاً في بطاقة العميل ثم ثبّت المسوّدة",
       }),
     });
   }
@@ -688,9 +677,6 @@ export async function commitDraft(input: CommitDraftInput, actor: Actor & { role
     if (Number(draft.version) !== input.version) {
       throw new TRPCError({ code: "CONFLICT", message: "حُدِّثت المسوّدة بعد عرضك — أُعيد تحميلها، راجع ثم ثبّت" });
     }
-    if (draft.customerId != null && lines.some((l) => l.lineKind === "CUSTOM")) {
-      await assertWorkOrderCustomerReadyTx(tx, Number(draft.customerId));
-    }
     await assertReceptionLinesEligibleTx(tx, lines);
     // expectedTotal: يُعاد الحساب من الأسطر (لا من عمود الرأس — ذاكرة عرض).
     const recomputed = round2(lines.reduce((s, l) => s.plus(money(l.lineTotal)), money("0")));
@@ -731,6 +717,9 @@ export async function commitDraft(input: CommitDraftInput, actor: Actor & { role
           message: "عرابين الطلب مقبوضة باسم طرفٍ يخالف عميله الحاليّ — رُدَّ العربون ثم أعد قبضه بالاسم الصحيح",
         });
       }
+    }
+    if (draft.customerId != null && lines.some((l) => l.lineKind === "CUSTOM")) {
+      await assertWorkOrderCustomerReadyTx(tx, Number(draft.customerId));
     }
     // بضاعة/طباعة تُدفع كاملةً عند التثبيت: يلزم قبضٌ الآن **إلا إذا** غطّاها المحتجز سلفاً.
     const hasDirect = lines.some((l) => l.lineKind !== "CUSTOM");

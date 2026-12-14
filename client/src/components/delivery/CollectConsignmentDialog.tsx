@@ -438,11 +438,11 @@ export function CollectConsignmentDialog({
     }
   }, [open, singleNeedsConfirmFirst, canConfirmDelivery, isCompanyParty, submittedRemittance]);
 
-  // تحديث النقد المعدود تلقائياً ليتطابق مع المبلغ المتوقع بدقة Decimal
+  // تحديث النقد المعدود تلقائياً ليتطابق مع المبلغ المتوقع بدقة Decimal (وقفل التزامن عند البطاقة/التقسيم)
   useEffect(() => {
     if (!open || submittedRemittance) return;
     setCountedCash(expectedTotalStr);
-  }, [open, expectedTotalStr, submittedRemittance]);
+  }, [open, expectedTotalStr, tender.mode, submittedRemittance]);
 
   // حساب الفرق والعجز بدقة Decimal
   const countedDec = useMemo(() => {
@@ -581,6 +581,19 @@ export function CollectConsignmentDialog({
     }
     if (!tender.ready) {
       notify.err(tender.problem ?? "أكمل تأكيد دفعة البطاقة قبل الحفظ");
+      return;
+    }
+    if (tender.mode !== "CASH" && !countedDec.eq(expectedTotalDec)) {
+      setCountedCash(expectedTotalStr);
+      notify.err("مبلغ التسوية لا يطابق إجمالي دفعة البطاقة أو التقسيم؛ جرت إعادة مزامنته، أعد التأكيد");
+      return;
+    }
+    if (
+      tender.mode === "SPLIT" &&
+      tender.payments?.length &&
+      !round2(tender.payments.reduce((acc, l) => acc.plus(D(l.amount)), D(0))).eq(countedDec)
+    ) {
+      notify.err("مجموع أشطر التقسيم لا يطابق الصافي المتوقع للتوريد");
       return;
     }
 
@@ -956,14 +969,16 @@ export function CollectConsignmentDialog({
                   {fmt(expectedTotalStr)} د.ع
                 </span>
               </div>
-              <DeliveryInboundTenderPicker
-                branchId={effectiveBranchId ?? 1}
-                sessionKey={`collect-dlg:${effectivePartyId ?? 0}:${consignment?.id ?? "all"}`}
-                due={expectedTotalDec.toFixed(2)}
-                disabled={intentLocked}
-                value={tender}
-                onChange={setTender}
-              />
+              {effectiveBranchId != null && effectiveBranchId > 0 && (
+                <DeliveryInboundTenderPicker
+                  branchId={effectiveBranchId}
+                  sessionKey={`collect-dlg:${effectivePartyId ?? 0}:${consignment?.id ?? "all"}`}
+                  due={expectedTotalDec.toFixed(2)}
+                  disabled={intentLocked}
+                  value={tender}
+                  onChange={setTender}
+                />
+              )}
             </div>
           )}
 

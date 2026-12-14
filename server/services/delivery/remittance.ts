@@ -920,6 +920,26 @@ export async function recordDeliveryRemittanceInTx(
       }),
     });
   }
+  const rawSubmittedForNetting =
+    input.payments && input.payments.length > 0
+      ? tenderPlan.grandTotal
+      : round2(money(input.countedCash));
+  const requestedOverpayForNetting = input.customerOverpayCredit
+    ? round2(Decimal.max(0, money(input.customerOverpayCredit.amount)))
+    : money(0);
+  const netSubmittedForNetting = round2(
+    Decimal.max(0, rawSubmittedForNetting.minus(requestedOverpayForNetting)),
+  );
+  // Auto-withhold SHOP/COUNTER fees across non-ONLINE_ORDER sources whenever the caller/UI submits
+  // net-after-fees (netSubmitted < collectedTotal with no shortfall), declares statement deductions,
+  // or includes COD=0 fee-bearing parcels; if the courier hands over full gross collectedTotal
+  // (e.g. to settle fees separately via payDeliveryFee / payPartyDeliveryFees), keep non-online fees open.
+  const shouldAutoWithholdNonOnline =
+    declaredDeduction.gt(0) ||
+    zeroCodFeeConsignments.length > 0 ||
+    (collectedTotal.gt(0) &&
+      netSubmittedForNetting.lt(collectedTotal) &&
+      input.shortfall == null);
   let feeBudget = declaredDeduction.gt(0) ? declaredDeduction : collectedTotal;
   let fullFeesTotal = new Decimal(0);
   const offsets = new Map<
@@ -948,7 +968,7 @@ export async function recordDeliveryRemittanceInTx(
   const siblingAllocations = new Map<number, Decimal>();
   for (const w of work) {
     if (
-      !isWithholdableDeliveryFee(w.cn) ||
+      !isWithholdableDeliveryFee(w.cn, shouldAutoWithholdNonOnline) ||
       w.cn.parcelStatus !== "DELIVERED"
     )
       continue;
@@ -991,7 +1011,8 @@ export async function recordDeliveryRemittanceInTx(
     ? await planDetachedShipmentFees(tx, { partyId: input.partyId, branchId: input.branchId,
         consignmentIds: work.map((w) => w.id), useCommission: party.useCommissionForSettlement === true,
         includePending: false, currentRead: true, requireComplete: !partialStatement,
-        includeTargetOverflow: false, capacityOverrides: remainingWorkCash, feePolicy })
+        includeTargetOverflow: false, includeNonOnline: shouldAutoWithholdNonOnline,
+        capacityOverrides: remainingWorkCash, feePolicy })
     : { sources: [], allocations: new Map<number, Decimal>(), projectedFromSource: new Map<number, Decimal>(),
         blocked: false, uncovered: false, incomplete: false, blockedIds: new Set<number>(), uncoveredIds: new Set<number>() };
   siblingAllocations.forEach((alloc, id) => {
@@ -1017,7 +1038,7 @@ export async function recordDeliveryRemittanceInTx(
       const memberIds = new Set(members.map((member) => Number(member.id)));
       const shipmentWork = work.filter((item) => memberIds.has(item.id));
       for (const source of members) {
-        if (work.some((item) => item.id === Number(source.id)) || !isWithholdableDeliveryFee(source)) continue;
+        if (work.some((item) => item.id === Number(source.id)) || !isWithholdableDeliveryFee(source, shouldAutoWithholdNonOnline)) continue;
         const sourceRemaining = round2(money(source.codAmount).minus(money(source.collectedAmount))
           .minus(money(source.counterSettledAmount ?? "0"))
           .minus(await shortfallAssignedForConsignmentTx(tx, Number(source.id), {

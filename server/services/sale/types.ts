@@ -292,6 +292,8 @@ export interface CreateSaleInput {
   enforceRouterCodContext?: boolean;
   /** داخلي حصراً (يضبطه الاستقبال/التصحيح): يسمح بتمرير وردية قناة غير RETAIL (مثل RECEPTION) بعد تحقق المصدر منها. */
   allowNonRetailShift?: boolean;
+  /** اختياري: يفرض تطابق نوع الوردية المفتوحة مع المحطة المحددة صراحةً (مثل RETAIL في الفاتورة المباشرة). */
+  expectedShiftType?: "RETAIL" | "RECEPTION" | "PRINT_SERVICES";
   /** داخلي حصراً (يضبطه offline/recovery.ts لمدير الفرع/الأدمن): يسمح بترحيل عنصر الحجر الأوفلايني إلى وردية المحطة المفتوحة. */
   offlineRecoveryAuthorized?: boolean;
 }

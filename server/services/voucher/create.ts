@@ -1351,6 +1351,7 @@ export async function createVoucherTx(
     if (input.partyType === "CUSTOMER" && input.invoiceId != null) {
       await allocateVoucherToInvoiceTx(tx, {
         invoiceId: input.invoiceId,
+        voucherReceiptId: receiptId,
         amount,
         direction,
         paymentMethod: input.paymentMethod,
@@ -1748,11 +1749,21 @@ export async function createVoucher(
         const legResults: VoucherResult[] = [];
         for (let idx = 0; idx < splitLegs.length; idx++) {
           const leg = splitLegs[idx]!;
+          const legReqId =
+            idx === 0
+              ? input.clientRequestId
+              : `${input.clientRequestId}:leg:${idx}`;
+          const existingLegRefId = legReqId
+            ? await findIdempotentRefId(tx, "voucher.create", legReqId)
+            : null;
           let resolvedRef = leg.referenceNumber?.trim() || input.referenceNumber?.trim() || null;
           let lockedChannel: "POS" | "PRINT_POS" | "SALES_COLLECTION" | null = null;
           if (leg.method !== "CASH" && leg.externalPaymentAttemptId != null) {
             const [attemptPreview] = await tx
-              .select({ channel: externalPaymentAttempts.channel })
+              .select({
+                channel: externalPaymentAttempts.channel,
+                externalReference: externalPaymentAttempts.externalReference,
+              })
               .from(externalPaymentAttempts)
               .where(eq(externalPaymentAttempts.id, Number(leg.externalPaymentAttemptId)))
               .limit(1);
@@ -1760,25 +1771,33 @@ export async function createVoucher(
               attemptPreview?.channel === "POS" || attemptPreview?.channel === "PRINT_POS"
                 ? attemptPreview.channel
                 : "SALES_COLLECTION";
-            const lockedAttempt = await lockConfirmedExternalPaymentAttempt(
-              tx,
-              {
-                branchId: input.branchId,
-                channel: lockedChannel,
-                method: leg.method,
-                amount: leg.amount,
-                attemptId: leg.externalPaymentAttemptId,
-                deviceId: leg.externalPaymentDeviceId ?? null,
-              },
-              actor,
-            );
-            resolvedRef = lockedAttempt.externalReference;
+            if (existingLegRefId != null) {
+              resolvedRef = attemptPreview?.externalReference ?? resolvedRef;
+            } else {
+              const lockedAttempt = await lockConfirmedExternalPaymentAttempt(
+                tx,
+                {
+                  branchId: input.branchId,
+                  channel: lockedChannel,
+                  method: leg.method,
+                  amount: leg.amount,
+                  attemptId: leg.externalPaymentAttemptId,
+                  deviceId: leg.externalPaymentDeviceId ?? null,
+                },
+                actor,
+              );
+              resolvedRef = lockedAttempt.externalReference;
+            }
           }
-          const legReqId =
-            idx === 0
-              ? input.clientRequestId
-              : `${input.clientRequestId}:leg:${idx}`;
           const { payments: _ignoredPayments, ...baseVoucherInput } = input;
+          const resolvedInternalNote =
+            baseVoucherInput.internalNote?.trim() ||
+            (lockedChannel && leg.externalPaymentAttemptId != null && resolvedRef
+              ? JSON.stringify({
+                  externalPaymentReference: resolvedRef,
+                  externalPaymentAttemptId: Number(leg.externalPaymentAttemptId),
+                })
+              : baseVoucherInput.internalNote);
           const legRes = await createVoucherTx(
             tx,
             {
@@ -1786,6 +1805,7 @@ export async function createVoucher(
               amount: leg.amount,
               paymentMethod: leg.method,
               referenceNumber: resolvedRef,
+              internalNote: resolvedInternalNote,
               cardLastFour:
                 leg.method === "CARD"
                   ? (leg.cardLastFour ?? input.cardLastFour ?? "0000")
@@ -1809,7 +1829,7 @@ export async function createVoucher(
               actor,
             );
           }
-          if (legRes.approvalStatus === "PENDING_APPROVAL") {
+          if (existingLegRefId == null && legRes.approvalStatus === "PENDING_APPROVAL") {
             enqueuePostCommit(tx, () =>
               notifyApprovalPendingByReceipt(legRes.receiptId),
             );

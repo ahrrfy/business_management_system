@@ -11,10 +11,16 @@ import { consignmentShortfallAssignedSql, shortfallAssignedForConsignmentTx } fr
 type Consignment = typeof deliveryConsignments.$inferSelect;
 type FeeSource = { cn: Consignment; amount: Decimal; cash: Decimal };
 
-export function isWithholdableDeliveryFee(cn: {
-  sourceType?: string | null;
-  feeCollection?: string | null;
-}): boolean {
+export function isWithholdableDeliveryFee(
+  cn: {
+    sourceType?: string | null;
+    feeCollection?: string | null;
+  },
+  includeNonOnline = true,
+): boolean {
+  if (!includeNonOnline) {
+    return cn.sourceType === "ONLINE_ORDER" && cn.feeCollection === "SHOP";
+  }
   return (
     cn.sourceType !== "AFTERCARE_EXECUTION" &&
     (cn.feeCollection === "SHOP" || cn.feeCollection === "COUNTER")
@@ -44,6 +50,7 @@ export async function planDetachedShipmentFees(
   input: { partyId: number; branchId?: number | null; consignmentIds: number[];
     useCommission: boolean; includePending: boolean; currentRead?: boolean; requireComplete?: boolean;
     allowBlockedPreview?: boolean; includeTargetOverflow?: boolean;
+    includeNonOnline?: boolean;
     capacityOverrides?: ReadonlyMap<number, Decimal>;
     feePolicy?: Awaited<ReturnType<typeof createFeeWithholdingPolicy>> },
 ): Promise<{ sources: FeeSource[]; allocations: Map<number, Decimal>; projectedFromSource: Map<number, Decimal>;
@@ -69,8 +76,9 @@ export async function planDetachedShipmentFees(
   const standaloneQuery = standaloneIds.length ? db.select().from(deliveryConsignments)
     .where(inArray(deliveryConsignments.id, standaloneIds)) : null;
   const standalone = standaloneQuery ? await (input.currentRead ? standaloneQuery.for("share") : standaloneQuery) : [];
+  const includeNonOnline = input.includeNonOnline ?? true;
   const feeMembers = [...members.map(({ cn }) => cn), ...standalone]
-    .filter((cn) => isWithholdableDeliveryFee(cn));
+    .filter((cn) => isWithholdableDeliveryFee(cn, includeNonOnline));
   const feeMemberIds = Array.from(new Set(feeMembers.map((cn) => Number(cn.id))));
   const feeInvoiceIds = Array.from(new Set(feeMembers.flatMap((cn) => (cn.invoiceId == null ? [] : [Number(cn.invoiceId)]))));
   const invQuery = feeInvoiceIds.length ? db.select({
@@ -139,7 +147,7 @@ export async function planDetachedShipmentFees(
         return [id, round2(Decimal.max(0, input.capacityOverrides.get(id) ?? money(0)))] as const;
       }
       const balance = feeBalances.get(id);
-      const ownDue = isWithholdableDeliveryFee(row.cn)
+      const ownDue = isWithholdableDeliveryFee(row.cn, includeNonOnline)
         ? (balance?.active ? balance.due : input.includePending && !row.cn.feeSettledAt ? money(row.cn.deliveryFee) : money(0))
         : money(0);
       const ownFee = quoteWithholdableDeliveryFee(row.cn, ownDue, orderTotalFor(row.cn), quoteFee);
@@ -147,7 +155,7 @@ export async function planDetachedShipmentFees(
     }));
     if (input.includeTargetOverflow !== false) {
       for (const source of targets) {
-        if (!isWithholdableDeliveryFee(source.cn)) continue;
+        if (!isWithholdableDeliveryFee(source.cn, includeNonOnline)) continue;
         const sourceId = Number(source.cn.id);
         const balance = feeBalances.get(sourceId);
         const ownDue = balance?.active
@@ -191,7 +199,7 @@ export async function planDetachedShipmentFees(
       }
     }
     for (const source of group) {
-      if (!isWithholdableDeliveryFee(source.cn) ||
+      if (!isWithholdableDeliveryFee(source.cn, includeNonOnline) ||
           targets.some((row) => Number(row.cn.id) === Number(source.cn.id))) continue;
       const balance = feeBalances.get(Number(source.cn.id));
       const earned = balance?.due ?? money(0);

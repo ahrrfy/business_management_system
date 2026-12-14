@@ -616,34 +616,37 @@ function ChargesWorkspaceContent({
         setError("");
         setNotice("");
         try {
-          let remCharge = round2(moneyInput(detail.data?.remainingAmount ?? "0"));
-          for (let idx = 0; idx < splitRes.legs.length; idx++) {
-            const leg = splitRes.legs[idx]!;
-            const legAmtD = round2(D(leg.amount));
-            const allocAmt = (legAmtD.lte(remCharge) ? legAmtD : remCharge).toFixed(2);
-            remCharge = round2(remCharge.minus(D(allocAmt)).clamp(0, Infinity));
-            await mutations.collect.mutateAsync({
-              branchId,
-              clientRequestId: `${identity.clientRequestId}:leg-${idx}`,
-              allocations: [
-                {
-                  chargeId: row.id,
-                  expectedVersion: row.version + idx,
-                  amount: allocAmt,
-                },
-              ],
-              amount: leg.amount,
-              tender: {
-                method: leg.method,
-                cashBucket: leg.method === "CASH" ? bucket : null,
-                shiftId: leg.method === "CASH" && shift ? Number(shift) : null,
-                reference: leg.reference ?? null,
-                externalPaymentAttemptId: leg.externalPaymentAttemptId,
-                externalPaymentDeviceId:
-                  leg.externalPaymentDeviceId ?? persistentKey("fulfillment-charge-device"),
+          const totalTenderedD = round2(
+            splitRes.legs.reduce((sum, l) => sum.plus(D(l.amount)), D(0)),
+          );
+          const remChargeD = round2(moneyInput(detail.data?.remainingAmount ?? "0"));
+          const allocTotalStr = (totalTenderedD.lte(remChargeD) ? totalTenderedD : remChargeD).toFixed(2);
+          const mappedTenders = splitRes.legs.map((leg) => ({
+            amount: leg.amount,
+            tender: {
+              method: leg.method,
+              cashBucket: leg.method === "CASH" ? bucket : null,
+              shiftId: leg.method === "CASH" && shift ? Number(shift) : null,
+              reference: leg.reference ?? null,
+              externalPaymentAttemptId: leg.externalPaymentAttemptId,
+              externalPaymentDeviceId:
+                leg.externalPaymentDeviceId ?? persistentKey("fulfillment-charge-device"),
+            },
+          }));
+          await mutations.collect.mutateAsync({
+            branchId,
+            clientRequestId: identity.clientRequestId,
+            allocations: [
+              {
+                chargeId: row.id,
+                expectedVersion: row.version,
+                amount: allocTotalStr,
               },
-            });
-          }
+            ],
+            amount: totalTenderedD.toFixed(2),
+            tender: mappedTenders[0]!.tender,
+            tenders: mappedTenders,
+          });
           const summary = summarizeTenderLegs(splitRes.legs);
           splitTender.reset(true);
           void printInvoicePaymentReceipt(
@@ -660,12 +663,12 @@ function ChargesWorkspaceContent({
             },
             docWin ? { into: docWin } : undefined,
           );
-          await Promise.all([list.refetch(), detail.refetch(), lookup.refetch()]);
           setNotice("ثُبّت قبض الأجر المقسّم بنجاح");
         } catch (e) {
           try { docWin?.close(); } catch { /* noop */ }
           setError(e instanceof Error ? e.message : "تعذّر تثبيت القبض المقسّم");
         } finally {
+          await Promise.allSettled([list.refetch(), detail.refetch(), lookup.refetch()]);
           setBusy(false);
         }
         return;

@@ -127,6 +127,8 @@ export interface CorrectSaleInput {
     externalPaymentAttemptId?: number | null;
     externalPaymentDeviceId?: string | null;
   } | null;
+  /** اختياري (LM-01): الإبقاء على النقد المقبوض فعلياً بيد المندوب كعهدة وقيد الفرق رصيداً للعميل بدلاً من تخفيض عهدة المندوب غير المورّدة. */
+  retainCourierPhysicalCustody?: boolean;
   /** دفعات إضافية مقسّمة (CASH / CARD / SPLIT) لتحصيل فرق التصحيح. */
   additionalPayments?: Array<PaymentSettlementLegInput & { shiftId?: number | null }> | null;
   /** أجور خدمات إضافية جديدة تُقيَّد على الفاتورة البديلة عند الاستبدال/التصحيح. */
@@ -1078,14 +1080,14 @@ export async function correctSaleInTx(
     }
     if (deliveryAmendment) {
       const rawExcess = round2(Decimal.max(0, carriedSum.minus(newTotal)));
-      // LM-01: Never emit COD_RETURNED to forgive physical COD_COLLECTED cash in courier custody on downward correctSale.
-      // Only uncollected SHORTFALL_ASSIGNED may be relieved; physical cash stays obligated on the courier and flows into customer overpay.
-      const maxShortfallRelief = Decimal.min(rawExcess, deliveryAmendment.shortfall);
-      const reversedExcess = maxShortfallRelief.gt(0)
+      const excessToReverse = input.retainCourierPhysicalCustody
+        ? Decimal.min(rawExcess, deliveryAmendment.shortfall)
+        : rawExcess;
+      const reversedExcess = excessToReverse.gt(0)
         ? await reverseInvoiceDeliveryExcessTx(
             tx,
             deliveryAmendment,
-            maxShortfallRelief,
+            excessToReverse,
             actor,
             input.clientRequestId ?? `correct-${input.originalInvoiceId}`,
           )

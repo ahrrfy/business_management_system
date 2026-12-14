@@ -395,6 +395,7 @@ export function DeliverySettleTab() {
   useEffect(() => {
     if (settleTender.mode !== "CASH") {
       setCountedCash(totals.net);
+      setAllowCashRounding(false);
     }
   }, [settleTender.mode, totals.net]);
 
@@ -451,7 +452,7 @@ export function DeliverySettleTab() {
     }
     const effectiveCounted = settleTender.mode === "CASH" ? D(countedCash) : D(totals.net);
     const cashDiff = D(totals.net).minus(effectiveCounted).abs();
-    if (!effectiveCounted.eq(D(totals.net)) && !(allowCashRounding && settleTender.hasCashLeg && cashDiff.lte(250))) {
+    if (!effectiveCounted.eq(D(totals.net)) && !(allowCashRounding && settleTender.mode === "CASH" && cashDiff.lte(250))) {
       notify.err(`النقد المعدود لا يطابق الصافي المتوقع. المعدود ${fmt(String(countedCash))} والمتوقع ${fmt(String(totals.net))} د.ع`);
       return;
     }
@@ -825,7 +826,7 @@ export function DeliverySettleTab() {
                   onChange={setSettleTender}
                 />
               )}
-              {settleTender.hasCashLeg && D(totals.net).gt(0) && !statementMode && (
+              {settleTender.mode === "CASH" && D(totals.net).gt(0) && !statementMode && (
                 <label className="flex items-center gap-2 text-xs text-muted-foreground">
                   <input
                     type="checkbox"

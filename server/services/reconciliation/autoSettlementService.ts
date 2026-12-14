@@ -88,6 +88,7 @@ export async function autoSettleCustomerAccountTx(
   tx: Tx,
   customerId: number,
   actor: Actor,
+  options?: { excludeInvoiceIds?: number[] },
 ): Promise<AutoSettleCustomerResult> {
   // 1) قفل الفواتير المفتوحة أولاً بترتيب معرفاتها (invoices -> customers)
   // لمنع تعارض الأقفال التبادلي (ABBA deadlock) مع مسارات سداد الفواتير وسندات القبض المخصصة
@@ -317,12 +318,28 @@ export async function autoSettleCustomerAccountTx(
   // إذا كان موجباً: الفارق بين مجموع الفواتير المفتوحة والرصيد الحالي يمثل دفعات غير مخصصة
   const accountCredit = Decimal.max(totalOpenInvoiceRemaining.minus(currentCustBalance), 0);
 
-  // Proven advances retain their branch and original receipt; cross-branch credit
-  // is transferred strictly via clearCustomerCreditInterbranchTx (CUSTOMER_INTERBRANCH_OUT/IN)
-  // so source-branch credit is never double-spent and active installment plans are protected.
+  // Proven advances retain their branch and original receipt; only genuine historical
+  // legacy credit (excluding tracked receipt advances and unapplied hold deposits) may use
+  // historical reconciliation, and cross-branch historical legacy credit routes strictly via
+  // clearCustomerCreditInterbranchTx (CUSTOMER_INTERBRANCH_OUT/IN).
   const trackedCredit = await customerReceiptCreditTotalTx(tx, customerId);
-  let remainingCreditBudget = accountCredit;
+  const allBranchScopes = await computeCustomerBranchScopeTx(tx, {
+    customerIds: [customerId],
+  });
+  let verifiedHistoricalPool = money(0);
+  for (const sc of Array.from(allBranchScopes.values())) {
+    verifiedHistoricalPool = verifiedHistoricalPool.plus(
+      sc.sameBranchAdditionalHistorical,
+    );
+  }
+  let legacyCredit = Decimal.min(
+    Decimal.max(0, accountCredit.minus(trackedCredit)),
+    verifiedHistoricalPool,
+  );
   const deliveryBlocked = await activeDeliveryInvoiceIdsTx(tx, openInvoices.map(inv => inv.id));
+  for (const excludedId of options?.excludeInvoiceIds ?? []) {
+    deliveryBlocked.add(Number(excludedId));
+  }
   if (accountCredit.gt(0) || trackedCredit.gt(0)) {
     for (const inv of openInvoices) {
       if (isDeadInvoice(inv) || deliveryBlocked.has(inv.id)) continue;
@@ -338,20 +355,38 @@ export async function autoSettleCustomerAccountTx(
       });
 
       const tracked = await applyCustomerReceiptCreditTx(tx, inv.id, needed, actor);
-      remainingCreditBudget = Decimal.max(0, remainingCreditBudget.minus(tracked));
-
       const histCap = Decimal.min(
-        remainingCreditBudget,
+        legacyCredit,
         Decimal.max(0, needed.minus(tracked)),
       );
       const hist = histCap.gt(0)
         ? await applyCustomerHistoricalCreditTx(tx, inv.id, histCap, actor, "autoSettle")
         : money(0);
-      remainingCreditBudget = Decimal.max(0, remainingCreditBudget.minus(hist));
+      legacyCredit = Decimal.max(0, legacyCredit.minus(hist));
+
+      const sameBranchAllocate = tracked.plus(hist);
+      if (sameBranchAllocate.gt(0)) {
+        const sameBranchPaid = currentPaid.plus(sameBranchAllocate);
+        const sameBranchStatus = computeInvoiceStatus(
+          inv.total,
+          toDbMoney(sameBranchPaid),
+          inv.returnedTotal ?? "0",
+        );
+        await tx
+          .update(invoices)
+          .set({
+            paidAmount: toDbMoney(sameBranchPaid),
+            status: sameBranchStatus,
+            paymentDate: new Date(),
+          })
+          .where(eq(invoices.id, inv.id));
+        inv.paidAmount = toDbMoney(sameBranchPaid);
+        inv.status = sameBranchStatus;
+      }
 
       let interbranchApplied = money(0);
-      let neededLeft = Decimal.max(0, needed.minus(tracked).minus(hist));
-      if (neededLeft.gt(0) && remainingCreditBudget.gt(0) && inv.branchId != null) {
+      let neededLeft = Decimal.max(0, needed.minus(sameBranchAllocate));
+      if (neededLeft.gt(0) && legacyCredit.gt(0) && inv.branchId != null) {
         const liveScopes = await computeCustomerBranchScopeTx(tx, {
           customerIds: [customerId],
         });
@@ -359,18 +394,18 @@ export async function autoSettleCustomerAccountTx(
           .filter(
             (sc) =>
               sc.branchId !== Number(inv.branchId) &&
-              sc.totalCrossBranchCredit.gt(0),
+              sc.sameBranchAdditionalHistorical.gt(0),
           )
           .sort((a, b) => a.branchId - b.branchId);
         for (const sc of sourceScopes) {
-          if (neededLeft.lte(0) || remainingCreditBudget.lte(0)) break;
+          if (neededLeft.lte(0) || legacyCredit.lte(0)) break;
           const stepCap = Decimal.min(
             neededLeft,
-            Decimal.min(remainingCreditBudget, sc.totalCrossBranchCredit),
+            Decimal.min(legacyCredit, sc.sameBranchAdditionalHistorical),
           );
           if (stepCap.lte(0)) continue;
           const paidAnchor = toDbMoney(
-            currentPaid.plus(tracked).plus(hist).plus(interbranchApplied),
+            currentPaid.plus(sameBranchAllocate).plus(interbranchApplied),
           );
           const ibRes = await clearCustomerCreditInterbranchTx(
             tx,
@@ -381,7 +416,7 @@ export async function autoSettleCustomerAccountTx(
               invoiceId: inv.id,
               amount: toDbMoney(stepCap),
               requestKey: `autoSettle:${customerId}:${inv.id}:${sc.branchId}:${paidAnchor}`,
-              note: `تسوية تلقائية لفاتورة #${inv.invoiceNumber} من رصيد فرع ${sc.branchId}`,
+              note: `تسوية تلقائية لفاتورة #${inv.invoiceNumber} من رصيد تاريخي لفرع ${sc.branchId}`,
             },
             actor,
           );
@@ -389,15 +424,12 @@ export async function autoSettleCustomerAccountTx(
           if (ibAmt.gt(0)) {
             interbranchApplied = interbranchApplied.plus(ibAmt);
             neededLeft = Decimal.max(0, neededLeft.minus(ibAmt));
-            remainingCreditBudget = Decimal.max(
-              0,
-              remainingCreditBudget.minus(ibAmt),
-            );
+            legacyCredit = Decimal.max(0, legacyCredit.minus(ibAmt));
           }
         }
       }
 
-      const allocate = tracked.plus(hist).plus(interbranchApplied);
+      const allocate = sameBranchAllocate.plus(interbranchApplied);
       if (allocate.lte(0)) continue;
       const newPaid = currentPaid.plus(allocate);
       totalSettled = totalSettled.plus(allocate);

@@ -173,11 +173,13 @@ describe("Forensic Sales Lifecycle, Reception, Offline & 14-Surface Split-Tender
       expect(correctSrc).toContain("reverseAutoOffsetShopDeliveryFeeTx");
       expect(correctSrc).toContain("isAutoFreeShippingPromo");
 
-      // BS-05: orderFulfillmentService preserves deliveryFree on out-of-stock item reduction/removal
+      // BS-05: orderFulfillmentService preserves deliveryFree on explicit shortage/OOS item reduction
       const onlineFulfillmentSrc = readRepoFile(
         "server/services/storeAdmin/orderFulfillmentService.ts",
       );
-      expect(onlineFulfillmentSrc).toContain("isPureOutOfStockReduction");
+      expect(onlineFulfillmentSrc).toContain(
+        "input.preserveFreeShippingOnShortage === true",
+      );
       expect(onlineFulfillmentSrc).toContain("preserveEarnedFreeShipping");
     });
   });
@@ -871,8 +873,9 @@ describe("Forensic Sales Lifecycle, Reception, Offline & 14-Surface Split-Tender
         expect.arrayContaining(["WO-801", "DRF-901"]),
       );
       const woQuery = sqlLog.find((q) => q.startsWith("workOrders:"));
-      expect(woQuery).toContain('"WALK_IN"');
       expect(woQuery).toContain('"PHONE"');
+      expect(woQuery).not.toContain('"WALK_IN"');
+      expect(woQuery).toContain("channelHandle");
     });
 
     it("CR-02..06, CR-08..09, LM-01, LM-08, LM-09 & XR-01: enforces shift/rounding/recovery contracts and preserves courier physical COD custody + customer charge attribution on correctSale", () => {
@@ -895,10 +898,12 @@ describe("Forensic Sales Lifecycle, Reception, Offline & 14-Surface Split-Tender
       expect(recCheckoutSrc).toContain("cashRoundIQD: roundDirectPrintCash");
       expect(recCheckoutSrc).toContain("OFFLINE_PRINT_REPLAY_CAPABILITY");
 
-      // CR-04: direct POS retail sales enforce RETAIL shiftType unless allowNonRetailShift
+      // CR-04: POS sales enforce expectedShiftType when station specifies one while supporting shared RETAIL/RECEPTION/PRINT_SERVICES stations
       const saleCreateSrc = readRepoFile("server/services/sale/create.ts");
-      expect(saleCreateSrc).toContain('s[0].shiftType !== "RETAIL"');
-      expect(saleCreateSrc).toContain("!input.allowNonRetailShift");
+      expect(saleCreateSrc).toContain("input.expectedShiftType");
+      expect(saleCreateSrc).toContain(
+        "s[0].shiftType !== input.expectedShiftType",
+      );
 
       // CR-06 & CR-09: reception/commit.ts folds prior deposit + collectNow into MIXED and enforces assertWorkOrderCustomerReadyTx
       const recCommitSrc = readRepoFile("server/services/reception/commit.ts");
@@ -912,9 +917,10 @@ describe("Forensic Sales Lifecycle, Reception, Offline & 14-Surface Split-Tender
 
       // LM-01, LM-08, LM-09, XR-01 in sale/correct.ts & sale/cancel.ts
       const correctSrc = readRepoFile("server/services/sale/correct.ts");
-      // LM-01: caps reverseInvoiceDeliveryExcessTx at deliveryAmendment.shortfall so physical COD_COLLECTED cash is never forgiven via COD_RETURNED
+      // LM-01: caps reverseInvoiceDeliveryExcessTx at deliveryAmendment.shortfall when retainCourierPhysicalCustody is set
+      expect(correctSrc).toContain("input.retainCourierPhysicalCustody");
       expect(correctSrc).toContain(
-        "const maxShortfallRelief = Decimal.min(rawExcess, deliveryAmendment.shortfall);",
+        "Decimal.min(rawExcess, deliveryAmendment.shortfall)",
       );
       // LM-08: reclassifies storeBoundPaidNet accrual + CHARGE_CORRECTION_PAY_RECLASS and updates bound charge receipt partyId while detaching C1 unbound receipts
       expect(correctSrc).toContain("CHARGE_CORRECTION_PAY_RECLASS:");
@@ -930,6 +936,44 @@ describe("Forensic Sales Lifecycle, Reception, Offline & 14-Surface Split-Tender
       );
       expect(rebindIdx).toBeGreaterThan(0);
       expect(sadaqahNewIdx).toBeGreaterThan(rebindIdx);
+    });
+
+    it("Gemini & Codex review guards: atomic multi-leg fulfillmentCharges.collect, settleDeliveryBalance grandTotal mismatch check, held-fee installment/walk-in guards, and UI tender sync", () => {
+      const chargesRouterSrc = readRepoFile(
+        "server/routers/fulfillmentChargesRouter.ts",
+      );
+      expect(chargesRouterSrc).toContain("tenders: z");
+      const chargesServiceSrc = readRepoFile(
+        "server/services/fulfillment/charges.ts",
+      );
+      expect(chargesServiceSrc).toContain("input.tenders.length");
+      expect(chargesServiceSrc).toContain("receiptIds");
+      const chargesUiSrc = readRepoFile(
+        "client/src/components/fulfillment/ChargesWorkspace.tsx",
+      );
+      expect(chargesUiSrc).toContain("tenders: mappedTenders");
+      expect(chargesUiSrc).toContain("finally {");
+
+      const collectDialogSrc = readRepoFile(
+        "client/src/components/delivery/CollectConsignmentDialog.tsx",
+      );
+      expect(collectDialogSrc).toContain('tender.mode !== "CASH"');
+
+      const settleTabSrc = readRepoFile(
+        "client/src/components/delivery/DeliverySettleTab.tsx",
+      );
+      expect(settleTabSrc).toContain('settleTender.mode === "CASH"');
+
+      const settleServiceSrc = readRepoFile("server/services/delivery/settle.ts");
+      expect(settleServiceSrc).toContain("!tenderPlan.grandTotal.eq(amount)");
+
+      const cancelDeliverySrc = readRepoFile(
+        "server/services/delivery/cancellation.ts",
+      );
+      expect(cancelDeliverySrc).toContain(
+        "assertNoActiveInstallmentPlanAfterInvoiceLockTx(tx, {",
+      );
+      expect(cancelDeliverySrc).toContain("inv.customerId == null");
     });
   });
 });

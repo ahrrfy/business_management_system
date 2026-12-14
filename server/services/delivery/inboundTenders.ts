@@ -5,6 +5,7 @@ import { appErrorMessage } from "@shared/errors";
 import { externalPaymentAttempts, receipts } from "../../../drizzle/schema";
 import type { Tx } from "../../db";
 import { extractInsertId } from "../../lib/insertId";
+import { lockMaterializedCashReceiptSourceForWrite } from "../cash/cashAvailability";
 import { money, round2, toDbMoney } from "../money";
 import {
   consumeExternalReceiptAllocationsTx,
@@ -234,6 +235,14 @@ export async function insertAndConsumeCardReceiptsTx(
 ): Promise<number[]> {
   const receiptIds: number[] = [];
   for (const item of params.lockedCardAttempts) {
+    await lockMaterializedCashReceiptSourceForWrite(tx, {
+      branchId: params.branchId,
+      shiftId: params.shiftId,
+      cashBucket: null,
+      paymentMethod: "CARD",
+      status: "COMPLETED",
+      approvalStatus: "APPROVED",
+    });
     const res = await tx.insert(receipts).values({
       branchId: params.branchId,
       shiftId: params.shiftId,

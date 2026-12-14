@@ -457,6 +457,7 @@ async function createSaleInTxInner(
     extraChargeExposure: _fingerprintExcludedExtraChargeExposure,
     enforceRouterCodContext: _fingerprintExcludedEnforceRouterCodContext,
     allowNonRetailShift: _fingerprintExcludedAllowNonRetailShift,
+    expectedShiftType: _fingerprintExcludedExpectedShiftType,
     offlineRecoveryAuthorized: _fingerprintExcludedOfflineRecoveryAuthorized,
     ...fingerprintInput
   } = input;
@@ -778,16 +779,17 @@ async function createSaleInTxInner(
     }
     if (
       (input.sourceType ?? "POS") === "POS" &&
+      input.expectedShiftType != null &&
       !input.allowNonRetailShift &&
-      s[0].shiftType !== "RETAIL"
+      s[0].shiftType !== input.expectedShiftType
     ) {
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: appErrorMessage({
           what: "الوردية المختارة لا تطابق قناة البيع المباشر",
-          why: `الوردية المفتوحة (#${s[0].id}) من نوع «${s[0].shiftType}» والبيع المباشر يتطلب وردية صندوق مبيعات (RETAIL)`,
+          why: `الوردية المفتوحة (#${s[0].id}) من نوع «${s[0].shiftType}» وهذه المحطة تتطلب وردية (${input.expectedShiftType})`,
           doThis:
-            "افتح وردية مبيعات (RETAIL) أو نفّذ العملية من شاشة الاستقبال/المطبعة المطابقة لورديتك",
+            "افتح الوردية المطابقة لقناتك أو نفّذ العملية من شاشة المحطة المطابقة لورديتك",
         }),
       });
     }
@@ -3528,7 +3530,12 @@ async function createSaleInTxInner(
       effectiveTotalD.minus(paidNow),
     );
     if (effectiveTotalD.gt(paidNow) && !input.deferCustomerSettlement) {
-      const settled = await autoSettleCustomerAccountTx(tx, input.customerId, actor);
+      const settled = await autoSettleCustomerAccountTx(
+        tx,
+        input.customerId,
+        actor,
+        shippingRef ? { excludeInvoiceIds: [invoiceId] } : undefined,
+      );
       if (money(settled.totalSettledAmount).gt(0)) {
         const [current] = await tx.select({ total: invoices.total, paid: invoices.paidAmount, returned: invoices.returnedTotal })
           .from(invoices).where(eq(invoices.id, invoiceId));

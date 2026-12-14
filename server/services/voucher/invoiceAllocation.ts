@@ -9,7 +9,7 @@ import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import Decimal from "decimal.js";
-import { invoices, installmentPlans } from "../../../drizzle/schema";
+import { invoices, installmentPlans, receipts } from "../../../drizzle/schema";
 import {
   fulfillmentChargePayments,
   fulfillmentCharges,
@@ -25,6 +25,8 @@ import { applyInstallmentReceiptEffectTx, lockInstallmentPlanTx, type Installmen
 export interface VoucherInvoiceAllocationInput {
   installmentEffect?: InstallmentReceiptEffect;
   invoiceId: number;
+  /** معرّف إيصال السند الحالي لتوثيق/استعادة حصّة الأجور الإضافية عند عكس سند ردّ العميل. */
+  voucherReceiptId?: number | null;
   /** مبلغ السند (موجب دائماً). */
   amount: Decimal;
   /** IN = قبضٌ يزيد المدفوع · OUT = ردٌّ للعميل ينقصه. */
@@ -152,7 +154,65 @@ export async function allocateVoucherToInvoiceTx(
 
   let goodsDelta = input.amount;
 
-  if (isCredit && !input.restoreReversedRefund) {
+  if (isCredit && input.restoreReversedRefund) {
+    let restoredToCharges = money(0);
+    const reversedOutReceiptId =
+      input.installmentEffect?.reverseEffectReceiptId ??
+      input.installmentEffect?.sourceReceiptId ??
+      null;
+    if (reversedOutReceiptId != null && invoiceCharges.length > 0) {
+      const [outReceipt] = await tx
+        .select({ internalNote: receipts.internalNote })
+        .from(receipts)
+        .where(eq(receipts.id, Number(reversedOutReceiptId)))
+        .limit(1);
+      const markerMatch = outReceipt?.internalNote?.match(
+        /\[CHARGE_REFUND_ALLOC:(\[[^\]]*\])\]/,
+      );
+      if (markerMatch?.[1]) {
+        try {
+          const parsed = JSON.parse(markerMatch[1]) as Array<{
+            chargeId?: number;
+            amount?: string;
+          }>;
+          if (Array.isArray(parsed)) {
+            let remRestore = input.amount;
+            for (const entry of parsed) {
+              if (!remRestore.gt(0)) break;
+              const ch = invoiceCharges.find(
+                (c) => Number(c.id) === Number(entry?.chargeId),
+              );
+              if (!ch || !entry?.amount) continue;
+              const maxRoom = Decimal.max(
+                0,
+                money(ch.amount).minus(money(ch.paidAmount)),
+              );
+              const restoreAmt = Decimal.min(
+                remRestore,
+                Decimal.min(money(entry.amount), maxRoom),
+              );
+              if (!restoreAmt.gt(0)) continue;
+              const nextChPaid = money(ch.paidAmount).plus(restoreAmt);
+              await tx
+                .update(fulfillmentCharges)
+                .set({
+                  paidAmount: toDbMoney(nextChPaid),
+                  version: ch.version + 1,
+                })
+                .where(eq(fulfillmentCharges.id, ch.id));
+              ch.paidAmount = toDbMoney(nextChPaid);
+              ch.version += 1;
+              restoredToCharges = restoredToCharges.plus(restoreAmt);
+              remRestore = remRestore.minus(restoreAmt);
+            }
+          }
+        } catch {
+          // Malformed marker falls back safely to goodsDelta.
+        }
+      }
+    }
+    goodsDelta = Decimal.max(0, input.amount.minus(restoredToCharges));
+  } else if (isCredit && !input.restoreReversedRefund) {
     const remaining = goodsRemaining.plus(chargesRemaining);
     if (input.amount.gt(remaining)) {
       if (input.gracefulSettledInvoice) {
@@ -238,6 +298,7 @@ export async function allocateVoucherToInvoiceTx(
         ? input.amount
         : Decimal.max(0, input.amount.minus(paid));
     let reversedFromCharges = money(0);
+    const reversedChargePortions: Array<{ chargeId: number; amount: string }> = [];
     if (chargeReversalNeed.gt(0) && invoiceCharges.length > 0) {
       if (reverseReceiptId != null) {
         const linkedPayments = await tx
@@ -280,6 +341,7 @@ export async function allocateVoucherToInvoiceTx(
           ch.version += 1;
           reversedFromCharges = reversedFromCharges.plus(undo);
           chargeReversalNeed = chargeReversalNeed.minus(undo);
+          reversedChargePortions.push({ chargeId: ch.id, amount: toDbMoney(undo) });
         }
       }
       const residualChargeNeed = Decimal.max(
@@ -308,8 +370,28 @@ export async function allocateVoucherToInvoiceTx(
           ch.version += 1;
           reversedFromCharges = reversedFromCharges.plus(undo);
           remUndo = remUndo.minus(undo);
+          reversedChargePortions.push({ chargeId: ch.id, amount: toDbMoney(undo) });
         }
       }
+    }
+    if (
+      reversedChargePortions.length > 0 &&
+      input.voucherReceiptId != null &&
+      reverseReceiptId == null
+    ) {
+      const [curOutReceipt] = await tx
+        .select({ internalNote: receipts.internalNote })
+        .from(receipts)
+        .where(eq(receipts.id, Number(input.voucherReceiptId)))
+        .limit(1);
+      const allocTag = `[CHARGE_REFUND_ALLOC:${JSON.stringify(reversedChargePortions)}]`;
+      const nextNote = curOutReceipt?.internalNote
+        ? `${curOutReceipt.internalNote}\n${allocTag}`
+        : allocTag;
+      await tx
+        .update(receipts)
+        .set({ internalNote: nextNote })
+        .where(eq(receipts.id, Number(input.voucherReceiptId)));
     }
     goodsDelta = Decimal.max(0, input.amount.minus(reversedFromCharges));
   }

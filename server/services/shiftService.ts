@@ -1001,12 +1001,9 @@ function shouldRedactShiftForBlindCount(args: {
     }
     return false;
   }
-  // When called without actor context:
-  // - On shifts.list: any shift with an uncounted CD-*/CH-* envelope redacts expected/counted cash.
-  // - On shifts.report: closed shifts with an uncounted CH-*/CD-* envelope redact expected/counted cash
-  //   (open shifts keep expectedCash when actor is omitted so the shift owner's close dialog continues working).
-  if (surface === "list") return true;
-  return shiftStatus === "CLOSED";
+  // Internal service callers omitting `actor` (without explicit `enforceBlindCount: true`)
+  // are trusted reconciliation/audit reads; `shiftRouter` always supplies `{ actor }`.
+  return false;
 }
 
 /** Z-report data: invoice headline + a receipt-level cash reconciliation for the shift. */

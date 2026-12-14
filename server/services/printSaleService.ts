@@ -1378,7 +1378,7 @@ export async function createPrintSaleInTx(
     // النواتج المخزنية: خصم الناتج نفسه. لا تُنفّذ الوصفة هنا؛ الوصفة تخص أمر الإنتاج فقط.
     const allowOfflinePrintNegative =
       capability === OFFLINE_PRINT_REPLAY_CAPABILITY ||
-      input.offlineCapture != null;
+      (input.offlineRecoveryAuthorized === true && input.offlineCapture != null);
     for (const [variantId, baseQuantity] of Array.from(stockedAgg.entries()).sort((a, b) => a[0] - b[0])) {
       if (baseQuantity <= 0) continue;
       await applyMovement(tx, {

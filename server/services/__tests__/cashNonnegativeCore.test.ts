@@ -699,6 +699,7 @@ describe("cash-nonnegative-core — عقد أبواب CASH OUT", () => {
   const receiptInOnlyWriters = [
     "assets/dispose.ts", // متحصل بيع أصل
     "delivery/feeHeld.ts", // أمانة أجرة توصيل مقبوضة بوسيلتها الفعلية
+    "delivery/inboundTenders.ts", // قبض بطاقة مؤكد على توريد/تسوية التوصيل (IN فقط، cashBucket=null)
     "delivery/settle.ts", // قبض تسوية من المندوب
     "digitalCards/settlementService.ts", // توثيق القبض الأصلي المحتجز فقط
     "exchange/withdraw.ts", // نقد عائد من محفظة الصيرفة

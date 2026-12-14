@@ -43,6 +43,7 @@ import { appendDeliveryEvent, appendDeliveryLedgerEntry, assertConsignmentStatus
 import type { DeliveryTxActor } from "./types";
 import type { Tx } from "../../db";
 import { assertStandaloneConsignmentTx } from "./shipments";
+import { assertNoActiveInstallmentPlanAfterInvoiceLockTx } from "../installment/guards";
 import { physicalHandoverConsignmentIdsTx } from "./handoverEvidence";
 import { reverseAutoOffsetShopDeliveryFeeTx } from "./shopFeeAutoOffset";
 import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
@@ -501,6 +502,24 @@ export async function cancelDeliveryAssignmentInTx(
           );
           const appliedToInv = Decimal.min(heldNet, invRemaining);
           const excessCredit = round2(heldNet.minus(appliedToInv));
+
+          if (appliedToInv.gt(0)) {
+            await assertNoActiveInstallmentPlanAfterInvoiceLockTx(tx, {
+              invoiceId: Number(inv.id),
+              operationLabel: "تحويل أمانة أجرة التوصيل لسداد الفاتورة",
+            });
+          }
+          if (excessCredit.gt(0) && inv.customerId == null) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: appErrorMessage({
+                what: "لا يمكن قيد فائض أمانة التوصيل رصيداً دائناً لزبون عابر",
+                why: `الفاتورة #${inv.invoiceNumber} غير مرتبطة بحساب عميل مسجّل، ويتبقى فائض أجرة توصيل مقداره ${toDbMoney(excessCredit)} د.ع بعد تغطية الفاتورة`,
+                doThis:
+                  "اختر «ردّ أجرة التوصيل للعميل» لإرجاع المبلغ للزبون، أو اربط الفاتورة بحساب عميل مسجّل أولاً",
+              }),
+            });
+          }
 
           if (appliedToInv.gt(0)) {
             const rApplyIn = await tx.insert(receipts).values({

@@ -400,20 +400,6 @@ export const reservationsRouter = router({
             ? [{ leg: input.payment, pathPrefix: ["payment"] as (string | number)[] }]
             : [];
         for (const { leg, pathPrefix } of legs) {
-          if (leg.method !== "CASH" && !leg.externalPaymentAttemptId) {
-            refinement.addIssue({
-              code: z.ZodIssueCode.custom,
-              path: [...pathPrefix, "externalPaymentAttemptId"],
-              message: "أكّد الدفع الخارجي قبل تحويل الحجز",
-            });
-          }
-          if (leg.method !== "CASH" && !leg.externalPaymentDeviceId) {
-            refinement.addIssue({
-              code: z.ZodIssueCode.custom,
-              path: [...pathPrefix, "externalPaymentDeviceId"],
-              message: "جهاز محاولة الدفع مطلوب",
-            });
-          }
           if (
             leg.method === "CASH" &&
             (leg.externalPaymentAttemptId != null || leg.externalPaymentDeviceId != null)

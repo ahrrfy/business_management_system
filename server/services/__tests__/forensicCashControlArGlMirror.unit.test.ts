@@ -504,6 +504,7 @@ describe("Forensic Cash Control, Shifts/Treasury, AR/GL Mirror, Profitability & 
               customerId: 10,
               branchId: 1,
               totalCrossBranchCredit: new Decimal("25000.00"),
+              sameBranchAdditionalHistorical: new Decimal("15000.00"),
             },
           ],
           [
@@ -512,6 +513,7 @@ describe("Forensic Cash Control, Shifts/Treasury, AR/GL Mirror, Profitability & 
               customerId: 10,
               branchId: 2,
               totalCrossBranchCredit: new Decimal("0.00"),
+              sameBranchAdditionalHistorical: new Decimal("0.00"),
             },
           ],
         ]),
@@ -541,7 +543,7 @@ describe("Forensic Cash Control, Shifts/Treasury, AR/GL Mirror, Profitability & 
         tx,
         expect.objectContaining({ invoiceId: 602 }),
       );
-      expect(mockState.computeScopeMock).toHaveBeenCalledTimes(1);
+      expect(mockState.computeScopeMock).toHaveBeenCalledTimes(2);
       expect(mockState.clearInterbranchMock).toHaveBeenCalledTimes(1);
       expect(mockState.clearInterbranchMock).toHaveBeenCalledWith(
         tx,
@@ -1293,6 +1295,151 @@ describe("Forensic Cash Control, Shifts/Treasury, AR/GL Mirror, Profitability & 
       const chargesSrc = readRepoFile("server/services/fulfillment/charges.ts");
       const matches = chargesSrc.match(/syncInvoiceSadaqahInTx\(/g) ?? [];
       expect(matches.length).toBeGreaterThanOrEqual(4);
+    });
+
+    it("Codex review guards: persists CHARGE_REFUND_ALLOC markers on OUT refund vouchers, restores charge paidAmount on reversal, and guards split-leg voucher idempotency replay", async () => {
+      const updatedChargeSets: Array<Record<string, unknown>> = [];
+      const updatedReceiptSets: Array<Record<string, unknown>> = [];
+      let selectIdx = 0;
+      const makeChain = (rows: unknown[]) => {
+        const chain: Record<string, unknown> = {
+          from: () => chain,
+          where: () => chain,
+          orderBy: () => chain,
+          for: () => chain,
+          limit: () => chain,
+          then: (
+            onFulfilled: (r: unknown[]) => unknown,
+            onRejected?: (e: unknown) => unknown,
+          ) => Promise.resolve(rows).then(onFulfilled, onRejected),
+        };
+        return chain;
+      };
+
+      const txRefund = {
+        select: vi.fn(() => {
+          selectIdx += 1;
+          if (selectIdx === 1) {
+            return makeChain([
+              {
+                id: 702,
+                branchId: 1,
+                total: "40000.00",
+                returnedTotal: "0.00",
+                paidAmount: "40000.00",
+                status: "PAID",
+              },
+            ]);
+          }
+          if (selectIdx === 2) {
+            return makeChain([
+              {
+                id: 95,
+                amount: "10000.00",
+                paidAmount: "10000.00",
+                refundedAmount: "0.00",
+                version: 1,
+              },
+            ]);
+          }
+          return makeChain([{ internalNote: "سند رد عميل" }]);
+        }),
+        update: vi.fn(() => ({
+          set: (vals: Record<string, unknown>) => ({
+            where: async () => {
+              if ("internalNote" in vals) updatedReceiptSets.push(vals);
+              else if (!("status" in vals)) updatedChargeSets.push(vals);
+            },
+          }),
+        })),
+      } as unknown as Tx;
+
+      const outAlloc = await allocateVoucherToInvoiceTx(txRefund, {
+        invoiceId: 702,
+        amount: new Decimal("50000.00"),
+        direction: "OUT",
+        voucherBranchId: 1,
+        voucherReceiptId: 888,
+      });
+      expect(outAlloc.allocated).toBe(true);
+      expect(outAlloc.paidAmount).toBe("0.00");
+      expect(updatedChargeSets[0]).toEqual({ paidAmount: "0.00", version: 2 });
+      expect(String(updatedReceiptSets[0]?.internalNote ?? "")).toContain(
+        '[CHARGE_REFUND_ALLOC:[{"chargeId":95,"amount":"10000.00"}]]',
+      );
+
+      // Now cancel/reverse that OUT voucher (restoreReversedRefund: true) and confirm charge #95 paidAmount is restored to 10000.00 and goods paidAmount to 40000.00!
+      let revSelectIdx = 0;
+      const restoredCharges: Array<Record<string, unknown>> = [];
+      const txReverse = {
+        select: vi.fn(() => {
+          revSelectIdx += 1;
+          if (revSelectIdx === 1) {
+            return makeChain([
+              {
+                id: 702,
+                branchId: 1,
+                total: "40000.00",
+                returnedTotal: "0.00",
+                paidAmount: "0.00",
+                status: "UNPAID",
+              },
+            ]);
+          }
+          if (revSelectIdx === 2) {
+            return makeChain([
+              {
+                id: 95,
+                amount: "10000.00",
+                paidAmount: "0.00",
+                refundedAmount: "0.00",
+                version: 2,
+              },
+            ]);
+          }
+          return makeChain([
+            {
+              internalNote:
+                'سند رد عميل\n[CHARGE_REFUND_ALLOC:[{"chargeId":95,"amount":"10000.00"}]]',
+            },
+          ]);
+        }),
+        update: vi.fn(() => ({
+          set: (vals: Record<string, unknown>) => ({
+            where: async () => {
+              if (!("status" in vals)) restoredCharges.push(vals);
+            },
+          }),
+        })),
+      } as unknown as Tx;
+
+      const restored = await allocateVoucherToInvoiceTx(txReverse, {
+        invoiceId: 702,
+        amount: new Decimal("50000.00"),
+        direction: "IN",
+        voucherBranchId: 1,
+        voucherReceiptId: 889,
+        restoreReversedRefund: true,
+        installmentEffect: {
+          sourceReceiptId: 888,
+          effectReceiptId: 889,
+          effectKey: "REVERSE:889",
+          reverseEffectReceiptId: 888,
+        },
+      });
+      expect(restored.allocated).toBe(true);
+      expect(restored.paidAmount).toBe("40000.00");
+      expect(restored.status).toBe("PAID");
+      expect(restoredCharges[0]).toEqual({ paidAmount: "10000.00", version: 3 });
+
+      const voucherCreateSrc = readRepoFile("server/services/voucher/create.ts");
+      expect(voucherCreateSrc).toContain(
+        'findIdempotentRefId(tx, "voucher.create", legReqId)',
+      );
+      expect(voucherCreateSrc).toContain("consumeExternalReceiptAllocationsTx");
+      expect(voucherCreateSrc).toContain("resolvedInternalNote");
+      const voucherApprovalSrc = readRepoFile("server/services/voucher/approval.ts");
+      expect(voucherApprovalSrc).toContain("voucherReceiptId: receiptId");
     });
   });
 });
