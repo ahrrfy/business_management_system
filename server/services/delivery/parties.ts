@@ -1055,6 +1055,28 @@ export async function reassignDeliveryConsignment(
       rethrowExternalTrackingRefDuplicate(error, externalTrackingRef);
     }
     if (isPartyTransfer) {
+      if (cn.sourceType === "ONLINE_ORDER" && cn.sourceId != null) {
+        await tx
+          .update(onlineOrders)
+          .set({ deliveryPartyId: newPartyId })
+          .where(
+            and(
+              eq(onlineOrders.id, Number(cn.sourceId)),
+              eq(onlineOrders.status, "SHIPPED"),
+            ),
+          );
+      } else if (cn.invoiceId != null) {
+        await tx
+          .update(onlineOrders)
+          .set({ deliveryPartyId: newPartyId })
+          .where(
+            and(
+              eq(onlineOrders.invoiceId, Number(cn.invoiceId)),
+              eq(onlineOrders.deliveryPartyId, oldPartyId),
+              eq(onlineOrders.status, "SHIPPED"),
+            ),
+          );
+      }
       await appendDeliveryEvent(tx, {
         eventKey: `CN:${cn.id}:CLAIM_CHANGED:REASSIGN:${input.clientRequestId}`,
         consignmentId: Number(cn.id),

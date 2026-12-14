@@ -1255,6 +1255,15 @@ describe("Forensic Sales Lifecycle, Reception, Offline & 14-Surface Split-Tender
       expect(returnServiceSrc).toContain(
         "`FULFILLMENT_CHARGE_ACCRUAL:RETURN_FEE_DEDUCT_PAID:INV:${inv.id}`",
       );
+
+      // 7) Round-7 invariants: rounding cashIn independent of clearWithheldViaCash, CARD customer overpay in getCustomerStatement, and onlineOrders.deliveryPartyId sync on parcel transfer
+      expect(remittanceSrc).toContain(
+        ".plus(clearWithheldViaCash ? totalWithheld : 0)",
+      );
+      const arAgingSrc = readRepoFile("server/services/reports/arAging.ts");
+      expect(arAgingSrc).toContain("PAYMENT_IN:CUST_OVERPAY:CARD:%");
+      const partiesSrc = readRepoFile("server/services/delivery/parties.ts");
+      expect(partiesSrc).toContain(".set({ deliveryPartyId: newPartyId })");
     });
   });
 });

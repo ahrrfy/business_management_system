@@ -445,11 +445,17 @@ export async function findDeliveryRemittanceReplayInTx(
       : money(0);
   const replayExpected = round2(money(rm.netRemitted).plus(replayOverpay));
   const rawReplayDiff = round2(replayExpected.minus(replayCountedCash));
+  const replayRemitCashBeforeRounding = Decimal.max(
+    0,
+    round2(replayTender.cashTotal.minus(replayOverpay)),
+  );
   const replayRoundingDiff =
     input.allowCashRounding === true &&
     replayTender.cashTotal.gt(0) &&
     !rawReplayDiff.isZero() &&
-    rawReplayDiff.abs().lte(250)
+    rawReplayDiff.abs().lte(250) &&
+    (rawReplayDiff.gt(0) ||
+      replayRemitCashBeforeRounding.gte(rawReplayDiff.abs()))
       ? rawReplayDiff
       : money(0);
   const overpayFromCash = Decimal.min(replayOverpay, replayTender.cashTotal);
@@ -1275,11 +1281,16 @@ export async function recordDeliveryRemittanceInTx(
   const expectedFromCourier = round2(netRemitted.plus(overpayAmount));
   let cashRoundingDiff = money(0);
   const rawTenderDiff = round2(expectedFromCourier.minus(countedCash));
+  const remitCashBeforeRounding = Decimal.max(
+    0,
+    round2(tenderPlan.cashTotal.minus(overpayAmount)),
+  );
   if (
     input.allowCashRounding === true &&
     tenderPlan.cashTotal.gt(0) &&
     !rawTenderDiff.isZero() &&
-    rawTenderDiff.abs().lte(250)
+    rawTenderDiff.abs().lte(250) &&
+    (rawTenderDiff.gt(0) || remitCashBeforeRounding.gte(rawTenderDiff.abs()))
   ) {
     cashRoundingDiff = rawTenderDiff;
   }
@@ -1339,15 +1350,19 @@ export async function recordDeliveryRemittanceInTx(
   const feeWithholdingMethod: "CASH" | "CARD" = clearWithheldViaCash
     ? "CASH"
     : "CARD";
-  // النقدُ الذي يدخل الدرج فعلاً لمقاصة التوريد (شاملاً مقابل المقاصة النقدية عند الدفع النقدي).
-  const cashIn = clearWithheldViaCash
-    ? round2(
-        remitNetCash
-          .minus(upwardRounding)
-          .plus(totalWithheld)
-          .plus(downwardRounding),
-      )
-    : money(0);
+  // النقدُ الذي يدخل الدرج فعلاً لمقاصة التوريد (شاملاً فرق التقريب السالب ومقابل المقاصة النقدية عند الدفع النقدي).
+  const cashIn =
+    cashBucket != null
+      ? round2(
+          Decimal.max(
+            0,
+            remitNetCash
+              .minus(upwardRounding)
+              .plus(downwardRounding)
+              .plus(clearWithheldViaCash ? totalWithheld : 0),
+          ),
+        )
+      : money(0);
 
   // درج المُستلِم (RECEPTION افتراضياً): صافي النقد (collected − fee) يدخله فعلياً.
   const remittanceNumber = await nextRemittanceNumber(tx, input.branchId);

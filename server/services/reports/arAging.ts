@@ -647,7 +647,7 @@ async function customerOpeningBalance(customerId: number, from?: string, to?: st
         eq(accountingEntries.entryType, "PAYMENT_IN"),
         eq(accountingEntries.customerId, customerId),
         branchId ? eq(accountingEntries.branchId, branchId) : undefined,
-        sql`(${accountingEntries.invoiceId} IS NOT NULL OR ${accountingEntries.dedupeKey} LIKE 'FULFILLMENT_CHARGE_CUSTODY:%')`,
+        sql`(${accountingEntries.invoiceId} IS NOT NULL OR ${accountingEntries.dedupeKey} LIKE 'FULFILLMENT_CHARGE_CUSTODY:%' OR ${accountingEntries.dedupeKey} LIKE 'PAYMENT_IN:CUST_OVERPAY:CARD:%')`,
         sql`${codReceipts.invoiceId} IS NULL`,
         from ? sql`${accountingEntries.entryDate} < ${from}` : undefined
       )
@@ -784,7 +784,7 @@ export async function getCustomerStatement(
   const codPayConds = [
     eq(accountingEntries.entryType, "PAYMENT_IN"),
     eq(accountingEntries.customerId, customerId),
-    sql`(${accountingEntries.invoiceId} IS NOT NULL OR ${accountingEntries.dedupeKey} LIKE 'FULFILLMENT_CHARGE_CUSTODY:%')`,
+    sql`(${accountingEntries.invoiceId} IS NOT NULL OR ${accountingEntries.dedupeKey} LIKE 'FULFILLMENT_CHARGE_CUSTODY:%' OR ${accountingEntries.dedupeKey} LIKE 'PAYMENT_IN:CUST_OVERPAY:CARD:%')`,
     sql`${codStmtReceipts.invoiceId} IS NULL`,
   ];
   if (branchId) codPayConds.push(eq(accountingEntries.branchId, branchId));
@@ -793,6 +793,7 @@ export async function getCustomerStatement(
   const codPayments = await db
     .select({
       id: accountingEntries.id,
+      dedupeKey: accountingEntries.dedupeKey,
       invoiceId: accountingEntries.invoiceId,
       invoiceNumber: invoices.invoiceNumber,
       amount: accountingEntries.amount,
@@ -1344,18 +1345,25 @@ export async function getCustomerStatement(
         };
       }),
       ...codPayments.map((e) => {
+        const isCardOverpay = String(e.dedupeKey ?? "").startsWith(
+          "PAYMENT_IN:CUST_OVERPAY:CARD:",
+        );
         const item = {
           id: -Number(e.id),
           invoiceId: e.invoiceId ? Number(e.invoiceId) : null,
           invoiceNumber: e.invoiceNumber ? String(e.invoiceNumber) : null,
           direction: "IN" as const,
           amount: String(e.amount),
-          paymentMethod: "COD",
+          paymentMethod: isCardOverpay ? "CARD" : "COD",
           status: "COMPLETED",
           createdAt: e.createdAt,
-          isStandalone: false,
+          isStandalone: isCardOverpay,
           voucherNumber: null,
-          description: e.notes ? String(e.notes) : "تحصيل مندوب التوصيل",
+          description: e.notes
+            ? String(e.notes)
+            : isCardOverpay
+              ? "رصيد فائض للعميل بالبطاقة"
+              : "تحصيل مندوب التوصيل",
           createdBy: e.createdBy ? Number(e.createdBy) : null,
           createdByName: e.createdByName,
         };
