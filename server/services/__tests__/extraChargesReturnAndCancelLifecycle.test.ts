@@ -1719,7 +1719,7 @@ describe("Invoice Extra Charges Atomic Return, Post-RETURNED Recovery & Cash-Sou
         clientRequestId: key("hist-check-extra-sale"),
         customerId: 1,
         paymentMode: "PREPAID",
-        payment: { method: "CARD", amount: "45000.00", reference: "CHK-HIST-IN" },
+        payment: { method: "CASH", amount: "45000.00" },
         lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
         serviceCharges: [{ description: "أجر مقبوض بشيك تاريخي", amount: "45000.00" }],
         chargePayments: [{ paymentIndex: 0, amount: "45000.00" }],
@@ -1738,8 +1738,17 @@ describe("Invoice Extra Charges Atomic Return, Post-RETURNED Recovery & Cash-Sou
       .map((r) => r.receiptId)
       .filter((id): id is number => id != null);
     await db()
+      .update(s.invoices)
+      .set({ paymentMethod: "CHECK" })
+      .where(eq(s.invoices.id, histCheckSale.invoiceId));
+    await db()
       .update(s.receipts)
-      .set({ paymentMethod: "CHECK", cashBucket: null })
+      .set({
+        paymentMethod: "CHECK",
+        cashBucket: null,
+        shiftId: null,
+        reference: "CHK-HIST-IN",
+      })
       .where(
         histFcpReceiptIds.length > 0
           ? or(

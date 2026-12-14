@@ -117,9 +117,24 @@ export function useReturnComposerExpressReturn(
       (acc, ch) => acc.plus(D(ch.storePaidRemaining)),
       D(0),
     );
-    const fullCustomerOwedBack = round2(
+    const fullComponentOwedBack = round2(
       fullGoodsOwedBack.plus(fullExtraOwedBack),
     );
+    const fullCombinedOwedBack = refundDueAfterReturn(
+      {
+        total: inv?.combinedTotal ?? inv?.total,
+        paidAmount: isDeliveryReversal
+          ? inv?.refundablePaidAmount
+          : (inv?.combinedPaidAmount ?? inv?.paidAmount),
+        returnedTotal: inv?.combinedReturnedTotal ?? inv?.returnedTotal,
+      },
+      fullReturnValue.toString(),
+    );
+    const fullCustomerOwedBack = isWalkIn
+      ? fullComponentOwedBack
+      : fullCombinedOwedBack.lt(fullComponentOwedBack)
+        ? round2(fullCombinedOwedBack)
+        : fullComponentOwedBack;
     const expressOptionPool =
       eligibleExtras.length > 0
         ? (inv?.combinedRefundOptions ?? inv?.refundOptions)

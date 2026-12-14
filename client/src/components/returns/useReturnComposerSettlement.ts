@@ -151,14 +151,33 @@ export function useReturnComposerSettlement(
       (acc, ch) => acc.plus(D(ch.storePaidRemaining)),
       D(0),
     );
-    return round2(goodsOwed.plus(extraOwed));
+    const componentOwed = round2(goodsOwed.plus(extraOwed));
+    if (isWalkIn) {
+      return componentOwed;
+    }
+    const combinedOwed = refundDueAfterReturn(
+      {
+        total: inv?.combinedTotal ?? inv?.total,
+        paidAmount: isDeliveryReversal
+          ? inv?.refundablePaidAmount
+          : (inv?.combinedPaidAmount ?? inv?.paidAmount),
+        returnedTotal: inv?.combinedReturnedTotal ?? inv?.returnedTotal,
+      },
+      returnValue.toString(),
+    );
+    return combinedOwed.lt(componentOwed) ? round2(combinedOwed) : componentOwed;
   }, [
+    inv?.combinedTotal,
     inv?.total,
+    inv?.combinedReturnedTotal,
     inv?.returnedTotal,
+    inv?.combinedPaidAmount,
     inv?.paidAmount,
     inv?.refundablePaidAmount,
     inv?.extraCharges?.storePaidRemaining,
+    isWalkIn,
     isDeliveryReversal,
+    returnValue,
     goodsReturnValue,
     selectedExtraChargeLines,
   ]);
