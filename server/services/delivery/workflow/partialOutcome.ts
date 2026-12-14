@@ -41,6 +41,10 @@ import {
   lockDeliveryRemittanceCashSourceInTx,
   recordDeliveryRemittanceInTx,
 } from "../remittance";
+import {
+  normalizeInboundDeliveryTenders,
+  type InboundDeliveryTenderLegInput,
+} from "../inboundTenders";
 import { currentWorkflowActorTx } from "./preview";
 import {
   PHYSICAL_RETURN_RECEIVED,
@@ -433,6 +437,11 @@ export interface SettlePartialDeliveryInput {
   targetShiftId?: number;
   evidence: string;
   clientRequestId: string;
+  paymentMethod?: "CASH" | "CARD" | null;
+  reference?: string | null;
+  externalPaymentAttemptId?: number | null;
+  externalPaymentDeviceId?: string | null;
+  payments?: InboundDeliveryTenderLegInput[] | null;
 }
 
 /** Records the witnessed historical outcome; no new sale, stock return or courier fee cash. */
@@ -492,8 +501,10 @@ export function settlePartialDeliveryOutcome(
         input.evidence.trim().length < 5
       )
         throw fulfillmentError(
-          "حدد النقد المستلم ودليل التسليم والتحصيل والتوريد الفعلي",
+          "حدد المبلغ المستلم ودليل التسليم والتحصيل الفعلي",
         );
+      const tenderPlan = normalizeInboundDeliveryTenders(received, input);
+      const requiresCashDrawer = tenderPlan.cashTotal.gt(0);
       const remitInput = {
         branchId: identity.branchId,
         partyId: identity.partyId,
@@ -502,11 +513,17 @@ export function settlePartialDeliveryOutcome(
         ],
         countedCash: toDbMoney(received),
         targetShiftId: input.targetShiftId,
+        paymentMethod: input.paymentMethod,
+        reference: input.reference,
+        externalPaymentAttemptId: input.externalPaymentAttemptId,
+        externalPaymentDeviceId: input.externalPaymentDeviceId,
+        payments: input.payments,
         clientRequestId: `PARTIAL:${input.clientRequestId}`,
       };
       const initial = await loadPlan(tx, input.consignmentId, auth.actor);
       if (
         !initial.preview.cashAlreadyRecorded &&
+        requiresCashDrawer &&
         (!Number.isSafeInteger(input.targetShiftId) ||
           input.targetShiftId! <= 0)
       )

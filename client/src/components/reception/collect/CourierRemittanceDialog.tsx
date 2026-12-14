@@ -1,18 +1,26 @@
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
 import { Clock } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { fmt } from "@/lib/money";
+import { D, fmt, round2 } from "@/lib/money";
 import type { SelectedCourierShipment } from "@/lib/deliveryOperations";
 import { deliverySourceView } from "@shared/deliverySource";
 import type { OpenConsignmentRow } from "./collectTypesAndHelpers";
+import {
+  DEFAULT_CASH_TENDER,
+  DeliveryInboundTenderPicker,
+  type InboundTenderSelection,
+} from "./DeliveryInboundTenderPicker";
 
 export interface CourierRemittanceDialogProps {
+  branchId?: number;
+  selectedPartyId?: number | null;
   remittanceBoxRef: MutableRefObject<HTMLDivElement | null>;
   canReceiveCash: boolean;
   remittableTotal: number;
   totalObligation: number;
   hasPartialCollection: boolean;
   remittableRows: OpenConsignmentRow[];
+  zeroCodFeeRows?: OpenConsignmentRow[];
   selectedCourierShipments: SelectedCourierShipment[];
   setSelectedCourierShipments: Dispatch<SetStateAction<SelectedCourierShipment[]>>;
   setReturnedCustodyOnly: Dispatch<SetStateAction<boolean>>;
@@ -20,16 +28,23 @@ export interface CourierRemittanceDialogProps {
   openConsStillLoading: boolean;
   remitPending: boolean;
   hasPendingRemittance: boolean;
+  tender?: InboundTenderSelection;
+  onTenderChange?: (next: InboundTenderSelection) => void;
+  allowCashRounding?: boolean;
+  onAllowCashRoundingChange?: (next: boolean) => void;
   onCollect: () => Promise<void>;
 }
 
 export function CourierRemittanceDialog({
+  branchId = 1,
+  selectedPartyId,
   remittanceBoxRef,
   canReceiveCash,
   remittableTotal,
   totalObligation,
   hasPartialCollection,
   remittableRows,
+  zeroCodFeeRows = [],
   selectedCourierShipments,
   setSelectedCourierShipments,
   setReturnedCustodyOnly,
@@ -37,18 +52,44 @@ export function CourierRemittanceDialog({
   openConsStillLoading,
   remitPending,
   hasPendingRemittance,
+  tender = DEFAULT_CASH_TENDER,
+  onTenderChange,
+  allowCashRounding = false,
+  onAllowCashRoundingChange,
   onCollect,
 }: CourierRemittanceDialogProps) {
+  const selectedIds = new Set(selectedCourierShipments.flatMap((s) => s.memberIds));
+  const selectedGross = round2(
+    selectedCourierShipments.reduce((sum, s) => sum.plus(D(s.expectedCash)), D(0)),
+  );
+  const selectedParcelFees = round2(
+    remittableRows
+      .filter((r) => selectedIds.has(r.id))
+      .reduce((sum, r) => sum.plus(D(r.feeWithholdingCash ?? "0").clamp(0, D(r.cashInCourierCustody ?? "0"))), D(0)),
+  );
+  let remainingForDetached = selectedGross.minus(selectedParcelFees);
+  let detachedFeeTotal = D(0);
+  for (const row of zeroCodFeeRows) {
+    const f = round2(D(row.feeWithholdingCash ?? "0"));
+    if (f.gt(0) && remainingForDetached.gte(f)) {
+      detachedFeeTotal = round2(detachedFeeTotal.plus(f));
+      remainingForDetached = round2(remainingForDetached.minus(f));
+    }
+  }
+  const totalWithheldFees = round2(selectedParcelFees.plus(detachedFeeTotal));
+  const netExpected = round2(selectedGross.minus(totalWithheldFees));
+  const canReceiveSelectedTender = canReceiveCash || !tender.hasCashLeg;
+
   return (
     <>
-      {canReceiveCash &&
+      {canReceiveSelectedTender &&
         (remittableTotal > 0 || selectedCourierShipments.length > 0 || hasPendingRemittance) && (
           <div
             ref={remittanceBoxRef}
             className="rounded-xl border border-[var(--sem-pos)]/30 bg-[var(--sem-pos-bg)]/20 p-4 space-y-3"
           >
             <p className="text-sm font-extrabold text-[var(--sem-pos)]">
-              توريد جهة التوصيل للدرج
+              توريد جهة التوصيل للمكتبة
             </p>
             {hasPendingRemittance && (
               <p role="alert" className="text-sm font-bold">
@@ -56,7 +97,7 @@ export function CourierRemittanceDialog({
               </p>
             )}
             <p className="text-xs text-muted-foreground">
-              نقل النقد الذي سبق تحصيله من العملاء من عهدة الجهة إلى الوردية الحالية — الأجرة معزولة
+              نقل المبالغ المحصلة من العملاء من عهدة الجهة مع مقاصة أجور التوصيل المستحقة تلقائياً
             </p>
             {selectedCourierShipments.length === 0 ? (
               <p className="text-sm">
@@ -94,6 +135,34 @@ export function CourierRemittanceDialog({
                     </Button>
                   </div>
                 ))}
+                <div className="rounded-lg border border-[var(--sem-pos)]/40 bg-background/80 p-2.5 text-xs font-bold tabular-nums">
+                  تحصيل المندوب {fmt(selectedGross.toFixed(2))} − أجوره المستحقة بالمقاصة{" "}
+                  {fmt(totalWithheldFees.toFixed(2))} = الصافي المسلم{" "}
+                  <span className="text-[var(--sem-pos)] font-extrabold">
+                    {fmt(netExpected.toFixed(2))} د.ع
+                  </span>
+                </div>
+                {onTenderChange && netExpected.gt(0) && (
+                  <DeliveryInboundTenderPicker
+                    branchId={branchId}
+                    sessionKey={`remit:${selectedPartyId ?? 0}`}
+                    due={netExpected.toFixed(2)}
+                    disabled={remitPending || hasPendingRemittance}
+                    value={tender}
+                    onChange={onTenderChange}
+                  />
+                )}
+                {onAllowCashRoundingChange && tender.hasCashLeg && netExpected.gt(0) && (
+                  <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                    <input
+                      type="checkbox"
+                      checked={allowCashRounding}
+                      disabled={remitPending || hasPendingRemittance}
+                      onChange={(e) => onAllowCashRoundingChange(e.target.checked)}
+                    />
+                    <span>السماح بتقريب فكة الدينار النقدية (حتى 250 د.ع)</span>
+                  </label>
+                )}
               </div>
             )}
             <div className="flex gap-2">
@@ -101,7 +170,10 @@ export function CourierRemittanceDialog({
                 className="bg-[var(--sem-pos)] hover:bg-[var(--sem-pos)]/90 text-background px-6 font-bold"
                 disabled={
                   (!hasPendingRemittance &&
-                    (!selectedCourierShipments.length || openConsStillLoading)) ||
+                    (!selectedCourierShipments.length ||
+                      openConsStillLoading ||
+                      !tender.ready ||
+                      !canReceiveSelectedTender)) ||
                   remitPending
                 }
                 onClick={() => void onCollect()}
@@ -109,8 +181,11 @@ export function CourierRemittanceDialog({
                 {remitPending ? "…" : "تسجيل التوريد"}
               </Button>
             </div>
+            {tender.problem && (
+              <p className="text-xs font-bold text-destructive">{tender.problem}</p>
+            )}
             <p className="text-[11px] leading-5 text-muted-foreground">
-              هذا المسار نقدي إلى درج الوردية فقط. إذا كان السداد تحويلاً بنكياً فلا تسجله كنقد؛ أوقف العملية وسلّم مرجع التحويل للمحاسب لإثباته قبل التسوية.
+              وسائل الاستلام المعتمدة: نقدي (إلى الدرج أو الخزينة) أو بطاقة (عبر جهاز الدفع المؤكد) أو تقسيم (نقدي + بطاقة).
             </p>
           </div>
         )}

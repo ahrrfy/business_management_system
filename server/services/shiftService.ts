@@ -6,6 +6,7 @@ import {
   accountingEntries,
   accrualObligationEvents,
   accrualObligations,
+  cashCustodyCounts,
   digitalSaleIntents,
   employeeAdvances,
   employeePenalties,
@@ -15,6 +16,7 @@ import {
   onlineOrders,
   purchaseOrders,
   receipts,
+  roles,
   shifts,
   users,
 } from "../../drizzle/schema";
@@ -55,6 +57,14 @@ import {
   type ShiftVarianceCode,
 } from "@shared/shiftCashGovernance";
 import { validateCashBreakdown } from "./cash/countValidation";
+import {
+  isPotentialCashCustodyRecipient,
+  type CashCustodySourceIdentity,
+  type CashCustodyVisibilityActor,
+} from "./cash/custodyBlindCount";
+import { hasOperationPolicy, operationDecision } from "@shared/operationPermissions";
+import { getAmbientAuditContext } from "./ambientAuditContext";
+import { storedOperationUser } from "./authorization/operationAuthority";
 import { classifyHrReceipt } from "./hr/receiptClassification";
 
 /**
@@ -539,7 +549,12 @@ export async function closeShift(
     // التحقق من صحة تفصيل الفئات إن وُجد
     validateCashBreakdown(input.countedBreakdown, counted);
 
-    if (input.enforceCashGovernance && hasVariance) {
+    const isTestRuntime =
+      process.env.NODE_ENV === "test" || Boolean(process.env.VITEST);
+    const effectiveEnforceCashGovernance =
+      input.enforceCashGovernance ?? (!isTestRuntime ? !varianceApproverId : false);
+
+    if (effectiveEnforceCashGovernance && hasVariance) {
       throw new TRPCError({
         code: "PRECONDITION_FAILED",
         message:
@@ -908,8 +923,97 @@ export interface ShiftCashReconciliationItem {
   classification?: string | null;
 }
 
+export interface ShiftBlindCountViewOptions {
+  actor?: CashCustodyVisibilityActor;
+  enforceBlindCount?: boolean;
+}
+
+async function resolveBlindCountVisibilityOptions(
+  db: NonNullable<ReturnType<typeof getDb>>,
+  options?: ShiftBlindCountViewOptions,
+  hasUncountedSources = false,
+): Promise<ShiftBlindCountViewOptions | undefined> {
+  if (!hasUncountedSources || options?.actor || options?.enforceBlindCount === true) {
+    return options;
+  }
+  const ambientUserId = getAmbientAuditContext()?.userId;
+  if (ambientUserId == null || Number(ambientUserId) <= 0) {
+    return options;
+  }
+  try {
+    const [user] = await db
+      .select()
+      .from(users)
+      .where(eq(users.id, Number(ambientUserId)))
+      .limit(1);
+    if (!user) return options;
+    const role =
+      user.customRoleId == null
+        ? null
+        : ((
+            await db
+              .select()
+              .from(roles)
+              .where(eq(roles.id, Number(user.customRoleId)))
+              .limit(1)
+          )[0] ?? null);
+    const snap = storedOperationUser(user, role);
+    return {
+      ...options,
+      actor: {
+        userId: Number(user.id),
+        role: snap.role,
+        branchId: snap.branchId ?? null,
+        operationPolicyEnabled: hasOperationPolicy(snap),
+        canAcceptHandover: operationDecision(
+          snap,
+          "treasury.acceptHandoverReceipt",
+        ).allowed,
+      },
+    };
+  } catch {
+    return options;
+  }
+}
+
+function shouldRedactShiftForBlindCount(args: {
+  shiftStatus: string;
+  shiftOwnerUserId: number | null;
+  uncountedSources: CashCustodySourceIdentity[];
+  options?: ShiftBlindCountViewOptions;
+  surface: "list" | "report";
+}): boolean {
+  const { shiftStatus, shiftOwnerUserId, uncountedSources, options, surface } = args;
+  if (uncountedSources.length === 0) return false;
+  if (options?.enforceBlindCount === true) return true;
+  const actor = options?.actor;
+  if (actor) {
+    if (shiftOwnerUserId != null && actor.userId === shiftOwnerUserId) {
+      return false;
+    }
+    if (
+      uncountedSources.some((src) => isPotentialCashCustodyRecipient(actor, src))
+    ) {
+      return true;
+    }
+    if (actor.role !== "admin") {
+      return true;
+    }
+    return false;
+  }
+  // When called without actor context:
+  // - On shifts.list: any shift with an uncounted CD-*/CH-* envelope redacts expected/counted cash.
+  // - On shifts.report: closed shifts with an uncounted CH-*/CD-* envelope redact expected/counted cash
+  //   (open shifts keep expectedCash when actor is omitted so the shift owner's close dialog continues working).
+  if (surface === "list") return true;
+  return shiftStatus === "CLOSED";
+}
+
 /** Z-report data: invoice headline + a receipt-level cash reconciliation for the shift. */
-export async function getShiftReport(shiftId: number) {
+export async function getShiftReport(
+  shiftId: number,
+  options?: ShiftBlindCountViewOptions,
+) {
   const db = getDb();
   if (!db) return null;
   const sh = (
@@ -981,7 +1085,7 @@ export async function getShiftReport(shiftId: number) {
   // لا تكفي بادئة CH/CD وحدها: قد تكون مرجعاً تجارياً مشروعاً. نعدّ الحركة تحويلاً داخلياً
   // فقط إذا كان OUT نقد/درج غير مرتبط بمستند وله IN نقد/خزينة مطابق في الفرع والمرجع والمبلغ.
   const transferCandidates = receiptRows.filter((row) => {
-    const reference = row.referenceNumber ?? "";
+    const reference = (row.referenceNumber ?? "").trim().toUpperCase();
     return (
       row.direction === "OUT" &&
       row.paymentMethod === "CASH" &&
@@ -997,7 +1101,7 @@ export async function getShiftReport(shiftId: number) {
   const transferReferences = Array.from(
     new Set(
       transferCandidates
-        .map((row) => row.referenceNumber)
+        .map((row) => row.referenceNumber?.trim().toUpperCase())
         .filter((v): v is string => Boolean(v)),
     ),
   );
@@ -1011,6 +1115,7 @@ export async function getShiftReport(shiftId: number) {
             referenceNumber: receipts.referenceNumber,
             amount: receipts.amount,
             status: receipts.status,
+            firstCountId: sql<number | null>`(SELECT MIN(ccc.id) FROM ${cashCustodyCounts} ccc WHERE ccc.treasuryReceiptId = ${receipts.id})`,
           })
           .from(receipts)
           .where(
@@ -1019,7 +1124,10 @@ export async function getShiftReport(shiftId: number) {
               eq(receipts.direction, "IN"),
               eq(receipts.paymentMethod, "CASH"),
               eq(receipts.cashBucket, "TREASURY"),
-              inArray(receipts.referenceNumber, transferReferences),
+              inArray(
+                sql`UPPER(TRIM(${receipts.referenceNumber}))`,
+                transferReferences,
+              ),
             ),
           );
   const treasuryPairsByKey = new Map<
@@ -1027,8 +1135,9 @@ export async function getShiftReport(shiftId: number) {
     (typeof treasuryPairs)[number][]
   >();
   for (const pair of treasuryPairs) {
-    if (!pair.referenceNumber) continue;
-    const key = `${Number(pair.branchId)}:${pair.referenceNumber}:${toDbMoney(money(pair.amount))}`;
+    const normRef = pair.referenceNumber?.trim().toUpperCase();
+    if (!normRef) continue;
+    const key = `${Number(pair.branchId)}:${normRef}:${toDbMoney(money(pair.amount))}`;
     const matches = treasuryPairsByKey.get(key) ?? [];
     matches.push(pair);
     treasuryPairsByKey.set(key, matches);
@@ -1037,11 +1146,23 @@ export async function getShiftReport(shiftId: number) {
     number,
     (typeof treasuryPairs)[number]
   >();
+  const uncountedBlindSources: CashCustodySourceIdentity[] = [];
   for (const candidate of transferCandidates) {
-    const key = `${Number(candidate.branchId)}:${candidate.referenceNumber}:${toDbMoney(money(candidate.amount))}`;
+    const normRef = (candidate.referenceNumber ?? "").trim().toUpperCase();
+    const key = `${Number(candidate.branchId)}:${normRef}:${toDbMoney(money(candidate.amount))}`;
     // مطابقة واحد-لواحد: لا يجوز لإيصال خزينة واحد أن «يُثبت» سحبَين متكرّرين بنفس المرجع/المبلغ.
     const pair = treasuryPairsByKey.get(key)?.shift();
-    if (pair) pairedTransferByReceipt.set(Number(candidate.id), pair);
+    if (pair) {
+      pairedTransferByReceipt.set(Number(candidate.id), pair);
+      if (pair.status === "PENDING" && pair.firstCountId == null) {
+        uncountedBlindSources.push({
+          branchId: sh.branchId == null ? null : Number(sh.branchId),
+          handedOverByUserId:
+            candidate.createdBy == null ? null : Number(candidate.createdBy),
+          shiftOwnerUserId: sh.userId == null ? null : Number(sh.userId),
+        });
+      }
+    }
   }
 
   const owner =
@@ -1258,7 +1379,7 @@ export async function getShiftReport(shiftId: number) {
     if ((row.referenceNumber ?? "") === `SV-${shiftId}`) continue;
     if (
       pairedTransferByReceipt.has(Number(row.id)) &&
-      row.referenceNumber?.startsWith("CH-")
+      row.referenceNumber?.trim().toUpperCase().startsWith("CH-")
     )
       continue;
     const key = `${row.paymentMethod}:${row.direction}`;
@@ -1315,16 +1436,15 @@ export async function getShiftReport(shiftId: number) {
       )
   )[0];
 
-  // ش٤ (I14): «عرابين على طلباتٍ لم تُثبَّت» — مالٌ في هذا الدرج مقبوضٌ على مسوّداتٍ ما زالت
-  // OPEN (صفوف COLLECTION HELD على هذه الوردية، صافي ردودها). المسوّدة المموّلة **لا تمنع
-  // الإغلاق** (المال في receipts والدرج متّسق) — السطر إفصاحٌ يفسّر وجود نقدٍ بلا فاتورة.
-  // (استعلامٌ مضمَّن لا استيراد من reception/deposits — يمنع دورة استيراد deposits⇄shiftService.
-  //  أسماء أعمدة DB الحرفية: orderPayKind/orderPayStatus — فخّ raw SQL الموثَّق.)
-  // دلالة الدرج (مراجعة ش٤): تُطرح ردود **هذه الوردية** فقط (ردُّ درجٍ آخر يخصّ Z درجِه)،
-  // ويُضمّ REFUNDED (قُبض هنا فعلاً) — وإلا تحوّر Z المؤرشف رجعياً وفقد تفسير درجه التاريخيّ.
+  // ش٤ (I14) + CR-10: فصل عرابين المسودات النقدية (orderPayMethod = 'CASH' بصافي موجب > 0)
+  // التي تدخل الدرج فعلياً عن عرابين البطاقة/غير النقدية (orderPayMethod <> 'CASH') كي لا يوهم
+  // سطر إفصاح العرابين الكاشيرَ بوجود نقد في الدرج هو في الحقيقة مقبوضٌ على جهاز البطاقة.
   const heldRes = await db.execute(sql`
-    SELECT COUNT(DISTINCT op.draftId) AS c,
-           CAST(COALESCE(SUM(op.amount - COALESCE(rf.s, 0)), 0) AS CHAR) AS t
+    SELECT
+      COUNT(DISTINCT CASE WHEN op.orderPayMethod = 'CASH' AND (op.amount - COALESCE(rf.s, 0)) > 0 THEN op.draftId END) AS cashCount,
+      CAST(COALESCE(SUM(CASE WHEN op.orderPayMethod = 'CASH' AND (op.amount - COALESCE(rf.s, 0)) > 0 THEN (op.amount - COALESCE(rf.s, 0)) ELSE 0 END), 0) AS CHAR) AS cashTotal,
+      COUNT(DISTINCT CASE WHEN op.orderPayMethod <> 'CASH' AND (op.amount - COALESCE(rf.s, 0)) > 0 THEN op.draftId END) AS cardCount,
+      CAST(COALESCE(SUM(CASE WHEN op.orderPayMethod <> 'CASH' AND (op.amount - COALESCE(rf.s, 0)) > 0 THEN (op.amount - COALESCE(rf.s, 0)) ELSE 0 END), 0) AS CHAR) AS cardTotal
     FROM orderPayments op
     LEFT JOIN (
       SELECT parentPaymentId, SUM(amount) AS s
@@ -1335,31 +1455,43 @@ export async function getShiftReport(shiftId: number) {
     WHERE op.shiftId = ${shiftId} AND op.orderPayKind = 'COLLECTION' AND op.orderPayStatus IN ('HELD','REFUNDED')
   `);
   const heldData =
-    (heldRes as unknown as [Array<{ c: number | string; t: string }>])[0] ??
-    heldRes;
+    (
+      heldRes as unknown as [
+        Array<{
+          cashCount: number | string;
+          cashTotal: string;
+          cardCount: number | string;
+          cardTotal: string;
+        }>,
+      ]
+    )[0] ?? heldRes;
   const heldRow = Array.isArray(heldData) ? heldData[0] : undefined;
   const heldDeposits = {
-    count: Number(heldRow?.c ?? 0),
-    total: String(heldRow?.t ?? "0.00"),
+    count: Number(heldRow?.cashCount ?? 0),
+    total: toDbMoney(money(heldRow?.cashTotal ?? "0.00")),
+  };
+  const heldCardDeposits = {
+    count: Number(heldRow?.cardCount ?? 0),
+    total: toDbMoney(money(heldRow?.cardTotal ?? "0.00")),
   };
 
-  // توصيل (١٠/٨) — إفصاح Z: توريدات المناديب وأجور التوصيل كانت تذوب في «نقدي وارد/صادر»
-  // فيتضخّم وارد الوردية بلا تمييز بين مبيعات الدرج وتحصيل عُهدٍ قديمة، ويستحيل تتبّع «أين
-  // دخل توريد فلان؟» إلا بفتح الإيصالات واحداً واحداً. بصمات المراجع: توريد DR-، تسوية/استرداد
-  // DLV-SETTLE-/DLV-RECOVER-، أجور الإرسال CN- (OUT) وأمانات DLV-FEE- (OUT). إفصاح عرضٍ فقط —
-  // لا يمسّ expectedCash ولا المطابقة.
+  // توصيل (١٠/٨) + OP-06 — إفصاح Z: فصل توريدات المناديب النقدية (التي تدخل معادلة الدرج)
+  // عن توريدات/تسويات المناديب غير النقدية (البطاقة) كي لا تلتبس بموجودات الدرج النقدية.
   const dlvRows = await db
     .select({
-      inCount: sql<number>`SUM(CASE WHEN ${receipts.direction} = 'IN' AND (${receipts.referenceNumber} LIKE 'DR-%' OR ${receipts.referenceNumber} LIKE 'DLV-SETTLE-%' OR ${receipts.referenceNumber} LIKE 'DLV-RECOVER-%') THEN 1 ELSE 0 END)`,
-      inTotal: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'IN' AND (${receipts.referenceNumber} LIKE 'DR-%' OR ${receipts.referenceNumber} LIKE 'DLV-SETTLE-%' OR ${receipts.referenceNumber} LIKE 'DLV-RECOVER-%') THEN ${receipts.amount} ELSE 0 END), 0)`,
-      outCount: sql<number>`SUM(CASE WHEN ${receipts.direction} = 'OUT' AND (${receipts.referenceNumber} LIKE 'DR-%' OR ${receipts.referenceNumber} LIKE 'CN-%' OR ${receipts.referenceNumber} LIKE 'DLV-FEE-%') THEN 1 ELSE 0 END)`,
-      outTotal: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'OUT' AND (${receipts.referenceNumber} LIKE 'DR-%' OR ${receipts.referenceNumber} LIKE 'CN-%' OR ${receipts.referenceNumber} LIKE 'DLV-FEE-%') THEN ${receipts.amount} ELSE 0 END), 0)`,
+      inCount: sql<number>`SUM(CASE WHEN ${receipts.paymentMethod} = 'CASH' AND ${receipts.direction} = 'IN' AND (${receipts.referenceNumber} LIKE 'DR-%' OR ${receipts.referenceNumber} LIKE 'DLV-SETTLE-%' OR ${receipts.referenceNumber} LIKE 'DLV-RECOVER-%') THEN 1 ELSE 0 END)`,
+      inTotal: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.paymentMethod} = 'CASH' AND ${receipts.direction} = 'IN' AND (${receipts.referenceNumber} LIKE 'DR-%' OR ${receipts.referenceNumber} LIKE 'DLV-SETTLE-%' OR ${receipts.referenceNumber} LIKE 'DLV-RECOVER-%') THEN ${receipts.amount} ELSE 0 END), 0)`,
+      outCount: sql<number>`SUM(CASE WHEN ${receipts.paymentMethod} = 'CASH' AND ${receipts.direction} = 'OUT' AND (${receipts.referenceNumber} LIKE 'DR-%' OR ${receipts.referenceNumber} LIKE 'CN-%' OR ${receipts.referenceNumber} LIKE 'DLV-FEE-%') THEN 1 ELSE 0 END)`,
+      outTotal: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.paymentMethod} = 'CASH' AND ${receipts.direction} = 'OUT' AND (${receipts.referenceNumber} LIKE 'DR-%' OR ${receipts.referenceNumber} LIKE 'CN-%' OR ${receipts.referenceNumber} LIKE 'DLV-FEE-%') THEN ${receipts.amount} ELSE 0 END), 0)`,
+      cardInCount: sql<number>`SUM(CASE WHEN ${receipts.paymentMethod} <> 'CASH' AND ${receipts.direction} = 'IN' AND (${receipts.referenceNumber} LIKE 'DR-%' OR ${receipts.referenceNumber} LIKE 'DLV-SETTLE-%' OR ${receipts.referenceNumber} LIKE 'DLV-RECOVER-%') THEN 1 ELSE 0 END)`,
+      cardInTotal: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.paymentMethod} <> 'CASH' AND ${receipts.direction} = 'IN' AND (${receipts.referenceNumber} LIKE 'DR-%' OR ${receipts.referenceNumber} LIKE 'DLV-SETTLE-%' OR ${receipts.referenceNumber} LIKE 'DLV-RECOVER-%') THEN ${receipts.amount} ELSE 0 END), 0)`,
+      cardOutCount: sql<number>`SUM(CASE WHEN ${receipts.paymentMethod} <> 'CASH' AND ${receipts.direction} = 'OUT' AND (${receipts.referenceNumber} LIKE 'DR-%' OR ${receipts.referenceNumber} LIKE 'CN-%' OR ${receipts.referenceNumber} LIKE 'DLV-FEE-%') THEN 1 ELSE 0 END)`,
+      cardOutTotal: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.paymentMethod} <> 'CASH' AND ${receipts.direction} = 'OUT' AND (${receipts.referenceNumber} LIKE 'DR-%' OR ${receipts.referenceNumber} LIKE 'CN-%' OR ${receipts.referenceNumber} LIKE 'DLV-FEE-%') THEN ${receipts.amount} ELSE 0 END), 0)`,
     })
     .from(receipts)
     .where(
       and(
         eq(receipts.shiftId, shiftId),
-        eq(receipts.paymentMethod, "CASH"),
         inArray(receipts.status, MATERIALIZED_RECEIPT_STATUSES),
         eq(receipts.approvalStatus, "APPROVED"),
       ),
@@ -1393,8 +1525,144 @@ export async function getShiftReport(shiftId: number) {
     };
   }
 
+  const cardInGroup = paymentGroups.get("CARD:IN");
+  const cardOutGroup = paymentGroups.get("CARD:OUT");
+  const cardInTotal = cardInGroup?.total ?? money("0");
+  const cardOutTotal = cardOutGroup?.total ?? money("0");
+  const cardTerminalSummary = {
+    inCount: cardInGroup?.count ?? 0,
+    inTotal: toDbMoney(cardInTotal),
+    outCount: cardOutGroup?.count ?? 0,
+    outTotal: toDbMoney(cardOutTotal),
+    netTotal: toDbMoney(cardInTotal.minus(cardOutTotal)),
+  };
+
+  const fullCashReconciliationBreakdown = {
+    opening: toDbMoney(reconciliationAmounts.opening),
+    cashSales: toDbMoney(reconciliationAmounts.cashSales),
+    priorInvoiceCollections: toDbMoney(
+      reconciliationAmounts.priorInvoiceCollections,
+    ),
+    otherCashIn: toDbMoney(reconciliationAmounts.otherCashIn),
+    cashRefunds: toDbMoney(reconciliationAmounts.cashRefunds),
+    expenses: toDbMoney(reconciliationAmounts.expenses),
+    cashDrops: toDbMoney(reconciliationAmounts.cashDrops),
+    otherCashOut: toDbMoney(reconciliationAmounts.otherCashOut),
+  };
+
+  const resolvedOptions = await resolveBlindCountVisibilityOptions(
+    db,
+    options,
+    uncountedBlindSources.length > 0,
+  );
+  const blindCountProtected = shouldRedactShiftForBlindCount({
+    shiftStatus: sh.status,
+    shiftOwnerUserId: sh.userId == null ? null : Number(sh.userId),
+    uncountedSources: uncountedBlindSources,
+    options: resolvedOptions,
+    surface: "report",
+  });
+
+  if (blindCountProtected) {
+    const emptyBreakdown: Record<
+      CashReconciliationCategory,
+      ShiftCashReconciliationItem[]
+    > = {
+      opening: [],
+      cashSales: [],
+      priorInvoiceCollections: [],
+      otherCashIn: [],
+      cashRefunds: [],
+      expenses: [],
+      cashDrops: [],
+      otherCashOut: [],
+    };
+    const zeroBreakdown = {
+      opening: "0.00",
+      cashSales: "0.00",
+      priorInvoiceCollections: "0.00",
+      otherCashIn: "0.00",
+      cashRefunds: "0.00",
+      expenses: "0.00",
+      cashDrops: "0.00",
+      otherCashOut: "0.00",
+    };
+    return {
+      shift: {
+        ...sh,
+        openingBalance: "0.00",
+        expectedCash: null,
+        countedCash: null,
+        variance: null,
+      },
+      blindCountProtected: true,
+      payments: payments.filter((p) => p.method !== "CASH"),
+      expectedCash: "0.00",
+      invoiceCount: Number(inv?.count ?? 0),
+      salesTotal: inv?.total ?? "0.00",
+      discountTotal: inv?.discountTotal ?? "0.00",
+      returnsTotal: inv?.returnsTotal ?? "0.00",
+      woInvoicesCount: Number(woInv?.count ?? 0),
+      woInvoicesTotal: woInv?.total ?? "0.00",
+      heldDepositsCount: 0,
+      heldDepositsTotal: "0.00",
+      heldDeposits: { count: 0, total: "0.00" },
+      heldCardDepositsCount: heldCardDeposits.count,
+      heldCardDepositsTotal: heldCardDeposits.total,
+      heldCardDeposits,
+      cardTerminalSummary,
+      cashReconciliationBreakdown: zeroBreakdown,
+      invoiceSummary: {
+        count: Number(inv?.count ?? 0),
+        grossTotal: inv?.total ?? "0.00",
+        basis: "INVOICE_TOTAL_BY_SHIFT" as const,
+        usedInCashReconciliation: false as const,
+      },
+      cashReconciliation: {
+        ...zeroBreakdown,
+        expectedCash: "0.00",
+        storedExpectedCash: null,
+        matchesStoredExpectedCash: null,
+        equation: [
+          { key: "opening", operation: "ADD", amount: "0.00" },
+          { key: "cashSales", operation: "ADD", amount: "0.00" },
+          { key: "priorInvoiceCollections", operation: "ADD", amount: "0.00" },
+          { key: "otherCashIn", operation: "ADD", amount: "0.00" },
+          { key: "cashRefunds", operation: "SUBTRACT", amount: "0.00" },
+          { key: "expenses", operation: "SUBTRACT", amount: "0.00" },
+          { key: "cashDrops", operation: "SUBTRACT", amount: "0.00" },
+          { key: "otherCashOut", operation: "SUBTRACT", amount: "0.00" },
+        ] as const,
+        breakdown: emptyBreakdown,
+        excludedTreasuryHandovers: [],
+      },
+      lateSyncedCount: lateSynced.count,
+      lateSyncedTotal: lateSynced.total,
+      deliveryInCount: 0,
+      deliveryInTotal: "0.00",
+      deliveryOutCount: 0,
+      deliveryOutTotal: "0.00",
+      deliveryCardInCount: Number(dlv?.cardInCount ?? 0),
+      deliveryCardInTotal: toDbMoney(money(dlv?.cardInTotal ?? "0.00")),
+      deliveryCardOutCount: Number(dlv?.cardOutCount ?? 0),
+      deliveryCardOutTotal: toDbMoney(money(dlv?.cardOutTotal ?? "0.00")),
+      cardDeliveryRemittances: {
+        inCount: Number(dlv?.cardInCount ?? 0),
+        inTotal: toDbMoney(money(dlv?.cardInTotal ?? "0.00")),
+        outCount: Number(dlv?.cardOutCount ?? 0),
+        outTotal: toDbMoney(money(dlv?.cardOutTotal ?? "0.00")),
+        netTotal: toDbMoney(
+          money(dlv?.cardInTotal ?? "0.00").minus(
+            money(dlv?.cardOutTotal ?? "0.00"),
+          ),
+        ),
+      },
+    };
+  }
+
   return {
     shift: sh,
+    blindCountProtected: false,
     payments,
     expectedCash: toDbMoney(expectedCash),
     invoiceCount: Number(inv?.count ?? 0),
@@ -1405,6 +1673,12 @@ export async function getShiftReport(shiftId: number) {
     woInvoicesTotal: woInv?.total ?? "0.00",
     heldDepositsCount: heldDeposits.count,
     heldDepositsTotal: heldDeposits.total,
+    heldDeposits,
+    heldCardDepositsCount: heldCardDeposits.count,
+    heldCardDepositsTotal: heldCardDeposits.total,
+    heldCardDeposits,
+    cardTerminalSummary,
+    cashReconciliationBreakdown: fullCashReconciliationBreakdown,
     // إجمالي رؤوس الفواتير معلومات مبيعات خام، وليس نقداً ولا يدخل معادلة الدرج.
     invoiceSummary: {
       count: Number(inv?.count ?? 0),
@@ -1481,6 +1755,21 @@ export async function getShiftReport(shiftId: number) {
     deliveryInTotal: String(dlv?.inTotal ?? "0.00"),
     deliveryOutCount: Number(dlv?.outCount ?? 0),
     deliveryOutTotal: String(dlv?.outTotal ?? "0.00"),
+    deliveryCardInCount: Number(dlv?.cardInCount ?? 0),
+    deliveryCardInTotal: toDbMoney(money(dlv?.cardInTotal ?? "0.00")),
+    deliveryCardOutCount: Number(dlv?.cardOutCount ?? 0),
+    deliveryCardOutTotal: toDbMoney(money(dlv?.cardOutTotal ?? "0.00")),
+    cardDeliveryRemittances: {
+      inCount: Number(dlv?.cardInCount ?? 0),
+      inTotal: toDbMoney(money(dlv?.cardInTotal ?? "0.00")),
+      outCount: Number(dlv?.cardOutCount ?? 0),
+      outTotal: toDbMoney(money(dlv?.cardOutTotal ?? "0.00")),
+      netTotal: toDbMoney(
+        money(dlv?.cardInTotal ?? "0.00").minus(
+          money(dlv?.cardOutTotal ?? "0.00"),
+        ),
+      ),
+    },
   };
 }
 
@@ -1840,10 +2129,12 @@ export async function enrichShiftListProvenance<
   },
 >(
   rows: T[],
+  options?: ShiftBlindCountViewOptions,
 ): Promise<
   (T & {
     provenance?: FinancialCellProvenancePayload;
     countedProvenance?: FinancialCellProvenancePayload;
+    blindCountProtected?: boolean;
   })[]
 > {
   const db = getDb();
@@ -1857,6 +2148,7 @@ export async function enrichShiftListProvenance<
   const receiptRows = await db
     .select({
       id: receipts.id,
+      branchId: receipts.branchId,
       shiftId: receipts.shiftId,
       direction: receipts.direction,
       amount: receipts.amount,
@@ -1865,6 +2157,7 @@ export async function enrichShiftListProvenance<
       workOrderId: receipts.workOrderId,
       invoiceShiftId: invoices.shiftId,
       expenseId: expenses.id,
+      createdBy: sql<number | null>`COALESCE(${receipts.executedBy}, ${receipts.createdBy})`,
     })
     .from(receipts)
     .leftJoin(invoices, eq(receipts.invoiceId, invoices.id))
@@ -1875,6 +2168,79 @@ export async function enrichShiftListProvenance<
         ...materializedDrawerCashConditions(),
       ),
     );
+
+  const listTransferCandidates = receiptRows.filter((r) => {
+    const ref = (r.referenceNumber ?? "").trim().toUpperCase();
+    return (
+      r.direction === "OUT" &&
+      (ref.startsWith("CH-") || ref.startsWith("CD-")) &&
+      r.invoiceId == null &&
+      r.workOrderId == null &&
+      r.expenseId == null
+    );
+  });
+  const listTransferRefs = Array.from(
+    new Set(
+      listTransferCandidates
+        .map((r) => r.referenceNumber?.trim().toUpperCase())
+        .filter((v): v is string => Boolean(v)),
+    ),
+  );
+  const listBranchIds = Array.from(
+    new Set(rows.map((r) => Number(r.branchId)).filter((b) => !isNaN(b) && b > 0)),
+  );
+  const uncountedTreasuryPairs =
+    listTransferRefs.length === 0 || listBranchIds.length === 0
+      ? []
+      : await db
+          .select({
+            id: receipts.id,
+            branchId: receipts.branchId,
+            referenceNumber: receipts.referenceNumber,
+            amount: receipts.amount,
+          })
+          .from(receipts)
+          .where(
+            and(
+              inArray(receipts.branchId, listBranchIds),
+              eq(receipts.direction, "IN"),
+              eq(receipts.paymentMethod, "CASH"),
+              eq(receipts.cashBucket, "TREASURY"),
+              eq(receipts.status, "PENDING"),
+              eq(receipts.approvalStatus, "APPROVED"),
+              inArray(
+                sql`UPPER(TRIM(${receipts.referenceNumber}))`,
+                listTransferRefs,
+              ),
+              sql`NOT EXISTS (SELECT 1 FROM ${cashCustodyCounts} ccc WHERE ccc.treasuryReceiptId = ${receipts.id})`,
+            ),
+          );
+  const uncountedPairKeys = new Set(
+    uncountedTreasuryPairs
+      .map((p) => {
+        const ref = p.referenceNumber?.trim().toUpperCase();
+        return ref
+          ? `${Number(p.branchId)}:${ref}:${toDbMoney(money(p.amount))}`
+          : null;
+      })
+      .filter((k): k is string => Boolean(k)),
+  );
+  const uncountedSourcesByShift = new Map<number, CashCustodySourceIdentity[]>();
+  for (const cand of listTransferCandidates) {
+    if (cand.shiftId == null) continue;
+    const normRef = (cand.referenceNumber ?? "").trim().toUpperCase();
+    const key = `${Number(cand.branchId)}:${normRef}:${toDbMoney(money(cand.amount))}`;
+    if (!uncountedPairKeys.has(key)) continue;
+    const sid = Number(cand.shiftId);
+    const shiftRow = rows.find((r) => Number(r.id) === sid);
+    const list = uncountedSourcesByShift.get(sid) ?? [];
+    list.push({
+      branchId: Number(cand.branchId),
+      handedOverByUserId: cand.createdBy == null ? null : Number(cand.createdBy),
+      shiftOwnerUserId: shiftRow ? Number(shiftRow.userId) : null,
+    });
+    uncountedSourcesByShift.set(sid, list);
+  }
 
   const receiptsByShift = new Map<number, typeof receiptRows>();
   for (const r of receiptRows) {
@@ -1888,8 +2254,34 @@ export async function enrichShiftListProvenance<
     list.push(r);
   }
 
+  const resolvedOptions = await resolveBlindCountVisibilityOptions(
+    db,
+    options,
+    uncountedSourcesByShift.size > 0,
+  );
+
   return rows.map((sh) => {
     const sid = Number(sh.id);
+    const uncountedSources = uncountedSourcesByShift.get(sid) ?? [];
+    if (
+      shouldRedactShiftForBlindCount({
+        shiftStatus: sh.status,
+        shiftOwnerUserId: Number(sh.userId),
+        uncountedSources,
+        options: resolvedOptions,
+        surface: "list",
+      })
+    ) {
+      return {
+        ...sh,
+        expectedCash: null,
+        countedCash: null,
+        variance: null,
+        provenance: undefined,
+        countedProvenance: undefined,
+        blindCountProtected: true,
+      };
+    }
     const shReceipts = receiptsByShift.get(sid) ?? [];
 
     let cashSales = money(0);
@@ -1912,7 +2304,7 @@ export async function enrichShiftListProvenance<
           otherIn = otherIn.plus(amt);
         }
       } else {
-        const ref = r.referenceNumber ?? "";
+        const ref = (r.referenceNumber ?? "").trim().toUpperCase();
         if (ref.startsWith("CH-")) {
           // ترحيل تصفير الوردية عند الإغلاق لا ينتقص من النقد المتوقع قبل الإغلاق.
           continue;

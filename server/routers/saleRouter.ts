@@ -715,7 +715,7 @@ const posCashPaymentMethod = posPaymentMethod
   .refine(isInboundPaymentMethodEnabled, {
     message: INBOUND_PAYMENT_DISABLED_MESSAGE,
   })
-  .transform((value) => value as "CASH");
+  .transform((value) => value as "CASH" | "CARD");
 const tier = z.enum(["RETAIL", "WHOLESALE", "GOVERNMENT"]);
 // تاريخ فلترة YYYY-MM-DD (فلاتر الفترات الخادمية — لا فلترة محلية تُخفي صفحات الخادم).
 const ymd = z
@@ -1496,10 +1496,14 @@ export const saleRouter = router({
           ctx,
           effectiveBranchId,
         );
-      // SALES-01/02: سلطة البيع تحت التكلفة. المدير/الأدمن لهما السلطة ذاتياً (elevated)؛
+      // SALES-01/02: سلطة البيع تحت التكلفة. المدير/الأدمن لهما السلطة ذاتياً؛
       // الكاشير يحتاج managerApproval مُتحقَّقاً (approvedBy). الخدمة تَكشف البيع تحت COGS وتَرفضه بلا سلطة.
+      const isAuthorizedBranchManager =
+        ctx.user.role === "manager" &&
+        ctx.user.branchId != null &&
+        Number(ctx.user.branchId) === Number(effectiveBranchId);
       const priceOverrideApprovedBy: number | null =
-        approvedBy ?? (elevated ? ctx.user.id : null);
+        approvedBy ?? (elevated || isAuthorizedBranchManager ? ctx.user.id : null);
       // B5 (١٩/٦/٢٦): الراوتر لا يمرّر creditApproved منفرداً — يمرّر معه managerOverrideByUserId
       // لتُنشئ saleService approval ذرّياً مرتبطاً بـ(customer, unpaid, single-use, 5min).
       const effectiveInput = {
@@ -1518,7 +1522,7 @@ export const saleRouter = router({
         sourceType: "POS" as const,
         creditApproved: approvedBy != null,
         managerOverrideByUserId: approvedBy ?? undefined,
-        priceApprovedBy: approvedBy ?? null,
+        priceApprovedBy: priceOverrideApprovedBy,
         priceOverrideApproved: priceOverrideApprovedBy != null,
         requireExternalPaymentAttempt: true,
       };
@@ -1619,16 +1623,19 @@ export const saleRouter = router({
         .object({
           // SALES-04: المبلغ مُقيّد موجباً بـ٢ منازل (كان z.string() ⇒ يَقبل أُسّاً/أكثر من منزلتين).
           invoiceId: z.number().int().positive(),
-          amount: positiveMoneyString.optional(),
+          amount: nonNegMoneyString.optional(),
           method: posPaymentMethod.optional(),
           reference: z.string().trim().max(100).nullish(),
           shiftId: z.number().int().positive().optional(),
           externalPaymentAttemptId: z.number().int().positive().nullish(),
           externalPaymentDeviceId: z.string().trim().min(1).max(64).nullish(),
+          allowInTransitCounter: z.boolean().optional(),
+          includeDeliveryFeeAmount: positiveMoneyString.optional(),
+          confirmDeliveryNow: z.boolean().optional(),
           payments: z
             .array(
               z.object({
-                amount: positiveMoneyString,
+                amount: nonNegMoneyString,
                 method: posPaymentMethod,
                 reference: z.string().trim().max(100).nullish(),
                 externalPaymentAttemptId: z.number().int().positive().nullish(),
@@ -1643,11 +1650,13 @@ export const saleRouter = router({
           useCustomerCredit: z.boolean().optional(),
         })
         .superRefine((input, ctx) => {
+          const hasFeeIncluded = money(input.includeDeliveryFeeAmount ?? "0").gt(0);
           if (input.useCustomerCredit) {
             if (
               (input.payments && input.payments.length > 0) ||
               input.externalPaymentAttemptId != null ||
-              input.externalPaymentDeviceId != null
+              input.externalPaymentDeviceId != null ||
+              hasFeeIncluded
             ) {
               ctx.addIssue({
                 code: z.ZodIssueCode.custom,
@@ -1660,6 +1669,15 @@ export const saleRouter = router({
           if (input.payments && input.payments.length > 0) {
             for (let idx = 0; idx < input.payments.length; idx++) {
               const leg = input.payments[idx]!;
+              const allowZeroFeeOnly =
+                input.payments.length === 1 && hasFeeIncluded && money(leg.amount).isZero();
+              if (!allowZeroFeeOnly && money(leg.amount).lte(0)) {
+                ctx.addIssue({
+                  code: z.ZodIssueCode.custom,
+                  path: ["payments", idx, "amount"],
+                  message: "المبلغ يجب أن يكون أكبر من صفر",
+                });
+              }
               if (leg.method !== "CASH" && !leg.externalPaymentAttemptId) {
                 ctx.addIssue({
                   code: z.ZodIssueCode.custom,
@@ -1692,11 +1710,17 @@ export const saleRouter = router({
             }
             return;
           }
-          if (!input.amount) {
+          if (!input.amount && !hasFeeIncluded) {
             ctx.addIssue({
               code: z.ZodIssueCode.custom,
               path: ["amount"],
               message: "المبلغ مطلوب",
+            });
+          } else if (input.amount != null && money(input.amount).lte(0) && !hasFeeIncluded) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ["amount"],
+              message: "المبلغ يجب أن يكون أكبر من صفر",
             });
           }
           if (!input.method) {
@@ -2023,6 +2047,10 @@ export const saleRouter = router({
           : (input.amount ?? "0.00");
       const effectiveMethod =
         input.method ?? input.payments?.[0]?.method ?? "CASH";
+      const allLegsAreCard =
+        input.payments && input.payments.length > 0
+          ? input.payments.every((l) => l.method === "CARD")
+          : effectiveMethod === "CARD";
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
           // The shared writer owns invoice guards, real receipt posting and atomic courier-claim reduction.
@@ -2031,6 +2059,8 @@ export const saleRouter = router({
               ...input,
               amount: totalPaymentAmount,
               method: effectiveMethod,
+              allowInTransitCounter:
+                input.allowInTransitCounter ?? allLegsAreCard,
               payments: input.payments?.map((l) => ({
                 ...l,
                 externalPaymentDeviceId:
@@ -2177,6 +2207,7 @@ export const saleRouter = router({
       z.object({
         originalInvoiceId: z.number().int().positive(),
         customerId: z.number().int().positive().nullish(),
+        salesRepId: z.number().int().positive().nullish(),
         contactName: z.string().trim().max(255).nullish(),
         contactPhone: z.string().trim().max(32).nullish(),
         priceTier: tier.nullish(),
@@ -2191,12 +2222,37 @@ export const saleRouter = router({
           .regex(/^\d{4}-\d{2}-\d{2}$/, "تاريخ غير صالح (YYYY-MM-DD)")
           .nullish(),
         notes: z.string().max(5000).nullish(),
-        // اقتراح قبض فرقٍ عند الاعتماد؛ لا درج ولا إثبات مزوّد يُنشأ في مرحلة الطلب.
+        // اقتراح قبض فرقٍ عند الاعتماد أو قبض مؤكد (نقدي/بطاقة/مقسّم).
         additionalPayment: z
           .object({
             amount: positiveMoneyString,
             method: posCashPaymentMethod,
+            reference: z.string().trim().max(100).nullish(),
+            externalPaymentAttemptId: z.number().int().positive().nullish(),
+            externalPaymentDeviceId: z.string().trim().min(1).max(64).nullish(),
           })
+          .nullish(),
+        additionalPayments: z
+          .array(
+            z.object({
+              amount: positiveMoneyString,
+              method: posCashPaymentMethod,
+              reference: z.string().trim().max(100).nullish(),
+              externalPaymentAttemptId: z.number().int().positive().nullish(),
+              externalPaymentDeviceId: z.string().trim().min(1).max(64).nullish(),
+            }),
+          )
+          .min(1)
+          .max(10)
+          .nullish(),
+        extraCharges: z
+          .array(
+            z.object({
+              description: z.string().trim().min(1).max(255),
+              amount: positiveMoneyString,
+            }),
+          )
+          .max(20)
           .nullish(),
         // الفرق الزائد (المصحّح < المقبوض): رصيد دائن للعميل أو استرداد نقديّ (قرار المالك الهجين).
         overpayHandling: z.enum(["CREDIT", "CASH_REFUND"]).optional(),

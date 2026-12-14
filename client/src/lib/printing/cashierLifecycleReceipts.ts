@@ -1,5 +1,18 @@
 import type { BarcodeSet } from "@shared/barcodeTypes";
+import {
+  resolvePrintedExtraChargesTotals,
+  type InvoiceExtraChargesSummary,
+} from "@shared/checkoutCharges";
+import { invoiceDeliveryCollection } from "@shared/invoiceDeliveryCollection";
+import {
+  formatCashContainerLabelAr,
+  formatPaymentMethodLabelAr,
+  summarizeTenderLegs,
+  type TenderBreakdownLeg,
+} from "@shared/tenderBreakdown";
+import Decimal from "decimal.js";
 import { D } from "@/lib/money";
+import { paymentMethodProse } from "@shared/terms";
 import { fmtDate } from "../date";
 import { paymentMethodLabel } from "../paymentMethod";
 import { fmt } from "./brand";
@@ -9,6 +22,10 @@ import {
   type PrintResult,
   type PrintWindowOptions,
 } from "./print";
+import {
+  invoicePrintAmounts,
+  normalizePrintedExtraCharges,
+} from "./receiptLayoutInvoiceAmounts";
 import {
   preopenShippingLabelWindow,
   printShippingLabel,
@@ -100,17 +117,24 @@ export interface ShortfallSettlementVoucherData {
   amount: string | number;
   actionType?: string | null;
   paymentMethod?: string | null;
+  payments?: readonly TenderBreakdownLeg[];
+  cashRemitted?: string | number | null;
+  cardRemitted?: string | number | null;
+  cardReference?: string | null;
+  cashBucket?: "DRAWER" | "TREASURY" | string | null;
   branchName?: string | null;
   cashierName?: string | null;
   shiftId?: number | string | null;
+  shiftUserName?: string | null;
   reason?: string | null;
   createdAt?: Date | string | null;
 }
 
 const SHORTFALL_ACTION_LABEL_AR: Record<string, string> = {
-  CASH: "سداد نقدي مباشر",
-  CARD: "سداد ببطاقة الدفع",
-  TRANSFER: "سداد بتحويل مالي",
+  CASH: `سداد ${paymentMethodProse("CASH")} مباشر`,
+  CARD: `سداد ${paymentMethodProse("CARD")}`,
+  MIXED: `سداد ${paymentMethodProse("MIXED")}`,
+  TRANSFER: `سداد ${paymentMethodProse("TRANSFER")}`,
   PAYROLL: "استقطاع من الراتب",
   PAYROLL_DEDUCT: "استقطاع من الراتب",
   PAYROLL_DEDUCTION: "استقطاع من الراتب",
@@ -122,13 +146,60 @@ const SHORTFALL_ACTION_LABEL_AR: Record<string, string> = {
 };
 
 export function buildShortfallSettlementDoc(data: ShortfallSettlementVoucherData): PrintDoc {
-  const amt = D(data.amount ?? 0).toFixed(2);
+  const amtD = D(data.amount ?? 0);
+  const amt = amtD.toFixed(2);
   const isRecover = data.kind === "RECOVER_WRITEOFF";
-  const hasPaidNow = D(amt).gt(0);
+  const hasPaidNow = amtD.gt(0);
   const ref = data.voucherNumber?.trim() || null;
   const actionLabel = data.actionType
     ? (SHORTFALL_ACTION_LABEL_AR[data.actionType.trim().toUpperCase()] ?? data.actionType)
     : "";
+
+  const hasLegs = Boolean(data.payments && data.payments.length > 0);
+  const legSummary = hasLegs ? summarizeTenderLegs(data.payments) : null;
+  let cashD = D(0);
+  let cardD = D(0);
+  let cardRefs: string[] = [];
+  let effectiveMethod = data.paymentMethod ?? "";
+  let hasExplicitTenderSplit = false;
+
+  if (legSummary && D(legSummary.grandTotal).gt(0)) {
+    cashD = D(legSummary.cashTotal);
+    cardD = D(legSummary.cardTotal).plus(D(legSummary.otherNonCashTotal));
+    cardRefs = legSummary.cardReferences;
+    effectiveMethod = legSummary.effectiveMethod;
+    hasExplicitTenderSplit = cardD.gt(0);
+  } else if (data.cashRemitted != null || data.cardRemitted != null) {
+    cardD = Decimal.max(0, D(data.cardRemitted ?? 0));
+    cashD =
+      data.cashRemitted != null
+        ? Decimal.max(0, D(data.cashRemitted))
+        : Decimal.max(0, amtD.minus(cardD));
+    if (data.cardReference?.trim()) cardRefs = [data.cardReference.trim()];
+    effectiveMethod =
+      cashD.gt(0) && cardD.gt(0) ? "MIXED" : cardD.gt(0) ? "CARD" : "CASH";
+    hasExplicitTenderSplit = cardD.gt(0);
+  } else if ((data.paymentMethod ?? "").trim().toUpperCase() === "CARD") {
+    cashD = D(0);
+    cardD = amtD;
+    if (data.cardReference?.trim()) cardRefs = [data.cardReference.trim()];
+    effectiveMethod = "CARD";
+    hasExplicitTenderSplit = hasPaidNow;
+  } else if ((data.paymentMethod ?? "").trim().toUpperCase() === "CASH") {
+    cashD = amtD;
+  }
+
+  const cashLeg = data.payments?.find(
+    (leg) => (leg.method ?? "").trim().toUpperCase() === "CASH" && D(leg.amount ?? 0).gt(0),
+  );
+  const effectiveBucket = cashLeg?.cashBucket ?? data.cashBucket;
+  const cashDest = formatCashContainerLabelAr({
+    cashBucket: effectiveBucket ?? (cashD.gt(0) ? "DRAWER" : null),
+    shiftId: cashLeg?.shiftId ?? data.shiftId,
+    shiftUserName: cashLeg?.shiftUserName ?? data.shiftUserName ?? data.cashierName,
+  });
+  const cashTargetNoun = effectiveBucket === "TREASURY" ? "للخزينة" : "للدرج";
+
   return {
     kind: "receipt",
     includeBrandHeader: true,
@@ -138,18 +209,36 @@ export function buildShortfallSettlementDoc(data: ShortfallSettlementVoucherData
       ref ? `رقم السند: ${ref}` : "",
       `جهة التوصيل: ${data.partyName}`,
       actionLabel ? `نوع التسوية: ${actionLabel}` : "",
-      hasPaidNow && data.paymentMethod ? `طريقة الدفع: ${paymentMethodLabel(data.paymentMethod)}` : "",
+      hasPaidNow && effectiveMethod
+        ? `طريقة الدفع: ${formatPaymentMethodLabelAr(effectiveMethod)}`
+        : "",
+      cashD.gt(0) && cashDest ? `وجهة النقد: ${cashDest}` : "",
       data.branchName ? `الفرع: ${data.branchName}` : "",
-      data.shiftId != null ? `الوردية: ${data.shiftId}` : "",
+      data.shiftId != null ? `الوردية: #${data.shiftId}` : "",
       data.cashierName ? `أمين الصندوق: ${data.cashierName}` : "",
       `التاريخ: ${stamp(data.createdAt)}`,
       data.reason?.trim() ? `البيان: ${data.reason.trim()}` : "",
     ].filter(Boolean),
     totals: [
+      ...(hasExplicitTenderSplit
+        ? [
+            {
+              label: `النقد الفعلي الداخل ${cashTargetNoun}`,
+              value: moneyText(cashD.toFixed(2)),
+            },
+            {
+              label: cardRefs.length
+                ? `المسدّد بالبطاقة (مرجع #${cardRefs.join("، ")})`
+                : "المسدّد بالبطاقة",
+              value: moneyText(cardD.toFixed(2)),
+            },
+          ]
+        : []),
       { label: "تفقيط المبلغ", value: formatArabicMoneyWords(amt) },
       {
         label: isRecover ? "المبلغ المسترد للخزينة" : "مبلغ تسوية العجز",
         value: moneyText(amt),
+        emphasize: true,
       },
     ],
     footer: "سند مالي مثبت على دفتر ذمم التوصيل.\nتوقيع المندوب: ________________   توقيع الكاشير: ________________",
@@ -483,16 +572,116 @@ export interface InvoicePaymentReceiptData {
   remainingAfter?: string | number | null;
   paymentMethod?: string | null;
   reference?: string | null;
+  payments?: readonly TenderBreakdownLeg[];
+  heldDeliveryFee?: string | number | null;
+  cashBucket?: "DRAWER" | "TREASURY" | string | null;
+  shiftId?: number | string | null;
+  shiftUserName?: string | null;
   branchName?: string | null;
   cashierName?: string | null;
   paidAt?: Date | string | null;
 }
 
+function buildTenderLegPrintRows(params: {
+  legs: readonly TenderBreakdownLeg[];
+  fallbackCashBucket?: string | null;
+  fallbackShiftId?: number | string | null;
+  fallbackShiftUserName?: string | null;
+}): string[][] {
+  const rows: string[][] = [];
+  for (const leg of params.legs) {
+    const legAmt = D(leg.amount ?? 0);
+    if (legAmt.lte(0)) continue;
+    const methodUpper = (leg.method ?? "").trim().toUpperCase();
+    if (methodUpper === "CASH") {
+      const dest = formatCashContainerLabelAr({
+        cashBucket: leg.cashBucket ?? params.fallbackCashBucket ?? "DRAWER",
+        shiftId: leg.shiftId ?? params.fallbackShiftId,
+        shiftUserName: leg.shiftUserName ?? params.fallbackShiftUserName,
+      });
+      rows.push([`نقدي${dest ? ` — ${dest}` : ""}`, moneyText(legAmt.toFixed(2))]);
+    } else if (methodUpper === "CARD") {
+      const cleanRef = leg.reference?.trim();
+      rows.push([
+        `بطاقة${cleanRef ? ` — مرجع #${cleanRef}` : ""}`,
+        moneyText(legAmt.toFixed(2)),
+      ]);
+    } else {
+      const cleanRef = leg.reference?.trim();
+      rows.push([
+        `${formatPaymentMethodLabelAr(leg.method)}${cleanRef ? ` — مرجع #${cleanRef}` : ""}`,
+        moneyText(legAmt.toFixed(2)),
+      ]);
+    }
+  }
+  return rows;
+}
+
 export function buildInvoicePaymentDoc(data: InvoicePaymentReceiptData): PrintDoc {
-  const paid = D(data.amountPaid ?? 0).toFixed(2);
-  const hasPaidNow = D(paid).gt(0);
+  const rawPaidD = Decimal.max(0, D(data.amountPaid ?? 0));
+  const heldFeeD = Decimal.max(0, D(data.heldDeliveryFee ?? 0));
+  const activeLegs = (data.payments ?? []).filter((leg) => D(leg.amount ?? 0).gt(0));
+  const legSummary = activeLegs.length > 0 ? summarizeTenderLegs(activeLegs) : null;
+
+  let invoiceAppliedD = rawPaidD;
+  let totalCollectedD = rawPaidD;
+  if (heldFeeD.gt(0)) {
+    if (legSummary && D(legSummary.grandTotal).gt(0) && rawPaidD.eq(D(legSummary.grandTotal))) {
+      totalCollectedD = rawPaidD;
+      invoiceAppliedD = Decimal.max(0, totalCollectedD.minus(heldFeeD));
+    } else if (data.invoiceTotal != null && data.remainingAfter != null) {
+      const expectedInvoiceDelta = Decimal.max(
+        0,
+        D(data.invoiceTotal)
+          .minus(D(data.paidBefore ?? 0))
+          .minus(D(data.remainingAfter)),
+      );
+      if (expectedInvoiceDelta.gt(0) && rawPaidD.eq(expectedInvoiceDelta.plus(heldFeeD))) {
+        invoiceAppliedD = expectedInvoiceDelta;
+        totalCollectedD = rawPaidD;
+      } else {
+        invoiceAppliedD = rawPaidD;
+        totalCollectedD = rawPaidD.plus(heldFeeD);
+      }
+    } else {
+      invoiceAppliedD = rawPaidD;
+      totalCollectedD = rawPaidD.plus(heldFeeD);
+    }
+  }
+
+  const paid = totalCollectedD.toFixed(2);
+  const hasPaidNow = totalCollectedD.gt(0);
   const hasRemaining = data.remainingAfter != null && D(data.remainingAfter).gt(0);
   const code = data.receiptNumber?.trim() || data.invoiceNumber.trim();
+
+  const effectiveMethod = legSummary
+    ? legSummary.effectiveMethod
+    : data.paymentMethod ?? null;
+  const hasCash = legSummary
+    ? D(legSummary.cashTotal).gt(0)
+    : hasPaidNow &&
+      (!effectiveMethod || effectiveMethod.trim().toUpperCase() === "CASH");
+  const cashLeg = activeLegs.find(
+    (leg) => (leg.method ?? "").trim().toUpperCase() === "CASH",
+  );
+  const cashDest = hasCash
+    ? formatCashContainerLabelAr({
+        cashBucket: cashLeg?.cashBucket ?? data.cashBucket ?? "DRAWER",
+        shiftId: cashLeg?.shiftId ?? data.shiftId,
+        shiftUserName:
+          cashLeg?.shiftUserName ?? data.shiftUserName ?? data.cashierName,
+      })
+    : null;
+  const splitRows =
+    activeLegs.length > 1
+      ? buildTenderLegPrintRows({
+          legs: activeLegs,
+          fallbackCashBucket: data.cashBucket,
+          fallbackShiftId: data.shiftId,
+          fallbackShiftUserName: data.shiftUserName ?? data.cashierName,
+        })
+      : [];
+
   return {
     kind: "receipt",
     includeBrandHeader: true,
@@ -507,12 +696,26 @@ export function buildInvoicePaymentDoc(data: InvoicePaymentReceiptData): PrintDo
       `رقم الفاتورة: ${data.invoiceNumber}`,
       data.customerName ? `العميل: ${data.customerName}` : "",
       data.customerPhone ? `هاتف العميل: ${data.customerPhone}` : "",
-      hasPaidNow && data.paymentMethod ? `طريقة الدفع: ${paymentMethodLabel(data.paymentMethod)}` : "",
-      data.reference?.trim() ? `مرجع الحركة: ${data.reference.trim()}` : "",
+      hasPaidNow && effectiveMethod
+        ? `طريقة الدفع: ${formatPaymentMethodLabelAr(effectiveMethod)}`
+        : "",
+      hasCash && cashDest ? `وجهة النقد: ${cashDest}` : "",
+      data.reference?.trim()
+        ? `مرجع الحركة: ${data.reference.trim()}`
+        : legSummary && legSummary.cardReferences.length > 0 && activeLegs.length === 1
+          ? `مرجع البطاقة: #${legSummary.cardReferences.join("، ")}`
+          : "",
+      data.shiftId != null ? `الوردية: #${data.shiftId}` : "",
       data.branchName ? `الفرع: ${data.branchName}` : "",
       data.cashierName ? `الكاشير: ${data.cashierName}` : "",
       `${hasPaidNow ? "وقت القبض" : "وقت التسليم"}: ${stamp(data.paidAt)}`,
     ].filter(Boolean),
+    ...(splitRows.length > 1
+      ? {
+          columns: ["تفصيل وسيلة القبض", "المبلغ"],
+          rows: splitRows,
+        }
+      : {}),
     totals: [
       ...(data.invoiceTotal != null
         ? [{ label: "إجمالي الفاتورة", value: moneyText(data.invoiceTotal) }]
@@ -520,11 +723,21 @@ export function buildInvoicePaymentDoc(data: InvoicePaymentReceiptData): PrintDo
       ...(data.paidBefore != null
         ? [{ label: "المدفوع سابقاً", value: moneyText(data.paidBefore) }]
         : []),
+      ...(heldFeeD.gt(0)
+        ? [
+            { label: "تسديد الفاتورة", value: moneyText(invoiceAppliedD.toFixed(2)) },
+            { label: "أمانة أجرة توصيل للمندوب", value: moneyText(heldFeeD.toFixed(2)) },
+          ]
+        : []),
       ...(data.remainingAfter != null
         ? [{ label: "المتبقي بعد الدفعة", value: moneyText(data.remainingAfter) }]
         : []),
       ...(hasPaidNow ? [{ label: "تفقيط الدفعة", value: formatArabicMoneyWords(paid) }] : []),
-      { label: "المبلغ المقبوض الآن", value: moneyText(paid) },
+      {
+        label: heldFeeD.gt(0) ? "إجمالي المقبوض الآن" : "المبلغ المقبوض الآن",
+        value: moneyText(paid),
+        emphasize: true,
+      },
     ],
     footer: "شكراً لتعاملكم مع المكتبة العربية.",
     barcodeSet: safeCode128(code, `قبض فاتورة ${data.invoiceNumber}`),
@@ -536,6 +749,138 @@ export function printInvoicePaymentReceipt(
   options?: PrintWindowOptions,
 ): Promise<PrintResult> {
   return printDoc(buildInvoicePaymentDoc(data), options);
+}
+
+export interface InstallmentPaymentReceiptData {
+  receiptNumber?: string | null;
+  planNumber?: string | null;
+  invoiceNumber?: string | null;
+  installmentSequence: number | string;
+  totalInstallments?: number | string | null;
+  customerName?: string | null;
+  customerPhone?: string | null;
+  amountPaid: string | number;
+  paymentMethod?: string | null;
+  reference?: string | null;
+  payments?: readonly TenderBreakdownLeg[];
+  remainingInstallmentsCount?: number | null;
+  remainingPlanBalance?: string | number | null;
+  cashBucket?: "DRAWER" | "TREASURY" | string | null;
+  shiftId?: number | string | null;
+  shiftUserName?: string | null;
+  branchName?: string | null;
+  cashierName?: string | null;
+  paidAt?: Date | string | null;
+}
+
+export function buildInstallmentPaymentDoc(
+  data: InstallmentPaymentReceiptData,
+): PrintDoc {
+  const paidD = Decimal.max(0, D(data.amountPaid ?? 0));
+  const paid = paidD.toFixed(2);
+  const activeLegs = (data.payments ?? []).filter((leg) => D(leg.amount ?? 0).gt(0));
+  const legSummary = activeLegs.length > 0 ? summarizeTenderLegs(activeLegs) : null;
+  const effectiveMethod = legSummary
+    ? legSummary.effectiveMethod
+    : data.paymentMethod ?? "CASH";
+  const hasCash = legSummary
+    ? D(legSummary.cashTotal).gt(0)
+    : effectiveMethod.trim().toUpperCase() === "CASH";
+  const cashLeg = activeLegs.find(
+    (leg) => (leg.method ?? "").trim().toUpperCase() === "CASH",
+  );
+  const cashDest = hasCash
+    ? formatCashContainerLabelAr({
+        cashBucket: cashLeg?.cashBucket ?? data.cashBucket ?? "DRAWER",
+        shiftId: cashLeg?.shiftId ?? data.shiftId,
+        shiftUserName:
+          cashLeg?.shiftUserName ?? data.shiftUserName ?? data.cashierName,
+      })
+    : null;
+  const splitRows =
+    activeLegs.length > 0
+      ? buildTenderLegPrintRows({
+          legs: activeLegs,
+          fallbackCashBucket: data.cashBucket,
+          fallbackShiftId: data.shiftId,
+          fallbackShiftUserName: data.shiftUserName ?? data.cashierName,
+        })
+      : [];
+  const seqLabel = data.totalInstallments
+    ? `القسط #${data.installmentSequence} من ${data.totalInstallments}`
+    : `القسط #${data.installmentSequence}`;
+  const planOrInvRef =
+    data.planNumber?.trim() ||
+    data.invoiceNumber?.trim() ||
+    `INST-${data.installmentSequence}`;
+  const code = data.receiptNumber?.trim() || planOrInvRef;
+
+  return {
+    kind: "receipt",
+    includeBrandHeader: true,
+    title: "إيصال سداد قسط",
+    subtitle: `${seqLabel}${data.invoiceNumber ? ` — فاتورة ${data.invoiceNumber}` : data.planNumber ? ` — خطة ${data.planNumber}` : ""}`,
+    meta: [
+      data.receiptNumber ? `رقم الإيصال: ${data.receiptNumber}` : "",
+      data.planNumber ? `مرجع خطة الأقساط: ${data.planNumber}` : "",
+      data.invoiceNumber ? `الفاتورة المرتبطة: ${data.invoiceNumber}` : "",
+      `رقم القسط المسدد: ${seqLabel}`,
+      data.customerName ? `العميل: ${data.customerName}` : "",
+      data.customerPhone ? `هاتف العميل: ${data.customerPhone}` : "",
+      `طريقة الدفع: ${formatPaymentMethodLabelAr(effectiveMethod)}`,
+      hasCash && cashDest ? `وجهة النقد: ${cashDest}` : "",
+      data.reference?.trim()
+        ? `مرجع الحركة: ${data.reference.trim()}`
+        : legSummary && legSummary.cardReferences.length > 0 && activeLegs.length === 1
+          ? `مرجع البطاقة: #${legSummary.cardReferences.join("، ")}`
+          : "",
+      data.shiftId != null ? `الوردية: #${data.shiftId}` : "",
+      data.branchName ? `الفرع: ${data.branchName}` : "",
+      data.cashierName ? `الموظف المستلم: ${data.cashierName}` : "",
+      `وقت السداد: ${stamp(data.paidAt)}`,
+    ].filter(Boolean),
+    ...(splitRows.length > 0
+      ? {
+          columns: ["تفصيل وسيلة السداد", "المبلغ"],
+          rows: splitRows,
+        }
+      : {}),
+    totals: [
+      ...(data.remainingInstallmentsCount != null
+        ? [
+            {
+              label: "عدد الأقساط المتبقية",
+              value: `${data.remainingInstallmentsCount} قسط`,
+            },
+          ]
+        : []),
+      ...(data.remainingPlanBalance != null
+        ? [
+            {
+              label: "الرصيد المتبقي للخطة",
+              value: moneyText(data.remainingPlanBalance),
+            },
+          ]
+        : []),
+      ...(paidD.gt(0)
+        ? [{ label: "تفقيط القسط", value: formatArabicMoneyWords(paid) }]
+        : []),
+      {
+        label: "مبلغ القسط المقبوض الآن",
+        value: moneyText(paid),
+        emphasize: true,
+      },
+    ],
+    footer: "شكراً لالتزامكم بجدول السداد — المكتبة العربية.",
+    barcodeSet: safeCode128(code, `سداد قسط ${seqLabel}`),
+  };
+}
+
+export function printInstallmentPaymentReceipt(
+  data: InstallmentPaymentReceiptData,
+  options?: PrintWindowOptions,
+): Promise<PrintResult> {
+  return printDoc(buildInstallmentPaymentDoc(data), options);
 }
 
 export interface CashDropReceiptData {
@@ -689,6 +1034,12 @@ export interface PosDeliveryLabelReceiptLike {
   customerPhone?: string | null;
   total: number;
   received: number;
+  returnedTotal?: string | number | null;
+  status?: string | null;
+  paymentMode?: string | null;
+  collectCreditOnDelivery?: boolean | null;
+  deliveryFree?: boolean | null;
+  extraCharges?: InvoiceExtraChargesSummary | null;
   lines: Array<{ name: string; unit: string; qty: number }>;
   delivery?: {
     partyName: string;
@@ -709,15 +1060,58 @@ export function buildPosDeliveryShippingLabelData(
   rec: PosDeliveryLabelReceiptLike,
   isReprint = false,
 ): ShippingLabelData {
-  const remainingGoods = D(rec.total).minus(D(rec.received));
-  const goodsDue = remainingGoods.gt(0) ? remainingGoods : D(0);
-  const courierFee = rec.delivery?.feeCollection === "COURIER" ? D(rec.delivery.fee ?? 0) : D(0);
-  const codTotal = goodsDue.plus(courierFee);
+  const normalizedExtra = normalizePrintedExtraCharges(rec.extraCharges);
+  const facts = invoicePrintAmounts({
+    total: rec.total,
+    paidAmount: rec.received,
+    returnedTotal: rec.returnedTotal,
+    status: rec.status,
+    paymentMode: rec.paymentMode,
+    collectCreditOnDelivery: rec.collectCreditOnDelivery,
+    extraCharges: normalizedExtra,
+  });
+  const extra = resolvePrintedExtraChargesTotals({
+    goodsTotal: rec.total,
+    goodsCurrentTotal: facts.currentTotal,
+    goodsPaid: rec.received,
+    goodsRemaining: facts.remainingAmount,
+    courierGoodsDue: facts.courierGoodsDue,
+    paymentMode: rec.paymentMode,
+    collectCreditOnDelivery: rec.collectCreditOnDelivery,
+    isDead: facts.dead,
+    extraCharges: normalizedExtra,
+  });
+  const isFreeShipping = Boolean(
+    !facts.dead &&
+      (rec.promoSummary?.freeShipping ||
+        rec.deliveryFree ||
+        rec.delivery?.feeCollection === "SHOP"),
+  );
+  const effectiveFeeCollection =
+    isFreeShipping && rec.delivery?.feeCollection === "COURIER"
+      ? "SHOP"
+      : rec.delivery?.feeCollection;
+  const collection = invoiceDeliveryCollection({
+    remainingAmount: extra.combinedRemaining,
+    paymentMode: rec.paymentMode,
+    collectCreditOnDelivery: rec.collectCreditOnDelivery,
+    status: rec.status,
+    fee: rec.delivery?.fee,
+    feeCollection: effectiveFeeCollection,
+  });
+  const codTotal = D(collection.atDoorDue);
+  const creditDueD = D(collection.creditDue);
+  const courierFee = D(collection.feeDue);
   const orderNum = rec.consignmentNumber || rec.invoiceNumber;
   const origin = typeof window !== "undefined" ? window.location.origin : "";
   const signedPayload = rec.qrPayload?.trim();
-  const isFreeShipping = Boolean(rec.promoSummary?.freeShipping || rec.delivery?.feeCollection === "SHOP");
-  const waivedShipping = rec.promoSummary?.waivedDeliveryAmount ?? (rec.delivery?.feeCollection === "SHOP" && D(rec.delivery.fee ?? 0).gt(0) ? rec.delivery.fee : null);
+  const waivedShipping =
+    rec.promoSummary?.waivedDeliveryAmount ??
+    (effectiveFeeCollection === "SHOP" && D(rec.delivery?.fee ?? 0).gt(0)
+      ? rec.delivery!.fee
+      : null);
+  const combinedTotalD = D(extra.combinedTotal);
+  const combinedPaidD = D(extra.combinedPaid ?? rec.received);
   return {
     orderNumber: orderNum,
     barcodeValue: orderNum,
@@ -726,13 +1120,20 @@ export function buildPosDeliveryShippingLabelData(
     governorate: rec.delivery?.governorate ?? null,
     addressText: rec.delivery?.address ?? null,
     total: codTotal.toFixed(2),
-    subtotal: D(rec.total).toFixed(2),
-    paidAmount: D(rec.received).gt(0) ? D(rec.received).toFixed(2) : null,
+    subtotal: combinedTotalD.toFixed(2),
+    paidAmount: combinedPaidD.gt(0) ? combinedPaidD.toFixed(2) : null,
     shippingFee: courierFee.gt(0) ? courierFee.toFixed(2) : null,
     freeShippingPromo: isFreeShipping,
     waivedShippingAmount: waivedShipping,
     promoTitle: rec.promoSummary?.offerNames?.[0] ?? null,
-    paymentState: resolveShippingLabelPaymentState(codTotal.toNumber()),
+    paymentState: facts.dead
+      ? "CLOSED"
+      : codTotal.gt(0)
+        ? "COD"
+        : creditDueD.gt(0)
+          ? "CREDIT"
+          : resolveShippingLabelPaymentState(codTotal.toNumber()),
+    ...(creditDueD.gt(0) ? { creditAmount: collection.creditDue } : {}),
     deliveryPartyName: rec.delivery?.partyName ?? null,
     externalTrackingRef: rec.delivery?.externalTrackingRef ?? null,
     qrUrl: signedPayload

@@ -18,6 +18,7 @@
  * **مرّتين** بلا أيّ خطأ. لذلك يمتنع الإعلانُ عن التكرار بـ`returnDeclaredAt`، ويمتنع
  * `returnConsignment` عن إعادة التحرير حين يجده مُعلَناً.
  */
+import Decimal from "decimal.js";
 import { TRPCError } from "@trpc/server";
 import { declareAftercareReturnTx } from "../fulfillment/aftercareDelivery";
 import { eq } from "drizzle-orm";
@@ -155,8 +156,11 @@ export async function declareConsignmentReturn(
       });
     }
 
-    // تحريرُ التعرّض التشغيليّ — نفس معادلة `returnConsignment` بالضبط كي لا ينحرف الطرفان.
-    const outstanding = round2(money(cn.codAmount ?? "0").minus(collected));
+    // تحريرُ التعرّض التشغيليّ — نفس معادلة `returnConsignment` بالضبط (مع طرح المسدد كاونترياً لمنع ازدواج COD_RELEASED).
+    const counterSettled = round2(money(cn.counterSettledAmount ?? "0"));
+    const outstanding = round2(
+      Decimal.max(0, money(cn.codAmount ?? "0").minus(collected).minus(counterSettled)),
+    );
     if (outstanding.gt(0)) {
       const party = (
         await tx.select({ currentBalance: deliveryParties.currentBalance })

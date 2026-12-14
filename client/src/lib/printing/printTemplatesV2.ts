@@ -283,6 +283,9 @@ export interface SalesInvoiceV2Data {
   discountAmount?: string | number | null;
   taxAmount?: string | number | null;
   taxRate?: number | null;
+  cashRounding?: string | number | null;
+  cashRoundingAdjustment?: string | number | null;
+  heldDeliveryFee?: string | number | null;
   total: string | number;
   paidAmount?: string | number | null;
   remainingAmount?: string | number | null;
@@ -431,10 +434,13 @@ export function buildSalesInvoiceV2Body(d: SalesInvoiceV2Data): string {
     }).replace('margin-top:10px;', 'margin-top:0;');
   }
 
-  const tafqit = tafqitLine(formatArabicMoneyWords(extra.combinedCurrentTotal)).replace(
-    'margin-top:8px;',
-    'margin-top:0;',
-  );
+  const tafqit =
+    amounts.dead || dMoney(extra.combinedCurrentTotal).lte(0)
+      ? ''
+      : tafqitLine(formatArabicMoneyWords(extra.combinedCurrentTotal)).replace(
+          'margin-top:8px;',
+          'margin-top:0;',
+        );
 
   const sig = signaturesBlock({
     qrSvg: d.qrSvg ?? null,
@@ -512,6 +518,9 @@ export interface PurchaseInvoiceV2Data {
   discountAmount?: string | number | null;
   taxAmount?: string | number | null;
   taxRate?: number | null;
+  cashRounding?: string | number | null;
+  cashRoundingAdjustment?: string | number | null;
+  heldDeliveryFee?: string | number | null;
   total: string | number;
   paidAmount?: string | number | null;
   remainingAmount?: string | number | null;
@@ -879,6 +888,9 @@ export interface QuotationV2Data {
   discountAmount?: string | number | null;
   taxAmount?: string | number | null;
   taxRate?: number | null;
+  cashRounding?: string | number | null;
+  cashRoundingAdjustment?: string | number | null;
+  heldDeliveryFee?: string | number | null;
   total: string | number;
 
   terms?: string | null;
@@ -1311,6 +1323,7 @@ export interface VoucherV2Data {
   partyBalanceAfter?: string | number | null;
 
   paymentMethodLabel: string;
+  paymentLegs?: Array<{ label: string; value: string }> | null;
   referenceNumber?: string | null;
   cashSourceLabel?: string | null;
   branchName?: string | null;
@@ -1406,6 +1419,7 @@ export function buildVoucherV2Body(d: VoucherV2Data): string {
       variant: 'gray',
       fields: [
         { label: 'الطريقة', value: d.paymentMethodLabel },
+        ...(d.paymentLegs ?? []),
         ...(d.cashSourceLabel ? [{ label: 'مصدر النقد', value: d.cashSourceLabel }] : []),
         ...(d.referenceNumber ? [{ label: 'الرقم المرجعي', value: d.referenceNumber }] : []),
         ...(d.createdByName ? [{ label: 'المنشئ', value: d.createdByName }] : []),

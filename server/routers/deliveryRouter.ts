@@ -79,6 +79,14 @@ import {
 
 const partyKind = z.enum(["INDIVIDUAL", "COMPANY"]);
 const moneyStr = z.string().regex(/^\d+(\.\d{1,2})?$/, "مبلغ غير صالح");
+
+const inboundDeliveryTenderLegSchema = z.object({
+  amount: moneyStr,
+  method: z.enum(["CASH", "CARD"]),
+  reference: z.string().trim().max(100).nullish(),
+  externalPaymentAttemptId: z.number().int().positive().nullish(),
+  externalPaymentDeviceId: z.string().trim().max(64).nullish(),
+});
 const deliveryWriteOffInput = z
   .object({
     partyId: z.number().int().positive(),
@@ -245,7 +253,11 @@ export const deliveryRouter = router({
       wholeShipment: z.boolean().optional(),
       partyId: z.number().int().positive(),
       consignmentId: z.number().int().positive(),
-      assignedUserId: z.number().int().positive().nullish(), collectCreditOnDelivery: z.boolean().optional(), expectedClaimVersion: z.number().int().positive().optional(), collectionReason: z.string().trim().min(3).max(1000).optional(),
+      assignedUserId: z.number().int().positive().nullish(),
+      externalTrackingRef: z.string().trim().max(100).nullish(),
+      collectCreditOnDelivery: z.boolean().optional(),
+      expectedClaimVersion: z.number().int().positive().optional(),
+      collectionReason: z.string().trim().min(3).max(1000).optional(),
       clientRequestId: z.string().trim().min(8).max(100),
     }))
     .mutation(async ({ input, ctx }) => {
@@ -262,7 +274,10 @@ export const deliveryRouter = router({
       wholeShipment: z.boolean().optional(),
       consignmentId: z.number().int().positive(),
       reason: z.string().trim().min(3).max(500),
-      clientRequestId: z.string().trim().min(8).max(100), physicalHeldConfirmed: z.boolean().optional(),
+      clientRequestId: z.string().trim().min(8).max(100),
+      physicalHeldConfirmed: z.boolean().optional(),
+      heldFeeDisposition: z.enum(["APPLY_TO_INVOICE_OR_CREDIT", "KEEP_FOR_REDISPATCH"]).nullish(),
+      switchToWalkIn: z.boolean().optional(),
     }))
     .mutation(async ({ input, ctx }) => {
       const cancelActor = {
@@ -647,6 +662,7 @@ export const deliveryRouter = router({
         recipientName: z.string().max(255).nullish(),
         recipientPhone: z.string().max(20).nullish(),
         deliveryAddress: z.string().max(1000).nullish(),
+        governorate: z.string().max(60).nullish(),
         clientRequestId: z.string().trim().min(8).max(64),
         assignedUserId: z.number().int().positive().nullish(), collectCreditOnDelivery: z.boolean().optional(),
         /** إقرارُ إخراج جزءٍ من طلبٍ إخوتُه لم يجهزوا (ش٥) — يفشل مغلقاً بدونه. */
@@ -655,6 +671,7 @@ export const deliveryRouter = router({
         externalTrackingRef: z.string().trim().max(100).nullish(),
         /** ملاحظات التوصيل (اختياري). */
         notes: z.string().max(1000).nullish(),
+        absorbHeldFeeDifferenceByShop: z.boolean().optional(),
       }),
     )
     .mutation(async ({ input, ctx }) => {
@@ -686,6 +703,7 @@ export const deliveryRouter = router({
         recipientName: z.string().max(255).nullish(),
         recipientPhone: z.string().max(20).nullish(),
         deliveryAddress: z.string().max(1000).nullish(),
+        governorate: z.string().max(60).nullish(),
         clientRequestId: z.string().trim().min(8).max(64),
         assignedUserId: z.number().int().positive().nullish(), collectCreditOnDelivery: z.boolean().optional(),
         /** إقرارُ إرسال جزءٍ من طلبٍ إخوتُه لم يجهزوا (ش٥) — يفشل مغلقاً بدونه. */
@@ -694,6 +712,7 @@ export const deliveryRouter = router({
         externalTrackingRef: z.string().trim().max(100).nullish(),
         /** ملاحظات التوصيل (اختياري). */
         notes: z.string().max(1000).nullish(),
+        absorbHeldFeeDifferenceByShop: z.boolean().optional(),
       }),
     )
     .mutation(async ({ input, ctx }) => {
@@ -726,6 +745,7 @@ export const deliveryRouter = router({
         clientRequestId: z.string().trim().min(8).max(64),
         partialDispatchConfirmed: z.boolean().optional(),
         deliveryAddress: z.string().max(1000).nullish(),
+        governorate: z.string().max(60).nullish(),
         notes: z.string().max(1000).nullish(),
         recipientName: z.string().max(255).nullish(),
         recipientPhone: z.string().max(50).nullish(),
@@ -946,6 +966,19 @@ export const deliveryRouter = router({
             });
           }),
         countedCash: moneyStr,
+        paymentMethod: z.enum(["CASH", "CARD"]).nullish(),
+        reference: z.string().trim().max(100).nullish(),
+        externalPaymentAttemptId: z.number().int().positive().nullish(),
+        externalPaymentDeviceId: z.string().trim().max(64).nullish(),
+        payments: z.array(inboundDeliveryTenderLegSchema).min(1).max(4).nullish(),
+        customerOverpayCredit: z
+          .object({
+            invoiceId: z.number().int().positive(),
+            customerId: z.number().int().positive(),
+            amount: moneyStr,
+          })
+          .nullish(),
+        allowCashRounding: z.boolean().optional(),
         shortfall: z
           .object({
             reason: z.enum(SHORTFALL_REASONS as readonly [string, ...string[]]),
@@ -965,9 +998,17 @@ export const deliveryRouter = router({
             branchId,
             partyId: input.partyId,
             lines: input.lines,
-            countedCash: input.countedCash, requireFullShipment: true,
+            countedCash: input.countedCash,
+            requireFullShipment: true,
             shiftType: input.shiftType,
             targetShiftId: input.targetShiftId ?? null,
+            paymentMethod: input.paymentMethod ?? null,
+            reference: input.reference ?? null,
+            externalPaymentAttemptId: input.externalPaymentAttemptId ?? null,
+            externalPaymentDeviceId: input.externalPaymentDeviceId ?? null,
+            payments: input.payments ?? null,
+            customerOverpayCredit: input.customerOverpayCredit ?? null,
+            allowCashRounding: input.allowCashRounding,
             shortfall: input.shortfall as
                 | { reason: ShortfallReason; notes?: string | null } | null | undefined,
             clientRequestId: input.clientRequestId,
@@ -1038,6 +1079,11 @@ export const deliveryRouter = router({
             });
           }),
         countedCash: moneyStr,
+        paymentMethod: z.enum(["CASH", "CARD"]).nullish(),
+        reference: z.string().trim().max(100).nullish(),
+        externalPaymentAttemptId: z.number().int().positive().nullish(),
+        externalPaymentDeviceId: z.string().trim().max(64).nullish(),
+        payments: z.array(inboundDeliveryTenderLegSchema).min(1).max(4).nullish(),
         clientRequestId: z.string().trim().min(8).max(64),
       }),
     )
@@ -1056,6 +1102,11 @@ export const deliveryRouter = router({
         countedCash: input.countedCash,
         shiftType: input.shiftType,
         targetShiftId: input.targetShiftId ?? null,  // ش-ISOLATION
+        paymentMethod: input.paymentMethod ?? null,
+        reference: input.reference ?? null,
+        externalPaymentAttemptId: input.externalPaymentAttemptId ?? null,
+        externalPaymentDeviceId: input.externalPaymentDeviceId ?? null,
+        payments: input.payments ?? null,
         clientRequestId: input.clientRequestId,
       }, actorOf(ctx)));
       await logAudit(ctx, {
@@ -1248,18 +1299,23 @@ export const deliveryRouter = router({
       // ١٨/٨: سبب رجوع الطرد — تفرضه الخدمة حين يكون الطرد بيد السائق قبل إرجاعه.
       returnReason: z.string().trim().min(2).max(255).optional(),
       workOrderDisposition: z.enum(["RETURN_TO_READY", "CANCEL_FINAL"]).optional(),
+      courierReturnTripFee: z
+        .object({
+          earnForCourier: z.boolean(),
+          borneBy: z.enum(["SHOP", "CUSTOMER_HELD"]).optional(),
+        })
+        .nullish(),
     }))
     .mutation(async ({ input, ctx }) => {
-      // ٩/٨: ترتيب أقفال الإرجاع (إرسالية←جهة) يعاكس التوريد/الشطب (جهة←إرسالية) — تنافسٌ
-      // لحظي بينهما قد يُفصَل بـdeadlock من MySQL؛ إعادة المحاولة تمتصّه (نمط collect.ts).
       const res = await retryOnDeadlock(async () => input.wholeShipment
-        ? returnShipment({ ...input, reason: input.returnReason ?? "" }, actorOf(ctx))
+        ? returnShipment({ ...input, reason: input.returnReason ?? "", courierReturnTripFee: input.courierReturnTripFee ?? null }, actorOf(ctx))
         : returnConsignment(input.consignmentId, {
         ...actorOf(ctx),
         clientRequestId: input.clientRequestId,
         refundShiftId: input.refundShiftId ?? null,
         returnReason: input.returnReason ?? null,
         workOrderDisposition: input.workOrderDisposition ?? null,
+        courierReturnTripFee: input.courierReturnTripFee ?? null,
       }));
       await logAudit(ctx, { action: "delivery.return", entityType: "deliveryConsignment", entityId: input.consignmentId, newValue: { invoiceId: (res as { invoiceId?: number }).invoiceId } });
       return res;
@@ -1347,6 +1403,11 @@ export const deliveryRouter = router({
         shiftType: z.enum(["RECEPTION", "RETAIL", "PRINT_SERVICES"]).optional(),
         /** ش-ISOLATION: الوردية المستلِمة للنقد صراحةً — تُلزَم حين يكون الفرع فيه أكثر من وردية مفتوحة. */
         targetShiftId: z.number().int().positive().nullish(),
+        paymentMethod: z.enum(["CASH", "CARD"]).nullish(),
+        reference: z.string().trim().max(100).nullish(),
+        externalPaymentAttemptId: z.number().int().positive().nullish(),
+        externalPaymentDeviceId: z.string().trim().max(64).nullish(),
+        payments: z.array(inboundDeliveryTenderLegSchema).min(1).max(4).nullish(),
         notes: z.string().max(500).nullish(),
         clientRequestId: z.string().trim().min(8).max(64),
       }),
@@ -1355,10 +1416,25 @@ export const deliveryRouter = router({
       // IDOR كتابة (F7): كاشير فرعٍ لا يُسوّي عهدة جهة فرعٍ آخر (وإلا يُحوّل نقدها لدرجه ويصفّر عهدتها).
       await assertPartyInScope(input.partyId, scopedBranchOf(ctx));
       const branchId = effectiveBranch(ctx, input.branchId);
-      // retryOnDup (مراجعة نهائية ١٠/٨، مرآة recordRemittance): نقرتان متزامنتان بنفس المفتاح
-      // تجتازان checkIdempotency معاً فتصطدم الثانية بـER_DUP على قيد المفتاح — الإعادة تراه مُلتزَماً
-      // فتعيد النتيجة idempotent بدل خطأٍ للمستخدم.
-      const res = await retryOnDup(() => settleDeliveryBalance({ branchId, partyId: input.partyId, amount: input.amount, shiftType: input.shiftType, targetShiftId: input.targetShiftId ?? null, notes: input.notes, clientRequestId: input.clientRequestId }, actorOf(ctx)));
+      const res = await retryOnDup(() =>
+        settleDeliveryBalance(
+          {
+            branchId,
+            partyId: input.partyId,
+            amount: input.amount,
+            shiftType: input.shiftType,
+            targetShiftId: input.targetShiftId ?? null,
+            paymentMethod: input.paymentMethod ?? null,
+            reference: input.reference ?? null,
+            externalPaymentAttemptId: input.externalPaymentAttemptId ?? null,
+            externalPaymentDeviceId: input.externalPaymentDeviceId ?? null,
+            payments: input.payments ?? null,
+            notes: input.notes,
+            clientRequestId: input.clientRequestId,
+          },
+          actorOf(ctx),
+        ),
+      );
       await logAudit(ctx, { action: "delivery.settle", entityType: "deliveryParty", entityId: input.partyId, newValue: { amount: input.amount } });
       return res;
     }),

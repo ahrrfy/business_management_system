@@ -175,7 +175,7 @@ export function useCollectMutations(p: UseCollectMutationsParams) {
           remittanceNumber: r.remittanceNumber,
           deliveriesConfirmed: r.deliveriesConfirmed,
           collectedTotal: r.collectedTotal,
-          deductionsTotal: context?.deductionsTotal,
+          deductionsTotal: (r as { feesTotal?: string }).feesTotal ?? context?.deductionsTotal,
           netRemitted: r.netRemitted,
           statementConsignmentCount: context?.statementConsignmentCount,
           notes: context?.notes,

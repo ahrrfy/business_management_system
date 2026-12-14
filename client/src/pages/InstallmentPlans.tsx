@@ -2,7 +2,7 @@
 //
 // الخطة = جدولة تحصيل فوق ذمة العميل القائمة (لا قيد عند الانشاء)؛ سداد كل قسط ينشئ
 // سند قبض حقيقيا بالمسار الموحد وينفذ فورا عند التحصيل في الوردية او الخزينة.
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   CalendarPlus,
   Download,
@@ -21,7 +21,8 @@ import { useOperationPermission } from "@/hooks/useOperationPermission";
 import { canUserCrossBranches } from "@/components/form/ScopedBranchSelect";
 import { fetchAllPaged } from "@/lib/fetchAllRows";
 import { exportRows } from "@/lib/export";
-import { reservePrintWindow, releaseReservedPrintWindow } from "@/lib/printing/brand";
+import { reservePrintWindow, releaseReservedPrintWindow, preopenDocumentWindow } from "@/lib/printing/brand";
+import { printInvoicePaymentReceipt } from "@/lib/printing/cashierLifecycleReceipts";
 import { PageHeader } from "@/components/PageHeader";
 import { LoadingState, ErrorState } from "@/components/PageState";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -858,21 +859,38 @@ function PayLineDialog({
 
   const initiateExternal = trpc.installments.initiateExternalPayment.useMutation();
   const confirmExternal = trpc.installments.confirmExternalPayment.useMutation();
+  const payPrintWinRef = useRef<Window | null>(null);
+  const closePayPrintWin = () => { try { payPrintWinRef.current?.close(); } catch { /* noop */ } payPrintWinRef.current = null; };
 
   const pay = trpc.installments.pay.useMutation({
     onSuccess: async (r) => {
-      if (r.status === "UNALLOCATED") { notify.info("السند منفذ على حساب العميل؛ لم يخصص للقسط"); }
+      const win = payPrintWinRef.current; payPrintWinRef.current = null;
+      if (r.status === "UNALLOCATED") { try { win?.close(); } catch { /* noop */ } notify.info("السند منفذ على حساب العميل؛ لم يخصص للقسط"); }
       else if (r.status === "PENDING_APPROVAL") {
+        try { win?.close(); } catch { /* noop */ }
         notify.ok(
           `انشئ السند ${r.voucherNumber} بانتظار اعتماد مدير ثان`,
           "القسط يبقى معلقا حتى اعتماد السند، ويوسم مسددا تلقائيا فور اعتماده من شاشة السندات دون اعادة السداد.",
         );
       } else {
         notify.ok(`سُدِّد القسط — سند قبض ${r.voucherNumber}`, r.planCompleted ? "اكتملت كل أقساط الخطة." : undefined);
+        void printInvoicePaymentReceipt(
+          {
+            receiptNumber: r.voucherNumber,
+            invoiceNumber: `قسط #${target.seq}`,
+            customerName: approval?.customerName ?? null,
+            amountPaid: normalizedAmount,
+            remainingAfter: "0.00",
+            paymentMethod: method,
+            reference: method === "CASH" ? null : reference.trim(),
+            cashBucket: method === "CASH" ? "TREASURY" : null,
+          },
+          win ? { into: win } : undefined,
+        ).catch(() => notify.warn("السند محفوظ", "تعذّرت طباعة إيصال القسط تلقائياً — يمكنك طباعته من شاشة السندات."));
       }
       await onDone();
     },
-    onError: (e) => notify.err(e.message || "تعذّر السداد"),
+    onError: (e) => { closePayPrintWin(); notify.err(e.message || "تعذّر السداد"); },
   });
 
   async function confirmProviderPayment() {
@@ -1048,8 +1066,8 @@ function PayLineDialog({
           {!cardEvidenceValid && (
             <p className="text-xs text-destructive">أدخل آخر ٤ أرقام صحيحة للبطاقة.</p>
           )}
-          <div className="rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-            السداد النقدي يدخل الخزينة، وغير النقد يرتبط بإثبات المزوّد ولا يدخل الدلو النقدي.
+          <div className="rounded-md border bg-muted/40 px-3 py-2 text-xs font-semibold tabular-nums">
+            يدخل الخزينة نقداً: <span dir="ltr">{method === "CASH" ? fmt(target.amount) : "0"}</span> د.ع · يُسجَّل غير نقدي: <span dir="ltr">{method !== "CASH" ? fmt(target.amount) : "0"}</span> د.ع · المتبقي على القسط: <span dir="ltr">0</span> د.ع
           </div>
           <div className="space-y-1">
             <Label>ملاحظة</Label>
@@ -1073,6 +1091,7 @@ function PayLineDialog({
           <Button
             disabled={!canSubmit}
             onClick={() => {
+              payPrintWinRef.current = preopenDocumentWindow();
               pay.mutate({
                 lineId: target.lineId,
                 clientRequestId,

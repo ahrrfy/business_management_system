@@ -3,14 +3,15 @@ import { paymentMethodLabels } from "@shared/terms";
 // المرآة الشاشيّة لخدمة reception.collectDeposit: وردية استقبالٍ مُلزَمة («سيدخل درجك أنت»
 // للنقد وحده — I15: غير النقد يُسجَّل على الوردية للمحاسبة ولا يدخل الدرج)،
 // مرجعٌ لغير النقد، مفتاح idempotency لكل فتح، وسند قبضٍ مطبوعٌ للزبون (ليس إيصال بيع).
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Decimal from "decimal.js";
 import { Banknote } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { MoneyInput } from "@/components/form/MoneyInput";
-import { IntlPhoneInput } from "@/components/form/IntlPhoneInput";
+import { SplitTenderButton } from "@/components/payments/SplitTenderButton";
+import { useSplitTender } from "@/components/payments/useSplitTender";
 import { trpc } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
 import { notify } from "@/lib/notify";
@@ -18,15 +19,20 @@ import { printDepositReceipt } from "@/lib/printing/draftTicket";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { reservePrintWindow, releaseReservedPrintWindow } from "@/lib/printing/brand";
 import { getDeviceCode } from "@/lib/offline/outbox";
-import { isPosPaymentMethodEnabled, posPaymentRejectionMessage } from "@shared/posPaymentPolicy";
-import { INBOUND_TELECOM_DISABLED_MESSAGE } from "@shared/inboundPaymentPolicy";
+import {
+  POS_ENABLED_PAYMENT_METHODS,
+  isPosPaymentMethodEnabled,
+  posPaymentRejectionMessage,
+  type PosEnabledPaymentMethod,
+} from "@shared/posPaymentPolicy";
+import { summarizeTenderLegs, type TenderBreakdownLeg } from "@shared/tenderBreakdown";
 import { CardBrandLogos } from "@/components/ui/CardBrandLogos";
 
 const D = (v: string | number) => new Decimal(v || 0);
 const round2 = (v: Decimal) => v.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
-const fmt = (n: number | string) => Number(n).toLocaleString("en-US", { maximumFractionDigits: 0 });
+const fmt = (n: number | string) => new Decimal(n || 0).toDecimalPlaces(0, Decimal.ROUND_HALF_UP).toFixed(0).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 
-const METHOD_LABEL: Record<"CASH" | "CARD", string> = paymentMethodLabels(["CASH", "CARD"] as const);
+const METHOD_LABEL: Record<PosEnabledPaymentMethod, string> = paymentMethodLabels(POS_ENABLED_PAYMENT_METHODS);
 
 export default function DepositDialog({
   branchId,
@@ -57,44 +63,73 @@ export default function DepositDialog({
   onCollected: (collectedTotal: string) => void;
 }) {
   const [amount, setAmount] = useState(suggestedAmount);
-  const [method, setMethod] = useState<"CASH" | "CARD" | "TRANSFER" | "WALLET" | "TELECOM">("CASH");
+  const [method, setMethod] = useState<PosEnabledPaymentMethod>("CASH");
   const [reference, setReference] = useState("");
-  // ش٥: رصيد زين — تأكيدٌ ثانٍ صريح (لا مُثبِت خارجيّ) + هاتف مُرسِلٍ اختياريّ للتحويل المباشر.
-  const [telecomConfirmed, setTelecomConfirmed] = useState(false);
-  const [senderPhone, setSenderPhone] = useState("");
   const [clientRequestId] = useState(() => crypto.randomUUID());
   const [externalProof, setExternalProof] = useState<{ attemptId: number; deviceId: string; fingerprint: string } | null>(null);
   const [externalError, setExternalError] = useState<string | null>(null);
+  const lastSubmittedLegsRef = useRef<TenderBreakdownLeg[] | null>(null);
   const initiateExternalM = trpc.reception.initiateExternalPayment.useMutation();
   const confirmExternalM = trpc.reception.confirmExternalPayment.useMutation();
+  const splitTender = useSplitTender({
+    branchId,
+    sessionKey: `deposit:${draftId}:${clientRequestId}`,
+    channel: "RECEPTION",
+    canConfirm: true,
+    disabled: !branchId,
+  });
 
   useEffect(() => {
     if (!isPosPaymentMethodEnabled(method)) {
       setMethod("CASH");
       setReference("");
-      setTelecomConfirmed(false);
-      setSenderPhone("");
     }
   }, [method]);
 
   const remainingCap = round2(D(orderTotal).minus(D(heldTotal)));
+  const rawAmountD = D(amount || 0);
+  const splitDueStr = round2(rawAmountD.gt(0) ? rawAmountD : remainingCap).toFixed(2);
+  const splitTotals = splitTender.totals(splitDueStr);
+  const effectiveAmountD = splitTender.active ? round2(D(splitTender.tendered)) : round2(rawAmountD);
 
   const collect = trpc.reception.collectDeposit.useMutation({
     onSuccess: (r) => {
-      // I15: غير النقد لا يدخل الدرج — الوردية للمحاسبة فقط (مراجعة عدائية ٦/٨).
       const shiftNo = "shiftId" in r && r.shiftId ? r.shiftId : currentShiftId ?? "";
+      const legs = lastSubmittedLegsRef.current ?? [
+        {
+          method,
+          amount: effectiveAmountD.toFixed(2),
+          reference: method === "CASH" ? null : reference.trim(),
+        },
+      ];
+      const legSummary = summarizeTenderLegs(legs);
+      splitTender.reset(true);
       notify.ok(
-        `قُبض عربون ${fmt(amount)} د.ع على ${draftNumber}`,
-        `إجمالي المقبوض على الطلب: ${fmt(r.collectedTotal)} د.ع — ${method === "CASH" ? `دخل درج وردية #${shiftNo}` : `سُجِّل على وردية #${shiftNo} (لا يدخل درج النقد)`}`,
+        `قُبض عربون ${fmt(effectiveAmountD.toFixed(2))} د.ع على ${draftNumber}`,
+        `إجمالي المقبوض على الطلب: ${fmt(r.collectedTotal)} د.ع — ${
+          legSummary.isSplit
+            ? `${legSummary.compactSummaryAr} (وردية #${shiftNo})`
+            : method === "CASH"
+              ? `دخل درج وردية #${shiftNo}`
+              : `سُجِّل على وردية #${shiftNo} (لا يدخل درج النقد)`
+        }`,
       );
       onCollected(String(r.collectedTotal));
       void printDepositReceipt({
         draftNumber,
         date: new Date().toLocaleString("ar-IQ-u-nu-latn"),
         contactName,
-        amount: round2(D(amount)).toFixed(2),
-        methodLabel: (METHOD_LABEL as Record<string, string>)[method] ?? method,
-        reference: method === "CASH" ? null : reference.trim(),
+        amount: effectiveAmountD.toFixed(2),
+        methodLabel: legSummary.isSplit
+          ? "مقسّم (نقدي + بطاقة)"
+          : (METHOD_LABEL[method] ?? method),
+        paymentMethod: legSummary.effectiveMethod,
+        reference: legSummary.isSplit
+          ? (legSummary.cardReferences.join("، ") || null)
+          : (method === "CASH" ? null : reference.trim()),
+        payments: legs,
+        shiftId: shiftNo || null,
+        branchName,
         collectedTotal: String(r.collectedTotal),
         orderTotal,
         cashierName,
@@ -104,13 +139,13 @@ export default function DepositDialog({
     onError: (e) => { releaseReservedPrintWindow(); notify.err(e); },
   });
 
-  const needRef = method !== "CASH";
-  const amountD = D(amount || 0);
+  const needRef = !splitTender.active && method !== "CASH";
+  const amountD = effectiveAmountD;
   const exceeds = amountD.gt(remainingCap);
-  const requiresExternalProof = method !== "CASH" && method !== "TELECOM";
+  const requiresExternalProof = !splitTender.active && method !== "CASH";
   const expectedFingerprint = `${branchId}|${method}|${round2(amountD).toFixed(2)}|${reference.trim().toUpperCase()}`;
   const externalConfirmed = !requiresExternalProof || externalProof?.fingerprint === expectedFingerprint;
-  const externalPending = initiateExternalM.isPending || confirmExternalM.isPending;
+  const externalPending = initiateExternalM.isPending || confirmExternalM.isPending || splitTender.pendingId != null;
 
   async function handleConfirmExternal() {
     setExternalError(null);
@@ -157,16 +192,22 @@ export default function DepositDialog({
         )}
         <div className="space-y-1">
           <Label className="text-[11px]">مبلغ العربون</Label>
-          <MoneyInput value={amount} onChange={setAmount} ariaLabel="مبلغ العربون" className="h-10 text-sm font-bold" />
+          <MoneyInput
+            value={splitTender.active ? splitTender.tendered : amount}
+            onChange={setAmount}
+            disabled={splitTender.active}
+            ariaLabel="مبلغ العربون"
+            className="h-10 text-sm font-bold"
+          />
           {exceeds && (
             <p className="text-[11px] font-bold text-destructive" role="alert">
-              يتجاوز المتبقّي من قيمة الطلب ({fmt(remainingCap.toNumber())} د.ع)
+              يتجاوز المتبقّي من قيمة الطلب ({fmt(remainingCap.toFixed(2))} د.ع)
             </p>
           )}
         </div>
         <div className="grid grid-cols-2 gap-2">
-          {(Object.keys(METHOD_LABEL) as Array<keyof typeof METHOD_LABEL>).map((v) => {
-            const active = method === v;
+          {POS_ENABLED_PAYMENT_METHODS.map((v) => {
+            const active = !splitTender.active && method === v;
             const isCash = v === "CASH";
             return (
               <button
@@ -174,8 +215,8 @@ export default function DepositDialog({
                 type="button"
                 onClick={() => {
                   if (!isPosPaymentMethodEnabled(v)) return;
+                  splitTender.reset();
                   setMethod(v);
-                  setTelecomConfirmed(false);
                 }}
                 disabled={!isPosPaymentMethodEnabled(v)}
                 title={isPosPaymentMethodEnabled(v) ? METHOD_LABEL[v] : posPaymentRejectionMessage(v)}
@@ -198,17 +239,24 @@ export default function DepositDialog({
             );
           })}
         </div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <SplitTenderButton
+            draft={splitTender}
+            due={splitDueStr}
+            disabled={collect.isPending || remainingCap.lte(0)}
+          />
+          {splitTender.active && (
+            <span className="text-xs font-bold text-primary">
+              {summarizeTenderLegs(splitTender.parts).compactSummaryAr}
+            </span>
+          )}
+        </div>
         {needRef && (
           <div className="space-y-2">
             <Input
               value={reference}
-              onChange={(e) => { setReference(e.target.value); setExternalError(null); if (method === "TELECOM") setTelecomConfirmed(false); }}
-              placeholder={
-                method === "CARD" ? "رقم عملية البطاقة"
-                : method === "WALLET" ? "رقم عملية المحفظة"
-                : method === "TELECOM" ? "أرقام كارت شحن زين (الكود)"
-                : "رقم مرجع التحويل"
-              }
+              onChange={(e) => { setReference(e.target.value); setExternalError(null); }}
+              placeholder="رقم عملية البطاقة"
               className="h-9 text-xs"
               dir="ltr"
             />
@@ -233,31 +281,14 @@ export default function DepositDialog({
             )}
           </div>
         )}
-        {method === "TELECOM" && (
-          <>
-            {/* حارس حقول الهاتف: المكوّن الموحّد لا Input عارياً — يُثبّت +964 ويُطبّع الرقم،
-                وهو ما يعتمده تطبيع E.164 خادمياً في قيد (رقم، يوم، مبلغ) لمنع تسجيلٍ مزدوج. */}
-            <IntlPhoneInput
-              value={senderPhone}
-              onChange={setSenderPhone}
-              ariaLabel="هاتف المُرسِل (اختياري — لتحويل الرصيد المباشر)"
-              className="text-xs"
-            />
-            <label className="flex items-start gap-2 rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-2.5 py-1.5 text-[11px] font-bold text-[var(--sem-warn)]">
-              <input
-                type="checkbox"
-                checked={telecomConfirmed}
-                onChange={(e) => setTelecomConfirmed(e.target.checked)}
-                className="mt-0.5 size-3.5"
-              />
-              <span>تحقّقتُ أن الرصيد وصل فعلاً — الكود يُقبل مرّةً واحدة ولا يدخل درج النقد.</span>
-            </label>
-          </>
-        )}
-        {/* I15: «سيدخل درجك» للنقد وحده — لغيره الوردية للمحاسبة ولا يدخل الدرج (لا تناقض مع سطر زين). */}
+        {/* I15: «سيدخل درجك» للنقد وحده — لغيره الوردية للمحاسبة ولا يدخل الدرج. */}
         <p className="rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-2.5 py-1.5 text-[11px] font-bold text-[var(--sem-warn)]">
           <Banknote aria-hidden className="me-1 inline size-3.5" />
-          {method === "CASH" ? (
+          {splitTender.active ? (
+            <>
+              يدخل النقد درجك ويُسجَّل مبلغ البطاقة على ورديتك{currentShiftId ? ` #${currentShiftId}` : " (لا وردية استقبال مفتوحة — سيُرفض)"} · {branchName}
+            </>
+          ) : method === "CASH" ? (
             <>
               سيدخل المبلغ <span className="underline">درجك أنت</span>
               {currentShiftId ? ` — وردية #${currentShiftId}` : " (لا وردية استقبال مفتوحة — سيُرفض)"} · {branchName}
@@ -272,8 +303,55 @@ export default function DepositDialog({
           <Button variant="outline" className="flex-1" onClick={onClose}>إلغاء</Button>
           <Button
             className="flex-1"
-            disabled={collect.isPending || amountD.lte(0) || exceeds || (needRef && !reference.trim()) || !externalConfirmed || (method === "TELECOM" && !telecomConfirmed)}
+            disabled={
+              collect.isPending ||
+              amountD.lte(0) ||
+              exceeds ||
+              (splitTender.active
+                ? splitTender.problem(splitDueStr) != null || splitTotals.change.gt(0)
+                : (needRef && !reference.trim()) || !externalConfirmed)
+            }
             onClick={() => {
+              if (splitTender.active) {
+                const rawLegs = splitTender.paymentsWithReference(splitDueStr);
+                if (!rawLegs) return;
+                const cleanLegs = rawLegs.map((leg) => ({
+                  method: leg.method === "CARD" ? ("CARD" as const) : ("CASH" as const),
+                  amount: leg.amount,
+                  ...(leg.reference ? { reference: leg.reference } : {}),
+                  ...(leg.externalPaymentAttemptId != null
+                    ? { externalPaymentAttemptId: leg.externalPaymentAttemptId }
+                    : {}),
+                  ...(leg.externalPaymentDeviceId
+                    ? { externalPaymentDeviceId: leg.externalPaymentDeviceId }
+                    : {}),
+                }));
+                lastSubmittedLegsRef.current = cleanLegs;
+                const single = cleanLegs.length === 1 ? cleanLegs[0] : null;
+                reservePrintWindow();
+                collect.mutate({
+                  draftId,
+                  amount: effectiveAmountD.toFixed(2),
+                  method: single ? single.method : "CASH",
+                  ...(single?.reference ? { reference: single.reference } : {}),
+                  ...(single && single.method === "CARD"
+                    ? {
+                        externalPaymentAttemptId: single.externalPaymentAttemptId,
+                        externalPaymentDeviceId: single.externalPaymentDeviceId,
+                      }
+                    : {}),
+                  payments: cleanLegs,
+                  clientRequestId,
+                } as Parameters<typeof collect.mutate>[0]);
+                return;
+              }
+              lastSubmittedLegsRef.current = [
+                {
+                  method,
+                  amount: round2(amountD).toFixed(2),
+                  reference: needRef ? reference.trim() : null,
+                },
+              ];
               reservePrintWindow();
               collect.mutate({
                 draftId,
@@ -286,7 +364,6 @@ export default function DepositDialog({
                       externalPaymentDeviceId: externalProof.deviceId,
                     }
                   : {}),
-                telecomSenderPhone: method === "TELECOM" && senderPhone.trim() ? senderPhone.trim() : undefined,
                 clientRequestId,
               });
             }}

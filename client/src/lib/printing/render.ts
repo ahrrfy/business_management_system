@@ -195,8 +195,8 @@ export async function docToHtml(doc: PrintDoc): Promise<string> {
                   ? formatPaymentMethodPrintHtml(val, esc, { heightPx: 14 })
                   : htmlLines(val);
                 return `<tr>
-                  <td style="width:36%;font-weight:900;padding:2px 3px;border:1px solid #000">${esc(label)}</td>
-                  <td style="font-weight:900;padding:2px 3px;border:1px solid #000;text-align:${isPhone ? "left" : "right"};direction:${isPhone ? "ltr" : "rtl"};unicode-bidi:isolate">${renderedVal}</td>
+                  <td style="width:36%;font-weight:900;padding:2px 3px;border:1px solid #000;overflow-wrap:anywhere">${esc(label)}</td>
+                  <td style="font-weight:900;padding:2px 3px;border:1px solid #000;text-align:${isPhone ? "left" : "right"};direction:${isPhone ? "ltr" : "rtl"};unicode-bidi:isolate;overflow-wrap:anywhere;word-break:break-word">${renderedVal}</td>
                 </tr>`;
               }
               return `<tr><td colspan="2" style="font-weight:900;padding:2px 3px;border:1px solid #000">${htmlLines(m)}</td></tr>`;
@@ -266,12 +266,17 @@ export async function docToHtml(doc: PrintDoc): Promise<string> {
               }
               const isPayment = /طريقة الدفع|طريقة الصرف|طريقة الاسترداد|الطريقة/.test(t.label);
               const isCardVal = isPayment && isCardPaymentMethod(t.value);
+              const rawValTrim = String(t.value ?? "").trim();
+              const isMoneyVal =
+                /^[+−-]?\s*[\d,]+(?:\.\d+)?(?:\s*(?:د\.ع\.?|IQD|\$))?$/i.test(rawValTrim) &&
+                /\d/.test(rawValTrim);
+              const isRtlTextVal = isCardVal || (!isMoneyVal && /[\u0600-\u06FF]/.test(rawValTrim));
               const renderedVal = isCardVal
                 ? formatPaymentMethodPrintHtml(t.value, esc, { heightPx: 14 })
                 : esc(t.value);
               return `<tr style="${isEmphasized ? "background:#000;color:#fff;font-weight:900" : ""}">
                 <td style="width:55%;padding:3px;font-weight:900;border:1px solid #000">${esc(t.label)}</td>
-                <td style="width:45%;text-align:left;direction:${isCardVal ? "rtl" : "ltr"};font-variant-numeric:tabular-nums;font-weight:900;padding:3px;white-space:nowrap;border:1px solid #000;font-size:${isEmphasized ? "13.5px" : "11.5px"}">${renderedVal}</td>
+                <td style="width:45%;text-align:${isRtlTextVal ? "right" : "left"};direction:${isRtlTextVal ? "rtl" : "ltr"};font-variant-numeric:tabular-nums;font-weight:900;padding:3px;white-space:${isRtlTextVal ? "normal" : "nowrap"};overflow-wrap:anywhere;border:1px solid #000;font-size:${isEmphasized ? "13.5px" : "11.5px"}">${renderedVal}</td>
               </tr>`;
             }).join("");
           })()}
@@ -313,7 +318,7 @@ ${CAIRO_FONT}
 body{font-family:'Cairo',sans-serif;width:80mm;max-width:80mm;margin:0;padding:2mm;box-sizing:border-box;font-size:11.5px;color:#000;line-height:1.4;direction:rtl;word-break:normal;overflow-wrap:normal;background:#fff}
 table.receipt-grid{width:100%;border-collapse:collapse;border:1.5px solid #000;margin:3px 0;table-layout:fixed}
 table.receipt-grid th{border:1px solid #000;font-size:11.5px;font-weight:900;padding:3px 2px;background:#000;color:#fff}
-table.receipt-grid td{padding:3px 2px;font-size:11px;font-weight:800;vertical-align:top;border:1px solid #000}
+table.receipt-grid td{padding:3px 2px;font-size:11px;font-weight:800;vertical-align:top;border:1px solid #000;overflow-wrap:anywhere;word-break:break-word}
 .foot{text-align:center;margin-top:6px;font-size:10.5px;font-weight:800;line-height:1.4;color:#000}
 .bc-wrap{text-align:center;margin-top:6px;border-top:1.5px solid #000;padding-top:5px}
 .bc-wrap svg{display:block;margin:0 auto}
@@ -479,7 +484,7 @@ export async function docToRaster(doc: PrintDoc, widthPx = 576): Promise<Raster 
       labelFont,
       valueFont,
       lineHeight,
-      label: measured(labelFont, total.label, firstColumnWidth, 2),
+      label: measured(labelFont, total.label, firstColumnWidth),
       value: measured(valueFont, total.value, lastColumnWidth),
     };
   });

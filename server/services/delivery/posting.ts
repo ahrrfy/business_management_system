@@ -66,12 +66,13 @@ export function deliveryDispatchMemoIntent(): PostingIntent {
   return createPostingIntent("DELIVERY_DISPATCH_COD", "DELIVERY_DISPATCH", []);
 }
 
-/** Courier remitted cash: courier custody becomes drawer or treasury cash (signed for reversal). */
+/** Courier remitted funds: courier custody becomes drawer, treasury, or card bank (signed for reversal). */
 export function deliveryRemitIntent(
   signedAmount: Decimal,
-  cashBucket: Exclude<CashBucket, null | undefined>,
+  cashBucket: CashBucket,
+  paymentMethod = "CASH",
 ): PostingIntent {
-  const destination = paymentAccountRole("CASH", cashBucket, "IN");
+  const destination = paymentAccountRole(paymentMethod, cashBucket, "IN");
   const abs = signedAmount.abs();
   const components = signedAmount.isNegative()
     ? {
@@ -115,9 +116,10 @@ export function deliveryFeeAccrualIntent(signedAmount: Decimal): PostingIntent {
 /** Paying an already accrued SHOP fee clears the courier liability (signed for reversal). */
 export function deliveryFeeSettlementIntent(
   signedAmount: Decimal,
-  cashBucket: Exclude<CashBucket, null | undefined>,
+  cashBucket: CashBucket,
+  paymentMethod = "CASH",
 ): PostingIntent {
-  const paidFrom = paymentAccountRole("CASH", cashBucket, "OUT");
+  const paidFrom = paymentAccountRole(paymentMethod, cashBucket, "OUT");
   const abs = signedAmount.abs();
   const components = signedAmount.isNegative()
     ? {
@@ -148,9 +150,10 @@ export function deliveryFeeSettlementIntent(
 export function deliveryCommissionSettlementIntent(
   feeAmount: Decimal,
   commissionAmount: Decimal,
-  cashBucket: Exclude<CashBucket, null | undefined>,
+  cashBucket: CashBucket,
+  paymentMethod = "CASH",
 ): PostingIntent {
-  const paidFrom = paymentAccountRole("CASH", cashBucket, "OUT");
+  const paidFrom = paymentAccountRole(paymentMethod, cashBucket, "OUT");
   const margin = feeAmount.minus(commissionAmount);
   const credits = [creditLine(paidFrom, commissionAmount)];
   const roleCredits: Record<string, Decimal> = { [paidFrom]: commissionAmount };
@@ -187,9 +190,10 @@ export function deliveryFeeHeldReceiptIntent(
 /** Negative held-fee amount means the customer's held cash is paid out/refunded. */
 export function deliveryFeeHeldPayoutIntent(
   signedAmount: Decimal,
-  cashBucket: Exclude<CashBucket, null | undefined>,
+  cashBucket: CashBucket,
+  paymentMethod = "CASH",
 ): PostingIntent {
-  const paidFrom = paymentAccountRole("CASH", cashBucket, "OUT");
+  const paidFrom = paymentAccountRole(paymentMethod, cashBucket, "OUT");
   const absolute = signedAmount.abs();
   const sourceComponents = signedAmount.isNegative()
     ? {

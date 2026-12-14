@@ -15,6 +15,9 @@ export interface InvoiceTotalsPrintInput extends InvoicePrintAmountsInput {
   discountAmount?: string | number | null;
   taxAmount?: string | number | null;
   taxRate?: number | null;
+  cashRounding?: string | number | null;
+  cashRoundingAdjustment?: string | number | null;
+  heldDeliveryFee?: string | number | null;
   deliveryFee?: string | number | null;
   deliveryFree?: boolean | null;
   deliveryWaivedAmount?: string | number | null;
@@ -62,6 +65,18 @@ export function salesInvoiceTotals(
   const after = facts.balanceAfter == null ? null : D(facts.balanceAfter);
   const courier = data.courierDelivery;
   const fee = D(courier?.fee ?? 0);
+  const cashRoundD = D(data.cashRounding ?? data.cashRoundingAdjustment ?? 0);
+  const heldOrCounterFeeD = !facts.dead
+    ? D(
+        data.heldDeliveryFee ??
+          (courier?.feeCollection === "COUNTER" ? courier.fee : 0) ??
+          0,
+      )
+    : D(0);
+  const totalCollectedWithDeliveryD =
+    heldOrCounterFeeD.gt(0) && D(extra.combinedPaid ?? 0).gt(0)
+      ? D(extra.combinedPaid ?? 0).plus(heldOrCounterFeeD)
+      : null;
   const hasGoodsRevision =
     returned.gt(0) || !D(facts.currentTotal).eq(D(data.total));
   const returnedLines =
@@ -91,6 +106,91 @@ export function salesInvoiceTotals(
           },
         ]
       : [];
+
+  const postGrandLines = [
+    ...(D(data.deliveryFee ?? 0).isZero() &&
+    data.deliveryFree &&
+    !(courier && fee.gt(0) && courier.feeCollection === "SHOP")
+      ? [
+          {
+            label: "التوصيل (عرض ترويجي)",
+            value: D(data.deliveryWaivedAmount ?? 0).gt(0)
+              ? `مجاناً (قيمته ${money(data.deliveryWaivedAmount)})`
+              : "مجاناً",
+            color: B.green,
+          },
+        ]
+      : []),
+    ...(courier && (fee.gt(0) || courier.feeCollection === "SHOP") && D(data.deliveryFee ?? 0).isZero()
+      ? [
+          data.deliveryFree && courier.feeCollection === "SHOP"
+            ? {
+                label: `أجرة التوصيل${facts.dead ? "" : ` (${courier.partyName} — على المكتبة / هدية عرض ترويجي)`}`,
+                value: fee.gt(0) ? `مجاناً (قيمته ${money(courier.fee)})` : "مجاناً (تتحمّلها المكتبة)",
+                color: B.green,
+              }
+            : courier.feeCollection === "SHOP"
+              ? {
+                  label: `أجرة التوصيل${facts.dead ? "" : ` (${courier.partyName ? `${courier.partyName} — ` : ""}على المكتبة)`}`,
+                  value: fee.gt(0)
+                    ? `مجاناً (تتحمّلها المكتبة) — ${money(courier.fee)}`
+                    : "مجاناً (تتحمّلها المكتبة)",
+                  color: B.green,
+                }
+              : {
+                  label: `أجرة التوصيل${facts.dead ? "" : ` (${courier.feeCollection === "COUNTER" ? "مقبوضة في الاستقبال" : `يقبضها ${courier.partyName} من الزبون`})`}`,
+                  value: money(courier.fee),
+                  sign: "+" as const,
+                  color: B.orange,
+                },
+          ...(facts.dead
+            ? []
+            : courier.feeCollection === "COURIER"
+              ? courierGoodsDue.isZero()
+                ? [
+                    {
+                      label:
+                        hasCredit
+                          ? "المطلوب عند الاستلام (أجرة التوصيل فقط)"
+                          : "المطلوب من الزبون (أجرة التوصيل فقط — البضاعة مدفوعة مسبقاً)",
+                      value: money(courier.fee),
+                    },
+                  ]
+                : [
+                    {
+                      label: "المجموع النهائي (يدفعه الزبون شاملاً التوصيل)",
+                      value: money(courierGoodsDue.plus(fee).toFixed(2)),
+                    },
+                  ]
+              : courierGoodsDue.gt(0)
+                ? [
+                    {
+                      label: "المطلوب من الزبون (متبقي الفاتورة)",
+                      value: money(extra.combinedCourierDue),
+                    },
+                  ]
+                : [
+                    {
+                      label: hasCredit ? "المطلوب عند الاستلام" : "المطلوب من الزبون",
+                      value: hasCredit ? "0 د.ع" : "0 د.ع (مدفوع بالكامل)",
+                    },
+                  ]),
+          ...(hasCredit
+            ? [{ label: "رصيد البضاعة آجل؛ لا يحصله المندوب", value: money(creditDue.toFixed(2)) }]
+            : []),
+        ]
+      : []),
+    ...(totalCollectedWithDeliveryD
+      ? [
+          {
+            label: "إجمالي المقبوض من العميل (شاملاً التوصيل)",
+            value: money(totalCollectedWithDeliveryD.toFixed(2)),
+            color: B.green,
+          },
+        ]
+      : []),
+  ];
+
   return totalsBox({
     lines: [
       { label: "المجموع الفرعي", value: money(data.subtotal) },
@@ -118,6 +218,15 @@ export function salesInvoiceTotals(
             },
           ]
         : []),
+      ...(!cashRoundD.isZero()
+        ? [
+            {
+              label: "تقريب نقدي",
+              value: money(cashRoundD.abs().toFixed(2)),
+              sign: cashRoundD.gt(0) ? ("+" as const) : ("−" as const),
+            },
+          ]
+        : []),
       ...(extra.hasExtraCharges && data.extraCharges
         ? data.extraCharges.lines.map((line) => ({
             label: `أجور إضافية — ${line.description}`,
@@ -134,75 +243,6 @@ export function salesInvoiceTotals(
               sign: "+" as const,
             },
           ]
-        : data.deliveryFree && !(courier && fee.gt(0) && courier.feeCollection === "SHOP")
-          ? [
-              {
-                label: "التوصيل (عرض ترويجي)",
-                value: D(data.deliveryWaivedAmount ?? 0).gt(0)
-                  ? `مجاناً (قيمته ${money(data.deliveryWaivedAmount)})`
-                  : "مجاناً",
-                color: B.green,
-              },
-            ]
-          : []),
-      ...(courier && (fee.gt(0) || courier.feeCollection === "SHOP") && D(data.deliveryFee ?? 0).isZero()
-        ? [
-            data.deliveryFree && courier.feeCollection === "SHOP"
-              ? {
-                  label: `أجرة التوصيل${facts.dead ? "" : ` (${courier.partyName} — على المكتبة / هدية عرض ترويجي)`}`,
-                  value: fee.gt(0) ? `مجاناً (قيمته ${money(courier.fee)})` : "مجاناً (تتحمّلها المكتبة)",
-                  color: B.green,
-                }
-              : courier.feeCollection === "SHOP"
-                ? {
-                    label: `أجرة التوصيل${facts.dead ? "" : ` (${courier.partyName ? `${courier.partyName} — ` : ""}على المكتبة)`}`,
-                    value: fee.gt(0)
-                      ? `مجاناً (تتحمّلها المكتبة) — ${money(courier.fee)}`
-                      : "مجاناً (تتحمّلها المكتبة)",
-                    color: B.green,
-                  }
-                : {
-                    label: `أجرة التوصيل${facts.dead ? "" : ` (${courier.feeCollection === "COUNTER" ? "مقبوضة في الاستقبال" : `يقبضها ${courier.partyName} من الزبون`})`}`,
-                    value: money(courier.fee),
-                    sign: "+" as const,
-                    color: B.orange,
-                  },
-            ...(facts.dead
-              ? []
-              : courier.feeCollection === "COURIER"
-                ? courierGoodsDue.isZero()
-                  ? [
-                      {
-                        label:
-                          hasCredit
-                            ? "المطلوب عند الاستلام (أجرة التوصيل فقط)"
-                            : "المطلوب من الزبون (أجرة التوصيل فقط — البضاعة مدفوعة مسبقاً)",
-                        value: money(courier.fee),
-                      },
-                    ]
-                  : [
-                      {
-                        label: "المجموع النهائي (يدفعه الزبون شاملاً التوصيل)",
-                        value: money(courierGoodsDue.plus(fee).toFixed(2)),
-                      },
-                    ]
-                : courierGoodsDue.gt(0)
-                  ? [
-                      {
-                        label: "المطلوب من الزبون (متبقي الفاتورة)",
-                        value: money(extra.combinedCourierDue),
-                      },
-                    ]
-                  : [
-                      {
-                        label: hasCredit ? "المطلوب عند الاستلام" : "المطلوب من الزبون",
-                        value: hasCredit ? "0 د.ع" : "0 د.ع (مدفوع بالكامل)",
-                      },
-                    ]),
-            ...(hasCredit
-              ? [{ label: "رصيد البضاعة آجل؛ لا يحصله المندوب", value: money(creditDue.toFixed(2)) }]
-              : []),
-          ]
         : []),
     ],
     grandTotal: {
@@ -218,6 +258,7 @@ export function salesInvoiceTotals(
     remaining: remaining.gt(0)
       ? { label: hasCredit ? "المتبقّي (حساب آجل)" : "المتبقّي", value: money(extra.combinedRemaining) }
       : null,
+    postGrandLines,
     balance: after
       ? {
           beforeLabel: "الرصيد السابق",

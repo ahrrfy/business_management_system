@@ -12,7 +12,11 @@ import { Button } from "@/components/ui/button";
 import { SubmitButton } from "@/components/ui/SubmitButton";
 import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
 import { confirm } from "@/lib/confirm";
-import { fmt, moneyInput } from "@/lib/money";
+import { D, fmt, moneyInput, round2 } from "@/lib/money";
+import { SplitTenderButton } from "@/components/payments/SplitTenderButton";
+import { useSplitTender } from "@/components/payments/useSplitTender";
+import { POS_ENABLED_PAYMENT_METHODS } from "@shared/posPaymentPolicy";
+import { summarizeTenderLegs, type TenderBreakdownLeg } from "@shared/tenderBreakdown";
 import { lifecycleActionAllowed } from "@/lib/lifecycleActionPermission";
 import { moduleAccessAllowed, type PermissionMap } from "@shared/permissions";
 import {
@@ -316,6 +320,16 @@ function ChargesWorkspaceContent({
       trpc.delivery.fulfillment.charges.initiateExternalPayment.useMutation(),
     confirmProof =
       trpc.delivery.fulfillment.charges.confirmExternalPayment.useMutation();
+  const splitTender = useSplitTender({
+    branchId: branchId ?? 0,
+    ownerId: me.data?.id,
+    sessionKey: `charge-collect:${selected ?? 0}`,
+    channel: "DELIVERY_COLLECTION",
+    station: "FULFILLMENT",
+    canConfirm: true,
+    disabled: !branchId || !selected || action !== "collect",
+  });
+  const lastSplitReceiptLegsRef = useRef<TenderBreakdownLeg[] | null>(null);
   useEffect(() => {
     if (
       !initialChargeId ||
@@ -432,13 +446,21 @@ function ChargesWorkspaceContent({
           break;
       }
       if (command.action === "collect") {
+        const splitLegs = lastSplitReceiptLegsRef.current;
+        lastSplitReceiptLegsRef.current = null;
+        const summary = splitLegs ? summarizeTenderLegs(splitLegs) : null;
         void printInvoicePaymentReceipt(
           {
             invoiceNumber: `CHG-${row?.id ?? command.input.allocations[0]?.chargeId ?? ""}`,
             customerName: row?.payeeName ?? null,
-            amountPaid: command.input.amount,
-            paymentMethod: command.input.tender.method,
-            reference: command.input.tender.reference ?? null,
+            amountPaid: summary ? summary.grandTotal : command.input.amount,
+            paymentMethod: summary?.isSplit ? "MIXED" : command.input.tender.method,
+            reference: summary
+              ? (summary.cardReferences.join("، ") || null)
+              : (command.input.tender.reference ?? null),
+            payments: splitLegs ?? undefined,
+            cashBucket: command.input.tender.cashBucket ?? null,
+            shiftId: command.input.tender.shiftId ?? null,
             cashierName: me.data?.name ?? null,
           },
           targetWin ? { into: targetWin } : undefined,
@@ -577,6 +599,108 @@ function ChargesWorkspaceContent({
           evidence: completionEvidence,
         }),
       );
+    if (action === "collect" && splitTender.active) {
+      const splitDue = round2(moneyInput(detail.data?.remainingAmount ?? paymentAmount)).toFixed(2);
+      const splitRes = splitTender.appliedPayments(splitDue);
+      if (!splitRes || !D(splitRes.appliedAmount).gt(0)) {
+        setError(splitTender.problem(splitDue) ?? "أكمل تأكيد الدفعات المقسّمة أولاً");
+        return;
+      }
+      if (splitRes.legs.some((l) => l.method === "CASH") && bucket === "DRAWER" && !shift) {
+        setError("اختر ورديتك المفتوحة لدفعة النقد");
+        return;
+      }
+      if (splitRes.legs.length > 1) {
+        const docWin = preopenDocumentWindow();
+        setBusy(true);
+        setError("");
+        setNotice("");
+        try {
+          let remCharge = round2(moneyInput(detail.data?.remainingAmount ?? "0"));
+          for (let idx = 0; idx < splitRes.legs.length; idx++) {
+            const leg = splitRes.legs[idx]!;
+            const legAmtD = round2(D(leg.amount));
+            const allocAmt = (legAmtD.lte(remCharge) ? legAmtD : remCharge).toFixed(2);
+            remCharge = round2(remCharge.minus(D(allocAmt)).clamp(0, Infinity));
+            await mutations.collect.mutateAsync({
+              branchId,
+              clientRequestId: `${identity.clientRequestId}:leg-${idx}`,
+              allocations: [
+                {
+                  chargeId: row.id,
+                  expectedVersion: row.version + idx,
+                  amount: allocAmt,
+                },
+              ],
+              amount: leg.amount,
+              tender: {
+                method: leg.method,
+                cashBucket: leg.method === "CASH" ? bucket : null,
+                shiftId: leg.method === "CASH" && shift ? Number(shift) : null,
+                reference: leg.reference ?? null,
+                externalPaymentAttemptId: leg.externalPaymentAttemptId,
+                externalPaymentDeviceId:
+                  leg.externalPaymentDeviceId ?? persistentKey("fulfillment-charge-device"),
+              },
+            });
+          }
+          const summary = summarizeTenderLegs(splitRes.legs);
+          splitTender.reset(true);
+          void printInvoicePaymentReceipt(
+            {
+              invoiceNumber: `CHG-${row.id}`,
+              customerName: row.payeeName ?? null,
+              amountPaid: summary.grandTotal,
+              paymentMethod: "MIXED",
+              reference: summary.cardReferences.join("، ") || null,
+              payments: splitRes.legs,
+              cashBucket: bucket,
+              shiftId: shift ? Number(shift) : null,
+              cashierName: me.data?.name ?? null,
+            },
+            docWin ? { into: docWin } : undefined,
+          );
+          await Promise.all([list.refetch(), detail.refetch(), lookup.refetch()]);
+          setNotice("ثُبّت قبض الأجر المقسّم بنجاح");
+        } catch (e) {
+          try { docWin?.close(); } catch { /* noop */ }
+          setError(e instanceof Error ? e.message : "تعذّر تثبيت القبض المقسّم");
+        } finally {
+          setBusy(false);
+        }
+        return;
+      }
+      const single = splitRes.singleLeg!;
+      lastSplitReceiptLegsRef.current = [single];
+      splitTender.reset(true);
+      await execute({
+        action,
+        input: {
+          branchId,
+          clientRequestId: identity.clientRequestId,
+          allocations: [
+            {
+              chargeId: row.id,
+              expectedVersion: row.version,
+              amount: D(single.amount).lte(moneyInput(detail.data?.remainingAmount))
+                ? single.amount
+                : (detail.data?.remainingAmount ?? "0"),
+            },
+          ],
+          amount: single.amount,
+          tender: {
+            method: single.method,
+            cashBucket: single.method === "CASH" ? bucket : null,
+            shiftId: single.method === "CASH" && shift ? Number(shift) : null,
+            reference: single.reference ?? null,
+            externalPaymentAttemptId: single.externalPaymentAttemptId,
+            externalPaymentDeviceId:
+              single.externalPaymentDeviceId ?? persistentKey("fulfillment-charge-device"),
+          },
+        },
+      });
+      return;
+    }
     if (action === "collect")
       await execute({
         action,
@@ -1193,15 +1317,29 @@ function ChargesWorkspaceContent({
               {!["approve", "complete"].includes(action) && (
                 <Field label="المبلغ الفعلي">
                   <MoneyInput
-                    value={paymentAmount}
+                    value={action === "collect" && splitTender.active ? splitTender.tendered : paymentAmount}
                     onChange={(v) => {
                       setPaymentAmount(v);
                       setProof(null);
                     }}
                     required
-                    disabled={disabled}
+                    disabled={disabled || (action === "collect" && splitTender.active)}
                   />
                 </Field>
+              )}
+              {action === "collect" && (
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <SplitTenderButton
+                    draft={splitTender}
+                    due={round2(moneyInput(detail.data?.remainingAmount ?? paymentAmount)).toFixed(2)}
+                    disabled={disabled || !moneyInput(detail.data?.remainingAmount ?? paymentAmount).gt(0)}
+                  />
+                  {splitTender.active && (
+                    <span className="text-xs font-bold text-primary">
+                      {summarizeTenderLegs(splitTender.parts).compactSummaryAr}
+                    </span>
+                  )}
+                </div>
               )}
               {action === "complete" && (
                 <Field label="دليل إنجاز الخدمة">
@@ -1356,11 +1494,13 @@ function ChargesWorkspaceContent({
                         setMethod(v as typeof method);
                         setProof(null);
                       }}
-                      disabled={disabled}
+                      disabled={disabled || (action === "collect" && splitTender.active)}
                     >
                       {(["remitCourier", "refundCourierExcess"].includes(action)
                         ? ["CASH"]
-                        : ["CASH", "CARD", "TRANSFER", "WALLET"]
+                        : action === "collect"
+                          ? POS_ENABLED_PAYMENT_METHODS
+                          : ["CASH", "CARD", "TRANSFER", "WALLET"]
                       ).map((v) => (
                         <option key={v} value={v}>
                           {paymentMethodCompact(v)}
@@ -1368,7 +1508,8 @@ function ChargesWorkspaceContent({
                       ))}
                     </AppSelect>
                   </Field>
-                  {method === "CASH" && (
+                  {((action === "collect" && splitTender.active && splitTender.hasCash) ||
+                    (!(action === "collect" && splitTender.active) && method === "CASH")) && (
                     <>
                       <Field label="مصدر أو وجهة النقد">
                         <AppSelect
@@ -1405,7 +1546,7 @@ function ChargesWorkspaceContent({
                 </>
               )}
               {(["refund", "refundExcess"].includes(action) ||
-                method !== "CASH") && (
+                (!(action === "collect" && splitTender.active) && method !== "CASH")) && (
                 <Field
                   label={
                     action === "refund"
@@ -1424,7 +1565,7 @@ function ChargesWorkspaceContent({
                 </Field>
               )}
             </div>
-            {action === "collect" && method !== "CASH" && (
+            {action === "collect" && !splitTender.active && method !== "CASH" && (
               <div className="space-y-2">
                 <Button
                   type="button"
@@ -1491,8 +1632,11 @@ function ChargesWorkspaceContent({
                   (action === "approve" && row.category !== "SERVICE")) &&
                   !detail.data?.costVisible) ||
                 (action === "collect" &&
-                  method !== "CASH" &&
-                  !externalProofValid)
+                  (splitTender.active
+                    ? splitTender.problem(
+                        round2(moneyInput(detail.data?.remainingAmount ?? paymentAmount)).toFixed(2),
+                      ) != null
+                    : method !== "CASH" && !externalProofValid))
               }
             >
               تثبيت الإجراء

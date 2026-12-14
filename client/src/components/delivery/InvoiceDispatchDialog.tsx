@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Decimal from "decimal.js";
-import { AlertTriangle, Truck } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Truck } from "lucide-react";
 import { trpc } from "@/lib/trpc";
+import { GOVERNORATES, deliveryFeeFor } from "@shared/governorates";
 import { isPartialDispatchRejection } from "@shared/partialDispatch";
 import { notify } from "@/lib/notify";
 import { Button } from "@/components/ui/button";
@@ -40,6 +41,7 @@ export interface DispatchableInvoice {
   customerName?: string | null;
   customerPhone?: string | null;
   deliveryAddress?: string | null;
+  governorate?: string | null;
   deliveryFee?: string | number | null;
   deliveryFree?: boolean | null;
   deliveryWaivedAmount?: string | number | null;
@@ -69,8 +71,11 @@ export function InvoiceDispatchDialog({
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [address, setAddress] = useState("");
+  const [governorate, setGovernorate] = useState("");
   const [assignedUserId, setAssignedUserId] = useState("");
   const [externalTrackingRef, setExternalTrackingRef] = useState("");
+  const [absorbHeldDiff, setAbsorbHeldDiff] = useState(false);
+  const [heldDiffNotice, setHeldDiffNotice] = useState<string | null>(null);
   const feeValid = /^(?:\d+|\d*\.\d{1,2})$/.test(fee);
   const [invoiceIds, setInvoiceIds] = useState<number[]>([]);
   const [collectCreditOnDelivery, setCollectCreditOnDelivery] = useState<boolean>();
@@ -84,20 +89,45 @@ export function InvoiceDispatchDialog({
     if (!data) return invoice ? [invoice] : [];
     return Array.from(new Map([data.anchor, ...data.candidates].map((row) => [row.id, row])).values());
   }, [candidatesQ.data, invoice]);
+  const isFreeShipping = useMemo(
+    () =>
+      Boolean(candidatesQ.data?.anchor.deliveryFree ?? invoice?.deliveryFree) ||
+      availableInvoices.some(
+        (row) =>
+          invoiceIds.includes(row.id) &&
+          "deliveryFree" in row &&
+          Boolean(row.deliveryFree),
+      ),
+    [availableInvoices, candidatesQ.data?.anchor.deliveryFree, invoice?.deliveryFree, invoiceIds],
+  );
   useEffect(() => {
-    if (open && candidatesQ.data?.requiredInvoiceIds.length) {
-      setInvoiceIds(candidatesQ.data.requiredInvoiceIds);
-      const source = candidatesQ.data.retainedDispatch;
-      if (source) {
-        setPartyId(String(source.partyId)); setFee(source.deliveryFee);
-        setFeeCollection(source.feeCollection ?? "COURIER"); setExternalTrackingRef(source.externalTrackingRef ?? "");
-      } else if (candidatesQ.data.anchor.deliveryFree) {
-        setFeeCollection("SHOP");
-        const waived = new Decimal(candidatesQ.data.anchor.deliveryWaivedAmount ?? 0);
-        if (waived.gt(0)) setFee(waived.toFixed(2));
-      }
+    if (!open || !candidatesQ.data) return;
+    setInvoiceIds((prev) =>
+      candidatesQ.data.requiredInvoiceIds.length
+        ? candidatesQ.data.requiredInvoiceIds
+        : prev.length > 0
+          ? prev
+          : [candidatesQ.data.anchor.id],
+    );
+    const source = candidatesQ.data.retainedDispatch;
+    if (source) {
+      setPartyId(String(source.partyId));
+      setFee(source.deliveryFee);
+      setFeeCollection(
+        candidatesQ.data.anchor.deliveryFree ? "SHOP" : (source.feeCollection ?? "COURIER"),
+      );
+      setExternalTrackingRef(source.externalTrackingRef ?? "");
+    } else if (candidatesQ.data.anchor.deliveryFree) {
+      setFeeCollection("SHOP");
+      const waived = new Decimal(candidatesQ.data.anchor.deliveryWaivedAmount ?? 0);
+      if (waived.gt(0)) setFee(waived.toFixed(2));
     }
   }, [open, candidatesQ.data]);
+  useEffect(() => {
+    if (isFreeShipping && feeCollection !== "SHOP") {
+      setFeeCollection("SHOP");
+    }
+  }, [isFreeShipping, feeCollection]);
 
   const parties = partiesQ.data ?? [];
   const party = parties.find((p) => String(p.id) === partyId);
@@ -163,39 +193,47 @@ export function InvoiceDispatchDialog({
         setPartialNotice(error.message);
         return;
       }
+      if (error.message.includes("absorbHeldFeeDifferenceByShop") || error.message.includes("أمانة التوصيل المحتجزة")) {
+        setHeldDiffNotice(error.message);
+      }
       notify.err(error);
     },
   });
 
-  const submit = (partialDispatchConfirmed?: boolean) => {
+  const effectiveFeeCollection = isFreeShipping ? "SHOP" : feeCollection;
+
+  const submit = (partialDispatchConfirmed?: boolean, forceAbsorbHeldDiff?: boolean) => {
     if (!invoice || !candidatesQ.data || !feeValid || (requiresDriver && !assignedUserId) || invalidDriver) return;
     if (creditChoiceRequired && collectCreditOnDelivery == null) { notify.err("اختر طريقة تحصيل الرصيد الآجل"); return; }
     if (party?.partyType === "COMPANY" && !externalTrackingRef.trim()) {
       notify.err("رقم بوليصة شركة التوصيل مطلوب", "امسح الباركود المطبوع على البوليصة قبل الإسناد.");
       return;
     }
-    if ((feeCollection === "SHOP" || feeCollection === "COUNTER") && moneyInput(fee).lte(0)) {
+    if ((effectiveFeeCollection === "SHOP" || effectiveFeeCollection === "COUNTER") && moneyInput(fee).lte(0)) {
       notify.err(
         "أدخل أجرة جهة التوصيل",
-        feeCollection === "SHOP"
+        effectiveFeeCollection === "SHOP"
           ? "التوصيل على المكتبة يتطلب مبلغ أجرة أكبر من صفر ليتم استقطاعها أو دفعها للجهة."
           : "الأجرة المقبوضة في الاستقبال تتطلب مبلغاً أكبر من صفر.",
       );
       return;
     }
+    const useAbsorb = forceAbsorbHeldDiff ?? absorbHeldDiff;
     const payload = {
       invoiceId: invoice.id,
       ...(invoiceIds.length > 1 || candidatesQ.data?.requiredInvoiceIds.length ? { invoiceIds } : {}),
       partyId: Number(partyId),
       deliveryFee: new Decimal(fee || 0).toDecimalPlaces(2).toFixed(2),
-      feeCollection,
+      feeCollection: effectiveFeeCollection,
       ...(creditChoiceRequired ? { collectCreditOnDelivery } : {}),
       recipientName: name.trim(),
       recipientPhone: phone.trim(),
       deliveryAddress: address.trim(),
+      ...(governorate ? { governorate } : {}),
       assignedUserId: assignedUserId ? Number(assignedUserId) : undefined,
       externalTrackingRef: externalTrackingRef.trim() || undefined,
       ...(partialDispatchConfirmed ? { partialDispatchConfirmed: true } : {}),
+      ...(useAbsorb ? { absorbHeldFeeDifferenceByShop: true } : {}),
     };
     const fingerprint = JSON.stringify(payload);
     if (request.current.fingerprint !== fingerprint) request.current = { fingerprint, key: crypto.randomUUID() };
@@ -210,15 +248,18 @@ export function InvoiceDispatchDialog({
   useEffect(() => {
     if (!open || !invoice) return;
     setPartialNotice(null);
+    setHeldDiffNotice(null);
+    setAbsorbHeldDiff(false);
     const source = candidatesQ.data?.retainedDispatch;
     const isFreeOnShop = Boolean(candidatesQ.data?.anchor.deliveryFree ?? invoice.deliveryFree);
     const waivedFee = new Decimal(candidatesQ.data?.anchor.deliveryWaivedAmount ?? invoice.deliveryWaivedAmount ?? 0);
     setPartyId(source ? String(source.partyId) : "");
     setFee(source?.deliveryFee ?? (isFreeOnShop && waivedFee.gt(0) ? waivedFee.toFixed(2) : "0"));
-    setFeeCollection(source?.feeCollection ?? (isFreeOnShop ? "SHOP" : "COURIER"));
+    setFeeCollection(isFreeOnShop ? "SHOP" : (source?.feeCollection ?? "COURIER"));
     setName(invoice.customerName ?? "");
     setPhone(invoice.customerPhone ?? "");
     setAddress(invoice.deliveryAddress ?? "");
+    setGovernorate(invoice.governorate ?? "");
     setAssignedUserId("");
     setExternalTrackingRef(source?.externalTrackingRef ?? "");
     setInvoiceIds(candidatesQ.data?.requiredInvoiceIds.length ? candidatesQ.data.requiredInvoiceIds : [invoice.id]);
@@ -348,12 +389,46 @@ export function InvoiceDispatchDialog({
               />
             </div>
           </div>
-          <div className="space-y-1">
-            <Label>عنوان التوصيل</Label>
-            <Input
-              value={address}
-              onChange={(e) => setAddress(e.target.value)}
-            />
+          {isFreeShipping && (
+            <div
+              role="status"
+              className="flex items-start gap-2 rounded-md border border-emerald-500/40 bg-emerald-500/10 p-2.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300"
+            >
+              <CheckCircle2 aria-hidden className="mt-0.5 size-4 shrink-0" />
+              <span>
+                الطلب مشمول بعرض التوصيل المجاني — التوصيل 0 د.ع على الزبون، وأجرة المندوب على المكتبة
+              </span>
+            </div>
+          )}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <Label>المحافظة</Label>
+              <AppSelect
+                value={governorate}
+                onValueChange={(value) => {
+                  setGovernorate(value);
+                  if (value && moneyInput(fee).lte(0)) {
+                    const quote = deliveryFeeFor(value);
+                    if (quote > 0) setFee(new Decimal(quote).toFixed(2));
+                  }
+                }}
+                aria-label="المحافظة"
+              >
+                <option value="">اختر المحافظة (اختياري)</option>
+                {GOVERNORATES.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name}
+                  </option>
+                ))}
+              </AppSelect>
+            </div>
+            <div className="space-y-1">
+              <Label>عنوان التوصيل</Label>
+              <Input
+                value={address}
+                onChange={(e) => setAddress(e.target.value)}
+              />
+            </div>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1">
@@ -367,25 +442,30 @@ export function InvoiceDispatchDialog({
             <div className="space-y-1">
               <Label>من يقبض الأجرة؟</Label>
               <AppSelect
-                value={feeCollection}
-                onValueChange={(v) => setFeeCollection(v as "COURIER" | "SHOP" | "COUNTER")}
+                value={effectiveFeeCollection}
+                disabled={isFreeShipping}
+                onValueChange={(v) => {
+                  if (!isFreeShipping) {
+                    setFeeCollection(v as "COURIER" | "SHOP" | "COUNTER");
+                  }
+                }}
                 aria-label="من يقبض أجرة التوصيل"
               >
                 <option value="COURIER">المندوب من الزبون</option>
                 <option value="SHOP">على المكتبة</option>
                 <option value="COUNTER">مقبوضة مسبقاً في الاستقبال</option>
               </AppSelect>
-              {feeCollection === "COUNTER" && <p className="text-xs text-muted-foreground">أدخل الأجرة المقبوضة سابقاً؛ تُطابق مع إيصالها ولا تُقبض مرة ثانية.</p>}
+              {effectiveFeeCollection === "COUNTER" && <p className="text-xs text-muted-foreground">أدخل الأجرة المقبوضة سابقاً؛ تطابق مع إيصالها ولا تقبض مرة ثانية.</p>}
             </div>
           </div>
-          {creditChoiceRequired && <CreditCollectionChoice creditAmount={creditRemaining.toFixed(2)} otherGoodsAmount={otherGoods.toFixed(2)} fee={fee} feeCollection={feeCollection} value={collectCreditOnDelivery} onChange={setCollectCreditOnDelivery} disabled={dispatch.isPending} />}
+          {creditChoiceRequired && <CreditCollectionChoice creditAmount={creditRemaining.toFixed(2)} otherGoodsAmount={otherGoods.toFixed(2)} fee={fee} feeCollection={effectiveFeeCollection} value={collectCreditOnDelivery} onChange={setCollectCreditOnDelivery} disabled={dispatch.isPending} />}
           {!creditChoiceRequired && <div className="rounded-md border bg-muted/35 p-2 text-xs leading-6 text-muted-foreground">
             {remaining.isZero() ? (
               <>
                 الفاتورة <strong className="text-[var(--sem-pos)]">مدفوعة مسبقاً بالكامل</strong> (متبقي البضاعة: 0 د.ع).
-                {feeCollection === "COURIER" ? (
+                {effectiveFeeCollection === "COURIER" ? (
                   <> المطلوب من الزبون عند الاستلام: <strong className="tabular-nums text-foreground" dir="ltr">{fmt(moneyInput(fee).toFixed(2))} د.ع</strong> (أجرة التوصيل فقط للمندوب).</>
-                ) : feeCollection === "COUNTER" ? (
+                ) : effectiveFeeCollection === "COUNTER" ? (
                   <> لا مبالغ مطلوبة عند الاستلام؛ الأجرة مقبوضة مسبقاً في الاستقبال.</>
                 ) : (
                   <> لا مبالغ مطلوبة من الزبون عند الاستلام (الأجرة لا يدفعها الزبون).</>
@@ -397,14 +477,34 @@ export function InvoiceDispatchDialog({
                 <strong className="tabular-nums text-foreground" dir="ltr">
                   {fmt(remaining.toFixed(2))} د.ع
                 </strong>
-                . أجرة التوصيل مستقلة ولا تُضاف إلى إيراد الفاتورة.
-                {feeCollection === "COURIER" && moneyInput(fee).gt(0) && (
+                . أجرة التوصيل مستقلة ولا تضاف إلى إيراد الفاتورة.
+                {effectiveFeeCollection === "COURIER" && moneyInput(fee).gt(0) && (
                   <> إجمالي ما يدفعه الزبون للمندوب: <strong className="tabular-nums text-foreground" dir="ltr">{fmt(remaining.plus(moneyInput(fee)).toFixed(2))} د.ع</strong> شامل التوصيل.</>
                 )}
               </>
             )}
           </div>}
         </div>
+
+        {heldDiffNotice && (
+          <div className="rounded-md border border-[var(--sem-warn)] bg-[var(--sem-warn-bg)] p-3 space-y-2">
+            <p className="flex items-start gap-2 text-xs font-bold leading-relaxed text-[var(--sem-warn)]">
+              <AlertTriangle aria-hidden className="mt-0.5 size-4 shrink-0" />
+              {heldDiffNotice}
+            </p>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={dispatch.isPending}
+              onClick={() => {
+                setAbsorbHeldDiff(true);
+                submit(undefined, true);
+              }}
+            >
+              تحمل فرق الأجرة على حساب المكتبة والمتابعة
+            </Button>
+          </div>
+        )}
 
         {partialNotice && (
           <div className="rounded-md border border-[var(--sem-warn)] bg-[var(--sem-warn-bg)] p-3">
@@ -435,7 +535,7 @@ export function InvoiceDispatchDialog({
                 courierName: party?.name,
                 codAmount: courierGoods.toFixed(2),
                 deliveryFee: fee,
-                feeCollection: feeCollection,
+                feeCollection: effectiveFeeCollection,
               }}
               size="sm"
               label="معاينة رسائل واتساب"
@@ -457,6 +557,7 @@ export function InvoiceDispatchDialog({
               !invoice ||
               !candidatesQ.data ||
               !feeValid ||
+              ((effectiveFeeCollection === "SHOP" || effectiveFeeCollection === "COUNTER") && moneyInput(fee).lte(0)) ||
               !partyId ||
               (creditChoiceRequired && collectCreditOnDelivery == null) ||
               !name.trim() ||

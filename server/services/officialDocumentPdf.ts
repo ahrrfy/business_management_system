@@ -22,6 +22,12 @@ import {
 } from "@shared/checkoutCharges";
 import { isDeadInvoiceStatus, invoiceStatusLabel } from "@shared/invoiceStatus";
 import { formatArabicMoneyWords } from "@shared/tafqit";
+import {
+  formatCashContainerLabelAr,
+  formatPaymentMethodLabelAr,
+  summarizeTenderLegs,
+  type TenderBreakdownLeg,
+} from "@shared/tenderBreakdown";
 
 export type OfficialDocumentKind = "INVOICE" | "QUOTATION";
 
@@ -53,6 +59,12 @@ export interface OfficialDocumentPdfData {
    */
   returnedTotal?: string | number | null;
   paymentMode?: string | null;
+  paymentMethod?: string | null;
+  payments?: readonly TenderBreakdownLeg[] | null;
+  deliveryFree?: boolean | null;
+  deliveryWaivedAmount?: string | number | null;
+  heldDeliveryFee?: string | number | null;
+  cashRoundingAdjustment?: string | number | null;
   collectCreditOnDelivery?: boolean | null;
   extraCharges?: InvoiceExtraChargesSummary | null;
   notes?: string | null;
@@ -99,6 +111,16 @@ export interface InvoiceClaimSummary {
   readonly showDeadZeroClaimRow: boolean;
   /** تسمية الشريط الأخضر الكبير: «الإجمالي المستحق» للحيّة/«الإجمالي الأصلي» للميّتة. */
   readonly grandBarLabel: string;
+  /** طريقة الدفع المعرّبة للعرض في ملخص الإجماليات (إن توفرت). */
+  readonly paymentMethodDisplay?: string | null;
+  /** تفصيل أشطر الدفع عند التقسيم أو توفّر مصفوفة دفعات. */
+  readonly paymentLegRows?: ReadonlyArray<{ label: string; value: string }>;
+  /** إفصاح عرض التوصيل المجاني على حساب المكتبة. */
+  readonly freeShippingDisclosure?: string | null;
+  /** قيمة أمانة أجرة التوصيل المقبوضة مع الفاتورة لصالح المندوب. */
+  readonly heldDeliveryFeeAmount?: string | null;
+  /** إجمالي المقبوض من العميل شاملاً أمانة أجرة التوصيل (لمطابقة إشعار البطاقة). */
+  readonly totalCollectedWithDelivery?: string | null;
 }
 
 const HISTORICAL_BANNER_TEXT = "نسخة تاريخية — غير صالحة للمطالبة";
@@ -160,6 +182,11 @@ export function computeInvoiceClaim(data: OfficialDocumentPdfData): InvoiceClaim
       showRedOutstandingRow: false,
       showDeadZeroClaimRow: false,
       grandBarLabel: "الإجمالي",
+      paymentMethodDisplay: null,
+      paymentLegRows: [],
+      freeShippingDisclosure: null,
+      heldDeliveryFeeAmount: null,
+      totalCollectedWithDelivery: null,
     };
   }
 
@@ -177,10 +204,64 @@ export function computeInvoiceClaim(data: OfficialDocumentPdfData): InvoiceClaim
   const extra = resolvePdfExtraChargesTotals(data, dead, claim.toFixed(2));
   const currentClaim = historical
     ? 0
-    : Math.round(new Decimal(extra.combinedRemaining).toNumber());
+    : new Decimal(extra.combinedRemaining).toDecimalPlaces(0, Decimal.ROUND_HALF_UP).toNumber();
   const effectivePaidAmount = extra.hasExtraCharges
     ? (extra.combinedPaid ?? paidRaw)
     : paidRaw;
+
+  const activeLegs = (data.payments ?? []).filter((leg) =>
+    new Decimal(leg.amount ?? 0).gt(0),
+  );
+  const legSummary = activeLegs.length > 0 ? summarizeTenderLegs(activeLegs) : null;
+  const paymentMethodDisplay = !dead
+    ? legSummary && new Decimal(legSummary.grandTotal).gt(0)
+      ? formatPaymentMethodLabelAr(legSummary.effectiveMethod)
+      : data.paymentMethod?.trim()
+        ? formatPaymentMethodLabelAr(data.paymentMethod)
+        : null
+    : null;
+  const paymentLegRows =
+    !dead && activeLegs.length > 0
+      ? activeLegs.map((leg) => {
+          const mUpper = (leg.method ?? "").trim().toUpperCase();
+          if (mUpper === "CASH") {
+            const dest = formatCashContainerLabelAr({
+              cashBucket: leg.cashBucket,
+              shiftId: leg.shiftId,
+              shiftUserName: leg.shiftUserName,
+            });
+            return {
+              label: dest ? `نقدي (${dest})` : "شطر نقدي",
+              value: new Decimal(leg.amount).toFixed(2),
+            };
+          }
+          const cleanRef = leg.reference?.trim();
+          return {
+            label: cleanRef
+              ? `${formatPaymentMethodLabelAr(leg.method)} #${cleanRef}`
+              : `شطر ${formatPaymentMethodLabelAr(leg.method)}`,
+            value: new Decimal(leg.amount).toFixed(2),
+          };
+        })
+      : [];
+
+  const waivedD = new Decimal(data.deliveryWaivedAmount ?? 0);
+  const freeShippingDisclosure =
+    !dead && data.deliveryFree === true
+      ? waivedD.gt(0)
+        ? `مجاني (${money(waivedD.toFixed(2))})`
+        : "مجاني على المكتبة"
+      : null;
+
+  const heldFeeD = !dead
+    ? Decimal.max(0, new Decimal(data.heldDeliveryFee ?? 0))
+    : new Decimal(0);
+  const heldDeliveryFeeAmount = heldFeeD.gt(0) ? heldFeeD.toFixed(2) : null;
+  const effectivePaidD = new Decimal(effectivePaidAmount || "0");
+  const totalCollectedWithDelivery =
+    heldFeeD.gt(0)
+      ? effectivePaidD.plus(heldFeeD).toFixed(2)
+      : null;
 
   return {
     isDead: dead,
@@ -194,6 +275,11 @@ export function computeInvoiceClaim(data: OfficialDocumentPdfData): InvoiceClaim
     showRedOutstandingRow: !historical && currentClaim > 0,
     showDeadZeroClaimRow: historical,
     grandBarLabel: historical ? "الإجمالي الأصلي" : "الإجمالي المستحق",
+    paymentMethodDisplay,
+    paymentLegRows,
+    freeShippingDisclosure,
+    heldDeliveryFeeAmount,
+    totalCollectedWithDelivery,
   };
 }
 
@@ -221,8 +307,17 @@ const CONTENT_W = PAGE_W - MARGIN * 2;
 
 /** مبالغ IQD بلا كسور (الفلوس لا تُتداول) وبفواصل آلاف. */
 function money(value: string | number | null | undefined): string {
-  const n = Number(value ?? 0);
-  return Number.isFinite(n) ? Math.round(n).toLocaleString("en-US") : "0";
+  try {
+    const d = new Decimal(value ?? 0);
+    if (!d.isFinite()) return "0";
+    const intStr = d.toDecimalPlaces(0, Decimal.ROUND_HALF_UP).toFixed(0);
+    const neg = intStr.startsWith("-");
+    const digits = neg ? intStr.slice(1) : intStr;
+    const grouped = digits.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+    return neg ? `-${grouped}` : grouped;
+  } catch {
+    return "0";
+  }
 }
 
 /** كميات — بلا أصفار عشرية زائدة (112.000 ⇒ 112، و1.5 تبقى 1.5) وبفواصل آلاف. */
@@ -577,8 +672,16 @@ export async function generateOfficialDocumentPdf(data: OfficialDocumentPdfData)
   const totals: Array<{ label: string; value: string; color?: Rgb; sign?: string }> = [
     { label: "المجموع الفرعي", value: money(data.subtotal) },
   ];
-  if (Number(data.discountAmount ?? 0) > 0) totals.push({ label: "الخصم", value: money(data.discountAmount), sign: "-" });
-  if (Number(data.taxAmount ?? 0) > 0) totals.push({ label: "الضريبة", value: money(data.taxAmount), sign: "+" });
+  if (new Decimal(data.discountAmount ?? 0).gt(0)) totals.push({ label: "الخصم", value: money(data.discountAmount), sign: "-" });
+  if (new Decimal(data.taxAmount ?? 0).gt(0)) totals.push({ label: "الضريبة", value: money(data.taxAmount), sign: "+" });
+  const cashRoundD = new Decimal(data.cashRoundingAdjustment ?? 0);
+  if (!cashRoundD.isZero()) {
+    totals.push({
+      label: "تقريب نقدي",
+      value: money(cashRoundD.abs().toFixed(2)),
+      sign: cashRoundD.gt(0) ? "+" : "-",
+    });
+  }
   if (data.kind === "INVOICE" && extra.hasExtraCharges) {
     const positiveLines = (data.extraCharges?.lines ?? []).filter((l) =>
       new Decimal(l.amount ?? 0).gt(0),
@@ -608,8 +711,16 @@ export async function generateOfficialDocumentPdf(data: OfficialDocumentPdfData)
   const totalsBoxX = MARGIN;
   const showExtraRefundedRow =
     data.kind === "INVOICE" && new Decimal(extra.extraRefunded).gt(0);
+  const paymentLegRows = claim.paymentLegRows ?? [];
+  const showPaymentMethodRow = Boolean(claim.paymentMethodDisplay);
+  const showFreeShippingRow = Boolean(claim.freeShippingDisclosure);
+  const showHeldFeeRows = Boolean(claim.heldDeliveryFeeAmount);
   const extraLines =
     (claim.showPaidRow ? 1 : 0)
+    + (showPaymentMethodRow ? 1 : 0)
+    + paymentLegRows.length
+    + (showFreeShippingRow ? 1 : 0)
+    + (showHeldFeeRows ? 2 : 0)
     + (claim.showReturnedRow ? 1 : 0)
     + (showExtraRefundedRow ? 1 : 0)
     + (claim.showDeadZeroClaimRow ? 1 : 0);
@@ -658,6 +769,29 @@ export async function generateOfficialDocumentPdf(data: OfficialDocumentPdfData)
     drawNumRight(page, money(claim.paidAmount), totalsBoxX + 104, ty - 16, 10, { bold: true });
     ty -= LINE_H;
   }
+  if (showPaymentMethodRow && claim.paymentMethodDisplay) {
+    drawAr(page, "طريقة الدفع", totalsBoxX + totalsBoxW - 6, ty - 16, 9.5);
+    drawAr(page, fitAr(claim.paymentMethodDisplay, 9, 104), totalsBoxX + 104, ty - 16, 9, { bold: true });
+    ty -= LINE_H;
+  }
+  for (const legRow of paymentLegRows) {
+    drawAr(page, fitAr(legRow.label, 9, 136), totalsBoxX + totalsBoxW - 6, ty - 16, 9);
+    drawNumRight(page, money(legRow.value), totalsBoxX + 104, ty - 16, 9.5, { bold: true });
+    ty -= LINE_H;
+  }
+  if (showFreeShippingRow && claim.freeShippingDisclosure) {
+    drawAr(page, "التوصيل (عرض مجاني)", totalsBoxX + totalsBoxW - 6, ty - 16, 9, { color: GREEN });
+    drawAr(page, fitAr(claim.freeShippingDisclosure, 8.5, 104), totalsBoxX + 104, ty - 16, 8.5, { color: GREEN, bold: true });
+    ty -= LINE_H;
+  }
+  if (showHeldFeeRows && claim.heldDeliveryFeeAmount && claim.totalCollectedWithDelivery) {
+    drawAr(page, fitAr("أمانة أجرة توصيل للمندوب", 9, 136), totalsBoxX + totalsBoxW - 6, ty - 16, 9);
+    drawNumRight(page, `+ ${money(claim.heldDeliveryFeeAmount)}`, totalsBoxX + 104, ty - 16, 9.5, { bold: true });
+    ty -= LINE_H;
+    drawAr(page, fitAr("إجمالي المقبوض شاملاً التوصيل", 9, 138), totalsBoxX + totalsBoxW - 6, ty - 16, 9, { color: GREEN, bold: true });
+    drawNumRight(page, money(claim.totalCollectedWithDelivery), totalsBoxX + 104, ty - 16, 10, { color: GREEN, bold: true });
+    ty -= LINE_H;
+  }
   if (claim.showReturnedRow) {
     drawAr(page, "المرتجَع", totalsBoxX + totalsBoxW - 6, ty - 16, 9.5);
     drawNumRight(page, `- ${money(claim.returnedTotal)}`, totalsBoxX + 104, ty - 16, 10, { bold: true });
@@ -698,7 +832,11 @@ export async function generateOfficialDocumentPdf(data: OfficialDocumentPdfData)
   }
 
   // ── التفقيط ──────────────────────────────────────────────────────────────
-  {
+  const tafqitAmount =
+    data.kind === "INVOICE"
+      ? (claim.isDead ? "0" : extra.combinedCurrentTotal)
+      : extra.combinedTotal;
+  if (!claim.isDead && new Decimal(tafqitAmount).gt(0)) {
     const tafqitH = 24;
     if (y - tafqitH < 90) addPage();
     page.drawRectangle({
@@ -706,10 +844,6 @@ export async function generateOfficialDocumentPdf(data: OfficialDocumentPdfData)
       color: rgb(252 / 255, 252 / 255, 250 / 255),
       borderColor: rgb(201 / 255, 202 / 255, 194 / 255), borderWidth: 0.7, borderDashArray: [3, 2],
     });
-    const tafqitAmount =
-      data.kind === "INVOICE"
-        ? (claim.isDead ? extra.combinedTotal : extra.combinedCurrentTotal)
-        : extra.combinedTotal;
     drawAr(page, `المبلغ كتابةً: ${formatArabicMoneyWords(tafqitAmount)}`, PAGE_W - MARGIN - 12, y - 16, 9.5, { bold: true });
     y -= tafqitH;
   }

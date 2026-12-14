@@ -457,13 +457,16 @@ function QuickCancelInvoiceDialogInner({
       const win = printWinRef.current;
       printWinRef.current = null;
       if (data) {
+        const combinedUnpaidOriginal = round2(
+          D(data.total ?? "0").plus(D(data.extraCharges?.total ?? "0")),
+        ).toFixed(2);
         void printOrderCancellationReceipt(
           {
             documentNumber: data.invoiceNumber,
             orderKind: "INVOICE",
             customerName: data.customerName,
             customerPhone: data.customerPhone,
-            originalTotal: data.total,
+            originalTotal: combinedUnpaidOriginal,
             refundedAmount: "0",
             reason: reason.trim(),
             cashierName: me.data?.name ?? null,

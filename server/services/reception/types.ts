@@ -24,13 +24,25 @@ export interface ReceptionInvoiceQueueInput {
   limit?: number;
 }
 
-export interface CollectOnInvoiceInput {
-  invoiceId: number;
+export interface ReceptionSettlementLegInput {
   amount: string;
   method: ReceptionPayMethod;
+  reference?: string | null;
+  externalPaymentAttemptId?: number | null;
+  externalPaymentDeviceId?: string | null;
+}
+
+export interface CollectOnInvoiceInput {
+  invoiceId: number;
+  amount?: string;
+  method?: ReceptionPayMethod;
+  payments?: ReceptionSettlementLegInput[];
   reference?: string | null;
   /** محاولة SALES_COLLECTION مؤكدة؛ إلزامية لكل قبض غير نقدي مدعوم. */
   externalPaymentAttemptId?: number | null;
   externalPaymentDeviceId?: string | null;
+  allowInTransitCounter?: boolean;
+  includeDeliveryFeeAmount?: string | null;
+  confirmDeliveryNow?: boolean;
   clientRequestId: string;
 }

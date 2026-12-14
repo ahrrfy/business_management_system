@@ -151,7 +151,7 @@ export async function workOrderToCanvas(
     y += 20; solidLine(ctx, y, 2); y += 4;
     ctx.font = "900 32px Cairo, sans-serif"; ctx.textAlign = "center"; y += 40;
     ctx.fillText("أمر شغل — المطبعة", W / 2, y);
-    y += 4; solidLine(ctx, y, 2); y += 28;
+    y += 16; solidLine(ctx, y, 2); y += 28;
 
     const infoRow = (label: string, value: string) => {
       ctx.font = "700 20px Cairo, sans-serif"; ctx.textAlign = "right";

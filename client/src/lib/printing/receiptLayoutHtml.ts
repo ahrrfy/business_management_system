@@ -198,6 +198,25 @@ export function buildBrowserReceiptHtml(d: ReceiptBrowserData): string {
     !moneyInput(d.subtotal).eq(moneyInput(extra.combinedTotal));
   const isCodMode = d.paymentMode === "COD" || d.collectCreditOnDelivery === true;
   const hasActiveDelivery = Boolean(!facts.dead && d.delivery);
+  const tafqitTarget = revised ? extra.combinedCurrentTotal : extra.combinedTotal;
+  const isZeroUpfrontCod =
+    isCodMode &&
+    D(extra.combinedPaid ?? 0).lte(0) &&
+    D(extra.combinedRemaining).gt(0);
+  const effectiveCombinedMethod = isZeroUpfrontCod
+    ? "الدفع عند الاستلام"
+    : extra.combinedPaymentMethod;
+  const heldOrCounterFeeD = !facts.dead
+    ? D(
+        d.heldDeliveryFee ??
+          (d.delivery?.feeCollection === "COUNTER" ? d.delivery.fee : 0) ??
+          0,
+      )
+    : D(0);
+  const totalCollectedWithDeliveryD =
+    heldOrCounterFeeD.gt(0) && D(extra.combinedPaid ?? 0).gt(0)
+      ? D(extra.combinedPaid ?? 0).plus(heldOrCounterFeeD)
+      : null;
 
   const body = `<div class="compact-receipt" style="width:100%;max-width:74mm;margin:0 auto;overflow-wrap:anywhere">
 
@@ -243,21 +262,22 @@ export function buildBrowserReceiptHtml(d: ReceiptBrowserData): string {
       ${D(extra.extraRefunded).gt(0) ? `<tr><td style="border:1px solid #000;padding:1mm 1.5mm;">مسترد الأجور</td><td dir="ltr" style="border:1px solid #000;padding:1mm 1.5mm;">${fmt(extra.extraRefunded)}</td></tr>` : ""}
       ${revised ? `<tr><td style="border:1px solid #000;padding:1mm 1.5mm;">القيمة الحالية للفاتورة</td><td dir="ltr" style="border:1px solid #000;padding:1mm 1.5mm;">${fmt(extra.combinedCurrentTotal)}</td></tr>` : ""}
       <tr style="background:#000;color:#fff;font-weight:900;">
-        <td style="border:1px solid #000;padding: 2.2mm 1.8mm; font-size: 14px;">${revised ? "الإجمالي الأصلي" : "الإجمالي النهائي"}</td>
-        <td style="border:1px solid #000;padding: 2.2mm 1.8mm; font-size: 18.5px; font-weight: 900;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;white-space:nowrap;">${fmt(extra.combinedTotal)} د.ع</td>
+        <td style="border:1px solid #000;padding: 2.2mm 1.8mm; font-size: 14px; line-height: 1.35;">${revised ? "الإجمالي الأصلي" : "الإجمالي النهائي"}</td>
+        <td style="border:1px solid #000;padding: 2.2mm 1.8mm; font-size: 18.5px; font-weight: 900; line-height: 1.35;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;white-space:nowrap;">${fmt(extra.combinedTotal)} د.ع</td>
       </tr>
       ${
-        facts.dead
+        facts.dead || D(tafqitTarget).lte(0)
           ? ""
           : `<tr>
-        <td colspan="2" style="text-align:center;font-weight:900;font-size:10px;padding:1.2mm;border:1px solid #000;">
-          ${formatArabicMoneyWords(revised ? extra.combinedCurrentTotal : extra.combinedTotal)}
+        <td colspan="2" style="text-align:center;font-weight:900;font-size:10px;line-height:1.45;padding:1.6mm 1.2mm;border:1px solid #000;">
+          ${formatArabicMoneyWords(tafqitTarget)}
         </td>
       </tr>`
       }
-      ${extra.combinedPaymentMethod ? `<tr><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">طريقة الدفع</td><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">${formatPaymentMethodPrintHtml(cleanCodArabicHtml(extra.combinedPaymentMethod), esc, { heightPx: 14 })}</td></tr>` : ""}
-      ${extra.combinedPaymentLegs && extra.combinedPaymentLegs.length > 1 ? extra.combinedPaymentLegs.map((leg) => `<tr><td style="font-weight:800;border:1px solid #000;padding:0.8mm 1.5mm;font-size:10.5px;">• ${formatPaymentMethodPrintHtml(`${cleanCodArabicHtml(leg.method)}${leg.reference ? ` (${leg.reference})` : ""}`, esc, { heightPx: 12 })}</td><td style="font-weight:900;border:1px solid #000;padding:0.8mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;font-size:10.5px;">${fmt(leg.amount)}</td></tr>`).join("") : ""}
+      ${effectiveCombinedMethod ? `<tr><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">طريقة الدفع</td><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">${formatPaymentMethodPrintHtml(cleanCodArabicHtml(effectiveCombinedMethod), esc, { heightPx: 14 })}</td></tr>` : ""}
+      ${!isZeroUpfrontCod && extra.combinedPaymentLegs && extra.combinedPaymentLegs.length > 1 ? extra.combinedPaymentLegs.map((leg) => `<tr><td style="font-weight:800;border:1px solid #000;padding:0.8mm 1.5mm;font-size:10.5px;">• ${formatPaymentMethodPrintHtml(`${cleanCodArabicHtml(leg.method)}${leg.reference ? ` (${leg.reference})` : ""}`, esc, { heightPx: 12 })}</td><td style="font-weight:900;border:1px solid #000;padding:0.8mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;font-size:10.5px;">${fmt(leg.amount)}</td></tr>`).join("") : ""}
       ${extra.combinedPaid != null && (d.paid != null || extra.hasExtraCharges) ? `<tr><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">المبلغ المدفوع</td><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(extra.combinedPaid)}</td></tr>` : ""}
+      ${totalCollectedWithDeliveryD ? `<tr><td style="font-weight:900;border:1px solid #000;padding:1.1mm 1.5mm;">إجمالي المقبوض من العميل (شاملاً التوصيل)</td><td style="font-weight:900;border:1px solid #000;padding:1.1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(totalCollectedWithDeliveryD.toFixed(2))} د.ع</td></tr>` : ""}
       ${d.change != null ? `<tr><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">المبلغ المتبقي (الفكة)</td><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(d.change)}</td></tr>` : ""}
       ${moneyInput(d.heldDeposits).gt(0) ? `<tr><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">عربون محتجز</td><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(d.heldDeposits)}</td></tr>` : ""}
       ${D(extra.combinedRemaining).gt(0) ? (isCodMode && hasActiveDelivery ? `<tr><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">متبقي الفاتورة (قبل التوصيل)</td><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(extra.combinedRemaining)} د.ع</td></tr>` : `<tr style="border:2px solid #000;"><td style="font-weight:900;border:1px solid #000;padding:1.2mm 1.5mm;">${isCodMode ? "المطلوب عند الاستلام" : "متبقٍّ (حساب آجل)"}</td><td style="font-weight:900;border:1px solid #000;padding:1.2mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(extra.combinedRemaining)} د.ع</td></tr>`) : ""}

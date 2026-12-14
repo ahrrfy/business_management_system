@@ -17,7 +17,7 @@ import {
   quantityDecimal,
   quantityNumber,
 } from "@shared/quantity";
-import type Decimal from "decimal.js";
+import Decimal from "decimal.js";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { accountingEntries, deliveryConsignments, deliveryParties, inventoryMovements, invoiceItemBundleComponents, invoiceItems, invoices, onlineOrders, productVariants, products, receipts, workOrderMaterials, workOrders } from "../../../drizzle/schema";
 import { extractInsertId } from "../../lib/insertId";
@@ -36,7 +36,14 @@ import {
 } from "../cash/cashAvailability";
 import { withTx } from "../tx";
 import { appendDeliveryEvent, appendDeliveryLedgerEntry, assertConsignmentStatusTransition } from "./lifecycle";
-import { deliveryCustomerRefundIntent, deliveryFeeHeldPayoutIntent, deliveryReturnSaleIntent, type DeliveryReturnSaleKind } from "./posting";
+import {
+  deliveryCustomerRefundIntent,
+  deliveryFeeAccrualIntent,
+  deliveryFeeHeldPayoutIntent,
+  deliveryReturnSaleIntent,
+  type DeliveryReturnSaleKind,
+} from "./posting";
+import { verifiedLedgerFeeDue } from "./fees";
 import type { DeliveryTxActor } from "./types";
 import type { Tx } from "../../db";
 import { assertStandaloneConsignmentTx } from "./shipments";
@@ -281,6 +288,95 @@ export async function refundHeldInvoiceFeeTx(
   return { feeAlreadyPaidToCourier, pendingFeeRefundReceiptId, feeRefunded };
 }
 
+export interface CourierReturnTripFeeOption {
+  earnForCourier: boolean;
+  borneBy?: "SHOP" | "CUSTOMER_HELD";
+}
+
+export async function applyCourierReturnTripFeeOrRefundHeldTx(
+  tx: Tx,
+  cn: typeof deliveryConsignments.$inferSelect,
+  actor: DeliveryTxActor & {
+    clientRequestId?: string | null;
+    returnReason?: string | null;
+    courierReturnTripFee?: CourierReturnTripFeeOption | null;
+  },
+  prelockedReturnShift: { shiftId: number } | null | undefined,
+) {
+  if (actor.courierReturnTripFee?.earnForCourier !== true) {
+    return refundHeldDeliveryFeeForReturnTx(tx, cn, actor, prelockedReturnShift ?? null);
+  }
+  const tripFee = round2(money(cn.deliveryFee ?? "0"));
+  if (tripFee.lte(0) || cn.feeSettledAt != null) {
+    return refundHeldDeliveryFeeForReturnTx(tx, cn, actor, prelockedReturnShift ?? null);
+  }
+  const existingDue = await verifiedLedgerFeeDue(tx, {
+    id: Number(cn.id),
+    partyId: Number(cn.partyId),
+    branchId: Number(cn.branchId),
+  });
+  const borneBy =
+    actor.courierReturnTripFee.borneBy ??
+    (cn.feeCollection === "COUNTER" ? "CUSTOMER_HELD" : "SHOP");
+  const keyTag = actor.clientRequestId ?? `ret-${cn.id}`;
+
+  if (borneBy === "CUSTOMER_HELD" && cn.feeCollection === "COUNTER") {
+    if (existingDue.lte(0)) {
+      await appendDeliveryLedgerEntry(tx, {
+        eventKey: `CN:${cn.id}:FEE_EARNED:RETURN_TRIP:${keyTag}`,
+        partyId: Number(cn.partyId),
+        consignmentId: Number(cn.id),
+        branchId: Number(cn.branchId),
+        entryType: "FEE_EARNED",
+        amount: toDbMoney(tripFee),
+        notes: `استحقاق أجرة مشوار طرد راجع من أمانة العميل — ${cn.consignmentNumber}`,
+        actorUserId: actor.userId,
+      });
+    }
+    return {
+      feeAlreadyPaidToCourier: false,
+      pendingFeeRefundReceiptId: null,
+      feeRefunded: false,
+    };
+  }
+
+  const refundRes = await refundHeldDeliveryFeeForReturnTx(
+    tx,
+    cn,
+    actor,
+    prelockedReturnShift ?? null,
+  );
+  await tx
+    .update(deliveryConsignments)
+    .set({ feeCollection: "SHOP" })
+    .where(eq(deliveryConsignments.id, Number(cn.id)));
+  if (existingDue.lte(0)) {
+    await appendDeliveryLedgerEntry(tx, {
+      eventKey: `CN:${cn.id}:FEE_EARNED:RETURN_TRIP:${keyTag}`,
+      partyId: Number(cn.partyId),
+      consignmentId: Number(cn.id),
+      branchId: Number(cn.branchId),
+      entryType: "FEE_EARNED",
+      amount: toDbMoney(tripFee),
+      notes: `استحقاق أجرة مشوار طرد راجع على المكتبة — ${cn.consignmentNumber}`,
+      actorUserId: actor.userId,
+    });
+    await postEntry(tx, {
+      entryType: "DELIVERY_FEE",
+      postingIntent: deliveryFeeAccrualIntent(tripFee),
+      dedupeKey: `DELIVERY_FEE_ACCRUAL:RETURN_TRIP:${cn.id}:${keyTag}`,
+      branchId: Number(cn.branchId),
+      invoiceId: cn.invoiceId == null ? null : Number(cn.invoiceId),
+      deliveryPartyId: Number(cn.partyId),
+      amount: tripFee,
+      cost: tripFee,
+      profit: tripFee.neg(),
+      notes: `استحقاق أجرة مشوار طرد راجع ${cn.consignmentNumber}`,
+    });
+  }
+  return refundRes;
+}
+
 /** إرجاع إرسالية (البضاعة عادت): عكس SALE + إعادة مخزون + عكس العهدة + رد العربون. مقيَّد بـDISPATCHED (collected==0). */
 export async function returnConsignment(
   consignmentId: number,
@@ -295,6 +391,8 @@ export async function returnConsignment(
     returnReason?: string | null;
     /** مصير أمر الشغل عند إرجاع طرد غير محصّل: إعادته لـ READY أو إلغاؤه نهائياً (الافتراضي CANCEL_FINAL). */
     workOrderDisposition?: "RETURN_TO_READY" | "CANCEL_FINAL" | null;
+    /** TR-02: خيار إثبات استحقاق أجرة المشوار للمندوب عند رفض الزبون للطرد بباب منزله. */
+    courierReturnTripFee?: CourierReturnTripFeeOption | null;
   },
   existingTx?: Tx,
   options: { shipmentMember?: boolean } = {},
@@ -531,7 +629,14 @@ export async function returnConsignment(
 
     if (isReturnToReady) {
       const alreadyReleasedOnDeclaration = cn.returnDeclaredAt != null;
-      const outstanding = round2(money(cn.codAmount).minus(money(cn.collectedAmount)));
+      const outstanding = round2(
+        Decimal.max(
+          0,
+          money(cn.codAmount)
+            .minus(money(cn.collectedAmount))
+            .minus(money(cn.counterSettledAmount ?? "0")),
+        ),
+      );
       if (outstanding.gt(0) && !alreadyReleasedOnDeclaration) {
         const cachedCustody = money(party?.currentBalance ?? "0");
         const legacyCustody =
@@ -568,7 +673,7 @@ export async function returnConsignment(
       }
 
       const { feeAlreadyPaidToCourier, pendingFeeRefundReceiptId, feeRefunded } =
-        await refundHeldDeliveryFeeForReturnTx(tx, cn, actor, prelockedReturnShift);
+        await applyCourierReturnTripFeeOrRefundHeldTx(tx, cn, actor, prelockedReturnShift);
       await reverseAutoOffsetShopDeliveryFeeTx(tx, {
         consignmentId,
         actor,
@@ -1077,7 +1182,14 @@ export async function returnConsignment(
     // ثانٍ يمرّ بلا خطأ ويُحرّر المبلغ **مرّتين**، فيظهر للجهة رصيدٌ دائنٌ وهميّ. الحارسُ
     // صريحٌ هنا لأنّ القاعدة لا تحرسه.
     const alreadyReleasedOnDeclaration = cn.returnDeclaredAt != null;
-    const outstanding = round2(money(cn.codAmount).minus(money(cn.collectedAmount)));
+    const outstanding = round2(
+      Decimal.max(
+        0,
+        money(cn.codAmount)
+          .minus(money(cn.collectedAmount))
+          .minus(money(cn.counterSettledAmount ?? "0")),
+      ),
+    );
     if (outstanding.gt(0) && !alreadyReleasedOnDeclaration) {
       const cachedCustody = money(party?.currentBalance ?? "0");
       const legacyCustody = cn.custodyRecognizedAt == null
@@ -1220,7 +1332,7 @@ export async function returnConsignment(
     //   (٢) صافي الإيصالات يشمل صرف الأجرة برقم الإرسالية أيضاً (تصفيةٌ ذاتية للحالات القديمة).
     // ما دُفع للمندوب فعلاً ثم أراد المالك ردّه للزبون = **مصروفٌ على المكتبة** بسند صرفٍ
     // صريح، لا تحريرٌ ثانٍ لنفس الأمانة. (يُعلَن للواجهة بـ`feeAlreadyPaidToCourier`.)
-    const { feeAlreadyPaidToCourier,pendingFeeRefundReceiptId } = await refundHeldDeliveryFeeForReturnTx(tx, cn, actor, prelockedReturnShift);
+    const { feeAlreadyPaidToCourier,pendingFeeRefundReceiptId } = await applyCourierReturnTripFeeOrRefundHeldTx(tx, cn, actor, prelockedReturnShift);
     await reverseAutoOffsetShopDeliveryFeeTx(tx, {
       consignmentId,
       actor,

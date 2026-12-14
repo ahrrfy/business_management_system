@@ -1,7 +1,14 @@
 import { D } from "@/lib/money";
 import { docBarcode } from "@shared/documentNumber";
+import {
+  resolvePrintedExtraChargesTotals,
+  type InvoiceExtraChargesSummary,
+} from "@shared/checkoutCharges";
 import type { ShippingLabelData } from "./shippingLabel";
-import { invoicePrintAmounts } from "./receiptLayoutInvoiceAmounts";
+import {
+  invoicePrintAmounts,
+  normalizePrintedExtraCharges,
+} from "./receiptLayoutInvoiceAmounts";
 import { invoiceDeliveryCollection } from "@shared/invoiceDeliveryCollection";
 
 export interface InvoiceShippingLabelSource {
@@ -27,6 +34,7 @@ export interface InvoiceShippingLabelSource {
   deliveryWaivedAmount?: string | number | null;
   externalTrackingRef?: string | null;
   qrPayload?: string | null;
+  extraCharges?: InvoiceExtraChargesSummary | null;
   items: Array<{
     productName?: string | null;
     variantName?: string | null;
@@ -35,18 +43,35 @@ export interface InvoiceShippingLabelSource {
   }>;
 }
 
-/** يحوّل حقيقة الفاتورة البديلة إلى ليبل شحن؛ COD هو المتبقي الفعلي لا إجمالي البيع. */
+/** يحوّل حقيقة الفاتورة البديلة إلى ليبل شحن؛ COD هو المتبقي الفعلي (بما فيه الأجور الإضافية غير المسددة) لا إجمالي البيع. */
 export function invoiceToShippingLabel(invoice: InvoiceShippingLabelSource): ShippingLabelData {
-  const facts = invoicePrintAmounts(invoice);
+  const normalizedExtra = normalizePrintedExtraCharges(invoice.extraCharges);
+  const facts = invoicePrintAmounts({ ...invoice, extraCharges: normalizedExtra });
+  const extra = resolvePrintedExtraChargesTotals({
+    goodsTotal: invoice.total,
+    goodsCurrentTotal: facts.currentTotal,
+    goodsPaid: invoice.paidAmount,
+    goodsRemaining: facts.remainingAmount,
+    courierGoodsDue: facts.courierGoodsDue,
+    paymentMode: invoice.paymentMode,
+    collectCreditOnDelivery: invoice.collectCreditOnDelivery,
+    isDead: facts.dead,
+    extraCharges: normalizedExtra,
+  });
+  const effectiveFeeCollection =
+    invoice.deliveryFree && (invoice.courierFeeCollection == null || invoice.courierFeeCollection === "COURIER")
+      ? "SHOP"
+      : invoice.courierFeeCollection;
   const collection = invoiceDeliveryCollection({
-    remainingAmount: facts.remainingAmount,
+    remainingAmount: extra.combinedRemaining,
     paymentMode: invoice.paymentMode,
     collectCreditOnDelivery: invoice.collectCreditOnDelivery,
     status: invoice.status,
     fee: invoice.courierFee,
-    feeCollection: invoice.courierFeeCollection,
+    feeCollection: effectiveFeeCollection,
   });
   const cod = D(collection.atDoorDue);
+  const creditDueD = D(collection.creditDue);
   const origin = typeof window !== "undefined" ? window.location.origin : "";
   return {
     orderNumber: invoice.invoiceNumber,
@@ -56,12 +81,20 @@ export function invoiceToShippingLabel(invoice: InvoiceShippingLabelSource): Shi
     governorate: invoice.deliveryGovernorate ?? null,
     addressText: invoice.deliveryAddress ?? invoice.customerAddress ?? null,
     total: cod.toFixed(2),
-    paymentState: facts.dead ? "CLOSED" : cod.gt(0) ? "COD" : D(collection.creditDue).gt(0) ? "CREDIT" : "PREPAID",
-    ...(D(collection.creditDue).gt(0) ? { creditAmount: collection.creditDue } : {}),
+    paymentState: facts.dead
+      ? "CLOSED"
+      : cod.gt(0)
+        ? "COD"
+        : creditDueD.gt(0)
+          ? "CREDIT"
+          : "PREPAID",
+    ...(creditDueD.gt(0) ? { creditAmount: collection.creditDue } : {}),
     deliveryPartyName: invoice.courierName ?? null,
     externalTrackingRef: invoice.externalTrackingRef ?? null,
-    freeShippingPromo: Boolean(!facts.dead && (invoice.deliveryFree || invoice.courierFeeCollection === "SHOP")),
-    waivedShippingAmount: invoice.deliveryWaivedAmount ?? (invoice.courierFeeCollection === "SHOP" ? invoice.courierFee : null),
+    freeShippingPromo: Boolean(!facts.dead && (invoice.deliveryFree || effectiveFeeCollection === "SHOP")),
+    waivedShippingAmount:
+      invoice.deliveryWaivedAmount ??
+      (effectiveFeeCollection === "SHOP" ? invoice.courierFee : null),
     qrUrl: invoice.qrPayload
       ? (origin ? `${origin}/verify?payload=${encodeURIComponent(invoice.qrPayload)}` : invoice.qrPayload)
       : null,

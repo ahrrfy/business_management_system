@@ -47,6 +47,71 @@ const ordinaryNetLineCostSql = componentRightsRawCostSql(sql`CASE
   )
 END`);
 const netLineCostSql = sql`COALESCE(rp.workOrderCost, ${ordinaryNetLineCostSql})`;
+const lineShopDeliveryCostSql = sql`COALESCE(rp.shopDeliveryCost, 0)`;
+
+function invoiceLineProjectionWithShopDeliverySql(invoiceScope: ReturnType<typeof sql>) {
+  const baseProjection = invoiceLineReportProjectionSql(invoiceScope);
+  const invShopFeeExpr = sql`CASE
+    WHEN EXISTS (
+      SELECT 1 FROM accountingEntries df
+      WHERE df.entryType = 'DELIVERY_FEE' AND df.invoiceId = i_dlv.id
+    ) THEN GREATEST(0, COALESCE((
+      SELECT SUM(df.cost) FROM accountingEntries df
+      WHERE df.entryType = 'DELIVERY_FEE' AND df.invoiceId = i_dlv.id
+    ), 0))
+    ELSE GREATEST(
+      COALESCE((
+        SELECT SUM(dc.deliveryFee) FROM deliveryConsignments dc
+        WHERE dc.invoiceId = i_dlv.id
+          AND dc.consignmentFeeCollection = 'SHOP'
+          AND dc.parcelStatus = 'DELIVERED'
+      ), 0),
+      CASE
+        WHEN COALESCE(i_dlv.deliveryFee, 0) <= 0
+          AND i_dlv.deliveryFree = 1
+          AND i_dlv.invoiceStatus <> 'RETURNED'
+          AND NOT EXISTS (
+            SELECT 1 FROM deliveryConsignments dc2
+            WHERE dc2.invoiceId = i_dlv.id
+              AND dc2.parcelStatus IN ('CANCELLED', 'RETURNED', 'FAILED')
+          )
+        THEN COALESCE(i_dlv.deliveryWaivedAmount, 0)
+        ELSE 0
+      END
+    )
+  END`;
+  return sql`SELECT
+      dlv_w.id,
+      dlv_w.invoiceId,
+      dlv_w.revenue,
+      dlv_w.originalRevenue,
+      dlv_w.workOrderCost,
+      CASE
+        WHEN dlv_w.invShopFee <= 0 THEN 0
+        WHEN dlv_w.invRevTotal > 0 THEN
+          ROUND(dlv_w.invShopFee * dlv_w.invRevCum / dlv_w.invRevTotal, 2)
+          - ROUND(dlv_w.invShopFee * (dlv_w.invRevCum - dlv_w.revenue) / dlv_w.invRevTotal, 2)
+        WHEN dlv_w.invOrigTotal > 0 THEN
+          ROUND(dlv_w.invShopFee * dlv_w.invOrigCum / dlv_w.invOrigTotal, 2)
+          - ROUND(dlv_w.invShopFee * (dlv_w.invOrigCum - dlv_w.originalRevenue) / dlv_w.invOrigTotal, 2)
+        ELSE
+          ROUND(dlv_w.invShopFee * dlv_w.linePos / dlv_w.lineCnt, 2)
+          - ROUND(dlv_w.invShopFee * (dlv_w.linePos - 1) / dlv_w.lineCnt, 2)
+      END AS shopDeliveryCost
+    FROM (
+      SELECT
+        bp.*,
+        (${invShopFeeExpr}) AS invShopFee,
+        ROW_NUMBER() OVER (PARTITION BY bp.invoiceId ORDER BY bp.id) AS linePos,
+        COUNT(*) OVER (PARTITION BY bp.invoiceId) AS lineCnt,
+        SUM(bp.revenue) OVER (PARTITION BY bp.invoiceId) AS invRevTotal,
+        SUM(bp.revenue) OVER (PARTITION BY bp.invoiceId ORDER BY bp.id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS invRevCum,
+        SUM(bp.originalRevenue) OVER (PARTITION BY bp.invoiceId) AS invOrigTotal,
+        SUM(bp.originalRevenue) OVER (PARTITION BY bp.invoiceId ORDER BY bp.id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS invOrigCum
+      FROM (${baseProjection}) bp
+      INNER JOIN invoices i_dlv ON i_dlv.id = bp.invoiceId
+    ) dlv_w`;
+}
 
 export interface SalesAnalyticsFilters {
   from?: string; // YYYY-MM-DD
@@ -92,18 +157,18 @@ export async function getTopProducts(
     orderSql = isAsc ? sql`SUM(${netBaseQuantitySql}) ASC` : sql`SUM(${netBaseQuantitySql}) DESC`;
   } else if (opts.by === "profit") {
     orderSql = isAsc
-      ? sql`(SUM(${netLineRevenueSql}) - SUM(${netLineCostSql})) ASC`
-      : sql`(SUM(${netLineRevenueSql}) - SUM(${netLineCostSql})) DESC`;
+      ? sql`(SUM(${netLineRevenueSql}) - SUM(${netLineCostSql}) - SUM(${lineShopDeliveryCostSql})) ASC`
+      : sql`(SUM(${netLineRevenueSql}) - SUM(${netLineCostSql}) - SUM(${lineShopDeliveryCostSql})) DESC`;
   } else if (opts.by === "margin") {
     orderSql = isAsc
-      ? sql`CASE WHEN SUM(${netLineRevenueSql}) > 0 THEN (SUM(${netLineRevenueSql}) - SUM(${netLineCostSql})) / SUM(${netLineRevenueSql}) ELSE -999999 END ASC`
-      : sql`CASE WHEN SUM(${netLineRevenueSql}) > 0 THEN (SUM(${netLineRevenueSql}) - SUM(${netLineCostSql})) / SUM(${netLineRevenueSql}) ELSE -999999 END DESC`;
+      ? sql`CASE WHEN SUM(${netLineRevenueSql}) > 0 THEN (SUM(${netLineRevenueSql}) - SUM(${netLineCostSql}) - SUM(${lineShopDeliveryCostSql})) / SUM(${netLineRevenueSql}) ELSE -999999 END ASC`
+      : sql`CASE WHEN SUM(${netLineRevenueSql}) > 0 THEN (SUM(${netLineRevenueSql}) - SUM(${netLineCostSql}) - SUM(${lineShopDeliveryCostSql})) / SUM(${netLineRevenueSql}) ELSE -999999 END DESC`;
   }
   const fromFilter = opts.from ? sql`AND i.invoiceDate >= ${utcDayStart(opts.from)}` : sql``;
   const toFilter = opts.to ? sql`AND i.invoiceDate < ${utcNextDayStart(opts.to)}` : sql``;
   const branchFilter = opts.branchId ? sql`AND i.branchId = ${opts.branchId}` : sql``;
   const where = sql`i.invoiceStatus NOT IN ${VOIDED_STATUS_SQL} ${fromFilter} ${toFilter} ${branchFilter}`;
-  const projection = invoiceLineReportProjectionSql(where);
+  const projection = invoiceLineProjectionWithShopDeliverySql(where);
   const productIdExpr = sql`COALESCE(p.id, 0)`;
   const productNameExpr = sql`COALESCE(p.name, ii.itemNameSnapshot, 'أمر شغل مخصص')`;
   const categoryNameExpr = sql`CASE WHEN p.id IS NULL THEN 'أوامر شغل وخدمات مخصصة' ELSE c.name END`;
@@ -121,7 +186,7 @@ export async function getTopProducts(
       CAST(COALESCE(SUM(${netLineRevenueSql}), 0) AS CHAR) AS revenue,
       CAST(COALESCE(SUM(${netLineCostSql}), 0) AS CHAR) AS cost,
       CAST(COALESCE(
-        SUM(${netLineRevenueSql}) - SUM(${netLineCostSql}),
+        SUM(${netLineRevenueSql}) - SUM(${netLineCostSql}) - SUM(${lineShopDeliveryCostSql}),
       0) AS CHAR) AS profit,
       COUNT(DISTINCT ii.invoiceId) AS invoicesCount
     FROM invoiceItems ii
@@ -134,7 +199,7 @@ export async function getTopProducts(
     GROUP BY ${productIdExpr}, ${productNameExpr}, ${categoryNameExpr}
     -- المرتجع الكامل التالف: qty/revenue = 0 لكن COGS باقٍ، فيجب أن يظهر كخسارة.
     -- المرتجع الكامل المعاد للمخزون صفر الأثر اقتصادياً، فلا يزاحم المبيعات في ترتيب «الأكثر».
-    HAVING SUM(${netBaseQuantitySql}) > 0 OR SUM(${netLineCostSql}) > 0
+    HAVING SUM(${netBaseQuantitySql}) > 0 OR SUM(${netLineCostSql}) > 0 OR SUM(${lineShopDeliveryCostSql}) > 0
     ORDER BY ${orderSql}
     LIMIT ${limit}
   `);
@@ -251,7 +316,7 @@ export async function getProfitByCategory(opts: SalesAnalyticsFilters = {}): Pro
   const toFilter = opts.to ? sql`AND i.invoiceDate < ${utcNextDayStart(opts.to)}` : sql``;
   const branchFilter = opts.branchId ? sql`AND i.branchId = ${opts.branchId}` : sql``;
   const where = sql`i.invoiceStatus NOT IN ${VOIDED_STATUS_SQL} ${fromFilter} ${toFilter} ${branchFilter}`;
-  const projection = invoiceLineReportProjectionSql(where);
+  const projection = invoiceLineProjectionWithShopDeliverySql(where);
   const categoryNameExpr = sql`CASE WHEN p.id IS NULL THEN 'أوامر شغل وخدمات مخصصة' ELSE COALESCE(c.name, 'بلا فئة') END`;
 
   const rows = await db.execute(sql`
@@ -263,7 +328,7 @@ export async function getProfitByCategory(opts: SalesAnalyticsFilters = {}): Pro
       CAST(COALESCE(SUM(${netLineRevenueSql}), 0) AS CHAR) AS revenue,
       CAST(COALESCE(SUM(${netLineCostSql}), 0) AS CHAR) AS cost,
       CAST(COALESCE(
-        SUM(${netLineRevenueSql}) - SUM(${netLineCostSql}),
+        SUM(${netLineRevenueSql}) - SUM(${netLineCostSql}) - SUM(${lineShopDeliveryCostSql}),
       0) AS CHAR) AS profit,
       COUNT(*) AS itemsCount
     FROM invoiceItems ii

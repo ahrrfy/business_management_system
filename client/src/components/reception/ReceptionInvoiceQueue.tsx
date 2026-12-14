@@ -1,7 +1,6 @@
 // ورشة فواتير محطة خدمة الزبائن — ش١ (docs/reception-cashier-system-design-2026-08-05.md §٨.٥).
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import {
-  Banknote,
   FileText,
   FileWarning,
   HandCoins,
@@ -17,14 +16,12 @@ import { Input } from "@/components/ui/input";
 import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
 import { resolveOrderLookupBarcode } from "@/lib/scanRouter";
 import { Label } from "@/components/ui/label";
-import { CardBrandLogos } from "@/components/ui/CardBrandLogos";
-import { MoneyInput } from "@/components/form/MoneyInput";
-import { PaymentReferenceField } from "@/components/pos/PaymentReferenceField";
 import { EmptyState } from "@/components/EmptyState";
 import { ErrorState } from "@/components/PageState";
 import type { DispatchParty } from "@/components/delivery/DispatchDialog";
 import { InvoiceDispatchDialog } from "@/components/delivery/InvoiceDispatchDialog";
 import { InvoiceDetailDrawer } from "@/components/invoice/InvoiceDetailDrawer";
+import { QuickSalesPaymentDialog } from "@/components/invoice/QuickSalesPaymentDialog";
 import { SalesReturnDrawer } from "@/components/invoice/SalesReturnDrawer";
 import { QuickCancelInvoiceDialog } from "@/components/invoice/QuickCancelInvoiceDialog";
 import ReverseDeliveryRequestDialog from "@/components/workOrders/ReverseDeliveryRequestDialog";
@@ -38,16 +35,13 @@ import { receptionInvoiceActions, receptionOperationAllowed } from "@/lib/recept
 import { hasPendingFirstInvoicePrint } from "@/lib/printing/invoicePrintAttempt";
 import { invoiceDetailPrintData } from "@/lib/printing/invoiceDetailPrintData";
 import { printInvoiceA4 } from "@/lib/printing/printTemplates";
-import { preopenDocumentWindow } from "@/lib/printing/print";
 import { reservePrintWindow, releaseReservedPrintWindow } from "@/lib/printing/brand";
-import { printInvoicePaymentReceipt } from "@/lib/printing/cashierLifecycleReceipts";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
 import { fmtDateTime } from "@/lib/date";
-import { isPosPaymentMethodEnabled, posPaymentRejectionMessage } from "@shared/posPaymentPolicy";
-import { INBOUND_TELECOM_DISABLED_MESSAGE } from "@shared/inboundPaymentPolicy";
+import { isPosPaymentMethodEnabled } from "@shared/posPaymentPolicy";
 import { invoiceStatusLabel, invoiceStatusBadgeVariant } from "@shared/invoiceStatus";
-import { getDeviceCode } from "@/lib/offline/outbox";
+import { CardBrandLogos } from "@/components/ui/CardBrandLogos";
 
 type QueueOut = RouterOutputs["reception"]["invoiceQueue"];
 type Row = QueueOut["rows"][number];
@@ -212,13 +206,27 @@ export function ReceptionInvoiceQueue({
         <button type="button" className={chip(payChip === "PAID")} onClick={() => { setPayChip((p) => (p === "PAID" ? "ALL" : "PAID")); resetPaging(); }}>
           مسدّدة
         </button>
-        <button type="button" className={chip(payChip === "CASH")} onClick={() => { setPayChip((p) => (p === "CASH" ? "ALL" : "CASH")); resetPaging(); }}>
-          <span>نقدي</span>
-        </button>
-        <button type="button" className={chip(payChip === "CARD")} onClick={() => { setPayChip((p) => (p === "CARD" ? "ALL" : "CARD")); resetPaging(); }}>
-          <CardBrandLogos size="xs" />
-          <span>بالبطاقة</span>
-        </button>
+        {(
+          [
+            { v: "CASH", label: "نقدي" },
+            { v: "CARD", label: "بالبطاقة" },
+          ] as const
+        ).map((p) => (
+          <button
+            key={p.v}
+            type="button"
+            disabled={!isPosPaymentMethodEnabled(p.v)}
+            className={chip(payChip === p.v)}
+            onClick={() => {
+              if (!isPosPaymentMethodEnabled(p.v)) return;
+              setPayChip((prev) => (prev === p.v ? "ALL" : p.v));
+              resetPaging();
+            }}
+          >
+            {p.v === "CARD" && <CardBrandLogos size="xs" />}
+            <span>{p.label}</span>
+          </button>
+        ))}
         <UnifiedSearchInput
           barcode={true}
           debounceMs={0}
@@ -331,7 +339,7 @@ export function ReceptionInvoiceQueue({
                     </td>
                     <td className="px-2 py-2">
                       <div className="flex flex-wrap items-center justify-center gap-1">
-                        {actions.canCollect && remaining > 0 && row.consignmentStatus !== "DISPATCHED" && row.consignmentStatus !== "PARTIAL" && (
+                        {actions.canCollect && remaining > 0 && (
                           <Button size="sm" className="h-7 px-2 text-[10px]" onClick={() => setCollectTarget(row)}>
                             <HandCoins aria-hidden className="size-3 me-1" />
                             تسديد
@@ -437,15 +445,26 @@ export function ReceptionInvoiceQueue({
         )}
       </div>
 
+      {/* تحصيل فواتير الاستقبال يفوّض بالكامل إلى QuickSalesPaymentDialog الموحّد (stationChannel="RECEPTION")
+          الذي ينفّذ إثبات PaymentReferenceField على channel: "SALES_COLLECTION" عبر راوتر المحطة ويمرّر:
+          externalPaymentAttemptId: externalAttempt?.attemptId ?? undefined
+          externalPaymentDeviceId: externalAttempt?.deviceId ?? undefined */}
       {collectTarget && actions.canCollect && (
-        <CollectPaymentDialog
-          row={collectTarget}
-          remaining={remainingOf(collectTarget)}
+        <QuickSalesPaymentDialog
+          open
+          stationChannel="RECEPTION"
           branchId={branchId}
-          currentShiftId={currentShiftId}
           branchName={branchName}
+          invoiceId={Number(collectTarget.id)}
+          invoiceNumber={collectTarget.invoiceNumber}
+          customerName={collectTarget.customerName ?? collectTarget.contactName ?? null}
+          customerPhone={collectTarget.customerPhone ?? collectTarget.contactPhone ?? null}
+          remainingAmount={round2(D(remainingOf(collectTarget))).toFixed(2)}
+          totalAmount={String(collectTarget.total)}
+          paidAmount={String(collectTarget.paidAmount ?? "0")}
+          consignmentStatus={collectTarget.consignmentStatus ?? null}
           onClose={() => setCollectTarget(null)}
-          onDone={() => {
+          onSuccess={() => {
             setCollectTarget(null);
             resetPaging();
             void utils.reception.invoiceQueue.invalidate();
@@ -517,267 +536,6 @@ export function ReceptionInvoiceQueue({
         </div>
       )}
     </section>
-  );
-}
-
-function CollectPaymentDialog({
-  row,
-  remaining,
-  branchId,
-  currentShiftId,
-  branchName,
-  onClose,
-  onDone,
-}: {
-  row: Row;
-  remaining: number;
-  branchId: number;
-  currentShiftId: number | null;
-  branchName: string;
-  onClose: () => void;
-  onDone: () => void;
-}) {
-  const me = trpc.auth.me.useQuery();
-  const actions = receptionInvoiceActions(me.data);
-  const [amount, setAmount] = useState(String(remaining));
-  const [method, setMethod] = useState<"CASH" | "CARD" | "TRANSFER" | "WALLET" | "TELECOM">("CASH");
-  const [reference, setReference] = useState("");
-  const [telecomConfirmed, setTelecomConfirmed] = useState(false);
-  const [clientRequestId] = useState(() => crypto.randomUUID());
-
-  const [externalAttempt, setExternalAttempt] = useState<{
-    attemptId: number | null;
-    requestId: string;
-    deviceId: string;
-    fingerprint: string;
-    confirmed: boolean;
-  } | null>(null);
-
-  const payWinRef = useRef<Window | null>(null);
-  const collect = trpc.reception.collectOnInvoice.useMutation({
-    onSuccess: (r) => {
-      const win = payWinRef.current;
-      payWinRef.current = null;
-      notify.ok(
-        `سُدِّدت دفعة على ${row.invoiceNumber}`,
-        "notice" in r && r.notice
-          ? r.notice
-          : method === "CASH" && r.collectedIntoShiftId
-            ? `دخل المبلغ درج ورديتك #${r.collectedIntoShiftId}`
-            : r.collectedIntoShiftId
-              ? `سُجِّلت على ورديتك #${r.collectedIntoShiftId} — لا تدخل درج النقد`
-              : undefined,
-      );
-      const paidNow = round2(D(amount || "0")).toFixed(2);
-      const remAfter = round2(D(remaining).minus(D(paidNow)));
-      void printInvoicePaymentReceipt(
-        {
-          invoiceNumber: row.invoiceNumber,
-          customerName: row.customerName ?? row.contactName ?? null,
-          customerPhone: row.customerPhone ?? row.contactPhone ?? null,
-          invoiceTotal: row.total,
-          paidBefore: D(row.paidAmount ?? 0).toFixed(2),
-          amountPaid: paidNow,
-          remainingAfter: (remAfter.gt(0) ? remAfter : D(0)).toFixed(2),
-          paymentMethod: method,
-          reference: method !== "CASH" ? reference.trim() || null : null,
-          branchName,
-          cashierName: me.data?.name ?? null,
-        },
-        win ? { into: win } : undefined,
-      );
-      onDone();
-    },
-    onError: (e) => {
-      try { payWinRef.current?.close(); } catch { /* noop */ }
-      payWinRef.current = null;
-      notify.err(e);
-    },
-  });
-
-  const initiateExternal = trpc.sales.initiateExternalPayment.useMutation();
-  const confirmExternal = trpc.sales.confirmExternalPayment.useMutation();
-
-  const needRef = method !== "CASH";
-  const normalizedAmount = round2(D(amount || "0")).toFixed(2);
-  const externalFingerprint = `SALES_COLLECTION|${branchId}|${method}|${normalizedAmount}|${reference.trim()}`;
-  const externalConfirmed =
-    method === "CASH" ||
-    (externalAttempt?.confirmed === true && externalAttempt.fingerprint === externalFingerprint);
-
-  async function confirmReceptionExternalPayment() {
-    if (!actions.canCollect || !actions.canConfirmExternalPayment) return;
-    const normalizedReference = reference.trim();
-    if (!normalizedReference || !D(amount || "0").gt(0) || method === "CASH" || method === "TELECOM") return;
-    try {
-      const prior = externalAttempt?.fingerprint === externalFingerprint ? externalAttempt : null;
-      const deviceId = prior?.deviceId ?? (await getDeviceCode());
-      const requestId = prior?.requestId ?? crypto.randomUUID();
-      let attemptId = prior?.attemptId ?? null;
-      if (attemptId == null) {
-        const initiated = await initiateExternal.mutateAsync({
-          branchId,
-          channel: "SALES_COLLECTION",
-          method,
-          amount: normalizedAmount,
-          reference: normalizedReference,
-          requestId,
-          deviceId,
-        });
-        attemptId = initiated.attemptId;
-        setExternalAttempt({ attemptId, requestId, deviceId, fingerprint: externalFingerprint, confirmed: false });
-      }
-      await confirmExternal.mutateAsync({ branchId, channel: "SALES_COLLECTION", attemptId, deviceId });
-      setExternalAttempt({ attemptId, requestId, deviceId, fingerprint: externalFingerprint, confirmed: true });
-      notify.ok("تأكّد الدفع الخارجي", `ثُبّت المرجع ${normalizedReference}`);
-    } catch (error) {
-      notify.err(error, "تعذّر تأكيد الدفع الخارجي");
-    }
-  }
-
-  return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4" dir="rtl" onClick={onClose}>
-      <div className="w-full max-w-sm space-y-3 rounded-2xl bg-card p-4 shadow-2xl" onClick={(e) => e.stopPropagation()}>
-        <h3 className="text-sm font-extrabold">تسديد دفعة — {row.invoiceNumber}</h3>
-        <div className="flex items-center justify-between rounded-lg border bg-muted/40 px-3 py-2 text-xs">
-          <span className="text-muted-foreground">المتبقّي على الفاتورة</span>
-          <span className="font-extrabold tabular-nums" dir="ltr">{fmt(remaining)} د.ع</span>
-        </div>
-        <div className="space-y-1">
-          <Label className="text-[11px]">المبلغ المقبوض</Label>
-          <MoneyInput value={amount} onChange={setAmount} ariaLabel="مبلغ الدفعة" className="h-10 text-sm font-bold" />
-        </div>
-        <div className="grid grid-cols-2 gap-2">
-          {(
-            [
-              { v: "CASH", label: "نقدي" },
-              { v: "CARD", label: "بطاقة" },
-            ] as const
-          ).map((p) => {
-            const active = method === p.v;
-            const isCash = p.v === "CASH";
-            return (
-              <button
-                key={p.v}
-                type="button"
-                onClick={() => {
-                  if (!isPosPaymentMethodEnabled(p.v)) return;
-                  setMethod(p.v);
-                  setReference("");
-                  setExternalAttempt(null);
-                  setTelecomConfirmed(false);
-                }}
-                disabled={!isPosPaymentMethodEnabled(p.v)}
-                title={isPosPaymentMethodEnabled(p.v) ? p.label : posPaymentRejectionMessage(p.v)}
-                className={cn(
-                  "min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-lg border-2 px-3 text-xs font-black transition-all",
-                  !isPosPaymentMethodEnabled(p.v)
-                    ? "cursor-not-allowed bg-muted/40 text-muted-foreground/45"
-                    : isCash
-                      ? active
-                        ? "border-[var(--pos-cash)] bg-[var(--pos-cash)] text-white shadow-sm"
-                        : "border-[var(--pos-cash)]/45 bg-[var(--pos-cash-soft)] text-[var(--pos-cash)]"
-                      : active
-                        ? "border-[var(--pos-card-pay)] bg-[var(--pos-card-pay)] text-white shadow-sm"
-                        : "border-[var(--pos-card-pay)]/45 bg-[var(--pos-card-pay-soft)] text-[var(--pos-card-pay)]",
-                )}
-              >
-                {p.v === "CARD" && <CardBrandLogos size="xs" pill={active} />}
-                <span>{p.label}</span>
-              </button>
-            );
-          })}
-        </div>
-        {needRef && method !== "TELECOM" && (
-          <PaymentReferenceField
-            value={reference}
-            onChange={(value) => {
-              setReference(value);
-              setExternalAttempt(null);
-            }}
-            method={method}
-            confirmed={externalConfirmed}
-            confirming={initiateExternal.isPending || confirmExternal.isPending}
-            onConfirm={confirmReceptionExternalPayment}
-            inputId="reception-invoice-pay-reference"
-            colors={{
-              border: "var(--border)",
-              muted: "var(--muted)",
-              mutedFg: "var(--muted-foreground)",
-              fg: "var(--foreground)",
-              amber: "var(--sem-warn)",
-              success: "var(--sem-pos)",
-            }}
-          />
-        )}
-        {method === "TELECOM" && (
-          <Input
-            value={reference}
-            onChange={(e) => { setReference(e.target.value); setTelecomConfirmed(false); }}
-            placeholder="أرقام كارت شحن زين (الكود)"
-            className="h-9 text-xs"
-            dir="ltr"
-          />
-        )}
-        {method === "TELECOM" && (
-          <label className="flex items-start gap-2 rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-2.5 py-1.5 text-[11px] font-bold text-[var(--sem-warn)]">
-            <input
-              type="checkbox"
-              checked={telecomConfirmed}
-              onChange={(e) => setTelecomConfirmed(e.target.checked)}
-              className="mt-0.5"
-            />
-            <span>تحقّقتُ أنّ الرصيد وصل فعلاً</span>
-          </label>
-        )}
-        <p className="rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-2.5 py-1.5 text-[11px] font-bold text-[var(--sem-warn)]">
-          <Banknote aria-hidden className="me-1 inline size-3.5" />
-          {method === "CASH" ? (
-            <>
-              سيدخل المبلغ <span className="underline">درجك أنت</span>
-              {currentShiftId ? ` — وردية #${currentShiftId}` : " (لا وردية مفتوحة — النقدي سيُرفض)"}{" "}
-              · {branchName}
-            </>
-          ) : (
-            <>
-              يُسجَّل على ورديتك{currentShiftId ? ` #${currentShiftId}` : ""} · {branchName}
-            </>
-          )}
-        </p>
-        <div className="flex gap-2">
-          <Button variant="outline" className="flex-1" onClick={onClose}>إلغاء</Button>
-          <Button
-            className="flex-1"
-            disabled={
-              !actions.canCollect ||
-              collect.isPending ||
-              D(amount || 0).lte(0) ||
-              (needRef && !reference.trim()) ||
-              !externalConfirmed ||
-              (method === "TELECOM" && !telecomConfirmed)
-            }
-            onClick={() => {
-              payWinRef.current = preopenDocumentWindow();
-              collect.mutate({
-                invoiceId: Number(row.id),
-                amount: round2(D(amount)).toFixed(2),
-                method,
-                reference: needRef ? reference.trim() : undefined,
-                ...(method === "CASH"
-                  ? {}
-                  : {
-                      externalPaymentAttemptId: externalAttempt?.attemptId ?? undefined,
-                      externalPaymentDeviceId: externalAttempt?.deviceId ?? undefined,
-                    }),
-                clientRequestId,
-              });
-            }}
-          >
-            {collect.isPending ? "جارٍ التسديد…" : "تأكيد التسديد"}
-          </Button>
-        </div>
-      </div>
-    </div>
   );
 }
 

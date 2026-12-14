@@ -14,6 +14,7 @@ import { AppSelect } from "@/components/ui/AppSelect";
 import { Input } from "@/components/ui/input";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { IntlPhoneInput } from "@/components/form/IntlPhoneInput";
+import { D } from "@/lib/money";
 import { trpc } from "@/lib/trpc";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { deliveryDriverOptions, requiresDeliveryDriver } from "@/components/delivery/driverOptions";
@@ -91,7 +92,29 @@ export function DeliveryModeFields({ branchId, draft, onChange, suggestedPartyId
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [partiesQ.data, draft.partyId, draft.partyType, draft.driverRequired, draft.assignedUserId, branchId]);
 
-  const issues = disabled ? [] : validateDeliveryDraft(draft);
+  // PF-08: عند التوصيل على حساب المكتبة (SHOP) لا نثبّت fee="0"؛ نعتمد أجرة الجهة الافتراضية أو نتركها فارغة قبل اختيار الجهة.
+  useEffect(() => {
+    if (draft.feeCollection !== "SHOP" || D(draft.fee || 0).gt(0)) return;
+    const partyDef = selectedParty?.defaultFee ? String(selectedParty.defaultFee) : "";
+    if (partyDef && D(partyDef).gt(0)) {
+      onChange({ ...draft, fee: partyDef, feeManual: false });
+      return;
+    }
+    if (draft.partyId == null && quoteQ.data?.fee != null && D(String(quoteQ.data.fee)).gt(0)) {
+      onChange({ ...draft, fee: String(quoteQ.data.fee), feeManual: false });
+      return;
+    }
+    if (draft.fee.trim() !== "") {
+      onChange({ ...draft, fee: "", feeManual: false });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draft.feeCollection, draft.fee, draft.partyId, selectedParty?.defaultFee, quoteQ.data?.fee]);
+
+  const issues = disabled
+    ? []
+    : validateDeliveryDraft(draft).filter(
+        (issue) => !(issue === "NO_PARTY" && draft.feeCollection === "COUNTER"),
+      );
 
   return (
     <section className="space-y-2 rounded-lg border bg-card p-2" aria-label="بيانات التوصيل">
@@ -128,7 +151,7 @@ export function DeliveryModeFields({ branchId, draft, onChange, suggestedPartyId
         </p>
       )}
 
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <div>
           <label className={LABEL} htmlFor="pos-delivery-governorate">المحافظة</label>
           <AppSelect
@@ -146,7 +169,9 @@ export function DeliveryModeFields({ branchId, draft, onChange, suggestedPartyId
           </AppSelect>
         </div>
         <div>
-          <label className={LABEL} htmlFor="pos-delivery-party">جهة التوصيل</label>
+          <label className={LABEL} htmlFor="pos-delivery-party">
+            {draft.feeCollection === "COUNTER" ? "جهة التوصيل (اختياري قبل الإسناد)" : "جهة التوصيل"}
+          </label>
           <AppSelect
             id="pos-delivery-party"
             value={draft.partyId != null ? String(draft.partyId) : ""}
@@ -155,14 +180,20 @@ export function DeliveryModeFields({ branchId, draft, onChange, suggestedPartyId
             className="h-9 text-xs"
             disabled={disabled}
           >
-            <option value="">{partiesQ.isLoading ? ACTION_LABELS.loading : "اختر مندوباً أو شركة"}</option>
+            <option value="">
+              {partiesQ.isLoading
+                ? ACTION_LABELS.loading
+                : draft.feeCollection === "COUNTER"
+                  ? "غير محددة بعد — تُسنَد لاحقاً"
+                  : "اختر مندوباً أو شركة"}
+            </option>
             {parties.map((p) => (
               <option key={p.id} value={String(p.id)}>
                 {p.name}{p.id === suggestedPartyId ? " — مقترَحة للمنطقة" : ""}
               </option>
             ))}
           </AppSelect>
-          {!partiesQ.isLoading && !disabled && parties.length === 0 && (
+          {!partiesQ.isLoading && !disabled && parties.length === 0 && draft.feeCollection !== "COUNTER" && (
             <p className="mt-1 text-[10px] font-bold text-[var(--sem-warn)]">
               لا جهات توصيل نشطة — <Link href="/delivery?tab=parties" className="underline">أضِف مندوباً أو شركة</Link> أوّلاً.
             </p>
@@ -211,7 +242,7 @@ export function DeliveryModeFields({ branchId, draft, onChange, suggestedPartyId
         </p>
       )}
 
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <div>
           <label className={LABEL} htmlFor="pos-delivery-fee">أجرة التوصيل (د.ع)</label>
           <MoneyInput
@@ -230,14 +261,28 @@ export function DeliveryModeFields({ branchId, draft, onChange, suggestedPartyId
           <AppSelect
             id="pos-delivery-fee-collection"
             value={draft.feeCollection}
-            onValueChange={(v) =>
+            onValueChange={(v) => {
+              const nextCollection = v as DeliveryFeeCollection;
+              const partyDef = selectedParty?.defaultFee ? String(selectedParty.defaultFee) : "";
+              const quoteFee = quoteQ.data?.fee != null ? String(quoteQ.data.fee) : "";
+              const nextFee =
+                (nextCollection === "SHOP" || nextCollection === "COUNTER") && !D(draft.fee || 0).gt(0)
+                  ? partyDef && D(partyDef).gt(0)
+                    ? partyDef
+                    : quoteFee && D(quoteFee).gt(0)
+                      ? quoteFee
+                      : ""
+                  : nextCollection === "SHOP" && !D(draft.fee || 0).gt(0)
+                    ? ""
+                    : draft.fee;
               onChange({
                 ...draft,
-                feeCollection: v as DeliveryFeeCollection,
+                fee: nextFee,
+                feeCollection: nextCollection,
                 autoFreeShippingOwned: false,
                 autoFreeShippingPrevCollection: undefined,
-              })
-            }
+              });
+            }}
             aria-label="من يقبض أجرة التوصيل"
             className="h-9 text-xs"
             disabled={disabled}
@@ -250,7 +295,7 @@ export function DeliveryModeFields({ branchId, draft, onChange, suggestedPartyId
       </div>
       <p className="text-[10px] text-muted-foreground">{DELIVERY_FEE_COLLECTION_HINT_AR[draft.feeCollection]}</p>
 
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <div>
           <label className={LABEL} htmlFor="pos-delivery-recipient-name">اسم المستلم</label>
           <Input

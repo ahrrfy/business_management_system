@@ -90,6 +90,8 @@ export interface ReceiptBrowserData {
   shiftId?: number | null;
   /** G3: مجموع العرابين المحتجزة على أوامر شغلٍ مرتبطة بهذه الفاتورة. */
   heldDeposits?: string | number | null;
+  /** أمانة أجرة توصيل مقبوضة مع الفاتورة (لإظهار سطر مطابقة إجمالي المقبوض شاملاً التوصيل). */
+  heldDeliveryFee?: string | number | null;
   /** قسيمة عودة تلقائية (Bounce-Back Coupon) تُطبع بأسفل الإيصال الحراري */
   bounceBackCoupon?: {
     code: string;

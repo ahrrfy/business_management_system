@@ -4,6 +4,7 @@ import { isSellableStockUsage } from "@shared/stockUsage";
 import { and, asc, desc, eq, gte, inArray, like, lt, or, sql } from "drizzle-orm";
 import {
   customers,
+  externalPaymentAttempts,
   invoices,
   receipts,
   productUnits,
@@ -49,6 +50,8 @@ import { assertInboundPaymentMethodEnabled } from "./inboundPaymentPolicy";
 import {
   assertExternalPaymentReplay,
   consumeConfirmedExternalPaymentAttemptTx,
+  consumeExternalReceiptAllocationsTx,
+  lockConfirmedExternalPaymentAttempt,
 } from "./posExternalPayment";
 
 export type QuotationPaymentMethod =
@@ -613,23 +616,37 @@ export async function setQuotationStatus(quotationId: number, status: QuoteStatu
   });
 }
 
+export interface QuotationPaymentLegInput {
+  amount: string;
+  method: PaymentMethod;
+  reference?: string | null;
+  externalPaymentAttemptId?: number | null;
+  externalPaymentDeviceId?: string | null;
+}
+
 export interface ConvertQuotationInput {
   quotationId: number;
-  payment?: { amount: string; method: PaymentMethod; reference?: string | null;
-    externalPaymentAttemptId?: number | null;
-    externalPaymentDeviceId?: string | null;
-  } | null;
+  payment?: QuotationPaymentLegInput | null;
+  payments?: QuotationPaymentLegInput[] | null;
 }
 
 /** يحوّل عرض السعر إلى فاتورة فعلية (بيع كامل: مخزون + دفتر) مرة واحدة فقط. */
 export async function convertQuotation(input: ConvertQuotationInput, actor: Actor & { role?: string },
 ) {
-  if (input.payment) {
-    assertInboundPaymentMethodEnabled(input.payment.method);
-    if (input.payment.method === "CASH") {
+  const multiLegs =
+    input.payments && input.payments.length > 0 ? input.payments : null;
+  const rawLegs: QuotationPaymentLegInput[] = multiLegs
+    ? multiLegs
+    : input.payment
+      ? [input.payment]
+      : [];
+  const seenAttemptIds = new Set<number>();
+  for (const leg of rawLegs) {
+    assertInboundPaymentMethodEnabled(leg.method);
+    if (leg.method === "CASH") {
       if (
-        input.payment.externalPaymentAttemptId != null ||
-        input.payment.externalPaymentDeviceId?.trim()
+        leg.externalPaymentAttemptId != null ||
+        leg.externalPaymentDeviceId?.trim()
       ) {
         throw new TRPCError({
           code: "BAD_REQUEST",
@@ -640,8 +657,9 @@ export async function convertQuotation(input: ConvertQuotationInput, actor: Acto
           }),
         });
       }
-    } else if (!input.payment.externalPaymentAttemptId ||
-      !input.payment.externalPaymentDeviceId?.trim()
+    } else if (
+      !leg.externalPaymentAttemptId ||
+      !leg.externalPaymentDeviceId?.trim()
     ) {
       throw new TRPCError({
         code: "BAD_REQUEST",
@@ -651,6 +669,19 @@ export async function convertQuotation(input: ConvertQuotationInput, actor: Acto
           doThis: "شغّل الدفع من الطرفية الخارجية وانتظر تأكيدها، ثم أعد التحويل ومعك رقم المحاولة",
         }),
       });
+    } else {
+      const aid = Number(leg.externalPaymentAttemptId);
+      if (seenAttemptIds.has(aid)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "تعذّر تحويل العرض بدفعة مقسّمة",
+            why: `محاولة الدفع الخارجي رقم ${aid} مكرّرة في أكثر من جزء`,
+            doThis: "استخدم محاولة دفع مستقلة لكل شق غير نقدي",
+          }),
+        });
+      }
+      seenAttemptIds.add(aid);
     }
   }
 
@@ -667,6 +698,17 @@ export async function convertQuotation(input: ConvertQuotationInput, actor: Acto
             input.payment.externalPaymentDeviceId?.trim() || null,
         }
       : null,
+    ...(multiLegs
+      ? {
+          payments: multiLegs.map((leg) => ({
+            amount: money(leg.amount).toFixed(2),
+            method: leg.method,
+            reference: leg.reference?.trim() || null,
+            externalPaymentAttemptId: leg.externalPaymentAttemptId ?? null,
+            externalPaymentDeviceId: leg.externalPaymentDeviceId?.trim() || null,
+          })),
+        }
+      : {}),
   });
 
   const outcome = await withTx(
@@ -731,20 +773,31 @@ export async function convertQuotation(input: ConvertQuotationInput, actor: Acto
             }),
           });
         }
-        if (input.payment && input.payment.method !== "CASH") {
-          await assertExternalPaymentReplay(
-            tx,
-            Number(existing.id),
-            {
-              branchId: Number(q.branchId),
-              channel: "SALES_COLLECTION",
-              method: input.payment.method,
-              amount: input.payment.amount,
-              attemptId: input.payment.externalPaymentAttemptId,
-              deviceId: input.payment.externalPaymentDeviceId,
-            },
-            actor,
-          );
+        for (const leg of rawLegs) {
+          if (leg.method !== "CASH") {
+            const [attemptPreview] = await tx
+              .select({ channel: externalPaymentAttempts.channel })
+              .from(externalPaymentAttempts)
+              .where(eq(externalPaymentAttempts.id, Number(leg.externalPaymentAttemptId)))
+              .limit(1);
+            const targetChannel =
+              attemptPreview?.channel === "POS" || attemptPreview?.channel === "PRINT_POS"
+                ? attemptPreview.channel
+                : "SALES_COLLECTION";
+            await assertExternalPaymentReplay(
+              tx,
+              Number(existing.id),
+              {
+                branchId: Number(q.branchId),
+                channel: targetChannel,
+                method: leg.method,
+                amount: leg.amount,
+                attemptId: leg.externalPaymentAttemptId,
+                deviceId: leg.externalPaymentDeviceId,
+              },
+              actor,
+            );
+          }
         }
         return {
           result: {
@@ -791,8 +844,10 @@ export async function convertQuotation(input: ConvertQuotationInput, actor: Acto
       // وردية النقد تُحلّ وتُقفل داخل المعاملة نفسها؛ بذلك لا تستطيع وردية أن تُغلق بين الفحص
       // وكتابة الإيصال، ويبقى سلوك createSaleInTx وحارس اليوم النقدي كما هو.
       let shiftId: number | null = null;
-  const isCashPayment = input.payment?.method === "CASH" && money(input.payment?.amount ?? "0").gt(0);
-  if (isCashPayment) {
+      const isCashPayment = rawLegs.some(
+        (leg) => leg.method === "CASH" && money(leg.amount ?? "0").gt(0),
+      );
+      if (isCashPayment) {
         shiftId = await openShiftIdTx(tx, actor.userId, Number(q.branchId));
     if (shiftId == null) {
       throw new TRPCError({
@@ -927,73 +982,182 @@ export async function convertQuotation(input: ConvertQuotationInput, actor: Acto
         priceApprovedBy: converterAuthority ? actor.userId : undefined,
         attributeToUserId: q.createdBy != null ? Number(q.createdBy) : undefined,
     };
-      let committedSaleInput = saleInput;
-      const sale =
-        input.payment && input.payment.method !== "CASH"
-          ? await consumeConfirmedExternalPaymentAttemptTx(
+      let committedSaleInput: Parameters<typeof createSaleInTx>[1] = saleInput;
+      let sale: Awaited<ReturnType<typeof createSaleInTx>>;
+      if (multiLegs) {
+        const lockedAttemptChannelByIdx = new Map<
+          number,
+          "POS" | "PRINT_POS" | "SALES_COLLECTION"
+        >();
+        const resolvedLegs: Array<{
+          amount: string;
+          method: PaymentMethod;
+          reference: string | null;
+        }> = [];
+        for (let idx = 0; idx < multiLegs.length; idx++) {
+          const leg = multiLegs[idx]!;
+          if (leg.method !== "CASH") {
+            const [attemptPreview] = await tx
+              .select({ channel: externalPaymentAttempts.channel })
+              .from(externalPaymentAttempts)
+              .where(
+                eq(
+                  externalPaymentAttempts.id,
+                  Number(leg.externalPaymentAttemptId),
+                ),
+              )
+              .limit(1);
+            const targetChannel =
+              attemptPreview?.channel === "POS" ||
+              attemptPreview?.channel === "PRINT_POS"
+                ? attemptPreview.channel
+                : "SALES_COLLECTION";
+            const lockedAttempt = await lockConfirmedExternalPaymentAttempt(
               tx,
               {
                 branchId: Number(q.branchId),
-                channel: "SALES_COLLECTION",
-                method: input.payment.method,
-                amount: input.payment.amount,
-                attemptId: input.payment.externalPaymentAttemptId,
-                deviceId: input.payment.externalPaymentDeviceId,
+                channel: targetChannel,
+                method: leg.method,
+                amount: leg.amount,
+                attemptId: leg.externalPaymentAttemptId,
+                deviceId: leg.externalPaymentDeviceId,
               },
               actor,
-              async (attempt) => {
-                committedSaleInput = {
-                  ...saleInput,
-                  payment: {
-                    amount: input.payment!.amount,
-                    method: input.payment!.method,
-                    reference: attempt.externalReference,
-                  },
-                };
-                const created = await createSaleInTx(
-                  tx,
-                  committedSaleInput,
-                  actor,
-                );
-                const receipt = (
-                  await tx
-                    .select({
-                      id: receipts.id,
-                      amount: receipts.amount,
-                      paymentMethod: receipts.paymentMethod,
-                      referenceNumber: receipts.referenceNumber,
-                    })
-                    .from(receipts)
-                    .where(
-                      and(
-                        eq(receipts.invoiceId, created.invoiceId),
-                        eq(receipts.direction, "IN"),
-                        eq(receipts.paymentMethod, input.payment!.method),
-                      ),
-                    )
-                    .orderBy(desc(receipts.id))
-                    .limit(1)
-                )[0];
-                if (
-                  !receipt ||
-                  !money(receipt.amount).eq(money(input.payment!.amount)) ||
-                  (receipt.referenceNumber?.trim() || null) !==
-                    attempt.externalReference.trim()
-                ) {
-                  throw new TRPCError({
-                    code: "INTERNAL_SERVER_ERROR",
-                    message:
-                      "لم يُنشأ إيصال مطابق لمحاولة الدفع — تراجع تحويل العرض بالكامل",
-                  });
-                }
-                return {
-                  invoiceId: created.invoiceId,
-                  receiptId: Number(receipt.id),
-                  value: created,
-                };
+            );
+            lockedAttemptChannelByIdx.set(idx, targetChannel);
+            resolvedLegs.push({
+              amount: leg.amount,
+              method: leg.method,
+              reference: lockedAttempt.externalReference,
+            });
+          } else {
+            resolvedLegs.push({
+              amount: leg.amount,
+              method: leg.method,
+              reference: leg.reference ?? null,
+            });
+          }
+        }
+        committedSaleInput = {
+          ...saleInput,
+          payment: null,
+          payments: resolvedLegs,
+        };
+        sale = await createSaleInTx(tx, committedSaleInput, actor);
+        if (lockedAttemptChannelByIdx.size > 0) {
+          const createdReceiptIds =
+            sale.createdReceiptIds ??
+            (sale.createdReceiptId != null ? [sale.createdReceiptId] : []);
+          const createdReceipts = createdReceiptIds.length
+            ? await tx
+                .select()
+                .from(receipts)
+                .where(inArray(receipts.id, createdReceiptIds))
+            : [];
+          const usedReceiptIds = new Set<number>();
+          for (const [idx, targetChannel] of Array.from(
+            lockedAttemptChannelByIdx.entries(),
+          )) {
+            const leg = multiLegs[idx]!;
+            const resolvedRef = resolvedLegs[idx]?.reference?.trim() || null;
+            const match = createdReceipts.find(
+              (r) =>
+                !usedReceiptIds.has(Number(r.id)) &&
+                r.paymentMethod === leg.method &&
+                money(r.amount).eq(money(leg.amount)) &&
+                (r.referenceNumber?.trim() || null) === resolvedRef,
+            );
+            if (!match) {
+              throw new TRPCError({
+                code: "INTERNAL_SERVER_ERROR",
+                message:
+                  "لم يُنشأ إيصال مطابق لمحاولة الدفع — تراجع تحويل العرض بالكامل",
+              });
+            }
+            usedReceiptIds.add(Number(match.id));
+            await consumeExternalReceiptAllocationsTx(
+              tx,
+              {
+                branchId: Number(q.branchId),
+                channel: targetChannel,
+                method: leg.method,
+                amount: leg.amount,
+                attemptId: leg.externalPaymentAttemptId,
+                deviceId: leg.externalPaymentDeviceId,
               },
-            )
-          : await createSaleInTx(tx, committedSaleInput, actor);
+              [Number(match.id)],
+              actor,
+            );
+          }
+        }
+      } else {
+        sale =
+          input.payment && input.payment.method !== "CASH"
+            ? await consumeConfirmedExternalPaymentAttemptTx(
+                tx,
+                {
+                  branchId: Number(q.branchId),
+                  channel: "SALES_COLLECTION",
+                  method: input.payment.method,
+                  amount: input.payment.amount,
+                  attemptId: input.payment.externalPaymentAttemptId,
+                  deviceId: input.payment.externalPaymentDeviceId,
+                },
+                actor,
+                async (attempt) => {
+                  committedSaleInput = {
+                    ...saleInput,
+                    payment: {
+                      amount: input.payment!.amount,
+                      method: input.payment!.method,
+                      reference: attempt.externalReference,
+                    },
+                  };
+                  const created = await createSaleInTx(
+                    tx,
+                    committedSaleInput,
+                    actor,
+                  );
+                  const receipt = (
+                    await tx
+                      .select({
+                        id: receipts.id,
+                        amount: receipts.amount,
+                        paymentMethod: receipts.paymentMethod,
+                        referenceNumber: receipts.referenceNumber,
+                      })
+                      .from(receipts)
+                      .where(
+                        and(
+                          eq(receipts.invoiceId, created.invoiceId),
+                          eq(receipts.direction, "IN"),
+                          eq(receipts.paymentMethod, input.payment!.method),
+                        ),
+                      )
+                      .orderBy(desc(receipts.id))
+                      .limit(1)
+                  )[0];
+                  if (
+                    !receipt ||
+                    !money(receipt.amount).eq(money(input.payment!.amount)) ||
+                    (receipt.referenceNumber?.trim() || null) !==
+                      attempt.externalReference.trim()
+                  ) {
+                    throw new TRPCError({
+                      code: "INTERNAL_SERVER_ERROR",
+                      message:
+                        "لم يُنشأ إيصال مطابق لمحاولة الدفع — تراجع تحويل العرض بالكامل",
+                    });
+                  }
+                  return {
+                    invoiceId: created.invoiceId,
+                    receiptId: Number(receipt.id),
+                    value: created,
+                  };
+                },
+              )
+            : await createSaleInTx(tx, committedSaleInput, actor);
+      }
 
       await tx
         .update(quotations)

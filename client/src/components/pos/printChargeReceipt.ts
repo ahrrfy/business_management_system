@@ -1,6 +1,6 @@
 import type { CheckoutChargesResult } from "@shared/checkoutCharges";
+import { formatPaymentMethodLabelAr } from "@shared/tenderBreakdown";
 import { D } from "@/lib/money";
-import { paymentMethodLabel } from "@/lib/paymentMethod";
 import { fmtDate } from "@/lib/date";
 import { fmt } from "@/lib/printing/brand";
 import {
@@ -11,6 +11,29 @@ import {
 } from "@/lib/printing/print";
 import { formatArabicMoneyWords } from "@/lib/printing/tafqit";
 
+function formatShortRecoveryRef(rawToken: string): string {
+  const trimmed = rawToken.trim();
+  if (!trimmed) return "—";
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(trimmed) || trimmed.length > 16) {
+    const alnum = trimmed.replace(/[^A-Za-z0-9]/g, "").slice(0, 8).toUpperCase();
+    return `REF-${alnum || "0000"}`;
+  }
+  return trimmed;
+}
+
+function allocationKindLabelAr(kind: string): string {
+  switch (kind) {
+    case "DEPOSIT":
+      return "دفعة عربون طلب";
+    case "GOODS":
+      return "تسديد قيمة البضاعة";
+    case "HELD_DELIVERY":
+      return "أمانة أجرة توصيل للمندوب";
+    default:
+      return "تحصيل أجور وخدمات إضافية";
+  }
+}
+
 export function buildCheckoutAllocationReceiptDoc(
   result: CheckoutChargesResult,
   recoveryToken: string,
@@ -18,45 +41,47 @@ export function buildCheckoutAllocationReceiptDoc(
   const chargeIds = Array.from(
     new Set(result.chargeAllocations.map((row) => row.chargeId)),
   );
+  const shortRef = formatShortRecoveryRef(recoveryToken);
   const docNum =
     chargeIds.length === 1
       ? `CHG-${chargeIds[0]}`
       : result.checkoutReceipts[0]
         ? `RCP-${result.checkoutReceipts[0].receiptId}`
-        : recoveryToken;
-  const applied = D(result.checkoutPaymentSummary.appliedAmount).toFixed(2);
-  const change = D(result.checkoutPaymentSummary.changeAmount).toFixed(2);
+        : shortRef;
+  const appliedD = D(result.checkoutPaymentSummary.appliedAmount ?? 0);
+  const applied = appliedD.toFixed(2);
+  const change = D(result.checkoutPaymentSummary.changeAmount ?? 0).toFixed(2);
   return {
     kind: "receipt",
     includeBrandHeader: true,
     title: "إيصال قبض موحد",
-    subtitle: chargeIds.length === 1 ? `رسوم CHG-${chargeIds[0]}` : `مرجع ${docNum}`,
+    subtitle:
+      chargeIds.length === 1
+        ? "سند تحصيل أجور وخدمات"
+        : `سند رقم ${docNum}`,
     meta: [
       `رقم السند: ${docNum}`,
-      `مرجع الاسترجاع: ${recoveryToken}`,
+      shortRef !== docNum ? `المرجع المختصر: ${shortRef}` : "",
       `وقت القبض: ${fmtDate(new Date())}`,
-    ],
+    ].filter(Boolean),
     columns: ["التخصيص", "الوسيلة", "المبلغ"],
     rows: result.checkoutReceipts.map((row) => [
-      row.kind === "DEPOSIT"
-        ? `عربون (#${row.receiptId})`
-        : row.kind === "GOODS"
-          ? `بضاعة (#${row.receiptId})`
-          : row.kind === "HELD_DELIVERY"
-            ? `أمانة توصيل (#${row.receiptId})`
-            : `أجور ${result.chargeAllocations
-                .filter((a) => a.receiptId === row.receiptId)
-                .map((a) => `CHG-${a.chargeId}`)
-                .join("، ")}`,
-      paymentMethodLabel(row.method),
+      allocationKindLabelAr(row.kind),
+      formatPaymentMethodLabelAr(row.method),
       `${fmt(D(row.amount).toFixed(2))} د.ع`,
     ]),
     totals: [
       ...(D(change).gt(0)
         ? [{ label: "الباقي النقدي", value: `${fmt(change)} د.ع` }]
         : []),
-      { label: "تفقيط المبلغ", value: formatArabicMoneyWords(applied) },
-      { label: "المقبوض الفعلي", value: `${fmt(applied)} د.ع` },
+      ...(appliedD.gt(0)
+        ? [{ label: "تفقيط المبلغ", value: formatArabicMoneyWords(applied) }]
+        : []),
+      {
+        label: "المقبوض الفعلي",
+        value: `${fmt(applied)} د.ع`,
+        emphasize: true,
+      },
     ],
     footer: "شكراً لتعاملكم مع المكتبة العربية.",
     barcodeSet: /^[\x20-\x7E]+$/.test(docNum)

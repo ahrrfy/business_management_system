@@ -602,6 +602,29 @@ export async function dispatchWorkflowBatch(
         phone !== first.recipient.phone
       )
         throw fulfillmentError("هاتف المستلم العابر يختلف عن المصدر الحقيقي");
+      const hasFreeShippingSource =
+        money(preview.summary.heldDeliveryFee).isZero() &&
+        preview.sources.some((s) => s.money.feeCollection === "SHOP");
+      const effectiveBatchFeeCollection = hasFreeShippingSource
+        ? ("SHOP" as const)
+        : input.feeCollection;
+      let effectiveBatchFee = input.deliveryFee;
+      if (hasFreeShippingSource && money(effectiveBatchFee ?? "0").lte(0)) {
+        const previewFee = preview.sources
+          .map((s) => money(s.money.deliveryFee ?? "0"))
+          .find((f) => f.gt(0));
+        if (previewFee) {
+          effectiveBatchFee = toDbMoney(previewFee);
+        } else {
+          const [partyRow] = await tx
+            .select({ defaultFee: deliveryParties.defaultFee })
+            .from(deliveryParties)
+            .where(eq(deliveryParties.id, input.partyId))
+            .limit(1);
+          const partyDef = money(partyRow?.defaultFee ?? "0");
+          if (partyDef.gt(0)) effectiveBatchFee = toDbMoney(partyDef);
+        }
+      }
       const fields = {
         branchId,
         customerId: first.recipient.customerId,
@@ -609,8 +632,8 @@ export async function dispatchWorkflowBatch(
         recipientPhone: input.recipientPhone,
         deliveryAddress: input.deliveryAddress,
         partyId: input.partyId,
-        deliveryFee: input.deliveryFee,
-        feeCollection: input.feeCollection,
+        deliveryFee: effectiveBatchFee,
+        feeCollection: effectiveBatchFeeCollection,
         notes: input.notes,
       };
       const findEligibleUnlinkedInvoiceChargesTx = async (

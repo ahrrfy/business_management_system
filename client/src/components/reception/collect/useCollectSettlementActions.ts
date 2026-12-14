@@ -27,6 +27,7 @@ import {
   type OpenConsignmentRow,
   type PartyObligation,
 } from "./collectTypesAndHelpers";
+import type { InboundTenderSelection } from "./DeliveryInboundTenderPicker";
 
 export interface UseCollectSettlementActionsParams {
   branchId: number;
@@ -39,6 +40,7 @@ export interface UseCollectSettlementActionsParams {
   partyInfo: DeliveryPartyRow | undefined;
   openRows: OpenConsignmentRow[];
   remittableRows: OpenConsignmentRow[];
+  zeroCodFeeRows: OpenConsignmentRow[];
   statementRows: OpenConsignmentRow[];
   statementSelectedRows: OpenConsignmentRow[];
   openConsStillLoading: boolean;
@@ -57,6 +59,9 @@ export interface UseCollectSettlementActionsParams {
   statementExpectedTotal: Decimal;
   statementSelectedCodTotal: Decimal;
   statementNetExpected: Decimal;
+  remittanceTender: InboundTenderSelection;
+  allowCashRounding: boolean;
+  statementTender: InboundTenderSelection;
   pendingRemittance: RouterInputs["delivery"]["recordRemittance"] | null;
   pendingStatement: RouterInputs["delivery"]["recordCompanyStatement"] | null;
   setPendingRemittance: Dispatch<SetStateAction<RouterInputs["delivery"]["recordRemittance"] | null>>;
@@ -176,31 +181,55 @@ export function useCollectSettlementActions(p: UseCollectSettlementActionsParams
       p.remitMut.mutate(p.pendingRemittance);
       return;
     }
-    if (!p.selectedPartyId || !p.canReceiveCash || p.remitMut.isPending || p.openConsStillLoading) return;
+    if (!p.selectedPartyId || (!p.canReceiveCash && p.remittanceTender.hasCashLeg) || !p.remittanceTender.ready || p.remitMut.isPending || p.openConsStillLoading) return;
     const selection = selectedShipmentRemittance(p.remittableRows, p.selectedCourierShipments);
     if (!selection.ok) {
       notify.err("امسح الشحنة المراد توريدها، أو حدّث بياناتها إذا تغير النقد المثبت أو لم تكتمل القائمة");
       return;
     }
     const amount = D(selection.total);
-    const lines = selection.lines;
+    const lines = [...selection.lines];
     if (lines.some((line) => p.remittableRows.find((row) => row.id === line.consignmentId)?.feeWithholdingBlocked)) {
       notify.err("راجع قيود أجرة الشحنة وجهتها وفرعها وقاعدة العمولة قبل توريدها");
       return;
     }
-    const fees = lines.reduce((sum, line) => {
+    let fees = lines.reduce((sum, line) => {
       const row = p.remittableRows.find((item) => item.id === line.consignmentId);
       return sum.plus(D(row?.feeWithholdingCash ?? "0").clamp(0, D(line.collectedAmount)));
     }, D(0));
+    let availForZeroCod = round2(amount.minus(fees));
+    for (const zRow of p.zeroCodFeeRows) {
+      const zFee = round2(D(zRow.feeWithholdingCash ?? "0"));
+      if (zFee.gt(0) && availForZeroCod.gte(zFee)) {
+        lines.push({ consignmentId: zRow.id, collectedAmount: "0.00" });
+        fees = round2(fees.plus(zFee));
+        availForZeroCod = round2(availForZeroCod.minus(zFee));
+      }
+    }
     const net = round2(amount.minus(fees));
+    const tenderFields =
+      p.remittanceTender.mode === "SPLIT" && p.remittanceTender.payments?.length
+        ? { payments: p.remittanceTender.payments }
+        : p.remittanceTender.mode === "CARD"
+          ? {
+              paymentMethod: "CARD" as const,
+              ...(p.remittanceTender.reference ? { reference: p.remittanceTender.reference } : {}),
+              ...(p.remittanceTender.externalPaymentAttemptId != null
+                ? { externalPaymentAttemptId: p.remittanceTender.externalPaymentAttemptId }
+                : {}),
+              ...(p.remittanceTender.externalPaymentDeviceId
+                ? { externalPaymentDeviceId: p.remittanceTender.externalPaymentDeviceId }
+                : {}),
+            }
+          : { paymentMethod: "CASH" as const };
 
     const ok = await confirm({
-      title: "تأكيد توريد جهة التوصيل للدرج",
+      title: "تأكيد توريد جهة التوصيل للمكتبة",
       description: [
         `الجهة: ${p.selectedParty?.name ?? ""}`,
-        `إجمالي مبالغ الفواتير: ${fmt(amount.toFixed(2))} د.ع`,
-        ...(fees.gt(0) ? [`أجور التوصيل المستقطعة للمندوب: ${fmt(fees.toFixed(2))} د.ع`] : []),
-        `النقد المستلَم: ${fmt(net.toFixed(2))} د.ع`,
+        `تحصيل المندوب: ${fmt(amount.toFixed(2))} د.ع`,
+        ...(fees.gt(0) ? [`أجوره المستحقة بالمقاصة: ${fmt(fees.toFixed(2))} د.ع`] : []),
+        `الصافي المسلم: ${fmt(net.toFixed(2))} د.ع (${p.remittanceTender.mode === "CARD" ? "بطاقة" : p.remittanceTender.mode === "SPLIT" ? "تقسيم نقدي + بطاقة" : "نقدي"})`,
         ...lines.map((line) => {
           const row = p.remittableRows.find((item) => item.id === line.consignmentId);
           return `${row ? deliverySourceView(row).reference || row.consignmentNumber : line.consignmentId}: ${fmt(line.collectedAmount)} د.ع`;
@@ -213,9 +242,11 @@ export function useCollectSettlementActions(p: UseCollectSettlementActionsParams
     const payload = {
       partyId: p.selectedPartyId,
       branchId: p.branchId,
-      ...(p.shift?.id ? { targetShiftId: p.shift.id } : {}),
+      ...(p.shift?.id && p.remittanceTender.hasCashLeg ? { targetShiftId: p.shift.id } : {}),
       lines,
       countedCash: net.toFixed(2),
+      ...(p.allowCashRounding && p.remittanceTender.hasCashLeg ? { allowCashRounding: true } : {}),
+      ...tenderFields,
     };
     p.remittancePrintContext.current = {
       partyName: p.selectedParty?.name ?? p.partyInfo?.name ?? "جهة التوصيل",
@@ -234,7 +265,7 @@ export function useCollectSettlementActions(p: UseCollectSettlementActionsParams
       p.companyStatementMut.mutate(p.pendingStatement);
       return;
     }
-    if (!p.selectedPartyId || !p.canReceiveCash || p.openConsStillLoading || p.companyStatementMut.isPending) return;
+    if (!p.selectedPartyId || (!p.canReceiveCash && p.statementTender.hasCashLeg) || !p.statementTender.ready || p.openConsStillLoading || p.companyStatementMut.isPending) return;
     if (!p.statementNumber.trim()) {
       notify.err("يرجى إدخال رقم كشف الشركة");
       return;
@@ -295,11 +326,26 @@ export function useCollectSettlementActions(p: UseCollectSettlementActionsParams
     });
     if (!ok || generation !== p.scanSequence.current) return;
 
+    const stmtTenderFields =
+      p.statementTender.mode === "SPLIT" && p.statementTender.payments?.length
+        ? { payments: p.statementTender.payments }
+        : p.statementTender.mode === "CARD"
+          ? {
+              paymentMethod: "CARD" as const,
+              ...(p.statementTender.reference ? { reference: p.statementTender.reference } : {}),
+              ...(p.statementTender.externalPaymentAttemptId != null
+                ? { externalPaymentAttemptId: p.statementTender.externalPaymentAttemptId }
+                : {}),
+              ...(p.statementTender.externalPaymentDeviceId
+                ? { externalPaymentDeviceId: p.statementTender.externalPaymentDeviceId }
+                : {}),
+            }
+          : { paymentMethod: "CASH" as const };
     const payload = {
       partyId: p.selectedPartyId,
       branchId: p.branchId,
       shiftType: p.shift?.shiftType ?? "RECEPTION",
-      ...(p.shift?.id ? { targetShiftId: p.shift.id } : {}),
+      ...(p.shift?.id && p.statementTender.hasCashLeg ? { targetShiftId: p.shift.id } : {}),
       statementNumber: p.statementNumber.trim(),
       appendToStatement: p.appendToStatement,
       statementDate: p.appendToStatement ? undefined : baghdadTodayYmd(),
@@ -307,6 +353,7 @@ export function useCollectSettlementActions(p: UseCollectSettlementActionsParams
       notes: p.statementNotes.trim() || undefined,
       lines,
       countedCash: cash.toFixed(2),
+      ...stmtTenderFields,
     };
     p.statementPrintContext.current = {
       branchId: p.branchId,

@@ -141,7 +141,7 @@ export function CourierPartySelectorCard({
             </Badge>
             {openRows.some(
               (row) =>
-                row.physicalReturnReceived && Number(row.cashInCourierCustody) > 0,
+                row.physicalReturnReceived && D(row.cashInCourierCustody ?? "0").gt(0),
             ) && (
               <Button
                 size="sm"
@@ -180,6 +180,8 @@ export interface CourierObligationsSummaryProps {
   totalObligation: number;
   inTransitAmount: number;
   remittableTotal: number;
+  shortfallOwedAmount?: string;
+  feeDueAmount?: string;
   canReconcileLegacy: boolean;
   legacyCandidates: LegacyCodCandidate[];
   reconcilePending: boolean;
@@ -190,11 +192,15 @@ export function CourierObligationsSummary({
   totalObligation,
   inTransitAmount,
   remittableTotal,
+  shortfallOwedAmount = "0.00",
+  feeDueAmount = "0.00",
   canReconcileLegacy,
   legacyCandidates,
   reconcilePending,
   onReconcileLegacyCandidate,
 }: CourierObligationsSummaryProps) {
+  const shortfallDec = D(shortfallOwedAmount);
+  const feeDueDec = D(feeDueAmount);
   return (
     <>
       <div className="rounded-xl border bg-muted/30 p-4 space-y-3">
@@ -235,6 +241,20 @@ export function CourierObligationsSummary({
                 سُلِّم للزبون بانتظار التوريد
               </div>
             </div>
+          </div>
+        )}
+        {(shortfallDec.gt(0) || feeDueDec.gt(0)) && (
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t text-xs">
+            {shortfallDec.gt(0) && (
+              <span className="font-bold text-destructive tabular-nums">
+                عجز مستحق على الجهة: {fmt(shortfallDec.toFixed(2))} د.ع
+              </span>
+            )}
+            {feeDueDec.gt(0) && (
+              <span className="font-bold text-primary tabular-nums">
+                أجور مستحقة للجهة بالمقاصة: {fmt(feeDueDec.toFixed(2))} د.ع
+              </span>
+            )}
           </div>
         )}
       </div>

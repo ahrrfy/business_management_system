@@ -5,11 +5,19 @@
 //  • المصروفات: جدول expenses الفعّال (expenseStatus='ACTIVE') مصنّفاً + أكبر جهات الصرف.
 // ⚠️ أسماء أعمدة DB الخام: receipts.receiptStatus · expenses.expenseCategory/expenseStatus/expenseDate
 //   · shifts.shiftStatus/variance/countedCash/openedAt. كل الأموال عبر decimal.js (money/toDbMoney).
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
+import { roles, users } from "../../drizzle/schema";
 import { getDb } from "../db";
 import { money, toDbMoney } from "./money";
 import { MATERIALIZED_RECEIPT_STATUS_SQL } from "./cash/cashAvailability";
 import { receiptCashEventAtSql } from "./cash/cashEventAt";
+import {
+  isPotentialCashCustodyRecipient,
+  type CashCustodyVisibilityActor,
+} from "./cash/custodyBlindCount";
+import { hasOperationPolicy, operationDecision } from "@shared/operationPermissions";
+import { getAmbientAuditContext } from "./ambientAuditContext";
+import { storedOperationUser } from "./authorization/operationAuthority";
 import { classifyHrReceipt } from "./hr/receiptClassification";
 
 /** فكّ نتيجة mysql2 (الصفوف في الفهرس 0). */
@@ -64,6 +72,25 @@ export interface TreasuryShiftLine {
   countedCash: string | null;
   variance: string | null;
   reconciliationStatus: string | null;
+  blindCountProtected?: boolean;
+}
+
+export interface TreasuryCardReconciliationSummary {
+  inCount: number;
+  inTotal: string;
+  outCount: number;
+  outTotal: string;
+  netTotal: string;
+  shiftInCount: number;
+  shiftInTotal: string;
+  shiftOutCount: number;
+  shiftOutTotal: string;
+  shiftNetTotal: string;
+  shiftlessInCount: number;
+  shiftlessInTotal: string;
+  shiftlessOutCount: number;
+  shiftlessOutTotal: string;
+  shiftlessNetTotal: string;
 }
 
 export interface TreasurySummaryResult {
@@ -71,6 +98,7 @@ export interface TreasurySummaryResult {
   cashNet: string;
   period: { from: string; to: string };
   methods: TreasuryMethodLine[];
+  cardReconciliation?: TreasuryCardReconciliationSummary;
   totalIn: string;
   totalOut: string;
   net: string;
@@ -78,6 +106,7 @@ export interface TreasurySummaryResult {
     count: number;
     /** عدد الصفوف الظاهرة. يُحدّ التقرير التفصيلي لحماية صفحة التقرير. */
     shownCount: number;
+    withheldBlindCountShiftCount?: number;
     totalVariance: string;
     totalCounted: string;
     rows: TreasuryShiftLine[];
@@ -88,16 +117,35 @@ export async function getTreasurySummary(opts: {
   from: string;
   to: string;
   branchId?: number;
+  actor?: CashCustodyVisibilityActor;
 }): Promise<TreasurySummaryResult> {
   const db = getDb();
+  const emptyCardReconciliation: TreasuryCardReconciliationSummary = {
+    inCount: 0,
+    inTotal: "0.00",
+    outCount: 0,
+    outTotal: "0.00",
+    netTotal: "0.00",
+    shiftInCount: 0,
+    shiftInTotal: "0.00",
+    shiftOutCount: 0,
+    shiftOutTotal: "0.00",
+    shiftNetTotal: "0.00",
+    shiftlessInCount: 0,
+    shiftlessInTotal: "0.00",
+    shiftlessOutCount: 0,
+    shiftlessOutTotal: "0.00",
+    shiftlessNetTotal: "0.00",
+  };
   const base: TreasurySummaryResult = {
     cashNet: "0",
     period: { from: opts.from, to: opts.to },
     methods: [],
+    cardReconciliation: emptyCardReconciliation,
     totalIn: "0",
     totalOut: "0",
     net: "0",
-    shifts: { count: 0, shownCount: 0, totalVariance: "0", totalCounted: "0", rows: [] },
+    shifts: { count: 0, shownCount: 0, withheldBlindCountShiftCount: 0, totalVariance: "0", totalCounted: "0", rows: [] },
   };
   if (!db) return base;
 
@@ -106,7 +154,12 @@ export async function getTreasurySummary(opts: {
     await db.execute(sql`
       SELECT r.direction AS direction, r.paymentMethod AS method,
              CASE WHEN r.paymentMethod = 'CASH' THEN COALESCE(r.cashBucket, 'UNASSIGNED') ELSE 'NON_CASH' END AS settlement,
-             CAST(COALESCE(SUM(r.amount), 0) AS CHAR) AS amount
+             CAST(COALESCE(SUM(r.amount), 0) AS CHAR) AS amount,
+             COUNT(*) AS txCount,
+             SUM(CASE WHEN r.shiftId IS NOT NULL THEN 1 ELSE 0 END) AS shiftCount,
+             CAST(COALESCE(SUM(CASE WHEN r.shiftId IS NOT NULL THEN r.amount ELSE 0 END), 0) AS CHAR) AS shiftAmount,
+             SUM(CASE WHEN r.shiftId IS NULL THEN 1 ELSE 0 END) AS shiftlessCount,
+             CAST(COALESCE(SUM(CASE WHEN r.shiftId IS NULL THEN r.amount ELSE 0 END), 0) AS CHAR) AS shiftlessAmount
       FROM receipts r
       WHERE r.receiptStatus ${MATERIALIZED_RECEIPT_STATUS_SQL}
         AND r.receiptApprovalStatus = 'APPROVED'
@@ -150,6 +203,18 @@ export async function getTreasurySummary(opts: {
   let totalIn = money(0);
   let totalOut = money(0);
   let cashNet = money(0);
+  let cardInCount = 0;
+  let cardOutCount = 0;
+  let cardInTotal = money(0);
+  let cardOutTotal = money(0);
+  let cardShiftInCount = 0;
+  let cardShiftOutCount = 0;
+  let cardShiftInTotal = money(0);
+  let cardShiftOutTotal = money(0);
+  let cardShiftlessInCount = 0;
+  let cardShiftlessOutCount = 0;
+  let cardShiftlessInTotal = money(0);
+  let cardShiftlessOutTotal = money(0);
   for (const r of recRows) {
     const method = String(r.method);
     const settlement: TreasuryMethodLine["settlement"] = method !== "CASH" ? "NON_CASH"
@@ -161,6 +226,28 @@ export async function getTreasurySummary(opts: {
     if (r.direction === "IN") { slot.in = slot.in.add(amt); totalIn = totalIn.add(amt); }
     else { slot.out = slot.out.add(amt); totalOut = totalOut.add(amt); }
     if (method === "CASH") cashNet = r.direction === "IN" ? cashNet.plus(amt) : cashNet.minus(amt);
+    if (method === "CARD") {
+      const cnt = Number(r.txCount ?? 0);
+      const sCnt = Number(r.shiftCount ?? 0);
+      const sAmt = money(r.shiftAmount ?? 0);
+      const slCnt = Number(r.shiftlessCount ?? 0);
+      const slAmt = money(r.shiftlessAmount ?? 0);
+      if (r.direction === "IN") {
+        cardInCount += cnt;
+        cardInTotal = cardInTotal.plus(amt);
+        cardShiftInCount += sCnt;
+        cardShiftInTotal = cardShiftInTotal.plus(sAmt);
+        cardShiftlessInCount += slCnt;
+        cardShiftlessInTotal = cardShiftlessInTotal.plus(slAmt);
+      } else {
+        cardOutCount += cnt;
+        cardOutTotal = cardOutTotal.plus(amt);
+        cardShiftOutCount += sCnt;
+        cardShiftOutTotal = cardShiftOutTotal.plus(sAmt);
+        cardShiftlessOutCount += slCnt;
+        cardShiftlessOutTotal = cardShiftlessOutTotal.plus(slAmt);
+      }
+    }
   }
 
   const methods: TreasuryMethodLine[] = Array.from(methodMap.entries()).map(([key, v]) => ({
@@ -174,18 +261,121 @@ export async function getTreasurySummary(opts: {
     settlement: v.settlement,
   }));
 
+  // LM-06: حماية الجرد الأعمى (Blind Count) لعهد الإغلاق والإسقاط (CH-* / CD-*) غير المعدودة بعد.
+  const uncountedRows = rowsOf(
+    await db.execute(sql`
+      SELECT DISTINCT
+        src.shiftId AS shiftId,
+        src.branchId AS branchId,
+        COALESCE(src.executedBy, src.createdBy) AS handedOverByUserId,
+        s.userId AS shiftOwnerUserId
+      FROM receipts src
+      INNER JOIN shifts s ON s.id = src.shiftId
+      INNER JOIN receipts pend
+        ON pend.branchId = src.branchId
+        AND pend.direction = 'IN'
+        AND pend.paymentMethod = 'CASH'
+        AND pend.cashBucket = 'TREASURY'
+        AND pend.receiptStatus = 'PENDING'
+        AND pend.receiptApprovalStatus = 'APPROVED'
+        AND UPPER(TRIM(pend.referenceNumber)) = UPPER(TRIM(src.referenceNumber))
+        AND pend.amount = src.amount
+      WHERE src.shiftId IS NOT NULL
+        AND src.direction = 'OUT'
+        AND src.paymentMethod = 'CASH'
+        AND src.cashBucket = 'DRAWER'
+        AND src.receiptStatus = 'COMPLETED'
+        AND src.receiptApprovalStatus = 'APPROVED'
+        AND (UPPER(TRIM(src.referenceNumber)) LIKE 'CH-%' OR UPPER(TRIM(src.referenceNumber)) LIKE 'CD-%')
+        AND DATE(s.openedAt) >= ${opts.from} AND DATE(s.openedAt) <= ${opts.to}
+        ${opts.branchId ? sql`AND s.branchId = ${opts.branchId}` : sql``}
+        AND NOT EXISTS (
+          SELECT 1 FROM cashCustodyCounts ccc WHERE ccc.treasuryReceiptId = pend.id
+        )
+    `),
+  );
+  let effectiveActor = opts.actor;
+  if (!effectiveActor && uncountedRows.length > 0) {
+    const ambientUserId = getAmbientAuditContext()?.userId;
+    if (ambientUserId != null && Number(ambientUserId) > 0) {
+      try {
+        const [user] = await db
+          .select()
+          .from(users)
+          .where(eq(users.id, Number(ambientUserId)))
+          .limit(1);
+        if (user) {
+          const role =
+            user.customRoleId == null
+              ? null
+              : ((
+                  await db
+                    .select()
+                    .from(roles)
+                    .where(eq(roles.id, Number(user.customRoleId)))
+                    .limit(1)
+                )[0] ?? null);
+          const snap = storedOperationUser(user, role);
+          effectiveActor = {
+            userId: Number(user.id),
+            role: snap.role,
+            branchId: snap.branchId ?? null,
+            operationPolicyEnabled: hasOperationPolicy(snap),
+            canAcceptHandover: operationDecision(
+              snap,
+              "treasury.acceptHandoverReceipt",
+            ).allowed,
+          };
+        }
+      } catch {
+        effectiveActor = undefined;
+      }
+    }
+  }
+  const protectedShiftIds = new Set<number>();
+  for (const u of uncountedRows) {
+    if (u.shiftId == null) continue;
+    const source = {
+      branchId: u.branchId == null ? null : Number(u.branchId),
+      handedOverByUserId:
+        u.handedOverByUserId == null ? null : Number(u.handedOverByUserId),
+      shiftOwnerUserId:
+        u.shiftOwnerUserId == null ? null : Number(u.shiftOwnerUserId),
+    };
+    const redact = effectiveActor
+      ? effectiveActor.userId !== source.shiftOwnerUserId &&
+        (isPotentialCashCustodyRecipient(effectiveActor, source) ||
+          effectiveActor.role !== "admin")
+      : true;
+    if (redact) {
+      protectedShiftIds.add(Number(u.shiftId));
+    }
+  }
+
   // (ب) فروقات الورديات في الفترة (حسب openedAt). variance/countedCash قد تكون NULL لوردية مفتوحة.
-  const sh = rowsOf(
+  // تُستبعد الورديات المحجوبة للجرد الأعمى من المجاميع كي لا يُستنتج مبلغ المظروف بالطرح.
+  const allPeriodShiftRows = rowsOf(
     await db.execute(sql`
       SELECT
-        COUNT(*) AS cnt,
-        CAST(COALESCE(SUM(s.variance), 0) AS CHAR) AS totalVariance,
-        CAST(COALESCE(SUM(s.countedCash), 0) AS CHAR) AS totalCounted
+        s.id AS id,
+        s.variance AS variance,
+        s.countedCash AS countedCash
       FROM shifts s
       WHERE DATE(s.openedAt) >= ${opts.from} AND DATE(s.openedAt) <= ${opts.to}
         ${opts.branchId ? sql`AND s.branchId = ${opts.branchId}` : sql``}
     `),
-  )[0] ?? { cnt: 0, totalVariance: "0", totalCounted: "0" };
+  );
+  let totalVarianceAcc = money(0);
+  let totalCountedAcc = money(0);
+  let withheldBlindCountShiftCount = 0;
+  for (const sr of allPeriodShiftRows) {
+    if (protectedShiftIds.has(Number(sr.id))) {
+      withheldBlindCountShiftCount += 1;
+      continue;
+    }
+    if (sr.variance != null) totalVarianceAcc = totalVarianceAcc.plus(money(sr.variance));
+    if (sr.countedCash != null) totalCountedAcc = totalCountedAcc.plus(money(sr.countedCash));
+  }
 
   // صفوف الورديات تجعل الرقم المجمّع قابلاً للمراجعة: من فتح الوردية، أي درجٍ أُغلق،
   // المتوقَّع النقدي فقط، المعدود، والفرق. لا نستخدم مدفوعات البطاقة هنا إطلاقاً.
@@ -212,33 +402,56 @@ export async function getTreasurySummary(opts: {
       ORDER BY s.openedAt DESC, s.id DESC
       LIMIT 500
     `),
-  ).map((r): TreasuryShiftLine => ({
-    id: Number(r.id),
-    branchName: r.branchName == null ? null : String(r.branchName),
-    cashierName: r.cashierName == null ? null : String(r.cashierName),
-    shiftType: String(r.shiftType ?? "RETAIL"),
-    status: r.status === "CLOSED" ? "CLOSED" : "OPEN",
-    openedAt: r.openedAt,
-    closedAt: r.closedAt ?? null,
-    openingBalance: toDbMoney(money(r.openingBalance ?? 0)),
-    expectedCash: r.expectedCash == null ? null : toDbMoney(money(r.expectedCash)),
-    countedCash: r.countedCash == null ? null : toDbMoney(money(r.countedCash)),
-    variance: r.variance == null ? null : toDbMoney(money(r.variance)),
-    reconciliationStatus: r.reconciliationStatus == null ? null : String(r.reconciliationStatus),
-  }));
+  ).map((r): TreasuryShiftLine => {
+    const sid = Number(r.id);
+    const isProtected = protectedShiftIds.has(sid);
+    return {
+      id: sid,
+      branchName: r.branchName == null ? null : String(r.branchName),
+      cashierName: r.cashierName == null ? null : String(r.cashierName),
+      shiftType: String(r.shiftType ?? "RETAIL"),
+      status: r.status === "CLOSED" ? "CLOSED" : "OPEN",
+      openedAt: r.openedAt,
+      closedAt: r.closedAt ?? null,
+      openingBalance: isProtected ? "0.00" : toDbMoney(money(r.openingBalance ?? 0)),
+      expectedCash: isProtected || r.expectedCash == null ? null : toDbMoney(money(r.expectedCash)),
+      countedCash: isProtected || r.countedCash == null ? null : toDbMoney(money(r.countedCash)),
+      variance: isProtected || r.variance == null ? null : toDbMoney(money(r.variance)),
+      reconciliationStatus: isProtected || r.reconciliationStatus == null ? null : String(r.reconciliationStatus),
+      ...(isProtected ? { blindCountProtected: true } : {}),
+    };
+  });
 
   return {
     period: { from: opts.from, to: opts.to },
     methods,
+    cardReconciliation: {
+      inCount: cardInCount,
+      inTotal: toDbMoney(cardInTotal),
+      outCount: cardOutCount,
+      outTotal: toDbMoney(cardOutTotal),
+      netTotal: toDbMoney(cardInTotal.minus(cardOutTotal)),
+      shiftInCount: cardShiftInCount,
+      shiftInTotal: toDbMoney(cardShiftInTotal),
+      shiftOutCount: cardShiftOutCount,
+      shiftOutTotal: toDbMoney(cardShiftOutTotal),
+      shiftNetTotal: toDbMoney(cardShiftInTotal.minus(cardShiftOutTotal)),
+      shiftlessInCount: cardShiftlessInCount,
+      shiftlessInTotal: toDbMoney(cardShiftlessInTotal),
+      shiftlessOutCount: cardShiftlessOutCount,
+      shiftlessOutTotal: toDbMoney(cardShiftlessOutTotal),
+      shiftlessNetTotal: toDbMoney(cardShiftlessInTotal.minus(cardShiftlessOutTotal)),
+    },
     totalIn: toDbMoney(totalIn),
     totalOut: toDbMoney(totalOut),
     net: toDbMoney(totalIn.sub(totalOut)),
     cashNet: toDbMoney(cashNet),
     shifts: {
-      count: Number(sh.cnt ?? 0),
+      count: allPeriodShiftRows.length,
       shownCount: shiftRows.length,
-      totalVariance: toDbMoney(money(sh.totalVariance ?? 0)),
-      totalCounted: toDbMoney(money(sh.totalCounted ?? 0)),
+      withheldBlindCountShiftCount,
+      totalVariance: toDbMoney(totalVarianceAcc),
+      totalCounted: toDbMoney(totalCountedAcc),
       rows: shiftRows,
     },
   };

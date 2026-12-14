@@ -253,12 +253,12 @@ export async function shiftOpenToCanvas(
   y = metaRow(ctx, y, "طُبعت في", printed);
 
   y += 6;
-  const balH = 92;
+  const balH = 104;
   invertedBlock(ctx, y, balH);
   ctx.fillStyle = "#fff"; ctx.textAlign = "center";
-  ctx.font = "700 19px Cairo, sans-serif"; ctx.fillText("الرصيد الافتتاحي للصندوق", W / 2, y + 25);
+  ctx.font = "700 19px Cairo, sans-serif"; ctx.fillText("الرصيد الافتتاحي للصندوق", W / 2, y + 26);
   ctx.font = "900 38px Cairo, sans-serif"; ctx.fillText(fmt(d.openingBalance), W / 2, y + 64);
-  ctx.font = "800 19px Cairo, sans-serif"; ctx.fillText("دينار عراقي", W / 2, y + 86);
+  ctx.font = "800 19px Cairo, sans-serif"; ctx.fillText("دينار عراقي", W / 2, y + 88);
   ctx.fillStyle = "#000";
   y += balH + 10;
 
@@ -321,8 +321,10 @@ export async function shiftCloseToCanvas(
   const netSales  = round2(moneyInput(d.salesTotal).minus(returns));
   let cardInTotal  = round2(moneyInput(0));
   let cardOutTotal = round2(moneyInput(0));
+  let cardTxCount  = 0;
   for (const p of payList) {
     if (!isCardPaymentMethod(p.method)) continue;
+    cardTxCount += p.count;
     if (p.direction === "IN") cardInTotal = round2(cardInTotal.plus(moneyInput(p.total)));
     else cardOutTotal = round2(cardOutTotal.plus(moneyInput(p.total)));
   }
@@ -349,7 +351,7 @@ export async function shiftCloseToCanvas(
     handoverH = 34 + lineHeight * (1 + referenceLines.length + statusLines.length) + 38;
   }
 
-  const estH = 2400 + payList.length * 48 + (handoverH > 0 ? 80 + handoverH : 0);
+  const estH = 3100 + payList.length * 48 + (handoverH > 0 ? 80 + handoverH : 0);
   canvas.width = W;
   canvas.height = estH;
   ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, W, estH);
@@ -481,9 +483,44 @@ export async function shiftCloseToCanvas(
     }
   }
 
+  if (hasCardRow) {
+    y += 2;
+    y = sectionHdr(ctx, y, "مطابقة جهاز البطاقة (الماستر)");
+    const cbH = 74;
+    strokeBox(ctx, y, cbH, 2);
+    ctx.fillStyle = "#000";
+    ctx.font = "700 20px Cairo, sans-serif"; ctx.textAlign = "right";
+    ctx.fillText("عدد حركات البطاقة", W - PAD - 12, y + 28);
+    ctx.font = "800 21px Cairo, sans-serif"; ctx.textAlign = "left";
+    fillTextDirection(ctx, `${cardTxCount} حركة`, PAD + 12, y + 28, "rtl");
+    ctx.font = "900 21px Cairo, sans-serif"; ctx.textAlign = "right";
+    ctx.fillText("صافي شريط البطاقة", W - PAD - 12, y + 58);
+    ctx.font = "900 23px Cairo, sans-serif"; ctx.textAlign = "left";
+    fillTextDirection(ctx, `${fmt(cardNetTotal.toFixed(2))} د.ع`, PAD + 12, y + 58, "rtl");
+    y += cbH + 10;
+  }
+
   y += 2;
   y = sectionHdr(ctx, y, "تسوية الصندوق النقدي");
   y = metaRow(ctx, y, "الرصيد الافتتاحي", `${fmt(d.openingBalance)} د.ع`, 34);
+  if (d.cashSalesTotal != null) {
+    y = metaRow(ctx, y, "+ مبيعات نقدية", `+ ${fmt(d.cashSalesTotal)} د.ع`, 34);
+  }
+  if (d.priorCollectionsTotal != null) {
+    y = metaRow(ctx, y, "+ تحصيلات ذمم وعرابين نقدية", `+ ${fmt(d.priorCollectionsTotal)} د.ع`, 34);
+  }
+  if (d.remittancesInTotal != null) {
+    y = metaRow(ctx, y, "+ توريد مناديب نقدي", `+ ${fmt(d.remittancesInTotal)} د.ع`, 34);
+  }
+  if (d.cashRefundsTotal != null) {
+    y = metaRow(ctx, y, "− مرتجعات واستردادات نقدية", `− ${fmt(d.cashRefundsTotal)} د.ع`, 34);
+  }
+  if (d.expensesTotal != null) {
+    y = metaRow(ctx, y, "− مصاريف من الدرج", `− ${fmt(d.expensesTotal)} د.ع`, 34);
+  }
+  if (d.cashDropsTotal != null) {
+    y = metaRow(ctx, y, "− إسقاطات نقدية للخزينة", `− ${fmt(d.cashDropsTotal)} د.ع`, 34);
+  }
 
   const ecH = 48;
   strokeBox(ctx, y, ecH, 2);
@@ -508,6 +545,22 @@ export async function shiftCloseToCanvas(
   ctx.fillStyle = "#000";
   y += vH + 10;
 
+  if (d.varianceReason?.trim()) {
+    ctx.font = "700 19px Cairo, sans-serif";
+    const reasonLines = wrapMeasuredText(ctx, `سبب الفرق: ${d.varianceReason.trim()}`, W - PAD * 2);
+    ctx.textAlign = "right";
+    for (const rLine of reasonLines) {
+      y += 18;
+      ctx.fillText(rLine, W - PAD, y);
+      y += 8;
+    }
+    dashedLine(ctx, y + 4);
+    y += 16;
+  }
+  if (d.approvedByName?.trim()) {
+    y = metaRow(ctx, y, "اعتماد المشرف", d.approvedByName.trim(), 34);
+  }
+
   if (d.treasuryReturn) {
     y = sectionHdr(ctx, y, "ترحيل النقد إلى الخزينة");
     strokeBox(ctx, y, handoverH, 2);
@@ -528,13 +581,13 @@ export async function shiftCloseToCanvas(
   }
 
   const handoverCashAmount = d.treasuryReturn?.amount ?? d.countedCash;
-  const totH = 92;
+  const totH = 104;
   invertedBlock(ctx, y, totH);
   ctx.fillStyle = "#fff"; ctx.textAlign = "center";
   ctx.font = "700 19px Cairo, sans-serif";
-  ctx.fillText(d.treasuryReturn ? "المبلغ النقدي المرحّل للخزينة" : "صافي النقد المعدود بالصندوق", W / 2, y + 25);
+  ctx.fillText(d.treasuryReturn ? "المبلغ النقدي المرحّل للخزينة" : "صافي النقد المعدود بالصندوق", W / 2, y + 26);
   ctx.font = "900 38px Cairo, sans-serif"; ctx.fillText(fmt(handoverCashAmount), W / 2, y + 64);
-  ctx.font = "800 19px Cairo, sans-serif"; ctx.fillText("دينار عراقي", W / 2, y + 86);
+  ctx.font = "800 19px Cairo, sans-serif"; ctx.fillText("دينار عراقي", W / 2, y + 88);
   ctx.fillStyle = "#000";
   y += totH + 10;
 

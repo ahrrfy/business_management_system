@@ -29,12 +29,23 @@ export interface CreatePlanInput {
   notes?: string | null;
 }
 
+export interface InstallmentPayLegInput {
+  amount: string;
+  method: "CASH" | "CARD" | "CHECK" | "TRANSFER" | "WALLET";
+  referenceNumber?: string | null;
+  cardLastFour?: string | null;
+  externalPaymentAttemptId?: number | null;
+  deviceId?: string | null;
+}
+
 export interface PayLineInput {
   lineId: number;
   /** UUID ثابت لإعادة إرسال المحاولة نفسها؛ يولَّد من الواجهة مرة واحدة لكل نقرة مقصودة. */
   clientRequestId: string;
   /** الافتراضي CASH دائماً؛ نوع الجدولة التاريخي لا يحدد وسيلة التحصيل الحالية. */
   paymentMethod?: "CASH" | "CARD" | "CHECK" | "TRANSFER" | "WALLET" | null;
+  /** دفعات مقسّمة لسداد القسط (CASH + CARD). */
+  payments?: InstallmentPayLegInput[] | null;
   note?: string | null;
   /** مرجع العملية للعرض/المطابقة؛ المصدر الحاكم هو محاولة الدفع الخارجية المؤكدة. */
   referenceNumber?: string | null;
@@ -51,7 +62,9 @@ export interface PayLineResult {
   /** PAID = سُدِّد وأثّر مالياً؛ PENDING_APPROVAL = السند بانتظار اعتماد مدير ثانٍ والقسط باقٍ PENDING. */
   status: "PAID" | "PENDING_APPROVAL" | "UNALLOCATED";
   receiptId: number;
+  receiptIds?: number[];
   voucherNumber: string;
+  voucherNumbers?: string[];
   /** true إن اكتملت كل أقساط الخطة بعد هذا السداد. */
   planCompleted: boolean;
 }

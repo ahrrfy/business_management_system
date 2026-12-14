@@ -16,7 +16,12 @@ import { resolveBranchCashShiftTx } from "../shiftService";
 import { assertCashOutAvailable, lockCashSourceForUpdate } from "../cash/cashAvailability";
 import { withTx } from "../tx";
 import { appendDeliveryLedgerEntry } from "./lifecycle";
-import { deliveryCommissionSettlementIntent, deliveryFeeHeldPayoutIntent, deliveryFeeSettlementIntent } from "./posting";
+import {
+  deliveryCommissionSettlementIntent,
+  deliveryFeeHeldPayoutIntent,
+  deliveryFeeSettlementIntent,
+  paymentAccountRole,
+} from "./posting";
 import { commissionPreviewerFromRows, createCommissionPreviewer } from "./commissionRules";
 import type { DeliveryTxActor } from "./types";
 import { effectiveDeliveryLedgerEntrySql, verifiedConsignmentLedgerRows } from "./legacyLedger";
@@ -149,7 +154,11 @@ export async function postFeePayment(
    * في المستدعي (لا نُقيّد إيراداً سالباً في هذه الدالّة).
    */
   commissionOverride?: Decimal | null,
-  withholding?: { cashBucket: "DRAWER" | "TREASURY"; remittanceId: number },
+  withholding?: {
+    cashBucket: "DRAWER" | "TREASURY" | null;
+    remittanceId: number;
+    paymentMethod?: "CASH" | "CARD";
+  },
 ): Promise<void> {
   if ((cn.sourceType === "AFTERCARE_EXECUTION" && cn.feeCollection !== "SHOP") || (cn.sourceType === "AFTERCARE_EXECUTION" && withholding)) {
     throw new TRPCError({ code: "PRECONDITION_FAILED", message: appErrorMessage({ what: "تعذر صرف أجرة التوصيل", why: "أجرة معالجة النقص على المكتبة وتُصرف من مصدر نقد معتمد", doThis: "راجع مصدر الإرسالية ثم اصرف الأجرة من مسار الأجور المعتمد" }) });
@@ -174,15 +183,19 @@ export async function postFeePayment(
     && commissionOverride.lt(amount);
   const cashOut = useCommission ? commissionOverride! : amount;
   const margin = useCommission ? amount.minus(commissionOverride!) : new Decimal(0);
-  const cashBucket = withholding?.cashBucket ?? "DRAWER";
-  const assetRole = cashBucket === "TREASURY" ? "TREASURY_CASH" : "CASH";
+  const settlementMethod = withholding?.paymentMethod ?? "CASH";
+  const cashBucket =
+    settlementMethod === "CASH"
+      ? (withholding?.cashBucket ?? "DRAWER")
+      : null;
+  const assetRole = paymentAccountRole(settlementMethod, cashBucket, "OUT");
   await postEntry(tx, {
     entryType: cn.feeCollection === "COUNTER" ? "DELIVERY_FEE_HELD" : "DELIVERY_FEE",
     postingIntent: cn.feeCollection === "COUNTER"
-      ? deliveryFeeHeldPayoutIntent(amount.neg(), cashBucket)
+      ? deliveryFeeHeldPayoutIntent(amount.neg(), cashBucket, settlementMethod)
       : useCommission
-        ? deliveryCommissionSettlementIntent(amount, commissionOverride!, cashBucket)
-        : deliveryFeeSettlementIntent(amount, cashBucket),
+        ? deliveryCommissionSettlementIntent(amount, commissionOverride!, cashBucket, settlementMethod)
+        : deliveryFeeSettlementIntent(amount, cashBucket, settlementMethod),
     postingSourceComponents: useCommission
       ? { roleDebits: { COURIER_PAYABLE: amount }, roleCredits: { [assetRole]: cashOut, DELIVERY_REVENUE: margin } }
       : { roleDebits: { COURIER_PAYABLE: amount }, roleCredits: { [assetRole]: amount } },

@@ -102,9 +102,26 @@ export function CustomerHandoverList({
               deliveryAddress?: string | null;
               extraTotal?: string | number | null;
               extraUnpaid?: string | number | null;
+              deliveryFree?: boolean | null;
+              invoicePaymentMode?: string | null;
+              invoiceRemainingAmount?: string | number | null;
+              collectCreditOnDelivery?: boolean | null;
             };
             const phone = r.customerPhone ?? r.recipientPhone;
             const address = r.address ?? r.deliveryAddress;
+            const isFreeShippingParcel =
+              Boolean(r.deliveryFree) || row.feeCollection === "SHOP";
+            const isCardPrepaidFee = row.feeCollection === "COUNTER";
+            const isPrepaidZeroCustody =
+              isDelivered &&
+              D(row.cashInCourierCustody ?? "0").lte(0) &&
+              ((D(row.invoicePaidAmount ?? "0").gt(0) &&
+                (row.orderTotal == null ||
+                  D(row.invoicePaidAmount ?? "0").gte(D(row.orderTotal)))) ||
+                D(row.counterSettledAmount ?? "0").gt(0) ||
+                (r.invoicePaymentMode != null && r.invoicePaymentMode !== "CREDIT") ||
+                isFreeShippingParcel ||
+                isCardPrepaidFee);
             const selectedShipment = selectedCourierShipments.find((s) =>
               s.memberIds.includes(row.id),
             );
@@ -153,8 +170,30 @@ export function CustomerHandoverList({
                       </Badge>
                     )}
                     {isDelivered && D(row.cashInCourierCustody ?? "0").lte(0) && (
-                      <Badge variant="outline" className="text-[11px] font-bold">
-                        مُسلَّم آجل
+                      isPrepaidZeroCustody ? (
+                        <Badge
+                          variant="outline"
+                          className="text-[11px] font-bold border-[var(--sem-pos)]/40 text-[var(--sem-pos)]"
+                        >
+                          مُسلَّم (مدفوع مسبقاً)
+                        </Badge>
+                      ) : (
+                        <Badge variant="outline" className="text-[11px] font-bold">
+                          مُسلَّم آجل
+                        </Badge>
+                      )
+                    )}
+                    {isFreeShippingParcel && (
+                      <Badge
+                        variant="secondary"
+                        className="text-[11px] font-bold bg-emerald-500/15 text-emerald-800 dark:text-emerald-300"
+                      >
+                        عرض توصيل مجاني
+                      </Badge>
+                    )}
+                    {!isFreeShippingParcel && isCardPrepaidFee && (
+                      <Badge variant="secondary" className="text-[11px] font-bold">
+                        توصيل مدفوع بالبطاقة
                       </Badge>
                     )}
                     {D(r.extraTotal ?? 0).gt(0) && (

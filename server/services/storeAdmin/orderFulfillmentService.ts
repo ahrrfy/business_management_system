@@ -7,6 +7,7 @@
  * عزل الفرع: القراءة/الكتابة مقيّدة بـscopedBranchId لغير المرتفعين (admin/manager يعبُران).
  */
 import { createHash } from "node:crypto";
+import Decimal from "decimal.js";
 import { TRPCError } from "@trpc/server";
 import { withTxNamedLock } from "../../lib/mysqlNamedLock";
 import { appErrorMessage } from "@shared/errors";
@@ -956,6 +957,8 @@ export interface UpdateOnlineOrderInput {
     productUnitId: number;
     quantity: number;
   }>;
+  /** الحفاظ على التوصيل المجاني المكتسب مسبقاً عند شطب/تقليل صنف بسبب نفاد المخزون */
+  preserveFreeShippingOnShortage?: boolean;
 }
 
 /** تعديل طلب المتجر (قبل الإرسال الفعلي) — تحديث العميل/العنوان/المحافظة والبنود ذرّياً مع فحص ATP */
@@ -1451,6 +1454,7 @@ export async function updateOnlineOrder(
       lineItems: Array<{ lineTotal: string }>,
       eligibilitySubtotalStr: string,
       offerFreeShipping?: boolean,
+      preserveEarnedFreeShipping?: boolean,
     ) => {
       const baseQuote = await totalOnlineOrderQuote(
         tx,
@@ -1463,6 +1467,22 @@ export async function updateOnlineOrder(
         offerFreeShipping,
       );
       if (retainedDeactivatedZoneFee == null) {
+        if (preserveEarnedFreeShipping && !baseQuote.deliveryFree) {
+          const subtotal = round2(money(baseQuote.subtotal));
+          const waived = round2(
+            Decimal.max(
+              money(baseQuote.deliveryFee ?? "0"),
+              money(order.deliveryWaivedAmount ?? "0"),
+            ),
+          );
+          return {
+            ...baseQuote,
+            deliveryFee: "0.00",
+            deliveryFree: true,
+            deliveryWaivedAmount: waived.toFixed(2),
+            total: subtotal.toFixed(2),
+          };
+        }
         return baseQuote;
       }
       const subtotal = round2(money(baseQuote.subtotal));
@@ -1477,7 +1497,8 @@ export async function updateOnlineOrder(
       const couponFree = Boolean(
         couponShipping?.freeShipping && !thresholdFree && !offerFree && retainedDeactivatedZoneFee.gt(0),
       );
-      const deliveryFree = thresholdFree || offerFree || couponFree;
+      const deliveryFree =
+        thresholdFree || offerFree || couponFree || Boolean(preserveEarnedFreeShipping);
       const customerDeliveryFee = deliveryFree ? round2(money(0)) : retainedDeactivatedZoneFee;
       const deliveryWaivedAmount = deliveryFree ? retainedDeactivatedZoneFee : round2(money(0));
       const couponDeliveryWaivedAmount = couponFree ? retainedDeactivatedZoneFee : round2(money(0));
@@ -1686,6 +1707,24 @@ export async function updateOnlineOrder(
         }
       }
 
+      const baselineByUnit = new Map<number, number>();
+      for (const bItem of baselineItems) {
+        const uId = Number(bItem.productUnitId);
+        const bQty = Math.floor(Number(bItem.quantity));
+        baselineByUnit.set(uId, (baselineByUnit.get(uId) ?? 0) + bQty);
+      }
+      const isPureOutOfStockReduction =
+        order.deliveryFree === true &&
+        lines.every((l) => {
+          const origQty = baselineByUnit.get(l.productUnitId);
+          return origQty !== undefined && l.quantity <= origQty;
+        }) &&
+        (lines.length < baselineByUnit.size ||
+          lines.some((l) => l.quantity < (baselineByUnit.get(l.productUnitId) ?? 0)));
+      const shouldPreserveEarnedFreeShipping =
+        order.deliveryFree === true &&
+        (input.preserveFreeShippingOnShortage === true || isPureOutOfStockReduction);
+
       const retailSubtotal = round2(
         pricing.items.reduce(
           (sum, item) => sum.plus(money(item.retailUnitPrice).times(item.quantity)),
@@ -1697,6 +1736,7 @@ export async function updateOnlineOrder(
         pricing.items,
         retailSubtotal.toFixed(2),
         Boolean(pricing.benefit.type === "OFFER" && pricing.benefit.offerShippingActive),
+        shouldPreserveEarnedFreeShipping,
       );
 
       // Deduct coupon discount if order had one
@@ -1761,7 +1801,11 @@ export async function updateOnlineOrder(
           freeShippingPromotionId:
             quoteTotals.offerShippingApplied || quoteTotals.couponShippingApplied
               ? (pricing.benefit.freeShippingPromotionId ?? couponShippingPromotionId ?? null)
-              : null,
+              : shouldPreserveEarnedFreeShipping &&
+                  quoteTotals.deliveryFree &&
+                  order.freeShippingPromotionId != null
+                ? Number(order.freeShippingPromotionId)
+                : null,
           total: grandTotal.toFixed(2),
           governorate: targetGovernorate,
           shippingAddress: targetAddress,

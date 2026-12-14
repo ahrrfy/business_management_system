@@ -12,6 +12,7 @@
  * (`approveAdjustment`) هو ما يُحرّكه — نفس اصطلاح تسوية المخزون وسندات الصرف.
  */
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import { and, asc, desc, eq, gte, lt, lte, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/mysql-core";
 import {
@@ -363,8 +364,45 @@ export async function withdraw(
   if (input.paymentMethod !== "CASH" && !bankReference) {
     throw new TRPCError({ code: "BAD_REQUEST", message: "مرجع الحوالة مطلوب لسحب المحفظة بالتحويل" });
   }
-  const w = await lockWallet(tx, input.walletId);
   const amount = money(input.amount);
+  let cashBranchHint: number | null = null;
+  if (input.paymentMethod === "CASH") {
+    const [preview] = await tx
+      .select({ branchId: digitalWallets.branchId })
+      .from(digitalWallets)
+      .where(eq(digitalWallets.id, input.walletId))
+      .limit(1);
+    if (!preview) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر سحب رصيد المحفظة",
+          why: "المحفظة غير موجودة أو أُزيلت",
+          doThis: "حدّث قائمة المحافظ واختر محفظة فعّالة قبل إعادة المحاولة",
+        }),
+      });
+    }
+    cashBranchHint = Number(preview.branchId);
+    assertWalletBranch(cashBranchHint, actor);
+    // التزام ترتيب الأقفال القياسي (branch/cashSource -> wallet -> receipt) وفرض حارس اليوم المالي المغلق وعدم السالبية
+    await lockCashSourceForUpdate(tx, {
+      branchId: cashBranchHint,
+      cashBucket: "TREASURY",
+      shiftId: null,
+    });
+  }
+  const w = await lockWallet(tx, input.walletId);
+  if (cashBranchHint != null && Number(w.branchId) !== cashBranchHint) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: appErrorMessage({
+        what: "تغيّر فرع المحفظة أثناء السحب",
+        why: "تغيّر ارتباط فرع المحفظة بين لحظة التحقق وقفل السجل",
+        doThis: "حدّث الشاشة وتحقق من فرع المحفظة ثم أعد تسجيل السحب",
+      }),
+    });
+  }
+  assertWalletBranch(Number(w.branchId), actor);
 
   // سند قبض IN إلى الخزينة — الرصيد عاد من جهاز المزوّد إلينا.
   const receiptRes = await tx.insert(receipts).values({

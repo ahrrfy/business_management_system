@@ -5,19 +5,30 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FinancialIntent } from "@/lib/persistedFinancialIntent";
 
 const state = vi.hoisted(() => ({
-  invoice: {} as any, pay: vi.fn(), actor: { id: 7, companyId: null },
+  invoice: {} as any, pay: vi.fn(), receptionCollect: vi.fn(), actor: { id: 7, companyId: null },
+  salesInitiate: vi.fn(), salesConfirm: vi.fn(),
+  receptionInitiate: vi.fn(), receptionConfirm: vi.fn(),
   saved: new Map<string, FinancialIntent<unknown>>(), failSave: false,
   invalidate: vi.fn(async () => {}), print: vi.fn(async (_data: unknown) => {}),
   callbacks: { onSuccess: async (_r: unknown) => {}, onError: async (_e: unknown) => {} },
 }));
 vi.mock("@/lib/trpc", () => ({ trpc: {
-  useUtils: () => ({ sales: { get: { fetch: async () => state.invoice, invalidate: state.invalidate }, list: { invalidate: state.invalidate }, listPage: { invalidate: state.invalidate }, listSummary: { invalidate: state.invalidate } } }),
+  useUtils: () => ({
+    sales: { get: { fetch: async () => state.invoice, invalidate: state.invalidate }, list: { invalidate: state.invalidate }, listPage: { invalidate: state.invalidate }, listSummary: { invalidate: state.invalidate } },
+    reception: { invoiceQueue: { invalidate: state.invalidate } },
+    delivery: { invalidate: state.invalidate },
+  }),
   auth: { me: { useQuery: () => ({ data: state.actor }) } },
   sales: {
     get: { useQuery: () => ({ data: state.invoice, isLoading: false, isFetching: false }) },
     pay: { useMutation: (options: typeof state.callbacks) => { state.callbacks = options; return { mutate: state.pay, isPending: false, isSuccess: false }; } },
-    initiateExternalPayment: { useMutation: () => ({ isPending: false }) },
-    confirmExternalPayment: { useMutation: () => ({ isPending: false }) },
+    initiateExternalPayment: { useMutation: () => ({ mutateAsync: state.salesInitiate, isPending: false }) },
+    confirmExternalPayment: { useMutation: () => ({ mutateAsync: state.salesConfirm, isPending: false }) },
+  },
+  reception: {
+    collectOnInvoice: { useMutation: (options: typeof state.callbacks) => { state.callbacks = options; return { mutate: state.receptionCollect, isPending: false, isSuccess: false }; } },
+    initiateExternalPayment: { useMutation: () => ({ mutateAsync: state.receptionInitiate, isPending: false }) },
+    confirmExternalPayment: { useMutation: () => ({ mutateAsync: state.receptionConfirm, isPending: false }) },
   },
 } }));
 vi.mock("@/lib/persistedFinancialIntent", () => ({
@@ -30,7 +41,7 @@ vi.mock("@/lib/persistedFinancialIntent", () => ({
 vi.mock("@/lib/printing/print", () => ({ preopenDocumentWindow: () => null }));
 vi.mock("@/lib/printing/cashierLifecycleReceipts", () => ({ printInvoicePaymentReceipt: (data: unknown) => state.print(data) }));
 vi.mock("@/lib/notify", () => ({ notify: { ok: vi.fn(), err: vi.fn() } }));
-vi.mock("@/lib/offline/outbox", () => ({ getDeviceCode: vi.fn() }));
+vi.mock("@/lib/offline/outbox", () => ({ getDeviceCode: vi.fn(async () => "dev-test-1") }));
 vi.mock("@/components/ui/dialog", () => ({
   Dialog: ({ children }: any) => <div>{children}</div>,
   DialogContent: ({ children }: any) => <div>{children}</div>,
@@ -53,15 +64,21 @@ describe("quick payment uses the current invoice obligation", () => {
   let host: HTMLDivElement;
   let root: Root;
   const submit = () => host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
-  const remaining = () => [...host.querySelectorAll("span")]
+  const remaining = () => Array.from(host.querySelectorAll("span"))
     .find(span => span.textContent === "الرصيد المتبقي:")!.nextElementSibling!.textContent;
   async function render() {
     await act(async () => root.render(<QuickSalesPaymentDialog open onClose={vi.fn()} invoiceId={1}
       invoiceNumber="INV-OLD" remainingAmount="9999" totalAmount="9999" branchId={2} />));
   }
   beforeEach(() => {
+    localStorage.clear();
     state.invoice = { id: 1, status: "PENDING", total: "100", paidAmount: "0", returnedTotal: "0" };
     state.pay.mockClear();
+    state.receptionCollect.mockClear();
+    state.salesInitiate.mockReset().mockResolvedValue({ attemptId: 91 });
+    state.salesConfirm.mockReset().mockResolvedValue({});
+    state.receptionInitiate.mockReset().mockResolvedValue({ attemptId: 92 });
+    state.receptionConfirm.mockReset().mockResolvedValue({});
     state.saved.clear(); state.failSave = false; state.actor = { id: 7, companyId: null };
     state.invalidate.mockReset().mockResolvedValue(undefined); state.print.mockReset().mockResolvedValue(undefined);
     host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host);
@@ -247,5 +264,91 @@ describe("quick payment uses the current invoice obligation", () => {
       extraUnpaidAmount: "45000.00",
     });
     expect(deliveredPaidGoodsUnpaidExtra).toEqual({ settled: false, remainingAmount: "45000.00" });
+  });
+
+  it("exposes only CASH and CARD methods and routes stationChannel=RECEPTION through reception mutations", async () => {
+    await act(async () =>
+      root.render(
+        <QuickSalesPaymentDialog
+          open
+          onClose={vi.fn()}
+          invoiceId={1}
+          invoiceNumber="INV-REC"
+          remainingAmount="100"
+          totalAmount="100"
+          branchId={2}
+          stationChannel="RECEPTION"
+        />,
+      ),
+    );
+    const options = Array.from(host.querySelectorAll("select option")).map(o => (o as HTMLOptionElement).value);
+    expect(options).toEqual(["CASH", "CARD"]);
+
+    await act(async () => submit().click());
+    expect(state.receptionCollect).toHaveBeenCalledTimes(1);
+    expect(state.pay).not.toHaveBeenCalled();
+  });
+
+  it("supports in-transit doorstep card collection with courier fee inclusion, immediate delivery confirmation, and live impact bar", async () => {
+    state.invoice = {
+      id: 1,
+      status: "PENDING",
+      total: "50000.00",
+      paidAmount: "0.00",
+      returnedTotal: "0.00",
+      consignmentStatus: "DISPATCHED",
+      consignmentParcelStatus: "OUT_FOR_DELIVERY",
+      courierFee: "5000.00",
+      courierFeeCollection: "COURIER",
+    };
+    await render();
+
+    const impactBar = () => host.querySelector('[data-testid="live-payment-impact-bar"]')!.textContent!;
+    expect(impactBar()).toContain("يدخل درجك النقدي");
+    expect(impactBar()).toContain("5,000");
+
+    const checkboxes = Array.from(host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'));
+    expect(checkboxes).toHaveLength(2);
+    // Checking courier fee inclusion switches method to CARD and updates card total to 55,000 and remaining to 0
+    await act(async () => checkboxes[0]!.click());
+    await act(async () => checkboxes[1]!.click());
+    expect(impactBar()).toContain("55,000");
+    expect(impactBar()).toContain("المتبقي يقبضه المندوب: 0");
+
+    const refInput = host.querySelector<HTMLInputElement>("#sales-quick-pay-reference")!;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(refInput, "POS-DOOR-77");
+      refInput.dispatchEvent(new Event("input", { bubbles: true }));
+      refInput.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const confirmBtn = Array.from(host.querySelectorAll("button")).find(b => b.textContent?.includes("تأكيد"))!;
+    await act(async () => confirmBtn.click());
+
+    expect(state.salesInitiate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        channel: "SALES_COLLECTION",
+        method: "CARD",
+        amount: "55000.00",
+        reference: "POS-DOOR-77",
+      }),
+    );
+    expect(state.pay).toHaveBeenCalledWith(
+      expect.objectContaining({
+        invoiceId: 1,
+        amount: "50000.00",
+        method: "CARD",
+        allowInTransitCounter: true,
+        includeDeliveryFeeAmount: "5000.00",
+        confirmDeliveryNow: true,
+      }),
+    );
+    await act(async () => state.callbacks.onSuccess({ status: "PAID" }));
+    expect(state.print).toHaveBeenCalledWith(
+      expect.objectContaining({
+        amountPaid: "50000.00",
+        heldDeliveryFee: "5000.00",
+      }),
+    );
   });
 });

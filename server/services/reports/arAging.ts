@@ -16,7 +16,12 @@ import {
   products,
   receipts,
   users,
+  workOrders,
 } from "../../../drizzle/schema";
+import {
+  digitalIntentSettlements,
+  digitalRefundPayments,
+} from "../../../drizzle/digitalSettlementSchema";
 import { getDb } from "../../db";
 import { money, sumMoney, toDbMoney } from "../money";
 import { isPreInvoiceHoldReceiptCond } from "../reception/holdReceipts";
@@ -37,12 +42,108 @@ export function invoiceCorrectionArMovement(
   dedupeKey: SQLWrapper = accountingEntries.dedupeKey,
 ) {
   const reclass = "INVOICE_CORRECTION_CUSTOMER_RECLASS:";
+  const chargeReclass = "CHARGE_CORRECTION_CUSTOMER_RECLASS:";
   const custody = "INVOICE_AMEND_CUSTODY:";
   const charge = "FULFILLMENT_CHARGE_ACCRUAL:";
   const chargeCredit = "FULFILLMENT_CHARGE_CREDIT:";
-  return sql`((${entryType} = 'ADJUST' AND LEFT(${dedupeKey}, ${reclass.length}) = ${reclass})
-    OR (${entryType} = 'ADJUST' AND (LEFT(${dedupeKey}, ${charge.length}) = ${charge} OR LEFT(${dedupeKey}, ${chargeCredit.length}) = ${chargeCredit}))
+  const chargeCancel = "FULFILLMENT_CHARGE_CANCEL:";
+  const chargePartialReturn = "FULFILLMENT_CHARGE_PARTIAL_RETURN:";
+  const chargeStoreCredit = "FULFILLMENT_CHARGE_STORE_CREDIT:";
+  const chargeCourierCancel = "FULFILLMENT_CHARGE_COURIER_CANCEL:";
+  const chargeShortfallCancel = "FULFILLMENT_CHARGE_SHORTFALL_CANCEL:";
+  return sql`((${entryType} = 'ADJUST' AND (
+      LEFT(${dedupeKey}, ${reclass.length}) = ${reclass}
+      OR LEFT(${dedupeKey}, ${chargeReclass.length}) = ${chargeReclass}
+      OR LEFT(${dedupeKey}, ${charge.length}) = ${charge}
+      OR LEFT(${dedupeKey}, ${chargeCredit.length}) = ${chargeCredit}
+      OR LEFT(${dedupeKey}, ${chargeCancel.length}) = ${chargeCancel}
+      OR LEFT(${dedupeKey}, ${chargePartialReturn.length}) = ${chargePartialReturn}
+      OR LEFT(${dedupeKey}, ${chargeStoreCredit.length}) = ${chargeStoreCredit}
+      OR LEFT(${dedupeKey}, ${chargeCourierCancel.length}) = ${chargeCourierCancel}
+      OR LEFT(${dedupeKey}, ${chargeShortfallCancel.length}) = ${chargeShortfallCancel}
+    ))
     OR (${entryType} = 'DELIVERY_REMIT' AND LEFT(${dedupeKey}, ${custody.length}) = ${custody}))`;
+}
+
+/** Entry-ledger AR debit restoring unremitted courier custody on return/WO reversal (kept out of invoiceCorrectionArMovement so reconcileCustomerBalances does not double-count paidAmount relief). */
+export function deliveryReturnArMovement(
+  entryType: SQLWrapper = accountingEntries.entryType,
+  dedupeKey: SQLWrapper = accountingEntries.dedupeKey,
+) {
+  const deliveryReturn = "DELIVERY_RETURN:";
+  return sql`(${entryType} = 'DELIVERY_REMIT' AND LEFT(${dedupeKey}, ${deliveryReturn.length}) = ${deliveryReturn})`;
+}
+
+/** Excludes unapplied held work-order, reception-draft, and digital-intent deposits from branch-ledger AR reconstruction. */
+export function notHeldCustomerDepositSql(
+  receiptIdCol: SQLWrapper,
+  invoiceIdCol: SQLWrapper,
+  notesCol: SQLWrapper,
+) {
+  return sql`(
+    NOT (
+      (${notesCol} IS NOT NULL AND (${notesCol} LIKE '[DRAFT_DEPOSIT:%' OR ${notesCol} LIKE '[WO_DEPOSIT:%'))
+      AND ${invoiceIdCol} IS NULL
+      AND (
+        ${receiptIdCol} IS NULL
+        OR (
+          NOT EXISTS (
+            SELECT 1 FROM ${receipts} hr
+            WHERE hr.id = ${receiptIdCol}
+              AND hr.invoiceId IS NOT NULL
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM ${orderPayments} hop
+            INNER JOIN ${orderPayments} app
+              ON app.parentPaymentId = hop.id
+              AND app.orderPayKind = 'APPLICATION'
+            LEFT JOIN ${workOrders} awo
+              ON app.orderPayAppliedKind = 'WORKORDER'
+              AND awo.id = app.appliedId
+            WHERE hop.receiptId = ${receiptIdCol}
+              AND hop.orderPayKind = 'COLLECTION'
+              AND hop.orderPayStatus = 'APPLIED'
+              AND (app.orderPayAppliedKind = 'INVOICE' OR awo.invoiceId IS NOT NULL)
+          )
+        )
+      )
+    )
+    AND (
+      ${receiptIdCol} IS NULL
+      OR (
+        NOT EXISTS (
+          SELECT 1 FROM ${receipts} hr
+          INNER JOIN ${workOrders} hwo ON hwo.id = hr.workOrderId
+          WHERE hr.id = ${receiptIdCol}
+            AND hwo.invoiceId IS NULL
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM ${orderPayments} hop
+          WHERE hop.receiptId = ${receiptIdCol}
+            AND hop.orderPayKind = 'COLLECTION'
+            AND hop.orderPayStatus IN ('HELD', 'REFUNDED')
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM ${orderPayments} hopr
+          INNER JOIN ${orderPayments} hopp ON hopp.id = hopr.parentPaymentId
+          WHERE hopr.receiptId = ${receiptIdCol}
+            AND hopr.orderPayKind = 'REFUND'
+            AND hopp.orderPayStatus IN ('HELD', 'REFUNDED')
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM ${digitalIntentSettlements} hds
+          WHERE hds.collectionReceiptId = ${receiptIdCol}
+            AND hds.invoiceId IS NULL
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM ${digitalRefundPayments} hdr
+          WHERE hdr.receiptId = ${receiptIdCol}
+            AND hdr.intentId IS NOT NULL
+            AND hdr.invoiceId IS NULL
+        )
+      )
+    )
+  )`;
 }
 
 /** Real tender can include a customer liability; only claim allocations change AR. */
@@ -51,8 +152,13 @@ function customerReceiptArAmount() {
     WHERE receiptEffect.receiptId = ${receipts.id} AND
       (receiptEffect.dedupeKey LIKE 'FULFILLMENT_COURIER_EXCESS:%'
         OR receiptEffect.dedupeKey LIKE 'FULFILLMENT_CHARGE_EXCESS_REFUND:%')) THEN 0
-    ELSE COALESCE((SELECT SUM(fcp.amount) FROM fulfillmentChargePayments fcp
-      WHERE fcp.receiptId = ${receipts.id} AND fcp.kind IN ('COLLECTION','REFUND')), ${receipts.amount}) END`;
+    WHEN EXISTS (SELECT 1 FROM accountingEntries chargeCollectionEffect
+      WHERE chargeCollectionEffect.receiptId = ${receipts.id}
+        AND (chargeCollectionEffect.dedupeKey LIKE 'FULFILLMENT_CHARGE_COLLECTION:%'
+          OR chargeCollectionEffect.dedupeKey LIKE 'FULFILLMENT_CHARGE_CREDIT:%'))
+    THEN COALESCE((SELECT SUM(fcp.amount) FROM fulfillmentChargePayments fcp
+      WHERE fcp.receiptId = ${receipts.id} AND fcp.kind IN ('COLLECTION','REFUND')), ${receipts.amount})
+    ELSE ${receipts.amount} END`;
 }
 
 /** A cancelled posted sale and its dated reversal are separate historical movements. */
@@ -73,9 +179,9 @@ export function arAgingDocumentsSql() {
       invoiceNumber AS number,'INVOICE' AS documentType
     FROM invoices
     UNION ALL
-    SELECT id,customerId,branchId,amount,paidAmount,0,'PENDING',NULL,approvedAt,
+    SELECT id,customerId,branchId,amount,paidAmount,0,'PENDING',NULL,COALESCE(approvedAt,completedAt,createdAt),
       CONCAT('CHARGE-',id),'FULFILLMENT_CHARGE'
-    FROM fulfillmentCharges WHERE status='APPROVED' AND amount > paidAmount`;
+    FROM fulfillmentCharges WHERE status IN ('APPROVED','COMPLETED') AND amount > paidAmount`;
 }
 
 export interface ARAgingRow {
@@ -123,12 +229,36 @@ export async function getARAging(opts: { branchId?: number; limit?: number | nul
           SELECT ae.customerId AS custId,
             SUM(CASE
               WHEN ae.entryType IN ('SALE','RETURN','OPENING') THEN ae.amount
-              WHEN ae.entryType = 'PAYMENT_IN' AND ae.dedupeKey LIKE 'FULFILLMENT_COURIER_EXCESS:%' THEN 0
-              WHEN ae.entryType = 'PAYMENT_IN' THEN -CASE WHEN ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_COLLECTION:%'
-                THEN COALESCE((SELECT SUM(fcp.amount) FROM fulfillmentChargePayments fcp WHERE fcp.receiptId=ae.receiptId AND fcp.kind='COLLECTION'),0) ELSE ae.amount END
+              WHEN ae.entryType = 'PAYMENT_IN' AND (ae.dedupeKey LIKE 'FULFILLMENT_COURIER_EXCESS:%' OR ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_EXCESS_REFUND:%') THEN 0
+              WHEN ae.entryType = 'PAYMENT_IN' AND NOT ${notHeldCustomerDepositSql(sql`ae.receiptId`, sql`ae.invoiceId`, sql`ae.notes`)} THEN 0
+              WHEN ae.entryType = 'PAYMENT_IN' THEN -CASE
+                WHEN ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_COLLECTION:%'
+                  THEN COALESCE((SELECT SUM(fcp.amount) FROM fulfillmentChargePayments fcp WHERE fcp.receiptId=ae.receiptId AND fcp.kind='COLLECTION'),0)
+                WHEN EXISTS (
+                  SELECT 1 FROM ${orderPayments} hop
+                  WHERE hop.receiptId = ae.receiptId
+                    AND hop.orderPayKind = 'COLLECTION'
+                    AND hop.orderPayStatus = 'APPLIED'
+                )
+                  THEN COALESCE((
+                    SELECT SUM(app.amount)
+                    FROM ${orderPayments} hop
+                    INNER JOIN ${orderPayments} app
+                      ON app.parentPaymentId = hop.id
+                      AND app.orderPayKind = 'APPLICATION'
+                    LEFT JOIN ${workOrders} awo
+                      ON app.orderPayAppliedKind = 'WORKORDER'
+                      AND awo.id = app.appliedId
+                    WHERE hop.receiptId = ae.receiptId
+                      AND hop.orderPayKind = 'COLLECTION'
+                      AND (app.orderPayAppliedKind = 'INVOICE' OR awo.invoiceId IS NOT NULL)
+                  ), 0)
+                ELSE ae.amount END
               WHEN ae.entryType = 'PAYMENT_OUT' AND ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_EXCESS_REFUND:%' THEN 0
+              WHEN ae.entryType = 'PAYMENT_OUT' AND NOT ${notHeldCustomerDepositSql(sql`ae.receiptId`, sql`ae.invoiceId`, sql`ae.notes`)} THEN 0
               WHEN ae.entryType = 'PAYMENT_OUT' THEN ae.amount
               WHEN ${invoiceCorrectionArMovement(sql`ae.entryType`, sql`ae.dedupeKey`)} THEN ae.amount
+              WHEN ${deliveryReturnArMovement(sql`ae.entryType`, sql`ae.dedupeKey`)} THEN ae.amount
               WHEN ae.entryType = 'ADJUST' AND (
                 ae.dedupeKey LIKE 'ADJUST:IQD:%'
                 OR ae.dedupeKey LIKE 'CUSTOMER_INTERBRANCH_OUT:%'
@@ -141,6 +271,7 @@ export async function getARAging(opts: { branchId?: number; limit?: number | nul
             AND ae.branchId = ${opts.branchId}
             AND (ae.entryType IN ('SALE','RETURN','OPENING','PAYMENT_IN','PAYMENT_OUT')
               OR ${invoiceCorrectionArMovement(sql`ae.entryType`, sql`ae.dedupeKey`)}
+              OR ${deliveryReturnArMovement(sql`ae.entryType`, sql`ae.dedupeKey`)}
               OR (ae.entryType = 'ADJUST' AND (
                 ae.dedupeKey LIKE 'ADJUST:IQD:%'
                 OR ae.dedupeKey LIKE 'CUSTOMER_INTERBRANCH_OUT:%'
@@ -529,7 +660,7 @@ async function customerOpeningBalance(customerId: number, from?: string, to?: st
   })
     .from(accountingEntries).where(and(
       eq(accountingEntries.customerId, customerId),
-      sql`(${invoiceCorrectionArMovement()} OR (${accountingEntries.entryType} = 'ADJUST' AND (${accountingEntries.dedupeKey} LIKE 'CUSTOMER_INTERBRANCH_OUT:%' OR ${accountingEntries.dedupeKey} LIKE 'CUSTOMER_INTERBRANCH_IN:%')))`,
+      sql`(${invoiceCorrectionArMovement()} OR ${deliveryReturnArMovement()} OR (${accountingEntries.entryType} = 'ADJUST' AND (${accountingEntries.dedupeKey} LIKE 'CUSTOMER_INTERBRANCH_OUT:%' OR ${accountingEntries.dedupeKey} LIKE 'CUSTOMER_INTERBRANCH_IN:%' OR ${accountingEntries.dedupeKey} LIKE 'NO-RECEIPT-CREDIT:%')))`,
       branchId ? eq(accountingEntries.branchId, branchId) : undefined,
       from ? sql`${accountingEntries.entryDate} < ${from}` : undefined,
     ));
@@ -702,7 +833,7 @@ export async function getCustomerStatement(
 
   const correctionConds = [
     eq(accountingEntries.customerId, customerId),
-    sql`(${invoiceCorrectionArMovement()} OR (${accountingEntries.entryType} = 'ADJUST' AND (${accountingEntries.dedupeKey} LIKE 'CUSTOMER_INTERBRANCH_OUT:%' OR ${accountingEntries.dedupeKey} LIKE 'CUSTOMER_INTERBRANCH_IN:%')))`,
+    sql`(${invoiceCorrectionArMovement()} OR ${deliveryReturnArMovement()} OR (${accountingEntries.entryType} = 'ADJUST' AND (${accountingEntries.dedupeKey} LIKE 'CUSTOMER_INTERBRANCH_OUT:%' OR ${accountingEntries.dedupeKey} LIKE 'CUSTOMER_INTERBRANCH_IN:%' OR ${accountingEntries.dedupeKey} LIKE 'NO-RECEIPT-CREDIT:%')))`,
   ];
   if (from) correctionConds.push(sql`${accountingEntries.entryDate} >= ${`${from} 00:00:00`}`);
   if (to) correctionConds.push(sql`${accountingEntries.entryDate} < ${`${nextDayStr(to)} 00:00:00`}`);

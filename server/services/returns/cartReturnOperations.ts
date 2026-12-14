@@ -92,6 +92,7 @@ import {
 import { classifyGiftPosting } from "../sale/giftPosting";
 import { openShiftIdTx } from "../shiftService";
 import { withTx } from "../tx";
+import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
 import {
   matchReturnAudit,
   returnNumberFromText,
@@ -3511,6 +3512,10 @@ export async function executeSalesReturnCartOperation(
             returnLedgerEntryId,
             requestFingerprint,
           );
+        }
+
+        if (matchedInvoice?.id != null) {
+          await syncInvoiceSadaqahInTx(tx, Number(matchedInvoice.id), actor.id);
         }
 
         await hooks.recordCartAudit(tx, {

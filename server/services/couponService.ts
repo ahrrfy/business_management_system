@@ -433,6 +433,8 @@ export type CouponConsumptionInput = {
   userId: number;
   /** إجمالي صافي المبيعات لحساب عمولة المسوق إن وُجدت نسبة عمولة */
   netSales?: DecimalInput | null;
+  /** كوبون شحن مجاني استُحقّ على الفاتورة حتى لو أُجِّل إسناد التوصيل (discountAmount = 0.00). */
+  freeShippingApplied?: boolean;
 };
 
 async function recordCouponConsumption(
@@ -441,7 +443,9 @@ async function recordCouponConsumption(
   input: CouponConsumptionInput,
   options: { allowRedeemedOwnedReservation: boolean },
 ): Promise<void> {
-  if (money(input.discountAmount).lte(0)) throw new TRPCError({ code: "BAD_REQUEST", message: "الكوبون لا ينطبق على أصناف الفاتورة" });
+  if (money(input.discountAmount).lte(0) && !input.freeShippingApplied && !coupon.freeShipping) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "الكوبون لا ينطبق على أصناف الفاتورة" });
+  }
 
   await tx.insert(couponRedemptions).values({
     couponId: coupon.couponId,

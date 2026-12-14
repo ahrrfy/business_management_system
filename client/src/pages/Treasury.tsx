@@ -4,6 +4,7 @@ import { TreasuryKpiCard } from "@/components/treasury/TreasuryKpiCard";
 import { DeliveryCustodyCard } from "@/components/treasury/DeliveryCustodyCard";
 import { PendingHandoversSection, CustodyQueryNotice } from "@/components/treasury/PendingHandoversSection";
 import { FundTreasuryDialog } from "@/components/treasury/FundTreasuryDialog";
+import { CardTerminalReconciliationBanner } from "@/components/treasury/CardTerminalReconciliationBanner";
 import { FinancialCellProvenanceHover, FinancialSourceBadge } from "@/components/financial";
 import type { FinancialCellProvenancePayload } from "@shared/financialProvenance";
 import { AppSelect } from "@/components/ui/AppSelect";
@@ -47,6 +48,7 @@ import {
   Building2,
   CheckCircle2,
   Clock3,
+  CreditCard,
   Layers,
   Loader2,
   Receipt as ReceiptIcon,
@@ -142,6 +144,28 @@ interface MovementRow {
 const MOVEMENT_WARNING_LABEL: Record<string, string> = TREASURY_MOVEMENT_WARNING_LABELS;
 
 const MOV_PAGE = 20;
+
+function periodYmdRange(period: Period, now = new Date()): { from: string; to: string } {
+  const utcDay = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const toYmd = (d: Date) => d.toISOString().slice(0, 10);
+  if (period === "today") {
+    const today = toYmd(utcDay);
+    return { from: today, to: today };
+  }
+  if (period === "yesterday") {
+    const y = new Date(utcDay);
+    y.setUTCDate(utcDay.getUTCDate() - 1);
+    const ymd = toYmd(y);
+    return { from: ymd, to: ymd };
+  }
+  if (period === "week") {
+    const f = new Date(utcDay);
+    f.setUTCDate(utcDay.getUTCDate() - 6);
+    return { from: toYmd(f), to: toYmd(utcDay) };
+  }
+  const mStart = new Date(Date.UTC(utcDay.getUTCFullYear(), utcDay.getUTCMonth(), 1));
+  return { from: toYmd(mStart), to: toYmd(utcDay) };
+}
 
 export default function Treasury({ operationalOnly = false }: { operationalOnly?: boolean } = {}) {
   const [branchId, setBranchId] = useState<number | "">("");
@@ -288,6 +312,26 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
     Boolean(me.data?.isOwner) || moduleAccessAllowed(userRole, overrideMap, "expenses", "FULL", ["manager", "accountant"]),
   );
   const canAccessTransfers = treasuryOperationAllowed(me.data, "cashTransfers.list", isAdmin || moduleAccessAllowed(userRole, (me.data as { permissionsOverride?: Record<string, "NONE" | "READ" | "FULL"> | null } | undefined)?.permissionsOverride ?? null, "treasury", "READ", ["manager", "accountant"]));
+  const canViewTreasurySummary =
+    meReady &&
+    !operationalOnly &&
+    treasuryOperationAllowed(
+      me.data,
+      "reports.treasurySummary",
+      isAdmin ||
+        Boolean(me.data?.isOwner) ||
+        moduleAccessAllowed(userRole, overrideMap, "reports", "READ", ["manager", "accountant", "auditor"]),
+    );
+  const summaryPeriod = useMemo(() => periodYmdRange(period), [period]);
+  const treasurySummaryQ = trpc.reports?.treasurySummary?.useQuery?.(
+    {
+      from: summaryPeriod.from,
+      to: summaryPeriod.to,
+      branchId: scopedBranchArg,
+    },
+    { staleTime: 60_000, enabled: canViewTreasurySummary },
+  ) ?? { data: undefined };
+  const cardRecon = canViewTreasurySummary ? treasurySummaryQ.data?.cardReconciliation : undefined;
   const hideTreasury = dashboardData?.hideTreasury ?? false;
 
   const refreshAll = () => {
@@ -298,6 +342,7 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
     void utils.treasury.getRecentMovements.invalidate();
     void utils.treasury.getOpenShifts.invalidate();
     void utils.treasury.pendingHandoverReceipts.invalidate();
+    void utils.reports?.treasurySummary?.invalidate?.();
   };
 
   const movementCols: ColumnDef<MovementRow>[] = useMemo(
@@ -963,6 +1008,17 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
           loading={dashboard.isLoading || trends.isLoading}
         />
       </div>}
+
+      {/* ═══ مطابقة جهاز البطاقة (الماستر) شاملةً الحركات الإدارية خارج الورديات (OP-07) ═══ */}
+      {canViewTreasurySummary && cardRecon && (
+        <CardTerminalReconciliationBanner
+          data={cardRecon}
+          shiftlessNetTotal={cardRecon.shiftlessNetTotal}
+          periodLabel={PERIOD_AR[period]}
+          fromYmd={summaryPeriod.from}
+          toYmd={summaryPeriod.to}
+        />
+      )}
 
       {/* ═══ صف ٢: المخطّط الزمني + الدونات ═══ */}
       {!operationalOnly && (

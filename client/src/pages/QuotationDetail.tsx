@@ -28,17 +28,19 @@ import { variantDescriptor, variantDisplayName } from "@shared/variantDisplay";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { moduleAccessAllowed, type PermissionMap, type RoleKey,
 } from "@shared/permissions";
-import { isPosPaymentMethodEnabled, posPaymentRejectionMessage,
+import {
+  POS_ENABLED_PAYMENT_METHODS,
+  isPosPaymentMethodEnabled,
+  type PosEnabledPaymentMethod,
 } from "@shared/posPaymentPolicy";
+import { summarizeTenderLegs } from "@shared/tenderBreakdown";
+import { SplitTenderButton } from "@/components/payments/SplitTenderButton";
+import { useSplitTender } from "@/components/payments/useSplitTender";
 import type { ReactNode } from "react";
 import { useState } from "react";
 import { Link, useParams, useSearch } from "wouter";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { paymentMethodTermOptions } from "@shared/terms";
-import {
-  INBOUND_ENABLED_PAYMENT_METHODS,
-  type InboundEnabledPaymentMethod,
-} from "@shared/inboundPaymentPolicy";
 
 const STATUS: Record<string, string> = {
   DRAFT: "مسوّدة",
@@ -121,8 +123,8 @@ const STATUS_CLS: Record<string, string> = {
  * السياسةُ الحاكمة `INBOUND_ENABLED_PAYMENT_METHODS` (CASH/CARD/TRANSFER/WALLET) — لا
  * CHECK ولا TELECOM في مسار القبض بقرار المالك. حارس `check:vocabulary`.
  */
-const METHODS = paymentMethodTermOptions(INBOUND_ENABLED_PAYMENT_METHODS);
-type QuotationPayMethod = InboundEnabledPaymentMethod;
+const METHODS = paymentMethodTermOptions(POS_ENABLED_PAYMENT_METHODS);
+type QuotationPayMethod = PosEnabledPaymentMethod;
 /** حقل وصفي: عنوان صغير + قيمة. */
 function Field({
   label,
@@ -204,6 +206,14 @@ export default function QuotationDetail() {
   } | null>(null);
   const initiateExternal = trpc.sales.initiateExternalPayment.useMutation();
   const confirmExternal = trpc.sales.confirmExternalPayment.useMutation();
+  const splitTender = useSplitTender({
+    branchId: Number(q.data?.branchId ?? 0),
+    ownerId: me.data?.id,
+    sessionKey: `quotation-convert:${quotationId}`,
+    channel: "SALES_COLLECTION",
+    canConfirm: canManage,
+    disabled: !canManage || !q.data?.branchId,
+  });
 
   const refresh = async () => {
     await Promise.all([utils.quotations.get.invalidate({ quotationId }), utils.quotations.list.invalidate(),
@@ -222,6 +232,7 @@ export default function QuotationDetail() {
   };
   const convert = trpc.quotations.convert.useMutation({
     onSuccess: async (r) => {
+      splitTender.reset(true);
       setDone(r.alreadyConverted ? "مُحوّل مسبقاً." : `تم التحويل إلى الفاتورة رقم ${r.invoiceNumber ?? r.invoiceId}.`,
       );
       setError("");
@@ -431,12 +442,18 @@ export default function QuotationDetail() {
             </p>
             <div className="space-y-1">
               <Label>دفعة عند التحويل (اختياري)</Label>
-              <MoneyInput value={payAmount} onChange={setPayAmount} placeholder={data.customerName ? "اتركه فارغاً = آجل" : `أقل من ${fmt(data.total)} يتطلّب عميلاً`} />
+              <MoneyInput
+                value={splitTender.active ? splitTender.tendered : payAmount}
+                onChange={setPayAmount}
+                disabled={splitTender.active}
+                placeholder={data.customerName ? "اتركه فارغاً = آجل" : `أقل من ${fmt(data.total)} يتطلّب عميلاً`}
+              />
             </div>
             <div className="space-y-1">
               <Label>طريقة الدفع</Label>
               <AppSelect
                 value={payMethod}
+                disabled={splitTender.active}
                 onValueChange={(value) => {
                   if (!isPosPaymentMethodEnabled(value)) return;
                   setPayMethod(value as typeof payMethod);
@@ -449,7 +466,19 @@ export default function QuotationDetail() {
                 ))}
               </AppSelect>
             </div>
-            {payMethod !== "CASH" && (
+            <div className="md:col-span-3 flex flex-wrap items-center justify-between gap-2">
+              <SplitTenderButton
+                draft={splitTender}
+                due={round2(moneyInput(payAmount).gt(0) ? moneyInput(payAmount) : D(data.total)).toFixed(2)}
+                disabled={convert.isPending}
+              />
+              {splitTender.active && (
+                <span className="text-xs font-bold text-primary">
+                  {summarizeTenderLegs(splitTender.parts).compactSummaryAr}
+                </span>
+              )}
+            </div>
+            {!splitTender.active && payMethod !== "CASH" && (
               <div className="md:col-span-3 rounded-xl border bg-card p-3">
                 <PaymentReferenceField
                   value={payReference}
@@ -477,26 +506,35 @@ export default function QuotationDetail() {
             )}
             <Button
               onClick={async () => {
-                if (!isCompleteNonNegativeMoneyInput(payAmount, { allowEmpty: true })) {
+                const splitDue = round2(moneyInput(payAmount).gt(0) ? moneyInput(payAmount) : D(data.total)).toFixed(2);
+                const splitRes = splitTender.active ? splitTender.appliedPayments(splitDue) : null;
+                if (splitTender.active) {
+                  if (!splitRes || !D(splitRes.appliedAmount).gt(0)) {
+                    notify.err(splitTender.problem(splitDue) ?? "راجع الدفعات المقسّمة أولاً.");
+                    return;
+                  }
+                } else if (!isCompleteNonNegativeMoneyInput(payAmount, { allowEmpty: true })) {
                   notify.warn("مبلغ الدفعة غير صالح.");
                   return;
                 }
-                const pay = moneyInput(payAmount).gt(0);
+                const pay = splitRes ? D(splitRes.appliedAmount).gt(0) : moneyInput(payAmount).gt(0);
+                const effectivePaidDisplay = splitRes ? splitRes.appliedAmount : payAmount;
                 if (
                   !(await confirm({
                     variant: "danger",
                     title: "تحويل إلى فاتورة",
-                    description: `تحويل عرض السعر ${data.quoteNumber} إلى فاتورة بإجمالي ${fmt(data.total)}${pay ? ` ودفعة ${fmt(payAmount)}` : " (آجل)"}. لا يمكن التراجع.`,
+                    description: `تحويل عرض السعر ${data.quoteNumber} إلى فاتورة بإجمالي ${fmt(data.total)}${pay ? ` ودفعة ${fmt(effectivePaidDisplay)}` : " (آجل)"}. لا يمكن التراجع.`,
                     confirmText: "تحويل",
                   }))
                 )
                   return;
-                if (pay && payMethod !== "CASH" && !payReference.trim()) {
-                  notify.err("مرجع عملية البطاقة/التحويل مطلوب — لا يُسجَّل قبضٌ بلا أثرٍ قابلٍ للمطابقة.",
+                if (!splitRes && pay && payMethod !== "CASH" && !payReference.trim()) {
+                  notify.err("مرجع عملية البطاقة مطلوب — لا يُسجَّل قبضٌ بلا أثرٍ قابلٍ للمطابقة.",
                   );
                   return;
                 }
                 if (
+                  !splitRes &&
                   pay &&
                   payMethod !== "CASH" &&
                   (!externalConfirmed || externalAttempt?.attemptId == null)
@@ -508,20 +546,35 @@ export default function QuotationDetail() {
                 }
                 convert.mutate({
                   quotationId,
-                  payment: pay
-                    ? {
-                        amount: round2(moneyInput(payAmount)).toFixed(2),
-                        method: payMethod,
-                        reference: payMethod === "CASH" ? undefined : payReference.trim(),
-                        ...(payMethod === "CASH"
-                          ? {}
-                          : {
-                              externalPaymentAttemptId: externalAttempt!.attemptId!,
-                              externalPaymentDeviceId: externalAttempt!.deviceId,
-                            }),
-                      }
-                    : undefined,
-                });
+                  ...(splitRes ? { payments: splitRes.legs } : {}),
+                  payment: splitRes
+                    ? (splitRes.singleLeg
+                        ? {
+                            amount: splitRes.singleLeg.amount,
+                            method: splitRes.singleLeg.method,
+                            reference: splitRes.singleLeg.reference,
+                            ...(splitRes.singleLeg.method === "CASH"
+                              ? {}
+                              : {
+                                  externalPaymentAttemptId: splitRes.singleLeg.externalPaymentAttemptId,
+                                  externalPaymentDeviceId: splitRes.singleLeg.externalPaymentDeviceId,
+                                }),
+                          }
+                        : undefined)
+                    : pay
+                      ? {
+                          amount: round2(moneyInput(payAmount)).toFixed(2),
+                          method: payMethod,
+                          reference: payMethod === "CASH" ? undefined : payReference.trim(),
+                          ...(payMethod === "CASH"
+                            ? {}
+                            : {
+                                externalPaymentAttemptId: externalAttempt!.attemptId!,
+                                externalPaymentDeviceId: externalAttempt!.deviceId,
+                              }),
+                        }
+                      : undefined,
+                } as Parameters<typeof convert.mutate>[0]);
               }}
               disabled={convert.isPending}
             >

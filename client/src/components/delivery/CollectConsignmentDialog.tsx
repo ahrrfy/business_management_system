@@ -35,6 +35,11 @@ import {
   SHORTFALL_REASON_LABEL_AR,
   type ShortfallReason,
 } from "@shared/shortfallReason";
+import {
+  DEFAULT_CASH_TENDER,
+  DeliveryInboundTenderPicker,
+  type InboundTenderSelection,
+} from "@/components/reception/collect/DeliveryInboundTenderPicker";
 
 export interface TargetConsignment {
   id: number;
@@ -153,6 +158,7 @@ export function CollectConsignmentDialog({
   const [countedCash, setCountedCash] = useState("0");
   const [statementNumber, setStatementNumber] = useState("");
   const [shiftType, setShiftType] = useState<ShiftTypeOption>("RECEPTION");
+  const [tender, setTender] = useState<InboundTenderSelection>(DEFAULT_CASH_TENDER);
   const [clientRequestId, setClientRequestId] = useState(() => crypto.randomUUID());
   const [submittedRemittance, setSubmittedRemittance] = useState<SubmittedRemittance | null>(null);
   const [submittingRemittance, setSubmittingRemittance] = useState(false);
@@ -390,6 +396,10 @@ export function CollectConsignmentDialog({
   );
 
   // صافي التوريد لجميع طرود الجهة الجاهزة
+  const allPartyGrossDueDec = useMemo(
+    () => round2(effectiveAllPartyRows.reduce((sum, r) => sum.plus(r.remainingDec), D(0))),
+    [effectiveAllPartyRows],
+  );
   const allPartyFeeExpectedDec = useMemo(
     () => round2(effectiveAllPartyRows.reduce((sum, r) => sum.plus(rowFeeExpectedDec(r)), D(0))),
     [effectiveAllPartyRows],
@@ -399,9 +409,15 @@ export function CollectConsignmentDialog({
     [effectiveAllPartyRows],
   );
 
+  const activeGrossDueDec = settleScope === "SINGLE" ? singleGrossDueDec : allPartyGrossDueDec;
+  const activeFeeExpectedDec = settleScope === "SINGLE" ? singleFeeExpectedDec : allPartyFeeExpectedDec;
+
   // المبلغ الصافي المتوقع توريده بناءً على النطاق المختار
   const expectedTotalDec = settleScope === "SINGLE" ? singleNetExpectedDec : allPartyNetExpectedDec;
   const expectedTotalStr = cleanMoneyStr(expectedTotalDec);
+  const partyShortfallDec = round2(
+    D((partyQ.data as { shortfallOwedAmount?: string | number | null } | undefined)?.shortfallOwedAmount ?? 0),
+  );
 
   // إعادة الضبط عند الفتح
   useEffect(() => {
@@ -410,6 +426,7 @@ export function CollectConsignmentDialog({
     setSettleScope(initialScope);
     setConfirmDeliveryFirst(Boolean(consignment && consignment.parcelStatus !== "DELIVERED"));
     setStatementNumber("");
+    setTender(DEFAULT_CASH_TENDER);
     setClientRequestId(crypto.randomUUID());
   }, [open, consignment?.id, submittedRemittance]);
 
@@ -481,7 +498,7 @@ export function CollectConsignmentDialog({
               deliveriesConfirmed: res.deliveriesConfirmed,
               statementConsignmentCount: submitted.payload.lines.length,
               collectedTotal: res.collectedTotal,
-              deductionsTotal: submitted.payload.deductionsTotal ?? "0",
+              deductionsTotal: (res as { feesTotal?: string }).feesTotal ?? submitted.payload.deductionsTotal ?? "0",
               netRemitted: res.netRemitted,
             },
             remitWin ? { into: remitWin } : undefined,
@@ -562,6 +579,26 @@ export function CollectConsignmentDialog({
       notify.err("المبلغ المقبوض أكبر من الصافي المتوقع للتوريد");
       return;
     }
+    if (!tender.ready) {
+      notify.err(tender.problem ?? "أكمل تأكيد دفعة البطاقة قبل الحفظ");
+      return;
+    }
+
+    const tenderPayload =
+      tender.mode === "SPLIT" && tender.payments?.length
+        ? { payments: tender.payments }
+        : tender.mode === "CARD"
+          ? {
+              paymentMethod: "CARD" as const,
+              ...(tender.reference ? { reference: tender.reference } : {}),
+              ...(tender.externalPaymentAttemptId != null
+                ? { externalPaymentAttemptId: tender.externalPaymentAttemptId }
+                : {}),
+              ...(tender.externalPaymentDeviceId
+                ? { externalPaymentDeviceId: tender.externalPaymentDeviceId }
+                : {}),
+            }
+          : {};
 
     remitWinRef.current = preopenDocumentWindow();
     try {
@@ -595,11 +632,12 @@ export function CollectConsignmentDialog({
           payload: {
             partyId: effectivePartyId,
             shiftType,
-            ...(activeShift.data?.id ? { targetShiftId: activeShift.data.id } : {}),
+            ...(activeShift.data?.id && tender.hasCashLeg ? { targetShiftId: activeShift.data.id } : {}),
             statementNumber: statementNumber.trim(),
             deductionsTotal: feeDec.gt(0) ? cleanMoneyStr(feeDec) : null,
             lines: statementLines,
             countedCash: cleanMoneyStr(countedDec),
+            ...tenderPayload,
             clientRequestId,
           },
           partyLabel,
@@ -658,10 +696,11 @@ export function CollectConsignmentDialog({
         payload: {
           partyId: effectivePartyId,
           shiftType,
-          ...(activeShift.data?.id ? { targetShiftId: activeShift.data.id } : {}),
+          ...(activeShift.data?.id && tender.hasCashLeg ? { targetShiftId: activeShift.data.id } : {}),
           lines: activeLines,
           countedCash: cleanMoneyStr(countedDec),
           shortfall: null,
+          ...tenderPayload,
           clientRequestId,
         },
         partyLabel,
@@ -734,6 +773,13 @@ export function CollectConsignmentDialog({
                 {effectiveAllPartyRows.length} طرد جاهز للتوريد
               </Badge>
             </div>
+            {partyShortfallDec.gt(0) && (
+              <p className="text-xs font-bold text-destructive tabular-nums">
+                {effectiveAllPartyRows.length === 0
+                  ? `عهدة طرود: 0 · عجز مستحق على الجهة: ${fmt(partyShortfallDec.toFixed(2))} د.ع`
+                  : `عجز سابق مستحق على الجهة: ${fmt(partyShortfallDec.toFixed(2))} د.ع`}
+              </p>
+            )}
 
             {consignment && (
               <div className="mt-2 pt-2 border-t text-xs grid grid-cols-1 sm:grid-cols-2 gap-2 text-muted-foreground">
@@ -900,6 +946,27 @@ export function CollectConsignmentDialog({
             </div>
           </div>
 
+          {/* معادلة المقاصة الحية ووسيلة الاستلام */}
+          {expectedTotalDec.gt(0) && (
+            <div className="rounded-xl border border-emerald-600/30 bg-emerald-50/40 dark:bg-emerald-950/20 p-3 space-y-2.5">
+              <div className="text-xs font-bold tabular-nums">
+                تحصيل المندوب {fmt(cleanMoneyStr(activeGrossDueDec))} − أجوره المستحقة بالمقاصة{" "}
+                {fmt(cleanMoneyStr(activeFeeExpectedDec))} = الصافي المسلم{" "}
+                <span className="text-emerald-700 dark:text-emerald-400 font-extrabold">
+                  {fmt(expectedTotalStr)} د.ع
+                </span>
+              </div>
+              <DeliveryInboundTenderPicker
+                branchId={effectiveBranchId ?? 1}
+                sessionKey={`collect-dlg:${effectivePartyId ?? 0}:${consignment?.id ?? "all"}`}
+                due={expectedTotalDec.toFixed(2)}
+                disabled={intentLocked}
+                value={tender}
+                onChange={setTender}
+              />
+            </div>
+          )}
+
           {/* حقل النقد المستلم الفعلي */}
           <div className="rounded-xl border p-3.5 space-y-2 bg-card">
             <div className="flex items-center justify-between">
@@ -947,6 +1014,7 @@ export function CollectConsignmentDialog({
                 singleNeedsConfirmFirst &&
                 (!confirmDeliveryFirst || !canConfirmDelivery)) ||
               isPending ||
+              !tender.ready ||
               countedDec.lte(0) ||
               isExcess ||
               (settleScope === "SINGLE" && singleShipmentBlockReason != null) ||

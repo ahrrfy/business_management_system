@@ -11,6 +11,29 @@ import { consignmentShortfallAssignedSql, shortfallAssignedForConsignmentTx } fr
 type Consignment = typeof deliveryConsignments.$inferSelect;
 type FeeSource = { cn: Consignment; amount: Decimal; cash: Decimal };
 
+export function isWithholdableDeliveryFee(cn: {
+  sourceType?: string | null;
+  feeCollection?: string | null;
+}): boolean {
+  return (
+    cn.sourceType !== "AFTERCARE_EXECUTION" &&
+    (cn.feeCollection === "SHOP" || cn.feeCollection === "COUNTER")
+  );
+}
+
+export function quoteWithholdableDeliveryFee(
+  cn: { sourceType?: string | null; feeCollection?: string | null },
+  due: Decimal,
+  orderTotal: Decimal,
+  quoteFee: (fee: Decimal, orderTotal: Decimal) => Decimal,
+): Decimal {
+  if (due.lte(0)) return money(0);
+  if (cn.feeCollection === "COUNTER" || cn.sourceType === "FULFILLMENT_REQUEST") {
+    return round2(due);
+  }
+  return quoteFee(due, orderTotal);
+}
+
 /**
  * A physical shipment can retain its fee on a closed/zero-COD invoice.
  * Project only that shipment's fee onto its still-payable invoice lines;
@@ -47,7 +70,7 @@ export async function planDetachedShipmentFees(
     .where(inArray(deliveryConsignments.id, standaloneIds)) : null;
   const standalone = standaloneQuery ? await (input.currentRead ? standaloneQuery.for("share") : standaloneQuery) : [];
   const feeMembers = [...members.map(({ cn }) => cn), ...standalone]
-    .filter((cn) => cn.sourceType === "ONLINE_ORDER" && cn.feeCollection === "SHOP");
+    .filter((cn) => isWithholdableDeliveryFee(cn));
   const feeMemberIds = Array.from(new Set(feeMembers.map((cn) => Number(cn.id))));
   const feeInvoiceIds = Array.from(new Set(feeMembers.flatMap((cn) => (cn.invoiceId == null ? [] : [Number(cn.invoiceId)]))));
   const invQuery = feeInvoiceIds.length ? db.select({
@@ -116,15 +139,15 @@ export async function planDetachedShipmentFees(
         return [id, round2(Decimal.max(0, input.capacityOverrides.get(id) ?? money(0)))] as const;
       }
       const balance = feeBalances.get(id);
-      const ownDue = row.cn.sourceType === "ONLINE_ORDER" && row.cn.feeCollection === "SHOP"
+      const ownDue = isWithholdableDeliveryFee(row.cn)
         ? (balance?.active ? balance.due : input.includePending && !row.cn.feeSettledAt ? money(row.cn.deliveryFee) : money(0))
         : money(0);
-      const ownFee = quoteFee(ownDue, orderTotalFor(row.cn));
+      const ownFee = quoteWithholdableDeliveryFee(row.cn, ownDue, orderTotalFor(row.cn), quoteFee);
       return [id, round2(Decimal.max(0, dueFor(row).minus(ownFee)))] as const;
     }));
     if (input.includeTargetOverflow !== false) {
       for (const source of targets) {
-        if (source.cn.sourceType !== "ONLINE_ORDER" || source.cn.feeCollection !== "SHOP") continue;
+        if (!isWithholdableDeliveryFee(source.cn)) continue;
         const sourceId = Number(source.cn.id);
         const balance = feeBalances.get(sourceId);
         const ownDue = balance?.active
@@ -134,12 +157,16 @@ export async function planDetachedShipmentFees(
             : money(0);
         if (ownDue.lte(0)) continue;
         const inv = source.cn.invoiceId == null ? undefined : invoiceById.get(Number(source.cn.invoiceId));
-        if (hasOrderBasedCommission && (!inv || ["CANCELLED", "RETURNED", "SUPERSEDED"].includes(inv.status))) {
+        const usesOrderCommission =
+          hasOrderBasedCommission &&
+          source.cn.feeCollection !== "COUNTER" &&
+          source.cn.sourceType !== "FULFILLMENT_REQUEST";
+        if (usesOrderCommission && (!inv || ["CANCELLED", "RETURNED", "SUPERSEDED"].includes(inv.status))) {
           result.blocked = true;
           targets.forEach((target) => result.blockedIds.add(Number(target.cn.id)));
           continue;
         }
-        const ownFee = quoteFee(ownDue, orderTotalFor(source.cn));
+        const ownFee = quoteWithholdableDeliveryFee(source.cn, ownDue, orderTotalFor(source.cn), quoteFee);
         const sourceDue = dueFor(source);
         if (ownFee.lte(sourceDue)) continue;
         let left = round2(ownFee.minus(sourceDue));
@@ -164,7 +191,7 @@ export async function planDetachedShipmentFees(
       }
     }
     for (const source of group) {
-      if (source.cn.sourceType !== "ONLINE_ORDER" || source.cn.feeCollection !== "SHOP" ||
+      if (!isWithholdableDeliveryFee(source.cn) ||
           targets.some((row) => Number(row.cn.id) === Number(source.cn.id))) continue;
       const balance = feeBalances.get(Number(source.cn.id));
       const earned = balance?.due ?? money(0);
@@ -172,12 +199,16 @@ export async function planDetachedShipmentFees(
         !source.cn.feeSettledAt && !live.some(({ cn }) => cn.parcelStatus === "DELIVERED")
         ? round2(money(source.cn.deliveryFee)) : money(0);
       if (amount.lte(0)) continue;
-      if (hasOrderBasedCommission) {
+      const usesOrderCommission =
+        hasOrderBasedCommission &&
+        source.cn.feeCollection !== "COUNTER" &&
+        source.cn.sourceType !== "FULFILLMENT_REQUEST";
+      if (usesOrderCommission) {
         result.blocked = true;
         targets.forEach((target) => result.blockedIds.add(Number(target.cn.id)));
         continue;
       }
-      const cash = quoteFee(amount, money(0));
+      const cash = quoteWithholdableDeliveryFee(source.cn, amount, money(0), quoteFee);
       result.sources.push({ cn: source.cn, amount, cash });
       let left = cash;
       for (const target of targets) {

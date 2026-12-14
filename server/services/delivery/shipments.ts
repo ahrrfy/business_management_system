@@ -829,6 +829,16 @@ export async function dispatchInvoiceShipmentInTx(
   const groupedDispatch = ids.length > 1 || memberships.length > 0;
   const deferMemberSnapshots =
     groupedDispatch || context.deferDocumentSnapshots === true;
+  const groupDeliveryFree =
+    !retainedLeader &&
+    feeOwners.length === 0 &&
+    lockedInvoices.some((inv) => inv.deliveryFree === true);
+  const followerFeeCollection: "COURIER" | "SHOP" =
+    groupDeliveryFree ||
+    retainedLeader?.feeCollection === "SHOP" ||
+    input.feeCollection === "SHOP"
+      ? "SHOP"
+      : "COURIER";
   for (const invoiceId of [
     ...(retainedLeader ? [] : [leaderInvoiceId]),
     ...ids.filter((id) => id !== leaderInvoiceId),
@@ -841,21 +851,24 @@ export async function dispatchInvoiceShipmentInTx(
         invoiceId,
         clientRequestId: null,
         ...(isLeader
-          ? {}
+          ? groupDeliveryFree
+            ? { feeCollection: "SHOP" as const }
+            : {}
           : {
               deliveryFee: "0.00",
-              feeCollection: "COURIER" as const,
+              feeCollection: followerFeeCollection,
               externalTrackingRef: null,
             }),
       },
       actor,
       leaderId == null
-        ? context.heldReturnReissue || deferMemberSnapshots
+        ? context.heldReturnReissue || deferMemberSnapshots || groupDeliveryFree
           ? {
               ...(context.heldReturnReissue ? { heldReturnReissue: true } : {}),
               ...(deferMemberSnapshots
                 ? { deferDocumentSnapshots: true }
                 : {}),
+              ...(groupDeliveryFree ? { groupDeliveryFree: true } : {}),
             }
           : undefined
         : {
@@ -863,6 +876,7 @@ export async function dispatchInvoiceShipmentInTx(
             ...(deferMemberSnapshots
               ? { deferDocumentSnapshots: true }
               : {}),
+            ...(groupDeliveryFree ? { groupDeliveryFree: true } : {}),
             shipmentLeaderConsignmentId: leaderId,
             ...(retainedLeader ? { retainedShipmentLeader: true } : {}),
             ...(isLeader ? {} : { sharedTrackingLeaderId: leaderId }),

@@ -918,6 +918,11 @@ export const UNIT_TEST_FILES: string[] = [
   "server/services/__tests__/forensicWave6SchemaAndStudioModular.unit.test.ts",
   "client/src/lib/__tests__/forensicWave6ModularBarrels.unit.test.ts",
   "client/src/components/delivery/__tests__/shopFeeVisibility.test.ts",
+  "shared/__tests__/tenderBreakdown.test.ts",
+  "server/services/__tests__/forensicDeliveryNettingAndTriangle.unit.test.ts",
+  "server/services/__tests__/forensicSalesReceptionSplitTender.unit.test.ts",
+  "server/services/__tests__/forensicCashControlArGlMirror.unit.test.ts",
+  "client/src/lib/printing/__tests__/forensicOperationalPrintParity.test.ts",
 ];
 
 export default defineConfig({

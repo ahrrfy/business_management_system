@@ -204,12 +204,13 @@ export function drawReceiptTotals(
     ctx.textAlign = "left";
     ctx.fillText(grandValue, PAD, y);
   }
-  if (!facts.dead) {
+  const tafqitTarget = revised ? extra.combinedCurrentTotal : extra.combinedTotal;
+  if (!facts.dead && D(tafqitTarget).gt(0)) {
     ctx.font = "700 17px Cairo, sans-serif";
     ctx.textAlign = "center";
     const tafqitLines = receiptTextLines(
       ctx,
-      formatArabicMoneyWords(revised ? extra.combinedCurrentTotal : extra.combinedTotal),
+      formatArabicMoneyWords(tafqitTarget),
     );
     if (tafqitLines.length > 0) {
       const firstTafqitMetrics = ctx.measureText(tafqitLines[0]!) as TextMetrics & {
@@ -221,10 +222,10 @@ export function drawReceiptTotals(
           ? Number(firstTafqitMetrics.actualBoundingBoxAscent)
           : 0,
       );
-      const minFirstAdvance = Math.max(34, Math.ceil(grandDescent + tafqitAscent + 8));
+      const minFirstAdvance = Math.max(40, Math.ceil(grandDescent + tafqitAscent + 12));
       y += minFirstAdvance;
       tafqitLines.forEach((wordLine, idx) => {
-        if (idx > 0) y += 22;
+        if (idx > 0) y += 24;
         ctx.fillText(wordLine, W / 2, y);
       });
       const lastTafqitMetrics = ctx.measureText(
@@ -246,14 +247,21 @@ export function drawReceiptTotals(
   receiptRule(ctx, y);
   y += 22;
 
+  const isZeroUpfrontCod =
+    (d.paymentMode === "COD" || d.collectCreditOnDelivery === true) &&
+    D(extra.combinedPaid ?? 0).lte(0) &&
+    D(extra.combinedRemaining).gt(0);
+  const effectiveCombinedMethod = isZeroUpfrontCod
+    ? "الدفع عند الاستلام"
+    : extra.combinedPaymentMethod;
   const cardImg = assets.card;
-  if (extra.combinedPaymentMethod) {
-    const normalizedMethod = cleanCodArabic(extra.combinedPaymentMethod);
+  if (effectiveCombinedMethod) {
+    const normalizedMethod = cleanCodArabic(effectiveCombinedMethod);
     const displayMethod =
       normalizedMethod.trim().toUpperCase() === "CARD"
         ? "بطاقة"
         : normalizedMethod;
-    if (isCardPaymentMethod(extra.combinedPaymentMethod)) {
+    if (isCardPaymentMethod(effectiveCombinedMethod)) {
       ctx.font = "900 22px Cairo, sans-serif";
       const pmLabelW = ctx.measureText("طريقة الدفع:").width;
       const pmValW = ctx.measureText(displayMethod).width;
@@ -318,6 +326,21 @@ export function drawReceiptTotals(
   }
   if (extra.combinedPaid != null && (d.paid != null || extra.hasExtraCharges))
     totRow("المدفوع:", fmt(extra.combinedPaid), true);
+  const heldOrCounterFeeD = !facts.dead
+    ? D(
+        d.heldDeliveryFee ??
+          (d.delivery?.feeCollection === "COUNTER" ? d.delivery.fee : 0) ??
+          0,
+      )
+    : D(0);
+  if (heldOrCounterFeeD.gt(0) && D(extra.combinedPaid ?? 0).gt(0)) {
+    const totalWithDelivery = D(extra.combinedPaid ?? 0).plus(heldOrCounterFeeD);
+    totRow(
+      "إجمالي المقبوض من العميل (شاملاً التوصيل):",
+      `${fmt(totalWithDelivery.toFixed(2))} د.ع`,
+      true,
+    );
+  }
   if (d.change != null) totRow("الباقي:", fmt(d.change), true);
   if (moneyInput(d.heldDeposits).gt(0))
     totRow("عربون محتجز:", fmt(d.heldDeposits), true);
@@ -439,17 +462,18 @@ export function drawReceiptTotals(
           26,
         );
       } else if (courierFee.gt(0)) {
-        const boxTop = y - 22;
+        y += 8;
+        const boxTop = y - 21;
         drawWidePair(
           "المطلوب عند الاستلام شاملاً التوصيل:",
           `${fmt(totalToCollect.toFixed(2))} د.ع`,
           "900 23px Cairo, sans-serif",
           28,
         );
-        const boxHeight = y - boxTop - 16;
+        const boxHeight = y - boxTop - 15;
         const bx = PAD - 4;
         const bw = W - (PAD - 4) * 2;
-        const bh = Math.max(32, boxHeight);
+        const bh = Math.max(34, boxHeight);
         ctx.save();
         ctx.strokeStyle = "#000";
         ctx.lineWidth = 2;
@@ -462,7 +486,7 @@ export function drawReceiptTotals(
         ctx.closePath();
         ctx.stroke();
         ctx.restore();
-        y += 4;
+        y += 6;
         drawCenteredWrapped(
           `(متبقي الفاتورة: ${fmt(remainingInvoice.toFixed(2))} + أجرة التوصيل: ${fmt(courierFee.toFixed(2))})`,
           "700 16px Cairo, sans-serif",

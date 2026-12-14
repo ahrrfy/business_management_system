@@ -31,6 +31,7 @@ export function reconcilePosDeliveryAutoFreeShipping(opts: {
     if (delivery.feeCollection !== "SHOP") {
       return {
         ...delivery,
+        fee: D(delivery.fee || 0).gt(0) ? delivery.fee : "",
         feeCollection: "SHOP",
         autoFreeShippingOwned: true,
         autoFreeShippingPrevCollection: delivery.feeCollection,
@@ -39,6 +40,7 @@ export function reconcilePosDeliveryAutoFreeShipping(opts: {
     }
     return {
       ...delivery,
+      ...(D(delivery.fee || 0).gt(0) ? {} : { fee: "" }),
       autoFreeShippingPromoName: freeShippingPromoName,
     };
   }
@@ -113,7 +115,7 @@ export function usePosCartPromotions(opts: {
   const activePromoRules = offline ? offlinePromoRules : activePromosQ.data;
 
   const evaluated = useMemo(() => {
-    if (couponCode || activePromoRules === undefined || rawCart.length === 0) {
+    if (activePromoRules === undefined || rawCart.length === 0) {
       return { cart: rawCart, autoFreeShippingName: null as string | null };
     }
     const evalItems = rawCart.flatMap((c, idx) => {
@@ -147,6 +149,10 @@ export function usePosCartPromotions(opts: {
       channel: "POS",
       todayYmd: todayYmdBaghdad(),
     });
+    const autoFreeShippingName = res.freeShippingPromotion?.promotionName ?? null;
+    if (couponCode) {
+      return { cart: rawCart, autoFreeShippingName };
+    }
     const nextCart = rawCart.map((c, idx) => {
       if (c.digital || c.row.isPrintService || c.row.price == null) return c;
       const hasManualOverride =
@@ -167,13 +173,11 @@ export function usePosCartPromotions(opts: {
     });
     return {
       cart: nextCart,
-      autoFreeShippingName: res.freeShippingPromotion?.promotionName ?? null,
+      autoFreeShippingName,
     };
   }, [rawCart, couponCode, activePromoRules, branchId, effectiveTier]);
 
-  const freeShippingPromoName = couponCode
-    ? (couponFreeShippingPromo ?? null)
-    : evaluated.autoFreeShippingName;
+  const freeShippingPromoName = couponFreeShippingPromo || evaluated.autoFreeShippingName;
   const promosReady =
     Boolean(couponCode) || activePromoRules !== undefined || rawCart.length === 0;
 

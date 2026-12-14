@@ -49,10 +49,17 @@ async function sweepExpiredById(reservationId: number): Promise<void> {
 
 const reservationStatus = z.enum(["ACTIVE", "PARTIALLY_FULFILLED", "FULFILLED", "EXPIRED", "CANCELLED", "RELEASED"]);
 const reservationChannel = z.enum(["PHONE", "WALK_IN", "WHATSAPP", "STORE"]);
-const reservationCashPaymentMethod = z
+const posPaymentMethod = z
   .enum(["CASH", "CARD", "CHECK", "TRANSFER", "WALLET", "TELECOM"])
-  .refine(isInboundPaymentMethodEnabled, { message: INBOUND_PAYMENT_DISABLED_MESSAGE })
-  .transform((value) => value as "CASH");
+  .refine(isInboundPaymentMethodEnabled, { message: INBOUND_PAYMENT_DISABLED_MESSAGE });
+
+const reservationPaymentLegSchema = z.object({
+  amount: positiveMoneyString,
+  method: posPaymentMethod,
+  reference: z.string().trim().max(100).nullish(),
+  externalPaymentAttemptId: z.number().int().positive().nullish(),
+  externalPaymentDeviceId: z.string().trim().min(1).max(64).nullish(),
+});
 
 function assertElevated(role: string | undefined) {
   if (role !== "admin" && role !== "manager") {
@@ -370,8 +377,8 @@ export const reservationsRouter = router({
     .input(z.object({
       reservationId: z.number().int().positive(),
       shiftId: z.number().int().positive().nullish(),
-      payment: z.object({ amount: positiveMoneyString, method: reservationCashPaymentMethod,
-        reference: z.string().trim().max(100).nullish() }).nullish(),
+      payment: reservationPaymentLegSchema.nullish(),
+      payments: z.array(reservationPaymentLegSchema).min(1).max(10).nullish(),
     }))
     .query(({ ctx, input }) => previewReservationConversion(input, {
       userId: ctx.user.id, branchId: Number(ctx.user.branchId ?? 0), role: ctx.user.role,
@@ -384,13 +391,40 @@ export const reservationsRouter = router({
         reservationId: z.number().int().positive(),
         pricingConfirmation: z.object({ fingerprint: z.string().regex(/^[a-f0-9]{64}$/), total: nonNegMoneyString }),
         shiftId: z.number().int().positive().nullish(),
-        payment: z
-          .object({
-            amount: positiveMoneyString,
-            method: reservationCashPaymentMethod,
-            reference: z.string().trim().max(100).nullish(),
-          })
-          .nullish(),
+        payment: reservationPaymentLegSchema.nullish(),
+        payments: z.array(reservationPaymentLegSchema).min(1).max(10).nullish(),
+      }).superRefine((input, refinement) => {
+        const legs = input.payments && input.payments.length > 0
+          ? input.payments.map((leg, idx) => ({ leg, pathPrefix: ["payments", idx] as (string | number)[] }))
+          : input.payment
+            ? [{ leg: input.payment, pathPrefix: ["payment"] as (string | number)[] }]
+            : [];
+        for (const { leg, pathPrefix } of legs) {
+          if (leg.method !== "CASH" && !leg.externalPaymentAttemptId) {
+            refinement.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: [...pathPrefix, "externalPaymentAttemptId"],
+              message: "أكّد الدفع الخارجي قبل تحويل الحجز",
+            });
+          }
+          if (leg.method !== "CASH" && !leg.externalPaymentDeviceId) {
+            refinement.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: [...pathPrefix, "externalPaymentDeviceId"],
+              message: "جهاز محاولة الدفع مطلوب",
+            });
+          }
+          if (
+            leg.method === "CASH" &&
+            (leg.externalPaymentAttemptId != null || leg.externalPaymentDeviceId != null)
+          ) {
+            refinement.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: [...pathPrefix, "externalPaymentAttemptId"],
+              message: "الدفع النقدي لا يحمل محاولة دفع خارجية",
+            });
+          }
+        }
       }),
     )
     .mutation(async ({ ctx, input }) => {

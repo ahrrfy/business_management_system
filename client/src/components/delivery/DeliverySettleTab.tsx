@@ -37,6 +37,11 @@ import { moduleAccessAllowed, type PermissionMap, type RoleKey } from "@shared/p
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { useRealtimeEvent } from "@/lib/realtime";
 import { REALTIME_EVENT_TYPES } from "@shared/realtimeEvents";
+import {
+  DEFAULT_CASH_TENDER,
+  DeliveryInboundTenderPicker,
+  type InboundTenderSelection,
+} from "@/components/reception/collect/DeliveryInboundTenderPicker";
 
 type OpenConsignment = RouterOutputs["delivery"]["openConsignments"]["rows"][number];
 
@@ -128,6 +133,8 @@ export function DeliverySettleTab() {
   const [statementDate, setStatementDate] = useState("");
   const [statementDeductions, setStatementDeductions] = useState(0);
   const [statementNotes, setStatementNotes] = useState("");
+  const [settleTender, setSettleTender] = useState<InboundTenderSelection>(DEFAULT_CASH_TENDER);
+  const [allowCashRounding, setAllowCashRounding] = useState(false);
 
   const draftBusyRef = useRef(false);
   const switchParty = (nextPartyId: string) => {
@@ -148,6 +155,8 @@ export function DeliverySettleTab() {
     setStatementDate(reset.statementDate);
     setStatementDeductions(reset.statementDeductions);
     setStatementNotes(reset.statementNotes);
+    setSettleTender(DEFAULT_CASH_TENDER);
+    setAllowCashRounding(false);
     setRemitReqId(crypto.randomUUID());
   };
 
@@ -171,6 +180,8 @@ export function DeliverySettleTab() {
     setStatementDate("");
     setStatementDeductions(0);
     setStatementNotes("");
+    setSettleTender(DEFAULT_CASH_TENDER);
+    setAllowCashRounding(false);
     setRemitReqId(crypto.randomUUID());
     utils.delivery.openConsignments.invalidate();
     utils.delivery.inTransit.invalidate();
@@ -199,7 +210,7 @@ export function DeliverySettleTab() {
           deliveriesConfirmed: r.deliveriesConfirmed,
           statementConsignmentCount: snap?.count,
           collectedTotal: r.collectedTotal,
-          deductionsTotal: statementDeductions ? String(statementDeductions) : "0.00",
+          deductionsTotal: (r as { feesTotal?: string }).feesTotal ?? (statementDeductions ? String(statementDeductions) : "0.00"),
           netRemitted: r.netRemitted,
           notes: statementNotes.trim() || null,
         },
@@ -330,11 +341,14 @@ export function DeliverySettleTab() {
       ? D(c.cashInCourierCustody ?? 0)
       : remainingOf(c);
   const isRemittable = (c: OpenConsignment) =>
-    (c.moneyStatus === "UNSETTLED" || c.moneyStatus === "PARTIAL") &&
-    ((c.parcelStatus === "DELIVERED" &&
-      (c.cashInCourierCustody == null || D(c.cashInCourierCustody).gt(0)) &&
-      remainingOf(c).gt(0)) ||
-      (Boolean(c.physicalReturnReceived) && D(c.cashInCourierCustody ?? 0).gt(0)));
+    ((c.moneyStatus === "UNSETTLED" || c.moneyStatus === "PARTIAL") &&
+      ((c.parcelStatus === "DELIVERED" &&
+        (c.cashInCourierCustody == null || D(c.cashInCourierCustody).gt(0)) &&
+        remainingOf(c).gt(0)) ||
+        (Boolean(c.physicalReturnReceived) && D(c.cashInCourierCustody ?? 0).gt(0)))) ||
+    (c.parcelStatus === "DELIVERED" &&
+      !c.feeSettledAt &&
+      D(c.feeWithholdingCash ?? "0").gt(0));
 
   const statementMode = partyRow?.partyType === "COMPANY" || statementNumber.trim().length > 0;
   const isStatementConfirmable = (c: OpenConsignment) => c.status === "DISPATCHED"
@@ -350,7 +364,7 @@ export function DeliverySettleTab() {
   const feeMismatch = statementMode && !feePreview.needsExplicit && statementDeduction.gt(0) && !statementDeduction.eq(feePreview.total);
 
   const totals = useMemo(() => {
-    let fees = D(0);
+    let rawFees = D(0);
     let collected = D(0), expected = D(0), leftInTransit = 0, selectedCount = 0;
     for (const c of list) {
       if (!isSettleable(c)) {
@@ -364,17 +378,25 @@ export function DeliverySettleTab() {
         expected = expected.plus(remaining);
         const amount = statementMode ? (parseStatementAmount(st.collected) ?? D(0)) : remaining;
         collected = collected.plus(amount);
-        if (!statementMode) fees = fees.plus(Decimal.min(amount, D(c.feeWithholdingCash ?? "0")));
+        if (!statementMode) rawFees = rawFees.plus(D(c.feeWithholdingCash ?? "0"));
       } else if (remaining .gt(0) ) leftInTransit += 1;
       }
     const declaredDeduction = statementMode ? moneyInput(statementDeductions) : D(0);
-    if (statementMode) fees = declaredDeduction.gt(0) ? declaredDeduction : feePreview.total;
+    const fees = statementMode
+      ? (declaredDeduction.gt(0) ? declaredDeduction : feePreview.total)
+      : Decimal.min(collected, rawFees);
     const deductions = D(0);
     const rawNet = collected.minus(fees).minus(deductions);
     const net = rawNet.isNegative() ? D(0): rawNet;
     // Existing summary/cash-counter presentation contract is numeric; calculations stay Decimal.
     return { collected: collected.toNumber(), fees: fees.toNumber(), net: net.toNumber(), deductions: deductions.toNumber(), shortfall: expected .minus(collected).toNumber(), expected: expected.toNumber(), leftInTransit, selectedCount };
   }, [list, rows, statementMode, statementDeductions]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (settleTender.mode !== "CASH") {
+      setCountedCash(totals.net);
+    }
+  }, [settleTender.mode, totals.net]);
 
   const submit = async () => {
     if (pendingStatement && !companyStatement.isPending) { companyStatement.mutate(pendingStatement); return; }
@@ -412,20 +434,47 @@ export function DeliverySettleTab() {
       return;
     }
     const lines = selected.map((c) => ({ consignmentId: c.id, collectedAmount: remittableOf(c).toFixed(2) }));
-    const validLines = statementMode ? statementLines! : lines.filter((line) => D(line.collectedAmount) .gt(0));
+    const validLines = statementMode
+      ? statementLines!
+      : lines.filter((line) => {
+          if (D(line.collectedAmount).gt(0)) return true;
+          const matched = selected.find((x) => x.id === line.consignmentId);
+          return D(totals.collected).gt(0) && D(matched?.feeWithholdingCash ?? "0").gt(0);
+        });
     if (validLines.length === 0) {
       notify.err("لا أسطر للتسوية — حدّد ما حُصِّل فعلاً");
       return;
     }
-    if (!D(countedCash).eq(D(totals.net))) {
+    if (!settleTender.ready) {
+      notify.err(settleTender.problem ?? "أكمل تأكيد وسيلة الدفع قبل الحفظ");
+      return;
+    }
+    const effectiveCounted = settleTender.mode === "CASH" ? D(countedCash) : D(totals.net);
+    const cashDiff = D(totals.net).minus(effectiveCounted).abs();
+    if (!effectiveCounted.eq(D(totals.net)) && !(allowCashRounding && settleTender.hasCashLeg && cashDiff.lte(250))) {
       notify.err(`النقد المعدود لا يطابق الصافي المتوقع. المعدود ${fmt(String(countedCash))} والمتوقع ${fmt(String(totals.net))} د.ع`);
       return;
     }
+    const tenderFields =
+      settleTender.mode === "SPLIT" && settleTender.payments?.length
+        ? { payments: settleTender.payments }
+        : settleTender.mode === "CARD"
+          ? {
+              paymentMethod: "CARD" as const,
+              ...(settleTender.reference ? { reference: settleTender.reference } : {}),
+              ...(settleTender.externalPaymentAttemptId != null
+                ? { externalPaymentAttemptId: settleTender.externalPaymentAttemptId }
+                : {}),
+              ...(settleTender.externalPaymentDeviceId
+                ? { externalPaymentDeviceId: settleTender.externalPaymentDeviceId }
+                : {}),
+            }
+          : {};
     const ok = await confirm({
       variant: "danger",
       title: "تأكيد تسوية تحصيلات المندوب",
       description: [statementMode ? (appendToStatement ? `إكمال الكشف ${statementNumber} بدفعة جديدة` : `تسجيل أول دفعة للكشف ${statementNumber}`) : "توريد الشحنات المحددة",
-        `عدد الفواتير المحددة: ${validLines.length}. النقد المورّد ${fmt(String(totals.net))} د.ع.`,
+        `عدد الفواتير المحددة: ${validLines.length}. تحصيل المندوب ${fmt(String(totals.collected))} − أجوره بالمقاصة ${fmt(String(totals.fees))} = الصافي المسلم ${fmt(effectiveCounted.toFixed(2))} د.ع.`,
         ...validLines.map((line) => statementLineSummary(selected.find((c) => c.id === line.consignmentId)!, line.collectedAmount, statementDecisions[line.consignmentId])),
         "تبقى الشحنات غير المحددة خارج هذا التوريد."].join("\n"),
       confirmText: "تأكيد التسوية",
@@ -435,14 +484,15 @@ export function DeliverySettleTab() {
       stmtWinRef.current = { win: preopenDocumentWindow(), count: validLines.length };
       const submitted = {
         partyId: Number(partyId),
-        ...(activeShift?.id ? { targetShiftId: activeShift.id } : {}),
+        ...(activeShift?.id && settleTender.hasCashLeg ? { targetShiftId: activeShift.id } : {}),
         statementNumber: statementNumber.trim(),
         appendToStatement,
         statementDate: appendToStatement ? null : statementDate || null,
         deductionsTotal: statementDeductions ? String(statementDeductions) : null,
         notes: statementNotes.trim() || null,
         lines: validLines,
-        countedCash: countedCash.toFixed(2),
+        countedCash: effectiveCounted.toFixed(2),
+        ...tenderFields,
         clientRequestId: remitReqId,
       };
       setPendingStatement(submitted);
@@ -452,9 +502,11 @@ export function DeliverySettleTab() {
     remitWinRef.current = preopenDocumentWindow();
     const submitted = {
       partyId: Number(partyId),
-      ...(activeShift?.id ? { targetShiftId: activeShift.id } : {}),
+      ...(activeShift?.id && settleTender.hasCashLeg ? { targetShiftId: activeShift.id } : {}),
       lines: validLines,
-      countedCash: countedCash.toFixed(2),
+      countedCash: effectiveCounted.toFixed(2),
+      ...(allowCashRounding && settleTender.hasCashLeg ? { allowCashRounding: true } : {}),
+      ...tenderFields,
       clientRequestId: remitReqId,
     };
     setPendingRemittance(submitted);
@@ -553,15 +605,23 @@ export function DeliverySettleTab() {
         </div>
       </div>
 
-      {partyId && partyRow && (D(partyRow.feeDueTotal).gt(0) || list.some((c) => c.feeCollection === "SHOP" && D(c.deliveryFee).gt(0))) && (
+      {partyId && partyRow && D(partyRow.shortfallOwedAmount ?? 0).gt(0) && (
+        <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-xs font-bold text-destructive tabular-nums">
+          {list.length === 0
+            ? `عهدة طرود: 0 · عجز مستحق على الجهة: ${fmt(partyRow.shortfallOwedAmount)} د.ع`
+            : `عجز سابق مستحق على الجهة: ${fmt(partyRow.shortfallOwedAmount)} د.ع`}
+        </div>
+      )}
+
+      {partyId && partyRow && (D(partyRow.feeDueTotal).gt(0) || list.some((c) => (c.feeCollection === "SHOP" || c.feeCollection === "COUNTER") && D(c.deliveryFee).gt(0))) && (
         <div className="rounded-lg border border-primary/30 bg-primary/5 px-3 py-2.5 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="space-y-0.5">
               <p className="font-black text-foreground">
-                أجور «التوصيل على حساب المكتبة» مع {partyName}
+                أجور التوصيل المستحقة للمقاصة مع {partyName}
               </p>
               <p className="text-muted-foreground">
-                الأجور التي تتحملها المكتبة تُستقطع تلقائياً من نقد التوريد للإرساليات المسلَّمة، أو تُصرف نقداً بسند صرف مستقل عبر زر «صرف كل الأجور» أعلاه إذا لم يوجد نقد تحصيل يغطيها.
+                الأجور التي تتحملها المكتبة أو المدفوعة مسبقا تستقطع تلقائيا من تحصيل الطرود المسلمة، أو تصرف بسند صرف مستقل عبر زر «صرف كل الأجور» أعلاه إذا لم يوجد تحصيل يغطيها.
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -746,11 +806,44 @@ export function DeliverySettleTab() {
             />
           )}
 
+          {totals.selectedCount > 0 && (
+            <div className="rounded-xl border border-primary/30 bg-card p-3.5 space-y-2.5">
+              <div className="text-xs font-bold tabular-nums">
+                تحصيل المندوب {fmt(String(totals.collected))} − أجوره المستحقة بالمقاصة{" "}
+                {fmt(String(totals.fees))} = الصافي المسلم{" "}
+                <span className="text-[var(--sem-pos)] font-extrabold">
+                  {fmt(String(totals.net))} د.ع
+                </span>
+              </div>
+              {D(totals.net).gt(0) && branchId != null && branchId > 0 && (
+                <DeliveryInboundTenderPicker
+                  branchId={branchId}
+                  sessionKey={`settle-tab:${partyId}`}
+                  due={D(totals.net).toFixed(2)}
+                  disabled={draftBusyRef.current}
+                  value={settleTender}
+                  onChange={setSettleTender}
+                />
+              )}
+              {settleTender.hasCashLeg && D(totals.net).gt(0) && !statementMode && (
+                <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <input
+                    type="checkbox"
+                    checked={allowCashRounding}
+                    disabled={draftBusyRef.current}
+                    onChange={(e) => setAllowCashRounding(e.target.checked)}
+                  />
+                  <span>السماح بتقريب فكة الدينار النقدية (حتى 250 د.ع)</span>
+                </label>
+              )}
+            </div>
+          )}
+
           {(feeNeedsExplicit && !pendingStatement) ? <p role="alert" className="text-sm font-bold text-destructive">تعذرت مطابقة مصدر أجرة الشحنة تلقائياً؛ أدخل استقطاع الأجرة المثبت في كشف الشركة قبل حساب الصافي.</p> : <DeliverySettleSummaryCard
             totals={totals}
             countedCash={countedCash}
             countedBreakdown={countedBreakdown}
-            onCountedChange={(c, total) => { if (draftBusyRef.current) return; setCountedBreakdown(c); setCountedCash(Number(total)); }}
+            onCountedChange={(c, total) => { if (draftBusyRef.current) return; setCountedBreakdown(c); setCountedCash(D(total).toNumber()); }}
             canRemit={statementMode ? canRecordStatement && !feePreview.insufficient && !feeMismatch && !statementDeduction.gt(D(totals.collected)) : canRemit}
             isPending={remit.isPending || companyStatement.isPending || pendingStatement != null || pendingRemittance != null}
             listStillLoading={listStillLoading}

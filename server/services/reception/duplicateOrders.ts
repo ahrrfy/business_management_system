@@ -148,7 +148,13 @@ async function draftHeaders(
     kind: "DRAFT",
     channel: isReceptionChannel(r.channel) ? r.channel : "OTHER",
     statusLabel: "طلب محفوظ",
-    phones: phonesOf(r, r.contact, r.channel === "WHATSAPP" ? r.handle : null),
+    phones: phonesOf(
+      r,
+      r.contact,
+      r.channel === "WHATSAPP" || r.channel === "PHONE" || r.channel === "WALK_IN"
+        ? r.handle
+        : null,
+    ),
     draftId: r.id,
     linkedInvoiceIds: [r.invoiceId, r.printInvoiceId].filter(
       (n): n is number => n != null,
@@ -224,7 +230,13 @@ async function workHeaders(
     kind: "WORK_ORDER",
     channel: isReceptionChannel(r.channel) ? r.channel : "OTHER",
     statusLabel: workOrderStatusLabel(r.status),
-    phones: phonesOf(r, r.contact, r.channel === "WHATSAPP" ? r.handle : null),
+    phones: phonesOf(
+      r,
+      r.contact,
+      r.channel === "WHATSAPP" || r.channel === "PHONE" || r.channel === "WALK_IN"
+        ? r.handle
+        : null,
+    ),
     linkedInvoiceIds: r.invoiceId == null ? [] : [r.invoiceId],
     workLine: {
       lineKind: "CUSTOM",
@@ -379,6 +391,7 @@ export async function getReceptionDuplicateOrders(
         eq(receptionDrafts.status, "OPEN"),
         or(
           inArray(receptionDrafts.contactPhone, forms),
+          inArray(receptionDrafts.channelHandle, forms),
           customerCondition(receptionDrafts.customerId),
         ),
       )!,
@@ -407,6 +420,7 @@ export async function getReceptionDuplicateOrders(
         eq(workOrders.branchId, input.branchId),
         inArray(workOrders.status, [...WO_ACTIVE_STATUSES]),
         inArray(workOrders.receptionChannel, [
+          "WALK_IN",
           "WHATSAPP",
           "INSTAGRAM",
           "PHONE",

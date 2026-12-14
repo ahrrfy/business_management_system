@@ -100,7 +100,14 @@ import {
 } from "./posting";
 import type { DeliveryTxActor } from "./types";
 
-/** تسوية عهدة: الجهة تدفع نقداً لخفض رصيدها (عجز توريدٍ سابق أو عهدة تحصيلات متجر). */
+import {
+  insertAndConsumeCardReceiptsTx,
+  lockInboundCardAttemptsTx,
+  normalizeInboundDeliveryTenders,
+  type InboundDeliveryTenderLegInput,
+} from "./inboundTenders";
+
+/** تسوية عهدة: الجهة تدفع نقداً أو بطاقة أو تقسيماً لخفض رصيدها (عجز توريدٍ سابق أو عهدة تحصيلات متجر). */
 export interface SettleInput {
   branchId: number;
   partyId: number;
@@ -115,6 +122,11 @@ export interface SettleInput {
   targetShiftId?: number | null;
   notes?: string | null;
   clientRequestId?: string | null;
+  paymentMethod?: "CASH" | "CARD" | null;
+  reference?: string | null;
+  externalPaymentAttemptId?: number | null;
+  externalPaymentDeviceId?: string | null;
+  payments?: InboundDeliveryTenderLegInput[] | null;
 }
 
 /**
@@ -144,11 +156,25 @@ export async function settleDeliveryBalance(
   return withTx(async (tx) => {
     assertBranchAssigned(input.branchId, "تسوية العهدة");
     const amount = round2(money(input.amount));
+    const tenderPlan = normalizeInboundDeliveryTenders(amount, input);
     const payloadHash = idempotencyHash({
       branchId: Number(input.branchId),
       partyId: Number(input.partyId),
       amount: toDbMoney(amount),
-      shiftType: input.shiftType ?? "RECEPTION", ...(input.targetShiftId != null ? { targetShiftId: Number(input.targetShiftId) } : {}),
+      shiftType: input.shiftType ?? "RECEPTION",
+      ...(input.targetShiftId != null ? { targetShiftId: Number(input.targetShiftId) } : {}),
+      ...(input.paymentMethod && input.paymentMethod !== "CASH"
+        ? { paymentMethod: input.paymentMethod }
+        : {}),
+      ...(input.payments?.length
+        ? {
+            payments: input.payments.map((p) => ({
+              method: p.method,
+              amount: toDbMoney(round2(money(p.amount))),
+              attemptId: p.externalPaymentAttemptId ?? null,
+            })),
+          }
+        : {}),
     });
     if (input.clientRequestId) {
       const existingId = await checkIdempotency(
@@ -158,19 +184,19 @@ export async function settleDeliveryBalance(
         payloadHash,
       );
       if (existingId != null) {
-        const existing = (
-          await tx
-            .select()
-            .from(receipts)
-            .where(eq(receipts.id, existingId))
-            .limit(1)
-        )[0];
+        const existingRows = await tx
+          .select()
+          .from(receipts)
+          .where(eq(receipts.referenceNumber, `DLV-SETTLE-${input.partyId}`));
+        const existing = existingRows.find((r) => Number(r.id) === existingId);
         const expectedReference = `DLV-SETTLE-${input.partyId}`;
         if (
           !existing ||
           Number(existing.branchId) !== Number(input.branchId) ||
           existing.referenceNumber !== expectedReference ||
-          !money(existing.amount).eq(money(input.amount))
+          (!money(existing.amount).eq(amount) &&
+            !money(existing.amount).eq(tenderPlan.cashTotal) &&
+            !money(existing.amount).eq(tenderPlan.cardTotal))
         ) {
           throw new TRPCError({
             code: "CONFLICT",
@@ -195,23 +221,36 @@ export async function settleDeliveryBalance(
         }),
       });
     }
-    const resolvedCash = await shiftIdForCashTx(
+    const lockedCardAttempts = await lockInboundCardAttemptsTx(
       tx,
-      {
-        userId: actor.userId,
-        branchId: actor.branchId ?? undefined,
-        role: actor.role,
-      },
       input.branchId,
-      "تسوية عهدة مندوب",
-      input.shiftType ?? "RECEPTION",
-      input.targetShiftId, // ش-ISOLATION: الدرج الصريح من الواجهة (إن وُجد)
+      tenderPlan.cardLegs,
+      actor,
     );
-    await lockCashSourceForUpdate(tx, {
-      branchId: input.branchId,
-      cashBucket: resolvedCash.cashBucket,
-      shiftId: resolvedCash.shiftId,
-    });
+    let resolvedCash: {
+      shiftId: number | null;
+      cashBucket: "DRAWER" | "TREASURY" | null;
+    } = { shiftId: null, cashBucket: null };
+    if (tenderPlan.cashTotal.gt(0)) {
+      const src = await shiftIdForCashTx(
+        tx,
+        {
+          userId: actor.userId,
+          branchId: actor.branchId ?? undefined,
+          role: actor.role,
+        },
+        input.branchId,
+        "تسوية عهدة مندوب",
+        input.shiftType ?? "RECEPTION",
+        input.targetShiftId, // ش-ISOLATION: الدرج الصريح من الواجهة (إن وُجد)
+      );
+      await lockCashSourceForUpdate(tx, {
+        branchId: input.branchId,
+        cashBucket: src.cashBucket,
+        shiftId: src.shiftId,
+      });
+      resolvedCash = src;
+    }
     const party = (
       await tx
         .select()
@@ -286,21 +325,37 @@ export async function settleDeliveryBalance(
       });
     }
 
-    const rIn = await tx.insert(receipts).values({
+    let cashReceiptId: number | null = null;
+    if (tenderPlan.cashTotal.gt(0) && resolvedCash.cashBucket != null) {
+      const rIn = await tx.insert(receipts).values({
+        branchId: input.branchId,
+        shiftId: resolvedCash.shiftId,
+        direction: "IN",
+        amount: toDbMoney(tenderPlan.cashTotal),
+        paymentMethod: "CASH",
+        cashBucket: resolvedCash.cashBucket,
+        status: "COMPLETED",
+        approvalStatus: "APPROVED",
+        partyType: "OTHER",
+        referenceNumber: `DLV-SETTLE-${input.partyId}`,
+        description: input.notes ?? `تسوية عهدة جهة توصيل #${input.partyId}`,
+        createdBy: actor.userId,
+      });
+      cashReceiptId = extractInsertId(rIn);
+    }
+    const cardReceiptIds = await insertAndConsumeCardReceiptsTx(tx, {
       branchId: input.branchId,
       shiftId: resolvedCash.shiftId,
-      direction: "IN",
-      amount: toDbMoney(amount),
-      paymentMethod: "CASH",
-      cashBucket: resolvedCash.cashBucket,
-      status: "COMPLETED",
-      approvalStatus: "APPROVED",
-      partyType: "OTHER",
       referenceNumber: `DLV-SETTLE-${input.partyId}`,
       description: input.notes ?? `تسوية عهدة جهة توصيل #${input.partyId}`,
-      createdBy: actor.userId,
+      lockedCardAttempts,
+      actor,
     });
-    const receiptId = extractInsertId(rIn);
+    const receiptId = cashReceiptId ?? cardReceiptIds[0]!;
+    const receiptIds = [
+      ...(cashReceiptId != null ? [cashReceiptId] : []),
+      ...cardReceiptIds,
+    ];
     const openShortfall = await openPartyShortfallTx(tx, input.partyId);
     const shortfallPortion = round2(Decimal.min(amount, openShortfall));
     const cashPortion = round2(amount.minus(shortfallPortion));
@@ -327,22 +382,50 @@ export async function settleDeliveryBalance(
         notes: input.notes ?? "Loose delivery custody remittance",
       });
     }
-    await postEntry(tx, {
-      entryType: "DELIVERY_REMIT",
-      dedupeKey: `DELIVERY_SETTLE:${receiptId}`,
-      postingIntent: deliveryRemitIntent(amount, resolvedCash.cashBucket),
-      postingSourceComponents: {
-        roleDebits: {
-          [paymentAccountRole("CASH", resolvedCash.cashBucket)]: amount,
+    if (tenderPlan.cashTotal.gt(0) && resolvedCash.cashBucket != null) {
+      await postEntry(tx, {
+        entryType: "DELIVERY_REMIT",
+        dedupeKey: `DELIVERY_SETTLE:${cashReceiptId ?? receiptId}`,
+        postingIntent: deliveryRemitIntent(
+          tenderPlan.cashTotal,
+          resolvedCash.cashBucket,
+          "CASH",
+        ),
+        postingSourceComponents: {
+          roleDebits: {
+            [paymentAccountRole("CASH", resolvedCash.cashBucket)]:
+              tenderPlan.cashTotal,
+          },
+          roleCredits: { DELIVERY_FLOAT: tenderPlan.cashTotal },
         },
-        roleCredits: { DELIVERY_FLOAT: amount },
-      },
-      branchId: input.branchId,
-      deliveryPartyId: input.partyId,
-      receiptId,
-      amount,
-      notes: "تسوية عهدة جهة توصيل",
-    });
+        branchId: input.branchId,
+        deliveryPartyId: input.partyId,
+        receiptId: cashReceiptId ?? receiptId,
+        amount: tenderPlan.cashTotal,
+        notes: "تسوية عهدة جهة توصيل",
+      });
+    }
+    if (tenderPlan.cardTotal.gt(0)) {
+      const cardRefId = cardReceiptIds[0] ?? receiptId;
+      await postEntry(tx, {
+        entryType: "DELIVERY_REMIT",
+        dedupeKey: tenderPlan.cashTotal.gt(0)
+          ? `DELIVERY_SETTLE:CARD:${cardRefId}`
+          : `DELIVERY_SETTLE:${cardRefId}`,
+        postingIntent: deliveryRemitIntent(tenderPlan.cardTotal, null, "CARD"),
+        postingSourceComponents: {
+          roleDebits: {
+            CARD_BANK: tenderPlan.cardTotal,
+          },
+          roleCredits: { DELIVERY_FLOAT: tenderPlan.cardTotal },
+        },
+        branchId: input.branchId,
+        deliveryPartyId: input.partyId,
+        receiptId: cardRefId,
+        amount: tenderPlan.cardTotal,
+        notes: "تسوية عهدة جهة توصيل بالبطاقة",
+      });
+    }
     if (input.clientRequestId)
       await recordIdempotencyKey(
         tx,
@@ -351,7 +434,14 @@ export async function settleDeliveryBalance(
         receiptId,
         payloadHash,
       );
-    return { receiptId, partyBalanceAfter: balance.minus(amount).toFixed(2) };
+    return {
+      receiptId,
+      receiptIds,
+      paymentMethod: tenderPlan.effectiveMethod,
+      cashSettled: tenderPlan.cashTotal.toFixed(2),
+      cardSettled: tenderPlan.cardTotal.toFixed(2),
+      partyBalanceAfter: balance.minus(amount).toFixed(2),
+    };
   });
 }
 

@@ -1219,5 +1219,74 @@ describe("shared/promotionEngine", () => {
       expect(Date.now() - t2).toBeLessThan(200);
       expect(resBogo.totalCartDiscount.toFixed(2)).toBe("33333000.00");
     });
+
+    it("PF-01/02/03: qualifies bundles, services, cartons, and zero-savings/stacked freeShipping rules for freeShippingPromotion without double merchandise discount", () => {
+      const storeFreeShip: PromotionRule = {
+        id: 950,
+        name: "توصيل مجاني فوق 35 ألف",
+        type: "FREE_SHIPPING",
+        scope: "ALL",
+        channel: "ALL",
+        minOrderSpend: "35000",
+        applyToBaseUnitOnly: true, // DB default true must not block carton/bundle/service free shipping
+      };
+
+      // 1. Pre-packaged bundle (isBundle = true) qualifies for FREE_SHIPPING
+      const bundleOut = evaluateCartPromotions(
+        [{ lineKey: "bnd", productId: 50, variantId: 50, isBaseUnit: true, isBundle: true, unitPrice: 40000, quantity: 1 }],
+        [storeFreeShip],
+        CONTEXT_POS,
+      );
+      expect(bundleOut.freeShippingPromotion?.promotionId).toBe(950);
+
+      // 2. Derived packaging unit (Carton, isBaseUnit = false) & Service (isService = true) qualify
+      const cartonOut = evaluateCartPromotions(
+        [{ lineKey: "ctn", productId: 51, variantId: 51, isBaseUnit: false, productUnitId: 777, unitPrice: 40000, quantity: 1 }],
+        [storeFreeShip],
+        CONTEXT_POS,
+      );
+      expect(cartonOut.freeShippingPromotion?.promotionId).toBe(950);
+
+      const serviceOut = evaluateCartPromotions(
+        [{ lineKey: "srv", productId: 52, variantId: 52, isBaseUnit: true, isService: true, unitPrice: 40000, quantity: 1 }],
+        [storeFreeShip],
+        CONTEXT_POS,
+      );
+      expect(serviceOut.freeShippingPromotion?.promotionId).toBe(950);
+
+      // 3. BUNDLE_PRICE with freeShipping=true grants freeShipping even when higher-priority PERCENT claims lines or bundlePrice == shelf sum
+      const highPriorityPct: PromotionRule = {
+        id: 951,
+        name: "خصم 10%",
+        type: "PERCENT",
+        scope: "PRODUCTS",
+        channel: "ALL",
+        priority: 10,
+        discountPercent: 10,
+        targetProductIds: new Set([101, 102]),
+      };
+      const bundleWithFreeShip: PromotionRule = {
+        id: 952,
+        name: "بكج العودة للمدارس + توصيل مجاني",
+        type: "BUNDLE_PRICE",
+        bundleMode: "ALL_REQUIRED",
+        bundlePrice: 30000, // equals shelf sum (15k + 15k) => 0 price savings, perk is free shipping
+        freeShipping: true,
+        scope: "PRODUCTS",
+        channel: "ALL",
+        priority: 5,
+        targetProductIds: new Set([101, 102]),
+      };
+      const stackedOut = evaluateCartPromotions(
+        [
+          { lineKey: "k1", productId: 101, variantId: 101, isBaseUnit: true, unitPrice: 15000, quantity: 1 },
+          { lineKey: "k2", productId: 102, variantId: 102, isBaseUnit: true, unitPrice: 15000, quantity: 1 },
+        ],
+        [highPriorityPct, bundleWithFreeShip],
+        CONTEXT_POS,
+      );
+      expect(stackedOut.totalCartDiscount.toFixed(2)).toBe("3000.00");
+      expect(stackedOut.freeShippingPromotion?.promotionId).toBe(952);
+    });
   });
 });

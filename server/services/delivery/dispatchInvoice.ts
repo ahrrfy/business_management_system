@@ -14,12 +14,18 @@ import {
   deliveryConsignments,
   deliveryEvents,
   deliveryParties,
+  deliveryPricingRules,
   deliveryShipmentMembers,
+  deliveryZones,
   invoices,
   receipts,
   receptionDrafts,
   workOrders,
 } from "../../../drizzle/schema";
+import {
+  computeDeliveryFee,
+  type DeliveryPricingRuleInput,
+} from "@shared/deliveryPricing";
 import { extractInsertId } from "../../lib/insertId";
 import {
   checkIdempotency,
@@ -69,6 +75,47 @@ export interface ShipmentDispatchContext {
   retainedShipmentLeader?: boolean;
   /** Group writer freezes one canonical snapshot only after every member is linked. */
   deferDocumentSnapshots?: boolean;
+  /** True when at least one member invoice in the grouped shipment carries a free-shipping promotion. */
+  groupDeliveryFree?: boolean;
+}
+
+async function resolveGovernorateTariffFeeTx(
+  tx: Parameters<Parameters<typeof withTx>[0]>[0],
+  governorate: string | null | undefined,
+  branchId: number,
+): Promise<Decimal> {
+  const gov = governorate?.trim();
+  if (!gov) return money(0);
+  const [zone] = await tx
+    .select({ id: deliveryZones.id, isActive: deliveryZones.isActive })
+    .from(deliveryZones)
+    .where(sql`LOWER(${deliveryZones.code}) = LOWER(${gov}) OR LOWER(${deliveryZones.name}) = LOWER(${gov})`)
+    .limit(1);
+  if (!zone?.isActive) return money(0);
+  const rules = await tx
+    .select()
+    .from(deliveryPricingRules)
+    .where(eq(deliveryPricingRules.zoneId, Number(zone.id)))
+    .orderBy(
+      sql`CASE WHEN ${deliveryPricingRules.branchId} = ${branchId} THEN 0 WHEN ${deliveryPricingRules.branchId} IS NULL THEN 1 ELSE 2 END`,
+      asc(deliveryPricingRules.id),
+    );
+  const scopedRules = rules.filter(
+    (r) => r.branchId == null || Number(r.branchId) === branchId,
+  );
+  const asInput: DeliveryPricingRuleInput[] = scopedRules.map((r) => ({
+    id: Number(r.id),
+    branchId: r.branchId != null ? Number(r.branchId) : null,
+    ruleType: r.ruleType,
+    baseFee: r.baseFee,
+    perKmFee: r.perKmFee ?? null,
+    perKgFee: r.perKgFee ?? null,
+    minFee: r.minFee ?? null,
+    maxFee: r.maxFee ?? null,
+    isActive: !!r.isActive,
+  }));
+  const quote = computeDeliveryFee(asInput, {});
+  return quote ? round2(money(String(quote.fee))) : money(0);
 }
 
 /** Call after invoice locks; current reads preserve the existing held-fee owner. */
@@ -155,6 +202,8 @@ export interface DispatchInvoiceInput {
   extraChargeTotal?: string | null;
   /** Inline checkout passes pre-computed paid net extra charges before fulfillmentCharges rows are inserted. */
   extraChargePaid?: string | null;
+  /** Zero Dead-Ends: when held COUNTER fee < actual courier fee, allow shop to absorb the positive difference. */
+  absorbHeldFeeDifferenceByShop?: boolean;
 }
 
 export async function dispatchInvoiceToDelivery(
@@ -254,6 +303,7 @@ export async function dispatchInvoiceInTx(
     }
     const payloadHash = idempotencyHash({
     ...(input.collectCreditOnDelivery === true ? { collectCreditOnDelivery: true } : {}),
+    ...(input.absorbHeldFeeDifferenceByShop === true ? { absorbHeldFeeDifferenceByShop: true } : {}),
       invoiceId: Number(input.invoiceId),
       partyId: Number(input.partyId),
       deliveryFee:
@@ -376,7 +426,8 @@ export async function dispatchInvoiceInTx(
         normalizedTrackingRef != null ||
         input.deliveryFee == null ||
         !round2(money(input.deliveryFee ?? "0")).isZero() ||
-        feeCollection !== "COURIER" ||
+        (feeCollection !== "COURIER" &&
+          !(feeCollection === "SHOP" && leader.feeCollection === "SHOP")) ||
         (leader.parcelStatus !== "OUT_FOR_DELIVERY" && !retainedClosedLeader)
       ) {
         throw new TRPCError({
@@ -552,15 +603,102 @@ export async function dispatchInvoiceInTx(
       (await loadInvoiceDeliveryFeeHeldTx(tx, [input.invoiceId])).get(
         input.invoiceId,
       ) ?? money(0);
-    if (feeCollection === "COUNTER") {
-      const feeD = round2(money(input.deliveryFee ?? "0"));
-      if (feeD.lte(0) || !held.eq(feeD)) {
-        throw new TRPCError({
-          code: "PRECONDITION_FAILED",
-          message: held.gt(0)
-            ? `أمانة الأجرة المقبوضة (${held.toFixed(2)}) يجب أن تساوي الأجرة (${feeD.toFixed(2)}) — اجعل الأجرة ${held.toFixed(2)} أو صحّح المقبوض`
-            : "«مقبوضة في الاستقبال» تتطلّب قبض الأجرة مع الطلب نفسه (خانة أجرة التوصيل في السلّة) — أو اختر «المندوب يقبضها من الزبون» / «على المكتبة»",
-        });
+    const isFollower = shipment?.sharedTrackingLeaderId != null;
+    const isFreeDelivery =
+      inv.deliveryFree === true || shipment?.groupDeliveryFree === true;
+    const effectiveFeeCollection: "COURIER" | "COUNTER" | "SHOP" =
+      isFreeDelivery && held.isZero()
+        ? "SHOP"
+        : isFollower && inv.deliveryFree === true && held.isZero()
+          ? "SHOP"
+          : feeCollection;
+
+    const explicitInputFee =
+      input.deliveryFee != null ? round2(money(input.deliveryFee)) : null;
+    if (explicitInputFee != null && explicitInputFee.lt(0)) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: "أجرة التوصيل لا تصحّ أن تكون سالبة",
+      });
+    }
+
+    let fee: Decimal;
+    if (isFollower) {
+      fee = round2(money(input.deliveryFee ?? "0"));
+    } else if (
+      isFreeDelivery &&
+      (explicitInputFee == null || explicitInputFee.isZero())
+    ) {
+      const waivedOnInv = round2(money(inv.deliveryWaivedAmount ?? "0"));
+      const govTariff = await resolveGovernorateTariffFeeTx(
+        tx,
+        input.governorate,
+        Number(inv.branchId),
+      );
+      const partyDefault = round2(money(party.defaultFee ?? "0"));
+      fee = waivedOnInv.gt(0)
+        ? waivedOnInv
+        : govTariff.gt(0)
+          ? govTariff
+          : partyDefault;
+    } else if (explicitInputFee != null) {
+      fee = explicitInputFee;
+    } else {
+      const govTariff = await resolveGovernorateTariffFeeTx(
+        tx,
+        input.governorate,
+        Number(inv.branchId),
+      );
+      fee = govTariff.gt(0)
+        ? govTariff
+        : round2(money(party.defaultFee ?? "0"));
+    }
+    if (fee.lt(0))
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: "أجرة التوصيل لا تصحّ أن تكون سالبة",
+      });
+    if (!isFollower && isFreeDelivery && fee.lte(0)) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذر إسناد طلب التوصيل المجاني بدون أجرة المندوب",
+          why: `الطلب ${inv.invoiceNumber} مشمول بعرض التوصيل المجاني على المكتبة، وأجرة المندوب المحددة تساوي 0.00 د.ع`,
+          doThis:
+            "أدخل أجرة جهة التوصيل الفعلية (أكبر من صفر) أو اختر محافظة ذات تسعيرة فعالة لحفظ حق المندوب عند التسليم",
+        }),
+      });
+    }
+
+    let absorbedHeldFeeDifference = money(0);
+    if (effectiveFeeCollection === "COUNTER") {
+      if (fee.lte(0) || !held.eq(fee)) {
+        if (
+          fee.gt(0) &&
+          held.gt(0) &&
+          fee.gt(held) &&
+          input.absorbHeldFeeDifferenceByShop === true
+        ) {
+          absorbedHeldFeeDifference = round2(fee.minus(held));
+        } else {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: held.gt(0)
+              ? appErrorMessage({
+                  what: "تعذر إسناد الفاتورة لاختلاف أمانة أجرة التوصيل",
+                  why: `أمانة الأجرة المقبوضة (${held.toFixed(2)}) يجب أن تساوي الأجرة (${fee.toFixed(2)}) — الفرق ${fee.minus(held).abs().toFixed(2)} د.ع`,
+                  doThis: fee.gt(held)
+                    ? `فعّل خيار «تحمّل المكتبة لفرق الأجرة (${fee.minus(held).toFixed(2)} د.ع)»، أو اجعل الأجرة ${held.toFixed(2)}`
+                    : `اجعل الأجرة ${held.toFixed(2)} أو ردّ فائض الأمانة (${held.minus(fee).toFixed(2)} د.ع) أولاً`,
+                })
+              : appErrorMessage({
+                  what: "تعذر اختيار أجرة مقبوضة في الاستقبال بلا قبض مسبق",
+                  why: "«مقبوضة في الاستقبال» تتطلّب قبض الأجرة مع الطلب نفسه ولا يوجد إيصال أمانة أجرة مثبت على الفاتورة",
+                  doThis:
+                    "اقبض أجرة التوصيل من نافذة تحصيل الفاتورة أولاً، أو اختر «المندوب من الزبون» / «على المكتبة»",
+                }),
+          });
+        }
       }
     } else {
       if (!held.isZero()) {
@@ -578,6 +716,18 @@ export async function dispatchInvoiceInTx(
         });
       }
     }
+
+    if (
+      !isFollower &&
+      isFreeDelivery &&
+      fee.gt(0) &&
+      round2(money(inv.deliveryWaivedAmount ?? "0")).lte(0)
+    ) {
+      await tx
+        .update(invoices)
+        .set({ deliveryWaivedAmount: toDbMoney(fee) })
+        .where(eq(invoices.id, Number(inv.id)));
+    }
     await assertExternalTrackingRefAvailable(
       tx,
       Number(input.partyId),
@@ -585,11 +735,6 @@ export async function dispatchInvoiceInTx(
       already != null ? Number(already.id) : null,
     );
 
-    // ── ش٥: إخوةُ السلّة الواحدة (١٩/٨) ────────────────────────────────────────────
-    // المسوّدةُ الواحدة تُنتج فاتورةَ بضاعةٍ **وأوامرَ شغلٍ** معاً؛ والإرسال يمسّ الفاتورة
-    // وحدها. فبلا هذا الفحص يخرج نصفُ الطلب مع المندوب بينما نصفُه الآخر ما زال على الطاولة —
-    // ولا شاشةَ تقول ذلك لأحد. (`draftId` كُتب في 0220 ولم يُقرأ حتى الآن — هذا قارئُه الأوّل.)
-    // فشلٌ **مغلق**: يمرّ فقط بإقرارٍ صريح يُسجَّل في حدث الإرسالية.
     const draftRow = (
       await tx
         .select({ id: receptionDrafts.id })
@@ -610,13 +755,6 @@ export async function dispatchInvoiceInTx(
       confirmed: input.partialDispatchConfirmed === true,
       action: "dispatch",
     });
-
-    const fee = round2(money(input.deliveryFee ?? party.defaultFee ?? "0"));
-    if (fee.lt(0))
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: "أجرة التوصيل لا تصحّ أن تكون سالبة",
-      });
 
     // COD = ما تبقّى على الفاتورة فقط (مالُنا). الأجرة **ليست** جزءاً منه — تمريرٌ للمندوب.
     // مراجعة عدائية ٩/٨: يُطرح returnedTotal أيضاً — مرتجعٌ جزئي قبل الإسناد كان يُنتج codAmount
@@ -777,7 +915,7 @@ export async function dispatchInvoiceInTx(
           counterSettledAmount: "0",
           codClaimVersion: already.codClaimVersion + 1,
           deliveryFee: toDbMoney(fee),
-          feeCollection,
+          feeCollection: effectiveFeeCollection,
           feeSettledAt: null,
           recipientName: input.recipientName ?? inv.contactName ?? null,
           recipientPhone: input.recipientPhone ?? inv.contactPhone ?? null,
@@ -840,7 +978,7 @@ export async function dispatchInvoiceInTx(
         codAmount: toDbMoney(codAmount),
         collectedAmount: "0",
         deliveryFee: toDbMoney(fee),
-        feeCollection,
+        feeCollection: effectiveFeeCollection,
         feeSettledAt: null,
         recipientName: input.recipientName ?? inv.contactName ?? null,
         recipientPhone: input.recipientPhone ?? inv.contactPhone ?? null,
@@ -954,6 +1092,14 @@ export async function dispatchInvoiceInTx(
         reactivated: already != null,
         // إقرارُ الإرسال الجزئيّ يُكتَب بأرقام إخوته — وإلّا صار «من أذن بخروج نصف الطلب؟»
         // سؤالاً بلا جواب بعد أسبوع.
+        ...(absorbedHeldFeeDifference.gt(0)
+          ? {
+              heldFeeAmount: toDbMoney(held),
+              absorbedHeldFeeDifferenceByShop: toDbMoney(
+                absorbedHeldFeeDifference,
+              ),
+            }
+          : {}),
         ...(siblingRows.length > 0
           ? {
               partialDispatch: true,
@@ -1048,7 +1194,7 @@ export async function dispatchInvoiceInTx(
           money: {
             codAmount: codAmount.toFixed(2),
             deliveryFee: fee.toFixed(2),
-            feeCollection,
+            feeCollection: effectiveFeeCollection,
             customerCollectionAtDispatch: "0.00",
             currentTotal: currentTotal.toFixed(2),
             paidAmount: round2(

@@ -25,6 +25,9 @@ type PrintSource = Pick<SavedInvoice, 'invoiceNumber' | 'subtotal' | 'total' | '
     'qrPayload' | 'deliveryFee' | 'deliveryFree' | 'deliveryWaivedAmount' | 'courierName' |
     'courierFee' | 'courierFeeCollection' | 'consignmentStatus' | 'collectCreditOnDelivery' |
     'notes' | 'workOrderNumber'>> & {
+      cashRoundingAdjustment?: string | number | null;
+      cashRounding?: string | number | null;
+      heldDeliveryFee?: string | number | null;
       payments?: Array<SavedInvoice['payments'][number] & { isExtraCharge?: boolean | null }> | null;
       extraCharges?: InvoiceExtraChargesSummary | null;
       workOrder?: {
@@ -196,6 +199,8 @@ export function invoiceDetailPrintData(data: PrintSource, companyTaxId: string |
       discountAmount: data.discountAmount,
       taxAmount: data.taxAmount,
       taxRate: Number(data.taxRatePercent ?? 0),
+      cashRoundingAdjustment: data.cashRoundingAdjustment ?? data.cashRounding ?? null,
+      heldDeliveryFee: data.heldDeliveryFee ?? null,
       total: data.total,
       paidAmount: data.paidAmount,
       status: data.status,

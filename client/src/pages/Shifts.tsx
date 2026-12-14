@@ -15,7 +15,11 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { ShiftCloseDialog } from "@/components/shifts/ShiftCloseDialog";
 import { ShiftFundingDialog } from "@/components/shifts/ShiftFundingDialog";
-import { ShiftFundingDecisionDialogs } from "@/components/shifts/ShiftFundingDecisionDialogs";
+import {
+  ShiftFundingDecisionDialogs,
+  ShiftPendingFundingBanners,
+} from "@/components/shifts/ShiftFundingDecisionDialogs";
+import { CardTerminalReconciliationBanner } from "@/components/treasury/CardTerminalReconciliationBanner";
 import { ShiftInvoicesDialog } from "@/components/shifts/ShiftInvoicesDialog";
 import {
   adaptShiftCashReconciliation,
@@ -40,6 +44,7 @@ import {
   Check,
   CircleDollarSign,
   Copy,
+  CreditCard,
   Lock,
   Printer,
   Receipt,
@@ -48,6 +53,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearch } from "wouter";
 import { ACTION_LABELS } from "@shared/actionLabels";
+import { moduleAccessAllowed } from "@shared/permissions";
 import { SHIFT_STATION_TYPE_LABELS, SHIFT_STATUS_LABELS } from "@shared/terms";
 
 /* ═══════════ سجلّ الورديات + إعادة طباعة Z-report ═══════════
@@ -72,6 +78,32 @@ const fmtDT = (d: string | number | Date | null | undefined) => fmtDateTime(d);
 type Row = RouterOutputs["shifts"]["list"]["rows"][number];
 /** صفُّ فواتير الوردية — مشتقٌّ من عقد `sales.list` فلا ينجرف عن الخادم. */
 type ShiftInvoiceRow = RouterOutputs["sales"]["list"][number];
+
+const BLIND_COUNT_REDACTED_LABEL = "محجوب للجرد الأعمى";
+
+function isBlindCountProtectedRow(row: Row): boolean {
+  return (row as Row & { blindCountProtected?: boolean }).blindCountProtected === true;
+}
+
+function buildShiftCloseBreakdownProps(rep: RouterOutputs["shifts"]["report"] | undefined) {
+  const br = rep?.cashReconciliationBreakdown ?? rep?.cashReconciliation;
+  if (!br) return {};
+  const otherIn = D(br.otherCashIn ?? 0);
+  const rawRemitIn = D(rep?.deliveryInTotal ?? 0);
+  const remitIn = rawRemitIn.gt(0) ? (rawRemitIn.lt(otherIn) ? rawRemitIn : otherIn) : D(0);
+  const priorAndOtherIn = D(br.priorInvoiceCollections ?? 0).plus(otherIn).minus(remitIn);
+  const refundsAndOtherOut = D(br.cashRefunds ?? 0).plus(D(br.otherCashOut ?? 0));
+  const varianceReason = (rep?.shift as { varianceReason?: string | null } | undefined)?.varianceReason ?? null;
+  return {
+    cashSalesTotal: D(br.cashSales ?? 0).toFixed(2),
+    priorCollectionsTotal: priorAndOtherIn.toFixed(2),
+    remittancesInTotal: remitIn.toFixed(2),
+    cashRefundsTotal: refundsAndOtherOut.toFixed(2),
+    expensesTotal: D(br.expenses ?? 0).toFixed(2),
+    cashDropsTotal: D(br.cashDrops ?? 0).toFixed(2),
+    varianceReason,
+  };
+}
 
 export default function Shifts() {
   const searchStr = useSearch();
@@ -156,6 +188,31 @@ export default function Shifts() {
     placeholderData: keepPreviousData,
   });
   const fundingRequestsQ = trpc.shifts.fundingRequests.useQuery();
+  const todayUtcYmd = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const cardSummaryFrom = dateFrom || todayUtcYmd;
+  const cardSummaryTo = dateTo || dateFrom || todayUtcYmd;
+  const userRole = me.data?.role ?? "";
+  const overrideMap =
+    (me.data as { permissionsOverride?: Record<string, "NONE" | "READ" | "FULL"> | null } | undefined)
+      ?.permissionsOverride ?? null;
+  const canViewCardTerminalSummary =
+    me.data != null &&
+    treasuryOperationAllowed(
+      me.data,
+      "reports.treasurySummary",
+      userRole === "admin" ||
+        Boolean(me.data?.isOwner) ||
+        moduleAccessAllowed(userRole, overrideMap, "reports", "READ", ["manager", "accountant", "auditor"]),
+    );
+  const cardSummaryQ = trpc.reports?.treasurySummary?.useQuery?.(
+    {
+      from: cardSummaryFrom,
+      to: cardSummaryTo,
+      branchId: effectiveBranchId,
+    },
+    { staleTime: 60_000, enabled: canViewCardTerminalSummary },
+  ) ?? { data: undefined };
+  const cardRecon = canViewCardTerminalSummary ? cardSummaryQ.data?.cardReconciliation : undefined;
 
   const rows = list.data?.rows ?? [];
   const total = list.data?.total ?? 0;
@@ -237,6 +294,7 @@ export default function Shifts() {
           expectedCash: "expectedCash" in result && result.expectedCash != null ? String(result.expectedCash) : (rep?.expectedCash ?? "0"),
           countedCash: "countedCash" in result && result.countedCash != null ? String(result.countedCash) : (snap?.counted ?? "0"),
           variance: "variance" in result && result.variance != null ? String(result.variance) : "0",
+          ...buildShiftCloseBreakdownProps(rep),
           treasuryReturn: !("legacyNegativeRemediation" in result) && result.treasuryReturn ? { amount: result.countedCash, referenceNumber: result.treasuryReturn.handoverNumber } : null,
         }).catch(() => {}).finally(() => releaseReservedPrintWindow());
       } else { releaseReservedPrintWindow(); }
@@ -391,6 +449,7 @@ export default function Shifts() {
           expectedCash: rep.expectedCash ?? sh.expectedCash ?? sh.openingBalance,
           countedCash: sh.countedCash ?? "0",
           variance: sh.variance ?? "0",
+          ...buildShiftCloseBreakdownProps(rep),
         });
       } else {
         // وردية مغلقة: Z-Report نهائي
@@ -407,6 +466,7 @@ export default function Shifts() {
           expectedCash: sh.expectedCash ?? "0",
           countedCash: sh.countedCash ?? "0",
           variance: sh.variance ?? "0",
+          ...buildShiftCloseBreakdownProps(rep),
         });
       }
     } catch (e) {
@@ -537,8 +597,16 @@ export default function Shifts() {
         branch: branchName(row.branchId),
         opened: fmtDT(row.openedAt),
         closed: fmtDT(row.closedAt),
-        expected: row.expectedCash != null ? fmt(row.expectedCash) : "—",
-        variance: row.variance != null ? fmt(row.variance) : "—",
+        expected: isBlindCountProtectedRow(row)
+          ? BLIND_COUNT_REDACTED_LABEL
+          : row.expectedCash != null
+            ? fmt(row.expectedCash)
+            : "—",
+        variance: isBlindCountProtectedRow(row)
+          ? BLIND_COUNT_REDACTED_LABEL
+          : row.variance != null
+            ? fmt(row.variance)
+            : "—",
         status: STATUS_LABEL[row.status] ?? row.status,
       })),
     });
@@ -553,106 +621,34 @@ export default function Shifts() {
   return (
     <div className="space-y-2.5">
 
-      {(fundingRequestsQ.data?.length ?? 0) > 0 && (
-        <Card className="border-warning/50">
-          <CardHeader className="pb-2">
-            <div className="font-bold">عهد نقدية إضافية بانتظار استلامك</div>
-            <p className="text-xs text-muted-foreground">
-              لا تُضف العهدة إلى رصيد درجك إلا بعد أن تستلم النقد فعلياً وتضغط «استلمت».
-            </p>
-          </CardHeader>
-          <CardContent className="space-y-2">
-            {(fundingRequestsQ.data ?? []).map((request) => (
-              <div
-                key={request.requestReceiptId}
-                className="flex flex-col gap-3 rounded-lg border bg-background p-3 sm:flex-row sm:items-center sm:justify-between"
-              >
-                <div className="min-w-0 text-sm">
-                  <div className="font-bold">
-                    وردية #{request.shiftId} · {fmt(request.amount)} د.ع
-                  </div>
-                  <div className="mt-1 text-xs text-muted-foreground">
-                    سلّمها: {request.requestedByName ?? `#${request.requestedBy}`} · {request.evidenceNote}
-                  </div>
-                  <div className="mt-1 text-xs text-muted-foreground">المصدر: {request.sourceKind === "TREASURY" ? "خزينة الفرع" : `سحب من درج وردية #${request.sourceShiftId}`}</div>
-                  {request.sourceReferenceNumber && (
-                    <div className="mt-1 text-xs text-muted-foreground" dir="ltr">
-                      {request.sourceReferenceNumber} · receipt #{request.sourceTreasuryReceiptId}
-                    </div>
-                  )}
-                </div>
-                <div className="flex shrink-0 gap-2">
-                  <Button
-                    size="sm"
-                    disabled={respondFundingM.isPending}
-                    onClick={() => {
-                      reservePrintWindow();
-                      respondFundingM.mutate({
-                        requestReceiptId: request.requestReceiptId,
-                        decision: "ACCEPT",
-                      });
-                    }}
-                  >
-                    <Check aria-hidden className="size-4" />
-                    استلمت النقد
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={respondFundingM.isPending}
-                    onClick={() => {
-                      setFundingRejectionReason("");
-                      setRejectFundingId(request.requestReceiptId);
-                    }}
-                  >
-                    <X aria-hidden className="size-4" />
-                    رفض
-                  </Button>
-                </div>
-              </div>
-            ))}
-          </CardContent>
-        </Card>
-      )}
+      <ShiftPendingFundingBanners
+        incoming={fundingRequestsQ.data ?? []}
+        outgoing={fundingOutgoingQ.data ?? []}
+        isOwner={isOwner}
+        isRespondPending={respondFundingM.isPending}
+        isCancelPending={cancelFundingM.isPending}
+        onAcceptIncoming={(requestReceiptId) => {
+          reservePrintWindow();
+          respondFundingM.mutate({ requestReceiptId, decision: "ACCEPT" });
+        }}
+        onRejectIncoming={(requestReceiptId) => {
+          setFundingRejectionReason("");
+          setRejectFundingId(requestReceiptId);
+        }}
+        onCancelOutgoing={(requestReceiptId) => {
+          setFundingCancellationReason("");
+          setCancelFundingId(requestReceiptId);
+        }}
+      />
 
-      {isOwner && (fundingOutgoingQ.data?.length ?? 0) > 0 && (
-        <Card>
-          <CardHeader className="pb-2">
-            <div className="font-bold">طلبات عهدة أرسلت ولم تُستلم بعد</div>
-            <p className="text-xs text-muted-foreground">
-              ما تزال صفريّة الأثر. يمكنك إلغاء الطلب إذا تعذّر التسليم؛ يتحرر إيصال السحب المرتبط إن وُجد.
-            </p>
-          </CardHeader>
-          <CardContent className="space-y-2">
-            {(fundingOutgoingQ.data ?? []).map((request) => (
-              <div
-                key={request.requestReceiptId}
-                className="flex flex-col gap-3 rounded-lg border bg-background p-3 sm:flex-row sm:items-center sm:justify-between"
-              >
-                <div className="min-w-0 text-sm">
-                  <div className="font-bold">
-                    وردية #{request.shiftId} — {request.targetUserName ?? `#${request.targetUserId}`} · {fmt(request.amount)} د.ع
-                  </div>
-                  <div className="mt-1 text-xs text-muted-foreground">
-                    {request.sourceKind === "TREASURY" ? "خزينة الفرع" : `${request.sourceReferenceNumber} · سحب من درج وردية #${request.sourceShiftId}`} · {request.evidenceNote}
-                  </div>
-                </div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={cancelFundingM.isPending}
-                  onClick={() => {
-                    setFundingCancellationReason("");
-                    setCancelFundingId(request.requestReceiptId);
-                  }}
-                >
-                  <X aria-hidden className="size-4" />
-                  إلغاء الطلب
-                </Button>
-              </div>
-            ))}
-          </CardContent>
-        </Card>
+      {canViewCardTerminalSummary && cardRecon && (
+        <CardTerminalReconciliationBanner
+          data={cardRecon}
+          shiftlessNetTotal={cardRecon.shiftlessNetTotal}
+          fromYmd={cardSummaryFrom}
+          toYmd={cardSummaryTo}
+          compact
+        />
       )}
 
       <Card>
@@ -840,18 +836,31 @@ export default function Shifts() {
                   key: "expectedCash",
                   header: "المتوقع",
                   map: (r) =>
-                    r.expectedCash != null ? Number(r.expectedCash) : "",
+                    isBlindCountProtectedRow(r)
+                      ? BLIND_COUNT_REDACTED_LABEL
+                      : r.expectedCash != null
+                        ? r.expectedCash
+                        : "",
                 },
                 {
                   key: "countedCash",
                   header: "المعدود",
                   map: (r) =>
-                    r.countedCash != null ? Number(r.countedCash) : "",
+                    isBlindCountProtectedRow(r)
+                      ? BLIND_COUNT_REDACTED_LABEL
+                      : r.countedCash != null
+                        ? r.countedCash
+                        : "",
                 },
                 {
                   key: "variance",
                   header: "الفرق",
-                  map: (r) => (r.variance != null ? Number(r.variance) : ""),
+                  map: (r) =>
+                    isBlindCountProtectedRow(r)
+                      ? BLIND_COUNT_REDACTED_LABEL
+                      : r.variance != null
+                        ? r.variance
+                        : "",
                 },
                 {
                   key: "status",
@@ -934,41 +943,71 @@ export default function Shifts() {
               {
                 id: "expectedCash",
                 header: "المتوقع",
-                accessorFn: (r) => (r.expectedCash != null ? fmt(r.expectedCash) : "—"),
+                accessorFn: (r) =>
+                  isBlindCountProtectedRow(r)
+                    ? BLIND_COUNT_REDACTED_LABEL
+                    : r.expectedCash != null
+                      ? fmt(r.expectedCash)
+                      : "—",
                 meta: { kind: "money" },
-                cell: ({ row }) => (
-                  <FinancialCellProvenanceHover data={(row.original as any).provenance}>
-                    <span className="tabular-nums font-bold text-end block w-full hover:underline cursor-pointer">
-                      {row.original.expectedCash != null ? fmt(row.original.expectedCash) : "—"}
+                cell: ({ row }) =>
+                  isBlindCountProtectedRow(row.original) ? (
+                    <span className="text-xs text-muted-foreground block text-end">
+                      {BLIND_COUNT_REDACTED_LABEL}
                     </span>
-                  </FinancialCellProvenanceHover>
-                ),
+                  ) : (
+                    <FinancialCellProvenanceHover data={(row.original as any).provenance}>
+                      <span className="tabular-nums font-bold text-end block w-full hover:underline cursor-pointer">
+                        {row.original.expectedCash != null ? fmt(row.original.expectedCash) : "—"}
+                      </span>
+                    </FinancialCellProvenanceHover>
+                  ),
               },
               {
                 id: "countedCash",
                 header: "المعدود",
-                accessorFn: (r) => (r.countedCash != null ? fmt(r.countedCash) : "—"),
+                accessorFn: (r) =>
+                  isBlindCountProtectedRow(r)
+                    ? BLIND_COUNT_REDACTED_LABEL
+                    : r.countedCash != null
+                      ? fmt(r.countedCash)
+                      : "—",
                 meta: { kind: "money" },
-                cell: ({ row }) => (
-                  <FinancialCellProvenanceHover data={(row.original as any).countedProvenance ?? (row.original as any).provenance}>
-                    <span className="tabular-nums font-bold text-end block w-full hover:underline cursor-pointer">
-                      {row.original.countedCash != null ? fmt(row.original.countedCash) : "—"}
+                cell: ({ row }) =>
+                  isBlindCountProtectedRow(row.original) ? (
+                    <span className="text-xs text-muted-foreground block text-end">
+                      {BLIND_COUNT_REDACTED_LABEL}
                     </span>
-                  </FinancialCellProvenanceHover>
-                ),
+                  ) : (
+                    <FinancialCellProvenanceHover data={(row.original as any).countedProvenance ?? (row.original as any).provenance}>
+                      <span className="tabular-nums font-bold text-end block w-full hover:underline cursor-pointer">
+                        {row.original.countedCash != null ? fmt(row.original.countedCash) : "—"}
+                      </span>
+                    </FinancialCellProvenanceHover>
+                  ),
               },
               {
                 id: "variance",
                 header: "الفرق",
-                accessorFn: (r) => (r.variance != null ? fmt(r.variance) : "—"),
+                accessorFn: (r) =>
+                  isBlindCountProtectedRow(r)
+                    ? BLIND_COUNT_REDACTED_LABEL
+                    : r.variance != null
+                      ? fmt(r.variance)
+                      : "—",
                 meta: { kind: "money" },
-                cell: ({ row }) => (
-                  <FinancialCellProvenanceHover data={(row.original as any).provenance}>
-                    <span className={`tabular-nums font-semibold text-end block w-full hover:underline cursor-pointer ${varianceCls(row.original.variance)}`}>
-                      {row.original.variance != null ? fmt(row.original.variance) : "—"}
+                cell: ({ row }) =>
+                  isBlindCountProtectedRow(row.original) ? (
+                    <span className="text-xs text-muted-foreground block text-end">
+                      {BLIND_COUNT_REDACTED_LABEL}
                     </span>
-                  </FinancialCellProvenanceHover>
-                ),
+                  ) : (
+                    <FinancialCellProvenanceHover data={(row.original as any).provenance}>
+                      <span className={`tabular-nums font-semibold text-end block w-full hover:underline cursor-pointer ${varianceCls(row.original.variance)}`}>
+                        {row.original.variance != null ? fmt(row.original.variance) : "—"}
+                      </span>
+                    </FinancialCellProvenanceHover>
+                  ),
               },
               {
                 id: "status",

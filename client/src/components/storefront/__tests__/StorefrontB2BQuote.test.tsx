@@ -201,19 +201,25 @@ describe("StorefrontB2BQuoteButton & lazy official StorefrontB2BQuoteDialog", ()
       pdfBtn!.click();
     });
     expect(openSpy).toHaveBeenCalledTimes(1);
-    expect(printQuotationV2Mock).toHaveBeenCalledTimes(1);
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(printQuotationV2Mock).toHaveBeenCalledTimes(1);
+      expect(container?.textContent).toContain("تم توليد عرض السعر بنجاح");
+    });
     expect(printQuotationV2Mock.mock.calls[0]?.[1]).toEqual({
       into: mockPopup,
     });
-    expect(container.textContent).toContain("تم توليد عرض السعر بنجاح");
 
     // If popup is blocked (printQuotationV2 returns false), do not claim success and close leaked popup
     printQuotationV2Mock.mockReturnValueOnce(false);
     await act(async () => {
       pdfBtn!.click();
     });
-    expect(mockPopup.close).toHaveBeenCalled();
-    expect(container.textContent).toContain("حجب المتصفح نافذة عرض السعر");
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(mockPopup.close).toHaveBeenCalled();
+      expect(container?.textContent).toContain("حجب المتصفح نافذة عرض السعر");
+    });
     openSpy.mockRestore();
 
     const officialBtn = Array.from(container.querySelectorAll("button")).find((b) =>

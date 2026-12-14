@@ -9,6 +9,7 @@ import { MoneyInput } from "@/components/form/MoneyInput";
 import { IntlPhoneInput } from "@/components/form/IntlPhoneInput";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { D, fmt, moneyInput, positiveDiff } from "@/lib/money";
+import { GOVERNORATES, deliveryFeeFor } from "@shared/governorates";
 import { notify } from "@/lib/notify";
 import type { RouterOutputs } from "@/lib/trpc";
 import { deliveryDriverOptions, requiresDeliveryDriver } from "./driverOptions";
@@ -28,6 +29,7 @@ export interface DispatchableOrder {
   deposit?: string | null;
   paymentMode?: string | null;
   deliveryAddress?: string | null;
+  governorate?: string | null;
   deliveryPhone?: string | null;
   /** مَن يقبض الأجرة (Slice B، ٢٩/٨/٢٦): يحدّد ما يدفعه الزبون للمندوب صراحةً في المُلخّص. */
   deliveryFeeCollection?: "COURIER" | "COUNTER" | "SHOP" | null;
@@ -43,6 +45,7 @@ export interface DispatchConfirmArgs {
   recipientName: string;
   recipientPhone: string;
   deliveryAddress?: string;
+  governorate?: string;
   notes?: string;
   assignedUserId?: number;
   /** رقم التتبع / المرجع الخارجي من شركة التوصيل (إلزامي للشركات). */
@@ -72,6 +75,7 @@ export function DispatchDialog({ order, parties, pending, onClose, onConfirm, on
   const [recipientName, setRecipientName] = useState("");
   const [recipientPhone, setRecipientPhone] = useState("");
   const [deliveryAddress, setDeliveryAddress] = useState("");
+  const [governorate, setGovernorate] = useState("");
   const [notes, setNotes] = useState("");
   const [assignedUserId, setAssignedUserId] = useState("");
   const [externalTrackingRef, setExternalTrackingRef] = useState("");
@@ -89,6 +93,7 @@ export function DispatchDialog({ order, parties, pending, onClose, onConfirm, on
       setRecipientName(order.customerName?.trim() || "");
       setRecipientPhone(order.deliveryPhone?.trim() || order.customerPhone?.trim() || "");
       setDeliveryAddress(order.deliveryAddress?.trim() || "");
+      setGovernorate(order.governorate?.trim() || "");
       setNotes(order.notes?.trim() || "");
       setAssignedUserId("");
       setExternalTrackingRef("");
@@ -148,6 +153,7 @@ export function DispatchDialog({ order, parties, pending, onClose, onConfirm, on
       recipientName: recipientName.trim(),
       recipientPhone: recipientPhone.trim(),
       deliveryAddress: deliveryAddress.trim() || undefined,
+      ...(governorate ? { governorate } : {}),
       notes: notes.trim() || undefined,
       assignedUserId: assignedUserId ? Number(assignedUserId) : undefined,
       externalTrackingRef: selectedParty?.partyType === "COMPANY" && externalTrackingRef.trim() ? externalTrackingRef.trim() : undefined,
@@ -233,9 +239,44 @@ export function DispatchDialog({ order, parties, pending, onClose, onConfirm, on
             <IntlPhoneInput value={recipientPhone} onChange={setRecipientPhone} ariaLabel="هاتف المستلم" className="h-11" />
           </div>
         </div>
-        <div className="mb-3">
-          <label className="mb-1.5 block text-sm font-bold">عنوان التوصيل</label>
-          <Input value={deliveryAddress} onChange={(e) => setDeliveryAddress(e.target.value)} placeholder="المحافظة - المدينة - الحي - أقرب نقطة دالة…" className="h-11" />
+        {feeCollection === "SHOP" && (
+          <div
+            role="status"
+            className="mb-3 flex items-start gap-2 rounded-md border border-emerald-500/40 bg-emerald-500/10 p-2.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300"
+          >
+            <CheckCircle2 aria-hidden className="mt-0.5 size-4 shrink-0" />
+            <span>
+              الطلب مشمول بعرض التوصيل المجاني — التوصيل 0 د.ع على الزبون، وأجرة المندوب على المكتبة
+            </span>
+          </div>
+        )}
+        <div className="mb-3 grid gap-3 sm:grid-cols-2">
+          <div>
+            <label className="mb-1.5 block text-sm font-bold">المحافظة</label>
+            <AppSelect
+              value={governorate}
+              onValueChange={(value) => {
+                setGovernorate(value);
+                if (value && !fixedOnlineFee && moneyInput(fee).lte(0)) {
+                  const quote = deliveryFeeFor(value);
+                  if (quote > 0) setFee(D(quote).toFixed(2));
+                }
+              }}
+              aria-label="المحافظة"
+              className="h-11"
+            >
+              <option value="">اختر المحافظة (اختياري)</option>
+              {GOVERNORATES.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+            </AppSelect>
+          </div>
+          <div>
+            <label className="mb-1.5 block text-sm font-bold">عنوان التوصيل</label>
+            <Input value={deliveryAddress} onChange={(e) => setDeliveryAddress(e.target.value)} placeholder="المدينة - الحي - أقرب نقطة دالة…" className="h-11" />
+          </div>
         </div>
         <div className="mb-3">
           <label className="mb-1.5 block text-sm font-bold">ملاحظات التوصيل</label>
@@ -321,7 +362,7 @@ export function DispatchDialog({ order, parties, pending, onClose, onConfirm, on
             variant="destructive"
             className="flex-1"
             onClick={submit}
-            disabled={pending || !partyId || (creditChoiceRequired && collectCreditOnDelivery == null) || (requiresDriver && !assignedUserId) || invalidDriver || (selectedParty?.partyType === "COMPANY" && !externalTrackingRef.trim())}
+            disabled={pending || !partyId || (feeCollection === "SHOP" && feeNum.lte(0)) || (creditChoiceRequired && collectCreditOnDelivery == null) || (requiresDriver && !assignedUserId) || invalidDriver || (selectedParty?.partyType === "COMPANY" && !externalTrackingRef.trim())}
             isDispatching={pending}
             label="تأكيد التسليم للمندوب"
           />

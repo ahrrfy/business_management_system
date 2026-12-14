@@ -192,6 +192,14 @@ export interface ShiftCloseData {
   expectedCash: string | number;
   countedCash: string | number;
   variance: string | number;
+  cashSalesTotal?: string | number | null;
+  priorCollectionsTotal?: string | number | null;
+  remittancesInTotal?: string | number | null;
+  cashRefundsTotal?: string | number | null;
+  expensesTotal?: string | number | null;
+  cashDropsTotal?: string | number | null;
+  varianceReason?: string | null;
+  approvedByName?: string | null;
   heldDepositsCount?: number | null;
   heldDepositsTotal?: string | number | null;
   treasuryReturn?: {
@@ -235,10 +243,12 @@ export function buildShiftCloseHtml(d: ShiftCloseData): string {
   const activePayments = d.payments.filter((p) => !moneyInput(p.total).isZero());
   let cardInTotal = round2(moneyInput(0));
   let cardOutTotal = round2(moneyInput(0));
+  let cardTxCount = 0;
   let hasCardRow = false;
   for (const p of activePayments) {
     if (!isCardPaymentMethod(p.method)) continue;
     hasCardRow = true;
+    cardTxCount += p.count;
     if (p.direction === "IN") cardInTotal = round2(cardInTotal.plus(moneyInput(p.total)));
     else cardOutTotal = round2(cardOutTotal.plus(moneyInput(p.total)));
   }
@@ -313,12 +323,20 @@ export function buildShiftCloseHtml(d: ShiftCloseData): string {
     <table style="width:100%;border-collapse:collapse;color:#000;">
       <tbody>
         ${kvRow("الرصيد الافتتاحي بالدرج", iqdHtml(d.openingBalance))}
+        ${d.cashSalesTotal != null ? kvRow("+ مبيعات نقدية", iqdHtml(d.cashSalesTotal, "+")) : ""}
+        ${d.priorCollectionsTotal != null ? kvRow("+ تحصيلات ذمم وعرابين نقدية", iqdHtml(d.priorCollectionsTotal, "+")) : ""}
+        ${d.remittancesInTotal != null ? kvRow("+ توريد مناديب نقدي", iqdHtml(d.remittancesInTotal, "+")) : ""}
+        ${d.cashRefundsTotal != null ? kvRow("− مرتجعات واستردادات نقدية", iqdHtml(d.cashRefundsTotal, "−")) : ""}
+        ${d.expensesTotal != null ? kvRow("− مصاريف من الدرج", iqdHtml(d.expensesTotal, "−")) : ""}
+        ${d.cashDropsTotal != null ? kvRow("− إسقاطات نقدية للخزينة", iqdHtml(d.cashDropsTotal, "−")) : ""}
         ${kvRow("النقد المتوقع بالدرج", iqdHtml(d.expectedCash), true)}
         ${kvRow("النقد الفعلي المعدود", iqdHtml(d.countedCash), true)}
         <tr>
           <td style="padding:1.2mm 0.5mm 0.4mm;font-weight:900;font-size:11.5px;">${esc(varLabel)}</td>
           <td style="padding:1.2mm 0.5mm 0.4mm;font-weight:900;font-size:13px;text-align:left;direction:rtl;font-variant-numeric:tabular-nums;white-space:nowrap;">${varValHtml}</td>
         </tr>
+        ${d.varianceReason?.trim() ? kvRow("سبب الفرق", esc(d.varianceReason.trim())) : ""}
+        ${d.approvedByName?.trim() ? kvRow("اعتماد المشرف", esc(d.approvedByName.trim())) : ""}
         ${
           d.treasuryReturn
             ? `
@@ -379,6 +397,21 @@ export function buildShiftCloseHtml(d: ShiftCloseData): string {
       }
     </tbody>
   </table>
+
+  ${
+    hasCardRow
+      ? `
+  <div style="border:2px solid #000;border-radius:4px;padding:1.8mm 2mm;margin:2.5mm 0;background:#fff;color:#000;">
+    <div style="font-size:11.5px;font-weight:900;text-align:center;border-bottom:1.5px solid #000;padding-bottom:1mm;margin-bottom:1mm;">مطابقة جهاز البطاقة (الماستر)</div>
+    <table style="width:100%;border-collapse:collapse;color:#000;">
+      <tbody>
+        ${kvRow("عدد حركات البطاقة", `${cardTxCount} حركة`)}
+        ${kvRow("صافي شريط البطاقة", iqdHtml(cardNetTotal.toFixed(2)), true)}
+      </tbody>
+    </table>
+  </div>`
+      : ""
+  }
 
   <div style="display:flex;justify-content:space-between;gap:4mm;margin:4mm 0 2mm;padding-top:2mm;color:#000;">
     <div style="flex:1;text-align:center;">

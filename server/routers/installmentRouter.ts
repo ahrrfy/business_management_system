@@ -207,7 +207,51 @@ export const installmentRouter = router({
         attachmentUrl: z.string().max(4_000_000).nullish(),
         externalPaymentAttemptId: z.number().int().positive().nullish(),
         deviceId: z.string().trim().min(1).max(64).nullish(),
+        payments: z
+          .array(
+            z.object({
+              amount: moneyStr,
+              method: payMethod,
+              referenceNumber: z.string().trim().max(100).nullish(),
+              cardLastFour: z.string().trim().regex(/^\d{4}$/, "آخر ٤ أرقام للبطاقة").nullish(),
+              externalPaymentAttemptId: z.number().int().positive().nullish(),
+              deviceId: z.string().trim().min(1).max(64).nullish(),
+            }),
+          )
+          .min(1)
+          .max(10)
+          .nullish(),
       }).superRefine((input, ctx) => {
+        if (input.payments && input.payments.length > 0) {
+          for (let idx = 0; idx < input.payments.length; idx++) {
+            const leg = input.payments[idx]!;
+            if (leg.method !== "CASH" && leg.externalPaymentAttemptId == null) {
+              ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                path: ["payments", idx, "externalPaymentAttemptId"],
+                message: "أكّد الدفع الخارجي قبل سداد القسط",
+              });
+            }
+            if (leg.method !== "CASH" && !leg.deviceId && !input.deviceId) {
+              ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                path: ["payments", idx, "deviceId"],
+                message: "جهاز محاولة الدفع الخارجية إلزامي",
+              });
+            }
+            if (
+              leg.method === "CASH" &&
+              (leg.externalPaymentAttemptId != null || leg.deviceId != null)
+            ) {
+              ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                path: ["payments", idx, "externalPaymentAttemptId"],
+                message: "السداد النقدي لا يحمل محاولة دفع خارجية",
+              });
+            }
+          }
+          return;
+        }
         const method = input.paymentMethod ?? "CASH";
         if (method !== "CASH" && input.externalPaymentAttemptId == null) {
           ctx.addIssue({
@@ -254,7 +298,10 @@ export const installmentRouter = router({
           receiptId: res.receiptId,
           voucherNumber: res.voucherNumber,
           planCompleted: res.planCompleted,
-          paymentMethod: input.paymentMethod ?? "CASH",
+          paymentMethod:
+            input.payments && input.payments.length > 1
+              ? "MIXED"
+              : (input.paymentMethod ?? input.payments?.[0]?.method ?? "CASH"),
         },
       });
       return res;

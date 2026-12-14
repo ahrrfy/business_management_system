@@ -144,7 +144,8 @@ export function computePartyExposure(input: {
     const collected = toDec(p.collectedAmount);
     const counter = toDec(p.counterSettledAmount ?? 0);
     if ((PARCEL_IN_TRANSIT_STATUSES as readonly string[]).includes(p.parcelStatus)) {
-      parcelsInTransit = parcelsInTransit.plus(cod);
+      const inTransitDue = Decimal.max(0, cod.minus(collected).minus(counter));
+      parcelsInTransit = parcelsInTransit.plus(inTransitDue);
     } else if (
       p.parcelStatus === "DELIVERED" &&
       (p.moneyStatus === "UNSETTLED" || p.moneyStatus === "PARTIAL")

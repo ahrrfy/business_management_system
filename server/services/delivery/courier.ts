@@ -1240,6 +1240,25 @@ export async function recognizeDeliveredShipmentFeeTx(
           profit: fee.neg(),
           notes: `استحقاق أجرة توصيل ${cn.consignmentNumber}`,
         });
+      } else if (cn.feeCollection === "COUNTER" && cn.invoiceId != null) {
+        const { loadInvoiceDeliveryFeeHeldTx } = await import("./dispatchInvoice");
+        const heldMap = await loadInvoiceDeliveryFeeHeldTx(tx, [Number(cn.invoiceId)]);
+        const held = heldMap.get(Number(cn.invoiceId)) ?? money(0);
+        if (held.gt(0) && fee.gt(held)) {
+          const shopAbsorbedDiff = round2(fee.minus(held));
+          await postEntry(tx, {
+            entryType: "DELIVERY_FEE",
+            postingIntent: deliveryFeeAccrualIntent(shopAbsorbedDiff),
+            dedupeKey: `DELIVERY_FEE_ACCRUAL:COUNTER_DIFF:${cn.id}${cycleSuffix}`,
+            branchId: Number(cn.branchId),
+            invoiceId: Number(cn.invoiceId),
+            deliveryPartyId: Number(cn.partyId),
+            amount: shopAbsorbedDiff,
+            cost: shopAbsorbedDiff,
+            profit: shopAbsorbedDiff.neg(),
+            notes: `تحمل المكتبة فرق أمانة أجرة توصيل ${cn.consignmentNumber}`,
+          });
+        }
       }
       if (cn.feeCollection === "COURIER") {
         await appendDeliveryLedgerEntry(tx, {

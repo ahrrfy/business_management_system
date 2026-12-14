@@ -42,6 +42,9 @@ export interface ReceptionOfflineCaptureInput {
   grandTotalD: import("decimal.js").Decimal;
   branchId: number;
   customer: import("@/components/customers/customerByPhoneMachine").PhoneCustomer;
+  receptionPhone?: string;
+  deferred?: boolean;
+  quickFullPay?: boolean;
   effectiveTier: import("@/components/reception/cartMath").Tier;
   invoiceDiscountAmountD: import("decimal.js").Decimal;
   reqIdRef: React.RefObject<string>;
@@ -72,6 +75,9 @@ export async function ReceptionOfflineCapture(
     grandTotalD,
     branchId,
     customer,
+    receptionPhone,
+    deferred,
+    quickFullPay,
     effectiveTier,
     invoiceDiscountAmountD,
     reqIdRef,
@@ -161,8 +167,17 @@ export async function ReceptionOfflineCapture(
     );
     return false;
   }
+  if (deferred) {
+    notify.errBig(
+      "دون اتصال: الدفع النقدي الكامل فقط",
+      "البيع الآجل يتطلّب اتصالاً بالخادم للتحقّق من حساب العميل وسقف ائتمانه.",
+    );
+    return false;
+  }
   // الدفع الكامل شرطٌ: الأوفلاين لا يُقيّم ذمّة عميل ولا سقف ائتمانه من نسخةٍ محليّة.
-  const paidNowD = round2(D(payInput || 0));
+  const paidNowD = round2(
+    quickFullPay && !payInput.trim() ? grandTotalD : D(payInput || 0),
+  );
   const fullyPaid = paidNowD.gte(grandTotalD);
   if (!fullyPaid) {
     notify.errBig(
@@ -191,12 +206,14 @@ export async function ReceptionOfflineCapture(
       printGrossD,
     ]);
   const receiptNumber = await allocateOfflineReceiptNumber(branchId);
+  const contactName = customer.name.trim();
+  const contactPhone = customer.phone?.trim() || receptionPhone?.trim() || "";
   const payload: OfflineReceptionPayload = {
     branchId,
     shiftId: shift.id,
     ...(customer.customerId ? { customerId: customer.customerId } : {}),
-    ...(customer.name.trim() ? { contactName: customer.name.trim() } : {}),
-    ...(customer.phone?.trim() ? { contactPhone: customer.phone.trim() } : {}),
+    ...(contactName ? { contactName } : {}),
+    ...(contactPhone ? { contactPhone } : {}),
     priceTier: effectiveTier,
     paymentMethod: "CASH",
     paidAmount: round2(grandTotalD).toFixed(2),
@@ -282,7 +299,7 @@ export async function ReceptionOfflineCapture(
   // إيصالٌ مؤقّت بنفس تصميم الإيصال الرسميّ — الزبون يخرج بورقةٍ قابلة للبحث برقمها.
   const now = new Date();
   const cashierName = me.data?.name ?? "موظف الخدمة";
-  const contact = customer.name.trim() || (customer.phone?.trim() ?? "");
+  const contact = contactName || contactPhone;
   void printAuthorizedReceiptData({
     receiptNumber,
     date: fmtDate(now),

@@ -19,6 +19,8 @@ import {
 } from "@shared/partyExposure";
 import { deliveryConsignments, deliveryLedgerEntries } from "../../../drizzle/schema";
 import type { Tx } from "../../db";
+import { money, round2 } from "../money";
+import { loadConsignmentExtraChargesSummaryMap } from "../fulfillment/chargeDelivery";
 import { effectiveDeliveryLedgerEntrySql } from "./legacyLedger";
 
 /**
@@ -57,11 +59,15 @@ export async function loadPartyExposureInputsTx(
     .select({
       id: deliveryConsignments.id,
       partyId: deliveryConsignments.partyId,
+      invoiceId: deliveryConsignments.invoiceId,
+      fulfillmentRequestId: deliveryConsignments.fulfillmentRequestId,
+      status: deliveryConsignments.status,
       parcelStatus: deliveryConsignments.parcelStatus,
       moneyStatus: deliveryConsignments.moneyStatus,
       codAmount: deliveryConsignments.codAmount,
       collectedAmount: deliveryConsignments.collectedAmount,
       counterSettledAmount: deliveryConsignments.counterSettledAmount,
+      returnDeclaredAt: deliveryConsignments.returnDeclaredAt,
     })
     .from(deliveryConsignments)
     .where(and(
@@ -70,6 +76,7 @@ export async function loadPartyExposureInputsTx(
       isNull(deliveryConsignments.returnDeclaredAt),
       branchId == null ? undefined : sql`${deliveryConsignments.branchId} = ${branchId}`,
     ));
+  const extraByCn = await loadConsignmentExtraChargesSummaryMap(tx, liveParcels);
   const liveIds = liveParcels.map((p) => Number(p.id));
   const custodyRows = liveIds.length
     ? await tx
@@ -99,10 +106,14 @@ export async function loadPartyExposureInputsTx(
     return cur;
   };
   for (const p of liveParcels) {
+    const extra = extraByCn.get(Number(p.id));
+    const effectiveCod = round2(
+      money(p.codAmount ?? "0").plus(extra?.unattachedExtraUnpaid ?? 0),
+    ).toFixed(2);
     ensure(Number(p.partyId)).parcels.push({
       parcelStatus: p.parcelStatus,
       moneyStatus: p.moneyStatus,
-      codAmount: String(p.codAmount ?? "0"),
+      codAmount: effectiveCod,
       collectedAmount: String(p.collectedAmount ?? "0"),
       counterSettledAmount: String(p.counterSettledAmount ?? "0"),
       ledgerCustody: custodyByCn.get(Number(p.id)) ?? "0",

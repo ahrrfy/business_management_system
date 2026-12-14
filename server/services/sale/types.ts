@@ -290,6 +290,10 @@ export interface CreateSaleInput {
   extraChargeExposure?: import("../checkoutCharges").ExtraChargeExposure | null;
   /** داخلي حصراً (يضبطه الراوتر): يفرض قيود سياق COD القادمة من العميل دون التأثير على نداءات الخدمة الداخلية. */
   enforceRouterCodContext?: boolean;
+  /** داخلي حصراً (يضبطه الاستقبال/التصحيح): يسمح بتمرير وردية قناة غير RETAIL (مثل RECEPTION) بعد تحقق المصدر منها. */
+  allowNonRetailShift?: boolean;
+  /** داخلي حصراً (يضبطه offline/recovery.ts لمدير الفرع/الأدمن): يسمح بترحيل عنصر الحجر الأوفلايني إلى وردية المحطة المفتوحة. */
+  offlineRecoveryAuthorized?: boolean;
 }
 
 export interface CreateSaleResult {

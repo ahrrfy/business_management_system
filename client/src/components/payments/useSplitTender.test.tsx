@@ -2,9 +2,16 @@
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
-const state = vi.hoisted(() => ({ start: vi.fn(), finish: vi.fn() }));
+const state = vi.hoisted(() => ({
+  start: vi.fn(),
+  finish: vi.fn(),
+  salesStart: vi.fn(),
+  salesFinish: vi.fn(),
+  deliveryStart: vi.fn(),
+  deliveryFinish: vi.fn(),
+}));
 vi.mock("@/lib/trpc", () => {
-  const api = {
+  const receptionApi = {
     initiateExternalPayment: {
       useMutation: () => ({ mutateAsync: state.start }),
     },
@@ -12,7 +19,29 @@ vi.mock("@/lib/trpc", () => {
       useMutation: () => ({ mutateAsync: state.finish }),
     },
   };
-  return { trpc: { sales: api, reception: api } };
+  const salesApi = {
+    initiateExternalPayment: {
+      useMutation: () => ({ mutateAsync: state.salesStart }),
+    },
+    confirmExternalPayment: {
+      useMutation: () => ({ mutateAsync: state.salesFinish }),
+    },
+  };
+  const deliveryApi = {
+    initiateExternalPayment: {
+      useMutation: () => ({ mutateAsync: state.deliveryStart }),
+    },
+    confirmExternalPayment: {
+      useMutation: () => ({ mutateAsync: state.deliveryFinish }),
+    },
+  };
+  return {
+    trpc: {
+      sales: salesApi,
+      reception: receptionApi,
+      delivery: { fulfillment: { charges: deliveryApi } },
+    },
+  };
 });
 vi.mock("@/lib/offline/outbox", () => ({
   getDeviceCode: async () => "device-a",
@@ -56,6 +85,10 @@ describe("split tender confirmation and recovery", () => {
     localStorage.clear();
     state.start.mockReset().mockResolvedValue({ attemptId: 11 });
     state.finish.mockReset().mockResolvedValue({});
+    state.salesStart.mockReset().mockResolvedValue({ attemptId: 22 });
+    state.salesFinish.mockReset().mockResolvedValue({});
+    state.deliveryStart.mockReset().mockResolvedValue({ attemptId: 33 });
+    state.deliveryFinish.mockReset().mockResolvedValue({});
     host = document.createElement("div");
     document.body.append(host);
     root = createRoot(host);
@@ -199,6 +232,53 @@ describe("split tender confirmation and recovery", () => {
     expect(draft.payments("100")?.[0].amount).toBe("40.00");expect(draft.parts[0].proof?.confirmed).toBe(true);
     render(2,"invoice-a","4");expect(draft.parts[0].proof).toBeNull();expect(draft.problem("100")).toContain("أكّد");
     await act(async()=>draft.confirm(first.id));expect(state.start).toHaveBeenLastCalledWith(expect.objectContaining({amount:"44.00"}));
+  });
+
+  it("routes SALES_COLLECTION, DELIVERY_COLLECTION, and RECEPTION station channels cleanly", async () => {
+    function ChannelHarness({
+      channel,
+      station,
+    }: {
+      channel: "SALES_COLLECTION" | "DELIVERY_COLLECTION" | "VOUCHER";
+      station?: "SALES" | "RECEPTION" | "FULFILLMENT";
+    }) {
+      draft = useSplitTender({
+        branchId: 2,
+        ownerId: 7,
+        sessionKey: `ch-${channel}-${station ?? "default"}`,
+        channel,
+        station,
+        canConfirm: true,
+      });
+      return <span>{draft.tendered}</span>;
+    }
+
+    act(() => root.render(<ChannelHarness channel="SALES_COLLECTION" />));
+    const card1 = prepare();
+    await act(async () => draft.confirm(card1));
+    expect(state.salesStart).toHaveBeenCalledWith(
+      expect.objectContaining({ channel: "SALES_COLLECTION", amount: "40.00" }),
+    );
+    expect(state.salesFinish).toHaveBeenCalledWith(
+      expect.objectContaining({ channel: "SALES_COLLECTION", attemptId: 22 }),
+    );
+
+    act(() => root.render(<ChannelHarness channel="SALES_COLLECTION" station="RECEPTION" />));
+    const card2 = prepare();
+    await act(async () => draft.confirm(card2));
+    expect(state.start).toHaveBeenCalledWith(
+      expect.objectContaining({ channel: "SALES_COLLECTION", amount: "40.00" }),
+    );
+
+    act(() => root.render(<ChannelHarness channel="DELIVERY_COLLECTION" />));
+    const card3 = prepare();
+    await act(async () => draft.confirm(card3));
+    expect(state.deliveryStart).toHaveBeenCalledWith(
+      expect.objectContaining({ branchId: 2, amount: "40.00" }),
+    );
+    expect(state.deliveryFinish).toHaveBeenCalledWith(
+      expect.objectContaining({ branchId: 2, attemptId: 33 }),
+    );
   });
 
 });

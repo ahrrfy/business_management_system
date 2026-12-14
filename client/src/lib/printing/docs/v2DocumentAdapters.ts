@@ -70,6 +70,9 @@ export interface InvoicePrintData {
   discountAmount?: string | number | null;
   taxAmount?: string | number | null;
   taxRate?: number | null;
+  cashRounding?: string | number | null;
+  cashRoundingAdjustment?: string | number | null;
+  heldDeliveryFee?: string | number | null;
   total: string | number;
   paidAmount?: string | number | null;
   /** Current server facts; historical total and items stay unchanged. */
@@ -170,6 +173,8 @@ export async function printInvoiceA4(
       discountAmount: d.discountAmount ?? null,
       taxAmount: d.taxAmount ?? null,
       taxRate: d.taxRate ?? null,
+      cashRounding: d.cashRounding ?? d.cashRoundingAdjustment ?? null,
+      heldDeliveryFee: d.heldDeliveryFee ?? null,
       total: d.total,
       currentTotal: facts.currentTotal,
       returnedTotal: facts.returnedTotal,
@@ -217,6 +222,9 @@ export interface QuotationPrintData {
   discountAmount?: string | number | null;
   taxAmount?: string | number | null;
   taxRate?: number | null;
+  cashRounding?: string | number | null;
+  cashRoundingAdjustment?: string | number | null;
+  heldDeliveryFee?: string | number | null;
   total: string | number;
   qrUrl?: string | null;
   qrPayload?: string | null;

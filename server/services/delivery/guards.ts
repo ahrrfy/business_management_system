@@ -39,13 +39,17 @@ import { consignmentShortfallAssignedSql } from "./openParcelPredicates";
  */
 const counterLocks = new WeakMap<
   Tx,
-  Map<number, { id: number; partyId: number } | null>
+  Map<
+    number,
+    { id: number; partyId: number; allowInTransitCounter?: boolean } | null
+  >
 >();
 
 /** Cash/proof source -> party -> CN -> invoice, shared with courier collection. */
 export async function prelockInvoiceCounterCollectionTx(
   tx: Tx,
   invoiceId: number,
+  options?: { allowInTransitCounter?: boolean },
 ) {
   const [preview] = await tx
     .select({
@@ -108,7 +112,10 @@ export async function prelockInvoiceCounterCollectionTx(
     current.partyId !== preview.partyId
   )
     throw counterClaimRace();
-  records.set(invoiceId, current);
+  records.set(invoiceId, {
+    ...current,
+    ...(options?.allowInTransitCounter ? { allowInTransitCounter: true } : {}),
+  });
 }
 function counterClaimRace() {
   return new TRPCError({
@@ -121,6 +128,13 @@ function counterClaimRace() {
     }),
   });
 }
+export function isCounterCollectionInTransitPrelocked(
+  tx: Tx,
+  invoiceId: number,
+): boolean {
+  return counterLocks.get(tx)?.get(invoiceId)?.allowInTransitCounter === true;
+}
+
 export function assertCounterCollectionPrelocked(
   tx: Tx,
   invoiceId: number,
@@ -193,7 +207,10 @@ export async function hasFulfillmentCounterContractTx(
 export async function assertNoInTransitConsignment(
   tx: Tx,
   invoiceId: number,
-  options: { allowFulfillmentCounter?: boolean } = {},
+  options: {
+    allowFulfillmentCounter?: boolean;
+    allowInTransitCounter?: boolean;
+  } = {},
 ) {
   const cn = (
     await tx
@@ -210,15 +227,22 @@ export async function assertNoInTransitConsignment(
     cn.parcelStatus === "CANCELLED";
   if (!parcelFinal) {
     if (
-      options.allowFulfillmentCounter &&
-      (await hasFulfillmentCounterContractTx(tx, cn))
+      options.allowInTransitCounter ||
+      isCounterCollectionInTransitPrelocked(tx, invoiceId) ||
+      (options.allowFulfillmentCounter &&
+        (await hasFulfillmentCounterContractTx(tx, cn)))
     ) {
       assertCounterCollectionPrelocked(tx, invoiceId, cn);
       return;
     }
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
-      message: `الفاتورة بالطريق مع المندوب (إرسالية ${cn.consignmentNumber}) — التحصيل عبر توريد المندوب، أو أعد الإرسالية أولاً`,
+      message: appErrorMessage({
+        what: `الفاتورة بالطريق مع المندوب (إرسالية ${cn.consignmentNumber})`,
+        why: "الطرد بحوزة جهة التوصيل حالياً ولا يمرّ التحصيل النقدي العادي دون تحديث عهدة المندوب",
+        doThis:
+          "استخدم «تحصيل الفاتورة بالبطاقة» لتصفير مطالبة المندوب فوراً، أو نفّذ التحصيل عبر توريد المندوب، أو أعد الإرسالية أولاً",
+      }),
     });
   }
 }

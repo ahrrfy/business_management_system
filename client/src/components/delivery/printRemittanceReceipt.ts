@@ -1,4 +1,11 @@
-import { fmt } from "@/lib/money";
+import Decimal from "decimal.js";
+import { D, fmt } from "@/lib/money";
+import {
+  formatCashContainerLabelAr,
+  formatPaymentMethodLabelAr,
+  summarizeTenderLegs,
+  type TenderBreakdownLeg,
+} from "@shared/tenderBreakdown";
 import {
   printDoc,
   type PrintDoc,
@@ -32,10 +39,15 @@ export interface RemittanceReceiptData extends DeliveryDocumentAudit {
   readonly shortfallTotal: string;
   readonly courierCommissionAmount?: string | null;
   readonly cashReceived?: string | null;
+  readonly cashRemitted?: string | null;
+  readonly cardRemitted?: string | null;
+  readonly cardReference?: string | null;
+  readonly payments?: readonly TenderBreakdownLeg[];
   readonly receivedAt?: Date | string | null;
   readonly branchName?: string | null;
   readonly branchId?: number | null;
   readonly shiftId?: number | null;
+  readonly shiftUserName?: string | null;
   readonly cashierName?: string | null;
   readonly receivedByName?: string | null;
   readonly paymentMethod?: string | null;
@@ -60,28 +72,106 @@ export function buildRemittanceReceiptDoc(
     },
     now,
   });
-  const actualCash = r.cashReceived ?? r.netRemitted;
-  const totals: Array<{ label: string; value: string }> = [
+
+  const netD = D(r.netRemitted || 0);
+  const shortfallD = D(r.shortfallTotal || 0);
+  const hasLegs = Boolean(r.payments && r.payments.length > 0);
+  const legSummary = hasLegs ? summarizeTenderLegs(r.payments) : null;
+  let cashD: Decimal;
+  let cardD: Decimal;
+  let cardRefs: string[] = [];
+  let effectiveMethod: string | null = r.paymentMethod ?? null;
+
+  if (legSummary && D(legSummary.grandTotal).gt(0)) {
+    cashD = D(legSummary.cashTotal);
+    cardD = D(legSummary.cardTotal).plus(D(legSummary.otherNonCashTotal));
+    cardRefs = legSummary.cardReferences;
+    effectiveMethod = legSummary.effectiveMethod;
+  } else if (r.cashRemitted != null || r.cardRemitted != null) {
+    cardD = Decimal.max(0, D(r.cardRemitted ?? 0));
+    cashD =
+      r.cashRemitted != null
+        ? Decimal.max(0, D(r.cashRemitted))
+        : r.cashReceived != null
+          ? Decimal.max(0, D(r.cashReceived))
+          : Decimal.max(0, netD.minus(cardD));
+    if (r.cardReference?.trim()) cardRefs = [r.cardReference.trim()];
+    effectiveMethod =
+      cashD.gt(0) && cardD.gt(0) ? "MIXED" : cardD.gt(0) ? "CARD" : "CASH";
+  } else if ((r.paymentMethod ?? "").trim().toUpperCase() === "CARD") {
+    cashD = D(0);
+    cardD = netD;
+    if (r.cardReference?.trim()) cardRefs = [r.cardReference.trim()];
+    effectiveMethod = "CARD";
+  } else {
+    cashD = D(r.cashReceived ?? r.netRemitted ?? 0);
+    cardD = D(0);
+  }
+
+  const cashLeg = r.payments?.find(
+    (leg) => (leg.method ?? "").trim().toUpperCase() === "CASH" && D(leg.amount ?? 0).gt(0),
+  );
+  const effectiveBucket = cashLeg?.cashBucket ?? r.cashBucket;
+  const cashContainerLabel = formatCashContainerLabelAr({
+    cashBucket: effectiveBucket,
+    shiftId: cashLeg?.shiftId ?? r.shiftId,
+    shiftUserName:
+      cashLeg?.shiftUserName ??
+      r.shiftUserName ??
+      r.cashierName ??
+      r.receivedByName,
+  });
+  const methodLabelAr = effectiveMethod
+    ? formatPaymentMethodLabelAr(effectiveMethod)
+    : null;
+  const cashTargetNoun = effectiveBucket === "TREASURY" ? "للخزينة" : "للدرج";
+
+  const totals: NonNullable<PrintDoc["totals"]> = [
     {
       label: "إجمالي تحصيل العميل المسوّى",
-      value: `${fmt(r.collectedTotal)} د.ع`,
+      value: `${fmt(D(r.collectedTotal || 0).toFixed(2))} د.ع`,
     },
-    { label: "النقد المستلم فعلياً", value: `${fmt(actualCash)} د.ع` },
     {
       label: "استقطاع أجور توصيل على المكتبة (مستحق الجهة)",
-      value: `${fmt(r.feesTotal)} د.ع`,
+      value: `${fmt(D(r.feesTotal || 0).toFixed(2))} د.ع`,
     },
   ];
   if (r.courierCommissionAmount != null) {
     totals.push({
       label: "عمولة العقد المحسوبة",
-      value: `${fmt(r.courierCommissionAmount)} د.ع`,
+      value: `${fmt(D(r.courierCommissionAmount || 0).toFixed(2))} د.ع`,
     });
   }
-  totals.push(
-    { label: "صافي التوريد للمكتبة", value: `${fmt(r.netRemitted)} د.ع` },
-    { label: "عجز باقٍ في عهدة الجهة", value: `${fmt(r.shortfallTotal)} د.ع` },
-  );
+  if (cardD.gt(0)) {
+    totals.push(
+      {
+        label: `النقد الفعلي الداخل ${cashTargetNoun}`,
+        value: `${fmt(cashD.toFixed(2))} د.ع`,
+      },
+      {
+        label: cardRefs.length
+          ? `المسدّد بالبطاقة (مرجع #${cardRefs.join("، ")})`
+          : "المسدّد بالبطاقة",
+        value: `${fmt(cardD.toFixed(2))} د.ع`,
+      },
+    );
+  } else {
+    totals.push({
+      label: `النقد الفعلي الداخل ${cashTargetNoun}`,
+      value: `${fmt(cashD.toFixed(2))} د.ع`,
+    });
+  }
+  totals.push({
+    label: "صافي التوريد المستلم",
+    value: `${fmt(netD.toFixed(2))} د.ع`,
+    emphasize: true,
+  });
+  if (shortfallD.gt(0)) {
+    totals.push({
+      label: "عجز باقٍ في عهدة الجهة",
+      value: `${fmt(shortfallD.toFixed(2))} د.ع`,
+    });
+  }
 
   const allocations = r.allocations ?? [];
   return {
@@ -99,8 +189,9 @@ export function buildRemittanceReceiptDoc(
       r.cashierName || r.receivedByName
         ? `الموظف المستلم: ${r.cashierName ?? r.receivedByName}`
         : "",
-      r.paymentMethod ? `طريقة الدفع: ${r.paymentMethod}` : "",
-      r.cashBucket ? `وجهة النقد: ${r.cashBucket}` : "",
+      methodLabelAr ? `طريقة الدفع: ${methodLabelAr}` : "",
+      cashD.gt(0) && cashContainerLabel ? `وجهة النقد: ${cashContainerLabel}` : "",
+      cardRefs.length > 0 ? `مرجع البطاقة: #${cardRefs.join("، ")}` : "",
       ...deliveryDocumentAuditLines("وقت التوريد", snapshot),
     ].filter(Boolean),
     ...(allocations.length > 0
@@ -121,28 +212,35 @@ export function buildRemittanceReceiptDoc(
             quantityPrice:
               [
                 line.recipientPhone ? `هاتف ${line.recipientPhone}` : null,
-                line.paymentMethod ? `دفع ${line.paymentMethod}` : null,
-                line.feeOffset != null && Number(line.feeOffset) > 0
-                  ? `استقطاع أجرة على المكتبة ${fmt(line.feeOffset)}`
+                line.paymentMethod
+                  ? `دفع ${formatPaymentMethodLabelAr(line.paymentMethod)}`
+                  : null,
+                line.feeOffset != null && D(line.feeOffset).gt(0)
+                  ? `استقطاع أجرة على المكتبة ${fmt(D(line.feeOffset).toFixed(2))}`
                   : line.feeOffset != null
-                    ? `أجرة ${fmt(line.feeOffset)}`
+                    ? `أجرة ${fmt(D(line.feeOffset).toFixed(2))}`
                     : null,
               ]
                 .filter(Boolean)
                 .join(" · ") || "تخصيص مالي",
             total: [
-              `مخصص ${fmt(line.grossApplied ?? "0")}`,
-              `نقد ${fmt(line.cashReceived ?? "0")}`,
+              `مخصص ${fmt(D(line.grossApplied ?? 0).toFixed(2))}`,
+              `نقد ${fmt(D(line.cashReceived ?? 0).toFixed(2))}`,
             ].join("\n"),
           })),
         }
       : {
           columns: ["بيان التوريد", "القيمة"],
           rows: [
-            ["إجمالي التسوية", `${fmt(r.collectedTotal)} د.ع`],
-            ["النقد المستلم", `${fmt(actualCash)} د.ع`],
-            ["مستحق الجهة", `${fmt(r.feesTotal)} د.ع`],
-            ["العجز", `${fmt(r.shortfallTotal)} د.ع`],
+            ["إجمالي التسوية", `${fmt(D(r.collectedTotal || 0).toFixed(2))} د.ع`],
+            [`النقد الفعلي الداخل ${cashTargetNoun}`, `${fmt(cashD.toFixed(2))} د.ع`],
+            ...(cardD.gt(0)
+              ? [["المسدّد بالبطاقة", `${fmt(cardD.toFixed(2))} د.ع`]]
+              : []),
+            ["مستحق الجهة", `${fmt(D(r.feesTotal || 0).toFixed(2))} د.ع`],
+            ...(shortfallD.gt(0)
+              ? [["العجز", `${fmt(shortfallD.toFixed(2))} د.ع`]]
+              : []),
           ],
         }),
     totals,
@@ -153,7 +251,7 @@ export function buildRemittanceReceiptDoc(
       displayLabel: `سند توريد: ${r.remittanceNumber}\nجهة التوصيل: ${partyName}`,
     },
     footer:
-      "هذا السند يثبت نقل عهدة النقد إلى المكتبة، ولا يمثل تحصيلاً جديداً من العميل.\nتوقيع جهة التوصيل: ____________  توقيع المستلم: ____________",
+      "هذا السند يثبت نقل عهدة التحصيل إلى المكتبة، ولا يمثل تحصيلاً جديداً من العميل.\nتوقيع جهة التوصيل: ____________  توقيع المستلم: ____________",
   };
 }
 
@@ -230,14 +328,14 @@ export function buildShopFeeSettlementVoucherDoc(
     ...(v.referenceNumber ? [["المرجع / الفاتورة", v.referenceNumber]] : []),
     ...(v.recipientName ? [["المستلم", v.recipientName]] : []),
     ["طريقة التسوية", v.settlementLabel],
-    ["أجرة التوصيل على المكتبة", `${fmt(v.deliveryFee)} د.ع`],
-    ...(v.offsetAmount != null && Number(v.offsetAmount) > 0 && v.cashPaidAmount != null && Number(v.cashPaidAmount) > 0
+    ["أجرة التوصيل على المكتبة", `${fmt(D(v.deliveryFee || 0).toFixed(2))} د.ع`],
+    ...(v.offsetAmount != null && D(v.offsetAmount).gt(0) && v.cashPaidAmount != null && D(v.cashPaidAmount).gt(0)
       ? [
-          ["المستقطع من الذمة / التوريد", `${fmt(v.offsetAmount)} د.ع`],
-          ["المدفوع نقداً بسند صرف", `${fmt(v.cashPaidAmount)} د.ع`],
+          ["المستقطع من الذمة / التوريد", `${fmt(D(v.offsetAmount).toFixed(2))} د.ع`],
+          ["المدفوع نقداً بسند صرف", `${fmt(D(v.cashPaidAmount).toFixed(2))} د.ع`],
         ]
       : []),
-    ["المبلغ المسوّى الإجمالي", `${fmt(v.settledAmount)} د.ع`],
+    ["المبلغ المسوّى الإجمالي", `${fmt(D(v.settledAmount || 0).toFixed(2))} د.ع`],
     ...(v.partyBalanceBefore != null
       ? [["ذمة الجهة قبل الحركة", `${fmt(v.partyBalanceBefore)} د.ع`]]
       : []),

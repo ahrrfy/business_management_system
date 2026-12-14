@@ -152,6 +152,26 @@ describe("computePartyExposure — العمود ٢: طرود بالطريق", ()
     });
     expect(r.parcelsInTransit).toBe("0.00");
   });
+
+  it("LM-07: يطرح counterSettledAmount من الطرود بالطريق عندما يسدد الزبون بالبطاقة للمكتبة", () => {
+    const r = computePartyExposure({
+      cashInHand: 0,
+      parcels: [
+        mkParcel({
+          parcelStatus: "OUT_FOR_DELIVERY",
+          codAmount: "45000",
+          counterSettledAmount: "45000",
+        }),
+        mkParcel({
+          parcelStatus: "OUT_FOR_DELIVERY",
+          codAmount: "50000",
+          counterSettledAmount: "30000",
+        }),
+      ],
+      ledger: [],
+    });
+    expect(r.parcelsInTransit).toBe("20000.00");
+  });
 });
 
 describe("computePartyExposure — العمود ٣: سُلِّم لم يُحصَّل", () => {

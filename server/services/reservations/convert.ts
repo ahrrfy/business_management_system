@@ -3,7 +3,7 @@
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
 import { and, asc, eq, inArray, or } from "drizzle-orm";
-import { customers, invoiceItems, invoices, productPrices, products, productUnits, productVariants, reservationEvents, reservationLines, reservations, shifts } from "../../../drizzle/schema";
+import { customers, externalPaymentAttempts, invoiceItems, invoices, productPrices, products, productUnits, productVariants, receipts, reservationEvents, reservationLines, reservations, shifts } from "../../../drizzle/schema";
 import type { Tx } from "../../db";
 import { computeInvoiceTotals, computeLineTotal } from "../billing";
 import { resolveContractPrices } from "../contractPriceService";
@@ -15,15 +15,29 @@ import { logger } from "../../logger";
 import type { PaymentMethod } from "../sale/types";
 import { openShiftIdTx } from "../shiftService";
 import { assertInboundPaymentMethodEnabled } from "../inboundPaymentPolicy";
+import {
+  assertExternalPaymentReplay,
+  consumeExternalReceiptAllocationsTx,
+  lockConfirmedExternalPaymentAttempt,
+} from "../posExternalPayment";
 import { withTx, type Actor } from "../tx";
 import { assertReservationBranch, CLOSEABLE_STATUSES } from "./helpers";
 import { adjustReservedStock } from "./stock";
+
+export interface ReservationPaymentLegInput {
+  amount: string;
+  method: PaymentMethod;
+  reference?: string | null;
+  externalPaymentAttemptId?: number | null;
+  externalPaymentDeviceId?: string | null;
+}
 
 export interface ConvertReservationInput {
   reservationId: number;
   /** وردية مساحة العمل النشطة إن عُرفَت في الواجهة (الاستقبال يمرّر RECEPTION صراحةً). */
   shiftId?: number | null;
-  payment?: { amount: string; method: PaymentMethod; reference?: string | null } | null;
+  payment?: ReservationPaymentLegInput | null;
+  payments?: ReservationPaymentLegInput[] | null;
   /** Required at the public boundary; optional for existing trusted internal callers. */
   pricingConfirmation?: { fingerprint: string; total: string };
 }
@@ -44,7 +58,24 @@ function conversionRequest(input: ConvertReservationInput, actor: Actor) {
     payment: input.payment ? {
       amount: toDbMoney(input.payment.amount), method: input.payment.method,
       reference: input.payment.reference?.trim() || null,
+      ...(input.payment.externalPaymentAttemptId != null
+        ? {
+            externalPaymentAttemptId: Number(input.payment.externalPaymentAttemptId),
+            externalPaymentDeviceId: input.payment.externalPaymentDeviceId?.trim() || null,
+          }
+        : {}),
     } : null,
+    ...(input.payments && input.payments.length > 0
+      ? {
+          payments: input.payments.map((leg) => ({
+            amount: toDbMoney(leg.amount),
+            method: leg.method,
+            reference: leg.reference?.trim() || null,
+            externalPaymentAttemptId: leg.externalPaymentAttemptId != null ? Number(leg.externalPaymentAttemptId) : null,
+            externalPaymentDeviceId: leg.externalPaymentDeviceId?.trim() || null,
+          })),
+        }
+      : {}),
     pricingConfirmation: input.pricingConfirmation ?? null,
   };
 }
@@ -165,9 +196,61 @@ export interface ConvertReservationResult {
 
 export async function convertReservationToSale(input: ConvertReservationInput, actor: Actor): Promise<ConvertReservationResult> {
   // التحويل يخصم مخزوناً وينشئ فاتورة/إيصالاً؛ الحارس يسبق أي قراءة أو قفل.
-  if (input.payment) assertInboundPaymentMethodEnabled(input.payment.method);
-  if (input.payment && input.payment.method !== "CASH" && !input.payment.reference?.trim()) {
-    throw new TRPCError({ code: "BAD_REQUEST", message: "مرجع الدفع غير النقدي مطلوب" });
+  const rawLegs: ReservationPaymentLegInput[] =
+    input.payments && input.payments.length > 0
+      ? input.payments
+      : input.payment
+        ? [input.payment]
+        : [];
+  const seenAttemptIds = new Set<number>();
+  for (const leg of rawLegs) {
+    assertInboundPaymentMethodEnabled(leg.method);
+    if (leg.method === "CASH") {
+      if (leg.externalPaymentAttemptId != null || leg.externalPaymentDeviceId?.trim()) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "تعذّر تحويل الحجز بدفعة نقدية",
+            why: "الدفع النقدي لا يحمل محاولة دفع خارجية لأن النقد يدخل الدرج مباشرةً",
+            doThis: "أزل ربط جهاز الدفع إن كان القبض نقداً، أو اختر «بطاقة» لاستهلاك المحاولة المؤكّدة",
+          }),
+        });
+      }
+    } else {
+      if (leg.externalPaymentAttemptId != null) {
+        if (!leg.externalPaymentDeviceId?.trim()) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: "تعذّر تأكيد دفعة البطاقة لتحويل الحجز",
+              why: "جهاز محاولة الدفع مطلوب للتحقق من ملكية عملية البطاقة",
+              doThis: "أعد تأكيد عملية البطاقة من نفس الجهاز ثم أكمل تحويل الحجز",
+            }),
+          });
+        }
+        const aid = Number(leg.externalPaymentAttemptId);
+        if (seenAttemptIds.has(aid)) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: "تعذّر تقسيم الدفعة عند تحويل الحجز",
+              why: `محاولة الدفع الخارجي #${aid} مكرّرة في أكثر من جزء`,
+              doThis: "أكّد كل شطر بطاقة بمحاولة مستقلة أو اجمع مبلغ البطاقة في شطر واحد",
+            }),
+          });
+        }
+        seenAttemptIds.add(aid);
+      } else if (!leg.reference?.trim()) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "مرجع الدفع غير النقدي مطلوب",
+            why: "لا يُسجَّل قبض بالبطاقة دون رقم مرجع إيصال الجهاز المؤكّد",
+            doThis: "أدخل رقم إيصال جهاز البطاقة وأكّده ثم أعد تحويل الحجز",
+          }),
+        });
+      }
+    }
   }
 
   const result = await withTx(async (tx) => {
@@ -203,6 +286,32 @@ export async function convertReservationToSale(input: ConvertReservationInput, a
         invoice.sourceId !== `RES-${res.id}` || saved?.requestHash !== idempotencyHash(conversionRequest(input, actor)) ||
         !saved.result || saved.result.invoiceId !== Number(res.fulfilledInvoiceId)) {
         throw conversionConflict(`الحجز منفّذ بالفاتورة ${res.fulfilledInvoiceId ?? "غير المتاحة"}، وحمولة الاسترداد أو رابط الأصل لا يطابقان التنفيذ المسجّل`);
+      }
+      for (const leg of rawLegs) {
+        if (leg.method !== "CASH" && leg.externalPaymentAttemptId != null) {
+          const [attemptPreview] = await tx
+            .select({ channel: externalPaymentAttempts.channel })
+            .from(externalPaymentAttempts)
+            .where(eq(externalPaymentAttempts.id, Number(leg.externalPaymentAttemptId)))
+            .limit(1);
+          const targetChannel =
+            attemptPreview?.channel === "POS" || attemptPreview?.channel === "PRINT_POS"
+              ? attemptPreview.channel
+              : "SALES_COLLECTION";
+          await assertExternalPaymentReplay(
+            tx,
+            Number(invoice.id),
+            {
+              branchId: Number(res.branchId),
+              channel: targetChannel,
+              method: leg.method,
+              amount: leg.amount,
+              attemptId: leg.externalPaymentAttemptId,
+              deviceId: leg.externalPaymentDeviceId,
+            },
+            actor,
+          );
+        }
       }
       return { result: { ...saved.result, idempotentReplay: true }, notificationInput: null };
     }
@@ -247,7 +356,8 @@ export async function convertReservationToSale(input: ConvertReservationInput, a
     } else {
       shiftId = await openShiftIdTx(tx, actor.userId, Number(res.branchId));
     }
-    if (input.payment?.method === "CASH" && money(input.payment.amount).gt(0)) {
+    const hasCashPayment = rawLegs.some((leg) => leg.method === "CASH" && money(leg.amount).gt(0));
+    if (hasCashPayment) {
       if (shiftId == null) {
         throw new TRPCError({ code: "PRECONDITION_FAILED", message: "افتح وردية أولاً لتحصيل دفعة نقدية عند التحويل" });
       }
@@ -303,6 +413,47 @@ export async function convertReservationToSale(input: ConvertReservationInput, a
       formalReservationExemptions[variantId] =
         (formalReservationExemptions[variantId] ?? 0) + remainingBase;
     }
+    const lockedAttemptChannelByIdx = new Map<number, "POS" | "PRINT_POS" | "SALES_COLLECTION">();
+    const resolvedLegs: Array<{ amount: string; method: PaymentMethod; reference?: string | null }> = [];
+    for (let idx = 0; idx < rawLegs.length; idx++) {
+      const leg = rawLegs[idx]!;
+      if (leg.method !== "CASH" && leg.externalPaymentAttemptId != null) {
+        const [attemptPreview] = await tx
+          .select({ channel: externalPaymentAttempts.channel })
+          .from(externalPaymentAttempts)
+          .where(eq(externalPaymentAttempts.id, Number(leg.externalPaymentAttemptId)))
+          .limit(1);
+        const targetChannel =
+          attemptPreview?.channel === "POS" || attemptPreview?.channel === "PRINT_POS"
+            ? attemptPreview.channel
+            : "SALES_COLLECTION";
+        const lockedAttempt = await lockConfirmedExternalPaymentAttempt(
+          tx,
+          {
+            branchId: Number(res.branchId),
+            channel: targetChannel,
+            method: leg.method,
+            amount: leg.amount,
+            attemptId: leg.externalPaymentAttemptId,
+            deviceId: leg.externalPaymentDeviceId ?? null,
+          },
+          actor,
+        );
+        lockedAttemptChannelByIdx.set(idx, targetChannel);
+        resolvedLegs.push({
+          amount: leg.amount,
+          method: leg.method,
+          reference: lockedAttempt.externalReference,
+        });
+      } else {
+        resolvedLegs.push({
+          amount: leg.amount,
+          method: leg.method,
+          reference: leg.reference ?? null,
+        });
+      }
+    }
+    const useMultiLegs = Boolean(input.payments && input.payments.length > 0);
     const sale = await createSaleInTx(tx, {
       branchId: Number(res.branchId),
       shiftId,
@@ -315,13 +466,53 @@ export async function convertReservationToSale(input: ConvertReservationInput, a
         quantity: line.quantity,
         ...(line.unitPriceOverride ? { unitPriceOverride: line.unitPriceOverride } : {}),
       })),
-      payment: input.payment ?? null,
+      ...(useMultiLegs ? { payments: resolvedLegs } : {}),
+      payment: !useMultiLegs ? (resolvedLegs[0] ?? null) : null,
       notes: `محوّل من الحجز ${res.reservationNumber}`,
       // الحجز وعدٌ لعميل محدد: لا يرث سماح السالب المؤقت لـORDER في وضع الافتتاح. يفحص
       // applyMovement الرصيد تحت قفله وفي ترتيب نواة البيع، فيغلق سباق refetch→commit أيضاً.
       strictStock: true,
       formalReservationExemptions,
     }, actor);
+
+    if (lockedAttemptChannelByIdx.size > 0) {
+      const createdReceiptIds = sale.createdReceiptIds ?? (sale.createdReceiptId != null ? [sale.createdReceiptId] : []);
+      const createdReceipts = createdReceiptIds.length
+        ? await tx.select().from(receipts).where(inArray(receipts.id, createdReceiptIds))
+        : [];
+      const usedReceiptIds = new Set<number>();
+      for (const [idx, targetChannel] of Array.from(lockedAttemptChannelByIdx.entries())) {
+        const leg = rawLegs[idx]!;
+        const resolvedRef = resolvedLegs[idx]?.reference?.trim() || null;
+        const match = createdReceipts.find(
+          (r) =>
+            !usedReceiptIds.has(Number(r.id)) &&
+            r.paymentMethod === leg.method &&
+            money(r.amount).eq(money(leg.amount)) &&
+            (r.referenceNumber?.trim() || null) === resolvedRef,
+        );
+        if (!match) {
+          throw new TRPCError({
+            code: "INTERNAL_SERVER_ERROR",
+            message: "لم يُنشأ إيصال مطابق لمحاولة الدفع عند تحويل الحجز",
+          });
+        }
+        usedReceiptIds.add(Number(match.id));
+        await consumeExternalReceiptAllocationsTx(
+          tx,
+          {
+            branchId: Number(res.branchId),
+            channel: targetChannel,
+            method: leg.method,
+            amount: leg.amount,
+            attemptId: leg.externalPaymentAttemptId,
+            deviceId: leg.externalPaymentDeviceId ?? null,
+          },
+          [Number(match.id)],
+          actor,
+        );
+      }
+    }
 
     // The engine remains the execution authority. A mismatch rolls back invoice, stock, receipts,
     // accounting and queued post-commit hooks together, even if a pricing dependency drifted.
