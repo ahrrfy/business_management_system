@@ -24,7 +24,7 @@ export type RefundRail = (typeof REFUND_RAILS)[number];
 
 /** التسمية العربية — مصدرٌ واحد؛ ⛔ لا شاشة تُعيد تعريفها محلّياً. */
 export const REFUND_RAIL_LABEL: Record<RefundRail, string> = {
-  DRAWER: "درج الاستقبال",
+  DRAWER: "درج الوردية",
   TREASURY: "الخزينة الإدارية",
   CARD: "بطاقة (استرداد خارجيّ)",
 };

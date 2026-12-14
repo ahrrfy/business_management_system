@@ -16,6 +16,9 @@ export function useReturnComposerExpressReturn(
     directReturnPermission,
     qty,
     setQty,
+    selectedExtraIds,
+    setSelectedExtraIds,
+    extraChargeItems,
     restock,
     manualAmount,
     setManualAmount,
@@ -54,8 +57,11 @@ export function useReturnComposerExpressReturn(
       return;
     }
     const eligible = items.filter((it) => it.remaining > 0);
-    if (!eligible.length) {
-      notify.err("لا توجد بنود قابلة للإرجاع في هذه الفاتورة.");
+    const eligibleExtras = extraChargeItems.filter((ch) =>
+      D(ch.remainingAmount).gt(0),
+    );
+    if (!eligible.length && !eligibleExtras.length) {
+      notify.err("لا توجد بنود أو أجور إضافية قابلة للإرجاع في هذه الفاتورة.");
       return;
     }
 
@@ -63,10 +69,16 @@ export function useReturnComposerExpressReturn(
     for (const it of eligible) {
       fullQty[it.invoiceItemId] = it.remaining;
     }
+    const fullExtras: Record<number, boolean> = {};
+    for (const ch of eligibleExtras) {
+      fullExtras[ch.chargeId] = true;
+    }
     const changedToFullSelection =
       manualAmount !== null ||
-      eligible.some((it) => qty[it.invoiceItemId] !== it.remaining);
+      eligible.some((it) => qty[it.invoiceItemId] !== it.remaining) ||
+      eligibleExtras.some((ch) => !selectedExtraIds[ch.chargeId]);
     setQty(fullQty);
+    setSelectedExtraIds(fullExtras);
     if (changedToFullSelection) {
       setManualAmount(null);
       setRailState(null);
@@ -78,22 +90,61 @@ export function useReturnComposerExpressReturn(
       setReason(effectiveReason);
     }
 
-    const fullReturnValue = inv
+    const fullGoodsReturnValue = inv
       ? D(computeReturnTotal(inv.items, fullQty, inv))
       : D(0);
-    const fullCustomerOwedBack = refundDueAfterReturn(
+    const fullExtraReturnValue = eligibleExtras.reduce(
+      (acc, ch) => acc.plus(D(ch.remainingAmount)),
+      D(0),
+    );
+    const fullReturnValue = round2(
+      fullGoodsReturnValue.plus(fullExtraReturnValue),
+    );
+    const goodsStorePaid = D(inv?.refundablePaidAmount ?? "0")
+      .minus(D(inv?.extraCharges?.storePaidRemaining ?? "0"))
+      .clamp(0, Infinity);
+    const fullGoodsOwedBack = refundDueAfterReturn(
       {
         total: inv?.total,
         paidAmount: isDeliveryReversal
-          ? inv?.refundablePaidAmount
+          ? goodsStorePaid.toFixed(2)
           : inv?.paidAmount,
         returnedTotal: inv?.returnedTotal,
       },
+      fullGoodsReturnValue.toString(),
+    );
+    const fullExtraOwedBack = eligibleExtras.reduce(
+      (acc, ch) => acc.plus(D(ch.storePaidRemaining)),
+      D(0),
+    );
+    const fullComponentOwedBack = round2(
+      fullGoodsOwedBack.plus(fullExtraOwedBack),
+    );
+    const fullCombinedOwedBack = refundDueAfterReturn(
+      {
+        total: inv?.combinedTotal ?? inv?.total,
+        paidAmount: isDeliveryReversal
+          ? inv?.refundablePaidAmount
+          : (inv?.combinedPaidAmount ?? inv?.paidAmount),
+        returnedTotal: inv?.combinedReturnedTotal ?? inv?.returnedTotal,
+      },
       fullReturnValue.toString(),
     );
-    const fullRailCap = fullReturnValue.lte(D(activeOption?.cap ?? "0"))
+    const fullCustomerOwedBack = isWalkIn
+      ? fullComponentOwedBack
+      : fullCombinedOwedBack.lt(fullComponentOwedBack)
+        ? round2(fullCombinedOwedBack)
+        : fullComponentOwedBack;
+    const expressOptionPool =
+      eligibleExtras.length > 0
+        ? (inv?.combinedRefundOptions ?? inv?.refundOptions)
+        : (inv?.goodsRefundOptions ?? inv?.refundOptions);
+    const expressActiveOption =
+      expressOptionPool?.find((o) => o.method === method) ?? activeOption;
+    const expressOptionCap = D(expressActiveOption?.cap ?? "0");
+    const fullRailCap = fullReturnValue.lte(expressOptionCap)
       ? fullReturnValue
-      : D(activeOption?.cap ?? "0");
+      : expressOptionCap;
     const fullSuggestedRefund = fullCustomerOwedBack.lt(fullRailCap)
       ? fullCustomerOwedBack
       : fullRailCap;
@@ -150,13 +201,25 @@ export function useReturnComposerExpressReturn(
       invoiceItemId: it.invoiceItemId,
       baseQuantity: it.remaining,
     }));
+    const extraLinesToSubmit =
+      eligibleExtras.length > 0
+        ? eligibleExtras.map((ch) => ({
+            chargeId: ch.chargeId,
+            amount: ch.remainingAmount,
+          }))
+        : undefined;
 
     const fullRefund =
       !isWalkIn && fullRefundD.gt(0)
         ? {
             amount: round2(fullRefundD).toFixed(2),
             method,
-            ...(method === "CASH" && shiftId != null ? { shiftId } : {}),
+            ...(method === "CASH"
+              ? {
+                  cashBucket: usesTreasury ? ("TREASURY" as const) : ("DRAWER" as const),
+                  ...(!usesTreasury && shiftId != null ? { shiftId } : {}),
+                }
+              : {}),
             ...(method === "CARD" && cardReference.trim()
               ? { reference: cardReference.trim() }
               : {}),
@@ -168,8 +231,11 @@ export function useReturnComposerExpressReturn(
           kind: "IMMEDIATE_REFUND" as const,
           method,
           amount: round2(fullRefundD).toFixed(2),
-          ...(method === "CASH" && shiftId != null && fullRefundD.gt(0)
-            ? { shiftId }
+          ...(method === "CASH" && fullRefundD.gt(0)
+            ? {
+                cashBucket: usesTreasury ? ("TREASURY" as const) : ("DRAWER" as const),
+                ...(!usesTreasury && shiftId != null ? { shiftId } : {}),
+              }
             : {}),
           ...(method === "CARD" && fullRefundD.gt(0) && cardReference.trim()
             ? { reference: cardReference.trim() }
@@ -196,6 +262,14 @@ export function useReturnComposerExpressReturn(
           ? "بلا إرجاع نقد، مع عكس عهدة التوصيل آلياً"
           : "بلا إرجاع نقد (تسوية ذمة العميل)";
 
+    const extraSummary =
+      eligibleExtras.length > 0
+        ? ` + أجور إضافية (${fmt(fullExtraReturnValue.toFixed(2))} د.ع)`
+        : "";
+    const scopeSummary =
+      linesToSubmit.length > 0
+        ? `${linesToSubmit.length} صنف · ${totalPieces} قطعة${extraSummary}`
+        : `الأجور الإضافية المتبقية (${fmt(fullExtraReturnValue.toFixed(2))} د.ع)`;
     const confirmed = await confirm({
       variant: approvingRequestId || executesImmediately ? "danger" : "warning",
       title: approvingRequestId
@@ -205,8 +279,8 @@ export function useReturnComposerExpressReturn(
           : `إرسال طلب إرجاع كامل للفاتورة ${inv?.invoiceNumber}`,
       description:
         approvingRequestId || executesImmediately
-          ? `إرجاع جميع البنود المتبقية (${linesToSubmit.length} صنف · ${totalPieces} قطعة) — ${moneySentence}.`
-          : `سيُرسل طلب إرجاع جميع البنود المتبقية (${linesToSubmit.length} صنف · ${totalPieces} قطعة) مع ${moneySentence}. لا تسلّم الزبون مالاً ولا تستلم البضاعة حتى يعتمد مراجعٌ مستقل الطلب.`,
+          ? `إرجاع كامل المتبقي (${scopeSummary}) — ${moneySentence}.`
+          : `سيُرسل طلب إرجاع كامل المتبقي (${scopeSummary}) مع ${moneySentence}. لا تسلّم الزبون مالاً ولا تستلم البضاعة حتى يعتمد مراجعٌ مستقل الطلب.`,
       confirmText: approvingRequestId
         ? "اعتماد وتنفيذ فوراً"
         : executesImmediately
@@ -219,6 +293,7 @@ export function useReturnComposerExpressReturn(
     if (approvingRequestId) {
       approve.mutate({
         requestId: approvingRequestId,
+        ...(extraLinesToSubmit ? { extraChargeLines: extraLinesToSubmit } : {}),
         refund: fullRefund,
         resolution: fullResolution,
         ...(!isWalkIn ? { restock } : {}),
@@ -228,6 +303,7 @@ export function useReturnComposerExpressReturn(
       create.mutate({
         invoiceId: inv.id,
         lines: linesToSubmit,
+        ...(extraLinesToSubmit ? { extraChargeLines: extraLinesToSubmit } : {}),
         refund: fullRefund,
         resolution: fullResolution,
         ...(!isWalkIn ? { restock } : {}),

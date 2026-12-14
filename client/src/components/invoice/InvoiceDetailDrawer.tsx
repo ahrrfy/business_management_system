@@ -78,26 +78,36 @@ export function InvoiceDetailDrawer({
     canRecordPayment,
   } = useInvoiceActionPermissions(me.data);
 
+  const hasRemainingExtra = Boolean((inv as { hasRemainingExtraCharges?: boolean } | undefined)?.hasRemainingExtraCharges);
   const isInvoiceFullyReturned = Boolean(
-    inv && (inv.status === "RETURNED" || (D(inv.returnedTotal ?? "0").gte(D(inv.total)) && D(inv.total).gt(0))),
+    inv && !hasRemainingExtra && (inv.status === "RETURNED" || (D(inv.returnedTotal ?? "0").gte(D(inv.total)) && D(inv.total).gt(0))),
   );
-  const isLiveStatus = Boolean(
+  const isNotDeadStatus = Boolean(
     inv && inv.status !== "CANCELLED" && inv.status !== "RETURNED" && inv.status !== "SUPERSEDED",
   );
-  const canReturn = Boolean(canReturnInvoice && isLiveStatus && inv?.sourceType !== "WORKORDER" && !isInvoiceFullyReturned);
+  // Extra-charge recovery on an already-RETURNED invoice goes exclusively through `returns.create` (`canReturn`),
+  // never `canCancel` or `canReverseWo`, keeping `RETURNED` vs `CANCELLED` status transitions clean.
+  const canReturn = Boolean(
+    canReturnInvoice &&
+      (isNotDeadStatus || (inv?.status === "RETURNED" && hasRemainingExtra)) &&
+      inv?.sourceType !== "WORKORDER" &&
+      !isInvoiceFullyReturned,
+  );
   const canCancel = Boolean(
-    isLiveStatus &&
+    isNotDeadStatus &&
       inv?.sourceType !== "WORKORDER" &&
       inv?.consignmentStatus !== "DELIVERED" &&
       inv?.consignmentStatus !== "PARTIAL" &&
+      inv?.consignmentStatus !== "WRITTEN_OFF" &&
+      inv?.consignmentStatus !== "RETURNED" &&
       (canCancelInvoice || (canCancelUnpaidCodInvoice && inv?.unpaidCodCancellationEligible)),
   );
   const linkedWorkOrderId = (() => {
     const m = /^WO-(\d+)(?::R\d+)?$/.exec(String(inv?.sourceId ?? ""));
     return m ? Number(m[1]) : null;
   })();
-  const canReverseWo = Boolean(isLiveStatus && inv?.sourceType === "WORKORDER" && canReverseWorkOrder && linkedWorkOrderId != null);
-  const canPay = Boolean(canRecordPayment && isLiveStatus && !isInvoiceFullyReturned && remaining.gt(0));
+  const canReverseWo = Boolean(isNotDeadStatus && inv?.sourceType === "WORKORDER" && canReverseWorkOrder && linkedWorkOrderId != null);
+  const canPay = Boolean(canRecordPayment && isNotDeadStatus && !isInvoiceFullyReturned && remaining.gt(0));
 
   const [payOpen, setPayOpen] = useState(false);
   const paymentScope: FinancialIntentScope | null = me.data?.id && inv && Number(inv.branchId) > 0

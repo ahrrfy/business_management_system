@@ -402,7 +402,7 @@ export const fulfillmentChargePayments = mysqlTable(
     amountCheck: check("chk_fcp_amount", sql`${t.amount} > 0`),
     receiptCheck: check(
       "chk_fcp_receipt",
-      sql`(${t.kind} = 'COURIER_COLLECTION' AND ${t.receiptId} IS NULL AND ${t.consignmentId} IS NOT NULL AND ${t.partyId} IS NOT NULL) OR (${t.kind} <> 'COURIER_COLLECTION' AND ${t.receiptId} IS NOT NULL)`,
+      sql`(${t.kind} = 'COURIER_COLLECTION' AND ${t.receiptId} IS NULL AND ${t.consignmentId} IS NOT NULL AND ${t.partyId} IS NOT NULL) OR (${t.kind} = 'REFUND' AND ${t.originalPaymentId} IS NOT NULL) OR (${t.kind} NOT IN ('COURIER_COLLECTION', 'REFUND') AND ${t.receiptId} IS NOT NULL)`,
     ),
     refundCheck: check(
       "chk_fcp_refund",

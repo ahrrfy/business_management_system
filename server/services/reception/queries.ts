@@ -24,6 +24,7 @@ import { getDb } from "../../db";
 import { paginateKeyset } from "../../lib/paginateKeyset";
 import { escLike } from "../../lib/sqlLike";
 import { utcTodayStart } from "../businessDay";
+import { loadInvoiceIdsWithRemainingExtraCharges } from "../returns/invoiceExtraChargesReversal";
 import type { ReceptionInvoiceQueueInput } from "./types";
 
 /** «قَبَضَها»: اسم مُصدِر آخر إيصال قبضٍ على الفاتورة (لا مُنشئ الفاتورة) — §٨.٥:
@@ -204,5 +205,16 @@ export async function listReceptionInvoices(input: ReceptionInvoiceQueueInput) {
         .offset(fetchOffset),
   });
 
-  return { rows: page.rows, hasMore: page.hasMore, nextCursor: page.nextCursor };
+  const returnedIds = page.rows
+    .filter((r) => r.status === "RETURNED")
+    .map((r) => Number(r.id));
+  const extraRemIds = returnedIds.length
+    ? await loadInvoiceIdsWithRemainingExtraCharges(db, returnedIds)
+    : new Set<number>();
+  const enrichedRows = page.rows.map((r) => ({
+    ...r,
+    hasRemainingExtraCharges: extraRemIds.has(Number(r.id)),
+  }));
+
+  return { rows: enrichedRows, hasMore: page.hasMore, nextCursor: page.nextCursor };
 }

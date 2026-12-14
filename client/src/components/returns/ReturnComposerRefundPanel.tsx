@@ -59,6 +59,7 @@ type Props = Omit<
     | "create"
     | "noRefundNeeded"
     | "requiresExecutableRail"
+    | "hasSelectedExtraCharges"
   >,
   "inv"
 > & { inv: NonNullable<ReturnComposerModel["inv"]> };
@@ -87,6 +88,7 @@ export function ReturnComposerRefundPanel({
   create,
   noRefundNeeded,
   requiresExecutableRail,
+  hasSelectedExtraCharges,
 }: Props) {
   return (
     <div className="lg:col-span-7 space-y-3">
@@ -115,7 +117,11 @@ export function ReturnComposerRefundPanel({
                   للرد{" "}
                   {fmt(
                     D(
-                      inv?.refundablePaidAmount ?? inv?.paidAmount ?? "0",
+                      (hasSelectedExtraCharges
+                        ? inv?.refundablePaidAmount
+                        : (inv?.goodsRefundPool ?? inv?.refundablePaidAmount)) ??
+                        inv?.paidAmount ??
+                        "0",
                     ).toFixed(2),
                   )}{" "}
                   د.ع
@@ -266,6 +272,7 @@ export function ReturnComposerRefundPanel({
                   sourceDocType: "SALE_RETURN",
                   sourceDocId: inv.id,
                   amount: round2(refundD).toFixed(2),
+                  includeExtraCharges: hasSelectedExtraCharges,
                 }}
                 mode="embedded"
                 requestOnly={!requiresExecutableRail}

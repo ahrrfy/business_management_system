@@ -39,7 +39,13 @@ import { todayUtcDate } from "../businessDay";
 import { resolveBarcodeOwner } from "../catalog/barcodeAliases";
 import { money, round2 } from "../money";
 import { getOpenShifts } from "../treasury/openShifts";
+import { computeTreasuryCashBalance } from "../cash/cashAvailability";
+import { maySeeDrawerCash } from "@shared/workOrderControlAuthority";
 import { withTx } from "../tx";
+import { parseReturnRequestLinesJson } from "./requests";
+import {
+  loadInvoiceReturnableExtraCharges,
+} from "./invoiceExtraChargesReversal";
 import { RETURN_EXECUTED_AUDIT_ACTION } from "./auditActions";
 import {
   combineReturnAudits,
@@ -124,15 +130,7 @@ export async function getReturnRequestDetail(
       }),
     });
   }
-  const lines = (
-    (req.linesJson as Array<{
-      invoiceItemId: number;
-      baseQuantity: number;
-    }>) ?? []
-  ).map((l) => ({
-    invoiceItemId: Number(l.invoiceItemId),
-    baseQuantity: Number(l.baseQuantity),
-  }));
+  const parsed = parseReturnRequestLinesJson(req.linesJson);
   return {
     id: Number(req.id),
     invoiceId: Number(req.invoiceId),
@@ -140,7 +138,9 @@ export async function getReturnRequestDetail(
     reason: req.reason,
     createdBy: Number(req.createdBy),
     createdByName: req.createdByName ?? null,
-    lines,
+    lines: parsed.lines,
+    extraChargeLines: parsed.extraChargeLines,
+    hasExplicitExtraSelection: parsed.hasExplicitExtraSelection,
   };
 }
 
@@ -179,72 +179,183 @@ export async function listSalesReturnEntries(
   if (!db) return { rows: [], total: 0 };
   const limit = Math.min(Math.max(input?.limit ?? 50, 1), 200);
   const offset = input?.offset ?? 0;
-  const where = [
-    eq(accountingEntries.entryType, "RETURN"),
-    isNull(accountingEntries.supplierId),
-    isNotNull(accountingEntries.invoiceId),
+
+  const aeConds = [
+    sql`${accountingEntries.entryType} = 'RETURN'`,
+    sql`${accountingEntries.supplierId} IS NULL`,
+    sql`${accountingEntries.invoiceId} IS NOT NULL`,
     sql`${invoices.status} <> 'SUPERSEDED'`,
   ];
-  if (input?.customerId)
-    where.push(eq(accountingEntries.customerId, input.customerId));
-  if (branchId) where.push(eq(accountingEntries.branchId, branchId));
-  if (input?.from)
-    where.push(
-      gte(
-        accountingEntries.entryDate,
-        new Date(input.from + "T00:00:00.000Z"),
-      ),
+  const exConds = [
+    sql`${auditLogs.action} = 'sale.return_extra_charges'`,
+    sql`${auditLogs.entityType} = 'invoice'`,
+    sql`${invoices.status} <> 'SUPERSEDED'`,
+  ];
+  if (input?.customerId) {
+    aeConds.push(sql`${accountingEntries.customerId} = ${input.customerId}`);
+    exConds.push(sql`${invoices.customerId} = ${input.customerId}`);
+  }
+  if (branchId) {
+    aeConds.push(sql`${accountingEntries.branchId} = ${branchId}`);
+    exConds.push(
+      sql`COALESCE(${auditLogs.branchId}, ${invoices.branchId}) = ${branchId}`,
     );
-  if (input?.to)
-    where.push(
-      lte(
-        accountingEntries.entryDate,
-        new Date(input.to + "T00:00:00.000Z"),
-      ),
-    );
-  if (input?.createdBy)
-    where.push(eq(accountingEntries.createdBy, input.createdBy));
+  }
+  if (input?.from) {
+    const fromDt = new Date(input.from + "T00:00:00.000Z");
+    aeConds.push(sql`${accountingEntries.entryDate} >= ${fromDt}`);
+    exConds.push(sql`${auditLogs.createdAt} >= ${fromDt}`);
+  }
+  if (input?.to) {
+    const toDt = new Date(input.to + "T00:00:00.000Z");
+    aeConds.push(sql`${accountingEntries.entryDate} <= ${toDt}`);
+    exConds.push(sql`${auditLogs.createdAt} <= ${toDt}`);
+  }
+  if (input?.createdBy) {
+    aeConds.push(sql`${accountingEntries.createdBy} = ${input.createdBy}`);
+    exConds.push(sql`${auditLogs.userId} = ${input.createdBy}`);
+  }
   if (input?.q) {
     const pat = `%${escLike(input.q)}%`;
-    where.push(sql`${invoices.invoiceNumber} LIKE ${pat} ESCAPE '!'`);
+    aeConds.push(sql`${invoices.invoiceNumber} LIKE ${pat} ESCAPE '!'`);
+    exConds.push(sql`${invoices.invoiceNumber} LIKE ${pat} ESCAPE '!'`);
   }
 
-  const rows = await db
-    .select({
-      id: accountingEntries.id,
-      entryDate: accountingEntries.entryDate,
-      branchId: accountingEntries.branchId,
-      invoiceId: accountingEntries.invoiceId,
-      invoiceNumber: invoices.invoiceNumber,
-      customerId: accountingEntries.customerId,
-      customerName: customers.name,
-      customerPhone: sql<
-        string | null
-      >`COALESCE(NULLIF(${customers.whatsapp}, ''), NULLIF(${customers.phone}, ''), NULLIF(${customers.phone2}, ''), NULLIF(${customers.phone3}, ''))`,
-      amount: accountingEntries.amount,
-      notes: accountingEntries.notes,
-      createdAt: accountingEntries.createdAt,
-      performedBy: accountingEntries.createdBy,
-      performedByName: accountingEntries.createdByNameSnapshot,
-    })
-    .from(accountingEntries)
-    .leftJoin(invoices, eq(accountingEntries.invoiceId, invoices.id))
-    .leftJoin(customers, eq(accountingEntries.customerId, customers.id))
-    .where(and(...where))
-    .orderBy(sql`${accountingEntries.id} DESC`)
-    .limit(limit)
-    .offset(offset);
+  const unionSql = sql`
+    SELECT
+      'RETURN' AS rowKind,
+      ${accountingEntries.id} AS id,
+      ${accountingEntries.entryDate} AS entryDate,
+      ${accountingEntries.branchId} AS branchId,
+      ${accountingEntries.invoiceId} AS invoiceId,
+      ${invoices.invoiceNumber} AS invoiceNumber,
+      ${accountingEntries.customerId} AS customerId,
+      ${customers.name} AS customerName,
+      COALESCE(NULLIF(${customers.whatsapp}, ''), NULLIF(${customers.phone}, ''), NULLIF(${customers.phone2}, ''), NULLIF(${customers.phone3}, '')) AS customerPhone,
+      CAST(${accountingEntries.amount} AS CHAR) AS amount,
+      ${accountingEntries.notes} AS notes,
+      ${accountingEntries.createdAt} AS createdAt,
+      ${accountingEntries.createdBy} AS performedBy,
+      ${accountingEntries.createdByNameSnapshot} AS performedByName
+    FROM ${accountingEntries}
+    LEFT JOIN ${invoices} ON ${accountingEntries.invoiceId} = ${invoices.id}
+    LEFT JOIN ${customers} ON ${accountingEntries.customerId} = ${customers.id}
+    WHERE ${sql.join(aeConds, sql` AND `)}
+    UNION ALL
+    SELECT
+      'EXTRA_ONLY' AS rowKind,
+      CASE
+        WHEN JSON_TYPE(JSON_EXTRACT(${auditLogs.newValue}, '$.entryId')) = 'INTEGER'
+          THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(${auditLogs.newValue}, '$.entryId')) AS UNSIGNED)
+        ELSE ${auditLogs.id}
+      END AS id,
+      ${auditLogs.createdAt} AS entryDate,
+      COALESCE(${auditLogs.branchId}, ${invoices.branchId}) AS branchId,
+      ${invoices.id} AS invoiceId,
+      ${invoices.invoiceNumber} AS invoiceNumber,
+      ${invoices.customerId} AS customerId,
+      ${customers.name} AS customerName,
+      COALESCE(NULLIF(${customers.whatsapp}, ''), NULLIF(${customers.phone}, ''), NULLIF(${customers.phone2}, ''), NULLIF(${customers.phone3}, '')) AS customerPhone,
+      CONCAT(
+        '-',
+        CASE
+          WHEN JSON_TYPE(JSON_EXTRACT(${auditLogs.newValue}, '$.totalAmount')) = 'STRING'
+            THEN JSON_UNQUOTE(JSON_EXTRACT(${auditLogs.newValue}, '$.totalAmount'))
+          ELSE '0.00'
+        END
+      ) AS amount,
+      CASE
+        WHEN JSON_TYPE(JSON_EXTRACT(${auditLogs.newValue}, '$.reason')) = 'STRING'
+          THEN JSON_UNQUOTE(JSON_EXTRACT(${auditLogs.newValue}, '$.reason'))
+        ELSE NULL
+      END AS notes,
+      ${auditLogs.createdAt} AS createdAt,
+      ${auditLogs.userId} AS performedBy,
+      COALESCE(
+        CASE
+          WHEN JSON_TYPE(JSON_EXTRACT(${auditLogs.newValue}, '$.performedByName')) = 'STRING'
+            THEN NULLIF(JSON_UNQUOTE(JSON_EXTRACT(${auditLogs.newValue}, '$.performedByName')), '')
+          ELSE NULL
+        END,
+        ${users.name}
+      ) AS performedByName
+    FROM ${auditLogs}
+    INNER JOIN ${invoices} ON ${invoices.id} = CAST(${auditLogs.entityId} AS UNSIGNED)
+    LEFT JOIN ${customers} ON ${invoices.customerId} = ${customers.id}
+    LEFT JOIN ${users} ON ${auditLogs.userId} = ${users.id}
+    WHERE ${sql.join(exConds, sql` AND `)}
+  `;
+
+  const rawExec = await db.execute(sql`
+    SELECT * FROM (${unionSql}) AS u
+    ORDER BY u.createdAt DESC, u.id DESC
+    LIMIT ${limit} OFFSET ${offset}
+  `);
+  const rawList = (Array.isArray(rawExec) && Array.isArray(rawExec[0]) ? rawExec[0] : rawExec) as Array<Record<string, unknown>>;
+  const returnEntryIds = rawList
+    .filter((r) => r.rowKind === "RETURN")
+    .map((r) => String(r.id));
+  const combinedTotalByEntryId = new Map<string, string>();
+  if (returnEntryIds.length > 0) {
+    const docAudits = await db
+      .select({
+        action: auditLogs.action,
+        entityId: auditLogs.entityId,
+        newValue: auditLogs.newValue,
+      })
+      .from(auditLogs)
+      .where(
+        and(
+          inArray(auditLogs.action, [
+            SALES_RETURN_CART_RESULT_ACTION,
+            "sale.return_combined_doc",
+          ]),
+          eq(auditLogs.entityType, "accountingEntry"),
+          inArray(auditLogs.entityId, returnEntryIds),
+        ),
+      )
+      .orderBy(desc(auditLogs.id));
+    for (const da of docAudits) {
+      const eid = String(da.entityId ?? "");
+      const nv = da.newValue as { totalAmount?: unknown } | null;
+      if (typeof nv?.totalAmount !== "string" || !nv.totalAmount) continue;
+      if (
+        !combinedTotalByEntryId.has(eid) ||
+        da.action === SALES_RETURN_CART_RESULT_ACTION
+      ) {
+        combinedTotalByEntryId.set(
+          eid,
+          `-${money(nv.totalAmount).abs().toFixed(2)}`,
+        );
+      }
+    }
+  }
+  const rows = rawList.map((r) => ({
+    id: Number(r.id),
+    entryDate: r.entryDate instanceof Date ? r.entryDate : new Date(String(r.entryDate)),
+    branchId: Number(r.branchId),
+    invoiceId: r.invoiceId != null ? Number(r.invoiceId) : null,
+    invoiceNumber: r.invoiceNumber != null ? String(r.invoiceNumber) : null,
+    customerId: r.customerId != null ? Number(r.customerId) : null,
+    customerName: r.customerName != null ? String(r.customerName) : null,
+    customerPhone: r.customerPhone != null ? String(r.customerPhone) : null,
+    amount:
+      (r.rowKind === "RETURN"
+        ? combinedTotalByEntryId.get(String(r.id))
+        : undefined) ?? String(r.amount ?? "0.00"),
+    notes: r.notes != null ? String(r.notes) : null,
+    createdAt: r.createdAt instanceof Date ? r.createdAt : new Date(String(r.createdAt)),
+    performedBy: r.performedBy != null ? Number(r.performedBy) : null,
+    performedByName: r.performedByName != null ? String(r.performedByName) : null,
+  }));
 
   let total: number;
   if (offset === 0 && rows.length < limit) {
     total = rows.length;
   } else {
-    const totalRow = await db
-      .select({ c: sql<number>`COUNT(*)` })
-      .from(accountingEntries)
-      .leftJoin(invoices, eq(accountingEntries.invoiceId, invoices.id))
-      .where(and(...where));
-    total = Number(totalRow[0]?.c ?? 0);
+    const countExec = await db.execute(sql`SELECT COUNT(*) AS c FROM (${unionSql}) AS u`);
+    const countRows = (Array.isArray(countExec) && Array.isArray(countExec[0]) ? countExec[0] : countExec) as Array<{ c?: unknown }>;
+    total = Number(countRows[0]?.c ?? 0);
   }
 
   return { rows, total };
@@ -272,17 +383,43 @@ export async function listSalesReturnPerformers(
   ];
   if (branchId != null)
     where.push(eq(accountingEntries.branchId, branchId));
-  const rows = await db
-    .select({
-      id: accountingEntries.createdBy,
-      name: sql<string>`COALESCE(MAX(${accountingEntries.createdByNameSnapshot}), MAX(${users.name}), '—')`,
-    })
-    .from(accountingEntries)
-    .leftJoin(users, eq(accountingEntries.createdBy, users.id))
-    .where(and(...where))
-    .groupBy(accountingEntries.createdBy)
-    .orderBy(sql`name ASC`);
-  return rows.map((r) => ({ id: Number(r.id), name: r.name }));
+  const [rows, extraRows] = await Promise.all([
+    db
+      .select({
+        id: accountingEntries.createdBy,
+        name: sql<string>`COALESCE(MAX(${accountingEntries.createdByNameSnapshot}), MAX(${users.name}), '—')`,
+      })
+      .from(accountingEntries)
+      .leftJoin(users, eq(accountingEntries.createdBy, users.id))
+      .where(and(...where))
+      .groupBy(accountingEntries.createdBy)
+      .orderBy(sql`name ASC`),
+    db
+      .select({
+        id: auditLogs.userId,
+        name: sql<string>`COALESCE(MAX(${users.name}), '—')`,
+      })
+      .from(auditLogs)
+      .leftJoin(users, eq(auditLogs.userId, users.id))
+      .where(
+        and(
+          eq(auditLogs.action, "sale.return_extra_charges"),
+          eq(auditLogs.entityType, "invoice"),
+          isNotNull(auditLogs.userId),
+          ...(branchId != null ? [eq(auditLogs.branchId, branchId)] : []),
+        ),
+      )
+      .groupBy(auditLogs.userId),
+  ]);
+  const byId = new Map<number, string>();
+  for (const r of rows) byId.set(Number(r.id), r.name);
+  for (const r of extraRows) {
+    const uid = Number(r.id);
+    if (!byId.has(uid)) byId.set(uid, r.name);
+  }
+  return Array.from(byId.entries())
+    .map(([id, name]) => ({ id, name }))
+    .sort((a, b) => a.name.localeCompare(b.name, "ar"));
 }
 
 export async function getReturnableInvoiceDetail(
@@ -439,45 +576,78 @@ export async function getReturnableInvoiceDetail(
     };
   });
 
-  const caps = await loadRefundCaps(db, Number(inv.id));
+  const [goodsCaps, combinedCaps, extraCharges] = await Promise.all([
+    loadRefundCaps(db, Number(inv.id)),
+    loadRefundCaps(db, Number(inv.id), { includeExtraCharges: true }),
+    loadInvoiceReturnableExtraCharges(db, Number(inv.id)),
+  ]);
+  const caps = extraCharges.hasRemaining ? combinedCaps : goodsCaps;
   const paidByMethod: Array<{ method: string; amount: string }> = [];
   caps.netByMethod.forEach((v, m) => {
     if (v.gt(0)) paidByMethod.push({ method: m, amount: v.toFixed(2) });
   });
   const isWalkIn = inv.customerId == null;
   const surfacedMethods = SURFACED_REFUND_METHODS;
-  const refundOptions = surfacedMethods.map((m) => {
-    const rawCap = caps.capByMethod.get(m) ?? money(0);
-    const rawPaid = caps.netByMethod.get(m) ?? money(0);
-    const effectiveCap =
-      inv.paymentMethod === "MIXED" && m !== "CASH"
-        ? Decimal.min(rawCap, rawPaid)
-        : rawCap;
-    return {
-      method: m,
-      cap: effectiveCap.toFixed(2),
-      paid: rawPaid.toFixed(2),
-      blockedReason: effectiveCap.lte(0)
-        ? isWalkIn
-          ? caps.hasUnremittedDelivery
-            ? "الطلب مرتبط بشحنة توصيل لم يورَّد نقدها بعد؛ سيتم عكس عهدة التوصيل آلياً دون إخراج نقد من الدرج."
-            : "لا يوجد مقبوض يستوجب الرد؛ سجّل المرتجع بلا إخراج نقد وبلا وردية صرف."
-          : "لا يوجد متبقٍّ من المقبوض على هذه الفاتورة — يبقى المرتجع بلا ردّ نقديّ متاحاً (يُخصَم من المتبقّي/الذمّة)"
-        : null,
-    };
-  });
+  const buildRefundOptionsForSnap = (snap: typeof goodsCaps) => {
+    const snapPaidCount = Array.from(snap.netByMethod.values()).filter((v) =>
+      v.gt(0),
+    ).length;
+    const snapMultiRail = snapPaidCount > 1 || inv.paymentMethod === "MIXED";
+    return surfacedMethods.map((m) => {
+      const rawCap = snap.capByMethod.get(m) ?? money(0);
+      const rawPaid = snap.netByMethod.get(m) ?? money(0);
+      const effectiveCap =
+        snapMultiRail && m !== "CASH"
+          ? Decimal.min(rawCap, rawPaid)
+          : rawCap;
+      return {
+        method: m,
+        cap: effectiveCap.toFixed(2),
+        paid: rawPaid.toFixed(2),
+        blockedReason: effectiveCap.lte(0)
+          ? isWalkIn
+            ? snap.hasUnremittedDelivery
+              ? "الطلب مرتبط بشحنة توصيل لم يورَّد نقدها بعد؛ سيتم عكس عهدة التوصيل آلياً دون إخراج نقد من الدرج."
+              : "لا يوجد مقبوض يستوجب الرد؛ سجّل المرتجع بلا إخراج نقد وبلا وردية صرف."
+            : "لا يوجد متبقٍّ من المقبوض على هذه الفاتورة — يبقى المرتجع بلا ردّ نقديّ متاحاً (يُخصَم من المتبقّي/الذمّة)"
+          : null,
+      };
+    });
+  };
+  const goodsRefundOptions = buildRefundOptionsForSnap(goodsCaps);
+  const combinedRefundOptions = buildRefundOptionsForSnap(combinedCaps);
+  const refundOptions = extraCharges.hasRemaining
+    ? combinedRefundOptions
+    : goodsRefundOptions;
 
-  const openShifts = await getOpenShifts(
-    {},
-    {
-      scopedBranchId: Number(inv.branchId),
-      role:
-        actor.role === "admin" || actor.role === "manager"
-          ? actor.role
-          : "cashier",
-      userId: actor.id,
-    },
-  );
+  const canUseTreasury =
+    actor.role === "admin" || actor.role === "manager" || actor.isOwner === true;
+  const exposeTreasuryCash =
+    canUseTreasury ||
+    maySeeDrawerCash(
+      actor.role ?? "",
+      (actor.permissionsOverride ?? null) as PermissionMap | null,
+    );
+  const [openShifts, treasuryBalance] = await Promise.all([
+    getOpenShifts(
+      {},
+      {
+        scopedBranchId: Number(inv.branchId),
+        role:
+          actor.role === "admin" || actor.role === "manager"
+            ? actor.role
+            : "cashier",
+        userId: actor.id,
+      },
+    ),
+    canUseTreasury && exposeTreasuryCash
+      ? computeTreasuryCashBalance(db as never, Number(inv.branchId))
+      : Promise.resolve(null),
+  ]);
+  const sourceShiftIdSet = new Set<number>([
+    ...caps.cashReceiptShiftIds,
+    ...(inv.shiftId != null && Number(inv.shiftId) > 0 ? [Number(inv.shiftId)] : []),
+  ]);
   const refundShifts = openShifts.map((s) => ({
     shiftId: s.shiftId,
     userId: s.userId,
@@ -485,6 +655,7 @@ export async function getReturnableInvoiceDetail(
     shiftType: s.shiftType,
     expectedCash: s.expectedCash,
     isMine: Number(s.userId) === Number(actor.id),
+    isSourceShift: sourceShiftIdSet.has(Number(s.shiftId)),
   }));
 
   const invoiceCreatedBy =
@@ -566,8 +737,14 @@ export async function getReturnableInvoiceDetail(
       ),
     },
     refundPool: caps.pool.toFixed(2),
+    goodsRefundPool: goodsCaps.pool.toFixed(2),
     refundOptions,
+    goodsRefundOptions,
+    combinedRefundOptions,
     refundShifts,
+    sourceShiftIds: Array.from(sourceShiftIdSet),
+    canUseTreasury,
+    treasuryCash: treasuryBalance != null ? round2(treasuryBalance).toFixed(2) : null,
     pendingRequest: governedPending
       ? {
           source: "CONTROL" as const,
@@ -625,15 +802,22 @@ export async function getReturnableInvoiceDetail(
     taxAmount: inv.taxAmount,
     total: inv.total,
     paidAmount: inv.paidAmount,
+    combinedTotal: round2(money(inv.total).plus(money(extraCharges.total))).toFixed(2),
+    combinedPaidAmount: round2(money(inv.paidAmount).plus(money(extraCharges.paidAmount))).toFixed(2),
+    combinedReturnedTotal: round2(
+      money(inv.returnedTotal ?? "0").plus(money(extraCharges.refundedTotal)),
+    ).toFixed(2),
     refundablePaidAmount: caps.pool.toFixed(2),
     sourcePaidAmountIqd: Decimal.max(
-      money(inv.paidAmount),
+      money(inv.paidAmount).plus(money(extraCharges.netPaidRemaining)),
       caps.pool,
       caps.unremittedDeliveryCustody,
     ).toFixed(2),
+    unremittedDeliveryCustody: round2(caps.unremittedDeliveryCustody).toFixed(2),
     returnedTotal: inv.returnedTotal ?? "0",
     paymentMethod: inv.paymentMethod,
     paidByMethod,
+    extraCharges,
     items,
   };
 }
@@ -746,15 +930,27 @@ export async function inspectInvoiceForSalesReturn(
     inv.branchId != null &&
     Number(inv.branchId) !== Number(actorBranchId);
 
-  const isDead = isDeadInvoice(inv.status);
-  const remainingInvoiceTotal = Decimal.max(
+  const [goodsCaps, combinedCaps, extraCharges] = await Promise.all([
+    loadRefundCaps(db, Number(inv.id)),
+    loadRefundCaps(db, Number(inv.id), { includeExtraCharges: true }),
+    loadInvoiceReturnableExtraCharges(db, Number(inv.id)),
+  ]);
+  const caps = extraCharges.hasRemaining ? combinedCaps : goodsCaps;
+  const isDead =
+    isDeadInvoice(inv.status) &&
+    !(inv.status === "RETURNED" && extraCharges.hasRemaining);
+  const goodsRemainingTotal = Decimal.max(
     0,
     money(inv.total).minus(money(inv.returnedTotal ?? "0")),
   );
-  const paidDec = money(inv.paidAmount ?? "0");
-  const caps = await loadRefundCaps(db, Number(inv.id));
+  const extraRemainingTotal = money(extraCharges.remainingTotal);
+  const remainingInvoiceTotal = round2(goodsRemainingTotal.plus(extraRemainingTotal));
+  const paidDec = round2(
+    money(inv.paidAmount ?? "0").plus(money(extraCharges.netPaidRemaining)),
+  );
   const maxRefundable = Decimal.min(remainingInvoiceTotal, caps.pool);
-  const unpaidAmount = Decimal.max(0, remainingInvoiceTotal.minus(paidDec));
+  const goodsUnpaid = Decimal.max(0, goodsRemainingTotal.minus(money(inv.paidAmount ?? "0")));
+  const unpaidAmount = round2(goodsUnpaid.plus(money(extraCharges.unpaidRemaining)));
   const maxCreditOffsetAmount = round2(
     unpaidAmount.plus(caps.unremittedDeliveryCustody),
   );
@@ -979,7 +1175,7 @@ export async function inspectInvoiceForSalesReturn(
     )
     .orderBy(desc(auditLogs.id));
 
-  const resultAudits = previousReturnEntries.length
+  const rawResultAudits = previousReturnEntries.length
     ? await db
         .select({
           id: auditLogs.id,
@@ -991,7 +1187,10 @@ export async function inspectInvoiceForSalesReturn(
         .from(auditLogs)
         .where(
           and(
-            eq(auditLogs.action, SALES_RETURN_CART_RESULT_ACTION),
+            inArray(auditLogs.action, [
+              SALES_RETURN_CART_RESULT_ACTION,
+              "sale.return_combined_doc",
+            ]),
             eq(auditLogs.entityType, "accountingEntry"),
             inArray(
               auditLogs.entityId,
@@ -1000,6 +1199,15 @@ export async function inspectInvoiceForSalesReturn(
           ),
         )
     : [];
+  const resultAuditByEntity = new Map<string, (typeof rawResultAudits)[number]>();
+  for (const row of rawResultAudits) {
+    const keyId = String(row.entityId ?? "");
+    const existing = resultAuditByEntity.get(keyId);
+    if (!existing || row.action === SALES_RETURN_CART_RESULT_ACTION) {
+      resultAuditByEntity.set(keyId, row);
+    }
+  }
+  const resultAudits = Array.from(resultAuditByEntity.values());
 
   const historyContexts = previousReturnEntries.map((entry) => {
     const auditMatch = combineReturnAudits(
@@ -1008,12 +1216,37 @@ export async function inspectInvoiceForSalesReturn(
     );
     return { entry, auditMatch, receiptId: returnReceiptId(entry, auditMatch) };
   });
+  const extraOnlyAudits = await db
+    .select({
+      id: auditLogs.id,
+      userId: auditLogs.userId,
+      userName: users.name,
+      newValue: auditLogs.newValue,
+      createdAt: auditLogs.createdAt,
+    })
+    .from(auditLogs)
+    .leftJoin(users, eq(auditLogs.userId, users.id))
+    .where(
+      and(
+        eq(auditLogs.action, "sale.return_extra_charges"),
+        eq(auditLogs.entityType, "invoice"),
+        eq(auditLogs.entityId, String(inv.id)),
+      ),
+    )
+    .orderBy(desc(auditLogs.id));
+
+  const extraOnlyReceiptIds = extraOnlyAudits.flatMap((row) => {
+    const nv = row.newValue as { receiptId?: unknown } | null;
+    const rid = Number(nv?.receiptId);
+    return Number.isSafeInteger(rid) && rid > 0 ? [rid] : [];
+  });
   const historyReceiptIds = Array.from(
-    new Set(
-      historyContexts.flatMap((row) =>
+    new Set([
+      ...historyContexts.flatMap((row) =>
         row.receiptId == null ? [] : [row.receiptId],
       ),
-    ),
+      ...extraOnlyReceiptIds,
+    ]),
   );
   const historyReceipts = historyReceiptIds.length
     ? await db
@@ -1027,7 +1260,7 @@ export async function inspectInvoiceForSalesReturn(
         .where(
           and(
             inArray(receipts.id, historyReceiptIds),
-            eq(receipts.invoiceId, inv.id),
+            or(eq(receipts.invoiceId, inv.id), isNull(receipts.invoiceId)),
             eq(receipts.direction, "OUT"),
           ),
         )
@@ -1128,12 +1361,84 @@ export async function inspectInvoiceForSalesReturn(
       };
     },
   );
+  for (const exRow of extraOnlyAudits) {
+    const nv = (exRow.newValue ?? {}) as {
+      entryId?: number | null;
+      returnNumber?: string | null;
+      totalAmount?: string;
+      payoutAmount?: string;
+      debtOffsetAmount?: string;
+      method?: string | null;
+      disposition?: "RESTOCK" | "DAMAGED" | null;
+      receiptId?: number | null;
+      reason?: string | null;
+      performedByName?: string | null;
+      items?: Array<{ name?: string; quantity?: number; unitPrice?: string }>;
+    };
+    const rid =
+      nv.receiptId != null && Number(nv.receiptId) > 0
+        ? Number(nv.receiptId)
+        : null;
+    const receipt = rid != null ? receiptById.get(rid) : undefined;
+    const entryId =
+      nv.entryId != null && Number(nv.entryId) > 0
+        ? Number(nv.entryId)
+        : Number(exRow.id);
+    previousReturns.push({
+      id: entryId,
+      returnNumber:
+        nv.returnNumber ||
+        returnNumberFromText(nv.reason ?? null) ||
+        `SR-${entryId}`,
+      createdAt: exRow.createdAt,
+      performedByName: nv.performedByName || exRow.userName || "كاشير",
+      amount: money(nv.totalAmount ?? "0").abs().toFixed(2),
+      amountSource: "RETURN_TOTAL" as const,
+      payoutAmount:
+        nv.payoutAmount != null
+          ? money(nv.payoutAmount).toFixed(2)
+          : receipt
+            ? money(receipt.amount).toFixed(2)
+            : null,
+      debtOffsetAmount:
+        nv.debtOffsetAmount != null
+          ? money(nv.debtOffsetAmount).toFixed(2)
+          : null,
+      method: receipt?.paymentMethod || (nv.method ? String(nv.method) : null),
+      referenceNumber: receipt?.referenceNumber ?? null,
+      disposition:
+        nv.disposition === "RESTOCK" || nv.disposition === "DAMAGED"
+          ? nv.disposition
+          : null,
+      reason: nv.reason ?? null,
+      receiptId: receipt ? Number(receipt.id) : null,
+      items: Array.isArray(nv.items)
+        ? nv.items.map((ai) => ({
+            name: String(ai.name || "أجر إضافي"),
+            quantity: Number(ai.quantity || 1),
+            unitPrice: String(ai.unitPrice || "0"),
+            barcode: null,
+          }))
+        : [],
+    });
+  }
+  previousReturns.sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+  );
 
+  const canUseTreasury =
+    actor.role === "admin" || actor.role === "manager" || actor.isOwner === true;
+  const treasuryBalance = canUseTreasury
+    ? await computeTreasuryCashBalance(db as never, Number(inv.branchId))
+    : null;
   const hasRemainingItems = items.some((i) => i.remainingQuantity > 0);
   const isFullyReturned =
-    inv.status === "RETURNED" ||
     isDead ||
-    (remainingInvoiceTotal.lte(0) && !hasRemainingItems);
+    (!hasRemainingItems && !extraCharges.hasRemaining && remainingInvoiceTotal.lte(0));
+  const combinedTotal = round2(money(inv.total).plus(money(extraCharges.total)));
+  const combinedReturned = round2(
+    money(inv.returnedTotal ?? "0").plus(money(extraCharges.refundedTotal)),
+  );
 
   return {
     id: Number(inv.id),
@@ -1149,16 +1454,25 @@ export async function inspectInvoiceForSalesReturn(
     customerPhone: inv.customerPhone ?? null,
     customerBalance:
       inv.customerBalance != null ? String(inv.customerBalance) : null,
-    total: String(inv.total),
+    total: combinedTotal.toFixed(2),
+    goodsTotal: String(inv.total),
     discountAmount: String(inv.discountAmount ?? "0"),
-    paidAmount: String(inv.paidAmount ?? "0"),
-    returnedTotal: String(inv.returnedTotal ?? "0"),
+    paidAmount: paidDec.toFixed(2),
+    goodsPaidAmount: String(inv.paidAmount ?? "0"),
+    returnedTotal: combinedReturned.toFixed(2),
+    goodsReturnedTotal: String(inv.returnedTotal ?? "0"),
     unpaidAmount: unpaidAmount.toFixed(2),
     remainingInvoiceTotal: remainingInvoiceTotal.toFixed(2),
+    goodsRemainingTotal: goodsRemainingTotal.toFixed(2),
     maxRefundable: maxRefundable.toFixed(2),
     paymentMethod: inv.paymentMethod,
     createdAt: inv.createdAt,
     items,
+    extraCharges,
+    sourceShiftIds: caps.cashReceiptShiftIds,
+    canUseTreasury,
+    treasuryCash: treasuryBalance != null ? round2(treasuryBalance).toFixed(2) : null,
+    unremittedDeliveryCustody: round2(caps.unremittedDeliveryCustody).toFixed(2),
     previousReturns,
     scannedInvoiceNumber,
     refundablePaidAmount: caps.pool.toFixed(2),

@@ -15,6 +15,9 @@ export interface PrintSalesReturnData {
   customerPhone?: string | null;
   disposition: "RESTOCK" | "DAMAGED";
   method: "CASH" | "CARD" | "STORE_CREDIT" | "CREDIT_OFFSET";
+  cashBucket?: "DRAWER" | "TREASURY" | string | null;
+  shiftId?: number | string | null;
+  shiftUserName?: string | null;
   reference?: string | null;
   totalAmount: string;
   items: Array<{
@@ -66,12 +69,24 @@ export async function printSalesReturnReceipt(
       ? "إعادة للمخزون (للرف)"
       : "إتلاف وتسجيل خسارة تلف";
 
+  const cashSourceLabel =
+    data.method === "CASH" && !data.noCashNoAccount
+      ? data.cashBucket === "TREASURY"
+        ? "خزينة الفرع"
+        : data.shiftId != null
+          ? `درج وردية #${data.shiftId}${data.shiftUserName ? ` (${data.shiftUserName})` : ""}`
+          : data.cashBucket === "DRAWER"
+            ? "درج الوردية"
+            : null
+      : null;
+
   const meta = [
     `الزبون: ${data.customerName}`,
     ...(data.customerPhone ? [`الهاتف: ${data.customerPhone}`] : []),
     ...(data.originalInvoiceNumber
       ? [`الفاتورة الأصلية: #${data.originalInvoiceNumber}`]
       : []),
+    ...(cashSourceLabel ? [`مصدر الصرف النقدي: ${cashSourceLabel}`] : []),
     `الحالة المخزنية: ${dispositionLabel}`,
     `التاريخ: ${fmtDateTime(new Date())}`,
   ];
@@ -101,6 +116,7 @@ export async function printSalesReturnReceipt(
         ]
       : []),
     { label: "طريقة الاسترداد", value: methodLabel },
+    ...(cashSourceLabel ? [{ label: "مصدر الصرف", value: cashSourceLabel }] : []),
     ...(data.reference ? [{ label: "رقم المرجع", value: data.reference }] : []),
   ];
 

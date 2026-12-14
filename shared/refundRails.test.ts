@@ -46,12 +46,16 @@ describe("توفّرُ الروافد — ما يقبله فعلُ التنفي�
     expect(withDrawer.TREASURY.reason).toMatch(/وردية استقبال مفتوحة/);
   });
 
-  it("مرتجعُ البيع: الخزينةُ مخرجُ الإداريّ حين لا وردية، ومحجوبةٌ عن غيره بسببٍ يذكر المدير", () => {
-    const admin = refundRailAvailability("SALE_RETURN", { drawers: [], cardRefundAllowed: true }, true);
-    expect(availableRefundRails(admin)).toEqual(["TREASURY", "CARD"]);
-    const staff = refundRailAvailability("SALE_RETURN", { drawers: [], cardRefundAllowed: false }, false);
-    expect(availableRefundRails(staff)).toEqual([]);
-    expect(staff.TREASURY.reason).toMatch(/المدير/);
+  it("مرتجعُ البيع وإلغاءُ الفاتورة: الخزينةُ متاحةٌ للإداريّ (مع درجٍ أو بدونه)، ومحجوبةٌ عن غيره بسببٍ يذكر المدير", () => {
+    for (const docType of ["SALE_RETURN", "SALE_CANCEL"] as const) {
+      const adminNoDrawer = refundRailAvailability(docType, { drawers: [], cardRefundAllowed: true }, true);
+      expect(availableRefundRails(adminNoDrawer)).toEqual(["TREASURY", "CARD"]);
+      const adminWithDrawer = refundRailAvailability(docType, { drawers: [drawer], cardRefundAllowed: true }, true);
+      expect(availableRefundRails(adminWithDrawer)).toEqual(["DRAWER", "TREASURY", "CARD"]);
+      const staff = refundRailAvailability(docType, { drawers: [], cardRefundAllowed: false }, false);
+      expect(availableRefundRails(staff)).toEqual([]);
+      expect(staff.TREASURY.reason).toMatch(/المدير/);
+    }
   });
 
   it("إرجاعُ الإرسالية: الدرجُ وحده — والخزينةُ معلَنةٌ غيرَ مبنيّةٍ باسم فعلها لا مخفيّة", () => {

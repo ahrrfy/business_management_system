@@ -176,10 +176,28 @@ export function RefundDrawerField({
 
   return (
     <div className="space-y-1.5">
+      {drawers.length === 1 ? (
+        <div className="rounded-md border bg-muted/30 px-2.5 py-2 text-xs">
+          <div className="font-bold text-foreground">
+            مصدر الصرف النقدي: وردية #{drawers[0].shiftId} — {drawers[0].userName}
+            {drawers[0].isSourceShift ? " (وردية قبض الفاتورة)" : ""}
+          </div>
+          {drawers[0].expectedCash != null ? (
+            <div className="mt-0.5 text-muted-foreground">
+              النقد المتاح في الدرج:{" "}
+              <span dir="ltr" className="font-bold tabular-nums text-foreground">
+                {fmtAr(drawers[0].expectedCash)}
+              </span>{" "}
+              د.ع
+            </div>
+          ) : null}
+          {hint ? <p className="mt-0.5 text-muted-foreground">{hint}</p> : null}
+        </div>
+      ) : null}
       {drawers.length > 1 && (
         <>
           <Label className="text-[11px] font-bold text-[var(--sem-warn)]">
-            أكثر من درجٍ مفتوح — من أيّ درجٍ يخرج النقد؟
+            أكثر من درج مفتوح — حدد الدرج الذي يخرج منه النقد
           </Label>
           {hint ? <p className="text-[11px] text-muted-foreground">{hint}</p> : null}
           <AppSelect
@@ -194,8 +212,9 @@ export function RefundDrawerField({
             <option value="">اختر الدرج…</option>
             {drawers.map((sh) => (
               <option key={sh.shiftId} value={String(sh.shiftId)}>
-                {sh.userName} — وردية #{sh.shiftId}
-                {sh.expectedCash != null ? ` · نقدٌ متاح ${fmtAr(sh.expectedCash)} د.ع` : ""}
+                وردية #{sh.shiftId} — {sh.userName}
+                {sh.isSourceShift ? " (وردية قبض الفاتورة)" : ""}
+                {sh.expectedCash != null ? ` · النقد المتاح ${fmtAr(sh.expectedCash)} د.ع` : ""}
               </option>
             ))}
           </AppSelect>
@@ -320,7 +339,12 @@ export function RefundRailPickerView({
   const [cardReference, setCardReference] = useState("");
   const drawer = useRefundDrawer({
     preflight,
-    emptyLabel: context.sourceDocType === "CONSIGNMENT_RETURN" || context.sourceDocType === "SALE_RETURN" ? "وردية مفتوحة" : "وردية استقبال",
+    emptyLabel:
+      context.sourceDocType === "CONSIGNMENT_RETURN" ||
+      context.sourceDocType === "SALE_RETURN" ||
+      context.sourceDocType === "SALE_CANCEL"
+        ? "وردية مفتوحة"
+        : "وردية استقبال",
     sourceDocType: context.sourceDocType,
     requestOnly,
   });
@@ -460,6 +484,33 @@ export function RefundRailPickerView({
           ) : null}
         </span>
       </div>
+
+      {/* ─── تسويات غير نقدية تلقائية (عهدة توصيل / ذمة عميل) ─── */}
+      {((preflight.unremittedDeliveryCustody && Number(preflight.unremittedDeliveryCustody) > 0) ||
+        (preflight.customerDebtRelief && Number(preflight.customerDebtRelief) > 0)) ? (
+        <div className="space-y-1 rounded-md border border-[var(--sem-info)]/40 bg-[var(--sem-info-bg)]/30 px-2.5 py-2 text-xs">
+          {preflight.unremittedDeliveryCustody && Number(preflight.unremittedDeliveryCustody) > 0 ? (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-muted-foreground">
+                عكس عهدة التوصيل لدى {preflight.deliveryPartyName ?? "جهة التوصيل"}
+              </span>
+              <span dir="ltr" className="font-bold tabular-nums">
+                {fmtAr(preflight.unremittedDeliveryCustody)} د.ع
+              </span>
+            </div>
+          ) : null}
+          {preflight.customerDebtRelief && Number(preflight.customerDebtRelief) > 0 ? (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-muted-foreground">
+                إسقاط من ذمة العميل{preflight.customerName ? ` (${preflight.customerName})` : ""}
+              </span>
+              <span dir="ltr" className="font-bold tabular-nums">
+                {fmtAr(preflight.customerDebtRelief)} د.ع
+              </span>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       {/* ─── لا نقد يخرج ⇒ الفاعلُ يعرف ذلك صراحةً ─── */}
       {!needsCash ? (

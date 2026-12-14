@@ -10,7 +10,7 @@ import { useOperationPermission } from "@/hooks/useOperationPermission";
  *  - طرق الاسترداد المالي: نقدي (درج الكاشير)، بطاقة، أو رصيد متجر
  *  - طباعة حرارية فورية 80مم/58مم
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { D } from "@/lib/money";
 import { invalidateFinancialQueries } from "@/lib/realtime/financialQueries";
@@ -22,6 +22,7 @@ import {
   SalesReturnPortalProps,
   SalesCartItem,
   InspectedInvoice,
+  SALES_RETURN_TREASURY_CHOICE,
 } from "./salesReturnPortalTypes";
 
 export function useSalesReturnState(props: SalesReturnPortalProps) {
@@ -97,20 +98,7 @@ export function useSalesReturnState(props: SalesReturnPortalProps) {
     refetchInterval: false,
   });
 
-  const openDrawers = openDrawersQ.data ?? [];
-
   const [selectedShiftId, setSelectedShiftId] = useState<number | null>(null);
-
-  useEffect(() => {
-    if (openDrawers.length > 0 && selectedShiftId == null) {
-      const mine = openDrawers.find((d) => d.isMine);
-      if (mine) {
-        setSelectedShiftId(mine.shiftId);
-      } else {
-        setSelectedShiftId(openDrawers[0].shiftId);
-      }
-    }
-  }, [openDrawers, selectedShiftId]);
 
   const [inspectionSelection, setInspectedInvoice] =
     useState<InspectedInvoice | null>(null);
@@ -123,6 +111,39 @@ export function useSalesReturnState(props: SalesReturnPortalProps) {
   const inspectedInvoice = inspectionSelection
     ? (currentInspection.data ?? inspectionSelection)
     : null;
+
+  const canUseTreasury =
+    inspectedInvoice?.canUseTreasury ??
+    Boolean(
+      me.data?.role === "admin" ||
+        me.data?.role === "manager" ||
+        me.data?.isOwner,
+    );
+
+  const openDrawers = useMemo(() => {
+    const sourceSet = new Set(inspectedInvoice?.sourceShiftIds ?? []);
+    return (openDrawersQ.data ?? []).map((d) => ({
+      ...d,
+      isSourceShift: sourceSet.has(d.shiftId),
+    }));
+  }, [openDrawersQ.data, inspectedInvoice?.sourceShiftIds]);
+
+  useEffect(() => {
+    if (selectedShiftId != null) return;
+    if (openDrawers.length > 0) {
+      const sourceShift = openDrawers.find((d) => d.isSourceShift);
+      const mine = openDrawers.find((d) => d.isMine);
+      if (sourceShift && (canUseTreasury || sourceShift.isMine)) {
+        setSelectedShiftId(sourceShift.shiftId);
+      } else if (mine) {
+        setSelectedShiftId(mine.shiftId);
+      } else {
+        setSelectedShiftId(openDrawers[0].shiftId);
+      }
+    } else if (canUseTreasury) {
+      setSelectedShiftId(SALES_RETURN_TREASURY_CHOICE);
+    }
+  }, [openDrawers, selectedShiftId, canUseTreasury]);
 
   const invoiceState = trpc.returns.getInvoice.useQuery(
     { invoiceId: inspectedInvoice?.id ?? 0 },
@@ -156,6 +177,12 @@ export function useSalesReturnState(props: SalesReturnPortalProps) {
         : inspectionSelection?.id !== inspectedInvoice.id
           ? "تغيّرت نسخة الفاتورة؛ أعد فحصها لتحميل البنود الحالية."
           : salesCart.some((line) => {
+                if (line.extraChargeId != null) {
+                  const extra = inspectedInvoice.extraCharges?.lines.find(
+                    (c) => c.chargeId === line.extraChargeId,
+                  );
+                  return !extra || D(line.unitPrice).gt(D(extra.remainingAmount));
+                }
                 const item = inspectedInvoice.items.find(
                   (item) => item.invoiceItemId === line.invoiceItemId,
                 );

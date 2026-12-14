@@ -69,22 +69,21 @@ async function shiftStatuses(db: Db, payloads: unknown[]): Promise<Map<number, s
   return new Map(rows.map((s) => [Number(s.id), s.status ?? null]));
 }
 
-/** Same proven pool used by cancellation/returns, including allocated receipts. */
+/** Same proven pool used by cancellation/returns, including allocated receipts and extra charges. */
 async function refundableByInvoice(db: Db, invoiceIds: number[]): Promise<Map<number, string>> {
-  const snapshots = await loadRefundCapsByInvoiceIds(db, invoiceIds);
+  const snapshots = await loadRefundCapsByInvoiceIds(db, invoiceIds, { includeExtraCharges: true });
   return new Map(Array.from(snapshots, ([invoiceId, snapshot]) => [invoiceId, snapshot.pool.toFixed(2)]));
 }
 
 /**
  * الطلبات القديمة تحتاج **السقف الحاكم نفسه** الذي سيستعمله `returnSaleInTx`: الإيصالات
- * المباشرة + العربون المطبّق + تحصيل المندوب − الردود، مع استبعاد أمانة التوصيل. الاستعلام
- * نفسه يُستعمل لضبط البيع الحديث كي لا تختلف المعاينة عن التنفيذ.
+ * المباشرة + العربون المطبّق + تحصيل المندوب + الأجور الإضافية − الردود، مع استبعاد أمانة التوصيل.
  */
 async function refundableReturnRequestsByInvoice(
   db: Db,
   invoiceIds: number[],
 ): Promise<Map<number, string>> {
-  const snapshots = await loadRefundCapsByInvoiceIds(db, invoiceIds);
+  const snapshots = await loadRefundCapsByInvoiceIds(db, invoiceIds, { includeExtraCharges: true });
   return new Map(Array.from(snapshots, ([invoiceId, snapshot]) => [
     invoiceId,
     snapshot.pool.toFixed(2),

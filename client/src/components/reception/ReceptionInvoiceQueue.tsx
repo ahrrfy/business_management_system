@@ -266,8 +266,10 @@ export function ReceptionInvoiceQueue({
                 })();
                 const isWorkOrderInvoice =
                   row.sourceType === "WORKORDER" || parsedWorkOrderId != null;
+                const hasRemainingExtra = Boolean((row as { hasRemainingExtraCharges?: boolean }).hasRemainingExtraCharges);
+                // `cancelSaleInTx` guards `goodsAlreadyFullyReturned` so cancelling a `RETURNED` invoice with remaining extra charges only reverses the remaining extra charges.
                 const isLiveRow =
-                  row.status !== "RETURNED" &&
+                  (row.status !== "RETURNED" || hasRemainingExtra) &&
                   row.status !== "CANCELLED" &&
                   row.status !== "SUPERSEDED";
                 const canCancelRow =
@@ -785,6 +787,7 @@ function StaffReturnRequestForm({ row, onClose }: { row: Row; onClose: () => voi
   const canRequest = receptionInvoiceActions(me.data).canRequestReturn;
   const detail = trpc.sales.get.useQuery({ invoiceId: Number(row.id) }, { enabled: canRequest });
   const [qty, setQty] = useState<Record<number, number>>({});
+  const [extraChecked, setExtraChecked] = useState<Record<number, boolean>>({});
   const [reason, setReason] = useState("تراجع الزبون");
 
   const req = trpc.returns.request.useMutation({
@@ -804,22 +807,37 @@ function StaffReturnRequestForm({ row, onClose }: { row: Row; onClose: () => voi
     }))
     .filter((it) => it.remaining > 0);
 
+  const extraCharges = (detail.data?.returnableExtraCharges?.lines ?? [])
+    .map((ch) => ({
+      id: Number(ch.chargeId),
+      description: ch.description || "أجور إضافية",
+      remaining: D(ch.remainingAmount),
+    }))
+    .filter((ch) => ch.remaining.gt(0));
+
   const lines = items
     .map((it) => ({
       invoiceItemId: it.id,
       baseQuantity: Math.min(qty[it.id] ?? it.remaining, it.remaining),
     }))
     .filter((l) => l.baseQuantity > 0);
-  const canSubmit = canRequest && lines.length > 0 && reason.trim().length >= 3 && !req.isPending;
+  const extraChargeLines = extraCharges
+    .filter((ch) => extraChecked[ch.id] ?? true)
+    .map((ch) => ({ chargeId: ch.id, amount: ch.remaining.toFixed(2) }));
+  const canSubmit =
+    canRequest &&
+    (lines.length > 0 || extraChargeLines.length > 0) &&
+    reason.trim().length >= 3 &&
+    !req.isPending;
 
   return (
     <>
       <p className="text-xs text-muted-foreground">
-        حدّد الأصناف المرتجعة واضغط إرسال لاعتمادها من المدير.
+        حدّد الأصناف والأجور الإضافية المرتجعة واضغط إرسال لاعتمادها من المدير.
       </p>
       {detail.isLoading ? (
         <p className="py-4 text-center text-xs text-muted-foreground">جارٍ تحميل البنود…</p>
-      ) : items.length === 0 ? (
+      ) : items.length === 0 && extraCharges.length === 0 ? (
         <p className="py-4 text-center text-xs text-muted-foreground">لا توجد بنود متبقية للإرجاع.</p>
       ) : (
         <div className="max-h-52 space-y-1.5 overflow-y-auto">
@@ -845,6 +863,26 @@ function StaffReturnRequestForm({ row, onClose }: { row: Row; onClose: () => voi
               />
             </div>
           ))}
+          {extraCharges.map((ch) => {
+            const checked = extraChecked[ch.id] ?? true;
+            return (
+              <div key={`extra-${ch.id}`} className="flex items-center justify-between gap-2 rounded-lg border bg-muted/20 p-2">
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-xs font-bold">أجر إضافي: {ch.description}</div>
+                  <div className="text-[10px] text-muted-foreground tabular-nums">المبلغ: {fmt(ch.remaining.toFixed(2))} د.ع</div>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={checked ? "default" : "outline"}
+                  className="h-8 text-xs font-bold"
+                  onClick={() => setExtraChecked((prev) => ({ ...prev, [ch.id]: !checked }))}
+                >
+                  {checked ? "مشمول" : "استبعاد"}
+                </Button>
+              </div>
+            );
+          })}
         </div>
       )}
       <div className="space-y-1">
@@ -863,7 +901,14 @@ function StaffReturnRequestForm({ row, onClose }: { row: Row; onClose: () => voi
         <Button
           className="flex-1"
           disabled={!canSubmit}
-          onClick={() => req.mutate({ invoiceId: Number(row.id), lines, reason: reason.trim() })}
+          onClick={() =>
+            req.mutate({
+              invoiceId: Number(row.id),
+              lines,
+              extraChargeLines,
+              reason: reason.trim(),
+            })
+          }
         >
           {req.isPending ? "جارٍ الإرسال…" : "إرسال للمدير"}
         </Button>

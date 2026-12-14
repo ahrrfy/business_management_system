@@ -113,18 +113,19 @@ export function SalesReturnInspectionBody({
         </div>
       </div>
 
-      {/* جدول بنود الفاتورة الأصلية ومتاح الإرجاع */}
-      {inspectedInvoice.items.length > 0 && (
+      {/* جدول بنود الفاتورة الأصلية والأجور الإضافية ومتاح الإرجاع */}
+      {(inspectedInvoice.items.length > 0 ||
+        (inspectedInvoice.extraCharges?.lines.length ?? 0) > 0) && (
         <div className="border rounded-lg overflow-hidden shadow-2xs bg-background">
-          <div className="max-h-48 overflow-y-auto">
+          <div className="max-h-56 overflow-y-auto">
             <table className="w-full text-xs text-right">
               <thead className="sticky top-0 bg-muted/95 backdrop-blur z-10 text-muted-foreground font-semibold border-b">
                 <tr>
-                  <th className="p-2">الصنف</th>
+                  <th className="p-2">الصنف / الأجر</th>
                   <th className="p-2 text-center">الكمية المباعة</th>
                   <th className="p-2 text-center">المسترجع</th>
                   <th className="p-2 text-center">المتبقي</th>
-                  <th className="p-2">سعر الوحدة</th>
+                  <th className="p-2">القيمة</th>
                   <th className="p-2 text-center w-28">إجراء</th>
                 </tr>
               </thead>
@@ -198,6 +199,65 @@ export function SalesReturnInspectionBody({
                                 ? `في السلة (${formatQuantity(inCartQty)})`
                                 : "إضافة"}
                             </span>
+                          </Button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+                {(inspectedInvoice.extraCharges?.lines ?? []).map((ch) => {
+                  const inCart = salesCart.some(
+                    (c) => c.extraChargeId === ch.chargeId,
+                  );
+                  const hasRem = Number(ch.remainingAmount) > 0;
+                  return (
+                    <tr
+                      key={`extra-${ch.chargeId}`}
+                      className="hover:bg-muted/30 bg-muted/15"
+                    >
+                      <td className="p-2 font-medium">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span>{ch.description || "أجور إضافية"}</span>
+                          <Badge variant="outline" className="text-[9px] px-1 py-0">
+                            أجر إضافي
+                          </Badge>
+                        </div>
+                      </td>
+                      <td className="p-2 text-center font-mono">1</td>
+                      <td className="p-2 text-center font-mono text-muted-foreground">
+                        {Number(ch.refundedAmount) > 0
+                          ? `${fmt(ch.refundedAmount)} د.ع`
+                          : "0"}
+                      </td>
+                      <td className="p-2 text-center font-mono font-bold text-foreground">
+                        {hasRem ? `${fmt(ch.remainingAmount)} د.ع` : "0"}
+                      </td>
+                      <td className="p-2 font-mono">{fmt(ch.amount)} د.ع</td>
+                      <td className="p-2 text-center">
+                        {inspectedInvoice.isOtherBranch ? (
+                          <span className="text-[10px] text-amber-600 font-semibold">
+                            محظور (فرع آخر)
+                          </span>
+                        ) : !hasRem ? (
+                          <span className="text-[10px] text-muted-foreground">
+                            مرتجع بالكامل
+                          </span>
+                        ) : (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant={inCart ? "default" : "outline"}
+                            onClick={() =>
+                              handleAddInspectedItemToCart({
+                                extraChargeId: ch.chargeId,
+                                description: ch.description,
+                                remainingAmount: ch.remainingAmount,
+                              })
+                            }
+                            className="h-6 text-[11px] px-2 gap-1"
+                          >
+                            <Plus className="size-2.5" />
+                            <span>{inCart ? "مشمول بالسلة" : "إضافة"}</span>
                           </Button>
                         )}
                       </td>

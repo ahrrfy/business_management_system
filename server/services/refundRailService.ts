@@ -24,7 +24,14 @@ import { TRPCError } from "@trpc/server";
 import Decimal from "decimal.js";
 import { and, eq } from "drizzle-orm";
 import { appErrorMessage } from "@shared/errors";
-import { invoices, shifts, users } from "../../drizzle/schema";
+import {
+  customers,
+  deliveryConsignments,
+  deliveryParties,
+  invoices,
+  shifts,
+  users,
+} from "../../drizzle/schema";
 import type { Tx } from "../db";
 import type { Actor } from "./tx";
 import { canCrossBranches } from "../lib/branchAuthority";
@@ -41,6 +48,7 @@ import {
 } from "@shared/refundRails";
 import { computeDrawerCashBalance, computeTreasuryCashBalance } from "./cash/cashAvailability";
 import { money, round2, toDbMoney } from "./money";
+import { loadInvoiceReturnableExtraCharges } from "./returns/invoiceExtraChargesReversal";
 import { loadRefundCaps } from "./returns/refundCaps";
 import {
   consignmentReturnPreflight,
@@ -70,8 +78,9 @@ const REQUIRED_MODULE_PER_TYPE: Record<
   WORKORDER_CANCEL: { module: "workorders", level: "READ" },
   WORKORDER_REVERSE_DELIVERY: { module: "workorders", level: "READ" },
   CONSIGNMENT_RETURN: { module: "consignments", level: "READ" },
-  // مرتجعُ البيع يعيش تحت وحدة المبيعات (`returns.getInvoice` بوّابتُه `salesManagerProcedure`).
+  // مرتجعُ البيع وإلغاء الفاتورة يعيشان تحت وحدة المبيعات (مع سماح محطات الاستقبال ونقاط البيع).
   SALE_RETURN: { module: "sales", level: "READ" },
+  SALE_CANCEL: { module: "sales", level: "READ" },
 };
 
 /** رتبةٌ رقميّة للمستوى تُقارَن بها البوّابات — نُبقيها هنا مغلقةً حتى لا يُغَيّرها مسارٌ آخر. */
@@ -90,12 +99,14 @@ function assertActorHasModuleAccess(
     (actor.role as RoleKey) ?? "user",
     override,
   );
+  const isSaleLifecycle =
+    sourceDocType === "SALE_RETURN" || sourceDocType === "SALE_CANCEL";
   const grantedLevel: AccessLevel =
-    sourceDocType === "SALE_RETURN" && actor.role === "user"
+    isSaleLifecycle && actor.role === "user"
       ? (override?.sales ?? "NONE")
       : ((map as unknown as Record<string, AccessLevel>)[moduleKey] ?? "NONE");
   const hasCashierOrReceptionReturnAccess =
-    sourceDocType === "SALE_RETURN" &&
+    isSaleLifecycle &&
     (map.workorders === "FULL" || map.pos === "FULL");
   if (!hasCashierOrReceptionReturnAccess && LEVEL_RANK[grantedLevel] < LEVEL_RANK[minLevel]) {
     throw new TRPCError({
@@ -236,23 +247,22 @@ const DISPATCHERS = {
       workOrderDisposition: ctx.workOrderDisposition,
     }),
   SALE_RETURN: (tx, ctx, exposeCash, actor) =>
-    saleReturnPreflight(tx, ctx, exposeCash, actor),
+    saleInvoicePreflight(tx, ctx, exposeCash, actor, "RETURN"),
+  SALE_CANCEL: (tx, ctx, exposeCash, actor) =>
+    saleInvoicePreflight(tx, ctx, exposeCash, actor, "CANCEL"),
 } as const satisfies Record<RefundSourceDocType, Dispatcher>;
 
 /**
- * **تمهيدُ مرتجع البيع** — بنفس المصدرَين اللذين يحكمان التنفيذ:
- *  · الوعاءُ وسقوفُ الطرق من `loadRefundCaps` (ما يقبله `returnSaleInTx` عند الحفظ حرفياً)؛
- *  · الأدراجُ **أيُّ وردية مفتوحة بالفرع** (نمط `resolveBranchCashShiftTx` الذي يقفله المرتجع)،
- *    والخزينةُ مخرجُ الإداريّ حين لا وردية (`shiftIdForCashTx`) — توفّرُها يقرّره `rails`.
- *
- * المبلغُ: ما أرسله الموظّف (`amount`) مقصوصاً بالوعاء، أو الوعاءُ كلُّه — الكفايةُ تُقاس به.
- * والبطاقةُ رافد ردّ فوريّ متاح للمسجّل والعابر حين يوجد سقفٌ لها، مع مرجع الجهاز عند التنفيذ.
+ * **تمهيدُ مرتجع البيع وإلغاء الفاتورة** — يشمل الأجور الإضافية (`includeExtraCharges: true`)
+ * ويُظهر الورديات المفتوحة (مع تمييز وردية قبض الفاتورة `isSourceShift`)، وخزينة الفرع،
+ * وعهدة التوصيل غير المورّدة، وذمة العميل التي ستُسقَط.
  */
-async function saleReturnPreflight(
+async function saleInvoicePreflight(
   tx: Tx,
   ctx: RefundRailContext,
   exposeCash: boolean,
   actor: RefundRailActor,
+  mode: "RETURN" | "CANCEL",
 ): Promise<RefundPreflight | null> {
   const inv = (
     await tx
@@ -260,12 +270,18 @@ async function saleReturnPreflight(
         id: invoices.id,
         branchId: invoices.branchId,
         customerId: invoices.customerId,
+        customerName: customers.name,
+        contactName: invoices.contactName,
         shiftId: invoices.shiftId,
         sourceType: invoices.sourceType,
+        total: invoices.total,
+        returnedTotal: invoices.returnedTotal,
+        paymentMethod: invoices.paymentMethod,
         shiftType: shifts.shiftType,
       })
       .from(invoices)
       .leftJoin(shifts, eq(invoices.shiftId, shifts.id))
+      .leftJoin(customers, eq(invoices.customerId, customers.id))
       .where(eq(invoices.id, ctx.sourceDocId))
       .limit(1)
   )[0];
@@ -298,11 +314,35 @@ async function saleReturnPreflight(
       }
     }
   }
-  const caps = await loadRefundCaps(tx, ctx.sourceDocId);
+  const includeExtra = mode === "CANCEL" ? true : ctx.includeExtraCharges !== false;
+  const [caps, extraSummary, consignmentRow] = await Promise.all([
+    loadRefundCaps(tx, ctx.sourceDocId, { includeExtraCharges: includeExtra }),
+    includeExtra ? loadInvoiceReturnableExtraCharges(tx, ctx.sourceDocId) : Promise.resolve(null),
+    tx
+      .select({
+        id: deliveryConsignments.id,
+        partyName: deliveryParties.name,
+      })
+      .from(deliveryConsignments)
+      .leftJoin(deliveryParties, eq(deliveryParties.id, deliveryConsignments.partyId))
+      .where(eq(deliveryConsignments.invoiceId, ctx.sourceDocId))
+      .limit(1),
+  ]);
   const requested = ctx.amount != null ? money(ctx.amount) : caps.pool;
   const cashOut = round2(Decimal.min(requested, caps.pool));
   const needsCashDrawer = cashOut.gt(0);
-  const cardCap = caps.capByMethod.get("CARD") ?? money(0);
+  const rawCardCap = caps.capByMethod.get("CARD") ?? money(0);
+  const cardCap =
+    mode === "RETURN" && inv.paymentMethod === "MIXED"
+      ? Decimal.min(rawCardCap, caps.netByMethod.get("CARD") ?? money(0))
+      : rawCardCap;
+  const sourceShiftIds = Array.from(
+    new Set([
+      ...caps.cashReceiptShiftIds,
+      ...(inv.shiftId != null && Number(inv.shiftId) > 0 ? [Number(inv.shiftId)] : []),
+    ]),
+  );
+  const sourceShiftSet = new Set(sourceShiftIds);
   const drawers = needsCashDrawer
     ? await openDrawers(
         tx,
@@ -310,11 +350,34 @@ async function saleReturnPreflight(
         cashOut,
         exposeCash,
         actorMayDrawFromTreasury(actor) ? null : actor.userId,
+        sourceShiftSet,
       )
     : [];
   const treasury = needsCashDrawer
     ? await computeTreasuryCashBalance(tx, branchId)
     : money(0);
+  const goodsRemaining = Decimal.max(
+    0,
+    money(inv.total).minus(money(inv.returnedTotal ?? "0")),
+  );
+  const extraRemaining = money(extraSummary?.remainingTotal ?? "0");
+  const totalRemainingExposure = round2(goodsRemaining.plus(extraRemaining));
+  const unremittedCustody = round2(caps.unremittedDeliveryCustody);
+  const customerDebtRelief =
+    inv.customerId != null
+      ? round2(
+          Decimal.max(
+            0,
+            totalRemainingExposure.minus(caps.pool).minus(unremittedCustody),
+          ),
+        )
+      : money(0);
+  const mixedRails: Array<{ method: string; amount: string }> = [];
+  caps.netByMethod.forEach((amt, method) => {
+    if (amt.gt(0)) {
+      mixedRails.push({ method, amount: toDbMoney(round2(amt)) });
+    }
+  });
   return {
     needsCashDrawer,
     estimatedCashOut: toDbMoney(cashOut),
@@ -322,7 +385,22 @@ async function saleReturnPreflight(
     drawers,
     treasuryCash: needsCashDrawer && exposeCash ? toDbMoney(round2(treasury)) : null,
     treasurySufficient: needsCashDrawer ? treasury.gte(cashOut) : false,
-    cardRefundAllowed: cardCap.gt(0),
+    cardRefundAllowed:
+      cardCap.gt(0) && (mode === "CANCEL" || cashOut.lte(cardCap)),
+    sourceShiftIds,
+    ...(unremittedCustody.gt(0)
+      ? {
+          unremittedDeliveryCustody: toDbMoney(unremittedCustody),
+          deliveryPartyName: consignmentRow[0]?.partyName ?? null,
+        }
+      : {}),
+    ...(customerDebtRelief.gt(0)
+      ? {
+          customerDebtRelief: toDbMoney(customerDebtRelief),
+          customerName: inv.customerName ?? inv.contactName ?? null,
+        }
+      : {}),
+    ...(mixedRails.length > 0 ? { mixedRails } : {}),
   };
 }
 
@@ -333,6 +411,7 @@ async function openDrawers(
   needed: Decimal,
   exposeCash: boolean,
   scopedUserId: number | null = null,
+  sourceShiftIds?: ReadonlySet<number>,
 ): Promise<RefundDrawerCandidate[]> {
   const rows = await tx
     .select({
@@ -355,14 +434,16 @@ async function openDrawers(
     );
   const out: RefundDrawerCandidate[] = [];
   for (const r of rows) {
-    const available = await computeDrawerCashBalance(tx, Number(r.shiftId), r.openingBalance ?? "0");
+    const sid = Number(r.shiftId);
+    const available = await computeDrawerCashBalance(tx, sid, r.openingBalance ?? "0");
     out.push({
-      shiftId: Number(r.shiftId),
+      shiftId: sid,
       userId: Number(r.userId),
       userName: String(r.userName ?? ""),
       shiftType: String(r.shiftType ?? ""),
       ...(exposeCash ? { expectedCash: toDbMoney(round2(available)) } : {}),
       sufficient: available.gte(needed),
+      ...(sourceShiftIds?.has(sid) ? { isSourceShift: true } : {}),
     });
   }
   return out;

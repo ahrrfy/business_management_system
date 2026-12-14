@@ -319,11 +319,21 @@ describe("خدمةُ روافد الردّ الموحَّدة — العزلُ �
     expect(full.needsCashDrawer).toBe(true);
     expect(full.estimatedCashOut).toBe("3000.00"); // الوعاءُ كلُّه بلا مبلغ
     expect(full.drawers.map((d) => d.shiftId)).toContain(shift);
+    expect(full.drawers.find((d) => d.shiftId === shift)?.isSourceShift).toBe(true);
     expect(full.rails.DRAWER.available).toBe(true);
-    // وردية مفتوحة ⇒ الخزينة ليست بديلاً يُختار بجانب الدرج (مرآة shiftIdForCashTx).
-    expect(full.rails.TREASURY.available).toBe(false);
+    // المدير/الأدمن يملك الاختيار الصريح بين الدرج المفتوح أو الخزينة الإدارية (تجنّباً للباب المسدود عند عجز الدرج).
+    expect(full.rails.TREASURY.available).toBe(true);
     expect(full.cardRefundAllowed).toBe(true); // عميلٌ مسجَّل والنقدُ رافدُ ردٍّ يستوعب الوعاء
     expect(full.rails.CARD.available).toBe(true);
+
+    // تمهيدُ SALE_CANCEL يعرض نفس الروافد وأصل الوردية القابضة:
+    const cancelPreflight = await withTx((tx) =>
+      refundRailPreflight(tx, { sourceDocType: "SALE_CANCEL", sourceDocId: invoiceId }, ADMIN),
+    );
+    expect(cancelPreflight.estimatedCashOut).toBe("3000.00");
+    expect(cancelPreflight.rails.DRAWER.available).toBe(true);
+    expect(cancelPreflight.rails.TREASURY.available).toBe(true);
+    expect(cancelPreflight.sourceShiftIds).toContain(shift);
 
     // مبلغٌ جزئيّ: الكفاية تُقاس به لا بالوعاء كلّه.
     const partial = await withTx((tx) =>

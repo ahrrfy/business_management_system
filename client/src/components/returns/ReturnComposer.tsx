@@ -51,6 +51,12 @@ export function ReturnComposer(props: ReturnComposerProps) {
     requestDetail,
     qty,
     setQty,
+    selectedExtraIds,
+    setSelectedExtraIds,
+    toggleExtraCharge,
+    fillAllExtraCharges,
+    extraChargeItems,
+    selectedExtraChargeLines,
     fastBarcode,
     setFastBarcode,
     restock,
@@ -82,6 +88,7 @@ export function ReturnComposer(props: ReturnComposerProps) {
     overCap,
     selectedLines,
     qtyLocked,
+    extraQtyLocked,
     isLocked,
     pending,
     canWithdrawPending,
@@ -96,6 +103,7 @@ export function ReturnComposer(props: ReturnComposerProps) {
     handleFastItemScan,
     noRefundNeeded,
     requiresExecutableRail,
+    hasSelectedExtraCharges,
     blockReason,
     submit,
     triggerExpressReturn,
@@ -171,15 +179,20 @@ export function ReturnComposer(props: ReturnComposerProps) {
             </div>
           </div>
           <div>
-            <div className="text-[11px] text-muted-foreground">الإجمالي</div>
+            <div className="text-[11px] text-muted-foreground">الإجمالي الكلي</div>
             <div className="tabular-nums font-bold" dir="ltr">
-              {fmt(inv.total)}
+              {fmt(inv.combinedTotal ?? inv.total)}
             </div>
+            {Number(inv.extraCharges?.total ?? 0) > 0 ? (
+              <div className="text-[10px] text-muted-foreground">
+                يشمل أجور إضافية {fmt(inv.extraCharges.total)}
+              </div>
+            ) : null}
           </div>
           <div>
             <div className="text-[11px] text-muted-foreground">المقبوض</div>
             <div className="tabular-nums" dir="ltr">
-              {fmt(inv.paidAmount)}
+              {fmt(inv.combinedPaidAmount ?? inv.paidAmount)}
             </div>
           </div>
           <div>
@@ -190,7 +203,13 @@ export function ReturnComposer(props: ReturnComposerProps) {
               className="font-bold tabular-nums text-money-positive"
               dir="ltr"
             >
-              {fmt(inv.refundPool)}
+              {fmt(
+                hasSelectedExtraCharges
+                  ? inv.refundPool
+                  : selectedLines.length > 0
+                    ? (inv.goodsRefundPool ?? inv.refundPool)
+                    : inv.refundPool,
+              )}
             </div>
           </div>
           <div>
@@ -208,68 +227,72 @@ export function ReturnComposer(props: ReturnComposerProps) {
       </Card>
 
       {/* شريط وضع المرتجع: كامل مقابل جزئي */}
-      {!approvingRequestId && !isLocked && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 rounded-lg border bg-muted/30 p-1">
-          <button
-            type="button"
-            disabled={qtyLocked || items.every((it) => it.remaining <= 0)}
-            onClick={() => {
-              fillAll();
-              setReason((prev) => prev.trim() || "إرجاع كامل الفاتورة");
-            }}
-            className={cn(
-              "flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-bold transition-all cursor-pointer",
-              items.some((it) => it.remaining > 0) &&
-                items
-                  .filter((it) => it.remaining > 0)
-                  .every((it) => qty[it.invoiceItemId] === it.remaining)
-                ? "bg-primary text-primary-foreground shadow-xs"
-                : "bg-background hover:bg-muted text-foreground border",
-            )}
-          >
-            <Zap className="size-3.5" aria-hidden />
-            <span>مرتجع كامل للفاتورة (تحديد كافة البنود)</span>
-          </button>
-          <button
-            type="button"
-            disabled={qtyLocked}
-            onClick={() => {
-              const allSelected =
-                items.some((it) => it.remaining > 0) &&
-                items
-                  .filter((it) => it.remaining > 0)
-                  .every((it) => qty[it.invoiceItemId] === it.remaining);
-              if (allSelected) {
-                setQty({});
-              }
-            }}
-            className={cn(
-              "flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-bold transition-all cursor-pointer",
-              !(
-                items.some((it) => it.remaining > 0) &&
-                items
-                  .filter((it) => it.remaining > 0)
-                  .every((it) => qty[it.invoiceItemId] === it.remaining)
-              )
-                ? "bg-primary text-primary-foreground shadow-xs"
-                : "bg-background hover:bg-muted text-foreground border",
-            )}
-          >
-            <RotateCcw className="size-3.5" aria-hidden />
-            <span>مرتجع جزئي (تحديد الأصناف والكميات)</span>
-          </button>
-        </div>
-      )}
+      {!approvingRequestId && !isLocked && (() => {
+        const eligibleGoods = items.filter((it) => it.remaining > 0);
+        const eligibleExtras = extraChargeItems.filter((ch) => Number(ch.remainingAmount) > 0);
+        const hasAnyEligible = eligibleGoods.length > 0 || eligibleExtras.length > 0;
+        const allSelected =
+          hasAnyEligible &&
+          eligibleGoods.every((it) => qty[it.invoiceItemId] === it.remaining) &&
+          eligibleExtras.every((ch) => Boolean(selectedExtraIds[ch.chargeId]));
+        return (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 rounded-lg border bg-muted/30 p-1">
+            <button
+              type="button"
+              disabled={qtyLocked || !hasAnyEligible}
+              onClick={() => {
+                fillAll();
+                fillAllExtraCharges();
+                setReason((prev) => prev.trim() || "إرجاع كامل الفاتورة");
+              }}
+              className={cn(
+                "flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-bold transition-all cursor-pointer",
+                allSelected
+                  ? "bg-primary text-primary-foreground shadow-xs"
+                  : "bg-background hover:bg-muted text-foreground border",
+              )}
+            >
+              <Zap className="size-3.5" aria-hidden />
+              <span>مرتجع كامل للفاتورة (الأصناف + الأجور الإضافية)</span>
+            </button>
+            <button
+              type="button"
+              disabled={qtyLocked}
+              onClick={() => {
+                if (allSelected) {
+                  setQty({});
+                  setSelectedExtraIds({});
+                }
+              }}
+              className={cn(
+                "flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-bold transition-all cursor-pointer",
+                !allSelected
+                  ? "bg-primary text-primary-foreground shadow-xs"
+                  : "bg-background hover:bg-muted text-foreground border",
+              )}
+            >
+              <RotateCcw className="size-3.5" aria-hidden />
+              <span>مرتجع جزئي (تحديد الأصناف أو الأجور)</span>
+            </button>
+          </div>
+        );
+      })()}
 
       {/* ② بنود الفاتورة مع مسح الباركود السريع وأزرار الإرجاع الذكي */}
       <ReturnComposerItemsTable
         {...{
           qty,
+          selectedExtraIds,
+          toggleExtraCharge,
+          fillAllExtraCharges,
+          extraChargeItems,
+          selectedExtraChargeLines,
           fastBarcode,
           setFastBarcode,
           items,
           selectedLines,
           qtyLocked,
+          extraQtyLocked,
           isLocked,
           approve,
           create,
@@ -322,6 +345,7 @@ export function ReturnComposer(props: ReturnComposerProps) {
             create,
             noRefundNeeded,
             requiresExecutableRail,
+            hasSelectedExtraCharges,
           }}
         />
       </div>
@@ -383,7 +407,8 @@ export function ReturnComposer(props: ReturnComposerProps) {
             withdrawing ||
             qtyLocked ||
             isLocked ||
-            items.every((it) => it.remaining <= 0) ||
+            (items.every((it) => it.remaining <= 0) &&
+              extraChargeItems.every((ch) => Number(ch.remainingAmount) <= 0)) ||
             create.isPending ||
             approve.isPending
           }
@@ -398,6 +423,7 @@ export function ReturnComposer(props: ReturnComposerProps) {
           disabled={qtyLocked}
           onClick={() => {
             setQty({});
+            setSelectedExtraIds({});
             setManualAmount(null);
             setReason("");
             setError("");

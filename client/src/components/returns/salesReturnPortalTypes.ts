@@ -11,9 +11,12 @@ export type InspectedInvoice = NonNullable<
 >;
 export type ReturnSubmission =
   RouterInputs["returns"]["executeSalesReturnCart"];
+export const SALES_RETURN_TREASURY_CHOICE = -1;
+
 export interface SalesCartItem {
   id: string;
   variantId: number;
+  extraChargeId?: number;
   productUnitId?: number;
   invoiceItemId?: number;
   isBundle?: boolean;

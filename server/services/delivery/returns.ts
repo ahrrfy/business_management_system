@@ -3,6 +3,10 @@ import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
 import { returnFulfillmentRequestConsignmentTx } from "../fulfillment/requestSources";
 import { routeAftercareDeliveryResultTx } from "../fulfillment/aftercareDelivery";
 import { loadRefundCaps } from "../returns/refundCaps";
+import {
+  lockInvoiceExtraChargesForReversalTx,
+  reverseInvoiceExtraChargesInTx,
+} from "../returns/invoiceExtraChargesReversal";
 import { createPendingDeliveryRefundTx, deliveryRefundError } from "./paymentRefunds";
 // إرجاع إرسالية (البضاعة عادت): عكس SALE + إعادة مخزون + عكس العهدة + رد العربون.
 import { TRPCError } from "@trpc/server";
@@ -426,7 +430,7 @@ export async function returnConsignment(
       (sum, receipt) => receipt.paymentMethod!=="CASH"?sum:receipt.direction === "IN" ? sum.plus(money(receipt.amount)) : sum.minus(money(receipt.amount)),
       money(0),
     );
-    const previewGoodsCap=!isPreviewReturnToReady&&money(invPreview.paidAmount).gt(0)?await loadRefundCaps(tx,Number(cnPreview.invoiceId)):null;
+    const previewGoodsCap=!isPreviewReturnToReady?await loadRefundCaps(tx,Number(cnPreview.invoiceId),{includeExtraCharges:true}):null;
     const previewNeedsCash = (previewGoodsCap?.netByMethod.get("CASH")??money(0)).gt(0) || previewFeeNet.gt(0);
     let prelockedReturnShift: { shiftId: number; openingBalance: string } | null = null;
     if (previewNeedsCash) {
@@ -1146,6 +1150,61 @@ export async function returnConsignment(
     if (invCustomerId != null) {
       const arDrop = round2(total.minus(materializedGoodsRefund));
       if (arDrop.gt(0)) await adjustCustomerBalance(tx, invCustomerId, arDrop.neg());
+    }
+
+    // عكس/ردّ أي أجور إضافية مرتبطة بالفاتورة عند إرجاع الطرد حتى لا تبقى معلّقة على العميل أو الفاتورة.
+    const lockedReturnExtra = await lockInvoiceExtraChargesForReversalTx(tx, Number(inv.id));
+    if (lockedReturnExtra.summary.hasRemaining) {
+      const extraReversedOnReturn = await reverseInvoiceExtraChargesInTx(tx, {
+        invoiceId: Number(inv.id),
+        invoiceNumber: inv.invoiceNumber,
+        locked: lockedReturnExtra,
+        refundMethod:
+          prelockedReturnShift != null && money(lockedReturnExtra.summary.storePaidRemaining).gt(0)
+            ? "CASH"
+            : "NONE",
+        cashSource:
+          prelockedReturnShift != null
+            ? { shiftId: prelockedReturnShift.shiftId, cashBucket: "DRAWER" }
+            : null,
+        onlyOriginalMethodsForImmediatePayout: new Set(["CASH"]),
+        deferredCustomerId: invCustomerId,
+        deferNonCashRefund: ({ method, amount, sourceReceiptIds }) =>
+          createPendingDeliveryRefundTx(
+            tx,
+            {
+              cn,
+              kind: "EXTRA_CHARGE",
+              method,
+              amount,
+              sourceReceiptIds,
+              customerId: invCustomerId,
+            },
+            actor,
+          ),
+        allowCourierCustodyRelease: true,
+        reason: actor.returnReason ?? `إرجاع إرسالية ${cn.consignmentNumber}`,
+        requestKeyPrefix: `DLV-RET-EXTRA:${consignmentId}`,
+        actor: {
+          userId: actor.userId,
+          branchId: Number(actor.branchId ?? cn.branchId),
+          role: actor.role,
+        },
+      });
+      for (const rId of extraReversedOnReturn.receiptIds) {
+        if (!pendingGoodsRefundReceiptIds.includes(rId)) {
+          // Only pending non-cash refund receipts (created when prelockedReturnShift didn't pay them in CASH)
+          // are surfaced alongside pendingGoodsRefundReceiptIds if their status is PENDING.
+          const [rec] = await tx
+            .select({ status: receipts.status })
+            .from(receipts)
+            .where(eq(receipts.id, rId))
+            .limit(1);
+          if (rec?.status === "PENDING") {
+            pendingGoodsRefundReceiptIds.push(rId);
+          }
+        }
+      }
     }
 
     // تدقيق ٦/٨ (ث٢) — **ردّ أمانة أجرة التوصيل** إن قُبضت في الاستقبال ولم تُصرف للمندوب:

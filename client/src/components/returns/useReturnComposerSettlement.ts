@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { D, moneyInput } from "@/lib/money";
+import { D, moneyInput, round2 } from "@/lib/money";
 import { computeReturnTotal } from "@/lib/returnTotal";
 import { refundDueAfterReturn } from "@shared/predicates/invoiceRemaining";
 import { isDeadInvoiceStatus } from "@shared/invoiceStatus";
@@ -11,6 +11,8 @@ export function useReturnComposerSettlement(
     | "withdrawControlPermission"
     | "withdrawLegacyPermission"
     | "qty"
+    | "selectedExtraIds"
+    | "lockedExtraAmountsById"
     | "manualAmount"
     | "railState"
     | "inv"
@@ -23,6 +25,8 @@ export function useReturnComposerSettlement(
     withdrawControlPermission,
     withdrawLegacyPermission,
     qty,
+    selectedExtraIds,
+    lockedExtraAmountsById,
     manualAmount,
     railState,
     inv,
@@ -31,10 +35,52 @@ export function useReturnComposerSettlement(
     approvingRequestId,
   } = ctx;
 
-  /** قيمة المرتجع — الصيغة في `lib/returnTotal` (مطابقةٌ لفرع الإرجاع الجزئيّ خادمياً، ومُختبَرة وحدها). */
-  const returnValue = useMemo(
+  const selectedExtraChargeLines = useMemo(
+    () =>
+      (inv?.extraCharges?.lines ?? [])
+        .filter((ch) => D(ch.remainingAmount).gt(0) && selectedExtraIds[ch.chargeId])
+        .map((ch) => {
+          const remD = D(ch.remainingAmount);
+          const lockedRaw = lockedExtraAmountsById?.[ch.chargeId];
+          const lockedD = lockedRaw != null ? D(lockedRaw) : null;
+          const effAmtD =
+            lockedD != null
+              ? round2(remD.lt(lockedD) ? remD : lockedD)
+              : remD;
+          const nonStoreD = remD
+            .minus(D(ch.storePaidRemaining))
+            .clamp(0, Infinity);
+          const effStorePaidD = round2(
+            effAmtD.minus(nonStoreD).clamp(0, Infinity),
+          );
+          return {
+            chargeId: ch.chargeId,
+            description: ch.description,
+            amount: effAmtD.toFixed(2),
+            storePaidRemaining: effStorePaidD.toFixed(2),
+          };
+        }),
+    [inv?.extraCharges?.lines, selectedExtraIds, lockedExtraAmountsById],
+  );
+
+  const goodsReturnValue = useMemo(
     () => (inv ? D(computeReturnTotal(inv.items, qty, inv)) : D(0)),
     [inv, qty],
+  );
+
+  const extraReturnValue = useMemo(
+    () =>
+      selectedExtraChargeLines.reduce(
+        (acc, ch) => acc.plus(D(ch.amount)),
+        D(0),
+      ),
+    [selectedExtraChargeLines],
+  );
+
+  /** قيمة المرتجع الكلية = الأصناف المختارة + الأجور الإضافية المختارة. */
+  const returnValue = useMemo(
+    () => round2(goodsReturnValue.plus(extraReturnValue)),
+    [goodsReturnValue, extraReturnValue],
   );
 
   /**
@@ -54,7 +100,17 @@ export function useReturnComposerSettlement(
 
   const usesTreasury = pickedRail === "TREASURY";
 
-  const options = inv?.refundOptions ?? [];
+  const hasRemainingGoodsItems = (inv?.items ?? []).some(
+    (it) => it.remaining > 0,
+  );
+  const hasSelectedExtraCharges =
+    selectedExtraChargeLines.length > 0 ||
+    (!hasRemainingGoodsItems && Boolean(inv?.extraCharges?.hasRemaining));
+
+  const options =
+    (hasSelectedExtraCharges
+      ? (inv?.combinedRefundOptions ?? inv?.refundOptions)
+      : (inv?.goodsRefundOptions ?? inv?.refundOptions)) ?? [];
 
   // الزبون العابر لا يملك ذمّةً معلّقة؛ نعرض فقط رافدي الردّ الفوريّ المعتمدين.
   const visibleRefundOptions = isWalkIn
@@ -78,35 +134,71 @@ export function useReturnComposerSettlement(
    * ما زال مديناً — نُعطي نقداً لمن يدين لنا. الافتراضيّ صار الأقلّ منهما.
    */
   const customerOwedBack = useMemo(() => {
-    return refundDueAfterReturn(
+    const goodsStorePaid = D(inv?.refundablePaidAmount ?? "0")
+      .minus(D(inv?.extraCharges?.storePaidRemaining ?? "0"))
+      .clamp(0, Infinity);
+    const goodsOwed = refundDueAfterReturn(
       {
         total: inv?.total,
-        // `paidAmount` بعد تسليم COD يشمل عهدةً ما زالت بيد المندوب؛ الردّ من المتجر
-        // لا يُحسب إلا من المقبوض الذي دخل المتجر فعلاً.
         paidAmount: isDeliveryReversal
-          ? inv?.refundablePaidAmount
+          ? goodsStorePaid.toFixed(2)
           : inv?.paidAmount,
         returnedTotal: inv?.returnedTotal,
       },
+      goodsReturnValue.toString(),
+    );
+    const extraOwed = selectedExtraChargeLines.reduce(
+      (acc, ch) => acc.plus(D(ch.storePaidRemaining)),
+      D(0),
+    );
+    const componentOwed = round2(goodsOwed.plus(extraOwed));
+    if (isWalkIn) {
+      return componentOwed;
+    }
+    const combinedOwed = refundDueAfterReturn(
+      {
+        total: inv?.combinedTotal ?? inv?.total,
+        paidAmount: isDeliveryReversal
+          ? inv?.refundablePaidAmount
+          : (inv?.combinedPaidAmount ?? inv?.paidAmount),
+        returnedTotal: inv?.combinedReturnedTotal ?? inv?.returnedTotal,
+      },
       returnValue.toString(),
     );
+    return combinedOwed.lt(componentOwed) ? round2(combinedOwed) : componentOwed;
   }, [
+    inv?.combinedTotal,
     inv?.total,
+    inv?.combinedReturnedTotal,
     inv?.returnedTotal,
+    inv?.combinedPaidAmount,
     inv?.paidAmount,
     inv?.refundablePaidAmount,
+    inv?.extraCharges?.storePaidRemaining,
+    isWalkIn,
     isDeliveryReversal,
     returnValue,
+    goodsReturnValue,
+    selectedExtraChargeLines,
   ]);
 
-  /** الوجه المقابل: ما يبقى على العميل بعد المرتجع (صفرٌ إن صار دائناً). */
+  /** الوجه المقابل: ما يبقى على العميل بعد المرتجع (صفر إن صار دائنا). */
   const customerStillOwes = useMemo(() => {
-    const netAfter = D(inv?.total ?? "0")
-      .minus(D(inv?.returnedTotal ?? "0"))
-      .minus(returnValue);
-    const owes = netAfter.minus(D(inv?.paidAmount ?? "0"));
+    const effTotal = D(inv?.combinedTotal ?? inv?.total ?? "0");
+    const effReturned = D(inv?.combinedReturnedTotal ?? inv?.returnedTotal ?? "0");
+    const effPaid = D(inv?.combinedPaidAmount ?? inv?.paidAmount ?? "0");
+    const netAfter = effTotal.minus(effReturned).minus(returnValue);
+    const owes = netAfter.minus(effPaid);
     return owes.gt(0) ? owes : D(0);
-  }, [inv?.total, inv?.returnedTotal, inv?.paidAmount, returnValue]);
+  }, [
+    inv?.combinedTotal,
+    inv?.total,
+    inv?.combinedReturnedTotal,
+    inv?.returnedTotal,
+    inv?.combinedPaidAmount,
+    inv?.paidAmount,
+    returnValue,
+  ]);
 
   /**
    * المبلغ المقترح للجميع هو الأقل من المستحق الفعلي ووعاء المقبوض. أمّا العابر فلا يحرره
@@ -141,7 +233,9 @@ export function useReturnComposerSettlement(
   /** الكمّيات غير قابلة للتعديل في وضع الاعتماد: الخادم ينفّذ بنود الطلب لا إدخال المدير. */
   const qtyLocked = !!approvingRequestId;
 
-  const isLocked = isDeadInvoiceStatus(inv?.status);
+  const isLocked =
+    isDeadInvoiceStatus(inv?.status) &&
+    !(inv?.status === "RETURNED" && Boolean(inv?.extraCharges?.hasRemaining));
 
   /** الطلب المعلّق على هذه الفاتورة (الحوكميّ أو القديم) — الخادم مصدرُه، لا اشتقاقٌ في الشاشة. */
   const pending = inv?.pendingRequest ?? null;
@@ -170,6 +264,10 @@ export function useReturnComposerSettlement(
     hasIncompleteRefund,
     overCap,
     selectedLines,
+    selectedExtraChargeLines,
+    hasSelectedExtraCharges,
+    goodsReturnValue,
+    extraReturnValue,
     qtyLocked,
     isLocked,
     pending,

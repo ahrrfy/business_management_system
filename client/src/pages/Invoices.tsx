@@ -690,7 +690,8 @@ export default function Invoices() {
         cell: (c) => {
           const r = c.row.original;
           const { settled } = resolveInvoiceListPayState(r);
-          const returnable = r.status !== "CANCELLED" && r.status !== "RETURNED" && r.status !== "SUPERSEDED" && r.sourceType !== "WORKORDER";
+          const hasRemainingExtra = Boolean((r as { hasRemainingExtraCharges?: boolean }).hasRemainingExtraCharges);
+          const returnable = r.status !== "CANCELLED" && (r.status !== "RETURNED" || hasRemainingExtra) && r.status !== "SUPERSEDED" && r.sourceType !== "WORKORDER";
           return (
             <RowActions
               mode="auto"

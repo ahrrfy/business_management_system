@@ -29,6 +29,29 @@ export type SalesControlFactsType =
 const asRecord = (value: unknown): Record<string, unknown> =>
   value && typeof value === "object" ? (value as Record<string, unknown>) : {};
 
+const METHOD_AR: Record<string, string> = {
+  CASH: "نقدي",
+  CARD: "بطاقة",
+  MIXED: "مختلط (حسب وسائل القبض الأصلية)",
+  TRANSFER: "تحويل",
+  WALLET: "محفظة",
+  CHECK: "صك",
+};
+
+function methodLabelAr(raw: unknown, fallback = "غير محددة"): string {
+  const key = String(raw ?? "").trim().toUpperCase();
+  if (!key) return fallback;
+  return METHOD_AR[key] ?? String(raw);
+}
+
+function formatCashSourceFact(bucket: unknown, shiftId: unknown): string | null {
+  if (bucket === "TREASURY") return "خزينة الفرع (الخزينة الإدارية)";
+  const sid = Number(shiftId);
+  if (Number.isInteger(sid) && sid > 0) return `درج وردية #${sid}`;
+  if (bucket === "DRAWER") return "درج وردية مفتوحة";
+  return null;
+}
+
 /**
  * مصيرُ البضاعة له **مصدران**: `restock` للعميل المسجَّل، و`resolution.disposition` للزبون
  * العابر (الشاشةُ لا ترسل `restock` له إطلاقاً). فحصُ `restock === false` وحده كان يُقيَّم
@@ -67,21 +90,26 @@ export function salesControlFacts(
       value: p.dueDate == null ? "إزالة تاريخ الاستحقاق" : String(p.dueDate),
     }];
   }
+
   if (type === "SALES_CANCEL") {
     // مرجع الجهاز يخصّ CARD وحدها — عرضه لِـCASH/TRANSFER/CHECK/WALLET يوهم المُعتمِد بمرجعٍ
     // مطلوب لا تفرضه الخدمة، فتبدو موافقاتٌ سليمة ناقصةً (مراجعة Codex P2 على PR #997).
     const refunds = Array.isArray(p.refunds) ? p.refunds : [];
     const cardLeg = refunds.map(asRecord).find((r) => r.method === "CARD");
     const facts: SalesControlFact[] = [
-      { label: "جهة الاسترداد", value: String(p.refundPaymentMethod ?? "غير محددة") },
+      { label: "طريقة الاسترداد", value: methodLabelAr(p.refundPaymentMethod) },
     ];
+    const proposedCashSrc = formatCashSourceFact(p.refundCashBucket, p.refundShiftId);
+    if (proposedCashSrc) {
+      facts.push({ label: "مصدر الصرف المقترح", value: proposedCashSrc });
+    }
     if (refunds.length > 0) {
       facts.push({
         label: "تفصيل الاسترداد",
         value: refunds
           .map((r) => {
             const leg = asRecord(r);
-            return `${String(leg.method ?? "")}: ${formatMoney(String(leg.amount ?? "0"))}`;
+            return `${methodLabelAr(leg.method, "")}: ${formatMoney(String(leg.amount ?? "0"))}`;
           })
           .join(" + "),
       });
@@ -104,20 +132,31 @@ export function salesControlFacts(
       : p.resolution && typeof p.resolution === "object"
         ? asRecord(p.resolution)
         : null;
+    const extraChargeLines = Array.isArray(p.extraChargeLines) ? p.extraChargeLines : [];
     const quantity = lines.reduce((sum: number, line: unknown) => {
       const l = asRecord(line);
       return sum + (Number(l.baseQuantity) || 0);
     }, 0);
-    return [
+    const proposedReturnSrc = formatCashSourceFact(refund?.cashBucket, refund?.shiftId);
+    const out: SalesControlFact[] = [
       { label: "بنود الإرجاع", value: String(lines.length) },
       { label: "الكمية بالوحدة الأساس", value: String(quantity) },
+    ];
+    if (extraChargeLines.length > 0) {
+      out.push({ label: "بنود الأجور الإضافية", value: String(extraChargeLines.length) });
+    }
+    out.push(
       { label: "مصير البضاعة", value: DISPOSITION_LABEL[deriveDisposition(payload)] },
       {
         label: "مبلغ الرد",
         value: refund?.amount == null ? "لا يوجد رد فوري" : `${formatMoney(String(refund.amount))} د.ع`,
       },
-      { label: "طريقة الرد", value: String(refund?.method ?? "—") },
-    ];
+      { label: "طريقة الرد", value: refund?.method ? methodLabelAr(refund.method, "—") : "—" },
+    );
+    if (proposedReturnSrc) {
+      out.push({ label: "مصدر الصرف المقترح", value: proposedReturnSrc });
+    }
+    return out;
   }
 
   const payment = p.additionalPayment && typeof p.additionalPayment === "object"

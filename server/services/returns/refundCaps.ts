@@ -222,7 +222,8 @@ export async function loadRefundCaps(
         AND NOT EXISTS (
           SELECT 1 FROM accountingEntries ae
           WHERE ae.receiptId = ${receipts.id} AND ae.entryType = 'DELIVERY_FEE_HELD'
-        )${excludeChargeReceiptsClause}${lockClause}
+        )
+        AND COALESCE(${receipts.referenceNumber}, '') NOT LIKE 'DLV-EXTRA-REFUND-%'${excludeChargeReceiptsClause}${lockClause}
     `),
   );
 
@@ -233,18 +234,34 @@ export async function loadRefundCaps(
     ? rowsOf(
         await exec.execute(sql`
           SELECT ${receipts.paymentMethod} AS rail,
-                 ${receipts.direction} AS direction,
+                 CASE WHEN fcp.kind = 'REFUND' THEN 'OUT' ELSE ${receipts.direction} END AS direction,
                  ${receipts.shiftId} AS shiftId,
                  CAST(COALESCE(SUM(fcp.amount), 0) AS CHAR) AS amount
           FROM ${fulfillmentChargePayments} fcp
           JOIN ${fulfillmentCharges} fc ON fc.id = fcp.chargeId
-          JOIN ${receipts} ON ${receipts.id} = fcp.receiptId
-          WHERE fc.invoiceId = ${invoiceId}
-            AND fcp.kind IN ('COLLECTION', 'REFUND')
+          LEFT JOIN ${fulfillmentChargePayments} orig ON orig.id = fcp.originalPaymentId
+          JOIN ${receipts} ON ${receipts.id} = COALESCE(fcp.receiptId, orig.receiptId)
+          WHERE COALESCE(fc.invoiceId, ${receipts.invoiceId}) = ${invoiceId}
+            AND (
+              fcp.kind = 'COLLECTION'
+              OR (
+                fcp.kind = 'REFUND'
+                AND (
+                  fcp.receiptId IS NOT NULL
+                  OR orig.kind IN ('COLLECTION', 'COURIER_REMITTANCE')
+                )
+              )
+            )
             AND ${receipts.status} IN ('COMPLETED', 'REVERSED')
             AND ${receipts.approvalStatus} = 'APPROVED'
-            AND (${receipts.invoiceId} IS NULL OR ${receipts.invoiceId} <> ${invoiceId})
-          GROUP BY ${receipts.paymentMethod}, ${receipts.direction}, ${receipts.shiftId}
+            AND (
+              fcp.receiptId IS NULL
+              OR ${receipts.invoiceId} IS NULL
+              OR ${receipts.invoiceId} <> ${invoiceId}
+            )
+          GROUP BY ${receipts.paymentMethod},
+                   CASE WHEN fcp.kind = 'REFUND' THEN 'OUT' ELSE ${receipts.direction} END,
+                   ${receipts.shiftId}
         `),
       )
     : [];
@@ -464,7 +481,8 @@ export async function loadRefundCapsByInvoiceIds(
         AND NOT EXISTS (
           SELECT 1 FROM accountingEntries ae
           WHERE ae.receiptId = ${receipts.id} AND ae.entryType = 'DELIVERY_FEE_HELD'
-        )${excludeChargeReceiptsClause}
+        )
+        AND COALESCE(${receipts.referenceNumber}, '') NOT LIKE 'DLV-EXTRA-REFUND-%'${excludeChargeReceiptsClause}
       GROUP BY ${receipts.invoiceId}, ${receipts.paymentMethod}, ${receipts.direction}, ${receipts.shiftId}
       UNION ALL
       ${customerReceiptAllocationRowsSql(invoiceIds)}
@@ -538,20 +556,37 @@ export async function loadRefundCapsByInvoiceIds(
     ...(opts.includeExtraCharges
       ? [
           exec.execute(sql`
-            SELECT fc.invoiceId AS invoiceId,
+            SELECT COALESCE(fc.invoiceId, ${receipts.invoiceId}) AS invoiceId,
                    ${receipts.paymentMethod} AS rail,
-                   ${receipts.direction} AS direction,
+                   CASE WHEN fcp.kind = 'REFUND' THEN 'OUT' ELSE ${receipts.direction} END AS direction,
                    ${receipts.shiftId} AS shiftId,
                    CAST(COALESCE(SUM(fcp.amount), 0) AS CHAR) AS amount
             FROM ${fulfillmentChargePayments} fcp
             JOIN ${fulfillmentCharges} fc ON fc.id = fcp.chargeId
-            JOIN ${receipts} ON ${receipts.id} = fcp.receiptId
-            WHERE fc.invoiceId IN (${idList})
-              AND fcp.kind IN ('COLLECTION', 'REFUND')
+            LEFT JOIN ${fulfillmentChargePayments} orig ON orig.id = fcp.originalPaymentId
+            JOIN ${receipts} ON ${receipts.id} = COALESCE(fcp.receiptId, orig.receiptId)
+            WHERE COALESCE(fc.invoiceId, ${receipts.invoiceId}) IN (${idList})
+              AND (
+                fcp.kind = 'COLLECTION'
+                OR (
+                  fcp.kind = 'REFUND'
+                  AND (
+                    fcp.receiptId IS NOT NULL
+                    OR orig.kind IN ('COLLECTION', 'COURIER_REMITTANCE')
+                  )
+                )
+              )
               AND ${receipts.status} IN ('COMPLETED', 'REVERSED')
               AND ${receipts.approvalStatus} = 'APPROVED'
-              AND (${receipts.invoiceId} IS NULL OR ${receipts.invoiceId} <> fc.invoiceId)
-            GROUP BY fc.invoiceId, ${receipts.paymentMethod}, ${receipts.direction}, ${receipts.shiftId}
+              AND (
+                fcp.receiptId IS NULL
+                OR ${receipts.invoiceId} IS NULL
+                OR ${receipts.invoiceId} <> COALESCE(fc.invoiceId, ${receipts.invoiceId})
+              )
+            GROUP BY COALESCE(fc.invoiceId, ${receipts.invoiceId}),
+                     ${receipts.paymentMethod},
+                     CASE WHEN fcp.kind = 'REFUND' THEN 'OUT' ELSE ${receipts.direction} END,
+                     ${receipts.shiftId}
           `),
         ]
       : [
