@@ -73,7 +73,7 @@ export function triggerReceptionShippingLabel(
     barcodeValue: validRef || null,
     customerName: cName || null,
     customerPhone: cPhone || null,
-    governorate: null,
+    governorate: (deliveryDeparture as { governorate?: string | null } | null)?.governorate ?? null,
     addressText: deliveryDeparture?.deliveryAddress ?? null,
     deliveryPartyName: deliveryDeparture?.courierName ?? null,
     total: t,

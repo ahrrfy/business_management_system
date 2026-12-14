@@ -12,7 +12,12 @@ import { REALTIME_EVENT_TYPES, type HeldOrderUpdatedPayload } from "@shared/real
 import { notify } from "@/lib/notify";
 import { confirm } from "@/lib/confirm";
 import { fmtDateTime } from "@/lib/date";
-import { fmt, formatQuantity } from "@/lib/money";
+import { D, fmt, formatQuantity, round2 } from "@/lib/money";
+import { getDeviceCode } from "@/lib/offline/outbox";
+import { PaymentReferenceField } from "@/components/pos/PaymentReferenceField";
+import { SplitTenderButton } from "@/components/payments/SplitTenderButton";
+import { useSplitTender } from "@/components/payments/useSplitTender";
+import { summarizeTenderLegs } from "@shared/tenderBreakdown";
 import { exportRows } from "@/lib/export";
 import { fetchAllPaged } from "@/lib/fetchAllRows";
 import { moduleAccessAllowed, type PermissionMap, type RoleKey } from "@shared/permissions";
@@ -59,7 +64,7 @@ const RESERVATION_MANAGER_ROLES = ["manager"] as const;
 
 type ReservationStatus = "ACTIVE" | "PARTIALLY_FULFILLED" | "FULFILLED" | "EXPIRED" | "CANCELLED" | "RELEASED";
 type Channel = "PHONE" | "WALK_IN" | "WHATSAPP" | "STORE";
-type CheckoutMethod = "CASH" | "CARD" | "TRANSFER";
+type CheckoutMethod = "CASH" | "CARD";
 type SortKey = "EXPIRY" | "NEWEST";
 type ReservationRow = RouterOutputs["reservations"]["list"]["rows"][number];
 type ReservationDetail = RouterOutputs["reservations"]["get"];
@@ -133,6 +138,7 @@ export default function ReservationsHub({ embedded = false, fixedBranchId, curre
   const [convertAmount, setConvertAmount] = useState("");
   const [convertMethod, setConvertMethod] = useState<CheckoutMethod>("CASH");
   const [convertReference, setConvertReference] = useState("");
+  const [convertExternalAttempt, setConvertExternalAttempt] = useState<{ attemptId: number | null; requestId: string; deviceId: string; fingerprint: string; confirmed: boolean } | null>(null);
   const [convertAvailabilitySnapshot, setConvertAvailabilitySnapshot] = useState<ReservationAvailabilitySnapshot | null>(null);
   const [convertAvailabilityWarning, setConvertAvailabilityWarning] = useState<string | null>(null);
   const [isConversionBusy, setIsConversionBusy] = useState(false);
@@ -143,15 +149,30 @@ export default function ReservationsHub({ embedded = false, fixedBranchId, curre
   const [extendTarget, setExtendTarget] = useState<ReservationRow | null>(null);
   const [extendHours, setExtendHours] = useState("24");
 
+  const initiateExternal = trpc.sales.initiateExternalPayment.useMutation();
+  const confirmExternal = trpc.sales.confirmExternalPayment.useMutation();
+  const convertBranchId = convertTarget?.branchId ?? effectiveBranch ?? null;
+  const splitTender = useSplitTender({
+    branchId: convertBranchId,
+    ownerId: me.data?.id,
+    sessionKey: convertTarget ? `res-convert:${convertTarget.id}` : "res-convert:idle",
+    channel: "SALES_COLLECTION",
+    canConfirm: true,
+    disabled: !convertTarget || !convertBranchId,
+  });
+
   const closeConversionDialog = useCallback(() => {
     activeConvertTargetIdRef.current = null;
     setIsConversionBusy(false);
     setConvertTarget(null);
     setConvertAmount("");
     setConvertReference("");
+    setConvertExternalAttempt(null);
+    splitTender.reset();
     setConvertAvailabilitySnapshot(null);
     setConvertAvailabilityWarning(null);
     setConversionPricing(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // أي تغيير فلتر يعيد الترقيم لأول صفحة (وإلا صفحة خارج النطاق ⇒ قائمة فارغة مضللة).
@@ -250,6 +271,7 @@ export default function ReservationsHub({ embedded = false, fixedBranchId, curre
     onSuccess: (r) => {
       notify.ok(r.idempotentReplay ? `استُردت الفاتورة ${r.invoiceNumber}` : `أُنشئت الفاتورة ${r.invoiceNumber}`);
       if (r.idempotentReplay) setDetailId(r.reservationId);
+      splitTender.reset(true);
       closeConversionDialog();
       utils.reservations.list.invalidate();
     },
@@ -274,32 +296,88 @@ export default function ReservationsHub({ embedded = false, fixedBranchId, curre
     setConvertAmount("");
     setConvertMethod("CASH");
     setConvertReference("");
+    setConvertExternalAttempt(null);
+    splitTender.reset();
     setConvertAvailabilitySnapshot(null);
     setConvertAvailabilityWarning(null);
     setConversionPricing(null);
   }
+  const convertSplitDueStr = round2(D(conversionPricing?.total ?? convertDetail.data?.total ?? convertAmount ?? "0")).toFixed(2);
+  const normalizedConvertAmt = round2(D(convertAmount.trim() || "0")).toFixed(2);
+  const convertExtFingerprint = `SALES_COLLECTION|${convertBranchId}|${convertMethod}|${normalizedConvertAmt}|${convertReference.trim()}`;
+  const convertExtConfirmed =
+    splitTender.active ||
+    convertMethod === "CASH" ||
+    !D(convertAmount.trim() || "0").gt(0) ||
+    (convertExternalAttempt?.confirmed === true && convertExternalAttempt.fingerprint === convertExtFingerprint);
+
+  async function confirmReservationExternalPayment() {
+    const ref = convertReference.trim();
+    if (!ref) { notify.err("أدخل رقم عملية البطاقة أولاً"); return; }
+    if (!D(convertAmount.trim() || "0").gt(0)) { notify.err("أدخل مبلغ الدفعة قبل تأكيد البطاقة"); return; }
+    if (!convertBranchId) { notify.err("اختر الفرع أولاً"); return; }
+    try {
+      const prior = convertExternalAttempt?.fingerprint === convertExtFingerprint ? convertExternalAttempt : null;
+      const deviceId = prior?.deviceId ?? (await getDeviceCode());
+      const requestId = prior?.requestId ?? crypto.randomUUID();
+      let attemptId = prior?.attemptId ?? null;
+      if (attemptId == null) {
+        setConvertExternalAttempt({ attemptId: null, requestId, deviceId, fingerprint: convertExtFingerprint, confirmed: false });
+        const init = await initiateExternal.mutateAsync({ branchId: convertBranchId, channel: "SALES_COLLECTION", method: "CARD", amount: normalizedConvertAmt, reference: ref, requestId, deviceId });
+        attemptId = init.attemptId;
+        setConvertExternalAttempt({ attemptId, requestId, deviceId, fingerprint: convertExtFingerprint, confirmed: false });
+      }
+      await confirmExternal.mutateAsync({ branchId: convertBranchId, channel: "SALES_COLLECTION", attemptId, deviceId });
+      setConvertExternalAttempt({ attemptId, requestId, deviceId, fingerprint: convertExtFingerprint, confirmed: true });
+      notify.ok("تأكّد دفع البطاقة", `ثُبّت المرجع ${ref}`);
+    } catch (e) {
+      notify.err(e, "تعذّر تأكيد عملية البطاقة");
+    }
+  }
+
   async function submitConversion() {
     if (!convertTarget) return;
-    if (!isPosPaymentMethodEnabled(convertMethod)) {
+    if (!splitTender.active && !isPosPaymentMethodEnabled(convertMethod)) {
       notify.err(posPaymentRejectionMessage(convertMethod));
       return;
     }
-    const amount = convertAmount.trim();
-    if (amount && (!Number.isFinite(Number(amount)) || Number(amount) <= 0)) {
-      notify.err("أدخل مبلغاً صحيحاً أكبر من صفر، أو اتركه فارغاً للبيع الآجل");
+    const splitRes = splitTender.active ? splitTender.appliedPayments(convertSplitDueStr) : null;
+    if (splitTender.active && (!splitRes || !D(splitRes.appliedAmount).gt(0))) {
+      notify.err(splitTender.problem(convertSplitDueStr) ?? "أكمل تأكيد الدفعات المقسّمة أولاً");
       return;
     }
-    if (amount && convertMethod !== "CASH" && !convertReference.trim()) {
-      notify.err(convertMethod === "CARD" ? "رقم عملية البطاقة مطلوب" : "رقم مرجع التحويل مطلوب");
-      return;
+    const rawTrimmed = convertAmount.trim();
+    let parsedAmt = D(0);
+    if (!splitTender.active && rawTrimmed) {
+      try { parsedAmt = round2(D(rawTrimmed)); } catch { parsedAmt = D(-1); }
+      if (!parsedAmt.isFinite() || parsedAmt.lte(0)) {
+        notify.err("أدخل مبلغاً صحيحاً أكبر من صفر، أو اتركه فارغاً للبيع الآجل");
+        return;
+      }
+    }
+    const amount = splitRes ? splitRes.appliedAmount : (parsedAmt.gt(0) ? parsedAmt.toFixed(2) : "");
+    if (!splitTender.active && amount && convertMethod !== "CASH") {
+      if (!convertReference.trim()) { notify.err("رقم عملية البطاقة مطلوب"); return; }
+      if (!convertExtConfirmed || !convertExternalAttempt?.attemptId) { notify.err("أكّد عملية البطاقة على الجهاز أولاً"); return; }
     }
     if (!amount && !convertTarget.customerId) {
       notify.err("لا يمكن البيع الآجل لحجز بلا عميل مسجل؛ أدخل دفعة أو اربط الحجز بعميل");
       return;
     }
-    const payment = amount
-      ? { amount, method: convertMethod, reference: convertMethod === "CASH" ? null : convertReference.trim() }
-      : null;
+    const payments = splitRes
+      ? splitRes.legs
+      : amount
+        ? [{
+            amount,
+            method: convertMethod,
+            ...(convertMethod === "CASH" ? {} : { reference: convertReference.trim(), externalPaymentAttemptId: convertExternalAttempt?.attemptId ?? undefined, externalPaymentDeviceId: convertExternalAttempt?.deviceId }),
+          }]
+        : undefined;
+    const payment = splitRes
+      ? (splitRes.singleLeg ? { amount: splitRes.singleLeg.amount, method: splitRes.singleLeg.method, reference: splitRes.singleLeg.reference ?? null, ...(splitRes.singleLeg.method === "CARD" ? { externalPaymentAttemptId: splitRes.singleLeg.externalPaymentAttemptId, externalPaymentDeviceId: splitRes.singleLeg.externalPaymentDeviceId } : {}) } : { amount: splitRes.appliedAmount, method: "CASH" as const, reference: null })
+      : amount
+        ? { amount, method: convertMethod, reference: convertMethod === "CASH" ? null : convertReference.trim(), ...(convertMethod === "CARD" ? { externalPaymentAttemptId: convertExternalAttempt?.attemptId ?? undefined, externalPaymentDeviceId: convertExternalAttempt?.deviceId } : {}) }
+        : null;
 
     const targetId = Number(convertTarget.id);
     setIsConversionBusy(true);
@@ -341,7 +419,10 @@ export default function ReservationsHub({ embedded = false, fixedBranchId, curre
         return;
       }
       const pricing = await utils.reservations.previewConversion.fetch({
-        reservationId: targetId, shiftId: currentShiftId, payment,
+        reservationId: targetId,
+        shiftId: currentShiftId,
+        payment,
+        ...(payments ? { payments } : {}),
       }, { staleTime: 0 });
       if (activeConvertTargetIdRef.current !== targetId) return;
       setConversionPricing(pricing);
@@ -359,11 +440,10 @@ export default function ReservationsHub({ embedded = false, fixedBranchId, curre
       convert.mutate({
         reservationId: targetId,
         pricingConfirmation: { fingerprint: pricing.fingerprint, total: pricing.total },
-        // المضيف الذي يعرف ورديته يمرّر رقماً أو null صريحاً؛ غياب الخاصية يبقي التدفق المستقل
-        // (ومن ضمنه PointOfSale المضمّن) على محلّل وردية RETAIL الخادمي.
         shiftId: currentShiftId,
         payment,
-      });
+        ...(payments ? { payments } : {}),
+      } as Parameters<typeof convert.mutate>[0]);
     } catch {
       if (activeConvertTargetIdRef.current !== targetId) return;
       setIsConversionBusy(false);
@@ -750,24 +830,27 @@ export default function ReservationsHub({ embedded = false, fixedBranchId, curre
               <Label htmlFor="reservation-payment-amount">المبلغ المدفوع الآن (د.ع)</Label>
               <MoneyInput
                 id="reservation-payment-amount"
-                value={convertAmount}
-                onChange={setConvertAmount}
-                disabled={isConversionBusy || convert.isPending}
+                value={splitTender.active ? splitTender.tendered : convertAmount}
+                onChange={(v) => { setConvertAmount(v); setConvertExternalAttempt(null); }}
+                disabled={isConversionBusy || convert.isPending || splitTender.active}
                 decimals={0}
                 placeholder="اتركه فارغاً للبيع الآجل"
                 ariaLabel="المبلغ المدفوع عند تحويل الحجز"
               />
-              <p className="text-[11px] text-muted-foreground">النقد يُضاف إلى مبلغ الدرج. البطاقة والتحويل يُسجّلان منفصلين.</p>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <SplitTenderButton draft={splitTender} due={convertSplitDueStr} disabled={isConversionBusy || convert.isPending || !D(convertSplitDueStr).gt(0)} />
+                {splitTender.active && <span className="text-xs font-bold text-primary">{summarizeTenderLegs(splitTender.parts).compactSummaryAr}</span>}
+              </div>
+              <p className="text-[11px] text-muted-foreground">النقد يُضاف إلى مبلغ الدرج. البطاقة تُسجّل منفصلة بإثبات الجهاز.</p>
             </div>
 
-            {convertAmount.trim() && Number(convertAmount) > 0 ? (
+            {!splitTender.active && convertAmount.trim() && D(convertAmount.trim() || "0").gt(0) ? (
               <div className="space-y-2">
                 <Label>طريقة الدفع</Label>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 gap-2">
                   {([
                     { value: "CASH", label: "نقدي", Icon: Banknote },
                     { value: "CARD", label: "بطاقة", Icon: CreditCard },
-                    { value: "TRANSFER", label: "تحويل", Icon: ArrowLeftRight },
                   ] as const).map(({ value, label, Icon }) => (
                     <button
                       key={value}
@@ -779,6 +862,7 @@ export default function ReservationsHub({ embedded = false, fixedBranchId, curre
                         if (!isPosPaymentMethodEnabled(value)) return;
                         setConvertMethod(value);
                         setConvertReference("");
+                        setConvertExternalAttempt(null);
                       }}
                       className={cn(
                         "flex h-14 flex-col items-center justify-center gap-1 rounded-lg border-2 text-xs font-extrabold transition-colors disabled:cursor-not-allowed disabled:opacity-50",
@@ -792,20 +876,17 @@ export default function ReservationsHub({ embedded = false, fixedBranchId, curre
               </div>
             ) : null}
 
-            {convertAmount.trim() && Number(convertAmount) > 0 && convertMethod !== "CASH" ? (
-              <div className="space-y-1.5">
-                <Label htmlFor="reservation-payment-reference">
-                  {convertMethod === "CARD" ? "رقم عملية البطاقة" : "رقم مرجع التحويل"} <span className="text-destructive">*</span>
-                </Label>
-                <Input
-                  id="reservation-payment-reference"
+            {!splitTender.active && convertAmount.trim() && D(convertAmount.trim() || "0").gt(0) && convertMethod !== "CASH" ? (
+              <div className="rounded-md border bg-card p-2.5">
+                <PaymentReferenceField
                   value={convertReference}
-                  onChange={(e) => setConvertReference(e.target.value)}
-                  disabled={isConversionBusy || convert.isPending}
-                  maxLength={100}
-                  autoComplete="off"
-                  placeholder="أدخل الرقم الظاهر في الإيصال أو تطبيق البنك"
-                  dir="ltr"
+                  onChange={(v) => { setConvertReference(v); setConvertExternalAttempt(null); }}
+                  method={convertMethod}
+                  confirmed={convertExtConfirmed}
+                  confirming={initiateExternal.isPending || confirmExternal.isPending}
+                  onConfirm={() => void confirmReservationExternalPayment()}
+                  inputId="reservation-payment-reference"
+                  colors={{ border: "var(--border)", muted: "var(--muted)", mutedFg: "var(--muted-foreground)", fg: "var(--foreground)", amber: "var(--sem-warn)", success: "var(--sem-pos)" }}
                 />
               </div>
             ) : null}

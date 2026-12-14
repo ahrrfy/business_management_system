@@ -16,8 +16,9 @@ import { linkConversationToWorkOrderTx } from "../conversationService";
 import { TRPCError } from "@trpc/server";
 import Decimal from "decimal.js";
 import { z } from "zod";
-import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import {
+  customers,
   invoices,
   orderPayments,
   productUnits,
@@ -51,7 +52,6 @@ import { assertReceptionLinesEligibleTx, decodeDraftNotes } from "./draft";
 async function stampDerivedPaymentMethods(
   tx: Tx,
   appliedPayments: Array<{ paymentId: number; appliedKind: "INVOICE" | "WORKORDER"; appliedId: number }>,
-  includeNewReceipts = false,
 ) {
   const invoiceTargets = appliedPayments.filter((p) => p.appliedKind === "INVOICE");
   if (!invoiceTargets.length) return;
@@ -68,15 +68,37 @@ async function stampDerivedPaymentMethods(
     foldedByInvoice.set(p.appliedId, mixedAwarePaymentMethod(foldedByInvoice.get(p.appliedId), method));
   }
   for (const [invoiceId, method] of Array.from(foldedByInvoice.entries())) {
-    if (includeNewReceipts) {
-      const [current] = await tx.select({ method: invoices.paymentMethod }).from(invoices).where(eq(invoices.id, invoiceId));
-      await tx.update(invoices).set({ paymentMethod: mixedAwarePaymentMethod(current?.method, method) }).where(eq(invoices.id, invoiceId));
-      continue;
-    }
+    const [current] = await tx
+      .select({ method: invoices.paymentMethod })
+      .from(invoices)
+      .where(eq(invoices.id, invoiceId));
     await tx
       .update(invoices)
-      .set({ paymentMethod: method as never })
-      .where(and(eq(invoices.id, invoiceId), isNull(invoices.paymentMethod)));
+      .set({ paymentMethod: mixedAwarePaymentMethod(current?.method, method) })
+      .where(eq(invoices.id, invoiceId));
+  }
+}
+
+async function assertWorkOrderCustomerReadyTx(tx: Tx, customerId: number) {
+  const customer = (
+    await tx
+      .select({
+        id: customers.id,
+        isActive: customers.isActive,
+      })
+      .from(customers)
+      .where(eq(customers.id, customerId))
+      .limit(1)
+  )[0];
+  if (!customer || !customer.isActive) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "العميل غير موجود أو معطّل",
+        why: "أمر الشغل المخصّص يشترط ربطه بعميل نشط مسجّل للتواصل والتسليم",
+        doThis: "فعّل سجل العميل أو اختر عميلاً نشطاً ثم أعد تثبيت الطلب",
+      }),
+    });
   }
 }
 
@@ -696,6 +718,9 @@ export async function commitDraft(input: CommitDraftInput, actor: Actor & { role
         });
       }
     }
+    if (draft.customerId != null && lines.some((l) => l.lineKind === "CUSTOM")) {
+      await assertWorkOrderCustomerReadyTx(tx, Number(draft.customerId));
+    }
     // بضاعة/طباعة تُدفع كاملةً عند التثبيت: يلزم قبضٌ الآن **إلا إذا** غطّاها المحتجز سلفاً.
     const hasDirect = lines.some((l) => l.lineKind !== "CUSTOM");
     const directTotal = round2(
@@ -773,7 +798,7 @@ export async function commitDraft(input: CommitDraftInput, actor: Actor & { role
     // يبني لها دفعةً (المال قُبض سابقاً وله إيصاله — I5) فتُختَم NULL. لكنّها **ليست آجلة**:
     // قُبضت فعلاً بطريقة العربون. نشتقّها الآن من طرق القبضات المطبَّقة عليها — بعد
     // allocateAtCommit حيث تُعرف الحصص — بنفس طيّ `mixedAwarePaymentMethod` (تعدّد ⇒ MIXED).
-    await stampDerivedPaymentMethods(tx, appliedPayments, input.payments !== undefined);
+    await stampDerivedPaymentMethods(tx, appliedPayments);
 
     // ربط المحادثة بأمر الشغل **داخل معاملة التثبيت** (١٩/٨): إمّا (أمر شغل +
     // محادثةٌ مربوطة) وإمّا لا شيء — لا ظنٌّ لاحق يسقط إن انقطعت الشبكة.

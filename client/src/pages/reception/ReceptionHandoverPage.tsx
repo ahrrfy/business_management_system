@@ -33,6 +33,9 @@ import { resolveOrderLookupBarcode } from "@/lib/scanRouter";
 import { PaymentReferenceField } from "@/components/pos/PaymentReferenceField";
 import { getDeviceCode } from "@/lib/offline/outbox";
 import { isPosPaymentMethodEnabled, posPaymentRejectionMessage } from "@shared/posPaymentPolicy";
+import { summarizeTenderLegs, type TenderBreakdownLeg } from "@shared/tenderBreakdown";
+import { SplitTenderButton } from "@/components/payments/SplitTenderButton";
+import { useSplitTender } from "@/components/payments/useSplitTender";
 import { paymentMethodLabel } from "@/lib/paymentMethod";
 import { cn } from "@/lib/utils";
 import { ManagerApprovalDialog } from "@/components/reception/ManagerApprovalDialog";
@@ -55,8 +58,6 @@ import { isPartialDispatchRejection } from "@shared/partialDispatch";
 const PAYMENT_METHODS = [
   { v: "CASH", label: "نقدي", icon: Banknote },
   { v: "CARD", label: "بطاقة", icon: CreditCard },
-  { v: "TRANSFER", label: "تحويل", icon: ArrowLeftRight },
-  { v: "WALLET", label: "محفظة", icon: Wallet },
 ] as const;
 type ReceptionHandoverMethod = (typeof PAYMENT_METHODS)[number]["v"];
 
@@ -153,20 +154,8 @@ export default function ReceptionHandoverPage() {
     { workOrderId: scanned?.kind === "workOrder" ? scanned.id : 0 },
     { enabled: Boolean(scanned?.kind === "workOrder" && scanned.hasDelivery && !scanned.alreadyCompleted && !scanned.nonReadyStatus), staleTime: 0 },
   );
-  const deliverPrintRef = useRef<{
-    win: Window | null;
-    order: ScannedOrder;
-    amountPaid: string;
-    method: string;
-    reference: string | null;
-  } | null>(null);
-  const collectPrintRef = useRef<{
-    win: Window | null;
-    order: ScannedOrder;
-    amountPaid: string;
-    method: string;
-    reference: string | null;
-  } | null>(null);
+  const deliverPrintRef = useRef<{ win: Window | null; order: ScannedOrder; amountPaid: string; method: string; reference: string | null; payments?: TenderBreakdownLeg[] } | null>(null);
+  const collectPrintRef = useRef<{ win: Window | null; order: ScannedOrder; amountPaid: string; method: string; reference: string | null; payments?: TenderBreakdownLeg[] } | null>(null);
   // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
   const shiftQ = trpc.shifts.current.useQuery(
     { branchId: branchId!, shiftType: "RECEPTION" },
@@ -176,12 +165,9 @@ export default function ReceptionHandoverPage() {
 
   const initiateExternal = trpc.reception.initiateExternalPayment.useMutation();
   const confirmExternal = trpc.reception.confirmExternalPayment.useMutation();
-
-  const resetPaymentFields = useCallback(() => {
-    setMethod("CASH");
-    setReference("");
-    setExternalAttempt(null);
-  }, []);
+  const effectiveBranchForSplit = shift?.branchId ?? branchId ?? null;
+  const splitTender = useSplitTender({ branchId: effectiveBranchForSplit, ownerId: me.data?.id, sessionKey: scanned ? `handover:${scanned.kind ?? "wo"}:${scanned.id}` : "handover:idle", channel: "SALES_COLLECTION", station: "RECEPTION", canConfirm: true, disabled: !scanned || !effectiveBranchForSplit });
+  const resetPaymentFields = useCallback((committed = false) => { setMethod("CASH"); setReference(""); setExternalAttempt(null); splitTender.reset(committed); }, []);
 
   // ─── مسح الباركود ────────────────────────────────────────────────────────
 
@@ -401,7 +387,7 @@ export default function ReceptionHandoverPage() {
           ? siblingOrders.filter((s) => s.id !== deliveredWorkOrderId)
           : siblingOrders;
       setSiblingOrders(nextSiblings);
-      resetPaymentFields();
+      resetPaymentFields(true);
       void utils.workOrders.invalidate();
       void shiftQ.refetch();
 
@@ -450,6 +436,8 @@ export default function ReceptionHandoverPage() {
               remainingAfter: (remAfter.gt(0) ? remAfter : D(0)).toFixed(2),
               paymentMethod: snap.method,
               reference: snap.reference,
+              payments: snap.payments,
+              shiftId: shift?.id ?? null,
               cashierName: me.data?.name ?? null,
             },
             snap.win ? { into: snap.win } : undefined,
@@ -510,6 +498,8 @@ export default function ReceptionHandoverPage() {
             remainingAfter: "0.00",
             paymentMethod: snap.method,
             reference: snap.reference,
+            payments: snap.payments,
+            shiftId: shift?.id ?? null,
             cashierName: me.data?.name ?? null,
           },
           snap.win ? { into: snap.win } : undefined,
@@ -604,17 +594,18 @@ export default function ReceptionHandoverPage() {
       return;
     }
     const docLabel = scanned.kind === "invoice" ? "الفاتورة" : "الطلب";
-    const payLabel = method === "CASH" ? "نقداً" : `بـ${paymentMethodLabel(method)}`;
+    const splitRes = remainingVal.gt(0) && splitTender.active ? splitTender.appliedPayments(remainingVal.toFixed(2)) : null;
+    if (remainingVal.gt(0) && splitTender.active) {
+      if (!splitRes) { notify.err(splitTender.problem(remainingVal.toFixed(2)) ?? "أكمل تأكيد الدفعات المقسّمة أولاً"); return; }
+      if (!D(splitRes.appliedAmount).eq(remainingVal)) { notify.err(`مجموع الدفعات المقسّمة يجب أن يغطي المتبقي (${fmt(remainingVal.toFixed(2))} د.ع)`); return; }
+    }
+    const adjustedSplitLegs = splitRes?.legs;
+    const splitSummary = adjustedSplitLegs ? summarizeTenderLegs(adjustedSplitLegs) : null;
+    const payLabel = splitSummary?.isSplit ? `مقسّم (${splitSummary.compactSummaryAr})` : method === "CASH" ? "نقداً" : `بـ${paymentMethodLabel(method)}`;
 
-    if (remainingVal.gt(0) && method !== "CASH") {
-      if (!reference.trim()) {
-        notify.err("مرجع العملية مطلوب لدفعة غير نقدية");
-        return;
-      }
-      if (!externalConfirmed) {
-        notify.err("يجب تأكيد الدفع الخارجي أولاً قبل التسليم");
-        return;
-      }
+    if (remainingVal.gt(0) && !splitTender.active && method !== "CASH") {
+      if (!reference.trim()) { notify.err("مرجع العملية مطلوب لدفعة غير نقدية"); return; }
+      if (!externalConfirmed) { notify.err("يجب تأكيد الدفع الخارجي أولاً قبل التسليم"); return; }
     }
 
     const needsAutoPickupConversion = scanned.kind === "workOrder" && Boolean(scanned.hasDelivery);
@@ -642,26 +633,17 @@ export default function ReceptionHandoverPage() {
 
     if (scanned.kind === "invoice") {
       if (remainingVal.gt(0)) {
-        collectPrintRef.current = {
-          win: preopenDocumentWindow(),
-          order: scanned,
-          amountPaid: remainingVal.toFixed(2),
-          method,
-          reference: method !== "CASH" ? reference.trim() : null,
-        };
+        const effMethod = splitSummary?.isSplit ? "MIXED" : (adjustedSplitLegs?.[0]?.method ?? method);
+        const singleSplit = splitRes?.singleLeg ?? null;
+        collectPrintRef.current = { win: preopenDocumentWindow(), order: scanned, amountPaid: remainingVal.toFixed(2), method: effMethod, reference: splitSummary ? (splitSummary.cardReferences.join("، ") || null) : (method !== "CASH" ? reference.trim() : null), payments: adjustedSplitLegs };
         collectInvoiceMut.mutate({
-          invoiceId: scanned.id,
-          amount: remainingVal.toFixed(2),
-          method,
-          reference: method !== "CASH" ? reference.trim() : undefined,
-          ...(method === "CASH"
-            ? {}
-            : {
-                externalPaymentAttemptId: externalAttempt?.attemptId ?? undefined,
-                externalPaymentDeviceId: externalAttempt?.deviceId ?? undefined,
-              }),
+          invoiceId: scanned.id, amount: remainingVal.toFixed(2),
+          method: singleSplit ? singleSplit.method : (adjustedSplitLegs ? "CASH" : method),
+          reference: singleSplit ? singleSplit.reference : (!adjustedSplitLegs && method !== "CASH" ? reference.trim() : undefined),
+          ...(adjustedSplitLegs ? { payments: adjustedSplitLegs, ...(singleSplit && singleSplit.method !== "CASH" ? { externalPaymentAttemptId: singleSplit.externalPaymentAttemptId, externalPaymentDeviceId: singleSplit.externalPaymentDeviceId } : {}) }
+            : method === "CASH" ? {} : { externalPaymentAttemptId: externalAttempt?.attemptId ?? undefined, externalPaymentDeviceId: externalAttempt?.deviceId ?? undefined }),
           clientRequestId: crypto.randomUUID(),
-        });
+        } as Parameters<typeof collectInvoiceMut.mutate>[0]);
       } else {
         const win = preopenDocumentWindow();
         void printHandoverInvoice(scanned.id, canReprint, win);
@@ -681,30 +663,19 @@ export default function ReceptionHandoverPage() {
           return;
         }
       }
-      deliverPrintRef.current = {
-        win,
-        order: scanned,
-        amountPaid: remainingVal.gt(0) ? remainingVal.toFixed(2) : "0.00",
-        method,
-        reference: method !== "CASH" ? reference.trim() : null,
-      };
+      const effWoMethod = splitSummary?.isSplit ? "MIXED" : (adjustedSplitLegs?.[0]?.method ?? method);
+      const singleWoSplit = splitRes?.singleLeg ?? null;
+      deliverPrintRef.current = { win, order: scanned, amountPaid: remainingVal.gt(0) ? remainingVal.toFixed(2) : "0.00", method: effWoMethod, reference: splitSummary ? (splitSummary.cardReferences.join("، ") || null) : (method !== "CASH" ? reference.trim() : null), payments: adjustedSplitLegs };
       deliverMut.mutate({
         workOrderId: scanned.id,
+        ...(adjustedSplitLegs && remainingVal.gt(0) ? { payments: adjustedSplitLegs } : {}),
         payment: remainingVal.gt(0)
-          ? {
-              amount: remainingVal.toFixed(2),
-              method,
-              reference: method !== "CASH" ? reference.trim() : undefined,
-              ...(method === "CASH"
-                ? {}
-                : {
-                    externalPaymentAttemptId: externalAttempt?.attemptId ?? undefined,
-                    externalPaymentDeviceId: externalAttempt?.deviceId ?? undefined,
-                  }),
-            }
+          ? adjustedSplitLegs && adjustedSplitLegs.length > 1 ? undefined
+            : singleWoSplit ? { amount: singleWoSplit.amount, method: singleWoSplit.method, reference: singleWoSplit.reference, ...(singleWoSplit.method === "CASH" ? {} : { externalPaymentAttemptId: singleWoSplit.externalPaymentAttemptId, externalPaymentDeviceId: singleWoSplit.externalPaymentDeviceId }) }
+            : { amount: remainingVal.toFixed(2), method, reference: method !== "CASH" ? reference.trim() : undefined, ...(method === "CASH" ? {} : { externalPaymentAttemptId: externalAttempt?.attemptId ?? undefined, externalPaymentDeviceId: externalAttempt?.deviceId ?? undefined }) }
           : undefined,
         clientRequestId: crypto.randomUUID(),
-      });
+      } as Parameters<typeof deliverMut.mutate>[0]);
     }
   }
 
@@ -917,10 +888,10 @@ export default function ReceptionHandoverPage() {
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    <div className="grid grid-cols-2 gap-2">
                       {PAYMENT_METHODS.map((p) => {
                         const enabled = isPosPaymentMethodEnabled(p.v);
-                        const isSelected = method === p.v;
+                        const isSelected = !splitTender.active && method === p.v;
                         const Icon = p.icon;
                         return (
                           <button
@@ -929,6 +900,7 @@ export default function ReceptionHandoverPage() {
                             disabled={!enabled}
                             onClick={() => {
                               if (!enabled) return;
+                              splitTender.reset();
                               setMethod(p.v);
                               setReference("");
                               setExternalAttempt(null);
@@ -954,7 +926,12 @@ export default function ReceptionHandoverPage() {
                       })}
                     </div>
 
-                    {needRef && (
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <SplitTenderButton draft={splitTender} due={normalizedAmount} disabled={deliverMut.isPending || collectInvoiceMut.isPending} />
+                      {splitTender.active && <span className="text-xs font-bold text-primary">{summarizeTenderLegs(splitTender.parts).compactSummaryAr}</span>}
+                    </div>
+
+                    {!splitTender.active && needRef && (
                       <div className="border-t pt-3">
                         <PaymentReferenceField
                           value={reference}
@@ -1073,8 +1050,13 @@ export default function ReceptionHandoverPage() {
                     collectInvoiceMut.isPending ||
                     setDeliveryMethodMut.isPending ||
                     (needsShift && !shift) ||
-                    Boolean(remainingDue && method !== "CASH" && !externalConfirmed) ||
-                    Boolean(remainingDue && method !== "CASH" && !reference.trim())
+                    Boolean(
+                      remainingDue &&
+                        (splitTender.active
+                          ? splitTender.problem(normalizedAmount) != null ||
+                            !splitTender.totals(normalizedAmount).applied.eq(remainingDue)
+                          : method !== "CASH" && (!externalConfirmed || !reference.trim())),
+                    )
                   }
                 >
                   {deliverMut.isPending || collectInvoiceMut.isPending || setDeliveryMethodMut.isPending

@@ -17,7 +17,11 @@ import {
 } from "../../drizzle/digitalSettlementSchema";
 import { getDb } from "../db";
 import { money, toDbMoney } from "./money";
-import { invoiceCorrectionArMovement } from "./reports/arAging";
+import {
+  arAgingDocumentsSql,
+  deliveryReturnArMovement,
+  invoiceCorrectionArMovement,
+} from "./reports/arAging";
 
 function notHeldCustomerDepositSql(
   receiptIdCol: SQL,
@@ -176,7 +180,7 @@ export async function getCreditExposure(opts: { branchId?: number; limit?: numbe
           SELECT ae.customerId AS custId,
             SUM(CASE
               WHEN ae.entryType IN ('SALE','RETURN','OPENING') THEN ae.amount
-              WHEN ae.entryType = 'PAYMENT_IN' AND ae.dedupeKey LIKE 'FULFILLMENT_COURIER_EXCESS:%' THEN 0
+              WHEN ae.entryType = 'PAYMENT_IN' AND (ae.dedupeKey LIKE 'FULFILLMENT_COURIER_EXCESS:%' OR ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_EXCESS_REFUND:%') THEN 0
               WHEN ae.entryType = 'PAYMENT_IN' AND NOT ${notHeldCustomerDepositSql(sql`ae.receiptId`, sql`ae.invoiceId`, sql`ae.notes`)} THEN 0
               WHEN ae.entryType = 'PAYMENT_IN' THEN -CASE
                 WHEN ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_COLLECTION:%'
@@ -205,7 +209,12 @@ export async function getCreditExposure(opts: { branchId?: number; limit?: numbe
               WHEN ae.entryType = 'PAYMENT_OUT' AND NOT ${notHeldCustomerDepositSql(sql`ae.receiptId`, sql`ae.invoiceId`, sql`ae.notes`)} THEN 0
               WHEN ae.entryType = 'PAYMENT_OUT' THEN ae.amount
               WHEN ${invoiceCorrectionArMovement(sql`ae.entryType`, sql`ae.dedupeKey`)} THEN ae.amount
-              WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'CUSTOMER_INTERBRANCH_OUT:%' THEN ae.amount
+              WHEN ${deliveryReturnArMovement(sql`ae.entryType`, sql`ae.dedupeKey`)} THEN ae.amount
+              WHEN ae.entryType = 'ADJUST' AND (
+                ae.dedupeKey LIKE 'ADJUST:IQD:%'
+                OR ae.dedupeKey LIKE 'CUSTOMER_INTERBRANCH_OUT:%'
+                OR ae.dedupeKey LIKE 'NO-RECEIPT-CREDIT:%'
+              ) THEN ae.amount
               WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'CUSTOMER_INTERBRANCH_IN:%' THEN -ae.amount
               ELSE 0 END) AS bal
           FROM accountingEntries ae
@@ -213,7 +222,13 @@ export async function getCreditExposure(opts: { branchId?: number; limit?: numbe
             AND ae.branchId = ${opts.branchId}
             AND (ae.entryType IN ('SALE','RETURN','OPENING','PAYMENT_IN','PAYMENT_OUT')
               OR ${invoiceCorrectionArMovement(sql`ae.entryType`, sql`ae.dedupeKey`)}
-              OR (ae.entryType = 'ADJUST' AND (ae.dedupeKey LIKE 'CUSTOMER_INTERBRANCH_OUT:%' OR ae.dedupeKey LIKE 'CUSTOMER_INTERBRANCH_IN:%')))
+              OR ${deliveryReturnArMovement(sql`ae.entryType`, sql`ae.dedupeKey`)}
+              OR (ae.entryType = 'ADJUST' AND (
+                ae.dedupeKey LIKE 'ADJUST:IQD:%'
+                OR ae.dedupeKey LIKE 'CUSTOMER_INTERBRANCH_OUT:%'
+                OR ae.dedupeKey LIKE 'CUSTOMER_INTERBRANCH_IN:%'
+                OR ae.dedupeKey LIKE 'NO-RECEIPT-CREDIT:%'
+              )))
           GROUP BY ae.customerId
           UNION ALL
           SELECT jl.customerId AS custId,
@@ -252,7 +267,9 @@ export async function getCreditExposure(opts: { branchId?: number; limit?: numbe
         CAST(COALESCE(MAX(${openBalance}), 0) AS CHAR) AS highestUnpaid,
         COALESCE(MAX(CASE WHEN ${openBalance} > 0 THEN DATEDIFF(UTC_DATE(), DATE(COALESCE(i.dueDate, i.invoiceDate))) END), 0) AS daysOverdue
       FROM customers c
-      LEFT JOIN invoices i
+      LEFT JOIN (
+        ${arAgingDocumentsSql()}
+      ) i
         ON i.customerId = c.id
         AND i.invoiceStatus IN ('PENDING', 'PARTIALLY_PAID')
         ${branchFilter}

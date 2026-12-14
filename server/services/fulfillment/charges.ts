@@ -32,6 +32,7 @@ import { assertCreditLimit } from "../../lib/credit";
 import { withTx, type Actor } from "../tx";
 import { money, toDbMoney } from "../money";
 import { logAuditTx } from "../auditService";
+import { findIdempotentRefId } from "../idempotency";
 import { reserveExternalRefundConfirmationTx } from "../externalRefundConfirmation";
 import { assertOperationAuthorityTx, loadOperationUserTx } from "../authorization/operationAuthority";
 import { loadCurrentOperationalAuthorityTx } from "../authorization/currentOperationalAuthority";
@@ -45,6 +46,7 @@ import {
 import {
   assertCashOutAvailable,
   assertTreasuryOutException,
+  computeDrawerCashBalance,
   lockMaterializedCashReceiptSourceForWrite,
   authorizeExternalTreasuryDisbursement,
   assertApprovedTreasuryOutAvailable,
@@ -54,7 +56,11 @@ import {
   consumeExternalReceiptAllocationsTx,
 } from "../posExternalPayment";
 import { shortfallAssignedForConsignmentTx } from "../delivery/openParcelPredicates";
-import { deliveryRemitIntent } from "../delivery/posting";
+import {
+  deliveryDispatchMemoIntent,
+  deliveryRemitIntent,
+} from "../delivery/posting";
+import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
 import { settleAssignedChargeAtCounterTx } from "./chargeDelivery";
 import {
   appendDeliveryEvent,
@@ -134,6 +140,10 @@ export type CollectFulfillmentChargesInput = {
   allocations: ChargeAllocation[];
   amount: string;
   tender: ChargeTender;
+  tenders?: Array<{
+    amount: string;
+    tender: ChargeTender;
+  }>;
 };
 type CourierCollection = {
   branchId: number;
@@ -1078,6 +1088,20 @@ export async function collectCheckoutChargePortionTx(
       }),
     })
     .where(eq(receipts.id, receiptId));
+  const touchedCheckoutInvoiceIds = Array.from(
+    new Set(
+      input.allocations
+        .map((a) => a.row.invoiceId)
+        .filter((id): id is number => id != null && id > 0),
+    ),
+  );
+  for (const invId of touchedCheckoutInvoiceIds) {
+    await syncInvoiceSadaqahInTx(
+      tx,
+      invId,
+      actor.userId > 0 ? actor.userId : null,
+    );
+  }
   return { receiptId, allocations: result };
 }
 
@@ -1091,9 +1115,14 @@ export async function collectInvoiceChargesInTx(
     clientRequestId: string;
     sourceHash: string;
     paymentIndex: number;
-    tender: ChargeTender;
+    tender?: ChargeTender;
     allocations: Array<{ chargeId: number; amount: string }>;
     skipCounterSettlement?: boolean;
+    /** Used by allocateVoucherToInvoiceTx when the caller's voucher already owns the receipt, GL entry, and AR balance delta. */
+    existingVoucherAllocation?: {
+      receiptId?: number | null;
+      allowInterBranchClearing?: boolean;
+    };
   },
   actor: Actor,
 ): Promise<{
@@ -1108,10 +1137,111 @@ export async function collectInvoiceChargesInTx(
     zero(),
   );
   if (!totalAmount.gt(0)) throw fulfillmentError("مبلغ قبض الأجور يجب أن يكون موجباً");
+
+  if (input.existingVoucherAllocation) {
+    const voucherReceiptId =
+      input.existingVoucherAllocation.receiptId != null &&
+      input.existingVoucherAllocation.receiptId > 0
+        ? Number(input.existingVoucherAllocation.receiptId)
+        : null;
+    const sortedIds = Array.from(
+      new Set(input.allocations.map((a) => a.chargeId)),
+    ).sort((a, b) => a - b);
+    const lockedRows = new Map<number, FulfillmentCharge>();
+    for (const id of sortedIds) {
+      const [row] = await tx
+        .select()
+        .from(fulfillmentCharges)
+        .where(eq(fulfillmentCharges.id, id))
+        .for("update")
+        .limit(1);
+      if (
+        !row ||
+        (!input.existingVoucherAllocation.allowInterBranchClearing &&
+          row.branchId !== input.branchId) ||
+        row.invoiceId !== input.invoiceId ||
+        !["APPROVED", "COMPLETED"].includes(row.status)
+      ) {
+        throw fulfillmentError("أجر الفاتورة غير صالح للقبض");
+      }
+      lockedRows.set(id, row);
+    }
+    const result: Array<{
+      chargeId: number;
+      paymentId: number;
+      receiptId: number;
+      amount: string;
+    }> = [];
+    for (let idx = 0; idx < input.allocations.length; idx++) {
+      const item = input.allocations[idx]!;
+      const row = lockedRows.get(item.chargeId)!;
+      const value = positive(item.amount);
+      if (value.gt(money(chargeRemaining(row)))) {
+        throw fulfillmentError("مبلغ القبض يتجاوز المتبقي من أجر الفاتورة");
+      }
+      const createdByUserId = actor.userId > 0 ? actor.userId : row.createdBy;
+      const inserted = await tx.insert(fulfillmentChargePayments).values({
+        chargeId: row.id,
+        branchId: row.branchId,
+        kind: "COLLECTION",
+        receiptId: voucherReceiptId,
+        amount: toDbMoney(value),
+        createdBy: createdByUserId,
+        clientRequestId: `VCH-CHG:${input.sourceHash.slice(0, 40)}:${input.paymentIndex}:${idx}`,
+        sourceHash: input.sourceHash,
+      });
+      const nextPaid = money(row.paidAmount).plus(value);
+      const nextVersion = row.version + 1;
+      await tx
+        .update(fulfillmentCharges)
+        .set({
+          paidAmount: toDbMoney(nextPaid),
+          version: nextVersion,
+        })
+        .where(eq(fulfillmentCharges.id, row.id));
+      lockedRows.set(row.id, {
+        ...row,
+        paidAmount: toDbMoney(nextPaid),
+        version: nextVersion,
+      });
+      if (!input.skipCounterSettlement && voucherReceiptId != null) {
+        await settleAssignedChargeAtCounterTx(
+          tx,
+          {
+            chargeId: row.id,
+            amount: toDbMoney(value),
+            receiptId: voucherReceiptId,
+          },
+          { ...actor, userId: createdByUserId, branchId: row.branchId },
+        );
+      }
+      result.push({
+        chargeId: row.id,
+        paymentId: extractInsertId(inserted),
+        receiptId: voucherReceiptId ?? 0,
+        amount: toDbMoney(value),
+      });
+    }
+    await syncInvoiceSadaqahInTx(
+      tx,
+      input.invoiceId,
+      actor.userId > 0 ? actor.userId : null,
+    );
+    return {
+      receiptId: voucherReceiptId ?? 0,
+      totalCollected: toDbMoney(totalAmount),
+      allocations: result,
+    };
+  }
+
+  if (!input.tender) {
+    throw fulfillmentError("وسيلة القبض مطلوبة لتحصيل أجور الفاتورة");
+  }
+  const tender = input.tender;
   // C-03: الترتيب القياسي الموحد للأقفال: shift/cashSource -> invoice -> fulfillmentCharge -> receipt
   const prelockedBucket = await lockTenderTx(
     tx,
-    input.tender,
+    tender,
     input.branchId,
     actor,
     "IN",
@@ -1137,7 +1267,7 @@ export async function collectInvoiceChargesInTx(
   const { receiptId, bucket } = await writeReceiptTx(
     tx,
     first,
-    input.tender,
+    tender,
     totalAmount,
     actor,
     "IN",
@@ -1146,7 +1276,7 @@ export async function collectInvoiceChargesInTx(
     input.invoiceId,
     { prelockedBucket },
   );
-  const cash = paymentAccountRole(input.tender.method, bucket, "IN");
+  const cash = paymentAccountRole(tender.method, bucket, "IN");
   const result: Array<{
     chargeId: number;
     paymentId: number;
@@ -1168,14 +1298,14 @@ export async function collectInvoiceChargesInTx(
       amount: value,
       revenue: zero(),
       profit: zero(),
-      paymentMethod: input.tender.method,
+      paymentMethod: tender.method,
       createdBy: actor.userId,
       dedupeKey: `INVOICE_CHARGE_COLLECTION:${row.id}:R:${receiptId}`,
       notes: row.description,
       postingIntent: chargeCollectionIntent(
         value,
         value,
-        input.tender.method,
+        tender.method,
         bucket,
       ),
       postingSourceComponents: {
@@ -1228,8 +1358,8 @@ export async function collectInvoiceChargesInTx(
     .update(receipts)
     .set({
       internalNote: JSON.stringify({
-        externalPaymentReference: input.tender.reference ?? null,
-        externalPaymentAttemptId: input.tender.externalPaymentAttemptId ?? null,
+        externalPaymentReference: tender.reference ?? null,
+        externalPaymentAttemptId: tender.externalPaymentAttemptId ?? null,
         invoiceChargeCollection: {
           invoiceId: input.invoiceId,
           requestId: input.clientRequestId,
@@ -1239,6 +1369,11 @@ export async function collectInvoiceChargesInTx(
       }),
     })
     .where(eq(receipts.id, receiptId));
+  await syncInvoiceSadaqahInTx(
+    tx,
+    input.invoiceId,
+    actor.userId > 0 ? actor.userId : null,
+  );
   return { receiptId, totalCollected: toDbMoney(totalAmount), allocations: result };
 }
 /** Reserve the actual OUT receipt globally before any refund ledger/allocation effect. */
@@ -1298,6 +1433,184 @@ function assertAllocations(
       );
   }
 }
+async function collectFulfillmentChargesSingleLegInTx(
+  tx: Tx,
+  input: Omit<CollectFulfillmentChargesInput, "tenders">,
+  actor: Actor,
+): Promise<{ receiptId: number; replayed: boolean }> {
+  const ctx = context("collect", input, actor, input.branchId);
+  const replay = await findFulfillmentReplayTx(tx, ctx);
+  if (replay) return { receiptId: replay, replayed: true };
+  const allocated = input.allocations.reduce(
+      (sum, a) => sum.plus(positive(a.amount)),
+      zero(),
+    ),
+    amount = positive(input.amount);
+  if (amount.lt(allocated))
+    throw fulfillmentError("المقبوض الفعلي أقل من مجموع التخصيصات");
+  let tender = input.tender;
+  if (tender.method !== "CASH") {
+    const proof = await lockConfirmedExternalPaymentAttempt(
+      tx,
+      {
+        branchId: input.branchId,
+        channel: "SALES_COLLECTION",
+        method: tender.method,
+        amount: toDbMoney(amount),
+        attemptId: tender.externalPaymentAttemptId,
+        deviceId: tender.externalPaymentDeviceId,
+      },
+      actor,
+    );
+    tender = { ...tender, reference: proof.externalReference };
+  }
+  // C-03: قفل الوردية/الخزينة ثم الفاتورة قبل قفل الرسوم (shift/cashSource -> invoice -> fulfillmentCharge -> receipt)
+  const prelockedBucket = await lockTenderTx(
+    tx,
+    tender,
+    input.branchId,
+    actor,
+    "IN",
+    amount,
+  );
+  const previewInvoiceIds = new Set<number>();
+  for (const id of input.allocations.map((a) => a.chargeId).sort((a, b) => a - b)) {
+    const preview = await loadFulfillmentChargeTx(tx, id, actor);
+    if (preview.invoiceId != null) {
+      previewInvoiceIds.add(Number(preview.invoiceId));
+    }
+  }
+  for (const invId of Array.from(previewInvoiceIds).sort((a, b) => a - b)) {
+    await lockChargeInvoiceIfPresentTx(tx, invId);
+  }
+  const rows = await lockAllocationsTx(
+      tx,
+      input.allocations,
+      actor,
+      input.branchId,
+    ),
+    first = rows[0];
+  assertAllocations(rows, input.allocations);
+  const distinctInvoiceIds = new Set(
+    rows.map((r) => r.invoiceId).filter((id): id is number => id != null),
+  );
+  const receiptInvoiceId =
+    rows.every((r) => r.invoiceId != null) && distinctInvoiceIds.size === 1
+      ? Array.from(distinctInvoiceIds)[0]!
+      : null;
+  const { receiptId, bucket } = await writeReceiptTx(
+    tx,
+    first,
+    tender,
+    amount,
+    actor,
+    "IN",
+    `قبض أجور الطلب — ${input.allocations.map((a) => a.chargeId).join(", ")}`,
+    true,
+    receiptInvoiceId,
+    { prelockedBucket },
+  );
+  const cash = paymentAccountRole(tender.method, bucket, "IN");
+  const excess = amount.minus(allocated),
+    intent = chargeCollectionIntent(
+      amount,
+      allocated,
+      tender.method,
+      bucket,
+    );
+  await tx
+    .update(receipts)
+    .set({
+      internalNote: JSON.stringify({
+        externalPaymentReference: tender.reference ?? null,
+        externalPaymentAttemptId: tender.externalPaymentAttemptId ?? null,
+        fulfillmentChargeCollection: {
+          allocatedAmount: toDbMoney(allocated),
+          excessLiabilityAmount: toDbMoney(excess),
+        },
+      }),
+    })
+    .where(eq(receipts.id, receiptId));
+  await postEntry(tx, {
+    entryType: "PAYMENT_IN",
+    branchId: input.branchId,
+    customerId: first.customerId,
+    receiptId,
+    amount,
+    paymentMethod: tender.method,
+    createdBy: actor.userId,
+    dedupeKey: `FULFILLMENT_CHARGE_COLLECTION:R:${receiptId}`,
+    notes: `قبض أجور؛ فائض أمانة عميل ${toDbMoney(excess)}`,
+    postingIntent: intent,
+    postingSourceComponents: {
+      roleDebits: { [cash]: input.amount },
+      roleCredits: {
+        AR: toDbMoney(allocated),
+        ...(excess.gt(0) ? { OTHER_LIABILITY: toDbMoney(excess) } : {}),
+      },
+    },
+  });
+  await adjustCustomerBalance(tx, first.customerId!, allocated.negated());
+  for (const row of rows) {
+    const amount = positive(
+      input.allocations.find((a) => a.chargeId === row.id)!.amount,
+    );
+    await tx.insert(fulfillmentChargePayments).values({
+      chargeId: row.id,
+      branchId: row.branchId,
+      kind: "COLLECTION",
+      receiptId,
+      amount: toDbMoney(amount),
+      createdBy: actor.userId,
+      clientRequestId: input.clientRequestId,
+      sourceHash: ctx.sourceHash,
+    });
+    await tx
+      .update(fulfillmentCharges)
+      .set({
+        paidAmount: toDbMoney(money(row.paidAmount).plus(amount)),
+        version: row.version + 1,
+      })
+      .where(eq(fulfillmentCharges.id, row.id));
+    await settleAssignedChargeAtCounterTx(
+      tx,
+      { chargeId: row.id, amount: toDbMoney(amount), receiptId },
+      actor,
+    );
+    await audit(tx, actor, "collect", row, {
+      receiptId,
+      amount: toDbMoney(amount),
+      excess: toDbMoney(excess),
+    });
+  }
+  if (tender.method !== "CASH")
+    await consumeExternalReceiptAllocationsTx(
+      tx,
+      {
+        branchId: input.branchId,
+        channel: "SALES_COLLECTION",
+        method: tender.method,
+        amount: toDbMoney(amount),
+        attemptId: tender.externalPaymentAttemptId,
+        deviceId: tender.externalPaymentDeviceId,
+      },
+      [receiptId],
+      actor,
+    );
+  await recordFulfillmentMutationTx(tx, ctx, receiptId);
+  const touchedInvoiceIds = Array.from(
+    new Set(
+      rows
+        .map((r) => r.invoiceId)
+        .filter((id): id is number => id != null && id > 0),
+    ),
+  );
+  for (const invId of touchedInvoiceIds) {
+    await syncInvoiceSadaqahInTx(tx, invId, actor.userId);
+  }
+  return { receiptId, replayed: false };
+}
+
 export function collectFulfillmentCharges(
   input: CollectFulfillmentChargesInput,
   actor: Actor,
@@ -1306,167 +1619,106 @@ export function collectFulfillmentCharges(
     withTx(async (tx) => {
       await assertChargeOperationTx(tx, actor, "collect");
       assertFulfillmentBranch(actor, input.branchId);
-      const ctx = context("collect", input, actor, input.branchId);
-      const replay = await findFulfillmentReplayTx(tx, ctx);
-      if (replay) return { receiptId: replay, replayed: true };
-      const allocated = input.allocations.reduce(
-          (sum, a) => sum.plus(positive(a.amount)),
-          zero(),
-        ),
-        amount = positive(input.amount);
-      if (amount.lt(allocated))
-        throw fulfillmentError("المقبوض الفعلي أقل من مجموع التخصيصات");
-      let tender = input.tender;
-      if (tender.method !== "CASH") {
-        const proof = await lockConfirmedExternalPaymentAttempt(
-          tx,
-          {
-            branchId: input.branchId,
-            channel: "SALES_COLLECTION",
-            method: tender.method,
-            amount: toDbMoney(amount),
-            attemptId: tender.externalPaymentAttemptId,
-            deviceId: tender.externalPaymentDeviceId,
-          },
-          actor,
-        );
-        tender = { ...tender, reference: proof.externalReference };
-      }
-      // C-03: قفل الوردية/الخزينة ثم الفاتورة قبل قفل الرسوم (shift/cashSource -> invoice -> fulfillmentCharge -> receipt)
-      const prelockedBucket = await lockTenderTx(
-        tx,
-        tender,
-        input.branchId,
-        actor,
-        "IN",
-        amount,
-      );
-      const previewInvoiceIds = new Set<number>();
-      for (const id of input.allocations.map((a) => a.chargeId).sort((a, b) => a - b)) {
-        const preview = await loadFulfillmentChargeTx(tx, id, actor);
-        if (preview.invoiceId != null) {
-          previewInvoiceIds.add(Number(preview.invoiceId));
+      if (!input.tenders || input.tenders.length <= 1) {
+        if (
+          (await findIdempotentRefId(
+            tx,
+            `charge.collect.split.${input.branchId}`,
+            input.clientRequestId,
+          )) != null
+        ) {
+          throw fulfillmentError(
+            "مفتاح الطلب مستخدم مسبقاً لقبض أجر مقسّم ولا يقبل إعادة إرسال فردية",
+          );
         }
-      }
-      for (const invId of Array.from(previewInvoiceIds).sort((a, b) => a - b)) {
-        await lockChargeInvoiceIfPresentTx(tx, invId);
-      }
-      const rows = await lockAllocationsTx(
-          tx,
-          input.allocations,
-          actor,
-          input.branchId,
-        ),
-        first = rows[0];
-      assertAllocations(rows, input.allocations);
-      const distinctInvoiceIds = new Set(
-        rows.map((r) => r.invoiceId).filter((id): id is number => id != null),
-      );
-      const receiptInvoiceId =
-        rows.every((r) => r.invoiceId != null) && distinctInvoiceIds.size === 1
-          ? Array.from(distinctInvoiceIds)[0]!
-          : null;
-      const { receiptId, bucket } = await writeReceiptTx(
-        tx,
-        first,
-        tender,
-        amount,
-        actor,
-        "IN",
-        `قبض أجور الطلب — ${input.allocations.map((a) => a.chargeId).join(", ")}`,
-        true,
-        receiptInvoiceId,
-        { prelockedBucket },
-      );
-      const cash = paymentAccountRole(tender.method, bucket, "IN");
-      const excess = amount.minus(allocated),
-        intent = chargeCollectionIntent(
-          amount,
-          allocated,
-          tender.method,
-          bucket,
-        );
-      await tx
-        .update(receipts)
-        .set({
-          internalNote: JSON.stringify({
-            externalPaymentReference: tender.reference ?? null,
-            externalPaymentAttemptId: tender.externalPaymentAttemptId ?? null,
-            fulfillmentChargeCollection: {
-              allocatedAmount: toDbMoney(allocated),
-              excessLiabilityAmount: toDbMoney(excess),
-            },
-          }),
-        })
-        .where(eq(receipts.id, receiptId));
-      await postEntry(tx, {
-        entryType: "PAYMENT_IN",
-        branchId: input.branchId,
-        customerId: first.customerId,
-        receiptId,
-        amount,
-        paymentMethod: tender.method,
-        createdBy: actor.userId,
-        dedupeKey: `FULFILLMENT_CHARGE_COLLECTION:R:${receiptId}`,
-        notes: `قبض أجور؛ فائض أمانة عميل ${toDbMoney(excess)}`,
-        postingIntent: intent,
-        postingSourceComponents: {
-          roleDebits: { [cash]: input.amount },
-          roleCredits: {
-            AR: toDbMoney(allocated),
-            ...(excess.gt(0) ? { OTHER_LIABILITY: toDbMoney(excess) } : {}),
-          },
-        },
-      });
-      await adjustCustomerBalance(tx, first.customerId!, allocated.negated());
-      for (const row of rows) {
-        const amount = positive(
-          input.allocations.find((a) => a.chargeId === row.id)!.amount,
-        );
-        await tx.insert(fulfillmentChargePayments).values({
-          chargeId: row.id,
-          branchId: row.branchId,
-          kind: "COLLECTION",
-          receiptId,
-          amount: toDbMoney(amount),
-          createdBy: actor.userId,
-          clientRequestId: input.clientRequestId,
-          sourceHash: ctx.sourceHash,
-        });
-        await tx
-          .update(fulfillmentCharges)
-          .set({
-            paidAmount: toDbMoney(money(row.paidAmount).plus(amount)),
-            version: row.version + 1,
-          })
-          .where(eq(fulfillmentCharges.id, row.id));
-        await settleAssignedChargeAtCounterTx(
-          tx,
-          { chargeId: row.id, amount: toDbMoney(amount), receiptId },
-          actor,
-        );
-        await audit(tx, actor, "collect", row, {
-          receiptId,
-          amount: toDbMoney(amount),
-          excess: toDbMoney(excess),
-        });
-      }
-      if (tender.method !== "CASH")
-        await consumeExternalReceiptAllocationsTx(
+        const singleLeg = input.tenders?.[0];
+        return collectFulfillmentChargesSingleLegInTx(
           tx,
           {
             branchId: input.branchId,
-            channel: "SALES_COLLECTION",
-            method: tender.method,
-            amount: toDbMoney(amount),
-            attemptId: tender.externalPaymentAttemptId,
-            deviceId: tender.externalPaymentDeviceId,
+            clientRequestId: input.clientRequestId,
+            allocations: input.allocations,
+            amount: singleLeg?.amount ?? input.amount,
+            tender: singleLeg?.tender ?? input.tender,
           },
-          [receiptId],
           actor,
         );
-      await recordFulfillmentMutationTx(tx, ctx, receiptId);
-      return { receiptId, replayed: false };
+      }
+      if (
+        (await findIdempotentRefId(
+          tx,
+          `charge.collect.${input.branchId}`,
+          input.clientRequestId,
+        )) != null
+      ) {
+        throw fulfillmentError(
+          "مفتاح الطلب مستخدم مسبقاً لقبض أجر فردي ولا يقبل إعادة إرسال مقسّمة",
+        );
+      }
+      const splitCtx = context("collect.split", input, actor, input.branchId);
+      const splitReplay = await findFulfillmentReplayTx(tx, splitCtx);
+      const totalAllocated = input.allocations.reduce(
+        (sum, a) => sum.plus(positive(a.amount)),
+        zero(),
+      );
+      const totalTendered = input.tenders.reduce(
+        (sum, leg) => sum.plus(positive(leg.amount)),
+        zero(),
+      );
+      if (totalTendered.lt(totalAllocated)) {
+        throw fulfillmentError("مجموع أشطر الدفع المقسّم أقل من مجموع تخصيصات الأجور");
+      }
+      const remByCharge = input.allocations.map((a) => ({
+        chargeId: a.chargeId,
+        nextVersion: a.expectedVersion,
+        remaining: positive(a.amount),
+      }));
+      const receiptIds: number[] = [];
+      let allReplayed = true;
+      for (let idx = 0; idx < input.tenders.length; idx++) {
+        const leg = input.tenders[idx]!;
+        let legLeft = positive(leg.amount);
+        const legAllocations: ChargeAllocation[] = [];
+        for (const item of remByCharge) {
+          if (!legLeft.gt(0)) break;
+          if (!item.remaining.gt(0)) continue;
+          const take = item.remaining.lte(legLeft) ? item.remaining : legLeft;
+          if (!take.gt(0)) continue;
+          legAllocations.push({
+            chargeId: item.chargeId,
+            expectedVersion: item.nextVersion,
+            amount: toDbMoney(take),
+          });
+          item.remaining = item.remaining.minus(take);
+          item.nextVersion += 1;
+          legLeft = legLeft.minus(take);
+        }
+        if (legAllocations.length === 0) {
+          throw fulfillmentError("أحد أشطر الدفع المقسّم لا يقابله تخصيص متبقٍ على الأجر");
+        }
+        const legKey = `${input.clientRequestId}:leg-${idx}`;
+        const legRes = await collectFulfillmentChargesSingleLegInTx(
+          tx,
+          {
+            branchId: input.branchId,
+            clientRequestId: legKey,
+            allocations: legAllocations,
+            amount: leg.amount,
+            tender: leg.tender,
+          },
+          actor,
+        );
+        receiptIds.push(legRes.receiptId);
+        if (!legRes.replayed) allReplayed = false;
+      }
+      if (!splitReplay) {
+        await recordFulfillmentMutationTx(tx, splitCtx, receiptIds[0]!);
+      }
+      return {
+        receiptId: receiptIds[0]!,
+        receiptIds,
+        replayed: Boolean(splitReplay) || allReplayed,
+      };
     }),
   );
 }
@@ -1562,31 +1814,58 @@ export async function refundFulfillmentChargeInTx(
             : [];
         const originalShiftClosed =
           origShift != null && origShift.status === "CLOSED";
+        const [shiftCandidate] = await tx
+          .select({
+            id: shifts.id,
+            openingBalance: shifts.openingBalance,
+            status: shifts.status,
+            userId: shifts.userId,
+            branchId: shifts.branchId,
+          })
+          .from(shifts)
+          .where(
+            and(
+              eq(shifts.userId, actor.userId),
+              eq(shifts.branchId, previewRow.branchId),
+              eq(shifts.status, "OPEN"),
+            ),
+          )
+          .orderBy(shifts.id)
+          .limit(1);
+        const shift =
+          shiftCandidate &&
+          shiftCandidate.status === "OPEN" &&
+          Number(shiftCandidate.userId) === Number(actor.userId) &&
+          Number(shiftCandidate.branchId) === Number(previewRow.branchId)
+            ? shiftCandidate
+            : undefined;
         if (originalShiftClosed) {
-          resolvedCashBucket = "TREASURY";
-          shiftId = null;
-          treasuryRefundFallback = true;
-        } else {
-          const [shift] = await tx
-            .select({ id: shifts.id })
-            .from(shifts)
-            .where(
-              and(
-                eq(shifts.userId, actor.userId),
-                eq(shifts.branchId, previewRow.branchId),
-                eq(shifts.status, "OPEN"),
-              ),
-            )
-            .orderBy(shifts.id)
-            .limit(1);
           if (shift?.id != null) {
-            shiftId = shift.id;
-            resolvedCashBucket = "DRAWER";
+            const liveDrawerCash = await computeDrawerCashBalance(
+              tx,
+              Number(shift.id),
+              shift.openingBalance,
+            );
+            if (liveDrawerCash.gte(amount)) {
+              shiftId = shift.id;
+              resolvedCashBucket = "DRAWER";
+            } else {
+              resolvedCashBucket = "TREASURY";
+              shiftId = null;
+              treasuryRefundFallback = true;
+            }
           } else {
             resolvedCashBucket = "TREASURY";
             shiftId = null;
             treasuryRefundFallback = true;
           }
+        } else if (shift?.id != null) {
+          shiftId = shift.id;
+          resolvedCashBucket = "DRAWER";
+        } else {
+          resolvedCashBucket = "TREASURY";
+          shiftId = null;
+          treasuryRefundFallback = true;
         }
       }
     }
@@ -1812,6 +2091,9 @@ export async function refundFulfillmentChargeInTx(
     amount: toDbMoney(amount),
     reason: input.reason,
   });
+  if (row.invoiceId != null) {
+    await syncInvoiceSadaqahInTx(tx, Number(row.invoiceId), actor.userId);
+  }
   return { receiptId };
 }
 
@@ -1907,6 +2189,9 @@ export async function cancelUnpaidInvoiceChargeInTx(
     cancelled: canMarkCancelled,
     reason: input.reason,
   });
+  if (row.invoiceId != null) {
+    await syncInvoiceSadaqahInTx(tx, Number(row.invoiceId), actor.userId);
+  }
   return {
     reversedUnpaid: toDbMoney(unpaid.gt(0) ? unpaid : zero()),
     cancelled: canMarkCancelled,
@@ -2025,6 +2310,9 @@ export async function releaseUnremittedCourierCollectionOnCancelTx(
     releasedAmount: toDbMoney(amount),
     reason: input.reason,
   });
+  if (row.invoiceId != null) {
+    await syncInvoiceSadaqahInTx(tx, Number(row.invoiceId), actor.userId);
+  }
   return { releasedAmount: toDbMoney(amount) };
 }
 
@@ -2118,6 +2406,9 @@ export async function releaseCourierShortfallOnChargeTx(
     releasedAmount: toDbMoney(amount),
     reason: input.reason,
   });
+  if (row.invoiceId != null) {
+    await syncInvoiceSadaqahInTx(tx, Number(row.invoiceId), actor.userId);
+  }
   return { releasedAmount: toDbMoney(amount), entryId };
 }
 
@@ -2325,31 +2616,58 @@ export function refundFulfillmentChargeExcess(
               : [];
           const originalShiftClosed =
             origShift != null && origShift.status === "CLOSED";
+          const [shiftCandidate] = await tx
+            .select({
+              id: shifts.id,
+              openingBalance: shifts.openingBalance,
+              status: shifts.status,
+              userId: shifts.userId,
+              branchId: shifts.branchId,
+            })
+            .from(shifts)
+            .where(
+              and(
+                eq(shifts.branchId, previewRow.branchId),
+                eq(shifts.userId, actor.userId),
+                eq(shifts.status, "OPEN"),
+              ),
+            )
+            .orderBy(shifts.id)
+            .limit(1);
+          const shift =
+            shiftCandidate &&
+            shiftCandidate.status === "OPEN" &&
+            Number(shiftCandidate.userId) === Number(actor.userId) &&
+            Number(shiftCandidate.branchId) === Number(previewRow.branchId)
+              ? shiftCandidate
+              : undefined;
           if (originalShiftClosed) {
-            excessCashBucket = "TREASURY";
-            excessShiftId = null;
-            excessTreasuryFallback = true;
-          } else {
-            const [shift] = await tx
-              .select({ id: shifts.id })
-              .from(shifts)
-              .where(
-                and(
-                  eq(shifts.branchId, previewRow.branchId),
-                  eq(shifts.userId, actor.userId),
-                  eq(shifts.status, "OPEN"),
-                ),
-              )
-              .orderBy(shifts.id)
-              .limit(1);
             if (shift?.id != null) {
-              excessShiftId = shift.id;
-              excessCashBucket = "DRAWER";
+              const liveDrawerCash = await computeDrawerCashBalance(
+                tx,
+                Number(shift.id),
+                shift.openingBalance,
+              );
+              if (liveDrawerCash.gte(amount)) {
+                excessShiftId = shift.id;
+                excessCashBucket = "DRAWER";
+              } else {
+                excessCashBucket = "TREASURY";
+                excessShiftId = null;
+                excessTreasuryFallback = true;
+              }
             } else {
               excessCashBucket = "TREASURY";
               excessShiftId = null;
               excessTreasuryFallback = true;
             }
+          } else if (shift?.id != null) {
+            excessShiftId = shift.id;
+            excessCashBucket = "DRAWER";
+          } else {
+            excessCashBucket = "TREASURY";
+            excessShiftId = null;
+            excessTreasuryFallback = true;
           }
         }
       }
@@ -2929,6 +3247,16 @@ export function recordFulfillmentChargeCourierCollection(
           roleCredits: { AR: toDbMoney(total) },
         },
       });
+      await postEntry(tx, {
+        entryType: "DELIVERY_DISPATCH",
+        postingIntent: deliveryDispatchMemoIntent(),
+        branchId: input.branchId,
+        deliveryPartyId: input.partyId,
+        amount: total,
+        createdBy: actor.userId,
+        dedupeKey: `DELIVERY_DISPATCH:CHARGE_CUSTODY:${input.branchId}:${input.clientRequestId}`,
+        notes: `مذكرة عهدة تحصيل أجور الناقل / إرسالية ${input.consignmentId}`,
+      });
       await adjustCustomerBalance(tx, rows[0].customerId!, total.negated());
       await adjustDeliveryBalance(tx, input.partyId, total);
       await appendDeliveryLedgerEntry(tx, {
@@ -2975,6 +3303,16 @@ export function recordFulfillmentChargeCourierCollection(
         });
       }
       await recordFulfillmentMutationTx(tx, ctx, rows[0].id);
+      const touchedCourierInvoiceIds = Array.from(
+        new Set(
+          rows
+            .map((r) => r.invoiceId)
+            .filter((id): id is number => id != null && id > 0),
+        ),
+      );
+      for (const invId of touchedCourierInvoiceIds) {
+        await syncInvoiceSadaqahInTx(tx, invId, actor.userId);
+      }
       return { chargeId: rows[0].id, replayed: false };
     }),
   );
@@ -3168,6 +3506,9 @@ export function remitFulfillmentChargeCourier(
         originalPaymentId: original.id,
         amount: input.amount,
       });
+      if (row.invoiceId != null) {
+        await syncInvoiceSadaqahInTx(tx, Number(row.invoiceId), actor.userId);
+      }
       return { receiptId };
     }),
   );

@@ -21,7 +21,7 @@ import {
   creditLine,
   debitLine,
 } from "../accounting/postingEngine";
-import { money, toDbMoney } from "../money";
+import { money, round2, toDbMoney } from "../money";
 import { openShiftIdTx } from "../shiftService";
 import { lockCashSourceForUpdate } from "../cash/cashAvailability";
 import { type Actor, withTx } from "../tx";
@@ -38,6 +38,7 @@ import { chargeRemaining, collectInvoiceChargesInTx } from "../fulfillment/charg
 import { assertNoInTransitConsignment } from "../delivery/guards";
 import { prelockInvoiceCounterCollectionTx } from "../delivery/guards";
 import { registerCounterCollectionTx } from "../delivery/counterCollection";
+import { recordDeliveryFeeHeldInTx } from "../delivery/feeHeld";
 import { retryOnDeadlock } from "../../lib/retryDeadlock";
 
 import { applyInstallmentReceiptEffectTx } from "../installment/receiptAllocations";
@@ -64,6 +65,12 @@ export interface ProcessPaymentInput {
   /** إثبات غير نقدي مؤكّد؛ إلزامي لكل CARD/TRANSFER/WALLET ويُستهلك مع الإيصال. */
   externalPaymentAttemptId?: number | null;
   externalPaymentDeviceId?: string | null;
+  /** السماح بتحصيل الفاتورة بالبطاقة/الكاونتر أثناء كون الطرد بالطريق مع تحديث مطالبة المندوب ذرّياً. */
+  allowInTransitCounter?: boolean;
+  /** مبلغ أجرة التوصيل المقبوضة مع الفاتورة (مثل سحبة بطاقة واحدة تشمل البضاعة + أجرة التوصيل). */
+  includeDeliveryFeeAmount?: string | null;
+  /** تأكيد تسليم الطرد فوراً عند تصفير كامل المطلوب عند الباب (0 د.ع). */
+  confirmDeliveryNow?: boolean;
   /**
    * فحصٌ حارس يُنفَّذ **داخل** معاملة الدفع بعد مسار الـreplay وقبل إدراج الإيصال (ش٥):
    * فحصه في معاملةٍ مستقلّة قبل النداء يفتح TOCTOU (الحارس يلتزم ويحرّر أقفال فجوته قبل أن
@@ -75,6 +82,26 @@ export interface ProcessPaymentInput {
 
 /** Record a later payment against a credit invoice; updates status + AR. */
 export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
+  const deliveryFeeIncluded = round2(money(input.includeDeliveryFeeAmount ?? "0"));
+  if (
+    input.includeDeliveryFeeAmount != null &&
+    input.includeDeliveryFeeAmount.trim() !== "" &&
+    deliveryFeeIncluded.lte(0)
+  ) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تعذّر شمول أجرة التوصيل بالدفعة",
+        why: `مبلغ أجرة التوصيل المُرسَل (${deliveryFeeIncluded.toFixed(2)}) يجب أن يكون أكبر من صفر`,
+        doThis: "أدخِل قيمة أجرة التوصيل الفعلية أو ألغِ خيار شمول أجرة التوصيل",
+      }),
+    });
+  }
+  const effectiveAllowInTransitCounter = Boolean(
+    input.allowInTransitCounter ||
+      deliveryFeeIncluded.gt(0) ||
+      input.confirmDeliveryNow,
+  );
   const legs: PaymentSettlementLegInput[] =
     input.payments && input.payments.length > 0
       ? input.payments.map((leg) => ({
@@ -96,6 +123,17 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
             externalPaymentDeviceId: input.externalPaymentDeviceId ?? null,
           },
         ];
+
+  const feeCarrierLegIndex =
+    legs[0]?.method !== "CASH"
+      ? 0
+      : legs.findIndex((l) => l.method !== "CASH") >= 0
+        ? legs.findIndex((l) => l.method !== "CASH")
+        : 0;
+  const expectedAttemptAmountForLeg = (idx: number, legAmountStr: string) =>
+    deliveryFeeIncluded.gt(0) && idx === feeCarrierLegIndex
+      ? toDbMoney(round2(money(legAmountStr).plus(deliveryFeeIncluded)))
+      : legAmountStr;
 
   const seenAttemptIds = new Set<number>();
   for (const leg of legs) {
@@ -169,6 +207,7 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
               .limit(1)
           )[0];
           let parsedPayMeta: {
+            includeDeliveryFeeAmount?: string;
             salePayLegs?: Array<{
               method: string;
               amount: string;
@@ -183,10 +222,13 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
             parsedPayMeta = null;
           }
           if (parsedPayMeta?.salePayLegs?.length) {
-            if (
-              !firstReplayRow ||
-              Number(firstReplayRow.invoiceId) !== Number(input.invoiceId)
-            ) {
+            const savedFeeD = round2(
+              money(parsedPayMeta.includeDeliveryFeeAmount ?? "0"),
+            );
+            const firstInvoiceIdMatch =
+              firstReplayRow &&
+              Number(firstReplayRow.invoiceId) === Number(input.invoiceId);
+            if (!firstInvoiceIdMatch) {
               throw new TRPCError({
                 code: "CONFLICT",
                 message: appErrorMessage({
@@ -197,7 +239,10 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
                 }),
               });
             }
-            if (parsedPayMeta.salePayLegs.length !== legs.length) {
+            if (
+              parsedPayMeta.salePayLegs.length !== legs.length ||
+              !savedFeeD.eq(deliveryFeeIncluded)
+            ) {
               throw new TRPCError({
                 code: "CONFLICT",
                 message: appErrorMessage({
@@ -235,7 +280,7 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
                     branchId: Number(firstReplayRow.branchId),
                     channel: "SALES_COLLECTION",
                     method: leg.method,
-                    amount: leg.amount,
+                    amount: expectedAttemptAmountForLeg(idx, leg.amount),
                     attemptId: leg.externalPaymentAttemptId,
                     deviceId: leg.externalPaymentDeviceId,
                     allocationReceiptIds: savedLeg.receiptIds,
@@ -406,7 +451,9 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
       let amount = money(0);
       for (const leg of legs) {
         const legAmount = money(leg.amount);
-        if (legAmount.lte(0)) {
+        const allowZeroFeeOnlyLeg =
+          legs.length === 1 && legAmount.isZero() && deliveryFeeIncluded.gt(0);
+        if (legAmount.lt(0) || (!allowZeroFeeOnlyLeg && legAmount.lte(0))) {
           throw new TRPCError({
             code: "BAD_REQUEST",
             message: appErrorMessage({
@@ -526,7 +573,16 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
       const writePayment = async (
         referenceByLegIndex: Map<number, string | null>,
       ) => {
-        await prelockInvoiceCounterCollectionTx(tx, input.invoiceId);
+        await prelockInvoiceCounterCollectionTx(
+          tx,
+          input.invoiceId,
+          effectiveAllowInTransitCounter
+            ? ({
+                allowFulfillmentCounter: true,
+                allowInTransitCounter: true,
+              } as never)
+            : undefined,
+        );
         const rows = await tx
           .select()
           .from(invoices)
@@ -605,7 +661,8 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
           money(0),
         );
 
-        if (inv.status === "PAID" && !extraUnpaid.gt(0)) {
+        const isFeeOnlyCollection = amount.isZero() && deliveryFeeIncluded.gt(0);
+        if (inv.status === "PAID" && !extraUnpaid.gt(0) && !isFeeOnlyCollection) {
           throw new TRPCError({
             code: "PRECONDITION_FAILED",
             message: appErrorMessage({
@@ -628,7 +685,7 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
           goodsRemainingRaw.lt(0) && extraUnpaid.isZero()
             ? goodsRemainingRaw
             : goodsRemaining.plus(extraUnpaid);
-        if (totalRemaining.lte(0)) {
+        if (totalRemaining.lte(0) && !isFeeOnlyCollection) {
           throw new TRPCError({
             code: "PRECONDITION_FAILED",
             message: appErrorMessage({
@@ -708,23 +765,37 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
         }
         // انسب الدفع النقدي لوردية الموظّف المفتوحة إن لم يُمرَّر صراحةً (تسوية الصندوق).
         const shiftId = prelockedShiftId;
-        // حارس بنيوي: حظر تحصيل أي فاتورة شحنتها بالطريق مع المندوب دون استثناء.
-        await assertNoInTransitConsignment(tx, input.invoiceId, {
-          allowFulfillmentCounter: true,
-        });
+        // حارس بنيوي: حظر تحصيل أي فاتورة شحنتها بالطريق مع المندوب إلا عبر مسار البطاقة/الكاونتر الموثّق.
+        await assertNoInTransitConsignment(
+          tx,
+          input.invoiceId,
+          effectiveAllowInTransitCounter
+            ? ({
+                allowFulfillmentCounter: true,
+                allowInTransitCounter: true,
+              } as never)
+            : { allowFulfillmentCounter: true },
+        );
         if (input.preInsertCheck) await input.preInsertCheck(tx);
 
-        const combinedPlan = allocateCombinedPaymentLegs({
-          goodsDue: goodsRemaining,
-          extraTotal: extraUnpaid,
-          legs: legs.map((l) => ({
-            method: l.method,
-            amount: l.amount,
-            reference: l.reference ?? null,
-            externalPaymentAttemptId: l.externalPaymentAttemptId ?? null,
-            externalPaymentDeviceId: l.externalPaymentDeviceId ?? null,
-          })),
-        });
+        const combinedPlan = isFeeOnlyCollection
+          ? {
+              allocations: legs.map(() => ({
+                goodsAmount: "0.00",
+                chargeAmount: "0.00",
+              })),
+            }
+          : allocateCombinedPaymentLegs({
+              goodsDue: goodsRemaining,
+              extraTotal: extraUnpaid,
+              legs: legs.map((l) => ({
+                method: l.method,
+                amount: l.amount,
+                reference: l.reference ?? null,
+                externalPaymentAttemptId: l.externalPaymentAttemptId ?? null,
+                externalPaymentDeviceId: l.externalPaymentDeviceId ?? null,
+              })),
+            });
         const chargePendings = lockedCharges.map((row) => ({
           row,
           remaining: money(chargeRemaining(row)),
@@ -871,6 +942,54 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
           }
         }
 
+        let feeHeldReceiptId: number | null = null;
+        if (deliveryFeeIncluded.gt(0)) {
+          const feeLeg = legs[feeCarrierLegIndex]!;
+          if (
+            feeLeg.method !== "CASH" &&
+            feeLeg.method !== "CARD" &&
+            feeLeg.method !== "TRANSFER" &&
+            feeLeg.method !== "WALLET"
+          ) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: appErrorMessage({
+                what: "تعذّر قبض أجرة التوصيل بهذه الوسيلة",
+                why: `وسيلة الدفع «${paymentMethodCompact(feeLeg.method)}» غير مفعلة لأمانة أجرة التوصيل`,
+                doThis: "استخدم البطاقة أو النقد لقبض أجرة التوصيل",
+              }),
+            });
+          }
+          const feeLegRef =
+            feeLeg.method === "CASH"
+              ? feeLeg.reference?.trim() || null
+              : (referenceByLegIndex.get(feeCarrierLegIndex) ?? null);
+          const feeHeldRes = await recordDeliveryFeeHeldInTx(tx, {
+            branchId: Number(inv.branchId),
+            shiftId:
+              feeLeg.method === "CASH" || feeLeg.method === "CARD"
+                ? shiftId
+                : null,
+            invoiceId: input.invoiceId,
+            amount: deliveryFeeIncluded,
+            tender: {
+              method: feeLeg.method,
+              reference: feeLegRef,
+              externalPaymentAttemptId: feeLeg.externalPaymentAttemptId ?? null,
+              externalPaymentDeviceId: feeLeg.externalPaymentDeviceId ?? null,
+              combinedWithPaymentIndex:
+                receiptIdsByLegIndex[feeCarrierLegIndex]!.length > 0
+                  ? feeCarrierLegIndex
+                  : 0,
+            },
+            actorUserId: actor.userId,
+            description: "أجرة توصيل مقبوضة بالبطاقة/الكاونتر عند التسليم",
+          });
+          feeHeldReceiptId = feeHeldRes.receiptId;
+          receiptIds.push(feeHeldRes.receiptId);
+          receiptIdsByLegIndex[feeCarrierLegIndex]!.push(feeHeldRes.receiptId);
+        }
+
         for (const { leg, index } of nonCashIndexed) {
           await consumeExternalReceiptAllocationsTx(
             tx,
@@ -878,7 +997,7 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
               branchId: Number(inv.branchId),
               channel: "SALES_COLLECTION",
               method: leg.method,
-              amount: leg.amount,
+              amount: expectedAttemptAmountForLeg(index, leg.amount),
               attemptId: leg.externalPaymentAttemptId,
               deviceId: leg.externalPaymentDeviceId,
             },
@@ -888,7 +1007,12 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
         }
 
         const firstReceiptId = receiptIds[0]!;
-        if (input.clientRequestId && (extraUnpaid.gt(0) || receiptIds.length !== legs.length)) {
+        if (
+          input.clientRequestId &&
+          (extraUnpaid.gt(0) ||
+            deliveryFeeIncluded.gt(0) ||
+            receiptIds.length !== legs.length)
+        ) {
           const [firstRow] = await tx
             .select({ internalNote: receipts.internalNote })
             .from(receipts)
@@ -907,6 +1031,11 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
             .set({
               internalNote: JSON.stringify({
                 ...existingNote,
+                ...(deliveryFeeIncluded.gt(0)
+                  ? {
+                      includeDeliveryFeeAmount: toDbMoney(deliveryFeeIncluded),
+                    }
+                  : {}),
                 salePayLegs: legs.map((l, idx) => ({
                   method: l.method,
                   amount: toDbMoney(money(l.amount)),
@@ -956,7 +1085,27 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
           refKey: input.clientRequestId ?? `RECEIPT:${firstReceiptId}`,
           receiptId: firstReceiptId,
           receiptIds,
+          allowInTransitCounter: effectiveAllowInTransitCounter,
+          convertCourierFeeToCounter:
+            feeHeldReceiptId != null
+              ? { receiptId: feeHeldReceiptId, amount: deliveryFeeIncluded }
+              : null,
+          confirmDeliveryIfZeroRemaining: Boolean(input.confirmDeliveryNow),
         });
+        if (
+          deliveryFeeIncluded.gt(0) &&
+          !deliveryClaimChanged?.feeConvertedToCounter
+        ) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: appErrorMessage({
+              what: "تعذر قبض أجرة التوصيل من الكاونتر لهذه الفاتورة",
+              why: "الإرسالية المرتبطة بالفاتورة ليست قيد التوصيل بأجرة مندوب قابلة للتحويل (ربما سُلِّمت أو سُوّيت أو أُلغيت للتو)",
+              doThis:
+                "حدّث شاشة الفاتورة وألغِ شمول أجرة التوصيل ثم حصّل متبقي البضاعة فقط",
+            }),
+          });
+        }
 
         await syncInvoiceSadaqahInTx(tx, input.invoiceId, actor.userId);
 
@@ -964,10 +1113,22 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
           invoiceId: input.invoiceId,
           receiptId: firstReceiptId,
           receiptIds,
+          ...(feeHeldReceiptId != null ? { feeHeldReceiptId } : {}),
           paidAmount: toDbMoney(newPaid),
           status,
-          ...(deliveryClaimChanged?.notice
-            ? { deliveryClaimChanged, notice: deliveryClaimChanged.notice }
+          ...(deliveryClaimChanged
+            ? {
+                deliveryClaimChanged,
+                ...(deliveryClaimChanged.notice
+                  ? { notice: deliveryClaimChanged.notice }
+                  : {}),
+                ...(deliveryClaimChanged.deliveryConfirmed
+                  ? { deliveryConfirmed: true }
+                  : {}),
+                ...(deliveryClaimChanged.feeConvertedToCounter
+                  ? { feeConvertedToCounter: true }
+                  : {}),
+              }
             : {}),
         };
       };
@@ -990,7 +1151,7 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
               branchId: Number(invPreview.branchId),
               channel: "SALES_COLLECTION",
               method: leg.method,
-              amount: leg.amount,
+              amount: expectedAttemptAmountForLeg(index, leg.amount),
               attemptId: leg.externalPaymentAttemptId,
               deviceId: leg.externalPaymentDeviceId,
             },

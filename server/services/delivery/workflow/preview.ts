@@ -1191,7 +1191,9 @@ export async function loadWorkflowPreviewTx(
           ? online.deliveryWaivedAmount
           : online.shippingCost
         : undefined) ??
-      invoice?.deliveryFee ??
+      (invoice?.deliveryFree && money(invoice.deliveryWaivedAmount ?? "0").gt(0)
+        ? invoice.deliveryWaivedAmount
+        : invoice?.deliveryFee) ??
       order?.deliveryCost ??
       "0.00",
     feeCollection:
@@ -1200,6 +1202,7 @@ export async function loadWorkflowPreviewTx(
       execution?.feeCollection ??
       request?.feeCollection ??
       (online ? (online.deliveryFree ? "SHOP" : "COURIER") : undefined) ??
+      (invoice?.deliveryFree && held.isZero() ? "SHOP" : undefined) ??
       order?.deliveryFeeCollection ??
       (held.gt(0) ? "COUNTER" : "COURIER"),
     paymentMode,

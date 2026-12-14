@@ -112,6 +112,8 @@ export interface RefundDecision {
   requestFingerprint?: string | null;
   /** أجزاءُ الردّ المتعدّدة عند استرداد فاتورة مختلطة (نقد + بطاقة / إلخ) كلّ رافدٍ بمبلغه. */
   legs?: RefundLegDecision[] | null;
+  /** أجرة توصيل مجاني مُستقطعة من استرداد المرتجع — لا تُردّ ولا تتحوّل لرصيد دائن للعميل. */
+  retainedFeeAmount?: Decimal | null;
 }
 
 /**

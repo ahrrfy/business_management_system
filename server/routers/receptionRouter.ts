@@ -15,6 +15,7 @@ import { appErrorMessage } from "@shared/errors";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { nonNegMoneyString, positiveMoneyString } from "../lib/schemas";
+import { money } from "../services/money";
 import { assertValidImageDataUrl } from "../lib/imageValidation";
 import {
   cancelDraft,
@@ -332,14 +333,102 @@ export const receptionRouter = router({
     .input(
       z.object({
         invoiceId: z.number().int().positive(),
-        amount: positiveMoneyString,
-        method: inboundPaymentMethod,
+        amount: nonNegMoneyString.optional(),
+        method: inboundPaymentMethod.optional(),
         reference: z.string().trim().max(100).nullish(),
-          externalPaymentAttemptId: z.number().int().positive().nullish(),
-          externalPaymentDeviceId: z.string().trim().min(1).max(64).nullish(),
-          clientRequestId: z.string().min(1).max(60),
+        externalPaymentAttemptId: z.number().int().positive().nullish(),
+        externalPaymentDeviceId: z.string().trim().min(1).max(64).nullish(),
+        allowInTransitCounter: z.boolean().optional(),
+        includeDeliveryFeeAmount: positiveMoneyString.optional(),
+        confirmDeliveryNow: z.boolean().optional(),
+        payments: z
+          .array(
+            z.object({
+              amount: nonNegMoneyString,
+              method: inboundPaymentMethod,
+              reference: z.string().trim().max(100).nullish(),
+              externalPaymentAttemptId: z.number().int().positive().nullish(),
+              externalPaymentDeviceId: z.string().trim().min(1).max(64).nullish(),
+            }),
+          )
+          .min(1)
+          .max(10)
+          .optional(),
+        clientRequestId: z.string().min(1).max(60),
       })
         .superRefine((input, refinement) => {
+          const hasFeeIncluded = money(input.includeDeliveryFeeAmount ?? "0").gt(0);
+          if (input.payments && input.payments.length > 0) {
+            for (let idx = 0; idx < input.payments.length; idx++) {
+              const leg = input.payments[idx]!;
+              const allowZeroFeeOnly =
+                input.payments.length === 1 &&
+                hasFeeIncluded &&
+                money(leg.amount).isZero();
+              if (!allowZeroFeeOnly && money(leg.amount).lte(0)) {
+                refinement.addIssue({
+                  code: z.ZodIssueCode.custom,
+                  path: ["payments", idx, "amount"],
+                  message: "المبلغ يجب أن يكون أكبر من صفر",
+                });
+              }
+              if (leg.method !== "CASH" && !leg.externalPaymentAttemptId) {
+                refinement.addIssue({
+                  code: z.ZodIssueCode.custom,
+                  path: ["payments", idx, "externalPaymentAttemptId"],
+                  message: "أكّد الدفع الخارجي قبل تسجيل الدفعة",
+                });
+              }
+              if (
+                leg.method !== "CASH" &&
+                !leg.externalPaymentDeviceId &&
+                !input.externalPaymentDeviceId
+              ) {
+                refinement.addIssue({
+                  code: z.ZodIssueCode.custom,
+                  path: ["payments", idx, "externalPaymentDeviceId"],
+                  message: "جهاز محاولة الدفع مطلوب",
+                });
+              }
+              if (
+                leg.method === "CASH" &&
+                (leg.externalPaymentAttemptId != null ||
+                  leg.externalPaymentDeviceId != null)
+              ) {
+                refinement.addIssue({
+                  code: z.ZodIssueCode.custom,
+                  path: ["payments", idx, "externalPaymentAttemptId"],
+                  message: "الدفع النقدي لا يحمل محاولة دفع خارجية",
+                });
+              }
+            }
+            return;
+          }
+          if (!input.amount && !hasFeeIncluded) {
+            refinement.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ["amount"],
+              message: "المبلغ مطلوب",
+            });
+          } else if (
+            input.amount != null &&
+            money(input.amount).lte(0) &&
+            !hasFeeIncluded
+          ) {
+            refinement.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ["amount"],
+              message: "المبلغ يجب أن يكون أكبر من صفر",
+            });
+          }
+          if (!input.method) {
+            refinement.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ["method"],
+              message: "طريقة الدفع مطلوبة",
+            });
+            return;
+          }
           if (input.method !== "CASH" && !input.externalPaymentAttemptId) {
             refinement.addIssue({
               code: z.ZodIssueCode.custom,
@@ -381,8 +470,16 @@ export const receptionRouter = router({
         entityType: "invoice",
         entityId: input.invoiceId,
         newValue: {
-          amount: input.amount,
-          method: input.method,
+          amount:
+            input.amount ??
+            (input.payments
+              ? input.payments.map((p) => p.amount).join("+")
+              : "0.00"),
+          method:
+            input.method ??
+            (input.payments && input.payments.length > 1
+              ? "MIXED"
+              : (input.payments?.[0]?.method ?? "CASH")),
           collectedIntoShiftId: result.collectedIntoShiftId,
         },
       });
@@ -396,36 +493,86 @@ export const receptionRouter = router({
     .input(
       z.object({
         draftId: z.number().int().positive(),
-        amount: positiveMoneyString,
-        method: inboundPaymentMethod,
+        amount: positiveMoneyString.optional(),
+        method: inboundPaymentMethod.optional(),
         reference: z.string().trim().max(64).nullish(),
         externalPaymentAttemptId: z.number().int().positive().nullish(),
         externalPaymentDeviceId: z.string().trim().min(1).max(64).nullish(),
         /** ش٥ — هاتف مُرسِل رصيد زين (اختياريّ؛ يُطبَّع خادمياً E.164). */
         telecomSenderPhone: z.string().trim().max(32).nullish(),
+        payments: z
+          .array(
+            z.object({
+              amount: positiveMoneyString,
+              method: inboundPaymentMethod,
+              reference: z.string().trim().max(64).nullish(),
+              externalPaymentAttemptId: z.number().int().positive().nullish(),
+              externalPaymentDeviceId: z.string().trim().min(1).max(64).nullish(),
+              telecomSenderPhone: z.string().trim().max(32).nullish(),
+            }),
+          )
+          .min(1)
+          .max(10)
+          .optional(),
         clientRequestId: z.string().min(8).max(80),
+      }).superRefine((input, refinement) => {
+        if (!input.payments?.length) {
+          if (!input.amount) {
+            refinement.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ["amount"],
+              message: "مبلغ العربون مطلوب",
+            });
+          }
+          if (!input.method) {
+            refinement.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ["method"],
+              message: "طريقة الدفع مطلوبة",
+            });
+          }
+        }
       }),
     )
     .mutation(async ({ input, ctx }) => {
-      if (input.method !== "CASH" && !input.reference?.trim()) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: appErrorMessage({
-            what: "لا يمكن قبض العربون بلا مرجع",
-            why: "قبض العربون بوسيلة غير نقدية يتطلب ادخال رقم العملية او اشعار التحويل",
-            doThis: "ادخل رقم قسيمة الجهاز او اشعار التحويل اولا",
-          }),
-        });
-      }
-      if (input.method === "CARD" && (!input.externalPaymentAttemptId || !input.externalPaymentDeviceId)) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: appErrorMessage({
-            what: "تعذر قبض العربون دون محاولة دفع خارجية مؤكدة",
-            why: "جميع مقبوضات البطاقة والتحويل والمحفظة تخضع لتوثيق محاولة الدفع الخارجي المرتبطة بالجهاز",
-            doThis: "اكد نجاح عملية الدفع من نافذة العربون اولا ثم احفظ السند",
-          }),
-        });
+      const legsToCheck =
+        input.payments && input.payments.length > 0
+          ? input.payments.map((l) => ({
+              ...l,
+              externalPaymentDeviceId:
+                l.externalPaymentDeviceId ?? input.externalPaymentDeviceId ?? null,
+            }))
+          : [
+              {
+                amount: input.amount!,
+                method: input.method!,
+                reference: input.reference ?? null,
+                externalPaymentAttemptId: input.externalPaymentAttemptId ?? null,
+                externalPaymentDeviceId: input.externalPaymentDeviceId ?? null,
+                telecomSenderPhone: input.telecomSenderPhone ?? null,
+              },
+            ];
+      for (const leg of legsToCheck) {
+        if (leg.method !== "CASH" && !leg.reference?.trim() && !leg.externalPaymentAttemptId) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: "لا يمكن قبض العربون بلا مرجع",
+              why: "قبض العربون بوسيلة غير نقدية يتطلب ادخال رقم العملية او اشعار التحويل",
+              doThis: "ادخل رقم قسيمة الجهاز او اشعار التحويل اولا",
+            }),
+          });
+        }
+        if (leg.method === "CARD" && (!leg.externalPaymentAttemptId || !leg.externalPaymentDeviceId)) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: "تعذر قبض العربون دون محاولة دفع خارجية مؤكدة",
+              why: "جميع مقبوضات البطاقة والتحويل والمحفظة تخضع لتوثيق محاولة الدفع الخارجي المرتبطة بالجهاز",
+              doThis: "اكد نجاح عملية الدفع من نافذة العربون اولا ثم احفظ السند",
+            }),
+          });
+        }
       }
       const actor = {
         userId: ctx.user.id,
@@ -439,6 +586,11 @@ export const receptionRouter = router({
             ...input,
             reference: input.reference ?? null,
             telecomSenderPhone: input.telecomSenderPhone ?? null,
+            payments: input.payments?.map((l) => ({
+              ...l,
+              externalPaymentDeviceId:
+                l.externalPaymentDeviceId ?? input.externalPaymentDeviceId ?? null,
+            })),
             enforceExternalPaymentProof: true,
           },
           actor as never,
@@ -454,8 +606,15 @@ export const receptionRouter = router({
           oldValue: { heldBefore: result.heldBefore },
           newValue: {
             paymentId: result.paymentId,
-            amount: input.amount,
-            method: input.method,
+            paymentIds: result.paymentIds,
+            amount:
+              input.amount ??
+              legsToCheck
+                .reduce((acc, l) => acc.plus(money(l.amount)), money(0))
+                .toFixed(2),
+            method:
+              input.method ??
+              (legsToCheck.length > 1 ? "MIXED" : legsToCheck[0]?.method),
             collectedIntoShiftId: result.shiftId,
             collectedTotal: result.collectedTotal,
           },

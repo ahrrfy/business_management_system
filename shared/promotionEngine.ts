@@ -302,6 +302,144 @@ export function protectContractPrice(item: { hasContractPrice?: boolean }): bool
 }
 
 /**
+ * Checks whether a promotion rule's FREE SHIPPING entitlement is applicable to a cart line item.
+ * Unlike merchandise price discounts, shipping qualification permits pre-packaged bundles (`isBundle`),
+ * print/fulfillment services (`isService`), manual/contract-priced lines (`hasContractPrice`), and
+ * derived packaging units (cartons/dozens) unless the rule explicitly restricts `targetUnitIds`.
+ */
+export function isItemEligibleForFreeShippingPerk(
+  item: EvaluationItem,
+  rule: PromotionRule
+): boolean {
+  if (item.isDigitalCard || item.isGift) return false;
+
+  const targetProdSet = toSet(rule.targetProductIds);
+  const targetVarSet = toSet(rule.targetVariantIds);
+  const targetCatSet = toSet(rule.targetCategoryIds);
+  const targetUnitSet = toSet(rule.targetUnitIds);
+
+  if (
+    targetUnitSet.size > 0 &&
+    targetProdSet.size === 0 &&
+    targetVarSet.size === 0 &&
+    targetCatSet.size === 0
+  ) {
+    return item.productUnitId != null && targetUnitSet.has(item.productUnitId);
+  }
+
+  const hasTargets =
+    targetProdSet.size > 0 ||
+    targetVarSet.size > 0 ||
+    targetCatSet.size > 0 ||
+    targetUnitSet.size > 0;
+
+  if (rule.scope === "ALL") {
+    return true;
+  }
+
+  if (rule.scope === "CATEGORIES" || rule.scope === "PRODUCTS") {
+    if (!hasTargets) return false;
+  } else if (!hasTargets) {
+    return true;
+  }
+
+  const matchesProd = targetProdSet.has(item.productId);
+  const matchesVar = targetVarSet.has(item.variantId);
+  const matchesCat = item.categoryId != null && targetCatSet.has(item.categoryId);
+  const matchesUnit = item.productUnitId != null && targetUnitSet.has(item.productUnitId);
+
+  return matchesProd || matchesVar || matchesCat || matchesUnit;
+}
+
+function doesRuleStructurallyQualifyForFreeShipping(
+  physicalItems: readonly NormalizedEvaluationItem[],
+  rule: PromotionRule
+): boolean {
+  const minLine = rule.minLineAmount ? new Decimal(rule.minLineAmount) : null;
+  const eligibleLines = physicalItems.filter((item) => {
+    if (item.quantity.lte(0)) return false;
+    if (!isItemEligibleForFreeShippingPerk(item, rule)) return false;
+    if (minLine && minLine.gt(0) && item.quantity.mul(item.unitPrice).lt(minLine)) {
+      return false;
+    }
+    return true;
+  });
+  if (eligibleLines.length === 0) return false;
+
+  switch (rule.type) {
+    case "FREE_SHIPPING":
+    case "PERCENT":
+    case "AMOUNT":
+    case "FIXED_PRICE":
+      return true;
+    case "BOGO": {
+      const buyQty = Math.max(1, Math.floor(rule.bogoBuyQuantity ?? 1));
+      const getQty = Math.max(1, Math.floor(rule.bogoGetQuantity ?? 1));
+      const totalUnits = eligibleLines.reduce(
+        (sum, l) => sum + Math.max(0, Math.floor(l.quantity.toNumber())),
+        0
+      );
+      return totalUnits >= buyQty + getQty;
+    }
+    case "TIERED_QTY": {
+      const tiers = rule.tiers ?? [];
+      if (tiers.length === 0) return false;
+      if (rule.tieredMode === "POOL_ACROSS_TARGETS") {
+        const totalQty = eligibleLines.reduce((acc, l) => acc.plus(l.quantity), new Decimal(0));
+        return tiers.some((t) => totalQty.gte(new Decimal(t.minQuantity)));
+      }
+      return eligibleLines.some((l) =>
+        tiers.some((t) => l.quantity.gte(new Decimal(t.minQuantity)))
+      );
+    }
+    case "BUNDLE_PRICE": {
+      if (rule.bundleMode === "ALL_REQUIRED") {
+        const reqUnits = Array.from(toSet(rule.targetUnitIds));
+        const reqVariants = Array.from(toSet(rule.targetVariantIds));
+        const reqProducts = Array.from(toSet(rule.targetProductIds));
+        const reqCategories = Array.from(toSet(rule.targetCategoryIds));
+        const requiredKeys = [
+          ...reqUnits.map((id) => ({ kind: "UNIT" as const, id })),
+          ...reqVariants.map((id) => ({ kind: "VARIANT" as const, id })),
+          ...reqProducts.map((id) => ({ kind: "PRODUCT" as const, id })),
+          ...reqCategories.map((id) => ({ kind: "CATEGORY" as const, id })),
+        ];
+        if (requiredKeys.length === 0) return false;
+        const buckets = eligibleLines
+          .map((l) => ({
+            productId: l.productId,
+            variantId: l.variantId,
+            productUnitId: l.productUnitId,
+            categoryId: l.categoryId,
+            remainingQty: Math.floor(l.quantity.toNumber()),
+          }))
+          .filter((b) => b.remainingQty > 0);
+        for (const rk of requiredKeys) {
+          const found = buckets.find((b) => {
+            if (b.remainingQty <= 0) return false;
+            if (rk.kind === "UNIT") return b.productUnitId != null && b.productUnitId === rk.id;
+            if (rk.kind === "VARIANT") return b.variantId === rk.id;
+            if (rk.kind === "PRODUCT") return b.productId === rk.id;
+            return b.categoryId != null && b.categoryId === rk.id;
+          });
+          if (!found) return false;
+          found.remainingQty -= 1;
+        }
+        return true;
+      }
+      const bundleQty = Math.max(1, Math.floor(rule.bundleQuantity ?? 1));
+      const totalUnits = eligibleLines.reduce(
+        (sum, l) => sum + Math.max(0, Math.floor(l.quantity.toNumber())),
+        0
+      );
+      return totalUnits >= bundleQty;
+    }
+    default:
+      return false;
+  }
+}
+
+/**
  * Checks whether a promotion rule is applicable to a specific cart line item.
  */
 export function isPromotionApplicableToItem(
@@ -1030,15 +1168,7 @@ export function evaluateCartPromotions(
         new Decimal(rule.discountAmount ?? 0).lte(0) &&
         rule.freeShipping === true);
     if (isShippingOnlyRule) {
-      const minLine = rule.minLineAmount ? new Decimal(rule.minLineAmount) : null;
-      const anyEligibleForShipping = physicalItems.some((item) => {
-        if (!isPromotionApplicableToItem(item, rule)) return false;
-        if (minLine && minLine.gt(0) && item.quantity.mul(item.unitPrice).lt(minLine)) {
-          return false;
-        }
-        return true;
-      });
-      if (anyEligibleForShipping) {
+      if (doesRuleStructurallyQualifyForFreeShipping(physicalItems, rule)) {
         if (!freeShippingPromotion) {
           freeShippingPromotion = {
             promotionId: rule.id,
@@ -1050,15 +1180,33 @@ export function evaluateCartPromotions(
       continue;
     }
 
+    const grantRuleFreeShippingPerkIfQualified = () => {
+      if (!rule.freeShipping) return;
+      if (!doesRuleStructurallyQualifyForFreeShipping(physicalItems, rule)) return;
+      if (!freeShippingPromotion) {
+        freeShippingPromotion = {
+          promotionId: rule.id,
+          promotionName: rule.name,
+        };
+      }
+      appliedPromotionIds.add(rule.id);
+    };
+
     const matchingLines = physicalItems.filter((item) => {
       if (discountedLines.has(item.lineKey)) return false;
       return isPromotionApplicableToItem(item, rule);
     });
 
-    if (matchingLines.length === 0) continue;
+    if (matchingLines.length === 0) {
+      grantRuleFreeShippingPerkIfQualified();
+      continue;
+    }
 
     const ruleDiscounts = evaluateSingleRuleDiscounts(matchingLines, rule);
-    if (ruleDiscounts.size === 0) continue;
+    if (ruleDiscounts.size === 0) {
+      grantRuleFreeShippingPerkIfQualified();
+      continue;
+    }
 
     let ruleAppliedAny = false;
     for (const [lineKey, lineDiscount] of Array.from(ruleDiscounts.entries())) {
@@ -1116,6 +1264,8 @@ export function evaluateCartPromotions(
         promotionId: rule.id,
         promotionName: rule.name,
       };
+    } else if (!ruleAppliedAny) {
+      grantRuleFreeShippingPerkIfQualified();
     }
   }
 

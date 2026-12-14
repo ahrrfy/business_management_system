@@ -15,8 +15,10 @@ export function useReturnComposerState(props: ReturnComposerProps) {
     scannedBarcode,
     onBarcodeHandled,
     onDone,
+    deductDeliveryFee: rawDeductDeliveryFee,
     footer,
   } = props;
+  const deductDeliveryFee = Boolean(rawDeductDeliveryFee);
 
   const queryClient = useQueryClient();
 
@@ -112,6 +114,10 @@ export function useReturnComposerState(props: ReturnComposerProps) {
     setDone("");
     setClientRequestId(crypto.randomUUID());
   }, [invoiceId]);
+
+  useEffect(() => {
+    setManualAmount(null);
+  }, [deductDeliveryFee]);
 
   /** بنود الطلب المعلَّق (وضع الاعتماد) — مصدر الحقيقة للكمّيات، تُقفَل ضدّ التعديل. */
   const lockedLines = approvingRequestId
@@ -229,6 +235,7 @@ export function useReturnComposerState(props: ReturnComposerProps) {
     scannedBarcode,
     onBarcodeHandled,
     onDone,
+    deductDeliveryFee,
     footer,
     queryClient,
     detail,

@@ -269,44 +269,71 @@ export const quotationRouter = router({
         payment: z.object({
           amount: positiveMoneyString,
           method: quotationPaymentMethodSchema,
-              // المرجع يُستخدم لإنشاء المحاولة فقط؛ الكاتب المالي يشتق المرجع من المحاولة المؤكدة.
+          // المرجع يُستخدم لإنشاء المحاولة فقط؛ الكاتب المالي يشتق المرجع من المحاولة المؤكدة.
+          reference: z.string().trim().max(100).nullish(),
+          externalPaymentAttemptId: z.number().int().positive().nullish(),
+          externalPaymentDeviceId: z
+            .string()
+            .trim()
+            .min(1)
+            .max(64)
+            .nullish(),
+        }).optional(),
+        payments: z
+          .array(
+            z.object({
+              amount: positiveMoneyString,
+              method: quotationPaymentMethodSchema,
               reference: z.string().trim().max(100).nullish(),
               externalPaymentAttemptId: z.number().int().positive().nullish(),
-              externalPaymentDeviceId: z
-                .string()
-                .trim()
-                .min(1)
-                .max(64)
-                .nullish(),
-            }).optional(),
+              externalPaymentDeviceId: z.string().trim().min(1).max(64).nullish(),
+            }),
+          )
+          .min(1)
+          .max(10)
+          .optional(),
       })
         .superRefine((input, refinement) => {
-          const payment = input.payment;
-          if (!payment) return;
-          if (payment.method !== "CASH" && !payment.externalPaymentAttemptId) {
-            refinement.addIssue({
-              code: z.ZodIssueCode.custom,
-              path: ["payment", "externalPaymentAttemptId"],
-              message: "أكّد الدفع الخارجي قبل تحويل العرض",
-            });
-          }
-          if (payment.method !== "CASH" && !payment.externalPaymentDeviceId) {
-            refinement.addIssue({
-              code: z.ZodIssueCode.custom,
-              path: ["payment", "externalPaymentDeviceId"],
-              message: "جهاز محاولة الدفع مطلوب",
-            });
-          }
-          if (
-            payment.method === "CASH" &&
-            (payment.externalPaymentAttemptId != null ||
-              payment.externalPaymentDeviceId != null)
-          ) {
-            refinement.addIssue({
-              code: z.ZodIssueCode.custom,
-              path: ["payment", "externalPaymentAttemptId"],
-              message: "الدفع النقدي لا يحمل محاولة دفع خارجية",
-            });
+          const legs =
+            input.payments && input.payments.length > 0
+              ? input.payments.map((leg, idx) => ({
+                  leg,
+                  pathPrefix: ["payments", idx] as (string | number)[],
+                }))
+              : input.payment
+                ? [
+                    {
+                      leg: input.payment,
+                      pathPrefix: ["payment"] as (string | number)[],
+                    },
+                  ]
+                : [];
+          for (const { leg, pathPrefix } of legs) {
+            if (leg.method !== "CASH" && !leg.externalPaymentAttemptId) {
+              refinement.addIssue({
+                code: z.ZodIssueCode.custom,
+                path: [...pathPrefix, "externalPaymentAttemptId"],
+                message: "أكّد الدفع الخارجي قبل تحويل العرض",
+              });
+            }
+            if (leg.method !== "CASH" && !leg.externalPaymentDeviceId) {
+              refinement.addIssue({
+                code: z.ZodIssueCode.custom,
+                path: [...pathPrefix, "externalPaymentDeviceId"],
+                message: "جهاز محاولة الدفع مطلوب",
+              });
+            }
+            if (
+              leg.method === "CASH" &&
+              (leg.externalPaymentAttemptId != null ||
+                leg.externalPaymentDeviceId != null)
+            ) {
+              refinement.addIssue({
+                code: z.ZodIssueCode.custom,
+                path: [...pathPrefix, "externalPaymentAttemptId"],
+                message: "الدفع النقدي لا يحمل محاولة دفع خارجية",
+              });
+            }
           }
         }),
     )

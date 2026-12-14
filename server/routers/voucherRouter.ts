@@ -50,6 +50,7 @@ import {
 import { detectNonCancellableHrSubledgerReceiptTx } from "../services/hr/receiptClassification";
 import { withMysqlDeadlockRetry } from "../services/voucher/deadlockRetry";
 import { positiveMoneyString } from "../lib/schemas";
+import { money } from "../services/money";
 import { listSupplierAdvanceRefundSources } from "../services/purchase/advanceRefund";
 import { canCrossBranches } from "../lib/branchAuthority";
 
@@ -100,8 +101,22 @@ export const voucherRouter = router({
         // م٤ (الاستنتاج قبل السؤال): الفرعُ اختياريّ — الخادم يشتقّه من الفاعل حين يغيب، ويبقى
         // مقبولاً صراحةً لمن يمرّره (أندرويد/أوفلاين/أدمن يعبُر الفروع بقصدٍ من قائمةٍ خادميّة).
         branchId: z.number().int().positive().optional(),
-        amount: moneyStr,
-        paymentMethod: creatableMethod,
+        amount: moneyStr.optional(),
+        paymentMethod: creatableMethod.optional(),
+        payments: z
+          .array(
+            z.object({
+              amount: positiveMoneyString,
+              method: creatableMethod,
+              referenceNumber: z.string().max(100).nullish(),
+              cardLastFour: z.string().max(4).nullish(),
+              externalPaymentAttemptId: z.number().int().positive().nullish(),
+              externalPaymentDeviceId: z.string().trim().min(1).max(64).nullish(),
+            }),
+          )
+          .min(1)
+          .max(10)
+          .optional(),
         partyType,
         partyId: z.number().int().positive().nullish(),
         description: z.string().min(1, "الوصف مطلوب").max(500),
@@ -124,6 +139,58 @@ export const voucherRouter = router({
         supplierReceiptPurpose: z.enum(["ADVANCE_REFUND", "CREDIT_OBLIGATION"]).optional(),
         allowSupplierOverpay: z.boolean().optional(),
         clientRequestId: z.string().min(1).max(80),
+      }).superRefine((input, refinement) => {
+        if (input.payments && input.payments.length > 0) {
+          if (input.voucherType !== "RECEIPT") {
+            refinement.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ["payments"],
+              message: "تقسيم الدفع مدعوم لسندات القبض (RECEIPT) فقط",
+            });
+          }
+          for (let idx = 0; idx < input.payments.length; idx++) {
+            const leg = input.payments[idx]!;
+            if (leg.method !== "CASH" && !leg.externalPaymentAttemptId && !leg.referenceNumber?.trim()) {
+              refinement.addIssue({
+                code: z.ZodIssueCode.custom,
+                path: ["payments", idx, "externalPaymentAttemptId"],
+                message: "أكّد الدفع الخارجي قبل إصدار سند القبض",
+              });
+            }
+            if (leg.externalPaymentAttemptId != null && !leg.externalPaymentDeviceId) {
+              refinement.addIssue({
+                code: z.ZodIssueCode.custom,
+                path: ["payments", idx, "externalPaymentDeviceId"],
+                message: "جهاز محاولة الدفع مطلوب",
+              });
+            }
+            if (
+              leg.method === "CASH" &&
+              (leg.externalPaymentAttemptId != null || leg.externalPaymentDeviceId != null)
+            ) {
+              refinement.addIssue({
+                code: z.ZodIssueCode.custom,
+                path: ["payments", idx, "externalPaymentAttemptId"],
+                message: "الدفع النقدي لا يحمل محاولة دفع خارجية",
+              });
+            }
+          }
+          return;
+        }
+        if (!input.amount) {
+          refinement.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["amount"],
+            message: "المبلغ مطلوب",
+          });
+        }
+        if (!input.paymentMethod) {
+          refinement.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["paymentMethod"],
+            message: "طريقة الدفع مطلوبة",
+          });
+        }
       }),
     )
     .mutation(async ({ input, ctx }) => {
@@ -142,7 +209,21 @@ export const voucherRouter = router({
       }
       // فرعُ الفاعل للأثر: المُسنَد إن وُجد، وإلّا فرعُ السند الذي اختاره الأدمن صراحةً.
       const actorBranchId = assignedBranchId ?? voucherBranchId;
-      const scopedInput = { ...input, branchId: voucherBranchId };
+      const derivedAmount =
+        input.amount ??
+        (input.payments && input.payments.length > 0
+          ? input.payments
+              .reduce((acc, l) => acc.plus(money(l.amount)), money(0))
+              .toFixed(2)
+          : "0.00");
+      const derivedMethod =
+        input.paymentMethod ?? input.payments?.[0]?.method ?? "CASH";
+      const scopedInput = {
+        ...input,
+        branchId: voucherBranchId,
+        amount: derivedAmount,
+        paymentMethod: derivedMethod,
+      };
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
           const res = await createVoucher(scopedInput, { userId: ctx.user.id, branchId: actorBranchId, role: ctx.user.role, isOwner: !!(ctx.user as any).isOwner });
@@ -157,7 +238,7 @@ export const voucherRouter = router({
             branchId: voucherBranchId,
             newValue: {
               voucherNumber: res.voucherNumber,
-              amount: input.amount,
+              amount: derivedAmount,
               partyType: input.partyType,
               partyId: input.partyId ?? null,
               approvalStatus: res.approvalStatus,

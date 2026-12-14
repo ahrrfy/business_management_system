@@ -25,8 +25,33 @@ export async function collectOnReceptionInvoice(
   input: CollectOnInvoiceInput,
   actor: Actor & { role?: string },
 ) {
+  const effectiveLegs =
+    input.payments && input.payments.length > 0
+      ? input.payments.map((leg) => ({
+          amount: leg.amount,
+          method: leg.method,
+          reference: leg.reference ?? null,
+          externalPaymentAttemptId: leg.externalPaymentAttemptId ?? null,
+          externalPaymentDeviceId:
+            leg.externalPaymentDeviceId ??
+            input.externalPaymentDeviceId ??
+            null,
+        }))
+      : [
+          {
+            amount: input.amount ?? "0",
+            method: (input.method ?? "CASH") as NonNullable<
+              CollectOnInvoiceInput["method"]
+            >,
+            reference: input.reference ?? null,
+            externalPaymentAttemptId: input.externalPaymentAttemptId ?? null,
+            externalPaymentDeviceId: input.externalPaymentDeviceId ?? null,
+          },
+        ];
   // رفض قبل جلب الفاتورة/الوردية: مرجع يكتبه الموظف ليس إثبات تسوية خارجية.
-  assertPosPaymentMethodEnabled(input.method);
+  for (const leg of effectiveLegs) {
+    assertPosPaymentMethodEnabled(leg.method);
+  }
   const db = getDb();
   if (!db)
     throw new TRPCError({
@@ -89,7 +114,11 @@ export async function collectOnReceptionInvoice(
       "PRINT_SERVICES",
     )) ??
     (await getOpenShift(actor.userId, Number(inv.branchId)));
-  if (input.method === "CASH" && !myShift) {
+  const hasCashLeg = effectiveLegs.some((leg) => leg.method === "CASH");
+  const allLegsAreCard =
+    effectiveLegs.length > 0 &&
+    effectiveLegs.every((leg) => leg.method === "CARD");
+  if (hasCashLeg && !myShift) {
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
       message:
@@ -105,10 +134,14 @@ export async function collectOnReceptionInvoice(
       {
         invoiceId: input.invoiceId,
         amount: input.amount,
-        method: input.method,
+        method: input.method ?? effectiveLegs[0]?.method,
+        payments: input.payments,
         reference: input.reference ?? null,
         externalPaymentAttemptId: input.externalPaymentAttemptId,
         externalPaymentDeviceId: input.externalPaymentDeviceId,
+        allowInTransitCounter: input.allowInTransitCounter ?? allLegsAreCard,
+        includeDeliveryFeeAmount: input.includeDeliveryFeeAmount,
+        confirmDeliveryNow: input.confirmDeliveryNow,
         shiftId: myShift ? Number(myShift.id) : null,
         enforceBranchId: elevated ? null : (actor.branchId ?? null),
         clientRequestId: input.clientRequestId,
@@ -118,13 +151,15 @@ export async function collectOnReceptionInvoice(
         // (الحارس يصطدم بإيصال العملية الأولى نفسها). الخطّاف يُنفَّذ بعد مسار الـreplay.
         // Invoice/delivery guards and counter projection are owned by processPayment for every channel.
         preInsertCheck: async (tx) => {
-          if (input.method === "TELECOM") {
-            await assertTelecomCollectAllowed(tx, {
-              userId: actor.userId,
-              branchId: Number(inv.branchId),
-              amount: input.amount,
-              reference: input.reference,
-            });
+          for (const leg of effectiveLegs) {
+            if (leg.method === "TELECOM") {
+              await assertTelecomCollectAllowed(tx, {
+                userId: actor.userId,
+                branchId: Number(inv.branchId),
+                amount: leg.amount,
+                reference: leg.reference,
+              });
+            }
           }
         },
       },

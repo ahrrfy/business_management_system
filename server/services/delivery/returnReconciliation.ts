@@ -105,7 +105,8 @@ export async function reconcileDeliveryOnReturnTx(
       ),
     );
 
-    const amountToRelease = input.isFullReturn
+    const alreadyReleasedOnDeclaration = cn.returnDeclaredAt != null;
+    const rawAmountToRelease = input.isFullReturn
       ? liveRemainingBefore
       : round2(
           Decimal.min(
@@ -113,19 +114,22 @@ export async function reconcileDeliveryOnReturnTx(
             Decimal.max(0, money(input.returnedTotal)),
           ),
         );
+    const amountToRelease = alreadyReleasedOnDeclaration
+      ? money(0)
+      : rawAmountToRelease;
 
     const newCounterSettled = round2(
       money(cn.counterSettledAmount ?? "0").plus(amountToRelease),
     );
-    const liveRemainingAfter = round2(
-      liveRemainingBefore.minus(amountToRelease),
-    );
+    const liveRemainingAfter = alreadyReleasedOnDeclaration
+      ? money(0)
+      : round2(liveRemainingBefore.minus(amountToRelease));
 
     const keySuffix = input.clientRequestId
       ? `${input.clientRequestId}-${cn.id}`
       : `ret-${input.invoiceId}-${cn.id}-${cn.counterSettledAmount ?? "0"}-${Date.now()}`;
 
-    if (amountToRelease.gt(0)) {
+    if (amountToRelease.gt(0) && !alreadyReleasedOnDeclaration) {
       await appendDeliveryLedgerEntry(tx, {
         eventKey: `CN:${Number(cn.id)}:COD_RELEASED:RETURN_SALE:${keySuffix}`,
         partyId: Number(cn.partyId),

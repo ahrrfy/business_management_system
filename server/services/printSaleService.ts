@@ -197,6 +197,8 @@ export interface CreatePrintSaleInput extends CheckoutChargesInput {
   enforceRouterCodContext?: boolean;
   /** يؤجّل التسوية التلقائية لحساب العميل عندما تتولى عملية أم موحّدة التسوية بعد اكتمال الفواتير. */
   deferCustomerSettlement?: boolean;
+  /** داخلي حصراً (يضبطه مسار استرداد الأوفلاين للمدير/الأدمن): يسمح بالترحيل على وردية المحطة المفتوحة دون كسر حارس SHIFT-OWN الحيّ. */
+  offlineRecoveryAuthorized?: boolean;
 }
 
 export interface CreatePrintSaleResult {
@@ -462,12 +464,27 @@ export async function createPrintSaleInTx(
     // ٢. الوردية مفتوحة وتخصّ الفرع (قفل صفّ الوردية يُسلسِل البيع مع إغلاق الوردية).
     if (input.shiftId) {
       const s = await tx.select().from(shifts).where(eq(shifts.id, input.shiftId)).for("update").limit(1);
-      if (!s[0] || s[0].status !== "OPEN" || Number(s[0].branchId) !== input.branchId) {
+      if (!s[0] || Number(s[0].branchId) !== input.branchId) {
         throw new TRPCError({ code: "BAD_REQUEST", message: "الوردية غير مفتوحة أو لا تخص هذا الفرع" });
       }
+      if (s[0].status !== "OPEN") {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "الوردية غير مفتوحة أو لا تخص هذا الفرع",
+            why: `وردية المحطة #${input.shiftId} مغلقة حالياً ولا تقبل حركات بيع جديدة`,
+            doThis: "افتح وردية خدمات طباعة جديدة أو اطلب من المدير ترحيل العملية المعلّقة إلى وردية مفتوحة",
+          }),
+        });
+      }
       // SHIFT-OWN (حظر انتحال الورديات - Fail-Closed): فرض ملكية الوردية للجميع بلا استثناء عند وجود دفع نقدي
+      // إلا في مسار استرداد الأوفلاين الموثق من مدير/أدمن على وردية المحطة المفتوحة (CR-03).
       const role = actor.role;
-      if ((isCashPayment || (role !== "admin" && role !== "manager")) && Number(s[0].userId) !== Number(actor.userId)) {
+      const managerOfflineRecoveryBypass =
+        input.offlineCapture != null &&
+        input.offlineRecoveryAuthorized === true &&
+        (role === "admin" || role === "manager");
+      if (!managerOfflineRecoveryBypass && (isCashPayment || (role !== "admin" && role !== "manager")) && Number(s[0].userId) !== Number(actor.userId)) {
         throw new TRPCError({ code: "FORBIDDEN", message: "لا تَستطيع التسجيل على وردية مستخدم آخر" });
       }
     }
@@ -1359,6 +1376,9 @@ export async function createPrintSaleInTx(
     }
 
     // النواتج المخزنية: خصم الناتج نفسه. لا تُنفّذ الوصفة هنا؛ الوصفة تخص أمر الإنتاج فقط.
+    const allowOfflinePrintNegative =
+      capability === OFFLINE_PRINT_REPLAY_CAPABILITY ||
+      (input.offlineRecoveryAuthorized === true && input.offlineCapture != null);
     for (const [variantId, baseQuantity] of Array.from(stockedAgg.entries()).sort((a, b) => a[0] - b[0])) {
       if (baseQuantity <= 0) continue;
       await applyMovement(tx, {
@@ -1370,6 +1390,7 @@ export async function createPrintSaleInTx(
         referenceId: invoiceId,
         documentNumber: invoiceNumber,
         createdBy: actor.userId,
+        allowNegative: allowOfflinePrintNegative,
       });
     }
 
@@ -1393,7 +1414,7 @@ export async function createPrintSaleInTx(
         // مادة الخدمة الحيّة ليست «بيعاً بالطلب» حتى لو حمل منتجها ذلك الوسم؛ يلزم رصيد فعلي.
         respectProductBackorder: false,
         // الواقعة الملتقطة أوفلاين حدثت فعلاً، فيُسجَّل عجزها بدلاً من إسقاطها عند الإعادة.
-        allowNegative: capability === OFFLINE_PRINT_REPLAY_CAPABILITY,
+        allowNegative: allowOfflinePrintNegative,
       });
     }
 

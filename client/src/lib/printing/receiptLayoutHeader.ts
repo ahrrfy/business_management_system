@@ -45,9 +45,9 @@ export function drawReceiptHeader(
       ctx.fillText(line, center, nameY);
     }
   }
-  y = Math.max(nameY, y + (assets.logo ? logoSize : 0)) + 5;
+  y = Math.max(nameY, y + (assets.logo ? logoSize : 0)) + 9;
   receiptRule(ctx, y);
-  y += 5;
+  y += 4;
   if (assets.barcode) {
     const width = Math.min(assets.barcode.width, W - PAD * 2);
     const barcodeHeight = Math.min(assets.barcode.height || 42, 42);

@@ -161,11 +161,23 @@ export async function computeNetSalesByUser(
       ), 0) AS CHAR)`,
       saleEntryCount: sql<number>`SUM(CASE WHEN ${accountingEntries.entryType} = 'SALE' THEN 1 ELSE 0 END)`,
       returnEntryCount: sql<number>`SUM(CASE WHEN ${accountingEntries.entryType} = 'RETURN' THEN 1 ELSE 0 END)`,
-      fulfilledOrderCount: sql<number>`SUM(
+      fulfilledOrderCount: sql<number>`COUNT(DISTINCT
         CASE
-          WHEN ${invoiceAttributions.role} = 'FULFILLER' AND ${accountingEntries.entryType} = 'SALE'
-          THEN 1
-          ELSE 0
+          WHEN ${invoiceAttributions.role} = 'FULFILLER'
+            AND ${accountingEntries.entryType} = 'SALE'
+            AND ${invoices.status} NOT IN ('CANCELLED', 'SUPERSEDED')
+            AND (
+              ${invoices.correctionOfInvoiceId} IS NULL
+              OR NOT EXISTS (
+                SELECT 1
+                FROM accountingEntries priorSale
+                WHERE priorSale.invoiceId = ${invoices.correctionOfInvoiceId}
+                  AND priorSale.entryType = 'SALE'
+                  AND priorSale.supplierId IS NULL
+                  AND priorSale.entryDate < ${from}
+              )
+            )
+          THEN ${invoices.id}
         END
       )`,
       workOrderCount: sql<number>`GREATEST(0, SUM(

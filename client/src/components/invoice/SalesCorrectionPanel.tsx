@@ -5,17 +5,32 @@
  * (كان/أصبح) ولا يطلب لوحة تسوية لكلّ إيصال. هنا عرضٌ للقراءة فقط + مفتاحٌ واحد اختياريّ
  * «استُلم فعلاً / لم يُستلم» لتصحيح الاستنتاج حين يخطئ. لا منطق ماليّ — الخادم هو الحكم.
  */
+import { useState } from "react";
 import { FileWarning } from "lucide-react";
-import { D, fmt, moneyInput } from "@/lib/money";
+import { D, fmt, moneyInput, round2 } from "@/lib/money";
+import { notify } from "@/lib/notify";
+import { getDeviceCode } from "@/lib/offline/outbox";
+import { trpc } from "@/lib/trpc";
 import { MoneyInput } from "@/components/form/MoneyInput";
+import { PaymentReferenceField } from "@/components/pos/PaymentReferenceField";
+import { SplitTenderButton } from "@/components/payments/SplitTenderButton";
+import type { SplitTenderDraft } from "@/components/payments/useSplitTender";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { isPosPaymentMethodEnabled } from "@shared/posPaymentPolicy";
+import { summarizeTenderLegs } from "@shared/tenderBreakdown";
 import { PAYMENT_METHODS, PAYMENT_TERMS, type PaymentMethod, type PaymentTerm } from "./types";
 import type { PriorReceiptMode } from "./priorReceipt";
+
+export interface CorrectionExternalProof {
+  attemptId: number;
+  deviceId: string;
+  reference: string;
+  amount: string;
+}
 
 export { resolvePriorReceipt, type PriorReceiptMode } from "./priorReceipt";
 
@@ -69,16 +84,61 @@ export interface SalesCorrectionPanelProps {
   setOverpayHandling: (v: "CREDIT" | "CASH_REFUND") => void;
   hasCustomer: boolean;
   pendingCod?: boolean;
+  branchId?: number;
+  fromReception?: boolean;
+  canConfirmExternal?: boolean;
+  splitTender?: SplitTenderDraft;
+  corrCardProof?: CorrectionExternalProof | null;
+  setCorrCardProof?: (v: CorrectionExternalProof | null) => void;
 }
 
 export function SalesCorrectionPanel(p: SalesCorrectionPanelProps) {
   const diff = D(p.grandTotal).minus(p.receivedPrior); // موجب=نقص يُحصَّل، سالب=فائض يُردّ/يُرصَّد
   const isShort = diff.gt(0);
   const isOver = diff.lt(0);
-  const collect = moneyInput(p.collectNow);
+  const splitActive = Boolean(p.splitTender?.active);
+  const splitDueStr = round2(diff.clamp(0, Infinity)).toFixed(2);
+  const collect = splitActive && p.splitTender
+    ? p.splitTender.totals(splitDueStr).applied
+    : moneyInput(p.collectNow);
   const remainingCredit = isShort ? diff.minus(collect) : D("0");
   const notReceived = p.recordedPaid.minus(p.receivedPrior);
   const hasPrior = p.recordedPaid.gt(0);
+  const [corrRef, setCorrRef] = useState("");
+  const [corrAttempt, setCorrAttempt] = useState<{ attemptId: number | null; requestId: string; deviceId: string; fingerprint: string } | null>(null);
+  const extRouter = p.fromReception && trpc.reception ? trpc.reception : trpc.sales;
+  const extInit = extRouter.initiateExternalPayment.useMutation();
+  const extConf = extRouter.confirmExternalPayment.useMutation();
+
+  const normalizedCollectStr = round2(collect.clamp(0, Infinity)).toFixed(2);
+  const corrBranchKey = p.branchId != null && p.branchId > 0 ? String(p.branchId) : "unassigned";
+  const corrFingerprint = `SALES_COLLECTION|${corrBranchKey}|${p.paymentMethod}|${normalizedCollectStr}|${corrRef.trim()}`;
+  const corrConfirmed =
+    p.corrCardProof != null &&
+    p.corrCardProof.amount === normalizedCollectStr &&
+    p.corrCardProof.reference === corrRef.trim();
+
+  async function confirmCorrectionCard() {
+    if (!p.canConfirmExternal) { notify.warn("تأكيد الدفع الخارجي غير مفوّض لحسابك."); return; }
+    if (!p.branchId || !corrRef.trim() || !collect.gt(0)) { notify.err("أدخل مبلغ التحصيل ورقم إيصال البطاقة أولاً."); return; }
+    try {
+      const prior = corrAttempt?.fingerprint === corrFingerprint ? corrAttempt : null;
+      const deviceId = prior?.deviceId ?? (await getDeviceCode());
+      const requestId = prior?.requestId ?? crypto.randomUUID();
+      let attemptId = prior?.attemptId ?? null;
+      if (attemptId == null) {
+        setCorrAttempt({ attemptId: null, requestId, deviceId, fingerprint: corrFingerprint });
+        const init = await extInit.mutateAsync({ branchId: p.branchId, channel: "SALES_COLLECTION", method: "CARD", amount: normalizedCollectStr, reference: corrRef.trim(), requestId, deviceId });
+        attemptId = init.attemptId;
+        setCorrAttempt({ attemptId, requestId, deviceId, fingerprint: corrFingerprint });
+      }
+      await extConf.mutateAsync({ branchId: p.branchId, channel: "SALES_COLLECTION", attemptId, deviceId });
+      p.setCorrCardProof?.({ attemptId, deviceId, reference: corrRef.trim(), amount: normalizedCollectStr });
+      notify.ok("تأكّد دفع البطاقة لفرق التصحيح", `ثُبّت المرجع ${corrRef.trim()}`);
+    } catch (e) {
+      notify.err(e, "تعذّر تأكيد عملية البطاقة");
+    }
+  }
 
   return (
     <div dir="rtl" className="space-y-3 rounded-lg border border-primary/40 bg-primary/5 p-3 text-sm">
@@ -162,18 +222,34 @@ export function SalesCorrectionPanel(p: SalesCorrectionPanelProps) {
       )}
 
       {isShort && (
-        <div className="space-y-1">
+        <div className="space-y-1.5">
           <Label className="text-xs font-semibold">قبض مبلغ مع التعديل (اختياري)</Label>
-          <MoneyInput value={p.collectNow} onChange={p.setCollectNow} placeholder="0" ariaLabel="قبض مبلغ مع التعديل" />
-          {collect.gt(0) && (
-            <div className="space-y-1 pt-1">
+          <MoneyInput
+            value={splitActive && p.splitTender ? p.splitTender.tendered : p.collectNow}
+            onChange={(v) => { p.setCollectNow(v); p.setCorrCardProof?.(null); }}
+            disabled={splitActive}
+            placeholder="0"
+            ariaLabel="قبض مبلغ مع التعديل"
+          />
+          {p.splitTender && (
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+              <SplitTenderButton draft={p.splitTender} due={splitDueStr} disabled={!p.branchId} />
+              {splitActive && (
+                <span className="text-xs font-bold text-primary">
+                  {summarizeTenderLegs(p.splitTender.parts).compactSummaryAr}
+                </span>
+              )}
+            </div>
+          )}
+          {!splitActive && collect.gt(0) && (
+            <div className="space-y-1.5 pt-1">
               <Label className="text-xs font-semibold">طريقة القبض</Label>
               <div className="flex flex-wrap gap-1.5">
                 {PAYMENT_METHODS.filter((m) => isPosPaymentMethodEnabled(m.value)).map((m) => {
                   const MIcon = m.icon;
                   const active = p.paymentMethod === m.value;
                   return (
-                    <button key={m.value} type="button" onClick={() => p.setPaymentMethod(m.value)} aria-pressed={active}
+                    <button key={m.value} type="button" onClick={() => { p.setPaymentMethod(m.value); p.setCorrCardProof?.(null); }} aria-pressed={active}
                       className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-bold transition outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                         active ? "border-primary bg-primary/10 text-primary" : "border-input bg-card text-foreground hover:bg-muted"
                       }`}>
@@ -183,6 +259,20 @@ export function SalesCorrectionPanel(p: SalesCorrectionPanelProps) {
                   );
                 })}
               </div>
+              {p.paymentMethod !== "CASH" && (
+                <div className="rounded-md border bg-card p-2.5">
+                  <PaymentReferenceField
+                    value={corrRef}
+                    onChange={(val) => { setCorrRef(val); p.setCorrCardProof?.(null); }}
+                    method={p.paymentMethod}
+                    confirmed={corrConfirmed}
+                    confirming={extInit.isPending || extConf.isPending}
+                    onConfirm={() => void confirmCorrectionCard()}
+                    inputId="sales-correction-card-reference"
+                    colors={{ border: "var(--border)", muted: "var(--muted)", mutedFg: "var(--muted-foreground)", fg: "var(--foreground)", amber: "var(--sem-warn)", success: "var(--sem-pos)" }}
+                  />
+                </div>
+              )}
             </div>
           )}
           {remainingCredit.gt(0) && (

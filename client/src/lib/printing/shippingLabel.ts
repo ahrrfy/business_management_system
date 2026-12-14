@@ -9,7 +9,7 @@
  * بصندوقٍ ضخم (الأهمّ ماليّاً)، ثم **باركود Code128 + QR** لرقم الطلب (مسحٌ ⇒ ربط الطرد بالطلب بلا
  * إدخال يدوي، Poka-Yoke). كلّه أسود على أبيض بخطوطٍ ثقيلة وحدودٍ سميكة (آمنٌ للطباعة الحرارية).
  */
-import { governorateById } from "@shared/governorates";
+import { GOVERNORATES, governorateById } from "@shared/governorates";
 import { fmtDate as formatDate } from "../date";
 import { D, moneyInput, round2 } from "../money";
 import { code128Svg } from "./barcode";
@@ -116,9 +116,13 @@ export async function shippingLabelHtml(
   const h = size.heightMm;
   const isCompact = h <= 60;
   const isLandscape = !isCompact && w > h;
-  const govName = o.governorate
-    ? (governorateById(o.governorate)?.name ?? o.governorate)
+  const rawGov = o.governorate?.trim() ?? "";
+  const inferredGov = !rawGov && o.addressText?.trim()
+    ? (GOVERNORATES.find((g) => o.addressText!.trim().startsWith(g.name))?.name ?? "")
     : "";
+  const govName = rawGov
+    ? (governorateById(rawGov)?.name ?? rawGov)
+    : inferredGov;
   let barcode = "";
   try {
     const bcVal = o.barcodeValue === undefined ? o.orderNumber : (o.barcodeValue ?? "");
@@ -149,13 +153,15 @@ export async function shippingLabelHtml(
   const isCredit = o.paymentState === "CREDIT";
   const hasCredit = moneyInput(o.creditAmount).gt(0);
   const totalKnown = o.total != null;
-  const dueAmountText = isPrepaid
+  const dueAmountText = isPrepaid || isCredit || isClosed
     ? "0"
     : totalKnown
       ? fmt(o.total!)
       : "غير متاح تاريخياً";
   const totalWords =
-    !isPrepaid && totalKnown ? formatArabicMoneyWords(o.total!) : "";
+    !isPrepaid && !isCredit && !isClosed && totalKnown && moneyInput(o.total).gt(0)
+      ? formatArabicMoneyWords(o.total!)
+      : "";
   const collectionTitle = isClosed
     ? "مستند مغلق؛ لا تحصيل"
     : isCredit
@@ -170,7 +176,7 @@ export async function shippingLabelHtml(
   const collectionInstruction = isClosed
     ? "لا يطلب من المستلم مبلغ لهذا المستند"
     : isCredit
-      ? "لا يحصّل المندوب رصيد البضاعة"
+      ? "0 د.ع — حساب آجل (لا يحصّل المندوب رصيد البضاعة)"
       : hasCredit
         ? "تحصيل أجرة التوصيل فقط"
         : isPrepaid
@@ -184,7 +190,7 @@ export async function shippingLabelHtml(
   const waivedShipD = moneyInput(o.waivedShippingAmount);
   const freeShippingStripRow =
     !isClosed && o.freeShippingPromo
-      ? `<tr data-testid="shipping-label-free-shipping-strip" style="background:#000;color:#fff;"><td colspan="2" style="border-top:1.5px solid #000;padding:0.35mm 0.8mm;text-align:center;font-size:6.2pt;font-weight:900;">عرض التوصيل المجاني${o.promoTitle ? ` (${esc(o.promoTitle)})` : ""} — التوصيل على حساب المكتبة${waivedShipD.gt(0) ? ` (وفّر العميل ${fmt(waivedShipD.toFixed(2))} د.ع)` : ""}</td></tr>`
+      ? `<tr data-testid="shipping-label-free-shipping-strip" style="background:#000;color:#fff;"><td colspan="2" style="border-top:1.5px solid #000;padding:0.35mm 0.8mm;text-align:center;font-size:6.2pt;font-weight:900;">عرض التوصيل المجاني${o.promoTitle ? ` (${esc(o.promoTitle)})` : ""} · عرض توصيل مجاني — لا تقبض أجرة توصيل من الزبون${waivedShipD.gt(0) ? ` (وفّر العميل ${fmt(waivedShipD.toFixed(2))} د.ع على حساب المكتبة)` : " (على حساب المكتبة)"}</td></tr>`
       : !isClosed && o.shopBorneDelivery
         ? `<tr data-testid="shipping-label-free-shipping-strip" style="background:#000;color:#fff;"><td colspan="2" style="border-top:1.5px solid #000;padding:0.35mm 0.8mm;text-align:center;font-size:6.2pt;font-weight:900;">التوصيل على حساب المكتبة — لا تُحصَّل أجرة توصيل من الزبون${waivedShipD.gt(0) ? ` (أجرة الجهة: ${fmt(waivedShipD.toFixed(2))} د.ع)` : ""}</td></tr>`
         : "";
@@ -339,7 +345,7 @@ export async function shippingLabelHtml(
         </td>
         <td style="width:42%;text-align:center;background:#000;color:#fff;padding:0.6mm 0.8mm;">
           <div style="font-size:6pt;font-weight:800;line-height:1;">وجهة الشحنة</div>
-          <div style="font-size:13.5pt;font-weight:900;line-height:1.15;letter-spacing:0.5px;">${esc(govName || "بغداد")}</div>
+          <div style="font-size:13.5pt;font-weight:900;line-height:1.15;letter-spacing:0.5px;">${esc(govName || "غير محددة")}</div>
         </td>
       </tr>
     </table>
@@ -469,7 +475,7 @@ export async function shippingLabelHtml(
             </td>
             <td style="width:42%;text-align:center;background:#000;color:#fff;padding:0.8mm;">
               <div style="font-size:6pt;font-weight:800;">وجهة الشحنة</div>
-              <div style="font-size:12pt;font-weight:900;line-height:1.1;">${esc(govName || "بغداد")}</div>
+              <div style="font-size:12pt;font-weight:900;line-height:1.1;">${esc(govName || "غير محددة")}</div>
             </td>
           </tr>
         </table>
@@ -596,7 +602,7 @@ export async function shippingLabelHtml(
         </td>
         <td style="width:38%;text-align:center;background:#000;color:#fff;padding:0.4mm 0.6mm;">
           <div style="font-size:5.2pt;font-weight:800;line-height:1;">وجهة الشحنة</div>
-          <div style="font-size:10.5pt;font-weight:900;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(govName || "بغداد")}</div>
+          <div style="font-size:10.5pt;font-weight:900;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(govName || "غير محددة")}</div>
         </td>
       </tr>
     </table>

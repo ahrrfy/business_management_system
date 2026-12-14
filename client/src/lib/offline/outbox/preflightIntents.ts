@@ -28,7 +28,9 @@ const ALLOWED_TOP_LEVEL_SALE_FIELDS = new Set([
   "payment", "payments", "preCollected", "salesRepId", "attribution",
   "attributionMode", "assistedByUserId", "couponCode", "notes", "dueDate",
   "cashRoundIQD", "cashRoundingBasketOthers", "delivery", "deliveryFeeHeld",
-  "deliveryFeeTender", "extraCharges", "creditApproved", "priceOverrideApproved",
+  "deliveryFeeTender", "extraCharges", "serviceCharges",
+  "approvedChargeAllocations", "chargePayments",
+  "creditApproved", "priceOverrideApproved",
 ]);
 
 const ALLOWED_SALE_LINE_FIELDS = new Set([

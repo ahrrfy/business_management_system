@@ -126,6 +126,21 @@ function assertAllowBelowCostAuthorized(
   });
 }
 
+function resolveApplyToBaseUnitOnly(
+  ruleType: z.infer<typeof promoTypeEnum>,
+  targets: Array<z.infer<typeof targetSchema>> | undefined,
+  explicitValue: boolean | undefined,
+): boolean {
+  if (explicitValue !== undefined) return explicitValue;
+  const hasUnitTargets = (targets ?? []).some(
+    (t) => t.productUnitId != null && Number(t.productUnitId) > 0,
+  );
+  if (ruleType === "FREE_SHIPPING" && !hasUnitTargets) {
+    return false;
+  }
+  return true;
+}
+
 export const promotionsV2Router = router({
   list: campaignsReadProcedure
     .input(z.object({ includeInactive: z.boolean().default(false) }).optional())
@@ -218,7 +233,7 @@ export const promotionsV2Router = router({
         applicationMode: z.enum(["AUTO", "COUPON"]).default("AUTO"),
         channel: z.enum(["ALL", "POS_ONLY", "STORE_ONLY", "POS", "STORE"]).default("ALL"),
         allowBelowCost: z.boolean().default(false),
-        applyToBaseUnitOnly: z.boolean().default(true),
+        applyToBaseUnitOnly: z.boolean().optional(),
         activeDays: z.array(z.number().int().min(0).max(6)).nullish(),
         fixedPrice: moneyStr.optional(),
         bundlePrice: moneyStr.optional(),
@@ -294,6 +309,11 @@ export const promotionsV2Router = router({
           tx,
           {
             ...promotionInput,
+            applyToBaseUnitOnly: resolveApplyToBaseUnitOnly(
+              promotionInput.type,
+              promotionInput.targets,
+              promotionInput.applyToBaseUnitOnly,
+            ),
             name: formatRuleName(promotionInput.type, primaryRuleLabel),
             branchId: scopedBranchId,
             channel: channel as any,
@@ -304,6 +324,7 @@ export const promotionsV2Router = router({
         ids.push(firstId);
 
         for (const extra of extraRules) {
+          const extraTargets = extra.scope ? extra.targets : (extra.targets ?? promotionInput.targets);
           const nextId = await createPromotion(
             tx,
             {
@@ -330,12 +351,17 @@ export const promotionsV2Router = router({
               branchId: scopedBranchId,
               minLineAmount: extra.minLineAmount ?? promotionInput.minLineAmount,
               priority: promotionInput.priority,
-              targets: extra.scope ? extra.targets : (extra.targets ?? promotionInput.targets),
+              targets: extraTargets,
               channel: channel as any,
               isStoreManaged: channel === "STORE" || channel === "STORE_ONLY",
               applicationMode: promotionInput.applicationMode,
               allowBelowCost: extra.allowBelowCost ?? promotionInput.allowBelowCost,
-              applyToBaseUnitOnly: extra.applyToBaseUnitOnly ?? promotionInput.applyToBaseUnitOnly,
+              applyToBaseUnitOnly: resolveApplyToBaseUnitOnly(
+                extra.type,
+                extraTargets,
+                extra.applyToBaseUnitOnly ??
+                  (extra.type === "FREE_SHIPPING" ? undefined : promotionInput.applyToBaseUnitOnly),
+              ),
               activeDays: promotionInput.activeDays,
               fixedPrice: extra.fixedPrice,
               bundlePrice: extra.bundlePrice,

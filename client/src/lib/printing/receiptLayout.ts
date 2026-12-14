@@ -34,11 +34,32 @@ export function receiptPair(
   value: string,
   strong = false,
 ) {
-  const width = (RECEIPT_WIDTH - RECEIPT_PAD * 2 - 16) / 2;
-  ctx.font = `${strong ? "900" : "800"} 20px Cairo, sans-serif`;
-  const labels = receiptTextLines(ctx, label, width);
-  ctx.font = "900 20px Cairo, sans-serif";
-  const values = receiptTextLines(ctx, value, width);
+  const totalAvail = RECEIPT_WIDTH - RECEIPT_PAD * 2 - 16;
+  const halfWidth = totalAvail / 2;
+  const labelFont = `${strong ? "900" : "800"} 20px Cairo, sans-serif`;
+  const valueFont = "900 20px Cairo, sans-serif";
+  ctx.font = labelFont;
+  const rawLabelW = ctx.measureText(label).width;
+  ctx.font = valueFont;
+  const rawValueW = ctx.measureText(value).width;
+
+  let labelMaxW = halfWidth;
+  let valueMaxW = halfWidth;
+  if (rawLabelW + rawValueW <= totalAvail) {
+    labelMaxW = Math.min(totalAvail - Math.ceil(rawValueW), Math.ceil(rawLabelW) + 2);
+    valueMaxW = totalAvail - labelMaxW;
+  } else if (rawValueW + 2 < halfWidth) {
+    valueMaxW = Math.max(96, Math.ceil(rawValueW) + 2);
+    labelMaxW = totalAvail - valueMaxW;
+  } else if (rawLabelW + 2 < halfWidth) {
+    labelMaxW = Math.max(96, Math.ceil(rawLabelW) + 2);
+    valueMaxW = totalAvail - labelMaxW;
+  }
+
+  ctx.font = labelFont;
+  const labels = receiptTextLines(ctx, label, labelMaxW);
+  ctx.font = valueFont;
+  const values = receiptTextLines(ctx, value, valueMaxW);
   ctx.textAlign = "right";
   labels.forEach((line, index) =>
     ctx.fillText(line, RECEIPT_WIDTH - RECEIPT_PAD, y + index * 23),

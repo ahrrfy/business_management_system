@@ -3,7 +3,11 @@ import { consignmentFeeDueSql, createFeeWithholdingPolicy } from "./fees";
 import { physicalReturnReceiptExistsSql, partialReturnReceivedSql } from "./workflow/returnReceipt";
 import { remittanceCashReceivedSql } from "./remittanceCash";
 import { shipmentFeeDeliveryProvenExpr } from "./shipments";
-import { planDetachedShipmentFees } from "./detachedShipmentFees";
+import {
+  isWithholdableDeliveryFee,
+  planDetachedShipmentFees,
+  quoteWithholdableDeliveryFee,
+} from "./detachedShipmentFees";
 // قراءات الشاشة: الجاهز للإرسال، الإرساليات المفتوحة/كاملة، سجل التوريدات، كشف حساب جهة.
 //
 // عزل الفرع: الجهة المشتركة مرئية للفروع، لكن سند التوريد ونقد الدرج يخصان فرعاً واحداً حتماً؛
@@ -355,6 +359,9 @@ export async function listOpenConsignments(partyId: number, branchId?: number | 
       cashInCourierCustody,
       /** المقبوضُ على المستند — تقديرُ ما يخرج من الدرج عند الإرجاع (انظر `listInTransitConsignments`). */
       invoicePaidAmount: invoices.paidAmount,
+      invoicePaymentMode: invoices.paymentMode,
+      deliveryFree: invoices.deliveryFree,
+      deliveryWaivedAmount: invoices.deliveryWaivedAmount,
       deliveryFee: deliveryConsignments.deliveryFee,
       feeDue,
       feeCollection: deliveryConsignments.feeCollection,
@@ -435,9 +442,9 @@ export async function listOpenConsignments(partyId: number, branchId?: number | 
           ),
         ).toFixed(2)
       : "0.00";
-    const potentialDue = r.sourceType === "ONLINE_ORDER" && r.feeCollection === "SHOP"
+    const potentialDue = isWithholdableDeliveryFee(r)
       ? money(r.parcelStatus === "DELIVERED" ? r.feeDue : r.feeSettledAt ? "0" : r.deliveryFee) : money(0);
-    const ownQuoted = quoteFee(potentialDue, money(orderTotal));
+    const ownQuoted = quoteWithholdableDeliveryFee(r, potentialDue, money(orderTotal), quoteFee);
     const projected = detached.projectedFromSource.get(id) ?? money(0);
     const cash = round2(Decimal.max(0, ownQuoted.minus(projected)));
     return {

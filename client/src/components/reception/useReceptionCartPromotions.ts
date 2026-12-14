@@ -5,7 +5,7 @@ import { loadOfflineActivePromotions } from "@/lib/offline/catalogSync";
 import { D } from "@/lib/money";
 import { trpc } from "@/lib/trpc";
 import type { OrderDeliveryValue } from "./ReceptionTypes";
-import { resolveDraftGoodsPricing, type CartLine, type Tier } from "./cartMath";
+import { effectivePrice, resolveDraftGoodsPricing, type CartLine, type Tier } from "./cartMath";
 
 export interface UseReceptionCartPromotionsResult {
   cart: CartLine[];
@@ -21,10 +21,28 @@ export function applyFreeShippingToOrderDelivery(
   freeShippingPromoName: string | null | undefined,
 ): OrderDeliveryValue | null {
   if (!orderDelivery || !freeShippingPromoName) return orderDelivery;
-  if (orderDelivery.feeCollection === "COUNTER" || orderDelivery.feeCollection === "SHOP") {
+  if (orderDelivery.feeCollection === "COUNTER") {
     return orderDelivery;
   }
-  return { ...orderDelivery, feeCollection: "SHOP" };
+  if (orderDelivery.feeCollection === "SHOP") {
+    return D(orderDelivery.fee || 0).gt(0)
+      ? orderDelivery
+      : { ...orderDelivery, fee: "" };
+  }
+  return {
+    ...orderDelivery,
+    fee: D(orderDelivery.fee || 0).gt(0) ? orderDelivery.fee : "",
+    feeCollection: "SHOP",
+  };
+}
+
+function isShippingOnlyPromoRule(rule: PromotionRule): boolean {
+  return (
+    rule.type === "FREE_SHIPPING" ||
+    (rule.type === "AMOUNT" &&
+      D(rule.discountAmount != null ? String(rule.discountAmount) : "0").lte(0) &&
+      rule.freeShipping === true)
+  );
 }
 
 export function evaluateReceptionCartPromotionsPure(opts: {
@@ -83,44 +101,104 @@ export function evaluateReceptionCartPromotionsPure(opts: {
     ];
   });
 
-  if (evalLines.length === 0) {
+  // BS-02: full Reception basket (goods + print services + custom work orders + manual services) counts toward shipping-only free-shipping rules.
+  const fullBasketShippingLines = rawCart.flatMap((c, idx) => {
+    if (c.digital) return [];
+    const rowAny = c.row as unknown as Record<string, unknown>;
+    const isServiceOrCustom = Boolean(c.custom || c.row.isPrintService || c.manualService);
+    return [
+      {
+        lineKey: `ship_${idx}`,
+        productId: Number(c.row.productId ?? 0),
+        variantId: Number(c.row.variantId ?? 0),
+        productUnitId: Number(c.row.productUnitId ?? 0),
+        categoryId: typeof rowAny.categoryId === "number" ? rowAny.categoryId : null,
+        quantity: c.qty,
+        unitPrice: isServiceOrCustom
+          ? D(effectivePrice(c)).toFixed(2)
+          : String(c.row.price ?? "0"),
+        isBaseUnit: c.row.isBaseUnit !== false,
+        isBundle: Boolean(rowAny.isBundle),
+        hasContractPrice: isServiceOrCustom ? true : Boolean(c.row.isContractPrice),
+        isDigitalCard: false,
+        isService: isServiceOrCustom || Boolean(c.row.isService),
+      },
+    ];
+  });
+
+  const merchRules = rules.filter((r) => !isShippingOnlyPromoRule(r));
+  const shippingOnlyRules = rules.filter(isShippingOnlyPromoRule);
+
+  const evalRes =
+    evalLines.length > 0 && merchRules.length > 0
+      ? evaluateCartPromotions(evalLines, merchRules, {
+          branchId,
+          customerTier: effectiveTier,
+          channel: "POS",
+          todayYmd,
+        })
+      : null;
+
+  const shipOnlyRes =
+    fullBasketShippingLines.length > 0 && shippingOnlyRules.length > 0
+      ? evaluateCartPromotions(fullBasketShippingLines, shippingOnlyRules, {
+          branchId,
+          customerTier: effectiveTier,
+          channel: "POS",
+          todayYmd,
+        })
+      : null;
+
+  if (!evalRes && !shipOnlyRes) {
     return { cart: rawCart, autoFreeShippingName: null };
   }
-
-  const evalRes = evaluateCartPromotions(evalLines, rules, {
-    branchId,
-    customerTier: effectiveTier,
-    channel: "POS",
-    todayYmd,
-  });
 
   const allocByCartIndex = new Map<
     number,
     { promotionId: number; promotionName: string; lineDiscount: string }
   >();
-  for (const alloc of Array.from(evalRes.lineAllocations.values())) {
-    const cartIdx = eligibleIndices[Number(alloc.lineKey)];
-    if (cartIdx !== undefined && alloc.promotionId != null && alloc.discountAmount.gt(0)) {
-      allocByCartIndex.set(cartIdx, {
-        promotionId: alloc.promotionId,
-        promotionName: alloc.promotionName ?? "عرض ترويجي",
-        lineDiscount: alloc.discountAmount.toFixed(2),
-      });
+  if (evalRes) {
+    for (const alloc of Array.from(evalRes.lineAllocations.values())) {
+      const cartIdx = eligibleIndices[Number(alloc.lineKey)];
+      if (cartIdx !== undefined && alloc.promotionId != null && alloc.discountAmount.gt(0)) {
+        allocByCartIndex.set(cartIdx, {
+          promotionId: alloc.promotionId,
+          promotionName: alloc.promotionName ?? "عرض ترويجي",
+          lineDiscount: alloc.discountAmount.toFixed(2),
+        });
+      }
     }
   }
 
   const eligibleSet = new Set(eligibleIndices);
-  const nextCart = rawCart.map((c, idx) => {
-    if (!eligibleSet.has(idx)) return c;
-    return {
-      ...c,
-      cartPromo: allocByCartIndex.get(idx) ?? null,
-    };
-  });
+  const nextCart = evalRes
+    ? rawCart.map((c, idx) => {
+        if (!eligibleSet.has(idx)) return c;
+        return {
+          ...c,
+          cartPromo: allocByCartIndex.get(idx) ?? null,
+        };
+      })
+    : rawCart;
+
+  const merchShip = evalRes?.freeShippingPromotion ?? null;
+  const basketShip = shipOnlyRes?.freeShippingPromotion ?? null;
+  let winningShip = merchShip ?? basketShip;
+  if (merchShip && basketShip) {
+    const merchRule = rules.find((r) => r.id === merchShip.promotionId);
+    const basketRule = rules.find((r) => r.id === basketShip.promotionId);
+    const merchPrio = merchRule?.priority ?? 0;
+    const basketPrio = basketRule?.priority ?? 0;
+    winningShip =
+      basketPrio > merchPrio ||
+      (basketPrio === merchPrio && basketShip.promotionId < merchShip.promotionId)
+        ? basketShip
+        : merchShip;
+  }
 
   return {
     cart: nextCart,
-    autoFreeShippingName: evalRes.freeShippingPromotion?.promotionName ?? null,
+    autoFreeShippingName: winningShip?.promotionName ?? null,
   };
 }
 
@@ -232,27 +310,31 @@ export function useReceptionCartPromotions(opts: {
   }, [offline, canReadPromos, branchId]);
 
   const evaluated = useMemo(() => {
-    if (activeDraft != null || couponCode != null || rawCart.length === 0) {
+    if (activeDraft != null || rawCart.length === 0) {
       return { cart: rawCart, autoFreeShippingName: null as string | null };
     }
     if (!offline && activePromosQ.data === undefined) {
       return { cart: rawCart, autoFreeShippingName: null as string | null };
     }
     const rules = offline ? offlineRules : (activePromosQ.data ?? []);
-    return evaluateReceptionCartPromotionsPure({
+    const res = evaluateReceptionCartPromotionsPure({
       rawCart,
       rules,
       branchId,
       effectiveTier,
     });
+    return couponCode != null
+      ? { cart: rawCart, autoFreeShippingName: res.autoFreeShippingName }
+      : res;
   }, [rawCart, activeDraft, couponCode, offline, offlineRules, activePromosQ.data, branchId, effectiveTier]);
 
   const freeShippingPromoName =
     activeDraft != null
       ? null
-      : couponCode != null
-        ? (couponFreeShippingPromo ?? null)
-        : evaluated.autoFreeShippingName;
+      : (couponFreeShippingPromo || evaluated.autoFreeShippingName);
+
+  const promosReady =
+    offline || !canReadPromos || activePromosQ.data !== undefined || rawCart.length === 0;
 
   const autoManagedRef = useRef(false);
   const lastAppliedPromoRef = useRef<string | null>(null);
@@ -263,6 +345,13 @@ export function useReceptionCartPromotions(opts: {
       autoManagedRef.current = false;
       return;
     }
+    if (activeDraft != null) {
+      // PF-07: حفظ الطلب كمسودة أو استئنافها يثبّت حالة التوصيل المحفوظة ولا يقلب SHOP إلى COURIER.
+      autoManagedRef.current = false;
+      lastAppliedPromoRef.current = null;
+      return;
+    }
+    if (!promosReady) return;
     if (freeShippingPromoName) {
       if (lastAppliedPromoRef.current !== freeShippingPromoName) {
         lastAppliedPromoRef.current = freeShippingPromoName;
@@ -271,7 +360,11 @@ export function useReceptionCartPromotions(opts: {
           orderDelivery.feeCollection !== "COUNTER"
         ) {
           autoManagedRef.current = true;
-          onAutoFreeShipping({ ...orderDelivery, feeCollection: "SHOP" });
+          onAutoFreeShipping({
+            ...orderDelivery,
+            fee: D(orderDelivery.fee || 0).gt(0) ? orderDelivery.fee : "",
+            feeCollection: "SHOP",
+          });
         }
       }
       return;
@@ -283,7 +376,7 @@ export function useReceptionCartPromotions(opts: {
         onAutoFreeShipping({ ...orderDelivery, feeCollection: "COURIER" });
       }
     }
-  }, [orderDelivery, freeShippingPromoName, onAutoFreeShipping]);
+  }, [activeDraft, promosReady, orderDelivery, freeShippingPromoName, onAutoFreeShipping]);
 
   return {
     cart: evaluated.cart,

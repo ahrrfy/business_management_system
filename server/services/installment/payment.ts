@@ -28,7 +28,9 @@ import { money, toDbMoney } from "../money";
 import {
   assertExternalPaymentReplay,
   consumeConfirmedExternalPaymentAttemptTx,
+  consumeExternalReceiptAllocationsTx,
   INSTALLMENT_EXTERNAL_PAYMENT_PROVIDER,
+  lockConfirmedExternalPaymentAttempt,
   type ExternalPaymentBindingInput,
   type LockedExternalPaymentAttempt,
 } from "../posExternalPayment";
@@ -251,6 +253,18 @@ function requestHash(
     actualShiftId: receipt.shiftId,
     actualCashBucket: receipt.cashBucket,
     paymentMethod: input.paymentMethod ?? "CASH",
+    ...(input.payments && input.payments.length > 0
+      ? {
+          payments: input.payments.map((leg) => ({
+            amount: toDbMoney(money(leg.amount)),
+            method: leg.method,
+            referenceNumber: leg.referenceNumber?.trim() || null,
+            cardLastFour: leg.cardLastFour?.trim() || null,
+            externalPaymentAttemptId: leg.externalPaymentAttemptId ?? null,
+            deviceId: leg.deviceId?.trim() || input.deviceId?.trim() || null,
+          })),
+        }
+      : {}),
     note: input.note?.trim() || null,
     referenceNumber: input.referenceNumber?.trim() || null,
     cardLastFour: input.cardLastFour?.trim() || null,
@@ -264,23 +278,55 @@ export async function payLine(
   actor: Actor,
   restrictToBranchId: BranchRestriction = null,
 ): Promise<PayLineResult> {
-  const method: CollectionMethod = input.paymentMethod ?? "CASH";
-  assertInboundPaymentMethodEnabled(method);
+  const splitLegs =
+    input.payments && input.payments.length > 0 ? input.payments : null;
+  const method: CollectionMethod =
+    input.paymentMethod ?? splitLegs?.[0]?.method ?? "CASH";
   const request = input.clientRequestId.trim();
   if (!request || request.length > 36)
     installmentConflict("معرّف محاولة السداد غير صالح");
-  if (
-    method === "CASH" &&
-    (input.externalPaymentAttemptId != null || input.deviceId?.trim())
-  )
-    installmentConflict("السداد النقدي لا يحمل محاولة دفع خارجية");
-  if (
-    method !== "CASH" &&
-    (!input.externalPaymentAttemptId || !input.deviceId?.trim())
-  )
-    installmentConflict("أكّد الدفع الخارجي من جهاز التحصيل قبل سداد القسط");
-  if (method === "CARD" && !/^\d{4}$/.test(input.cardLastFour?.trim() ?? ""))
-    installmentConflict("آخر ٤ من البطاقة إلزامي لطريقة الدفع «بطاقة» (٤ أرقام)");
+  if (splitLegs) {
+    const seenAttemptIds = new Set<number>();
+    for (const leg of splitLegs) {
+      assertInboundPaymentMethodEnabled(leg.method);
+      if (money(leg.amount).lte(0))
+        installmentConflict("مبلغ كل جزء في سداد القسط يجب أن يكون أكبر من صفر");
+      const effDevice = leg.deviceId?.trim() || input.deviceId?.trim() || null;
+      if (
+        leg.method === "CASH" &&
+        (leg.externalPaymentAttemptId != null || leg.deviceId?.trim())
+      )
+        installmentConflict("السداد النقدي لا يحمل محاولة دفع خارجية");
+      if (
+        leg.method !== "CASH" &&
+        (!leg.externalPaymentAttemptId || !effDevice)
+      )
+        installmentConflict("أكّد الدفع الخارجي من جهاز التحصيل قبل سداد القسط");
+      if (leg.externalPaymentAttemptId != null) {
+        const aid = Number(leg.externalPaymentAttemptId);
+        if (seenAttemptIds.has(aid))
+          installmentConflict("محاولة الدفع الخارجي مكرّرة في أكثر من جزء");
+        seenAttemptIds.add(aid);
+      }
+      const effLast4 = leg.cardLastFour?.trim() ?? input.cardLastFour?.trim() ?? "";
+      if (leg.method === "CARD" && !/^\d{4}$/.test(effLast4))
+        installmentConflict("آخر ٤ من البطاقة إلزامي لطريقة الدفع «بطاقة» (٤ أرقام)");
+    }
+  } else {
+    assertInboundPaymentMethodEnabled(method);
+    if (
+      method === "CASH" &&
+      (input.externalPaymentAttemptId != null || input.deviceId?.trim())
+    )
+      installmentConflict("السداد النقدي لا يحمل محاولة دفع خارجية");
+    if (
+      method !== "CASH" &&
+      (!input.externalPaymentAttemptId || !input.deviceId?.trim())
+    )
+      installmentConflict("أكّد الدفع الخارجي من جهاز التحصيل قبل سداد القسط");
+    if (method === "CARD" && !/^\d{4}$/.test(input.cardLastFour?.trim() ?? ""))
+      installmentConflict("آخر ٤ من البطاقة إلزامي لطريقة الدفع «بطاقة» (٤ أرقام)");
+  }
   const requestKey = `${input.lineId}:${request}`;
   const execute = async (
     tx: Tx,
@@ -316,8 +362,11 @@ export async function payLine(
       );
     if (!key && replayOnly) throw new RestartInstallmentTransaction();
     // Saved identity wins before today's drawer and remaining amount.
+    const hasCashLeg = splitLegs
+      ? splitLegs.some((leg) => leg.method === "CASH")
+      : method === "CASH";
     let cashRoute: Awaited<ReturnType<typeof shiftIdForCashTx>> | undefined;
-    if (!key && method === "CASH") {
+    if (!key && hasCashLeg) {
       cashRoute = await shiftIdForCashTx(
         tx,
         actor,
@@ -379,7 +428,7 @@ export async function payLine(
           installmentConflict(
             "محاولة التحصيل الأصلية معكوسة أو مرفوضة؛ استخدم طلباً جديداً",
           );
-        if (method !== "CASH")
+        if (!splitLegs && method !== "CASH")
           await assertExternalPaymentReplay(
             tx,
             invoiceId,
@@ -387,6 +436,39 @@ export async function payLine(
             actor,
             saved.id,
           );
+        if (splitLegs) {
+          for (const leg of splitLegs) {
+            if (leg.method !== "CASH" && leg.externalPaymentAttemptId != null) {
+              const [att] = await tx
+                .select()
+                .from(externalPaymentAttempts)
+                .where(eq(externalPaymentAttempts.id, Number(leg.externalPaymentAttemptId)));
+              await assertExternalPaymentReplay(
+                tx,
+                invoiceId,
+                {
+                  branchId: preview.plan.branchId,
+                  channel:
+                    att?.channel === "POS" || att?.channel === "PRINT_POS"
+                      ? att.channel
+                      : "SALES_COLLECTION",
+                  method: leg.method,
+                  amount: leg.amount,
+                  attemptId: leg.externalPaymentAttemptId,
+                  deviceId: leg.deviceId?.trim() || input.deviceId?.trim() || null,
+                  ...(att?.providerCode === INSTALLMENT_EXTERNAL_PAYMENT_PROVIDER
+                    ? {
+                        verificationPolicy: "INDEPENDENT_APPROVAL" as const,
+                        businessBinding: { type: "INSTALLMENT_LINE" as const, id: input.lineId },
+                      }
+                    : {}),
+                },
+                actor,
+                att?.receiptId != null ? Number(att.receiptId) : undefined,
+              );
+            }
+          }
+        }
         return {
           receiptId: saved.id,
           voucherNumber: saved.voucherNumber ?? String(saved.id),
@@ -424,6 +506,162 @@ export async function payLine(
         )
       )
         installmentConflict("رصيد الفاتورة الحي لا يطابق أقساط الخطة المتبقية");
+      if (splitLegs) {
+        const legsSum = splitLegs.reduce(
+          (sum, leg) => sum.plus(money(leg.amount)),
+          money(0),
+        );
+        if (!legsSum.eq(line.remaining)) {
+          installmentConflict(
+            "مجموع الدفعات المقسّمة لا يطابق متبقي القسط الحالي",
+          );
+        }
+        const createdReceipts: Array<typeof receipts.$inferSelect> = [];
+        const createdVoucherNumbers: string[] = [];
+        let anyPendingApproval = false;
+        for (let idx = 0; idx < splitLegs.length; idx++) {
+          const leg = splitLegs[idx]!;
+          let legRef =
+            leg.referenceNumber?.trim() || input.referenceNumber?.trim() || null;
+          let lockedBinding: ExternalPaymentBindingInput | null = null;
+          if (leg.method !== "CASH" && leg.externalPaymentAttemptId != null) {
+            const [attPreview] = await tx
+              .select({
+                channel: externalPaymentAttempts.channel,
+                providerCode: externalPaymentAttempts.providerCode,
+              })
+              .from(externalPaymentAttempts)
+              .where(
+                eq(
+                  externalPaymentAttempts.id,
+                  Number(leg.externalPaymentAttemptId),
+                ),
+              );
+            if (!attPreview) installmentConflict("محاولة الدفع الخارجي مفقودة");
+            if (
+              attPreview.providerCode !== INSTALLMENT_EXTERNAL_PAYMENT_PROVIDER
+            ) {
+              installmentConflict(
+                "محاولة الدفع الخارجي غير مقيدة بخط الأقساط أو لم تخضع لاعتماد مستقل",
+              );
+            }
+            lockedBinding = {
+              branchId: state.plan.branchId,
+              channel:
+                attPreview.channel === "POS" ||
+                attPreview.channel === "PRINT_POS"
+                  ? attPreview.channel
+                  : "SALES_COLLECTION",
+              method: leg.method,
+              amount: toDbMoney(money(leg.amount)),
+              attemptId: leg.externalPaymentAttemptId,
+              deviceId: leg.deviceId?.trim() || input.deviceId?.trim() || null,
+              verificationPolicy: "INDEPENDENT_APPROVAL" as const,
+              businessBinding: {
+                type: "INSTALLMENT_LINE" as const,
+                id: input.lineId,
+              },
+            };
+            const lockedAttempt = await lockConfirmedExternalPaymentAttempt(
+              tx,
+              lockedBinding,
+              actor,
+            );
+            const suppliedRef = leg.referenceNumber?.trim() || null;
+            if (
+              suppliedRef != null &&
+              suppliedRef !== lockedAttempt.externalReference.trim()
+            ) {
+              throw new TRPCError({
+                code: "CONFLICT",
+                message: "مرجع السداد لا يطابق مرجع محاولة الدفع المؤكدة",
+              });
+            }
+            legRef = lockedAttempt.externalReference.trim();
+          }
+          const legVoucherReqKey =
+            idx === 0
+              ? voucherRequestKey(input.lineId, request)
+              : `${voucherRequestKey(input.lineId, request)}:${idx}`;
+          const legEffectKey =
+            idx === 0
+              ? `INSTALLMENT:${requestKey}`
+              : `INSTALLMENT:${requestKey}:${idx}`;
+          const effLast4 =
+            leg.method === "CARD"
+              ? (leg.cardLastFour?.trim() ?? input.cardLastFour?.trim() ?? null)
+              : null;
+          const legVoucher = await createVoucherTx(
+            tx,
+            {
+              voucherType: "RECEIPT",
+              branchId: state.plan.branchId,
+              amount: toDbMoney(money(leg.amount)),
+              paymentMethod: leg.method,
+              partyType: "CUSTOMER",
+              partyId: state.plan.customerId,
+              description: `تحصيل القسط رقم ${line.seq} من خطة الأقساط #${state.plan.id}`,
+              referenceNumber: legRef,
+              cardLastFour: effLast4,
+              voucherCategoryId: null,
+              invoiceId,
+              attachmentUrl: input.attachmentUrl ?? null,
+              internalNote: input.note?.trim() || null,
+              clientRequestId: legVoucherReqKey,
+            },
+            actor,
+            {
+              installmentTarget: {
+                lineId: line.id,
+                effectKey: legEffectKey,
+              },
+              prelockedCashRoute: leg.method === "CASH" ? cashRoute : undefined,
+            },
+          );
+          const [legReceipt] = await tx
+            .select()
+            .from(receipts)
+            .where(eq(receipts.id, legVoucher.receiptId));
+          if (!legReceipt) installmentConflict("سند التحصيل مفقود");
+          if (lockedBinding) {
+            await consumeExternalReceiptAllocationsTx(
+              tx,
+              lockedBinding,
+              [legReceipt.id],
+              actor,
+            );
+          }
+          if (legVoucher.approvalStatus !== "APPROVED") {
+            anyPendingApproval = true;
+          }
+          await saveInstallmentReceiptClaimTx(
+            tx,
+            line.id,
+            state.plan,
+            legReceipt,
+            legVoucher.approvalStatus !== "APPROVED",
+          );
+          createdReceipts.push(legReceipt);
+          createdVoucherNumbers.push(legVoucher.voucherNumber);
+        }
+        const firstReceipt = createdReceipts[0]!;
+        await recordIdempotencyKey(
+          tx,
+          "installment.pay",
+          requestKey,
+          firstReceipt.id,
+          requestHash(input, actor, firstReceipt),
+        );
+        const current = await lockInstallmentPlanTx(tx, state.plan.id);
+        return {
+          receiptId: firstReceipt.id,
+          receiptIds: createdReceipts.map((r) => r.id),
+          voucherNumber: createdVoucherNumbers[0]!,
+          voucherNumbers: createdVoucherNumbers,
+          status: anyPendingApproval ? "PENDING_APPROVAL" : "PAID",
+          planCompleted: current?.plan.status === "COMPLETED",
+        };
+      }
       if (attempt && !money(attempt.amount).eq(line.remaining))
         installmentConflict("الدفع الخارجي لا يطابق متبقي القسط الحالي");
       const voucher = await createVoucherTx(
@@ -482,7 +720,7 @@ export async function payLine(
         planCompleted: current?.plan.status === "COMPLETED",
       };
     };
-    if (key || method === "CASH") return settle(null);
+    if (key || splitLegs || method === "CASH") return settle(null);
     const [external] = await tx
       .select({ amount: externalPaymentAttempts.amount })
       .from(externalPaymentAttempts)

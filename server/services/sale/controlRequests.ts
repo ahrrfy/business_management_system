@@ -8,8 +8,9 @@ import {
   hasServiceOperationAuthority,
   type ServiceOperationAuthority,
 } from "../authorization/operationAuthority";
-import { and, asc, desc, eq, getTableColumns, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, inArray, isNull, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/mysql-core";
+import Decimal from "decimal.js";
 import {
   invoices,
   externalPaymentAttempts,
@@ -21,6 +22,10 @@ import {
   shifts,
   users,
 } from "../../../drizzle/schema";
+import {
+  fulfillmentChargePayments,
+  fulfillmentCharges,
+} from "../../../drizzle/fulfillmentSchema";
 import { logAuditTx } from "../auditService";
 import { isDeadInvoice, invoiceRemaining } from "@shared/predicates";
 import { appErrorMessage } from "@shared/errors";
@@ -47,7 +52,10 @@ import {
   type InvoiceControlHeader,
   type InvoiceControlSnapshot,
 } from "./controlSnapshot";
-import { createConfirmedExternalPaymentAttemptTx } from "../posExternalPayment";
+import {
+  createConfirmedExternalPaymentAttemptTx,
+  type PosExternalPaymentMethod,
+} from "../posExternalPayment";
 import { correctionRequestBlockReasonTx } from "./correctionLookup";
 import { loadRefundCaps } from "../returns/refundCaps";
 import { loadInvoiceReturnableExtraCharges } from "../returns/invoiceExtraChargesReversal";
@@ -81,6 +89,7 @@ export type SalesReissueControlPayload = Omit<
   | "priceOverrideApproved"
   | "controlExpectedSnapshot"
   | "enforceOperationalDecision"
+  | "authorizedExternalPaymentOwnerUserId"
 >;
 export interface SalesDueDateChangeControlPayload {
   dueDate: string | null;
@@ -114,6 +123,80 @@ const CORRECTION_PAYMENT_REVIEWER_LOCK_OPERATION = "sales.correct.payment-review
 
 function correctionPaymentAttemptRequestId(requestId: number): string {
   return `sales-control-${requestId}-additional`;
+}
+
+function resolvePayloadAdditionalLegs(payload: SalesReissueControlPayload) {
+  const legs = payload.additionalPayments?.length
+    ? payload.additionalPayments
+    : payload.additionalPayment
+      ? [payload.additionalPayment]
+      : [];
+  return legs.filter((leg) => round2(money(leg.amount)).gt(0));
+}
+
+async function loadInvoiceExtraChargesSummaryTx(
+  tx: Tx,
+  invoiceId: number,
+): Promise<{ netTotal: Decimal; unpaidTotal: Decimal }> {
+  const boundRows = await tx
+    .select({
+      amount: fulfillmentCharges.amount,
+      paidAmount: fulfillmentCharges.paidAmount,
+      refundedAmount: fulfillmentCharges.refundedAmount,
+    })
+    .from(fulfillmentCharges)
+    .where(
+      and(
+        eq(fulfillmentCharges.invoiceId, invoiceId),
+        inArray(fulfillmentCharges.status, ["APPROVED", "COMPLETED"]),
+      ),
+    );
+  const unboundPayments = await tx
+    .select({
+      kind: fulfillmentChargePayments.kind,
+      amount: fulfillmentChargePayments.amount,
+    })
+    .from(fulfillmentChargePayments)
+    .innerJoin(receipts, eq(fulfillmentChargePayments.receiptId, receipts.id))
+    .innerJoin(
+      fulfillmentCharges,
+      eq(fulfillmentChargePayments.chargeId, fulfillmentCharges.id),
+    )
+    .where(
+      and(
+        eq(receipts.invoiceId, invoiceId),
+        isNull(fulfillmentCharges.invoiceId),
+        inArray(fulfillmentChargePayments.kind, ["COLLECTION", "REFUND"]),
+      ),
+    );
+  const unboundNet = Decimal.max(
+    0,
+    unboundPayments.reduce(
+      (sum, row) =>
+        row.kind === "COLLECTION"
+          ? sum.plus(money(row.amount))
+          : sum.minus(money(row.amount)),
+      money(0),
+    ),
+  );
+  const boundNet = boundRows.reduce(
+    (sum, row) =>
+      sum.plus(
+        Decimal.max(0, money(row.amount).minus(money(row.refundedAmount))),
+      ),
+    money(0),
+  );
+  const unpaidTotal = boundRows.reduce(
+    (sum, row) =>
+      sum.plus(
+        Decimal.max(0, money(row.amount).minus(money(row.paidAmount))),
+      ),
+    money(0),
+  );
+  return {
+    netTotal: round2(boundNet.plus(unboundNet)),
+    unpaidTotal: round2(unpaidTotal),
+  };
 }
 
 async function loadCorrectionPaymentClaimTx(tx: Tx, requestId: number) {
@@ -580,6 +663,63 @@ export async function requestSalesControl(
           }),
         });
       }
+      const preconfirmedCorrectionLegs = resolvePayloadAdditionalLegs(
+        correctionPayload,
+      ).filter(
+        (leg) =>
+          leg.method !== "CASH" &&
+          (leg.externalPaymentAttemptId != null ||
+            Boolean(leg.externalPaymentDeviceId?.trim())),
+      );
+      for (const leg of preconfirmedCorrectionLegs) {
+        if (
+          !leg.externalPaymentAttemptId ||
+          !leg.externalPaymentDeviceId?.trim()
+        ) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: "تعذّر إنشاء طلب تعديل الفاتورة",
+              why: "إثبات الدفع بالبطاقة غير مكتمل (ينقص معرّف المحاولة أو الجهاز)",
+              doThis: "أكّد عملية البطاقة على الجهاز أولاً ثم أعد إرسال الطلب",
+            }),
+          });
+        }
+        const [attemptRow] = await tx
+          .select()
+          .from(externalPaymentAttempts)
+          .where(
+            eq(
+              externalPaymentAttempts.id,
+              Number(leg.externalPaymentAttemptId),
+            ),
+          )
+          .for("share")
+          .limit(1);
+        if (
+          !attemptRow ||
+          Number(attemptRow.createdBy) !== Number(actor.userId) ||
+          Number(attemptRow.branchId) !== Number(invoice.branchId) ||
+          attemptRow.channel !== "SALES_COLLECTION" ||
+          attemptRow.paymentMethod !== leg.method ||
+          !money(attemptRow.amount).eq(round2(money(leg.amount))) ||
+          (attemptRow.deviceId ?? null) !== leg.externalPaymentDeviceId.trim() ||
+          attemptRow.state !== "CONFIRMED" ||
+          attemptRow.confirmedAt == null ||
+          attemptRow.invoiceId != null ||
+          attemptRow.receiptId != null ||
+          attemptRow.consumedAt != null
+        ) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: appErrorMessage({
+              what: "تعذّر إرفاق إثبات البطاقة بطلب التعديل",
+              why: "إثبات البطاقة غير مؤكّد لحسابك على نفس الفرع والمبلغ والجهاز أو استُهلك سلفاً",
+              doThis: "أكّد الدفع من حسابك وجهازك بالمبلغ المطلوب ثم أعد إرسال طلب التعديل",
+            }),
+          });
+        }
+      }
     }
     if (input.requestType === "SALES_DUE_DATE_CHANGE") {
       const dueDate = normalizeDueDatePayload(input.payload as SalesDueDateChangeControlPayload);
@@ -634,13 +774,19 @@ export async function requestSalesControl(
     }
     if (correctionCandidate) {
       const payload = input.payload as SalesReissueControlPayload;
+      const addLegs = resolvePayloadAdditionalLegs(payload);
+      const hasUnconfirmedNonCash = addLegs.some(
+        (leg) =>
+          leg.method !== "CASH" &&
+          (!leg.externalPaymentAttemptId || !leg.externalPaymentDeviceId?.trim()),
+      );
       const caps = await loadRefundCaps(tx, input.invoiceId);
       const unpaid = money(invoice.paidAmount ?? "0").isZero() &&
         caps.pool.isZero() && caps.unremittedDeliveryCustody.isZero() &&
-        !payload.additionalPayment &&
+        addLegs.length === 0 &&
         (payload.priorPaymentReceivedAmount == null || money(payload.priorPaymentReceivedAmount).isZero());
       const current = await loadCurrentOperationalAuthorityTx(tx, actor.userId);
-      const paidCashier = input.requestReview === false && !current.isOwner && current.role !== "admin" && current.role !== "manager" &&
+      const paidCashier = input.requestReview === false && !hasUnconfirmedNonCash && !current.isOwner && current.role !== "admin" && current.role !== "manager" &&
         (payload.customerId === undefined || Number(payload.customerId ?? 0) === Number(invoice.customerId ?? 0)) &&
         (payload.priorPaymentReceivedAmount == null || money(payload.priorPaymentReceivedAmount).eq(money(invoice.paidAmount)));
       if (unpaid || paidCashier) {
@@ -652,6 +798,10 @@ export async function requestSalesControl(
             (permissions.sales === "FULL" || permissions.workorders === "FULL")
           );
         });
+        const originalExtraSummary =
+          input.requestType === "SALES_EXCHANGE"
+            ? await loadInvoiceExtraChargesSummaryTx(tx, input.invoiceId)
+            : null;
         // The engine locks the invoice and verifies this snapshot again. A concurrent
         // collection invalidates it before any reversal or replacement can commit.
         const corrected = await correctSaleInTx(tx, {
@@ -668,7 +818,15 @@ export async function requestSalesControl(
         }).where(eq(salesControlRequests.id, id));
         if (input.requestType === "SALES_EXCHANGE") {
           const [request] = await tx.select().from(salesControlRequests).where(eq(salesControlRequests.id, id));
-          await recordExchangeTx(tx, request, snapshot, corrected, payload, actor);
+          await recordExchangeTx(
+            tx,
+            request,
+            snapshot,
+            corrected,
+            payload,
+            actor,
+            originalExtraSummary?.netTotal,
+          );
         }
         await logAuditTx(
           tx,
@@ -797,7 +955,16 @@ async function executeCorrectionAsActiveOwner(
     .limit(1);
   if (!request) return null;
   const payload = request.payload as unknown as SalesReissueControlPayload;
-  if (payload.additionalPayment && payload.additionalPayment.method !== "CASH") return null;
+  const addLegs = resolvePayloadAdditionalLegs(payload);
+  if (
+    addLegs.some(
+      (leg) =>
+        leg.method !== "CASH" &&
+        (!leg.externalPaymentAttemptId || !leg.externalPaymentDeviceId?.trim()),
+    )
+  ) {
+    return null;
+  }
   const ownerActor = {
     userId: Number(owner.id),
     branchId: Number(request.branchId),
@@ -836,30 +1003,70 @@ async function markStaleTx(
   }).where(eq(salesControlRequests.id, requestId));
 }
 
-async function recordExchangeTx(
+export async function recordExchangeTx(
   tx: Tx,
   request: typeof salesControlRequests.$inferSelect,
   snapshot: InvoiceControlSnapshot,
   result: CorrectSaleResult,
   payload: SalesReissueControlPayload,
   actor: Actor,
+  preCapturedOriginalExtraNet?: Decimal,
 ) {
   const replacement = (
     await tx.select({ total: invoices.total, paidAmount: invoices.paidAmount, returnedTotal: invoices.returnedTotal })
       .from(invoices).where(eq(invoices.id, result.correctedInvoiceId)).limit(1)
   )[0];
   if (!replacement) throw new TRPCError({ code: "CONFLICT", message: "فاتورة الاستبدال لم تُحفظ" });
+  const replacementExtra = await loadInvoiceExtraChargesSummaryTx(
+    tx,
+    result.correctedInvoiceId,
+  );
+  const originalExtraNet = round2(preCapturedOriginalExtraNet ?? money(0));
+  const payloadExtraDeclared = round2(
+    (payload.extraCharges ?? []).reduce(
+      (sum, c) => sum.plus(money(c.amount)),
+      money(0),
+    ),
+  );
+  const replacementExtraNet = Decimal.max(
+    replacementExtra.netTotal,
+    round2(originalExtraNet.plus(payloadExtraDeclared)),
+  );
   const overpay = round2(money(result.overpay ?? "0"));
-  const outstanding = round2(invoiceRemaining(replacement));
-  const additional = payload.additionalPayment;
-  const settlementKind = additional
+  const outstanding = round2(
+    invoiceRemaining(replacement).plus(replacementExtra.unpaidTotal),
+  );
+  const addLegs = resolvePayloadAdditionalLegs(payload);
+  const distinctMethods = Array.from(new Set(addLegs.map((l) => l.method)));
+  const settlementKind = addLegs.length > 0
     ? "COLLECT"
     : overpay.gt(0)
       ? result.overpayHandled === "CASH_REFUND" ? "CASH_REFUND" : "CUSTOMER_CREDIT"
       : outstanding.gt(0) ? "OUTSTANDING" : "NONE";
-  // فرق الاستبدال حقيقة سعرية ثابتة بين المستندين، لا مبلغ القبض فقط؛ حالة التسوية
-  // تشرح هل جُمع/رُد/رُصّد أو بقي مستحقاً، والفاتورة البديلة تحمل تفاصيل القبض.
-  const deltaAmount = round2(money(replacement.total).minus(money(snapshot.header.total)).abs());
+  const allowedExchangeSettlementMethods = new Set([
+    "CASH",
+    "CARD",
+    "CHECK",
+    "TRANSFER",
+    "WALLET",
+  ]);
+  const singleMethod =
+    distinctMethods.length === 1 &&
+    allowedExchangeSettlementMethods.has(distinctMethods[0]!)
+      ? (distinctMethods[0] as "CASH" | "CARD" | "CHECK" | "TRANSFER" | "WALLET")
+      : null;
+  const settlementMethod = singleMethod;
+  // فرق الاستبدال حقيقة سعرية ثابتة بين المستندين شاملة الأجور الإضافية (BS-04)، لا مبلغ القبض فقط؛
+  // حالة التسوية تشرح هل جُمع/رُد/رُصّد أو بقي مستحقاً، والفاتورة البديلة تحمل تفاصيل القبض.
+  const originalEffectiveTotal = round2(
+    money(snapshot.header.total).plus(originalExtraNet),
+  );
+  const replacementEffectiveTotal = round2(
+    money(replacement.total).plus(replacementExtraNet),
+  );
+  const deltaAmount = round2(
+    replacementEffectiveTotal.minus(originalEffectiveTotal).abs(),
+  );
   const inserted = await tx.insert(salesExchangeCommands).values({
     controlRequestId: Number(request.id),
     commandKey: request.requestKey,
@@ -868,11 +1075,17 @@ async function recordExchangeTx(
     replacementInvoiceId: result.correctedInvoiceId,
     payloadHash: request.payloadHash,
     snapshotHash: request.snapshotHash,
-    originalTotal: snapshot.header.total,
-    replacementTotal: result.total,
+    originalTotal:
+      originalExtraNet.gt(0) || replacementExtraNet.gt(0)
+        ? originalEffectiveTotal.toFixed(2)
+        : snapshot.header.total,
+    replacementTotal:
+      originalExtraNet.gt(0) || replacementExtraNet.gt(0)
+        ? replacementEffectiveTotal.toFixed(2)
+        : result.total,
     deltaAmount: deltaAmount.toFixed(2),
     settlementKind,
-    settlementMethod: additional?.method ?? null,
+    settlementMethod,
     requestedBy: Number(request.requestedBy),
     approvedBy: actor.userId,
   });
@@ -968,6 +1181,13 @@ function applyCorrectionCashRouting(
     ...(payload.additionalPayment?.method === "CASH"
       ? { additionalPayment: { ...payload.additionalPayment, shiftId: nextShiftId } }
       : {}),
+    ...(payload.additionalPayments?.length
+      ? {
+          additionalPayments: payload.additionalPayments.map((leg) =>
+            leg.method === "CASH" ? { ...leg, shiftId: nextShiftId } : leg,
+          ),
+        }
+      : {}),
     ...(payload.overpayHandling === "CASH_REFUND"
       ? { overpayRefundShiftId: nextShiftId }
       : {}),
@@ -1057,7 +1277,10 @@ export async function claimSalesCorrectionPayment(
       throw new TRPCError({ code: "CONFLICT", message: appErrorMessage({ what: "تعذّر حجز دفع فرق التعديل", why: "بيانات الطلب تغيّرت عن النسخة المحفوظة", doThis: "لا تنفّذ الدفع؛ أعد تحميل الشاشة وأنشئ طلباً جديداً" }) });
     }
     const payload = request.payload as unknown as SalesReissueControlPayload;
-    if (!payload.additionalPayment || payload.additionalPayment.method === "CASH") {
+    const nonCashLegs = resolvePayloadAdditionalLegs(payload).filter(
+      (leg) => leg.method !== "CASH",
+    );
+    if (nonCashLegs.length === 0) {
       throw new TRPCError({ code: "BAD_REQUEST", message: appErrorMessage({ what: "تعذّر حجز عملية الدفع", why: "طلب التعديل لا يحمل فرقاً غير نقدي", doThis: "اعتمد الطلب مباشرةً، أو صحّح طريقة دفع الفرق في طلب التعديل" }) });
     }
     const live = await loadInvoiceControlSnapshotTx(tx, Number(request.invoiceId));
@@ -1202,8 +1425,13 @@ async function prepareCorrectionExternalPaymentAttempt(
       throw new TRPCError({ code: "CONFLICT", message: appErrorMessage({ what: "تعذّر حفظ إثبات دفع فرق التعديل", why: "بيانات الطلب لا تطابق بصمتها المحفوظة", doThis: "لا تمرّر البطاقة؛ حدّث الشاشة وأنشئ طلباً جديداً" }) });
     }
     const payload = request.payload as unknown as SalesReissueControlPayload;
-    const additional = payload.additionalPayment;
-    if (!additional || additional.method === "CASH") return null;
+    const unconfirmedNonCash = resolvePayloadAdditionalLegs(payload).filter(
+      (leg) =>
+        leg.method !== "CASH" &&
+        (!leg.externalPaymentAttemptId || !leg.externalPaymentDeviceId?.trim()),
+    );
+    if (unconfirmedNonCash.length === 0) return null;
+    const additional = unconfirmedNonCash[0]!;
     const claim = await loadCorrectionPaymentClaimTx(tx, requestId);
     if (!claim || Number(claim.refId) !== Number(actor.userId) || claim.payloadHash !== request.payloadHash) {
       throw new TRPCError({
@@ -1230,7 +1458,7 @@ async function prepareCorrectionExternalPaymentAttempt(
     return createConfirmedExternalPaymentAttemptTx(tx, {
       branchId: Number(request.branchId),
       channel: "SALES_COLLECTION",
-      method: additional.method,
+      method: additional.method as PosExternalPaymentMethod,
       amount: additional.amount,
       reference,
       requestId: correctionPaymentAttemptRequestId(requestId),
@@ -1357,8 +1585,12 @@ export async function approveSalesControlRequest(
     } else {
       const payload = request.payload as unknown as SalesReissueControlPayload;
       let routedPayload = applyCorrectionCashRouting(payload, cashRouting);
-      const additional = routedPayload.additionalPayment;
-      if (additional && additional.method !== "CASH") {
+      const unconfirmedNonCash = resolvePayloadAdditionalLegs(routedPayload).filter(
+        (leg) =>
+          leg.method !== "CASH" &&
+          (!leg.externalPaymentAttemptId || !leg.externalPaymentDeviceId?.trim()),
+      );
+      if (unconfirmedNonCash.length > 0) {
         if (!preparedExternalAttempt) {
           throw new TRPCError({
             code: "PRECONDITION_FAILED",
@@ -1371,14 +1603,41 @@ export async function approveSalesControlRequest(
         }
         routedPayload = {
           ...routedPayload,
-          additionalPayment: {
-            ...additional,
-            reference: preparedExternalAttempt.externalReference,
-            externalPaymentAttemptId: Number(preparedExternalAttempt.id),
-            externalPaymentDeviceId: preparedExternalAttempt.deviceId,
-          },
+          ...(routedPayload.additionalPayment &&
+          routedPayload.additionalPayment.method !== "CASH"
+            ? {
+                additionalPayment: {
+                  ...routedPayload.additionalPayment,
+                  reference: preparedExternalAttempt.externalReference,
+                  externalPaymentAttemptId: Number(preparedExternalAttempt.id),
+                  externalPaymentDeviceId: preparedExternalAttempt.deviceId,
+                },
+              }
+            : {}),
+          ...(routedPayload.additionalPayments?.length
+            ? {
+                additionalPayments: routedPayload.additionalPayments.map((leg) =>
+                  leg.method !== "CASH" &&
+                  (!leg.externalPaymentAttemptId ||
+                    !leg.externalPaymentDeviceId?.trim())
+                    ? {
+                        ...leg,
+                        reference: preparedExternalAttempt.externalReference,
+                        externalPaymentAttemptId: Number(
+                          preparedExternalAttempt.id,
+                        ),
+                        externalPaymentDeviceId: preparedExternalAttempt.deviceId,
+                      }
+                    : leg,
+                ),
+              }
+            : {}),
         };
       }
+      const originalExtraSummary =
+        request.requestType === "SALES_EXCHANGE"
+          ? await loadInvoiceExtraChargesSummaryTx(tx, Number(request.invoiceId))
+          : null;
       // المالك ينفّذ طلبه هو: لا يصحّ أن يكون مُصدر قرار الائتمان ومستهلكه معاً
       // (validateApproval يرفضه) ⇒ يُطبَّق سقف ائتمان العميل العاديّ بدل التجاوز الموثّق.
       const selfExecuted = Number(request.requestedBy) === Number(actor.userId);
@@ -1386,6 +1645,7 @@ export async function approveSalesControlRequest(
         ...routedPayload,
         originalInvoiceId: Number(request.invoiceId),
         clientRequestId: `sales-control-${requestId}`,
+        authorizedExternalPaymentOwnerUserId: Number(request.requestedBy),
         // مُصدر قرار الائتمان = طالب الطلب (request.requestedBy)؛ المستهلك = المعتمِد (actor.userId).
         // `assertReviewerSeparation` فوق تضمن actor ≠ requestedBy لغير المالك — الفصل حقيقيّ لا شكلي.
         ...(selfExecuted
@@ -1415,6 +1675,7 @@ export async function approveSalesControlRequest(
           corrected,
           routedPayload,
           actor,
+          originalExtraSummary?.netTotal,
         );
       }
     }

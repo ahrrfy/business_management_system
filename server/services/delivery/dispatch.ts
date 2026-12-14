@@ -99,6 +99,7 @@ export interface DispatchInput {
   recipientName?: string | null;
   recipientPhone?: string | null;
   deliveryAddress?: string | null;
+  governorate?: string | null;
   clientRequestId?: string | null;
   assignedUserId?: number | null;
   /** إقرارُ إرسال جزءٍ من طلبٍ إخوتُه لم يجهزوا — يفشل مغلقاً بدونه (ش٥). */
@@ -254,6 +255,7 @@ async function runWorkOrderDispatchTx(
     recipientPhone: input.recipientPhone ?? null,
     assignedUserId: input.assignedUserId ?? null,
     deliveryAddress: input.deliveryAddress ?? null,
+    ...(input.governorate ? { governorate: input.governorate } : {}),
     externalTrackingRef: normalizedTrackingRef,
   });
   if (input.clientRequestId) {
@@ -943,6 +945,7 @@ async function runWorkOrderDispatchTx(
         recipientName: input.recipientName ?? null,
         recipientPhone: input.recipientPhone ?? wo.deliveryPhone ?? null,
         deliveryAddress: input.deliveryAddress ?? wo.deliveryAddress ?? null,
+        governorate: input.governorate ?? reusableCn.governorate ?? null,
         externalTrackingRef,
         notes: input.notes ?? reusableCn.notes ?? null,
         feeCollection,
@@ -996,6 +999,7 @@ async function runWorkOrderDispatchTx(
         // أدناه؛ يمنع مندوباً يُرسَل بلا وسيلة اتصال بالزبون حين لا يُدخِل الموظّف رقماً صريحاً هنا.
         recipientPhone: input.recipientPhone ?? wo.deliveryPhone ?? null,
         deliveryAddress: input.deliveryAddress ?? wo.deliveryAddress ?? null,
+        governorate: input.governorate ?? null,
         notes: input.notes ?? null,
         feeCollection,
         feeSettledAt: null,
@@ -1120,7 +1124,7 @@ async function runWorkOrderDispatchTx(
       name: input.recipientName ?? null,
       phone: input.recipientPhone ?? wo.deliveryPhone ?? null,
       address: input.deliveryAddress ?? wo.deliveryAddress ?? null,
-      governorate: null,
+      governorate: input.governorate ?? null,
     },
     money: {
       codAmount: codAmount.toFixed(2),

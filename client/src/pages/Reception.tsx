@@ -328,7 +328,15 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
   const effectiveTier: Tier =
     tierOverride ?? hydratedAutomaticTier ?? resolvedCustomerTier ?? ((fetchedCustomer.data?.defaultPriceTier as Tier | undefined) ?? "RETAIL");
   const { cart, freeShippingPromoName } = useReceptionCartPromotions({ rawCart, branchId, effectiveTier, offline, canReadPromos: canAction("catalog.activePromotions"), activeDraft, couponCode, couponFreeShippingPromo, orderDelivery: rawOrderDelivery, onAutoFreeShipping: setOrderDelivery });
-  const orderDelivery = useMemo(() => applyFreeShippingToOrderDelivery(rawOrderDelivery, freeShippingPromoName), [rawOrderDelivery, freeShippingPromoName]);
+  const orderDelivery = useMemo(() => {
+    const applied = applyFreeShippingToOrderDelivery(rawOrderDelivery, freeShippingPromoName);
+    if (!applied || applied.feeCollection !== "SHOP" || D(applied.fee || 0).gt(0)) return applied;
+    const matched = (partiesQ.data ?? []).find((p) => Number(p.id) === Number(applied.partyId));
+    const defFee = matched?.defaultFee && D(matched.defaultFee).gt(0) ? round2(D(matched.defaultFee)).toFixed(2) : "";
+    return { ...applied, fee: defFee };
+  }, [rawOrderDelivery, freeShippingPromoName, partiesQ.data]);
+  const hasAssignedDeliveryParty = Boolean(orderDelivery && Number(orderDelivery.partyId) > 0);
+  const dispatchOrderDelivery = hasAssignedDeliveryParty ? orderDelivery : null;
   const barcodePricingContextRef = useRef("");
   barcodePricingContextRef.current = `${branchId}:${customer.customerId ?? "walk-in"}:${effectiveTier}`;
   useEffect(() => { if (hydratedAutomaticTier && phoneResolution === "RESOLVED" && resolvedCustomerTier) setHydratedAutomaticTier(null); }, [hydratedAutomaticTier, phoneResolution, resolvedCustomerTier]);
@@ -398,13 +406,13 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
     ? upfrontExtraD
     : payInput.trim() !== ""
       ? upfrontExtraD
-      : !deferred && !orderDelivery && sumDirectNetD.gt(0)
+      : !deferred && !hasAssignedDeliveryParty && sumDirectNetD.gt(0)
         ? extraChargeAmount
         : D(0);
   const feePaymentExtraD = splitTender.active ? D(0) : previewUpfrontExtraD;
   const previewGoodsAmountD = splitTender.active
     ? D(0)
-    : !deferred && !orderDelivery && !payInput.trim() && sumDirectNetD.gt(0)
+    : !deferred && !hasAssignedDeliveryParty && !payInput.trim() && sumDirectNetD.gt(0)
       ? expectedNowD
       : paidD.gt(expectedNowD)
         ? expectedNowD
@@ -412,14 +420,14 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
   const expectingUpfrontCollection =
     !deferred &&
     !splitTender.active &&
-    !orderDelivery &&
+    !hasAssignedDeliveryParty &&
     (sumDirectNetD.gt(0) || (!cart.length && extraChargeAmount.gt(0))) &&
     previewGoodsAmountD.plus(previewUpfrontExtraD).gt(0);
   const feePayment = useDeliveryFeeTender({ branchId,ownerId:me.data?.id, method, goodsAmount: previewGoodsAmountD.toFixed(2), feeHeld: D(heldDelivery).plus(feePaymentExtraD).toFixed(2), reference: paymentReference, clientRequestId: reqIdRef.current, hasCombinedExtraCharges: feePaymentExtraD.gt(0) });
 
   useEffect(()=>{if(feePayment.restoredReference&&!paymentReference)setPaymentReference(feePayment.restoredReference);},[feePayment.restoredReference,paymentReference]);
   const extraCheckout=useReceptionCheckoutCharges({branchId,shiftId:shift?.id,customerId:customer.customerId??null,token:reqIdRef.current,value:checkoutCharges,setValue:setCheckoutCharges,disabled:offline||submitting||hasDigitalCards||!canAction("workOrders.receptionCheckout")||draftTransitionPending||draftPromotionPending||detachedRecoveryPending,goodsTender:paymentPreview.appliedPaidD.toFixed(2),cartLength:cart.length,onSubmit:()=>void handleSubmit({quickFullPay:true}),onSplit:()=>{if(!splitTender.active)splitTender.enable(extraChargeAmount.toFixed(2));splitTender.setEditorOpen(true);},resetCommitted:resetAfterCommittedWorkspace});
-  const assignsDelivery = receptionDeliveryAuthorityRequired(me.data, orderDelivery != null && cart.some((line) => !isCustomKind(line) && !line.digital));
+  const assignsDelivery = receptionDeliveryAuthorityRequired(me.data, hasAssignedDeliveryParty && cart.some((line) => !isCustomKind(line) && !line.digital));
   const submitAllowed = receptionCheckoutPaths(hasDigitalCards, !!activeDraft, offline, assignsDelivery).every(canAction);
   // ───── البحث ──────────────────────────────────────────────────────────────
   const debounced = useDebouncedValue(search, 180);
@@ -659,7 +667,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
     setCustomer(prepared.customer); setShowInbox(false);
     notify.ok(`فُتح طلبٌ من محادثة ${v.displayName ?? v.channelHandle} — أضف ما يطلبه الزبون`);
   }
-  const getDraftPayload = (customerIdOverride?: number | null) => buildDraftPayload({ customer, effectiveTier, channel, channelHandle, linkedConversationId, cart, checkoutCharges, orderDelivery: rawOrderDelivery, customerIdOverride });
+  const getDraftPayload = (customerIdOverride?: number | null) => buildDraftPayload({ customer, effectiveTier, channel, channelHandle, linkedConversationId, cart, checkoutCharges, orderDelivery: rawOrderDelivery && Number(rawOrderDelivery.partyId) > 0 ? rawOrderDelivery : null, customerIdOverride });
   const promoteM = trpc.reception.draftPromote.useMutation(), syncM = trpc.reception.draftSync.useMutation();
   async function attachResolvedPromotion(result: { draftId: number; version: number; draftNumber: string }): Promise<boolean> { const draft = { id: result.draftId, version: result.version }; setDraftPromotionPending(false); setDraftPromotionShiftId(null); activeDraftRef.current = draft; setActiveDraft(draft);
     if (!(await resumeDraft(result.draftId, () => true, true))) { setWorkspaceSafetyBlocked(true); notify.warn("تعذّر التحقق من الطلب المحفوظ", "حُجبت السلة لمنع قبض أو تثبيت مكرر. أعد التحميل ثم تحقق من الطلب المحفوظ."); return false; }
@@ -765,14 +773,14 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
     const splitPayments = splitAllocation ? splitAllocation.goodsLegs : rawSplitPayments;
     const splitChargePayments = splitAllocation?.chargePayments;
     if(!cart.length&&extraChargeAmount.gt(0)){if(phoneResolution==="CHECKING"||phoneCustomer.isPending)return notify.warn("انتظر اكتمال حسم العميل قبل القبض");if(activeDraftRef.current)return notify.err("أكمل بنود الطلب المحفوظ أو فرغه قبل قبض أجور منفصلة");await extraCheckout.submitOnly({payments:splitPayments??undefined,method,payInput,proof:feePayment.tender,confirmed:splitTender.active||feePayment.confirmed});return;}
-    const preparation = await prepareReceptionSubmission({ activeDraftRef, activeDraft, couponCode, phoneResolution, phoneCustomer, couponPreview, method: splitTender.active ? "CASH" : method, cart, shift, setSelKey, offline, connState, orderDelivery, deferred, rawInvoiceDiscountPctD, woInvoiceDiscountD, opts: splitTender.active ? { ...opts, quickFullPay: false } : opts, paidD, payInput: splitPayInput, sumDirectNetD, expectedNowD, paymentReference, mixedRoundEligible, heldD, effectiveGrandD, mixedDeltaD, cashRoundActive, customer, receptionPhone, customerSectionRef, canCreateCustomer });
+    const preparation = await prepareReceptionSubmission({ activeDraftRef, activeDraft, couponCode, phoneResolution, phoneCustomer, couponPreview, method: splitTender.active ? "CASH" : method, cart, shift, setSelKey, offline, connState, orderDelivery: dispatchOrderDelivery, deferred, rawInvoiceDiscountPctD, woInvoiceDiscountD, opts: splitTender.active ? { ...opts, quickFullPay: false } : opts, paidD, payInput: splitPayInput, sumDirectNetD, expectedNowD, paymentReference, mixedRoundEligible, heldD, effectiveGrandD, mixedDeltaD, cashRoundActive, customer, receptionPhone, customerSectionRef, canCreateCustomer });
     if (!preparation || !shift) return;
     const { hadActiveDraftAtSubmit, hasCustomLines, isReserve, mixedRoundApplied, mixedDeltaAppliedD, printLines, customWithDeposits, effectiveWoDelivery, regularLines, hasGrandShortfall, hasDirectShortfall, appliedPaidD, routeDeliveryToWO, digitalLines, draftAtSubmit, inputPaidD } = preparation;
     const submitUpfrontExtraD = splitAllocation
       ? D(splitAllocation.split.upfrontExtra)
       : splitTender.active
         ? extraChargeAmount
-        : resolveReceptionUpfrontExtra({ extraCharges: checkoutCharges, goodsDue: expectedNowD, payInput: splitPayInput, deferred, isReserve, quickFullPay: opts.quickFullPay, hasDirect: sumDirectNetD.gt(0), hasDelivery: Boolean(orderDelivery) });
+        : resolveReceptionUpfrontExtra({ extraCharges: checkoutCharges, goodsDue: expectedNowD, payInput: splitPayInput, deferred, isReserve, quickFullPay: opts.quickFullPay, hasDirect: sumDirectNetD.gt(0), hasDelivery: Boolean(dispatchOrderDelivery) });
     const needsExternalProof = heldDelivery > 0 || (!splitTender.active && !hasDigitalCards && method !== "CASH" && (appliedPaidD.gt(0) || submitUpfrontExtraD.gt(0)));
     const expectedFeeGoodsD = splitTender.active ? D(0) : appliedPaidD;
     const expectedFeeCapturedD = expectedFeeGoodsD.plus(heldDelivery).plus(splitTender.active ? 0 : submitUpfrontExtraD);
@@ -790,19 +798,14 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
     // انقطاعٌ معلوم: لا نُرسل ثم ننتظر مهلة — نلتقط فوراً. (الالتقاط نفسه يفرض شروطه:
     // بلا أوامر شغل، نقديّ كامل، بلا كوبون/توصيل، والجهاز مُفعَّل للالتقاط.)
     if (isDisconnected(connState)) {
-      if (!customer.customerId) {
-        notify.err("إضافة عميل جديد وربطه تحتاج اتصالاً بالخادم — أعد الاتصال ثم أكمل الطلب");
-        setSubmitting(false);
-        return;
-      }
       reservePrintWindow();
-      if (!(await captureOfflineReception(hadActiveDraftAtSubmit))) releaseReservedPrintWindow();
+      if (!(await captureOfflineReception(hadActiveDraftAtSubmit, opts.quickFullPay))) releaseReservedPrintWindow();
       setSubmitting(false);
       return;
     }
 
     if (!opts.skipPrint) reservePrintWindow();
-    const receptionLabelWin = !opts.skipPrint && orderDelivery && !routeDeliveryToWO ? preopenShippingLabelWindow() : null;
+    const receptionLabelWin = !opts.skipPrint && dispatchOrderDelivery && !routeDeliveryToWO ? preopenShippingLabelWindow() : null;
 
     // هوية العميل: في البيع النقدي العابر اختياري، وفي التخصيص أو عند إدخال هاتف صحيح يُربط بالعميل
     let customerId: number | null = customer.customerId ?? null;
@@ -840,7 +843,10 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
       const singlePaymentLeg = hasSingleUpfrontTender
         ? [{ amount: (method === "CASH" ? inputPaidD : appliedPaidD).toFixed(2), method: method as "CASH" | "CARD" | "TRANSFER" | "WALLET", externalPaymentAttemptId: feePayment.tender?.externalPaymentAttemptId, externalPaymentDeviceId: feePayment.tender?.externalPaymentDeviceId }]
         : undefined;
-      const { directCheckoutPayload, deliveryPayload, saleAmount, printAmount, checkoutPaymentMode, hasCarrierInvoice } = buildReceptionCheckoutPayload({ payments: splitPayments ?? singlePaymentLeg, checkoutCharges, upfrontExtraAmount: submitUpfrontExtraD, chargePaymentsOverride: splitChargePayments, heldDelivery: D(heldDelivery).toFixed(2), deliveryFeeTender:heldDelivery>0?feePayment.tender:null, goodsExternalPayment:!splitTender.active&&heldDelivery===0&&!submitUpfrontExtraD.gt(0)&&method!=="CASH"&&appliedPaidD.gt(0)?feePayment.tender:null, branchId, cashRoundActive, effectiveGrandD, regularSumRawD, printSumRawD, invoiceDiscountAmountD, saleInvoiceDiscountD, printInvoiceDiscountD, mixedRoundApplied, mixedCarrier, mixedDeltaAppliedD, printLines, customWithDeposits, effectiveWoDelivery, method, paymentReference, channel, channelHandle, receptionPhone, regularLines, orderDelivery, hasGrandShortfall, isReserve, hasDirectShortfall, deferred, customer, shift, customerId, customerName, receiptPhone, appliedPaidD, orderFeeHeldD, routeDeliveryToWO, opts, mgrCredsRef, reqIdRef, effectiveTier, couponCode, freeShippingPromoName });
+      const feeTenderPayload = heldDelivery > 0 && (hasAssignedDeliveryParty || feePayment.tender?.method !== "CASH") ? feePayment.tender : null;
+      const { directCheckoutPayload: rawDirectPayload, deliveryPayload: rawDeliveryPayload, saleAmount, printAmount, checkoutPaymentMode, hasCarrierInvoice } = buildReceptionCheckoutPayload({ payments: splitPayments ?? singlePaymentLeg, checkoutCharges, upfrontExtraAmount: submitUpfrontExtraD, chargePaymentsOverride: splitChargePayments, heldDelivery: D(heldDelivery).toFixed(2), deliveryFeeTender: feeTenderPayload, goodsExternalPayment:!splitTender.active&&heldDelivery===0&&!submitUpfrontExtraD.gt(0)&&method!=="CASH"&&appliedPaidD.gt(0)?feePayment.tender:null, branchId, cashRoundActive, effectiveGrandD, regularSumRawD, printSumRawD, invoiceDiscountAmountD, saleInvoiceDiscountD, printInvoiceDiscountD, mixedRoundApplied, mixedCarrier, mixedDeltaAppliedD, printLines, customWithDeposits, effectiveWoDelivery, method, paymentReference, channel, channelHandle, receptionPhone, regularLines, orderDelivery: dispatchOrderDelivery, hasGrandShortfall, isReserve, hasDirectShortfall, deferred, customer, shift, customerId, customerName, receiptPhone, appliedPaidD, orderFeeHeldD, routeDeliveryToWO, opts, mgrCredsRef, reqIdRef, effectiveTier, couponCode, freeShippingPromoName });
+      const deliveryPayload = rawDeliveryPayload && rawDeliveryPayload.feeCollection === "SHOP" && !D(rawDeliveryPayload.fee || 0).gt(0) ? { ...rawDeliveryPayload, fee: undefined } : rawDeliveryPayload;
+      const directCheckoutPayload = deliveryPayload !== rawDeliveryPayload ? { ...rawDirectPayload, delivery: deliveryPayload } : rawDirectPayload;
       if (digitalLines.length > 0) {
         if (!digitalCaptureConfirmed) { notify.err("تحقق من استلام النقد أو نجاح دفع البطاقة فعلاً، ثم أكد القبض قبل إصدار الكروت"); return; }
         if (method !== "CASH" && method !== "CARD") return;
@@ -923,7 +929,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
               cashRoundIQD: cashRoundActive || mixedRoundApplied,
               // ش٦ (V15): أجرة توصيل الطلب المقبوضة الآن — إيصال أمانةٍ نقديّ مع الفاتورة.
               deliveryFeeHeld: heldDelivery > 0 ? D(heldDelivery).toFixed(2) : undefined,
-              deliveryFeeTender: heldDelivery>0?(feePayment.tender??undefined):undefined,
+              deliveryFeeTender: feeTenderPayload ?? undefined,
               // مراجعة PR #495: الإسناد داخل نفس معاملة التثبيت (لا نداءً لاحقاً).
               delivery: deliveryPayload,
               ...(checkoutPaymentMode === "COD" ? { paymentMode: "COD" as const } : {}),
@@ -969,6 +975,8 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
             "يُسنَد للمندوب من طابور الطلبات عند جاهزية الطلب — العنوان والأجرة وطريقة قبضها محفوظة على الأمر.",
           );
           void utils.workOrders.list.invalidate();
+        } else if (!hasAssignedDeliveryParty) {
+          notify.ok("قُبضت أجرة التوصيل مقدماً", "أَسنِد الفاتورة للمندوب عند التجهيز من طابور الفواتير أو التوصيل.");
         } else {
           notify.warn(
             "لم يُسنَد التوصيل تلقائياً",
@@ -1021,7 +1029,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
       // شرطٌ حاسم: **لم يلتزم شيء** (checkoutCommitted=false) — وإلا لَازدوجت العملية.
       const isTransportFailure = !hasDigitalCards && !checkoutCommitted && !hadActiveDraftAtSubmit
         && (e as { data?: { code?: string } } | null)?.data?.code == null;
-      if (isTransportFailure && !extraChargeAmount.gt(0) && (await captureOfflineReception())) {
+      if (isTransportFailure && !extraChargeAmount.gt(0) && (await captureOfflineReception(false, opts.quickFullPay))) {
         return;
       }
       releaseReservedPrintWindow();
@@ -1055,9 +1063,9 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
    * النقد المقبوض يُطبَع عليه إيصالٌ مؤقّت OFF-… ويُرحَّل تلقائياً عبر offline.replayReception
    * بنفس clientRequestId ⇒ لا ازدواج حتى لو كان الالتزام قد وصل الخادم قبل انقطاع الردّ.
    */
-    async function captureOfflineReception(hadActiveDraft = false): Promise<boolean> {
+    async function captureOfflineReception(hadActiveDraft = false, quickFullPay = false): Promise<boolean> {
     if (splitTender.active) { notify.err("الدفعات المقسّمة لا تُرحّل دون اتصال؛ أعد التحقق بنفس العملية بعد عودة الاتصال."); return false; }
-    return ReceptionOfflineCapture({ canActionRef, shift, cart, me, activeDraftRef, method, couponCode, heldDelivery, orderDelivery, payInput, grandTotalD, branchId, customer, effectiveTier, invoiceDiscountAmountD, reqIdRef, printAuthorizedReceiptData, sumDirectD, sumCustomD, resetAfterCommittedWorkspace }, hadActiveDraft);
+    return ReceptionOfflineCapture({ canActionRef, shift, cart, me, activeDraftRef, method, couponCode, heldDelivery, orderDelivery, payInput, grandTotalD, branchId, customer, receptionPhone, deferred, quickFullPay, effectiveTier, invoiceDiscountAmountD, reqIdRef, printAuthorizedReceiptData, sumDirectD, sumCustomD, resetAfterCommittedWorkspace }, hadActiveDraft);
   }
 
   // إصلاح P2 (٢٣/٦/٢٦): F4 كان يُمسك إغلاقاً بياناتيّاً قديماً (payInput/method/customer/shift)

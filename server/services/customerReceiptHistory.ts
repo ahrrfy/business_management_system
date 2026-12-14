@@ -14,6 +14,7 @@ import {
   customerReceiptSettlements,
   deliveryConsignments,
   deliveryLedgerEntries,
+  fulfillmentChargePayments,
   invoices,
   orderPayments,
   receipts,
@@ -247,6 +248,43 @@ async function evidence(tx: Tx, input: CustomerReceiptHistoryRequest, lockDeposi
   const blocked = Array.from(
     await activeDeliveryInvoiceIdsTx(tx, invoiceIds),
   ).sort((a, b) => a - b);
+  const chargeCollectionReceiptIds = Array.from(
+    new Set(
+      ledger
+        .filter(
+          (e) =>
+            e.entryType === "PAYMENT_IN" &&
+            e.receiptId != null &&
+            (e.dedupeKey ?? "").startsWith("FULFILLMENT_CHARGE_COLLECTION:"),
+        )
+        .map((e) => Number(e.receiptId)),
+    ),
+  );
+  const chargeCollectionsByReceiptId: Record<number, string> = {};
+  for (const rid of chargeCollectionReceiptIds) {
+    chargeCollectionsByReceiptId[rid] = "0.00";
+  }
+  if (chargeCollectionReceiptIds.length > 0) {
+    const fcpRows = await tx
+      .select({
+        receiptId: fulfillmentChargePayments.receiptId,
+        amount: fulfillmentChargePayments.amount,
+      })
+      .from(fulfillmentChargePayments)
+      .where(
+        and(
+          inArray(fulfillmentChargePayments.receiptId, chargeCollectionReceiptIds),
+          eq(fulfillmentChargePayments.kind, "COLLECTION"),
+        ),
+      );
+    for (const row of fcpRows) {
+      if (row.receiptId == null) continue;
+      const rid = Number(row.receiptId);
+      chargeCollectionsByReceiptId[rid] = toDbMoney(
+        money(chargeCollectionsByReceiptId[rid] ?? "0").plus(money(row.amount)),
+      );
+    }
+  }
   return {
     sources,
     customerIds,
@@ -262,6 +300,7 @@ async function evidence(tx: Tx, input: CustomerReceiptHistoryRequest, lockDeposi
     custody,
     funding,
     blocked,
+    chargeCollectionsByReceiptId,
   };
 }
 type Evidence = Awaited<ReturnType<typeof evidence>>;
@@ -275,20 +314,79 @@ type SourcePlan = {
   unallocatedAmount: string;
   allocations: Portion[];
 };
-function arAmount(e: Evidence["ledger"][number]) {
-  if (["SALE", "RETURN", "OPENING", "PAYMENT_OUT"].includes(e.entryType))
+const POSITIVE_AR_ADJUST_PREFIXES = [
+  "ADJUST:IQD:",
+  "INVOICE_CORRECTION_CUSTOMER_RECLASS:",
+  "CHARGE_CORRECTION_CUSTOMER_RECLASS:",
+  "FULFILLMENT_CHARGE_ACCRUAL:",
+  "FULFILLMENT_CHARGE_CREDIT:",
+  "FULFILLMENT_CHARGE_CANCEL:",
+  "FULFILLMENT_CHARGE_PARTIAL_RETURN:",
+  "FULFILLMENT_CHARGE_STORE_CREDIT:",
+  "FULFILLMENT_CHARGE_COURIER_CANCEL:",
+  "FULFILLMENT_CHARGE_SHORTFALL_CANCEL:",
+  "CUSTOMER_INTERBRANCH_OUT:",
+  "NO-RECEIPT-CREDIT:",
+] as const;
+
+const POSITIVE_AR_DELIVERY_REMIT_PREFIXES = [
+  "INVOICE_AMEND_CUSTODY:",
+  "DELIVERY_RETURN:",
+] as const;
+
+export function customerHistoryEntryArAmount(
+  e: Pick<Evidence["ledger"][number], "entryType" | "amount" | "dedupeKey"> & {
+    receiptId?: number | null;
+  },
+  chargeCollectionsByReceiptId?: Readonly<Record<number, string>>,
+) {
+  const key = e.dedupeKey ?? "";
+  if (["SALE", "RETURN", "OPENING"].includes(e.entryType))
     return money(e.amount);
-  if (e.entryType === "PAYMENT_IN") return money(e.amount).neg();
+  if (e.entryType === "PAYMENT_OUT") {
+    if (key.startsWith("FULFILLMENT_CHARGE_EXCESS_REFUND:")) return money(0);
+    return money(e.amount);
+  }
+  if (e.entryType === "PAYMENT_IN") {
+    if (
+      key.startsWith("FULFILLMENT_COURIER_EXCESS:") ||
+      key.startsWith("FULFILLMENT_CHARGE_EXCESS_REFUND:")
+    ) {
+      return money(0);
+    }
+    if (
+      key.startsWith("FULFILLMENT_CHARGE_COLLECTION:") &&
+      e.receiptId != null &&
+      chargeCollectionsByReceiptId &&
+      Object.prototype.hasOwnProperty.call(
+        chargeCollectionsByReceiptId,
+        Number(e.receiptId),
+      )
+    ) {
+      return money(chargeCollectionsByReceiptId[Number(e.receiptId)] ?? "0").neg();
+    }
+    return money(e.amount).neg();
+  }
+  if (e.entryType === "ADJUST") {
+    if (key.startsWith("CUSTOMER_INTERBRANCH_IN:")) {
+      return money(e.amount).neg();
+    }
+    if (POSITIVE_AR_ADJUST_PREFIXES.some((prefix) => key.startsWith(prefix))) {
+      return money(e.amount);
+    }
+    return money(0);
+  }
   if (
-    (e.entryType === "ADJUST" &&
-      e.dedupeKey?.startsWith("INVOICE_CORRECTION_CUSTOMER_RECLASS:")) ||
-    (e.entryType === "DELIVERY_REMIT" &&
-      e.dedupeKey?.startsWith("INVOICE_AMEND_CUSTODY:"))
-  )
+    e.entryType === "DELIVERY_REMIT" &&
+    POSITIVE_AR_DELIVERY_REMIT_PREFIXES.some((prefix) => key.startsWith(prefix))
+  ) {
     return money(e.amount);
+  }
   return money(0);
 }
 function planHistory(input: CustomerReceiptHistoryRequest, e: Evidence) {
+  const arAmount = (entry: Evidence["ledger"][number]) =>
+    customerHistoryEntryArAmount(entry, e.chargeCollectionsByReceiptId);
   const sum = <T>(rows: T[], value: (r: T) => Decimal) =>
     rows.reduce((a, r) => a.plus(value(r)), money(0));
   const funding = new Map(e.funding.map((f) => [f.invoiceId, money(f.amount)]));

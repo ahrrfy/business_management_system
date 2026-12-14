@@ -16,7 +16,12 @@ import { resolveBranchCashShiftTx } from "../shiftService";
 import { assertCashOutAvailable, lockCashSourceForUpdate } from "../cash/cashAvailability";
 import { withTx } from "../tx";
 import { appendDeliveryLedgerEntry } from "./lifecycle";
-import { deliveryCommissionSettlementIntent, deliveryFeeHeldPayoutIntent, deliveryFeeSettlementIntent } from "./posting";
+import {
+  deliveryCommissionSettlementIntent,
+  deliveryFeeHeldPayoutIntent,
+  deliveryFeeSettlementIntent,
+  paymentAccountRole,
+} from "./posting";
 import { commissionPreviewerFromRows, createCommissionPreviewer } from "./commissionRules";
 import type { DeliveryTxActor } from "./types";
 import { effectiveDeliveryLedgerEntrySql, verifiedConsignmentLedgerRows } from "./legacyLedger";
@@ -149,7 +154,11 @@ export async function postFeePayment(
    * في المستدعي (لا نُقيّد إيراداً سالباً في هذه الدالّة).
    */
   commissionOverride?: Decimal | null,
-  withholding?: { cashBucket: "DRAWER" | "TREASURY"; remittanceId: number },
+  withholding?: {
+    cashBucket: "DRAWER" | "TREASURY" | null;
+    remittanceId: number;
+    paymentMethod?: "CASH" | "CARD";
+  },
 ): Promise<void> {
   if ((cn.sourceType === "AFTERCARE_EXECUTION" && cn.feeCollection !== "SHOP") || (cn.sourceType === "AFTERCARE_EXECUTION" && withholding)) {
     throw new TRPCError({ code: "PRECONDITION_FAILED", message: appErrorMessage({ what: "تعذر صرف أجرة التوصيل", why: "أجرة معالجة النقص على المكتبة وتُصرف من مصدر نقد معتمد", doThis: "راجع مصدر الإرسالية ثم اصرف الأجرة من مسار الأجور المعتمد" }) });
@@ -174,30 +183,123 @@ export async function postFeePayment(
     && commissionOverride.lt(amount);
   const cashOut = useCommission ? commissionOverride! : amount;
   const margin = useCommission ? amount.minus(commissionOverride!) : new Decimal(0);
-  const cashBucket = withholding?.cashBucket ?? "DRAWER";
-  const assetRole = cashBucket === "TREASURY" ? "TREASURY_CASH" : "CASH";
-  await postEntry(tx, {
-    entryType: cn.feeCollection === "COUNTER" ? "DELIVERY_FEE_HELD" : "DELIVERY_FEE",
-    postingIntent: cn.feeCollection === "COUNTER"
-      ? deliveryFeeHeldPayoutIntent(amount.neg(), cashBucket)
-      : useCommission
-        ? deliveryCommissionSettlementIntent(amount, commissionOverride!, cashBucket)
-        : deliveryFeeSettlementIntent(amount, cashBucket),
-    postingSourceComponents: useCommission
-      ? { roleDebits: { COURIER_PAYABLE: amount }, roleCredits: { [assetRole]: cashOut, DELIVERY_REVENUE: margin } }
-      : { roleDebits: { COURIER_PAYABLE: amount }, roleCredits: { [assetRole]: amount } },
-    dedupeKey: `DELIVERY_FEE_${withholding ? "OFFSET" : "PAID"}:${cn.id}:${keySuffix}`,
-    branchId: Number(cn.branchId),
-    invoiceId: cn.invoiceId == null ? null : Number(cn.invoiceId),
-    deliveryPartyId: Number(cn.partyId),
-    receiptId,
-    amount: cn.feeCollection === "COUNTER" ? amount.neg() : amount,
-    revenue: margin,
-    profit: margin,
-    notes: useCommission
-      ? `دفع عمولة ${cn.consignmentNumber} — استُبقيَ ${margin.toFixed(2)} إيراداً`
-      : `${withholding ? "حسم أجرة من التوريد" : "دفع أجرة"} ${cn.consignmentNumber}`,
-  });
+  const settlementMethod = withholding?.paymentMethod ?? "CASH";
+  const cashBucket =
+    settlementMethod === "CASH"
+      ? (withholding?.cashBucket ?? "DRAWER")
+      : null;
+  const assetRole = paymentAccountRole(settlementMethod, cashBucket, "OUT");
+  if (cn.feeCollection === "COUNTER") {
+    const accrualExact = `DELIVERY_FEE_ACCRUAL:COUNTER_DIFF:${cn.id}`;
+    const accrualCycled = `DELIVERY_FEE_ACCRUAL:COUNTER_DIFF:${cn.id}:%`;
+    const paidPrefix = `DELIVERY_FEE_PAID:COUNTER_DIFF:${cn.id}:%`;
+    const offsetPrefix = `DELIVERY_FEE_OFFSET:COUNTER_DIFF:${cn.id}:%`;
+    const [diffRow] = await tx
+      .select({
+        unpaidDiff: sql<string>`COALESCE(SUM(CASE
+          WHEN ${accountingEntries.dedupeKey} = ${accrualExact}
+            OR ${accountingEntries.dedupeKey} LIKE ${accrualCycled} THEN ${accountingEntries.amount}
+          WHEN ${accountingEntries.dedupeKey} LIKE ${paidPrefix}
+            OR ${accountingEntries.dedupeKey} LIKE ${offsetPrefix} THEN -${accountingEntries.amount}
+          ELSE 0 END), 0)`,
+      })
+      .from(accountingEntries)
+      .where(
+        and(
+          eq(accountingEntries.entryType, "DELIVERY_FEE"),
+          or(
+            eq(accountingEntries.dedupeKey, accrualExact),
+            sql`${accountingEntries.dedupeKey} LIKE ${accrualCycled}`,
+            sql`${accountingEntries.dedupeKey} LIKE ${paidPrefix}`,
+            sql`${accountingEntries.dedupeKey} LIKE ${offsetPrefix}`,
+          ),
+        ),
+      );
+    const unpaidShopDiff = Decimal.max(
+      0,
+      round2(money(diffRow?.unpaidDiff ?? "0")),
+    );
+    const counterShopPortion = Decimal.min(amount, unpaidShopDiff);
+    const counterHeldPortion = round2(amount.minus(counterShopPortion));
+    if (counterHeldPortion.gt(0)) {
+      await postEntry(tx, {
+        entryType: "DELIVERY_FEE_HELD",
+        postingIntent: deliveryFeeHeldPayoutIntent(
+          counterHeldPortion.neg(),
+          cashBucket,
+          settlementMethod,
+        ),
+        postingSourceComponents: {
+          roleDebits: { COURIER_PAYABLE: counterHeldPortion },
+          roleCredits: { [assetRole]: counterHeldPortion },
+        },
+        dedupeKey: `DELIVERY_FEE_${withholding ? "OFFSET" : "PAID"}:${cn.id}:${keySuffix}`,
+        branchId: Number(cn.branchId),
+        invoiceId: cn.invoiceId == null ? null : Number(cn.invoiceId),
+        deliveryPartyId: Number(cn.partyId),
+        receiptId,
+        amount: counterHeldPortion.neg(),
+        revenue: new Decimal(0),
+        profit: new Decimal(0),
+        notes: `${withholding ? "حسم أجرة من التوريد" : "دفع أجرة"} ${cn.consignmentNumber}`,
+      });
+    }
+    if (counterShopPortion.gt(0)) {
+      await postEntry(tx, {
+        entryType: "DELIVERY_FEE",
+        postingIntent: deliveryFeeSettlementIntent(
+          counterShopPortion,
+          cashBucket,
+          settlementMethod,
+        ),
+        postingSourceComponents: {
+          roleDebits: { COURIER_PAYABLE: counterShopPortion },
+          roleCredits: { [assetRole]: counterShopPortion },
+        },
+        dedupeKey: `DELIVERY_FEE_${withholding ? "OFFSET" : "PAID"}:COUNTER_DIFF:${cn.id}:${keySuffix}`,
+        branchId: Number(cn.branchId),
+        invoiceId: cn.invoiceId == null ? null : Number(cn.invoiceId),
+        deliveryPartyId: Number(cn.partyId),
+        receiptId,
+        amount: counterShopPortion,
+        revenue: new Decimal(0),
+        profit: new Decimal(0),
+        notes: `${withholding ? "حسم فرق أجرة متحمل من التوريد" : "دفع فرق أجرة متحمل"} ${cn.consignmentNumber}`,
+      });
+    }
+  } else {
+    await postEntry(tx, {
+      entryType: "DELIVERY_FEE",
+      postingIntent: useCommission
+        ? deliveryCommissionSettlementIntent(
+            amount,
+            commissionOverride!,
+            cashBucket,
+            settlementMethod,
+          )
+        : deliveryFeeSettlementIntent(amount, cashBucket, settlementMethod),
+      postingSourceComponents: useCommission
+        ? {
+            roleDebits: { COURIER_PAYABLE: amount },
+            roleCredits: { [assetRole]: cashOut, DELIVERY_REVENUE: margin },
+          }
+        : {
+            roleDebits: { COURIER_PAYABLE: amount },
+            roleCredits: { [assetRole]: amount },
+          },
+      dedupeKey: `DELIVERY_FEE_${withholding ? "OFFSET" : "PAID"}:${cn.id}:${keySuffix}`,
+      branchId: Number(cn.branchId),
+      invoiceId: cn.invoiceId == null ? null : Number(cn.invoiceId),
+      deliveryPartyId: Number(cn.partyId),
+      receiptId,
+      amount,
+      revenue: margin,
+      profit: margin,
+      notes: useCommission
+        ? `دفع عمولة ${cn.consignmentNumber} — استُبقيَ ${margin.toFixed(2)} إيراداً`
+        : `${withholding ? "حسم أجرة من التوريد" : "دفع أجرة"} ${cn.consignmentNumber}`,
+    });
+  }
   if (fullyPaid) {
     await tx.update(deliveryConsignments).set({ feeSettledAt: new Date() }).where(eq(deliveryConsignments.id, Number(cn.id)));
   }
@@ -339,6 +441,7 @@ export interface PayPartyDeliveryFeesInput {
   partyId: number;
   branchId: number;
   shiftId: number;
+  consignmentIds?: number[];
   clientRequestId: string;
 }
 
@@ -424,12 +527,17 @@ export async function payPartyDeliveryFees(
 
     // المرشّحون بلا قفل أولاً (المستحقّ يُعاد حسابه تحت القفل) — القفل الفعلي واحدةً واحدة
     // بترتيب المعرّف التصاعدي، وكلُّ صفٍّ يُعاد التحقق من أهليته بعد قفله (نمط التوريد).
+    const requestedIds =
+      input.consignmentIds && input.consignmentIds.length > 0
+        ? Array.from(new Set(input.consignmentIds.map((id) => Number(id))))
+        : null;
     const candidates = await tx
       .select({ id: deliveryConsignments.id })
       .from(deliveryConsignments)
       .where(and(
         eq(deliveryConsignments.partyId, Number(input.partyId)),
         eq(deliveryConsignments.branchId, Number(input.branchId)),
+        ...(requestedIds ? [inArray(deliveryConsignments.id, requestedIds)] : []),
         or(shipmentFeeDeliveryProvenExpr(), and(eq(deliveryConsignments.sourceType, "AFTERCARE_EXECUTION"), sql`${consignmentFeeDueSql()} > 0`)),
       ))
       .orderBy(deliveryConsignments.id);

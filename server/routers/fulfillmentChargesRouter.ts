@@ -141,6 +141,16 @@ export const fulfillmentChargesRouter = router({
         allocations,
         amount: positiveMoneyString,
         tender,
+        tenders: z
+          .array(
+            z.object({
+              amount: positiveMoneyString,
+              tender,
+            }),
+          )
+          .min(1)
+          .max(4)
+          .optional(),
       }),
     )
     .mutation(({ ctx, input }) =>

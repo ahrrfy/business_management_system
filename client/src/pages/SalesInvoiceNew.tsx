@@ -99,7 +99,7 @@ import {
 } from "@/components/invoice";
 import { createPricingIntentEpoch } from "@/components/invoice/productSearchResolution"; import { ACTION_LABELS } from "@shared/actionLabels";
 import { salesInvoiceWithPromotionsReducer, useInvoiceCartPromotions } from "@/components/invoice/useInvoiceCartPromotions";
-import { SalesCorrectionPanel, resolvePriorReceipt, isPendingCodCorrection, correctionOutstandingBlockReason, type PriorReceiptMode } from "@/components/invoice/SalesCorrectionPanel";
+import { SalesCorrectionPanel, resolvePriorReceipt, isPendingCodCorrection, correctionOutstandingBlockReason, type PriorReceiptMode, type CorrectionExternalProof } from "@/components/invoice/SalesCorrectionPanel";
 import { salesRepresentativeOptions } from "@/components/invoice/salesRepresentatives";
 import { salesOperationAllowed, salesCostVisible, salesCorrectionKinds, salesEditorActions, salesDigitalAllowed, salesExternalPaymentAllowed, salesEditorShortcuts } from "@/lib/salesOperationAccess";
 
@@ -336,7 +336,7 @@ export default function SalesInvoice() {
 
   // وردية مفتوحة للفرع (إن وُجدت) ⇒ تُسجَّل الدفعة النقدية في صندوق الوردية.
   const currentShift = trpc.shifts.current.useQuery(
-    { branchId: state.branchId },
+    { branchId: state.branchId, shiftType: "RETAIL" },
     // التصحيح لا يكتب مالاً قبل الاعتماد؛ درج التنفيذ يختاره المراجع في شاشة الاعتماد.
     { enabled: !!state.branchId && !isCorrection && salesOperationAllowed(me.data, "shifts.current", true) },
   );
@@ -399,7 +399,8 @@ export default function SalesInvoice() {
   >(null);
   /** إثبات الدفع الخارجي هنا للبيع الجديد فقط؛ فرق التصحيح يُنفّذه المراجع عند الاعتماد. */
   const hasDigitalItems = state.items.some((line) => line.digital != null);
-  const splitTender = useSplitTender({ branchId: state.branchId, ownerId: me.data?.id, sessionKey: `${isCorrection ? `correction-${correctInvoiceId}` : "new"}:${clientRequestId}`, channel: "POS", canConfirm: salesExternalPaymentAllowed(me.data, false) && salesExternalPaymentAllowed(me.data, true), disabled: !clientRequestId || isCorrection || hasDigitalItems });
+  const [corrCardProof, setCorrCardProof] = useState<CorrectionExternalProof | null>(null);
+  const splitTender = useSplitTender({ branchId: state.branchId, ownerId: me.data?.id, sessionKey: `${isCorrection ? `correction-${correctInvoiceId}` : "new"}:${clientRequestId}`, channel: isCorrection ? "SALES_COLLECTION" : "POS", station: isCorrection && correctionFromReception ? "RECEPTION" : "SALES", canConfirm: salesExternalPaymentAllowed(me.data, false) && salesExternalPaymentAllowed(me.data, true), disabled: !clientRequestId || (!isCorrection && hasDigitalItems) });
   const externalAmountD = D(computePaidStr()); const externalAmount = round2(externalAmountD).toFixed(2);
   // لا نبدأ قبضاً خارجياً لفاتورة رقمية قبل وجود نيّة وحجز ذريين؛ الخادم يفرض
   // السياسة نفسها. الفواتير العادية غير النقدية تبقى على مسار الإثبات الحالي.
@@ -671,48 +672,30 @@ export default function SalesInvoice() {
   /** حمولة طلب التصحيح: مبلغ/طريقة الفرق اقتراح؛ الدرج وإثبات المزوّد يحددهما المراجع. */
   function buildCorrectionPayload() {
     const base = buildPayload();
-    const diff = D(totals.grandTotal).minus(receivedPrior); // موجب=نقص يُحصَّل، سالب=فائض يُردّ/يُرصَّد
-    if (diff.gt(0) && !isCompleteNonNegativeMoneyInput(collectNow, { allowEmpty: true })) {
+    const diff = D(totals.grandTotal).minus(receivedPrior);
+    if (diff.gt(0) && !splitTender.active && !isCompleteNonNegativeMoneyInput(collectNow, { allowEmpty: true })) {
       throw new Error("INVALID_CORRECTION_COLLECTION_AMOUNT");
     }
-    const collect = diff.gt(0) ? moneyInput(collectNow) : D(0);
-    // أجرة التوصيل وإفصاح التنازل يُحمَلان كما في عقد الإنشاء؛ المجاني لا يدخل الإجمالي.
-    const deliveryFee =
-      !state.shippingFree && D(totals.shipping).gt(0) ? totals.shipping : null;
+    const splitCorr = diff.gt(0) && splitTender.active ? splitTender.appliedPayments(round2(diff).toFixed(2)) : null;
+    const collect = diff.gt(0) ? (splitCorr ? D(splitCorr.appliedAmount) : moneyInput(collectNow)) : D(0);
+    const deliveryFee = !state.shippingFree && D(totals.shipping).gt(0) ? totals.shipping : null;
+    const singleAdditional = splitCorr
+      ? (splitCorr.singleLeg ? { amount: splitCorr.singleLeg.amount, method: splitCorr.singleLeg.method, ...(splitCorr.singleLeg.method !== "CASH" ? { externalPaymentAttemptId: splitCorr.singleLeg.externalPaymentAttemptId, externalPaymentDeviceId: splitCorr.singleLeg.externalPaymentDeviceId } : {}) } : undefined)
+      : diff.gt(0) && collect.gt(0)
+        ? { amount: round2(collect).toFixed(2), method: state.paymentMethod, ...(state.paymentMethod !== "CASH" && corrCardProof ? { externalPaymentAttemptId: corrCardProof.attemptId, externalPaymentDeviceId: corrCardProof.deviceId } : {}) }
+        : undefined;
+    const additionalPayments = splitCorr ? splitCorr.legs : singleAdditional ? [singleAdditional] : undefined;
     return {
-      originalInvoiceId: correctInvoiceId!,
-      customerId: base.customerId ?? null,
-      salesRepId: base.salesRepId,
-      contactName: original.data?.contactName ?? null,
-      contactPhone: original.data?.contactPhone ?? null,
-      priceTier: base.priceTier,
-      lines: base.lines,
-      invoiceDiscount: base.invoiceDiscount ?? null,
-      deliveryFee,
-      deliveryFree: state.shippingFree,
-      deliveryWaivedAmount: state.shippingFree && moneyInput(state.shipping).gt(0)
-        ? round2(moneyInput(state.shipping)).toFixed(2)
-        : null,
-      taxRatePercent: base.taxRatePercent,
-      dueDate: state.dueDate || null,
-      notes: base.notes ?? null,
-      reason: reason.trim(),
-      clientRequestId,
-      // المستلَم فعلاً من المقبوض المسجَّل (مستنتَج من كان/أصبح) — الخادم يعكس الباقي ويحمل المستلَم.
+      originalInvoiceId: correctInvoiceId!, customerId: base.customerId ?? null, salesRepId: base.salesRepId,
+      contactName: original.data?.contactName ?? null, contactPhone: original.data?.contactPhone ?? null,
+      priceTier: base.priceTier, lines: base.lines, invoiceDiscount: base.invoiceDiscount ?? null,
+      deliveryFee, deliveryFree: state.shippingFree,
+      deliveryWaivedAmount: state.shippingFree && moneyInput(state.shipping).gt(0) ? round2(moneyInput(state.shipping)).toFixed(2) : null,
+      taxRatePercent: base.taxRatePercent, dueDate: state.dueDate || null, notes: base.notes ?? null, reason: reason.trim(), clientRequestId,
       ...(priorReceipt.amount != null ? { priorPaymentReceivedAmount: priorReceipt.amount } : {}),
-      ...(diff.gt(0) && collect.gt(0)
-        ? {
-            additionalPayment: {
-              amount: round2(collect).toFixed(2),
-              method: state.paymentMethod,
-            },
-          }
-        : {}),
-      ...(diff.lt(0)
-        ? {
-            overpayHandling,
-          }
-        : {}),
+      ...(singleAdditional ? { additionalPayment: singleAdditional } : {}),
+      ...(additionalPayments ? { additionalPayments } : {}),
+      ...(diff.lt(0) ? { overpayHandling } : {}),
     };
   }
 
@@ -721,11 +704,17 @@ export default function SalesInvoice() {
     if (reason.trim().length < 3) return "اكتب سبب التصحيح (٣ أحرف على الأقل).";
     const diff = D(totals.grandTotal).minus(receivedPrior);
     if (diff.gt(0)) {
-      if (!isCompleteNonNegativeMoneyInput(collectNow, { allowEmpty: true })) {
+      if (splitTender.active) {
+        const prob = splitTender.problem(round2(diff).toFixed(2));
+        if (prob) return prob;
+      } else if (!isCompleteNonNegativeMoneyInput(collectNow, { allowEmpty: true })) {
         return "مبلغ القبض مع التعديل غير صالح.";
       }
-      const collect = moneyInput(collectNow);
+      const collect = splitTender.active ? splitTender.totals(round2(diff).toFixed(2)).applied : moneyInput(collectNow);
       if (collect.gt(diff)) return `التحصيل المقترح (${collect.toFixed(2)}) يتجاوز الفرق المستحقّ (${diff.toFixed(2)}).`;
+      if (!splitTender.active && collect.gt(0) && state.paymentMethod !== "CASH" && ownerExecutes && (!corrCardProof || corrCardProof.amount !== round2(collect).toFixed(2))) {
+        return "أكّد عملية البطاقة لفرق التصحيح قبل التنفيذ المباشر.";
+      }
       const outstandingError = correctionOutstandingBlockReason(diff.minus(collect).toFixed(2), state.entityId != null, pendingCodCorrection);
       if (outstandingError) return outstandingError;
     }
@@ -737,8 +726,8 @@ export default function SalesInvoice() {
   function validate(): string | null {
     if (!clientRequestId) return ACTION_LABELS.loading;
     if (!availableActions.includes("save")) return "حفظ هذه العملية غير مفوّض لحسابك.";
-    if (splitTender.active) {
-      if (isCorrection || hasDigitalItems || state.paymentTerms === "CREDIT") return "تقسيم الدفع متاح لفاتورة بيع جديدة غير رقمية؛ الآجل الكامل لا يتضمن قبضاً الآن.";
+    if (!isCorrection && splitTender.active) {
+      if (hasDigitalItems || state.paymentTerms === "CREDIT") return "تقسيم الدفع متاح لفاتورة بيع جديدة غير رقمية؛ الآجل الكامل لا يتضمن قبضاً الآن.";
       const problem = splitTender.problem(totals.grandTotal); if (problem) return problem;
     }
     if (hasDigitalItems && !canUseDigital) return "دورة بيع الكروت الرقمية غير مفوّضة بالكامل لحسابك.";
@@ -1307,8 +1296,7 @@ export default function SalesInvoice() {
                 })}
               overpayHandling={overpayHandling}
               setOverpayHandling={setOverpayHandling}
-              hasCustomer={state.entityId != null}
-              pendingCod={pendingCodCorrection}
+              hasCustomer={state.entityId != null} pendingCod={pendingCodCorrection} branchId={state.branchId} fromReception={correctionFromReception} canConfirmExternal={canConfirmExternal} splitTender={splitTender} corrCardProof={corrCardProof} setCorrCardProof={setCorrCardProof}
             />
           )}
           <div className="sticky bottom-0 z-10 bg-background/95 backdrop-blur pt-1.5 border-t">

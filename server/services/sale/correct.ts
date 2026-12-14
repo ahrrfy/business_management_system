@@ -33,9 +33,10 @@ import { appErrorMessage } from "@shared/errors";
 import { resolvePermissions, type PermissionMap, type RoleKey } from "@shared/permissions";
 import { evaluateRefundOperationalDecision, OperationalApprovalRequiredError } from "@shared/operationalDecision";
 import Decimal from "decimal.js";
-import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
   accountingEntries,
+  deliveryConsignments,
   digitalSaleDetails,
   externalPaymentAttempts,
   invoiceItems,
@@ -45,6 +46,7 @@ import {
   onlineOrders,
   products,
   productVariants,
+  promotions,
   receipts,
   shifts,
 } from "../../../drizzle/schema";
@@ -52,9 +54,10 @@ import {
   fulfillmentChargePayments,
   fulfillmentCharges,
 } from "../../../drizzle/fulfillmentSchema";
+import type { CheckoutServiceCharge } from "../../../shared/checkoutCharges";
 import { createPostingIntent, creditLine, debitLine, signedPostingLines,
 } from "../accounting/postingEngine";
-import { chargeRemaining } from "../fulfillment/charges";
+import { chargeRemaining, createCheckoutServicesInTx } from "../fulfillment/charges";
 import { assertCashOutAvailable, computeDrawerCashBalance, lockCashSourceForUpdate,
 } from "../cash/cashAvailability";
 import { loadCurrentOperationalAuthorityTx } from "../authorization/currentOperationalAuthority";
@@ -74,12 +77,13 @@ import { extractInsertId } from "../../lib/insertId";
 import { createSaleInTx } from "./create";
 import { inheritAttributionsForCorrection } from "../commissions/attribution";
 import { userNameSnapshot } from "../userSnapshot";
-import { mixedAwarePaymentMethod } from "./payment";
+import { mixedAwarePaymentMethod, type PaymentSettlementLegInput } from "./payment";
 import type { PriceTier } from "../pricing";
 import type { SaleLineInput } from "./types";
 import { assertInboundPaymentMethodEnabled } from "../inboundPaymentPolicy";
 import { assertInvoiceReversalDeliverySafeTx } from "./invoiceCancellationGuard";
 import { invoiceDeliveryAmendmentTx, rebindCorrectedInvoiceDeliveryTx, reverseInvoiceDeliveryExcessTx } from "../delivery/invoiceAmendment";
+import { reverseAutoOffsetShopDeliveryFeeTx } from "../delivery/shopFeeAutoOffset";
 import {
   assertExternalPaymentReplay,
   consumeConfirmedExternalPaymentAttemptTx,
@@ -105,6 +109,7 @@ export interface CorrectSaleInput {
   originalInvoiceId: number;
   // ── البيانات المصحّحة (نفس عقد البيع، الحقول القابلة للتصحيح فقط) ──
   customerId?: number | null;
+  salesRepId?: number | null;
   contactName?: string | null;
   contactPhone?: string | null;
   priceTier?: PriceTier | null;
@@ -122,6 +127,12 @@ export interface CorrectSaleInput {
     externalPaymentAttemptId?: number | null;
     externalPaymentDeviceId?: string | null;
   } | null;
+  /** اختياري (LM-01): الإبقاء على النقد المقبوض فعلياً بيد المندوب كعهدة وقيد الفرق رصيداً للعميل بدلاً من تخفيض عهدة المندوب غير المورّدة. */
+  retainCourierPhysicalCustody?: boolean;
+  /** دفعات إضافية مقسّمة (CASH / CARD / SPLIT) لتحصيل فرق التصحيح. */
+  additionalPayments?: Array<PaymentSettlementLegInput & { shiftId?: number | null }> | null;
+  /** أجور خدمات إضافية جديدة تُقيَّد على الفاتورة البديلة عند الاستبدال/التصحيح. */
+  extraCharges?: CheckoutServiceCharge[] | null;
   /**
    * كم استُلم **فعلاً** من المقبوض المسجَّل على الأصل (قرار المالك ٣/١٠/٢٦). غيابه = كله استُلم
    * (السلوك السابق). أقلّ من المسجَّل ⇒ الفرق يُعكَس من الوردية الأصلية (مفتوحة أو مغلقة) لأنّه
@@ -143,6 +154,8 @@ export interface CorrectSaleInput {
   controlExpectedSnapshot?: InvoiceControlSnapshot | null;
   /** Server-only: enforce current cashier authority, refund limits and own drawer. */
   enforceOperationalDecision?: boolean;
+  /** Server-only: verified salesControlRequests requester whose confirmed card attempt is consumed on approval. */
+  authorizedExternalPaymentOwnerUserId?: number | null;
 }
 
 export interface CorrectSaleResult {
@@ -177,12 +190,45 @@ export async function correctSaleInTx(
   input: CorrectSaleInput,
   actor: Actor & { role?: string },
 ): Promise<CorrectSaleResult> {
-  if (input.additionalPayment) {
-    assertInboundPaymentMethodEnabled(input.additionalPayment.method);
-    if (input.additionalPayment.method === "CASH") {
+  const rawAdditionalInputLegs: Array<{
+    amount: string;
+    method: CorrectionPayMethod;
+    reference?: string | null;
+    shiftId?: number | null;
+    externalPaymentAttemptId?: number | null;
+    externalPaymentDeviceId?: string | null;
+  }> = input.additionalPayments?.length
+    ? input.additionalPayments.map((leg) => ({
+        amount: leg.amount,
+        method: leg.method as CorrectionPayMethod,
+        reference: leg.reference ?? null,
+        shiftId: leg.shiftId ?? input.additionalPayment?.shiftId ?? null,
+        externalPaymentAttemptId: leg.externalPaymentAttemptId ?? null,
+        externalPaymentDeviceId: leg.externalPaymentDeviceId ?? null,
+      }))
+    : input.additionalPayment
+      ? [input.additionalPayment]
+      : [];
+  const additionalLegs = rawAdditionalInputLegs.filter((leg) =>
+    round2(money(leg.amount)).gt(0),
+  );
+  if (rawAdditionalInputLegs.length > 0 && additionalLegs.length === 0) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "مبلغ الدفعة الإضافية يجب أن يكون أكبر من صفر",
+        why: "أُرسلت دفعة تحصيل فرق تصحيح بقيمة صفرية",
+        doThis: "أدخل مبلغ الفرق الفعلي المراد قبضه أو اترك الدفعة الإضافية فارغة إن كان الفرق آجلاً",
+      }),
+    });
+  }
+  const seenAdditionalAttemptIds = new Set<number>();
+  for (const leg of additionalLegs) {
+    assertInboundPaymentMethodEnabled(leg.method);
+    if (leg.method === "CASH") {
       if (
-        input.additionalPayment.externalPaymentAttemptId != null ||
-        input.additionalPayment.externalPaymentDeviceId?.trim()
+        leg.externalPaymentAttemptId != null ||
+        leg.externalPaymentDeviceId?.trim()
       ) {
         throw new TRPCError({
           code: "BAD_REQUEST",
@@ -190,16 +236,25 @@ export async function correctSaleInTx(
         });
       }
     } else if (
-      !input.additionalPayment.externalPaymentAttemptId ||
-      !input.additionalPayment.externalPaymentDeviceId?.trim()
+      !leg.externalPaymentAttemptId ||
+      !leg.externalPaymentDeviceId?.trim()
     ) {
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: "أكّد الدفع الخارجي قبل تحصيل فرق التصحيح",
       });
+    } else {
+      const attId = Number(leg.externalPaymentAttemptId);
+      if (seenAdditionalAttemptIds.has(attId)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "لا يمكن استعمال محاولة دفع خارجية واحدة لأكثر من دفعة",
+        });
+      }
+      seenAdditionalAttemptIds.add(attId);
     }
   }
-  if (input.additionalPayment && input.overpayHandling) {
+  if (additionalLegs.length > 0 && input.overpayHandling) {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: appErrorMessage({
@@ -261,31 +316,29 @@ export async function correctSaleInTx(
             )
             .limit(1)
         )[0];
-        if (
-          linkedExternalAttempt &&
-          (!input.additionalPayment ||
-            input.additionalPayment.method === "CASH")
-        ) {
+        const replayNonCashLegs = additionalLegs.filter(
+          (leg) => leg.method !== "CASH",
+        );
+        if (linkedExternalAttempt && replayNonCashLegs.length === 0) {
           throw new TRPCError({
             code: "CONFLICT",
             message:
               "تعارض idempotency: التصحيح الأصلي قبض فرقاً غير نقدي بمحاولة مؤكدة",
           });
         }
-        if (
-          input.additionalPayment &&
-          input.additionalPayment.method !== "CASH"
-        ) {
+        for (const leg of replayNonCashLegs) {
           await assertExternalPaymentReplay(
             tx,
             Number(nrow.id),
             {
               branchId: Number(nrow.branchId),
               channel: "SALES_COLLECTION",
-              method: input.additionalPayment.method,
-              amount: input.additionalPayment.amount,
-              attemptId: input.additionalPayment.externalPaymentAttemptId,
-              deviceId: input.additionalPayment.externalPaymentDeviceId,
+              method: leg.method as Exclude<CorrectionPayMethod, "CASH">,
+              amount: leg.amount,
+              attemptId: leg.externalPaymentAttemptId,
+              deviceId: leg.externalPaymentDeviceId,
+              authorizedAttemptOwnerUserId:
+                input.authorizedExternalPaymentOwnerUserId,
             },
             actor,
           );
@@ -328,7 +381,7 @@ export async function correctSaleInTx(
         message: "الفاتورة لا تخصّ فرعك",
       });
     }
-    const mayNeedCashRefund = !input.additionalPayment
+    const mayNeedCashRefund = additionalLegs.length === 0
       && input.overpayHandling === "CASH_REFUND";
     let prelockedOverpayShift: { shiftId: number } | null = null;
     let prelockedOverpayAccount: Awaited<ReturnType<typeof lockCashSourceForUpdate>> | null = null;
@@ -362,11 +415,12 @@ export async function correctSaleInTx(
     // درج فرق التصحيح يُقفَل قبل جهة التوصيل والفاتورة، ويأتي من الوردية التي حدّدها
     // طالب التعديل. لا نكتب نقداً على وردية الأصل لمجرّد أنها كانت قناة الإصدار.
     let addPayShiftId: number | null = null;
-    if (input.additionalPayment?.method === "CASH") {
+    const cashAdditionalLeg = additionalLegs.find((leg) => leg.method === "CASH");
+    if (cashAdditionalLeg) {
       const resolved = await resolveBranchCashShiftTx(
         tx,
         Number(invPreview.branchId),
-        input.additionalPayment.shiftId ?? null,
+        cashAdditionalLeg.shiftId ?? input.additionalPayment?.shiftId ?? null,
       );
       addPayShiftId = resolved.shiftId;
     }
@@ -374,20 +428,31 @@ export async function correctSaleInTx(
     // محاولة القبض غير النقدي مصدرٌ ماليّ أيضاً؛ تُقفل قبل الفاتورة/التوصيل كي لا ينفّذ
     // التصحيح كلّه ثم يكتشف أن المحاولة استهلكها كاتب آخر. الربط النهائي يبقى بعد إنشاء
     // الإيصال وفي المعاملة نفسها عبر consumeConfirmedExternalPaymentAttemptTx.
-    let lockedAdditionalAttempt: LockedExternalPaymentAttempt | null = null;
-    if (input.additionalPayment && input.additionalPayment.method !== "CASH") {
-      lockedAdditionalAttempt = await lockConfirmedExternalPaymentAttempt(
+    const lockedAttemptByLegIndex = new Map<number, LockedExternalPaymentAttempt>();
+    const nonCashIndexed = additionalLegs
+      .map((leg, idx) => ({ leg, idx }))
+      .filter((entry) => entry.leg.method !== "CASH")
+      .sort(
+        (a, b) =>
+          Number(a.leg.externalPaymentAttemptId ?? 0) -
+          Number(b.leg.externalPaymentAttemptId ?? 0),
+      );
+    for (const { leg, idx } of nonCashIndexed) {
+      const locked = await lockConfirmedExternalPaymentAttempt(
         tx,
         {
           branchId: Number(invPreview.branchId),
           channel: "SALES_COLLECTION",
-          method: input.additionalPayment.method,
-          amount: input.additionalPayment.amount,
-          attemptId: input.additionalPayment.externalPaymentAttemptId,
-          deviceId: input.additionalPayment.externalPaymentDeviceId,
+          method: leg.method as Exclude<CorrectionPayMethod, "CASH">,
+          amount: leg.amount,
+          attemptId: leg.externalPaymentAttemptId,
+          deviceId: leg.externalPaymentDeviceId,
+          authorizedAttemptOwnerUserId:
+            input.authorizedExternalPaymentOwnerUserId,
         },
         actor,
       );
+      lockedAttemptByLegIndex.set(idx, locked);
     }
 
     // إن لم يوجد فرق نقدي، احتفظ بقناة الأصل على وردية مفتوحة فقط. يأتي هذا القفل بعد
@@ -649,6 +714,16 @@ export async function correctSaleInTx(
         ),
       )
       .for("update");
+    const draftCharges = await tx
+      .select()
+      .from(fulfillmentCharges)
+      .where(
+        and(
+          eq(fulfillmentCharges.invoiceId, input.originalInvoiceId),
+          eq(fulfillmentCharges.status, "DRAFT"),
+        ),
+      )
+      .for("update");
     const unboundChargePayRcpts = await tx
       .select({
         receiptId: receipts.id,
@@ -712,19 +787,37 @@ export async function correctSaleInTx(
         )
         .plus(unboundExtraPaidNet),
     );
+    const requestedNewServicesTotal = round2(
+      (input.extraCharges ?? []).reduce(
+        (sum, svc) => sum.plus(Decimal.max(0, money(svc.amount ?? "0"))),
+        money(0),
+      ),
+    );
+    const totalUnpaidWithNewServices = round2(
+      unpaidChargesTotal.plus(requestedNewServicesTotal),
+    );
+    const totalChargesWithNewServices = round2(
+      chargesTotalNet.plus(requestedNewServicesTotal),
+    );
+    const newServiceUnpaidExposure = round2(
+      (customerChanged ? unpaidChargesTotal : money(0)).plus(
+        requestedNewServicesTotal,
+      ),
+    );
     if (
-      customerChanged &&
-      unpaidChargesTotal.gt(0) &&
       targetCustomerId == null &&
-      !deliveryAmendment &&
-      inv.paymentMode !== "COD"
+      (requestedNewServicesTotal.gt(0) ||
+        (customerChanged &&
+          unpaidChargesTotal.gt(0) &&
+          !deliveryAmendment &&
+          inv.paymentMode !== "COD"))
     ) {
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: appErrorMessage({
-          what: "تعذّر تغيير عميل الفاتورة إلى زبون عابر",
-          why: `توجد أجور إضافية غير مدفوعة بقيمة ${unpaidChargesTotal.toFixed(2)} د.ع على الفاتورة ولا يوجد توصيل أو تحصيل عند الاستلام`,
-          doThis: "أبقِ العميل محدداً أو حصّل الأجور الإضافية قبل تحويل الفاتورة إلى زبون عابر",
+          what: "تعذّر تقييد أجور إضافية غير مدفوعة على زبون عابر",
+          why: `توجد أجور إضافية غير مدفوعة بقيمة ${totalUnpaidWithNewServices.toFixed(2)} د.ع على الفاتورة ولا يوجد عميل مسجّل أو توصيل نشط`,
+          doThis: "أبقِ العميل محدداً أو حصّل الأجور الإضافية قبل إتمام التصحيح",
         }),
       });
     }
@@ -866,10 +959,48 @@ export async function correctSaleInTx(
       /^\d+$/.test(originalBaseCandidate) && Number(originalBaseCandidate) >= 100000
         ? originalBaseCandidate
         : undefined;
+    const origFreeShipPromo =
+      inv.freeShippingPromotionId != null
+        ? (
+            await tx
+              .select({
+                id: promotions.id,
+                applicationMode: promotions.applicationMode,
+              })
+              .from(promotions)
+              .where(eq(promotions.id, Number(inv.freeShippingPromotionId)))
+              .limit(1)
+          )[0] ?? null
+        : null;
+    const isAutoFreeShippingPromo =
+      origFreeShipPromo?.applicationMode === "AUTO" &&
+      inv.sourceType !== "ONLINE";
+    const activeAmendedCn =
+      deliveryAmendment && deliveryAmendment.cn.status !== "CANCELLED"
+        ? deliveryAmendment.cn
+        : null;
+    const baselineAmendedFeeCollection = activeAmendedCn
+      ? ((activeAmendedCn.feeCollection === "SHOP" && inv.deliveryFree
+          ? "COURIER"
+          : activeAmendedCn.feeCollection) as
+          | "COURIER"
+          | "COUNTER"
+          | "SHOP"
+          | null)
+      : null;
+    const resolvedAdditionalPayments = additionalLegs.map((leg, idx) => ({
+      amount: leg.amount,
+      method: leg.method,
+      reference:
+        lockedAttemptByLegIndex.get(idx)?.externalReference ??
+        leg.reference ??
+        null,
+    }));
     const repost = await createSaleInTx(tx, {
       branchId: Number(inv.branchId),
       trackingNumber: inheritedTrackingNumber,
       shiftId: addPayShiftId ?? channelShiftId,
+      allowNonRetailShift: true,
       sourceType: inv.sourceType as "POS" | "ONLINE" | "ORDER",
       customerId: input.customerId === undefined ? originalCustomerId : input.customerId,
       contactName: input.contactName === undefined ? (inv.contactName ?? null) : input.contactName,
@@ -878,40 +1009,48 @@ export async function correctSaleInTx(
       lines: input.lines,
       invoiceDiscount: input.invoiceDiscount ?? null,
       deliveryFee: input.deliveryFee ?? null,
-      deliveryFree: input.deliveryFree === true,
-      deliveryWaivedAmount: input.deliveryFree ? input.deliveryWaivedAmount ?? null : null,
+      deliveryFree: isAutoFreeShippingPromo ? false : input.deliveryFree === true,
+      deliveryWaivedAmount:
+        !isAutoFreeShippingPromo && input.deliveryFree
+          ? (input.deliveryWaivedAmount ?? null)
+          : null,
       freeShippingPromotionId:
-        input.deliveryFree === true && inv.deliveryFree
+        !isAutoFreeShippingPromo && input.deliveryFree === true && inv.deliveryFree
           ? (inv.freeShippingPromotionId == null ? null : Number(inv.freeShippingPromotionId))
           : null,
+      ...(activeAmendedCn && inv.sourceType !== "ONLINE"
+        ? {
+            externalDeliveryContext: {
+              partyId: Number(activeAmendedCn.partyId),
+              fee: String(activeAmendedCn.deliveryFee ?? "0"),
+              feeCollection: baselineAmendedFeeCollection,
+            },
+          }
+        : {}),
       taxRatePercent: input.taxRatePercent ?? null,
       dueDate: input.dueDate ?? null,
       notes: input.notes ?? null,
-      payment: input.additionalPayment
-          ? {
-              amount: input.additionalPayment.amount,
-              method: input.additionalPayment.method,
-              reference:
-                lockedAdditionalAttempt?.externalReference ??
-                input.additionalPayment.reference ??
-                null,
-            }
-          : null,
-        preCollected: carriedSum.gt(0) || carriedIds.length > 0 ? { amount: carriedSum.toFixed(2), receiptIds: carriedIds } : null,
+      ...(resolvedAdditionalPayments.length > 1
+        ? { payments: resolvedAdditionalPayments, payment: null }
+        : { payment: resolvedAdditionalPayments[0] ?? null }),
+      preCollected: carriedSum.gt(0) || carriedIds.length > 0 ? { amount: carriedSum.toFixed(2), receiptIds: carriedIds } : null,
       allowPreCollectedOverpay: true,
       grandfatheredRestrictedLineCaps,
       deferCustomerSettlement: allocatedAmount.gt(0),
       ...(deliveryAmendment
         ? { codDispatchPending: true, paymentMode: "COD" as const }
         : inv.paymentMode === "COD"
-          ? { receptionDeferredAuthorized: true, paymentMode: "COD" as const }
+          ? {
+              receptionDeferredAuthorized: !requestedNewServicesTotal.gt(0),
+              paymentMode: "COD" as const,
+            }
           : {}),
       extraChargeExposure:
-        unpaidChargesTotal.gt(0) || chargesTotalNet.gt(0)
+        totalUnpaidWithNewServices.gt(0) || totalChargesWithNewServices.gt(0)
           ? {
-              totalUnpaid: toDbMoney(unpaidChargesTotal),
-              newServiceUnpaid: customerChanged ? toDbMoney(unpaidChargesTotal) : "0.00",
-              totalCharges: toDbMoney(chargesTotalNet),
+              totalUnpaid: toDbMoney(totalUnpaidWithNewServices),
+              newServiceUnpaid: toDbMoney(newServiceUnpaidExposure),
+              totalCharges: toDbMoney(totalChargesWithNewServices),
               totalPaidUpfront: toDbMoney(chargesPaidNet),
             }
           : null,
@@ -967,22 +1106,49 @@ export async function correctSaleInTx(
       });
     }
     if (deliveryAmendment) {
-      const reversedExcess = await reverseInvoiceDeliveryExcessTx(tx, deliveryAmendment,
-        round2(Decimal.max(0, carriedSum.minus(newTotal))), actor,
-        input.clientRequestId ?? `correct-${input.originalInvoiceId}`);
+      const rawExcess = round2(Decimal.max(0, carriedSum.minus(newTotal)));
+      const excessToReverse = input.retainCourierPhysicalCustody
+        ? Decimal.min(rawExcess, deliveryAmendment.shortfall)
+        : rawExcess;
+      const reversedExcess = excessToReverse.gt(0)
+        ? await reverseInvoiceDeliveryExcessTx(
+            tx,
+            deliveryAmendment,
+            excessToReverse,
+            actor,
+            input.clientRequestId ?? `correct-${input.originalInvoiceId}`,
+          )
+        : money(0);
       carriedSum = round2(carriedSum.minus(reversedExcess));
     }
-    if (currentOperationalAuthority && targetCustomerId != null && !deliveryAmendment) {
-      const originalOutstanding = Decimal.max(0, money(inv.total).minus(originalPaid));
-      const transferredExtraCredit = customerChanged ? unpaidChargesTotal : money(0);
-      const replacementOutstanding = Decimal.max(
-        0,
-        newTotal.minus(carriedSum).minus(money(input.additionalPayment?.amount ?? "0")),
-      ).plus(transferredExtraCredit);
+    const totalAddAmt = round2(
+      additionalLegs.reduce((sum, leg) => sum.plus(money(leg.amount)), money(0)),
+    );
+    if (
+      currentOperationalAuthority &&
+      targetCustomerId != null &&
+      (!deliveryAmendment || requestedNewServicesTotal.gt(0))
+    ) {
+      const originalOutstanding = deliveryAmendment
+        ? money(0)
+        : Decimal.max(0, money(inv.total).minus(originalPaid));
+      const transferredExtraCredit = deliveryAmendment
+        ? requestedNewServicesTotal
+        : newServiceUnpaidExposure;
+      const goodsReplacementOutstanding = deliveryAmendment
+        ? money(0)
+        : Decimal.max(0, newTotal.minus(carriedSum).minus(totalAddAmt));
+      const replacementOutstanding = goodsReplacementOutstanding.plus(
+        transferredExtraCredit,
+      );
       const creditCap = currentOperationalAuthority.caps.maxCreditSaleLimitIqd;
       // Reducing an existing debt is allowed. New credit must fit today's cashier
       // authority even though the carried receipt used the preCollected path.
-      if (replacementOutstanding.gt(originalOutstanding) && creditCap != null && replacementOutstanding.gt(money(creditCap))) {
+      if (
+        replacementOutstanding.gt(originalOutstanding) &&
+        creditCap != null &&
+        replacementOutstanding.gt(money(creditCap))
+      ) {
         throw new OperationalApprovalRequiredError({
           result: "APPROVAL_REQUIRED",
           reason: `ذمة الفاتورة بعد التعديل ${replacementOutstanding.toFixed(2)} د.ع تتجاوز سقف البيع الآجل ${money(creditCap).toFixed(2)} د.ع`,
@@ -1002,20 +1168,20 @@ export async function correctSaleInTx(
 
     // حارس: الدفعة الإضافية لا تتجاوز الفرق المستحقّ (النقص) — الزائد لن يُردّ (createSaleInTx يقصر
     //    المدفوع بالإجمالي فيُبتَلع الفائض بلا استرداد). حصِّل الفرق فقط. (الرفض هنا يُرجِع الترحيل ذرّياً.)
-    if (input.additionalPayment) {
-      const addAmt = round2(money(input.additionalPayment.amount));
+    if (additionalLegs.length > 0) {
       const shortfall = round2(Decimal.max(new Decimal(0), newTotal.minus(carriedSum)),
       );
-      if (addAmt.gt(shortfall)) {
+      if (totalAddAmt.gt(shortfall)) {
         throw new TRPCError({
           code: "BAD_REQUEST",
-          message: `الدفعة الإضافية (${addAmt.toFixed(2)}) تتجاوز الفرق المستحقّ (${shortfall.toFixed(2)}) — حصِّل الفرق فقط.`,
+          message: `الدفعة الإضافية (${totalAddAmt.toFixed(2)}) تتجاوز الفرق المستحقّ (${shortfall.toFixed(2)}) — حصِّل الفرق فقط.`,
         });
       }
     }
 
-    if (input.additionalPayment && input.additionalPayment.method !== "CASH") {
-      const receipt = (
+    if (nonCashIndexed.length > 0) {
+      const carriedIdSet = new Set(carriedIds.map((id) => Number(id)));
+      const candidateReceipts = (
         await tx
           .select({
             id: receipts.id,
@@ -1028,49 +1194,57 @@ export async function correctSaleInTx(
             and(
               eq(receipts.invoiceId, newId),
               eq(receipts.direction, "IN"),
-              eq(receipts.paymentMethod, input.additionalPayment.method),
             ),
           )
-          .orderBy(desc(receipts.id))
-          .limit(1)
-      )[0];
-      if (
-        !receipt ||
-        !money(receipt.amount).eq(money(input.additionalPayment.amount)) ||
-        (receipt.referenceNumber?.trim() || null) !==
-          lockedAdditionalAttempt?.externalReference.trim()
-      ) {
-        throw new TRPCError({
-          code: "INTERNAL_SERVER_ERROR",
-          message:
-            "لم يُنشأ إيصال مطابق لمحاولة دفع فرق التصحيح — تراجع التصحيح بالكامل",
-        });
+          .orderBy(asc(receipts.id))
+      ).filter((r) => !carriedIdSet.has(Number(r.id)));
+      const consumedReceiptIds = new Set<number>();
+      for (const { leg, idx } of additionalLegs
+        .map((l, i) => ({ leg: l, idx: i }))
+        .filter((entry) => entry.leg.method !== "CASH")) {
+        const lockedAttempt = lockedAttemptByLegIndex.get(idx);
+        const receipt = candidateReceipts.find(
+          (r) =>
+            !consumedReceiptIds.has(Number(r.id)) &&
+            r.paymentMethod === leg.method &&
+            money(r.amount).eq(money(leg.amount)) &&
+            (r.referenceNumber?.trim() || null) ===
+              (lockedAttempt?.externalReference.trim() || null),
+        );
+        if (!receipt || !lockedAttempt) {
+          throw new TRPCError({
+            code: "INTERNAL_SERVER_ERROR",
+            message:
+              "لم يُنشأ إيصال مطابق لمحاولة دفع فرق التصحيح — تراجع التصحيح بالكامل",
+          });
+        }
+        consumedReceiptIds.add(Number(receipt.id));
+        await consumeConfirmedExternalPaymentAttemptTx(
+          tx,
+          {
+            branchId: Number(inv.branchId),
+            channel: "SALES_COLLECTION",
+            method: leg.method as Exclude<CorrectionPayMethod, "CASH">,
+            amount: leg.amount,
+            attemptId: leg.externalPaymentAttemptId,
+            deviceId: leg.externalPaymentDeviceId,
+          },
+          actor,
+          async (attempt) => {
+            if (Number(attempt.id) !== Number(lockedAttempt.id)) {
+              throw new TRPCError({
+                code: "CONFLICT",
+                message: "تغيّرت محاولة دفع فرق التصحيح",
+              });
+            }
+            return {
+              invoiceId: newId,
+              receiptId: Number(receipt.id),
+              value: undefined,
+            };
+          },
+        );
       }
-      await consumeConfirmedExternalPaymentAttemptTx(
-        tx,
-        {
-          branchId: Number(inv.branchId),
-          channel: "SALES_COLLECTION",
-          method: input.additionalPayment.method,
-          amount: input.additionalPayment.amount,
-          attemptId: input.additionalPayment.externalPaymentAttemptId,
-          deviceId: input.additionalPayment.externalPaymentDeviceId,
-        },
-        actor,
-        async (attempt) => {
-          if (Number(attempt.id) !== Number(lockedAdditionalAttempt?.id)) {
-            throw new TRPCError({
-              code: "CONFLICT",
-              message: "تغيّرت محاولة دفع فرق التصحيح",
-            });
-          }
-          return {
-            invoiceId: newId,
-            receiptId: Number(receipt.id),
-            value: undefined,
-          };
-        },
-      );
     }
 
     // `preCollected` يعيد ختم الإيصالات التاريخية بعد إنشاء الفاتورة؛ لذلك لا تكفي طريقة
@@ -1259,7 +1433,21 @@ export async function correctSaleInTx(
       });
     }
 
+    if (draftCharges.length > 0) {
+      for (const draftRow of draftCharges) {
+        await tx
+          .update(fulfillmentCharges)
+          .set({
+            invoiceId: newId,
+            ...(customerChanged ? { customerId: targetCustomerId } : {}),
+            version: draftRow.version + 1,
+          })
+          .where(eq(fulfillmentCharges.id, draftRow.id));
+      }
+    }
+
     const boundChargeReceiptIds: number[] = [];
+    let storeBoundPaidNet = money(0);
     if (originalCharges.length > 0) {
       for (const row of originalCharges) {
         await tx
@@ -1272,7 +1460,11 @@ export async function correctSaleInTx(
           .where(eq(fulfillmentCharges.id, row.id));
       }
       const chargePayRcpts = await tx
-        .select({ receiptId: fulfillmentChargePayments.receiptId })
+        .select({
+          receiptId: fulfillmentChargePayments.receiptId,
+          kind: fulfillmentChargePayments.kind,
+          amount: fulfillmentChargePayments.amount,
+        })
         .from(fulfillmentChargePayments)
         .where(
           inArray(
@@ -1280,73 +1472,220 @@ export async function correctSaleInTx(
             originalCharges.map((c) => c.id),
           ),
         );
+      let rawStoreColl = money(0);
+      let rawStoreRef = money(0);
       for (const r of chargePayRcpts) {
-        if (r.receiptId != null) boundChargeReceiptIds.push(Number(r.receiptId));
+        if (r.receiptId != null) {
+          boundChargeReceiptIds.push(Number(r.receiptId));
+          if (r.kind === "COLLECTION") rawStoreColl = rawStoreColl.plus(money(r.amount));
+          else if (r.kind === "REFUND") rawStoreRef = rawStoreRef.plus(money(r.amount));
+        }
       }
-      if (customerChanged && unpaidChargesTotal.gt(0)) {
-        if (originalCustomerId != null) {
+      storeBoundPaidNet = round2(Decimal.max(0, rawStoreColl.minus(rawStoreRef)));
+      if (customerChanged) {
+        if (originalCustomerId != null && unpaidChargesTotal.gt(0)) {
           await adjustCustomerBalance(
             tx,
             originalCustomerId,
             unpaidChargesTotal.neg(),
           );
         }
-        if (targetCustomerId != null) {
+        if (targetCustomerId != null && unpaidChargesTotal.gt(0)) {
           await adjustCustomerBalance(tx, targetCustomerId, unpaidChargesTotal);
         }
-        for (const [suffix, cid, targetInvId, signed, noteText] of [
-          [
-            "FROM",
-            originalCustomerId,
-            input.originalInvoiceId,
-            unpaidChargesTotal.neg(),
-            `نقل ذمة الأجور الإضافية من الفاتورة ${inv.invoiceNumber} بالتصحيح الموثق`,
-          ],
-          [
-            "TO",
-            targetCustomerId,
-            newId,
-            unpaidChargesTotal,
-            `قيد ذمة الأجور الإضافية على الفاتورة البديلة ${repost.invoiceNumber} بالتصحيح الموثق`,
-          ],
-        ] as const) {
+        const reclassChargeArTotal = round2(
+          unpaidChargesTotal.plus(storeBoundPaidNet),
+        );
+        if (reclassChargeArTotal.gt(0)) {
+          for (const [suffix, cid, targetInvId, signed, noteText] of [
+            [
+              "FROM",
+              originalCustomerId,
+              input.originalInvoiceId,
+              reclassChargeArTotal.neg(),
+              `نقل ذمة الأجور الإضافية من الفاتورة ${inv.invoiceNumber} بالتصحيح الموثق`,
+            ],
+            [
+              "TO",
+              targetCustomerId,
+              newId,
+              reclassChargeArTotal,
+              `قيد ذمة الأجور الإضافية على الفاتورة البديلة ${repost.invoiceNumber} بالتصحيح الموثق`,
+            ],
+          ] as const) {
+            await postEntry(tx, {
+              entryType: "ADJUST",
+              branchId: Number(inv.branchId),
+              invoiceId: targetInvId,
+              customerId: cid,
+              amount: signed,
+              createdBy: actor.userId,
+              dedupeKey: `CHARGE_CORRECTION_CUSTOMER_RECLASS:${input.originalInvoiceId}:${newId}:${suffix}`,
+              notes: noteText,
+              postingIntent: createPostingIntent(
+                "ADJUST_AR",
+                "ADJUST",
+                signedPostingLines("AR", "OPENING_EQUITY", signed),
+              ),
+            });
+          }
+        }
+        if (storeBoundPaidNet.gt(0)) {
+          const payFromSource = {
+            roleDebits: { AR: toDbMoney(storeBoundPaidNet) },
+            roleCredits: { CASH: toDbMoney(storeBoundPaidNet) },
+          };
           await postEntry(tx, {
-            entryType: "ADJUST",
+            entryType: "PAYMENT_OUT",
             branchId: Number(inv.branchId),
-            invoiceId: targetInvId,
-            customerId: cid,
-            amount: signed,
+            customerId: originalCustomerId,
+            amount: storeBoundPaidNet,
+            paymentMethod: "CASH",
             createdBy: actor.userId,
-            dedupeKey: `CHARGE_CORRECTION_CUSTOMER_RECLASS:${input.originalInvoiceId}:${newId}:${suffix}`,
-            notes: noteText,
+            dedupeKey: `CHARGE_CORRECTION_PAY_RECLASS:${input.originalInvoiceId}:${newId}:FROM`,
+            notes: `عكس نسبة قبض الأجور الإضافية من الفاتورة ${inv.invoiceNumber} لتغيّر العميل بالتصحيح`,
             postingIntent: createPostingIntent(
-              "ADJUST_AR",
-              "ADJUST",
-              signedPostingLines("AR", "OPENING_EQUITY", signed),
+              "PAYMENT_OUT_CUSTOMER_REFUND",
+              "PAYMENT_OUT",
+              [debitLine("AR", storeBoundPaidNet), creditLine("CASH", storeBoundPaidNet)],
+              payFromSource,
             ),
+            postingSourceComponents: payFromSource,
+          });
+          const payToSource = {
+            roleDebits: { CASH: toDbMoney(storeBoundPaidNet) },
+            roleCredits: { AR: toDbMoney(storeBoundPaidNet) },
+          };
+          await postEntry(tx, {
+            entryType: "PAYMENT_IN",
+            branchId: Number(inv.branchId),
+            customerId: targetCustomerId,
+            amount: storeBoundPaidNet,
+            paymentMethod: "CASH",
+            createdBy: actor.userId,
+            dedupeKey: `CHARGE_CORRECTION_PAY_RECLASS:${input.originalInvoiceId}:${newId}:TO`,
+            notes: `إثبات نسبة قبض الأجور الإضافية على الفاتورة البديلة ${repost.invoiceNumber} لتغيّر العميل بالتصحيح`,
+            postingIntent: createPostingIntent(
+              "PAYMENT_IN_CUSTOMER",
+              "PAYMENT_IN",
+              [debitLine("CASH", storeBoundPaidNet), creditLine("AR", storeBoundPaidNet)],
+              payToSource,
+            ),
+            postingSourceComponents: payToSource,
           });
         }
       }
     }
-    const allChargeReceiptIds = Array.from(
-      new Set([...boundChargeReceiptIds, ...unboundChargeReceiptIds]),
+    const uniqueBoundReceiptIds = Array.from(new Set(boundChargeReceiptIds));
+    const boundIdSet = new Set(uniqueBoundReceiptIds);
+    const pureUnboundReceiptIds = unboundChargeReceiptIds.filter(
+      (id) => !boundIdSet.has(id),
     );
-    if (allChargeReceiptIds.length > 0) {
+    if (
+      customerChanged &&
+      unboundChargeReceiptIds.some((id) => boundIdSet.has(id))
+    ) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذّر تغيير عميل الفاتورة",
+          why: "أحد إيصالات الأجور الإضافية يجمع أجراً مرتبطاً بالفاتورة مع مطالبة مستقلة للعميل الأصلي",
+          doThis: "عالج المطالبة المستقلة أولاً أو ألغِ الفاتورة وأعد إصدارها؛ لم يتغير المال أو المخزون",
+        }),
+      });
+    }
+    if (uniqueBoundReceiptIds.length > 0) {
       await tx
         .update(receipts)
-        .set({ invoiceId: newId })
+        .set({
+          invoiceId: newId,
+          ...(customerChanged
+            ? {
+                partyType:
+                  targetCustomerId != null ? ("CUSTOMER" as const) : ("OTHER" as const),
+                partyId: targetCustomerId,
+              }
+            : {}),
+        })
         .where(
           and(
-            inArray(receipts.id, allChargeReceiptIds),
+            inArray(receipts.id, uniqueBoundReceiptIds),
+            eq(receipts.invoiceId, input.originalInvoiceId),
+          ),
+        );
+    }
+    if (pureUnboundReceiptIds.length > 0) {
+      await tx
+        .update(receipts)
+        .set({ invoiceId: customerChanged ? null : newId })
+        .where(
+          and(
+            inArray(receipts.id, pureUnboundReceiptIds),
             eq(receipts.invoiceId, input.originalInvoiceId),
           ),
         );
     }
 
+    if (input.extraCharges?.length) {
+      await createCheckoutServicesInTx(
+        tx,
+        {
+          branchId: Number(inv.branchId),
+          customerId: targetCustomerId,
+          invoiceId: newId,
+          immediateGuest: false,
+          clientRequestId: `${input.clientRequestId ?? `correct-${input.originalInvoiceId}`}:xchg-svc`,
+          services: input.extraCharges,
+        },
+        actor,
+      );
+    }
+
     if (deliveryAmendment) {
+      if (
+        !["DELIVERED", "PARTIAL", "RETURNED", "CANCELLED"].includes(
+          deliveryAmendment.cn.status,
+        ) &&
+        deliveryAmendment.cn.feeCollection !== "COUNTER"
+      ) {
+        const [newDeliveryRow] = await tx
+          .select({ deliveryFree: invoices.deliveryFree })
+          .from(invoices)
+          .where(eq(invoices.id, newId))
+          .limit(1);
+        if (
+          !newDeliveryRow?.deliveryFree &&
+          inv.deliveryFree &&
+          deliveryAmendment.cn.feeCollection === "SHOP"
+        ) {
+          await reverseAutoOffsetShopDeliveryFeeTx(tx, {
+            consignmentId: Number(deliveryAmendment.cn.id),
+            actor,
+            operationKey: `correct-unfree-${newId}`,
+            reason: `سقوط التوصيل المجاني بالتصحيح ${repost.invoiceNumber}`,
+          });
+          await tx
+            .update(deliveryConsignments)
+            .set({ feeCollection: "COURIER", feeSettledAt: null })
+            .where(eq(deliveryConsignments.id, Number(deliveryAmendment.cn.id)));
+          deliveryAmendment.cn.feeCollection = "COURIER";
+        } else if (
+          newDeliveryRow?.deliveryFree &&
+          deliveryAmendment.cn.feeCollection === "COURIER" &&
+          !deliveryAmendment.cn.feeSettledAt
+        ) {
+          await tx
+            .update(deliveryConsignments)
+            .set({ feeCollection: "SHOP" })
+            .where(eq(deliveryConsignments.id, Number(deliveryAmendment.cn.id)));
+          deliveryAmendment.cn.feeCollection = "SHOP";
+        }
+      }
       await rebindCorrectedInvoiceDeliveryTx(tx, deliveryAmendment, newId, actor,
         input.clientRequestId ?? `correct-${input.originalInvoiceId}`, retainedRefundIds);
     }
+
+    await syncInvoiceSadaqahInTx(tx, newId, actor.userId);
 
     if (allocatedAmount.gt(0) && targetCustomerId != null) {
       await autoSettleCustomerAccountTx(tx, targetCustomerId, actor);

@@ -74,6 +74,7 @@ import { assertInvoiceCancellationDeliverySafeTx } from "./invoiceCancellationGu
 import type { Tx } from "../../db";
 import { assertLockedInvoiceControlSnapshotTx, type InvoiceControlSnapshot } from "./controlSnapshot";
 import { cancelInvoiceDeliveryTx, invoiceDeliveryAmendmentTx } from "../delivery/invoiceAmendment";
+import { reverseAutoOffsetShopDeliveryFeeTx } from "../delivery/shopFeeAutoOffset";
 import { adjustCustomerBalance } from "../ledgerService";
 import { releaseHistoricalCreditOnInvoiceCancelTx } from "../customerReceiptSettlement";
 import {
@@ -968,6 +969,16 @@ export async function cancelSaleInTx(
     if (deliveryAmendment) {
       const reversedCustody = await cancelInvoiceDeliveryTx(tx, deliveryAmendment, actor,
         input.clientRequestId ?? `cancel-${input.invoiceId}`, reasonNote ?? "إلغاء الفاتورة");
+      await reverseAutoOffsetShopDeliveryFeeTx(tx, {
+        consignmentId: Number(deliveryAmendment.cn.id),
+        actor: {
+          userId: actor.userId,
+          branchId: actor.branchId ?? null,
+          role: actor.role,
+        },
+        operationKey: `INVOICE_CANCEL:${input.clientRequestId ?? `cancel-${input.invoiceId}`}`,
+        reason: reasonNote ?? "إلغاء الفاتورة",
+      });
       // Courier credit had already settled this customer; reversing custody is
       // not a drawer refund. Restore only that credit before invoice reversal.
       if (inv.customerId != null && reversedCustody.gt(0)) {
@@ -1354,6 +1365,34 @@ export async function cancelSaleInTx(
           actor,
         );
       }
+    }
+    const lockedDraftCharges = await tx
+      .select({ id: fulfillmentCharges.id })
+      .from(fulfillmentCharges)
+      .where(
+        and(
+          eq(fulfillmentCharges.invoiceId, input.invoiceId),
+          eq(fulfillmentCharges.status, "DRAFT"),
+        ),
+      )
+      .orderBy(asc(fulfillmentCharges.id))
+      .for("update");
+    if (lockedDraftCharges.length > 0) {
+      await tx
+        .update(fulfillmentCharges)
+        .set({
+          status: "CANCELLED",
+          cancelledBy: actor.userId,
+          cancelledAt: new Date(),
+          reason: reasonNote ?? `إلغاء فاتورة ${inv.invoiceNumber}`,
+          version: sql`${fulfillmentCharges.version} + 1`,
+        })
+        .where(
+          inArray(
+            fulfillmentCharges.id,
+            lockedDraftCharges.map((c) => c.id),
+          ),
+        );
     }
     const refundAmount = money(summary.refundAmount).plus(extraRefundedAmount).toFixed(2);
     const pendingRefundAmount = summary.pendingRefundAmount;

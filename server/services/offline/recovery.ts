@@ -599,6 +599,8 @@ export async function postRecoveryItem(
           },
           priceOverrideApproved: allowPriceOverride,
           priceApprovedBy: allowPriceOverride ? actor.userId : null,
+          offlineRecoveryAuthorized:
+            actor.role === "manager" || actor.role === "admin",
         },
         actor,
         OFFLINE_PRINT_REPLAY_CAPABILITY,
@@ -608,6 +610,8 @@ export async function postRecoveryItem(
       const recPayload = payload as unknown as ReplayOfflineReceptionInput & {
         payment?: { amount?: string };
         payments?: Array<{ amount?: string }>;
+        cashRoundIQD?: boolean;
+        cashRoundingOverride?: "SALE" | "PRINT" | null;
         legacyMissingProof?: boolean;
         quarantineClassification?: string | null;
         cryptoProofVerifiedAtQuarantine?: boolean;
@@ -622,6 +626,13 @@ export async function postRecoveryItem(
         (Array.isArray(recPayload.payments) && recPayload.payments.length > 0
           ? toDbMoney(recPayload.payments.reduce((acc, leg) => acc.plus(money(leg?.amount ?? 0)), money(0)))
           : "0");
+      const recCashRoundIQD = Boolean(
+        recPayload.cashRoundIQD ??
+          (recPayload.regularSale as { cashRoundIQD?: boolean } | null)
+            ?.cashRoundIQD ??
+          (recPayload.printSale as { cashRoundIQD?: boolean } | null)
+            ?.cashRoundIQD,
+      );
       const recRes = await checkoutReceptionInTx(
         tx,
         {
@@ -632,6 +643,8 @@ export async function postRecoveryItem(
           contactPhone: recPayload.contactPhone ?? null,
           paymentMethod: "CASH",
           paidAmount: recPaid,
+          cashRoundIQD: recCashRoundIQD,
+          cashRoundingOverride: recPayload.cashRoundingOverride ?? null,
           clientRequestId: recPayload.clientRequestId,
           priceTier: recPayload.priceTier ?? null,
           couponCode: null,
@@ -640,6 +653,8 @@ export async function postRecoveryItem(
           workOrders: [],
           priceOverrideApproved: allowPriceOverride,
           priceApprovedBy: allowPriceOverride ? actor.userId : null,
+          offlineRecoveryAuthorized:
+            actor.role === "manager" || actor.role === "admin",
           offlineCapture: {
             capturedAt: new Date(recPayload.capturedAt),
             offlineReceiptNumber: recPayload.offlineReceiptNumber,
@@ -659,19 +674,23 @@ export async function postRecoveryItem(
           cryptoProofVerifiedAtQuarantine?: boolean;
         },
       );
-      const saleInput = offlineSaleInput(
-        {
-          ...payload,
-          branchId: Number(item.branchId),
-          shiftId: targetShiftId,
-          priceOverrideApproved: allowPriceOverride,
-          priceApprovedBy: allowPriceOverride ? actor.userId : null,
-        },
-        {
-          skipCaptureWindow: true,
-          attributeToUserId: item.submittedByUserId ?? actor.userId,
-        },
-      );
+      const saleInput = {
+        ...offlineSaleInput(
+          {
+            ...payload,
+            branchId: Number(item.branchId),
+            shiftId: targetShiftId,
+            priceOverrideApproved: allowPriceOverride,
+            priceApprovedBy: allowPriceOverride ? actor.userId : null,
+          },
+          {
+            skipCaptureWindow: true,
+            attributeToUserId: item.submittedByUserId ?? actor.userId,
+          },
+        ),
+        offlineRecoveryAuthorized:
+          actor.role === "manager" || actor.role === "admin",
+      };
       const result = await createSaleInTx(tx, saleInput, actor);
       invoiceId = result.invoiceId;
       priceOverride = !!result.priceOverride;

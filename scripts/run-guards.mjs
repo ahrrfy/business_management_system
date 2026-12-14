@@ -89,6 +89,10 @@ export const BUILTIN_SECURITY_GUARDS = new Map([
     "architecture:router-tx-boundary",
     "node scripts/check-router-tx-boundary.mjs --selftest && node scripts/check-router-tx-boundary.mjs",
   ],
+  [
+    "sales:cash-print-invariants",
+    "node scripts/check-sales-cash-print-invariants.mjs --selftest && node scripts/check-sales-cash-print-invariants.mjs",
+  ],
 ]);
 
 /** الحرّاس الأثقل حسابياً تبدأ في مقدّمة الطابور لتفادي ذيل الانتظار (LPT Scheduling). */

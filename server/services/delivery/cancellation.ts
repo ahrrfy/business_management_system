@@ -1,10 +1,18 @@
+import Decimal from "decimal.js";
 import { TRPCError } from "@trpc/server";
 import { assertAftercareAssignmentCancellationTx } from "../fulfillment/aftercareDelivery";
 import { appErrorMessage } from "@shared/errors";
 import { assertOperationAuthorityTx, hasServiceOperationAuthority } from "../authorization/operationAuthority";
 import { assertNotReturnDeclared } from "./declaredReturn";
-import { eq, sql } from "drizzle-orm";
-import { deliveryConsignments, deliveryParties, onlineOrders } from "../../../drizzle/schema";
+import { and, eq, inArray, or, sql } from "drizzle-orm";
+import {
+  deliveryConsignments,
+  deliveryParties,
+  invoices,
+  onlineOrders,
+  receipts,
+  workOrders,
+} from "../../../drizzle/schema";
 import {
   checkIdempotency,
   idempotencyHash,
@@ -12,13 +20,37 @@ import {
 } from "../idempotency";
 import { money, round2, toDbMoney } from "../money";
 import { withTx } from "../tx";
+import {
+  adjustCustomerBalance,
+  computeInvoiceStatus,
+  postEntry,
+} from "../ledgerService";
+import {
+  createPostingIntent,
+  creditLine,
+  debitLine,
+} from "../accounting/postingEngine";
+import { extractInsertId } from "../../lib/insertId";
+import { shiftIdForCashTx } from "../shiftService";
+import {
+  assertCashOutAvailable,
+  assertTreasuryOutException,
+  lockCashSourceForUpdate,
+  MATERIALIZED_RECEIPT_STATUSES,
+} from "../cash/cashAvailability";
+import { deliveryFeeHeldPayoutIntent, paymentAccountRole } from "./posting";
 import { appendDeliveryEvent, appendDeliveryLedgerEntry, assertConsignmentStatusTransition } from "./lifecycle";
 import type { DeliveryTxActor } from "./types";
 import type { Tx } from "../../db";
 import { assertStandaloneConsignmentTx } from "./shipments";
+import { assertNoActiveInstallmentPlanAfterInvoiceLockTx } from "../installment/guards";
 import { physicalHandoverConsignmentIdsTx } from "./handoverEvidence";
 import { reverseAutoOffsetShopDeliveryFeeTx } from "./shopFeeAutoOffset";
 import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
+
+export type HeldFeeDisposition =
+  | "APPLY_TO_INVOICE_OR_CREDIT"
+  | "KEEP_FOR_REDISPATCH";
 
 export interface CancelDeliveryAssignmentInput {
   consignmentId: number;
@@ -26,6 +58,10 @@ export interface CancelDeliveryAssignmentInput {
   clientRequestId: string;
   /** شهادة تشغيلية صريحة أن كامل الشحنة عاد إلى عهدة المكتبة فعلياً. */
   physicalHeldConfirmed?: boolean;
+  /** TR-01: مصير أمانة أجرة التوصيل المقبوضة مسبقاً عند إلغاء الإسناد (التحول لاستلام حضوري مقابل الإبقاء لإعادة الإسناد). */
+  heldFeeDisposition?: HeldFeeDisposition | null;
+  /** اختصار تشغيلي للتحول إلى استلام حضوري من المحل (يُفعّل APPLY_TO_INVOICE_OR_CREDIT افتراضياً). */
+  switchToWalkIn?: boolean;
 }
 
 /**
@@ -86,10 +122,18 @@ export async function cancelDeliveryAssignmentInTx(
     const legacyAllowed = actor.role === "manager" || actor.role === "admin" || actor.role === "cashier";
     if (options.assertAuthority !== false)
       await assertOperationAuthorityTx(tx, actor, "delivery.cancelAssignment", legacyAllowed, actor.operationAuthority);
+    const effectiveHeldFeeDisposition: HeldFeeDisposition =
+      input.heldFeeDisposition ??
+      (input.switchToWalkIn === true
+        ? "APPLY_TO_INVOICE_OR_CREDIT"
+        : "KEEP_FOR_REDISPATCH");
     const payloadHash = idempotencyHash({
       consignmentId: Number(input.consignmentId),
       reason,
       physicalHeldConfirmed: input.physicalHeldConfirmed === true,
+      ...(effectiveHeldFeeDisposition !== "KEEP_FOR_REDISPATCH"
+        ? { heldFeeDisposition: effectiveHeldFeeDisposition }
+        : {}),
     });
     // افحص الفرع قبل إعادة نتيجة idempotent كي لا تتحول إعادة التشغيل إلى قناة IDOR.
     const scopedBranch =
@@ -102,7 +146,13 @@ export async function cancelDeliveryAssignmentInTx(
     }
     const owned = (
       await tx
-        .select({ branchId: deliveryConsignments.branchId, partyId: deliveryConsignments.partyId })
+        .select({
+          branchId: deliveryConsignments.branchId,
+          partyId: deliveryConsignments.partyId,
+          invoiceId: deliveryConsignments.invoiceId,
+          workOrderId: deliveryConsignments.workOrderId,
+          feeSettledAt: deliveryConsignments.feeSettledAt,
+        })
         .from(deliveryConsignments)
         .where(eq(deliveryConsignments.id, input.consignmentId))
         .limit(1)
@@ -116,6 +166,53 @@ export async function cancelDeliveryAssignmentInTx(
         code: "FORBIDDEN",
         message: "الإرسالية تخصّ فرعاً آخر",
       });
+    }
+
+    let prelockedCashForHeldFee: {
+      shiftId: number | null;
+      cashBucket: "DRAWER" | "TREASURY";
+    } | null = null;
+    if (
+      owned &&
+      effectiveHeldFeeDisposition === "APPLY_TO_INVOICE_OR_CREDIT" &&
+      owned.invoiceId != null &&
+      owned.feeSettledAt == null
+    ) {
+      const previewFeeRefs = [
+        `DLV-FEE-INV-${owned.invoiceId}`,
+        ...(owned.workOrderId != null ? [`DLV-FEE-WO-${owned.workOrderId}`] : []),
+      ];
+      const cashHeldPreview = await tx
+        .select({ id: receipts.id })
+        .from(receipts)
+        .where(
+          and(
+            inArray(receipts.referenceNumber, previewFeeRefs),
+            eq(receipts.paymentMethod, "CASH"),
+            eq(receipts.direction, "IN"),
+            eq(receipts.status, "COMPLETED"),
+          ),
+        )
+        .limit(1);
+      if (cashHeldPreview.length > 0) {
+        const src = await shiftIdForCashTx(
+          tx,
+          {
+            userId: actor.userId,
+            branchId: actor.branchId ?? Number(owned.branchId),
+            role: actor.role,
+          },
+          Number(owned.branchId),
+          "تسوية أمانة أجرة توصيل عند التحول لاستلام حضوري",
+          "RECEPTION",
+        );
+        await lockCashSourceForUpdate(tx, {
+          branchId: Number(owned.branchId),
+          cashBucket: src.cashBucket,
+          shiftId: src.shiftId,
+        });
+        prelockedCashForHeldFee = src;
+      }
     }
 
     if (owned) {
@@ -308,6 +405,293 @@ export async function cancelDeliveryAssignmentInTx(
           .where(eq(onlineOrders.invoiceId, Number(cn.invoiceId)));
       }
 
+    let heldFeeReleasedAmount = money(0);
+    let heldFeeAppliedToInvoice = money(0);
+    let heldFeeCreditedToCustomer = money(0);
+    if (
+      effectiveHeldFeeDisposition === "APPLY_TO_INVOICE_OR_CREDIT" &&
+      cn.invoiceId != null &&
+      cn.feeSettledAt == null
+    ) {
+      const linkedWoRows = await tx
+        .select({ id: workOrders.id })
+        .from(workOrders)
+        .where(eq(workOrders.invoiceId, Number(cn.invoiceId)))
+        .for("share");
+      const woIds = Array.from(
+        new Set([
+          ...(cn.workOrderId != null ? [Number(cn.workOrderId)] : []),
+          ...linkedWoRows.map((w) => Number(w.id)),
+        ]),
+      );
+      const feeRefs = [
+        `DLV-FEE-INV-${cn.invoiceId}`,
+        ...woIds.map((id) => `DLV-FEE-WO-${id}`),
+      ];
+      const feeRows = await tx
+        .select()
+        .from(receipts)
+        .where(
+          and(
+            inArray(receipts.referenceNumber, feeRefs),
+            inArray(receipts.status, [...MATERIALIZED_RECEIPT_STATUSES]),
+            eq(receipts.approvalStatus, "APPROVED"),
+            or(
+              eq(receipts.invoiceId, Number(cn.invoiceId)),
+              ...(woIds.length ? [inArray(receipts.workOrderId, woIds)] : []),
+            ),
+          ),
+        )
+        .for("update");
+      const heldNet = round2(
+        feeRows.reduce(
+          (sum, r) =>
+            r.direction === "IN"
+              ? sum.plus(money(r.amount))
+              : sum.minus(money(r.amount)),
+          money(0),
+        ),
+      );
+      if (heldNet.gt(0)) {
+        const [inv] = await tx
+          .select()
+          .from(invoices)
+          .where(eq(invoices.id, Number(cn.invoiceId)))
+          .for("update")
+          .limit(1);
+        const srcRec = feeRows.find(
+          (r) => r.direction === "IN" && r.status === "COMPLETED",
+        );
+        if (inv && srcRec) {
+          const method = srcRec.paymentMethod === "CASH" ? "CASH" : "CARD";
+          if (method === "CASH" && !prelockedCashForHeldFee) {
+            const src = await shiftIdForCashTx(
+              tx,
+              {
+                userId: actor.userId,
+                branchId: actor.branchId ?? Number(cn.branchId),
+                role: actor.role,
+              },
+              Number(cn.branchId),
+              "تسوية أمانة أجرة توصيل عند التحول لاستلام حضوري",
+              "RECEPTION",
+            );
+            await lockCashSourceForUpdate(tx, {
+              branchId: Number(cn.branchId),
+              cashBucket: src.cashBucket,
+              shiftId: src.shiftId,
+            });
+            prelockedCashForHeldFee = src;
+          }
+          const bucket =
+            method === "CASH"
+              ? (prelockedCashForHeldFee?.cashBucket ?? "DRAWER")
+              : null;
+          const shiftId =
+            method === "CASH"
+              ? (prelockedCashForHeldFee?.shiftId ?? null)
+              : null;
+          const inAssetRole = paymentAccountRole(method, bucket, "IN");
+          const invRemaining = round2(
+            Decimal.max(
+              0,
+              money(inv.total)
+                .minus(money(inv.returnedTotal ?? "0"))
+                .minus(money(inv.paidAmount ?? "0")),
+            ),
+          );
+          const appliedToInv = Decimal.min(heldNet, invRemaining);
+          const excessCredit = round2(heldNet.minus(appliedToInv));
+
+          if (appliedToInv.gt(0)) {
+            await assertNoActiveInstallmentPlanAfterInvoiceLockTx(tx, {
+              invoiceId: Number(inv.id),
+              operationLabel: "تحويل أمانة أجرة التوصيل لسداد الفاتورة",
+            });
+          }
+          if (excessCredit.gt(0) && inv.customerId == null) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: appErrorMessage({
+                what: "لا يمكن قيد فائض أمانة التوصيل رصيداً دائناً لزبون عابر",
+                why: `الفاتورة #${inv.invoiceNumber} غير مرتبطة بحساب عميل مسجّل، ويتبقى فائض أجرة توصيل مقداره ${toDbMoney(excessCredit)} د.ع بعد تغطية الفاتورة`,
+                doThis:
+                  "اختر «ردّ أجرة التوصيل للعميل» لإرجاع المبلغ للزبون، أو اربط الفاتورة بحساب عميل مسجّل أولاً",
+              }),
+            });
+          }
+
+          if (appliedToInv.gt(0)) {
+            const rApplyIn = await tx.insert(receipts).values({
+              branchId: Number(cn.branchId),
+              shiftId,
+              invoiceId: Number(inv.id),
+              direction: "IN",
+              amount: toDbMoney(appliedToInv),
+              paymentMethod: method,
+              cashBucket: bucket,
+              status: "COMPLETED",
+              approvalStatus: "APPROVED",
+              partyType: inv.customerId != null ? "CUSTOMER" : "OTHER",
+              ...(inv.customerId != null
+                ? { partyId: Number(inv.customerId) }
+                : {}),
+              referenceNumber: `WALKIN-FEE-APPLY-${cn.id}`,
+              description: `تحويل أمانة أجرة توصيل لسداد الفاتورة #${inv.invoiceNumber} بعد استلام حضوري`,
+              createdBy: actor.userId,
+            });
+            const applySrc = {
+              roleDebits: { [inAssetRole]: appliedToInv },
+              roleCredits: { AR: appliedToInv },
+            };
+            await postEntry(tx, {
+              entryType: "PAYMENT_IN",
+              dedupeKey: `PAYMENT_IN:WALKIN_FEE_APPLY:${cn.id}:${input.clientRequestId}`,
+              branchId: Number(cn.branchId),
+              invoiceId: Number(inv.id),
+              receiptId: extractInsertId(rApplyIn),
+              customerId:
+                inv.customerId != null ? Number(inv.customerId) : null,
+              amount: appliedToInv,
+              notes: `خصم أمانة أجرة التوصيل من متبقي الفاتورة ${inv.invoiceNumber}`,
+              postingIntent: createPostingIntent(
+                "PAYMENT_IN_CUSTOMER",
+                "PAYMENT_IN",
+                [
+                  debitLine(inAssetRole, appliedToInv),
+                  creditLine("AR", appliedToInv),
+                ],
+                applySrc,
+              ),
+              postingSourceComponents: applySrc,
+            });
+            const nextPaid = round2(
+              money(inv.paidAmount ?? "0").plus(appliedToInv),
+            );
+            await tx
+              .update(invoices)
+              .set({
+                paidAmount: toDbMoney(nextPaid),
+                status: computeInvoiceStatus(
+                  String(inv.total),
+                  toDbMoney(nextPaid),
+                  String(inv.returnedTotal ?? "0"),
+                ),
+                paymentDate: cancelledAt,
+              })
+              .where(eq(invoices.id, Number(inv.id)));
+          }
+
+          if (excessCredit.gt(0)) {
+            const rCreditIn = await tx.insert(receipts).values({
+              branchId: Number(cn.branchId),
+              shiftId,
+              invoiceId: null,
+              direction: "IN",
+              amount: toDbMoney(excessCredit),
+              paymentMethod: method,
+              cashBucket: bucket,
+              status: "COMPLETED",
+              approvalStatus: "APPROVED",
+              partyType: inv.customerId != null ? "CUSTOMER" : "OTHER",
+              ...(inv.customerId != null
+                ? { partyId: Number(inv.customerId) }
+                : {}),
+              referenceNumber: `WALKIN-FEE-CREDIT-${cn.id}`,
+              description: `قيد أمانة أجرة التوصيل رصيداً دائناً للعميل بعد استلام حضوري (${inv.invoiceNumber})`,
+              createdBy: actor.userId,
+            });
+            const creditSrc = {
+              roleDebits: { [inAssetRole]: excessCredit },
+              roleCredits: { AR: excessCredit },
+            };
+            await postEntry(tx, {
+              entryType: "PAYMENT_IN",
+              dedupeKey: `PAYMENT_IN:WALKIN_FEE_CREDIT:${cn.id}:${input.clientRequestId}`,
+              branchId: Number(cn.branchId),
+              receiptId: extractInsertId(rCreditIn),
+              customerId:
+                inv.customerId != null ? Number(inv.customerId) : null,
+              amount: excessCredit,
+              notes: `رصيد دائن للعميل من أمانة أجرة توصيل ملغاة (${cn.consignmentNumber})`,
+              postingIntent: createPostingIntent(
+                "PAYMENT_IN_CUSTOMER",
+                "PAYMENT_IN",
+                [
+                  debitLine(inAssetRole, excessCredit),
+                  creditLine("AR", excessCredit),
+                ],
+                creditSrc,
+              ),
+              postingSourceComponents: creditSrc,
+            });
+          }
+
+          if (inv.customerId != null && heldNet.gt(0)) {
+            await adjustCustomerBalance(
+              tx,
+              Number(inv.customerId),
+              heldNet.neg(),
+            );
+          }
+
+          if (method === "CASH" && bucket != null) {
+            if (bucket === "TREASURY")
+              assertTreasuryOutException("DELIVERY_REMITTANCE_CLEARING");
+            await assertCashOutAvailable(tx, {
+              branchId: Number(cn.branchId),
+              cashBucket: bucket,
+              shiftId,
+              amount: heldNet,
+              operation: "تبرئة أمانة أجرة توصيل عند الاستلام الحضوري",
+            });
+          }
+          const outAssetRole = paymentAccountRole(method, bucket, "OUT");
+          const rHeldOut = await tx.insert(receipts).values({
+            branchId: Number(cn.branchId),
+            shiftId,
+            invoiceId: Number(inv.id),
+            ...(srcRec.workOrderId != null
+              ? { workOrderId: Number(srcRec.workOrderId) }
+              : {}),
+            direction: "OUT",
+            amount: toDbMoney(heldNet),
+            paymentMethod: method,
+            cashBucket: bucket,
+            status: "COMPLETED",
+            approvalStatus: "APPROVED",
+            partyType: "OTHER",
+            referenceNumber:
+              srcRec.referenceNumber ?? `DLV-FEE-INV-${inv.id}`,
+            description: `تبرئة أمانة أجرة توصيل (${cn.consignmentNumber}) وتحويلها لحساب الفاتورة/العميل`,
+            createdBy: actor.userId,
+          });
+          await postEntry(tx, {
+            entryType: "DELIVERY_FEE_HELD",
+            postingIntent: deliveryFeeHeldPayoutIntent(
+              heldNet.neg(),
+              bucket,
+              method,
+            ),
+            postingSourceComponents: {
+              roleDebits: { COURIER_PAYABLE: heldNet },
+              roleCredits: { [outAssetRole]: heldNet },
+            },
+            dedupeKey: `DELIVERY_FEE_HELD_WALKIN_RELEASE:${cn.id}:${input.clientRequestId}`,
+            branchId: Number(cn.branchId),
+            invoiceId: Number(inv.id),
+            receiptId: extractInsertId(rHeldOut),
+            amount: heldNet.neg(),
+            notes: `تحرير أمانة أجرة التوصيل عند التحول لاستلام حضوري ${cn.consignmentNumber}`,
+          });
+
+          heldFeeReleasedAmount = heldNet;
+          heldFeeAppliedToInvoice = appliedToInv;
+          heldFeeCreditedToCustomer = excessCredit;
+        }
+      }
+    }
+
     await appendDeliveryEvent(tx, {
       eventKey: `CN:${cn.id}:ASSIGNMENT_CANCELLED:${input.clientRequestId}`,
       consignmentId: Number(cn.id),
@@ -324,6 +708,14 @@ export async function cancelDeliveryAssignmentInTx(
           cn.assignedUserId == null ? null : Number(cn.assignedUserId),
         releasedCod: remaining.toFixed(2),
         physicalHeldConfirmed: true,
+        heldFeeDisposition: effectiveHeldFeeDisposition,
+        ...(heldFeeReleasedAmount.gt(0)
+          ? {
+              heldFeeReleasedAmount: toDbMoney(heldFeeReleasedAmount),
+              heldFeeAppliedToInvoice: toDbMoney(heldFeeAppliedToInvoice),
+              heldFeeCreditedToCustomer: toDbMoney(heldFeeCreditedToCustomer),
+            }
+          : {}),
       },
     });
 
@@ -338,5 +730,12 @@ export async function cancelDeliveryAssignmentInTx(
       Number(cn.id),
       payloadHash,
     );
-    return { consignmentId: Number(cn.id), idempotentReplay: false as const };
+    return {
+      consignmentId: Number(cn.id),
+      heldFeeDisposition: effectiveHeldFeeDisposition,
+      heldFeeReleasedAmount: toDbMoney(heldFeeReleasedAmount),
+      heldFeeAppliedToInvoice: toDbMoney(heldFeeAppliedToInvoice),
+      heldFeeCreditedToCustomer: toDbMoney(heldFeeCreditedToCustomer),
+      idempotentReplay: false as const,
+    };
 }

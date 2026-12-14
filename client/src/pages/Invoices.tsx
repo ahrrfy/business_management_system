@@ -1296,6 +1296,8 @@ export default function Invoices() {
           totalAmount={payTarget.total}
           paidAmount={payTarget.paidAmount}
           branchId={Number(payTarget.branchId)}
+          consignmentStatus={payTarget.consignmentStatus ?? null}
+          consignmentParcelStatus={payTarget.consignmentParcelStatus ?? null}
           onSuccess={() => {
             void utils.sales.list.invalidate();
             void utils.sales.listSummary.invalidate();

@@ -44,6 +44,7 @@ export interface BarcodeDispatchInput {
   clientRequestId?: string | null;
   partialDispatchConfirmed?: boolean;
   deliveryAddress?: string | null;
+  governorate?: string | null;
   notes?: string | null;
   recipientName?: string | null;
   recipientPhone?: string | null;
@@ -527,6 +528,7 @@ export async function dispatchByBarcode(
         recipientName: input.recipientName ?? workOrder.customerName ?? undefined,
         recipientPhone: input.recipientPhone ?? workOrder.deliveryPhone ?? workOrder.customerPhone ?? undefined,
         deliveryAddress: input.deliveryAddress ?? workOrder.deliveryAddress ?? undefined,
+        governorate: input.governorate ?? undefined,
         notes: input.notes ?? undefined,
         assignedUserId: input.assignedUserId,
         clientRequestId: input.clientRequestId,
@@ -697,6 +699,7 @@ export async function dispatchByBarcode(
         recipientName: input.recipientName ?? invoice.contactName ?? undefined,
         recipientPhone: input.recipientPhone ?? invoice.contactPhone ?? undefined,
         deliveryAddress: input.deliveryAddress ?? invoice.customerAddress ?? undefined,
+        governorate: input.governorate ?? undefined,
         notes: input.notes ?? invoice.invoiceNotes ?? undefined,
         assignedUserId: input.assignedUserId,
         clientRequestId: input.clientRequestId,

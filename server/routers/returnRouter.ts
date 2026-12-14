@@ -224,6 +224,7 @@ export const returnRouter = router({
             .optional(),
           resolution: walkInResolution.optional(),
           restock: z.boolean().optional(),
+          deductDeliveryFee: z.boolean().optional(),
           reason: z.string().trim().min(3).max(500).optional(),
           clientRequestId: z.string().min(1).max(80).optional(),
           directExecution: z.boolean().optional(),
@@ -571,6 +572,7 @@ export const returnRouter = router({
           .optional(),
         resolution: walkInResolution.optional(),
         restock: z.boolean().optional(),
+        deductDeliveryFee: z.boolean().optional(),
         clientRequestId: z.string().min(1).max(80).optional(),
       }),
     )
@@ -623,6 +625,7 @@ export const returnRouter = router({
               refund: input.refund,
               resolution: input.resolution,
               restock: input.restock,
+              ...(input.deductDeliveryFee ? { deductDeliveryFee: true } : {}),
               clientRequestId:
                 input.clientRequestId ?? `retreq-${input.requestId}`,
             },

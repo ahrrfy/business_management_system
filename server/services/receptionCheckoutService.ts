@@ -32,7 +32,10 @@ import { userNameSnapshot } from "./userSnapshot";
 import type { PriceTier } from "./pricing";
 import { createSaleInTx } from "./sale/create";
 import type { PrintSaleLineInput } from "./printSaleService";
-import { createPrintSaleInTx } from "./printSaleService";
+import {
+  createPrintSaleInTx,
+  OFFLINE_PRINT_REPLAY_CAPABILITY,
+} from "./printSaleService";
 import { assertPosPaymentMethodEnabled } from "./posPaymentPolicy";
 import type { CreateWorkOrderInput } from "./workOrder/types";
 import { createWorkOrderInTx } from "./workOrder/create";
@@ -173,6 +176,8 @@ export interface ReceptionCheckoutInput extends CheckoutChargesInput {
   } | null;
   /** داخلي: تعرض الأجور غير المدفوعة من checkoutCharges. */
   extraChargeExposure?: ExtraChargeExposure | null;
+  /** داخلي حصراً (يضبطه مسار استرداد الأوفلاين للمدير/الأدمن): يسمح بالترحيل على وردية المحطة المفتوحة. */
+  offlineRecoveryAuthorized?: boolean;
 }
 
 /** حصص المال المقبوض سلفاً لكل هدفٍ بعد التوزيع الجشع — يستهلكها allocateAtCommit (ش٤). */
@@ -828,17 +833,23 @@ async function checkoutReceptionCoreInTx(
       });
     }
 
-    // ش٠ (V1): العلم يسري على البيع المباشر الخالص النقديّ حصراً — مزجُه بطباعة/أوامر شغل أو
-    // بدفعٍ غير نقديّ يُسقطه صامتاً. المختلطة عبر cashRoundingOverride (ش٦) أدناه.
+    // ش٠ (V1): العلم يسري على البيع المباشر أو بيع الطباعة الخالص النقديّ حصراً — مزجُهما أو مع أوامر شغل
+    // يمرّ عبر cashRoundingOverride (ش٦) أدناه.
     const roundDirectCash =
       input.cashRoundIQD === true &&
       input.paymentMethod === "CASH" &&
       !input.printSale &&
       normalizedWorkOrders.length === 0;
+    const roundDirectPrintCash =
+      input.cashRoundIQD === true &&
+      input.paymentMethod === "CASH" &&
+      !input.regularSale &&
+      Boolean(input.printSale) &&
+      normalizedWorkOrders.length === 0;
     // ش٦ — تقريب السلّة المختلطة: الفاتورة الحاملة تستلم مبلغها (المبيَّت فيه فرق السلّة كلّها)
     // إجماليّاً فعّالاً صريحاً. نقديّ فقط، ولا يجتمع مع علم البيع الخالص.
     const overrideTarget =
-      input.paymentMethod === "CASH" && !roundDirectCash
+      input.paymentMethod === "CASH" && !roundDirectCash && !roundDirectPrintCash
         ? input.cashRoundingOverride === "SALE" && input.regularSale
           ? "SALE"
           : input.cashRoundingOverride === "PRINT" && input.printSale
@@ -873,6 +884,8 @@ async function checkoutReceptionCoreInTx(
           trackingNumber: sharedTrackingNumber,
           siblingIndex: hasBothSaleInvoices ? 1 : null,
           shiftId: input.shiftId,
+          allowNonRetailShift: true,
+          offlineRecoveryAuthorized: input.offlineRecoveryAuthorized === true,
           customerId: input.customerId ?? null,
           contactName: input.contactName ?? null,
           contactPhone: input.contactPhone ?? null,
@@ -958,12 +971,14 @@ async function checkoutReceptionCoreInTx(
           trackingNumber: sharedTrackingNumber,
           siblingIndex: hasBothSaleInvoices ? 2 : null,
           shiftId: input.shiftId,
+          offlineRecoveryAuthorized: input.offlineRecoveryAuthorized === true,
           customerId: input.customerId ?? null,
           contactName: input.contactName ?? null,
           contactPhone: input.contactPhone ?? null,
           priceTier: input.priceTier ?? null,
           lines: input.printSale.lines,
           invoiceDiscount: input.printSale.invoiceDiscount ?? undefined,
+          cashRoundIQD: roundDirectPrintCash,
           cashRoundingBasketOthers:
             overrideTarget === "PRINT" ? basketOthers : null,
           preCollected: money(preSplit.print).gt(0)
@@ -991,6 +1006,9 @@ async function checkoutReceptionCoreInTx(
           priceOverrideApproved: input.priceOverrideApproved === true,
         },
         actor,
+        input.offlineCapture != null
+          ? OFFLINE_PRINT_REPLAY_CAPABILITY
+          : undefined,
       );
       if (
         res &&

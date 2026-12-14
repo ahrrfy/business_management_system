@@ -87,9 +87,8 @@ function sanitizePrintPackDocument(doc: Document): void {
       "script, iframe, object, embed, base, meta, link, template, form, noscript, foreignObject, animate, set",
     )
     .forEach((node) => node.remove());
-  // إزالة <style> من الجسم وتعقيم <style> في <head> فقط لمنع حقن CSS/التسريب عبر @import أو url().
-  doc.body?.querySelectorAll("style").forEach((node) => node.remove());
-  doc.head?.querySelectorAll("style").forEach((styleEl) => {
+  // تعقيم جميع كتل <style> في <head> و<body> وشظايا المكوّنات دون حذف تنسيقات المستندات، مع حجب @import وurl() الخارجي.
+  doc.querySelectorAll("style").forEach((styleEl) => {
     styleEl.textContent = sanitizeCssText(styleEl.textContent ?? "");
   });
   doc.querySelectorAll("*").forEach((el) => {

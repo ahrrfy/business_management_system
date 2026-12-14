@@ -5,8 +5,14 @@
 //     ليَمُرّ بنفس سَلسلة الأولوية (جسر خادم → WebUSB → نافذة المتصفّح) ⇒ مَطبوع فوري للعميل.
 //   • A4 (printVoucherA4) — صَفحة كاملة بهوية الشركة + توقيعَين (صاحب الصرف + المُستلم) +
 //     شارة اعتماد + بَصمة مُختصَرة + QR للتَحقّق ⇒ مَلفّ تَدقيقي رَسمي.
-import { printDoc } from "./print";
-import { BRAND, CO } from "./brand";
+import {
+  formatCashContainerLabelAr,
+  formatPaymentMethodLabelAr,
+  summarizeTenderLegs,
+  type TenderBreakdownLeg,
+} from "@shared/tenderBreakdown";
+import { printDoc, type PrintDoc } from "./print";
+import { BRAND, CO, fmt } from "./brand";
 import { printVoucherV2, type VoucherV2Data } from "./printTemplatesV2";
 import { qrCodeSvg } from "./qr";
 import type { DocHeaderBarcode } from "./docHtml";
@@ -22,6 +28,8 @@ export interface VoucherPrintData {
   amount: string;      // مُنسَّق سَلفاً (مَثلاً "50,000") أو رقم عشري
   paymentMethod: string;
   paymentMethodLabel: string; // عربي
+  payments?: readonly TenderBreakdownLeg[] | null;
+  shiftId?: number | string | null;
   referenceNumber?: string | null;
   checkNumber?: string | null;
   cardLastFour?: string | null;
@@ -106,10 +114,50 @@ function parsePartyBalanceDecimal(d: VoucherPrintData): string | null {
   return mag.toFixed(2);
 }
 
-/** طباعة السند الحرارية (٨٠مم) — تَمُرّ بـprintDoc لتَستفيد من السَلسلة الكاملة. */
-export async function printVoucherReceipt(d: VoucherPrintData): Promise<{ via: "server" | "thermal" | "browser" }> {
+function buildVoucherSplitLegRows(
+  d: VoucherPrintData,
+): Array<{ label: string; value: string }> {
+  const activeLegs = (d.payments ?? []).filter((leg) => D(leg.amount ?? 0).gt(0));
+  if (activeLegs.length <= 1) return [];
+  return activeLegs.map((leg) => {
+    const mUpper = (leg.method ?? "").trim().toUpperCase();
+    const formattedAmt = `${fmt(D(leg.amount).toFixed(2))} د.ع`;
+    if (mUpper === "CASH") {
+      const dest = formatCashContainerLabelAr({
+        cashBucket: leg.cashBucket ?? d.cashBucket,
+        shiftId: leg.shiftId ?? d.shiftId,
+        shiftUserName: leg.shiftUserName,
+      });
+      return {
+        label: `شطر نقدي${dest ? ` (${dest})` : ""}`,
+        value: formattedAmt,
+      };
+    }
+    if (mUpper === "CARD") {
+      const ref = leg.reference?.trim();
+      return {
+        label: `شطر بطاقة${ref ? ` (مرجع #${ref})` : ""}`,
+        value: formattedAmt,
+      };
+    }
+    const ref = leg.reference?.trim();
+    return {
+      label: `شطر ${formatPaymentMethodLabelAr(leg.method)}${ref ? ` (#${ref})` : ""}`,
+      value: formattedAmt,
+    };
+  });
+}
+
+export function buildVoucherReceiptDoc(d: VoucherPrintData): PrintDoc {
   const title = d.direction === "IN" ? "سند قبض" : "سند صرف";
   const subtitle = d.approvalStatus === "PENDING_APPROVAL" ? "بانتظار اعتماد مدير ثان" : undefined;
+  const activeLegs = (d.payments ?? []).filter((leg) => D(leg.amount ?? 0).gt(0));
+  const legSummary = activeLegs.length > 0 ? summarizeTenderLegs(activeLegs) : null;
+  const splitRows = buildVoucherSplitLegRows(d);
+  const resolvedMethodLabel =
+    legSummary && legSummary.isSplit
+      ? formatPaymentMethodLabelAr(legSummary.effectiveMethod)
+      : d.paymentMethodLabel;
 
   const meta: string[] = [
     `رقم السند: ${d.voucherNumber}`,
@@ -137,21 +185,33 @@ export async function printVoucherReceipt(d: VoucherPrintData): Promise<{ via: "
 
   const totals: { label: string; value: string; emphasize?: boolean }[] = [
     { label: "المبلغ (IQD)", value: d.amount, emphasize: true },
-    { label: "طريقة الدفع", value: d.paymentMethodLabel },
+    { label: "طريقة الدفع", value: resolvedMethodLabel },
+    ...splitRows,
   ];
   if (d.referenceNumber) totals.push({ label: "الرقم المرجعي", value: d.referenceNumber });
   if (d.checkNumber) totals.push({ label: "رقم الصك", value: d.checkNumber });
   if (d.cardLastFour) totals.push({ label: "البطاقة xxxx", value: d.cardLastFour });
   if (d.signatureHash) totals.push({ label: "بصمة #", value: shortHash(d.signatureHash) });
 
-  return printDoc({
+  return {
     kind: "opening",
     title,
     subtitle: subtitle,
     meta,
+    ...(splitRows.length > 1
+      ? {
+          columns: ["تفصيل وسيلة الدفع", "المبلغ"],
+          rows: splitRows.map((row) => [row.label, row.value]),
+        }
+      : {}),
     totals,
     footer: "توقيع المحاسب / المستلم: ____________________",
-  });
+  };
+}
+
+/** طباعة السند الحرارية (٨٠مم) — تَمُرّ بـprintDoc لتَستفيد من السَلسلة الكاملة. */
+export async function printVoucherReceipt(d: VoucherPrintData): Promise<{ via: "server" | "thermal" | "browser" }> {
+  return printDoc(buildVoucherReceiptDoc(d));
 }
 
 export async function voucherPrintToV2Data(d: VoucherPrintData): Promise<VoucherV2Data> {
@@ -188,6 +248,14 @@ export async function voucherPrintToV2Data(d: VoucherPrintData): Promise<Voucher
     ? d.attachmentUrl
     : null;
 
+  const activeLegs = (d.payments ?? []).filter((leg) => D(leg.amount ?? 0).gt(0));
+  const legSummary = activeLegs.length > 0 ? summarizeTenderLegs(activeLegs) : null;
+  const splitRows = buildVoucherSplitLegRows(d);
+  const resolvedMethodLabel =
+    legSummary && legSummary.isSplit
+      ? formatPaymentMethodLabelAr(legSummary.effectiveMethod)
+      : d.paymentMethodLabel;
+
   return {
     direction: d.direction,
     partyType: inferPartyTypeFromPrintData(d),
@@ -199,7 +267,8 @@ export async function voucherPrintToV2Data(d: VoucherPrintData): Promise<Voucher
     partyTypeLabel: d.partyTypeLabel,
     partyBalanceBefore: balBefore,
     partyBalanceAfter: d.partyBalanceAfter ?? null,
-    paymentMethodLabel: d.paymentMethodLabel,
+    paymentMethodLabel: resolvedMethodLabel,
+    ...(splitRows.length > 1 ? { paymentLegs: splitRows } : {}),
     referenceNumber: refNumber,
     cashSourceLabel: d.cashSourceLabel ?? bucketLabel(d.cashBucket),
     branchName: d.branchName ?? null,

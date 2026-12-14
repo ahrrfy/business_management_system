@@ -71,7 +71,9 @@ export interface WorkOrderProfitabilityRow {
   hours: string | null;
   /** كلفة العمل المحسوبة = hours × laborRatePerHour؛ null بلا معامل أو بلا زمن. */
   laborCost: string | null;
-  /** الربح = revenue − materialsCost − (laborCost إن وُجدت). */
+  /** مصروف التوصيل المجاني/المتحمَّل من المكتبة (SHOP) المرتبط بالطلب. */
+  shopDeliveryCost?: string;
+  /** الربح = revenue − materialsCost − (laborCost إن وُجدت) − shopDeliveryCost. */
   profit: string;
   /** هامش الربح ٪ بمنزلتين؛ null عند إيراد صفري. */
   marginPct: string | null;
@@ -93,6 +95,7 @@ export interface WorkOrderProfitabilityResult {
     hours: string;
     /** مجموع كلفة العمل المحسوبة؛ null إن لم يُمرَّر laborRatePerHour. */
     laborCost: string | null;
+    shopDeliveryCost?: string;
     profit: string;
     marginPct: string | null;
   };
@@ -131,6 +134,36 @@ export async function workOrderProfitability(
   const scope = sql`wo.workOrderStatus = 'DELIVERED'
     AND wo.deliveredAt >= ${utcDayStart(input.from)}
     AND wo.deliveredAt < ${utcNextDayStart(input.to)} ${branchCond}`;
+  const shopDeliveryCostSql = sql`ROUND(CASE
+    WHEN inv.invoiceStatus IN ('CANCELLED', 'RETURNED', 'SUPERSEDED') THEN 0
+    WHEN inv.id IS NOT NULL AND EXISTS (
+      SELECT 1 FROM accountingEntries df
+      WHERE df.entryType = 'DELIVERY_FEE'
+        AND (df.invoiceId = inv.id OR (wo.invoiceId IS NOT NULL AND df.invoiceId = wo.invoiceId))
+    ) THEN GREATEST(0, COALESCE((
+      SELECT SUM(df.cost) FROM accountingEntries df
+      WHERE df.entryType = 'DELIVERY_FEE'
+        AND (df.invoiceId = inv.id OR (wo.invoiceId IS NOT NULL AND df.invoiceId = wo.invoiceId))
+    ), 0))
+    ELSE GREATEST(
+      COALESCE((
+        SELECT SUM(dc.deliveryFee) FROM deliveryConsignments dc
+        WHERE ((inv.id IS NOT NULL AND dc.invoiceId = inv.id) OR dc.workOrderId = wo.id)
+          AND dc.consignmentFeeCollection = 'SHOP'
+          AND dc.parcelStatus = 'DELIVERED'
+      ), 0),
+      CASE
+        WHEN inv.id IS NOT NULL AND COALESCE(inv.deliveryFee, 0) <= 0 AND inv.deliveryFree = 1
+          AND NOT EXISTS (
+            SELECT 1 FROM deliveryConsignments dc2
+            WHERE ((inv.id IS NOT NULL AND dc2.invoiceId = inv.id) OR dc2.workOrderId = wo.id)
+              AND dc2.parcelStatus IN ('CANCELLED', 'RETURNED', 'FAILED')
+          )
+        THEN COALESCE(inv.deliveryWaivedAmount, 0)
+        ELSE 0
+      END
+    )
+  END, 2)`;
   const raw = rowsOf(
     await db.execute(sql`
       SELECT
@@ -148,6 +181,8 @@ export async function workOrderProfitability(
         CAST(inv.taxAmount AS CHAR) AS invTax,
         CAST(inv.returnedTotal AS CHAR) AS invReturnedTotal,
         CAST(inv.cashRoundingAdjustment AS CHAR) AS invCashRounding,
+        CAST(COALESCE(inv.deliveryFee, 0) AS CHAR) AS invDeliveryFee,
+        CAST(COALESCE(${shopDeliveryCostSql}, 0) AS CHAR) AS shopDeliveryCost,
         CAST(COALESCE(wo.materialsCost, 0) AS CHAR) AS materialsCost,
         CAST(COALESCE(wo.laborCost, 0) AS CHAR) AS quotedLaborCost,
         wo.workSeconds AS workSeconds,
@@ -184,7 +219,9 @@ export async function workOrderProfitability(
     } else {
       const grossExRounding = Decimal.max(
         0,
-        money(r.invTotal).minus(money(r.invCashRounding ?? 0)),
+        money(r.invTotal)
+          .minus(money(r.invCashRounding ?? 0))
+          .minus(money(r.invDeliveryFee ?? 0)),
       );
       const remainingGross = Decimal.max(
         0,
@@ -200,6 +237,7 @@ export async function workOrderProfitability(
     }
     const materials = round2(money(r.materialsCost ?? 0));
     const quotedLabor = round2(money(r.quotedLaborCost ?? 0));
+    const shopDeliveryCost = round2(Decimal.max(0, money(r.shopDeliveryCost ?? 0)));
 
     const seconds = r.workSeconds == null ? null : Number(r.workSeconds);
     const hoursD = seconds == null ? null : round2(new Decimal(seconds).div(SECONDS_PER_HOUR));
@@ -207,7 +245,12 @@ export async function workOrderProfitability(
       ? round2(rate.times(new Decimal(seconds).div(SECONDS_PER_HOUR)))
       : null;
 
-    const profit = round2(revenue.minus(materials).minus(laborD ?? new Decimal(0)));
+    const profit = round2(
+      revenue
+        .minus(materials)
+        .minus(laborD ?? new Decimal(0))
+        .minus(shopDeliveryCost),
+    );
     const marginPct = revenue.gt(0) ? round2(profit.div(revenue).times(100)).toFixed(2) : null;
     const historicalCostStatus = deriveWorkOrderHistoricalCostStatus({
       sourceType: "WORKORDER",
@@ -234,6 +277,7 @@ export async function workOrderProfitability(
       quotedLaborCost: toDbMoney(quotedLabor),
       hours: hoursD == null ? null : hoursD.toFixed(2),
       laborCost: laborD == null ? null : toDbMoney(laborD),
+      shopDeliveryCost: toDbMoney(shopDeliveryCost),
       profit: toDbMoney(profit),
       marginPct,
       historicalCostStatus,
@@ -241,7 +285,7 @@ export async function workOrderProfitability(
   });
 
   // Aggregate the complete filter with the same per-row rounding, independently of pagination.
-  const grossExRoundSql = sql`GREATEST(COALESCE(inv.total, 0) - COALESCE(inv.cashRoundingAdjustment, 0), 0)`;
+  const grossExRoundSql = sql`GREATEST(COALESCE(inv.total, 0) - COALESCE(inv.cashRoundingAdjustment, 0) - COALESCE(inv.deliveryFee, 0), 0)`;
   const remGrossSql = sql`GREATEST(${grossExRoundSql} - COALESCE(inv.returnedTotal, 0), 0)`;
   const revenueSql = sql`CASE
     WHEN inv.id IS NULL THEN ROUND(GREATEST(COALESCE(wo.salePrice, 0), 0), 2)
@@ -260,7 +304,8 @@ export async function workOrderProfitability(
       CAST(COALESCE(SUM(ROUND(COALESCE(wo.laborCost, 0), 2)), 0) AS CHAR) AS quotedLabor,
       CAST(COALESCE(SUM(CASE WHEN wo.workSeconds IS NULL THEN 0 ELSE ROUND(wo.workSeconds / 3600, 2) END), 0) AS CHAR) AS hours,
       CAST(COALESCE(SUM(${laborSql}), 0) AS CHAR) AS labor,
-      CAST(COALESCE(SUM(${revenueSql} - ${materialsSql} - ${laborSql}), 0) AS CHAR) AS profit
+      CAST(COALESCE(SUM(${shopDeliveryCostSql}), 0) AS CHAR) AS shopDelivery,
+      CAST(COALESCE(SUM(${revenueSql} - ${materialsSql} - ${laborSql} - ${shopDeliveryCostSql}), 0) AS CHAR) AS profit
     FROM workOrders wo
     LEFT JOIN invoices origInv ON origInv.id = wo.invoiceId
     LEFT JOIN invoices inv ON inv.id = COALESCE(origInv.correctedByInvoiceId, origInv.id)
@@ -269,7 +314,8 @@ export async function workOrderProfitability(
   const totalsAcc = {
     revenue: money(summary.revenue ?? 0), materials: money(summary.materials ?? 0),
     quotedLabor: money(summary.quotedLabor ?? 0), hours: money(summary.hours ?? 0),
-    labor: money(summary.labor ?? 0), profit: money(summary.profit ?? 0),
+    labor: money(summary.labor ?? 0), shopDelivery: money(summary.shopDelivery ?? 0),
+    profit: money(summary.profit ?? 0),
   };
   const totalMargin = totalsAcc.revenue.gt(0)
     ? round2(totalsAcc.profit.div(totalsAcc.revenue).times(100)).toFixed(2)
@@ -285,6 +331,7 @@ export async function workOrderProfitability(
       quotedLaborCost: toDbMoney(totalsAcc.quotedLabor),
       hours: totalsAcc.hours.toFixed(2),
       laborCost: rate != null ? toDbMoney(totalsAcc.labor) : null,
+      shopDeliveryCost: toDbMoney(totalsAcc.shopDelivery),
       profit: toDbMoney(totalsAcc.profit),
       marginPct: totalMargin,
     },

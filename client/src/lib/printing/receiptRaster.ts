@@ -129,9 +129,9 @@ function drawReceipt(
   ctx.textAlign = "left";
   ctx.fillText("السعر", COL_PRICE_X, y);
   ctx.fillText("المبلغ", COL_AMOUNT_X, y);
-  y += 6;
+  y += 10;
   receiptRule(ctx, y);
-  y += 22;
+  y += 20;
   for (const item of d.items) {
     ctx.font = "800 22px Cairo, sans-serif";
     const lines = receiptTextLines(ctx, item.name, COL_NAME_W);

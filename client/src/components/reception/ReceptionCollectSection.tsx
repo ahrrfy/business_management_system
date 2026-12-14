@@ -4,6 +4,7 @@
  */
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { fmt } from "@/lib/money";
 import { CollectScanAndSavedCards } from "./collect/CollectScanAndSavedCards";
 import { CollectScanPreviewCard } from "./collect/CollectScanPreviewCard";
 import {
@@ -141,6 +142,8 @@ export function ReceptionCollectSection(props: ReceptionCollectSectionProps) {
                 totalObligation={m.totalObligation}
                 inTransitAmount={m.inTransitAmount}
                 remittableTotal={m.remittableTotal}
+                shortfallOwedAmount={m.shortfallOwed.toFixed(2)}
+                feeDueAmount={m.feeDue.toFixed(2)}
                 canReconcileLegacy={m.canReconcileLegacy}
                 legacyCandidates={m.legacyCandidates}
                 reconcilePending={m.reconcileLegacyMut.isPending}
@@ -149,6 +152,7 @@ export function ReceptionCollectSection(props: ReceptionCollectSectionProps) {
 
               {m.settleMode === "company" ? (
                 <CompanyStatementPanel
+                  branchId={branchId}
                   selectedPartyId={m.selectedPartyId}
                   statementNumber={m.statementNumber}
                   setStatementNumber={m.setStatementNumber}
@@ -183,8 +187,12 @@ export function ReceptionCollectSection(props: ReceptionCollectSectionProps) {
                   statementFeeNeedsExplicit={m.statementFeeNeedsExplicit}
                   statementFeeMismatch={m.statementFeeMismatch}
                   statementDeductionsNum={m.statementDeductionsNum}
+                  statementAutomaticFees={m.statementAutomaticFees}
                   statementSelectedCodTotal={m.statementSelectedCodTotal}
                   statementNetExpected={m.statementNetExpected}
+                  statementTender={m.statementTender}
+                  tenderSessionKey={`stmt:${m.selectedPartyId ?? 0}:${m.statementSessionNonce}`}
+                  onStatementTenderChange={m.setStatementTender}
                   releaseStatementGroupKeys={m.releaseStatementGroupKeys}
                   onSubmitStatement={m.handleCompanyStatementCollect}
                 />
@@ -197,7 +205,7 @@ export function ReceptionCollectSection(props: ReceptionCollectSectionProps) {
                     inTransitAmount={m.inTransitAmount}
                     parcelFilter={m.parcelFilter}
                     setParcelFilter={m.setParcelFilter}
-                    canReceiveCash={m.canReceiveCash}
+                    canReceiveCash={m.canReceiveCash || !m.remittanceTender.hasCashLeg}
                     canStaffConfirm={m.canStaffConfirm}
                     isSearchingCollect={m.isSearchingCollect}
                     remitPending={m.remitMut.isPending}
@@ -212,12 +220,15 @@ export function ReceptionCollectSection(props: ReceptionCollectSectionProps) {
                     onNavigateToReturnBarcode={onNavigateToReturnBarcode}
                   />
                   <CourierRemittanceDialog
+                    branchId={branchId}
+                    selectedPartyId={m.selectedPartyId}
                     remittanceBoxRef={m.remittanceBoxRef}
                     canReceiveCash={m.canReceiveCash}
                     remittableTotal={m.remittableTotal}
                     totalObligation={m.totalObligation}
                     hasPartialCollection={m.partialCollection != null}
                     remittableRows={m.remittableRows}
+                    zeroCodFeeRows={m.zeroCodFeeRows}
                     selectedCourierShipments={m.selectedCourierShipments}
                     setSelectedCourierShipments={m.setSelectedCourierShipments}
                     setReturnedCustodyOnly={m.setReturnedCustodyOnly}
@@ -225,20 +236,35 @@ export function ReceptionCollectSection(props: ReceptionCollectSectionProps) {
                     openConsStillLoading={m.openConsStillLoading}
                     remitPending={m.remitMut.isPending}
                     hasPendingRemittance={m.pendingRemittance != null}
+                    tender={m.remittanceTender}
+                    tenderSessionKey={`remit:${m.selectedPartyId ?? 0}:${m.remitSessionNonce}`}
+                    onTenderChange={m.setRemittanceTender}
+                    allowCashRounding={m.allowCashRounding}
+                    onAllowCashRoundingChange={m.setAllowCashRounding}
                     onCollect={m.handleCollect}
                   />
                 </>
               )}
 
               {m.totalObligation === 0 && (
-                <div className="rounded-xl border bg-[var(--sem-pos-bg)]/20 p-4 text-center text-[var(--sem-pos)] font-bold">
-                  لا ذمة على هذه الجهة
-                </div>
+                m.shortfallOwed.gt(0) ? (
+                  <div className="rounded-xl border border-destructive/40 bg-destructive/10 p-4 text-center text-destructive font-bold tabular-nums">
+                    عهدة طرود: 0 · عجز مستحق على الجهة: {fmt(m.shortfallOwed.toFixed(2))} د.ع
+                  </div>
+                ) : m.feeDue.gt(0) ? (
+                  <div className="rounded-xl border border-primary/30 bg-primary/5 p-4 text-center text-primary font-bold tabular-nums">
+                    عهدة طرود: 0 · أجور توصيل مستحقة للجهة: {fmt(m.feeDue.toFixed(2))} د.ع
+                  </div>
+                ) : (
+                  <div className="rounded-xl border bg-[var(--sem-pos-bg)]/20 p-4 text-center text-[var(--sem-pos)] font-bold">
+                    لا ذمة على هذه الجهة
+                  </div>
+                )
               )}
 
               {!m.canReceiveCash && (
                 <p className="text-sm text-destructive text-center">
-                  افتح وردية لتسجيل التحصيل
+                  افتح وردية لتسجيل النقد، أو اختر الاستلام بالبطاقة للتسوية دون درج نقدي
                 </p>
               )}
               {!shift && m.canCollectWithoutShift && (

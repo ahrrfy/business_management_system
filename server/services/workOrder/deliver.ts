@@ -55,15 +55,18 @@ import {
   type ReceptionQueueUpdatedPayload,
 } from "@shared/realtimeEvents";
 
+export interface DeliverWorkOrderPaymentLegInput {
+  amount: string;
+  method: PaymentMethod;
+  reference?: string | null;
+  externalPaymentAttemptId?: number | null;
+  externalPaymentDeviceId?: string | null;
+}
+
 export interface DeliverWorkOrderInput {
   workOrderId: number;
-  payment?: {
-    amount: string;
-    method: PaymentMethod;
-    reference?: string | null;
-    externalPaymentAttemptId?: number | null;
-    externalPaymentDeviceId?: string | null;
-  } | null;
+  payment?: DeliverWorkOrderPaymentLegInput | null;
+  payments?: DeliverWorkOrderPaymentLegInput[] | null;
   clientRequestId?: string | null;
   /** إقرارُ تسليم جزءٍ من طلبٍ إخوتُه لم يجهزوا — يفشل مغلقاً بدونه (ش٥). */
   partialDispatchConfirmed?: boolean;
@@ -86,19 +89,14 @@ export type DeliverWorkOrderTxResult = {
   idempotentReplay?: true;
 };
 
-/** READY → DELIVERED داخل معاملة خارجية قائمة (يُستخدَم في التسليم الفردي وجرد الرفّ الذري). */
-export async function deliverWorkOrderInTx(
-  tx: Tx,
-  input: DeliverWorkOrderInput,
-  actor: Actor & { role?: string },
-): Promise<DeliverWorkOrderTxResult> {
-  // دفعة التسليم قبضٌ ذاتي من الموظف؛ نرفض غير النقدي قبل فحص idempotency وقفل الأمر.
-  if (input.payment) {
-    assertPosPaymentMethodEnabled(input.payment.method);
-    if (input.payment.method === "CASH") {
+function validateDeliverPaymentLegs(legs: readonly DeliverWorkOrderPaymentLegInput[]): void {
+  const seenAttemptIds = new Set<number>();
+  for (const leg of legs) {
+    assertPosPaymentMethodEnabled(leg.method);
+    if (leg.method === "CASH") {
       if (
-        input.payment.externalPaymentAttemptId != null ||
-        input.payment.externalPaymentDeviceId?.trim()
+        leg.externalPaymentAttemptId != null ||
+        leg.externalPaymentDeviceId?.trim()
       ) {
         throw new TRPCError({
           code: "BAD_REQUEST",
@@ -110,10 +108,10 @@ export async function deliverWorkOrderInTx(
         });
       }
     } else if (
-      (input.payment.externalPaymentAttemptId != null ||
-        Boolean(input.payment.externalPaymentDeviceId?.trim())) &&
-      (!input.payment.externalPaymentAttemptId ||
-        !input.payment.externalPaymentDeviceId?.trim())
+      (leg.externalPaymentAttemptId != null ||
+        Boolean(leg.externalPaymentDeviceId?.trim())) &&
+      (!leg.externalPaymentAttemptId ||
+        !leg.externalPaymentDeviceId?.trim())
     ) {
       throw new TRPCError({
         code: "BAD_REQUEST",
@@ -123,8 +121,37 @@ export async function deliverWorkOrderInTx(
           doThis: "أكّد العملية على جهاز الدفع ثم أعد إتمام التسليم",
         }),
       });
+    } else if (leg.externalPaymentAttemptId != null) {
+      const aid = Number(leg.externalPaymentAttemptId);
+      if (seenAttemptIds.has(aid)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "تعذّر تسليم أمر الشغل بدفعة مقسّمة",
+            why: `محاولة الدفع الخارجي رقم ${aid} مكرّرة في أكثر من جزء`,
+            doThis: "أكّد كل شق غير نقدي بمحاولة دفع مستقلة",
+          }),
+        });
+      }
+      seenAttemptIds.add(aid);
     }
   }
+}
+
+/** READY → DELIVERED داخل معاملة خارجية قائمة (يُستخدَم في التسليم الفردي وجرد الرفّ الذري). */
+export async function deliverWorkOrderInTx(
+  tx: Tx,
+  input: DeliverWorkOrderInput,
+  actor: Actor & { role?: string },
+): Promise<DeliverWorkOrderTxResult> {
+  // دفعة التسليم قبضٌ ذاتي من الموظف؛ نرفض غير النقدي قبل فحص idempotency وقفل الأمر.
+  const rawLegs: DeliverWorkOrderPaymentLegInput[] =
+    input.payments && input.payments.length > 0
+      ? input.payments
+      : input.payment
+        ? [input.payment]
+        : [];
+  validateDeliverPaymentLegs(rawLegs);
   {
     const requestFingerprint = input.clientRequestId ? idempotencyHash(input) : null;
     // Idempotency: double-click / network-retry ⇒ return the already-created invoice.
@@ -224,33 +251,39 @@ export async function deliverWorkOrderInTx(
 
     if (hasLivePriorInvoice) {
       const invPreview = priorInvoicePreview!;
-      const paidNow = money(input.payment?.amount ?? "0");
-      let paymentReference = input.payment?.reference?.trim() || null;
-      if (paidNow.lt(0)) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: appErrorMessage({
-            what: "المبلغ المدفوع لا يمكن أن يكون سالباً",
-            why: `المبلغ المُرسَل (${paidNow.toFixed(2)}) أقل من الصفر`,
-            doThis: "أدخل مبلغاً موجباً أو صفراً عند التسليم",
-          }),
-        });
+      const activeLegs = rawLegs.filter((leg) => !money(leg.amount ?? "0").isZero());
+      for (const leg of rawLegs) {
+        const legAmt = money(leg.amount ?? "0");
+        if (legAmt.lt(0)) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: "المبلغ المدفوع لا يمكن أن يكون سالباً",
+              why: `المبلغ المُرسَل (${legAmt.toFixed(2)}) أقل من الصفر`,
+              doThis: "أدخل مبلغاً موجباً أو صفراً عند التسليم",
+            }),
+          });
+        }
+        if (
+          legAmt.gt(0) &&
+          leg.method !== "CASH" &&
+          !leg.reference?.trim() &&
+          leg.externalPaymentAttemptId == null
+        ) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: "مرجع عملية البطاقة/التحويل مطلوب",
+              why: "وسائل الدفع غير النقدية تتطلّب رقم مرجع لإثبات التحصيل",
+              doThis: "أدخل رقم مرجع عملية البطاقة أو التحويل ثم أعد المحاولة",
+            }),
+          });
+        }
       }
-      if (
-        paidNow.gt(0) &&
-        input.payment?.method !== "CASH" &&
-        !paymentReference &&
-        input.payment?.externalPaymentAttemptId == null
-      ) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: appErrorMessage({
-            what: "مرجع عملية البطاقة/التحويل مطلوب",
-            why: "وسائل الدفع غير النقدية تتطلّب رقم مرجع لإثبات التحصيل",
-            doThis: "أدخل رقم مرجع عملية البطاقة أو التحويل ثم أعد المحاولة",
-          }),
-        });
-      }
+      const paidNow = round2(
+        activeLegs.reduce((sum, leg) => sum.plus(money(leg.amount)), money(0)),
+      );
+      const hasCashLeg = activeLegs.some((leg) => leg.method === "CASH");
 
       const receptionShiftRow =
         input.skipShiftAttribution && paidNow.isZero()
@@ -271,7 +304,7 @@ export async function deliverWorkOrderInTx(
                 .limit(1)
             )[0];
       const deliveryShiftId = receptionShiftRow ? Number(receptionShiftRow.id) : null;
-      if (input.payment?.method === "CASH" && paidNow.gt(0) && deliveryShiftId == null) {
+      if (hasCashLeg && paidNow.gt(0) && deliveryShiftId == null) {
         throw new TRPCError({
           code: "PRECONDITION_FAILED",
           message: appErrorMessage({
@@ -284,8 +317,8 @@ export async function deliverWorkOrderInTx(
       await lockMaterializedCashReceiptSourceForWrite(tx, {
         branchId: Number(wo.branchId),
         shiftId: deliveryShiftId,
-        cashBucket: input.payment?.method === "CASH" && paidNow.gt(0) ? "DRAWER" : null,
-        paymentMethod: input.payment?.method ?? "CASH",
+        cashBucket: hasCashLeg && paidNow.gt(0) ? "DRAWER" : null,
+        paymentMethod: hasCashLeg ? "CASH" : (activeLegs[0]?.method ?? "CASH"),
         status: paidNow.gt(0) ? "COMPLETED" : "PENDING",
         approvalStatus: "APPROVED",
       });
@@ -484,17 +517,13 @@ export async function deliverWorkOrderInTx(
         ? allocateCombinedPaymentLegs({
             goodsDue: goodsRemaining,
             extraTotal: extraUnpaid,
-            legs: [
-              {
-                method: input.payment!.method,
-                amount: toDbMoney(paidNow),
-                reference: paymentReference,
-                externalPaymentAttemptId:
-                  input.payment!.externalPaymentAttemptId ?? null,
-                externalPaymentDeviceId:
-                  input.payment!.externalPaymentDeviceId ?? null,
-              },
-            ],
+            legs: activeLegs.map((leg) => ({
+              method: leg.method,
+              amount: toDbMoney(money(leg.amount)),
+              reference: leg.reference?.trim() || null,
+              externalPaymentAttemptId: leg.externalPaymentAttemptId ?? null,
+              externalPaymentDeviceId: leg.externalPaymentDeviceId ?? null,
+            })),
           })
         : null;
       const goodsPaidNow = splitPlan
@@ -513,157 +542,169 @@ export async function deliverWorkOrderInTx(
         String(existingInv.returnedTotal ?? "0"),
       );
 
-      if (paidNow.gt(0)) {
-        if ((input as { enforceExternalPaymentProof?: boolean }).enforceExternalPaymentProof && input.payment!.method !== "CASH" && (!input.payment!.externalPaymentAttemptId || !input.payment!.externalPaymentDeviceId)) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: appErrorMessage({
-              what: "تعذر تسليم امر الشغل بدفعة غير نقدية غير موثقة",
-              why: "التحصيل بوسيلة غير نقدية يتطلب تاكيد محاولة الدفع الخارجي اولا",
-              doThis: "اكد عملية الدفع الخارجي ثم اعد تنفيذ التسليم",
-            }),
-          });
-        }
-        if (
-          input.payment!.method !== "CASH" &&
-          input.payment!.externalPaymentAttemptId != null
-        ) {
-          const lockedAttempt = await lockConfirmedExternalPaymentAttempt(
-            tx,
-            {
-              branchId: Number(wo.branchId),
-              channel: "SALES_COLLECTION",
-              method: input.payment!.method,
-              amount: toDbMoney(paidNow),
-              attemptId: input.payment!.externalPaymentAttemptId,
-              deviceId: input.payment!.externalPaymentDeviceId ?? null,
-            },
-            actor,
-          );
-          paymentReference = lockedAttempt.externalReference;
-        }
-        const createdReceiptIds: number[] = [];
-        if (goodsPaidNow.gt(0)) {
-          const rRes = await tx.insert(receipts).values({
-            branchId: Number(wo.branchId),
-            shiftId: input.payment!.method === "CASH" ? deliveryShiftId : null,
-            direction: "IN",
-            amount: toDbMoney(goodsPaidNow),
-            paymentMethod: input.payment!.method,
-            cashBucket: input.payment!.method === "CASH" ? "DRAWER" : null,
-            status: "COMPLETED",
-            approvalStatus: "APPROVED",
-            referenceNumber: paymentReference,
-            invoiceId: Number(existingInv.id),
-            createdBy: actor.userId,
-          });
-          const goodsReceiptId = extractInsertId(rRes);
-          createdReceiptIds.push(goodsReceiptId);
-          const paymentRole = paymentAssetRole(
-            input.payment!.method,
-            input.payment!.method === "CASH" ? "DRAWER" : null,
-            "IN",
-          );
-          const paymentPostingSource = {
-            roleDebits: { [paymentRole]: goodsPaidNow },
-            roleCredits: { AR: goodsPaidNow },
-          };
-          await postEntry(tx, {
-            entryType: "PAYMENT_IN",
-            branchId: Number(wo.branchId),
-            invoiceId: Number(existingInv.id),
-            receiptId: goodsReceiptId,
-            customerId: effectiveCustomerId,
-            amount: goodsPaidNow,
-            paymentMethod: input.payment!.method,
-            postingIntent: createPostingIntent(
-              "PAYMENT_IN_CUSTOMER",
-              "PAYMENT_IN",
-              [debitLine(paymentRole, goodsPaidNow), creditLine("AR", goodsPaidNow)],
-              paymentPostingSource,
-            ),
-            postingSourceComponents: paymentPostingSource,
-          });
-        }
-        if (extraPaidNow.gt(0)) {
+      if (paidNow.gt(0) && splitPlan) {
+        const chargePendings = lockedCharges.map((ch) => ({
+          ch,
+          rem: money(chargeRemaining(ch)),
+        }));
+        let nextPaymentMethod: string | null = existingInv.paymentMethod ?? null;
+        for (let idx = 0; idx < activeLegs.length; idx++) {
+          const leg = activeLegs[idx]!;
+          const alloc = splitPlan.allocations[idx]!;
+          const legGoodsAmt = money(alloc.goodsAmount);
+          const legExtraAmt = money(alloc.chargeAmount);
+          const legTotalAmt = money(leg.amount);
+          let legReference = leg.reference?.trim() || null;
+
           if (
-            input.payment!.method !== "CASH" &&
-            input.payment!.method !== "CARD" &&
-            input.payment!.method !== "TRANSFER" &&
-            input.payment!.method !== "WALLET"
+            (input as { enforceExternalPaymentProof?: boolean })
+              .enforceExternalPaymentProof &&
+            leg.method !== "CASH" &&
+            (!leg.externalPaymentAttemptId || !leg.externalPaymentDeviceId)
           ) {
             throw new TRPCError({
               code: "BAD_REQUEST",
               message: appErrorMessage({
-                what: "تعذّر تحصيل الأجور الإضافية بهذه الوسيلة",
-                why: "الوسيلة المختارة غير مفعلة لقبض الأجور المرتبطة بالفاتورة",
-                doThis: "اختر نقداً أو بطاقة أو تحويلاً أو محفظة إلكترونية",
+                what: "تعذر تسليم امر الشغل بدفعة غير نقدية غير موثقة",
+                why: "التحصيل بوسيلة غير نقدية يتطلب تاكيد محاولة الدفع الخارجي اولا",
+                doThis: "اكد عملية الدفع الخارجي ثم اعد تنفيذ التسليم",
               }),
             });
           }
-          let remCharge = extraPaidNow;
-          const chargeAllocs: Array<{ chargeId: number; amount: string }> = [];
-          for (const ch of lockedCharges) {
-            if (!remCharge.gt(0)) break;
-            const rem = money(chargeRemaining(ch));
-            if (!rem.gt(0)) continue;
-            const take = remCharge.lt(rem) ? remCharge : rem;
-            chargeAllocs.push({ chargeId: ch.id, amount: toDbMoney(take) });
-            remCharge = remCharge.minus(take);
+          if (leg.method !== "CASH" && leg.externalPaymentAttemptId != null) {
+            const lockedAttempt = await lockConfirmedExternalPaymentAttempt(
+              tx,
+              {
+                branchId: Number(wo.branchId),
+                channel: "SALES_COLLECTION",
+                method: leg.method,
+                amount: toDbMoney(legTotalAmt),
+                attemptId: leg.externalPaymentAttemptId,
+                deviceId: leg.externalPaymentDeviceId ?? null,
+              },
+              actor,
+            );
+            legReference = lockedAttempt.externalReference;
           }
-          const chargeCollection = await collectInvoiceChargesInTx(
-            tx,
-            {
+          const createdReceiptIds: number[] = [];
+          if (legGoodsAmt.gt(0)) {
+            const rRes = await tx.insert(receipts).values({
+              branchId: Number(wo.branchId),
+              shiftId: leg.method === "CASH" ? deliveryShiftId : null,
+              direction: "IN",
+              amount: toDbMoney(legGoodsAmt),
+              paymentMethod: leg.method,
+              cashBucket: leg.method === "CASH" ? "DRAWER" : null,
+              status: "COMPLETED",
+              approvalStatus: "APPROVED",
+              referenceNumber: legReference,
+              invoiceId: Number(existingInv.id),
+              createdBy: actor.userId,
+            });
+            const goodsReceiptId = extractInsertId(rRes);
+            createdReceiptIds.push(goodsReceiptId);
+            const paymentRole = paymentAssetRole(
+              leg.method,
+              leg.method === "CASH" ? "DRAWER" : null,
+              "IN",
+            );
+            const paymentPostingSource = {
+              roleDebits: { [paymentRole]: legGoodsAmt },
+              roleCredits: { AR: legGoodsAmt },
+            };
+            await postEntry(tx, {
+              entryType: "PAYMENT_IN",
               branchId: Number(wo.branchId),
               invoiceId: Number(existingInv.id),
-              customerId: existingInv.customerId ?? effectiveCustomerId,
-              clientRequestId:
-                input.clientRequestId ?? `WO-DELIVER:${wo.id}:${existingInv.id}`,
-              sourceHash: idempotencyHash({
-                workOrderId: wo.id,
-                invoiceId: existingInv.id,
-                clientRequestId: input.clientRequestId ?? null,
-              }),
-              paymentIndex: 0,
-              tender: {
-                method: input.payment!.method,
-                cashBucket: input.payment!.method === "CASH" ? "DRAWER" : null,
-                shiftId:
-                  input.payment!.method === "CASH" ? deliveryShiftId : null,
-                reference: paymentReference,
-                externalPaymentAttemptId:
-                  input.payment!.externalPaymentAttemptId ?? null,
+              receiptId: goodsReceiptId,
+              customerId: effectiveCustomerId,
+              amount: legGoodsAmt,
+              paymentMethod: leg.method,
+              postingIntent: createPostingIntent(
+                "PAYMENT_IN_CUSTOMER",
+                "PAYMENT_IN",
+                [debitLine(paymentRole, legGoodsAmt), creditLine("AR", legGoodsAmt)],
+                paymentPostingSource,
+              ),
+              postingSourceComponents: paymentPostingSource,
+            });
+          }
+          if (legExtraAmt.gt(0)) {
+            if (
+              leg.method !== "CASH" &&
+              leg.method !== "CARD" &&
+              leg.method !== "TRANSFER" &&
+              leg.method !== "WALLET"
+            ) {
+              throw new TRPCError({
+                code: "BAD_REQUEST",
+                message: appErrorMessage({
+                  what: "تعذّر تحصيل الأجور الإضافية بهذه الوسيلة",
+                  why: "الوسيلة المختارة غير مفعلة لقبض الأجور المرتبطة بالفاتورة",
+                  doThis: "اختر نقداً أو بطاقة أو تحويلاً أو محفظة إلكترونية",
+                }),
+              });
+            }
+            let remCharge = legExtraAmt;
+            const chargeAllocs: Array<{ chargeId: number; amount: string }> = [];
+            for (const item of chargePendings) {
+              if (!remCharge.gt(0)) break;
+              if (!item.rem.gt(0)) continue;
+              const take = remCharge.lt(item.rem) ? remCharge : item.rem;
+              chargeAllocs.push({ chargeId: item.ch.id, amount: toDbMoney(take) });
+              item.rem = item.rem.minus(take);
+              remCharge = remCharge.minus(take);
+            }
+            const chargeCollection = await collectInvoiceChargesInTx(
+              tx,
+              {
+                branchId: Number(wo.branchId),
+                invoiceId: Number(existingInv.id),
+                customerId: existingInv.customerId ?? effectiveCustomerId,
+                clientRequestId:
+                  input.clientRequestId ?? `WO-DELIVER:${wo.id}:${existingInv.id}`,
+                sourceHash: idempotencyHash({
+                  workOrderId: wo.id,
+                  invoiceId: existingInv.id,
+                  clientRequestId: input.clientRequestId ?? null,
+                  idx,
+                }),
+                paymentIndex: idx,
+                tender: {
+                  method: leg.method,
+                  cashBucket: leg.method === "CASH" ? "DRAWER" : null,
+                  shiftId: leg.method === "CASH" ? deliveryShiftId : null,
+                  reference: legReference,
+                  externalPaymentAttemptId: leg.externalPaymentAttemptId ?? null,
+                },
+                allocations: chargeAllocs,
+                skipCounterSettlement: true,
               },
-              allocations: chargeAllocs,
-              skipCounterSettlement: true,
-            },
-            actor,
-          );
-          createdReceiptIds.push(chargeCollection.receiptId);
-        }
-        if (
-          input.payment!.method !== "CASH" &&
-          input.payment!.externalPaymentAttemptId != null
-        ) {
-          await consumeExternalReceiptAllocationsTx(
-            tx,
-            {
-              branchId: Number(wo.branchId),
-              channel: "SALES_COLLECTION",
-              method: input.payment!.method,
-              amount: toDbMoney(paidNow),
-              attemptId: input.payment!.externalPaymentAttemptId,
-              deviceId: input.payment!.externalPaymentDeviceId ?? null,
-            },
-            createdReceiptIds,
-            actor,
+              actor,
+            );
+            createdReceiptIds.push(chargeCollection.receiptId);
+          }
+          if (leg.method !== "CASH" && leg.externalPaymentAttemptId != null) {
+            await consumeExternalReceiptAllocationsTx(
+              tx,
+              {
+                branchId: Number(wo.branchId),
+                channel: "SALES_COLLECTION",
+                method: leg.method,
+                amount: toDbMoney(legTotalAmt),
+                attemptId: leg.externalPaymentAttemptId,
+                deviceId: leg.externalPaymentDeviceId ?? null,
+              },
+              createdReceiptIds,
+              actor,
+            );
+          }
+          nextPaymentMethod = mixedAwarePaymentMethod(
+            nextPaymentMethod,
+            leg.method,
           );
         }
 
-        const nextPaymentMethod = mixedAwarePaymentMethod(
-          existingInv.paymentMethod ?? null,
-          input.payment!.method,
-        );
         if (goodsPaidNow.plus(extraPaidNow).gt(0)) {
           await tx
             .update(invoices)
@@ -834,17 +875,25 @@ export async function deliverWorkOrderInTx(
       }
     }
     // Credit-sale guard & shift lock first (workOrder -> shift/cashSource -> customer -> charges -> receipts -> invoice)
-    const paidNow = money(input.payment?.amount ?? "0");
-    let paymentReference = input.payment?.reference?.trim() || null;
-    if (
-      paidNow.gt(0) &&
-      input.payment?.method !== "CASH" &&
-      !paymentReference &&
-      input.payment?.externalPaymentAttemptId == null
-    ) {
-      throw new TRPCError({ code: "BAD_REQUEST", message: "مرجع عملية البطاقة/التحويل مطلوب" });
+    const activeLegs = rawLegs.filter((leg) => !money(leg.amount ?? "0").isZero());
+    for (const leg of rawLegs) {
+      const legAmt = money(leg.amount ?? "0");
+      if (legAmt.lt(0)) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "المبلغ المدفوع لا يمكن أن يكون سالباً" });
+      }
+      if (
+        legAmt.gt(0) &&
+        leg.method !== "CASH" &&
+        !leg.reference?.trim() &&
+        leg.externalPaymentAttemptId == null
+      ) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "مرجع عملية البطاقة/التحويل مطلوب" });
+      }
     }
-    if (paidNow.lt(0)) throw new TRPCError({ code: "BAD_REQUEST", message: "المبلغ المدفوع لا يمكن أن يكون سالباً" });
+    const paidNow = round2(
+      activeLegs.reduce((sum, leg) => sum.plus(money(leg.amount)), money(0)),
+    );
+    const hasCashLeg = activeLegs.some((leg) => leg.method === "CASH");
 
     const receptionShiftRow =
       input.skipShiftAttribution && paidNow.isZero()
@@ -863,12 +912,12 @@ export async function deliverWorkOrderInTx(
               .limit(1)
           )[0];
     const deliveryShiftId = receptionShiftRow ? Number(receptionShiftRow.id) : null;
-    if (deliveryShiftId != null || !(input.payment?.method === "CASH" && paidNow.gt(0))) {
+    if (deliveryShiftId != null || !(hasCashLeg && paidNow.gt(0))) {
       await lockMaterializedCashReceiptSourceForWrite(tx, {
         branchId: Number(wo.branchId),
         shiftId: deliveryShiftId,
-        cashBucket: input.payment?.method === "CASH" && paidNow.gt(0) ? "DRAWER" : null,
-        paymentMethod: input.payment?.method ?? "CASH",
+        cashBucket: hasCashLeg && paidNow.gt(0) ? "DRAWER" : null,
+        paymentMethod: hasCashLeg ? "CASH" : (activeLegs[0]?.method ?? "CASH"),
         status: paidNow.gt(0) ? "COMPLETED" : "PENDING",
         approvalStatus: "APPROVED",
       });
@@ -954,10 +1003,13 @@ export async function deliverWorkOrderInTx(
         }
       }
     }
-    const effectiveInvoicePaymentMethod =
-      input.payment?.method != null
-        ? mixedAwarePaymentMethod(depositPaymentMethod, input.payment.method)
-        : depositPaymentMethod;
+    let effectiveInvoicePaymentMethod: string | null = depositPaymentMethod;
+    for (const leg of activeLegs) {
+      effectiveInvoicePaymentMethod = mixedAwarePaymentMethod(
+        effectiveInvoicePaymentMethod,
+        leg.method,
+      );
+    }
     const rawGoodsRemNew = salePrice.minus(depositPaid);
     const goodsRemainingNew = round2(
       rawGoodsRemNew.gt(0) ? rawGoodsRemNew : money(0),
@@ -972,17 +1024,13 @@ export async function deliverWorkOrderInTx(
       ? allocateCombinedPaymentLegs({
           goodsDue: goodsRemainingNew,
           extraTotal: woExtraUnpaid,
-          legs: [
-            {
-              method: input.payment!.method,
-              amount: toDbMoney(paidNow),
-              reference: paymentReference,
-              externalPaymentAttemptId:
-                input.payment!.externalPaymentAttemptId ?? null,
-              externalPaymentDeviceId:
-                input.payment!.externalPaymentDeviceId ?? null,
-            },
-          ],
+          legs: activeLegs.map((leg) => ({
+            method: leg.method,
+            amount: toDbMoney(money(leg.amount)),
+            reference: leg.reference?.trim() || null,
+            externalPaymentAttemptId: leg.externalPaymentAttemptId ?? null,
+            externalPaymentDeviceId: leg.externalPaymentDeviceId ?? null,
+          })),
         })
       : null;
     const goodsPaidNow = newSplitPlan
@@ -1000,7 +1048,7 @@ export async function deliverWorkOrderInTx(
         message: COD_PICKUP_PAYMENT_ERROR_AR(unpaidPortion.toFixed(2)),
       });
     }
-    if (input.payment?.method === "CASH" && paidNow.gt(0) && deliveryShiftId == null) {
+    if (hasCashLeg && paidNow.gt(0) && deliveryShiftId == null) {
       throw new TRPCError({
         code: "PRECONDITION_FAILED",
         message: "افتح وردية RECEPTION قبل قبض دفعة أمر الشغل نقداً؛ لا يجوز DRAWER بلا وردية استقبال مقفلة",
@@ -1167,141 +1215,164 @@ export async function deliverWorkOrderInTx(
       await linkSoleTargetCollectionsToInvoice(tx, Number(wo.id), invoiceId);
     }
 
-    // Optional payment receipt + PAYMENT_IN entry.
-    if (paidNow.gt(0)) {
-      if ((input as { enforceExternalPaymentProof?: boolean }).enforceExternalPaymentProof && input.payment!.method !== "CASH" && (!input.payment!.externalPaymentAttemptId || !input.payment!.externalPaymentDeviceId)) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: appErrorMessage({
-            what: "تعذر تسليم امر الشغل بدفعة غير نقدية غير موثقة",
-            why: "التحصيل بوسيلة غير نقدية يتطلب تاكيد محاولة الدفع الخارجي اولا",
-            doThis: "اكد عملية الدفع الخارجي ثم اعد تنفيذ التسليم",
-          }),
-        });
-      }
-      if (
-        input.payment!.method !== "CASH" &&
-        input.payment!.externalPaymentAttemptId != null
-      ) {
-        const lockedAttempt = await lockConfirmedExternalPaymentAttempt(
-          tx,
-          {
-            branchId: Number(wo.branchId),
-            channel: "SALES_COLLECTION",
-            method: input.payment!.method,
-            amount: toDbMoney(paidNow),
-            attemptId: input.payment!.externalPaymentAttemptId,
-            deviceId: input.payment!.externalPaymentDeviceId ?? null,
-          },
-          actor,
-        );
-        paymentReference = lockedAttempt.externalReference;
-      }
-      const shiftId = input.payment!.method === "CASH" ? deliveryShiftId : null;
-      const createdReceiptIds: number[] = [];
-      if (goodsPaidNow.gt(0)) {
-        const rRes = await tx.insert(receipts).values({
-          branchId: Number(wo.branchId),
-          shiftId,
-          direction: "IN",
-          amount: toDbMoney(goodsPaidNow),
-          paymentMethod: input.payment!.method,
-          cashBucket: input.payment!.method === "CASH" ? "DRAWER" : null,
-          status: "COMPLETED",
-          approvalStatus: "APPROVED",
-          referenceNumber: paymentReference,
-          invoiceId,
-          createdBy: actor.userId,
-        });
-        const goodsReceiptId = extractInsertId(rRes);
-        createdReceiptIds.push(goodsReceiptId);
-        const paymentRole = paymentAssetRole(input.payment!.method, input.payment!.method === "CASH" ? "DRAWER" : null, "IN");
-        const paymentPostingSource = {
-          roleDebits: { [paymentRole]: goodsPaidNow },
-          roleCredits: { AR: goodsPaidNow },
-        };
-        await postEntry(tx, {
-          entryType: "PAYMENT_IN",
-          branchId: Number(wo.branchId),
-          invoiceId,
-          receiptId: goodsReceiptId,
-          customerId: wo.customerId ?? null,
-          amount: goodsPaidNow,
-          paymentMethod: input.payment!.method, // دلو النقد للدفتر المزدوج (لا يُخزَّن)
-          postingIntent: createPostingIntent("PAYMENT_IN_CUSTOMER", "PAYMENT_IN", [debitLine(paymentRole, goodsPaidNow), creditLine("AR", goodsPaidNow)], paymentPostingSource),
-          postingSourceComponents: paymentPostingSource,
-        });
-      }
-      if (extraPaidNow.gt(0)) {
+    // Optional payment receipt(s) + PAYMENT_IN entry.
+    if (paidNow.gt(0) && newSplitPlan) {
+      const chargePendings = woUnpaidCharges.map((ch) => ({
+        ch,
+        rem: money(chargeRemaining(ch)),
+      }));
+      for (let idx = 0; idx < activeLegs.length; idx++) {
+        const leg = activeLegs[idx]!;
+        const alloc = newSplitPlan.allocations[idx]!;
+        const legGoodsAmt = money(alloc.goodsAmount);
+        const legExtraAmt = money(alloc.chargeAmount);
+        const legTotalAmt = money(leg.amount);
+        let legReference = leg.reference?.trim() || null;
+
         if (
-          input.payment!.method !== "CASH" &&
-          input.payment!.method !== "CARD" &&
-          input.payment!.method !== "TRANSFER" &&
-          input.payment!.method !== "WALLET"
+          (input as { enforceExternalPaymentProof?: boolean })
+            .enforceExternalPaymentProof &&
+          leg.method !== "CASH" &&
+          (!leg.externalPaymentAttemptId || !leg.externalPaymentDeviceId)
         ) {
           throw new TRPCError({
             code: "BAD_REQUEST",
             message: appErrorMessage({
-              what: "تعذّر تحصيل الأجور الإضافية بهذه الوسيلة",
-              why: "الوسيلة المختارة غير مفعلة لقبض الأجور المرتبطة بالفاتورة",
-              doThis: "اختر نقداً أو بطاقة أو تحويلاً أو محفظة إلكترونية",
+              what: "تعذر تسليم امر الشغل بدفعة غير نقدية غير موثقة",
+              why: "التحصيل بوسيلة غير نقدية يتطلب تاكيد محاولة الدفع الخارجي اولا",
+              doThis: "اكد عملية الدفع الخارجي ثم اعد تنفيذ التسليم",
             }),
           });
         }
-        let remCharge = extraPaidNow;
-        const chargeAllocs: Array<{ chargeId: number; amount: string }> = [];
-        for (const ch of woUnpaidCharges) {
-          if (!remCharge.gt(0)) break;
-          const rem = money(chargeRemaining(ch));
-          if (!rem.gt(0)) continue;
-          const take = remCharge.lt(rem) ? remCharge : rem;
-          chargeAllocs.push({ chargeId: ch.id, amount: toDbMoney(take) });
-          remCharge = remCharge.minus(take);
+        if (leg.method !== "CASH" && leg.externalPaymentAttemptId != null) {
+          const lockedAttempt = await lockConfirmedExternalPaymentAttempt(
+            tx,
+            {
+              branchId: Number(wo.branchId),
+              channel: "SALES_COLLECTION",
+              method: leg.method,
+              amount: toDbMoney(legTotalAmt),
+              attemptId: leg.externalPaymentAttemptId,
+              deviceId: leg.externalPaymentDeviceId ?? null,
+            },
+            actor,
+          );
+          legReference = lockedAttempt.externalReference;
         }
-        const chargeCollection = await collectInvoiceChargesInTx(
-          tx,
-          {
+        const shiftId = leg.method === "CASH" ? deliveryShiftId : null;
+        const createdReceiptIds: number[] = [];
+        if (legGoodsAmt.gt(0)) {
+          const rRes = await tx.insert(receipts).values({
+            branchId: Number(wo.branchId),
+            shiftId,
+            direction: "IN",
+            amount: toDbMoney(legGoodsAmt),
+            paymentMethod: leg.method,
+            cashBucket: leg.method === "CASH" ? "DRAWER" : null,
+            status: "COMPLETED",
+            approvalStatus: "APPROVED",
+            referenceNumber: legReference,
+            invoiceId,
+            createdBy: actor.userId,
+          });
+          const goodsReceiptId = extractInsertId(rRes);
+          createdReceiptIds.push(goodsReceiptId);
+          const paymentRole = paymentAssetRole(
+            leg.method,
+            leg.method === "CASH" ? "DRAWER" : null,
+            "IN",
+          );
+          const paymentPostingSource = {
+            roleDebits: { [paymentRole]: legGoodsAmt },
+            roleCredits: { AR: legGoodsAmt },
+          };
+          await postEntry(tx, {
+            entryType: "PAYMENT_IN",
             branchId: Number(wo.branchId),
             invoiceId,
+            receiptId: goodsReceiptId,
             customerId: wo.customerId ?? null,
-            clientRequestId: input.clientRequestId ?? `WO-DELIVER:${wo.id}:${invoiceId}`,
-            sourceHash: idempotencyHash({
-              workOrderId: wo.id,
+            amount: legGoodsAmt,
+            paymentMethod: leg.method,
+            postingIntent: createPostingIntent(
+              "PAYMENT_IN_CUSTOMER",
+              "PAYMENT_IN",
+              [debitLine(paymentRole, legGoodsAmt), creditLine("AR", legGoodsAmt)],
+              paymentPostingSource,
+            ),
+            postingSourceComponents: paymentPostingSource,
+          });
+        }
+        if (legExtraAmt.gt(0)) {
+          if (
+            leg.method !== "CASH" &&
+            leg.method !== "CARD" &&
+            leg.method !== "TRANSFER" &&
+            leg.method !== "WALLET"
+          ) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: appErrorMessage({
+                what: "تعذّر تحصيل الأجور الإضافية بهذه الوسيلة",
+                why: "الوسيلة المختارة غير مفعلة لقبض الأجور المرتبطة بالفاتورة",
+                doThis: "اختر نقداً أو بطاقة أو تحويلاً أو محفظة إلكترونية",
+              }),
+            });
+          }
+          let remCharge = legExtraAmt;
+          const chargeAllocs: Array<{ chargeId: number; amount: string }> = [];
+          for (const item of chargePendings) {
+            if (!remCharge.gt(0)) break;
+            if (!item.rem.gt(0)) continue;
+            const take = remCharge.lt(item.rem) ? remCharge : item.rem;
+            chargeAllocs.push({ chargeId: item.ch.id, amount: toDbMoney(take) });
+            item.rem = item.rem.minus(take);
+            remCharge = remCharge.minus(take);
+          }
+          const chargeCollection = await collectInvoiceChargesInTx(
+            tx,
+            {
+              branchId: Number(wo.branchId),
               invoiceId,
-              clientRequestId: input.clientRequestId ?? null,
-            }),
-            paymentIndex: 0,
-            tender: {
-              method: input.payment!.method,
-              cashBucket: input.payment!.method === "CASH" ? "DRAWER" : null,
-              shiftId,
-              reference: paymentReference,
-              externalPaymentAttemptId: input.payment!.externalPaymentAttemptId ?? null,
+              customerId: wo.customerId ?? null,
+              clientRequestId:
+                input.clientRequestId ?? `WO-DELIVER:${wo.id}:${invoiceId}`,
+              sourceHash: idempotencyHash({
+                workOrderId: wo.id,
+                invoiceId,
+                clientRequestId: input.clientRequestId ?? null,
+                idx,
+              }),
+              paymentIndex: idx,
+              tender: {
+                method: leg.method,
+                cashBucket: leg.method === "CASH" ? "DRAWER" : null,
+                shiftId,
+                reference: legReference,
+                externalPaymentAttemptId: leg.externalPaymentAttemptId ?? null,
+              },
+              allocations: chargeAllocs,
+              skipCounterSettlement: true,
             },
-            allocations: chargeAllocs,
-            skipCounterSettlement: true,
-          },
-          actor,
-        );
-        createdReceiptIds.push(chargeCollection.receiptId);
-      }
-      if (
-        input.payment!.method !== "CASH" &&
-        input.payment!.externalPaymentAttemptId != null
-      ) {
-        await consumeExternalReceiptAllocationsTx(
-          tx,
-          {
-            branchId: Number(wo.branchId),
-            channel: "SALES_COLLECTION",
-            method: input.payment!.method,
-            amount: toDbMoney(paidNow),
-            attemptId: input.payment!.externalPaymentAttemptId,
-            deviceId: input.payment!.externalPaymentDeviceId ?? null,
-          },
-          createdReceiptIds,
-          actor,
-        );
+            actor,
+          );
+          createdReceiptIds.push(chargeCollection.receiptId);
+        }
+        if (leg.method !== "CASH" && leg.externalPaymentAttemptId != null) {
+          await consumeExternalReceiptAllocationsTx(
+            tx,
+            {
+              branchId: Number(wo.branchId),
+              channel: "SALES_COLLECTION",
+              method: leg.method,
+              amount: toDbMoney(legTotalAmt),
+              attemptId: leg.externalPaymentAttemptId,
+              deviceId: leg.externalPaymentDeviceId ?? null,
+            },
+            createdReceiptIds,
+            actor,
+          );
+        }
       }
     }
 
@@ -1392,38 +1463,13 @@ export function publishWorkOrderDeliveredRealtime(
 
 /** READY → DELIVERED: create invoice (sourceType=WORKORDER) + optional payment + SALE entry + AR adjust. */
 export async function deliverWorkOrder(input: DeliverWorkOrderInput, actor: Actor & { role?: string }) {
-  if (input.payment) {
-    assertPosPaymentMethodEnabled(input.payment.method);
-    if (input.payment.method === "CASH") {
-      if (
-        input.payment.externalPaymentAttemptId != null ||
-        input.payment.externalPaymentDeviceId?.trim()
-      ) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: appErrorMessage({
-            what: "تعذّر تسجيل دفعة التسليم النقدية",
-            why: "الطلب يحمل محاولة دفع خارجية بينما الطريقة المختارة نقداً",
-            doThis: "أزل ربط الجهاز عند الدفع النقدي أو اختر وسيلة الدفع غير النقدية المطابقة",
-          }),
-        });
-      }
-    } else if (
-      (input.payment.externalPaymentAttemptId != null ||
-        Boolean(input.payment.externalPaymentDeviceId?.trim())) &&
-      (!input.payment.externalPaymentAttemptId ||
-        !input.payment.externalPaymentDeviceId?.trim())
-    ) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: appErrorMessage({
-          what: "أكّد الدفع الخارجي على هذا الجهاز قبل تسجيل الدفعة",
-          why: "بيانات محاولة الدفع الخارجي غير مكتملة (معرّف المحاولة أو الجهاز مفقود)",
-          doThis: "أكّد العملية على جهاز الدفع ثم أعد إتمام التسليم",
-        }),
-      });
-    }
-  }
+  const rawLegs: DeliverWorkOrderPaymentLegInput[] =
+    input.payments && input.payments.length > 0
+      ? input.payments
+      : input.payment
+        ? [input.payment]
+        : [];
+  validateDeliverPaymentLegs(rawLegs);
   const result = await withTx((tx) => deliverWorkOrderInTx(tx, input, actor));
   publishWorkOrderDeliveredRealtime(result, actor.userId);
 

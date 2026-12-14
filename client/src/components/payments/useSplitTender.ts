@@ -3,24 +3,30 @@ import { trpc } from "@/lib/trpc";
 import { getDeviceCode } from "@/lib/offline/outbox";
 import { notify } from "@/lib/notify";
 import {
+  appliedTenderPayments,
+  extraForLeg,
   tenderAmount,
   tenderFingerprint,
   tenderPayments,
+  tenderPaymentsWithReference,
   tenderProblem,
   tenderTotals,
+  type SplitTenderChannel,
   type TenderPart,
   type TenderProof,
 } from "./splitTender";
 import { readTenderParts, readTenderProof, storeTender } from "./tenderStorage";
 
 export function useSplitTender(input: {
-  branchId: number;
+  branchId: number | null | undefined;
   ownerId?: number;
   sessionKey: string;
-  channel: "POS" | "RECEPTION";
+  channel: SplitTenderChannel;
+  station?: "SALES" | "RECEPTION" | "FULFILLMENT";
   canConfirm: boolean;
   disabled?: boolean;
   additionalFirstPaymentAmount?: string;
+  additionalFirstNonCashAmount?: string;
 }) {
   const [editorOpen, setEditorOpen] = useState(false);
   const [parts, setParts] = useState<TenderPart[]>([]);
@@ -31,10 +37,28 @@ export function useSplitTender(input: {
   const currentInput = useRef(input);
   currentInput.current = input;
   const proofCache = useRef(new Map<string, TenderProof>());
-  const scope = `${input.ownerId ?? 0}:${input.branchId}:${input.channel}:${input.sessionKey}`;
+  const scopeBranchKey = input.branchId != null && input.branchId > 0 ? String(input.branchId) : "unassigned";
+  const scope = `${input.ownerId ?? 0}:${scopeBranchKey}:${input.channel}:${input.sessionKey}`;
   const draftKey = `split-tender-draft:${scope}`;
   const [readyScope, setReadyScope] = useState("");
-  const currentParts = readyScope === scope ? parts.map((part,index)=>({...part,proof:part.proof?.fingerprint===tenderFingerprint(input.branchId,input.channel,part,index===0?input.additionalFirstPaymentAmount:"0")?part.proof:null})) : [];
+  const legExtra = (list: readonly Pick<TenderPart, "method">[], idx: number) =>
+    extraForLeg(
+      list,
+      idx,
+      input.additionalFirstPaymentAmount ?? "0",
+      input.additionalFirstNonCashAmount ?? "0",
+    );
+  const currentParts =
+    readyScope === scope && input.branchId != null && input.branchId > 0
+      ? parts.map((part, index) => ({
+          ...part,
+          proof:
+            part.proof?.fingerprint ===
+            tenderFingerprint(input.branchId!, input.channel, part, legExtra(parts, index))
+              ? part.proof
+              : null,
+        }))
+      : [];
   const cacheKey = (fingerprint: string) =>
     `split-tender-proof:${scope}:${fingerprint}`;
   const restore = (fingerprint: string): TenderProof | null => {
@@ -45,9 +69,10 @@ export function useSplitTender(input: {
   };
   const remember = (proof: TenderProof, epoch: number) => {
     const latest = currentInput.current;
+    const latestBranchKey = latest.branchId != null && latest.branchId > 0 ? String(latest.branchId) : "unassigned";
     if (
       epoch === requestEpoch.current &&
-      `${latest.ownerId ?? 0}:${latest.branchId}:${latest.channel}:${latest.sessionKey}` ===
+      `${latest.ownerId ?? 0}:${latestBranchKey}:${latest.channel}:${latest.sessionKey}` ===
         scope
     )
       proofCache.current.set(proof.fingerprint, proof);
@@ -69,8 +94,34 @@ export function useSplitTender(input: {
   useEffect(() => {
     if (readyScope === scope) storeTender(draftKey, parts);
   }, [parts, scope, readyScope]);
-  const fingerprintFor=(part:TenderPart,index:number)=>tenderFingerprint(input.branchId,input.channel,part,index===0?input.additionalFirstPaymentAmount:"0");
-  const router = input.channel === "POS" ? trpc.sales : trpc.reception;
+  const fingerprintFor = (
+    part: TenderPart,
+    index: number,
+    list: readonly Pick<TenderPart, "method">[] = parts,
+  ) =>
+    input.branchId != null && input.branchId > 0
+      ? tenderFingerprint(input.branchId, input.channel, part, legExtra(list, index))
+      : "";
+  const trpcAny = trpc as unknown as Record<string, any>;
+  const usesFulfillmentRouter =
+    (input.channel === "DELIVERY_COLLECTION" || input.station === "FULFILLMENT") &&
+    Boolean(trpcAny.delivery?.fulfillment?.charges?.initiateExternalPayment);
+  const usesVoucherRouter =
+    input.channel === "VOUCHER" && Boolean(trpcAny.vouchers?.initiateExternalPayment);
+  const router =
+    input.channel === "RECEPTION" || input.station === "RECEPTION"
+      ? trpc.reception
+      : usesFulfillmentRouter
+        ? trpcAny.delivery.fulfillment.charges
+        : usesVoucherRouter
+          ? trpcAny.vouchers
+          : trpc.sales;
+  const externalChannelArg: { channel?: "POS" | "SALES_COLLECTION" } =
+    input.channel === "POS"
+      ? { channel: "POS" }
+      : input.channel === "RECEPTION" || usesFulfillmentRouter || usesVoucherRouter
+        ? {}
+        : { channel: "SALES_COLLECTION" };
   const start = router.initiateExternalPayment.useMutation();
   const finish = router.confirmExternalPayment.useMutation();
   function update(
@@ -79,22 +130,22 @@ export function useSplitTender(input: {
   ) {
     if (readyScope !== scope) return;
     setError(null);
-    setParts((previous) =>
-      previous.map((part,index) => {
-        if (part.id !== id) return part;
-        const next = { ...part, ...patch };
-        const fingerprint = fingerprintFor(next,index);
+    setParts((previous) => {
+      const nextList = previous.map((part) => (part.id === id ? { ...part, ...patch } : part));
+      return nextList.map((next, index) => {
+        if (next.id !== id) return next;
+        const fingerprint = fingerprintFor(next, index, nextList);
         return {
           ...next,
           proof:
             next.method === "CASH"
               ? null
-              : part.proof?.fingerprint === fingerprint
-                ? part.proof
+              : next.proof?.fingerprint === fingerprint
+                ? next.proof
                 : restore(fingerprint),
         };
-      }),
-    );
+      });
+    });
   }
   async function confirm(id: string) {
     const part = parts.find((p) => p.id === id);
@@ -114,6 +165,7 @@ export function useSplitTender(input: {
       !tenderAmount(part.amount).gt(0)
     )
       return setError("حدّد الفرع ومبلغ الدفعة ومرجع العملية أولاً.");
+    const activeBranchId = input.branchId;
     const fingerprint = fingerprintFor(part,parts.indexOf(part));
     const epoch = requestEpoch.current;
     const stillCurrent = () =>
@@ -123,6 +175,7 @@ export function useSplitTender(input: {
       currentInput.current.channel === input.channel &&
       currentInput.current.sessionKey === input.sessionKey &&
       currentInput.current.additionalFirstPaymentAmount === input.additionalFirstPaymentAmount &&
+      currentInput.current.additionalFirstNonCashAmount === input.additionalFirstNonCashAmount &&
       currentInput.current.canConfirm &&
       !currentInput.current.disabled;
     busy.current = true;
@@ -146,19 +199,21 @@ export function useSplitTender(input: {
         };
         remember(proof, epoch);
         const args = {
-          branchId: input.branchId,
+          branchId: activeBranchId,
           method: part.method,
-          amount: tenderAmount(part.amount).plus(parts.indexOf(part)===0?tenderAmount(input.additionalFirstPaymentAmount??"0"):0).toFixed(2),
+          amount: tenderAmount(part.amount)
+            .plus(tenderAmount(legExtra(parts, parts.indexOf(part))))
+            .toFixed(2),
           reference: part.reference.trim(),
           requestId,
           deviceId,
         };
         const startMutate = start.mutateAsync as (
-          payload: typeof args & { channel?: "POS" },
+          payload: typeof args & { channel?: "POS" | "SALES_COLLECTION" },
         ) => Promise<{ attemptId: number }>;
         const result = await startMutate({
           ...args,
-          ...(input.channel === "POS" ? { channel: "POS" as const } : {}),
+          ...externalChannelArg,
         });
         proof = {
           attemptId: result.attemptId,
@@ -178,13 +233,13 @@ export function useSplitTender(input: {
           branchId: number;
           attemptId: number;
           deviceId: string;
-          channel?: "POS";
+          channel?: "POS" | "SALES_COLLECTION";
         }) => Promise<unknown>;
         await finishMutate({
-          branchId: input.branchId,
+          branchId: activeBranchId,
           attemptId,
           deviceId,
-          ...(input.channel === "POS" ? { channel: "POS" as const } : {}),
+          ...externalChannelArg,
         });
         proof = { ...proof, confirmed: true };
         remember(proof, epoch);
@@ -225,8 +280,24 @@ export function useSplitTender(input: {
     setParts([]);
     setError(null);
   }
+  const checkProblem = (due: string): string | null => {
+    if (input.branchId == null || input.branchId <= 0) {
+      return "حدّد الفرع أولاً قبل تقسيم الدفعة.";
+    }
+    return tenderProblem(
+      currentParts,
+      due,
+      input.branchId,
+      input.channel,
+      input.additionalFirstPaymentAmount,
+      input.additionalFirstNonCashAmount,
+    );
+  };
   return {
-    proofAmount:(part:TenderPart,index:number)=>tenderAmount(part.amount).plus(index===0?tenderAmount(input.additionalFirstPaymentAmount??"0"):0).toFixed(2),
+    proofAmount: (part: TenderPart, index: number) =>
+      tenderAmount(part.amount)
+        .plus(tenderAmount(legExtra(currentParts, index)))
+        .toFixed(2),
     ready: readyScope === scope,
     editorOpen: readyScope === scope && editorOpen,
     setEditorOpen,
@@ -277,21 +348,30 @@ export function useSplitTender(input: {
     confirm,
     reset,
     totals: (due: string) => tenderTotals(currentParts, due),
-    problem: (due: string) =>
-      tenderProblem(currentParts, due, input.branchId, input.channel,input.additionalFirstPaymentAmount),
+    problem: checkProblem,
     payments: (due: string) => {
-      const problem = tenderProblem(
-        currentParts,
-        due,
-        input.branchId,
-        input.channel,
-        input.additionalFirstPaymentAmount,
-      );
+      const problem = checkProblem(due);
       if (problem) {
         setError(problem);
         return null;
       }
       return tenderPayments(currentParts);
+    },
+    paymentsWithReference: (due: string) => {
+      const problem = checkProblem(due);
+      if (problem) {
+        setError(problem);
+        return null;
+      }
+      return tenderPaymentsWithReference(currentParts);
+    },
+    appliedPayments: (due: string) => {
+      const problem = checkProblem(due);
+      if (problem) {
+        setError(problem);
+        return null;
+      }
+      return appliedTenderPayments(currentParts, due);
     },
   };
 }

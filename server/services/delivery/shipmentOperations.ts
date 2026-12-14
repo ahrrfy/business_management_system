@@ -25,11 +25,18 @@ import {
   MATERIALIZED_RECEIPT_STATUSES,
 } from "../cash/cashAvailability";
 import { resolveBranchCashShiftTx } from "../shiftService";
-import { cancelDeliveryAssignmentInTx } from "./cancellation";
+import {
+  cancelDeliveryAssignmentInTx,
+  type HeldFeeDisposition,
+} from "./cancellation";
 import { confirmConsignmentDelivery } from "./courier";
 import { reassignDeliveryConsignment } from "./parties";
 import { allocateProportionally } from "./remittance";
-import { refundHeldDeliveryFeeForReturnTx, returnConsignment } from "./returns";
+import {
+  refundHeldDeliveryFeeForReturnTx,
+  returnConsignment,
+  type CourierReturnTripFeeOption,
+} from "./returns";
 import {
   loadShipmentMembersTx,
   operationalShipmentMembers,
@@ -64,6 +71,8 @@ export interface ConfirmShipmentDeliveryInput extends ShipmentOperationInput {
 export interface ShipmentReasonInput extends ShipmentOperationInput {
   reason: string;
   physicalHeldConfirmed?: boolean;
+  heldFeeDisposition?: HeldFeeDisposition | null;
+  switchToWalkIn?: boolean;
 }
 export interface DeclareShipmentReturnInput extends Omit<
   ShipmentReasonInput,
@@ -75,9 +84,12 @@ export interface DeclareShipmentReturnInput extends Omit<
 export interface ReturnShipmentInput extends ShipmentReasonInput {
   workOrderDisposition?: "RETURN_TO_READY" | "CANCEL_FINAL" | null;
   refundShiftId?: number | null;
+  courierReturnTripFee?: CourierReturnTripFeeOption | null;
 }
 export interface ReassignShipmentDriverInput extends ShipmentOperationInput {
+  partyId?: number;
   assignedUserId?: number | null;
+  externalTrackingRef?: string | null;
 }
 
 function reject(
@@ -462,20 +474,23 @@ export async function returnShipment(
             returnReason: input.reason,
             refundShiftId: input.refundShiftId,
             workOrderDisposition: input.workOrderDisposition ?? null,
+            courierReturnTripFee: input.courierReturnTripFee ?? null,
             clientRequestId: memberKey(input, Number(row.id)),
           },
           tx,
           { shipmentMember: true },
         );
-      for (const source of original.filter((row) =>
-        money(row.deliveryFee).gt(0),
-      ))
-        await refundHeldDeliveryFeeForReturnTx(
-          tx,
-          source,
-          actor,
-          refundShiftId == null ? null : { shiftId: refundShiftId },
-        );
+      if (input.courierReturnTripFee?.earnForCourier !== true) {
+        for (const source of original.filter((row) =>
+          money(row.deliveryFee).gt(0),
+        ))
+          await refundHeldDeliveryFeeForReturnTx(
+            tx,
+            source,
+            actor,
+            refundShiftId == null ? null : { shiftId: refundShiftId },
+          );
+      }
     },
     async (tx, rows) => {
       const invoiceIds = [0, ...rows.flatMap((row) => row.invoiceId == null ? [] : [Number(row.invoiceId)])];
@@ -612,19 +627,33 @@ export async function reassignShipmentDriver(
     "delivery.reassignShipment",
     input,
     actor,
-    async (tx, rows, partyId) => {
+    async (tx, rows, currentPartyId) => {
+      const targetPartyId = input.partyId ?? currentPartyId;
       for (const row of rows)
         await reassignDeliveryConsignment(
           {
-            partyId,
+            partyId: targetPartyId,
             consignmentId: Number(row.id),
             assignedUserId: input.assignedUserId,
+            ...(input.externalTrackingRef != null
+              ? { externalTrackingRef: input.externalTrackingRef }
+              : {}),
             clientRequestId: memberKey(input, Number(row.id)),
           },
           actor,
           tx,
           { shipmentMember: true },
         );
+    },
+    async (tx) => {
+      if (input.partyId != null) {
+        await tx
+          .select({ id: deliveryParties.id })
+          .from(deliveryParties)
+          .where(eq(deliveryParties.id, input.partyId))
+          .for("update")
+          .limit(1);
+      }
     },
   );
 }

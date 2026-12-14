@@ -49,6 +49,7 @@ export function SplitTenderButton({
             : "تقسيم الدفع (نقدي + بطاقة)"}
         </Button>
       </span>
+      {open ? (
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent
           className="sm:max-w-lg max-h-[90dvh] overflow-y-auto"
@@ -231,6 +232,7 @@ export function SplitTenderButton({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      ) : null}
     </>
   );
 }

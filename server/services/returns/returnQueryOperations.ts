@@ -19,6 +19,7 @@ import {
   auditLogs,
   branchStock,
   customers,
+  deliveryConsignments,
   invoiceItems,
   invoices,
   productPrices,
@@ -453,6 +454,9 @@ export async function getReturnableInvoiceDetail(
           correctedByInvoiceId: invoices.correctedByInvoiceId,
           returnedTotal: invoices.returnedTotal,
           paymentMethod: invoices.paymentMethod,
+          deliveryFree: invoices.deliveryFree,
+          deliveryWaivedAmount: invoices.deliveryWaivedAmount,
+          deliveryFee: invoices.deliveryFee,
         })
         .from(invoices)
         .leftJoin(customers, eq(invoices.customerId, customers.id))
@@ -722,6 +726,52 @@ export async function getReturnableInvoiceDetail(
       ? inv.invoiceDate.toISOString().slice(0, 10)
       : String(inv.invoiceDate ?? "").slice(0, 10);
 
+  const [priorFeeDeductRow] = await db
+    .select({ id: accountingEntries.id })
+    .from(accountingEntries)
+    .where(
+      and(
+        eq(accountingEntries.invoiceId, Number(inv.id)),
+        sql`${accountingEntries.dedupeKey} LIKE ${`FULFILLMENT_CHARGE_ACCRUAL:RETURN_FEE_DEDUCT%:INV:${Number(inv.id)}`}`,
+      ),
+    )
+    .limit(1);
+  const [activeConsignment] = await db
+    .select({
+      id: deliveryConsignments.id,
+      deliveryFee: deliveryConsignments.deliveryFee,
+      feeCollection: deliveryConsignments.feeCollection,
+      status: deliveryConsignments.status,
+      parcelStatus: deliveryConsignments.parcelStatus,
+    })
+    .from(deliveryConsignments)
+    .where(
+      and(
+        eq(deliveryConsignments.invoiceId, Number(inv.id)),
+        sql`${deliveryConsignments.status} <> 'CANCELLED'`,
+      ),
+    )
+    .orderBy(desc(deliveryConsignments.id))
+    .limit(1);
+  const candidateWaivedFeeD = round2(
+    money(inv.deliveryWaivedAmount ?? "0").gt(0)
+      ? money(inv.deliveryWaivedAmount ?? "0")
+      : money(activeConsignment?.deliveryFee ?? inv.deliveryFee ?? "0"),
+  );
+  const isEligibleFreeShippingForFeeDeduction =
+    priorFeeDeductRow == null &&
+    candidateWaivedFeeD.gt(0) &&
+    (Boolean(inv.deliveryFree) ||
+      money(inv.deliveryWaivedAmount ?? "0").gt(0) ||
+      activeConsignment?.feeCollection === "SHOP") &&
+    activeConsignment?.parcelStatus !== "CANCELLED" &&
+    (activeConsignment == null ||
+      ["DELIVERED", "PARTIAL"].includes(activeConsignment.status) ||
+      ["DELIVERED", "PARTIAL"].includes(activeConsignment.parcelStatus));
+  const eligibleDeliveryFeeDeduction = isEligibleFreeShippingForFeeDeduction
+    ? candidateWaivedFeeD.toFixed(2)
+    : "0.00";
+
   return {
     directReturnPolicy: {
       canApproveUnlimited,
@@ -817,6 +867,7 @@ export async function getReturnableInvoiceDetail(
     returnedTotal: inv.returnedTotal ?? "0",
     paymentMethod: inv.paymentMethod,
     paidByMethod,
+    eligibleDeliveryFeeDeduction,
     extraCharges,
     items,
   };

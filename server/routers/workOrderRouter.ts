@@ -2572,6 +2572,19 @@ export const workOrderRouter = router({
           externalPaymentAttemptId: z.number().int().positive().nullish(),
           externalPaymentDeviceId: z.string().trim().min(1).max(120).nullish(),
         }).optional(),
+        payments: z
+          .array(
+            z.object({
+              amount: positiveMoneyString,
+              method: receptionPaymentMethod,
+              reference: z.string().trim().max(100).nullish(),
+              externalPaymentAttemptId: z.number().int().positive().nullish(),
+              externalPaymentDeviceId: z.string().trim().min(1).max(120).nullish(),
+            }),
+          )
+          .min(1)
+          .max(10)
+          .optional(),
         clientRequestId: z.string().optional().nullable(),
         /** إقرارُ تسليم جزءٍ من طلبٍ إخوتُه لم يجهزوا (ش٥) — يفشل مغلقاً بدونه. */
         partialDispatchConfirmed: z.boolean().optional(),
@@ -2589,20 +2602,27 @@ export const workOrderRouter = router({
           : (ctx.user.branchId ?? 1);
         approvedByManagerId = await verifyManagerApproval(input.managerApproval, ctx, effectiveBranchId);
       }
-      if (
-        input.payment &&
-        money(input.payment.amount).gt(0) &&
-        input.payment.method !== "CASH" &&
-        (!input.payment.externalPaymentAttemptId || !input.payment.externalPaymentDeviceId)
-      ) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: appErrorMessage({
-            what: "تعذر تسليم امر الشغل بدفعة غير نقدية غير موثقة",
-            why: "دفعات البطاقة والتحويل والمحفظة عند التسليم تتطلب محاولة دفع خارجية مؤكدة مرتبطة بالجهاز",
-            doThis: "اكد نجاح عملية الدفع من بطاقة التحصيل اولا ثم اعد التسليم",
-          }),
-        });
+      const deliverLegs =
+        input.payments && input.payments.length > 0
+          ? input.payments
+          : input.payment
+            ? [input.payment]
+            : [];
+      for (const leg of deliverLegs) {
+        if (
+          money(leg.amount).gt(0) &&
+          leg.method !== "CASH" &&
+          (!leg.externalPaymentAttemptId || !leg.externalPaymentDeviceId)
+        ) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: "تعذر تسليم امر الشغل بدفعة غير نقدية غير موثقة",
+              why: "دفعات البطاقة والتحويل والمحفظة عند التسليم تتطلب محاولة دفع خارجية مؤكدة مرتبطة بالجهاز",
+              doThis: "اكد نجاح عملية الدفع من بطاقة التحصيل اولا ثم اعد التسليم",
+            }),
+          });
+        }
       }
       const deliverPayload = {
         ...input,

@@ -4,7 +4,7 @@ import { Building2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MoneyInput } from "@/components/form/MoneyInput";
-import { fmt } from "@/lib/money";
+import { D, fmt } from "@/lib/money";
 import { CompanyStatementScanQueue } from "@/components/delivery/CompanyStatementScanQueue";
 import {
   shipmentStatementCandidates,
@@ -15,8 +15,14 @@ import {
 import { CompanyStatementImport } from "@/components/delivery/CompanyStatementImport";
 import type { OpenConsignmentRow } from "./collectTypesAndHelpers";
 import { CompanyStatementParcelsList } from "./CompanyStatementParcelsList";
+import {
+  DEFAULT_CASH_TENDER,
+  DeliveryInboundTenderPicker,
+  type InboundTenderSelection,
+} from "./DeliveryInboundTenderPicker";
 
 export interface CompanyStatementPanelProps {
+  branchId?: number;
   selectedPartyId: number;
   statementNumber: string;
   setStatementNumber: Dispatch<SetStateAction<string>>;
@@ -51,8 +57,12 @@ export interface CompanyStatementPanelProps {
   statementFeeNeedsExplicit: boolean;
   statementFeeMismatch: boolean;
   statementDeductionsNum: Decimal;
+  statementAutomaticFees?: Decimal;
   statementSelectedCodTotal: Decimal;
   statementNetExpected: Decimal;
+  statementTender?: InboundTenderSelection;
+  tenderSessionKey?: string;
+  onStatementTenderChange?: (next: InboundTenderSelection) => void;
   releaseStatementGroupKeys: (
     rowsToRelease: ReadonlyArray<{ id: number; shipmentLeaderConsignmentId?: number | null }>,
   ) => void;
@@ -61,6 +71,11 @@ export interface CompanyStatementPanelProps {
 
 export function CompanyStatementPanel(p: CompanyStatementPanelProps) {
   const statementBusy = p.companyStatementPending || p.hasPendingStatement;
+  const tender = p.statementTender ?? DEFAULT_CASH_TENDER;
+  const canReceiveSelectedTender = p.canReceiveCash || !tender.hasCashLeg;
+  const effectiveFees = p.statementDeductionsNum.gt(0)
+    ? p.statementDeductionsNum
+    : (p.statementAutomaticFees ?? D(0));
   return (
     <div className="space-y-4">
       <div className="rounded-xl border border-primary/20 bg-primary/5 p-3.5 space-y-3">
@@ -213,16 +228,25 @@ export function CompanyStatementPanel(p: CompanyStatementPanelProps) {
         releaseStatementGroupKeys={p.releaseStatementGroupKeys}
       />
 
-      {p.canReceiveCash && (p.statementSelectedRows.length > 0 || p.hasPendingStatement) && (
+      {canReceiveSelectedTender && (p.statementSelectedRows.length > 0 || p.hasPendingStatement) && (
         <div className="rounded-xl border border-[var(--sem-pos)]/30 bg-[var(--sem-pos-bg)]/20 p-4 space-y-3">
           <p className="text-sm font-extrabold text-[var(--sem-pos)]">
-            مطابقة كشف الجهة وتوريد الصافي للدرج
+            مطابقة كشف الجهة وتوريد الصافي للمكتبة
           </p>
           {p.hasPendingStatement && (
             <p role="alert" className="text-sm font-bold">
               نتيجة الكشف غير مؤكدة؛ أعد إرسال الطلب المحفوظ نفسه للتحقق من تسجيله.
             </p>
           )}
+          <div className="rounded-lg border border-[var(--sem-pos)]/40 bg-background/80 p-2.5 text-xs font-bold tabular-nums">
+            تحصيل المندوب {fmt(p.statementSelectedCodTotal.toFixed(2))} − أجوره المستحقة بالمقاصة{" "}
+            {fmt(effectiveFees.toFixed(2))} = الصافي المسلم{" "}
+            <span className="text-[var(--sem-pos)] font-extrabold">
+              {p.statementFeeNeedsExplicit
+                ? "يتطلب مطابقة الاستقطاع"
+                : `${fmt(p.statementNetExpected.toFixed(2))} د.ع`}
+            </span>
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs border-b border-[var(--sem-pos)]/20 pb-3">
             <div>
               <span className="text-muted-foreground block">طرود الكشف المسلّمة</span>
@@ -250,6 +274,17 @@ export function CompanyStatementPanel(p: CompanyStatementPanelProps) {
             </p>
           )}
 
+          {p.onStatementTenderChange && p.statementNetExpected.gt(0) && p.branchId != null && p.branchId > 0 && (
+            <DeliveryInboundTenderPicker
+              branchId={p.branchId}
+              sessionKey={p.tenderSessionKey ?? `stmt:${p.selectedPartyId}`}
+              due={p.statementNetExpected.toFixed(2)}
+              disabled={statementBusy}
+              value={tender}
+              onChange={p.onStatementTenderChange}
+            />
+          )}
+
           <div className="flex flex-wrap items-center gap-2 pt-1">
             <p className="flex-1 text-sm font-bold">
               المبلغ المستلم:{" "}
@@ -262,7 +297,9 @@ export function CompanyStatementPanel(p: CompanyStatementPanelProps) {
               disabled={
                 !p.canRecordCompanyStatement ||
                 p.companyStatementPending ||
-                ((p.statementFeeBlocked ||
+                ((!tender.ready ||
+                  !canReceiveSelectedTender ||
+                  p.statementFeeBlocked ||
                   p.statementFeeNeedsExplicit ||
                   p.statementFeeMismatch ||
                   p.statementDeductionsNum.gt(p.statementSelectedCodTotal)) &&
@@ -271,9 +308,14 @@ export function CompanyStatementPanel(p: CompanyStatementPanelProps) {
               }
               onClick={() => void p.onSubmitStatement()}
             >
-              {p.companyStatementPending ? "جارٍ التوريد…" : "تسوية الكشف وتوريد النقد"}
+              {p.companyStatementPending ? "جارٍ التوريد…" : "تسوية الكشف وتوريد الصافي"}
             </Button>
           </div>
+          {tender.problem && (
+            <p role="alert" className="text-xs font-bold text-destructive">
+              {tender.problem}
+            </p>
+          )}
           {p.statementFeeBlocked && (
             <p role="alert" className="text-sm font-bold text-destructive">
               راجع قيود أجرة الشحنة وجهتها وفرعها وقاعدة العمولة قبل التوريد.
@@ -290,7 +332,7 @@ export function CompanyStatementPanel(p: CompanyStatementPanelProps) {
             </p>
           )}
           <p className="text-[11px] leading-5 text-muted-foreground">
-            هذا المسار نقدي إلى درج الوردية فقط. إذا كان السداد تحويلاً بنكياً فلا تسجله كنقد؛ أوقف العملية وسلّم مرجع التحويل للمحاسب لإثباته قبل التسوية.
+            وسائل الاستلام المعتمدة: نقدي (إلى الدرج أو الخزينة) أو بطاقة (عبر جهاز الدفع المؤكد) أو تقسيم (نقدي + بطاقة).
           </p>
         </div>
       )}

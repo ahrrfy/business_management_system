@@ -8,6 +8,7 @@ import {
   Truck,
 } from "lucide-react";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
+import { GOVERNORATES, deliveryFeeFor, governorateById } from "@shared/governorates";
 import { useIsMutating } from "@tanstack/react-query";
 import { RequestsWorkspace } from "@/components/fulfillment/RequestsWorkspace";
 import {
@@ -129,18 +130,26 @@ export function WorkflowDispatchStation({
     id: preview.source.id,
     expectedVersion: preview.source.version,
   }));
+  const aftercare =
+    rows.length === 1 && rows[0].preview.source.kind === "aftercareExecution";
+  const isFreeShipping =
+    !aftercare &&
+    rows.some(
+      (row) =>
+        row.preview.money.feeCollection === "SHOP" &&
+        row.preview.source.kind !== "aftercareExecution",
+    );
+  const lockedShopFee = aftercare || isFreeShipping;
   const batch = trpc.delivery.workflow.previewBatch.useQuery(
     {
       sources: references,
       branchId,
       deliveryFee: draft.deliveryFee,
-      feeCollection: draft.feeCollection,
+      feeCollection: lockedShopFee ? "SHOP" : draft.feeCollection,
       ...(draft.collectCreditOnDelivery == null ? {} : { collectCreditOnDelivery: draft.collectCreditOnDelivery }),
     },
     { enabled: references.length > 0 && pendingScans === 0 && !frozen },
   );
-  const aftercare =
-    rows.length === 1 && rows[0].preview.source.kind === "aftercareExecution";
   const blocked = batch.data?.blockedReasons ?? [];
   const summary = batch.data?.summary;
   const creditAmount = (batch.data?.sources ?? rows.map((row) => row.preview)).reduce((sum, preview) => sum.plus(
@@ -249,7 +258,7 @@ export function WorkflowDispatchStation({
           codes: next.map((row) => row.raw),
           collectCreditOnDelivery: undefined,
           ...(next.length === 0
-            ? { name: "", phone: "", address: "", tracking: "", notes: "" }
+            ? { name: "", phone: "", governorate: "", address: "", tracking: "", notes: "" }
             : {}),
         }));
       }
@@ -550,6 +559,14 @@ export function WorkflowDispatchStation({
         return;
       }
       if (
+        !aftercare &&
+        (lockedShopFee || draft.feeCollection === "SHOP" || draft.feeCollection === "COUNTER") &&
+        D(draft.deliveryFee).lte(0)
+      ) {
+        setMessage("أدخل أجرة التوصيل الفعلية للناقل (أكبر من صفر) قبل الإسناد");
+        return;
+      }
+      if (
         draft.name.trim().length < 2 ||
         draft.phone.trim().length < 5 ||
         draft.address.trim().length < 3
@@ -570,6 +587,11 @@ export function WorkflowDispatchStation({
         return;
       const packWindow = preopenDocumentWindow();
       const labelWindow = preopenShippingLabelWindow();
+      const govName = snapshot.governorate ? governorateById(snapshot.governorate)?.name : null;
+      const normalizedAddress =
+        govName && !snapshot.address.includes(govName)
+          ? `${govName} - ${snapshot.address.trim()}`
+          : snapshot.address.trim();
       await send({
         sources: quote.sources.map(({ source }) => ({
           kind: source.kind,
@@ -583,9 +605,9 @@ export function WorkflowDispatchStation({
           : {}),
         recipientName: snapshot.name.trim(),
         recipientPhone: snapshot.phone.trim(),
-        deliveryAddress: snapshot.address.trim(),
+        deliveryAddress: normalizedAddress,
         deliveryFee: snapshot.deliveryFee,
-        feeCollection: aftercare ? "SHOP" : snapshot.feeCollection,
+        feeCollection: lockedShopFee ? "SHOP" : snapshot.feeCollection,
         ...(creditChoiceRequired ? { collectCreditOnDelivery: snapshot.collectCreditOnDelivery } : {}),
         externalTrackingRef: snapshot.tracking.trim() || undefined,
         notes: snapshot.notes.trim() || undefined,
@@ -1047,6 +1069,17 @@ export function WorkflowDispatchStation({
           <Truck className="size-4" aria-hidden />
           الإسناد والمستلم
         </div>
+        {isFreeShipping && (
+          <div
+            role="status"
+            className="flex items-start gap-2 rounded-md border border-emerald-500/40 bg-emerald-500/10 p-2.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300"
+          >
+            <CheckCircle2 aria-hidden className="mt-0.5 size-4 shrink-0" />
+            <span>
+              الطلب مشمول بعرض التوصيل المجاني — التوصيل 0 د.ع على الزبون، وأجرة المندوب على المكتبة
+            </span>
+          </div>
+        )}
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="space-y-1 text-sm">
             جهة التوصيل
@@ -1056,6 +1089,10 @@ export function WorkflowDispatchStation({
               onValueChange={(value) => {
                 change("partyId", value);
                 change("driverId", "");
+                const picked = availableParties.find((p) => String(p.id) === value);
+                if (picked && !aftercare && D(draft.deliveryFee).lte(0) && D(picked.defaultFee ?? 0).gt(0)) {
+                  change("deliveryFee", D(picked.defaultFee).toFixed(2));
+                }
               }}
             >
               <option value="">اختر الجهة</option>
@@ -1107,7 +1144,28 @@ export function WorkflowDispatchStation({
               ariaLabel="هاتف مستلم الإسناد"
             />
           </label>
-          <label className="space-y-1 text-sm sm:col-span-2">
+          <label className="space-y-1 text-sm">
+            المحافظة
+            <AppSelect
+              value={draft.governorate}
+              disabled={formFrozen}
+              onValueChange={(value) => {
+                change("governorate", value);
+                if (value && !aftercare && D(draft.deliveryFee).lte(0)) {
+                  const quote = deliveryFeeFor(value);
+                  if (quote > 0) change("deliveryFee", D(quote).toFixed(2));
+                }
+              }}
+            >
+              <option value="">اختر المحافظة (اختياري)</option>
+              {GOVERNORATES.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+            </AppSelect>
+          </label>
+          <label className="space-y-1 text-sm">
             عنوان التوصيل
             <Input
               value={draft.address}
@@ -1127,13 +1185,14 @@ export function WorkflowDispatchStation({
           <label className="space-y-1 text-sm">
             تحمل وقبض الأجرة
             <AppSelect
-              value={aftercare ? "SHOP" : draft.feeCollection}
-              disabled={formFrozen || aftercare}
+              value={lockedShopFee ? "SHOP" : draft.feeCollection}
+              disabled={formFrozen || lockedShopFee}
               onValueChange={(value) => {
                 if (
-                  value === "COURIER" ||
-                  value === "COUNTER" ||
-                  value === "SHOP"
+                  !lockedShopFee &&
+                  (value === "COURIER" ||
+                    value === "COUNTER" ||
+                    value === "SHOP")
                 )
                   change("feeCollection", value);
               }}

@@ -44,6 +44,9 @@ export interface InvoiceReceiptSource {
   subtotal: string | number;
   discountAmount?: string | number | null;
   taxAmount?: string | number | null;
+  cashRounding?: string | number | null;
+  cashRoundingAdjustment?: string | number | null;
+  heldDeliveryFee?: string | number | null;
   total: string | number;
   paidAmount?: string | number | null;
   returnedTotal?: string | number | null;
@@ -148,11 +151,15 @@ export function invoiceToReceipt(d: InvoiceReceiptSource): ReceiptBrowserData {
   const credit = D(amounts.remainingAmount);
   const combinedRemaining = D(extraTotals.combinedRemaining);
   const isCod = d.paymentMode === "COD" || d.collectCreditOnDelivery === true;
-  const paymentMethodDisplay = d.paymentMethod
-    ? paymentMethodLabel(d.paymentMethod)
-    : (isCod && combinedRemaining.gt(0))
-      ? "الدفع عند الاستلام"
-      : null;
+  const isZeroUpfrontCod =
+    isCod && D(extraTotals.combinedPaid ?? 0).lte(0) && combinedRemaining.gt(0);
+  const paymentMethodDisplay = isZeroUpfrontCod
+    ? "الدفع عند الاستلام"
+    : d.paymentMethod
+      ? paymentMethodLabel(d.paymentMethod)
+      : (isCod && combinedRemaining.gt(0))
+        ? "الدفع عند الاستلام"
+        : null;
 
   const derivedLegs = d.paymentLegs && d.paymentLegs.length > 0
     ? d.paymentLegs
@@ -260,6 +267,30 @@ export function invoiceToReceipt(d: InvoiceReceiptSource): ReceiptBrowserData {
     subtotal: d.subtotal,
     discount: d.discountAmount ?? null,
     tax: d.taxAmount ?? null,
+    cashRounding: d.cashRounding ?? d.cashRoundingAdjustment ?? null,
+    ...(d.heldDeliveryFee != null
+      ? { heldDeliveryFee: d.heldDeliveryFee }
+      : Array.isArray(d.payments)
+        ? {
+            heldDeliveryFee: round2(
+              d.payments
+                .filter(
+                  (p) =>
+                    (!p.status || p.status === "COMPLETED") &&
+                    typeof p.referenceNumber === "string" &&
+                    /^DLV-FEE-(?:INV|WO)-\d+$/.test(p.referenceNumber.trim()),
+                )
+                .reduce(
+                  (sum, p) =>
+                    p.direction === "OUT"
+                      ? sum.minus(D(p.amount ?? 0))
+                      : sum.plus(D(p.amount ?? 0)),
+                  D(0),
+                )
+                .clamp(0, Infinity),
+            ).toFixed(2),
+          }
+        : {}),
     total: d.total,
     status: d.status ?? null,
     returnedTotal: amounts.returnedTotal,

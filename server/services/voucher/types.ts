@@ -3,12 +3,23 @@
 type PaymentMethod = "CASH" | "CARD" | "CHECK" | "TRANSFER" | "WALLET" | "EXCHANGE";
 type PartyType = "CUSTOMER" | "SUPPLIER" | "DELIVERY_PARTY" | "OTHER";
 
+export interface VoucherPaymentLegInput {
+  amount: string;
+  method: "CASH" | "CARD" | "TRANSFER" | "WALLET";
+  referenceNumber?: string | null;
+  cardLastFour?: string | null;
+  externalPaymentAttemptId?: number | null;
+  externalPaymentDeviceId?: string | null;
+}
+
 export interface VoucherInput {
   /** نوع السند: RECEIPT = قبض (IN)، PAYMENT = صرف (OUT). */
   voucherType: "RECEIPT" | "PAYMENT";
   branchId: number;
   amount: string; // موجبة بالطريقة money
   paymentMethod: PaymentMethod;
+  /** دفعات مقسّمة لسندات القبض (RECEIPT): CASH + CARD داخل معاملة ذرّية واحدة. */
+  payments?: VoucherPaymentLegInput[];
   partyType: PartyType;
   partyId?: number | null; // لـCUSTOMER/SUPPLIER، إلزامي؛ لـOTHER null.
   description: string;
@@ -38,7 +49,9 @@ export interface VoucherInput {
 
 export interface VoucherResult {
   receiptId: number;
+  receiptIds?: number[];
   voucherNumber: string;
+  voucherNumbers?: string[];
   direction: "IN" | "OUT";
   /** APPROVED = أَثَّر مباشرةً؛ PENDING_APPROVAL = يَحتاج اعتماد مدير ثانٍ قبل التأثير. */
   approvalStatus: "APPROVED" | "PENDING_APPROVAL" | "REJECTED";

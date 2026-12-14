@@ -77,40 +77,49 @@ export function ReceptionOrderDeliveryDialog({
 
   function handleConfirm() {
     const pid = Number(partyId);
-    if (!Number.isInteger(pid) || pid <= 0 || !selectedParty) {
+    const hasParty = Number.isInteger(pid) && pid > 0 && Boolean(selectedParty);
+    if (!hasParty && feeCollection !== "COUNTER") {
       setValidationError("اختر جهة التوصيل او المندوب اولا.");
       return;
     }
-    if (!address.trim()) {
+    if (hasParty && !address.trim()) {
       setValidationError("اكتب عنوان التوصيل التفصيلي.");
       return;
     }
-    if (selectedParty.partyType === "COMPANY" && !externalTrackingRef.trim()) {
+    if (hasParty && selectedParty?.partyType === "COMPANY" && !externalTrackingRef.trim()) {
       setValidationError("شركة التوصيل تتطلب ادخال رقم البوليصة او الوصل.");
       return;
     }
-    const feeD = round2(D(fee || "0"));
-    if (feeD.lt(0)) {
+    const rawFeeD = round2(D(fee || "0"));
+    if (rawFeeD.lt(0)) {
       setValidationError("اجرة التوصيل غير صالحة.");
       return;
     }
+    const partyDefaultD =
+      selectedParty?.defaultFee && D(selectedParty.defaultFee).gt(0)
+        ? round2(D(selectedParty.defaultFee))
+        : D(0);
+    const feeD =
+      feeCollection === "SHOP" && rawFeeD.lte(0) && partyDefaultD.gt(0)
+        ? partyDefaultD
+        : rawFeeD;
     if (feeCollection === "COUNTER" && feeD.lte(0)) {
       setValidationError("قبض الاجرة في الاستقبال يتطلب مبلغ اجرة اكبر من صفر.");
       return;
     }
-    if (feeCollection === "SHOP" && feeD.lte(0)) {
+    if (feeCollection === "SHOP" && hasParty && feeD.lte(0)) {
       setValidationError("التوصيل على حساب المكتبة يتطلب ادخال اجرة جهة التوصيل (اكبر من صفر) ليتم استقطاعها او دفعها للجهة.");
       return;
     }
     onSave({
-      partyId: pid,
-      partyName: selectedParty.name,
-      fee: feeD.toFixed(2),
+      partyId: hasParty ? pid : 0,
+      partyName: hasParty ? selectedParty!.name : "يُحدَّد لاحقاً عند الإسناد",
+      fee: feeCollection === "SHOP" && feeD.lte(0) ? "" : feeD.toFixed(2),
       feeCollection,
       recipientName: recipientName.trim() || null,
       recipientPhone: recipientPhone.trim() || null,
-      address: address.trim(),
-      externalTrackingRef: externalTrackingRef.trim() || null,
+      address: address.trim() || null,
+      externalTrackingRef: hasParty ? externalTrackingRef.trim() || null : null,
     });
     onClose();
   }
@@ -147,9 +156,15 @@ export function ReceptionOrderDeliveryDialog({
         )}
 
         <div className="space-y-1">
-          <Label htmlFor="rec-dlv-party" className="text-xs">جهة التوصيل</Label>
+          <Label htmlFor="rec-dlv-party" className="text-xs">
+            {feeCollection === "COUNTER" ? "جهة التوصيل (اختياري قبل الإسناد)" : "جهة التوصيل"}
+          </Label>
           <AppSelect id="rec-dlv-party" value={partyId} onValueChange={handlePartyChange}>
-            <option value="">— اختر مندوبا او شركة توصيل —</option>
+            <option value="">
+              {feeCollection === "COUNTER"
+                ? "— غير محددة بعد (يُحدَّد المندوب عند الإسناد) —"
+                : "— اختر مندوبا او شركة توصيل —"}
+            </option>
             {parties.map((p) => (
               <option key={p.id} value={String(p.id)}>
                 {p.name} ({p.partyType === "COMPANY" ? "شركة" : "مندوب"})
@@ -158,7 +173,7 @@ export function ReceptionOrderDeliveryDialog({
           </AppSelect>
         </div>
 
-        <div className="grid grid-cols-2 gap-2.5">
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           <div className="space-y-1">
             <Label className="text-xs">اجرة التوصيل</Label>
             <MoneyInput value={fee} onChange={setFee} ariaLabel="اجرة التوصيل" placeholder="0" />
@@ -174,6 +189,8 @@ export function ReceptionOrderDeliveryDialog({
                 setValidationError(null);
                 if ((mode === "SHOP" || mode === "COUNTER") && (!fee || D(fee).lte(0)) && selectedParty?.defaultFee && D(selectedParty.defaultFee).gt(0)) {
                   setFee(round2(D(selectedParty.defaultFee)).toFixed(2));
+                } else if (mode === "SHOP" && fee && D(fee).lte(0)) {
+                  setFee("");
                 }
               }}
             >
@@ -184,7 +201,7 @@ export function ReceptionOrderDeliveryDialog({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-2.5">
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           <div className="space-y-1">
             <Label htmlFor="rec-dlv-name" className="text-xs">اسم المستلم</Label>
             <Input

@@ -4,21 +4,29 @@ import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
  * FIFO portions in customerReceiptSettlement.ts; explicitly selected invoices
  * retain their strict remaining-amount guard. No cash, GL or AR is posted here.
  */
+import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
-import { eq, sql } from "drizzle-orm";
-import type Decimal from "decimal.js";
-import { invoices, installmentPlans } from "../../../drizzle/schema";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import Decimal from "decimal.js";
+import { invoices, installmentPlans, receipts } from "../../../drizzle/schema";
+import {
+  fulfillmentChargePayments,
+  fulfillmentCharges,
+} from "../../../drizzle/fulfillmentSchema";
 import type { Tx } from "../../db";
 import { isDeadInvoice } from "@shared/predicates";
 import { computeInvoiceStatus } from "../ledgerService";
 import { money, toDbMoney } from "../money";
 import { mixedAwarePaymentMethod } from "../sale/payment";
+import { collectInvoiceChargesInTx } from "../fulfillment/charges";
 import { applyInstallmentReceiptEffectTx, lockInstallmentPlanTx, type InstallmentReceiptEffect } from "../installment/receiptAllocations";
 
 export interface VoucherInvoiceAllocationInput {
   installmentEffect?: InstallmentReceiptEffect;
   invoiceId: number;
+  /** معرّف إيصال السند الحالي لتوثيق/استعادة حصّة الأجور الإضافية عند عكس سند ردّ العميل. */
+  voucherReceiptId?: number | null;
   /** مبلغ السند (موجب دائماً). */
   amount: Decimal;
   /** IN = قبضٌ يزيد المدفوع · OUT = ردٌّ للعميل ينقصه. */
@@ -112,8 +120,100 @@ export async function allocateVoucherToInvoiceTx(
     });
   }
 
-  if (isCredit && !input.restoreReversedRefund) {
-    const remaining = net.minus(paid);
+  // XR-02: ضمّ الأجور الإضافية المعتمدة/المكتملة غير المسدّدة على الفاتورة لحساب المتبقّي القابل للتحصيل
+  const invoiceCharges = await tx
+    .select()
+    .from(fulfillmentCharges)
+    .where(
+      and(
+        eq(fulfillmentCharges.invoiceId, inv.id),
+        inArray(fulfillmentCharges.status, ["APPROVED", "COMPLETED"]),
+      ),
+    )
+    .orderBy(asc(fulfillmentCharges.id))
+    .for("update");
+
+  const goodsRemaining = Decimal.max(0, net.minus(paid));
+  const openCharges = invoiceCharges
+    .map((ch) => ({
+      row: ch,
+      remaining: Decimal.max(0, money(ch.amount).minus(money(ch.paidAmount))),
+    }))
+    .filter((ch) => ch.remaining.gt(0));
+  const chargesRemaining = openCharges.reduce(
+    (sum, ch) => sum.plus(ch.remaining),
+    money(0),
+  );
+  const netPaidOnCharges = invoiceCharges.reduce(
+    (sum, ch) =>
+      sum.plus(
+        Decimal.max(0, money(ch.paidAmount).minus(money(ch.refundedAmount))),
+      ),
+    money(0),
+  );
+
+  let goodsDelta = input.amount;
+
+  if (isCredit && input.restoreReversedRefund) {
+    let restoredToCharges = money(0);
+    const reversedOutReceiptId =
+      input.installmentEffect?.reverseEffectReceiptId ??
+      input.installmentEffect?.sourceReceiptId ??
+      null;
+    if (reversedOutReceiptId != null && invoiceCharges.length > 0) {
+      const [outReceipt] = await tx
+        .select({ internalNote: receipts.internalNote })
+        .from(receipts)
+        .where(eq(receipts.id, Number(reversedOutReceiptId)))
+        .limit(1);
+      const markerMatch = outReceipt?.internalNote?.match(
+        /\[CHARGE_REFUND_ALLOC:(\[[^\]]*\])\]/,
+      );
+      if (markerMatch?.[1]) {
+        try {
+          const parsed = JSON.parse(markerMatch[1]) as Array<{
+            chargeId?: number;
+            amount?: string;
+          }>;
+          if (Array.isArray(parsed)) {
+            let remRestore = input.amount;
+            for (const entry of parsed) {
+              if (!remRestore.gt(0)) break;
+              const ch = invoiceCharges.find(
+                (c) => Number(c.id) === Number(entry?.chargeId),
+              );
+              if (!ch || !entry?.amount) continue;
+              const maxRoom = Decimal.max(
+                0,
+                money(ch.amount).minus(money(ch.paidAmount)),
+              );
+              const restoreAmt = Decimal.min(
+                remRestore,
+                Decimal.min(money(entry.amount), maxRoom),
+              );
+              if (!restoreAmt.gt(0)) continue;
+              const nextChPaid = money(ch.paidAmount).plus(restoreAmt);
+              await tx
+                .update(fulfillmentCharges)
+                .set({
+                  paidAmount: toDbMoney(nextChPaid),
+                  version: ch.version + 1,
+                })
+                .where(eq(fulfillmentCharges.id, ch.id));
+              ch.paidAmount = toDbMoney(nextChPaid);
+              ch.version += 1;
+              restoredToCharges = restoredToCharges.plus(restoreAmt);
+              remRestore = remRestore.minus(restoreAmt);
+            }
+          }
+        } catch {
+          // Malformed marker falls back safely to goodsDelta.
+        }
+      }
+    }
+    goodsDelta = Decimal.max(0, input.amount.minus(restoredToCharges));
+  } else if (isCredit && !input.restoreReversedRefund) {
+    const remaining = goodsRemaining.plus(chargesRemaining);
     if (input.amount.gt(remaining)) {
       if (input.gracefulSettledInvoice) {
         return {
@@ -131,9 +231,53 @@ export async function allocateVoucherToInvoiceTx(
           `لقيده على حساب العميل، أو قسّمه على فواتيره.`,
       });
     }
+    goodsDelta = Decimal.min(input.amount, goodsRemaining);
+    const chargesPortion = input.amount.minus(goodsDelta);
+    if (chargesPortion.gt(0)) {
+      let remCharge = chargesPortion;
+      const chargeAllocations: Array<{ chargeId: number; amount: string }> = [];
+      for (const target of openCharges) {
+        if (!remCharge.gt(0)) break;
+        const take = Decimal.min(remCharge, target.remaining);
+        if (!take.gt(0)) continue;
+        chargeAllocations.push({
+          chargeId: target.row.id,
+          amount: toDbMoney(take),
+        });
+        remCharge = remCharge.minus(take);
+      }
+      const effectiveReceiptId =
+        input.installmentEffect?.effectReceiptId ??
+        input.installmentEffect?.sourceReceiptId ??
+        null;
+      const hashSeed = `${inv.id}:${effectiveReceiptId ?? "no-rcpt"}:${input.installmentEffect?.effectKey ?? ""}:${toDbMoney(paid)}:${toDbMoney(chargesPortion)}`;
+      const sourceHash = createHash("sha256").update(hashSeed).digest("hex");
+      await collectInvoiceChargesInTx(
+        tx,
+        {
+          branchId: Number(inv.branchId),
+          invoiceId: inv.id,
+          customerId: inv.customerId,
+          clientRequestId: `VOUCHER-ALLOC:${inv.id}:${sourceHash.slice(0, 24)}`,
+          sourceHash,
+          paymentIndex: 0,
+          allocations: chargeAllocations,
+          existingVoucherAllocation: {
+            receiptId: effectiveReceiptId,
+            allowInterBranchClearing: input.allowInterBranchClearing,
+          },
+        },
+        {
+          userId: Number(inv.createdBy ?? 1),
+          branchId: Number(inv.branchId),
+          role: "admin",
+        },
+      );
+    }
   } else if (!isCredit) {
-    // الإنقاص لا يُنزل المدفوع تحت الصفر (دفاعٌ متعمّق ضدّ عكسٍ مزدوج).
-    if (input.amount.gt(paid)) {
+    // الإنقاص لا يُنزل المدفوع تحت الصفر (يشمل عكس سندٍ خصّص جزءاً أو كلاً للأجور الإضافية).
+    const totalPaidRecoverable = paid.plus(netPaidOnCharges);
+    if (input.amount.gt(totalPaidRecoverable)) {
       if (input.gracefulSettledInvoice) {
         return {
           paidAmount: inv.paidAmount,
@@ -144,9 +288,112 @@ export async function allocateVoucherToInvoiceTx(
       }
       throw new TRPCError({
         code: "BAD_REQUEST",
-        message: `المبلغ (${input.amount.toFixed(2)}) يتجاوز المدفوع على الفاتورة (${paid.toFixed(2)}).`,
+        message: `المبلغ (${input.amount.toFixed(2)}) يتجاوز المدفوع على الفاتورة (${totalPaidRecoverable.toFixed(2)}).`,
       });
     }
+    const reverseReceiptId =
+      input.installmentEffect?.reverseEffectReceiptId ?? null;
+    let chargeReversalNeed =
+      reverseReceiptId != null
+        ? input.amount
+        : Decimal.max(0, input.amount.minus(paid));
+    let reversedFromCharges = money(0);
+    const reversedChargePortions: Array<{ chargeId: number; amount: string }> = [];
+    if (chargeReversalNeed.gt(0) && invoiceCharges.length > 0) {
+      if (reverseReceiptId != null) {
+        const linkedPayments = await tx
+          .select()
+          .from(fulfillmentChargePayments)
+          .where(
+            and(
+              inArray(
+                fulfillmentChargePayments.chargeId,
+                invoiceCharges.map((c) => c.id),
+              ),
+              eq(fulfillmentChargePayments.receiptId, reverseReceiptId),
+              eq(fulfillmentChargePayments.kind, "COLLECTION"),
+            ),
+          )
+          .orderBy(desc(fulfillmentChargePayments.id))
+          .for("update");
+        for (const lp of linkedPayments) {
+          if (!chargeReversalNeed.gt(0)) break;
+          const ch = invoiceCharges.find((c) => c.id === lp.chargeId);
+          if (!ch) continue;
+          const netChPaid = Decimal.max(
+            0,
+            money(ch.paidAmount).minus(money(ch.refundedAmount)),
+          );
+          const undo = Decimal.min(
+            chargeReversalNeed,
+            Decimal.min(money(lp.amount), netChPaid),
+          );
+          if (!undo.gt(0)) continue;
+          const nextChPaid = money(ch.paidAmount).minus(undo);
+          await tx
+            .update(fulfillmentCharges)
+            .set({
+              paidAmount: toDbMoney(nextChPaid),
+              version: ch.version + 1,
+            })
+            .where(eq(fulfillmentCharges.id, ch.id));
+          ch.paidAmount = toDbMoney(nextChPaid);
+          ch.version += 1;
+          reversedFromCharges = reversedFromCharges.plus(undo);
+          chargeReversalNeed = chargeReversalNeed.minus(undo);
+          reversedChargePortions.push({ chargeId: ch.id, amount: toDbMoney(undo) });
+        }
+      }
+      const residualChargeNeed = Decimal.max(
+        0,
+        input.amount.minus(reversedFromCharges).minus(paid),
+      );
+      if (residualChargeNeed.gt(0)) {
+        let remUndo = residualChargeNeed;
+        for (const ch of [...invoiceCharges].reverse()) {
+          if (!remUndo.gt(0)) break;
+          const netChPaid = Decimal.max(
+            0,
+            money(ch.paidAmount).minus(money(ch.refundedAmount)),
+          );
+          const undo = Decimal.min(remUndo, netChPaid);
+          if (!undo.gt(0)) continue;
+          const nextChPaid = money(ch.paidAmount).minus(undo);
+          await tx
+            .update(fulfillmentCharges)
+            .set({
+              paidAmount: toDbMoney(nextChPaid),
+              version: ch.version + 1,
+            })
+            .where(eq(fulfillmentCharges.id, ch.id));
+          ch.paidAmount = toDbMoney(nextChPaid);
+          ch.version += 1;
+          reversedFromCharges = reversedFromCharges.plus(undo);
+          remUndo = remUndo.minus(undo);
+          reversedChargePortions.push({ chargeId: ch.id, amount: toDbMoney(undo) });
+        }
+      }
+    }
+    if (
+      reversedChargePortions.length > 0 &&
+      input.voucherReceiptId != null &&
+      reverseReceiptId == null
+    ) {
+      const [curOutReceipt] = await tx
+        .select({ internalNote: receipts.internalNote })
+        .from(receipts)
+        .where(eq(receipts.id, Number(input.voucherReceiptId)))
+        .limit(1);
+      const allocTag = `[CHARGE_REFUND_ALLOC:${JSON.stringify(reversedChargePortions)}]`;
+      const nextNote = curOutReceipt?.internalNote
+        ? `${curOutReceipt.internalNote}\n${allocTag}`
+        : allocTag;
+      await tx
+        .update(receipts)
+        .set({ internalNote: nextNote })
+        .where(eq(receipts.id, Number(input.voucherReceiptId)));
+    }
+    goodsDelta = Decimal.max(0, input.amount.minus(reversedFromCharges));
   }
 
   if (isCredit && input.gracefulSettledInvoice && input.installmentEffect?.selectedLineId != null) {
@@ -154,10 +401,10 @@ export async function allocateVoucherToInvoiceTx(
       .where(eq(installmentPlans.activeInvoiceGuard, inv.id)).for("share");
     const state = plan ? await lockInstallmentPlanTx(tx, plan.id, true) : null;
     const line = state?.lines.find(row => row.id === input.installmentEffect!.selectedLineId);
-    if (!line || input.amount.gt(line.remaining))
+    if (!line || goodsDelta.gt(line.remaining))
       return { paidAmount: inv.paidAmount, status: inv.status, allocated: false, unallocatedReason: "EXCEEDS_REMAINING" };
   }
-  const newPaid = isCredit ? paid.plus(input.amount) : paid.minus(input.amount);
+  const newPaid = isCredit ? paid.plus(goodsDelta) : paid.minus(goodsDelta);
   /**
    * ⭐ **المستند الميت يبقى ميتاً** (تدقيق ١/٩/٢٦).
    * `computeInvoiceStatus` تُنتج PENDING/PARTIALLY_PAID/PAID **حصراً** — لا تعرف RETURNED ولا
@@ -188,7 +435,9 @@ export async function allocateVoucherToInvoiceTx(
     })
     .where(eq(invoices.id, input.invoiceId));
 
-  if (input.installmentEffect) await applyInstallmentReceiptEffectTx(tx, inv, input.amount, input.installmentEffect);
+  if (input.installmentEffect && goodsDelta.gt(0)) {
+    await applyInstallmentReceiptEffectTx(tx, inv, goodsDelta, input.installmentEffect);
+  }
   await syncInvoiceSadaqahInTx(tx, input.invoiceId, null);
   return { paidAmount: toDbMoney(newPaid), status, allocated: true };
 }

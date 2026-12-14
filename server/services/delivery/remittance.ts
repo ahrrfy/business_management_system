@@ -71,7 +71,18 @@ import { partyCashInHandTx } from "./cashSource";
 import { shortfallAssignedForConsignmentTx } from "./openParcelPredicates";
 import { unremittedCollectionForConsignmentTx } from "./collectionAccounting";
 import { physicalReturnReceiptTx } from "./workflow/returnReceipt";
-import { planDetachedShipmentFees } from "./detachedShipmentFees";
+import {
+  isWithholdableDeliveryFee,
+  planDetachedShipmentFees,
+  quoteWithholdableDeliveryFee,
+} from "./detachedShipmentFees";
+import {
+  insertAndConsumeCardReceiptsTx,
+  lockInboundCardAttemptsTx,
+  normalizeInboundDeliveryTenders,
+  type InboundDeliveryTenderLegInput,
+  type LockedCardAttemptBinding,
+} from "./inboundTenders";
 import { loadShipmentMembersTx, operationalShipmentMembers } from "./shipments";
 import {
   deliveryCustomerCollectionIntent,
@@ -151,6 +162,21 @@ export interface RemittanceInput {
    * بدونه: السلوك الحالي (يُستخدَم درج actor) — متوافق للخلف تماماً.
    */
   targetShiftId?: number | null;
+  /** وسيلة القبض عند عدم التقسيم: نقدي (افتراضي) أو بطاقة مؤكدة. */
+  paymentMethod?: "CASH" | "CARD" | null;
+  reference?: string | null;
+  externalPaymentAttemptId?: number | null;
+  externalPaymentDeviceId?: string | null;
+  /** تقسيم القبض بين النقدي والبطاقة في عملية توريد واحدة. */
+  payments?: InboundDeliveryTenderLegInput[] | null;
+  /** TR-03: قيد فائض نقد العميل المسجل (مثل فرق الفكة أو دفعة حساب) رصيداً دائناً في كشف العميل. */
+  customerOverpayCredit?: {
+    invoiceId: number;
+    customerId: number;
+    amount: string;
+  } | null;
+  /** BS-06: معالجة فرق تقريب الدينار العراقي النقدي (<= 250 د.ع) دون تسجيل عجز وهمي على المندوب. */
+  allowCashRounding?: boolean;
 }
 
 export async function recordDeliveryRemittance(
@@ -232,7 +258,8 @@ export function allocateProportionally(
 
 export interface DeliveryRemittanceCashSourceLock {
   shiftId: number | null;
-  cashBucket: "DRAWER" | "TREASURY";
+  cashBucket: "DRAWER" | "TREASURY" | null;
+  lockedCardAttempts?: LockedCardAttemptBinding[];
 }
 
 function deliveryRemittancePayloadHashes(input: RemittanceInput): {
@@ -282,6 +309,28 @@ function deliveryRemittancePayloadHashes(input: RemittanceInput): {
     shortfallReason: input.shortfall?.reason ?? null,
     // ش-ISOLATION: الوردية المستلِمة جزءٌ من هويّة التوريد — إعادةٌ بوردية مختلفة تعارضٌ لا replay.
     targetShiftId: input.targetShiftId ?? null,
+    ...(input.paymentMethod && input.paymentMethod !== "CASH"
+      ? { paymentMethod: input.paymentMethod }
+      : {}),
+    ...(input.payments?.length
+      ? {
+          payments: input.payments.map((p) => ({
+            method: p.method,
+            amount: toDbMoney(round2(money(p.amount))),
+            attemptId: p.externalPaymentAttemptId ?? null,
+          })),
+        }
+      : {}),
+    ...(input.customerOverpayCredit
+      ? {
+          customerOverpayCredit: {
+            invoiceId: Number(input.customerOverpayCredit.invoiceId),
+            customerId: Number(input.customerOverpayCredit.customerId),
+            amount: toDbMoney(round2(money(input.customerOverpayCredit.amount))),
+          },
+        }
+      : {}),
+    ...(input.allowCashRounding ? { allowCashRounding: true } : {}),
   };
   return {
     payloadHash: idempotencyHash(
@@ -375,9 +424,44 @@ export async function findDeliveryRemittanceReplayInTx(
   ) {
     throw new TRPCError({
       code: "CONFLICT",
-      message: "تعارض idempotency: المفتاح مستعمل لتوريد مختلف",
+      message: appErrorMessage({
+        what: "تم إرسال معرّف هذه العملية لتوريد مختلف مسبقاً",
+        why: "تعارض idempotency: المفتاح مستعمل لتوريد مختلف في الجهة أو الفرع أو المبلغ",
+        doThis: "حدّث الشاشة وتحقق من سجل التوريدات قبل إعادة الحفظ",
+      }),
     });
   }
+  const replayTender = normalizeInboundDeliveryTenders(
+    round2(money(input.countedCash)),
+    input,
+  );
+  const replayCountedCash =
+    input.payments && input.payments.length > 0
+      ? replayTender.grandTotal
+      : round2(money(input.countedCash));
+  const replayOverpay =
+    input.customerOverpayCredit != null
+      ? round2(money(input.customerOverpayCredit.amount))
+      : money(0);
+  const replayExpected = round2(money(rm.netRemitted).plus(replayOverpay));
+  const rawReplayDiff = round2(replayExpected.minus(replayCountedCash));
+  const replayRemitCashBeforeRounding = Decimal.max(
+    0,
+    round2(replayTender.cashTotal.minus(replayOverpay)),
+  );
+  const replayRoundingDiff =
+    input.allowCashRounding === true &&
+    replayTender.cashTotal.gt(0) &&
+    !rawReplayDiff.isZero() &&
+    rawReplayDiff.abs().lte(250) &&
+    (rawReplayDiff.gt(0) ||
+      replayRemitCashBeforeRounding.gte(rawReplayDiff.abs()))
+      ? rawReplayDiff
+      : money(0);
+  const overpayFromCash = Decimal.min(replayOverpay, replayTender.cashTotal);
+  const overpayFromCard = round2(replayOverpay.minus(overpayFromCash));
+  const replayNetCash = round2(replayTender.cashTotal.minus(overpayFromCash));
+  const replayNetCard = round2(replayTender.cardTotal.minus(overpayFromCard));
   return {
     remittanceId: existingId,
     remittanceNumber: rm.remittanceNumber,
@@ -389,18 +473,39 @@ export async function findDeliveryRemittanceReplayInTx(
         ? String(rm.courierCommissionAmount)
         : null,
     netRemitted: String(rm.netRemitted),
+    cashRemitted: replayNetCash.toFixed(2),
+    cardRemitted: replayNetCard.toFixed(2),
+    paymentMethod: replayTender.effectiveMethod,
+    cashRoundingAmount: replayRoundingDiff.toFixed(2),
+    customerOverpayCredited: replayOverpay.toFixed(2),
     shortfallTotal: String(rm.shortfallTotal),
     status: rm.status,
     idempotentReplay: true as const,
   };
 }
 
-/** قفلُ مصدر النقد وفق الترتيب العالمي: درج/خزينة ← جهة ← إرسالية ← فاتورة. */
+/** قفلُ مصدر النقد وإثبات البطاقة وفق الترتيب العالمي: محاولة بطاقة / درج أو خزينة ← جهة ← إرسالية ← فاتورة. */
 export async function lockDeliveryRemittanceCashSourceInTx(
   tx: Tx,
   input: RemittanceInput,
   actor: DeliveryTxActor,
 ): Promise<DeliveryRemittanceCashSourceLock> {
+  const tenderPlan = normalizeInboundDeliveryTenders(
+    round2(money(input.countedCash)),
+    input,
+  );
+  const lockedCardAttempts = await lockInboundCardAttemptsTx(
+    tx,
+    input.branchId,
+    tenderPlan.cardLegs,
+    actor,
+  );
+  const requiresCashSource =
+    tenderPlan.cashTotal.gt(0) ||
+    (tenderPlan.cardTotal.isZero() && tenderPlan.effectiveMethod === "CASH");
+  if (!requiresCashSource) {
+    return { shiftId: null, cashBucket: null, lockedCardAttempts };
+  }
   const cashSource = await shiftIdForCashTx(
     tx,
     {
@@ -418,7 +523,7 @@ export async function lockDeliveryRemittanceCashSourceInTx(
     cashBucket: cashSource.cashBucket,
     shiftId: cashSource.shiftId,
   });
-  return cashSource;
+  return { ...cashSource, lockedCardAttempts };
 }
 
 /**
@@ -456,9 +561,22 @@ export async function recordDeliveryRemittanceInTx(
 
   // CASH IN participates in the same mutex graph as CASH OUT: source→party→consignment→invoice.
   // Locking party/documents first and the drawer only before receipt insert inverted delivery returns.
-  const { shiftId, cashBucket } =
+  const tenderPlan = normalizeInboundDeliveryTenders(
+    round2(money(input.countedCash)),
+    input,
+  );
+  const resolvedSource =
     prelockedCashSource ??
     (await lockDeliveryRemittanceCashSourceInTx(tx, input, actor));
+  const { shiftId, cashBucket } = resolvedSource;
+  const lockedCardAttempts =
+    resolvedSource.lockedCardAttempts ??
+    (await lockInboundCardAttemptsTx(
+      tx,
+      input.branchId,
+      tenderPlan.cardLegs,
+      actor,
+    ));
 
   const party = (
     await tx
@@ -534,10 +652,23 @@ export async function recordDeliveryRemittanceInTx(
     fromStatus: ConsignmentStatus;
   };
   const work: Work[] = [];
+  const zeroCodFeeConsignments: Array<typeof deliveryConsignments.$inferSelect> = [];
   let collectedTotal = new Decimal(0);
   let feesTotal = new Decimal(0);
   let expectedTotal = new Decimal(0);
-  const sortedLines = [...input.lines].sort(
+  const extraZeroStatementLines = (
+    input.companyStatement?.statementLines ?? []
+  )
+    .filter(
+      (sl) =>
+        !uniqueConsignmentIds.has(Number(sl.consignmentId)) &&
+        round2(money(sl.collectedAmount)).isZero(),
+    )
+    .map((sl) => ({
+      consignmentId: Number(sl.consignmentId),
+      collectedAmount: "0.00",
+    }));
+  const sortedLines = [...input.lines, ...extraZeroStatementLines].sort(
     (a, b) => a.consignmentId - b.consignmentId,
   );
   for (const line of sortedLines) {
@@ -552,18 +683,50 @@ export async function recordDeliveryRemittanceInTx(
     if (!cn)
       throw new TRPCError({
         code: "NOT_FOUND",
-        message: `إرسالية ${line.consignmentId} غير موجودة`,
+        message: appErrorMessage({
+          what: `إرسالية ${line.consignmentId} غير موجودة`,
+          why: `لا توجد إرسالية بالمعرّف ${line.consignmentId}`,
+          doThis: "حدّث قائمة الطرود المفتوحة وأعد اختيار الإرساليات الصحيحة",
+        }),
       });
     if (Number(cn.partyId) !== input.partyId)
       throw new TRPCError({
         code: "BAD_REQUEST",
-        message: "إرسالية لجهة أخرى",
+        message: appErrorMessage({
+          what: "إرسالية لجهة أخرى",
+          why: `الطرد ${cn.consignmentNumber} مسند لجهة التوصيل #${cn.partyId} وليس للجهة المختارة #${input.partyId}`,
+          doThis: "استبعد الطرد من الدفعة أو افتح شاشة تحصيل الجهة الصحيحة",
+        }),
       });
     if (Number(cn.branchId) !== Number(input.branchId)) {
       throw new TRPCError({
         code: "BAD_REQUEST",
-        message: `إرسالية ${cn.consignmentNumber} تخصّ فرعاً آخر`,
+        message: appErrorMessage({
+          what: `إرسالية ${cn.consignmentNumber} تخصّ فرعاً آخر`,
+          why: `الطرد يتبع الفرع #${cn.branchId} والتوريد الحالي على الفرع #${input.branchId}`,
+          doThis: "افتح شاشة التوريد من الفرع الصحيح لإتمام التسوية",
+        }),
       });
+    }
+    const collected = round2(money(line.collectedAmount));
+    if (collected.lt(0))
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "مبلغ سالب في سطر التوريد",
+          why: `المبلغ المدخل للطرد ${cn.consignmentNumber} يساوي ${collected.toFixed(2)} د.ع ولا يقبل التوريد قيماً سالبة`,
+          doThis: "أدخل مبلغ التحصيل الفعلي (0 أو أكبر) لكل طرد",
+        }),
+      });
+    if (collected.isZero()) {
+      if (
+        cn.parcelStatus === "DELIVERED" &&
+        isWithholdableDeliveryFee(cn) &&
+        cn.feeSettledAt == null
+      ) {
+        zeroCodFeeConsignments.push(cn);
+      }
+      continue;
     }
     if (cn.status !== "DISPATCHED" && cn.status !== "PARTIAL")
       throw new TRPCError({
@@ -584,14 +747,6 @@ export async function recordDeliveryRemittanceInTx(
       });
     }
     const fromMoneyStatus: "UNSETTLED" | "PARTIAL" = cn.moneyStatus;
-    const collected = round2(money(line.collectedAmount));
-    if (collected.lt(0))
-      throw new TRPCError({ code: "BAD_REQUEST", message: "مبلغ سالب" });
-    // سطرٌ صفريّ يُستثنى كلياً (مراجعة عدائية ٩/٨): كان يقلب DISPATCHED إلى PARTIAL بصفر
-    // تحصيل ويختمها remittanceId ⇒ «حُصِّل جزئياً» كاذبة تُقفل باب returnConsignment
-    // («يُرجَع فقط إرسالٌ لم يُحصَّل منه شيء») على بضاعةٍ لم يُحصَّل منها شيء فعلاً.
-    // غير المحصَّل ليس توريداً — يبقى DISPATCHED كما هو (يُرجَع أو يُورَّد لاحقاً).
-    if (collected.isZero()) continue;
     cn = await attachUnattachedInvoiceChargesTx(tx, cn.id, {
       userId: actor.userId,
       branchId: input.branchId,
@@ -792,6 +947,26 @@ export async function recordDeliveryRemittanceInTx(
       }),
     });
   }
+  const rawSubmittedForNetting =
+    input.payments && input.payments.length > 0
+      ? tenderPlan.grandTotal
+      : round2(money(input.countedCash));
+  const requestedOverpayForNetting = input.customerOverpayCredit
+    ? round2(Decimal.max(0, money(input.customerOverpayCredit.amount)))
+    : money(0);
+  const netSubmittedForNetting = round2(
+    Decimal.max(0, rawSubmittedForNetting.minus(requestedOverpayForNetting)),
+  );
+  // Auto-withhold SHOP/COUNTER fees across non-ONLINE_ORDER sources whenever the caller/UI submits
+  // net-after-fees (netSubmitted < collectedTotal with no shortfall), declares statement deductions,
+  // or includes COD=0 fee-bearing parcels; if the courier hands over full gross collectedTotal
+  // (e.g. to settle fees separately via payDeliveryFee / payPartyDeliveryFees), keep non-online fees open.
+  const shouldAutoWithholdNonOnline =
+    declaredDeduction.gt(0) ||
+    zeroCodFeeConsignments.length > 0 ||
+    (collectedTotal.gt(0) &&
+      netSubmittedForNetting.lt(collectedTotal) &&
+      input.shortfall == null);
   let feeBudget = declaredDeduction.gt(0) ? declaredDeduction : collectedTotal;
   let fullFeesTotal = new Decimal(0);
   const offsets = new Map<
@@ -820,21 +995,22 @@ export async function recordDeliveryRemittanceInTx(
   const siblingAllocations = new Map<number, Decimal>();
   for (const w of work) {
     if (
-      w.cn.sourceType !== "ONLINE_ORDER" ||
-      w.cn.feeCollection !== "SHOP" ||
+      !isWithholdableDeliveryFee(w.cn, shouldAutoWithholdNonOnline) ||
       w.cn.parcelStatus !== "DELIVERED"
     )
       continue;
     const due = await verifiedLedgerFeeDue(tx, { id: w.id, partyId: Number(w.cn.partyId), branchId: Number(w.cn.branchId) });
     if (due.lte(0)) continue;
-    const quotedCash = quoteFee(due, w.orderTotal);
+    const quotedCash = quoteWithholdableDeliveryFee(w.cn, due, w.orderTotal, quoteFee);
     fullFeesTotal = fullFeesTotal.plus(quotedCash);
     const key = shipmentKeyOf(w.id);
-    const orderedTargets = [w, ...work.filter((item) => item.id !== w.id && shipmentKeyOf(item.id) === key)];
-    const shipmentAvailable = round2(
+    const sameShipmentSiblings = work.filter((item) => item.id !== w.id && shipmentKeyOf(item.id) === key);
+    const otherBatchItems = work.filter((item) => item.id !== w.id && shipmentKeyOf(item.id) !== key);
+    const orderedTargets = [w, ...sameShipmentSiblings, ...otherBatchItems];
+    const batchAvailable = round2(
       orderedTargets.reduce((sum, item) => sum.plus(remainingWorkCash.get(item.id) ?? 0), money(0)),
     );
-    const cap = Decimal.min(shipmentAvailable, feeBudget);
+    const cap = Decimal.min(batchAvailable, feeBudget);
     // A commission replaces the whole fee. Defer a split quote instead of inventing a rate.
     assertFeeWithholdingCapacity(due, quotedCash, cap);
     const totalCash = Decimal.min(quotedCash, cap);
@@ -862,7 +1038,8 @@ export async function recordDeliveryRemittanceInTx(
     ? await planDetachedShipmentFees(tx, { partyId: input.partyId, branchId: input.branchId,
         consignmentIds: work.map((w) => w.id), useCommission: party.useCommissionForSettlement === true,
         includePending: false, currentRead: true, requireComplete: !partialStatement,
-        includeTargetOverflow: false, capacityOverrides: remainingWorkCash, feePolicy })
+        includeTargetOverflow: false, includeNonOnline: shouldAutoWithholdNonOnline,
+        capacityOverrides: remainingWorkCash, feePolicy })
     : { sources: [], allocations: new Map<number, Decimal>(), projectedFromSource: new Map<number, Decimal>(),
         blocked: false, uncovered: false, incomplete: false, blockedIds: new Set<number>(), uncoveredIds: new Set<number>() };
   siblingAllocations.forEach((alloc, id) => {
@@ -888,8 +1065,7 @@ export async function recordDeliveryRemittanceInTx(
       const memberIds = new Set(members.map((member) => Number(member.id)));
       const shipmentWork = work.filter((item) => memberIds.has(item.id));
       for (const source of members) {
-        if (work.some((item) => item.id === Number(source.id)) || source.sourceType !== "ONLINE_ORDER" ||
-          source.feeCollection !== "SHOP") continue;
+        if (work.some((item) => item.id === Number(source.id)) || !isWithholdableDeliveryFee(source, shouldAutoWithholdNonOnline)) continue;
         const sourceRemaining = round2(money(source.codAmount).minus(money(source.collectedAmount))
           .minus(money(source.counterSettledAmount ?? "0"))
           .minus(await shortfallAssignedForConsignmentTx(tx, Number(source.id), {
@@ -902,11 +1078,15 @@ export async function recordDeliveryRemittanceInTx(
         const invoice = source.invoiceId == null ? undefined : (await tx.select({
           total: invoices.total, returnedTotal: invoices.returnedTotal, status: invoices.status,
         }).from(invoices).where(eq(invoices.id, Number(source.invoiceId))).for("update").limit(1))[0];
-        if (feePolicy.hasOrderBasedCommission && (!invoice || ["CANCELLED", "RETURNED", "SUPERSEDED"].includes(invoice.status))) {
+        const usesOrderCommission =
+          feePolicy.hasOrderBasedCommission &&
+          source.feeCollection !== "COUNTER" &&
+          source.sourceType !== "FULFILLMENT_REQUEST";
+        if (usesOrderCommission && (!invoice || ["CANCELLED", "RETURNED", "SUPERSEDED"].includes(invoice.status))) {
           throw new TRPCError({ code: "PRECONDITION_FAILED", message: "تعذر تحديد أساس عمولة أجرة الشحنة" });
         }
         const orderTotal = invoice ? Decimal.max(0, money(invoice.total).minus(money(invoice.returnedTotal ?? "0"))) : money(0);
-        const cash = quoteFee(amount, orderTotal);
+        const cash = quoteWithholdableDeliveryFee(source, amount, orderTotal, quoteFee);
         let left = cash;
         for (const target of shipmentWork) {
           const available = Decimal.max(0, target.collected.minus(offsets.get(target.id)?.cash ?? 0)
@@ -925,6 +1105,79 @@ export async function recordDeliveryRemittanceInTx(
       }
     }
   }
+  const zeroCodFeeOffsets: Array<{
+    cn: typeof deliveryConsignments.$inferSelect;
+    amount: Decimal;
+    cash: Decimal;
+    due: Decimal;
+  }> = [];
+  const detachedSourceIds = new Set(
+    detached.sources.map((source) => Number(source.cn.id)),
+  );
+  for (const zCn of zeroCodFeeConsignments) {
+    const zId = Number(zCn.id);
+    if (detachedSourceIds.has(zId) || offsets.has(zId)) continue;
+    const due = await verifiedLedgerFeeDue(tx, {
+      id: zId,
+      partyId: Number(zCn.partyId),
+      branchId: Number(zCn.branchId),
+    });
+    if (due.lte(0)) continue;
+    const zInv =
+      zCn.invoiceId == null
+        ? undefined
+        : (
+            await tx
+              .select({
+                total: invoices.total,
+                returnedTotal: invoices.returnedTotal,
+              })
+              .from(invoices)
+              .where(eq(invoices.id, Number(zCn.invoiceId)))
+              .for("share")
+              .limit(1)
+          )[0];
+    const zOrderTotal = zInv
+      ? Decimal.max(0, money(zInv.total).minus(money(zInv.returnedTotal ?? "0")))
+      : money(0);
+    const quotedCash = quoteWithholdableDeliveryFee(
+      zCn,
+      due,
+      zOrderTotal,
+      quoteFee,
+    );
+    const batchAvailable = round2(
+      work.reduce(
+        (sum, item) => sum.plus(remainingWorkCash.get(item.id) ?? 0),
+        money(0),
+      ),
+    );
+    const cap = Decimal.min(batchAvailable, feeBudget);
+    assertFeeWithholdingCapacity(due, quotedCash, cap);
+    fullFeesTotal = round2(fullFeesTotal.plus(quotedCash));
+    const totalCash = Decimal.min(quotedCash, cap);
+    const amount = quotedCash.lt(due) ? due : totalCash;
+    if (amount.lte(0)) continue;
+    let left = totalCash;
+    for (const target of work) {
+      if (left.lte(0)) break;
+      const avail = remainingWorkCash.get(target.id) ?? money(0);
+      const take = Decimal.min(left, avail);
+      if (take.gt(0)) {
+        remainingWorkCash.set(target.id, round2(avail.minus(take)));
+        detached.allocations.set(
+          target.id,
+          round2((detached.allocations.get(target.id) ?? money(0)).plus(take)),
+        );
+        left = round2(left.minus(take));
+      }
+    }
+    zeroCodFeeOffsets.push({ cn: zCn, amount, cash: totalCash, due });
+    feeBudget = round2(feeBudget.minus(totalCash));
+  }
+  const zeroCodFeeTotal = round2(
+    zeroCodFeeOffsets.reduce((sum, z) => sum.plus(z.cash), money(0)),
+  );
   const detachedTotal = round2(detached.sources.reduce((sum, source) => sum.plus(source.cash), money(0)));
   if (detachedTotal.gt(feeBudget) || Array.from(detached.allocations).some(([id, amount]) => {
     const row = work.find((item) => item.id === id);
@@ -935,8 +1188,8 @@ export async function recordDeliveryRemittanceInTx(
       doThis: "طابق استقطاع هذه الشحنة كاملاً مع فواتيرها قبل التوريد",
     }) });
   }
-  feesTotal = feesTotal.plus(detachedTotal);
-  fullFeesTotal = fullFeesTotal.plus(detachedTotal);
+  feesTotal = round2(feesTotal.plus(detachedTotal).plus(zeroCodFeeTotal));
+  fullFeesTotal = round2(fullFeesTotal.plus(detachedTotal));
   if (input.requireFullShipment && !feesTotal.eq(fullFeesTotal)) {
     throw new TRPCError({ code: "PRECONDITION_FAILED", message: appErrorMessage({
       what: "تعذر تسوية أجور الشحنات المحددة", why: `الأجور المستحقة لهذه الدفعة ${fullFeesTotal.toFixed(2)} د.ع ولا يمكن حسمها جزئياً`,
@@ -954,46 +1207,109 @@ export async function recordDeliveryRemittanceInTx(
   const netRemitted = round2(
     collectedTotal.minus(feesTotal).minus(deductionsTotal),
   );
-  const countedCash = round2(money(input.countedCash));
-  if (input.requireFullShipment && !countedCash.eq(netRemitted)) {
-    throw new TRPCError({ code: "PRECONDITION_FAILED", message: appErrorMessage({
-      what: "تعذر توريد الشحنة", why: `النقد المستلم ${countedCash.toFixed(2)} لا يطابق صافي التوريد ${netRemitted.toFixed(2)}`,
-      doThis: "أعد عدّ النقد وطابقه مع المبلغ المطلوب قبل التسجيل",
-    }) });
-  }
+  const countedCash =
+    input.payments && input.payments.length > 0
+      ? tenderPlan.grandTotal
+      : round2(money(input.countedCash));
   if (countedCash.lt(0)) {
     throw new TRPCError({
       code: "BAD_REQUEST",
-      message: "النقد المعدود لا يمكن أن يكون سالباً",
+      message: appErrorMessage({
+        what: "المبلغ المستلم لا يمكن أن يكون سالباً",
+        why: `النقد المعدود لا يمكن أن يكون سالباً (${countedCash.toFixed(2)})`,
+        doThis: "أدخل المبلغ الفعلي المستلم (0 أو أكبر)",
+      }),
     });
   }
-  /**
-   * م١ (PR-2) — **عجزُ التوريد ذمّةٌ فوريّة على الجهة بسببٍ مصنَّف** (امتدادُ قرار المالك ٣٠/٨
-   * من التسليم إلى التوريد). كان الشرطُ مساواةً تامّة، و`shortfallTotal`/`status` ثابتَين ميّتَين
-   * (`0`/`BALANCED`) يُعرَضان في شاشة التسوية كذباً. الآن:
-   *   · المعدود = الصافي ⇒ `BALANCED`.
-   *   · المعدود < الصافي ⇒ يلزم `shortfall.reason` من القائمة المغلقة؛ الفرقُ `SHORTFALL_ASSIGNED`
-   *     على الجهة (عهدتُها ترتفع به) و`status='SHORT'` و`shortfallTotal` حقيقيّ. أسطرُ التوريد
-   *     لا تُنقَص: الزبون سدّد للمندوب فعلاً وفاتورتُه تُقفَل؛ الذي نقص هو ما سلّمه المندوب لنا.
-   *   · المعدود > الصافي ⇒ رفضٌ: الزيادة بلا مصدرٍ في الأسطر، ومسارُها سندُ قبضٍ مستقلّ (§٥).
-   * النقدُ الداخل الدرجَ فعلاً = المُحصَّل − العجز (إيصال IN)، وقيودُ `DELIVERY_REMIT` تُحجَّم به
-   * سطراً سطراً بنسبة القيمة (الأخير يمتصّ الباقي) كي يبقى مدينُ النقد = ما دخل، وتبقى صيغةُ
-   * مطابقة العهدة `DISPATCH − REMIT − WRITEOFF = currentBalance` متوازنةً بلا قيدٍ وسيط.
-   */
+
+  let overpayAmount = money(0);
+  let overpayCustomerId: number | null = null;
+  let overpayInvoiceId: number | null = null;
+  if (input.customerOverpayCredit != null) {
+    overpayAmount = round2(money(input.customerOverpayCredit.amount));
+    if (overpayAmount.lte(0)) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذر تسجيل فائض العميل",
+          why: `مبلغ فائض العميل (${overpayAmount.toFixed(2)}) يجب أن يكون أكبر من صفر`,
+          doThis: "أدخل مبلغ الفائض الموجب الفعلي الذي أرسله العميل مع المندوب",
+        }),
+      });
+    }
+    const targetInvId = Number(input.customerOverpayCredit.invoiceId);
+    const targetCustId = Number(input.customerOverpayCredit.customerId);
+    if (!work.some((w) => w.invoiceId === targetInvId)) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذر ربط فائض العميل بفاتورة خارج التوريد",
+          why: `الفاتورة #${targetInvId} ليست ضمن أسطر هذا التوريد`,
+          doThis: "اختر فاتورة العميل المشمولة في نفس دفعة التوريد لقيد الفائض في حسابه",
+        }),
+      });
+    }
+    const [overpayInv] = await tx
+      .select({
+        id: invoices.id,
+        branchId: invoices.branchId,
+        customerId: invoices.customerId,
+      })
+      .from(invoices)
+      .where(eq(invoices.id, targetInvId))
+      .for("share")
+      .limit(1);
+    if (
+      !overpayInv ||
+      overpayInv.customerId == null ||
+      Number(overpayInv.customerId) !== targetCustId ||
+      Number(overpayInv.branchId) !== Number(input.branchId)
+    ) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذر قيد الفائض لحساب العميل",
+          why: "الفاتورة لا ترتبط بعميل مسجل مطابق في نفس الفرع (فائض الذمة متاح للعملاء المسجلين فقط)",
+          doThis: "تأكد من ربط الفاتورة بالعميل المسجل، أو ردّ الفائض النقدي مباشرةً للعميل",
+        }),
+      });
+    }
+    overpayCustomerId = targetCustId;
+    overpayInvoiceId = targetInvId;
+  }
+
+  const expectedFromCourier = round2(netRemitted.plus(overpayAmount));
+  let cashRoundingDiff = money(0);
+  const rawTenderDiff = round2(expectedFromCourier.minus(countedCash));
+  const remitCashBeforeRounding = Decimal.max(
+    0,
+    round2(tenderPlan.cashTotal.minus(overpayAmount)),
+  );
+  if (
+    input.allowCashRounding === true &&
+    tenderPlan.cashTotal.gt(0) &&
+    !rawTenderDiff.isZero() &&
+    rawTenderDiff.abs().lte(250) &&
+    (rawTenderDiff.gt(0) || remitCashBeforeRounding.gte(rawTenderDiff.abs()))
+  ) {
+    cashRoundingDiff = rawTenderDiff;
+  }
+  const effectiveTendered = round2(countedCash.plus(cashRoundingDiff));
+
   let shortfallTotal = new Decimal(0);
   let status: "BALANCED" | "SHORT" = "BALANCED";
   let shortfallReason: ShortfallReason | null = null;
-  if (countedCash.gt(netRemitted)) {
+  if (effectiveTendered.gt(expectedFromCourier)) {
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
       message: appErrorMessage({
         what: "تعذّر تسجيل التوريد — النقد المعدود يزيد على الصافي المتوقَّع",
-        why: `المعدود ${countedCash.toFixed(2)} والصافي المتوقَّع من أسطر التوريد ${netRemitted.toFixed(2)} — الزيادة ${countedCash.minus(netRemitted).toFixed(2)} لا مصدرَ لها في هذه الأسطر`,
-        doThis: `سجّل ${netRemitted.toFixed(2)} في هذا التوريد، وسجّل الزيادة سندَ قبضٍ مستقلّاً باسم الجهة كي يبقى لكلّ دينارٍ مصدرُه`,
+        why: `المستلم ${countedCash.toFixed(2)} والصافي المتوقَّع ${expectedFromCourier.toFixed(2)} — الزيادة ${effectiveTendered.minus(expectedFromCourier).toFixed(2)} د.ع لا مصدر لها في هذه الأسطر`,
+        doThis: `سجّل ${expectedFromCourier.toFixed(2)} في هذا التوريد، أو فعّل «قيد فائض للعميل المسجل» إن كان الزبون أرسل فرق الفكة رصيداً له`,
       }),
     });
-  } else if (countedCash.lt(netRemitted)) {
-    shortfallTotal = round2(netRemitted.minus(countedCash));
+  } else if (effectiveTendered.lt(expectedFromCourier)) {
+    shortfallTotal = round2(expectedFromCourier.minus(effectiveTendered));
     const reason = input.shortfall?.reason;
     if (!reason || !isShortfallReason(reason)) {
       // ⚠️ «لا يطابق صافي التوريد» عبارةٌ متعاقَدٌ عليها (deliveryFlow · deliverySettlementGuards).
@@ -1002,14 +1318,51 @@ export async function recordDeliveryRemittanceInTx(
       ).join(" · ");
       throw new TRPCError({
         code: "PRECONDITION_FAILED",
-        message: `النقد المعدود (${countedCash.toFixed(2)}) لا يطابق صافي التوريد المتوقع (${netRemitted.toFixed(2)}). راجع مبالغ الإرساليات والأجور قبل التأكيد — وإن كان العجز ${shortfallTotal.toFixed(2)} حقيقياً فصنّف سببه من القائمة (${choices}) ليُقيَّد ذمّةً على الجهة.`,
+        message: appErrorMessage({
+          what: `النقد المعدود (${countedCash.toFixed(2)}) لا يطابق صافي التوريد المتوقع (${expectedFromCourier.toFixed(2)})`,
+          why: `يوجد فرق ناقص قدره ${shortfallTotal.toFixed(2)} د.ع عن صافي التوريد المطلوب`,
+          doThis: `راجع مبالغ الإرساليات والأجور قبل التأكيد — أو صنّف سبب العجز (${choices}) ليُقيَّد ذمّةً على الجهة`,
+        }),
       });
     }
     shortfallReason = reason;
     status = "SHORT";
   }
-  // النقدُ الذي يدخل الدرج فعلاً — لا المُحصَّل الاسميّ.
-  const cashIn = round2(collectedTotal.minus(shortfallTotal));
+  if (overpayAmount.gt(tenderPlan.grandTotal)) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "مبلغ فائض العميل يتجاوز إجمالي المبلغ المورّد فعلياً",
+        why: `فائض العميل المصرّح به (${overpayAmount.toFixed(2)} د.ع) أكبر من مجموع النقدي والبطاقة المسلّم فعلياً (${tenderPlan.grandTotal.toFixed(2)} د.ع)`,
+        doThis:
+          "أدخل مبلغ التوريد الفعلي الكامل شاملاً الفائض أو خفّض مبلغ الفائض المصرّح به ليطابق المقبوض فعلياً",
+      }),
+    });
+  }
+  const overpayFromCash = Decimal.min(overpayAmount, tenderPlan.cashTotal);
+  const overpayFromCard = round2(overpayAmount.minus(overpayFromCash));
+  const remitNetCash = round2(tenderPlan.cashTotal.minus(overpayFromCash));
+  const remitNetCard = round2(tenderPlan.cardTotal.minus(overpayFromCard));
+  const downwardRounding = Decimal.max(0, cashRoundingDiff);
+  const upwardRounding = Decimal.max(0, cashRoundingDiff.neg());
+  const clearWithheldViaCash =
+    cashBucket != null && (remitNetCash.gt(0) || remitNetCard.isZero());
+  const feeWithholdingMethod: "CASH" | "CARD" = clearWithheldViaCash
+    ? "CASH"
+    : "CARD";
+  // النقدُ الذي يدخل الدرج فعلاً لمقاصة التوريد (شاملاً فرق التقريب السالب ومقابل المقاصة النقدية عند الدفع النقدي).
+  const cashIn =
+    cashBucket != null
+      ? round2(
+          Decimal.max(
+            0,
+            remitNetCash
+              .minus(upwardRounding)
+              .plus(downwardRounding)
+              .plus(clearWithheldViaCash ? totalWithheld : 0),
+          ),
+        )
+      : money(0);
 
   // درج المُستلِم (RECEPTION افتراضياً): صافي النقد (collected − fee) يدخله فعلياً.
   const remittanceNumber = await nextRemittanceNumber(tx, input.branchId);
@@ -1095,12 +1448,11 @@ export async function recordDeliveryRemittanceInTx(
   // الأجرة تسوّي التزاماً سابقاً، والاستقطاع الإضافي وحده مصروف جديد.
   let receiptInId: number | null = null;
   let receiptOutId: number | null = null;
-  if (cashIn.gt(0)) {
+  if (cashIn.gt(0) && cashBucket != null) {
     const rIn = await tx.insert(receipts).values({
       branchId: input.branchId,
       shiftId,
       direction: "IN",
-      // م١ (PR-2): ما دخل الدرج فعلاً (المُحصَّل − عجز التوريد) — لا المُحصَّل الاسميّ.
       amount: toDbMoney(cashIn),
       paymentMethod: "CASH",
       cashBucket,
@@ -1112,38 +1464,219 @@ export async function recordDeliveryRemittanceInTx(
     });
     receiptInId = extractInsertId(rIn);
   }
-  // استقطاعُ الشركة: نقدٌ خرج بحكم أنّه لم يصل — إيصالُ OUT مستقلٌّ كي يبقى كلُّ مبلغٍ
-  // منسوباً إلى سببه في تسوية الدرج وZ-report، ومصروفٌ مصنَّف يظهر في تقريره.
-  if (totalWithheld.gt(0)) {
+  const cardReceiptIds = await insertAndConsumeCardReceiptsTx(tx, {
+    branchId: input.branchId,
+    shiftId,
+    referenceNumber: remittanceNumber,
+    description: `توريد تحصيلات مندوب ${remittanceNumber}`,
+    lockedCardAttempts,
+    actor,
+    deliveryCollection: {
+      kind: "REMITTANCE",
+      partyId: input.partyId,
+      remittanceId,
+    },
+  });
+  if (receiptInId == null && cardReceiptIds.length > 0) {
+    receiptInId = cardReceiptIds[0]!;
+  }
+
+  if (upwardRounding.gt(0) && cashBucket != null) {
+    const rRoundIn = await tx.insert(receipts).values({
+      branchId: input.branchId,
+      shiftId,
+      direction: "IN",
+      amount: toDbMoney(upwardRounding),
+      paymentMethod: "CASH",
+      cashBucket,
+      status: "COMPLETED",
+      referenceNumber: `${remittanceNumber}-RND`,
+      partyType: "OTHER",
+      description: `فرق تقريب نقدي موجب لتوريد ${remittanceNumber}`,
+      createdBy: actor.userId,
+    });
+    const roundInAsset = paymentAccountRole("CASH", cashBucket, "IN");
+    const roundInSrc = {
+      roleDebits: { [roundInAsset]: upwardRounding },
+      roleCredits: { ROUNDING_DIFF: upwardRounding },
+    };
+    await postEntry(tx, {
+      entryType: "PAYMENT_IN",
+      dedupeKey: `DLV-REMIT-ROUNDING-UP:${remittanceId}`,
+      branchId: input.branchId,
+      receiptId: extractInsertId(rRoundIn),
+      deliveryPartyId: input.partyId,
+      amount: upwardRounding,
+      notes: `فرق تقريب نقدي لتوريد ${remittanceNumber}`,
+      postingIntent: createPostingIntent(
+        "PAYMENT_IN_OTHER",
+        "PAYMENT_IN",
+        [
+          debitLine(roundInAsset, upwardRounding),
+          creditLine("ROUNDING_DIFF", upwardRounding),
+        ],
+        roundInSrc,
+      ),
+      postingSourceComponents: roundInSrc,
+    });
+  }
+
+  if (downwardRounding.gt(0) && cashBucket != null) {
     if (cashBucket === "TREASURY")
       assertTreasuryOutException("DELIVERY_REMITTANCE_CLEARING");
-    // الحارس المركزي لكل CASH OUT (عقد cashNonnegativeCore): إيصالُ IN بكامل المُحصَّل كُتب
-    // للتوّ في نفس المعاملة والاستقطاع ≤ المُحصَّل ⇒ يمرّ دائماً على درجٍ سليم، ولا يمرّ
-    // على درجٍ سالبٍ موروث — صرفٌ غير مموَّل يُرفض لا يُقيَّد.
     await assertCashOutAvailable(tx, {
       branchId: input.branchId,
       cashBucket,
       shiftId,
-      amount: totalWithheld,
-      operation: "استقطاع كشف شركة التوصيل من صافي التوريد",
+      amount: downwardRounding,
+      operation: "فرق تقريب نقدي عراقي في توريد المندوب",
     });
-    const rDed = await tx.insert(receipts).values({
+    const rRoundOut = await tx.insert(receipts).values({
       branchId: input.branchId,
       shiftId,
       direction: "OUT",
-      amount: toDbMoney(totalWithheld),
+      amount: toDbMoney(downwardRounding),
       paymentMethod: "CASH",
       cashBucket,
       status: "COMPLETED",
-      referenceNumber: remittanceNumber,
+      referenceNumber: `${remittanceNumber}-RND`,
       partyType: "OTHER",
-      description: `حسم أجور واستقطاع شركة التوصيل — كشف ${input.companyStatement?.statementNumber?.trim() ?? remittanceNumber}`,
+      description: `فرق تقريب نقدي لتوريد ${remittanceNumber}`,
       createdBy: actor.userId,
     });
-    const deductionReceiptId = extractInsertId(rDed);
-    receiptOutId = deductionReceiptId;
+    const roundOutAsset = paymentAccountRole("CASH", cashBucket, "OUT");
+    const roundOutSrc = {
+      roleDebits: { ROUNDING_DIFF: downwardRounding },
+      roleCredits: { [roundOutAsset]: downwardRounding },
+    };
+    await postEntry(tx, {
+      entryType: "PAYMENT_OUT",
+      dedupeKey: `DLV-REMIT-ROUNDING-DOWN:${remittanceId}`,
+      branchId: input.branchId,
+      receiptId: extractInsertId(rRoundOut),
+      deliveryPartyId: input.partyId,
+      amount: downwardRounding,
+      cost: downwardRounding,
+      notes: `فرق تقريب نقدي لتوريد ${remittanceNumber}`,
+      postingIntent: createPostingIntent(
+        "PAYMENT_OUT_EXPENSE",
+        "PAYMENT_OUT",
+        [
+          debitLine("ROUNDING_DIFF", downwardRounding),
+          creditLine(roundOutAsset, downwardRounding),
+        ],
+        roundOutSrc,
+      ),
+      postingSourceComponents: roundOutSrc,
+    });
+  }
+
+  if (overpayAmount.gt(0) && overpayCustomerId != null) {
+    if (overpayFromCash.gt(0) && cashBucket != null) {
+      const rOvCash = await tx.insert(receipts).values({
+        branchId: input.branchId,
+        shiftId,
+        direction: "IN",
+        amount: toDbMoney(overpayFromCash),
+        paymentMethod: "CASH",
+        cashBucket,
+        status: "COMPLETED",
+        referenceNumber: `CUST-OVERPAY-${remittanceNumber}`,
+        partyType: "CUSTOMER",
+        partyId: overpayCustomerId,
+        description: `فائض مرسل من العميل مع المندوب (فاتورة #${overpayInvoiceId}) — ${remittanceNumber}`,
+        createdBy: actor.userId,
+      });
+      const ovCashAsset = paymentAccountRole("CASH", cashBucket, "IN");
+      const ovCashSrc = {
+        roleDebits: { [ovCashAsset]: overpayFromCash },
+        roleCredits: { AR: overpayFromCash },
+      };
+      await postEntry(tx, {
+        entryType: "PAYMENT_IN",
+        dedupeKey: `PAYMENT_IN:CUST_OVERPAY:CASH:${remittanceId}`,
+        branchId: input.branchId,
+        receiptId: extractInsertId(rOvCash),
+        customerId: overpayCustomerId,
+        deliveryPartyId: input.partyId,
+        amount: overpayFromCash,
+        notes: `رصيد فائض للعميل ضمن ${remittanceNumber}`,
+        postingIntent: createPostingIntent(
+          "PAYMENT_IN_CUSTOMER",
+          "PAYMENT_IN",
+          [
+            debitLine(ovCashAsset, overpayFromCash),
+            creditLine("AR", overpayFromCash),
+          ],
+          ovCashSrc,
+        ),
+        postingSourceComponents: ovCashSrc,
+      });
+    }
+    if (overpayFromCard.gt(0)) {
+      const ovCardSrc = {
+        roleDebits: { CARD_BANK: overpayFromCard },
+        roleCredits: { AR: overpayFromCard },
+      };
+      await postEntry(tx, {
+        entryType: "PAYMENT_IN",
+        dedupeKey: `PAYMENT_IN:CUST_OVERPAY:CARD:${remittanceId}`,
+        branchId: input.branchId,
+        receiptId: cardReceiptIds[0] ?? receiptInId,
+        customerId: overpayCustomerId,
+        deliveryPartyId: input.partyId,
+        amount: overpayFromCard,
+        notes: `رصيد فائض للعميل بالبطاقة ضمن ${remittanceNumber}`,
+        postingIntent: createPostingIntent(
+          "PAYMENT_IN_CUSTOMER",
+          "PAYMENT_IN",
+          [
+            debitLine("CARD_BANK", overpayFromCard),
+            creditLine("AR", overpayFromCard),
+          ],
+          ovCardSrc,
+        ),
+        postingSourceComponents: ovCardSrc,
+      });
+    }
+    await adjustCustomerBalance(tx, overpayCustomerId, overpayAmount.neg());
+  }
+
+  // استقطاعُ الشركة / مقاصة الأجور: عند وجود شطر نقدي يُثبت بإيصال OUT نقدي، وعند الدفع بالبطاقة 100% يُقاص دفترياً على حساب البطاقة دون لمس الدرج.
+  if (totalWithheld.gt(0)) {
+    let deductionReceiptId: number | null = null;
+    if (clearWithheldViaCash && cashBucket != null) {
+      if (cashBucket === "TREASURY")
+        assertTreasuryOutException("DELIVERY_REMITTANCE_CLEARING");
+      await assertCashOutAvailable(tx, {
+        branchId: input.branchId,
+        cashBucket,
+        shiftId,
+        amount: totalWithheld,
+        operation: "استقطاع أجور التوصيل من صافي التوريد",
+      });
+      const rDed = await tx.insert(receipts).values({
+        branchId: input.branchId,
+        shiftId,
+        direction: "OUT",
+        amount: toDbMoney(totalWithheld),
+        paymentMethod: "CASH",
+        cashBucket,
+        status: "COMPLETED",
+        referenceNumber: remittanceNumber,
+        partyType: "OTHER",
+        description: `حسم أجور واستقطاع جهة التوصيل — ${input.companyStatement?.statementNumber?.trim() ?? remittanceNumber}`,
+        createdBy: actor.userId,
+      });
+      deductionReceiptId = extractInsertId(rDed);
+      receiptOutId = deductionReceiptId;
+    }
     if (deductionsTotal.gt(0)) {
-      const assetRole = paymentAccountRole("CASH", cashBucket, "OUT");
+      const assetRole = paymentAccountRole(
+        feeWithholdingMethod,
+        clearWithheldViaCash ? cashBucket : null,
+        "OUT",
+      );
       const src = {
         roleDebits: { DELIVERY_EXPENSE: deductionsTotal },
         roleCredits: { [assetRole]: deductionsTotal },
@@ -1176,22 +1709,44 @@ export async function recordDeliveryRemittanceInTx(
     .where(eq(deliveryRemittances.id, remittanceId));
 
   // المرور ٢: تطبيق لكل إرسالية.
-  // م١ (PR-2): نقدُ كلّ سطرٍ الداخل الدرجَ فعلاً = حصّتُه من (المُحصَّل − العجز) بنسبة قيمته.
   const afterFees = work.map((w) =>
     w.collected.minus(offsets.get(w.id)?.cash ?? 0).minus(detached.allocations.get(w.id) ?? 0),
   );
   const deductionByLine = allocateProportionally(deductionsTotal, afterFees);
+  const netCourierFunds = round2(remitNetCash.plus(remitNetCard).plus(cashRoundingDiff));
   const netByLine = allocateProportionally(
-    countedCash,
+    Decimal.max(0, netCourierFunds),
     afterFees.map((v, i) => v.minus(deductionByLine[i] ?? 0)),
+  );
+  const lineRemitTotals = work.map((w, i) =>
+    (netByLine[i] ?? new Decimal(0))
+      .plus(offsets.get(w.id)?.cash ?? 0)
+      .plus(detached.allocations.get(w.id) ?? 0)
+      .plus(deductionByLine[i] ?? 0),
+  );
+  const totalCashFloatCleared = round2(
+    remitNetCash
+      .minus(upwardRounding)
+      .plus(downwardRounding)
+      .plus(clearWithheldViaCash ? totalWithheld : 0),
+  );
+  const totalCardFloatCleared = round2(
+    remitNetCard.plus(!clearWithheldViaCash ? totalWithheld : 0),
+  );
+  const cashFloatByLine = allocateProportionally(
+    Decimal.max(0, totalCashFloatCleared),
+    lineRemitTotals,
+  );
+  const cardFloatByLine = allocateProportionally(
+    Decimal.max(0, totalCardFloatCleared),
+    lineRemitTotals,
   );
   for (let i = 0; i < work.length; i += 1) {
     const w = work[i];
     const netCash = netByLine[i] ?? new Decimal(0);
-    const remitCash = netCash
-      .plus(offsets.get(w.id)?.cash ?? 0)
-      .plus(detached.allocations.get(w.id) ?? 0)
-      .plus(deductionByLine[i] ?? 0);
+    const remitCash = lineRemitTotals[i] ?? new Decimal(0);
+    const lineCashFloat = cashFloatByLine[i] ?? new Decimal(0);
+    const lineCardFloat = cardFloatByLine[i] ?? new Decimal(0);
     const newStatus = w.delivered ? "DELIVERED" : "PARTIAL";
     assertConsignmentStatusTransition(w.fromStatus, newStatus);
     await tx
@@ -1297,23 +1852,41 @@ export async function recordDeliveryRemittanceInTx(
       }
       // خفض العهدة بالـCOD المُحصَّل كاملاً (الأجرة netting لا تَمسّ العهدة).
       await adjustDeliveryBalance(tx, input.partyId, w.collected.neg());
-      // قيدُ النقد بما دخل الدرج فعلاً من هذا السطر (عجزُ التوريد يعود على العهدة أدناه).
-      if (remitCash.gt(0)) {
+      // قيدُ تصفية العهدة بما دخل الدرج و/أو حساب البطاقة فعلاً من هذا السطر.
+      if (lineCashFloat.gt(0) && cashBucket != null) {
         await postEntry(tx, {
           entryType: "DELIVERY_REMIT",
           dedupeKey: `DELIVERY_REMIT:${w.id}:${remittanceId}`,
-          postingIntent: deliveryRemitIntent(remitCash, cashBucket),
+          postingIntent: deliveryRemitIntent(lineCashFloat, cashBucket, "CASH"),
           postingSourceComponents: {
             roleDebits: {
-              [paymentAccountRole("CASH", cashBucket, "IN")]: remitCash,
+              [paymentAccountRole("CASH", cashBucket, "IN")]: lineCashFloat,
             },
-            roleCredits: { DELIVERY_FLOAT: remitCash },
+            roleCredits: { DELIVERY_FLOAT: lineCashFloat },
           },
           branchId: input.branchId,
           invoiceId: w.invoiceId,
           receiptId: receiptInId,
           deliveryPartyId: input.partyId,
-          amount: remitCash,
+          amount: lineCashFloat,
+        });
+      }
+      if (lineCardFloat.gt(0)) {
+        await postEntry(tx, {
+          entryType: "DELIVERY_REMIT",
+          dedupeKey: lineCashFloat.gt(0)
+            ? `DELIVERY_REMIT:CARD:${w.id}:${remittanceId}`
+            : `DELIVERY_REMIT:${w.id}:${remittanceId}`,
+          postingIntent: deliveryRemitIntent(lineCardFloat, null, "CARD"),
+          postingSourceComponents: {
+            roleDebits: { CARD_BANK: lineCardFloat },
+            roleCredits: { DELIVERY_FLOAT: lineCardFloat },
+          },
+          branchId: input.branchId,
+          invoiceId: w.invoiceId,
+          receiptId: cardReceiptIds[0] ?? receiptInId,
+          deliveryPartyId: input.partyId,
+          amount: lineCardFloat,
         });
       }
     }
@@ -1360,14 +1933,49 @@ export async function recordDeliveryRemittanceInTx(
         `REMIT:${remittanceId}`,
         actor,
         offset.totalCash,
-        { cashBucket, remittanceId },
+        {
+          cashBucket: clearWithheldViaCash ? cashBucket : null,
+          remittanceId,
+          paymentMethod: feeWithholdingMethod,
+        },
       );
     }
   }
 
   for (const source of detached.sources) {
-    await postFeePayment(tx, source.cn, source.amount, true, receiptOutId,
-      `REMIT:${remittanceId}`, actor, source.cash, { cashBucket, remittanceId });
+    await postFeePayment(
+      tx,
+      source.cn,
+      source.amount,
+      true,
+      receiptOutId,
+      `REMIT:${remittanceId}`,
+      actor,
+      source.cash,
+      {
+        cashBucket: clearWithheldViaCash ? cashBucket : null,
+        remittanceId,
+        paymentMethod: feeWithholdingMethod,
+      },
+    );
+  }
+
+  for (const zOff of zeroCodFeeOffsets) {
+    await postFeePayment(
+      tx,
+      zOff.cn,
+      zOff.amount,
+      zOff.amount.eq(zOff.due),
+      receiptOutId,
+      `REMIT:${remittanceId}`,
+      actor,
+      zOff.cash,
+      {
+        cashBucket: clearWithheldViaCash ? cashBucket : null,
+        remittanceId,
+        paymentMethod: feeWithholdingMethod,
+      },
+    );
   }
 
   // م١ (PR-2) — عجزُ التوريد: عهدةُ الجهة ترتفع بمقداره (ذمّةٌ فوريّة بسببٍ مصنَّف)، ويبقى في
@@ -1413,6 +2021,11 @@ export async function recordDeliveryRemittanceInTx(
         ? courierCommissionAmount.toFixed(2)
         : null,
     netRemitted: netRemitted.toFixed(2),
+    cashRemitted: remitNetCash.toFixed(2),
+    cardRemitted: remitNetCard.toFixed(2),
+    paymentMethod: tenderPlan.effectiveMethod,
+    cashRoundingAmount: cashRoundingDiff.toFixed(2),
+    customerOverpayCredited: overpayAmount.toFixed(2),
     shortfallTotal: shortfallTotal.toFixed(2),
     status,
     // م١ (PR-2): إيصالُ الدرج الذي حمل النقد — تعيده التسوية اليوميّة في ناتجها.

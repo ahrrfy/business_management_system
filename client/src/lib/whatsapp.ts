@@ -3,11 +3,17 @@
  * المستخدم يضغط الزر فيفتح واتساب بالرسالة جاهزة، ثم يضغط "إرسال" مرة واحدة.
  */
 
+import Decimal from "decimal.js";
 import { fmtDate } from "./date";
 import { D, fmtAr } from "./money";
 import { formatQuantity } from "@shared/quantityFormat";
 import { invoiceStatusLabel, isDeadInvoiceStatus } from "@shared/invoiceStatus";
 import { buildGoogleMapsUrl } from "@shared/geoCoordinates";
+import {
+  formatPaymentMethodLabelAr,
+  summarizeTenderLegs,
+  type TenderBreakdownLeg,
+} from "@shared/tenderBreakdown";
 import {
   PAYMENT_MODE_LABELS,
   paymentModeLabel,
@@ -115,8 +121,21 @@ export function openWhatsApp(phone: string | null | undefined, message: string):
 // ─────────────────────────────────────────────
 
 function fmtMoney(n: string | number | null | undefined): string {
-  const num = Number(n ?? 0);
-  return num.toLocaleString("ar-IQ-u-nu-latn", { maximumFractionDigits: 2 });
+  try {
+    const d = D(n ?? 0).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+    if (!d.isFinite()) return "0";
+    const fixed = d.mod(1).isZero()
+      ? d.toFixed(0)
+      : d.toFixed(2).replace(/0+$/, "");
+    const neg = fixed.startsWith("-");
+    const unsigned = neg ? fixed.slice(1) : fixed;
+    const [intPart, fracPart] = unsigned.split(".");
+    const groupedInt = (intPart ?? "0").replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+    const joined = fracPart ? `${groupedInt}.${fracPart}` : groupedInt;
+    return neg ? `-${joined}` : joined;
+  } catch {
+    return fmtAr(0);
+  }
 }
 
 function today(): string {
@@ -135,6 +154,14 @@ export interface InvoiceMessageData {
   returnedTotal?: string | number | null;
   remaining?: string | number;
   status?: string;
+  extraChargesTotal?: string | number | null;
+  extraChargesPaid?: string | number | null;
+  extraChargesRefunded?: string | number | null;
+  paymentMethod?: string | null;
+  payments?: readonly TenderBreakdownLeg[] | null;
+  heldDeliveryFee?: string | number | null;
+  deliveryFree?: boolean | null;
+  deliveryWaivedAmount?: string | number | null;
 }
 
 /**
@@ -149,12 +176,40 @@ export interface InvoiceMessageData {
  * الأموال بـ`decimal.js` عبر `D` — لا `Number`/`parseFloat` على مبلغ (انجراف float + حارس CI).
  */
 export function buildInvoiceMessage(data: InvoiceMessageData): string {
-  // المتبقّي الحقيقي = الإجمالي − المرتجَع − المدفوع (نفس معادلة InvoiceDetail/listSummary).
-  const remainingAmount =
-    data.remaining != null
-      ? D(data.remaining)
-      : D(data.total).minus(D(data.returnedTotal ?? 0)).minus(D(data.paidAmount ?? 0));
-  // مستندٌ ميت (ملغاة/مرتجعة/مستبدلة) ⇒ لا سطرَ مطالبةٍ ولا «مدفوعة بالكامل» — الحالة وحدها تُذكر.
+  const goodsTotalD = D(data.total ?? 0);
+  const goodsReturnedD = D(data.returnedTotal ?? 0);
+  const goodsPaidD = D(data.paidAmount ?? 0);
+  const derivedGoodsRemD = Decimal.max(
+    0,
+    goodsTotalD.minus(goodsReturnedD).minus(goodsPaidD),
+  );
+
+  const extraTotalD = Decimal.max(0, D(data.extraChargesTotal ?? 0));
+  const extraRefundedD = Decimal.min(
+    extraTotalD,
+    Decimal.max(0, D(data.extraChargesRefunded ?? 0)),
+  );
+  const extraCurrentD = Decimal.max(0, extraTotalD.minus(extraRefundedD));
+  const extraPaidD =
+    data.extraChargesPaid != null
+      ? Decimal.min(extraCurrentD, Decimal.max(0, D(data.extraChargesPaid)))
+      : D(0);
+  const extraUnpaidD = Decimal.max(0, extraCurrentD.minus(extraPaidD));
+
+  const combinedTotalD = goodsTotalD.plus(extraTotalD);
+  const combinedPaidD = goodsPaidD.plus(extraPaidD);
+
+  let remainingAmount: Decimal;
+  if (data.remaining != null) {
+    const rawRemD = D(data.remaining);
+    if (extraUnpaidD.gt(0) && rawRemD.eq(derivedGoodsRemD)) {
+      remainingAmount = rawRemD.plus(extraUnpaidD);
+    } else {
+      remainingAmount = rawRemD;
+    }
+  } else {
+    remainingAmount = derivedGoodsRemD.plus(extraUnpaidD);
+  }
   const dead = isDeadInvoiceStatus(data.status);
 
   const lines: string[] = [
@@ -173,17 +228,50 @@ export function buildInvoiceMessage(data: InvoiceMessageData): string {
     lines.push("");
   }
 
-  lines.push(`*الإجمالي:* ${fmtMoney(data.total)} د.ع.`);
-  const paid = D(data.paidAmount ?? 0);
-  if (paid.gt(0)) {
-    lines.push(`*المدفوع:* ${fmtMoney(data.paidAmount)} د.ع.`);
+  if (extraTotalD.gt(0)) {
+    lines.push(`*قيمة الأصناف:* ${fmtMoney(goodsTotalD.toFixed(2))} د.ع.`);
+    lines.push(`*أجور وخدمات إضافية:* ${fmtMoney(extraTotalD.toFixed(2))} د.ع.`);
   }
+  lines.push(`*الإجمالي:* ${fmtMoney(combinedTotalD.toFixed(2))} د.ع.`);
+
+  if (combinedPaidD.gt(0)) {
+    lines.push(`*المدفوع:* ${fmtMoney(combinedPaidD.toFixed(2))} د.ع.`);
+  }
+
+  const activeLegs = (data.payments ?? []).filter((leg) =>
+    D(leg.amount ?? 0).gt(0),
+  );
+  if (!dead && activeLegs.length > 0) {
+    const summary = summarizeTenderLegs(activeLegs);
+    if (D(summary.grandTotal).gt(0)) {
+      lines.push(`*تفصيل الدفع:* ${summary.compactSummaryAr}`);
+    }
+  } else if (!dead && data.paymentMethod?.trim() && combinedPaidD.gt(0)) {
+    lines.push(`*طريقة الدفع:* ${formatPaymentMethodLabelAr(data.paymentMethod)}`);
+  }
+
+  if (!dead && data.deliveryFree === true) {
+    const waivedD = D(data.deliveryWaivedAmount ?? 0);
+    lines.push(
+      waivedD.gt(0)
+        ? `*التوصيل:* مجاني على حساب المكتبة (وفّرتم ${fmtMoney(waivedD.toFixed(2))} د.ع.)`
+        : `*التوصيل:* مجاني على حساب المكتبة`,
+    );
+  }
+
+  const heldFeeD = !dead ? Decimal.max(0, D(data.heldDeliveryFee ?? 0)) : D(0);
+  if (heldFeeD.gt(0)) {
+    lines.push(`*أمانة أجرة توصيل للمندوب:* ${fmtMoney(heldFeeD.toFixed(2))} د.ع.`);
+    lines.push(
+      `*إجمالي المقبوض شاملاً التوصيل:* ${fmtMoney(combinedPaidD.plus(heldFeeD).toFixed(2))} د.ع.`,
+    );
+  }
+
   if (dead) {
-    // بدل المطالبة: بيانُ حالة المستند صراحةً كي لا يبقى العميل أمام مبالغ بلا تفسير.
     lines.push(`*حالة الفاتورة:* ${invoiceStatusLabel(data.status)} — لا مبلغ مستحقّاً عليها.`);
   } else if (remainingAmount.gt(0)) {
-    lines.push(`*المتبقّي:* ${fmtMoney(remainingAmount.toString())} د.ع.`);
-  } else if (remainingAmount.isZero() && paid.gt(0)) {
+    lines.push(`*المتبقّي:* ${fmtMoney(remainingAmount.toFixed(2))} د.ع.`);
+  } else if (remainingAmount.isZero() && combinedPaidD.gt(0)) {
     lines.push(`*مدفوعة بالكامل*`);
   }
 
@@ -609,13 +697,18 @@ export interface CourierAssignmentMessageData {
   deliveryFee?: string | number | null;
   /** COURIER يجمع الأجرة مع COD ⇒ نعرض الإجماليّ صراحةً. غيرها ⇒ COD فقط. */
   feeCollection?: "COURIER" | "COUNTER" | "SHOP" | null;
+  deliveryFree?: boolean | null;
   paymentMode?: WhatsAppPaymentMode | string | null;
 }
 
 export function buildCourierAssignmentMessage(d: CourierAssignmentMessageData): string {
-  const cod = Number(d.codAmount);
-  const feeD = Number(d.deliveryFee ?? 0);
-  const feeCollection = d.feeCollection ?? "COURIER";
+  const cod = D(d.codAmount ?? 0);
+  const feeD = D(d.deliveryFee ?? 0);
+  const isShopOrCounterFee =
+    d.deliveryFree === true ||
+    d.feeCollection === "SHOP" ||
+    d.feeCollection === "COUNTER";
+  const feeCollection = d.deliveryFree === true ? "SHOP" : (d.feeCollection ?? "COURIER");
   const L: string[] = [
     `*إرساليّة توصيل جديدة #${d.consignmentNumber}*`,
     COMPANY_NAME,
@@ -629,12 +722,14 @@ export function buildCourierAssignmentMessage(d: CourierAssignmentMessageData): 
   const assignMapUrl = buildGoogleMapsUrl(d.latitude, d.longitude);
   if (assignMapUrl) L.push(`موقع الخريطة: ${assignMapUrl}`);
   L.push("");
-  if (cod > 0) {
-    L.push(`مبلغ التحصيل (${WHATSAPP_PAYMENT_MODE_LABELS.COD}): ${fmtMoney(cod)} د.ع`);
-    if (feeD > 0) {
-      L.push(`أجرة التوصيل: ${fmtMoney(feeD)} د.ع`);
+  if (cod.gt(0)) {
+    L.push(`مبلغ التحصيل (${WHATSAPP_PAYMENT_MODE_LABELS.COD}): ${fmtMoney(cod.toFixed(2))} د.ع`);
+    if (feeD.gt(0)) {
+      L.push(`أجرة التوصيل: ${fmtMoney(feeD.toFixed(2))} د.ع`);
       if (feeCollection === "COURIER") {
-        L.push(`*الإجماليّ من العميل: ${fmtMoney(cod + feeD)} د.ع*`);
+        L.push(`*الإجماليّ من العميل: ${fmtMoney(cod.plus(feeD).toFixed(2))} د.ع*`);
+      } else {
+        L.push(`*المطلوب تحصيله من العميل: ${fmtMoney(cod.toFixed(2))} د.ع فقط*`);
       }
     }
   } else {
@@ -643,16 +738,19 @@ export function buildCourierAssignmentMessage(d: CourierAssignmentMessageData): 
         ? `حالة الدفع (${WHATSAPP_PAYMENT_MODE_LABELS.CREDIT}): لا تحصيل للبضاعة عند التسليم (0 د.ع)`
         : `مبلغ التحصيل (البضاعة): ${WHATSAPP_PAYMENT_MODE_LABELS.PREPAID} بالكامل (0 د.ع)`,
     );
-    if (feeD > 0) {
-      L.push(`أجرة التوصيل: ${fmtMoney(feeD)} د.ع`);
+    if (feeD.gt(0)) {
+      L.push(`أجرة التوصيل: ${fmtMoney(feeD.toFixed(2))} د.ع`);
       if (feeCollection === "COURIER") {
-        L.push(`*المطلوب تحصيله من العميل (أجرة التوصيل فقط): ${fmtMoney(feeD)} د.ع*`);
+        L.push(`*المطلوب تحصيله من العميل (أجرة التوصيل فقط): ${fmtMoney(feeD.toFixed(2))} د.ع*`);
       } else {
         L.push(`*المطلوب تحصيله من العميل: 0 د.ع (الأجرة غير مطلوبة من العميل)*`);
       }
     } else {
       L.push(`*المطلوب تحصيله من العميل: 0 د.ع (مدفوع بالكامل)*`);
     }
+  }
+  if (isShopOrCounterFee) {
+    L.push(`*تنبيه أجرة التوصيل:* لا تُحصَّل من الزبون (مقيدة لك لدى المكتبة)`);
   }
   L.push("", "برجاء التواصل مع العميل لتحديد موعد التسليم.", COMPANY_NAME);
   return L.join("\n");

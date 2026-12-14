@@ -456,6 +456,9 @@ async function createSaleInTxInner(
     priceApprovedBy: _fingerprintExcludedPriceApprovedBy,
     extraChargeExposure: _fingerprintExcludedExtraChargeExposure,
     enforceRouterCodContext: _fingerprintExcludedEnforceRouterCodContext,
+    allowNonRetailShift: _fingerprintExcludedAllowNonRetailShift,
+    expectedShiftType: _fingerprintExcludedExpectedShiftType,
+    offlineRecoveryAuthorized: _fingerprintExcludedOfflineRecoveryAuthorized,
     ...fingerprintInput
   } = input;
   const requestFingerprint = input.clientRequestId
@@ -774,13 +777,34 @@ async function createSaleInTxInner(
           "الوردية مغلقة — لا يمكن ترحيل بيع إليها بعد الإقفال. حوّل العملية إلى مراجعة التسوية اللاحقة.",
       });
     }
+    if (
+      (input.sourceType ?? "POS") === "POS" &&
+      input.expectedShiftType != null &&
+      !input.allowNonRetailShift &&
+      s[0].shiftType !== input.expectedShiftType
+    ) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "الوردية المختارة لا تطابق قناة البيع المباشر",
+          why: `الوردية المفتوحة (#${s[0].id}) من نوع «${s[0].shiftType}» وهذه المحطة تتطلب وردية (${input.expectedShiftType})`,
+          doThis:
+            "افتح الوردية المطابقة لقناتك أو نفّذ العملية من شاشة المحطة المطابقة لورديتك",
+        }),
+      });
+    }
     // SHIFT-OWN (حظر انتحال الورديات - Fail-Closed): فرض ملكية الوردية للجميع بلا استثناء عند وجود حركة نقدية
     // يُمنع أي مستخدم (بما في ذلك المدير والأدمن) من تسجيل بيع نقدي على وردية مستخدم آخر.
     const hasCashMovement = isCashPayment || writesFeeHeldCash;
     const role = actor.role;
     const isDigitalSale = capability === DIGITAL_SALE_CAPABILITY;
+    const isAuthorizedOfflineRecovery =
+      input.offlineCapture != null &&
+      input.offlineRecoveryAuthorized === true &&
+      (role === "admin" || role === "manager");
     if (
       !isDigitalSale &&
+      !isAuthorizedOfflineRecovery &&
       (hasCashMovement || (role !== "admin" && role !== "manager")) &&
       Number(s[0].userId) !== Number(actor.userId)
     ) {
@@ -1343,11 +1367,12 @@ async function createSaleInTxInner(
     Boolean(shippingRef) ||
     money(input.deliveryFee ?? "0").gt(0) ||
     input.deliveryFree === true;
+  const canAutoEvaluateFreeShipping = input.sourceType !== "ONLINE";
   const linesNeedingPromo = input.lines.filter((l) => l.promotionId != null);
   const hasAnyPromoOrCoupon =
     linesNeedingPromo.length > 0 ||
     lockedCoupon != null ||
-    (hasShippingContext && input.sourceType !== "ONLINE");
+    canAutoEvaluateFreeShipping;
   const isBaseUnitByUnitId = new Map<number, boolean>();
   const promoMetaById = new Map<
     number,
@@ -1759,8 +1784,7 @@ async function createSaleInTxInner(
     );
 
     const shouldEvaluateAutoShipping =
-      hasShippingContext &&
-      input.sourceType !== "ONLINE" &&
+      canAutoEvaluateFreeShipping &&
       !authoritativeFreeShippingPromo;
 
     if (claimedAutoPromoIds.length > 0 || shouldEvaluateAutoShipping) {
@@ -1838,7 +1862,10 @@ async function createSaleInTxInner(
           }
         }
       }
-      if (shouldEvaluateAutoShipping) {
+      if (
+        shouldEvaluateAutoShipping &&
+        allAutoRules.some((r) => r.type === "FREE_SHIPPING" || r.freeShipping === true)
+      ) {
         const shippingAutoEval = evaluateCartPromotions(
           baseEvalItems,
           allAutoRules,
@@ -2023,16 +2050,26 @@ async function createSaleInTxInner(
       shippingRef.feeCollection !== "COUNTER"
     ) {
       effectiveCourierFeeCollection = "SHOP";
-      if (resolvedCourierFeeD.gt(0) && rawInputDeliveryFeeD.lte(0)) {
-        effectiveDeliveryFreeInput = true;
-        if (round2(money(effectiveDeliveryWaivedStr)).lte(0)) {
-          effectiveDeliveryWaivedStr = resolvedCourierFeeD.toFixed(2);
+      if (rawInputDeliveryFeeD.gt(0)) {
+        effectiveDeliveryFeeStr = "0";
+      }
+      effectiveDeliveryFreeInput = true;
+      if (round2(money(effectiveDeliveryWaivedStr)).lte(0)) {
+        const candidateWaived = Decimal.max(resolvedCourierFeeD, rawInputDeliveryFeeD);
+        if (candidateWaived.gt(0)) {
+          effectiveDeliveryWaivedStr = candidateWaived.toFixed(2);
         }
       }
-    } else if (!shippingRef && input.deliveryFree !== true && rawInputDeliveryFeeD.gt(0)) {
-      effectiveDeliveryFeeStr = "0";
-      effectiveDeliveryFreeInput = true;
-      effectiveDeliveryWaivedStr = rawInputDeliveryFeeD.toFixed(2);
+    } else if (!shippingRef) {
+      if (rawInputDeliveryFeeD.gt(0)) {
+        effectiveDeliveryFeeStr = "0";
+        effectiveDeliveryFreeInput = true;
+        if (round2(money(effectiveDeliveryWaivedStr)).lte(0)) {
+          effectiveDeliveryWaivedStr = rawInputDeliveryFeeD.toFixed(2);
+        }
+      } else {
+        effectiveDeliveryFreeInput = true;
+      }
     }
   }
 
@@ -2111,6 +2148,22 @@ async function createSaleInTxInner(
   }
 
   const deliveryFeeD = round2(money(effectiveDeliveryFeeStr ?? "0"));
+  if (
+    shippingRef != null &&
+    deliveryFeeD.gt(0) &&
+    (effectiveCourierFeeCollection === "COURIER" ||
+      effectiveCourierFeeCollection === "COUNTER")
+  ) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تعذّر حفظ الفاتورة بسبب ازدواج احتساب أجرة التوصيل",
+        why: `الفاتورة تتضمن أجرة توصيل على الرأس (${deliveryFeeD.toFixed(2)} د.ع) مع إسناد توصيل تحصيله «${effectiveCourierFeeCollection}»، مما يحمّل الزبون الأجرة مرتين`,
+        doThis:
+          "اجعل تحصيل الأجرة «على المكتبة» (SHOP) إذا أدرجت الأجرة في إجمالي الفاتورة، أو صفّر أجرة التوصيل في رأس الفاتورة عند تحصيلها عبر المندوب/الكاونتر",
+      }),
+    });
+  }
   const isFreeDelivery = effectiveDeliveryFreeInput && deliveryFeeD.lte(0);
   const waivedDelivery = round2(money(effectiveDeliveryWaivedStr));
   const couponShippingWaivedD =
@@ -2130,7 +2183,8 @@ async function createSaleInTxInner(
   const finalDeliveryFeeCheckD = deliveryFeeD;
   const couponAppliedFreeShipping =
     (authoritativeFreeShippingPromo?.source === "COUPON" &&
-      (couponShippingWaivedD.gt(0) ||
+      (isFreeDelivery ||
+        couponShippingWaivedD.gt(0) ||
         (shippingRef != null && effectiveCourierFeeCollection === "SHOP"))) ||
     couponPartialShippingSavedD.gt(0) ||
     (Boolean(lockedCoupon && money(lockedCoupon.shippingDiscountAmount ?? 0).gt(0)) &&
@@ -2262,7 +2316,14 @@ async function createSaleInTxInner(
   // فتضيع فائدة القياس («كم أهديتُ توصيلاً وبكم؟») على تلك الفواتير وتُطبَع «مجاناً» بلا مقدار.
   // الإلزام هنا لا في الشاشة وحدها: الشاشة تُرشِد، والخادم يمنع — فلا تتسرّب فاتورةٌ ناقصة
   // الإفصاح من أيّ قناة (استيراد/أوفلاين/تكامل مستقبليّ).
-  if (isFreeDelivery && waivedDelivery.lte(0)) {
+  const hasAuthoritativeFreeShippingEntitlement =
+    authoritativeFreeShippingPromo != null ||
+    input.freeShippingPromotionId != null;
+  if (
+    isFreeDelivery &&
+    waivedDelivery.lte(0) &&
+    !hasAuthoritativeFreeShippingEntitlement
+  ) {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message:
@@ -2895,6 +2956,7 @@ async function createSaleInTxInner(
       customerId: input.customerId ?? null,
       branchId: input.branchId,
       discountAmount: couponDiscount.plus(couponShippingWaivedD).toFixed(2),
+      freeShippingApplied: couponAppliedFreeShipping,
       netSales: totals.total,
       userId: actor.userId,
     });
@@ -3468,7 +3530,12 @@ async function createSaleInTxInner(
       effectiveTotalD.minus(paidNow),
     );
     if (effectiveTotalD.gt(paidNow) && !input.deferCustomerSettlement) {
-      const settled = await autoSettleCustomerAccountTx(tx, input.customerId, actor);
+      const settled = await autoSettleCustomerAccountTx(
+        tx,
+        input.customerId,
+        actor,
+        shippingRef ? { excludeInvoiceIds: [invoiceId] } : undefined,
+      );
       if (money(settled.totalSettledAmount).gt(0)) {
         const [current] = await tx.select({ total: invoices.total, paid: invoices.paidAmount, returned: invoices.returnedTotal })
           .from(invoices).where(eq(invoices.id, invoiceId));

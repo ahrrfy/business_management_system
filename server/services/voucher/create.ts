@@ -13,12 +13,18 @@ import {
   auditLogs,
   customers,
   deliveryParties,
+  externalPaymentAttempts,
   invoices,
   receipts,
   suppliers,
 } from "../../../drizzle/schema";
 import { extractInsertId } from "../../lib/insertId";
-import { findIdempotentRefId, recordIdempotencyKey } from "../idempotency";
+import {
+  checkIdempotency,
+  findIdempotentRefId,
+  idempotencyHash,
+  recordIdempotencyKey,
+} from "../idempotency";
 import {
   adjustCustomerBalance,
   adjustDeliveryBalance,
@@ -37,6 +43,10 @@ import {
   type LockedCashSource,
 } from "../cash/cashAvailability";
 import { assertInboundPaymentMethodEnabled } from "../inboundPaymentPolicy";
+import {
+  consumeExternalReceiptAllocationsTx,
+  lockConfirmedExternalPaymentAttempt,
+} from "../posExternalPayment";
 import type { Tx } from "../../db";
 import { type Actor, enqueuePostCommit, withTx } from "../tx";
 import { notifyApprovalPendingByReceipt } from "../approvalEventNotifier";
@@ -600,6 +610,21 @@ export async function createVoucherTx(
   // المفتاح immutable حتى بعد الرفض/العكس: إعادة الإصدار تحتاج مفتاحاً جديداً صريحاً. حذف المفتاح
   // القديم كان يسمح لمحاولة شبكة متأخرة بإحياء السند الميت وإعادة تحريك النقد/الذمة.
   if (input.clientRequestId) {
+    const existingSplitConflict = await findIdempotentRefId(
+      tx,
+      "voucher.create.split",
+      input.clientRequestId,
+    );
+    if (existingSplitConflict != null) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعارض مفتاح عدم التكرار مع سند مقسّم سابق",
+          why: "مفتاح الطلب استُخدم سابقاً لإنشاء سند قبض مقسّم ولا يمكن إعادة استخدامه لسند فردي مختلف",
+          doThis: "حدّث الشاشة لتوليد مفتاح طلب جديد قبل حفظ السند",
+        }),
+      });
+    }
     const existingRefId = await findIdempotentRefId(tx, "voucher.create", input.clientRequestId);
     if (existingRefId != null) {
       const r = (
@@ -1346,6 +1371,7 @@ export async function createVoucherTx(
     if (input.partyType === "CUSTOMER" && input.invoiceId != null) {
       await allocateVoucherToInvoiceTx(tx, {
         invoiceId: input.invoiceId,
+        voucherReceiptId: receiptId,
         amount,
         direction,
         paymentMethod: input.paymentMethod,
@@ -1645,33 +1671,271 @@ export async function createVoucher(
   input: VoucherInput,
   actor: Actor,
 ): Promise<VoucherResult> {
+  const splitLegs =
+    input.payments && input.payments.length > 0 ? input.payments : null;
+  if (splitLegs && input.voucherType !== "RECEIPT") {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تقسيم الدفع مدعوم لسندات القبض فقط",
+        why: "أُرسلت أجزاء دفع مقسّمة مع سند صرف، والتقسيم مخصّص لعمليات استلام المبالغ",
+        doThis: "استعمل سند قبض لتقسيم المبلغ المستلم أو اختر وسيلة صرف واحدة لسند الصرف",
+      }),
+    });
+  }
   // الحارس الخارجي يمنع حتى فتح transaction عند إعادة المحاولة غير الموثقة.
   // يبقى الحارس داخل createVoucherTx دفاعاً عن المستدعين الذين يملكون Tx أصلاً.
   if (input.voucherType === "RECEIPT") {
-    assertInboundPaymentMethodEnabled(input.paymentMethod);
+    if (splitLegs) {
+      let sumLegs = money(0);
+      const seenAttemptIds = new Set<number>();
+      for (const leg of splitLegs) {
+        assertInboundPaymentMethodEnabled(leg.method);
+        const legAmt = money(leg.amount);
+        if (legAmt.lte(0)) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: "تعذّر حفظ سند القبض المقسّم",
+              why: "مبلغ كل جزء في سند القبض المقسّم يجب أن يكون أكبر من صفر",
+              doThis: "أدخل مبلغاً موجباً لكل من شطر النقد وشطر البطاقة أو ألغِ التقسيم",
+            }),
+          });
+        }
+        if (leg.method === "CASH" && (leg.externalPaymentAttemptId != null || leg.externalPaymentDeviceId?.trim())) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: "تعذّر حفظ الشق النقدي في سند القبض",
+              why: "الشق النقدي لا يحمل محاولة دفع خارجية لأن النقد يُقبض مباشرةً",
+              doThis: "أزل ربط جهاز الدفع عن شطر النقد وأبقِه لشطر البطاقة فقط",
+            }),
+          });
+        }
+        if (leg.externalPaymentAttemptId != null) {
+          if (!leg.externalPaymentDeviceId?.trim()) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: appErrorMessage({
+                what: "تعذّر التحقق من شطر البطاقة في سند القبض",
+                why: "معرّف جهاز محاولة الدفع مفقود للشق غير النقدي",
+                doThis: "أكّد عملية البطاقة من نفس الجهاز ثم أعد حفظ السند",
+              }),
+            });
+          }
+          const aid = Number(leg.externalPaymentAttemptId);
+          if (seenAttemptIds.has(aid)) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: appErrorMessage({
+                what: "تعذّر حفظ سند القبض المقسّم",
+                why: `محاولة الدفع الخارجي #${aid} مكرّرة في أكثر من جزء داخل السند`,
+                doThis: "استخدم محاولة بطاقة واحدة لشطر البطاقة أو أكّد محاولة مستقلة لكل شطر",
+              }),
+            });
+          }
+          seenAttemptIds.add(aid);
+        }
+        sumLegs = sumLegs.plus(legAmt);
+      }
+      if (input.amount && !money(input.amount).eq(sumLegs)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "مجموع التقسيم لا يطابق مبلغ سند القبض",
+            why: `مجموع أجزاء الدفع (${sumLegs.toFixed(2)}) لا يطابق مبلغ سند القبض (${money(input.amount).toFixed(2)})`,
+            doThis: "عدّل مبلغ النقد أو البطاقة ليتساوى مجموعهما مع إجمالي السند تماماً",
+          }),
+        });
+      }
+    } else {
+      assertInboundPaymentMethodEnabled(input.paymentMethod);
+    }
   }
+  const needsSupplierBookGate = async (tx: Tx) =>
+    input.partyType === "CUSTOMER" ||
+    (input.voucherType === "RECEIPT" && input.partyType === "SUPPLIER") ||
+    (input.voucherType === "PAYMENT" &&
+      input.partyType === "SUPPLIER" &&
+      !!input.partyId &&
+      !isSystemPaymentReference(input.referenceNumber) &&
+      (await supplierScopeNeedsBookGateTx(tx, Number(input.partyId), {
+        allowOverpay: Boolean(input.allowSupplierOverpay),
+      })));
+
+  if (splitLegs) {
+    const splitTotalStr = splitLegs
+      .reduce((acc, l) => acc.plus(money(l.amount)), money(0))
+      .toFixed(2);
+    const splitEnvelopeHash = idempotencyHash({
+      branchId: Number(input.branchId),
+      voucherType: input.voucherType,
+      partyType: input.partyType ?? null,
+      partyId: input.partyId ?? null,
+      invoiceId: input.invoiceId ?? null,
+      voucherCategoryId: input.voucherCategoryId ?? null,
+      description: input.description?.trim() ?? null,
+      totalAmount: splitTotalStr,
+      legs: splitLegs.map((l) => ({
+        method: l.method,
+        amount: toDbMoney(money(l.amount)),
+        attemptId: l.externalPaymentAttemptId ?? null,
+        deviceId: l.externalPaymentDeviceId ?? null,
+        referenceNumber: l.referenceNumber?.trim() || null,
+        cardLastFour: l.cardLastFour?.trim() || null,
+      })),
+    });
+    return withMysqlDeadlockRetry(() =>
+      withSupplierBookVoucherTx(needsSupplierBookGate, async (tx) => {
+        let splitEnvelopeReplay: number | null = null;
+        if (input.clientRequestId) {
+          const singleConflict = await findIdempotentRefId(
+            tx,
+            "voucher.create",
+            input.clientRequestId,
+          );
+          if (singleConflict != null) {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: appErrorMessage({
+                what: "تعارض مفتاح عدم التكرار مع سند فردي سابق",
+                why: "مفتاح الطلب استُخدم سابقاً لسند فردي ولا يمكن إعادة إرساله كسند مقسّم",
+                doThis: "حدّث الشاشة لتوليد مفتاح طلب جديد قبل حفظ السند المقسّم",
+              }),
+            });
+          }
+          splitEnvelopeReplay = await checkIdempotency(
+            tx,
+            "voucher.create.split",
+            input.clientRequestId,
+            splitEnvelopeHash,
+          );
+        }
+        const legResults: VoucherResult[] = [];
+        for (let idx = 0; idx < splitLegs.length; idx++) {
+          const leg = splitLegs[idx]!;
+          const legReqId = `${input.clientRequestId}:leg:${idx}`;
+          const existingLegRefId = await findIdempotentRefId(
+            tx,
+            "voucher.create",
+            legReqId,
+          );
+          let resolvedRef = leg.referenceNumber?.trim() || input.referenceNumber?.trim() || null;
+          let lockedChannel: "POS" | "PRINT_POS" | "SALES_COLLECTION" | null = null;
+          if (leg.method !== "CASH" && leg.externalPaymentAttemptId != null) {
+            const [attemptPreview] = await tx
+              .select({
+                channel: externalPaymentAttempts.channel,
+                externalReference: externalPaymentAttempts.externalReference,
+              })
+              .from(externalPaymentAttempts)
+              .where(eq(externalPaymentAttempts.id, Number(leg.externalPaymentAttemptId)))
+              .limit(1);
+            lockedChannel =
+              attemptPreview?.channel === "POS" || attemptPreview?.channel === "PRINT_POS"
+                ? attemptPreview.channel
+                : "SALES_COLLECTION";
+            if (existingLegRefId != null) {
+              resolvedRef = attemptPreview?.externalReference ?? resolvedRef;
+            } else {
+              const lockedAttempt = await lockConfirmedExternalPaymentAttempt(
+                tx,
+                {
+                  branchId: input.branchId,
+                  channel: lockedChannel,
+                  method: leg.method,
+                  amount: leg.amount,
+                  attemptId: leg.externalPaymentAttemptId,
+                  deviceId: leg.externalPaymentDeviceId ?? null,
+                },
+                actor,
+              );
+              resolvedRef = lockedAttempt.externalReference;
+            }
+          }
+          const { payments: _ignoredPayments, ...baseVoucherInput } = input;
+          const resolvedInternalNote =
+            baseVoucherInput.internalNote?.trim() ||
+            (lockedChannel && leg.externalPaymentAttemptId != null && resolvedRef
+              ? JSON.stringify({
+                  externalPaymentReference: resolvedRef,
+                  externalPaymentAttemptId: Number(leg.externalPaymentAttemptId),
+                })
+              : baseVoucherInput.internalNote);
+          const legRes = await createVoucherTx(
+            tx,
+            {
+              ...baseVoucherInput,
+              amount: leg.amount,
+              paymentMethod: leg.method,
+              referenceNumber: resolvedRef,
+              internalNote: resolvedInternalNote,
+              cardLastFour:
+                leg.method === "CARD"
+                  ? (leg.cardLastFour ?? input.cardLastFour ?? "0000")
+                  : null,
+              clientRequestId: legReqId,
+            },
+            actor,
+          );
+          if (lockedChannel && leg.externalPaymentAttemptId != null) {
+            await consumeExternalReceiptAllocationsTx(
+              tx,
+              {
+                branchId: input.branchId,
+                channel: lockedChannel,
+                method: leg.method,
+                amount: leg.amount,
+                attemptId: leg.externalPaymentAttemptId,
+                deviceId: leg.externalPaymentDeviceId ?? null,
+              },
+              [legRes.receiptId],
+              actor,
+            );
+          }
+          if (existingLegRefId == null && legRes.approvalStatus === "PENDING_APPROVAL") {
+            enqueuePostCommit(tx, () =>
+              notifyApprovalPendingByReceipt(legRes.receiptId),
+            );
+          }
+          legResults.push(legRes);
+        }
+        const first = legResults[0]!;
+        const last = legResults[legResults.length - 1]!;
+        if (input.clientRequestId && splitEnvelopeReplay == null) {
+          await recordIdempotencyKey(
+            tx,
+            "voucher.create.split",
+            input.clientRequestId,
+            first.receiptId,
+            splitEnvelopeHash,
+          );
+        }
+        return {
+          ...first,
+          receiptIds: legResults.map((r) => r.receiptId),
+          voucherNumbers: legResults.map((r) => r.voucherNumber),
+          balanceAfter: last.balanceAfter ?? first.balanceAfter,
+          excessUnallocatedAmount: last.excessUnallocatedAmount,
+        };
+      }),
+    );
+  }
+
   return withMysqlDeadlockRetry(() =>
     withSupplierBookVoucherTx(
-      async (tx) =>
-        input.partyType === "CUSTOMER" ||
-        (input.voucherType === "RECEIPT" && input.partyType === "SUPPLIER") ||
-        (input.voucherType === "PAYMENT" &&
-          input.partyType === "SUPPLIER" &&
-          !!input.partyId &&
-          !isSystemPaymentReference(input.referenceNumber) &&
-          (await supplierScopeNeedsBookGateTx(tx, Number(input.partyId), {
-            allowOverpay: Boolean(input.allowSupplierOverpay),
-          }))),
+      needsSupplierBookGate,
       async (tx) => {
-      const result = await createVoucherTx(tx, input, actor);
-      // ن-٢-هـ (Codex ٢٩/٨): مسارُ الراوتر (`vouchers.create`) يمرّ هنا — إشعارٌ
-      // مركزيٌّ يُغني عن حاجةِ الراوتر لاستدعاءِ notifier يدوياً.
-      if (result.approvalStatus === "PENDING_APPROVAL") {
-        enqueuePostCommit(tx, () =>
-          notifyApprovalPendingByReceipt(result.receiptId),
-        );
-      }
-      return result;
-    }),
+        const result = await createVoucherTx(tx, input, actor);
+        // ن-٢-هـ (Codex ٢٩/٨): مسارُ الراوتر (`vouchers.create`) يمرّ هنا — إشعارٌ
+        // مركزيٌّ يُغني عن حاجةِ الراوتر لاستدعاءِ notifier يدوياً.
+        if (result.approvalStatus === "PENDING_APPROVAL") {
+          enqueuePostCommit(tx, () =>
+            notifyApprovalPendingByReceipt(result.receiptId),
+          );
+        }
+        return result;
+      },
+    ),
   );
 }

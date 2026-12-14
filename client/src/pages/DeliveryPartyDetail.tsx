@@ -25,6 +25,11 @@ import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
 import { moduleAccessAllowed, type PermissionMap, type RoleKey } from "@shared/permissions";
 import { ACTION_LABELS } from "@shared/actionLabels";
+import {
+  DEFAULT_CASH_TENDER,
+  DeliveryInboundTenderPicker,
+  type InboundTenderSelection,
+} from "@/components/reception/collect/DeliveryInboundTenderPicker";
 type PartyRow = RouterOutputs["delivery"]["listParties"][number];
 const tabBtn = (active: boolean) => cn("rounded-md px-4 py-2 text-sm font-bold", active ? "bg-primary text-primary-foreground" : "border bg-card hover:bg-muted/60");
 export default function DeliveryPartyDetail({
@@ -115,22 +120,31 @@ export default function DeliveryPartyDetail({
               label="رسائل واتساب للمندوب"
             />
             <div className="rounded-lg border px-3 py-1.5 text-sm">
-              <span className="text-muted-foreground">نقد وعهدة الجهة: </span>
-              <b
-                className={cn(
-                  "tabular-nums",
-                  balanceDirection(party, "deliveryParty") === "receivable"
-                    ? "text-destructive"
-                    : "",
-                )}
-                dir="ltr"
-              >
-                {fmt(party.cashInHandStored ?? party.currentBalance)} د.ع
-              </b>
-              {Number(party.shortfallOwedAmount ?? 0) > 0 && (
-                <span className="ms-1.5 text-xs font-bold text-[var(--sem-neg)]" dir="ltr">
-                  (+ عجز {fmt(party.shortfallOwedAmount)})
+              {D(party.cashInHandStored ?? party.currentBalance ?? 0).lte(0) &&
+              D(party.shortfallOwedAmount ?? 0).gt(0) ? (
+                <span className="font-bold text-destructive tabular-nums">
+                  عهدة طرود: 0 · عجز مستحق على الجهة: {fmt(party.shortfallOwedAmount)} د.ع
                 </span>
+              ) : (
+                <>
+                  <span className="text-muted-foreground">نقد وعهدة الجهة: </span>
+                  <b
+                    className={cn(
+                      "tabular-nums",
+                      balanceDirection(party, "deliveryParty") === "receivable"
+                        ? "text-destructive"
+                        : "",
+                    )}
+                    dir="ltr"
+                  >
+                    {fmt(party.cashInHandStored ?? party.currentBalance)} د.ع
+                  </b>
+                  {D(party.shortfallOwedAmount ?? 0).gt(0) && (
+                    <span className="ms-1.5 text-xs font-bold text-[var(--sem-neg)]" dir="ltr">
+                      (+ عجز {fmt(party.shortfallOwedAmount)})
+                    </span>
+                  )}
+                </>
               )}
             </div>
             {canSettle && (
@@ -174,6 +188,14 @@ export default function DeliveryPartyDetail({
         </div>
 
         <PartyFinancialSummary party={party} onOrders={openOrders} onStatement={() => setTab("statement")} />
+        {canSettle && D(party.shortfallOwedAmount ?? 0).gt(0) && (party.branchId ?? me.data?.branchId) != null && (
+          <ShortfallSettlementCard
+            party={party}
+            branchId={Number(party.branchId ?? me.data?.branchId)}
+            cashierName={me.data?.name ?? null}
+            onSettled={onChanged}
+          />
+        )}
 
         <div className="mb-4 flex flex-wrap gap-2">
           <button
@@ -317,6 +339,140 @@ function PartyMembersTab({ partyId, canEdit }: { partyId: number; canEdit: boole
   );
 }
 
+function ShortfallSettlementCard({
+  party,
+  branchId,
+  cashierName,
+  onSettled,
+}: {
+  party: PartyRow;
+  branchId: number;
+  cashierName: string | null;
+  onSettled: () => void;
+}) {
+  const utils = trpc.useUtils();
+  const shortfallStr = D(party.shortfallOwedAmount ?? 0).toFixed(2);
+  const [amount, setAmount] = useState(shortfallStr);
+  const [notes, setNotes] = useState("");
+  const [tender, setTender] = useState<InboundTenderSelection>(DEFAULT_CASH_TENDER);
+  const [reqId, setReqId] = useState(() => crypto.randomUUID());
+  const winRef = useRef<Window | null>(null);
+  const activeShift = trpc.shifts.current.useQuery(
+    { branchId },
+    { enabled: branchId > 0, staleTime: 30_000, retry: false },
+  );
+  useEffect(() => {
+    setAmount(shortfallStr);
+  }, [shortfallStr]);
+  const settleMut = trpc.delivery.settle.useMutation({
+    onSuccess: () => {
+      const win = winRef.current;
+      winRef.current = null;
+      notify.ok("تم تحصيل عجز الجهة", `قُبض ${fmt(amount)} د.ع وسُوّي العجز`);
+      void printShortfallSettlementVoucher(
+        {
+          kind: "SETTLE_SHORTFALL",
+          voucherNumber: `SHF-${party.id}-${reqId.slice(0, 8)}`,
+          partyName: party.name,
+          amount,
+          actionType: "تحصيل عجز جهة توصيل",
+          paymentMethod: tender.mode === "SPLIT" ? "MIXED" : tender.mode === "CARD" ? "CARD" : "CASH",
+          ...(tender.payments?.length ? { payments: tender.payments } : {}),
+          ...(activeShift.data?.id && tender.hasCashLeg ? { shiftId: activeShift.data.id, cashBucket: "DRAWER" } : {}),
+          cashierName,
+          reason: notes || null,
+        },
+        win ? { into: win } : undefined,
+      );
+      setNotes("");
+      setTender(DEFAULT_CASH_TENDER);
+      setReqId(crypto.randomUUID());
+      void utils.delivery.invalidate();
+      onSettled();
+    },
+    onError: (e) => {
+      try { winRef.current?.close(); } catch { /* noop */ }
+      winRef.current = null;
+      notify.err(e);
+    },
+  });
+  const amtDec = D(amount || 0);
+  const maxDec = D(shortfallStr);
+  return (
+    <div className="mb-4 rounded-xl border border-destructive/40 bg-destructive/5 p-3.5 space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <span className="font-extrabold text-destructive">
+          تحصيل العجز المستحق على الجهة ({fmt(shortfallStr)} د.ع)
+        </span>
+        <span className="text-muted-foreground">
+          يدعم الاستلام نقداً أو بالبطاقة أو تقسيم المبلغ بينهما
+        </span>
+      </div>
+      <div className="grid gap-2.5 sm:grid-cols-3">
+        <MoneyInput
+          value={amount}
+          onChange={setAmount}
+          ariaLabel="مبلغ تسوية العجز"
+          className="h-9 text-end tabular-nums bg-background"
+        />
+        <Input
+          value={notes}
+          onChange={(e) => setNotes(e.target.value)}
+          placeholder="ملاحظة تسوية العجز (اختياري)"
+          className="h-9 text-xs bg-background sm:col-span-2"
+        />
+      </div>
+      <DeliveryInboundTenderPicker
+        branchId={branchId}
+        sessionKey={`party-shortfall:${party.id}:${reqId}`}
+        due={amtDec.gt(0) ? amtDec.toFixed(2) : "0.00"}
+        disabled={settleMut.isPending}
+        value={tender}
+        onChange={setTender}
+      />
+      <div className="flex justify-end">
+        <Button
+          size="sm"
+          disabled={
+            settleMut.isPending ||
+            !tender.ready ||
+            amtDec.lte(0) ||
+            amtDec.gt(maxDec)
+          }
+          onClick={() => {
+            winRef.current = preopenDocumentWindow();
+            const tenderPayload =
+              tender.mode === "SPLIT" && tender.payments?.length
+                ? { payments: tender.payments }
+                : tender.mode === "CARD"
+                  ? {
+                      paymentMethod: "CARD" as const,
+                      ...(tender.reference ? { reference: tender.reference } : {}),
+                      ...(tender.externalPaymentAttemptId != null
+                        ? { externalPaymentAttemptId: tender.externalPaymentAttemptId }
+                        : {}),
+                      ...(tender.externalPaymentDeviceId
+                        ? { externalPaymentDeviceId: tender.externalPaymentDeviceId }
+                        : {}),
+                    }
+                  : { paymentMethod: "CASH" as const };
+            settleMut.mutate({
+              partyId: party.id,
+              amount: amtDec.toFixed(2),
+              ...(activeShift.data?.id && tender.hasCashLeg ? { targetShiftId: activeShift.data.id } : {}),
+              notes: notes.trim() || null,
+              ...tenderPayload,
+              clientRequestId: reqId,
+            });
+          }}
+        >
+          {settleMut.isPending ? "جارٍ التسوية…" : `تأكيد تحصيل العجز (${fmt(amtDec.toFixed(2))} د.ع)`}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 function StoreInTransitChip({ partyId }: { partyId: number }) {
   const q = trpc.delivery.storeInTransit.useQuery({ partyId }, { staleTime: 30_000 });
   if (!q.data || q.data.count === 0) return null;
@@ -360,7 +516,7 @@ function CommissionRuleTab({ partyId, canEdit }: { partyId: number; canEdit: boo
   const [previewFee, setPreviewFee] = useState("5000");
   const [previewOrder, setPreviewOrder] = useState("50000");
   const preview = trpc.delivery.previewCommission.useQuery(
-    { partyId, deliveryFee: Number(previewFee) || 0, orderTotal: Number(previewOrder) || 0 },
+    { partyId, deliveryFee: D(previewFee || 0).toNumber(), orderTotal: D(previewOrder || 0).toNumber() },
     { enabled: !!(list.data && list.data.length > 0) },
   );
   const [form, setForm] = useState<{
@@ -388,8 +544,8 @@ function CommissionRuleTab({ partyId, canEdit }: { partyId: number; canEdit: boo
   const needsFlat = form.ruleType === "FLAT_PER_DELIVERY" || form.ruleType === "HYBRID";
   const needsPercent = form.ruleType !== "FLAT_PER_DELIVERY";
   const submit = () => {
-    if (needsFlat && !Number(form.flatAmount)) { notify.err("أدخل مبلغاً ثابتاً موجباً"); return; }
-    if (needsPercent && !Number(form.percentValue)) { notify.err("أدخل نسبةً موجبة"); return; }
+    if (needsFlat && D(form.flatAmount || 0).lte(0)) { notify.err("أدخل مبلغاً ثابتاً موجباً"); return; }
+    if (needsPercent && D(form.percentValue || 0).lte(0)) { notify.err("أدخل نسبةً موجبة"); return; }
     save.mutate({
       id: form.id,
       partyId,
@@ -774,7 +930,7 @@ function SettingsTab({ party, canManage, canRecover, onChanged }: { party: Party
           </label>
           <Button
             className="mt-3 w-full"
-            disabled={recover.isPending || !moneyOk(recoverAmount) || Number(recoverAmount) <= 0}
+            disabled={recover.isPending || !moneyOk(recoverAmount) || D(recoverAmount || 0).lte(0)}
             onClick={() => { recoverWinRef.current = preopenDocumentWindow(); recover.mutate({ partyId: party.id, amount: recoverAmount, notes: recoverNotes || null, clientRequestId: recoverReqId }); }}
           >{recover.isPending ? "جارٍ…" : "تسجيل الاسترداد"}</Button>
         </div>

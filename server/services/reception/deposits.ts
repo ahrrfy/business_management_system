@@ -73,10 +73,20 @@ export {
   type DepositMethod,
 } from "../deposits";
 
-export interface CollectDepositInput {
-  draftId: number;
+export interface CollectDepositLegInput {
   amount: string;
   method: DepositMethod;
+  reference?: string | null;
+  externalPaymentAttemptId?: number | null;
+  externalPaymentDeviceId?: string | null;
+  telecomSenderPhone?: string | null;
+}
+
+export interface CollectDepositInput {
+  draftId: number;
+  amount?: string;
+  method?: DepositMethod;
+  payments?: CollectDepositLegInput[];
   reference?: string | null;
   externalPaymentAttemptId?: number | null;
   externalPaymentDeviceId?: string | null;
@@ -125,8 +135,59 @@ async function recomputedDraftTotal(tx: Tx, draftId: number): Promise<Decimal> {
  * بلا `version` عمداً: قبضُ مالٍ لا يفشل لأنّ زميلاً أضاف سطراً — حاميه clientRequestId.
  */
 export async function collectDeposit(input: CollectDepositInput, actor: Actor & { role?: string }) {
-  // العربون قبض POS حقيقي؛ لا نسجّله خارجياً بلا مزوّد وتسوية موثوقين.
-  assertPosPaymentMethodEnabled(input.method);
+  const rawLegs: CollectDepositLegInput[] =
+    input.payments && input.payments.length > 0
+      ? input.payments.map((leg) => ({
+          amount: leg.amount,
+          method: leg.method,
+          reference: leg.reference ?? null,
+          externalPaymentAttemptId: leg.externalPaymentAttemptId ?? null,
+          externalPaymentDeviceId:
+            leg.externalPaymentDeviceId ?? input.externalPaymentDeviceId ?? null,
+          telecomSenderPhone:
+            leg.telecomSenderPhone ?? input.telecomSenderPhone ?? null,
+        }))
+      : [
+          {
+            amount: input.amount ?? "0",
+            method: (input.method ?? "CASH") as DepositMethod,
+            reference: input.reference ?? null,
+            externalPaymentAttemptId: input.externalPaymentAttemptId ?? null,
+            externalPaymentDeviceId: input.externalPaymentDeviceId ?? null,
+            telecomSenderPhone: input.telecomSenderPhone ?? null,
+          },
+        ];
+
+  const seenAttemptIds = new Set<number>();
+  for (const leg of rawLegs) {
+    // العربون قبض POS حقيقي؛ لا نسجّله خارجياً بلا مزوّد وتسوية موثوقين.
+    assertPosPaymentMethodEnabled(leg.method);
+    if (leg.method === "CASH" && leg.externalPaymentAttemptId != null) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذّر تسجيل جزء العربون النقدي",
+          why: "القبض النقدي لا يرتبط بمحاولة دفع خارجية",
+          doThis: "أزل محاولة الدفع الخارجية من الشق النقدي أو اختر بطاقة",
+        }),
+      });
+    }
+    if (leg.externalPaymentAttemptId != null) {
+      const aid = Number(leg.externalPaymentAttemptId);
+      if (seenAttemptIds.has(aid)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "تعذّر قبض العربون المقسّم",
+            why: `محاولة الدفع الخارجي رقم ${aid} مكرّرة في أكثر من جزء`,
+            doThis: "استخدم محاولة دفع مستقلة لكل جزء غير نقدي",
+          }),
+        });
+      }
+      seenAttemptIds.add(aid);
+    }
+  }
+
   return withTx(async (tx) => {
     // idempotency أولاً: إعادة إرسال نفس الطلب تعيد النتيجة نفسها بلا قبضٍ ثانٍ.
     const existingId = await findIdempotentRefId(tx, "reception.collectDeposit", input.clientRequestId);
@@ -135,35 +196,60 @@ export async function collectDeposit(input: CollectDepositInput, actor: Actor & 
         await tx.select().from(orderPayments).where(eq(orderPayments.id, existingId)).limit(1)
       )[0];
       if (!row) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "سجلّ العربون المكرَّر مفقود" });
+      const siblingRows = await tx
+        .select({ id: orderPayments.id, receiptId: orderPayments.receiptId })
+        .from(orderPayments)
+        .where(
+          and(
+            eq(orderPayments.draftId, Number(row.draftId)),
+            sql`(${orderPayments.clientRequestId} = ${input.clientRequestId} OR ${orderPayments.clientRequestId} LIKE ${`${input.clientRequestId}:%`})`,
+          ),
+        );
+      const paymentIds = siblingRows.length
+        ? siblingRows.map((r) => Number(r.id))
+        : [Number(row.id)];
+      const receiptIds = siblingRows.length
+        ? siblingRows.map((r) => Number(r.receiptId))
+        : [Number(row.receiptId)];
       const collectedTotal = await heldNetOfDraft(tx, Number(row.draftId));
       return {
         paymentId: Number(row.id),
+        paymentIds,
         receiptId: Number(row.receiptId),
+        receiptIds,
         collectedTotal: toDbMoney(collectedTotal),
         idempotentReplay: true as const,
       };
     }
 
-    const amountD = round2(money(input.amount));
-    if (amountD.lte(0))
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: appErrorMessage({
-          what: "مبلغ العربون غير صالح",
-          why: "المبلغ يجب أن يكون أكبر من صفر — عربون بقيمة 0 لا يحجز ولا يُقبض",
-          doThis: "أدخل مبلغاً موجباً في حقل «مبلغ العربون» ثم أعد القبض",
-        }),
-      });
-
-    if (input.method !== "CASH" && !input.reference?.trim()) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: appErrorMessage({
-          what: "لا يمكن قبض العربون بلا مرجع",
-          why: `طريقة الدفع «${input.method}» ليست نقداً، وحقل «المرجع» فارغ — يلزم رقم القسيمة/التحويل للتدقيق`,
-          doThis: "أدخل رقم القسيمة/التحويل/الجهاز في حقل «المرجع»، أو غيّر الطريقة إلى نقد",
-        }),
-      });
+    let amountD = money(0);
+    for (const leg of rawLegs) {
+      const legAmountD = round2(money(leg.amount));
+      if (legAmountD.lte(0)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "مبلغ العربون غير صالح",
+            why: "المبلغ يجب أن يكون أكبر من صفر — عربون بقيمة 0 لا يحجز ولا يُقبض",
+            doThis: "أدخل مبلغاً موجباً في حقل «مبلغ العربون» ثم أعد القبض",
+          }),
+        });
+      }
+      if (
+        leg.method !== "CASH" &&
+        !leg.reference?.trim() &&
+        leg.externalPaymentAttemptId == null
+      ) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "لا يمكن قبض العربون بلا مرجع",
+            why: `طريقة الدفع «${leg.method}» ليست نقداً، وحقل «المرجع» فارغ — يلزم رقم القسيمة/التحويل للتدقيق`,
+            doThis: "أدخل رقم القسيمة/التحويل/الجهاز في حقل «المرجع»، أو غيّر الطريقة إلى نقد",
+          }),
+        });
+      }
+      amountD = round2(amountD.plus(legAmountD));
     }
 
     // ١) قفل المسوّدة — رأس ترتيب الأقفال، وبوّابة I2.
@@ -241,11 +327,12 @@ export async function collectDeposit(input: CollectDepositInput, actor: Actor & 
         }),
       });
     }
+    const hasCashLeg = rawLegs.some((leg) => leg.method === "CASH");
     await lockMaterializedCashReceiptSourceForWrite(tx, {
       branchId: Number(draft.branchId),
       shiftId: Number(myShift.id),
-      cashBucket: input.method === "CASH" ? "DRAWER" : null,
-      paymentMethod: input.method,
+      cashBucket: hasCashLeg ? "DRAWER" : null,
+      paymentMethod: hasCashLeg ? "CASH" : rawLegs[0]!.method,
       status: "COMPLETED",
       approvalStatus: "APPROVED",
     });
@@ -265,134 +352,184 @@ export async function collectDeposit(input: CollectDepositInput, actor: Actor & 
       });
     }
 
-    // ش٥ (§٩.٤): رصيد زين خلف ضوابطه — كودٌ أحاديّ الاستعمال + سقفا عمليةٍ ويوم + قفل تقادم
-    // المطابقة. I15: لا يلمس الدرج أبداً (cashBucket يبقى NULL أدناه لغير النقد).
-    let telecomPhone: string | null = null;
-    if (input.method === "TELECOM") {
-      const checked = await assertTelecomCollectAllowed(tx, {
-        userId: actor.userId,
-        branchId: Number(draft.branchId),
-        amount: amountD.toFixed(2),
-        reference: input.reference,
-        senderPhone: input.telecomSenderPhone ?? null,
-      });
-      telecomPhone = checked.normalizedSenderPhone;
-    }
-
-    // ٤) الإيصال + القيد — مرآة عربون أمر الشغل (بلا partyType/partyId: ليس سنداً مستقلاً
-    //    يظهر في كشف العميل، وقارئ reconcile يستثنيه عبر orderPayments — holdReceipts.ts).
-    if (
-      input.enforceExternalPaymentProof &&
-      input.method !== "CASH" &&
-      input.method !== "TELECOM" &&
-      (!input.externalPaymentAttemptId || !input.externalPaymentDeviceId)
-    ) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: appErrorMessage({
-          what: "تعذر قبض العربون دون محاولة دفع خارجية مؤكدة",
-          why: "القبض بالبطاقة او التحويل او المحفظة يتطلب محاولة دفع مؤكدة مرتبطة بالجهاز",
-          doThis: "اكد نجاح عملية الدفع الخارجي اولا ثم اعد حفظ سند العربون",
-        }),
-      });
-    }
-    const writeDepositReceipt = async (resolvedRef: string | null) => {
+    const writeDepositReceipt = async (
+      legAmountD: Decimal,
+      legMethod: DepositMethod,
+      resolvedRef: string | null,
+      legTelecomPhone: string | null,
+    ) => {
       const rRes = await tx.insert(receipts).values({
         branchId: Number(draft.branchId),
         shiftId: Number(myShift.id),
         direction: "IN",
-        amount: toDbMoney(amountD),
-        paymentMethod: input.method,
+        amount: toDbMoney(legAmountD),
+        paymentMethod: legMethod,
         referenceNumber: resolvedRef,
-        telecomSenderPhone: telecomPhone,
-        cashBucket: input.method === "CASH" ? "DRAWER" : null,
+        telecomSenderPhone: legTelecomPhone,
+        cashBucket: legMethod === "CASH" ? "DRAWER" : null,
         status: "COMPLETED",
         description: `عربون طلب محفوظ ${draft.draftNumber}`,
         createdBy: actor.userId,
       });
       return extractInsertId(rRes);
     };
-    let effectiveReference = input.reference?.trim() || null;
-    let receiptId: number;
-    if (
-      input.method !== "CASH" &&
-      input.method !== "TELECOM" &&
-      input.externalPaymentAttemptId != null
-    ) {
-      const attempt = await lockConfirmedExternalPaymentAttempt(
-        tx,
-        {
+
+    const paymentIds: number[] = [];
+    const receiptIds: number[] = [];
+
+    for (let idx = 0; idx < rawLegs.length; idx++) {
+      const leg = rawLegs[idx]!;
+      const legAmountD = round2(money(leg.amount));
+      let telecomPhone: string | null = null;
+      if (leg.method === "TELECOM") {
+        const checked = await assertTelecomCollectAllowed(tx, {
+          userId: actor.userId,
           branchId: Number(draft.branchId),
-          channel: "PRINT_POS",
-          method: input.method,
-          amount: toDbMoney(amountD),
-          attemptId: input.externalPaymentAttemptId,
-          deviceId: input.externalPaymentDeviceId ?? null,
-        },
-        actor,
-      );
-      effectiveReference = attempt.externalReference;
-      receiptId = await writeDepositReceipt(attempt.externalReference);
-      const consumeRes = await tx
-        .update(externalPaymentAttempts)
-        .set({ receiptId, consumedAt: new Date() })
-        .where(
-          and(
-            eq(externalPaymentAttempts.id, Number(attempt.id)),
-            eq(externalPaymentAttempts.state, "CONFIRMED"),
-            sql`${externalPaymentAttempts.invoiceId} IS NULL`,
-            sql`${externalPaymentAttempts.receiptId} IS NULL`,
-          ),
-        );
-      const consumedRows = Number(
-        (consumeRes as unknown as [{ affectedRows?: number }])?.[0]?.affectedRows ??
-          (consumeRes as unknown as { affectedRows?: number })?.affectedRows ??
-          0,
-      );
-      if (consumedRows !== 1) {
+          amount: legAmountD.toFixed(2),
+          reference: leg.reference,
+          senderPhone: leg.telecomSenderPhone ?? null,
+        });
+        telecomPhone = checked.normalizedSenderPhone;
+      }
+
+      if (
+        input.enforceExternalPaymentProof &&
+        leg.method !== "CASH" &&
+        leg.method !== "TELECOM" &&
+        (!leg.externalPaymentAttemptId || !leg.externalPaymentDeviceId)
+      ) {
         throw new TRPCError({
-          code: "CONFLICT",
+          code: "BAD_REQUEST",
           message: appErrorMessage({
-            what: "تعذر استهلاك محاولة الدفع الخارجي للعربون",
-            why: "تم استهلاك محاولة الدفع هذه مسبقا او تغيرت حالتها اثناء الحفظ",
-            doThis: "اعد تحديث الشاشة وتحقق من سجل العرابين قبل اعادة المحاولة",
+            what: "تعذر قبض العربون دون محاولة دفع خارجية مؤكدة",
+            why: "القبض بالبطاقة او التحويل او المحفظة يتطلب محاولة دفع مؤكدة مرتبطة بالجهاز",
+            doThis: "اكد نجاح عملية الدفع الخارجي اولا ثم اعد حفظ سند العربون",
           }),
         });
       }
-    } else {
-      receiptId = await writeDepositReceipt(effectiveReference);
-    }
-    const depositAssetRole = paymentAssetRole(input.method, input.method === "CASH" ? "DRAWER" : null, "IN");
-    const depositPostingSource = {
-      roleDebits: { [depositAssetRole]: amountD },
-      roleCredits: { OTHER_LIABILITY: amountD },
-    };
-    await postEntry(tx, {
-      entryType: "PAYMENT_IN",
-      branchId: Number(draft.branchId),
-      receiptId,
-      customerId: draft.customerId != null ? Number(draft.customerId) : null,
-      amount: amountD,
-      notes: `[DRAFT_DEPOSIT:${input.draftId}]`,
-      postingIntent: createPostingIntent("PAYMENT_IN_OTHER", "PAYMENT_IN", [debitLine(depositAssetRole, amountD), creditLine("OTHER_LIABILITY", amountD)], depositPostingSource),
-      postingSourceComponents: depositPostingSource,
-    });
 
-    const pRes = await tx.insert(orderPayments).values({
-      draftId: input.draftId,
-      branchId: Number(draft.branchId),
-      customerId: draft.customerId != null ? Number(draft.customerId) : null,
-      kind: "COLLECTION",
-      amount: toDbMoney(amountD),
-      method: input.method,
-      receiptId,
-      shiftId: Number(myShift.id),
-      status: "HELD",
-      referenceNumber: effectiveReference,
-      clientRequestId: input.clientRequestId,
-      createdBy: actor.userId,
-    });
-    const paymentId = extractInsertId(pRes);
+      let effectiveReference = leg.reference?.trim() || null;
+      let legReceiptId: number;
+      if (
+        leg.method !== "CASH" &&
+        leg.method !== "TELECOM" &&
+        leg.externalPaymentAttemptId != null
+      ) {
+        const [attemptPreview] = await tx
+          .select({ channel: externalPaymentAttempts.channel })
+          .from(externalPaymentAttempts)
+          .where(eq(externalPaymentAttempts.id, Number(leg.externalPaymentAttemptId)))
+          .limit(1);
+        const targetChannel =
+          attemptPreview?.channel === "POS" ||
+          attemptPreview?.channel === "SALES_COLLECTION"
+            ? attemptPreview.channel
+            : "PRINT_POS";
+        const attempt = await lockConfirmedExternalPaymentAttempt(
+          tx,
+          {
+            branchId: Number(draft.branchId),
+            channel: targetChannel,
+            method: leg.method,
+            amount: toDbMoney(legAmountD),
+            attemptId: leg.externalPaymentAttemptId,
+            deviceId: leg.externalPaymentDeviceId ?? null,
+          },
+          actor,
+        );
+        effectiveReference = attempt.externalReference;
+        legReceiptId = await writeDepositReceipt(
+          legAmountD,
+          leg.method,
+          attempt.externalReference,
+          telecomPhone,
+        );
+        const consumeRes = await tx
+          .update(externalPaymentAttempts)
+          .set({ receiptId: legReceiptId, consumedAt: new Date() })
+          .where(
+            and(
+              eq(externalPaymentAttempts.id, Number(attempt.id)),
+              eq(externalPaymentAttempts.state, "CONFIRMED"),
+              sql`${externalPaymentAttempts.invoiceId} IS NULL`,
+              sql`${externalPaymentAttempts.receiptId} IS NULL`,
+            ),
+          );
+        const consumedRows = Number(
+          (consumeRes as unknown as [{ affectedRows?: number }])?.[0]?.affectedRows ??
+            (consumeRes as unknown as { affectedRows?: number })?.affectedRows ??
+            0,
+        );
+        if (consumedRows !== 1) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: appErrorMessage({
+              what: "تعذر استهلاك محاولة الدفع الخارجي للعربون",
+              why: "تم استهلاك محاولة الدفع هذه مسبقا او تغيرت حالتها اثناء الحفظ",
+              doThis: "اعد تحديث الشاشة وتحقق من سجل العرابين قبل اعادة المحاولة",
+            }),
+          });
+        }
+      } else {
+        legReceiptId = await writeDepositReceipt(
+          legAmountD,
+          leg.method,
+          effectiveReference,
+          telecomPhone,
+        );
+      }
+
+      const depositAssetRole = paymentAssetRole(
+        leg.method,
+        leg.method === "CASH" ? "DRAWER" : null,
+        "IN",
+      );
+      const depositPostingSource = {
+        roleDebits: { [depositAssetRole]: legAmountD },
+        roleCredits: { OTHER_LIABILITY: legAmountD },
+      };
+      await postEntry(tx, {
+        entryType: "PAYMENT_IN",
+        branchId: Number(draft.branchId),
+        receiptId: legReceiptId,
+        customerId: draft.customerId != null ? Number(draft.customerId) : null,
+        amount: legAmountD,
+        notes: `[DRAFT_DEPOSIT:${input.draftId}]`,
+        postingIntent: createPostingIntent(
+          "PAYMENT_IN_OTHER",
+          "PAYMENT_IN",
+          [
+            debitLine(depositAssetRole, legAmountD),
+            creditLine("OTHER_LIABILITY", legAmountD),
+          ],
+          depositPostingSource,
+        ),
+        postingSourceComponents: depositPostingSource,
+      });
+
+      const legRequestKey =
+        idx === 0 ? input.clientRequestId : `${input.clientRequestId}:${idx}`;
+      const pRes = await tx.insert(orderPayments).values({
+        draftId: input.draftId,
+        branchId: Number(draft.branchId),
+        customerId: draft.customerId != null ? Number(draft.customerId) : null,
+        kind: "COLLECTION",
+        amount: toDbMoney(legAmountD),
+        method: leg.method,
+        receiptId: legReceiptId,
+        shiftId: Number(myShift.id),
+        status: "HELD",
+        referenceNumber: effectiveReference,
+        clientRequestId: legRequestKey,
+        createdBy: actor.userId,
+      });
+      const legPaymentId = extractInsertId(pRes);
+      paymentIds.push(legPaymentId);
+      receiptIds.push(legReceiptId);
+    }
+
+    const paymentId = paymentIds[0]!;
+    const receiptId = receiptIds[0]!;
 
     // ٥) moneyLocked يُرفع ولا يُخفَض أبداً (العمود الفقريّ لحارس I3 وبوّابة الإلغاء المديريّ).
     if (!draft.moneyLocked) {
@@ -402,7 +539,9 @@ export async function collectDeposit(input: CollectDepositInput, actor: Actor & 
     await recordIdempotencyKey(tx, "reception.collectDeposit", input.clientRequestId, paymentId);
     return {
       paymentId,
+      paymentIds,
       receiptId,
+      receiptIds,
       collectedTotal: toDbMoney(nextHeld),
       heldBefore: toDbMoney(held),
       draftNumber: draft.draftNumber,

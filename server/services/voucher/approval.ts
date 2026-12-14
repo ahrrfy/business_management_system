@@ -2950,6 +2950,7 @@ export async function approveVoucherTx(
     if (!reversedCustomerAllocation && r.invoiceId != null) {
       const allocation = await allocateVoucherToInvoiceTx(tx, {
         invoiceId: Number(r.invoiceId),
+        voucherReceiptId: receiptId,
         amount,
         direction,
         paymentMethod,

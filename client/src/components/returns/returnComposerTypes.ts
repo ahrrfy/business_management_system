@@ -16,6 +16,8 @@ export interface ReturnComposerProps {
   onBarcodeHandled?: () => void;
   /** يُستدعى بعد نجاح المرتجع (تحديث قوائم الصفحة المضيفة/التنقّل). */
   onDone?: (result: { fullyReturned: boolean; returnedTotal: string }) => void;
+  /** استقطاع أجرة التوصيل المجاني من مبلغ الاسترداد عند إرجاع فاتورة توصيل مجاني مُسلّمة. */
+  deductDeliveryFee?: boolean;
   /** رابط رجوعٍ اختياريّ تعرضه الصفحة المضيفة أسفل الإجراءات. */
   footer?: React.ReactNode;
 }

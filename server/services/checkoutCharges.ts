@@ -591,7 +591,8 @@ export async function composeCheckoutChargesInTx<T>(
     references: new Map(references),
   });
   const goodsLegs =
-    authorityPath === "workOrders.receptionCheckout"
+    authorityPath === "workOrders.receptionCheckout" ||
+    authorityPath === "reception.draftCommit"
       ? resolvedLegs
       : resolvedLegs.filter((l) => money(l.amount).gt(0));
   let goods: Awaited<ReturnType<typeof executeGoods>>;

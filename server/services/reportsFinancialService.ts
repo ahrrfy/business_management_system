@@ -317,11 +317,16 @@ export async function plSnapshot(
     db.execute(sql`
       SELECT
         CAST(COALESCE(SUM(CASE
-          WHEN (ae.entryType IN ('SALE','RETURN') OR
+          WHEN (ae.entryType IN ('SALE','RETURN','DELIVERY_FEE') OR
             (ae.entryType = 'ADJUST' AND
               (ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_ACCRUAL:%'
                 OR ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_RECOGNITION:%'
                 OR ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_CREDIT:%'
+                OR ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_CANCEL:%'
+                OR ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_PARTIAL_RETURN:%'
+                OR ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_STORE_CREDIT:%'
+                OR ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_COURIER_CANCEL:%'
+                OR ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_SHORTFALL_CANCEL:%'
                 OR ae.dedupeKey LIKE 'WO-RETRO-COGS:%')))
             AND (ae.entryType <> 'RETURN' OR ae.supplierId IS NULL)
           THEN ae.revenue ELSE 0 END), 0) AS CHAR) AS revenue,
@@ -853,7 +858,7 @@ export async function plSnapshot(
 
   // خسائر المخزون (نثرية + تلف إنتاج) — سطر مستقلّ يضمن عدم تضخيم صافي الربح بإغفالها.
   const stockLoss = money(sl.amount ?? 0);
-  if (stockLoss.gt(0)) {
+  if (!stockLoss.isZero()) {
     expenseLines.push({
       key: "STOCK_LOSS",
       label: "نثرية وتلف (مخزون)",
@@ -908,7 +913,7 @@ export async function plSnapshot(
 
   // GIFT_OUT (G-م٢): هدايا وترويج للعملاء بالكلفة — سطر مصروف مستقلّ يَخفض صافي الربح.
   const giftExpense = money(gf.amount ?? 0);
-  if (giftExpense.gt(0)) {
+  if (!giftExpense.isZero()) {
     expenseLines.push({
       key: "GIFTS",
       label: "هدايا وترويج",
@@ -939,7 +944,7 @@ export async function plSnapshot(
 
   // خسائر شحن/كمرك مرتجعات الشراء — سطر مستقلّ يَخفض صافي الربح (الشحن الوارد غير مسترد عند الإرجاع).
   const purchReturnLandedLoss = money(prl.amount ?? 0);
-  if (purchReturnLandedLoss.gt(0)) {
+  if (!purchReturnLandedLoss.isZero()) {
     expenseLines.push({
       key: "PURCH_RETURN_LANDED",
       label: "خسائر شحن/كمرك مرتجعات الشراء",
@@ -977,7 +982,7 @@ export async function plSnapshot(
 
   // delivery-cod: أجور توصيل وعجز مناديب — سطر مستقلّ يَخفض صافي الربح (وإلا يُبالَغ في الربح).
   const deliveryLoss = money(dl.amount ?? 0);
-  if (deliveryLoss.gt(0)) {
+  if (!deliveryLoss.isZero()) {
     expenseLines.push({
       key: "DELIVERY_COST",
       label: "أجور توصيل وعجز مناديب",
@@ -1001,7 +1006,7 @@ export async function plSnapshot(
 
   // exchange-house: عمولات صيرفة — سطر مصروف مستقلّ.
   const exchangeFee = money(xf.amount ?? 0);
-  if (exchangeFee.gt(0)) {
+  if (!exchangeFee.isZero()) {
     expenseLines.push({
       key: "EXCHANGE_FEE",
       label: "عمولات صيرفة",
@@ -1578,8 +1583,13 @@ export async function getFinancialPosition(
         FROM (
           SELECT ae.customerId AS customerId, SUM(CASE
             WHEN ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_ACCRUAL:%'
-              OR ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_CREDIT:%' THEN CAST(ae.amount AS DECIMAL(15,2))
-            WHEN ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_COLLECTION:R:%' THEN -COALESCE((
+              OR ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_CREDIT:%'
+              OR ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_CANCEL:%'
+              OR ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_PARTIAL_RETURN:%'
+              OR ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_STORE_CREDIT:%'
+              OR ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_COURIER_CANCEL:%'
+              OR ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_SHORTFALL_CANCEL:%' THEN CAST(ae.amount AS DECIMAL(15,2))
+            WHEN ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_COLLECTION:%' THEN -COALESCE((
               SELECT SUM(fcp.amount) FROM fulfillmentChargePayments fcp
               WHERE fcp.receiptId = ae.receiptId AND fcp.kind = 'COLLECTION'
             ), 0)
@@ -1590,11 +1600,15 @@ export async function getFinancialPosition(
             WHEN ae.entryType = 'ADJUST' AND (
               ae.dedupeKey LIKE 'ADJUST:IQD:%'
               OR ae.dedupeKey LIKE 'INVOICE_CORRECTION_CUSTOMER_RECLASS:%'
+              OR ae.dedupeKey LIKE 'CHARGE_CORRECTION_CUSTOMER_RECLASS:%'
               OR ae.dedupeKey LIKE 'CUSTOMER_INTERBRANCH_OUT:%'
               OR ae.dedupeKey LIKE 'NO-RECEIPT-CREDIT:%'
             ) THEN CAST(ae.amount AS DECIMAL(15,2))
             WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'CUSTOMER_INTERBRANCH_IN:%' THEN -CAST(ae.amount AS DECIMAL(15,2))
-            WHEN ae.entryType = 'DELIVERY_REMIT' AND ae.dedupeKey LIKE 'INVOICE_AMEND_CUSTODY:%' THEN CAST(ae.amount AS DECIMAL(15,2))
+            WHEN ae.entryType = 'DELIVERY_REMIT' AND (
+              ae.dedupeKey LIKE 'INVOICE_AMEND_CUSTODY:%'
+              OR ae.dedupeKey LIKE 'DELIVERY_RETURN:%'
+            ) THEN CAST(ae.amount AS DECIMAL(15,2))
             WHEN ae.entryType = 'PAYMENT_IN' THEN -CAST(ae.amount AS DECIMAL(15,2))
             WHEN ae.entryType = 'PAYMENT_OUT' THEN CAST(ae.amount AS DECIMAL(15,2))
             WHEN ae.entryType = 'OPENING' THEN CAST(ae.amount AS DECIMAL(15,2))
@@ -2070,7 +2084,25 @@ export async function getFinancialPosition(
         ${asOf ? sql`AND DATE(dle.occurredAt) <= ${asOf}` : sql``}
     `),
   )[0] ?? { v: "0" };
-  const feeDueNet = money(feeDueRow.v ?? 0);
+  const counterDiffDueRow = rowsOf(
+    await db.execute(sql`
+      SELECT CAST(COALESCE(SUM(CASE
+        WHEN ae.dedupeKey LIKE 'DELIVERY_FEE_ACCRUAL:COUNTER_DIFF:%' THEN ae.amount
+        WHEN ae.dedupeKey LIKE 'DELIVERY_FEE_PAID:COUNTER_DIFF:%'
+          OR ae.dedupeKey LIKE 'DELIVERY_FEE_OFFSET:COUNTER_DIFF:%' THEN -ae.amount
+        ELSE 0 END), 0) AS CHAR) AS v
+      FROM accountingEntries ae
+      WHERE ae.entryType = 'DELIVERY_FEE'
+        AND ae.dedupeKey LIKE 'DELIVERY_FEE_%:COUNTER_DIFF:%'
+        ${bId ? sql`AND ae.branchId = ${bId}` : sql``}
+        ${asOf ? sql`AND ae.entryDate <= ${asOf}` : sql``}
+    `),
+  )[0] ?? { v: "0" };
+  const rawCounterDiffDue = money(counterDiffDueRow.v ?? 0);
+  const counterDiffDueNet = rawCounterDiffDue.gt(0)
+    ? rawCounterDiffDue
+    : money(0);
+  const feeDueNet = money(feeDueRow.v ?? 0).plus(counterDiffDueNet);
   const deliveryFeeDueLiability = feeDueNet.gt(0) ? feeDueNet : money(0);
 
   // OFF has no persisted journal roles. Reconstruct only the explicit new writer

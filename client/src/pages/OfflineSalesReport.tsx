@@ -249,14 +249,34 @@ export default function OfflineSalesReport() {
               aria-label={`ترحيل ${item.offlineReceiptNumber}`}
             >
               {(openShifts.data ?? [])
-                // وردية التجزئة وحدها: ترحيل بيعٍ إلى درج استقبال/طباعة يُفسد نقده المتوقَّع
-                // وZ-report الخاصّ بنوعه (والحدّ يرفضه أيضاً).
-                .filter((sh) => Number(sh.branchId) === item.branchId && sh.shiftType === "RETAIL")
-                .map((sh) => (
-                  <option key={sh.shiftId} value={String(sh.shiftId)}>
-                    وردية #{sh.shiftId} — {sh.userName ?? ""}
-                  </option>
-                ))}
+                // CR-03: مطابقة نوع وردية المحطة الفعلية للعنصر المحتجَز بدل حصرها في التجزئة وحدها.
+                .filter((sh) => {
+                  if (Number(sh.branchId) !== item.branchId) return false;
+                  const explicitShiftType = (item as { shiftType?: string | null }).shiftType ?? null;
+                  const expectedShiftType =
+                    explicitShiftType ??
+                    (item.channel === "RECEPTION"
+                      ? "RECEPTION"
+                      : item.channel === "PRINT"
+                        ? "PRINT_SERVICES"
+                        : item.channel === "RETAIL"
+                          ? "RETAIL"
+                          : null);
+                  return expectedShiftType == null || sh.shiftType === expectedShiftType;
+                })
+                .map((sh) => {
+                  const stationAr =
+                    sh.shiftType === "RECEPTION"
+                      ? "استقبال"
+                      : sh.shiftType === "PRINT_SERVICES"
+                        ? "طباعة"
+                        : "تجزئة";
+                  return (
+                    <option key={sh.shiftId} value={String(sh.shiftId)}>
+                      وردية #{sh.shiftId} ({stationAr}) — {sh.userName ?? ""}
+                    </option>
+                  );
+                })}
             </AppSelect>
             {discardFor === item.id ? (
               <div className="flex w-full items-center gap-2">

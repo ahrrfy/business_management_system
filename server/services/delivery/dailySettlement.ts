@@ -1,6 +1,10 @@
 import Decimal from "decimal.js";
 import { consignmentFeeDueSql, createFeeWithholdingPolicy } from "./fees";
-import { planDetachedShipmentFees } from "./detachedShipmentFees";
+import {
+  isWithholdableDeliveryFee,
+  planDetachedShipmentFees,
+  quoteWithholdableDeliveryFee,
+} from "./detachedShipmentFees";
 import { assertFeeWithholdingCapacity } from "./feeWithholdingPolicy";
 /**
  * **التسويةُ اليوميّة لجهة التوصيل — «المتوقَّع محسوبٌ سلفاً، والتأكيدُ واحد»** (م١، PR-2).
@@ -14,7 +18,7 @@ import { assertFeeWithholdingCapacity } from "./feeWithholdingPolicy";
  */
 import { effectiveDeliveryLedgerEntrySql } from "./legacyLedger";
 import { TRPCError } from "@trpc/server";
-import { and, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { appErrorMessage } from "@shared/errors";
 import type {
   SettlementPreview,
@@ -113,10 +117,19 @@ async function loadSettlementLines(
       and(
         eq(deliveryConsignments.partyId, scope.partyId),
         eq(deliveryConsignments.branchId, scope.branchId),
-        sql`${deliveryConsignments.status} IN ('DISPATCHED', 'PARTIAL')`,
         eq(deliveryConsignments.parcelStatus, "DELIVERED"),
-        sql`${deliveryConsignments.moneyStatus} IN ('UNSETTLED', 'PARTIAL')`,
         isNull(deliveryConsignments.returnDeclaredAt),
+        or(
+          and(
+            sql`${deliveryConsignments.status} IN ('DISPATCHED', 'PARTIAL')`,
+            sql`${deliveryConsignments.moneyStatus} IN ('UNSETTLED', 'PARTIAL')`,
+          ),
+          and(
+            sql`${deliveryConsignments.feeCollection} IN ('SHOP', 'COUNTER')`,
+            sql`${deliveryConsignments.sourceType} <> 'AFTERCARE_EXECUTION'`,
+            sql`${consignmentFeeDueSql()} > 0`,
+          ),
+        ),
       ),
     )
     .orderBy(deliveryConsignments.id);
@@ -133,6 +146,7 @@ async function loadSettlementLines(
     remaining: Decimal;
   }> = [];
   const unremittableDeliveredIds: number[] = [];
+  const zeroCodFeeRows: Array<(typeof rows)[number]> = [];
   for (const r of rows) {
     const cod = round2(money(r.codAmount));
     const collected = round2(money(r.collectedAmount ?? "0"));
@@ -142,7 +156,12 @@ async function loadSettlementLines(
         .minus(money(r.counterSettledAmount ?? "0"))
         .minus(money(r.shortfallAssigned ?? "0")),
     );
-    if (remaining.lte(0)) continue;
+    if (remaining.lte(0)) {
+      if (isWithholdableDeliveryFee(r) && round2(money(r.feeDue ?? "0")).gt(0)) {
+        zeroCodFeeRows.push(r);
+      }
+      continue;
+    }
     if (round2(money(r.cashInCourierCustody ?? "0")).lte(0)) {
       unremittableDeliveredIds.push(Number(r.id));
       continue;
@@ -218,17 +237,19 @@ async function loadSettlementLines(
     }) });
   }
   const lines: SettlementPreviewLine[] = [];
+  let availableBatchCash = money(0);
   for (const { r, cod, collected, remaining } of candidates) {
     const id = Number(r.id);
     let ownFee = money(0);
-    if (r.sourceType === "ONLINE_ORDER" && r.feeCollection === "SHOP") {
+    if (isWithholdableDeliveryFee(r)) {
       const due = money(r.feeDue);
-      const quotedCash = quoteFee(due, money(r.orderTotal));
+      const quotedCash = quoteWithholdableDeliveryFee(r, due, money(r.orderTotal), quoteFee);
       const projected = detached.projectedFromSource.get(id) ?? money(0);
       assertFeeWithholdingCapacity(due, quotedCash, remaining.plus(projected));
       ownFee = Decimal.min(remaining, Decimal.max(0, quotedCash.minus(projected)));
     }
     const feeWithholding = round2(ownFee.plus(detached.allocations.get(id) ?? 0));
+    availableBatchCash = round2(availableBatchCash.plus(Decimal.max(0, remaining.minus(feeWithholding))));
     lines.push({
       consignmentId: id,
       consignmentNumber: r.consignmentNumber,
@@ -244,6 +265,32 @@ async function loadSettlementLines(
       parcelStatus: r.parcelStatus,
       feeWithholding: feeWithholding.toFixed(2),
     });
+  }
+  if (candidates.length > 0) {
+    const detachedSourceIdSet = new Set(detached.sources.map((s) => Number(s.cn.id)));
+    for (const r of zeroCodFeeRows) {
+      const id = Number(r.id);
+      if (detachedSourceIdSet.has(id)) continue;
+      const due = round2(money(r.feeDue ?? "0"));
+      const quotedCash = quoteWithholdableDeliveryFee(r, due, money(r.orderTotal), quoteFee);
+      if (quotedCash.lte(0) || quotedCash.gt(availableBatchCash)) continue;
+      availableBatchCash = round2(availableBatchCash.minus(quotedCash));
+      lines.push({
+        consignmentId: id,
+        consignmentNumber: r.consignmentNumber,
+        invoiceNumber: r.invoiceNumber,
+        customerName:
+          r.customerName ??
+          r.invoiceContactName ??
+          r.recipientName ??
+          "زبون عابر",
+        codAmount: round2(money(r.codAmount ?? "0")).toFixed(2),
+        collectedAmount: round2(money(r.collectedAmount ?? "0")).toFixed(2),
+        remaining: "0.00",
+        parcelStatus: r.parcelStatus,
+        feeWithholding: quotedCash.toFixed(2),
+      });
+    }
   }
   return lines;
 }

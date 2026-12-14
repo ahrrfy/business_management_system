@@ -103,9 +103,9 @@ export async function listPartyBoardTx(
     .select({
       partyId: deliveryConsignments.partyId,
       assignedCount: count(isAssigned),
-      assignedAmount: total(isAssigned, cod),
+      assignedAmount: total(isAssigned, liveRemaining),
       inTransitCount: count(isInTransit),
-      inTransitAmount: total(isInTransit, cod),
+      inTransitAmount: total(isInTransit, liveRemaining),
       deliveredCount: count(isDeliveredUnremitted),
       deliveredAmount: total(isDeliveredUnremitted, liveRemaining),
       returnedCount: count(isReturned),

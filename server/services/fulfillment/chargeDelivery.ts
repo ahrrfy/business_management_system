@@ -1516,9 +1516,43 @@ export async function settleAssignedChargeAtCounterTx(
     amount: input.amount,
     actorUserId: actor.userId,
   });
+  let acknowledgementCnId = cn.id;
+  let acknowledgementVersion = cn.codClaimVersion + 1;
+  const [membership] = await tx
+    .select({ leaderId: deliveryShipmentMembers.leaderConsignmentId })
+    .from(deliveryShipmentMembers)
+    .where(eq(deliveryShipmentMembers.consignmentId, cn.id))
+    .limit(1);
+  if (membership && membership.leaderId !== cn.id) {
+    const [leader] = await tx
+      .select()
+      .from(deliveryConsignments)
+      .where(eq(deliveryConsignments.id, membership.leaderId))
+      .for("update")
+      .limit(1);
+    if (
+      !leader ||
+      leader.partyId !== cn.partyId ||
+      leader.branchId !== cn.branchId ||
+      (cn.fulfillmentRequestId != null &&
+        leader.fulfillmentRequestId != null &&
+        leader.fulfillmentRequestId !== cn.fulfillmentRequestId)
+    ) {
+      throw fulfillmentError(
+        "قائد الشحنة المجمّعة لا يطابق الجهة أو الفرع عند تحديث مطالبة الأجر",
+        "CONFLICT",
+      );
+    }
+    acknowledgementCnId = leader.id;
+    acknowledgementVersion = leader.codClaimVersion + 1;
+    await tx
+      .update(deliveryConsignments)
+      .set({ codClaimVersion: acknowledgementVersion })
+      .where(eq(deliveryConsignments.id, leader.id));
+  }
   await appendDeliveryEvent(tx, {
     eventKey: `CN:${cn.id}:CHARGE_COUNTER:${input.receiptId}:${input.chargeId}`,
-    consignmentId: cn.id,
+    consignmentId: acknowledgementCnId,
     eventType: "COD_CLAIM_CHANGED",
     fromParcelStatus: cn.parcelStatus,
     toParcelStatus: cn.parcelStatus,
@@ -1528,7 +1562,8 @@ export async function settleAssignedChargeAtCounterTx(
     payload: {
       chargeId: input.chargeId,
       receiptId: input.receiptId,
-      claimVersion: cn.codClaimVersion + 1,
+      memberConsignmentId: acknowledgementCnId !== cn.id ? cn.id : undefined,
+      claimVersion: acknowledgementVersion,
       ackRequired: true,
     },
   });

@@ -1,3 +1,4 @@
+import Decimal from "decimal.js";
 import { changeCreditCollection } from "./creditCollection";
 // CRUD جهات التوصيل.
 import { effectiveDeliveryLedgerEntrySql } from "./legacyLedger";
@@ -17,7 +18,9 @@ import { computePartyExposure } from "@shared/partyExposure";
 import { deliveryCashSource, partyCashInHandTx } from "./cashSource";
 import { loadScopedPartyExposureInputsTx } from "./scopedExposure";
 import { deliverySearchSql } from "./readSearch";
-import { appendDeliveryEvent } from "./lifecycle";
+import { appendDeliveryEvent, appendDeliveryLedgerEntry } from "./lifecycle";
+import { staleOpenParcelCondition } from "./openParcelPredicates";
+import { reverseAutoOffsetShopDeliveryFeeTx } from "./shopFeeAutoOffset";
 import { captureShipmentAssignmentDocumentsTx, listDeliveryDocumentSnapshotsTx } from "./documentSnapshots";
 import {
   assertExternalTrackingRefAvailable,
@@ -59,9 +62,32 @@ async function assertNoOpenCourierOrders(tx: Tx, partyId: number): Promise<void>
  */
 export async function assertFloatLimitTx(
   tx: Tx,
-  party: { id: number | string; name: string; floatLimit?: string | null; currentBalance?: string | null },
+  party: {
+    id: number | string;
+    name: string;
+    floatLimit?: string | null;
+    currentBalance?: string | null;
+    maxOpenParcelAgeDays?: number | null;
+  },
   codAmount: ReturnType<typeof money>,
 ): Promise<void> {
+  // BS-09: الطرود ذات COD = 0 لا تزيد عهدة النقد، فلا تحجب بسقف النقد متى خلت الجهة من طرود متأخرة.
+  if (codAmount.lte(0)) {
+    const maxAgeDays = Number(party.maxOpenParcelAgeDays ?? 0);
+    if (maxAgeDays <= 0) return;
+    const staleRow = (
+      await tx
+        .select({ n: sql<number>`COUNT(*)` })
+        .from(deliveryConsignments)
+        .where(
+          and(
+            eq(deliveryConsignments.partyId, Number(party.id)),
+            staleOpenParcelCondition(maxAgeDays),
+          ),
+        )
+    )[0];
+    if (Number(staleRow?.n ?? 0) === 0) return;
+  }
   const limit = money(party.floatLimit ?? "0");
   if (!limit.gt(0)) return;
   const row = (await tx.select({
@@ -802,14 +828,28 @@ export async function reassignDeliveryConsignment(
     ...(input.externalTrackingRef != null ? { externalTrackingRef: input.externalTrackingRef.trim() } : {}),
   });
   const run = async (tx: Tx) => {
-    const party = (
+    const previewCn = (
       await tx
-        .select()
-        .from(deliveryParties)
-        .where(eq(deliveryParties.id, input.partyId))
-        .for("update")
+        .select({
+          id: deliveryConsignments.id,
+          partyId: deliveryConsignments.partyId,
+        })
+        .from(deliveryConsignments)
+        .where(eq(deliveryConsignments.id, input.consignmentId))
         .limit(1)
     )[0];
+    const partyIdsToLock = Array.from(
+      new Set([
+        Number(input.partyId),
+        ...(previewCn ? [Number(previewCn.partyId)] : []),
+      ]),
+    ).sort((a, b) => a - b);
+    const lockedParties = await tx
+      .select()
+      .from(deliveryParties)
+      .where(inArray(deliveryParties.id, partyIdsToLock))
+      .for("update");
+    const party = lockedParties.find((p) => Number(p.id) === Number(input.partyId));
     if (!party?.isActive) {
       throw new TRPCError({
         code: "NOT_FOUND",
@@ -831,6 +871,16 @@ export async function reassignDeliveryConsignment(
           doThis: "افتح شاشة «التوصيل» واختر إرساليةً موجودة من القائمة الحاليّة",
         }),
       });
+    }
+    if (
+      !partyIdsToLock.includes(Number(cn.partyId))
+    ) {
+      await tx
+        .select()
+        .from(deliveryParties)
+        .where(eq(deliveryParties.id, Number(cn.partyId)))
+        .for("update")
+        .limit(1);
     }
     const replay = await checkIdempotency(tx, "delivery.reassignConsignment", input.clientRequestId, payloadHash);
     if (replay != null) return { consignmentId: replay, replay: true as const,
@@ -855,14 +905,31 @@ export async function reassignDeliveryConsignment(
         }),
       });
     }
-    if (Number(cn.partyId) !== Number(input.partyId)) {
+    const isPartyTransfer = Number(cn.partyId) !== Number(input.partyId);
+    if (
+      party.branchId != null &&
+      Number(party.branchId) !== Number(cn.branchId)
+    ) {
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: appErrorMessage({
-          what: "تعذّرت إعادة إسناد الطرد",
-          why: `الإرسالية تخص جهة توصيل أخرى (${cn.partyId}) لا الجهة المُختارة (${input.partyId})`,
-          doThis:
-            "اختر الإرسالية من قائمة جهتها الأصليّة، أو غيّر الجهة لتطابق إرساليتها",
+          what: "تعذّرت إعادة إسناد الطرد لجهة في فرع آخر",
+          why: `الجهة المختارة تتبع الفرع #${party.branchId} والإرسالية تتبع الفرع #${cn.branchId}`,
+          doThis: "اختر مندوباً أو شركة توصيل ضمن فرع الإرسالية نفسه",
+        }),
+      });
+    }
+    if (
+      isPartyTransfer &&
+      (!round2(money(cn.collectedAmount ?? "0")).isZero() ||
+        cn.remittanceId != null)
+    ) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذّر نقل الطرد لمندوب آخر بعد بدء التحصيل",
+          why: `الإرسالية ${cn.consignmentNumber} سُجِّل عليها تحصيل مالي ولا يمكن نقل عهدتها جزئياً`,
+          doThis: "سوِّ التحصيل الحالي أولاً قبل أي تغيير على جهة التوصيل",
         }),
       });
     }
@@ -885,11 +952,10 @@ export async function reassignDeliveryConsignment(
       externalTrackingRef,
       Number(cn.id),
     );
-    if (
-      cn.parcelStatus !== "ASSIGNED" &&
-      cn.parcelStatus !== "OUT_FOR_DELIVERY" &&
-      cn.parcelStatus !== "FAILED"
-    ) {
+    const allowedReassignStatuses = isPartyTransfer
+      ? ["ASSIGNED", "ACCEPTED", "PICKED_UP", "OUT_FOR_DELIVERY", "FAILED"]
+      : ["ASSIGNED", "OUT_FOR_DELIVERY", "FAILED"];
+    if (!allowedReassignStatuses.includes(cn.parcelStatus)) {
       throw new TRPCError({
         code: "PRECONDITION_FAILED",
         message: appErrorMessage({
@@ -919,8 +985,62 @@ export async function reassignDeliveryConsignment(
         });
       }
     }
+    const oldPartyId = Number(cn.partyId);
+    const newPartyId = Number(party.id);
+    const liveCod = round2(
+      Decimal.max(
+        0,
+        money(cn.codAmount ?? "0")
+          .minus(money(cn.collectedAmount ?? "0"))
+          .minus(money(cn.counterSettledAmount ?? "0")),
+      ),
+    );
+    if (isPartyTransfer) {
+      await reverseAutoOffsetShopDeliveryFeeTx(tx, {
+        consignmentId: Number(cn.id),
+        actor: {
+          userId: actor.userId,
+          branchId: Number(cn.branchId),
+          role: actor.role,
+        },
+        operationKey: `delivery.reassignConsignment:${input.clientRequestId}`,
+        reason: `نقل الإرسالية ${cn.consignmentNumber} إلى جهة التوصيل ${party.name}`,
+      });
+      if (liveCod.gt(0)) {
+        await assertFloatLimitTx(tx, party, liveCod);
+        await appendDeliveryLedgerEntry(tx, {
+          eventKey: `CN:${cn.id}:COD_RELEASED:REASSIGN:${input.clientRequestId}`,
+          partyId: oldPartyId,
+          consignmentId: Number(cn.id),
+          branchId: Number(cn.branchId),
+          entryType: "COD_RELEASED",
+          amount: toDbMoney(liveCod),
+          notes: `تحرير عهدة التوصيل عند النقل إلى ${party.name}`,
+          actorUserId: actor.userId,
+        });
+        await appendDeliveryLedgerEntry(tx, {
+          eventKey: `CN:${cn.id}:COD_ASSIGNED:REASSIGN:${input.clientRequestId}`,
+          partyId: newPartyId,
+          consignmentId: Number(cn.id),
+          branchId: Number(cn.branchId),
+          entryType: "COD_ASSIGNED",
+          amount: toDbMoney(liveCod),
+          notes: `تحميل عهدة التوصيل بعد النقل من الجهة #${oldPartyId}`,
+          actorUserId: actor.userId,
+        });
+      }
+    }
+    const nextClaimVersion = isPartyTransfer
+      ? cn.codClaimVersion + 1
+      : cn.codClaimVersion;
     try {
       await tx.update(deliveryConsignments).set({
+        ...(isPartyTransfer
+          ? {
+              partyId: newPartyId,
+              codClaimVersion: nextClaimVersion,
+            }
+          : {}),
         assignedUserId: input.assignedUserId ?? null,
         externalTrackingRef,
         parcelStatus: "OUT_FOR_DELIVERY",
@@ -934,6 +1054,45 @@ export async function reassignDeliveryConsignment(
       if (externalTrackingRef == null) throw error;
       rethrowExternalTrackingRefDuplicate(error, externalTrackingRef);
     }
+    if (isPartyTransfer) {
+      if (cn.sourceType === "ONLINE_ORDER" && cn.sourceId != null) {
+        await tx
+          .update(onlineOrders)
+          .set({ deliveryPartyId: newPartyId })
+          .where(
+            and(
+              eq(onlineOrders.id, Number(cn.sourceId)),
+              eq(onlineOrders.status, "SHIPPED"),
+            ),
+          );
+      } else if (cn.invoiceId != null) {
+        await tx
+          .update(onlineOrders)
+          .set({ deliveryPartyId: newPartyId })
+          .where(
+            and(
+              eq(onlineOrders.invoiceId, Number(cn.invoiceId)),
+              eq(onlineOrders.deliveryPartyId, oldPartyId),
+              eq(onlineOrders.status, "SHIPPED"),
+            ),
+          );
+      }
+      await appendDeliveryEvent(tx, {
+        eventKey: `CN:${cn.id}:CLAIM_CHANGED:REASSIGN:${input.clientRequestId}`,
+        consignmentId: Number(cn.id),
+        eventType: "COD_CLAIM_CHANGED",
+        actorUserId: actor.userId,
+        payload: {
+          fromPartyId: oldPartyId,
+          toPartyId: newPartyId,
+          claimVersion: nextClaimVersion,
+          liveCod: toDbMoney(liveCod),
+          feeCollection: cn.feeCollection,
+          deliveryFee: cn.deliveryFee,
+          ackRequired: true,
+        },
+      });
+    }
     await appendDeliveryEvent(tx, {
       eventKey: `CN:${cn.id}:REASSIGNED:${input.clientRequestId}`,
       consignmentId: Number(cn.id),
@@ -944,9 +1103,11 @@ export async function reassignDeliveryConsignment(
       toMoneyStatus: cn.moneyStatus,
       actorUserId: actor.userId,
       payload: {
+        fromPartyId: oldPartyId,
+        toPartyId: newPartyId,
         fromUserId: cn.assignedUserId,
         toUserId: input.assignedUserId ?? null,
-        partyId: Number(cn.partyId), partyName: party.name,
+        partyId: newPartyId, partyName: party.name,
         sourceType: cn.sourceType, sourceId: Number(cn.sourceId),
       },
     });

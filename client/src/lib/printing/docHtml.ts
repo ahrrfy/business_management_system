@@ -806,9 +806,11 @@ export interface TotalsBox {
   lines: TotalsRowLine[];
   /** شريط الإجمالي الأخضر الداكن — يظهر بعد lines. */
   grandTotal: { label: string; value: string };
-  /** خلاصة الدفع تحت الشريط: المدفوع + المتبقّي (اختياري) + الرصيد بعد الفاتورة. */
+  /** خلاصة الدفع تحت الشريط: المدفوع + المتبقّي (اختياري) + إفصاحات التوصيل العابر + الرصيد بعد الفاتورة. */
   paid?: { label: string; value: string } | null;
   remaining?: { label: string; value: string } | null;
+  /** أسطر إفصاح تظهر أسفل الإجمالي المستحق (مثل أجرة التوصيل العابرة التي لا تدخل في إجمالي الفاتورة). */
+  postGrandLines?: TotalsRowLine[];
   balance?: {
     beforeLabel: string;
     before: string;
@@ -847,6 +849,11 @@ export function totalsBox(t: TotalsBox): string {
   </div>`
     : "";
 
+  const postLinesHtml =
+    t.postGrandLines && t.postGrandLines.length > 0
+      ? `<div style="margin-top:6px;padding-top:4px;border-top:1px dashed ${B.border}">${t.postGrandLines.map(line).join("")}</div>`
+      : "";
+
   const balLine = t.balance
     ? `<div style="margin-top:7px;padding-top:6px;border-top:1px dashed #C9CAC2">
     <div style="display:flex;justify-content:space-between;align-items:baseline">
@@ -863,6 +870,7 @@ export function totalsBox(t: TotalsBox): string {
       ${grandBar}
       ${paidLine}
       ${remLine}
+      ${postLinesHtml}
       ${balLine}
     </div>
   </div>`;

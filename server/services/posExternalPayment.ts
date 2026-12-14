@@ -16,6 +16,8 @@ import {
   digitalSaleIntents,
   accountingEntries,
   auditLogs,
+  deliveryParties,
+  deliveryRemittances,
   externalPaymentAttempts,
   invoices,
   receipts,
@@ -84,6 +86,8 @@ export interface ExternalPaymentBindingInput {
   businessBinding?: ExternalPaymentBusinessBinding | null;
   /** Server-computed receipt allocations; never accepted from a router. */
   allocationReceiptIds?: number[];
+  /** Server-only: verified salesControlRequests requester whose confirmed SELF_TERMINAL proof is executed by an independent reviewer. */
+  authorizedAttemptOwnerUserId?: number | null;
 }
 
 export type LockedExternalPaymentAttempt = typeof externalPaymentAttempts.$inferSelect;
@@ -193,6 +197,7 @@ function assertAttemptActorAuthority(
   policy: ExternalPaymentVerificationPolicy,
   actor: Actor,
   trustedDigitalRecovery: boolean,
+  authorizedAttemptOwnerUserId?: number | null,
 ): void {
   if (trustedDigitalRecovery) return;
   if (policy === "INDEPENDENT_APPROVAL") {
@@ -231,7 +236,15 @@ function assertAttemptActorAuthority(
     }
     return;
   }
-  if (Number(row.createdBy) !== actor.userId) {
+  const allowedOwners = new Set<number>([actor.userId]);
+  if (
+    authorizedAttemptOwnerUserId != null &&
+    Number.isSafeInteger(authorizedAttemptOwnerUserId) &&
+    authorizedAttemptOwnerUserId > 0
+  ) {
+    allowedOwners.add(authorizedAttemptOwnerUserId);
+  }
+  if (!allowedOwners.has(Number(row.createdBy))) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: appErrorMessage({
@@ -301,7 +314,7 @@ function accountReference(branchId: number, method: PosExternalPaymentMethod,
   return `BRANCH:${branchId}:${method}`;
 }
 
-function fingerprintMatches(
+function fingerprintMatchesIgnoringAmount(
   row: LockedExternalPaymentAttempt,
   input: ExternalPaymentAttemptInput,
   actor: Actor,
@@ -310,13 +323,59 @@ function fingerprintMatches(
     Number(row.branchId) === input.branchId
     && row.channel === input.channel
     && row.paymentMethod === input.method
-    && money(row.amount).eq(money(input.amount))
     && row.normalizedReference === normalizedReference(input.reference)
     && row.deviceId === input.deviceId.trim()
     && Number(row.createdBy) === actor.userId
     && row.providerCode === providerCodeFor(input)
     && row.accountReference === accountReferenceFor(input)
   );
+}
+
+function fingerprintMatches(
+  row: LockedExternalPaymentAttempt,
+  input: ExternalPaymentAttemptInput,
+  actor: Actor,
+): boolean {
+  return (
+    fingerprintMatchesIgnoringAmount(row, input, actor)
+    && money(row.amount).eq(money(input.amount))
+  );
+}
+
+function duplicateConsumedReferenceError(
+  normalized: string,
+  row: { invoiceId?: number | null; receiptId?: number | null; consumedAt?: Date | null },
+  heading = "تعذّر استخدام مرجع دفع مستهلك مسبقاً",
+): TRPCError {
+  const isConsumed =
+    row.consumedAt != null || row.invoiceId != null || row.receiptId != null;
+  const consumedDoc =
+    row.invoiceId != null
+      ? ` في الفاتورة رقم #${Number(row.invoiceId)}`
+      : row.receiptId != null
+        ? ` في الإيصال رقم #${Number(row.receiptId)}`
+        : "";
+  return new TRPCError({
+    code: "CONFLICT",
+    message: appErrorMessage({
+      what: isConsumed ? heading : "تعذّر تسجيل هذه العملية",
+      why: isConsumed
+        ? `مرجع العملية «${normalized}» مستهلك مسبقاً${consumedDoc}، والمرجع أحادي الاستعمال لمنع ازدواج القبض`
+        : `مرجع العملية «${normalized}» مسجَّلٌ سلفاً على إثبات دفعٍ آخر، والمرجع أحادي الاستعمال كي لا يُقيَّد قبضٌ واحد مرّتين`,
+      doThis:
+        "تحقّق من إيصال جهاز الدفع وأدخِل رقم المرجع الجديد الصحيح للعملية الحالية؛ وإن أردت مراجعة العملية السابقة فافتح مستندها",
+      action:
+        row.invoiceId != null
+          ? {
+              label: "عرض الفاتورة السابقة",
+              href: `/invoices/${Number(row.invoiceId)}`,
+            }
+          : {
+              label: "سجل المبيعات",
+              href: "/invoices",
+            },
+    }),
+  });
 }
 
 function publicAttempt(row: LockedExternalPaymentAttempt) {
@@ -389,17 +448,123 @@ export async function initiateExternalPaymentAttempt(input: ExternalPaymentAttem
           eq(externalPaymentAttempts.requestId, requestId),
         ),
           )
+        .for("update")
         .limit(1))[0];
       if (existing) {
-        if (!fingerprintMatches(existing, input, actor)) {
-          throw new TRPCError({ code: "CONFLICT", message: appErrorMessage({
-            what: "تعذّر تأكيد الدفع الخارجي",
-            why: `نفس معرّف الطلب سُجِّل قبل قليل بإثباتٍ آخر (مبلغه ${money(existing.amount).toFixed(2)} ومرجعه ${existing.externalReference})، وإعادةُ الإرسال لا تُبدّل إثباتاً قائماً`,
-            doThis: "أعِد تحميل شاشة الكاشير لتبدأ محاولةً جديدة، ثمّ أدخِل مرجع العملية والمبلغ الصحيحين وأكّد",
-          }),
-          });
+        if (fingerprintMatches(existing, input, actor)) {
+          return publicAttempt(existing);
         }
-        return publicAttempt(existing);
+        const canRepriceExisting =
+          existing.consumedAt == null &&
+          existing.invoiceId == null &&
+          existing.receiptId == null &&
+          (existing.state === "INITIATED" || existing.state === "CONFIRMED") &&
+          fingerprintMatchesIgnoringAmount(existing, input, actor);
+        if (canRepriceExisting) {
+          const linkedIntent = (
+            await tx
+              .select({ id: digitalSaleIntents.id })
+              .from(digitalSaleIntents)
+              .where(eq(digitalSaleIntents.externalPaymentAttemptId, existing.id))
+              .limit(1)
+          )[0];
+          if (!linkedIntent) {
+            const nextAmount = toDbMoney(amount);
+            const amountUnchanged = money(existing.amount).eq(amount);
+            const isIndependentApproval =
+              verificationPolicyOf(existing) === "INDEPENDENT_APPROVAL";
+            const approvalPatch = amountUnchanged
+              ? {}
+              : isIndependentApproval
+                ? {
+                    state: "INITIATED" as const,
+                    confirmedAt: null,
+                    confirmedBy: null,
+                  }
+                : existing.state === "CONFIRMED"
+                  ? { confirmedAt: new Date(), confirmedBy: actor.userId }
+                  : {};
+            await tx
+              .update(externalPaymentAttempts)
+              .set({
+                amount: nextAmount,
+                ...approvalPatch,
+              })
+              .where(eq(externalPaymentAttempts.id, existing.id));
+            return publicAttempt({
+              ...existing,
+              amount: nextAmount,
+              ...approvalPatch,
+            });
+          }
+        }
+        throw new TRPCError({ code: "CONFLICT", message: appErrorMessage({
+          what: "تعذّر تأكيد الدفع الخارجي",
+          why: `نفس معرّف الطلب سُجِّل قبل قليل بإثباتٍ آخر (مبلغه ${money(existing.amount).toFixed(2)} ومرجعه ${existing.externalReference})، وإعادةُ الإرسال لا تُبدّل إثباتاً قائماً`,
+          doThis: "أعِد تحميل شاشة الكاشير لتبدأ محاولةً جديدة، ثمّ أدخِل مرجع العملية والمبلغ الصحيحين وأكّد",
+          action: { label: "سجل المبيعات", href: "/invoices" },
+        }),
+        });
+      }
+
+      const byReference = (
+        await tx
+          .select()
+          .from(externalPaymentAttempts)
+          .where(eq(externalPaymentAttempts.normalizedReference, normalized))
+          .for("update")
+          .limit(1)
+      )[0];
+      if (byReference) {
+        const isUnconsumed =
+          byReference.consumedAt == null &&
+          byReference.invoiceId == null &&
+          byReference.receiptId == null &&
+          (byReference.state === "INITIATED" || byReference.state === "CONFIRMED");
+        if (
+          isUnconsumed &&
+          fingerprintMatchesIgnoringAmount(byReference, input, actor)
+        ) {
+          const linkedIntent = (
+            await tx
+              .select({ id: digitalSaleIntents.id })
+              .from(digitalSaleIntents)
+              .where(eq(digitalSaleIntents.externalPaymentAttemptId, byReference.id))
+              .limit(1)
+          )[0];
+          if (!linkedIntent) {
+            const nextAmount = toDbMoney(amount);
+            const amountUnchanged = money(byReference.amount).eq(amount);
+            const isIndependentApproval =
+              verificationPolicyOf(byReference) === "INDEPENDENT_APPROVAL";
+            const approvalPatch = amountUnchanged
+              ? {}
+              : isIndependentApproval
+                ? {
+                    state: "INITIATED" as const,
+                    confirmedAt: null,
+                    confirmedBy: null,
+                  }
+                : byReference.state === "CONFIRMED"
+                  ? { confirmedAt: new Date(), confirmedBy: actor.userId }
+                  : {};
+            await tx
+              .update(externalPaymentAttempts)
+              .set({
+                amount: nextAmount,
+                requestId,
+                ...approvalPatch,
+              })
+              .where(eq(externalPaymentAttempts.id, byReference.id));
+            return publicAttempt({
+              ...byReference,
+              amount: nextAmount,
+              requestId,
+              ...approvalPatch,
+            });
+          }
+        }
+        throw duplicateConsumedReferenceError(normalized, byReference);
       }
 
       const inserted = await tx.insert(externalPaymentAttempts).values({
@@ -441,14 +606,18 @@ export async function initiateExternalPaymentAttempt(input: ExternalPaymentAttem
         )
       .limit(1))[0];
     if (existing && fingerprintMatches(existing, input, actor)) return publicAttempt(existing);
-    throw new TRPCError({
-      code: "CONFLICT",
-      message: appErrorMessage({
-        what: "تعذّر تسجيل هذه العملية",
-        why: `مرجع العملية «${normalized}» مسجَّلٌ سلفاً على إثبات دفعٍ آخر، والمرجع أحاديُّ الاستعمال كي لا يُقيَّد قبضٌ واحد مرّتين`,
-        doThis: "افتح البيع السابق الذي يحمل هذا المرجع وأتمِمه؛ وإن كانت عمليةً جديدة فعلاً فأدخِل رقم الإشعار الصحيح من جهاز الدفع",
-      }),
-    });
+    const dupRow = (
+      await db
+        .select({
+          invoiceId: externalPaymentAttempts.invoiceId,
+          receiptId: externalPaymentAttempts.receiptId,
+          consumedAt: externalPaymentAttempts.consumedAt,
+        })
+        .from(externalPaymentAttempts)
+        .where(eq(externalPaymentAttempts.normalizedReference, normalized))
+        .limit(1)
+    )[0];
+    throw duplicateConsumedReferenceError(normalized, dupRow ?? {});
   }
 }
 
@@ -561,18 +730,19 @@ export async function createConfirmedExternalPaymentAttemptTx(
     await tx.select()
       .from(externalPaymentAttempts)
       .where(eq(externalPaymentAttempts.normalizedReference, normalized))
+      .for("update")
       .limit(1)
   )[0];
   if (duplicateReference) {
     // إن أصبح طلب التصحيح STALE بعد قبض الجهاز، يبقى الدليل CONFIRMED بلا إيصال. يسمح طلب
-    // بديل للمراجع نفسه بإعادة استعمال المرجع/المبلغ/الجهاز المطابقين بدلاً من تمرير البطاقة
-    // ثانيةً. أي اختلاف يبقى تعارضاً صريحاً، والاستهلاك الأحادي يحسم السباق.
+    // بديل للمراجع نفسه بإعادة استعمال المرجع/الجهاز المطابقين (أو تحديث مبلغه قبل الاستهلاك)
+    // بدلاً من تمرير البطاقة ثانيةً. أي اختلاف يبقى تعارضاً صريحاً، والاستهلاك الأحادي يحسم السباق.
     if (
       duplicateReference.state === "CONFIRMED" &&
       duplicateReference.invoiceId == null &&
       duplicateReference.receiptId == null &&
       duplicateReference.consumedAt == null &&
-      fingerprintMatches(duplicateReference, input, actor) &&
+      fingerprintMatchesIgnoringAmount(duplicateReference, input, actor) &&
       (await isRecoverableStaleCorrectionProofTx(
         tx,
         duplicateReference.requestId,
@@ -580,16 +750,26 @@ export async function createConfirmedExternalPaymentAttemptTx(
         actor,
       ))
     ) {
+      if (!money(duplicateReference.amount).eq(amount)) {
+        const nextAmount = toDbMoney(amount);
+        await tx
+          .update(externalPaymentAttempts)
+          .set({
+            amount: nextAmount,
+            requestId,
+            confirmedAt: new Date(),
+            confirmedBy: actor.userId,
+          })
+          .where(eq(externalPaymentAttempts.id, duplicateReference.id));
+        return { ...duplicateReference, amount: nextAmount, requestId };
+      }
       return duplicateReference;
     }
-    throw new TRPCError({
-      code: "CONFLICT",
-      message: appErrorMessage({
-        what: "تعذّر اعتماد قبض فرق التصحيح",
-        why: `مرجع العملية «${normalized}» مسجّل سلفاً، والمرجع أحادي الاستعمال`,
-        doThis: "طابق المرجع مع قسيمة جهاز الدفع وأدخل مرجع العملية الجديدة الصحيح",
-      }),
-    });
+    throw duplicateConsumedReferenceError(
+      normalized,
+      duplicateReference,
+      "تعذّر اعتماد قبض فرق التصحيح",
+    );
   }
 
   const confirmedAt = new Date();
@@ -844,6 +1024,7 @@ export async function lockConfirmedExternalPaymentAttempt(
     verificationPolicy,
     actor,
     trustedDigitalRecovery,
+    input.authorizedAttemptOwnerUserId,
   );
   return row;
 }
@@ -1006,7 +1187,13 @@ export async function assertExternalPaymentReplay(
     linkedIntentId = Number(linkedIntent.id);
   }
   const trustedDigitalRecovery = linkedIntentId != null && (actor.role === "admin" || actor.role === "manager");
-  assertAttemptActorAuthority(row, verificationPolicy, actor, trustedDigitalRecovery);
+  assertAttemptActorAuthority(
+    row,
+    verificationPolicy,
+    actor,
+    trustedDigitalRecovery,
+    input.authorizedAttemptOwnerUserId,
+  );
 }
 
 /** A primary charge receipt must prove actual allocation rows and their exact financial entries. */
@@ -1070,6 +1257,8 @@ export async function bindExternalPaymentAttempt(
     ? (await tx.select({branchId:workOrders.branchId}).from(workOrders).where(eq(workOrders.id,Number(receipt.workOrderId))).limit(1))[0] : null;
   let realChargeCollection = false;
   let realDigitalCollection = false;
+  let realDeliveryCollection = false;
+  let realVoucherCollection = false;
   if (invoiceId == null && receipt && proof) {
     const [source] = await tx.select({ settlement: digitalIntentSettlements, intent: digitalSaleIntents })
       .from(digitalIntentSettlements).innerJoin(digitalSaleIntents, eq(digitalSaleIntents.id, digitalIntentSettlements.intentId))
@@ -1107,10 +1296,88 @@ export async function bindExternalPaymentAttempt(
       && declared?.allocatedAmount===allocated.toFixed(2)&&declared?.excessLiabilityAmount===excess.toFixed(2)
       && (!excess.gt(0)||entry.notes?.includes(`فائض أمانة عميل ${excess.toFixed(2)}`)===true);
     if(!realChargeCollection)realChargeCollection=await isUnifiedCheckoutChargeReceiptTx(tx,receipt);
+    if (
+      !realChargeCollection &&
+      proof &&
+      receipt.partyType === "OTHER" &&
+      money(proof.amount).eq(money(receipt.amount))
+    ) {
+      let deliveryMeta:
+        | { kind?: string; partyId?: number; remittanceId?: number | null }
+        | undefined;
+      try {
+        const parsed: unknown = JSON.parse(receipt.internalNote ?? "null");
+        if (parsed && typeof parsed === "object" && "deliveryCollection" in parsed) {
+          deliveryMeta = (parsed as { deliveryCollection?: typeof deliveryMeta })
+            .deliveryCollection;
+        }
+      } catch {
+        /* Malformed delivery metadata fails closed */
+      }
+      if (
+        deliveryMeta?.kind === "REMITTANCE" &&
+        typeof deliveryMeta.remittanceId === "number" &&
+        typeof deliveryMeta.partyId === "number"
+      ) {
+        const [rm] = await tx
+          .select({
+            id: deliveryRemittances.id,
+            branchId: deliveryRemittances.branchId,
+            partyId: deliveryRemittances.partyId,
+            remittanceNumber: deliveryRemittances.remittanceNumber,
+          })
+          .from(deliveryRemittances)
+          .where(eq(deliveryRemittances.id, deliveryMeta.remittanceId))
+          .limit(1);
+        realDeliveryCollection =
+          rm != null &&
+          Number(rm.branchId) === Number(receipt.branchId) &&
+          Number(rm.partyId) === deliveryMeta.partyId &&
+          rm.remittanceNumber === receipt.referenceNumber;
+      } else if (
+        deliveryMeta?.kind === "BALANCE_SETTLE" &&
+        typeof deliveryMeta.partyId === "number" &&
+        receipt.referenceNumber === `DLV-SETTLE-${deliveryMeta.partyId}`
+      ) {
+        const [dp] = await tx
+          .select({ id: deliveryParties.id, branchId: deliveryParties.branchId })
+          .from(deliveryParties)
+          .where(eq(deliveryParties.id, deliveryMeta.partyId))
+          .limit(1);
+        realDeliveryCollection =
+          dp != null &&
+          (dp.branchId == null || Number(dp.branchId) === Number(receipt.branchId));
+      }
+    }
+    if (
+      !realChargeCollection &&
+      !realDeliveryCollection &&
+      proof &&
+      receipt.voucherNumber != null &&
+      money(proof.amount).eq(money(receipt.amount))
+    ) {
+      const [vEntry] = await tx
+        .select({
+          branchId: accountingEntries.branchId,
+          amount: accountingEntries.amount,
+        })
+        .from(accountingEntries)
+        .where(
+          and(
+            eq(accountingEntries.receiptId, receiptId),
+            eq(accountingEntries.entryType, "PAYMENT_IN"),
+          ),
+        )
+        .limit(1);
+      realVoucherCollection =
+        vEntry != null &&
+        Number(vEntry.branchId) === Number(receipt.branchId) &&
+        money(vEntry.amount).eq(money(receipt.amount));
+    }
   }
   if (!receipt || !proof || receipt.direction !== "IN" || receipt.status !== "COMPLETED" || receipt.approvalStatus !== "APPROVED"
     || receipt.paymentMethod !== proof.paymentMethod || Number(receipt.branchId) !== Number(proof.branchId)
-    || (invoiceId != null ? Number(receipt.invoiceId) !== invoiceId : receipt.invoiceId != null || (!realDigitalCollection && !realChargeCollection && (!workOrder || Number(workOrder.branchId) !== Number(proof.branchId))))) {
+    || (invoiceId != null ? Number(receipt.invoiceId) !== invoiceId : receipt.invoiceId != null || (!realDigitalCollection && !realChargeCollection && !realDeliveryCollection && !realVoucherCollection && (!workOrder || Number(workOrder.branchId) !== Number(proof.branchId))))) {
     throw feeTenderError("رأس إثبات القبض يجب أن يرتبط بإيصال منفذ من نفس الفرع والوسيلة ومصدر فاتورة أو أمر شغل أو تخصيص أجور حقيقي");
   }
   const result: any = await tx

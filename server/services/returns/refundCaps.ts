@@ -105,7 +105,14 @@ function refundCapSnapshot(
     add(isIn ? inByMethod : outByMethod, m, amount);
     if (m === "CASH") addCashShift(r, isIn ? amount : amount.negated());
   }
+  let retainedFee = money(0);
   for (const r of applicationRows) {
+    if (String(r.rail ?? "") === "RET_FEE_DEDUCT") {
+      retainedFee = retainedFee.plus(
+        Decimal.max(money(0), money(String(r.amount ?? "0"))),
+      );
+      continue;
+    }
     const m = railToRefundMethod(String(r.rail ?? "") as InboundRail);
     if (!m) continue;
     const amount = money(String(r.amount ?? "0"));
@@ -118,6 +125,21 @@ function refundCapSnapshot(
   // النقد المورّد فعلاً إلى الخزينة/الدرج عبر توريد معتمد (remittanceId IS NOT NULL)
   add(inByMethod, "CASH", money(String(remittedAmount ?? "0")));
   for (const r of remittanceRows) addCashShift(r, money(String(r.amount ?? "0")));
+
+  if (retainedFee.gt(0)) {
+    let leftToConsume = retainedFee;
+    for (const m of REFUND_METHODS) {
+      if (!leftToConsume.gt(0)) break;
+      const avail = Decimal.max(
+        money(0),
+        (inByMethod.get(m) ?? money(0)).minus(outByMethod.get(m) ?? money(0)),
+      );
+      if (!avail.gt(0)) continue;
+      const take = Decimal.min(avail, leftToConsume);
+      add(outByMethod, m, take);
+      leftToConsume = leftToConsume.minus(take);
+    }
+  }
 
   const unremittedCustody = money(String(unremittedAmount ?? "0"));
 
@@ -297,6 +319,13 @@ export async function loadRefundCaps(
     WHERE ds.invoiceId = ${invoiceId} AND ds.settlementStatus = 'COMPLETED'
       AND ${receipts.status} = 'COMPLETED' AND ${receipts.approvalStatus} = 'APPROVED'
       AND ${receipts.invoiceId} IS NULL
+    UNION ALL
+    SELECT 'RET_FEE_DEDUCT' AS rail, NULL AS shiftId,
+           CAST(ae.amount AS CHAR) AS amount
+    FROM accountingEntries ae
+      WHERE ae.invoiceId = ${invoiceId}
+        AND ae.entryType = 'ADJUST'
+        AND ae.dedupeKey = CONCAT('FULFILLMENT_CHARGE_ACCRUAL:RETURN_FEE_DEDUCT_PAID:INV:', ${invoiceId})
   `)));
 
   // ③ ما ورّده المندوب فعلاً: إيصال التوريد مجمَّعٌ لعدّة فواتير بلا `invoiceId` فلا يراه ①.
@@ -522,6 +551,15 @@ export async function loadRefundCapsByInvoiceIds(
         AND ${receipts.status} = 'COMPLETED'
         AND ${receipts.approvalStatus} = 'APPROVED'
         AND ${receipts.invoiceId} IS NULL
+      UNION ALL
+      SELECT ae.invoiceId AS invoiceId,
+             'RET_FEE_DEDUCT' AS rail,
+             NULL AS shiftId,
+             CAST(ae.amount AS CHAR) AS amount
+      FROM accountingEntries ae
+      WHERE ae.invoiceId IN (${idList})
+        AND ae.entryType = 'ADJUST'
+        AND ae.dedupeKey = CONCAT('FULFILLMENT_CHARGE_ACCRUAL:RETURN_FEE_DEDUCT_PAID:INV:', ae.invoiceId)
     `),
     exec.execute(sql`
       SELECT x.invoiceId,

@@ -60,6 +60,9 @@ import { getDeviceCode } from "@/lib/offline/outbox";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { POS_METHODS as METHODS, paymentMethodLabel } from "@/lib/paymentMethod";
 import { isPosPaymentMethodEnabled, posPaymentRejectionMessage } from "@shared/posPaymentPolicy";
+import { summarizeTenderLegs, type TenderBreakdownLeg } from "@shared/tenderBreakdown";
+import { SplitTenderButton } from "@/components/payments/SplitTenderButton";
+import { useSplitTender } from "@/components/payments/useSplitTender";
 import { NextActionChip } from "@/components/nextAction/NextActionChip";
 import { invoiceStatusLabel } from "@shared/invoiceStatus";
 import { InvoiceHeaderCard } from "@/components/invoice/InvoiceHeaderCard";
@@ -120,7 +123,7 @@ export default function InvoiceDetail() {
   const [cancelRequestId, setCancelRequestId] = useState(() => crypto.randomUUID());
   const workflowPrinter = useWorkflowDocumentPrinter(inv.data?.branchId);
   const actionPrintWinRef = useRef<Window | null>(null);
-  const lastPaySnapRef = useRef<{ amount: string; method: string; reference?: string; invoiceTotal: string; paidBefore: string; remainingAfter: string } | null>(null);
+  const lastPaySnapRef = useRef<{ amount: string; method: string; reference?: string; payments?: TenderBreakdownLeg[]; invoiceTotal: string; paidBefore: string; remainingAfter: string } | null>(null);
 
   function resolveInvoiceObligation(doc: {
     total: string | number;
@@ -174,7 +177,8 @@ export default function InvoiceDetail() {
   const pay = trpc.sales.pay.useMutation({
     onSuccess: async (r) => {
       const win = actionPrintWinRef.current; actionPrintWinRef.current = null; const snap = lastPaySnapRef.current; lastPaySnapRef.current = null;
-      if (inv.data && snap) void printInvoicePaymentReceipt({ receiptNumber: (r as { receiptNumber?: string | null }).receiptNumber ?? null, invoiceNumber: inv.data.invoiceNumber, customerName: inv.data.customerName, customerPhone: inv.data.customerPhone, invoiceTotal: snap.invoiceTotal, paidBefore: snap.paidBefore, amountPaid: snap.amount, remainingAfter: snap.remainingAfter, paymentMethod: snap.method, reference: snap.reference, cashierName: me.data?.name ?? null }, { into: win }).catch(() => {});
+      splitTender.reset(true);
+      if (inv.data && snap) void printInvoicePaymentReceipt({ receiptNumber: (r as { receiptNumber?: string | null }).receiptNumber ?? null, invoiceNumber: inv.data.invoiceNumber, customerName: inv.data.customerName, customerPhone: inv.data.customerPhone, invoiceTotal: snap.invoiceTotal, paidBefore: snap.paidBefore, amountPaid: snap.amount, remainingAfter: snap.remainingAfter, paymentMethod: snap.method, reference: snap.reference, payments: snap.payments, cashierName: me.data?.name ?? null }, { into: win }).catch(() => {});
       else { try { win?.close(); } catch { /* noop */ } }
       setDone(`تم تسجيل الدفعة. الحالة: ${invoiceStatusLabel(r.status)}. ${"notice" in r ? r.notice : ""}`); setError("");
       await Promise.all([utils.sales.get.invalidate({ invoiceId }), utils.sales.list.invalidate()]);
@@ -220,7 +224,10 @@ export default function InvoiceDetail() {
   const cancelUnpaidCod = trpc.sales.cancelUnpaidCod.useMutation({
     onSuccess: async () => {
       const win = actionPrintWinRef.current; actionPrintWinRef.current = null;
-      if (inv.data) void printOrderCancellationReceipt({ documentNumber: inv.data.invoiceNumber, orderKind: "INVOICE", customerName: inv.data.customerName, customerPhone: inv.data.customerPhone, originalTotal: inv.data.total, refundedAmount: "0", reason: cancelReason, cashierName: me.data?.name ?? null }, { into: win }).catch(() => {});
+      if (inv.data) {
+        const origTotal = round2(D(inv.data.total ?? "0").plus(D(inv.data.extraCharges?.total ?? "0"))).toFixed(2);
+        void printOrderCancellationReceipt({ documentNumber: inv.data.invoiceNumber, orderKind: "INVOICE", customerName: inv.data.customerName, customerPhone: inv.data.customerPhone, originalTotal: origTotal, refundedAmount: "0", reason: cancelReason, cashierName: me.data?.name ?? null }, { into: win }).catch(() => {});
+      }
       setDone("تم إلغاء فاتورة الدفع عند الاستلام وتسوية آثارها بلا صرف نقدي.");
       setError(""); setCancelOpen(false); setCancelReason("");
       await Promise.all([utils.sales.get.invalidate({ invoiceId }), invalidateFinancialQueries(queryClient, inv.data?.branchId)]);
@@ -234,6 +241,7 @@ export default function InvoiceDetail() {
   // بـ403 — بنفس دالة الخادم moduleAccessAllowed (لا قائمة أدوار حرفية) ⇒ لا تباعُد.
   const me = trpc.auth.me.useQuery();
   const { canFirstPrint, canReprint, canOpenStatement, canOpenVouchers, canCorrectInvoice, canReadCorrectionHistory, canLookupFullCorrection, canFullReissue, canRecordPayment, canInitiatePayment, canConfirmPayment, canReadDigital, canCancelInvoice, canCancelUnpaidCodInvoice, canDispatch, canCancelAssignment, canReverseWorkOrder, canRequestDueDateChange, canReturnInvoice, canDownloadPdf } = useInvoiceActionPermissions(me.data);
+  const splitTender = useSplitTender({ branchId: inv.data?.branchId, ownerId: me.data?.id, sessionKey: `invoice-detail:${invoiceId}:${clientRequestId}`, channel: "SALES_COLLECTION", canConfirm: Boolean(canInitiatePayment && canConfirmPayment), disabled: !inv.data?.branchId || !canRecordPayment });
   const cancelData = inv.data;
   const cancelByMethod = (cancelData as { refundableByMethod?: Record<string, string> } | undefined)?.refundableByMethod ?? {};
   const cancelPaidRefundable = round2(D(cancelData?.refundablePaidAmount ?? "0"));
@@ -581,6 +589,18 @@ export default function InvoiceDetail() {
   async function submit() {
     setError("");
     setDone("");
+    if (splitTender.active) {
+      const splitRes = splitTender.appliedPayments(remaining.toFixed(2));
+      if (!splitRes || !D(splitRes.appliedAmount).gt(0)) return setError(splitTender.problem(remaining.toFixed(2)) ?? "أكمل تأكيد الدفعات المقسّمة أولاً.");
+      const amt = D(splitRes.appliedAmount);
+      if (amt.gt(remaining)) return setError(`المبلغ يتجاوز المتبقّي (${fmt(remaining.toFixed(2))}).`);
+      const sumSummary = summarizeTenderLegs(splitRes.legs);
+      if (!(await confirm({ variant: "info", title: "تسجيل دفعة مقسّمة على الفاتورة؟", description: `سيُسجَّل دفع مبلغ ${fmt(amt.toFixed(2))} (${sumSummary.compactSummaryAr}) على الفاتورة ${data.invoiceNumber}. المتبقّي بعدها: ${fmt(round2(remaining.minus(amt)).toFixed(2))}.`, confirmText: "تسجيل الدفعة" }))) return;
+      lastPaySnapRef.current = { amount: amt.toFixed(2), method: sumSummary.isSplit ? "MIXED" : sumSummary.effectiveMethod, reference: sumSummary.cardReferences.join("، ") || undefined, payments: splitRes.legs, invoiceTotal: hasExtraCharges ? combinedTotal : data.total, paidBefore: hasExtraCharges ? combinedPaid : data.paidAmount, remainingAfter: round2(remaining.minus(amt)).toFixed(2) };
+      actionPrintWinRef.current = preopenDocumentWindow();
+      pay.mutate({ invoiceId, amount: amt.toFixed(2), payments: splitRes.legs, clientRequestId } as Parameters<typeof pay.mutate>[0]);
+      return;
+    }
     if (!isPosPaymentMethodEnabled(payMethod)) return setError(posPaymentRejectionMessage(payMethod));
     const amt = D(payAmount || "0");
     if (payMethod !== "CASH" && !payReference.trim()) {
@@ -958,8 +978,12 @@ export default function InvoiceDetail() {
       <InvoiceDigitalCards invoiceId={invoiceId} />
 
       <Card>
-        <CardHeader className="pb-3">
+        <CardHeader className="pb-3 flex flex-row flex-wrap items-center justify-between gap-2">
           <CardTitle className="text-base">سجل الدفعات</CardTitle>
+          {(data.payments ?? []).length > 0 && (() => {
+            const paySummary = summarizeTenderLegs((data.payments ?? []).map((p) => ({ method: p.paymentMethod ?? "CASH", amount: p.amount ?? "0", reference: p.referenceNumber ?? null })));
+            return <span className="text-xs font-semibold text-muted-foreground">{paySummary.compactSummaryAr}</span>;
+          })()}
         </CardHeader>
         <CardContent className="p-0">
           {/* مُضمَّن: العنوان في رأس البطاقة، وسجلّ الدفعات يُقرأ كاملاً بلا بحثٍ ولا ترقيم. */}
@@ -992,8 +1016,9 @@ export default function InvoiceDetail() {
                 )
               </Label>
               <MoneyInput
-                value={payAmount}
+                value={splitTender.active ? splitTender.tendered : payAmount}
                 onChange={setPayAmount}
+                disabled={splitTender.active}
                 ariaLabel="مبلغ الدفعة"
               />
             </div>
@@ -1001,6 +1026,7 @@ export default function InvoiceDetail() {
               <Label>طريقة الدفع</Label>
               <AppSelect
                 value={payMethod}
+                disabled={splitTender.active}
                 onValueChange={(value) => {
                   setPayMethod(value as typeof payMethod);
                   setPayReference("");
@@ -1014,35 +1040,19 @@ export default function InvoiceDetail() {
                 ))}
               </AppSelect>
             </div>
-            {payMethod !== "CASH" && canInitiatePayment && canConfirmPayment && (
+            <div className="md:col-span-3 flex flex-wrap items-center justify-between gap-2">
+              <SplitTenderButton draft={splitTender} due={remaining.toFixed(2)} disabled={pay.isPending} />
+              {splitTender.active && <span className="text-xs font-bold text-primary">{summarizeTenderLegs(splitTender.parts).compactSummaryAr}</span>}
+            </div>
+            {!splitTender.active && payMethod !== "CASH" && canInitiatePayment && canConfirmPayment && (
               <div className="md:col-span-3 rounded-xl border bg-card p-3">
                 <PaymentReferenceField
-                  value={payReference}
-                  onChange={(value) => {
-                    setPayReference(value);
-                    setExternalAttempt(null);
-                  }}
-                  method={payMethod}
-                  confirmed={externalConfirmed}
-                  confirming={
-                    initiateExternal.isPending || confirmExternal.isPending
-                  }
-                  onConfirm={confirmInvoiceExternalPayment}
-                  inputId="invoice-pay-reference"
-                  colors={{
-                    border: "var(--border)",
-                    muted: "var(--muted)",
-                    mutedFg: "var(--muted-foreground)",
-                    fg: "var(--foreground)",
-                    amber: "var(--sem-warn)",
-                    success: "var(--sem-pos)",
-                  }}
+                  value={payReference} onChange={(value) => { setPayReference(value); setExternalAttempt(null); }} method={payMethod} confirmed={externalConfirmed} confirming={initiateExternal.isPending || confirmExternal.isPending} onConfirm={confirmInvoiceExternalPayment} inputId="invoice-pay-reference"
+                  colors={{ border: "var(--border)", muted: "var(--muted)", mutedFg: "var(--muted-foreground)", fg: "var(--foreground)", amber: "var(--sem-warn)", success: "var(--sem-pos)" }}
                 />
               </div>
             )}
-            <Button onClick={submit} disabled={pay.isPending}>
-              {pay.isPending ? "جارٍ…" : "تسجيل الدفعة"}
-            </Button>
+            <Button onClick={submit} disabled={pay.isPending}>{pay.isPending ? "جارٍ…" : "تسجيل الدفعة"}</Button>
           </CardContent>
         </Card>
       )}
@@ -1050,70 +1060,33 @@ export default function InvoiceDetail() {
       {/* باركود + QR الفاتورة */}
       {data.qrPayload && (
         <Card>
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base">باركود الفاتورة</CardTitle>
-          </CardHeader>
+          <CardHeader className="pb-3"><CardTitle className="text-base">باركود الفاتورة</CardTitle></CardHeader>
           <CardContent className="flex justify-center py-4">
-            <BarcodeDisplay
-              barcodeSet={{
-                barcode128: data.invoiceNumber,
-                qrPayload: data.qrPayload,
-                displayLabel: `فاتورة: ${data.invoiceNumber}\n${fmtDate(data.invoiceDate)} — ${fmt(data.total)} د.ع`,
-              }}
-              size="md"
-            />
+            <BarcodeDisplay barcodeSet={{ barcode128: data.invoiceNumber, qrPayload: data.qrPayload, displayLabel: `فاتورة: ${data.invoiceNumber}\n${fmtDate(data.invoiceDate)} — ${fmt(data.total)} د.ع` }} size="md" />
           </CardContent>
         </Card>
       )}
 
-      {canReadCorrectionHistory && (
-        <InvoiceCorrectionHistoryCard
-          isLoading={corrections.isLoading}
-          history={corrections.data}
-        />
-      )}
+      {canReadCorrectionHistory && <InvoiceCorrectionHistoryCard isLoading={corrections.isLoading} history={corrections.data} />}
 
       <Dialog open={correctionOpen} onOpenChange={setCorrectionOpen}>
         <DialogContent className="sm:max-w-xl">
           <DialogHeader>
             <DialogTitle>تعديل بيانات الفاتورة</DialogTitle>
-            <DialogDescription>
-              تُحفظ الملاحظات غير المالية مباشرة. أمّا تاريخ الاستحقاق فيُرسل
-              للمراجعة ولا يتغير إلا بعد موافقة المدير. لتغيير البنود أو الأسعار استعمل «تصحيح الفاتورة».
-            </DialogDescription>
+            <DialogDescription>تُحفظ الملاحظات غير المالية مباشرة. أمّا تاريخ الاستحقاق فيُرسل للمراجعة ولا يتغير إلا بعد موافقة المدير. لتغيير البنود أو الأسعار استعمل «تصحيح الفاتورة».</DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
             <div className="space-y-1.5">
               <Label htmlFor="invoice-correction-notes">ملاحظات الفاتورة</Label>
-              <Textarea
-                id="invoice-correction-notes"
-                disabled={!canCorrectInvoice}
-                value={correctionNotes}
-                onChange={(event) => setCorrectionNotes(event.target.value)}
-                rows={3}
-              />
+              <Textarea id="invoice-correction-notes" disabled={!canCorrectInvoice} value={correctionNotes} onChange={(event) => setCorrectionNotes(event.target.value)} rows={3} />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="invoice-correction-due-date">
-                تاريخ الاستحقاق
-              </Label>
-              <Input
-                id="invoice-correction-due-date"
-                disabled={!canRequestDueDateChange}
-                type="date"
-                value={correctionDueDate}
-                onChange={(event) => setCorrectionDueDate(event.target.value)}
-              />
+              <Label htmlFor="invoice-correction-due-date">تاريخ الاستحقاق</Label>
+              <Input id="invoice-correction-due-date" disabled={!canRequestDueDateChange} type="date" value={correctionDueDate} onChange={(event) => setCorrectionDueDate(event.target.value)} />
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="invoice-correction-reason">سبب التعديل *</Label>
-              <Textarea
-                id="invoice-correction-reason"
-                value={correctionReason}
-                onChange={(event) => setCorrectionReason(event.target.value)}
-                placeholder="مثال: تصحيح ملاحظة العميل أو تاريخ الاستحقاق"
-                rows={2}
-              />
+              <Textarea id="invoice-correction-reason" value={correctionReason} onChange={(event) => setCorrectionReason(event.target.value)} placeholder="مثال: تصحيح ملاحظة العميل أو تاريخ الاستحقاق" rows={2} />
             </div>
           </div>
           <DialogFooter>

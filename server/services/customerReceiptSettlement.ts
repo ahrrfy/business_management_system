@@ -146,13 +146,22 @@ export function customerEntryArNetExprSql() {
           WHEN ${accountingEntries.entryType} = 'ADJUST' AND (
             ${accountingEntries.dedupeKey} LIKE 'ADJUST:IQD:%'
             OR ${accountingEntries.dedupeKey} LIKE 'INVOICE_CORRECTION_CUSTOMER_RECLASS:%'
+            OR ${accountingEntries.dedupeKey} LIKE 'CHARGE_CORRECTION_CUSTOMER_RECLASS:%'
             OR ${accountingEntries.dedupeKey} LIKE 'FULFILLMENT_CHARGE_ACCRUAL:%'
             OR ${accountingEntries.dedupeKey} LIKE 'FULFILLMENT_CHARGE_CREDIT:%'
+            OR ${accountingEntries.dedupeKey} LIKE 'FULFILLMENT_CHARGE_CANCEL:%'
+            OR ${accountingEntries.dedupeKey} LIKE 'FULFILLMENT_CHARGE_PARTIAL_RETURN:%'
+            OR ${accountingEntries.dedupeKey} LIKE 'FULFILLMENT_CHARGE_STORE_CREDIT:%'
+            OR ${accountingEntries.dedupeKey} LIKE 'FULFILLMENT_CHARGE_COURIER_CANCEL:%'
+            OR ${accountingEntries.dedupeKey} LIKE 'FULFILLMENT_CHARGE_SHORTFALL_CANCEL:%'
             OR ${accountingEntries.dedupeKey} LIKE 'CUSTOMER_INTERBRANCH_OUT:%'
             OR ${accountingEntries.dedupeKey} LIKE 'NO-RECEIPT-CREDIT:%'
           ) THEN ${accountingEntries.amount}
           WHEN ${accountingEntries.entryType} = 'ADJUST' AND ${accountingEntries.dedupeKey} LIKE 'CUSTOMER_INTERBRANCH_IN:%' THEN -${accountingEntries.amount}
-          WHEN ${accountingEntries.entryType} = 'DELIVERY_REMIT' AND ${accountingEntries.dedupeKey} LIKE 'INVOICE_AMEND_CUSTODY:%' THEN ${accountingEntries.amount}
+          WHEN ${accountingEntries.entryType} = 'DELIVERY_REMIT' AND (
+            ${accountingEntries.dedupeKey} LIKE 'INVOICE_AMEND_CUSTODY:%'
+            OR ${accountingEntries.dedupeKey} LIKE 'DELIVERY_RETURN:%'
+          ) THEN ${accountingEntries.amount}
           ELSE 0 END`;
 }
 
@@ -1666,6 +1675,7 @@ export async function clearCustomerCreditInterbranchTx(
     amount?: string;
     requestKey: string;
     note?: string;
+    historicalOnly?: boolean;
   },
   actor: Actor,
 ): Promise<{
@@ -1718,19 +1728,21 @@ export async function clearCustomerCreditInterbranchTx(
   }
   const balanceBefore = toDbMoney(cust.currentBalance ?? "0");
 
-  const sources = await tx
-    .select()
-    .from(settlements)
-    .where(
-      and(
-        eq(settlements.customerId, input.customerId),
-        eq(settlements.branchId, input.sourceBranchId),
-        isNull(settlements.reversalReceiptId),
-        sql`${settlements.unallocatedAmount} > 0`,
-      ),
-    )
-    .orderBy(asc(settlements.id))
-    .for("update");
+  const sources = input.historicalOnly
+    ? []
+    : await tx
+        .select()
+        .from(settlements)
+        .where(
+          and(
+            eq(settlements.customerId, input.customerId),
+            eq(settlements.branchId, input.sourceBranchId),
+            isNull(settlements.reversalReceiptId),
+            sql`${settlements.unallocatedAmount} > 0`,
+          ),
+        )
+        .orderBy(asc(settlements.id))
+        .for("update");
 
   const deliveryBlocked = targetInvoices.length
     ? await activeDeliveryInvoiceIdsTx(

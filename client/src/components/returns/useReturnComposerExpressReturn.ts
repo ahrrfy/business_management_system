@@ -30,6 +30,7 @@ export function useReturnComposerExpressReturn(
     inv,
     isWalkIn,
     isDeliveryReversal,
+    deductDeliveryFee,
     items,
     pickedRail,
     method,
@@ -100,6 +101,20 @@ export function useReturnComposerExpressReturn(
     const fullReturnValue = round2(
       fullGoodsReturnValue.plus(fullExtraReturnValue),
     );
+    const eligibleFeeD = round2(
+      D(inv?.eligibleDeliveryFeeDeduction ?? "0").clamp(0, Infinity),
+    );
+    const fullFeeDeductionD =
+      deductDeliveryFee && fullGoodsReturnValue.gt(0)
+        ? round2(
+            eligibleFeeD.lt(fullGoodsReturnValue)
+              ? eligibleFeeD
+              : fullGoodsReturnValue,
+          )
+        : D(0);
+    const fullNetReturnValueAfterFee = round2(
+      fullReturnValue.minus(fullFeeDeductionD).clamp(0, Infinity),
+    );
     const goodsStorePaid = D(inv?.refundablePaidAmount ?? "0")
       .minus(D(inv?.extraCharges?.storePaidRemaining ?? "0"))
       .clamp(0, Infinity);
@@ -130,11 +145,14 @@ export function useReturnComposerExpressReturn(
       },
       fullReturnValue.toString(),
     );
-    const fullCustomerOwedBack = isWalkIn
+    const rawFullCustomerOwedBack = isWalkIn
       ? fullComponentOwedBack
       : fullCombinedOwedBack.lt(fullComponentOwedBack)
         ? round2(fullCombinedOwedBack)
         : fullComponentOwedBack;
+    const fullCustomerOwedBack = round2(
+      rawFullCustomerOwedBack.minus(fullFeeDeductionD).clamp(0, Infinity),
+    );
     const expressOptionPool =
       eligibleExtras.length > 0
         ? (inv?.combinedRefundOptions ?? inv?.refundOptions)
@@ -142,8 +160,8 @@ export function useReturnComposerExpressReturn(
     const expressActiveOption =
       expressOptionPool?.find((o) => o.method === method) ?? activeOption;
     const expressOptionCap = D(expressActiveOption?.cap ?? "0");
-    const fullRailCap = fullReturnValue.lte(expressOptionCap)
-      ? fullReturnValue
+    const fullRailCap = fullNetReturnValueAfterFee.lte(expressOptionCap)
+      ? fullNetReturnValueAfterFee
       : expressOptionCap;
     const fullSuggestedRefund = fullCustomerOwedBack.lt(fullRailCap)
       ? fullCustomerOwedBack
@@ -250,17 +268,24 @@ export function useReturnComposerExpressReturn(
       ? REFUND_RAIL_LABEL[pickedRail]
       : REFUND_RAIL_LABEL.DRAWER;
     const cashSource = usesTreasury ? "من خزينة الفرع" : "من الدرج المفتوح";
-    const moneySentence = fullResolution
-      ? fullRefundD.gt(0)
-        ? `استرداد ${fmt(fullResolution.amount)} د.ع ${method === "CASH" ? `نقداً ${cashSource}` : `عبر ${railLabel}`}${isDeliveryReversal ? " وعكس عهدة التوصيل عن الباقي" : ""}`
-        : isDeliveryReversal
-          ? "بلا استرداد مالي، مع عكس عهدة التوصيل آلياً"
-          : "بلا استرداد مالي؛ لم يُقبض ما يستوجب الرد"
-      : fullRefund
-        ? `استرداد ${fmt(fullRefund.amount)} د.ع عبر ${railLabel}`
-        : isDeliveryReversal
-          ? "بلا إرجاع نقد، مع عكس عهدة التوصيل آلياً"
-          : "بلا إرجاع نقد (تسوية ذمة العميل)";
+    const feeDeductionNote = fullFeeDeductionD.gt(0)
+      ? ` (بعد استقطاع أجرة التوصيل ${fmt(fullFeeDeductionD.toFixed(2))} د.ع)`
+      : "";
+    const moneySentence = `${
+      fullResolution
+        ? fullRefundD.gt(0)
+          ? `استرداد ${fmt(fullResolution.amount)} د.ع ${method === "CASH" ? `نقداً ${cashSource}` : `عبر ${railLabel}`}${isDeliveryReversal ? " وعكس عهدة التوصيل عن الباقي" : ""}`
+          : isDeliveryReversal
+            ? "بلا استرداد مالي، مع عكس عهدة التوصيل آلياً"
+            : fullFeeDeductionD.gt(0)
+              ? "بلا استرداد مالي؛ استُقطعت أجرة التوصيل من قيمة المرتجع"
+              : "بلا استرداد مالي؛ لم يُقبض ما يستوجب الرد"
+        : fullRefund
+          ? `استرداد ${fmt(fullRefund.amount)} د.ع عبر ${railLabel}`
+          : isDeliveryReversal
+            ? "بلا إرجاع نقد، مع عكس عهدة التوصيل آلياً"
+            : "بلا إرجاع نقد (تسوية ذمة العميل)"
+    }${feeDeductionNote}`;
 
     const extraSummary =
       eligibleExtras.length > 0
@@ -294,6 +319,7 @@ export function useReturnComposerExpressReturn(
       approve.mutate({
         requestId: approvingRequestId,
         ...(extraLinesToSubmit ? { extraChargeLines: extraLinesToSubmit } : {}),
+        ...(deductDeliveryFee ? { deductDeliveryFee: true } : {}),
         refund: fullRefund,
         resolution: fullResolution,
         ...(!isWalkIn ? { restock } : {}),
@@ -304,6 +330,7 @@ export function useReturnComposerExpressReturn(
         invoiceId: inv.id,
         lines: linesToSubmit,
         ...(extraLinesToSubmit ? { extraChargeLines: extraLinesToSubmit } : {}),
+        ...(deductDeliveryFee ? { deductDeliveryFee: true } : {}),
         refund: fullRefund,
         resolution: fullResolution,
         ...(!isWalkIn ? { restock } : {}),

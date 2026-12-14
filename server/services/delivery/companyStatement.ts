@@ -61,6 +61,8 @@ import { adjustCustomerBalance, adjustDeliveryBalance, computeInvoiceStatus, pos
 import { appendDeliveryEvent, appendDeliveryLedgerEntry } from "./lifecycle";
 import { deliveryCustomerCollectionIntent, deliveryDispatchMemoIntent } from "./posting";
 
+import type { InboundDeliveryTenderLegInput } from "./inboundTenders";
+
 export type StatementShortfallResponsibility = "CUSTOMER" | "DELIVERY_PARTY" | "COURIER_CUSTODY";
 
 export interface CompanyStatementLineInput {
@@ -99,6 +101,11 @@ export interface CompanyStatementInput {
    */
   targetShiftId?: number | null;
   clientRequestId?: string | null;
+  paymentMethod?: "CASH" | "CARD" | null;
+  reference?: string | null;
+  externalPaymentAttemptId?: number | null;
+  externalPaymentDeviceId?: string | null;
+  payments?: InboundDeliveryTenderLegInput[] | null;
 }
 
 export interface CompanyStatementResult {
@@ -109,7 +116,11 @@ export interface CompanyStatementResult {
   /** عدد الأسطر التي أثبت الكشفُ تسليمها الآن (لم تكن مختومة) — أثرٌ يُعرَض للمستخدم. */
   deliveriesConfirmed: number;
   collectedTotal: string;
+  feesTotal: string;
   netRemitted: string;
+  cashRemitted: string;
+  cardRemitted: string;
+  paymentMethod?: "CASH" | "CARD" | "MIXED";
   /** كل أسطر الكشف إثباتُ تسليمٍ بلا نقد ⇒ تخطّينا المرحلة ② (التوريد) كلّياً. */
   proofOnly?: boolean;
   idempotentReplay?: boolean;
@@ -130,7 +141,11 @@ function companyStatementReplayResult(
     // replay لا ينفّذ أثراً جديداً؛ العدد يصف هذه المحاولة لا المحاولة الأصلية.
     deliveriesConfirmed: 0,
     collectedTotal: replay.collectedTotal,
+    feesTotal: replay.feesTotal,
     netRemitted: replay.netRemitted,
+    cashRemitted: replay.cashRemitted,
+    cardRemitted: replay.cardRemitted,
+    paymentMethod: replay.paymentMethod,
     idempotentReplay: true,
   };
 }
@@ -537,6 +552,11 @@ export async function recordCompanyStatement(
           ? `stmt-batch:${input.partyId}:${idempotencyHash({ statementNumber, moneyLines }).slice(0, 32)}`
           : `stmt:${input.partyId}:${statementNumber}`),
         targetShiftId: input.targetShiftId,
+        paymentMethod: input.paymentMethod,
+        reference: input.reference,
+        externalPaymentAttemptId: input.externalPaymentAttemptId,
+        externalPaymentDeviceId: input.externalPaymentDeviceId,
+        payments: input.payments,
         companyStatement: {
           statementNumber,
           isContinuation: input.appendToStatement === true,
@@ -656,8 +676,19 @@ export async function recordCompanyStatement(
   }
   if (proofOnly && await checkIdempotency(tx, "delivery.companyStatementProof", proofKey, proofHash,
     { requireStoredHash: true, forUpdate: true }) != null) {
-    return { remittanceId: null, remittanceNumber: null, statementNumber, deliveriesConfirmed: 0,
-      collectedTotal: "0.00", netRemitted: "0.00", proofOnly: true, idempotentReplay: true };
+    return {
+      remittanceId: null,
+      remittanceNumber: null,
+      statementNumber,
+      deliveriesConfirmed: 0,
+      collectedTotal: "0.00",
+      feesTotal: "0.00",
+      netRemitted: "0.00",
+      cashRemitted: "0.00",
+      cardRemitted: "0.00",
+      proofOnly: true,
+      idempotentReplay: true,
+    };
   }
   if (unifiedReplay != null) {
     throw new TRPCError({ code: "CONFLICT", message: appErrorMessage({
@@ -925,7 +956,11 @@ export async function recordCompanyStatement(
       statementNumber,
       deliveriesConfirmed: needConfirm.length,
       collectedTotal: "0.00",
+      feesTotal: "0.00",
       netRemitted: "0.00",
+      cashRemitted: "0.00",
+      cardRemitted: "0.00",
+      paymentMethod: "CASH",
       proofOnly: true,
     };
   }
@@ -966,7 +1001,11 @@ export async function recordCompanyStatement(
     statementNumber,
     deliveriesConfirmed: needConfirm.length,
     collectedTotal: res.collectedTotal,
+    feesTotal: res.feesTotal,
     netRemitted: res.netRemitted,
+    cashRemitted: res.cashRemitted,
+    cardRemitted: res.cardRemitted,
+    paymentMethod: res.paymentMethod,
     idempotentReplay: (res as { idempotentReplay?: boolean }).idempotentReplay,
   };
   });

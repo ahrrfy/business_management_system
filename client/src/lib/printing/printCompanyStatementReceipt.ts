@@ -2,10 +2,15 @@
  * إيصال تسوية كشف شركة توصيل حراري (80mm)
  * يُطبع عند توريد نقد كشف شركة التوصيل لإثبات المبالغ المسددة، الاستقطاعات، والصافي المورّد للدرج.
  */
-import { CO, esc, fmt, logoUrl } from "./brand";
-import { wrapReceiptDoc } from "./docHtml";
-import { code128Svg } from "./barcode";
-import { qrCodeSvgSync } from "./qr";
+import Decimal from "decimal.js";
+import { D } from "@/lib/money";
+import {
+  formatCashContainerLabelAr,
+  formatPaymentMethodLabelAr,
+  summarizeTenderLegs,
+  type TenderBreakdownLeg,
+} from "@shared/tenderBreakdown";
+import { CO, fmt } from "./brand";
 import {
   printDoc,
   type PrintDoc,
@@ -27,8 +32,18 @@ export interface CompanyStatementReceiptData extends DeliveryDocumentAudit {
   /** Count of the committed request's selected consignments, independent of replay's new-confirmation count. */
   statementConsignmentCount?: number;
   collectedTotal: string;
+  /** مقاصة أجور توصيل على المكتبة (SHOP) أو مدفوعة مسبقاً بالبطاقة (COUNTER). */
+  feesTotal?: string | null;
   deductionsTotal?: string | null;
   netRemitted: string;
+  cashRemitted?: string | null;
+  cardRemitted?: string | null;
+  cardReference?: string | null;
+  paymentMethod?: string | null;
+  cashBucket?: "DRAWER" | "TREASURY" | string | null;
+  shiftId?: number | string | null;
+  shiftUserName?: string | null;
+  payments?: readonly TenderBreakdownLeg[];
   remainingOpenCount?: number;
   remainingOpenAmount?: string;
   settledAt?: Date | string | null;
@@ -57,34 +72,156 @@ export function buildCompanyStatementReceiptDoc(
   d: CompanyStatementReceiptData,
   now = new Date(),
 ): PrintDoc {
-  const collectedNum = Number(d.collectedTotal || 0);
-  const deductionsNum = Number(d.deductionsTotal || 0);
-  const netNum = Number(d.netRemitted || 0);
+  const collectedD = D(d.collectedTotal || 0);
+  const netD = D(d.netRemitted || 0);
+  const explicitFeesD = d.feesTotal != null ? Decimal.max(0, D(d.feesTotal || 0)) : D(0);
+  const explicitDeductionsD =
+    d.deductionsTotal != null ? Decimal.max(0, D(d.deductionsTotal || 0)) : null;
+
+  let feesD = explicitFeesD;
+  let deductionsD: Decimal;
+  if (explicitDeductionsD != null) {
+    if (
+      feesD.gt(0) &&
+      !collectedD.minus(feesD).minus(explicitDeductionsD).eq(netD) &&
+      collectedD.minus(explicitDeductionsD).eq(netD) &&
+      explicitDeductionsD.gte(feesD)
+    ) {
+      deductionsD = explicitDeductionsD.minus(feesD);
+    } else {
+      deductionsD = explicitDeductionsD;
+    }
+  } else {
+    deductionsD = Decimal.max(0, collectedD.minus(netD).minus(feesD));
+  }
+
+  const hasLegs = Boolean(d.payments && d.payments.length > 0);
+  const legSummary = hasLegs ? summarizeTenderLegs(d.payments) : null;
+  let cashD: Decimal;
+  let cardD: Decimal;
+  let cardRefs: string[] = [];
+  let effectiveMethod: string;
+
+  if (legSummary && D(legSummary.grandTotal).gt(0)) {
+    cashD = D(legSummary.cashTotal);
+    cardD = D(legSummary.cardTotal).plus(D(legSummary.otherNonCashTotal));
+    cardRefs = legSummary.cardReferences;
+    effectiveMethod = legSummary.effectiveMethod;
+  } else if (d.cashRemitted != null || d.cardRemitted != null) {
+    cardD = Decimal.max(0, D(d.cardRemitted ?? 0));
+    cashD =
+      d.cashRemitted != null
+        ? Decimal.max(0, D(d.cashRemitted))
+        : Decimal.max(0, netD.minus(cardD));
+    if (d.cardReference?.trim()) cardRefs = [d.cardReference.trim()];
+    effectiveMethod =
+      cashD.gt(0) && cardD.gt(0) ? "MIXED" : cardD.gt(0) ? "CARD" : "CASH";
+  } else if ((d.paymentMethod ?? "").trim().toUpperCase() === "CARD") {
+    cashD = D(0);
+    cardD = netD;
+    if (d.cardReference?.trim()) cardRefs = [d.cardReference.trim()];
+    effectiveMethod = "CARD";
+  } else {
+    cashD = netD;
+    cardD = D(0);
+    effectiveMethod = d.paymentMethod?.trim() || "CASH";
+  }
+
+  const cashLeg = d.payments?.find(
+    (leg) => (leg.method ?? "").trim().toUpperCase() === "CASH" && D(leg.amount ?? 0).gt(0),
+  );
+  const cashContainer = formatCashContainerLabelAr({
+    cashBucket: cashLeg?.cashBucket ?? d.cashBucket,
+    shiftId: cashLeg?.shiftId ?? d.shiftId,
+    shiftUserName: cashLeg?.shiftUserName ?? d.shiftUserName,
+  });
+  const showTenderMeta =
+    hasLegs ||
+    d.paymentMethod != null ||
+    d.cashRemitted != null ||
+    d.cardRemitted != null ||
+    d.cashBucket != null;
 
   const meta = [
     `شركة التوصيل: ${d.companyName}`,
     `رقم كشف الشركة: ${d.statementNumber}`,
     ...(d.remittanceNumber ? [`رقم سند التوريد: ${d.remittanceNumber}`] : []),
+    ...(showTenderMeta ? [`طريقة السداد: ${formatPaymentMethodLabelAr(effectiveMethod)}`] : []),
+    ...(cashD.gt(0) && cashContainer ? [`وجهة النقد: ${cashContainer}`] : []),
+    ...(cardRefs.length > 0 ? [`مرجع البطاقة: #${cardRefs.join("، ")}`] : []),
     ...statementAuditLines(d, now),
     d.statementConsignmentCount != null
       ? `عدد إرساليات الكشف: ${d.statementConsignmentCount}`
       : `تسليمات أثبتتها المعاملة: ${d.deliveriesConfirmed}`,
     ...(d.remainingOpenCount != null && d.remainingOpenCount > 0
       ? [
-          `الطرود المتبقية: ${d.remainingOpenCount} طرد${d.remainingOpenAmount ? ` (${fmt(d.remainingOpenAmount)} د.ع)` : ""}`,
+          `الطرود المتبقية: ${d.remainingOpenCount} طرد${d.remainingOpenAmount ? ` (${fmt(D(d.remainingOpenAmount).toFixed(2))} د.ع)` : ""}`,
         ]
       : []),
     ...(d.notes ? [`ملاحظات: ${d.notes}`] : []),
   ];
 
-  const totals = [
-    { label: "إجمالي التحصيل (COD)", value: `${fmt(collectedNum)} د.ع` },
-    {
-      label: "استقطاعات الشركة (أجور/عمولات)",
-      value: `- ${fmt(deductionsNum)} د.ع`,
-    },
-    { label: "صافي النقد المورّد للدرج", value: `${fmt(netNum)} د.ع` },
+  const totals: NonNullable<PrintDoc["totals"]> = [
+    { label: "إجمالي التحصيل (COD)", value: `${fmt(collectedD.toFixed(2))} د.ع` },
+    ...(feesD.gt(0)
+      ? [
+          {
+            label: "مقاصة أجور توصيل على المكتبة / مدفوعة مسبقاً",
+            value: `- ${fmt(feesD.toFixed(2))} د.ع`,
+          },
+        ]
+      : []),
+    ...(deductionsD.gt(0) || feesD.isZero()
+      ? [
+          {
+            label: "استقطاعات الشركة (أجور/عمولات)",
+            value: `- ${fmt(deductionsD.toFixed(2))} د.ع`,
+          },
+        ]
+      : []),
   ];
+
+  const cashTargetNoun =
+    (cashLeg?.cashBucket ?? d.cashBucket) === "TREASURY" ? "للخزينة" : "للدرج";
+  if (cardD.gt(0) && cashD.isZero()) {
+    totals.push(
+      { label: `النقد الفعلي الداخل ${cashTargetNoun}`, value: "0 د.ع" },
+      {
+        label: cardRefs.length
+          ? `المسدّد بالبطاقة (مرجع #${cardRefs.join("، ")})`
+          : "المسدّد بالبطاقة",
+        value: `${fmt(cardD.toFixed(2))} د.ع`,
+        emphasize: true,
+      },
+    );
+  } else if (cardD.gt(0) && cashD.gt(0)) {
+    totals.push(
+      {
+        label: `النقد الفعلي الداخل ${cashTargetNoun}`,
+        value: `${fmt(cashD.toFixed(2))} د.ع`,
+      },
+      {
+        label: cardRefs.length
+          ? `المسدّد بالبطاقة (مرجع #${cardRefs.join("، ")})`
+          : "المسدّد بالبطاقة",
+        value: `${fmt(cardD.toFixed(2))} د.ع`,
+      },
+      {
+        label: "صافي تسوية الكشف المستلم",
+        value: `${fmt(netD.toFixed(2))} د.ع`,
+        emphasize: true,
+      },
+    );
+  } else {
+    totals.push({
+      label:
+        (cashLeg?.cashBucket ?? d.cashBucket) === "TREASURY"
+          ? "صافي النقد المورّد للخزينة"
+          : "صافي النقد المورّد للدرج",
+      value: `${fmt(netD.toFixed(2))} د.ع`,
+      emphasize: true,
+    });
+  }
 
   const qrPayload = d.qrPayload?.trim() ?? "";
 

@@ -34,6 +34,7 @@ import type {
 import { useCollectBarcodeScanner } from "./useCollectBarcodeScanner";
 import { useCollectMutations } from "./useCollectMutations";
 import { useCollectSettlementActions } from "./useCollectSettlementActions";
+import { DEFAULT_CASH_TENDER, type InboundTenderSelection } from "./DeliveryInboundTenderPicker";
 
 export function useReceptionCollectModel(props: ReceptionCollectSectionProps) {
   const { onLookupReset, branchId, shift, scannedBarcode, onBarcodeConsumed, onNavigateToAftercare, onOpenCharge } = props;
@@ -58,6 +59,11 @@ export function useReceptionCollectModel(props: ReceptionCollectSectionProps) {
   const [pendingStatement, setPendingStatement] = useState<RouterInputs["delivery"]["recordCompanyStatement"] | null>(null);
   const [parcelFilter, setParcelFilter] = useState("");
   const [isSearchingCollect, setIsSearchingCollect] = useState(false);
+  const [remittanceTender, setRemittanceTender] = useState<InboundTenderSelection>(DEFAULT_CASH_TENDER);
+  const [allowCashRounding, setAllowCashRounding] = useState(false);
+  const [statementTender, setStatementTender] = useState<InboundTenderSelection>(DEFAULT_CASH_TENDER);
+  const [remitSessionNonce, setRemitSessionNonce] = useState(() => crypto.randomUUID());
+  const [statementSessionNonce, setStatementSessionNonce] = useState(() => crypto.randomUUID());
 
   const remittanceRetry = useRef<FinancialRetry | null>(null);
   const statementRetry = useRef<FinancialRetry | null>(null);
@@ -118,6 +124,11 @@ export function useReceptionCollectModel(props: ReceptionCollectSectionProps) {
         setStatementQueueIds(reset.queueIds);
         setSelectedCourierShipments([]);
         setReturnedCustodyOnly(false);
+        setRemittanceTender(DEFAULT_CASH_TENDER);
+        setAllowCashRounding(false);
+        setStatementTender(DEFAULT_CASH_TENDER);
+        setRemitSessionNonce(crypto.randomUUID());
+        setStatementSessionNonce(crypto.randomUUID());
       }
       setSettleMode(nextPartyType === "COMPANY" ? "company" : "courier");
     },
@@ -148,8 +159,10 @@ export function useReceptionCollectModel(props: ReceptionCollectSectionProps) {
   const allCollectParties = (partiesQ.data ?? []).filter((party) => party.branchId == null || party.branchId === branchId);
   const collectIndividualCouriers = allCollectParties.filter((p) => p.partyType === "INDIVIDUAL");
   const collectCompanyCouriers = allCollectParties.filter((p) => p.partyType === "COMPANY");
-  const totalObligation = selectedParty ? Number(selectedParty.codDueTotal ?? 0) : 0;
-  const inTransitAmount = selectedParty ? Number(selectedParty.parcelsInTransitAmount ?? 0) : 0;
+  const totalObligation = selectedParty ? round2(D(selectedParty.codDueTotal ?? "0")).toNumber() : 0;
+  const inTransitAmount = selectedParty ? round2(D(selectedParty.parcelsInTransitAmount ?? "0")).toNumber() : 0;
+  const shortfallOwed = round2(D(selectedParty?.shortfallOwedAmount ?? partyInfo?.shortfallOwedAmount ?? "0"));
+  const feeDue = round2(D(selectedParty?.feeDueTotal ?? "0"));
 
   const openRows = (openConsQ.data?.pages ?? []).flatMap((page) => page.rows);
   const openConsStillLoading =
@@ -222,6 +235,15 @@ export function useReceptionCollectModel(props: ReceptionCollectSectionProps) {
       (!returnedCustodyOnly || r.physicalReturnReceived) &&
       r.sourceType !== "AFTERCARE_EXECUTION",
   );
+  const zeroCodFeeRows = openRows.filter(
+    (r) =>
+      r.parcelStatus === "DELIVERED" &&
+      D(r.cashInCourierCustody ?? "0").lte(0) &&
+      D(r.feeWithholdingCash ?? "0").gt(0) &&
+      !r.feeSettledAt &&
+      !r.feeWithholdingBlocked &&
+      r.sourceType !== "AFTERCARE_EXECUTION",
+  );
   const remittableTotal = round2(remittableRows.reduce((sum, r) => sum.plus(D(r.cashInCourierCustody ?? "0")), D(0))).toNumber();
 
   const statementSelectedRows = statementRows.filter((r) => selectedStatementLines[r.id]);
@@ -251,6 +273,15 @@ export function useReceptionCollectModel(props: ReceptionCollectSectionProps) {
     setStatementNumber, setAppendToStatement, setStatementDeductions, setStatementNotes,
     setSelectedStatementLines, setStatementAmounts, setClaimSnapshots, setStatementDecisions,
     setPendingCompanySelection, setStatementQueueIds,
+    onRemittanceCommitted: () => {
+      setRemittanceTender(DEFAULT_CASH_TENDER);
+      setAllowCashRounding(false);
+      setRemitSessionNonce(crypto.randomUUID());
+    },
+    onCompanyStatementCommitted: () => {
+      setStatementTender(DEFAULT_CASH_TENDER);
+      setStatementSessionNonce(crypto.randomUUID());
+    },
     refetchAll: () => {
       void legacyCandidatesQ.refetch();
       void obligationsQ.refetch();
@@ -273,11 +304,12 @@ export function useReceptionCollectModel(props: ReceptionCollectSectionProps) {
 
   const actions = useCollectSettlementActions({
     branchId, shift, cashierName: me.data?.name ?? null, canReceiveCash, canReconcileLegacy,
-    selectedPartyId, selectedParty, partyInfo, openRows, remittableRows, statementRows, statementSelectedRows,
+    selectedPartyId, selectedParty, partyInfo, openRows, remittableRows, zeroCodFeeRows, statementRows, statementSelectedRows,
     openConsStillLoading, selectedCourierShipments, selectedStatementLines, statementAmounts, claimSnapshots,
     statementDecisions, statementNumber, appendToStatement, statementNotes, statementFeeBlocked,
     statementFeeNeedsExplicit, statementFeeMismatch, statementDeductionsNum, statementExpectedTotal,
-    statementSelectedCodTotal, statementNetExpected, pendingRemittance, pendingStatement,
+    statementSelectedCodTotal, statementNetExpected, remittanceTender, allowCashRounding, statementTender,
+    pendingRemittance, pendingStatement,
     setPendingRemittance, setPendingStatement, scanSequence, remittanceRetry, statementRetry,
     staffConfirmPrintContext: muts.staffConfirmPrintContext, remittancePrintContext: muts.remittancePrintContext,
     statementPrintContext: muts.statementPrintContext, reconcileLegacyMut: muts.reconcileLegacyMut,
@@ -308,6 +340,11 @@ export function useReceptionCollectModel(props: ReceptionCollectSectionProps) {
     setReturnedCustodyOnly(false);
     setSettleMode("courier");
     setIsSearchingCollect(false);
+    setRemittanceTender(DEFAULT_CASH_TENDER);
+    setAllowCashRounding(false);
+    setStatementTender(DEFAULT_CASH_TENDER);
+    setRemitSessionNonce(crypto.randomUUID());
+    setStatementSessionNonce(crypto.randomUUID());
     remittanceRetry.current = null;
     statementRetry.current = null;
     confirmRetry.current = null;
@@ -331,10 +368,12 @@ export function useReceptionCollectModel(props: ReceptionCollectSectionProps) {
     pendingCustomerCollection, setPendingCustomerCollection, confirmationUnresolved,
     partiesQ, obligationsQ, openConsQ, openConsStillLoading, legacyCandidates,
     selectedParty, partyInfo, isCompany, collectIndividualCouriers, collectCompanyCouriers,
-    totalObligation, inTransitAmount, openRows, statementRows, displayedStatementRows,
-    displayedStatementGroups, displayedOpenRows, releaseStatementGroupKeys, remittableRows, remittableTotal,
+    totalObligation, inTransitAmount, shortfallOwed, feeDue, openRows, statementRows, displayedStatementRows,
+    displayedStatementGroups, displayedOpenRows, releaseStatementGroupKeys, remittableRows, zeroCodFeeRows, remittableTotal,
     statementSelectedRows, statementFeeBlocked, statementFeeNeedsExplicit, statementFeeMismatch,
-    statementDeductionsNum, statementSelectedCodTotal, statementNetExpected,
+    statementDeductionsNum, statementAutomaticFees, statementSelectedCodTotal, statementNetExpected,
+    remittanceTender, setRemittanceTender, allowCashRounding, setAllowCashRounding,
+    statementTender, setStatementTender, remitSessionNonce, statementSessionNonce,
     switchCollectParty, resetLookup, ...muts, ...scanner, ...actions,
   };
 }
