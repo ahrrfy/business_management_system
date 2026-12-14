@@ -1747,7 +1747,6 @@ describe("Invoice Extra Charges Atomic Return, Post-RETURNED Recovery & Cash-Sou
         paymentMethod: "CHECK",
         cashBucket: null,
         shiftId: null,
-        reference: "CHK-HIST-IN",
       })
       .where(
         histFcpReceiptIds.length > 0
