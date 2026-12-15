@@ -22,10 +22,12 @@ import {
   accountingEntries,
   customers,
   deliveryConsignments,
+  deliveryLedgerEntries,
   invoices,
   purchaseOrders,
   suppliers,
 } from "../../../drizzle/schema";
+import { consignmentCustomerCreditDedupeFilter } from "../delivery/consignmentCreditKeys";
 import { isDeadInvoice } from "@shared/predicates";
 import { openBalanceExpr } from "@shared/predicates/openBalance";
 import { adjustCustomerBalance, computeInvoiceStatus, postEntry } from "../ledgerService";
@@ -155,6 +157,7 @@ export async function autoSettleCustomerAccountTx(
         inArray(deliveryConsignments.invoiceId, openInvoiceIds),
         or(
           eq(deliveryConsignments.moneyStatus, "SETTLED"),
+          eq(deliveryConsignments.parcelStatus, "DELIVERED"),
           sql`CAST(${deliveryConsignments.collectedAmount} AS DECIMAL(15,2)) > 0`,
         ),
       ),
@@ -173,11 +176,21 @@ export async function autoSettleCustomerAccountTx(
 
     // A status is not collection evidence. SETTLED may include a release or
     // correction; never manufacture a courier receivable from codAmount alone.
-    const targetCollected = money(cn.collectedAmount);
+    // For DELIVERED-but-unremitted consignments (Phase-2), read proven COD_COLLECTED ledger entries.
+    let targetCollected = money(cn.collectedAmount);
+    if (targetCollected.lte(0)) {
+      const [provenRow] = await tx
+        .select({
+          v: sql<string>`COALESCE(SUM(CASE WHEN ${deliveryLedgerEntries.entryType} IN ('COD_COLLECTED', 'SHORTFALL_ASSIGNED') THEN CAST(${deliveryLedgerEntries.amount} AS DECIMAL(15,2)) WHEN ${deliveryLedgerEntries.entryType} = 'COD_RETURNED' THEN -CAST(${deliveryLedgerEntries.amount} AS DECIMAL(15,2)) ELSE 0 END), 0)`,
+        })
+        .from(deliveryLedgerEntries)
+        .where(eq(deliveryLedgerEntries.consignmentId, Number(cn.id)));
+      targetCollected = Decimal.max(0, round2(money(provenRow?.v ?? "0")));
+    }
 
     if (targetCollected.lte(0)) continue;
 
-    // فحص ما تم تقييده مسبقاً لصالح العميل من هذه الإرسالية في دفتر الأستاذ
+    // فحص ما تم تقييده مسبقاً لصالح العميل من هذه الإرسالية في دفتر الأستاذ (شاملاً الأجور الإضافية والفائض وONLINE_COD_PAY لمنع الخصم المزدوج).
     const creditedRow = (
       await tx
         .select({
@@ -187,13 +200,11 @@ export async function autoSettleCustomerAccountTx(
         .where(
           and(
             eq(accountingEntries.entryType, "PAYMENT_IN"),
-            or(
-              eq(accountingEntries.dedupeKey, `PAYMENT_IN:COURIER_DELIVERY:${Number(cn.id)}`),
-              sql`${accountingEntries.dedupeKey} LIKE ${`PAYMENT_IN:COURIER_DELIVERY_SUPP:${Number(cn.id)}:%`}`,
-              sql`${accountingEntries.dedupeKey} LIKE ${`PAYMENT_IN:REMIT:${Number(cn.id)}:%`}`,
-              eq(accountingEntries.dedupeKey, `PAYMENT_IN:WRITEOFF:CN:${Number(cn.id)}`),
-              eq(accountingEntries.dedupeKey, `PAYMENT_IN:DELIVERY_RECONCILE:${Number(cn.id)}`),
-            ),
+            consignmentCustomerCreditDedupeFilter(Number(cn.id), {
+              invoiceId: Number(cn.invoiceId),
+              includeFulfillmentCharges: true,
+              includeExcess: true,
+            }),
           ),
         )
     )[0];

@@ -14,6 +14,7 @@ import { AlertTriangle, Archive, Banknote, Calendar, Clock, ExternalLink, Eye, P
 import { trpc, type RouterInputs, type RouterOutputs } from "@/lib/trpc";
 import StationPageHeader from "@/components/StationPageHeader";
 import { Button } from "@/components/ui/button";
+import { AppSelect } from "@/components/ui/AppSelect";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
@@ -368,6 +369,8 @@ export function DraftDetailsModal({
   const [refundPaymentId, setRefundPaymentId] = useState<number | null>(null);
   const [refundAmount, setRefundAmount] = useState("");
   const [refundReason, setRefundReason] = useState("");
+  const [refundCashBucket, setRefundCashBucket] = useState<"DRAWER" | "TREASURY">("DRAWER");
+  const [refundReference, setRefundReference] = useState("");
   const [managerApprovalAsk, setManagerApprovalAsk] = useState<RefundVars | null>(null);
 
   const refundM = trpc.reception.refundDeposit.useMutation({
@@ -389,6 +392,8 @@ export function DraftDetailsModal({
       setRefundPaymentId(null);
       setRefundAmount("");
       setRefundReason("");
+      setRefundCashBucket("DRAWER");
+      setRefundReference("");
       setManagerApprovalAsk(null);
       void paymentsQ.refetch();
       void draftQ.refetch();
@@ -451,7 +456,7 @@ export function DraftDetailsModal({
     });
   }
 
-  function handleRefundSubmit(paymentId: number) {
+  function handleRefundSubmit(paymentId: number, method?: string | null) {
     if (!refundAmount || Number(refundAmount) <= 0) {
       notify.warn("يرجى إدخال مبلغ الرد بشكل صحيح");
       return;
@@ -460,13 +465,17 @@ export function DraftDetailsModal({
       notify.warn("يرجى كتابة سبب رد العربون (5 أحرف على الأقل)");
       return;
     }
+    const isCash = !method || method === "CASH";
+    const useTreasury = isCash && refundCashBucket === "TREASURY";
 
     reservePrintWindow();
     refundM.mutate({
       paymentId,
       amount: refundAmount,
       reason: refundReason.trim(),
-      refundShiftId: shiftQ.data?.id ?? undefined,
+      ...(isCash ? { cashBucket: refundCashBucket } : {}),
+      ...(!isCash && refundReference.trim() ? { reference: refundReference.trim() } : {}),
+      refundShiftId: !isCash || useTreasury ? undefined : (shiftQ.data?.id ?? undefined),
       clientRequestId: `ref-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
     });
   }
@@ -627,12 +636,30 @@ export function DraftDetailsModal({
                                       onChange={(e) => setRefundReason(e.target.value)}
                                       className="h-8 w-full sm:min-w-44 sm:flex-1 text-xs"
                                     />
+                                    {p.method === "CASH" ? (
+                                      <AppSelect
+                                        aria-label="مصدر رد النقد"
+                                        value={refundCashBucket}
+                                        onValueChange={(value) => setRefundCashBucket(value as "DRAWER" | "TREASURY")}
+                                        className="h-8 w-auto min-w-36 text-xs"
+                                      >
+                                        <option value="DRAWER">درج الوردية المفتوحة</option>
+                                        <option value="TREASURY">الخزينة الإدارية</option>
+                                      </AppSelect>
+                                    ) : (
+                                      <Input
+                                        placeholder="رقم المرجع البنكي (اختياري)..."
+                                        value={refundReference}
+                                        onChange={(e) => setRefundReference(e.target.value)}
+                                        className="h-8 w-full sm:w-44 text-xs font-mono"
+                                      />
+                                    )}
                                     <Button
                                       size="sm"
                                       variant="destructive"
                                       className="h-8 px-2.5 text-xs"
                                       disabled={refundM.isPending}
-                                      onClick={() => handleRefundSubmit(p.id)}
+                                      onClick={() => handleRefundSubmit(p.id, p.method)}
                                     >
                                       تأكيد الرد
                                     </Button>
@@ -645,6 +672,11 @@ export function DraftDetailsModal({
                                       إلغاء
                                     </Button>
                                   </div>
+                                  {p.method === "CASH" && refundCashBucket === "TREASURY" && shiftQ.data?.id != null && (
+                                    <div className="mt-1.5 rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn)]/10 px-2 py-1 text-[11px] font-semibold text-foreground">
+                                      تنبيه: سيُخصم المبلغ من الخزينة الإدارية — لا تسحب النقد من درج الكاشير.
+                                    </div>
+                                  )}
                                 </div>
                               ) : (
                                 <Button
@@ -655,6 +687,8 @@ export function DraftDetailsModal({
                                     setRefundPaymentId(p.id);
                                     setRefundAmount(p.amount);
                                     setRefundReason("رد عربون بناءً على رغبة العميل وإلغاء الطلب");
+                                    setRefundCashBucket(shiftQ.data?.id != null ? "DRAWER" : "TREASURY");
+                                    setRefundReference("");
                                   }}
                                 >
                                   رد العربون

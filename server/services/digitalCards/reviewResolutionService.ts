@@ -22,6 +22,7 @@ import {
   digitalWallets,
   externalPaymentAttempts,
   products,
+  receipts,
   shifts,
   suppliers,
   digitalProviders,
@@ -448,7 +449,33 @@ export async function approveResolution(
     result = { decision: resolution.decision, invoiceId: recovered.invoiceId };
   } else if (resolution.decision === "SETTLE_PARTIAL") {
     const { settlement, invoiceId } = await materializeRetainedSale(tx, intent, actor);
-    const refund = input.refund ?? (settlement.refundMethod === "CASH" ? { method: "CASH" as const } : undefined);
+    let refund = input.refund ?? (settlement.refundMethod === "CASH" ? { method: "CASH" as const } : undefined);
+    if (
+      settlement.refundMethod === "CASH" &&
+      refund?.method === "CASH" &&
+      !refund.cashBucket &&
+      settlement.collectionReceiptId != null
+    ) {
+      const [colReceipt] = await tx
+        .select({ cashBucket: receipts.cashBucket, shiftId: receipts.shiftId })
+        .from(receipts)
+        .where(eq(receipts.id, Number(settlement.collectionReceiptId)))
+        .limit(1);
+      if (colReceipt?.cashBucket === "DRAWER" && colReceipt.shiftId != null) {
+        const [colShift] = await tx
+          .select({ status: shifts.status })
+          .from(shifts)
+          .where(eq(shifts.id, Number(colReceipt.shiftId)))
+          .limit(1);
+        if (colShift?.status === "OPEN") {
+          refund = {
+            method: "CASH",
+            cashBucket: "DRAWER",
+            shiftId: Number(colReceipt.shiftId),
+          };
+        }
+      }
+    }
     if (!money(settlement.refundAmount).isZero() && settlement.refundMethod !== refund?.method) throw new TRPCError({ code: "CONFLICT", message: appErrorMessage({"what":"تعذّرت تسوية عملية الكروت","why":"طريقة الرد لا تطابق قرار التسوية","doThis":"راجع القرار المحفوظ وصلاحية الاعتماد وحالة الإصدار ثم أكمل المعالجة الأصلية دون قبض أو رد جديد"}) });
     await completeDigitalSettlement(tx, input.intentId, invoiceId, refund, actor);
     result = { decision: resolution.decision, ...(invoiceId ? { invoiceId } : {}) };

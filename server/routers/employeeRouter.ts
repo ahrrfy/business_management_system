@@ -15,6 +15,7 @@ import {
 import { ALL_ROLES, type RoleKey } from "@shared/permissions";
 import { operationPolicySchema } from "@shared/operationPermissions";
 import { logAudit } from "../services/auditService";
+import { logger } from "../logger";
 import * as svc from "../services/employeeService";
 import { getEmployeeClearance } from "../services/hr/offboarding";
 import type { CreateUserInput } from "../services/userService";
@@ -281,7 +282,22 @@ export const employeeRouter = router({
             ? { name: e.fullName, wageFields: e.wageChange.fields, wage: e.wageChange.to }
             : { name: e.fullName },
         });
-        if (e.wageChange) await healAndRefoldMonthAttendance(baghdadToday().slice(0, 7), { employeeId: id, scopedBranchId: scope.branchId }).catch(() => undefined); return e;
+        let attendanceRepriceWarning = false;
+        if (e.wageChange) {
+          try {
+            await healAndRefoldMonthAttendance(baghdadToday().slice(0, 7), {
+              employeeId: id,
+              scopedBranchId: scope.branchId,
+            });
+          } catch (repriceErr) {
+            attendanceRepriceWarning = true;
+            logger.warn(
+              { err: repriceErr, employeeId: id, branchId: scope.branchId },
+              "employee.update: تعذّر إعادة تسعير حضور الشهر الحالي بعد تغيير الأجر",
+            );
+          }
+        }
+        return attendanceRepriceWarning ? { ...e, attendanceRepriceWarning: true as const } : e;
       } catch (err: any) {
         // المفكّك المركزي يسمّي الحقل المتصادم فعلاً (بريد/رقم وطني/ربط حساب) بدل افتراض البريد.
         if (isDupEntry(err)) throw new TRPCError({ code: "CONFLICT", message: toArabicMessage({ cause: err }), cause: err });

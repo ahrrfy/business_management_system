@@ -290,40 +290,63 @@ export function channelWebhooksRouter(): Router {
       }
       const matchedCandidate = resolveWhatsAppWebhookCandidate(matches, payload);
       resolvedBranchId = matchedCandidate?.branchId ?? null;
-      const integrationId = matchedCandidate
-        ? (await resolveHmacIntegrationId(matchedCandidate.branchId)) ?? matchedCandidate.id
-        : null;
-      if (!matchedCandidate) {
-        log.warn(
-          { candidateBranches: matches.map((m) => m.branchId) },
-          "WhatsApp webhook POST: حدث غير مربوط بمعرف رقم هاتف نشط — عزل الحدث دون اسناده لفرع عشوائي",
+      let eventId: number;
+      try {
+        const integrationId = matchedCandidate
+          ? (await resolveHmacIntegrationId(matchedCandidate.branchId)) ?? matchedCandidate.id
+          : null;
+        if (!matchedCandidate) {
+          log.warn(
+            { candidateBranches: matches.map((m) => m.branchId) },
+            "WhatsApp webhook POST: حدث غير مربوط بمعرف رقم هاتف نشط — عزل الحدث دون اسناده لفرع عشوائي",
+          );
+        }
+        ({ id: eventId } = await persistWaEvent(payload, integrationId));
+      } catch (persistErr: any) {
+        log.error(
+          { err: persistErr?.message, branchId: resolvedBranchId },
+          "WhatsApp webhook: فشل الحفظ الدائم للحدث — إرجاع 503 لإعادة المحاولة",
         );
+        return res.status(503).send("temporary failure");
       }
-      const { id: eventId } = await persistWaEvent(payload, integrationId);
-      await processWaEvent(eventId);
-      await logAudit(
-        { user: null, req },
-        {
-          action: "external.whatsapp.webhook.receive",
-          entityType: "waWebhookEvent",
-          entityId: eventId,
-          branchId: resolvedBranchId,
-          actor: { source: "external", label: "WhatsApp" },
-          ...(matchedCandidate ? {} : { outcome: "FAILURE" as const }),
-        },
-      );
+      try {
+        await processWaEvent(eventId);
+        try {
+          await logAudit(
+            { user: null, req },
+            {
+              action: "external.whatsapp.webhook.receive",
+              entityType: "waWebhookEvent",
+              entityId: eventId,
+              branchId: resolvedBranchId,
+              actor: { source: "external", label: "WhatsApp" },
+              ...(matchedCandidate ? {} : { outcome: "FAILURE" as const }),
+            },
+          );
+        } catch (auditErr: any) {
+          log.warn({ err: auditErr?.message, eventId, branchId: resolvedBranchId }, "WhatsApp webhook: تعذّر كتابة سجل التدقيق بعد الحفظ");
+        }
+      } catch (processErr: any) {
+        try {
+          await logAudit(
+            { user: null, req },
+            {
+              action: "external.whatsapp.webhook.receive",
+              entityType: "waWebhookEvent",
+              entityId: eventId,
+              branchId: resolvedBranchId,
+              actor: { source: "external", label: "WhatsApp" },
+              outcome: "FAILURE",
+            },
+          );
+        } catch (auditErr: any) {
+          log.warn({ err: auditErr?.message, eventId, branchId: resolvedBranchId }, "WhatsApp webhook: تعذّر كتابة سجل فشل المعالجة");
+        }
+        log.error({ err: processErr?.message, eventId, branchId: resolvedBranchId }, "WhatsApp webhook: فشل معالجة الحدث بعد حفظه");
+      }
     } catch (e: any) {
-      await logAudit(
-        { user: null, req },
-        {
-          action: "external.whatsapp.webhook.receive",
-          entityType: "waWebhookEvent",
-          branchId: resolvedBranchId,
-          actor: { source: "external", label: "WhatsApp" },
-          outcome: "FAILURE",
-        },
-      );
-      log.error({ err: e?.message, branchId: resolvedBranchId }, "WhatsApp webhook: فشل حفظ او معالجة الحدث");
+      log.error({ err: e?.message, branchId: resolvedBranchId }, "WhatsApp webhook: فشل غير متوقع قبل تثبيت الحدث");
+      return res.status(503).send("temporary failure");
     }
     return res.status(200).send("ok");
   });

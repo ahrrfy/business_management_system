@@ -58,7 +58,11 @@ export function scopedBranchOf(ctx: Ctx): number | null {
 export const idInput = z.object({ id: z.number().int().positive() });
 
 const executionRefundSchema = z.discriminatedUnion("method", [
-  z.object({ method: z.literal("CASH") }).strict(),
+  z.object({
+    method: z.literal("CASH"),
+    cashBucket: z.enum(["DRAWER", "TREASURY"]).optional(),
+    shiftId: z.number().int().positive().optional(),
+  }).strict(),
   z.object({ method: z.literal("CARD"), reference: z.string().trim().min(1).max(100), confirmed: z.literal(true) }).strict(),
 ]);
 const refundRequestSchema = z.union([executionRefundSchema, z.object({ method: z.literal("CARD") }).strict()]);

@@ -8,7 +8,13 @@ import { notify } from "@/lib/notify";
 import { D, formatIqd } from "@/lib/money";
 import { releaseReservedPrintWindow, reservePrintWindow } from "@/lib/printing/brand";
 import { printShiftClose } from "@/lib/printing/print";
-import { readShiftOutboxSummary, subscribeOutbox } from "@/lib/offline/outbox";
+import { readShiftOutboxSummary, subscribeOutbox, type ShiftOutboxSummary } from "@/lib/offline/outbox";
+import {
+  OutboxReadErrorOverridePanel,
+  buildOutboxOverridePayload,
+  canBypassUnreadableOutbox,
+  isShiftOutboxUnreadable,
+} from "@/components/shifts/OutboxReadErrorOverridePanel";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { useEffect, useState } from "react";
 import { Check, AlertTriangle } from "lucide-react";
@@ -49,19 +55,28 @@ export function ShiftCloseDialog({ C, shift, branchId, onClose, onClosed, me, br
   // ش٤ أوفلاين — حارس الطابور: إغلاق الوردية وثمة مبيعات غير مُزامنة يترك نقداً في الدرج بلا
   // فواتير في Z ⇒ محجوب افتراضياً؛ المدير/الأدمن يتجاوز بإقرار صريح (تُرحَّل لاحقاً وتدخل
   // الوردية موسومةً «مُزامنة لاحقاً» في التقرير). محصور بوردية الكاشير الحالية كي لا تحجبها مبيعات محطة أخرى.
-  const [outboxQueued, setOutboxQueued] = useState({ count: 0, total: 0 });
+  const [outboxSummary, setOutboxSummary] = useState<ShiftOutboxSummary>({
+    status: "ok",
+    queued: 0,
+    queuedTotal: 0,
+    unreadableCount: 0,
+  });
+  const [outboxCheckTick, setOutboxCheckTick] = useState(0);
+  const [outboxOverrideChecked, setOutboxOverrideChecked] = useState(false);
+  const [outboxOverrideReason, setOutboxOverrideReason] = useState("");
   useEffect(() => {
     let alive = true;
     const load = () => {
       void readShiftOutboxSummary(shift?.id).then((s) => {
-        if (alive) setOutboxQueued({ count: s.queued, total: s.queuedTotal });
+        if (alive) setOutboxSummary(s);
       });
     };
     load();
     const off = subscribeOutbox(load);
     return () => { alive = false; off(); };
-  }, [shift?.id]);
-  const closeBlocked = outboxQueued.count > 0;
+  }, [shift?.id, outboxCheckTick]);
+  const outboxQueued = { count: outboxSummary.queued, total: outboxSummary.queuedTotal };
+  const outboxUnreadable = isShiftOutboxUnreadable(outboxSummary);
 
   const reportQ = trpc.shifts.report.useQuery(
     { shiftId: shift!.id },
@@ -128,6 +143,8 @@ export function ShiftCloseDialog({ C, shift, branchId, onClose, onClosed, me, br
     setVarianceReason("");
     setManagerApproval(null);
     setShowManagerApproval(false);
+    setOutboxOverrideChecked(false);
+    setOutboxOverrideReason("");
   }, [shift?.id]);
 
   // النقد المتوقع يأتي من نفس مصدر حقيقة closeShift على الخادم (DRAWER حصراً).
@@ -145,21 +162,34 @@ export function ShiftCloseDialog({ C, shift, branchId, onClose, onClosed, me, br
   const canCloseWithVariance = isElevatedRole
     ? !!(varianceReasonCode && varianceReason.trim())
     : !!(varianceReasonCode && varianceReason.trim() && managerApproval);
+  const outboxBypassReady = canBypassUnreadableOutbox({
+    summary: outboxSummary,
+    isElevatedRole,
+    overrideChecked: outboxOverrideChecked,
+    overrideReason: outboxOverrideReason,
+    managerApproval,
+  });
+  const closeBlocked = outboxQueued.count > 0 || (outboxUnreadable && !outboxBypassReady);
+  const reportMissing = reportQ.isError || !report;
 
-  const closeDisabled = !counted || closeShift.isPending || closeBlocked || (hasVariance && !canCloseWithVariance);
+  const closeDisabled = !counted || reportMissing || closeShift.isPending || closeBlocked || (hasVariance && !canCloseWithVariance);
   const closeLabel = closeShift.isPending
     ? ACTION_LABELS.closing
-    : closeBlocked
-      ? "أكمل المزامنة أولاً"
-      : hasVariance
-        ? canCloseWithVariance
-          ? isElevatedRole
-            ? "إغلاق معتمد وطباعة Z"
-            : "إغلاق باعتماد المدير وطباعة Z"
-          : isElevatedRole
-            ? "حدد سبب الفرق وبيانه"
-            : "يتطلب اعتماد المدير وبيان السبب"
-        : "إغلاق وطباعة Z";
+    : reportMissing
+      ? "تعذّر تحميل التقرير"
+      : outboxQueued.count > 0
+        ? "أكمل المزامنة أولاً"
+        : outboxUnreadable && !outboxBypassReady
+          ? "فحص الأوفلاين أو تجاوز مدير"
+          : hasVariance
+            ? canCloseWithVariance
+              ? isElevatedRole
+                ? "إغلاق معتمد وطباعة Z"
+                : "إغلاق باعتماد المدير وطباعة Z"
+              : isElevatedRole
+                ? "حدد سبب الفرق وبيانه"
+                : "يتطلب اعتماد المدير وبيان السبب"
+            : "إغلاق وطباعة Z";
   // متغيّرات عددية للعرض ولتفادي تغييرات JSX الأكبر
   const openingBal  = openingD.toNumber();
   const diff        = diffD?.toNumber() ?? null;
@@ -177,6 +207,13 @@ export function ShiftCloseDialog({ C, shift, branchId, onClose, onClosed, me, br
 
         {reportQ.isLoading ? (
           <div style={{ padding: "24px 0", textAlign: "center", color: C.mutedFg }}>جارٍ تحميل التقرير…</div>
+        ) : reportQ.isError || !report ? (
+          <div className="my-4 space-y-3 rounded-xl border border-destructive/50 bg-destructive/10 p-4 text-center text-sm">
+            <p className="font-bold text-destructive">تعذّر تحميل تقرير الوردية من الخادم؛ أُوقف الإغلاق لمنع طباعة تقرير Z صفري.</p>
+            <Button type="button" variant="outline" size="sm" onClick={() => void reportQ.refetch()}>
+              إعادة تحميل التقرير
+            </Button>
+          </div>
         ) : (
           <>
             {/* ملخص الفواتير للمعلومة فقط */}
@@ -361,6 +398,19 @@ export function ShiftCloseDialog({ C, shift, branchId, onClose, onClosed, me, br
               </div>
             )}
 
+            <OutboxReadErrorOverridePanel
+              summary={outboxSummary}
+              isElevatedRole={isElevatedRole}
+              overrideChecked={outboxOverrideChecked}
+              onOverrideCheckedChange={setOutboxOverrideChecked}
+              overrideReason={outboxOverrideReason}
+              onOverrideReasonChange={setOutboxOverrideReason}
+              managerApproval={managerApproval}
+              onRequestManagerApproval={() => setShowManagerApproval(true)}
+              onClearManagerApproval={() => setManagerApproval(null)}
+              onRetry={() => setOutboxCheckTick((n) => n + 1)}
+            />
+
             <div style={{ display: "flex", gap: 10, marginTop: 18 }}>
               <button onClick={onClose}
                 style={{ flex: 1, height: 46, background: C.card, border: `1.5px solid ${C.border}`, borderRadius: 9, cursor: "pointer", fontFamily: "inherit", fontSize: 14, fontWeight: 700, color: C.fg }}>
@@ -369,14 +419,20 @@ export function ShiftCloseDialog({ C, shift, branchId, onClose, onClosed, me, br
               <button
                 disabled={closeDisabled}
                 onClick={() => {
-                  if (!shift) return;
+                  if (!shift || !report) return;
                   reservePrintWindow();
+                  const needsApproval = (hasVariance || outboxUnreadable) && !isElevatedRole && managerApproval;
                   closeShift.mutate({
                     shiftId: shift.id,
                     countedCash: counted,
                     varianceReasonCode: hasVariance && varianceReasonCode ? (varianceReasonCode as ShiftVarianceCode) : undefined,
                     varianceReason: hasVariance && varianceReason.trim() ? varianceReason.trim() : undefined,
-                    managerApproval: hasVariance && !isElevatedRole && managerApproval ? managerApproval : undefined,
+                    managerApproval: needsApproval ? managerApproval : undefined,
+                    outboxReadErrorOverride: buildOutboxOverridePayload({
+                      summary: outboxSummary,
+                      overrideChecked: outboxOverrideChecked,
+                      overrideReason: outboxOverrideReason,
+                    }),
                   });
                 }}
                 style={{ flex: 1, height: 46, background: closeDisabled ? C.muted : C.danger, color: closeDisabled ? C.mutedFg : "#fff", border: "none", borderRadius: 9, cursor: closeDisabled ? "not-allowed" : "pointer", fontFamily: "inherit", fontSize: 14, fontWeight: 700 }}>

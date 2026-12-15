@@ -27,6 +27,7 @@ import {
 } from "../../drizzle/schema";
 import { escLike } from "../lib/sqlLike";
 import { canCrossBranches } from "../lib/branchAuthority";
+import { rethrowIfTransactionFatal } from "../lib/txFatalError";
 import { logger } from "../logger";
 import { requireDb, withTx } from "./tx";
 import type { Tx } from "../db";
@@ -777,8 +778,14 @@ export async function recomputeMonthRates(
             periodAccrualDate(period),
           );
           resolvedWageSegments = segRes.segmentsByEmployee;
-        } catch {
+        } catch (err) {
+          rethrowIfTransactionFatal(err);
+          if (!(err instanceof TRPCError)) throw err;
           // في حال غياب مرساة تاريخية لعقد مستقبلي على شاشة الحضور المنفردة، تبقى صفوف الحضور على ملف الموظف المخزّن
+          logger.warn(
+            { err: err.message, code: err.code, period },
+            "attendance.reprice: تعذّر إسقاط شرائح الأجر الشهرية — متابعة بملف الموظف المخزّن",
+          );
           resolvedWageSegments = null;
         }
       }

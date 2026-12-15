@@ -84,7 +84,7 @@ export type OnlineOrderStatus = "PENDING" | "CONFIRMED" | "PROCESSING" | "SHIPPE
 const ALLOWED_TRANSITIONS: Record<OnlineOrderStatus, OnlineOrderStatus[]> = {
   PENDING: ["CONFIRMED", "CANCELLED"],
   CONFIRMED: ["PROCESSING", "CANCELLED"],
-  PROCESSING: ["CANCELLED"],
+  PROCESSING: ["DELIVERED", "CANCELLED"],
   SHIPPED: ["DELIVERED", "CANCELLED"],
   DELIVERED: [],
   CANCELLED: [],
@@ -818,17 +818,55 @@ export async function setOnlineOrderStatus(
       // بوصفه استعمالاً متاحاً لطلب آخر.
       await confirmCouponReservationForOnlineOrder(tx, input.id);
     }
-    // ⛔ حارس تسريب COD (مراجعة عدائية ١٢/٧): «تم التسليم» هنا تغييرُ حالةٍ بلا أثر مالي. لو كان الطلب
-    // مُسنَداً لمندوب وفاتورته ما تزال بها مبلغٌ مستحقّ (COD غير محصَّل)، فإنهاؤه «مُسلَّم» يُخفي التحصيل
-    // إلى الأبد (DELIVERED نهائيّة) ⇒ نقدٌ بيد المندوب خارج الدفتر. يُسلَّم ويُحصَّل حصراً عبر «توصيلاتي»
-    // (confirmCourierDelivery) أو بتسجيل دفعة على الفاتورة أولاً.
-    if (input.status === "DELIVERED" && order.deliveryPartyId != null && order.invoiceId != null) {
-      const inv = (await tx.select({ total: invoices.total, paid: invoices.paidAmount, returned: invoices.returnedTotal }).from(invoices).where(eq(invoices.id, Number(order.invoiceId))).limit(1))[0];
-      if (inv) {
-        const outstanding = money(inv.total).minus(money(inv.returned ?? "0")).minus(money(inv.paid ?? "0"));
-        if (outstanding.gt("0.01")) {
-          throw new TRPCError({ code: "BAD_REQUEST", message: "الطلب مع مندوب ولم يُحصَّل المبلغ — يُسلَّم ويُحصَّل عبر «توصيلاتي» أو سجّل الدفعة أولاً" });
-        }
+    // ⛔ حارس تسريب COD والانهاء بلا فاتورة (مراجعة عدائية): «تم التسليم» لا يُسمح به مطلقاً دون
+    // فاتورة حقيقية مقفولة ومسددة بالكامل (PAID، متبقٍّ <= 0.01) — يشمل التحول للاستلام الحضوري من PROCESSING.
+    if (input.status === "DELIVERED") {
+      if (order.invoiceId == null) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "تعذّر إنهاء الطلب كمُسلّم",
+            why: "الطلب لم يُحوّل بعد إلى فاتورة مالية مقيدة بالدفتر",
+            doThis: "حوّل الطلب إلى فاتورة وأكمل قبض قيمتها أولاً قبل تثبيت التسليم",
+          }),
+        });
+      }
+      const inv = (
+        await tx
+          .select({
+            status: invoices.status,
+            total: invoices.total,
+            paid: invoices.paidAmount,
+            returned: invoices.returnedTotal,
+          })
+          .from(invoices)
+          .where(eq(invoices.id, Number(order.invoiceId)))
+          .for("update")
+          .limit(1)
+      )[0];
+      if (!inv || inv.status === "CANCELLED" || inv.status === "RETURNED" || inv.status === "SUPERSEDED") {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "تعذّر إنهاء الطلب كمُسلّم",
+            why: "فاتورة الطلب المرتبطة ملغاة أو مرتجعة أو غير صالحة",
+            doThis: "راجع حالة فاتورة الطلب في المبيعات وأصدر فاتورة بديلة إن لزم",
+          }),
+        });
+      }
+      const outstanding = money(inv.total).minus(money(inv.returned ?? "0")).minus(money(inv.paid ?? "0"));
+      if (inv.status !== "PAID" || outstanding.gt("0.01")) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "تعذّر إنهاء الطلب كمُسلّم قبل التحصيل الكامل",
+            why: `ما يزال على فاتورة الطلب متبقٍّ غير مسدَّد قدره ${outstanding.toFixed(2)} د.ع`,
+            doThis:
+              order.deliveryPartyId != null
+                ? "سلّم الطلب وحصّله عبر شاشة «توصيلاتي» أو سجّل دفعة السداد على الفاتورة أولاً"
+                : "أكمل قبض المتبقي على الفاتورة من الكاشير ثم أعد تثبيت التسليم",
+          }),
+        });
       }
     }
     // ⛔ حارس يُتْم الفاتورة (مراجعة عدائية ١٢/٧): الطلب المُرسَل له فاتورة حقيقية (مخزون مخصوم + ذمّة
@@ -898,7 +936,9 @@ export async function setOnlineOrderStatus(
         .orderBy(desc(deliveryConsignments.id))
         .for("update", { noWait: true })
         .limit(1))[0];
-      if ((parcel || order.deliveryPartyId != null) && parcel?.parcelStatus !== "DELIVERED") {
+      const activeParcel = parcel && parcel.parcelStatus !== "CANCELLED" ? parcel : null;
+      const hasLiveDeliveryParty = order.deliveryPartyId != null && (!parcel || parcel.parcelStatus !== "CANCELLED");
+      if ((activeParcel || hasLiveDeliveryParty) && activeParcel?.parcelStatus !== "DELIVERED") {
         throw new TRPCError({
           code: "BAD_REQUEST",
           message: appErrorMessage({
