@@ -818,9 +818,10 @@ export async function setOnlineOrderStatus(
       // بوصفه استعمالاً متاحاً لطلب آخر.
       await confirmCouponReservationForOnlineOrder(tx, input.id);
     }
-    // ⛔ حارس تسريب COD والانهاء بلا فاتورة (مراجعة عدائية): «تم التسليم» لا يُسمح به مطلقاً دون
-    // فاتورة حقيقية مقفولة ومسددة بالكامل (PAID، متبقٍّ <= 0.01) — يشمل التحول للاستلام الحضوري من PROCESSING.
-    if (input.status === "DELIVERED") {
+    // ⛔ حارس تسريب COD والإنهاء بلا فاتورة (مراجعة عدائية):
+    // - عند الانتقال المباشر للاستلام الحضوري (PROCESSING -> DELIVERED) أو عند وجود جهة توصيل مسندة
+    //   (order.deliveryPartyId != null): لا يُسمح بالإنهاء كمُسلّم مطلقاً دون فاتورة مقفولة ومسددة بالكامل.
+    if (input.status === "DELIVERED" && (order.status === "PROCESSING" || order.deliveryPartyId != null)) {
       if (order.invoiceId == null) {
         throw new TRPCError({
           code: "BAD_REQUEST",

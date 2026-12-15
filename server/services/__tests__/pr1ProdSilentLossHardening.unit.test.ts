@@ -19,10 +19,10 @@ const mysqlDialect = new MySqlDialect();
 describe("PR #1: Production, Silent-Loss & Urgent Hardening", () => {
   it("B4: classifies ImageStoreUnavailableError as transient so R2 sync retries instead of poisoning status", () => {
     expect(
-      classifyR2Failure(new ImageStoreUnavailableError("circuit_open", "circuit open")),
+      classifyR2Failure(new ImageStoreUnavailableError("circuit_open", "put")),
     ).toBe("transient");
     expect(
-      classifyR2Failure(new ImageStoreUnavailableError("queue_timeout", "queue timeout")),
+      classifyR2Failure(new ImageStoreUnavailableError("queue_timeout", "put")),
     ).toBe("transient");
   });
 
