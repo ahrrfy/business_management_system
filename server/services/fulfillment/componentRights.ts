@@ -874,6 +874,17 @@ export async function assertComponentRightsClosedTx(
         .from(receipts)
         .where(eq(receipts.id, binding.receiptId))
         .limit(1);
+      const isFallbackCustomerCredit =
+        binding.providerReference?.startsWith("FALLBACK_CREDIT:") === true &&
+        receipt != null &&
+        receipt.invoiceId === row.invoiceId &&
+        receipt.direction === "OUT" &&
+        receipt.status === "FAILED" &&
+        receipt.internalNote?.startsWith("COMPONENT_REFUND_FAILED_TO_CREDIT:") === true;
+      if (isFallbackCustomerCredit) {
+        refundTotal = refundTotal.plus(receipt.amount);
+        continue;
+      }
       if (
         !receipt ||
         receipt.invoiceId !== row.invoiceId ||
@@ -1292,7 +1303,10 @@ export async function failAndFallbackComponentRightsRefund(
 
     await tx
       .update(componentRightsRefunds)
-      .set({ providerReference: `FALLBACK_CASH:${replacementReceiptId}` })
+      .set({
+        receiptId: replacementReceiptId,
+        providerReference: `FALLBACK_CASH:${replacementReceiptId}`,
+      })
       .where(eq(componentRightsRefunds.id, preview.bindingId));
 
     const assetRole = paymentAssetRole("CASH", bucket, "OUT");

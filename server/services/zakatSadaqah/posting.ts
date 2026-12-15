@@ -966,16 +966,16 @@ export async function readCharityLiabilityBalances(
           await db.execute(sql`
             SELECT
               CASE
-                WHEN ae.dedupeKey LIKE 'SADAQAH_%' THEN 'SADAQAH_PAYABLE'
+                WHEN ae.dedupeKey LIKE 'SADAQAH_%' OR ae.dedupeKey LIKE 'CHARITY_DISB_REVERSAL:SADAQAH:%' THEN 'SADAQAH_PAYABLE'
                 ELSE 'ZAKAT_PAYABLE'
               END AS role,
               CAST(COALESCE(SUM(CASE
                 WHEN ae.dedupeKey LIKE 'SADAQAH_ACCRUAL:%' OR ae.dedupeKey LIKE 'SADAQAH_REVERSAL:%' THEN ae.amount
-                WHEN ae.dedupeKey LIKE 'SADAQAH_SETTLEMENT:%' THEN -ae.amount
+                WHEN ae.dedupeKey LIKE 'SADAQAH_SETTLEMENT:%' OR ae.dedupeKey LIKE 'CHARITY_DISB_REVERSAL:SADAQAH:%' THEN -ae.amount
                 WHEN ae.dedupeKey LIKE 'SADAQAH_INTERBRANCH_IN:%' THEN ae.amount
                 WHEN ae.dedupeKey LIKE 'SADAQAH_INTERBRANCH_OUT:%' THEN -ae.amount
                 WHEN ae.dedupeKey LIKE 'ZAKAT_ACCRUAL:%' OR ae.dedupeKey LIKE 'ZAKAT_REVERSAL:%' THEN ae.amount
-                WHEN ae.dedupeKey LIKE 'ZAKAT_SETTLEMENT:%' THEN -ae.amount
+                WHEN ae.dedupeKey LIKE 'ZAKAT_SETTLEMENT:%' OR ae.dedupeKey LIKE 'CHARITY_DISB_REVERSAL:ZAKAT:%' THEN -ae.amount
                 WHEN ae.dedupeKey LIKE 'ZAKAT_INTERBRANCH_IN:%' THEN ae.amount
                 WHEN ae.dedupeKey LIKE 'ZAKAT_INTERBRANCH_OUT:%' THEN -ae.amount
                 ELSE 0
@@ -985,11 +985,13 @@ export async function readCharityLiabilityBalances(
               ae.dedupeKey LIKE 'SADAQAH_ACCRUAL:%'
               OR ae.dedupeKey LIKE 'SADAQAH_REVERSAL:%'
               OR ae.dedupeKey LIKE 'SADAQAH_SETTLEMENT:%'
+              OR ae.dedupeKey LIKE 'CHARITY_DISB_REVERSAL:SADAQAH:%'
               OR ae.dedupeKey LIKE 'SADAQAH_INTERBRANCH_IN:%'
               OR ae.dedupeKey LIKE 'SADAQAH_INTERBRANCH_OUT:%'
               OR ae.dedupeKey LIKE 'ZAKAT_ACCRUAL:%'
               OR ae.dedupeKey LIKE 'ZAKAT_REVERSAL:%'
               OR ae.dedupeKey LIKE 'ZAKAT_SETTLEMENT:%'
+              OR ae.dedupeKey LIKE 'CHARITY_DISB_REVERSAL:ZAKAT:%'
               OR ae.dedupeKey LIKE 'ZAKAT_INTERBRANCH_IN:%'
               OR ae.dedupeKey LIKE 'ZAKAT_INTERBRANCH_OUT:%'
             )

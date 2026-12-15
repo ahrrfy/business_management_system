@@ -4,13 +4,14 @@
 // PENDING_APPROVAL بلا أثر، يعتمدها **مدير آخر** (approveGift، SOD-04: المعتمِد ≠ المنشئ، admin مُستثنى).
 import { TRPCError } from "@trpc/server";
 import { assertOperationAuthorityTx, canonicalOperationAllowed, loadOperationUserTx } from "../authorization/operationAuthority";
-import type Decimal from "decimal.js";
+import Decimal from "decimal.js";
 import { and, eq, inArray } from "drizzle-orm";
 import { branches, customers, giftCampaigns, giftVoucherLines, giftVouchers, products, productVariants } from "../../../drizzle/schema";
 import { appErrorMessage } from "@shared/errors";
 import type { Tx } from "../../db";
 import { extractInsertId } from "../../lib/insertId";
 import { applyMovement, convertToBaseQuantity, isBundleVariant, isServiceVariant } from "../inventoryService";
+import { lockEconomicInventoryScope, readEconomicOwnedPositions } from "../inventory/economicOwnership";
 import { findIdempotentRefId, recordIdempotencyKey } from "../idempotency";
 import { postEntry } from "../ledgerService";
 import {
@@ -881,11 +882,26 @@ export async function reverseGift(
         });
       }
     } else if (gift.sellable) {
+      const scope = await lockEconomicInventoryScope(tx, sortedVariantIds);
       for (const variantId of sortedVariantIds) {
+        const removedQty = qtyByVariant.get(variantId)!;
+        const current = await readEconomicOwnedPositions(tx, scope, variantId);
+        const existingRaw = current.positions.reduce(
+          (sum, p) => sum.plus(p.ownedQuantity),
+          money(0),
+        );
+        const existingQty = existingRaw.lt(0) ? money(0) : existingRaw;
+        const oldCost = money(current.variant.costPrice ?? "0");
+        const remainingQty = existingQty.minus(removedQty);
+        const restoredCost =
+          current.variant.product.isConsignment || oldCost.lte(0) || remainingQty.lte(0)
+            ? oldCost
+            : round2(existingQty.times(oldCost).dividedBy(remainingQty));
         await applyMovement(tx, {
+          economicScope: scope,
           variantId,
           branchId,
-          baseQuantity: qtyByVariant.get(variantId)!,
+          baseQuantity: removedQty,
           movementType: "OUT",
           referenceType: "GIFT_IN_REV",
           referenceId: input.giftId,
@@ -893,6 +909,12 @@ export async function reverseGift(
           createdBy: actor.userId,
           notes: `عكس هدية واردة: ${reason}`,
         });
+        if (!current.variant.product.isConsignment && remainingQty.gt(0) && !restoredCost.eq(oldCost)) {
+          await tx
+            .update(productVariants)
+            .set({ costPrice: restoredCost.toFixed(2) })
+            .where(eq(productVariants.id, variantId));
+        }
       }
     }
 

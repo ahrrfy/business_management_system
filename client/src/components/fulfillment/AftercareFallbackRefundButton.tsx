@@ -29,12 +29,23 @@ export function AftercareFallbackRefundButton({
   const [open, setOpen] = useState(false);
   const [fallbackMode, setFallbackMode] = useState<"CASH" | "CUSTOMER_CREDIT">("CASH");
   const [cashBucket, setCashBucket] = useState<"TREASURY" | "DRAWER">("TREASURY");
+  const [shiftId, setShiftId] = useState("");
   const [reason, setReason] = useState("");
+  const openShiftsQ = trpc.shifts.list.useQuery(
+    { branchId, status: "OPEN", limit: 20 },
+    { enabled: open && fallbackMode === "CASH" && cashBucket === "DRAWER" },
+  );
+  const openShifts = openShiftsQ.data?.rows ?? [];
+  const effectiveShiftId =
+    shiftId || (openShifts.length === 1 ? String(openShifts[0].id) : "");
+  const missingDrawerShift =
+    fallbackMode === "CASH" && cashBucket === "DRAWER" && !effectiveShiftId;
   const mut = trpc.delivery.fulfillment.aftercare.rightsFallbackRefund.useMutation({
     onSuccess: async () => {
       notify.ok("تم تحويل الرد المرفوض بنجاح وإغلاق الإيصال المعلق");
       setOpen(false);
       setReason("");
+      setShiftId("");
       await onSuccess();
     },
     onError: (e) => notify.err(e),
@@ -78,11 +89,39 @@ export function AftercareFallbackRefundButton({
                 <AppSelect
                   id={`ac-fb-bucket-${receiptId}`}
                   value={cashBucket}
-                  onValueChange={(v) => setCashBucket(v as "TREASURY" | "DRAWER")}
+                  onValueChange={(v) => {
+                    setCashBucket(v as "TREASURY" | "DRAWER");
+                    setShiftId("");
+                  }}
                 >
                   <option value="TREASURY">الخزينة الإدارية</option>
                   <option value="DRAWER">درج الوردية المفتوحة</option>
                 </AppSelect>
+              </div>
+            )}
+            {fallbackMode === "CASH" && cashBucket === "DRAWER" && (
+              <div className="space-y-1">
+                <Label htmlFor={`ac-fb-shift-${receiptId}`}>الوردية المفتوحة للصرف</Label>
+                {openShiftsQ.isLoading ? (
+                  <p className="text-xs text-muted-foreground">جارٍ جلب الورديات المفتوحة…</p>
+                ) : openShifts.length === 0 ? (
+                  <p className="text-xs font-medium text-destructive">
+                    لا توجد وردية مفتوحة حالياً — افتح وردية أو اختر «الخزينة الإدارية».
+                  </p>
+                ) : (
+                  <AppSelect
+                    id={`ac-fb-shift-${receiptId}`}
+                    value={effectiveShiftId}
+                    onValueChange={setShiftId}
+                  >
+                    {openShifts.length > 1 && <option value="">اختر وردية مفتوحة…</option>}
+                    {openShifts.map((s) => (
+                      <option key={s.id} value={String(s.id)}>
+                        وردية #{s.id}{s.userName ? ` — ${s.userName}` : ""}
+                      </option>
+                    ))}
+                  </AppSelect>
+                )}
               </div>
             )}
             <div className="space-y-1">
@@ -102,7 +141,7 @@ export function AftercareFallbackRefundButton({
             </Button>
             <Button
               type="button"
-              disabled={mut.isPending || reason.trim().length < 5}
+              disabled={mut.isPending || reason.trim().length < 5 || missingDrawerShift}
               onClick={() =>
                 mut.mutate({
                   receiptId,
@@ -110,6 +149,10 @@ export function AftercareFallbackRefundButton({
                   reason: reason.trim(),
                   fallbackMode,
                   cashBucket: fallbackMode === "CASH" ? cashBucket : null,
+                  shiftId:
+                    fallbackMode === "CASH" && cashBucket === "DRAWER" && effectiveShiftId
+                      ? Number(effectiveShiftId)
+                      : null,
                   clientRequestId: crypto.randomUUID(),
                 })
               }

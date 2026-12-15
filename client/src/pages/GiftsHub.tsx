@@ -597,7 +597,7 @@ export default function GiftsHub() {
                           kind: "reverse",
                           label: "عكس الهدية",
                           icon: RotateCcw,
-                          hidden: !digitalAccess.can("gifts.reverseGift") || r.status !== "DELIVERED" || !canApprove,
+                          hidden: !digitalAccess.can("gifts.reverseGift", elevated) || r.status !== "DELIVERED",
                           gate: digitalAccess.canonical ? undefined : { roles: ["manager"], module: "gifts", level: "FULL" },
                           onSelect: () => setReversingGift({ id: Number(r.id), giftNumber: String(r.giftNumber), direction: r.direction as "OUT" | "IN" }),
                         },
