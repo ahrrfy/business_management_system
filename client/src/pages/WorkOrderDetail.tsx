@@ -773,18 +773,19 @@ export default function WorkOrderDetail() {
               })()}
               {showCost && <SummaryRow label="كلفة المواد" value={data.materialsCost} />}
               {showCost && <SummaryRow label="كلفة العمالة" value={data.laborCost} />}
-              {data.status !== "CANCELLED" && (canSetMaterials || canRequestCommercialControl) && (
-                <div className="flex flex-wrap gap-1.5 border-t pt-2">
-                  {data.invoiceId == null && data.status !== "DELIVERED" && (
+              {data.status !== "CANCELLED" &&
+                data.status !== "DELIVERED" &&
+                data.invoiceId == null &&
+                (canSetMaterials || canRequestCommercialControl) && (
+                  <div className="flex flex-wrap gap-1.5 border-t pt-2">
                     <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setDepositModalOpen(true)}>
                       إضافة / رد عربون
                     </Button>
-                  )}
-                  <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setExtraChargeOpen(true)}>
-                    + أجر إضافي
-                  </Button>
-                </div>
-              )}
+                    <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setExtraChargeOpen(true)}>
+                      + أجر إضافي
+                    </Button>
+                  </div>
+                )}
             </div>
           </div>
 

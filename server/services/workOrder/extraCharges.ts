@@ -50,17 +50,23 @@ export async function addWorkOrderExtraChargeInTx(
 
   const wo = await loadWorkOrder(tx, input.workOrderId);
   assertWorkOrderBranch(wo, actor);
-  if (wo.status === "CANCELLED") {
+  if (wo.status === "CANCELLED" || wo.status === "DELIVERED" || wo.invoiceId != null) {
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
       message: appErrorMessage({
-        what: "لا يمكن إضافة أجر إضافي على أمر ملغى",
-        why: "الأمر مغلق بالإلغاء ولا يقبل إضافة أجور جديدة",
-        doThis: "أنشئ أمر شغل جديداً إذا لزم تنفيذ الخدمة",
+        what: "لا يمكن إضافة أجر إضافي على أمر مغلق أو مُفوترة",
+        why:
+          wo.status === "CANCELLED"
+            ? "الأمر مغلق بالإلغاء ولا يقبل إضافة أجور جديدة"
+            : "تم إصدار الفاتورة أو تسليم الأمر بالفعل؛ إضافة أجر بعد الفوترة تُحدث فرقاً مع الفاتورة المغلقة",
+        doThis:
+          wo.status === "CANCELLED"
+            ? "أنشئ أمر شغل جديداً إذا لزم تنفيذ الخدمة"
+            : "استخدم عكس التسليم أولاً إن أردت تعديل الأمر قبل إعادة الفوترة",
       }),
     });
   }
-  if (wo.customerId == null && wo.invoiceId == null) {
+  if (wo.customerId == null) {
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
       message: appErrorMessage({

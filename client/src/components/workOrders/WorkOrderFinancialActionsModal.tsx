@@ -105,10 +105,17 @@ export function WorkOrderDepositDialog({
       notify.err(`إجمالي العربون الجديد يتجاوز المتبقي على سعر الطلب (${fmtAr(maxAdd.toFixed(2))} د.ع)`);
       return;
     }
+    if (cD.gt(0) && openReceptionShifts.length > 1 && refundShiftId == null) {
+      notify.err("اختر وردية الاستقبال التي سيُودَع فيها المبلغ النقدي");
+      return;
+    }
+    const resolvedShiftId = cD.gt(0)
+      ? (openReceptionShifts.length === 1 ? openReceptionShifts[0]!.id : refundShiftId)
+      : (openReceptionShifts.length === 1 ? openReceptionShifts[0]!.id : null);
     addMut.mutate({
       workOrderId,
       expectedVersion: version,
-      shiftId: openReceptionShifts.length === 1 ? openReceptionShifts[0]!.id : refundShiftId,
+      shiftId: resolvedShiftId,
       payments,
       reason: reason.trim() || undefined,
       clientRequestId: newClientRequestId(),
@@ -197,6 +204,24 @@ export function WorkOrderDepositDialog({
                 <MoneyInput value={cardAmount} onChange={setCardAmount} ariaLabel="مبلغ بطاقة" />
               </div>
             </div>
+            {D(cashAmount || "0").gt(0) && openReceptionShifts.length > 1 && (
+              <div className="space-y-1">
+                <Label htmlFor="wo-dep-add-shift">وردية الاستقبال (للنقدي)</Label>
+                <AppSelect
+                  id="wo-dep-add-shift"
+                  value={refundShiftId != null ? String(refundShiftId) : ""}
+                  onValueChange={(v) => setRefundShiftId(v ? Number(v) : null)}
+                >
+                  <option value="">اختر الوردية...</option>
+                  {openReceptionShifts.map((s) => (
+                    <option key={s.id} value={String(s.id)}>
+                      {s.userName} — وردية #{s.id}
+                      {s.expectedCash ? ` (${fmtAr(s.expectedCash)} د.ع)` : ""}
+                    </option>
+                  ))}
+                </AppSelect>
+              </div>
+            )}
             {D(cardAmount || "0").gt(0) && (
               <div className="space-y-1">
                 <Label>رقم مرجع البطاقة</Label>
