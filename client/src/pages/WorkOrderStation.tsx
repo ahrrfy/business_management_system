@@ -286,10 +286,17 @@ function StationDetail({ id, onChanged, canOperateWorkOrders }: { id: number; on
   if (!canReadDetail) return <div className="p-4 text-muted-foreground">يتطلب عرض تفاصيل الأمر تفويض عرض أمر الشغل.</div>;
   if (detail.isLoading) return <LoadingState message="جارٍ تحميل تفاصيل أمر الشغل…" />;
   if (detail.isError) {
+    const errCode = (detail.error as { data?: { code?: string } } | null)?.data?.code;
+    const detailErrorMessage =
+      errCode === "FORBIDDEN"
+        ? "لا تملك صلاحية عرض أمر الشغل هذا (خارج فرعك أو نطاق صلاحيتك)."
+        : errCode === "NOT_FOUND"
+          ? "أمر الشغل المطلوب غير موجود أو تم أرشفته."
+          : detail.error?.message || "تعذّر تحميل تفاصيل أمر الشغل؛ لم نفترض أن الأمر غير موجود — أعد المحاولة.";
     return (
       <ErrorState
-        message="تعذّر تحميل تفاصيل أمر الشغل. لم نفترض أن الأمر غير موجود."
-        onRetry={() => { void detail.refetch(); }}
+        message={detailErrorMessage}
+        onRetry={errCode === "FORBIDDEN" || errCode === "NOT_FOUND" ? undefined : () => { void detail.refetch(); }}
       />
     );
   }

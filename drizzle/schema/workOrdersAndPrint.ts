@@ -708,6 +708,7 @@ export const workOrderControlRequests = mysqlTable(
       "MATERIAL_ADJUST",
       "CANCEL",
       "REVERSE_DELIVERY",
+      "REOPEN_STATUS",
     ]).notNull(),
     status: mysqlEnum("status", ["PENDING", "APPROVED", "REJECTED", "STALE"])
       .default("PENDING")

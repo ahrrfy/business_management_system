@@ -256,7 +256,7 @@ export async function setWorkOrderMaterialsInTx(
       const marked = markedBaseRows[0];
       if (
         baseVariantId == null ||
-        !Number.isInteger(baseBaseQuantity) ||
+        !isQuantity(baseBaseQuantity) ||
         Number(baseBaseQuantity) <= 0 ||
         markedBaseRows.length !== 1 ||
         Number(marked?.variantId ?? 0) !== baseVariantId ||

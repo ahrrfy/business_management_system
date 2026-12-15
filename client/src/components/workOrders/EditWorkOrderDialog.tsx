@@ -10,6 +10,7 @@ import { IntlPhoneInput } from "@/components/form/IntlPhoneInput";
 import { trpc } from "@/lib/trpc";
 import { notify } from "@/lib/notify";
 import { D, fmtAr, round2 } from "@/lib/money";
+import type { RefundRail } from "@shared/refundRail";
 import { canCancelWorkOrder } from "@/lib/workOrderRefundPolicy";
 import { canLifecycleOperation } from "@/lib/lifecycleOperationAccess";
 import { newClientRequestId } from "@/lib/countQueue";
@@ -37,10 +38,21 @@ const PRIORITIES: Record<string, { label: string }> = {
 };
 
 // ─────────────── تعديل تفاصيل الطلب (مديرٌ فأعلى — يقفل بعد DELIVERED/CANCELLED) ───────────────
+const CUSTOMIZATION_QUICK_CHIPS = [
+  "[المقاس] ",
+  "[الخامة] ",
+  "[اللون] ",
+  "[ملاحظة طباعة] ",
+] as const;
+
 type EditForm = {
   title: string;
   customizationText: string;
   salePrice: string;
+  laborCost: string;
+  quantity: string;
+  baseVariantId: number | null;
+  baseVariantLabel: string;
   dueDate: string;
   priority: "LOW" | "NORMAL" | "URGENT";
   customerId: number | null;
@@ -56,9 +68,22 @@ export function EditWorkOrderDialog({ workOrderId, onClose, onSaved }: { workOrd
     { workOrderId: workOrderId ?? 0 },
     { enabled: workOrderId != null },
   );
+  const utils = trpc.useUtils();
   const me = trpc.auth.me.useQuery();
   const [form, setForm] = useState<EditForm | null>(null);
   const [reason, setReason] = useState("");
+  const [baseSearch, setBaseSearch] = useState("");
+  const [refundExcessEnabled, setRefundExcessEnabled] = useState(false);
+  const [excessRail, setExcessRail] = useState<RefundRail>("DRAWER");
+  const [excessShiftId, setExcessShiftId] = useState<number | null>(null);
+  const [excessReference, setExcessReference] = useState("");
+  const [returnBaseInput, setReturnBaseInput] = useState("");
+  const [wasteBaseInput, setWasteBaseInput] = useState("0");
+  const searchBranchId = detail.data?.branchId;
+  const baseSearchQuery = trpc.workOrders.searchMaterials.useQuery(
+    { query: baseSearch.trim(), branchId: searchBranchId ?? -1 },
+    { enabled: workOrderId != null && searchBranchId != null && searchBranchId > 0 && baseSearch.trim().length >= 2 },
+  );
   const [baseline, setBaseline] = useState<typeof detail.data>(undefined);
   const [baselineDirect, setBaselineDirect] = useState(false);
   const [reloadGeneration, setReloadGeneration] = useState<number | null>(null);
@@ -89,13 +114,29 @@ export function EditWorkOrderDialog({ workOrderId, onClose, onSaved }: { workOrd
     setBaselineDirect(snapshot.direct);
     setReloadGeneration(null);
     setReason("");
+    setBaseSearch("");
+    setRefundExcessEnabled(false);
+    setExcessRail("DRAWER");
+    setExcessShiftId(null);
+    setExcessReference("");
+    setReturnBaseInput("");
+    setWasteBaseInput("0");
     requestKeyRef.current = null;
+    const baseMat = (d?.materials ?? []).find((m) => (m as { isBaseMaterial?: boolean }).isBaseMaterial);
     setForm(
       d
         ? {
             title: d.title,
             customizationText: d.customizationText ?? "",
             salePrice: d.salePrice,
+            laborCost: String((d as { laborCost?: string | null }).laborCost ?? "0"),
+            quantity: String(d.quantity ?? 1),
+            baseVariantId: (d as { baseVariantId?: number | null }).baseVariantId ?? null,
+            baseVariantLabel: baseMat
+              ? `${baseMat.productName ?? ""}${baseMat.variantName ? ` — ${baseMat.variantName}` : ""}`.trim()
+              : (d as { baseVariantId?: number | null }).baseVariantId != null
+                ? `صنف #${(d as { baseVariantId?: number | null }).baseVariantId}`
+                : "",
             dueDate: editorDate(d.dueDate),
             priority: (d.priority as EditForm["priority"]) ?? "NORMAL",
             customerId: d.customerId ?? null,
@@ -132,15 +173,22 @@ export function EditWorkOrderDialog({ workOrderId, onClose, onSaved }: { workOrd
   }, [workOrderId, detail.data, detail.error, detail.isLoading, detail.isFetching, preflight.data, preflight.error, preflight.isLoading, preflight.isFetching]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const update = trpc.workOrders.update.useMutation({
-    onSuccess: () => { notify.ok("حُفظ التعديل"); onSaved(); },
+    onSuccess: () => {
+      notify.ok("حُفظ التعديل");
+      if (workOrderId != null) void utils.workOrders.eventTimeline.invalidate({ workOrderId });
+      onSaved();
+    },
     onError: (e) => notify.err(e),
   });
   const requestControl = trpc.workOrders.requestControl.useMutation({
     onSuccess: (result) => {
-      notify.ok(result.replayed
-        ? "أُعيد تحميل طلب التعديل السابق — ما زال بانتظار مراجع مستقل."
-        : "أُرسل طلب التعديل بلا تغيير فوري؛ ينتظر اعتماد مدير مستقل.");
+      notify.ok(result.status === "APPROVED"
+        ? "تم اعتماد التعديل وتطبيقه فوراً."
+        : result.replayed
+          ? "أُعيد تحميل طلب التعديل السابق — ما زال بانتظار مراجع مستقل."
+          : "أُرسل طلب التعديل بلا تغيير فوري؛ ينتظر اعتماد مدير مستقل.");
       requestKeyRef.current = null;
+      if (workOrderId != null) void utils.workOrders.eventTimeline.invalidate({ workOrderId });
       onSaved();
     },
     onError: (e) => notify.err(e),
@@ -157,6 +205,23 @@ export function EditWorkOrderDialog({ workOrderId, onClose, onSaved }: { workOrd
   const invoiced = !!d && (d as { invoiceId?: number | null }).invoiceId != null;
   const locked = !!d && (d.status === "DELIVERED" || d.status === "CANCELLED" || invoiced);
   const deposit = D(d?.deposit ?? 0);
+  const laborCostRedacted = !!d && (d as { laborCost?: string | null }).laborCost == null;
+  const baselineLaborCost = laborCostRedacted
+    ? null
+    : round2(D((d as { laborCost?: string | null } | undefined)?.laborCost ?? 0)).toFixed(2);
+  const canEditLaborCost =
+    !laborCostRedacted &&
+    (me.data?.role === "admin" || me.data?.role === "manager" || Boolean((me.data as { isOwner?: boolean } | null)?.isOwner));
+  const isConsumed = d?.status === "IN_PROGRESS" || d?.status === "READY";
+  const prevBaseVariantId = (d as { baseVariantId?: number | null } | undefined)?.baseVariantId ?? null;
+  const prevQty = Number(d?.quantity ?? 1);
+  const nextQtyNum = Number(form?.quantity ?? prevQty);
+  const priceBelowDeposit = !!form && D(form.salePrice || "0").gt(0) && D(form.salePrice || "0").lt(deposit);
+  const excessAmountD = priceBelowDeposit && form ? round2(deposit.minus(D(form.salePrice))) : D(0);
+  const consumedBaseReducedOrSwapped =
+    Boolean(isConsumed && prevBaseVariantId != null && form) &&
+    (form!.baseVariantId !== prevBaseVariantId || nextQtyNum < prevQty);
+  const openShifts = preflight.data?.openReceptionShifts ?? [];
   const canDirect =
     hasDirectAuthority &&
     baselineDirect;
@@ -168,13 +233,56 @@ export function EditWorkOrderDialog({ workOrderId, onClose, onSaved }: { workOrd
     if (!title) { notify.err("عنوان الطلب مطلوب"); return; }
     const priceD = D(form.salePrice);
     if (priceD.lte(0)) { notify.err("السعر يجب أن يكون أكبر من صفر"); return; }
-    if (priceD.lt(deposit)) { notify.err(`السعر أقلّ من العربون المقبوض سلفاً (${fmtAr(deposit.toFixed(2))} د.ع)`); return; }
+    if (priceD.lt(deposit) && !refundExcessEnabled) {
+      notify.err(`السعر أقلّ من العربون المقبوض (${fmtAr(deposit.toFixed(2))} د.ع) — فعّل خيار «رد فرق العربون فوراً»`);
+      return;
+    }
+    if (priceD.lt(deposit) && refundExcessEnabled) {
+      if (excessRail === "DRAWER" && excessShiftId == null && openShifts.length !== 1) {
+        notify.err("اختر وردية الاستقبال لرد فرق العربون نقداً");
+        return;
+      }
+      if (excessRail === "CARD" && excessReference.trim().length < 3) {
+        notify.err("أدخل مرجع البطاقة لرد فرق العربون إلكترونياً");
+        return;
+      }
+    }
+    const qtyInt = Number(form.quantity);
+    if (!Number.isInteger(qtyInt) || qtyInt <= 0) {
+      notify.err("الكمية يجب أن تكون عدداً صحيحاً موجباً (1 فأكثر)");
+      return;
+    }
     const normalizedReason = reason.trim();
     if (normalizedReason.length < 3) { notify.err("سبب التعديل مطلوب من 3 محارف على الأقل"); return; }
     const payload = {
       title,
       customizationText: form.customizationText.trim() || null,
       salePrice: round2(priceD).toFixed(2),
+      ...(canEditLaborCost && round2(D(form.laborCost || "0")).toFixed(2) !== baselineLaborCost
+        ? { laborCost: round2(D(form.laborCost || "0")).toFixed(2) }
+        : {}),
+      ...(qtyInt !== prevQty ? { quantity: qtyInt } : {}),
+      ...(form.baseVariantId !== prevBaseVariantId ? { baseVariantId: form.baseVariantId, baseProductUnitId: null } : {}),
+      ...(consumedBaseReducedOrSwapped && returnBaseInput.trim() !== ""
+        ? {
+            oldBaseDisposition: {
+              returnBase: Number(returnBaseInput || 0),
+              wasteBase: Number(wasteBaseInput || 0),
+            },
+          }
+        : {}),
+      ...(priceD.lt(deposit) && refundExcessEnabled
+        ? {
+            refundExcessDeposit: {
+              refundRail: excessRail,
+              refundShiftId:
+                excessRail === "DRAWER"
+                  ? (excessShiftId ?? (openShifts.length === 1 ? openShifts[0]!.id : null))
+                  : null,
+              refundReference: excessRail === "CARD" ? excessReference.trim() : null,
+            },
+          }
+        : {}),
       dueDate: form.dueDate || null,
       priority: form.priority,
       customerId: form.customerId,
@@ -214,8 +322,8 @@ export function EditWorkOrderDialog({ workOrderId, onClose, onSaved }: { workOrd
                 ? "صدرت فاتورة لهذا الطلب — يعالج التعديل بتصحيح او مرتجع الفاتورة."
                 : "هذا الطلب مسلم او ملغى — لا يمكن تعديله بعد الان."
               : canDirect
-                ? "يسري التعديل فوراً لأن الأمر لم يبدأ ولم يُقبض عليه شيء. الكمية والمواد لا تُعدَّلان من هنا."
-                : "سيُرسل التعديل بلا أثر فوري إلى مراجع مستقل لأن الأمر بدأ أو قُبض عليه مبلغ."}
+                ? "يسري التعديل فوراً على البيانات والكمية والصنف الأساس لأن الأمر لم يبدأ ولم يُقبض عليه شيء."
+                : "سيُرسل التعديل التجاري الكامل إلى الاعتماد الرقابي مع معالجة المخزون وفرق العربون ذرياً."}
           </DialogDescription>
         </DialogHeader>
         {stale && <div role="alert" className="rounded-md border p-3 text-sm">
@@ -248,20 +356,155 @@ export function EditWorkOrderDialog({ workOrderId, onClose, onSaved }: { workOrd
                 <input className={dlgInput} value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
               </div>
               <div className="space-y-1">
-                <Label>التخصيص/الملاحظات</Label>
+                <div className="flex items-center justify-between gap-2">
+                  <Label>التخصيص/الملاحظات</Label>
+                  <div className="flex flex-wrap gap-1">
+                    {CUSTOMIZATION_QUICK_CHIPS.map((chip) => (
+                      <button
+                        key={chip}
+                        type="button"
+                        onClick={() =>
+                          setForm({
+                            ...form,
+                            customizationText: form.customizationText
+                              ? `${form.customizationText}\n${chip}`
+                              : chip,
+                          })
+                        }
+                        className="rounded-full border bg-muted/40 px-2 py-0.5 text-[11px] hover:bg-muted"
+                      >
+                        + {chip.replace(/[[\]]/g, "").trim()}
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 <Textarea value={form.customizationText} onChange={(e) => setForm({ ...form, customizationText: e.target.value })} rows={3} />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
+                  <Label>الكمية</Label>
+                  <Input
+                    type="number"
+                    min={1}
+                    step={1}
+                    className={dlgInput}
+                    value={form.quantity}
+                    onChange={(e) => setForm({ ...form, quantity: e.target.value })}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label>الصنف الأساس</Label>
+                  <div className="flex gap-1">
+                    <Input
+                      className={dlgInput}
+                      value={baseSearch}
+                      onChange={(e) => setBaseSearch(e.target.value)}
+                      placeholder={form.baseVariantLabel || "ابحث لتغيير الصنف الأساس..."}
+                    />
+                    {form.baseVariantId != null && (
+                      <button
+                        type="button"
+                        className="wob-btn wob-btn-ghost shrink-0 text-xs"
+                        onClick={() => setForm({ ...form, baseVariantId: null, baseVariantLabel: "" })}
+                      >
+                        خدمة
+                      </button>
+                    )}
+                  </div>
+                  {baseSearch.trim().length >= 2 && (baseSearchQuery.data?.length ?? 0) > 0 && (
+                    <div className="max-h-28 overflow-y-auto rounded-md border bg-popover p-1 text-xs">
+                      {baseSearchQuery.data!.slice(0, 6).map((item) => (
+                        <button
+                          key={item.variantId}
+                          type="button"
+                          onClick={() => {
+                            setForm({
+                              ...form,
+                              baseVariantId: Number(item.variantId),
+                              baseVariantLabel: `${item.productName}${item.variantName ? ` — ${item.variantName}` : ""}`,
+                            });
+                            setBaseSearch("");
+                          }}
+                          className="block w-full rounded px-2 py-1 text-start hover:bg-muted"
+                        >
+                          {item.productName} {item.variantName ? `— ${item.variantName}` : ""}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+              {consumedBaseReducedOrSwapped && (
+                <div className="grid grid-cols-2 gap-2 rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] p-2.5 text-xs">
+                  <div className="col-span-2 font-semibold text-[var(--sem-warn)]">
+                    مصير الصنف الأساس المستهلك سابقاً (اختياري — الافتراضي 100% عائد للمخزون سليم)
+                  </div>
+                  <div className="space-y-1">
+                    <Label>سليم عائد للمخزون</Label>
+                    <Input type="number" min={0} step="any" value={returnBaseInput} onChange={(e) => setReturnBaseInput(e.target.value)} placeholder="الكمية السليمة" />
+                  </div>
+                  <div className="space-y-1">
+                    <Label>تالف / هدر</Label>
+                    <Input type="number" min={0} step="any" value={wasteBaseInput} onChange={(e) => setWasteBaseInput(e.target.value)} placeholder="0" />
+                  </div>
+                </div>
+              )}
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
                   <Label>سعر البيع</Label>
                   <MoneyInput value={form.salePrice} onChange={(v) => setForm({ ...form, salePrice: v })} className={dlgInput} />
-                  {deposit.gt(0) && <p className="text-xs text-muted-foreground">لا يقلّ عن العربون المقبوض: {fmtAr(deposit.toFixed(2))} د.ع</p>}
+                  {deposit.gt(0) && <p className="text-xs text-muted-foreground">العربون المقبوض: {fmtAr(deposit.toFixed(2))} د.ع</p>}
                 </div>
+                {canEditLaborCost ? (
+                  <div className="space-y-1">
+                    <Label>تكلفة العمالة (إداري)</Label>
+                    <MoneyInput value={form.laborCost} onChange={(v) => setForm({ ...form, laborCost: v })} className={dlgInput} />
+                  </div>
+                ) : (
+                  <div className="space-y-1">
+                    <Label>موعد الاستحقاق</Label>
+                    <Input type="date" className={dlgInput} value={form.dueDate} onChange={(e) => setForm({ ...form, dueDate: e.target.value })} />
+                  </div>
+                )}
+              </div>
+              {canEditLaborCost && (
                 <div className="space-y-1">
                   <Label>موعد الاستحقاق</Label>
                   <Input type="date" className={dlgInput} value={form.dueDate} onChange={(e) => setForm({ ...form, dueDate: e.target.value })} />
                 </div>
-              </div>
+              )}
+              {priceBelowDeposit && (
+                <div className="space-y-2 rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] p-3 text-xs">
+                  <label className="flex items-center gap-2 font-bold text-[var(--sem-warn)]">
+                    <input
+                      type="checkbox"
+                      checked={refundExcessEnabled}
+                      onChange={(e) => setRefundExcessEnabled(e.target.checked)}
+                    />
+                    رد فرق العربون فوراً ({fmtAr(excessAmountD.toFixed(2))} د.ع) مع تخفيض السعر
+                  </label>
+                  {refundExcessEnabled && (
+                    <div className="grid grid-cols-2 gap-2">
+                      <AppSelect value={excessRail} onValueChange={(v) => setExcessRail(v as RefundRail)}>
+                        <option value="DRAWER">درج الاستقبال</option>
+                        <option value="TREASURY">الخزينة الإدارية</option>
+                        <option value="CARD">بطاقة إلكترونية</option>
+                      </AppSelect>
+                      {excessRail === "DRAWER" && openShifts.length > 1 && (
+                        <AppSelect value={excessShiftId != null ? String(excessShiftId) : ""} onValueChange={(v) => setExcessShiftId(v ? Number(v) : null)}>
+                          <option value="">اختر الوردية...</option>
+                          {openShifts.map((sh) => (
+                            <option key={sh.id} value={String(sh.id)}>{sh.userName} (#{sh.id})</option>
+                          ))}
+                        </AppSelect>
+                      )}
+                      {excessRail === "CARD" && (
+                        <Input value={excessReference} onChange={(e) => setExcessReference(e.target.value)} placeholder="مرجع البطاقة" />
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <Label htmlFor="wo-edit-priority">الأولوية</Label>

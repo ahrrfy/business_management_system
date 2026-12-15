@@ -290,12 +290,13 @@ export async function refundWorkOrderDeliveryFeeHeld(
     description: `${opts.reason} — طلب #${opts.workOrderId}`,
     createdBy: opts.actor.userId,
   });
+  const refundReceiptId = extractInsertId(feeOut);
   const creditRole = targetBucket === "TREASURY" ? "TREASURY_CASH" : "CASH";
   await postEntry(tx, {
     entryType: "DELIVERY_FEE_HELD",
-    dedupeKey: `DELIVERY_FEE_HELD_REFUND:WO:${opts.workOrderId}`,
+    dedupeKey: `DELIVERY_FEE_HELD_REFUND:WO:${opts.workOrderId}:R:${refundReceiptId}`,
     branchId: opts.branchId,
-    receiptId: extractInsertId(feeOut),
+    receiptId: refundReceiptId,
     amount: feeHeldNet.neg(),
     notes: `${opts.reason} — طلب #${opts.workOrderId}`,
     postingSourceComponents: {

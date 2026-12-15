@@ -25,6 +25,7 @@ import {
 } from "@/components/reception/ManagerApprovalDialog";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { fmt } from "@/lib/money";
+import { newClientRequestId } from "@/lib/countQueue";
 import { notify } from "@/lib/notify";
 import { trpc } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
@@ -33,21 +34,28 @@ import { cn } from "@/lib/utils";
  *  RouterOutputs["workOrders"]["detail"] بلا تحويل. */
 export interface ReclassifyOrder {
   id: number;
+  version?: number | null;
   orderNumber: string;
   title: string;
   hasDelivery?: boolean | null;
   deliveryAddress?: string | null;
   deliveryPhone?: string | null;
   deliveryCost?: string | null;
+  deliveryFeeCollection?: "COURIER" | "COUNTER" | "SHOP" | null;
+  paymentMode?: "PREPAID" | "COD" | "CREDIT" | null;
   customerPhone?: string | null;
 }
 
 export interface ReclassifyPayload {
+  expectedVersion?: number;
+  clientRequestId?: string;
   hasDelivery: boolean;
   deliveryAddress?: string | null;
   deliveryPhone?: string | null;
   deliveryRegionId?: number | null;
   deliveryCost?: string | null;
+  deliveryFeeCollection?: "COURIER" | "COUNTER" | "SHOP" | null;
+  paymentMode?: "PREPAID" | "COD" | "CREDIT" | null;
   confirmFeeRefund?: boolean;
   refundShiftId?: number | null;
   managerApproval?: ManagerApprovalInput;
@@ -68,6 +76,8 @@ export function ReclassifyDeliveryDialog({
   const [address, setAddress] = useState("");
   const [phone, setPhone] = useState("");
   const [cost, setCost] = useState("0");
+  const [feeCollection, setFeeCollection] = useState<"COURIER" | "COUNTER" | "SHOP">("COURIER");
+  const [paymentMode, setPaymentMode] = useState<"PREPAID" | "COD" | "CREDIT">("PREPAID");
   const [confirmRefund, setConfirmRefund] = useState(false);
   const [refundShiftId, setRefundShiftId] = useState<number | null>(null);
   const [showManagerApproval, setShowManagerApproval] = useState(false);
@@ -86,6 +96,8 @@ export function ReclassifyDeliveryDialog({
       setAddress(order.deliveryAddress ?? "");
       setPhone(order.deliveryPhone ?? order.customerPhone ?? "");
       setCost(order.deliveryCost ?? "0");
+      setFeeCollection(order.deliveryFeeCollection ?? "COURIER");
+      setPaymentMode(order.paymentMode ?? (order.hasDelivery ? "COD" : "PREPAID"));
       setConfirmRefund(false);
       setRefundShiftId(null);
       setShowManagerApproval(false);
@@ -104,11 +116,15 @@ export function ReclassifyDeliveryDialog({
     hasDelivery !== originalHasDelivery || (hasDelivery && cost !== originalCost);
 
   const buildPayload = (approval?: ManagerApprovalInput): ReclassifyPayload => ({
+    ...(order.version ? { expectedVersion: Number(order.version) } : {}),
+    clientRequestId: newClientRequestId(),
     hasDelivery,
     deliveryAddress: hasDelivery ? address.trim() : null,
     deliveryPhone: hasDelivery ? (phone.trim() || null) : null,
     deliveryRegionId: hasDelivery ? undefined : null,
     deliveryCost: hasDelivery ? cost || "0" : "0",
+    deliveryFeeCollection: hasDelivery ? feeCollection : "COURIER",
+    paymentMode: hasDelivery ? paymentMode : (paymentMode === "COD" ? "PREPAID" : paymentMode),
     confirmFeeRefund: mustRefundFee ? true : undefined,
     refundShiftId:
       mustRefundFee && heldCashNet > 0
@@ -198,6 +214,32 @@ export function ReclassifyDeliveryDialog({
               <div className="space-y-1">
                 <Label>أجرة التوصيل التقديرية</Label>
                 <MoneyInput value={cost} onChange={setCost} ariaLabel="أجرة التوصيل" />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <Label htmlFor="reclassify-fee-collection">مَن يتحمّل / يقبض الأجرة؟</Label>
+                <AppSelect
+                  id="reclassify-fee-collection"
+                  value={feeCollection}
+                  onValueChange={(v) => setFeeCollection(v as "COURIER" | "COUNTER" | "SHOP")}
+                >
+                  <option value="COURIER">يدفعها الزبون للمندوب</option>
+                  <option value="COUNTER">مقبوضة مسبقاً عند الاستقبال</option>
+                  <option value="SHOP">توصيل مجاني (على المكتبة)</option>
+                </AppSelect>
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="reclassify-payment-mode">نمط سداد الطلب</Label>
+                <AppSelect
+                  id="reclassify-payment-mode"
+                  value={paymentMode}
+                  onValueChange={(v) => setPaymentMode(v as "PREPAID" | "COD" | "CREDIT")}
+                >
+                  <option value="COD">دفع عند الاستلام (COD)</option>
+                  <option value="PREPAID">مدفوع مسبقاً</option>
+                  <option value="CREDIT">آجل على حساب العميل</option>
+                </AppSelect>
               </div>
             </div>
           </div>
