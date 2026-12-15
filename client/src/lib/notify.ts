@@ -106,7 +106,10 @@ export const notify = {
     return toast.promise(promise, {
       loading: msgs.loading,
       success: msgs.success,
-      error: (e) => (typeof msgs.error === "function" ? msgs.error(e) : msgs.error ?? errMsg(e)),
+      error: (e) => {
+        markErrorNotified(e);
+        return typeof msgs.error === "function" ? msgs.error(e) : msgs.error ?? errMsg(e);
+      },
     });
   },
 };

@@ -9,7 +9,7 @@ import { deliveryFeeTenderForGoods } from "@/components/pos/feeTenderUi";
 import { newClientRequestId } from "@/lib/countQueue";
 import { confirm } from "@/lib/confirm";
 import { fmtDate, fmtDateTime, fmtTime } from "@/lib/date";
-import { notify, errMsg, notifyPrintFailure } from "@/lib/notify";
+import { notify, errMsg, markErrorNotified, notifyPrintFailure } from "@/lib/notify";
 import { D, round2 } from "@/lib/money";
 import { usePOSShiftOpening } from "@/hooks/usePOSShiftOpening";
 import { reservePrintWindow, releaseReservedPrintWindow } from "@/lib/printing/brand";
@@ -822,6 +822,7 @@ export default function POS() {
       setTabs((prev) => applyPosCouponPreviewToTabs(prev, snapshot, liveMeta(), result));
       notify.ok(`تم تطبيق الكوبون — ${result.programName}`);
     } catch (error) {
+      markErrorNotified(error);
       if (isPosCouponPreviewFresh(snapshot, { latestRequestSeq: couponReqSeqRef.current, cartRevision: cartRevisionRef.current, activeTabId: couponLiveRef.current.activeId, branchId: couponLiveRef.current.branchId, effectiveTier: couponLiveRef.current.effectiveTier, cartHasDigital: cartHasDigitalRef.current, tab: couponLiveRef.current.activeTab })) notify.err(error);
     }
   }

@@ -242,12 +242,13 @@ queryClient.getMutationCache().subscribe((event) => {
     if (isTransientNetworkError(err)) {
       recordNetworkFailure();
     }
-    // ننتظر microtask واحد كي يعمل onError المحلّي (أو catch حول mutateAsync) أولاً ويوسم الخطأ في WeakSet
-    queueMicrotask(() => {
+    // نؤجّل الفحص إلى macrotask (setTimeout 0) كي تستقرّ كلّ سلاسل microtask بما فيها
+    // كتل catch حول await mutateAsync() ومعالجات onError المحليّة وتوسم الخطأ في WeakSet.
+    setTimeout(() => {
       if (!wasErrorNotified(err)) {
         notify.err(err);
       }
-    });
+    }, 0);
   }
 });
 
