@@ -58,6 +58,7 @@ export {
   isFencedParkedError,
   listOutboxItems,
   markOutboxItemSent,
+  replayDelegatedQueuedItem,
   readOutboxSummary,
   readShiftOutboxSummary,
   reissueParkedSaleItem,

@@ -20,6 +20,7 @@ import { exportRows } from "@/lib/export";
 import { printPendingExchangeDepositsDoc } from "@/lib/printing/printExchangeStatement";
 import { releaseReservedPrintWindow, reservePrintWindow } from "@/lib/printing/brand";
 import { fmtDateTime } from "@/lib/date";
+import { RejectPendingExchangeDepositButton } from "@/components/treasury/RejectPendingExchangeDepositButton";
 
 
 type Action = "deposit" | "withdraw" | "buyUsd";
@@ -398,15 +399,28 @@ export default function ExchangeOperations() {
                   <span className="text-muted-foreground text-xs">سعر مرجعي <span dir="ltr">{fmtAr(p.exchangeRate)}</span></span>
                   {p.notes && <span className="text-muted-foreground text-xs">{p.notes}</span>}
                 </div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => approveDep.mutate({ txnId: Number(p.id) })}
-                  disabled={approveDep.isPending || !canApproveDeposit}
-                  className="gap-1.5"
-                >
-                  <Check className="h-3.5 w-3.5" aria-hidden />اعتماد
-                </Button>
+                <div className="flex items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => approveDep.mutate({ txnId: Number(p.id) })}
+                    disabled={approveDep.isPending || !canApproveDeposit}
+                    className="gap-1.5"
+                  >
+                    <Check className="h-3.5 w-3.5" aria-hidden />اعتماد
+                  </Button>
+                  {canApproveDeposit && (
+                    <RejectPendingExchangeDepositButton
+                      txnId={Number(p.id)}
+                      txnNumber={String(p.txnNumber)}
+                      disabled={approveDep.isPending}
+                      onSuccess={() => {
+                        void utils.exchange.pendingDeposits.invalidate();
+                        void utils.exchange.list.invalidate();
+                      }}
+                    />
+                  )}
+                </div>
               </div>
             ))}
           </div>

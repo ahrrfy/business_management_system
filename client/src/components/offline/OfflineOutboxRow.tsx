@@ -7,8 +7,10 @@ import {
   markOutboxItemSent,
   reissueParkedSaleItem,
   removeResolvedOutboxItem,
+  replayDelegatedQueuedItem,
   replayParkedWithApproval,
   requeueParkedItem,
+  type ReplayApiMap,
 } from "@/lib/offline/outbox";
 import { offlineOutboxStatusLabel } from "@shared/offlineOutboxTerms";
 import { fmt } from "@/lib/money";
@@ -21,8 +23,10 @@ import type {
 
 export function OfflineOutboxRow({
   item,
+  currentUserId,
   offline,
   elevated = false,
+  directApi,
   pending,
   error,
   run,
@@ -33,8 +37,10 @@ export function OfflineOutboxRow({
   refresh,
 }: {
   item: OfflineOutboxItem;
+  currentUserId?: number | null;
   offline: boolean;
   elevated?: boolean;
+  directApi?: ReplayApiMap;
   pending: boolean;
   error: string | null;
   run: (task: () => Promise<void>) => Promise<void>;
@@ -51,6 +57,14 @@ export function OfflineOutboxRow({
   const [dismissReason, setDismissReason] = useState("");
   const [probedFenced, setProbedFenced] = useState(false);
   const isFenced = probedFenced || isFencedParkedError(error ?? item.lastError);
+  const isOtherUserQueued =
+    (item.status === "QUEUED" || item.status === "SENDING") &&
+    item.capturedByUserId != null &&
+    currentUserId != null &&
+    item.capturedByUserId !== currentUserId;
+  const isDeactivatedItemError =
+    (error ?? item.lastError ?? "").includes("معطل") ||
+    (error ?? item.lastError ?? "").includes("معطّل");
   const canReissueSale =
     isFenced &&
     (item.kind ?? "SALE") === "SALE" &&
@@ -201,10 +215,43 @@ export function OfflineOutboxRow({
           {error}
         </p>
       ) : null}
+      {isOtherUserQueued ? (
+        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5 rounded border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-2 py-1 text-[11px] text-[var(--sem-warn)]">
+          <span>التقطت بواسطة مستخدم آخر (#{item.capturedByUserId})</span>
+          {elevated && directApi ? (
+            <button
+              type="button"
+              disabled={pending || offline}
+              onClick={() =>
+                void run(async () => {
+                  onStatusNotice?.(null);
+                  const res = await replayDelegatedQueuedItem(
+                    item.clientRequestId,
+                    directApi,
+                  );
+                  refresh();
+                  if (!res.ok) {
+                    throw new Error(res.error ?? "تعذر الترحيل المفوض للعملية");
+                  }
+                  onStatusNotice?.("تم الترحيل المفوض للعملية بنجاح");
+                })
+              }
+              className="rounded border border-[var(--sem-warn)] bg-background px-2 py-0.5 text-[11px] font-bold text-foreground disabled:opacity-50"
+            >
+              ترحيل مفوض (مدير)
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       {item.status === "PARKED" ? (
         <div className="mt-1 space-y-2">
           {item.lastError && !error ? (
             <p className="text-destructive">{item.lastError}</p>
+          ) : null}
+          {isDeactivatedItemError ? (
+            <p className="rounded border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-2 py-1 text-[11px] text-[var(--sem-warn)]">
+              صنف معطل — محفوظ في طابور الاسترداد الخادمي؛ يمكن للمدير ترحيله من طابور الاسترداد دون فقدان الفاتورة.
+            </p>
           ) : null}
           {(error ?? item.lastError ?? "").includes("تصنيف استخدام") ? (
             <p className="rounded border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-2 py-1 text-[11px] text-[var(--sem-warn)]">

@@ -24,6 +24,10 @@ import {
   type ComponentRightsRefundLeg,
 } from "../returnService";
 import { loadRefundCaps } from "../returns/refundCaps";
+import {
+  assertCashOutAvailable,
+  lockCashSourceForUpdate,
+} from "../cash/cashAvailability";
 import { withTx, type Actor } from "../tx";
 import { aftercarePermissionTx, lockedCase } from "./aftercare";
 import {
@@ -870,6 +874,17 @@ export async function assertComponentRightsClosedTx(
         .from(receipts)
         .where(eq(receipts.id, binding.receiptId))
         .limit(1);
+      const isFallbackCustomerCredit =
+        binding.providerReference?.startsWith("FALLBACK_CREDIT:") === true &&
+        receipt != null &&
+        receipt.invoiceId === row.invoiceId &&
+        receipt.direction === "OUT" &&
+        receipt.status === "FAILED" &&
+        receipt.internalNote?.startsWith("COMPONENT_REFUND_FAILED_TO_CREDIT:") === true;
+      if (isFallbackCustomerCredit) {
+        refundTotal = refundTotal.plus(receipt.amount);
+        continue;
+      }
       if (
         !receipt ||
         receipt.invoiceId !== row.invoiceId ||
@@ -1107,5 +1122,249 @@ export async function confirmComponentRightsRefund(
       fingerprint,
     );
     return { receiptId: receipt.id, replay: false };
+  });
+}
+
+/**
+ * A8 (PR #6): تحويل رد بطاقة مرفوض من المصرف (`COMPONENT_REFUND_PENDING`) إلى نقدي
+ * (`DRAWER` أو `TREASURY`) أو إبقائه كرصيد عميل دائن في الحساب (`CUSTOMER_CREDIT`).
+ */
+export async function failAndFallbackComponentRightsRefund(
+  input: {
+    receiptId: number;
+    reason: string;
+    fallbackMode: "CASH" | "CUSTOMER_CREDIT";
+    cashBucket?: "DRAWER" | "TREASURY" | null;
+    shiftId?: number | null;
+    clientRequestId: string;
+  },
+  actor: Actor & { role?: string; isOwner?: boolean },
+) {
+  return withTx(async (tx) => {
+    await aftercarePermissionTx(tx, actor, "rightsConfirmRefund");
+    const reason = input.reason.trim();
+    if (reason.length < 5 || !input.clientRequestId?.trim() || input.clientRequestId.length > 80) {
+      throw fulfillmentError("أدخل سبب رفض المصرف (٥ أحرف على الأقل) ومفتاح عدم تكرار صالح");
+    }
+    const [preview] = await tx
+      .select({
+        bindingId: componentRightsRefunds.id,
+        adjustmentId: componentRightsAdjustments.id,
+        invoiceId: componentRightsAdjustments.invoiceId,
+        settlementId: componentRightsAdjustments.settlementId,
+      })
+      .from(componentRightsRefunds)
+      .innerJoin(
+        componentRightsAdjustments,
+        eq(componentRightsAdjustments.id, componentRightsRefunds.adjustmentId),
+      )
+      .where(eq(componentRightsRefunds.receiptId, input.receiptId))
+      .limit(1);
+    if (!preview) {
+      throw fulfillmentError("إيصال الرد المعلّق لا يرتبط بحق مصدر أصلي", "NOT_FOUND");
+    }
+
+    const [invoice] = await tx
+      .select()
+      .from(invoices)
+      .where(eq(invoices.id, preview.invoiceId))
+      .for("update")
+      .limit(1);
+    if (!invoice) throw fulfillmentError("فاتورة المصدر غير موجودة", "NOT_FOUND");
+    assertFulfillmentBranch(actor, invoice.branchId);
+
+    const [receipt] = await tx
+      .select()
+      .from(receipts)
+      .where(eq(receipts.id, input.receiptId))
+      .for("update")
+      .limit(1);
+    if (
+      !receipt ||
+      receipt.invoiceId !== invoice.id ||
+      receipt.direction !== "OUT"
+    ) {
+      throw fulfillmentError("إيصال الرد لا يطابق الفاتورة", "CONFLICT");
+    }
+
+    const fingerprint = fulfillmentFingerprint(input);
+    const replay = await checkIdempotency(
+      tx,
+      "componentRights.refundFallback",
+      input.clientRequestId,
+      fingerprint,
+    );
+    if (replay != null) {
+      return {
+        failedReceiptId: receipt.id,
+        fallbackMode: input.fallbackMode,
+        replacementReceiptId: replay === receipt.id ? null : replay,
+        replay: true,
+      };
+    }
+
+    if (
+      receipt.status !== "PENDING" ||
+      receipt.approvalStatus !== "PENDING_APPROVAL" ||
+      !receipt.internalNote?.startsWith("COMPONENT_REFUND_PENDING:")
+    ) {
+      throw fulfillmentError(
+        "السند ليس رد حق مصدر معلقاً قابلاً للتحويل بعد رفض المصرف",
+        "CONFLICT",
+      );
+    }
+
+    await assertPeriodOpen(tx, new Date(`${todayUtcDate()}T00:00:00.000Z`));
+    const amount = money(receipt.amount);
+    const now = new Date();
+
+    if (input.fallbackMode === "CUSTOMER_CREDIT") {
+      if (invoice.customerId == null) {
+        throw fulfillmentError("لا يمكن تحويل الرد إلى رصيد عميل لأن الفاتورة بلا عميل مسجّل");
+      }
+      await tx
+        .update(receipts)
+        .set({
+          status: "FAILED",
+          approvalStatus: "REJECTED",
+          internalNote: `COMPONENT_REFUND_FAILED_TO_CREDIT:${invoice.id} | ${reason}`.slice(0, 255),
+        })
+        .where(eq(receipts.id, receipt.id));
+      await tx
+        .update(componentRightsRefunds)
+        .set({ providerReference: `FALLBACK_CREDIT:${receipt.id}` })
+        .where(eq(componentRightsRefunds.id, preview.bindingId));
+      await recordIdempotencyKey(
+        tx,
+        "componentRights.refundFallback",
+        input.clientRequestId,
+        receipt.id,
+        fingerprint,
+      );
+      return {
+        failedReceiptId: receipt.id,
+        fallbackMode: "CUSTOMER_CREDIT" as const,
+        replacementReceiptId: null,
+        replay: false,
+      };
+    }
+
+    // fallbackMode === "CASH"
+    const bucket: "DRAWER" | "TREASURY" =
+      input.cashBucket === "TREASURY" ? "TREASURY" : "DRAWER";
+    const shiftId = bucket === "DRAWER" ? (input.shiftId ?? null) : null;
+    if (bucket === "DRAWER" && shiftId == null) {
+      throw fulfillmentError("يلزم اختيار وردية مفتوحة لصرف الرد النقدي البديل من الدرج");
+    }
+    await lockCashSourceForUpdate(tx, {
+      branchId: invoice.branchId,
+      cashBucket: bucket,
+      shiftId,
+    });
+    await assertCashOutAvailable(tx, {
+      branchId: invoice.branchId,
+      cashBucket: bucket,
+      shiftId,
+      amount,
+      operation: "صرف نقدي بديل لرد بطاقة مرفوض (ما بعد البيع)",
+    });
+
+    await tx
+      .update(receipts)
+      .set({
+        status: "FAILED",
+        approvalStatus: "REJECTED",
+        internalNote: `COMPONENT_REFUND_FAILED_TO_CASH:${invoice.id}:${bucket} | ${reason}`.slice(0, 255),
+      })
+      .where(eq(receipts.id, receipt.id));
+
+    const cashInsert = await tx.insert(receipts).values({
+      branchId: invoice.branchId,
+      shiftId,
+      invoiceId: invoice.id,
+      direction: "OUT",
+      amount: toDbMoney(amount),
+      paymentMethod: "CASH",
+      cashBucket: bucket,
+      status: "COMPLETED",
+      approvalStatus: "APPROVED",
+      approvedBy: actor.userId,
+      approvedAt: now,
+      executedBy: actor.userId,
+      executedAt: now,
+      partyType: invoice.customerId != null ? "CUSTOMER" : "OTHER",
+      partyId: invoice.customerId ?? null,
+      referenceNumber: `CR-FALLBACK-${receipt.id}`,
+      description: `رد نقدي بديل لطلب ما بعد البيع بعد رفض رد البطاقة (#${receipt.id}) — ${reason}`,
+      internalNote: `COMPONENT_REFUND_FALLBACK_CASH:${receipt.id}`,
+      createdBy: actor.userId,
+    });
+    const replacementReceiptId = extractInsertId(cashInsert);
+
+    await tx
+      .update(componentRightsRefunds)
+      .set({
+        receiptId: replacementReceiptId,
+        providerReference: `FALLBACK_CASH:${replacementReceiptId}`,
+      })
+      .where(eq(componentRightsRefunds.id, preview.bindingId));
+
+    const assetRole = paymentAssetRole("CASH", bucket, "OUT");
+    const postingSource = {
+      roleDebits: { AR: amount },
+      roleCredits: { [assetRole]: amount },
+    };
+    await postEntry(tx, {
+      entryType: "PAYMENT_OUT",
+      branchId: invoice.branchId,
+      invoiceId: invoice.id,
+      receiptId: replacementReceiptId,
+      customerId: invoice.customerId,
+      amount,
+      createdBy: actor.userId,
+      dedupeKey: `COMPONENT_REFUND_FALLBACK:${replacementReceiptId}`,
+      postingIntent: createPostingIntent(
+        "PAYMENT_OUT_CUSTOMER_REFUND",
+        "PAYMENT_OUT",
+        [debitLine("AR", amount), creditLine(assetRole, amount)],
+        postingSource,
+      ),
+      postingSourceComponents: postingSource,
+      notes: `رد نقدي بديل بعد رفض رد البطاقة (#${receipt.id}) — ${reason}`,
+    });
+
+    const paid = Decimal.max(0, money(invoice.paidAmount).minus(amount));
+    await tx
+      .update(invoices)
+      .set({
+        paidAmount: toDbMoney(paid),
+        status:
+          invoice.status === "RETURNED"
+            ? "RETURNED"
+            : computeInvoiceStatus(
+                invoice.total,
+                toDbMoney(paid),
+                invoice.returnedTotal ?? "0",
+              ),
+      })
+      .where(eq(invoices.id, invoice.id));
+    if (invoice.customerId != null) {
+      await adjustCustomerBalance(tx, invoice.customerId, amount);
+    }
+
+    await recordIdempotencyKey(
+      tx,
+      "componentRights.refundFallback",
+      input.clientRequestId,
+      replacementReceiptId,
+      fingerprint,
+    );
+
+    return {
+      failedReceiptId: receipt.id,
+      fallbackMode: "CASH" as const,
+      replacementReceiptId,
+      replay: false,
+    };
   });
 }

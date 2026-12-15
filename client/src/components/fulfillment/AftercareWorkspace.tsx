@@ -904,6 +904,34 @@ function AftercareDetail({
                   إلغاء الحالة
                 </SubmitButton>
               )}
+            {canCancel &&
+              row.status !== "DRAFT" &&
+              data.lines.some((line) => line.disposition === "MISSING_HELD") &&
+              data.lines.every((line) => line.executedBaseQuantity === 0) && (
+                <SubmitButton
+                  type="button"
+                  variant="destructive"
+                  pending={action.pending}
+                  disabled={note.trim().length < 5}
+                  onClick={async () => {
+                    if (
+                      await confirm({
+                        title: "إلغاء بلاغ خاطئ (عهدة غير مصروفة)",
+                        description: `سيُلغى البلاغ وتُصفّر العهدة غير المصروفة. السبب: ${note}`,
+                        variant: "danger",
+                      })
+                    )
+                      await action.run(
+                        "cancel-false",
+                        { ...transition, reason: note, confirmFalseReport: true },
+                        cancel.mutateAsync,
+                      );
+                  }}
+                >
+                  <XCircle className="size-4" />
+                  إلغاء بلاغ خاطئ
+                </SubmitButton>
+              )}
             {canResolve && row.status === "IN_PROGRESS" && (
               <SubmitButton
                 type="button"

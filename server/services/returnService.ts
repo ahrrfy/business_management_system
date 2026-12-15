@@ -1,4 +1,5 @@
 import { lockEconomicInventoryScope, readEconomicVariant } from "./inventory/economicOwnership";
+import { voidUnusedCouponsIssuedByInvoiceTx } from "./couponService";
 import { syncInvoiceSadaqahInTx } from "./zakatSadaqah/invoiceHook";
 import { effectiveDeliveryLedgerEntrySql } from "./delivery/legacyLedger";
 import { reverseAutoOffsetShopDeliveryFeeTx } from "./delivery/shopFeeAutoOffset";
@@ -3773,6 +3774,9 @@ export async function returnSaleInTx(
     .where(eq(invoices.id, input.invoiceId));
 
   if (!input.internalCorrectionReversal) {
+    if (fullyReturned) {
+      await voidUnusedCouponsIssuedByInvoiceTx(tx, input.invoiceId);
+    }
     if (fullyReturned && inv.sourceType === "ONLINE") {
       await tx
         .update(onlineOrders)

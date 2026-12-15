@@ -2,6 +2,7 @@
 // المورّد، ثم **يُعيد اشتقاق أرصدة المحفظة ومتوسط الكلفة WAVG من سجلّ العمليات النشطة** (الطريقة
 // الوحيدة الصحيحة لأن WAVG يعتمد على المسار). بفصل مهام (مُنشئ ≠ مُنفِّذ العكس، admin مُستثنى).
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import Decimal from "decimal.js";
 import { and, asc, eq, gt, inArray, sql } from "drizzle-orm";
 import { accountingEntries, exchangeHouses, exchangeTransactions, purchaseOrders, receipts, suppliers, supplierBookSettlementSources } from "../../../drizzle/schema";
@@ -331,6 +332,16 @@ export async function reverseExchangeTransaction(
     const [txn] = await tx.select().from(exchangeTransactions).where(eq(exchangeTransactions.id, txnId)).for("update").limit(1);
     if (!txn) throw new TRPCError({ code: "NOT_FOUND", message: "عملية الصيرفة غير موجودة" });
     if (txn.status === "REVERSED") throw new TRPCError({ code: "BAD_REQUEST", message: "العملية معكوسة سابقاً" });
+    if (txn.status !== "ACTIVE") {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن عكس عملية صيرفة غير نافذة",
+          why: `حالة العملية الحالية (${txn.status}) ليست ACTIVE — العمليات المعلّقة لم تُرحَّل بعد.`,
+          doThis: "استخدم «إلغاء إيداع معلّق» (rejectPendingDeposit) لإلغاء الإيداعات التي ما زالت قيد الاعتماد.",
+        }),
+      });
+    }
     if (previewCashReceipt && Number(txn.receiptId) !== previewCashReceipt.id) {
       throw new TRPCError({ code: "CONFLICT", message: "تغيّر إيصال عملية الصيرفة أثناء العكس — أعد المحاولة" });
     }

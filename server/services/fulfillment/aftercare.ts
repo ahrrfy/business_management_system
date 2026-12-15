@@ -1424,8 +1424,8 @@ export async function payAftercareDeliveryFee(
 }
 
 export async function cancelAftercareCase(
-  input: Identity & { reason: string },
-  actor: Actor,
+  input: Identity & { reason: string; confirmFalseReport?: boolean },
+  actor: Actor & { role?: string; isOwner?: boolean },
 ) {
   nonempty(input.reason, "سبب الإلغاء");
   return withTx(async (tx) => {
@@ -1441,17 +1441,20 @@ export async function cancelAftercareCase(
     if (await findFulfillmentReplayTx(tx, context))
       return { id: row.id, replay: true };
     assertFulfillmentVersion(row, input.expectedVersion);
-    if (
-      row.status !== "DRAFT" &&
-      lines.some((line) => line.disposition === "MISSING_HELD")
-    )
+    const hasMissingHeld = lines.some((line) => line.disposition === "MISSING_HELD");
+    const hasAnyExecution = lines.some((line) => line.executedBaseQuantity > 0);
+    const canCancelFalseReport =
+      (actor.role === "manager" || actor.role === "admin" || actor.isOwner === true) &&
+      input.confirmFalseReport === true &&
+      !hasAnyExecution;
+    if (row.status !== "DRAFT" && hasMissingHeld && !canCancelFalseReport)
       throw fulfillmentError(
-        "المبيع الموجود بعهدتنا حق للعميل؛ سلّمه فعلياً أو استخدم تسوية الحق المرتبطة بالأصل، ولا تسقطه بإلغاء إداري",
+        "المبيع الموجود بعهدتنا حق للعميل؛ سلّمه فعلياً أو استخدم تسوية الحق المرتبطة بالأصل، أو ألغِ البلاغ الخاطئ بصلاحية مدير/مالك مع تأكيد صريح قبل أي تنفيذ",
       );
     if (
       row.status === "CANCELLED" ||
       row.status === "RESOLVED" ||
-      lines.some((line) => line.executedBaseQuantity > 0)
+      hasAnyExecution
     )
       throw fulfillmentError(
         "الحالة منفذة أو منتهية؛ سوّ العهدة والالتزامات بمستند معالجة ولا تلغ أثر صرف فعلي",

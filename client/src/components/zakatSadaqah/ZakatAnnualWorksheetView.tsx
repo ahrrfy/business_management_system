@@ -25,6 +25,7 @@ import { D, fmtAr } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { printReportDoc } from "@/lib/printing/reportDoc";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
+import { VoidZakatAssessmentButton } from "./ZakatOwnerReversalButtons";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import {
   computeZakatAssessment,
@@ -83,6 +84,8 @@ export function ZakatAnnualWorksheetView({
   onRequestDisburse,
 }: ZakatAnnualWorksheetViewProps) {
   const utils = trpc.useUtils();
+  const meQ = trpc.auth.me.useQuery();
+  const isOwner = Boolean(meQ.data?.isOwner);
   const todayStr = useMemo(() => new Date().toISOString().slice(0, 10), []);
 
   const [draftId, setDraftId] = useState<number | null>(null);
@@ -416,6 +419,16 @@ export function ZakatAnnualWorksheetView({
               صرف دفعة
             </Button>
           )}
+          {c.status === "APPROVED" && Number(c.paidAmount ?? 0) <= 0 && isOwner && (
+            <VoidZakatAssessmentButton
+              assessmentId={c.id}
+              assessmentNumber={c.assessmentNumber}
+              onSuccess={() => {
+                void utils.zakatSadaqah.listZakatAssessments.invalidate();
+                void utils.zakatSadaqah.overview.invalidate();
+              }}
+            />
+          )}
         </div>
       );
     },
@@ -424,8 +437,10 @@ export function ZakatAnnualWorksheetView({
       canApprove,
       canDisburse,
       canSaveDraft,
+      isOwner,
       onRequestDisburse,
       printZakatCalculation,
+      utils,
       viewingCertId,
     ],
   );

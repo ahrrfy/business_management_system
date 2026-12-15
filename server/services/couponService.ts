@@ -747,6 +747,7 @@ export async function loadIssuedCouponDetails(
 export interface IssueBounceBackInput {
   branchId: number;
   customerId?: number | null;
+  invoiceId?: number | null;
   invoiceTotal: Decimal;
   customerTier?: PriceTier | null;
 }
@@ -859,6 +860,7 @@ export async function issueBounceBackCouponTx(
   await tx.insert(coupons).values({
     programId: matchedProgram.id,
     customerId: input.customerId ?? null,
+    issuedByInvoiceId: input.invoiceId ?? null,
     code,
     codeHash,
     status: "ACTIVE",
@@ -906,5 +908,34 @@ export async function issueBounceBackCouponTx(
     minSpendText,
     validToText,
   };
+}
+
+/**
+ * A3 (PR #6 / 0449): إبطال أي قسائم عودة تلقائية (Bounce-Back) أصدرتها فاتورة أُلغيت أو أُرجعت بالكامل،
+ * شريطة أن تكون القسيمة لا تزال نشطة ولم تُستبدل بعد (redemptionCount = 0).
+ */
+export async function voidUnusedCouponsIssuedByInvoiceTx(
+  tx: Tx,
+  invoiceId: number,
+): Promise<number> {
+  if (!Number.isInteger(invoiceId) || invoiceId <= 0) return 0;
+  const rows = await tx
+    .select({ id: coupons.id })
+    .from(coupons)
+    .where(
+      and(
+        eq(coupons.issuedByInvoiceId, invoiceId),
+        eq(coupons.status, "ACTIVE"),
+        eq(coupons.redemptionCount, 0),
+      ),
+    )
+    .for("update");
+  if (rows.length === 0) return 0;
+  const ids = rows.map((r) => Number(r.id));
+  await tx
+    .update(coupons)
+    .set({ status: "VOID", voidedAt: new Date() })
+    .where(inArray(coupons.id, ids));
+  return ids.length;
 }
 

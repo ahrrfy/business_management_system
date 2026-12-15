@@ -614,6 +614,82 @@ export async function replayParkedWithApproval(
   }
 }
 
+/**
+ * B1 (PR #6): ترحيل مفوّض من مدير/مالك لعنصر QUEUED التُقط بجلسة مستخدم آخر على نفس الجهاز،
+ * دون الحاجة لتسجيل دخول الموظف الأصلي — يمرّ عبر نفس بوابة التحقق/الحجر الخادمية.
+ */
+export async function replayDelegatedQueuedItem(
+  clientRequestId: string,
+  api: ReplaySaleApi | ReplayApiMap,
+): Promise<{ ok: boolean; error?: string }> {
+  const queued = await offlineDb.outbox.get(clientRequestId);
+  if (!queued || (queued.status !== "QUEUED" && queued.status !== "SENDING")) {
+    return { ok: false, error: "العنصر ليس بانتظار المزامنة حاليا" };
+  }
+  const kindApi = toApiMap(api)[queued.kind ?? "SALE"];
+  if (!kindApi) {
+    return {
+      ok: false,
+      error: "هذا النوع لا يرحل من هذه الشاشة — افتح شاشته او شارة المزامنة العامة",
+    };
+  }
+  const item = await claimReplay(queued, false);
+  if (!item) return { ok: false, error: "العنصر قيد المعالجة في نافذة اخرى" };
+  notifyOutboxChanged();
+  const heartbeat = setInterval(() => {
+    void updateClaimed(item, {
+      sendingLeaseUntil: Date.now() + SENDING_LEASE_MS,
+    }).catch(() => {});
+  }, SENDING_LEASE_MS / 3);
+  try {
+    const deviceId = await getDeviceCode();
+    const res = await kindApi({
+      payload: await readItemPayload(item),
+      capturedAt: item.capturedAt,
+      offlineReceiptNumber: item.offlineReceiptNumber,
+      deviceId,
+      ...(item.capturedByUserId != null
+        ? { capturedByUserId: item.capturedByUserId }
+        : {}),
+      ...(item.capturedShiftId != null
+        ? { capturedShiftId: item.capturedShiftId }
+        : {}),
+      ...(item.captureProof != null ? { captureProof: item.captureProof } : {}),
+      ...(item.keyId != null ? { keyId: item.keyId } : {}),
+      ...(item.grantId != null ? { grantId: item.grantId } : {}),
+      ...(item.grantIssuedAtMs != null
+        ? { grantIssuedAtMs: item.grantIssuedAtMs }
+        : {}),
+      ...(item.grantExpiresAtMs != null
+        ? { grantExpiresAtMs: item.grantExpiresAtMs }
+        : {}),
+      ...(item.grantToken != null ? { grantToken: item.grantToken } : {}),
+    });
+    await updateClaimed(item, {
+      status: "SENT",
+      lastError: null,
+      ...(res.invoiceNumber
+        ? ({
+            resultInvoiceNumber: res.invoiceNumber,
+          } as Partial<OfflineOutboxItem>)
+        : {}),
+    });
+    notifyOutboxChanged();
+    return { ok: true };
+  } catch (err) {
+    const cls = classifyTrpcError(err);
+    await updateClaimed(item, {
+      status: cls.kind === "transport" || cls.kind === "server" ? "QUEUED" : "PARKED",
+      attempts: item.attempts + 1,
+      lastError: cls.message,
+    });
+    notifyOutboxChanged();
+    return { ok: false, error: cls.message };
+  } finally {
+    clearInterval(heartbeat);
+  }
+}
+
 export async function markOutboxItemSent(
   clientRequestId: string,
   invoiceNumber?: string | null,

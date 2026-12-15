@@ -33,6 +33,7 @@ import { money } from "../money";
 import { eq } from "drizzle-orm";
 import { componentRightsAdjustments } from "../../../drizzle/fulfillmentRightsSchema";
 import { fulfillmentError } from "../fulfillment/core";
+import { voidUnusedCouponsIssuedByInvoiceTx } from "../couponService";
 
 /** منفّذو فاتورة البيع — يعلون على السجلّ العامّ حيث يختلف القيدُ بحسب المستند. */
 export const INVOICE_EXECUTORS: ExecutorRegistry = {
@@ -118,6 +119,8 @@ export async function reverseInvoiceSaleInTx(
   });
   const ledger = readLedgerState(result.run);
   const refund = readRefundState(result.run);
+  // A3 (PR #6 / 0449): إبطال قسائم العودة غير المستخدمة الصادرة من هذه الفاتورة عند إلغائها أو إرجاعها بالكامل.
+  await voidUnusedCouponsIssuedByInvoiceTx(tx, input.invoiceId);
   return {
     remainingAmount: ledger?.remainingAmount ?? money(0),
     remainingDocumentTotal,
