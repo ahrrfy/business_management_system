@@ -76,7 +76,7 @@ export function computeCourierCommission(
   rules: CourierCommissionRuleInput[],
   ctx: CommissionContext = {},
 ): CommissionQuote | null {
-  const refTime = toTimestamp(ctx.deliveryDate);
+  const refTime = toTimestamp(ctx.deliveryDate) ?? Date.now();
   const active = rules
     .filter((r) => {
       if (!r.isActive) return false;

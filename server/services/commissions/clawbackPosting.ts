@@ -50,6 +50,7 @@ export interface EmployeeHistoricalClawback {
   employeeId: number;
   userId: number;
   clawedReturnBase: Decimal;
+  clawedBadDebtBase: Decimal;
   clawbackCommission: Decimal;
   breakdown: ClawbackBreakdownEntry[];
 }
@@ -62,8 +63,11 @@ interface RawAttributedReturnRow {
   invoiceId: number;
   sellerId: number;
   returnBase: Decimal;
+  returnCostBase: Decimal;
   returnPeriod: string;
   isBadDebtWriteOff: boolean;
+  isFullVoid: boolean;
+  shareRatio: Decimal;
   fullVoidSourceType: "WORKORDER" | "ONLINE" | null;
   role: string | null;
 }
@@ -192,11 +196,18 @@ async function queryAttributedReturnRows(
       invoiceStatus: invoices.status,
       role: invoiceAttributions.role,
       isBadDebt: sql<number>`CASE WHEN ${isBadDebtWriteOff} THEN 1 ELSE 0 END`.as("clawIsBadDebt"),
+      shareRatio: sql<string>`CAST(MAX(${effectiveShare}) AS CHAR)`.as("clawShareRatio"),
       returnPos: sql<string>`CAST(COALESCE(SUM(
         CASE
           WHEN ${isBadDebtWriteOff}
           THEN ABS(${accountingEntries.amount}) * ${nonDeliveryRatioSql} * ${nonDigitalRatioSql} * ${effectiveShare}
-          ELSE GREATEST(0, ABS(${accountingEntries.revenue}) - COALESCE(${deliveryRevDebits.deliveryRevDebit}, 0)) * ${nonDigitalRatioSql} * ${effectiveShare}
+          ELSE GREATEST(0, ABS(${accountingEntries.revenue}) - COALESCE(${deliveryRevDebits.deliveryRevDebit}, 0)) * ${effectiveShare}
+        END
+      ), 0) AS CHAR)`,
+      returnCostPos: sql<string>`CAST(COALESCE(SUM(
+        CASE
+          WHEN ${isBadDebtWriteOff} THEN 0
+          ELSE ABS(COALESCE(${accountingEntries.cost}, 0)) * ${effectiveShare}
         END
       ), 0) AS CHAR)`,
       returnPeriod: sql<string>`DATE_FORMAT(${accountingEntries.entryDate}, '%Y-%m')`.as(
@@ -265,8 +276,11 @@ async function queryAttributedReturnRows(
       invoiceId: Number(r.invoiceId),
       sellerId: Number(r.sellerId),
       returnBase: absRet,
+      returnCostBase: round2(money(r.returnCostPos ?? "0").abs()),
       returnPeriod: String(r.returnPeriod),
       isBadDebtWriteOff: Number(r.isBadDebt) === 1,
+      isFullVoid,
+      shareRatio: money(r.shareRatio ?? "1"),
       fullVoidSourceType,
       role: r.role ? String(r.role) : null,
     });
@@ -329,7 +343,9 @@ export async function computeHistoricalReturnClawbacksTx(
       sellerId: number;
       originPeriod: string;
       returnBase: Decimal;
+      returnProfitBase: Decimal;
       badDebtBase: Decimal;
+      fullVoidEligibleShare: Decimal;
       voidedWorkOrderCount: number;
       voidedOnlineOrderCount: number;
       invoiceIds: number[];
@@ -343,7 +359,9 @@ export async function computeHistoricalReturnClawbacksTx(
       sellerId: ret.sellerId,
       originPeriod,
       returnBase: new Decimal(0),
+      returnProfitBase: new Decimal(0),
       badDebtBase: new Decimal(0),
+      fullVoidEligibleShare: new Decimal(0),
       voidedWorkOrderCount: 0,
       voidedOnlineOrderCount: 0,
       invoiceIds: [],
@@ -352,6 +370,12 @@ export async function computeHistoricalReturnClawbacksTx(
       prev.badDebtBase = round2(prev.badDebtBase.plus(ret.returnBase));
     } else {
       prev.returnBase = round2(prev.returnBase.plus(ret.returnBase));
+      prev.returnProfitBase = round2(
+        prev.returnProfitBase.plus(Decimal.max(0, round2(ret.returnBase.minus(ret.returnCostBase)))),
+      );
+      if (ret.isFullVoid && !prev.invoiceIds.includes(ret.invoiceId)) {
+        prev.fullVoidEligibleShare = round2(prev.fullVoidEligibleShare.plus(ret.shareRatio));
+      }
     }
     if (ret.fullVoidSourceType === "WORKORDER" && (ret.role === "RECEPTIONIST" || ret.role == null)) {
       prev.voidedWorkOrderCount++;
@@ -450,6 +474,7 @@ export async function computeHistoricalReturnClawbacksTx(
 
   // مجموع المرتجعات الوسيطة اللاحقة لشهر البيع الأصلي (salePeriod < returnPeriod < period)
   const priorPostOriginReturns = new Map<string, Decimal>();
+  const priorPostOriginProfitReturns = new Map<string, Decimal>();
   for (const ir of intermediateReturnsRaw) {
     const sPeriod = intermediateOriginByInv.get(ir.invoiceId);
     if (!sPeriod || ir.returnPeriod <= sPeriod || ir.returnPeriod >= period) {
@@ -459,6 +484,13 @@ export async function computeHistoricalReturnClawbacksTx(
     priorPostOriginReturns.set(
       key,
       round2((priorPostOriginReturns.get(key) ?? new Decimal(0)).plus(ir.returnBase)),
+    );
+    const profitDelta = ir.isBadDebtWriteOff
+      ? ir.returnBase
+      : Decimal.max(0, round2(ir.returnBase.minus(ir.returnCostBase)));
+    priorPostOriginProfitReturns.set(
+      key,
+      round2((priorPostOriginProfitReturns.get(key) ?? new Decimal(0)).plus(profitDelta)),
     );
   }
 
@@ -487,6 +519,7 @@ export async function computeHistoricalReturnClawbacksTx(
             planName?: string;
             planBasis?: "NET_SALES" | "COLLECTED" | "PROFIT";
             tierMode?: "TARGET_PCT" | "AMOUNT_SLAB";
+            perInvoiceCommission?: string | number;
             perInvoiceFixedAmount?: string | number;
             perInvoiceMinNetAmount?: string | number;
             workOrderCount?: number;
@@ -505,11 +538,13 @@ export async function computeHistoricalReturnClawbacksTx(
           })
         : null;
     const originBasis = detailObj?.planBasis ?? "NET_SALES";
-    // شطب الديون المعدومة يخصّ خطط NET_SALES وPROFIT فقط (لأن COLLECTED لا يصرف عمولة إلا على المحصّل)
+    // شطب الديون المعدومة يخصّ خطط NET_SALES وPROFIT فقط، ولخطط PROFIT نخصم ربح المرتجع لا إجمالي إيراده
     const effectiveCurrentReturnBase =
       originBasis === "COLLECTED"
         ? currentRet.returnBase
-        : round2(currentRet.returnBase.plus(currentRet.badDebtBase));
+        : originBasis === "PROFIT"
+          ? round2(currentRet.returnProfitBase.plus(currentRet.badDebtBase))
+          : round2(currentRet.returnBase.plus(currentRet.badDebtBase));
     if (effectiveCurrentReturnBase.lte(0) && currentRet.voidedWorkOrderCount === 0 && currentRet.voidedOnlineOrderCount === 0) {
       continue;
     }
@@ -518,12 +553,20 @@ export async function computeHistoricalReturnClawbacksTx(
       detailObj?.tierCommission != null
         ? money(detailObj.tierCommission)
         : money(origLine.commissionAmount);
+    const origPerInvoiceCommission = money(detailObj?.perInvoiceCommission ?? 0);
     const origActivityBounties = detailObj?.activityBounties;
     const origWoBounty = money(origActivityBounties?.workOrderBounty ?? 0);
     const origFoBounty = money(origActivityBounties?.fulfillerBounty ?? 0);
 
-    // إذا لم يُمنح البائع أي عمولة شريحة أو حافز نشاط في الشهر الأصلي، يبقى المرتجع في سلسلة الترحيل السالب العادية
-    if (origTierCommission.lte(0) && origWoBounty.lte(0) && origFoBounty.lte(0)) continue;
+    // إذا لم يُمنح البائع أي عمولة شريحة أو عمولة فاتورة أو حافز نشاط في الشهر الأصلي، يبقى المرتجع في الترحيل السالب العادي
+    if (
+      origTierCommission.lte(0) &&
+      origPerInvoiceCommission.lte(0) &&
+      origWoBounty.lte(0) &&
+      origFoBounty.lte(0)
+    ) {
+      continue;
+    }
 
     const snapshottedPlan: PlanWithTiers | undefined =
       Array.isArray(detailObj?.planTiers) &&
@@ -553,7 +596,10 @@ export async function computeHistoricalReturnClawbacksTx(
     const plan = snapshottedPlan ?? allPlans.get(Number(origLine.planId));
     if (!plan) continue;
 
-    const priorRet = priorPostOriginReturns.get(key) ?? new Decimal(0);
+    const priorRet =
+      originBasis === "PROFIT"
+        ? (priorPostOriginProfitReturns.get(key) ?? new Decimal(0))
+        : (priorPostOriginReturns.get(key) ?? new Decimal(0));
     const origEffBase = money(origLine.effectiveBase);
     const origTarget =
       origLine.targetAmount != null ? money(origLine.targetAmount) : null;
@@ -601,9 +647,22 @@ export async function computeHistoricalReturnClawbacksTx(
       );
     }
 
+    let perInvoiceClawback = new Decimal(0);
+    const perInvRate = money(detailObj?.perInvoiceFixedAmount ?? plan.perInvoiceFixedAmount ?? 0);
+    if (
+      origPerInvoiceCommission.gt(0) &&
+      perInvRate.gt(0) &&
+      currentRet.fullVoidEligibleShare.gt(0)
+    ) {
+      perInvoiceClawback = Decimal.min(
+        origPerInvoiceCommission,
+        round2(currentRet.fullVoidEligibleShare.times(perInvRate)),
+      );
+    }
+
     const clawbackDelta = Decimal.max(
       0,
-      round2(commBefore.minus(commAfter).plus(bountyClawback)),
+      round2(commBefore.minus(commAfter).plus(bountyClawback).plus(perInvoiceClawback)),
     );
 
     const empId = Number(origLine.employeeId);
@@ -611,12 +670,18 @@ export async function computeHistoricalReturnClawbacksTx(
       employeeId: empId,
       userId: Number(origLine.userId),
       clawedReturnBase: new Decimal(0),
+      clawedBadDebtBase: new Decimal(0),
       clawbackCommission: new Decimal(0),
       breakdown: [],
     };
     existingEntry.clawedReturnBase = round2(
-      existingEntry.clawedReturnBase.plus(effectiveCurrentReturnBase),
+      existingEntry.clawedReturnBase.plus(currentRet.returnBase),
     );
+    if (originBasis !== "COLLECTED") {
+      existingEntry.clawedBadDebtBase = round2(
+        existingEntry.clawedBadDebtBase.plus(currentRet.badDebtBase),
+      );
+    }
     existingEntry.clawbackCommission = round2(
       existingEntry.clawbackCommission.plus(clawbackDelta),
     );

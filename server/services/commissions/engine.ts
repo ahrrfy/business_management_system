@@ -234,6 +234,7 @@ export function evaluateEmployeeCommission(opts: {
   carrySnapshot: CarryInSnapshot | undefined;
   target: Decimal | null;
   clawedReturnBase?: Decimal;
+  clawedBadDebtBase?: Decimal;
   historicalClawback?: Decimal;
   clawbackOnly?: boolean;
   overrideBountyPerWorkOrder?: Decimal;
@@ -259,8 +260,10 @@ export function evaluateEmployeeCommission(opts: {
       ? opts.carrySnapshot.carryOut
       : new Decimal(0);
   const clawedReturnBase = opts.clawedReturnBase ?? new Decimal(0);
+  const clawedBadDebtBase = opts.clawedBadDebtBase ?? new Decimal(0);
   const historicalClawback = opts.historicalClawback ?? new Decimal(0);
   const unclawedReturns = Decimal.max(0, round2(returns.minus(clawedReturnBase)));
+  const unclawedBadDebt = Decimal.max(0, round2(badDebtWriteOffs.minus(clawedBadDebtBase)));
 
   let basisDisplaySales = sales;
   let basisDisplayReturns = returns;
@@ -276,7 +279,7 @@ export function evaluateEmployeeCommission(opts: {
           .minus(unclawedReturns)
           .minus(netConsigDeduction)
           .minus(ownedCogs)
-          .minus(badDebtWriteOffs)
+          .minus(unclawedBadDebt)
           .plus(carryIn),
       );
     } else {
@@ -284,7 +287,7 @@ export function evaluateEmployeeCommission(opts: {
         sales
           .minus(unclawedReturns)
           .minus(netConsigDeduction)
-          .minus(badDebtWriteOffs)
+          .minus(unclawedBadDebt)
           .plus(carryIn),
       );
     }
@@ -760,6 +763,7 @@ export async function computeCommissionRun(
         carrySnapshot: carryByEmployee.get(e.employeeId),
         target: targetByEmployee.get(e.employeeId) ?? null,
         clawedReturnBase: clawbackInfo?.clawedReturnBase,
+        clawedBadDebtBase: clawbackInfo?.clawedBadDebtBase,
         historicalClawback: clawbackInfo?.clawbackCommission,
         clawbackOnly: e.clawbackOnly,
         overrideBountyPerWorkOrder,

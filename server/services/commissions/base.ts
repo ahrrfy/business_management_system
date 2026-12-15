@@ -294,7 +294,7 @@ export async function computeNetSalesByUser(
       returnsPos: sql<string>`CAST(COALESCE(SUM(
         CASE
           WHEN ${accountingEntries.entryType} = 'RETURN' AND ${accountingEntries.supplierId} IS NULL AND NOT ${isDigitalReturn}
-          THEN GREATEST(0, ABS(${accountingEntries.revenue}) - COALESCE(${deliveryRevDebits.deliveryRevDebit}, 0)) * ${nonDigitalRatioSql} * ${effectiveShare}
+          THEN GREATEST(0, ABS(${accountingEntries.revenue}) - COALESCE(${deliveryRevDebits.deliveryRevDebit}, 0)) * ${effectiveShare}
           ELSE 0
         END
       ), 0) AS CHAR)`,
@@ -324,7 +324,7 @@ export async function computeNetSalesByUser(
           WHEN ${accountingEntries.entryType} = 'SALE' AND ${accountingEntries.supplierId} IS NULL
           THEN GREATEST(0, COALESCE(${accountingEntries.cost}, 0) - COALESCE(${digitalSales.digitalLineCost}, 0)) * ${effectiveShare}
           WHEN ${accountingEntries.entryType} = 'RETURN' AND ${accountingEntries.supplierId} IS NULL AND NOT ${isDigitalReturn}
-          THEN COALESCE(${accountingEntries.cost}, 0) * ${nonDigitalRatioSql} * ${effectiveShare}
+          THEN COALESCE(${accountingEntries.cost}, 0) * ${effectiveShare}
           ELSE 0
         END
       ), 0) AS CHAR)`,

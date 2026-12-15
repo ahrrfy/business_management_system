@@ -88,6 +88,9 @@ async function commissionPayrollReadiness(
   };
 }
 
+/** وسم محفوظ في ملاحظات مسيّر الرواتب يثبت قرار المالك الصريح بتأجيل العمولات وصرف الرواتب الأساسية منفصلة. */
+export const OWNER_DEFERRED_COMMISSIONS_MARKER = "[COMMISSIONS_DEFERRED_BY_OWNER]";
+
 /** قراءة بلا قفل لتقرير جاهزية إقفال الشهر. */
 export function getCommissionPayrollReadiness(runner: DB | Tx, period: string) {
   return commissionPayrollReadiness(runner, period, false);

@@ -33,6 +33,10 @@ import { computeInvoiceStatus, postEntry } from "./ledgerService";
 import { money, round2, toDbMoney } from "./money";
 import type { Actor } from "./tx";
 import { allocateVoucherToInvoiceTx } from "./voucher/invoiceAllocation";
+import {
+  getInvoiceBadDebtWriteOffTotalTx,
+  getInvoicesBadDebtWriteOffMapTx,
+} from "./commissions/badDebtWriteOff";
 
 /**
  * يستبعد فقط عرابين الحجز المحتجزة (HELD) أو المستردة غير المرتبطة بفاتورة؛
@@ -245,7 +249,7 @@ export async function computeCustomerBranchScopeTx(
       .select({
         customerId: invoices.customerId,
         branchId: invoices.branchId,
-        openTotal: sql<string>`COALESCE(SUM(GREATEST(CAST(${invoices.total} AS DECIMAL(15,2)) - COALESCE(CAST(${invoices.returnedTotal} AS DECIMAL(15,2)), 0) - CAST(${invoices.paidAmount} AS DECIMAL(15,2)), 0)), 0)`,
+        openTotal: sql<string>`COALESCE(SUM(GREATEST(CAST(${invoices.total} AS DECIMAL(15,2)) - COALESCE(CAST(${invoices.returnedTotal} AS DECIMAL(15,2)), 0) - CAST(${invoices.paidAmount} AS DECIMAL(15,2)) - COALESCE((SELECT SUM(ABS(ae.amount)) FROM accountingEntries ae WHERE ae.invoiceId = ${invoices.id} AND ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'AR_BAD_DEBT_WRITEOFF:%'), 0), 0)), 0)`,
       })
       .from(invoices)
       .where(
@@ -624,12 +628,19 @@ export async function settleCustomerReceiptTx(
     tx,
     open.map((inv) => inv.id),
   );
+  const badDebtMap = await getInvoicesBadDebtWriteOffMapTx(
+    tx,
+    open.map((inv) => inv.id),
+  );
   const invoiceOpen = open.reduce(
     (sum, inv) =>
       sum.plus(
         Decimal.max(
           0,
-          money(inv.total).minus(inv.returnedTotal).minus(inv.paidAmount),
+          money(inv.total)
+            .minus(inv.returnedTotal)
+            .minus(inv.paidAmount)
+            .minus(badDebtMap.get(inv.id) ?? 0),
         ),
       ),
     money(0),
@@ -677,7 +688,10 @@ export async function settleCustomerReceiptTx(
       available,
       Decimal.max(
         0,
-        money(inv.total).minus(inv.returnedTotal).minus(inv.paidAmount),
+        money(inv.total)
+          .minus(inv.returnedTotal)
+          .minus(inv.paidAmount)
+          .minus(badDebtMap.get(inv.id) ?? 0),
       ),
     );
     if (part.lte(0)) continue;
@@ -754,11 +768,15 @@ export async function applyCustomerReceiptCreditTx(
     )
     .orderBy(asc(settlements.id))
     .for("update");
+  const invBadDebt = await getInvoiceBadDebtWriteOffTotalTx(tx, invoiceId);
   let remaining = Decimal.min(
     limit,
     Decimal.max(
       0,
-      money(inv.total).minus(inv.returnedTotal).minus(inv.paidAmount),
+      money(inv.total)
+        .minus(inv.returnedTotal)
+        .minus(inv.paidAmount)
+        .minus(invBadDebt),
     ),
   );
   const before = remaining;
@@ -836,9 +854,13 @@ export async function applyCustomerHistoricalCreditTx(
     .limit(1);
   if (!inv || inv.customerId == null || isDeadInvoice(inv)) return money(0);
 
+  const histBadDebt = await getInvoiceBadDebtWriteOffTotalTx(tx, invoiceId);
   const invRem = Decimal.max(
     0,
-    money(inv.total).minus(inv.returnedTotal ?? 0).minus(inv.paidAmount),
+    money(inv.total)
+      .minus(inv.returnedTotal ?? 0)
+      .minus(inv.paidAmount)
+      .minus(histBadDebt),
   );
   const cap = Decimal.min(limit, invRem);
   if (!cap.gt(0)) return money(0);
@@ -1755,11 +1777,19 @@ export async function clearCustomerCreditInterbranchTx(
       )
     : new Set<number>();
 
+  const targetBadDebtMap = await getInvoicesBadDebtWriteOffMapTx(
+    tx,
+    targetInvoices.map((i) => i.id),
+  );
   const eligibleInvoices = targetInvoices.filter(
     (inv) =>
       !isDeadInvoice(inv) &&
       !deliveryBlocked.has(inv.id) &&
-      money(inv.total).minus(inv.returnedTotal ?? 0).minus(inv.paidAmount).gt(0),
+      money(inv.total)
+        .minus(inv.returnedTotal ?? 0)
+        .minus(inv.paidAmount)
+        .minus(targetBadDebtMap.get(inv.id) ?? 0)
+        .gt(0),
   );
   if (!eligibleInvoices.length) {
     throw new TRPCError({
@@ -1775,7 +1805,13 @@ export async function clearCustomerCreditInterbranchTx(
   const totalOpenTarget = eligibleInvoices.reduce(
     (sum, inv) =>
       sum.plus(
-        money(inv.total).minus(inv.returnedTotal ?? 0).minus(inv.paidAmount),
+        Decimal.max(
+          0,
+          money(inv.total)
+            .minus(inv.returnedTotal ?? 0)
+            .minus(inv.paidAmount)
+            .minus(targetBadDebtMap.get(inv.id) ?? 0),
+        ),
       ),
     money(0),
   );
@@ -1848,7 +1884,13 @@ export async function clearCustomerCreditInterbranchTx(
 
   for (const inv of eligibleInvoices) {
     if (left.lte(0)) break;
-    const needed = money(inv.total).minus(inv.returnedTotal ?? 0).minus(inv.paidAmount);
+    const needed = Decimal.max(
+      0,
+      money(inv.total)
+        .minus(inv.returnedTotal ?? 0)
+        .minus(inv.paidAmount)
+        .minus(targetBadDebtMap.get(inv.id) ?? 0),
+    );
     const applyAmt = Decimal.min(left, needed);
     if (applyAmt.lte(0)) continue;
 

@@ -39,6 +39,59 @@ export interface BadDebtWriteOffResult {
 }
 
 /**
+ * قراءة إجمالي شطب الديون المعدومة المسجَّل على فاتورة محددة داخل المعاملة
+ * لمنع التحصيل المزدوج في `sale/payment.ts` و`customerReceiptSettlement.ts`.
+ */
+export async function getInvoiceBadDebtWriteOffTotalTx(
+  tx: Tx,
+  invoiceId: number,
+): Promise<Decimal> {
+  const [row] = await tx
+    .select({
+      total: sql<string>`COALESCE(SUM(ABS(${accountingEntries.amount})), 0)`,
+    })
+    .from(accountingEntries)
+    .where(
+      and(
+        eq(accountingEntries.invoiceId, invoiceId),
+        eq(accountingEntries.entryType, "ADJUST"),
+        like(accountingEntries.dedupeKey, `AR_BAD_DEBT_WRITEOFF:${invoiceId}:%`),
+      ),
+    );
+  return round2(money(row?.total ?? "0"));
+}
+
+/** قراءة مجمَّعة لإجمالي شطب الديون المعدومة لمجموعة فواتير بلا N+1. */
+export async function getInvoicesBadDebtWriteOffMapTx(
+  tx: Tx,
+  invoiceIds: number[],
+): Promise<Map<number, Decimal>> {
+  const ids = Array.from(new Set(invoiceIds.filter((id) => Number.isInteger(id) && id > 0)));
+  const out = new Map<number, Decimal>();
+  if (ids.length === 0) return out;
+  const rows = await tx
+    .select({
+      invoiceId: accountingEntries.invoiceId,
+      total: sql<string>`COALESCE(SUM(ABS(${accountingEntries.amount})), 0)`,
+    })
+    .from(accountingEntries)
+    .where(
+      and(
+        inArray(accountingEntries.invoiceId, ids),
+        eq(accountingEntries.entryType, "ADJUST"),
+        like(accountingEntries.dedupeKey, "AR_BAD_DEBT_WRITEOFF:%"),
+      ),
+    )
+    .groupBy(accountingEntries.invoiceId);
+  for (const r of rows) {
+    if (r.invoiceId != null) {
+      out.set(Number(r.invoiceId), round2(money(r.total ?? "0")));
+    }
+  }
+  return out;
+}
+
+/**
  * شطب دين معدوم محكوم باعتماد المالك (`E1 = أ`):
  * - قيد محاسبي متوازن `ADJUST_AR_BAD_DEBT_WRITEOFF` على الدور المعتمد `LOSSES` (327): `Dr LOSSES / Cr AR`.
  * - معزول كلياً عن `DELIVERY_WRITEOFF` (لا يقبل فاتورة عليها إرسالية COD نشطة غير مسترجعة/مسوّاة).
