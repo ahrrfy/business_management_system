@@ -40,6 +40,7 @@ import {
   assertCashTransferAvailable,
   assertTreasuryOutException,
   computeDrawerCashBalance,
+  lockCashSourceForUpdate,
 } from "./cash/cashAvailability";
 import { withTx, type Actor } from "./tx";
 import { assertOperationAuthorityTx, loadOperationUserTx } from "./authorization/operationAuthority";
@@ -544,13 +545,11 @@ export async function cancelPendingCashDrop(
     const branchId = Number(inRec.branchId);
     const now = new Date();
 
-    await tx
-      .update(receipts)
-      .set({
-        status: "REVERSED",
-        internalNote: `ملغى قبل الاستلام: ${reason}`.slice(0, 255),
-      })
-      .where(eq(receipts.id, Number(inRec.id)));
+    await lockCashSourceForUpdate(tx, {
+      branchId,
+      cashBucket: "DRAWER",
+      shiftId: Number(sourceShift.id),
+    });
 
     const compInsert = await tx.insert(receipts).values({
       branchId,
@@ -569,6 +568,14 @@ export async function cancelPendingCashDrop(
       createdBy: actor.userId,
     });
     const compensatingInReceiptId = extractInsertId(compInsert);
+
+    await tx
+      .update(receipts)
+      .set({
+        status: "REVERSED",
+        internalNote: `ملغى قبل الاستلام: ${reason}`.slice(0, 255),
+      })
+      .where(eq(receipts.id, Number(inRec.id)));
 
     await postEntry(tx, {
       entryType: "CASH_TRANSFER_IN",

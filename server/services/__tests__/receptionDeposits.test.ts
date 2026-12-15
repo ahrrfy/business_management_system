@@ -327,8 +327,8 @@ describe("D4 — I2: قبضان متزامنان لا يتجاوزان الإج�
   });
 });
 
-describe("D5 — I3 + القاعدة ٧: المموّلة محروسة تحريراً وتثبيتاً", () => {
-  it("حذف بند ⇒ مرفوض؛ خفض دون المقبوض ⇒ مرفوض؛ تثبيت بإجمالي أقل من المقبوض ⇒ مرفوض قبل أي كتابة", async () => {
+describe("D5 — I3 + القاعدة ٧ (PR #5 R2): المموّلة تسمح بحذف بند ما بقي الإجمالي >= المقبوض وتحرس الهبوط تحته", () => {
+  it("حذف بند مع إجمالي >= المقبوض ⇒ مقبول؛ حذف/خفض دون المقبوض ⇒ مرفوض؛ تثبيت بإجمالي أقل من المقبوض ⇒ مرفوض قبل أي كتابة", async () => {
     const shift = await openReception();
     const p = await promoteMixed();
     await collectDeposit(
@@ -336,14 +336,20 @@ describe("D5 — I3 + القاعدة ٧: المموّلة محروسة تحري�
       CASHIER,
     );
 
-    // حذف بند (سطران ⇒ سطر واحد).
+    // حذف بند ينزل بالإجمالي دون المقبوض (2,000 < 40,000) ⇒ مرفوض.
     await expect(syncDraft({
-      draftId: p.draftId, version: 0, header: { customerId: 1 }, lines: [CUSTOM_LINE],
+      draftId: p.draftId, version: 0, header: { customerId: 1 }, lines: [GOODS_LINE],
     }, CASHIER)).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
 
-    // خفض السعر دون المقبوض (سطران يبقيان لكن الإجمالي 32,000 < 40,000).
+    // حذف بند مع بقاء الإجمالي >= المقبوض (45,000 >= 40,000) ⇒ مقبول (PR #5 R2).
+    const trimmed = await syncDraft({
+      draftId: p.draftId, version: 0, header: { customerId: 1 }, lines: [CUSTOM_LINE],
+    }, CASHIER);
+    expect(trimmed.version).toBe(1);
+
+    // خفض السعر دون المقبوض (32,000 < 40,000) ⇒ مرفوض.
     await expect(syncDraft({
-      draftId: p.draftId, version: 0, header: { customerId: 1 },
+      draftId: p.draftId, version: trimmed.version, header: { customerId: 1 },
       lines: [GOODS_LINE, { ...CUSTOM_LINE, unitPrice: "30000.00" }],
     }, CASHIER)).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
 
@@ -352,7 +358,7 @@ describe("D5 — I3 + القاعدة ٧: المموّلة محروسة تحري�
       .set({ unitPrice: "10000.00", lineTotal: "10000.00" })
       .where(and(eq(s.receptionDraftLines.draftId, p.draftId), eq(s.receptionDraftLines.lineKind, "CUSTOM")));
     await expect(commitDraft({
-      draftId: p.draftId, version: 0, expectedTotal: "12000.00", shiftId: shift.shiftId,
+      draftId: p.draftId, version: trimmed.version, expectedTotal: "10000.00", shiftId: shift.shiftId,
       collectNow: null,
     }, CASHIER)).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
     expect((await db().select().from(s.invoices)).length).toBe(0);

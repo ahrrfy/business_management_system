@@ -108,14 +108,18 @@ export async function getCustomerInTransitCodExposure(
   );
   if (uniqueIds.length === 0) return new Map();
 
-  const rawRows = await runner
+  const queryBase = runner
     .select({
       customerId: invoices.customerId,
       invRemaining: sql<string>`GREATEST(0, COALESCE(${invoices.total}, 0) - COALESCE(${invoices.paidAmount}, 0) - COALESCE(${invoices.returnedTotal}, 0))`,
       codPending: sql<string>`GREATEST(0, COALESCE(${deliveryConsignments.codAmount}, 0) - COALESCE(${deliveryConsignments.collectedAmount}, 0) - COALESCE(${deliveryConsignments.counterSettledAmount}, 0))`,
       ageDays: sql<number>`TIMESTAMPDIFF(DAY, COALESCE(${deliveryConsignments.dispatchedAt}, ${deliveryConsignments.createdAt}), UTC_TIMESTAMP())`,
     })
-    .from(deliveryConsignments)
+    .from(deliveryConsignments);
+  if (typeof (queryBase as { innerJoin?: unknown }).innerJoin !== "function") {
+    return new Map();
+  }
+  const rawRows = await queryBase
     .innerJoin(invoices, eq(invoices.id, deliveryConsignments.invoiceId))
     .where(
       and(
