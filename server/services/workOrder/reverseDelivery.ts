@@ -28,7 +28,11 @@ import {
 import { lockEconomicInventoryScope } from "../inventory/economicOwnership";
 import type { Tx } from "../../db";
 import { logAuditTx } from "../auditService";
-import { assertTreasuryOutException, lockMaterializedCashReceiptSourceForWrite } from "../cash/cashAvailability";
+import {
+  assertTreasuryOutException,
+  computeDrawerCashBalance,
+  lockMaterializedCashReceiptSourceForWrite,
+} from "../cash/cashAvailability";
 import { effectiveDeliveryLedgerEntrySql } from "../delivery/legacyLedger";
 import { appendDeliveryEvent, appendDeliveryLedgerEntry } from "../delivery/lifecycle";
 import { checkIdempotency, idempotencyHash, recordIdempotencyKey } from "../idempotency";
@@ -40,6 +44,8 @@ import { reverseWorkOrderDeliveryEffectsInTx } from "../reversal/workOrderDelive
 import { type Actor, withTx } from "../tx";
 import { recordWorkOrderEvent } from "../workOrderEvents";
 import { assertWorkOrderBranch, loadWorkOrder } from "./helpers";
+import { reopenWorkOrderStatusInTx } from "./reopenStatus";
+import { updateWorkOrderInTx, type UpdateWorkOrderInput } from "./update";
 import {
   releaseHistoricalCreditOnInvoiceCancelTx,
   transferCustomerReceiptAllocationsTx,
@@ -80,6 +86,12 @@ export interface ReverseWorkOrderDeliveryInput {
   expectedVersion: number;
   reason: string;
   reopen?: boolean;
+  /** عند إعادة الفتح: إبقاء كامل المقبوض كعربون محتجز على الأمر بدلاً من صرف ردّ نقدي/بطاقة. */
+  preserveDepositAsLiability?: boolean;
+  /** المرحلة المستهدفة بعد إعادة الفتح (الافتراضي READY؛ ويمكن الرجوع مباشرة إلى IN_PROGRESS أو RECEIVED). */
+  reopenTargetStatus?: "READY" | "IN_PROGRESS" | "RECEIVED";
+  /** تعديل تجاري ذريّ يُطبَّق فوراً بعد إعادة الفتح داخل المعاملة نفسها. */
+  postReopenEdit?: Omit<UpdateWorkOrderInput, "workOrderId" | "expectedVersion" | "reason"> | null;
   refundShiftId?: number | null;
   forceTreasury?: boolean;
   refundSources: WorkOrderRefundSourcePlan[];
@@ -658,7 +670,7 @@ export async function getWorkOrderReverseDeliveryPreflightInTx(
   const heldDeliveryFee = (await workOrderFeeHeldNet(tx, workOrderId)).toFixed(2);
   const heldCashDeliveryFee = (await workOrderFeeHeldCashNet(tx, workOrderId)).toFixed(2);
   const openReceptionShifts = await tx
-    .select({ id: shifts.id, userId: shifts.userId, userName: users.name, expectedCash: shifts.expectedCash })
+    .select({ id: shifts.id, userId: shifts.userId, userName: users.name, openingBalance: shifts.openingBalance })
     .from(shifts)
     .innerJoin(users, eq(users.id, shifts.userId))
     .where(and(eq(shifts.branchId, Number(wo.branchId)), eq(shifts.status, "OPEN"), eq(shifts.shiftType, "RECEPTION")));
@@ -687,10 +699,19 @@ export async function getWorkOrderReverseDeliveryPreflightInTx(
       .limit(1);
   }
   const consignment = consignmentRows.length > 0 ? consignmentRows[0]! : null;
-  const mappedShifts = openReceptionShifts.map((shift) => ({
-    id: Number(shift.id), userId: Number(shift.userId), userName: shift.userName,
-    expectedCash: shift.expectedCash == null ? null : round2(money(shift.expectedCash)).toFixed(2),
-  }));
+  const mappedShifts = await Promise.all(
+    openReceptionShifts.map(async (shift) => {
+      const liveCash = round2(
+        await computeDrawerCashBalance(tx, Number(shift.id), shift.openingBalance ?? "0"),
+      );
+      return {
+        id: Number(shift.id),
+        userId: Number(shift.userId),
+        userName: shift.userName,
+        expectedCash: toDbMoney(liveCash),
+      };
+    }),
+  );
   const mappedConsignment = consignment ? {
     id: Number(consignment.id), number: consignment.number, status: consignment.status,
     parcelStatus: consignment.parcelStatus, moneyStatus: consignment.moneyStatus,
@@ -832,8 +853,9 @@ export async function lockReverseDeliveryApprovalResourcesInTx(
     (
       await loadWorkOrderInvoiceChargeStateTx(tx, Number(hint.invoiceId), false)
     ).hasCashRefundNeeded;
+  const preserveDeposit = input.reopen === true && input.preserveDepositAsLiability === true;
   const cashSource =
-    requestedPlans.some((plan) => plan.refundMethod === "CASH") ||
+    (!preserveDeposit && requestedPlans.some((plan) => plan.refundMethod === "CASH")) ||
     hasCashFeeRefund ||
     hasCashExtraChargeRefund
       ? await resolveLockedReceptionCashSource(
@@ -911,8 +933,12 @@ export async function reverseWorkOrderDeliveryInTx(
   if (!Number.isInteger(expectedVersion) || expectedVersion <= 0 || reason.length < 3 || reason.length > 500 || !clientRequestId) {
     throw new TRPCError({ code: "BAD_REQUEST", message: "نسخة الأمر وسبب العكس ومفتاحه مطلوبة" });
   }
+  const preserveDeposit = input.reopen === true && input.preserveDepositAsLiability === true;
   const fingerprint = idempotencyHash({
     workOrderId, expectedVersion, reason, reopen: input.reopen === true,
+    ...(preserveDeposit ? { preserveDepositAsLiability: true } : {}),
+    ...(input.reopenTargetStatus ? { reopenTargetStatus: input.reopenTargetStatus } : {}),
+    ...(input.postReopenEdit ? { postReopenEdit: input.postReopenEdit } : {}),
     refundShiftId: input.refundShiftId ?? null,
     ...(input.forceTreasury ? { forceTreasury: true } : {}),
     ...(input.materials && input.materials.length > 0 ? { materials: input.materials } : {}),
@@ -1219,6 +1245,7 @@ export async function reverseWorkOrderDeliveryInTx(
     cashBucket,
     approvedControlRequestId: control.approvedControlRequestId,
     reopen: input.reopen === true,
+    preserveDepositAsLiability: preserveDeposit,
     ...(input.materials && input.materials.length > 0 ? { materials: input.materials } : {}),
     reason,
   }, actor);
@@ -1487,9 +1514,27 @@ export async function reverseWorkOrderDeliveryInTx(
         : inv.createdBy != null
           ? Number(inv.createdBy)
           : null;
+  const preservedDepositAmt = preserveDeposit ? round2(evidence.netPaid) : money(0);
+  const preservedFirstSource = evidence.remaining[0] ?? evidence.sources[0] ?? null;
+  const preservedPaymentMethod =
+    preserveDeposit && preservedDepositAmt.gt(0)
+      ? wo.paymentMethod ??
+        (preservedFirstSource &&
+        preservedFirstSource.method !== "EXCHANGE" &&
+        preservedFirstSource.method !== "CHECK"
+          ? preservedFirstSource.method
+          : null)
+      : null;
+  const preservedDepositReceiptId =
+    preserveDeposit && preservedDepositAmt.gt(0)
+      ? wo.depositReceiptId ?? preservedFirstSource?.receiptId ?? null
+      : null;
+
   await tx.update(workOrders).set(input.reopen === true ? {
     status: "READY", invoiceId: null, deliveredAt: null,
-    deposit: "0.00", depositReceiptId: null, paymentMethod: null,
+    deposit: toDbMoney(preservedDepositAmt),
+    depositReceiptId: preservedDepositReceiptId,
+    paymentMethod: preservedPaymentMethod,
     cancelReason: null, cancelledAt: null, cancelledBy: null,
     kanbanState: "NORMAL", blockedReason: null,
     ...(wo.createdBy == null && preservedCreatorId != null
@@ -1501,12 +1546,68 @@ export async function reverseWorkOrderDeliveryInTx(
     kanbanState: "NORMAL", blockedReason: null,
   }).where(eq(workOrders.id, workOrderId));
 
+  let finalReopenStatus: "READY" | "IN_PROGRESS" | "RECEIVED" = "READY";
+  if (input.reopen === true && input.reopenTargetStatus && input.reopenTargetStatus !== "READY") {
+    const targetSteps: Array<"IN_PROGRESS" | "RECEIVED"> =
+      input.reopenTargetStatus === "RECEIVED"
+        ? ["IN_PROGRESS", "RECEIVED"]
+        : ["IN_PROGRESS"];
+    for (const stepStatus of targetSteps) {
+      const [latestWo] = await tx
+        .select({ version: workOrders.version })
+        .from(workOrders)
+        .where(eq(workOrders.id, workOrderId))
+        .limit(1);
+      await reopenWorkOrderStatusInTx(
+        tx,
+        {
+          workOrderId,
+          expectedVersion: Number(latestWo?.version ?? expectedVersion),
+          targetStatus: stepStatus,
+          reason: `إعادة فتح بعد عكس التسليم: ${reason}`.slice(0, 500),
+          ...(stepStatus === "RECEIVED"
+            ? {
+                materials: input.materials ?? null,
+                confirmAllMaterialsReturnedUsable: !input.materials || input.materials.length === 0,
+              }
+            : {}),
+        },
+        actor,
+        {
+          approvedControlRequestId: control.approvedControlRequestId,
+          requestedByUserId: control.requestedByUserId ?? null,
+        },
+      );
+      finalReopenStatus = stepStatus;
+    }
+  }
+
+  if (input.reopen === true && input.postReopenEdit && Object.keys(input.postReopenEdit).length > 0) {
+    await updateWorkOrderInTx(
+      tx,
+      {
+        ...input.postReopenEdit,
+        workOrderId,
+        reason: `تعديل فوري عقب إعادة فتح الأمر المفوتر: ${reason}`.slice(0, 500),
+      },
+      actor,
+      {
+        approvedControlRequestId: control.approvedControlRequestId,
+        requestedByUserId: control.requestedByUserId ?? null,
+        skipVersionCheck: true,
+      },
+    );
+  }
+
   await syncInvoiceSadaqahInTx(tx, invoiceId, actor.userId);
 
   await recordWorkOrderEvent(tx, {
     workOrderId, eventType: "REVERSED",
     payload: {
       invoiceId, reason, reopen: input.reopen === true,
+      preserveDepositAsLiability: preserveDeposit,
+      preservedDeposit: toDbMoney(preservedDepositAmt),
+      reopenTargetStatus: input.reopen === true ? finalReopenStatus : null,
       netPaidBefore: evidence.netPaid.toFixed(2), paidAfterImmediate: paidAfterImmediate.toFixed(2),
       pendingRefundReceiptIds, controlRequestId: control.approvedControlRequestId,
     },
@@ -1526,9 +1627,12 @@ export async function reverseWorkOrderDeliveryInTx(
   return {
     workOrderId, invoiceId, replayed: false as const,
     reversedTotal: total.toFixed(2),
-    refundedTotal: round2(requestedPlans.reduce((sum, plan) => sum.plus(money(plan.amount)), money(0))).toFixed(2),
+    refundedTotal: preserveDeposit
+      ? "0.00"
+      : round2(requestedPlans.reduce((sum, plan) => sum.plus(money(plan.amount)), money(0))).toFixed(2),
+    preservedDeposit: toDbMoney(preservedDepositAmt),
     paidAmount: paidAfterImmediate.toFixed(2), pendingRefundReceiptIds,
-    status: input.reopen === true ? "READY" as const : "CANCELLED" as const,
+    status: input.reopen === true ? finalReopenStatus : ("CANCELLED" as const),
   };
 }
 

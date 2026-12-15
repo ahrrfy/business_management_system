@@ -18,7 +18,7 @@ import { appliedCollectionsForWorkOrder } from "../deposits";
 import { workOrderFeeHeldCashNet } from "./deliveryFeeRefund";
 import type { RefundDrawerCandidate, RefundPreflight, WorkOrderRefundOperation } from "@shared/refundPreflight";
 import { loadShipmentMembersTx } from "../delivery/shipments";
-import { loadWorkOrderDepositReceiptSet } from "./depositReceiptSet";
+import { loadWorkOrderDepositReceiptBalances } from "./depositReceiptSet";
 import { loadRefundCaps } from "../returns/refundCaps";
 
 /** طرقُ القبض التي يخرج ردُّها نقداً — TELECOM بلا سكّة ردّ فيُردّ نقداً (نفسُ قاعدة الخدمات). */
@@ -95,9 +95,9 @@ async function cancelCashOut(tx: Tx, order: { id: number; branchId: number; depo
   // ① العربونُ المباشر — محكومٌ بـ`deposit > 0` كما في `cancel.ts` (إيصالُه يحمل قيمةَ العمود).
   if (refundD.gt(0)) {
     const directExpected = refundD.minus(applied.reduce((sum, part) => sum.plus(money(part.amount)), money(0)));
-    const direct = await loadWorkOrderDepositReceiptSet(tx, order, directExpected.toFixed(2), { lock: false });
+    const direct = await loadWorkOrderDepositReceiptBalances(tx, order, directExpected.toFixed(2), { lock: false });
     for (const dep of direct) {
-      if (exitsCashDrawer(dep.paymentMethod)) total = total.plus(money(dep.amount));
+      if (exitsCashDrawer(dep.receipt.paymentMethod)) total = total.plus(money(dep.remainingAmount));
     }
   }
 

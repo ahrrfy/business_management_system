@@ -276,6 +276,7 @@ const EXTRA_MIGRATIONS = [
   "drizzle/migrations/0444_invoice_extra_charges_cod.sql",
   // تحديث قيد chk_fcp_receipt للسماح بصفوف REFUND غير النقدية (عكس عهدة المندوب أو إيداع رصيد المتجر).
   "drizzle/migrations/0445_fcp_refund_non_receipt.sql",
+  "drizzle/migrations/0446_workorder_reopen_status_enum.sql",
   // PR #5 (0448): عجز العهدة كخسارة معتمدة من المالك (T1) + فك قفل عدّ العهدة المرفوض (T2) + الإغلاق الجزئي لأوامر الشراء (I1).
   "drizzle/migrations/0448_delivery_ar_and_cross_module_deadends.sql",
 ];

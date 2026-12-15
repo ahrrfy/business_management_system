@@ -2165,6 +2165,17 @@ try {
     process.exit(1);
   }
 
+  const [woControlEnumRows] = await conn.query(
+    `SELECT COLUMN_TYPE AS colType FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'workOrderControlRequests' AND COLUMN_NAME = 'requestType'`,
+  );
+  const woControlColType = String(woControlEnumRows?.[0]?.colType ?? "");
+  if (!woControlColType.includes("'REOPEN_STATUS'")) {
+    console.error("⛔ تحقّق 0446 فشل: workOrderControlRequests.requestType لا يحتوي على REOPEN_STATUS.");
+    await conn.end();
+    process.exit(1);
+  }
+
   console.log(
     `✓ تحقّق المخطط: ${Object.keys(expected).length} جدولاً مطابقة لـ snapshot (${snapFiles[snapFiles.length - 1]}).`,
   );

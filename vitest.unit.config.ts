@@ -5,6 +5,7 @@ import { defineConfig } from "vitest/config";
 export const UNIT_TEST_FILES: string[] = [
   "server/services/__tests__/pr1ProdSilentLossHardening.unit.test.ts",
   "server/services/__tests__/pr2UiPrintAndCrons.unit.test.ts",
+  "server/services/__tests__/pr3WorkOrderLifecycle.unit.test.ts",
   "server/services/__tests__/productStudioImageExport.unit.test.ts",
   "shared/__tests__/auditPresentation.test.ts",
   "server/__tests__/pushSharedWorkstationGuard.unit.test.ts",
