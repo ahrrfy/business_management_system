@@ -219,6 +219,8 @@ export default function Employees() {
             columns={employeeColumns}
             data={rows}
             loading={list.isLoading}
+            error={list.error}
+            onRetry={() => void list.refetch()}
             searchable={false}
             /* البحث والفلاتر في ListToolbar (تُغذّي الاستعلام) — بلا هذا لا يرى الجدول أنّ
                الفلترة نشطة فيُعلن «لا موظفين بعد» ويدعو لإضافة أوّل موظّف والموظّفون موجودون. */

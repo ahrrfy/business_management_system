@@ -9,6 +9,7 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { PageHeader } from "@/components/PageHeader";
+import { ErrorState } from "@/components/PageState";
 import { StatCard } from "@/components/StatCard";
 import { DataTable } from "@/components/data-table/DataTable";
 import type { ColumnDef } from "@tanstack/react-table";
@@ -223,6 +224,13 @@ export default function ExchangeReconcile() {
           </Button>
         </div>
       </Card>
+
+      {rec.isError && (
+        <ErrorState
+          message={rec.error?.message || "تعذّر جلب بيانات المطابقة."}
+          onRetry={() => void rec.refetch()}
+        />
+      )}
 
       {r && (
         <>

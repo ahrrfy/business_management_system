@@ -126,10 +126,17 @@ export async function setKioskDeviceActive(id: number, active: boolean): Promise
     .where(eq(kioskDevices.id, id));
 }
 
-/** حذف جهاز نهائياً. */
+/** حذف جهاز نهائياً مع التحقق من وجود الصف المحذوف (M5). */
 export async function deleteKioskDevice(id: number): Promise<void> {
   const db = requireDb();
-  await db.delete(kioskDevices).where(eq(kioskDevices.id, id));
+  const res = await db.delete(kioskDevices).where(eq(kioskDevices.id, id));
+  const affectedRows = Number(
+    (Array.isArray(res) ? (res[0] as { affectedRows?: number }) : (res as { affectedRows?: number }))
+      ?.affectedRows ?? 0,
+  );
+  if (affectedRows === 0) {
+    throw new Error("الجهاز غير موجود أو تم حذفه مسبقاً");
+  }
 }
 
 /** تعديل بيانات الجهاز (الاسم أو الفرع). */

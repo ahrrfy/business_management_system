@@ -11,6 +11,7 @@ import cron, { type ScheduledTask } from "node-cron";
 import { and, asc, eq, inArray, lt, or, sql } from "drizzle-orm";
 import { branches, payrollObligations, pushDailyClaim, users } from "../../drizzle/schema";
 import { getDb } from "../db";
+import { logger } from "../logger";
 import { isBackgroundOperationActive, runBackgroundJob } from "../lib/backgroundJobRunner";
 import { getDashboardMetrics } from "./reports/dashboard";
 import { createAppNotification } from "./appNotificationService";
@@ -248,8 +249,9 @@ export async function runMorningBriefPush(): Promise<MorningPushRunResult> {
       });
       if (notification.created) result.sent++;
       else result.skippedAlreadySent++;
-    } catch {
+    } catch (err) {
       // فشل مستخدم واحد لا يوقف البقيّة (idempotency log يمنع الازدواج الغد).
+      logger.warn({ err, userId }, "morningPush: فشل إرسال إشعار برنامج اليوم لمستخدم");
       result.failed++;
     }
   }
@@ -257,31 +259,34 @@ export async function runMorningBriefPush(): Promise<MorningPushRunResult> {
     const payroll = await notifyUpcomingPayrollDue();
     result.sent += payroll.created;
     result.skippedAlreadySent += payroll.skippedAlreadySent;
-  } catch {
+  } catch (err) {
+    logger.warn({ err }, "morningPush: فشل إشعار استحقاق الرواتب");
     result.failed++;
   }
   try {
     const zakatReminder = await notifyAnnualZakatDue();
     result.sent += zakatReminder.created;
     result.skippedAlreadySent += zakatReminder.skippedAlreadySent;
-  } catch {
+  } catch (err) {
+    logger.warn({ err }, "morningPush: فشل إشعار تذكير الزكاة");
     result.failed++;
   }
   try {
     const pruneCutoff = baghdadToday(new Date(Date.now() - 30 * 24 * 60 * 60 * 1_000));
     await db.delete(pushDailyClaim).where(lt(pushDailyClaim.claimDay, pruneCutoff));
-  } catch {
-    // تقليم السجل التاريخي لا يوقف دورة الاشعارات
+  } catch (err) {
+    logger.warn({ err }, "morningPush: تعذّر تقليم سجل pushDailyClaim التاريخي");
   }
   try {
     await withTx((tx) => applyDueEmployeeTransfersTx(tx));
-  } catch {
-    // تنفيذ التنقلات المستحقة محمي بذاته
+  } catch (err) {
+    logger.warn({ err }, "morningPush: تعذّر تطبيق تنقلات الموظفين المستحقة");
   }
   return result;
 }
 
 let cronTask: ScheduledTask | null = null;
+let cronInFlight = false;
 
 /** تشغيل الجدولة عند إقلاع الخادم. آمنة الاستدعاء مرّتين (تُوقف السابقة أولاً). */
 export function startMorningPushCron(): void {
@@ -289,25 +294,40 @@ export function startMorningPushCron(): void {
   if (process.env.NODE_ENV === "test") return;
   const cronExpr = process.env.MORNING_PUSH_CRON || "0 4 * * *"; // 04:00 UTC = 07:00 بغداد
   if (!cron.validate(cronExpr)) {
-    console.error(`[push] MORNING_PUSH_CRON غير صالح: ${cronExpr}`);
+    logger.error({ cronExpr }, "[push] MORNING_PUSH_CRON غير صالح");
     return;
   }
   if (cronTask) cronTask.stop();
   cronTask = cron.schedule(
     cronExpr,
     async () => {
+      if (cronInFlight) {
+        logger.warn("[push] morning brief cron skipped because previous run is still active");
+        return;
+      }
+      cronInFlight = true;
       try {
         const r = await runMorningBriefPush();
-        console.info(
-          `[push] morning brief: candidates=${r.candidates} sent=${r.sent} skippedAlreadySent=${r.skippedAlreadySent} skippedEmpty=${r.skippedEmpty} goneRevoked=${r.goneRevoked} failed=${r.failed}`,
+        logger.info(
+          {
+            candidates: r.candidates,
+            sent: r.sent,
+            skippedAlreadySent: r.skippedAlreadySent,
+            skippedEmpty: r.skippedEmpty,
+            goneRevoked: r.goneRevoked,
+            failed: r.failed,
+          },
+          "[push] morning brief completed",
         );
       } catch (e) {
-        console.error("[push] morning brief cron threw:", e);
+        logger.error({ err: e }, "[push] morning brief cron threw");
+      } finally {
+        cronInFlight = false;
       }
     },
     { timezone: "UTC" },
   );
-  console.info(`[push] scheduler started (cron: ${cronExpr} UTC)`);
+  logger.info({ cronExpr }, "[push] scheduler started (UTC)");
 }
 
 /** للاختبار فقط — يوقف الجدولة النشطة (نظافة). */

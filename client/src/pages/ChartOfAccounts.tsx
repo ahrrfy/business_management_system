@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { PageHeader } from "@/components/PageHeader";
+import { ErrorState } from "@/components/PageState";
 import { DataTable } from "@/components/data-table/DataTable";
 import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
 import type { ColumnDef } from "@tanstack/react-table";
@@ -87,7 +88,13 @@ export default function ChartOfAccounts() {
         />
       </div>
       {tree.isLoading && <p className="text-sm text-muted-foreground">{ACTION_LABELS.loading}</p>}
-      {!tree.isLoading && filteredGroups.length === 0 && (
+      {tree.isError && (
+        <ErrorState
+          message={tree.error?.message || "تعذّر تحميل شجرة الحسابات."}
+          onRetry={() => void tree.refetch()}
+        />
+      )}
+      {!tree.isLoading && !tree.isError && filteredGroups.length === 0 && (
         <Card>
           <CardContent className="py-8 text-center text-sm text-muted-foreground">
             {search.trim() ? "لا توجد حسابات مطابقة للبحث." : "لا حسابات بعد."}

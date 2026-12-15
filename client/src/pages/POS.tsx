@@ -9,7 +9,7 @@ import { deliveryFeeTenderForGoods } from "@/components/pos/feeTenderUi";
 import { newClientRequestId } from "@/lib/countQueue";
 import { confirm } from "@/lib/confirm";
 import { fmtDate, fmtDateTime, fmtTime } from "@/lib/date";
-import { notify, errMsg } from "@/lib/notify";
+import { notify, errMsg, markErrorNotified, notifyPrintFailure } from "@/lib/notify";
 import { D, round2 } from "@/lib/money";
 import { usePOSShiftOpening } from "@/hooks/usePOSShiftOpening";
 import { reservePrintWindow, releaseReservedPrintWindow } from "@/lib/printing/brand";
@@ -142,7 +142,7 @@ export default function POS() {
   const fundingRequestsQ = trpc.shifts.fundingRequests.useQuery(undefined, { enabled: me.data != null && !offline });
   const acceptFundingM = trpc.shifts.respondFunding.useMutation({
     onSuccess: async (res) => {
-      if (res.status === "COMPLETED") void printCashDropReceipt({ dropNumber: res.referenceNumber, shiftId: res.shiftId, amount: res.amount, destinationLabel: "تمويل مستلم في عهدة الدرج", branchName: activeBranchName, cashierName: me.data?.name, reason: `سند استلام تمويل عهدة — ${res.evidenceNote}` }).catch(() => {}).finally(() => releaseReservedPrintWindow());
+      if (res.status === "COMPLETED") void printCashDropReceipt({ dropNumber: res.referenceNumber, shiftId: res.shiftId, amount: res.amount, destinationLabel: "تمويل مستلم في عهدة الدرج", branchName: activeBranchName, cashierName: me.data?.name, reason: `سند استلام تمويل عهدة — ${res.evidenceNote}` }).catch(notifyPrintFailure).finally(() => releaseReservedPrintWindow());
       else releaseReservedPrintWindow();
       notify.ok("أضيفت العهدة إلى الدرج بعد تأكيد الاستلام");
       await Promise.all([fundingRequestsQ.refetch(), shiftQ.refetch()]);
@@ -731,7 +731,7 @@ export default function POS() {
       } else {
         setReceipt(alignedRec);
         notify.ok(`تم البيع — فاتورة ${r.invoiceNumber}`, saleMsg);
-        if (alignedRec.delivery || alignedRec.consignmentNumber) void printPosDeliveryShippingLabel({ ...alignedRec, customerPhone: ctx.customerPhone, delivery: alignedRec.delivery ? { ...alignedRec.delivery, ...ctx.labelMeta } : null }, printAuthorizedDocument, lblWin, false).catch(() => {});
+        if (alignedRec.delivery || alignedRec.consignmentNumber) void printPosDeliveryShippingLabel({ ...alignedRec, customerPhone: ctx.customerPhone, delivery: alignedRec.delivery ? { ...alignedRec.delivery, ...ctx.labelMeta } : null }, printAuthorizedDocument, lblWin, false).catch(notifyPrintFailure);
         else { try { lblWin?.close(); } catch { /* noop */ } }
         try {
           const printed = await printAuthorizedReceipt(alignedRec);
@@ -822,6 +822,7 @@ export default function POS() {
       setTabs((prev) => applyPosCouponPreviewToTabs(prev, snapshot, liveMeta(), result));
       notify.ok(`تم تطبيق الكوبون — ${result.programName}`);
     } catch (error) {
+      markErrorNotified(error);
       if (isPosCouponPreviewFresh(snapshot, { latestRequestSeq: couponReqSeqRef.current, cartRevision: cartRevisionRef.current, activeTabId: couponLiveRef.current.activeId, branchId: couponLiveRef.current.branchId, effectiveTier: couponLiveRef.current.effectiveTier, cartHasDigital: cartHasDigitalRef.current, tab: couponLiveRef.current.activeTab })) notify.err(error);
     }
   }

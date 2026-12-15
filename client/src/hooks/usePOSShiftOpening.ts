@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import { trpc } from "@/lib/trpc";
-import { notify } from "@/lib/notify";
+import { notify, notifyPrintFailure } from "@/lib/notify";
 import { fmt } from "@/lib/money";
 import { releaseReservedPrintWindow, reservePrintWindow } from "@/lib/printing/brand";
 import { printShiftOpen } from "@/lib/printing/print";
@@ -33,7 +33,7 @@ export function usePOSShiftOpening({
         cashierName,
         branchName,
         openedAt: new Date(),
-      }).catch(() => {}).finally(() => releaseReservedPrintWindow());
+      }).catch(notifyPrintFailure).finally(() => releaseReservedPrintWindow());
     },
     onError: (e) => {
       releaseReservedPrintWindow();

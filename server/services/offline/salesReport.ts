@@ -29,6 +29,8 @@ export interface OfflineSalesReportRow {
 
 export interface OfflineSalesReport {
   rows: OfflineSalesReportRow[];
+  truncated: boolean;
+  totalCount: number;
   totals: {
     count: number;
     total: string;
@@ -105,19 +107,43 @@ export async function buildOfflineSalesReport(filter: {
     .select({
       count: sql<number>`count(*)`,
       total: sql<string>`coalesce(sum(case when ${invoices.status} = 'RETURNED' then 0 else greatest(0, ${invoices.total} - coalesce(${invoices.returnedTotal}, 0)) end), 0)`,
+      avgLagMinutes: sql<number | null>`ROUND(AVG(CASE WHEN ${invoices.capturedAt} IS NOT NULL THEN GREATEST(0, TIMESTAMPDIFF(SECOND, ${invoices.capturedAt}, ${invoices.createdAt}) / 60.0) END))`,
+      maxLagMinutes: sql<number | null>`ROUND(MAX(CASE WHEN ${invoices.capturedAt} IS NOT NULL THEN GREATEST(0, TIMESTAMPDIFF(SECOND, ${invoices.capturedAt}, ${invoices.createdAt}) / 60.0) END))`,
+      lateSyncedCount: sql<number>`SUM(CASE WHEN ${shifts.closedAt} IS NOT NULL AND ${invoices.createdAt} > ${shifts.closedAt} THEN 1 ELSE 0 END)`,
     })
     .from(invoices)
+    .leftJoin(shifts, eq(invoices.shiftId, shifts.id))
     .where(and(...conds));
 
+  const totalCount = Number(agg?.count ?? 0);
   const lags = rows.map((r) => r.replayLagMinutes).filter((v): v is number => v != null);
+  const avgLagMinutes =
+    agg?.avgLagMinutes != null
+      ? Number(agg.avgLagMinutes)
+      : lags.length
+        ? Math.round(lags.reduce((s, v) => s + v, 0) / lags.length)
+        : null;
+  const maxLagMinutes =
+    agg?.maxLagMinutes != null
+      ? Number(agg.maxLagMinutes)
+      : lags.length
+        ? Math.max(...lags)
+        : null;
+  const lateSyncedCount =
+    agg?.lateSyncedCount != null
+      ? Number(agg.lateSyncedCount)
+      : rows.filter((r) => r.lateSynced).length;
+
   return {
     rows,
+    truncated: totalCount > rows.length,
+    totalCount,
     totals: {
-      count: Number(agg?.count ?? 0),
+      count: totalCount,
       total: String(agg?.total ?? "0"),
-      avgLagMinutes: lags.length ? Math.round(lags.reduce((s, v) => s + v, 0) / lags.length) : null,
-      maxLagMinutes: lags.length ? Math.max(...lags) : null,
-      lateSyncedCount: rows.filter((r) => r.lateSynced).length,
+      avgLagMinutes,
+      maxLagMinutes,
+      lateSyncedCount,
     },
   };
 }

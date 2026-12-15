@@ -542,7 +542,14 @@ export default function TreasuryReport() {
               columns={shiftColumns}
               emptyText="لا ورديات فُتحت في الفترة."
             />
-            {ts.shifts.count > ts.shifts.shownCount && <p className="border-t px-4 py-2 text-xs text-muted-foreground">تُعرض أحدث {ts.shifts.shownCount} وردية من أصل {ts.shifts.count}. صدّر Excel للحصول على الصفوف المعروضة.</p>}
+            {(ts.shifts.truncated || ts.shifts.count > ts.shifts.shownCount) && (
+              <div
+                role="status"
+                className="border-t border-[var(--sem-warn)]/40 bg-[var(--sem-warn)]/10 px-4 py-2.5 text-xs font-semibold text-foreground"
+              >
+                تنبيه اقتطاع: تُعرض أحدث {ts.shifts.shownCount} وردية من أصل {ts.shifts.count} في الفترة — الإجماليات أعلى التقرير شاملة؛ ضيّق الفترة لرؤية كامل الصفوف.
+              </div>
+            )}
           </CardContent>
         </Card>
       )}

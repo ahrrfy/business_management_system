@@ -132,6 +132,7 @@ export interface TaskResponseReportResult {
   to: string;
   overall: TaskResponseMetrics;
   byKind: TaskResponseMetrics[];
+  truncated?: boolean;
 }
 
 interface TaskAccBucket {
@@ -279,6 +280,7 @@ export async function taskResponseReport(input: WhatsappReportInput): Promise<Ta
     to: input.to,
     overall: finalizeBucket("ALL", overallBucket),
     byKind,
+    truncated: convRows.length >= MAX_SCAN,
   };
 }
 
@@ -302,6 +304,7 @@ export interface AgentVolumeReportResult {
   from: string;
   to: string;
   rows: AgentVolumeRow[];
+  truncated?: boolean;
 }
 
 export async function agentVolumeReport(input: WhatsappReportInput): Promise<AgentVolumeReportResult> {
@@ -431,7 +434,7 @@ export async function agentVolumeReport(input: WhatsappReportInput): Promise<Age
     }))
     .sort((a, b) => b.assigned - a.assigned);
 
-  return { from: input.from, to: input.to, rows };
+  return { from: input.from, to: input.to, rows, truncated: convRows.length >= MAX_SCAN };
 }
 
 // ══════════════════════════════════════ ٣) تقرير CSAT ══════════════════════════════════════
@@ -453,6 +456,7 @@ export interface CsatReportResult {
   average: string | null;
   /** توزيع الدرجات ١..٥ — كل درجة تظهر دائماً ولو بعدّاد صفر. */
   distribution: CsatDistributionEntry[];
+  truncated?: boolean;
 }
 
 export async function csatReport(input: WhatsappReportInput): Promise<CsatReportResult> {
@@ -540,6 +544,7 @@ export async function csatReport(input: WhatsappReportInput): Promise<CsatReport
         ? new Decimal(sum).div(answered).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2)
         : null,
     distribution: [1, 2, 3, 4, 5].map((score) => ({ score, count: counts[score] ?? 0 })),
+    truncated: fbRows.length >= MAX_SCAN,
   };
 }
 
@@ -597,6 +602,7 @@ export interface CampaignPerformanceReportResult {
   to: string;
   rows: CampaignPerformanceRow[];
   summary: CampaignPerformanceSummary;
+  truncated?: boolean;
 }
 
 const RECIPIENT_STATUSES = ["PENDING", "QUEUED", "SENT", "DELIVERED", "READ", "FAILED", "SKIPPED_OPTOUT"] as const;
@@ -726,5 +732,6 @@ export async function campaignPerformanceReport(input: WhatsappReportInput): Pro
       costEstimate: toDbMoney(totals.costEstimate),
       actualCost: toDbMoney(totals.actualCost),
     },
+    truncated: broadcastRows.length >= MAX_SCAN,
   };
 }

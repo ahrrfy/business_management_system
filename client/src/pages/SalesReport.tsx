@@ -11,6 +11,7 @@ import type { StatementLineItem } from "@/lib/statementPeriodLedger";
 import { fmtQty } from "@shared/quantityFormat";
 import { useUrlFilters } from "@/hooks/useUrlFilters";
 import { exportRows } from "@/lib/export";
+import { notify } from "@/lib/notify";
 import { fmtDate } from "@/lib/date";
 import { sourceTypeLabel } from "@/lib/labels";
 import { INVOICE_FILTER_METHODS, METHOD_LABEL, paymentMethodLabel, type InvoiceFilterMethod } from "@/lib/paymentMethod";
@@ -403,6 +404,8 @@ export default function SalesReport() {
           rows={invRows}
           totals={totals}
           isLoading={invoiceQ.isLoading}
+          error={invoiceQ.error}
+          onRetry={() => void invoiceQ.refetch()}
           from={f.from}
           to={f.to}
           branchLabel={f.branch === "" ? "الكل" : branches.data?.find((b) => b.id === Number(f.branch))?.name ?? "—"}
@@ -416,6 +419,8 @@ export default function SalesReport() {
         <TopProductsTab
           rows={topQ.data ?? []}
           isLoading={topQ.isLoading}
+          error={topQ.error}
+          onRetry={() => void topQ.refetch()}
           by={topBy}
           from={f.from}
           to={f.to}
@@ -426,6 +431,8 @@ export default function SalesReport() {
         <SlowMoversTab
           rows={slowQ.data ?? []}
           isLoading={slowQ.isLoading}
+          error={slowQ.error}
+          onRetry={() => void slowQ.refetch()}
           sinceDays={sinceDays}
         />
       )}
@@ -433,6 +440,8 @@ export default function SalesReport() {
         <CategoryProfitTab
           rows={catQ.data ?? []}
           isLoading={catQ.isLoading}
+          error={catQ.error}
+          onRetry={() => void catQ.refetch()}
           from={f.from}
           to={f.to}
           showCost={showCost}
@@ -448,6 +457,8 @@ function InvoicesTab({
   rows,
   totals,
   isLoading,
+  error,
+  onRetry,
   from,
   to,
   branchLabel,
@@ -459,6 +470,8 @@ function InvoicesTab({
   rows: ReportRow[];
   totals: RouterOutputs["reports"]["salesReport"]["totals"] | undefined;
   isLoading: boolean;
+  error?: unknown;
+  onRetry?: () => void;
   from: string;
   to: string;
   branchLabel: string;
@@ -566,6 +579,8 @@ function InvoicesTab({
         data={rows}
         searchPlaceholder="بحث في التقرير…"
         loading={isLoading}
+        error={error}
+        onRetry={onRetry}
         emptyText="لا فواتير في هذا النطاق."
         toolbar={
           <>
@@ -685,6 +700,8 @@ function InvoicesTab({
                       { key: "status", header: "الحالة", map: (r) => invoiceStatusLabel(r.status) },
                     ],
                   });
+                } catch (err) {
+                  notify.err(err, "تعذّر تصدير تقرير المبيعات — تحقّق من الاتصال وأعد المحاولة.");
                 } finally {
                   setExporting(false);
                 }
@@ -745,6 +762,8 @@ const COST_KEYS_TOP = new Set(["cost", "profit", "marginPct"]);
 function TopProductsTab({
   rows,
   isLoading,
+  error,
+  onRetry,
   by,
   from,
   to,
@@ -752,6 +771,8 @@ function TopProductsTab({
 }: {
   rows: TopRow[];
   isLoading: boolean;
+  error?: unknown;
+  onRetry?: () => void;
   by: "revenue" | "qty";
   from: string;
   to: string;
@@ -767,6 +788,8 @@ function TopProductsTab({
       data={rows}
       searchPlaceholder="بحث في المنتجات…"
       loading={isLoading}
+      error={error}
+      onRetry={onRetry}
       emptyText="لا مبيعات في هذا النطاق."
       toolbar={
         <Button
@@ -831,10 +854,14 @@ const slowColumns: ColumnDef<SlowRow, unknown>[] = [
 function SlowMoversTab({
   rows,
   isLoading,
+  error,
+  onRetry,
   sinceDays,
 }: {
   rows: SlowRow[];
   isLoading: boolean;
+  error?: unknown;
+  onRetry?: () => void;
   sinceDays: number;
 }) {
   return (
@@ -843,6 +870,8 @@ function SlowMoversTab({
       data={rows}
       searchPlaceholder="بحث…"
       loading={isLoading}
+      error={error}
+      onRetry={onRetry}
       emptyText="لا منتجات بطيئة الحركة في هذا النطاق."
       toolbar={
         <Button
@@ -913,12 +942,16 @@ const COST_KEYS_CAT = new Set(["cost", "profit", "marginPct"]);
 function CategoryProfitTab({
   rows,
   isLoading,
+  error,
+  onRetry,
   from,
   to,
   showCost,
 }: {
   rows: CatRow[];
   isLoading: boolean;
+  error?: unknown;
+  onRetry?: () => void;
   from: string;
   to: string;
   showCost: boolean;
@@ -933,6 +966,8 @@ function CategoryProfitTab({
       data={rows}
       searchPlaceholder="بحث في الفئات…"
       loading={isLoading}
+      error={error}
+      onRetry={onRetry}
       emptyText="لا بيانات في هذا النطاق."
       toolbar={
         <Button

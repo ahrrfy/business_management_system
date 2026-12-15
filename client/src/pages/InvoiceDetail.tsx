@@ -55,7 +55,7 @@ import { Link, useLocation, useParams, useSearch } from "wouter";
 import { ChevronDown, Download, FileText, FileWarning, Package, Pencil, Printer, RotateCcw, Truck } from "lucide-react";
 import { SalesReturnDrawer } from "@/components/invoice/SalesReturnDrawer";
 import { downloadOfficialPdf } from "@/lib/exportPdf";
-import { notify } from "@/lib/notify";
+import { notify, notifyPrintFailure } from "@/lib/notify";
 import { getDeviceCode } from "@/lib/offline/outbox";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { POS_METHODS as METHODS, paymentMethodLabel } from "@/lib/paymentMethod";
@@ -178,7 +178,7 @@ export default function InvoiceDetail() {
     onSuccess: async (r) => {
       const win = actionPrintWinRef.current; actionPrintWinRef.current = null; const snap = lastPaySnapRef.current; lastPaySnapRef.current = null;
       splitTender.reset(true);
-      if (inv.data && snap) void printInvoicePaymentReceipt({ receiptNumber: (r as { receiptNumber?: string | null }).receiptNumber ?? null, invoiceNumber: inv.data.invoiceNumber, customerName: inv.data.customerName, customerPhone: inv.data.customerPhone, invoiceTotal: snap.invoiceTotal, paidBefore: snap.paidBefore, amountPaid: snap.amount, remainingAfter: snap.remainingAfter, paymentMethod: snap.method, reference: snap.reference, payments: snap.payments, cashierName: me.data?.name ?? null }, { into: win }).catch(() => {});
+      if (inv.data && snap) void printInvoicePaymentReceipt({ receiptNumber: (r as { receiptNumber?: string | null }).receiptNumber ?? null, invoiceNumber: inv.data.invoiceNumber, customerName: inv.data.customerName, customerPhone: inv.data.customerPhone, invoiceTotal: snap.invoiceTotal, paidBefore: snap.paidBefore, amountPaid: snap.amount, remainingAfter: snap.remainingAfter, paymentMethod: snap.method, reference: snap.reference, payments: snap.payments, cashierName: me.data?.name ?? null }, { into: win }).catch(notifyPrintFailure);
       else { try { win?.close(); } catch { /* noop */ } }
       setDone(`تم تسجيل الدفعة. الحالة: ${invoiceStatusLabel(r.status)}. ${"notice" in r ? r.notice : ""}`); setError("");
       await Promise.all([utils.sales.get.invalidate({ invoiceId }), utils.sales.list.invalidate()]);
@@ -204,7 +204,7 @@ export default function InvoiceDetail() {
       const win = actionPrintWinRef.current; actionPrintWinRef.current = null;
       if (r.mode === "EXECUTED" && inv.data) {
         const origTotal = round2(D(inv.data.total ?? "0").plus(D(inv.data.extraCharges?.total ?? "0"))).toFixed(2);
-        void printOrderCancellationReceipt({ documentNumber: inv.data.invoiceNumber, orderKind: "INVOICE", customerName: inv.data.customerName, customerPhone: inv.data.customerPhone, originalTotal: origTotal, refundedAmount: r.refundAmount ?? "0", pendingRefundAmount: r.pendingRefundAmount ?? "0", pendingRefundRef: r.refundVoucherNumber ?? null, refundMethod: cancelMethod, refundCashBucket: (r as { refundCashBucket?: string | null }).refundCashBucket ?? null, refundShiftId: (r as { refundShiftId?: number | null }).refundShiftId ?? null, refundShiftUserName: (r as { refundShiftUserName?: string | null }).refundShiftUserName ?? null, reason: cancelReason, cashierName: me.data?.name ?? null }, { into: win }).catch(() => {});
+        void printOrderCancellationReceipt({ documentNumber: inv.data.invoiceNumber, orderKind: "INVOICE", customerName: inv.data.customerName, customerPhone: inv.data.customerPhone, originalTotal: origTotal, refundedAmount: r.refundAmount ?? "0", pendingRefundAmount: r.pendingRefundAmount ?? "0", pendingRefundRef: r.refundVoucherNumber ?? null, refundMethod: cancelMethod, refundCashBucket: (r as { refundCashBucket?: string | null }).refundCashBucket ?? null, refundShiftId: (r as { refundShiftId?: number | null }).refundShiftId ?? null, refundShiftUserName: (r as { refundShiftUserName?: string | null }).refundShiftUserName ?? null, reason: cancelReason, cashierName: me.data?.name ?? null }, { into: win }).catch(notifyPrintFailure);
       }
       else { try { win?.close(); } catch { /* noop */ } }
       setError(""); setCancelOpen(false); setCancelReason("");
@@ -226,7 +226,7 @@ export default function InvoiceDetail() {
       const win = actionPrintWinRef.current; actionPrintWinRef.current = null;
       if (inv.data) {
         const origTotal = round2(D(inv.data.total ?? "0").plus(D(inv.data.extraCharges?.total ?? "0"))).toFixed(2);
-        void printOrderCancellationReceipt({ documentNumber: inv.data.invoiceNumber, orderKind: "INVOICE", customerName: inv.data.customerName, customerPhone: inv.data.customerPhone, originalTotal: origTotal, refundedAmount: "0", reason: cancelReason, cashierName: me.data?.name ?? null }, { into: win }).catch(() => {});
+        void printOrderCancellationReceipt({ documentNumber: inv.data.invoiceNumber, orderKind: "INVOICE", customerName: inv.data.customerName, customerPhone: inv.data.customerPhone, originalTotal: origTotal, refundedAmount: "0", reason: cancelReason, cashierName: me.data?.name ?? null }, { into: win }).catch(notifyPrintFailure);
       }
       setDone("تم إلغاء فاتورة الدفع عند الاستلام وتسوية آثارها بلا صرف نقدي.");
       setError(""); setCancelOpen(false); setCancelReason("");

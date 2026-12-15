@@ -21,15 +21,25 @@ export class EscPos {
     return this;
   }
 
-  /** GS v 0 — طباعة صورة نقطية. */
+  /**
+   * GS v 0 — طباعة صورة نقطية مقطّعة إلى شرائح بارتفاع <= 256px
+   * لمنع تجاوز مخزن الطابعة الحرارية وقصّ الإيصالات/تقارير Z الطويلة (B7).
+   */
   raster(bmp: Raster): this {
+    const MAX_BAND_HEIGHT = 256;
     const widthBytes = Math.ceil(bmp.width / 8);
-    this.chunks.push(
-      0x1d, 0x76, 0x30, 0x00,
-      widthBytes & 0xff, (widthBytes >> 8) & 0xff,
-      bmp.height & 0xff, (bmp.height >> 8) & 0xff
-    );
-    for (let i = 0; i < bmp.data.length; i++) this.chunks.push(bmp.data[i]);
+    if (bmp.height <= 0 || widthBytes <= 0) return this;
+    for (let y = 0; y < bmp.height; y += MAX_BAND_HEIGHT) {
+      const bandH = Math.min(MAX_BAND_HEIGHT, bmp.height - y);
+      const startByte = y * widthBytes;
+      const endByte = Math.min((y + bandH) * widthBytes, bmp.data.length);
+      this.chunks.push(
+        0x1d, 0x76, 0x30, 0x00,
+        widthBytes & 0xff, (widthBytes >> 8) & 0xff,
+        bandH & 0xff, (bandH >> 8) & 0xff,
+      );
+      for (let i = startByte; i < endByte; i++) this.chunks.push(bmp.data[i]);
+    }
     return this;
   }
 

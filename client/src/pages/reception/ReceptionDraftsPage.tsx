@@ -22,7 +22,7 @@ import { MoneyInput } from "@/components/form/MoneyInput";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { fmtAr, formatQuantity } from "@/lib/money";
 import { fmtDate } from "@/lib/date";
-import { notify } from "@/lib/notify";
+import { notify, notifyPrintFailure } from "@/lib/notify";
 import { confirm } from "@/lib/confirm";
 import { useLocation, useSearch } from "wouter";
 import { ReceptionDuplicateAlert } from "@/components/reception/ReceptionDuplicateAlert";
@@ -388,7 +388,7 @@ export function DraftDetailsModal({
         refundMethod: origPayment?.method === "TELECOM" ? "CASH" : (origPayment?.method ?? "CASH"),
         reason: vars.reason,
         cashierName: me.data?.name ?? null,
-      }).catch(() => {}).finally(() => releaseReservedPrintWindow());
+      }).catch(notifyPrintFailure).finally(() => releaseReservedPrintWindow());
       setRefundPaymentId(null);
       setRefundAmount("");
       setRefundReason("");
@@ -424,7 +424,7 @@ export function DraftDetailsModal({
         refundedAmount: "0.00",
         reason: vars.reason,
         cashierName: me.data?.name ?? null,
-      }).catch(() => {}).finally(() => releaseReservedPrintWindow());
+      }).catch(notifyPrintFailure).finally(() => releaseReservedPrintWindow());
       void utils.reception.draftList.invalidate();
       onActionSuccess();
       onClose();

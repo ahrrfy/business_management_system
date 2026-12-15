@@ -356,6 +356,14 @@ export default function OfflineSalesReport() {
         </div>
       }
     >
+      {report.data?.truncated && (
+        <div
+          role="status"
+          className="mb-3 rounded-xl border border-[var(--sem-warn)]/40 bg-[var(--sem-warn)]/10 px-3.5 py-2.5 text-xs font-semibold text-foreground"
+        >
+          تنبيه اقتطاع: يُعرض أحدث {fmtIQD(rows.length)} فاتورة من أصل {fmtIQD(report.data.totalCount)} فاتورة أوفلاين في النطاق — الإجماليات ومتوسط/أقصى التأخير محسوبة على النطاق الكامل؛ ضيّق الفترة أو الفرع لاستعراض الباقي.
+        </div>
+      )}
       <DataTable<Row>
         columns={columns}
         data={rows}

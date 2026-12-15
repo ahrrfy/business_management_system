@@ -214,6 +214,8 @@ export default function DigitalDashboard() {
               {...PANEL_TABLE}
               data={balances.data?.wallets ?? []}
               loading={balances.isLoading}
+              error={balances.error}
+              onRetry={() => void balances.refetch()}
               emptyText="لا محافظ مفعّلة."
               columns={[
                 { id: "wallet", header: "حساب رصيد الجهاز", cell: ({ row }) => row.original.walletName },
@@ -241,6 +243,8 @@ export default function DigitalDashboard() {
               {...PANEL_TABLE}
               data={dues.data?.providers ?? []}
               loading={dues.isLoading}
+              error={dues.error}
+              onRetry={() => void dues.refetch()}
               emptyText="لا مزوّدين آجلين."
               columns={[
                 { id: "provider", header: "المزود", cell: ({ row }) => row.original.providerName },
@@ -260,6 +264,8 @@ export default function DigitalDashboard() {
             {...PANEL_TABLE}
             data={validRange ? top.data ?? [] : []}
             loading={top.isLoading}
+            error={top.error}
+            onRetry={() => void top.refetch()}
             emptyText="لا مبيعات في هذه الفترة."
             columns={[
               { id: "offering", header: "البطاقة", cell: ({ row }) => <span className="font-medium">{row.original.offeringName}</span> },
@@ -285,6 +291,8 @@ export default function DigitalDashboard() {
             {...PANEL_TABLE}
             data={pending.data?.items ?? []}
             loading={pending.isLoading}
+            error={pending.error}
+            onRetry={() => void pending.refetch()}
             emptyText="لا عمليات معلّقة — كل البيوع مُثبَّتة."
             getRowClassName={(p) => (p.status === "NEEDS_REVIEW" ? "bg-destructive/5" : undefined)}
             columns={[
@@ -308,6 +316,8 @@ export default function DigitalDashboard() {
               {...PANEL_TABLE}
               data={health.data?.needsAttention ?? []}
               loading={health.isLoading}
+              error={health.error}
+              onRetry={() => void health.refetch()}
               emptyText="كل البطاقات جاهزة للبيع في النطاق المحدد."
               columns={[
                 { id: "offering", header: "البطاقة", cell: ({ row }) => row.original.offeringName },
@@ -354,6 +364,8 @@ export default function DigitalDashboard() {
               {...PANEL_TABLE}
               data={s?.byMode ?? []}
               loading={summary.isLoading}
+              error={summary.error}
+              onRetry={() => void summary.refetch()}
               emptyText="لا مبيعات في هذه الفترة."
               columns={[
                 { id: "mode", header: "طريقة السداد", cell: ({ row }) => MODE_LABEL[row.original.settlementMode] ?? row.original.settlementMode },

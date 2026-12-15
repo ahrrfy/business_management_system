@@ -106,6 +106,7 @@ export interface TreasurySummaryResult {
     count: number;
     /** عدد الصفوف الظاهرة. يُحدّ التقرير التفصيلي لحماية صفحة التقرير. */
     shownCount: number;
+    truncated?: boolean;
     withheldBlindCountShiftCount?: number;
     totalVariance: string;
     totalCounted: string;
@@ -449,6 +450,7 @@ export async function getTreasurySummary(opts: {
     shifts: {
       count: allPeriodShiftRows.length,
       shownCount: shiftRows.length,
+      truncated: allPeriodShiftRows.length > shiftRows.length,
       withheldBlindCountShiftCount,
       totalVariance: toDbMoney(totalVarianceAcc),
       totalCounted: toDbMoney(totalCountedAcc),

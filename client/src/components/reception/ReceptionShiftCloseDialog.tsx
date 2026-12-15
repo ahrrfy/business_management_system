@@ -7,7 +7,7 @@ import { CardBrandLogos } from "@/components/ui/CardBrandLogos";
 import { ManagerApprovalDialog, type ManagerApprovalInput } from "@/components/reception/ManagerApprovalDialog";
 import { fmtDate } from "@/lib/date";
 import { D, fmt, formatIqd } from "@/lib/money";
-import { notify } from "@/lib/notify";
+import { notify, notifyPrintFailure } from "@/lib/notify";
 import { paymentMethodClass, paymentMethodLabel } from "@/lib/paymentMethod";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
@@ -137,7 +137,7 @@ export function ReceptionShiftCloseDialog({
               referenceNumber: r.treasuryReturn.handoverNumber,
             }
           : null,
-      }).catch(() => {}).finally(() => releaseReservedPrintWindow());
+      }).catch(notifyPrintFailure).finally(() => releaseReservedPrintWindow());
       if (r.treasuryReturn) {
         notify.ok(
           `أُغلقت الوردية ورُحّل ${formatIqd(r.countedCash)} إلى الخزينة تلقائياً`,
