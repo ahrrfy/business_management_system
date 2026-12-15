@@ -52,6 +52,7 @@ function Bar({ pct }: { pct: number }) {
 }
 
 export default function CommissionLeaderboard() {
+  const me = trpc.auth.me.useQuery();
   const [period, setPeriod] = useState(thisMonth());
   const q = trpc.commissions.performance.leaderboard.useQuery(
     { period },
@@ -62,10 +63,8 @@ export default function CommissionLeaderboard() {
     },
   );
   const rows = q.data?.rows ?? [];
-  const totals = q.data?.totals;
 
-  // فلتر فرع + بحث موظف — عميليان بحتان (اللوحة تُرجَع كاملةً للشهر دفعةً واحدة، بلا endpoint
-  // مُفلتِر خادمياً). لا يمسّان بطاقات الملخّص (targetRatio/totals) — تبقى إجمالي الشهر كاملاً.
+  // فلتر فرع + بحث موظف — يُطبّق بشكل موحّد على البطاقات والمنصة والجدول معاً.
   const [f, setF] = useUrlFilters({ q: "", branch: "" });
   const filteredRows = useMemo(() => {
     const needle = f.q.trim().toLowerCase();
@@ -81,18 +80,34 @@ export default function CommissionLeaderboard() {
     return Array.from(names).sort((a, b) => a.localeCompare(b, "ar"));
   }, [rows]);
 
-  const targetedEffectiveBase = useMemo(
-    () =>
-      rows.reduce(
-        (sum, r) => (D(r.target ?? 0).gt(0) ? sum.plus(D(r.effectiveBase ?? 0)) : sum),
-        D(0),
-      ),
-    [rows],
-  );
-  const totalTargetDec = D(totals?.target ?? 0);
-  const targetRatio = totalTargetDec.gt(0)
-    ? `${targetedEffectiveBase.div(totalTargetDec).times(100).toDecimalPlaces(0)}%`
-    : "—";
+  const filteredStats = useMemo(() => {
+    let eff = D(0);
+    let targ = D(0);
+    let targEff = D(0);
+    let withTarget = 0;
+    let reached = 0;
+    let below50 = 0;
+    for (const r of filteredRows) {
+      const eb = D(r.effectiveBase ?? 0);
+      eff = eff.plus(eb);
+      if (r.target != null && D(r.target).gt(0)) {
+        withTarget++;
+        targ = targ.plus(D(r.target));
+        targEff = targEff.plus(eb);
+        const pctVal = Number(r.achievementPct ?? 0);
+        if (pctVal >= 100) reached++;
+        else if (pctVal < 50) below50++;
+      }
+    }
+    return {
+      effectiveBase: eff.toFixed(2),
+      target: targ.toFixed(2),
+      ratio: targ.gt(0) ? `${targEff.div(targ).times(100).toDecimalPlaces(0)}%` : "—",
+      withTarget,
+      reached,
+      below50,
+    };
+  }, [filteredRows]);
 
   function exportExcel() {
     exportRows(filteredRows, {
@@ -164,6 +179,12 @@ export default function CommissionLeaderboard() {
       meta: { kind: "money" },
     },
     {
+      id: "consigDeduction", header: "خصم الأمانة", enableSorting: false,
+      accessorFn: (r) => Number(r.consigDeduction ?? 0),
+      cell: ({ row }) => <span className="text-muted-foreground">{Number(row.original.consigDeduction ?? 0) > 0 ? `−${iqd(row.original.consigDeduction)}` : "—"}</span>,
+      meta: { kind: "money" },
+    },
+    {
       id: "effectiveBase", header: "المبلغ المحتسَب عليه", enableSorting: false,
       accessorFn: (r) => Number(r.effectiveBase),
       cell: ({ row }) => <span className="font-medium">{iqd(row.original.effectiveBase)}</span>,
@@ -186,10 +207,24 @@ export default function CommissionLeaderboard() {
     {
       id: "projectedCommission", header: "العمولة المتوقّعة", enableSorting: false,
       accessorFn: (r) => Number(r.projectedCommission),
-      cell: ({ row }) => <span className="font-bold">{iqd(row.original.projectedCommission)}</span>,
+      cell: ({ row }) => (
+        <div className="space-y-0.5">
+          <div className="font-bold">{iqd(row.original.projectedCommission)}</div>
+          {Number(row.original.perInvoiceCommission ?? 0) > 0 && (
+            <div className="text-[10px] text-muted-foreground">
+              فواتير: {iqd(row.original.perInvoiceCommission)} ({row.original.eligibleInvoiceShareCount})
+            </div>
+          )}
+          {me.data?.isOwner && Number(row.original.splitSuspectCount ?? 0) > 0 && (
+            <div className="text-[10px] font-semibold text-[var(--sem-warn)]">
+              تجزئة مشتبهة: {row.original.splitSuspectCount}
+            </div>
+          )}
+        </div>
+      ),
       meta: { kind: "money" },
     },
-  ], []);
+  ], [me.data?.isOwner]);
 
   return (
     <div className="space-y-2.5">
@@ -209,27 +244,27 @@ export default function CommissionLeaderboard() {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
         <StatCard
           label="المبيعات مقابل الأهداف"
-          value={targetRatio}
-          sub={totals ? `${iqd(totals.effectiveBase)} من ${iqd(totals.target)} د.ع` : undefined}
+          value={filteredStats.ratio}
+          sub={`${iqd(filteredStats.effectiveBase)} من ${iqd(filteredStats.target)} د.ع`}
           icon={<Target className="size-4" />}
         />
         <StatCard
           label="الأفضل أداءً"
-          value={rows[0] ? rows[0].employeeName.split(" ").slice(0, 2).join(" ") : "—"}
-          sub={rows[0] ? `${iqd(rows[0].effectiveBase)} د.ع` : undefined}
+          value={filteredRows[0] ? filteredRows[0].employeeName.split(" ").slice(0, 2).join(" ") : "—"}
+          sub={filteredRows[0] ? `${iqd(filteredRows[0].effectiveBase)} د.ع` : undefined}
           accent="var(--status-active, #2563eb)"
           icon={<Crown className="size-4" />}
         />
         <StatCard
           label="حقّقوا هدفهم"
-          value={totals ? `${totals.reached}/${totals.withTarget}` : "—"}
+          value={`${filteredStats.reached}/${filteredStats.withTarget}`}
           sub="موظف بلغ 100% من هدفه"
           accent="var(--status-done, #059669)"
           icon={<Wallet className="size-4" />}
         />
         <StatCard
           label="دون 50%"
-          value={totals ? String(totals.below50) : "—"}
+          value={String(filteredStats.below50)}
           sub="يحتاجون متابعة"
           accent="var(--money-negative, #dc2626)"
           icon={<TrendingDown className="size-4" />}
@@ -237,7 +272,7 @@ export default function CommissionLeaderboard() {
       </div>
 
       <LeaderboardPodium
-        rows={rows}
+        rows={filteredRows}
         period={period}
         onRefresh={() => q.refetch()}
         isRefetching={q.isRefetching}

@@ -1501,6 +1501,7 @@ try {
     "digitalIntentInventoryReservations", // 0362: حجز مخزون السلة الرقمية خلال الإصدار الخارجي
     "companyProfile", // 0385: بيانات المنشأة والهوية المؤسسية
     "promotionTiers", // 0429: شرائح الكميات لعروض TIERED_QTY
+    "commissionAttributionPolicies", // 0447: سياسات توزيع عمولة أوامر الشغل ومسودات الاستقبال
   ];
   const CRITICAL_COLUMNS = [
     ["companyProfile", "name"],
@@ -1651,6 +1652,15 @@ try {
     ["yearEndReopenRequests", "reversalEntryId"],
     ["yearEndReopenRequests", "reopenEventId"],
     ["yearEndReopenRequests", "yearEndReopenStatus"],
+    ["commissionPlans", "perInvoiceFixedAmount"],
+    ["commissionPlans", "perInvoiceMinNetAmount"],
+    ["commissionPlans", "bountyPerWorkOrder"],
+    ["commissionPlans", "bountyPerOnlineOrder"],
+    ["commissionPlans", "cashierBalancingAllowance"],
+    ["commissionPlans", "cashierDisqualificationThreshold"],
+    ["commissionAttributionPolicies", "scopeKey"],
+    ["commissionAttributionPolicies", "workOrderTechnicianPct"],
+    ["commissionAttributionPolicies", "receptionDraftSplitPct"],
     ["cashVarianceCases", "settlementMode"],
     ["cashVarianceCases", "activeCustodyCountId"],
   ];

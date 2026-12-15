@@ -35,16 +35,23 @@ import { ACTION_LABELS } from "@shared/actionLabels";
 import { employmentStatusLabel } from "@shared/hr";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { moduleAccessAllowed, type PermissionMap, type RoleKey } from "@shared/permissions";
-import { Plus, Trash2, Users } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronUp, Plus, Trash2, Users } from "lucide-react";
 import { useMemo, useState } from "react";
 
 type PlanRow = RouterOutputs["commissions"]["plans"]["list"][number];
 type BoardRow = RouterOutputs["commissions"]["plans"]["assignmentBoard"][number];
 type TierMode = "TARGET_PCT" | "AMOUNT_SLAB";
+type PlanBasis = "NET_SALES" | "COLLECTED" | "PROFIT";
 
 const MODE_LABEL: Record<TierMode, string> = {
   TARGET_PCT: "حسب نسبة تحقيق الهدف",
   AMOUNT_SLAB: "حسب مبلغ المبيعات",
+};
+
+const BASIS_LABEL: Record<PlanBasis, string> = {
+  NET_SALES: "صافي المبيعات",
+  COLLECTED: "المحصّل فعلياً",
+  PROFIT: "صافي الربح",
 };
 
 /** عرض نسبة بلا أصفار ذيلية (٢٫٥٠٠٠ ← ٢٫٥) — للعرض فقط، لا حساب مالي هنا. */
@@ -99,8 +106,16 @@ export default function CommissionPlans() {
   const [formOpen, setFormOpen] = useState(false);
   const [editId, setEditId] = useState<number | null>(null);
   const [fName, setFName] = useState("");
+  const [fBasis, setFBasis] = useState<PlanBasis>("NET_SALES");
   const [fMode, setFMode] = useState<TierMode>("TARGET_PCT");
   const [fTiers, setFTiers] = useState<TierDraft[]>([{ ...EMPTY_TIER }]);
+  const [fPerInvoiceFixed, setFPerInvoiceFixed] = useState("0");
+  const [fPerInvoiceMinNet, setFPerInvoiceMinNet] = useState("0");
+  const [fBountyWo, setFBountyWo] = useState("0");
+  const [fBountyOnline, setFBountyOnline] = useState("0");
+  const [fCashierAllowance, setFCashierAllowance] = useState("0");
+  const [fCashierThreshold, setFCashierThreshold] = useState("5000");
+  const [showExtraBounties, setShowExtraBounties] = useState(false);
   const [fNotes, setFNotes] = useState("");
 
   /* ── حوار الإسنادات ── */
@@ -141,11 +156,19 @@ export default function CommissionPlans() {
   function openAdd() {
     setEditId(null);
     setFName("");
+    setFBasis("NET_SALES");
     setFMode("TARGET_PCT");
     setFTiers([
       { threshold: "70", ratePct: "1", fixedBonus: "0" },
       { threshold: "100", ratePct: "2", fixedBonus: "0" },
     ]);
+    setFPerInvoiceFixed("0");
+    setFPerInvoiceMinNet("0");
+    setFBountyWo("0");
+    setFBountyOnline("0");
+    setFCashierAllowance("0");
+    setFCashierThreshold("5000");
+    setShowExtraBounties(false);
     setFNotes("");
     setFormOpen(true);
   }
@@ -153,8 +176,20 @@ export default function CommissionPlans() {
   function openEdit(p: PlanRow) {
     setEditId(p.id);
     setFName(p.name);
+    setFBasis(p.basis);
     setFMode(p.tierMode);
     setFTiers(p.tiers.map((t) => ({ threshold: pct(t.threshold), ratePct: pct(t.ratePct), fixedBonus: pct(t.fixedBonus) })));
+    setFPerInvoiceFixed(pct(p.perInvoiceFixedAmount ?? "0"));
+    setFPerInvoiceMinNet(pct(p.perInvoiceMinNetAmount ?? "0"));
+    setFBountyWo(pct(p.bountyPerWorkOrder ?? "0"));
+    setFBountyOnline(pct(p.bountyPerOnlineOrder ?? "0"));
+    setFCashierAllowance(pct(p.cashierBalancingAllowance ?? "0"));
+    setFCashierThreshold(pct(p.cashierDisqualificationThreshold ?? "5000"));
+    setShowExtraBounties(
+      Number(p.bountyPerWorkOrder ?? 0) > 0 ||
+        Number(p.bountyPerOnlineOrder ?? 0) > 0 ||
+        Number(p.cashierBalancingAllowance ?? 0) > 0,
+    );
     setFNotes(p.notes ?? "");
     setFormOpen(true);
   }
@@ -186,12 +221,19 @@ export default function CommissionPlans() {
     }
     const payload = {
       name,
+      basis: fBasis,
       tierMode: fMode,
       tiers: fTiers.map((t) => ({
         threshold: t.threshold.trim(),
         ratePct: t.ratePct.trim(),
         fixedBonus: t.fixedBonus.trim() || "0",
       })),
+      perInvoiceFixedAmount: fPerInvoiceFixed.trim() || "0",
+      perInvoiceMinNetAmount: fPerInvoiceMinNet.trim() || "0",
+      bountyPerWorkOrder: fBountyWo.trim() || "0",
+      bountyPerOnlineOrder: fBountyOnline.trim() || "0",
+      cashierBalancingAllowance: fCashierAllowance.trim() || "0",
+      cashierDisqualificationThreshold: fCashierThreshold.trim() || "5000",
       notes: fNotes.trim() || null,
     };
     if (editId == null) createMut.mutate(payload);
@@ -338,10 +380,20 @@ export default function CommissionPlans() {
               },
               {
                 id: "tierMode",
-                header: "طريقة الاحتساب",
+                header: "الأساس والطريقة",
                 // التسمية المعروضة لا الرمز الخامّ — «نسخ القيمة» يجب أن يطابق ما يقرأه المستعمِل.
-                accessorFn: (p) => MODE_LABEL[p.tierMode],
-                cell: ({ row }) => MODE_LABEL[row.original.tierMode],
+                accessorFn: (p) => `${BASIS_LABEL[p.basis]} — ${MODE_LABEL[p.tierMode]}`,
+                cell: ({ row }) => (
+                  <div className="space-y-0.5">
+                    <div className="text-xs font-medium">{BASIS_LABEL[row.original.basis]}</div>
+                    <div className="text-[11px] text-muted-foreground">
+                      {MODE_LABEL[row.original.tierMode]}
+                      {Number(row.original.perInvoiceFixedAmount ?? 0) > 0
+                        ? ` · +${iqd(row.original.perInvoiceFixedAmount)}/فاتورة`
+                        : ""}
+                    </div>
+                  </div>
+                ),
               },
               {
                 id: "tiers",
@@ -416,20 +468,32 @@ export default function CommissionPlans() {
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 overflow-y-auto pe-1">
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-3 sm:grid-cols-3">
               <div className="space-y-1">
                 <label className="text-sm font-medium">اسم الخطة</label>
                 <Input value={fName} onChange={(e) => setFName(e.target.value)} placeholder="خطة مبيعات الكاشير" dir="auto" autoFocus />
               </div>
               <div className="space-y-1">
-                <label className="text-sm font-medium">طريقة الاحتساب</label>
+                <label className="text-sm font-medium">أساس الاحتساب</label>
+                <AppSelect
+                  value={fBasis}
+                  onValueChange={(next) => setFBasis(next as PlanBasis)}
+                  className="h-9 border-input px-3 text-sm"
+                >
+                  <option value="NET_SALES">صافي المبيعات (بدون التوصيل والكروت)</option>
+                  <option value="COLLECTED">المحصّل فعلياً (نقدي/بطاقة/توريد)</option>
+                  <option value="PROFIT">صافي الربح (بعد التكلفة والأمانة)</option>
+                </AppSelect>
+              </div>
+              <div className="space-y-1">
+                <label className="text-sm font-medium">طريقة الشرائح</label>
                 <AppSelect
                   value={fMode}
                   onValueChange={(next) => setFMode(next as TierMode)}
                   className="h-9 border-input px-3 text-sm"
                 >
-                  <option value="TARGET_PCT">حسب نسبة تحقيق الهدف — يلزم تحديد هدف شهري لكل موظف</option>
-                  <option value="AMOUNT_SLAB">حسب مبلغ المبيعات — بلا حاجة إلى هدف</option>
+                  <option value="TARGET_PCT">حسب نسبة تحقيق الهدف</option>
+                  <option value="AMOUNT_SLAB">حسب مبلغ الوعاء — بلا حاجة لهدف</option>
                 </AppSelect>
               </div>
             </div>
@@ -509,6 +573,77 @@ export default function CommissionPlans() {
               <p className="text-xs text-muted-foreground">
                 النسبة تُضرب في كامل المبلغ المحتسَب عليه (لا في الجزء الزائد عن الحدّ فقط). ولا يقبل النظام أن تقلّ نسبة مستوى أعلى — ولا مكافأته — عن مستوى أدنى منه، حتى لا يخسر الموظف ببيعه أكثر.
               </p>
+            </div>
+
+            <div className="rounded-md border p-3 space-y-2.5 bg-muted/15">
+              <div className="text-sm font-medium">عمولة الفاتورة الواحدة المقطوعة (اختياري)</div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-muted-foreground">مبلغ مقطوع لكل فاتورة مؤهّلة (د.ع)</label>
+                  <MoneyInput value={fPerInvoiceFixed} onChange={setFPerInvoiceFixed} ariaLabel="مبلغ مقطوع لكل فاتورة" className="tabular-nums" />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-muted-foreground">الحد الأدنى لصافي الفاتورة لتأهّلها (د.ع)</label>
+                  <MoneyInput value={fPerInvoiceMinNet} onChange={setFPerInvoiceMinNet} ariaLabel="الحد الأدنى لصافي الفاتورة" className="tabular-nums" />
+                </div>
+              </div>
+              {(() => {
+                const perInv = Number(fPerInvoiceFixed || 0);
+                const maxPct = Math.max(0, ...fTiers.map((t) => Number(t.ratePct || 0)));
+                const sampleSales = 500_000;
+                const sampleCount = 10;
+                const pctPart = Math.round((sampleSales * maxPct) / 100);
+                const fixedPart = Math.round(sampleCount * perInv);
+                return (
+                  <div className="space-y-1.5 text-xs">
+                    <div className="rounded border bg-background px-2.5 py-1.5 text-[11px]">
+                      <b>محاكاة حية:</b> ١٠ فواتير مؤهّلة بمجموع ٥٠٠٬٠٠٠ د.ع ={" "}
+                      <span dir="ltr" className="font-bold tabular-nums text-primary">
+                        {iqd(pctPart + fixedPart)}
+                      </span>{" "}
+                      د.ع ({maxPct > 0 ? `${iqd(pctPart)} نسبة` : "بلا نسبة"}
+                      {perInv > 0 ? ` + ${iqd(fixedPart)} مقطوع للفواتير` : ""})
+                    </div>
+                    {perInv > 0 && maxPct > 0 && (
+                      <div className="flex items-start gap-1.5 rounded border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-2.5 py-1.5 text-[11px] text-[var(--sem-warn)]">
+                        <AlertTriangle className="size-3.5 shrink-0 mt-0.5" aria-hidden />
+                        <span>تنبيه: هذه الخطة تجمع بين نسبة مئوية ({maxPct}٪) ومبلغ مقطوع ({iqd(perInv)} د.ع/فاتورة) معاً — تأكد أن هذا الجمع مقصود.</span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+            </div>
+
+            <div className="rounded-md border">
+              <button
+                type="button"
+                onClick={() => setShowExtraBounties((v) => !v)}
+                className="flex w-full items-center justify-between px-3 py-2 text-xs font-semibold hover:bg-muted/30 cursor-pointer"
+              >
+                <span>حوافز ومكافآت إضافية (اختياري — أوامر الشغل / المتجر / مطابقة الدرج)</span>
+                {showExtraBounties ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
+              </button>
+              {showExtraBounties && (
+                <div className="grid gap-3 sm:grid-cols-2 p-3 pt-1 border-t">
+                  <div className="space-y-1">
+                    <label className="text-xs text-muted-foreground">حافز لكل أمر شغل منجز (د.ع)</label>
+                    <MoneyInput value={fBountyWo} onChange={setFBountyWo} ariaLabel="حافز أمر الشغل" className="tabular-nums" />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs text-muted-foreground">حافز لكل طلب متجر مجهّز (د.ع)</label>
+                    <MoneyInput value={fBountyOnline} onChange={setFBountyOnline} ariaLabel="حافز طلب المتجر" className="tabular-nums" />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs text-muted-foreground">حافز مطابقة درج الكاشير الشهري (د.ع)</label>
+                    <MoneyInput value={fCashierAllowance} onChange={setFCashierAllowance} ariaLabel="حافز مطابقة الدرج" className="tabular-nums" />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs text-muted-foreground">سقف التسامح للعجز النقدي (د.ع)</label>
+                    <MoneyInput value={fCashierThreshold} onChange={setFCashierThreshold} ariaLabel="سقف التسامح للعجز" className="tabular-nums" />
+                  </div>
+                </div>
+              )}
             </div>
 
             <TierPlayground tierMode={fMode} tiers={fTiers} />

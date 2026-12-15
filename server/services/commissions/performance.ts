@@ -25,8 +25,16 @@ import {
 import { money, round2, toDbMoney } from "../money";
 import { requireDb } from "../tx";
 import { computeNetSalesByUser } from "./base";
-import { applyPlanTier, loadCarryIn, loadEligible, loadPlans } from "./engine";
+import {
+  applyPlanTier,
+  evaluateEmployeeCommission,
+  loadCarryIn,
+  loadCarryInWithBasis,
+  loadEligible,
+  loadPlans,
+} from "./engine";
 import { assertPeriod, currentPeriodUTC, prevPeriod } from "./period";
+import type { PlanBasis } from "./plans";
 
 export interface LeaderboardRow {
   rank: number;
@@ -34,14 +42,21 @@ export interface LeaderboardRow {
   employeeName: string;
   position: string | null;
   photoUrl: string | null;
+  branchId: number | null;
   branchName: string | null;
   planName: string;
+  planBasis: PlanBasis;
   sales: string;
   returns: string;
+  consigDeduction: string;
+  badDebtWriteOffs: string;
   carryIn: string;
   effectiveBase: string;
   target: string | null;
   achievementPct: string | null;
+  eligibleInvoiceShareCount: string;
+  perInvoiceCommission: string;
+  splitSuspectCount: number;
   projectedCommission: string;
   reachedTarget: boolean;
 }
@@ -79,7 +94,7 @@ export async function getLeaderboard(
 
   const plans = await loadPlans(db, Array.from(new Set(eligible.map((e) => e.planId))));
   const baseByUser = await computeNetSalesByUser(db, p);
-  const carryByEmployee = await loadCarryIn(db, p);
+  const carryByEmployee = await loadCarryInWithBasis(db, p);
   const targetRows = await db
     .select({ employeeId: salesTargets.employeeId, targetAmount: salesTargets.targetAmount })
     .from(salesTargets)
@@ -113,25 +128,21 @@ export async function getLeaderboard(
   const unranked = eligible.map((e) => {
     const plan = plans.get(e.planId)!;
     const base = baseByUser.get(e.userId);
-    const sales = base?.sales ?? new Decimal(0);
-    const returns = base?.returns ?? new Decimal(0);
-    const consigDeduction = base?.consigDeduction ?? new Decimal(0);
-    const carryIn = carryByEmployee.get(e.employeeId) ?? new Decimal(0);
-    const grossBase = sales.minus(returns).minus(consigDeduction).plus(carryIn);
-    const effectiveBase = Decimal.max(0, grossBase);
+    const evalRes = evaluateEmployeeCommission({
+      plan,
+      base,
+      carrySnapshot: carryByEmployee.get(e.employeeId),
+      target: targetByEmployee.get(e.employeeId) ?? null,
+    });
 
-    const target = targetByEmployee.get(e.employeeId) ?? null;
-    const achievementPct = target && target.gt(0) ? round2(effectiveBase.div(target).times(100)) : null;
-    const { commission } = applyPlanTier(plan, effectiveBase, achievementPct);
-
-    tSales = tSales.plus(sales);
-    tBase = tBase.plus(effectiveBase);
-    tProjected = tProjected.plus(commission);
-    if (target && target.gt(0)) {
+    tSales = tSales.plus(evalRes.basisDisplaySales);
+    tBase = tBase.plus(evalRes.effectiveBase);
+    tProjected = tProjected.plus(evalRes.totalLineCommission);
+    if (evalRes.target && evalRes.target.gt(0)) {
       withTarget++;
-      tTarget = tTarget.plus(target);
-      if (achievementPct!.gte(100)) reached++;
-      else if (achievementPct!.lt(50)) below50++;
+      tTarget = tTarget.plus(evalRes.target);
+      if (evalRes.achievementPct!.gte(100)) reached++;
+      else if (evalRes.achievementPct!.lt(50)) below50++;
     }
 
     const emp = empById.get(e.employeeId);
@@ -140,17 +151,24 @@ export async function getLeaderboard(
       employeeName: emp ? fullEmployeeName(emp) : `#${e.employeeId}`,
       position: emp?.position ?? null,
       photoUrl: emp?.photoUrl ?? null,
+      branchId: e.branchId,
       branchName: emp?.branchName ?? null,
       planName: plan.name,
-      _base: effectiveBase,
-      sales: toDbMoney(sales),
-      returns: toDbMoney(returns),
-      carryIn: toDbMoney(carryIn),
-      effectiveBase: toDbMoney(effectiveBase),
-      target: target ? toDbMoney(target) : null,
-      achievementPct: achievementPct ? achievementPct.toFixed(2) : null,
-      projectedCommission: toDbMoney(commission),
-      reachedTarget: achievementPct != null && achievementPct.gte(100),
+      planBasis: plan.basis,
+      _base: evalRes.effectiveBase,
+      sales: toDbMoney(evalRes.basisDisplaySales),
+      returns: toDbMoney(evalRes.basisDisplayReturns),
+      consigDeduction: toDbMoney(evalRes.netConsigDeduction),
+      badDebtWriteOffs: toDbMoney(evalRes.badDebtWriteOffs),
+      carryIn: toDbMoney(evalRes.carryIn),
+      effectiveBase: toDbMoney(evalRes.effectiveBase),
+      target: evalRes.target ? toDbMoney(evalRes.target) : null,
+      achievementPct: evalRes.achievementPct ? evalRes.achievementPct.toFixed(2) : null,
+      eligibleInvoiceShareCount: evalRes.eligibleInvoiceShareCount.toFixed(2),
+      perInvoiceCommission: toDbMoney(evalRes.perInvoiceCommission),
+      splitSuspectCount: evalRes.splitSuspectCount,
+      projectedCommission: toDbMoney(evalRes.totalLineCommission),
+      reachedTarget: evalRes.achievementPct != null && evalRes.achievementPct.gte(100),
     };
   });
 
@@ -230,22 +248,41 @@ export async function getMyStatus(userId: number, period?: string): Promise<MySt
 
   const baseByUser = await computeNetSalesByUser(db, p, undefined, userId);
   const base = baseByUser.get(userId);
-  const sales = base?.sales ?? new Decimal(0);
-  const returns = base?.returns ?? new Decimal(0);
-  const consigDeduction = base?.consigDeduction ?? new Decimal(0);
-  const carryIn = (await loadCarryIn(db, p, employeeId)).get(employeeId) ?? new Decimal(0);
-  const effectiveBase = Decimal.max(0, sales.minus(returns).minus(consigDeduction).plus(carryIn));
-  const achievementPct = target && target.gt(0) ? round2(effectiveBase.div(target).times(100)) : null;
+  const carrySnapshot = (await loadCarryInWithBasis(db, p, employeeId)).get(employeeId);
 
   let planName: string | null = null;
   let tierMode: MyStatusResult["tierMode"] = null;
+  let sales = base?.sales ?? new Decimal(0);
+  let returns = base?.returns ?? new Decimal(0);
+  let consigDeduction = Decimal.max(
+    0,
+    round2((base?.consigDeduction ?? new Decimal(0)).minus(base?.consigReturnReversal ?? new Decimal(0))),
+  );
+  let carryIn = carrySnapshot?.carryOut ?? new Decimal(0);
+  let effectiveBase = Decimal.max(
+    0,
+    sales.minus(returns).minus(consigDeduction).minus(base?.badDebtWriteOffs ?? new Decimal(0)).plus(carryIn),
+  );
+  let achievementPct = target && target.gt(0) ? round2(effectiveBase.div(target).times(100)) : null;
   let projected = new Decimal(0);
   if (mine) {
     const plans = await loadPlans(db, [mine.planId]);
     const plan = plans.get(mine.planId)!;
+    const evalRes = evaluateEmployeeCommission({
+      plan,
+      base,
+      carrySnapshot,
+      target,
+    });
     planName = plan.name;
     tierMode = plan.tierMode;
-    projected = applyPlanTier(plan, effectiveBase, achievementPct).commission;
+    sales = evalRes.basisDisplaySales;
+    returns = evalRes.basisDisplayReturns;
+    consigDeduction = evalRes.netConsigDeduction;
+    carryIn = evalRes.carryIn;
+    effectiveBase = evalRes.effectiveBase;
+    achievementPct = evalRes.achievementPct;
+    projected = evalRes.totalLineCommission;
   }
 
   const lineRows = await db

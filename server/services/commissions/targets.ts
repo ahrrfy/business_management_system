@@ -147,15 +147,19 @@ export interface CopyTargetsInput {
 /** نسخ أهداف الشهر السابق إلى هذا الشهر (للموظفين الذين ما زالوا مؤهَّلين). */
 export async function copyTargetsFromPrevious(
   input: CopyTargetsInput,
-  actor: Actor,
+  actor: Actor & { isOwner?: boolean },
   scopedBranchId: number | null = null,
-): Promise<{ copied: number }> {
+): Promise<{ copied: number; skippedSelf: boolean }> {
   const p = assertPeriod(input.period);
   const prev = prevPeriod(p);
   return withTx(async (tx) => {
     await assertCommissionPeriodMutableTx(tx, p);
     const prevRows = await tx
-      .select({ employeeId: salesTargets.employeeId, targetAmount: salesTargets.targetAmount })
+      .select({
+        employeeId: salesTargets.employeeId,
+        userId: employees.userId,
+        targetAmount: salesTargets.targetAmount,
+      })
       .from(salesTargets)
       .innerJoin(employees, eq(employees.id, salesTargets.employeeId))
       .where(
@@ -166,8 +170,21 @@ export async function copyTargetsFromPrevious(
           scopedBranchId == null ? undefined : eq(employees.branchId, scopedBranchId),
         ),
       );
-    if (prevRows.length === 0) {
-      throw new TRPCError({ code: "BAD_REQUEST", message: `لا أهداف في الشهر السابق (${prev}) لنسخها.` });
+    let skippedSelf = false;
+    const rowsToCopy = prevRows.filter((r) => {
+      if (!actor.isOwner && r.userId != null && Number(r.userId) === Number(actor.userId)) {
+        skippedSelf = true;
+        return false;
+      }
+      return true;
+    });
+    if (rowsToCopy.length === 0) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: skippedSelf
+          ? `لا توجد أهداف لموظفين آخرين في الشهر السابق (${prev}) — تم تخطّي هدفك الشخصي لمنع تضارب المصالح.`
+          : `لا أهداف في الشهر السابق (${prev}) لنسخها.`,
+      });
     }
     if (!input.overwrite) {
       const [existing] = await tx
@@ -187,12 +204,12 @@ export async function copyTargetsFromPrevious(
         });
       }
     }
-    for (const r of prevRows) {
+    for (const r of rowsToCopy) {
       await tx
         .insert(salesTargets)
         .values({ employeeId: Number(r.employeeId), period: p, targetAmount: r.targetAmount, createdBy: actor.userId })
         .onDuplicateKeyUpdate({ set: { targetAmount: r.targetAmount } });
     }
-    return { copied: prevRows.length };
+    return { copied: rowsToCopy.length, skippedSelf };
   });
 }
