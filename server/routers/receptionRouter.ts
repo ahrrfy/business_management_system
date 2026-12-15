@@ -635,6 +635,8 @@ export const receptionRouter = router({
         paymentId: z.number().int().positive(),
         amount: positiveMoneyString,
         reason: z.string().trim().min(5).max(300),
+        cashBucket: z.enum(["DRAWER", "TREASURY"]).optional(),
+        reference: z.string().trim().max(120).optional(),
         refundShiftId: z.number().int().positive().optional(),
         clientRequestId: z.string().min(8).max(80),
         // قرار المالك (ب، ٨/٨): ردّ العربون النقديّ عبر ورديةٍ أخرى/بعد الإغلاق يلزمه اعتماد

@@ -7,6 +7,8 @@
 // الفاتورة وذمّة العميل — لأنّ دلالته «المندوب حصّل من الزبون وضيّع النقد»: الزبون بريء،
 // والخسارة على المكتبة، ولا إرسالية زومبي تبقى في شاشة التوريد تقبل توريداً يقلب الرصيد سالباً.
 import { effectiveDeliveryLedgerEntrySql } from "./legacyLedger";
+import { consignmentCustomerCreditDedupeFilter } from "./consignmentCreditKeys";
+import { settleLegacyRemittedChargesTx } from "../fulfillment/chargeDelivery";
 import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
 import { TRPCError } from "@trpc/server";
 import Decimal from "decimal.js";
@@ -917,6 +919,91 @@ export async function writeOffDeliveryShortfallInTx(
         notes: evidence.summary,
         postingIntent: deliveryWriteoffIntent(amount),
       });
+      // إغلاق ثغرة بقاء ذمّة العميل مفتوحة لشحنات fulfillmentRequestId != null الموروثة عند الشطب:
+      let settledWriteoffInvoicePart = money(0);
+      if (cn.invoiceId != null) {
+        const reqInvId = Number(cn.invoiceId);
+        const [reqInv] = await tx
+          .select({
+            total: invoices.total,
+            paidAmount: invoices.paidAmount,
+            returnedTotal: invoices.returnedTotal,
+            customerId: invoices.customerId,
+          })
+          .from(invoices)
+          .where(eq(invoices.id, reqInvId))
+          .for("update")
+          .limit(1);
+        if (reqInv) {
+          const priorCredits = await tx
+            .select({ amount: accountingEntries.amount })
+            .from(accountingEntries)
+            .where(
+              and(
+                eq(accountingEntries.entryType, "PAYMENT_IN"),
+                consignmentCustomerCreditDedupeFilter(Number(cn.id), { invoiceId: reqInvId }),
+              ),
+            );
+          const alreadyCredited = round2(
+            priorCredits.reduce((s, r) => s.plus(money(r.amount)), money(0)),
+          );
+          const reqInvRem = round2(
+            Decimal.max(
+              0,
+              money(reqInv.total)
+                .minus(money(reqInv.returnedTotal ?? "0"))
+                .minus(money(reqInv.paidAmount)),
+            ),
+          );
+          const uncreditedBudget = Decimal.max(0, round2(amount.minus(alreadyCredited)));
+          settledWriteoffInvoicePart = Decimal.min(uncreditedBudget, reqInvRem);
+          if (settledWriteoffInvoicePart.gt(0)) {
+            const newPaid = round2(money(reqInv.paidAmount).plus(settledWriteoffInvoicePart));
+            await tx
+              .update(invoices)
+              .set({
+                paidAmount: toDbMoney(newPaid),
+                status: computeInvoiceStatus(
+                  String(reqInv.total),
+                  toDbMoney(newPaid),
+                  String(reqInv.returnedTotal ?? "0"),
+                ),
+                paymentDate: new Date(),
+                paymentMethod: sql`COALESCE(${invoices.paymentMethod}, 'CASH')`,
+              })
+              .where(eq(invoices.id, reqInvId));
+            await postEntry(tx, {
+              entryType: "PAYMENT_IN",
+              dedupeKey: `PAYMENT_IN:WRITEOFF:CN:${cn.id}`,
+              postingIntent: deliveryCustomerCollectionIntent(settledWriteoffInvoicePart),
+              branchId: input.branchId,
+              invoiceId: reqInvId,
+              customerId: reqInv.customerId != null ? Number(reqInv.customerId) : null,
+              deliveryPartyId: input.partyId,
+              amount: settledWriteoffInvoicePart,
+              notes: `تسوية شطب عهدة طلب موحّد — إرسالية ${cn.consignmentNumber}`,
+            });
+            if (reqInv.customerId != null) {
+              await adjustCustomerBalance(tx, Number(reqInv.customerId), settledWriteoffInvoicePart.neg());
+            }
+          }
+        }
+      }
+      const leftoverForCharges = round2(Decimal.max(0, amount.minus(settledWriteoffInvoicePart)));
+      if (leftoverForCharges.gt(0)) {
+        await settleLegacyRemittedChargesTx(
+          tx,
+          {
+            consignmentId: Number(cn.id),
+            partyId: input.partyId,
+            branchId: input.branchId,
+            receiptId: null,
+            amount: toDbMoney(leftoverForCharges),
+            remittanceId: 0,
+          },
+          { userId: actor.userId, branchId: input.branchId, role: actor.role },
+        );
+      }
       if (input.clientRequestId)
         await recordIdempotencyKey(
           tx,
@@ -999,6 +1086,21 @@ export async function writeOffDeliveryShortfallInTx(
       });
       if (inv.customerId != null)
         await adjustCustomerBalance(tx, Number(inv.customerId), realPart.neg());
+    }
+    const writeoffChargeBudget = round2(Decimal.max(0, amount.minus(realPart)));
+    if (writeoffChargeBudget.gt(0)) {
+      await settleLegacyRemittedChargesTx(
+        tx,
+        {
+          consignmentId: Number(cn.id),
+          partyId: input.partyId,
+          branchId: input.branchId,
+          receiptId: null,
+          amount: toDbMoney(writeoffChargeBudget),
+          remittanceId: 0,
+        },
+        { userId: actor.userId, branchId: input.branchId, role: actor.role },
+      );
     }
     assertConsignmentStatusTransition(cn.status, "WRITTEN_OFF");
     await tx

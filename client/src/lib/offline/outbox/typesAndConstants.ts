@@ -54,7 +54,23 @@ export interface OutboxSummary {
   queuedTotal: number;
   flushing: boolean;
   needsLogin: boolean;
+  readError?: string;
 }
+
+export type ShiftOutboxSummary =
+  | {
+      status: "ok";
+      queued: number;
+      queuedTotal: number;
+      unreadableCount: number;
+    }
+  | {
+      status: "error";
+      queued: 0;
+      queuedTotal: 0;
+      unreadableCount: number;
+      error: string;
+    };
 
 export type ReissueFencedSaleResult =
   | {

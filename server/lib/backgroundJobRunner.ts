@@ -173,7 +173,26 @@ export async function flushCoalescedBackgroundAudits(
   return flushed;
 }
 
+export function backgroundOperationFailureCount(result: unknown): number {
+  if (!result || typeof result !== "object") return 0;
+  let count = 0;
+  for (const key of ["failedCount", "failed", "errors", "errorCount"]) {
+    const item = (result as Record<string, unknown>)[key];
+    if (typeof item === "number" && Number.isFinite(item) && item > 0) {
+      count = Math.max(count, Math.trunc(item));
+    }
+  }
+  return count;
+}
+
 async function auditBackgroundResult(job: string, result: unknown): Promise<void> {
+  const failedCount = backgroundOperationFailureCount(result);
+  if (failedCount > 0) {
+    await auditBackgroundFailure(
+      job,
+      new Error(`background job reported ${failedCount} item failure(s)`),
+    );
+  }
   const effectCount = backgroundOperationEffectCount(result);
   const now = backgroundAuditClock();
   if (effectCount <= 0) {

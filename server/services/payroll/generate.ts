@@ -47,6 +47,7 @@ import {
   resolveEmployeeWageOnDate,
 } from "../hr/payrollWageBasis";
 import { type Actor, requireDb, withTx } from "../tx";
+import { isTransactionFatalError } from "../../lib/txFatalError";
 import { baghdadToday } from "../businessDay";
 import {
   assertPeriod,
@@ -73,7 +74,16 @@ import {
 } from "../hr/leaveEncashmentEnvelope";
 import { projectAttendanceWage } from "../attendanceService";
 
-export async function generatePayroll(period: string, actor: Actor) {
+export interface GeneratePayrollOptions {
+  allowStaleAttendance?: boolean;
+  staleAttendanceReason?: string;
+}
+
+export async function generatePayroll(
+  period: string,
+  actor: Actor & { role?: string | null; isOwner?: boolean | null },
+  options?: GeneratePayrollOptions,
+) {
   const p = assertPeriod(period);
   /*
    * حارس الشهر المستقبليّ: `applyDuePromotions` تُطبّق الترقيات المؤجَّلة التي بلغ تاريخُها
@@ -131,16 +141,48 @@ export async function generatePayroll(period: string, actor: Actor) {
       };
     });
     // طيّ كافة البصمات المعلقة وتصحيح وطيّ سجلات الشهر قبل توليد المسيّر:
-    // يضمن دمج جميع البصمات الحديثة (بما فيها البصمات العابرة لمنتصف الليل) وإزالة الخصومات التراكمية القديمة.
-    await processPendingFolds().catch((err) => {
-      logger.warn({ err }, "payroll: تعذّر استكمال طيّ البصمات المعلقة قبل التوليد");
-    });
-    await healAndRefoldMonthAttendance(p, {
-      projectedWages: preflightProjection.projectedWages,
-      wageSegmentsByEmployee: preflightProjection.segmentsByEmployee,
-    }).catch((err) => {
-      logger.warn({ err }, "payroll: تعذّر استكمال تصحيح وطيّ سجلات الحضور قبل التوليد");
-    });
+    // فشل الطيّ أو التصحيح يوقف التوليد بأمان (Fail-Closed) ما لم يُمرّر تجاوز موثّق من المالك/الأدمن
+    // (ومع إعادة رمي أخطاء اتصال/قفل MySQL القاتلة دائماً بلا تجاوز).
+    const canOverrideStaleAttendance =
+      Boolean(options?.allowStaleAttendance) &&
+      Boolean(options?.staleAttendanceReason && options.staleAttendanceReason.trim().length >= 10) &&
+      (Boolean(actor.isOwner) || actor.role === "admin");
+
+    try {
+      await processPendingFolds();
+    } catch (err) {
+      if (isTransactionFatalError(err)) throw err;
+      logger.warn({ err, period }, "payroll: تعذّر استكمال طيّ البصمات المعلقة قبل التوليد");
+      if (!canOverrideStaleAttendance) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "[STALE_ATTENDANCE_SYNC_FAILED] تعذّر استكمال طيّ البصمات المعلقة قبل توليد الرواتب",
+            why: "توقف طيّ بصمات أجهزة الحضور وقد تكون ساعات الشهر غير محدثة",
+            doThis: "راجع سجل أجهزة البصمة وأعد المحاولة، أو فعّل التجاوز الموثّق للمالك مع ذكر السبب",
+          }),
+        });
+      }
+    }
+    try {
+      await healAndRefoldMonthAttendance(p, {
+        projectedWages: preflightProjection.projectedWages,
+        wageSegmentsByEmployee: preflightProjection.segmentsByEmployee,
+      });
+    } catch (err) {
+      if (isTransactionFatalError(err)) throw err;
+      logger.warn({ err, period }, "payroll: تعذّر استكمال تصحيح وطيّ سجلات الحضور قبل التوليد");
+      if (!canOverrideStaleAttendance) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "[STALE_ATTENDANCE_SYNC_FAILED] تعذّر استكمال تصحيح وطيّ سجلات الحضور قبل توليد الرواتب",
+            why: "تعذّرت إعادة احتساب سجلات الحضور للشهر قبل بناء مسوّدة المسيّر",
+            doThis: "راجع سجلات الحضور للشهر وأعد المحاولة، أو فعّل التجاوز الموثّق للمالك مع ذكر السبب",
+          }),
+        });
+      }
+    }
   }
 
   return withTx(async (tx) => {

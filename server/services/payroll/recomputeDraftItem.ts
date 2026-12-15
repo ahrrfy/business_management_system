@@ -17,6 +17,8 @@ import {
   payrollRuns,
 } from "../../../drizzle/schema";
 import type { Tx } from "../../db";
+import { rethrowIfTransactionFatal } from "../../lib/txFatalError";
+import { logger } from "../../logger";
 import { computeDueAdvanceAmountForPeriod } from "../advances";
 import { hoursForDay, type WorkSchedule } from "../hr/attendancePay";
 import { money, round2, toDbMoney, type DecimalInput } from "../money";
@@ -966,7 +968,13 @@ export async function recomputeDraftPayrollItemTx(
             periodEnd,
           );
           empSegments = projectedSegs.segmentsByEmployee.get(Number(emp.id)) ?? [];
-        } catch {
+        } catch (err) {
+          rethrowIfTransactionFatal(err);
+          if (!(err instanceof TRPCError)) throw err;
+          logger.warn(
+            { err: err.message, code: err.code, employeeId: Number(emp.id), periodStart, periodEnd },
+            "payroll.recomputeDraftItem: تعذّر إسقاط شرائح الأجر الشهرية — متابعة بملف الموظف",
+          );
           empSegments = [];
         }
         const hasMultiSegs = empSegments.length > 1;

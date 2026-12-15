@@ -1267,14 +1267,15 @@ describe("Forensic Wave 3 — Deep Accounting, Balance Sheet, Treasury Reversals
         "nextCounterValue(\n      tx,\n      `purchase_requisition:${input.branchId}:${dayStr}`,\n      maxExisting,\n    )",
       );
 
-      // 4) printSaleService calls autoSettleCustomerAccountTx on credit print sales
+      // 4) printSaleService calls autoSettleCustomerAccountTx on credit print sales (excluding COD invoiceId)
       const printSrc = readFileSync(
         new URL("../printSaleService.ts", import.meta.url),
         "utf8",
       );
       expect(printSrc).toContain(
-        "await autoSettleCustomerAccountTx(tx, input.customerId, actor)",
+        "await autoSettleCustomerAccountTx(tx, input.customerId, actor,",
       );
+      expect(printSrc).toContain("excludeInvoiceIds: [invoiceId]");
     });
 
     it("enforces converting manager explicitCaps in convertQuotation while allowing active owner override", async () => {

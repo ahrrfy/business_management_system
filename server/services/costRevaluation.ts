@@ -7,6 +7,7 @@ import { branchStock, productVariants, products } from "../../drizzle/schema";
 import { logAuditTx } from "./auditService";
 import type { Tx } from "../db";
 import { canCrossBranches } from "../lib/branchAuthority";
+import { rethrowIfTransactionFatal } from "../lib/txFatalError";
 import { createPostingIntent, creditLine, debitLine } from "./accounting/postingEngine";
 import { postEntry } from "./ledgerService";
 import { money, round2 } from "./money";
@@ -78,8 +79,9 @@ export async function postCostRevaluation(
 
   try {
     await tx.execute(sql`SET @app_user_id = ${actor.userId}`);
-  } catch {
-    /* بعض محاكيات الاختبارات لا تدعم متغيرات الجلسة */
+  } catch (err) {
+    rethrowIfTransactionFatal(err);
+    if (process.env.NODE_ENV !== "test") throw err;
   }
 
   // تدقيق ٢٧/٧ (تكملة H3/H4 تحت WAVG): أثرٌ **مُدقَّقٌ مُهيكَل** لتغيير التكلفة اليدويّ (قبل/بعد) على
@@ -195,7 +197,12 @@ export async function syncLatestPriceAnomalyLogTx(
       ORDER BY id DESC
       LIMIT 1
     `);
-  } catch {
-    /* في بيئات الاختبار المعزولة دون جدول priceAnomalyLog */
+  } catch (err) {
+    rethrowIfTransactionFatal(err);
+    const code =
+      (err as { code?: string; cause?: { code?: string } } | null)?.code ??
+      (err as { cause?: { code?: string } } | null)?.cause?.code;
+    if (process.env.NODE_ENV === "test" && code === "ER_NO_SUCH_TABLE") return;
+    throw err;
   }
 }

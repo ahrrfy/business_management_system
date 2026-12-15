@@ -164,6 +164,9 @@ export default function Payroll() {
   const [editItem, setEditItem] = useState<RunItem | null>(null);
   const [genOpen, setGenOpen] = useState(false);
   const [genPeriod, setGenPeriod] = useState(thisMonth());
+  const [staleAttendanceErr, setStaleAttendanceErr] = useState<string | null>(null);
+  const [allowStaleAttendance, setAllowStaleAttendance] = useState(false);
+  const [staleAttendanceReason, setStaleAttendanceReason] = useState("");
   const [payOpen, setPayOpen] = useState(false);
   const [carryoverOpen, setCarryoverOpen] = useState(false);
   const [zeroExemptConfirmation, setZeroExemptConfirmation] = useState<{
@@ -229,10 +232,19 @@ export default function Payroll() {
         notify.ok("تم توليد مسوّدة المسيّر — راجع البنود والسلف قبل الاعتماد");
       }
       setGenOpen(false);
+      setStaleAttendanceErr(null);
+      setAllowStaleAttendance(false);
+      setStaleAttendanceReason("");
       if (r?.id) setSelectedId(Number(r.id));
       await refresh();
     },
-    onError: (e) => notify.err(e),
+    onError: (e) => {
+      const msg = e instanceof Error ? e.message : String(e ?? "");
+      if (msg.includes("STALE_ATTENDANCE_SYNC_FAILED")) {
+        setStaleAttendanceErr(msg);
+      }
+      notify.err(e);
+    },
   });
   const approve = trpc.payroll.approve.useMutation({
     onSuccess: async () => { notify.ok("تم اعتماد المسيّر"); await refresh(); },
@@ -1113,17 +1125,65 @@ export default function Payroll() {
       />
 
       {/* حوار توليد مسيّر */}
-      <Dialog open={genOpen} onOpenChange={(o) => !o && setGenOpen(false)}>
+      <Dialog
+        open={genOpen}
+        onOpenChange={(o) => {
+          if (!o) {
+            setGenOpen(false);
+            setStaleAttendanceErr(null);
+            setAllowStaleAttendance(false);
+            setStaleAttendanceReason("");
+          }
+        }}
+      >
         <DialogContent className="max-h-[90dvh] overflow-y-auto">
           <DialogHeader><DialogTitle>توليد مسيّر رواتب</DialogTitle></DialogHeader>
           <div className="space-y-3 py-1">
             <div>
               <Label htmlFor="gen-period">الشهر (YYYY-MM)</Label>
-              <Input id="gen-period" type="month" value={genPeriod} onChange={(e) => setGenPeriod(e.target.value)} dir="ltr" className="tabular-nums" />
+              <Input
+                id="gen-period"
+                type="month"
+                value={genPeriod}
+                onChange={(e) => {
+                  setGenPeriod(e.target.value);
+                  setStaleAttendanceErr(null);
+                  setAllowStaleAttendance(false);
+                  setStaleAttendanceReason("");
+                }}
+                dir="ltr"
+                className="tabular-nums"
+              />
             </div>
             <BiometricReadinessBanner period={genPeriod} />
             <HistoricalAttendanceAttestation period={genPeriod} enabled={genOpen && ownerAccess} />
             <PayrollPreflightBanner period={genPeriod} enabled={genOpen && ownerAccess} mode="generate" />
+            {staleAttendanceErr && (
+              <div className="space-y-2 rounded-lg border border-destructive/50 bg-destructive/5 p-3 text-xs">
+                <p className="font-bold text-destructive">تعذّر مزامنة/طيّ بصمات الحضور تلقائياً قبل توليد الرواتب</p>
+                <p className="text-muted-foreground">{staleAttendanceErr}</p>
+                {ownerAccess && (
+                  <div className="space-y-2 border-t border-destructive/20 pt-2">
+                    <label className="flex items-start gap-2 text-xs font-medium">
+                      <input
+                        type="checkbox"
+                        className="mt-0.5 size-4"
+                        checked={allowStaleAttendance}
+                        onChange={(e) => setAllowStaleAttendance(e.target.checked)}
+                      />
+                      <span>تجاوز طارئ موثّق (مالك/مدير): توليد المسوّدة على بيانات الحضور المخزّنة حالياً ومراجعتها يدوياً قبل الاعتماد</span>
+                    </label>
+                    {allowStaleAttendance && (
+                      <Input
+                        value={staleAttendanceReason}
+                        onChange={(e) => setStaleAttendanceReason(e.target.value)}
+                        placeholder="اكتب سبب التجاوز الطارئ (10 أحرف على الأقل)…"
+                      />
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
             <p className="text-xs text-muted-foreground">
               يُولَّد مسيّر مسوّدة لكل الموظفين غير منتهي الخدمة: الراتب الأساسي + البدلات للشهريين، ومجموع أجر الساعات للساعيين.
               الإضافي والاستقطاع صفر ابتداءً ويُحرَّران من زر «تعديل» قبل الاعتماد.
@@ -1133,8 +1193,22 @@ export default function Payroll() {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setGenOpen(false)}>إلغاء</Button>
-            <Button onClick={() => generate.mutate({ period: genPeriod })} disabled={generate.isPending || !genPeriod}>
-              {generate.isPending ? "جارٍ التوليد…" : "توليد"}
+            <Button
+              onClick={() =>
+                generate.mutate({
+                  period: genPeriod,
+                  ...(allowStaleAttendance
+                    ? { allowStaleAttendance: true, staleAttendanceReason: staleAttendanceReason.trim() }
+                    : {}),
+                })
+              }
+              disabled={
+                generate.isPending ||
+                !genPeriod ||
+                (allowStaleAttendance && staleAttendanceReason.trim().length < 10)
+              }
+            >
+              {generate.isPending ? "جارٍ التوليد…" : allowStaleAttendance ? "توليد بالتجاوز الطارئ" : "توليد"}
             </Button>
           </DialogFooter>
         </DialogContent>
