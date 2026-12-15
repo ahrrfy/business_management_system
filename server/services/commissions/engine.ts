@@ -246,9 +246,8 @@ export function evaluateEmployeeCommission(opts: {
   const { plan, base, clawbackOnly = false } = opts;
   const sales = base?.sales ?? new Decimal(0);
   const returns = base?.returns ?? new Decimal(0);
-  const rawConsigDeduction = base?.consigDeduction ?? new Decimal(0);
+  const netConsigDeduction = Decimal.max(0, round2(base?.consigDeduction ?? new Decimal(0)));
   const consigReturnReversal = base?.consigReturnReversal ?? new Decimal(0);
-  const netConsigDeduction = Decimal.max(0, round2(rawConsigDeduction.minus(consigReturnReversal)));
   const badDebtWriteOffs = base?.badDebtWriteOffs ?? new Decimal(0);
   const collectedAmount = base?.collectedAmount ?? new Decimal(0);
   const collectedRefunds = base?.collectedRefunds ?? new Decimal(0);

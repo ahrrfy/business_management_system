@@ -59,8 +59,8 @@ describe("PR #4: Commissions Full Lifecycle, Per-Invoice Fixed, Bases & Bad-Debt
     const base = makeBase({
       sales: new Decimal("1000000"),
       returns: new Decimal("100000"),
-      consigDeduction: new Decimal("150000"),
-      consigReturnReversal: new Decimal("50000"), // net consig = 100,000
+      consigDeduction: new Decimal("100000"), // net consig = 150,000 - 50,000
+      consigReturnReversal: new Decimal("50000"),
       badDebtWriteOffs: new Decimal("50000"),
       collectedAmount: new Decimal("600000"),
       collectedRefunds: new Decimal("40000"),
@@ -104,7 +104,7 @@ describe("PR #4: Commissions Full Lifecycle, Per-Invoice Fixed, Bases & Bad-Debt
       plan: makePlan({ basis: "NET_SALES" }),
       base: makeBase({
         sales: new Decimal("500000"),
-        consigDeduction: new Decimal("20000"),
+        consigDeduction: new Decimal("-60000"), // 20,000 accrual - 80,000 cross-month reversal
         consigReturnReversal: new Decimal("80000"),
       }),
       carrySnapshot: undefined,

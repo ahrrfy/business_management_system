@@ -350,20 +350,15 @@ export async function computeNetSalesByUser(
           THEN ${invoices.id}
         END
       )`,
-      workOrderCount: sql<number>`GREATEST(0, SUM(
+      workOrderCount: sql<number>`COUNT(DISTINCT
         CASE
           WHEN (${invoiceAttributions.role} = 'RECEPTIONIST' OR (${invoiceAttributions.id} IS NULL AND ${invoices.sourceType} = 'WORKORDER'))
             AND ${accountingEntries.entryType} = 'SALE'
             AND ${accountingEntries.supplierId} IS NULL
-          THEN 1
-          WHEN (${invoiceAttributions.role} = 'RECEPTIONIST' OR (${invoiceAttributions.id} IS NULL AND ${invoices.sourceType} = 'WORKORDER'))
-            AND ${accountingEntries.entryType} = 'RETURN'
-            AND ${accountingEntries.supplierId} IS NULL
-            AND ${invoices.status} IN ('RETURNED', 'CANCELLED', 'SUPERSEDED')
-          THEN -1
-          ELSE 0
+            AND ${invoices.status} NOT IN ('RETURNED', 'CANCELLED', 'SUPERSEDED')
+          THEN ${invoices.id}
         END
-      ))`,
+      )`,
     })
     .from(accountingEntries)
     .innerJoin(invoices, eq(invoices.id, accountingEntries.invoiceId))
@@ -430,7 +425,7 @@ export async function computeNetSalesByUser(
     map.set(Number(r.sellerId), {
       sales: round2(money(r.sales)),
       returns: round2(money(r.returnsPos)),
-      consigDeduction: round2(money(r.consigDeduction)),
+      consigDeduction: Decimal.max(0, round2(money(r.consigDeduction).minus(money(r.consigReturnReversal)))),
       consigReturnReversal: round2(money(r.consigReturnReversal)),
       badDebtWriteOffs: round2(money(r.badDebtWriteOffs)),
       collectedAmount: new Decimal(0),
