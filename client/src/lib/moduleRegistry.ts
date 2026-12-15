@@ -1,6 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import {
-  BarChart3, Boxes, Briefcase, Building2, ClipboardCheck, CreditCard, DollarSign,
+  BarChart3, BookOpen, Boxes, Briefcase, Building2, ClipboardCheck, CreditCard, DollarSign,
   FileCheck2, Gift, HeartHandshake, Images, Landmark, ListChecks, Lock, Package, PackageCheck, Printer,
   Receipt, RotateCcw, ScanLine, Server, Settings, ShoppingCart, Sparkles, Store, Truck, Users, Wallet,
   WalletCards, BellRing,
@@ -42,6 +42,7 @@ export const APPLICATION_MODULES: readonly ApplicationModule[] = [
   },
   { id: "crm", href: "/crm", label: "العملاء والعمليات", description: "رعاية الزبائن والمبيعات والتسويق والتحصيل", section: 1, icon: Users, module: "crm" },
   { id: "myWork", href: "/my-work", label: "مطلوب مني الآن", description: "قرارات ومهام تنتظر الإجراء", section: 4, icon: ClipboardCheck },
+  { id: "operationsGuide", href: "/operations-guide", label: "دليل التشغيل التفاعلي", description: "كتيبات ورسومات تفاعلية وتأهيل الكادر", section: 4, icon: BookOpen },
   { id: "sales", href: "/invoices", label: "المبيعات", description: "فواتير ومدفوعات", section: 1, icon: Receipt, ...INVOICE_LIST_GATE },
   {
     id: "returns",
@@ -88,7 +89,7 @@ export function visibleApplicationModules(
 ) {
   return APPLICATION_MODULES.filter((module) => {
     if (focused) {
-      if (role === "courier" && !operationPolicy && !module.roles?.includes("courier")) return false;
+      if (role === "courier" && !operationPolicy && module.href !== "/operations-guide" && !module.roles?.includes("courier")) return false;
       if (role === "cashier" && !CASHIER_NAV_PATHS.includes(module.href)) return false;
     }
     return canSeeGate(module, role, permissionsOverride, operationPolicy);

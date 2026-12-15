@@ -190,6 +190,7 @@ export const EDITOR_OPERATION_GATES = {
 export const CASHIER_NAV_PATHS: readonly string[] = Object.freeze([
   // يظهر لكل دور — البوّابة `protectedProcedure` والمحتوى يُصفّى خادمياً بصلاحية كل مصدر.
   "/my-work",
+  "/operations-guide",
   "/pos",
   "/price-checker",
   "/invoices",
