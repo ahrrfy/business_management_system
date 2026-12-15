@@ -541,6 +541,10 @@ export async function syncDraft(
           );
           if (heldReceiptIds.length > 0) {
             await tx
+              .update(orderPayments)
+              .set({ customerId: nextCustomer })
+              .where(eq(orderPayments.draftId, input.draftId));
+            await tx
               .update(receipts)
               .set({
                 partyType: nextCustomer != null ? "CUSTOMER" : "OTHER",

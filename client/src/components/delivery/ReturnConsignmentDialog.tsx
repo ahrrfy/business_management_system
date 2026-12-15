@@ -160,18 +160,12 @@ function ReturnConsignmentDialogBody({
     useState<WorkOrderReturnDisposition>("RETURN_TO_READY");
   const [onlineDisposition, setOnlineDisposition] =
     useState<OnlineOrderReturnDisposition>("RETURN_TO_PROCESSING");
-  const [cashBucket, setCashBucket] = useState<"DRAWER" | "TREASURY">("DRAWER");
   const [rail, setRail] = useState<RefundRailPickerState | null>(null);
   const gate = resolveReturnConsignmentGate({ isWorkOrder, disposition, rail });
   const isOnlineReturnToProcessing =
     isOnlineOrder && onlineDisposition === "RETURN_TO_PROCESSING";
   const effectiveCashBucket: "DRAWER" | "TREASURY" =
-    rail?.selection?.rail === "TREASURY" ? "TREASURY" : cashBucket;
-  const effectiveBlockReason =
-    effectiveCashBucket === "TREASURY" &&
-    gate.blockReason?.includes("اختر درج")
-      ? null
-      : gate.blockReason;
+    rail?.selection?.rail === "TREASURY" ? "TREASURY" : "DRAWER";
 
   return (
     <Dialog
@@ -373,34 +367,6 @@ function ReturnConsignmentDialogBody({
             </p>
           )}
 
-          {rail?.needsCash && (
-            <div className="flex items-center justify-between gap-2 rounded-lg border bg-muted/30 px-3 py-2 text-xs">
-              <span className="font-medium text-foreground">مصدر صرف الرد النقدي:</span>
-              <div className="flex items-center gap-1.5">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={effectiveCashBucket === "DRAWER" ? "default" : "outline"}
-                  className="h-7 px-2.5 text-xs"
-                  onClick={() => setCashBucket("DRAWER")}
-                  disabled={pending}
-                >
-                  درج الوردية
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={effectiveCashBucket === "TREASURY" ? "default" : "outline"}
-                  className="h-7 px-2.5 text-xs"
-                  onClick={() => setCashBucket("TREASURY")}
-                  disabled={pending}
-                >
-                  الخزينة الإدارية
-                </Button>
-              </div>
-            </div>
-          )}
-
           <RefundRailPicker
             context={{
               sourceDocType: "CONSIGNMENT_RETURN",
@@ -412,7 +378,7 @@ function ReturnConsignmentDialogBody({
             drawerHint={
               gate.isReturnToReady
                 ? "توجد أمانة أجرة توصيل نقدية محتجزة على هذا الطلب — اختر الدرج المفتوح الذي يخرج منه ردُّها (لا يُردّ عربون البضاعة هنا)."
-                : "قُبض على هذا الطرد نقدٌ — من هذا الدرج يخرج ردُّه."
+                : "قُبض على هذا الطرد نقدٌ — من هذا الدرج أو الخزينة الإدارية يخرج ردُّه."
             }
             submitting={pending}
           />
@@ -420,9 +386,9 @@ function ReturnConsignmentDialogBody({
 
         <DialogFooter>
           <div className="flex w-full flex-col gap-2 sm:flex-row sm:items-center sm:justify-end">
-            {effectiveBlockReason && (
+            {gate.blockReason && (
               <span className="text-2xs font-bold text-[var(--sem-warn)] sm:me-auto">
-                {effectiveBlockReason}
+                {gate.blockReason}
               </span>
             )}
             <div className="flex items-center justify-end gap-2">
@@ -435,7 +401,7 @@ function ReturnConsignmentDialogBody({
                     ? "default"
                     : "destructive"
                 }
-                disabled={pending || gate.notReady || effectiveBlockReason != null}
+                disabled={pending || gate.notReady || gate.blockReason != null}
                 onClick={() =>
                   onConfirm({
                     consignmentId: target.consignmentId,

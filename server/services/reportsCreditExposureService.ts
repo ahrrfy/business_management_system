@@ -17,7 +17,10 @@ import {
   digitalRefundPayments,
 } from "../../drizzle/digitalSettlementSchema";
 import { getDb } from "../db";
-import { getCustomerInTransitCodExposure } from "./delivery/inTransitCodExposure";
+import {
+  COD_TRANSIT_GRACE_DAYS,
+  getCustomerInTransitCodExposure,
+} from "./delivery/inTransitCodExposure";
 import { money, toDbMoney } from "./money";
 import {
   arAgingDocumentsSql,
@@ -259,6 +262,7 @@ export async function getCreditExposure(opts: { branchId?: number; limit?: numbe
   const payBranchFilter = opts.branchId ? sql`AND r.branchId = ${opts.branchId}` : sql``;
   const limit = Math.max(1, Math.min(opts.limit ?? 5000, 10000));
 
+  const effectiveOpen = sql`GREATEST(0, ${openBalance} - COALESCE(itc.freshCod, 0))`;
   const raw = rowsOf(
     await db.execute(sql`
       SELECT
@@ -268,11 +272,11 @@ export async function getCreditExposure(opts: { branchId?: number; limit?: numbe
         c.customerType,
         CAST(${currentBalanceExpr} AS CHAR) AS currentBalance,
         CASE WHEN c.creditLimit IS NULL THEN NULL ELSE CAST(c.creditLimit AS CHAR) END AS creditLimit,
-        CAST(COALESCE(SUM(CASE WHEN DATEDIFF(UTC_DATE(), DATE(COALESCE(i.dueDate, i.invoiceDate))) BETWEEN 31 AND 60 THEN ${openBalance} ELSE 0 END), 0) AS CHAR) AS d31_60,
-        CAST(COALESCE(SUM(CASE WHEN DATEDIFF(UTC_DATE(), DATE(COALESCE(i.dueDate, i.invoiceDate))) BETWEEN 61 AND 90 THEN ${openBalance} ELSE 0 END), 0) AS CHAR) AS d61_90,
-        CAST(COALESCE(SUM(CASE WHEN DATEDIFF(UTC_DATE(), DATE(COALESCE(i.dueDate, i.invoiceDate))) > 90 THEN ${openBalance} ELSE 0 END), 0) AS CHAR) AS d91p,
-        CAST(COALESCE(MAX(${openBalance}), 0) AS CHAR) AS highestUnpaid,
-        COALESCE(MAX(CASE WHEN ${openBalance} > 0 THEN DATEDIFF(UTC_DATE(), DATE(COALESCE(i.dueDate, i.invoiceDate))) END), 0) AS daysOverdue
+        CAST(COALESCE(SUM(CASE WHEN DATEDIFF(UTC_DATE(), DATE(COALESCE(i.dueDate, i.invoiceDate))) BETWEEN 31 AND 60 THEN ${effectiveOpen} ELSE 0 END), 0) AS CHAR) AS d31_60,
+        CAST(COALESCE(SUM(CASE WHEN DATEDIFF(UTC_DATE(), DATE(COALESCE(i.dueDate, i.invoiceDate))) BETWEEN 61 AND 90 THEN ${effectiveOpen} ELSE 0 END), 0) AS CHAR) AS d61_90,
+        CAST(COALESCE(SUM(CASE WHEN DATEDIFF(UTC_DATE(), DATE(COALESCE(i.dueDate, i.invoiceDate))) > 90 THEN ${effectiveOpen} ELSE 0 END), 0) AS CHAR) AS d91p,
+        CAST(COALESCE(MAX(${effectiveOpen}), 0) AS CHAR) AS highestUnpaid,
+        COALESCE(MAX(CASE WHEN ${effectiveOpen} > 0 THEN DATEDIFF(UTC_DATE(), DATE(COALESCE(i.dueDate, i.invoiceDate))) END), 0) AS daysOverdue
       FROM customers c
       LEFT JOIN (
         ${arAgingDocumentsSql()}
@@ -280,6 +284,18 @@ export async function getCreditExposure(opts: { branchId?: number; limit?: numbe
         ON i.customerId = c.id
         AND i.invoiceStatus IN ('PENDING', 'PARTIALLY_PAID', 'CONFIRMED')
         ${branchFilter}
+      LEFT JOIN (
+        SELECT
+          dc.invoiceId,
+          SUM(GREATEST(0, COALESCE(dc.codAmount, 0) - COALESCE(dc.collectedAmount, 0) - COALESCE(dc.counterSettledAmount, 0))) AS freshCod
+        FROM deliveryConsignments dc
+        WHERE dc.invoiceId IS NOT NULL
+          AND dc.codAmount > 0
+          AND dc.consignmentStatus IN ('DISPATCHED', 'DELIVERED', 'PARTIAL')
+          AND dc.moneyStatus <> 'SETTLED'
+          AND TIMESTAMPDIFF(DAY, COALESCE(dc.dispatchedAt, dc.createdAt), UTC_TIMESTAMP()) <= ${COD_TRANSIT_GRACE_DAYS}
+        GROUP BY dc.invoiceId
+      ) itc ON i.documentType = 'INVOICE' AND itc.invoiceId = i.id
       ${branchBalanceJoin}
       WHERE c.isActive = TRUE
       GROUP BY c.id, c.name, c.phone, c.customerType, c.currentBalance, c.creditLimit${branchGroup}
@@ -333,7 +349,7 @@ export async function getCreditExposure(opts: { branchId?: number; limit?: numbe
       ? Decimal.max(0, balance.sub(totalInTransit))
       : balance;
     const limitVal = r.creditLimit == null ? null : money(r.creditLimit);
-    const rawOverdue = Decimal.max(0, money(r.d31_60 ?? 0).add(money(r.d61_90 ?? 0)).add(money(r.d91p ?? 0)).sub(freshInTransit));
+    const rawOverdue = money(r.d31_60 ?? 0).add(money(r.d61_90 ?? 0)).add(money(r.d91p ?? 0));
     const positiveBalance = effectiveBalance.greaterThan(0) ? effectiveBalance : money(0);
     const overdue = rawOverdue.greaterThan(positiveBalance) ? positiveBalance : rawOverdue;
     const d91p = money(r.d91p ?? 0);

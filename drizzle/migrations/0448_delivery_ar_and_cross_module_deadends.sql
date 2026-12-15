@@ -38,16 +38,65 @@ EXECUTE stmt_0448_ac;
 DEALLOCATE PREPARE stmt_0448_ac;
 --> statement-breakpoint
 
+-- Drop append-only update trigger temporarily for one-time activeCustodyCountId backfill,
+-- then recreate it allowing ONLY the controlled REJECTED-case unlock (activeCustodyCountId -> NULL).
+DROP TRIGGER IF EXISTS `trg_cash_variance_cases_bu`;
+--> statement-breakpoint
+
 -- Backfill activeCustodyCountId for existing non-rejected CUSTODY cases
 UPDATE `cashVarianceCases` cv
 SET cv.`activeCustodyCountId` = cv.`custodyCountId`
 WHERE cv.`custodyCountId` IS NOT NULL
   AND cv.`activeCustodyCountId` IS NULL
   AND NOT EXISTS (
-    SELECT 1 FROM `cashVarianceEvents` ev
+    SELECT 1 FROM `cashVarianceCaseEvents` ev
     WHERE ev.`caseId` = cv.`id`
-      AND ev.`eventType` = 'REJECTED'
+      AND ev.`cashVarianceEventType` = 'REJECTED'
   );
+--> statement-breakpoint
+
+CREATE TRIGGER `trg_cash_variance_cases_bu`
+BEFORE UPDATE ON `cashVarianceCases`
+FOR EACH ROW
+BEGIN
+  IF NOT (
+    OLD.`activeCustodyCountId` IS NOT NULL
+    AND NEW.`activeCustodyCountId` IS NULL
+    AND EXISTS (
+      SELECT 1 FROM `cashVarianceCaseEvents` ev
+      WHERE ev.`caseId` = OLD.`id`
+        AND ev.`cashVarianceEventType` = 'REJECTED'
+    )
+    AND OLD.`id` <=> NEW.`id`
+    AND OLD.`branchId` <=> NEW.`branchId`
+    AND OLD.`cashVarianceSourceType` <=> NEW.`cashVarianceSourceType`
+    AND OLD.`custodyReceiptId` <=> NEW.`custodyReceiptId`
+    AND OLD.`custodyCountId` <=> NEW.`custodyCountId`
+    AND OLD.`dailyReconciliationId` <=> NEW.`dailyReconciliationId`
+    AND OLD.`sourceVersion` <=> NEW.`sourceVersion`
+    AND OLD.`sourceReference` <=> NEW.`sourceReference`
+    AND OLD.`sourceEvidenceHash` <=> NEW.`sourceEvidenceHash`
+    AND OLD.`expectedAmount` <=> NEW.`expectedAmount`
+    AND OLD.`actualAmount` <=> NEW.`actualAmount`
+    AND OLD.`variance` <=> NEW.`variance`
+    AND OLD.`settlementMode` <=> NEW.`settlementMode`
+    AND OLD.`cashVarianceReasonCode` <=> NEW.`cashVarianceReasonCode`
+    AND OLD.`reason` <=> NEW.`reason`
+    AND OLD.`evidenceReference` <=> NEW.`evidenceReference`
+    AND OLD.`evidenceDocumentId` <=> NEW.`evidenceDocumentId`
+    AND OLD.`evidenceContentHash` <=> NEW.`evidenceContentHash`
+    AND OLD.`responsibleUserId` <=> NEW.`responsibleUserId`
+    AND OLD.`responsibleEmployeeId` <=> NEW.`responsibleEmployeeId`
+    AND OLD.`responsibleNameSnapshot` <=> NEW.`responsibleNameSnapshot`
+    AND OLD.`countedByUserId` <=> NEW.`countedByUserId`
+    AND OLD.`proposedByUserId` <=> NEW.`proposedByUserId`
+    AND OLD.`proposalClientRequestId` <=> NEW.`proposalClientRequestId`
+    AND OLD.`proposalRequestHash` <=> NEW.`proposalRequestHash`
+    AND OLD.`createdAt` <=> NEW.`createdAt`
+  ) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'cash variance cases are append-only';
+  END IF;
+END;
 --> statement-breakpoint
 
 -- Ensure non-unique supporting index exists on custodyCountId before dropping old unique (FK requirement)

@@ -472,6 +472,20 @@ export async function returnConsignment(
     const onlineOrderDisposition = actor.onlineOrderDisposition ?? "CANCEL_FINAL";
     const refundCashBucket: "DRAWER" | "TREASURY" =
       actor.cashBucket === "TREASURY" ? "TREASURY" : "DRAWER";
+    if (
+      refundCashBucket === "TREASURY" &&
+      actor.role !== "admin" &&
+      actor.role !== "manager"
+    ) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "الصرف المباشر من الخزينة عند إرجاع الإرسالية محصور بالمدير أو الأدمن",
+          why: "صرف الاسترداد من الخزينة الإدارية بدلاً من درج الوردية يتطلب صلاحية مدير أو أدمن.",
+          doThis: "اختر درج الوردية المفتوحة أو اطلب من المدير تنفيذ الإرجاع من الخزينة.",
+        }),
+      });
+    }
     const payloadHash = idempotencyHash({
       consignmentId,
       refundShiftId: actor.refundShiftId ?? null,

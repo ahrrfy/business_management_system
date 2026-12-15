@@ -194,10 +194,16 @@ export async function reconcileDeliveryCustomerAr(
 
     const [ledgerAgg] = await db
       .select({
-        collected: sql<string>`COALESCE(SUM(CASE WHEN ${deliveryLedgerEntries.entryType} IN ('COD_COLLECTED', 'SHORTFALL_ASSIGNED', 'COD_REMITTED', 'COD_WRITTEN_OFF') THEN ${deliveryLedgerEntries.amount} ELSE 0 END), 0)`,
+        netCustody: sql<string>`GREATEST(0, COALESCE(SUM(CASE WHEN ${deliveryLedgerEntries.entryType} IN ('COD_COLLECTED', 'SHORTFALL_ASSIGNED') THEN ${deliveryLedgerEntries.amount} WHEN ${deliveryLedgerEntries.entryType} = 'COD_RETURNED' THEN -${deliveryLedgerEntries.amount} ELSE 0 END), 0))`,
+        remittedOrWrittenOff: sql<string>`GREATEST(0, COALESCE(SUM(CASE WHEN ${deliveryLedgerEntries.entryType} IN ('COD_REMITTED', 'COD_WRITTEN_OFF') THEN ${deliveryLedgerEntries.amount} ELSE 0 END), 0))`,
       })
       .from(deliveryLedgerEntries)
       .where(eq(deliveryLedgerEntries.consignmentId, cnId));
+
+    const ledgerEvidence = Decimal.max(
+      money(ledgerAgg?.netCustody ?? "0"),
+      money(ledgerAgg?.remittedOrWrittenOff ?? "0"),
+    );
 
     const [creditedAgg] = await db
       .select({
@@ -215,7 +221,7 @@ export async function reconcileDeliveryCustomerAr(
       codAmount: r.codAmount,
       counterSettledAmount: r.counterSettledAmount ?? "0",
       collectedAmount: r.collectedAmount ?? "0",
-      ledgerCollectedOrShortfall: ledgerAgg?.collected ?? "0",
+      ledgerCollectedOrShortfall: ledgerEvidence,
       alreadyCreditedAr: creditedAgg?.credited ?? "0",
       invoiceRemaining: invRemaining,
     });
@@ -227,7 +233,7 @@ export async function reconcileDeliveryCustomerAr(
     );
     const evidence = Decimal.min(
       netCodCap,
-      Decimal.max(money(r.collectedAmount ?? 0), money(ledgerAgg?.collected ?? 0)),
+      Decimal.max(money(r.collectedAmount ?? 0), ledgerEvidence),
     );
 
     candidates.push({
@@ -297,10 +303,16 @@ export async function reconcileDeliveryCustomerAr(
 
         const [ledgerAgg] = await tx
           .select({
-            collected: sql<string>`COALESCE(SUM(CASE WHEN ${deliveryLedgerEntries.entryType} IN ('COD_COLLECTED', 'SHORTFALL_ASSIGNED', 'COD_REMITTED', 'COD_WRITTEN_OFF') THEN ${deliveryLedgerEntries.amount} ELSE 0 END), 0)`,
+            netCustody: sql<string>`GREATEST(0, COALESCE(SUM(CASE WHEN ${deliveryLedgerEntries.entryType} IN ('COD_COLLECTED', 'SHORTFALL_ASSIGNED') THEN ${deliveryLedgerEntries.amount} WHEN ${deliveryLedgerEntries.entryType} = 'COD_RETURNED' THEN -${deliveryLedgerEntries.amount} ELSE 0 END), 0))`,
+            remittedOrWrittenOff: sql<string>`GREATEST(0, COALESCE(SUM(CASE WHEN ${deliveryLedgerEntries.entryType} IN ('COD_REMITTED', 'COD_WRITTEN_OFF') THEN ${deliveryLedgerEntries.amount} ELSE 0 END), 0))`,
           })
           .from(deliveryLedgerEntries)
           .where(eq(deliveryLedgerEntries.consignmentId, Number(cn.id)));
+
+        const ledgerEvidence = Decimal.max(
+          money(ledgerAgg?.netCustody ?? "0"),
+          money(ledgerAgg?.remittedOrWrittenOff ?? "0"),
+        );
 
         const [creditedAgg] = await tx
           .select({
@@ -320,7 +332,7 @@ export async function reconcileDeliveryCustomerAr(
           codAmount: cn.codAmount,
           counterSettledAmount: cn.counterSettledAmount ?? "0",
           collectedAmount: cn.collectedAmount ?? "0",
-          ledgerCollectedOrShortfall: ledgerAgg?.collected ?? "0",
+          ledgerCollectedOrShortfall: ledgerEvidence,
           alreadyCreditedAr: creditedAgg?.credited ?? "0",
           invoiceRemaining: invRem,
         });

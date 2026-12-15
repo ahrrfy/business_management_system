@@ -520,6 +520,28 @@ export async function undoDeliveryConfirmation(
             status: nextChargePaid.gte(money(ch.amount)) ? "COMPLETED" : "APPROVED",
           })
           .where(eq(fulfillmentCharges.id, Number(ch.id)));
+        await postEntry(tx, {
+          entryType: "PAYMENT_IN",
+          postingIntent: createPostingIntent(
+            "FULFILLMENT_CHARGE_CUSTODY",
+            "PAYMENT_IN",
+            signedPostingLines("DELIVERY_FLOAT", "AR", cpAmt.neg()),
+          ),
+          postingSourceComponents: {
+            roleDebits: { AR: toDbMoney(cpAmt) },
+            roleCredits: { DELIVERY_FLOAT: toDbMoney(cpAmt) },
+          },
+          dedupeKey: `FULFILLMENT_CHARGE_CUSTODY_UNDO:${consignmentId}:${ch.id}:${cp.id}:U${undoCycle}`,
+          branchId: Number(cn.branchId),
+          customerId: ch.customerId != null ? Number(ch.customerId) : null,
+          deliveryPartyId: Number(cn.partyId),
+          amount: cpAmt.neg(),
+          notes: `عكس تحصيل أجر #${ch.id} ضمن ${cn.consignmentNumber} (تراجع #${undoCycle}) — ${reason}`,
+          createdBy: actor.userId,
+        });
+        if (ch.customerId != null) {
+          await adjustCustomerBalance(tx, Number(ch.customerId), cpAmt);
+        }
       }
       await tx
         .delete(fulfillmentChargePayments)

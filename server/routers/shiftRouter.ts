@@ -544,7 +544,7 @@ export const shiftRouter = router({
     }),
 
   /** T2 (PR #5): إلغاء سحب نقدي معلّق (CD-*) قبل قبوله أو عدّه وإعادته لدرج الوردية المفتوحة. */
-  cancelPendingCashDrop: treasuryCashierProcedure
+  cancelPendingCashDrop: selfServiceProcedure
     .input(
       z.object({
         inReceiptId: z.number().int().positive(),
