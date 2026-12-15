@@ -9,14 +9,16 @@ import {
 import type { RefundRail } from "@shared/refundRail";
 import { splitWorkOrderMaterialValue } from "@shared/workOrderMaterialCost";
 import Decimal from "decimal.js";
-import { and, asc, desc, eq, inArray, ne, or } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, ne, or, sql } from "drizzle-orm";
 import {
   customers,
+  fulfillmentCharges,
   orderPayments,
   products,
   productUnits,
   productVariants,
   receipts,
+  workOrderEvents,
   workOrderMaterials,
   workOrders,
 } from "../../../drizzle/schema";
@@ -352,6 +354,66 @@ export async function updateWorkOrderInTx(
             }),
           });
         }
+      }
+      // التحقق من غياب أجور إضافية نشطة مربوطة بالأمر قبل نقل العميل حتى لا تبقى الذمة على العميل القديم
+      const linkedChargeEvents = await tx
+        .select({ payload: workOrderEvents.payload })
+        .from(workOrderEvents)
+        .where(
+          and(
+            eq(workOrderEvents.workOrderId, input.workOrderId),
+            eq(workOrderEvents.eventType, "CHECKOUT_CHARGES_LINKED"),
+          ),
+        );
+      const linkedChargeIds: number[] = [];
+      for (const ev of linkedChargeEvents) {
+        let parsed: unknown = ev.payload;
+        if (typeof parsed === "string") {
+          try {
+            parsed = JSON.parse(parsed);
+          } catch {
+            parsed = null;
+          }
+        }
+        const rawIds =
+          parsed &&
+          typeof parsed === "object" &&
+          Array.isArray((parsed as { chargeIds?: unknown }).chargeIds)
+            ? (parsed as { chargeIds: unknown[] }).chargeIds
+            : [];
+        for (const rawId of rawIds) {
+          const numId = Number(rawId);
+          if (
+            Number.isSafeInteger(numId) &&
+            numId > 0 &&
+            !linkedChargeIds.includes(numId)
+          ) {
+            linkedChargeIds.push(numId);
+          }
+        }
+      }
+      const activeLinkedCharges =
+        linkedChargeIds.length > 0
+          ? await tx
+              .select({ id: fulfillmentCharges.id })
+              .from(fulfillmentCharges)
+              .where(
+                and(
+                  inArray(fulfillmentCharges.id, linkedChargeIds),
+                  sql`${fulfillmentCharges.status} NOT IN ('CANCELLED', 'VOIDED')`,
+                ),
+              )
+              .limit(1)
+          : [];
+      if (activeLinkedCharges.length > 0) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "تعذّر تغيير عميل أمر الشغل لوجود أجور إضافية نشطة مرتبطة به",
+            why: "الأجور الإضافية المقيّدة على الأمر تحمل ذمّة على العميل السابق ولا يجوز فصلها عنه تلقائياً.",
+            doThis: "ألغِ أو سوِّ الأجور الإضافية المرتبطة بأمر الشغل أولاً ثم أعد تغيير العميل.",
+          }),
+        });
       }
       if (appliedDeposits.length > 0 && wo.draftId != null) {
         // تحقق هل مسودة الدفع مشتركة مع أوامر شغل أخرى أم تخص هذا الأمر وحده

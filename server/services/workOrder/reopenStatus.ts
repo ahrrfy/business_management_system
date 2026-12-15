@@ -298,7 +298,7 @@ export async function reopenWorkOrderStatusInTx(
     },
     actorUserId: actor.userId,
     branchId: Number(wo.branchId),
-    seq: `control-${control.approvedControlRequestId}`,
+    seq: `control-${control.approvedControlRequestId}-${fromStatus}-to-${toStatus}`,
   });
 
   await logAuditTx(

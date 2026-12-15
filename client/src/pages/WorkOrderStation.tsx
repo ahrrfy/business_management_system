@@ -292,7 +292,7 @@ function StationDetail({ id, onChanged, canOperateWorkOrders }: { id: number; on
         ? "لا تملك صلاحية عرض أمر الشغل هذا (خارج فرعك أو نطاق صلاحيتك)."
         : errCode === "NOT_FOUND"
           ? "أمر الشغل المطلوب غير موجود أو تم أرشفته."
-          : detail.error?.message || "تعذّر تحميل تفاصيل أمر الشغل بسبب مشكلة اتصال مؤقتة.";
+          : detail.error?.message || "تعذّر تحميل تفاصيل أمر الشغل؛ لم نفترض أن الأمر غير موجود — أعد المحاولة.";
     return (
       <ErrorState
         message={detailErrorMessage}

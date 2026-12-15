@@ -21,6 +21,10 @@ import {
 } from "../cash/cashAvailability";
 import { postEntry } from "../ledgerService";
 import { money, round2, toDbMoney } from "../money";
+import {
+  consumeExternalReceiptAllocationsTx,
+  lockConfirmedExternalPaymentAttempt,
+} from "../posExternalPayment";
 import { paymentAssetRole } from "../sale/paymentPosting";
 import { type Actor, withTx } from "../tx";
 import { recordWorkOrderEvent } from "../workOrderEvents";
@@ -32,6 +36,8 @@ export interface AddWorkOrderDepositLeg {
   method: "CASH" | "CARD";
   amount: string;
   reference?: string | null;
+  externalPaymentAttemptId?: number | null;
+  externalPaymentDeviceId?: string | null;
 }
 
 export interface AddWorkOrderDepositInput {
@@ -89,6 +95,8 @@ export async function addWorkOrderDepositInTx(
       method: leg.method,
       amount: round2(money(leg.amount)),
       reference: leg.reference?.trim() || null,
+      externalPaymentAttemptId: leg.externalPaymentAttemptId ?? null,
+      externalPaymentDeviceId: leg.externalPaymentDeviceId?.trim() || null,
     }))
     .filter((leg) => leg.amount.gt(0));
   if (validLegs.length === 0) {
@@ -100,6 +108,48 @@ export async function addWorkOrderDepositInTx(
         doThis: "أدخل مبلغاً موجباً للعربون (نقدي أو بطاقة أو مقسّم)",
       }),
     });
+  }
+  const seenAttemptIds = new Set<number>();
+  for (const leg of validLegs) {
+    if (leg.method !== "CASH") {
+      if (!leg.reference && leg.externalPaymentAttemptId == null) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "مرجع عملية البطاقة أو إثبات الدفع الخارجي مطلوب",
+            why: "لا يجوز تثبيت عربون بطاقة دون رقم مرجع معتمد أو محاولة دفع خارجية مؤكّدة.",
+            doThis: "أكّد العملية على جهاز الدفع أو أدخل رقم المرجع ثم أعد الحفظ.",
+          }),
+        });
+      }
+      if (
+        (leg.externalPaymentAttemptId != null || Boolean(leg.externalPaymentDeviceId)) &&
+        (!leg.externalPaymentAttemptId || !leg.externalPaymentDeviceId)
+      ) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "بيانات إثبات الدفع الخارجي غير مكتملة",
+            why: "يجب تمرير معرّف المحاولة ومعرّف الجهاز معاً للتحقق من عملية البطاقة.",
+            doThis: "أكّد الدفع على الجهاز ثم أعد إرسال الطلب.",
+          }),
+        });
+      }
+      if (leg.externalPaymentAttemptId != null) {
+        const aid = Number(leg.externalPaymentAttemptId);
+        if (seenAttemptIds.has(aid)) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: "محاولة دفع خارجية مكرّرة",
+              why: `محاولة الدفع الخارجي رقم ${aid} مكرّرة في أكثر من جزء.`,
+              doThis: "أزل التكرار وأعد المحاولة.",
+            }),
+          });
+        }
+        seenAttemptIds.add(aid);
+      }
+    }
   }
 
   const totalAdded = round2(
@@ -162,6 +212,22 @@ export async function addWorkOrderDepositInTx(
   for (const leg of validLegs) {
     const isCash = leg.method === "CASH";
     const bucket = isCash ? ("DRAWER" as const) : null;
+    let resolvedRef = leg.reference;
+    if (!isCash && leg.externalPaymentAttemptId != null) {
+      const lockedAttempt = await lockConfirmedExternalPaymentAttempt(
+        tx,
+        {
+          branchId: Number(wo.branchId),
+          channel: "SALES_COLLECTION",
+          method: leg.method,
+          amount: toDbMoney(leg.amount),
+          attemptId: leg.externalPaymentAttemptId,
+          deviceId: leg.externalPaymentDeviceId,
+        },
+        actor,
+      );
+      resolvedRef = lockedAttempt.externalReference;
+    }
     const inserted = await tx.insert(receipts).values({
       branchId: Number(wo.branchId),
       shiftId: isCash ? cashShiftId : null,
@@ -174,12 +240,27 @@ export async function addWorkOrderDepositInTx(
       approvalStatus: "APPROVED",
       partyType: wo.customerId != null ? "CUSTOMER" : "OTHER",
       partyId: wo.customerId != null ? Number(wo.customerId) : null,
-      referenceNumber: leg.reference,
+      referenceNumber: resolvedRef,
       description: `عربون إضافي لأمر الشغل ${wo.orderNumber}${input.reason?.trim() ? ` — ${input.reason.trim()}` : ""}`,
       createdBy: actor.userId,
     });
     const receiptId = extractInsertId(inserted);
     createdReceiptIds.push(receiptId);
+    if (!isCash && leg.externalPaymentAttemptId != null) {
+      await consumeExternalReceiptAllocationsTx(
+        tx,
+        {
+          branchId: Number(wo.branchId),
+          channel: "SALES_COLLECTION",
+          method: leg.method,
+          amount: toDbMoney(leg.amount),
+          attemptId: leg.externalPaymentAttemptId,
+          deviceId: leg.externalPaymentDeviceId,
+        },
+        [receiptId],
+        actor,
+      );
+    }
     const assetRole = paymentAssetRole(leg.method, bucket, "IN");
     const postingSource = {
       roleDebits: { [assetRole]: leg.amount },
@@ -430,19 +511,44 @@ export async function refundWorkOrderDepositPartialInTx(
     });
   }
 
+  if (!immediate) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: appErrorMessage({
+        what: "الردّ الجزئي الفوري للعربون متاح نقداً من الدرج أو الخزينة فقط",
+        why: "ردّ البطاقة الإلكتروني يتطلب دورة تسوية إلغاء أو عكس محكومة ولا يُعلَّق كسند جزئي على أمر مفتوح.",
+        doThis: "اختر «درج الوردية» أو «الخزينة الإدارية» للردّ الجزئي الفوري، أو استخدم مسار إلغاء الأمر لردّ البطاقة.",
+      }),
+    });
+  }
+  const cashSources = availableSources.filter(
+    (s) => (s.receipt.paymentMethod ?? "CASH") === "CASH" || s.receipt.paymentMethod === "TELECOM",
+  );
+  const cashAvailableTotal = round2(
+    cashSources.reduce((sum, s) => sum.plus(money(s.remainingAmount)), money(0)),
+  );
+  if (refundTotal.gt(cashAvailableTotal)) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: appErrorMessage({
+        what: "يتجاوز مبلغ الردّ الجزئي الرصيد النقدي القابل للردّ من العربون",
+        why: `الرصيد النقدي المتاح للردّ الفوري هو ${cashAvailableTotal.toFixed(2)} د.ع بينما الجزء المتبقي مقبوض بالبطاقة ويتطلب مسار الإلغاء المحكوم.`,
+        doThis: "اخفض مبلغ الردّ الجزئي إلى الحد النقدي المتاح، أو استخدم مسار إلغاء الأمر لردّ عربون البطاقة.",
+      }),
+    });
+  }
+
   let leftToRefund = refundTotal;
   const refundReceiptIds: number[] = [];
-  for (const src of availableSources) {
+  for (const src of cashSources) {
     if (!leftToRefund.gt(0)) break;
     const srcRem = round2(money(src.remainingAmount));
     const take = round2(Decimal.min(leftToRefund, srcRem));
     if (!take.gt(0)) continue;
 
-    const srcMethod = src.receipt.paymentMethod ?? "CASH";
-    const srcIsCash = srcMethod === "CASH" || srcMethod === "TELECOM";
-    const effectiveImmediate = srcIsCash ? immediate : false;
-    const effectiveMethod = srcIsCash ? railShape.paymentMethod : srcMethod;
-    const effectiveBucket = srcIsCash ? railShape.cashBucket : null;
+    const effectiveImmediate = true;
+    const effectiveMethod = railShape.paymentMethod;
+    const effectiveBucket = railShape.cashBucket;
 
     if (!effectiveImmediate) {
       assertNonPhysicalOutReceipt({

@@ -55,6 +55,13 @@ export async function updateWorkOrderDeliveryMethod(
         }),
       });
     }
+    if (wo.status === "DELIVERED" || wo.status === "CANCELLED") {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: wo.status === "DELIVERED" ? "الأمر مُسلَّم/مُرسَل بالفعل — لا يمكن تعديل طريقة التسليم" : "لا يمكن تعديل أمرٍ ملغى",
+      });
+    }
+    await assertNoLiveConsignment(tx, input.workOrderId, "reclassify");
     if (wo.invoiceId != null) {
       throw new TRPCError({
         code: "PRECONDITION_FAILED",
@@ -65,13 +72,6 @@ export async function updateWorkOrderDeliveryMethod(
         }),
       });
     }
-    if (wo.status === "DELIVERED" || wo.status === "CANCELLED") {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: wo.status === "DELIVERED" ? "الأمر مُسلَّم/مُرسَل بالفعل — لا يمكن تعديل طريقة التسليم" : "لا يمكن تعديل أمرٍ ملغى",
-      });
-    }
-    await assertNoLiveConsignment(tx, input.workOrderId, "reclassify");
     if (input.hasDelivery && !input.deliveryAddress?.trim()) {
       throw new TRPCError({ code: "BAD_REQUEST", message: "عنوان التوصيل مطلوب عند تفعيل التوصيل" });
     }
@@ -120,10 +120,38 @@ export async function updateWorkOrderDeliveryMethod(
         refundedFee = r.refunded;
         pendingFeeRefundRequested = Boolean(r.pendingRefundRequested);
       }
+    } else if (
+      wo.deliveryFeeCollection === "COUNTER" &&
+      input.deliveryFeeCollection &&
+      input.deliveryFeeCollection !== "COUNTER"
+    ) {
+      const feeHeldNet = await workOrderFeeHeldNet(tx, Number(wo.id));
+      if (feeHeldNet.gt(0)) {
+        if (input.confirmFeeRefund !== true) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: appErrorMessage({
+              what: "تعذّر تغيير جهة تحصيل أجرة التوصيل قبل تصفية الأمانة المقبوضة",
+              why: `توجد أمانة أجرة توصيل مقبوضة بالكاشير بقيمة ${feeHeldNet.toFixed(2)} د.ع ولا يجوز تحويل التحصيل إلى ${input.deliveryFeeCollection === "COURIER" ? "المندوب" : "المكتبة"} دون ردّها أولاً.`,
+              doThis: "أكّد ردّ أمانة أجرة التوصيل للزبون ثم أعد الحفظ.",
+            }),
+          });
+        }
+        const r = await refundWorkOrderDeliveryFeeHeld(tx, {
+          workOrderId: Number(wo.id),
+          branchId: Number(wo.branchId),
+          actor,
+          refundShiftId: input.refundShiftId ?? null,
+          approvedByManagerId: input.approvedByManagerId ?? null,
+          reason: `ردّ أمانة أجرة توصيل قبل تغيير سياسة التحصيل إلى ${input.deliveryFeeCollection}`,
+        });
+        refundedFee = r.refunded;
+        pendingFeeRefundRequested = Boolean(r.pendingRefundRequested);
+      }
     }
 
     const resolvedFeeCollection =
-      money(refundedFee).gt(0) || pendingFeeRefundRequested
+      !input.hasDelivery && (money(refundedFee).gt(0) || pendingFeeRefundRequested)
         ? ("COURIER" as const)
         : input.hasDelivery && input.deliveryFeeCollection
           ? input.deliveryFeeCollection

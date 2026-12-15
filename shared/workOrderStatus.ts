@@ -136,6 +136,10 @@ export const WO_TIMELINE_LABEL: Record<string, string> = {
   "workOrder.approveControl": "اعتمد طلب التحكم الاداري",
   "workOrder.rejectControl": "رفض طلب التحكم الاداري",
   "workOrder.withdrawControl": "سحب طلب التحكم قبل المراجعة",
+  "workOrder.addDeposit": "إضافة عربون إضافي",
+  "workOrder.refundDepositPartial": "ردّ جزئي للعربون",
+  "workOrder.addExtraCharge": "إضافة أجر إضافي",
+  "workOrder.reopenStatus": "تراجع حالة الأمر",
   "workOrder.historicalCostAttest": "توثيق التكلفة الفعلية التاريخية",
   "workOrder.reconcileInvoiceHistory": "مصالحة سجل الفواتير التاريخي",
 };

@@ -205,8 +205,13 @@ export function EditWorkOrderDialog({ workOrderId, onClose, onSaved }: { workOrd
   const invoiced = !!d && (d as { invoiceId?: number | null }).invoiceId != null;
   const locked = !!d && (d.status === "DELIVERED" || d.status === "CANCELLED" || invoiced);
   const deposit = D(d?.deposit ?? 0);
+  const laborCostRedacted = !!d && (d as { laborCost?: string | null }).laborCost == null;
+  const baselineLaborCost = laborCostRedacted
+    ? null
+    : round2(D((d as { laborCost?: string | null } | undefined)?.laborCost ?? 0)).toFixed(2);
   const canEditLaborCost =
-    me.data?.role === "admin" || me.data?.role === "manager" || Boolean((me.data as { isOwner?: boolean } | null)?.isOwner);
+    !laborCostRedacted &&
+    (me.data?.role === "admin" || me.data?.role === "manager" || Boolean((me.data as { isOwner?: boolean } | null)?.isOwner));
   const isConsumed = d?.status === "IN_PROGRESS" || d?.status === "READY";
   const prevBaseVariantId = (d as { baseVariantId?: number | null } | undefined)?.baseVariantId ?? null;
   const prevQty = Number(d?.quantity ?? 1);
@@ -253,7 +258,9 @@ export function EditWorkOrderDialog({ workOrderId, onClose, onSaved }: { workOrd
       title,
       customizationText: form.customizationText.trim() || null,
       salePrice: round2(priceD).toFixed(2),
-      ...(canEditLaborCost ? { laborCost: round2(D(form.laborCost || "0")).toFixed(2) } : {}),
+      ...(canEditLaborCost && round2(D(form.laborCost || "0")).toFixed(2) !== baselineLaborCost
+        ? { laborCost: round2(D(form.laborCost || "0")).toFixed(2) }
+        : {}),
       ...(qtyInt !== prevQty ? { quantity: qtyInt } : {}),
       ...(form.baseVariantId !== prevBaseVariantId ? { baseVariantId: form.baseVariantId, baseProductUnitId: null } : {}),
       ...(consumedBaseReducedOrSwapped && returnBaseInput.trim() !== ""
