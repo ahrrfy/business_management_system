@@ -235,6 +235,7 @@ export async function consignmentReturnPreflight(
   opts: {
     exposeCash: boolean;
     workOrderDisposition?: "RETURN_TO_READY" | "CANCEL_FINAL";
+    onlineOrderDisposition?: "RETURN_TO_PROCESSING" | "CANCEL_FINAL";
   },
 ): Promise<RefundPreflight | null> {
   const members = await loadShipmentMembersTx(tx, consignmentId);
@@ -246,7 +247,14 @@ export async function consignmentReturnPreflight(
   for (const cn of members) {
     const isMemberReturnToReady =
       cn.workOrderId != null && opts.workOrderDisposition === "RETURN_TO_READY";
-    if (cn.invoiceId != null && !isMemberReturnToReady) {
+    const isMemberOnlineReturnToProcessing =
+      opts.onlineOrderDisposition === "RETURN_TO_PROCESSING" &&
+      (cn.sourceType === "ONLINE_ORDER" || cn.sourceType === "INVOICE");
+    if (
+      cn.invoiceId != null &&
+      !isMemberReturnToReady &&
+      !isMemberOnlineReturnToProcessing
+    ) {
       const inv = (
         await tx.select({ paidAmount: invoices.paidAmount }).from(invoices)
           .where(eq(invoices.id, Number(cn.invoiceId))).limit(1)

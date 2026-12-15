@@ -81,6 +81,7 @@ export const RefundRailContextSchema = z.object({
   sourceDocId: z.number().int().positive(),
   amount: z.string().regex(/^\d+(\.\d{1,2})?$/, "مبلغ غير صالح").optional(),
   workOrderDisposition: z.enum(["RETURN_TO_READY", "CANCEL_FINAL"]).optional(),
+  onlineOrderDisposition: z.enum(["RETURN_TO_PROCESSING", "CANCEL_FINAL"]).optional(),
   includeExtraCharges: z.boolean().optional(),
 });
 export type RefundRailContext = z.infer<typeof RefundRailContextSchema>;

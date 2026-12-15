@@ -245,6 +245,7 @@ const DISPATCHERS = {
     consignmentReturnPreflight(tx, ctx.sourceDocId, {
       exposeCash,
       workOrderDisposition: ctx.workOrderDisposition,
+      onlineOrderDisposition: ctx.onlineOrderDisposition,
     }),
   SALE_RETURN: (tx, ctx, exposeCash, actor) =>
     saleInvoicePreflight(tx, ctx, exposeCash, actor, "RETURN"),

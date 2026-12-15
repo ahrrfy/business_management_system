@@ -66,16 +66,23 @@ type ReturnConsignmentCopy = {
 export function resolveReturnConsignmentGate(args: {
   isWorkOrder: boolean;
   disposition: WorkOrderReturnDisposition;
+  isOnlineOrder?: boolean;
+  onlineDisposition?: OnlineOrderReturnDisposition;
   rail: RefundRailPickerState | null;
 }): {
   isReturnToReady: boolean;
+  isOnlineReturnToProcessing: boolean;
   blockReason: string | null;
   notReady: boolean;
   refundShiftId: number | undefined;
   workOrderDisposition: WorkOrderReturnDisposition | undefined;
 } {
-  const { isWorkOrder, disposition, rail } = args;
+  const { isWorkOrder, disposition, isOnlineOrder, onlineDisposition, rail } = args;
   const isReturnToReady = isWorkOrder && disposition === "RETURN_TO_READY";
+  const isOnlineReturnToProcessing = Boolean(
+    isOnlineOrder && !isWorkOrder && onlineDisposition === "RETURN_TO_PROCESSING",
+  );
+  const isNonCancellingReopen = isReturnToReady || isOnlineReturnToProcessing;
   const refundShiftId = rail?.selection?.refundShiftId;
 
   const missingDrawerShift =
@@ -89,7 +96,7 @@ export function resolveReturnConsignmentGate(args: {
       ? null
       : (rail.blockReason ??
         (missingDrawerShift
-          ? isReturnToReady
+          ? isNonCancellingReopen
             ? "اختر درج الاسترداد النقدي أو افتح وردية لردّ أمانة أجرة التوصيل المحتجزة."
             : "اختر درج الاسترداد النقدي أو افتح وردية قبل الإلغاء النهائي."
           : null));
@@ -98,6 +105,7 @@ export function resolveReturnConsignmentGate(args: {
 
   return {
     isReturnToReady,
+    isOnlineReturnToProcessing,
     blockReason,
     notReady,
     refundShiftId,
@@ -161,9 +169,14 @@ function ReturnConsignmentDialogBody({
   const [onlineDisposition, setOnlineDisposition] =
     useState<OnlineOrderReturnDisposition>("RETURN_TO_PROCESSING");
   const [rail, setRail] = useState<RefundRailPickerState | null>(null);
-  const gate = resolveReturnConsignmentGate({ isWorkOrder, disposition, rail });
-  const isOnlineReturnToProcessing =
-    isOnlineOrder && onlineDisposition === "RETURN_TO_PROCESSING";
+  const gate = resolveReturnConsignmentGate({
+    isWorkOrder,
+    disposition,
+    isOnlineOrder,
+    onlineDisposition,
+    rail,
+  });
+  const isOnlineReturnToProcessing = gate.isOnlineReturnToProcessing;
   const effectiveCashBucket: "DRAWER" | "TREASURY" =
     rail?.selection?.rail === "TREASURY" ? "TREASURY" : "DRAWER";
 
@@ -372,12 +385,13 @@ function ReturnConsignmentDialogBody({
               sourceDocType: "CONSIGNMENT_RETURN",
               sourceDocId: target.consignmentId,
               ...(isWorkOrder ? { workOrderDisposition: disposition } : {}),
+              ...(isOnlineOrder ? { onlineOrderDisposition: onlineDisposition } : {}),
             }}
             mode="embedded"
             onStateChange={setRail}
             drawerHint={
-              gate.isReturnToReady
-                ? "توجد أمانة أجرة توصيل نقدية محتجزة على هذا الطلب — اختر الدرج المفتوح الذي يخرج منه ردُّها (لا يُردّ عربون البضاعة هنا)."
+              gate.isReturnToReady || isOnlineReturnToProcessing
+                ? "توجد أمانة أجرة توصيل نقدية محتجزة على هذا الطلب — اختر الدرج المفتوح أو الخزينة التي يخرج منها ردُّها (لا يُردّ مبلغ الطلب هنا)."
                 : "قُبض على هذا الطرد نقدٌ — من هذا الدرج أو الخزينة الإدارية يخرج ردُّه."
             }
             submitting={pending}
@@ -406,10 +420,10 @@ function ReturnConsignmentDialogBody({
                   onConfirm({
                     consignmentId: target.consignmentId,
                     refundShiftId:
-                      effectiveCashBucket === "TREASURY"
+                      !rail?.needsCash || effectiveCashBucket === "TREASURY"
                         ? undefined
                         : gate.refundShiftId,
-                    cashBucket: effectiveCashBucket,
+                    ...(rail?.needsCash ? { cashBucket: effectiveCashBucket } : {}),
                     ...(gate.workOrderDisposition
                       ? { workOrderDisposition: gate.workOrderDisposition }
                       : {}),
