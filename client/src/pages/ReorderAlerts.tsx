@@ -9,7 +9,7 @@ import {
   canUserCrossBranches,
   resolveScopedBranchFilter,
 } from "@/components/form/ScopedBranchSelect";
-import { TableEmptyRow } from "@/components/PageState";
+import { ErrorState, TableEmptyRow } from "@/components/PageState";
 import { ScrollTableShell } from "@/components/table/ScrollTableShell";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -532,7 +532,17 @@ export default function ReorderAlerts() {
                     </TableRow>
                   );
                 })}
-                {!alerts.isLoading && rows.length === 0 && (
+                {alerts.isError && (
+                  <tr>
+                    <td colSpan={canWrite ? 12 : 10}>
+                      <ErrorState
+                        message={alerts.error?.message || "تعذّر تحميل تنبيهات إعادة الطلب."}
+                        onRetry={() => void alerts.refetch()}
+                      />
+                    </td>
+                  </tr>
+                )}
+                {!alerts.isLoading && !alerts.isError && rows.length === 0 && (
                   <TableEmptyRow
                     colSpan={canWrite ? 12 : 10}
                     message="لا منتجات بلغت حدّ إعادة الطلب. اضبط «حدّ إعادة الطلب» من شاشة المنتج (أو من هنا) لتفعيل الإنذار المبكّر."

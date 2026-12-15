@@ -2,6 +2,15 @@ import { ConfirmHost } from "@/components/ConfirmHost";
 import { Toaster } from "@/components/ui/sonner";
 import { InteractionDraftSafety } from "@/components/InteractionDraftSafety";
 import { PwaUpdateManager } from "@/components/PwaUpdateManager";
+import { notify, wasErrorNotified } from "@/lib/notify";
+import {
+  GlobalNetworkBanner,
+  isSessionExpiredError,
+  isTransientNetworkError,
+  recordNetworkFailure,
+  recordNetworkSuccess,
+  shouldEmitThrottledQueryErrorToast,
+} from "@/lib/globalErrorState";
 import { lazyWithRetry as lazy } from "@/lib/lazyWithRetry";
 import {
   initConnectivity,
@@ -128,6 +137,13 @@ function GlobalOverlays() {
   }, [mountCommandPalette, paletteActivated]);
   return (
     <>
+      <GlobalNetworkBanner
+        hidden={isBlockedOverlayRoute}
+        onRetry={() => {
+          recordNetworkSuccess();
+          void queryClient.invalidateQueries();
+        }}
+      />
       {mountCommandPalette && paletteActivated && (
         <Suspense fallback={null}>
           <LazyCommandPalette autoOpen />
@@ -189,13 +205,49 @@ function handleUnauthorized(error: unknown) {
 }
 
 queryClient.getQueryCache().subscribe((event) => {
+  if (event.type === "updated" && event.action.type === "success") {
+    recordNetworkSuccess();
+    return;
+  }
   if (event.type === "updated" && event.action.type === "error") {
-    handleUnauthorized(event.query.state.error);
+    const err = event.query.state.error;
+    handleUnauthorized(err);
+    if (isSessionExpiredError(err)) return;
+    if (event.query.options.meta?.suppressGlobalError === true) return;
+    if (isTransientNetworkError(err)) {
+      recordNetworkFailure();
+      return;
+    }
+    const httpStatus =
+      err instanceof TRPCClientError
+        ? (err.data as { httpStatus?: number } | null | undefined)?.httpStatus
+        : undefined;
+    const isGenuineServerError =
+      typeof httpStatus === "number" && httpStatus >= 500;
+    if (isGenuineServerError && shouldEmitThrottledQueryErrorToast()) {
+      notify.err(err);
+    }
   }
 });
 queryClient.getMutationCache().subscribe((event) => {
+  if (event.type === "updated" && event.action.type === "success") {
+    recordNetworkSuccess();
+    return;
+  }
   if (event.type === "updated" && event.action.type === "error") {
-    handleUnauthorized(event.mutation.state.error);
+    const err = event.mutation.state.error;
+    handleUnauthorized(err);
+    if (isSessionExpiredError(err)) return;
+    if (event.mutation.options.meta?.suppressGlobalError === true) return;
+    if (isTransientNetworkError(err)) {
+      recordNetworkFailure();
+    }
+    // ننتظر microtask واحد كي يعمل onError المحلّي (أو catch حول mutateAsync) أولاً ويوسم الخطأ في WeakSet
+    queueMicrotask(() => {
+      if (!wasErrorNotified(err)) {
+        notify.err(err);
+      }
+    });
   }
 });
 

@@ -2350,9 +2350,20 @@ export async function searchPromotionProducts(
   },
   canViewCost: boolean,
 ): Promise<SearchProductResultItem[]> {
-  const rawCodes = Array.isArray(input.codes)
-    ? input.codes.map((c) => String(c ?? "").trim()).filter(Boolean).slice(0, 500)
+  const cleanedCodes = Array.isArray(input.codes)
+    ? input.codes.map((c) => String(c ?? "").trim()).filter(Boolean)
     : [];
+  if (cleanedCodes.length > 500) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: `تجاوز عدد الأكواد المرسلة الحد الأقصى (${cleanedCodes.length} كود، والحد 500)`,
+        why: "البحث المجمّع في العروض يقتصر على 500 كود بالدفعة الواحدة لمنع اقتطاع أصناف بصمت",
+        doThis: "قسّم قائمة الأكواد إلى دفعات من 500 كود أو أقل ثم أعد البحث",
+      }),
+    });
+  }
+  const rawCodes = cleanedCodes;
   const rawQ = input.q?.trim() ?? "";
   const canonicalBarcodeQ = rawQ ? canonicalizeBarcodeInput(rawQ) : "";
   const normQ = rawQ ? normalizeSearchText(rawQ) : "";

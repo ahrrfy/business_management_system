@@ -235,47 +235,58 @@ export async function shiftOpenToCanvas(
   canvas.height = estH;
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
-  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, W, estH);
-  ctx.fillStyle = "#000";
-  (ctx as unknown as { direction: string }).direction = "rtl";
-  ctx.textBaseline = "alphabetic";
 
-  let y = 10;
-  y = await drawHeader(ctx, y);
-  y = drawBadge(ctx, y, "فتح الوردية", "بيان الرصيد الافتتاحي");
+  const drawPass = async (targetH: number): Promise<number> => {
+    canvas.width = W;
+    canvas.height = targetH;
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, W, targetH);
+    ctx.fillStyle = "#000";
+    (ctx as unknown as { direction: string }).direction = "rtl";
+    ctx.textBaseline = "alphabetic";
 
-  y += 10;
-  y = metaRow(ctx, y, "رقم الوردية", `#${d.shiftId}`);
-  if (d.departmentName) y = metaRow(ctx, y, "القسم", d.departmentName);
-  y = metaRow(ctx, y, "التاريخ / الفتح", `${date} · ${time}`);
-  y = metaRow(ctx, y, "الكاشير", d.cashierName);
-  y = metaRow(ctx, y, "الفرع", d.branchName);
-  y = metaRow(ctx, y, "طُبعت في", printed);
+    let y = 10;
+    y = await drawHeader(ctx, y);
+    y = drawBadge(ctx, y, "فتح الوردية", "بيان الرصيد الافتتاحي");
 
-  y += 6;
-  const balH = 104;
-  invertedBlock(ctx, y, balH);
-  ctx.fillStyle = "#fff"; ctx.textAlign = "center";
-  ctx.font = "700 19px Cairo, sans-serif"; ctx.fillText("الرصيد الافتتاحي للصندوق", W / 2, y + 26);
-  ctx.font = "900 38px Cairo, sans-serif"; ctx.fillText(fmt(d.openingBalance), W / 2, y + 64);
-  ctx.font = "800 19px Cairo, sans-serif"; ctx.fillText("دينار عراقي", W / 2, y + 88);
-  ctx.fillStyle = "#000";
-  y += balH + 10;
+    y += 10;
+    y = metaRow(ctx, y, "رقم الوردية", `#${d.shiftId}`);
+    if (d.departmentName) y = metaRow(ctx, y, "القسم", d.departmentName);
+    y = metaRow(ctx, y, "التاريخ / الفتح", `${date} · ${time}`);
+    y = metaRow(ctx, y, "الكاشير", d.cashierName);
+    y = metaRow(ctx, y, "الفرع", d.branchName);
+    y = metaRow(ctx, y, "طُبعت في", printed);
 
-  const vbH = 68;
-  strokeBox(ctx, y, vbH, 2);
-  ctx.fillStyle = "#000"; ctx.textAlign = "center";
-  ctx.font = "800 19px Cairo, sans-serif"; ctx.fillText("تحقق الكاشير من الرصيد المستلم", W / 2, y + 24);
-  ctx.font = "700 20px Cairo, sans-serif"; ctx.textAlign = "right";
-  ctx.fillText("مستلم نقداً:", W - PAD - 12, y + 54);
-  ctx.font = "900 22px Cairo, sans-serif"; ctx.textAlign = "left";
-  ctx.fillText(`${fmt(d.openingBalance)} د.ع`, PAD + 12, y + 54);
-  y += vbH + 10;
+    y += 6;
+    const balH = 104;
+    invertedBlock(ctx, y, balH);
+    ctx.fillStyle = "#fff"; ctx.textAlign = "center";
+    ctx.font = "700 19px Cairo, sans-serif"; ctx.fillText("الرصيد الافتتاحي للصندوق", W / 2, y + 26);
+    ctx.font = "900 38px Cairo, sans-serif"; ctx.fillText(fmt(d.openingBalance), W / 2, y + 64);
+    ctx.font = "800 19px Cairo, sans-serif"; ctx.fillText("دينار عراقي", W / 2, y + 88);
+    ctx.fillStyle = "#000";
+    y += balH + 10;
 
-  dashedLine(ctx, y); y += 10;
-  y = drawSignatures(ctx, y, "توقيع المشرف", "توقيع الكاشير");
+    const vbH = 68;
+    strokeBox(ctx, y, vbH, 2);
+    ctx.fillStyle = "#000"; ctx.textAlign = "center";
+    ctx.font = "800 19px Cairo, sans-serif"; ctx.fillText("تحقق الكاشير من الرصيد المستلم", W / 2, y + 24);
+    ctx.font = "700 20px Cairo, sans-serif"; ctx.textAlign = "right";
+    ctx.fillText("مستلم نقداً:", W - PAD - 12, y + 54);
+    ctx.font = "900 22px Cairo, sans-serif"; ctx.textAlign = "left";
+    ctx.fillText(`${fmt(d.openingBalance)} د.ع`, PAD + 12, y + 54);
+    y += vbH + 10;
 
-  return { canvas, height: Math.ceil(y) + 8 };
+    dashedLine(ctx, y); y += 10;
+    y = drawSignatures(ctx, y, "توقيع المشرف", "توقيع الكاشير");
+
+    return Math.ceil(y) + 8;
+  };
+
+  let height = await drawPass(estH);
+  if (height > estH) {
+    height = await drawPass(height);
+  }
+  return { canvas, height };
 }
 
 export async function shiftOpenToRaster(d: ShiftOpenData): Promise<Raster | null> {
@@ -352,22 +363,23 @@ export async function shiftCloseToCanvas(
   }
 
   const estH = 3100 + payList.length * 48 + (handoverH > 0 ? 80 + handoverH : 0);
-  canvas.width = W;
-  canvas.height = estH;
-  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, W, estH);
-  ctx.fillStyle = "#000";
-  (ctx as unknown as { direction: string }).direction = "rtl";
-  ctx.textBaseline = "alphabetic";
+  const drawClosePass = async (targetH: number): Promise<number> => {
+    canvas.width = W;
+    canvas.height = targetH;
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, W, targetH);
+    ctx.fillStyle = "#000";
+    (ctx as unknown as { direction: string }).direction = "rtl";
+    ctx.textBaseline = "alphabetic";
 
-  let y = 10;
-  y = await drawHeader(ctx, y);
-  y = drawBadge(ctx, y, "تقرير إغلاق الوردية", "ملخص تسوية الصندوق والمبيعات");
+    let y = 10;
+    y = await drawHeader(ctx, y);
+    y = drawBadge(ctx, y, "تقرير إغلاق الوردية", "ملخص تسوية الصندوق والمبيعات");
 
-  y += 10;
-  y = metaRow(ctx, y, "رقم الوردية", `#${d.shiftId}`, 34);
-  if (d.departmentName) y = metaRow(ctx, y, "القسم", d.departmentName, 34);
-  y = metaRow(ctx, y, "فُتحت", openedStr, 34);
-  y = metaRow(ctx, y, "أُغلقت", closedStr, 34);
+    y += 10;
+    y = metaRow(ctx, y, "رقم الوردية", `#${d.shiftId}`, 34);
+    if (d.departmentName) y = metaRow(ctx, y, "القسم", d.departmentName, 34);
+    y = metaRow(ctx, y, "فُتحت", openedStr, 34);
+    y = metaRow(ctx, y, "أُغلقت", closedStr, 34);
   y = metaRow(ctx, y, "مدة الوردية", duration, 34);
   y = metaRow(ctx, y, "الكاشير", d.cashierName, 34);
   y = metaRow(ctx, y, "الفرع", d.branchName, 34);
@@ -606,11 +618,18 @@ export async function shiftCloseToCanvas(
   dashedLine(ctx, y); y += 10;
   y = drawSignatures(ctx, y, "توقيع المشرف", "توقيع الكاشير");
 
-  y += 10; dashedLine(ctx, y); y += 22;
-  ctx.fillStyle = "#000"; ctx.font = "600 17px Cairo, sans-serif"; ctx.textAlign = "center";
-  ctx.fillText(`طُبع: ${closedStr} · نسخة أصلية`, W / 2, y); y += 10;
+    y += 10; dashedLine(ctx, y); y += 22;
+    ctx.fillStyle = "#000"; ctx.font = "600 17px Cairo, sans-serif"; ctx.textAlign = "center";
+    ctx.fillText(`طُبع: ${closedStr} · نسخة أصلية`, W / 2, y); y += 10;
 
-  return { canvas, height: Math.ceil(y) + 8 };
+    return Math.ceil(y) + 8;
+  };
+
+  let height = await drawClosePass(estH);
+  if (height > estH) {
+    height = await drawClosePass(height);
+  }
+  return { canvas, height };
 }
 
 export async function shiftCloseToRaster(d: ShiftCloseData): Promise<Raster | null> {

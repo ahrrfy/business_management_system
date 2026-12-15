@@ -29,7 +29,7 @@ import { useClipboard } from "@/hooks/useClipboard";
 import { formatZReportAsText } from "@/lib/copy/formatters";
 import { fmtDateTime } from "@/lib/date";
 import { D, fmt, formatIqd } from "@/lib/money";
-import { notify } from "@/lib/notify";
+import { notify, notifyPrintFailure } from "@/lib/notify";
 import { releaseReservedPrintWindow, reservePrintWindow } from "@/lib/printing/brand";
 import { printCashDropReceipt } from "@/lib/printing/cashierLifecycleReceipts";
 import { printShiftClose } from "@/lib/printing/print";
@@ -297,7 +297,7 @@ export default function Shifts() {
           variance: "variance" in result && result.variance != null ? String(result.variance) : "0",
           ...buildShiftCloseBreakdownProps(rep),
           treasuryReturn: !("legacyNegativeRemediation" in result) && result.treasuryReturn ? { amount: result.countedCash, referenceNumber: result.treasuryReturn.handoverNumber } : null,
-        }).catch(() => {}).finally(() => releaseReservedPrintWindow());
+        }).catch(notifyPrintFailure).finally(() => releaseReservedPrintWindow());
       } else { releaseReservedPrintWindow(); }
       notify.ok(
         "legacyNegativeRemediation" in result
@@ -349,7 +349,7 @@ export default function Shifts() {
     onSuccess: async (result) => {
       if (result.status === "COMPLETED") {
         const bId = "branchId" in result && typeof result.branchId === "number" ? result.branchId : rows.find((r) => r.id === result.shiftId)?.branchId;
-        void printCashDropReceipt({ dropNumber: result.referenceNumber, shiftId: result.shiftId, amount: result.amount, destinationLabel: "تمويل مستلم في عهدة الدرج", branchName: bId != null ? branchName(bId) : undefined, cashierName: me.data?.name, reason: `سند استلام تمويل عهدة — ${result.evidenceNote}` }).catch(() => {}).finally(() => releaseReservedPrintWindow());
+        void printCashDropReceipt({ dropNumber: result.referenceNumber, shiftId: result.shiftId, amount: result.amount, destinationLabel: "تمويل مستلم في عهدة الدرج", branchName: bId != null ? branchName(bId) : undefined, cashierName: me.data?.name, reason: `سند استلام تمويل عهدة — ${result.evidenceNote}` }).catch(notifyPrintFailure).finally(() => releaseReservedPrintWindow());
       } else { releaseReservedPrintWindow(); }
       notify.ok(
         result.status === "COMPLETED"

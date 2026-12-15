@@ -64,21 +64,44 @@ export function isPaired(role: PrinterRole = "receipt"): boolean {
   return !!s.device && s.endpointOut != null;
 }
 
+const USB_TRANSFER_CHUNK_BYTES = 16_384;
+
 function rememberDevice(role: PrinterRole, dev: any): void {
   try {
-    localStorage.setItem(LS_KEY[role], JSON.stringify({ vendorId: dev.vendorId, productId: dev.productId }));
+    localStorage.setItem(
+      LS_KEY[role],
+      JSON.stringify({
+        vendorId: dev.vendorId,
+        productId: dev.productId,
+        serialNumber: dev.serialNumber ?? null,
+      }),
+    );
   } catch {
     /* localStorage غير متاح ⇒ نتجاهل (الربط يبقى يعمل لهذه الجلسة) */
   }
 }
 
-function readRemembered(role: PrinterRole): { vendorId: number; productId: number } | null {
+function readRemembered(
+  role: PrinterRole,
+): { vendorId: number; productId: number; serialNumber?: string | null } | null {
   try {
     const raw = localStorage.getItem(LS_KEY[role]);
     return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
   }
+}
+
+function matchesRemembered(
+  dev: any,
+  rem: { vendorId: number; productId: number; serialNumber?: string | null } | null,
+): boolean {
+  if (!dev || !rem) return false;
+  if (dev.vendorId !== rem.vendorId || dev.productId !== rem.productId) return false;
+  if (rem.serialNumber && dev.serialNumber && rem.serialNumber !== dev.serialNumber) {
+    return false;
+  }
+  return true;
 }
 
 /** هل (a) و(b) نفس الجهاز الفيزيائي؟ (مرجعاً، أو بمطابقة vid/pid/الرقم التسلسلي). */
@@ -192,14 +215,13 @@ async function tryReconnectPrinterUnlocked(role: PrinterRole): Promise<boolean> 
   // ١) المحاولة الأولى: رتّب الأجهزة بحيث يُفحص المطابق للمحفوظ أولاً
   if (remembered) {
     devices.sort((a, b) => {
-      const am = a.vendorId === remembered.vendorId && a.productId === remembered.productId ? 0 : 1;
-      const bm = b.vendorId === remembered.vendorId && b.productId === remembered.productId ? 0 : 1;
+      const am = matchesRemembered(a, remembered) ? 0 : 1;
+      const bm = matchesRemembered(b, remembered) ? 0 : 1;
       return am - bm;
     });
 
     for (const dev of devices) {
-      const matches = dev.vendorId === remembered.vendorId && dev.productId === remembered.productId;
-      if (!matches) continue;
+      if (!matchesRemembered(dev, remembered)) continue;
       if (claimedByOtherRole(role, dev)) continue;
       try {
         if (await claimDevice(role, dev)) {
@@ -211,10 +233,13 @@ async function tryReconnectPrinterUnlocked(role: PrinterRole): Promise<boolean> 
     }
   }
 
-  // ٢) المحاولة الثانية: لدور الإيصالات، إن لم يتطابق المحفوظ (أو لم يكن هناك محفوظ)، اربط أول جهاز صالح غير محجوز
+  // ٢) المحاولة الثانية: لدور الإيصالات، اربط أول جهاز صالح غير محجوز — مع استبعاد الجهاز المحفوظ
+  // لدور الملصقات (58مم) قطعياً لئلا تُخطف طابعة الملصقات كطابعة إيصالات عند إعادة التشغيل.
   if (role === "receipt") {
+    const rememberedLabel = readRemembered("label");
     for (const dev of devices) {
       if (claimedByOtherRole(role, dev)) continue;
+      if (matchesRemembered(dev, rememberedLabel)) continue;
       try {
         if (await claimDevice(role, dev)) {
           rememberDevice(role, dev); // ثبّت كطابعة إيصالات افتراضية للمستقبل
@@ -244,7 +269,15 @@ async function sendBytesUnlocked(bytes: Uint8Array, role: PrinterRole): Promise<
   const s = slots[role];
   if (!s.device || s.endpointOut == null) throw new Error("لا توجد طابعة حرارية مربوطة");
   try {
-    await s.device.transferOut(s.endpointOut, bytes);
+    // تجزئة الحزم <= 16KB لمنع امتلاء مخزن USB المؤقت وقص الإيصالات وتقارير Z الطويلة.
+    if (bytes.byteLength <= USB_TRANSFER_CHUNK_BYTES) {
+      await s.device.transferOut(s.endpointOut, bytes);
+    } else {
+      for (let offset = 0; offset < bytes.byteLength; offset += USB_TRANSFER_CHUNK_BYTES) {
+        const end = Math.min(offset + USB_TRANSFER_CHUNK_BYTES, bytes.byteLength);
+        await s.device.transferOut(s.endpointOut, bytes.subarray(offset, end));
+      }
+    }
   } catch (e) {
     // فشل النقل (غالباً جهاز مفصول) ⇒ صفّر الدور ليعكس isPaired الواقع ويُعاد الربط.
     resetSlotsForDevice(s.device);

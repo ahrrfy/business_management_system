@@ -7,7 +7,7 @@
 // وصفٌّ صافيه صفر يبقى معروضاً بشارة «مغطّى — بانتظار الاستلام»: إخفاؤه كان سيجعل المدير يظنّ
 // الالتزام منتهياً بينما البضاعة لم تصل بعد.
 import { PageHeader } from "@/components/PageHeader";
-import { TableEmptyRow } from "@/components/PageState";
+import { ErrorState, TableEmptyRow } from "@/components/PageState";
 import { ScrollTableShell } from "@/components/table/ScrollTableShell";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { Badge } from "@/components/ui/badge";
@@ -300,7 +300,17 @@ export default function BackorderShortfall() {
               </TableHeader>
               <TableBody>
                 {q.isLoading && <TableEmptyRow colSpan={colCount} message={ACTION_LABELS.loading} />}
-                {!q.isLoading && rows.length === 0 && (
+                {q.isError && (
+                  <tr>
+                    <td colSpan={colCount}>
+                      <ErrorState
+                        message={q.error?.message || "تعذّر تحميل نواقص التوريد."}
+                        onRetry={() => void q.refetch()}
+                      />
+                    </td>
+                  </tr>
+                )}
+                {!q.isLoading && !q.isError && rows.length === 0 && (
                   <TableEmptyRow colSpan={colCount} message="لا شيء مطلوب توريده — كل الأصناف المُسنَدة مغطّاة." />
                 )}
                 {rows.map((r) => {

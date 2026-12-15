@@ -89,6 +89,14 @@ export async function enqueueAppNotificationOutbox(
   })));
 }
 
+/** Standalone helper for callers outside an existing transaction (keeps router tx boundary clean). */
+export async function enqueueAppNotificationOutboxStandalone(
+  intents: AppNotificationOutboxIntent[],
+): Promise<void> {
+  if (intents.length === 0) return;
+  await withTx((tx) => enqueueAppNotificationOutbox(tx, intents));
+}
+
 async function claimBatch(options: {
   branchId?: number;
   occurrenceId?: string;

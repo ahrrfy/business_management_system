@@ -4,7 +4,7 @@
 // ومقياس الاحتكاك D4، وتبقى كلّ الحالة المالية عند الأب (POS.tsx) وتصل عبر props.
 
 import { fmtDate } from "@/lib/date";
-import { notify } from "@/lib/notify";
+import { notify, notifyPrintFailure } from "@/lib/notify";
 import { D, formatIqd } from "@/lib/money";
 import { releaseReservedPrintWindow, reservePrintWindow } from "@/lib/printing/brand";
 import { printShiftClose } from "@/lib/printing/print";
@@ -105,7 +105,7 @@ export function ShiftCloseDialog({ C, shift, branchId, onClose, onClosed, me, br
               referenceNumber: r.treasuryReturn.handoverNumber,
             }
           : null,
-      }).catch(() => {}).finally(() => releaseReservedPrintWindow());
+      }).catch(notifyPrintFailure).finally(() => releaseReservedPrintWindow());
       if (r.treasuryReturn) {
         notify.ok(
           `أُغلقت الوردية ورُحّل ${formatIqd(r.countedCash)} إلى الخزينة تلقائياً`,

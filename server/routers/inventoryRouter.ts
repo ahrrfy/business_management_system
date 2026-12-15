@@ -21,7 +21,8 @@ import { z } from "zod";
 import { addQuantities, isQuantity, subtractQuantities } from "@shared/quantity";
 import { branches, branchStock, bundleComponents, goodsReceipts, inventoryMovements, invoiceItems, invoices, productVariants, products, stockAdjustmentRequests, stockTransfers, users, variantBranchThresholds } from "../../drizzle/schema";
 import { getDb } from "../db";
-import { createAppNotification } from "../services/appNotificationService";
+import { logger } from "../logger";
+import { enqueueAppNotificationOutboxStandalone } from "../services/appNotificationOutboxService";
 import { noteIdempotentAuditReplay } from "../services/ambientAuditContext";
 import { logAudit } from "../services/auditService";
 import {
@@ -515,21 +516,33 @@ export const inventoryRouter = router({
           .select({ id: users.id, role: users.role, permissionsOverride: users.permissionsOverride })
           .from(users)
           .where(and(eq(users.isActive, true), or(eq(users.role, "admin"), and(eq(users.role, "manager"), eq(users.branchId, branchId)))));
-        await Promise.all(candidates.filter((user) =>
+        const targets = candidates.filter((user) =>
           user.id !== ctx.user.id &&
-          resolvePermissions(user.role as RoleKey, (user.permissionsOverride ?? null) as Record<string, AccessLevel> | null).inventory === "FULL"
-        ).map((user) => createAppNotification({
-          userId: user.id,
-          kind: "APPROVAL_REQUIRED",
-          family: "APPROVAL",
-          title: "تسوية مخزون بانتظار قرار",
-          body: `طلب #${res.requestId} · الفرع ${branchId}${actorSuffix(ctx.user.name)}`,
-          route: "/inventory?tab=stocktakes",
-          eventKey: `stock-adjustment:${res.requestId}:approval:${user.id}`,
-          entityType: "stockAdjustmentRequest",
-          entityId: res.requestId,
-          requiresAction: true,
-        }).catch(() => undefined)));
+          resolvePermissions(user.role as RoleKey, (user.permissionsOverride ?? null) as Record<string, AccessLevel> | null).inventory === "FULL",
+        );
+        if (targets.length > 0) {
+          await enqueueAppNotificationOutboxStandalone(
+            targets.map((user) => ({
+              branchId,
+              streamKey: `stock-adjustment:${res.requestId}`,
+              occurrenceId: `stock-adjustment:${res.requestId}:approval:${user.id}`,
+              notification: {
+                userId: user.id,
+                kind: "APPROVAL_REQUIRED",
+                family: "APPROVAL",
+                title: "تسوية مخزون بانتظار قرار",
+                body: `طلب #${res.requestId} · الفرع ${branchId}${actorSuffix(ctx.user.name)}`,
+                route: "/inventory?tab=stocktakes",
+                eventKey: `stock-adjustment:${res.requestId}:approval:${user.id}`,
+                entityType: "stockAdjustmentRequest",
+                entityId: res.requestId,
+                requiresAction: true,
+              },
+            })),
+          ).catch((err) => {
+            logger.warn({ err, requestId: res.requestId }, "inventory.adjustRequest.notify_outbox_failed");
+          });
+        }
       }
       return { requestId: res.requestId, status: res.status };
     }),
@@ -545,18 +558,27 @@ export const inventoryRouter = router({
         ? await db.select({ createdBy: stockAdjustmentRequests.createdBy }).from(stockAdjustmentRequests).where(eq(stockAdjustmentRequests.id, input.id)).limit(1)
         : [];
       if (request?.createdBy) {
-        await createAppNotification({
-          userId: request.createdBy,
-          kind: "APPROVAL_REQUIRED",
-          family: "EMPLOYEE",
-          title: "تم اعتماد تسوية المخزون",
-          body: `الطلب #${input.id}${actorSuffix(ctx.user.name)}`,
-          route: "/inventory",
-          eventKey: `stock-adjustment:${input.id}:approved`,
-          entityType: "stockAdjustmentRequest",
-          entityId: input.id,
-          push: false,
-        }).catch(() => undefined);
+        await enqueueAppNotificationOutboxStandalone([
+          {
+            branchId: ctx.user.branchId ?? 1,
+            streamKey: `stock-adjustment:${input.id}`,
+            occurrenceId: `stock-adjustment:${input.id}:approved`,
+            notification: {
+              userId: request.createdBy,
+              kind: "APPROVAL_REQUIRED",
+              family: "EMPLOYEE",
+              title: "تم اعتماد تسوية المخزون",
+              body: `الطلب #${input.id}${actorSuffix(ctx.user.name)}`,
+              route: "/inventory",
+              eventKey: `stock-adjustment:${input.id}:approved`,
+              entityType: "stockAdjustmentRequest",
+              entityId: input.id,
+              push: false,
+            },
+          },
+        ]).catch((err) => {
+          logger.warn({ err, requestId: input.id }, "inventory.adjustApprove.notify_outbox_failed");
+        });
       }
       return res;
     }),
@@ -571,18 +593,27 @@ export const inventoryRouter = router({
         ? await db.select({ createdBy: stockAdjustmentRequests.createdBy }).from(stockAdjustmentRequests).where(eq(stockAdjustmentRequests.id, input.id)).limit(1)
         : [];
       if (request?.createdBy) {
-        await createAppNotification({
-          userId: request.createdBy,
-          kind: "APPROVAL_REQUIRED",
-          family: "EMPLOYEE",
-          title: "تم تحديث طلب تسوية المخزون",
-          body: `الطلب #${input.id}${actorSuffix(ctx.user.name)}`,
-          route: "/inventory",
-          eventKey: `stock-adjustment:${input.id}:rejected`,
-          entityType: "stockAdjustmentRequest",
-          entityId: input.id,
-          push: false,
-        }).catch(() => undefined);
+        await enqueueAppNotificationOutboxStandalone([
+          {
+            branchId: ctx.user.branchId ?? 1,
+            streamKey: `stock-adjustment:${input.id}`,
+            occurrenceId: `stock-adjustment:${input.id}:rejected`,
+            notification: {
+              userId: request.createdBy,
+              kind: "APPROVAL_REQUIRED",
+              family: "EMPLOYEE",
+              title: "تم تحديث طلب تسوية المخزون",
+              body: `الطلب #${input.id}${actorSuffix(ctx.user.name)}`,
+              route: "/inventory",
+              eventKey: `stock-adjustment:${input.id}:rejected`,
+              entityType: "stockAdjustmentRequest",
+              entityId: input.id,
+              push: false,
+            },
+          },
+        ]).catch((err) => {
+          logger.warn({ err, requestId: input.id }, "inventory.adjustReject.notify_outbox_failed");
+        });
       }
       return { ok: true };
     }),
@@ -629,21 +660,33 @@ export const inventoryRouter = router({
           .select({ id: users.id, role: users.role, permissionsOverride: users.permissionsOverride })
           .from(users)
           .where(and(eq(users.isActive, true), or(eq(users.role, "admin"), and(eq(users.role, "manager"), eq(users.branchId, branchId)))));
-        await Promise.all(candidates.filter((user) =>
+        const targets = candidates.filter((user) =>
           user.id !== ctx.user.id &&
-          resolvePermissions(user.role as RoleKey, (user.permissionsOverride ?? null) as Record<string, AccessLevel> | null).inventory === "FULL"
-        ).map((user) => createAppNotification({
-          userId: user.id,
-          kind: "APPROVAL_REQUIRED",
-          family: "APPROVAL",
-          title: "إعادة تقييم تكلفة بانتظار قرار",
-          body: `طلب #${res.requestId} · ${res.oldCost} ← ${res.newCost} · أثر ${res.expectedValueDelta}${actorSuffix(ctx.user.name)}`,
-          route: "/inventory",
-          eventKey: `cost-revaluation:${res.requestId}:approval:${user.id}`,
-          entityType: "costRevaluationRequest",
-          entityId: res.requestId,
-          requiresAction: true,
-        }).catch(() => undefined)));
+          resolvePermissions(user.role as RoleKey, (user.permissionsOverride ?? null) as Record<string, AccessLevel> | null).inventory === "FULL",
+        );
+        if (targets.length > 0) {
+          await enqueueAppNotificationOutboxStandalone(
+            targets.map((user) => ({
+              branchId,
+              streamKey: `cost-revaluation:${res.requestId}`,
+              occurrenceId: `cost-revaluation:${res.requestId}:approval:${user.id}`,
+              notification: {
+                userId: user.id,
+                kind: "APPROVAL_REQUIRED",
+                family: "APPROVAL",
+                title: "إعادة تقييم تكلفة بانتظار قرار",
+                body: `طلب #${res.requestId} · ${res.oldCost} ← ${res.newCost} · أثر ${res.expectedValueDelta}${actorSuffix(ctx.user.name)}`,
+                route: "/inventory",
+                eventKey: `cost-revaluation:${res.requestId}:approval:${user.id}`,
+                entityType: "costRevaluationRequest",
+                entityId: res.requestId,
+                requiresAction: true,
+              },
+            })),
+          ).catch((err) => {
+            logger.warn({ err, requestId: res.requestId }, "inventory.costRevaluationRequest.notify_outbox_failed");
+          });
+        }
       }
       return { ...res, status: "PENDING_APPROVAL" as const };
     }),

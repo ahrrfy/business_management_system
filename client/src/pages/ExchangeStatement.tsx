@@ -490,6 +490,8 @@ export default function ExchangeStatement() {
             columns={cols}
             operation={operation}
             loading={st.isLoading && houseId > 0}
+            error={houseId > 0 ? st.error : undefined}
+            onRetry={() => void st.refetch()}
             emptyText={houseId === 0 ? "اختر صيرفة لعرض كشفها." : "لا حركات في النطاق المحدّد."}
             searchable={false}
             pageSize={25}

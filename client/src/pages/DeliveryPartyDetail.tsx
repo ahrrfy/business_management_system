@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { IntlPhoneInput } from "@/components/form/IntlPhoneInput";
 import { EmptyState } from "@/components/EmptyState";
+import { ErrorState } from "@/components/PageState";
 import { WhatsAppStageActionsMenu } from "@/components/delivery/WhatsAppStageActionsMenu";
 import { CollectConsignmentDialog } from "@/components/delivery/CollectConsignmentDialog";
 import { ConsignmentsTab, type OrderState } from "@/components/delivery/CompanyConsignments";
@@ -333,7 +334,13 @@ function PartyMembersTab({ partyId, canEdit }: { partyId: number; canEdit: boole
             {canRemove && m.isActive && <Button variant="outline" size="sm" disabled={removeM.isPending} onClick={() => removeM.mutate({ partyId, userId: Number(m.userId) })}>إزالة</Button>}
           </div>
         ))}
-        {!members.isLoading && (members.data?.length ?? 0) === 0 && <div className="p-6 text-center text-sm text-muted-foreground">لا توجد حسابات مرتبطة.</div>}
+        {members.isError && (
+          <ErrorState
+            message={members.error?.message || "تعذّر تحميل حسابات أعضاء جهة التوصيل."}
+            onRetry={() => void members.refetch()}
+          />
+        )}
+        {!members.isLoading && !members.isError && (members.data?.length ?? 0) === 0 && <div className="p-6 text-center text-sm text-muted-foreground">لا توجد حسابات مرتبطة.</div>}
       </div>
     </div>
   );
@@ -664,7 +671,14 @@ function CommissionRuleTab({ partyId, canEdit }: { partyId: number; canEdit: boo
         </div>
       )}
 
-      {rows.length === 0 && !list.isLoading && (
+      {list.isError && (
+        <ErrorState
+          message={list.error?.message || "تعذّر تحميل قواعد العمولة."}
+          onRetry={() => void list.refetch()}
+        />
+      )}
+
+      {rows.length === 0 && !list.isLoading && !list.isError && (
         <EmptyState icon={Banknote} title="لا قاعدة عمولة بعد" description="أَضِف قاعدةً كي يحسب النظام العمولة المتوقّعة لكلّ إرساليّة." />
       )}
 

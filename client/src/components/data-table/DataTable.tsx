@@ -208,6 +208,9 @@ type DataTableProps<T, K = string> = {
    * بينما الخادم رفض الطلب. الأولوية: تحميل ⇐ خطأ ⇐ فراغ.
    */
   errorState?: { isError: boolean; message?: string; onRetry?: () => void };
+  /** اختصار بديل لـ errorState: مرّر `error={q.error}` و`onRetry={() => void q.refetch()}` مباشرةً. */
+  error?: unknown;
+  onRetry?: () => void;
   toolbar?: React.ReactNode; // أزرار إضافية (تصدير/إضافة) تظهر بجانب البحث
   /** ملخّص تشغيلي يُدمج في شريط الحالة السفلي (مجاميع/تنبيهات) بدل إنشاء شريط ثانٍ. */
   statusSummary?: React.ReactNode;
@@ -383,6 +386,8 @@ export function DataTable<T, K = string>({
   externalFiltersActive = false,
   loading = false,
   errorState,
+  error,
+  onRetry,
   toolbar,
   statusSummary,
   selection,
@@ -613,14 +618,28 @@ export function DataTable<T, K = string>({
     externalFiltersActive ||
     (serverSearch?.value?.trim() ?? "") !== "" ||
     (globalFilter?.trim() ?? "") !== "";
-  const emptyOrError = errorState?.isError ? (
+  const resolvedErrorState = errorState?.isError
+    ? errorState
+    : error
+      ? {
+          isError: true,
+          message:
+            error instanceof Error
+              ? error.message
+              : typeof error === "string"
+                ? error
+                : undefined,
+          onRetry,
+        }
+      : undefined;
+  const emptyOrError = resolvedErrorState?.isError ? (
     <div className="flex flex-col items-center gap-2 text-sm">
       <span className="inline-flex items-center gap-1.5 font-bold text-[var(--sem-danger)]">
         <AlertTriangle aria-hidden className="size-4" />
-        {errorState.message?.trim() || "تعذّر جلب البيانات — تحقّق من الصلاحية أو الاتصال."}
+        {resolvedErrorState.message?.trim() || "تعذّر جلب البيانات — تحقّق من الصلاحية أو الاتصال."}
       </span>
-      {errorState.onRetry && (
-        <Button size="sm" variant="outline" onClick={errorState.onRetry}>
+      {resolvedErrorState.onRetry && (
+        <Button size="sm" variant="outline" onClick={resolvedErrorState.onRetry}>
           <RotateCcw aria-hidden className="size-3.5" /> إعادة المحاولة
         </Button>
       )}
@@ -846,18 +865,18 @@ export function DataTable<T, K = string>({
        * والقارئ يظنّ الأرقامَ حيّة. على تقرير مالٍ هذا كذبٌ صامت لا مجرّد إزعاج.
        * الصفوفُ تبقى (قد يحتاجها) لكن مع وسمٍ صريح أنّها قديمة وزرِّ إعادة محاولة.
        */}
-      {errorState?.isError && data.length > 0 && (
+      {resolvedErrorState?.isError && data.length > 0 && (
         <div
           role="alert"
           className="flex flex-wrap items-center gap-2 rounded-md border border-[var(--sem-danger)]/40 bg-[var(--sem-danger-bg)] px-3 py-2 text-sm"
         >
           <AlertTriangle aria-hidden className="size-4 shrink-0 text-[var(--sem-danger)]" />
           <span className="font-medium text-[var(--sem-danger)]">
-            {errorState.message?.trim() || "تعذّر تحديث البيانات"}
+            {resolvedErrorState.message?.trim() || "تعذّر تحديث البيانات"}
           </span>
           <span className="text-muted-foreground">— المعروض أدناه من آخر تحميلٍ ناجح وقد يكون قديماً.</span>
-          {errorState.onRetry && (
-            <Button size="sm" variant="outline" className="ms-auto" onClick={errorState.onRetry}>
+          {resolvedErrorState.onRetry && (
+            <Button size="sm" variant="outline" className="ms-auto" onClick={resolvedErrorState.onRetry}>
               <RotateCcw aria-hidden className="size-3.5" /> إعادة المحاولة
             </Button>
           )}
