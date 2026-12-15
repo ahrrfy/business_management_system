@@ -212,7 +212,17 @@ export const storefrontRouter = router({
       turnstileToken: z.string().trim().min(1).max(STOREFRONT_TURNSTILE_TOKEN_MAX_LENGTH).nullish(),
     }))
     .mutation(async ({ input, ctx }) => {
-      if (input.turnstileToken && process.env.STOREFRONT_TURNSTILE_ENABLED === "1") {
+      if (process.env.STOREFRONT_TURNSTILE_ENABLED === "1") {
+        if (!input.turnstileToken) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: "رمز التحقق الأمني مطلوب",
+              why: "نظام حماية المتجر يتطلب إتمام التحقق الأمني قبل رفع مرفق التخصيص",
+              doThis: "أكمل اختبار الأمان أسفل استوديو التخصيص ثم أعد محاولة الرفع",
+            }),
+          });
+        }
         await verifyStorefrontTurnstile(input.turnstileToken, { allowWhenOrderingDisabled: true });
       }
       const requestedIp = ctx.req.ip || ctx.req.socket?.remoteAddress || null;

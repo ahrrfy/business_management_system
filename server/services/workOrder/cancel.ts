@@ -1,7 +1,7 @@
 import { lockEconomicInventoryScope, readEconomicVariant } from "../inventory/economicOwnership";
 import { addQuantities, isQuantity, quantityDecimal } from "@shared/quantity";
 import { splitWorkOrderMaterialValue } from "@shared/workOrderMaterialCost";
-import { loadWorkOrderDepositReceiptSet } from "./depositReceiptSet";
+import { loadWorkOrderDepositReceiptBalances, loadWorkOrderDepositReceiptSet } from "./depositReceiptSet";
 // إلغاء أمر شغل: يعيد المواد المُستهلَكة للمخزون ويسترد العربون المقبوض (إن وُجد).
 import { TRPCError } from "@trpc/server";
 import { and, desc, eq, isNull, like, notLike, or, sql } from "drizzle-orm";
@@ -626,8 +626,9 @@ export async function cancelWorkOrderInTx(
       // `.limit(1)` قد يلتقط إيصال أجرة COUNTER (نفس البصمة) فيُردّ للزبون مبلغ الأجرة بدل
       // عربونه. البديل الاحتياطي (ما قبل 0151) يستثني إيصالات الأجرة صراحةً.
       const directExpected = refundD.minus(appliedDepositsBeforeCancel.reduce((sum, part) => sum.plus(money(part.amount)), money(0)));
-      const depositReceipts = await loadWorkOrderDepositReceiptSet(tx, wo, directExpected.toFixed(2));
-      for (const depRcpt of depositReceipts) {
+      const depositBalances = await loadWorkOrderDepositReceiptBalances(tx, wo, directExpected.toFixed(2));
+      for (const { receipt: depRcpt, remainingAmount } of depositBalances) {
+        if (!money(remainingAmount).gt(0)) continue;
 
         if (depRcpt.direction !== "IN" || depRcpt.status !== "COMPLETED" || depRcpt.approvalStatus !== "APPROVED") {
           throw new TRPCError({
@@ -639,7 +640,7 @@ export async function cancelWorkOrderInTx(
             }),
           });
         }
-        const refundAmt = round2(money(depRcpt.amount));
+        const refundAmt = round2(money(remainingAmount));
         // استثناء رصيد زين (ش٥، مراجعة عدائية ٦/٨): لا سكّة ردٍّ له — إيصال OUT بTELECOM
         // يُنقص الحساب المشتقّ بينما رصيد زين الحقيقيّ لا يتحرّك ⇒ يُردّ نقداً من الدرج.
         const collectedMethod = depRcpt.paymentMethod ?? "CASH";
@@ -1383,7 +1384,7 @@ export async function approveWorkOrderCancellationRefund(
       source.direction !== "IN" ||
       source.status !== "COMPLETED" ||
       source.approvalStatus !== "APPROVED" ||
-      (refundKind === "DIRECT" && !round2(money(source.amount)).eq(round2(money(refund.amount)))) ||
+      (refundKind === "DIRECT" && round2(money(refund.amount)).gt(round2(money(source.amount)))) ||
       (isReverseKind && round2(money(refund.amount)).gt(round2(money(source.amount))))
     ) {
       throw new TRPCError({

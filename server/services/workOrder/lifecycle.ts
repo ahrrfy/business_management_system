@@ -5,6 +5,7 @@ import Decimal from "decimal.js";
 import { addQuantities } from "@shared/quantity";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import {
+  accountingEntries,
   branchStock,
   customers,
   productVariants,
@@ -537,9 +538,20 @@ export async function startWorkOrder(
     }
 
     if (materialsCost.gt(0)) {
+      const [priorWipRow] = await tx
+        .select({ cnt: sql<number>`COUNT(*)` })
+        .from(accountingEntries)
+        .where(
+          sql`${accountingEntries.dedupeKey} = ${`WO-WIP-CONSUME:${workOrderId}`} OR ${accountingEntries.dedupeKey} LIKE ${`WO-WIP-CONSUME:${workOrderId}:C%`}`,
+        );
+      const wipCycle = Number(priorWipRow?.cnt ?? 0);
+      const wipDedupeKey =
+        wipCycle === 0
+          ? `WO-WIP-CONSUME:${workOrderId}`
+          : `WO-WIP-CONSUME:${workOrderId}:C${wipCycle + 1}`;
       await postEntry(tx, {
         entryType: "ADJUST",
-        dedupeKey: `WO-WIP-CONSUME:${workOrderId}`,
+        dedupeKey: wipDedupeKey,
         branchId: Number(wo.branchId),
         // تحويل أصلٍ إلى أصل (مخزون → إنتاج تحت التشغيل)، لا COGS ولا خسارة.
         // تُحفظ قيمة التحويل في amount وتظهر تفاصيل الطرفين في postingIntent.

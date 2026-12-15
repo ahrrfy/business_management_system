@@ -2,8 +2,8 @@
 import { randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
-import { and, asc, eq, inArray } from "drizzle-orm";
-import { deliveryConsignments, invoices, receipts, shifts } from "../../../drizzle/schema";
+import { and, asc, eq, inArray, ne } from "drizzle-orm";
+import { deliveryConsignments, invoices, onlineOrders, receipts, shifts } from "../../../drizzle/schema";
 import { fulfillmentCharges } from "../../../drizzle/fulfillmentSchema";
 import { allocateCombinedPaymentLegs } from "@shared/checkoutCharges";
 import { appErrorMessage } from "@shared/errors";
@@ -43,6 +43,8 @@ import { recordDeliveryFeeHeldInTx } from "../delivery/feeHeld";
 import { retryOnDeadlock } from "../../lib/retryDeadlock";
 
 import { applyInstallmentReceiptEffectTx } from "../installment/receiptAllocations";
+import { awardDeliveredOnlineOrderPoints } from "../storeAdmin/loyaltyService";
+import { enqueueStorefrontOrderStatusPush } from "../storeAdmin/storefrontPushCampaignService";
 
 export interface PaymentSettlementLegInput {
   amount: string;
@@ -1073,12 +1075,16 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
             .where(eq(receipts.id, firstReceiptId))
             .limit(1);
           let existingNote: Record<string, unknown> = {};
-          try {
-            existingNote = firstRow?.internalNote
-              ? JSON.parse(firstRow.internalNote)
-              : {};
-          } catch {
-            existingNote = {};
+          if (firstRow?.internalNote) {
+            try {
+              const parsed = JSON.parse(firstRow.internalNote);
+              existingNote =
+                parsed && typeof parsed === "object" && !Array.isArray(parsed)
+                  ? (parsed as Record<string, unknown>)
+                  : { legacyInternalNote: firstRow.internalNote };
+            } catch {
+              existingNote = { legacyInternalNote: firstRow.internalNote };
+            }
           }
           await tx
             .update(receipts)
@@ -1163,6 +1169,60 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
         }
 
         await syncInvoiceSadaqahInTx(tx, input.invoiceId, actor.userId);
+
+        if (
+          status === "PAID" &&
+          inv.sourceType === "ONLINE" &&
+          !deliveryClaimChanged?.deliveryConfirmed
+        ) {
+          const walkInOrders = await tx
+            .select({
+              id: onlineOrders.id,
+              orderNumber: onlineOrders.orderNumber,
+              branchId: onlineOrders.branchId,
+              customerId: onlineOrders.customerId,
+              total: onlineOrders.total,
+            })
+            .from(onlineOrders)
+            .where(
+              and(
+                eq(onlineOrders.invoiceId, input.invoiceId),
+                eq(onlineOrders.status, "PROCESSING"),
+              ),
+            )
+            .for("update");
+          for (const ord of walkInOrders) {
+            const [liveConsignment] = await tx
+              .select({ id: deliveryConsignments.id })
+              .from(deliveryConsignments)
+              .where(
+                and(
+                  eq(deliveryConsignments.branchId, Number(ord.branchId)),
+                  eq(deliveryConsignments.invoiceId, input.invoiceId),
+                  ne(deliveryConsignments.parcelStatus, "CANCELLED"),
+                ),
+              )
+              .limit(1);
+            if (liveConsignment) continue;
+            await tx
+              .update(onlineOrders)
+              .set({ status: "DELIVERED" })
+              .where(eq(onlineOrders.id, Number(ord.id)));
+            if (ord.customerId != null) {
+              await awardDeliveredOnlineOrderPoints(tx, {
+                onlineOrderId: Number(ord.id),
+                customerId: Number(ord.customerId),
+                total: String(ord.total),
+              });
+            }
+            await enqueueStorefrontOrderStatusPush(tx, {
+              orderId: Number(ord.id),
+              orderNumber: ord.orderNumber,
+              customerId: ord.customerId == null ? null : Number(ord.customerId),
+              status: "DELIVERED",
+            });
+          }
+        }
 
         return {
           invoiceId: input.invoiceId,

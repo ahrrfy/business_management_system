@@ -305,15 +305,60 @@ export const payrollRouter = router({
     })),
 
   generate: ownerHrWrite
-    .input(z.object({ period }))
+    .input(
+      z
+        .object({
+          period,
+          allowStaleAttendance: z.boolean().optional(),
+          staleAttendanceReason: z.string().trim().min(10).max(500).optional(),
+        })
+        .refine(
+          (v) => !v.allowStaleAttendance || Boolean(v.staleAttendanceReason),
+          { message: "سبب التجاوز مطلوب (10 أحرف على الأقل) عند تفعيل تجاوز مزامنة الحضور" },
+        ),
+    )
     .mutation(async ({ input, ctx }) => {
+      if (input.allowStaleAttendance && !ctx.user.isOwner) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر تفعيل التجاوز الطارئ لمزامنة الحضور",
+            why: "تجاوز فشل مزامنة الحضور قبل توليد الرواتب محصور بمالك النظام حصراً",
+            doThis: "اطلب من مالك النظام تنفيذ التوليد بالتجاوز أو عالج سجل البصمات أولاً",
+          }),
+        });
+      }
       try {
-        const run = await svc.generatePayroll(input.period, { userId: ctx.user.id, branchId: ctx.user.branchId ?? 0 });
+        const run = await svc.generatePayroll(
+          input.period,
+          {
+            userId: ctx.user.id,
+            branchId: ctx.user.branchId ?? 0,
+            role: ctx.user.role,
+            isOwner: ctx.user.isOwner === true,
+          },
+          input.allowStaleAttendance
+            ? {
+                allowStaleAttendance: true,
+                staleAttendanceReason: input.staleAttendanceReason,
+              }
+            : undefined,
+        );
         await logAudit(ctx, {
           action: "payroll.generate",
           entityType: "payrollRun",
           entityId: run?.id,
-          newValue: { period: input.period, employeeCount: run?.employeeCount, totalNet: run?.totalNet },
+          newValue: {
+            period: input.period,
+            employeeCount: run?.employeeCount,
+            totalNet: run?.totalNet,
+            ...(input.allowStaleAttendance
+              ? {
+                  allowStaleAttendance: true,
+                  staleAttendanceReason: input.staleAttendanceReason,
+                }
+              : {}),
+          },
         });
         return run;
       } catch (err: any) {

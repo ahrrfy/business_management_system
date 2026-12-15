@@ -629,6 +629,7 @@ export default function DayCloseReport() {
         <LoadingState />
       ) : dc.shifts.length === 0 && dc.directOperations.receiptCount === 0 ? (
         <div className="space-y-4">
+          <FailedSectionsWarning sections={dc.failedSections} onRetry={() => void q.refetch()} />
           <PartialBlindCountWarning count={dc.withheldBlindCountShiftCount} />
           {dc.cashPosition && <ReconciliationHero dc={dc} daily={daily} />}
           {dailyPanel}
@@ -641,6 +642,7 @@ export default function DayCloseReport() {
         </div>
       ) : (
         <div className="space-y-4">
+          <FailedSectionsWarning sections={dc.failedSections} onRetry={() => void q.refetch()} />
           <PartialBlindCountWarning count={dc.withheldBlindCountShiftCount} />
           <ReconciliationHero dc={dc} daily={daily} />
           {dailyPanel}
@@ -663,6 +665,32 @@ export default function DayCloseReport() {
         </div>
       )}
     </ReportShell>
+  );
+}
+
+const FAILED_SECTION_LABELS: Record<string, string> = {
+  fundedOpenDrafts: "عربون مسودات الاستقبال المفتوحة",
+  manualDiscountsByUser: "الخصومات اليدوية حسب الموظف",
+};
+
+function FailedSectionsWarning({ sections, onRetry }: { sections?: string[]; onRetry: () => void }) {
+  if (!sections || sections.length === 0) return null;
+  const labels = sections.map((s) => FAILED_SECTION_LABELS[s] ?? s).join("، ");
+  return (
+    <Card className="border-destructive/60 bg-destructive/5">
+      <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4 text-sm">
+        <div className="flex items-start gap-2">
+          <AlertTriangle aria-hidden className="mt-0.5 size-4 shrink-0 text-destructive" />
+          <div>
+            <p className="font-bold text-destructive">تعذّر تحميل بعض أقسام تقرير الإقفال (الأرقام المعروضة لتلك الأقسام قد تكون غير مكتملة)</p>
+            <p className="mt-1 text-xs text-muted-foreground">الأقسام المتأثرة: {labels}.</p>
+          </div>
+        </div>
+        <Button variant="outline" size="sm" onClick={onRetry}>
+          <RotateCcw className="ml-1.5 size-3.5" /> إعادة المحاولة
+        </Button>
+      </CardContent>
+    </Card>
   );
 }
 

@@ -156,6 +156,7 @@ export function customerEntryArNetExprSql() {
             OR ${accountingEntries.dedupeKey} LIKE 'FULFILLMENT_CHARGE_SHORTFALL_CANCEL:%'
             OR ${accountingEntries.dedupeKey} LIKE 'CUSTOMER_INTERBRANCH_OUT:%'
             OR ${accountingEntries.dedupeKey} LIKE 'NO-RECEIPT-CREDIT:%'
+            OR ${accountingEntries.dedupeKey} LIKE 'WO_REISSUE_DEPOSIT_CARRYOVER:%'
           ) THEN ${accountingEntries.amount}
           WHEN ${accountingEntries.entryType} = 'ADJUST' AND (
             ${accountingEntries.dedupeKey} LIKE 'CUSTOMER_INTERBRANCH_IN:%'

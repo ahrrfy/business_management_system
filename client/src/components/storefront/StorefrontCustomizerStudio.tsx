@@ -21,6 +21,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { trpc } from "@/lib/trpc";
+import { TurnstileWidget } from "@/components/storefront/TurnstileWidget";
 import {
   MAX_CUSTOMIZATION_ASSET_BYTES,
   estimateBase64ByteLength,
@@ -100,6 +101,19 @@ export function StorefrontCustomizerStudio({
   className = "",
 }: StorefrontCustomizerStudioProps) {
   const uploadAssetM = trpc.storefront.uploadCustomizationAsset.useMutation();
+  const settingsQ = (
+    trpc.storefront as {
+      settings?: {
+        useQuery?: (
+          input: undefined,
+          opts: { staleTime: number },
+        ) => { data?: { turnstileSiteKey?: string | null } };
+      };
+    }
+  ).settings?.useQuery?.(undefined, { staleTime: 300_000 });
+  const turnstileSiteKey = settingsQ?.data?.turnstileSiteKey ?? null;
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const mountedRef = useRef(true);
   const uploadEpochRef = useRef(0);
@@ -417,12 +431,23 @@ export function StorefrontCustomizerStudio({
       setUploadError(null);
       setFailedAction(null);
       reportUploadState("uploading");
+      if (turnstileSiteKey && !turnstileToken) {
+        setFailedAction("LOGO");
+        setUploadError("يرجى إتمام اختبار الأمان أولاً قبل رفع الشعار.");
+        reportUploadState("error");
+        return null;
+      }
       try {
         const uploaded = await uploadAssetM.mutateAsync({
           kind: "LOGO",
           mimeType: payload.mimeType,
           dataBase64: payload.dataBase64,
+          ...(turnstileToken ? { turnstileToken } : {}),
         });
+        if (turnstileSiteKey) {
+          setTurnstileToken(null);
+          setTurnstileResetKey((k) => k + 1);
+        }
         if (!mountedRef.current || epoch !== uploadEpochRef.current) return null;
         if (pendingLogoRef.current === payload) {
           payload.uploadedAssetKey = uploaded.assetKey;
@@ -432,6 +457,10 @@ export function StorefrontCustomizerStudio({
         return uploaded.assetKey;
       } catch (error) {
         if (!mountedRef.current || epoch !== uploadEpochRef.current) return null;
+        if (turnstileSiteKey) {
+          setTurnstileToken(null);
+          setTurnstileResetKey((k) => k + 1);
+        }
         setFailedAction("LOGO");
         setUploadError(formatCustomizationUploadError(error));
         reportUploadState("error");
@@ -442,7 +471,7 @@ export function StorefrontCustomizerStudio({
         }
       }
     },
-    [emitAssets, reportUploadState, uploadAssetM],
+    [emitAssets, reportUploadState, turnstileSiteKey, turnstileToken, uploadAssetM],
   );
 
   const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -517,6 +546,10 @@ export function StorefrontCustomizerStudio({
       pendingLogoRef.current = payload;
       await uploadLogoPayload(payload, epoch);
     } catch (error) {
+      if (turnstileSiteKey) {
+        setTurnstileToken(null);
+        setTurnstileResetKey((k) => k + 1);
+      }
       if (!mountedRef.current || epoch !== uploadEpochRef.current) return;
       activeUploadKindRef.current = null;
       setFailedAction(null);
@@ -580,6 +613,12 @@ export function StorefrontCustomizerStudio({
         return;
       }
 
+      if (turnstileSiteKey && !turnstileToken) {
+        setFailedAction("PREVIEW");
+        setUploadError("يرجى إتمام اختبار الأمان أسفل الاستوديو قبل اعتماد التخصيص.");
+        reportUploadState("error");
+        return;
+      }
       const activeLogoPayload = pendingLogoRef.current;
       let currentLogoKey = activeLogoPayload
         ? activeLogoPayload.uploadedAssetKey
@@ -589,18 +628,34 @@ export function StorefrontCustomizerStudio({
           kind: "LOGO",
           mimeType: activeLogoPayload.mimeType,
           dataBase64: activeLogoPayload.dataBase64,
+          ...(turnstileToken ? { turnstileToken } : {}),
         });
+        if (turnstileSiteKey) {
+          setTurnstileToken(null);
+          setTurnstileResetKey((k) => k + 1);
+        }
         if (!mountedRef.current || epoch !== uploadEpochRef.current) return;
         activeLogoPayload.uploadedAssetKey = logoUploaded.assetKey;
         currentLogoKey = logoUploaded.assetKey;
         emitAssets(currentLogoKey, undefined);
+        if (turnstileSiteKey) {
+          setFailedAction("PREVIEW");
+          setUploadError("تم رفع الشعار بنجاح — أكمل اختبار الأمان مجدداً لإتمام رفع صورة المعاينة.");
+          reportUploadState("error");
+          return;
+        }
       }
 
       const previewUploaded = await uploadAssetM.mutateAsync({
         kind: "PREVIEW",
         mimeType: exported.mimeType,
         dataBase64: exported.dataBase64,
+        ...(turnstileToken ? { turnstileToken } : {}),
       });
+      if (turnstileSiteKey) {
+        setTurnstileToken(null);
+        setTurnstileResetKey((k) => k + 1);
+      }
       if (!mountedRef.current || epoch !== uploadEpochRef.current) return;
 
       emitAssets(currentLogoKey, previewUploaded.assetKey);
@@ -622,6 +677,10 @@ export function StorefrontCustomizerStudio({
       });
       setApplied(true);
     } catch (error) {
+      if (turnstileSiteKey) {
+        setTurnstileToken(null);
+        setTurnstileResetKey((k) => k + 1);
+      }
       if (!mountedRef.current || epoch !== uploadEpochRef.current) return;
       const pendingLogoMissingKey = Boolean(
         pendingLogoRef.current && !pendingLogoRef.current.uploadedAssetKey,
@@ -883,6 +942,16 @@ export function StorefrontCustomizerStudio({
               <p className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
                 اضغط «اعتماد التخصيص والمعاينة» لحفظ صورة المعاينة والشعار مباشرة مع طلبك.
               </p>
+            )}
+
+            {turnstileSiteKey && (
+              <div className="pt-1">
+                <TurnstileWidget
+                  siteKey={turnstileSiteKey}
+                  resetKey={turnstileResetKey}
+                  onTokenChange={setTurnstileToken}
+                />
+              </div>
             )}
 
             <Button

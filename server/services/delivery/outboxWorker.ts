@@ -1,6 +1,6 @@
 import { deliverySourceView } from "@shared/deliverySource";
 import cron, { type ScheduledTask } from "node-cron";
-import { and, asc, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { deliveryConsignments, deliveryEvents, deliveryOutbox, deliveryParties, deliveryPartyMembers, users } from "../../../drizzle/schema";
 import { formatDeliveryNotificationText } from "@shared/deliveryNotificationLabels";
 import { getDb } from "../../db";
@@ -25,24 +25,32 @@ const TRANSIT_ROUTE = "/delivery?tab=transit";
 
 async function claimBatch(): Promise<number[]> {
   return withTx(async (tx) => {
-    // شرط status='PENDING' يخرج الصفوف المستنفَدة من الطابور فوراً (Tier-1 #1، ٢٥/٨).
+    // ترحيل أي صفوف استنفدت محاولاتها قبل السحب (مثلاً إثر SIGKILL/OOM أثناء المحاولة الأخيرة) إلى DEAD_LETTER لمنع حلقة السم.
+    await tx.update(deliveryOutbox).set({
+      status: "DEAD_LETTER",
+      deadLetteredAt: sql`COALESCE(${deliveryOutbox.deadLetteredAt}, NOW())`,
+    }).where(and(
+      eq(deliveryOutbox.status, "PENDING"),
+      isNull(deliveryOutbox.processedAt),
+      gte(deliveryOutbox.attempts, MAX_ATTEMPTS),
+      lte(deliveryOutbox.availableAt, sql`NOW()`),
+    ));
+
+    // شرط status='PENDING' و attempts < MAX_ATTEMPTS يخرج الصفوف المستنفَدة من الطابور فوراً.
     const rows = await tx.select({ id: deliveryOutbox.id }).from(deliveryOutbox)
       .where(and(
         eq(deliveryOutbox.status, "PENDING"),
         isNull(deliveryOutbox.processedAt),
+        lt(deliveryOutbox.attempts, MAX_ATTEMPTS),
         lte(deliveryOutbox.availableAt, sql`NOW()`),
       ))
       .orderBy(asc(deliveryOutbox.id)).limit(BATCH_SIZE)
       .for("update", { skipLocked: true });
     const ids = rows.map((r) => Number(r.id));
     if (ids.length) {
-      // زيادةُ العدّاد + تأجيل ٥ دقائق **مع** نقلٍ إلى DEAD_LETTER عند بلوغ الحدّ. تنفيذٌ ذرّيّ
-      // في UPDATE واحد كي لا نُبقي نافذةً بين الفحص والنقل تظلّ فيها الصفوف مسحوبةً مرّةً أخرى.
       await tx.update(deliveryOutbox).set({
         attempts: sql`${deliveryOutbox.attempts} + 1`,
         availableAt: sql`DATE_ADD(NOW(), INTERVAL 5 MINUTE)`,
-        status: sql`CASE WHEN ${deliveryOutbox.attempts} + 1 >= ${MAX_ATTEMPTS} THEN 'DEAD_LETTER' ELSE 'PENDING' END`,
-        deadLetteredAt: sql`CASE WHEN ${deliveryOutbox.attempts} + 1 >= ${MAX_ATTEMPTS} THEN NOW() ELSE NULL END`,
       }).where(inArray(deliveryOutbox.id, ids));
     }
     return ids;
@@ -106,9 +114,9 @@ async function recipientsFor(row: {
   return { userIds: await branchManagerIds(row.branchId), route: TRANSIT_ROUTE };
 }
 
-async function processRow(id: number): Promise<void> {
+async function processRow(id: number): Promise<boolean> {
   const db = getDb();
-  if (!db) return;
+  if (!db) return false;
   try {
     const row = (await db.select({
       id: deliveryOutbox.id,
@@ -129,11 +137,28 @@ async function processRow(id: number): Promise<void> {
       fulfillmentRequestId: deliveryConsignments.fulfillmentRequestId,
       aftercareExecutionId: deliveryConsignments.aftercareExecutionId,
     }).from(deliveryOutbox)
-      .innerJoin(deliveryEvents, eq(deliveryEvents.id, deliveryOutbox.eventId))
-      .innerJoin(deliveryConsignments, eq(deliveryConsignments.id, deliveryEvents.consignmentId))
+      .leftJoin(deliveryEvents, eq(deliveryEvents.id, deliveryOutbox.eventId))
+      .leftJoin(deliveryConsignments, eq(deliveryConsignments.id, deliveryEvents.consignmentId))
       .leftJoin(deliveryParties, eq(deliveryParties.id, deliveryConsignments.partyId))
       .where(and(eq(deliveryOutbox.id, id), isNull(deliveryOutbox.processedAt))).limit(1))[0];
-    if (!row) return;
+    if (!row) return false;
+    if (
+      row.consignmentId == null ||
+      row.eventType == null ||
+      row.partyId == null ||
+      row.branchId == null ||
+      row.consignmentNumber == null ||
+      row.sourceType == null ||
+      row.sourceId == null
+    ) {
+      const orphanErr = `ORPHANED_OUTBOX_ROW: missing deliveryEvents/deliveryConsignments for eventId=${row.eventId}`;
+      await db.update(deliveryOutbox).set({
+        status: "DEAD_LETTER",
+        deadLetteredAt: sql`COALESCE(${deliveryOutbox.deadLetteredAt}, NOW())`,
+        lastError: orphanErr.slice(0, 500),
+      }).where(eq(deliveryOutbox.id, id));
+      throw new Error(orphanErr);
+    }
     // جلب اسم الفاعل من جدول المستخدمين — العامل الخلفي ليس لديه ctx.user.
     let actorName: string | null = null;
     if (row.actorUserId != null) {
@@ -164,7 +189,12 @@ async function processRow(id: number): Promise<void> {
         kind: row.topic === "delivery.failed" || isStale ? "APPROVAL_REQUIRED" : "TASK_ASSIGNED",
         title: notice.title,
         body: `${notice.body}${row.sourceType === "AFTERCARE_EXECUTION" ? " · استكمال نقص / معالجة بلا تحصيل من العميل" : row.fulfillmentRequestId != null || row.sourceType === "FULFILLMENT_REQUEST" ? " · طلب توصيل موحد" : ""}`,
-        route: plan.route === PORTAL_ROUTE || (row.sourceType !== "AFTERCARE_EXECUTION" && row.sourceType !== "FULFILLMENT_REQUEST" && row.fulfillmentRequestId == null) ? plan.route : deliverySourceView(row).href ?? plan.route,
+        route: plan.route === PORTAL_ROUTE || (row.sourceType !== "AFTERCARE_EXECUTION" && row.sourceType !== "FULFILLMENT_REQUEST" && row.fulfillmentRequestId == null) ? plan.route : deliverySourceView({
+          sourceType: row.sourceType,
+          sourceId: row.sourceId,
+          fulfillmentRequestId: row.fulfillmentRequestId,
+          aftercareExecutionId: row.aftercareExecutionId,
+        }).href ?? plan.route,
         eventKey: `delivery-outbox:${row.eventId}:user:${userId}`,
         entityType: "deliveryConsignment",
         entityId: Number(row.consignmentId),
@@ -172,24 +202,45 @@ async function processRow(id: number): Promise<void> {
         push: true,
       });
     }
-    await db.update(deliveryOutbox).set({ processedAt: new Date(), lastError: null }).where(eq(deliveryOutbox.id, id));
+    await db.update(deliveryOutbox).set({
+      processedAt: new Date(),
+      status: "PENDING",
+      deadLetteredAt: null,
+      lastError: null,
+    }).where(eq(deliveryOutbox.id, id));
+    return true;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    await db.update(deliveryOutbox).set({ lastError: message.slice(0, 500) }).where(eq(deliveryOutbox.id, id));
+    await db.update(deliveryOutbox).set({
+      lastError: message.slice(0, 500),
+      status: sql`CASE WHEN ${deliveryOutbox.attempts} >= ${MAX_ATTEMPTS} THEN 'DEAD_LETTER' ELSE ${deliveryOutbox.status} END`,
+      deadLetteredAt: sql`CASE WHEN ${deliveryOutbox.attempts} >= ${MAX_ATTEMPTS} THEN COALESCE(${deliveryOutbox.deadLetteredAt}, NOW()) ELSE ${deliveryOutbox.deadLetteredAt} END`,
+    }).where(eq(deliveryOutbox.id, id));
     throw error;
   }
 }
 
-export async function sweepDeliveryOutboxOnce(): Promise<{ claimed: number }> {
+export async function sweepDeliveryOutboxOnce(): Promise<{ claimed: number; processed: number; failedCount: number }> {
   if (!isBackgroundOperationActive("delivery_outbox")) {
     const runs = await runBackgroundJob("delivery_outbox", sweepDeliveryOutboxOnce);
-    return { claimed: runs.reduce((sum, r) => sum + r.claimed, 0) };
+    return {
+      claimed: runs.reduce((sum, r) => sum + r.claimed, 0),
+      processed: runs.reduce((sum, r) => sum + r.processed, 0),
+      failedCount: runs.reduce((sum, r) => sum + r.failedCount, 0),
+    };
   }
   const ids = await claimBatch();
+  let processed = 0;
+  let failedCount = 0;
   for (const id of ids) {
-    try { await processRow(id); } catch (error) { logger.error({ err: error, outboxId: id }, "delivery outbox processing failed"); }
+    try {
+      if (await processRow(id)) processed += 1;
+    } catch (error) {
+      failedCount += 1;
+      logger.error({ err: error, outboxId: id }, "delivery outbox processing failed");
+    }
   }
-  return { claimed: ids.length };
+  return { claimed: ids.length, processed, failedCount };
 }
 
 let task: ScheduledTask | null = null;

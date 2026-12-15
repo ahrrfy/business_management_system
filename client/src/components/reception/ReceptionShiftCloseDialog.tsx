@@ -20,7 +20,13 @@ import {
   type ShiftVarianceCode,
 } from "@shared/shiftCashGovernance";
 import { ShiftCashReconciliationMini } from "../pos/ShiftCashReconciliationMini";
-import { readShiftOutboxSummary, subscribeOutbox } from "@/lib/offline/outbox";
+import { readShiftOutboxSummary, subscribeOutbox, type ShiftOutboxSummary } from "@/lib/offline/outbox";
+import {
+  OutboxReadErrorOverridePanel,
+  buildOutboxOverridePayload,
+  canBypassUnreadableOutbox,
+  isShiftOutboxUnreadable,
+} from "@/components/shifts/OutboxReadErrorOverridePanel";
 
 export interface ReceptionShiftCloseDialogProps {
   open: boolean;
@@ -46,11 +52,19 @@ export function ReceptionShiftCloseDialog({
   const [varianceReason, setVarianceReason] = useState("");
   const [managerApproval, setManagerApproval] = useState<ManagerApprovalInput | null>(null);
   const [showManagerApproval, setShowManagerApproval] = useState(false);
-  const [outboxSummary, setOutboxSummary] = useState<{ queued: number; queuedTotal: number }>({ queued: 0, queuedTotal: 0 });
+  const [outboxSummary, setOutboxSummary] = useState<ShiftOutboxSummary>({
+    status: "ok",
+    queued: 0,
+    queuedTotal: 0,
+    unreadableCount: 0,
+  });
+  const [outboxCheckTick, setOutboxCheckTick] = useState(0);
+  const [outboxOverrideChecked, setOutboxOverrideChecked] = useState(false);
+  const [outboxOverrideReason, setOutboxOverrideReason] = useState("");
 
   useEffect(() => {
     if (!open) {
-      setOutboxSummary({ queued: 0, queuedTotal: 0 });
+      setOutboxSummary({ status: "ok", queued: 0, queuedTotal: 0, unreadableCount: 0 });
       return;
     }
     let active = true;
@@ -65,7 +79,7 @@ export function ReceptionShiftCloseDialog({
       active = false;
       off();
     };
-  }, [open, shift.id]);
+  }, [open, shift.id, outboxCheckTick]);
 
   useEffect(() => {
     if (!open) {
@@ -75,6 +89,8 @@ export function ReceptionShiftCloseDialog({
       setVarianceReason("");
       setManagerApproval(null);
       setShowManagerApproval(false);
+      setOutboxOverrideChecked(false);
+      setOutboxOverrideReason("");
     }
   }, [open, shift.id]);
 
@@ -135,7 +151,16 @@ export function ReceptionShiftCloseDialog({
   });
 
   // رقم الخادم نفسه الذي يفرضه closeShift (DRAWER فقط)؛ نستخدم Decimal لتفادي كسور الفاصلة العائمة.
-  const closeBlocked = outboxSummary.queued > 0;
+  const outboxUnreadable = isShiftOutboxUnreadable(outboxSummary);
+  const outboxBypassReady = canBypassUnreadableOutbox({
+    summary: outboxSummary,
+    isElevatedRole,
+    overrideChecked: outboxOverrideChecked,
+    overrideReason: outboxOverrideReason,
+    managerApproval,
+  });
+  const closeBlocked = outboxSummary.queued > 0 || (outboxUnreadable && !outboxBypassReady);
+  const reportMissing = reportQ.isError || !reportQ.data;
   const expectedD = reportQ.data != null
     ? D(reportQ.data.expectedCash).plus(D(outboxSummary.queuedTotal))
     : D(shift.openingBalance ?? 0);
@@ -174,7 +199,7 @@ export function ReceptionShiftCloseDialog({
       >
         <h3 className="mb-1 text-lg font-extrabold">إغلاق الوردية #{shift.id}</h3>
         <p className="mb-4 text-xs text-muted-foreground">{fmtDate(new Date())}</p>
-        {closeBlocked && (
+        {outboxSummary.queued > 0 && (
           <div role="alert" className="mb-4 rounded-xl border border-[var(--sem-warn)]/40 bg-[var(--sem-warn)]/10 p-3 text-xs font-semibold text-foreground">
             <div className="flex items-center gap-1.5 font-extrabold">
               <AlertTriangle aria-hidden className="size-4 shrink-0 text-[var(--sem-warn)]" />
@@ -185,8 +210,27 @@ export function ReceptionShiftCloseDialog({
             </p>
           </div>
         )}
+        <OutboxReadErrorOverridePanel
+          summary={outboxSummary}
+          isElevatedRole={isElevatedRole}
+          overrideChecked={outboxOverrideChecked}
+          onOverrideCheckedChange={setOutboxOverrideChecked}
+          overrideReason={outboxOverrideReason}
+          onOverrideReasonChange={setOutboxOverrideReason}
+          managerApproval={managerApproval}
+          onRequestManagerApproval={() => setShowManagerApproval(true)}
+          onClearManagerApproval={() => setManagerApproval(null)}
+          onRetry={() => setOutboxCheckTick((n) => n + 1)}
+        />
         {reportQ.isLoading ? (
           <div className="py-6 text-center text-muted-foreground">جارٍ تجهيز ملخص اليوم…</div>
+        ) : reportMissing ? (
+          <div className="my-4 space-y-3 rounded-xl border border-destructive/50 bg-destructive/10 p-4 text-center text-sm">
+            <p className="font-bold text-destructive">تعذّر تحميل تقرير الوردية من الخادم؛ أُوقف الإغلاق لمنع طباعة تقرير Z صفري.</p>
+            <Button type="button" variant="outline" size="sm" onClick={() => void reportQ.refetch()}>
+              إعادة تحميل التقرير
+            </Button>
+          </div>
         ) : (
           <>
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-muted/35 px-3 py-2 text-xs">
@@ -356,23 +400,34 @@ export function ReceptionShiftCloseDialog({
               </Button>
               <Button
                 className="flex-1"
-                disabled={!counted || closeShiftM.isPending || closeBlocked || (hasRecVariance && !canCloseWithVariance)}
+                disabled={!counted || reportMissing || closeShiftM.isPending || closeBlocked || (hasRecVariance && !canCloseWithVariance)}
                 onClick={() => {
+                  if (reportMissing) return;
                   reservePrintWindow();
+                  const needsApproval = (hasRecVariance || outboxUnreadable) && !isElevatedRole && managerApproval;
                   closeShiftM.mutate({
                     shiftId: shift.id,
                     countedCash: counted,
                     varianceReasonCode: hasRecVariance && varianceReasonCode ? (varianceReasonCode as ShiftVarianceCode) : undefined,
                     varianceReason: hasRecVariance && varianceReason.trim() ? varianceReason.trim() : undefined,
-                    managerApproval: hasRecVariance && !isElevatedRole && managerApproval ? managerApproval : undefined,
+                    managerApproval: needsApproval ? managerApproval : undefined,
+                    outboxReadErrorOverride: buildOutboxOverridePayload({
+                      summary: outboxSummary,
+                      overrideChecked: outboxOverrideChecked,
+                      overrideReason: outboxOverrideReason,
+                    }),
                   });
                 }}
               >
                 {closeShiftM.isPending
                   ? "جارٍ الإغلاق…"
-                  : closeBlocked
-                    ? "أكمل المزامنة أولاً"
-                    : hasRecVariance
+                  : reportMissing
+                    ? "تعذّر تحميل التقرير"
+                    : outboxSummary.queued > 0
+                      ? "أكمل المزامنة أولاً"
+                      : outboxUnreadable && !outboxBypassReady
+                        ? "فحص الأوفلاين أو تجاوز مدير"
+                        : hasRecVariance
                       ? canCloseWithVariance
                         ? isElevatedRole
                           ? "إغلاق معتمد وطباعة Z"

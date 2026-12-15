@@ -6,6 +6,7 @@ import { z } from "zod";
 import { appErrorMessage } from "@shared/errors";
 import { branches, roles, shifts, users } from "../../drizzle/schema";
 import { getDb } from "../db";
+import { logger } from "../logger";
 import { logAudit } from "../services/auditService";
 import { issueOfflineShiftCaptureGrant } from "../lib/offlineCaptureGrant";
 import { localDayStart, localNextDayStart } from "../services/dateRange";
@@ -315,6 +316,15 @@ export const shiftRouter = router({
         varianceReason: z.string().trim().max(500).nullish(),
         managerApproval: managerApprovalSchema.nullish(),
         managerApprovedByUserId: z.number().int().positive().nullish(),
+        // C3: تجاوز طارئ موثّق فقط عند تعذّر قراءة مخزن الأوفلاين (IndexedDB)
+        // بمصادقة مدير أو مالك، مع تسجيله في سجل التدقيق وطباعته على Z.
+        outboxReadErrorOverride: z
+          .object({
+            reason: z.string().trim().min(5, "اكتب سبب التجاوز الطارئ (5 أحرف على الأقل)").max(500),
+            errorMessage: z.string().trim().max(300).optional(),
+            unreadableCount: z.number().int().min(0).optional(),
+          })
+          .optional(),
         // مسار مالك استثنائي لورديات سالبة سبقت تفعيل الحارس. لا يَقبل مبلغ تمويل من العميل؛
         // الخدمة تعيد حساب العجز وتضيف خزينة←درج بالقيمة الدقيقة ثم تغلق بصفر.
         legacyNegativeRemediation: z
@@ -402,6 +412,30 @@ export const shiftRouter = router({
         });
       }
 
+      if (input.outboxReadErrorOverride && verifiedManagerId == null) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر تجاوز فشل قراءة مخزن الأوفلاين لإغلاق الوردية",
+            why: "التجاوز الطارئ عند تعذّر التحقق من طابور الأوفلاين محصور بمدير الفرع أو المالك مع مصادقة صريحة",
+            doThis: "اطلب من المدير المصادقة برمز PIN أو الشارة أو كلمة المرور لتنفيذ الإغلاق الطارئ",
+          }),
+        });
+      }
+      if (input.outboxReadErrorOverride) {
+        logger.warn(
+          {
+            shiftId: input.shiftId,
+            actorId: ctx.user.id,
+            approvedByUserId: verifiedManagerId,
+            reason: input.outboxReadErrorOverride.reason,
+            errorMessage: input.outboxReadErrorOverride.errorMessage,
+            unreadableCount: input.outboxReadErrorOverride.unreadableCount ?? 0,
+          },
+          "shift.close.outbox_read_error_override",
+        );
+      }
+
       // NUMBERING-RACE (تدقيق ٢/٧): ترقيم سند التسليم (CH) يحرّر GET_LOCK قبل الالتزام ⇒ إغلاقان
       // متزامنان لنفس الفرع/اليوم قد يحسبان نفس الرقم؛ القيد الفريد يرفض الثاني. نعيد المحاولة على
       // التصادم (closeShift ذرّية داخل withTx فتتراجع المحاولة الفاشلة كاملةً).
@@ -436,6 +470,14 @@ export const shiftRouter = router({
           varianceReasonCode: res.varianceReasonCode,
           varianceReason: res.varianceReason,
           requiresManagerReview: res.requiresManagerReview,
+          outboxReadErrorOverride: input.outboxReadErrorOverride
+            ? {
+                reason: input.outboxReadErrorOverride.reason,
+                errorMessage: input.outboxReadErrorOverride.errorMessage ?? null,
+                unreadableCount: input.outboxReadErrorOverride.unreadableCount ?? 0,
+                approvedByUserId: verifiedManagerId,
+              }
+            : null,
           // النقد خرج من الدرج ودخل الخزينة تلقائياً داخل معاملة الإغلاق نفسها.
           treasuryReturn: res.treasuryReturn
             ? {

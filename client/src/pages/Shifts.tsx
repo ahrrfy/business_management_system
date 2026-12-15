@@ -1182,6 +1182,8 @@ export default function Shifts() {
         closingShiftId={closingShiftId}
         closingRowUserName={closingRow?.userName}
         isLoading={closeReportQ.isLoading}
+        isReportError={closeReportQ.isError}
+        onRetryReport={() => void closeReportQ.refetch()}
         closeReportData={closeReportQ.data}
         closeReconciliation={closeReconciliation}
         isLegacyNegative={isLegacyNegative}
@@ -1201,48 +1203,16 @@ export default function Shifts() {
         legacyClientRequestId={legacyClientRequestId}
         isPending={closeShiftM.isPending}
         onClose={() => {
-          setClosingShiftId(null);
-          setCloseCounted("");
-          setLegacyEvidenceNote("");
-          setLegacySourceReceiptId("");
-          setLegacyConfirmedZero(false);
-          setLegacyClientRequestId("");
+          setClosingShiftId(null); setCloseCounted(""); setLegacyEvidenceNote(""); setLegacySourceReceiptId(""); setLegacyConfirmedZero(false); setLegacyClientRequestId("");
         }}
-        onSubmit={({
-          isLegacyNegative: isNeg,
-          closingShiftId: sId,
-          closeExpected,
-          legacySourceReceiptId: srcId,
-          legacyEvidenceNote: note,
-          legacyClientRequestId: reqId,
-          closeCounted: counted,
-          countedBreakdown,
-          varianceReasonCode,
-          varianceReason,
-        }) => {
+        onSubmit={({ isLegacyNegative: isNeg, closingShiftId: sId, closeExpected, legacySourceReceiptId: srcId, legacyEvidenceNote: note, legacyClientRequestId: reqId, closeCounted: counted, countedBreakdown, varianceReasonCode, varianceReason, outboxReadErrorOverride }) => {
           closingSnapRef.current = { shiftId: sId, row: closingRow, report: closeReportQ.data, counted: isNeg ? "0" : counted };
           reservePrintWindow();
           if (isNeg) {
-            closeShiftM.mutate({
-              shiftId: sId,
-              countedCash: "0",
-              legacyNegativeRemediation: {
-                expectedCash: closeExpected.toFixed(2),
-                sourceTreasuryReceiptId: srcId ? Number(srcId) : undefined,
-                evidenceNote: note.trim(),
-                confirmDrawerCountedZero: true,
-                clientRequestId: reqId,
-              },
-            });
+            closeShiftM.mutate({ shiftId: sId, countedCash: "0", legacyNegativeRemediation: { expectedCash: closeExpected.toFixed(2), sourceTreasuryReceiptId: srcId ? Number(srcId) : undefined, evidenceNote: note.trim(), confirmDrawerCountedZero: true, clientRequestId: reqId } });
             return;
           }
-          closeShiftM.mutate({
-            shiftId: sId,
-            countedCash: counted,
-            countedBreakdown,
-            varianceReasonCode,
-            varianceReason,
-          });
+          closeShiftM.mutate({ shiftId: sId, countedCash: counted, countedBreakdown, varianceReasonCode, varianceReason, outboxReadErrorOverride });
         }}
       />
 

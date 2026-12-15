@@ -1533,7 +1533,7 @@ export async function createPrintSaleInTx(
     if (input.customerId) {
       await adjustCustomerBalance(tx, input.customerId, effectiveTotalD.minus(paidNow));
       if (effectiveTotalD.gt(paidNow) && !input.deferCustomerSettlement) {
-        const settled = await autoSettleCustomerAccountTx(tx, input.customerId, actor);
+        const settled = await autoSettleCustomerAccountTx(tx, input.customerId, actor, input.paymentMode === "COD" ? { excludeInvoiceIds: [invoiceId] } : undefined);
         if (money(settled.totalSettledAmount).gt(0)) {
           const [current] = await tx
             .select({

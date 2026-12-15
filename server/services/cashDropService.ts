@@ -255,7 +255,8 @@ async function cashDropTx(
       message: "المستلِم غير موجود أو معطّل",
     });
   }
-  if (!cashHandoverRecipientAllowed(recipientProfile!, recipient.role === "admin" || recipient.role === "manager")) {
+  const isPrivilegedRecipient = Boolean(recipient.isOwner) || recipient.role === "admin";
+  if (!cashHandoverRecipientAllowed(recipientProfile!, isPrivilegedRecipient || recipient.role === "manager")) {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: "لا توجد صلاحية قبول عهدة التسليم؛ يجب تفويض المستلِم أو أن يكون للحساب القديم مديراً أو إدارياً",
@@ -267,7 +268,7 @@ async function cashDropTx(
       message: "لا يجوز أن يكون مُسلِّم النقد هو المستلم نفسه",
     });
   }
-  if (recipientProfile?.branchId == null || Number(recipientProfile.branchId) !== branchId) {
+  if (!isPrivilegedRecipient && (recipientProfile?.branchId == null || Number(recipientProfile.branchId) !== branchId)) {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: "مستلِم النقد يجب أن يكون من فرع الوردية نفسه",

@@ -22,7 +22,9 @@ import {
   hasWorkOrderCommercialAuthority,
   maySeeDrawerCash,
   mayRequestWorkOrderControl,
+  WORK_ORDER_CONTROL_TYPES,
   workOrderControlDeniedMessage,
+  type WorkOrderControlTypeKey as WorkOrderControlType,
 } from "@shared/workOrderControlAuthority";
 import {
   REFUND_RAILS,
@@ -66,6 +68,7 @@ import { workOrderFeeHeldNet } from "./deliveryFeeRefund";
 import { assertWorkOrderBranch, loadWorkOrder } from "./helpers";
 import { cancelWorkOrderInTx, type WorkOrderCancelMaterialDecision } from "./cancel";
 import { setWorkOrderMaterialsInTx } from "./materials";
+import { reopenWorkOrderStatusInTx, type ReopenStatusMaterialDecision } from "./reopenStatus";
 import { updateWorkOrderInTx, type UpdateWorkOrderInput } from "./update";
 import type { WorkOrderMaterialInput } from "./types";
 import { appliedCollectionsForWorkOrder } from "../deposits";
@@ -76,11 +79,15 @@ import {
   type WorkOrderRefundSourcePlan,
 } from "./reverseDelivery";
 
-export const WORK_ORDER_CONTROL_TYPES = ["COMMERCIAL_EDIT", "MATERIAL_ADJUST", "CANCEL", "REVERSE_DELIVERY"] as const;
-export type WorkOrderControlType = (typeof WORK_ORDER_CONTROL_TYPES)[number];
+export { WORK_ORDER_CONTROL_TYPES, type WorkOrderControlType };
 
 export type CommercialEditPayload = Omit<UpdateWorkOrderInput, "workOrderId" | "expectedVersion" | "reason">;
 export interface MaterialAdjustPayload { materials: WorkOrderMaterialInput[] }
+export interface ReopenStatusControlPayload {
+  targetStatus: "RECEIVED" | "IN_PROGRESS";
+  materials?: ReopenStatusMaterialDecision[] | null;
+  confirmAllMaterialsReturnedUsable?: boolean | null;
+}
 export interface CancelControlPayload {
   refundShiftId?: number | null;
   /**
@@ -99,10 +106,18 @@ export interface CancelControlPayload {
 export interface ReverseDeliveryControlPayload {
   expectedVersion: number;
   reopen: boolean;
+  preserveDepositAsLiability?: boolean;
+  reopenTargetStatus?: "READY" | "IN_PROGRESS" | "RECEIVED";
+  postReopenEdit?: CommercialEditPayload | null;
   refundShiftId?: number | null;
   refundSources: WorkOrderRefundSourcePlan[];
 }
-export type WorkOrderControlPayload = CommercialEditPayload | MaterialAdjustPayload | CancelControlPayload | ReverseDeliveryControlPayload;
+export type WorkOrderControlPayload =
+  | CommercialEditPayload
+  | MaterialAdjustPayload
+  | CancelControlPayload
+  | ReverseDeliveryControlPayload
+  | ReopenStatusControlPayload;
 
 const controlRequestCreator = alias(users, "workOrderControlCreator");
 const controlRequestAssignee = alias(users, "workOrderControlAssignee");
@@ -119,6 +134,7 @@ export type RequestWorkOrderControlInput = RequestWorkOrderControlBase & (
   | { requestType: "MATERIAL_ADJUST"; payload: MaterialAdjustPayload }
   | { requestType: "CANCEL"; payload: CancelControlPayload }
   | { requestType: "REVERSE_DELIVERY"; payload: ReverseDeliveryControlPayload }
+  | { requestType: "REOPEN_STATUS"; payload: ReopenStatusControlPayload }
 );
 
 function normalizedReason(reason: string, label = "الطلب"): string {
@@ -280,8 +296,9 @@ export async function requestWorkOrderControl(
       if (idempotencyHash(payload.refundSources) !== idempotencyHash(preflight.refundSources)) {
         throw new TRPCError({ code: "CONFLICT", message: "خطة مصادر الرد لا تطابق المقبوضات الحالية؛ أعد المعاينة" });
       }
+      const preserveDeposit = payload.reopen === true && payload.preserveDepositAsLiability === true;
       const cashRequired =
-        preflight.refundSources.some((source) => source.refundMethod === "CASH") ||
+        (!preserveDeposit && preflight.refundSources.some((source) => source.refundMethod === "CASH")) ||
         (payload.reopen !== true && money(preflight.heldCashDeliveryFee ?? "0").gt(0));
       const selectedShift = payload.refundShiftId ?? null;
       if (cashRequired && preflight.openReceptionShifts.length > 1 && selectedShift == null) {
@@ -293,19 +310,50 @@ export async function requestWorkOrderControl(
     } else if (wo.status === "DELIVERED" || wo.status === "CANCELLED") {
       throw new TRPCError({ code: "PRECONDITION_FAILED", message: "لا يُفتح طلب تحكم لأمرٍ نهائي" });
     }
-    if ((input.requestType === "COMMERCIAL_EDIT" || input.requestType === "MATERIAL_ADJUST") && wo.invoiceId != null) {
-      throw new TRPCError({ code: "PRECONDITION_FAILED", message: "صدرت فاتورة لهذا الأمر — لا تعديل تجاري أو مادي بعد الفوترة" });
+    if (
+      (input.requestType === "COMMERCIAL_EDIT" ||
+        input.requestType === "MATERIAL_ADJUST" ||
+        input.requestType === "REOPEN_STATUS") &&
+      wo.invoiceId != null
+    ) {
+      throw new TRPCError({ code: "PRECONDITION_FAILED", message: "صدرت فاتورة لهذا الأمر — استخدم عكس التسليم مع إعادة الفتح أولاً" });
     }
-    if (input.requestType === "COMMERCIAL_EDIT") {
-      const payload = input.payload as CommercialEditPayload;
-      const changingCustomer = payload.customerId !== undefined
-        && Number(payload.customerId ?? 0) !== Number(wo.customerId ?? 0);
-      const appliedDeposits = changingCustomer
-        ? await appliedCollectionsForWorkOrder(tx, input.workOrderId)
-        : [];
-      if (changingCustomer
-        && (money(wo.deposit ?? "0").gt(0) || appliedDeposits.length > 0 || wo.status !== "RECEIVED")) {
-        throw new TRPCError({ code: "PRECONDITION_FAILED", message: "عميل الأمر مجمّد بعد العربون أو بدء التنفيذ" });
+    if (input.requestType === "REOPEN_STATUS") {
+      const reopenPayload = input.payload as ReopenStatusControlPayload;
+      const validStep =
+        (wo.status === "READY" && reopenPayload.targetStatus === "IN_PROGRESS") ||
+        (wo.status === "IN_PROGRESS" && reopenPayload.targetStatus === "RECEIVED");
+      if (!validStep) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "الانتقال العكسي المطلوب غير صالح لهذه المرحلة",
+            why: `الأمر حالياً في مرحلة ${wo.status} ولا يمكن إرجاعه مباشرة إلى ${reopenPayload.targetStatus}`,
+            doThis: wo.status === "READY"
+              ? "أرجِع الأمر أولاً إلى «قيد التنفيذ» ثم عند الحاجة إلى «مستلم»"
+              : "التراجع متاح من «جاهز» إلى «قيد التنفيذ» ومن «قيد التنفيذ» إلى «مستلم»",
+          }),
+        });
+      }
+      if (wo.status === "IN_PROGRESS" && reopenPayload.targetStatus === "RECEIVED") {
+        const hasMaterials = (
+          await tx
+            .select({ id: workOrderMaterials.id })
+            .from(workOrderMaterials)
+            .where(eq(workOrderMaterials.workOrderId, input.workOrderId))
+            .limit(1)
+        ).length > 0;
+        const hasDecisions = (reopenPayload.materials?.length ?? 0) > 0;
+        if (hasMaterials && !hasDecisions && reopenPayload.confirmAllMaterialsReturnedUsable !== true) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: appErrorMessage({
+              what: "يجب تحديد مصير الخامات المستهلكة قبل الرجوع إلى «مستلم»",
+              why: "الأمر يحتوي خامات استُهلكت عند بدء التنفيذ وتحتاج قرار رجوع للمخزون أو تسجيل هدر",
+              doThis: "أكد رجوع جميع الخامات صالحة أو حدّد كمية الراجع والهدر لكل سطر",
+            }),
+          });
+        }
       }
     }
 
@@ -517,6 +565,9 @@ export async function approveWorkOrderControlRequest(
         expectedVersion: payload.expectedVersion,
         reason: requestSnapshot.reason,
         reopen: payload.reopen === true,
+        preserveDepositAsLiability: payload.preserveDepositAsLiability === true,
+        reopenTargetStatus: payload.reopenTargetStatus,
+        postReopenEdit: payload.postReopenEdit ?? null,
         refundShiftId: forceTreasury ? null : (earlyOverride?.refundShiftId ?? payload.refundShiftId ?? null),
         forceTreasury,
         refundSources: payload.refundSources,
@@ -570,8 +621,8 @@ export async function approveWorkOrderControlRequest(
       }).where(eq(workOrderControlRequests.id, id));
       return { stale: true as const };
     }
-    if ((request.requestType === "COMMERCIAL_EDIT" || request.requestType === "MATERIAL_ADJUST") && wo.invoiceId != null) {
-      throw new TRPCError({ code: "PRECONDITION_FAILED", message: "صدرت فاتورة لهذا الأمر — لا يمكن اعتماد التعديل" });
+    if ((request.requestType === "COMMERCIAL_EDIT" || request.requestType === "MATERIAL_ADJUST" || request.requestType === "REOPEN_STATUS") && wo.invoiceId != null) {
+      throw new TRPCError({ code: "PRECONDITION_FAILED", message: "صدرت فاتورة لهذا الأمر — لا يمكن اعتماد التعديل أو التراجع" });
     }
 
     // التحقّقُ من الرافد البديل بعد معرفة نوع الطلب وقبل أيّ كتابة.
@@ -609,6 +660,16 @@ export async function approveWorkOrderControlRequest(
         confirmAllMaterialsReturnedUsable: payload.confirmAllMaterialsReturnedUsable === true,
         clientRequestId: `wo-control-cancel-${id}`,
       }, control);
+    } else if (request.requestType === "REOPEN_STATUS") {
+      const payload = request.payload as unknown as ReopenStatusControlPayload;
+      await reopenWorkOrderStatusInTx(tx, {
+        workOrderId: Number(request.workOrderId),
+        expectedVersion: Number(request.baseVersion),
+        targetStatus: payload.targetStatus,
+        reason: request.reason,
+        materials: payload.materials ?? null,
+        confirmAllMaterialsReturnedUsable: payload.confirmAllMaterialsReturnedUsable === true,
+      }, actor, control);
     } else {
       const payload = request.payload as unknown as ReverseDeliveryControlPayload;
       const forceTreasury = override?.refundRail === "TREASURY";
@@ -617,6 +678,9 @@ export async function approveWorkOrderControlRequest(
         expectedVersion: payload.expectedVersion,
         reason: request.reason,
         reopen: payload.reopen === true,
+        preserveDepositAsLiability: payload.preserveDepositAsLiability === true,
+        reopenTargetStatus: payload.reopenTargetStatus,
+        postReopenEdit: payload.postReopenEdit ?? null,
         refundShiftId: forceTreasury ? null : (override?.refundShiftId ?? payload.refundShiftId ?? null),
         forceTreasury,
         refundSources: payload.refundSources,
@@ -1008,7 +1072,9 @@ export async function getWorkOrderControlPreflight(
           appliedDeposits.length > 0,
         materials: wo.status === "IN_PROGRESS" || wo.status === "READY",
         cancel: wo.status !== "RECEIVED" || money(wo.deposit ?? "0").gt(0) || appliedDeposits.length > 0 || feeHeld.gt(0),
+        reopenStatus: wo.invoiceId == null && (wo.status === "READY" || wo.status === "IN_PROGRESS"),
       },
+      reopenAllowed: wo.invoiceId == null && (wo.status === "READY" || wo.status === "IN_PROGRESS"),
       reverseDelivery,
       openReceptionShifts,
       // نقدُ الخزينة الإدارية — محجوبُ الرقم عمّن لا يملك treasury:READ، مع علَمِ كفايةٍ باقٍ.

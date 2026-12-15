@@ -1603,6 +1603,7 @@ export async function getFinancialPosition(
               OR ae.dedupeKey LIKE 'CHARGE_CORRECTION_CUSTOMER_RECLASS:%'
               OR ae.dedupeKey LIKE 'CUSTOMER_INTERBRANCH_OUT:%'
               OR ae.dedupeKey LIKE 'NO-RECEIPT-CREDIT:%'
+              OR ae.dedupeKey LIKE 'WO_REISSUE_DEPOSIT_CARRYOVER:%'
             ) THEN CAST(ae.amount AS DECIMAL(15,2))
             WHEN ae.entryType = 'ADJUST' AND (
               ae.dedupeKey LIKE 'CUSTOMER_INTERBRANCH_IN:%'

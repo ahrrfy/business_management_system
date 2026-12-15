@@ -145,6 +145,7 @@ const TRANSIENT_CODES = new Set([
 export function classifyR2Failure(error: unknown): R2FailureClass {
   const { name, code, status } = errorShape(error);
   if (name === "ImageStoreClientAbortError") return "cancelled";
+  if (error instanceof ImageStoreUnavailableError || name === "ImageStoreUnavailableError") return "transient";
   if (status === 404 || name === "NotFound" || name === "NoSuchKey" || code === "NoSuchKey") return "not_found";
   if (
     status === 408 || status === 429 || (status != null && status >= 500 && status <= 599) ||

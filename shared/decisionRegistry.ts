@@ -2051,6 +2051,7 @@ export const DECISION_SUBKIND_LABEL_AR: Record<string, string> = {
   COMMERCIAL_EDIT: "تعديل تجاري",
   MATERIAL_ADJUST: "تعديل خامات",
   REVERSE_DELIVERY: "عكس تسليم",
+  REOPEN_STATUS: "تراجع حالة",
   // تحويلات الرواتب
   INCOME_TAX: "ضريبة الدخل",
   SOCIAL_SECURITY: "الضمان الاجتماعي",

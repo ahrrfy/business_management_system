@@ -477,6 +477,7 @@ function ReviewResolutionDialog({ row, onClose }: { row: QueueRow | null; onClos
   const [captureConfirmed, setCaptureConfirmed] = useState(false);
   const [regularDisposition, setRegularDisposition] = useState<"SELL" | "RELEASE">("SELL");
   const [refundMethod, setRefundMethod] = useState<DigitalRefundMethod>("CASH");
+  const [refundCashBucket, setRefundCashBucket] = useState<"AUTO" | "DRAWER" | "TREASURY">("AUTO");
   const [refundReference, setRefundReference] = useState("");
   const [refundConfirmed, setRefundConfirmed] = useState(false);
   const [bankGrant, setBankGrant] = useState<{ refundId: number; token: string } | null>(null);
@@ -488,7 +489,7 @@ function ReviewResolutionDialog({ row, onClose }: { row: QueueRow | null; onClos
     setOutcomes({});
     setReferences({});
     setRejectReason("");
-    setPostingShiftId(""); setCashCustodyReceiptId(""); setCaptureConfirmed(false); setRefundMethod("CASH"); setRefundReference(""); setRefundConfirmed(false); setRegularDisposition("SELL"); setBankGrant(null);
+    setPostingShiftId(""); setCashCustodyReceiptId(""); setCaptureConfirmed(false); setRefundMethod("CASH"); setRefundCashBucket("AUTO"); setRefundReference(""); setRefundConfirmed(false); setRegularDisposition("SELL"); setBankGrant(null);
   }, [row?.id]);
 
   useEffect(() => {
@@ -579,7 +580,14 @@ function ReviewResolutionDialog({ row, onClose }: { row: QueueRow | null; onClos
   useEffect(() => { if (settlement) setRefundMethod(settlement.refundMethod);
     if (refundEvidence) { setRefundReference(refundEvidence.reference ?? ""); setRefundConfirmed(refundEvidence.status !== "RESERVED"); }
   }, [settlement?.id, settlement?.refundMethod, refundEvidence?.reference, refundEvidence?.status]);
-  function tender(): DigitalRefundTender { return refundMethod === "CARD" ? { method: "CARD", reference: refundReference.trim(), confirmed: true } : { method: "CASH" }; }
+  function tender(): DigitalRefundTender {
+    if (refundMethod === "CARD") {
+      return { method: "CARD", reference: refundReference.trim(), confirmed: true };
+    }
+    return refundCashBucket === "AUTO"
+      ? { method: "CASH" }
+      : { method: "CASH", cashBucket: refundCashBucket };
+  }
   const pending = data?.resolution?.status === "PENDING";
   const ownRequest = pending
     && !me.data?.isOwner
@@ -691,6 +699,19 @@ function ReviewResolutionDialog({ row, onClose }: { row: QueueRow | null; onClos
                     onRelease={(releaseReason) => approveMut.mutate({ intentId: data.intent.id, stage: "RELEASE", refund: { method: "CARD" }, noRefundConfirmed: true, releaseReason,
                       refundGrantToken: refundEvidence && bankGrant?.refundId === refundEvidence.refundId ? bankGrant.token : undefined })}
                     onRecord={() => approveMut.mutate({ intentId: data.intent.id, stage: "EVIDENCE", refund: tender() })} />
+                  {settlement.refundMethod === "CASH" && D(settlement.refundAmount).gt(0) && (
+                    <label className="block text-sm">
+                      مصدر صرف الرد النقدي
+                      <AppSelect
+                        value={refundCashBucket}
+                        onValueChange={(value) => setRefundCashBucket(value as "AUTO" | "DRAWER" | "TREASURY")}
+                      >
+                        <option value="AUTO">تلقائي (درج وردية التحصيل إن كانت مفتوحة، وإلا الخزينة الإدارية)</option>
+                        <option value="DRAWER">درج وردية التحصيل المفتوحة (منع فرق وهمي بالدرج)</option>
+                        <option value="TREASURY">الخزينة الإدارية مباشرة</option>
+                      </AppSelect>
+                    </label>
+                  )}
                 </div> : null}
                 onReject={() => {
                   if (rejectReason.trim().length < 3) return notify.err("اكتب سبب رفض القرار");

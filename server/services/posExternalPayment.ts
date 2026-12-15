@@ -26,6 +26,7 @@ import {
 } from "../../drizzle/schema";
 import { getDb, type Tx } from "../db";
 import { extractInsertId } from "../lib/insertId";
+import { rethrowIfTransactionFatal } from "../lib/txFatalError";
 import { appErrorMessage } from "@shared/errors";
 import { paymentMethodCompact } from "@shared/terms";
 import { isDupEntry } from "@shared/errorMap.ar";
@@ -1241,7 +1242,7 @@ async function isUnifiedCheckoutChargeReceiptTx(tx:Tx,receipt:typeof receipts.$i
       }else if(!money(entry.revenue).isZero())return false;
     }
     return true;
-  }catch{return false;}
+  }catch(err){rethrowIfTransactionFatal(err);return false;}
 }
 
 /** يُستهلك الصف المقفول في نفس معاملة invoice+receipt+ledger؛ أي فشل لاحق يعيد الأربعة معاً. */

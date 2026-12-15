@@ -33,6 +33,12 @@ export const WORK_ORDER_EVENT_TYPES = [
   // الموجة ١ (٣٠/٨/٢٦) — إشارةُ الفنّيّ داخل المرحلة (NORMAL/READY/BLOCKED).
   // متعامدةٌ على `status` (لا `fromStatus/toStatus` مختلفان) — قيمة الانتقال في `payload`.
   "KANBAN_STATE_CHANGED",
+  "STATUS_REOPENED",
+  "DEPOSIT_ADDED",
+  "DEPOSIT_REFUNDED",
+  "CUSTOMER_REASSIGNED",
+  "DELIVERY_RECLASSIFIED",
+  "CHECKOUT_CHARGES_LINKED",
 ] as const;
 
 export type WorkOrderEventType = (typeof WORK_ORDER_EVENT_TYPES)[number];
@@ -58,6 +64,12 @@ export const WORK_ORDER_EVENT_LABEL: Record<WorkOrderEventType, string> = {
   CONTROL_APPROVED: "اعتُمد إجراء",
   CONTROL_REJECTED: "رُفض إجراء",
   KANBAN_STATE_CHANGED: "تغيّرت إشارةُ الفنّيّ",
+  STATUS_REOPENED: "تراجعت مرحلة الأمر",
+  DEPOSIT_ADDED: "أُضيف عربون",
+  DEPOSIT_REFUNDED: "رُدّ عربون جزئي",
+  CUSTOMER_REASSIGNED: "نُقل الأمر إلى عميل آخر",
+  DELIVERY_RECLASSIFIED: "تغيّرت طريقة التوصيل",
+  CHECKOUT_CHARGES_LINKED: "رُبطت أجور إضافية",
 };
 
 /** فارغ/مجهول ⇒ يُرجع النوع الخام (لا نرمي — العرض لا ينكسر). */

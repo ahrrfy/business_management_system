@@ -108,7 +108,11 @@ export async function ingestPunches(
       .onDuplicateKeyUpdate({ set: { serialNumber: sql`${hrAttendancePunches.serialNumber}` } });
     for (const p of chunk) if (!lastPunchAt || p.punchAt > lastPunchAt) lastPunchAt = p.punchAt;
   }
-  logger.info({ sn, count: valid.length, rejected }, "hrDevices: استلام بصمات");
+  if (rejected > 0) {
+    logger.warn({ sn, accepted: valid.length, rejected }, "hrDevices: رفض بصمات ذات تاريخ/معرّف غير صالح أو ساعة منحرفة");
+  } else {
+    logger.info({ sn, count: valid.length, rejected }, "hrDevices: استلام بصمات");
+  }
   return { accepted: valid.length, rejected, lastPunchAt };
 }
 

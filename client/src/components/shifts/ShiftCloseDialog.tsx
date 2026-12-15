@@ -23,7 +23,13 @@ import {
   SHIFT_VARIANCE_LABELS,
   type ShiftVarianceCode,
 } from "@shared/shiftCashGovernance";
-import { readShiftOutboxSummary } from "@/lib/offline/outbox";
+import { readShiftOutboxSummary, type ShiftOutboxSummary } from "@/lib/offline/outbox";
+import {
+  OutboxReadErrorOverridePanel,
+  buildOutboxOverridePayload,
+  canBypassUnreadableOutbox,
+  isShiftOutboxUnreadable,
+} from "@/components/shifts/OutboxReadErrorOverridePanel";
 
 const fmtDT = (d: string | number | Date | null | undefined) => fmtDateTime(d);
 
@@ -31,6 +37,8 @@ export interface ShiftCloseDialogProps {
   closingShiftId: number | null;
   closingRowUserName?: string | null;
   isLoading: boolean;
+  isReportError?: boolean;
+  onRetryReport?: () => void;
   closeReportData?: {
     invoiceCount?: number;
     salesTotal?: string | number;
@@ -64,6 +72,11 @@ export interface ShiftCloseDialogProps {
     countedBreakdown?: Record<string, number>;
     varianceReasonCode?: ShiftVarianceCode;
     varianceReason?: string;
+    outboxReadErrorOverride?: {
+      reason: string;
+      errorMessage?: string;
+      unreadableCount?: number;
+    };
   }) => void;
 }
 
@@ -71,6 +84,8 @@ export function ShiftCloseDialog({
   closingShiftId,
   closingRowUserName,
   isLoading,
+  isReportError = false,
+  onRetryReport,
   closeReportData,
   closeReconciliation,
   isLegacyNegative,
@@ -95,7 +110,15 @@ export function ShiftCloseDialog({
   const [varianceReasonCode, setVarianceReasonCode] = useState<ShiftVarianceCode | "">("");
   const [varianceReason, setVarianceReason] = useState("");
   const [countedBreakdown, setCountedBreakdown] = useState<Record<number, number>>({});
-  const [outboxSummary, setOutboxSummary] = useState<{ queued: number; queuedTotal: number }>({ queued: 0, queuedTotal: 0 });
+  const [outboxSummary, setOutboxSummary] = useState<ShiftOutboxSummary>({
+    status: "ok",
+    queued: 0,
+    queuedTotal: 0,
+    unreadableCount: 0,
+  });
+  const [outboxCheckTick, setOutboxCheckTick] = useState(0);
+  const [outboxOverrideChecked, setOutboxOverrideChecked] = useState(false);
+  const [outboxOverrideReason, setOutboxOverrideReason] = useState("");
 
   const countedDec = D(closeCounted || "0");
   const breakdownEntries = Object.entries(countedBreakdown).filter(([, qty]) => qty > 0);
@@ -106,13 +129,23 @@ export function ShiftCloseDialog({
   const requiresBreakdown = closeHasVariance && countedDec.gt(0);
   const hasValidBreakdown =
     !requiresBreakdown || (breakdownEntries.length > 0 && breakdownTotal.eq(countedDec));
+  const outboxUnreadable = isShiftOutboxUnreadable(outboxSummary);
+  const outboxBypassReady = canBypassUnreadableOutbox({
+    summary: outboxSummary,
+    isElevatedRole: true,
+    overrideChecked: outboxOverrideChecked,
+    overrideReason: outboxOverrideReason,
+    managerApproval: null,
+  });
 
   useEffect(() => {
     setVarianceReasonCode("");
     setVarianceReason("");
     setCountedBreakdown({});
+    setOutboxOverrideChecked(false);
+    setOutboxOverrideReason("");
     if (closingShiftId == null) {
-      setOutboxSummary({ queued: 0, queuedTotal: 0 });
+      setOutboxSummary({ status: "ok", queued: 0, queuedTotal: 0, unreadableCount: 0 });
       return;
     }
     let active = true;
@@ -122,7 +155,7 @@ export function ShiftCloseDialog({
     return () => {
       active = false;
     };
-  }, [closingShiftId]);
+  }, [closingShiftId, outboxCheckTick]);
 
   return (
     <Dialog
@@ -144,6 +177,15 @@ export function ShiftCloseDialog({
         </DialogHeader>
         {isLoading ? (
           <LoadingState />
+        ) : isReportError ? (
+          <div className="my-4 space-y-3 rounded-xl border border-destructive/50 bg-destructive/10 p-4 text-center text-sm">
+            <p className="font-bold text-destructive">تعذّر تحميل تقرير الوردية من الخادم؛ أُوقف الإغلاق لمنع إقفال أو طباعة Z ناقص.</p>
+            {onRetryReport && (
+              <Button type="button" variant="outline" size="sm" onClick={onRetryReport}>
+                إعادة تحميل التقرير
+              </Button>
+            )}
+          </div>
         ) : (
           <>
             {outboxSummary.queued > 0 && (
@@ -151,6 +193,16 @@ export function ShiftCloseDialog({
                 تنبيه: توجد {outboxSummary.queued} عملية أوفلاين غير مُزامَنة على هذا الجهاز لهذه الوردية بصافي أثر نقدي ({fmtMoney(outboxSummary.queuedTotal)} د.ع) لم تدخل معادلة الإغلاق بعد.
               </div>
             )}
+            <OutboxReadErrorOverridePanel
+              summary={outboxSummary}
+              isElevatedRole={true}
+              overrideChecked={outboxOverrideChecked}
+              onOverrideCheckedChange={setOutboxOverrideChecked}
+              overrideReason={outboxOverrideReason}
+              onOverrideReasonChange={setOutboxOverrideReason}
+              managerApproval={null}
+              onRetry={() => setOutboxCheckTick((n) => n + 1)}
+            />
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <div className="rounded-xl border bg-primary/5 px-4 py-3">
                 <div className="text-xs text-muted-foreground">النقد المتوقع تسليمه من الدرج</div>
@@ -318,7 +370,9 @@ export function ShiftCloseDialog({
           <Button
             disabled={
               isPending ||
+              isReportError ||
               closeExpected == null ||
+              (outboxUnreadable && !outboxBypassReady) ||
               (isLegacyNegative
                 ? !isOwner ||
                   legacyEvidenceNote.trim().length < 20 ||
@@ -345,6 +399,11 @@ export function ShiftCloseDialog({
                 countedBreakdown: normalizedBreakdown,
                 varianceReasonCode: closeHasVariance && varianceReasonCode ? (varianceReasonCode as ShiftVarianceCode) : undefined,
                 varianceReason: closeHasVariance && varianceReason.trim() ? varianceReason.trim() : undefined,
+                outboxReadErrorOverride: buildOutboxOverridePayload({
+                  summary: outboxSummary,
+                  overrideChecked: outboxOverrideChecked,
+                  overrideReason: outboxOverrideReason,
+                }),
               });
             }}
           >
