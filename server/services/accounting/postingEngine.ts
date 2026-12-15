@@ -178,6 +178,8 @@ export type PostingProfile =
   | "ADJUST_WIP_WASTE"
   | "ADJUST_WIP_CANCEL"
   | "ADJUST_WO_RETRO_COGS"
+  | "ADJUST_WO_CUSTOMER_REASSIGN"
+  | "ADJUST_WO_REISSUE_DEPOSIT_CARRYOVER"
   | "ADJUST_CASH"
   | "ADJUST_AR"
   | "ADJUST_LEGACY_COD_CHARGE_RECLASS"
@@ -393,9 +395,13 @@ export const ENTRY_TYPE_PROFILES = freezeProfileRegistry({
     "ADJUST_WIP_CANCEL",
     "ADJUST_WIP_WASTE",
     "ADJUST_WO_RETRO_COGS",
+    "ADJUST_WO_CUSTOMER_REASSIGN",
+    "ADJUST_WO_REISSUE_DEPOSIT_CARRYOVER",
     "ADJUST_CASH",
     "ADJUST_AR",
     "ADJUST_LEGACY_COD_CHARGE_RECLASS",
+  "ADJUST_WO_CUSTOMER_REASSIGN",
+  "ADJUST_WO_REISSUE_DEPOSIT_CARRYOVER",
     "ADJUST_AP",
     "ADJUST_ROUNDING",
     "ADJUST_DEPRECIATION",
@@ -2081,6 +2087,25 @@ export const PROFILE_POLICIES = Object.freeze({
       ],
     },
   ),
+  /** إعادة تصنيف أمانة عربون أمر الشغل عند تغيير العميل قبل الفوترة (أثر دفتري متوازن على OTHER_LIABILITY). */
+  ADJUST_WO_CUSTOMER_REASSIGN: profilePolicy(
+    "ADJUST",
+    ["OTHER_LIABILITY"],
+    ["OTHER_LIABILITY"],
+    {
+      requireRoleComponents: ["OTHER_LIABILITY"],
+    },
+  ),
+  /** ترحيل مقبوضات تسليم معكوس من ذمة العميل (AR) إلى أمانة عربون (OTHER_LIABILITY) لإعادة فتح أمر الشغل بلا رد نقدي. */
+  ADJUST_WO_REISSUE_DEPOSIT_CARRYOVER: profilePolicy(
+    "ADJUST",
+    ["AR"],
+    ["OTHER_LIABILITY"],
+    {
+      sourceAssertions: [sourceAssertion("amount", "DEBIT_MINUS_CREDIT", ["AR"])],
+      requireRoleComponents: ["AR", "OTHER_LIABILITY"],
+    },
+  ),
   ADJUST_CASH: profilePolicy("ADJUST", CASH_ASSETS, ["ROUNDING_DIFF"], {
     sourceAssertions: [
       sourceAssertion("amount", "DEBIT_MINUS_CREDIT", CASH_ASSETS),
@@ -3228,6 +3253,8 @@ export const ACTIVATION_REQUIRED_POSTING_PROFILES = Object.freeze([
   "PAYMENT_OUT_FIXED_ASSET_ACCRUAL_SETTLEMENT",
   "ADJUST_EXCHANGE_CONTROL_RECLASS",
   "ADJUST_LEGACY_COD_CHARGE_RECLASS",
+  "ADJUST_WO_CUSTOMER_REASSIGN",
+  "ADJUST_WO_REISSUE_DEPOSIT_CARRYOVER",
 ] as const satisfies readonly PostingProfile[]);
 
 export const ACTIVATION_REQUIRED_ACCOUNT_ROLES = Object.freeze([

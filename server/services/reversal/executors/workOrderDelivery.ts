@@ -71,6 +71,8 @@ export interface WorkOrderDeliveryContext {
   cashBucket: "DRAWER" | "TREASURY" | null;
   approvedControlRequestId: number;
   reopen: boolean;
+  /** عند إعادة الفتح: إبقاء المقبوضات كأمانة عربون (`OTHER_LIABILITY`) بدلاً من صرف ردّ نقدي/بطاقة من الدرج. */
+  preserveDepositAsLiability?: boolean;
   /** قرارات مصير الخامات الاختيارية عند الإقفال النهائي (`reopen = false`). عند غيابها يُعتمد الهدر الكامل افتراضياً (`TRAP-07`). */
   materials?: readonly ReverseDeliveryMaterialDecision[];
   reason: string;
@@ -315,6 +317,53 @@ export const workOrderDeliveryRefundExecutor: EffectExecutor = async (tx, effect
           doThis: "افتح طلب عكس تسليمٍ جديداً ليُعاد بناء خطّة الردّ على المقبوضات الحاليّة",
         }),
       });
+    }
+    if (ctx.reopen && ctx.preserveDepositAsLiability) {
+      let preservedAmount = new Decimal(0);
+      let arCarriedAmount = new Decimal(0);
+      for (const plan of plans) {
+        const amt = money(plan.amount);
+        preservedAmount = preservedAmount.plus(amt);
+        if (plan.counterRole === "AR") {
+          arCarriedAmount = arCarriedAmount.plus(amt);
+        }
+      }
+      if (arCarriedAmount.gt(0)) {
+        const carryAmt = round2(arCarriedAmount);
+        const carrySource = {
+          roleDebits: { AR: carryAmt },
+          roleCredits: { OTHER_LIABILITY: carryAmt },
+        };
+        await postEntry(tx, {
+          entryType: "ADJUST",
+          dedupeKey: `WO_REISSUE_DEPOSIT_CARRYOVER:${workOrderId}:${invoiceId}:${sourceReceiptId}`,
+          branchId: Number(ctx.wo.branchId),
+          invoiceId,
+          receiptId: sourceReceiptId,
+          customerId: ctx.wo.customerId ?? null,
+          amount: carryAmt,
+          notes: `ترحيل مقبوض التسليم إلى أمانة عربون بعد إعادة فتح أمر الشغل ${ctx.wo.orderNumber} — ${ctx.reason}`,
+          createdBy: run.actor.userId,
+          postingIntent: createPostingIntent(
+            "ADJUST_WO_REISSUE_DEPOSIT_CARRYOVER",
+            "ADJUST",
+            [debitLine("AR", carryAmt), creditLine("OTHER_LIABILITY", carryAmt)],
+            carrySource,
+          ),
+          postingSourceComponents: carrySource,
+        });
+      }
+      outcomes.push({
+        status: "REVERSED",
+        signedAmount: effect.outstandingAmount.negated(),
+        payloadJson: {
+          mode: "PRESERVED_AS_LIABILITY",
+          sourceReceiptId,
+          preservedAmount: round2(preservedAmount).toFixed(2),
+          arCarriedToLiability: round2(arCarriedAmount).toFixed(2),
+        },
+      });
+      continue;
     }
     let reversedAmount = new Decimal(0);
     let firstReceiptId: number | null = null;

@@ -21,6 +21,7 @@ export const WORK_ORDER_CONTROL_TYPES = [
   "MATERIAL_ADJUST",
   "CANCEL",
   "REVERSE_DELIVERY",
+  "REOPEN_STATUS",
 ] as const;
 
 export type WorkOrderControlTypeKey = (typeof WORK_ORDER_CONTROL_TYPES)[number];
@@ -91,6 +92,8 @@ export function workOrderControlDeniedMessage(requestType: WorkOrderControlTypeK
       return "طلب إلغاء أمر الشغل محصور بمن يملك تنفيذ طلبات الخدمة (كاشير/مدير/فنّي مطبعة)";
     case "REVERSE_DELIVERY":
       return "طلب عكس التسليم محصور بكاشير أو مدير — الفنّي يطلب الإلغاء قبل التسليم فقط";
+    case "REOPEN_STATUS":
+      return "طلب تراجع حالة أمر الشغل محصور بكاشير أو مدير — اطلب من المشرف اعتماد التراجع";
     default:
       return "تعديل بنود الأمر أو مواده محصور بكاشير أو مدير — الفنّي يطلب الإلغاء فقط";
   }

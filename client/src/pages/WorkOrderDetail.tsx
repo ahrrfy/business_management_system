@@ -1,10 +1,7 @@
 import { WorkOrderFlowStepper } from "@/components/workOrders/WorkOrderFlowStepper";
 import { deriveWorkOrderFlowSteps } from "@shared/workOrderFlowSteps";
 import { PageHeader } from "@/components/PageHeader";
-import CancelWorkOrderDialog from "@/components/workOrders/CancelWorkOrderDialog";
-import { DispatchDialog } from "@/components/delivery/DispatchDialog";
-import { printDeliverySlip, printReadyOrderLabel } from "@/lib/printing/deliveryDocs";
-import { preopenShippingLabelWindow, printShippingLabel } from "@/lib/printing/shippingLabel";
+import { printShippingLabel } from "@/lib/printing/shippingLabel";
 import { preopenDocumentWindow } from "@/lib/printing/brand";
 import { printDeliveryFeeRefundReceipt, printInvoicePaymentReceipt, printOrderCancellationReceipt } from "@/lib/printing/cashierLifecycleReceipts";
 import DesignFileCard from "@/components/workOrders/DesignFileCard";
@@ -37,8 +34,8 @@ import { CopyInline } from "@/components/CopyButton";
 import { WorkOrderMaterialsEditor } from "@/components/workOrders/WorkOrderMaterialsEditor";
 import { workOrderMaterialValue } from "@shared/workOrderMaterialCost";
 import { WorkOrderTimelineCard } from "@/components/workOrders/WorkOrderTimelineCard";
-import { ReclassifyDeliveryDialog } from "@/components/workOrders/ReclassifyDeliveryDialog";
-import { ManagerApprovalDialog, type ManagerApprovalInput } from "@/components/reception/ManagerApprovalDialog";
+import { WorkOrderDetailDialogs } from "@/components/workOrders/WorkOrderDetailDialogs";
+import type { ManagerApprovalInput } from "@/components/reception/ManagerApprovalDialog";
 import { WorkOrderDeliverySection } from "@/components/delivery/WorkOrderDeliverySection";
 import { FulfillmentSourceActions } from "@/components/fulfillment/FulfillmentSourceActions";
 import { workOrderStatusHue } from "@shared/workOrderStatus";
@@ -91,12 +88,13 @@ function SummaryRow({ label, value, strong }: { label: string; value: string; st
 export default function WorkOrderDetail() {
   const params = useParams();
   const workOrderId = Number(params.id);
+  const validWorkOrderId = Number.isInteger(workOrderId) && workOrderId > 0;
   const utils = trpc.useUtils();
   const me = trpc.auth.me.useQuery();
-  const wo = trpc.workOrders.get.useQuery({ workOrderId }, { enabled: Number.isFinite(workOrderId) });
+  const wo = trpc.workOrders.get.useQuery({ workOrderId }, { enabled: validWorkOrderId });
   const cancellationRefundStatus = trpc.workOrders.cancellationRefundStatus.useQuery(
     { workOrderId },
-    { enabled: Number.isFinite(workOrderId) },
+    { enabled: validWorkOrderId },
   );
   const qs = useSearch();
   const {
@@ -107,8 +105,12 @@ export default function WorkOrderDetail() {
   } = workOrderDetailOperationAccess(me.data);
   const controlPreflight = trpc.workOrders.controlPreflight.useQuery(
     { workOrderId },
-    { enabled: Number.isFinite(workOrderId) && canReadControlPreflight && (canOpenCancellation || canRequestCommercialControl) },
+    { enabled: validWorkOrderId && canReadControlPreflight && (canOpenCancellation || canRequestCommercialControl) },
   );
+  const [editOpen, setEditOpen] = useState(false);
+  const [depositModalOpen, setDepositModalOpen] = useState(false);
+  const [extraChargeOpen, setExtraChargeOpen] = useState(false);
+  const [reopenStatusOpen, setReopenStatusOpen] = useState(false);
 
   const [error, setError] = useState("");
   const [done, setDone] = useState("");
@@ -771,6 +773,19 @@ export default function WorkOrderDetail() {
               })()}
               {showCost && <SummaryRow label="كلفة المواد" value={data.materialsCost} />}
               {showCost && <SummaryRow label="كلفة العمالة" value={data.laborCost} />}
+              {data.status !== "CANCELLED" &&
+                data.status !== "DELIVERED" &&
+                data.invoiceId == null &&
+                (canSetMaterials || canRequestCommercialControl) && (
+                  <div className="flex flex-wrap gap-1.5 border-t pt-2">
+                    <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setDepositModalOpen(true)}>
+                      إضافة / رد عربون
+                    </Button>
+                    <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setExtraChargeOpen(true)}>
+                      + أجر إضافي
+                    </Button>
+                  </div>
+                )}
             </div>
           </div>
 
@@ -826,7 +841,7 @@ export default function WorkOrderDetail() {
         <CardHeader className="flex-row items-center justify-between space-y-0 pb-3">
           <CardTitle className="text-base">المواد</CardTitle>
           {/* التعديل متاحٌ ما لم يُسلَّم الأمر أو يُلغَ — نفس ما يفرضه الخادم، فلا زرٌّ يقود لرفض. */}
-          {(data.status === "RECEIVED" ? canSetMaterials : canRequestCommercialControl) && data.status !== "DELIVERED" && data.status !== "CANCELLED" && (
+          {(data.status === "RECEIVED" ? canSetMaterials : canRequestCommercialControl) && data.invoiceId == null && data.status !== "DELIVERED" && data.status !== "CANCELLED" && (
             <Button size="sm" variant="outline" onClick={() => setEditingMaterials(true)}>
               تعديل البنود
             </Button>
@@ -1106,8 +1121,16 @@ export default function WorkOrderDetail() {
             {deliver.isPending ? "جارٍ…" : "تسليم وإصدار فاتورة"}
           </Button>
         )}
-        {/* Slice C: زرّ «تغيير طريقة التسليم» يظهر لكاشير/مدير قبل التسليم/الإرسال (لا إرسالية حيّة).
-            إذا كان الطلب مسنَداً لمندوب فعلياً (consignmentId) يُخفى — التحويل يمرّ من إلغاء الإسناد أوّلاً. */}
+        {(canSetMaterials || canRequestCommercialControl) && data.invoiceId == null && data.status !== "DELIVERED" && data.status !== "CANCELLED" && (
+          <Button variant="outline" onClick={() => setEditOpen(true)}>
+            تعديل الطلب
+          </Button>
+        )}
+        {canRequestCommercialControl && data.invoiceId == null && (data.status === "READY" || data.status === "IN_PROGRESS") && (
+          <Button variant="outline" onClick={() => setReopenStatusOpen(true)}>
+            {data.status === "READY" ? "إرجاع لقيد التنفيذ" : "إرجاع إلى مستلم"}
+          </Button>
+        )}
         {canSetDeliveryMethod && (data.status === "RECEIVED" || data.status === "IN_PROGRESS" || data.status === "READY") && !data.consignmentId && (
           <Button variant="outline" onClick={() => setReclassifyOpen(true)} disabled={setDeliveryMethodMut.isPending}>
             <Truck aria-hidden className="me-1 size-4" />
@@ -1144,126 +1167,34 @@ export default function WorkOrderDetail() {
         )}
       </div>
 
-      <ReclassifyDeliveryDialog
-        order={reclassifyOpen ? {
-          id: workOrderId,
-          orderNumber: data.orderNumber,
-          title: data.title,
-          hasDelivery: data.hasDelivery,
-          deliveryAddress: data.deliveryAddress,
-          deliveryPhone: data.deliveryPhone,
-          deliveryCost: data.deliveryCost,
-          customerPhone: data.customerPhone,
-        } : null}
-        pending={setDeliveryMethodMut.isPending}
-        onClose={() => setReclassifyOpen(false)}
-        onConfirm={(payload) => { setDeliveryWinRef.current = preopenDocumentWindow(); setDeliveryMethodMut.mutate({ workOrderId, ...payload }); }}
-      />
-
-      <DispatchDialog
-        order={dispatchOpen ? {
-          id: workOrderId,
-          branchId: data.branchId,
-          orderNumber: data.orderNumber,
-          title: data.title,
-          customerName: data.customerName,
-          customerPhone: data.customerPhone,
-          salePrice: data.salePrice,
-          deposit: data.deposit,
-          paymentMode: data.paymentMode,
-          deliveryAddress: data.deliveryAddress,
-          deliveryPhone: data.deliveryPhone,
-          deliveryCost: data.deliveryCost,
-          deliveryFeeCollection: (data as { deliveryFeeCollection?: "COURIER" | "COUNTER" | "SHOP" | null }).deliveryFeeCollection ?? null,
-          notes: (data as { notes?: string | null; customizationText?: string | null }).notes ?? (data as { customizationText?: string | null }).customizationText ?? null,
-        } : null}
-        parties={dispatchParties.data ?? []}
-        pending={dispatchMut.isPending}
-        onClose={() => setDispatchOpen(false)}
-        /**
-         * **الطردُ لا يخرج بلا أوراقه** (مراجعة Codex P2): `DeliveryHub` و`ReceptionOrderQueue`
-         * كلاهما يفتح نافذةَ الملصق **قبل** الطفرة (وإلّا حجبها مانعُ النوافذ لأنّها لم تعد
-         * ردّاً على نقرة) ثمّ يطبع ملصقَ الشحن وبوليصةَ التوصيل. مسارٌ ثالثٌ يُنشئ الإرسالية
-         * ولا يطبع يترك الموظّف بطردٍ مُسنَدٍ بلا مستند — فيبحث عن شاشةٍ أخرى ليطبع يدوياً،
-         * وهو نقيضُ تقليل النقرات. نفسُ الدالّتين المشتركتين، بلا ازدواج منطق.
-         */
-        onConfirm={async ({ partyId, fee, recipientName, recipientPhone, deliveryAddress, notes, assignedUserId, externalTrackingRef, collectCreditOnDelivery }) => {
-          const party = (dispatchParties.data ?? []).find((p) => Number(p.id) === partyId);
-          const labelWin = preopenShippingLabelWindow(), slipWin = preopenDocumentWindow();
-          try {
-            const r = await dispatchMut.mutateAsync({
-              workOrderId,
-              partyId,
-              deliveryFee: fee,
-              recipientName: recipientName || undefined,
-              recipientPhone: recipientPhone || undefined,
-              deliveryAddress: deliveryAddress || data.deliveryAddress || undefined,
-              notes: notes || undefined,
-              clientRequestId: dispatchRequestIdRef.current ?? (dispatchRequestIdRef.current = newClientRequestId()),
-              assignedUserId,
-              externalTrackingRef,
-              collectCreditOnDelivery,
-            });
-            const printable = {
-              orderNumber: data.orderNumber,
-              title: data.title,
-              quantity: Number(data.quantity),
-              salePrice: data.salePrice,
-              deposit: data.deposit ?? null,
-              customerName: (recipientName || data.customerName) ?? null,
-              customerPhone: (recipientPhone || data.customerPhone) ?? null,
-              deliveryAddress: (deliveryAddress || data.deliveryAddress) ?? null,
-              deliveryCost: data.deliveryCost ?? null,
-              deliveryFeeCollection: (data as { deliveryFeeCollection?: "COURIER" | "COUNTER" | "SHOP" | null }).deliveryFeeCollection ?? null,
-            };
-            void printReadyOrderLabel(printable, {
-              partyName: party?.name ?? null,
-              trackingNumber: r.consignmentNumber,
-              cod: r.codAmount,
-              externalTrackingRef,
-              into: labelWin,
-            });
-            printDeliverySlip(printable, party, { ...r, externalTrackingRef }, { into: slipWin });
-          } catch {
-            // فشلُ الإسناد يُبلَّغ من `onError`؛ هنا نغلق نافذةً فُتحت لمستندٍ لن يوجد.
-            labelWin?.close(); slipWin?.close();
-          }
-        }}
-      />
-
-      <CancelWorkOrderDialog
-        open={cancelOpen}
-        onOpenChange={setCancelOpen}
+      <WorkOrderDetailDialogs
         workOrderId={workOrderId}
-        orderNumber={data.orderNumber}
-        title={data.title}
-        // الخامة تُعرَض فقط بعد البدء — قبله لا استهلاك، فجدولُ الهدر يكذب لو ظهر.
-        materials={
-          data.status === "IN_PROGRESS" || data.status === "READY"
-            ? (data.materials ?? []).map((m) => ({
-                id: Number(m.id),
-                name: variantDisplayName({
-                  productName: m.productName ?? "",
-                  variantName: m.variantName,
-                  color: m.color,
-                  size: m.size,
-                  variantKind: m.variantKind,
-                  sku: m.sku,
-                }) || m.sku || `#${m.variantId}`,
-                baseQuantity: Number(m.baseQuantity),
-                unitCost: m.unitCost ?? null,
-                lineCost: m.lineCost ?? null,
-              }))
-            : []
-        }
-        requiresApproval={cancellationRequiresApproval}
-        refundPreflight={approvalRefundPreflight}
-        // حالةُ التمهيد تخصّ مسارَ الاعتماد وحده؛ المسارُ المباشر يحمل حالةَ استعلامه بنفسه.
-        refundPreflightPending={cancellationRequiresApproval && (controlPreflight.isLoading || controlPreflight.isFetching)}
-        refundPreflightError={cancellationRequiresApproval && controlPreflight.isError}
-        onRetryRefundPreflight={() => { void controlPreflight.refetch(); }}
-        pending={cancel.isPending || requestControl.isPending}
-        onConfirm={(d) => {
+        data={data}
+        controlPreflight={controlPreflight}
+        reclassifyOpen={reclassifyOpen}
+        setReclassifyOpen={setReclassifyOpen}
+        reclassifyPending={setDeliveryMethodMut.isPending}
+        onConfirmReclassify={(payload) => { setDeliveryWinRef.current = preopenDocumentWindow(); setDeliveryMethodMut.mutate({ workOrderId, ...payload }); }}
+        editOpen={editOpen}
+        setEditOpen={setEditOpen}
+        depositModalOpen={depositModalOpen}
+        setDepositModalOpen={setDepositModalOpen}
+        extraChargeOpen={extraChargeOpen}
+        setExtraChargeOpen={setExtraChargeOpen}
+        reopenStatusOpen={reopenStatusOpen}
+        setReopenStatusOpen={setReopenStatusOpen}
+        dispatchOpen={dispatchOpen}
+        setDispatchOpen={setDispatchOpen}
+        dispatchParties={dispatchParties.data ?? []}
+        dispatchPending={dispatchMut.isPending}
+        dispatchRequestIdRef={dispatchRequestIdRef}
+        onDispatchMutateAsync={(input) => dispatchMut.mutateAsync(input)}
+        cancelOpen={cancelOpen}
+        setCancelOpen={setCancelOpen}
+        cancellationRequiresApproval={cancellationRequiresApproval}
+        approvalRefundPreflight={approvalRefundPreflight}
+        cancelPending={cancel.isPending || requestControl.isPending}
+        onConfirmCancel={(d) => {
           const preflight = controlPreflight.data;
           if (!preflight) {
             setError("لا يمكن تنفيذ الإلغاء قبل اكتمال التحقق من نسخة الأمر والنقد والورديات.");
@@ -1281,16 +1212,13 @@ export default function WorkOrderDetail() {
               reason: d.reason,
               payload: {
                 refundShiftId: d.refundShiftId,
-                // الرافدُ يعبر مسارَ الاعتماد كذلك — وإلّا كانت الميزةُ غائبةً عن كلّ إلغاءٍ
-                // يحتاج ردّاً (controlRequired.cancel صحيحٌ لأيّ أمرٍ بعربون).
                 refundRail: d.refundRail,
                 refundReference: d.refundReference,
                 materials: d.materials,
                 confirmAllMaterialsReturnedUsable: d.confirmAllMaterialsReturnedUsable,
               },
             };
-            const attempt: PendingCancelAttempt = { kind: "CONTROL_REQUEST", input };
-            rememberCancelAttempt(attempt);
+            rememberCancelAttempt({ kind: "CONTROL_REQUEST", input });
             requestControl.mutate(input);
             return;
           }
@@ -1299,34 +1227,30 @@ export default function WorkOrderDetail() {
             expectedVersion: preflight.version,
             clientRequestId: newClientRequestId(),
             refundShiftId: d.refundShiftId,
-            // رافدُ الردّ ومرجعُه — الخادمُ يفرض المرجع للبطاقة ويضمّهما إلى بصمة الـidempotency.
             refundRail: d.refundRail,
             refundReference: d.refundReference,
             reason: d.reason,
             materials: d.materials,
             confirmAllMaterialsReturnedUsable: d.confirmAllMaterialsReturnedUsable,
           };
-          const attempt: PendingCancelAttempt = { kind: "DIRECT", input };
-          rememberCancelAttempt(attempt);
+          rememberCancelAttempt({ kind: "DIRECT", input });
           setCancelOpen(false);
           cancelWinRef.current = preopenDocumentWindow();
           cancel.mutate(input);
         }}
+        showDeliveryMgrApproval={showDeliveryMgrApproval}
+        setShowDeliveryMgrApproval={setShowDeliveryMgrApproval}
+        remainingDueFixed={remainingDue.toFixed(2)}
+        payAmount={payAmount}
+        fmt={fmt}
+        onApproveDeliveryMgr={(approval) => {
+          setDeliveryMgrApproval(approval);
+          setDeliveryAddToDebt(true);
+          setShowDeliveryMgrApproval(false);
+          setError("");
+        }}
+        onRefresh={() => { void refresh(); }}
       />
-      {showDeliveryMgrApproval && (
-        <ManagerApprovalDialog
-          zIndexClass="z-[110]"
-          title="اعتماد مدير — إضافة متبقي طلب لذمة العميل"
-          description={`تسليم الطلب مع بقاء ${fmt(positiveDiff(remainingDue.toFixed(2), D(payAmount || "0").toFixed(2)).toFixed(2))} د.ع غير مستحصلة يتطلب موافقة المدير لتحويلها إلى ذمة العميل.`}
-          onCancel={() => setShowDeliveryMgrApproval(false)}
-          onApprove={(approval) => {
-            setDeliveryMgrApproval(approval);
-            setDeliveryAddToDebt(true);
-            setShowDeliveryMgrApproval(false);
-            setError("");
-          }}
-        />
-      )}
     </div>
   );
 }

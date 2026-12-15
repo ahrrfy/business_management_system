@@ -85,7 +85,9 @@ export async function recordWorkOrderEvent(
           input.seq == null &&
           (input.eventType === "CLAIMED" ||
             input.eventType === "MARKED_READY" ||
-            input.eventType === "STARTED")
+            input.eventType === "STARTED" ||
+            input.eventType === "DELIVERED" ||
+            input.eventType === "DISPATCHED")
         ) {
           const [cntRow] = await tx
             .select({ n: sql<number>`COUNT(*)` })

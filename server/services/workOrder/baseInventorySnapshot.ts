@@ -61,7 +61,7 @@ export function requireWorkOrderBaseSnapshot(
   if (
     !Number.isSafeInteger(variantId) || variantId <= 0 ||
     !Number.isSafeInteger(productUnitId) || productUnitId <= 0 ||
-    !Number.isSafeInteger(baseQuantity) || baseQuantity <= 0
+    !isQuantity(baseQuantity) || baseQuantity <= 0
   ) {
     throw new TRPCError({
       code: "CONFLICT",
