@@ -3331,6 +3331,7 @@ export const AUDIT_ENUM_AR: Readonly<Record<string, string>> = {
   "BRANCH_REQ": "طلب فرع",
   "CANCEL": "إلغاء",
   "REVERSE_DELIVERY": "عكس تسليم",
+  "REOPEN_STATUS": "تراجع حالة",
   "FINALIZE_SALE": "إتمام البيع",
   "OWNER_AUTO": "اعتماد تلقائي للمالك",
   "OWNER_ATTESTATION": "إقرار المالك",

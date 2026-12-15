@@ -12,6 +12,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
+import { AppSelect } from "@/components/ui/AppSelect";
 import { Textarea } from "@/components/ui/textarea";
 import { ErrorState, LoadingState } from "@/components/PageState";
 import { RefundRailPicker, type RefundRailPickerState } from "@/components/ui/RefundRailPicker";
@@ -53,6 +54,8 @@ export function buildReverseDeliveryControlAttempt(args: {
   workOrderId: number;
   reason: string;
   reopen: boolean;
+  preserveDepositAsLiability?: boolean;
+  reopenTargetStatus?: "READY" | "IN_PROGRESS" | "RECEIVED";
   refundShiftId: number | null;
   requestKey: string;
   preflight: EligibleReversePreflight;
@@ -67,6 +70,7 @@ export function buildReverseDeliveryControlAttempt(args: {
     refundMethod: source.refundMethod,
     counterRole: source.counterRole,
   }));
+  const preserveDeposit = args.reopen && args.preserveDepositAsLiability === true;
   return {
     input: {
       requestType: "REVERSE_DELIVERY",
@@ -77,6 +81,8 @@ export function buildReverseDeliveryControlAttempt(args: {
       payload: {
         expectedVersion: args.preflight.version,
         reopen: args.reopen,
+        ...(preserveDeposit ? { preserveDepositAsLiability: true } : {}),
+        ...(args.reopen && args.reopenTargetStatus ? { reopenTargetStatus: args.reopenTargetStatus } : {}),
         refundShiftId: args.refundShiftId,
         refundSources,
       },
@@ -140,6 +146,8 @@ export default function ReverseDeliveryRequestDialog({
   const [open, setOpen] = useState(defaultOpen);
   const [reason, setReason] = useState<string>(REVERSE_REASON_PRESETS[0]);
   const [reopen, setReopen] = useState(false);
+  const [preserveDepositAsLiability, setPreserveDepositAsLiability] = useState(true);
+  const [reopenTargetStatus, setReopenTargetStatus] = useState<"READY" | "IN_PROGRESS" | "RECEIVED">("READY");
   const [refundShiftId, setRefundShiftId] = useState<number | null>(null);
   const [rail, setRail] = useState<RefundRailPickerState | null>(null);
   const [attempt, setAttempt] = useState<PendingReverseDeliveryAttempt | null>(null);
@@ -242,15 +250,18 @@ export default function ReverseDeliveryRequestDialog({
     () => (!reopen ? D(eligiblePreflight?.heldCashDeliveryFee ?? "0") : D(0)),
     [eligiblePreflight?.heldCashDeliveryFee, reopen],
   );
+  const effectivePreserveDeposit = reopen && preserveDepositAsLiability;
   const cashRefundRequired =
-    (eligiblePreflight?.refundSources.some((source) => source.refundMethod === "CASH") ?? false) ||
+    (!effectivePreserveDeposit && (eligiblePreflight?.refundSources.some((source) => source.refundMethod === "CASH") ?? false)) ||
     heldFeeCashRefund.gt(0);
   const plannedRefundTotal = useMemo(
     () =>
-      (eligiblePreflight?.refundSources.reduce((sum, source) => sum.plus(D(source.amount)), D(0)) ?? D(0))
+      (effectivePreserveDeposit
+        ? D(0)
+        : (eligiblePreflight?.refundSources.reduce((sum, source) => sum.plus(D(source.amount)), D(0)) ?? D(0)))
         .plus(heldFeeTotal)
         .toFixed(2),
-    [eligiblePreflight, heldFeeTotal],
+    [eligiblePreflight, heldFeeTotal, effectivePreserveDeposit],
   );
   const liveConsignment = eligiblePreflight ? !consignmentReadyForReverse(eligiblePreflight) : false;
   const unsupportedRefundSource = eligiblePreflight?.refundSources.some((source) => !isRequestableReverseRefundSource(source)) ?? false;
@@ -267,6 +278,8 @@ export default function ReverseDeliveryRequestDialog({
       workOrderId,
       reason,
       reopen,
+      preserveDepositAsLiability: effectivePreserveDeposit,
+      reopenTargetStatus: reopen ? reopenTargetStatus : undefined,
       refundShiftId: cashRefundRequired ? refundShiftId : null,
       requestKey: newClientRequestId(),
       preflight: eligiblePreflight,
@@ -339,8 +352,18 @@ export default function ReverseDeliveryRequestDialog({
                   <span dir="ltr" className="font-bold tabular-nums">{fmtAr(eligiblePreflight.netPaid)} د.ع</span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold">يُردّ عند الاعتماد</span>
-                  <span dir="ltr" className="font-bold tabular-nums text-destructive">{fmtAr(plannedRefundTotal)} د.ع</span>
+                  <span className="font-semibold">
+                    {effectivePreserveDeposit ? "يُحفَظ كعربون على الأمر" : "يُردّ عند الاعتماد"}
+                  </span>
+                  <span
+                    dir="ltr"
+                    className={cn(
+                      "font-bold tabular-nums",
+                      effectivePreserveDeposit ? "text-[var(--sem-pos)]" : "text-destructive",
+                    )}
+                  >
+                    {fmtAr(effectivePreserveDeposit ? eligiblePreflight.netPaid : plannedRefundTotal)} د.ع
+                  </span>
                 </div>
               </div>
 
@@ -443,18 +466,49 @@ export default function ReverseDeliveryRequestDialog({
                 />
               </div>
 
-              <div className="flex items-start gap-2">
-                <Checkbox
-                  id={`reverse-reopen-${workOrderId}`}
-                  checked={reopen}
-                  onCheckedChange={(checked) => setReopen(checked === true)}
-                  disabled={attempt != null || request.isPending}
-                />
-                <Label htmlFor={`reverse-reopen-${workOrderId}`} className="cursor-pointer text-xs font-normal leading-5">
-                  {isReadyInvoiced
-                    ? "إبقاء الأمر «جاهز للتسليم» بدون فاتورة (لتسليمه حضورياً أو تعديل تصميمه/خاماته بدلاً من إلغائه نهائياً)"
-                    : "إعادة الطلب إلى «جاهز للتسليم» بعد الموافقة (بدلاً من إلغائه نهائياً)"}
-                </Label>
+              <div className="space-y-2.5 rounded-lg border bg-muted/20 p-3">
+                <div className="flex items-start gap-2">
+                  <Checkbox
+                    id={`reverse-reopen-${workOrderId}`}
+                    checked={reopen}
+                    onCheckedChange={(checked) => setReopen(checked === true)}
+                    disabled={attempt != null || request.isPending}
+                  />
+                  <Label htmlFor={`reverse-reopen-${workOrderId}`} className="cursor-pointer text-xs font-semibold leading-5">
+                    {isReadyInvoiced
+                      ? "إبقاء الأمر مفتوحاً بدون فاتورة (لتعديله أو إعادة تسليمه بدلاً من إلغائه نهائياً)"
+                      : "إعادة فتح الطلب للتعديل وإعادة التسليم (بدلاً من إلغائه نهائياً)"}
+                  </Label>
+                </div>
+                {reopen && (
+                  <div className="space-y-2 border-t pt-2">
+                    <div className="flex items-start gap-2">
+                      <Checkbox
+                        id={`reverse-preserve-dep-${workOrderId}`}
+                        checked={preserveDepositAsLiability}
+                        onCheckedChange={(checked) => setPreserveDepositAsLiability(checked === true)}
+                        disabled={attempt != null || request.isPending}
+                      />
+                      <Label htmlFor={`reverse-preserve-dep-${workOrderId}`} className="cursor-pointer text-xs leading-5">
+                        الإبقاء على المبلغ المقبوض كعربون محفوظ على الأمر (بلا صرف نقدي من الدرج)
+                      </Label>
+                    </div>
+                    <div className="space-y-1">
+                      <Label htmlFor={`reverse-reopen-target-${workOrderId}`} className="text-[11px] text-muted-foreground">
+                        المرحلة المستهدفة بعد إعادة الفتح
+                      </Label>
+                      <AppSelect
+                        id={`reverse-reopen-target-${workOrderId}`}
+                        value={reopenTargetStatus}
+                        onValueChange={(v) => setReopenTargetStatus(v as "READY" | "IN_PROGRESS" | "RECEIVED")}
+                      >
+                        <option value="READY">جاهز للتسليم (READY — أسرع لتصحيح السعر/العميل/الفاتورة)</option>
+                        <option value="IN_PROGRESS">قيد التنفيذ (IN_PROGRESS — لتعديل التصميم أو الخامات)</option>
+                        <option value="RECEIVED">مستلم (RECEIVED — مع عكس استهلاك الخامات)</option>
+                      </AppSelect>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <p className="rounded-md bg-muted/50 p-2.5 text-[11px] text-muted-foreground">

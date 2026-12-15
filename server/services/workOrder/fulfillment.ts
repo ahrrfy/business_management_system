@@ -4,20 +4,26 @@
 // لا يُعدَّل salePrice هنا أبداً — الفرق السعري عند إعادة التصنيف مسؤولية الموظّف (قرار المالك:
 // تنبيهٌ واجهيٌّ غير حاجز فقط، لا تعديل تلقائي لمبلغ التزم به العميل مسبقاً).
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import { eq } from "drizzle-orm";
 import { workOrders } from "../../../drizzle/schema";
 import { money, round2 } from "../money";
 import { type Actor, withTx } from "../tx";
+import { recordWorkOrderEvent } from "../workOrderEvents";
 import { assertNoLiveConsignment, assertWorkOrderBranch, loadWorkOrder } from "./helpers";
 import { refundWorkOrderDeliveryFeeHeld, workOrderFeeHeldNet } from "./deliveryFeeRefund";
 import { detachWorkOrderFromOpenFulfillmentRequestsTx } from "../fulfillment/itemLifecycle";
 
 export interface UpdateWorkOrderDeliveryMethodInput {
   workOrderId: number;
+  expectedVersion?: number;
+  clientRequestId?: string;
   hasDelivery: boolean;
   deliveryAddress?: string | null;
   deliveryPhone?: string | null;
   deliveryCost?: string | null;
+  deliveryFeeCollection?: "COURIER" | "COUNTER" | "SHOP";
+  paymentMode?: "PREPAID" | "COD" | "CREDIT";
   /** درج ردّ أمانة الأجرة عند التحوّل لاستلام مباشر (يُلزَم فقط حين يتعدّد الدرج المفتوح). */
   refundShiftId?: number | null;
   /** تأكيد الكاشير صرفَ الأمانة نقداً للزبون — إلزاميّ حين توجد أمانةٌ تُردّ (لا حركة نقدٍ صامتة). */
@@ -36,6 +42,29 @@ export async function updateWorkOrderDeliveryMethod(
     // ⚠️ تصحيح تعليقٍ كان كاذباً (١٨/٨): `dispatchToDelivery` **لا** ينقل الحالة إلى DELIVERED
     // (يكتب `invoiceId` فقط ويترك الأمر READY حتى إثبات التسليم) ⇒ فحص الحالة وحده كان يسمح
     // بقلب `hasDelivery` وردّ أمانة الأجرة **والطرد بيد المندوب**. الحارسان معاً هما العقد.
+    if (
+      input.expectedVersion != null &&
+      Number(wo.version) !== Number(input.expectedVersion)
+    ) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعذّر تحديث طريقة التسليم",
+          why: "تغيّر أمر الشغل منذ فتحه في شاشتك",
+          doThis: "حدّث الصفحة ثم أعد ضبط طريقة التسليم",
+        }),
+      });
+    }
+    if (wo.invoiceId != null) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذّر تعديل طريقة التوصيل لأمر شغل مفوتر",
+          why: `صدرت فاتورة مرتبطة بهذا الأمر (#${wo.invoiceId}) ولا يجوز تعديل خصائص التوصيل قبل عكس التسليم أو إلغاء الفاتورة`,
+          doThis: "افتح الفاتورة أو اطلب عكس التسليم مع إعادة الفتح أولاً",
+        }),
+      });
+    }
     if (wo.status === "DELIVERED" || wo.status === "CANCELLED") {
       throw new TRPCError({
         code: "BAD_REQUEST",
@@ -93,6 +122,19 @@ export async function updateWorkOrderDeliveryMethod(
       }
     }
 
+    const resolvedFeeCollection =
+      money(refundedFee).gt(0) || pendingFeeRefundRequested
+        ? ("COURIER" as const)
+        : input.hasDelivery && input.deliveryFeeCollection
+          ? input.deliveryFeeCollection
+          : undefined;
+    const resolvedPaymentMode =
+      input.paymentMode && (!input.hasDelivery ? input.paymentMode !== "COD" : true)
+        ? input.paymentMode
+        : !input.hasDelivery && wo.paymentMode === "COD"
+          ? ("PREPAID" as const)
+          : undefined;
+
     await tx
       .update(workOrders)
       .set({
@@ -100,11 +142,28 @@ export async function updateWorkOrderDeliveryMethod(
         deliveryAddress: input.hasDelivery ? (input.deliveryAddress?.trim() || null) : null,
         deliveryPhone: input.hasDelivery ? (input.deliveryPhone?.trim() || null) : null,
         deliveryCost: input.hasDelivery ? deliveryCost : "0.00",
-        // بعد ردّ أمانة COUNTER (أو فتح طلب ردّها غير النقدي): أعِد وسم التحصيل إلى COURIER كي لا يتوقّع
-        // مسارُ الإرسال أمانةً محتجزةً إن أُعيد الطلب توصيلاً لاحقاً.
-        ...(money(refundedFee).gt(0) || pendingFeeRefundRequested ? { deliveryFeeCollection: "COURIER" as const } : {}),
+        ...(resolvedFeeCollection ? { deliveryFeeCollection: resolvedFeeCollection } : {}),
+        ...(resolvedPaymentMode ? { paymentMode: resolvedPaymentMode } : {}),
       })
       .where(eq(workOrders.id, Number(wo.id)));
+
+    await recordWorkOrderEvent(tx, {
+      workOrderId: Number(wo.id),
+      eventType: "DELIVERY_RECLASSIFIED",
+      payload: {
+        fromHasDelivery: Boolean(wo.hasDelivery),
+        toHasDelivery: Boolean(input.hasDelivery),
+        deliveryCost: input.hasDelivery ? deliveryCost : "0.00",
+        deliveryFeeCollection: resolvedFeeCollection ?? wo.deliveryFeeCollection,
+        paymentMode: resolvedPaymentMode ?? wo.paymentMode,
+        refundedFee,
+        pendingFeeRefundRequested,
+        clientRequestId: input.clientRequestId ?? null,
+      },
+      actorUserId: actor.userId,
+      branchId: Number(wo.branchId),
+      seq: input.clientRequestId || `reclassify-v${Number(wo.version)}`,
+    });
 
     return { workOrderId: Number(wo.id), hasDelivery: !!input.hasDelivery, refundedFee, pendingFeeRefundRequested };
   });

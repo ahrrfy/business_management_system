@@ -105,6 +105,11 @@ import {
   requestWorkOrderControl,
   withdrawWorkOrderControlRequest,
 } from "../services/workOrder/controlRequests";
+import {
+  addWorkOrderDeposit,
+  refundWorkOrderDepositPartial,
+} from "../services/workOrder/depositAdjust";
+import { addWorkOrderExtraCharge } from "../services/workOrder/extraCharges";
 import { currentOnlineOrderStatus } from "../services/storeAdmin/onlineOrderTracking";
 const workOrderCreatorUser = alias(users, "workOrderCreatorUser");
 const materialsEditorUser = alias(users, "materialsEditorUser"); // محرّر البنود الأخير (0199)
@@ -201,16 +206,27 @@ const workOrderRefundSourcePlan = z.object({
   refundMethod: z.enum(["CASH", "CARD", "CHECK", "TRANSFER", "WALLET"]),
   counterRole: z.enum(["OTHER_LIABILITY", "AR"]),
 });
-const workOrderReversePayload = z.object({
-  expectedVersion: z.number().int().positive(),
-  reopen: z.boolean(),
-  refundShiftId: z.number().int().positive().nullish(),
-  refundSources: z.array(workOrderRefundSourcePlan).max(200),
-});
 const workOrderCommercialPayload = z.object({
   title: z.string().trim().min(1).max(255).optional(),
   customizationText: z.string().max(5000).nullish(),
   salePrice: positiveMoneyString.optional(),
+  laborCost: nonNegMoneyString.optional(),
+  quantity: z.number().int().positive().optional(),
+  baseVariantId: z.number().int().positive().nullish(),
+  baseProductUnitId: z.number().int().positive().nullish(),
+  oldBaseDisposition: z
+    .object({
+      returnBase: z.number().min(0),
+      wasteBase: z.number().min(0),
+    })
+    .nullish(),
+  refundExcessDeposit: z
+    .object({
+      refundRail: z.enum(REFUND_RAILS),
+      refundShiftId: z.number().int().positive().nullish(),
+      refundReference: z.string().trim().max(100).nullish(),
+    })
+    .nullish(),
   dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(),
   priority: z.enum(["LOW", "NORMAL", "URGENT"]).nullish(),
   customerId: z.number().int().positive().nullish(),
@@ -218,6 +234,29 @@ const workOrderCommercialPayload = z.object({
   contactPhone: z.string().trim().max(32).nullish(),
   receptionChannel: z.enum(["WALK_IN", "WHATSAPP", "INSTAGRAM", "TIKTOK", "PHONE", "OTHER"]).nullish(),
   channelHandle: z.string().max(120).nullish(),
+});
+const workOrderReopenStatusPayload = z.object({
+  targetStatus: z.enum(["RECEIVED", "IN_PROGRESS"]),
+  confirmAllMaterialsReturnedUsable: z.boolean().nullish(),
+  materials: z
+    .array(
+      z.object({
+        workOrderMaterialId: z.number().int().positive(),
+        returnBase: z.number().min(0),
+        wasteBase: z.number().min(0),
+      }),
+    )
+    .max(200)
+    .nullish(),
+});
+const workOrderReversePayload = z.object({
+  expectedVersion: z.number().int().positive(),
+  reopen: z.boolean(),
+  preserveDepositAsLiability: z.boolean().optional(),
+  reopenTargetStatus: z.enum(["READY", "IN_PROGRESS", "RECEIVED"]).optional(),
+  postReopenEdit: workOrderCommercialPayload.nullish(),
+  refundShiftId: z.number().int().positive().nullish(),
+  refundSources: z.array(workOrderRefundSourcePlan).max(200),
 });
 const receptionWorkOrderSchema = z.object({
   baseVariantId: z.number().int().positive().nullish(),
@@ -587,8 +626,10 @@ function assertWorkOrderRecordOwnerScope(
   if (ctx.scopedOwnerId == null) return;
   const isCreator = wo.createdBy != null && Number(wo.createdBy) === ctx.scopedOwnerId;
   const isAssignee = wo.assignedTo != null && Number(wo.assignedTo) === ctx.scopedOwnerId;
+  const explicitOwnScope =
+    hasOperationPolicy(ctx.user) && operationRecordScope(ctx.user, scopePath) === "OWN";
   const canInspectUnassignedQueue =
-    wo.assignedTo == null && !hasOperationPolicy(ctx.user) && workOrdersFullAccess(ctx.user, scopePath);
+    wo.assignedTo == null && !explicitOwnScope && workOrdersFullAccess(ctx.user, scopePath);
   if (!isCreator && !isAssignee && !canInspectUnassignedQueue) {
     throw new TRPCError({
       code: "FORBIDDEN",
@@ -670,6 +711,14 @@ export const workOrderRouter = router({
         baseVersion: z.number().int().positive(),
         reason: workOrderControlReason,
         payload: workOrderReversePayload,
+      }),
+      z.object({
+        requestType: z.literal("REOPEN_STATUS"),
+        requestKey: z.string().trim().min(1).max(120),
+        workOrderId: z.number().int().positive(),
+        baseVersion: z.number().int().positive(),
+        reason: workOrderControlReason,
+        payload: workOrderReopenStatusPayload,
       }),
     ]))
     .mutation(({ input, ctx }) => requestWorkOrderControl(input, {
@@ -2328,11 +2377,15 @@ export const workOrderRouter = router({
     .input(
       z.object({
         workOrderId: z.number().int().positive(),
+        expectedVersion: z.number().int().positive().optional(),
+        clientRequestId: z.string().trim().min(1).max(120).optional(),
         hasDelivery: z.boolean(),
         deliveryAddress: z.string().nullish(),
         deliveryPhone: z.string().max(20).nullish(),
         deliveryRegionId: z.number().int().positive().nullish(),
         deliveryCost: nonNegMoneyString.nullish(),
+        deliveryFeeCollection: z.enum(["COURIER", "COUNTER", "SHOP"]).nullish(),
+        paymentMode: z.enum(["PREPAID", "COD", "CREDIT"]).nullish(),
         refundShiftId: z.number().int().positive().nullish(),
         confirmFeeRefund: z.boolean().optional(),
         managerApproval: managerApprovalSchema.optional(),
@@ -2358,7 +2411,12 @@ export const workOrderRouter = router({
         }
       }
       const res = await updateWorkOrderDeliveryMethod(
-        { ...rest, approvedByManagerId },
+        {
+          ...rest,
+          deliveryFeeCollection: rest.deliveryFeeCollection ?? undefined,
+          paymentMode: rest.paymentMode ?? undefined,
+          approvedByManagerId,
+        },
         { userId: ctx.user.id, branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : 0, role: ctx.user.role, isOwner: ctx.user.isOwner },
       );
       await logAudit(ctx, {
@@ -2439,6 +2497,23 @@ export const workOrderRouter = router({
         title: z.string().trim().min(1).max(255).optional(),
         customizationText: z.string().max(5000).nullish(),
         salePrice: positiveMoneyString.optional(),
+        laborCost: nonNegMoneyString.optional(),
+        quantity: z.number().int().positive().optional(),
+        baseVariantId: z.number().int().positive().nullish(),
+        baseProductUnitId: z.number().int().positive().nullish(),
+        oldBaseDisposition: z
+          .object({
+            returnBase: z.number().min(0),
+            wasteBase: z.number().min(0),
+          })
+          .nullish(),
+        refundExcessDeposit: z
+          .object({
+            refundRail: z.enum(REFUND_RAILS),
+            refundShiftId: z.number().int().positive().nullish(),
+            refundReference: z.string().trim().max(100).nullish(),
+          })
+          .nullish(),
         dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(),
         priority: z.enum(["LOW", "NORMAL", "URGENT"]).nullish(),
         customerId: z.number().int().positive().nullish(),
@@ -2452,17 +2527,91 @@ export const workOrderRouter = router({
       const { workOrderId, ...fields } = input;
       const res = await updateWorkOrder(
         { workOrderId, ...fields },
-        { userId: ctx.user.id, branchId: ctx.user.branchId ?? 1, role: ctx.user.role }
+        {
+          userId: ctx.user.id,
+          branchId: ctx.user.branchId ?? 1,
+          role: ctx.user.role,
+          isOwner: Boolean(ctx.user.isOwner),
+        },
       );
-      await logAudit(ctx, {
-        action: "workOrder.update",
-        entityType: "workOrder",
-        entityId: workOrderId,
-        oldValue: res.before,
-        newValue: res.patch,
-      });
-      return { ok: true, workOrderId };
+      return {
+        ok: true,
+        workOrderId,
+        version: res.version,
+        excessDepositRefunded: res.excessDepositRefunded,
+      };
     }),
+
+  addDeposit: workordersCashierProcedure
+    .input(
+      z.object({
+        workOrderId: z.number().int().positive(),
+        expectedVersion: z.number().int().positive(),
+        shiftId: z.number().int().positive().nullish(),
+        payments: z
+          .array(
+            z.object({
+              method: z.enum(["CASH", "CARD"]),
+              amount: positiveMoneyString,
+              reference: z.string().trim().max(100).nullish(),
+              externalPaymentAttemptId: z.number().int().positive().nullish(),
+              externalPaymentDeviceId: z.string().trim().min(1).max(64).nullish(),
+            }),
+          )
+          .min(1)
+          .max(4),
+        reason: z.string().trim().max(500).nullish(),
+        clientRequestId: z.string().trim().min(1).max(120),
+      }),
+    )
+    .mutation(({ input, ctx }) =>
+      addWorkOrderDeposit(input, {
+        userId: ctx.user.id,
+        branchId: ctx.user.branchId ?? 1,
+        role: ctx.user.role,
+        isOwner: Boolean(ctx.user.isOwner),
+      }),
+    ),
+
+  refundDepositPartial: workordersCashierProcedure
+    .input(
+      z.object({
+        workOrderId: z.number().int().positive(),
+        expectedVersion: z.number().int().positive(),
+        amount: positiveMoneyString,
+        refundRail: z.enum(REFUND_RAILS),
+        refundShiftId: z.number().int().positive().nullish(),
+        refundReference: z.string().trim().max(100).nullish(),
+        reason: workOrderControlReason,
+        clientRequestId: z.string().trim().min(1).max(120),
+      }),
+    )
+    .mutation(({ input, ctx }) =>
+      refundWorkOrderDepositPartial(input, {
+        userId: ctx.user.id,
+        branchId: ctx.user.branchId ?? 1,
+        role: ctx.user.role,
+        isOwner: Boolean(ctx.user.isOwner),
+      }),
+    ),
+
+  addExtraCharge: workordersCashierProcedure
+    .input(
+      z.object({
+        workOrderId: z.number().int().positive(),
+        description: z.string().trim().min(2).max(250),
+        amount: positiveMoneyString,
+        clientRequestId: z.string().trim().min(1).max(120),
+      }),
+    )
+    .mutation(({ input, ctx }) =>
+      addWorkOrderExtraCharge(input, {
+        userId: ctx.user.id,
+        branchId: ctx.user.branchId ?? 1,
+        role: ctx.user.role,
+        isOwner: Boolean(ctx.user.isOwner),
+      }),
+    ),
 
   /**
    * السحب الذاتي للفني (محطة التنفيذ): يُسنِد الأمر الوارد لنفسه ليظهر في «أوامري».
@@ -2641,7 +2790,6 @@ export const workOrderRouter = router({
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
           const res = await deliverWorkOrder(deliverPayload, { userId: ctx.user.id, branchId: ctx.user.branchId ?? 1, role: ctx.user.role });
-          await logAudit(ctx, { action: "workOrder.deliver", entityType: "workOrder", entityId: input.workOrderId });
           if (input.addToCustomerDebt) {
             await logAudit(ctx, {
               action: "workOrder.deliver.debtApproved",

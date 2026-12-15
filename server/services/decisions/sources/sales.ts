@@ -430,7 +430,11 @@ export const workOrderControlSource: DecisionSource = {
     const [customers, branches] = await Promise.all([customerNames(db, ids(woRows.map((w) => w.customerId))), branchNames(db, ids(rows.map((r) => r.branchId)))]);
     return rows
       .filter((r) => {
-        const guardsDocument = r.requestType === "CANCEL" || r.requestType === "MATERIAL_ADJUST" || r.requestType === "REVERSE_DELIVERY";
+        const guardsDocument =
+          r.requestType === "CANCEL" ||
+          r.requestType === "MATERIAL_ADJUST" ||
+          r.requestType === "REVERSE_DELIVERY" ||
+          r.requestType === "REOPEN_STATUS";
         return !sodHidden({ blocked: [r.requestedBy, ...(guardsDocument ? [r.createdBy, r.assignedTo] : [])], actor, trigger: "ERASE_EFFECT" });
       })
       .map((r) => {

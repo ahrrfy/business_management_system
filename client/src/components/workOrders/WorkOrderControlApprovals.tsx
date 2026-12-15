@@ -30,6 +30,7 @@ export type WorkOrderControlDecision = { id: number; mode: "APPROVE" | "REJECT" 
 const CONTROL_TYPE_LABEL: Record<string, string> = {
   COMMERCIAL_EDIT: "تعديل بيانات تجارية",
   MATERIAL_ADJUST: "تعديل مواد الأمر",
+  REOPEN_STATUS: "تراجع مرحلة أمر الشغل",
   CANCEL: "إلغاء أمر الشغل",
   REVERSE_DELIVERY: "عكس تسليم أمر الشغل",
 };
@@ -58,6 +59,7 @@ export async function invalidateWorkOrderControlCaches(utils: {
     get: Invalidatable;
     controlPreflight: Invalidatable;
     timeline: Invalidatable;
+    eventTimeline?: Invalidatable;
   };
 }): Promise<void> {
   await Promise.all([
@@ -68,6 +70,7 @@ export async function invalidateWorkOrderControlCaches(utils: {
     utils.workOrders.get.invalidate(),
     utils.workOrders.controlPreflight.invalidate(),
     utils.workOrders.timeline.invalidate(),
+    utils.workOrders.eventTimeline?.invalidate(),
   ]);
 }
 
