@@ -8,6 +8,27 @@ import { toast } from "sonner";
 import { TRPCClientError } from "@trpc/client";
 import { playAudioFeedback } from "@/lib/audioFeedback";
 
+const notifiedErrors = new WeakSet<object>();
+
+/** يوسم كائن الخطأ كـ«عُرض للمستخدم بالفعل» لمنع تكرار التنبيه من MutationCache العام (H4). */
+export function markErrorNotified(error: unknown): void {
+  if (error && typeof error === "object") {
+    notifiedErrors.add(error);
+  }
+}
+
+export function wasErrorNotified(error: unknown): boolean {
+  return Boolean(error && typeof error === "object" && notifiedErrors.has(error));
+}
+
+/** رسالة موحّدة عند نجاح حفظ العملية في الخادم وتعذّر الطباعة فقط (H6). */
+export function notifyPrintFailure(_error?: unknown): void {
+  notify.warn(
+    "حُفظت العملية بنجاح ولكن تعذّرت الطباعة",
+    "يمكنك إعادة الطباعة من السجل أو التحقق من اتصال الطابعة.",
+  );
+}
+
 /** يستخرج رسالة عربية مفهومة من أي خطأ (tRPC / Error / نص). */
 export function errMsg(e: unknown): string {
   if (typeof e === "string") return e;
@@ -44,6 +65,7 @@ export const notify = {
   },
   /** خطأ — مدّة أطول (٦ث) ويقبل أي شكل خطأ. */
   err(error: unknown, description?: string) {
+    markErrorNotified(error);
     playAudioFeedback("error");
     return toast.error(errMsg(error), { description, duration: 6000 });
   },
@@ -53,6 +75,7 @@ export const notify = {
    * notify-err-big في index.css يُكبّر العنوان والوصف والأيقونة معاً.
    */
   errBig(error: unknown, description?: string) {
+    markErrorNotified(error);
     playAudioFeedback("error");
     return toast.error(errMsg(error), {
       description,
@@ -83,7 +106,10 @@ export const notify = {
     return toast.promise(promise, {
       loading: msgs.loading,
       success: msgs.success,
-      error: (e) => (typeof msgs.error === "function" ? msgs.error(e) : msgs.error ?? errMsg(e)),
+      error: (e) => {
+        markErrorNotified(e);
+        return typeof msgs.error === "function" ? msgs.error(e) : msgs.error ?? errMsg(e);
+      },
     });
   },
 };

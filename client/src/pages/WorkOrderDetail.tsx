@@ -27,7 +27,7 @@ import { cn } from "@/lib/utils";
 import { variantDescriptor, variantDisplayName } from "@shared/variantDisplay";
 import { trpc, type RouterInputs } from "@/lib/trpc";
 import { computeWorkOrderRemainingDue, effectiveWoDeposit, effectiveWoTotal, printWoFromCard, printWoThermalFromCard } from "@/components/workOrders/workOrderTypes";
-import { notify } from "@/lib/notify";
+import { notify, notifyPrintFailure } from "@/lib/notify";
 import { openWhatsApp, buildWorkOrderStatusMessage } from "@/lib/whatsapp";
 import { Printer, MessageCircle, Truck, CheckCircle2, Clock } from "lucide-react";
 import { WorkOrderBlockedBanner, WorkOrderDeliveryPaymentCard, type WoPaymentMethod } from "@/components/workOrders/WorkOrderDeliveryPaymentCard";
@@ -228,7 +228,7 @@ export default function WorkOrderDetail() {
     onSuccess: async (r) => {
       const win = deliverWinRef.current; deliverWinRef.current = null; const paidBefore = D(wo.data ? (effectiveWoDeposit(wo.data) ?? 0) : 0); const paidNow = payAmount && D(payAmount).gt(0) ? D(payAmount) : D(0); const remAfter = D(wo.data ? effectiveWoTotal(wo.data) : 0).minus(paidBefore).minus(paidNow);
       setDone(`تم التسليم. فاتورة ${r.invoiceNumber} (${r.status}).`);
-      void printInvoicePaymentReceipt({ invoiceNumber: r.invoiceNumber, customerName: wo.data?.customerName, customerPhone: wo.data?.customerPhone, invoiceTotal: wo.data?.salePrice, paidBefore: paidBefore.toFixed(2), amountPaid: paidNow.toFixed(2), remainingAfter: (remAfter.gt(0) ? remAfter : D(0)).toFixed(2), paymentMethod: paidNow.gt(0) ? payMethod : null, reference: paidNow.gt(0) && payMethod !== "CASH" ? (payReference.trim() || null) : null, cashierName: me.data?.name }, win ? { into: win } : undefined).catch(() => { try { win?.close(); } catch { /* noop */ } });
+      void printInvoicePaymentReceipt({ invoiceNumber: r.invoiceNumber, customerName: wo.data?.customerName, customerPhone: wo.data?.customerPhone, invoiceTotal: wo.data?.salePrice, paidBefore: paidBefore.toFixed(2), amountPaid: paidNow.toFixed(2), remainingAfter: (remAfter.gt(0) ? remAfter : D(0)).toFixed(2), paymentMethod: paidNow.gt(0) ? payMethod : null, reference: paidNow.gt(0) && payMethod !== "CASH" ? (payReference.trim() || null) : null, cashierName: me.data?.name }, win ? { into: win } : undefined).catch((err) => { try { win?.close(); } catch { /* noop */ } notifyPrintFailure(err); });
       setPartialDispatchMessage(""); deliverRequestIdRef.current = null; setAwaitingOwnerRefund(false); setError("");
       await refresh();
     },
@@ -282,7 +282,7 @@ export default function WorkOrderDetail() {
     onSuccess: async (r) => {
       const win = setDeliveryWinRef.current; setDeliveryWinRef.current = null;
       notify.ok("حُدِّثت طريقة التسليم", Number(r.refundedFee) > 0 ? `رُدّت أمانة الأجرة ${fmtAr(r.refundedFee)} د.ع نقداً للزبون` : undefined);
-      if (D(r.refundedFee ?? 0).gt(0)) void printDeliveryFeeRefundReceipt({ sourceRef: wo.data?.orderNumber ?? `#${workOrderId}`, customerName: wo.data?.customerName, customerPhone: wo.data?.customerPhone, amount: r.refundedFee, paymentMethod: "CASH", cashierName: me.data?.name, reason: "تحويل أمر الشغل إلى استلام مباشر" }, win ? { into: win } : undefined).catch(() => { try { win?.close(); } catch { /* noop */ } });
+      if (D(r.refundedFee ?? 0).gt(0)) void printDeliveryFeeRefundReceipt({ sourceRef: wo.data?.orderNumber ?? `#${workOrderId}`, customerName: wo.data?.customerName, customerPhone: wo.data?.customerPhone, amount: r.refundedFee, paymentMethod: "CASH", cashierName: me.data?.name, reason: "تحويل أمر الشغل إلى استلام مباشر" }, win ? { into: win } : undefined).catch((err) => { try { win?.close(); } catch { /* noop */ } notifyPrintFailure(err); });
       else { try { win?.close(); } catch { /* noop */ } }
       setReclassifyOpen(false);
       await refresh();
@@ -293,7 +293,7 @@ export default function WorkOrderDetail() {
     onSuccess: async (result, vars) => {
       const win = cancelWinRef.current; cancelWinRef.current = null;
       const notice = cancellationRefundNotice(result.pendingRefundReceiptIds, result.replayed);
-      void printOrderCancellationReceipt({ documentNumber: wo.data?.orderNumber ?? `#${workOrderId}`, orderKind: "WORK_ORDER", customerName: wo.data?.customerName, customerPhone: wo.data?.customerPhone, originalTotal: wo.data?.salePrice, refundedAmount: result.refundedAmount ?? "0", pendingRefundAmount: result.pendingRefundAmount ?? "0", pendingRefundRef: notice.awaitingOwner && result.pendingRefundReceiptIds?.length ? `#${result.pendingRefundReceiptIds.join(", #")}` : null, refundMethod: result.refundMethod ?? vars.refundRail ?? "CASH", reason: vars.reason, cashierName: me.data?.name }, win ? { into: win } : undefined).catch(() => { try { win?.close(); } catch { /* noop */ } });
+      void printOrderCancellationReceipt({ documentNumber: wo.data?.orderNumber ?? `#${workOrderId}`, orderKind: "WORK_ORDER", customerName: wo.data?.customerName, customerPhone: wo.data?.customerPhone, originalTotal: wo.data?.salePrice, refundedAmount: result.refundedAmount ?? "0", pendingRefundAmount: result.pendingRefundAmount ?? "0", pendingRefundRef: notice.awaitingOwner && result.pendingRefundReceiptIds?.length ? `#${result.pendingRefundReceiptIds.join(", #")}` : null, refundMethod: result.refundMethod ?? vars.refundRail ?? "CASH", reason: vars.reason, cashierName: me.data?.name }, win ? { into: win } : undefined).catch((err) => { try { win?.close(); } catch { /* noop */ } notifyPrintFailure(err); });
       setDone(`${notice.title} — ${notice.description}`); setAwaitingOwnerRefund(notice.awaitingOwner);
       setCancelOutcomeUncertain(false); setError(""); forgetCancelAttempt();
       await refresh();

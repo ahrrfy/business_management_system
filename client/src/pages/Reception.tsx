@@ -46,7 +46,7 @@ import { offlineSearchCatalog, useOfflineCatalogSync } from "@/lib/offline/catal
 import { OfflineSyncChip } from "@/components/offline/OfflineSyncChip";
 import { confirm } from "@/lib/confirm";
 import { D, fmt, round2 } from "@/lib/money";
-import { notify } from "@/lib/notify";
+import { notify, notifyPrintFailure } from "@/lib/notify";
 import { buildDraftPayload } from "@/components/reception/draftPayloadBuilder";
 import { DigitalCardsPickerDialog } from "@/components/pos/DigitalCardsPickerDialog";
 import { DigitalFulfillmentDialog } from "@/components/pos/DigitalFulfillmentDialog";
@@ -1001,7 +1001,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
       if (builtDeparture && !opts.skipPrint) {
         const autoSummary: LastSaleSummary = { invoiceNumbers: [result.regularSale?.invoiceNumber, result.printSale?.invoiceNumber].filter(Boolean) as string[], workOrderNumbers: result.workOrders.map((o) => o.orderNumber).filter(Boolean), totalStr: round2(effectiveGrandD).toFixed(2), changeStr: printedChange, creditStr: printedCredit, paymentMode: checkoutPaymentMode, receipts: receiptsToPrint, workOrders: workOrdersToPrint, printFailures: 0 };
         const renderAutoLabel = async () => { const lblRes = await triggerReceptionShippingLabel(autoSummary, builtDeparture, receiptPhone, { into: receptionLabelWin, isReprint: false }); return lblRes.ok ? { ok: true as const, via: "browser" as const } : { ok: false as const, via: "browser" as const, reason: "popup-blocked" as const }; };
-        if (!workOrdersToPrint.length && invoiceId) void printAuthorizedDocument(invoiceId, "SHIPPING_LABEL", false, renderAutoLabel).catch(() => {});
+        if (!workOrdersToPrint.length && invoiceId) void printAuthorizedDocument(invoiceId, "SHIPPING_LABEL", false, renderAutoLabel).catch(notifyPrintFailure);
         else void renderAutoLabel().catch(() => {});
       } else { if (builtDeparture && opts.skipPrint && invoiceId) deferFirstPrint(invoiceId, "SHIPPING_LABEL"); try { receptionLabelWin?.close(); } catch { /* noop */ } }
     } catch (e: unknown) {

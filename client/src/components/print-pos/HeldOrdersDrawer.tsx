@@ -22,7 +22,7 @@ import { useRealtimeEvent, broadcastRealtimeEvent } from "@/lib/realtime";
 import { REALTIME_EVENT_TYPES, type HeldOrderUpdatedPayload } from "@shared/realtimeEvents";
 import { fmt, formatQuantity, round2, D } from "@/lib/money";
 import { fmtDate, fmtDateTime, fmtTime } from "@/lib/date";
-import { notify } from "@/lib/notify";
+import { notify, notifyPrintFailure } from "@/lib/notify";
 import { confirm } from "@/lib/confirm";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -163,7 +163,7 @@ export function HeldOrdersDrawer({
           refundMethod: Number(res.refundAmount) > 0 ? vars.refundPaymentMethod : null,
           reason: vars.reason,
           cashierName: cashierName ?? me.data?.name ?? null,
-        }).catch(() => {}).finally(() => releaseReservedPrintWindow());
+        }).catch(notifyPrintFailure).finally(() => releaseReservedPrintWindow());
       } else {
         releaseReservedPrintWindow();
       }

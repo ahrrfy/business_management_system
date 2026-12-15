@@ -519,6 +519,8 @@ export default function TreasuryTransfers() {
             data={rows}
             columns={cols}
             loading={list.isLoading}
+            error={list.error}
+            onRetry={() => void list.refetch()}
             emptyText={
               tab === "incoming"
                 ? "لا تحويلات واردة."

@@ -999,6 +999,7 @@ async function startServer() {
   // الإرسال (واتساب/دفع) والمعالجة. أمّا جسر الحضور فله عملية PM2 مستقلة، لذا تُشغَّل هذه
   // في العامل رقم 0 فقط (أو العملية الوحيدة في fork) — راجع lib/clusterRole.ts. تُرفَع مقابض
   // الإيقاف للنطاق الخارجيّ ليستدعيها الإغلاق الرشيق بأمان أياً كان العامل.
+  let stopMorningPushCron: (() => void) | null = null;
   let stopAppNotificationOutboxWorker: (() => Promise<void>) | null = null;
   let stopWebPushOutboxWorker: (() => void) | null = null;
   let stopStorefrontPushCampaignWorker: (() => Promise<void>) | null = null;
@@ -1017,9 +1018,9 @@ async function startServer() {
       .catch((err) => logger.warn({ err }, "restore.stale_artifacts.sweep_failed"));
     // جدولة إشعار «برنامج اليوم» الصباحي (Web Push) — تُفعَّل فقط حين VAPID keys مُهيّأة في .env.
     // غيابها ⇒ الخدمة تُسجّل «disabled» وتصمت، لا انهيار (تعمل جميع بقية المسارات).
-    const { startMorningPushCron } =
-      await import("./services/morningPushScheduler");
-    startMorningPushCron();
+    const morningPush = await import("./services/morningPushScheduler");
+    morningPush.startMorningPushCron();
+    stopMorningPushCron = morningPush.stopMorningPushCron;
 
     // نوايا إشعارات المجال (المهام وغيرها): عامل عام مستقل؛ لا يعتمد تعافيها على عامل الاستوديو.
     const appNotifications = await import("./services/appNotificationOutboxWorker");
@@ -1077,35 +1078,57 @@ async function startServer() {
       const { withTx } = await import("./services/tx");
       const { runBackgroundJob } = await import("./lib/backgroundJobRunner");
       const cron = (await import("node-cron")).default;
-      void runBackgroundJob("reception_draft_sweep", sweepExpiredDrafts).catch(() => {
-        /* الكنّاس لا يُسقط الإقلاع */
-      });
-      void runBackgroundJob(
-        "storefront_customizer_orphan_purge",
-        () => purgeExpiredUnattachedCustomizationAssets(),
-      ).catch(() => {
-        /* الكنّاس لا يُسقط الإقلاع */
-      });
-      cron.schedule("15 1 * * *", () => {
-        void runBackgroundJob("reception_draft_sweep", sweepExpiredDrafts).catch(() => {
-          /* دورة قادمة */
-        });
-      });
-      cron.schedule("20 * * * *", () => {
-        void runBackgroundJob(
-          "storefront_customizer_orphan_purge",
-          () => purgeExpiredUnattachedCustomizationAssets(),
-        ).catch(() => {
-          /* دورة قادمة */
-        });
-      });
-      cron.schedule("*/5 * * * *", () => {
-        void runBackgroundJob("digital_card_intent_expiry", () =>
-          withTx((tx) => expireStaleIntents(tx)),
-        ).catch(() => {
-          /* دورة قادمة */
-        });
-      });
+      const inFlightInlineCrons = new Set<string>();
+      const guardInlineJob = (jobName: string, run: () => Promise<unknown>) => {
+        if (inFlightInlineCrons.has(jobName)) {
+          logger.warn({ jobName }, "cron.inline.overlap_skipped");
+          return;
+        }
+        inFlightInlineCrons.add(jobName);
+        void run()
+          .catch((err) => {
+            logger.warn({ err, jobName }, "cron.inline.failed");
+          })
+          .finally(() => {
+            inFlightInlineCrons.delete(jobName);
+          });
+      };
+      guardInlineJob("reception_draft_sweep", () =>
+        runBackgroundJob("reception_draft_sweep", sweepExpiredDrafts),
+      );
+      guardInlineJob("storefront_customizer_orphan_purge", () =>
+        runBackgroundJob("storefront_customizer_orphan_purge", () =>
+          purgeExpiredUnattachedCustomizationAssets(),
+        ),
+      );
+      cron.schedule(
+        "15 1 * * *",
+        () =>
+          guardInlineJob("reception_draft_sweep", () =>
+            runBackgroundJob("reception_draft_sweep", sweepExpiredDrafts),
+          ),
+        { timezone: "UTC" },
+      );
+      cron.schedule(
+        "20 * * * *",
+        () =>
+          guardInlineJob("storefront_customizer_orphan_purge", () =>
+            runBackgroundJob("storefront_customizer_orphan_purge", () =>
+              purgeExpiredUnattachedCustomizationAssets(),
+            ),
+          ),
+        { timezone: "UTC" },
+      );
+      cron.schedule(
+        "*/5 * * * *",
+        () =>
+          guardInlineJob("digital_card_intent_expiry", () =>
+            runBackgroundJob("digital_card_intent_expiry", () =>
+              withTx((tx) => expireStaleIntents(tx)),
+            ),
+          ),
+        { timezone: "UTC" },
+      );
     }
 
     // كنّاس الحجوزات المنتهية (١٢/٨) — كلّ ٥ دقائق UTC. الفحص الكسول في list/get لا يكفي:
@@ -1181,6 +1204,7 @@ async function startServer() {
     try {
       const cron = (await import("node-cron")).default;
       for (const task of Array.from(cron.getTasks().values())) await task.stop();
+      stopMorningPushCron?.();
       const appNotificationsStopped = stopAppNotificationOutboxWorker?.();
       stopWebPushOutboxWorker?.();
       const campaignsStopped = stopStorefrontPushCampaignWorker?.();

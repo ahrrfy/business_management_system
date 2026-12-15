@@ -582,6 +582,17 @@ export default function WhatsappHubReport() {
         </div>
       }
     >
+      {((tab === "response" && taskResponseQ.data?.truncated) ||
+        (tab === "agents" && agentVolumeQ.data?.truncated) ||
+        (tab === "csat" && csatQ.data?.truncated) ||
+        (tab === "campaigns" && campaignQ.data?.truncated)) && (
+        <div
+          role="status"
+          className="mb-3 rounded-xl border border-[var(--sem-warn)]/40 bg-[var(--sem-warn)]/10 px-3.5 py-2.5 text-xs font-semibold text-foreground"
+        >
+          تنبيه اقتطاع: تجاوزت السجلات في هذه الفترة حدّ الفحص الأقصى للتقرير؛ ضيّق نطاق التاريخ أو الفرع للحصول على قراءة غير مقتطعة.
+        </div>
+      )}
       <Tabs value={tab} onValueChange={(v) => setTab(v as TabKey)} className="w-full">
         <TabsList>
           <TabsTrigger value="response">الاستجابة والحل</TabsTrigger>

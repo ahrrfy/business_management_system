@@ -24,6 +24,7 @@ import { getEmployeeUsage, isFkBlocked, usageBlockMessage } from "./entityUsage"
 import { listEmployeeDeviceLinks } from "./hrDeviceService";
 import { WAGE_FIELD_LABELS, wageProfileDiff, wageProfileOf } from "./hr/wageProfile";
 import { appErrorMessage } from "@shared/errors";
+import { logger } from "../logger";
 import { getEmployeeClearance } from "./hr/offboarding";
 import {
   assertNotSelfBeneficiary,
@@ -179,10 +180,16 @@ export async function getEmployee(id: number, scope: CompanyBranchScope = COMPAN
         ),
       )
       .limit(1)
-      .catch(() => []);
+      .catch((err) => {
+        logger.warn({ err, employeeId: id }, "employee.get.due_transfer_check_failed");
+        return [];
+      });
     if (hasDueTransfer) {
       const { applyDueEmployeeTransfersTx } = await import("./employeeTransferService");
-      await withTx((t) => applyDueEmployeeTransfersTx(t, todayYmd, id)).catch(() => 0);
+      await withTx((t) => applyDueEmployeeTransfersTx(t, todayYmd, id)).catch((err) => {
+        logger.warn({ err, employeeId: id }, "employee.get.due_transfer_apply_failed");
+        return 0;
+      });
     }
   }
   const [e] = await db
