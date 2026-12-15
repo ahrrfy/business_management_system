@@ -52,9 +52,13 @@ export default function OperationsGuide() {
     }
   }, [accessibleItems, selectedId]);
 
+  const selectedAccessible = Boolean(
+    selectedId && accessibleItems.some((item) => item.id === selectedId),
+  );
+
   const detailQuery = trpc.operationsGuide.get.useQuery(
     { guideId: selectedId! },
-    { enabled: Boolean(selectedId) },
+    { enabled: selectedAccessible },
   );
 
   const teamReportQuery = trpc.operationsGuide.acknowledgmentReport.useQuery(undefined, {
@@ -266,7 +270,23 @@ export default function OperationsGuide() {
 
           {/* Interactive Main Workspace */}
           <div className="lg:col-span-9 space-y-5">
-            {detailQuery.isLoading || !guide ? (
+            {detailQuery.isError ? (
+              <Card className="border-destructive/40">
+                <CardContent className="py-10 text-center space-y-3">
+                  <p className="text-sm text-destructive">
+                    {detailQuery.error?.message || "تعذر تحميل محتوى هذا الدليل حالياً."}
+                  </p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => detailQuery.refetch()}
+                  >
+                    إعادة المحاولة
+                  </Button>
+                </CardContent>
+              </Card>
+            ) : detailQuery.isLoading || !guide ? (
               <Card>
                 <CardContent className="py-12 text-center text-sm text-muted-foreground">
                   جاري فتح الدليل التفاعلي والمخططات...

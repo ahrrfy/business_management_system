@@ -1,5 +1,7 @@
-import { and, desc, eq } from "drizzle-orm";
+import { TRPCError } from "@trpc/server";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { auditLogs, branches, users } from "../../drizzle/schema";
+import { appErrorMessage } from "../../shared/errors";
 import {
   OPERATIONS_GUIDE_VERSION,
   type GuideId,
@@ -43,17 +45,19 @@ function parseAckPayload(raw: unknown, createdAt: Date | string): ParsedGuideAck
   return { guideId, version, practiceScore: score, acknowledgedAt: ts };
 }
 
+/**
+ * Selects the latest audit row per (userId, entityId) inside SQL before loading payloads,
+ * so repeated acknowledgments never evict earlier guides from a row cap.
+ */
 export async function fetchUserGuideAcknowledgments(
   userId: number,
 ): Promise<Map<GuideId, ParsedGuideAck>> {
   const map = new Map<GuideId, ParsedGuideAck>();
   const db = await getDb();
   if (!db) return map;
-  const rows = await db
-    .select({
-      newValue: auditLogs.newValue,
-      createdAt: auditLogs.createdAt,
-    })
+
+  const latestIds = await db
+    .select({ maxId: sql<number>`MAX(${auditLogs.id})` })
     .from(auditLogs)
     .where(
       and(
@@ -62,8 +66,21 @@ export async function fetchUserGuideAcknowledgments(
         eq(auditLogs.entityType, GUIDE_ACK_ENTITY_TYPE),
       ),
     )
-    .orderBy(desc(auditLogs.createdAt))
-    .limit(100);
+    .groupBy(auditLogs.entityId);
+
+  const ids = latestIds
+    .map((r) => Number(r.maxId))
+    .filter((id) => Number.isFinite(id) && id > 0);
+  if (ids.length === 0) return map;
+
+  const rows = await db
+    .select({
+      newValue: auditLogs.newValue,
+      createdAt: auditLogs.createdAt,
+    })
+    .from(auditLogs)
+    .where(inArray(auditLogs.id, ids))
+    .orderBy(desc(auditLogs.id));
 
   for (const row of rows) {
     const parsed = parseAckPayload(row.newValue, row.createdAt);
@@ -78,10 +95,21 @@ export async function fetchTeamGuideAcknowledgments(
   viewer: GuideAccessUser,
   allowCrossBranch: boolean,
 ): Promise<TeamAcknowledgmentRow[]> {
+  const userBranchId = viewer.branchId ?? null;
+  if (!allowCrossBranch && userBranchId == null) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذر عرض سجل إقرارات الكادر",
+        why: "حسابك غير مرتبط بفرع محدد ولا يملك صلاحية العرض العابر للفروع",
+        doThis: "راجع مدير النظام لربط حسابك بالفرع المختص قبل فتح لوحة الإقرارات",
+      }),
+    });
+  }
+
   const db = await getDb();
   if (!db) return [];
 
-  const userBranchId = viewer.branchId ?? null;
   const whereClause =
     !allowCrossBranch && userBranchId != null
       ? and(
@@ -93,6 +121,21 @@ export async function fetchTeamGuideAcknowledgments(
           eq(auditLogs.action, GUIDE_ACK_ACTION),
           eq(auditLogs.entityType, GUIDE_ACK_ENTITY_TYPE),
         );
+
+  // Deduplicate per (userId, entityId) in SQL first so repeated updates never evict other staff.
+  const latestRows = await db
+    .select({ maxId: sql<number>`MAX(${auditLogs.id})` })
+    .from(auditLogs)
+    .innerJoin(users, eq(users.id, auditLogs.userId))
+    .where(whereClause)
+    .groupBy(auditLogs.userId, auditLogs.entityId)
+    .orderBy(desc(sql<number>`MAX(${auditLogs.id})`))
+    .limit(500);
+
+  const ids = latestRows
+    .map((r) => Number(r.maxId))
+    .filter((id) => Number.isFinite(id) && id > 0);
+  if (ids.length === 0) return [];
 
   const rawRows = await db
     .select({
@@ -106,21 +149,18 @@ export async function fetchTeamGuideAcknowledgments(
     .from(auditLogs)
     .innerJoin(users, eq(users.id, auditLogs.userId))
     .leftJoin(branches, eq(branches.id, users.branchId))
-    .where(whereClause)
-    .orderBy(desc(auditLogs.createdAt))
-    .limit(300);
+    .where(inArray(auditLogs.id, ids))
+    .orderBy(desc(auditLogs.id));
 
-  const deduped = new Map<string, TeamAcknowledgmentRow>();
+  const results: TeamAcknowledgmentRow[] = [];
   for (const row of rawRows) {
     const parsed = parseAckPayload(row.newValue, row.createdAt);
     if (!parsed || row.userId == null) continue;
     if (parsed.guideId === "hb7-owner-confidential" && !isOwnerOrAdminExecutive(viewer)) {
       continue;
     }
-    const key = `${row.userId}:${parsed.guideId}`;
-    if (deduped.has(key)) continue;
     const rec = (row.newValue ?? {}) as Record<string, unknown>;
-    deduped.set(key, {
+    results.push({
       userId: row.userId,
       userName: row.userName ?? "موظف",
       userRole: row.userRole ?? "staff",
@@ -133,5 +173,5 @@ export async function fetchTeamGuideAcknowledgments(
     });
   }
 
-  return Array.from(deduped.values());
+  return results;
 }

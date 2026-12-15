@@ -1,4 +1,8 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const { logAuditMock } = vi.hoisted(() => ({
+  logAuditMock: vi.fn().mockResolvedValue(true),
+}));
 
 vi.mock("../../db", () => ({
   getDb: vi.fn().mockResolvedValue(null),
@@ -8,10 +12,11 @@ vi.mock("../../services/auditService", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../services/auditService")>();
   return {
     ...actual,
-    logAudit: vi.fn().mockResolvedValue(undefined),
+    logAudit: logAuditMock,
   };
 });
 
+import type { PermissionMap } from "../../../shared/permissions";
 import { operationsGuideRouter } from "../operationsGuideRouter";
 
 function makeCaller(user: {
@@ -19,6 +24,7 @@ function makeCaller(user: {
   role: string;
   isOwner?: boolean;
   branchId?: number | null;
+  permissionsOverride?: PermissionMap | null;
 }) {
   return operationsGuideRouter.createCaller({
     user: {
@@ -27,7 +33,8 @@ function makeCaller(user: {
       name: `User ${user.id}`,
       role: user.role,
       isOwner: user.isOwner ?? false,
-      branchId: user.branchId ?? 1,
+      branchId: user.branchId === undefined ? 1 : user.branchId,
+      permissionsOverride: user.permissionsOverride ?? null,
       isActive: true,
     } as never,
     req: { headers: {} } as never,
@@ -37,6 +44,11 @@ function makeCaller(user: {
 }
 
 describe("operationsGuideRouter RBAC & zero-leakage isolation", () => {
+  beforeEach(() => {
+    logAuditMock.mockReset();
+    logAuditMock.mockResolvedValue(true);
+  });
+
   it("hides hb7-owner-confidential from non-owner staff and blocks direct get/acknowledge", async () => {
     const courierCaller = makeCaller({ id: 22, role: "courier", isOwner: false });
     const catalog = await courierCaller.catalog();
@@ -56,6 +68,20 @@ describe("operationsGuideRouter RBAC & zero-leakage isolation", () => {
     await expect(
       courierCaller.acknowledge({ guideId: "hb7-owner-confidential" }),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("grants operational guide access via explicit permissionsOverride", async () => {
+    const delegatedCourier = makeCaller({
+      id: 29,
+      role: "courier",
+      isOwner: false,
+      permissionsOverride: { purchases: "READ" } as PermissionMap,
+    });
+    const catalog = await delegatedCourier.catalog();
+    expect(catalog.items.some((g) => g.id === "hb2-purchases")).toBe(true);
+
+    const detail = await delegatedCourier.get({ guideId: "hb2-purchases" });
+    expect(detail.id).toBe("hb2-purchases");
   });
 
   it("never exposes executiveAnswerKeys on operational handbooks", async () => {
@@ -86,7 +112,7 @@ describe("operationsGuideRouter RBAC & zero-leakage isolation", () => {
     expect(secret.diagrams.every((d) => d.src.startsWith("data:image/jpeg;base64,"))).toBe(true);
   });
 
-  it("records audited acknowledgment for an authorized guide", async () => {
+  it("records audited acknowledgment and fails closed if audit persistence returns false", async () => {
     const cashierCaller = makeCaller({ id: 18, role: "cashier", isOwner: false });
     const res = await cashierCaller.acknowledge({
       guideId: "hb4-sales-crm",
@@ -97,5 +123,22 @@ describe("operationsGuideRouter RBAC & zero-leakage isolation", () => {
     expect(res.ok).toBe(true);
     expect(res.guideId).toBe("hb4-sales-crm");
     expect(res.version).toBe("v2.0");
+
+    logAuditMock.mockResolvedValueOnce(false);
+    await expect(
+      cashierCaller.acknowledge({ guideId: "hb4-sales-crm", practiceScore: 100 }),
+    ).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" });
+  });
+
+  it("rejects branchless non-admin viewers on acknowledgmentReport instead of leaking all branches", async () => {
+    const branchlessManager = makeCaller({
+      id: 41,
+      role: "manager",
+      isOwner: false,
+      branchId: null,
+    });
+    await expect(branchlessManager.acknowledgmentReport()).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
   });
 });

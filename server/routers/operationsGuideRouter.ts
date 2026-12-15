@@ -160,21 +160,35 @@ export const operationsGuideRouter = router({
 
       if (input.guideId === "hb7-owner-confidential") {
         if (!isOwnerOrAdminExecutive(ctx.user)) {
-          throw new TRPCError({ code: "FORBIDDEN", message: "غير مصرح بتسجيل إقرار هذا الدليل." });
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: appErrorMessage({
+              what: "تعذر تسجيل إقرار هذا الدليل",
+              why: "الدليل التنفيذي السري محصور بحساب المالك والإدارة العليا فقط",
+              doThis: "اختر أحد أدلة قسمك المصرح بها وسجل إقرارك عليها",
+            }),
+          });
         }
         numericId = 7;
         guideTitle = "الدليل التنفيذي السري للحوكمة والرقابة العليا";
       } else {
         const guide = getOperationalGuideById(input.guideId);
         if (!guide || !canUserAccessOperationalGuide(ctx.user, guide)) {
-          throw new TRPCError({ code: "FORBIDDEN", message: "غير مصرح بتسجيل إقرار هذا الدليل." });
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: appErrorMessage({
+              what: "تعذر تسجيل إقرار هذا الدليل",
+              why: "هذا القسم خارج نطاق صلاحيات حسابك الحالي",
+              doThis: "اختر دليلاً من قائمة أدلة قسمك المتاحة لك فقط",
+            }),
+          });
         }
         numericId = guide.numericId;
         guideTitle = guide.title;
       }
 
       const acknowledgedAt = new Date().toISOString();
-      await logAudit(ctx, {
+      const saved = await logAudit(ctx, {
         action: GUIDE_ACK_ACTION,
         entityType: GUIDE_ACK_ENTITY_TYPE,
         entityId: numericId,
@@ -188,6 +202,17 @@ export const operationsGuideRouter = router({
           exploredPinsCount: input.exploredPinsCount ?? 0,
         },
       });
+
+      if (!saved) {
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: appErrorMessage({
+            what: "تعذر حفظ إقرار قراءة الدليل في السجل",
+            why: "تعذر تثبيت القيد في سجل التدقيق بسبب عطل مؤقت في قاعدة البيانات",
+            doThis: "أعد المحاولة بعد لحظات وتأكد من ظهور شارة تم الإقرار والتوثيق",
+          }),
+        });
+      }
 
       return {
         ok: true as const,
