@@ -21,6 +21,7 @@ import {
   promotions,
   receipts,
   shifts,
+  users,
 } from "../../../drizzle/schema";
 import { dispatchInvoiceInTx } from "../delivery/dispatchInvoice";
 import { deliveryFeeFor } from "@shared/governorates";
@@ -2839,6 +2840,42 @@ async function createSaleInTxInner(
   const baseRevenueForAttribution = round2(
     money(totals.subtotal).minus(money(totals.discountAmount)),
   );
+
+  // التحقق الخادمي من نشاط وفرع البائع المعيَّن (salesRepId) لمنع إسناد عمولة لحساب معطّل أو من فرع آخر
+  const explicitRepId = input.attribution?.repId ?? input.salesRepId ?? null;
+  if (explicitRepId != null && explicitRepId !== actor.userId && input.attributeToUserId == null) {
+    const [repRow] = await tx
+      .select({
+        id: users.id,
+        isActive: users.isActive,
+        branchId: users.branchId,
+        role: users.role,
+      })
+      .from(users)
+      .where(eq(users.id, explicitRepId))
+      .limit(1);
+    if (!repRow || !repRow.isActive) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذّر إسناد الفاتورة للبائع المحدّد",
+          why: "حساب البائع غير موجود أو تم تعطيله ولا يجوز تقييد عمولات عليه.",
+          doThis: "اختر بائعاً نشطاً من القائمة ثم أعد المحاولة.",
+        }),
+      });
+    }
+    const isCompanyWideRep = repRow.branchId == null || repRow.role === "admin" || repRow.role === "manager";
+    if (!isCompanyWideRep && Number(repRow.branchId) !== input.branchId) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "لا يجوز إسناد الفاتورة لبائع من فرع آخر",
+          why: "البائع المحدّد مسجّل على فرع مختلف عن فرع نقطة البيع الحالية.",
+          doThis: "اختر بائعاً تابعاً لنفس الفرع أو اترك الإسناد للكاشير الحالي.",
+        }),
+      });
+    }
+  }
 
   // حل خطة الإسناد التجاري متعدد الأدوار (Multi-Role Sales Attribution)
   const attributionPlan = resolveSaleAttribution({

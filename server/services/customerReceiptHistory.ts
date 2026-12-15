@@ -369,7 +369,7 @@ export function customerHistoryEntryArAmount(
     return money(e.amount).neg();
   }
   if (e.entryType === "ADJUST") {
-    if (key.startsWith("CUSTOMER_INTERBRANCH_IN:")) {
+    if (key.startsWith("CUSTOMER_INTERBRANCH_IN:") || key.startsWith("AR_BAD_DEBT_WRITEOFF:")) {
       return money(e.amount).neg();
     }
     if (POSITIVE_AR_ADJUST_PREFIXES.some((prefix) => key.startsWith(prefix))) {

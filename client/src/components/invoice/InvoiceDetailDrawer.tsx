@@ -21,6 +21,7 @@ import { invoiceStatusBadgeVariant, invoiceStatusLabel, isDeadInvoiceStatus } fr
 import { sourceTypeLabel } from "@/lib/labels";
 import { paymentMethodLabel } from "@/lib/paymentMethod";
 import { CardBrandLogos } from "@/components/ui/CardBrandLogos";
+import { BadDebtWriteOffDialog } from "./BadDebtWriteOffDialog";
 import { QuickSalesPaymentDialog } from "./QuickSalesPaymentDialog";
 import { SalesReturnDrawer } from "./SalesReturnDrawer";
 import { QuickCancelInvoiceDialog } from "./QuickCancelInvoiceDialog";
@@ -110,6 +111,16 @@ export function InvoiceDetailDrawer({
   const canPay = Boolean(canRecordPayment && isNotDeadStatus && !isInvoiceFullyReturned && remaining.gt(0));
 
   const [payOpen, setPayOpen] = useState(false);
+  const [badDebtOpen, setBadDebtOpen] = useState(false);
+  const canWriteOffBadDebt = Boolean(
+    me.data?.isOwner &&
+      isNotDeadStatus &&
+      !isInvoiceFullyReturned &&
+      inv?.customerId != null &&
+      remaining.gt(0) &&
+      inv?.consignmentStatus !== "DISPATCHED" &&
+      inv?.consignmentStatus !== "PARTIAL",
+  );
   const paymentScope: FinancialIntentScope | null = me.data?.id && inv && Number(inv.branchId) > 0
     ? { companyId: me.data.companyId ?? null, userId: me.data.id, branchId: Number(inv.branchId), operation: "SALES_PAYMENT", target: `invoice:${inv.id}` } : null;
   const paymentScopeKey = paymentScope ? financialIntentScopeKey(paymentScope) : "";
@@ -297,6 +308,11 @@ export function InvoiceDetailDrawer({
                     إلغاء الفاتورة
                   </Button>
                 ) : null}
+                {canWriteOffBadDebt ? (
+                  <Button size="sm" variant="outline" className="text-destructive border-destructive/40" onClick={() => setBadDebtOpen(true)}>
+                    شطب دين معدوم
+                  </Button>
+                ) : null}
                 {canReverseWo && linkedWorkOrderId != null ? (
                   <ReverseDeliveryRequestDialog
                     workOrderId={linkedWorkOrderId}
@@ -376,6 +392,20 @@ export function InvoiceDetailDrawer({
           void q.refetch();
         }}
       />
+      {inv && canWriteOffBadDebt ? (
+        <BadDebtWriteOffDialog
+          open={badDebtOpen}
+          onOpenChange={setBadDebtOpen}
+          invoiceId={inv.id}
+          invoiceNumber={inv.invoiceNumber}
+          customerName={inv.customerName ?? null}
+          remainingDue={remaining.toFixed(2)}
+          onSuccess={() => {
+            void q.refetch();
+            void utils.sales.list.invalidate();
+          }}
+        />
+      ) : null}
     </Sheet>
   );
 }

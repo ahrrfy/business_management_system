@@ -37,12 +37,17 @@ import type { DB, Tx } from "../../db";
 import { extractInsertId } from "../../lib/insertId";
 import { money, round2, toDbMoney } from "../money";
 import { withTx, type Actor } from "../tx";
-import { computeNetSalesByUser } from "./base";
+import {
+  computeEligiblePerInvoiceShares,
+  computeNetSalesByUser,
+  type UserMonthBase,
+} from "./base";
 import {
   computeHistoricalReturnClawbacksTx,
   type EligibleWithClawbackFlag,
 } from "./clawbackPosting";
 import { assertPeriod, periodDateRange } from "./period";
+import type { PlanBasis } from "./plans";
 import { DIGITAL_COMMISSION_POLICY } from "./digitalReconciliation";
 
 export interface EligibleRow {
@@ -55,14 +60,25 @@ export interface EligibleRow {
 export interface PlanWithTiers {
   id: number;
   name: string;
-  basis: string;
+  basis: PlanBasis;
   tierMode: "TARGET_PCT" | "AMOUNT_SLAB";
+  perInvoiceFixedAmount: Decimal;
+  perInvoiceMinNetAmount: Decimal;
+  bountyPerWorkOrder: Decimal;
+  bountyPerOnlineOrder: Decimal;
+  cashierBalancingAllowance: Decimal;
+  cashierDisqualificationThreshold: Decimal;
   tiers: {
     sort: number;
     threshold: Decimal;
     ratePct: Decimal;
     fixedBonus: Decimal;
   }[];
+}
+
+export interface CarryInSnapshot {
+  carryOut: Decimal;
+  planBasis: PlanBasis;
 }
 
 /** الإسنادات الفعّالة للشهر P — سطر لكل موظف مؤهَّل (التداخل ممنوع كتابةً؛ نحسم دفاعياً بالأحدث).
@@ -129,12 +145,10 @@ export async function loadPlans(
 
   const map = new Map<number, PlanWithTiers>();
   for (const p of plans) {
-    if (p.basis !== "NET_SALES") {
-      // enum يحجز COLLECTED/PROFIT مستقبلاً — المحرّك الحالي يعرف NET_SALES فقط ويرفض غيره
-      // صراحةً بدل احتسابٍ خاطئ صامت.
+    if (p.basis !== "NET_SALES" && p.basis !== "COLLECTED" && p.basis !== "PROFIT") {
       throw new TRPCError({
         code: "BAD_REQUEST",
-        message: `الخطة «${p.name}» بأساس غير مدعوم بعد (${p.basis}).`,
+        message: `الخطة «${p.name}» بأساس غير معروف (${p.basis}).`,
       });
     }
     map.set(Number(p.id), {
@@ -142,6 +156,12 @@ export async function loadPlans(
       name: p.name,
       basis: p.basis,
       tierMode: p.tierMode,
+      perInvoiceFixedAmount: money(p.perInvoiceFixedAmount ?? "0"),
+      perInvoiceMinNetAmount: money(p.perInvoiceMinNetAmount ?? "0"),
+      bountyPerWorkOrder: money(p.bountyPerWorkOrder ?? "0"),
+      bountyPerOnlineOrder: money(p.bountyPerOnlineOrder ?? "0"),
+      cashierBalancingAllowance: money(p.cashierBalancingAllowance ?? "0"),
+      cashierDisqualificationThreshold: money(p.cashierDisqualificationThreshold ?? "5000"),
       tiers: [],
     });
   }
@@ -156,16 +176,17 @@ export async function loadPlans(
   return map;
 }
 
-/** carryOut آخر سطر معتمد بفترة أقدم من P لكل موظف — أساس سلسلة الترحيل السالب. */
-export async function loadCarryIn(
+/** carryOut آخر سطر معتمد بفترة أقدم من P لكل موظف مع أساسه (لمنع خلط الترحيل بين أسس متباينة). */
+export async function loadCarryInWithBasis(
   runner: DB | Tx,
   period: string,
   targetEmployeeId?: number,
-): Promise<Map<number, Decimal>> {
+): Promise<Map<number, CarryInSnapshot>> {
   const rows = await runner
     .select({
       employeeId: commissionRunLines.employeeId,
       carryOut: commissionRunLines.carryOut,
+      detail: commissionRunLines.detail,
       period: commissionRuns.period,
     })
     .from(commissionRunLines)
@@ -178,22 +199,201 @@ export async function loadCarryIn(
       ),
     );
 
-  const latest = new Map<number, { period: string; carryOut: Decimal }>();
+  const latest = new Map<number, { period: string; carryOut: Decimal; planBasis: PlanBasis }>();
   for (const r of rows) {
     const empId = Number(r.employeeId);
     const prev = latest.get(empId);
-    if (!prev || r.period > prev.period)
-      latest.set(empId, { period: r.period, carryOut: money(r.carryOut) });
+    const rawBasis = (r.detail as { planBasis?: unknown } | null)?.planBasis;
+    const planBasis: PlanBasis =
+      rawBasis === "COLLECTED" || rawBasis === "PROFIT" ? rawBasis : "NET_SALES";
+    if (!prev || r.period > prev.period) {
+      latest.set(empId, { period: r.period, carryOut: money(r.carryOut), planBasis });
+    }
   }
-  const out = new Map<number, Decimal>();
-  latest.forEach((v, empId) => out.set(empId, v.carryOut));
+  const out = new Map<number, CarryInSnapshot>();
+  latest.forEach((v, empId) => out.set(empId, { carryOut: v.carryOut, planBasis: v.planBasis }));
   return out;
+}
+
+/** carryOut آخر سطر معتمد بفترة أقدم من P لكل موظف — التوافق الرجعي مع المستدعين القدامى. */
+export async function loadCarryIn(
+  runner: DB | Tx,
+  period: string,
+  targetEmployeeId?: number,
+): Promise<Map<number, Decimal>> {
+  const snapshots = await loadCarryInWithBasis(runner, period, targetEmployeeId);
+  const out = new Map<number, Decimal>();
+  snapshots.forEach((v, empId) => out.set(empId, v.carryOut));
+  return out;
+}
+
+/** الدالة النقية الموحّدة لاحتساب وعاء وعمولة موظف واحد — مصدر الحقيقة المشترك بين engine.ts وperformance.ts. */
+export function evaluateEmployeeCommission(opts: {
+  plan: PlanWithTiers;
+  base: UserMonthBase | undefined;
+  carrySnapshot: CarryInSnapshot | undefined;
+  target: Decimal | null;
+  clawedReturnBase?: Decimal;
+  clawedBadDebtBase?: Decimal;
+  historicalClawback?: Decimal;
+  clawbackOnly?: boolean;
+  overrideBountyPerWorkOrder?: Decimal;
+  overrideBountyPerOnlineOrder?: Decimal;
+  overrideCashierAllowance?: Decimal;
+  overrideCashierThreshold?: Decimal;
+  userShifts?: { actualCashCounted: Decimal; expectedCash: Decimal }[];
+}) {
+  const { plan, base, clawbackOnly = false } = opts;
+  const sales = base?.sales ?? new Decimal(0);
+  const returns = base?.returns ?? new Decimal(0);
+  const netConsigDeduction = Decimal.max(0, round2(base?.consigDeduction ?? new Decimal(0)));
+  const consigReturnReversal = base?.consigReturnReversal ?? new Decimal(0);
+  const badDebtWriteOffs = base?.badDebtWriteOffs ?? new Decimal(0);
+  const collectedAmount = base?.collectedAmount ?? new Decimal(0);
+  const collectedRefunds = base?.collectedRefunds ?? new Decimal(0);
+  const ownedCogs = base?.ownedCogs ?? new Decimal(0);
+
+  // منع خلط الترحيل السالب بين أسس متباينة (NET_SALES vs COLLECTED vs PROFIT)
+  const carryIn =
+    opts.carrySnapshot && opts.carrySnapshot.planBasis === plan.basis
+      ? opts.carrySnapshot.carryOut
+      : new Decimal(0);
+  const clawedReturnBase = opts.clawedReturnBase ?? new Decimal(0);
+  const clawedBadDebtBase = opts.clawedBadDebtBase ?? new Decimal(0);
+  const historicalClawback = opts.historicalClawback ?? new Decimal(0);
+  const unclawedReturns = Decimal.max(0, round2(returns.minus(clawedReturnBase)));
+  const unclawedBadDebt = Decimal.max(0, round2(badDebtWriteOffs.minus(clawedBadDebtBase)));
+
+  let basisDisplaySales = sales;
+  let basisDisplayReturns = returns;
+  let grossBase = new Decimal(0);
+  if (!clawbackOnly) {
+    if (plan.basis === "COLLECTED") {
+      basisDisplaySales = collectedAmount;
+      basisDisplayReturns = collectedRefunds;
+      grossBase = round2(collectedAmount.minus(collectedRefunds).plus(carryIn));
+    } else if (plan.basis === "PROFIT") {
+      grossBase = round2(
+        sales
+          .minus(unclawedReturns)
+          .minus(netConsigDeduction)
+          .minus(ownedCogs)
+          .minus(unclawedBadDebt)
+          .plus(carryIn),
+      );
+    } else {
+      grossBase = round2(
+        sales
+          .minus(unclawedReturns)
+          .minus(netConsigDeduction)
+          .minus(unclawedBadDebt)
+          .plus(carryIn),
+      );
+    }
+  }
+  const effectiveBase = clawbackOnly ? new Decimal(0) : Decimal.max(0, grossBase);
+  const carryOut = clawbackOnly ? carryIn : Decimal.min(0, grossBase);
+  const target = clawbackOnly ? null : opts.target;
+  const achievementPct =
+    !clawbackOnly && target && target.gt(0)
+      ? round2(effectiveBase.div(target).times(100))
+      : null;
+
+  const { tier, ratePct, fixedBonus, commission: tierCommission } = clawbackOnly
+    ? { tier: null, ratePct: new Decimal(0), fixedBonus: new Decimal(0), commission: new Decimal(0) }
+    : applyPlanTier(plan, effectiveBase, achievementPct);
+
+  const effWoBountyRate =
+    opts.overrideBountyPerWorkOrder && opts.overrideBountyPerWorkOrder.gt(0)
+      ? opts.overrideBountyPerWorkOrder
+      : plan.bountyPerWorkOrder;
+  const effOnlineBountyRate =
+    opts.overrideBountyPerOnlineOrder && opts.overrideBountyPerOnlineOrder.gt(0)
+      ? opts.overrideBountyPerOnlineOrder
+      : plan.bountyPerOnlineOrder;
+  const effCashierAllowance =
+    opts.overrideCashierAllowance && opts.overrideCashierAllowance.gt(0)
+      ? opts.overrideCashierAllowance
+      : plan.cashierBalancingAllowance;
+  const effCashierThreshold =
+    opts.overrideCashierThreshold ?? plan.cashierDisqualificationThreshold;
+
+  const perInvoiceStats =
+    clawbackOnly || plan.perInvoiceFixedAmount.lte(0)
+      ? { eligibleShareCount: new Decimal(0), eligibleInvoiceCount: 0 }
+      : computeEligiblePerInvoiceShares({
+          invoiceShares: base?.invoiceShares ?? [],
+          minNetAmount: plan.perInvoiceMinNetAmount,
+          hasWorkOrderBounty: effWoBountyRate.gt(0),
+          hasOnlineOrderBounty: effOnlineBountyRate.gt(0),
+        });
+  const perInvoiceCommission = clawbackOnly
+    ? new Decimal(0)
+    : round2(perInvoiceStats.eligibleShareCount.times(plan.perInvoiceFixedAmount));
+
+  const activityBounties = clawbackOnly
+    ? { workOrderBounty: new Decimal(0), fulfillerBounty: new Decimal(0), totalBounties: new Decimal(0) }
+    : calculateActivityBounties({
+        completedWorkOrdersCount: base?.workOrderCount ?? 0,
+        bountyPerWorkOrder: effWoBountyRate,
+        dispatchedOnlineOrdersCount: base?.fulfilledOrderCount ?? 0,
+        bountyPerOnlineOrder: effOnlineBountyRate,
+      });
+
+  const cashierBonus =
+    clawbackOnly || effCashierAllowance.lte(0)
+      ? { eligible: false, bonusAmount: new Decimal(0), reason: null as string | null, disqualificationReason: null as string | null }
+      : evaluateCashierBalancingBonus({
+          shifts: opts.userShifts ?? [],
+          balancingAllowance: effCashierAllowance,
+          disqualificationThreshold: effCashierThreshold,
+        });
+
+  const totalLineCommission = round2(
+    tierCommission
+      .plus(perInvoiceCommission)
+      .plus(activityBounties.totalBounties)
+      .plus(cashierBonus.eligible ? cashierBonus.bonusAmount : new Decimal(0))
+      .minus(historicalClawback),
+  );
+
+  return {
+    basisDisplaySales,
+    basisDisplayReturns,
+    sales,
+    returns,
+    netConsigDeduction,
+    consigReturnReversal,
+    badDebtWriteOffs,
+    ownedCogs,
+    collectedAmount,
+    collectedRefunds,
+    carryIn,
+    grossBase,
+    effectiveBase,
+    carryOut,
+    target,
+    achievementPct,
+    tier,
+    ratePct,
+    fixedBonus,
+    tierCommission,
+    eligibleInvoiceShareCount: perInvoiceStats.eligibleShareCount,
+    eligibleInvoiceCount: perInvoiceStats.eligibleInvoiceCount,
+    perInvoiceCommission,
+    activityBounties,
+    cashierBonus,
+    historicalClawback,
+    clawedReturnBase,
+    splitSuspectCount: base?.splitSuspectCount ?? 0,
+    totalLineCommission,
+  };
 }
 
 /** تطبيق شريحة الخطة على الأساس الفعلي — دالة نقية مشتركة بين المحرّك (اللقطات) والعرض الحيّ (S5).
  *  القاعدة: آخر عتبة ≤ المقياس (TARGET_PCT: نسبة الإنجاز؛ AMOUNT_SLAB: الأساس)، والنسبة على كامل الأساس. */
 export function applyPlanTier(
-  plan: PlanWithTiers,
+  plan: Pick<PlanWithTiers, "tierMode" | "tiers">,
   effectiveBase: Decimal,
   achievementPct: Decimal | null,
 ): {
@@ -466,7 +666,7 @@ export async function computeCommissionRun(
       ...Array.from(extraPlans.entries()),
     ]);
     const baseByUser = await computeNetSalesByUser(tx, p);
-    const carryByEmployee = await loadCarryIn(tx, p);
+    const carryByEmployee = await loadCarryInWithBasis(tx, p);
     const targetRows = await tx
       .select({
         employeeId: salesTargets.employeeId,
@@ -478,23 +678,26 @@ export async function computeCommissionRun(
       targetRows.map((t) => [Number(t.employeeId), money(t.targetAmount)]),
     );
 
-    // إعداد معطيات الحوافز ومكافأة موازنة الدرج (Milestone 2)
-    const bountyPerWorkOrder =
+    // إعداد معطيات الحوافز ومكافأة موازنة الدرج (تُقرأ من الخطة أو من خيارات التشغيل)
+    const overrideBountyPerWorkOrder =
       options?.bountyPerWorkOrder != null
         ? money(options.bountyPerWorkOrder)
-        : new Decimal(0);
-    const bountyPerOnlineOrder =
+        : undefined;
+    const overrideBountyPerOnlineOrder =
       options?.bountyPerOnlineOrder != null
         ? money(options.bountyPerOnlineOrder)
-        : new Decimal(0);
-    const cashierAllowance =
+        : undefined;
+    const overrideCashierAllowance =
       options?.cashierBalancingAllowance != null
         ? money(options.cashierBalancingAllowance)
-        : new Decimal(0);
-    const cashierThreshold =
+        : undefined;
+    const overrideCashierThreshold =
       options?.cashierDisqualificationThreshold != null
         ? money(options.cashierDisqualificationThreshold)
-        : new Decimal(5000);
+        : undefined;
+    const anyPlanNeedsCashierShifts =
+      (overrideCashierAllowance?.gt(0) ?? false) ||
+      Array.from(plans.values()).some((pl) => pl.cashierBalancingAllowance.gt(0));
 
     const cashierShiftsMap = new Map<
       number,
@@ -510,7 +713,7 @@ export async function computeCommissionRun(
           cashierShiftsMap.set(Number(k), v);
         }
       }
-    } else if (cashierAllowance.gt(0)) {
+    } else if (anyPlanNeedsCashierShifts) {
       const { from, toExclusive } = periodDateRange(p);
       const dbShifts = await tx
         .select({
@@ -552,114 +755,46 @@ export async function computeCommissionRun(
         });
 
       const base = baseByUser.get(e.userId);
-      const sales = base?.sales ?? new Decimal(0);
-      const returns = base?.returns ?? new Decimal(0);
-      // بضاعة الأمانة (ش٣): حصص المودِعين تُخصَم من الوعاء (العمولة على الهامش فقط — قرار المالك ٤).
-      const consigDeduction = base?.consigDeduction ?? new Decimal(0);
-      const carryIn = carryByEmployee.get(e.employeeId) ?? new Decimal(0);
       const clawbackInfo = clawbackByEmployee.get(e.employeeId);
-      const clawedReturnBase = clawbackInfo?.clawedReturnBase ?? new Decimal(0);
-      const historicalClawback =
-        clawbackInfo?.clawbackCommission ?? new Decimal(0);
-      const unclawedReturns = Decimal.max(0, returns.minus(clawedReturnBase));
-
-      const grossBase = e.clawbackOnly
-        ? new Decimal(0)
-        : sales
-            .minus(unclawedReturns)
-            .minus(consigDeduction)
-            .plus(carryIn);
-      const effectiveBase = e.clawbackOnly
-        ? new Decimal(0)
-        : Decimal.max(0, grossBase);
-      const rawCarryOut = e.clawbackOnly
-        ? carryIn
-        : Decimal.min(0, grossBase);
-
-      const target = e.clawbackOnly
-        ? null
-        : (targetByEmployee.get(e.employeeId) ?? null);
-      let achievementPct: Decimal | null = null;
-      if (!e.clawbackOnly && target && target.gt(0))
-        achievementPct = round2(effectiveBase.div(target).times(100));
-
-      // ١) شريحة المبيعات الصافية
-      const {
-        tier,
-        ratePct,
-        fixedBonus,
-        commission: tierCommission,
-      } = e.clawbackOnly
-        ? {
-            tier: null,
-            ratePct: new Decimal(0),
-            fixedBonus: new Decimal(0),
-            commission: new Decimal(0),
-          }
-        : applyPlanTier(plan, effectiveBase, achievementPct);
-
-      // ٢) حوافز الأنشطة (تجهيز طلبات المتجر واستقبال أوامر الشغل)
-      const activityBounties = e.clawbackOnly
-        ? {
-            workOrderBounty: new Decimal(0),
-            fulfillerBounty: new Decimal(0),
-            totalBounties: new Decimal(0),
-          }
-        : calculateActivityBounties({
-            completedWorkOrdersCount: base?.workOrderCount ?? 0,
-            bountyPerWorkOrder,
-            dispatchedOnlineOrdersCount: base?.fulfilledOrderCount ?? 0,
-            bountyPerOnlineOrder,
-          });
-
-      // ٣) حافز دقة إقفال درج الكاشير
-      const userShifts = cashierShiftsMap.get(e.userId) ?? [];
-      const cashierBonus = e.clawbackOnly
-        ? {
-            eligible: false,
-            bonusAmount: new Decimal(0),
-            reason: null,
-            disqualificationReason: null,
-          }
-        : evaluateCashierBalancingBonus({
-            shifts: userShifts,
-            balancingAllowance: cashierAllowance,
-            disqualificationThreshold: cashierThreshold,
-          });
-
-      const totalLineCommission = round2(
-        tierCommission
-          .plus(activityBounties.totalBounties)
-          .plus(
-            cashierBonus.eligible ? cashierBonus.bonusAmount : new Decimal(0),
-          )
-          .minus(historicalClawback),
-      );
-      // unclawedReturns استبعدت المرتجع التاريخي المسترد مسبقاً، لذا يعكس rawCarryOut الترحيل السالب المستقل وحده ويجب صونه.
-      const carryOut = rawCarryOut;
+      const evalRes = evaluateEmployeeCommission({
+        plan,
+        base,
+        carrySnapshot: carryByEmployee.get(e.employeeId),
+        target: targetByEmployee.get(e.employeeId) ?? null,
+        clawedReturnBase: clawbackInfo?.clawedReturnBase,
+        clawedBadDebtBase: clawbackInfo?.clawedBadDebtBase,
+        historicalClawback: clawbackInfo?.clawbackCommission,
+        clawbackOnly: e.clawbackOnly,
+        overrideBountyPerWorkOrder,
+        overrideBountyPerOnlineOrder,
+        overrideCashierAllowance,
+        overrideCashierThreshold,
+        userShifts: cashierShiftsMap.get(e.userId) ?? [],
+      });
 
       await tx.insert(commissionRunLines).values({
         runId,
         employeeId: e.employeeId,
         userId: e.userId,
         branchId: e.branchId,
-        baseSales: toDbMoney(sales),
-        baseReturns: toDbMoney(returns),
-        baseConsignDeduction: toDbMoney(consigDeduction),
-        carryIn: toDbMoney(carryIn),
-        effectiveBase: toDbMoney(effectiveBase),
-        carryOut: toDbMoney(carryOut),
-        targetAmount: target ? toDbMoney(target) : null,
-        achievementPct: achievementPct ? achievementPct.toFixed(2) : null,
+        baseSales: toDbMoney(evalRes.basisDisplaySales),
+        baseReturns: toDbMoney(evalRes.basisDisplayReturns),
+        baseConsignDeduction: toDbMoney(evalRes.netConsigDeduction),
+        carryIn: toDbMoney(evalRes.carryIn),
+        effectiveBase: toDbMoney(evalRes.effectiveBase),
+        carryOut: toDbMoney(evalRes.carryOut),
+        targetAmount: evalRes.target ? toDbMoney(evalRes.target) : null,
+        achievementPct: evalRes.achievementPct ? evalRes.achievementPct.toFixed(2) : null,
         planId: plan.id,
-        tierIndex: tier ? tier.sort : null,
-        ratePct: ratePct.toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toFixed(4),
-        fixedBonus: toDbMoney(fixedBonus),
-        commissionAmount: toDbMoney(totalLineCommission),
+        tierIndex: evalRes.tier ? evalRes.tier.sort : null,
+        ratePct: evalRes.ratePct.toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toFixed(4),
+        fixedBonus: toDbMoney(evalRes.fixedBonus),
+        commissionAmount: toDbMoney(evalRes.totalLineCommission),
         detail: {
           computedByUserId: actor.userId,
           digitalExclusionPolicy: DIGITAL_COMMISSION_POLICY,
           planName: plan.name,
+          planBasis: plan.basis,
           tierMode: plan.tierMode,
           planTiers: plan.tiers.map((t) => ({
             sort: t.sort,
@@ -667,39 +802,49 @@ export async function computeCommissionRun(
             ratePct: t.ratePct.toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toFixed(4),
             fixedBonus: toDbMoney(t.fixedBonus),
           })),
-          tierThreshold: tier ? tier.threshold.toFixed(2) : null,
+          perInvoiceFixedAmount: toDbMoney(plan.perInvoiceFixedAmount),
+          perInvoiceMinNetAmount: toDbMoney(plan.perInvoiceMinNetAmount),
+          eligibleInvoiceShareCount: evalRes.eligibleInvoiceShareCount.toFixed(4),
+          eligibleInvoiceCount: evalRes.eligibleInvoiceCount,
+          perInvoiceCommission: toDbMoney(evalRes.perInvoiceCommission),
+          consigReturnReversal: toDbMoney(evalRes.consigReturnReversal),
+          badDebtWriteOffs: toDbMoney(evalRes.badDebtWriteOffs),
+          ownedCogs: toDbMoney(evalRes.ownedCogs),
+          splitSuspectCount: evalRes.splitSuspectCount,
+          clawbackOnly: Boolean(e.clawbackOnly),
+          tierThreshold: evalRes.tier ? evalRes.tier.threshold.toFixed(2) : null,
           saleEntryCount: base?.saleEntryCount ?? 0,
           returnEntryCount: base?.returnEntryCount ?? 0,
           fulfilledOrderCount: base?.fulfilledOrderCount ?? 0,
           workOrderCount: base?.workOrderCount ?? 0,
-          noTarget: !e.clawbackOnly && plan.tierMode === "TARGET_PCT" && !target,
-          tierCommission: toDbMoney(tierCommission),
+          noTarget: !e.clawbackOnly && plan.tierMode === "TARGET_PCT" && !evalRes.target,
+          tierCommission: toDbMoney(evalRes.tierCommission),
           ...(clawbackInfo
             ? {
-                historicalClawback: toDbMoney(historicalClawback),
-                clawedReturnBase: toDbMoney(clawedReturnBase),
+                historicalClawback: toDbMoney(evalRes.historicalClawback),
+                clawedReturnBase: toDbMoney(evalRes.clawedReturnBase),
                 clawbackBreakdown: clawbackInfo.breakdown,
               }
             : {}),
           activityBounties: {
-            workOrderBounty: toDbMoney(activityBounties.workOrderBounty),
-            fulfillerBounty: toDbMoney(activityBounties.fulfillerBounty),
-            totalBounties: toDbMoney(activityBounties.totalBounties),
+            workOrderBounty: toDbMoney(evalRes.activityBounties.workOrderBounty),
+            fulfillerBounty: toDbMoney(evalRes.activityBounties.fulfillerBounty),
+            totalBounties: toDbMoney(evalRes.activityBounties.totalBounties),
           },
           cashierBonus: {
-            eligible: cashierBonus.eligible,
-            bonusAmount: toDbMoney(cashierBonus.bonusAmount),
+            eligible: evalRes.cashierBonus.eligible,
+            bonusAmount: toDbMoney(evalRes.cashierBonus.bonusAmount),
             reason:
-              cashierBonus.disqualificationReason ??
-              cashierBonus.reason ??
+              evalRes.cashierBonus.disqualificationReason ??
+              evalRes.cashierBonus.reason ??
               null,
           },
         },
       });
 
-      totalSales = totalSales.plus(sales);
-      totalReturns = totalReturns.plus(returns);
-      totalCommission = totalCommission.plus(totalLineCommission);
+      totalSales = totalSales.plus(evalRes.basisDisplaySales);
+      totalReturns = totalReturns.plus(evalRes.basisDisplayReturns);
+      totalCommission = totalCommission.plus(evalRes.totalLineCommission);
     }
 
     // ٥) رأس التشغيلة — بعد احتساب فرعٍ واحد تُعاد مجاميع الرأس من جميع الأسطر القائمة؛

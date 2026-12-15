@@ -258,6 +258,17 @@ export default function CommissionRuns() {
       footer: () => (run ? <span className="text-money-negative">−{iqd(run.totalBaseReturns)}</span> : null),
     },
     {
+      id: "baseConsignDeduction",
+      header: "خصم الأمانة",
+      accessorFn: (l) => (D(l.baseConsignDeduction ?? "0").gt(0) ? `−${iqd(l.baseConsignDeduction)}` : "—"),
+      meta: { kind: "money" },
+      cell: ({ row }) => (
+        <span className="text-muted-foreground">
+          {D(row.original.baseConsignDeduction ?? "0").gt(0) ? `−${iqd(row.original.baseConsignDeduction)}` : "—"}
+        </span>
+      ),
+    },
+    {
       // بلا اختصارٍ غامض: تسميةٌ مفهومة تُلَفّ خيرٌ من ترويسةٍ مبتورة.
       id: "carryIn",
       header: "مرحَّل من السابق",
@@ -311,6 +322,56 @@ export default function CommissionRuns() {
         return (
           <span className="text-xs">
             {l.tierIndex != null ? `${fmtAr(l.ratePct)}%${D(l.fixedBonus).gt(0) ? ` +${iqd(l.fixedBonus)}` : ""}` : "—"}
+          </span>
+        );
+      },
+    },
+    {
+      id: "perInvoice",
+      header: "عمولة الفواتير",
+      accessorFn: (l) => {
+        const d = (l.detail ?? {}) as { perInvoiceCommission?: string; eligibleInvoiceShareCount?: string };
+        return D(d.perInvoiceCommission ?? "0").gt(0) ? iqd(d.perInvoiceCommission) : "—";
+      },
+      meta: { kind: "money" },
+      cell: ({ row }) => {
+        const d = (row.original.detail ?? {}) as {
+          perInvoiceCommission?: string;
+          eligibleInvoiceShareCount?: string;
+          splitSuspectCount?: number;
+        };
+        const hasPerInv = D(d.perInvoiceCommission ?? "0").gt(0);
+        const suspects = Number(d.splitSuspectCount ?? 0);
+        return (
+          <div className="space-y-0.5 text-xs">
+            <span>{hasPerInv ? iqd(d.perInvoiceCommission) : "—"}</span>
+            {hasPerInv && d.eligibleInvoiceShareCount && (
+              <div className="text-[10px] text-muted-foreground tabular-nums">
+                حصة: {Number(d.eligibleInvoiceShareCount).toFixed(2)}
+              </div>
+            )}
+            {me.data?.isOwner && suspects > 0 && (
+              <div className="text-[10px] font-semibold text-[var(--sem-warn)]">
+                تجزئة مشتبهة: {suspects}
+              </div>
+            )}
+          </div>
+        );
+      },
+    },
+    {
+      id: "historicalClawback",
+      header: "استرداد عكسي",
+      accessorFn: (l) => {
+        const d = (l.detail ?? {}) as { historicalClawback?: string };
+        return D(d.historicalClawback ?? "0").gt(0) ? `−${iqd(d.historicalClawback)}` : "—";
+      },
+      meta: { kind: "money" },
+      cell: ({ row }) => {
+        const d = (row.original.detail ?? {}) as { historicalClawback?: string };
+        return (
+          <span className="text-money-negative font-semibold">
+            {D(d.historicalClawback ?? "0").gt(0) ? `−${iqd(d.historicalClawback)}` : "—"}
           </span>
         );
       },
@@ -393,7 +454,7 @@ export default function CommissionRuns() {
         <div className="flex items-center gap-1.5">
           <Wallet className="size-3.5 text-muted-foreground" aria-hidden />
           <span className="text-muted-foreground">المبيعات المحتسَبة:</span>
-          <span className="font-extrabold tabular-nums" dir="ltr">{iqd(stats.netBase)}</span>
+          <span className="font-extrabold tabular-nums" dir="ltr">{iqd(stats.effectiveSum)}</span>
         </div>
         <span className="text-border">|</span>
         <div className="flex items-center gap-1.5">
@@ -465,7 +526,12 @@ export default function CommissionRuns() {
                   });
                 }}
               >
-                <ShieldCheck className="size-4" /> {canApproveCompany ? "طلب اعتماد الشركة" : "طلب اعتماد الفرع"}
+                <ShieldCheck className="size-4" />{" "}
+                {canApproveCompany
+                  ? me.data?.isOwner
+                    ? "اعتماد كشف الشركة"
+                    : "طلب اعتماد الشركة"
+                  : "طلب اعتماد الفرع"}
               </Button>
               {canApproveCompany && (
                 <>

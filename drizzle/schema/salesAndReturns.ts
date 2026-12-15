@@ -716,6 +716,7 @@ export const ATTRIBUTION_ROLES = [
   "RECEPTIONIST",
   "CASHIER",
   "FULFILLER",
+  "TECHNICIAN",
 ] as const;
 
 export type AttributionRole = (typeof ATTRIBUTION_ROLES)[number];
@@ -753,6 +754,7 @@ export const invoiceAttributions = mysqlTable(
       "RECEPTIONIST",
       "CASHIER",
       "FULFILLER",
+      "TECHNICIAN",
     ]).notNull(),
     attributionMode: mysqlEnum("attributionMode", [
       "DIRECT",

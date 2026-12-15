@@ -573,3 +573,55 @@ export async function inheritAttributionsForCorrection(
   });
   return plan;
 }
+
+/**
+ * بناء خطة إسناد أمر الشغل بين الاستقبال (RECEPTIONIST) وفني المطبعة (TECHNICIAN)
+ * حسب سياسة نسب التوزيع (commissionAttributionPolicies.workOrderTechnicianPct).
+ */
+export function buildWorkOrderAttributionPlan(opts: {
+  branchId: number;
+  receptionistUserId: number;
+  technicianUserId?: number | null;
+  workOrderTechnicianPct: string | number | Decimal;
+  baseAmount: string | Decimal;
+}): ResolvedAttributionPlan {
+  const techPctRaw = new Decimal(opts.workOrderTechnicianPct ?? 0);
+  const clampedTechPct = Decimal.min(100, Decimal.max(0, techPctRaw));
+  const hasDistinctTechnician =
+    opts.technicianUserId != null &&
+    opts.technicianUserId > 0 &&
+    opts.technicianUserId !== opts.receptionistUserId &&
+    clampedTechPct.gt(0);
+
+  if (!hasDistinctTechnician) {
+    return resolveSaleAttribution({
+      branchId: opts.branchId,
+      cashierUserId: opts.receptionistUserId,
+      attribution: {
+        role: "RECEPTIONIST",
+        repId: opts.receptionistUserId,
+        mode: "DIRECT",
+      },
+      baseAmount: opts.baseAmount,
+    });
+  }
+
+  const techShare = clampedTechPct.div(100).toDecimalPlaces(4, Decimal.ROUND_HALF_UP);
+  const recShare = new Decimal(1).minus(techShare).toDecimalPlaces(4, Decimal.ROUND_HALF_UP);
+  const splits: AttributionParticipantInput[] = [];
+  if (recShare.gt(0)) {
+    splits.push({ userId: opts.receptionistUserId, role: "RECEPTIONIST", sharePct: recShare });
+  }
+  if (techShare.gt(0)) {
+    splits.push({ userId: opts.technicianUserId!, role: "TECHNICIAN", sharePct: techShare });
+  }
+  return resolveSaleAttribution({
+    branchId: opts.branchId,
+    cashierUserId: opts.receptionistUserId,
+    attribution: {
+      mode: "SPLIT",
+      customSplits: splits,
+    },
+    baseAmount: opts.baseAmount,
+  });
+}

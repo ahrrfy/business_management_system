@@ -1605,7 +1605,10 @@ export async function getFinancialPosition(
               OR ae.dedupeKey LIKE 'NO-RECEIPT-CREDIT:%'
               OR ae.dedupeKey LIKE 'WO_REISSUE_DEPOSIT_CARRYOVER:%'
             ) THEN CAST(ae.amount AS DECIMAL(15,2))
-            WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'CUSTOMER_INTERBRANCH_IN:%' THEN -CAST(ae.amount AS DECIMAL(15,2))
+            WHEN ae.entryType = 'ADJUST' AND (
+              ae.dedupeKey LIKE 'CUSTOMER_INTERBRANCH_IN:%'
+              OR ae.dedupeKey LIKE 'AR_BAD_DEBT_WRITEOFF:%'
+            ) THEN -CAST(ae.amount AS DECIMAL(15,2))
             WHEN ae.entryType = 'DELIVERY_REMIT' AND (
               ae.dedupeKey LIKE 'INVOICE_AMEND_CUSTODY:%'
               OR ae.dedupeKey LIKE 'DELIVERY_RETURN:%'

@@ -50,6 +50,7 @@ export type ClearanceKey =
   | "APPROVED_SPOT_BONUS"
   | "PENDING_LOAN_REQUEST"
   | "UNPAID_COMMISSION"
+  | "PENDING_COMMISSION_CLAWBACK"
   | "DELIVERY_COD_BALANCE"
   | "OPEN_DELIVERY_PARCELS"
   | "DELIVERY_MEMBERSHIP"
@@ -453,6 +454,38 @@ export async function getEmployeeClearance(
       resolvePath: "/hr?tab=payroll",
       resolveHint: "تصرف ضمن مسير الرواتب قبل اقفال ملف الموظف.",
       details: pending.map((l) => `تشغيلة ${l.period} — ${toDbMoney(money(l.amount))}`),
+    });
+  }
+
+  // استردادات عمولة عكسية (سالبة) في تشغيلات مسودة لم تُعتمد بعد — يجب اعتمادها لتحويلها لذمة مقاصة قبل الخروج
+  const draftClawbackQuery = db
+    .select({
+      runId: commissionRuns.id,
+      period: commissionRuns.period,
+      amount: commissionRunLines.commissionAmount,
+    })
+    .from(commissionRunLines)
+    .innerJoin(commissionRuns, eq(commissionRuns.id, commissionRunLines.runId))
+    .where(
+      and(
+        eq(commissionRunLines.employeeId, employeeId),
+        eq(commissionRuns.status, "draft"),
+        sql`${commissionRunLines.commissionAmount} < 0`,
+      ),
+    );
+  const draftClawbacks = tx ? await draftClawbackQuery.for("share") : await draftClawbackQuery;
+  if (draftClawbacks.length > 0) {
+    const total = draftClawbacks.reduce((sum, l) => sum.plus(money(l.amount).abs()), money("0"));
+    items.push({
+      key: "PENDING_COMMISSION_CLAWBACK",
+      label: "استرداد عمولة عكسي في مسودة لم يعتمد بعد",
+      severity: "BLOCKING",
+      classification: "BLOCKER",
+      count: draftClawbacks.length,
+      amount: toDbMoney(total),
+      resolvePath: "/commissions?tab=runs",
+      resolveHint: "اعتمد تشغيلة العمولات لتحويل الاسترداد العكسي الى ذمة مقاصة في نهاية الخدمة قبل انهاء خدمة الموظف.",
+      details: draftClawbacks.map((l) => `مسودة ${l.period} — استرداد ${toDbMoney(money(l.amount).abs())}`),
     });
   }
 

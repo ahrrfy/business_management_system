@@ -64,9 +64,10 @@ import {
   repairWorkOrderBaseUnitSnapshotInTx,
 } from "../workOrder/materializeInvoiceItems";
 import {
+  buildWorkOrderAttributionPlan,
   recordInvoiceAttributionsInTx,
-  resolveSaleAttribution,
 } from "../commissions/attribution";
+import { getCommissionAttributionPolicy } from "../commissions/policies";
 import {
   workOrderInvoiceSourceId,
   resolveDeliveryInvoiceNumber,
@@ -790,10 +791,12 @@ async function runWorkOrderDispatchTx(
   // البنود والقيد والذمّة تُكتب **مرّةً واحدة** مع الفاتورة؛ إعادة التنشيط تتخطّاها كلّها.
   if (!reusingInvoice) {
     if (sellerUserId > 0 && salespersonNameSnapshot != null) {
-      const attributionPlan = resolveSaleAttribution({
+      const attrPolicy = await getCommissionAttributionPolicy(Number(wo.branchId), tx);
+      const attributionPlan = buildWorkOrderAttributionPlan({
         branchId: Number(wo.branchId),
-        cashierUserId: sellerUserId,
-        salesRepId: sellerUserId,
+        receptionistUserId: sellerUserId,
+        technicianUserId: wo.assignedTo != null ? Number(wo.assignedTo) : null,
+        workOrderTechnicianPct: attrPolicy.workOrderTechnicianPct,
         baseAmount: salePrice,
       });
       await recordInvoiceAttributionsInTx(tx, {
