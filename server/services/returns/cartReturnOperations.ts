@@ -26,6 +26,7 @@ import {
   invoiceItemBundleComponents,
   invoiceItems,
   invoices,
+  onlineOrders,
   productPrices,
   productUnits,
   productVariants,
@@ -66,6 +67,7 @@ import {
   recordIdempotencyKey,
 } from "../idempotency";
 import { assertNoActiveInstallmentPlanAfterInvoiceLockTx } from "../installment/guards";
+import { reverseOnlineOrderLoyaltyPoints } from "../storeAdmin/loyaltyService";
 import { lockEconomicInventoryScope } from "../inventory/economicOwnership";
 import {
   applyMovement,
@@ -3341,6 +3343,47 @@ export async function executeSalesReturnCartOperation(
                 status: newStatus,
               })
               .where(eq(invoices.id, matchedInvoice.id));
+
+            if (matchedInvoice.sourceType === "ONLINE") {
+              if (isFullyReturned) {
+                await tx
+                  .update(onlineOrders)
+                  .set({
+                    status: "CANCELLED",
+                    cancelReason:
+                      input.reason?.trim().slice(0, 500) || "مرتجع فاتورة كامل",
+                  })
+                  .where(
+                    and(
+                      eq(onlineOrders.invoiceId, Number(matchedInvoice.id)),
+                      sql`${onlineOrders.status} != 'CANCELLED'`,
+                    ),
+                  );
+              }
+              const linkedOrders = await tx
+                .select({ id: onlineOrders.id, orderNumber: onlineOrders.orderNumber })
+                .from(onlineOrders)
+                .where(eq(onlineOrders.invoiceId, Number(matchedInvoice.id)))
+                .for("update");
+              if (linkedOrders.length > 0) {
+                const remainingNetMerchandise = Decimal.max(
+                  0,
+                  money(matchedInvoice.total)
+                    .minus(newReturnedTotal)
+                    .minus(money(matchedInvoice.deliveryFee ?? "0")),
+                );
+                for (const ord of linkedOrders) {
+                  await reverseOnlineOrderLoyaltyPoints(tx, {
+                    onlineOrderId: Number(ord.id),
+                    remainingNetMerchandiseIqd: remainingNetMerchandise,
+                    idempotencyKey: `rev:order:${ord.id}:cartret:${toDbMoney(newReturnedTotal)}`,
+                    reasonLabel: isFullyReturned
+                      ? `استرداد نقاط مرتجع كامل للطلب ${ord.orderNumber}`
+                      : `استرداد نقاط مرتجع جزئي للطلب ${ord.orderNumber}`,
+                  });
+                }
+              }
+            }
           }
         }
 

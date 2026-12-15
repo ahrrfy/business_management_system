@@ -245,7 +245,7 @@ export async function listPendingTreasuryQueue(actor: Actor): Promise<PendingTre
   const sourceReceipt = alias(receipts, "queueSourceReceipt");
   const sourceEmployee = alias(users, "queueSourceEmployee");
   const holder = alias(users, "queueHolder");
-  const elevated = actor.role === "admin";
+  const elevated = actor.role === "admin" || Boolean(actor.isOwner);
   const rows = await requireDb()
     .select({
       id: receipts.id,
@@ -388,7 +388,8 @@ export async function reassignPendingTreasuryReceipt(
     if (row.status !== "PENDING") {
       throw new TRPCError({ code: "CONFLICT", message: "العهدة لم تعد معلّقة — لا تُعاد إسناداً" });
     }
-    if (actor.role !== "admin" && (row.branchId == null || Number(row.branchId) !== actor.branchId)) {
+    const actorCrossBranch = actor.role === "admin" || Boolean(actor.isOwner);
+    if (!actorCrossBranch && (row.branchId == null || Number(row.branchId) !== actor.branchId)) {
       throw new TRPCError({ code: "FORBIDDEN", message: "هذه العهدة لا تخص فرعك" });
     }
     const previousHolder = row.createdBy == null ? null : Number(row.createdBy);
@@ -400,10 +401,11 @@ export async function reassignPendingTreasuryReceipt(
     if (!target || !target.isActive) {
       throw new TRPCError({ code: "BAD_REQUEST", message: "المستلِم غير موجود أو معطّل" });
     }
-    if (!cashHandoverRecipientAllowed(targetProfile, target.role === "admin" || target.role === "manager")) {
+    const targetIsPrivileged = Boolean(target.isOwner) || target.role === "admin";
+    if (!cashHandoverRecipientAllowed(targetProfile, targetIsPrivileged || target.role === "manager")) {
       throw new TRPCError({ code: "BAD_REQUEST", message: "مستلِم النقد لا يملك صلاحية قبول عهدة التسليم" });
     }
-    if (targetProfile.branchId == null || Number(targetProfile.branchId) !== Number(row.branchId)) {
+    if (!targetIsPrivileged && (targetProfile.branchId == null || Number(targetProfile.branchId) !== Number(row.branchId))) {
       throw new TRPCError({ code: "BAD_REQUEST", message: "مستلِم النقد يجب أن يكون من فرع العهدة نفسه" });
     }
     // فصل المُسلِّم عن المستلم — الثابت الذي يفرضه `createCashDrop` عند الإنشاء
@@ -556,7 +558,8 @@ export async function acceptPendingTreasuryReceipt(
         message: "هذه العهدة مسندة إلى مستلم آخر",
       });
     }
-    if (row.branchId == null || Number(row.branchId) !== actor.branchId) {
+    const receiverCrossBranch = actor.role === "admin" || Boolean(actor.isOwner);
+    if (!receiverCrossBranch && (row.branchId == null || Number(row.branchId) !== actor.branchId)) {
       throw new TRPCError({
         code: "FORBIDDEN",
         message: "هذه العهدة لا تخص فرعك",

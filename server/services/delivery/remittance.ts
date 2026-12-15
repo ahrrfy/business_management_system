@@ -2,6 +2,7 @@
 // صافي النقد = الإجمالي − الأجور المحسومة − الاستقطاع الإضافي − العجز المصنف.
 import { TRPCError } from "@trpc/server";
 import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
+import { consignmentCustomerCreditDedupeFilter } from "./consignmentCreditKeys";
 import Decimal from "decimal.js";
 import {
   attachUnattachedInvoiceChargesTx,
@@ -846,22 +847,17 @@ export async function recordDeliveryRemittanceInTx(
     // الثانية — يحرسه اختبار receptionReviewFixes/F2) تبقى كما كانت: مقيَّدُها صفر فيُقيَّد
     // المحصَّلُ كلُّه؛ والمختومة كاملاً عند التسليم يبقى ائتمانُها صفراً. ولا يتجاوز الائتمان
     // متبقّي الفاتورة الحيّ أبداً (تسديدٌ كاونتريّ موازٍ يخفضه من خارج هذين المفتاحين).
-    const literalPrefix = (value: string) =>
-      `${value.replace(/[!%_]/g, "!$&")}%`;
     const creditedRows = await tx
       .select({ amount: accountingEntries.amount })
       .from(accountingEntries, { forceIndex: "uq_entry_dedupe" })
       .where(
         and(
           eq(accountingEntries.entryType, "PAYMENT_IN"),
-          or(
-            eq(
-              accountingEntries.dedupeKey,
-              `PAYMENT_IN:COURIER_DELIVERY:${Number(cn.id)}`,
-            ),
-            sql`${accountingEntries.dedupeKey} LIKE ${literalPrefix(`PAYMENT_IN:COURIER_DELIVERY_SUPP:${Number(cn.id)}:`)} ESCAPE '!'`,
-            sql`${accountingEntries.dedupeKey} LIKE ${literalPrefix(`PAYMENT_IN:REMIT:${Number(cn.id)}:`)} ESCAPE '!'`,
-          ),
+          consignmentCustomerCreditDedupeFilter(Number(cn.id), {
+            invoiceId: cn.invoiceId != null ? Number(cn.invoiceId) : null,
+            includeFulfillmentCharges: true,
+            includeExcess: true,
+          }),
         ),
       )
       .orderBy(asc(accountingEntries.dedupeKey))
@@ -874,10 +870,11 @@ export async function recordDeliveryRemittanceInTx(
       round2(newCollected.minus(alreadyCredited)),
       0,
     );
-    // Request-owned goods were allocated at actual collection. Its remitted cash
-    // also includes charges/excess, which must never pay the invoice again.
+    // للصفوف الحديثة الموّحدة: alreadyCredited يغطي ما قُيّد عند التسليم فيبقى uncredited = 0؛
+    // أمّا الصفوف الموروثة (بما فيها fulfillmentRequestId != null) التي لم يُقيّد لها PAYMENT_IN
+    // عند التسليم، فيسقّف الائتمان بمتبقّي الفاتورة الحيّ حتى لا تبقى ذمّة العميل معلّقة للأبد.
     const invoiceCredit =
-      cn.invoiceId == null || cn.fulfillmentRequestId != null
+      cn.invoiceId == null
         ? money(0)
         : Decimal.min(collected, Decimal.max(invRemaining, 0), uncredited);
     // الإغلاق المالي يقيس المتبقّي **الحيّ**: ما غطّاه الكاونتر ليس مطلوباً من الجهة، فتوريدُ
@@ -1891,36 +1888,36 @@ export async function recordDeliveryRemittanceInTx(
       }
     }
     const offset = offsets.get(w.id);
-    if (receiptInId != null && remitCash.gt(0)) {
+    const effectiveReceiptId = receiptInId ?? cardReceiptIds[0] ?? null;
+    let assignedChargeRemitted = money(0);
+    if (effectiveReceiptId != null && remitCash.gt(0)) {
       const chargeRemitted = await recordAssignedChargeRemittanceTx(
         tx,
         {
           consignmentId: w.id,
-          receiptId: receiptInId,
+          receiptId: effectiveReceiptId,
           amount: toDbMoney(remitCash),
           eventKey: `REMIT:${remittanceId}:${w.id}`,
         },
         { userId: actor.userId, branchId: input.branchId, role: actor.role },
       );
-      if (money(chargeRemitted.allocatedAmount).isZero() && w.hasAssignedCharges) {
-        const legacyChargeBudget = Decimal.max(
-          0,
-          Decimal.min(remitCash, w.collected.minus(w.invoiceCredit)),
+      assignedChargeRemitted = money(chargeRemitted.allocatedAmount);
+    }
+    if (assignedChargeRemitted.isZero() && w.hasAssignedCharges) {
+      const legacyChargeBudget = Decimal.max(0, w.collected.minus(w.invoiceCredit));
+      if (legacyChargeBudget.gt(0)) {
+        await settleLegacyRemittedChargesTx(
+          tx,
+          {
+            consignmentId: w.id,
+            partyId: input.partyId,
+            branchId: input.branchId,
+            receiptId: effectiveReceiptId,
+            amount: toDbMoney(legacyChargeBudget),
+            remittanceId,
+          },
+          { userId: actor.userId, branchId: input.branchId, role: actor.role },
         );
-        if (legacyChargeBudget.gt(0)) {
-          await settleLegacyRemittedChargesTx(
-            tx,
-            {
-              consignmentId: w.id,
-              partyId: input.partyId,
-              branchId: input.branchId,
-              receiptId: receiptInId,
-              amount: toDbMoney(legacyChargeBudget),
-              remittanceId,
-            },
-            { userId: actor.userId, branchId: input.branchId, role: actor.role },
-          );
-        }
       }
     }
     if (offset) {

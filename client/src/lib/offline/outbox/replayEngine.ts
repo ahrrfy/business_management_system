@@ -24,6 +24,7 @@ import {
   type DismissParkedResult,
   type OfflinePayload,
   type OutboxSummary,
+  type ShiftOutboxSummary,
   type ReissueFencedSaleResult,
   type ReplayApiMap,
   type ReplayArgs,
@@ -357,7 +358,7 @@ export async function readOutboxSummary(): Promise<OutboxSummary> {
       flushing: flushState.flushing,
       needsLogin: flushState.needsLogin,
     };
-  } catch {
+  } catch (err) {
     return {
       queued: 0,
       parked: 0,
@@ -365,21 +366,24 @@ export async function readOutboxSummary(): Promise<OutboxSummary> {
       queuedTotal: 0,
       flushing: false,
       needsLogin: false,
+      readError: err instanceof Error ? err.message : "تعذّر قراءة مخزن العمليات المحلية",
     };
   }
 }
 
 export async function readShiftOutboxSummary(
   shiftId?: number | null,
-): Promise<{ queued: number; queuedTotal: number }> {
+): Promise<ShiftOutboxSummary> {
   try {
     const items = await offlineDb.outbox
       .where("status")
       .anyOf("QUEUED", "SENDING", "PARKED")
       .toArray();
+    let unreadableCount = 0;
     const hydrated = await Promise.all(
       items.map(async (item) => {
         let decodedPayload: Record<string, unknown> | null = null;
+        let payloadUnreadable = false;
         try {
           decodedPayload = (await readItemPayload(item)) as unknown as Record<
             string,
@@ -392,6 +396,8 @@ export async function readShiftOutboxSummary(
             !isEncryptedEnvelope(item.payload)
           ) {
             decodedPayload = item.payload as Record<string, unknown>;
+          } else {
+            payloadUnreadable = true;
           }
         }
         const refundObj =
@@ -408,6 +414,15 @@ export async function readShiftOutboxSummary(
           null;
         const resolvedShiftId =
           item.capturedShiftId ?? item.shiftId ?? payloadShiftId;
+        if (payloadUnreadable && resolvedShiftId == null) {
+          unreadableCount += 1;
+        } else if (
+          payloadUnreadable &&
+          (shiftId == null || Number(resolvedShiftId) === Number(shiftId)) &&
+          (!item.total || Number.isNaN(Number(item.total)))
+        ) {
+          unreadableCount += 1;
+        }
 
         let cashAmountD = validatedTotal(item.total || "0", true);
         if (decodedPayload) {
@@ -480,11 +495,22 @@ export async function readShiftOutboxSummary(
       D(0),
     );
     return {
+      status: "ok",
       queued: shiftItems.length,
       queuedTotal: netCashD.toDecimalPlaces(2).toNumber(),
+      unreadableCount,
     };
-  } catch {
-    return { queued: 0, queuedTotal: 0 };
+  } catch (err) {
+    return {
+      status: "error",
+      queued: 0,
+      queuedTotal: 0,
+      unreadableCount: 0,
+      error:
+        err instanceof Error
+          ? err.message
+          : "تعذّر قراءة مخزن العمليات المحلية (IndexedDB)",
+    };
   }
 }
 

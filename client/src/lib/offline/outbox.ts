@@ -9,6 +9,7 @@ export {
   subscribeOutbox,
   type DismissParkedResult,
   type OutboxSummary,
+  type ShiftOutboxSummary,
   type ReissueFencedSaleResult,
   type ReplayApiMap,
   type ReplayArgs,

@@ -226,6 +226,7 @@ export function createAifaceSession(transport: AifaceTransport): AifaceSession {
         foldSoon();
       }
       inflight.received += punches.length;
+      inflight.lastProgressAtMs = Date.now();
       const expected = Number(msg.count);
       if (Number.isFinite(expected) && expected >= 0) inflight.expected = expected;
       const more =
@@ -251,6 +252,7 @@ export function createAifaceSession(transport: AifaceTransport): AifaceSession {
         });
       }
       inflight.received += records.length;
+      inflight.lastProgressAtMs = Date.now();
       const expected = Number(msg.count);
       if (Number.isFinite(expected) && expected >= 0) inflight.expected = expected;
       const more =
@@ -320,6 +322,14 @@ export function createAifaceSession(transport: AifaceTransport): AifaceSession {
         }
       } catch (e) {
         logger.error({ err: e, cmd: msg.cmd ?? msg.ret }, "hrDevices/aiface: فشل معالجة رسالة");
+        if (typeof msg.ret === "string" && link?.inflight && link.inflight.cmd === msg.ret) {
+          try {
+            await requeueInflight(link);
+            if (device) pumpCommands(device.id);
+          } catch (requeueErr) {
+            logger.error({ err: requeueErr, deviceId: device?.id }, "hrDevices/aiface: فشل تحرير الأمر الجاري بعد الخطأ");
+          }
+        }
       }
     },
     async handleClose(): Promise<void> {

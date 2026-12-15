@@ -214,6 +214,8 @@ export interface DayCloseReconciliationResult {
     expectedCashOnHand: string;
     isReadyForFinalCount: boolean;
   } | null;
+  /** أسماء الأقسام المساعدة التي فشل تحميلها بدل إظهارها أصفاراً صامتة (C4). */
+  failedSections: string[];
 }
 
 interface ReceiptAgg {
@@ -273,6 +275,7 @@ export async function getDayCloseReconciliation(opts: {
     directMovements: { count: 0, net: '0.00', in: '0.00', out: '0.00', details: [] },
     receptionExtras: { fundedDrafts: { count: 0, heldNet: "0.00" }, discountByUser: [] },
     cashPosition: null,
+    failedSections: [],
   };
 
   const connection = getDb();
@@ -1024,6 +1027,9 @@ export async function getDayCloseReconciliation(opts: {
       return null;
     }),
   ]);
+  const failedSections: string[] = [];
+  if (fundedRes == null) failedSections.push("fundedOpenDrafts");
+  if (discRes == null) failedSections.push("manualDiscountsByUser");
   const fundedRow = rowsOf(fundedRes)[0];
   const discountByUser = rowsOf(discRes).map((r) => {
     const sub = money(r.subtotal ?? 0);
@@ -1826,6 +1832,7 @@ export async function getDayCloseReconciliation(opts: {
       discountByUser,
     },
     cashPosition,
+    failedSections,
     totals: {
       shiftCount: lines.length,
       openCount,

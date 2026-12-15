@@ -2,7 +2,7 @@ import { TRPCError } from "@trpc/server";
 import { createHash, randomUUID } from "node:crypto";
 import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import { digitalIntentSettlements, digitalRefundItems, digitalRefundPayments } from "../../../drizzle/digitalSettlementSchema";
-import { digitalSaleDetails, digitalSaleIntents, externalPaymentAttempts, invoices, receipts } from "../../../drizzle/schema";
+import { digitalSaleDetails, digitalSaleIntents, externalPaymentAttempts, invoices, receipts, shifts } from "../../../drizzle/schema";
 import { logAuditTx } from "../auditService";
 import { appErrorMessage } from "../../../shared/errors";
 import { digitalRefundMethodAllowed, type DigitalCardRefundControl, type DigitalRefundTender } from "../../../shared/digitalPaymentSettlement";
@@ -239,9 +239,43 @@ export async function executeDigitalRefund(tx: Tx, context: DigitalRefundContext
   if (row.status === "COMPLETED") return { refundId: Number(row.id), receiptId: Number(row.receiptId), replay: true };
   await assertActorRefundCapTx(tx, actor, context.amount);
   if (tender.method === "CARD" && Number(row.confirmedBy) !== actor.userId && !(await resolveApprovalActor(tx, actor, { current: true })).isOwner) refundError("اعتمد رد البطاقة بحساب الموظف الذي أكد نجاحه أو بمعالجة المالك");
+  let cashBucket: "DRAWER" | "TREASURY" | null = null;
+  let cashShiftId: number | null = null;
   if (tender.method === "CASH") {
-    assertTreasuryOutException("DIGITAL_CARD_REVERSAL_COMPENSATION");
-    await assertCashOutAvailable(tx, { branchId: context.branchId, cashBucket: "TREASURY", amount: money(context.amount), operation: "رد قيمة كروت رقمية" });
+    const requestedBucket = tender.cashBucket ?? "TREASURY";
+    if (requestedBucket === "DRAWER") {
+      const targetShiftId = tender.shiftId ?? null;
+      if (!targetShiftId) {
+        refundError("اختر وردية مفتوحة لرد النقد من درج الكاشير، أو اختر الصرف من خزينة الفرع");
+      }
+      const [openShift] = await tx
+        .select({ id: shifts.id, status: shifts.status, branchId: shifts.branchId })
+        .from(shifts)
+        .where(eq(shifts.id, targetShiftId))
+        .for("update")
+        .limit(1);
+      if (!openShift || openShift.status !== "OPEN" || Number(openShift.branchId) !== context.branchId) {
+        refundError("الوردية المحددة لرد النقد غير مفتوحة أو لا تتبع هذا الفرع");
+      }
+      await assertCashOutAvailable(tx, {
+        branchId: context.branchId,
+        cashBucket: "DRAWER",
+        shiftId: targetShiftId,
+        amount: money(context.amount),
+        operation: "رد قيمة كروت رقمية",
+      });
+      cashBucket = "DRAWER";
+      cashShiftId = targetShiftId;
+    } else {
+      assertTreasuryOutException("DIGITAL_CARD_REVERSAL_COMPENSATION");
+      await assertCashOutAvailable(tx, {
+        branchId: context.branchId,
+        cashBucket: "TREASURY",
+        amount: money(context.amount),
+        operation: "رد قيمة كروت رقمية",
+      });
+      cashBucket = "TREASURY";
+    }
   }
   const attributionShiftId =
     tender.method === "CARD"
@@ -249,13 +283,13 @@ export async function executeDigitalRefund(tx: Tx, context: DigitalRefundContext
           userId: actor.userId,
           branchId: context.branchId,
         })
-      : null;
+      : cashShiftId;
   const inserted = await tx.insert(receipts).values({ invoiceId: context.invoiceId, branchId: context.branchId, shiftId: attributionShiftId,
-    direction: "OUT", amount: context.amount, paymentMethod: tender.method, cashBucket: tender.method === "CASH" ? "TREASURY" : null,
+    direction: "OUT", amount: context.amount, paymentMethod: tender.method, cashBucket,
     referenceNumber: row.normalizedReference, status: "COMPLETED", partyType: context.customerId != null ? "CUSTOMER" : "OTHER",
     partyId: context.customerId, description: context.reason, createdBy: actor.userId });
   const receiptId = extractInsertId(inserted);
-  const asset = tender.method === "CASH" ? "TREASURY_CASH" : "CARD_BANK";
+  const asset = tender.method === "CASH" ? (cashBucket === "DRAWER" ? "CASH" : "TREASURY_CASH") : "CARD_BANK";
   const amount = money(context.amount);
   const components = { roleDebits: { [liabilityRole]: amount }, roleCredits: { [asset]: amount } };
   await postEntry(tx, { entryType: "PAYMENT_OUT", branchId: context.branchId, invoiceId: context.invoiceId,

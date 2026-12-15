@@ -38,7 +38,14 @@ export interface DeviceLink {
   send: (obj: Record<string, unknown>) => void;
   close: () => void;
   /** أمر واحد قيد التنفيذ لكل جهاز (البروتوكول طلب/استجابة على نفس المقبس). */
-  inflight: { commandId: number; cmd: string; received: number; expected: number | null } | null;
+  inflight: {
+    commandId: number;
+    cmd: string;
+    received: number;
+    expected: number | null;
+    sentAtMs: number;
+    lastProgressAtMs: number;
+  } | null;
 }
 
 export type DeviceRow = HrFingerprintDevice;
@@ -97,11 +104,47 @@ export function baghdadNow(): string {
   return `${get("year")}-${get("month")}-${get("day")} ${get("hour")}:${get("minute")}:${get("second")}`;
 }
 
-/** تطبيع توقيت بصمة قادم من جهاز إلى "YYYY-MM-DD HH:MM:SS" — null إن لم يُفهم. */
-export function normalizePunchTime(s: unknown): string | null {
+/** نافذة قبول توقيت البصمة ضد أعطال CMOS/الساعة (لا قبل 2020 ولا مستقبلية بأكثر من 15 دقيقة بتوقيت بغداد). */
+const MIN_VALID_PUNCH_YEAR = 2020;
+const MAX_FUTURE_SKEW_MS = 15 * 60 * 1000;
+
+function baghdadWallMsFromDate(date: Date): number {
+  return date.getTime() + 3 * 60 * 60 * 1000;
+}
+
+/** تطبيع والتحقق التقويمي والزمني الصارم لتوقيت بصمة قادم من جهاز إلى "YYYY-MM-DD HH:MM:SS" — null إن كان فاسداً أو منحرفاً. */
+export function normalizePunchTime(s: unknown, nowMs: number = Date.now()): string | null {
   if (typeof s !== "string") return null;
   const t = s.trim().replace("T", " ");
   const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})(?::(\d{2}))?$/.exec(t);
   if (!m) return null;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const hour = Number(m[4]);
+  const minute = Number(m[5]);
+  const second = Number(m[6] ?? "00");
+  if (
+    year < MIN_VALID_PUNCH_YEAR ||
+    month < 1 || month > 12 ||
+    day < 1 || day > 31 ||
+    hour < 0 || hour > 23 ||
+    minute < 0 || minute > 59 ||
+    second < 0 || second > 59
+  ) {
+    return null;
+  }
+  const probe = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
+  if (
+    probe.getUTCFullYear() !== year ||
+    probe.getUTCMonth() + 1 !== month ||
+    probe.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  const maxAllowedBaghdadWallMs = baghdadWallMsFromDate(new Date(nowMs)) + MAX_FUTURE_SKEW_MS;
+  if (probe.getTime() > maxAllowedBaghdadWallMs) {
+    return null;
+  }
   return `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]}:${m[6] ?? "00"}`;
 }

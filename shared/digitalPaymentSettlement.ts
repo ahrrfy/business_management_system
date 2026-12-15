@@ -2,7 +2,7 @@
 export type DigitalRefundMethod = "CASH" | "CARD";
 export type DigitalRefundStage = "RESERVE" | "RELEASE" | "EVIDENCE" | "EXECUTE";
 export type DigitalRefundTender =
-  | { method: "CASH" }
+  | { method: "CASH"; cashBucket?: "DRAWER" | "TREASURY"; shiftId?: number }
   | { method: "CARD"; reference: string; confirmed: true };
 
 export type DigitalCardRefundControl =

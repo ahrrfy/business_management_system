@@ -6,6 +6,8 @@ import { getDb, type Tx } from "../db";
 import { enqueuePostCommit, withTx, type Actor, type MaybeScopedActor } from "./tx";
 import { baghdadToday } from "./businessDay";
 import { canCrossBranches } from "../lib/branchAuthority";
+import { rethrowIfTransactionFatal } from "../lib/txFatalError";
+import { logger } from "../logger";
 import { invalidateAuthSessionCache } from "../auth/sessionCacheHooks";
 import { evictUserRealtimeStreams } from "../realtime";
 import { logAuditTx } from "./auditService";
@@ -573,8 +575,14 @@ export async function applyDueEmployeeTransfersTx(
     try {
       await executeTransferInTx(tx, tr);
       executed++;
-    } catch {
-      // تجاوز آمن اذا تغير الفرع يدويا خارج القرار المؤجل
+    } catch (err) {
+      rethrowIfTransactionFatal(err);
+      if (!(err instanceof TRPCError)) throw err;
+      // تجاوز آمن مع تسجيل تحذير إذا تغيّر الفرع يدوياً خارج القرار المؤجّل
+      logger.warn(
+        { err: err.message, code: err.code, transferId: tr.id, employeeId: tr.employeeId },
+        "employeeTransfer: تجاوز تنفيذ نقل مؤجّل بسبب تعارض حالة الفرع",
+      );
     }
   }
   return executed;

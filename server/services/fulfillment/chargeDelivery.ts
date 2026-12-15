@@ -1341,7 +1341,7 @@ export async function settleLegacyRemittedChargesTx(
     consignmentId: number;
     partyId: number;
     branchId: number;
-    receiptId: number;
+    receiptId: number | null;
     amount: string;
     remittanceId: number;
   },
@@ -1353,6 +1353,7 @@ export async function settleLegacyRemittedChargesTx(
   if (left.lte(0)) return { allocatedAmount: "0.00" };
   const sourceHash = fulfillmentFingerprint(input);
   const key = `lrm:${input.remittanceId}:${input.consignmentId}:${sourceHash.slice(0, 24)}`;
+  const paymentKind = input.receiptId != null ? "COURIER_REMITTANCE" : "COURIER_COLLECTION";
   let allocated = money(0);
   for (const charge of assigned.rows) {
     if (!["APPROVED", "COMPLETED"].includes(charge.status)) continue;
@@ -1364,7 +1365,7 @@ export async function settleLegacyRemittedChargesTx(
     await tx.insert(fulfillmentChargePayments).values({
       chargeId: charge.id,
       branchId: charge.branchId,
-      kind: "COURIER_REMITTANCE",
+      kind: paymentKind,
       partyId: input.partyId,
       consignmentId: input.consignmentId,
       receiptId: input.receiptId,

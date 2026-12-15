@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import Decimal from "decimal.js";
-import { and, asc, desc, eq, gt, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 
 import { appErrorMessage } from "../../../shared/errors";
 import {
@@ -144,6 +144,14 @@ function parseOriginalEarnedNetMerchandise(note: string | null): Decimal | null 
 function parseUnrecoveredPointsFromNote(note: string | null): Decimal {
   if (!note) return money(0);
   const match = note.match(/تعذّر استرداد\s+(\d+(?:\.\d+)?)\s+نقطة/);
+  if (!match?.[1]) return money(0);
+  const parsed = money(match[1]);
+  return parsed.gt(0) ? parsed : money(0);
+}
+
+function parseOffsetDebtPointsFromNote(note: string | null): Decimal {
+  if (!note) return money(0);
+  const match = note.match(/\[OFFSET_DEBT:(\d+(?:\.\d+)?)\]/);
   if (!match?.[1]) return money(0);
   const parsed = money(match[1]);
   return parsed.gt(0) ? parsed : money(0);
@@ -310,26 +318,53 @@ export async function awardDeliveredOnlineOrderPoints(
     )[0]!;
   }
 
-  const nextBalance = round2(money(account.pointsBalance).plus(points));
+  const debtHistory = await tx
+    .select({
+      entryType: loyaltyLedgerEntries.entryType,
+      note: loyaltyLedgerEntries.note,
+    })
+    .from(loyaltyLedgerEntries)
+    .where(
+      and(
+        eq(loyaltyLedgerEntries.accountId, Number(account.id)),
+        inArray(loyaltyLedgerEntries.entryType, ["ORDER_REVERSE", "ORDER_EARN"]),
+      ),
+    );
+  let totalUnrecoveredDebt = money(0);
+  let totalOffsetDebt = money(0);
+  for (const h of debtHistory) {
+    if (h.entryType === "ORDER_REVERSE") {
+      totalUnrecoveredDebt = totalUnrecoveredDebt.plus(parseUnrecoveredPointsFromNote(h.note));
+    } else if (h.entryType === "ORDER_EARN") {
+      totalOffsetDebt = totalOffsetDebt.plus(parseOffsetDebtPointsFromNote(h.note));
+    }
+  }
+  const pendingDebt = round2(Decimal.max(0, totalUnrecoveredDebt.minus(totalOffsetDebt)));
+  const debtOffset = round2(Decimal.min(points, pendingDebt));
+  const netAwardedPoints = round2(Decimal.max(0, points.minus(debtOffset)));
+
+  const nextBalance = round2(money(account.pointsBalance).plus(netAwardedPoints));
   await tx
     .update(loyaltyAccounts)
     .set({ pointsBalance: toDbMoney(nextBalance) })
     .where(eq(loyaltyAccounts.id, Number(account.id)));
 
+  const offsetTag = debtOffset.gt(0) ? ` [OFFSET_DEBT:${toDbMoney(debtOffset)}]` : "";
   await tx.insert(loyaltyLedgerEntries).values({
     accountId: Number(account.id),
     customerId,
     onlineOrderId: input.onlineOrderId,
     entryType: "ORDER_EARN",
+    // نحتفظ بإجمالي النقاط المكتسبة (gross) حتى يعكس المرتجع اللاحق كلاً من الرصيد والمقاصّة بدقة
     pointsDelta: toDbMoney(points),
     balanceAfter: toDbMoney(nextBalance),
     idempotencyKey,
-    note: `نقاط طلب مكتمل (صافي البضاعة ${toDbMoney(eligibleNetIqd)} د.ع)`,
+    note: `نقاط طلب مكتمل (صافي البضاعة ${toDbMoney(eligibleNetIqd)} د.ع)${offsetTag}`,
   });
 
   return {
     accountId: Number(account.id),
-    awarded: toDbMoney(points),
+    awarded: toDbMoney(netAwardedPoints),
     balance: toDbMoney(nextBalance),
   };
 }
@@ -490,10 +525,13 @@ export async function reverseOnlineOrderLoyaltyPoints(
 
   let priorAccountedClawback = money(0);
   for (const rev of priorReversals) {
-    const deducted = money(rev.pointsDelta).abs();
+    const explicitBalDeducted = parseBalanceDeductedPointsFromNote(rev.note);
+    const deducted = explicitBalDeducted ?? money(rev.pointsDelta).abs();
+    const couponRecovered = parseCouponRecoveredPointsFromNote(rev.note);
     const unrecovered = parseUnrecoveredPointsFromNote(rev.note);
     priorAccountedClawback = priorAccountedClawback
       .plus(deducted)
+      .plus(couponRecovered)
       .plus(unrecovered);
   }
 
@@ -511,24 +549,90 @@ export async function reverseOnlineOrderLoyaltyPoints(
   const actualDeducted = round2(
     Decimal.min(requiredClawback, availableBalance),
   );
-  const unrecovered = round2(requiredClawback.minus(actualDeducted));
-  const nextBalance = round2(
+  let unrecovered = round2(requiredClawback.minus(actualDeducted));
+  let nextBalance = round2(
     Decimal.max(0, availableBalance.minus(actualDeducted)),
   );
 
-  if (actualDeducted.gt(0)) {
+  // إغلاق ثغرة توليد كوبونات الولاء المجانية: إبطال قسائم LOY-* النشطة غير المستهلكة (LIFO) لتغطية العجز قبل إثبات دين نقاط،
+  // مع إعادة أي فائض في قيمة القسيمة المُبطلة إلى رصيد نقاط العميل وتوثيق المبلغ المسترد في الملاحظة لمنع الازدواج.
+  const voidedCodes: string[] = [];
+  let couponRecoveredTotal = money(0);
+  let couponExcessRestored = money(0);
+  if (unrecovered.gt(0)) {
+    const recentRedeems = await tx
+      .select({
+        id: loyaltyLedgerEntries.id,
+        pointsDelta: loyaltyLedgerEntries.pointsDelta,
+        note: loyaltyLedgerEntries.note,
+      })
+      .from(loyaltyLedgerEntries)
+      .where(
+        and(
+          eq(loyaltyLedgerEntries.accountId, Number(account.id)),
+          eq(loyaltyLedgerEntries.entryType, "REDEEM"),
+        ),
+      )
+      .orderBy(desc(loyaltyLedgerEntries.id))
+      .limit(50);
+
+    for (const redeem of recentRedeems) {
+      if (!unrecovered.gt(0)) break;
+      const code = extractCouponCodeFromLedgerNote(redeem.note);
+      if (!code) continue;
+      const redeemedPts = round2(money(redeem.pointsDelta).abs());
+      if (!redeemedPts.gt(0)) continue;
+      const [activeCoupon] = await tx
+        .select({
+          id: coupons.id,
+          status: coupons.status,
+          redemptionCount: coupons.redemptionCount,
+        })
+        .from(coupons)
+        .where(
+          and(
+            eq(coupons.codeHash, hashCouponCode(code)),
+            eq(coupons.customerId, Number(earnRow.customerId)),
+            eq(coupons.status, "ACTIVE"),
+            eq(coupons.redemptionCount, 0),
+          ),
+        )
+        .for("update")
+        .limit(1);
+      if (!activeCoupon) continue;
+      await tx
+        .update(coupons)
+        .set({ status: "VOID" })
+        .where(eq(coupons.id, Number(activeCoupon.id)));
+      voidedCodes.push(code);
+      const appliedFromCoupon = round2(Decimal.min(unrecovered, redeemedPts));
+      const excessFromCoupon = round2(Decimal.max(0, redeemedPts.minus(appliedFromCoupon)));
+      couponRecoveredTotal = round2(couponRecoveredTotal.plus(appliedFromCoupon));
+      if (excessFromCoupon.gt(0)) {
+        couponExcessRestored = round2(couponExcessRestored.plus(excessFromCoupon));
+        nextBalance = round2(nextBalance.plus(excessFromCoupon));
+      }
+      unrecovered = round2(Decimal.max(0, unrecovered.minus(appliedFromCoupon)));
+    }
+  }
+
+  if (!nextBalance.eq(availableBalance)) {
     await tx
       .update(loyaltyAccounts)
       .set({ pointsBalance: toDbMoney(nextBalance) })
       .where(eq(loyaltyAccounts.id, Number(account.id)));
   }
 
-  const deltaSigned = actualDeducted.gt(0) ? actualDeducted.negated() : money(0);
+  const deltaSigned = round2(nextBalance.minus(availableBalance));
+  const balTag = couponExcessRestored.gt(0) ? ` [BAL_DEDUCTED:${toDbMoney(actualDeducted)}]` : "";
+  const couponRecTag = couponRecoveredTotal.gt(0) ? ` [COUPON_RECOVERED:${toDbMoney(couponRecoveredTotal)}]` : "";
+  const voidedSuffix = voidedCodes.length > 0 ? ` — أُبطلت قسائم: ${voidedCodes.join(",")}` : "";
   const unrecoveredSuffix = unrecovered.gt(0)
     ? ` — تعذّر استرداد ${toDbMoney(unrecovered)} نقطة لاستنفاد الرصيد`
     : "";
-  const maxReasonLen = Math.max(0, 255 - unrecoveredSuffix.length);
-  const note = `${input.reasonLabel.slice(0, maxReasonLen)}${unrecoveredSuffix}`;
+  const trailing = `${balTag}${couponRecTag}${voidedSuffix}${unrecoveredSuffix}`;
+  const maxReasonLen = Math.max(0, 255 - trailing.length);
+  const note = `${input.reasonLabel.slice(0, maxReasonLen)}${trailing}`;
 
   await tx.insert(loyaltyLedgerEntries).values({
     accountId: Number(account.id),
@@ -555,6 +659,18 @@ function extractCouponCodeFromLedgerNote(note: string | null): string | null {
   if (bracketMatch?.[1]) return bracketMatch[1];
   const prefixMatch = note.match(/\b(LOY-[A-Z0-9-]+)\b/);
   return prefixMatch?.[1] ?? null;
+}
+
+function parseCouponRecoveredPointsFromNote(note: string | null): Decimal {
+  if (!note) return money(0);
+  const m = note.match(/\[COUPON_RECOVERED:([0-9]+(?:\.[0-9]+)?)\]/);
+  return m?.[1] ? round2(money(m[1])) : money(0);
+}
+
+function parseBalanceDeductedPointsFromNote(note: string | null): Decimal | null {
+  if (!note) return null;
+  const m = note.match(/\[BAL_DEDUCTED:([0-9]+(?:\.[0-9]+)?)\]/);
+  return m?.[1] ? round2(money(m[1])) : null;
 }
 
 async function generateUniqueLoyaltyCouponCode(tx: Tx): Promise<string> {

@@ -97,18 +97,51 @@ async function runCommandPump(deviceId: number, link: DeviceLink): Promise<void>
         .where(and(eq(hrDeviceCommands.id, next.id), eq(hrDeviceCommands.status, "sent")));
       return;
     }
-    link.inflight = { commandId: next.id, cmd: next.cmd, received: 0, expected: null };
+    const nowMs = Date.now();
+    link.inflight = {
+      commandId: next.id,
+      cmd: next.cmd,
+      received: 0,
+      expected: null,
+      sentAtMs: nowMs,
+      lastProgressAtMs: nowMs,
+    };
     link.send(buildAifaceCommand(next.cmd, next.payload));
     logger.info({ deviceId, cmd: next.cmd, commandId: next.id }, "hrDevices: أمر أُرسل للجهاز");
     return;
   }
 }
 
+/** مهلة انتظار رد جهاز AIFACE_WS قبل تحرير الأمر العالق تلقائياً (١٢٠ ثانية دون تقدم). */
+export const AIFACE_COMMAND_LEASE_MS = 120_000;
+
 /** دفع الأمر التالي لجهاز متصل (aiface) — تُستدعى بعد التسجيل وبعد اكتمال كل أمر. */
 export function pumpCommands(deviceId: number): void {
   if (!commandClaimsAccepting) return;
   const link = getLink(deviceId);
-  if (!link || link.inflight) return;
+  if (!link) return;
+  if (link.inflight) {
+    const idleMs = Date.now() - link.inflight.lastProgressAtMs;
+    if (idleMs < AIFACE_COMMAND_LEASE_MS) return;
+    if (pumpingDeviceIds.has(deviceId)) return;
+    const staleCmd = link.inflight;
+    pumpingDeviceIds.add(deviceId);
+    let tracked!: Promise<void>;
+    tracked = completeInflight(
+      link,
+      false,
+      { timeoutMs: idleMs, received: staleCmd.received },
+      `انتهت مهلة انتظار رد الجهاز على الأمر ${staleCmd.cmd} (${Math.round(idleMs / 1000)} ثانية)`,
+    )
+      .catch((e) => logger.error({ err: e, deviceId, commandId: staleCmd.commandId }, "hrDevices: فشل تحرير أمر منتهي المهلة"))
+      .finally(() => {
+        activeCommandPumps.delete(tracked);
+        pumpingDeviceIds.delete(deviceId);
+        pumpCommands(deviceId);
+      });
+    activeCommandPumps.add(tracked);
+    return;
+  }
   if (pumpingDeviceIds.has(deviceId)) {
     pendingRepumpDeviceIds.add(deviceId);
     return;

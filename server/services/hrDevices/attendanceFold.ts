@@ -791,21 +791,21 @@ export async function refoldMonthFingerprintAttendance(
         date: g.date,
         punchIds: [],
         parkIfLocked: false,
-      }).catch(() => "locked" as const);
+      });
       if (outcome === "cleaned") {
         cleanedGhostDays++;
-      }
-      if (g.ids.length > 0) {
-        await db
-          .update(hrAttendancePunches)
-          .set({
-            processedAt: sql`CURRENT_TIMESTAMP`,
-            processNote: `موقوف عن العمل بقرار ${activeSuspension.decisionNumber}`.slice(
-              0,
-              200,
-            ),
-          })
-          .where(inArray(hrAttendancePunches.id, g.ids));
+        if (g.ids.length > 0) {
+          await db
+            .update(hrAttendancePunches)
+            .set({
+              processedAt: sql`CURRENT_TIMESTAMP`,
+              processNote: `موقوف عن العمل بقرار ${activeSuspension.decisionNumber}`.slice(
+                0,
+                200,
+              ),
+            })
+            .where(inArray(hrAttendancePunches.id, g.ids));
+        }
       }
       continue;
     }
