@@ -1262,7 +1262,7 @@ export async function recognizeDeliveredShipmentFeeTx(
       }
       if (cn.feeCollection === "COURIER") {
         await appendDeliveryLedgerEntry(tx, {
-          eventKey: `CN:${cn.id}:FEE_PAID_DIRECT`,
+          eventKey: `CN:${cn.id}:FEE_PAID_DIRECT${cycleSuffix}`,
           partyId: Number(cn.partyId),
           consignmentId: Number(cn.id),
           branchId: Number(cn.branchId),
@@ -1870,7 +1870,13 @@ export async function confirmConsignmentDelivery(
     const correctedReturn = input.statementWitness?.kind === "MANUAL_PROOF" && cn.parcelStatus === "RETURNED" &&
       partialProof?.invoiceId === cn.invoiceId && partialProof.claimVersion === cn.codClaimVersion &&
       !!partialProof.deliveredLines?.length && !!partialProof.receivedLines?.length;
+    const legacyDeliveredMissingTimestamp =
+      cn.parcelStatus === "DELIVERED" &&
+      !cn.courierDeliveredAt &&
+      cn.status !== "RETURNED" &&
+      cn.status !== "CANCELLED";
     const parcelOut = correctedReturn ||
+      legacyDeliveredMissingTimestamp ||
       cn.parcelStatus === "ASSIGNED" ||
       cn.parcelStatus === "ACCEPTED" ||
       cn.parcelStatus === "PICKED_UP" ||
@@ -2242,6 +2248,17 @@ export async function confirmConsignmentDelivery(
       }
 
       if (cod.gt(0) || (shortfallReason != null && shortage.gt(0))) {
+        const [undoCycleAgg] = await tx
+          .select({ cnt: sql<number>`COUNT(*)` })
+          .from(deliveryEvents)
+          .where(
+            and(
+              eq(deliveryEvents.consignmentId, Number(cn.id)),
+              eq(deliveryEvents.eventType, "DELIVERY_CONFIRMATION_UNDONE"),
+            ),
+          );
+        const deliveryCycle = Number(undoCycleAgg?.cnt ?? 0);
+        const deliveryCycleSuffix = deliveryCycle > 0 ? `:R${deliveryCycle}` : "";
         if (cn.custodyRecognizedAt == null) {
           // نُصعِّد عهدةَ المندوب بـ**مجموع** ما يتحمّله (نقدٌ قبضه + عجزٌ يتحمّله):
           //   COD_COLLECTED رفعُ عهدةٍ نقديّة (قبضٌ فعليّ)،
@@ -2258,7 +2275,7 @@ export async function confirmConsignmentDelivery(
           await adjustDeliveryBalance(tx, membership.partyId, custodyRise);
           if (cod.gt(0)) {
             await appendDeliveryLedgerEntry(tx, {
-              eventKey: `CN:${cn.id}:COD_COLLECTED`,
+              eventKey: `CN:${cn.id}:COD_COLLECTED${deliveryCycleSuffix}`,
               partyId: membership.partyId,
               consignmentId: Number(cn.id),
               branchId: Number(cn.branchId),
@@ -2269,7 +2286,7 @@ export async function confirmConsignmentDelivery(
           }
           if (shortfallReason) {
             await appendDeliveryLedgerEntry(tx, {
-              eventKey: `CN:${cn.id}:SHORTFALL_ASSIGNED`,
+              eventKey: `CN:${cn.id}:SHORTFALL_ASSIGNED${deliveryCycleSuffix}`,
               partyId: membership.partyId,
               consignmentId: Number(cn.id),
               branchId: Number(cn.branchId),
@@ -2283,7 +2300,7 @@ export async function confirmConsignmentDelivery(
           await postEntry(tx, {
             entryType: "DELIVERY_DISPATCH",
             postingIntent: deliveryDispatchMemoIntent(),
-            dedupeKey: `DELIVERY_CUSTODY:${cn.id}`,
+            dedupeKey: `DELIVERY_CUSTODY:${cn.id}${deliveryCycleSuffix}`,
             branchId: Number(cn.branchId),
             invoiceId: Number(cn.invoiceId),
             deliveryPartyId: membership.partyId,
@@ -2302,7 +2319,7 @@ export async function confirmConsignmentDelivery(
         await postEntry(tx, {
           entryType: "PAYMENT_IN",
           postingIntent: deliveryCustomerCollectionIntent(customerSettleAmount),
-          dedupeKey: `PAYMENT_IN:COURIER_DELIVERY:${cn.id}`,
+          dedupeKey: `PAYMENT_IN:COURIER_DELIVERY:${cn.id}${deliveryCycleSuffix}`,
           branchId: Number(cn.branchId),
           invoiceId: Number(cn.invoiceId),
           customerId: inv.customerId != null ? Number(inv.customerId) : null,

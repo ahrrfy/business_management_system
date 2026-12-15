@@ -8,6 +8,7 @@ import {
   CASH_VARIANCE_REASON_CODES_BY_SOURCE,
   CASH_VARIANCE_REASON_LABELS,
   type CashVarianceReasonCode,
+  type CashVarianceSettlementMode,
 } from "@shared/cashVariance";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { newClientRequestId } from "@/lib/countQueue";
@@ -47,6 +48,7 @@ export default function CashVarianceResolutionPanel() {
   });
   const [downloadingEvidence, setDownloadingEvidence] = useState(false);
   const [sourceType, setSourceType] = useState<SourceType>("CUSTODY");
+  const [settlementMode, setSettlementMode] = useState<CashVarianceSettlementMode>("EMPLOYEE_LIABILITY");
   const [sourceId, setSourceId] = useState("");
   const [reasonCode, setReasonCode] = useState<CashVarianceReasonCode>("CUSTODY_LOSS");
   const [reason, setReason] = useState("");
@@ -206,7 +208,9 @@ export default function CashVarianceResolutionPanel() {
     : selectedVariance.isPositive()
       ? "التزام معلّق بالزيادة — لا يُسجّل إيراداً"
       : selected.sourceType === "CUSTODY"
-        ? "ذمة على مسؤول العهدة المشتق من العقد"
+        ? selected.settlementMode === "OWNER_APPROVED_LOSS"
+          ? "مصروف خسائر عهدة معتمد من المالك (بلا ذمّة على الموظف)"
+          : "ذمة على مسؤول العهدة المشتق من العقد"
         : "مصروف خسائر خزينة معتمد بلا إسناد لموظف";
 
   return (
@@ -239,12 +243,25 @@ export default function CashVarianceResolutionPanel() {
             </AppSelect>
           </label>
           {sourceType === "CUSTODY" ? (
-            <div className="rounded-md border bg-muted/20 p-3 text-xs text-muted-foreground">
-              في العجز فقط يُشتق مسؤول العهدة من مالك الوردية أو مُسلِّم العهدة، ولا يعيّن موظفاً من هذه الشاشة.
-            </div>
+            <label className="space-y-1 text-sm">
+              <span>نمط تسوية عجز العهدة</span>
+              <AppSelect
+                value={settlementMode}
+                onValueChange={(val) =>
+                  setSettlementMode(val as CashVarianceSettlementMode)
+                }
+              >
+                <option value="EMPLOYEE_LIABILITY">
+                  ذمّة على الموظف المسؤول (الافتراضي)
+                </option>
+                <option value="OWNER_APPROVED_LOSS">
+                  خسارة معتمدة من المالك (للموظف المفصول/المنقول)
+                </option>
+              </AppSelect>
+            </label>
           ) : (
             <div className="rounded-md border bg-muted/20 p-3 text-xs text-muted-foreground">
-              المطابقة اليومية لا تعيّن موظفاً لغياب سجل حيازة حاكم؛ العجز المعتمد يرحّل إلى حساب الخسائر.
+              المصدر اليومي لا يعيّن موظفاً لغياب سجل حيازة حاكم؛ العجز المعتمد يرحّل إلى حساب الخسائر.
             </div>
           )}
           <label className="space-y-1 text-sm">
@@ -303,7 +320,12 @@ export default function CashVarianceResolutionPanel() {
                   clientRequestId: newClientRequestId(),
                 };
                 if (sourceType === "CUSTODY") {
-                  proposeM.mutate({ sourceType: "CUSTODY", reasonCode, ...common });
+                  proposeM.mutate({
+                    sourceType: "CUSTODY",
+                    reasonCode,
+                    settlementMode,
+                    ...common,
+                  });
                 } else {
                   if (reasonCode === "CUSTODY_LOSS") {
                     notify.err("عجز العهدة يتطلب مصدر عهدة موثّقاً");

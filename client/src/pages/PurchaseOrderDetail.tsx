@@ -44,6 +44,7 @@ import {
   PurchaseOrderEmergencyBanner,
   PurchaseOrderGovernance,
 } from "@/components/purchases/PurchaseOrderGovernance";
+import { PurchaseOrderShortCloseButton } from "@/components/purchases/PurchaseOrderShortCloseButton";
 import {
   PurchaseOrderActionDialogs,
   PurchaseRateAnomalyBanner,
@@ -65,11 +66,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 
-const PO_STATUS: Record<string, string> = { DRAFT: "مسوّدة", SENT: "مُرسَل", CONFIRMED: "مؤكّد", RECEIVED: "مُستلَم", CANCELLED: "ملغى" };
+const PO_STATUS: Record<string, string> = { DRAFT: "مسوّدة", SENT: "مُرسَل", CONFIRMED: "مؤكّد", RECEIVED: "مُستلَم", SHORT_CLOSED: "مغلق جزئياً", CANCELLED: "ملغى" };
 
 /** نبرة الحالة عبر variants الشارة (توكنز، لا ألوان خام — حارس check:colors). */
 function statusVariant(status: string): "default" | "secondary" | "destructive" | "outline" {
-  if (status === "RECEIVED") return "default";
+  if (status === "RECEIVED" || status === "SHORT_CLOSED") return "default";
   if (status === "CANCELLED") return "destructive";
   if (status === "DRAFT") return "outline";
   return "secondary";
@@ -547,6 +548,9 @@ export default function PurchaseOrderDetail() {
                   تعديل
                 </Link>
               </Button>
+            ) : null}
+            {canRequestControl && d.status === "CONFIRMED" ? (
+              <PurchaseOrderShortCloseButton purchaseOrderId={Number(d.id)} poNumber={d.poNumber ?? `#${d.id}`} revisionId={d.currentRevisionId ?? null} expectedVersion={Number(d.version)} onDone={invalidateDetail} />
             ) : null}
             {canReverseReceipt && (d.status === "RECEIVED" || d.status === "CONFIRMED") ? (
               <Button asChild size="sm" variant="outline">

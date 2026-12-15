@@ -239,8 +239,10 @@ export type PostingProfile =
   | "CASH_TRANSFER_OUT_IN_TRANSIT"
   | "INTERBRANCH_CLEARING_OUT"
   | "CASH_TRANSFER_IN_FROM_TRANSIT"
+  | "CASH_DROP_CANCEL_FROM_TRANSIT"
   | "CASH_TRANSFER_IN_FROM_CLEARING"
   | "CASH_CUSTODY_SHORTAGE"
+  | "CASH_CUSTODY_SHORTAGE_LOSS"
   | "CASH_CUSTODY_SURPLUS"
   | "SHIFT_FLOAT_FROM_TREASURY"
   | "TREASURY_FUNDING_CAPITAL"
@@ -460,8 +462,10 @@ export const ENTRY_TYPE_PROFILES = freezeProfileRegistry({
   ],
   CASH_TRANSFER_IN: [
     "CASH_TRANSFER_IN_FROM_TRANSIT",
+    "CASH_DROP_CANCEL_FROM_TRANSIT",
     "CASH_TRANSFER_IN_FROM_CLEARING",
     "CASH_CUSTODY_SHORTAGE",
+    "CASH_CUSTODY_SHORTAGE_LOSS",
     "CASH_CUSTODY_SURPLUS",
   ],
   SHIFT_FLOAT_OUT: ["SHIFT_FLOAT_FROM_TREASURY"],
@@ -2723,6 +2727,16 @@ export const PROFILE_POLICIES = Object.freeze({
       ],
     },
   ),
+  CASH_DROP_CANCEL_FROM_TRANSIT: profilePolicy(
+    "CASH_TRANSFER_IN",
+    ["CASH"],
+    ["CASH_IN_TRANSIT"],
+    {
+      sourceAssertions: [
+        sourceAssertion("amount", "DEBIT_MINUS_CREDIT", ["CASH"]),
+      ],
+    },
+  ),
   CASH_TRANSFER_OUT_IN_TRANSIT: profilePolicy(
     "CASH_TRANSFER_OUT",
     ["CASH_IN_TRANSIT"],
@@ -2777,6 +2791,22 @@ export const PROFILE_POLICIES = Object.freeze({
       requireRoleComponents: [
         "TREASURY_CASH",
         "EMPLOYEE_ADVANCES",
+        "CASH_IN_TRANSIT",
+      ],
+    },
+  ),
+  CASH_CUSTODY_SHORTAGE_LOSS: profilePolicy(
+    "CASH_TRANSFER_IN",
+    ["TREASURY_CASH", "LOSSES"],
+    ["CASH_IN_TRANSIT"],
+    {
+      reversible: false,
+      sourceAssertions: [
+        sourceAssertion("amount", "DEBIT_MINUS_CREDIT", ["TREASURY_CASH"]),
+      ],
+      requireRoleComponents: [
+        "TREASURY_CASH",
+        "LOSSES",
         "CASH_IN_TRANSIT",
       ],
     },

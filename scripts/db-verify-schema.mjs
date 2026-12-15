@@ -1651,6 +1651,8 @@ try {
     ["yearEndReopenRequests", "reversalEntryId"],
     ["yearEndReopenRequests", "reopenEventId"],
     ["yearEndReopenRequests", "yearEndReopenStatus"],
+    ["cashVarianceCases", "settlementMode"],
+    ["cashVarianceCases", "activeCustodyCountId"],
   ];
   const missingCritTables = CRITICAL_TABLES.filter((t) => !actual[t]);
   const missingCritCols = CRITICAL_COLUMNS.filter(

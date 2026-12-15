@@ -1,14 +1,19 @@
 import { scanAfter } from "../decisions/scan";
 import { TRPCError } from "@trpc/server";
-import { and, asc, desc, eq, getTableColumns, inArray, lt } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, inArray, lt, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/mysql-core";
 import {
   branches,
+  goodsReceiptItems,
+  goodsReceipts,
   purchaseOrderControlRequests,
   purchaseOrderEvents,
   purchaseOrderItems,
   purchaseOrders,
   shifts,
+  supplierInvoiceMatchAllocations,
+  supplierInvoiceMatchRuns,
+  supplierInvoices,
   suppliers,
   users,
 } from "../../../drizzle/schema";
@@ -37,6 +42,7 @@ import {
   getPurchaseControlSettingsTx,
   hasCompleteRequisitionCoverageTx,
   releasePurchaseOrderRevisionAllocationsTx,
+  releaseUnreceivedPurchaseOrderAllocationsTx,
 } from "./requisitions";
 import { appendPurchaseOrderEventTx } from "./revisions";
 import {
@@ -60,7 +66,8 @@ import {
 export type PurchaseOrderControlKind =
   | "APPROVE_REVISION"
   | "CANCEL_ORDER"
-  | "EMERGENCY_ORDER";
+  | "EMERGENCY_ORDER"
+  | "SHORT_CLOSE";
 
 export type PurchaseOrderControlRequestInput = {
   purchaseOrderId: number;
@@ -500,6 +507,39 @@ export async function requestPurchaseOrderControlTx(
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: "المراجعة مغطاة بالكامل بطلبات شراء؛ لا حاجة لاستثناء طارئ",
+      });
+    }
+  } else if (input.kind === "SHORT_CLOSE") {
+    if (po.status !== "CONFIRMED") {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "حالة أمر الشراء لا تقبل الإغلاق الجزئي (SHORT_CLOSE)",
+          why: `الحالة الحالية (${po.status}) يجب أن تكون معتمدة (CONFIRMED) مع استلام جزئي فعلي.`,
+          doThis: "تأكد من استلام جزء من الكمية فعلياً، أو استخدم الإلغاء الكامل إذا لم يُستلم أي صنف.",
+        }),
+      });
+    }
+    const [recAgg] = await tx
+      .select({
+        netReceived: sql<number>`COALESCE(SUM(GREATEST(0, ${goodsReceiptItems.acceptedBaseQuantity} - ${goodsReceiptItems.reversedBaseQuantity})), 0)`,
+      })
+      .from(goodsReceiptItems)
+      .innerJoin(goodsReceipts, eq(goodsReceipts.id, goodsReceiptItems.goodsReceiptId))
+      .where(
+        and(
+          eq(goodsReceipts.purchaseOrderId, Number(po.id)),
+          inArray(goodsReceipts.status, ["POSTED", "PARTIALLY_REVERSED"]),
+        ),
+      );
+    if (Number(recAgg?.netReceived ?? 0) <= 0) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن إغلاق أمر الشراء جزئياً بدون استلام فعلي",
+          why: "لم يُستلَم أي صنف على هذا الأمر حتى الآن.",
+          doThis: "استخدم مسار «إلغاء أمر الشراء» بدلاً من الإغلاق الجزئي.",
+        }),
       });
     }
   } else if (!["DRAFT", "SENT", "CONFIRMED"].includes(po.status)) {
@@ -1263,6 +1303,116 @@ export async function decidePurchaseOrderControl(
       applicationEvidence = {
         releasedRequisitionAllocations: releasedAllocations,
         shippingPaymentRequestReceiptId,
+      };
+    } else if (request.kind === "SHORT_CLOSE") {
+      if (po.status !== "CONFIRMED") {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "حالة أمر الشراء لم تعد تقبل الإغلاق الجزئي",
+            why: `الحالة الحالية للأمر هي ${po.status}.`,
+            doThis: "حدّث الشاشة وراجع حالة أمر الشراء.",
+          }),
+        });
+      }
+      const settings = await getPurchaseControlSettingsTx(tx, Number(po.branchId));
+      const grnItems = await tx
+        .select({
+          id: goodsReceiptItems.id,
+          netReceived: sql<number>`GREATEST(0, ${goodsReceiptItems.acceptedBaseQuantity} - ${goodsReceiptItems.reversedBaseQuantity})`,
+        })
+        .from(goodsReceiptItems)
+        .innerJoin(goodsReceipts, eq(goodsReceipts.id, goodsReceiptItems.goodsReceiptId))
+        .where(
+          and(
+            eq(goodsReceipts.purchaseOrderId, Number(po.id)),
+            inArray(goodsReceipts.status, ["POSTED", "PARTIALLY_REVERSED"]),
+          ),
+        );
+      const totalReceived = grnItems.reduce(
+        (sum, r) => sum + Math.max(0, Number(r.netReceived ?? 0)),
+        0,
+      );
+      if (totalReceived <= 0) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "تعذّر الإغلاق الجزئي لعدم وجود كميات مستلَمة",
+            why: "تم عكس أو غياب جميع أذونات الاستلام على هذا الأمر.",
+            doThis: "استخدم «إلغاء أمر الشراء» بدلاً من الإغلاق الجزئي.",
+          }),
+        });
+      }
+      if (settings.blockUninvoicedReceiptsAtClose) {
+        const grnItemIds = grnItems.map((r) => Number(r.id));
+        const matchedRows = grnItemIds.length
+          ? await tx
+              .select({
+                goodsReceiptItemId: supplierInvoiceMatchAllocations.goodsReceiptItemId,
+                matchedQty: supplierInvoiceMatchAllocations.matchedBaseQuantity,
+                supplierInvoiceId: supplierInvoiceMatchRuns.supplierInvoiceId,
+                runNo: supplierInvoiceMatchRuns.runNo,
+              })
+              .from(supplierInvoiceMatchAllocations)
+              .innerJoin(
+                supplierInvoiceMatchRuns,
+                eq(supplierInvoiceMatchRuns.id, supplierInvoiceMatchAllocations.matchRunId),
+              )
+              .innerJoin(
+                supplierInvoices,
+                eq(supplierInvoices.id, supplierInvoiceMatchRuns.supplierInvoiceId),
+              )
+              .where(
+                and(
+                  inArray(supplierInvoiceMatchAllocations.goodsReceiptItemId, grnItemIds),
+                  eq(supplierInvoices.status, "POSTED"),
+                ),
+              )
+          : [];
+        const latestRunByInv = new Map<number, number>();
+        for (const r of matchedRows) {
+          const invId = Number(r.supplierInvoiceId);
+          if (Number(r.runNo) > (latestRunByInv.get(invId) ?? 0)) {
+            latestRunByInv.set(invId, Number(r.runNo));
+          }
+        }
+        const matchedByGrn = new Map<number, number>();
+        for (const r of matchedRows) {
+          if (Number(r.runNo) !== latestRunByInv.get(Number(r.supplierInvoiceId))) continue;
+          const gid = Number(r.goodsReceiptItemId);
+          matchedByGrn.set(gid, (matchedByGrn.get(gid) ?? 0) + Number(r.matchedQty ?? 0));
+        }
+        const uninvoicedQty = grnItems.reduce((sum, item) => {
+          const rec = Math.max(0, Number(item.netReceived ?? 0));
+          const invd = matchedByGrn.get(Number(item.id)) ?? 0;
+          return sum + Math.max(0, rec - invd);
+        }, 0);
+        if (uninvoicedQty > 0) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: appErrorMessage({
+              what: "تعذّر الإغلاق الجزئي لوجود استلامات غير مفوترة من المورّد",
+              why: `سياسة الفرع تمنع الإغلاق قبل مطابقة الفواتير — المتبقي غير المفوتر: ${uninvoicedQty} وحدة أساس.`,
+              doThis: "ثبّت فاتورة المورّد للكميات المستلَمة فعلياً ثم أعد تنفيذ الإغلاق الجزئي.",
+            }),
+          });
+        }
+      }
+      const releasedAllocations =
+        po.currentRevisionId == null
+          ? []
+          : await releaseUnreceivedPurchaseOrderAllocationsTx(
+              tx,
+              Number(po.id),
+              Number(po.currentRevisionId),
+            );
+      await tx
+        .update(purchaseOrders)
+        .set({ status: "SHORT_CLOSED" })
+        .where(eq(purchaseOrders.id, po.id));
+      applicationEvidence = {
+        releasedRequisitionAllocations: releasedAllocations,
+        totalReceivedBaseQuantity: totalReceived,
       };
     } else {
       const settings = await getPurchaseControlSettingsTx(

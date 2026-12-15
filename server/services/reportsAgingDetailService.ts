@@ -122,7 +122,7 @@ export async function getArApAgingDetail(opts: {
             CAST(${openBalance} AS CHAR) AS unpaid
           FROM (${arAgingDocumentsSql()}) i
           LEFT JOIN customers c ON c.id = i.customerId
-          WHERE i.invoiceStatus IN ('PENDING', 'PARTIALLY_PAID')
+          WHERE i.invoiceStatus IN ('PENDING', 'PARTIALLY_PAID', 'CONFIRMED')
             AND ${openBalance} > 0
             ${branchId ? sql`AND i.branchId = ${branchId}` : sql``}
           ORDER BY daysOverdue DESC, i.id DESC

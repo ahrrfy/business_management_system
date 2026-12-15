@@ -53,11 +53,11 @@ const REJECT_IS_FREE = null;
  *   إسقاطه إلى `null` قرارُ مالكٍ لا قرارُ مبرمج**، لأنّه حذفُ بوّابة.
  */
 export function purchaseOrderControlTrigger(
-  kind: "APPROVE_REVISION" | "CANCEL_ORDER" | "EMERGENCY_ORDER",
+  kind: "APPROVE_REVISION" | "CANCEL_ORDER" | "EMERGENCY_ORDER" | "SHORT_CLOSE",
   approve: boolean,
 ): ApprovalTrigger | null {
   if (!approve) return REJECT_IS_FREE;
-  return kind === "CANCEL_ORDER" ? "ERASE_EFFECT" : null;
+  return kind === "CANCEL_ORDER" || kind === "SHORT_CLOSE" ? "ERASE_EFFECT" : null;
 }
 
 /**

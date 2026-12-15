@@ -4,6 +4,8 @@ import { and, asc, desc, eq, inArray, like, lt, sql } from "drizzle-orm";
 import { appErrorMessage } from "@shared/errors";
 import {
   branches,
+  goodsReceiptItems,
+  goodsReceipts,
   productVariants,
   products,
   purchaseControlSettings,
@@ -1275,6 +1277,121 @@ export async function releasePurchaseOrderRevisionAllocationsTx(
     requisitionItemId: Number(allocation.requisitionItemId),
     quantity: Number(allocation.quantity),
   }));
+}
+
+/**
+ * I1 (PR #5 / R2-14): تحرير الفائض غير المستلم فقط عند الإغلاق الجزئي (SHORT_CLOSE) لأمر شراء.
+ * يحسب الكمية المستلمة فعلياً لهذا الأمر فقط من `goodsReceiptItems` ويطرح الفائض غير المستلم
+ * مع ضمان بقاء `orderedBaseQuantity >= receivedBaseQuantity` حفاظاً على قيد `chk_purchase_req_item_quantities`.
+ */
+export async function releaseUnreceivedPurchaseOrderAllocationsTx(
+  tx: Tx,
+  purchaseOrderId: number,
+  revisionId: number,
+) {
+  const allocations = await tx
+    .select({
+      allocationId: purchaseOrderRequisitionAllocations.id,
+      revisionItemId: purchaseOrderRequisitionAllocations.purchaseOrderRevisionItemId,
+      requisitionItemId: purchaseOrderRequisitionAllocations.requisitionItemId,
+      quantity: purchaseOrderRequisitionAllocations.allocatedBaseQuantity,
+    })
+    .from(purchaseOrderRequisitionAllocations)
+    .innerJoin(
+      purchaseOrderRevisionItems,
+      eq(
+        purchaseOrderRequisitionAllocations.purchaseOrderRevisionItemId,
+        purchaseOrderRevisionItems.id,
+      ),
+    )
+    .where(eq(purchaseOrderRevisionItems.revisionId, revisionId))
+    .orderBy(purchaseOrderRequisitionAllocations.id);
+  if (allocations.length === 0) return [];
+
+  const receivedRows = await tx
+    .select({
+      revisionItemId: goodsReceiptItems.purchaseOrderRevisionItemId,
+      netReceived: sql<number>`COALESCE(SUM(GREATEST(0, ${goodsReceiptItems.acceptedBaseQuantity} - ${goodsReceiptItems.reversedBaseQuantity})), 0)`,
+    })
+    .from(goodsReceiptItems)
+    .innerJoin(goodsReceipts, eq(goodsReceipts.id, goodsReceiptItems.goodsReceiptId))
+    .where(
+      and(
+        eq(goodsReceipts.purchaseOrderId, purchaseOrderId),
+        inArray(goodsReceipts.status, ["POSTED", "PARTIALLY_REVERSED"]),
+      ),
+    )
+    .groupBy(goodsReceiptItems.purchaseOrderRevisionItemId);
+
+  const receivedRemainingByRevItem = new Map<number, number>();
+  for (const r of receivedRows) {
+    if (r.revisionItemId == null) continue;
+    receivedRemainingByRevItem.set(
+      Number(r.revisionItemId),
+      Math.max(0, Number(r.netReceived ?? 0)),
+    );
+  }
+
+  const releasedByReqItem = new Map<number, number>();
+  const releaseSummary: Array<{
+    allocationId: number;
+    requisitionItemId: number;
+    releasedQuantity: number;
+  }> = [];
+  for (const allocation of allocations) {
+    const revItemId = Number(allocation.revisionItemId);
+    const allocQty = Math.max(0, Number(allocation.quantity));
+    const receivedLeft = receivedRemainingByRevItem.get(revItemId) ?? 0;
+    const kept = Math.min(allocQty, receivedLeft);
+    receivedRemainingByRevItem.set(revItemId, Math.max(0, receivedLeft - kept));
+    const unreceivedExcess = Math.max(0, allocQty - kept);
+    if (unreceivedExcess <= 0) continue;
+    const reqItemId = Number(allocation.requisitionItemId);
+    releasedByReqItem.set(
+      reqItemId,
+      (releasedByReqItem.get(reqItemId) ?? 0) + unreceivedExcess,
+    );
+    releaseSummary.push({
+      allocationId: Number(allocation.allocationId),
+      requisitionItemId: reqItemId,
+      releasedQuantity: unreceivedExcess,
+    });
+  }
+
+  if (releasedByReqItem.size === 0) return [];
+
+  const itemIds = Array.from(releasedByReqItem.keys()).sort((a, b) => a - b);
+  const lockedItems = await tx
+    .select({
+      id: purchaseRequisitionItems.id,
+      requisitionId: purchaseRequisitionItems.requisitionId,
+      ordered: purchaseRequisitionItems.orderedBaseQuantity,
+      received: purchaseRequisitionItems.receivedBaseQuantity,
+    })
+    .from(purchaseRequisitionItems)
+    .where(inArray(purchaseRequisitionItems.id, itemIds))
+    .orderBy(purchaseRequisitionItems.id)
+    .for("update");
+
+  for (const item of lockedItems) {
+    const requestedRelease = releasedByReqItem.get(Number(item.id)) ?? 0;
+    const maxSafeRelease = Math.max(0, Number(item.ordered) - Number(item.received));
+    const effectiveRelease = Math.min(requestedRelease, maxSafeRelease);
+    if (effectiveRelease <= 0) continue;
+    const nextOrdered = Number(item.ordered) - effectiveRelease;
+    await tx
+      .update(purchaseRequisitionItems)
+      .set({ orderedBaseQuantity: nextOrdered })
+      .where(eq(purchaseRequisitionItems.id, item.id));
+  }
+
+  const requisitionIds = Array.from(
+    new Set(lockedItems.map((item) => Number(item.requisitionId))),
+  ).sort((a, b) => a - b);
+  for (const requisitionId of requisitionIds) {
+    await refreshRequisitionOrderingStatusTx(tx, requisitionId);
+  }
+  return releaseSummary;
 }
 
 /** يستبدل تغطية المراجعة الحالية مع إبقاء روابط المراجعات القديمة كسجل تاريخي. */

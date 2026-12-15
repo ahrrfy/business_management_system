@@ -8,6 +8,7 @@
 //
 // ⚠️ أسماء أعمدة DB الخام: invoices.invoiceStatus · receipts.receiptStatus/voucherPartyType.
 // مرساة «اليوم» UTC_DATE() (نظير getARAging — تفادي انزياح المنطقة الزمنية). كل الأموال بـdecimal (§٥).
+import Decimal from "decimal.js";
 import { sql, type SQL } from "drizzle-orm";
 import { openBalanceExpr } from "@shared/predicates/openBalance";
 import { orderPayments, receipts, workOrders } from "../../drizzle/schema";
@@ -16,6 +17,7 @@ import {
   digitalRefundPayments,
 } from "../../drizzle/digitalSettlementSchema";
 import { getDb } from "../db";
+import { getCustomerInTransitCodExposure } from "./delivery/inTransitCodExposure";
 import { money, toDbMoney } from "./money";
 import {
   arAgingDocumentsSql,
@@ -129,6 +131,11 @@ export interface CreditExposureRow {
   overLimitAmount: string;
   /** تصنيف الخطر. */
   risk: CreditRisk;
+  inTransitCodAmount?: string;
+  freshInTransitCod?: string;
+  overdueInTransitCod?: string;
+  overdueInTransitCount?: number;
+  realCreditBalance?: string;
 }
 
 export interface CreditExposureResult {
@@ -271,7 +278,7 @@ export async function getCreditExposure(opts: { branchId?: number; limit?: numbe
         ${arAgingDocumentsSql()}
       ) i
         ON i.customerId = c.id
-        AND i.invoiceStatus IN ('PENDING', 'PARTIALLY_PAID')
+        AND i.invoiceStatus IN ('PENDING', 'PARTIALLY_PAID', 'CONFIRMED')
         ${branchFilter}
       ${branchBalanceJoin}
       WHERE c.isActive = TRUE
@@ -307,35 +314,51 @@ export async function getCreditExposure(opts: { branchId?: number; limit?: numbe
   let overLimitCount = 0;
   let highRiskCount = 0;
 
+  const codMap = await getCustomerInTransitCodExposure(
+    db,
+    raw.map((r) => Number(r.customerId)),
+    opts.branchId ?? null,
+  );
+
   const rows: CreditExposureRow[] = raw.map((r) => {
+    const cid = Number(r.customerId);
+    const cod = codMap.get(cid);
+    const totalInTransit = money(cod?.totalInTransitCod ?? 0);
+    const freshInTransit = money(cod?.freshInTransitCod ?? 0);
     const balance = money(r.currentBalance ?? 0);
+    const effectiveBalance = balance.greaterThan(0)
+      ? Decimal.max(0, balance.sub(freshInTransit))
+      : balance;
+    const realCredit = balance.greaterThan(0)
+      ? Decimal.max(0, balance.sub(totalInTransit))
+      : balance;
     const limitVal = r.creditLimit == null ? null : money(r.creditLimit);
-    const rawOverdue = money(r.d31_60 ?? 0).add(money(r.d61_90 ?? 0)).add(money(r.d91p ?? 0));
-    const positiveBalance = balance.greaterThan(0) ? balance : money(0);
+    const rawOverdue = Decimal.max(0, money(r.d31_60 ?? 0).add(money(r.d61_90 ?? 0)).add(money(r.d91p ?? 0)).sub(freshInTransit));
+    const positiveBalance = effectiveBalance.greaterThan(0) ? effectiveBalance : money(0);
     const overdue = rawOverdue.greaterThan(positiveBalance) ? positiveBalance : rawOverdue;
     const d91p = money(r.d91p ?? 0);
     const d61_90 = money(r.d61_90 ?? 0);
     const days = Number(r.daysOverdue ?? 0) || 0;
 
-    const overLimit = limitVal != null && balance.greaterThan(limitVal);
-    const overAmt = overLimit && limitVal ? balance.sub(limitVal) : money(0);
-    const available = limitVal ? limitVal.sub(balance) : null;
+    const overLimit = limitVal != null && effectiveBalance.greaterThan(limitVal);
+    const overAmt = overLimit && limitVal ? effectiveBalance.sub(limitVal) : money(0);
+    const available = limitVal ? limitVal.sub(effectiveBalance) : null;
     const utilizationPct =
       limitVal && limitVal.greaterThan(0)
-        ? Number(balance.div(limitVal).times(100).toDecimalPlaces(1))
+        ? Number(effectiveBalance.div(limitVal).times(100).toDecimalPlaces(1))
         : null;
 
     let risk: CreditRisk = "low";
     if (overLimit || d91p.greaterThan(0)) risk = "high";
     else if (d61_90.greaterThan(0) || (utilizationPct != null && utilizationPct > 80)) risk = "medium";
 
-    if (balance.greaterThan(0)) totalExposure = totalExposure.add(balance);
+    if (effectiveBalance.greaterThan(0)) totalExposure = totalExposure.add(effectiveBalance);
     totalOverdue = totalOverdue.add(overdue);
     if (overLimit) { overLimitCount++; overLimitAmount = overLimitAmount.add(overAmt); }
     if (risk === "high") highRiskCount++;
 
     return {
-      customerId: Number(r.customerId),
+      customerId: cid,
       customerName: String(r.customerName ?? "—"),
       phone: r.phone ?? null,
       customerType: r.customerType ?? null,
@@ -344,12 +367,17 @@ export async function getCreditExposure(opts: { branchId?: number; limit?: numbe
       overdueAmount: toDbMoney(overdue),
       highestUnpaid: toDbMoney(money(r.highestUnpaid ?? 0)),
       daysOverdue: days,
-      lastPaymentDate: lastPayBy.get(Number(r.customerId)) ?? null,
+      lastPaymentDate: lastPayBy.get(cid) ?? null,
       availableCredit: available ? toDbMoney(available) : null,
       utilizationPct,
       overLimit,
       overLimitAmount: toDbMoney(overAmt),
       risk,
+      inTransitCodAmount: toDbMoney(totalInTransit),
+      freshInTransitCod: cod?.freshInTransitCod ?? "0.00",
+      overdueInTransitCod: cod?.overdueInTransitCod ?? "0.00",
+      overdueInTransitCount: cod?.overdueConsignmentCount ?? 0,
+      realCreditBalance: toDbMoney(realCredit),
     };
   });
 

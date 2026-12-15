@@ -25,6 +25,7 @@ import {
 import { getDb } from "../../db";
 import { money, sumMoney, toDbMoney } from "../money";
 import { isPreInvoiceHoldReceiptCond } from "../reception/holdReceipts";
+import { getCustomerInTransitCodExposure } from "../delivery/inTransitCodExposure";
 import { nextDayStr, type StatementPeriod } from "./shared";
 import { fulfillmentCharges, fulfillmentChargePayments } from "../../../drizzle/fulfillmentSchema";
 import type {
@@ -199,6 +200,16 @@ export interface ARAgingRow {
    *  ⇒ d0_30+d31_60+d61_90+d91p + unbucketed === currentBalance (يتّزن دائماً). */
   unbucketed: string;
   oldestInvoiceDate: string | null;
+  /** إجمالي مبالغ الدفع عند الاستلام (COD) العالقة في طريق التوصيل (طازج + متأخر). */
+  inTransitCodAmount?: string;
+  /** COD طازج ضمن مهلة السماح (<= 7 أيام) — مستثنى من حد الائتمان والمطالبات. */
+  freshInTransitCod?: string;
+  /** COD متأخر (> 7 أيام) — يعود للتعرّض الائتماني بوسم داخلي «راجع المندوب». */
+  overdueInTransitCod?: string;
+  /** عدد الإرساليات COD المتأخرة (> 7 أيام). */
+  overdueInTransitCount?: number;
+  /** الذمّة الآجلة الفعلية على العميل بعد استبعاد مبالغ COD في الطريق. */
+  realCreditBalance?: string;
 }
 
 /** AR aging — buckets per customer. Filters: optional branchId.
@@ -322,13 +333,13 @@ export async function getARAging(opts: { branchId?: number; limit?: number | nul
       CAST(COALESCE(SUM(CASE WHEN DATEDIFF(UTC_DATE(), DATE(COALESCE(i.dueDate, i.invoiceDate))) BETWEEN 61 AND 90 THEN ${openBalance} ELSE 0 END), 0) AS CHAR) AS d61_90,
       CAST(COALESCE(SUM(CASE WHEN DATEDIFF(UTC_DATE(), DATE(COALESCE(i.dueDate, i.invoiceDate))) > 90 THEN ${openBalance} ELSE 0 END), 0) AS CHAR) AS d91p,
       CAST(COALESCE(SUM(${openBalance}), 0) AS CHAR) AS unpaidTotal,
-      DATE_FORMAT(MIN(CASE WHEN i.invoiceStatus IN ('PENDING','PARTIALLY_PAID') THEN DATE(COALESCE(i.dueDate, i.invoiceDate)) END), '%Y-%m-%d') AS oldestInvoiceDate
+      DATE_FORMAT(MIN(CASE WHEN i.invoiceStatus IN ('PENDING','PARTIALLY_PAID','CONFIRMED') THEN DATE(COALESCE(i.dueDate, i.invoiceDate)) END), '%Y-%m-%d') AS oldestInvoiceDate
     FROM customers c
     LEFT JOIN (
       ${arAgingDocumentsSql()}
     ) i
       ON i.customerId = c.id
-      AND i.invoiceStatus IN ('PENDING', 'PARTIALLY_PAID')
+      AND i.invoiceStatus IN ('PENDING', 'PARTIALLY_PAID', 'CONFIRMED')
       ${branchFilter}
     ${branchBalanceJoin}
     GROUP BY c.id, c.name, c.phone, c.customerType, c.currentBalance ${branchGroup}
@@ -340,7 +351,7 @@ export async function getARAging(opts: { branchId?: number; limit?: number | nul
   `);
   const data = (rows as any)[0] ?? rows;
   if (!Array.isArray(data)) return [];
-  return (data as any[])
+  const mappedRows = (data as any[])
     .map((r) => {
       const scopedBalance = money(r.currentBalance);
       let d0_30 = money(r.d0_30 || 0);
@@ -431,6 +442,26 @@ export async function getARAging(opts: { branchId?: number; limit?: number | nul
       // استبعاد الحسابات الصفرية تماماً (الرصيد الجاري صفر والذمة المستحقة صفر)
       return !(money(r.currentBalance).isZero() && money(r.unpaidTotal).isZero());
     });
+
+  const codMap = await getCustomerInTransitCodExposure(
+    db,
+    mappedRows.map((r) => Number(r.customerId)),
+    opts.branchId ?? null,
+  );
+  return mappedRows.map((r) => {
+    const cod = codMap.get(Number(r.customerId));
+    const totalInTransit = money(cod?.totalInTransitCod ?? 0);
+    const bal = money(r.currentBalance);
+    const realCredit = bal.gt(0) ? Decimal.max(0, bal.minus(totalInTransit)) : bal;
+    return {
+      ...r,
+      inTransitCodAmount: toDbMoney(totalInTransit),
+      freshInTransitCod: cod?.freshInTransitCod ?? "0.00",
+      overdueInTransitCod: cod?.overdueInTransitCod ?? "0.00",
+      overdueInTransitCount: cod?.overdueConsignmentCount ?? 0,
+      realCreditBalance: toDbMoney(realCredit),
+    };
+  });
 }
 
 export interface StatementLineItem {
@@ -526,6 +557,13 @@ export interface CustomerStatementResult {
     unallocatedCredit: string;
     /** ش٤ (I11): صافي عرابين المسوّدات المحتجزة (غير المطبَّقة على فاتورة) — سطر إفصاح. */
     heldDepositsTotal: string;
+    /** مبالغ الدفع عند الاستلام (COD) في طريق التوصيل. */
+    inTransitCodAmount?: string;
+    freshInTransitCod?: string;
+    overdueInTransitCod?: string;
+    overdueInTransitCount?: number;
+    /** الذمّة الآجلة الفعلية على العميل (بعد فصل مبالغ COD في طريق التوصيل). */
+    realCreditBalance?: string;
   };
 }
 
@@ -916,9 +954,10 @@ export async function getCustomerStatement(
     : money(c.currentBalance ?? 0);
   const chargeConds=[eq(fulfillmentCharges.customerId,customerId),inArray(fulfillmentCharges.status,["APPROVED","COMPLETED"])];
   if(branchId)chargeConds.push(eq(fulfillmentCharges.branchId,branchId));
-  if(from)chargeConds.push(sql`${fulfillmentCharges.approvedAt} >= ${`${from} 00:00:00`}`);
-  if(to)chargeConds.push(sql`${fulfillmentCharges.approvedAt} < ${`${nextDayStr(to)} 00:00:00`}`);
+  if(from)chargeConds.push(sql`COALESCE(${fulfillmentCharges.approvedAt}, ${fulfillmentCharges.completedAt}, ${fulfillmentCharges.createdAt}) >= ${`${from} 00:00:00`}`);
+  if(to)chargeConds.push(sql`COALESCE(${fulfillmentCharges.approvedAt}, ${fulfillmentCharges.completedAt}, ${fulfillmentCharges.createdAt}) < ${`${nextDayStr(to)} 00:00:00`}`);
   const chargeRows=await db.select().from(fulfillmentCharges).where(and(...chargeConds));
+  const codExposure = (await getCustomerInTransitCodExposure(db, [customerId], branchId ?? null)).get(customerId);
   const excessRows=await db.select({amount:sql<string>`COALESCE(SUM(CASE
     WHEN ${accountingEntries.dedupeKey} LIKE 'FULFILLMENT_CHARGE_COLLECTION:%' THEN ${accountingEntries.amount} - COALESCE((SELECT SUM(fcp.amount) FROM fulfillmentChargePayments fcp WHERE fcp.receiptId=${accountingEntries.receiptId} AND fcp.kind='COLLECTION'),0)
     WHEN ${accountingEntries.dedupeKey} LIKE 'FULFILLMENT_COURIER_EXCESS:%' THEN ${accountingEntries.amount}
@@ -1160,7 +1199,7 @@ export async function getCustomerStatement(
 
   return {
     customer: c,
-    fulfillmentCharges:chargeRows.map(r=>({id:r.id,description:r.description,category:r.category,amount:r.amount,paidAmount:r.paidAmount,refundedAmount:r.refundedAmount,remainingAmount:toDbMoney(money(r.amount).minus(r.paidAmount)),createdAt:r.approvedAt??r.createdAt})),
+    fulfillmentCharges:chargeRows.map(r=>({id:r.id,description:r.description,category:r.category,amount:r.amount,paidAmount:r.paidAmount,refundedAmount:r.refundedAmount,remainingAmount:toDbMoney(Decimal.max(0,money(r.amount).minus(r.paidAmount))),createdAt:r.approvedAt??r.completedAt??r.createdAt})),
     fulfillmentHeldExcess:toDbMoney(money(excessRows[0]?.amount??"0")),
     invoices: invs.map((i) => {
       const invTotal = toDbMoney(money(i.total ?? 0));
@@ -1497,6 +1536,15 @@ export async function getCustomerStatement(
       openingBeforeFrom: toDbMoney(openingBalance),
       unallocatedCredit: toDbMoney(unallocatedCredit),
       heldDepositsTotal: toDbMoney(heldDeposits),
+      inTransitCodAmount: codExposure?.totalInTransitCod ?? "0.00",
+      freshInTransitCod: codExposure?.freshInTransitCod ?? "0.00",
+      overdueInTransitCod: codExposure?.overdueInTransitCod ?? "0.00",
+      overdueInTransitCount: codExposure?.overdueConsignmentCount ?? 0,
+      realCreditBalance: toDbMoney(
+        currentBalance.gt(0)
+          ? Decimal.max(0, currentBalance.minus(money(codExposure?.totalInTransitCod ?? 0)))
+          : currentBalance,
+      ),
     },
   };
 }
