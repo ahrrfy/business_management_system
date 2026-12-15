@@ -62,16 +62,6 @@ export async function updateWorkOrderDeliveryMethod(
       });
     }
     await assertNoLiveConsignment(tx, input.workOrderId, "reclassify");
-    if (wo.invoiceId != null) {
-      throw new TRPCError({
-        code: "PRECONDITION_FAILED",
-        message: appErrorMessage({
-          what: "تعذّر تعديل طريقة التوصيل لأمر شغل مفوتر",
-          why: `صدرت فاتورة مرتبطة بهذا الأمر (#${wo.invoiceId}) ولا يجوز تعديل خصائص التوصيل قبل عكس التسليم أو إلغاء الفاتورة`,
-          doThis: "افتح الفاتورة أو اطلب عكس التسليم مع إعادة الفتح أولاً",
-        }),
-      });
-    }
     if (input.hasDelivery && !input.deliveryAddress?.trim()) {
       throw new TRPCError({ code: "BAD_REQUEST", message: "عنوان التوصيل مطلوب عند تفعيل التوصيل" });
     }
