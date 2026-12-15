@@ -95,7 +95,6 @@ import { supplierInvoiceApprovalRouter } from "./routers/supplierInvoiceApproval
 import { sessionContextRouter } from "./routers/sessionContextRouter";
 import { decisionsRouter } from "./routers/decisionsRouter";
 import { zakatSadaqahRouter } from "./routers/zakatSadaqahRouter";
-import { operationsGuideRouter } from "./routers/operationsGuideRouter";
 
 /**
  * Root API router. Business module routers are mounted here as they are built.
@@ -229,8 +228,6 @@ export const appRouter = router({
   decisions: decisionsRouter,
   // منظومة الزكاة والصدقة الجارية المتكاملة مع المحاسبة والخزينة والمبيعات التامة.
   zakatSadaqah: zakatSadaqahRouter,
-  // مركز دليل التشغيل التفاعلي v2.0 مع عزل خادمي صارم لكتيب المالك وإقرارات التدقيق.
-  operationsGuide: operationsGuideRouter,
 });
 
 export type AppRouter = typeof appRouter;
