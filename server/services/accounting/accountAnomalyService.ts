@@ -760,7 +760,7 @@ async function detectCrossBranchCustomerCredits(
     .where(
       and(
         sql`${invoices.customerId} IS NOT NULL`,
-        sql`${invoices.status} IN ('PENDING', 'PARTIALLY_PAID')`,
+        sql`${invoices.status} IN ('PENDING', 'PARTIALLY_PAID', 'CONFIRMED')`,
         filter.customerId != null ? eq(invoices.customerId, filter.customerId) : undefined,
       ),
     );

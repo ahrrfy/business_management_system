@@ -11,6 +11,7 @@
 // وأقدم فاتورة لكل عميل ⇒ لا نكرّر منطق التعمير.
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
+import Decimal from "decimal.js";
 import { and, asc, desc, eq, gte, inArray, sql } from "drizzle-orm";
 import {
   accountingEntries,
@@ -167,8 +168,11 @@ export async function getReminderQueue(opts: {
   const eligible: EligibleItem[] = [];
 
   for (const r of aging) {
-    const balance = money(r.currentBalance);
-    // §٥: الذمم الحاكمة = currentBalance — لا مطالبة لمن رصيده صفراً أو دائناً
+    const rawBalance = money(r.currentBalance);
+    // §٥ + E3 (R2-10): الذمم الحاكمة = currentBalance بعد استبعاد كامل مبالغ COD قيد الطريق
+    // (الطازج <= 7 أيام والمتأخر > 7 أيام يُتابَعان داخلياً مع المندوب دون إزعاج العميل بواتساب).
+    const inTransitCod = money(r.inTransitCodAmount ?? 0);
+    const balance = Decimal.max(0, rawBalance.minus(inTransitCod));
     if (balance.lte(0)) continue;
 
     const hasInvoice = Boolean(

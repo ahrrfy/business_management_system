@@ -81,6 +81,7 @@ export const RefundRailContextSchema = z.object({
   sourceDocId: z.number().int().positive(),
   amount: z.string().regex(/^\d+(\.\d{1,2})?$/, "مبلغ غير صالح").optional(),
   workOrderDisposition: z.enum(["RETURN_TO_READY", "CANCEL_FINAL"]).optional(),
+  onlineOrderDisposition: z.enum(["RETURN_TO_PROCESSING", "CANCEL_FINAL"]).optional(),
   includeExtraCharges: z.boolean().optional(),
 });
 export type RefundRailContext = z.infer<typeof RefundRailContextSchema>;
@@ -172,11 +173,15 @@ export function refundRailAvailability(
       };
     case "CONSIGNMENT_RETURN":
       return {
-        DRAWER: OK,
-        TREASURY: {
-          available: false,
-          reason: "إرجاعُ الإرسالية يقبل درجاً مفتوحاً فقط (delivery.returnConsignment لا يحمل رافد الخزينة بعد) — افتح وردية أو موّل الدرج من الخزينة ثمّ أعد المحاولة",
-        },
+        DRAWER: hasOpenDrawer
+          ? OK
+          : { available: false, reason: "لا وردية مفتوحة في هذا الفرع يخرج منها النقد" },
+        TREASURY: actorMayUseTreasury
+          ? OK
+          : {
+              available: false,
+              reason: "الصرفُ المباشر من الخزينة عند إرجاع الإرسالية صلاحيةُ المدير أو الأدمن — افتح وردية أو اطلب من المدير التنفيذ",
+            },
         CARD: { available: false, reason: "إرجاعُ الإرسالية يردّ ما قُبض نقداً ولا يقبل بطاقة" },
       };
     case "SALE_RETURN":

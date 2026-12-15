@@ -221,7 +221,7 @@ export interface WorkOrderFacts {
 export interface PurchaseOrderFacts {
   kind: "PURCHASE_ORDER";
   /** `purchaseOrders.status` (enum `poStatus`). */
-  status: "DRAFT" | "SENT" | "CONFIRMED" | "RECEIVED" | "CANCELLED";
+  status: "DRAFT" | "SENT" | "CONFIRMED" | "RECEIVED" | "SHORT_CLOSED" | "CANCELLED";
   /** أيُّ بندٍ فيه `receivedBaseQuantity > 0`. */
   hasReceivedQuantity: boolean;
   /** `paidAmount > 0` أو `paidUsd > 0`. */
@@ -744,7 +744,7 @@ function purchaseOrderVerdict(action: DocumentAction, d: PurchaseOrderFacts): Ac
         NONE_EXIT,
       );
     }
-    if (d.status === "RECEIVED" || d.hasReceivedQuantity) {
+    if (d.status === "RECEIVED" || d.status === "SHORT_CLOSED" || d.hasReceivedQuantity) {
       // purchase/order.ts:586 — الحارس يقرا receivedBaseQuantity لا الحالة وحدها (دفاع متعمق).
       return deny(
         "استلمت بضاعة من هذا الامر، وتعديل بنوده بعد الاستلام يغير اساس تكلفة مخزون دخل فعلا",

@@ -58,10 +58,14 @@ describe("توفّرُ الروافد — ما يقبله فعلُ التنفي�
     }
   });
 
-  it("إرجاعُ الإرسالية: الدرجُ وحده — والخزينةُ معلَنةٌ غيرَ مبنيّةٍ باسم فعلها لا مخفيّة", () => {
-    const rails = refundRailAvailability("CONSIGNMENT_RETURN", { drawers: [drawer], cardRefundAllowed: false });
-    expect(availableRefundRails(rails)).toEqual(["DRAWER"]);
-    expect(rails.TREASURY.reason).toMatch(/delivery\.returnConsignment/);
+  it("إرجاعُ الإرسالية: الخزينةُ متاحةٌ للإداريّ (مع درجٍ أو بدونه) ومحجوبةٌ عن غيره بسببٍ يذكر المدير، والبطاقةُ محجوبة", () => {
+    const staffWithDrawer = refundRailAvailability("CONSIGNMENT_RETURN", { drawers: [drawer], cardRefundAllowed: false }, false);
+    expect(availableRefundRails(staffWithDrawer)).toEqual(["DRAWER"]);
+    expect(staffWithDrawer.TREASURY.reason).toMatch(/المدير/);
+    const adminNoDrawer = refundRailAvailability("CONSIGNMENT_RETURN", { drawers: [], cardRefundAllowed: false }, true);
+    expect(availableRefundRails(adminNoDrawer)).toEqual(["TREASURY"]);
+    const adminWithDrawer = refundRailAvailability("CONSIGNMENT_RETURN", { drawers: [drawer], cardRefundAllowed: false }, true);
+    expect(availableRefundRails(adminWithDrawer)).toEqual(["DRAWER", "TREASURY"]);
   });
 });
 

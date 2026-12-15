@@ -8,7 +8,7 @@ import { z } from "zod";
 import { type ShortfallReason, SHORTFALL_REASONS } from "@shared/shortfallReason";
 import { deliveryConsignments, deliveryOutbox, deliveryParties, deliveryShipmentMembers } from "../../drizzle/schema";
 import { getDb } from "../db";
-import { deliveryAdminProcedure, deliveryCashierProcedure, deliveryManagerProcedure, deliveryReadProcedure, reportViewerProcedure, router, storeFulfillProcedure, storeManagerProcedure } from "../trpc";
+import { deliveryAdminProcedure, deliveryCashierProcedure, deliveryManagerProcedure, deliveryReadProcedure, ownerProcedure, reportViewerProcedure, router, storeFulfillProcedure, storeManagerProcedure } from "../trpc";
 import { retryOnDup } from "../lib/retryDup";
 import { retryOnDeadlock } from "../lib/retryDeadlock";
 import { positiveMoneyString } from "../lib/schemas";
@@ -56,7 +56,9 @@ import {
   rejectDeliveryCodWriteOff,
   requestDeliveryCodWriteOff,
 } from "../services/delivery/writeoffRequests";
-import { declareConsignmentReturn } from "../services/delivery/declaredReturn";
+import { declareConsignmentReturn, retractDeclaredReturn } from "../services/delivery/declaredReturn";
+import { undoDeliveryConfirmation } from "../services/delivery/undoDeliveryConfirmation";
+import { reconcileDeliveryCustomerAr } from "../services/delivery/reconcileDeliveryAr";
 import { cancelDeliveryAssignment } from "../services/delivery/cancellation";
 import { dispatchInvoiceShipment, listShipmentInvoiceCandidates, getShipmentDetails } from "../services/delivery/shipments";
 import { confirmShipmentDelivery, cancelShipmentAssignment, returnShipment, reassignShipmentDriver, markShipmentFailed, declareShipmentReturn } from "../services/delivery/shipmentOperations";
@@ -1303,6 +1305,8 @@ export const deliveryRouter = router({
       // ١٨/٨: سبب رجوع الطرد — تفرضه الخدمة حين يكون الطرد بيد السائق قبل إرجاعه.
       returnReason: z.string().trim().min(2).max(255).optional(),
       workOrderDisposition: z.enum(["RETURN_TO_READY", "CANCEL_FINAL"]).optional(),
+      onlineOrderDisposition: z.enum(["RETURN_TO_PROCESSING", "CANCEL_FINAL"]).optional(),
+      cashBucket: z.enum(["DRAWER", "TREASURY"]).optional(),
       courierReturnTripFee: z
         .object({
           earnForCourier: z.boolean(),
@@ -1319,6 +1323,8 @@ export const deliveryRouter = router({
         refundShiftId: input.refundShiftId ?? null,
         returnReason: input.returnReason ?? null,
         workOrderDisposition: input.workOrderDisposition ?? null,
+        onlineOrderDisposition: input.onlineOrderDisposition ?? null,
+        cashBucket: input.cashBucket ?? null,
         courierReturnTripFee: input.courierReturnTripFee ?? null,
       }));
       await logAudit(ctx, { action: "delivery.return", entityType: "deliveryConsignment", entityId: input.consignmentId, newValue: { invoiceId: (res as { invoiceId?: number }).invoiceId } });
@@ -1395,6 +1401,90 @@ export const deliveryRouter = router({
         newValue: { reason: input.reason, statementNumber: input.statementNumber ?? null, wholeShipment: input.wholeShipment ?? false },
       });
       return { ...res, releasedExposure: "releasedExposure" in res ? res.releasedExposure : undefined };
+    }),
+
+  /** D1 (PR #5): التراجع عن إعلان رجوع طردٍ سُجِّل بالخطأ قبل استلامه فعلياً. */
+  retractDeclaredReturn: storeFulfillProcedure
+    .input(
+      z.object({
+        consignmentId: z.number().int().positive(),
+        reason: z.string().trim().min(3).max(500),
+        clientRequestId: z.string().trim().min(8).max(64).optional(),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const res = await retryOnDeadlock(() =>
+        retractDeclaredReturn(
+          {
+            consignmentId: input.consignmentId,
+            reason: input.reason,
+            clientRequestId: input.clientRequestId ?? null,
+          },
+          actorOf(ctx),
+        ),
+      );
+      await logAudit(ctx, {
+        action: "delivery.retractDeclaredReturn",
+        entityType: "deliveryConsignment",
+        entityId: input.consignmentId,
+        newValue: { reason: input.reason },
+      });
+      return res;
+    }),
+
+  /** D3 (PR #5): التراجع الذري عن تأكيد تسليم إرسالية مستقلة أُكّدت بالخطأ (مدير/مالك). */
+  undoDeliveryConfirmation: deliveryManagerProcedure
+    .input(
+      z.object({
+        consignmentId: z.number().int().positive(),
+        reason: z.string().trim().min(5).max(500),
+        clientRequestId: z.string().trim().min(8).max(64).optional(),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      return retryOnDeadlock(() =>
+        undoDeliveryConfirmation(
+          {
+            consignmentId: input.consignmentId,
+            reason: input.reason,
+            clientRequestId: input.clientRequestId ?? null,
+          },
+          {
+            ...actorOf(ctx),
+            isOwner: Boolean((ctx.user as { isOwner?: boolean }).isOwner),
+          },
+        ),
+      );
+    }),
+
+  /** E3 (PR #5): معاينة وتنفيذ تسوية ذمم العملاء التاريخية العالقة لفواتير مستحصلة عبر التوصيل (مالك فقط). */
+  reconcileCustomerAr: ownerProcedure
+    .input(
+      z.object({
+        dryRun: z.boolean().default(true),
+        branchId: z.number().int().positive().nullish(),
+        customerId: z.number().int().positive().nullish(),
+        consignmentIds: z.array(z.number().int().positive()).max(500).optional(),
+        reason: z.string().trim().max(500).optional(),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      return retryOnDeadlock(() =>
+        reconcileDeliveryCustomerAr(
+          {
+            dryRun: input.dryRun,
+            branchId: input.branchId ?? null,
+            customerId: input.customerId ?? null,
+            consignmentIds: input.consignmentIds,
+            reason: input.reason,
+          },
+          {
+            userId: ctx.user.id,
+            branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : 0,
+            isOwner: Boolean((ctx.user as { isOwner?: boolean }).isOwner),
+          },
+        ),
+      );
     }),
 
   // الجهة تدفع عجزاً نقداً — يتطلّب وردية + store=FULL.

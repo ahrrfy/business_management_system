@@ -1,0 +1,194 @@
+import { useState } from "react";
+import { trpc } from "@/lib/trpc";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
+import { toast } from "sonner";
+import { CheckCircle2, Loader2, RefreshCw, Scale } from "lucide-react";
+
+interface ReconcileDeliveryArDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  branchId?: number | null;
+}
+
+function fmtMoney(v: string | number | null | undefined): string {
+  const n = Number(v ?? 0);
+  return Number.isFinite(n) ? Math.round(n).toLocaleString("en-US") : "0";
+}
+
+/**
+ * E3 (PR #5): نافذة المالك لمعاينة وتصفية ذمم العملاء التاريخية العالقة
+ * لفواتير تم تحصيلها/توريدها عبر التوصيل دون تبرئة ذمّة العميل.
+ */
+export function ReconcileDeliveryArDialog({
+  open,
+  onOpenChange,
+  branchId,
+}: ReconcileDeliveryArDialogProps) {
+  const utils = trpc.useUtils();
+  const [reason, setReason] = useState(
+    "تصفية ذمم عملاء تاريخية لفواتير مستحصلة عبر التوصيل",
+  );
+
+  const previewMutation = trpc.delivery.reconcileCustomerAr.useMutation({
+    onError: (err) => toast.error(err.message),
+  });
+  const applyMutation = trpc.delivery.reconcileCustomerAr.useMutation({
+    onSuccess: (res) => {
+      toast.success(
+        `تمت التسوية الذرية لـ ${res.appliedCount} إرسالية بإجمالي ${fmtMoney(res.totalReconcileAmount)} د.ع`,
+      );
+      void utils.delivery.invalidate();
+      void utils.customers.invalidate();
+      void utils.reports.invalidate();
+      previewMutation.mutate({ dryRun: true, branchId: branchId ?? null });
+    },
+    onError: (err) => toast.error(err.message),
+  });
+
+  const data = previewMutation.data;
+
+  const handlePreview = () => {
+    previewMutation.mutate({ dryRun: true, branchId: branchId ?? null });
+  };
+
+  const handleApply = () => {
+    if (!data || data.candidates.length === 0) return;
+    applyMutation.mutate({
+      dryRun: false,
+      branchId: branchId ?? null,
+      consignmentIds: data.candidates.map((c) => c.consignmentId),
+      reason: reason.trim(),
+    });
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-4xl max-h-[85vh] flex flex-col" dir="rtl">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <Scale className="h-5 w-5 text-primary" />
+            تسوية ذمم العملاء العالقة لفواتير التوصيل المستحصلة
+          </DialogTitle>
+          <DialogDescription>
+            تفحص الأداة الفواتير التي تم استلام أو توريد مبلغها عبر جهة التوصيل وبقيت
+            مفتوحة في ذمة العميل، وتقيّد تسوية محاسبية متوازنة (Append-Only) دون تعديل أي قيد قديم.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="flex items-center justify-between gap-2 py-2">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={handlePreview}
+            disabled={previewMutation.isPending || applyMutation.isPending}
+          >
+            {previewMutation.isPending ? (
+              <Loader2 className="h-4 w-4 ml-2 animate-spin" />
+            ) : (
+              <RefreshCw className="h-4 w-4 ml-2" />
+            )}
+            معاينة الفروقات العالقة (فحص آمن)
+          </Button>
+          {data && (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <Badge variant="secondary">العملاء: {data.customerCount}</Badge>
+              <Badge variant="secondary">الإرساليات: {data.candidates.length}</Badge>
+              <Badge variant="default">
+                إجمالي التسوية: {fmtMoney(data.totalReconcileAmount)} د.ع
+              </Badge>
+            </div>
+          )}
+        </div>
+
+        <div className="flex-1 overflow-auto border rounded-md">
+          {!data ? (
+            <div className="p-8 text-center text-sm text-muted-foreground">
+              اضغط «معاينة الفروقات العالقة» لفحص الحسابات قبل تنفيذ أي تسوية.
+            </div>
+          ) : data.candidates.length === 0 ? (
+            <div className="p-8 text-center text-sm text-emerald-700 flex flex-col items-center gap-2">
+              <CheckCircle2 className="h-7 w-7" />
+              لا توجد أي ذمم عملاء عالقة لفواتير مستحصلة عبر التوصيل — الحسابات متوازنة.
+            </div>
+          ) : (
+            <table className="w-full text-xs text-right">
+              <thead className="bg-muted/60 sticky top-0">
+                <tr>
+                  <th className="p-2">العميل</th>
+                  <th className="p-2">الفاتورة</th>
+                  <th className="p-2">الإرسالية / المندوب</th>
+                  <th className="p-2">المحصل بالتوصيل</th>
+                  <th className="p-2">متبقي الفاتورة</th>
+                  <th className="p-2">مبلغ التسوية</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y">
+                {data.candidates.map((row) => (
+                  <tr key={row.consignmentId} className="hover:bg-muted/30">
+                    <td className="p-2 font-medium">{row.customerName}</td>
+                    <td className="p-2 font-mono">{row.invoiceNumber}</td>
+                    <td className="p-2">
+                      <div className="font-mono">{row.consignmentNumber}</div>
+                      <div className="text-[11px] text-muted-foreground">{row.partyName}</div>
+                    </td>
+                    <td className="p-2">{fmtMoney(row.collectedEvidence)} د.ع</td>
+                    <td className="p-2">{fmtMoney(row.invoiceRemaining)} د.ع</td>
+                    <td className="p-2 font-semibold text-emerald-700">
+                      {fmtMoney(row.reconcileAmount)} د.ع
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+
+        {data && data.candidates.length > 0 && (
+          <div className="space-y-1.5 pt-2">
+            <label className="text-xs font-medium">سبب التسوية (يُوثَّق في سجل التدقيق)</label>
+            <Input
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="اكتب سبب تنفيذ تسوية ذمم التوصيل"
+            />
+          </div>
+        )}
+
+        <DialogFooter className="gap-2 pt-2">
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => onOpenChange(false)}
+          >
+            إغلاق
+          </Button>
+          <Button
+            type="button"
+            onClick={handleApply}
+            disabled={
+              !data ||
+              data.candidates.length === 0 ||
+              reason.trim().length < 5 ||
+              applyMutation.isPending
+            }
+          >
+            {applyMutation.isPending && (
+              <Loader2 className="h-4 w-4 ml-2 animate-spin" />
+            )}
+            تنفيذ التسوية الذرية ({data?.candidates.length ?? 0})
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

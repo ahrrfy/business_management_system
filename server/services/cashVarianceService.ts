@@ -21,15 +21,16 @@ import {
 import type {
   CashVarianceEventType,
   CashVarianceReasonCode,
+  CashVarianceSettlementMode,
   CashVarianceSourceType,
 } from "../../shared/cashVariance";
 import {
-  CASH_VARIANCE_COUNTER_ACCOUNT_POLICY,
   CASH_VARIANCE_EVIDENCE_MAX_BYTES,
   CASH_VARIANCE_EVIDENCE_MIME_TYPES,
   CASH_VARIANCE_EVIDENCE_REFERENCE_MAX_LENGTH,
   CASH_VARIANCE_EVIDENCE_REFERENCE_MIN_LENGTH,
   isCashVarianceReasonAllowed,
+  resolveCashVarianceCounterAccountRole,
 } from "../../shared/cashVariance";
 import type { Tx } from "../db";
 import { extractInsertId } from "../lib/insertId";
@@ -77,6 +78,8 @@ export interface ProposeCashVarianceInput {
   evidenceDocumentId: number;
   evidenceReference: string;
   clientRequestId: string;
+  /** نمط تسوية عجز العهدة: ذمّة موظف (افتراضي) أو خسارة معتمدة من المالك (للمفصول/المنقول). */
+  settlementMode?: CashVarianceSettlementMode;
 }
 
 export interface DecideCashVarianceInput {
@@ -96,6 +99,7 @@ export interface CashVariancePostingPlan {
   postingProfile: Extract<
     PostingProfile,
     | "CASH_CUSTODY_SHORTAGE"
+    | "CASH_CUSTODY_SHORTAGE_LOSS"
     | "CASH_CUSTODY_SURPLUS"
     | "CASH_DAILY_SHORTAGE"
     | "CASH_DAILY_SURPLUS"
@@ -157,6 +161,7 @@ export function buildCashVariancePostingPlan(input: {
   sourceType: CashVarianceSourceType;
   expectedAmount: string;
   actualAmount: string;
+  settlementMode?: CashVarianceSettlementMode;
 }): CashVariancePostingPlan {
   const expected = money(input.expectedAmount);
   const actual = money(input.actualAmount);
@@ -170,9 +175,13 @@ export function buildCashVariancePostingPlan(input: {
 
   const shortage = variance.isNegative();
   const varianceType = shortage ? "SHORTAGE" : "SURPLUS";
+  const settlementMode: CashVarianceSettlementMode = input.settlementMode ?? "EMPLOYEE_LIABILITY";
   const adjustmentAmount = variance.abs().toFixed(2);
-  const counterAccountRole =
-    CASH_VARIANCE_COUNTER_ACCOUNT_POLICY[input.sourceType][varianceType];
+  const counterAccountRole = resolveCashVarianceCounterAccountRole(
+    input.sourceType,
+    varianceType,
+    settlementMode,
+  );
   const lines: JournalLine[] = [];
   const roleDebits: Partial<Record<AccountRole, string>> = {};
   const roleCredits: Partial<Record<AccountRole, string>> = {};
@@ -185,8 +194,13 @@ export function buildCashVariancePostingPlan(input: {
       addComponent(roleDebits, "TREASURY_CASH", "0.00");
     }
     if (shortage) {
-      lines.push(debitLine("EMPLOYEE_ADVANCES", variance.abs()));
-      addComponent(roleDebits, "EMPLOYEE_ADVANCES", adjustmentAmount);
+      if (settlementMode === "OWNER_APPROVED_LOSS") {
+        lines.push(debitLine("LOSSES", variance.abs()));
+        addComponent(roleDebits, "LOSSES", adjustmentAmount);
+      } else {
+        lines.push(debitLine("EMPLOYEE_ADVANCES", variance.abs()));
+        addComponent(roleDebits, "EMPLOYEE_ADVANCES", adjustmentAmount);
+      }
     } else {
       lines.push(creditLine("OTHER_LIABILITY", variance));
       addComponent(roleCredits, "OTHER_LIABILITY", adjustmentAmount);
@@ -200,7 +214,11 @@ export function buildCashVariancePostingPlan(input: {
       adjustmentAmount,
       counterAccountRole,
       entryType: "CASH_TRANSFER_IN",
-      postingProfile: shortage ? "CASH_CUSTODY_SHORTAGE" : "CASH_CUSTODY_SURPLUS",
+      postingProfile: shortage
+        ? settlementMode === "OWNER_APPROVED_LOSS"
+          ? "CASH_CUSTODY_SHORTAGE_LOSS"
+          : "CASH_CUSTODY_SHORTAGE"
+        : "CASH_CUSTODY_SURPLUS",
       entryAmount: actual.toFixed(2),
       lines,
       sourceComponents: { roleDebits, roleCredits },
@@ -609,6 +627,8 @@ export async function proposeCashVarianceCase(
     CASH_VARIANCE_EVIDENCE_REFERENCE_MIN_LENGTH,
     CASH_VARIANCE_EVIDENCE_REFERENCE_MAX_LENGTH,
   );
+  const settlementMode: CashVarianceSettlementMode =
+    input.settlementMode ?? "EMPLOYEE_LIABILITY";
   const requestHash = hashRequest({
     sourceType: input.sourceType,
     sourceId: input.sourceId,
@@ -617,6 +637,7 @@ export async function proposeCashVarianceCase(
     evidenceReference,
     evidenceDocumentId: input.evidenceDocumentId,
     proposedByUserId: actor.userId,
+    ...(settlementMode === "OWNER_APPROVED_LOSS" ? { settlementMode } : {}),
   });
 
   const result = await withTx(async (tx) => {
@@ -643,8 +664,20 @@ export async function proposeCashVarianceCase(
       throw new TRPCError({ code: "CONFLICT", message: "مبالغ فرق النقد غير متسقة" });
     }
 
-    const requiresResponsible =
+    const isCustodyShortage =
       input.sourceType === "CUSTODY" && money(source.variance).isNegative();
+    if (settlementMode === "OWNER_APPROVED_LOSS" && !isCustodyShortage) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "خيار «خسارة معتمدة من المالك» محصور بعجز العهد النقدية فقط",
+          why: "لا يُستعمل هذا الخيار إلا عند عجز عهدة نقدية (CD/CH) لتفادي توقف إغلاق اليوم النقدي عند فصل أو نقل الموظف.",
+          doThis: "اختر النمط الافتراضي لبقية حالات الفروقات النقدية.",
+        }),
+      });
+    }
+    const requiresResponsible =
+      isCustodyShortage && settlementMode !== "OWNER_APPROVED_LOSS";
     const responsibleUserId = requiresResponsible ? source.responsibleUserId : null;
     if (
       requiresResponsible &&
@@ -656,7 +689,10 @@ export async function proposeCashVarianceCase(
     }
     if (
       Number(source.countedByUserId) === actor.userId ||
-      (responsibleUserId != null && Number(responsibleUserId) === actor.userId)
+      (responsibleUserId != null && Number(responsibleUserId) === actor.userId) ||
+      (settlementMode === "OWNER_APPROVED_LOSS" &&
+        source.responsibleUserId != null &&
+        Number(source.responsibleUserId) === actor.userId)
     ) {
       throw new TRPCError({ code: "FORBIDDEN", message: "منفذ العد أو الموظف المسؤول لا ينشئ قضية فرق النقد" });
     }
@@ -708,7 +744,7 @@ export async function proposeCashVarianceCase(
           await tx
             .select({ id: cashVarianceCases.id })
             .from(cashVarianceCases)
-            .where(eq(cashVarianceCases.custodyCountId, source.custodyCountId!))
+            .where(eq(cashVarianceCases.activeCustodyCountId, source.custodyCountId!))
             .limit(1)
         )[0]
       : (
@@ -732,6 +768,9 @@ export async function proposeCashVarianceCase(
       sourceType: input.sourceType,
       custodyReceiptId: source.custodyReceiptId,
       custodyCountId: source.custodyCountId,
+      activeCustodyCountId:
+        input.sourceType === "CUSTODY" ? source.custodyCountId : null,
+      settlementMode,
       dailyReconciliationId: source.dailyReconciliationId,
       sourceVersion: source.sourceVersion,
       sourceReference: source.sourceReference,
@@ -1056,8 +1095,21 @@ export async function approveCashVarianceCase(
       },
     });
 
+    const rowSettlementMode = (row.settlementMode ?? "EMPLOYEE_LIABILITY") as CashVarianceSettlementMode;
+    if (rowSettlementMode === "OWNER_APPROVED_LOSS" && !actor.isOwner) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "اعتماد عجز العهدة كخسارة محصور بالمالك فقط",
+          why: "تحويل عجز العهدة إلى مصروف خسائر بدلاً من ذمّة على الموظف يتطلب قرار المالك المباشر.",
+          doThis: "أرسل القضية إلى المالك لاعتمادها أو ارفضها وأنشئ اقتراحاً على ذمّة الموظف الفعّال.",
+        }),
+      });
+    }
     const requiresResponsible =
-      row.sourceType === "CUSTODY" && money(row.variance).isNegative();
+      row.sourceType === "CUSTODY" &&
+      money(row.variance).isNegative() &&
+      rowSettlementMode !== "OWNER_APPROVED_LOSS";
     if (requiresResponsible) {
       if (row.responsibleUserId == null || row.responsibleEmployeeId == null) {
         throw new TRPCError({ code: "CONFLICT", message: "عجز العهدة لا يحمل هوية مسؤول مكتملة" });
@@ -1103,6 +1155,7 @@ export async function approveCashVarianceCase(
       sourceType: row.sourceType,
       expectedAmount: String(row.expectedAmount),
       actualAmount: String(row.actualAmount),
+      settlementMode: rowSettlementMode,
     });
     const now = new Date();
 
@@ -1173,7 +1226,9 @@ export async function approveCashVarianceCase(
         plan.counterAccountRole === "EMPLOYEE_ADVANCES"
           ? "عجز عهدة محمل كذمة موظف"
           : plan.counterAccountRole === "LOSSES"
-            ? "عجز خزينة يومي معتمد كمصروف خسائر"
+            ? row.sourceType === "CUSTODY"
+              ? "عجز عهدة معتمد من المالك كمصروف خسائر"
+              : "عجز خزينة يومي معتمد كمصروف خسائر"
             : "زيادة معلقة كالتزام"
       }`,
     });
@@ -1380,6 +1435,13 @@ export async function rejectCashVarianceCase(
       actorUserId: actor.userId,
       note: reason,
     });
+    // فك قفل العدّ المستقل عند الرفض (T2 / 0448) حتى لا يتجمّد السحب النقدي للأبد
+    if (row.sourceType === "CUSTODY" && row.activeCustodyCountId != null) {
+      await tx
+        .update(cashVarianceCases)
+        .set({ activeCustodyCountId: null })
+        .where(eq(cashVarianceCases.id, input.caseId));
+    }
     await logAuditTx(tx, auditCtx, {
       action: "treasury.cash_variance.reject",
       entityType: "cash_variance_case",

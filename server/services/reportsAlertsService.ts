@@ -182,7 +182,7 @@ async function computeManagementAlerts(opts: {
         FROM invoices i
         /* ⚠️ قائمةٌ بيضاء أضيقُ من «غير ميتة» (تُسقِط CONFIRMED) — تُرِكت كما هي: توسيعُها
            يرفع مبالغَ دلاء التقادم ⇒ قرارُ سياسة لا توحيدُ مسند (جرد الانحراف، بند د). */
-        WHERE i.invoiceStatus IN ('PENDING', 'PARTIALLY_PAID')
+        WHERE i.invoiceStatus IN ('PENDING', 'PARTIALLY_PAID', 'CONFIRMED')
           AND i.customerId IS NOT NULL
           ${branchInv}
         GROUP BY i.customerId

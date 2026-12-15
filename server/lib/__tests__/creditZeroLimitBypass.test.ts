@@ -9,6 +9,9 @@ function makeMockTx(creditLimit: string | null, currentBalance: string = "0") {
         limit: vi.fn().mockResolvedValue(rows),
       })),
     })),
+    innerJoin: vi.fn(() => ({
+      where: vi.fn().mockResolvedValue([]),
+    })),
   }));
   const select = vi.fn(() => ({ from }));
   return { select } as unknown as Parameters<typeof assertCreditLimit>[0];

@@ -20,9 +20,14 @@
  */
 import Decimal from "decimal.js";
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import { declareAftercareReturnTx } from "../fulfillment/aftercareDelivery";
-import { eq } from "drizzle-orm";
-import { deliveryConsignments, deliveryParties } from "../../../drizzle/schema";
+import { and, eq } from "drizzle-orm";
+import {
+  deliveryConsignments,
+  deliveryLedgerEntries,
+  deliveryParties,
+} from "../../../drizzle/schema";
 import { checkIdempotency, idempotencyHash, recordIdempotencyKey } from "../idempotency";
 import { money, round2, toDbMoney } from "../money";
 import { adjustDeliveryBalance } from "../ledgerService";
@@ -239,6 +244,258 @@ export async function declareConsignmentReturn(
       consignmentNumber: cn.consignmentNumber,
       declared: true as const,
       releasedExposure: outstanding.toFixed(2),
+      idempotentReplay: false as const,
+    };
+  };
+  return existingTx ? run(existingTx) : withTx(run);
+}
+
+export interface RetractDeclaredReturnInput {
+  consignmentId: number;
+  reason: string;
+  clientRequestId?: string | null;
+}
+
+/**
+ * D1 (PR #5 / R2-12): التراجع عن إعلان رجوع طردٍ سُجِّل بالخطأ قبل استلامه فعلياً.
+ *
+ * الضمانات الذرية:
+ *  1) يحظر التراجع على الشحنات المجمّعة (`assertStandaloneConsignmentTx`) وما بعد البيع (`AFTERCARE_EXECUTION`).
+ *  2) يستعيد بالضبط ما حُرِّر في إعلان الرجوع السابق (`legacyCustody` و`exposureToRelease`).
+ *  3) يرفع `codClaimVersion` بمقدار +1 حتى لا يصطدم `eventKey` إذا أُعلن رجوع حقيقي لاحقاً.
+ */
+export async function retractDeclaredReturn(
+  input: RetractDeclaredReturnInput,
+  actor: DeliveryTxActor,
+  existingTx?: Tx,
+) {
+  const run = async (tx: Tx) => {
+    const consignmentId = Number(input.consignmentId);
+    const reason = input.reason.trim();
+    if (reason.length < 3) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "سبب التراجع عن إعلان الرجوع قصير جداً",
+          why: "يجب توثيق سبب التراجع بوضوح في سجل الإرسالية.",
+          doThis: "أدخل سبباً لا يقل عن ٣ أحرف ثم أعد التنفيذ.",
+        }),
+      });
+    }
+
+    const [preview] = await tx
+      .select({
+        partyId: deliveryConsignments.partyId,
+        sourceType: deliveryConsignments.sourceType,
+      })
+      .from(deliveryConsignments)
+      .where(eq(deliveryConsignments.id, consignmentId))
+      .limit(1);
+    if (!preview) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "الإرسالية غير موجودة",
+          why: `لم يُعثر على إرسالية بالمعرّف #${consignmentId}.`,
+          doThis: "حدّث قائمة الإرساليات واختر إرسالية صحيحة.",
+        }),
+      });
+    }
+    if (preview.sourceType === "AFTERCARE_EXECUTION") {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن التراجع عن إعلان الرجوع لطلبات ما بعد البيع من هذا المسار",
+          why: "إرساليات ما بعد البيع تُدار عبر دورة خدمة ما بعد البيع المستقلة.",
+          doThis: "عالج الحالة من شاشة قضايا ما بعد البيع.",
+        }),
+      });
+    }
+
+    await tx
+      .select({ id: deliveryParties.id })
+      .from(deliveryParties)
+      .where(eq(deliveryParties.id, Number(preview.partyId)))
+      .for("update")
+      .limit(1);
+    await assertStandaloneConsignmentTx(tx, consignmentId, "التراجع عن إعلان الرجوع", {
+      currentRead: true,
+    });
+
+    const payloadHash = idempotencyHash({ consignmentId, reason, op: "retract" });
+    if (input.clientRequestId) {
+      const replay = await checkIdempotency(
+        tx,
+        "delivery.retractDeclaredReturn",
+        input.clientRequestId,
+        payloadHash,
+        { forUpdate: true },
+      );
+      if (replay != null) {
+        return {
+          consignmentId,
+          retracted: true as const,
+          idempotentReplay: true as const,
+        };
+      }
+    }
+
+    const [cn] = await tx
+      .select()
+      .from(deliveryConsignments)
+      .where(eq(deliveryConsignments.id, consignmentId))
+      .for("update")
+      .limit(1);
+    if (!cn) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "الإرسالية غير موجودة",
+          why: `لم يُعثر على إرسالية بالمعرّف #${consignmentId}.`,
+          doThis: "حدّث قائمة الإرساليات وتحقق من رقم الإرسالية.",
+        }),
+      });
+    }
+    const scopedBranch = actor.role === "admin" ? null : (actor.branchId ?? null);
+    if (scopedBranch != null && Number(cn.branchId) !== scopedBranch) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "الإرسالية تخصّ فرعاً آخر",
+          why: `لا تملك صلاحية تعديل إرسالية تابعة للفرع #${cn.branchId}.`,
+          doThis: "اطلب من موظف الفرع المختص أو المدير العام تنفيذ الإجراء.",
+        }),
+      });
+    }
+    if (cn.returnDeclaredAt == null) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "هذه الإرسالية ليس عليها إعلان رجوع نشط",
+          why: `حقل إعلان الرجوع فارغ للإرسالية ${cn.consignmentNumber}.`,
+          doThis: "حدّث الشاشة؛ الطرد متاح بالفعل لإكمال التسليم أو الإرجاع.",
+        }),
+      });
+    }
+    if (
+      cn.status !== "DISPATCHED" ||
+      cn.parcelStatus === "RETURNED" ||
+      cn.parcelStatus === "CANCELLED"
+    ) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذّر التراجع عن إعلان الرجوع بعد إغلاق الإرسالية",
+          why: `حالة الإرسالية (${cn.status} / ${cn.parcelStatus}) لم تعد بالطريق.`,
+          doThis: "أنشئ إسناد توصيل جديداً إذا كانت البضاعة ستُشحن مجدداً.",
+        }),
+      });
+    }
+
+    const currentVersion = Number(cn.codClaimVersion ?? 1);
+    const nextVersion = currentVersion + 1;
+    const prevSuffix = currentVersion > 1 ? `:V${currentVersion}` : "";
+
+    const [legacyRow] = await tx
+      .select({ amount: deliveryLedgerEntries.amount })
+      .from(deliveryLedgerEntries)
+      .where(
+        and(
+          eq(deliveryLedgerEntries.consignmentId, consignmentId),
+          eq(
+            deliveryLedgerEntries.eventKey,
+            `CN:${consignmentId}:COD_REMITTED:LEGACY_DECLARED_RETURN${prevSuffix}`,
+          ),
+        ),
+      )
+      .limit(1);
+    const [releasedRow] = await tx
+      .select({ amount: deliveryLedgerEntries.amount })
+      .from(deliveryLedgerEntries)
+      .where(
+        and(
+          eq(deliveryLedgerEntries.consignmentId, consignmentId),
+          eq(
+            deliveryLedgerEntries.eventKey,
+            `CN:${consignmentId}:COD_RELEASED:DECLARED_RETURN${prevSuffix}`,
+          ),
+        ),
+      )
+      .limit(1);
+
+    const restoredLegacyCustody = round2(money(legacyRow?.amount ?? "0"));
+    const restoredExposure = round2(money(releasedRow?.amount ?? "0"));
+
+    if (restoredLegacyCustody.gt(0)) {
+      await adjustDeliveryBalance(tx, Number(cn.partyId), restoredLegacyCustody);
+      await appendDeliveryLedgerEntry(tx, {
+        eventKey: `CN:${consignmentId}:COD_COLLECTED:RETRACT_LEGACY_RETURN:V${nextVersion}`,
+        partyId: Number(cn.partyId),
+        consignmentId,
+        branchId: Number(cn.branchId),
+        entryType: "COD_COLLECTED",
+        amount: toDbMoney(restoredLegacyCustody),
+        actorUserId: actor.userId,
+        notes: `استعادة عهدة مرحّلة بعد التراجع عن إعلان رجوع ${cn.consignmentNumber} — ${reason}`,
+      });
+    }
+    if (restoredExposure.gt(0)) {
+      await appendDeliveryLedgerEntry(tx, {
+        eventKey: `CN:${consignmentId}:COD_ASSIGNED:RETRACT_DECLARED_RETURN:V${nextVersion}`,
+        partyId: Number(cn.partyId),
+        consignmentId,
+        branchId: Number(cn.branchId),
+        entryType: "COD_ASSIGNED",
+        amount: toDbMoney(restoredExposure),
+        actorUserId: actor.userId,
+        notes: `استعادة تعرّض التحصيل بعد التراجع عن إعلان رجوع ${cn.consignmentNumber} — ${reason}`,
+      });
+    }
+
+    await tx
+      .update(deliveryConsignments)
+      .set({
+        returnDeclaredAt: null,
+        returnDeclaredBy: null,
+        returnDeclaredReason: null,
+        codClaimVersion: nextVersion,
+      })
+      .where(eq(deliveryConsignments.id, consignmentId));
+
+    await appendDeliveryEvent(tx, {
+      eventKey: `CN:${consignmentId}:RETURN_DECLARATION_RETRACTED:V${nextVersion}:${input.clientRequestId ?? Date.now()}`,
+      consignmentId,
+      eventType: "RETURN_DECLARATION_RETRACTED",
+      fromParcelStatus: cn.parcelStatus,
+      toParcelStatus: cn.parcelStatus,
+      fromMoneyStatus: cn.moneyStatus,
+      toMoneyStatus: cn.moneyStatus,
+      actorUserId: actor.userId,
+      payload: {
+        reason,
+        previousCodClaimVersion: currentVersion,
+        nextCodClaimVersion: nextVersion,
+        restoredLegacyCustody: toDbMoney(restoredLegacyCustody),
+        restoredExposure: toDbMoney(restoredExposure),
+      },
+    });
+
+    if (input.clientRequestId) {
+      await recordIdempotencyKey(
+        tx,
+        "delivery.retractDeclaredReturn",
+        input.clientRequestId,
+        consignmentId,
+        payloadHash,
+      );
+    }
+
+    return {
+      consignmentId,
+      consignmentNumber: cn.consignmentNumber,
+      retracted: true as const,
+      nextCodClaimVersion: nextVersion,
+      restoredExposure: toDbMoney(round2(restoredLegacyCustody.plus(restoredExposure))),
       idempotentReplay: false as const,
     };
   };

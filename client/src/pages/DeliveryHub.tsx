@@ -41,6 +41,7 @@ import { WhatsAppStageActionsMenu } from "@/components/delivery/WhatsAppStageAct
 import { ConsignmentTimelineDrawer } from "@/components/delivery/ConsignmentTimelineDrawer";
 import { PartialDeliverySettlementButton } from "@/components/delivery/PartialDeliverySettlementButton";
 import { ReturnConsignmentDialog, type ReturnConsignmentTarget } from "@/components/delivery/ReturnConsignmentDialog";
+import { ReconcileDeliveryArDialog } from "@/components/delivery/ReconcileDeliveryArDialog";
 import { PartyBoardSection } from "@/components/delivery/PartyBoardSection";
 import { DeliverySettleTab } from "@/components/delivery/DeliverySettleTab";
 import { DeliveryReadyForDispatchTab } from "@/pages/DeliveryReadyForDispatchTab";
@@ -233,6 +234,7 @@ function InTransitTab() {
   const [manualProofTarget, setManualProofTarget] = useState<InTransitRow | null>(null);
   const [staffConfirmTarget, setStaffConfirmTarget] = useState<InTransitRow | null>(null);
   const [declareTarget, setDeclareTarget] = useState<InTransitRow | null>(null);
+  const [reconcileArOpen, setReconcileArOpen] = useState(false);
   /** الطردُ المفتوحُ حوارُ إرجاعه — يحمل درجَ الردّ الذي كانت الشاشةُ عاجزةً عن تحديده. */
   const [returnTarget, setReturnTarget] = useState<ReturnConsignmentTarget | null>(null);
   const [collectTarget, setCollectTarget] = useState<InTransitRow | null>(null);
@@ -357,6 +359,28 @@ function InTransitTab() {
       declarePrintRef.current = null;
       notify.err(e);
     },
+  });
+  const retractDeclaredMut = trpc.delivery.retractDeclaredReturn.useMutation({
+    onSuccess: (res) => {
+      notify.ok(
+        res.idempotentReplay
+          ? "تم التراجع عن إعلان الرجوع مسبقاً"
+          : "تم التراجع عن إعلان الرجوع وإعادة الطرد لدورة التوصيل",
+      );
+      invalidateAll();
+    },
+    onError: (e) => notify.err(e),
+  });
+  const undoDeliveryMut = trpc.delivery.undoDeliveryConfirmation.useMutation({
+    onSuccess: (res) => {
+      notify.ok(
+        res.idempotentReplay
+          ? "تم التراجع عن تأكيد التسليم مسبقاً"
+          : `تم التراجع عن تأكيد تسليم ${res.consignmentNumber} وعكس آثاره ذرياً`,
+      );
+      invalidateAll();
+    },
+    onError: (e) => notify.err(e),
   });
   const returnCn = trpc.delivery.returnConsignment.useMutation({
     onSuccess: (_res, variables) => {
@@ -520,6 +544,7 @@ function InTransitTab() {
       label: `الإرسالية ${r.consignmentNumber ?? r.id}`,
       workOrderId: r.workOrderId ?? null,
       isWorkOrder: r.workOrderId != null || r.sourceType === "WORK_ORDER",
+      isOnlineOrder: r.sourceType === "ONLINE_ORDER",
     });
   }
 
@@ -719,6 +744,31 @@ function InTransitTab() {
                       تسوية الجهة
                     </Link>
                   </Button>
+                  {isManager && Number(r.collectedAmount ?? 0) === 0 && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      title="التراجع الذري عن تأكيد التسليم إذا أُكّد بالخطأ قبل أي توريد"
+                      disabled={undoDeliveryMut.isPending}
+                      onClick={async () => {
+                        const ok = await confirm({
+                          variant: "danger",
+                          title: `التراجع عن تأكيد تسليم ${r.consignmentNumber ?? rowId}`,
+                          description:
+                            "سيتم عكس تبرئة ذمة العميل وعهدة المندوب واستحقاق الأجرة ذرياً وإعادة الطرد لحالة «قيد التوصيل».",
+                          confirmText: "تأكيد التراجع عن التسليم",
+                        });
+                        if (!ok) return;
+                        undoDeliveryMut.mutate({
+                          consignmentId: rowId,
+                          reason: "تأكيد تسليم بالخطأ — الطرد لا يزال لدى المندوب",
+                          clientRequestId: crypto.randomUUID(),
+                        });
+                      }}
+                    >
+                      تراجع عن التسليم
+                    </Button>
+                  )}
                 </>
               )}
               {/* إلغاء إسناد الطرد قبل قبوله أو عند تعذّره لإعادته للمخزن أو إعادة التوجيه */}
@@ -740,6 +790,31 @@ function InTransitTab() {
                 r.returnDeclaredAt == null && (
                 <Button size="sm" variant="outline" title="الشركة أخبرتنا أنّ الطرد راجعٌ إلينا" disabled={declareReturn.isPending} onClick={() => void askDeclareReturn(r)}>
                   <Undo2 aria-hidden className="size-3" /> الشركة تُرجعه
+                </Button>
+              )}
+              {canDeclareReturn && r.viewKey === "RETURN_DECLARED" && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  title="التراجع عن إعلان الرجوع إذا أُعلن بالخطأ قبل وصول الطرد"
+                  disabled={retractDeclaredMut.isPending}
+                  onClick={async () => {
+                    const ok = await confirm({
+                      variant: "warning",
+                      title: `التراجع عن إعلان رجوع ${r.consignmentNumber ?? rowId}`,
+                      description:
+                        "ستُستعاد عهدة وتعرّض الإرسالية ويعود الطرد لدورة التوصيل لإعادة المحاولة أو التسليم.",
+                      confirmText: "تأكيد التراجع عن إعلان الرجوع",
+                    });
+                    if (!ok) return;
+                    retractDeclaredMut.mutate({
+                      consignmentId: rowId,
+                      reason: "إعلان رجوع بالخطأ — المندوب سيعيد المحاولة",
+                      clientRequestId: crypto.randomUUID(),
+                    });
+                  }}
+                >
+                  تراجع عن إعلان الرجوع
                 </Button>
               )}
               {canReceiveReturn &&
@@ -818,6 +893,16 @@ function InTransitTab() {
     <div className="space-y-4">
       {/* ─── الشريط العلوي: عدّادات صادقة + تعرّض مضاعف + بحث + إجراءات جماعية ─── */}
       <div className="flex flex-wrap items-center gap-2">
+        {Boolean((me.data as { isOwner?: boolean } | undefined)?.isOwner) && (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setReconcileArOpen(true)}
+            className="gap-1.5"
+          >
+            تسوية ذمم التوصيل العالقة
+          </Button>
+        )}
         <div className="flex h-10 items-center gap-1 rounded-lg border bg-muted/40 p-1" role="tablist" aria-label="حالة الطرد">
           <button
             type="button"
@@ -1007,21 +1092,33 @@ function InTransitTab() {
         />
       )}
 
-      {/* ─── حوار إرجاع الطرد (يحمل منتقي درج الردّ) ─── */}
+      {/* ─── حوار إرجاع الطرد (يحمل منتقي درج الردّ / الخزينة ومصير طلب المتجر) ─── */}
       <ReturnConsignmentDialog
         target={returnTarget}
         pending={returnCn.isPending}
         onClose={() => setReturnTarget(null)}
-        onConfirm={({ consignmentId, refundShiftId, workOrderDisposition }) => {
+        onConfirm={({
+          consignmentId,
+          refundShiftId,
+          cashBucket,
+          workOrderDisposition,
+          onlineOrderDisposition,
+        }) => {
           const row = rowsWithView.find((x) => Number(x.id) === Number(consignmentId));
           returnPrintRef.current = { win: preopenDocumentWindow(), row, consignmentId };
           returnCn.mutate({
             consignmentId,
             clientRequestId: crypto.randomUUID(),
             refundShiftId,
+            ...(cashBucket ? { cashBucket } : {}),
             ...(workOrderDisposition ? { workOrderDisposition } : {}),
+            ...(onlineOrderDisposition ? { onlineOrderDisposition } : {}),
           });
         }}
+      />
+      <ReconcileDeliveryArDialog
+        open={reconcileArOpen}
+        onOpenChange={setReconcileArOpen}
       />
 
       {/* ─── حوار «تم التسليم» (كاشير) ─── */}

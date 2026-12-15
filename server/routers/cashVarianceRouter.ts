@@ -7,6 +7,7 @@ import {
   CASH_VARIANCE_EVIDENCE_REFERENCE_MIN_LENGTH,
   CASH_VARIANCE_REASON_CODES,
   CASH_VARIANCE_REASON_CODES_BY_SOURCE,
+  CASH_VARIANCE_SETTLEMENT_MODES,
 } from "../../shared/cashVariance";
 import { retryOnDup } from "../lib/retryDup";
 import { positiveMoneyString } from "../lib/schemas";
@@ -27,12 +28,13 @@ const id = z.number().int().positive();
 const clientRequestId = z.string().trim().min(8).max(64);
 
 function actorOf(ctx: {
-  user: { id: number; branchId: number | null; role: string };
+  user: { id: number; branchId: number | null; role: string; isOwner?: boolean };
 }) {
   return {
     userId: Number(ctx.user.id),
     branchId: ctx.user.branchId == null ? -1 : Number(ctx.user.branchId),
     role: ctx.user.role,
+    isOwner: Boolean(ctx.user.isOwner),
   };
 }
 
@@ -58,6 +60,7 @@ const proposalInput = z.discriminatedUnion("sourceType", [
   z.object({
     sourceType: z.literal("CUSTODY"),
     reasonCode: z.enum(CASH_VARIANCE_REASON_CODES),
+    settlementMode: z.enum(CASH_VARIANCE_SETTLEMENT_MODES).optional(),
     ...proposalCommon,
   }).strict(),
   // لا يوجد عقد حيازة غير قابل للتلاعب للخزينة اليومية؛ يمنع العقد إسنادها لموظف.

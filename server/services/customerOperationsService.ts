@@ -1,3 +1,4 @@
+import Decimal from "decimal.js";
 import { sql, type SQL } from "drizzle-orm";
 import { arReminders, customerNotes, customers, invoices, users } from "../../drizzle/schema";
 import { getDb } from "../db";
@@ -5,6 +6,7 @@ import { escLike } from "../lib/sqlLike";
 import { normalizeSearchText } from "../../shared/searchNormalize";
 import { openBalanceExpr } from "../../shared/predicates/openBalance";
 import { phoneSuffix10 } from "../lib/phone";
+import { getCustomerInTransitCodExposure } from "./delivery/inTransitCodExposure";
 import type { CustomerType, PriceTier } from "./customerService";
 import { money, toDbMoney } from "./money";
 
@@ -197,14 +199,14 @@ function derivedCustomers(input: CustomerOperationsInput): SQL {
         SELECT SUM(${openBalanceExpr(INVOICE_ALIAS_OPEN_BALANCE_COLS, "COLLECTIBLE")})
         FROM ${invoices} i
         WHERE i.customerId = ${customers.id}
-          AND i.invoiceStatus IN ('PENDING', 'PARTIALLY_PAID')
+          AND i.invoiceStatus IN ('PENDING', 'PARTIALLY_PAID', 'CONFIRMED')
           AND DATE(COALESCE(i.dueDate, i.invoiceDate)) < UTC_DATE()
       ), 0) AS overdueAmount,
       (
         SELECT DATE_FORMAT(MIN(DATE(COALESCE(i.dueDate, i.invoiceDate))), '%Y-%m-%d')
         FROM ${invoices} i
         WHERE i.customerId = ${customers.id}
-          AND i.invoiceStatus IN ('PENDING', 'PARTIALLY_PAID')
+          AND i.invoiceStatus IN ('PENDING', 'PARTIALLY_PAID', 'CONFIRMED')
           AND ${openBalanceExpr(INVOICE_ALIAS_OPEN_BALANCE_COLS, "COLLECTIBLE")} > 0
       ) AS oldestDueDate,
       (
@@ -361,22 +363,31 @@ export async function getCustomerOperations(input: CustomerOperationsInput = {})
   ]);
 
   const rawRows = dataRows(pageResult) as DbRow[];
+  const codMap = await getCustomerInTransitCodExposure(
+    db,
+    rawRows.map((row) => Number(row.id)),
+  );
   const rows = rawRows.map((row) => {
-    const cappedOverdue = toDbMoney(
-      money(row.overdueAmount ?? 0).gt(money(row.currentBalance ?? 0))
-        ? money(row.currentBalance ?? 0).gt(0)
-          ? money(row.currentBalance ?? 0)
-          : money(0)
-        : money(row.overdueAmount ?? 0).gt(0)
-          ? money(row.overdueAmount ?? 0)
-          : money(0),
-    );
+    const cid = Number(row.id);
+    const cod = codMap.get(cid);
+    const totalInTransit = money(cod?.totalInTransitCod ?? 0);
+    const freshInTransit = money(cod?.freshInTransitCod ?? 0);
+    const curBal = money(row.currentBalance ?? 0);
+    const realCredit = curBal.gt(0) ? Decimal.max(0, curBal.minus(totalInTransit)) : curBal;
+    const rawOverdueMinusFresh = Decimal.max(0, money(row.overdueAmount ?? 0).minus(freshInTransit));
+    const maxOverdueCap = Decimal.max(0, curBal.minus(freshInTransit));
+    const cappedOverdue = toDbMoney(Decimal.min(rawOverdueMinusFresh, maxOverdueCap));
     return {
       ...row,
-      id: Number(row.id),
+      id: cid,
       isActive: !!row.isActive,
       openTasks: Number(row.openTasks ?? 0),
       overdueAmount: cappedOverdue,
+      inTransitCodAmount: toDbMoney(totalInTransit),
+      freshInTransitCod: cod?.freshInTransitCod ?? "0.00",
+      overdueInTransitCod: cod?.overdueInTransitCod ?? "0.00",
+      overdueInTransitCount: cod?.overdueConsignmentCount ?? 0,
+      realCreditBalance: toDbMoney(realCredit),
       ...collectionMeta({ ...row, overdueAmount: cappedOverdue }),
     };
   });

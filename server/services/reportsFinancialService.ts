@@ -2040,7 +2040,16 @@ export async function getFinancialPosition(
         AND dc.fulfillmentRequestId IS NULL
         AND NOT EXISTS (
           SELECT 1 FROM accountingEntries ae
-          WHERE ae.dedupeKey = CONCAT('PAYMENT_IN:COURIER_DELIVERY:', dc.id)
+          WHERE (
+            ae.dedupeKey = CONCAT('PAYMENT_IN:COURIER_DELIVERY:', dc.id)
+            OR ae.dedupeKey LIKE CONCAT('PAYMENT_IN:COURIER_DELIVERY:', dc.id, ':R%')
+            OR ae.dedupeKey LIKE CONCAT('PAYMENT_IN:COURIER_DELIVERY_SUPP:', dc.id, ':%')
+            OR ae.dedupeKey LIKE CONCAT('PAYMENT_IN:REMIT:', dc.id, ':%')
+            OR ae.dedupeKey = CONCAT('PAYMENT_IN:WRITEOFF:CN:', dc.id)
+            OR ae.dedupeKey = CONCAT('PAYMENT_IN:DELIVERY_RECONCILE:', dc.id)
+            OR ae.dedupeKey LIKE CONCAT('PAYMENT_IN:DELIVERY_RECONCILE:', dc.id, ':%')
+            OR (dc.invoiceId IS NOT NULL AND ae.dedupeKey = CONCAT('ONLINE_COD_PAY:', dc.invoiceId))
+          )
             ${asOf ? sql`AND ae.entryDate <= ${asOf}` : sql``}
         )
         ${bId ? sql`AND dle.branchId = ${bId}` : sql``}

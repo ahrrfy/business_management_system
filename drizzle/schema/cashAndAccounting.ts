@@ -533,6 +533,7 @@ export const cashVarianceCases = mysqlTable(
     ]).notNull(),
     custodyReceiptId: bigint("custodyReceiptId", { mode: "number" }),
     custodyCountId: bigint("custodyCountId", { mode: "number" }),
+    activeCustodyCountId: bigint("activeCustodyCountId", { mode: "number" }),
     dailyReconciliationId: bigint("dailyReconciliationId", {
       mode: "number",
     }),
@@ -551,6 +552,12 @@ export const cashVarianceCases = mysqlTable(
     }).notNull(),
     /** actualAmount - expectedAmount؛ السالب عجز والموجب زيادة. */
     variance: decimal("variance", { precision: 15, scale: 2 }).notNull(),
+    settlementMode: mysqlEnum("settlementMode", [
+      "EMPLOYEE_LIABILITY",
+      "OWNER_APPROVED_LOSS",
+    ])
+      .default("EMPLOYEE_LIABILITY")
+      .notNull(),
     reasonCode: mysqlEnum("cashVarianceReasonCode", [
       "COUNT_ERROR",
       "UNRECORDED_CASH_IN",
@@ -582,8 +589,11 @@ export const cashVarianceCases = mysqlTable(
     createdAt: timestamp("createdAt").defaultNow().notNull(),
   },
   (table) => ({
-    custodyCountUq: unique("uq_cash_variance_custody_count").on(
+    custodyCountIdx: index("idx_cash_variance_custody_count").on(
       table.custodyCountId,
+    ),
+    activeCustodyCountUq: unique("uq_cash_variance_active_custody_count").on(
+      table.activeCustodyCountId,
     ),
     dailyVersionUq: unique("uq_cash_variance_daily_version").on(
       table.dailyReconciliationId,
@@ -642,7 +652,10 @@ export const cashVarianceCases = mysqlTable(
       "chk_cash_variance_source_shape",
       sql`(
         (${table.sourceType} = 'CUSTODY' AND ${table.custodyReceiptId} IS NOT NULL AND ${table.custodyCountId} IS NOT NULL AND ${table.dailyReconciliationId} IS NULL AND ${table.sourceEvidenceHash} IS NULL AND (
-          (${table.variance} < 0 AND ${table.responsibleUserId} IS NOT NULL AND ${table.responsibleEmployeeId} IS NOT NULL AND ${table.responsibleNameSnapshot} IS NOT NULL)
+          (${table.variance} < 0 AND (
+            (${table.settlementMode} = 'EMPLOYEE_LIABILITY' AND ${table.responsibleUserId} IS NOT NULL AND ${table.responsibleEmployeeId} IS NOT NULL AND ${table.responsibleNameSnapshot} IS NOT NULL)
+            OR (${table.settlementMode} = 'OWNER_APPROVED_LOSS')
+          ))
           OR (${table.variance} > 0 AND ${table.responsibleUserId} IS NULL AND ${table.responsibleEmployeeId} IS NULL AND ${table.responsibleNameSnapshot} IS NULL)
         ))
         OR

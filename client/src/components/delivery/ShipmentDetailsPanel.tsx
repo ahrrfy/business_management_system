@@ -120,7 +120,7 @@ export function ShipmentDetailsPanel({ shipment }: { shipment: Shipment }) {
       description: `يشمل الإجراء ${operational.length} فواتير متبقية في الشحنة ${shipment.consignmentNumber}. ${reason.trim()}`,
       variant: "warning", confirmText: "تأكيد على كامل الشحنة",
     })) return;
-    const fingerprint = JSON.stringify({ action, reason, amount, driver, physicalHeld, shift: rail?.selection?.refundShiftId });
+    const fingerprint = JSON.stringify({ action, reason, amount, driver, physicalHeld, rail: rail?.selection?.rail, shift: rail?.selection?.refundShiftId });
     if (request.current.fingerprint !== fingerprint) request.current = { fingerprint, key: crypto.randomUUID() };
     actionWinsRef.current = action === "fail" ? null : {
       kind: action,
@@ -134,7 +134,12 @@ export function ShipmentDetailsPanel({ shipment }: { shipment: Shipment }) {
     if (action === "cancel") cancelMutation.mutate({ ...base, reason: reason.trim(), physicalHeldConfirmed: true });
     if (action === "fail") failMutation.mutate({ ...base, reason: reason.trim() });
     if (action === "driver") driverMutation.mutate({ ...base, partyId: leader.partyId, assignedUserId: driver ? Number(driver) : null });
-    if (action === "return") returnMutation.mutate({ ...base, returnReason: reason.trim(), refundShiftId: rail?.selection?.refundShiftId });
+    if (action === "return") returnMutation.mutate({
+      ...base,
+      returnReason: reason.trim(),
+      refundShiftId: rail?.selection?.rail === "TREASURY" ? undefined : rail?.selection?.refundShiftId,
+      cashBucket: rail?.selection?.rail === "TREASURY" ? "TREASURY" : "DRAWER",
+    });
     if (action === "declare") declareMutation.mutate({ ...base, reason: reason.trim() });
   }
 

@@ -157,6 +157,7 @@ export const PURCHASE_ORDER_STATUSES = [
   "SENT",
   "CONFIRMED",
   "RECEIVED",
+  "SHORT_CLOSED",
   "CANCELLED",
 ] as const;
 
@@ -309,6 +310,8 @@ export const NEXT_ACTION_TERMINAL_REASON: {
   PURCHASE_ORDER: {
     RECEIVED:
       "وصلت البضاعة كاملة وسدد المورد — دورة الشراء مقفلة على هذا الامر",
+    SHORT_CLOSED:
+      "امر الشراء مغلق جزئيا بعد تسوية ما استلم والغاء المتبقي — لا خطوة تدفعه للامام",
     CANCELLED:
       "امر الشراء ملغى ولا دفعة عليه — يبقى للتدقيق ولا خطوة تدفعه للامام",
   },
