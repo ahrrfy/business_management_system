@@ -148,7 +148,6 @@ async function processRow(id: number): Promise<boolean> {
       row.partyId == null ||
       row.branchId == null ||
       row.consignmentNumber == null ||
-      row.recipientName == null ||
       row.sourceType == null ||
       row.sourceId == null
     ) {

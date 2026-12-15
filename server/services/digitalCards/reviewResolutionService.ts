@@ -450,30 +450,45 @@ export async function approveResolution(
   } else if (resolution.decision === "SETTLE_PARTIAL") {
     const { settlement, invoiceId } = await materializeRetainedSale(tx, intent, actor);
     let refund = input.refund ?? (settlement.refundMethod === "CASH" ? { method: "CASH" as const } : undefined);
-    if (
+    const wantsAutoOrUnboundDrawer =
       settlement.refundMethod === "CASH" &&
       refund?.method === "CASH" &&
-      !refund.cashBucket &&
-      settlement.collectionReceiptId != null
-    ) {
-      const [colReceipt] = await tx
-        .select({ cashBucket: receipts.cashBucket, shiftId: receipts.shiftId })
-        .from(receipts)
-        .where(eq(receipts.id, Number(settlement.collectionReceiptId)))
-        .limit(1);
-      if (colReceipt?.cashBucket === "DRAWER" && colReceipt.shiftId != null) {
-        const [colShift] = await tx
-          .select({ status: shifts.status })
-          .from(shifts)
-          .where(eq(shifts.id, Number(colReceipt.shiftId)))
+      (!refund.cashBucket || (refund.cashBucket === "DRAWER" && refund.shiftId == null));
+    if (wantsAutoOrUnboundDrawer && refund?.method === "CASH") {
+      const requestedExplicitDrawer = refund.cashBucket === "DRAWER";
+      let resolvedOpenShiftId: number | null = null;
+      if (settlement.collectionReceiptId != null) {
+        const [colReceipt] = await tx
+          .select({ cashBucket: receipts.cashBucket, shiftId: receipts.shiftId })
+          .from(receipts)
+          .where(eq(receipts.id, Number(settlement.collectionReceiptId)))
           .limit(1);
-        if (colShift?.status === "OPEN") {
-          refund = {
-            method: "CASH",
-            cashBucket: "DRAWER",
-            shiftId: Number(colReceipt.shiftId),
-          };
+        if (colReceipt?.cashBucket === "DRAWER" && colReceipt.shiftId != null) {
+          const [colShift] = await tx
+            .select({ status: shifts.status })
+            .from(shifts)
+            .where(eq(shifts.id, Number(colReceipt.shiftId)))
+            .limit(1);
+          if (colShift?.status === "OPEN") {
+            resolvedOpenShiftId = Number(colReceipt.shiftId);
+          }
         }
+      }
+      if (resolvedOpenShiftId != null) {
+        refund = {
+          method: "CASH",
+          cashBucket: "DRAWER",
+          shiftId: resolvedOpenShiftId,
+        };
+      } else if (requestedExplicitDrawer) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "تعذّر صرف رد الكرت النقدي من درج الوردية",
+            why: "الوردية الأصلية التي قُبض فيها المبلغ مغلقة أو غير متاحة للصرف من الدرج",
+            doThis: "اختر «الخزينة الإدارية مباشرة» أو «تلقائي» لصرف الرد من الخزينة",
+          }),
+        });
       }
     }
     if (!money(settlement.refundAmount).isZero() && settlement.refundMethod !== refund?.method) throw new TRPCError({ code: "CONFLICT", message: appErrorMessage({"what":"تعذّرت تسوية عملية الكروت","why":"طريقة الرد لا تطابق قرار التسوية","doThis":"راجع القرار المحفوظ وصلاحية الاعتماد وحالة الإصدار ثم أكمل المعالجة الأصلية دون قبض أو رد جديد"}) });

@@ -855,6 +855,8 @@ export async function recordDeliveryRemittanceInTx(
           eq(accountingEntries.entryType, "PAYMENT_IN"),
           consignmentCustomerCreditDedupeFilter(Number(cn.id), {
             invoiceId: cn.invoiceId != null ? Number(cn.invoiceId) : null,
+            includeFulfillmentCharges: true,
+            includeExcess: true,
           }),
         ),
       )

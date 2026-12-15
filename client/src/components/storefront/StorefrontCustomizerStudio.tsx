@@ -546,6 +546,10 @@ export function StorefrontCustomizerStudio({
       pendingLogoRef.current = payload;
       await uploadLogoPayload(payload, epoch);
     } catch (error) {
+      if (turnstileSiteKey) {
+        setTurnstileToken(null);
+        setTurnstileResetKey((k) => k + 1);
+      }
       if (!mountedRef.current || epoch !== uploadEpochRef.current) return;
       activeUploadKindRef.current = null;
       setFailedAction(null);
@@ -673,6 +677,10 @@ export function StorefrontCustomizerStudio({
       });
       setApplied(true);
     } catch (error) {
+      if (turnstileSiteKey) {
+        setTurnstileToken(null);
+        setTurnstileResetKey((k) => k + 1);
+      }
       if (!mountedRef.current || epoch !== uploadEpochRef.current) return;
       const pendingLogoMissingKey = Boolean(
         pendingLogoRef.current && !pendingLogoRef.current.uploadedAssetKey,
