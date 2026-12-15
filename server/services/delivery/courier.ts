@@ -1208,15 +1208,20 @@ export async function recognizeDeliveredShipmentFeeTx(
     const totalFee = round2(money(cn.deliveryFee));
     const fee = round2(Decimal.max(0, totalFee.minus(autoOffset.offsetAmount)));
     if (fee.lte(0)) continue;
-    const [priorEarned] = await tx
-      .select({ id: deliveryLedgerEntries.id })
+    const [priorEarnedAgg] = await tx
+      .select({ cnt: sql<number>`COUNT(*)` })
       .from(deliveryLedgerEntries)
-      .where(eq(deliveryLedgerEntries.eventKey, `CN:${cn.id}:FEE_EARNED`))
-      .for("share")
-      .limit(1);
-    const cycleSuffix = priorEarned
-      ? `:${autoOffset.cycleKey ?? (cn.dispatchedAt ? new Date(cn.dispatchedAt).getTime() : "react")}`
-      : "";
+      .where(
+        and(
+          eq(deliveryLedgerEntries.consignmentId, Number(cn.id)),
+          eq(deliveryLedgerEntries.entryType, "FEE_EARNED"),
+        ),
+      );
+    const priorEarnedCount = Number(priorEarnedAgg?.cnt ?? 0);
+    const cycleSuffix =
+      priorEarnedCount > 0
+        ? `:${autoOffset.cycleKey ?? `R${priorEarnedCount}`}`
+        : "";
     if (fee.gt(0)) {
       await appendDeliveryLedgerEntry(tx, {
         eventKey: `CN:${cn.id}:FEE_EARNED${cycleSuffix}`,
@@ -1262,7 +1267,7 @@ export async function recognizeDeliveredShipmentFeeTx(
       }
       if (cn.feeCollection === "COURIER") {
         await appendDeliveryLedgerEntry(tx, {
-          eventKey: `CN:${cn.id}:FEE_PAID_DIRECT`,
+          eventKey: `CN:${cn.id}:FEE_PAID_DIRECT${cycleSuffix}`,
           partyId: Number(cn.partyId),
           consignmentId: Number(cn.id),
           branchId: Number(cn.branchId),
@@ -1870,7 +1875,13 @@ export async function confirmConsignmentDelivery(
     const correctedReturn = input.statementWitness?.kind === "MANUAL_PROOF" && cn.parcelStatus === "RETURNED" &&
       partialProof?.invoiceId === cn.invoiceId && partialProof.claimVersion === cn.codClaimVersion &&
       !!partialProof.deliveredLines?.length && !!partialProof.receivedLines?.length;
+    const legacyDeliveredMissingTimestamp =
+      cn.parcelStatus === "DELIVERED" &&
+      !cn.courierDeliveredAt &&
+      cn.status !== "RETURNED" &&
+      cn.status !== "CANCELLED";
     const parcelOut = correctedReturn ||
+      legacyDeliveredMissingTimestamp ||
       cn.parcelStatus === "ASSIGNED" ||
       cn.parcelStatus === "ACCEPTED" ||
       cn.parcelStatus === "PICKED_UP" ||
@@ -2054,8 +2065,20 @@ export async function confirmConsignmentDelivery(
       })
       .where(eq(deliveryConsignments.id, Number(cn.id)));
 
+    const [undoCycleAgg] = await tx
+      .select({ cnt: sql<number>`COUNT(*)` })
+      .from(deliveryEvents)
+      .where(
+        and(
+          eq(deliveryEvents.consignmentId, Number(cn.id)),
+          eq(deliveryEvents.eventType, "DELIVERY_CONFIRMATION_UNDONE"),
+        ),
+      );
+    const deliveryCycle = Number(undoCycleAgg?.cnt ?? 0);
+    const deliveryCycleSuffix = deliveryCycle > 0 ? `:R${deliveryCycle}` : "";
+
     await appendDeliveryEvent(tx, {
-      eventKey: `CN:${cn.id}:DELIVERED`,
+      eventKey: `CN:${cn.id}:DELIVERED${deliveryCycleSuffix}`,
       consignmentId: Number(cn.id),
       eventType: "DELIVERED",
       fromParcelStatus: cn.parcelStatus,
@@ -2182,7 +2205,7 @@ export async function confirmConsignmentDelivery(
         assertConsignmentStatusTransition(cn.status, "DELIVERED");
         await tx.update(deliveryConsignments).set({ status: "DELIVERED", moneyStatus: "SETTLED", settledAt: deliveredAt })
           .where(eq(deliveryConsignments.id, Number(cn.id)));
-        await appendDeliveryEvent(tx, { eventKey: `CN:${cn.id}:MONEY:ZERO_REMAINING`, consignmentId: Number(cn.id),
+        await appendDeliveryEvent(tx, { eventKey: `CN:${cn.id}:MONEY:ZERO_REMAINING${deliveryCycleSuffix}`, consignmentId: Number(cn.id),
           eventType: "MONEY_SETTLED", fromMoneyStatus: cn.moneyStatus, toMoneyStatus: "SETTLED",
           actorUserId: actor.userId, payload: { source: "ZERO_LIVE_INVOICE_BALANCE", cashExpected: "0.00" } });
       }
@@ -2258,7 +2281,7 @@ export async function confirmConsignmentDelivery(
           await adjustDeliveryBalance(tx, membership.partyId, custodyRise);
           if (cod.gt(0)) {
             await appendDeliveryLedgerEntry(tx, {
-              eventKey: `CN:${cn.id}:COD_COLLECTED`,
+              eventKey: `CN:${cn.id}:COD_COLLECTED${deliveryCycleSuffix}`,
               partyId: membership.partyId,
               consignmentId: Number(cn.id),
               branchId: Number(cn.branchId),
@@ -2269,7 +2292,7 @@ export async function confirmConsignmentDelivery(
           }
           if (shortfallReason) {
             await appendDeliveryLedgerEntry(tx, {
-              eventKey: `CN:${cn.id}:SHORTFALL_ASSIGNED`,
+              eventKey: `CN:${cn.id}:SHORTFALL_ASSIGNED${deliveryCycleSuffix}`,
               partyId: membership.partyId,
               consignmentId: Number(cn.id),
               branchId: Number(cn.branchId),
@@ -2283,7 +2306,7 @@ export async function confirmConsignmentDelivery(
           await postEntry(tx, {
             entryType: "DELIVERY_DISPATCH",
             postingIntent: deliveryDispatchMemoIntent(),
-            dedupeKey: `DELIVERY_CUSTODY:${cn.id}`,
+            dedupeKey: `DELIVERY_CUSTODY:${cn.id}${deliveryCycleSuffix}`,
             branchId: Number(cn.branchId),
             invoiceId: Number(cn.invoiceId),
             deliveryPartyId: membership.partyId,
@@ -2302,7 +2325,7 @@ export async function confirmConsignmentDelivery(
         await postEntry(tx, {
           entryType: "PAYMENT_IN",
           postingIntent: deliveryCustomerCollectionIntent(customerSettleAmount),
-          dedupeKey: `PAYMENT_IN:COURIER_DELIVERY:${cn.id}`,
+          dedupeKey: `PAYMENT_IN:COURIER_DELIVERY:${cn.id}${deliveryCycleSuffix}`,
           branchId: Number(cn.branchId),
           invoiceId: Number(cn.invoiceId),
           customerId: inv.customerId != null ? Number(inv.customerId) : null,
@@ -2353,7 +2376,7 @@ export async function confirmConsignmentDelivery(
             })
             .where(eq(deliveryConsignments.id, Number(cn.id)));
           await appendDeliveryEvent(tx, {
-            eventKey: `CN:${cn.id}:MONEY:SHORTFALL_ASSIGNED`,
+            eventKey: `CN:${cn.id}:MONEY:SHORTFALL_ASSIGNED${deliveryCycleSuffix}`,
             consignmentId: Number(cn.id),
             eventType: "MONEY_SETTLED",
             fromMoneyStatus: cn.moneyStatus,

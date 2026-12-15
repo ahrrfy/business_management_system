@@ -1,8 +1,10 @@
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
+import Decimal from "decimal.js";
 import { eq } from "drizzle-orm";
 import { customers } from "../../drizzle/schema";
-import { money, type DecimalInput } from "../services/money";
+import { getCustomerInTransitCodExposure } from "../services/delivery/inTransitCodExposure";
+import { money, round2, type DecimalInput } from "../services/money";
 
 /** يَتحقّق من حدّ الائتمان للعميل قبل بيع آجل/زيادة على الذمم.
  *
@@ -74,14 +76,14 @@ export async function assertCreditLimit(
 
   const limit = money(rawLimit);
 
-  const balance = money(rows[0].currentBalance ?? "0");
+  const rawBalance = money(rows[0].currentBalance ?? "0");
 
   // 0 صريح ⇒ حظر كامل للبيع الآجل لهذا العميل (نقدي فقط).
   // وجود رصيد سابق (ذمم مستحقة) هو دين عليه وليس ترخيصاً بالاقتراض الإضافي (إصلاح VULN-FIN-01).
   // أيّ زيادة على الذمم (addAmount > 0) تُحظر قطعياً لعميل سقف ائتمانه صفر دون استثناء.
   if (limit.isZero()) {
-    const debtMsg = balance.gt(0)
-      ? ` وعليه رصيد سابق (${balance.toFixed(2)})`
+    const debtMsg = rawBalance.gt(0)
+      ? ` وعليه رصيد سابق (${rawBalance.toFixed(2)})`
       : "";
     throw new TRPCError({
       code: "FORBIDDEN",
@@ -89,7 +91,19 @@ export async function assertCreditLimit(
     });
   }
 
-  // موجب ⇒ فحص الإسقاط.
+  // موجب ⇒ فحص سريع أولاً قبل الاستعلام الإضافي: إن كان الرصيد الخام + الإضافة ضمن السقف فمرّ فوراً.
+  if (rawBalance.plus(add).lte(limit)) return;
+
+  // E3 / R2-10: استثناء مبالغ COD الطازجة قيد التوصيل (<= 7 أيام) فقط من التعرّض الائتماني،
+  // بينما يبقى COD المتأخر (> 7 أيام) والآجل الصرف (codAmount = 0) ضمن حد الائتمان.
+  let balance = rawBalance;
+  if (rawBalance.gt(0)) {
+    const exposureMap = await getCustomerInTransitCodExposure(tx, [customerId]);
+    const freshInTransitCod = money(exposureMap.get(customerId)?.freshInTransitCod ?? "0");
+    balance = Decimal.max(0, round2(rawBalance.minus(freshInTransitCod)));
+  }
+
+  // فحص الإسقاط بعد استبعاد COD الطازج قيد التوصيل.
   const projected = balance.plus(add);
   if (projected.gt(limit)) {
     // الرسالة تحمل الأرقام الثلاثة: ما عليه الآن، وما يضيفه هذا البيع، وسقفه — فيقرّر

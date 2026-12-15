@@ -61,7 +61,7 @@ export async function refundHeldDeliveryFeeForReturnTx(
   tx: Tx,
   cn: typeof deliveryConsignments.$inferSelect,
   actor: DeliveryTxActor,
-  prelockedReturnShift: { shiftId: number } | null,
+  prelockedReturnShift: { shiftId: number | null; cashBucket?: "DRAWER" | "TREASURY" } | null,
 ) {
   if (cn.invoiceId==null)
     throw deliveryRefundError(
@@ -100,7 +100,7 @@ export async function refundHeldInvoiceFeeTx(
     consignment?: typeof deliveryConsignments.$inferSelect;
   },
   actor: DeliveryTxActor,
-  prelockedReturnShift: { shiftId: number } | null,
+  prelockedReturnShift: { shiftId: number | null; cashBucket?: "DRAWER" | "TREASURY" } | null,
 ) {
   if (source.invoiceId == null)
     throw deliveryRefundError("مصدر الإرسالية لا يحمل فاتورة؛ استخدم مسار رد مصدر المعالجة المخصص");
@@ -237,16 +237,18 @@ export async function refundHeldInvoiceFeeTx(
           message: "تغيّرت أمانة أجرة التوصيل أثناء الإرجاع؛ أعد المحاولة",
         });
       }
+      const feeBucket: "DRAWER" | "TREASURY" = feeShift.cashBucket ?? "DRAWER";
+      const feeCreditRole = feeBucket === "TREASURY" ? "TREASURY_CASH" : "CASH";
       await assertCashOutAvailable(tx, {
         branchId: Number(source.branchId),
-        cashBucket: "DRAWER",
-        shiftId: feeShift.shiftId,
+        cashBucket: feeBucket,
+        shiftId: feeBucket === "DRAWER" ? feeShift.shiftId : null,
         amount: feeHeldNet,
         operation: "رد أمانة أجرة التوصيل",
       });
       const feeOut = await tx.insert(receipts).values({
         branchId: Number(source.branchId),
-        shiftId: feeShift.shiftId,
+        shiftId: feeBucket === "DRAWER" ? feeShift.shiftId : null,
         invoiceId: Number(source.invoiceId),
         ...(isWorkOrderHeldSource
           ? { workOrderId: Number(source.workOrderId) }
@@ -254,7 +256,7 @@ export async function refundHeldInvoiceFeeTx(
         direction: "OUT",
         amount: toDbMoney(feeHeldNet),
         paymentMethod: "CASH",
-        cashBucket: "DRAWER",
+        cashBucket: feeBucket,
         status: "COMPLETED",
         partyType: "OTHER",
         referenceNumber: isWorkOrderHeldSource ? woHeldRef! : invHeldRef,
@@ -268,10 +270,10 @@ export async function refundHeldInvoiceFeeTx(
       });
       await postEntry(tx, {
         entryType: "DELIVERY_FEE_HELD",
-        postingIntent: deliveryFeeHeldPayoutIntent(feeHeldNet.neg(), "DRAWER"),
+        postingIntent: deliveryFeeHeldPayoutIntent(feeHeldNet.neg(), feeBucket),
         postingSourceComponents: {
           roleDebits: { COURIER_PAYABLE: feeHeldNet },
-          roleCredits: { CASH: feeHeldNet },
+          roleCredits: { [feeCreditRole]: feeHeldNet },
         },
         dedupeKey:
           source.consignmentId == null
@@ -355,7 +357,7 @@ export async function applyCourierReturnTripFeeOrRefundHeldTx(
     returnReason?: string | null;
     courierReturnTripFee?: CourierReturnTripFeeOption | null;
   },
-  prelockedReturnShift: { shiftId: number } | null | undefined,
+  prelockedReturnShift: { shiftId: number | null; cashBucket?: "DRAWER" | "TREASURY" } | null | undefined,
 ) {
   if (actor.courierReturnTripFee?.earnForCourier !== true) {
     return refundHeldDeliveryFeeForReturnTx(tx, cn, actor, prelockedReturnShift ?? null);
@@ -445,6 +447,10 @@ export async function returnConsignment(
     returnReason?: string | null;
     /** مصير أمر الشغل عند إرجاع طرد غير محصّل: إعادته لـ READY أو إلغاؤه نهائياً (الافتراضي CANCEL_FINAL). */
     workOrderDisposition?: "RETURN_TO_READY" | "CANCEL_FINAL" | null;
+    /** O2 (PR #5): مصير طلب المتجر الإلكتروني عند إرجاع الطرد: إعادته لـ PROCESSING لإعادة الشحن أو إلغاؤه نهائياً. */
+    onlineOrderDisposition?: "RETURN_TO_PROCESSING" | "CANCEL_FINAL" | null;
+    /** D2 (PR #5): وعاء صرف الرد النقدي عند إرجاع الطرد (درج الوردية DRAWER أو الخزينة TREASURY). */
+    cashBucket?: "DRAWER" | "TREASURY" | null;
     /** TR-02: خيار إثبات استحقاق أجرة المشوار للمندوب عند رفض الزبون للطرد بباب منزله. */
     courierReturnTripFee?: CourierReturnTripFeeOption | null;
   },
@@ -463,11 +469,34 @@ export async function returnConsignment(
     if(requestSource.handled)return{consignmentId,reversed:true as const,idempotentReplay:false,invoiceId:null,feeAlreadyPaidToCourier:false,pendingFeeRefundReceiptId:null,pendingGoodsRefundReceiptIds:[] as number[],deliveryFee:"0.00"};
     }
     const workOrderDisposition = actor.workOrderDisposition ?? "CANCEL_FINAL";
-    const payloadHash = idempotencyHash(
-      workOrderDisposition === "RETURN_TO_READY"
-        ? { consignmentId, refundShiftId: actor.refundShiftId ?? null, workOrderDisposition: "RETURN_TO_READY" }
-        : { consignmentId, refundShiftId: actor.refundShiftId ?? null },
-    );
+    const onlineOrderDisposition = actor.onlineOrderDisposition ?? "CANCEL_FINAL";
+    const refundCashBucket: "DRAWER" | "TREASURY" =
+      actor.cashBucket === "TREASURY" ? "TREASURY" : "DRAWER";
+    if (
+      refundCashBucket === "TREASURY" &&
+      actor.role !== "admin" &&
+      actor.role !== "manager"
+    ) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "الصرف المباشر من الخزينة عند إرجاع الإرسالية محصور بالمدير أو الأدمن",
+          why: "صرف الاسترداد من الخزينة الإدارية بدلاً من درج الوردية يتطلب صلاحية مدير أو أدمن.",
+          doThis: "اختر درج الوردية المفتوحة أو اطلب من المدير تنفيذ الإرجاع من الخزينة.",
+        }),
+      });
+    }
+    const payloadHash = idempotencyHash({
+      consignmentId,
+      refundShiftId: actor.refundShiftId ?? null,
+      ...(workOrderDisposition === "RETURN_TO_READY"
+        ? { workOrderDisposition: "RETURN_TO_READY" }
+        : {}),
+      ...(onlineOrderDisposition === "RETURN_TO_PROCESSING"
+        ? { onlineOrderDisposition: "RETURN_TO_PROCESSING" }
+        : {}),
+      ...(refundCashBucket === "TREASURY" ? { cashBucket: "TREASURY" } : {}),
+    });
     // مراجعة PR #495 (عزل الفرع) — الإرجاع صار `cashierProcedure` بقرار المالك ٦/٨، وبخلاف
     // remit/settle لا يمرّ بـassertPartyInScope في الراوتر (الجهة تُعرَف من الإرسالية لا من
     // المدخل) ⇒ كاشير فرعٍ كان يعكس فاتورة فرعٍ آخر ومخزونَه ويُنقص عهدة مندوبه ويردّ عربوناً
@@ -499,6 +528,9 @@ export async function returnConsignment(
     }
     const isPreviewReturnToReady =
       cnPreview.workOrderId != null && workOrderDisposition === "RETURN_TO_READY";
+    const isPreviewOnlineReturnToProcessing =
+      onlineOrderDisposition === "RETURN_TO_PROCESSING" &&
+      (cnPreview.sourceType === "ONLINE_ORDER" || cnPreview.sourceType === "INVOICE");
     if (actor.clientRequestId) {
       const existingId = await checkIdempotency(tx, "delivery.return", actor.clientRequestId, payloadHash);
       if (existingId != null) {
@@ -582,20 +614,37 @@ export async function returnConsignment(
       (sum, receipt) => receipt.paymentMethod!=="CASH"?sum:receipt.direction === "IN" ? sum.plus(money(receipt.amount)) : sum.minus(money(receipt.amount)),
       money(0),
     );
-    const previewGoodsCap=!isPreviewReturnToReady?await loadRefundCaps(tx,Number(cnPreview.invoiceId),{includeExtraCharges:true}):null;
+    const previewGoodsCap =
+      !isPreviewReturnToReady && !isPreviewOnlineReturnToProcessing
+        ? await loadRefundCaps(tx, Number(cnPreview.invoiceId), { includeExtraCharges: true })
+        : null;
     const previewNeedsCash = (previewGoodsCap?.netByMethod.get("CASH")??money(0)).gt(0) || previewFeeNet.gt(0);
-    let prelockedReturnShift: { shiftId: number; openingBalance: string } | null = null;
+    let prelockedReturnShift: { shiftId: number | null; cashBucket?: "DRAWER" | "TREASURY"; openingBalance?: string } | null = null;
     if (previewNeedsCash) {
-      prelockedReturnShift = await resolveBranchCashShiftTx(
-        tx,
-        Number(cnPreview.branchId),
-        actor.refundShiftId ?? null,
-      );
-      await lockCashSourceForUpdate(tx, {
-        branchId: Number(cnPreview.branchId),
-        cashBucket: "DRAWER",
-        shiftId: prelockedReturnShift.shiftId,
-      });
+      if (refundCashBucket === "TREASURY") {
+        await lockCashSourceForUpdate(tx, {
+          branchId: Number(cnPreview.branchId),
+          cashBucket: "TREASURY",
+          shiftId: null,
+        });
+        prelockedReturnShift = { shiftId: null, cashBucket: "TREASURY" };
+      } else {
+        const resolvedDrawer = await resolveBranchCashShiftTx(
+          tx,
+          Number(cnPreview.branchId),
+          actor.refundShiftId ?? null,
+        );
+        await lockCashSourceForUpdate(tx, {
+          branchId: Number(cnPreview.branchId),
+          cashBucket: "DRAWER",
+          shiftId: resolvedDrawer.shiftId,
+        });
+        prelockedReturnShift = {
+          shiftId: resolvedDrawer.shiftId,
+          cashBucket: "DRAWER",
+          openingBalance: resolvedDrawer.openingBalance,
+        };
+      }
     }
     // الترتيب الموحد لمسارات التوصيل: source→party→consignment→invoice.
     const party = (
@@ -681,7 +730,23 @@ export async function returnConsignment(
     const inv = (await tx.select().from(invoices).where(eq(invoices.id, Number(cn.invoiceId))).for("update").limit(1))[0];
     if (!inv) throw new TRPCError({ code: "NOT_FOUND", message: "فاتورة الإرسالية غير موجودة" });
 
-    if (isReturnToReady) {
+    const isOnlineReturnToProcessing =
+      onlineOrderDisposition === "RETURN_TO_PROCESSING" &&
+      (cn.sourceType === "ONLINE_ORDER" ||
+        (cn.sourceType === "INVOICE" && inv.sourceType === "ONLINE"));
+
+    if (isOnlineReturnToProcessing && money(cn.collectedAmount ?? "0").gt(0)) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن إعادة طلب المتجر إلى قيد التجهيز وعليه مبلغ محصّل بيد جهة التوصيل",
+          why: `سُجِّل مبلغ محصّل على الإرسالية بقيمة ${money(cn.collectedAmount ?? "0").toFixed(2)} د.ع`,
+          doThis: "سوِّ التحصيل مع جهة التوصيل أولاً أو نفّذ الإرجاع الكامل عند الحاجة.",
+        }),
+      });
+    }
+
+    if (isReturnToReady || isOnlineReturnToProcessing) {
       const alreadyReleasedOnDeclaration = cn.returnDeclaredAt != null;
       const outstanding = round2(
         Decimal.max(
@@ -755,15 +820,29 @@ export async function returnConsignment(
       );
       await deactivateReleasedFulfillmentItemForConsignmentTx(tx, cn);
 
-      await tx
-        .update(workOrders)
-        .set({
-          status: "READY",
-          ...(feeRefunded || pendingFeeRefundReceiptId != null
-            ? { deliveryFeeCollection: "COURIER" as const }
-            : {}),
-        })
-        .where(eq(workOrders.id, Number(cn.workOrderId)));
+      if (isReturnToReady && cn.workOrderId != null) {
+        await tx
+          .update(workOrders)
+          .set({
+            status: "READY",
+            ...(feeRefunded || pendingFeeRefundReceiptId != null
+              ? { deliveryFeeCollection: "COURIER" as const }
+              : {}),
+          })
+          .where(eq(workOrders.id, Number(cn.workOrderId)));
+      } else if (isOnlineReturnToProcessing) {
+        if (cn.sourceType === "ONLINE_ORDER") {
+          await tx
+            .update(onlineOrders)
+            .set({ status: "PROCESSING" })
+            .where(eq(onlineOrders.id, Number(cn.sourceId)));
+        } else {
+          await tx
+            .update(onlineOrders)
+            .set({ status: "PROCESSING" })
+            .where(eq(onlineOrders.invoiceId, Number(cn.invoiceId)));
+        }
+      }
 
       await appendDeliveryEvent(tx, {
         eventKey: `CN:${consignmentId}:RETURNED:${actor.clientRequestId ?? "legacy"}`,
@@ -776,7 +855,10 @@ export async function returnConsignment(
         actorUserId: actor.userId,
         payload: {
           invoiceId: Number(cn.invoiceId),
-          workOrderDisposition: "RETURN_TO_READY",
+          ...(isReturnToReady ? { workOrderDisposition: "RETURN_TO_READY" } : {}),
+          ...(isOnlineReturnToProcessing
+            ? { onlineOrderDisposition: "RETURN_TO_PROCESSING" }
+            : {}),
         },
       });
 
@@ -799,7 +881,8 @@ export async function returnConsignment(
       return {
         consignmentId,
         reversed: false as const,
-        reopenedToReady: true as const,
+        reopenedToReady: isReturnToReady,
+        reopenedToProcessing: isOnlineReturnToProcessing,
         invoiceId: Number(cn.invoiceId),
         feeAlreadyPaidToCourier,
         pendingFeeRefundReceiptId,
@@ -1300,9 +1383,11 @@ export async function returnConsignment(
       if(materializedGoodsRefund.gt(0)){
         const resolved=prelockedReturnShift;
         if(!resolved)throw deliveryRefundError("تغيّر القبض النقدي أثناء الإرجاع؛ أعد المحاولة لقفل مصدر الرد");
-        await assertCashOutAvailable(tx,{branchId:Number(cn.branchId),cashBucket:"DRAWER",shiftId:resolved.shiftId,amount:materializedGoodsRefund,operation:"رد عربون إرجاع الإرسالية"});
-        const rOut=await tx.insert(receipts).values({branchId:Number(cn.branchId),shiftId:resolved.shiftId,direction:"OUT",amount:toDbMoney(materializedGoodsRefund),paymentMethod:"CASH",cashBucket:"DRAWER",status:"COMPLETED",invoiceId:Number(cn.invoiceId),referenceNumber:`RET-${cn.consignmentNumber}`,description:`رد عربون إرجاع ${cn.consignmentNumber}`,createdBy:actor.userId});
-        await postEntry(tx,{entryType:"PAYMENT_OUT",branchId:Number(cn.branchId),invoiceId:Number(cn.invoiceId),postingIntent:deliveryCustomerRefundIntent(materializedGoodsRefund,"DRAWER"),postingSourceComponents:{roleDebits:{AR:materializedGoodsRefund},roleCredits:{CASH:materializedGoodsRefund}},customerId:invCustomerId,receiptId:extractInsertId(rOut),amount:materializedGoodsRefund,notes:`رد عربون ${cn.consignmentNumber}`});
+        const goodsBucket: "DRAWER" | "TREASURY" = resolved.cashBucket ?? "DRAWER";
+        const goodsCreditRole = goodsBucket === "TREASURY" ? "TREASURY_CASH" : "CASH";
+        await assertCashOutAvailable(tx,{branchId:Number(cn.branchId),cashBucket:goodsBucket,shiftId:goodsBucket==="DRAWER"?resolved.shiftId:null,amount:materializedGoodsRefund,operation:"رد عربون إرجاع الإرسالية"});
+        const rOut=await tx.insert(receipts).values({branchId:Number(cn.branchId),shiftId:goodsBucket==="DRAWER"?resolved.shiftId:null,direction:"OUT",amount:toDbMoney(materializedGoodsRefund),paymentMethod:"CASH",cashBucket:goodsBucket,status:"COMPLETED",invoiceId:Number(cn.invoiceId),referenceNumber:`RET-${cn.consignmentNumber}`,description:`رد عربون إرجاع ${cn.consignmentNumber}`,createdBy:actor.userId});
+        await postEntry(tx,{entryType:"PAYMENT_OUT",branchId:Number(cn.branchId),invoiceId:Number(cn.invoiceId),postingIntent:deliveryCustomerRefundIntent(materializedGoodsRefund,goodsBucket),postingSourceComponents:{roleDebits:{AR:materializedGoodsRefund},roleCredits:{[goodsCreditRole]:materializedGoodsRefund}},customerId:invCustomerId,receiptId:extractInsertId(rOut),amount:materializedGoodsRefund,notes:`رد عربون ${cn.consignmentNumber}`});
       }
       let noncashLeft=deposit.minus(materializedGoodsRefund);
       for(const method of ["CARD","TRANSFER","WALLET","CHECK"] as const){
@@ -1337,7 +1422,13 @@ export async function returnConsignment(
             : "NONE",
         cashSource:
           prelockedReturnShift != null
-            ? { shiftId: prelockedReturnShift.shiftId, cashBucket: "DRAWER" }
+            ? {
+                shiftId:
+                  (prelockedReturnShift.cashBucket ?? "DRAWER") === "DRAWER"
+                    ? prelockedReturnShift.shiftId
+                    : null,
+                cashBucket: prelockedReturnShift.cashBucket ?? "DRAWER",
+              }
             : null,
         onlyOriginalMethodsForImmediatePayout: new Set(["CASH"]),
         deferredCustomerId: invCustomerId,

@@ -69,6 +69,7 @@ import {
   normalizeIraqPhoneE164,
   phoneSuffix10,
 } from "../lib/phone";
+import { getCustomerInTransitCodExposure } from "./delivery/inTransitCodExposure";
 import {
   assertLegacyOpeningMutable,
   signedOpeningBalance,
@@ -1146,8 +1147,27 @@ export async function listCustomers(input: ListCustomersInput = {}) {
     .limit(limit)
     .offset(offset);
 
+  const codMap = await getCustomerInTransitCodExposure(
+    db,
+    rows.map((r) => Number(r.id)),
+  );
+  const enrichedRows = rows.map((r) => {
+    const cod = codMap.get(Number(r.id));
+    const totalInTransit = new Decimal(cod?.totalInTransitCod ?? "0");
+    const bal = new Decimal(r.currentBalance ?? "0");
+    const realCredit = bal.gt(0) ? Decimal.max(0, bal.minus(totalInTransit)) : bal;
+    return {
+      ...r,
+      inTransitCodAmount: totalInTransit.toFixed(2),
+      freshInTransitCod: cod?.freshInTransitCod ?? "0.00",
+      overdueInTransitCod: cod?.overdueInTransitCod ?? "0.00",
+      overdueInTransitCount: cod?.overdueConsignmentCount ?? 0,
+      realCreditBalance: realCredit.toFixed(2),
+    };
+  });
+
   if (input.skipTotal || (offset === 0 && rows.length < limit)) {
-    return { rows, total: rows.length };
+    return { rows: enrichedRows, total: enrichedRows.length };
   }
 
   const totalRow = (
@@ -1157,7 +1177,7 @@ export async function listCustomers(input: ListCustomersInput = {}) {
       .where(where as any)
   )[0];
 
-  return { rows, total: Number(totalRow?.n ?? 0) };
+  return { rows: enrichedRows, total: Number(totalRow?.n ?? 0) };
 }
 
 /**
@@ -1517,8 +1537,18 @@ export async function getCustomer360Dossier(
   const openComplaintsCount = Number(feedbackAgg?.openComplaints ?? 0);
   const resolvedComplaintsCount = Number(feedbackAgg?.resolvedComplaints ?? 0);
 
-  // حساب نسب الائتمان والشارات مع تصحيح Decimal.js الصارم
+  // حساب نسب الائتمان والشارات مع تصحيح Decimal.js الصارم + فصل COD في الطريق (E3 / R2-10)
+  const codExposure = (await getCustomerInTransitCodExposure(db, [customer.id])).get(customer.id);
+  const totalInTransitDec = new Decimal(codExposure?.totalInTransitCod ?? "0");
+  const freshInTransitDec = new Decimal(codExposure?.freshInTransitCod ?? "0");
+  const overdueInTransitDec = new Decimal(codExposure?.overdueInTransitCod ?? "0");
   const balanceDec = new Decimal(customer.currentBalance || "0");
+  const realCreditBalanceDec = balanceDec.gt(0)
+    ? Decimal.max(0, balanceDec.minus(totalInTransitDec))
+    : balanceDec;
+  const effectiveExposureDec = balanceDec.gt(0)
+    ? Decimal.max(0, balanceDec.minus(freshInTransitDec))
+    : balanceDec;
   const creditLimitDec = customer.creditLimit
     ? new Decimal(customer.creditLimit)
     : null;
@@ -1526,10 +1556,10 @@ export async function getCustomer360Dossier(
   const hasCreditLimit = !!creditLimitDec && creditLimitDec.greaterThan(0);
 
   const isOverCreditLimit = hasCreditLimit
-    ? balanceDec.greaterThan(creditLimitDec)
+    ? effectiveExposureDec.greaterThan(creditLimitDec)
     : false;
   const isNearCreditLimit = hasCreditLimit
-    ? balanceDec.greaterThanOrEqualTo(creditLimitDec.times(0.8))
+    ? effectiveExposureDec.greaterThanOrEqualTo(creditLimitDec.times(0.8))
     : false;
 
   const creditUsagePercent = hasCreditLimit
@@ -1538,7 +1568,7 @@ export async function getCustomer360Dossier(
         Math.min(
           100,
           Math.round(
-            balanceDec.dividedBy(creditLimitDec).times(100).toNumber(),
+            effectiveExposureDec.dividedBy(creditLimitDec).times(100).toNumber(),
           ),
         ) || 0,
       )
@@ -1595,6 +1625,11 @@ export async function getCustomer360Dossier(
       customerType: customer.customerType,
       defaultPriceTier: customer.defaultPriceTier,
       currentBalance: canSeeBalance ? customer.currentBalance : null,
+      realCreditBalance: canSeeBalance ? realCreditBalanceDec.toFixed(2) : null,
+      inTransitCodAmount: canSeeBalance ? totalInTransitDec.toFixed(2) : null,
+      freshInTransitCod: canSeeBalance ? freshInTransitDec.toFixed(2) : null,
+      overdueInTransitCod: canSeeBalance ? overdueInTransitDec.toFixed(2) : null,
+      overdueInTransitCount: canSeeBalance ? (codExposure?.overdueConsignmentCount ?? 0) : 0,
       creditLimit: canSeeBalance ? customer.creditLimit : null,
       creditStatus: creditStatusBadge,
       notes: customer.notes,
@@ -1608,6 +1643,11 @@ export async function getCustomer360Dossier(
       avgInvoiceValue: canSeeBalance ? avgInvoiceValue : null,
       lastInteractionDate,
       balance: canSeeBalance ? customer.currentBalance : null,
+      realCreditBalance: canSeeBalance ? realCreditBalanceDec.toFixed(2) : null,
+      inTransitCodAmount: canSeeBalance ? totalInTransitDec.toFixed(2) : null,
+      freshInTransitCod: canSeeBalance ? freshInTransitDec.toFixed(2) : null,
+      overdueInTransitCod: canSeeBalance ? overdueInTransitDec.toFixed(2) : null,
+      overdueInTransitCount: canSeeBalance ? (codExposure?.overdueConsignmentCount ?? 0) : 0,
       creditLimit: canSeeBalance ? customer.creditLimit : null,
       creditUsagePercent: canSeeBalance ? creditUsagePercent : 0,
       creditStatus: creditStatusBadge,

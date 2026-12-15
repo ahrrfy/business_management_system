@@ -15,13 +15,17 @@
 //   المعدود عند الإغلاق يُنقِص بالمثل (النقد غادر الدرج فعلاً) ⇒ **الفرق (drift) لا يتأثّر**. تقرير إقفال
 //   اليوم يصنّفه في دلو `cashDrops` (ضمن الخارج التشغيليّ الذي يُنقِص المتوقَّع).
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import { and, eq, like, sql } from "drizzle-orm";
 import {
   accountingEntries,
+  cashCustodyCounts,
+  cashVarianceCases,
   receipts,
   shifts,
   users,
 } from "../../drizzle/schema";
+import { logAuditTx } from "./auditService";
 import type { Tx } from "../db";
 import { extractInsertId } from "../lib/insertId";
 import {
@@ -36,6 +40,7 @@ import {
   assertCashTransferAvailable,
   assertTreasuryOutException,
   computeDrawerCashBalance,
+  lockCashSourceForUpdate,
 } from "./cash/cashAvailability";
 import { withTx, type Actor } from "./tx";
 import { assertOperationAuthorityTx, loadOperationUserTx } from "./authorization/operationAuthority";
@@ -339,4 +344,278 @@ async function cashDropTx(
     drawerBefore: toDbMoney(drawer),
     drawerAfter: availability.availableAfter,
   };
+}
+
+export interface CancelPendingCashDropInput {
+  inReceiptId: number;
+  reason: string;
+  clientRequestId?: string | null;
+}
+
+export interface CancelPendingCashDropResult {
+  dropNumber: string;
+  cancelledInReceiptId: number;
+  compensatingInReceiptId: number;
+  sourceShiftId: number;
+  amount: string;
+  idempotent?: boolean;
+}
+
+/**
+ * T2: إلغاء سحب نقدي معلّق (CD-*) قبل قبوله أو عدّه وإرجاع المبلغ ذرياً لدرج الوردية المفتوحة.
+ *
+ * الضمانات الذرية:
+ *  1) قفل إيصال الاستلام المعلّق ثم وردية المصدر `FOR UPDATE` واشتراط `sourceShift.status === "OPEN"`.
+ *  2) منع الإلغاء إذا وُجد أي عدّ مستقل (`cashCustodyCounts`) أو قضية فرق نقد (`cashVarianceCases`).
+ *  3) استخدام بادئة مرجع تعويضية `CD-CANCEL-{inReceiptId}` لمنع تصادم `uq_receipt_cash_drop`.
+ *  4) قيد عكسي متوازن `Dr CASH / Cr CASH_IN_TRANSIT` عبر `CASH_DROP_CANCEL_FROM_TRANSIT`.
+ */
+export async function cancelPendingCashDrop(
+  input: CancelPendingCashDropInput,
+  actor: Actor & { role?: string; isOwner?: boolean },
+): Promise<CancelPendingCashDropResult> {
+  const reason = input.reason?.trim() ?? "";
+  if (reason.length < 5) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "سبب إلغاء السحب النقدي قصير جداً",
+        why: "يجب توثيق سبب إلغاء السحب المعلّق بوضوح في سجل التدقيق.",
+        doThis: "أدخل سبباً لا يقل عن ٥ أحرف ثم أعد تنفيذ الإلغاء.",
+      }),
+    });
+  }
+
+  return withTx(async (tx) => {
+    const [inRec] = await tx
+      .select()
+      .from(receipts)
+      .where(eq(receipts.id, input.inReceiptId))
+      .for("update")
+      .limit(1);
+
+    if (
+      !inRec ||
+      inRec.direction !== "IN" ||
+      inRec.cashBucket !== "TREASURY" ||
+      !inRec.referenceNumber?.startsWith("CD-")
+    ) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "سند السحب النقدي المعلّق غير موجود",
+          why: `لم يُعثر على سند استلام سحب نقدي (CD-*) بالمعرّف #${input.inReceiptId}.`,
+          doThis: "حدّث قائمة العهد المعلّقة واختر سحباً نقدياً صحيحاً.",
+        }),
+      });
+    }
+
+    const cancelRef = `CD-CANCEL-${inRec.id}`;
+    if (inRec.status === "REVERSED") {
+      const [existingComp] = await tx
+        .select({ id: receipts.id, shiftId: receipts.shiftId })
+        .from(receipts)
+        .where(
+          and(
+            eq(receipts.branchId, Number(inRec.branchId)),
+            eq(receipts.referenceNumber, cancelRef),
+            eq(receipts.direction, "IN"),
+            eq(receipts.cashBucket, "DRAWER"),
+          ),
+        )
+        .limit(1);
+      if (existingComp) {
+        return {
+          dropNumber: inRec.referenceNumber,
+          cancelledInReceiptId: Number(inRec.id),
+          compensatingInReceiptId: Number(existingComp.id),
+          sourceShiftId: Number(existingComp.shiftId ?? 0),
+          amount: toDbMoney(money(inRec.amount)),
+          idempotent: true,
+        };
+      }
+    }
+
+    if (inRec.status !== "PENDING") {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن إلغاء هذا السحب النقدي",
+          why: `حالة السحب الحالية (${inRec.status}) ليست معلّقة؛ ربما تم قبوله في الخزينة بالفعل.`,
+          doThis: "إذا كان السحب مقبولاً في الخزينة فاستخدم سند تغذية وردية من الخزينة بدلاً من الإلغاء.",
+        }),
+      });
+    }
+
+    const [outRec] = await tx
+      .select()
+      .from(receipts)
+      .where(
+        and(
+          eq(receipts.branchId, Number(inRec.branchId)),
+          eq(receipts.referenceNumber, inRec.referenceNumber),
+          eq(receipts.direction, "OUT"),
+          eq(receipts.cashBucket, "DRAWER"),
+          eq(receipts.status, "COMPLETED"),
+        ),
+      )
+      .for("update")
+      .limit(1);
+
+    if (!outRec || outRec.shiftId == null) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذّر تحديد وردية المصدر للسحب النقدي",
+          why: `لا يوجد سند إخراج درج مطابق للسحب ${inRec.referenceNumber}.`,
+          doThis: "راجع حركات السحب مع الإدارة لمعالجته كعهدة خزينة.",
+        }),
+      });
+    }
+
+    const isSender = Number(outRec.createdBy) === actor.userId;
+    const isRecipient = Number(inRec.createdBy) === actor.userId;
+    const isPrivileged =
+      Boolean(actor.isOwner) ||
+      actor.role === "admin" ||
+      (actor.role === "manager" &&
+        (actor.branchId == null || Number(actor.branchId) === Number(inRec.branchId)));
+    if (!isSender && !isRecipient && !isPrivileged) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "ليست لديك صلاحية إلغاء هذا السحب النقدي المعلّق",
+          why: "الإلغاء متاح فقط لمُسلِّم السحب أو المستلِم المعيّن أو مدير الفرع/المالك.",
+          doThis: "اطلب من مُسلِّم السحب أو مدير الفرع تنفيذ الإلغاء.",
+        }),
+      });
+    }
+
+    // قفل وردية المصدر FOR UPDATE واشتراط بقائها مفتوحة
+    const [sourceShift] = await tx
+      .select({ id: shifts.id, status: shifts.status, branchId: shifts.branchId })
+      .from(shifts)
+      .where(eq(shifts.id, Number(outRec.shiftId)))
+      .for("update")
+      .limit(1);
+    if (!sourceShift || sourceShift.status !== "OPEN") {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذّر إلغاء السحب لأن وردية المصدر مُغلقة",
+          why: `الوردية #${outRec.shiftId} لم تعد مفتوحة؛ لا يجوز إعادة نقد إلى درج وردية مغلقة.`,
+          doThis: "أكمل استلام السحب في الخزينة أو عالجه عبر قضية فرق نقد.",
+        }),
+      });
+    }
+
+    const [existingCount] = await tx
+      .select({ id: cashCustodyCounts.id })
+      .from(cashCustodyCounts)
+      .where(eq(cashCustodyCounts.treasuryReceiptId, Number(inRec.id)))
+      .limit(1);
+    if (existingCount) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن إلغاء سحب نقدي تم عدّه مسبقاً",
+          why: `يوجد سجل عدّ عهدة مستقل (#${existingCount.id}) مرتبط بالسحب ${inRec.referenceNumber}.`,
+          doThis: "أكمل معالجة العهدة من شاشة قبول العهد أو قضايا فروقات النقد.",
+        }),
+      });
+    }
+
+    const [existingCase] = await tx
+      .select({ id: cashVarianceCases.id })
+      .from(cashVarianceCases)
+      .where(eq(cashVarianceCases.custodyReceiptId, Number(inRec.id)))
+      .limit(1);
+    if (existingCase) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن إلغاء سحب نقدي مرتبط بقضية فرق نقد",
+          why: `توجد قضية فرق نقد (#${existingCase.id}) مسجّلة على السحب ${inRec.referenceNumber}.`,
+          doThis: "أغلق قضية فرق النقد أولاً عبر مسار الحوكمة المعتمد.",
+        }),
+      });
+    }
+
+    const amount = money(inRec.amount);
+    const branchId = Number(inRec.branchId);
+    const now = new Date();
+
+    await lockCashSourceForUpdate(tx, {
+      branchId,
+      cashBucket: "DRAWER",
+      shiftId: Number(sourceShift.id),
+    });
+
+    const compInsert = await tx.insert(receipts).values({
+      branchId,
+      shiftId: Number(sourceShift.id),
+      direction: "IN",
+      amount: toDbMoney(amount),
+      paymentMethod: "CASH",
+      cashBucket: "DRAWER",
+      referenceNumber: cancelRef,
+      status: "COMPLETED",
+      approvalStatus: "APPROVED",
+      approvedBy: actor.userId,
+      approvedAt: now,
+      partyType: "OTHER",
+      description: `إلغاء سحب نقدي معلّق ${inRec.referenceNumber} وإعادته للوردية #${sourceShift.id} — ${reason}`,
+      createdBy: actor.userId,
+    });
+    const compensatingInReceiptId = extractInsertId(compInsert);
+
+    await tx
+      .update(receipts)
+      .set({
+        status: "REVERSED",
+        internalNote: `ملغى قبل الاستلام: ${reason}`.slice(0, 255),
+      })
+      .where(eq(receipts.id, Number(inRec.id)));
+
+    await postEntry(tx, {
+      entryType: "CASH_TRANSFER_IN",
+      postingIntent: createPostingIntent(
+        "CASH_DROP_CANCEL_FROM_TRANSIT",
+        "CASH_TRANSFER_IN",
+        [debitLine("CASH", amount), creditLine("CASH_IN_TRANSIT", amount)],
+      ),
+      branchId,
+      receiptId: compensatingInReceiptId,
+      amount,
+      dedupeKey: `CASH_DROP_CANCEL:${inRec.id}`,
+      notes: `إلغاء سحب نقدي معلّق ${inRec.referenceNumber} — ${reason}`,
+      createdBy: actor.userId,
+    });
+
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId },
+      {
+        action: "shift.cashDrop.cancelPending",
+        entityType: "receipt",
+        entityId: Number(inRec.id),
+        branchId,
+        newValue: {
+          dropNumber: inRec.referenceNumber,
+          compensatingInReceiptId,
+          sourceShiftId: Number(sourceShift.id),
+          amount: toDbMoney(amount),
+          reason,
+        },
+      },
+    );
+
+    return {
+      dropNumber: inRec.referenceNumber,
+      cancelledInReceiptId: Number(inRec.id),
+      compensatingInReceiptId,
+      sourceShiftId: Number(sourceShift.id),
+      amount: toDbMoney(amount),
+    };
+  });
 }

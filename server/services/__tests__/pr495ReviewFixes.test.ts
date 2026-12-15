@@ -331,12 +331,12 @@ describe("R7 — حذف السطر بعد ردّ العربون كاملاً", (
     } as never, CASHIER as never);
     const dep = await collectDeposit({ draftId: draft.draftId, amount: "10000.00", method: "CASH", clientRequestId: "r7-dep" }, CASHIER as never);
 
-    // قبل الردّ: الحذف ممنوع (المال على السلّة بعينها).
+    // R2 (PR #5): قبل الردّ يُمنع الهبوط بالإجمالي دون المقبوض سلفاً (10,000)، ويُسمح بحذف بند ما بقي الإجمالي >= المقبوض.
     await expect(syncDraft({
       draftId: draft.draftId, version: 0,
       header: { customerId: null, contactName: "زبون", contactPhone: null, priceTier: "RETAIL", channel: "WALK_IN" },
-      lines: [{ lineKind: "CUSTOM", sortOrder: 0, variantId: null, productUnitId: null, quantity: "1", unitPrice: "30000.00", title: "عمل" }],
-    } as never, CASHIER as never)).rejects.toThrowError(/لا يُحذف بندٌ/);
+      lines: [{ lineKind: "CUSTOM", sortOrder: 0, variantId: null, productUnitId: null, quantity: "1", unitPrice: "5000.00", title: "عمل" }],
+    } as never, CASHIER as never)).rejects.toThrowError(/أقل من المقبوض سلفاً/);
 
     await refundDeposit({ paymentId: dep.paymentId, amount: "10000.00", reason: "خطأ إدخال", clientRequestId: "r7-ref" }, CASHIER as never);
 

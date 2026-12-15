@@ -22,10 +22,12 @@ export function consignmentCustomerCreditDedupeFilter(
   const cnId = Number(consignmentId);
   const clauses: SQL[] = [
     eq(accountingEntries.dedupeKey, `PAYMENT_IN:COURIER_DELIVERY:${cnId}`),
+    sql`${accountingEntries.dedupeKey} LIKE ${literalLikePrefix(`PAYMENT_IN:COURIER_DELIVERY:${cnId}:R`)} ESCAPE '!'`,
     sql`${accountingEntries.dedupeKey} LIKE ${literalLikePrefix(`PAYMENT_IN:COURIER_DELIVERY_SUPP:${cnId}:`)} ESCAPE '!'`,
     sql`${accountingEntries.dedupeKey} LIKE ${literalLikePrefix(`PAYMENT_IN:REMIT:${cnId}:`)} ESCAPE '!'`,
     eq(accountingEntries.dedupeKey, `PAYMENT_IN:WRITEOFF:CN:${cnId}`),
     eq(accountingEntries.dedupeKey, `PAYMENT_IN:DELIVERY_RECONCILE:${cnId}`),
+    sql`${accountingEntries.dedupeKey} LIKE ${literalLikePrefix(`PAYMENT_IN:DELIVERY_RECONCILE:${cnId}:`)} ESCAPE '!'`,
   ];
   if (options?.invoiceId != null && Number(options.invoiceId) > 0) {
     clauses.push(

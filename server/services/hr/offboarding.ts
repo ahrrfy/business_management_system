@@ -29,6 +29,7 @@ import {
   employees,
   fixedAssets,
   payrollPenaltyAllocations,
+  receipts,
   shifts,
   userSessions,
 } from "../../../drizzle/schema";
@@ -55,6 +56,7 @@ export type ClearanceKey =
   | "OPEN_DELIVERY_PARCELS"
   | "DELIVERY_MEMBERSHIP"
   | "CUSTOMER_AR_BALANCE"
+  | "PENDING_CASH_DROP_CUSTODY"
   | "ACTIVE_SESSIONS";
 
 export type ClearanceClassification =
@@ -701,6 +703,57 @@ export async function getEmployeeClearance(
         resolveHint: "حصل او سو ذمة حساب العميل المرتبط برقم هاتف الموظف قبل انهاء الخدمة.",
         details: matchedCustomers.map(
           (c) => `${c.name} (#${Number(c.id)}) — ${toDbMoney(money(c.currentBalance))}`,
+        ),
+      });
+    }
+  }
+
+  // T1 (PR #5): عهد سحوبات نقدية معلّقة (CD-*) مسجّلة على الموظف كمسلّم أو مستلم
+  if (userId != null) {
+    const pendingDrops = await db
+      .select({
+        id: receipts.id,
+        referenceNumber: receipts.referenceNumber,
+        amount: receipts.amount,
+      })
+      .from(receipts)
+      .where(
+        and(
+          eq(receipts.direction, "IN"),
+          eq(receipts.cashBucket, "TREASURY"),
+          eq(receipts.status, "PENDING"),
+          sql`${receipts.referenceNumber} LIKE 'CD-%'`,
+          or(
+            eq(receipts.createdBy, userId),
+            sql`EXISTS (
+              SELECT 1 FROM receipts ro
+              WHERE ro.branchId = ${receipts.branchId}
+                AND ro.referenceNumber = ${receipts.referenceNumber}
+                AND ro.direction = 'OUT'
+                AND ro.cashBucket = 'DRAWER'
+                AND ro.createdBy = ${userId}
+            )`,
+          ),
+        ),
+      );
+    if (pendingDrops.length > 0) {
+      const totalDropAmt = pendingDrops.reduce(
+        (sum, r) => sum.plus(money(r.amount)),
+        money("0"),
+      );
+      items.push({
+        key: "PENDING_CASH_DROP_CUSTODY",
+        label: "عهد سحوبات نقدية معلّقة (CD-*)",
+        severity: "BLOCKING",
+        classification: "BLOCKER",
+        count: pendingDrops.length,
+        amount: toDbMoney(totalDropAmt),
+        resolvePath: "/treasury",
+        resolveHint:
+          "اقبل السحوبات المعلّقة في الخزينة أو ألغِها قبل إنهاء خدمة الموظف حتى لا يتعطّل إغلاق اليوم النقدي للفرع.",
+        details: pendingDrops.map(
+          (r) =>
+            `${r.referenceNumber ?? `#${r.id}`} — ${toDbMoney(money(r.amount))} د.ع`,
         ),
       });
     }

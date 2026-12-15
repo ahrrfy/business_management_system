@@ -6,6 +6,7 @@ import { ErrorState, LoadingState } from "@/components/PageState";
 import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
 import { StatementReconcile } from "@/components/StatementReconcile";
 import { AccountHealthBanner } from "@/components/statements/AccountHealthBanner";
+import { CustomerCodBalanceBadges } from "@/components/customers/CustomerCodBalanceBadges";
 import { CustomerLedgerSection } from "@/components/statements/CustomerLedgerSection";
 import {
   BatchInvoicePrintDialog,
@@ -481,6 +482,13 @@ export default function CustomerStatement() {
                   <span className="ms-2 font-semibold text-muted-foreground">(يخصم من الطلب عند تثبيته أو يسترد بسنده)</span>
                 </div>
               )}
+              <CustomerCodBalanceBadges
+                currentBalance={stmt.data.summary.currentBalance}
+                realCreditBalance={stmt.data.summary.realCreditBalance}
+                inTransitCodAmount={stmt.data.summary.inTransitCodAmount}
+                overdueInTransitCod={stmt.data.summary.overdueInTransitCod}
+                overdueInTransitCount={stmt.data.summary.overdueInTransitCount}
+              />
             </CardContent>
           </Card>
 

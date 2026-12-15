@@ -15,7 +15,7 @@ import { managerApprovalSchema } from "@shared/managerApproval";
 import { verifyManagerApproval } from "./saleRouter";
 import { closeShift, enrichShiftListProvenance, getOpenShift, getShiftReport, openShift } from "../services/shiftService";
 import { remediateAndCloseLegacyNegativeShifts } from "../services/legacyNegativeShiftService";
-import { createCashDrop } from "../services/cashDropService";
+import { cancelPendingCashDrop, createCashDrop } from "../services/cashDropService";
 import {
   cancelShiftFundingRequest,
   listMyPendingShiftFunding,
@@ -541,6 +541,44 @@ export const shiftRouter = router({
         },
       });
       return res;
+    }),
+
+  /** T2 (PR #5): إلغاء سحب نقدي معلّق (CD-*) قبل قبوله أو عدّه وإعادته لدرج الوردية المفتوحة. */
+  cancelPendingCashDrop: selfServiceProcedure
+    .input(
+      z.object({
+        inReceiptId: z.number().int().positive(),
+        reason: z.string().trim().min(5).max(500),
+        clientRequestId: z.string().trim().min(1).max(64).optional(),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const elevated = ctx.user.role === "admin";
+      if (!elevated && ctx.user.branchId == null) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "لا فرع مُسنَد لهذا المستخدم",
+            why: "إلغاء السحب النقدي يتطلب انتماء المستخدم لفرع محدد أو صلاحية مدير عام.",
+            doThis: "اطلب من المدير ربط حسابك بفرعك ثم أعد المحاولة.",
+          }),
+        });
+      }
+      return retryOnDup(() =>
+        cancelPendingCashDrop(
+          {
+            inReceiptId: input.inReceiptId,
+            reason: input.reason,
+            clientRequestId: input.clientRequestId ?? null,
+          },
+          {
+            userId: ctx.user.id,
+            branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : -1,
+            role: ctx.user.role,
+            isOwner: Boolean((ctx.user as { isOwner?: boolean }).isOwner),
+          },
+        ),
+      );
     }),
 
   // مستلمو السحب النقدي أثناء الوردية وإعادة إسناد العهد التشغيلية المعلّقة.

@@ -28,7 +28,7 @@ function serviceFiles(dir: string): string[] {
 
 const RECEIPT_INSERT_INVENTORY: Readonly<Record<string, number>> = {
   "assets/dispose.ts": 1,
-  "cashDropService.ts": 2,
+  "cashDropService.ts": 3,
   "cashHandoverService.ts": 2,
   "cashTransferService.ts": 3,
   "cashVarianceService.ts": 1,

@@ -1661,6 +1661,8 @@ try {
     ["commissionAttributionPolicies", "scopeKey"],
     ["commissionAttributionPolicies", "workOrderTechnicianPct"],
     ["commissionAttributionPolicies", "receptionDraftSplitPct"],
+    ["cashVarianceCases", "settlementMode"],
+    ["cashVarianceCases", "activeCustodyCountId"],
   ];
   const missingCritTables = CRITICAL_TABLES.filter((t) => !actual[t]);
   const missingCritCols = CRITICAL_COLUMNS.filter(

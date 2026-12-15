@@ -8,6 +8,7 @@ import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { BalanceCell } from "@/components/BalanceBadge";
+import { CustomerCodBalanceBadges } from "@/components/customers/CustomerCodBalanceBadges";
 import { ImportDialog } from "@/components/import/ImportDialog";
 import { FilterField, ListToolbar, RowActions } from "@/components/list";
 import { SelectionBar, useRowSelection } from "@/components/list/SelectionBar";
@@ -483,17 +484,33 @@ export default function Customers() {
       meta: { kind: "money" },
       sortDescFirst: true,
       sortingFn: (a, b) => D(a.original.currentBalance || 0).cmp(D(b.original.currentBalance || 0)),
-      cell: ({ row }) => (
-        <div className="flex flex-col items-end gap-0.5">
-          <BalanceCell amount={row.original.currentBalance} entityType="customer" />
-          <span
-            className="text-[11px] text-muted-foreground tabular-nums"
-            title="سقف الائتمان المسموح به"
-          >
-            سقف: {isElevated && row.original.creditLimit == null ? "بلا حدّ" : fmt(row.original.creditLimit)}
-          </span>
-        </div>
-      ),
+      cell: ({ row }) => {
+        const c = row.original as typeof row.original & {
+          realCreditBalance?: string | null;
+          inTransitCodAmount?: string | null;
+          overdueInTransitCod?: string | null;
+          overdueInTransitCount?: number | null;
+        };
+        return (
+          <div className="flex flex-col items-end gap-0.5">
+            <BalanceCell amount={c.currentBalance} entityType="customer" />
+            <span
+              className="text-[11px] text-muted-foreground tabular-nums"
+              title="سقف الائتمان المسموح به"
+            >
+              سقف: {isElevated && c.creditLimit == null ? "بلا حدّ" : fmt(c.creditLimit)}
+            </span>
+            <CustomerCodBalanceBadges
+              compact
+              currentBalance={c.currentBalance}
+              realCreditBalance={c.realCreditBalance}
+              inTransitCodAmount={c.inTransitCodAmount}
+              overdueInTransitCod={c.overdueInTransitCod}
+              overdueInTransitCount={c.overdueInTransitCount}
+            />
+          </div>
+        );
+      },
     },
     ...(usesOperations
       ? [{

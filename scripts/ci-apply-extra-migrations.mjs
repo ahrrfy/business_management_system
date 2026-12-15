@@ -279,6 +279,8 @@ const EXTRA_MIGRATIONS = [
   "drizzle/migrations/0446_workorder_reopen_status_enum.sql",
   // منظومة العمولات والأهداف (0447): دور TECHNICIAN في invoiceAttributions + حقول عمولة الفاتورة والحوافز + جدول commissionAttributionPolicies.
   "drizzle/migrations/0447_commissions_full_lifecycle_and_policies.sql",
+  // PR #5 (0448): عجز العهدة كخسارة معتمدة من المالك (T1) + فك قفل عدّ العهدة المرفوض (T2) + الإغلاق الجزئي لأوامر الشراء (I1).
+  "drizzle/migrations/0448_delivery_ar_and_cross_module_deadends.sql",
 ];
 
 // Production deploys may need one narrowly-scoped, idempotent repair without

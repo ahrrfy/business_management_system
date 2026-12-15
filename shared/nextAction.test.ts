@@ -228,10 +228,10 @@ describe("عد الحالات: لا حالة صماء في اي نوع", () => {
    * عدٌّ صريح. تغييرُه ليس عيباً — لكنّه **قرار**: حالةٌ تُضاف تعني خطوةً تُكتب لها هنا
    * قبل تعديل الرقم، لا رقماً يُحدَّث ثمّ تُترك الحالةُ بلا جواب.
    */
-  it("العدد المغطى اليوم: 7 لفاتورة البيع و5 لامر الشغل و5 لامر الشراء", () => {
+  it("العدد المغطى اليوم: 7 لفاتورة البيع و5 لامر الشغل و6 لامر الشراء", () => {
     expect(NEXT_ACTION_STATUS_UNIVERSE.SALE_INVOICE.length).toBe(7);
     expect(NEXT_ACTION_STATUS_UNIVERSE.WORK_ORDER.length).toBe(5);
-    expect(NEXT_ACTION_STATUS_UNIVERSE.PURCHASE_ORDER.length).toBe(5);
+    expect(NEXT_ACTION_STATUS_UNIVERSE.PURCHASE_ORDER.length).toBe(6);
     expect(NEXT_ACTION_KINDS.length).toBe(3);
   });
 

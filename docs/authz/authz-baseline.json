@@ -101,6 +101,7 @@
     "roleRouter.remove@server/routers/roleRouter.ts",
     "roleRouter.setActive@server/routers/roleRouter.ts",
     "roleRouter.update@server/routers/roleRouter.ts",
+    "shiftRouter.cancelPendingCashDrop@server/routers/shiftRouter.ts",
     "shiftRouter.cashDrop@server/routers/shiftRouter.ts",
     "shiftRouter.close@server/routers/shiftRouter.ts",
     "shiftRouter.open@server/routers/shiftRouter.ts",

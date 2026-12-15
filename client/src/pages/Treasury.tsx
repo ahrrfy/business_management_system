@@ -3,6 +3,7 @@ import { OpenShiftsPanel } from "@/components/treasury/OpenShiftsPanel";
 import { TreasuryKpiCard } from "@/components/treasury/TreasuryKpiCard";
 import { DeliveryCustodyCard } from "@/components/treasury/DeliveryCustodyCard";
 import { PendingHandoversSection, CustodyQueryNotice } from "@/components/treasury/PendingHandoversSection";
+import { CancelPendingCashDropButton } from "@/components/treasury/CancelPendingCashDropButton";
 import { FundTreasuryDialog } from "@/components/treasury/FundTreasuryDialog";
 import { CardTerminalReconciliationBanner } from "@/components/treasury/CardTerminalReconciliationBanner";
 import { FinancialCellProvenanceHover, FinancialSourceBadge } from "@/components/financial";
@@ -904,6 +905,13 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
                       <CheckCircle2 className="h-4 w-4" />
                       {accepting ? "جارٍ القبول…" : "عدّ واستلام"}
                     </Button>
+                    {handover.source === "CASH_DROP" &&
+                      handover.referenceNumber?.startsWith("CD-") && (
+                        <CancelPendingCashDropButton
+                          inReceiptId={Number(handover.id)}
+                          referenceNumber={handover.referenceNumber}
+                        />
+                      )}
                   </div>
                 );
               })}

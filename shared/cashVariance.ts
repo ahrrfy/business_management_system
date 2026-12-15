@@ -96,9 +96,17 @@ export const CASH_VARIANCE_EVENT_TYPES = [
 export type CashVarianceEventType =
   (typeof CASH_VARIANCE_EVENT_TYPES)[number];
 
+export const CASH_VARIANCE_SETTLEMENT_MODES = [
+  "EMPLOYEE_LIABILITY",
+  "OWNER_APPROVED_LOSS",
+] as const;
+export type CashVarianceSettlementMode =
+  (typeof CASH_VARIANCE_SETTLEMENT_MODES)[number];
+
 export const CASH_VARIANCE_COUNTER_ACCOUNT_POLICY = {
   CUSTODY: {
     SHORTAGE: "EMPLOYEE_ADVANCES",
+    SHORTAGE_OWNER_LOSS: "LOSSES",
     SURPLUS: "OTHER_LIABILITY",
   },
   DAILY_TREASURY: {
@@ -108,6 +116,21 @@ export const CASH_VARIANCE_COUNTER_ACCOUNT_POLICY = {
 } as const;
 
 export type CashVarianceType = "SHORTAGE" | "SURPLUS";
+
+export function resolveCashVarianceCounterAccountRole(
+  sourceType: CashVarianceSourceType,
+  varianceType: CashVarianceType,
+  settlementMode: CashVarianceSettlementMode = "EMPLOYEE_LIABILITY",
+): "EMPLOYEE_ADVANCES" | "LOSSES" | "OTHER_LIABILITY" {
+  if (
+    sourceType === "CUSTODY" &&
+    varianceType === "SHORTAGE" &&
+    settlementMode === "OWNER_APPROVED_LOSS"
+  ) {
+    return CASH_VARIANCE_COUNTER_ACCOUNT_POLICY.CUSTODY.SHORTAGE_OWNER_LOSS;
+  }
+  return CASH_VARIANCE_COUNTER_ACCOUNT_POLICY[sourceType][varianceType];
+}
 
 export const CASH_VARIANCE_LOCK_ORDER = [
   "FINANCIAL_GATE",

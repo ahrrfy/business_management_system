@@ -707,7 +707,12 @@ export const purchaseRouter = router({
         purchaseOrderId: z.number().int().positive(),
         revisionId: z.number().int().positive().nullish(),
         expectedVersion: z.number().int().positive(),
-        kind: z.enum(["APPROVE_REVISION", "CANCEL_ORDER", "EMERGENCY_ORDER"]),
+        kind: z.enum([
+          "APPROVE_REVISION",
+          "CANCEL_ORDER",
+          "EMERGENCY_ORDER",
+          "SHORT_CLOSE",
+        ]),
         requestKey: z.string().trim().min(1).max(120),
         reason: z.string().trim().min(3).max(500),
       }),

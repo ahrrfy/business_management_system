@@ -19,10 +19,12 @@ import { TRPCError } from "@trpc/server";
 import Decimal from "decimal.js";
 import { and, asc, desc, eq, inArray, like, lt, or, sql, type SQL } from "drizzle-orm";
 import {
+  accountingEntries,
   auditLogs,
   orderPayments,
   productVariants,
   products,
+  receipts,
   receptionDraftLines,
   receptionDrafts,
   users,
@@ -501,45 +503,70 @@ export async function syncDraft(
     }
     await assertReceptionLinesEligibleTx(tx, input.lines);
     const totals = computeTotals(input.lines);
-    // I3 (ش٤ — بالجمع الفعليّ): مسوّدة مموّلة (أ) لا يُحذف بندٌ منها (المال قُبض على سلةٍ
-    // بعينها — الحذف بابُ «اقبض ٣٠٠ﻙ ثم صفّر السلة») و(ب) لا يهبط إجماليها دون صافي المقبوض.
+    // I3 / R2 (PR #5): مسوّدة مموّلة يُسمح بتعديل وحذف بنودها ما بقي الإجمالي الجديد >= صافي المقبوض
+    // (heldNet)؛ ويُمنع الهبوط دون المقبوض إلا بعد ردّ الفارق.
     if (row.moneyLocked) {
       const heldNet = await heldNetOfDraft(tx, input.draftId);
-      // مراجعة PR #495: `moneyLocked` **لاصقٌ أبداً** (عمودُ التدقيق وبوّابة الإلغاء المديريّ) —
-      // فربطُ منع الحذف به وحده كان يُبقي المنع سارياً حتى بعد ردّ العربون كاملاً (heldNet=0)،
-      // فيتعذّر إزالة بندٍ خاطئ للأبد رغم أنّ الرسالة نفسها تقول «ردّ العربون أولاً». المنع الآن
-      // مربوطٌ بوجود **رصيدٍ محتجَزٍ فعليّ**؛ والعَلَم يبقى للتدقيق وللسلطة المديرية بلا تغيير.
-      if (heldNet.gt(0)) {
-        const existingCount = (
-          await tx
-            .select({ n: sql<number>`COUNT(*)` })
-            .from(receptionDraftLines)
-            .where(eq(receptionDraftLines.draftId, input.draftId))
-        )[0];
-        if (input.lines.length < Number(existingCount?.n ?? 0)) {
-          throw new TRPCError({
-            code: "PRECONDITION_FAILED",
-            message: "الطلب عليه مبلغٌ مقبوض — لا يُحذف بندٌ منه؛ ردّ العربون أولاً أو أكمل بالإلغاء المديريّ",
-          });
-        }
-      }
       if (totals.total.lt(heldNet)) {
         throw new TRPCError({
           code: "PRECONDITION_FAILED",
           message: `الإجمالي الجديد (${totals.total.toFixed(2)}) أقل من المقبوض سلفاً (${heldNet.toFixed(2)}) — ردّ الفارق أولاً (ردّ عربون)`,
         });
       }
-      // مراجعة ش٤ (ج): قيود العربون مختومة بعميل لحظة قبضه (PAYMENT_IN + سطر إفصاح I11) —
-      // تغييرُ عميل مسوّدةٍ عليها محتجزٌ يفصم القيد عن الفاتورة اللاحقة فيكذب AR الفرعيّ
-      // المشتقّ **دائماً** (عميلٌ يُطالَب بما سدّده). الردّ أولاً ثم التغيير.
       if (heldNet.gt(0)) {
         const currentCustomer = row.customerId != null ? Number(row.customerId) : null;
         const nextCustomer = input.header.customerId ?? null;
         if (nextCustomer !== currentCustomer) {
-          throw new TRPCError({
-            code: "PRECONDITION_FAILED",
-            message: "الطلب عليه مبلغٌ مقبوض باسم طرفه الحاليّ — رُدَّ العربون أولاً ثم غيّر العميل",
-          });
+          const canReassignFunded =
+            actor.role === "manager" ||
+            actor.role === "admin" ||
+            actor.isOwner === true;
+          if (!canReassignFunded) {
+            throw new TRPCError({
+              code: "FORBIDDEN",
+              message: "الطلب عليه مبلغٌ مقبوض باسم طرفه الحاليّ — تغيير العميل يتطلّب صلاحية مدير/مالك أو ردّ العربون أولاً",
+            });
+          }
+          // نقل ربط سندات العربون المحتجز والقيود المرتبطة بها إلى العميل الجديد ذرياً
+          const draftPayRows = await tx
+            .select({ receiptId: orderPayments.receiptId })
+            .from(orderPayments)
+            .where(eq(orderPayments.draftId, input.draftId));
+          const heldReceiptIds = Array.from(
+            new Set(
+              draftPayRows
+                .map((p) => Number(p.receiptId))
+                .filter((id) => Number.isSafeInteger(id) && id > 0),
+            ),
+          );
+          if (heldReceiptIds.length > 0) {
+            await tx
+              .update(orderPayments)
+              .set({ customerId: nextCustomer })
+              .where(eq(orderPayments.draftId, input.draftId));
+            await tx
+              .update(receipts)
+              .set({
+                partyType: nextCustomer != null ? "CUSTOMER" : "OTHER",
+                partyId: nextCustomer,
+              })
+              .where(inArray(receipts.id, heldReceiptIds));
+            await tx
+              .update(accountingEntries)
+              .set({ customerId: nextCustomer })
+              .where(inArray(accountingEntries.receiptId, heldReceiptIds));
+          }
+          await logAuditTx(
+            tx,
+            { userId: actor.userId, branchId: Number(row.branchId) },
+            {
+              action: "reception.fundedCustomerReassigned",
+              entityType: "receptionDraft",
+              entityId: String(input.draftId),
+              oldValue: { customerId: currentCustomer },
+              newValue: { customerId: nextCustomer, heldReceiptIds },
+            },
+          );
         }
       }
     }
@@ -718,7 +745,7 @@ export async function listDrafts(
 
 export async function cancelDraft(
   input: { draftId: number; version: number; reason: string },
-  actor: Actor & { role?: string },
+  actor: Actor & { role?: string; isOwner?: boolean },
 ) {
   return withTx(async (tx) => {
     const row = (
@@ -732,8 +759,11 @@ export async function cancelDraft(
     if (Number(row.version) !== input.version) {
       throw new TRPCError({ code: "CONFLICT", message: "حدّث المسوّدةَ زميلٌ آخر — أعد فتحها قبل الإلغاء" });
     }
-    // I3/§٩.٣: إلغاء مسوّدةٍ **مموّلة** مديريٌّ حصراً (المال في receipts — الردّ مساره ش٤).
-    const elevated = actor.role === "admin" || actor.role === "manager";
+    // I3/§٩.٣ + R2: إلغاء مسوّدةٍ **مموّلة** مديريٌّ/مالك حصراً (المال في receipts — الردّ مساره ش٤).
+    const elevated =
+      actor.role === "admin" ||
+      actor.role === "manager" ||
+      actor.isOwner === true;
     if (row.moneyLocked && !elevated) {
       throw new TRPCError({
         code: "FORBIDDEN",

@@ -666,7 +666,7 @@ export const UNIQUE_AR: Record<string, UniqueInfo> = {
   uq_cash_missed_daily_event_request: { msg: "مفتاح حدث استثناء الجرد مستخدم مسبقاً — راجع سلسلة الأحداث ولا تكرر الحدث." },
   uq_cash_missed_daily_event_version: { msg: "تغيّر إصدار استثناء الجرد — حدّث الشاشة قبل اتخاذ القرار." },
   uq_cash_variance_proposal_request: { msg: "مفتاح اقتراح فرق النقد مستخدم مسبقاً — حدّث قائمة الحالات للتحقق من نتيجة الطلب." },
-  uq_cash_variance_custody_count: { msg: "يوجد اقتراح تسوية لهذا العدّ المستقل بالفعل — افتح الحالة القائمة ولا تُنشئ اقتراحاً موازياً." },
+  uq_cash_variance_active_custody_count: { msg: "يوجد اقتراح تسوية نشط لهذا العدّ المستقل بالفعل — اعتمد أو ارفض الحالة القائمة قبل إنشاء اقتراح جديد." },
   uq_cash_variance_daily_version: { msg: "يوجد اقتراح تسوية لهذه المطابقة وهذا الإصدار بالفعل — حدّث المطابقة وافتح الحالة القائمة." },
   uq_cash_variance_event_request: { msg: "مفتاح قرار فرق النقد مستخدم مسبقاً — حدّث الحالة للتحقق من نتيجة القرار." },
   uq_cash_variance_adjustment_receipt: { msg: "سند تعديل النقد مرتبط بحالة فرق نقد أخرى — راجع سجل الحالة ولا تُكرر السند." },

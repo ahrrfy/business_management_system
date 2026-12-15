@@ -75,6 +75,7 @@ export const purchaseOrders = mysqlTable(
       "CONFIRMED",
       "RECEIVED",
       "CANCELLED",
+      "SHORT_CLOSED",
     ])
       .default("DRAFT")
       .notNull(),
@@ -280,7 +281,7 @@ export const purchaseOrderControlRequests = mysqlTable(
     purchaseOrderId: bigint("purchaseOrderId", { mode: "number" }).notNull(),
     revisionId: bigint("revisionId", { mode: "number" }),
     branchId: bigint("branchId", { mode: "number" }).notNull().references(() => branches.id),
-    kind: mysqlEnum("kind", ["APPROVE_REVISION", "CANCEL_ORDER", "EMERGENCY_ORDER"]).notNull(),
+    kind: mysqlEnum("kind", ["APPROVE_REVISION", "CANCEL_ORDER", "EMERGENCY_ORDER", "SHORT_CLOSE"]).notNull(),
     baseOrderVersion: int("baseOrderVersion").notNull(),
     payloadHash: char("payloadHash", { length: 64 }).notNull(),
     reason: varchar("reason", { length: 500 }).notNull(),
