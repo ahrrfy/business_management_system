@@ -44,9 +44,12 @@ import {
   listZakatAssessments,
   previewZakatWorksheet,
   saveZakatAssessmentDraft,
+  voidZakatAssessment,
 } from "../services/zakatSadaqah/zakatService";
+import { reverseCharityDisbursement } from "../services/zakatSadaqah/disbursementHelper";
 import {
   canSeeCostForUser,
+  ownerProcedure,
   reportViewerProcedure,
   router,
   treasuryGlobalProcedure,
@@ -460,6 +463,34 @@ export const zakatSadaqahRouter = router({
         kind: input?.kind,
         branchId: resolveCharityReadScope(ctx.user, input?.branchId),
         limit: input?.limit,
+      }),
+    ),
+
+  voidAssessment: ownerProcedure
+    .input(
+      z.object({
+        assessmentId: z.number().int().positive(),
+        reason: z.string().trim().min(5).max(500),
+      }),
+    )
+    .mutation(({ input, ctx }) =>
+      voidZakatAssessment(input, {
+        ...actorOf(ctx.user),
+        isOwner: ctx.user.isOwner === true,
+      }),
+    ),
+
+  reverseDisbursement: ownerProcedure
+    .input(
+      z.object({
+        disbursementId: z.number().int().positive(),
+        reason: z.string().trim().min(5).max(500),
+      }),
+    )
+    .mutation(({ input, ctx }) =>
+      reverseCharityDisbursement(input, {
+        ...actorOf(ctx.user),
+        isOwner: ctx.user.isOwner === true,
       }),
     ),
 });

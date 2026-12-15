@@ -1551,6 +1551,7 @@ Object.assign(WORDS, {
   consent: "الموافقة",
   read: "القراءة",
   fail: "إثبات الفشل",
+  fallback: "بديل",
   deliveries: "التسليمات",
   issued: "المصدر",
   dossier: "الملف الكامل",

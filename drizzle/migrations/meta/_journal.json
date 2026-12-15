@@ -2815,6 +2815,13 @@
       "when": 1788148903000,
       "tag": "0445_fcp_refund_non_receipt",
       "breakpoints": true
+    },
+    {
+      "idx": 449,
+      "version": "5",
+      "when": 1788148907000,
+      "tag": "0449_coupons_issued_by_invoice",
+      "breakpoints": true
     }
   ]
 }

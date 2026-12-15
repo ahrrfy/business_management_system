@@ -638,12 +638,27 @@ export async function createPrintSaleInTx(
       });
     }
 
-    function throwDisabledPrintService(variantId: number): never {
+    function handleDisabledPrintService(variantId: number): void {
+      if (input.offlineCapture && input.offlineRecoveryAuthorized) {
+        // B2 (PR #6): السماح بترحيل استرداد أوفلايني معتمد من المدير لخدمة طباعة عُطّلت بعد الالتقاط.
+        return;
+      }
+      if (input.offlineCapture) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: `خدمة الطباعة ${variantId} معطلة حالياً — حُفظت العملية في طابور الاسترداد`,
+            why: "تم تعطيل هذه الخدمة بعد التقاط العملية دون اتصال، ولا ترحّل تلقائياً دون مراجعة إدارية",
+            doThis: "راجع طابور الاسترداد الأوفلايني لترحيلها بموافقة المدير أو إعادة تفعيل الخدمة",
+          }),
+        });
+      }
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: printServiceCatalogError(`الخدمة ${variantId} معطّلة`),
       });
     }
+    const throwDisabledPrintService = handleDisabledPrintService;
     function throwNonPrintService(): never {
       throw new TRPCError({
         code: "BAD_REQUEST",

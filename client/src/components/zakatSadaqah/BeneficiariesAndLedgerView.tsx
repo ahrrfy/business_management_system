@@ -16,6 +16,7 @@ import { fmtAr } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { printReportDoc } from "@/lib/printing/reportDoc";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
+import { ReverseCharityDisbursementButton } from "./ZakatOwnerReversalButtons";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import {
   CHARITY_BENEFICIARY_CATEGORIES,
@@ -35,6 +36,8 @@ export function BeneficiariesAndLedgerView({
   canManageBeneficiaries: canManage,
 }: BeneficiariesAndLedgerViewProps) {
   const utils = trpc.useUtils();
+  const meQuery = trpc.auth.me.useQuery();
+  const isOwner = Boolean(meQuery.data?.isOwner);
   const beneficiariesQuery = trpc.zakatSadaqah.listBeneficiaries.useQuery();
   const disbursementsQuery = trpc.zakatSadaqah.listDisbursements.useQuery({
     limit: 200,
@@ -215,8 +218,27 @@ export function BeneficiariesAndLedgerView({
           </span>
         ),
       },
+      ...(isOwner
+        ? [
+            {
+              id: "ownerReverse",
+              header: "إجراء المالك",
+              cell: ({ row }: { row: { original: DisbursementRow } }) => (
+                <ReverseCharityDisbursementButton
+                  disbursementId={Number(row.original.id)}
+                  voucherLabel={
+                    row.original.voucherNumber ?? `#${row.original.receiptId}`
+                  }
+                  onSuccess={() => {
+                    void utils.zakatSadaqah.invalidate();
+                  }}
+                />
+              ),
+            } satisfies ColumnDef<DisbursementRow>,
+          ]
+        : []),
     ],
-    [],
+    [isOwner, utils],
   );
 
   function printDisbursementLedger() {

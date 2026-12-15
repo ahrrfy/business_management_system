@@ -34,6 +34,7 @@ import { ExpenseMobileCard } from "@/components/expenses/ExpenseMobileCard";
 import { printExpenseReceipt } from "@/components/expenses/printExpenseReceipt";
 import { APPROVAL_LABEL, CATEGORY_LABEL, expenseCategoryText, fundingDetail, fundingKindOf, FUNDING_META, FUNDING_ORDER, isApprovedAwaitingExecution, METHOD_LABEL, metric, PAGE_SIZE, SHIFT_STATUS_LABEL, SHIFT_TYPE_LABEL, STATUS_LABEL, warningsOf, type AuditFocus, type ExpenseRow, type ExpenseTotals } from "@/components/expenses/expenseView";
 import { ExpenseRejectDialog } from "@/components/expenses/ExpenseRejectDialog";
+import { WithdrawApprovedExpenseDialog } from "@/components/expenses/WithdrawApprovedExpenseDialog";
 import { ExpenseCorrectionDialog } from "@/components/expenses/ExpenseCorrectionDialog";
 import { AppSelect } from "@/components/ui/AppSelect";
 import {
@@ -71,6 +72,7 @@ export default function Expenses() {
   const [exporting, setExporting] = useState(false);
   const [printing, setPrinting] = useState(false);
   const [rejectTarget, setRejectTarget] = useState<ExpenseRow | null>(null);
+  const [withdrawTarget, setWithdrawTarget] = useState<ExpenseRow | null>(null);
   const [correctionTarget, setCorrectionTarget] = useState<ExpenseRow | null>(
     null,
   );
@@ -740,6 +742,11 @@ export default function Expenses() {
         },
       },
       {
+        key: "withdrawApproved", kind: "cancel" as const, icon: Ban, label: "سحب الاعتماد قبل الصرف",
+        variant: "destructive" as const, hidden: r.status !== "PENDING_APPROVAL" || r.approvalStatus !== "APPROVED" || !me.data?.isOwner,
+        onSelect: () => setWithdrawTarget(r),
+      },
+      {
         key: "correct-source",
         kind: "reverse" as const,
         label: "تصحيح المصدر",
@@ -1103,6 +1110,7 @@ export default function Expenses() {
       {cancel.error && (
         <p className="text-sm text-destructive">{cancel.error.message}</p>
       )}
+      <WithdrawApprovedExpenseDialog expense={withdrawTarget ? { id: Number(withdrawTarget.id), amount: String(withdrawTarget.amount), description: withdrawTarget.description } : null} onClose={() => setWithdrawTarget(null)} onSuccess={() => void utils.expenses.list.invalidate()} />
       <ExpenseRejectDialog
         target={rejectTarget}
         onClose={() => setRejectTarget(null)}

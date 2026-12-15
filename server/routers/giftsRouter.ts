@@ -10,7 +10,7 @@ import { closeGiftCampaign, createGiftCampaign, listGiftCampaigns } from "../ser
 import { receiveInboundGift } from "../services/gifts/inbound";
 import { getGiftVoucher } from "../services/gifts/list";
 import { logAudit } from "../services/auditService";
-import { approveGift, cancelOutboundGift, createOutboundGift } from "../services/gifts/outbound";
+import { approveGift, cancelOutboundGift, createOutboundGift, reverseGift } from "../services/gifts/outbound";
 import { recordPurchaseBonusGift } from "../services/gifts/purchaseBonus";
 import { giftsReport } from "../services/gifts/reports";
 import { branchScopedProcedure, canSeeCostForUser, reportViewerProcedure, requireModule, router } from "../trpc";
@@ -240,6 +240,24 @@ export const giftsRouter = router({
         newValue: { status: "CANCELLED", reason: input.reason ?? null },
       });
       return r;
+    }),
+
+  reverseGift: giftsWrite
+    .input(
+      z.object({
+        giftId: z.number().int().positive(),
+        reason: z.string().trim().min(5).max(300),
+        clientRequestId: z.string().trim().min(4).max(80).nullish(),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const actor = {
+        userId: ctx.user.id,
+        branchId: Number(ctx.user.branchId ?? 0),
+        role: ctx.user.role,
+        isOwner: Boolean(ctx.user.isOwner),
+      };
+      return reverseGift(input, actor);
     }),
 
 

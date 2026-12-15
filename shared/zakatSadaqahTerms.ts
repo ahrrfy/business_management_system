@@ -181,6 +181,7 @@ export const ZAKAT_ASSESSMENT_STATUSES = [
   "APPROVED",
   "PARTIALLY_PAID",
   "PAID",
+  "VOID",
 ] as const;
 export type ZakatAssessmentStatus = (typeof ZAKAT_ASSESSMENT_STATUSES)[number];
 
@@ -209,6 +210,11 @@ export const ZAKAT_ASSESSMENT_STATUS_TERMS: Record<ZakatAssessmentStatus, Term> 
     compact: "مؤداة بالكامل",
     prose: "مُؤدّاةٌ ومُبرّأةُ الذّمّة بالكامل",
     tooltip: "تم إخراج كامل فريضة الزكاة المعتمدة بسندات صرف موثقة وأصبح رصيد مخصص الزكاة لهذه الشهادة صفراً.",
+  },
+  VOID: {
+    compact: "مبطلة",
+    prose: "مُبطَلةٌ بقرار المالك قبل الصرف",
+    tooltip: "أُبطلت الشهادة قبل صرف أي دفعة وعُكس قيد استحقاق حقوق الملكية المرتبط بها ذرياً.",
   },
 };
 
@@ -503,8 +509,10 @@ export function computeAnnualZakatCycleStatus(params: {
     APPROVED: 3,
     PENDING_APPROVAL: 2,
     DRAFT: 1,
+    VOID: 0,
   };
   for (const a of assessments) {
+    if (a.status === "VOID") continue;
     const y = extractZakatAssessmentCycleYear(a.assessmentNumber, a.asOfDate);
     const prev = byYear.get(y);
     if (!prev || statusRank[a.status] > statusRank[prev.status]) {

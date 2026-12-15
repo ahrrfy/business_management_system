@@ -1338,6 +1338,9 @@ async function createSaleInTxInner(
         .where(inArray(productVariants.id, Array.from(allComponentIds)));
       for (const cr of componentRows) {
         if (cr.variantActive === false || cr.productActive === false) {
+          if (input.offlineCapture && input.offlineRecoveryAuthorized) {
+            continue;
+          }
           throw new TRPCError({
             code: "PRECONDITION_FAILED",
             message: `مكوّن بكج معطَّل: «${cr.productName} — ${cr.sku}» — فعّله أو استبدله قبل البيع`,
@@ -1451,10 +1454,23 @@ async function createSaleInTxInner(
         message: `المتغيّر ${l.variantId} غير موجود`,
       });
     if (v.isActive !== true || v.productActive !== true) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: `الصنف ${l.variantId} معطّل — لا يُباع`,
-      });
+      if (input.offlineCapture && input.offlineRecoveryAuthorized) {
+        // B2 (PR #6): السماح بترحيل استرداد أوفلايني معتمد من المدير لصنف تم تعطيله بعد الالتقاط.
+      } else if (input.offlineCapture) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: `الصنف ${l.variantId} معطل حالياً — حُفظت العملية في طابور الاسترداد`,
+            why: "تم تعطيل هذا الصنف في النظام بعد التقاط البيع دون اتصال، ولا يمكن ترحيله تلقائياً دون مراجعة إدارية",
+            doThis: "راجع طابور الاسترداد الأوفلايني لترحيله بموافقة المدير أو إعادة تفعيل الصنف",
+          }),
+        });
+      } else {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `الصنف ${l.variantId} معطّل — لا يُباع`,
+        });
+      }
     }
 
     const { baseQuantity } = await convertToBaseQuantity(
@@ -3679,6 +3695,7 @@ async function createSaleInTxInner(
     bounceBackCoupon = await issueBounceBackCouponTx(tx, {
       branchId: input.branchId,
       customerId: input.customerId ?? null,
+      invoiceId,
       invoiceTotal: effectiveTotalD,
       customerTier: tier,
     });

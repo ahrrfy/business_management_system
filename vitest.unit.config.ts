@@ -925,6 +925,7 @@ export const UNIT_TEST_FILES: string[] = [
   "server/services/__tests__/forensicSalesReceptionSplitTender.unit.test.ts",
   "server/services/__tests__/forensicCashControlArGlMirror.unit.test.ts",
   "client/src/lib/printing/__tests__/forensicOperationalPrintParity.test.ts",
+  "server/services/__tests__/pr6OfflineAndModules.unit.test.ts",
 ];
 
 export default defineConfig({

@@ -20,6 +20,7 @@ import { preopenDocumentWindow } from "@/lib/printing/brand";
 import { printOverageRefundReceipt } from "@/lib/printing/cashierLifecycleReceipts";
 import { useWorkflowDocumentPrinter } from "@/hooks/useWorkflowDocumentPrinter";
 import { WorkflowPrintActions } from "@/components/delivery/workflow/WorkflowPrintActions";
+import { AftercareFallbackRefundButton } from "./AftercareFallbackRefundButton";
 
 type Api = RouterInputs["delivery"]["fulfillment"]["aftercare"];
 type Detail = RouterOutputs["delivery"]["fulfillment"]["aftercare"]["get"];
@@ -562,6 +563,9 @@ function AftercareOriginalRights({
   const canConfirmRefund = useOperationPermission(
     "delivery.fulfillment.aftercare.rightsConfirmRefund",
   ).allowed;
+  const canFallbackRefund = useOperationPermission(
+    "delivery.fulfillment.aftercare.rightsFallbackRefund",
+  ).allowed;
   const canApproveVoucher = useOperationPermission("vouchers.approve").allowed;
   const [rightIndex, setRightIndex] = useState("");
   const [drafts, setDrafts] = useState<
@@ -709,6 +713,13 @@ function AftercareOriginalRights({
                     >
                       تثبيت الرد المنفذ من إثباته
                     </SubmitButton>
+                  )}
+                  {canFallbackRefund && refund.method !== "CASH" && (
+                    <AftercareFallbackRefundButton
+                      receiptId={refund.receiptId}
+                      voucherLabel={refund.voucherNumber ?? `#${refund.receiptId}`}
+                      onSuccess={refresh}
+                    />
                   )}
                   {refund.method === "CASH" && canApproveVoucher && (
                     <SubmitButton

@@ -5,7 +5,8 @@ import { DataTable } from "@/components/data-table/DataTable";
 // GIFT_OUT + حوكمة SOD: فوق العتبة/غير المدير ⇒ اعتماد مدير آخر). القراءة/الكتابة خلف مفتاح `gifts`.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { confirm as confirmDialog } from "@/lib/confirm";
-import { ArrowDownToLine, ArrowUpFromLine, BarChart3, Check, Gift, Megaphone, MessageCircle, Plus, Printer, Trash2, X } from "lucide-react";
+import { ArrowDownToLine, ArrowUpFromLine, BarChart3, Check, Gift, Megaphone, MessageCircle, Plus, Printer, RotateCcw, Trash2, X } from "lucide-react";
+import { ReverseGiftDialog } from "@/components/gifts/ReverseGiftDialog";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { hasModuleAccess } from "@shared/permissions";
 import { PageHeader } from "@/components/PageHeader";
@@ -251,6 +252,7 @@ export default function GiftsHub() {
   // حوار «عرض قبل الاعتماد» — يعرض بنود السند للمعتمِد قبل تنفيذ الاعتماد الفعليّ (بلا تكلفة، نفس
   // نطاق gifts.get المستعمَل للطباعة/الإشعار — سند الهدية لا يحمل حقول تكلفة أصلاً).
   const [approvingId, setApprovingId] = useState<number | null>(null);
+  const [reversingGift, setReversingGift] = useState<{ id: number; giftNumber: string; direction: "OUT" | "IN" } | null>(null);
   const approvePreviewQ = digitalAccess.query("gifts.get", trpc.gifts.get.useQuery({ giftId: approvingId! }, { enabled: digitalAccess.can("gifts.get") && (approvingId != null) }));
   // و-١: إلغاء طلبٍ معلَّق — المخرج الثاني الذي كان مفقوداً (كان الاعتماد وحده). صفر أثرٍ ماليّ.
   const cancelGift = trpc.gifts.cancelGift.useMutation({
@@ -590,6 +592,15 @@ export default function GiftsHub() {
                             cancelGift.mutate({ giftId: Number(r.id) });
                           },
                         },
+                        {
+                          key: "reverseGift",
+                          kind: "reverse",
+                          label: "عكس الهدية",
+                          icon: RotateCcw,
+                          hidden: !digitalAccess.can("gifts.reverseGift") || r.status !== "DELIVERED" || !canApprove,
+                          gate: digitalAccess.canonical ? undefined : { roles: ["manager"], module: "gifts", level: "FULL" },
+                          onSelect: () => setReversingGift({ id: Number(r.id), giftNumber: String(r.giftNumber), direction: r.direction as "OUT" | "IN" }),
+                        },
                         { key: "print", kind: "print", label: "طباعة السند", icon: Printer, hidden: !digitalAccess.can("gifts.get"),
                         gate: digitalAccess.canonical ? undefined : { module: "gifts", level: "READ" }, onSelect: () => printGift(Number(r.id)) },
                         { key: "share", kind: "other", label: "إشعار واتساب", icon: MessageCircle, hidden: !digitalAccess.can("gifts.get") || (!r.supplierName && !r.customerName), gate: digitalAccess.canonical ? undefined : { module: "gifts", level: "READ" }, onSelect: () => shareGift(Number(r.id)) },
@@ -601,6 +612,14 @@ export default function GiftsHub() {
             ]}
           />
 
+          <ReverseGiftDialog
+            gift={reversingGift}
+            onClose={() => setReversingGift(null)}
+            onSuccess={() => {
+              void utils.gifts.list.invalidate();
+              void utils.gifts.campaignList.invalidate();
+            }}
+          />
           <Dialog open={approvingId != null} onOpenChange={(open) => { if (!open) { setApprovingId(null); setAllowBudgetOverride(false); } }}>
             <DialogContent className="sm:max-w-lg">
               <DialogHeader>

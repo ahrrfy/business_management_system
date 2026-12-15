@@ -39,6 +39,7 @@ import {
 import {
   assertRolesPostingReadinessTx,
   postZakatEquityAccrualEntryTx,
+  postZakatEquityReversalEntryTx,
 } from "./posting";
 
 function rowsOf(res: unknown): Array<Record<string, unknown>> {
@@ -1151,6 +1152,130 @@ export async function disburseZakatAssessment(
       remainingUnpaid: toDbMoney(
         Decimal.max(0, money(cert.zakatDueAmount).minus(nextPaidD)),
       ),
+    };
+  });
+}
+
+/**
+ * A7 (PR #6): إبطال شهادة زكاة معتمدة لم يُصرف منها أي مبلغ (`paidAmount == 0`) — مالك فقط.
+ * يفعّل دالة `postZakatEquityReversalEntryTx` لعكس الاستحقاق على حقوق الملكية ويحفظ الشهادة بحالة VOID.
+ */
+export async function voidZakatAssessment(
+  input: { assessmentId: number; reason: string },
+  actor: Actor & { isOwner?: boolean },
+) {
+  if (!actor.isOwner) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "إبطال شهادة الزكاة المعتمدة محصور بالمالك فقط",
+        why: "عكس قيد استحقاق الزكاة على حقوق الملكية قرار مالك حصري.",
+        doThis: "اطلب من المالك تنفيذ إبطال الشهادة.",
+      }),
+    });
+  }
+  const reason = input.reason?.trim() ?? "";
+  if (reason.length < 5) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "سبب إبطال شهادة الزكاة قصير جداً",
+        why: "يجب توثيق سبب إبطال الشهادة المعتمدة في سجل التدقيق.",
+        doThis: "أدخل سبباً لا يقل عن ٥ أحرف ثم أعد التنفيذ.",
+      }),
+    });
+  }
+
+  return withTx(async (tx) => {
+    const [cert] = await tx
+      .select()
+      .from(zakatAssessments)
+      .where(eq(zakatAssessments.id, input.assessmentId))
+      .for("update")
+      .limit(1);
+    if (!cert) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "شهادة الزكاة غير موجودة",
+          why: `لم يُعثر على شهادة زكاة بالمعرّف #${input.assessmentId}.`,
+          doThis: "حدّث قائمة شهادات الزكاة واختر شهادة صحيحة.",
+        }),
+      });
+    }
+    if (cert.status === "VOID") {
+      return {
+        assessmentId: Number(cert.id),
+        assessmentNumber: cert.assessmentNumber,
+        status: "VOID" as const,
+        idempotent: true,
+      };
+    }
+    if (cert.status !== "APPROVED") {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن إبطال شهادة الزكاة في حالتها الحالية",
+          why: `حالة الشهادة (${cert.status}) يجب أن تكون APPROVED قبل أي صرف.`,
+          doThis: "إذا كانت الشهادة مسوّدة فعدّلها مباشرة، وإذا صُرفت منها دفعات فاعكس الدفعات أولاً.",
+        }),
+      });
+    }
+    if (money(cert.paidAmount).gt(0)) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذّر إبطال شهادة زكاة صُرف منها مبلغ فعلي",
+          why: `المصروف الفعلي على الشهادة يساوي ${money(cert.paidAmount).toFixed(2)} د.ع.`,
+          doThis: "اعكس دفعات الصرف المرتبطة أولاً حتى يصبح المصروف صفراً ثم أبطل الشهادة.",
+        }),
+      });
+    }
+
+    const dueAmt = round2(money(cert.zakatDueAmount));
+    let reversalEntryId: number | null = null;
+    if (dueAmt.gt(0)) {
+      reversalEntryId = await postZakatEquityReversalEntryTx(tx, {
+        assessmentId: Number(cert.id),
+        revision: 1,
+        equitySourceRole: cert.equitySourceRole as ZakatEquitySourceRole,
+        absAmount: dueAmt,
+        createdBy: actor.userId,
+        notes: `إبطال شهادة الزكاة ${cert.assessmentNumber} — ${reason}`,
+      });
+    }
+
+    await tx
+      .update(zakatAssessments)
+      .set({
+        status: "VOID",
+        notes: `${cert.notes ? `${cert.notes} | ` : ""}مبطلة: ${reason}`.slice(0, 500),
+      })
+      .where(eq(zakatAssessments.id, Number(cert.id)));
+
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: Number(actor.branchId) },
+      {
+        action: "zakat.voidAssessment",
+        entityType: "zakatAssessment",
+        entityId: Number(cert.id),
+        branchId: Number(actor.branchId),
+        newValue: {
+          assessmentNumber: cert.assessmentNumber,
+          reversedAmount: toDbMoney(dueAmt),
+          reversalEntryId,
+          reason,
+        },
+      },
+    );
+
+    return {
+      assessmentId: Number(cert.id),
+      assessmentNumber: cert.assessmentNumber,
+      status: "VOID" as const,
+      reversalEntryId,
+      idempotent: false,
     };
   });
 }

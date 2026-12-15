@@ -370,6 +370,8 @@ export const coupons = mysqlTable(
       () => customers.id,
       { onDelete: "set null" },
     ),
+    /** A3 (PR #6 / 0449): الفاتورة التي أصدرت كوبون الزيارة القادمة — لإبطاله إن أُلغيت/أُرجعت. */
+    issuedByInvoiceId: bigint("issuedByInvoiceId", { mode: "number" }),
     status: mysqlEnum("couponStatus", ["ACTIVE", "REDEEMED", "VOID"])
       .default("ACTIVE")
       .notNull(),
@@ -385,6 +387,9 @@ export const coupons = mysqlTable(
     hashUq: unique("uq_coupon_hash").on(table.codeHash),
     programIdx: index("idx_coupon_program").on(table.programId),
     customerIdx: index("idx_coupon_customer").on(table.customerId),
+    issuedByInvoiceIdx: index("idx_coupon_issued_by_invoice").on(
+      table.issuedByInvoiceId,
+    ),
     statusIdx: index("idx_coupon_status").on(table.status),
   }),
 );

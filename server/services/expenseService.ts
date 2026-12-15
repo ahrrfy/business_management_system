@@ -1271,6 +1271,127 @@ export async function approveExpense(expenseId: number, actor: Actor) {
   });
 }
 
+/**
+ * A6 (PR #6): سحب اعتماد مصروف في حالة APPROVED_AWAITING_EXECUTION قبل صرف النقد (مالك فقط).
+ * يغلق الباب المغلق حين يُعتمد مصروف بالخطأ أو يُلغى قراره قبل تنفيذه النقدي.
+ */
+export async function withdrawApprovedExpense(
+  input: { expenseId: number; reason: string },
+  actor: Actor & { isOwner?: boolean },
+) {
+  if (!actor.isOwner) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "سحب اعتماد المصروف محصور بالمالك فقط",
+        why: "إلغاء مصروف معتمد قبل صرفه النقدي يتطلب سلطة المالك المباشرة.",
+        doThis: "اطلب من المالك سحب الاعتماد قبل صرف النقد من الخزينة أو الدرج.",
+      }),
+    });
+  }
+  const reason = input.reason?.trim() ?? "";
+  if (reason.length < 5) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "سبب سحب اعتماد المصروف قصير جداً",
+        why: "يجب توثيق سبب إلغاء المصروف المعتمد في سجل التدقيق.",
+        doThis: "اكتب سبباً واضحاً لا يقل عن ٥ أحرف ثم أعد التنفيذ.",
+      }),
+    });
+  }
+
+  return withTx(async (tx) => {
+    const [exp] = await tx
+      .select()
+      .from(expenses)
+      .where(eq(expenses.id, input.expenseId))
+      .for("update")
+      .limit(1);
+    if (!exp) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "المصروف غير موجود",
+          why: `لم يُعثر على مصروف بالمعرّف #${input.expenseId}.`,
+          doThis: "حدّث قائمة المصروفات واختر مصروفاً صحيحاً.",
+        }),
+      });
+    }
+    if (exp.status === "CANCELLED") {
+      return {
+        expenseId: input.expenseId,
+        receiptId: exp.receiptId != null ? Number(exp.receiptId) : null,
+        status: "CANCELLED" as const,
+        idempotent: true,
+      };
+    }
+    if (exp.status !== "PENDING_APPROVAL" || exp.receiptId == null) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن سحب اعتماد هذا المصروف",
+          why: `حالة المصروف (${exp.status}) ليست «معتمد بانتظار الصرف».`,
+          doThis: "إذا كان المصروف قد صُرف فعلاً فاستخدم «عكس المصروف» بدلاً من سحب الاعتماد.",
+        }),
+      });
+    }
+    const [receipt] = await tx
+      .select()
+      .from(receipts)
+      .where(eq(receipts.id, Number(exp.receiptId)))
+      .for("update")
+      .limit(1);
+    if (
+      !receipt ||
+      receipt.status !== "PENDING" ||
+      receipt.approvalStatus !== "APPROVED"
+    ) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "سند المصروف ليس في حالة انتظار صرف معتمدة",
+          why: `حالة السند (${receipt?.status ?? "مفقود"} / ${receipt?.approvalStatus ?? "—"}) تعني أنه لم يُعتمد بعد أو قد صُرف فعلاً.`,
+          doThis: "حدّث الشاشة وتحقق من حالة صرف المصروف.",
+        }),
+      });
+    }
+
+    await tx
+      .update(receipts)
+      .set({
+        status: "FAILED",
+        approvalStatus: "REJECTED",
+        internalNote: `سحب اعتماد قبل الصرف: ${reason}`.slice(0, 255),
+      })
+      .where(eq(receipts.id, Number(receipt.id)));
+
+    await tx
+      .update(expenses)
+      .set({
+        status: "CANCELLED",
+      })
+      .where(eq(expenses.id, input.expenseId));
+
+    await insertExpenseAudit(
+      tx,
+      actor,
+      input.expenseId,
+      Number(exp.branchId),
+      "expense.withdrawApproved",
+      { status: "PENDING_APPROVAL", approvalStatus: "APPROVED" },
+      { status: "CANCELLED", approvalStatus: "REJECTED", reason },
+    );
+
+    return {
+      expenseId: input.expenseId,
+      receiptId: Number(receipt.id),
+      status: "CANCELLED" as const,
+      idempotent: false,
+    };
+  });
+}
+
 async function lockExpenseExecutorShift(
   tx: any,
   branchId: number,

@@ -386,6 +386,7 @@ export const zakatAssessments = mysqlTable(
       "APPROVED",
       "PARTIALLY_PAID",
       "PAID",
+      "VOID",
     ])
       .default("DRAFT")
       .notNull(),

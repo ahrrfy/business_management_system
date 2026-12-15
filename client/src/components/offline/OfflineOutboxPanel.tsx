@@ -2,7 +2,7 @@ import { useId, useState } from "react";
 import { RefreshCw, Settings2, X } from "lucide-react";
 import { PopoverContent } from "@/components/ui/popover";
 import type { OfflineOutboxItem } from "@/lib/offline/db";
-import type { OutboxSummary } from "@/lib/offline/outbox";
+import type { OutboxSummary, ReplayApiMap } from "@/lib/offline/outbox";
 import { fmt } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { OfflineDeviceSettings } from "./OfflineDeviceSettings";
@@ -16,8 +16,10 @@ import type { OfflineAction } from "./useOfflineAction";
 export function OfflineOutboxPanel({
   summary,
   items,
+  currentUserId,
   offline,
   elevated,
+  directApi,
   deviceAction,
   syncPending,
   syncError,
@@ -35,8 +37,10 @@ export function OfflineOutboxPanel({
 }: {
   summary: OutboxSummary;
   items: OfflineOutboxItem[];
+  currentUserId?: number | null;
   offline: boolean;
   elevated: boolean;
+  directApi?: ReplayApiMap;
   deviceAction: OfflineAction;
   syncPending: boolean;
   syncError: string | null;
@@ -133,8 +137,10 @@ export function OfflineOutboxPanel({
             <OfflineOutboxRow
               key={item.clientRequestId}
               item={item}
+              currentUserId={currentUserId}
               offline={offline}
               elevated={elevated}
+              directApi={directApi}
               pending={rowPending}
               error={activeRowId === item.clientRequestId ? rowError : null}
               run={(task) => runRow(item.clientRequestId, task)}

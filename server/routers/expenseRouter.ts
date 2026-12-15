@@ -12,6 +12,7 @@ import {
   listExpenses,
   listOpenExpenseDrawers,
   rejectExpense,
+  withdrawApprovedExpense,
 } from "../services/expenseService";
 import { logAudit } from "../services/auditService";
 import { nonNegMoneyString, ymdDate } from "../lib/schemas";
@@ -482,6 +483,22 @@ export const expenseRouter = router({
         },
         input.reason,
       ),
+    ),
+
+  withdrawApproved: ownerProcedure
+    .input(
+      z.object({
+        expenseId: z.number().int().positive(),
+        reason: z.string().trim().min(5).max(500),
+      }),
+    )
+    .mutation(({ input, ctx }) =>
+      withdrawApprovedExpense(input, {
+        userId: ctx.user.id,
+        branchId: Number(ctx.user.branchId ?? 0),
+        role: ctx.user.role,
+        isOwner: ctx.user.isOwner === true,
+      }),
     ),
 
   // إلغاء مصروف يعكس نقداً ⇒ مدير فأعلى.

@@ -19,6 +19,7 @@ import {
 } from "../accounting/postingEngine";
 import { money, round2 } from "../money";
 import { withTx, type Actor } from "../tx";
+import { logAuditTx } from "../auditService";
 import { autoDecideForActiveOwner } from "../approval/ownerAutoDecision";
 import { ensureAndLockBranchStock, nextGiftNumber } from "./helpers";
 
@@ -706,5 +707,226 @@ export async function cancelOutboundGift(
       })
       .where(eq(giftVouchers.id, giftId));
     return { giftVoucherId: giftId, status: "CANCELLED" };
+  });
+}
+
+export interface ReverseGiftInput {
+  giftId: number;
+  reason: string;
+  clientRequestId?: string | null;
+}
+
+export interface ReverseGiftResult {
+  giftVoucherId: number;
+  giftNumber: string;
+  direction: "OUT" | "IN";
+  status: "REVERSED";
+  idempotentReplay?: boolean;
+}
+
+/**
+ * A9 (PR #6): عكس سند هدية مُنجَزة (DELIVERED) — صادر أو وارد — بأثر مخزني ومحاسبي ذري كامل:
+ *  - الصادر (OUT): يعيد المخزون (IN / GIFT_OUT_REV) ويعكس قيد GIFT_OUT بقيد سالب (DR INVENTORY / CR GIFTS_PROMO).
+ *  - الوارد القابل للبيع (IN / sellable): يُخرج الكمية المضافة (OUT / GIFT_IN_REV) بعد التحقق من كفاية المخزون.
+ *  - ينقل الحالة إلى REVERSED ويحرر ميزانية الحملة تلقائياً (حيث إن المصروف يُحتسب على status=DELIVERED فقط).
+ */
+export async function reverseGift(
+  input: ReverseGiftInput,
+  actor: Actor,
+): Promise<ReverseGiftResult> {
+  const reason = input.reason.trim();
+  if (reason.length < 5) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "سبب عكس الهدية مطلوب",
+        why: "عكس سند هدية منجزة يمس المخزون والدفتر ويتطلب سبباً واضحاً من 5 أحرف على الأقل",
+        doThis: "اكتب سبب عكس الهدية ثم أعد المحاولة",
+      }),
+    });
+  }
+  const isAdmin = actor.role === "admin" || Boolean(actor.isOwner);
+  const isManager = actor.role === "manager";
+
+  return withTx(async (tx) => {
+    const canonicalAuthorized = await assertOperationAuthorityTx(tx, actor, "gifts.reverseGift", true);
+    if (!isAdmin && !isManager && !canonicalAuthorized) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "تعذّر عكس سند الهدية",
+          why: "عكس الهدايا المنجزة متاح للمدير أو المالك أو لمن يحمل صلاحية عكس الهدايا فقط",
+          doThis: "اطلب من مدير الفرع أو المالك تنفيذ العكس من شاشة الهدايا",
+        }),
+      });
+    }
+
+    const replayId = await findIdempotentRefId(tx, "gifts.reverse", input.clientRequestId);
+    if (replayId != null) {
+      if (Number(replayId) !== Number(input.giftId)) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "تعارض مفتاح الطلب",
+            why: "مفتاح الطلب مستعمل سابقاً لعكس سند هدية مختلف",
+            doThis: "أعد المحاولة بمفتاح طلب جديد",
+          }),
+        });
+      }
+      const existing = (
+        await tx
+          .select({ giftNumber: giftVouchers.giftNumber, direction: giftVouchers.direction })
+          .from(giftVouchers)
+          .where(eq(giftVouchers.id, replayId))
+          .limit(1)
+      )[0];
+      return {
+        giftVoucherId: replayId,
+        giftNumber: existing?.giftNumber ?? "",
+        direction: (existing?.direction as "OUT" | "IN") ?? "OUT",
+        status: "REVERSED",
+        idempotentReplay: true,
+      };
+    }
+
+    const gift = (
+      await tx
+        .select()
+        .from(giftVouchers)
+        .where(eq(giftVouchers.id, input.giftId))
+        .for("update")
+        .limit(1)
+    )[0];
+    if (!gift) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر عكس سند الهدية",
+          why: `سند الهدية رقم ${input.giftId} غير موجود أو أُزيل`,
+          doThis: "افتح شاشة الهدايا واختر سنداً قائماً",
+        }),
+      });
+    }
+    if (!isAdmin && Number(gift.branchId) !== Number(actor.branchId)) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "تعذّر عكس سند الهدية",
+          why: `السند مسجّل على فرع ${gift.branchId} وليس فرعك (${actor.branchId})`,
+          doThis: "افتح السند من فرعه الأصلي أو اطلب من المالك/الأدمن عكسه",
+        }),
+      });
+    }
+    if (gift.status !== "DELIVERED") {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن عكس سند الهدية بحالته الحالية",
+          why: `العكس المحاسبي والمخزني ينطبق على الهدايا المنجزة (DELIVERED) فقط؛ الحالة الحالية: ${gift.status}`,
+          doThis:
+            gift.status === "PENDING_APPROVAL"
+              ? "استخدم «إلغاء الطلب» لسحب الهدية المعلقة قبل اعتمادها"
+              : "السند مغلق أو معكوس بالفعل ولا يتطلب إجراءً إضافياً",
+        }),
+      });
+    }
+
+    const lines = await tx
+      .select({
+        variantId: giftVoucherLines.variantId,
+        baseQuantity: giftVoucherLines.baseQuantity,
+      })
+      .from(giftVoucherLines)
+      .where(eq(giftVoucherLines.giftVoucherId, input.giftId));
+
+    const qtyByVariant = new Map<number, number>();
+    for (const ln of lines) {
+      const vid = Number(ln.variantId);
+      qtyByVariant.set(vid, (qtyByVariant.get(vid) ?? 0) + Number(ln.baseQuantity));
+    }
+    const sortedVariantIds = Array.from(qtyByVariant.keys()).sort((a, b) => a - b);
+    const branchId = Number(gift.branchId);
+
+    if (gift.direction === "OUT") {
+      for (const variantId of sortedVariantIds) {
+        await applyMovement(tx, {
+          variantId,
+          branchId,
+          baseQuantity: qtyByVariant.get(variantId)!,
+          movementType: "IN",
+          referenceType: "GIFT_OUT_REV",
+          referenceId: input.giftId,
+          documentNumber: gift.giftNumber,
+          createdBy: actor.userId,
+          notes: `عكس هدية صادرة: ${reason}`,
+        });
+      }
+      const total = money(gift.totalCost ?? "0");
+      if (total.gt(0)) {
+        await postEntry(tx, {
+          entryType: "GIFT_OUT",
+          branchId,
+          customerId: gift.customerId ?? undefined,
+          cost: total.neg(),
+          amount: total.neg(),
+          revenue: money(0),
+          profit: round2(total),
+          postingIntent: createPostingIntent(
+            "GIFT_OUT_PROMO",
+            "GIFT_OUT",
+            signedPostingLines("GIFTS_PROMO", "INVENTORY", total.neg()),
+          ),
+          dedupeKey: `GIFT_REV:${input.giftId}`,
+          notes: `عكس هدية صادرة (${gift.giftNumber}): ${reason}`,
+        });
+      }
+    } else if (gift.sellable) {
+      for (const variantId of sortedVariantIds) {
+        await applyMovement(tx, {
+          variantId,
+          branchId,
+          baseQuantity: qtyByVariant.get(variantId)!,
+          movementType: "OUT",
+          referenceType: "GIFT_IN_REV",
+          referenceId: input.giftId,
+          documentNumber: gift.giftNumber,
+          createdBy: actor.userId,
+          notes: `عكس هدية واردة: ${reason}`,
+        });
+      }
+    }
+
+    const appendedNotes = `${gift.notes ? `${gift.notes}\n` : ""}عُكست الهدية: ${reason}`.slice(0, 500);
+    await tx
+      .update(giftVouchers)
+      .set({
+        status: "REVERSED",
+        notes: appendedNotes,
+      })
+      .where(eq(giftVouchers.id, input.giftId));
+
+    if (input.clientRequestId) {
+      await recordIdempotencyKey(tx, "gifts.reverse", input.clientRequestId, input.giftId);
+    }
+
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId },
+      {
+        action: "gifts.reverse",
+        entityType: "giftVoucher",
+        entityId: input.giftId,
+        branchId,
+        oldValue: { status: gift.status, direction: gift.direction, totalCost: gift.totalCost },
+        newValue: { status: "REVERSED", reason, variantCount: sortedVariantIds.length },
+      },
+    );
+
+    return {
+      giftVoucherId: input.giftId,
+      giftNumber: gift.giftNumber,
+      direction: gift.direction as "OUT" | "IN",
+      status: "REVERSED",
+    };
   });
 }

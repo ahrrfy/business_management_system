@@ -1,9 +1,13 @@
 import { TRPCError } from "@trpc/server";
+import Decimal from "decimal.js";
 import { eq } from "drizzle-orm";
 import {
   charityBeneficiaries,
   charityDisbursements,
   receipts,
+  sadaqahMonthlyRuns,
+  shifts,
+  zakatAssessments,
 } from "../../../drizzle/schema";
 import { appErrorMessage } from "@shared/errors";
 import type { Tx } from "../../db";
@@ -15,8 +19,16 @@ import {
   authorizeExternalTreasuryDisbursement,
   type CashBucket,
 } from "../cash/cashAvailability";
+import { logAuditTx } from "../auditService";
+import { postEntry } from "../ledgerService";
+import {
+  createPostingIntent,
+  signedPostingLines,
+  type AccountRole,
+} from "../accounting/postingEngine";
+import { assertPeriodOpen } from "../periodLockService";
 import { money, round2, toDateStr, toDbMoney } from "../money";
-import type { Actor } from "../tx";
+import { withTx, type Actor } from "../tx";
 import { computeSignature, nextVoucherNumber } from "../voucher/helpers";
 import {
   postSadaqahSettlementEntryTx,
@@ -353,4 +365,274 @@ export async function executeCharityDisbursementInTx(
     beneficiaryName,
     replayed: false,
   };
+}
+
+/**
+ * A7 (PR #6): عكس دفعة صرف زكاة أو صدقة (ownerProcedure فقط) ذرياً.
+ * يعكس الإيصال بساق تعويضية معاكسة (IN)، يرحّل قيد عكس متوازن، ويستعيد الرصيد غير المدفوع
+ * على شهادة الزكاة أو تشغيلة الصدقة الشهرية.
+ */
+export async function reverseCharityDisbursement(
+  input: { disbursementId: number; reason: string },
+  actor: Actor & { isOwner?: boolean },
+) {
+  if (!actor.isOwner) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "عكس دفعة صرف الزكاة أو الصدقة محصور بالمالك فقط",
+        why: "عكس صرف خيري مُثبَّت يعيد النقد ويفتح التزام الزكاة/الصدقة من جديد.",
+        doThis: "اطلب من المالك تنفيذ العكس بعد مراجعة السند.",
+      }),
+    });
+  }
+  const reason = input.reason?.trim() ?? "";
+  if (reason.length < 5) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "سبب عكس دفعة الصرف قصير جداً",
+        why: "يجب توثيق سبب العكس بوضوح في سجل التدقيق.",
+        doThis: "أدخل سبباً لا يقل عن ٥ أحرف ثم أعد التنفيذ.",
+      }),
+    });
+  }
+
+  return withTx(async (tx) => {
+    const [disb] = await tx
+      .select()
+      .from(charityDisbursements)
+      .where(eq(charityDisbursements.id, input.disbursementId))
+      .for("update")
+      .limit(1);
+    if (!disb) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "دفعة الصرف الخيري غير موجودة",
+          why: `لم يُعثر على دفعة بالمعرّف #${input.disbursementId}.`,
+          doThis: "حدّث سجل الصرفيات واختر دفعة صحيحة.",
+        }),
+      });
+    }
+
+    const [origReceipt] = await tx
+      .select()
+      .from(receipts)
+      .where(eq(receipts.id, Number(disb.receiptId)))
+      .for("update")
+      .limit(1);
+    if (!origReceipt) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "الإيصال المرتبط بدفعة الصرف مفقود",
+          why: `لم يُعثر على السند #${disb.receiptId}.`,
+          doThis: "راجع سجل السندات مع الدعم الفني قبل أي تعديل.",
+        }),
+      });
+    }
+    if (origReceipt.status === "REVERSED") {
+      return {
+        disbursementId: Number(disb.id),
+        kind: disb.kind,
+        reversedAmount: toDbMoney(money(disb.amount)),
+        compensatingReceiptId: null as number | null,
+        idempotent: true,
+      };
+    }
+    if (origReceipt.status !== "COMPLETED") {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "حالة سند الصرف لا تسمح بالعكس",
+          why: `حالة السند الحالية هي ${origReceipt.status}.`,
+          doThis: "لا تُعكس إلا الدفعات المكتملة (COMPLETED).",
+        }),
+      });
+    }
+
+    await assertPeriodOpen(tx, disb.executedAt);
+
+    const amountD = round2(money(disb.amount));
+    const branchId = Number(disb.branchId);
+    const now = new Date();
+    let targetBucket: CashBucket | null =
+      disb.paymentMethod === "CASH"
+        ? ((origReceipt.cashBucket as CashBucket | null) ?? "TREASURY")
+        : null;
+    let targetShiftId: number | null =
+      targetBucket === "DRAWER" && origReceipt.shiftId != null
+        ? Number(origReceipt.shiftId)
+        : null;
+    if (targetBucket === "DRAWER" && targetShiftId != null) {
+      const [sh] = await tx
+        .select({ status: shifts.status })
+        .from(shifts)
+        .where(eq(shifts.id, targetShiftId))
+        .for("update")
+        .limit(1);
+      if (!sh || sh.status !== "OPEN") {
+        // إذا أُغلقت وردية الصرف، يعود النقد المسترد إلى خزينة الفرع (TREASURY) دون كسر الوردية المغلقة
+        targetBucket = "TREASURY";
+        targetShiftId = null;
+      }
+    }
+
+    await tx
+      .update(receipts)
+      .set({ status: "REVERSED" })
+      .where(eq(receipts.id, Number(origReceipt.id)));
+
+    const voucherDate = toDateStr(now);
+    const voucherNumber = await nextVoucherNumber(tx, "RECEIPT", branchId);
+    const [compRes] = await tx.insert(receipts).values({
+      branchId,
+      shiftId: targetShiftId,
+      cashBucket: targetBucket,
+      direction: "IN",
+      amount: toDbMoney(amountD),
+      paymentMethod: origReceipt.paymentMethod,
+      referenceNumber: `REV-CHARITY-${disb.id}`,
+      status: "COMPLETED",
+      approvalStatus: "APPROVED",
+      approvedBy: actor.userId,
+      approvedAt: now,
+      executedBy: actor.userId,
+      executedAt: now,
+      createdBy: actor.userId,
+      voucherNumber,
+      voucherDate: new Date(`${voucherDate}T00:00:00Z`),
+      partyType: "OTHER",
+      counterpartyName: disb.beneficiaryNameSnapshot,
+      description: `عكس صرف ${disb.kind === "ZAKAT_ASSESSMENT" ? "زكاة" : "صدقة"} (#${disb.id}) — ${reason}`.slice(0, 500),
+      internalNote: `CHARITY_DISBURSEMENT_REVERSAL:${disb.id}`,
+    });
+    const compensatingReceiptId = extractInsertId(compRes);
+
+    const assetRole: AccountRole =
+      disb.paymentMethod === "CASH"
+        ? targetBucket === "DRAWER"
+          ? "CASH"
+          : "TREASURY_CASH"
+        : disb.paymentMethod === "WALLET"
+          ? "PAYMENT_WALLET"
+          : "CARD_BANK";
+
+    if (disb.kind === "ZAKAT_ASSESSMENT") {
+      const revComponents = {
+        roleDebits: { [assetRole]: amountD },
+        roleCredits: { ZAKAT_PAYABLE: amountD },
+      };
+      await postEntry(tx, {
+        entryType: "PAYMENT_OUT",
+        postingIntent: createPostingIntent(
+          "PAYMENT_OUT_ZAKAT_SETTLEMENT",
+          "PAYMENT_OUT",
+          signedPostingLines("ZAKAT_PAYABLE", assetRole, amountD.neg()),
+          revComponents,
+        ),
+        postingSourceComponents: revComponents,
+        branchId,
+        receiptId: compensatingReceiptId,
+        amount: amountD.neg(),
+        dedupeKey: `CHARITY_DISB_REVERSAL:ZAKAT:${disb.id}`,
+        entryDate: now,
+        createdBy: actor.userId,
+        notes: `عكس دفعة أداء زكاة (#${disb.id}) — ${reason}`,
+      });
+      if (disb.zakatAssessmentId != null) {
+        const [cert] = await tx
+          .select()
+          .from(zakatAssessments)
+          .where(eq(zakatAssessments.id, Number(disb.zakatAssessmentId)))
+          .for("update")
+          .limit(1);
+        if (cert) {
+          const nextPaid = round2(Decimal.max(0, money(cert.paidAmount).minus(amountD)));
+          const nextStatus = nextPaid.lte(0)
+            ? "APPROVED"
+            : nextPaid.gte(money(cert.zakatDueAmount))
+              ? "PAID"
+              : "PARTIALLY_PAID";
+          await tx
+            .update(zakatAssessments)
+            .set({ paidAmount: toDbMoney(nextPaid), status: nextStatus })
+            .where(eq(zakatAssessments.id, Number(cert.id)));
+        }
+      }
+    } else {
+      const revComponents = {
+        roleDebits: { [assetRole]: amountD },
+        roleCredits: { SADAQAH_PAYABLE: amountD },
+      };
+      await postEntry(tx, {
+        entryType: "PAYMENT_OUT",
+        postingIntent: createPostingIntent(
+          "PAYMENT_OUT_SADAQAH_SETTLEMENT",
+          "PAYMENT_OUT",
+          signedPostingLines("SADAQAH_PAYABLE", assetRole, amountD.neg()),
+          revComponents,
+        ),
+        postingSourceComponents: revComponents,
+        branchId,
+        receiptId: compensatingReceiptId,
+        amount: amountD.neg(),
+        dedupeKey: `CHARITY_DISB_REVERSAL:SADAQAH:${disb.id}`,
+        entryDate: now,
+        createdBy: actor.userId,
+        notes: `عكس دفعة صرف صدقة (#${disb.id}) — ${reason}`,
+      });
+      if (disb.sadaqahRunId != null) {
+        const [run] = await tx
+          .select()
+          .from(sadaqahMonthlyRuns)
+          .where(eq(sadaqahMonthlyRuns.id, Number(disb.sadaqahRunId)))
+          .for("update")
+          .limit(1);
+        if (run) {
+          const nextPaid = round2(Decimal.max(0, money(run.paidAmount).minus(amountD)));
+          const nextStatus = nextPaid.gte(money(run.netPayable))
+            ? "DISBURSED"
+            : "APPROVED";
+          await tx
+            .update(sadaqahMonthlyRuns)
+            .set({ paidAmount: toDbMoney(nextPaid), status: nextStatus })
+            .where(eq(sadaqahMonthlyRuns.id, Number(run.id)));
+        }
+      }
+    }
+
+    await tx
+      .update(charityDisbursements)
+      .set({
+        notes: `${disb.notes ? `${disb.notes} | ` : ""}[REVERSED] ${reason}`.slice(0, 500),
+      })
+      .where(eq(charityDisbursements.id, Number(disb.id)));
+
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId },
+      {
+        action: "charity.reverseDisbursement",
+        entityType: "charityDisbursement",
+        entityId: Number(disb.id),
+        branchId,
+        newValue: {
+          kind: disb.kind,
+          reversedAmount: toDbMoney(amountD),
+          compensatingReceiptId,
+          reason,
+        },
+      },
+    );
+
+    return {
+      disbursementId: Number(disb.id),
+      kind: disb.kind,
+      reversedAmount: toDbMoney(amountD),
+      compensatingReceiptId,
+      idempotent: false,
+    };
+  });
 }

@@ -1,5 +1,6 @@
 // راوتر «الصيرفة» (الصرّاف/التحويل) — managerProcedure (تأثير مالي مباشر على أرصدة الشركة).
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import { z } from "zod";
 import { logAudit } from "../services/auditService";
 import {
@@ -12,6 +13,7 @@ import {
   getExchangeStatement,
   listExchangeHouses,
   reconcileExchange,
+  rejectPendingExchangeDeposit,
   reverseExchangeTransaction,
   setExchangeActive,
   settleSupplierViaExchange,
@@ -294,6 +296,47 @@ export const exchangeRouter = router({
         entityType: "exchangeTransaction",
         entityId: input.txnId,
         newValue: { txnNumber: res.txnNumber, status: res.status },
+      });
+      return res;
+    }),
+
+  rejectPendingDeposit: treasuryManagerProcedure
+    .use(requireAtomicPermission("treasury.exchange.settle"))
+    .input(
+      z.object({
+        txnId: z.number().int().positive(),
+        reason: z.string().trim().min(5).max(500),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const centralUnassigned =
+        canCrossBranches(ctx.user) ||
+        (ctx.user.role === "accountant" && ctx.user.branchId == null);
+      if (!centralUnassigned && ctx.user.branchId == null) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر إلغاء إيداع الصيرفة المعلّق",
+            why: "حسابك غير مرتبط بفرع ولا يحمل صلاحية مركزية لعبور الفروع.",
+            doThis: "اطلب من المالك ربط حسابك بالفرع المناسب أو تنفيذ الإلغاء.",
+          }),
+        });
+      }
+      const branchId = ctx.user.branchId == null ? 0 : Number(ctx.user.branchId);
+      const res = await rejectPendingExchangeDeposit(input, {
+        ...actorOf(ctx, branchId),
+        isOwner: Boolean(ctx.user.isOwner),
+      });
+      await logAudit(ctx, {
+        action: "exchange.rejectPendingDeposit",
+        entityType: "exchangeTransaction",
+        entityId: input.txnId,
+        newValue: {
+          txnNumber: res.txnNumber,
+          currency: res.currency,
+          rejectedReceiptId: res.rejectedReceiptId,
+          reason: input.reason,
+        },
       });
       return res;
     }),

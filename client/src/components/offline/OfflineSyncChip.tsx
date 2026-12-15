@@ -63,6 +63,7 @@ export function OfflineSyncChip({
     }),
     [utils],
   );
+  const directApi = useMemo(() => createOfflineReplayApi(routes), [routes]);
   const approvalApi = useCallback(
     (approval: OfflineManagerApproval) =>
       createOfflineReplayApi(routes, approval),
@@ -263,8 +264,10 @@ export function OfflineSyncChip({
       <OfflineOutboxPanel
         summary={summary}
         items={items}
+        currentUserId={currentUserId}
         offline={offline}
         elevated={elevated}
+        directApi={directApi}
         syncPending={syncPending}
         syncError={syncError}
         deviceAction={deviceAction}

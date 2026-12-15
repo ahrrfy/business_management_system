@@ -41,6 +41,7 @@ import {
   getComponentRightsSettlement,
   postComponentRights,
   confirmComponentRightsRefund,
+  failAndFallbackComponentRightsRefund,
 } from "../services/fulfillment/componentRights";
 
 const id = z.number().int().positive();
@@ -292,7 +293,12 @@ export const fulfillmentAftercareRouter = router({
       ),
     ),
   cancel: deliveryCashierProcedure
-    .input(identity.extend({ reason: text }))
+    .input(
+      identity.extend({
+        reason: text,
+        confirmFalseReport: z.boolean().optional(),
+      }),
+    )
     .mutation(async ({ input, ctx }) =>
       cancelAftercareCase(
         input,
@@ -419,6 +425,24 @@ export const fulfillmentAftercareRouter = router({
     )
     .mutation(async ({ input, ctx }) =>
       confirmComponentRightsRefund(
+        input,
+        await resolveAftercareActor(ctx.user, input),
+      ),
+    ),
+  rightsFallbackRefund: deliveryManagerProcedure
+    .input(
+      z.object({
+        receiptId: id,
+        branchId: id.optional(),
+        reason: text,
+        fallbackMode: z.enum(["CASH", "CUSTOMER_CREDIT"]),
+        cashBucket: z.enum(["DRAWER", "TREASURY"]).nullish(),
+        shiftId: id.nullish(),
+        clientRequestId: key,
+      }),
+    )
+    .mutation(async ({ input, ctx }) =>
+      failAndFallbackComponentRightsRefund(
         input,
         await resolveAftercareActor(ctx.user, input),
       ),

@@ -448,7 +448,24 @@ export async function postRecoveryItem(
         )
         .limit(1);
       if (existingPrintKey && Number(existingPrintKey.refId) > 0) {
-        if (!existingPrintKey.payloadHash) throw missingOriginalHashError();
+        if (!existingPrintKey.payloadHash || !/^[a-f0-9]{64}$/i.test(existingPrintKey.payloadHash)) {
+          throw missingOriginalHashError();
+        }
+        const [existingInv] = await tx
+          .select({ id: invoices.id, branchId: invoices.branchId })
+          .from(invoices)
+          .where(eq(invoices.id, Number(existingPrintKey.refId)))
+          .limit(1);
+        if (!existingInv || Number(existingInv.branchId) !== Number(item.branchId)) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: appErrorMessage({
+              what: "تعذّر استرداد فاتورة الطباعة الأصلية",
+              why: "الفاتورة المرتبطة بمفتاح الطلب غير موجودة أو تنتمي لفرع مختلف عن عنصر الاسترداد",
+              doThis: "راجع سجل الفواتير مع مسؤول النظام قبل إعادة المحاولة",
+            }),
+          });
+        }
         return complete(Number(existingPrintKey.refId), payload.shiftId ?? null);
       }
     } else if (item.channel === "RECEPTION") {
@@ -466,7 +483,24 @@ export async function postRecoveryItem(
         )
         .limit(1);
       if (existingRecKey && Number(existingRecKey.refId) > 0) {
-        if (!existingRecKey.payloadHash) throw missingOriginalHashError();
+        if (!existingRecKey.payloadHash || !/^[a-f0-9]{64}$/i.test(existingRecKey.payloadHash)) {
+          throw missingOriginalHashError();
+        }
+        const [existingInv] = await tx
+          .select({ id: invoices.id, branchId: invoices.branchId })
+          .from(invoices)
+          .where(eq(invoices.id, Number(existingRecKey.refId)))
+          .limit(1);
+        if (!existingInv || Number(existingInv.branchId) !== Number(item.branchId)) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: appErrorMessage({
+              what: "تعذّر استرداد فاتورة الاستقبال الأصلية",
+              why: "الفاتورة المرتبطة بمفتاح الطلب غير موجودة أو تنتمي لفرع مختلف عن عنصر الاسترداد",
+              doThis: "راجع سجل فواتير الاستقبال مع مسؤول النظام قبل إعادة المحاولة",
+            }),
+          });
+        }
         return complete(Number(existingRecKey.refId), payload.shiftId ?? null);
       }
     } else if (item.channel === "RETURN") {
