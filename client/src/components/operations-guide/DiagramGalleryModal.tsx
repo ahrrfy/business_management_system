@@ -70,7 +70,7 @@ export function DiagramGalleryModal({ diagrams }: Props) {
       </Card>
 
       <Dialog open={openDiagram !== null} onOpenChange={(v) => !v && setOpenDiagram(null)}>
-        <DialogContent className="max-w-5xl max-h-[90vh] flex flex-col">
+        <DialogContent className="sm:max-w-5xl max-h-[90vh] flex flex-col">
           <DialogHeader>
             <div className="flex flex-wrap items-center justify-between gap-2 pe-6">
               <DialogTitle className="text-base">{openDiagram?.title}</DialogTitle>
