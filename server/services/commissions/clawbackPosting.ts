@@ -377,7 +377,7 @@ export async function computeHistoricalReturnClawbacksTx(
         prev.fullVoidEligibleShare = round2(prev.fullVoidEligibleShare.plus(ret.shareRatio));
       }
     }
-    if (ret.fullVoidSourceType === "WORKORDER" && (ret.role === "RECEPTIONIST" || ret.role == null)) {
+    if (ret.fullVoidSourceType === "WORKORDER" && ret.role !== "TECHNICIAN") {
       prev.voidedWorkOrderCount++;
     } else if (ret.fullVoidSourceType === "ONLINE" && ret.role === "FULFILLER") {
       prev.voidedOnlineOrderCount++;

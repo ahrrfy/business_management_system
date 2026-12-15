@@ -352,7 +352,7 @@ export async function computeNetSalesByUser(
       )`,
       workOrderCount: sql<number>`COUNT(DISTINCT
         CASE
-          WHEN (${invoiceAttributions.role} = 'RECEPTIONIST' OR (${invoiceAttributions.id} IS NULL AND ${invoices.sourceType} = 'WORKORDER'))
+          WHEN (${invoiceAttributions.role} = 'RECEPTIONIST' OR (${invoices.sourceType} = 'WORKORDER' AND COALESCE(${invoiceAttributions.role}, '') <> 'TECHNICIAN'))
             AND ${accountingEntries.entryType} = 'SALE'
             AND ${accountingEntries.supplierId} IS NULL
             AND ${invoices.status} NOT IN ('RETURNED', 'CANCELLED', 'SUPERSEDED')
