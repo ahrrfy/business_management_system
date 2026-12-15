@@ -16,6 +16,7 @@ import { logAudit } from "../services/auditService";
 import { computeCommissionRun } from "../services/commissions/engine";
 import * as perfSvc from "../services/commissions/performance";
 import * as plansSvc from "../services/commissions/plans";
+import * as policiesSvc from "../services/commissions/policies";
 import * as runsSvc from "../services/commissions/runs";
 import * as runApprovalsSvc from "../services/commissions/runApprovals";
 import * as targetsSvc from "../services/commissions/targets";
@@ -38,11 +39,19 @@ const tierInput = z.object({
 });
 
 const tierModeEnum = z.enum(["TARGET_PCT", "AMOUNT_SLAB"]);
+const planBasisEnum = z.enum(["NET_SALES", "COLLECTED", "PROFIT"]);
 
 const planPayload = z.object({
   name: z.string().trim().min(1, "اسم الخطة مطلوب").max(120),
+  basis: planBasisEnum.default("NET_SALES"),
   tierMode: tierModeEnum,
   tiers: z.array(tierInput).min(1, "شريحة واحدة على الأقل").max(12),
+  perInvoiceFixedAmount: moneyStr.default("0.00"),
+  perInvoiceMinNetAmount: moneyStr.default("0.00"),
+  bountyPerWorkOrder: moneyStr.default("0.00"),
+  bountyPerOnlineOrder: moneyStr.default("0.00"),
+  cashierBalancingAllowance: moneyStr.default("0.00"),
+  cashierDisqualificationThreshold: moneyStr.default("5000.00"),
   notes: z.string().trim().max(255).nullish(),
 });
 
@@ -70,14 +79,33 @@ const plansRouter = router({
   create: commissionsWriteProcedure.input(planPayload).mutation(async ({ input, ctx }) => {
     assertCompanyCommissionAuthority(ctx.user);
     const res = await plansSvc.createPlan(
-      { name: input.name, tierMode: input.tierMode, tiers: input.tiers, notes: input.notes ?? null },
+      {
+        name: input.name,
+        basis: input.basis,
+        tierMode: input.tierMode,
+        tiers: input.tiers,
+        perInvoiceFixedAmount: input.perInvoiceFixedAmount,
+        perInvoiceMinNetAmount: input.perInvoiceMinNetAmount,
+        bountyPerWorkOrder: input.bountyPerWorkOrder,
+        bountyPerOnlineOrder: input.bountyPerOnlineOrder,
+        cashierBalancingAllowance: input.cashierBalancingAllowance,
+        cashierDisqualificationThreshold: input.cashierDisqualificationThreshold,
+        notes: input.notes ?? null,
+      },
       actorOf(ctx),
     );
     await logAudit(ctx, {
       action: "commissions.planCreate",
       entityType: "commissionPlan",
       entityId: res.planId,
-      newValue: { name: input.name, tierMode: input.tierMode, tiers: input.tiers },
+      newValue: {
+        name: input.name,
+        basis: input.basis,
+        tierMode: input.tierMode,
+        perInvoiceFixedAmount: input.perInvoiceFixedAmount,
+        perInvoiceMinNetAmount: input.perInvoiceMinNetAmount,
+        tiers: input.tiers,
+      },
     });
     return res;
   }),
@@ -87,14 +115,34 @@ const plansRouter = router({
     .mutation(async ({ input, ctx }) => {
       assertCompanyCommissionAuthority(ctx.user);
       const res = await plansSvc.updatePlan(
-        { planId: input.planId, name: input.name, tierMode: input.tierMode, tiers: input.tiers, notes: input.notes ?? null },
+        {
+          planId: input.planId,
+          name: input.name,
+          basis: input.basis,
+          tierMode: input.tierMode,
+          tiers: input.tiers,
+          perInvoiceFixedAmount: input.perInvoiceFixedAmount,
+          perInvoiceMinNetAmount: input.perInvoiceMinNetAmount,
+          bountyPerWorkOrder: input.bountyPerWorkOrder,
+          bountyPerOnlineOrder: input.bountyPerOnlineOrder,
+          cashierBalancingAllowance: input.cashierBalancingAllowance,
+          cashierDisqualificationThreshold: input.cashierDisqualificationThreshold,
+          notes: input.notes ?? null,
+        },
         actorOf(ctx),
       );
       await logAudit(ctx, {
         action: "commissions.planUpdate",
         entityType: "commissionPlan",
         entityId: input.planId,
-        newValue: { name: input.name, tierMode: input.tierMode, tiers: input.tiers },
+        newValue: {
+          name: input.name,
+          basis: input.basis,
+          tierMode: input.tierMode,
+          perInvoiceFixedAmount: input.perInvoiceFixedAmount,
+          perInvoiceMinNetAmount: input.perInvoiceMinNetAmount,
+          tiers: input.tiers,
+        },
       });
       return res;
     }),
@@ -292,14 +340,55 @@ const runsRouter = router({
     }),
 });
 
+const policiesRouter = router({
+  get: commissionsReadProcedure
+    .input(z.object({ branchId: z.number().int().positive().nullable().optional() }).optional())
+    .query(({ input, ctx }) => {
+      const scoped = commissionReadScope(ctx.user);
+      const targetBranchId = scoped ?? (input?.branchId ?? null);
+      return policiesSvc.getCommissionAttributionPolicy(targetBranchId);
+    }),
+
+  upsert: commissionsWriteProcedure
+    .input(
+      z.object({
+        branchId: z.number().int().positive().nullable().optional(),
+        workOrderTechnicianPct: z.string().trim().regex(/^\d+(\.\d{1,2})?$/, "نسبة غير صالحة"),
+        receptionDraftSplitPct: z.string().trim().regex(/^\d+(\.\d{1,2})?$/, "نسبة غير صالحة"),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      assertCompanyCommissionAuthority(ctx.user);
+      const res = await policiesSvc.upsertCommissionAttributionPolicy(
+        {
+          branchId: input.branchId ?? null,
+          workOrderTechnicianPct: input.workOrderTechnicianPct,
+          receptionDraftSplitPct: input.receptionDraftSplitPct,
+        },
+        actorOf(ctx),
+      );
+      await logAudit(ctx, {
+        action: "commissions.policyUpsert",
+        entityType: "commissionAttributionPolicy",
+        entityId: res.branchId ?? 0,
+        newValue: res,
+      });
+      return res;
+    }),
+});
+
 const performanceRouter = router({
   /**
    * لوحة الإنجاز الحيّة — تقرير قراءة: بوّابة التقارير الموحّدة (manager/accountant/auditor
    * قالبياً + منح صريح) — ⚠ خط أحمر §٦: تبقى requireModuleGate بقائمة الأدوار، لا requireModule عارٍ.
    */
   leaderboard: reportViewerProcedure
-    .input(z.object({ period }))
-    .query(({ input, ctx }) => perfSvc.getLeaderboard(input.period, commissionReadScope(ctx.user))),
+    .input(z.object({ period, branchId: z.number().int().positive().nullable().optional() }))
+    .query(({ input, ctx }) => {
+      const scoped = commissionReadScope(ctx.user);
+      const effectiveBranchId = scoped ?? (input.branchId ?? null);
+      return perfSvc.getLeaderboard(input.period, effectiveBranchId);
+    }),
 
   /** «أدائي» — ذاتي بحت: الهوية من ctx.user.id حصراً، لا يقبل employeeId إطلاقاً. */
   myStatus: protectedProcedure
@@ -318,6 +407,7 @@ const performanceRouter = router({
 
 export const commissionsRouter = router({
   plans: plansRouter,
+  policies: policiesRouter,
   targets: targetsRouter,
   runs: runsRouter,
   performance: performanceRouter,

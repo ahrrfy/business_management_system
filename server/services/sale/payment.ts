@@ -38,6 +38,7 @@ import { chargeRemaining, collectInvoiceChargesInTx } from "../fulfillment/charg
 import { assertNoInTransitConsignment } from "../delivery/guards";
 import { prelockInvoiceCounterCollectionTx } from "../delivery/guards";
 import { registerCounterCollectionTx } from "../delivery/counterCollection";
+import { getInvoiceBadDebtWriteOffTotalTx } from "../commissions/badDebtWriteOff";
 import { loadInvoiceDeliveryFeeHeldTx } from "../delivery/dispatchInvoice";
 import { recordDeliveryFeeHeldInTx } from "../delivery/feeHeld";
 import { retryOnDeadlock } from "../../lib/retryDeadlock";
@@ -731,9 +732,11 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
             }),
           });
         }
+        const badDebtWrittenOff = await getInvoiceBadDebtWriteOffTotalTx(tx, input.invoiceId);
         const goodsRemainingRaw = money(inv.total)
           .minus(money(inv.returnedTotal ?? "0"))
-          .minus(money(inv.paidAmount));
+          .minus(money(inv.paidAmount))
+          .minus(badDebtWrittenOff);
         const goodsRemaining = goodsRemainingRaw.gt(0)
           ? goodsRemainingRaw
           : money(0);

@@ -23,6 +23,7 @@ import {
 } from "../../drizzle/schema";
 import { logAuditTx } from "./auditService";
 import type { SaleLineInput, PaymentMethod } from "./sale/types";
+import { getCommissionAttributionPolicy } from "./commissions/policies";
 import {
   recordInvoiceAttributionsInTx,
   resolveSaleAttribution,
@@ -875,6 +876,16 @@ async function checkoutReceptionCoreInTx(
       ? stripDocPrefix(input.trackingNumber.trim())
       : null;
     const hasBothSaleInvoices = Boolean(input.regularSale && input.printSale);
+    const receptionDraftSplitRatio =
+      input.attribution == null && input.receptionistUserId != null
+        ? round2(
+            money(
+              (await getCommissionAttributionPolicy(input.branchId, tx))
+                .receptionDraftSplitPct,
+            ).div(100),
+          ).toFixed(2)
+        : "0.50";
+
     const buildSale = async (basketOthers: string | null) => {
       if (!input.regularSale) return null;
       const res = await createSaleInTx(
@@ -949,7 +960,7 @@ async function checkoutReceptionCoreInTx(
                   repId: input.receptionistUserId,
                   role: "RECEPTIONIST",
                   mode: "SPLIT",
-                  splitRatio: "0.70",
+                  splitRatio: receptionDraftSplitRatio,
                 }
               : undefined),
           salesRepId: input.salesRepId ?? input.receptionistUserId,
@@ -1024,7 +1035,7 @@ async function checkoutReceptionCoreInTx(
                 repId: input.receptionistUserId,
                 role: "RECEPTIONIST" as const,
                 mode: "SPLIT" as const,
-                splitRatio: "0.70",
+                splitRatio: receptionDraftSplitRatio,
               }
             : undefined);
         const attributionPlan = resolveSaleAttribution({

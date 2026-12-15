@@ -68,8 +68,8 @@ describe("طلبات اعتماد تشغيلات العمولات", () => {
     expect(payrollReadiness).toContain("loadEligible(runner, period)");
     expect(payrollReadiness).toContain('run?.status === "approved"');
     expect(payrollReadiness).toContain('.for("update")');
-    expect(payrollLifecycle).toContain("assertCommissionArtifactReadyForPayrollTx(tx, run.period)");
-    expect(payrollSettlement).toContain("assertCommissionArtifactReadyForPayrollTx(tx, run.period)");
+    expect(payrollLifecycle).toContain("assertCommissionArtifactReadyForPayrollTx(tx, run.period");
+    expect(payrollSettlement).toContain("assertCommissionArtifactReadyForPayrollTx(tx, run.period");
     expect(monthCloseReadiness).toContain("getCommissionPayrollReadiness(db, input.month)");
     expect(monthCloseReadiness).toContain("commissionArtifactReadiness.ready");
     expect(monthCloseReadiness).toContain("موظف ذي خطة فعالة؛ احتسبها واعتمدها قبل إقفال الشركة");

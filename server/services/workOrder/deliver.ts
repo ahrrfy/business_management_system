@@ -45,9 +45,10 @@ import {
   repairWorkOrderBaseUnitSnapshotInTx,
 } from "./materializeInvoiceItems";
 import {
+  buildWorkOrderAttributionPlan,
   recordInvoiceAttributionsInTx,
-  resolveSaleAttribution,
 } from "../commissions/attribution";
+import { getCommissionAttributionPolicy } from "../commissions/policies";
 import { publishRealtimeEvent } from "../../realtime";
 import {
   REALTIME_EVENT_TYPES,
@@ -1154,10 +1155,12 @@ export async function deliverWorkOrderInTx(
         .where(eq(fulfillmentCharges.id, ch.id));
     }
     if (sellerUserId > 0 && salespersonNameSnapshot != null) {
-      const attributionPlan = resolveSaleAttribution({
+      const attrPolicy = await getCommissionAttributionPolicy(Number(wo.branchId), tx);
+      const attributionPlan = buildWorkOrderAttributionPlan({
         branchId: Number(wo.branchId),
-        cashierUserId: sellerUserId,
-        salesRepId: sellerUserId,
+        receptionistUserId: sellerUserId,
+        technicianUserId: wo.assignedTo != null ? Number(wo.assignedTo) : null,
+        workOrderTechnicianPct: attrPolicy.workOrderTechnicianPct,
         baseAmount: salePrice,
       });
       await recordInvoiceAttributionsInTx(tx, {

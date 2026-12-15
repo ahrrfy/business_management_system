@@ -277,6 +277,8 @@ const EXTRA_MIGRATIONS = [
   // تحديث قيد chk_fcp_receipt للسماح بصفوف REFUND غير النقدية (عكس عهدة المندوب أو إيداع رصيد المتجر).
   "drizzle/migrations/0445_fcp_refund_non_receipt.sql",
   "drizzle/migrations/0446_workorder_reopen_status_enum.sql",
+  // منظومة العمولات والأهداف (0447): دور TECHNICIAN في invoiceAttributions + حقول عمولة الفاتورة والحوافز + جدول commissionAttributionPolicies.
+  "drizzle/migrations/0447_commissions_full_lifecycle_and_policies.sql",
   // A3 + A7 (PR #6 / 0449): ربط كوبون العودة بالفاتورة المصدر + إضافة VOID لحالة شهادة الزكاة.
   "drizzle/migrations/0449_coupons_issued_by_invoice.sql",
 ];

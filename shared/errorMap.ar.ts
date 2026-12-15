@@ -521,6 +521,7 @@ export const UNIQUE_AR: Record<string, UniqueInfo> = {
   uq_commission_run_approval_request_key: { msg: "طلب اعتماد تشغيلة العمولات مسجل مسبقاً." },
   uq_commission_run_approval_pending: { msg: "يوجد طلب اعتماد معلّق لهذه التشغيلة والنطاق." },
   uq_commission_run_approval_decision: { msg: "قرار اعتماد تشغيلة العمولات مسجل مسبقاً." },
+  uq_comm_attr_policy_scope: { msg: "توجد سياسة إسناد عمولات مسجّلة مسبقاً لهذا النطاق (الفرع أو السياسة العامة) — حدّث السياسة القائمة بدلاً من إنشاء نسخة مكرّرة." },
   uq_sales_lead_number: { msg: "رقم العميل المحتمل مستخدم مسبقاً." },
   uq_sales_lead_create_key: { msg: "طلب إنشاء العميل المحتمل مسجل مسبقاً — افتح السجل القائم." },
   uq_sales_lead_event_key: { msg: "حدث العميل المحتمل مسجل مسبقاً." },

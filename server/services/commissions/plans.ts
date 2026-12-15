@@ -18,6 +18,7 @@
  * تُشير إليها بـFK — الحذف الفيزيائي محظور بنيوياً.
  * ========================================================================== */
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import Decimal from "decimal.js";
 import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
 import { fullEmployeeName } from "@shared/hr";
@@ -39,6 +40,7 @@ import { assertCommissionPeriodMutableTx, assertPeriod, prevPeriod } from "./per
 import { assertCompanyCommissionAuthority } from "./scope";
 
 export type TierMode = "TARGET_PCT" | "AMOUNT_SLAB";
+export type PlanBasis = "NET_SALES" | "COLLECTED" | "PROFIT";
 
 export interface PlanTierInput {
   /** العتبة الدنيا للشريحة: نسبة إنجاز ٪ (TARGET_PCT) أو مبلغ دينار (AMOUNT_SLAB). */
@@ -51,8 +53,15 @@ export interface PlanTierInput {
 
 export interface CreatePlanInput {
   name: string;
+  basis?: PlanBasis;
   tierMode: TierMode;
   tiers: PlanTierInput[];
+  perInvoiceFixedAmount?: string;
+  perInvoiceMinNetAmount?: string;
+  bountyPerWorkOrder?: string;
+  bountyPerOnlineOrder?: string;
+  cashierBalancingAllowance?: string;
+  cashierDisqualificationThreshold?: string;
   notes?: string | null;
 }
 
@@ -73,8 +82,66 @@ function assertPlanName(name: string): string {
   return n;
 }
 
+function validateNonNegMoney(raw: string | undefined, label: string, fallback = "0"): Decimal {
+  const val = money(raw ?? fallback);
+  if (val.lt(0) || val.gt(MAX_IQD)) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: `قيمة «${label}» خارج الحدود المسموحة`,
+        why: `القيمة المُدخلة (${val.toFixed(2)}) يجب أن تكون موجبة أو صفراً ولا تتجاوز الحد الأقصى للعملة.`,
+        doThis: "أدخل مبلغاً صحيحاً موجباً أو اتركه صفراً ثم أعد حفظ الخطة.",
+      }),
+    });
+  }
+  return val;
+}
+
+function validatePlanExtras(input: CreatePlanInput) {
+  const basis: PlanBasis = input.basis ?? "NET_SALES";
+  if (basis !== "NET_SALES" && basis !== "COLLECTED" && basis !== "PROFIT") {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "أساس احتساب خطة العمولات غير صالح",
+        why: `الأساس «${String(basis)}» غير مدعوم في محرك العمولات.`,
+        doThis: "اختر أحد الأسس المعتمدة (صافي المبيعات، التحصيل الفعلي، أو صافي الربح) ثم أعد الحفظ.",
+      }),
+    });
+  }
+  const perInvoiceFixedAmount = validateNonNegMoney(input.perInvoiceFixedAmount, "عمولة الفاتورة الواحدة المقطوعة");
+  const perInvoiceMinNetAmount = validateNonNegMoney(input.perInvoiceMinNetAmount, "الحد الأدنى لصافي الفاتورة");
+  const bountyPerWorkOrder = validateNonNegMoney(input.bountyPerWorkOrder, "حافز أمر الشغل");
+  const bountyPerOnlineOrder = validateNonNegMoney(input.bountyPerOnlineOrder, "حافز طلب المتجر");
+  const cashierBalancingAllowance = validateNonNegMoney(input.cashierBalancingAllowance, "حافز مطابقة درج الكاشير");
+  const cashierDisqualificationThreshold = validateNonNegMoney(
+    input.cashierDisqualificationThreshold,
+    "سقف التسامح للعجز النقدي",
+    "5000",
+  );
+  const hasNonTierIncentive =
+    perInvoiceFixedAmount.gt(0) ||
+    bountyPerWorkOrder.gt(0) ||
+    bountyPerOnlineOrder.gt(0) ||
+    cashierBalancingAllowance.gt(0);
+  return {
+    basis,
+    perInvoiceFixedAmount,
+    perInvoiceMinNetAmount,
+    bountyPerWorkOrder,
+    bountyPerOnlineOrder,
+    cashierBalancingAllowance,
+    cashierDisqualificationThreshold,
+    hasNonTierIncentive,
+  };
+}
+
 /** تحقّق شرائح الخطة: تصاعد صارم للعتبات + رتابة النِّسَب والمكافآت + الحدود العقلانية. */
-function validateTiers(tierMode: TierMode, tiers: PlanTierInput[]): { threshold: Decimal; ratePct: Decimal; fixedBonus: Decimal }[] {
+function validateTiers(
+  tierMode: TierMode,
+  tiers: PlanTierInput[],
+  hasNonTierIncentive = false,
+): { threshold: Decimal; ratePct: Decimal; fixedBonus: Decimal }[] {
   if (!Array.isArray(tiers) || tiers.length === 0) {
     throw new TRPCError({ code: "BAD_REQUEST", message: "الخطة تحتاج شريحة واحدة على الأقل." });
   }
@@ -96,8 +163,8 @@ function validateTiers(tierMode: TierMode, tiers: PlanTierInput[]): { threshold:
     if (fixedBonus.lt(0) || fixedBonus.gt(MAX_IQD)) {
       throw new TRPCError({ code: "BAD_REQUEST", message: `مكافأة الشريحة ${i + 1} خارج الحدود.` });
     }
-    if (ratePct.isZero() && fixedBonus.isZero() && tiers.length === 1) {
-      throw new TRPCError({ code: "BAD_REQUEST", message: "خطة بشريحة واحدة صفرية النسبة والمكافأة بلا معنى." });
+    if (ratePct.isZero() && fixedBonus.isZero() && tiers.length === 1 && !hasNonTierIncentive) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "خطة بشريحة واحدة صفرية النسبة والمكافأة بلا عمولة فاتورة أو حافز لا معنى لها." });
     }
     return { threshold, ratePct, fixedBonus };
   });
@@ -135,8 +202,14 @@ export interface PlanTierRow {
 export interface PlanListRow {
   id: number;
   name: string;
-  basis: "NET_SALES" | "COLLECTED" | "PROFIT";
+  basis: PlanBasis;
   tierMode: TierMode;
+  perInvoiceFixedAmount: string;
+  perInvoiceMinNetAmount: string;
+  bountyPerWorkOrder: string;
+  bountyPerOnlineOrder: string;
+  cashierBalancingAllowance: string;
+  cashierDisqualificationThreshold: string;
   isActive: boolean;
   notes: string | null;
   createdAt: string;
@@ -176,6 +249,12 @@ export async function listPlans(scopedBranchId: number | null = null): Promise<P
     name: p.name,
     basis: p.basis,
     tierMode: p.tierMode,
+    perInvoiceFixedAmount: toDbMoney(p.perInvoiceFixedAmount ?? "0"),
+    perInvoiceMinNetAmount: toDbMoney(p.perInvoiceMinNetAmount ?? "0"),
+    bountyPerWorkOrder: toDbMoney(p.bountyPerWorkOrder ?? "0"),
+    bountyPerOnlineOrder: toDbMoney(p.bountyPerOnlineOrder ?? "0"),
+    cashierBalancingAllowance: toDbMoney(p.cashierBalancingAllowance ?? "0"),
+    cashierDisqualificationThreshold: toDbMoney(p.cashierDisqualificationThreshold ?? "5000"),
     isActive: p.isActive,
     notes: p.notes ?? null,
     createdAt: p.createdAt.toISOString(),
@@ -188,7 +267,8 @@ export async function listPlans(scopedBranchId: number | null = null): Promise<P
 
 export async function createPlan(input: CreatePlanInput, actor: Actor): Promise<{ planId: number }> {
   const name = assertPlanName(input.name);
-  const tiers = validateTiers(input.tierMode, input.tiers);
+  const extras = validatePlanExtras(input);
+  const tiers = validateTiers(input.tierMode, input.tiers, extras.hasNonTierIncentive);
   const notes = input.notes?.trim() || null;
   if (notes && notes.length > 255) {
     throw new TRPCError({ code: "BAD_REQUEST", message: "الملاحظات أطول من ٢٥٥ حرفاً." });
@@ -202,8 +282,14 @@ export async function createPlan(input: CreatePlanInput, actor: Actor): Promise<
     });
     const res = await tx.insert(commissionPlans).values({
       name,
-      basis: "NET_SALES",
+      basis: extras.basis,
       tierMode: input.tierMode,
+      perInvoiceFixedAmount: toDbMoney(extras.perInvoiceFixedAmount),
+      perInvoiceMinNetAmount: toDbMoney(extras.perInvoiceMinNetAmount),
+      bountyPerWorkOrder: toDbMoney(extras.bountyPerWorkOrder),
+      bountyPerOnlineOrder: toDbMoney(extras.bountyPerOnlineOrder),
+      cashierBalancingAllowance: toDbMoney(extras.cashierBalancingAllowance),
+      cashierDisqualificationThreshold: toDbMoney(extras.cashierDisqualificationThreshold),
       isActive: true,
       notes,
       createdBy: actor.userId,
@@ -226,7 +312,8 @@ export async function createPlan(input: CreatePlanInput, actor: Actor): Promise<
 
 export async function updatePlan(input: UpdatePlanInput, actor: Actor): Promise<{ planId: number }> {
   const name = assertPlanName(input.name);
-  const tiers = validateTiers(input.tierMode, input.tiers);
+  const extras = validatePlanExtras(input);
+  const tiers = validateTiers(input.tierMode, input.tiers, extras.hasNonTierIncentive);
   const notes = input.notes?.trim() || null;
   if (notes && notes.length > 255) {
     throw new TRPCError({ code: "BAD_REQUEST", message: "الملاحظات أطول من ٢٥٥ حرفاً." });
@@ -257,7 +344,18 @@ export async function updatePlan(input: UpdatePlanInput, actor: Actor): Promise<
     }
     await tx
       .update(commissionPlans)
-      .set({ name, tierMode: input.tierMode, notes })
+      .set({
+        name,
+        basis: extras.basis,
+        tierMode: input.tierMode,
+        perInvoiceFixedAmount: toDbMoney(extras.perInvoiceFixedAmount),
+        perInvoiceMinNetAmount: toDbMoney(extras.perInvoiceMinNetAmount),
+        bountyPerWorkOrder: toDbMoney(extras.bountyPerWorkOrder),
+        bountyPerOnlineOrder: toDbMoney(extras.bountyPerOnlineOrder),
+        cashierBalancingAllowance: toDbMoney(extras.cashierBalancingAllowance),
+        cashierDisqualificationThreshold: toDbMoney(extras.cashierDisqualificationThreshold),
+        notes,
+      })
       .where(eq(commissionPlans.id, input.planId));
     return { planId: input.planId };
   });

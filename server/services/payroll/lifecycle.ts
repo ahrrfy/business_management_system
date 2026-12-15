@@ -31,7 +31,10 @@ import {
 } from "./readinessChecks";
 import { assertPayrollActiveOwnerChecker } from "./settlement";
 import { decodeTerminationWageCoverage } from "./terminationCoverage";
-import { assertCommissionArtifactReadyForPayrollTx } from "../commissions/payrollReadiness";
+import {
+  assertCommissionArtifactReadyForPayrollTx,
+  OWNER_DEFERRED_COMMISSIONS_MARKER,
+} from "../commissions/payrollReadiness";
 import { assertPenaltyCapAtApprovalTx, assertRunPenaltyAllocationsTx, assertZeroNetEvidenceIfPaymentExistsTx, assertZeroNetPenaltySettlementTx, findLaterActivePenaltyAllocationTx, readPenaltySourcesTx, refreshPenaltyStatesTx } from "./penaltyAllocations";
 import { syncAllAdvancesForDraftRunTx } from "./syncAdvances";
 import {
@@ -94,6 +97,7 @@ export async function approveRun(
   options?: {
     confirmedZeroAttendanceEmployeeIds?: number[];
     carryOverUncoveredAdvances?: CarryOverUncoveredAdvanceInput[];
+    allowUnapprovedCommissionsForOwner?: boolean;
   },
 ) {
   if (options?.carryOverUncoveredAdvances && options.carryOverUncoveredAdvances.length > 0) {
@@ -171,7 +175,14 @@ export async function approveRun(
     if (Number(run.employeeCount) === 0) {
       throw new TRPCError({ code: "BAD_REQUEST", message: "لا يمكن اعتماد مسيّر فارغ" });
     }
-    await assertCommissionArtifactReadyForPayrollTx(tx, run.period);
+    const commissionReadiness = await assertCommissionArtifactReadyForPayrollTx(tx, run.period, {
+      allowUnapprovedCommissionsForOwner:
+        Boolean(actor.isOwner) && Boolean(options?.allowUnapprovedCommissionsForOwner),
+    });
+    const deferredCommissionsByOwner =
+      commissionReadiness?.ready === false &&
+      Boolean(actor.isOwner) &&
+      Boolean(options?.allowUnapprovedCommissionsForOwner);
     if (run.status === "approved") {
       await verifyApprovalSnapshotIfPresentTx(tx, run);
       await assertRunPenaltyAllocationsTx(tx, id);
@@ -791,6 +802,16 @@ export async function approveRun(
       approvedAt: new Date(),
       carryOverUncoveredAdvances: options?.carryOverUncoveredAdvances,
     });
+    if (deferredCommissionsByOwner) {
+      const existingNotes = String(runToApprove.notes ?? "").trim();
+      const nextNotes = existingNotes.includes(OWNER_DEFERRED_COMMISSIONS_MARKER)
+        ? existingNotes
+        : `${existingNotes ? `${existingNotes} | ` : ""}${OWNER_DEFERRED_COMMISSIONS_MARKER}`.slice(0, 500);
+      await tx
+        .update(payrollRuns)
+        .set({ notes: nextNotes })
+        .where(eq(payrollRuns.id, id));
+    }
     return false;
   });
   const run = await getRun(id);

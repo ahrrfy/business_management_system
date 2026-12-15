@@ -53,7 +53,10 @@ import type {
   PayrollPaymentMethod,
   PayrollReturnInput,
 } from "./types";
-import { assertCommissionArtifactReadyForPayrollTx } from "../commissions/payrollReadiness";
+import {
+  assertCommissionArtifactReadyForPayrollTx,
+  OWNER_DEFERRED_COMMISSIONS_MARKER,
+} from "../commissions/payrollReadiness";
 import {
   assertNoLegacyUnclassifiedAdvanceTx,
   assertPayrollEmployeeMembershipStable,
@@ -848,7 +851,12 @@ export async function payRun(
       });
     }
     if (run.status === "approved") {
-      await assertCommissionArtifactReadyForPayrollTx(tx, run.period);
+      const deferredByOwner = String(run.notes ?? "").includes(
+        OWNER_DEFERRED_COMMISSIONS_MARKER,
+      );
+      await assertCommissionArtifactReadyForPayrollTx(tx, run.period, {
+        allowUnapprovedCommissionsForOwner: deferredByOwner,
+      });
     }
     if (
       run.createdBy !== preview.createdBy ||

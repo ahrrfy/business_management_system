@@ -29,6 +29,7 @@ import { prelockDraftPayrollRunsForEmployeeTx } from "../payroll/recomputeDraftI
 import { lockFinancialPostingGate } from "../reports/monthCloseGate";
 import { materializeCommissionClawbacksTx } from "./clawbackPosting";
 import { assertDigitalCommissionPayoutReady } from "./digitalReconciliation";
+import { OWNER_DEFERRED_COMMISSIONS_MARKER } from "./payrollReadiness";
 import { assertPeriodOpen } from "../periodLockService";
 import { requireDb, withTx, type Actor } from "../tx";
 
@@ -209,7 +210,7 @@ export async function approveRunInTx(
   // Global lock order shared with payroll approval: payroll(period) → commission.
   // The unique payroll period index also gap-locks a missing run.
   const [payroll] = await tx
-    .select({ id: payrollRuns.id, status: payrollRuns.status })
+    .select({ id: payrollRuns.id, status: payrollRuns.status, notes: payrollRuns.notes })
     .from(payrollRuns)
     .where(eq(payrollRuns.period, preview.period))
     .for("update")
@@ -248,7 +249,10 @@ export async function approveRunInTx(
       });
     }
   }
-  if (payroll && payroll.status !== "draft") {
+  const payrollDeferredCommissions =
+    payroll != null &&
+    String(payroll.notes ?? "").includes(OWNER_DEFERRED_COMMISSIONS_MARKER);
+  if (payroll && payroll.status !== "draft" && !payrollDeferredCommissions) {
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
       message: `مسيّر رواتب ${run.period} ${payroll.status === "paid" ? "مدفوع" : "معتمد"} فعلاً — فات قطار الالتقاط. أعد المسيّر إلى مسودة أولاً ثم أعد توليده بعد اعتماد العمولات.`,

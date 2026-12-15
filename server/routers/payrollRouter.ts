@@ -403,6 +403,7 @@ export const payrollRouter = router({
         employeeId: z.number().int().positive(),
         statementNote: z.string().trim().min(10).max(255),
       })).max(500).optional(),
+      allowUnapprovedCommissions: z.boolean().optional(),
     }))
     .mutation(async ({ input, ctx }) => {
       const run = await svc.approveRun(
@@ -416,6 +417,8 @@ export const payrollRouter = router({
         {
           confirmedZeroAttendanceEmployeeIds: input.confirmedZeroAttendanceEmployeeIds,
           carryOverUncoveredAdvances: input.carryOverUncoveredAdvances,
+          allowUnapprovedCommissionsForOwner:
+            Boolean(ctx.user.isOwner) && Boolean(input.allowUnapprovedCommissions),
         },
       );
       if (!run.replayed) await logAudit(ctx, { action: "payroll.approve", entityType: "payrollRun", entityId: input.id, newValue: { period: run?.period, approvedBy: ctx.user.id } });

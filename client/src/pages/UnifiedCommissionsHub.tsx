@@ -47,6 +47,7 @@ import { thisMonth } from "@/components/form/MonthPicker";
 import CommissionRuns from "@/pages/CommissionRuns";
 import CommissionTargets from "@/pages/CommissionTargets";
 import CommissionPlans from "@/pages/CommissionPlans";
+import { AttributionPolicyPanel } from "@/components/commissions/AttributionPolicyPanel";
 
 export type HubSubView = "runs" | "targets" | "plans" | "attribution";
 
@@ -132,12 +133,6 @@ export default function UnifiedCommissionsHub() {
   const assignmentBoardQ = trpc.commissions.plans.assignmentBoard.useQuery();
   const assignmentRows = assignmentBoardQ.data ?? [];
 
-  const employeesQ = trpc.employees.list.useQuery({
-    status: "active",
-    limit: 200,
-  });
-  const employees = employeesQ.data?.rows ?? [];
-
   // حساب مؤشرات الأداء التنفيذية الحية (Executive KPI Cockpit)
   const kpiData = useMemo(() => {
     const totalBaseSales = run
@@ -207,7 +202,7 @@ export default function UnifiedCommissionsHub() {
       utils.commissions.targets.grid.invalidate(),
       utils.commissions.plans.list.invalidate(),
       utils.commissions.plans.assignmentBoard.invalidate(),
-      utils.employees.list.invalidate(),
+      utils.commissions.policies.get.invalidate(),
     ]);
   };
 
@@ -216,7 +211,6 @@ export default function UnifiedCommissionsHub() {
     const targetByEmpId = new Map(
       targetRows.map((t) => [Number(t.employeeId), t]),
     );
-    const empById = new Map(employees.map((emp) => [Number(emp.id), emp]));
 
     const sourceRows =
       assignmentRows.length > 0
@@ -231,7 +225,6 @@ export default function UnifiedCommissionsHub() {
           }));
 
     return sourceRows.map((row) => {
-      const emp = empById.get(Number(row.employeeId));
       const targetRow = targetByEmpId.get(Number(row.employeeId));
       const assignedPlan = row.assignment
         ? planById.get(Number(row.assignment.planId))
@@ -250,15 +243,15 @@ export default function UnifiedCommissionsHub() {
 
       return {
         id: Number(row.employeeId),
-        fullName: row.employeeName || emp?.fullName || `موظف #${row.employeeId}`,
-        jobTitle: row.position || emp?.position || "غير محدد",
-        branchName: row.branchName || emp?.branchName || "غير مسند لفرع",
-        roleType: row.position || emp?.department || "غير محدد",
+        fullName: row.employeeName || `موظف #${row.employeeId}`,
+        jobTitle: row.position || "غير محدد",
+        branchName: row.branchName || "غير مسند لفرع",
+        roleType: row.position || "غير محدد",
         defaultSharePct: planSummary,
         status: employmentStatusLabel(row.employmentStatus),
       };
     });
-  }, [assignmentRows, targetRows, plans, employees]);
+  }, [assignmentRows, targetRows, plans]);
 
   const staffRosterColumns: ColumnDef<StaffRosterRow, unknown>[] = useMemo(
     () => [
@@ -596,6 +589,16 @@ export default function UnifiedCommissionsHub() {
       <div
         className={activeView === "attribution" ? "block space-y-3" : "hidden"}
       >
+        <AttributionPolicyPanel
+          canManage={
+            me.data?.role === "admin" ||
+            me.data?.isOwner === true ||
+            (me.data?.role === "accountant" && me.data?.branchId == null)
+          }
+          hasWorkOrderBountyPlan={plans.some(
+            (p) => p.isActive && Number(p.bountyPerWorkOrder ?? 0) > 0,
+          )}
+        />
         {/* جدول كادر صالة العرض والأدوار البيعية المسندة + ملخص قابل للطي لهندسة الإسناد */}
         <Card>
           <CardHeader className="py-2.5 px-3.5 space-y-2">
