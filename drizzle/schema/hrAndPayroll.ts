@@ -789,6 +789,30 @@ export const commissionPlans = mysqlTable(
     tierMode: mysqlEnum("commissionTierMode", ["TARGET_PCT", "AMOUNT_SLAB"])
       .default("TARGET_PCT")
       .notNull(),
+    /** مبلغ مقطوع لكل فاتورة مؤهّلة (بديل أو مكمّل للنسبة المئوية — قرار المالك). */
+    perInvoiceFixedAmount: decimal("perInvoiceFixedAmount", { precision: 15, scale: 2 })
+      .default("0.00")
+      .notNull(),
+    /** الحد الأدنى لصافي الفاتورة المؤهّلة لاستحقاق المبلغ المقطوع لكل فاتورة. */
+    perInvoiceMinNetAmount: decimal("perInvoiceMinNetAmount", { precision: 15, scale: 2 })
+      .default("0.00")
+      .notNull(),
+    /** مكافأة مقطوعة لكل أمر شغل منجز/مفوتر. */
+    bountyPerWorkOrder: decimal("bountyPerWorkOrder", { precision: 15, scale: 2 })
+      .default("0.00")
+      .notNull(),
+    /** مكافأة مقطوعة لكل طلب متجر إلكتروني مجهّز. */
+    bountyPerOnlineOrder: decimal("bountyPerOnlineOrder", { precision: 15, scale: 2 })
+      .default("0.00")
+      .notNull(),
+    /** حافز انضباط الكاشير الشهري عند بقاء العجز تحت العتبة. */
+    cashierBalancingAllowance: decimal("cashierBalancingAllowance", { precision: 15, scale: 2 })
+      .default("0.00")
+      .notNull(),
+    /** عتبة العجز التراكمي الشهري التي تُسقط حافز انضباط الكاشير. */
+    cashierDisqualificationThreshold: decimal("cashierDisqualificationThreshold", { precision: 15, scale: 2 })
+      .default("0.00")
+      .notNull(),
     isActive: boolean("isActive").default(true).notNull(),
     notes: varchar("notes", { length: 255 }),
     createdBy: int("createdBy").references(() => users.id),
@@ -803,6 +827,35 @@ export const commissionPlans = mysqlTable(
 export type CommissionPlan = typeof commissionPlans.$inferSelect;
 
 export type InsertCommissionPlan = typeof commissionPlans.$inferInsert;
+
+/**
+ * سياسات توزيع نسب الإسناد بين الأدوار (فرع محدد أو السياسة العامة scopeKey = 0).
+ */
+export const commissionAttributionPolicies = mysqlTable(
+  "commissionAttributionPolicies",
+  {
+    id: bigint("id", { mode: "number" }).autoincrement().primaryKey(),
+    branchId: bigint("branchId", { mode: "number" }).references(() => branches.id),
+    scopeKey: bigint("scopeKey", { mode: "number" })
+      .generatedAlwaysAs(sql`(COALESCE(\`branchId\`, 0))`, { mode: "stored" })
+      .notNull(),
+    workOrderTechnicianPct: decimal("workOrderTechnicianPct", { precision: 5, scale: 2 })
+      .default("0.00")
+      .notNull(),
+    receptionDraftSplitPct: decimal("receptionDraftSplitPct", { precision: 5, scale: 2 })
+      .default("50.00")
+      .notNull(),
+    updatedBy: int("updatedBy").references(() => users.id),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+    updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  },
+  (t) => ({
+    scopeUq: unique("uq_comm_attr_policy_scope").on(t.scopeKey),
+    branchIdx: index("idx_comm_attr_policy_branch").on(t.branchId),
+  }),
+);
+
+export type CommissionAttributionPolicy = typeof commissionAttributionPolicies.$inferSelect;
 
 /**
  * شرائح الخطة (تصاعدية بالعتبة): بلوغ العتبة يمنح ratePct على **كامل** الأساس الفعلي + مكافأة

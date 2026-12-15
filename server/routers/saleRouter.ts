@@ -126,6 +126,7 @@ import {
   invoiceListProcedure,
   invoiceViewProcedure,
   invoiceViewScopeForUser,
+  ownerProcedure,
   returnsProcedure,
   router,
   salesCashierProcedure,
@@ -134,6 +135,7 @@ import {
   salesReadProcedure,
   type InvoiceScope,
 } from "../trpc";
+import { writeOffInvoiceBadDebt } from "../services/commissions/badDebtWriteOff";
 import { invoiceBarcodeSet } from "../services/barcodeService";
 import {
   nonNegMoneyString,
@@ -4027,5 +4029,43 @@ export const saleRouter = router({
           decision: error.decision,
         };
       }
+    }),
+
+  /** شطب دين معدوم محكوم لفاتورة آجلة (المالك فقط) — يقيد Dr LOSSES / Cr AR ويرتبط باسترداد عمولات NET_SALES/PROFIT. */
+  writeOffBadDebt: ownerProcedure
+    .input(
+      z.object({
+        invoiceId: z.number().int().positive(),
+        amount: positiveMoneyString.optional(),
+        reason: z.string().trim().min(5, "السبب مطلوب (٥ أحرف على الأقل)").max(240),
+        clientRequestId: z.string().trim().min(8).max(120).optional(),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const res = await writeOffInvoiceBadDebt(
+        {
+          invoiceId: input.invoiceId,
+          amount: input.amount,
+          reason: input.reason,
+          clientRequestId: input.clientRequestId ?? randomUUID(),
+        },
+        {
+          userId: ctx.user.id,
+          branchId: ctx.user.branchId ?? 0,
+          role: ctx.user.role,
+          isOwner: Boolean(ctx.user.isOwner),
+        },
+      );
+      await logAudit(ctx, {
+        action: "sale.writeOffBadDebt",
+        entityType: "invoice",
+        entityId: input.invoiceId,
+        newValue: {
+          amount: res.writtenOffAmount,
+          reason: input.reason,
+          replayed: res.replayed,
+        },
+      });
+      return res;
     }),
 });

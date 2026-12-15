@@ -94,6 +94,7 @@ export async function approveRun(
   options?: {
     confirmedZeroAttendanceEmployeeIds?: number[];
     carryOverUncoveredAdvances?: CarryOverUncoveredAdvanceInput[];
+    allowUnapprovedCommissionsForOwner?: boolean;
   },
 ) {
   if (options?.carryOverUncoveredAdvances && options.carryOverUncoveredAdvances.length > 0) {
@@ -171,7 +172,10 @@ export async function approveRun(
     if (Number(run.employeeCount) === 0) {
       throw new TRPCError({ code: "BAD_REQUEST", message: "لا يمكن اعتماد مسيّر فارغ" });
     }
-    await assertCommissionArtifactReadyForPayrollTx(tx, run.period);
+    await assertCommissionArtifactReadyForPayrollTx(tx, run.period, {
+      allowUnapprovedCommissionsForOwner:
+        Boolean(actor.isOwner) && Boolean(options?.allowUnapprovedCommissionsForOwner),
+    });
     if (run.status === "approved") {
       await verifyApprovalSnapshotIfPresentTx(tx, run);
       await assertRunPenaltyAllocationsTx(tx, id);

@@ -276,6 +276,8 @@ const EXTRA_MIGRATIONS = [
   "drizzle/migrations/0444_invoice_extra_charges_cod.sql",
   // تحديث قيد chk_fcp_receipt للسماح بصفوف REFUND غير النقدية (عكس عهدة المندوب أو إيداع رصيد المتجر).
   "drizzle/migrations/0445_fcp_refund_non_receipt.sql",
+  // منظومة العمولات والأهداف (0447): دور TECHNICIAN في invoiceAttributions + حقول عمولة الفاتورة والحوافز + جدول commissionAttributionPolicies.
+  "drizzle/migrations/0447_commissions_full_lifecycle_and_policies.sql",
 ];
 
 // Production deploys may need one narrowly-scoped, idempotent repair without

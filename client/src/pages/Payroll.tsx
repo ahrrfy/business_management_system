@@ -930,7 +930,7 @@ export default function Payroll() {
       {commissionBlock && (
         <Card className={commissionBlock.selfBlocked ? "border-[var(--sem-neg)]/40 bg-[var(--sem-neg-bg)]" : "border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)]"}>
           <CardContent className="p-3">
-            <div className="flex items-start gap-2">
+            <div className="flex flex-wrap items-start gap-2">
               <ShieldCheck
                 aria-hidden
                 className={`size-4 mt-0.5 shrink-0 ${commissionBlock.selfBlocked ? "text-[var(--sem-neg)]" : "text-[var(--sem-warn)]"}`}
@@ -941,15 +941,36 @@ export default function Payroll() {
                 </span>{" "}
                 — {commissionBlock.body}
               </div>
-              <Link
-                href="/hr?tab=commission-runs"
-                className="shrink-0 whitespace-nowrap text-xs font-medium text-primary hover:underline"
-              >
-                فتح تشغيلات العمولة
-              </Link>
+              <div className="flex items-center gap-2 shrink-0">
+                {isOwner && isDraft && run && !commissionReadiness?.digitalPayoutHold && !commissionUncaptured && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-7 text-xs"
+                    disabled={busy}
+                    onClick={async () => {
+                      if (!(await confirm({ variant: "warning", title: "اعتماد الرواتب الأساسية دون انتظار العمولات", description: `سيُعتمد مسيّر رواتب ${run.period} بصرف الرواتب الأساسية الآن دون حظر؛ وتُعالج العمولات عند اعتمادها لاحقاً.`, confirmText: "اعتماد الرواتب الآن" }))) return;
+                      approve.mutate({ id: Number(run.id), allowUnapprovedCommissions: true });
+                    }}
+                  >
+                    اعتماد الرواتب دون انتظار العمولات
+                  </Button>
+                )}
+                <Link
+                  href="/hr?tab=commission-runs"
+                  className="shrink-0 whitespace-nowrap text-xs font-medium text-primary hover:underline"
+                >
+                  فتح تشغيلات العمولة
+                </Link>
+              </div>
             </div>
           </CardContent>
         </Card>
+      )}
+      {!commissionBlock && run && isDraft && (commissionReadiness?.terminatedOnlyCount ?? 0) > 0 && (
+        <div className="rounded-md border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+          ملاحظة عمولات: يوجد {commissionReadiness?.terminatedOnlyCount} موظف مفصول لديه سجل عمولة/استرداد عكسي للشهر {run.period} — لا يحظر ذلك اعتماد أو صرف رواتب بقية الموظفين.
+        </div>
       )}
 
       {/* لوحة الانتباه — أيامٌ بلا انصراف: ساعاتٌ غير محتسَبة في بنودٍ قائمة (لا استبعاد) */}

@@ -24,6 +24,8 @@ export interface CourierCommissionRuleInput {
   minGuarantee?: string | number | null;
   maxCap?: string | number | null;
   isActive: boolean;
+  effectiveFrom?: Date | string | null;
+  effectiveTo?: Date | string | null;
 }
 
 export interface CommissionContext {
@@ -31,6 +33,10 @@ export interface CommissionContext {
   deliveryFee?: number | null;
   /** إجماليّ الطلب المحصَّل (invoice.total) — لـPERCENT_OF_ORDER. */
   orderTotal?: number | null;
+  /** فرع الإرسالية (اختياري؛ يُطابق القواعد الخاصّة بالفرع ثم القواعد العامّة branchId = null). */
+  branchId?: number | null;
+  /** تاريخ التسليم/الإرسالية لمطابقة نافذة السريان (effectiveFrom <= date <= effectiveTo). */
+  deliveryDate?: Date | string | null;
 }
 
 export interface CommissionQuote {
@@ -59,13 +65,39 @@ const round2Num = (d: Decimal): number => d.toDecimalPlaces(2, Decimal.ROUND_HAL
 const specificityRank = (r: CourierCommissionRuleInput): number =>
   (r.partyId != null ? 0 : 2) + (r.branchId != null ? 0 : 1);
 
+function toTimestamp(v: Date | string | null | undefined): number | null {
+  if (v == null || v === "") return null;
+  const d = v instanceof Date ? v : new Date(v);
+  const t = d.getTime();
+  return Number.isFinite(t) ? t : null;
+}
+
 export function computeCourierCommission(
   rules: CourierCommissionRuleInput[],
   ctx: CommissionContext = {},
 ): CommissionQuote | null {
+  const refTime = toTimestamp(ctx.deliveryDate);
   const active = rules
-    .filter((r) => r.isActive)
-    .sort((a, b) => specificityRank(a) - specificityRank(b));
+    .filter((r) => {
+      if (!r.isActive) return false;
+      if (ctx.branchId != null && r.branchId != null && Number(r.branchId) !== Number(ctx.branchId)) {
+        return false;
+      }
+      if (refTime != null) {
+        const fromTs = toTimestamp(r.effectiveFrom);
+        const toTs = toTimestamp(r.effectiveTo);
+        if (fromTs != null && refTime < fromTs) return false;
+        if (toTs != null && refTime > toTs) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      const rankDiff = specificityRank(a) - specificityRank(b);
+      if (rankDiff !== 0) return rankDiff;
+      const fromDiff = (toTimestamp(b.effectiveFrom) ?? -Infinity) - (toTimestamp(a.effectiveFrom) ?? -Infinity);
+      if (fromDiff !== 0) return fromDiff;
+      return Number(b.id) - Number(a.id);
+    });
   if (active.length === 0) return null;
   const rule = active[0]!;
 

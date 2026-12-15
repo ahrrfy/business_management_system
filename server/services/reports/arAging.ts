@@ -264,7 +264,7 @@ export async function getARAging(opts: { branchId?: number; limit?: number | nul
                 OR ae.dedupeKey LIKE 'CUSTOMER_INTERBRANCH_OUT:%'
                 OR ae.dedupeKey LIKE 'NO-RECEIPT-CREDIT:%'
               ) THEN ae.amount
-              WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'CUSTOMER_INTERBRANCH_IN:%' THEN -ae.amount
+              WHEN ae.entryType = 'ADJUST' AND (ae.dedupeKey LIKE 'CUSTOMER_INTERBRANCH_IN:%' OR ae.dedupeKey LIKE 'AR_BAD_DEBT_WRITEOFF:%') THEN -ae.amount
               ELSE 0 END) AS bal
           FROM accountingEntries ae
           WHERE ae.customerId IS NOT NULL
@@ -276,6 +276,7 @@ export async function getARAging(opts: { branchId?: number; limit?: number | nul
                 ae.dedupeKey LIKE 'ADJUST:IQD:%'
                 OR ae.dedupeKey LIKE 'CUSTOMER_INTERBRANCH_OUT:%'
                 OR ae.dedupeKey LIKE 'CUSTOMER_INTERBRANCH_IN:%'
+                OR ae.dedupeKey LIKE 'AR_BAD_DEBT_WRITEOFF:%'
                 OR ae.dedupeKey LIKE 'NO-RECEIPT-CREDIT:%'
               )))
           GROUP BY ae.customerId
@@ -654,13 +655,13 @@ async function customerOpeningBalance(customerId: number, from?: string, to?: st
     );
   const correctionRow = await db.select({
     v: sql<string>`COALESCE(SUM(CASE
-      WHEN ${accountingEntries.entryType} = 'ADJUST' AND ${accountingEntries.dedupeKey} LIKE 'CUSTOMER_INTERBRANCH_IN:%' THEN -${accountingEntries.amount}
+      WHEN ${accountingEntries.entryType} = 'ADJUST' AND (${accountingEntries.dedupeKey} LIKE 'CUSTOMER_INTERBRANCH_IN:%' OR ${accountingEntries.dedupeKey} LIKE 'AR_BAD_DEBT_WRITEOFF:%') THEN -${accountingEntries.amount}
       ELSE ${accountingEntries.amount}
     END), 0)`,
   })
     .from(accountingEntries).where(and(
       eq(accountingEntries.customerId, customerId),
-      sql`(${invoiceCorrectionArMovement()} OR ${deliveryReturnArMovement()} OR (${accountingEntries.entryType} = 'ADJUST' AND (${accountingEntries.dedupeKey} LIKE 'CUSTOMER_INTERBRANCH_OUT:%' OR ${accountingEntries.dedupeKey} LIKE 'CUSTOMER_INTERBRANCH_IN:%' OR ${accountingEntries.dedupeKey} LIKE 'NO-RECEIPT-CREDIT:%')))`,
+      sql`(${invoiceCorrectionArMovement()} OR ${deliveryReturnArMovement()} OR (${accountingEntries.entryType} = 'ADJUST' AND (${accountingEntries.dedupeKey} LIKE 'CUSTOMER_INTERBRANCH_OUT:%' OR ${accountingEntries.dedupeKey} LIKE 'CUSTOMER_INTERBRANCH_IN:%' OR ${accountingEntries.dedupeKey} LIKE 'AR_BAD_DEBT_WRITEOFF:%' OR ${accountingEntries.dedupeKey} LIKE 'NO-RECEIPT-CREDIT:%')))`,
       branchId ? eq(accountingEntries.branchId, branchId) : undefined,
       from ? sql`${accountingEntries.entryDate} < ${from}` : undefined,
     ));
@@ -834,7 +835,7 @@ export async function getCustomerStatement(
 
   const correctionConds = [
     eq(accountingEntries.customerId, customerId),
-    sql`(${invoiceCorrectionArMovement()} OR ${deliveryReturnArMovement()} OR (${accountingEntries.entryType} = 'ADJUST' AND (${accountingEntries.dedupeKey} LIKE 'CUSTOMER_INTERBRANCH_OUT:%' OR ${accountingEntries.dedupeKey} LIKE 'CUSTOMER_INTERBRANCH_IN:%' OR ${accountingEntries.dedupeKey} LIKE 'NO-RECEIPT-CREDIT:%')))`,
+    sql`(${invoiceCorrectionArMovement()} OR ${deliveryReturnArMovement()} OR (${accountingEntries.entryType} = 'ADJUST' AND (${accountingEntries.dedupeKey} LIKE 'CUSTOMER_INTERBRANCH_OUT:%' OR ${accountingEntries.dedupeKey} LIKE 'CUSTOMER_INTERBRANCH_IN:%' OR ${accountingEntries.dedupeKey} LIKE 'AR_BAD_DEBT_WRITEOFF:%' OR ${accountingEntries.dedupeKey} LIKE 'NO-RECEIPT-CREDIT:%')))`,
   ];
   if (from) correctionConds.push(sql`${accountingEntries.entryDate} >= ${`${from} 00:00:00`}`);
   if (to) correctionConds.push(sql`${accountingEntries.entryDate} < ${`${nextDayStr(to)} 00:00:00`}`);
@@ -846,7 +847,7 @@ export async function getCustomerStatement(
       invoiceId: accountingEntries.invoiceId,
       invoiceNumber: invoices.invoiceNumber,
       amount: sql<string>`CASE
-        WHEN ${accountingEntries.entryType} = 'ADJUST' AND ${accountingEntries.dedupeKey} LIKE 'CUSTOMER_INTERBRANCH_IN:%' THEN -${accountingEntries.amount}
+        WHEN ${accountingEntries.entryType} = 'ADJUST' AND (${accountingEntries.dedupeKey} LIKE 'CUSTOMER_INTERBRANCH_IN:%' OR ${accountingEntries.dedupeKey} LIKE 'AR_BAD_DEBT_WRITEOFF:%') THEN -${accountingEntries.amount}
         ELSE ${accountingEntries.amount}
       END`,
       createdAt: accountingEntries.entryDate,

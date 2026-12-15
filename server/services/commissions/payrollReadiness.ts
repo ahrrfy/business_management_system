@@ -1,6 +1,6 @@
 import { TRPCError } from "@trpc/server";
-import { eq } from "drizzle-orm";
-import { commissionRuns } from "../../../drizzle/schema";
+import { and, eq, inArray, sql } from "drizzle-orm";
+import { commissionRuns, employees } from "../../../drizzle/schema";
 import type { DB, Tx } from "../../db";
 import { loadEligible } from "./engine";
 import {
@@ -13,6 +13,10 @@ export interface CommissionPayrollReadiness {
   digitalPayoutHold?: DigitalCommissionPayoutHold | null;
   required: boolean;
   eligibleEmployeeCount: number;
+  /** عدد الموظفين النشطين (غير المفصولين) الذين يحتاجون احتساب/اعتماد عمولاتهم. */
+  activeEligibleCount: number;
+  /** عدد الموظفين المفصولين ضمن القائمة — لا يجوز أن يحظروا مسيّر رواتب بقية الموظفين أبداً. */
+  terminatedOnlyCount: number;
   runId: number | null;
   status: "draft" | "approved" | null;
   ready: boolean;
@@ -42,7 +46,30 @@ async function commissionPayrollReadiness(
   const rows = lock ? await query.for("update") : await query;
   const run = rows[0] ?? null;
   const eligible = await loadEligible(runner, period);
-  const required = eligible.length > 0;
+
+  // ضمان عدم تعطل الرواتب بسبب موظفين مفصولين فقط (قرار المالك: لا تضارب بين العمولات وسريان الرواتب).
+  let activeEligibleCount = 0;
+  let terminatedOnlyCount = 0;
+  if (eligible.length > 0) {
+    const empStatuses = await runner
+      .select({ id: employees.id, status: employees.employmentStatus })
+      .from(employees)
+      .where(
+        and(
+          inArray(
+            employees.id,
+            eligible.map((e) => e.employeeId),
+          ),
+        ),
+      );
+    const statusById = new Map(empStatuses.map((s) => [Number(s.id), s.status]));
+    for (const e of eligible) {
+      if (statusById.get(e.employeeId) === "terminated") terminatedOnlyCount++;
+      else activeEligibleCount++;
+    }
+  }
+
+  const required = activeEligibleCount > 0;
   const digitalPayoutHold = run
     ? await getDigitalCommissionPayoutHold(runner, run)
     : null;
@@ -50,6 +77,8 @@ async function commissionPayrollReadiness(
     digitalPayoutHold,
     required,
     eligibleEmployeeCount: eligible.length,
+    activeEligibleCount,
+    terminatedOnlyCount,
     runId: run == null ? null : Number(run.id),
     status: run?.status ?? null,
     ready: !digitalPayoutHold && (!required || run?.status === "approved"),
@@ -71,6 +100,7 @@ export function getCommissionPayrollReadiness(runner: DB | Tx, period: string) {
 export async function assertCommissionArtifactReadyForPayrollTx(
   tx: Tx,
   period: string,
+  options?: { allowUnapprovedCommissionsForOwner?: boolean },
 ) {
   const readiness = await commissionPayrollReadiness(tx, period, true);
   if (readiness.digitalPayoutHold) {
@@ -79,13 +109,13 @@ export async function assertCommissionArtifactReadyForPayrollTx(
       message: digitalCommissionPayoutHoldMessage(period),
     });
   }
-  if (!readiness.ready) {
+  if (!readiness.ready && !options?.allowUnapprovedCommissionsForOwner) {
     const state = readiness.status == null ? "مفقودة" : "مسودة غير معتمدة";
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
       message:
-        `تشغيلة عمولات ${period} ${state} مع وجود ${readiness.eligibleEmployeeCount} موظف ذي خطة فعالة؛ ` +
-        "احتسبها وأنشئ طلب اعتماد الشركة ثم أعد توليد مسيّر الرواتب قبل الاعتماد/الدفع.",
+        `تشغيلة عمولات ${period} ${state} مع وجود ${readiness.activeEligibleCount} موظف نشط ذي خطة فعالة؛ ` +
+        "احتسبها واعتمدها، أو استمر بصرف الرواتب الأساسية منفصلة عن العمولات باعتماد المالك.",
     });
   }
   return readiness;
