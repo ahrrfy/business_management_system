@@ -61,7 +61,6 @@ const CardAccount = lazy(() => import("@/pages/CardAccount"));
 const ExchangeHub = lazy(() => import("@/pages/ExchangeHub"));
 const SalesHub = lazy(() => import("@/pages/SalesHub"));
 const MyWork = lazy(() => import("@/pages/MyWork"));
-const OperationsGuide = lazy(() => import("@/pages/OperationsGuide"));
 const ReceptionOperationsHub = lazy(() => import("@/pages/ReceptionOperationsHub"));
 const ReceptionOrdersPage = lazy(() => import("@/pages/reception/ReceptionOrdersPage"));
 const ReceptionInvoicesPage = lazy(() => import("@/pages/reception/ReceptionInvoicesPage"));
@@ -528,7 +527,6 @@ export default function App() {
       {/* ش٦ — «مطلوب منّي الآن» على مسارٍ مسمّى. الوجهات القديمة نُقلت إلى مسارات الويب الفعلية،
           والوجهة الفاسدة تسقط إلى مسار غير معرّف حتى يبقى خلل الربط مرئيًا. */}
       <Route path="/my-work"><Shell><MyWork /></Shell></Route>
-      <Route path="/operations-guide"><Shell><OperationsGuide /></Shell></Route>
       {/* محطة إنشاء الطلب تبقى في POS على /reception؛ ما بعد التثبيت يجتمع هنا في مركز خفيف. */}
       <Route path="/reception/operations"><Shell><RequireRole gate={RECEPTION_STATION_GATE}><ReceptionOperationsHub /></RequireRole></Shell></Route>
       {/* الروابط التاريخية تبقى صالحة وتحفظ section/invoice وأي سياق وارد. */}

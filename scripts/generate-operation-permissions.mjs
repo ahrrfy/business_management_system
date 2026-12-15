@@ -273,7 +273,6 @@ const ROOT_LABELS = {
   decisions: "مطلوب مني الآن",
   invoicePrinting: "طباعة فواتير المبيعات",
   zakatSadaqah: "الزكاة والصدقة",
-  operationsGuide: "دليل التشغيل التفاعلي",
 };
 const STAGES = [
   [/approve|reject|decide|review|accept|deny/i, "APPROVAL", "اعتماد ومراجعة"],
@@ -1093,7 +1092,6 @@ const WORDS = {
   integrations: "التكاملات",
   announcement: "الإعلان",
   announcements: "الإعلانات",
-  acknowledgment: "الإقرار",
   reservation: "الحجز",
   reservations: "الحجوزات",
   quotation: "عرض السعر",
