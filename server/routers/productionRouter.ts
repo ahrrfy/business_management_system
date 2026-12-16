@@ -862,10 +862,28 @@ export const productionRouter = router({
             }),
           });
         }
-        return analyzeMultiRecipeRequirements({
+        const res = await analyzeMultiRecipeRequirements({
           ...input,
           branchId: effectiveBranchId,
         });
+        if (canSeeCostForUser(ctx.user)) return res;
+        return {
+          ...res,
+          recipes: res.recipes.map((r) => ({
+            ...r,
+            laborPerUnit: null as unknown as typeof r.laborPerUnit,
+            estimatedLaborCost: null as unknown as typeof r.estimatedLaborCost,
+            estimatedMaterialsCost: null as unknown as typeof r.estimatedMaterialsCost,
+            estimatedTotalCost: null as unknown as typeof r.estimatedTotalCost,
+          })),
+          aggregatedMaterials: res.aggregatedMaterials.map((m) => ({
+            ...m,
+            costPrice: null as unknown as typeof m.costPrice,
+          })),
+          totalLaborCost: null as unknown as typeof res.totalLaborCost,
+          totalMaterialsCost: null as unknown as typeof res.totalMaterialsCost,
+          totalEstimatedCost: null as unknown as typeof res.totalEstimatedCost,
+        };
       }),
 
     produceMultiRecipe: inventoryManagerProcedure
@@ -966,10 +984,21 @@ export const productionRouter = router({
             }),
           });
         }
-        return analyzeBundleRequirements({
+        const res = await analyzeBundleRequirements({
           ...input,
           branchId: effectiveBranchId,
         });
+        if (canSeeCostForUser(ctx.user)) return res;
+        return {
+          ...res,
+          aggregatedMaterials: res.aggregatedMaterials.map((m) => ({
+            ...m,
+            costPrice: null as unknown as typeof m.costPrice,
+          })),
+          estimatedTotalLaborCost: null as unknown as typeof res.estimatedTotalLaborCost,
+          estimatedTotalMaterialsCost: null as unknown as typeof res.estimatedTotalMaterialsCost,
+          estimatedTotalCost: null as unknown as typeof res.estimatedTotalCost,
+        };
       }),
 
     produceComponents: inventoryManagerProcedure

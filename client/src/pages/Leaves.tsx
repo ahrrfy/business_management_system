@@ -309,14 +309,20 @@ export default function Leaves() {
       id: "actions", header: "إجراء",
       cell: ({ row }) => {
         const l = row.original;
+        const isSelfPending =
+          !me.data?.isOwner &&
+          me.data?.id != null &&
+          Number(l.employeeUserId) === Number(me.data.id);
         return (
           <RowActions
             mode="inline"
             actions={[
               {
                 key: "approve", kind: "approve", label: "موافقة",
-                hidden: !canDecideLeave || l.status !== "pending", disabled: decide.isPending,
-                disabledReason: "توجد عملية قرار قيد التنفيذ",
+                hidden: !canDecideLeave || l.status !== "pending", disabled: decide.isPending || isSelfPending,
+                disabledReason: isSelfPending
+                  ? "لا يمكنك البتّ في طلب إجازتك بنفسك — يلزم مراجع آخر أو المالك"
+                  : "توجد عملية قرار قيد التنفيذ",
                 onSelect: () => void (async () => {
                   if (!(await confirm({ variant: "info", title: "الموافقة على الإجازة", description: `الموافقة على إجازة «${l.employeeName || "الموظف"}» (${l.days} يوم) وخصم رصيدها؟`, confirmText: "موافقة" }))) return;
                   decide.mutate({ id: l.id, decision: "approved" });
@@ -325,8 +331,10 @@ export default function Leaves() {
               },
               {
                 key: "reject", kind: "reverse", label: "رفض", variant: "destructive",
-                hidden: !canDecideLeave || l.status !== "pending", disabled: decide.isPending,
-                disabledReason: "توجد عملية قرار قيد التنفيذ",
+                hidden: !canDecideLeave || l.status !== "pending", disabled: decide.isPending || isSelfPending,
+                disabledReason: isSelfPending
+                  ? "لا يمكنك البتّ في طلب إجازتك بنفسك — يلزم مراجع آخر أو المالك"
+                  : "توجد عملية قرار قيد التنفيذ",
                 onSelect: () => void (async () => {
                   if (!(await confirm({ variant: "warning", title: "رفض الطلب", description: `رفض طلب إجازة «${l.employeeName || "الموظف"}» (${l.days} يوم)؟`, confirmText: "رفض" }))) return;
                   decide.mutate({ id: l.id, decision: "rejected" });

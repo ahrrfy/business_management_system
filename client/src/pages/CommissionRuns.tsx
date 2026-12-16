@@ -446,6 +446,7 @@ export default function CommissionRuns() {
       {canApproveCompany && (
         <CommissionApprovalQueue
           userId={Number(me.data?.id ?? 0)}
+          isOwner={me.data?.isOwner === true}
           onChanged={refresh}
         />
       )}
@@ -513,11 +514,16 @@ export default function CommissionRuns() {
                 disabled={!canRequestApproval || busy || approvalReason.trim().length < 3}
                 onClick={async () => {
                   const scopeLabel = canApproveCompany ? "الشركة" : "الفرع";
+                  const immediateOwnerCompanyApproval = canApproveCompany && me.data?.isOwner === true;
                   if (!(await confirm({
                     variant: "warning",
-                    title: `طلب اعتماد ${scopeLabel} لعمولات ${run.period}`,
-                    description: `سينشأ طلب صفر الأثر بإجمالي ظاهر ${iqd(run.totalCommission)} د.ع. لا تُقفل التشغيلة ولا تنتقل للرواتب قبل قرار مراجع شركة مستقل.`,
-                    confirmText: "إرسال الطلب",
+                    title: immediateOwnerCompanyApproval
+                      ? `اعتماد كشف شركة عمولات ${run.period} وإقفاله فوراً`
+                      : `طلب اعتماد ${scopeLabel} لعمولات ${run.period}`,
+                    description: immediateOwnerCompanyApproval
+                      ? `سيُعتمد كشف الشركة ويُقفل فوراً بإجمالي ${iqd(run.totalCommission)} د.ع ويُتاح التقاطه في مسيّر الرواتب.`
+                      : `سينشأ طلب صفر الأثر بإجمالي ظاهر ${iqd(run.totalCommission)} د.ع. لا تُقفل التشغيلة ولا تنتقل للرواتب قبل قرار مراجع شركة مستقل.`,
+                    confirmText: immediateOwnerCompanyApproval ? "اعتماد وإقفال الآن" : "إرسال الطلب",
                   }))) return;
                   approve.mutate({
                     id: Number(run.id),
@@ -643,7 +649,7 @@ export default function CommissionRuns() {
   );
 }
 
-function CommissionApprovalQueue({ userId, onChanged }: { userId: number; onChanged: () => Promise<void> }) {
+function CommissionApprovalQueue({ userId, isOwner, onChanged }: { userId: number; isOwner: boolean; onChanged: () => Promise<void> }) {
   const commissionAccess = useCommissionOperationAccess();
   const pending = commissionAccess.query("commissions.runs.approvalRequests", trpc.commissions.runs.approvalRequests.useQuery({ status: "PENDING" }, { enabled: commissionAccess.can("commissions.runs.approvalRequests") }));
   const [rejectReasons, setRejectReasons] = useState<Record<number, string>>({});
@@ -683,7 +689,7 @@ function CommissionApprovalQueue({ userId, onChanged }: { userId: number; onChan
         ) : (
           <div className="space-y-3">
             {rows.map((row) => {
-              const own = Number(row.requestedBy) === userId;
+              const own = !isOwner && Number(row.requestedBy) === userId;
               const reason = rejectReasons[Number(row.id)] ?? "";
               const payload = (row.payload ?? {}) as { totalCommission?: string; employeeCount?: number };
               return (

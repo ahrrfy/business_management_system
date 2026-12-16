@@ -44,8 +44,9 @@ export function CartCustomerButton({
   const toggleDisabled = !delivery && !!deliveryDisabledReason;
   const isCashOnly =
     selectedCustomer != null &&
-    selectedCustomer.creditLimit != null &&
-    Number(selectedCustomer.creditLimit) === 0;
+    ((selectedCustomer as { isCashOnly?: boolean }).isCashOnly === true ||
+      (selectedCustomer.creditLimit != null &&
+        Number(selectedCustomer.creditLimit) === 0));
   const [showDossier, setShowDossier] = useState(false);
 
   return (

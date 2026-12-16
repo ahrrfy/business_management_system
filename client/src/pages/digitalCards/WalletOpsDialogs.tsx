@@ -166,10 +166,15 @@ export function WalletAdjustDialog({ wallet, onClose }: { wallet: WalletRow | nu
   const [reason, setReason] = useState("");
 
   const req = trpc.digitalCards.wallets.requestAdjustment.useMutation({
-    onSuccess: () => {
+    onSuccess: (res) => {
       void utils.digitalCards.wallets.statement.invalidate();
+      void utils.digitalCards.wallets.list.invalidate();
       setAmount(""); setReason("");
-      notify.ok("سُجّل طلب التعديل", "لن يتغيّر الرصيد قبل اعتماد مديرٍ آخر.");
+      if ((res as { autoApproved?: boolean })?.autoApproved) {
+        notify.ok("تم تنفيذ التعديل واعتماده فوراً", "تحدّث رصيد المحفظة مباشرةً بصلاحية المالك.");
+      } else {
+        notify.ok("سُجّل طلب التعديل", "لن يتغيّر الرصيد قبل اعتماد مديرٍ آخر.");
+      }
       onClose();
     },
     onError: (e) => notify.err(e),
@@ -376,6 +381,9 @@ export function WalletStatementDialog({ wallet, onClose }: { wallet: WalletRow |
       cell: ({ row }) => {
         const r = row.original;
         if (r.status !== "PENDING_APPROVAL") return "—";
+        if (r.type !== "ADJUSTMENT") {
+          return <span className="text-[11px] font-medium text-muted-foreground">عبر سندات الصرف</span>;
+        }
         const selfRequest = !me.data?.isOwner && Number(r.createdBy) === Number(me.data?.id);
         return (
           <RowActions

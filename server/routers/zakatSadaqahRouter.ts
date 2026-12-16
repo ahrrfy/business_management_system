@@ -458,13 +458,14 @@ export const zakatSadaqahRouter = router({
         })
         .optional(),
     )
-    .query(({ input, ctx }) =>
-      listCharityDisbursements({
-        kind: input?.kind,
+    .query(({ input, ctx }) => {
+      assertCostAuthorized(ctx.user, "عرض سجل دفعات الزكاة والصدقة");
+      return listCharityDisbursements({
+        kind: canCrossBranches(ctx.user) ? input?.kind : "SADAQAH_RUN",
         branchId: resolveCharityReadScope(ctx.user, input?.branchId),
         limit: input?.limit,
-      }),
-    ),
+      });
+    }),
 
   voidAssessment: ownerProcedure
     .input(

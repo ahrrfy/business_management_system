@@ -3778,6 +3778,7 @@ export const saleRouter = router({
       // RBAC-10: حجب كامل ومُحكم للتكلفة والربح والهامش والصدقة المشتقة عن غير المخوّلين.
       if (!showCost) {
         const { costTotal: _c, ...invNoCost } = invoiceForView;
+        invNoCost.customerBalance = null;
         const itemsNoCost = items.map(({ unitCost: _u, lineCost: _lc, ...rest }) => rest);
         const materialsNoCost = serviceMaterialsFull.map(
           ({ unitCost: _mu, lineCost: _mlc, ...rest }) => rest,

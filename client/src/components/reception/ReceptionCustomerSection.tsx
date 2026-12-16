@@ -119,7 +119,9 @@ export function ReceptionCustomerSection({
       (target?.defaultPriceTier as PhoneCustomerTier | undefined) ?? "RETAIL";
     const creditLimit =
       target?.creditLimit != null ? String(target.creditLimit) : "";
-    const isCashOnly = creditLimit !== "" && Number(creditLimit) === 0;
+    const isCashOnly =
+      (target as { isCashOnly?: boolean } | null)?.isCashOnly === true ||
+      (creditLimit !== "" && Number(creditLimit) === 0);
     const deferredEligible = !isCashOnly;
 
     phoneCustomer.linkCustomer({

@@ -139,7 +139,7 @@ export const payrollRouter = router({
 
   myPayslips: selfServiceProcedure.query(({ ctx }) => svc.listMyPayslips(ctx.user.id)),
 
-  employeePayslips: hrRead
+  employeePayslips: ownerHrRead
     .input(z.object({ employeeId: z.number().int().positive() }))
     .query(({ input, ctx }) =>
       svc.listEmployeePayslips(
