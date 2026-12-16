@@ -980,10 +980,17 @@ export function DeliverySettleTab() {
         target={returnTarget}
         pending={ret.isPending}
         onClose={() => setReturnTarget(null)}
-        onConfirm={({ consignmentId, refundShiftId }) => {
+        onConfirm={({ consignmentId, refundShiftId, cashBucket, workOrderDisposition, onlineOrderDisposition }) => {
           const row = list.find((c) => Number(c.id) === Number(consignmentId));
           retWinRef.current = { win: preopenDocumentWindow(), row, consignmentId };
-          ret.mutate({ consignmentId, clientRequestId: crypto.randomUUID(), refundShiftId });
+          ret.mutate({
+            consignmentId,
+            clientRequestId: crypto.randomUUID(),
+            refundShiftId,
+            ...(cashBucket ? { cashBucket } : {}),
+            ...(workOrderDisposition ? { workOrderDisposition } : {}),
+            ...(onlineOrderDisposition ? { onlineOrderDisposition } : {}),
+          });
         }}
       />
 

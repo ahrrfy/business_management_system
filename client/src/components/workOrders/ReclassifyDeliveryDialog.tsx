@@ -104,7 +104,9 @@ export function ReclassifyDeliveryDialog({
     }
   }, [order?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const mustRefundFee = !hasDelivery && heldNet > 0;
+  const mustRefundFee =
+    heldNet > 0 &&
+    (!hasDelivery || (order?.deliveryFeeCollection === "COUNTER" && feeCollection !== "COUNTER"));
   const drawerShifts = feeHeldQ.data?.openShifts ?? [];
   const needShiftPick = mustRefundFee && heldCashNet > 0 && drawerShifts.length > 1;
   const requiresManagerApproval = mustRefundFee && heldCashNet > 0 && Boolean(feeHeldQ.data?.requiresManagerApproval);
@@ -225,7 +227,12 @@ export function ReclassifyDeliveryDialog({
                   onValueChange={(v) => setFeeCollection(v as "COURIER" | "COUNTER" | "SHOP")}
                 >
                   <option value="COURIER">يدفعها الزبون للمندوب</option>
-                  <option value="COUNTER">مقبوضة مسبقاً عند الاستقبال</option>
+                  <option
+                    value="COUNTER"
+                    disabled={heldNet <= 0 && order.deliveryFeeCollection !== "COUNTER"}
+                  >
+                    مقبوضة مسبقاً عند الاستقبال{heldNet <= 0 && order.deliveryFeeCollection !== "COUNTER" ? " (لا توجد أمانة مقبوضة)" : ""}
+                  </option>
                   <option value="SHOP">توصيل مجاني (على المكتبة)</option>
                 </AppSelect>
               </div>

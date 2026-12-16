@@ -165,6 +165,7 @@ export function CompanyConsignmentActions({
                 label: c.consignmentNumber,
                 workOrderId: c.workOrderId,
                 isWorkOrder: c.workOrderId != null || c.sourceType === "WORK_ORDER",
+                isOnlineOrder: c.sourceType === "ONLINE_ORDER",
               })
             }
           >

@@ -5,6 +5,8 @@ import { EditWorkOrderDialog } from "@/components/workOrders/EditWorkOrderDialog
 import { ReclassifyDeliveryDialog } from "@/components/workOrders/ReclassifyDeliveryDialog";
 import { WorkOrderDepositDialog, WorkOrderExtraChargeDialog } from "@/components/workOrders/WorkOrderFinancialActionsModal";
 import { WorkOrderReopenStatusDialog } from "@/components/workOrders/WorkOrderReopenStatusDialog";
+import { confirm } from "@/lib/confirm";
+import { isPartialDispatchRejection } from "@shared/partialDispatch";
 import { newClientRequestId } from "@/lib/countQueue";
 import { D, positiveDiff } from "@/lib/money";
 import { preopenDocumentWindow } from "@/lib/printing/brand";
@@ -183,23 +185,50 @@ export function WorkOrderDetailDialogs({
         parties={dispatchParties}
         pending={dispatchPending}
         onClose={() => setDispatchOpen(false)}
-        onConfirm={async ({ partyId, fee, recipientName, recipientPhone, deliveryAddress, notes, assignedUserId, externalTrackingRef, collectCreditOnDelivery }) => {
+        onConfirm={async ({ partyId, fee, recipientName, recipientPhone, deliveryAddress, governorate, notes, assignedUserId, externalTrackingRef, collectCreditOnDelivery }) => {
           const party = dispatchParties.find((p) => Number(p.id) === partyId);
           const labelWin = preopenShippingLabelWindow(), slipWin = preopenDocumentWindow();
           try {
-            const r = await onDispatchMutateAsync({
+            const baseInput = {
               workOrderId,
               partyId,
               deliveryFee: fee,
               recipientName: recipientName || undefined,
               recipientPhone: recipientPhone || undefined,
               deliveryAddress: deliveryAddress || data.deliveryAddress || undefined,
+              ...(governorate ? { governorate } : {}),
               notes: notes || undefined,
               clientRequestId: dispatchRequestIdRef.current ?? (dispatchRequestIdRef.current = newClientRequestId()),
               assignedUserId,
               externalTrackingRef,
               collectCreditOnDelivery,
-            });
+            };
+            let r: DispatchResult;
+            try {
+              r = await onDispatchMutateAsync(baseInput);
+            } catch (dispatchErr) {
+              const errObj = dispatchErr as { message?: string; data?: { code?: string } | null } | null;
+              if (isPartialDispatchRejection(errObj)) {
+                const ok = await confirm({
+                  variant: "warning",
+                  title: "تأكيد إرسال جزئي للطلب",
+                  description: `${errObj?.message ?? ""} — هل تريد الإقرار بالإرسال الجزئي ومتابعة الإسناد الآن؟`,
+                  confirmText: "أقرّ الإرسال الجزئي وأرسل",
+                });
+                if (!ok) {
+                  labelWin?.close(); slipWin?.close();
+                  return;
+                }
+                dispatchRequestIdRef.current = newClientRequestId();
+                r = await onDispatchMutateAsync({
+                  ...baseInput,
+                  clientRequestId: dispatchRequestIdRef.current,
+                  partialDispatchConfirmed: true,
+                });
+              } else {
+                throw dispatchErr;
+              }
+            }
             const printable = {
               orderNumber: data.orderNumber,
               title: data.title,

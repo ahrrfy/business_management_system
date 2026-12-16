@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -31,6 +31,7 @@ export function AftercareFallbackRefundButton({
   const [cashBucket, setCashBucket] = useState<"TREASURY" | "DRAWER">("TREASURY");
   const [shiftId, setShiftId] = useState("");
   const [reason, setReason] = useState("");
+  const attemptRef = useRef<{ fingerprint: string; key: string } | null>(null);
   const openShiftsQ = trpc.shifts.list.useQuery(
     { branchId, status: "OPEN", limit: 20 },
     { enabled: open && fallbackMode === "CASH" && cashBucket === "DRAWER" },
@@ -43,6 +44,7 @@ export function AftercareFallbackRefundButton({
   const mut = trpc.delivery.fulfillment.aftercare.rightsFallbackRefund.useMutation({
     onSuccess: async () => {
       notify.ok("تم تحويل الرد المرفوض بنجاح وإغلاق الإيصال المعلق");
+      attemptRef.current = null;
       setOpen(false);
       setReason("");
       setShiftId("");
@@ -142,8 +144,8 @@ export function AftercareFallbackRefundButton({
             <Button
               type="button"
               disabled={mut.isPending || reason.trim().length < 5 || missingDrawerShift}
-              onClick={() =>
-                mut.mutate({
+              onClick={() => {
+                const payload = {
                   receiptId,
                   branchId,
                   reason: reason.trim(),
@@ -153,9 +155,16 @@ export function AftercareFallbackRefundButton({
                     fallbackMode === "CASH" && cashBucket === "DRAWER" && effectiveShiftId
                       ? Number(effectiveShiftId)
                       : null,
-                  clientRequestId: crypto.randomUUID(),
-                })
-              }
+                };
+                const fingerprint = JSON.stringify(payload);
+                if (attemptRef.current?.fingerprint !== fingerprint) {
+                  attemptRef.current = { fingerprint, key: crypto.randomUUID() };
+                }
+                mut.mutate({
+                  ...payload,
+                  clientRequestId: attemptRef.current.key,
+                });
+              }}
             >
               تأكيد التحويل
             </Button>

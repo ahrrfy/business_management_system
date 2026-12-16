@@ -109,6 +109,7 @@ export interface ReverseDeliveryControlPayload {
   preserveDepositAsLiability?: boolean;
   reopenTargetStatus?: "READY" | "IN_PROGRESS" | "RECEIVED";
   postReopenEdit?: CommercialEditPayload | null;
+  refundRail?: "DRAWER" | "TREASURY" | null;
   refundShiftId?: number | null;
   refundSources: WorkOrderRefundSourcePlan[];
 }
@@ -301,10 +302,11 @@ export async function requestWorkOrderControl(
         (!preserveDeposit && preflight.refundSources.some((source) => source.refundMethod === "CASH")) ||
         (payload.reopen !== true && money(preflight.heldCashDeliveryFee ?? "0").gt(0));
       const selectedShift = payload.refundShiftId ?? null;
-      if (cashRequired && preflight.openReceptionShifts.length > 1 && selectedShift == null) {
+      const requestedTreasury = payload.refundRail === "TREASURY";
+      if (cashRequired && !requestedTreasury && preflight.openReceptionShifts.length > 1 && selectedShift == null) {
         throw new TRPCError({ code: "PRECONDITION_FAILED", message: "توجد عدة ورديات استقبال؛ اختر درج الرد النقدي" });
       }
-      if (selectedShift != null && !preflight.openReceptionShifts.some((shift) => shift.id === selectedShift)) {
+      if (!requestedTreasury && selectedShift != null && !preflight.openReceptionShifts.some((shift) => shift.id === selectedShift)) {
         throw new TRPCError({ code: "PRECONDITION_FAILED", message: "وردية الرد المحددة ليست RECEPTION مفتوحة في فرع الأمر" });
       }
     } else if (wo.status === "DELIVERED" || wo.status === "CANCELLED") {
@@ -559,7 +561,7 @@ export async function approveWorkOrderControlRequest(
     // مالياً؛ أما PENDING فيقفل cash/receipts → workOrder ثم يعيد قفل الطلب والتحقق منه.
     if (requestSnapshot.requestType === "REVERSE_DELIVERY" && requestSnapshot.status === "PENDING") {
       const payload = requestSnapshot.payload as unknown as ReverseDeliveryControlPayload;
-      const forceTreasury = earlyOverride?.refundRail === "TREASURY";
+      const forceTreasury = (earlyOverride?.refundRail ?? payload.refundRail) === "TREASURY";
       reverseLocks = await lockReverseDeliveryApprovalResourcesInTx(tx, {
         workOrderId: Number(requestSnapshot.workOrderId),
         expectedVersion: payload.expectedVersion,
@@ -672,7 +674,7 @@ export async function approveWorkOrderControlRequest(
       }, actor, control);
     } else {
       const payload = request.payload as unknown as ReverseDeliveryControlPayload;
-      const forceTreasury = override?.refundRail === "TREASURY";
+      const forceTreasury = (override?.refundRail ?? payload.refundRail) === "TREASURY";
       await reverseWorkOrderDeliveryInTx(tx, {
         workOrderId: Number(request.workOrderId),
         expectedVersion: payload.expectedVersion,

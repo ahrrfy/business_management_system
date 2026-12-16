@@ -134,6 +134,7 @@ describe("company consignment operational eligibility", () => {
         label: "CN-1",
         workOrderId: undefined,
         isWorkOrder: false,
+        isOnlineOrder: false,
       });
     },
   );

@@ -15,7 +15,9 @@ import {
   DeliveryDepartureOverlay,
   type DeliveryDepartureData,
 } from "@/components/delivery/DeliveryDepartureOverlay";
+import { confirm } from "@/lib/confirm";
 import { notify } from "@/lib/notify";
+import { isPartialDispatchRejection } from "@shared/partialDispatch";
 import { playReadyBeep } from "@/lib/notifyBeep";
 import { D, fmt, positiveDiff } from "@/lib/money";
 import type { DeliverySourceReference } from "@shared/deliverySource";
@@ -360,7 +362,7 @@ export function DeliveryReadyForDispatchTab() {
           parties={parties.data ?? []}
           pending={dispatch.isPending || dispatchByBarcodeMutation.isPending}
           onClose={() => setTarget(null)}
-          onConfirm={async ({ partyId, fee, recipientName, recipientPhone, deliveryAddress, notes, assignedUserId, externalTrackingRef, collectCreditOnDelivery }) => {
+          onConfirm={async ({ partyId, fee, recipientName, recipientPhone, deliveryAddress, governorate, notes, assignedUserId, externalTrackingRef, collectCreditOnDelivery }) => {
             const ord = target!;
             if (
               ord.sourceType === "ONLINE_ORDER"
@@ -392,6 +394,7 @@ export function DeliveryReadyForDispatchTab() {
                   recipientName: recipientName || undefined,
                   recipientPhone: recipientPhone || undefined,
                   deliveryAddress: deliveryAddress || ord.deliveryAddress || undefined,
+                  ...(governorate ? { governorate } : {}),
                   notes: notes || undefined,
                   assignedUserId,
                   collectCreditOnDelivery,
@@ -472,19 +475,45 @@ export function DeliveryReadyForDispatchTab() {
                 void utils.delivery.obligations.invalidate();
                 void utils.storeAdmin.invalidate();
               } else {
-                r = await dispatch.mutateAsync({
+                const woDispatchInput = {
                   workOrderId: ord.id,
                   partyId,
                   deliveryFee: fee,
                   recipientName: recipientName || undefined,
                   recipientPhone: recipientPhone || undefined,
                   deliveryAddress: deliveryAddress || ord.deliveryAddress || undefined,
+                  ...(governorate ? { governorate } : {}),
                   notes: notes || undefined,
                   clientRequestId: crypto.randomUUID(),
                   assignedUserId,
                   collectCreditOnDelivery,
                   externalTrackingRef: externalTrackingRef || undefined,
-                });
+                };
+                try {
+                  r = await dispatch.mutateAsync(woDispatchInput);
+                } catch (dispatchErr) {
+                  const errObj = dispatchErr as { message?: string; data?: { code?: string } | null } | null;
+                  if (isPartialDispatchRejection(errObj)) {
+                    const ok = await confirm({
+                      variant: "warning",
+                      title: "تأكيد إرسال جزئي للطلب",
+                      description: `${errObj?.message ?? ""} — هل تريد الإقرار بالإرسال الجزئي ومتابعة الإسناد الآن؟`,
+                      confirmText: "أقرّ الإرسال الجزئي وأرسل",
+                    });
+                    if (!ok) {
+                      labelWin?.close();
+                      slipWin?.close();
+                      return;
+                    }
+                    r = await dispatch.mutateAsync({
+                      ...woDispatchInput,
+                      clientRequestId: crypto.randomUUID(),
+                      partialDispatchConfirmed: true,
+                    });
+                  } else {
+                    throw dispatchErr;
+                  }
+                }
               }
               const dispatchedOrder = {
                 ...ord,

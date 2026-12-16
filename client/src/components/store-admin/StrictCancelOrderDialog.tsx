@@ -252,6 +252,7 @@ export function StrictCancelOrderDialog({
                     variant="outline"
                     size="sm"
                     className="h-7 text-xs border-primary/40 text-primary"
+                    disabled={!isReasonValid || pending}
                     onClick={() => setShowApprovalDialog(true)}
                   >
                     طلب اعتماد المشرف

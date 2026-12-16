@@ -138,6 +138,22 @@ export async function updateWorkOrderDeliveryMethod(
         refundedFee = r.refunded;
         pendingFeeRefundRequested = Boolean(r.pendingRefundRequested);
       }
+    } else if (
+      input.hasDelivery &&
+      input.deliveryFeeCollection === "COUNTER" &&
+      wo.deliveryFeeCollection !== "COUNTER"
+    ) {
+      const feeHeldNet = await workOrderFeeHeldNet(tx, Number(wo.id));
+      if (feeHeldNet.lte(0)) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "لا يمكن اختيار «مقبوضة مسبقاً عند الاستقبال» بلا أمانة أجرة مقبوضة",
+            why: "لم تُقبض أمانة أجرة توصيل لهذا الأمر في الاستقبال، فاختيارها سيعرض الأجرة كمدفوعة دون سند حقيقي",
+            doThis: "اختر «يدفعها الزبون للمندوب» أو «توصيل مجاني (على المكتبة)»",
+          }),
+        });
+      }
     }
 
     const resolvedFeeCollection =

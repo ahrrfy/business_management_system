@@ -16,6 +16,7 @@ export interface WorkOrderDeliveryData {
   hasDelivery?: boolean | null;
   consignmentId?: number | null;
   consignmentNumber?: string | null;
+  consignmentStatus?: string | null;
   deliveryPartyId?: number | null; deliveryPartyName?: string | null;
   parcelStatus?: string | null;
   deliveryAddress?: string | null;
@@ -140,7 +141,11 @@ export function WorkOrderDeliverySection({
           <div className="flex flex-wrap items-center gap-2 pt-1 border-t">
             {/* إلغاء الإسناد إذا أُسند بالخطأ ولم يُحصّل */}
             {data.consignmentId != null &&
-              (data.parcelStatus === "ASSIGNED" || data.parcelStatus === "OUT_FOR_DELIVERY" || data.parcelStatus === "FAILED") &&
+              (data.parcelStatus === "ASSIGNED" ||
+                data.parcelStatus === "ACCEPTED" ||
+                data.parcelStatus === "PICKED_UP" ||
+                data.parcelStatus === "OUT_FOR_DELIVERY" ||
+                data.parcelStatus === "FAILED") &&
               lifecycleActionAllowed(me.data, "delivery.cancelAssignment", role === "admin" || role === "manager" || role === "cashier") && (
                 <Button
                   size="sm"
@@ -154,7 +159,15 @@ export function WorkOrderDeliverySection({
               )}
 
             {/* تسجيل التحصيل إذا سُلّم أو لضبط التحصيل */}
-            {data.consignmentId != null && lifecycleActionAllowed(me.data, "delivery.recordRemittance", true) && (
+            {data.consignmentId != null &&
+              data.parcelStatus !== "FAILED" &&
+              data.parcelStatus !== "RETURNED" &&
+              data.parcelStatus !== "CANCELLED" &&
+              data.consignmentStatus !== "DELIVERED" &&
+              data.consignmentStatus !== "CANCELLED" &&
+              data.consignmentStatus !== "RETURNED" &&
+              data.consignmentStatus !== "WRITTEN_OFF" &&
+              lifecycleActionAllowed(me.data, "delivery.recordRemittance", true) && (
               <Button
                 size="sm"
                 variant="default"

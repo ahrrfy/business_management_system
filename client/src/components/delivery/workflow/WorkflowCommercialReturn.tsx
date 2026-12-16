@@ -337,7 +337,9 @@ export function WorkflowCommercialReturn({
   async function submitNative(args: {
     consignmentId: number;
     refundShiftId: number | undefined;
+    cashBucket?: "DRAWER" | "TREASURY";
     workOrderDisposition?: "RETURN_TO_READY" | "CANCEL_FINAL";
+    onlineOrderDisposition?: "RETURN_TO_PROCESSING" | "CANCEL_FINAL";
   }) {
     if (
       nativeLocked ||
@@ -385,8 +387,12 @@ export function WorkflowCommercialReturn({
     }
     const commonInput = {
       refundShiftId: args.refundShiftId,
+      ...(args.cashBucket ? { cashBucket: args.cashBucket } : {}),
       ...(args.workOrderDisposition
         ? { workOrderDisposition: args.workOrderDisposition }
+        : {}),
+      ...(args.onlineOrderDisposition
+        ? { onlineOrderDisposition: args.onlineOrderDisposition }
         : {}),
       returnReason: reason.trim(),
       clientRequestId: crypto.randomUUID(),
@@ -548,6 +554,7 @@ export function WorkflowCommercialReturn({
                   consignmentId: members[0].consignmentId,
                   label: `مرتجع تجاري كامل للشحنة — ${allMembers.length} إرساليات: ${allMembers.map((member) => member.consignmentNumber).join("، ")}`,
                   isWorkOrder: workOrders.length > 0,
+                  isOnlineOrder: preview.source.kind === "onlineOrder",
                   workOrderId: workOrders[0]?.workOrderId ?? null,
                   memberIds: allMembers.map((member) => member.consignmentId),
                   wholeShipment: true,
@@ -570,6 +577,7 @@ export function WorkflowCommercialReturn({
                   consignmentId: singletonReturn.consignmentId,
                   label: `مرتجع تجاري كامل للإرسالية الأصلية ${singletonReturn.consignmentNumber}${singletonReturn.workOrderNumber ? ` — أمر الشغل ${singletonReturn.workOrderNumber}` : ""}`,
                   isWorkOrder: singletonReturn.workOrderId != null,
+                  isOnlineOrder: preview.source.kind === "onlineOrder",
                   workOrderId: singletonReturn.workOrderId ?? null,
                   memberIds: [singletonReturn.consignmentId],
                   wholeShipment: false,

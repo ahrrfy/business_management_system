@@ -944,15 +944,16 @@ function OnlineDeliveryModal({
         </div>
 
         <div className="mb-4 space-y-2 rounded-xl border border-border/80 bg-muted/30 p-3 text-xs leading-relaxed">
-          {isOnlineFree ? (
+          {isOnlineFree && (
             <div className="flex items-center gap-1.5 font-bold text-[var(--sem-pos)]">
               <Truck aria-hidden className="size-4 shrink-0" />
-              توصيل مجاني: لا تقبض أي أجرة من الزبون، وأجرتك مستحقة على المتجر.
+              توصيل مجاني: لا تقبض أجرة التوصيل من الزبون، وأجرتك مستحقة على المتجر.
             </div>
-          ) : due > 0 ? (
+          )}
+          {due > 0 ? (
             <div>
               المطلوب تحصيله نقداً: <span className="font-extrabold tabular-nums text-teal-700 dark:text-teal-400">{claimMoney(row.codDue)} د.ع</span>
-              {fee > 0 && <span className="text-muted-foreground"> (+ أجرتك {money(row.courierFee)} د.ع تقبضها من الزبون)</span>}
+              {!isOnlineFree && fee > 0 && <span className="text-muted-foreground"> (+ أجرتك {money(row.courierFee)} د.ع تقبضها من الزبون)</span>}
               . سيُضاف مبلغ التوريد إلى عهدتك حتى تُورّده للمتجر.
             </div>
           ) : (

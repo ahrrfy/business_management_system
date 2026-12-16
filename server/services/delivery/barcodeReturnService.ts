@@ -39,7 +39,9 @@ export interface BarcodeReturnInput {
   barcode: string;
   returnReason?: string | null;
   refundShiftId?: number | null;
+  cashBucket?: "DRAWER" | "TREASURY" | null;
   workOrderDisposition?: "RETURN_TO_READY" | "CANCEL_FINAL" | null;
+  onlineOrderDisposition?: "RETURN_TO_PROCESSING" | "CANCEL_FINAL" | null;
   clientRequestId?: string | null;
 }
 
@@ -402,7 +404,9 @@ export async function returnByBarcode(
         consignmentId: Number(matchedCn.id),
         reason: defaultReason,
         ...(input.refundShiftId !== undefined ? { refundShiftId: input.refundShiftId } : {}),
+        ...(input.cashBucket != null ? { cashBucket: input.cashBucket } : {}),
         ...(input.workOrderDisposition != null ? { workOrderDisposition: input.workOrderDisposition } : {}),
+        ...(input.onlineOrderDisposition != null ? { onlineOrderDisposition: input.onlineOrderDisposition } : {}),
         clientRequestId:
           input.clientRequestId ?? `barcode-shipment-return:${matchedCn.id}`,
       },
@@ -444,8 +448,10 @@ export async function returnByBarcode(
   const res = await returnConsignment(Number(matchedCn.id), {
     ...returnActor,
     returnReason: defaultReason,
-    refundShiftId: input.refundShiftId,
+    refundShiftId: input.cashBucket === "TREASURY" ? null : input.refundShiftId,
+    cashBucket: input.cashBucket ?? null,
     workOrderDisposition: input.workOrderDisposition ?? null,
+    onlineOrderDisposition: input.onlineOrderDisposition ?? null,
     clientRequestId: input.clientRequestId,
   });
 

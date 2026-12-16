@@ -772,6 +772,11 @@ function AftercareDetail({
   branchId?: number;
   onChange: () => Promise<void>;
 }) {
+  const me = trpc.auth.me.useQuery();
+  const isManagerOrAdmin =
+    me.data?.role === "manager" ||
+    me.data?.role === "admin" ||
+    me.data?.isOwner === true;
   const detail = trpc.delivery.fulfillment.aftercare.get.useQuery({
     id,
     branchId,
@@ -905,6 +910,7 @@ function AftercareDetail({
                 </SubmitButton>
               )}
             {canCancel &&
+              isManagerOrAdmin &&
               row.status !== "DRAFT" &&
               data.lines.some((line) => line.disposition === "MISSING_HELD") &&
               data.lines.every((line) => line.executedBaseQuantity === 0) && (

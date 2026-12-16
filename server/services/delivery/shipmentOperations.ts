@@ -83,6 +83,8 @@ export interface DeclareShipmentReturnInput extends Omit<
 }
 export interface ReturnShipmentInput extends ShipmentReasonInput {
   workOrderDisposition?: "RETURN_TO_READY" | "CANCEL_FINAL" | null;
+  onlineOrderDisposition?: "RETURN_TO_PROCESSING" | "CANCEL_FINAL" | null;
+  cashBucket?: "DRAWER" | "TREASURY" | null;
   refundShiftId?: number | null;
   courierReturnTripFee?: CourierReturnTripFeeOption | null;
 }
@@ -472,8 +474,10 @@ export async function returnShipment(
           {
             ...actor,
             returnReason: input.reason,
-            refundShiftId: input.refundShiftId,
+            refundShiftId: input.cashBucket === "TREASURY" ? null : input.refundShiftId,
+            cashBucket: input.cashBucket ?? null,
             workOrderDisposition: input.workOrderDisposition ?? null,
+            onlineOrderDisposition: input.onlineOrderDisposition ?? null,
             courierReturnTripFee: input.courierReturnTripFee ?? null,
             clientRequestId: memberKey(input, Number(row.id)),
           },
@@ -547,17 +551,26 @@ export async function returnShipment(
         ) ||
         Array.from(feeByInvoice.values()).some((fee) => fee.gt(0))
       ) {
-        const cash = await resolveBranchCashShiftTx(
-          tx,
-          Number(rows[0].branchId),
-          input.refundShiftId ?? null,
-        );
-        refundShiftId = cash.shiftId;
-        await lockCashSourceForUpdate(tx, {
-          branchId: Number(rows[0].branchId),
-          cashBucket: "DRAWER",
-          shiftId: cash.shiftId,
-        });
+        if (input.cashBucket === "TREASURY") {
+          refundShiftId = null;
+          await lockCashSourceForUpdate(tx, {
+            branchId: Number(rows[0].branchId),
+            cashBucket: "TREASURY",
+            shiftId: null,
+          });
+        } else {
+          const cash = await resolveBranchCashShiftTx(
+            tx,
+            Number(rows[0].branchId),
+            input.refundShiftId ?? null,
+          );
+          refundShiftId = cash.shiftId;
+          await lockCashSourceForUpdate(tx, {
+            branchId: Number(rows[0].branchId),
+            cashBucket: "DRAWER",
+            shiftId: cash.shiftId,
+          });
+        }
       }
     },
     async (tx) => {

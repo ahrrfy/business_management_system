@@ -403,18 +403,18 @@ export function WorkOrderPreviewDrawer({
                   <CheckCircle2 aria-hidden className="size-4 inline-block align-text-bottom me-1" /> اكتمل الأمر
                 </button>
               )}
-              {canRequestControl && d.status !== "DELIVERED" && d.status !== "CANCELLED" && (
+              {canRequestControl && d.status !== "DELIVERED" && d.status !== "CANCELLED" && d.invoiceId == null && (
                 <button className="wob-btn wob-btn-ghost" disabled={busy} onClick={() => onEdit(d.id)}>
                   <Pencil aria-hidden className="size-4 inline-block align-text-bottom me-1" /> {isManager ? "تعديل" : "طلب تعديل"}
                 </button>
               )}
-              {canRequestCancel && d.status !== "DELIVERED" && d.status !== "CANCELLED" && (
+              {canRequestCancel && d.status !== "DELIVERED" && d.status !== "CANCELLED" && d.invoiceId == null && (
                 <button className="wob-btn wob-btn-danger" disabled={busy} onClick={() => onCancel(d)}>
                   {isManager ? "إلغاء الأمر" : "طلب إلغاء الأمر"}
                 </button>
               )}
-              {d.status === "DELIVERED" && d.invoiceId && (
-                // رابط مباشر لتفاصيل الفاتورة الصادرة عن التسليم (كان يهبط على القائمة العامة)
+              {d.invoiceId != null && (
+                // رابط مباشر لتفاصيل الفاتورة الصادرة عن الأمر (سواء اكتمل التسليم أو أُصدرت مسبقاً)
                 <Link href={`/invoices/${d.invoiceId}`} className="wob-btn wob-btn-ghost">الفاتورة #{d.invoiceId}</Link>
               )}
             </div>

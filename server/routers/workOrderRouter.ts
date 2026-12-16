@@ -256,6 +256,7 @@ const workOrderReversePayload = z.object({
   preserveDepositAsLiability: z.boolean().optional(),
   reopenTargetStatus: z.enum(["READY", "IN_PROGRESS", "RECEIVED"]).optional(),
   postReopenEdit: workOrderCommercialPayload.nullish(),
+  refundRail: z.enum(["DRAWER", "TREASURY"]).nullish(),
   refundShiftId: z.number().int().positive().nullish(),
   refundSources: z.array(workOrderRefundSourcePlan).max(200),
 });

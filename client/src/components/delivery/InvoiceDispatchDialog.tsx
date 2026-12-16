@@ -221,6 +221,7 @@ export function InvoiceDispatchDialog({
    * صريحاً بجوارها. الحمولة لا تحمل العَلَم إلّا بعد أن يقرأ الموظّف ماذا يترك خلفه.
    */
   const [partialNotice, setPartialNotice] = useState<string | null>(null);
+  const [partialConfirmed, setPartialConfirmed] = useState(false);
   const workflowPrinter = useWorkflowDocumentPrinter(driverBranchId ?? 0);
   const dispatchWinsRef = useRef<{ pack: Window | null; label: Window | null; branchId: number } | null>(null);
 
@@ -289,6 +290,7 @@ export function InvoiceDispatchDialog({
       return;
     }
     const useAbsorb = forceAbsorbHeldDiff ?? absorbHeldDiff;
+    const usePartial = partialDispatchConfirmed ?? partialConfirmed;
     const payload = {
       invoiceId: invoice.id,
       ...(invoiceIds.length > 1 || candidatesQ.data?.requiredInvoiceIds.length ? { invoiceIds } : {}),
@@ -302,7 +304,7 @@ export function InvoiceDispatchDialog({
       ...(governorate ? { governorate } : {}),
       assignedUserId: assignedUserId ? Number(assignedUserId) : undefined,
       externalTrackingRef: externalTrackingRef.trim() || undefined,
-      ...(partialDispatchConfirmed ? { partialDispatchConfirmed: true } : {}),
+      ...(usePartial ? { partialDispatchConfirmed: true } : {}),
       ...(useAbsorb ? { absorbHeldFeeDifferenceByShop: true } : {}),
     };
     const fingerprint = JSON.stringify(payload);
@@ -641,7 +643,10 @@ export function InvoiceDispatchDialog({
               variant="outline"
               className="mt-2"
               disabled={dispatch.isPending}
-              onClick={() => submit(true)}
+              onClick={() => {
+                setPartialConfirmed(true);
+                submit(true);
+              }}
             >
               أقرّ الإرسال الجزئيّ وأرسل الآن
             </Button>
