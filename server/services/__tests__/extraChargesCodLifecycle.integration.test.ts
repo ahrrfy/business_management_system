@@ -494,17 +494,33 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
     );
     const codWoId = codPickupWo.workOrders[0]!.workOrderId;
     await db().update(s.workOrders).set({ status: "READY" }).where(eq(s.workOrders.id, codWoId));
+    // (i-a) COD direct pickup WITHOUT addToCustomerDebt still rejects unpaid remainder
     await expect(
       deliverWorkOrder(
         {
           workOrderId: codWoId,
           payment: { amount: "45000.00", method: "CASH" },
-          addToCustomerDebt: true,
           clientRequestId: key("wo-cod-partial-fail"),
         },
         MANAGER,
       ),
     ).rejects.toThrow(COD_PICKUP_PAYMENT_ERROR_AR("15000.00"));
+
+    // (i-b) COD direct pickup WITH addToCustomerDebt + manager approval succeeds and atomically upgrades paymentMode -> CREDIT
+    const codConverted = await deliverWorkOrder(
+      {
+        workOrderId: codWoId,
+        payment: { amount: "45000.00", method: "CASH" },
+        addToCustomerDebt: true,
+        clientRequestId: key("wo-cod-partial-approved"),
+      },
+      MANAGER,
+    );
+    const [codWoAfter] = await db().select().from(s.workOrders).where(eq(s.workOrders.id, codWoId));
+    expect(codWoAfter.status).toBe("DELIVERED");
+    expect(codWoAfter.paymentMode).toBe("CREDIT");
+    const [codInvAfter] = await db().select().from(s.invoices).where(eq(s.invoices.id, codConverted.invoiceId));
+    expect(codInvAfter.paymentMode).toBe("CREDIT");
 
     // (ii) CREDIT direct pickup with addToCustomerDebt=true allows partial 45k -> proportional split (33,750 goods + 11,250 extra)
     const woRes = await checkoutReception(

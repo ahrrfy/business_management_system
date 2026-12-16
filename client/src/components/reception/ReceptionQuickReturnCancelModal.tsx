@@ -18,6 +18,7 @@ import { SalesReturnDrawer } from "@/components/invoice/SalesReturnDrawer";
 import { QuickCancelInvoiceDialog } from "@/components/invoice/QuickCancelInvoiceDialog";
 import ReverseDeliveryRequestDialog from "@/components/workOrders/ReverseDeliveryRequestDialog";
 import { WorkOrderQuickCancelDialog } from "@/components/workOrders/WorkOrderQuickCancelDialog";
+import { StaffReturnRequestForm } from "@/components/reception/ReceptionInvoiceQueue";
 import { receptionInvoiceActions, receptionOperationAllowed } from "@/lib/receptionOperationAccess";
 import { fmt } from "@/lib/money";
 import { trpc } from "@/lib/trpc";
@@ -42,6 +43,7 @@ export function ReceptionQuickReturnCancelModal({
   const [q, setQ] = useState("");
   const [tab, setTab] = useState<"invoices" | "orders">("invoices");
   const [returnInvoiceId, setReturnInvoiceId] = useState<number | null>(null);
+  const [returnRequestRow, setReturnRequestRow] = useState<{ id: number; invoiceNumber: string; total: string } | null>(null);
   const [cancelInvoiceId, setCancelInvoiceId] = useState<number | null>(null);
   const [cancelWorkOrderId, setCancelWorkOrderId] = useState<number | null>(null);
 
@@ -225,6 +227,23 @@ export function ReceptionQuickReturnCancelModal({
                                   <RotateCcw aria-hidden className="size-3.5" />
                                   مرتجع
                                 </Button>
+                              ) : actions.canRequestReturn ? (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-8 gap-1 text-xs"
+                                  onClick={() =>
+                                    setReturnRequestRow({
+                                      id: r.id,
+                                      invoiceNumber: r.invoiceNumber,
+                                      total: String(r.total),
+                                    })
+                                  }
+                                >
+                                  <RotateCcw aria-hidden className="size-3.5" />
+                                  طلب مرتجع
+                                </Button>
                               ) : null}
                               {canCancelRow ? (
                                 <Button
@@ -314,12 +333,49 @@ export function ReceptionQuickReturnCancelModal({
         onOpenChange={(v) => {
           if (!v) setCancelInvoiceId(null);
         }}
-        onSwitchToReturn={(id) => setReturnInvoiceId(id)}
+        onSwitchToReturn={
+          actions.canCreateReturn
+            ? (id) => setReturnInvoiceId(id)
+            : actions.canRequestReturn
+              ? (id) => {
+                  const found = invoiceRows.find((r) => r.id === id);
+                  if (found) {
+                    setReturnRequestRow({
+                      id: found.id,
+                      invoiceNumber: found.invoiceNumber,
+                      total: String(found.total),
+                    });
+                  }
+                }
+              : undefined
+        }
         onSuccess={() => {
           setCancelInvoiceId(null);
           void invoicesQ.refetch();
         }}
       />
+
+      {returnRequestRow && actions.canRequestReturn && (
+        <div
+          className="fixed inset-0 z-[120] grid place-items-center bg-black/50 p-4"
+          dir="rtl"
+          onClick={() => setReturnRequestRow(null)}
+        >
+          <div
+            className="w-full max-w-sm space-y-3 rounded-2xl bg-card p-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-sm font-extrabold">طلب مرتجع — #{returnRequestRow.invoiceNumber}</h3>
+            <StaffReturnRequestForm
+              row={returnRequestRow}
+              onClose={() => {
+                setReturnRequestRow(null);
+                void invoicesQ.refetch();
+              }}
+            />
+          </div>
+        </div>
+      )}
 
       <WorkOrderQuickCancelDialog
         workOrderId={cancelWorkOrderId}

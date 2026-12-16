@@ -64,6 +64,7 @@ import { reassignWorkOrder, releaseWorkOrder } from "../services/workOrder/lifec
 import { setWorkOrderKanbanState } from "../services/workOrder/kanbanState";
 import { activeWorkOrderConsignmentJoinCondition, excludeDispatchedReadySql, findSiblingWorkOrdersByBaseCode, loadWorkOrderLinkedChargesBeforeInvoice, loadWorkOrderListEffectiveFinancials, resolveHandoverBarcodeTarget, resolveWorkOrderHandoverFinancials, resolveWorkOrderSiblingsSummary } from "../services/workOrder/kanbanQueries";
 import { shelfAuditDeliverWorkOrders } from "../services/workOrder/shelfAudit";
+import { computeHandoverCreditEligibilities } from "../services/workOrder/creditEligibility";
 import {
   collapseLinkedDeliveryBarcodeCandidates,
   namespaceAllowsTarget,
@@ -964,18 +965,118 @@ export const workOrderRouter = router({
         }
       }
       // §٧ defense-in-depth: معلومة الإرسالية/الجهة تُحجب عمّن لا يرى «store» READ (نفس بوّابة DeliveryHub).
-      const financialsById = await loadWorkOrderListEffectiveFinancials(rows); const seeDelivery = canSeeDeliveryForUser(ctx.user);
-      return rows.map((r) => ({
-        ...r, ...(financialsById.get(Number(r.id)) ?? { effectiveSalePrice: String(r.salePrice), effectiveDeposit: r.deposit }),
-        thumbnailUrl: thumbs.get(Number(r.id)) ?? null,
-        consignmentId: seeDelivery ? r.consignmentId : null,
-        consignmentStatus: seeDelivery ? r.consignmentStatus : null,
-        parcelStatus: seeDelivery ? r.parcelStatus : null,
-        consignmentNumber: seeDelivery ? r.consignmentNumber : null,
-        courierDeliveredAt: seeDelivery ? r.courierDeliveredAt : null,
-        deliveryPartyId: seeDelivery ? r.deliveryPartyId : null,
-        deliveryPartyName: seeDelivery ? r.deliveryPartyName : null,
-      }));
+      const financialsById = await loadWorkOrderListEffectiveFinancials(rows);
+      const seeDelivery = canSeeDeliveryForUser(ctx.user);
+
+      // جلب آخر إرسالية تاريخية (حتى لو RETURNED أو CANCELLED أو DELIVERED) لصفوف READY بلا إرسالية نشطة
+      // لمنع التخمين البصري الأعمى من invoiceId != null في طابور الاستقبال.
+      const lastCnByWoId = new Map<
+        number,
+        {
+          status: typeof deliveryConsignments.$inferSelect["status"];
+          partyName: string | null;
+          consignmentNumber: string;
+        }
+      >();
+      const readyNoActiveCn = seeDelivery
+        ? rows.filter((r) => r.status === "READY" && r.consignmentId == null)
+        : [];
+      if (readyNoActiveCn.length > 0) {
+        const woIdsNoCn = readyNoActiveCn.map((r) => Number(r.id));
+        const invIdsNoCn = Array.from(
+          new Set(
+            readyNoActiveCn
+              .map((r) => (r.invoiceId != null ? Number(r.invoiceId) : 0))
+              .filter((id) => id > 0),
+          ),
+        );
+        const histConds = [inArray(deliveryConsignments.workOrderId, woIdsNoCn)];
+        if (invIdsNoCn.length > 0) {
+          histConds.push(inArray(deliveryConsignments.invoiceId, invIdsNoCn));
+        }
+        const histCns = await db
+          .select({
+            id: deliveryConsignments.id,
+            workOrderId: deliveryConsignments.workOrderId,
+            invoiceId: deliveryConsignments.invoiceId,
+            status: deliveryConsignments.status,
+            consignmentNumber: deliveryConsignments.consignmentNumber,
+            partyName: deliveryParties.name,
+          })
+          .from(deliveryConsignments)
+          .leftJoin(deliveryParties, eq(deliveryConsignments.partyId, deliveryParties.id))
+          .where(histConds.length > 1 ? or(...histConds) : histConds[0]!)
+          .orderBy(desc(deliveryConsignments.id));
+        const byInv = new Map<number, (typeof histCns)[number]>();
+        for (const h of histCns) {
+          if (h.workOrderId != null && !lastCnByWoId.has(Number(h.workOrderId))) {
+            lastCnByWoId.set(Number(h.workOrderId), {
+              status: h.status,
+              partyName: h.partyName ?? null,
+              consignmentNumber: h.consignmentNumber,
+            });
+          }
+          if (h.invoiceId != null && !byInv.has(Number(h.invoiceId))) {
+            byInv.set(Number(h.invoiceId), h);
+          }
+        }
+        for (const r of readyNoActiveCn) {
+          const woId = Number(r.id);
+          if (!lastCnByWoId.has(woId) && r.invoiceId != null) {
+            const matched = byInv.get(Number(r.invoiceId));
+            if (matched) {
+              lastCnByWoId.set(woId, {
+                status: matched.status,
+                partyName: matched.partyName ?? null,
+                consignmentNumber: matched.consignmentNumber,
+              });
+            }
+          }
+        }
+      }
+
+      const readyCreditTargets = rows
+        .filter((r) => r.status === "READY")
+        .map((r) => {
+          const fin = financialsById.get(Number(r.id));
+          const effSale = fin?.effectiveSalePrice ?? String(r.salePrice);
+          const effDep = fin?.effectiveDeposit ?? r.deposit ?? "0";
+          const rem = round2(money(effSale).minus(money(effDep)));
+          return {
+            key: Number(r.id),
+            customerId: r.customerId != null ? Number(r.customerId) : null,
+            remainingDue: rem.gt(0) ? rem.toFixed(2) : "0.00",
+          };
+        });
+      const creditByWoId = await computeHandoverCreditEligibilities(
+        db,
+        readyCreditTargets,
+        { userId: ctx.user.id, role: ctx.user.role, isOwner: ctx.user.isOwner },
+      );
+
+      return rows.map((r) => {
+        const woId = Number(r.id);
+        const lastCn = seeDelivery ? lastCnByWoId.get(woId) : undefined;
+        const creditInfo = creditByWoId.get(woId);
+        return {
+          ...r,
+          ...(financialsById.get(woId) ?? { effectiveSalePrice: String(r.salePrice), effectiveDeposit: r.deposit }),
+          thumbnailUrl: thumbs.get(woId) ?? null,
+          consignmentId: seeDelivery ? r.consignmentId : null,
+          consignmentStatus: seeDelivery ? r.consignmentStatus : null,
+          parcelStatus: seeDelivery ? r.parcelStatus : null,
+          consignmentNumber: seeDelivery ? r.consignmentNumber : null,
+          courierDeliveredAt: seeDelivery ? r.courierDeliveredAt : null,
+          deliveryPartyId: seeDelivery ? r.deliveryPartyId : null,
+          deliveryPartyName: seeDelivery ? r.deliveryPartyName : null,
+          lastConsignmentStatus: lastCn?.status ?? null,
+          lastConsignmentPartyName: lastCn?.partyName ?? null,
+          lastConsignmentNumber: lastCn?.consignmentNumber ?? null,
+          customerCreditPolicy: creditInfo?.customerCreditPolicy ?? null,
+          creditDirectAllowed: creditInfo?.creditDirectAllowed ?? false,
+          creditBlockReason: creditInfo?.creditBlockReason ?? null,
+        };
+      });
     }),
 
   /**
@@ -1304,6 +1405,41 @@ export const workOrderRouter = router({
     const nextActionReason =
       nextAction == null ? nextActionTerminalReason("WORK_ORDER", wo.status) : null;
 
+    const getFin = resolveWorkOrderHandoverFinancials(
+      {
+        salePrice: String(wo.salePrice),
+        deposit: wo.deposit != null ? String(wo.deposit) : null,
+        invoiceId: wo.invoiceId != null ? Number(wo.invoiceId) : null,
+      },
+      wo.invoiceId != null && wo.invoiceStatus != null
+        ? {
+            status: wo.invoiceStatus,
+            total: wo.invoiceTotal ?? wo.salePrice,
+            returnedTotal: wo.invoiceReturnedTotal ?? "0",
+            paidAmount: wo.invoicePaidAmount ?? "0",
+          }
+        : null,
+    );
+    const getRem = round2(money(getFin.salePrice).minus(money(getFin.deposit ?? "0")));
+    const getCreditInfo = (
+      await computeHandoverCreditEligibilities(
+        db,
+        [
+          {
+            key: Number(wo.id),
+            customerId: wo.customerId != null ? Number(wo.customerId) : null,
+            remainingDue: getRem.gt(0) ? getRem.toFixed(2) : "0.00",
+          },
+        ],
+        { userId: ctx.user.id, role: ctx.user.role, isOwner: ctx.user.isOwner },
+      )
+    ).get(Number(wo.id));
+    const creditFields = {
+      customerCreditPolicy: getCreditInfo?.customerCreditPolicy ?? null,
+      creditDirectAllowed: getCreditInfo?.creditDirectAllowed ?? false,
+      creditBlockReason: getCreditInfo?.creditBlockReason ?? null,
+    };
+
     // §٧ تكلفة: نُخفي materialsCost/laborCost/unitCost عن غير المرتفعين (defense-in-depth).
     // نُبقي شكل الـtype ثابتاً (null بدلاً من حذف الحقول) لئلا تنكسر شاشة التفاصيل.
     if (!canSeeCostForUser(ctx.user)) {
@@ -1311,6 +1447,7 @@ export const workOrderRouter = router({
       return {
         ...wo,
         ...deliveryInfo,
+        ...creditFields,
         materialsCost: null as unknown as string,
         laborCost: null as unknown as string,
         materials: safeMaterials,
@@ -1323,7 +1460,7 @@ export const workOrderRouter = router({
         nextActionReason,
       };
     }
-    return { ...wo, ...deliveryInfo, materials, images, designPinnedRevision, blockingTask, siblings, qrPayload, nextAction, nextActionReason };
+    return { ...wo, ...deliveryInfo, ...creditFields, materials, images, designPinnedRevision, blockingTask, siblings, qrPayload, nextAction, nextActionReason };
   }),
 
   getByNumber: workordersReadProcedure
@@ -1729,10 +1866,28 @@ export const workOrderRouter = router({
           hasWoExtra ? { extraTotal: woExtraTotal, extraPaid: woExtraPaid } : null,
         );
 
+        const woRemD = round2(money(woFin.salePrice).minus(money(woFin.deposit ?? "0")));
+        const woCredit = (
+          await computeHandoverCreditEligibilities(
+            db,
+            [
+              {
+                key: Number(row.id),
+                customerId: row.customerId != null ? Number(row.customerId) : null,
+                remainingDue: woRemD.gt(0) ? woRemD.toFixed(2) : "0.00",
+              },
+            ],
+            { userId: ctx.user.id, role: ctx.user.role, isOwner: ctx.user.isOwner },
+          )
+        ).get(Number(row.id));
+
         return {
           ...row,
           salePrice: woFin.salePrice,
           deposit: woFin.deposit,
+          customerCreditPolicy: woCredit?.customerCreditPolicy ?? null,
+          creditDirectAllowed: woCredit?.creditDirectAllowed ?? false,
+          creditBlockReason: woCredit?.creditBlockReason ?? null,
           extraTotal: woExtraTotal,
           extraPaid: woExtraPaid,
           extraUnpaid: woExtraUnpaid,
@@ -1765,6 +1920,8 @@ export const workOrderRouter = router({
         .select({
           id: invoices.id,
           sourceId: invoices.sourceId,
+          shiftId: invoices.shiftId,
+          paymentMode: invoices.paymentMode,
           correctionOfInvoiceId: invoices.correctionOfInvoiceId,
           sourceType: invoices.sourceType,
           orderNumber: invoices.invoiceNumber,
@@ -1868,8 +2025,41 @@ export const workOrderRouter = router({
           { extraTotal: invExtraTotal, extraPaid: invExtraPaid },
         );
 
+        const invShiftRow =
+          inv.shiftId != null
+            ? (
+                await db
+                  .select({ shiftType: shifts.shiftType })
+                  .from(shifts)
+                  .where(eq(shifts.id, Number(inv.shiftId)))
+                  .limit(1)
+              )[0]
+            : null;
+        const receptionCollectible =
+          (inv.shiftId == null && inv.sourceType === "WORKORDER") ||
+          (invShiftRow != null &&
+            ["RECEPTION", "PRINT_SERVICES"].includes(invShiftRow.shiftType));
+        const invRemD = round2(money(invFin.salePrice).minus(money(invFin.deposit ?? "0")));
+        const invCredit = (
+          await computeHandoverCreditEligibilities(
+            db,
+            [
+              {
+                key: Number(inv.id),
+                customerId: inv.customerId != null ? Number(inv.customerId) : null,
+                remainingDue: invRemD.gt(0) ? invRemD.toFixed(2) : "0.00",
+              },
+            ],
+            { userId: ctx.user.id, role: ctx.user.role, isOwner: ctx.user.isOwner },
+          )
+        ).get(Number(inv.id));
+
         return {
           ...inv,
+          receptionCollectible,
+          customerCreditPolicy: invCredit?.customerCreditPolicy ?? null,
+          creditDirectAllowed: invCredit?.creditDirectAllowed ?? false,
+          creditBlockReason: invCredit?.creditBlockReason ?? null,
           salePrice: invFin.salePrice,
           deposit: invFin.deposit ?? "0.00",
           extraTotal: invExtraTotal,

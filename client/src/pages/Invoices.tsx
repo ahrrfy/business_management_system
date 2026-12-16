@@ -764,8 +764,7 @@ export default function Invoices() {
                     r.status === "SUPERSEDED" ||
                     r.sourceType === "WORKORDER" ||
                     (!!r.consignmentStatus && r.consignmentStatus !== "CANCELLED") ||
-                    !D(r.returnedTotal ?? "0").isZero() ||
-                    !D(r.paidAmount ?? "0").isZero(),
+                    !D(r.returnedTotal ?? "0").isZero(),
                   gate: {operations: ["sales.reissue", "salesControl.requestExchange"],  roles: ["manager"], module: "sales", level: "FULL" },
                 },
                 {
@@ -793,7 +792,12 @@ export default function Invoices() {
                   label: "إلغاء إسناد التوصيل",
                   onSelect: () => setCancelDeliveryTarget(r),
                   variant: "destructive",
-                  hidden: r.consignmentId == null || (r.consignmentParcelStatus !== "ASSIGNED" && r.consignmentParcelStatus !== "OUT_FOR_DELIVERY" && r.consignmentParcelStatus !== "FAILED"),
+                  hidden:
+                    r.consignmentId == null ||
+                    (r.consignmentParcelStatus !== "ASSIGNED" &&
+                      r.consignmentParcelStatus !== "ACCEPTED" &&
+                      r.consignmentParcelStatus !== "OUT_FOR_DELIVERY" &&
+                      r.consignmentParcelStatus !== "FAILED"),
                   gate: {operations: ["delivery.cancelAssignment"],  roles: ["manager", "cashier"], module: "store", level: "FULL" },
                 },
                 {
@@ -821,7 +825,7 @@ export default function Invoices() {
                   },
                 },
                 { key: "return", kind: "reverse", label: "مرتجع", href: `/returns?portal=sales&invoice=${encodeURIComponent(r.invoiceNumber)}`, hidden: !returnable, gate: { operations: ["returns.create", "returns.executeSalesReturnCart"], ...{ anyOf: [{ roles: ["cashier", "manager"], module: "sales", level: "FULL" }, { roles: ["cashier", "manager", "print_operator"], module: "workorders", level: "FULL" }, { roles: ["cashier", "manager", "print_operator"], module: "pos", level: "FULL" }] } } },
-                { key: "cancel", kind: "cancel", variant: "destructive", label: "إلغاء الفاتورة", onSelect: () => setCancelInvoiceId(r.id), hidden: !returnable || r.consignmentStatus === "DELIVERED" || r.consignmentStatus === "PARTIAL", gate: { operations: ["sales.cancel"], ...{ anyOf: [{ roles: ["cashier", "manager"], module: "sales", level: "FULL" }, { roles: ["cashier", "manager", "print_operator"], module: "workorders", level: "FULL" }, { roles: ["cashier", "manager", "print_operator"], module: "pos", level: "FULL" }] } } },
+                { key: "cancel", kind: "cancel", variant: "destructive", label: "إلغاء الفاتورة", onSelect: () => setCancelInvoiceId(r.id), hidden: !returnable || r.consignmentStatus === "DELIVERED" || r.consignmentStatus === "PARTIAL", gate: { operations: ["sales.cancel", "sales.cancelUnpaidCod"], ...{ anyOf: [{ roles: ["cashier", "manager"], module: "sales", level: "FULL" }, { roles: ["cashier", "manager", "print_operator"], module: "workorders", level: "FULL" }, { roles: ["cashier", "manager", "print_operator"], module: "pos", level: "FULL" }] } } },
               ]}
             />
           );

@@ -9,6 +9,10 @@ describe("requiresFullPaymentAtHandover — ضمان الدفع الكامل ل�
     expect(requiresFullPaymentAtHandover("COD", false)).toBe(true);
   });
 
+  it("COD + استلام مع تفويض التحويل إلى آجل ⇒ مسموح (يُرقَّى ذرياً إلى CREDIT)", () => {
+    expect(requiresFullPaymentAtHandover("COD", false, { allowCreditConversion: true })).toBe(false);
+  });
+
   it("COD + توصيل ⇒ لا يُلزم (المندوب يقبض؛ متبقٍّ = تسليم جزئيّ مشروع)", () => {
     expect(requiresFullPaymentAtHandover("COD", true)).toBe(false);
   });

@@ -30,6 +30,9 @@ export interface PickupOrder {
   title: string;
   salePrice: string;
   deposit?: string | null;
+  customerCreditPolicy?: "NO_CUSTOMER" | "CASH_ONLY" | "CREDIT_ELIGIBLE" | null;
+  creditDirectAllowed?: boolean | null;
+  creditBlockReason?: string | null;
 }
 
 export interface PickupPayment {
@@ -50,9 +53,10 @@ export interface PickupDeliveryExtra {
  * الشغل (ReceptionOrderQueue) لأوامر READY بلا `hasDelivery`. يُعيد إنتاج نموذج الدفع في
  * WorkOrderDetail.tsx (المبلغ/الطريقة/المرجع) داخل حوارٍ منبثق بدل صفحة كاملة.
  */
-export function MarkPickedUpDialog({ order, pending, onClose, onConfirm }: {
+export function MarkPickedUpDialog({ order, pending, canSelfApproveDebt = false, onClose, onConfirm }: {
   order: PickupOrder | null;
   pending: boolean;
+  canSelfApproveDebt?: boolean;
   onClose: () => void;
   onConfirm: (payment?: PickupPayment, extra?: PickupDeliveryExtra) => void;
 }) {
@@ -96,6 +100,11 @@ export function MarkPickedUpDialog({ order, pending, onClose, onConfirm }: {
   const confirmed = confirmText.trim() === "تسليم";
   const unpaidRemainder = positiveDiff(remainingDue.toFixed(2), payAmountD.toFixed(2));
   const hasUnpaidRemainder = unpaidRemainder.gt(0);
+  const noCustomerLinked = order.customerCreditPolicy === "NO_CUSTOMER";
+  const canDirectCredit = Boolean(order.creditDirectAllowed) && !noCustomerLinked;
+  const debtAuthorized =
+    !hasUnpaidRemainder ||
+    (addToCustomerDebt && (canDirectCredit || canSelfApproveDebt || Boolean(managerApproval)));
   const normalizedAmount = payNow ? payAmountD.toFixed(2) : "0.00";
   const effectiveBranchId = order.branchId ? Number(order.branchId) : null;
   const externalFingerprint = effectiveBranchId
@@ -156,8 +165,12 @@ export function MarkPickedUpDialog({ order, pending, onClose, onConfirm }: {
       setError("أكّد الدفع الخارجي أولاً قبل التسليم.");
       return;
     }
-    if (hasUnpaidRemainder && (!addToCustomerDebt || !managerApproval)) {
-      setError(`لا يمكن تسليم الطلب بمتبقٍ غير مستحصل (${fmt(unpaidRemainder.toFixed(2))} د.ع) دون اعتماد المسؤول لإضافته إلى ذمة العميل.`);
+    if (hasUnpaidRemainder && !debtAuthorized) {
+      setError(
+        noCustomerLinked
+          ? "الطلب غير مربوط بعميل مسجّل — حصّل كامل المبلغ الآن أو اربط الطلب بعميل أولاً."
+          : `لا يمكن تسليم الطلب بمتبقٍ غير مستحصل (${fmt(unpaidRemainder.toFixed(2))} د.ع) دون تفعيل الترحيل لذمة العميل أو اعتماد المسؤول.`,
+      );
       return;
     }
     setError("");
@@ -241,35 +254,89 @@ export function MarkPickedUpDialog({ order, pending, onClose, onConfirm }: {
               <span>متبقٍ غير مستحصل:</span>
               <span dir="ltr" className="tabular-nums font-mono text-sm">{fmt(unpaidRemainder.toFixed(2))} د.ع</span>
             </div>
-            <p className="text-muted-foreground text-[11px] leading-relaxed">
-              وفقاً لسياسة الرقابة المالية، يُمنع تسليم الطلب بمتبقٍ غير مستحصل إلا بعد استيفاء المبلغ كاملاً أو الحصول على اعتماد المسؤول لتحويله إلى ذمة العميل.
-            </p>
-            {managerApproval ? (
-              <div className="flex items-center justify-between rounded bg-card/80 p-2 border border-border">
-                <span className="flex items-center gap-1.5 text-[var(--sem-pos)] font-semibold text-xs">
-                  <ShieldCheck aria-hidden className="size-4 shrink-0" />
-                  تم اعتماد إضافة المتبقي لذمة العميل
-                </span>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="h-6 text-xs text-muted-foreground"
-                  onClick={() => { setManagerApproval(null); setAddToCustomerDebt(false); }}
-                >
-                  إلغاء الاعتماد
-                </Button>
-              </div>
+            {noCustomerLinked ? (
+              <p className="text-destructive font-semibold text-[11px] leading-relaxed">
+                الطلب غير مربوط بعميل مسجّل — لا يمكن ترحيل المتبقي للذمة. حصّل المبلغ كاملاً أو اربط الطلب بعميل أولاً.
+              </p>
+            ) : canDirectCredit ? (
+              <>
+                <p className="text-muted-foreground text-[11px] leading-relaxed">
+                  عميل آجل مؤهّل — يمكنك ترحيل المتبقي لحسابه الآجل مباشرةً ضمن السقف المعتمد دون الحاجة لاعتماد مدير.
+                </p>
+                {addToCustomerDebt ? (
+                  <div className="flex items-center justify-between rounded bg-card/80 p-2 border border-border">
+                    <span className="flex items-center gap-1.5 text-[var(--sem-pos)] font-semibold text-xs">
+                      <ShieldCheck aria-hidden className="size-4 shrink-0" />
+                      سيُرحَّل المتبقي لذمة العميل الآجل (فاتورة آجلة)
+                    </span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-6 text-xs text-muted-foreground"
+                      onClick={() => { setAddToCustomerDebt(false); setManagerApproval(null); }}
+                    >
+                      تراجع
+                    </Button>
+                  </div>
+                ) : (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="w-full text-xs font-semibold border-[var(--sem-pos)]/50 text-[var(--sem-pos)]"
+                    onClick={() => { setAddToCustomerDebt(true); setError(""); }}
+                  >
+                    ترحيل المتبقي لذمة العميل (آجل)
+                  </Button>
+                )}
+              </>
             ) : (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="w-full text-xs font-semibold"
-                onClick={() => setShowManagerApproval(true)}
-              >
-                طلب اعتماد المدير لإضافة المتبقي لذمة العميل
-              </Button>
+              <>
+                <p className="text-muted-foreground text-[11px] leading-relaxed">
+                  {order.creditBlockReason ??
+                    "وفقاً لسياسة الرقابة المالية، يُمنع تسليم الطلب بمتبقٍ غير مستحصل إلا بعد استيفاء المبلغ كاملاً أو الحصول على اعتماد المسؤول لتحويله إلى ذمة العميل."}
+                </p>
+                {managerApproval || (canSelfApproveDebt && addToCustomerDebt) ? (
+                  <div className="flex items-center justify-between rounded bg-card/80 p-2 border border-border">
+                    <span className="flex items-center gap-1.5 text-[var(--sem-pos)] font-semibold text-xs">
+                      <ShieldCheck aria-hidden className="size-4 shrink-0" />
+                      {canSelfApproveDebt && !managerApproval
+                        ? "تم تفعيل إضافة المتبقي لذمة العميل بصلاحيتك الإدارية"
+                        : "تم اعتماد إضافة المتبقي لذمة العميل"}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-6 text-xs text-muted-foreground"
+                      onClick={() => { setManagerApproval(null); setAddToCustomerDebt(false); }}
+                    >
+                      إلغاء الاعتماد
+                    </Button>
+                  </div>
+                ) : canSelfApproveDebt ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="w-full text-xs font-semibold"
+                    onClick={() => { setAddToCustomerDebt(true); setError(""); }}
+                  >
+                    إضافة المتبقي لذمة العميل (بصلاحيتي الإدارية)
+                  </Button>
+                ) : (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="w-full text-xs font-semibold"
+                    onClick={() => setShowManagerApproval(true)}
+                  >
+                    طلب اعتماد المدير لإضافة المتبقي لذمة العميل
+                  </Button>
+                )}
+              </>
             )}
           </div>
         )}
@@ -294,7 +361,7 @@ export function MarkPickedUpDialog({ order, pending, onClose, onConfirm }: {
             variant="destructive"
             className="flex-1"
             onClick={submit}
-            disabled={pending || !confirmed || (hasUnpaidRemainder && !managerApproval)}
+            disabled={pending || !confirmed || !debtAuthorized}
           >
             {pending ? "جارٍ…" : "تسليم وإصدار فاتورة"}
           </Button>

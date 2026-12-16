@@ -22,6 +22,7 @@ import {
   cancelDraft,
   collectDeposit,
   collectOnReceptionInvoice,
+  convertHandoverInvoiceToCredit,
   commitDraft,
   getDraft,
   listDraftPayments,
@@ -483,6 +484,50 @@ export const receptionRouter = router({
               ? "MIXED"
               : (input.payments?.[0]?.method ?? "CASH")),
           collectedIntoShiftId: result.collectedIntoShiftId,
+        },
+      });
+      return result;
+    }),
+
+  convertHandoverInvoiceToCredit: workordersCashierProcedure
+    .input(
+      z.object({
+        invoiceId: z.number().int().positive(),
+        managerApproval: managerApprovalSchema.optional(),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      let approvedByManagerId: number | null = null;
+      if (input.managerApproval) {
+        const effectiveBranchId =
+          ctx.user.role === "admin"
+            ? (ctx.user.branchId ?? undefined)
+            : (ctx.user.branchId ?? 1);
+        approvedByManagerId = await verifyManagerApproval(
+          input.managerApproval,
+          ctx,
+          effectiveBranchId,
+        );
+      }
+      const actor = {
+        userId: ctx.user.id,
+        branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : null,
+        role: ctx.user.role,
+        isOwner: ctx.user.isOwner,
+      };
+      const result = await convertHandoverInvoiceToCredit(
+        { invoiceId: input.invoiceId, managerOverrideByUserId: approvedByManagerId },
+        actor as never,
+      );
+      await logAudit(ctx, {
+        action: "reception.convertHandoverInvoiceToCredit",
+        entityType: "invoice",
+        entityId: input.invoiceId,
+        newValue: {
+          paymentMode: result.paymentMode,
+          remainingAmount: result.remainingAmount,
+          approvalMode: result.approvalMode,
+          managerOverrideByUserId: approvedByManagerId,
         },
       });
       return result;

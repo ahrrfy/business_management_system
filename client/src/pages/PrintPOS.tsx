@@ -896,8 +896,9 @@ export default function PrintPOS() {
           externalPaymentAttemptId: tab.externalPayment?.attemptId,
           externalPaymentDeviceId: tab.externalPayment?.deviceId,
         } : null,
-        overpayHandling: "CASH_REFUND",
-        overpayRefundShiftId: shift.id,
+        ...(!additionalAmount && D(total).lt(D(tab.editingInvoice.preCollected ?? "0"))
+          ? { overpayHandling: "CASH_REFUND" as const, overpayRefundShiftId: shift.id }
+          : {}),
         clientRequestId,
       });
       return;

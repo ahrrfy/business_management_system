@@ -338,7 +338,10 @@ export default function InvoiceDetail() {
   const canCancelDelivery =
     canCancelAssignment &&
     data.consignmentId != null &&
-    (data.consignmentParcelStatus === "ASSIGNED" || data.consignmentParcelStatus === "OUT_FOR_DELIVERY" || data.consignmentParcelStatus === "FAILED");
+    (data.consignmentParcelStatus === "ASSIGNED" ||
+      data.consignmentParcelStatus === "ACCEPTED" ||
+      data.consignmentParcelStatus === "OUT_FOR_DELIVERY" ||
+      data.consignmentParcelStatus === "FAILED");
   // Active COD is reconciled by the same cancellation transaction. Terminal
   // write-offs/returned parcels keep their dedicated delivery workflow.
   const deliveryCancellationBlockReason = data.consignmentId == null ? null

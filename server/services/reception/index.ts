@@ -1,7 +1,7 @@
 // برميل حزمة خدمات محطة خدمة الزبائن (Reception) — ش١+ش٢+ش٣+ش٤.
 // البنية المرجعية في docs/reception-cashier-system-design-2026-08-05.md §٧.
 export { listReceptionInvoices } from "./queries";
-export { collectOnReceptionInvoice } from "./collect";
+export { collectOnReceptionInvoice, convertHandoverInvoiceToCredit } from "./collect";
 // كتّابُ الإيصالات (قبضٌ/ردٌّ على مسوّدة) — محوِّلُ الاستقبال فوق نواة العرابين.
 export { collectDeposit, refundDeposit, type CollectDepositInput, type RefundDepositInput } from "./deposits";
 // دفترُ المال المحتجَز — نواة العرابين (م٣): `server/services/deposits` هي المصدر، لا هذا البرميل.

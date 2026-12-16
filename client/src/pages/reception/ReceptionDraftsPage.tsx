@@ -435,15 +435,32 @@ export function DraftDetailsModal({
   const draft = draftQ.data;
   const payments = paymentsQ.data?.rows ?? [];
   const heldNet = paymentsQ.data?.heldNet ?? "0.00";
+  const hasHeldDeposit = Number(heldNet) > 0;
+  const isElevatedRole = me.data?.role === "admin" || me.data?.role === "manager" || me.data?.isOwner === true;
+  const cancelBlockedByDeposit = hasHeldDeposit;
+  const cancelBlockedByMoneyLock = !hasHeldDeposit && Boolean((draft as { moneyLocked?: boolean } | undefined)?.moneyLocked) && !isElevatedRole;
+  const refundedByParentId = payments.reduce<Map<number, number>>((acc, row) => {
+    const parentId = (row as { parentPaymentId?: number | null }).parentPaymentId;
+    if ((row as { kind?: string }).kind === "REFUND" && parentId != null) {
+      acc.set(Number(parentId), (acc.get(Number(parentId)) ?? 0) + Number(row.amount ?? 0));
+    }
+    return acc;
+  }, new Map());
 
   async function handleCancel() {
     if (!draft) return;
+    if (cancelBlockedByDeposit) {
+      notify.warn("رد العربون المحتجز أولاً قبل إلغاء الطلب المحفوظ.");
+      return;
+    }
+    if (cancelBlockedByMoneyLock) {
+      notify.warn("هذه المسودة تحتوي حركات مالية سابقة — يلزم مدير لإلغائها.");
+      return;
+    }
     const ok = await confirm({
       variant: "danger",
       title: `إلغاء الطلب المحفوظ ${draft.draftNumber}`,
-      description: Number(heldNet) > 0
-        ? `تنبيه: هذا الطلب محتجز عليه عربون (${fmtAr(heldNet)}). يفضل رد العربون أولاً قبل الإلغاء، أو سيتم إلغاؤه إدارياً.`
-        : "هل أنت متأكد من إلغاء هذا الطلب نهائياً؟",
+      description: "هل أنت متأكد من إلغاء هذا الطلب نهائياً؟",
       confirmText: "تأكيد الإلغاء",
     });
     if (!ok) return;
@@ -465,7 +482,7 @@ export function DraftDetailsModal({
       notify.warn("يرجى كتابة سبب رد العربون (5 أحرف على الأقل)");
       return;
     }
-    const isCash = !method || method === "CASH";
+    const isCash = !method || method === "CASH" || method === "TELECOM";
     const useTreasury = isCash && refundCashBucket === "TREASURY";
 
     reservePrintWindow();
@@ -591,7 +608,21 @@ export function DraftDetailsModal({
                 ) : (
                   <div className="space-y-2">
                     {payments.map((p) => {
-                      const isHeld = p.status === "HELD";
+                      const kind = (p as { kind?: string }).kind;
+                      const isHeld = kind !== "APPLICATION" && kind !== "REFUND" && p.status === "HELD";
+                      const isCashLikeRefund = !p.method || p.method === "CASH" || p.method === "TELECOM";
+                      const alreadyRefunded = refundedByParentId.get(Number(p.id)) ?? 0;
+                      const remainingRefundable = Math.max(0, Number(p.amount ?? 0) - alreadyRefunded);
+                      const statusLabel =
+                        kind === "APPLICATION"
+                          ? "مُطبّق عند التثبيت"
+                          : kind === "REFUND"
+                            ? "رد عربون"
+                            : p.status === "HELD"
+                              ? "محتجز (عربون)"
+                              : p.status === "APPLIED"
+                                ? "مُطبّق على فاتورة"
+                                : "مردود";
                       return (
                         <div
                           key={p.id}
@@ -600,24 +631,26 @@ export function DraftDetailsModal({
                           <div className="space-y-0.5">
                             <div className="flex items-center gap-2">
                               <span className="font-bold font-mono text-sm">{fmtAr(p.amount)}</span>
-                              <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium">
-                                {p.method === "CARD" && <CardBrandLogos size="xs" />}
-                                <span>{p.method === "TRANSFER" ? "تحويل" : p.method === "CARD" ? "بطاقة" : p.method === "CASH" ? "نقداً" : p.method}</span>
-                              </span>
+                              {p.method && (
+                                <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium">
+                                  {p.method === "CARD" && <CardBrandLogos size="xs" />}
+                                  <span>{p.method === "TRANSFER" ? "تحويل" : p.method === "CARD" ? "بطاقة" : p.method === "CASH" ? "نقداً" : p.method === "TELECOM" ? "رصيد اتصالات" : p.method}</span>
+                                </span>
+                              )}
                               <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
                                 isHeld ? "bg-destructive/10 text-destructive" : "bg-muted text-muted-foreground"
                               }`}>
-                                {p.status === "HELD" ? "محتجز (عربون)" : p.status === "APPLIED" ? "مطبق على فاتورة" : "مردود"}
+                                {statusLabel}
                               </span>
                             </div>
                             <div className="text-[11px] text-muted-foreground flex items-center gap-3">
-                              <span>إيصال #{p.receiptId}</span>
+                              {p.receiptId != null && <span>إيصال #{p.receiptId}</span>}
                               {p.referenceNumber && <span>مرجع: {p.referenceNumber}</span>}
                               <span>{fmtDate(p.createdAt)}</span>
                             </div>
                           </div>
 
-                          {isHeld && draft.status === "OPEN" && (
+                          {isHeld && remainingRefundable > 0 && draft.status === "OPEN" && (
                             <div>
                               {refundPaymentId === p.id ? (
                                 <div className="space-y-2 p-2 rounded-lg border bg-background">
@@ -636,7 +669,7 @@ export function DraftDetailsModal({
                                       onChange={(e) => setRefundReason(e.target.value)}
                                       className="h-8 w-full sm:min-w-44 sm:flex-1 text-xs"
                                     />
-                                    {p.method === "CASH" ? (
+                                    {isCashLikeRefund ? (
                                       <AppSelect
                                         aria-label="مصدر رد النقد"
                                         value={refundCashBucket}
@@ -672,7 +705,7 @@ export function DraftDetailsModal({
                                       إلغاء
                                     </Button>
                                   </div>
-                                  {p.method === "CASH" && refundCashBucket === "TREASURY" && shiftQ.data?.id != null && (
+                                  {isCashLikeRefund && refundCashBucket === "TREASURY" && shiftQ.data?.id != null && (
                                     <div className="mt-1.5 rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn)]/10 px-2 py-1 text-[11px] font-semibold text-foreground">
                                       تنبيه: سيُخصم المبلغ من الخزينة الإدارية — لا تسحب النقد من درج الكاشير.
                                     </div>
@@ -685,7 +718,7 @@ export function DraftDetailsModal({
                                   className="h-7 text-xs text-destructive hover:bg-destructive/10 border-destructive/30"
                                   onClick={() => {
                                     setRefundPaymentId(p.id);
-                                    setRefundAmount(p.amount);
+                                    setRefundAmount(remainingRefundable.toFixed(2));
                                     setRefundReason("رد عربون بناءً على رغبة العميل وإلغاء الطلب");
                                     setRefundCashBucket(shiftQ.data?.id != null ? "DRAWER" : "TREASURY");
                                     setRefundReference("");
@@ -711,16 +744,41 @@ export function DraftDetailsModal({
           <div className="flex flex-wrap items-center justify-between gap-2 border-t px-5 py-3 bg-muted/20">
             <div className="flex flex-wrap items-center gap-2">
               {draft.status === "OPEN" && (
-                <Button
-                  variant="destructive"
-                  size="sm"
-                  className="gap-1 text-xs"
-                  onClick={handleCancel}
-                  disabled={cancelM.isPending || paymentsQ.isLoading || paymentsQ.isError}
-                >
-                  <Trash2 className="size-3.5" />
-                  إلغاء المسودة
-                </Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    className="gap-1 text-xs"
+                    onClick={handleCancel}
+                    disabled={
+                      cancelM.isPending ||
+                      paymentsQ.isLoading ||
+                      paymentsQ.isError ||
+                      cancelBlockedByDeposit ||
+                      cancelBlockedByMoneyLock
+                    }
+                    title={
+                      cancelBlockedByDeposit
+                        ? "رد العربون المحتجز أولاً قبل إلغاء المسودة"
+                        : cancelBlockedByMoneyLock
+                          ? "يلزم مدير لإلغاء مسودة عليها حركات مالية سابقة"
+                          : undefined
+                    }
+                  >
+                    <Trash2 className="size-3.5" />
+                    إلغاء المسودة
+                  </Button>
+                  {cancelBlockedByDeposit && (
+                    <span className="text-[11px] font-semibold text-[var(--sem-warn)]">
+                      رد العربون أعلاه أولاً ثم ألغِ المسودة
+                    </span>
+                  )}
+                  {cancelBlockedByMoneyLock && (
+                    <span className="text-[11px] font-semibold text-muted-foreground">
+                      إلغاء هذه المسودة يتطلب صلاحية مدير
+                    </span>
+                  )}
+                </div>
               )}
             </div>
 

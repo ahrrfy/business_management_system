@@ -111,17 +111,19 @@ export function CustomerHandoverList({
             const address = r.address ?? r.deliveryAddress;
             const isFreeShippingParcel =
               Boolean(r.deliveryFree) || row.feeCollection === "SHOP";
-            const isCardPrepaidFee = row.feeCollection === "COUNTER";
+            const isCounterPrepaidFee = row.feeCollection === "COUNTER";
+            const isUnpaidCreditInvoice =
+              r.invoicePaymentMode === "CREDIT" &&
+              (row.orderTotal == null || D(row.invoicePaidAmount ?? "0").lt(D(row.orderTotal)));
             const isPrepaidZeroCustody =
               isDelivered &&
+              !isUnpaidCreditInvoice &&
               D(row.cashInCourierCustody ?? "0").lte(0) &&
               ((D(row.invoicePaidAmount ?? "0").gt(0) &&
                 (row.orderTotal == null ||
                   D(row.invoicePaidAmount ?? "0").gte(D(row.orderTotal)))) ||
                 D(row.counterSettledAmount ?? "0").gt(0) ||
-                (r.invoicePaymentMode != null && r.invoicePaymentMode !== "CREDIT") ||
-                isFreeShippingParcel ||
-                isCardPrepaidFee);
+                (r.invoicePaymentMode != null && r.invoicePaymentMode !== "CREDIT"));
             const selectedShipment = selectedCourierShipments.find((s) =>
               s.memberIds.includes(row.id),
             );
@@ -191,9 +193,9 @@ export function CustomerHandoverList({
                         عرض توصيل مجاني
                       </Badge>
                     )}
-                    {!isFreeShippingParcel && isCardPrepaidFee && (
+                    {!isFreeShippingParcel && isCounterPrepaidFee && (
                       <Badge variant="secondary" className="text-[11px] font-bold">
-                        توصيل مدفوع بالبطاقة
+                        أجرة توصيل مقبوضة بالكاونتر
                       </Badge>
                     )}
                     {D(r.extraTotal ?? 0).gt(0) && (

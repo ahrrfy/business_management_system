@@ -876,6 +876,9 @@ export default function WorkOrderDetail() {
           setPayReference={setPayReference}
           deliveryMgrApproval={deliveryMgrApproval}
           canSelfApproveDebt={role === "admin" || role === "manager"}
+          creditDirectAllowed={Boolean((data as { creditDirectAllowed?: boolean }).creditDirectAllowed)}
+          customerCreditPolicy={(data as { customerCreditPolicy?: "NO_CUSTOMER" | "CASH_ONLY" | "CREDIT_ELIGIBLE" | null }).customerCreditPolicy ?? null}
+          creditBlockReason={(data as { creditBlockReason?: string | null }).creditBlockReason ?? null}
           deliveryAddToDebt={deliveryAddToDebt}
           onToggleSelfDebt={(next) => {
             setDeliveryAddToDebt(next);
@@ -1081,8 +1084,9 @@ export default function WorkOrderDetail() {
               const unpaidRemainder = positiveDiff(remainingDue.toFixed(2), payAmountD.toFixed(2));
               const hasUnpaidRemainder = unpaidRemainder.gt(0);
               const canSelfApproveDebt = role === "admin" || role === "manager";
-              if (hasUnpaidRemainder && (!deliveryAddToDebt || (!canSelfApproveDebt && !deliveryMgrApproval))) {
-                setError(`لا يمكن تسليم الطلب بمتبقٍ غير مستحصل (${fmt(unpaidRemainder.toFixed(2))} د.ع) دون اعتماد المسؤول لإضافته إلى ذمة العميل.`);
+              const canDirectCredit = Boolean((data as { creditDirectAllowed?: boolean }).creditDirectAllowed);
+              if (hasUnpaidRemainder && (!deliveryAddToDebt || (!canDirectCredit && !canSelfApproveDebt && !deliveryMgrApproval))) {
+                setError(`لا يمكن تسليم الطلب بمتبقٍ غير مستحصل (${fmt(unpaidRemainder.toFixed(2))} د.ع) دون تفعيل الترحيل لذمة العميل أو اعتماد المسؤول.`);
                 return;
               }
               if (!isPosPaymentMethodEnabled(payMethod)) {

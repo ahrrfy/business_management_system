@@ -933,7 +933,9 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
               deliveryFeeTender: feeTenderPayload ?? undefined,
               // مراجعة PR #495: الإسناد داخل نفس معاملة التثبيت (لا نداءً لاحقاً).
               delivery: deliveryPayload,
-              ...(checkoutPaymentMode === "COD" ? { paymentMode: "COD" as const } : {}),
+              ...(checkoutPaymentMode === "COD" || checkoutPaymentMode === "CREDIT"
+                ? { paymentMode: checkoutPaymentMode }
+                : {}),
               // الاستقبال (٨/٨): تأكيد توفّر الأصناف غير المجرودة فيزيائياً (بيع بالسالب لطلب COD في الافتتاح).
               openingSellUnavailableConfirmed: opts.openingConfirmed === true,
               managerApproval: mgrCredsRef.current ?? undefined,

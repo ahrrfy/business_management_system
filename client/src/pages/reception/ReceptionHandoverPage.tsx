@@ -96,6 +96,11 @@ interface ScannedOrder {
   extraTotal?: string | null;
   extraPaid?: string | null;
   extraUnpaid?: string | null;
+  receptionCollectible?: boolean;
+  paymentMode?: "PREPAID" | "COD" | "CREDIT" | null;
+  customerCreditPolicy?: "NO_CUSTOMER" | "CASH_ONLY" | "CREDIT_ELIGIBLE" | null;
+  creditDirectAllowed?: boolean;
+  creditBlockReason?: string | null;
 }
 
 function siblingToScanned(item: SiblingWorkOrder, fallbackCustomer?: { name?: string | null; phone?: string | null }): ScannedOrder {
@@ -304,6 +309,9 @@ export default function ReceptionHandoverPage() {
             customerPhone: wo.customerPhone,
             salePrice: effectiveWoSalePrice,
             deposit: effectiveWoDeposit,
+            customerCreditPolicy: (wo as { customerCreditPolicy?: ScannedOrder["customerCreditPolicy"] }).customerCreditPolicy ?? null,
+            creditDirectAllowed: Boolean((wo as { creditDirectAllowed?: boolean }).creditDirectAllowed),
+            creditBlockReason: (wo as { creditBlockReason?: string | null }).creditBlockReason ?? null,
             ...extraFields,
           });
           setManualInput("");
@@ -346,7 +354,16 @@ export default function ReceptionHandoverPage() {
           setSiblingOrders([]);
         }
 
-        const woExtraAny = wo as { extraTotal?: string | null; extraPaid?: string | null; extraUnpaid?: string | null };
+        const woExtraAny = wo as {
+          extraTotal?: string | null;
+          extraPaid?: string | null;
+          extraUnpaid?: string | null;
+          receptionCollectible?: boolean;
+          paymentMode?: "PREPAID" | "COD" | "CREDIT" | null;
+          customerCreditPolicy?: ScannedOrder["customerCreditPolicy"];
+          creditDirectAllowed?: boolean;
+          creditBlockReason?: string | null;
+        };
         setScanned({
           id: wo.id,
           kind: wo.kind ?? "workOrder",
@@ -360,6 +377,11 @@ export default function ReceptionHandoverPage() {
           extraTotal: woExtraAny.extraTotal ?? null,
           extraPaid: woExtraAny.extraPaid ?? null,
           extraUnpaid: woExtraAny.extraUnpaid ?? null,
+          receptionCollectible: woExtraAny.receptionCollectible,
+          paymentMode: woExtraAny.paymentMode ?? null,
+          customerCreditPolicy: woExtraAny.customerCreditPolicy ?? null,
+          creditDirectAllowed: Boolean(woExtraAny.creditDirectAllowed),
+          creditBlockReason: woExtraAny.creditBlockReason ?? null,
         });
         setManualInput("");
         resetPaymentFields();
@@ -516,6 +538,61 @@ export default function ReceptionHandoverPage() {
       notify.err(e, "تعذّر تحصيل الفاتورة");
     },
   });
+
+  const convertInvoiceToCreditMut = trpc.reception.convertHandoverInvoiceToCredit.useMutation({
+    onSuccess: (res) => {
+      const invId = res.invoiceId;
+      const win = preopenDocumentWindow();
+      void printHandoverInvoice(invId, canReprint, win);
+      advanceOrClearAfterHandover(
+        null,
+        `تم ترحيل متبقي الفاتورة #${res.invoiceNumber} (${fmt(res.remainingAmount)} د.ع) إلى ذمة العميل الآجل`,
+      );
+    },
+    onError: (e) => {
+      notify.err(e, "تعذّر تحويل الفاتورة إلى آجل");
+    },
+  });
+
+  async function executeCreditHandover(approval?: Parameters<typeof deliverMut.mutate>[0]["managerApproval"]) {
+    if (!scanned || !remainingDue) return;
+    if (scanned.kind === "invoice") {
+      convertInvoiceToCreditMut.mutate({
+        invoiceId: scanned.id,
+        managerApproval: approval,
+      });
+      return;
+    }
+    const needsAutoPickupConversion = Boolean(scanned.hasDelivery);
+    if (needsAutoPickupConversion && Number(feeHeldQ.data?.net ?? "0") > 0) {
+      setShowReclassify(true);
+      return;
+    }
+    const win = preopenDocumentWindow();
+    if (needsAutoPickupConversion) {
+      try {
+        await setDeliveryMethodMut.mutateAsync({ workOrderId: scanned.id, hasDelivery: false });
+        setScanned((prev) => (prev ? { ...prev, hasDelivery: false } : prev));
+      } catch (err) {
+        try { win?.close(); } catch { /* noop */ }
+        notify.err(err, "تعذّر تحويل الطلب لاستلام مباشر");
+        return;
+      }
+    }
+    deliverPrintRef.current = {
+      win,
+      order: scanned,
+      amountPaid: "0.00",
+      method: "CASH",
+      reference: null,
+    };
+    deliverMut.mutate({
+      workOrderId: scanned.id,
+      addToCustomerDebt: true,
+      ...(approval ? { managerApproval: approval } : {}),
+      clientRequestId: crypto.randomUUID(),
+    });
+  }
 
   const remaining = scanned
     ? round2(D(scanned.salePrice).minus(D(scanned.deposit ?? "0")))
@@ -1019,6 +1096,21 @@ export default function ReceptionHandoverPage() {
                 )}
                 {!scanned.alreadyCompleted && !scanned.nonReadyStatus && (
                   <>
+                {scanned.kind === "invoice" && scanned.receptionCollectible === false && remainingDue && (
+                  <div className="space-y-2 rounded-xl border border-[var(--sem-warn)]/50 bg-[var(--sem-warn-bg)] p-4 text-sm">
+                    <p className="font-bold text-[var(--sem-warn)]">
+                      هذه الفاتورة خارج نطاق محطة الاستقبال (فاتورة تجزئة/مبيعات) — لا يمكن تحصيلها هنا.
+                    </p>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => window.open(`/invoices/${scanned.id}`, "_blank", "noopener")}
+                    >
+                      فتح الفاتورة للتحصيل
+                    </Button>
+                  </div>
+                )}
                 {/* مؤشر المبلغ المتبقي */}
                 <div
                   className={
@@ -1048,7 +1140,9 @@ export default function ReceptionHandoverPage() {
                   disabled={
                     deliverMut.isPending ||
                     collectInvoiceMut.isPending ||
+                    convertInvoiceToCreditMut.isPending ||
                     setDeliveryMethodMut.isPending ||
+                    (scanned.kind === "invoice" && scanned.receptionCollectible === false && Boolean(remainingDue)) ||
                     (needsShift && !shift) ||
                     Boolean(
                       remainingDue &&
@@ -1092,42 +1186,52 @@ export default function ReceptionHandoverPage() {
                   </div>
                   </>
                 )}
-                {!scanned.alreadyCompleted && !scanned.nonReadyStatus && remainingDue && scanned.kind === "workOrder" && (
+                {!scanned.alreadyCompleted &&
+                  !scanned.nonReadyStatus &&
+                  remainingDue &&
+                  (scanned.kind === "workOrder" ||
+                    (scanned.kind === "invoice" &&
+                      scanned.receptionCollectible !== false &&
+                      scanned.paymentMode === "COD")) &&
+                  scanned.customerCreditPolicy !== "NO_CUSTOMER" && (
                   <Button
                     type="button"
                     variant="outline"
-                    className="w-full text-xs font-bold border-[var(--sem-warn)] text-[var(--sem-warn)] hover:bg-[var(--sem-warn-bg)]"
+                    className={cn(
+                      "w-full text-xs font-bold",
+                      scanned.creditDirectAllowed
+                        ? "border-[var(--sem-pos)] text-[var(--sem-pos)] hover:bg-[var(--sem-pos)]/10"
+                        : "border-[var(--sem-warn)] text-[var(--sem-warn)] hover:bg-[var(--sem-warn-bg)]",
+                    )}
                     onClick={async () => {
                       const isElevated = me.data?.role === "admin" || me.data?.role === "manager";
-                      if (!isElevated) {
+                      const directCredit = Boolean(scanned.creditDirectAllowed);
+                      if (!directCredit && !isElevated) {
                         setShowDebtApproval(true);
                         return;
                       }
                       const ok = await confirm({
                         variant: "warning",
-                        title: "تسليم الطلب وتحويل المتبقي لذمة العميل",
-                        description: `سيُسلَّم الطلب #${scanned.orderNumber} ويُسجَّل المتبقي (${fmt(remainingDue.toFixed(2))} د.ع) في ذمة العميل بصلاحيتك الإدارية. هل تريد المتابعة؟`,
+                        title:
+                          scanned.kind === "invoice"
+                            ? "تحويل الفاتورة إلى آجل على ذمة العميل"
+                            : "تسليم الطلب وتحويل المتبقي لذمة العميل",
+                        description:
+                          scanned.kind === "invoice"
+                            ? `سيُرحَّل المتبقي (${fmt(remainingDue.toFixed(2))} د.ع) للفاتورة #${scanned.orderNumber} إلى ذمة العميل الآجل. هل تريد المتابعة؟`
+                            : `سيُسلَّم الطلب #${scanned.orderNumber} ويُسجَّل المتبقي (${fmt(remainingDue.toFixed(2))} د.ع) في ذمة العميل${directCredit ? " ضمن سقفه الائتماني المعتمد" : " بصلاحيتك الإدارية"}. هل تريد المتابعة؟`,
                         confirmText: "تأكيد التسليم الآجل",
                       });
                       if (!ok) return;
-                      deliverPrintRef.current = {
-                        win: preopenDocumentWindow(),
-                        order: scanned,
-                        amountPaid: "0.00",
-                        method: "CASH",
-                        reference: null,
-                      };
-                      deliverMut.mutate({
-                        workOrderId: scanned.id,
-                        addToCustomerDebt: true,
-                        clientRequestId: crypto.randomUUID(),
-                      });
+                      await executeCreditHandover();
                     }}
-                    disabled={deliverMut.isPending}
+                    disabled={deliverMut.isPending || convertInvoiceToCreditMut.isPending || setDeliveryMethodMut.isPending}
                   >
-                    {me.data?.role === "admin" || me.data?.role === "manager"
-                      ? `إضافة المتبقي (${fmt(remainingDue.toFixed(2))} د.ع) لذمة العميل (بصلاحيتي الإدارية)`
-                      : `إضافة المتبقي (${fmt(remainingDue.toFixed(2))} د.ع) لذمة العميل (اعتماد مسؤول)`}
+                    {scanned.creditDirectAllowed
+                      ? `تسليم وترحيل المتبقي (${fmt(remainingDue.toFixed(2))} د.ع) لذمة العميل (آجل)`
+                      : me.data?.role === "admin" || me.data?.role === "manager"
+                        ? `إضافة المتبقي (${fmt(remainingDue.toFixed(2))} د.ع) لذمة العميل (بصلاحيتي الإدارية)`
+                        : `إضافة المتبقي (${fmt(remainingDue.toFixed(2))} د.ع) لذمة العميل (اعتماد مسؤول)`}
                   </Button>
                 )}
               </div>
@@ -1196,19 +1300,7 @@ export default function ReceptionHandoverPage() {
                 onCancel={() => setShowDebtApproval(false)}
                 onApprove={(approval) => {
                   setShowDebtApproval(false);
-                  deliverPrintRef.current = {
-                    win: preopenDocumentWindow(),
-                    order: scanned,
-                    amountPaid: "0.00",
-                    method: "CASH",
-                    reference: null,
-                  };
-                  deliverMut.mutate({
-                    workOrderId: scanned.id,
-                    addToCustomerDebt: true,
-                    managerApproval: approval,
-                    clientRequestId: crypto.randomUUID(),
-                  });
+                  void executeCreditHandover(approval);
                 }}
               />
             )}

@@ -44,6 +44,7 @@ import { notify } from "@/lib/notify";
 import { playReadyBeep } from "@/lib/notifyBeep";
 import { trpc, type RouterInputs, type RouterOutputs } from "@/lib/trpc";
 import { deriveWoDeliveryState, woDeliveryStateLabel, WO_DELIVERY_STATE_CLS } from "@shared/workOrderDeliveryState";
+import { isDeadInvoiceStatus } from "@shared/invoiceStatus";
 import { isPartialDispatchRejection } from "@shared/partialDispatch";
 import { computeStateAgeMinutes, formatAgeShort, slaLevel, slaLevelChipClass } from "@shared/orderSla";
 import { cn } from "@/lib/utils";
@@ -57,7 +58,14 @@ import {
 
 type QueueRow = RouterOutputs["workOrders"]["list"][number];
 type PickupPayment = NonNullable<RouterInputs["workOrders"]["deliver"]["payment"]>;
-type PartialPickup = { row: QueueRow; payment?: PickupPayment; message: string; clientRequestId: string };
+type PartialPickup = {
+  row: QueueRow;
+  payment?: PickupPayment;
+  addToCustomerDebt?: boolean;
+  managerApproval?: RouterInputs["workOrders"]["deliver"]["managerApproval"];
+  message: string;
+  clientRequestId: string;
+};
 
 interface ShelfAuditSelectionProps {
   selectedIds: Set<number>;
@@ -329,7 +337,14 @@ export default function ReceptionOrderQueue({
       try { pickupPrintRef.current?.win?.close(); } catch { /* noop */ }
       pickupPrintRef.current = null;
       if (isPartialDispatchRejection(e) && pickupTarget) {
-        setPartialPickup({ row: pickupTarget, payment: vars.payment, message: e.message, clientRequestId: vars.clientRequestId ?? ensurePickupKey() });
+        setPartialPickup({
+          row: pickupTarget,
+          payment: vars.payment,
+          addToCustomerDebt: vars.addToCustomerDebt,
+          managerApproval: vars.managerApproval,
+          message: e.message,
+          clientRequestId: vars.clientRequestId ?? ensurePickupKey(),
+        });
         return;
       }
       notify.err(e);
@@ -712,8 +727,20 @@ export default function ReceptionOrderQueue({
       />
 
       <MarkPickedUpDialog
-        order={pickupTarget ? { ...pickupTarget, salePrice: effectiveRowSalePrice(pickupTarget), deposit: effectiveRowDeposit(pickupTarget) } : null}
+        order={
+          pickupTarget
+            ? {
+                ...pickupTarget,
+                salePrice: effectiveRowSalePrice(pickupTarget),
+                deposit: effectiveRowDeposit(pickupTarget),
+                customerCreditPolicy: (pickupTarget as { customerCreditPolicy?: "NO_CUSTOMER" | "CASH_ONLY" | "CREDIT_ELIGIBLE" | null }).customerCreditPolicy ?? null,
+                creditDirectAllowed: Boolean((pickupTarget as { creditDirectAllowed?: boolean }).creditDirectAllowed),
+                creditBlockReason: (pickupTarget as { creditBlockReason?: string | null }).creditBlockReason ?? null,
+              }
+            : null
+        }
         pending={deliver.isPending}
+        canSelfApproveDebt={role === "admin" || role === "manager"}
         onClose={() => {
           pickupKeyRef.current = null;
           setPickupTarget(null);
@@ -742,6 +769,8 @@ export default function ReceptionOrderQueue({
           deliver.mutate({
             workOrderId: partialPickup.row.id,
             payment: partialPickup.payment,
+            addToCustomerDebt: partialPickup.addToCustomerDebt,
+            managerApproval: partialPickup.managerApproval,
             clientRequestId: partialPickup.clientRequestId,
             partialDispatchConfirmed: true,
           });
@@ -1022,13 +1051,32 @@ function QueueRowItem({ row: r, canFulfill, canReclassify, canDispatch, canCance
         <div className="flex flex-wrap items-center gap-1.5">
           <span className={cn("rounded px-1.5 py-0.5 text-[11px] font-bold", workOrderStatusBadgeCls(r.status))}>
             {isReady
-              ? hasLiveConsignment
-                ? "قيد التوصيل مع المندوب"
-                : r.invoiceId != null
-                  ? "معاد من التوصيل — بانتظار الإجراء"
-                  : r.hasDelivery
-                    ? "جاهز للإسناد للتوصيل"
-                    : "جاهز للاستلام من الفرع"
+              ? (() => {
+                  if (hasLiveConsignment) return "قيد التوصيل مع المندوب";
+                  const lastStatus = (r as { lastConsignmentStatus?: string | null }).lastConsignmentStatus ?? null;
+                  const lastParty = (r as { lastConsignmentPartyName?: string | null }).lastConsignmentPartyName ?? null;
+                  const invStatus = (r as { invoiceStatus?: string | null }).invoiceStatus ?? null;
+                  if (lastStatus === "RETURNED") {
+                    return lastParty
+                      ? `مُرتجع من التوصيل (${lastParty}) — اختر الإجراء`
+                      : "مُرتجع من التوصيل — اختر الإجراء";
+                  }
+                  if (lastStatus === "CANCELLED") {
+                    return "أُلغي إسناده — جاهز لإعادة الإسناد";
+                  }
+                  if (lastStatus === "DELIVERED") {
+                    return "تنبيه: إرسالية مُسلَّمة — يحتاج مطابقة إغلاق";
+                  }
+                  if (r.invoiceId != null) {
+                    if (isDeadInvoiceStatus(invStatus)) {
+                      return "فاتورته ملغاة/مرتجعة — يحتاج إغلاق";
+                    }
+                    return r.hasDelivery
+                      ? "فاتورته جاهزة — بانتظار الإسناد لمندوب"
+                      : "فاتورته جاهزة — بانتظار التسليم";
+                  }
+                  return r.hasDelivery ? "جاهز للإسناد للتوصيل" : "جاهز للاستلام من الفرع";
+                })()
               : workOrderStatusLabel(r.status)}
           </span>
           {!hasLiveConsignment && ageLevel !== "UNKNOWN" && ageMin != null && (

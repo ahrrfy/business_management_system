@@ -530,11 +530,11 @@ export function materialize(
     ...(input.collectNow?.externalPaymentAttemptId != null ? {paymentExternalPaymentAttemptId:input.collectNow.externalPaymentAttemptId,paymentExternalPaymentDeviceId:input.collectNow.externalPaymentDeviceId} : {}),
     paidAmount: input.collectNow
       ? money(input.collectNow.amount).toFixed(2)
-      : input.paymentMode === "COD"
+      : input.paymentMode === "COD" || input.paymentMode === "CREDIT"
         ? "0.00"
         : null,
     ...(input.paymentMode != null ? { paymentMode: input.paymentMode } : {}),
-    ...(input.paymentMode === "COD" &&
+    ...((input.paymentMode === "COD" || input.paymentMode === "CREDIT") &&
     !resolvedDelivery &&
     (goods.length > 0 || prints.length > 0)
       ? { deferredDirect: true }
