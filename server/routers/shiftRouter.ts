@@ -587,8 +587,8 @@ export const shiftRouter = router({
   // الوردية في الفرع المختار.
   handoverRecipients: treasuryHandoverRecipientsProcedure.query(async ({ ctx }) => {
     const db = getDb();
-    if (!db) return [] as { id: number; name: string; branchId: number | null }[];
-    const branchScope = ctx.user.role === "admin" ? null : Number(ctx.user.branchId);
+    if (!db) return [] as { id: number; name: string; branchId: number | null; isPrivileged: boolean }[];
+    const branchScope = ctx.user.role === "admin" || ctx.user.isOwner ? null : Number(ctx.user.branchId);
     const rows = await db
       .select({
         user: {
@@ -607,7 +607,13 @@ export const shiftRouter = router({
       .where(
         and(
           eq(users.isActive, true),
-          branchScope == null ? undefined : eq(users.branchId, branchScope),
+          branchScope == null
+            ? undefined
+            : or(
+                eq(users.branchId, branchScope),
+                eq(users.role, "admin"),
+                eq(users.isOwner, true),
+              ),
         ),
       )
       .orderBy(users.name);
@@ -617,7 +623,12 @@ export const shiftRouter = router({
       } catch {
         return false;
       }
-    }).map(({ user }) => ({ id: user.id, name: user.name ?? `#${user.id}`, branchId: user.branchId == null ? null : Number(user.branchId) }));
+    }).map(({ user }) => ({
+      id: user.id,
+      name: user.name ?? `#${user.id}`,
+      branchId: user.branchId == null ? null : Number(user.branchId),
+      isPrivileged: user.role === "admin" || Boolean(user.isOwner),
+    }));
   }),
 
   // §٧ IDOR: كان كاشير من فرع A يستطيع `report` لوردية فرع B بمعرفة shiftId.

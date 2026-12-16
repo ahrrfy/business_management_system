@@ -387,7 +387,7 @@ export async function registerCashVarianceEvidence(
 function cashVarianceDecisionPolicy(
   row: Pick<
     typeof cashVarianceCases.$inferSelect,
-    "proposedByUserId" | "countedByUserId" | "responsibleUserId"
+    "proposedByUserId" | "countedByUserId" | "responsibleUserId" | "settlementMode"
   >,
   status: CashVarianceEventType,
   actor: Actor,
@@ -397,6 +397,12 @@ function cashVarianceDecisionPolicy(
   }
   if (actor.isOwner) {
     return { canDecide: true, blockedReason: null } as const;
+  }
+  if (row.settlementMode === "OWNER_APPROVED_LOSS") {
+    return {
+      canDecide: false,
+      blockedReason: "اعتماد عجز العهدة كخسارة معتمدة محصور بالمالك فقط.",
+    } as const;
   }
   if (Number(row.proposedByUserId) === actor.userId) {
     return { canDecide: false, blockedReason: "لا يمكنك اعتماد تسوية اقترحتها أنت." } as const;
@@ -1626,12 +1632,33 @@ export async function getCashVarianceCase(
     const rawBuf = options?.includeEvidenceContent && evMeta && "content" in evMeta && evMeta.content != null
       ? Buffer.from(evMeta.content as Buffer)
       : null;
+    const origSurplus = money(row.variance ?? 0).gt(0) ? money(row.variance) : money(0);
+    let settledSurplus = money(0);
+    if (origSurplus.gt(0) && latest.eventType === "APPROVED") {
+      const priorSettles = await tx
+        .select({ amount: accountingEntries.amount })
+        .from(accountingEntries)
+        .where(
+          like(
+            accountingEntries.dedupeKey,
+            `VARIANCE_SURPLUS_SETTLE:CASE:${caseId}:%`,
+          ),
+        );
+      for (const s of priorSettles) {
+        settledSurplus = settledSurplus.plus(money(s.amount ?? 0));
+      }
+    }
+    const remainingSurplus = origSurplus.minus(settledSurplus).gt(0)
+      ? origSurplus.minus(settledSurplus).toDecimalPlaces(2)
+      : money(0);
     return {
       ...row,
       status: latest.eventType,
       version: Number(latest.version),
       latestEvent: latest,
       events,
+      settledSurplus: toDbMoney(settledSurplus.toDecimalPlaces(2)),
+      remainingSurplus: toDbMoney(remainingSurplus),
       evidenceDocument: evMeta
         ? {
             id: Number(evMeta.id),

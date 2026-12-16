@@ -469,7 +469,17 @@ export default function CashVarianceResolutionPanel() {
                   </div>
                 )}
                 {selected.status === "APPROVED" && Boolean(meQ.data?.isOwner) && D(selected.variance).gt(0) ? (
-                  <CashVarianceSurplusSettleSection caseId={selectedCaseId} varianceAmount={String(selected.variance)} onSettled={refresh} />
+                  D((selected as { remainingSurplus?: string }).remainingSurplus ?? selected.variance).gt(0) ? (
+                    <CashVarianceSurplusSettleSection
+                      caseId={selectedCaseId}
+                      varianceAmount={String((selected as { remainingSurplus?: string }).remainingSurplus ?? selected.variance)}
+                      onSettled={refresh}
+                    />
+                  ) : (
+                    <div className="rounded-md border border-[var(--sem-pos)]/40 bg-[var(--sem-pos)]/10 px-3 py-2 text-xs font-bold text-[var(--sem-pos)]">
+                      تمت تسوية كامل فائض هذه القضية ({formatIqd(selected.variance)}).
+                    </div>
+                  )
                 ) : null}
               </>
             ) : null}

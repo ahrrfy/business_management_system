@@ -21,6 +21,7 @@ import { Check, AlertTriangle } from "lucide-react";
 import { paymentMethodLabel, paymentMethodClass } from "@/lib/paymentMethod";
 import { POS_STATION_LABEL, type PosStation } from "@shared/permissions";
 import { MoneyInput } from "@/components/form/MoneyInput";
+import { CashCounter } from "@/components/CashCounter";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { Button } from "@/components/ui/button";
 import { ManagerApprovalDialog, type ManagerApprovalInput } from "@/components/reception/ManagerApprovalDialog";
@@ -135,12 +136,14 @@ export function ShiftCloseDialog({ C, shift, branchId, onClose, onClosed, me, br
 
   const [varianceReasonCode, setVarianceReasonCode] = useState<ShiftVarianceCode | "">("");
   const [varianceReason, setVarianceReason] = useState("");
+  const [countedBreakdown, setCountedBreakdown] = useState<Record<number, number>>({});
   const [managerApproval, setManagerApproval] = useState<ManagerApprovalInput | null>(null);
   const [showManagerApproval, setShowManagerApproval] = useState(false);
 
   useEffect(() => {
     setVarianceReasonCode("");
     setVarianceReason("");
+    setCountedBreakdown({});
     setManagerApproval(null);
     setShowManagerApproval(false);
     setOutboxOverrideChecked(false);
@@ -154,14 +157,28 @@ export function ShiftCloseDialog({ C, shift, branchId, onClose, onClosed, me, br
   const expectedD   = report != null ? D(report.expectedCash).plus(D(outboxQueued.total)) : null;
   const countedD    = counted ? D(counted) : null;
   // فقدان التركيز من حقل المعدود يُثبّت انتهاء الإدخال ويكشف المطابقة تلقائياً بلا زر إضافي.
-  const isElevatedRole = me?.role === "admin" || me?.role === "manager";
+  const isElevatedRole = me?.role === "admin" || me?.role === "manager" || me?.isOwner === true;
+  const shiftUserId = (shift as { userId?: number | null } | null)?.userId;
+  const isOwnShift = shiftUserId != null && me?.id != null && Number(shiftUserId) === Number(me.id);
+  const canSelfApproveVariance =
+    me?.isOwner === true || me?.role === "admin" || (me?.role === "manager" && !isOwnShift);
   const showExpected = isElevatedRole || countEntered;
   const diffD       = showExpected && expectedD != null && countedD != null ? countedD.minus(expectedD) : null;
   const hasVariance = diffD != null && diffD.abs().gt("0.005");
 
-  const canCloseWithVariance = isElevatedRole
-    ? !!(varianceReasonCode && varianceReason.trim())
-    : !!(varianceReasonCode && varianceReason.trim() && managerApproval);
+  const breakdownEntries = Object.entries(countedBreakdown).filter(([, qty]) => qty > 0);
+  const breakdownTotal = breakdownEntries.reduce(
+    (sum, [denom, qty]) => sum.plus(D(Number(denom)).times(qty)),
+    D(0),
+  );
+  const requiresBreakdown = hasVariance && countedD != null && countedD.gt(0);
+  const hasValidBreakdown =
+    !requiresBreakdown || (breakdownEntries.length > 0 && countedD != null && breakdownTotal.eq(countedD));
+
+  const canCloseWithVariance =
+    hasValidBreakdown &&
+    !!(varianceReasonCode && varianceReason.trim()) &&
+    (canSelfApproveVariance || Boolean(managerApproval));
   const outboxBypassReady = canBypassUnreadableOutbox({
     summary: outboxSummary,
     isElevatedRole,
@@ -320,13 +337,33 @@ export function ShiftCloseDialog({ C, shift, branchId, onClose, onClosed, me, br
                   يوجد فرق نقدي ({diffD != null && diffD.gt(0) ? "زيادة" : "عجز"} بقيمة {diffD != null ? fmt(diffD.abs().toNumber()) : 0} د.ع)
                 </div>
                 <div style={{ fontSize: 12, color: C.mutedFg, marginBottom: 10 }}>
-                  {isElevatedRole
-                    ? "بصفتك مديراً/مسؤولاً، يرجى تحديد سبب الفرق وكتابة التبرير لاعتماده وإغلاق الوردية وتصفير الدرج."
-                    : "إغلاق الوردية مع وجود فرق نقدي يتطلب توثيق سبب الفرق وبيانه وموافقة مدير الفرع."}
+                  {canSelfApproveVariance
+                    ? "بصفتك مخوّلاً بالاعتماد، يرجى إدخال تفصيل فئات النقد وتحديد سبب الفرق وبيانه لإغلاق الوردية وتصفير الدرج."
+                    : isOwnShift && me?.role === "manager"
+                      ? "فصل مهام: لا يجوز اعتماد فرق ورديتك الشخصية ذاتياً — أدخل تفصيل فئات النقد وسبب الفرق واطلب مصادقة مدير آخر أو مسؤول النظام."
+                      : "إغلاق الوردية مع وجود فرق نقدي يتطلب تفصيل فئات النقد وتوثيق سبب الفرق وبيانه وموافقة مدير الفرع."}
                 </div>
 
                 <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                  {!isElevatedRole && (
+                  {requiresBreakdown && (
+                    <div className="rounded-lg border bg-background p-2.5 space-y-2">
+                      <CashCounter
+                        value={countedBreakdown}
+                        disabled={closeShift.isPending}
+                        onChange={(counts, totalIQD) => {
+                          setCountedBreakdown(counts);
+                          setCounted(totalIQD);
+                          setCountEntered(true);
+                        }}
+                      />
+                      {!hasValidBreakdown && (
+                        <p className="text-xs font-semibold text-destructive">
+                          تفصيل فئات النقد المعدود مطلوب ويجب أن يطابق المبلغ المعدود عند وجود فرق نقدي.
+                        </p>
+                      )}
+                    </div>
+                  )}
+                  {!canSelfApproveVariance && (
                     <div>
                       <label style={{ display: "block", fontSize: 12, fontWeight: 700, marginBottom: 4, color: C.fg }}>
                         اعتماد المدير للفرق:
@@ -421,13 +458,20 @@ export function ShiftCloseDialog({ C, shift, branchId, onClose, onClosed, me, br
                 onClick={() => {
                   if (!shift || !report) return;
                   reservePrintWindow();
-                  const needsApproval = (hasVariance || outboxUnreadable) && !isElevatedRole && managerApproval;
+                  const needsApproval =
+                    ((hasVariance && !canSelfApproveVariance) || (outboxUnreadable && !isElevatedRole)) &&
+                    Boolean(managerApproval);
+                  const normalizedBreakdown =
+                    breakdownEntries.length > 0 && countedD != null && breakdownTotal.eq(countedD)
+                      ? Object.fromEntries(breakdownEntries.map(([denom, qty]) => [String(denom), qty]))
+                      : undefined;
                   closeShift.mutate({
                     shiftId: shift.id,
                     countedCash: counted,
+                    countedBreakdown: normalizedBreakdown,
                     varianceReasonCode: hasVariance && varianceReasonCode ? (varianceReasonCode as ShiftVarianceCode) : undefined,
                     varianceReason: hasVariance && varianceReason.trim() ? varianceReason.trim() : undefined,
-                    managerApproval: needsApproval ? managerApproval : undefined,
+                    managerApproval: needsApproval ? managerApproval ?? undefined : undefined,
                     outboxReadErrorOverride: buildOutboxOverridePayload({
                       summary: outboxSummary,
                       overrideChecked: outboxOverrideChecked,

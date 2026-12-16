@@ -189,13 +189,20 @@ export default function TreasuryTransfers() {
       {
         header: "الحالة",
         accessorKey: "status",
-        cell: ({ row }) => (
-          <span
-            className={`text-[11px] rounded-full px-2 py-0.5 ${STATUS_CLS[row.original.status]}`}
-          >
-            {STATUS_AR[row.original.status]}
-          </span>
-        ),
+        cell: ({ row }) => {
+          const isPendingApproval =
+            row.original.status === "IN_TRANSIT" &&
+            (row.original as { sentReceiptApprovalStatus?: string | null }).sentReceiptApprovalStatus === "PENDING_APPROVAL";
+          return (
+            <span
+              className={`text-[11px] rounded-full px-2 py-0.5 ${
+                isPendingApproval ? "badge-status-pending" : STATUS_CLS[row.original.status]
+              }`}
+            >
+              {isPendingApproval ? "بانتظار اعتماد الصرف" : STATUS_AR[row.original.status]}
+            </span>
+          );
+        },
       },
       {
         header: "الإرسال / الاستلام",
@@ -301,7 +308,9 @@ export default function TreasuryTransfers() {
                   label: "استلام",
                   icon: Check,
                   onSelect: () => setReceivingId(r.id),
-                  hidden: !isAdmin && (Number(me.data?.branchId) !== r.toBranchId || Number(me.data?.id) === r.sentBy),
+                  hidden:
+                    (r as { sentReceiptApprovalStatus?: string | null }).sentReceiptApprovalStatus === "PENDING_APPROVAL" ||
+                    (!isAdmin && (Number(me.data?.branchId) !== r.toBranchId || Number(me.data?.id) === r.sentBy)),
                   gate: {
                     operations: ["cashTransfers.receive"],
                     roles: ["manager", "accountant"],
@@ -661,8 +670,12 @@ function SendDialog({
   }, []);
 
   const mut = trpc.cashTransfers.send.useMutation({
-    onSuccess: () => {
-      notify.ok("أُرسل التحويل");
+    onSuccess: (res) => {
+      if ((res as { approvalStatus?: string | null })?.approvalStatus === "PENDING_APPROVAL") {
+        notify.info("سُجّل طلب التحويل بانتظار اعتماد الصرف في طابور المراجعة");
+      } else {
+        notify.ok("أُرسل التحويل");
+      }
       onSuccess();
     },
     onError: (e) => {

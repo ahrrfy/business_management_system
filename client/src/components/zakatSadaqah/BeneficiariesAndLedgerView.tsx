@@ -223,17 +223,22 @@ export function BeneficiariesAndLedgerView({
             {
               id: "ownerReverse",
               header: "إجراء المالك",
-              cell: ({ row }: { row: { original: DisbursementRow } }) => (
-                <ReverseCharityDisbursementButton
-                  disbursementId={Number(row.original.id)}
-                  voucherLabel={
-                    row.original.voucherNumber ?? `#${row.original.receiptId}`
-                  }
-                  onSuccess={() => {
-                    void utils.zakatSadaqah.invalidate();
-                  }}
-                />
-              ),
+              cell: ({ row }: { row: { original: DisbursementRow } }) =>
+                row.original.receiptStatus === "REVERSED" ? (
+                  <Badge variant="outline" className="text-[11px] border-destructive/40 text-destructive">
+                    معكوس
+                  </Badge>
+                ) : (
+                  <ReverseCharityDisbursementButton
+                    disbursementId={Number(row.original.id)}
+                    voucherLabel={
+                      row.original.voucherNumber ?? `#${row.original.receiptId}`
+                    }
+                    onSuccess={() => {
+                      void utils.zakatSadaqah.invalidate();
+                    }}
+                  />
+                ),
             } satisfies ColumnDef<DisbursementRow>,
           ]
         : []),
@@ -242,7 +247,9 @@ export function BeneficiariesAndLedgerView({
   );
 
   function printDisbursementLedger() {
-    const rows = (disbursementsQuery.data ?? []).map((d) => ({
+    const rows = (disbursementsQuery.data ?? [])
+      .filter((d) => d.receiptStatus !== "REVERSED")
+      .map((d) => ({
       voucher: d.voucherNumber ?? `#${d.receiptId}`,
       kind: d.kind === "ZAKAT_ASSESSMENT" ? "زكاة رأس المال" : "صدقة جارية",
       beneficiary: d.beneficiaryName,

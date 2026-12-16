@@ -34,6 +34,8 @@ export interface PendingTreasuryReceipt {
   /** مالك الدرج الذي خرج منه النقد، لا الموظف المعيّن لاستلامه. */
   sourceEmployeeName: string | null;
   sourceShiftId: number | null;
+  hasVarianceCount?: boolean;
+  latestCountByUserId?: number | null;
 }
 
 type AuditContext = Pick<TrpcContext, "user" | "req">;
@@ -205,7 +207,7 @@ export async function listMyPendingTreasuryReceipts(
     )
     .orderBy(asc(receipts.createdAt));
 
-  return rows.flatMap((row) => {
+  const baseRows = rows.flatMap((row) => {
     if (row.branchId == null || row.referenceNumber == null) return [];
     const source = contractSource(row.referenceNumber);
     if (!source) return [];
@@ -223,6 +225,29 @@ export async function listMyPendingTreasuryReceipts(
       },
     ];
   });
+  if (baseRows.length === 0) return [];
+  const recIds = baseRows.map((r) => r.id);
+  const countRows = await requireDb()
+    .select({
+      treasuryReceiptId: cashCustodyCounts.treasuryReceiptId,
+      countedByUserId: cashCustodyCounts.countedByUserId,
+      status: cashCustodyCounts.status,
+    })
+    .from(cashCustodyCounts)
+    .where(inArray(cashCustodyCounts.treasuryReceiptId, recIds))
+    .orderBy(desc(cashCustodyCounts.id));
+  const varianceSet = new Set<number>();
+  const latestCounterByRec = new Map<number, number>();
+  for (const c of countRows) {
+    const rid = Number(c.treasuryReceiptId);
+    if (!latestCounterByRec.has(rid)) latestCounterByRec.set(rid, Number(c.countedByUserId));
+    if (c.status === "VARIANCE_OPEN") varianceSet.add(rid);
+  }
+  return baseRows.map((r) => ({
+    ...r,
+    hasVarianceCount: varianceSet.has(r.id),
+    latestCountByUserId: latestCounterByRec.get(r.id) ?? null,
+  }));
 }
 
 export interface PendingTreasuryQueueRow extends PendingTreasuryReceipt {
@@ -326,7 +351,7 @@ export async function listPendingTreasuryQueue(actor: Actor): Promise<PendingTre
     .orderBy(asc(receipts.createdAt));
 
   const now = Date.now();
-  return rows.flatMap((row) => {
+  const baseRows = rows.flatMap((row) => {
     if (row.branchId == null || row.referenceNumber == null || row.assignedToId == null) return [];
     const source = contractSource(row.referenceNumber);
     if (!source) return [];
@@ -346,6 +371,29 @@ export async function listPendingTreasuryQueue(actor: Actor): Promise<PendingTre
       ageDays: Math.max(0, Math.floor((now - created) / 86_400_000)),
     }];
   });
+  if (baseRows.length === 0) return [];
+  const recIds = baseRows.map((r) => r.id);
+  const countRows = await requireDb()
+    .select({
+      treasuryReceiptId: cashCustodyCounts.treasuryReceiptId,
+      countedByUserId: cashCustodyCounts.countedByUserId,
+      status: cashCustodyCounts.status,
+    })
+    .from(cashCustodyCounts)
+    .where(inArray(cashCustodyCounts.treasuryReceiptId, recIds))
+    .orderBy(desc(cashCustodyCounts.id));
+  const varianceSet = new Set<number>();
+  const latestCounterByRec = new Map<number, number>();
+  for (const c of countRows) {
+    const rid = Number(c.treasuryReceiptId);
+    if (!latestCounterByRec.has(rid)) latestCounterByRec.set(rid, Number(c.countedByUserId));
+    if (c.status === "VARIANCE_OPEN") varianceSet.add(rid);
+  }
+  return baseRows.map((r) => ({
+    ...r,
+    hasVarianceCount: varianceSet.has(r.id),
+    latestCountByUserId: latestCounterByRec.get(r.id) ?? null,
+  }));
 }
 
 /**

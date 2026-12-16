@@ -9,6 +9,7 @@ import {
   Upload,
 } from "lucide-react";
 import { notify } from "@/lib/notify";
+import { useOperationPermission } from "@/hooks/useOperationPermission";
 import { PageHeader } from "@/components/PageHeader";
 import { ErrorState } from "@/components/PageState";
 import { ScrollTableShell } from "@/components/table/ScrollTableShell";
@@ -548,14 +549,17 @@ function FinancialStatementsTab() {
     });
   }
 
+  const canExportStatutory = useOperationPermission("statutoryAccounting.accountantPack").allowed;
   const error = trialQuery.error ?? incomeQuery.error ?? balanceQuery.error;
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="max-w-full overflow-x-auto pb-1"><PeriodFilter value={period} onChange={setPeriod} /></div>
-        <Button disabled={!trial?.available || !income?.available || !balance?.available || trial.mode !== "ACTIVE" || trial.unmapped.lineCount > 0} onClick={exportAccountantPack}>
-          <FileSpreadsheet className="size-4" aria-hidden />تصدير حزمة مراقب الحسابات
-        </Button>
+        {canExportStatutory && (
+          <Button disabled={!trial?.available || !income?.available || !balance?.available || trial.mode !== "ACTIVE" || trial.unmapped.lineCount > 0} onClick={exportAccountantPack}>
+            <FileSpreadsheet className="size-4" aria-hidden />تصدير حزمة مراقب الحسابات
+          </Button>
+        )}
       </div>
       {error && <ErrorState message={error.message} />}
       {trial && !trial.available && <ErrorState message={trial.reason} />}
@@ -602,6 +606,7 @@ function AccountLedgerTab() {
     if (accountId == null && choices.length) setAccountId(choices[0].id);
   }, [accountId, choices]);
   useEffect(() => setOffset(0), [period.from, period.to, accountId]);
+  const canExportLedger = useOperationPermission("statutoryAccounting.accountLedgerExport").allowed;
   const query = trpc.statutoryAccounting.accountLedger.useQuery(
     { from: period.from, to: period.to, accountId: accountId ?? 0, profileId: active?.id, limit: 100, offset },
     { enabled: Boolean(active && accountId && period.from <= period.to) },
@@ -651,7 +656,7 @@ function AccountLedgerTab() {
       {!active && <ErrorState message="لا يوجد إصدار نظامي نافذ." />}
       {query.isError && <ErrorState message={query.error.message} />}
       {report && !report.available && <ErrorState message={report.reason} />}
-      {report?.available && <Card><CardHeader className="grid-cols-1 items-center gap-3 sm:grid-cols-[minmax(0,1fr)_auto]"><CardTitle className="text-base">كشف {report.account.code} — {report.account.name}</CardTitle><Button variant="outline" size="sm" onClick={exportLedger}><Download className="size-4" aria-hidden />تصدير الكشف</Button></CardHeader><CardContent className="space-y-3 p-0 pb-4"><div className="px-6 text-sm text-muted-foreground">الرصيد الافتتاحي: مدين {fmtAr(report.opening.debitBalance)} / دائن {fmtAr(report.opening.creditBalance)} د.ع</div><ScrollTableShell bordered={false}><Table><TableHeader className="bg-muted/50"><TableRow><TableHead>التاريخ/القيد</TableHead><TableHead>المصدر</TableHead><TableHead>الدور التشغيلي</TableHead><TableHead>مدين</TableHead><TableHead>دائن</TableHead><TableHead>رصيد مدين</TableHead><TableHead>رصيد دائن</TableHead></TableRow></TableHeader><TableBody>{report.rows.map((row) => <TableRow key={row.lineId}><TableCell>{row.entryDate}<br /><span className="text-xs text-muted-foreground">#{row.journalId}</span></TableCell><TableCell dir="ltr">{row.sourceKey ?? row.sourceId ?? row.sourceType}</TableCell><TableCell><span dir="ltr">{row.internalCode}</span><br /><code className="text-xs" dir="ltr">{row.role}</code></TableCell><TableCell className="tabular-nums"><FinancialCellProvenanceHover data={(row as any).provenance}><span className="hover:underline cursor-pointer text-end block w-full">{fmtAr(row.debit)}</span></FinancialCellProvenanceHover></TableCell><TableCell className="tabular-nums"><FinancialCellProvenanceHover data={(row as any).provenance}><span className="hover:underline cursor-pointer text-end block w-full">{fmtAr(row.credit)}</span></FinancialCellProvenanceHover></TableCell><TableCell className="tabular-nums"><FinancialCellProvenanceHover data={(row as any).provenance}><span className="hover:underline cursor-pointer text-end block w-full">{fmtAr(row.debitBalance)}</span></FinancialCellProvenanceHover></TableCell><TableCell className="tabular-nums"><FinancialCellProvenanceHover data={(row as any).provenance}><span className="hover:underline cursor-pointer text-end block w-full">{fmtAr(row.creditBalance)}</span></FinancialCellProvenanceHover></TableCell></TableRow>)}</TableBody></Table></ScrollTableShell><div className="flex items-center justify-between px-6"><Button variant="outline" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 100))}>السابق</Button><span className="text-xs text-muted-foreground">الحركات {offset + 1}–{offset + report.rows.length}</span><Button variant="outline" disabled={!report.pagination.hasMore} onClick={() => setOffset(offset + 100)}>التالي</Button></div></CardContent></Card>}
+      {report?.available && <Card><CardHeader className="grid-cols-1 items-center gap-3 sm:grid-cols-[minmax(0,1fr)_auto]"><CardTitle className="text-base">كشف {report.account.code} — {report.account.name}</CardTitle>{canExportLedger && <Button variant="outline" size="sm" onClick={exportLedger}><Download className="size-4" aria-hidden />تصدير الكشف</Button>}</CardHeader><CardContent className="space-y-3 p-0 pb-4"><div className="px-6 text-sm text-muted-foreground">الرصيد الافتتاحي: مدين {fmtAr(report.opening.debitBalance)} / دائن {fmtAr(report.opening.creditBalance)} د.ع</div><ScrollTableShell bordered={false}><Table><TableHeader className="bg-muted/50"><TableRow><TableHead>التاريخ/القيد</TableHead><TableHead>المصدر</TableHead><TableHead>الدور التشغيلي</TableHead><TableHead>مدين</TableHead><TableHead>دائن</TableHead><TableHead>رصيد مدين</TableHead><TableHead>رصيد دائن</TableHead></TableRow></TableHeader><TableBody>{report.rows.map((row) => <TableRow key={row.lineId}><TableCell>{row.entryDate}<br /><span className="text-xs text-muted-foreground">#{row.journalId}</span></TableCell><TableCell dir="ltr">{row.sourceKey ?? row.sourceId ?? row.sourceType}</TableCell><TableCell><span dir="ltr">{row.internalCode}</span><br /><code className="text-xs" dir="ltr">{row.role}</code></TableCell><TableCell className="tabular-nums"><FinancialCellProvenanceHover data={(row as any).provenance}><span className="hover:underline cursor-pointer text-end block w-full">{fmtAr(row.debit)}</span></FinancialCellProvenanceHover></TableCell><TableCell className="tabular-nums"><FinancialCellProvenanceHover data={(row as any).provenance}><span className="hover:underline cursor-pointer text-end block w-full">{fmtAr(row.credit)}</span></FinancialCellProvenanceHover></TableCell><TableCell className="tabular-nums"><FinancialCellProvenanceHover data={(row as any).provenance}><span className="hover:underline cursor-pointer text-end block w-full">{fmtAr(row.debitBalance)}</span></FinancialCellProvenanceHover></TableCell><TableCell className="tabular-nums"><FinancialCellProvenanceHover data={(row as any).provenance}><span className="hover:underline cursor-pointer text-end block w-full">{fmtAr(row.creditBalance)}</span></FinancialCellProvenanceHover></TableCell></TableRow>)}</TableBody></Table></ScrollTableShell><div className="flex items-center justify-between px-6"><Button variant="outline" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 100))}>السابق</Button><span className="text-xs text-muted-foreground">الحركات {offset + 1}–{offset + report.rows.length}</span><Button variant="outline" disabled={!report.pagination.hasMore} onClick={() => setOffset(offset + 100)}>التالي</Button></div></CardContent></Card>}
     </div>
   );
 }
@@ -674,7 +679,8 @@ function GeneralJournalTab() {
 
 export default function StatutoryAccounting() {
   const me = trpc.auth.me.useQuery();
-  const canAdmin = me.data?.role === "admin";
+  const canCreateAccount = useOperationPermission("statutoryAccounting.createAccount").allowed;
+  const canAdmin = me.data?.role === "admin" || me.data?.isOwner === true || canCreateAccount;
   return (
     <div className="space-y-4">
       <PageHeader title="الدليل المحاسبي النظامي" description="طبقة امتثال مستقلة فوق الدليل التشغيلي: إصدار مصادق، خريطة ثابتة، وتقارير تستند إلى التصنيف المحفوظ وقت القيد." />

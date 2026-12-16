@@ -76,11 +76,20 @@ export function DisburseCharityDialog({
     setClientRequestId(crypto.randomUUID());
   }, [target]);
 
+  const meQ = trpc.auth.me.useQuery();
+  const canPickAnyBranch =
+    meQ.data?.role === "admin" || meQ.data?.isOwner === true;
+  const userBranchId = meQ.data?.branchId != null ? String(meQ.data.branchId) : "";
+
   useEffect(() => {
+    if (!canPickAnyBranch && userBranchId) {
+      if (branchId !== userBranchId) setBranchId(userBranchId);
+      return;
+    }
     if (!branchId && branchesQuery.data?.length) {
       setBranchId(String(branchesQuery.data[0]!.id));
     }
-  }, [branchId, branchesQuery.data]);
+  }, [branchId, branchesQuery.data, canPickAnyBranch, userBranchId]);
 
   const invalidateAll = async () => {
     await Promise.all([
@@ -202,7 +211,7 @@ export function DisburseCharityDialog({
             </div>
           </div>
 
-          {(branchesQuery.data?.length ?? 0) > 1 && (
+          {canPickAnyBranch && (branchesQuery.data?.length ?? 0) > 1 && (
             <div className="space-y-1.5">
               <Label htmlFor="disb-branch">فرع الخزينة المنفذ</Label>
               <AppSelect

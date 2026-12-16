@@ -4,6 +4,7 @@ import { confirm } from "@/lib/confirm";
 import { fmt } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { trpc } from "@/lib/trpc";
+import { useOperationPermission } from "@/hooks/useOperationPermission";
 import { AlertTriangle, CheckCircle2, ExternalLink, RefreshCw, ShieldAlert } from "lucide-react";
 import { Link } from "wouter";
 
@@ -213,6 +214,12 @@ export function AccountHealthBanner({
 
   const isBusy = alignUsdMut.isPending || reclassifyMut.isPending || reconcileBranchMut.isPending;
 
+  const meQ = trpc.auth.me.useQuery();
+  const canAlignUsd = useOperationPermission("suppliers.alignUsdBalance").allowed;
+  const canReclassifyReceipt = useOperationPermission("suppliers.reclassifyReceipt").allowed;
+  const canReconcileBranch = useOperationPermission("customers.reconcileCrossBranch").allowed;
+  const canCrossAllBranches = meQ.data?.role === "admin" || meQ.data?.isOwner === true;
+
   async function handleAlignUsd(a: AccountAnomalyItem) {
     const ok = await confirm({
       variant: "info",
@@ -331,13 +338,13 @@ export function AccountHealthBanner({
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-              {a.recommendedAction === "ALIGN_SUPPLIER_USD" && (
+              {a.recommendedAction === "ALIGN_SUPPLIER_USD" && canAlignUsd && (
                 <Button type="button" size="sm" className="h-7 text-xs gap-1" disabled={isBusy} onClick={() => void handleAlignUsd(a)}>
                   <CheckCircle2 aria-hidden className="size-3.5" />
                   <span>مواءمة عداد الدولار</span>
                 </Button>
               )}
-              {a.recommendedAction === "RECLASSIFY_RECEIPT" && (
+              {a.recommendedAction === "RECLASSIFY_RECEIPT" && canReclassifyReceipt && (
                 <>
                   <Button
                     type="button"
@@ -361,7 +368,11 @@ export function AccountHealthBanner({
                   </Button>
                 </>
               )}
-              {a.recommendedAction === "RECONCILE_CROSS_BRANCH" && (
+              {a.recommendedAction === "RECONCILE_CROSS_BRANCH" &&
+                canReconcileBranch &&
+                (canCrossAllBranches ||
+                  meQ.data?.branchId == null ||
+                  Number(meQ.data.branchId) === Number(a.metadata?.targetBranchId ?? 0)) && (
                 <Button type="button" size="sm" className="h-7 text-xs" disabled={isBusy} onClick={() => void handleCrossBranch(a)}>
                   تنفيذ مقاصة الفروع
                 </Button>

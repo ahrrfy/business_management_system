@@ -13,12 +13,14 @@ import { ACTION_LABELS } from "@shared/actionLabels";
 
 interface Props {
   caseId: number;
+  sourceKind?: "CASE" | "SHIFT";
   varianceAmount: string;
   onSettled: () => Promise<void>;
 }
 
 export function CashVarianceSurplusSettleSection({
   caseId,
+  sourceKind = "CASE",
   varianceAmount,
   onSettled,
 }: Props) {
@@ -94,7 +96,7 @@ export function CashVarianceSurplusSettleSection({
         onClick={async () => {
           const ok = await confirm({
             variant: "warning",
-            title: `تسوية فائض القضية #${caseId}`,
+            title: sourceKind === "SHIFT" ? `تسوية فائض الوردية #${caseId}` : `تسوية فائض القضية #${caseId}`,
             description:
               action === "REFUND_TO_CLAIMANT"
                 ? `سيُصرف الفائض من خزينة الفرع إلى (${claimantName.trim()}) ويُقفل التزام الأمانات.`
@@ -103,7 +105,7 @@ export function CashVarianceSurplusSettleSection({
           });
           if (!ok) return;
           settleM.mutate({
-            sourceKind: "CASE",
+            sourceKind,
             sourceId: caseId,
             action,
             ...(amount.trim() ? { amount: amount.trim() } : {}),

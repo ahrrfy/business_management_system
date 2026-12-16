@@ -857,6 +857,12 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
                 const accepting =
                   acceptHandover.isPending &&
                   acceptHandover.variables?.receiptId === handover.id;
+                const hasVarianceCount = Boolean((handover as { hasVarianceCount?: boolean }).hasVarianceCount);
+                const sameUserAlreadyCounted =
+                  hasVarianceCount &&
+                  (handover as { latestCountByUserId?: number | null }).latestCountByUserId != null &&
+                  me.data?.id != null &&
+                  Number((handover as { latestCountByUserId?: number | null }).latestCountByUserId) === Number(me.data.id);
                 return (
                   <div
                     key={handover.id}
@@ -867,11 +873,19 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
                         <span className="font-semibold tabular-nums" dir="ltr">
                           {handover.referenceNumber}
                         </span>
+                        <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground" dir="ltr">
+                          #{handover.id}
+                        </span>
                         <span className="text-xs text-muted-foreground">
                           {handover.source === "CASH_DROP"
                             ? "سحب أثناء الوردية"
                             : "تسليم إغلاق وردية"}
                         </span>
+                        {hasVarianceCount && (
+                          <span className="rounded bg-[var(--sem-warn)]/15 px-1.5 py-0.5 text-xs font-bold text-[var(--sem-warn)]">
+                            مسجّل فرق عدّ — رقم المصدر #{handover.id}
+                          </span>
+                        )}
                       </div>
                       <div className="mt-1 text-xs text-muted-foreground">
                         <div>
@@ -889,7 +903,9 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
                       </div>
                     </div>
                     <div className="text-xs text-muted-foreground">
-                      المبلغ المعلن مخفي حتى العد المستقل
+                      {sameUserAlreadyCounted
+                        ? "بانتظار مراجعة فرق العد أو إعادة الإسناد لمستلم مستقل"
+                        : "المبلغ المعلن مخفي حتى العد المستقل"}
                     </div>
                     <Button
                       size="sm"
@@ -899,13 +915,15 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
                         setAcceptCounted("0.00");
                         setAcceptRequestId(newClientRequestId());
                       }}
-                      disabled={!canAcceptHandover || acceptHandover.isPending}
+                      disabled={!canAcceptHandover || acceptHandover.isPending || sameUserAlreadyCounted}
+                      title={sameUserAlreadyCounted ? "سجّلت فرق عدّ مسبقاً — يلزم معالجة قضية الفرق أو إعادة الإسناد" : undefined}
                       className="gap-1.5"
                     >
                       <CheckCircle2 className="h-4 w-4" />
                       {accepting ? "جارٍ القبول…" : "عدّ واستلام"}
                     </Button>
-                    {handover.source === "CASH_DROP" &&
+                    {!hasVarianceCount &&
+                      handover.source === "CASH_DROP" &&
                       handover.referenceNumber?.startsWith("CD-") && (
                         <CancelPendingCashDropButton
                           inReceiptId={Number(handover.id)}
