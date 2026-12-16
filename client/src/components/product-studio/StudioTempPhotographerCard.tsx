@@ -66,8 +66,12 @@ export function StudioTempPhotographerCard() {
   };
 
   const buildInviteText = (account: IssuedTempAccount) => {
-    const loginUrl =
-      typeof window !== "undefined" ? `${window.location.origin}/catalog/image-studio` : "";
+    const h = typeof window !== "undefined" ? window.location.hostname.toLowerCase() : "";
+    const baseOrigin =
+      typeof window !== "undefined" && (h === "localhost" || h === "127.0.0.1")
+        ? window.location.origin
+        : "https://erp.alarabiya.online";
+    const loginUrl = typeof window !== "undefined" ? `${baseOrigin}/catalog/image-studio` : "";
     return [
       `مرحباً ${account.name}، أهلاً بك في فريق استوديو الرؤية العربية!`,
       `جهودك ولمستك في تصوير المنتجات تصنع فرقاً كبيراً وتُبرز منتجاتنا بأجمل صورة لعملائنا. نتمنى لك وقتاً ممتعاً ومثمراً معنا!`,

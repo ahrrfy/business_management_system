@@ -359,7 +359,7 @@ while read -r _idx _ifname _fam cidr _rest; do
     break
   fi
 done < <(ip -4 -o addr show scope global 2>/dev/null || true)
-exec /usr/bin/avahi-publish -a -R alarabiya-server.local "${IP:-192.168.100.135}"
+exec /usr/bin/avahi-publish -a -R alroya-erp.local "${IP:-192.168.100.135}"
 SH
     chown root:root "${mdns_helper}.tmp.$$"
     chmod 0755 "${mdns_helper}.tmp.$$"

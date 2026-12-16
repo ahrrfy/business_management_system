@@ -6,11 +6,13 @@ import {
   careersUrl,
   internalUrl,
   isPublicPath,
+  publicVerificationOrigin,
   redirectTargetUrl,
   resolveHostRedirect,
   shelfLookupUrl,
   storefrontUrl,
 } from "./siteHosts";
+import { resolveShippingLabelQrTarget } from "./printing/shippingLabel";
 
 const PUB = "alarabiya.online";
 const PUB_WWW = "www.alarabiya.online";
@@ -126,5 +128,33 @@ describe("الروابط المُشارَكة — لا تتبع المضيف ا�
     expect(storefrontUrl("localhost")).toBe("/store");
     expect(careersUrl("localhost")).toBe("/apply");
     expect(internalUrl("/count/AB12", "localhost")).toBe("/count/AB12");
+  });
+  it("تطبيع روابط QR التحقق على ملصقات الشحن من النطاق الداخلي وشبكات RFC1918 كافة إلى الدومين العام", () => {
+    expect(publicVerificationOrigin("https://erp.alarabiya.online")).toBe(PUBLIC_ORIGIN);
+    expect(publicVerificationOrigin("https://192.168.100.135")).toBe(PUBLIC_ORIGIN);
+    expect(publicVerificationOrigin("https://172.20.0.10")).toBe(PUBLIC_ORIGIN);
+    expect(publicVerificationOrigin("https://10.0.0.5")).toBe(PUBLIC_ORIGIN);
+    expect(
+      resolveShippingLabelQrTarget({
+        orderNumber: "ORD-100009",
+        qrUrl: "https://erp.alarabiya.online/verify?ref=ORD-100009",
+      }),
+    ).toBe(`${PUBLIC_ORIGIN}/verify?ref=ORD-100009`);
+    expect(
+      resolveShippingLabelQrTarget({
+        orderNumber: "ORD-100009",
+        qrUrl: "https://192.168.100.135/verify?payload=SIGNED_TOKEN",
+      }),
+    ).toBe(`${PUBLIC_ORIGIN}/verify?payload=SIGNED_TOKEN`);
+    expect(
+      resolveShippingLabelQrTarget({
+        orderNumber: "ORD-100009",
+        qrUrl: "https://192.168.100.135/store?order=ORD-100009&token=ABC",
+      }),
+    ).toBe(`${PUBLIC_ORIGIN}/store?order=ORD-100009&token=ABC`);
+    expect(careersUrl("192.168.100.135")).toBe(`${PUBLIC_ORIGIN}/apply`);
+    expect(careersUrl("alroya-erp.local")).toBe(`${PUBLIC_ORIGIN}/apply`);
+    expect(storefrontUrl("192.168.100.135")).toBe(`${PUBLIC_ORIGIN}/store`);
+    expect(shelfLookupUrl(1, "alroya-erp.local")).toBe(`${PUBLIC_ORIGIN}/shelf-lookup?branch=1`);
   });
 });

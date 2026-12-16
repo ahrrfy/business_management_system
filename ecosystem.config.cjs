@@ -49,6 +49,8 @@ const webTunableKeys = Object.freeze([
   "STOREFRONT_TRACK_RATE_LIMIT_MAX",
   "STOREFRONT_ANALYTICS_RATE_LIMIT_MAX",
   "PUBLIC_SITE_ORIGIN",
+  "APP_URL",
+  "WEBHOOK_PUBLIC_ORIGIN",
   "WEB_PUSH_OUTBOX_INTERVAL_MS",
   // ── أعلامُ الطرح (برنامج v2) — `shared/rolloutFlags.ts` هو تعريفها ────────────────────
   // ⚠️ **لولا إدراجُها هنا لتجمّدت على قيمتها لحظةَ أوّل `pm2 start`** بحكم القاعدة أعلاه:

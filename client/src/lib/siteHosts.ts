@@ -106,14 +106,27 @@ export function redirectTargetUrl(
 const currentHost = (): string => (typeof window !== "undefined" ? window.location.hostname : "");
 const currentOrigin = (): string => (typeof window !== "undefined" ? window.location.origin : "");
 const isKnownHost = (hostname: string): boolean => isPublicHost(hostname) || isInternalHost(hostname);
+const isLanOrLegacyInternalHost = (hostname: string): boolean => {
+  const h = hostname.trim().toLowerCase();
+  if (!h) return false;
+  return (
+    h === "srv1548487.hstgr.cloud" ||
+    h.endsWith(".local") ||
+    /^192\.168\.\d{1,3}\.\d{1,3}$/.test(h) ||
+    /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h) ||
+    /^172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}$/.test(h)
+  );
+};
 
 /**
- * أصل الروابط **العامة** التي تُشارَك مع الناس (تُنسَخ/تُرسَل/تُطبَع): على مضيف إنتاجي ⇒ الدومين
- * العام **دائماً** — حتى لو كان الموظف يتصفّح دومين الشركة، فالرابط المنشور للناس يجب أن يحمل
- * `alarabiya.online`. على مضيف تطوير ⇒ الأصل الحالي (كي تعمل الروابط محلياً).
+ * أصل الروابط **العامة** التي تُشارَك مع الناس (تُنسَخ/تُرسَل/تُطبَع): على مضيف إنتاجي أو شبكي
+ * محلي للفرع (`192.168.*` / `*.local`) ⇒ الدومين العام **دائماً** (`https://alarabiya.online`)،
+ * مع الحفاظ على `localhost` في بيئة التطوير والاختبارات.
  */
 function publicOriginFor(hostname: string): string {
-  return isKnownHost(hostname) ? PUBLIC_ORIGIN : currentOrigin();
+  return isKnownHost(hostname) || isLanOrLegacyInternalHost(hostname)
+    ? PUBLIC_ORIGIN
+    : currentOrigin();
 }
 
 /**
@@ -169,10 +182,7 @@ export function publicVerificationOrigin(
   if (
     isPublicHost(host) ||
     isInternalHost(host) ||
-    host === "srv1548487.hstgr.cloud" ||
-    host.endsWith(".local") ||
-    /^192\.168\.\d{1,3}\.\d{1,3}$/.test(host) ||
-    /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)
+    isLanOrLegacyInternalHost(host)
   ) {
     return PUBLIC_ORIGIN;
   }

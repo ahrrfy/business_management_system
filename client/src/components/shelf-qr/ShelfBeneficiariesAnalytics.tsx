@@ -11,6 +11,7 @@
  *  - سجل العمليات اللحظي المباشر.
  */
 import { useState } from "react";
+import { shelfLookupUrl } from "@/lib/siteHosts";
 import {
   Users,
   ScanLine,
@@ -335,7 +336,7 @@ export function ShelfBeneficiariesAnalytics({ branches, defaultBranchId = "" }: 
           </p>
           <div className="flex flex-wrap items-center justify-center gap-2 mt-5">
             <a
-              href="/shelf-lookup"
+              href={shelfLookupUrl()}
               target="_blank"
               rel="noreferrer"
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-xs font-semibold bg-primary text-primary-foreground hover:bg-primary/90 transition-colors shadow-xs"

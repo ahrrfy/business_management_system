@@ -70,7 +70,14 @@ export interface IntegrationDisplay {
  * أُحادي): المَسار القَديم تَماماً كَما كان، بَلا أَي تَغيير.
  */
 async function webhookUrlFor(channel: IntegrationChannel): Promise<string> {
-  const base = (process.env.APP_URL ?? "").replace(/\/$/, "");
+  const base = (
+    process.env.WEBHOOK_PUBLIC_ORIGIN ||
+    process.env.APP_URL ||
+    process.env.INTERNAL_SITE_ORIGIN ||
+    "https://erp.alarabiya.online"
+  )
+    .trim()
+    .replace(/\/+$/, "");
   const channelSegment = channel === "WHATSAPP" ? "whatsapp" : channel === "INSTAGRAM" ? "instagram" : "store";
   return `${base}/api/webhooks/${channelSegment}`;
 }

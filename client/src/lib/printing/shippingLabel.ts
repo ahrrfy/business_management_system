@@ -83,7 +83,27 @@ export function resolveShippingLabelQrTarget(
   if (o.latitude && o.longitude) {
     return `https://maps.google.com/?q=${encodeURIComponent(`${o.latitude},${o.longitude}`)}`;
   }
-  if (o.qrUrl?.trim()) return o.qrUrl.trim();
+  if (o.qrUrl?.trim()) {
+    const rawQr = o.qrUrl.trim();
+    try {
+      const parsed = new URL(rawQr);
+      if (
+        (parsed.protocol === "https:" || parsed.protocol === "http:") &&
+        (parsed.pathname === "/verify" ||
+          parsed.pathname.startsWith("/verify/") ||
+          parsed.pathname === "/store" ||
+          parsed.pathname.startsWith("/store/"))
+      ) {
+        const normalizedOrigin = publicVerificationOrigin(parsed.origin);
+        if (normalizedOrigin) {
+          return `${normalizedOrigin}${parsed.pathname}${parsed.search}${parsed.hash}`;
+        }
+      }
+    } catch {
+      /* non-URL payload */
+    }
+    return rawQr;
+  }
   const orderNumber = o.orderNumber.trim();
   const verificationOrigin = publicVerificationOrigin(origin);
   // مسار التحقق يدعم مراجع الطلبات والفواتير وأوامر الشغل والشراء.

@@ -528,7 +528,7 @@ export default function Reconcile() {
             desc="فروق حالة/إسناد بين onlineOrders وdeliveryConsignments — الإصلاح يدويّ بفتح الطلب."
             idLabel="رقم الطلب"
             rows={data.onlineOrders ?? []}
-            link={(id) => `/store-admin/orders/${id}`}
+            link={(id) => `/store-admin?tab=orders&orderId=${id}`}
             linkLabel="فتح الطلب"
           />
 

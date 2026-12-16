@@ -285,7 +285,11 @@ export function useStorefrontUrlSync({
 
 /** نسخ ومشاركة رابط المنتج */
 export function shareProductLink(productId: number, productName: string, price?: string | null): Promise<boolean> {
-  const origin = typeof window !== "undefined" ? window.location.origin : "https://alarabiya.online";
+  const h = typeof window !== "undefined" ? window.location.hostname.toLowerCase() : "";
+  const origin =
+    typeof window !== "undefined" && (h === "localhost" || h === "127.0.0.1")
+      ? window.location.origin
+      : "https://alarabiya.online";
   const url = `${origin}/store/product/${productId}`;
   const shareText = `${productName}${price ? ` — ${price} د.ع` : ""} | المكتبة العربية\n${url}`;
 

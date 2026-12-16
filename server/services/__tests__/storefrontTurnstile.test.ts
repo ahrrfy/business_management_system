@@ -4,6 +4,7 @@ import {
   assertStorefrontOrderingReadiness,
   checkStorefrontOrderingReadiness,
   getPublicStorefrontTurnstileSettings,
+  isAuthLoginTurnstileRequired,
   verifyStorefrontTurnstile,
 } from "../storefrontTurnstile";
 
@@ -187,6 +188,42 @@ describe("Cloudflare Turnstile Siteverify", () => {
         allowWhenOrderingDisabled: true,
       }),
     ).resolves.toBeUndefined();
+
+    // Explicit AUTH_TURNSTILE_ENABLED=1 + forceVerify: true MUST fail closed even when STOREFRONT_TURNSTILE_ENABLED="0"
+    const authForcedEnv: NodeJS.ProcessEnv = {
+      ...pausedOrderingEnv,
+      STOREFRONT_TURNSTILE_ENABLED: "0",
+      AUTH_TURNSTILE_ENABLED: "1",
+    };
+    expect(isAuthLoginTurnstileRequired({ hostname: "erp.alarabiya.online" }, authForcedEnv)).toBe(true);
+    expect(getPublicStorefrontTurnstileSettings(authForcedEnv)).toEqual({
+      orderingEnabled: false,
+      turnstileSiteKey: "public-site-key-placeholder",
+    });
+    await expect(
+      verifyStorefrontTurnstile(undefined, {
+        env: authForcedEnv,
+        fetchImpl,
+        allowWhenOrderingDisabled: true,
+        forceVerify: true,
+      }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(
+      verifyStorefrontTurnstile("visitor-token", {
+        env: { AUTH_TURNSTILE_ENABLED: "1", STOREFRONT_TURNSTILE_ENABLED: "0" },
+        fetchImpl,
+        allowWhenOrderingDisabled: true,
+        forceVerify: true,
+      }),
+    ).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+
+    // CLOUDFLARE_ACCESS_ENFORCE="true" aligns between cloudflareAccess and isAuthLoginTurnstileRequired
+    expect(
+      isAuthLoginTurnstileRequired(
+        { hostname: "erp.alarabiya.online" },
+        { ...READY_ENV, CLOUDFLARE_ACCESS_ENFORCE: "true" },
+      ),
+    ).toBe(true);
   });
 });
 

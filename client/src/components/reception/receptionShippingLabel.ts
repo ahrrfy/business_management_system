@@ -1,5 +1,6 @@
 import { D, moneyInput, round2 } from "@/lib/money";
 import { printShippingLabel, resolveShippingLabelPaymentState } from "@/lib/printing/shippingLabel";
+import { publicVerificationOrigin } from "@/lib/siteHosts";
 import type { PrintWindowOptions } from "@/lib/printing/print";
 import type { LastSaleSummary } from "./cartMath";
 import type { DeliveryDepartureData } from "../delivery/DeliveryDepartureOverlay";
@@ -61,7 +62,7 @@ export function triggerReceptionShippingLabel(
       }));
 
   const validRef = orderNum.trim() && orderNum.trim() !== "—" ? orderNum.trim() : "";
-  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const origin = publicVerificationOrigin(typeof window !== "undefined" ? window.location.origin : "");
   const qrUrl = validRef && origin ? `${origin}/verify?ref=${encodeURIComponent(validRef)}` : null;
 
   const isShopBorne = deliveryDeparture?.feeCollection === "SHOP";

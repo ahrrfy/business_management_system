@@ -78,7 +78,7 @@ const DEFAULTS: Settings = {
   showInstruction: true,
   showQr: true,
   contactLabel: "تابعنا وتواصل معنا",
-  contactUrl: "https://wa.me/9647700000000",
+  contactUrl: "https://alarabiya.online/store",
   enableSound: true,
 };
 const LS_KEY = "kiosk_settings_v1";

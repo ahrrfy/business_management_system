@@ -8,6 +8,7 @@ import { fmtDate, fmtDateTime, toDate } from "@/lib/date";
 import { printWorkOrder } from "@/lib/printing/printTemplates";
 import { printWorkOrderReceipt } from "@/lib/printing/print";
 import { printShippingLabel, type ShippingLabelData } from "@/lib/printing/shippingLabel";
+import { publicVerificationOrigin } from "@/lib/siteHosts";
 import { notify } from "@/lib/notify";
 import { buildWorkOrderStatusMessage } from "@/lib/whatsapp";
 import { deriveWoDeliveryState, woDeliveryStateLabel } from "@shared/workOrderDeliveryState";
@@ -259,7 +260,7 @@ export function printWoShippingLabel(o: {
   const effectiveTotal = effectiveWoTotal(o);
   const effectivePaid = effectiveWoDeposit(o);
   const balanceDue = positiveDiff(effectiveTotal, effectivePaid).toFixed(2);
-  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const origin = publicVerificationOrigin(typeof window !== "undefined" ? window.location.origin : "");
   const data: ShippingLabelData = {
     orderNumber: o.orderNumber,
     customerName: o.customerName,

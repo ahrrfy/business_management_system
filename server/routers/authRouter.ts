@@ -232,6 +232,7 @@ export const authRouter = router({
       if (isAuthLoginTurnstileRequired(ctx.req)) {
         await verifyStorefrontTurnstile(input.turnstileToken, {
           allowWhenOrderingDisabled: true,
+          forceVerify: true,
         });
       }
       const ip = getClientIp(ctx.req);

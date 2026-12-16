@@ -14,7 +14,7 @@
 #   stale" toasts (proven 2026-07-15). See the head of scripts/pull-vps-backup.ps1 for the
 #   one-shot Register-ScheduledTask that wires pull + check into one task.
 param(
-  [string]$SiteUrl = "https://srv1548487.hstgr.cloud/healthz",
+  [string]$SiteUrl = "https://erp.alarabiya.online/healthz",
   [string]$BackupDir = "$env:USERPROFILE\erp-vps-backups",
   [int]$MaxAgeHours = 26,
   [int]$KeepLogLines = 400,

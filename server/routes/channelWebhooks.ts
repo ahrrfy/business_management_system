@@ -514,5 +514,9 @@ export function channelWebhooksRouter(): Router {
     }
   });
 
+  r.use((_req, res) => {
+    res.status(404).json({ ok: false, error: "webhook_not_found" });
+  });
+
   return r;
 }

@@ -87,11 +87,11 @@ jobs:
             throw new Error("STOREFRONT_E2E_BASE_URL_INVALID");
           }
 
-          const useInternalOriginPin =
-            rawVia === "" && parsedInput.hostname.toLowerCase() === INTERNAL_ORIGIN_HOST;
-          const effectiveOrigin = useInternalOriginPin ? CANONICAL_PUBLIC_ORIGIN : parsedInput.origin;
+          const normalizeInternalHost =
+            parsedInput.hostname.toLowerCase() === INTERNAL_ORIGIN_HOST;
+          const effectiveOrigin = normalizeInternalHost ? CANONICAL_PUBLIC_ORIGIN : parsedInput.origin;
           const effectiveUrl = new URL(effectiveOrigin);
-          const viaHost = useInternalOriginPin ? INTERNAL_ORIGIN_HOST : rawVia;
+          const viaHost = rawVia;
 
           if (viaHost !== "") {
             if (

@@ -547,7 +547,7 @@ export default function QuotationNew() {
         <AlertTriangle aria-hidden className="size-8 text-destructive" />
         <p className="font-semibold text-foreground">تعذّر تجهيز العرض الرسمي من طلب المتجر.</p>
         <p className="max-w-lg text-sm text-muted-foreground">تأكد أن الطلب تمت مراجعته وتسجيل التواصل معه، ثم أعد المحاولة من طابور المتجر.</p>
-        <Link className="rounded-md border bg-card px-4 py-2 text-sm font-semibold hover:bg-muted" href="/store?tab=quote-requests">العودة إلى طلبات عروض الأسعار</Link>
+        <Link className="rounded-md border bg-card px-4 py-2 text-sm font-semibold hover:bg-muted" href="/store-admin?tab=quote-requests">العودة إلى طلبات عروض الأسعار</Link>
       </div>
     );
   }

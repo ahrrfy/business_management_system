@@ -4,6 +4,7 @@ import {
   STOREFRONT_TURNSTILE_ACTION,
   STOREFRONT_TURNSTILE_TOKEN_MAX_LENGTH,
 } from "@shared/storefrontTurnstile";
+import { isCloudflareAccessEnforced } from "../middleware/cloudflareAccess";
 
 export { STOREFRONT_TURNSTILE_ACTION } from "@shared/storefrontTurnstile";
 const SITEVERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
@@ -68,29 +69,42 @@ export function assertStorefrontOrderingReadiness(
   }
 }
 
-function isTurnstileWidgetReady(env: NodeJS.ProcessEnv): boolean {
+function hasTurnstileWidgetKeys(env: NodeJS.ProcessEnv): boolean {
   return (
-    env.STOREFRONT_TURNSTILE_ENABLED === "1" &&
     Boolean(env.STOREFRONT_TURNSTILE_SITE_KEY?.trim()) &&
     Boolean(env.STOREFRONT_TURNSTILE_SECRET_KEY?.trim()) &&
     Boolean(readExactHostnames(env.STOREFRONT_TURNSTILE_HOSTNAMES))
   );
 }
 
+function isTurnstileWidgetReady(
+  env: NodeJS.ProcessEnv,
+  forceVerify = false,
+): boolean {
+  return (
+    (forceVerify ||
+      env.STOREFRONT_TURNSTILE_ENABLED === "1" ||
+      env.AUTH_TURNSTILE_ENABLED === "1") &&
+    hasTurnstileWidgetKeys(env)
+  );
+}
+
 function readStorefrontTurnstileConfig(
   env: NodeJS.ProcessEnv,
   allowWhenOrderingDisabled = false,
+  forceVerify = false,
 ): StorefrontTurnstileConfig {
   const readiness = checkStorefrontOrderingReadiness(env);
-  if (!allowWhenOrderingDisabled && !readiness.orderingEnabled) {
+  if (!allowWhenOrderingDisabled && !forceVerify && !readiness.orderingEnabled) {
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
       message: "إنشاء الطلبات متوقف مؤقتاً",
     });
   }
-  const ready = allowWhenOrderingDisabled
-    ? isTurnstileWidgetReady(env)
-    : readiness.ready;
+  const ready =
+    allowWhenOrderingDisabled || forceVerify
+      ? isTurnstileWidgetReady(env, forceVerify)
+      : readiness.ready;
   if (!ready) {
     throw new TRPCError({
       code: "SERVICE_UNAVAILABLE",
@@ -124,7 +138,7 @@ export function isAuthLoginTurnstileRequired(
 ): boolean {
   if (env.AUTH_TURNSTILE_ENABLED === "1") return true;
   if (env.STOREFRONT_TURNSTILE_ENABLED !== "1") return false;
-  if (env.CLOUDFLARE_ACCESS_ENFORCE === "1") return true;
+  if (isCloudflareAccessEnforced(env)) return true;
   const rawHeaderHost = req?.headers?.host;
   const headerHost =
     typeof rawHeaderHost === "string"
@@ -151,6 +165,8 @@ interface VerifyOptions {
   idempotencyKey?: string;
   /** يسمح بالتحقق الأمني لنماذج الخصوصية/المراجعة العامة حتى عند إيقاف استلام الطلبات مؤقتاً. */
   allowWhenOrderingDisabled?: boolean;
+  /** يُلزم التحقق الفعلي عبر Siteverify ويرفض بصرامة (fail-closed) حتى عند إيقاف STOREFRONT_TURNSTILE_ENABLED. */
+  forceVerify?: boolean;
 }
 
 async function siteverifyAttempt(
@@ -198,7 +214,11 @@ export async function verifyStorefrontTurnstile(
   options: VerifyOptions = {},
 ): Promise<void> {
   const env = options.env ?? process.env;
-  if (options.allowWhenOrderingDisabled === true && env.STOREFRONT_TURNSTILE_ENABLED !== "1") {
+  if (
+    options.forceVerify !== true &&
+    options.allowWhenOrderingDisabled === true &&
+    env.STOREFRONT_TURNSTILE_ENABLED !== "1"
+  ) {
     return;
   }
   const token = typeof rawToken === "string" ? rawToken.trim() : "";
@@ -208,6 +228,7 @@ export async function verifyStorefrontTurnstile(
   const config = readStorefrontTurnstileConfig(
     env,
     options.allowWhenOrderingDisabled === true,
+    options.forceVerify === true,
   );
   const fetchImpl = options.fetchImpl ?? fetch;
   const idempotencyKey = options.idempotencyKey ?? randomUUID();

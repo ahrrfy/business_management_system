@@ -79,9 +79,14 @@ export function saveStorefrontWishlist(ids: Set<number>): void {
 
 export function storefrontShareUrl(params: Record<string, string>): string {
   if (typeof window === "undefined") return "https://alarabiya.online/store";
+  const h = window.location.hostname.toLowerCase();
+  const baseOrigin =
+    h === "localhost" || h === "127.0.0.1"
+      ? window.location.origin
+      : "https://alarabiya.online";
   if (params.product)
-    return `${window.location.origin}/store/product/${params.product}`;
-  const url = new URL("/store", window.location.origin);
+    return `${baseOrigin}/store/product/${params.product}`;
+  const url = new URL("/store", baseOrigin);
   Object.entries(params).forEach(([key, value]) =>
     url.searchParams.set(key, value),
   );

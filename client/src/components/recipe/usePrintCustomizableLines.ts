@@ -8,6 +8,7 @@ import {
   printShippingLabel,
   resolveShippingLabelPaymentState,
 } from "@/lib/printing/shippingLabel";
+import { publicVerificationOrigin } from "@/lib/siteHosts";
 import type { OfflinePrintSalePayload } from "@/lib/offline/outbox";
 import type { Receipt } from "@/components/pos/posShared";
 import {
@@ -114,7 +115,7 @@ export function triggerPrintPosShippingLabel(params: {
 }) {
   const { receipt, contactName, contactPhone, printAuthorizedDocument, onError } = params;
   const win = preopenShippingLabelWindow();
-  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const origin = publicVerificationOrigin(typeof window !== "undefined" ? window.location.origin : "");
   const orderRef = receipt.invoiceNumber || receipt.num || "";
   const deliveryFee = receipt.delivery?.fee ? String(receipt.delivery.fee) : null;
   void printAuthorizedDocument(receipt.invoiceId ?? 0, "SHIPPING_LABEL", true, async () => {

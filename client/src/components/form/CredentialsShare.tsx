@@ -1,7 +1,7 @@
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { buildCredentialsMessage, whatsappLink } from "@/lib/credentialsMessage";
-import { INTERNAL_ORIGIN, PUBLIC_ORIGIN } from "@/lib/siteHosts";
+import { INTERNAL_ORIGIN } from "@/lib/siteHosts";
 import { AlertTriangle, CheckCircle2, CheckIcon, CopyIcon, MessageCircleIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -26,9 +26,9 @@ export interface CredentialsShareProps {
   onClose?: () => void;
 }
 
-/** رابط الدخول المُرسَل للمستخدم الجديد: المندوب ⇒ دومين تطبيقه العام؛ بقية الموظفين ⇒ نظام الشركة. */
-function defaultAppUrl(roleKey?: string | null): string {
-  return roleKey === "courier" ? PUBLIC_ORIGIN : INTERNAL_ORIGIN;
+/** رابط الدخول المُرسَل للمستخدم الجديد: جميع حسابات الموظفين والمندوبين تدخل عبر دومين الشركة حصراً. */
+function defaultAppUrl(_roleKey?: string | null): string {
+  return INTERNAL_ORIGIN;
 }
 
 /**

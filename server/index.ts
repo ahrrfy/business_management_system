@@ -287,12 +287,14 @@ async function startServer() {
                 "'self'",
                 "'unsafe-inline'",
                 "'unsafe-eval'",
+                "https://maps.googleapis.com",
                 ...(storefrontTurnstileEnabled
                   ? [STOREFRONT_TURNSTILE_SCRIPT_ORIGIN]
                   : []),
               ]
             : [
                 "'self'",
+                "https://maps.googleapis.com",
                 ...(storefrontTurnstileEnabled
                   ? [STOREFRONT_TURNSTILE_SCRIPT_ORIGIN]
                   : []),
@@ -310,12 +312,22 @@ async function startServer() {
                 "'self'",
                 "ws://localhost:*",
                 "wss://localhost:*",
+                "https://maps.googleapis.com",
+                "https://*.googleapis.com",
+                "https://*.ingest.sentry.io",
+                "https://*.ingest.us.sentry.io",
+                "https://*.ingest.de.sentry.io",
                 ...(storefrontTurnstileEnabled
                   ? [STOREFRONT_TURNSTILE_SCRIPT_ORIGIN]
                   : []),
               ]
             : [
                 "'self'",
+                "https://maps.googleapis.com",
+                "https://*.googleapis.com",
+                "https://*.ingest.sentry.io",
+                "https://*.ingest.us.sentry.io",
+                "https://*.ingest.de.sentry.io",
                 ...(storefrontTurnstileEnabled
                   ? [STOREFRONT_TURNSTILE_SCRIPT_ORIGIN]
                   : []),
@@ -323,7 +335,7 @@ async function startServer() {
           frameSrc: storefrontTurnstileEnabled
             ? [STOREFRONT_TURNSTILE_SCRIPT_ORIGIN]
             : ["'none'"],
-          fontSrc: ["'self'", "data:"], // خط Cairo مستضاف محلياً (@fontsource) ⇒ لا حاجة لـgstatic.
+          fontSrc: ["'self'", "data:", "https://fonts.gstatic.com"],
           mediaSrc: ["'self'", "blob:", "https://*.mp3quran.net", "https://*.everyayah.com"],
           objectSrc: ["'none'"],
           frameAncestors: ["'none'"],
@@ -338,7 +350,6 @@ async function startServer() {
     "alarabiya.online",
     "www.alarabiya.online",
     "erp.alarabiya.online",
-    "srv1548487.hstgr.cloud",
   ]);
   app.use((req, res, next) => {
     const reqHost = (req.hostname || "").trim().toLowerCase();
@@ -768,6 +779,20 @@ async function startServer() {
         !req.path.includes("storefront.labelSummary"),
       handler: rateLimitHandler(
         "محاولات تتبّع كثيرة، انتظر قليلاً ثم أعد المحاولة.",
+      ),
+    }),
+  );
+
+  app.use(
+    "/api/trpc",
+    rateLimit({
+      windowMs: 15 * 60 * 1000,
+      limit: Number(process.env.BARCODE_VERIFY_RATE_LIMIT_MAX ?? 60),
+      standardHeaders: "draft-7",
+      legacyHeaders: false,
+      skip: (req) => !req.path.includes("barcode.verify"),
+      handler: rateLimitHandler(
+        "محاولات تحقق رقمي كثيرة خلال فترة قصيرة، انتظر قليلاً ثم أعد المحاولة.",
       ),
     }),
   );
