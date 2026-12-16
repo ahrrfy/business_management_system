@@ -114,12 +114,13 @@ async function authorizeDirectCreditHandoverTx(
     customerId: number;
     branchId: number;
     unpaidAmount: ReturnType<typeof money>;
+    alreadyBookedAmount?: ReturnType<typeof money>;
     actor: Actor & { role?: string };
     isElevated: boolean;
     managerOverrideByUserId?: number | null;
   },
 ): Promise<DirectCreditApprovalMode> {
-  const { customerId, branchId, unpaidAmount, actor, isElevated, managerOverrideByUserId } = params;
+  const { customerId, branchId, unpaidAmount, alreadyBookedAmount, actor, isElevated, managerOverrideByUserId } = params;
   const openingActive = (await readOpeningWindowState(tx)).active;
   const hasManagerOverride = isElevated || managerOverrideByUserId != null;
 
@@ -167,7 +168,9 @@ async function authorizeDirectCreditHandoverTx(
 
   if (!openingActive) {
     try {
-      await assertCreditLimit(tx, customerId, unpaidAmount, branchId, "CREDIT");
+      await assertCreditLimit(tx, customerId, unpaidAmount, branchId, "CREDIT", {
+        alreadyBookedAmount,
+      });
     } catch (err) {
       if (err instanceof TRPCError && err.code === "FORBIDDEN") {
         const isCashOnly = err.message.includes("نقديٌّ فقط");
@@ -639,6 +642,7 @@ export async function deliverWorkOrderInTx(
           customerId: effectiveCustomerId,
           branchId: Number(wo.branchId),
           unpaidAmount: remainingAfterPay,
+          alreadyBookedAmount: existingInv.customerId != null ? goodsRemaining : money(0),
           actor,
           isElevated,
           managerOverrideByUserId: input.managerOverrideByUserId,

@@ -74,6 +74,9 @@ interface SiblingWorkOrder {
   hasDelivery: boolean;
   customerName: string | null;
   customerPhone: string | null;
+  customerCreditPolicy?: "NO_CUSTOMER" | "CASH_ONLY" | "CREDIT_ELIGIBLE" | null;
+  creditDirectAllowed?: boolean;
+  creditBlockReason?: string | null;
 }
 
 interface ScannedOrder {
@@ -117,6 +120,9 @@ function siblingToScanned(item: SiblingWorkOrder, fallbackCustomer?: { name?: st
     extraTotal: item.extraTotal ?? null,
     extraPaid: item.extraPaid ?? null,
     extraUnpaid: item.extraUnpaid ?? null,
+    customerCreditPolicy: item.customerCreditPolicy ?? null,
+    creditDirectAllowed: item.creditDirectAllowed ?? false,
+    creditBlockReason: item.creditBlockReason ?? null,
   };
 }
 

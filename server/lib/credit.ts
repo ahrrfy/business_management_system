@@ -34,6 +34,7 @@ export async function assertCreditLimit(
   addAmount: DecimalInput,
   _branchId: number,
   paymentMode?: CreditPaymentMode,
+  options?: { alreadyBookedAmount?: DecimalInput },
 ): Promise<void> {
   const add = money(addAmount);
   if (add.lte(0)) return; // لا زيادة على الذمم ⇒ لا فحص (نقدي بحت أو دفعة).
@@ -41,6 +42,8 @@ export async function assertCreditLimit(
   // ⛔ لا يمرّ COD بلا حماية: مسار workOrder.deliver يفرض التحصيل الكامل عند التسليم بشكل
   // منفصل (assertNoUnpaidRemainderOnCOD)، فحماية «لا دينار صامت» مضمونةٌ هناك لا هنا.
   if (paymentMode === "COD") return;
+  const alreadyBooked = Decimal.max(0, round2(money(options?.alreadyBookedAmount ?? 0)));
+  const netDelta = round2(add.minus(alreadyBooked));
 
   const rows = await tx
     .select({
@@ -91,8 +94,8 @@ export async function assertCreditLimit(
     });
   }
 
-  // موجب ⇒ فحص سريع أولاً قبل الاستعلام الإضافي: إن كان الرصيد الخام + الإضافة ضمن السقف فمرّ فوراً.
-  if (rawBalance.plus(add).lte(limit)) return;
+  // موجب ⇒ فحص سريع أولاً قبل الاستعلام الإضافي: إن كان الرصيد الخام + صافي التغيير ضمن السقف فمرّ فوراً.
+  if (Decimal.max(0, round2(rawBalance.plus(netDelta))).lte(limit)) return;
 
   // E3 / R2-10: استثناء مبالغ COD الطازجة قيد التوصيل (<= 7 أيام) فقط من التعرّض الائتماني،
   // بينما يبقى COD المتأخر (> 7 أيام) والآجل الصرف (codAmount = 0) ضمن حد الائتمان.
@@ -103,15 +106,18 @@ export async function assertCreditLimit(
     balance = Decimal.max(0, round2(rawBalance.minus(freshInTransitCod)));
   }
 
-  // فحص الإسقاط بعد استبعاد COD الطازج قيد التوصيل.
-  const projected = balance.plus(add);
+  // فحص الإسقاط بعد استبعاد COD الطازج قيد التوصيل واستبعاد ما هو مقيّد فعلاً من هذه الفاتورة.
+  const projected = Decimal.max(0, round2(balance.plus(netDelta)));
   if (projected.gt(limit)) {
     // الرسالة تحمل الأرقام الثلاثة: ما عليه الآن، وما يضيفه هذا البيع، وسقفه — فيقرّر
     // الموظّف فوراً (يحصّل الفرق أم يستأذن المدير) بدل رفضٍ صامت يعيد المحاولة نفسها.
     const available = limit.minus(balance);
+    const addedNote = netDelta.gt(0)
+      ? ` وهذا البيع يضيف ${netDelta.toFixed(2)}`
+      : " (شاملاً قيمة هذه الفاتورة)";
     throw new TRPCError({
       code: "FORBIDDEN",
-      message: `تجاوز حدّ الائتمان: على العميل ${balance.toFixed(2)} وهذا البيع يضيف ${add.toFixed(2)}، وسقفه ${limit.toFixed(2)} — المتاح ${available.lte(0) ? "0.00" : available.toFixed(2)}. حصّل الفرق أو ارفع الحدّ من ملف العميل`,
+      message: `تجاوز حدّ الائتمان: على العميل ${balance.toFixed(2)}${addedNote}، وسقفه ${limit.toFixed(2)} — المتاح ${available.lte(0) ? "0.00" : available.toFixed(2)}. حصّل الفرق أو ارفع الحدّ من ملف العميل`,
     });
   }
 }

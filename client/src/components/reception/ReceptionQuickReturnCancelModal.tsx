@@ -355,27 +355,34 @@ export function ReceptionQuickReturnCancelModal({
         }}
       />
 
-      {returnRequestRow && actions.canRequestReturn && (
-        <div
-          className="fixed inset-0 z-[120] grid place-items-center bg-black/50 p-4"
-          dir="rtl"
-          onClick={() => setReturnRequestRow(null)}
-        >
-          <div
-            className="w-full max-w-sm space-y-3 rounded-2xl bg-card p-4 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h3 className="text-sm font-extrabold">طلب مرتجع — #{returnRequestRow.invoiceNumber}</h3>
-            <StaffReturnRequestForm
-              row={returnRequestRow}
-              onClose={() => {
-                setReturnRequestRow(null);
-                void invoicesQ.refetch();
-              }}
-            />
-          </div>
-        </div>
-      )}
+      <Dialog
+        open={Boolean(returnRequestRow && actions.canRequestReturn)}
+        onOpenChange={(v) => {
+          if (!v) setReturnRequestRow(null);
+        }}
+      >
+        <DialogContent dir="rtl" className="max-w-sm">
+          {returnRequestRow && (
+            <>
+              <DialogHeader>
+                <DialogTitle className="text-sm font-extrabold">
+                  طلب مرتجع — #{returnRequestRow.invoiceNumber}
+                </DialogTitle>
+                <DialogDescription className="text-xs">
+                  أدخل سبب طلب المرتجع لإرساله للاعتماد الإداري.
+                </DialogDescription>
+              </DialogHeader>
+              <StaffReturnRequestForm
+                row={returnRequestRow}
+                onClose={() => {
+                  setReturnRequestRow(null);
+                  void invoicesQ.refetch();
+                }}
+              />
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
 
       <WorkOrderQuickCancelDialog
         workOrderId={cancelWorkOrderId}

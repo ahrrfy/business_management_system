@@ -19,6 +19,7 @@ export interface CreditEligibilityTarget {
   key: number;
   customerId: number | null;
   remainingDue: string | number;
+  alreadyBookedAmount?: string | number | null;
 }
 
 /**
@@ -139,10 +140,12 @@ export async function computeHandoverCreditEligibilities(
     if (remD.gt(0) && cust.creditLimit != null) {
       const limitD = money(cust.creditLimit);
       const rawBalD = money(cust.currentBalance ?? "0");
-      if (rawBalD.plus(remD).gt(limitD)) {
+      const alreadyBookedD = Decimal.max(0, round2(money(target.alreadyBookedAmount ?? "0")));
+      const netDeltaD = round2(remD.minus(alreadyBookedD));
+      if (Decimal.max(0, round2(rawBalD.plus(netDeltaD))).gt(limitD)) {
         const freshCodD = money(inTransitMap.get(cid)?.freshInTransitCod ?? "0");
         const effectiveBalD = Decimal.max(0, round2(rawBalD.minus(freshCodD)));
-        if (effectiveBalD.plus(remD).gt(limitD)) {
+        if (Decimal.max(0, round2(effectiveBalD.plus(netDeltaD))).gt(limitD)) {
           result.set(target.key, {
             customerCreditPolicy: "CREDIT_ELIGIBLE",
             creditDirectAllowed: false,

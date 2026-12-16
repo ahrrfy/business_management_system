@@ -276,7 +276,8 @@ export async function convertHandoverInvoiceToCredit(
           .minus(money(inv.returnedTotal ?? "0"))
           .minus(money(inv.paidAmount ?? "0")),
       );
-      const remaining = round2((goodsRemRaw.gt(0) ? goodsRemRaw : money(0)).plus(extraUnpaid));
+      const goodsRem = goodsRemRaw.gt(0) ? goodsRemRaw : money(0);
+      const remaining = round2(goodsRem.plus(extraUnpaid));
       if (remaining.lte(0)) {
         return {
           invoiceId: Number(inv.id),
@@ -286,6 +287,20 @@ export async function convertHandoverInvoiceToCredit(
           approvalMode: "CREDIT_CUSTOMER_WITHIN_LIMIT" as const,
         };
       }
+
+      const loadOptionalAuthorityTx = async (userId: number) => {
+        try {
+          return await loadCurrentOperationalAuthorityTx(tx, userId);
+        } catch (err) {
+          if (
+            err instanceof TRPCError &&
+            err.message.includes("حساب منفذ العملية غير موجود في سجل المستخدمين")
+          ) {
+            return null;
+          }
+          throw err;
+        }
+      };
 
       const isManagerOrAdmin =
         actor.role === "manager" || actor.role === "admin" || actor.isOwner === true;
@@ -303,12 +318,7 @@ export async function convertHandoverInvoiceToCredit(
       if (hasManagerOverride) {
         if (!openingActive) {
           const approverId = input.managerOverrideByUserId ?? actor.userId;
-          let approverAuth: Awaited<ReturnType<typeof loadCurrentOperationalAuthorityTx>> | null = null;
-          try {
-            approverAuth = await loadCurrentOperationalAuthorityTx(tx, Number(approverId));
-          } catch {
-            approverAuth = null;
-          }
+          const approverAuth = await loadOptionalAuthorityTx(Number(approverId));
           const caps = approverAuth?.explicitCaps;
           if (
             approverAuth &&
@@ -330,7 +340,9 @@ export async function convertHandoverInvoiceToCredit(
       } else {
         if (!openingActive) {
           try {
-            await assertCreditLimit(tx, Number(inv.customerId), remaining, Number(inv.branchId), "CREDIT");
+            await assertCreditLimit(tx, Number(inv.customerId), remaining, Number(inv.branchId), "CREDIT", {
+              alreadyBookedAmount: goodsRem,
+            });
           } catch (err) {
             if (err instanceof TRPCError && err.code === "FORBIDDEN") {
               if (err.message.includes("معطّل أو محذوف")) throw err;
@@ -347,12 +359,7 @@ export async function convertHandoverInvoiceToCredit(
             }
             throw err;
           }
-          let actorAuth: Awaited<ReturnType<typeof loadCurrentOperationalAuthorityTx>> | null = null;
-          try {
-            actorAuth = await loadCurrentOperationalAuthorityTx(tx, actor.userId);
-          } catch {
-            actorAuth = null;
-          }
+          const actorAuth = await loadOptionalAuthorityTx(actor.userId);
           const caps = actorAuth?.explicitCaps;
           if (
             actorAuth &&

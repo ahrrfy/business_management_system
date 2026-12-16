@@ -1035,6 +1035,38 @@ export const workOrderRouter = router({
         }
       }
 
+      const readyInvIds = Array.from(
+        new Set(
+          rows
+            .filter((r) => r.status === "READY" && r.invoiceId != null)
+            .map((r) => Number(r.invoiceId)),
+        ),
+      );
+      const readyBookedByInvId = new Map<number, string>();
+      if (readyInvIds.length > 0) {
+        const readyInvs = await db
+          .select({
+            id: invoices.id,
+            customerId: invoices.customerId,
+            status: invoices.status,
+            total: invoices.total,
+            returnedTotal: invoices.returnedTotal,
+            paidAmount: invoices.paidAmount,
+          })
+          .from(invoices)
+          .where(inArray(invoices.id, readyInvIds));
+        for (const ri of readyInvs) {
+          if (ri.customerId != null && !isDeadInvoiceStatus(ri.status)) {
+            const booked = round2(
+              money(ri.total)
+                .minus(money(ri.returnedTotal ?? "0"))
+                .minus(money(ri.paidAmount ?? "0")),
+            );
+            if (booked.gt(0)) readyBookedByInvId.set(Number(ri.id), booked.toFixed(2));
+          }
+        }
+      }
+
       const readyCreditTargets = rows
         .filter((r) => r.status === "READY")
         .map((r) => {
@@ -1046,6 +1078,8 @@ export const workOrderRouter = router({
             key: Number(r.id),
             customerId: r.customerId != null ? Number(r.customerId) : null,
             remainingDue: rem.gt(0) ? rem.toFixed(2) : "0.00",
+            alreadyBookedAmount:
+              r.invoiceId != null ? (readyBookedByInvId.get(Number(r.invoiceId)) ?? "0.00") : "0.00",
           };
         });
       const creditByWoId = await computeHandoverCreditEligibilities(
@@ -1226,6 +1260,7 @@ export const workOrderRouter = router({
           // ٢٠/٨ (أمسكته الجولة البصرية): حوارُ الاسترجاع كان يعرض **`deposit`** بوصفه
           // «المقبوض فعلاً» — وهو صفرٌ حين يُدفع المبلغ **عند التسليم** لا عربوناً، فيَعِد
           // الحوارُ بردّ صفرٍ بينما يخرج من الدرج ٤٠ ألفاً. المقبوضُ الحقيقيّ على الفاتورة.
+          invoiceCustomerId: invoices.customerId,
           invoiceStatus: invoices.status,
           invoicePaidAmount: invoices.paidAmount,
           invoiceTotal: invoices.total,
@@ -1421,6 +1456,17 @@ export const workOrderRouter = router({
         : null,
     );
     const getRem = round2(money(getFin.salePrice).minus(money(getFin.deposit ?? "0")));
+    const getBookedD =
+      wo.invoiceId != null &&
+      wo.invoiceCustomerId != null &&
+      wo.invoiceStatus != null &&
+      !isDeadInvoiceStatus(wo.invoiceStatus)
+        ? round2(
+            money(wo.invoiceTotal ?? wo.salePrice)
+              .minus(money(wo.invoiceReturnedTotal ?? "0"))
+              .minus(money(wo.invoicePaidAmount ?? "0")),
+          )
+        : money(0);
     const getCreditInfo = (
       await computeHandoverCreditEligibilities(
         db,
@@ -1429,6 +1475,7 @@ export const workOrderRouter = router({
             key: Number(wo.id),
             customerId: wo.customerId != null ? Number(wo.customerId) : null,
             remainingDue: getRem.gt(0) ? getRem.toFixed(2) : "0.00",
+            alreadyBookedAmount: getBookedD.gt(0) ? getBookedD.toFixed(2) : "0.00",
           },
         ],
         { userId: ctx.user.id, role: ctx.user.role, isOwner: ctx.user.isOwner },
@@ -1632,7 +1679,32 @@ export const workOrderRouter = router({
         },
       );
 
-      const siblingWorkOrders = await findSiblingWorkOrdersByBaseCode(input.orderNumber, branchFilter);
+      const rawSiblingWorkOrders = await findSiblingWorkOrdersByBaseCode(input.orderNumber, branchFilter);
+      const siblingCreditMap =
+        rawSiblingWorkOrders.length > 0
+          ? await computeHandoverCreditEligibilities(
+              db,
+              rawSiblingWorkOrders.map((s) => {
+                const sRem = round2(money(s.salePrice).minus(money(s.deposit ?? "0")));
+                return {
+                  key: Number(s.id),
+                  customerId: s.customerId != null ? Number(s.customerId) : null,
+                  remainingDue: sRem.gt(0) ? sRem.toFixed(2) : "0.00",
+                  alreadyBookedAmount: s.alreadyBookedAmount ?? "0.00",
+                };
+              }),
+              { userId: ctx.user.id, role: ctx.user.role, isOwner: ctx.user.isOwner },
+            )
+          : new Map();
+      const siblingWorkOrders = rawSiblingWorkOrders.map((s) => {
+        const sc = siblingCreditMap.get(Number(s.id));
+        return {
+          ...s,
+          customerCreditPolicy: sc?.customerCreditPolicy ?? null,
+          creditDirectAllowed: sc?.creditDirectAllowed ?? false,
+          creditBlockReason: sc?.creditBlockReason ?? null,
+        };
+      });
       let selectedTarget = resolveHandoverBarcodeTarget(code, namespace, collapseLinkedDeliveryBarcodeCandidates({
         namespace,
         workOrders: workOrderCandidates,
@@ -1756,6 +1828,7 @@ export const workOrderRouter = router({
         let woExtraUnpaid = "0.00";
         let woExtraCharges: InvoiceExtraChargesSummary | null = null;
         let woInvRow: {
+          customerId?: number | null;
           status: string | null;
           total: string | null;
           returnedTotal?: string | null;
@@ -1780,6 +1853,7 @@ export const workOrderRouter = router({
             .select({
               id: invoices.id,
               branchId: invoices.branchId,
+              customerId: invoices.customerId,
               sourceId: invoices.sourceId,
               correctionOfInvoiceId: invoices.correctionOfInvoiceId,
               invoiceNumber: invoices.invoiceNumber,
@@ -1867,6 +1941,14 @@ export const workOrderRouter = router({
         );
 
         const woRemD = round2(money(woFin.salePrice).minus(money(woFin.deposit ?? "0")));
+        const woBookedD =
+          woInvRow != null && woInvRow.customerId != null && !isDeadInvoiceStatus(woInvRow.status)
+            ? round2(
+                money(woInvRow.total)
+                  .minus(money(woInvRow.returnedTotal ?? "0"))
+                  .minus(money(woInvRow.paidAmount ?? "0")),
+              )
+            : money(0);
         const woCredit = (
           await computeHandoverCreditEligibilities(
             db,
@@ -1875,6 +1957,7 @@ export const workOrderRouter = router({
                 key: Number(row.id),
                 customerId: row.customerId != null ? Number(row.customerId) : null,
                 remainingDue: woRemD.gt(0) ? woRemD.toFixed(2) : "0.00",
+                alreadyBookedAmount: woBookedD.gt(0) ? woBookedD.toFixed(2) : "0.00",
               },
             ],
             { userId: ctx.user.id, role: ctx.user.role, isOwner: ctx.user.isOwner },
@@ -2040,6 +2123,14 @@ export const workOrderRouter = router({
           (invShiftRow != null &&
             ["RECEPTION", "PRINT_SERVICES"].includes(invShiftRow.shiftType));
         const invRemD = round2(money(invFin.salePrice).minus(money(invFin.deposit ?? "0")));
+        const invGoodsBookedD =
+          inv.customerId != null && !isDeadInvoiceStatus(inv.status)
+            ? round2(
+                money(inv.salePrice)
+                  .minus(money(inv.returnedTotal ?? "0"))
+                  .minus(money(inv.deposit ?? "0")),
+              )
+            : money(0);
         const invCredit = (
           await computeHandoverCreditEligibilities(
             db,
@@ -2048,6 +2139,7 @@ export const workOrderRouter = router({
                 key: Number(inv.id),
                 customerId: inv.customerId != null ? Number(inv.customerId) : null,
                 remainingDue: invRemD.gt(0) ? invRemD.toFixed(2) : "0.00",
+                alreadyBookedAmount: invGoodsBookedD.gt(0) ? invGoodsBookedD.toFixed(2) : "0.00",
               },
             ],
             { userId: ctx.user.id, role: ctx.user.role, isOwner: ctx.user.isOwner },
