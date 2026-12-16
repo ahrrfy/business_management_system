@@ -307,14 +307,27 @@ export async function requestCostRevaluation(
       expectedValueDelta: valueDelta.toFixed(2),
     };
   });
+  // autoDecideForActiveOwner يوجّه الحسم عبر decideDecision → costRevaluationSource.decide → approveCostRevaluation
+  // (تحديث productVariants.costPrice + حالة الطلب + قيود ADJUST)، ثم نتحقّق من الحالة الفعلية في القاعدة.
   const autoApproved = await autoDecideForActiveOwner(actor, {
     kind: "inventory.costRevaluation.approve",
     id: result.requestId,
     reason,
   });
+  let finalStatus: "APPROVED" | "PENDING_APPROVAL" = "PENDING_APPROVAL";
+  if (autoApproved) {
+    const [persisted] = await requireDb()
+      .select({ status: costRevaluationRequests.status })
+      .from(costRevaluationRequests)
+      .where(eq(costRevaluationRequests.id, result.requestId))
+      .limit(1);
+    if (persisted?.status === "APPROVED") {
+      finalStatus = "APPROVED";
+    }
+  }
   return {
     ...result,
-    status: autoApproved ? ("APPROVED" as const) : ("PENDING_APPROVAL" as const),
+    status: finalStatus,
   };
 }
 
