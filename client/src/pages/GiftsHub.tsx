@@ -338,7 +338,7 @@ export default function GiftsHub() {
   function submitInbound() {
     if (!canSubmit) return;
     inbound.mutate({
-      branchId: canCrossBranches ? branchId! : undefined,
+      branchId: canCrossBranches ? (branchId ?? undefined) : undefined,
       supplierId: supplierId ?? undefined,
       giftType: giftType.trim() || undefined,
       reason: reason.trim() || undefined,
@@ -353,7 +353,7 @@ export default function GiftsHub() {
   function submitOutbound() {
     if (!canSubmit) return;
     outbound.mutate({
-      branchId: canCrossBranches ? branchId! : undefined,
+      branchId: canCrossBranches ? (branchId ?? undefined) : undefined,
       customerId: customerId ?? undefined,
       giftType: giftType.trim() || undefined,
       reason: reason.trim() || undefined,
