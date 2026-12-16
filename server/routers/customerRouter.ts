@@ -106,12 +106,10 @@ export const customerRouter = router({
       limit: 500,
       skipTotal: true,
     });
-    return rows.map((r) =>
-      maskCustomerSensitive(r, ctx.user.role, {
-        preserveCreditLimit: true,
-        preserveCurrentBalance: true,
-      }),
-    );
+    return rows.map((r) => ({
+      ...maskCustomerSensitive(r, ctx.user.role),
+      isCashOnly: r.creditLimit != null && Number(r.creditLimit) === 0,
+    }));
   }),
 
   /** قائمة كاملة مع بحث وفلاتر وتقسيم صفحات — لشاشة الإدارة. */
@@ -152,12 +150,10 @@ export const customerRouter = router({
     )
     .query(async ({ input, ctx }) => {
       const rows = await smartSearchCustomers(input);
-      return rows.map((r) =>
-        maskCustomerSensitive(r, ctx.user.role, {
-          preserveCreditLimit: true,
-          preserveCurrentBalance: true,
-        }),
-      );
+      return rows.map((r) => ({
+        ...maskCustomerSensitive(r, ctx.user.role),
+        isCashOnly: r.creditLimit != null && Number(r.creditLimit) === 0,
+      }));
     }),
 
   /** dup-detect (٦/٧): مرشّحو تكرار محتمَل لشاشة الإضافة — تحذير حيّ قبل الحفظ (لا حجب).
@@ -183,11 +179,9 @@ export const customerRouter = router({
         id: c.id,
         name: c.name,
       }).qrPayload;
-      const masked = maskCustomerSensitive(c, ctx.user.role, {
-        preserveCreditLimit: true,
-        preserveCurrentBalance: true,
-      });
-      return { ...masked, qrPayload };
+      const masked = maskCustomerSensitive(c, ctx.user.role);
+      const isCashOnly = c.creditLimit != null && Number(c.creditLimit) === 0;
+      return { ...masked, isCashOnly, qrPayload };
     }),
 
   /**

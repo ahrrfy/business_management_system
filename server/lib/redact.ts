@@ -98,12 +98,12 @@ export function maskSupplierSensitive<
   if (allowed) return { ...row };
   return {
     ...row,
-    currentBalance: "0",
+    currentBalance: null,
     ...(Object.prototype.hasOwnProperty.call(row, "currentBalanceUsd")
-      ? { currentBalanceUsd: "0.00" }
+      ? { currentBalanceUsd: null }
       : {}),
     // getSupplier يُرفق الرصيد الافتتاحيّ (قيد OPENING) لشاشة التعديل — يُحجب كـcurrentBalance تماماً.
-    openingBalance: "0",
+    openingBalance: null,
     iban: null,
     bankName: null,
   } as unknown as T;

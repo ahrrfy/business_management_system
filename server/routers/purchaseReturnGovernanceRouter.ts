@@ -9,7 +9,7 @@ import {
   requestPurchaseReturn,
   requestPurchaseReturnReversal,
 } from "../services/purchase/returnGovernance";
-import { purchasesManagerProcedure, purchasesReadProcedure, router } from "../trpc";
+import { canSeeCostForUser, purchasesManagerProcedure, purchasesReadProcedure, router } from "../trpc";
 
 const actor = (ctx: { user: { id: number; branchId?: number | null; role?: string; isOwner?: boolean | null } }) => ({ userId: ctx.user.id, branchId: Number(ctx.user.branchId ?? 0), role: ctx.user.role, isOwner: Boolean(ctx.user.isOwner) });
 const key = z.string().trim().min(1).max(120);
@@ -23,6 +23,29 @@ export const purchaseReturnGovernanceRouter = router({
   decideReversal: purchasesManagerProcedure.input(z.object({ requestId: z.number().int().positive(), decisionKey: key, action: z.enum(["APPROVE", "REJECT"]), reviewReason: reason })).mutation(({ input, ctx }) => decidePurchaseReturnReversal(input, actor(ctx))),
   pendingReturns: purchasesManagerProcedure.input(z.object({ branchId: z.number().int().positive() })).query(({ input, ctx }) => listPendingPurchaseReturnRequests(input.branchId, actor(ctx))),
   pendingReversals: purchasesManagerProcedure.input(z.object({ branchId: z.number().int().positive() })).query(({ input, ctx }) => listPendingPurchaseReturnReversalRequests(input.branchId, actor(ctx))),
-  returnSources: purchasesReadProcedure.input(z.object({ branchId: z.number().int().positive(), limit: z.number().int().positive().max(200).optional() })).query(({ input, ctx }) => listPurchaseReturnSources(input, actor(ctx))),
-  reversalSources: purchasesReadProcedure.input(z.object({ branchId: z.number().int().positive(), limit: z.number().int().positive().max(200).optional() })).query(({ input, ctx }) => listPurchaseReturnReversalSources(input, actor(ctx))),
+  returnSources: purchasesReadProcedure.input(z.object({ branchId: z.number().int().positive(), limit: z.number().int().positive().max(200).optional() })).query(async ({ input, ctx }) => {
+    const res = await listPurchaseReturnSources(input, actor(ctx));
+    if (canSeeCostForUser(ctx.user)) return res;
+    return res.map((s) => ({
+      ...s,
+      totalAmount: null as unknown as string,
+      allocations: s.allocations.map((a) => ({
+        ...a,
+        unitPriceIqd: null as unknown as string,
+        matchedAmount: null as unknown as string,
+      })),
+    }));
+  }),
+  reversalSources: purchasesReadProcedure.input(z.object({ branchId: z.number().int().positive(), limit: z.number().int().positive().max(200).optional() })).query(async ({ input, ctx }) => {
+    const res = await listPurchaseReturnReversalSources(input, actor(ctx));
+    if (canSeeCostForUser(ctx.user)) return res;
+    return res.map((s) => ({
+      ...s,
+      totalAmount: null as unknown as string,
+      items: s.items.map((l) => ({
+        ...l,
+        lineTotal: null as unknown as string,
+      })),
+    }));
+  }),
 });

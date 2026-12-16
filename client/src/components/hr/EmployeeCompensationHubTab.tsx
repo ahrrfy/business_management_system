@@ -61,7 +61,7 @@ export function EmployeeCompensationHubTab({
 
   const payslipsQ = trpc.payroll.employeePayslips.useQuery(
     { employeeId },
-    { enabled: can("payroll.employeePayslips") && Number.isFinite(employeeId) },
+    { enabled: isOwner && can("payroll.employeePayslips") && Number.isFinite(employeeId) },
   );
 
   const grossMonthly = D(basicSalary ?? 0).plus(D(allowances ?? 0)).toFixed(2);
@@ -148,6 +148,7 @@ export function EmployeeCompensationHubTab({
         </CardContent>
       </Card>
 
+      {isOwner && can("payroll.employeePayslips") && (
       <Card>
         <CardHeader className="py-3">
           <CardTitle className="text-sm font-bold flex items-center gap-1.5">
@@ -218,6 +219,7 @@ export function EmployeeCompensationHubTab({
           )}
         </CardContent>
       </Card>
+      )}
 
       <EmployeeAdvanceRepaymentPanel employeeId={employeeId} />
 

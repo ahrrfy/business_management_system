@@ -139,6 +139,7 @@ export function useReceptionScanner({
         phone?: string | null;
         defaultPriceTier?: string | null;
         creditLimit?: string | number | null;
+        isCashOnly?: boolean;
       } | null = null;
       try {
         const fetched = await utils.customers.get.fetch({ customerId: id });
@@ -169,7 +170,8 @@ export function useReceptionScanner({
       const validPhone = isValidIqMobile(localDigits) ? localDigits : "";
       const tier = ((target.defaultPriceTier as PhoneCustomerTier | undefined) ?? "RETAIL");
       const creditLimit = target.creditLimit != null ? String(target.creditLimit) : "";
-      const isCashOnly = creditLimit !== "" && Number(creditLimit) === 0;
+      const isCashOnly =
+        target.isCashOnly === true || (creditLimit !== "" && Number(creditLimit) === 0);
       if (linkCustomer) {
         linkCustomer({
           customerId: id,

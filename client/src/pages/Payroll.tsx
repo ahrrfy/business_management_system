@@ -108,6 +108,7 @@ function describeCommissionBlock(
   r: CommissionReadiness,
   period: string,
   myUserId: number,
+  isOwner = false,
 ): { title: string; body: string; selfBlocked: boolean } {
   if (r.digitalPayoutHold) {
     return {
@@ -131,7 +132,7 @@ function describeCommissionBlock(
         selfBlocked: false,
       };
     }
-    const self = r.pendingCompanyRequest.requestedBy === myUserId || r.runCreatedBy === myUserId;
+    const self = !isOwner && (r.pendingCompanyRequest.requestedBy === myUserId || r.runCreatedBy === myUserId);
     return {
       title: `طلب اعتماد عمولات ${period} بانتظار المراجعة`,
       body: self
@@ -169,6 +170,7 @@ export default function Payroll() {
   const [staleAttendanceReason, setStaleAttendanceReason] = useState("");
   const [payOpen, setPayOpen] = useState(false);
   const [carryoverOpen, setCarryoverOpen] = useState(false);
+  const [carryoverAllowUnapproved, setCarryoverAllowUnapproved] = useState(false);
   const [zeroExemptConfirmation, setZeroExemptConfirmation] = useState<{
     runId: number | null;
     ids: number[];
@@ -281,7 +283,7 @@ export default function Payroll() {
     !!commissionReadiness.digitalPayoutHold || (isDraft && (!commissionReadiness.ready || commissionUncaptured))
   );
   const commissionBlock = commissionBlocking && run
-    ? describeCommissionBlock(commissionReadiness!, run.period, Number(me.data?.id ?? 0))
+    ? describeCommissionBlock(commissionReadiness!, run.period, Number(me.data?.id ?? 0), ownerAccess)
     : null;
   const preflightQ = trpc.payroll.preflightReadiness.useQuery(
     { period: run?.period ?? "" },
@@ -751,7 +753,7 @@ export default function Payroll() {
             </span>
           );
         }
-        return <StatusBadge status={run!.status} />;
+        return <StatusBadge status={run!.status === "paid" ? "approved" : run!.status} />;
       },
     },
     {
@@ -880,6 +882,7 @@ export default function Payroll() {
                   }
                   onClick={async () => {
                     if (uncoveredSalaryAdvances.length > 0) {
+                      setCarryoverAllowUnapproved(false);
                       setCarryoverOpen(true);
                       return;
                     }
@@ -959,10 +962,21 @@ export default function Payroll() {
                     size="sm"
                     variant="outline"
                     className="h-7 text-xs"
-                    disabled={busy}
+                    disabled={busy || advancePreflightBlocking}
+                    title={advancePreflightBlocking ? advancePreflightTitle : undefined}
                     onClick={async () => {
+                      if (uncoveredSalaryAdvances.length > 0) {
+                        setCarryoverAllowUnapproved(true);
+                        setCarryoverOpen(true);
+                        return;
+                      }
                       if (!(await confirm({ variant: "warning", title: "اعتماد الرواتب الأساسية دون انتظار العمولات", description: `سيُعتمد مسيّر رواتب ${run.period} بصرف الرواتب الأساسية الآن دون حظر؛ وتُعالج العمولات عند اعتمادها لاحقاً.`, confirmText: "اعتماد الرواتب الآن" }))) return;
-                      approve.mutate({ id: Number(run.id), allowUnapprovedCommissions: true });
+                      approve.mutate({
+                        id: Number(run.id),
+                        allowUnapprovedCommissions: true,
+                        confirmedZeroAttendanceEmployeeIds:
+                          confirmedZeroExemptIds.length > 0 ? confirmedZeroExemptIds : undefined,
+                      });
                     }}
                   >
                     اعتماد الرواتب دون انتظار العمولات
@@ -1130,17 +1144,26 @@ export default function Payroll() {
         period={run?.period ?? ""}
         shortfalls={uncoveredSalaryAdvances}
         submitting={approve.isPending}
-        onClose={() => setCarryoverOpen(false)}
+        onClose={() => {
+          setCarryoverOpen(false);
+          setCarryoverAllowUnapproved(false);
+        }}
         onConfirm={(decisions) => {
           if (!run) return;
           approve.mutate(
             {
               id: Number(run.id),
+              ...(carryoverAllowUnapproved ? { allowUnapprovedCommissions: true } : {}),
               confirmedZeroAttendanceEmployeeIds:
                 confirmedZeroExemptIds.length > 0 ? confirmedZeroExemptIds : undefined,
               carryOverUncoveredAdvances: decisions,
             },
-            { onSuccess: () => setCarryoverOpen(false) },
+            {
+              onSuccess: () => {
+                setCarryoverOpen(false);
+                setCarryoverAllowUnapproved(false);
+              },
+            },
           );
         }}
       />

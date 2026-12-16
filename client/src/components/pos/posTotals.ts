@@ -373,8 +373,13 @@ export function validatePosSaleBeforeSubmit(params: {
 
 export interface CustomerCreditLimitCheckParams {
   selectedCustomer:
-    | { creditLimit?: string | number | null; currentBalance?: string | number | null;
-      } | null | undefined;
+    | {
+        creditLimit?: string | number | null;
+        currentBalance?: string | number | null;
+        isCashOnly?: boolean;
+      }
+    | null
+    | undefined;
   isCredit: boolean;
   creditAmount: number;
 }
@@ -390,7 +395,11 @@ export function evaluatePosCreditPrompt({
   isCredit,
   creditAmount,
 }: CustomerCreditLimitCheckParams): string | null {
-  if (!isCredit || !selectedCustomer || selectedCustomer.creditLimit == null) return null;
+  if (!isCredit || !selectedCustomer) return null;
+  if (selectedCustomer.isCashOnly === true && selectedCustomer.creditLimit == null) {
+    return "هذا العميل نقديٌّ فقط (حدّ ائتمانه صفر) — لا يمكن البيع بالآجل دون موافقة مدير";
+  }
+  if (selectedCustomer.creditLimit == null) return null;
   const limit = Number(selectedCustomer.creditLimit);
   const balance = Number(selectedCustomer.currentBalance ?? 0);
   if (limit === 0) {

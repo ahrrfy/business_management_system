@@ -213,18 +213,28 @@ export default function Suppliers() {
     {
       id: "balance",
       header: "الرصيد",
-      accessorFn: (s) => fmt(s.currentBalance ?? 0),
+      accessorFn: (s) => (s.currentBalance == null ? "—" : fmt(s.currentBalance)),
       meta: { kind: "money" },
-      cell: ({ row }) => <BalanceCell amount={row.original.currentBalance} entityType="supplier" />,
+      cell: ({ row }) =>
+        row.original.currentBalance == null ? (
+          <span className="text-muted-foreground">—</span>
+        ) : (
+          <BalanceCell amount={row.original.currentBalance} entityType="supplier" />
+        ),
     },
     {
       id: "balanceUsd",
       header: "الرصيد $",
-      accessorFn: (s) => (!D(s.currentBalanceUsd ?? 0).isZero() ? `$${fmt(s.currentBalanceUsd)}` : "—"),
+      accessorFn: (s) =>
+        s.currentBalanceUsd != null && !D(s.currentBalanceUsd).isZero()
+          ? `$${fmt(s.currentBalanceUsd)}`
+          : "—",
       meta: { kind: "money" },
       cell: ({ row }) => (
         <span className="font-medium">
-          {!D(row.original.currentBalanceUsd ?? 0).isZero() ? `$${fmt(row.original.currentBalanceUsd)}` : "—"}
+          {row.original.currentBalanceUsd != null && !D(row.original.currentBalanceUsd).isZero()
+            ? `$${fmt(row.original.currentBalanceUsd)}`
+            : "—"}
         </span>
       ),
     },

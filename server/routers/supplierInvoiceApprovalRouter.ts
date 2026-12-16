@@ -14,7 +14,7 @@ import {
   updateSupplierInvoiceDraft,
   voidSupplierInvoiceDraft,
 } from "../services/purchase/supplierInvoices";
-import { purchasesManagerProcedure, purchasesReadProcedure, requireAtomicPermission, router } from "../trpc";
+import { canSeeCostForUser, purchasesManagerProcedure, purchasesReadProcedure, requireAtomicPermission, router } from "../trpc";
 
 const actor = (ctx: { user: { id: number; branchId?: number | null; role?: string; isOwner?: boolean | null } }) => ({
   userId: ctx.user.id,
@@ -73,11 +73,49 @@ export const supplierInvoiceApprovalRouter = router({
         limit: z.number().int().positive().max(200).optional(),
       }),
     )
-    .query(({ input, ctx }) => listSupplierInvoices(input, actor(ctx))),
+    .query(async ({ input, ctx }) => {
+      const rows = await listSupplierInvoices(input, actor(ctx));
+      if (canSeeCostForUser(ctx.user)) return rows;
+      return rows.map((r) => ({
+        ...r,
+        agreedRate: null as unknown as typeof r.agreedRate,
+        subtotal: null as unknown as typeof r.subtotal,
+        taxAmount: null as unknown as typeof r.taxAmount,
+        discountAmount: null as unknown as typeof r.discountAmount,
+        totalAmount: null as unknown as typeof r.totalAmount,
+        legacySettledAmount: null as unknown as typeof r.legacySettledAmount,
+        usdTotal: null as unknown as typeof r.usdTotal,
+      }));
+    }),
   get: purchasesReadProcedure
     .use(requireAtomicPermission("purchasing.supplier_invoice_approval.view"))
     .input(z.object({ supplierInvoiceId: z.number().int().positive() }))
-    .query(({ input, ctx }) => getSupplierInvoice(input.supplierInvoiceId, actor(ctx))),
+    .query(async ({ input, ctx }) => {
+      const res = await getSupplierInvoice(input.supplierInvoiceId, actor(ctx));
+      if (!res || canSeeCostForUser(ctx.user)) return res;
+      return {
+        ...res,
+        invoice: {
+          ...res.invoice,
+          agreedRate: null as unknown as typeof res.invoice.agreedRate,
+          subtotal: null as unknown as typeof res.invoice.subtotal,
+          taxAmount: null as unknown as typeof res.invoice.taxAmount,
+          discountAmount: null as unknown as typeof res.invoice.discountAmount,
+          totalAmount: null as unknown as typeof res.invoice.totalAmount,
+          legacySettledAmount: null as unknown as typeof res.invoice.legacySettledAmount,
+          usdTotal: null as unknown as typeof res.invoice.usdTotal,
+        },
+        lines: res.lines.map((l) => ({
+          ...l,
+          unitPriceIqd: null as unknown as typeof l.unitPriceIqd,
+          netAmount: null as unknown as typeof l.netAmount,
+          taxAmount: null as unknown as typeof l.taxAmount,
+          totalAmount: null as unknown as typeof l.totalAmount,
+          usdUnitPrice: null as unknown as typeof l.usdUnitPrice,
+          usdTotal: null as unknown as typeof l.usdTotal,
+        })),
+      };
+    }),
   updateDraft: purchasesManagerProcedure
     .use(requireAtomicPermission("purchasing.supplier_invoice_approval.audit"))
     .input(

@@ -941,13 +941,21 @@ export const purchaseRouter = router({
 
   requisition: purchasesReadProcedure
     .input(z.object({ requisitionId: z.number().int().positive() }))
-    .query(({ input, ctx }) =>
-      getPurchaseRequisition(input.requisitionId, {
+    .query(async ({ input, ctx }) => {
+      const res = await getPurchaseRequisition(input.requisitionId, {
         userId: ctx.user.id,
         branchId: Number(ctx.user.branchId ?? 0),
         role: ctx.user.role,
-      }),
-    ),
+      });
+      if (!res || canSeeCostForUser(ctx.user)) return res;
+      return {
+        ...res,
+        items: res.items.map((it) => ({
+          ...it,
+          estimatedUnitPrice: null,
+        })),
+      };
+    }),
 
   createRequisition: purchasesManagerProcedure
     .input(

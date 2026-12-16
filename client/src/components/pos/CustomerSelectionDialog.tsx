@@ -220,12 +220,21 @@ export function CustomerSelectionDialog({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs pt-1 border-t">
                   {/* Credit status */}
                   <div className="flex items-center gap-2 p-2 rounded-md bg-muted/30 border">
-                    {activeCustomer.creditLimit != null && Number(activeCustomer.creditLimit) === 0 ? (
+                    {(activeCustomer as { isCashOnly?: boolean }).isCashOnly === true ||
+                    (activeCustomer.creditLimit != null && Number(activeCustomer.creditLimit) === 0) ? (
                       <>
                         <AlertCircle className="size-4 text-destructive shrink-0" aria-hidden />
                         <div>
                           <div className="font-bold text-destructive">نقديّ فقط (لا يقبل الآجل)</div>
                           <div className="text-[11px] text-muted-foreground">حد الائتمان: صفر د.ع</div>
+                        </div>
+                      </>
+                    ) : !isElevatedRole ? (
+                      <>
+                        <CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden />
+                        <div>
+                          <div className="font-bold text-emerald-600 dark:text-emerald-400">مسموح بالبيع الآجل</div>
+                          <div className="text-[11px] text-muted-foreground">سقف الائتمان: محجوب (يُفحَص خادمياً)</div>
                         </div>
                       </>
                     ) : activeCustomer.creditLimit == null ? (
@@ -399,7 +408,9 @@ export function CustomerSelectionDialog({
                 )}
                 {!isSearching &&
                   displayList.map((c) => {
-                    const isCashOnly = c.creditLimit != null && Number(c.creditLimit) === 0;
+                    const isCashOnly =
+                      (c as { isCashOnly?: boolean }).isCashOnly === true ||
+                      (c.creditLimit != null && Number(c.creditLimit) === 0);
                     const tier = (c.defaultPriceTier ?? "RETAIL") as Tier;
                     const isSelected = c.id === customerId;
                     return (

@@ -242,17 +242,19 @@ export default function SupplierEdit() {
                 <Handshake aria-hidden className="size-3" /> أمانة
               </span>
             )}
-            <span>
-              الرصيد الحالي:{" "}
-              <span className="tabular-nums" dir="ltr">
-                {fmt(Math.abs(Number(detail.data.currentBalance || 0)))}
-              </span>{" "}
-              دينار
-              {(() => {
-                const dir = getBalanceDirection(Number(detail.data.currentBalance || 0), "supplier");
-                return dir ? ` (${dir.label})` : "";
-              })()}
-            </span>
+            {detail.data.currentBalance != null && (
+              <span>
+                الرصيد الحالي:{" "}
+                <span className="tabular-nums" dir="ltr">
+                  {fmt(Math.abs(Number(detail.data.currentBalance || 0)))}
+                </span>{" "}
+                دينار
+                {(() => {
+                  const dir = getBalanceDirection(Number(detail.data.currentBalance || 0), "supplier");
+                  return dir ? ` (${dir.label})` : "";
+                })()}
+              </span>
+            )}
           </span>
         }
         backHref="/suppliers"

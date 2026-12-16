@@ -175,7 +175,7 @@ export function InvoiceHeaderCard({
             <Field label="الاستحقاق">
               {data.dueDate ? String(data.dueDate).slice(0, 10) : "—"}
             </Field>
-            {data.customerId && (
+            {data.customerId && data.customerBalance != null && (
               <div className="col-span-2 space-y-0.5">
                 <div className="text-xs text-muted-foreground">
                   ذمة العميل الحالية

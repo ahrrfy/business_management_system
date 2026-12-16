@@ -484,7 +484,7 @@ export async function requestAdjustment(
   tx: Tx,
   input: { walletId: number; amount: string; direction: "IN" | "OUT"; reason: string; clientRequestId: string },
   actor: Actor,
-): Promise<{ transactionId: number }> {
+): Promise<{ transactionId: number; autoApproved: boolean }> {
   const w = await lockWallet(tx, input.walletId);
   assertWalletBranch(Number(w.branchId), actor);
   if (!w.isActive) {
@@ -518,8 +518,9 @@ export async function requestAdjustment(
   const resolvedActor = await resolveApprovalActor(tx, actor);
   if (resolvedActor.isOwner) {
     await approveAdjustment(tx, { transactionId }, resolvedActor);
+    return { transactionId, autoApproved: true };
   }
-  return { transactionId };
+  return { transactionId, autoApproved: false };
 }
 
 export async function approveAdjustment(
@@ -533,6 +534,12 @@ export async function approveAdjustment(
     .where(eq(digitalWalletTransactions.id, input.transactionId))
     .for("update");
   if (!pending) throw new TRPCError({ code: "NOT_FOUND", message: "طلب التعديل غير موجود" });
+  if (pending.type !== "ADJUSTMENT") {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "هذه الحركة إيداع معلّق وتُعالج عبر اعتماد أو رفض سند الصرف المرتبط في الخزينة",
+    });
+  }
   if (pending.status !== "PENDING_APPROVAL") {
     throw new TRPCError({ code: "CONFLICT", message: "الطلب عولِج مسبقاً" });
   }
@@ -624,6 +631,12 @@ export async function rejectAdjustment(
     .where(eq(digitalWalletTransactions.id, input.transactionId))
     .for("update");
   if (!pending) throw new TRPCError({ code: "NOT_FOUND", message: "طلب التعديل غير موجود" });
+  if (pending.type !== "ADJUSTMENT") {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "هذه الحركة إيداع معلّق وتُعالج عبر اعتماد أو رفض سند الصرف المرتبط في الخزينة",
+    });
+  }
   assertWalletBranch(Number(pending.branchId), actor);
   if (pending.status !== "PENDING_APPROVAL") {
     throw new TRPCError({ code: "CONFLICT", message: "الطلب عولِج مسبقاً" });
