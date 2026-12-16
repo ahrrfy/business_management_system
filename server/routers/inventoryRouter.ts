@@ -651,44 +651,45 @@ export const inventoryRouter = router({
           expectedValueDelta: res.expectedValueDelta,
         },
       });
-      // إشعار المُعتمِدين المؤهَّلين (مرآة طلب التسوية): طلبٌ لا يراه أحدٌ = تكلفةٌ خاطئة تبقى
-      // في الميزانية إلى الأبد. المُنشئ مستثنى (لا يعتمد طلبه)، والفلترة بالصلاحية الفعلية.
-      const db = getDb();
-      if (db) {
-        const branchId = Number(ctx.user.branchId ?? 1);
-        const candidates = await db
-          .select({ id: users.id, role: users.role, permissionsOverride: users.permissionsOverride })
-          .from(users)
-          .where(and(eq(users.isActive, true), or(eq(users.role, "admin"), and(eq(users.role, "manager"), eq(users.branchId, branchId)))));
-        const targets = candidates.filter((user) =>
-          user.id !== ctx.user.id &&
-          resolvePermissions(user.role as RoleKey, (user.permissionsOverride ?? null) as Record<string, AccessLevel> | null).inventory === "FULL",
-        );
-        if (targets.length > 0) {
-          await enqueueAppNotificationOutboxStandalone(
-            targets.map((user) => ({
-              branchId,
-              streamKey: `cost-revaluation:${res.requestId}`,
-              occurrenceId: `cost-revaluation:${res.requestId}:approval:${user.id}`,
-              notification: {
-                userId: user.id,
-                kind: "APPROVAL_REQUIRED",
-                family: "APPROVAL",
-                title: "إعادة تقييم تكلفة بانتظار قرار",
-                body: `طلب #${res.requestId} · ${res.oldCost} ← ${res.newCost} · أثر ${res.expectedValueDelta}${actorSuffix(ctx.user.name)}`,
-                route: "/inventory",
-                eventKey: `cost-revaluation:${res.requestId}:approval:${user.id}`,
-                entityType: "costRevaluationRequest",
-                entityId: res.requestId,
-                requiresAction: true,
-              },
-            })),
-          ).catch((err) => {
-            logger.warn({ err, requestId: res.requestId }, "inventory.costRevaluationRequest.notify_outbox_failed");
-          });
+      // إشعار المُعتمِدين المؤهَّلين فقط إذا بقي الطلب معلّقاً (المالك النشط يعتمده تلقائياً فور الإنشاء).
+      if (res.status === "PENDING_APPROVAL") {
+        const db = getDb();
+        if (db) {
+          const branchId = Number(ctx.user.branchId ?? 1);
+          const candidates = await db
+            .select({ id: users.id, role: users.role, permissionsOverride: users.permissionsOverride })
+            .from(users)
+            .where(and(eq(users.isActive, true), or(eq(users.role, "admin"), and(eq(users.role, "manager"), eq(users.branchId, branchId)))));
+          const targets = candidates.filter((user) =>
+            user.id !== ctx.user.id &&
+            resolvePermissions(user.role as RoleKey, (user.permissionsOverride ?? null) as Record<string, AccessLevel> | null).inventory === "FULL",
+          );
+          if (targets.length > 0) {
+            await enqueueAppNotificationOutboxStandalone(
+              targets.map((user) => ({
+                branchId,
+                streamKey: `cost-revaluation:${res.requestId}`,
+                occurrenceId: `cost-revaluation:${res.requestId}:approval:${user.id}`,
+                notification: {
+                  userId: user.id,
+                  kind: "APPROVAL_REQUIRED",
+                  family: "APPROVAL",
+                  title: "إعادة تقييم تكلفة بانتظار قرار",
+                  body: `طلب #${res.requestId} · ${res.oldCost} ← ${res.newCost} · أثر ${res.expectedValueDelta}${actorSuffix(ctx.user.name)}`,
+                  route: "/inventory",
+                  eventKey: `cost-revaluation:${res.requestId}:approval:${user.id}`,
+                  entityType: "costRevaluationRequest",
+                  entityId: res.requestId,
+                  requiresAction: true,
+                },
+              })),
+            ).catch((err) => {
+              logger.warn({ err, requestId: res.requestId }, "inventory.costRevaluationRequest.notify_outbox_failed");
+            });
+          }
         }
       }
-      return { ...res, status: "PENDING_APPROVAL" as const };
+      return res;
     }),
 
   approveCostRevaluation: inventoryManagerProcedure

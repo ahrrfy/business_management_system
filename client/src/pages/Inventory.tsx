@@ -268,10 +268,19 @@ export default function Inventory() {
   );
   const revalRows = pendingRevals.data ?? [];
   const requestReval = trpc.inventory.requestCostRevaluation.useMutation({
-    onSuccess: async () => {
-      notify.ok("سُجِّل طلب إعادة تقييم معلَّق — يعتمده مديرٌ آخر (فصل مهام).");
-      setRevalFor(null);
-      await utils.inventory.costRevaluations.invalidate();
+    onSuccess: async (res) => {
+      if (res.status === "APPROVED") {
+        notify.ok("اعتُمِدت إعادة التقييم وتحدّثت التكلفة مباشرةً بصلاحية المالك.");
+        setRevalFor(null);
+        await Promise.all([
+          utils.inventory.costRevaluations.invalidate(),
+          utils.inventory.onHand.invalidate(),
+        ]);
+      } else {
+        notify.ok("سُجِّل طلب إعادة تقييم معلَّق — يعتمده مديرٌ آخر (فصل مهام).");
+        setRevalFor(null);
+        await utils.inventory.costRevaluations.invalidate();
+      }
     },
     onError: (e) => notify.err(e),
   });

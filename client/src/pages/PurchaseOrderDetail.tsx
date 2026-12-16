@@ -552,7 +552,7 @@ export default function PurchaseOrderDetail() {
             {canRequestControl && d.status === "CONFIRMED" ? (
               <PurchaseOrderShortCloseButton purchaseOrderId={Number(d.id)} poNumber={d.poNumber ?? `#${d.id}`} revisionId={d.currentRevisionId ?? null} expectedVersion={Number(d.version)} onDone={invalidateDetail} />
             ) : null}
-            {canReverseReceipt && (d.status === "RECEIVED" || d.status === "CONFIRMED") ? (
+            {canReverseReceipt && (d.status === "RECEIVED" || d.status === "SHORT_CLOSED" || d.status === "CONFIRMED") ? (
               <Button asChild size="sm" variant="outline">
                 <Link href="/purchases/goods-receipt-reversals">
                   <RotateCcw aria-hidden className="size-4" />
@@ -592,7 +592,7 @@ export default function PurchaseOrderDetail() {
         />
       ) : null}
 
-      {d.status === "RECEIVED" && canReverseReceipt && (
+      {(d.status === "RECEIVED" || d.status === "SHORT_CLOSED") && canReverseReceipt && (
         <div className="flex items-center justify-between rounded-lg border border-border/60 bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground">
           <div className="flex items-center gap-2">
             <CheckCircle2 aria-hidden className="size-4 text-[var(--sem-pos)]" />
@@ -788,7 +788,7 @@ export default function PurchaseOrderDetail() {
           دليل السداد يحتاج مراجعة. طلب السداد متوقف حتى مطابقة المستندات.
         </p>
       ) : null}
-      {d.status !== "RECEIVED" && d.status !== "CANCELLED" ? (
+      {d.status !== "RECEIVED" && d.status !== "SHORT_CLOSED" && d.status !== "CANCELLED" ? (
         <Card>
           <CardContent className="p-3 text-xs leading-relaxed text-muted-foreground">
             {d.settlementType === "CASH"
@@ -797,7 +797,7 @@ export default function PurchaseOrderDetail() {
           </CardContent>
         </Card>
       ) : null}
-      {d.status === "RECEIVED" &&
+      {(d.status === "RECEIVED" || d.status === "SHORT_CLOSED") &&
       !settlement.requiresReview &&
       remaining != null &&
       remaining.gt(0) ? (
@@ -1044,7 +1044,7 @@ export default function PurchaseOrderDetail() {
                         تصريح الدفع من درج المنشئ ينتظر اعتماد سند الشحن المرتبط أعلاه، مستقلاً عن اعتماد الفاتورة. لا تغلق الوردية قبل توثيقه.
                       </p>
                     ) : null}
-                    {canSettleShipping && d.shippingFundingSource !== "DRAWER" && !d.shippingPayment?.hasRecordedPayment && d.shippingPayment?.obligationStatus !== "PAID" && d.status === "RECEIVED" ? (
+                    {canSettleShipping && d.shippingFundingSource !== "DRAWER" && !d.shippingPayment?.hasRecordedPayment && d.shippingPayment?.obligationStatus !== "PAID" && (d.status === "RECEIVED" || d.status === "SHORT_CLOSED") ? (
                       <div className="pt-2 flex items-center justify-between border-t gap-2 flex-wrap">
                         <p className="text-xs text-muted-foreground">
                           يمكن صرف أجور الشحن مباشرةً من درج الوردية النقدية النشطة لتُسجل كنفقات وردية وتُخصم من رصيد الكاشير.

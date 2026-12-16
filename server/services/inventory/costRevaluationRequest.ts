@@ -78,6 +78,7 @@ export interface RequestCostRevaluationResult {
   newCost: string;
   expectedQuantity: number;
   expectedValueDelta: string;
+  status: "APPROVED" | "PENDING_APPROVAL";
 }
 
 export interface ApproveCostRevaluationResult {
@@ -306,12 +307,15 @@ export async function requestCostRevaluation(
       expectedValueDelta: valueDelta.toFixed(2),
     };
   });
-  await autoDecideForActiveOwner(actor, {
+  const autoApproved = await autoDecideForActiveOwner(actor, {
     kind: "inventory.costRevaluation.approve",
     id: result.requestId,
     reason,
   });
-  return result;
+  return {
+    ...result,
+    status: autoApproved ? ("APPROVED" as const) : ("PENDING_APPROVAL" as const),
+  };
 }
 
 /** يفرض فصل المهام (المُعتمِد ≠ المُنشئ إلّا admin) — مرآة `adjustmentApproval.assertApprover`. */
