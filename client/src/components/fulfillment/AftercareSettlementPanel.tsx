@@ -569,8 +569,8 @@ function AftercareOriginalRights({
   const canFallbackRefund = useOperationPermission(
     "delivery.fulfillment.aftercare.rightsFallbackRefund",
   ).allowed;
-  const canApproveVoucher =
-    Boolean(me.data?.isOwner) && useOperationPermission("vouchers.approve").allowed;
+  const canApproveVoucherPerm = useOperationPermission("vouchers.approve").allowed;
+  const canApproveVoucher = Boolean(me.data?.isOwner) && canApproveVoucherPerm;
   const [rightIndex, setRightIndex] = useState("");
   const [drafts, setDrafts] = useState<
     Record<
