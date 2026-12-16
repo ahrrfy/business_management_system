@@ -108,9 +108,13 @@ export default function VoucherFormShared(props: VoucherFormProps) {
     ledgerPreview,
   } = model;
 
-  const currentCustomerBalance =
-    customerData.data?.currentBalance ??
-    (partyType === "CUSTOMER" ? initialCurrentBalance : undefined);
+  const customerBalanceHidden = Boolean(
+    (customerData.data as { balanceHidden?: boolean } | null | undefined)?.balanceHidden,
+  );
+  const currentCustomerBalance = customerBalanceHidden
+    ? undefined
+    : (customerData.data?.currentBalance ??
+        (partyType === "CUSTOMER" ? initialCurrentBalance : undefined));
   const currentSupplierBalance =
     supplierData.data?.currentBalance ??
     (partyType === "SUPPLIER" ? initialCurrentBalance : undefined);

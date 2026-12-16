@@ -179,9 +179,21 @@ export const customerRouter = router({
         id: c.id,
         name: c.name,
       }).qrPayload;
-      const masked = maskCustomerSensitive(c, ctx.user.role);
+      const canSeeFinancialBalance =
+        isElevated(ctx.user.role) ||
+        ctx.user.role === "accountant" ||
+        ctx.user.role === "auditor";
+      const masked = maskCustomerSensitive(c, ctx.user.role, {
+        preserveCurrentBalance: canSeeFinancialBalance,
+      });
       const isCashOnly = c.creditLimit != null && Number(c.creditLimit) === 0;
-      return { ...masked, isCashOnly, qrPayload };
+      return {
+        ...masked,
+        currentBalance: canSeeFinancialBalance ? masked.currentBalance : null,
+        balanceHidden: !canSeeFinancialBalance,
+        isCashOnly,
+        qrPayload,
+      };
     }),
 
   /**

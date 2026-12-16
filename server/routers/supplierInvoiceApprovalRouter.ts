@@ -1,3 +1,4 @@
+import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import {
   nonNegMoneyString,
@@ -127,7 +128,15 @@ export const supplierInvoiceApprovalRouter = router({
         document: draftDocumentSchema,
       }),
     )
-    .mutation(({ input, ctx }) => updateSupplierInvoiceDraft(input, actor(ctx))),
+    .mutation(({ input, ctx }) => {
+      if (!canSeeCostForUser(ctx.user)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "تعديل مسودة فاتورة المورد يتطلب صلاحية رؤية التكلفة لحماية الأسعار والضرائب والخصومات.",
+        });
+      }
+      return updateSupplierInvoiceDraft(input, actor(ctx));
+    }),
   voidDraft: purchasesManagerProcedure
     .use(requireAtomicPermission("purchasing.supplier_invoice_approval.audit"))
     .input(

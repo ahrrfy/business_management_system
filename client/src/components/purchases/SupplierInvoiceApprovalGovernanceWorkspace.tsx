@@ -512,7 +512,7 @@ export function SupplierInvoiceApprovalGovernanceWorkspace({
                   <span>طلب ترحيل</span>
                 </Button>
               ) : null}
-              {!voided && ["DRAFT", "ON_HOLD", "MATCHED"].includes(r.status) && onUpdateDraft ? (
+              {!voided && ["DRAFT", "ON_HOLD", "MATCHED"].includes(r.status) && onUpdateDraft && r.totalAmount != null ? (
                 <Button
                   type="button"
                   size="sm"
@@ -664,7 +664,10 @@ export function SupplierInvoiceApprovalGovernanceWorkspace({
         onClose={() => setDetailInvoiceId(null)}
         onEditDraft={
           onUpdateDraft && can("supplierInvoiceApproval.updateDraft")
-            ? (detail) => setEditInvoiceId(Number(detail.invoice.id))
+            ? (detail) => {
+                if (detail.invoice.totalAmount == null) return;
+                setEditInvoiceId(Number(detail.invoice.id));
+              }
             : undefined
         }
         onRunMatch={

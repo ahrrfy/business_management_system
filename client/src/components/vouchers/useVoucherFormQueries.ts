@@ -173,17 +173,22 @@ export function useVoucherFormQueries(
     { enabled: !!partyKeyForRecent, staleTime: 30_000 },
   );
 
-  // تحذير الرصيد واتجاهه بـ Decimal فقط.
+  // تحذير الرصيد واتجاهه بـ Decimal فقط (لا نحذّر إذا كان الرصيد محجوباً عن الدور).
   const balanceWarn = useMemo(() => {
     if (amountDec.lte(0)) return null;
-    if (partyType === "CUSTOMER" && customerData.data) {
-      const b = D(customerData.data.currentBalance ?? 0);
+    if (
+      partyType === "CUSTOMER" &&
+      customerData.data &&
+      !(customerData.data as { balanceHidden?: boolean }).balanceHidden &&
+      customerData.data.currentBalance != null
+    ) {
+      const b = D(customerData.data.currentBalance);
       if (direction === "IN" && amountDec.gt(b)) {
         return `يتجاوز رصيد العميل المتبقي (${fmt(b.toFixed(2))} د.ع) — سيصبح للعميل رصيد دائن (له علينا).`;
       }
     }
-    if (partyType === "SUPPLIER" && supplierData.data) {
-      const b = D(supplierData.data.currentBalance ?? 0);
+    if (partyType === "SUPPLIER" && supplierData.data && supplierData.data.currentBalance != null) {
+      const b = D(supplierData.data.currentBalance);
       if (direction === "OUT" && amountDec.gt(b)) {
         return `يتجاوز رصيد المورد المستحق (له علينا ${fmt(b.toFixed(2))} د.ع) — سيصبح المورد مدينا لنا (لنا عليه: سلفة على الحساب).`;
       }
