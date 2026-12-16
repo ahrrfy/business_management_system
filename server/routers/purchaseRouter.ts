@@ -147,7 +147,7 @@ type PurchasesListFilters =
       to?: string;
       supplierId?: number;
       branchId?: number;
-      status?: "DRAFT" | "SENT" | "CONFIRMED" | "RECEIVED" | "CANCELLED";
+      status?: "DRAFT" | "SENT" | "CONFIRMED" | "RECEIVED" | "SHORT_CLOSED" | "CANCELLED";
       q?: string;
     }
   | undefined;
@@ -1142,7 +1142,7 @@ export const purchaseRouter = router({
           supplierId: z.number().int().positive().optional(),
           branchId: z.number().int().positive().optional(),
           status: z
-            .enum(["DRAFT", "SENT", "CONFIRMED", "RECEIVED", "CANCELLED"])
+            .enum(["DRAFT", "SENT", "CONFIRMED", "RECEIVED", "SHORT_CLOSED", "CANCELLED"])
             .optional(),
           // بحث نصّي خادمي: رقم الأمر/اسم المورد/الملاحظات (يستبدل الفلترة المحلّية على الصفحة).
           q: z.string().trim().min(1).optional(),
@@ -1262,7 +1262,7 @@ export const purchaseRouter = router({
           supplierId: z.number().int().positive().optional(),
           branchId: z.number().int().positive().optional(),
           status: z
-            .enum(["DRAFT", "SENT", "CONFIRMED", "RECEIVED", "CANCELLED"])
+            .enum(["DRAFT", "SENT", "CONFIRMED", "RECEIVED", "SHORT_CLOSED", "CANCELLED"])
             .optional(),
           q: z.string().trim().min(1).optional(),
         })

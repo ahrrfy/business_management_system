@@ -45,6 +45,7 @@ const KIND_LABEL: Record<string, string> = {
   APPROVE_REVISION: "اعتماد مراجعة أمر شراء",
   CANCEL_ORDER: "إلغاء أمر شراء",
   EMERGENCY_ORDER: "استثناء أمر طارئ",
+  SHORT_CLOSE: "إغلاق جزئي لأمر الشراء",
   APPROVE: "اعتماد طلب شراء",
   CANCEL: "إلغاء طلب شراء",
 };

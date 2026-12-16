@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import { and, desc, eq, gte, like, lte, or, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { isDupEntry } from "@shared/errorMap.ar";
@@ -13,7 +14,50 @@ import { logAudit } from "../services/auditService";
 import { approveGift, cancelOutboundGift, createOutboundGift, reverseGift } from "../services/gifts/outbound";
 import { recordPurchaseBonusGift } from "../services/gifts/purchaseBonus";
 import { giftsReport } from "../services/gifts/reports";
-import { branchScopedProcedure, canSeeCostForUser, reportViewerProcedure, requireModule, router } from "../trpc";
+import { branchScopedProcedure, canCrossBranches, canSeeCostForUser, reportViewerProcedure, requireModule, router } from "../trpc";
+
+function resolveGiftWriteBranch(
+  ctx: { user: { role?: string | null; isOwner?: boolean | null; branchId?: number | null } },
+  requestedBranchId?: number,
+): number {
+  const elevated = canCrossBranches(ctx.user);
+  if (elevated) {
+    const resolved = requestedBranchId ?? (ctx.user.branchId != null ? Number(ctx.user.branchId) : null);
+    if (resolved == null) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذّر تسجيل سند الهدية",
+          why: "لم يُحدَّد الفرع المطلوب لتنفيذ عملية الهدية",
+          doThis: "اختر الفرع من قائمة الفروع ثم أعد الحفظ",
+        }),
+      });
+    }
+    return resolved;
+  }
+  const ownBranchId = ctx.user.branchId != null ? Number(ctx.user.branchId) : null;
+  if (ownBranchId == null || !Number.isInteger(ownBranchId) || ownBranchId <= 0) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذّر تنفيذ عملية الهدايا",
+        why: "حسابك الحالي غير مربوط بفرع تشغيلي محدد",
+        doThis: "اطلب من مسؤول النظام ربط حسابك بفرع ثم أعد المحاولة",
+      }),
+    });
+  }
+  if (requestedBranchId != null && Number(requestedBranchId) !== ownBranchId) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذّر تنفيذ عملية الهدايا على هذا الفرع",
+        why: "الفرع المطلوب يقع خارج نطاق الفرع المسنَد لحسابك",
+        doThis: "بدّل إلى فرعك المخصص أو اطلب تنفيذ العملية من مالك أو مسؤول نظام",
+      }),
+    });
+  }
+  return ownBranchId;
+}
 
 /**
  * وحدة الهدايا/المجانيات — G-م١ الوارد (بضاعة مجّانية من مورّد، صفر تكلفة تُخفِّف WAVG، بلا دين).
@@ -61,8 +105,28 @@ export const giftsRouter = router({
     .query(async ({ input, ctx }) => {
       const db = getDb();
       if (!db) return { rows: [], total: 0, hasMore: false, nextCursor: null as number | null };
-      const elevated = ctx.user.role === "admin"; // عزل مدير الفرع (قرار المالك ١٢/٨): المالك/الأدمن فقط
-      const scopedBranchId = elevated ? null : Number(ctx.user.branchId);
+      const elevated = canCrossBranches(ctx.user);
+      const scopedBranchId = elevated ? null : (ctx.user.branchId != null ? Number(ctx.user.branchId) : null);
+      if (!elevated && scopedBranchId == null) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر عرض قائمة الهدايا",
+            why: "حسابك الحالي غير مربوط بفرع تشغيلي محدد",
+            doThis: "اطلب من مسؤول النظام إسناد فرع لحسابك ثم حدّث الصفحة",
+          }),
+        });
+      }
+      if (!elevated && input?.branchId != null && Number(input.branchId) !== scopedBranchId) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر عرض هدايا فرع آخر",
+            why: "صلاحية حسابك مقصورة على فرعك المسنَد فقط",
+            doThis: "أزل فلتر الفرع الآخر لعرض هدايا فرعك",
+          }),
+        });
+      }
       const branch = scopedBranchId ?? (elevated ? input?.branchId : undefined);
 
       const conds: SQL[] = [];
@@ -138,8 +202,18 @@ export const giftsRouter = router({
   get: giftsRead
     .input(z.object({ giftId: z.number().int().positive() }))
     .query(async ({ input, ctx }) => {
-      const elevated = ctx.user.role === "admin"; // عزل مدير الفرع (قرار المالك ١٢/٨): المالك/الأدمن فقط
-      const scopedBranchId = elevated ? null : Number(ctx.user.branchId);
+      const elevated = canCrossBranches(ctx.user);
+      const scopedBranchId = elevated ? null : (ctx.user.branchId != null ? Number(ctx.user.branchId) : null);
+      if (!elevated && scopedBranchId == null) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر فتح سند الهدية",
+            why: "حسابك الحالي غير مربوط بفرع تشغيلي محدد",
+            doThis: "اطلب من مسؤول النظام إسناد فرع لحسابك ثم أعد المحاولة",
+          }),
+        });
+      }
       const gift = await getGiftVoucher(
         { scopedBranchId, redactCost: !canSeeCostForUser(ctx.user) },
         input.giftId,
@@ -152,8 +226,29 @@ export const giftsRouter = router({
   report: reportViewerProcedure
     .input(z.object({ from: z.string(), to: z.string(), branchId: z.number().int().positive().optional() }))
     .query(({ input, ctx }) => {
-      const elevated = ctx.user.role === "admin"; // عزل مدير الفرع (قرار المالك ١٢/٨): المالك/الأدمن فقط
-      const branchId = elevated ? input.branchId ?? null : Number(ctx.user.branchId);
+      const elevated = canCrossBranches(ctx.user);
+      const ownBranchId = ctx.user.branchId != null ? Number(ctx.user.branchId) : null;
+      if (!elevated && ownBranchId == null) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر عرض تقرير الهدايا",
+            why: "حسابك الحالي غير مربوط بفرع تشغيلي محدد",
+            doThis: "اطلب من مسؤول النظام إسناد فرع لحسابك ثم أعد المحاولة",
+          }),
+        });
+      }
+      if (!elevated && input.branchId != null && Number(input.branchId) !== ownBranchId) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر عرض تقرير هدايا فرع آخر",
+            why: "صلاحية حسابك مقصورة على تقارير فرعك المسنَد فقط",
+            doThis: "اختر فرعك لعرض التقرير أو اطلب المراجعة من مالك أو مسؤول نظام",
+          }),
+        });
+      }
+      const branchId = elevated ? input.branchId ?? null : ownBranchId;
       return giftsReport({ from: input.from, to: input.to, branchId });
     }),
 
@@ -174,10 +269,8 @@ export const giftsRouter = router({
     )
     .mutation(async ({ input, ctx }) => {
       // عزل الفرع: غير المرتفع محصور بفرعه؛ المرتفع يحدّد الفرع صراحةً.
-      const elevated = ctx.user.role === "admin"; // عزل مدير الفرع (قرار المالك ١٢/٨): المالك/الأدمن فقط
-      const branchId = elevated ? input.branchId : Number(ctx.user.branchId);
-      if (branchId == null) throw new TRPCError({ code: "BAD_REQUEST", message: "حدّد الفرع لاستلام الهدية" });
-      const actor = { userId: ctx.user.id, branchId, role: ctx.user.role };
+      const branchId = resolveGiftWriteBranch(ctx, input.branchId);
+      const actor = { userId: ctx.user.id, branchId, role: ctx.user.role, isOwner: Boolean(ctx.user.isOwner) };
       // إعادة المحاولة على تصادم رقم السند اللحظيّ (uq_gift_number) — نمط consignmentRouter.
       const attempt = () => receiveInboundGift({ ...input, branchId }, actor);
       try {
@@ -203,10 +296,8 @@ export const giftsRouter = router({
       }),
     )
     .mutation(async ({ input, ctx }) => {
-      const elevated = ctx.user.role === "admin"; // عزل مدير الفرع (قرار المالك ١٢/٨): المالك/الأدمن فقط
-      const branchId = elevated ? input.branchId : Number(ctx.user.branchId);
-      if (branchId == null) throw new TRPCError({ code: "BAD_REQUEST", message: "حدّد الفرع للهدية" });
-      const actor = { userId: ctx.user.id, branchId, role: ctx.user.role };
+      const branchId = resolveGiftWriteBranch(ctx, input.branchId);
+      const actor = { userId: ctx.user.id, branchId, role: ctx.user.role, isOwner: Boolean(ctx.user.isOwner) };
       const attempt = () => createOutboundGift({ ...input, branchId }, actor);
       let r;
       try {
@@ -223,7 +314,7 @@ export const giftsRouter = router({
   approveGift: giftsWrite
     .input(z.object({ giftId: z.number().int().positive(), allowBudgetOverride: z.boolean().optional() }))
     .mutation(async ({ input, ctx }) => {
-      const actor = { userId: ctx.user.id, branchId: Number(ctx.user.branchId ?? 0), role: ctx.user.role };
+      const actor = { userId: ctx.user.id, branchId: Number(ctx.user.branchId ?? 0), role: ctx.user.role, isOwner: Boolean(ctx.user.isOwner) };
       return approveGift(input.giftId, actor, { allowBudgetOverride: input.allowBudgetOverride });
     }),
   // و-١: إلغاء طلب هديةٍ معلَّق — المخرج الوحيد غير الاعتماد. صفر أثرٍ ماليّ (الأثر لا يُطبَّق

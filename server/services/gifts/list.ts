@@ -101,7 +101,7 @@ export async function getGiftVoucher(scope: GiftListScope, giftId: number) {
   const includeCost = scope.redactCost === false;
   let campaignSpent: string | null = null;
   let campaignRemaining: string | null = null;
-  if (gv.campaignId != null && includeCost) {
+  if (gv.campaignId != null) {
     const [spentRow] = await db
       .select({
         spent: sql<string>`COALESCE(SUM(CASE WHEN ${giftVouchers.status} = 'DELIVERED' THEN ${giftVouchers.totalCost} ELSE 0 END), 0)`,
@@ -113,19 +113,33 @@ export async function getGiftVoucher(scope: GiftListScope, giftId: number) {
       campaignRemaining = round2(money(gv.campaignBudgetCost).minus(money(campaignSpent))).toFixed(2);
     }
   }
-  const lines = await db
+  const rawLines = await db
     .select({
       productName: products.name,
       sku: productVariants.sku,
       unitName: productUnits.unitName,
       quantity: giftVoucherLines.quantity,
       baseQuantity: giftVoucherLines.baseQuantity,
+      liveCostPrice: productVariants.costPrice,
     })
     .from(giftVoucherLines)
     .innerJoin(productVariants, eq(productVariants.id, giftVoucherLines.variantId))
     .innerJoin(products, eq(products.id, productVariants.productId))
     .innerJoin(productUnits, eq(productUnits.id, giftVoucherLines.productUnitId))
     .where(eq(giftVoucherLines.giftVoucherId, giftId));
+  const liveVoucherCost = round2(
+    rawLines.reduce(
+      (sum, line) => sum.plus(money(line.liveCostPrice ?? "0").times(line.baseQuantity)),
+      money(0),
+    ),
+  );
+  const wouldExceedCampaignBudget = Boolean(
+    gv.campaignId != null &&
+      gv.campaignBudgetCost != null &&
+      gv.status === "PENDING_APPROVAL" &&
+      money(campaignSpent ?? "0").plus(liveVoucherCost).gt(money(gv.campaignBudgetCost)),
+  );
+  const lines = rawLines.map(({ liveCostPrice: _c, ...rest }) => rest);
   const { totalCost: rawTotalCost, campaignBudgetCost: rawBudgetCost, ...gvBase } = gv;
   const costFields: {
     totalCost?: string | null;
@@ -143,6 +157,7 @@ export async function getGiftVoucher(scope: GiftListScope, giftId: number) {
   return {
     ...gvBase,
     ...costFields,
+    wouldExceedCampaignBudget,
     partyName: gv.direction === "IN" ? gv.supplierName : gv.customerName,
     partyPhone: gv.direction === "IN" ? gv.supplierPhone : gv.customerPhone,
     lines,

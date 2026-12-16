@@ -50,18 +50,20 @@ const PO_STATUS: Record<string, string> = {
   SENT: "مُرسَل",
   CONFIRMED: "مؤكّد",
   RECEIVED: "مُستلَم",
+  SHORT_CLOSED: "مغلق جزئياً",
   CANCELLED: "ملغى",
 };
 
 // ٢٤/٨ (تدقيق): شارات ألوان بدل نصٍّ خام — الفحص البصريّ للطابور صار ممكناً بلمحة.
 // pending: مسوّدة/مُرسَل — لم يُعتمَد بعد.
-// active: مؤكّد/مُستلَم — سارٍ.
+// active: مؤكّد/مُستلَم/مغلق جزئياً — سارٍ/مُغلق باستلام.
 // cancelled: ملغى.
 const PO_STATUS_CLASS: Record<string, string> = {
   DRAFT: "badge-status-pending",
   SENT: "badge-status-pending",
   CONFIRMED: "badge-status-active",
   RECEIVED: "badge-status-active",
+  SHORT_CLOSED: "badge-status-active",
   CANCELLED: "badge-status-cancelled",
 };
 
@@ -131,6 +133,7 @@ export default function Purchases() {
     | "SENT"
     | "CONFIRMED"
     | "RECEIVED"
+    | "SHORT_CLOSED"
     | "CANCELLED"
     | undefined;
 
@@ -395,24 +398,31 @@ export default function Purchases() {
         notify.err("تعذّر جلب أمر الشراء");
         return;
       }
-      const settlement = getPurchaseSettlement({ ...d, agreedCurrency: "IQD" });
-      const taxShares = allocateLineTax(
-        d.items.map((it) => ({ total: String(it.total ?? "0") })),
-        String(d.taxAmount ?? "0"),
-        round2(D(d.subtotal ?? "0")).toFixed(2),
-      );
+      const costHidden = d.total == null;
+      const isUsd = d.agreedCurrency === "USD";
+      const settlement = getPurchaseSettlement({
+        ...d,
+        agreedCurrency: "IQD",
+      });
+      const taxShares = costHidden
+        ? d.items.map(() => "0")
+        : allocateLineTax(
+            d.items.map((it) => ({ total: String(it.total ?? "0") })),
+            String(d.taxAmount ?? "0"),
+            round2(D(d.subtotal ?? "0")).toFixed(2),
+          );
       const statusColor =
-        d.status === "RECEIVED"
+        d.status === "RECEIVED" || d.status === "SHORT_CLOSED"
           ? "#0D6B52"
           : d.status === "CANCELLED"
             ? "#8A1F11"
             : "#92400E";
-      // QR حقيقي ببيانات الأمر (كان القالب يطبع placeholder زخرفياً غير قابل للمسح).
+      // QR حقيقي ببيانات الأمر (مع احترام إخفاء الكلفة لمن لا يملك صلاحيتها).
       const qrSvg = await qrCodeSvg(
         [
           CO.sub,
           `أمر شراء: ${d.poNumber}`,
-          `الإجمالي: ${fmt(d.total ?? 0)} د.ع`,
+          ...(costHidden ? [] : [`الإجمالي: ${isUsd && d.usdTotal != null ? `$${fmt(d.usdTotal)}` : `${fmt(d.total ?? 0)} د.ع`}`]),
         ].join("\n"),
         { size: 88, margin: 1 },
       ).catch(() => "");
@@ -420,27 +430,32 @@ export default function Purchases() {
         qrSvg: qrSvg || null,
         invoiceNumber: d.poNumber,
         invoiceDate: d.orderDate as unknown as string | null,
-        statusLabel: `${PO_STATUS[d.status] ?? d.status} · ${settlement.intentLabel} · ${settlement.statusLabel}${settlement.requiresReview ? " · يحتاج مراجعة دليل السداد" : ""}`,
+        statusLabel: costHidden
+          ? `${PO_STATUS[d.status] ?? d.status} · ${settlement.intentLabel}`
+          : `${PO_STATUS[d.status] ?? d.status} · ${settlement.intentLabel} · ${settlement.statusLabel}${settlement.requiresReview ? " · يحتاج مراجعة دليل السداد" : ""}`,
         statusColor,
         supplierName: d.supplierName,
-        paymentMethod: d.total == null ? undefined : purchasePaymentEvidencePrintText(d),
+        paymentMethod: costHidden ? undefined : purchasePaymentEvidencePrintText(d),
+        agreedCurrency: d.agreedCurrency ?? "IQD",
+        agreedRate: costHidden ? null : (d.agreedRate ?? null),
+        usdTotal: costHidden ? null : (d.usdTotal ?? null),
         items: d.items.map((it, index) => ({
           productName: it.productName ?? "",
           unitName: it.unitName,
           quantity: it.quantity,
-          unitPrice: it.unitPrice,
-          taxAmount: taxShares[index] ?? "0",
-          total: it.total,
+          unitPrice: costHidden ? "—" : (it.unitPrice ?? "0"),
+          taxAmount: costHidden ? null : (taxShares[index] ?? "0"),
+          total: costHidden ? "—" : (it.total ?? "0"),
           barcode: it.barcode ?? it.sku ?? null,
         })),
-        subtotal: d.subtotal ?? "0",
-        taxAmount: d.taxAmount ?? "0",
+        subtotal: costHidden ? "—" : (d.subtotal ?? "0"),
+        taxAmount: costHidden ? null : (d.taxAmount ?? "0"),
         taxRate: Number(d.taxRatePercent ?? 0),
-        total: d.total ?? "0",
-        paidAmount: settlement.paidAmount,
-        remainingAmount: settlement.remainingAmount,
-        returnedAmount: settlement.returnedAmount,
-        recognizedAmount: settlement.invoiceTotalAmount,
+        total: costHidden ? "—" : (d.total ?? "0"),
+        paidAmount: costHidden ? undefined : settlement.paidAmount,
+        remainingAmount: costHidden ? undefined : settlement.remainingAmount,
+        returnedAmount: costHidden ? undefined : settlement.returnedAmount,
+        recognizedAmount: costHidden ? undefined : settlement.invoiceTotalAmount,
       });
     } catch (e) {
       notify.err(e);
@@ -789,7 +804,7 @@ export default function Purchases() {
                   const costHidden = row.original.total === null;
                   const unpaidReceivedCash =
                     !costHidden &&
-                    row.original.status === "RECEIVED" &&
+                    (row.original.status === "RECEIVED" || row.original.status === "SHORT_CLOSED") &&
                     row.original.settlementType === "CASH" &&
                     settlement.status !== "PAID";
                   return (
@@ -850,8 +865,10 @@ export default function Purchases() {
                 meta: { kind: "actions" },
                 cell: ({ row }) => {
                   const p = row.original;
+                  const isReceivedOrShortClosed =
+                    p.status === "RECEIVED" || p.status === "SHORT_CLOSED";
                   const terminal =
-                    p.status === "RECEIVED" || p.status === "CANCELLED";
+                    isReceivedOrShortClosed || p.status === "CANCELLED";
                   const needsConfirmation = p.status === "DRAFT";
                   const awaitingApproval = p.status === "SENT";
                   const hasPendingControl = pendingOrderIds.has(Number(p.id));
@@ -946,7 +963,7 @@ export default function Purchases() {
                             p.settlementType === "CASH"
                               ? "سداد الفاتورة النقدية الان"
                               : "سداد فوري للمورد",
-                          hidden: p.status !== "RECEIVED" || isSettled,
+                          hidden: !isReceivedOrShortClosed || isSettled,
                           disabled: requiresSettlementReview,
                           disabledReason: requiresSettlementReview ? "راجع دليل السداد قبل طلب دفعة جديدة" : undefined,
                           onSelect: () => setQuickPaymentTarget(p),
@@ -960,7 +977,7 @@ export default function Purchases() {
                           kind: "approve",
                           label: "مطابقة سندات الصرف السابقة",
                           hidden:
-                            p.status !== "RECEIVED" ||
+                            !isReceivedOrShortClosed ||
                             isSettled ||
                             p.supplierId == null,
                           disabled: autoSettleSupplierMut.isPending,
@@ -1056,7 +1073,7 @@ export default function Purchases() {
                             ? `/returns?portal=purchases&po=${encodeURIComponent(p.poNumber)}`
                             : "/purchases/returns-governance",
                           // الإرجاع للمورد ممكن فقط بعد اعتماد الفاتورة وترحيلها.
-                          hidden: p.status !== "RECEIVED" || (!canExecutePurchaseReturn && !canRequestPurchaseReturn),
+                          hidden: !isReceivedOrShortClosed || (!canExecutePurchaseReturn && !canRequestPurchaseReturn),
                           gate: {
                             roles: ["manager", "purchasing"],
                             module: "purchases",
@@ -1072,8 +1089,7 @@ export default function Purchases() {
                           label: "إلغاء الأمر",
                           variant: "destructive",
                           // الحارس النهائي خادمي (يرفض المستلَم جزئياً) — رسالته العربية تظهر عبر notify.err.
-                          hidden:
-                            p.status === "RECEIVED" || p.status === "CANCELLED",
+                          hidden: terminal,
                           disabled:
                             cancelMut.isPending ||
                             hasPendingControl ||

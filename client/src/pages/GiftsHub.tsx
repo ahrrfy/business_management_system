@@ -74,6 +74,7 @@ export default function GiftsHub() {
   const role = me.data?.role ?? "";
   const override = (me.data as { permissionsOverride?: Record<string, "NONE" | "READ" | "FULL"> | null } | undefined)?.permissionsOverride ?? null;
   const elevated = role === "admin" || role === "manager";
+  const canCrossBranches = role === "admin" || me.data?.isOwner === true;
   const legacyWrite = hasModuleAccess(role, override, "gifts", "FULL");
   const canReceive = digitalAccess.can("gifts.receiveInbound", legacyWrite);
   const canGive = digitalAccess.can("gifts.createOutbound", legacyWrite);
@@ -85,6 +86,7 @@ export default function GiftsHub() {
 
   const [mode, setMode] = useState<Mode>("list");
   const [allowBudgetOverride, setAllowBudgetOverride] = useState(false);
+  const [budgetOverrideRequired, setBudgetOverrideRequired] = useState(false);
 
   // ── فلاتر سجلّ السندات (list) — كلّها خادمية عبر gifts.list؛ لا فلترة محلية تُخفي صفحات الخادم ──
   // فلاتر في querystring — تعيش مع فتح تفاصيل السند والرجوع، ويمكن مشاركتها رابطاً (نمط بقيّة القاعدة).
@@ -117,8 +119,8 @@ export default function GiftsHub() {
 
   // ── حالة النموذج (مشتركة بين الوارد والصادر) ──
   const [formBranchId, setFormBranchId] = useState<number | null>(null);
-  const branchId = elevated ? formBranchId : me.data?.branchId ?? null;
-  const branches = digitalAccess.query("branches.list", trpc.branches.list.useQuery(undefined, { enabled: digitalAccess.can("branches.list") && (elevated) }));
+  const branchId = canCrossBranches ? formBranchId : me.data?.branchId ?? null;
+  const branches = digitalAccess.query("branches.list", trpc.branches.list.useQuery(undefined, { enabled: digitalAccess.can("branches.list") && canCrossBranches }));
   const [supplierId, setSupplierId] = useState<number | null>(null); // وارد
   const [customerId, setCustomerId] = useState<number | null>(null); // صادر
   const [giftType, setGiftType] = useState("");
@@ -137,12 +139,12 @@ export default function GiftsHub() {
     () => ({
       direction: dirFilter === "ALL" ? undefined : dirFilter,
       status: statusFilter === "ALL" ? undefined : statusFilter,
-      branchId: elevated && listBranchId !== "" ? Number(listBranchId) : undefined,
+      branchId: canCrossBranches && listBranchId !== "" ? Number(listBranchId) : undefined,
       from: listFrom || undefined,
       to: listTo || undefined,
       q: qDebounced || undefined,
     }),
-    [dirFilter, statusFilter, elevated, listBranchId, listFrom, listTo, qDebounced],
+    [dirFilter, statusFilter, canCrossBranches, listBranchId, listFrom, listTo, qDebounced],
   );
   const list = digitalAccess.query("gifts.list", trpc.gifts.list.useQuery({ ...listInput, limit: PAGE_SIZE, offset: page * PAGE_SIZE }, { enabled: digitalAccess.can("gifts.list") }));
   const listRows = list.data?.rows ?? [];
@@ -268,10 +270,17 @@ export default function GiftsHub() {
     onSuccess: () => {
       notify.ok("تم اعتماد الهدية");
       setApprovingId(null);
+      setAllowBudgetOverride(false);
+      setBudgetOverrideRequired(false);
       utils.gifts.list.invalidate();
       utils.gifts.campaignList.invalidate();
     },
-    onError: (e) => notify.err(e),
+    onError: (e) => {
+      if (e.message.includes("ميزانية") || e.message.includes("allowBudgetOverride")) {
+        setBudgetOverrideRequired(true);
+      }
+      notify.err(e);
+    },
   });
 
   async function printGift(giftId: number) {
@@ -329,7 +338,7 @@ export default function GiftsHub() {
   function submitInbound() {
     if (!canSubmit) return;
     inbound.mutate({
-      branchId: elevated ? branchId! : undefined,
+      branchId: canCrossBranches ? (branchId ?? undefined) : undefined,
       supplierId: supplierId ?? undefined,
       giftType: giftType.trim() || undefined,
       reason: reason.trim() || undefined,
@@ -344,7 +353,7 @@ export default function GiftsHub() {
   function submitOutbound() {
     if (!canSubmit) return;
     outbound.mutate({
-      branchId: elevated ? branchId! : undefined,
+      branchId: canCrossBranches ? (branchId ?? undefined) : undefined,
       customerId: customerId ?? undefined,
       giftType: giftType.trim() || undefined,
       reason: reason.trim() || undefined,
@@ -497,7 +506,7 @@ export default function GiftsHub() {
                     ))}
                   </AppSelect>
                 </FilterField>
-                {elevated && (
+                {canCrossBranches && (
                   <FilterField label="الفرع">
                     <AppSelect value={listBranchId === "" ? "" : String(listBranchId)} onValueChange={(v) => setListBranchId(v === "" ? "" : Number(v))} className="h-8 w-36" size="sm" aria-label="فلتر الفرع">
                       <option value="">كل الفروع</option>
@@ -567,7 +576,11 @@ export default function GiftsHub() {
                           disabled: approve.isPending,
                           disabledReason: `${ACTION_LABELS.approving} — السند`,
                           // يفتح حواراً يعرض بنود السند أوّلاً — لا اعتماد مباشر بلا مراجعة.
-                          onSelect: () => setApprovingId(Number(r.id)),
+                          onSelect: () => {
+                            setAllowBudgetOverride(false);
+                            setBudgetOverrideRequired(false);
+                            setApprovingId(Number(r.id));
+                          },
                         },
                         {
                           key: "cancelRequest",
@@ -620,7 +633,7 @@ export default function GiftsHub() {
               void utils.gifts.campaignList.invalidate();
             }}
           />
-          <Dialog open={approvingId != null} onOpenChange={(open) => { if (!open) { setApprovingId(null); setAllowBudgetOverride(false); } }}>
+          <Dialog open={approvingId != null} onOpenChange={(open) => { if (!open) { setApprovingId(null); setAllowBudgetOverride(false); setBudgetOverrideRequired(false); } }}>
             <DialogContent className="sm:max-w-lg">
               <DialogHeader>
                 <DialogTitle>مراجعة السند قبل الاعتماد</DialogTitle>
@@ -663,9 +676,11 @@ export default function GiftsHub() {
                           </span>
                         </div>
                       )}
-                      {approvePreviewQ.data.totalCost != null &&
-                        approvePreviewQ.data.campaignRemaining != null &&
-                        D(approvePreviewQ.data.totalCost).gt(D(approvePreviewQ.data.campaignRemaining)) && (
+                      {(Boolean(approvePreviewQ.data.wouldExceedCampaignBudget) ||
+                        budgetOverrideRequired ||
+                        (approvePreviewQ.data.totalCost != null &&
+                          approvePreviewQ.data.campaignRemaining != null &&
+                          D(approvePreviewQ.data.totalCost).gt(D(approvePreviewQ.data.campaignRemaining)))) && (
                           <label className="flex items-center gap-2 pt-1 text-destructive font-medium">
                             <input
                               type="checkbox"
@@ -673,7 +688,7 @@ export default function GiftsHub() {
                               checked={allowBudgetOverride}
                               onChange={(e) => setAllowBudgetOverride(e.target.checked)}
                             />
-                            <span>اقر بتجاوز سقف ميزانية الحملة واعتماد السند على مسؤوليتي</span>
+                            <span>أقرّ بتجاوز سقف ميزانية الحملة واعتماد السند على مسؤوليتي</span>
                           </label>
                         )}
                     </div>
@@ -697,8 +712,8 @@ export default function GiftsHub() {
                 <div className="py-6 text-center text-sm text-muted-foreground">تعذّر تحميل السند.</div>
               )}
               <DialogFooter>
-                <Button variant="outline" onClick={() => setApprovingId(null)} disabled={approve.isPending}>إلغاء</Button>
-                <Button onClick={() => approvingId != null && approve.mutate({ giftId: approvingId, allowBudgetOverride: allowBudgetOverride || undefined })} disabled={!digitalAccess.can("gifts.approveGift") || approve.isPending || !approvePreviewQ.data || Boolean(approvePreviewQ.data.totalCost != null && approvePreviewQ.data.campaignRemaining != null && D(approvePreviewQ.data.totalCost).gt(D(approvePreviewQ.data.campaignRemaining)) && !allowBudgetOverride && role !== "admin")}>
+                <Button variant="outline" onClick={() => { setApprovingId(null); setAllowBudgetOverride(false); setBudgetOverrideRequired(false); }} disabled={approve.isPending}>إلغاء</Button>
+                <Button onClick={() => approvingId != null && approve.mutate({ giftId: approvingId, allowBudgetOverride: allowBudgetOverride || undefined })} disabled={!digitalAccess.can("gifts.approveGift") || approve.isPending || !approvePreviewQ.data || Boolean((Boolean(approvePreviewQ.data.wouldExceedCampaignBudget) || budgetOverrideRequired || (approvePreviewQ.data.totalCost != null && approvePreviewQ.data.campaignRemaining != null && D(approvePreviewQ.data.totalCost).gt(D(approvePreviewQ.data.campaignRemaining)))) && !allowBudgetOverride && role !== "admin")}>
                   {/* القاموس الموحَّد بدل نصٍّ يدويّ — «جارٍ» بألف واحدة وشرطة عمودية عربية في مكانٍ واحد. */}
                   {approve.isPending ? ACTION_LABELS.approving : "اعتماد السند"}
                 </Button>
@@ -843,7 +858,7 @@ export default function GiftsHub() {
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2">
-            {elevated ? (
+            {canCrossBranches ? (
               <div className="space-y-1">
                 <Label>الفرع *</Label>
                 <AppSelect
