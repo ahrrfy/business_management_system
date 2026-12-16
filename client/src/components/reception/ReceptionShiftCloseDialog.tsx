@@ -177,15 +177,16 @@ export function ReceptionShiftCloseDialog({
   const recDiff = recDiffD?.toNumber() ?? null;
   const hasRecVariance = recDiffD != null && recDiffD.abs().gt("0.005");
 
+  const shiftUserId = (shift as { userId?: number | null }).userId;
   const isOwnShift =
-    (shift as { userId?: number | null }).userId != null &&
+    shiftUserId != null &&
     meQ.data?.id != null &&
-    Number((shift as { userId?: number | null }).userId) === Number(meQ.data.id);
+    Number(shiftUserId) === Number(meQ.data.id);
   const canSelfApproveVariance =
-    meQ.data?.isOwner === true ||
-    meQ.data?.role === "admin" ||
-    (isElevatedRole && meQ.data?.role === "manager" && !isOwnShift) ||
-    (isElevatedRole && meQ.data == null);
+    meQ.data != null &&
+    (meQ.data.isOwner === true ||
+      meQ.data.role === "admin" ||
+      (isElevatedRole && meQ.data.role === "manager" && shiftUserId != null && !isOwnShift));
   const breakdownEntries = Object.entries(countedBreakdown).filter(([, qty]) => qty > 0);
   const breakdownTotal = breakdownEntries.reduce(
     (sum, [denom, qty]) => sum.plus(D(Number(denom)).times(qty)),

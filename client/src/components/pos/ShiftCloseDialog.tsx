@@ -162,7 +162,7 @@ export function ShiftCloseDialog({ C, shift, branchId, onClose, onClosed, me, br
   const shiftUserId = (shift as { userId?: number | null } | null)?.userId;
   const isOwnShift = shiftUserId != null && me?.id != null && Number(shiftUserId) === Number(me.id);
   const canSelfApproveVariance =
-    me?.isOwner === true || me?.role === "admin" || (me?.role === "manager" && !isOwnShift);
+    me?.isOwner === true || me?.role === "admin" || (me?.role === "manager" && shiftUserId != null && !isOwnShift);
   const showExpected = isElevatedRole || countEntered;
   const diffD       = showExpected && expectedD != null && countedD != null ? countedD.minus(expectedD) : null;
   const hasVariance = diffD != null && diffD.abs().gt("0.005");

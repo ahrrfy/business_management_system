@@ -444,9 +444,15 @@ export default function CashVarianceResolutionPanel() {
                 {selected.status === "PROPOSED" && (
                   <div className="space-y-2 border-t pt-3">
                     {(() => {
-                      const canDecideFallback = selected.decisionPolicy.canDecide;
-                      const policyApprove = selected.decisionPolicy.canApprove || canDecideFallback;
-                      const policyReject = selected.decisionPolicy.canReject || canDecideFallback;
+                      const dp = selected.decisionPolicy as {
+                        canDecide: boolean;
+                        canApprove?: boolean;
+                        canReject?: boolean;
+                      };
+                      const policyApprove =
+                        dp.canApprove !== undefined ? dp.canApprove : selected.decisionPolicy.canDecide;
+                      const policyReject =
+                        dp.canReject !== undefined ? dp.canReject : selected.decisionPolicy.canDecide;
                       const allowApproveAction = policyApprove && canApprove;
                       const allowRejectAction = policyReject && canReject;
                       return allowApproveAction || allowRejectAction ? (
