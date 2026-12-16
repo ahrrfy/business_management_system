@@ -316,11 +316,13 @@ export async function requestCostRevaluation(
   });
   let finalStatus: "APPROVED" | "PENDING_APPROVAL" = "PENDING_APPROVAL";
   if (autoApproved) {
-    const [persisted] = await requireDb()
-      .select({ status: costRevaluationRequests.status })
-      .from(costRevaluationRequests)
-      .where(eq(costRevaluationRequests.id, result.requestId))
-      .limit(1);
+    const [persisted] = await withTx((tx) =>
+      tx
+        .select({ status: costRevaluationRequests.status })
+        .from(costRevaluationRequests)
+        .where(eq(costRevaluationRequests.id, result.requestId))
+        .limit(1),
+    );
     if (persisted?.status === "APPROVED") {
       finalStatus = "APPROVED";
     }
