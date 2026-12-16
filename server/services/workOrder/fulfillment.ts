@@ -111,6 +111,7 @@ export async function updateWorkOrderDeliveryMethod(
         pendingFeeRefundRequested = Boolean(r.pendingRefundRequested);
       }
     } else if (
+      input.hasDelivery &&
       wo.deliveryFeeCollection === "COUNTER" &&
       input.deliveryFeeCollection &&
       input.deliveryFeeCollection !== "COUNTER"
@@ -160,7 +161,9 @@ export async function updateWorkOrderDeliveryMethod(
       !input.hasDelivery && (money(refundedFee).gt(0) || pendingFeeRefundRequested)
         ? ("COURIER" as const)
         : input.hasDelivery && input.deliveryFeeCollection
-          ? input.deliveryFeeCollection
+          ? pendingFeeRefundRequested && wo.deliveryFeeCollection === "COUNTER"
+            ? ("COUNTER" as const)
+            : input.deliveryFeeCollection
           : undefined;
     const resolvedPaymentMode =
       input.paymentMode && (!input.hasDelivery ? input.paymentMode !== "COD" : true)

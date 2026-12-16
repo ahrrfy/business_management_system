@@ -48,7 +48,9 @@ vi.mock("@/lib/trpc", () => {
     get: { useQuery: ({ id }: { id: number }) => { state.selected(id); return { data: undefined, refetch }; } },
     create: mutation, approve: mutation, cancel: mutation, resolve: mutation,
   };
-  return { trpc: { delivery: {
+  return { trpc: {
+    auth: { me: { useQuery: () => ({ data: { id: 1, role: "manager", isOwner: false } }) } },
+    delivery: {
     workflow: { preview: { useQuery: ({ raw }: { raw: string }, options: { enabled: boolean }) => {
       state.scans(raw);
       return { data: options.enabled ? raw === "A" ? state.sourceA : raw === "B" ? state.sourceB : undefined : undefined };
