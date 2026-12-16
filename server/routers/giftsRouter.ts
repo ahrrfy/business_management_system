@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import { and, desc, eq, gte, like, lte, or, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { isDupEntry } from "@shared/errorMap.ar";
@@ -23,16 +24,37 @@ function resolveGiftWriteBranch(
   if (elevated) {
     const resolved = requestedBranchId ?? (ctx.user.branchId != null ? Number(ctx.user.branchId) : null);
     if (resolved == null) {
-      throw new TRPCError({ code: "BAD_REQUEST", message: "حدّد الفرع للهدية" });
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذّر تسجيل سند الهدية",
+          why: "لم يُحدَّد الفرع المطلوب لتنفيذ عملية الهدية",
+          doThis: "اختر الفرع من قائمة الفروع ثم أعد الحفظ",
+        }),
+      });
     }
     return resolved;
   }
   const ownBranchId = ctx.user.branchId != null ? Number(ctx.user.branchId) : null;
   if (ownBranchId == null || !Number.isInteger(ownBranchId) || ownBranchId <= 0) {
-    throw new TRPCError({ code: "FORBIDDEN", message: "لا يوجد فرع مسنَد لهذا الحساب" });
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذّر تنفيذ عملية الهدايا",
+        why: "حسابك الحالي غير مربوط بفرع تشغيلي محدد",
+        doThis: "اطلب من مسؤول النظام ربط حسابك بفرع ثم أعد المحاولة",
+      }),
+    });
   }
   if (requestedBranchId != null && Number(requestedBranchId) !== ownBranchId) {
-    throw new TRPCError({ code: "FORBIDDEN", message: "لا تملك صلاحية تنفيذ عملية هدايا على فرع آخر" });
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذّر تنفيذ عملية الهدايا على هذا الفرع",
+        why: "الفرع المطلوب يقع خارج نطاق الفرع المسنَد لحسابك",
+        doThis: "بدّل إلى فرعك المخصص أو اطلب تنفيذ العملية من مالك أو مسؤول نظام",
+      }),
+    });
   }
   return ownBranchId;
 }
@@ -86,10 +108,24 @@ export const giftsRouter = router({
       const elevated = canCrossBranches(ctx.user);
       const scopedBranchId = elevated ? null : (ctx.user.branchId != null ? Number(ctx.user.branchId) : null);
       if (!elevated && scopedBranchId == null) {
-        throw new TRPCError({ code: "FORBIDDEN", message: "لا يوجد فرع مسنَد لهذا الحساب" });
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر عرض قائمة الهدايا",
+            why: "حسابك الحالي غير مربوط بفرع تشغيلي محدد",
+            doThis: "اطلب من مسؤول النظام إسناد فرع لحسابك ثم حدّث الصفحة",
+          }),
+        });
       }
       if (!elevated && input?.branchId != null && Number(input.branchId) !== scopedBranchId) {
-        throw new TRPCError({ code: "FORBIDDEN", message: "لا تملك صلاحية عرض هدايا فرع آخر" });
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر عرض هدايا فرع آخر",
+            why: "صلاحية حسابك مقصورة على فرعك المسنَد فقط",
+            doThis: "أزل فلتر الفرع الآخر لعرض هدايا فرعك",
+          }),
+        });
       }
       const branch = scopedBranchId ?? (elevated ? input?.branchId : undefined);
 
@@ -169,7 +205,14 @@ export const giftsRouter = router({
       const elevated = canCrossBranches(ctx.user);
       const scopedBranchId = elevated ? null : (ctx.user.branchId != null ? Number(ctx.user.branchId) : null);
       if (!elevated && scopedBranchId == null) {
-        throw new TRPCError({ code: "FORBIDDEN", message: "لا يوجد فرع مسنَد لهذا الحساب" });
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر فتح سند الهدية",
+            why: "حسابك الحالي غير مربوط بفرع تشغيلي محدد",
+            doThis: "اطلب من مسؤول النظام إسناد فرع لحسابك ثم أعد المحاولة",
+          }),
+        });
       }
       const gift = await getGiftVoucher(
         { scopedBranchId, redactCost: !canSeeCostForUser(ctx.user) },
@@ -186,10 +229,24 @@ export const giftsRouter = router({
       const elevated = canCrossBranches(ctx.user);
       const ownBranchId = ctx.user.branchId != null ? Number(ctx.user.branchId) : null;
       if (!elevated && ownBranchId == null) {
-        throw new TRPCError({ code: "FORBIDDEN", message: "لا يوجد فرع مسنَد لهذا الحساب" });
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر عرض تقرير الهدايا",
+            why: "حسابك الحالي غير مربوط بفرع تشغيلي محدد",
+            doThis: "اطلب من مسؤول النظام إسناد فرع لحسابك ثم أعد المحاولة",
+          }),
+        });
       }
       if (!elevated && input.branchId != null && Number(input.branchId) !== ownBranchId) {
-        throw new TRPCError({ code: "FORBIDDEN", message: "لا تملك صلاحية عرض تقرير فرع آخر" });
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر عرض تقرير هدايا فرع آخر",
+            why: "صلاحية حسابك مقصورة على تقارير فرعك المسنَد فقط",
+            doThis: "اختر فرعك لعرض التقرير أو اطلب المراجعة من مالك أو مسؤول نظام",
+          }),
+        });
       }
       const branchId = elevated ? input.branchId ?? null : ownBranchId;
       return giftsReport({ from: input.from, to: input.to, branchId });
