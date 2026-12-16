@@ -527,7 +527,7 @@ export default function OrderFulfillment() {
                 <UserCheck className="size-3.5" />
                 استلمه: {o.claimedByName ?? "موظف"}
               </span>
-              {!isCancelled && !isDelivered && !isShipped && (
+              {(o.status === "CONFIRMED" || o.status === "PROCESSING") && (
                 <Button
                   size="sm"
                   variant="outline"
@@ -728,7 +728,9 @@ export default function OrderFulfillment() {
                 kind: "edit",
                 label: "تعديل الطلب",
                 icon: Pencil,
-                hidden: st !== "PENDING" && st !== "CONFIRMED" && st !== "PROCESSING",
+                hidden:
+                  (st !== "PENDING" && st !== "CONFIRMED" && st !== "PROCESSING") ||
+                  o.invoiceId != null,
                 gate: { module: "store", level: "FULL" },
                 disabled: isBusy,
                 disabledReason: "هناك عملية جارية على الطلب",
@@ -751,7 +753,9 @@ export default function OrderFulfillment() {
                 label: "إلغاء الطلب",
                 icon: X,
                 variant: "destructive",
-                hidden: st !== "PENDING" && st !== "CONFIRMED" && st !== "PROCESSING",
+                hidden:
+                  (st !== "PENDING" && st !== "CONFIRMED" && st !== "PROCESSING") ||
+                  o.invoiceId != null,
                 gate: { module: "store", level: "FULL" },
                 disabled: isBusy,
                 disabledReason: "هناك عملية جارية على الطلب",

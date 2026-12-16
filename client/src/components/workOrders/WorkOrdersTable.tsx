@@ -218,7 +218,7 @@ export function WorkOrdersTable({
         const next = WO_NEXT_STATUS[o.status as WorkOrderStatus];
         const actions: RowAction[] = [
           { key: "open", kind: "view", label: "فتح التفاصيل", onSelect: () => onOpen(o.id) },
-          { key: "edit", kind: "edit", label: isManager ? "تعديل" : "طلب تعديل", icon: Pencil, hidden: isFinal || !canRequestControl, onSelect: () => onEdit(o.id), gate: { roles: ["cashier", "manager"], module: "workorders", level: "FULL", operations: ["workOrders.update", "workOrders.requestControl"] } },
+          { key: "edit", kind: "edit", label: isManager ? "تعديل" : "طلب تعديل", icon: Pencil, hidden: isFinal || !canRequestControl || o.invoiceId != null, onSelect: () => onEdit(o.id), gate: { roles: ["cashier", "manager"], module: "workorders", level: "FULL", operations: ["workOrders.update", "workOrders.requestControl"] } },
           { key: "print", kind: "print", label: "طباعة A4", onSelect: () => printWoFromCard(o) },
           { key: "print-thermal", kind: "print", label: "طباعة حرارية (80مم)", onSelect: () => printWoThermalFromCard(o) },
           { key: "print-label", kind: "print", label: "ملصق شحن", onSelect: () => printWoShippingLabel(o) },
@@ -239,7 +239,7 @@ export function WorkOrdersTable({
         ) {
           actions.push({ key: "advance", kind: "approve", label: ADV_LABEL[next], onSelect: () => onAdvance(o, next) });
         }
-        if (canRequestCancel && !isFinal) {
+        if (canRequestCancel && !isFinal && o.invoiceId == null) {
           actions.push({ key: "cancel", kind: "cancel", label: isManager ? "إلغاء الأمر" : "طلب إلغاء الأمر", variant: "destructive", onSelect: () => onCancel(o) });
         }
         return (

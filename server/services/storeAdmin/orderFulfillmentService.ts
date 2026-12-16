@@ -92,6 +92,7 @@ const ALLOWED_TRANSITIONS: Record<OnlineOrderStatus, OnlineOrderStatus[]> = {
 export interface OnlineOrderRow {
   id: number;
   branchId: number;
+  invoiceId: number | null;
   orderNumber: string;
   status: string;
   lifecycle?: OnlineOrderLifecycle | null;
@@ -182,6 +183,7 @@ export async function listOnlineOrders(opts: {
     .select({
       id: onlineOrders.id,
       branchId: onlineOrders.branchId,
+      invoiceId: onlineOrders.invoiceId,
       orderNumber: onlineOrders.orderNumber,
       status: currentOnlineOrderStatus,
       customerName: customers.name,
@@ -224,6 +226,7 @@ export async function listOnlineOrders(opts: {
   return rows.map((r) => ({
     id: Number(r.id),
     branchId: Number(r.branchId),
+    invoiceId: r.invoiceId != null ? Number(r.invoiceId) : null,
     orderNumber: r.orderNumber,
     status: r.status,
     lifecycle: lifecycles.get(Number(r.id)) ?? null,
@@ -709,6 +712,7 @@ export async function getOnlineOrder(id: number, scopedBranchId: number | null):
   return {
     baselineFingerprint: onlineOrderEditFingerprint(storedOrder, storedItems, contact),
     id: Number(order.id),
+    invoiceId: storedOrder.invoiceId != null ? Number(storedOrder.invoiceId) : null,
     orderNumber: order.orderNumber,
     status: order.status,
     lifecycle,

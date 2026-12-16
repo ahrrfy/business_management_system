@@ -157,6 +157,12 @@ export function DeliveryConsignmentsTable({
                         onClick={() => c.shipmentLeaderConsignmentId != null ? onOpenTimeline(c.shipmentLeaderConsignmentId) : onReturn({
                           consignmentId: c.id,
                           label: `الإرسالية ${c.consignmentNumber}`,
+                          workOrderId: (c as { workOrderId?: number | null }).workOrderId ?? null,
+                          isWorkOrder:
+                            (c as { workOrderId?: number | null }).workOrderId != null ||
+                            (c as { sourceType?: string | null }).sourceType === "WORK_ORDER",
+                          isOnlineOrder:
+                            (c as { sourceType?: string | null }).sourceType === "ONLINE_ORDER",
                         })}
                       >
                         <RotateCcw aria-hidden className="inline size-3" /> مُرتجَع

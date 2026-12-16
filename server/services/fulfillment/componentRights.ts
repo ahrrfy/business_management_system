@@ -64,6 +64,7 @@ type RightsRefundView = {
   approvalStatus: string;
   voucherNumber: string | null;
   pendingExternal: boolean;
+  fallbackCredited: boolean;
 };
 
 async function rightsRefundsTx(
@@ -79,6 +80,7 @@ async function rightsRefundsTx(
       approvalStatus: receipts.approvalStatus,
       voucherNumber: receipts.voucherNumber,
       internalNote: receipts.internalNote,
+      providerReference: componentRightsRefunds.providerReference,
     })
     .from(componentRightsRefunds)
     .innerJoin(receipts, eq(receipts.id, componentRightsRefunds.receiptId))
@@ -88,6 +90,8 @@ async function rightsRefundsTx(
     pendingExternal:
       row.status === "PENDING" &&
       row.internalNote?.startsWith("COMPONENT_REFUND_PENDING:") === true,
+    fallbackCredited:
+      row.providerReference?.startsWith("FALLBACK_CREDIT:") === true,
   }));
 }
 
@@ -153,7 +157,8 @@ export async function getComponentRightsSettlement(
           completed:
             legs.every(
               (leg) =>
-                leg.status === "COMPLETED" && leg.approvalStatus === "APPROVED",
+                (leg.status === "COMPLETED" && leg.approvalStatus === "APPROVED") ||
+                leg.fallbackCredited,
             ) &&
             legs
               .reduce((sum, leg) => sum.plus(leg.amount), money(0))
@@ -241,8 +246,9 @@ export async function getComponentRightsSettlement(
             executed: adjustment != null,
             pendingRefundReceiptId:
               adjustment && !adjustment.completed
-                ? (adjustment.refunds.find((leg) => leg.status !== "COMPLETED")
-                    ?.receiptId ?? adjustment.refundReceiptId)
+                ? (adjustment.refunds.find(
+                    (leg) => leg.status !== "COMPLETED" && !leg.fallbackCredited,
+                  )?.receiptId ?? adjustment.refundReceiptId)
                 : null,
             refundVoucherNumber: adjustment?.refundVoucherNumber ?? null,
             refunds: adjustment?.refunds ?? [],

@@ -73,6 +73,7 @@ export function ConsignmentsTab({
     consignmentId: number;
     label: string;
     isWorkOrder?: boolean;
+    isOnlineOrder?: boolean;
     workOrderId?: number | null;
   } | null>(null);
   const resetPage = () => {
@@ -513,7 +514,7 @@ export function ConsignmentsTab({
         target={returnTarget}
         pending={receiveReturn.isPending}
         onClose={() => setReturnTarget(null)}
-        onConfirm={({ consignmentId, refundShiftId, workOrderDisposition }) => {
+        onConfirm={({ consignmentId, refundShiftId, cashBucket, workOrderDisposition, onlineOrderDisposition }) => {
           const row =
             list.find((item) => Number(item.id) === Number(consignmentId)) ??
             selected.get(consignmentId);
@@ -532,7 +533,9 @@ export function ConsignmentsTab({
           receiveReturn.mutate({
             consignmentId,
             refundShiftId,
+            ...(cashBucket ? { cashBucket } : {}),
             ...(workOrderDisposition ? { workOrderDisposition } : {}),
+            ...(onlineOrderDisposition ? { onlineOrderDisposition } : {}),
             clientRequestId: crypto.randomUUID(),
           });
         }}

@@ -213,7 +213,13 @@ export function InvoiceDispatchDialog({
   const creditChoiceRequired = creditRemaining.gt(0);
   const otherGoods = remaining.minus(creditRemaining);
   const courierGoods = otherGoods.plus(collectCreditOnDelivery === true ? creditRemaining : 0);
-  useEffect(() => { setCollectCreditOnDelivery(undefined); }, [open, invoice?.id, invoiceIds.join(",")]);
+  useEffect(() => {
+    setCollectCreditOnDelivery(undefined);
+    setPartialConfirmed(false);
+    setPartialNotice(null);
+    setAbsorbHeldDiff(false);
+    setHeldDiffNotice(null);
+  }, [open, invoice?.id, invoiceIds.join(",")]);
 
   /**
    * ش٥: الخادم يرفض إرسالَ فاتورةٍ لطلبٍ إخوتُه لم يجهزوا. لا نُظهر خانةَ إقرارٍ **مسبقاً**
@@ -221,6 +227,7 @@ export function InvoiceDispatchDialog({
    * صريحاً بجوارها. الحمولة لا تحمل العَلَم إلّا بعد أن يقرأ الموظّف ماذا يترك خلفه.
    */
   const [partialNotice, setPartialNotice] = useState<string | null>(null);
+  const [partialConfirmed, setPartialConfirmed] = useState(false);
   const workflowPrinter = useWorkflowDocumentPrinter(driverBranchId ?? 0);
   const dispatchWinsRef = useRef<{ pack: Window | null; label: Window | null; branchId: number } | null>(null);
 
@@ -228,6 +235,9 @@ export function InvoiceDispatchDialog({
     onSuccess: async (result) => {
       const wins = dispatchWinsRef.current; dispatchWinsRef.current = null;
       setPartialNotice(null);
+      setPartialConfirmed(false);
+      setAbsorbHeldDiff(false);
+      setHeldDiffNotice(null);
       notify.ok(
         invoiceIds.length > 1 ? "تم إسناد الفواتير في شحنة واحدة" : "تم إسناد الفاتورة للتوصيل",
         `الإرسالية ${result.consignmentNumber}`,
@@ -289,6 +299,7 @@ export function InvoiceDispatchDialog({
       return;
     }
     const useAbsorb = forceAbsorbHeldDiff ?? absorbHeldDiff;
+    const usePartial = partialDispatchConfirmed ?? partialConfirmed;
     const payload = {
       invoiceId: invoice.id,
       ...(invoiceIds.length > 1 || candidatesQ.data?.requiredInvoiceIds.length ? { invoiceIds } : {}),
@@ -302,7 +313,7 @@ export function InvoiceDispatchDialog({
       ...(governorate ? { governorate } : {}),
       assignedUserId: assignedUserId ? Number(assignedUserId) : undefined,
       externalTrackingRef: externalTrackingRef.trim() || undefined,
-      ...(partialDispatchConfirmed ? { partialDispatchConfirmed: true } : {}),
+      ...(usePartial ? { partialDispatchConfirmed: true } : {}),
       ...(useAbsorb ? { absorbHeldFeeDifferenceByShop: true } : {}),
     };
     const fingerprint = JSON.stringify(payload);
@@ -391,6 +402,9 @@ export function InvoiceDispatchDialog({
                       disabled={row.id === invoice?.id || candidatesQ.data?.requiredInvoiceIds.includes(row.id) || dispatch.isPending}
                       onCheckedChange={(checked) => {
                         setPartialNotice(null);
+      setPartialConfirmed(false);
+      setAbsorbHeldDiff(false);
+      setHeldDiffNotice(null);
                         setInvoiceIds((ids) => checked === true ? [...ids, row.id] : ids.filter((id) => id !== row.id));
                       }}
                     />
@@ -641,7 +655,10 @@ export function InvoiceDispatchDialog({
               variant="outline"
               className="mt-2"
               disabled={dispatch.isPending}
-              onClick={() => submit(true)}
+              onClick={() => {
+                setPartialConfirmed(true);
+                submit(true);
+              }}
             >
               أقرّ الإرسال الجزئيّ وأرسل الآن
             </Button>

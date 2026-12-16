@@ -23,7 +23,7 @@ import { fmtDateTime } from "@/lib/date";
 import { cn } from "@/lib/utils";
 import { variantDescriptor, variantDisplayName } from "@shared/variantDisplay";
 import { trpc, type RouterInputs } from "@/lib/trpc";
-import { computeWorkOrderRemainingDue, effectiveWoDeposit, effectiveWoTotal, printWoFromCard, printWoThermalFromCard } from "@/components/workOrders/workOrderTypes";
+import { computeWorkOrderRemainingDue, effectiveWoDeposit, effectiveWoTotal, printWoFromCard, printWoThermalFromCard, workOrderCardLabel } from "@/components/workOrders/workOrderTypes";
 import { notify, notifyPrintFailure } from "@/lib/notify";
 import { openWhatsApp, buildWorkOrderStatusMessage } from "@/lib/whatsapp";
 import { Printer, MessageCircle, Truck, CheckCircle2, Clock } from "lucide-react";
@@ -427,9 +427,7 @@ export default function WorkOrderDetail() {
     kanbanState: (data as { kanbanState?: string | null }).kanbanState ?? null,
     blockedReason: (data as { blockedReason?: string | null }).blockedReason ?? null,
   });
-  const displayStatus = data.status === "DELIVERED" && data.consignmentId
-    ? (data.courierDeliveredAt ? "وصل للعميل" : "مُرسل للتوصيل")
-    : workOrderStatusLabel(data.status);
+  const displayStatus = workOrderCardLabel(data);
 
   const fmt = fmtAr;
   // الرصيد المستحق = سعر البيع − العربون المقبوض، عبر decimal.js (لا Number() على المال، §٥) —
@@ -863,7 +861,7 @@ export default function WorkOrderDetail() {
       </Card>
       )}
 
-      {data.status === "READY" && (
+      {data.status === "READY" && !data.hasDelivery && !data.consignmentId && canDeliverWorkOrder && (
         <WorkOrderDeliveryPaymentCard
           salePrice={data.salePrice}
           deposit={data.deposit}

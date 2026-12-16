@@ -312,6 +312,7 @@ export function AftercareSettlementPanel({
             settlement.sourceRights.length > 0 && (
               <AftercareOriginalRights
                 settlementId={settlement.id}
+                branchId={data.case.branchId}
                 onChange={onChange}
               />
             )}
@@ -544,9 +545,11 @@ export function AftercareSettlementPanel({
 
 function AftercareOriginalRights({
   settlementId,
+  branchId,
   onChange,
 }: {
   settlementId: number;
+  branchId?: number;
   onChange: () => Promise<void>;
 }) {
   const me = trpc.auth.me.useQuery();
@@ -566,7 +569,8 @@ function AftercareOriginalRights({
   const canFallbackRefund = useOperationPermission(
     "delivery.fulfillment.aftercare.rightsFallbackRefund",
   ).allowed;
-  const canApproveVoucher = useOperationPermission("vouchers.approve").allowed;
+  const canApproveVoucherPerm = useOperationPermission("vouchers.approve").allowed;
+  const canApproveVoucher = Boolean(me.data?.isOwner) && canApproveVoucherPerm;
   const [rightIndex, setRightIndex] = useState("");
   const [drafts, setDrafts] = useState<
     Record<
@@ -639,9 +643,13 @@ function AftercareOriginalRights({
               <p className="text-sm">
                 سند {refund.voucherNumber ?? refund.receiptId} —{" "}
                 {paymentMethodCompact(refund.method)} — {fmt(refund.amount)} —{" "}
-                {refund.status === "COMPLETED" ? "رد منفذ" : "الرد لم ينفذ بعد"}
+                {refund.fallbackCredited
+                  ? "مُرحَّل لرصيد العميل"
+                  : refund.status === "COMPLETED"
+                    ? "رد منفذ"
+                    : "الرد لم ينفذ بعد"}
               </p>
-              {refund.status === "PENDING" && (
+              {refund.status === "PENDING" && !refund.fallbackCredited && (
                 <>
                   {refund.method !== "CASH" && (
                     <Label>
@@ -717,6 +725,7 @@ function AftercareOriginalRights({
                   {canFallbackRefund && refund.method !== "CASH" && (
                     <AftercareFallbackRefundButton
                       receiptId={refund.receiptId}
+                      branchId={branchId}
                       voucherLabel={refund.voucherNumber ?? `#${refund.receiptId}`}
                       onSuccess={refresh}
                     />

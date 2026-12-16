@@ -56,6 +56,7 @@ export function buildReverseDeliveryControlAttempt(args: {
   reopen: boolean;
   preserveDepositAsLiability?: boolean;
   reopenTargetStatus?: "READY" | "IN_PROGRESS" | "RECEIVED";
+  refundRail?: "DRAWER" | "TREASURY" | null;
   refundShiftId: number | null;
   requestKey: string;
   preflight: EligibleReversePreflight;
@@ -83,7 +84,8 @@ export function buildReverseDeliveryControlAttempt(args: {
         reopen: args.reopen,
         ...(preserveDeposit ? { preserveDepositAsLiability: true } : {}),
         ...(args.reopen && args.reopenTargetStatus ? { reopenTargetStatus: args.reopenTargetStatus } : {}),
-        refundShiftId: args.refundShiftId,
+        ...(args.refundRail ? { refundRail: args.refundRail } : {}),
+        refundShiftId: args.refundRail === "TREASURY" ? null : args.refundShiftId,
         refundSources,
       },
     },
@@ -280,7 +282,11 @@ export default function ReverseDeliveryRequestDialog({
       reopen,
       preserveDepositAsLiability: effectivePreserveDeposit,
       reopenTargetStatus: reopen ? reopenTargetStatus : undefined,
-      refundShiftId: cashRefundRequired ? refundShiftId : null,
+      refundRail:
+        cashRefundRequired && (pickedRail === "DRAWER" || pickedRail === "TREASURY")
+          ? pickedRail
+          : null,
+      refundShiftId: cashRefundRequired && pickedRail !== "TREASURY" ? refundShiftId : null,
       requestKey: newClientRequestId(),
       preflight: eligiblePreflight,
     });
@@ -404,7 +410,13 @@ export default function ReverseDeliveryRequestDialog({
                       setRail(next);
                       setRefundShiftId(next.selection?.refundShiftId ?? null);
                     }}
-                    initialSelection={attempt?.input.payload.refundShiftId != null ? { rail: "DRAWER", refundShiftId: attempt.input.payload.refundShiftId } : null}
+                    initialSelection={
+                      attempt?.input.payload.refundRail === "TREASURY"
+                        ? { rail: "TREASURY" }
+                        : attempt?.input.payload.refundShiftId != null
+                          ? { rail: "DRAWER", refundShiftId: attempt.input.payload.refundShiftId }
+                          : null
+                    }
                     drawerLabel="درج الاسترداد النقدي"
                     drawerHint="يُصرف النقد من درج الاستقبال المختار عند موافقة المدير."
                     submitting={attempt != null || request.isPending}

@@ -33,7 +33,9 @@ import {
   loyaltyAccounts,
   loyaltyLedgerEntries,
   onlineOrders,
+  workOrders,
 } from "../../../drizzle/schema";
+import { recordWorkOrderEvent } from "../workOrderEvents";
 import { reverseOnlineOrderLoyaltyPoints } from "../storeAdmin/loyaltyService";
 import {
   fulfillmentChargePayments,
@@ -600,6 +602,44 @@ export async function undoDeliveryConfirmation(
           remainingNetMerchandiseIqd: "0",
           idempotencyKey: `UNDO_DLV:${consignmentId}:U${undoCycle}`,
           reasonLabel: `عكس نقاط ولاء بعد التراجع عن تأكيد تسليم ${cn.consignmentNumber}`,
+        });
+      }
+    }
+
+    // (6b) إعادة أمر الشغل المرتبط (إن كان DELIVERED) إلى READY حتى لا يعلق منسلخاً عن الإرسالية
+    const linkedWoId =
+      cn.workOrderId != null
+        ? Number(cn.workOrderId)
+        : inv?.sourceType === "WORKORDER" && inv?.sourceId != null
+          ? Number(inv.sourceId)
+          : null;
+    if (linkedWoId != null) {
+      const [linkedWo] = await tx
+        .select({ id: workOrders.id, status: workOrders.status })
+        .from(workOrders)
+        .where(eq(workOrders.id, linkedWoId))
+        .for("update")
+        .limit(1);
+      if (linkedWo && linkedWo.status === "DELIVERED") {
+        await tx
+          .update(workOrders)
+          .set({ status: "READY", deliveredAt: null })
+          .where(eq(workOrders.id, Number(linkedWo.id)));
+        await recordWorkOrderEvent(tx, {
+          workOrderId: Number(linkedWo.id),
+          eventType: "STATUS_REOPENED",
+          fromStatus: "DELIVERED",
+          toStatus: "READY",
+          branchId: Number(cn.branchId),
+          actorUserId: actor.userId,
+          seq: `UNDO_DLV:${consignmentId}:U${undoCycle}`,
+          payload: {
+            source: "DELIVERY_CONFIRMATION_UNDONE",
+            consignmentId,
+            consignmentNumber: cn.consignmentNumber,
+            undoCycle,
+            reason,
+          },
         });
       }
     }
