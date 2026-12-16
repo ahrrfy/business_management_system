@@ -402,7 +402,7 @@ export default function Purchases() {
       const isUsd = d.agreedCurrency === "USD";
       const settlement = getPurchaseSettlement({
         ...d,
-        agreedCurrency: d.agreedCurrency ?? "IQD",
+        agreedCurrency: "IQD",
       });
       const taxShares = costHidden
         ? d.items.map(() => "0")
