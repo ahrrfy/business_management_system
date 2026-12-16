@@ -1333,6 +1333,20 @@ export async function syncConsignmentSourceDeliveredTx(
         })
         .where(eq(workOrders.id, targetWorkOrderId));
       if (prevWo.status !== "DELIVERED") {
+        const [undoRow] = await tx
+          .select({ n: sql<number>`COUNT(*)` })
+          .from(deliveryEvents)
+          .where(
+            and(
+              eq(deliveryEvents.consignmentId, Number(cn.id)),
+              eq(deliveryEvents.eventType, "DELIVERY_CONFIRMATION_UNDONE"),
+            ),
+          );
+        const undoCount = Number(undoRow?.n ?? 0);
+        const baseSeq =
+          cn.invoiceId != null
+            ? `${Number(cn.id)}:${Number(cn.invoiceId)}`
+            : String(Number(cn.id));
         await recordWorkOrderEvent(tx, {
           workOrderId: targetWorkOrderId,
           eventType: "DELIVERED",
@@ -1344,10 +1358,7 @@ export async function syncConsignmentSourceDeliveredTx(
           },
           actorUserId: actor.userId,
           branchId: Number(prevWo.branchId),
-          seq:
-            cn.invoiceId != null
-              ? `${Number(cn.id)}:${Number(cn.invoiceId)}`
-              : Number(cn.id),
+          seq: undoCount > 0 ? `${baseSeq}:U${undoCount}` : baseSeq,
         });
       }
     }
