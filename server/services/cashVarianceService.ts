@@ -393,27 +393,29 @@ function cashVarianceDecisionPolicy(
   actor: Actor,
 ) {
   if (status !== "PROPOSED") {
-    return { canDecide: false, blockedReason: "حُسمت حالة فرق النقد بالفعل." } as const;
+    return { canDecide: false, canApprove: false, canReject: false, blockedReason: "حُسمت حالة فرق النقد بالفعل." } as const;
   }
   if (actor.isOwner) {
-    return { canDecide: true, blockedReason: null } as const;
+    return { canDecide: true, canApprove: true, canReject: true, blockedReason: null } as const;
+  }
+  if (Number(row.proposedByUserId) === actor.userId) {
+    return { canDecide: false, canApprove: false, canReject: false, blockedReason: "لا يمكنك البتّ في تسوية اقترحتها أنت." } as const;
+  }
+  if (Number(row.countedByUserId) === actor.userId) {
+    return { canDecide: false, canApprove: false, canReject: false, blockedReason: "لا يمكنك البتّ في فرق العد الذي نفذته أنت." } as const;
+  }
+  if (row.responsibleUserId != null && Number(row.responsibleUserId) === actor.userId) {
+    return { canDecide: false, canApprove: false, canReject: false, blockedReason: "لا يمكنك البتّ في قضية فرق نقد أنت مسؤول عنها." } as const;
   }
   if (row.settlementMode === "OWNER_APPROVED_LOSS") {
     return {
       canDecide: false,
-      blockedReason: "اعتماد عجز العهدة كخسارة معتمدة محصور بالمالك فقط.",
+      canApprove: false,
+      canReject: true,
+      blockedReason: "اعتماد عجز العهدة كخسارة معتمدة محصور بالمالك فقط (يمكنك رفض المقترح فقط).",
     } as const;
   }
-  if (Number(row.proposedByUserId) === actor.userId) {
-    return { canDecide: false, blockedReason: "لا يمكنك اعتماد تسوية اقترحتها أنت." } as const;
-  }
-  if (Number(row.countedByUserId) === actor.userId) {
-    return { canDecide: false, blockedReason: "لا يمكنك اعتماد فرق العد الذي نفذته أنت." } as const;
-  }
-  if (row.responsibleUserId != null && Number(row.responsibleUserId) === actor.userId) {
-    return { canDecide: false, blockedReason: "لا يمكنك اعتماد قضية فرق نقد أنت مسؤول عنها." } as const;
-  }
-  return { canDecide: true, blockedReason: null } as const;
+  return { canDecide: true, canApprove: true, canReject: true, blockedReason: null } as const;
 }
 
 async function loadIdempotentProposal(

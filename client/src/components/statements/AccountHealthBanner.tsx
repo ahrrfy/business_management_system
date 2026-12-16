@@ -372,7 +372,8 @@ export function AccountHealthBanner({
                 canReconcileBranch &&
                 (canCrossAllBranches ||
                   meQ.data?.branchId == null ||
-                  Number(meQ.data.branchId) === Number(a.metadata?.targetBranchId ?? 0)) && (
+                  (a.metadata?.targetBranchId != null &&
+                    Number(meQ.data.branchId) === Number(a.metadata.targetBranchId))) && (
                 <Button type="button" size="sm" className="h-7 text-xs" disabled={isBusy} onClick={() => void handleCrossBranch(a)}>
                   تنفيذ مقاصة الفروع
                 </Button>

@@ -399,7 +399,7 @@ export const shiftRouter = router({
           ctx,
           ctx.user.branchId != null ? Number(ctx.user.branchId) : undefined,
         );
-      } else if (ctx.user.role === "admin" || ctx.user.role === "manager") {
+      } else if (ctx.user.role === "admin" || ctx.user.role === "manager" || ctx.user.isOwner === true) {
         verifiedManagerId = ctx.user.id;
       } else if (input.managerApprovedByUserId) {
         throw new TRPCError({
@@ -452,6 +452,7 @@ export const shiftRouter = router({
           userId: ctx.user.id,
           branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : -1,
           role: ctx.user.role,
+          isOwner: Boolean(ctx.user.isOwner),
         }),
       );
       // M (تدقيق ٢٣/٦/٢٦): سجلّ إغلاق الوردية كان «countedCash» فقط — بلا expectedCash ولا

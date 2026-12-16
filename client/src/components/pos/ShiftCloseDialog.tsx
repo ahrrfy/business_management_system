@@ -65,6 +65,7 @@ export function ShiftCloseDialog({ C, shift, branchId, onClose, onClosed, me, br
   const [outboxCheckTick, setOutboxCheckTick] = useState(0);
   const [outboxOverrideChecked, setOutboxOverrideChecked] = useState(false);
   const [outboxOverrideReason, setOutboxOverrideReason] = useState("");
+  const [counterSticky, setCounterSticky] = useState(false);
   useEffect(() => {
     let alive = true;
     const load = () => {
@@ -331,6 +332,26 @@ export function ShiftCloseDialog({ C, shift, branchId, onClose, onClosed, me, br
               )}
             </div>
 
+            {(hasVariance || counterSticky) && (
+              <div className="mt-3 rounded-lg border bg-background p-2.5 space-y-2">
+                <CashCounter
+                  value={countedBreakdown}
+                  disabled={closeShift.isPending}
+                  onChange={(counts, totalIQD) => {
+                    setCounterSticky(true);
+                    setCountedBreakdown(counts);
+                    setCounted(totalIQD);
+                    setCountEntered(true);
+                  }}
+                />
+                {requiresBreakdown && !hasValidBreakdown && (
+                  <p className="text-xs font-semibold text-destructive">
+                    تفصيل فئات النقد المعدود مطلوب ويجب أن يطابق المبلغ المعدود عند وجود فرق نقدي.
+                  </p>
+                )}
+              </div>
+            )}
+
             {hasVariance && (
               <div style={{ marginTop: 14, padding: 12, border: `1.5px solid ${C.amber}`, borderRadius: 9, background: C.amberSoft }}>
                 <div style={{ fontSize: 13, fontWeight: 800, color: C.fg, marginBottom: 6 }}>
@@ -345,24 +366,6 @@ export function ShiftCloseDialog({ C, shift, branchId, onClose, onClosed, me, br
                 </div>
 
                 <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                  {requiresBreakdown && (
-                    <div className="rounded-lg border bg-background p-2.5 space-y-2">
-                      <CashCounter
-                        value={countedBreakdown}
-                        disabled={closeShift.isPending}
-                        onChange={(counts, totalIQD) => {
-                          setCountedBreakdown(counts);
-                          setCounted(totalIQD);
-                          setCountEntered(true);
-                        }}
-                      />
-                      {!hasValidBreakdown && (
-                        <p className="text-xs font-semibold text-destructive">
-                          تفصيل فئات النقد المعدود مطلوب ويجب أن يطابق المبلغ المعدود عند وجود فرق نقدي.
-                        </p>
-                      )}
-                    </div>
-                  )}
                   {!canSelfApproveVariance && (
                     <div>
                       <label style={{ display: "block", fontSize: 12, fontWeight: 700, marginBottom: 4, color: C.fg }}>

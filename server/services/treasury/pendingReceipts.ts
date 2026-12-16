@@ -240,8 +240,10 @@ export async function listMyPendingTreasuryReceipts(
   const latestCounterByRec = new Map<number, number>();
   for (const c of countRows) {
     const rid = Number(c.treasuryReceiptId);
-    if (!latestCounterByRec.has(rid)) latestCounterByRec.set(rid, Number(c.countedByUserId));
-    if (c.status === "VARIANCE_OPEN") varianceSet.add(rid);
+    if (!latestCounterByRec.has(rid)) {
+      latestCounterByRec.set(rid, Number(c.countedByUserId));
+      if (c.status === "VARIANCE_OPEN") varianceSet.add(rid);
+    }
   }
   return baseRows.map((r) => ({
     ...r,
@@ -386,8 +388,10 @@ export async function listPendingTreasuryQueue(actor: Actor): Promise<PendingTre
   const latestCounterByRec = new Map<number, number>();
   for (const c of countRows) {
     const rid = Number(c.treasuryReceiptId);
-    if (!latestCounterByRec.has(rid)) latestCounterByRec.set(rid, Number(c.countedByUserId));
-    if (c.status === "VARIANCE_OPEN") varianceSet.add(rid);
+    if (!latestCounterByRec.has(rid)) {
+      latestCounterByRec.set(rid, Number(c.countedByUserId));
+      if (c.status === "VARIANCE_OPEN") varianceSet.add(rid);
+    }
   }
   return baseRows.map((r) => ({
     ...r,
