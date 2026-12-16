@@ -518,7 +518,16 @@ export default function CustomerStatement() {
             canAutoSettle={can("customers.autoSettle")}
             isAutoSettling={autoSettleM.isPending}
             onAutoSettle={() => autoSettleM.mutate({ customerId })}
-            onApplyCreditToInvoice={(invoiceId) => applyCreditM.mutate({ invoiceId, useCustomerCredit: true })}
+            onApplyCreditToInvoice={
+              can("sales.pay")
+                ? (invoiceId) =>
+                    applyCreditM.mutate({
+                      invoiceId,
+                      useCustomerCredit: true,
+                      clientRequestId: crypto.randomUUID(),
+                    })
+                : undefined
+            }
             isApplyingInvoiceCredit={applyCreditM.isPending}
             onDrilldown={(target) => setDrilldownTarget(target)}
             onOpenVoucher={(receiptId) => setDrawerVoucherId(receiptId)}

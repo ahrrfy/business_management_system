@@ -16,7 +16,8 @@ import { MoneyInput } from "@/components/form/MoneyInput";
 import { ShiftCashReconciliation } from "@/components/financial";
 import { fmtDateTime } from "@/lib/date";
 import { D, fmt as fmtMoney } from "@/lib/money";
-import { Check } from "lucide-react";
+import { Check, ShieldCheck } from "lucide-react";
+import { ManagerApprovalDialog, type ManagerApprovalInput } from "@/components/reception/ManagerApprovalDialog";
 import type { Decimal } from "decimal.js";
 import {
   SHIFT_VARIANCE_CODES,
@@ -35,7 +36,10 @@ const fmtDT = (d: string | number | Date | null | undefined) => fmtDateTime(d);
 
 export interface ShiftCloseDialogProps {
   closingShiftId: number | null;
+  closingRowUserId?: number | null;
   closingRowUserName?: string | null;
+  currentUserId?: number | null;
+  currentUserRole?: string | null;
   isLoading: boolean;
   isReportError?: boolean;
   onRetryReport?: () => void;
@@ -72,6 +76,7 @@ export interface ShiftCloseDialogProps {
     countedBreakdown?: Record<string, number>;
     varianceReasonCode?: ShiftVarianceCode;
     varianceReason?: string;
+    managerApproval?: ManagerApprovalInput;
     outboxReadErrorOverride?: {
       reason: string;
       errorMessage?: string;
@@ -82,7 +87,10 @@ export interface ShiftCloseDialogProps {
 
 export function ShiftCloseDialog({
   closingShiftId,
+  closingRowUserId,
   closingRowUserName,
+  currentUserId,
+  currentUserRole,
   isLoading,
   isReportError = false,
   onRetryReport,
@@ -119,6 +127,16 @@ export function ShiftCloseDialog({
   const [outboxCheckTick, setOutboxCheckTick] = useState(0);
   const [outboxOverrideChecked, setOutboxOverrideChecked] = useState(false);
   const [outboxOverrideReason, setOutboxOverrideReason] = useState("");
+  const [managerApproval, setManagerApproval] = useState<ManagerApprovalInput | null>(null);
+  const [showManagerApproval, setShowManagerApproval] = useState(false);
+
+  const isElevatedRole = isOwner || currentUserRole === "admin" || currentUserRole === "manager";
+  const isOwnShift =
+    closingRowUserId != null &&
+    currentUserId != null &&
+    Number(closingRowUserId) === Number(currentUserId);
+  const canSelfApproveVariance =
+    isOwner || currentUserRole === "admin" || (currentUserRole === "manager" && !isOwnShift);
 
   const countedDec = D(closeCounted || "0");
   const breakdownEntries = Object.entries(countedBreakdown).filter(([, qty]) => qty > 0);
@@ -132,10 +150,10 @@ export function ShiftCloseDialog({
   const outboxUnreadable = isShiftOutboxUnreadable(outboxSummary);
   const outboxBypassReady = canBypassUnreadableOutbox({
     summary: outboxSummary,
-    isElevatedRole: true,
+    isElevatedRole,
     overrideChecked: outboxOverrideChecked,
     overrideReason: outboxOverrideReason,
-    managerApproval: null,
+    managerApproval,
   });
 
   useEffect(() => {
@@ -144,6 +162,8 @@ export function ShiftCloseDialog({
     setCountedBreakdown({});
     setOutboxOverrideChecked(false);
     setOutboxOverrideReason("");
+    setManagerApproval(null);
+    setShowManagerApproval(false);
     if (closingShiftId == null) {
       setOutboxSummary({ status: "ok", queued: 0, queuedTotal: 0, unreadableCount: 0 });
       return;
@@ -195,12 +215,14 @@ export function ShiftCloseDialog({
             )}
             <OutboxReadErrorOverridePanel
               summary={outboxSummary}
-              isElevatedRole={true}
+              isElevatedRole={isElevatedRole}
               overrideChecked={outboxOverrideChecked}
               onOverrideCheckedChange={setOutboxOverrideChecked}
               overrideReason={outboxOverrideReason}
               onOverrideReasonChange={setOutboxOverrideReason}
-              managerApproval={null}
+              managerApproval={managerApproval}
+              onRequestManagerApproval={() => setShowManagerApproval(true)}
+              onClearManagerApproval={() => setManagerApproval(null)}
               onRetry={() => setOutboxCheckTick((n) => n + 1)}
             />
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -332,9 +354,33 @@ export function ShiftCloseDialog({
                     يوجد فرق نقدي ({closeDiff != null && closeDiff.gt(0) ? "زيادة" : "عجز"} بقيمة {closeDiff != null ? fmtMoney(closeDiff.abs().toNumber()) : 0} د.ع).
                   </p>
                   <p className="text-[11px] text-muted-foreground mt-0.5">
-                    يرجى تحديد سبب الفرق وكتابة التبرير لاعتماده وإغلاق الوردية وتصفير نقد الدرج.
+                    {canSelfApproveVariance
+                      ? "يرجى تحديد سبب الفرق وكتابة التبرير لاعتماده وإغلاق الوردية وتصفير نقد الدرج."
+                      : isOwnShift && currentUserRole === "manager"
+                        ? "فصل مهام: لا يجوز اعتماد فرق ورديتك الشخصية ذاتياً — اطلب مصادقة مدير آخر أو مسؤول النظام مع بيان سبب الفرق."
+                        : "إغلاق الوردية بفرق نقدي يتطلب مصادقة مدير مع توثيق سبب الفرق وبيانه."}
                   </p>
                 </div>
+                {!canSelfApproveVariance && (
+                  <div>
+                    <label className="block text-[11px] font-bold mb-1">اعتماد المدير للفرق:</label>
+                    {managerApproval ? (
+                      <div className="flex items-center justify-between rounded-md border bg-background px-3 py-2 text-xs">
+                        <span className="inline-flex items-center gap-1.5 font-bold text-[var(--sem-pos)]">
+                          <ShieldCheck aria-hidden className="size-4 shrink-0" />
+                          تم التحقق من اعتماد المدير
+                        </span>
+                        <Button type="button" variant="ghost" size="sm" className="h-6 text-xs" onClick={() => setManagerApproval(null)}>
+                          إلغاء
+                        </Button>
+                      </div>
+                    ) : (
+                      <Button type="button" variant="outline" size="sm" className="w-full text-xs font-bold" onClick={() => setShowManagerApproval(true)}>
+                        طلب مصادقة مدير آخر / مسؤول النظام
+                      </Button>
+                    )}
+                  </div>
+                )}
                 <div>
                   <label className="block text-[11px] font-bold mb-1">سبب الفرق:</label>
                   <AppSelect
@@ -372,13 +418,16 @@ export function ShiftCloseDialog({
               isPending ||
               isReportError ||
               closeExpected == null ||
+              outboxSummary.queued > 0 ||
               (outboxUnreadable && !outboxBypassReady) ||
               (isLegacyNegative
                 ? !isOwner ||
                   legacyEvidenceNote.trim().length < 20 ||
                   !legacyConfirmedZero ||
                   !legacyClientRequestId
-                : !closeCounted || !hasValidBreakdown || (closeHasVariance && (!varianceReasonCode || !varianceReason.trim())))
+                : !closeCounted ||
+                  !hasValidBreakdown ||
+                  (closeHasVariance && (!varianceReasonCode || !varianceReason.trim() || (!canSelfApproveVariance && !managerApproval))))
             }
             onClick={() => {
               if (closingShiftId == null || closeExpected == null) return;
@@ -388,6 +437,9 @@ export function ShiftCloseDialog({
                       breakdownEntries.map(([denom, qty]) => [String(denom), qty]),
                     )
                   : undefined;
+              const needsApproval =
+                ((closeHasVariance && !canSelfApproveVariance) || (outboxUnreadable && !isElevatedRole)) &&
+                Boolean(managerApproval);
               onSubmit({
                 isLegacyNegative,
                 closingShiftId,
@@ -399,6 +451,7 @@ export function ShiftCloseDialog({
                 countedBreakdown: normalizedBreakdown,
                 varianceReasonCode: closeHasVariance && varianceReasonCode ? (varianceReasonCode as ShiftVarianceCode) : undefined,
                 varianceReason: closeHasVariance && varianceReason.trim() ? varianceReason.trim() : undefined,
+                managerApproval: needsApproval ? managerApproval ?? undefined : undefined,
                 outboxReadErrorOverride: buildOutboxOverridePayload({
                   summary: outboxSummary,
                   overrideChecked: outboxOverrideChecked,
@@ -409,14 +462,28 @@ export function ShiftCloseDialog({
           >
             {isPending
               ? "جارٍ التنفيذ…"
-              : isLegacyNegative
-                ? "تمويل من الخزنة وتصفير وإغلاق"
-                : closeHasVariance
-                  ? "إغلاق بالفرق المعتمد"
-                  : "إغلاق"}
+              : outboxSummary.queued > 0
+                ? "أكمل مزامنة الأوفلاين أولاً"
+                : isLegacyNegative
+                  ? "تمويل من الخزنة وتصفير وإغلاق"
+                  : closeHasVariance
+                    ? "إغلاق بالفرق المعتمد"
+                    : "إغلاق"}
           </Button>
         </DialogFooter>
       </DialogContent>
+      {showManagerApproval && (
+        <ManagerApprovalDialog
+          zIndexClass="z-[120]"
+          title="اعتماد مدير — إغلاق وردية بفرق نقدي"
+          description="أدخل بيانات مدير آخر أو مسؤول النظام لاعتماد إغلاق الوردية."
+          onCancel={() => setShowManagerApproval(false)}
+          onApprove={(approval) => {
+            setManagerApproval(approval);
+            setShowManagerApproval(false);
+          }}
+        />
+      )}
     </Dialog>
   );
 }

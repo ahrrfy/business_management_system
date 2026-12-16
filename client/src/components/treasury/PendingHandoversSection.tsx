@@ -112,6 +112,14 @@ export function PendingHandoversSection({
                       <span className="font-semibold tabular-nums" dir="ltr">
                         {row.referenceNumber}
                       </span>
+                      <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground" dir="ltr">
+                        #{row.id}
+                      </span>
+                      {Boolean((row as { hasVarianceCount?: boolean }).hasVarianceCount) && (
+                        <span className="rounded bg-[var(--sem-warn)]/15 px-1.5 py-0.5 text-xs font-bold text-[var(--sem-warn)]">
+                          فرق عدّ مفتوح (معرّف المصدر: {row.id})
+                        </span>
+                      )}
                       {row.ageDays >= 2 && (
                         <span className="rounded bg-[var(--sem-warn)]/15 px-1.5 py-0.5 text-xs text-[var(--sem-warn)]">
                           معلَّقة منذ {row.ageDays} يوماً
@@ -155,7 +163,8 @@ export function PendingHandoversSection({
                       .filter(
                         (u) =>
                           Number(u.id) !== row.assignedToId &&
-                          Number(u.branchId) === row.branchId,
+                          (Boolean((u as { isPrivileged?: boolean }).isPrivileged) ||
+                            Number(u.branchId) === row.branchId),
                       )
                       .map((u) => (
                         <option key={u.id} value={String(u.id)}>

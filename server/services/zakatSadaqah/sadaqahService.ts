@@ -1903,6 +1903,7 @@ export async function listCharityDisbursements(input?: {
       cashBucket: charityDisbursements.cashBucket,
       referenceNumber: charityDisbursements.referenceNumber,
       receiptId: charityDisbursements.receiptId,
+      receiptStatus: receipts.status,
       voucherNumber: receipts.voucherNumber,
       notes: charityDisbursements.notes,
       executedByName: users.name,
@@ -2211,8 +2212,10 @@ export async function getZakatSadaqahOverview(input?: {
       zakatYtd: sql<string>`CAST(COALESCE(SUM(CASE WHEN ${charityDisbursements.kind} = 'ZAKAT_ASSESSMENT' THEN ${charityDisbursements.amount} ELSE 0 END), 0) AS CHAR)`,
     })
     .from(charityDisbursements)
+    .innerJoin(receipts, eq(receipts.id, charityDisbursements.receiptId))
     .where(
       and(
+        ne(receipts.status, "REVERSED"),
         gte(
           charityDisbursements.executedAt,
           new Date(`${yearPrefix}01T00:00:00Z`),

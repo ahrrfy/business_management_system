@@ -443,33 +443,65 @@ export default function CashVarianceResolutionPanel() {
                 </dl>
                 {selected.status === "PROPOSED" && (
                   <div className="space-y-2 border-t pt-3">
-                    {selected.decisionPolicy.canDecide && (canApprove || canReject) ? (
-                      <>
-                        <Textarea value={decisionNote} onChange={(event) => setDecisionNote(event.target.value)} rows={2} placeholder="ملاحظة المراجع؛ إلزامية عند الرفض" />
-                        <div className="flex gap-2">
-                          <Button disabled={!canApprove || deciding} onClick={async () => {
-                            const accepted = await confirm({
-                              variant: "danger",
-                              title: `اعتماد فرق النقد #${selectedCaseId}`,
-                              description: `سيُثبّت الفعلي ${formatIqd(selected.actualAmount)} مقابل المتوقع ${formatIqd(selected.expectedAmount)}، ويُرحّل فرقاً قدره ${formatIqd(selected.variance)}. ${selectedImpact}. متابعة؟`,
-                              confirmText: "اعتماد وترحيل القيد",
-                            });
-                            if (!accepted) return;
-                            approveM.mutate({ caseId: selectedCaseId, expectedVersion: selected.version, clientRequestId: newClientRequestId(), note: decisionNote || null });
-                          }}>اعتماد وترحيل</Button>
-                          <Button variant="destructive" disabled={!canReject || deciding || decisionNote.trim().length < 10} onClick={() => rejectM.mutate({ caseId: selectedCaseId, expectedVersion: selected.version, clientRequestId: newClientRequestId(), reason: decisionNote })}>رفض الاقتراح</Button>
-                        </div>
-                      </>
-                    ) : (
-                      <p className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm font-bold text-destructive">
-                        {selected.decisionPolicy.blockedReason}
-                      </p>
-                    )}
+                    {(() => {
+                      const dp = selected.decisionPolicy as {
+                        canDecide: boolean;
+                        canApprove?: boolean;
+                        canReject?: boolean;
+                      };
+                      const policyApprove =
+                        dp.canApprove !== undefined ? dp.canApprove : selected.decisionPolicy.canDecide;
+                      const policyReject =
+                        dp.canReject !== undefined ? dp.canReject : selected.decisionPolicy.canDecide;
+                      const allowApproveAction = policyApprove && canApprove;
+                      const allowRejectAction = policyReject && canReject;
+                      return allowApproveAction || allowRejectAction ? (
+                        <>
+                          {selected.decisionPolicy.blockedReason && (
+                            <p className="rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] p-2.5 text-xs font-semibold text-[var(--sem-warn)]">
+                              {selected.decisionPolicy.blockedReason}
+                            </p>
+                          )}
+                          <Textarea value={decisionNote} onChange={(event) => setDecisionNote(event.target.value)} rows={2} placeholder="ملاحظة المراجع؛ إلزامية عند الرفض" />
+                          <div className="flex gap-2">
+                            {allowApproveAction && (
+                              <Button disabled={deciding} onClick={async () => {
+                                const accepted = await confirm({
+                                  variant: "danger",
+                                  title: `اعتماد فرق النقد #${selectedCaseId}`,
+                                  description: `سيُثبّت الفعلي ${formatIqd(selected.actualAmount)} مقابل المتوقع ${formatIqd(selected.expectedAmount)}، ويُرحّل فرقاً قدره ${formatIqd(selected.variance)}. ${selectedImpact}. متابعة؟`,
+                                  confirmText: "اعتماد وترحيل القيد",
+                                });
+                                if (!accepted) return;
+                                approveM.mutate({ caseId: selectedCaseId, expectedVersion: selected.version, clientRequestId: newClientRequestId(), note: decisionNote || null });
+                              }}>اعتماد وترحيل</Button>
+                            )}
+                            {allowRejectAction && (
+                              <Button variant="destructive" disabled={deciding || decisionNote.trim().length < 10} onClick={() => rejectM.mutate({ caseId: selectedCaseId, expectedVersion: selected.version, clientRequestId: newClientRequestId(), reason: decisionNote })}>رفض الاقتراح</Button>
+                            )}
+                          </div>
+                        </>
+                      ) : (
+                        <p className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm font-bold text-destructive">
+                          {selected.decisionPolicy.blockedReason}
+                        </p>
+                      );
+                    })()}
                     <p className="text-xs text-muted-foreground">قرار فصل المهام صادر من الخادم ويُعاد التحقق منه داخل المعاملة عند الاعتماد.</p>
                   </div>
                 )}
                 {selected.status === "APPROVED" && Boolean(meQ.data?.isOwner) && D(selected.variance).gt(0) ? (
-                  <CashVarianceSurplusSettleSection caseId={selectedCaseId} varianceAmount={String(selected.variance)} onSettled={refresh} />
+                  D((selected as { remainingSurplus?: string }).remainingSurplus ?? selected.variance).gt(0) ? (
+                    <CashVarianceSurplusSettleSection
+                      caseId={selectedCaseId}
+                      varianceAmount={String((selected as { remainingSurplus?: string }).remainingSurplus ?? selected.variance)}
+                      onSettled={refresh}
+                    />
+                  ) : (
+                    <div className="rounded-md border border-[var(--sem-pos)]/40 bg-[var(--sem-pos)]/10 px-3 py-2 text-xs font-bold text-[var(--sem-pos)]">
+                      تمت تسوية كامل فائض هذه القضية ({formatIqd(selected.variance)}).
+                    </div>
+                  )
                 ) : null}
               </>
             ) : null}

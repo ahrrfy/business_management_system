@@ -7,7 +7,7 @@
  * 3. حوكمة الفترات المالية المقفلة وتكامل دفاتر الأستاذ العام والمساعد.
  * 4. واجهة رشيقة وسريعة تدعم الاختصارات وإدخال أسطر متعددة بسلاسة.
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation } from "wouter";
 import {
   AlertCircle,
@@ -69,6 +69,15 @@ export default function JournalEntryNew() {
     emptyLine(),
     emptyLine(),
   ]);
+
+  const meQ = trpc.auth.me.useQuery();
+  const canCrossAllBranches = meQ.data?.role === "admin" || meQ.data?.isOwner === true;
+  const userBranchStr = meQ.data?.branchId != null ? String(meQ.data.branchId) : "";
+  useEffect(() => {
+    if (!canCrossAllBranches && userBranchStr && branchId !== userBranchStr) {
+      setBranchId(userBranchStr);
+    }
+  }, [canCrossAllBranches, userBranchStr, branchId]);
 
   const accountsQ = trpc.accounts.list.useQuery();
   const branchesQ = trpc.branches.list.useQuery();
@@ -155,10 +164,21 @@ export default function JournalEntryNew() {
     setLines((prev) => prev.filter((_, i) => i !== idx));
   };
 
+  const requiresBranchForArAp = lines.some((l) => {
+    const acc = accountsMap.get(Number(l.accountId));
+    return (
+      acc?.systemRole === "AR" ||
+      acc?.systemRole === "ACCOUNTS_RECEIVABLE" ||
+      acc?.systemRole === "AP" ||
+      acc?.systemRole === "ACCOUNTS_PAYABLE"
+    );
+  });
+
   const canSubmit =
     totals.isBalanced &&
     notes.trim().length >= 5 &&
     lines.length >= 2 &&
+    (!requiresBranchForArAp || Boolean(branchId)) &&
     lines.every((l) => {
       const accId = Number(l.accountId);
       const acc = accountsMap.get(accId);
@@ -213,6 +233,11 @@ export default function JournalEntryNew() {
         notify.err(`السطر ${i + 1}: حساب ذمم الموردين "${acc.name}" يتطلب تحديد المورد لإحكام المطابقة`);
         return;
       }
+    }
+
+    if (requiresBranchForArAp && !branchId) {
+      notify.err("مطلوب تحديد الفرع للقيد اليدوي الذي يتضمن حساب ذمم عملاء أو موردين");
+      return;
     }
 
     // تجهيز الأسطر للإرسال
@@ -297,19 +322,32 @@ export default function JournalEntryNew() {
           <div className="md:col-span-3 space-y-1">
             <label className="text-xs font-medium flex items-center gap-1">
               <Building2 className="size-3.5 text-muted-foreground" />
-              الفرع (اختياري)
+              {requiresBranchForArAp ? (
+                <>
+                  الفرع <span className="text-destructive">*</span>
+                </>
+              ) : (
+                "الفرع (اختياري)"
+              )}
             </label>
             <AppSelect
               value={branchId}
+              disabled={!canCrossAllBranches && Boolean(userBranchStr)}
               onValueChange={setBranchId}
               className="h-8 w-full text-right text-xs"
             >
-              <option value="">جميع الفروع / المركز الرئيسي</option>
-              {branches.map((b) => (
-                <option key={b.id} value={String(b.id)}>
-                  {b.name} ({b.code})
+              {canCrossAllBranches && (
+                <option value="">
+                  {requiresBranchForArAp ? "— اختر الفرع (إلزامي للذمم) —" : "جميع الفروع / المركز الرئيسي"}
                 </option>
-              ))}
+              )}
+              {branches
+                .filter((b) => canCrossAllBranches || !userBranchStr || String(b.id) === userBranchStr)
+                .map((b) => (
+                  <option key={b.id} value={String(b.id)}>
+                    {b.name} ({b.code})
+                  </option>
+                ))}
             </AppSelect>
           </div>
 

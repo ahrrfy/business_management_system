@@ -21,6 +21,7 @@ import {
 } from "@/components/shifts/ShiftFundingDecisionDialogs";
 import { CardTerminalReconciliationBanner } from "@/components/treasury/CardTerminalReconciliationBanner";
 import { ShiftInvoicesDialog } from "@/components/shifts/ShiftInvoicesDialog";
+import { ShiftSurplusSettleDialog } from "@/components/shifts/ShiftSurplusSettleDialog";
 import {
   adaptShiftCashReconciliation,
   FinancialCellProvenanceHover,
@@ -147,6 +148,7 @@ export default function Shifts() {
   const [printing, setPrinting] = useState<number | null>(null);
   const [copying, setCopying] = useState<number | null>(null);
   const [closingShiftId, setClosingShiftId] = useState<number | null>(null);
+  const [surplusShiftTarget, setSurplusShiftTarget] = useState<{ id: number; variance: string } | null>(null);
   const [closeCounted, setCloseCounted] = useState("");
   const [legacyEvidenceNote, setLegacyEvidenceNote] = useState("");
   const [legacySourceReceiptId, setLegacySourceReceiptId] = useState("");
@@ -1071,6 +1073,19 @@ export default function Shifts() {
                           gate: { module: "treasury", level: "FULL" },
                         },
                         {
+                          key: "settle-surplus",
+                          kind: "approve",
+                          label: "تسوية فائض",
+                          icon: CircleDollarSign,
+                          hidden: r.status !== "CLOSED" || !isOwner || !D(r.variance ?? "0").gt(0),
+                          onSelect: () =>
+                            setSurplusShiftTarget({
+                              id: Number(r.id),
+                              variance: String(r.variance ?? "0"),
+                            }),
+                          gate: { module: "treasury", level: "FULL" },
+                        },
+                        {
                           key: "close",
                           kind: "reverse",
                           label: "إغلاق",
@@ -1180,7 +1195,10 @@ export default function Shifts() {
 
       <ShiftCloseDialog
         closingShiftId={closingShiftId}
+        closingRowUserId={closingRow?.userId ?? null}
         closingRowUserName={closingRow?.userName}
+        currentUserId={me.data?.id ?? null}
+        currentUserRole={me.data?.role ?? null}
         isLoading={closeReportQ.isLoading}
         isReportError={closeReportQ.isError}
         onRetryReport={() => void closeReportQ.refetch()}
@@ -1205,14 +1223,14 @@ export default function Shifts() {
         onClose={() => {
           setClosingShiftId(null); setCloseCounted(""); setLegacyEvidenceNote(""); setLegacySourceReceiptId(""); setLegacyConfirmedZero(false); setLegacyClientRequestId("");
         }}
-        onSubmit={({ isLegacyNegative: isNeg, closingShiftId: sId, closeExpected, legacySourceReceiptId: srcId, legacyEvidenceNote: note, legacyClientRequestId: reqId, closeCounted: counted, countedBreakdown, varianceReasonCode, varianceReason, outboxReadErrorOverride }) => {
+        onSubmit={({ isLegacyNegative: isNeg, closingShiftId: sId, closeExpected, legacySourceReceiptId: srcId, legacyEvidenceNote: note, legacyClientRequestId: reqId, closeCounted: counted, countedBreakdown, varianceReasonCode, varianceReason, managerApproval, outboxReadErrorOverride }) => {
           closingSnapRef.current = { shiftId: sId, row: closingRow, report: closeReportQ.data, counted: isNeg ? "0" : counted };
           reservePrintWindow();
           if (isNeg) {
             closeShiftM.mutate({ shiftId: sId, countedCash: "0", legacyNegativeRemediation: { expectedCash: closeExpected.toFixed(2), sourceTreasuryReceiptId: srcId ? Number(srcId) : undefined, evidenceNote: note.trim(), confirmDrawerCountedZero: true, clientRequestId: reqId } });
             return;
           }
-          closeShiftM.mutate({ shiftId: sId, countedCash: counted, countedBreakdown, varianceReasonCode, varianceReason, outboxReadErrorOverride });
+          closeShiftM.mutate({ shiftId: sId, countedCash: counted, countedBreakdown, varianceReasonCode, varianceReason, managerApproval, outboxReadErrorOverride });
         }}
       />
 
@@ -1225,6 +1243,15 @@ export default function Shifts() {
         invoices={invoicesShiftQ.data ?? []}
         onRetry={() => void invoicesShiftQ.refetch()}
         onClose={() => setInvoicesShiftId(null)}
+      />
+
+      <ShiftSurplusSettleDialog
+        target={surplusShiftTarget}
+        onClose={() => setSurplusShiftTarget(null)}
+        onSettled={async () => {
+          setSurplusShiftTarget(null);
+          await utils.shifts.list.invalidate();
+        }}
       />
     </div>
   );

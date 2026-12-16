@@ -387,27 +387,35 @@ export async function registerCashVarianceEvidence(
 function cashVarianceDecisionPolicy(
   row: Pick<
     typeof cashVarianceCases.$inferSelect,
-    "proposedByUserId" | "countedByUserId" | "responsibleUserId"
+    "proposedByUserId" | "countedByUserId" | "responsibleUserId" | "settlementMode"
   >,
   status: CashVarianceEventType,
   actor: Actor,
 ) {
   if (status !== "PROPOSED") {
-    return { canDecide: false, blockedReason: "حُسمت حالة فرق النقد بالفعل." } as const;
+    return { canDecide: false, canApprove: false, canReject: false, blockedReason: "حُسمت حالة فرق النقد بالفعل." } as const;
   }
   if (actor.isOwner) {
-    return { canDecide: true, blockedReason: null } as const;
+    return { canDecide: true, canApprove: true, canReject: true, blockedReason: null } as const;
   }
   if (Number(row.proposedByUserId) === actor.userId) {
-    return { canDecide: false, blockedReason: "لا يمكنك اعتماد تسوية اقترحتها أنت." } as const;
+    return { canDecide: false, canApprove: false, canReject: false, blockedReason: "لا يمكنك اعتماد تسوية اقترحتها أنت." } as const;
   }
   if (Number(row.countedByUserId) === actor.userId) {
-    return { canDecide: false, blockedReason: "لا يمكنك اعتماد فرق العد الذي نفذته أنت." } as const;
+    return { canDecide: false, canApprove: false, canReject: false, blockedReason: "لا يمكنك اعتماد فرق العد الذي نفذته أنت." } as const;
   }
   if (row.responsibleUserId != null && Number(row.responsibleUserId) === actor.userId) {
-    return { canDecide: false, blockedReason: "لا يمكنك اعتماد قضية فرق نقد أنت مسؤول عنها." } as const;
+    return { canDecide: false, canApprove: false, canReject: false, blockedReason: "لا يمكنك اعتماد قضية فرق نقد أنت مسؤول عنها." } as const;
   }
-  return { canDecide: true, blockedReason: null } as const;
+  if (row.settlementMode === "OWNER_APPROVED_LOSS") {
+    return {
+      canDecide: false,
+      canApprove: false,
+      canReject: true,
+      blockedReason: "اعتماد عجز العهدة كخسارة معتمدة محصور بالمالك فقط (يمكنك رفض المقترح فقط).",
+    } as const;
+  }
+  return { canDecide: true, canApprove: true, canReject: true, blockedReason: null } as const;
 }
 
 async function loadIdempotentProposal(
@@ -1626,12 +1634,33 @@ export async function getCashVarianceCase(
     const rawBuf = options?.includeEvidenceContent && evMeta && "content" in evMeta && evMeta.content != null
       ? Buffer.from(evMeta.content as Buffer)
       : null;
+    const origSurplus = money(row.variance ?? 0).gt(0) ? money(row.variance) : money(0);
+    let settledSurplus = money(0);
+    if (origSurplus.gt(0) && latest.eventType === "APPROVED") {
+      const priorSettles = await tx
+        .select({ amount: accountingEntries.amount })
+        .from(accountingEntries)
+        .where(
+          like(
+            accountingEntries.dedupeKey,
+            `VARIANCE_SURPLUS_SETTLE:CASE:${caseId}:%`,
+          ),
+        );
+      for (const s of priorSettles) {
+        settledSurplus = settledSurplus.plus(money(s.amount ?? 0));
+      }
+    }
+    const remainingSurplus = origSurplus.minus(settledSurplus).gt(0)
+      ? origSurplus.minus(settledSurplus).toDecimalPlaces(2)
+      : money(0);
     return {
       ...row,
       status: latest.eventType,
       version: Number(latest.version),
       latestEvent: latest,
       events,
+      settledSurplus: toDbMoney(settledSurplus.toDecimalPlaces(2)),
+      remainingSurplus: toDbMoney(remainingSurplus),
       evidenceDocument: evMeta
         ? {
             id: Number(evMeta.id),

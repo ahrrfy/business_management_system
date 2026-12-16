@@ -41,7 +41,16 @@ export function CashDropDialog({
   const dropWinRef = useRef<Window | null>(null);
   const utils = trpc.useUtils();
 
+  const meQ = trpc.auth.me.useQuery();
   const recipientsQ = trpc.shifts.handoverRecipients.useQuery();
+  const eligibleRecipients = (recipientsQ.data ?? []).filter((r) => {
+    if (meQ.data?.id != null && Number(r.id) === Number(meQ.data.id)) return false;
+    if ((r as { isPrivileged?: boolean }).isPrivileged) return true;
+    if (meQ.data?.branchId != null && r.branchId != null && Number(r.branchId) !== Number(meQ.data.branchId)) {
+      return false;
+    }
+    return true;
+  });
 
   useEffect(() => {
     amountRef.current?.focus();
@@ -147,7 +156,7 @@ export function CashDropDialog({
               style={{ ...fieldBase, height: 40, fontSize: 14 }}
             >
               <option value="">{recipientsQ.isLoading ? "جارٍ التحميل…" : "— اختر المستلِم —"}</option>
-              {(recipientsQ.data ?? []).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+              {eligibleRecipients.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
             </select>
           </div>
 

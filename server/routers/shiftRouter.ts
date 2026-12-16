@@ -399,7 +399,7 @@ export const shiftRouter = router({
           ctx,
           ctx.user.branchId != null ? Number(ctx.user.branchId) : undefined,
         );
-      } else if (ctx.user.role === "admin" || ctx.user.role === "manager") {
+      } else if (ctx.user.role === "admin" || ctx.user.role === "manager" || ctx.user.isOwner === true) {
         verifiedManagerId = ctx.user.id;
       } else if (input.managerApprovedByUserId) {
         throw new TRPCError({
@@ -452,6 +452,7 @@ export const shiftRouter = router({
           userId: ctx.user.id,
           branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : -1,
           role: ctx.user.role,
+          isOwner: Boolean(ctx.user.isOwner),
         }),
       );
       // M (تدقيق ٢٣/٦/٢٦): سجلّ إغلاق الوردية كان «countedCash» فقط — بلا expectedCash ولا
@@ -587,8 +588,8 @@ export const shiftRouter = router({
   // الوردية في الفرع المختار.
   handoverRecipients: treasuryHandoverRecipientsProcedure.query(async ({ ctx }) => {
     const db = getDb();
-    if (!db) return [] as { id: number; name: string; branchId: number | null }[];
-    const branchScope = ctx.user.role === "admin" ? null : Number(ctx.user.branchId);
+    if (!db) return [] as { id: number; name: string; branchId: number | null; isPrivileged: boolean }[];
+    const branchScope = ctx.user.role === "admin" || ctx.user.isOwner ? null : Number(ctx.user.branchId);
     const rows = await db
       .select({
         user: {
@@ -607,7 +608,13 @@ export const shiftRouter = router({
       .where(
         and(
           eq(users.isActive, true),
-          branchScope == null ? undefined : eq(users.branchId, branchScope),
+          branchScope == null
+            ? undefined
+            : or(
+                eq(users.branchId, branchScope),
+                eq(users.role, "admin"),
+                eq(users.isOwner, true),
+              ),
         ),
       )
       .orderBy(users.name);
@@ -617,7 +624,12 @@ export const shiftRouter = router({
       } catch {
         return false;
       }
-    }).map(({ user }) => ({ id: user.id, name: user.name ?? `#${user.id}`, branchId: user.branchId == null ? null : Number(user.branchId) }));
+    }).map(({ user }) => ({
+      id: user.id,
+      name: user.name ?? `#${user.id}`,
+      branchId: user.branchId == null ? null : Number(user.branchId),
+      isPrivileged: user.role === "admin" || Boolean(user.isOwner),
+    }));
   }),
 
   // §٧ IDOR: كان كاشير من فرع A يستطيع `report` لوردية فرع B بمعرفة shiftId.

@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { AlertTriangle, Check, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { MoneyInput } from "@/components/form/MoneyInput";
+import { CashCounter } from "@/components/CashCounter";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { CardBrandLogos } from "@/components/ui/CardBrandLogos";
 import { ManagerApprovalDialog, type ManagerApprovalInput } from "@/components/reception/ManagerApprovalDialog";
@@ -46,8 +47,10 @@ export function ReceptionShiftCloseDialog({
   isElevatedRole,
 }: ReceptionShiftCloseDialogProps) {
   const utils = trpc.useUtils();
+  const meQ = trpc.auth.me.useQuery();
   const [counted, setCounted] = useState("");
   const [countEntered, setCountEntered] = useState(false);
+  const [countedBreakdown, setCountedBreakdown] = useState<Record<number, number>>({});
   const [varianceReasonCode, setVarianceReasonCode] = useState<ShiftVarianceCode | "">("");
   const [varianceReason, setVarianceReason] = useState("");
   const [managerApproval, setManagerApproval] = useState<ManagerApprovalInput | null>(null);
@@ -61,6 +64,7 @@ export function ReceptionShiftCloseDialog({
   const [outboxCheckTick, setOutboxCheckTick] = useState(0);
   const [outboxOverrideChecked, setOutboxOverrideChecked] = useState(false);
   const [outboxOverrideReason, setOutboxOverrideReason] = useState("");
+  const [counterSticky, setCounterSticky] = useState(false);
 
   useEffect(() => {
     if (!open) {
@@ -85,12 +89,14 @@ export function ReceptionShiftCloseDialog({
     if (!open) {
       setCounted("");
       setCountEntered(false);
+      setCountedBreakdown({});
       setVarianceReasonCode("");
       setVarianceReason("");
       setManagerApproval(null);
       setShowManagerApproval(false);
       setOutboxOverrideChecked(false);
       setOutboxOverrideReason("");
+      setCounterSticky(false);
     }
   }, [open, shift.id]);
 
@@ -171,9 +177,29 @@ export function ReceptionShiftCloseDialog({
   const recDiff = recDiffD?.toNumber() ?? null;
   const hasRecVariance = recDiffD != null && recDiffD.abs().gt("0.005");
 
-  const canCloseWithVariance = isElevatedRole
-    ? !!(varianceReasonCode && varianceReason.trim())
-    : !!(varianceReasonCode && varianceReason.trim() && managerApproval);
+  const shiftUserId = (shift as { userId?: number | null }).userId;
+  const isOwnShift =
+    shiftUserId != null &&
+    meQ.data?.id != null &&
+    Number(shiftUserId) === Number(meQ.data.id);
+  const canSelfApproveVariance =
+    meQ.data != null &&
+    (meQ.data.isOwner === true ||
+      meQ.data.role === "admin" ||
+      (isElevatedRole && meQ.data.role === "manager" && shiftUserId != null && !isOwnShift));
+  const breakdownEntries = Object.entries(countedBreakdown).filter(([, qty]) => qty > 0);
+  const breakdownTotal = breakdownEntries.reduce(
+    (sum, [denom, qty]) => sum.plus(D(Number(denom)).times(qty)),
+    D(0),
+  );
+  const requiresBreakdown = hasRecVariance && countedD != null && countedD.gt(0);
+  const hasValidBreakdown =
+    !requiresBreakdown || (breakdownEntries.length > 0 && countedD != null && breakdownTotal.eq(countedD));
+
+  const canCloseWithVariance =
+    hasValidBreakdown &&
+    !!(varianceReasonCode && varianceReason.trim()) &&
+    (canSelfApproveVariance || Boolean(managerApproval));
 
   if (!open) return null;
 
@@ -330,6 +356,25 @@ export function ReceptionShiftCloseDialog({
                 {recDiff < 0 && <span>(عجز)</span>}
               </div>
             )}
+            {(hasRecVariance || counterSticky) && (
+              <div className="mt-3 rounded-lg border bg-background p-2.5 space-y-2">
+                <CashCounter
+                  value={countedBreakdown}
+                  disabled={closeShiftM.isPending}
+                  onChange={(counts, totalIQD) => {
+                    setCounterSticky(true);
+                    setCountedBreakdown(counts);
+                    setCounted(totalIQD);
+                    setCountEntered(true);
+                  }}
+                />
+                {requiresBreakdown && !hasValidBreakdown && (
+                  <p className="text-xs font-semibold text-destructive">
+                    تفصيل فئات النقد المعدود مطلوب ويجب أن يطابق المبلغ المعدود عند وجود فرق نقدي.
+                  </p>
+                )}
+              </div>
+            )}
             {hasRecVariance && (
               <div className="mt-4 space-y-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5">
                 <div>
@@ -337,14 +382,16 @@ export function ReceptionShiftCloseDialog({
                     يوجد فرق نقدي ({recDiff != null && recDiff > 0 ? "زيادة" : "عجز"} بقيمة {recDiff != null ? fmt(Math.abs(recDiff)) : 0} د.ع)
                   </p>
                   <p className="text-xs text-muted-foreground mt-1">
-                    {isElevatedRole
-                      ? "بصفتك مديراً/مسؤولاً، يرجى تحديد سبب الفرق وكتابة التبرير لاعتماده وتصفير الدرج."
-                      : "إنهاء الوردية بفرق نقدي يتطلب توثيق السبب وبيانه واعتماده من مدير الفرع."}
+                    {canSelfApproveVariance
+                      ? "بصفتك مخوّلاً بالاعتماد، يرجى إدخال تفصيل فئات النقد وتحديد سبب الفرق وبيانه وتصفير الدرج."
+                      : isOwnShift && meQ.data?.role === "manager"
+                        ? "فصل مهام: لا يجوز اعتماد فرق ورديتك الشخصية ذاتياً — أدخل تفصيل فئات النقد وسبب الفرق واطلب مصادقة مدير آخر أو مسؤول النظام."
+                        : "إنهاء الوردية بفرق نقدي يتطلب تفصيل فئات النقد وتوثيق السبب وبيانه واعتماده من مدير الفرع."}
                   </p>
                 </div>
 
                 <div className="space-y-2.5">
-                  {!isElevatedRole && (
+                  {!canSelfApproveVariance && (
                     <div>
                       <label className="block text-xs font-bold mb-1">اعتماد المدير للفرق:</label>
                       {managerApproval ? (
@@ -404,13 +451,20 @@ export function ReceptionShiftCloseDialog({
                 onClick={() => {
                   if (reportMissing) return;
                   reservePrintWindow();
-                  const needsApproval = (hasRecVariance || outboxUnreadable) && !isElevatedRole && managerApproval;
+                  const needsApproval =
+                    ((hasRecVariance && !canSelfApproveVariance) || (outboxUnreadable && !isElevatedRole)) &&
+                    Boolean(managerApproval);
+                  const normalizedBreakdown =
+                    breakdownEntries.length > 0 && countedD != null && breakdownTotal.eq(countedD)
+                      ? Object.fromEntries(breakdownEntries.map(([denom, qty]) => [String(denom), qty]))
+                      : undefined;
                   closeShiftM.mutate({
                     shiftId: shift.id,
                     countedCash: counted,
+                    countedBreakdown: normalizedBreakdown,
                     varianceReasonCode: hasRecVariance && varianceReasonCode ? (varianceReasonCode as ShiftVarianceCode) : undefined,
                     varianceReason: hasRecVariance && varianceReason.trim() ? varianceReason.trim() : undefined,
-                    managerApproval: needsApproval ? managerApproval : undefined,
+                    managerApproval: needsApproval ? managerApproval ?? undefined : undefined,
                     outboxReadErrorOverride: buildOutboxOverridePayload({
                       summary: outboxSummary,
                       overrideChecked: outboxOverrideChecked,

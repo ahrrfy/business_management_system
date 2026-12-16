@@ -4,7 +4,8 @@
  * يوفر استعراضاً وتدقيقاً رقابياً لكافة القيود المحاسبية اليدوية مع تفاصيل أسطرها،
  * أطرافها المحاسبية، ومبالغ التوازن المالي.
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useOperationPermission } from "@/hooks/useOperationPermission";
 import { Link } from "wouter";
 import {
   BookOpen,
@@ -43,6 +44,16 @@ export default function JournalEntriesList() {
   const [page, setPage] = useState(0);
   const pageSize = 50;
   const [searchTerm, setSearchTerm] = useState("");
+
+  const meQ = trpc.auth.me.useQuery();
+  const canCreateJournal = useOperationPermission("accounts.createManualJournal").allowed;
+  const canCrossAllBranches = meQ.data?.role === "admin" || meQ.data?.isOwner === true;
+  const userBranchStr = meQ.data?.branchId != null ? String(meQ.data.branchId) : "";
+  useEffect(() => {
+    if (!canCrossAllBranches && userBranchStr && branchId !== userBranchStr) {
+      setBranchId(userBranchStr);
+    }
+  }, [canCrossAllBranches, userBranchStr, branchId]);
 
   const branchesQ = trpc.branches.list.useQuery();
   const branches = branchesQ.data ?? [];
@@ -152,12 +163,14 @@ export default function JournalEntriesList() {
         title="سجل القيود اليومية اليدوية"
         description="استعراض وتدقيق قيود اليومية اليدوية والتسويات المحاسبية المعتمدة ومطابقتها"
         actions={
-          <Link href="/journal/new">
-            <Button size="sm" className="flex items-center gap-1.5">
-              <Plus className="size-4" />
-              قيد يدوي جديد
-            </Button>
-          </Link>
+          canCreateJournal ? (
+            <Link href="/journal/new">
+              <Button size="sm" className="flex items-center gap-1.5">
+                <Plus className="size-4" />
+                قيد يدوي جديد
+              </Button>
+            </Link>
+          ) : undefined
         }
       />
 
@@ -172,18 +185,21 @@ export default function JournalEntriesList() {
               </label>
               <AppSelect
                 value={branchId}
+                disabled={!canCrossAllBranches && Boolean(userBranchStr)}
                 onValueChange={(val) => {
                   setBranchId(val);
                   setPage(0);
                 }}
                 className="w-full text-right"
               >
-                <option value="">جميع الفروع</option>
-                {branches.map((b) => (
-                  <option key={b.id} value={String(b.id)}>
-                    {b.name}
-                  </option>
-                ))}
+                {canCrossAllBranches && <option value="">جميع الفروع</option>}
+                {branches
+                  .filter((b) => canCrossAllBranches || !userBranchStr || String(b.id) === userBranchStr)
+                  .map((b) => (
+                    <option key={b.id} value={String(b.id)}>
+                      {b.name}
+                    </option>
+                  ))}
               </AppSelect>
             </div>
 

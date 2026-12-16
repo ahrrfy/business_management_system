@@ -794,6 +794,8 @@ export async function listTransfers(
           ? r.cancelledAt.toISOString()
           : r.cancelledAt,
       sentReceiptId: r.sentReceiptId ? Number(r.sentReceiptId) : null,
+      sentReceiptStatus: sentReceipt?.status ?? null,
+      sentReceiptApprovalStatus: sentReceipt?.approvalStatus ?? null,
       receivedReceiptId: r.receivedReceiptId
         ? Number(r.receivedReceiptId)
         : null,

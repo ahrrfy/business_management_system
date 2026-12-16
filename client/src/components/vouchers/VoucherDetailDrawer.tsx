@@ -154,7 +154,10 @@ export function VoucherDetailDrawer({ voucherId, open, onOpenChange, onActionSuc
       resubmitLineageStatus: v.resubmitLineageStatus,
       canManage: canResubmit,
     }) ||
-      (canResubmit && v.approvalStatus === "REJECTED" && isPoPay));
+      (canResubmit &&
+        v.approvalStatus === "REJECTED" &&
+        isPoPay &&
+        v.resubmitLineageStatus !== "BROKEN"));
   const attemptLabel = v
     ? accrualPaymentAttemptLabel({
         attempt: v.resubmitAttempt,
@@ -337,7 +340,11 @@ export function VoucherDetailDrawer({ voucherId, open, onOpenChange, onActionSuc
                 {showResubmit ? (
                   <Button type="button" variant="outline" size="sm" onClick={() => { setReissueReason(""); setResubmitNote(""); setResubmitImages([]); setResubmitOpen(true); }}>إعادة تقديم</Button>
                 ) : null}
-                {canCancel && v.status !== "REVERSED" && v.paymentMethod !== "EXCHANGE" && !isNonPoVoucherSystemRef(v.referenceNumber) ? (
+                {canCancel &&
+                v.status !== "REVERSED" &&
+                v.paymentMethod !== "EXCHANGE" &&
+                !isNonPoVoucherSystemRef(v.referenceNumber) &&
+                !v.referenceNumber?.startsWith("ACCRUAL-REFUND-") ? (
                   <Button type="button" variant="destructive" size="sm" disabled={cancelMut.isPending} onClick={() => void handleCancel()}>
                     {v.status === "COMPLETED" && v.approvalStatus === "APPROVED" ? "طلب إلغاء السند" : "إلغاء الطلب"}
                   </Button>
