@@ -454,10 +454,10 @@ describe("إلزام 2FA — راية me.mustEnroll2FA (قرار المالك ٢
     expect(me?.mustEnroll2FA).toBe(false);
   });
 
-  it("كاشير بلا 2FA ⇒ mustEnroll2FA = false (دورٌ غير مُلزَم)", async () => {
+  it("كاشير بلا 2FA ⇒ mustEnroll2FA = true (إلزام شامل للأدوار التشغيلية — Phase 4C)", async () => {
     const user = await seedUserRole("cashier");
     const me = await appRouter.createCaller(makeCtx(user).ctx).auth.me();
-    expect(me?.mustEnroll2FA).toBe(false);
+    expect(me?.mustEnroll2FA).toBe(true);
   });
 
   it("فشلٌ آمن: تشفير غير مضبوط ⇒ لا إلزام حتى للأدمن (لا خطر إقفال)", async () => {

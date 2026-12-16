@@ -12,7 +12,7 @@
 //   ج٦) سائق iclock: تحليل ATTLOG/OPERLOG النصي + دورة أمر getrequest/devicecmd.
 //   ج٧) الربط اللاحق: mapUser يُلحق الموظف بالبصمات الخام السابقة فتُطوى — لا بصمة تضيع لتأخر الربط.
 import { and, eq, isNull } from "drizzle-orm";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as s from "../../../drizzle/schema";
 import { getDb } from "../../db";
 import { createAifaceSession } from "../hrDevices/aifaceDriver";
@@ -251,6 +251,8 @@ describe("الطيّ إلى الحضور (ج٢–ج٤)", () => {
         month: "2-digit",
         day: "2-digit",
       }).format(new Date());
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(`${today}T18:00:00+03:00`));
       const dev = await device();
 
       await ingestPunches(dev, [
@@ -346,6 +348,7 @@ describe("الطيّ إلى الحضور (ج٢–ج٤)", () => {
       expect(await db().select().from(s.appNotifications)).toHaveLength(4);
       expect(await db().select().from(s.webPushOutbox)).toHaveLength(4);
     } finally {
+      vi.useRealTimers();
       if (previousWorkplacePolicy === undefined) {
         delete process.env.ATTENDANCE_PUSH_INCLUDE_WORKPLACE;
       } else {

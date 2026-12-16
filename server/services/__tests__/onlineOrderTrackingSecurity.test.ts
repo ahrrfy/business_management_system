@@ -432,13 +432,13 @@ describe("online order tracking ownership", () => {
     await expect(trackOnlineOrderForCustomer(first.orderNumber, otherId)).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 
-  it("GET القديم غير مركّب في الراوتر بينما مسارا POST الآمنان موجودان", async () => {
+  it("GET القديم ومسار جلسة الجوال غير مركّبين في الراوتر بينما مسار POST بالتوكن آمن وموجود", async () => {
     const source = await import("node:fs/promises").then((fs) => fs.readFile(
       new URL("../../routers/storefrontRouter.ts", import.meta.url),
       "utf8",
     ));
     expect(source).not.toContain("trackOrder: publicProcedure");
-    expect(source).toContain("trackOrderPrivate: storefrontPublicWriteProcedure");
+    expect(source).not.toContain("trackOrderPrivate:");
     expect(source).toContain("trackOrderByToken: storefrontPublicWriteProcedure");
     expect(source).toContain("z.string().max(10_000)");
     expect(source).toContain(".superRefine(enforceStorefrontCustomizationPayloadSize)");

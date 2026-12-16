@@ -320,7 +320,7 @@ describe("Document Verification Suite (Tiers 1-4)", () => {
         "https://srv1548487.hstgr.cloud"
       );
 
-      expect(targetUrl).toBe("https://srv1548487.hstgr.cloud/verify?ref=ORD-100009");
+      expect(targetUrl).toBe("https://alarabiya.online/verify?ref=ORD-100009");
 
       // Verify URL via verifyPayload
       const res = await verifyPayload(targetUrl!);
