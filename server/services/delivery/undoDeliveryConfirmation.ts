@@ -610,7 +610,7 @@ export async function undoDeliveryConfirmation(
     const linkedWoId =
       cn.workOrderId != null
         ? Number(cn.workOrderId)
-        : inv.sourceType === "WORKORDER" && inv.sourceId != null
+        : inv?.sourceType === "WORKORDER" && inv?.sourceId != null
           ? Number(inv.sourceId)
           : null;
     if (linkedWoId != null) {
