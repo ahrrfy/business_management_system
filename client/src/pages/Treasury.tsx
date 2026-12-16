@@ -4,6 +4,7 @@ import { TreasuryKpiCard } from "@/components/treasury/TreasuryKpiCard";
 import { DeliveryCustodyCard } from "@/components/treasury/DeliveryCustodyCard";
 import { PendingHandoversSection, CustodyQueryNotice } from "@/components/treasury/PendingHandoversSection";
 import { CancelPendingCashDropButton } from "@/components/treasury/CancelPendingCashDropButton";
+import { PendingHandoverRow } from "@/components/treasury/PendingHandoverRow";
 import { FundTreasuryDialog } from "@/components/treasury/FundTreasuryDialog";
 import { CardTerminalReconciliationBanner } from "@/components/treasury/CardTerminalReconciliationBanner";
 import { FinancialCellProvenanceHover, FinancialSourceBadge } from "@/components/financial";
@@ -853,86 +854,25 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
           />
           {!pendingHandovers.isLoading && !pendingHandovers.isError && (
             <div className="grid gap-2">
-              {pendingHandoversData?.map((handover) => {
-                const accepting =
-                  acceptHandover.isPending &&
-                  acceptHandover.variables?.receiptId === handover.id;
-                const hasVarianceCount = Boolean((handover as { hasVarianceCount?: boolean }).hasVarianceCount);
-                const sameUserAlreadyCounted =
-                  hasVarianceCount &&
-                  (handover as { latestCountByUserId?: number | null }).latestCountByUserId != null &&
-                  me.data?.id != null &&
-                  Number((handover as { latestCountByUserId?: number | null }).latestCountByUserId) === Number(me.data.id);
-                return (
-                  <div
-                    key={handover.id}
-                    className="flex flex-wrap items-center gap-3 rounded-md border bg-card px-3 py-2.5"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-semibold tabular-nums" dir="ltr">
-                          {handover.referenceNumber}
-                        </span>
-                        <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground" dir="ltr">
-                          #{handover.id}
-                        </span>
-                        <span className="text-xs text-muted-foreground">
-                          {handover.source === "CASH_DROP"
-                            ? "سحب أثناء الوردية"
-                            : "تسليم إغلاق وردية"}
-                        </span>
-                        {hasVarianceCount && (
-                          <span className="rounded bg-[var(--sem-warn)]/15 px-1.5 py-0.5 text-xs font-bold text-[var(--sem-warn)]">
-                            مسجّل فرق عدّ — رقم المصدر #{handover.id}
-                          </span>
-                        )}
-                      </div>
-                      <div className="mt-1 text-xs text-muted-foreground">
-                        <div>
-                          الموظف الذي سُحب من ورديته:{" "}
-                          <span className="font-medium text-foreground">
-                            {handover.sourceEmployeeName ?? "غير مسجّل"}
-                          </span>
-                          {handover.sourceShiftId != null && (
-                            <> · وردية #{handover.sourceShiftId}</>
-                          )}
-                        </div>
-                        <div className="mt-0.5 tabular-nums" dir="ltr">
-                          وقت السحب: {fmtDT(handover.createdAt)}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="text-xs text-muted-foreground">
-                      {sameUserAlreadyCounted
-                        ? "بانتظار مراجعة فرق العد أو إعادة الإسناد لمستلم مستقل"
-                        : "المبلغ المعلن مخفي حتى العد المستقل"}
-                    </div>
-                    <Button
-                      size="sm"
-                      onClick={() => {
-                        setAcceptTarget(handover);
-                        setAcceptBreakdown({});
-                        setAcceptCounted("0.00");
-                        setAcceptRequestId(newClientRequestId());
-                      }}
-                      disabled={!canAcceptHandover || acceptHandover.isPending || sameUserAlreadyCounted}
-                      title={sameUserAlreadyCounted ? "سجّلت فرق عدّ مسبقاً — يلزم معالجة قضية الفرق أو إعادة الإسناد" : undefined}
-                      className="gap-1.5"
-                    >
-                      <CheckCircle2 className="h-4 w-4" />
-                      {accepting ? "جارٍ القبول…" : "عدّ واستلام"}
-                    </Button>
-                    {!hasVarianceCount &&
-                      handover.source === "CASH_DROP" &&
-                      handover.referenceNumber?.startsWith("CD-") && (
-                        <CancelPendingCashDropButton
-                          inReceiptId={Number(handover.id)}
-                          referenceNumber={handover.referenceNumber}
-                        />
-                      )}
-                  </div>
-                );
-              })}
+              {pendingHandoversData?.map((handover) => (
+                <PendingHandoverRow
+                  key={handover.id}
+                  handover={handover}
+                  currentUserId={me.data?.id ?? null}
+                  accepting={
+                    acceptHandover.isPending &&
+                    acceptHandover.variables?.receiptId === handover.id
+                  }
+                  canAcceptHandover={canAcceptHandover}
+                  acceptPending={acceptHandover.isPending}
+                  onAccept={() => {
+                    setAcceptTarget(handover);
+                    setAcceptBreakdown({});
+                    setAcceptCounted("0.00");
+                    setAcceptRequestId(newClientRequestId());
+                  }}
+                />
+              ))}
             </div>
           )}
         </section>

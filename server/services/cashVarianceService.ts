@@ -399,13 +399,13 @@ function cashVarianceDecisionPolicy(
     return { canDecide: true, canApprove: true, canReject: true, blockedReason: null } as const;
   }
   if (Number(row.proposedByUserId) === actor.userId) {
-    return { canDecide: false, canApprove: false, canReject: false, blockedReason: "لا يمكنك البتّ في تسوية اقترحتها أنت." } as const;
+    return { canDecide: false, canApprove: false, canReject: false, blockedReason: "لا يمكنك اعتماد تسوية اقترحتها أنت." } as const;
   }
   if (Number(row.countedByUserId) === actor.userId) {
-    return { canDecide: false, canApprove: false, canReject: false, blockedReason: "لا يمكنك البتّ في فرق العد الذي نفذته أنت." } as const;
+    return { canDecide: false, canApprove: false, canReject: false, blockedReason: "لا يمكنك اعتماد فرق العد الذي نفذته أنت." } as const;
   }
   if (row.responsibleUserId != null && Number(row.responsibleUserId) === actor.userId) {
-    return { canDecide: false, canApprove: false, canReject: false, blockedReason: "لا يمكنك البتّ في قضية فرق نقد أنت مسؤول عنها." } as const;
+    return { canDecide: false, canApprove: false, canReject: false, blockedReason: "لا يمكنك اعتماد قضية فرق نقد أنت مسؤول عنها." } as const;
   }
   if (row.settlementMode === "OWNER_APPROVED_LOSS") {
     return {

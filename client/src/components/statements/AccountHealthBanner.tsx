@@ -207,18 +207,18 @@ export function AccountHealthBanner({
     },
   );
 
+  const meQ = trpc.auth.me.useQuery();
+  const canAlignUsd = useOperationPermission("suppliers.alignUsdBalance").allowed;
+  const canReclassifyReceipt = useOperationPermission("suppliers.reclassifyReceipt").allowed;
+  const canReconcileBranch = useOperationPermission("customers.reconcileCrossBranch").allowed;
+  const canCrossAllBranches = meQ.data?.role === "admin" || meQ.data?.isOwner === true;
+
   const anomalies: AccountAnomalyItem[] =
     (partyType === "SUPPLIER" ? supplierQ.data?.anomalies : customerQ.data?.anomalies) ?? [];
 
   if (anomalies.length === 0) return null;
 
   const isBusy = alignUsdMut.isPending || reclassifyMut.isPending || reconcileBranchMut.isPending;
-
-  const meQ = trpc.auth.me.useQuery();
-  const canAlignUsd = useOperationPermission("suppliers.alignUsdBalance").allowed;
-  const canReclassifyReceipt = useOperationPermission("suppliers.reclassifyReceipt").allowed;
-  const canReconcileBranch = useOperationPermission("customers.reconcileCrossBranch").allowed;
-  const canCrossAllBranches = meQ.data?.role === "admin" || meQ.data?.isOwner === true;
 
   async function handleAlignUsd(a: AccountAnomalyItem) {
     const ok = await confirm({

@@ -21,8 +21,7 @@ import {
 } from "@/components/shifts/ShiftFundingDecisionDialogs";
 import { CardTerminalReconciliationBanner } from "@/components/treasury/CardTerminalReconciliationBanner";
 import { ShiftInvoicesDialog } from "@/components/shifts/ShiftInvoicesDialog";
-import { CashVarianceSurplusSettleSection } from "@/components/treasury/CashVarianceSurplusSettleSection";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { ShiftSurplusSettleDialog } from "@/components/shifts/ShiftSurplusSettleDialog";
 import {
   adaptShiftCashReconciliation,
   FinancialCellProvenanceHover,
@@ -1246,24 +1245,14 @@ export default function Shifts() {
         onClose={() => setInvoicesShiftId(null)}
       />
 
-      <Dialog open={surplusShiftTarget != null} onOpenChange={(open) => !open && setSurplusShiftTarget(null)}>
-        <DialogContent className="sm:max-w-xl">
-          <DialogHeader>
-            <DialogTitle>تسوية فائض الوردية #{surplusShiftTarget?.id}</DialogTitle>
-          </DialogHeader>
-          {surplusShiftTarget && (
-            <CashVarianceSurplusSettleSection
-              caseId={surplusShiftTarget.id}
-              sourceKind="SHIFT"
-              varianceAmount={surplusShiftTarget.variance}
-              onSettled={async () => {
-                setSurplusShiftTarget(null);
-                await utils.shifts.list.invalidate();
-              }}
-            />
-          )}
-        </DialogContent>
-      </Dialog>
+      <ShiftSurplusSettleDialog
+        target={surplusShiftTarget}
+        onClose={() => setSurplusShiftTarget(null)}
+        onSettled={async () => {
+          setSurplusShiftTarget(null);
+          await utils.shifts.list.invalidate();
+        }}
+      />
     </div>
   );
 }
