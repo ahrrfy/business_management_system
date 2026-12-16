@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import { z } from "zod";
 import {
   nonNegMoneyString,
@@ -132,7 +133,11 @@ export const supplierInvoiceApprovalRouter = router({
       if (!canSeeCostForUser(ctx.user)) {
         throw new TRPCError({
           code: "FORBIDDEN",
-          message: "تعديل مسودة فاتورة المورد يتطلب صلاحية رؤية التكلفة لحماية الأسعار والضرائب والخصومات.",
+          message: appErrorMessage({
+            what: "تعذّر تعديل مسودة فاتورة المورد",
+            why: "حسابك لا يملك صلاحية رؤية التكلفة اللازمة لعرض وتعديل الأسعار والضرائب والخصومات",
+            doThis: "اطلب من مخوّل يملك صلاحية رؤية التكلفة تعديل المسودة أو اعتمادها",
+          }),
         });
       }
       return updateSupplierInvoiceDraft(input, actor(ctx));

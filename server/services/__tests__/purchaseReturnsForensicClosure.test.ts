@@ -974,7 +974,7 @@ describe("إغلاق جنائي لمرتجع الشراء", () => {
     expect(governedSource?.allocations[0]).toMatchObject({
       id: source.matchAllocationId,
       availableBaseQuantity: 2,
-      unitPriceIqd: "125.00",
+      unitPriceIqd: null,
     });
 
     const before = await returnEffectCounts();

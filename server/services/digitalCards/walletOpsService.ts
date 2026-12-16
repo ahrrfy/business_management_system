@@ -537,7 +537,11 @@ export async function approveAdjustment(
   if (pending.type !== "ADJUSTMENT") {
     throw new TRPCError({
       code: "BAD_REQUEST",
-      message: "هذه الحركة إيداع معلّق وتُعالج عبر اعتماد أو رفض سند الصرف المرتبط في الخزينة",
+      message: appErrorMessage({
+        what: "تعذّر معالجة الحركة من مسار تعديل المحفظة",
+        why: "هذه الحركة تمثّل إيداعاً معلّقاً وليست طلب تعديل رصيد",
+        doThis: "عالجها عبر اعتماد أو رفض سند الصرف المرتبط بها في شاشة الخزينة",
+      }),
     });
   }
   if (pending.status !== "PENDING_APPROVAL") {
@@ -634,7 +638,11 @@ export async function rejectAdjustment(
   if (pending.type !== "ADJUSTMENT") {
     throw new TRPCError({
       code: "BAD_REQUEST",
-      message: "هذه الحركة إيداع معلّق وتُعالج عبر اعتماد أو رفض سند الصرف المرتبط في الخزينة",
+      message: appErrorMessage({
+        what: "تعذّر معالجة الحركة من مسار تعديل المحفظة",
+        why: "هذه الحركة تمثّل إيداعاً معلّقاً وليست طلب تعديل رصيد",
+        doThis: "عالجها عبر اعتماد أو رفض سند الصرف المرتبط بها في شاشة الخزينة",
+      }),
     });
   }
   assertWalletBranch(Number(pending.branchId), actor);

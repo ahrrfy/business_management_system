@@ -965,18 +965,9 @@ export default function Payroll() {
                     disabled={busy || advancePreflightBlocking}
                     title={advancePreflightBlocking ? advancePreflightTitle : undefined}
                     onClick={async () => {
-                      if (uncoveredSalaryAdvances.length > 0) {
-                        setCarryoverAllowUnapproved(true);
-                        setCarryoverOpen(true);
-                        return;
-                      }
+                      if (uncoveredSalaryAdvances.length > 0) { setCarryoverAllowUnapproved(true); setCarryoverOpen(true); return; }
                       if (!(await confirm({ variant: "warning", title: "اعتماد الرواتب الأساسية دون انتظار العمولات", description: `سيُعتمد مسيّر رواتب ${run.period} بصرف الرواتب الأساسية الآن دون حظر؛ وتُعالج العمولات عند اعتمادها لاحقاً.`, confirmText: "اعتماد الرواتب الآن" }))) return;
-                      approve.mutate({
-                        id: Number(run.id),
-                        allowUnapprovedCommissions: true,
-                        confirmedZeroAttendanceEmployeeIds:
-                          confirmedZeroExemptIds.length > 0 ? confirmedZeroExemptIds : undefined,
-                      });
+                      approve.mutate({ id: Number(run.id), allowUnapprovedCommissions: true, confirmedZeroAttendanceEmployeeIds: confirmedZeroExemptIds.length > 0 ? confirmedZeroExemptIds : undefined });
                     }}
                   >
                     اعتماد الرواتب دون انتظار العمولات
@@ -1144,26 +1135,12 @@ export default function Payroll() {
         period={run?.period ?? ""}
         shortfalls={uncoveredSalaryAdvances}
         submitting={approve.isPending}
-        onClose={() => {
-          setCarryoverOpen(false);
-          setCarryoverAllowUnapproved(false);
-        }}
+        onClose={() => { setCarryoverOpen(false); setCarryoverAllowUnapproved(false); }}
         onConfirm={(decisions) => {
           if (!run) return;
           approve.mutate(
-            {
-              id: Number(run.id),
-              ...(carryoverAllowUnapproved ? { allowUnapprovedCommissions: true } : {}),
-              confirmedZeroAttendanceEmployeeIds:
-                confirmedZeroExemptIds.length > 0 ? confirmedZeroExemptIds : undefined,
-              carryOverUncoveredAdvances: decisions,
-            },
-            {
-              onSuccess: () => {
-                setCarryoverOpen(false);
-                setCarryoverAllowUnapproved(false);
-              },
-            },
+            { id: Number(run.id), ...(carryoverAllowUnapproved ? { allowUnapprovedCommissions: true } : {}), confirmedZeroAttendanceEmployeeIds: confirmedZeroExemptIds.length > 0 ? confirmedZeroExemptIds : undefined, carryOverUncoveredAdvances: decisions },
+            { onSuccess: () => { setCarryoverOpen(false); setCarryoverAllowUnapproved(false); } },
           );
         }}
       />
