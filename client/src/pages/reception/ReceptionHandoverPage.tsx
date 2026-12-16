@@ -38,7 +38,6 @@ import { SplitTenderButton } from "@/components/payments/SplitTenderButton";
 import { useSplitTender } from "@/components/payments/useSplitTender";
 import { paymentMethodLabel } from "@/lib/paymentMethod";
 import { cn } from "@/lib/utils";
-import { ManagerApprovalDialog } from "@/components/reception/ManagerApprovalDialog";
 import { useReceptionBranchId } from "@/components/reception/ReceptionBranchGate";
 import { CardBrandLogos } from "@/components/ui/CardBrandLogos";
 import { useInvoiceReceiptPrinter } from "@/hooks/useInvoiceReceiptPrinter";
@@ -46,11 +45,10 @@ import { useInvoiceActionPermissions } from "@/hooks/useInvoiceActionPermissions
 import { preopenDocumentWindow, printReceipt } from "@/lib/printing/print";
 import { invoiceToReceipt } from "@/lib/printing/invoiceReceipt";
 import { printInvoicePaymentReceipt } from "@/lib/printing/cashierLifecycleReceipts";
-import { SalesReturnDrawer } from "@/components/invoice/SalesReturnDrawer";
-import { QuickCancelInvoiceDialog } from "@/components/invoice/QuickCancelInvoiceDialog";
-import { WorkOrderQuickCancelDialog } from "@/components/workOrders/WorkOrderQuickCancelDialog";
-import ReverseDeliveryRequestDialog from "@/components/workOrders/ReverseDeliveryRequestDialog";
-import { ReclassifyDeliveryDialog } from "@/components/workOrders/ReclassifyDeliveryDialog";
+import {
+  ReceptionCreditHandoverButton,
+  ReceptionHandoverActionDialogs,
+} from "@/components/reception/ReceptionHandoverActionDialogs";
 import { workOrderDetailOperationAccess } from "@/lib/workOrderDetailOperationAccess";
 import { workOrderStatusLabel } from "@shared/workOrderStatus";
 import { isPartialDispatchRejection } from "@shared/partialDispatch";
@@ -1200,82 +1198,23 @@ export default function ReceptionHandoverPage() {
                       scanned.receptionCollectible !== false &&
                       scanned.paymentMode === "COD")) &&
                   scanned.customerCreditPolicy !== "NO_CUSTOMER" && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    className={cn(
-                      "w-full text-xs font-bold",
-                      scanned.creditDirectAllowed
-                        ? "border-[var(--sem-pos)] text-[var(--sem-pos)] hover:bg-[var(--sem-pos)]/10"
-                        : "border-[var(--sem-warn)] text-[var(--sem-warn)] hover:bg-[var(--sem-warn-bg)]",
-                    )}
-                    onClick={async () => {
-                      const isElevated = me.data?.role === "admin" || me.data?.role === "manager";
-                      const directCredit = Boolean(scanned.creditDirectAllowed);
-                      if (!directCredit && !isElevated) {
-                        setShowDebtApproval(true);
-                        return;
-                      }
-                      const ok = await confirm({
-                        variant: "warning",
-                        title:
-                          scanned.kind === "invoice"
-                            ? "تحويل الفاتورة إلى آجل على ذمة العميل"
-                            : "تسليم الطلب وتحويل المتبقي لذمة العميل",
-                        description:
-                          scanned.kind === "invoice"
-                            ? `سيُرحَّل المتبقي (${fmt(remainingDue.toFixed(2))} د.ع) للفاتورة #${scanned.orderNumber} إلى ذمة العميل الآجل. هل تريد المتابعة؟`
-                            : `سيُسلَّم الطلب #${scanned.orderNumber} ويُسجَّل المتبقي (${fmt(remainingDue.toFixed(2))} د.ع) في ذمة العميل${directCredit ? " ضمن سقفه الائتماني المعتمد" : " بصلاحيتك الإدارية"}. هل تريد المتابعة؟`,
-                        confirmText: "تأكيد التسليم الآجل",
-                      });
-                      if (!ok) return;
-                      await executeCreditHandover();
-                    }}
+                  <ReceptionCreditHandoverButton
+                    kind={scanned.kind}
+                    orderNumber={scanned.orderNumber}
+                    remainingDueFixed={remainingDue.toFixed(2)}
+                    creditDirectAllowed={scanned.creditDirectAllowed}
+                    isElevated={me.data?.role === "admin" || me.data?.role === "manager"}
                     disabled={deliverMut.isPending || convertInvoiceToCreditMut.isPending || setDeliveryMethodMut.isPending}
-                  >
-                    {scanned.creditDirectAllowed
-                      ? `تسليم وترحيل المتبقي (${fmt(remainingDue.toFixed(2))} د.ع) لذمة العميل (آجل)`
-                      : me.data?.role === "admin" || me.data?.role === "manager"
-                        ? `إضافة المتبقي (${fmt(remainingDue.toFixed(2))} د.ع) لذمة العميل (بصلاحيتي الإدارية)`
-                        : `إضافة المتبقي (${fmt(remainingDue.toFixed(2))} د.ع) لذمة العميل (اعتماد مسؤول)`}
-                  </Button>
+                    onRequestManagerApproval={() => setShowDebtApproval(true)}
+                    onExecuteCreditHandover={() => executeCreditHandover()}
+                  />
                 )}
               </div>
             </Card>
 
-            <SalesReturnDrawer
-              invoiceId={returnInvoiceId}
-              initialMode="FULL"
-              onClose={() => setReturnInvoiceId(null)}
-              onSuccess={() => { setReturnInvoiceId(null); setScanned(null); setSiblingOrders([]); resetPaymentFields(); }}
-            />
-            <QuickCancelInvoiceDialog
-              invoiceId={cancelInvoiceId}
-              open={cancelInvoiceId != null}
-              onOpenChange={(v) => { if (!v) setCancelInvoiceId(null); }}
-              onSwitchToReturn={(id) => { setCancelInvoiceId(null); setReturnInvoiceId(id); }}
-              onSuccess={() => { setCancelInvoiceId(null); setScanned(null); setSiblingOrders([]); resetPaymentFields(); }}
-            />
-            {cancelWorkOrderId != null && (
-              <WorkOrderQuickCancelDialog
-                workOrderId={cancelWorkOrderId}
-                onOpenChange={(v) => { if (!v) setCancelWorkOrderId(null); }}
-                onSuccess={() => { setCancelWorkOrderId(null); setScanned(null); setSiblingOrders([]); resetPaymentFields(); }}
-              />
-            )}
-            {reverseWorkOrder && (
-              <ReverseDeliveryRequestDialog
-                workOrderId={reverseWorkOrder.id}
-                orderNumber={reverseWorkOrder.orderNumber}
-                title={reverseWorkOrder.title}
-                defaultOpen
-                hideTrigger
-                onOpenChange={(v) => { if (!v) setReverseWorkOrder(null); }}
-                onRequested={() => { setReverseWorkOrder(null); setScanned(null); setSiblingOrders([]); resetPaymentFields(); }}
-              />
-            )}
-            <ReclassifyDeliveryDialog
-              order={showReclassify && scanned?.kind === "workOrder" ? {
+            <ReceptionHandoverActionDialogs
+              orderNumber={scanned.orderNumber}
+              reclassifyOrder={showReclassify && scanned.kind === "workOrder" ? {
                 id: scanned.id,
                 orderNumber: scanned.orderNumber,
                 title: scanned.title ?? "",
@@ -1285,9 +1224,9 @@ export default function ReceptionHandoverPage() {
                 deliveryCost: scanned.deliveryCost,
                 customerPhone: scanned.customerPhone,
               } : null}
-              pending={setDeliveryMethodMut.isPending}
-              onClose={() => setShowReclassify(false)}
-              onConfirm={async (payload) => {
+              reclassifyPending={setDeliveryMethodMut.isPending}
+              onCloseReclassify={() => setShowReclassify(false)}
+              onConfirmReclassify={async (payload) => {
                 try {
                   await setDeliveryMethodMut.mutateAsync({ workOrderId: scanned.id, ...payload });
                   setShowReclassify(false);
@@ -1297,19 +1236,28 @@ export default function ReceptionHandoverPage() {
                   notify.err(err, "تعذّر تحديث طريقة التسليم");
                 }
               }}
+              returnInvoiceId={returnInvoiceId}
+              onCloseReturn={() => setReturnInvoiceId(null)}
+              cancelInvoiceId={cancelInvoiceId}
+              onCloseCancelInvoice={() => setCancelInvoiceId(null)}
+              onSwitchCancelToReturn={(id) => setReturnInvoiceId(id)}
+              cancelWorkOrderId={cancelWorkOrderId}
+              onCloseCancelWorkOrder={() => setCancelWorkOrderId(null)}
+              reverseWorkOrder={reverseWorkOrder}
+              onCloseReverseWorkOrder={() => setReverseWorkOrder(null)}
+              onAfterActionReset={() => {
+                setScanned(null);
+                setSiblingOrders([]);
+                resetPaymentFields();
+              }}
+              showDebtApproval={showDebtApproval}
+              remainingDueFixed={remainingDue ? remainingDue.toFixed(2) : null}
+              onCancelDebtApproval={() => setShowDebtApproval(false)}
+              onApproveDebt={(approval) => {
+                setShowDebtApproval(false);
+                void executeCreditHandover(approval);
+              }}
             />
-            {showDebtApproval && remainingDue && (
-              <ManagerApprovalDialog
-                zIndexClass="z-[110]"
-                title="اعتماد مدير — إضافة متبقي طلب لذمة العميل"
-                description={`تسليم الطلب #${scanned.orderNumber} مع بقاء ${fmt(remainingDue.toFixed(2))} د.ع غير مستحصلة يتطلب موافقة المدير لتحويلها إلى ذمة العميل.`}
-                onCancel={() => setShowDebtApproval(false)}
-                onApprove={(approval) => {
-                  setShowDebtApproval(false);
-                  void executeCreditHandover(approval);
-                }}
-              />
-            )}
           </div>
         )}
       </div>

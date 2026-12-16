@@ -361,7 +361,7 @@ export function ReceptionQuickReturnCancelModal({
           if (!v) setReturnRequestRow(null);
         }}
       >
-        <DialogContent dir="rtl" className="max-w-sm">
+        <DialogContent dir="rtl" className="sm:max-w-sm">
           {returnRequestRow && (
             <>
               <DialogHeader>

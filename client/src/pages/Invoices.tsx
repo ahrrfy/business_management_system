@@ -792,12 +792,7 @@ export default function Invoices() {
                   label: "إلغاء إسناد التوصيل",
                   onSelect: () => setCancelDeliveryTarget(r),
                   variant: "destructive",
-                  hidden:
-                    r.consignmentId == null ||
-                    (r.consignmentParcelStatus !== "ASSIGNED" &&
-                      r.consignmentParcelStatus !== "ACCEPTED" &&
-                      r.consignmentParcelStatus !== "OUT_FOR_DELIVERY" &&
-                      r.consignmentParcelStatus !== "FAILED"),
+                  hidden: r.consignmentId == null || !["ASSIGNED", "ACCEPTED", "OUT_FOR_DELIVERY", "FAILED"].includes(r.consignmentParcelStatus ?? ""),
                   gate: {operations: ["delivery.cancelAssignment"],  roles: ["manager", "cashier"], module: "store", level: "FULL" },
                 },
                 {

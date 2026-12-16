@@ -203,13 +203,24 @@ export async function convertHandoverInvoiceToCredit(
         .for("update")
         .limit(1);
       if (!inv) {
-        throw new TRPCError({ code: "NOT_FOUND", message: "الفاتورة غير موجودة" });
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: appErrorMessage({
+            what: "تعذّر تحويل الفاتورة إلى آجل",
+            why: "الفاتورة المطلوبة غير موجودة أو لم تعد متاحة",
+            doThis: "حدّث قائمة التسليم وتحقّق من رقم الفاتورة قبل إعادة المحاولة",
+          }),
+        });
       }
       const elevated = actor.role === "admin" || actor.isOwner === true;
       if (!elevated && actor.branchId != null && Number(inv.branchId) !== Number(actor.branchId)) {
         throw new TRPCError({
           code: "FORBIDDEN",
-          message: "لا يمكن تعديل فاتورة تخص فرعاً آخر",
+          message: appErrorMessage({
+            what: "تعذّر تحويل الفاتورة إلى آجل",
+            why: "الفاتورة تخص فرعاً آخر خارج نطاق فرع حسابك الحالي",
+            doThis: "انتقل إلى الفرع المالك للفاتورة أو اطلب معالجتها من مخوّل ذلك الفرع",
+          }),
         });
       }
       const invShift =
@@ -226,19 +237,31 @@ export async function convertHandoverInvoiceToCredit(
       if (!nullShiftWorkOrder && (!invShift || !["RECEPTION", "PRINT_SERVICES"].includes(invShift.shiftType))) {
         throw new TRPCError({
           code: "FORBIDDEN",
-          message: "هذه الفاتورة خارج نطاق محطة خدمة الزبائن والطباعة — تُعالج من شاشة الفواتير",
+          message: appErrorMessage({
+            what: "تعذّر تحويل الفاتورة من محطة الاستقبال",
+            why: "هذه الفاتورة صادرة خارج نطاق محطة خدمة الزبائن والطباعة",
+            doThis: "افتح شاشة الفواتير لمعالجتها من مسار المبيعات المناسب",
+          }),
         });
       }
       if (isDeadInvoiceStatus(inv.status)) {
         throw new TRPCError({
           code: "PRECONDITION_FAILED",
-          message: "لا يمكن تحويل فاتورة ملغاة أو مرتجعة إلى آجل",
+          message: appErrorMessage({
+            what: "تعذّر تحويل الفاتورة إلى آجل",
+            why: "الفاتورة ملغاة أو مرتجعة بالكامل ولم تعد مفتوحة للتحصيل",
+            doThis: "أنشئ طلباً جديداً إن أراد الزبون إعادة الشراء بالآجل",
+          }),
         });
       }
       if (inv.customerId == null) {
         throw new TRPCError({
           code: "BAD_REQUEST",
-          message: "التحويل إلى آجل يتطلب عميلاً مسجّلاً مربوطاً بالفاتورة",
+          message: appErrorMessage({
+            what: "تعذّر تحويل الفاتورة إلى آجل",
+            why: "الفاتورة غير مربوطة بملف عميل مسجّل يمكن تقييد الذمة عليه",
+            doThis: "اربط الفاتورة بعميل مسجّل أو استوفِ قيمتها نقداً",
+          }),
         });
       }
       const [activeCn] = await tx
@@ -254,7 +277,11 @@ export async function convertHandoverInvoiceToCredit(
       if (activeCn) {
         throw new TRPCError({
           code: "PRECONDITION_FAILED",
-          message: "الفاتورة مسندة لإرسالية توصيل نشطة — ألغِ الإسناد أولاً قبل تحويلها لاستلام آجل",
+          message: appErrorMessage({
+            what: "تعذّر تحويل الفاتورة إلى آجل",
+            why: "الفاتورة مسندة حالياً لإرسالية توصيل نشطة",
+            doThis: "ألغِ إسناد التوصيل أولاً ثم أعد تنفيذ التحويل للاستلام الآجل",
+          }),
         });
       }
 

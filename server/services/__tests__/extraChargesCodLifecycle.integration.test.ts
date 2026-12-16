@@ -600,7 +600,8 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
       .from(fulfillmentCharges)
       .where(eq(fulfillmentCharges.invoiceId, delivered.invoiceId));
     expect(woChargeAfter.paidAmount).toBe("15000.00");
-    expect(await shiftExpectedCash(2)).toBe("60000.00");
+    // 45,000 from (i-b) COD->CREDIT partial cash handover + 45,000 + 15,000 from (ii) = 105,000.00
+    expect(await shiftExpectedCash(2)).toBe("105000.00");
 
     await assertAllJournalsBalanced();
   });

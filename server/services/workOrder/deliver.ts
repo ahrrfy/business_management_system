@@ -131,7 +131,14 @@ async function authorizeDirectCreditHandoverTx(
       .where(eq(customers.id, customerId))
       .limit(1);
     if (!custRow) {
-      throw new TRPCError({ code: "NOT_FOUND", message: "العميل غير موجود" });
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر إتمام التسليم الآجل",
+          why: "ملف العميل المربوط بأمر الشغل غير موجود",
+          doThis: "تحقّق من بيانات العميل في ملف العملاء أو أتمم التحصيل نقداً",
+        }),
+      });
     }
     if (custRow.deletedAt != null || custRow.isActive === false) {
       throw new TRPCError({
@@ -214,7 +221,14 @@ async function authorizeDirectCreditHandoverTx(
       .where(eq(customers.id, customerId))
       .limit(1);
     if (!custRow || custRow.deletedAt != null || custRow.isActive === false) {
-      throw new TRPCError({ code: "FORBIDDEN", message: "حساب العميل غير فعّال للبيع الآجل" });
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "تعذّر البيع الآجل للعميل",
+          why: "حساب العميل غير موجود أو معطّل ولا يُسمح بفتح ذمة جديدة عليه",
+          doThis: "فعّل حساب العميل من ملف العملاء أولاً أو حصّل المبلغ نقداً",
+        }),
+      });
     }
     if (custRow.creditLimit != null && money(custRow.creditLimit).isZero()) {
       throw new TRPCError({
