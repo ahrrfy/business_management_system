@@ -512,9 +512,10 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
         workOrderId: codWoId,
         payment: { amount: "45000.00", method: "CASH" },
         addToCustomerDebt: true,
+        managerOverrideByUserId: MANAGER.userId,
         clientRequestId: key("wo-cod-partial-approved"),
       },
-      MANAGER,
+      CASHIER,
     );
     const [codWoAfter] = await db().select().from(s.workOrders).where(eq(s.workOrders.id, codWoId));
     expect(codWoAfter.status).toBe("DELIVERED");
