@@ -123,7 +123,10 @@ describe("Reception Return & Cancel — Authorization Parity & Frictionless UX",
     expect(invoiceDetail).toContain('"تراجع الزبون"');
     expect(invoiceDetail).not.toContain("cancelConfirmText");
 
-    const handover = readClientFile("pages/reception/ReceptionHandoverPage.tsx");
+    const handover =
+      readClientFile("pages/reception/ReceptionHandoverPage.tsx") +
+      "\n" +
+      readClientFile("components/reception/ReceptionHandoverActionDialogs.tsx");
     expect(handover).toContain("alreadyCompleted: true");
     expect(handover).toContain("<SalesReturnDrawer");
     expect(handover).toContain("<QuickCancelInvoiceDialog");
