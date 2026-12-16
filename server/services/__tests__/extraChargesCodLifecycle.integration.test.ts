@@ -494,17 +494,34 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
     );
     const codWoId = codPickupWo.workOrders[0]!.workOrderId;
     await db().update(s.workOrders).set({ status: "READY" }).where(eq(s.workOrders.id, codWoId));
+    // (i-a) COD direct pickup WITHOUT addToCustomerDebt still rejects unpaid remainder
     await expect(
       deliverWorkOrder(
         {
           workOrderId: codWoId,
           payment: { amount: "45000.00", method: "CASH" },
-          addToCustomerDebt: true,
           clientRequestId: key("wo-cod-partial-fail"),
         },
         MANAGER,
       ),
     ).rejects.toThrow(COD_PICKUP_PAYMENT_ERROR_AR("15000.00"));
+
+    // (i-b) COD direct pickup WITH addToCustomerDebt + manager approval succeeds and atomically upgrades paymentMode -> CREDIT
+    const codConverted = await deliverWorkOrder(
+      {
+        workOrderId: codWoId,
+        payment: { amount: "45000.00", method: "CASH" },
+        addToCustomerDebt: true,
+        managerOverrideByUserId: MANAGER.userId,
+        clientRequestId: key("wo-cod-partial-approved"),
+      },
+      CASHIER,
+    );
+    const [codWoAfter] = await db().select().from(s.workOrders).where(eq(s.workOrders.id, codWoId));
+    expect(codWoAfter.status).toBe("DELIVERED");
+    expect(codWoAfter.paymentMode).toBe("CREDIT");
+    const [codInvAfter] = await db().select().from(s.invoices).where(eq(s.invoices.id, codConverted.invoiceId));
+    expect(codInvAfter.paymentMode).toBe("CREDIT");
 
     // (ii) CREDIT direct pickup with addToCustomerDebt=true allows partial 45k -> proportional split (33,750 goods + 11,250 extra)
     const woRes = await checkoutReception(
@@ -583,7 +600,8 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
       .from(fulfillmentCharges)
       .where(eq(fulfillmentCharges.invoiceId, delivered.invoiceId));
     expect(woChargeAfter.paidAmount).toBe("15000.00");
-    expect(await shiftExpectedCash(2)).toBe("60000.00");
+    // 45,000 from (i-b) COD->CREDIT partial cash handover + 45,000 + 15,000 from (ii) = 105,000.00
+    expect(await shiftExpectedCash(2)).toBe("105000.00");
 
     await assertAllJournalsBalanced();
   });

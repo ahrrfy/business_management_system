@@ -20,7 +20,9 @@ export type CodPaymentMode = "PREPAID" | "COD" | "CREDIT";
 export function requiresFullPaymentAtHandover(
   paymentMode: CodPaymentMode,
   hasDelivery: boolean,
+  options?: { allowCreditConversion?: boolean },
 ): boolean {
+  if (options?.allowCreditConversion) return false;
   return paymentMode === "COD" && !hasDelivery;
 }
 

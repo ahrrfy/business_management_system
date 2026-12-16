@@ -1044,7 +1044,9 @@ export async function correctSaleInTx(
               receptionDeferredAuthorized: !requestedNewServicesTotal.gt(0),
               paymentMode: "COD" as const,
             }
-          : {}),
+          : (input.customerId === undefined ? originalCustomerId : input.customerId) != null
+            ? { paymentMode: "CREDIT" as const }
+            : {}),
       extraChargeExposure:
         totalUnpaidWithNewServices.gt(0) || totalChargesWithNewServices.gt(0)
           ? {

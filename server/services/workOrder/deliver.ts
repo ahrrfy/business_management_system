@@ -8,6 +8,8 @@ import { fulfillmentCharges } from "../../../drizzle/fulfillmentSchema";
 import { allocateCombinedPaymentLegs } from "@shared/checkoutCharges";
 import { chargeRemaining, collectInvoiceChargesInTx } from "../fulfillment/charges";
 import { assertCreditLimit } from "../../lib/credit";
+import { isCreditSaleWithinCap } from "@shared/atomicPermissions";
+import { loadCurrentOperationalAuthorityTx } from "../authorization/currentOperationalAuthority";
 import { requiresFullPaymentAtHandover, COD_PICKUP_PAYMENT_ERROR_AR, type CodPaymentMode } from "@shared/codHandoverPolicy";
 import { extractInsertId } from "../../lib/insertId";
 import { checkIdempotency, idempotencyHash, recordIdempotencyKey } from "../idempotency";
@@ -89,6 +91,159 @@ export type DeliverWorkOrderTxResult = {
   branchId: number;
   idempotentReplay?: true;
 };
+
+type DirectCreditApprovalMode = "CREDIT_CUSTOMER_WITHIN_LIMIT" | "MANAGER_OVERRIDE";
+
+async function loadOptionalDeliverAuthorityTx(tx: Tx, userId: number) {
+  try {
+    return await loadCurrentOperationalAuthorityTx(tx, userId);
+  } catch (err) {
+    if (
+      err instanceof TRPCError &&
+      err.message.includes("حساب منفذ العملية غير موجود في سجل المستخدمين")
+    ) {
+      return null;
+    }
+    throw err;
+  }
+}
+
+async function authorizeDirectCreditHandoverTx(
+  tx: Tx,
+  params: {
+    customerId: number;
+    branchId: number;
+    unpaidAmount: ReturnType<typeof money>;
+    alreadyBookedAmount?: ReturnType<typeof money>;
+    actor: Actor & { role?: string };
+    isElevated: boolean;
+    managerOverrideByUserId?: number | null;
+  },
+): Promise<DirectCreditApprovalMode> {
+  const { customerId, branchId, unpaidAmount, alreadyBookedAmount, actor, isElevated, managerOverrideByUserId } = params;
+  const openingActive = (await readOpeningWindowState(tx)).active;
+  const hasManagerOverride = isElevated || managerOverrideByUserId != null;
+
+  if (hasManagerOverride) {
+    const [custRow] = await tx
+      .select({ id: customers.id, isActive: customers.isActive, deletedAt: customers.deletedAt })
+      .from(customers)
+      .where(eq(customers.id, customerId))
+      .limit(1);
+    if (!custRow) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر إتمام التسليم الآجل",
+          why: "ملف العميل المربوط بأمر الشغل غير موجود",
+          doThis: "تحقّق من بيانات العميل في ملف العملاء أو أتمم التحصيل نقداً",
+        }),
+      });
+    }
+    if (custRow.deletedAt != null || custRow.isActive === false) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "تعذّر البيع الآجل للعميل",
+          why: "حساب العميل معطّل أو محذوف ولا يُسمح بفتح ذمة ائتمانية جديدة عليه",
+          doThis: "فعّل حساب العميل أولاً من ملف العملاء أو أتمم العملية نقداً لعميل فعّال",
+        }),
+      });
+    }
+    if (!openingActive) {
+      const approverId = managerOverrideByUserId ?? actor.userId;
+      const approverAuth = await loadOptionalDeliverAuthorityTx(tx, Number(approverId));
+      const approverCaps = approverAuth?.explicitCaps;
+      if (
+        approverAuth &&
+        !approverAuth.isOwner &&
+        approverCaps?.maxCreditSaleLimitIqd !== undefined &&
+        !isCreditSaleWithinCap(toDbMoney(unpaidAmount), approverCaps)
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "مبلغ البيع الاجل يتجاوز سقف المدير المعتمد",
+            why: `الذمة المتبقية (${unpaidAmount.toFixed(2)} د.ع) تتجاوز سقف البيع الاجل المسموح للمدير المعتمد`,
+            doThis: "اطلب اعتماد مالك او مدير بسقف ائتماني اعلى او حصّل فرقا نقديا يغطي التجاوز",
+          }),
+        });
+      }
+    }
+    return "MANAGER_OVERRIDE";
+  }
+
+  if (!openingActive) {
+    try {
+      await assertCreditLimit(tx, customerId, unpaidAmount, branchId, "CREDIT", {
+        alreadyBookedAmount,
+      });
+    } catch (err) {
+      if (err instanceof TRPCError && err.code === "FORBIDDEN") {
+        const isCashOnly = err.message.includes("نقديٌّ فقط");
+        const isDisabled = err.message.includes("معطّل أو محذوف");
+        if (isDisabled) throw err;
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "اعتماد المدير مطلوب لإضافة المتبقي لذمة العميل",
+            why: isCashOnly
+              ? `العميل نقدي فقط ويلزم اعتماد مسؤول لتحويل ${unpaidAmount.toFixed(2)} د.ع لذمة العميل`
+              : `المبلغ المتبقي (${unpaidAmount.toFixed(2)} د.ع) يتجاوز السقف الائتماني المتاح للعميل`,
+            doThis: "أدخل اعتماد المدير لإتمام التسليم الآجل أو استوفِ كامل المبلغ المتبقي",
+          }),
+        });
+      }
+      throw err;
+    }
+
+    const sellerAuth = await loadOptionalDeliverAuthorityTx(tx, actor.userId);
+    const sellerCaps = sellerAuth?.explicitCaps;
+    if (
+      sellerAuth &&
+      !sellerAuth.isOwner &&
+      sellerCaps?.maxCreditSaleLimitIqd !== undefined &&
+      !isCreditSaleWithinCap(toDbMoney(unpaidAmount), sellerCaps)
+    ) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "اعتماد المدير مطلوب لإضافة المتبقي لذمة العميل",
+          why: `المبلغ المتبقي (${unpaidAmount.toFixed(2)} د.ع) يتجاوز سقف البيع الآجل المسموح لحسابك`,
+          doThis: "أدخل اعتماد المدير لإتمام التسليم الآجل أو استوفِ كامل المبلغ المتبقي",
+        }),
+      });
+    }
+  } else {
+    const [custRow] = await tx
+      .select({ creditLimit: customers.creditLimit, isActive: customers.isActive, deletedAt: customers.deletedAt })
+      .from(customers)
+      .where(eq(customers.id, customerId))
+      .limit(1);
+    if (!custRow || custRow.deletedAt != null || custRow.isActive === false) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "تعذّر البيع الآجل للعميل",
+          why: "حساب العميل غير موجود أو معطّل ولا يُسمح بفتح ذمة جديدة عليه",
+          doThis: "فعّل حساب العميل من ملف العملاء أولاً أو حصّل المبلغ نقداً",
+        }),
+      });
+    }
+    if (custRow.creditLimit != null && money(custRow.creditLimit).isZero()) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "اعتماد المدير مطلوب لإضافة المتبقي لذمة العميل",
+          why: `العميل نقدي فقط ويلزم اعتماد مسؤول لتحويل ${unpaidAmount.toFixed(2)} د.ع لذمة العميل`,
+          doThis: "أدخل اعتماد المدير لإتمام التسليم الآجل أو استوفِ كامل المبلغ المتبقي",
+        }),
+      });
+    }
+  }
+
+  return "CREDIT_CUSTOMER_WITHIN_LIMIT";
+}
 
 function validateDeliverPaymentLegs(legs: readonly DeliverWorkOrderPaymentLegInput[]): void {
   const seenAttemptIds = new Set<number>();
@@ -475,6 +630,7 @@ export async function deliverWorkOrderInTx(
           .limit(1);
       }
 
+      let existingDebtApprovalMode: DirectCreditApprovalMode | null = null;
       if (remainingAfterPay.gt(0)) {
         if (!input.addToCustomerDebt) {
           throw new TRPCError({
@@ -482,14 +638,8 @@ export async function deliverWorkOrderInTx(
             message: appErrorMessage({
               what: "لا يمكن تسليم الطلب بمتبقٍ مالي غير مستحصل — لهذا الطلب فاتورةٌ صادرة سلفاً",
               why: `يوجد متبقٍ غير مدفوع بقيمة ${remainingAfterPay.toFixed(2)} د.ع على الفاتورة ${existingInv.invoiceNumber}`,
-              doThis: "حصّل كامل المبلغ المتبقي عند التسليم أو فعّل خيار البيع الآجل باعتماد المدير",
+              doThis: "حصّل كامل المبلغ المتبقي عند التسليم أو فعّل خيار البيع الآجل",
             }),
-          });
-        }
-        if (requiresFullPaymentAtHandover(woPaymentMode, !!wo.hasDelivery)) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: COD_PICKUP_PAYMENT_ERROR_AR(remainingAfterPay.toFixed(2)),
           });
         }
         if (effectiveCustomerId == null) {
@@ -502,17 +652,28 @@ export async function deliverWorkOrderInTx(
             }),
           });
         }
-        if (!isElevated && !input.managerOverrideByUserId) {
+        existingDebtApprovalMode = await authorizeDirectCreditHandoverTx(tx, {
+          customerId: effectiveCustomerId,
+          branchId: Number(wo.branchId),
+          unpaidAmount: remainingAfterPay,
+          alreadyBookedAmount: existingInv.customerId != null ? goodsRemaining : money(0),
+          actor,
+          isElevated,
+          managerOverrideByUserId: input.managerOverrideByUserId,
+        });
+        if (
+          requiresFullPaymentAtHandover(woPaymentMode, !!wo.hasDelivery, {
+            allowCreditConversion: existingDebtApprovalMode != null,
+          })
+        ) {
           throw new TRPCError({
-            code: "FORBIDDEN",
-            message: appErrorMessage({
-              what: "اعتماد المدير مطلوب لإضافة المتبقي لذمة العميل",
-              why: `الموظف الحالي ليس مديراً ويلزم اعتماد مسؤول لإبقاء ${remainingAfterPay.toFixed(2)} د.ع في ذمة العميل`,
-              doThis: "أدخل اعتماد المدير لإتمام التسليم الآجل أو استوفِ كامل المبلغ المتبقي",
-            }),
+            code: "BAD_REQUEST",
+            message: COD_PICKUP_PAYMENT_ERROR_AR(remainingAfterPay.toFixed(2)),
           });
         }
       }
+      const nextExistingPaymentMode: CodPaymentMode =
+        remainingAfterPay.gt(0) && input.addToCustomerDebt ? "CREDIT" : woPaymentMode;
 
       const splitPlan = paidNow.gt(0)
         ? allocateCombinedPaymentLegs({
@@ -714,6 +875,9 @@ export async function deliverWorkOrderInTx(
               status: nextInvStatus,
               paymentMethod: nextPaymentMethod,
               paymentDate: new Date(),
+              ...(nextExistingPaymentMode === "CREDIT" && existingInv.paymentMode !== "CREDIT"
+                ? { paymentMode: "CREDIT" as const }
+                : {}),
               ...(existingInv.customerId == null && effectiveCustomerId != null
                 ? { customerId: effectiveCustomerId }
                 : {}),
@@ -738,7 +902,8 @@ export async function deliverWorkOrderInTx(
         }
       } else if (
         (existingInv.customerId == null && effectiveCustomerId != null) ||
-        (existingInv.shiftId == null && deliveryShiftId != null)
+        (existingInv.shiftId == null && deliveryShiftId != null) ||
+        (nextExistingPaymentMode === "CREDIT" && existingInv.paymentMode !== "CREDIT")
       ) {
         await tx
           .update(invoices)
@@ -748,6 +913,9 @@ export async function deliverWorkOrderInTx(
               : {}),
             ...(existingInv.shiftId == null && deliveryShiftId != null
               ? { shiftId: deliveryShiftId }
+              : {}),
+            ...(nextExistingPaymentMode === "CREDIT" && existingInv.paymentMode !== "CREDIT"
+              ? { paymentMode: "CREDIT" as const }
               : {}),
           })
           .where(eq(invoices.id, Number(existingInv.id)));
@@ -765,6 +933,9 @@ export async function deliverWorkOrderInTx(
           kanbanState: "NORMAL",
           blockedReason: null,
           deliveredAt,
+          ...(nextExistingPaymentMode === "CREDIT" && wo.paymentMode !== "CREDIT"
+            ? { paymentMode: "CREDIT" as const }
+            : {}),
         })
         .where(eq(workOrders.id, Number(wo.id)));
 
@@ -778,6 +949,13 @@ export async function deliverWorkOrderInTx(
           invoiceNumber: existingInv.invoiceNumber,
           paidNow: toDbMoney(paidNow),
           reusedPriorInvoice: true,
+          ...(existingDebtApprovalMode
+            ? {
+                paymentMode: nextExistingPaymentMode,
+                debtApprovalMode: existingDebtApprovalMode,
+                managerOverrideByUserId: input.managerOverrideByUserId ?? null,
+              }
+            : {}),
         },
         actorUserId: actor.userId,
         branchId: Number(wo.branchId),
@@ -1043,31 +1221,32 @@ export async function deliverWorkOrderInTx(
     const totalPaid = round2(depositPaid.plus(goodsPaidNow));
     const unpaidPortion = round2(combinedTotalDue.minus(paidNow));
     const woPaymentMode = (wo.paymentMode ?? "PREPAID") as CodPaymentMode;
-    if (requiresFullPaymentAtHandover(woPaymentMode, !!wo.hasDelivery) && unpaidPortion.gt(0)) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: COD_PICKUP_PAYMENT_ERROR_AR(unpaidPortion.toFixed(2)),
-      });
-    }
-    if (hasCashLeg && paidNow.gt(0) && deliveryShiftId == null) {
-      throw new TRPCError({
-        code: "PRECONDITION_FAILED",
-        message: "افتح وردية RECEPTION قبل قبض دفعة أمر الشغل نقداً؛ لا يجوز DRAWER بلا وردية استقبال مقفلة",
-      });
-    }
-
-    // حظر تسليم أي طلب استلام مباشر بمتبقٍ غير مستحصل بدون اعتماد مدير صريح لإضافته إلى ذمة العميل
     const isDirectPickup = !wo.hasDelivery;
     const isElevated = actor.role === "manager" || actor.role === "admin";
+    let newInvoiceDebtApprovalMode: DirectCreditApprovalMode | null = null;
     if (isDirectPickup && unpaidPortion.gt(0)) {
-      if (input.enforceDebtApproval || input.addToCustomerDebt !== undefined) {
+      if (input.addToCustomerDebt) {
+        newInvoiceDebtApprovalMode = await authorizeDirectCreditHandoverTx(tx, {
+          customerId: Number(wo.customerId),
+          branchId: Number(wo.branchId),
+          unpaidAmount: unpaidPortion,
+          actor,
+          isElevated,
+          managerOverrideByUserId: input.managerOverrideByUserId,
+        });
+      } else if (requiresFullPaymentAtHandover(woPaymentMode, !!wo.hasDelivery)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: COD_PICKUP_PAYMENT_ERROR_AR(unpaidPortion.toFixed(2)),
+        });
+      } else if (input.enforceDebtApproval || input.addToCustomerDebt !== undefined) {
         if (!input.addToCustomerDebt) {
           throw new TRPCError({
             code: "BAD_REQUEST",
             message: appErrorMessage({
               what: "لا يمكن تسليم الطلب بمتبقٍ مالي غير مستحصل",
               why: `يوجد متبقٍ غير مدفوع بقيمة ${unpaidPortion.toFixed(2)} د.ع`,
-              doThis: "استوفِ كامل المبلغ نقداً أو اطلب اعتماد المدير لإضافة المتبقي إلى ذمة العميل",
+              doThis: "استوفِ كامل المبلغ أو فعّل ترحيل المتبقي إلى ذمة العميل",
             }),
           });
         }
@@ -1083,6 +1262,27 @@ export async function deliverWorkOrderInTx(
         }
       }
     }
+    if (
+      requiresFullPaymentAtHandover(woPaymentMode, !!wo.hasDelivery, {
+        allowCreditConversion: newInvoiceDebtApprovalMode != null,
+      }) &&
+      unpaidPortion.gt(0)
+    ) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: COD_PICKUP_PAYMENT_ERROR_AR(unpaidPortion.toFixed(2)),
+      });
+    }
+    if (hasCashLeg && paidNow.gt(0) && deliveryShiftId == null) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: "افتح وردية RECEPTION قبل قبض دفعة أمر الشغل نقداً؛ لا يجوز DRAWER بلا وردية استقبال مقفلة",
+      });
+    }
+    const effectiveInvoicePaymentMode: CodPaymentMode =
+      isDirectPickup && unpaidPortion.gt(0) && input.addToCustomerDebt
+        ? "CREDIT"
+        : woPaymentMode;
     // ش١ (٥/٨): فاتورة التسليم تنتمي لوردية مُسلِّمها — كانت تُنشأ بلا shiftId فتسقط خارج
     // طابور فواتير المحطة (innerJoin shifts) وخارج نطاق reception.collectOnInvoice، بينما هي
     // **الحالة الأولى** لتسديد المتبقّي (عربونٌ مقبوض والباقي عند الاستلام). تُحلّ مبكراً وتُعاد
@@ -1098,10 +1298,15 @@ export async function deliverWorkOrderInTx(
     // الترتيب القانوني الوحيد: **وردية ← عميل ← عدّاد**، فيسبق هذا القفلُ كلَّ ما يمسّ العميل.
     // (أثرٌ جانبيّ مقصود: من لا وردية استقبالٍ له ويتجاوز سقف الائتمان معاً يرى رسالة الوردية
     // أوّلاً بدل رسالة الائتمان — كلتاهما حاجزٌ مشروع ولا أثر ماليّ للترتيب بينهما.)
-    if (wo.customerId && unpaidPortion.gt(0) && !(await readOpeningWindowState(tx)).active) {
+    if (
+      wo.customerId &&
+      unpaidPortion.gt(0) &&
+      newInvoiceDebtApprovalMode == null &&
+      !(await readOpeningWindowState(tx)).active
+    ) {
       const hasCreditOverride = Boolean(input.addToCustomerDebt && (isElevated || input.managerOverrideByUserId != null));
       if (!hasCreditOverride) {
-        await assertCreditLimit(tx, Number(wo.customerId), unpaidPortion, Number(wo.branchId), woPaymentMode);
+        await assertCreditLimit(tx, Number(wo.customerId), unpaidPortion, Number(wo.branchId), effectiveInvoicePaymentMode);
       }
     }
 
@@ -1137,9 +1342,9 @@ export async function deliverWorkOrderInTx(
       status,
       paidAmount: toDbMoney(totalPaid),
       paymentMethod: effectiveInvoicePaymentMethod,
-      // Codex #854 P2: نشرُ paymentMode من الأمر إلى الفاتورة عند التسليم — الأمرُ ومستنده
-      // التجاريّ يجب أن يتّفقا على «كيف حُصِّل الرصيد».
-      paymentMode: woPaymentMode,
+      // Codex #854 P2: نشرُ paymentMode من الأمر إلى الفاتورة عند التسليم — وعند الترحيل للذمة
+      // يُرقَّى كلاهما إلى CREDIT ذرياً لمنع انقسام الهوية المالية.
+      paymentMode: effectiveInvoicePaymentMode,
       paymentDate: totalPaid.gt(0) ? new Date() : null,
       notes: `أمر شغل ${wo.orderNumber}: ${wo.title}`,
       salespersonNameSnapshot,
@@ -1388,6 +1593,9 @@ export async function deliverWorkOrderInTx(
         blockedReason: null,
         invoiceId,
         deliveredAt,
+        ...(effectiveInvoicePaymentMode === "CREDIT" && wo.paymentMode !== "CREDIT"
+          ? { paymentMode: "CREDIT" as const }
+          : {}),
       })
       .where(eq(workOrders.id, Number(wo.id)));
 
@@ -1400,6 +1608,13 @@ export async function deliverWorkOrderInTx(
         invoiceId,
         invoiceNumber,
         paidNow: toDbMoney(paidNow),
+        ...(newInvoiceDebtApprovalMode
+          ? {
+              paymentMode: effectiveInvoicePaymentMode,
+              debtApprovalMode: newInvoiceDebtApprovalMode,
+              managerOverrideByUserId: input.managerOverrideByUserId ?? null,
+            }
+          : {}),
       },
       actorUserId: actor.userId,
       branchId: Number(wo.branchId),

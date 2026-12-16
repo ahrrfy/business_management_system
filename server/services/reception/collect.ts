@@ -7,14 +7,23 @@
 // الفاتورة ضمن نطاق طابور الاستقبال (وردية إنشائها RECEPTION) — ليست باباً خلفياً عاماً
 // على مبيعات التجزئة (§٩.٢).
 import { TRPCError } from "@trpc/server";
-import { eq } from "drizzle-orm";
-import { invoices, shifts } from "../../../drizzle/schema";
+import { and, eq, inArray, notInArray } from "drizzle-orm";
+import { customers, deliveryConsignments, invoices, shifts } from "../../../drizzle/schema";
+import { fulfillmentCharges } from "../../../drizzle/fulfillmentSchema";
+import { isCreditSaleWithinCap } from "@shared/atomicPermissions";
+import { appErrorMessage } from "@shared/errors";
+import { isDeadInvoiceStatus } from "@shared/invoiceStatus";
 import { getDb } from "../../db";
+import { assertCreditLimit } from "../../lib/credit";
 import { retryOnDeadlock } from "../../lib/retryDeadlock";
+import { loadCurrentOperationalAuthorityTx } from "../authorization/currentOperationalAuthority";
+import { chargeRemaining } from "../fulfillment/charges";
+import { money, round2, toDbMoney } from "../money";
+import { readOpeningWindowState } from "../openingModeService";
 import { assertPosPaymentMethodEnabled } from "../posPaymentPolicy";
 import { processPayment } from "../sale/payment";
 import { getOpenShift } from "../shiftService";
-import { type Actor } from "../tx";
+import { type Actor, withTx } from "../tx";
 import { assertTelecomCollectAllowed } from "./telecom";
 import type { CollectOnInvoiceInput } from "./types";
 
@@ -170,4 +179,248 @@ export async function collectOnReceptionInvoice(
     ...result,
     collectedIntoShiftId: myShift ? Number(myShift.id) : null,
   };
+}
+
+export async function convertHandoverInvoiceToCredit(
+  input: {
+    invoiceId: number;
+    managerOverrideByUserId?: number | null;
+  },
+  actor: Actor & { role?: string; isOwner?: boolean },
+): Promise<{
+  invoiceId: number;
+  invoiceNumber: string;
+  paymentMode: "CREDIT";
+  remainingAmount: string;
+  approvalMode: "CREDIT_CUSTOMER_WITHIN_LIMIT" | "MANAGER_OVERRIDE";
+}> {
+  return retryOnDeadlock(() =>
+    withTx(async (tx) => {
+      const [inv] = await tx
+        .select()
+        .from(invoices)
+        .where(eq(invoices.id, input.invoiceId))
+        .for("update")
+        .limit(1);
+      if (!inv) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: appErrorMessage({
+            what: "تعذّر تحويل الفاتورة إلى آجل",
+            why: "الفاتورة المطلوبة غير موجودة أو لم تعد متاحة",
+            doThis: "حدّث قائمة التسليم وتحقّق من رقم الفاتورة قبل إعادة المحاولة",
+          }),
+        });
+      }
+      const elevated = actor.role === "admin" || actor.isOwner === true;
+      if (!elevated && actor.branchId != null && Number(inv.branchId) !== Number(actor.branchId)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر تحويل الفاتورة إلى آجل",
+            why: "الفاتورة تخص فرعاً آخر خارج نطاق فرع حسابك الحالي",
+            doThis: "انتقل إلى الفرع المالك للفاتورة أو اطلب معالجتها من مخوّل ذلك الفرع",
+          }),
+        });
+      }
+      const invShift =
+        inv.shiftId != null
+          ? (
+              await tx
+                .select({ shiftType: shifts.shiftType })
+                .from(shifts)
+                .where(eq(shifts.id, Number(inv.shiftId)))
+                .limit(1)
+            )[0]
+          : null;
+      const nullShiftWorkOrder = inv.shiftId == null && inv.sourceType === "WORKORDER";
+      if (!nullShiftWorkOrder && (!invShift || !["RECEPTION", "PRINT_SERVICES"].includes(invShift.shiftType))) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر تحويل الفاتورة من محطة الاستقبال",
+            why: "هذه الفاتورة صادرة خارج نطاق محطة خدمة الزبائن والطباعة",
+            doThis: "افتح شاشة الفواتير لمعالجتها من مسار المبيعات المناسب",
+          }),
+        });
+      }
+      if (isDeadInvoiceStatus(inv.status)) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "تعذّر تحويل الفاتورة إلى آجل",
+            why: "الفاتورة ملغاة أو مرتجعة بالكامل ولم تعد مفتوحة للتحصيل",
+            doThis: "أنشئ طلباً جديداً إن أراد الزبون إعادة الشراء بالآجل",
+          }),
+        });
+      }
+      if (inv.customerId == null) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "تعذّر تحويل الفاتورة إلى آجل",
+            why: "الفاتورة غير مربوطة بملف عميل مسجّل يمكن تقييد الذمة عليه",
+            doThis: "اربط الفاتورة بعميل مسجّل أو استوفِ قيمتها نقداً",
+          }),
+        });
+      }
+      const [activeCn] = await tx
+        .select({ id: deliveryConsignments.id })
+        .from(deliveryConsignments)
+        .where(
+          and(
+            eq(deliveryConsignments.invoiceId, Number(inv.id)),
+            notInArray(deliveryConsignments.status, ["CANCELLED", "RETURNED"]),
+          ),
+        )
+        .limit(1);
+      if (activeCn) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "تعذّر تحويل الفاتورة إلى آجل",
+            why: "الفاتورة مسندة حالياً لإرسالية توصيل نشطة",
+            doThis: "ألغِ إسناد التوصيل أولاً ثم أعد تنفيذ التحويل للاستلام الآجل",
+          }),
+        });
+      }
+
+      const charges = await tx
+        .select()
+        .from(fulfillmentCharges)
+        .where(
+          and(
+            eq(fulfillmentCharges.invoiceId, Number(inv.id)),
+            inArray(fulfillmentCharges.status, ["APPROVED", "COMPLETED"]),
+          ),
+        )
+        .for("update");
+      const extraUnpaid = round2(
+        charges.reduce((sum, ch) => sum.plus(money(chargeRemaining(ch))), money(0)),
+      );
+      const goodsRemRaw = round2(
+        money(inv.total)
+          .minus(money(inv.returnedTotal ?? "0"))
+          .minus(money(inv.paidAmount ?? "0")),
+      );
+      const goodsRem = goodsRemRaw.gt(0) ? goodsRemRaw : money(0);
+      const remaining = round2(goodsRem.plus(extraUnpaid));
+      if (remaining.lte(0)) {
+        return {
+          invoiceId: Number(inv.id),
+          invoiceNumber: inv.invoiceNumber,
+          paymentMode: "CREDIT" as const,
+          remainingAmount: "0.00",
+          approvalMode: "CREDIT_CUSTOMER_WITHIN_LIMIT" as const,
+        };
+      }
+
+      const loadOptionalAuthorityTx = async (userId: number) => {
+        try {
+          return await loadCurrentOperationalAuthorityTx(tx, userId);
+        } catch (err) {
+          if (
+            err instanceof TRPCError &&
+            err.message.includes("حساب منفذ العملية غير موجود في سجل المستخدمين")
+          ) {
+            return null;
+          }
+          throw err;
+        }
+      };
+
+      const isManagerOrAdmin =
+        actor.role === "manager" || actor.role === "admin" || actor.isOwner === true;
+      const hasManagerOverride = isManagerOrAdmin || input.managerOverrideByUserId != null;
+      const openingActive = (await readOpeningWindowState(tx)).active;
+
+      await tx
+        .select({ id: customers.id })
+        .from(customers)
+        .where(eq(customers.id, Number(inv.customerId)))
+        .for("update")
+        .limit(1);
+
+      let approvalMode: "CREDIT_CUSTOMER_WITHIN_LIMIT" | "MANAGER_OVERRIDE";
+      if (hasManagerOverride) {
+        if (!openingActive) {
+          const approverId = input.managerOverrideByUserId ?? actor.userId;
+          const approverAuth = await loadOptionalAuthorityTx(Number(approverId));
+          const caps = approverAuth?.explicitCaps;
+          if (
+            approverAuth &&
+            !approverAuth.isOwner &&
+            caps?.maxCreditSaleLimitIqd !== undefined &&
+            !isCreditSaleWithinCap(toDbMoney(remaining), caps)
+          ) {
+            throw new TRPCError({
+              code: "FORBIDDEN",
+              message: appErrorMessage({
+                what: "مبلغ البيع الاجل يتجاوز سقف المدير المعتمد",
+                why: `المتبقي (${remaining.toFixed(2)} د.ع) يتجاوز سقف البيع الآجل المسموح للمدير المعتمد`,
+                doThis: "اطلب اعتماد مالك أو مدير بسقف أعلى أو حصّل دفعة تغطي الفرق",
+              }),
+            });
+          }
+        }
+        approvalMode = "MANAGER_OVERRIDE";
+      } else {
+        if (!openingActive) {
+          try {
+            await assertCreditLimit(tx, Number(inv.customerId), remaining, Number(inv.branchId), "CREDIT", {
+              alreadyBookedAmount: goodsRem,
+            });
+          } catch (err) {
+            if (err instanceof TRPCError && err.code === "FORBIDDEN") {
+              if (err.message.includes("معطّل أو محذوف")) throw err;
+              throw new TRPCError({
+                code: "FORBIDDEN",
+                message: appErrorMessage({
+                  what: "اعتماد المدير مطلوب لترحيل متبقي الفاتورة لذمة العميل",
+                  why: err.message.includes("نقديٌّ فقط")
+                    ? `العميل نقدي فقط ويلزم اعتماد مسؤول لترحيل ${remaining.toFixed(2)} د.ع`
+                    : `المبلغ المتبقي (${remaining.toFixed(2)} د.ع) يتجاوز السقف الائتماني المتاح للعميل`,
+                  doThis: "أدخل اعتماد المدير لإتمام التسليم الآجل أو حصّل المبلغ الآن",
+                }),
+              });
+            }
+            throw err;
+          }
+          const actorAuth = await loadOptionalAuthorityTx(actor.userId);
+          const caps = actorAuth?.explicitCaps;
+          if (
+            actorAuth &&
+            !actorAuth.isOwner &&
+            caps?.maxCreditSaleLimitIqd !== undefined &&
+            !isCreditSaleWithinCap(toDbMoney(remaining), caps)
+          ) {
+            throw new TRPCError({
+              code: "FORBIDDEN",
+              message: appErrorMessage({
+                what: "اعتماد المدير مطلوب لترحيل متبقي الفاتورة لذمة العميل",
+                why: `المبلغ المتبقي (${remaining.toFixed(2)} د.ع) يتجاوز سقف البيع الآجل المسموح لحسابك`,
+                doThis: "أدخل اعتماد المدير لإتمام التسليم الآجل أو حصّل المبلغ الآن",
+              }),
+            });
+          }
+        }
+        approvalMode = "CREDIT_CUSTOMER_WITHIN_LIMIT";
+      }
+
+      if (inv.paymentMode !== "CREDIT") {
+        await tx
+          .update(invoices)
+          .set({ paymentMode: "CREDIT" })
+          .where(eq(invoices.id, Number(inv.id)));
+      }
+
+      return {
+        invoiceId: Number(inv.id),
+        invoiceNumber: inv.invoiceNumber,
+        paymentMode: "CREDIT" as const,
+        remainingAmount: remaining.toFixed(2),
+        approvalMode,
+      };
+    }),
+  );
 }

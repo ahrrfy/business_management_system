@@ -24,6 +24,11 @@ export interface SiblingWorkOrderItem {
   salePrice: string;
   deposit: string | null;
   hasDelivery: boolean;
+  customerId?: number | null;
+  alreadyBookedAmount?: string | null;
+  customerCreditPolicy?: "NO_CUSTOMER" | "CASH_ONLY" | "CREDIT_ELIGIBLE" | null;
+  creditDirectAllowed?: boolean;
+  creditBlockReason?: string | null;
   customerName: string | null;
   customerPhone: string | null;
 }
@@ -531,11 +536,13 @@ export async function findSiblingWorkOrdersByBaseCode(
       salePrice: workOrders.salePrice,
       deposit: workOrders.deposit,
       invoiceId: workOrders.invoiceId,
+      invoiceCustomerId: invoices.customerId,
       invoiceStatus: invoices.status,
       invoiceTotal: invoices.total,
       invoiceReturnedTotal: invoices.returnedTotal,
       invoicePaidAmount: invoices.paidAmount,
       hasDelivery: workOrders.hasDelivery,
+      customerId: workOrders.customerId,
       customerName: sql<string | null>`COALESCE(NULLIF(${customers.name}, ''), NULLIF(${workOrders.contactName}, ''))`,
       customerPhone: sql<string | null>`COALESCE(NULLIF(${workOrders.deliveryPhone}, ''), NULLIF(${workOrders.contactPhone}, ''), NULLIF(${customers.whatsapp}, ''), NULLIF(${customers.phone}, ''))`,
     })
@@ -594,6 +601,17 @@ export async function findSiblingWorkOrdersByBaseCode(
         : null,
       extraSummary,
     );
+    const siblingBooked =
+      r.invoiceId != null &&
+      r.invoiceCustomerId != null &&
+      r.invoiceStatus != null &&
+      !isDeadInvoiceStatus(r.invoiceStatus)
+        ? round2(
+            money(r.invoiceTotal ?? "0")
+              .minus(money(r.invoiceReturnedTotal ?? "0"))
+              .minus(money(r.invoicePaidAmount ?? "0")),
+          )
+        : money(0);
     return {
       id: Number(r.id),
       orderNumber: r.orderNumber,
@@ -602,6 +620,8 @@ export async function findSiblingWorkOrdersByBaseCode(
       salePrice: financials.salePrice,
       deposit: financials.deposit,
       hasDelivery: Boolean(r.hasDelivery),
+      customerId: r.customerId != null ? Number(r.customerId) : null,
+      alreadyBookedAmount: siblingBooked.gt(0) ? siblingBooked.toFixed(2) : "0.00",
       customerName: r.customerName ?? null,
       customerPhone: r.customerPhone ?? null,
     };

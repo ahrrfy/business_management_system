@@ -18,6 +18,7 @@ import { SalesReturnDrawer } from "@/components/invoice/SalesReturnDrawer";
 import { QuickCancelInvoiceDialog } from "@/components/invoice/QuickCancelInvoiceDialog";
 import ReverseDeliveryRequestDialog from "@/components/workOrders/ReverseDeliveryRequestDialog";
 import { WorkOrderQuickCancelDialog } from "@/components/workOrders/WorkOrderQuickCancelDialog";
+import { StaffReturnRequestForm } from "@/components/reception/ReceptionInvoiceQueue";
 import { receptionInvoiceActions, receptionOperationAllowed } from "@/lib/receptionOperationAccess";
 import { fmt } from "@/lib/money";
 import { trpc } from "@/lib/trpc";
@@ -42,6 +43,7 @@ export function ReceptionQuickReturnCancelModal({
   const [q, setQ] = useState("");
   const [tab, setTab] = useState<"invoices" | "orders">("invoices");
   const [returnInvoiceId, setReturnInvoiceId] = useState<number | null>(null);
+  const [returnRequestRow, setReturnRequestRow] = useState<{ id: number; invoiceNumber: string; total: string } | null>(null);
   const [cancelInvoiceId, setCancelInvoiceId] = useState<number | null>(null);
   const [cancelWorkOrderId, setCancelWorkOrderId] = useState<number | null>(null);
 
@@ -225,6 +227,23 @@ export function ReceptionQuickReturnCancelModal({
                                   <RotateCcw aria-hidden className="size-3.5" />
                                   مرتجع
                                 </Button>
+                              ) : actions.canRequestReturn ? (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-8 gap-1 text-xs"
+                                  onClick={() =>
+                                    setReturnRequestRow({
+                                      id: r.id,
+                                      invoiceNumber: r.invoiceNumber,
+                                      total: String(r.total),
+                                    })
+                                  }
+                                >
+                                  <RotateCcw aria-hidden className="size-3.5" />
+                                  طلب مرتجع
+                                </Button>
                               ) : null}
                               {canCancelRow ? (
                                 <Button
@@ -314,12 +333,56 @@ export function ReceptionQuickReturnCancelModal({
         onOpenChange={(v) => {
           if (!v) setCancelInvoiceId(null);
         }}
-        onSwitchToReturn={(id) => setReturnInvoiceId(id)}
+        onSwitchToReturn={
+          actions.canCreateReturn
+            ? (id) => setReturnInvoiceId(id)
+            : actions.canRequestReturn
+              ? (id) => {
+                  const found = invoiceRows.find((r) => r.id === id);
+                  if (found) {
+                    setReturnRequestRow({
+                      id: found.id,
+                      invoiceNumber: found.invoiceNumber,
+                      total: String(found.total),
+                    });
+                  }
+                }
+              : undefined
+        }
         onSuccess={() => {
           setCancelInvoiceId(null);
           void invoicesQ.refetch();
         }}
       />
+
+      <Dialog
+        open={Boolean(returnRequestRow && actions.canRequestReturn)}
+        onOpenChange={(v) => {
+          if (!v) setReturnRequestRow(null);
+        }}
+      >
+        <DialogContent dir="rtl" className="sm:max-w-sm">
+          {returnRequestRow && (
+            <>
+              <DialogHeader>
+                <DialogTitle className="text-sm font-extrabold">
+                  طلب مرتجع — #{returnRequestRow.invoiceNumber}
+                </DialogTitle>
+                <DialogDescription className="text-xs">
+                  أدخل سبب طلب المرتجع لإرساله للاعتماد الإداري.
+                </DialogDescription>
+              </DialogHeader>
+              <StaffReturnRequestForm
+                row={returnRequestRow}
+                onClose={() => {
+                  setReturnRequestRow(null);
+                  void invoicesQ.refetch();
+                }}
+              />
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
 
       <WorkOrderQuickCancelDialog
         workOrderId={cancelWorkOrderId}

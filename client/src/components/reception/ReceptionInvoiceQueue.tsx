@@ -40,7 +40,7 @@ import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
 import { fmtDateTime } from "@/lib/date";
 import { isPosPaymentMethodEnabled } from "@shared/posPaymentPolicy";
-import { invoiceStatusLabel, invoiceStatusBadgeVariant } from "@shared/invoiceStatus";
+import { invoiceStatusLabel, invoiceStatusBadgeVariant, isDeadInvoiceStatus } from "@shared/invoiceStatus";
 import { CardBrandLogos } from "@/components/ui/CardBrandLogos";
 
 type QueueOut = RouterOutputs["reception"]["invoiceQueue"];
@@ -171,7 +171,12 @@ export function ReceptionInvoiceQueue({
   if (q.isError) return <ErrorState onRetry={() => q.refetch()} />;
 
   const remainingOf = (r: Row) =>
-    round2(D(r.total).minus(D(r.paidAmount ?? 0)).minus(D(r.returnedTotal ?? 0))).toNumber();
+    isDeadInvoiceStatus(r.status)
+      ? 0
+      : Math.max(
+          0,
+          round2(D(r.total).minus(D(r.paidAmount ?? 0)).minus(D(r.returnedTotal ?? 0))).toNumber(),
+        );
 
   const chip = (active: boolean) =>
     cn(
@@ -323,7 +328,15 @@ export function ReceptionInvoiceQueue({
                           {row.consignmentNumber}
                           <span className="text-muted-foreground">· {row.partyName ?? "مندوب"}</span>
                           <span className="text-muted-foreground">
-                            {row.consignmentStatus === "DELIVERED" ? "(سُلِّمت)" : row.consignmentStatus === "PARTIAL" ? "(جزئي)" : "(بالطريق)"}
+                            {row.consignmentStatus === "DELIVERED"
+                              ? "(سُلِّمت)"
+                              : row.consignmentStatus === "PARTIAL"
+                                ? "(جزئي)"
+                                : row.consignmentStatus === "RETURNED"
+                                  ? "(أُرجعت)"
+                                  : row.consignmentStatus === "WRITTEN_OFF"
+                                    ? "(شُطبت)"
+                                    : "(بالطريق)"}
                           </span>
                         </span>
                       ) : parsedWorkOrderId != null ? (
@@ -339,7 +352,7 @@ export function ReceptionInvoiceQueue({
                     </td>
                     <td className="px-2 py-2">
                       <div className="flex flex-wrap items-center justify-center gap-1">
-                        {actions.canCollect && remaining > 0 && (
+                        {isLiveRow && actions.canCollect && remaining > 0 && (
                           <Button size="sm" className="h-7 px-2 text-[10px]" onClick={() => setCollectTarget(row)}>
                             <HandCoins aria-hidden className="size-3 me-1" />
                             تسديد
@@ -519,7 +532,7 @@ export function ReceptionInvoiceQueue({
         invoiceId={cancelInvoiceId}
         open={cancelInvoiceId != null}
         onOpenChange={(v) => { if (!v) setCancelInvoiceId(null); }}
-        onSwitchToReturn={(id) => setInlineReturnId(id)}
+        onSwitchToReturn={actions.canCreateReturn ? (id) => setInlineReturnId(id) : undefined}
         onSuccess={() => {
           setCancelInvoiceId(null);
           resetPaging();
@@ -539,7 +552,7 @@ export function ReceptionInvoiceQueue({
   );
 }
 
-function StaffReturnRequestForm({ row, onClose }: { row: Row; onClose: () => void }) {
+export function StaffReturnRequestForm({ row, onClose }: { row: { id: number; invoiceNumber: string; total: string }; onClose: () => void }) {
   const utils = trpc.useUtils();
   const me = trpc.auth.me.useQuery();
   const canRequest = receptionInvoiceActions(me.data).canRequestReturn;

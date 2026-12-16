@@ -33,6 +33,9 @@ interface WorkOrderDeliveryPaymentCardProps {
   setPayReference: (val: string) => void;
   deliveryMgrApproval: ManagerApprovalInput | null;
   canSelfApproveDebt?: boolean;
+  creditDirectAllowed?: boolean;
+  customerCreditPolicy?: "NO_CUSTOMER" | "CASH_ONLY" | "CREDIT_ELIGIBLE" | null;
+  creditBlockReason?: string | null;
   deliveryAddToDebt?: boolean;
   onToggleSelfDebt?: (next: boolean) => void;
   onClearMgrApproval: () => void;
@@ -89,6 +92,9 @@ export function WorkOrderDeliveryPaymentCard({
   setPayReference,
   deliveryMgrApproval,
   canSelfApproveDebt = false,
+  creditDirectAllowed = false,
+  customerCreditPolicy = null,
+  creditBlockReason = null,
   deliveryAddToDebt = false,
   onToggleSelfDebt,
   onClearMgrApproval,
@@ -182,47 +188,89 @@ export function WorkOrderDeliveryPaymentCard({
               <span>متبقٍ غير مستحصل:</span>
               <span dir="ltr" className="tabular-nums font-mono text-sm">{fmt(unpaidRemainder.toFixed(2))} د.ع</span>
             </div>
-            <p className="text-muted-foreground text-[11px] leading-relaxed">
-              وفقاً لسياسة الرقابة المالية، يُمنع تسليم الطلب بمتبقٍ غير مستحصل إلا بعد استيفاء المبلغ كاملاً أو الحصول على اعتماد المسؤول لتحويله إلى ذمة العميل.
-            </p>
-            {deliveryMgrApproval || (canSelfApproveDebt && deliveryAddToDebt) ? (
-              <div className="flex items-center justify-between rounded bg-card/80 p-2 border border-border">
-                <span className="flex items-center gap-1.5 text-[var(--sem-pos)] font-semibold text-xs">
-                  <ShieldCheck aria-hidden className="size-4 shrink-0" />
-                  {canSelfApproveDebt && !deliveryMgrApproval
-                    ? "تم تفعيل إضافة المتبقي لذمة العميل بصلاحيتك الإدارية"
-                    : "تم اعتماد إضافة المتبقي لذمة العميل"}
-                </span>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="h-6 text-xs text-muted-foreground"
-                  onClick={canSelfApproveDebt && !deliveryMgrApproval ? () => onToggleSelfDebt?.(false) : onClearMgrApproval}
-                >
-                  إلغاء الاعتماد
-                </Button>
-              </div>
-            ) : canSelfApproveDebt ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="w-full text-xs font-semibold"
-                onClick={() => onToggleSelfDebt?.(true)}
-              >
-                إضافة المتبقي لذمة العميل (بصلاحيتي الإدارية)
-              </Button>
+            {customerCreditPolicy === "NO_CUSTOMER" ? (
+              <p className="text-destructive font-semibold text-[11px] leading-relaxed">
+                الطلب غير مربوط بعميل مسجّل — حصّل كامل المبلغ الآن أو اربط الطلب بعميل أولاً.
+              </p>
+            ) : creditDirectAllowed ? (
+              <>
+                <p className="text-muted-foreground text-[11px] leading-relaxed">
+                  عميل آجل مؤهّل — يمكنك ترحيل المتبقي لحسابه الآجل مباشرةً ضمن السقف المعتمد دون الحاجة لاعتماد مدير.
+                </p>
+                {deliveryAddToDebt ? (
+                  <div className="flex items-center justify-between rounded bg-card/80 p-2 border border-border">
+                    <span className="flex items-center gap-1.5 text-[var(--sem-pos)] font-semibold text-xs">
+                      <ShieldCheck aria-hidden className="size-4 shrink-0" />
+                      سيُرحَّل المتبقي لذمة العميل الآجل (فاتورة آجلة)
+                    </span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-6 text-xs text-muted-foreground"
+                      onClick={() => onToggleSelfDebt?.(false)}
+                    >
+                      تراجع
+                    </Button>
+                  </div>
+                ) : (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="w-full text-xs font-semibold border-[var(--sem-pos)]/50 text-[var(--sem-pos)]"
+                    onClick={() => onToggleSelfDebt?.(true)}
+                  >
+                    ترحيل المتبقي لذمة العميل (آجل)
+                  </Button>
+                )}
+              </>
             ) : (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="w-full text-xs font-semibold"
-                onClick={onRequestMgrApproval}
-              >
-                طلب اعتماد المدير لإضافة المتبقي لذمة العميل
-              </Button>
+              <>
+                <p className="text-muted-foreground text-[11px] leading-relaxed">
+                  {creditBlockReason ??
+                    "وفقاً لسياسة الرقابة المالية، يُمنع تسليم الطلب بمتبقٍ غير مستحصل إلا بعد استيفاء المبلغ كاملاً أو الحصول على اعتماد المسؤول لتحويله إلى ذمة العميل."}
+                </p>
+                {deliveryMgrApproval || (canSelfApproveDebt && deliveryAddToDebt) ? (
+                  <div className="flex items-center justify-between rounded bg-card/80 p-2 border border-border">
+                    <span className="flex items-center gap-1.5 text-[var(--sem-pos)] font-semibold text-xs">
+                      <ShieldCheck aria-hidden className="size-4 shrink-0" />
+                      {canSelfApproveDebt && !deliveryMgrApproval
+                        ? "تم تفعيل إضافة المتبقي لذمة العميل بصلاحيتك الإدارية"
+                        : "تم اعتماد إضافة المتبقي لذمة العميل"}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-6 text-xs text-muted-foreground"
+                      onClick={canSelfApproveDebt && !deliveryMgrApproval ? () => onToggleSelfDebt?.(false) : onClearMgrApproval}
+                    >
+                      إلغاء الاعتماد
+                    </Button>
+                  </div>
+                ) : canSelfApproveDebt ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="w-full text-xs font-semibold"
+                    onClick={() => onToggleSelfDebt?.(true)}
+                  >
+                    إضافة المتبقي لذمة العميل (بصلاحيتي الإدارية)
+                  </Button>
+                ) : (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="w-full text-xs font-semibold"
+                    onClick={onRequestMgrApproval}
+                  >
+                    طلب اعتماد المدير لإضافة المتبقي لذمة العميل
+                  </Button>
+                )}
+              </>
             )}
           </div>
         )}
