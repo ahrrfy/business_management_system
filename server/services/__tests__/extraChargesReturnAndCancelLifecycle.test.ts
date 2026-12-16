@@ -76,7 +76,6 @@ function makeCaller(user: {
       isOwner: Boolean(user.isOwner),
     } as TrpcContext["user"],
     sessionId: null,
-    nativeClientId: null,
   };
   return appRouter.createCaller(ctx);
 }
