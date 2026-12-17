@@ -4,6 +4,8 @@
  * without mutating backend state or loosening Content-Security-Policy headers.
  */
 
+import { hasStorefrontMarketingConsent } from "@/components/storefront/ConsentChoice";
+
 export interface ZarazAnalyticsBridge {
   track?: (eventName: string, properties?: Record<string, unknown>) => void;
 }
@@ -31,6 +33,7 @@ function dispatchZarazEvent(
   properties: Record<string, unknown>,
 ): void {
   try {
+    if (!hasStorefrontMarketingConsent()) return;
     const win =
       typeof window !== "undefined"
         ? (window as unknown as WindowWithZaraz)
@@ -62,6 +65,40 @@ export function trackStorefrontMetaAddToCart(input: {
     payload.value = Math.round(unitPrice * quantity * 100) / 100;
   }
   dispatchZarazEvent("AddToCart", payload);
+}
+
+export function trackStorefrontMetaAddedCartDelta(
+  previous: ReadonlyMap<string, { qty: number }>,
+  next: ReadonlyMap<
+    string,
+    { productId: number; name: string; price: string | number; qty: number }
+  >,
+): void {
+  for (const [key, line] of next) {
+    const prevQty = previous.get(key)?.qty ?? 0;
+    const addedQty = line.qty - prevQty;
+    if (addedQty > 0) {
+      trackStorefrontMetaAddToCart({
+        productId: line.productId,
+        productName: line.name,
+        price: line.price,
+        quantity: addedQty,
+      });
+    }
+  }
+}
+
+export function sumStorefrontSubmittedQuantities(
+  lines: ReadonlyArray<{ quantity: number }> | undefined,
+): number {
+  if (!lines?.length) return 0;
+  let total = 0;
+  for (const line of lines) {
+    if (Number.isFinite(line.quantity) && line.quantity > 0) {
+      total += Math.floor(line.quantity);
+    }
+  }
+  return total;
 }
 
 export function trackStorefrontMetaPurchase(input: {
