@@ -12,6 +12,7 @@ import { type CheckoutFieldErrors,type CheckoutForm,DEFAULT_FORM,STOREFRONT_PERS
 import { storefrontSharingActions } from "@/components/storefront/storefrontSharing";
 import { storefrontCatalogProductScope } from "@/components/storefront/storefrontCatalogModel";
 import { storefrontShippingThreshold } from "@/lib/storefrontShipping";
+import { trackStorefrontMetaAddToCart,trackStorefrontMetaPurchase } from "@/lib/storefrontMetaPixel";
 export { BundleMedia,clampStorefrontZoomPoint,computeStorefrontZoomLensGeometry,storefrontMediaUrls,storefrontVariantMedia } from "@/components/storefront/StorefrontMedia";
 export { recommendationActionLabel,recommendationNeedsSelection,storefrontProductCanBeOrdered } from "@/components/storefront/StorefrontRecommendations";
 export { addStorefrontCartLine,addStorefrontCartLines,applyStorefrontProductQuantityDelta,reconcileStorefrontCartPricing,reconcileStorefrontCartQuote,recordStorefrontCartChange,resolveStorefrontProductQuantityDelta,setStorefrontCartQuantity,summarizeStorefrontProductCartQuantities,type CartLine,type StorefrontCartProduct,type StorefrontCartSelection,type StorefrontPricingSnapshot,type StorefrontProductCartSummary,type StorefrontProductQuantityDeltaAction } from "@/components/storefront/storefrontCartMath";
@@ -576,6 +577,7 @@ function StorefrontContent() {
         total: res.total,
         reservationExpiresAt: res.reservationExpiresAt,
       });
+      trackStorefrontMetaPurchase({ orderNumber: res.orderNumber, total: res.total, itemCount: cartRef.current.size });
       if (res.guestTrackingToken && res.guestTrackingExpiresAt) {
         const expiresAt = res.guestTrackingExpiresAt instanceof Date
           ? res.guestTrackingExpiresAt.toISOString()
@@ -983,6 +985,7 @@ function StorefrontContent() {
       return false;
     }
     if (hasStorefrontAnalyticsConsent()) trackConversion.mutate({ event: "ADD_TO_CART" });
+    trackStorefrontMetaAddToCart({ productId: p.productId, productName: p.productName, price: eff, quantity: 1 });
     recordStorefrontCartChange();
     const next = addStorefrontCartLine(cartRef.current, p, eff);
     cartRef.current = next;
@@ -1083,6 +1086,7 @@ function StorefrontContent() {
     const changed = Array.from(next).some(([key, line]) => (previous.get(key)?.qty ?? 0) < line.qty);
     if (!changed) { setCartStatus("بلغت الكمية المتوفرة من الاختيارات المحددة."); return false; }
     if (hasStorefrontAnalyticsConsent()) trackConversion.mutate({ event: "ADD_TO_CART" });
+    selections.forEach((s) => trackStorefrontMetaAddToCart({ productId: s.productId, productName: s.productName, price: s.effectivePrice, quantity: s.quantity }));
     recordStorefrontCartChange();
     cartRef.current = next;
     setCart(next);
