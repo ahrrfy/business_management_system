@@ -44,9 +44,12 @@ import {
   productionRecipes,
   products,
   purchaseOrderItems,
+  purchaseOrders,
   quotationItems,
   receptionDraftLines,
+  receptionDrafts,
   reservationLines,
+  reservations,
   reservationStock,
   stocktakeItems,
   stocktakeSessions,
@@ -418,16 +421,27 @@ export function assertVariantSanityOrThrow(
   variantLabel: string,
   costPrice: string,
   units: UnitPricing[],
+  opts?: { redactCost?: boolean },
 ): void {
   const issues = checkVariantSanity(costPrice, units);
   const blocker = issues.find((i) => i.level === "blocker");
   if (blocker) {
+    const involvesCost =
+      blocker.field === "costPrice" || blocker.code.startsWith("cost_");
+    const safeMessage =
+      opts?.redactCost && involvesCost
+        ? "سعر البيع المدخل منخفض بشكل شاذ مقارنةً بالتكلفة المسجّلة لهذه الوحدة"
+        : blocker.message;
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: appErrorMessage({
-        what: `[${variantLabel}] ${blocker.message}`,
-        why: "حارس عقلانية الأسعار (priceSanity) يوقف تكلفةً تفوق سعر البيع بخمسة أضعاف أو معاملَ تحويلٍ غير صالح قبل أن يوقفا الكاشير",
-        doThis: "صحّح التكلفة أو سعر البيع أو معامل التحويل للوحدة المذكورة ثم احفظ",
+        what: `[${variantLabel}] ${safeMessage}`,
+        why: opts?.redactCost
+          ? "حارس عقلانية الأسعار يوقف سعر بيع منخفضاً بشكل شاذ أو معامل تحويل غير صالح قبل أن يوقفا الكاشير"
+          : "حارس عقلانية الأسعار (priceSanity) يوقف تكلفةً تفوق سعر البيع بخمسة أضعاف أو معاملَ تحويلٍ غير صالح قبل أن يوقفا الكاشير",
+        doThis: opts?.redactCost
+          ? "صحّح سعر البيع أو معامل التحويل للوحدة المذكورة ثم احفظ"
+          : "صحّح التكلفة أو سعر البيع أو معامل التحويل للوحدة المذكورة ثم احفظ",
       }),
     });
   }
@@ -443,7 +457,7 @@ export function assertCostChangeReasonOrThrow(
   oldCost: string | number | null | undefined,
   newCost: string | number,
   reason: string | null | undefined,
-  approval?: { actorUserId: number; approvedByManagerId?: number | null },
+  approval?: { actorUserId: number; actorIsOwner?: boolean; approvedByManagerId?: number | null },
 ): void {
   const sev = classifySeverity(newCost, { oldCost: oldCost ?? null });
   if (sev === "blocker" || sev === "catastrophic") {
@@ -459,7 +473,7 @@ export function assertCostChangeReasonOrThrow(
       });
     }
   }
-  if (sev === "catastrophic" && approval) {
+  if (sev === "catastrophic" && approval && approval.actorIsOwner !== true) {
     if (
       approval.approvedByManagerId == null ||
       approval.approvedByManagerId === approval.actorUserId
@@ -722,13 +736,23 @@ export async function isUnitIdentityUsed(
   const [inv] = await tx.select({ id: invoiceItems.id }).from(invoiceItems).where(eq(invoiceItems.productUnitId, unitId)).limit(1);
   if (inv) return true;
 
-  const [po] = await tx.select({ id: purchaseOrderItems.id }).from(purchaseOrderItems).where(eq(purchaseOrderItems.productUnitId, unitId)).limit(1);
+  const [po] = await tx
+    .select({ id: purchaseOrderItems.id })
+    .from(purchaseOrderItems)
+    .innerJoin(purchaseOrders, eq(purchaseOrderItems.purchaseOrderId, purchaseOrders.id))
+    .where(and(eq(purchaseOrderItems.productUnitId, unitId), ne(purchaseOrders.status, "CANCELLED")))
+    .limit(1);
   if (po) return true;
 
   const [qt] = await tx.select({ id: quotationItems.id }).from(quotationItems).where(eq(quotationItems.productUnitId, unitId)).limit(1);
   if (qt) return true;
 
-  const [rd] = await tx.select({ id: receptionDraftLines.id }).from(receptionDraftLines).where(eq(receptionDraftLines.productUnitId, unitId)).limit(1);
+  const [rd] = await tx
+    .select({ id: receptionDraftLines.id })
+    .from(receptionDraftLines)
+    .innerJoin(receptionDrafts, eq(receptionDraftLines.draftId, receptionDrafts.id))
+    .where(and(eq(receptionDraftLines.productUnitId, unitId), ne(receptionDrafts.status, "CANCELLED")))
+    .limit(1);
   if (rd) return true;
 
   const [rec] = await tx.select({ id: productionRecipes.id }).from(productionRecipes).where(eq(productionRecipes.outputProductUnitId, unitId)).limit(1);
@@ -749,7 +773,12 @@ export async function isUnitIdentityUsed(
   const [gift] = await tx.select({ id: giftVoucherLines.id }).from(giftVoucherLines).where(eq(giftVoucherLines.productUnitId, unitId)).limit(1);
   if (gift) return true;
 
-  const [resLine] = await tx.select({ id: reservationLines.id }).from(reservationLines).where(eq(reservationLines.productUnitId, unitId)).limit(1);
+  const [resLine] = await tx
+    .select({ id: reservationLines.id })
+    .from(reservationLines)
+    .innerJoin(reservations, eq(reservationLines.reservationId, reservations.id))
+    .where(and(eq(reservationLines.productUnitId, unitId), ne(reservations.status, "CANCELLED")))
+    .limit(1);
   if (resLine) return true;
 
   const [online] = await tx
@@ -841,16 +870,6 @@ export async function assertStorefrontPublishReadyTx(
     }
   }
 
-  if (!args.isActive) {
-    throw new TRPCError({
-      code: "BAD_REQUEST",
-      message: appErrorMessage({
-        what: "لا يمكن نشر صنف معطّل في المتجر",
-        why: "الصنف غير نشط حالياً فلا يُعرض لزبائن المتجر",
-        doThis: "فعّل الصنف أولاً ثم انشره في المتجر",
-      }),
-    });
-  }
   if (args.isService || !isSellableStockUsage(args.stockUsage)) {
     throw new TRPCError({
       code: "BAD_REQUEST",
@@ -860,6 +879,23 @@ export async function assertStorefrontPublishReadyTx(
           ? "الخدمات الفورية لا تُنشر كسلع مخزنية في المتجر"
           : "تصنيف استخدام الصنف (مادة خام أو مستلزم تشغيل) يمنع بيعه في المتجر",
         doThis: "أبقِ الصنف مخفياً عن المتجر أو غيّر استخدامه إلى «للبيع» إن كان سلعة مبيعة",
+      }),
+    });
+  }
+
+  // الصنف المنشور سابقاً إذا عُطّل مؤقتاً يحتفظ بعلَم showInStore ليعود كما كان عند إعادة التفعيل
+  // (استعلامات المتجر العام تفلتر products.isActive = true تلقائياً فلا يظهر الصنف المعطّل للزبائن).
+  if (wasAlreadyPublished && !args.isActive) {
+    return;
+  }
+
+  if (!args.isActive) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "لا يمكن نشر صنف معطّل في المتجر",
+        why: "الصنف غير نشط حالياً فلا يُعرض لزبائن المتجر",
+        doThis: "فعّل الصنف أولاً ثم انشره في المتجر",
       }),
     });
   }

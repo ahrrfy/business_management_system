@@ -113,6 +113,9 @@ function foldedCol(col: MySqlColumn): SQL {
 function searchableCols(): SQL[] {
   return [
     sql`coalesce(${products.searchNorm}, '')`,
+    foldedCol(products.posLabel),
+    foldedCol(products.storeTitle),
+    foldedCol(products.internalName),
     foldedCol(productVariants.sku),
     foldedCol(productVariants.variantName),
     foldedCol(productVariants.color),
@@ -207,6 +210,9 @@ function buildVariantCatalogSearchWhere(query: string | undefined): SQL | null {
 
   const variantCols = [
     sql`coalesce(${products.searchNorm}, '')`,
+    foldedCol(products.posLabel),
+    foldedCol(products.storeTitle),
+    foldedCol(products.internalName),
     foldedCol(productVariants.sku),
     foldedCol(productVariants.variantName),
     foldedCol(productVariants.color),

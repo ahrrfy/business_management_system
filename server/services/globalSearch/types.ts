@@ -6,7 +6,11 @@ export type SearchEntityType =
   | "PRODUCT"
   | "INVOICE"
   | "QUOTATION"
+  | "ONLINE_ORDER"
+  | "DELIVERY_CONSIGNMENT"
   | "PURCHASE_ORDER"
+  | "SUPPLIER_INVOICE"
+  | "VOUCHER"
   | "WORK_ORDER"
   | "CUSTOMER"
   | "SUPPLIER"
@@ -29,7 +33,7 @@ export type SearchResult = {
 
 import { canonicalizeBarcodeInput } from "../../../shared/barcodeNormalize";
 
-const DOC_PREFIX_RX = /^(INV|QT|PO|WO|SR|PR|ORD|CN|CNS)[-\s]?/i;
+const DOC_PREFIX_RX = /^(INV|QT|QUO|PO|WO|SR|PR|ORD|CN|CNS|SINV|VCH|RV|PV)[-\s]?/i;
 const NUM_ONLY_RX = /^\d+$/;
 const PHONE_PREFIX_RX = /^\+/;
 const IRAQI_PHONE_RX = /^(?:(?:\+|00)?964|0)?7\d{9}$/;

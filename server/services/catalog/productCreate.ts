@@ -62,6 +62,7 @@ export interface CreateProductInput {
   // بند بلا مخزون: البيع لا يُحرّك branchStock، ورصيد افتتاحي يُتجاهَل.
   // false صريحة تعني ناتجاً مخزنياً يمكن شراؤه أو إنتاجه حتى لو عُرض في نقطة الطباعة.
   isService?: boolean;
+  allowZeroMaterialsWorkOrder?: boolean;
   /** «يُباع بالطلب» (0318): صنفٌ مخزنيّ يُسمح ببيعه قبل توريده (شراءً من مورّد أو إنتاجاً داخلياً). */
   allowBackorder?: boolean;
   // print-catalog: توجيه البَند لنقطة بَيع الطباعة (productType=PRINT_SERVICE).
@@ -551,6 +552,7 @@ export async function createProduct(
         categoryId: input.categoryId ?? null,
         isCustomizable: input.isCustomizable ?? false,
         isService,
+        allowZeroMaterialsWorkOrder: isService ? Boolean(input.allowZeroMaterialsWorkOrder) : false,
         stockUsage: effectiveStockUsage,
         allowBackorder,
         showInReception: !!input.showInReception,

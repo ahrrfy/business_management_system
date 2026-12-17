@@ -90,6 +90,7 @@ export interface ProductForVariantEdit {
   isCustomizable: boolean;
   allowAutoCartRecommendations: boolean;
   isService: boolean;
+  allowZeroMaterialsWorkOrder?: boolean;
   stockUsage: StockUsage | null;
   /** «يُباع بالطلب» (0318): يُسمح ببيعه قبل توريده؛ يُغذَّى بشراءٍ من مورّد أو إنتاجٍ داخليّ. */
   allowBackorder: boolean;
@@ -255,7 +256,14 @@ export async function getProductForVariantEdit(productId: number, exec?: ReadDb)
   const priceOf = (unitId: number, tier: PriceTier) =>
     prices.find((pr) => Number(pr.productUnitId) === unitId && pr.priceTier === tier)?.price ?? "";
 
-  const variantRows: VariantEditRow[] = variants.map((v) => {
+  const variantRows: VariantEditRow[] = variants
+    .filter((v) => {
+      const hasActiveUnits = units.some((u) => Number(u.variantId) === Number(v.id));
+      const isRetiredSplitVariant =
+        !v.isActive && !hasActiveUnits && String(v.sku ?? "").endsWith(`-OLD-${v.id}`);
+      return !isRetiredSplitVariant;
+    })
+    .map((v) => {
     const myUnits = units.filter((u) => Number(u.variantId) === Number(v.id));
     const unitBarcodes: Record<string, string> = {};
     for (const u of myUnits) if (u.barcode) unitBarcodes[u.unitName] = u.barcode;
@@ -299,9 +307,14 @@ export async function getProductForVariantEdit(productId: number, exec?: ReadDb)
     };
   });
 
-  // القالب المشترك = وحدات أوّل متغيّر (مرتّبة: الأساس أولاً) — النموذج يصنع وحدات موحّدة عبر المتغيّرات.
+  // القالب المشترك = وحدات أوّل متغيّر نشط يملك وحداتٍ نشطة (مرتّبة: الأساس أولاً)
+  // كي لا تطمس المتغيّرات المؤرشفة/المعطّلة قالب الوحدات الجديد بعد التدوير أو التعطيل.
+  const templateVariantId =
+    variantRows.find((vr) => vr.isActive && vr.units.length > 0)?.id ??
+    variantRows.find((vr) => vr.units.length > 0)?.id ??
+    variantIds[0];
   const firstUnits = units
-    .filter((u) => Number(u.variantId) === variantIds[0])
+    .filter((u) => Number(u.variantId) === templateVariantId)
     .sort((a, b) => Number(b.isBaseUnit) - Number(a.isBaseUnit));
   const unitTemplate: VariantEditUnit[] = (firstUnits.length ? firstUnits : []).map((u) => ({
     unitName: u.unitName,
@@ -332,6 +345,7 @@ export async function getProductForVariantEdit(productId: number, exec?: ReadDb)
     isCustomizable: !!p.isCustomizable,
     allowAutoCartRecommendations: p.allowAutoCartRecommendations !== false,
     isService: !!p.isService,
+    allowZeroMaterialsWorkOrder: !!p.allowZeroMaterialsWorkOrder,
     stockUsage: (p.stockUsage as StockUsage | null) ?? null,
     allowBackorder: !!p.allowBackorder,
     isBundle: !!p.isBundle,

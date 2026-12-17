@@ -55,6 +55,7 @@ import { ensureBranchStockRowsForAllBranches } from "./inventory/stockLock";
 import { extractInsertId } from "../lib/insertId";
 import { rejectLegacyCatalogMediaWrite } from "./catalog/mediaWriteGuard";
 import { PRINT_SERVICE_TYPE } from "./printSaleService";
+import { assertNoOpenDeactivationCommitmentsTx } from "./catalog/openCommitments";
 import type { ProductRecipeChange } from "@shared/productRecipeSave";
 import { prepareProductRecipeChangeTx } from "./recipeService";
 
@@ -132,6 +133,7 @@ export interface UpdateProductVariantsInput {
   isCustomizable?: boolean;
   allowAutoCartRecommendations?: boolean;
   isService?: boolean;
+  allowZeroMaterialsWorkOrder?: boolean;
   /** «يُباع بالطلب» — نمط PATCH: `undefined` ⇒ لا تُمَسّ. */
   allowBackorder?: boolean;
   isActive?: boolean;
@@ -873,13 +875,27 @@ export async function updateProductWithVariantsTx(tx: Tx, input: UpdateProductVa
       else if (v0.isActive !== undefined) syncedSimpleActive = v0.isActive;
     }
     const effectiveProductIsActive = syncedSimpleActive ?? (input.isActive ?? !!p.isActive);
+    if (Boolean(p.isActive) && !effectiveProductIsActive) {
+      await assertNoOpenDeactivationCommitmentsTx(tx, input.productId, allVariantIds);
+    } else {
+      const deactivatedVariantIds = input.variants
+        .filter((v) => {
+          if (v.id == null) return false;
+          const existingRow = dbVariantById.get(Number(v.id));
+          return Boolean(existingRow?.isActive) && v.isActive === false;
+        })
+        .map((v) => Number(v.id));
+      if (deactivatedVariantIds.length > 0) {
+        await assertNoOpenDeactivationCommitmentsTx(tx, input.productId, deactivatedVariantIds);
+      }
+    }
 
     const effectiveCategoryId =
       input.categoryId !== undefined
         ? (input.categoryId ?? null)
         : (p.categoryId != null ? Number(p.categoryId) : null);
-    const eligibleForStore =
-      !willBeService && isSellableStockUsage(effectiveStockUsage) && effectiveProductIsActive;
+    const structurallyStoreEligible =
+      !willBeService && isSellableStockUsage(effectiveStockUsage);
     let nextShowInStore: boolean | undefined;
     if (input.showInStore !== undefined) {
       if (input.showInStore) {
@@ -918,7 +934,7 @@ export async function updateProductWithVariantsTx(tx: Tx, input: UpdateProductVa
         });
       }
       nextShowInStore = input.showInStore;
-    } else if (!eligibleForStore && p.showInStore) {
+    } else if (!structurallyStoreEligible && p.showInStore) {
       nextShowInStore = false;
     }
 
@@ -952,6 +968,11 @@ export async function updateProductWithVariantsTx(tx: Tx, input: UpdateProductVa
         isCustomizable: input.isCustomizable ?? !!p.isCustomizable,
         allowAutoCartRecommendations: input.allowAutoCartRecommendations ?? p.allowAutoCartRecommendations !== false,
         isService: willBeService,
+        ...(!willBeService
+          ? { allowZeroMaterialsWorkOrder: false }
+          : input.allowZeroMaterialsWorkOrder !== undefined
+            ? { allowZeroMaterialsWorkOrder: input.allowZeroMaterialsWorkOrder }
+            : {}),
         ...(!canHaveStockUsage
           ? { stockUsage: null }
           : input.stockUsage !== undefined

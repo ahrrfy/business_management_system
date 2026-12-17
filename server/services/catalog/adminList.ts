@@ -13,6 +13,9 @@ import { loadBundleUnitCosts } from "../bundleService";
 import type { StockUsage } from "@shared/stockUsage";
 import { loadVariantAvailability, type BundleCapacity } from "./variantAvailability";
 import { assertNoActiveDigitalInventoryBinding } from "../digitalCards/inventoryBindingGuard";
+import { appErrorMessage } from "@shared/errors";
+import { assertNoOpenDeactivationCommitmentsTx } from "./openCommitments";
+import { snapshotProductBeforeUpdate } from "./productUpdateGuards";
 
 /**
  * صفّ شاشة إدارة المنتجات: حبيبة (متغيّر × وحدة) لكن عبر LEFT JOIN —
@@ -527,10 +530,26 @@ export async function listProductsAdmin(
  * تفعيل/تعطيل منتج كاملاً. التعطيل يخفيه من الكاشير تلقائياً عبر شرط activeOnly
  * في listForPos/lookupByBarcode (مقصود) — ويبقى ظاهراً في قائمة الإدارة مع includeInactive.
  */
-export async function setProductActive(productId: number, isActive: boolean, _actor: Actor) {
+export async function setProductActive(
+  productId: number,
+  isActive: boolean,
+  actor: Actor,
+  options?: { reason?: string | null; requireReasonOnDeactivate?: boolean },
+) {
   return withTx(async (tx) => {
     const p = (await tx.select().from(products).where(eq(products.id, productId)).for("update").limit(1))[0];
     if (!p) throw new TRPCError({ code: "NOT_FOUND", message: "المنتج غير موجود" });
+    const cleanReason = (options?.reason ?? "").trim();
+    if (!isActive && options?.requireReasonOnDeactivate && cleanReason.length < 3) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "سبب تعطيل الصنف مطلوب",
+          why: "تعطيل الصنف يخفيه عن جميع شاشات البيع والمخزون النشط ويجب توثيق سببه في سجل النسخ",
+          doThis: "اكتب سبب التعطيل (٣ أحرف على الأقل، مثل: نفاد نهائي أو إيقاف طبعة) ثم أكّد التعطيل",
+        }),
+      });
+    }
     const variants = await tx
       .select({
         id: productVariants.id,
@@ -543,12 +562,20 @@ export async function setProductActive(productId: number, isActive: boolean, _ac
       .orderBy(asc(productVariants.id))
       .for("update");
     if (!isActive && p.isActive !== false) {
+      const vids = variants.map((variant) => Number(variant.id));
       await assertNoActiveDigitalInventoryBinding(
         tx,
-        variants.map((variant) => Number(variant.id)),
+        vids,
         "تعطيل المنتج أثناء إصدار سلة رقمية",
       );
+      await assertNoOpenDeactivationCommitmentsTx(tx, productId, vids);
     }
+    await snapshotProductBeforeUpdate(
+      tx,
+      productId,
+      cleanReason || (isActive ? "إعادة تفعيل الصنف" : "تعطيل الصنف"),
+      actor,
+    );
     const isSingleSimple =
       variants.length === 1 &&
       variants[0].variantKind !== "ALTERNATIVE" &&
@@ -560,9 +587,11 @@ export async function setProductActive(productId: number, isActive: boolean, _ac
         .set({ isActive })
         .where(eq(productVariants.id, Number(variants[0].id)));
     }
+    // نصون showInStore كما هو عند التعطيل (استعلامات المتجر تفلتر بـ products.isActive = true أصلاً)
+    // حتى يعود الصنف لوضعه السابق فور إعادة تفعيله دون فقد صامت لإعداد المتجر.
     await tx
       .update(products)
-      .set(isActive ? { isActive } : { isActive: false, showInStore: false })
+      .set({ isActive })
       .where(eq(products.id, productId));
     return { productId, isActive };
   });

@@ -9,8 +9,8 @@
  *   • حذفُ متغيّرٍ محفوظ يُعطّله (حفظاً للمخزون)، والجديدُ يُحذف.
  * الأرقامُ لاتينية — قرار المالك.
  */
-import { useState } from "react";
-import { X } from "lucide-react";
+import { useMemo, useState } from "react";
+import { Wrench, X } from "lucide-react";
 
 import { AppSelect } from "@/components/ui/AppSelect";
 import { Badge } from "@/components/ui/badge";
@@ -19,7 +19,9 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { formatQuantity } from "@shared/quantityFormat";
+import { checkVariantSanity } from "@shared/priceSanity";
 import { NumberInput } from "@/components/form/NumberInput";
+import { UnitSplitAndRepairDialog } from "@/components/product/UnitSplitAndRepairDialog";
 import { MarginBadge } from "@/components/product/variantBits";
 import { BulkTools, MatrixGenerator } from "@/components/product/VariantMatrix";
 import { VariantsTable } from "@/components/product/VariantsTable";
@@ -50,6 +52,8 @@ export type ProductVariantsFieldsProps = {
   mode: ProductFormMode;
   model: ProductFormModel;
   onChange: (patch: ProductModelPatch) => void;
+  productId?: number;
+  onUnitStructureChanged?: () => void;
   branches: Array<{ id: number; name: string }>;
   branchId: number;
   onBranchChange: (id: number) => void;
@@ -61,6 +65,8 @@ export function ProductVariantsFields({
   mode,
   model,
   onChange,
+  productId,
+  onUnitStructureChanged,
   branches,
   branchId,
   onBranchChange,
@@ -70,6 +76,7 @@ export function ProductVariantsFields({
   const isCreate = mode === "create";
   const [importOpen, setImportOpen] = useState(false);
   const [printOpen, setPrintOpen] = useState(false);
+  const [unitRepairOpen, setUnitRepairOpen] = useState(false);
   const name = finalName(model);
   const baseRetail = baseRetailOf(model);
   const activeCount = model.variants.filter((v) => v.isActive).length;
@@ -146,12 +153,23 @@ export function ProductVariantsFields({
   }
 
   const savedVariants = model.variants.filter((v) => isDbVariant(v.id) && v.isActive);
+  const unitSanityWarnings = useMemo(() => {
+    const unitPricings = model.units.map((u) => ({
+      unitName: u.name.trim() || (u.isBase ? "الأساس" : "عبوة"),
+      conversionFactor: u.isBase ? 1 : Number((u.factor ?? "").trim()) || 1,
+      isBaseUnit: u.isBase,
+      retail: u.retail || null,
+      wholesale: u.wholesale || null,
+      government: u.government || null,
+    }));
+    return checkVariantSanity(model.costPrice, unitPricings).filter((i) => i.level === "warning");
+  }, [model.costPrice, model.units]);
 
   return (
     <>
       {/* قالب الوحدات والأسعار المشترك */}
       <Card>
-        <CardHeader className="flex flex-row items-center justify-between">
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
           <div>
             <CardTitle className="text-base">قالب الوحدات والأسعار · مشترك</CardTitle>
             <p className="mt-1 text-xs text-muted-foreground">
@@ -159,41 +177,90 @@ export function ProductVariantsFields({
               {!isCreate && " حذف وحدة من القالب يُعطّلها — لا يمحو تاريخها."}
             </p>
           </div>
-          <Button type="button" variant="outline" size="sm" onClick={addUnit}>+ وحدة</Button>
+          <div className="flex items-center gap-2">
+            {!isCreate && productId != null && !model.isService && !model.isBundle && (
+              <Button type="button" variant="secondary" size="sm" onClick={() => setUnitRepairOpen(true)}>
+                <Wrench className="me-1.5 size-3.5" />
+                تفكيك وتصحيح الوحدات
+              </Button>
+            )}
+            <Button type="button" variant="outline" size="sm" onClick={addUnit}>+ وحدة</Button>
+          </div>
         </CardHeader>
         <CardContent className="space-y-2">
           <div className="hidden grid-cols-12 gap-2 px-1 text-[11px] font-semibold text-muted-foreground md:grid">
             <span className="col-span-2">الوحدة</span>
-            <span className="col-span-1">معامل</span>
+            <span className="col-span-1">عدد القطع</span>
             <span className="col-span-2">سعر المفرد</span>
             <span className="col-span-2">سعر الجملة</span>
-            <span className="col-span-2">سعر الحكومي</span>
+            <span className="col-span-2">مؤسسات ودوائر</span>
             <span className="col-span-2">الهامش</span>
             <span className="col-span-1 text-center">أساس / متجر</span>
           </div>
           {model.units.map((u) => {
             const factor = u.isBase ? 1 : parseFloat(u.factor) || 1;
             const unitCost = (parseFloat(model.costPrice) || 0) * factor;
+            const derivedPiece =
+              !u.isBase && factor > 1 && parseFloat(u.retail) > 0
+                ? Math.round((parseFloat(u.retail) / factor) * 100) / 100
+                : null;
             return (
-              <div key={u.id} className="grid grid-cols-2 items-center gap-2 border-t pt-2 md:grid-cols-12 md:border-0 md:pt-0">
-                <Input className="h-8 text-sm md:col-span-2" value={u.name} onChange={(e) => patchUnit(u.id, { name: e.target.value })} placeholder="قطعة / درزن" />
-                <NumberInput className="h-8 text-sm md:col-span-1" disabled={u.isBase} value={u.isBase ? "1" : u.factor} onChange={(factorValue) => patchUnit(u.id, { factor: factorValue })} placeholder="12" decimals={4} ariaLabel="معامل التحويل" />
-                <MoneyInput className="h-8 text-sm md:col-span-2" value={u.retail} onChange={(retail) => patchUnit(u.id, { retail })} placeholder="مفرد" ariaLabel="سعر المفرد" />
-                <MoneyInput className="h-8 text-sm md:col-span-2" value={u.wholesale} onChange={(wholesale) => patchUnit(u.id, { wholesale })} placeholder="جملة" ariaLabel="سعر الجملة" />
-                <MoneyInput className="h-8 text-sm md:col-span-2" value={u.government ?? ""} onChange={(government) => patchUnit(u.id, { government })} placeholder="حكومي" ariaLabel="سعر الحكومي" />
-                <div className="md:col-span-2"><MarginBadge cost={unitCost} sell={u.retail} /></div>
-                <div className="flex items-center justify-center gap-2 md:col-span-1">
-                  <input type="radio" name="baseUnit" checked={u.isBase} onChange={() => setBaseUnit(u.id)} title="الوحدة الأساس" aria-label="الوحدة الأساس" />
-                  <input type="checkbox" checked={u.sellInStore} onChange={(e) => patchUnit(u.id, { sellInStore: e.target.checked })} title="متاحة للبيع في المتجر الإلكتروني" aria-label="متاحة للبيع في المتجر الإلكتروني" />
-                  <button type="button" onClick={() => removeUnit(u.id)} disabled={model.units.length <= 1} className="text-muted-foreground hover:text-destructive disabled:opacity-30" aria-label="حذف الوحدة">
-                    <X aria-hidden className="size-4" />
-                  </button>
+              <div key={u.id} className="space-y-1">
+                <div className="grid grid-cols-2 items-center gap-2 border-t pt-2 md:grid-cols-12 md:border-0 md:pt-0">
+                  <Input className="h-8 text-sm md:col-span-2" value={u.name} onChange={(e) => patchUnit(u.id, { name: e.target.value })} placeholder="قطعة / باكيت" />
+                  <NumberInput className="h-8 text-sm md:col-span-1" disabled={u.isBase} value={u.isBase ? "1" : u.factor} onChange={(factorValue) => patchUnit(u.id, { factor: factorValue })} placeholder="12" decimals={4} ariaLabel="عدد القطع بالعبوة" />
+                  <MoneyInput className="h-8 text-sm md:col-span-2" value={u.retail} onChange={(retail) => patchUnit(u.id, { retail })} placeholder="مفرد" ariaLabel="سعر المفرد" />
+                  <MoneyInput className="h-8 text-sm md:col-span-2" value={u.wholesale} onChange={(wholesale) => patchUnit(u.id, { wholesale })} placeholder="جملة" ariaLabel="سعر الجملة" />
+                  <MoneyInput className="h-8 text-sm md:col-span-2" value={u.government ?? ""} onChange={(government) => patchUnit(u.id, { government })} placeholder="مؤسسات" ariaLabel="سعر المؤسسات والدوائر" />
+                  <div className="md:col-span-2"><MarginBadge cost={unitCost} sell={u.retail} /></div>
+                  <div className="flex items-center justify-center gap-2 md:col-span-1">
+                    <input type="radio" name="baseUnit" checked={u.isBase} onChange={() => setBaseUnit(u.id)} title="الوحدة الأساس" aria-label="الوحدة الأساس" />
+                    <input type="checkbox" checked={u.sellInStore} onChange={(e) => patchUnit(u.id, { sellInStore: e.target.checked })} title="متاحة للبيع في المتجر الإلكتروني" aria-label="متاحة للبيع في المتجر الإلكتروني" />
+                    <button type="button" onClick={() => removeUnit(u.id)} disabled={model.units.length <= 1} className="text-muted-foreground hover:text-destructive disabled:opacity-30" aria-label="حذف الوحدة">
+                      <X aria-hidden className="size-4" />
+                    </button>
+                  </div>
                 </div>
+                {derivedPiece != null && (
+                  <div className="ps-1 text-[11px] text-muted-foreground">
+                    = سعر القطعة الواحدة داخل «{u.name || "العبوة"}»: <b className="text-foreground">{derivedPiece.toLocaleString("en-US")} د.ع</b>
+                  </div>
+                )}
               </div>
             );
           })}
+          {unitSanityWarnings.length > 0 && (
+            <div className="rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-3 py-2 text-xs text-[var(--sem-warn)] space-y-0.5">
+              {unitSanityWarnings.map((w, idx) => (
+                <div key={idx}>• {w.message}</div>
+              ))}
+            </div>
+          )}
         </CardContent>
       </Card>
+      {!isCreate && productId != null && (
+        <UnitSplitAndRepairDialog
+          open={unitRepairOpen}
+          onOpenChange={setUnitRepairOpen}
+          productId={productId}
+          productName={name || "الصنف"}
+          singleVariantId={model.variants.length === 1 ? dbVariantId(model.variants[0].id) ?? null : null}
+          units={model.units.map((u) => ({
+            name: u.name,
+            factor: u.factor,
+            isBase: u.isBase,
+            sellInStore: u.sellInStore,
+            retail: u.retail,
+            wholesale: u.wholesale,
+            government: u.government ?? "",
+            barcode:
+              model.variants.length === 1
+                ? model.variants[0]!.unitBarcodes[u.id]?.trim() || undefined
+                : undefined,
+          }))}
+          onApplied={() => onUnitStructureChanged?.()}
+        />
+      )}
 
       {/* المتغيّرات */}
       <Card>

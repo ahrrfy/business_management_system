@@ -145,6 +145,7 @@ export default function SimpleProductForm({
     rawMaterialPreset ? "MATERIAL_ONLY" : "SALE_ONLY",
   );
   const [showInStore, setShowInStore] = useState(false);
+  const [allowBackorder, setAllowBackorder] = useState(false);
   const [clientRequestId, setClientRequestId] = useState(() => crypto.randomUUID());
   const [autoSkuSuffix, setAutoSkuSuffix] = useState(() => Math.random().toString(36).slice(2, 6).toUpperCase());
   const [lastSaved, setLastSaved] = useState<PostSaveProductSummary | null>(null);
@@ -152,7 +153,7 @@ export default function SimpleProductForm({
   const [consignment, setConsignment] = useState<ConsignmentValue>({ isConsignment: false, consignorId: null });
 
   // لقطةُ الاتّساخ المرجعية: الحالةُ الأوّلية، ثمّ **ما أُرسل فعلاً** بعد حفظٍ ناجح (سباق Codex #978).
-  const formSignature = JSON.stringify({ name, productType, brand, modelName, description, internalName, storeTitle, seoTitle, shortTitle, posLabel, invoiceLabel, marketingCopy, categoryId, sku, units, costPrice, stockByBranch, minStock, reorderPoint, isCustomizable, isActive, stockUsage, showInStore, consignment });
+  const formSignature = JSON.stringify({ name, productType, brand, modelName, description, internalName, storeTitle, seoTitle, shortTitle, posLabel, invoiceLabel, marketingCopy, categoryId, sku, units, costPrice, stockByBranch, minStock, reorderPoint, isCustomizable, isActive, stockUsage, showInStore, allowBackorder, consignment });
   const liveSigRef = useRef(formSignature);
   liveSigRef.current = formSignature;
   const [initialSignature] = useState(formSignature);
@@ -374,6 +375,7 @@ export default function SimpleProductForm({
       categoryId: categoryId === "" ? undefined : Number(categoryId),
       isCustomizable,
       isService: false,
+      allowBackorder: consignment.isConsignment ? false : allowBackorder,
       stockUsage: effectiveUsage,
       rawMaterial: effectiveUsage === "MATERIAL_ONLY",
       showInStore: isSellableStockUsage(effectiveUsage) ? showInStore : false,
@@ -455,6 +457,7 @@ export default function SimpleProductForm({
       setIsActive(true);
       setStockUsage(nextUsage);
       setShowInStore(false);
+      setAllowBackorder(false);
       setConsignment({ isConsignment: false, consignorId: null });
       setSavedSignature(
         JSON.stringify({
@@ -481,6 +484,7 @@ export default function SimpleProductForm({
           isActive: true,
           stockUsage: nextUsage,
           showInStore: false,
+          allowBackorder: false,
           consignment: { isConsignment: false, consignorId: null },
         }),
       );
@@ -663,7 +667,7 @@ export default function SimpleProductForm({
                     aria-label="اسم الوحدة"
                   />
                   <div className="col-span-5 sm:col-span-3 flex items-center gap-1.5">
-                    <span className="text-xs text-muted-foreground whitespace-nowrap">معامل ×</span>
+                    <span className="text-xs text-muted-foreground whitespace-nowrap">عدد القطع ×</span>
                     <NumberInput
                       className="h-8 text-sm text-center"
                       disabled={u.isBase}
@@ -671,7 +675,7 @@ export default function SimpleProductForm({
                       onChange={(val) => patchUnit(u.id, { factor: val })}
                       placeholder="12"
                       decimals={4}
-                      ariaLabel="معامل التحويل"
+                      ariaLabel="عدد القطع بالعبوة"
                     />
                   </div>
                   <label className="col-span-3 sm:col-span-2 flex items-center gap-1.5 text-xs cursor-pointer whitespace-nowrap">
@@ -735,7 +739,7 @@ export default function SimpleProductForm({
                   </div>
                   <MoneyInput ariaLabel="سعر المفرد" className="col-span-4 sm:col-span-2 h-8 text-sm" value={u.retail} onChange={(v) => patchUnit(u.id, { retail: v })} placeholder="مفرد" />
                   <MoneyInput ariaLabel="سعر الجملة" className="col-span-4 sm:col-span-2 h-8 text-sm" value={u.wholesale} onChange={(v) => patchUnit(u.id, { wholesale: v })} placeholder="جملة" />
-                  <MoneyInput ariaLabel="سعر الحكومي" className="col-span-4 sm:col-span-2 h-8 text-sm" value={u.government} onChange={(v) => patchUnit(u.id, { government: v })} placeholder="حكومي" />
+                  <MoneyInput ariaLabel="سعر المؤسسات والدوائر" className="col-span-4 sm:col-span-2 h-8 text-sm" value={u.government} onChange={(v) => patchUnit(u.id, { government: v })} placeholder="مؤسسات" />
                 </div>
 
                 {/* حالة الباركود مرئيّة (لا لون الحدّ وحده) + مربوطة بـaria-describedby لقارئ الشاشة */}
@@ -746,8 +750,15 @@ export default function SimpleProductForm({
                 )}
 
                 {/* سطر تلميح خفيف: تسمية أعمدة السعر + هامش المفرد */}
-                <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground ps-0.5">
-                  <span className="hidden sm:block">الأسعار: مفرد · جملة · حكومي (د.ع)</span>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground ps-0.5">
+                  <span className="hidden sm:block">
+                    الأسعار: مفرد · جملة · مؤسسات ودوائر (د.ع)
+                    {!u.isBase && factor > 1 && parseFloat(u.retail) > 0 && (
+                      <b className="ms-2 text-foreground">
+                        (= {(Math.round((parseFloat(u.retail) / factor) * 100) / 100).toLocaleString("en-US")} د.ع للقطعة)
+                      </b>
+                    )}
+                  </span>
                   <span className="flex items-center gap-1.5">هامش المفرد: <MarginBadge cost={uCost} sell={u.retail} /></span>
                 </div>
               </div>
@@ -786,10 +797,10 @@ export default function SimpleProductForm({
             <Field label="نقطة إعادة الطلب" hint="يقترح الشراء عند بلوغها.">
               <NumberInput value={reorderPoint} onChange={setReorderPoint} className="text-center" ariaLabel="نقطة إعادة الطلب" />
             </Field>
-            <Field label="قابل للتخصيص">
+            <Field label="قابل للتخصيص" hint="للأصناف التي يُطبع عليها أو تُخصَّص حسب طلب الزبون.">
               <div className="flex items-center gap-2 h-9">
                 <Switch checked={isCustomizable} onCheckedChange={setIsCustomizable} />
-                <span className="text-xs text-muted-foreground">{isCustomizable ? "يدخل كمادة" : "جاهز للبيع"}</span>
+                <span className="text-xs text-muted-foreground">{isCustomizable ? "قابل للطباعة أو التخصيص" : "جاهز للبيع المباشر"}</span>
               </div>
             </Field>
             {!consignment.isConsignment && (
@@ -833,6 +844,25 @@ export default function SimpleProductForm({
                 <span className="text-xs text-muted-foreground">
                   {showInStore && isSellableStockUsage(consignment.isConsignment ? null : stockUsage) ? "منشور" : "مخفيّ"}
                 </span>
+              </div>
+            </Field>
+            <Field
+              label="يُباع بالطلب (قبل التوريد)"
+              hint={
+                consignment.isConsignment
+                  ? "غير متاح لبضاعة الأمانة."
+                  : allowBackorder
+                    ? "يُسمح ببيعه حتى مع رصيد صفري ويُغطّى بالتوريد اللاحق."
+                    : "البيع يتوقّف عند نفاد الرصيد."
+              }
+            >
+              <div className="flex items-center gap-2 h-9">
+                <Switch
+                  checked={allowBackorder && !consignment.isConsignment}
+                  onCheckedChange={setAllowBackorder}
+                  disabled={consignment.isConsignment}
+                />
+                <span className="text-xs text-muted-foreground">{allowBackorder && !consignment.isConsignment ? "مسموح" : "متوقف"}</span>
               </div>
             </Field>
           </div>

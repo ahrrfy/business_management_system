@@ -64,6 +64,13 @@ import {
 import { auditMetadataFromContext, logAudit } from "../services/auditService";
 import { getProductUsage } from "../services/entityUsage";
 import { getProductOpenCommitments } from "../services/catalog/openCommitments";
+import {
+  listTodayPriceChangedUnitIds,
+  previewSplitBaseUnit,
+  renameProductUnit,
+  splitBaseUnit,
+  supersedeSubUnit,
+} from "../services/catalog/unitLifecycle";
 import { trySyncActiveFullStocktakeScopes } from "../services/stocktakeService";
 import {
   canSeeCostForUser,
@@ -540,18 +547,32 @@ export const catalogRouter = router({
       z.object({
         productId: z.number().int().positive(),
         isActive: z.boolean(),
+        reason: z.string().max(500).nullish(),
+        requireReason: z.boolean().optional(),
       }),
     )
     .mutation(async ({ input, ctx }) => {
-      const res = await setProductActive(input.productId, input.isActive, {
-        userId: ctx.user.id,
-        branchId: ctx.user.branchId ?? 0,
-      });
+      const cleanReason = input.reason?.trim() || null;
+      const res = await setProductActive(
+        input.productId,
+        input.isActive,
+        {
+          userId: ctx.user.id,
+          branchId: ctx.user.branchId ?? 0,
+        },
+        {
+          reason: cleanReason,
+          requireReasonOnDeactivate: Boolean(input.requireReason),
+        },
+      );
       await logAudit(ctx, {
         action: input.isActive ? "product.activate" : "product.deactivate",
         entityType: "product",
         entityId: input.productId,
-        newValue: { isActive: input.isActive },
+        newValue: {
+          isActive: input.isActive,
+          ...(cleanReason ? { reason: cleanReason } : {}),
+        },
       });
       return res;
     }),
@@ -851,6 +872,7 @@ export const catalogRouter = router({
         isCustomizable: z.boolean().optional(),
         // print-catalog: بَند خِدمي (لا مخزون) + توجيهه لنقطة بيع الطباعة + وصفة موادّه الخام.
         isService: z.boolean().optional(),
+        allowZeroMaterialsWorkOrder: z.boolean().optional(),
         printService: z.boolean().optional(),
         showInReception: z.boolean().optional(),
         // م٦ (تناظر الإنشاء/التعديل): حقول توجيه العرض والرؤية والتوصيات
@@ -1092,6 +1114,7 @@ export const catalogRouter = router({
         // وكان أثرُه أنّ خطأ تصنيفٍ واحداً عند الإنشاء يقفل الصنف إلى الأبد بلا مخرج.
         // الحارس (رصيدٌ صفريّ) في `updateProductWithVariants`.
         isService: z.boolean().optional(),
+        allowZeroMaterialsWorkOrder: z.boolean().optional(),
         // «يُباع بالطلب» (0318): صفةُ صنفٍ مخزنيّ يُسمح ببيعه قبل توريده. نمط PATCH كسابقيه —
         // غيابُه يُبقي القيمة. الحارس الدلاليّ (لا خدمة/بكج/أمانة) في `updateProductWithVariants`.
         allowBackorder: z.boolean().optional(),
@@ -1158,7 +1181,11 @@ export const catalogRouter = router({
             oldVariant.costPrice,
             v.costPrice,
             v.costChangeReason,
-            { actorUserId: ctx.user.id, approvedByManagerId },
+            {
+              actorUserId: ctx.user.id,
+              actorIsOwner: ctx.user.isOwner === true,
+              approvedByManagerId,
+            },
           );
         }
       }
@@ -1545,4 +1572,153 @@ export const catalogRouter = router({
       });
       return res;
     }),
+
+  /** تصحيح اسم وحدة (أساس أو عبوة فرعية) في مكانها عبر جميع متغيّرات الصنف. */
+  renameProductUnit: productsManagerProcedure
+    .input(
+      z.object({
+        productId: z.number().int().positive(),
+        oldUnitName: z.string().trim().min(1).max(40),
+        newUnitName: z.string().trim().min(1).max(40),
+        reason: z.string().max(500).nullish(),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const res = await renameProductUnit(input, {
+        userId: ctx.user.id,
+        branchId: ctx.user.branchId ?? 0,
+        role: ctx.user.role,
+        isOwner: ctx.user.isOwner,
+      });
+      await trySyncActiveFullStocktakeScopes();
+      return res;
+    }),
+
+  /** تعديل أو استبدال عبوة فرعية (المعامل والأسعار والباركود) بأمان حتى بعد وجود فواتير سابقة. */
+  supersedeSubUnit: productsManagerProcedure
+    .input(
+      z.object({
+        productId: z.number().int().positive(),
+        targetUnitName: z.string().trim().min(1).max(40),
+        newUnitName: z.string().trim().min(1).max(40),
+        newConversionFactor: z.string().trim().min(1).max(20),
+        isStoreSaleUnit: z.boolean().optional(),
+        prices: z.array(priceSchema).min(1),
+        unitBarcodes: z.record(z.string(), optionalBarcodeStorageString).optional(),
+        reason: z.string().max(500).nullish(),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const normalizedBarcodes: Record<string, string> | undefined = input.unitBarcodes
+        ? Object.fromEntries(
+            Object.entries(input.unitBarcodes).map(([k, v]) => [k, v ?? ""]),
+          )
+        : undefined;
+      const res = await supersedeSubUnit(
+        {
+          ...input,
+          unitBarcodes: normalizedBarcodes,
+          canSeeCost: canSeeCostForUser(ctx.user),
+        },
+        {
+          userId: ctx.user.id,
+          branchId: ctx.user.branchId ?? 0,
+          role: ctx.user.role,
+          isOwner: ctx.user.isOwner,
+        },
+      );
+      await trySyncActiveFullStocktakeScopes();
+      return res;
+    }),
+
+  /** معاينة حسابية لتفكيك وحدة الأساس (1 وحدة -> وحدتان: قطعة + عبوة) قبل التنفيذ. */
+  previewSplitBaseUnit: productsManagerProcedure
+    .input(
+      z.object({
+        productId: z.number().int().positive(),
+        splitFactor: z.string().trim().min(1).max(20),
+        newBaseUnitName: z.string().trim().min(1).max(40),
+        packUnitName: z.string().trim().min(1).max(40),
+        basePrices: z.array(priceSchema).optional(),
+        packPrices: z.array(priceSchema).optional(),
+      }),
+    )
+    .query(async ({ input, ctx }) => {
+      const preview = await previewSplitBaseUnit(input);
+      const { redactedWarnings, ...publicPreview } = preview;
+      if (canSeeCostForUser(ctx.user)) return publicPreview;
+      return {
+        ...publicPreview,
+        warnings: redactedWarnings,
+        variants: publicPreview.variants.map((v) => ({
+          ...v,
+          oldCostPrice: "0.00",
+          newCostPrice: "0.00",
+        })),
+        branchRows: publicPreview.branchRows.map((r) => ({
+          ...r,
+          oldValuationIqd: "0.00",
+          newValuationIqd: "0.00",
+          roundingResidualIqd: "0.00",
+        })),
+        totalOldValuationIqd: "0.00",
+        totalNewValuationIqd: "0.00",
+        totalRoundingResidualIqd: "0.00",
+      };
+    }),
+
+  /** تنفيذ تفكيك وتصحيح وحدة الأساس ذرياً (1 وحدة -> وحدتان: قطعة + عبوة بمعاملها وأسعارها). */
+  splitBaseUnit: productsManagerProcedure
+    .input(
+      z.object({
+        productId: z.number().int().positive(),
+        splitFactor: z.string().trim().min(1).max(20),
+        newBaseUnitName: z.string().trim().min(1).max(40),
+        packUnitName: z.string().trim().min(1).max(40),
+        packIsStoreSaleUnit: z.boolean().optional(),
+        transferExistingBarcodeToPack: z.boolean().optional(),
+        basePrices: z.array(priceSchema).min(1),
+        packPrices: z.array(priceSchema).min(1),
+        baseBarcodes: z.record(z.string(), optionalBarcodeStorageString).optional(),
+        packBarcodes: z.record(z.string(), optionalBarcodeStorageString).optional(),
+        reason: z.string().trim().min(5).max(500),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const cleanMap = (rec?: Record<string, string | null | undefined>) =>
+        rec ? Object.fromEntries(Object.entries(rec).map(([k, v]) => [k, v ?? ""])) : undefined;
+      const res = await splitBaseUnit(
+        {
+          ...input,
+          baseBarcodes: cleanMap(input.baseBarcodes),
+          packBarcodes: cleanMap(input.packBarcodes),
+          canSeeCost: canSeeCostForUser(ctx.user),
+        },
+        {
+          userId: ctx.user.id,
+          branchId: ctx.user.branchId ?? 0,
+          role: ctx.user.role,
+          isOwner: ctx.user.isOwner,
+        },
+      );
+      await trySyncActiveFullStocktakeScopes();
+      return res;
+    }),
+
+  /** وحدات الأصناف التي تغيّرت أسعارها اليوم بتوقيت بغداد — لطباعة ملصقات الرف بنقرة واحدة. */
+  priceChangedUnitsToday: productsReadProcedure
+    .input(
+      z
+        .object({
+          limit: z.number().int().min(1).max(500).default(200),
+          offset: z.number().int().min(0).default(0),
+        })
+        .optional(),
+    )
+    .query(({ input }) =>
+      listTodayPriceChangedUnitIds({
+        limit: input?.limit ?? 200,
+        offset: input?.offset ?? 0,
+      }),
+    ),
 });

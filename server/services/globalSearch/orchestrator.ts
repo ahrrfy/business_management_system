@@ -6,6 +6,8 @@ import {
   hasOperationPolicy,
   operationRecordScope,
 } from "@shared/operationPermissions";
+import { canSeeCost } from "@shared/permissions";
+import { canSeeCostForUser } from "../../operationAuthorization";
 import { getDb } from "../../db";
 import type {
   SearchEntityType,
@@ -33,6 +35,12 @@ import {
   searchPurchaseOrders,
   searchExpenses,
 } from "./searchDocuments";
+import {
+  searchDeliveryConsignments,
+  searchOnlineOrders,
+  searchSupplierInvoices,
+  searchVouchers,
+} from "./searchOperationsDocs";
 
 function resolveBranchScope(input: GlobalSearchInput): number | null {
   // عبور الفروع صفة الإدارة الثابتة؛ OWN يقيّد سجلات النتائج بصورة مستقلة.
@@ -168,6 +176,26 @@ export async function executeGlobalSearch(
   if (requested.has("PURCHASE_ORDER"))
     tasks.push(
       searchPurchaseOrders(db, kind, query, perEntityLimit, scopedBranchId),
+    );
+  if (requested.has("ONLINE_ORDER"))
+    tasks.push(
+      searchOnlineOrders(db, kind, query, perEntityLimit, scopedBranchId),
+    );
+  if (requested.has("DELIVERY_CONSIGNMENT"))
+    tasks.push(
+      searchDeliveryConsignments(db, kind, query, perEntityLimit, scopedBranchId),
+    );
+  const allowCost = input.operationUser
+    ? canSeeCostForUser(input.operationUser)
+    : canSeeCost(input.role);
+
+  if (requested.has("SUPPLIER_INVOICE"))
+    tasks.push(
+      searchSupplierInvoices(db, kind, query, perEntityLimit, scopedBranchId, allowCost),
+    );
+  if (requested.has("VOUCHER"))
+    tasks.push(
+      searchVouchers(db, kind, query, perEntityLimit, scopedBranchId),
     );
   if (requested.has("EXPENSE"))
     tasks.push(

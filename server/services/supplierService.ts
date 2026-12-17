@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import { and, asc, desc, eq, like, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, like, ne, or, sql } from "drizzle-orm";
 import { appErrorMessage } from "@shared/errors";
 import { isDupEntry } from "@shared/errorMap.ar";
 import {
@@ -27,7 +27,7 @@ import { normalizeSearchText } from "../../shared/searchNormalize";
 import { money, toDbMoney } from "./money";
 import { withTx, type Actor } from "./tx";
 import { extractInsertId } from "../lib/insertId";
-import { normalizeIraqPhoneE164, phoneSuffix10 } from "../lib/phone";
+import { expandIraqPhoneLookupForms, normalizeIraqPhoneE164, phoneSuffix10 } from "../lib/phone";
 import {
   assertLegacyOpeningMutable,
   signedOpeningBalance,
@@ -130,7 +130,8 @@ function normalizeConsignmentFields(input: {
 
 async function assertUniquePhone(db: any, phone: string | null, excludeId?: number) {
   if (!phone) return;
-  const conds = [eq(suppliers.phone, phone)];
+  const lookupForms = expandIraqPhoneLookupForms(phone);
+  const conds = [inArray(suppliers.phone, lookupForms.length ? lookupForms : [phone])];
   if (excludeId) conds.push(ne(suppliers.id, excludeId));
   const existing = (await db.select({ id: suppliers.id }).from(suppliers).where(and(...conds)).limit(1))[0];
   if (existing) throw new TRPCError({ code: "CONFLICT", message: `رقم الهاتف ${phone} مسجّل لمورّد آخر` });

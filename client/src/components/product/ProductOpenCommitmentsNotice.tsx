@@ -16,7 +16,7 @@ export function ProductOpenCommitmentsNotice({
 }: {
   productId?: number;
   savedStockUsage?: StockUsage | null;
-  nextStockUsage: StockUsage;
+  nextStockUsage: StockUsage | null;
 }) {
   const { can } = useCatalogPeopleOperationAccess();
   const usageChanged =
@@ -63,7 +63,7 @@ export function ProductOpenCommitmentsNotice({
       <div className="flex items-center gap-1.5 font-semibold">
         <AlertTriangle className="size-3.5 shrink-0" aria-hidden />
         <span>
-          تغيير الاستخدام إلى «{STOCK_USAGE_LABELS[nextStockUsage]}» يؤثّر في التزامات مفتوحة قائمة:
+          تغيير الاستخدام إلى «{nextStockUsage ? STOCK_USAGE_LABELS[nextStockUsage] : "للبيع + كخامة إنتاج (مزدوج)"}» يؤثّر في التزامات مفتوحة قائمة:
         </span>
       </div>
       <ul className="list-inside list-disc space-y-0.5 ps-1 text-foreground">
