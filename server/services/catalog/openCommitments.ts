@@ -3,6 +3,11 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { appErrorMessage } from "@shared/errors";
 import {
   bundleComponents,
+  costRevaluationRequests,
+  costUpdateWaveItems,
+  costUpdateWaves,
+  giftVoucherLines,
+  giftVouchers,
   onlineOrderItems,
   onlineOrders,
   productUnits,
@@ -18,6 +23,11 @@ import {
   receptionDrafts,
   reservationLines,
   reservations,
+  stockAdjustmentRequests,
+  stockTransferLines,
+  stockTransfers,
+  supplierInvoiceLines,
+  supplierInvoices,
   workOrderMaterials,
   workOrders,
 } from "../../../drizzle/schema";
@@ -65,6 +75,12 @@ export async function getProductOpenCommitments(
     recipeInputRow,
     woRow,
     reqRow,
+    giftRow,
+    stockAdjRow,
+    costRevalRow,
+    costWaveRow,
+    supplierInvRow,
+    transferRow,
   ] = await Promise.all([
     db
       .select({ n: sql<number>`count(distinct ${quotations.id})` })
@@ -158,6 +174,67 @@ export async function getProductOpenCommitments(
           ]),
         ),
       ),
+    db
+      .select({ n: sql<number>`count(distinct ${giftVouchers.id})` })
+      .from(giftVoucherLines)
+      .innerJoin(giftVouchers, eq(giftVoucherLines.giftVoucherId, giftVouchers.id))
+      .where(
+        and(
+          unitIds.length
+            ? sql`(${inArray(giftVoucherLines.variantId, variantIds)} OR ${inArray(giftVoucherLines.productUnitId, unitIds)})`
+            : inArray(giftVoucherLines.variantId, variantIds),
+          inArray(giftVouchers.status, ["DRAFT", "PENDING_APPROVAL", "APPROVED"]),
+        ),
+      ),
+    db
+      .select({ n: sql<number>`count(distinct ${stockAdjustmentRequests.id})` })
+      .from(stockAdjustmentRequests)
+      .where(
+        and(
+          inArray(stockAdjustmentRequests.variantId, variantIds),
+          eq(stockAdjustmentRequests.status, "PENDING_APPROVAL"),
+        ),
+      ),
+    db
+      .select({ n: sql<number>`count(distinct ${costRevaluationRequests.id})` })
+      .from(costRevaluationRequests)
+      .where(
+        and(
+          inArray(costRevaluationRequests.variantId, variantIds),
+          eq(costRevaluationRequests.status, "PENDING_APPROVAL"),
+        ),
+      ),
+    db
+      .select({ n: sql<number>`count(distinct ${costUpdateWaves.id})` })
+      .from(costUpdateWaveItems)
+      .innerJoin(costUpdateWaves, eq(costUpdateWaveItems.waveId, costUpdateWaves.id))
+      .where(
+        and(
+          inArray(costUpdateWaveItems.variantId, variantIds),
+          eq(costUpdateWaves.status, "PENDING_APPROVAL"),
+        ),
+      ),
+    db
+      .select({ n: sql<number>`count(distinct ${supplierInvoices.id})` })
+      .from(supplierInvoiceLines)
+      .innerJoin(supplierInvoices, eq(supplierInvoiceLines.supplierInvoiceId, supplierInvoices.id))
+      .where(
+        and(
+          inArray(supplierInvoiceLines.variantId, variantIds),
+          inArray(supplierInvoices.status, ["DRAFT", "ON_HOLD", "MATCHED"]),
+          eq(supplierInvoices.draftState, "ACTIVE"),
+        ),
+      ),
+    db
+      .select({ n: sql<number>`count(distinct ${stockTransfers.id})` })
+      .from(stockTransferLines)
+      .innerJoin(stockTransfers, eq(stockTransferLines.transferId, stockTransfers.id))
+      .where(
+        and(
+          inArray(stockTransferLines.variantId, variantIds),
+          eq(stockTransfers.status, "IN_TRANSIT"),
+        ),
+      ),
   ]);
 
   const categories: OpenCommitmentCategory[] = [
@@ -217,6 +294,37 @@ export async function getProductOpenCommitments(
       affectedWhenNotSellable: false,
       affectedWhenNotMaterial: false,
     },
+    {
+      key: "pendingGifts",
+      label: "سندات هدايا بانتظار الاعتماد أو التسليم",
+      count: Number(giftRow[0]?.n ?? 0),
+      affectedWhenNotSellable: true,
+      affectedWhenNotMaterial: false,
+    },
+    {
+      key: "pendingGovernance",
+      label: "تسويات مخزنية أو إعادة تقييم تكلفة بانتظار الاعتماد",
+      count:
+        Number(stockAdjRow[0]?.n ?? 0) +
+        Number(costRevalRow[0]?.n ?? 0) +
+        Number(costWaveRow[0]?.n ?? 0),
+      affectedWhenNotSellable: false,
+      affectedWhenNotMaterial: false,
+    },
+    {
+      key: "openSupplierInvoices",
+      label: "مسودات فواتير موردين غير مرحّلة",
+      count: Number(supplierInvRow[0]?.n ?? 0),
+      affectedWhenNotSellable: false,
+      affectedWhenNotMaterial: false,
+    },
+    {
+      key: "inTransitTransfers",
+      label: "تحويلات مخزنية بالطريق بين الفروع",
+      count: Number(transferRow[0]?.n ?? 0),
+      affectedWhenNotSellable: false,
+      affectedWhenNotMaterial: false,
+    },
   ].filter((c) => c.count > 0);
 
   const total = categories.reduce((sum, c) => sum + c.count, 0);
@@ -259,6 +367,12 @@ export async function assertNoOpenDeactivationCommitmentsTx(
     openWorkOrders,
     openQuotations,
     openRequisitions,
+    pendingGifts,
+    pendingStockAdjustments,
+    pendingCostRevals,
+    pendingCostWaves,
+    openSupplierInvoices,
+    inTransitTransfers,
   ] = await Promise.all([
     tx
       .selectDistinct({ name: products.name })
@@ -367,6 +481,73 @@ export async function assertNoOpenDeactivationCommitmentsTx(
         ),
       )
       .limit(8),
+    tx
+      .selectDistinct({ giftNumber: giftVouchers.giftNumber })
+      .from(giftVoucherLines)
+      .innerJoin(giftVouchers, eq(giftVoucherLines.giftVoucherId, giftVouchers.id))
+      .where(
+        and(
+          unitIds.length
+            ? sql`(${inArray(giftVoucherLines.variantId, variantIds)} OR ${inArray(giftVoucherLines.productUnitId, unitIds)})`
+            : inArray(giftVoucherLines.variantId, variantIds),
+          inArray(giftVouchers.status, ["DRAFT", "PENDING_APPROVAL", "APPROVED"]),
+        ),
+      )
+      .limit(8),
+    tx
+      .selectDistinct({ id: stockAdjustmentRequests.id })
+      .from(stockAdjustmentRequests)
+      .where(
+        and(
+          inArray(stockAdjustmentRequests.variantId, variantIds),
+          eq(stockAdjustmentRequests.status, "PENDING_APPROVAL"),
+        ),
+      )
+      .limit(8),
+    tx
+      .selectDistinct({ id: costRevaluationRequests.id })
+      .from(costRevaluationRequests)
+      .where(
+        and(
+          inArray(costRevaluationRequests.variantId, variantIds),
+          eq(costRevaluationRequests.status, "PENDING_APPROVAL"),
+        ),
+      )
+      .limit(8),
+    tx
+      .selectDistinct({ id: costUpdateWaves.id })
+      .from(costUpdateWaveItems)
+      .innerJoin(costUpdateWaves, eq(costUpdateWaveItems.waveId, costUpdateWaves.id))
+      .where(
+        and(
+          inArray(costUpdateWaveItems.variantId, variantIds),
+          eq(costUpdateWaves.status, "PENDING_APPROVAL"),
+        ),
+      )
+      .limit(8),
+    tx
+      .selectDistinct({ id: supplierInvoices.id, externalInvoiceNumber: supplierInvoices.externalInvoiceNumber })
+      .from(supplierInvoiceLines)
+      .innerJoin(supplierInvoices, eq(supplierInvoiceLines.supplierInvoiceId, supplierInvoices.id))
+      .where(
+        and(
+          inArray(supplierInvoiceLines.variantId, variantIds),
+          inArray(supplierInvoices.status, ["DRAFT", "ON_HOLD", "MATCHED"]),
+          eq(supplierInvoices.draftState, "ACTIVE"),
+        ),
+      )
+      .limit(8),
+    tx
+      .selectDistinct({ transferNumber: stockTransfers.transferNumber })
+      .from(stockTransferLines)
+      .innerJoin(stockTransfers, eq(stockTransferLines.transferId, stockTransfers.id))
+      .where(
+        and(
+          inArray(stockTransferLines.variantId, variantIds),
+          eq(stockTransfers.status, "IN_TRANSIT"),
+        ),
+      )
+      .limit(8),
   ]);
 
   const blockers: string[] = [];
@@ -393,6 +574,27 @@ export async function assertNoOpenDeactivationCommitmentsTx(
   }
   if (openRequisitions.length) {
     blockers.push(`طلبات شراء مفتوحة (${openRequisitions.map((r) => r.requisitionNumber).join("، ")})`);
+  }
+  if (pendingGifts.length) {
+    blockers.push(`سندات هدايا معلّقة (${pendingGifts.map((g) => g.giftNumber).join("، ")})`);
+  }
+  if (pendingStockAdjustments.length) {
+    blockers.push(`طلبات تسوية مخزون بانتظار الاعتماد (${pendingStockAdjustments.map((s) => `#${s.id}`).join("، ")})`);
+  }
+  if (pendingCostRevals.length || pendingCostWaves.length) {
+    const refs = [
+      ...pendingCostRevals.map((c) => `تقييم #${c.id}`),
+      ...pendingCostWaves.map((w) => `موجة #${w.id}`),
+    ];
+    blockers.push(`طلبات إعادة تقييم تكلفة معلّقة (${refs.join("، ")})`);
+  }
+  if (openSupplierInvoices.length) {
+    blockers.push(
+      `مسودات فواتير موردين غير مرحّلة (${openSupplierInvoices.map((s) => s.externalInvoiceNumber || `#${s.id}`).join("، ")})`,
+    );
+  }
+  if (inTransitTransfers.length) {
+    blockers.push(`تحويلات مخزنية بالطريق (${inTransitTransfers.map((t) => t.transferNumber).join("، ")})`);
   }
 
   if (blockers.length > 0) {

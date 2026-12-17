@@ -3,7 +3,11 @@ import { TRPCError } from "@trpc/server";
 import { and, desc, eq, gte, inArray, lt, notInArray, sql } from "drizzle-orm";
 import {
   branchStock,
+  consignmentNoteLines,
   customerContractPrices,
+  expenseStockItems,
+  giftVoucherLines,
+  giftVouchers,
   goodsReceiptItems,
   inventoryMovements,
   invoiceItems,
@@ -13,18 +17,24 @@ import {
   productUnitBarcodes,
   productUnits,
   productVariants,
+  productionLines,
   productionRecipes,
   products,
   purchaseOrderItems,
   purchaseOrders,
   purchaseRequisitionItems,
   purchaseRequisitions,
+  purchaseReturnItems,
   quotationItems,
   quotations,
   receptionDraftLines,
   receptionDrafts,
   stocktakeItems,
   stocktakeSessions,
+  supplierInvoiceLines,
+  variantBranchThresholds,
+  workOrderMaterials,
+  workOrders,
 } from "../../../drizzle/schema";
 import { appErrorMessage } from "@shared/errors";
 import { canonicalizeBarcodeForStorage, canonicalizeBarcodeInput } from "@shared/barcodeNormalize";
@@ -105,18 +115,55 @@ async function hasHistoricalReversibleDocumentsTx(
   variantId: number,
   unitIds: number[],
 ): Promise<boolean> {
-  const [invLine] = await tx
-    .select({ id: invoiceItems.id })
-    .from(invoiceItems)
-    .where(eq(invoiceItems.variantId, variantId))
-    .limit(1);
-  if (invLine) return true;
-  const [grnLine] = await tx
-    .select({ id: goodsReceiptItems.id })
-    .from(goodsReceiptItems)
-    .where(eq(goodsReceiptItems.variantId, variantId))
-    .limit(1);
-  if (grnLine) return true;
+  const [
+    invLine,
+    grnLine,
+    prodLine,
+    woMatLine,
+    woBaseLine,
+    giftLine,
+    expLine,
+    consignLine,
+    purRetLine,
+    supInvLine,
+    histMove,
+  ] = await Promise.all([
+    tx.select({ id: invoiceItems.id }).from(invoiceItems).where(eq(invoiceItems.variantId, variantId)).limit(1),
+    tx.select({ id: goodsReceiptItems.id }).from(goodsReceiptItems).where(eq(goodsReceiptItems.variantId, variantId)).limit(1),
+    tx.select({ id: productionLines.id }).from(productionLines).where(eq(productionLines.variantId, variantId)).limit(1),
+    tx.select({ id: workOrderMaterials.id }).from(workOrderMaterials).where(eq(workOrderMaterials.variantId, variantId)).limit(1),
+    tx.select({ id: workOrders.id }).from(workOrders).where(eq(workOrders.baseVariantId, variantId)).limit(1),
+    tx.select({ id: giftVoucherLines.id }).from(giftVoucherLines).where(eq(giftVoucherLines.variantId, variantId)).limit(1),
+    tx.select({ id: expenseStockItems.id }).from(expenseStockItems).where(eq(expenseStockItems.variantId, variantId)).limit(1),
+    tx.select({ id: consignmentNoteLines.id }).from(consignmentNoteLines).where(eq(consignmentNoteLines.variantId, variantId)).limit(1),
+    tx.select({ id: purchaseReturnItems.id }).from(purchaseReturnItems).where(eq(purchaseReturnItems.variantId, variantId)).limit(1),
+    tx.select({ id: supplierInvoiceLines.id }).from(supplierInvoiceLines).where(eq(supplierInvoiceLines.variantId, variantId)).limit(1),
+    tx
+      .select({ id: inventoryMovements.id })
+      .from(inventoryMovements)
+      .where(
+        and(
+          eq(inventoryMovements.variantId, variantId),
+          sql`COALESCE(${inventoryMovements.referenceType}, '') NOT IN ('OPENING', 'UNIT_SPLIT')`,
+        ),
+      )
+      .limit(1),
+  ]);
+  if (
+    invLine[0] ||
+    grnLine[0] ||
+    prodLine[0] ||
+    woMatLine[0] ||
+    woBaseLine[0] ||
+    giftLine[0] ||
+    expLine[0] ||
+    consignLine[0] ||
+    purRetLine[0] ||
+    supInvLine[0] ||
+    histMove[0]
+  ) {
+    return true;
+  }
   for (const uid of unitIds) {
     if (await isUnitIdentityUsed(tx, uid)) return true;
   }
@@ -397,15 +444,15 @@ export async function supersedeSubUnit(
     const variants = await tx
       .select()
       .from(productVariants)
-      .where(eq(productVariants.productId, input.productId));
+      .where(and(eq(productVariants.productId, input.productId), eq(productVariants.isActive, true)));
     const variantIds = variants.map((v) => Number(v.id));
     if (!variantIds.length) {
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: appErrorMessage({
           what: "تعذّر تعديل وحدات الصنف",
-          why: "لا توجد أي متغيّرات مسجّلة تحت هذا الصنف",
-          doThis: "أضف متغيّراً أساسياً واحداً على الأقل من صفحة تعديل الصنف ثم أعد المحاولة",
+          why: "لا توجد أي متغيّرات نشطة مسجّلة تحت هذا الصنف",
+          doThis: "فعّل متغيّراً أساسياً واحداً على الأقل من صفحة تعديل الصنف ثم أعد المحاولة",
         }),
       });
     }
@@ -483,8 +530,10 @@ export async function supersedeSubUnit(
       });
     }
 
-    // التحقق من سلامة التسعير لكل متغيّر (التكلفة مقابل سعر المفرد والجملة والعبوة)
+    // التحقق من سلامة التسعير للمتغيّرات النشطة الحاملة للعبوة المستهدفة فقط
+    const targetedVariantIds = new Set(targets.map((u) => Number(u.variantId)));
     for (const v of variants) {
+      if (v.isActive === false || !targetedVariantIds.has(Number(v.id))) continue;
       const baseUnit = baseUnitsByVariant.get(Number(v.id));
       const bPrices = basePriceRows.filter((pr) => Number(pr.productUnitId) === Number(baseUnit?.id));
       const priceOf = (rows: ReadonlyArray<{ priceTier: string; price: string }>, tier: PriceTier) =>
@@ -632,6 +681,27 @@ export async function supersedeSubUnit(
               what: "لا يمكن استبدال معامل العبوة الفرعية لوجود طلب شراء مفتوح عليها",
               why: `يوجد طلب شراء مفتوح (${openReq.requisitionNumber}) يعتمد على هذه العبوة بمعاملها الحالي`,
               doThis: "أكمل أمر الشراء المرتبط بطلب الشراء أو أغلقه أولاً ثم أعد تعديل معامل العبوة",
+            }),
+          });
+        }
+        const [pendingGift] = await tx
+          .select({ giftNumber: giftVouchers.giftNumber })
+          .from(giftVoucherLines)
+          .innerJoin(giftVouchers, eq(giftVoucherLines.giftVoucherId, giftVouchers.id))
+          .where(
+            and(
+              eq(giftVoucherLines.productUnitId, unitId),
+              inArray(giftVouchers.status, ["DRAFT", "PENDING_APPROVAL", "APPROVED"]),
+            ),
+          )
+          .limit(1);
+        if (pendingGift) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: appErrorMessage({
+              what: "لا يمكن استبدال معامل العبوة الفرعية لوجود سند هدية معلّق عليها",
+              why: `يوجد سند هدية معلّق (${pendingGift.giftNumber}) يعتمد على هذه العبوة بمعاملها الحالي`,
+              doThis: "اعتمد سند الهدية أو ألغِه أولاً ثم أعد تعديل معامل العبوة",
             }),
           });
         }
@@ -1316,6 +1386,22 @@ export async function splitBaseUnit(
           .set({ variantId: newVariantId })
           .where(eq(productImages.variantId, variantId));
 
+        const oldThresholds = await tx
+          .select()
+          .from(variantBranchThresholds)
+          .where(eq(variantBranchThresholds.variantId, variantId));
+        for (const th of oldThresholds) {
+          await tx
+            .update(variantBranchThresholds)
+            .set({
+              variantId: newVariantId,
+              minStock: th.minStock != null ? Math.round(Number(th.minStock) * factorNum) : null,
+              reorderPoint:
+                th.reorderPoint != null ? Math.round(Number(th.reorderPoint) * factorNum) : null,
+            })
+            .where(eq(variantBranchThresholds.id, Number(th.id)));
+        }
+
         const newBaseIns = await tx.insert(productUnits).values({
           variantId: newVariantId,
           unitName: newBaseName,
@@ -1464,6 +1550,21 @@ export async function splitBaseUnit(
           })
           .where(eq(productVariants.id, variantId));
         await syncLatestPriceAnomalyLogTx(tx, variantId, actor.userId, reasonText);
+
+        const inPlaceThresholds = await tx
+          .select()
+          .from(variantBranchThresholds)
+          .where(eq(variantBranchThresholds.variantId, variantId));
+        for (const th of inPlaceThresholds) {
+          await tx
+            .update(variantBranchThresholds)
+            .set({
+              minStock: th.minStock != null ? Math.round(Number(th.minStock) * factorNum) : null,
+              reorderPoint:
+                th.reorderPoint != null ? Math.round(Number(th.reorderPoint) * factorNum) : null,
+            })
+            .where(eq(variantBranchThresholds.id, Number(th.id)));
+        }
 
         // إخلاء الباركود القديم مؤقتاً إذا كان سيُنقَل للعبوة الجديدة لتفادي قيد UNIQUE
         if (moveOldBarcodeToPack && baseUnit.barcode) {
