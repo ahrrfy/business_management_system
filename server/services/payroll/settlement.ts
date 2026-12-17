@@ -95,7 +95,11 @@ export function assertPayrollPaymentEvidence(
   if (method === "CARD" && !/^\d{4}$/.test(ref ?? "")) {
     throw new TRPCError({
       code: "BAD_REQUEST",
-      message: "Card evidence must be exactly the last four digits.",
+      message: appErrorMessage({
+        what: "مرجع البطاقة المصرفية غير صالح",
+        why: "إثبات الدفع بالبطاقة المصرفية يشترط إدخال آخر ٤ أرقام من البطاقة بالضبط",
+        doThis: "أدخل آخر ٤ أرقام فقط (مثال: 4821) ثم أعد المحاولة",
+      }),
     });
   }
   if ((method === "TRANSFER" || method === "WALLET") && !ref) {

@@ -756,7 +756,7 @@ export const offlineRouter = router({
     }),
 
   /** ترحيلُ مرتجعٍ التُقط دون اتصال. */
-  replayReturn: salesManagerProcedure
+  replayReturn: returnsProcedure
     .input(
       z.object({
         branchId: z.number().int().positive(),

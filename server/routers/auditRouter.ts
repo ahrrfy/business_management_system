@@ -15,7 +15,7 @@ import {
 } from "../../drizzle/schema";
 import { getDb } from "../db";
 import { paginateKeyset, countIfOffset } from "../lib/paginateKeyset";
-import { protectedProcedure, router } from "../trpc";
+import { canSeeCostForUser, protectedProcedure, router } from "../trpc";
 import { canonicalOperationAllowed } from "../operationAuthorization";
 import { hasOperationPolicy, type OperationUser } from "@shared/operationPermissions";
 import { canCrossBranches } from "../lib/branchAuthority";
@@ -45,6 +45,51 @@ function auditBranch(user: OperationUser & { branchId?: number | null }): number
     doThis: "اطلب من مسؤول المستخدمين إسناد فرع للحساب ثم افتح السجل",
   }) });
   return Number(user.branchId);
+}
+
+const AUDIT_COST_KEY_RE =
+  /(?:cost|margin|profit|providershare|wavg|cogs|valuation|valuedelta|netvalue|topdeltas|shortexpense|overgain|purchasevalue|netbookvalue|depreciation|unpaidsnapshot|zakatdue)/i;
+
+const AUDIT_COST_DOMAIN_ENTITY_RE =
+  /^(?:purchaseOrder|supplierInvoice|supplier|costRevaluationRequest|costRevaluationWave|supplierSettlementEpisode|apReminder|zakatAssessment)$/i;
+
+const AUDIT_COST_DOMAIN_ACTION_RE =
+  /^(?:purchase\.|supplierInvoice|supplierPayment|consignment\.settlement|costWave\.|inventory\.costRevaluation|catalogAnomaly\.revertCostChange|product\.cost|stocktake\.refreshOpeningValuationBasis|workOrder\.historicalCostAttest|workOrder\.reconcileInvoiceHistory)/i;
+
+const AUDIT_COST_DOMAIN_AMOUNT_KEY_RE =
+  /^(?:amount|total|subtotal|unitPrice|price|delta|remainingAdvance|shortageWarning|settledUsd|settledIqd|lines|items)$/i;
+
+export function redactAuditPayloadForNonCostViewer(
+  value: unknown,
+  context?: { action?: string | null; entityType?: string | null },
+): unknown {
+  if (value == null) return value;
+  const isCostDomain = Boolean(
+    (context?.entityType && AUDIT_COST_DOMAIN_ENTITY_RE.test(context.entityType)) ||
+      (context?.action && AUDIT_COST_DOMAIN_ACTION_RE.test(context.action)),
+  );
+  if (typeof value === "string") {
+    try {
+      const parsed = JSON.parse(value);
+      return JSON.stringify(redactAuditPayloadForNonCostViewer(parsed, context));
+    } catch {
+      return value;
+    }
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => redactAuditPayloadForNonCostViewer(item, context));
+  }
+  if (typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (AUDIT_COST_KEY_RE.test(k) || (isCostDomain && AUDIT_COST_DOMAIN_AMOUNT_KEY_RE.test(k))) {
+        continue;
+      }
+      out[k] = redactAuditPayloadForNonCostViewer(v, context);
+    }
+    return out;
+  }
+  return value;
 }
 
 const escLike = (s: string) => s.replace(/[!%_]/g, "!$&");
@@ -390,9 +435,26 @@ export const auditRouter = router({
             .leftJoin(branches, eq(auditLogs.branchId, branches.id))
             .where(inArray(auditLogs.id, ordered));
 
+          const showCost = canSeeCostForUser(ctx.user);
+          const sanitizedRows = fetched.map((r) => ({
+            ...r,
+            oldValue: showCost
+              ? r.oldValue
+              : (redactAuditPayloadForNonCostViewer(r.oldValue, {
+                  action: r.action,
+                  entityType: r.entityType,
+                }) as typeof r.oldValue),
+            newValue: showCost
+              ? r.newValue
+              : (redactAuditPayloadForNonCostViewer(r.newValue, {
+                  action: r.action,
+                  entityType: r.entityType,
+                }) as typeof r.newValue),
+          }));
+
           const refsByRow = await resolveAuditReferences(
             db,
-            fetched.map((r) => ({
+            sanitizedRows.map((r) => ({
               id: Number(r.id),
               action: r.action,
               entityType: r.entityType,
@@ -404,7 +466,7 @@ export const auditRouter = router({
           );
 
           const byId = new Map(
-            fetched.map((r) => {
+            sanitizedRows.map((r) => {
               const numId = Number(r.id);
               const resolvedRefs = refsByRow.get(numId) ?? {};
               const resolvedTarget = resolveAuditEntityAr(

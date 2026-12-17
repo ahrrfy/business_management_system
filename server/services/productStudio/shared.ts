@@ -684,7 +684,7 @@ export function assertCampaignAccess(actor: ProductStudioActor, campaign: Pick<S
 }
 
 export async function loadCampaign(actor: ProductStudioActor, campaignId: number): Promise<StudioCampaignRow> {
-  if (!isManager(actor) && actor.role !== "auditor") throw new TRPCError({ code: "FORBIDDEN" });
+  if (!isManager(actor) && actor.role !== "auditor") throw new TRPCError({ code: "FORBIDDEN", message: appErrorMessage({ what: "تعذّر عرض حملة التصوير", why: "استعراض تفاصيل حملات الاستوديو متاح للمدير أو المدقق فقط", doThis: "افتح مهامك المسندة من تبويب «مهامي» أو راجع مدير الفرع" }) });
   const campaign = (await requireDb().select().from(productStudioCampaigns).where(eq(productStudioCampaigns.id, campaignId)).limit(1))[0];
   if (!campaign)
     throw new TRPCError({

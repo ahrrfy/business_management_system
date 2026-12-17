@@ -74,6 +74,10 @@ export function CashierHome({
     hasBranch: branchId != null,
     role,
     permissionsOverride: override,
+    operationPolicy:
+      me.data?.operationPolicyEnabled && !me.data?.isOwner
+        ? me.data?.resolvedOperationPolicy
+        : null,
   }));
   const stationTitle = isReception
     ? "محطة خدمة العملاء"

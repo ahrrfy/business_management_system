@@ -437,7 +437,7 @@ export function channelSearchText(value: UnifiedChannel): string {
 export const PRICE_TIER_LABELS = {
   RETAIL: "مفرد",
   WHOLESALE: "جملة",
-  GOVERNMENT: "حكومي",
+  GOVERNMENT: "مؤسسات ودوائر",
 } as const;
 export type PriceTier = keyof typeof PRICE_TIER_LABELS;
 export const PRICE_TIERS = Object.keys(PRICE_TIER_LABELS) as PriceTier[];
@@ -514,9 +514,9 @@ export const SHIFT_STATUS_LABELS = {
 export type ShiftStatusCode = keyof typeof SHIFT_STATUS_LABELS;
 
 export const SHIFT_STATION_TYPE_LABELS = {
-  RETAIL: "تجزئة",
-  RECEPTION: "استقبال",
-  PRINT_SERVICES: "خدمات طباعة",
+  RETAIL: "كاشير التجزئة",
+  RECEPTION: "كاشير الاستقبال",
+  PRINT_SERVICES: "كاشير الطباعة والاستنساخ",
 } as const;
 export type ShiftStationTypeCode = keyof typeof SHIFT_STATION_TYPE_LABELS;
 

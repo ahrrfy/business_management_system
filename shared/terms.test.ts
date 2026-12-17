@@ -33,7 +33,7 @@ import { SALES_LEAD_SOURCES } from "./salesPipeline";
 describe("shared price tiers", () => {
   it("retains option order, Arabic labels and unknown value fallbacks", () => {
     expect(PRICE_TIERS).toEqual(["RETAIL", "WHOLESALE", "GOVERNMENT"]);
-    expect(PRICE_TIERS.map(priceTierLabel)).toEqual(["مفرد", "جملة", "حكومي"]);
+    expect(PRICE_TIERS.map(priceTierLabel)).toEqual(["مفرد", "جملة", "مؤسسات ودوائر"]);
     expect(priceTierLabel("CUSTOM")).toBe("CUSTOM");
     expect(priceTierLabel(null)).toBe("—");
     expect(priceTierLabel(undefined)).toBe("—");

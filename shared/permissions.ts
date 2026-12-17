@@ -42,7 +42,7 @@ export const ROLES: RoleInfo[] = [
   { key: "print_operator", label: "فني مطبعة",           description: "طلبات خدمة العملاء والطباعة فقط" },
   { key: "sales_rep",      label: "مندوب مبيعات",        description: "عروض أسعار ومتابعة عملاء بلا صندوق" },
   { key: "auditor",        label: "مدقّق / مراجع",       description: "قراءة كل شيء بلا كتابة — للمراجعة الخارجية" },
-  { key: "courier",        label: "مندوب توصيل",         description: "توصيل طلبات المتجر وتحصيل COD — شاشة «توصيلاتي» فقط" },
+  { key: "courier",        label: "مندوب توصيل",         description: "توصيل الطلبات وتحصيل المبالغ عند التسليم — شاشة «توصيلاتي» فقط" },
   { key: "user",           label: "مستخدم عام",          description: "قراءة فقط لمعظم الوحدات" },
 ];
 
@@ -355,6 +355,7 @@ export interface SectionRoleSpec {
   permissions: PermissionMap;
   /** قسم POS المرتبط بالدور (تلميح عرض في منتقي الدور — الحقيقة مشتقّة). */
   station?: PosStation;
+  canSeeCost?: boolean;
 }
 
 /**
@@ -392,6 +393,24 @@ export const SECTION_CASHIER_ROLES: SectionRoleSpec[] = [
     permissions: { ...ROLE_TEMPLATES.cashier, sales: "READ", pos: "NONE" },
     station: "RECEPTION",
   },
+];
+
+export const HR_SPECIALIST_ROLE: SectionRoleSpec = {
+  key: "hr_specialist",
+  label: "مسؤول موارد بشرية",
+  description: "إدارة شؤون الموظفين والحضور والإجازات والتوظيف والسلف دون فتح المبيعات أو الخزينة العامة.",
+  baseRole: "manager",
+  permissions: {
+    ...Object.fromEntries(ALL_PERMISSION_MODULE_KEYS.map((k) => [k, "NONE" as AccessLevel])),
+    hr: "FULL",
+    announcements: "READ",
+  },
+  canSeeCost: false,
+};
+
+export const SYSTEM_PRESET_ROLES: SectionRoleSpec[] = [
+  ...SECTION_CASHIER_ROLES,
+  HR_SPECIALIST_ROLE,
 ];
 
 export function resolvePermissions(

@@ -8,7 +8,7 @@ import { z } from "zod";
 import { type ShortfallReason, SHORTFALL_REASONS } from "@shared/shortfallReason";
 import { deliveryConsignments, deliveryOutbox, deliveryParties, deliveryShipmentMembers } from "../../drizzle/schema";
 import { getDb } from "../db";
-import { deliveryAdminProcedure, deliveryCashierProcedure, deliveryManagerProcedure, deliveryReadProcedure, ownerProcedure, reportViewerProcedure, router, storeFulfillProcedure, storeManagerProcedure } from "../trpc";
+import { deliveryAdminProcedure, deliveryCashierProcedure, deliveryManagerProcedure, deliveryReadProcedure, deliverySettlementProcedure, ownerProcedure, reportViewerProcedure, router, storeFulfillProcedure, storeManagerProcedure } from "../trpc";
 import { retryOnDup } from "../lib/retryDup";
 import { retryOnDeadlock } from "../lib/retryDeadlock";
 import { positiveMoneyString } from "../lib/schemas";
@@ -589,7 +589,7 @@ export const deliveryRouter = router({
    * أي فرق يُرفض قبل التوريد، ويبقى التحقق المالي النهائي تحت أقفال الجهة والإرساليات.
    * البوّابة `deliveryCashierProcedure` (store:FULL بكاشير/مدير) — النقد يدخل الدرج فتُشترط ورديّته.
    */
-  settleDaily: deliveryCashierProcedure
+  settleDaily: deliverySettlementProcedure
     .input(
       z.object({
         partyId: z.number().int().positive(),
@@ -945,7 +945,7 @@ export const deliveryRouter = router({
     }),
 
   // تسجيل توريد (قبض الصافي) — يتطلّب وردية مفتوحة + store=FULL (النقد يدخل الدرج).
-  recordRemittance: deliveryCashierProcedure
+  recordRemittance: deliverySettlementProcedure
     .input(
       z.object({
         partyId: z.number().int().positive(),
@@ -1045,7 +1045,7 @@ export const deliveryRouter = router({
    * سلطةٍ بدورٍ خامّ جديدة (حارس `check:authz`). النقد يدخل درج المستلم فعلاً فتُشترط
    * ورديّته (أو الخزينة للمدير)، وعزل الفرع بـ`assertPartyInScope` كنظيره.
    */
-  recordCompanyStatement: deliveryCashierProcedure
+  recordCompanyStatement: deliverySettlementProcedure
     .input(
       z.object({
         partyId: z.number().int().positive(),
@@ -1252,7 +1252,7 @@ export const deliveryRouter = router({
    * **صرف أجور الجهة مجمّعةً** (٢٢/٨) — قبل اليوم: صرف بالقطعة لكل إرسالية على حدة (نقرة
    * لكل طرد). بعده: كل الأجور المستحقة تُدفع بسندٍ واحد وقيود FEE_PAID لكل إرسالية.
    */
-  payPartyFees: deliveryCashierProcedure
+  payPartyFees: deliverySettlementProcedure
     .input(z.object({
       partyId: z.number().int().positive(),
       branchId: z.number().int().positive().nullish(),
@@ -1492,7 +1492,7 @@ export const deliveryRouter = router({
     }),
 
   // الجهة تدفع عجزاً نقداً — يتطلّب وردية + store=FULL.
-  settle: deliveryCashierProcedure
+  settle: deliverySettlementProcedure
     .input(
       z.object({
         partyId: z.number().int().positive(),

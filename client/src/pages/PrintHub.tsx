@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { CircleHelp, ClipboardPenLine, FileCheck2, PackageCheck, Plus, Printer } from "lucide-react";
 import { Link } from "wouter";
+import { useOperationPermission } from "@/hooks/useOperationPermission";
 
 const WorkOrders = lazy(() => import("@/pages/WorkOrders"));
 const WorkOrderStation = lazy(() => import("@/pages/WorkOrderStation"));
@@ -32,6 +33,7 @@ const TABS: HubTab[] = [
 ];
 
 export default function PrintHub() {
+  const canOpenReception = useOperationPermission("workOrders.receptionCheckout");
   return (
     <PageTabs
       tabs={TABS}
@@ -95,12 +97,14 @@ export default function PrintHub() {
               </div>
             </PopoverContent>
           </Popover>
-          <Button asChild size="sm" className="gap-1.5 text-xs font-bold">
-            <Link href="/pos?mode=RECEPTION">
-              <Plus aria-hidden className="size-3.5" />
-              استقبال طلب / عرض
-            </Link>
-          </Button>
+          {canOpenReception.allowed && (
+            <Button asChild size="sm" className="gap-1.5 text-xs font-bold">
+              <Link href="/pos?mode=RECEPTION">
+                <Plus aria-hidden className="size-3.5" />
+                استقبال طلب / عرض
+              </Link>
+            </Button>
+          )}
         </>
       }
     />

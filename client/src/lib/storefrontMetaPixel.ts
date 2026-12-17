@@ -74,7 +74,7 @@ export function trackStorefrontMetaAddedCartDelta(
     { productId: number; name: string; price: string | number; qty: number }
   >,
 ): void {
-  for (const [key, line] of next) {
+  next.forEach((line, key) => {
     const prevQty = previous.get(key)?.qty ?? 0;
     const addedQty = line.qty - prevQty;
     if (addedQty > 0) {
@@ -85,7 +85,7 @@ export function trackStorefrontMetaAddedCartDelta(
         quantity: addedQty,
       });
     }
-  }
+  });
 }
 
 export function sumStorefrontSubmittedQuantities(

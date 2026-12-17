@@ -17,10 +17,8 @@ import { D, formatIqd, round2 } from "@/lib/money";
 import { formatQuantity } from "@shared/quantityFormat";
 import { openWhatsApp, buildPrintPricingMessage } from "@/lib/whatsapp";
 import { notify } from "@/lib/notify";
-import {
-  canSeeCostClient,
-  type DraftMaterialInput,
-} from "@shared/workOrderInvoiceContract";
+import { canSeeCostClient, type DraftMaterialInput } from "@shared/workOrderInvoiceContract";
+import { useOperationPermission } from "@/hooks/useOperationPermission";
 import { trpc, type RouterInputs } from "@/lib/trpc";
 import {
   COLOR_MODE_AR,
@@ -49,6 +47,7 @@ export default function PrintPricingCalculator() {
   const me = trpc.auth.me.useQuery();
   const canManageSettings = me.data?.isOwner === true || me.data?.role === "admin" || me.data?.role === "manager";
   const showCostBreakdown = canSeeCostClient(me.data);
+  const canPromoteDraft = useOperationPermission("reception.draftPromote");
   const bundle = trpc.printPricing.settings.useQuery();
   const promoteDraft = trpc.reception.draftPromote.useMutation({
     onSuccess: (r) => {
@@ -395,14 +394,16 @@ export default function PrintPricingCalculator() {
             <CardHeader className="pb-3">
               <CardTitle className="flex items-center justify-between gap-2 text-base">
                 <span className="flex items-center gap-2">
-                  تفصيل الكلفة والسعر المقترح
+                  {showCostBreakdown ? "تفصيل الكلفة والسعر المقترح" : "السعر المقترح للزبون"}
                   {estimate.isFetching && <Loader2 aria-hidden className="size-4 animate-spin text-muted-foreground" />}
                 </span>
                 {result && (
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <Button type="button" size="sm" onClick={sendToReceptionCart} disabled={promoteDraft.isPending} className="gap-1.5">
-                      <ShoppingCart aria-hidden className="size-4" /> ارسال للسلة / انشاء مسودة
-                    </Button>
+                    {canPromoteDraft.allowed && (
+                      <Button type="button" size="sm" onClick={sendToReceptionCart} disabled={promoteDraft.isPending} className="gap-1.5">
+                        <ShoppingCart aria-hidden className="size-4" /> إرسال لسلة الاستقبال
+                      </Button>
+                    )}
                     <Button type="button" size="sm" variant="outline" onClick={shareViaWhatsApp} className="gap-1.5">
                       <MessageCircle aria-hidden className="size-4" /> إرسال عبر واتساب
                     </Button>

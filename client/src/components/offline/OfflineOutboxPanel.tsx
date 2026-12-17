@@ -70,7 +70,7 @@ export function OfflineOutboxPanel({
     >
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-2">
         <h2 id={titleId} className="min-w-0 text-sm font-bold">
-          مزامنة المبيعات الأوفلاينية
+          عمليات البيع المحفوظة أثناء انقطاع الإنترنت
         </h2>
         <div className="flex flex-wrap items-center gap-1">
           <button

@@ -513,7 +513,7 @@ export async function resolveStudioBarcode(actor: ProductStudioActor, barcode: s
 
 export async function listStudioAssignees(actor: ProductStudioActor) {
   assertStudioOperationBinding(actor, "productStudio.assignees");
-  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN" });
+  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN", message: appErrorMessage({ what: "الإجراء محصور بمدير الاستوديو", why: "إدارة قائمة مصوّري الاستوديو وصلاحياتهم تتطلب صلاحية مدير", doThis: "اطلب من مدير الفرع تنفيذ الإجراء" }) });
   const rows = await requireDb()
     .select({
       id: users.id,
@@ -551,7 +551,7 @@ export async function listStudioAssignees(actor: ProductStudioActor) {
  */
 export async function grantStudioAccess(actor: ProductStudioActor, userId: number) {
   assertStudioOperationBinding(actor, "productStudio.grantStudioAccess");
-  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN" });
+  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN", message: appErrorMessage({ what: "الإجراء محصور بمدير الاستوديو", why: "إدارة قائمة مصوّري الاستوديو وصلاحياتهم تتطلب صلاحية مدير", doThis: "اطلب من مدير الفرع تنفيذ الإجراء" }) });
   return withStudioTx(async (tx) => {
     await assertStudioOperationTx(tx, actor, "productStudio.grantStudioAccess");
     const currentTarget = await loadOperationUserTx(tx, userId);

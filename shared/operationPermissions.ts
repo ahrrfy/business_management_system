@@ -237,6 +237,7 @@ function legacyAllowed(
         "manager",
         "sales_rep",
         "accountant",
+        "auditor",
       ]) ||
       moduleAccessAllowed(role, override, "sales", "READ", [
         "cashier",
@@ -293,6 +294,45 @@ function legacyAllowed(
     return (
       allows("sales", "FULL") ||
       (allows("workorders", "FULL") && allows("products", "READ"))
+    );
+  }
+  if (operation.procedure === "sellingStationProcedure") {
+    return (
+      moduleAccessAllowed(role, override, "sales", "FULL", ["cashier", "manager"]) ||
+      moduleAccessAllowed(role, override, "workorders", "FULL", ["cashier", "manager", "print_operator"]) ||
+      moduleAccessAllowed(role, override, "pos", "FULL", ["cashier", "manager", "print_operator"])
+    );
+  }
+  if (operation.procedure === "returnsReadProcedure") {
+    return (
+      moduleAccessAllowed(role, override, "sales", "FULL", ["cashier", "manager"]) ||
+      moduleAccessAllowed(role, override, "workorders", "FULL", ["cashier", "manager", "print_operator"]) ||
+      moduleAccessAllowed(role, override, "pos", "FULL", ["cashier", "manager", "print_operator"]) ||
+      moduleAccessAllowed(role, override, "sales", "READ", ["manager", "accountant", "auditor", "cashier"])
+    );
+  }
+  if (operation.procedure === "quotationsWriteProcedure") {
+    if (override?.sales === "NONE") return false;
+    return (
+      moduleAccessAllowed(role, override, "sales", "FULL", ["manager"]) ||
+      (levelSatisfies(modules.sales, "READ") &&
+        moduleAccessAllowed(role, override, "crm", "FULL", ["manager", "sales_rep"]))
+    );
+  }
+  if (operation.procedure === "deliverySettlementProcedure") {
+    if (override?.store === "NONE") return false;
+    return (
+      moduleAccessAllowed(role, override, "store", "FULL", ["cashier", "manager"]) ||
+      (levelSatisfies(modules.store, "READ") &&
+        moduleAccessAllowed(role, override, "treasury", "FULL", ["accountant"]))
+    );
+  }
+  if (operation.procedure === "supplierInvoiceApprovalProcedure") {
+    if (override?.purchases === "NONE") return false;
+    return (
+      moduleAccessAllowed(role, override, "purchases", "FULL", ["manager", "purchasing"]) ||
+      (levelSatisfies(modules.purchases, "READ") &&
+        moduleAccessAllowed(role, override, "treasury", "FULL", ["accountant"]))
     );
   }
   if (operation.path === "refundRails.preflight") {
@@ -399,6 +439,20 @@ export const CASHIER_BRANCH_LIFECYCLE_SCOPE_PATHS = new Set<string>([
   "workOrders.timeline",
 ]);
 
+export const PURCHASE_OR_REDACTED_ROLE_GATED_PATHS = new Set<string>([
+  "catalog.forPurchase",
+  "printPricing.estimate",
+  "printPricing.settings",
+]);
+
+export const WORK_ORDER_STATION_BRANCH_SCOPE_PATHS = new Set<string>([
+  "workOrders.cancellationRefundStatus",
+  "workOrders.eventTimeline",
+  "workOrders.get",
+  "workOrders.getByNumber",
+  "workOrders.timeline",
+]);
+
 const WORK_ORDER_DETAIL_SCOPE_COMPANION_KEYS = new Set<string>([
   "operation.workOrders.cancellationRefundStatus",
   "operation.workOrders.eventTimeline",
@@ -437,7 +491,9 @@ export function legacyOperationPolicy(
         role === "admin" ||
         role === "manager" ||
         (role === "cashier" &&
-          CASHIER_BRANCH_LIFECYCLE_SCOPE_PATHS.has(operation.path))
+          CASHIER_BRANCH_LIFECYCLE_SCOPE_PATHS.has(operation.path)) ||
+        (role === "print_operator" &&
+          WORK_ORDER_STATION_BRANCH_SCOPE_PATHS.has(operation.path))
           ? "BRANCH"
           : "OWN";
     }
@@ -642,7 +698,12 @@ export function resolveOperationPolicy(
     ],
     [
       "employees.posSalesReps",
-      ["sales.create", "workOrders.receptionCheckout", "reception.draftCommit"],
+      [
+        "sales.create",
+        "printPos.createSale",
+        "workOrders.receptionCheckout",
+        "reception.draftCommit",
+      ],
     ],
   ];
   for (const [companionPath, nativePaths] of posResilienceCompanions) {
@@ -1134,9 +1195,18 @@ export function operationDecision(
           ? "policy"
           : "legacy";
   let allowed = policy.grants[operation.key] === true;
+  const isNativeAuditorAuditRead =
+    user.role === "auditor" &&
+    !(user as { customRoleId?: number | null; customRoleKey?: string | null })
+      .customRoleId &&
+    !(user as { customRoleId?: number | null; customRoleKey?: string | null })
+      .customRoleKey &&
+    (operation.path === "audit.list" || operation.path === "audit.facets");
   const hiddenCost =
     hasOperationPolicy(user) &&
     operation.requiresCostVisibility === true &&
+    !PURCHASE_OR_REDACTED_ROLE_GATED_PATHS.has(operation.path) &&
+    !isNativeAuditorAuditRead &&
     (policy.dataVisibility?.purchaseCost !== true ||
       policy.dataVisibility?.profitMargin !== true);
   if (hiddenCost) allowed = false;
@@ -1244,9 +1314,19 @@ export function summarizeOperationModules(
     );
     if (modules.length !== 1 || !own(summary, modules[0]!)) continue;
     const moduleKey = modules[0]!;
-    if (operation.kind === "mutation") summary[moduleKey] = "FULL";
-    else if (summary[moduleKey] === "NONE") summary[moduleKey] = "READ";
+    const isCrossStationSalesHelper =
+      moduleKey === "sales" &&
+      (operation.path === "sales.cancel" ||
+        operation.path === "sales.cancelUnpaidCod") &&
+      policy.grants["operation.sales.create"] !== true &&
+      policy.grants["operation.quotations.create"] !== true;
+    if (operation.kind === "mutation" && !isCrossStationSalesHelper) {
+      summary[moduleKey] = "FULL";
+    } else if (summary[moduleKey] === "NONE") {
+      summary[moduleKey] = "READ";
+    }
   }
+  summary.customers = summary.crm;
   return summary;
 }
 

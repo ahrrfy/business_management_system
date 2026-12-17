@@ -978,7 +978,7 @@ export default function InvoiceDetail() {
       <InvoiceCostProfitCard inv={data} user={me.data} />
 
       {/* ش١٢: الكروت الرقمية ومسار عكسها — لا تُعرض إن لم تكن الفاتورة تحوي كروتاً. */}
-      <InvoiceDigitalCards invoiceId={invoiceId} />
+      <InvoiceDigitalCards invoiceId={invoiceId} invoiceItems={data.items} />
 
       <Card>
         <CardHeader className="pb-3 flex flex-row flex-wrap items-center justify-between gap-2">

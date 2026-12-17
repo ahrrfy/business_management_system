@@ -98,7 +98,7 @@ export async function createStudioCampaign(
   },
 ) {
   assertStudioOperationBinding(actor, "productStudio.createCampaign");
-  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN" });
+  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN", message: appErrorMessage({ what: "الإجراء محصور بمدير الاستوديو", why: "إدارة حملات التصوير وتوزيع مهامها تتطلب صلاحية مدير", doThis: "اطلب من مدير الفرع تنفيذ الإجراء أو تفويض الصلاحية" }) });
   const name = input.name.trim();
   if (name.length < 3 || name.length > 180) {
     throw new TRPCError({
@@ -270,7 +270,7 @@ export async function transitionStudioCampaign(
   notificationWriter: AppNotificationWriter = createAppNotification,
 ) {
   assertStudioOperationBinding(actor, "productStudio.transitionCampaign");
-  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN" });
+  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN", message: appErrorMessage({ what: "الإجراء محصور بمدير الاستوديو", why: "إدارة حملات التصوير وتوزيع مهامها تتطلب صلاحية مدير", doThis: "اطلب من مدير الفرع تنفيذ الإجراء أو تفويض الصلاحية" }) });
   // UUID واحد لكل **حدث انتقال**. يُحفَظ في outbox داخل المعاملة، لذا دورتان
   // PAUSED→ACTIVE متكررتان لا تتشاركان مفتاحاً، بينما إعادة مصالحة الحدث نفسه تبقى
   // idempotent بقيد appNotifications.eventKey الفريد.
@@ -442,7 +442,7 @@ export async function reconcileStudioCampaignTransitionNotifications(
   actor: ProductStudioActor,
   options: { occurrenceId?: string; limit?: number; notificationWriter?: AppNotificationWriter } = {},
 ): Promise<{ createdCount: number; claimedCount: number; failedCount: number }> {
-  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN" });
+  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN", message: appErrorMessage({ what: "الإجراء محصور بمدير الاستوديو", why: "إدارة حملات التصوير وتوزيع مهامها تتطلب صلاحية مدير", doThis: "اطلب من مدير الفرع تنفيذ الإجراء أو تفويض الصلاحية" }) });
   if (!canCrossBranches(actor) && actor.branchId == null) {
     throw new TRPCError({ code: "FORBIDDEN", message: appErrorMessage({ what: "تعذّر إرسال إشعارات الحملة", why: "حسابك بلا فرعٍ مُسنَد، وإشعارات الحملة تُرسَل ضمن نطاق فرعٍ محدَّد", doThis: "اطلب من مدير النظام ربط حسابك بفرعٍ من صفحة المستخدمين، ثمّ أعد المحاولة" }) });
   }
@@ -462,7 +462,7 @@ export async function reconcileStudioCampaignTransitionNotifications(
 
 export async function listStudioCampaigns(actor: ProductStudioActor) {
   assertStudioOperationBinding(actor, "productStudio.campaigns");
-  if (!isManager(actor) && actor.role !== "auditor") throw new TRPCError({ code: "FORBIDDEN" });
+  if (!isManager(actor) && actor.role !== "auditor") throw new TRPCError({ code: "FORBIDDEN", message: appErrorMessage({ what: "تعذّر عرض قائمة الحملات", why: "استعراض حملات التصوير متاح للمدير أو المدقق فقط", doThis: "اعرض مهامك المسندة من تبويب «مهامي» أو راجع مدير الفرع" }) });
   const conditions = canCrossBranches(actor) ? undefined : eq(productStudioCampaigns.branchId, Number(actor.branchId));
   const db = requireDb();
   const rows = await db
@@ -672,7 +672,7 @@ export async function createStudioCampaignBacklog(
   options?: { autoDistribute?: boolean },
 ) {
   assertStudioOperationBinding(actor, "productStudio.createCampaignBacklog");
-  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN" });
+  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN", message: appErrorMessage({ what: "الإجراء محصور بمدير الاستوديو", why: "إدارة حملات التصوير وتوزيع مهامها تتطلب صلاحية مدير", doThis: "اطلب من مدير الفرع تنفيذ الإجراء أو تفويض الصلاحية" }) });
   return withStudioTx(async (tx) => {
     await assertStudioOperationTx(tx, actor, "productStudio.createCampaignBacklog");
     const campaign = (await tx.select().from(productStudioCampaigns).where(eq(productStudioCampaigns.id, campaignId)).limit(1).for("update"))[0];
@@ -777,7 +777,7 @@ export async function drainStudioCampaignBacklog(
   options?: { autoDistribute?: boolean },
 ): Promise<{ totalCreated: number; remaining: number; iterations: number; distributedCount?: number }> {
   assertStudioOperationBinding(actor, "productStudio.drainCampaignBacklog");
-  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN" });
+  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN", message: appErrorMessage({ what: "الإجراء محصور بمدير الاستوديو", why: "إدارة حملات التصوير وتوزيع مهامها تتطلب صلاحية مدير", doThis: "اطلب من مدير الفرع تنفيذ الإجراء أو تفويض الصلاحية" }) });
   if (options?.autoDistribute && actor.operationAuthority) {
     await withStudioTx(tx => assertStudioOperationTx(tx, actor, "productStudio.distributeCampaignTasks"));
   }
@@ -817,7 +817,7 @@ export async function distributeCampaignTasks(
   input: { campaignId: number; assigneeIds?: number[] },
 ): Promise<{ distributedCount: number; assigneesCount: number }> {
   assertStudioOperationBinding(actor, "productStudio.distributeCampaignTasks");
-  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN" });
+  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN", message: appErrorMessage({ what: "الإجراء محصور بمدير الاستوديو", why: "إدارة حملات التصوير وتوزيع مهامها تتطلب صلاحية مدير", doThis: "اطلب من مدير الفرع تنفيذ الإجراء أو تفويض الصلاحية" }) });
   return withStudioTx(async (tx) => {
     await assertStudioOperationTx(tx, actor, "productStudio.distributeCampaignTasks");
     const campaign = await loadCampaign(actor, input.campaignId);
@@ -1022,7 +1022,7 @@ export async function updateStudioCampaignDetails(
   },
 ) {
   assertStudioOperationBinding(actor, "productStudio.updateCampaignDetails");
-  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN" });
+  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN", message: appErrorMessage({ what: "الإجراء محصور بمدير الاستوديو", why: "إدارة حملات التصوير وتوزيع مهامها تتطلب صلاحية مدير", doThis: "اطلب من مدير الفرع تنفيذ الإجراء أو تفويض الصلاحية" }) });
   const patch: Record<string, unknown> = {};
   if (input.name !== undefined) {
     const name = input.name.trim();
@@ -1133,7 +1133,7 @@ export async function updateStudioCampaignDetails(
  */
 export async function updateCampaignAssignees(actor: ProductStudioActor, input: { campaignId: number; assigneeIds: number[] }) {
   assertStudioOperationBinding(actor, "productStudio.updateCampaignAssignees");
-  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN" });
+  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN", message: appErrorMessage({ what: "الإجراء محصور بمدير الاستوديو", why: "إدارة حملات التصوير وتوزيع مهامها تتطلب صلاحية مدير", doThis: "اطلب من مدير الفرع تنفيذ الإجراء أو تفويض الصلاحية" }) });
   const uniqueIds = Array.from(new Set(input.assigneeIds.map((id) => Number(id))));
   if (uniqueIds.some((id) => !Number.isSafeInteger(id) || id < 1)) {
     throw new TRPCError({ code: "BAD_REQUEST", message: appErrorMessage({ what: "تعذّر حفظ مصوّري الحملة", why: "القائمة المرسَلة تحمل معرّفاً غير صالح — أُرسل رقمٌ لا يخصّ مستخدماً", doThis: "حدّث الشاشة وأعد اختيار المصوّرين من القائمة ثمّ احفظ" }) });

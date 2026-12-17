@@ -12,6 +12,7 @@
 //  ٣) **الطالب ≠ المعتمِد** (فصل مهام، نمط النظام المعتمَد).
 import { scanAfter } from "../decisions/scan";
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import { and, asc, desc, eq } from "drizzle-orm";
 import {
   financialPeriods,
@@ -139,12 +140,15 @@ async function assertActiveCloseIntegrity(
   if (!reconciliation.ok || !trialBalanceDifference.isZero()) {
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
-      message:
-        `لا يمكن إقفال ${month}: فشلت مطابقة الدفتر المزدوج ` +
-        `(missing=${reconciliation.missingCount}, extra=${reconciliation.extraCount}, ` +
-        `scope=${reconciliation.scopeMismatchCount}, source=${reconciliation.sourceMismatchCount}, ` +
-        `unreconstructable=${reconciliation.unreconstructableCount}, journals=${reconciliation.imbalancedJournalCount}, ` +
-        `trialBalance=${toDbMoney(trialBalanceDifference)}).`,
+      message: appErrorMessage({
+        what: `لا يمكن إقفال شهر ${month} قبل اكتمال المطابقة المحاسبية`,
+        why:
+          `قيود مفقودة: ${reconciliation.missingCount}، قيود إضافية: ${reconciliation.extraCount}، ` +
+          `اختلاف فرع: ${reconciliation.scopeMismatchCount}، اختلاف مصدر: ${reconciliation.sourceMismatchCount}، ` +
+          `تعذّر إعادة بناء: ${reconciliation.unreconstructableCount}، يوميات غير متوازنة: ${reconciliation.imbalancedJournalCount}، ` +
+          `فرق ميزان المراجعة: ${toDbMoney(trialBalanceDifference)} د.ع`,
+        doThis: "افتح شاشة «تدقيق التوافق المالي» وعالج الفروقات الظاهرة ثم أعد طلب إقفال الشهر",
+      }),
     });
   }
   return {

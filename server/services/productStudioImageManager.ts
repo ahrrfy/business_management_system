@@ -36,7 +36,7 @@ function isManager(actor: ProductStudioActor): boolean {
  */
 export async function listProductImagesForManager(actor: ProductStudioActor, productId: number) {
   assertStudioOperationBinding(actor, "productStudio.managerImages");
-  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN" });
+  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN", message: appErrorMessage({ what: "الإجراء محصور بمدير الاستوديو", why: "صلاحية حسابك الحالية لا تخوّلك إدارة صور الكتالوج المعتمدة", doThis: "اطلب من مدير الفرع تنفيذ الإجراء أو تفويض الصلاحية لحسابك" }) });
   const db = requireDb();
   const rows = await db
     .select({
@@ -104,7 +104,7 @@ export async function deleteProductImage(
   input: { imageId: number; reason?: string | null },
 ) {
   assertStudioOperationBinding(actor, "productStudio.deleteImage");
-  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN" });
+  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN", message: appErrorMessage({ what: "الإجراء محصور بمدير الاستوديو", why: "صلاحية حسابك الحالية لا تخوّلك إدارة صور الكتالوج المعتمدة", doThis: "اطلب من مدير الفرع تنفيذ الإجراء أو تفويض الصلاحية لحسابك" }) });
   const reason = input.reason?.trim() ?? null;
   const companyId = 1;
   return withTx(async (tx) => {
@@ -169,7 +169,7 @@ export async function deleteProductImage(
  */
 export async function setPrimaryProductImage(actor: ProductStudioActor, imageId: number) {
   assertStudioOperationBinding(actor, "productStudio.setImagePrimary");
-  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN" });
+  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN", message: appErrorMessage({ what: "الإجراء محصور بمدير الاستوديو", why: "صلاحية حسابك الحالية لا تخوّلك إدارة صور الكتالوج المعتمدة", doThis: "اطلب من مدير الفرع تنفيذ الإجراء أو تفويض الصلاحية لحسابك" }) });
   const companyId = 1;
   return withTx(async (tx) => {
     await assertStudioOperationTx(tx, actor, "productStudio.setImagePrimary");
@@ -241,7 +241,7 @@ export async function reorderProductImages(
   input: { productId: number; orderedImageIds: number[] },
 ) {
   assertStudioOperationBinding(actor, "productStudio.reorderImages");
-  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN" });
+  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN", message: appErrorMessage({ what: "الإجراء محصور بمدير الاستوديو", why: "صلاحية حسابك الحالية لا تخوّلك إدارة صور الكتالوج المعتمدة", doThis: "اطلب من مدير الفرع تنفيذ الإجراء أو تفويض الصلاحية لحسابك" }) });
   const ids = Array.from(new Set(input.orderedImageIds.map(Number).filter((n) => Number.isSafeInteger(n) && n > 0)));
   if (ids.length === 0) {
     throw new TRPCError({

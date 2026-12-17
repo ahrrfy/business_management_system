@@ -465,14 +465,14 @@ export default function App() {
       <Route path="/invoices/:id"><Shell><RequireRole gate={INVOICE_LIST_GATE}><InvoiceDetail /></RequireRole></Shell></Route>
       <Route path="/quotations"><Redirect to="/crm?tab=quotations" /></Route>
       {/* إنشاء عرض السعر salesManagerProcedure(["manager"],"sales","FULL") — مرآة بوّابة الخادم (الكاشير كان يصل لمحرّر يفشل حفظه بـ403) */}
-      <Route path="/quotations/new"><Shell><RequireRole operations={["quotations.create"]} roles={["manager"]} module="sales" level="FULL"><QuotationNew /></RequireRole></Shell></Route>
-      <Route path="/quotations/:id/edit"><Shell><RequireRole canonicalGate={EDITOR_OPERATION_GATES.quotation} roles={["manager"]} module="sales" level="FULL"><QuotationNew /></RequireRole></Shell></Route>
+      <Route path="/quotations/new"><Shell><RequireRole operations={["quotations.create"]} gate={{ anyOf: [{ roles: ["manager"], module: "sales", level: "FULL" }, { roles: ["manager", "sales_rep"], module: "crm", level: "FULL" }] }}><QuotationNew /></RequireRole></Shell></Route>
+      <Route path="/quotations/:id/edit"><Shell><RequireRole canonicalGate={EDITOR_OPERATION_GATES.quotation} gate={{ anyOf: [{ roles: ["manager"], module: "sales", level: "FULL" }, { roles: ["manager", "sales_rep"], module: "crm", level: "FULL" }] }}><QuotationNew /></RequireRole></Shell></Route>
       <Route path="/quotations/:id"><Shell><QuotationDetail /></Shell></Route>
       <Route path="/crm"><Shell><CrmHub /></Shell></Route>
       <Route path="/sales-pipeline"><Redirect to="/crm?tab=pipeline" /></Route>
       <Route path="/customers"><Redirect to="/crm?tab=customers" /></Route>
       <Route path="/customers/new"><Shell><RequireRole module="customers" level="FULL" operations={["customers.create"]}><CustomerNew /></RequireRole></Shell></Route>
-      <Route path="/customers/:id/edit"><Shell><RequireRole module="customers" level="FULL" canonicalGate={EDITOR_OPERATION_GATES.customer}><CustomerEdit /></RequireRole></Shell></Route>
+      <Route path="/customers/:id/edit"><Shell><RequireRole roles={["manager", "sales_rep"]} module="crm" level="FULL" canonicalGate={EDITOR_OPERATION_GATES.customer}><CustomerEdit /></RequireRole></Shell></Route>
       <Route path="/returns"><Shell><RequireRole canonicalGate={RETURNS_WORKSPACE_GATE} roles={["admin","manager","cashier","accountant","auditor"]} module="sales" level="READ"><Returns /></RequireRole></Shell></Route>
       <Route path="/sales-returns/new"><Redirect to="/returns?tab=sales" /></Route>
       <Route path="/sales-returns"><Redirect to="/returns?tab=sales" /></Route>
@@ -492,7 +492,7 @@ export default function App() {
       <Route path="/purchases/charges"><Shell><RequireRole roles={["manager", "purchasing"]} module="purchases" level="FULL"><PurchaseChargesGovernance /></RequireRole></Shell></Route>
       <Route path="/purchases/integrity"><Shell><RequireRole roles={["manager", "purchasing"]} module="purchases" level="FULL"><PurchaseIntegrityCases /></RequireRole></Shell></Route>
       <Route path="/purchases/goods-receipt-reversals"><Shell><RequireRole roles={["manager", "purchasing"]} module="purchases" level="FULL"><GoodsReceiptReversalGovernance /></RequireRole></Shell></Route>
-      <Route path="/purchases/supplier-invoice-approvals"><Shell><RequireRole roles={["manager", "purchasing"]} module="purchases" level="FULL"><SupplierInvoiceApprovalGovernance /></RequireRole></Shell></Route>
+      <Route path="/purchases/supplier-invoice-approvals"><Shell><RequireRole operations={["supplierInvoiceApproval.pendingApprovals"]} gate={{ anyOf: [{ roles: ["manager", "purchasing"], module: "purchases", level: "FULL" }, { roles: ["manager", "accountant"], module: "treasury", level: "FULL" }] }}><SupplierInvoiceApprovalGovernance /></RequireRole></Shell></Route>
       {/* بعد المسارات الأخصّ عمداً: مسارٌ عامّ لا يبتلعها. */}
       <Route path="/purchases/:id"><Shell><RequireRole module="purchases" level="READ"><PurchaseOrderDetail /></RequireRole></Shell></Route>
       {/* استوديو المنتجات: مسار مباشر للتصوير والمعالجة بالذكاء — قبل /inventory لكي لا يبتلعه */}
