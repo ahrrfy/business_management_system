@@ -59,7 +59,7 @@ function generateTemporaryCode(): string {
  */
 export async function createTemporaryCampaignPhotographer(actor: ProductStudioActor, input: { campaignId: number; name: string }) {
   assertStudioOperationBinding(actor, "productStudio.createTemporaryPhotographer");
-  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN" });
+  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN", message: appErrorMessage({ what: "الإجراء محصور بمدير الاستوديو", why: "إدارة حسابات المصوّرين المؤقتين تتطلب صلاحية إشرافية", doThis: "اطلب من مدير الفرع إنشاء أو إيقاف حساب المصوّر المؤقت" }) });
   const name = input.name.trim();
   if (name.length < 3 || name.length > 80) {
     throw new TRPCError({ code: "BAD_REQUEST", message: appErrorMessage({ what: "تعذّر إنشاء حساب المصوّر المؤقّت", why: "الاسم خارج المدى المسموح — المطلوب من 3 إلى 80 حرفاً", doThis: "اكتب اسم المصوّر بين 3 و80 حرفاً ثمّ أنشئ الحساب" }) });
@@ -115,7 +115,7 @@ export async function createTemporaryCampaignPhotographer(actor: ProductStudioAc
  */
 export async function revokeTemporaryCampaignPhotographers(actor: ProductStudioActor, campaignId: number) {
   assertStudioOperationBinding(actor, "productStudio.revokeTemporaryPhotographers");
-  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN" });
+  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN", message: appErrorMessage({ what: "الإجراء محصور بمدير الاستوديو", why: "إدارة حسابات المصوّرين المؤقتين تتطلب صلاحية إشرافية", doThis: "اطلب من مدير الفرع إنشاء أو إيقاف حساب المصوّر المؤقت" }) });
   const campaign = await loadCampaign(actor, campaignId);
   return withStudioTx(async (tx) => {
     await assertStudioOperationTx(tx, actor, "productStudio.revokeTemporaryPhotographers");
@@ -230,7 +230,7 @@ export async function createTemporaryStudioPhotographer(
   actor: ProductStudioActor,
   input: { name: string; hoursValid?: number },
 ) {
-  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN" });
+  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN", message: appErrorMessage({ what: "الإجراء محصور بمدير الاستوديو", why: "إدارة حسابات المصوّرين المؤقتين تتطلب صلاحية إشرافية", doThis: "اطلب من مدير الفرع إنشاء أو إيقاف حساب المصوّر المؤقت" }) });
   const name = input.name.trim();
   if (name.length < 3 || name.length > 80) {
     throw new TRPCError({

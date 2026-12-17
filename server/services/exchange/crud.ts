@@ -1,5 +1,6 @@
 // إنشاء/تعديل/تفعيل-تعطيل/قراءة/قائمة الصيرفات (CRUD + الرصيد الافتتاحي).
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import { and, desc, eq, like, or, sql } from "drizzle-orm";
 import { exchangeHouses, exchangeTransactions } from "../../../drizzle/schema";
 import { getDb } from "../../db";
@@ -143,7 +144,16 @@ export interface UpdateExchangeInput {
 
 export async function updateExchangeHouse(input: UpdateExchangeInput, _actor: Actor): Promise<{ id: number }> {
   const db = getDb();
-  if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DB" });
+  if (!db) {
+    throw new TRPCError({
+      code: "INTERNAL_SERVER_ERROR",
+      message: appErrorMessage({
+        what: "تعذّر تحديث بيانات شركة الصيرفة",
+        why: "الاتصال بقاعدة البيانات غير متاح حالياً",
+        doThis: "انتظر لحظات ثم أعد المحاولة",
+      }),
+    });
+  }
   const patch: Record<string, unknown> = {};
   if (input.name !== undefined) patch.name = input.name.trim();
   if (input.phone !== undefined) patch.phone = input.phone;

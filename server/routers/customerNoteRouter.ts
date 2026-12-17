@@ -53,11 +53,11 @@ export const customerNoteRouter = router({
     )
     .query(({ input, ctx }) => listCustomerNotesPage(input, companyBranchScope(ctx.user))),
 
-  /** تذكيرات اليوم والمتأخرة — ضمن فرع المدير، والشركة كاملة للأدمن/المالك. */
-  dueToday: customersManagerProcedure.query(async ({ ctx }) => dueTodayCustomerNotes(companyBranchScope(ctx.user))),
+  /** تذكيرات اليوم والمتأخرة — ضمن فرع الموظف/المدير، والشركة كاملة للأدمن/المالك. */
+  dueToday: customersCashierProcedure.query(async ({ ctx }) => dueTodayCustomerNotes(companyBranchScope(ctx.user))),
 
   /** Complete paginated CRM reminders; the legacy array remains bounded for compatibility. */
-  dueTodayPage: customersManagerProcedure
+  dueTodayPage: customersCashierProcedure
     .input(
       z.object({
         limit: z.number().int().positive().max(200).default(100),

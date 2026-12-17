@@ -116,7 +116,11 @@ export async function sendTransfer(
         if (!t) {
           throw new TRPCError({
             code: "INTERNAL_SERVER_ERROR",
-            message: "transfer idempotency missing",
+            message: appErrorMessage({
+              what: "تعذّر التحقق من سجل التحويل النقدي السابق",
+              why: "مفتاح منع التكرار مرتبط بتحويل غير موجود في قاعدة البيانات",
+              doThis: "أعد فتح شاشة التحويلات النقدية وحاول مجدداً",
+            }),
           });
         }
         const requestedAmount = money(input.amount);

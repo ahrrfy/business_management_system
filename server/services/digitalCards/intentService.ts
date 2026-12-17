@@ -1321,11 +1321,22 @@ export async function markExecution(
   if (items.some((member) => member.fulfillmentStatus === "SUCCESS")) {
     throw new TRPCError({
       code: "CONFLICT",
-      message: "A successful issued card is immutable; finalize, write off, or reverse it",
+      message: appErrorMessage({
+        what: "لا يمكن تعديل بطاقة رقمية صدرت بنجاح",
+        why: "البطاقة أُصدرت فعلياً ولا يقبل النظام التراجع عن إصدارها من شاشة الكاشير",
+        doThis: "أكمل الفاتورة أو اطلب من المدير عكس البطاقة أو شطبها أصولياً",
+      }),
     });
   }
   if (items.some((member) => member.fulfillmentStatus !== "PENDING") && !canRetry) {
-    throw new TRPCError({ code: "FORBIDDEN", message: "Manager review is required to correct a recorded result" });
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "يتطلب تصحيح نتيجة البطاقة الرقمية مراجعة المدير",
+        why: "سُجّلت نتيجة سابقة على هذه البطاقة ولا يملك الكاشير تعديلها منفرداً",
+        doThis: "اطلب من مدير الفرع مراجعة العملية واعتماد التصحيح",
+      }),
+    });
   }
 
   // الرقم مطلوب لكل بطاقة/اشتراك. سياسة المزوّد القديمة لا تعطل حفظ دليل البيع الداخلي.

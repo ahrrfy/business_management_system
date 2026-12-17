@@ -72,6 +72,7 @@ export function PageTabs({
   header,
   actions,
   tabAliases,
+  defaultTab,
 }: {
   tabs: HubTab[];
   ariaLabel?: string;
@@ -81,6 +82,8 @@ export function PageTabs({
   actions?: React.ReactNode;
   /** Nested tab deep links activate their visible parent without rewriting the URL. */
   tabAliases?: Readonly<Record<string, string>>;
+  /** التبويب الافتراضي عند غياب ?tab= من الرابط. */
+  defaultTab?: string;
 }) {
   const [loc, navigate] = useLocation();
   const search = useSearch();
@@ -100,9 +103,11 @@ export function PageTabs({
     canSeeGate(resolveHubTabGate(t), role, permsOverride, operationPolicy),
   );
   const requested = new URLSearchParams(search).get("tab");
+  const effectiveDefault =
+    (defaultTab ? visible.find((t) => t.value === defaultTab) : undefined) ?? visible[0];
   const active = visible.find((t) => t.value === requested)
     ?? (requested ? visible.find((t) => t.value === tabAliases?.[requested]) : undefined)
-    ?? visible[0];
+    ?? effectiveDefault;
   const activeTriggerRef = useRef<HTMLButtonElement>(null);
 
   // On narrow screens the tabs stay on one scrollable row. Deep links can open
@@ -126,9 +131,9 @@ export function PageTabs({
 
   function selectTab(value: string) {
     if (value === active.value) return;
-    // التبويب الافتراضي (الأوّل المرئي) ⇒ URL نظيف بلا ?tab ؛ غيره ⇒ ?tab=value.
+    // التبويب الافتراضي الفعّال ⇒ URL نظيف بلا ?tab ؛ غيره ⇒ ?tab=value.
     // push (لا replace) ⇒ زرّ الرجوع يَتنقّل بين التبويبات.
-    const isDefault = value === visible[0].value;
+    const isDefault = value === effectiveDefault?.value;
     const preservedBranch = new URLSearchParams(search).get("branchId");
     const nextParams = new URLSearchParams();
     if (!isDefault) nextParams.set("tab", value);

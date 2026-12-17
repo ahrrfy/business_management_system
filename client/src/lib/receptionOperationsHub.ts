@@ -60,14 +60,11 @@ export const RECEPTION_INVOICES_GATE: RoleGate = {
 
 export const RECEPTION_WORKFLOW_GATE: RoleGate = {
   allOf: [
-    // الصفحة القائمة تجمع الإسناد مع الإلغاء المباشر والمرتجع. الإلغاء محروس
-    // خادمياً للمدير/الفنّي، بينما المرتجع يحتاج sales:FULL؛ تقاطع الصفحة كاملةً
-    // آمن للمدير فقط إلى أن تُفصل أقسامها داخلياً ببوابات مستقلة.
-    RECEPTION_MANAGER_GATE,
+    RECEPTION_CASHIER_GATE,
+    INVOICE_LIST_GATE,
     DELIVERY_FULL_GATE,
     TREASURY_READ_GATE,
     PRODUCTS_READ_GATE,
-    SALES_FULL_GATE,
   ],
 };
 

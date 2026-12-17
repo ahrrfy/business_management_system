@@ -99,14 +99,14 @@ export function OfflineOutboxRow({
       if (probe.outcome === "FENCED_NOT_COMMITTED") {
         setProbedFenced(true);
         throw new Error(
-          "المعرف مسيج خادمياً قبل الالتزام ولا يقبل إعادة المحاولة بنفسه — استخدم «ترحيل بمعرف بديل» أو «إسقاط وإنهاء» أدناه",
+          "أُوقفت هذه العملية احترازياً لمنع تكرار الفاتورة — اختر «ترحيل بمعرف بديل» أو «إسقاط وإنهاء» أدناه",
         );
       }
     }
     if (isFencedParkedError(item.lastError)) {
       setProbedFenced(true);
       throw new Error(
-        "المعرف مسيج خادمياً قبل الالتزام ولا يقبل إعادة المحاولة بنفسه — استخدم «ترحيل بمعرف بديل» أو «إسقاط وإنهاء» أدناه",
+        "أُوقفت هذه العملية احترازياً لمنع تكرار الفاتورة — اختر «ترحيل بمعرف بديل» أو «إسقاط وإنهاء» أدناه",
       );
     }
     await requeueParkedItem(item.clientRequestId);

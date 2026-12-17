@@ -7,6 +7,7 @@
 import { hasModuleAccess, moduleAccessAllowed, POS_STATION_GATES, resolvePermissions, type AccessLevel, type PermissionMap, type RoleKey } from "@shared/permissions";
 import {
   OPERATION_PERMISSIONS,
+  PURCHASE_OR_REDACTED_ROLE_GATED_PATHS,
   buildOperationPolicyFromLegacy,
   getOperationPermission,
   type OperationPolicy,
@@ -195,6 +196,8 @@ export const CASHIER_NAV_PATHS: readonly string[] = Object.freeze([
   "/invoices",
   "/returns",
   "/work-orders",
+  "/reception/operations",
+  "/reservations",
   "/delivery",
   "/store-admin",
   "/crm",
@@ -246,6 +249,9 @@ export function canSeeGate(
   const operationAllowed = (operation: (typeof OPERATION_PERMISSIONS)[number]) =>
     operationPolicy?.grants[operation.key] === true &&
     (!operation.requiresCostVisibility ||
+      PURCHASE_OR_REDACTED_ROLE_GATED_PATHS.has(operation.path) ||
+      (role === "auditor" &&
+        (operation.path === "audit.list" || operation.path === "audit.facets")) ||
       (operationPolicy.dataVisibility?.purchaseCost === true &&
         operationPolicy.dataVisibility?.profitMargin === true));
   if (operationPolicy && gate.operations?.length)

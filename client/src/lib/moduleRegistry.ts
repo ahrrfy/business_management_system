@@ -1,6 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import {
-  BarChart3, Boxes, Briefcase, Building2, ClipboardCheck, CreditCard, DollarSign,
+  BarChart3, Boxes, Briefcase, Building2, CalendarClock, ClipboardCheck, CreditCard, DollarSign,
   FileCheck2, Gift, HeartHandshake, Images, Landmark, ListChecks, Lock, Package, PackageCheck, Printer,
   Receipt, RotateCcw, ScanLine, Server, Settings, ShoppingCart, Sparkles, Store, Truck, Users, Wallet,
   WalletCards, BellRing,
@@ -41,6 +41,7 @@ export const APPLICATION_MODULES: readonly ApplicationModule[] = [
     ...WORK_ORDERS_HUB_GATE,
   },
   { id: "crm", href: "/crm", label: "العملاء والعمليات", description: "رعاية الزبائن والمبيعات والتسويق والتحصيل", section: 1, icon: Users, module: "crm" },
+  { id: "reservations", href: "/reservations", label: "الحجوزات", description: "حجز المواد للزبائن ومتابعة المهل", section: 1, icon: CalendarClock, module: "reservations" },
   { id: "myWork", href: "/my-work", label: "مطلوب مني الآن", description: "قرارات ومهام تنتظر الإجراء", section: 4, icon: ClipboardCheck },
   { id: "sales", href: "/invoices", label: "المبيعات", description: "فواتير ومدفوعات", section: 1, icon: Receipt, ...INVOICE_LIST_GATE },
   {
@@ -54,7 +55,7 @@ export const APPLICATION_MODULES: readonly ApplicationModule[] = [
   },
   { id: "treasury", href: "/treasury", label: "الخزينة والمدفوعات", description: "أرصدة وسندات وتحويلات", section: 3, icon: Wallet, roles: ["manager", "accountant", "cashier", "auditor"], module: "treasury" },
   { id: "cardAccount", href: "/card-account", label: "حساب البطاقة/البنك", description: "أرصدة وتسويات البطاقة", section: 3, icon: CreditCard, operations: ["cardAccount.summary"], roles: ["admin", "manager", "accountant", "auditor"], module: "reports" },
-  { id: "delivery", href: "/delivery", label: "التوصيل", description: "طلبات وشركات وتحصيل COD", section: 4, icon: Truck, roles: ["admin", "manager", "accountant", "cashier", "auditor"], module: "store" },
+  { id: "delivery", href: "/delivery", label: "التوصيل", description: "طرود وشركات ومناديب وتحصيل المبالغ", section: 4, icon: Truck, roles: ["admin", "manager", "accountant", "cashier", "auditor"], module: "store" },
   { id: "myDeliveries", href: "/my-deliveries", label: "توصيلاتي", description: "طلبات المندوب ومسار التسليم", section: 4, icon: PackageCheck, roles: ["courier"], module: "courier" },
   { id: "store", href: "/store-admin", label: "طلبات المتجر", description: "طلبات وبنرات وإعدادات", section: 4, icon: Store, roles: ["admin", "manager", "cashier", "sales_rep", "accountant", "auditor"], module: "store" },
   { id: "productStudio", href: "/catalog/image-studio", label: "استوديو المنتجات", description: "صور المنتجات والكتالوج", section: 4, icon: Images, roles: STUDIO_ACCESS_ROLES, module: "productStudio" },
@@ -70,7 +71,7 @@ export const APPLICATION_MODULES: readonly ApplicationModule[] = [
   { id: "zakatSadaqah", href: "/zakat-sadaqah", label: "الزكاة والصدقة", description: "صندوق الصدقة المحمي بالربح وزكاة رأس المال", section: 3, icon: HeartHandshake, operations: ["zakatSadaqah.overview"], roles: ["admin", "manager", "accountant", "auditor"], module: "reports" },
   { id: "exchange", href: "/exchange", label: "الصيرفة", description: "صرف وتسوية العملات", section: 3, icon: DollarSign, operations: ["exchange.list"], roles: ["admin", "manager", "accountant"], module: "treasury" },
   { id: "assets", href: "/assets", label: "الأصول الثابتة", description: "سجلّ وإهلاك وعهدة", section: 5, icon: Server, managerOnly: true, module: "assets" },
-  { id: "announcements", href: "/announcements", label: "إعلانات وتوجيهات الشركة", description: "بث السبتلايت وتوجيهات الكادر والإقرارات", section: 5, icon: BellRing, roles: ["admin", "manager"], module: "announcements" },
+  { id: "announcements", href: "/announcements", label: "إعلانات وتوجيهات الشركة", description: "شريط التبليغات العاجلة وتوجيهات الكادر والإقرارات", section: 5, icon: BellRing, roles: ["admin", "manager"], module: "announcements" },
   { id: "hr", href: "/hr", label: "الموارد البشرية", description: "موظفون وحضور ورواتب", section: 5, icon: Briefcase, roles: ["admin", "manager", "accountant", "auditor"], module: "hr" },
   { id: "closing", href: "/closing", label: "الإقفال والرَقابة", description: "فترات واعتمادات وتوافق", section: 5, icon: Lock, ...CLOSING_ENTRY_GATE },
   { id: "audit", href: "/audit", label: "سجل التدقيق", description: "الحركات والتغييرات وهوية منفّذها", section: 5, icon: ListChecks, ...AUDIT_LOGS_GATE },

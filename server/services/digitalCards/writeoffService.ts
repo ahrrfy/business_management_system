@@ -215,7 +215,14 @@ export async function approveWriteoff(
     .from(digitalWalletReservations)
     .where(eq(digitalWalletReservations.intentId, input.intentId));
   if (reservations.some((reservation) => reservation.status !== "ACTIVE")) {
-    throw new TRPCError({ code: "CONFLICT", message: "A wallet reservation for this intent was already processed" });
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: appErrorMessage({
+        what: "تعذّر شطب حجز محفظة البطاقة الرقمية",
+        why: "حجز المحفظة المرتبط بهذه العملية عُولج مسبقاً ولم يعد نشطاً",
+        doThis: "حدّث تفاصيل العملية للتحقق من حالتها الحالية",
+      }),
+    });
   }
   const prepaidProviderIds = new Set<number>();
 
@@ -237,17 +244,38 @@ export async function approveWriteoff(
 
     const providerId = Number(w.providerId);
     if (prepaidProviderIds.has(providerId)) {
-      throw new TRPCError({ code: "CONFLICT", message: `Provider ${providerId} is linked to multiple wallets in one intent` });
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعارض في ربط محافظ المزوّد",
+          why: `المزوّد رقم ${providerId} مرتبط بأكثر من محفظة في نفس عملية البيع`,
+          doThis: "راجع إعدادات محافظ البطاقات الرقمية مع الإدارة",
+        }),
+      });
     }
     if (Number(w.branchId) !== branchId) {
-      throw new TRPCError({ code: "CONFLICT", message: "Wallet reservation belongs to another branch" });
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعارض فرع محفظة البطاقة الرقمية",
+          why: "حجز المحفظة يتبع فرعاً مختلفاً عن فرع العملية الحالية",
+          doThis: "تأكد من فرع المحفظة واطلب مراجعة مدير النظام",
+        }),
+      });
     }
     prepaidProviderIds.add(providerId);
 
     const reservedAmount = money(r.amount);
     const issuedAmount = issuedByProvider.get(providerId) ?? money(0);
     if (issuedAmount.gt(reservedAmount)) {
-      throw new TRPCError({ code: "CONFLICT", message: "Issued provider share exceeds its wallet reservation" });
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "حصة المزوّد تتجاوز المبلغ المحجوز بالمحفظة",
+          why: "قيمة البطاقات الصادرة أعلى من رصيد الحجز المسجّل لهذه العملية",
+          doThis: "راجع سجل حركات محفظة البطاقات الرقمية قبل المتابعة",
+        }),
+      });
     }
     const nextBalance = money(w.currentBalance).minus(issuedAmount);
     const nextReserved = money(w.reservedBalance).minus(reservedAmount);
@@ -255,7 +283,14 @@ export async function approveWriteoff(
       throw new TRPCError({ code: "BAD_REQUEST", message: "الشطب يجعل رصيد المحفظة سالباً — راجِع الحركات" });
     }
     if (nextReserved.lt(0)) {
-      throw new TRPCError({ code: "CONFLICT", message: "Reserved wallet balance is smaller than the intent reservation" });
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "الرصيد المحجوز في المحفظة أقل من قيمة الحجز",
+          why: "رصيد الحجوزات المسجل على المحفظة لا يغطي مبلغ حجز هذه العملية",
+          doThis: "راجع كشف حركات المحفظة مع المحاسب أو المدير",
+        }),
+      });
     }
 
     if (issuedAmount.gt(0)) {
@@ -318,7 +353,16 @@ export async function approveWriteoff(
     const providerId = Number(i.providerId);
     if (prepaidProviderIds.has(providerId)) continue;
     const provider = modeById.get(providerId);
-    if (!provider) throw new TRPCError({ code: "NOT_FOUND", message: "Digital-card provider is missing" });
+    if (!provider) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "مزوّد البطاقة الرقمية غير موجود",
+          why: "تعذّر العثور على سجل المزوّد المرتبط ببند البطاقة الرقمية",
+          doThis: "راجع قائمة مزوّدي البطاقات الرقمية وتأكد من سلامة الربط",
+        }),
+      });
+    }
     const previous = postpaidByProvider.get(providerId);
     postpaidByProvider.set(providerId, {
       supplierId: Number(provider.supplierId),

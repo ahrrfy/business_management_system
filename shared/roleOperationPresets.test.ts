@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { ROLE_TEMPLATES, SECTION_CASHIER_ROLES } from "./permissions";
+import { HR_SPECIALIST_ROLE, ROLE_TEMPLATES, SECTION_CASHIER_ROLES, diffFromTemplate, resolvePermissions } from "./permissions";
 import {
   applyLegacyIndividualOperationOverrides,
   getOperationPermission,
+  operationDecision,
   resolveOperationPolicy,
+  summarizeOperationModules,
 } from "./operationPermissions";
 import { buildDefaultRoleOperationPolicy, dailyOperationPaths, ROLE_DAILY_OPERATION_PATHS } from "./roleOperationPresets";
 
@@ -324,6 +326,93 @@ describe("role operation presets", () => {
     expect(
       withExplicitUserRevoke.grants["operation.offline.lookupPreflightSaleOutcome"],
     ).toBe(false);
+  });
+
+  it("preserves CRM/customers access for section cashiers without leaking retail POS to print_cashier", () => {
+    for (const station of SECTION_CASHIER_ROLES) {
+      const policy = buildDefaultRoleOperationPolicy(station.key, station.baseRole, station.permissions);
+      const resolved = resolveOperationPolicy("cashier", station.permissions, policy);
+      const override = diffFromTemplate("cashier", summarizeOperationModules(resolved));
+      const effectiveModules = resolvePermissions("cashier", override);
+      expect(effectiveModules.crm, `${station.key}:crm`).toBe("FULL");
+      expect(effectiveModules.customers, `${station.key}:customers`).toBe("FULL");
+      if (station.key === "print_cashier") {
+        expect(effectiveModules.sales).not.toBe("FULL");
+        expect(resolved.grants["operation.employees.posSalesReps"]).toBe(true);
+      }
+    }
+  });
+
+  it("enables complete daily job workflows across courier, print_operator, warehouse, purchasing, sales_rep, accountant, auditor, and hr_specialist", () => {
+    const courierPolicy = buildDefaultRoleOperationPolicy("courier", "courier", ROLE_TEMPLATES.courier);
+    for (const path of [
+      "courier.myDeliveries",
+      "courier.acknowledgeConsignmentClaim",
+      "courier.parcelTransition",
+      "courier.confirmDelivery",
+      "courier.confirmConsignmentDelivery",
+      "courier.failDelivery",
+    ]) {
+      expect(courierPolicy.grants[`operation.${path}`], `courier:${path}`).toBe(true);
+    }
+
+    const printOpPolicy = buildDefaultRoleOperationPolicy("print_operator", "print_operator", ROLE_TEMPLATES.print_operator);
+    const printOpActor = { role: "print_operator", operationPolicyEnabled: true, resolvedOperationPolicy: printOpPolicy };
+    expect(operationDecision(printOpActor, "printPricing.settings").allowed).toBe(true);
+    expect(operationDecision(printOpActor, "printPricing.estimate").allowed).toBe(true);
+    expect(operationDecision(printOpActor, "workOrders.setDesign").allowed).toBe(true);
+    expect(printOpPolicy.recordScopes?.["operation.workOrders.list"]).toBe("OWN");
+    expect(printOpPolicy.recordScopes?.["operation.workOrders.start"]).toBe("OWN");
+    expect(printOpPolicy.recordScopes?.["operation.workOrders.get"]).toBe("BRANCH");
+
+    const warehousePolicy = buildDefaultRoleOperationPolicy("warehouse", "warehouse", ROLE_TEMPLATES.warehouse);
+    const warehouseActor = { role: "warehouse", operationPolicyEnabled: true, resolvedOperationPolicy: warehousePolicy };
+    expect(operationDecision(warehouseActor, "catalog.forPurchase").allowed).toBe(true);
+    expect(operationDecision(warehouseActor, "stocktakes.addWorker").allowed).toBe(true);
+    expect(operationDecision(warehouseActor, "stocktakes.removeWorker").allowed).toBe(true);
+
+    const purchasingPolicy = buildDefaultRoleOperationPolicy("purchasing", "purchasing", ROLE_TEMPLATES.purchasing);
+    const purchasingActor = { role: "purchasing", operationPolicyEnabled: true, resolvedOperationPolicy: purchasingPolicy };
+    expect(operationDecision(purchasingActor, "catalog.forPurchase").allowed).toBe(true);
+
+    const salesRepPolicy = buildDefaultRoleOperationPolicy("sales_rep", "sales_rep", ROLE_TEMPLATES.sales_rep);
+    for (const path of [
+      "quotations.create",
+      "quotations.update",
+      "quotations.setStatus",
+      "quotations.convert",
+      "customers.update",
+      "customerNotes.dueToday",
+      "storeAdmin.quoteRequests.prepareOfficialQuotation",
+    ]) {
+      expect(salesRepPolicy.grants[`operation.${path}`], `sales_rep:${path}`).toBe(true);
+    }
+
+    const accountantPolicy = buildDefaultRoleOperationPolicy("accountant", "accountant", ROLE_TEMPLATES.accountant);
+    for (const path of [
+      "expenses.executeManaged",
+      "delivery.recordRemittance",
+      "delivery.recordCompanyStatement",
+      "delivery.payPartyFees",
+      "delivery.settle",
+      "delivery.settleDaily",
+      "supplierInvoiceApproval.pendingApprovals",
+      "supplierInvoiceApproval.runThreeWayMatch",
+      "supplierInvoiceApproval.decideApproval",
+    ]) {
+      expect(accountantPolicy.grants[`operation.${path}`], `accountant:${path}`).toBe(true);
+    }
+
+    const auditorPolicy = buildDefaultRoleOperationPolicy("auditor", "auditor", ROLE_TEMPLATES.auditor);
+    const auditorActor = { role: "auditor", operationPolicyEnabled: true, resolvedOperationPolicy: auditorPolicy };
+    expect(operationDecision(auditorActor, "audit.list").allowed).toBe(true);
+    expect(operationDecision(auditorActor, "audit.facets").allowed).toBe(true);
+
+    const hrPolicy = buildDefaultRoleOperationPolicy(HR_SPECIALIST_ROLE.key, HR_SPECIALIST_ROLE.baseRole, HR_SPECIALIST_ROLE.permissions);
+    expect(hrPolicy.grants["operation.employees.list"]).toBe(true);
+    expect(hrPolicy.grants["operation.leaves.create"]).toBe(true);
+    expect(hrPolicy.grants["operation.sales.create"]).toBe(false);
+    expect(hrPolicy.dataVisibility).toEqual({ purchaseCost: false, profitMargin: false });
   });
 });
 

@@ -8,6 +8,7 @@ import {
   type RoleKey,
 } from "@shared/permissions";
 import {
+  PURCHASE_OR_REDACTED_ROLE_GATED_PATHS,
   getOperationPermission,
   canViewOperationData,
   hasOperationPolicy,
@@ -64,27 +65,35 @@ export function canonicalOperationAllowed(user: OperationUser, path: string): bo
     && operationDecision(user, path).allowed;
 }
 
-const PURCHASE_OR_REDACTED_ROLE_GATED_PATHS = new Set([
-  "catalog.forPurchase",
-  "printPricing.estimate",
-  "printPricing.settings",
-]);
+function isNativeAuditorAuditPath(
+  user: OperationUser,
+  path: string,
+  isCustomRole: boolean,
+): boolean {
+  return (
+    !isCustomRole &&
+    user.role === "auditor" &&
+    (path === "audit.list" || path === "audit.facets")
+  );
+}
 
 /** Reserved authorities keep their own guard; a new unclassified path fails closed. */
 export function assertOperationAuthorized(user: OperationUser | null | undefined, path: string): void {
   if (!user || user.isOwner === true) return;
   const operation = getOperationPermission(path);
+  const customHolder = user as {
+    customRoleId?: number | null;
+    customRoleKey?: string | null;
+  };
+  const isCustomRole =
+    (typeof customHolder.customRoleId === "number" && customHolder.customRoleId > 0) ||
+    Boolean(customHolder.customRoleKey);
   if (!hasOperationPolicy(user)) {
-    const customHolder = user as {
-      customRoleId?: number | null;
-      customRoleKey?: string | null;
-    };
-    const isCustomRole =
-      (typeof customHolder.customRoleId === "number" && customHolder.customRoleId > 0) ||
-      Boolean(customHolder.customRoleKey);
     if (
       operation?.requiresCostVisibility &&
-      (isCustomRole || !PURCHASE_OR_REDACTED_ROLE_GATED_PATHS.has(path))
+      (isCustomRole ||
+        (!PURCHASE_OR_REDACTED_ROLE_GATED_PATHS.has(path) &&
+          !isNativeAuditorAuditPath(user, path, isCustomRole)))
     ) {
       assertCostAuthorized(user);
     }
@@ -102,7 +111,11 @@ export function assertOperationAuthorized(user: OperationUser | null | undefined
       }),
     });
   }
-  if (operation?.requiresCostVisibility) {
+  if (
+    operation?.requiresCostVisibility &&
+    !PURCHASE_OR_REDACTED_ROLE_GATED_PATHS.has(path) &&
+    !isNativeAuditorAuditPath(user, path, isCustomRole)
+  ) {
     assertCostAuthorized(user);
   }
 }

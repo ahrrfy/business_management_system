@@ -76,7 +76,7 @@ describe("deriveConsignmentView", () => {
     });
     expect(deriveConsignmentView(row)).toBe("DELIVERED_AWAITING_REMIT");
     expect(partialDeliveryStatusLabel(row)).toBe(
-      "سلم المتبقي — مرتجع جزئي مستلم",
+      "تم تسليم المتبقي — مرتجع جزئي مستلم",
     );
   });
   it("استلام مرتجع جزئي مع حقوق مفتوحة يظهر مسار التسوية بدلاً من مغلقة", () => {
@@ -203,10 +203,10 @@ describe("القاموس نفسه", () => {
   it("التسميات المعتمدة (Slice DFP2 ٣١/٨/٢٦: بلا تشكيلٍ في الشارات — خطّ الواجهة يشوّهها بالحجم الصغير)", () => {
     expect(CONSIGNMENT_VIEW_AR).toEqual({
       PARTIAL_RETURN_PENDING: "مرتجع جزئي مستلم — بانتظار التسوية",
-      DELIVERED_WITH_RETURN: "سلم المتبقي — مرتجع جزئي مستلم",
+      DELIVERED_WITH_RETURN: "تم تسليم المتبقي — مرتجع جزئي مستلم",
       RETURN_DECLARED: "بانتظار المرتجع",
       FAILED: "تعذر التسليم",
-      DELIVERED_AWAITING_REMIT: "سلم — بانتظار التوريد",
+      DELIVERED_AWAITING_REMIT: "تم التسليم للزبون — بانتظار تسليم النقد",
       IN_TRANSIT: "بالطريق",
       AWAITING_STATEMENT: "بانتظار كشف الشركة",
       ASSIGNED: "مسند — لم يخرج",

@@ -348,6 +348,33 @@ const EXACT_LABELS = {
   "workOrders.setDeliveryMethod": "تغيير طريقة استلام أو توصيل أمر الشغل",
   "workOrders.addDeposit": "إضافة عربون لاحق لأمر الشغل",
   "workOrders.refundDepositPartial": "ردّ جزء من عربون أمر الشغل",
+  "workOrders.setDesign": "رفع وتحديث ملفات وبروفة التصميم لأمر الشغل",
+  "courier.myDeliveries": "عرض طرود المندوب المسندة إليه",
+  "courier.acknowledgeConsignmentClaim": "إقرار استلام المندوب للطرد والمبلغ المطلوب",
+  "courier.parcelTransition": "تحديث حالة خروج ووصول الطرد من المندوب",
+  "courier.confirmDelivery": "تأكيد تسليم الطرد للزبون وتثبيت المقبوض",
+  "courier.confirmConsignmentDelivery": "تأكيد تسليم وصل التوصيل للزبون",
+  "courier.failDelivery": "تثبيت تعذر التسليم مع ذكر السبب",
+  "catalog.forPurchase": "البحث في المواد والوحدات لأوامر الشراء والمخزن",
+  "digitalCards.sales.saleDetails": "عرض تفاصيل بيع البطاقة الرقمية وكلفتها",
+  "digitalCards.sales.printDetails": "عرض وإعادة طباعة بيانات البطاقة الرقمية للزبون",
+  "printPricing.estimate": "احتساب سعر الطباعة الفوري للزبون",
+  "printPricing.settings": "قراءة إعدادات وأسعار حاسبة الطباعة",
+  "supplierInvoiceApproval.pendingApprovals": "عرض فواتير الموردين بانتظار المطابقة والاعتماد",
+  "supplierInvoiceApproval.runThreeWayMatch": "تشغيل المطابقة الثلاثية لفاتورة المورد مع الاستلام",
+  "supplierInvoiceApproval.decideApproval": "اعتماد أو رفض ترحيل فاتورة المورد",
+  "stocktakes.addWorker": "إضافة عامل عدّ إلى جلسة الجرد",
+  "stocktakes.removeWorker": "إزالة عامل عدّ من جلسة الجرد",
+  "yearEnd.list": "عرض سجل إقفالات السنوات المالية",
+  "expenses.executeManaged": "تنفيذ صرف المصروف المعتمد من الخزينة أو الحساب",
+  "customerNotes.dueToday": "عرض متابعات الزبائن المستحقة اليوم",
+  "customerNotes.dueTodayPage": "عرض جدول متابعات الزبائن المستحقة اليوم",
+  "storeAdmin.quoteRequests.prepareOfficialQuotation": "تجهيز عرض سعر رسمي لطلب متجر مؤسسي",
+  "offline.replayReturn": "مزامنة مرتجع مبيعات محفوظ أثناء انقطاع الإنترنت",
+  "sales.verifyManager": "التحقق من رمز أو شارة اعتماد المدير في الكاشير",
+  "promotions.listPromotions": "عرض طلبات الترقية الوظيفية",
+  "promotions.createPromotion": "تقديم طلب ترقية وظيفية",
+  "promotions.approvePromotion": "اعتماد طلب ترقية وظيفية",
   "workOrders.addExtraCharge": "إضافة أجر إضافي على أمر الشغل",
   "delivery.approveWriteOffRequest": "اعتماد طلب شطب ذمة توصيل متعثرة",
   "delivery.convertShortfallToAdvance": "تحويل عجز مندوب التوصيل الداخلي إلى سلفة راتب",
@@ -1860,17 +1887,36 @@ Object.assign(WORDS, {
 function labelFor(path, kind) {
   if (EXACT_LABELS[path]) return EXACT_LABELS[path];
   const parts = path.split(".");
-  const tokens = parts
+  const rawTokens = parts
     .slice(1)
     .join(" ")
     .replace(/([a-z\d])([A-Z])/g, "$1 $2")
     .replace(/([A-Z])([A-Z][a-z])/g, "$1 $2")
     .split(/[\s_\d]+/)
     .filter(Boolean);
-  const translated = tokens.map((t) => {
-    if (!WORDS[t.toLowerCase()]) unknownVocabulary.add(t.toLowerCase());
-    return WORDS[t.toLowerCase()] ?? t;
-  });
+  const BIGRAM_FIXES = {
+    "on:hand": "الرصيد المتاح",
+    "low:stock": "نقص المخزون",
+    "pending:settlements": "التسويات المعلقة",
+    "my:deliveries": "طرودي المسندة",
+    "three:way": "ثلاثية",
+    "pos:sales": "مبيعات نقطة البيع",
+  };
+  const translated = [];
+  for (let i = 0; i < rawTokens.length; i += 1) {
+    const pairKey =
+      i + 1 < rawTokens.length
+        ? `${rawTokens[i].toLowerCase()}:${rawTokens[i + 1].toLowerCase()}`
+        : "";
+    if (pairKey && BIGRAM_FIXES[pairKey]) {
+      translated.push(BIGRAM_FIXES[pairKey]);
+      i += 1;
+      continue;
+    }
+    const lower = rawTokens[i].toLowerCase();
+    if (!WORDS[lower]) unknownVocabulary.add(lower);
+    translated.push(WORDS[lower] ?? rawTokens[i]);
+  }
   return `${translated.join(" ")} — ${ROOT_LABELS[parts[0]]}`;
 }
 

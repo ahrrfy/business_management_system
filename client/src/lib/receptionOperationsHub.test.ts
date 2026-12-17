@@ -97,7 +97,13 @@ describe("ReceptionOperationsHub", () => {
       "handover",
       "drafts",
     ]);
-    expect(visibleFor("cashier")).toEqual(["orders", "invoices", "handover", "drafts"]);
+    expect(visibleFor("cashier")).toEqual([
+      "orders",
+      "invoices",
+      "workflow",
+      "handover",
+      "drafts",
+    ]);
     expect(visibleFor("print_operator")).toEqual(["orders", "drafts"]);
     expect(visibleFor("accountant")).toEqual([]);
     expect(visibleFor("cashier", { treasury: "NONE" })).toEqual(["orders", "drafts"]);

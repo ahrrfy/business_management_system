@@ -667,7 +667,7 @@ export async function quickSaveBarcodeProductImage(
               total += part.length;
               if (total > MAX_PREVIEW_BYTES) {
                 stream.destroy(new imageStoreModule.ImageStoreClientAbortError());
-                throw new TRPCError({ code: "PAYLOAD_TOO_LARGE" });
+                throw new TRPCError({ code: "PAYLOAD_TOO_LARGE", message: appErrorMessage({ what: "حجم الصورة كبير جداً", why: "تجاوز ملف الصورة المرفوع الحد الأقصى المسموح به", doThis: "اختر صورة أصغر حجماً أو خفّض دقة الكاميرا ثم أعد الرفع" }) });
               }
               chunks.push(part);
             }
@@ -775,7 +775,7 @@ export async function quickSaveBarcodeProductImage(
     // -------------------------------------------------------------
     return await withStudioTx(async (tx) => {
       await assertStudioOperationTx(tx, actor, "productStudio.quickSaveBarcodeProductImage");
-      if (managerActor && !(await canAutoApproveStudioTx(tx, actor))) throw new TRPCError({ code: "FORBIDDEN" });
+      if (managerActor && !(await canAutoApproveStudioTx(tx, actor))) throw new TRPCError({ code: "FORBIDDEN", message: appErrorMessage({ what: "تعذّر الاعتماد المباشر للصورة", why: "حسابك غير مفوّض بالاعتماد الفوري لصور الاستوديو", doThis: "ارفع الصورة للمراجعة أو اطلب تفويض اعتماد الاستوديو من الإدارة" }) });
 
       if (clientRequestId) {
         const replayRefId = await checkIdempotency(
@@ -1018,7 +1018,7 @@ export async function quickSaveBarcodeProductImage(
     // -------------------------------------------------------------
     return await withStudioTx(async (tx) => {
       await assertStudioOperationTx(tx, actor, "productStudio.quickSaveBarcodeProductImage");
-      if (managerActor && !(await canAutoApproveStudioTx(tx, actor))) throw new TRPCError({ code: "FORBIDDEN" });
+      if (managerActor && !(await canAutoApproveStudioTx(tx, actor))) throw new TRPCError({ code: "FORBIDDEN", message: appErrorMessage({ what: "تعذّر الاعتماد المباشر للصورة", why: "حسابك غير مفوّض بالاعتماد الفوري لصور الاستوديو", doThis: "ارفع الصورة للمراجعة أو اطلب تفويض اعتماد الاستوديو من الإدارة" }) });
 
       if (clientRequestId) {
         const replayRefId = await checkIdempotency(

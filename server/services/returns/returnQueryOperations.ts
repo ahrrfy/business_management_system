@@ -66,6 +66,7 @@ export type ReturnQueryActor = {
   role: string;
   branchId?: number | null;
   isOwner?: boolean;
+  invoiceScope?: ForensicInvoiceScope | null;
 };
 
 export type ReturnInvoiceQueryActor = ReturnQueryActor & {
@@ -181,16 +182,19 @@ export async function listSalesReturnEntries(
   const limit = Math.min(Math.max(input?.limit ?? 50, 1), 200);
   const offset = input?.offset ?? 0;
 
+  const invoiceChannelCond = buildInvoiceChannelCondition(actor.invoiceScope);
   const aeConds = [
     sql`${accountingEntries.entryType} = 'RETURN'`,
     sql`${accountingEntries.supplierId} IS NULL`,
     sql`${accountingEntries.invoiceId} IS NOT NULL`,
     sql`${invoices.status} <> 'SUPERSEDED'`,
+    ...(invoiceChannelCond ? [invoiceChannelCond] : []),
   ];
   const exConds = [
     sql`${auditLogs.action} = 'sale.return_extra_charges'`,
     sql`${auditLogs.entityType} = 'invoice'`,
     sql`${invoices.status} <> 'SUPERSEDED'`,
+    ...(invoiceChannelCond ? [invoiceChannelCond] : []),
   ];
   if (input?.customerId) {
     aeConds.push(sql`${accountingEntries.customerId} = ${input.customerId}`);
@@ -240,6 +244,7 @@ export async function listSalesReturnEntries(
       ${accountingEntries.createdByNameSnapshot} AS performedByName
     FROM ${accountingEntries}
     LEFT JOIN ${invoices} ON ${accountingEntries.invoiceId} = ${invoices.id}
+    LEFT JOIN ${shifts} ON ${invoices.shiftId} = ${shifts.id}
     LEFT JOIN ${customers} ON ${accountingEntries.customerId} = ${customers.id}
     WHERE ${sql.join(aeConds, sql` AND `)}
     UNION ALL
@@ -282,6 +287,7 @@ export async function listSalesReturnEntries(
       ) AS performedByName
     FROM ${auditLogs}
     INNER JOIN ${invoices} ON ${invoices.id} = CAST(${auditLogs.entityId} AS UNSIGNED)
+    LEFT JOIN ${shifts} ON ${invoices.shiftId} = ${shifts.id}
     LEFT JOIN ${customers} ON ${invoices.customerId} = ${customers.id}
     LEFT JOIN ${users} ON ${auditLogs.userId} = ${users.id}
     WHERE ${sql.join(exConds, sql` AND `)}

@@ -133,6 +133,7 @@ import {
   salesCorrectionProcedure,
   salesManagerProcedure,
   salesReadProcedure,
+  sellingStationProcedure,
   type InvoiceScope,
 } from "../trpc";
 import { writeOffInvoiceBadDebt } from "../services/commissions/badDebtWriteOff";
@@ -1271,7 +1272,7 @@ export const saleRouter = router({
     }),
 
   /** التحقق من اعتماد المدير (مسح باركود شارة أو PIN أو بريد وكلمة مرور) */
-  verifyManager: salesCashierProcedure
+  verifyManager: sellingStationProcedure
     .input(
       z.object({
         approval: managerApprovalSchema,

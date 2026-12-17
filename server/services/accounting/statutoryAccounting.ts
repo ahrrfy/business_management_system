@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import {
   and,
   asc,
@@ -525,7 +526,16 @@ export async function approveStatutoryProfile(
 ) {
   await lockedDraft(tx, input.profileId);
   const readiness = await profileReadiness(tx, input.profileId);
-  if (!readiness) throw new TRPCError({ code: "NOT_FOUND" });
+  if (!readiness) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: appErrorMessage({
+        what: "تعذّر العثور على الدليل المحاسبي النظامي",
+        why: "الملف المطلوب غير موجود أو جرى حذفه",
+        doThis: "حدّث الصفحة واختر دليلاً محاسبياً صالحاً ثم أعد المحاولة",
+      }),
+    });
+  }
   if (
     readiness.totalInternalAccounts === 0 ||
     readiness.unmappedAccounts.length > 0 ||
