@@ -29,14 +29,31 @@ export function TodayPriceChangedLabelsButton({
     }
     setLoading(true);
     try {
-      const changed = await utils.catalog.priceChangedUnitsToday.fetch({ limit: 300 });
-      if (!changed.unitIds.length) {
+      const allUnitIds: number[] = [];
+      const seenUnitIds = new Set<number>();
+      const pageLimit = 300;
+      let offset = 0;
+      for (let pageIdx = 0; pageIdx < 100; pageIdx++) {
+        const page = await utils.catalog.priceChangedUnitsToday.fetch({
+          limit: pageLimit,
+          offset,
+        });
+        for (const uid of page.unitIds) {
+          if (!seenUnitIds.has(uid)) {
+            seenUnitIds.add(uid);
+            allUnitIds.push(uid);
+          }
+        }
+        if (!page.hasMore || page.unitIds.length === 0) break;
+        offset += page.unitIds.length;
+      }
+      if (!allUnitIds.length) {
         onInfo("لا توجد أصناف تغيّرت أسعارها اليوم بتوقيت بغداد.");
         return;
       }
       let added = 0;
-      for (let i = 0; i < changed.unitIds.length; i += 200) {
-        const part = changed.unitIds.slice(i, i + 200);
+      for (let i = 0; i < allUnitIds.length; i += 200) {
+        const part = allUnitIds.slice(i, i + 200);
         const rows = await utils.catalog.labelsByUnitIds.fetch({
           branchId,
           tier,

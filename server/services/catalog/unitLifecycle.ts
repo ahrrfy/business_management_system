@@ -1,16 +1,21 @@
 import Decimal from "decimal.js";
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lt, notInArray, sql } from "drizzle-orm";
 import {
   branchStock,
   customerContractPrices,
+  goodsReceiptItems,
   inventoryMovements,
+  invoiceItems,
   priceChangeLog,
+  productImages,
   productPrices,
   productUnitBarcodes,
   productUnits,
   productVariants,
   products,
+  purchaseOrderItems,
+  purchaseOrders,
   stocktakeItems,
   stocktakeSessions,
 } from "../../../drizzle/schema";
@@ -30,6 +35,7 @@ import { syncLatestPriceAnomalyLogTx } from "../costRevaluation";
 import { lockEconomicInventoryScope, readEconomicOwnedPositions } from "../inventory/economicOwnership";
 import { postEntry } from "../ledgerService";
 import { money, round2, toDbMoney } from "../money";
+import { assertPeriodOpen } from "../periodLockService";
 import type { PriceTier } from "../pricing";
 import { requireDb, withTx, type Actor } from "../tx";
 import { acquireCatalogBarcodeWriteLock, findBarcodeClashes } from "./barcodeAliases";
@@ -54,6 +60,60 @@ function parsePackFactor(raw: string, unitLabel: string): number {
 export interface UnitTierPriceInput {
   priceTier: PriceTier;
   price: string;
+}
+
+function makeRetiredSplitSku(baseSku: string, variantId: number): string {
+  const suffix = `-OLD-${variantId}`;
+  const maxBase = Math.max(1, 60 - suffix.length);
+  return `${baseSku.slice(0, maxBase)}${suffix}`;
+}
+
+async function assertNoOpenPurchaseOrdersForVariantsTx(tx: Tx, variantIds: number[]): Promise<void> {
+  if (!variantIds.length) return;
+  const [openPo] = await tx
+    .select({ poNumber: purchaseOrders.poNumber, status: purchaseOrders.status })
+    .from(purchaseOrderItems)
+    .innerJoin(purchaseOrders, eq(purchaseOrders.id, purchaseOrderItems.purchaseOrderId))
+    .where(
+      and(
+        inArray(purchaseOrderItems.variantId, variantIds),
+        notInArray(purchaseOrders.status, ["RECEIVED", "SHORT_CLOSED", "CANCELLED"]),
+      ),
+    )
+    .limit(1);
+  if (openPo) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: appErrorMessage({
+        what: "لا يمكن تفكيك وحدة الأساس أثناء وجود أمر شراء مفتوح",
+        why: `الصنف مرتبط بأمر شراء مفتوح (${openPo.poNumber}) لم يكتمل استلامه وإقفاله بعد`,
+        doThis: "استلم أو أغلق أمر الشراء المفتوح أولاً ثم أعد تنفيذ تفكيك الوحدة",
+      }),
+    });
+  }
+}
+
+async function hasHistoricalReversibleDocumentsTx(
+  tx: Tx,
+  variantId: number,
+  unitIds: number[],
+): Promise<boolean> {
+  const [invLine] = await tx
+    .select({ id: invoiceItems.id })
+    .from(invoiceItems)
+    .where(eq(invoiceItems.variantId, variantId))
+    .limit(1);
+  if (invLine) return true;
+  const [grnLine] = await tx
+    .select({ id: goodsReceiptItems.id })
+    .from(goodsReceiptItems)
+    .where(eq(goodsReceiptItems.variantId, variantId))
+    .limit(1);
+  if (grnLine) return true;
+  for (const uid of unitIds) {
+    if (await isUnitIdentityUsed(tx, uid)) return true;
+  }
+  return false;
 }
 
 async function assertNoActiveStocktakeForVariantsTx(tx: Tx, variantIds: number[]): Promise<void> {
@@ -846,10 +906,12 @@ export async function splitBaseUnit(
       allUnits.map((u) => Number(u.id)),
       () => true,
     );
+    await assertPeriodOpen(tx, new Date());
     const scope = await lockEconomicInventoryScope(tx, variantIds);
     await lockVariantsForUpdate(tx, variantIds);
     await assertNoActiveStocktakeForVariantsTx(tx, variantIds);
     await assertNoOpenDeactivationCommitmentsTx(tx, input.productId, variantIds);
+    await assertNoOpenPurchaseOrdersForVariantsTx(tx, variantIds);
 
     // منع التفكيك أثناء وجود تحويل مخزني بالطريق (IN_TRANSIT)
     for (const v of variants) {
@@ -1011,31 +1073,23 @@ export async function splitBaseUnit(
         }
       }
 
-      for (const s of nonZeroStocks) {
-        const oldQty = Number(s.quantity ?? 0);
-        const newQty = multiplyQuantities(oldQty, factorNum);
-        const deltaQty = subtractQuantities(newQty, oldQty);
-        await tx
-          .update(branchStock)
-          .set({ quantity: toDbQuantity(newQty) as unknown as number })
-          .where(eq(branchStock.id, Number(s.id)));
-
-        const signPrefix = deltaQty >= 0 ? "+" : "-";
-        const absDeltaStr = toDbQuantity(Math.abs(deltaQty));
-        await tx.insert(inventoryMovements).values({
-          variantId,
-          branchId: Number(s.branchId),
-          movementType: "ADJUST",
-          quantity: Math.abs(deltaQty),
-          signedDelta: deltaQty,
-          referenceType: "UNIT_SPLIT",
-          referenceId: input.productId,
-          documentNumber: docRef,
-          notes: `تفكيك وحدة الأساس «${baseUnit.unitName}» ×${factorNum} إلى «${newBaseName}» — ${reasonText} (فرق ${signPrefix}${absDeltaStr})`,
-          createdBy: actor.userId,
+      const hasNegativeStock = nonZeroStocks.some((s) => Number(s.quantity ?? 0) < 0);
+      if (hasNegativeStock) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: `تعذّر تفكيك وحدة الأساس للمتغيّر (${v.sku}) لوجود رصيد مخزني سالب`,
+            why: "لا يمكن ضرب أو ترحيل رصيد سالب أثناء تفكيك وحدة الأساس",
+            doThis: "نفّذ تسوية مخزنية أو أدخل استلام المشتريات لتصحيح الرصيد السالب أولاً ثم أعد التفكيك",
+          }),
         });
-        adjustedBranchRows++;
       }
+
+      const requiresHistoricalRollover = await hasHistoricalReversibleDocumentsTx(
+        tx,
+        variantId,
+        vUnits.map((u) => Number(u.id)),
+      );
 
       // تسوية فرق التقريب الفلسي إن وُجد على المخزون المملوك
       if (!p.isConsignment) {
@@ -1081,64 +1135,264 @@ export async function splitBaseUnit(
         }
       }
 
-      // ضرب العبوات الفرعية الأخرى القائمة (إن وُجدت) بنفس معامل التفكيك للحفاظ على سعتها الحقيقية
-      for (const sub of vUnits.filter((u) => !u.isBaseUnit)) {
-        const nextSubFactor = new Decimal(sub.conversionFactor).times(factorNum).toFixed(0);
+      if (requiresHistoricalRollover) {
+        // المتغيّر مرتبط بفواتير أو استلامات تاريخية: نُقاعد المتغيّر القديم بواحدته التاريخية حتى تبقى أي مرتجعات سابقة سليمة ١٠٠٪، وننشئ متغيّراً نشطاً بديلاً بنفس SKU على نفس الصنف.
+        for (const s of nonZeroStocks) {
+          const oldQty = Number(s.quantity ?? 0);
+          await tx
+            .update(branchStock)
+            .set({ quantity: toDbQuantity(0) as unknown as number })
+            .where(eq(branchStock.id, Number(s.id)));
+          const absOldStr = toDbQuantity(Math.abs(oldQty));
+          await tx.insert(inventoryMovements).values({
+            variantId,
+            branchId: Number(s.branchId),
+            movementType: "ADJUST",
+            quantity: Math.abs(oldQty),
+            signedDelta: -oldQty,
+            referenceType: "UNIT_SPLIT",
+            referenceId: input.productId,
+            documentNumber: docRef,
+            notes: `إقفال رصيد العبوات القديمة «${baseUnit.unitName}» للتفكيك ×${factorNum} — ${reasonText} (فرق -${absOldStr})`,
+            createdBy: actor.userId,
+          });
+        }
+
+        const otherSubUnits = vUnits.filter((u) => !u.isBaseUnit);
+        const otherSubUnitIds = otherSubUnits.map((u) => Number(u.id));
+        const otherSubPrices = otherSubUnitIds.length
+          ? await tx
+              .select()
+              .from(productPrices)
+              .where(inArray(productPrices.productUnitId, otherSubUnitIds))
+          : [];
+
+        // إخلاء باركودات الوحدات القديمة وتقاعد المتغيّر القديم لتحرير SKU والباركود
         await tx
           .update(productUnits)
-          .set({ conversionFactor: nextSubFactor })
-          .where(eq(productUnits.id, Number(sub.id)));
-      }
+          .set({ barcode: null, isActive: false, isStoreSaleUnit: false })
+          .where(eq(productUnits.variantId, variantId));
+        await tx
+          .update(productVariants)
+          .set({
+            sku: makeRetiredSplitSku(v.sku, variantId),
+            isActive: false,
+          })
+          .where(eq(productVariants.id, variantId));
 
-      // تحديث التكلفة وحدود إعادة الطلب للمتغيّر
-      await tx
-        .update(productVariants)
-        .set({
+        const newVarIns = await tx.insert(productVariants).values({
+          productId: input.productId,
+          sku: v.sku,
+          variantName: v.variantName,
+          variantKind: v.variantKind,
+          color: v.color,
+          colorHex: v.colorHex,
+          size: v.size,
           costPrice: toDbMoney(newCost),
           minStock: Math.round(Number(v.minStock ?? 0) * factorNum),
           reorderPoint: Math.round(Number(v.reorderPoint ?? 0) * factorNum),
-        })
-        .where(eq(productVariants.id, variantId));
-      await syncLatestPriceAnomalyLogTx(tx, variantId, actor.userId, reasonText);
+          seasonTarget: Math.round(Number(v.seasonTarget ?? 0) * factorNum),
+          isActive: true,
+        });
+        const newVariantId = extractInsertId(newVarIns);
 
-      // إخلاء الباركود القديم مؤقتاً إذا كان سيُنقَل للعبوة الجديدة لتفادي قيد UNIQUE
-      if (moveOldBarcodeToPack && baseUnit.barcode) {
         await tx
-          .update(productUnits)
-          .set({ barcode: null })
-          .where(eq(productUnits.id, Number(baseUnit.id)));
-      }
+          .update(productImages)
+          .set({ variantId: newVariantId })
+          .where(eq(productImages.variantId, variantId));
 
-      // تحديث وحدة الأساس في مكانها إلى «قطعة» (factor=1) وأسعارها الجديدة
-      await tx
-        .update(productUnits)
-        .set({
+        const newBaseIns = await tx.insert(productUnits).values({
+          variantId: newVariantId,
           unitName: newBaseName,
           conversionFactor: "1",
           barcode: canonicalizeBarcodeForStorage(rawBaseBarcode),
           isBaseUnit: true,
-        })
-        .where(eq(productUnits.id, Number(baseUnit.id)));
-      await replaceUnitPricesTx(tx, Number(baseUnit.id), normalizedBasePrices, actor);
+          isStoreSaleUnit: Boolean(baseUnit.isStoreSaleUnit),
+          isActive: true,
+        });
+        const newBaseUnitId = extractInsertId(newBaseIns);
+        await replaceUnitPricesTx(tx, newBaseUnitId, normalizedBasePrices, actor);
 
-      // إنشاء وحدة العبوة الكبرى الثانية (factor=splitFactor) وأسعارها وباركودها
-      const packIns = await tx.insert(productUnits).values({
-        variantId,
-        unitName: packName,
-        conversionFactor: String(factorNum),
-        barcode: canonicalizeBarcodeForStorage(rawPackBarcode),
-        isBaseUnit: false,
-        isStoreSaleUnit: input.packIsStoreSaleUnit ?? false,
-        isActive: true,
-      });
-      const packUnitId = extractInsertId(packIns);
-      await replaceUnitPricesTx(tx, packUnitId, normalizedPackPrices, actor);
+        const packIns = await tx.insert(productUnits).values({
+          variantId: newVariantId,
+          unitName: packName,
+          conversionFactor: String(factorNum),
+          barcode: canonicalizeBarcodeForStorage(rawPackBarcode),
+          isBaseUnit: false,
+          isStoreSaleUnit: input.packIsStoreSaleUnit ?? false,
+          isActive: true,
+        });
+        const packUnitId = extractInsertId(packIns);
+        await replaceUnitPricesTx(tx, packUnitId, normalizedPackPrices, actor);
 
-      if (moveOldBarcodeToPack) {
+        // ترحيل الباركودات المرادفة وأسعار العقود التفاوضية من وحدة العبوة القديمة إلى وحدة العبوة الجديدة
         await tx
           .update(productUnitBarcodes)
-          .set({ productUnitId: packUnitId })
+          .set({ productUnitId: moveOldBarcodeToPack ? packUnitId : newBaseUnitId })
           .where(eq(productUnitBarcodes.productUnitId, Number(baseUnit.id)));
+        await tx
+          .update(customerContractPrices)
+          .set({ productUnitId: packUnitId })
+          .where(
+            and(
+              eq(customerContractPrices.productUnitId, Number(baseUnit.id)),
+              eq(customerContractPrices.isActive, true),
+            ),
+          );
+
+        for (const sub of otherSubUnits) {
+          const nextSubFactor = new Decimal(sub.conversionFactor).times(factorNum).toFixed(0);
+          const subIns = await tx.insert(productUnits).values({
+            variantId: newVariantId,
+            unitName: sub.unitName,
+            conversionFactor: nextSubFactor,
+            barcode: sub.barcode,
+            isBaseUnit: false,
+            isStoreSaleUnit: Boolean(sub.isStoreSaleUnit),
+            isActive: true,
+          });
+          const newSubId = extractInsertId(subIns);
+          const sPrices = otherSubPrices
+            .filter((pr) => Number(pr.productUnitId) === Number(sub.id))
+            .map((pr) => ({ priceTier: pr.priceTier as PriceTier, price: String(pr.price) }));
+          if (sPrices.length) {
+            await replaceUnitPricesTx(tx, newSubId, sPrices, actor);
+          }
+          await tx
+            .update(productUnitBarcodes)
+            .set({ productUnitId: newSubId })
+            .where(eq(productUnitBarcodes.productUnitId, Number(sub.id)));
+          await tx
+            .update(customerContractPrices)
+            .set({ productUnitId: newSubId })
+            .where(
+              and(
+                eq(customerContractPrices.productUnitId, Number(sub.id)),
+                eq(customerContractPrices.isActive, true),
+              ),
+            );
+        }
+
+        for (const s of nonZeroStocks) {
+          const oldQty = Number(s.quantity ?? 0);
+          const newQty = multiplyQuantities(oldQty, factorNum);
+          await tx.insert(branchStock).values({
+            branchId: Number(s.branchId),
+            variantId: newVariantId,
+            quantity: toDbQuantity(newQty) as unknown as number,
+          });
+          const absNewStr = toDbQuantity(Math.abs(newQty));
+          await tx.insert(inventoryMovements).values({
+            variantId: newVariantId,
+            branchId: Number(s.branchId),
+            movementType: "ADJUST",
+            quantity: Math.abs(newQty),
+            signedDelta: newQty,
+            referenceType: "UNIT_SPLIT",
+            referenceId: input.productId,
+            documentNumber: docRef,
+            notes: `تثبيت رصيد القطع بعد تفكيك «${baseUnit.unitName}» ×${factorNum} إلى «${newBaseName}» — ${reasonText} (فرق +${absNewStr})`,
+            createdBy: actor.userId,
+          });
+          adjustedBranchRows++;
+        }
+      } else {
+        for (const s of nonZeroStocks) {
+          const oldQty = Number(s.quantity ?? 0);
+          const newQty = multiplyQuantities(oldQty, factorNum);
+          const deltaQty = subtractQuantities(newQty, oldQty);
+          await tx
+            .update(branchStock)
+            .set({ quantity: toDbQuantity(newQty) as unknown as number })
+            .where(eq(branchStock.id, Number(s.id)));
+
+          const signPrefix = deltaQty >= 0 ? "+" : "-";
+          const absDeltaStr = toDbQuantity(Math.abs(deltaQty));
+          await tx.insert(inventoryMovements).values({
+            variantId,
+            branchId: Number(s.branchId),
+            movementType: "ADJUST",
+            quantity: Math.abs(deltaQty),
+            signedDelta: deltaQty,
+            referenceType: "UNIT_SPLIT",
+            referenceId: input.productId,
+            documentNumber: docRef,
+            notes: `تفكيك وحدة الأساس «${baseUnit.unitName}» ×${factorNum} إلى «${newBaseName}» — ${reasonText} (فرق ${signPrefix}${absDeltaStr})`,
+            createdBy: actor.userId,
+          });
+          adjustedBranchRows++;
+        }
+
+        // ضرب العبوات الفرعية الأخرى القائمة (إن وُجدت) بنفس معامل التفكيك للحفاظ على سعتها الحقيقية
+        for (const sub of vUnits.filter((u) => !u.isBaseUnit)) {
+          const nextSubFactor = new Decimal(sub.conversionFactor).times(factorNum).toFixed(0);
+          await tx
+            .update(productUnits)
+            .set({ conversionFactor: nextSubFactor })
+            .where(eq(productUnits.id, Number(sub.id)));
+        }
+
+        // تحديث التكلفة وحدود إعادة الطلب للمتغيّر
+        await tx
+          .update(productVariants)
+          .set({
+            costPrice: toDbMoney(newCost),
+            minStock: Math.round(Number(v.minStock ?? 0) * factorNum),
+            reorderPoint: Math.round(Number(v.reorderPoint ?? 0) * factorNum),
+            seasonTarget: Math.round(Number(v.seasonTarget ?? 0) * factorNum),
+          })
+          .where(eq(productVariants.id, variantId));
+        await syncLatestPriceAnomalyLogTx(tx, variantId, actor.userId, reasonText);
+
+        // إخلاء الباركود القديم مؤقتاً إذا كان سيُنقَل للعبوة الجديدة لتفادي قيد UNIQUE
+        if (moveOldBarcodeToPack && baseUnit.barcode) {
+          await tx
+            .update(productUnits)
+            .set({ barcode: null })
+            .where(eq(productUnits.id, Number(baseUnit.id)));
+        }
+
+        // تحديث وحدة الأساس في مكانها إلى «قطعة» (factor=1) وأسعارها الجديدة
+        await tx
+          .update(productUnits)
+          .set({
+            unitName: newBaseName,
+            conversionFactor: "1",
+            barcode: canonicalizeBarcodeForStorage(rawBaseBarcode),
+            isBaseUnit: true,
+          })
+          .where(eq(productUnits.id, Number(baseUnit.id)));
+        await replaceUnitPricesTx(tx, Number(baseUnit.id), normalizedBasePrices, actor);
+
+        // إنشاء وحدة العبوة الكبرى الثانية (factor=splitFactor) وأسعارها وباركودها
+        const packIns = await tx.insert(productUnits).values({
+          variantId,
+          unitName: packName,
+          conversionFactor: String(factorNum),
+          barcode: canonicalizeBarcodeForStorage(rawPackBarcode),
+          isBaseUnit: false,
+          isStoreSaleUnit: input.packIsStoreSaleUnit ?? false,
+          isActive: true,
+        });
+        const packUnitId = extractInsertId(packIns);
+        await replaceUnitPricesTx(tx, packUnitId, normalizedPackPrices, actor);
+
+        if (moveOldBarcodeToPack) {
+          await tx
+            .update(productUnitBarcodes)
+            .set({ productUnitId: packUnitId })
+            .where(eq(productUnitBarcodes.productUnitId, Number(baseUnit.id)));
+        }
+        // ترحيل أسعار العقود الخاصة التي كانت مرتبطة بالعبوة القديمة إلى وحدة العبوة الجديدة كي لا يُحاسَب الزبون بسعر العبوة على القطعة الواحدة
+        await tx
+          .update(customerContractPrices)
+          .set({ productUnitId: packUnitId })
+          .where(
+            and(
+              eq(customerContractPrices.productUnitId, Number(baseUnit.id)),
+              eq(customerContractPrices.isActive, true),
+            ),
+          );
       }
     }
 
@@ -1170,10 +1424,16 @@ export async function splitBaseUnit(
 }
 
 /** 4) جلب معرفات وحدات الأصناف النشطة التي تغيّرت أسعارها خلال يوم العمل الحالي بتوقيت بغداد (لطباعة ملصقات الرف بنقرة واحدة). */
-export async function listTodayPriceChangedUnitIds(limit = 200): Promise<{
+export async function listTodayPriceChangedUnitIds(
+  opts: number | { limit?: number; offset?: number } = 200,
+): Promise<{
   unitIds: number[];
   count: number;
+  hasMore: boolean;
 }> {
+  const limit = typeof opts === "number" ? opts : (opts.limit ?? 200);
+  const offset = typeof opts === "number" ? 0 : Math.max(opts.offset ?? 0, 0);
+  const clampedLimit = Math.min(Math.max(limit, 1), 500);
   const db = requireDb();
   const { start, endExclusive } = baghdadTodayUtcRange();
   const rows = await db
@@ -1195,9 +1455,14 @@ export async function listTodayPriceChangedUnitIds(limit = 200): Promise<{
       ),
     )
     .groupBy(priceChangeLog.productUnitId)
-    .orderBy(desc(sql`MAX(${priceChangeLog.createdAt})`))
-    .limit(Math.min(Math.max(limit, 1), 500));
+    .orderBy(desc(sql`MAX(${priceChangeLog.createdAt})`), desc(priceChangeLog.productUnitId))
+    .offset(offset)
+    .limit(clampedLimit + 1);
 
-  const unitIds = rows.map((r) => Number(r.productUnitId)).filter((id) => Number.isFinite(id) && id > 0);
-  return { unitIds, count: unitIds.length };
+  const hasMore = rows.length > clampedLimit;
+  const sliced = hasMore ? rows.slice(0, clampedLimit) : rows;
+  const unitIds = sliced
+    .map((r) => Number(r.productUnitId))
+    .filter((id) => Number.isFinite(id) && id > 0);
+  return { unitIds, count: unitIds.length, hasMore };
 }

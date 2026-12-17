@@ -1707,8 +1707,14 @@ export const catalogRouter = router({
       z
         .object({
           limit: z.number().int().min(1).max(500).default(200),
+          offset: z.number().int().min(0).default(0),
         })
         .optional(),
     )
-    .query(({ input }) => listTodayPriceChangedUnitIds(input?.limit ?? 200)),
+    .query(({ input }) =>
+      listTodayPriceChangedUnitIds({
+        limit: input?.limit ?? 200,
+        offset: input?.offset ?? 0,
+      }),
+    ),
 });

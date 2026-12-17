@@ -5,7 +5,7 @@ import { getPurchaseSettlementIntentLabel } from "@shared/purchaseSettlement";
 import { useEffect, useMemo, useState } from "react";
 import { CheckCircle2, ExternalLink, Eye, FileWarning, Pencil, RotateCcw, ShieldCheck, Trash2 } from "lucide-react";
 import type { ColumnDef } from "@tanstack/react-table";
-import { Link } from "wouter";
+import { Link, useSearch } from "wouter";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { DataTable } from "@/components/data-table/DataTable";
 import {
@@ -170,8 +170,20 @@ export function SupplierInvoiceApprovalGovernanceWorkspace({
   const [target, setTarget] = useState<SupplierInvoiceListRow | null>(null);
   const [postTarget, setPostTarget] = useState<SupplierInvoiceListRow | null>(null);
   const [voidTarget, setVoidTarget] = useState<SupplierInvoiceListRow | null>(null);
+  const searchStr = useSearch();
   const [editInvoiceId, setEditInvoiceId] = useState<number | null>(null);
-  const [detailInvoiceId, setDetailInvoiceId] = useState<number | null>(null);
+  const [detailInvoiceId, setDetailInvoiceId] = useState<number | null>(() => {
+    const raw = new URLSearchParams(searchStr).get("invoiceId");
+    const parsed = raw ? Number(raw) : NaN;
+    return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+  });
+  useEffect(() => {
+    const raw = new URLSearchParams(searchStr).get("invoiceId");
+    const parsed = raw ? Number(raw) : NaN;
+    if (Number.isInteger(parsed) && parsed > 0) {
+      setDetailInvoiceId(parsed);
+    }
+  }, [searchStr]);
   const [evidenceReference, setEvidenceReference] = useState("");
   const [reason, setReason] = useState("");
   const [postReason, setPostReason] = useState("");

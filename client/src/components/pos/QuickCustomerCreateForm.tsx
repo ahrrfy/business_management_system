@@ -34,6 +34,7 @@ export function QuickCustomerCreateForm({
   const [newType, setNewType] = useState<string>("فرد");
   const [newTier, setNewTier] = useState<Tier>("RETAIL");
   const [formError, setFormError] = useState("");
+  const [pickingId, setPickingId] = useState<number | null>(null);
 
   const utils = trpc.useUtils();
   const debouncedName = useDebouncedValue(newName.trim(), 300);
@@ -148,18 +149,34 @@ export function QuickCustomerCreateForm({
                     type="button"
                     variant="outline"
                     size="sm"
+                    disabled={pickingId != null}
                     className="h-6 px-2 text-[11px] shrink-0"
-                    onClick={() =>
-                      onCustomerCreated(Number(m.id), {
-                        id: Number(m.id),
-                        name: m.name,
-                        phone: m.phone ?? null,
-                        customerType: m.customerType ?? undefined,
-                        defaultPriceTier: newTier,
-                      })
-                    }
+                    onClick={async () => {
+                      const targetId = Number(m.id);
+                      setPickingId(targetId);
+                      try {
+                        const full = await utils.customers.get.fetch({ customerId: targetId });
+                        onCustomerCreated(
+                          targetId,
+                          full
+                            ? ({
+                                ...full,
+                                id: Number(full.id),
+                                name: full.name,
+                                phone: full.phone ?? null,
+                                customerType: full.customerType ?? undefined,
+                                defaultPriceTier: (full.defaultPriceTier as Tier | undefined) ?? "RETAIL",
+                              } as QuickCustomerCreatedData)
+                            : undefined,
+                        );
+                      } catch {
+                        onCustomerCreated(targetId);
+                      } finally {
+                        setPickingId(null);
+                      }
+                    }}
                   >
-                    اختيار هذا الزبون
+                    {pickingId === Number(m.id) ? "جارٍ…" : "اختيار هذا الزبون"}
                   </Button>
                 )}
               </div>

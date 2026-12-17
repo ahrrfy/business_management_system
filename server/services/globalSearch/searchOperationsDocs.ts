@@ -1,4 +1,4 @@
-import { and, desc, eq, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, isNotNull, ne, or, sql } from "drizzle-orm";
 import {
   customers,
   deliveryConsignments,
@@ -52,7 +52,7 @@ export async function searchOnlineOrders(
   if (typeof (db as { select?: unknown })?.select !== "function") return [];
   const conds: any[] = [];
   if (scopedBranchId !== null) {
-    conds.push(or(eq(onlineOrders.branchId, scopedBranchId), isNull(onlineOrders.branchId)));
+    conds.push(eq(onlineOrders.branchId, scopedBranchId));
   }
 
   const stripped = stripDocPrefix(query.trim());
@@ -296,7 +296,7 @@ export async function searchSupplierInvoices(
         .filter(Boolean)
         .join(" · "),
       meta: `${amountLabel} · ${r.invoiceDate}${statusLabel ? ` · ${statusLabel}` : ""}`,
-      route: `/purchases?tab=supplier-invoices&q=${encodeURIComponent(r.invoiceNumber)}`,
+      route: `/purchases?tab=supplier-invoice-approvals&invoiceId=${Number(r.id)}`,
       rank: isExact ? 0 : 1,
     };
   });
