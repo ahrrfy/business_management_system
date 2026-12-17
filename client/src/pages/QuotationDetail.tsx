@@ -26,8 +26,9 @@ import { DataTable } from "@/components/data-table/DataTable";
 import type { ColumnDef } from "@tanstack/react-table";
 import { variantDescriptor, variantDisplayName } from "@shared/variantDisplay";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
-import { moduleAccessAllowed, type PermissionMap, type RoleKey,
+import { hasModuleAccess, moduleAccessAllowed, type PermissionMap, type RoleKey,
 } from "@shared/permissions";
+import { canLifecycleOperation } from "@/lib/lifecycleOperationAccess";
 import {
   POS_ENABLED_PAYMENT_METHODS,
   isPosPaymentMethodEnabled,
@@ -187,9 +188,17 @@ export default function QuotationDetail() {
   // بوّابة عرض مطابقة للخادم: الكتابة (setStatus/convert) salesManagerProcedure(["manager"],"sales","FULL")
   // — نفس دالة الخادم moduleAccessAllowed (لا قائمة أدوار حرفية) ⇒ لا تباعُد (نمط InvoiceDetail).
   const me = trpc.auth.me.useQuery();
-  const canManage = !!me.data?.role &&
-    moduleAccessAllowed(me.data.role as RoleKey, (me.data.permissionsOverride ?? null) as PermissionMap | null, "sales", "FULL", ["manager"],
-    );
+  const meOverride = (me.data?.permissionsOverride ?? null) as PermissionMap | null;
+  const legacyQuotationsWrite =
+    !!me.data?.role &&
+    meOverride?.sales !== "NONE" &&
+    (moduleAccessAllowed(me.data.role as RoleKey, meOverride, "sales", "FULL", ["manager"]) ||
+      (hasModuleAccess(me.data.role as RoleKey, meOverride, "sales", "READ") &&
+        moduleAccessAllowed(me.data.role as RoleKey, meOverride, "crm", "FULL", ["manager", "sales_rep"])));
+  const canEdit = canLifecycleOperation(me.data, "quotations.update", legacyQuotationsWrite);
+  const canSetStatus = canLifecycleOperation(me.data, "quotations.setStatus", legacyQuotationsWrite);
+  const canConvert = canLifecycleOperation(me.data, "quotations.convert", legacyQuotationsWrite);
+  const canManage = canEdit || canSetStatus || canConvert;
 
   const [error, setError] = useState("");
   const [done, setDone] = useState("");
@@ -211,8 +220,8 @@ export default function QuotationDetail() {
     ownerId: me.data?.id,
     sessionKey: `quotation-convert:${quotationId}`,
     channel: "SALES_COLLECTION",
-    canConfirm: canManage,
-    disabled: !canManage || !q.data?.branchId,
+    canConfirm: canConvert,
+    disabled: !canConvert || !q.data?.branchId,
   });
 
   const refresh = async () => {
@@ -433,7 +442,7 @@ export default function QuotationDetail() {
         </CardContent>
       </Card>
 
-      {data.status === "ACCEPTED" && canManage && (
+      {data.status === "ACCEPTED" && canConvert && (
         <Card>
           <CardHeader className="py-2.5 px-4"><CardTitle className="text-sm font-bold">تحويل لفاتورة</CardTitle></CardHeader>
           <CardContent className="grid grid-cols-1 md:grid-cols-3 gap-3 px-4 pb-3.5 pt-0 items-end">
@@ -588,12 +597,12 @@ export default function QuotationDetail() {
       {done && <p className="text-sm text-[var(--sem-pos)]">{done}</p>}
 
       <div className="flex gap-2 flex-wrap">
-        {data.status === "DRAFT" && canManage && (
+        {data.status === "DRAFT" && canEdit && (
           <Button asChild>
             <Link href={`/quotations/${quotationId}/edit`}>تعديل المسوّدة</Link>
           </Button>
         )}
-        {data.status === "DRAFT" && canManage && (
+        {data.status === "DRAFT" && canSetStatus && (
           <Button
             variant="outline"
             onClick={async () => {
@@ -613,7 +622,7 @@ export default function QuotationDetail() {
             وضع علامة «مُرسَل»
           </Button>
         )}
-        {isOpen && data.status !== "ACCEPTED" && canManage && (
+        {isOpen && data.status !== "ACCEPTED" && canSetStatus && (
           <Button
             variant="outline"
             onClick={async () => {
@@ -633,7 +642,7 @@ export default function QuotationDetail() {
             قبول
           </Button>
         )}
-        {isOpen && canManage && (
+        {isOpen && canSetStatus && (
           <Button
             variant="outline"
             onClick={async () => {

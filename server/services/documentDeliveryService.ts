@@ -298,6 +298,8 @@ export async function loadOfficialDocumentSnapshot(
       kind,
       branchId: Number(row.branchId),
       ownerId: row.ownerId == null ? null : Number(row.ownerId),
+      shiftType: row.shiftType ?? null,
+      sourceType: row.sourceType ?? null,
       workOrderOwnerId: workOrderOwnerIds[0] ?? null,
       workOrderOwnerIds,
       customerId: resolvedCustomerId,

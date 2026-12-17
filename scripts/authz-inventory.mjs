@@ -250,6 +250,13 @@ const PROCEDURES = {
     roles: ["cashier", "manager", "print_operator"],
     branch: "required",
   },
+  sellingStationProcedure: {
+    authority: "module-gate",
+    module: "sales|workorders|pos",
+    level: "FULL",
+    roles: ["cashier", "manager", "print_operator"],
+    branch: "required",
+  },
   returnsCashierProcedure: {
     authority: "module-gate",
     module: "sales|workorders",

@@ -106,7 +106,7 @@ export function InvoiceDigitalCards({ invoiceId }: { invoiceId: number }) {
         offeringName: item.lineName,
         offeringType: (item.offeringType as "TELECOM_CARD" | "GLOBAL_CARD" | "EDUCATIONAL_SUBSCRIPTION" | "OTHER") ?? "OTHER",
         settlementMode: "—",
-        sellPrice: item.faceValue ?? "0.00",
+        sellPrice: item.sellPrice ?? item.faceValue ?? "0.00",
         providerShare: null,
         profit: null,
         providerReference: item.providerReference ?? null,

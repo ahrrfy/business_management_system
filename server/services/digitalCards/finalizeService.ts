@@ -89,6 +89,7 @@ export interface DigitalPrintDetail {
   invoiceItemId: number;
   lineName: string;
   offeringType: string;
+  sellPrice: string;
   faceValue: string | null;
   subscriptionDurationDays: number | null;
   providerBasketKey: string | null;
@@ -993,6 +994,7 @@ async function buildPrintDetails(runner: DB | Tx, invoiceId: number, branchId?: 
       invoiceItemId: digitalSaleDetails.invoiceItemId,
       lineName: products.name,
       offeringType: digitalOfferings.offeringType,
+      sellPrice: digitalSaleDetails.sellPriceSnapshot,
       faceValue: digitalOfferings.faceValue,
       subscriptionDurationDays: digitalOfferings.subscriptionDurationDays,
       providerBasketKey: digitalSaleIntentItems.providerBasketKey,
@@ -1016,6 +1018,7 @@ async function buildPrintDetails(runner: DB | Tx, invoiceId: number, branchId?: 
     invoiceItemId: Number(r.invoiceItemId),
     lineName: r.lineName,
     offeringType: r.offeringType,
+    sellPrice: r.sellPrice,
     faceValue: r.faceValue,
     subscriptionDurationDays: r.subscriptionDurationDays,
     providerBasketKey: r.providerBasketKey,

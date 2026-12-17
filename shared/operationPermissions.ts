@@ -296,6 +296,13 @@ function legacyAllowed(
       (allows("workorders", "FULL") && allows("products", "READ"))
     );
   }
+  if (operation.procedure === "sellingStationProcedure") {
+    return (
+      moduleAccessAllowed(role, override, "sales", "FULL", ["cashier", "manager"]) ||
+      moduleAccessAllowed(role, override, "workorders", "FULL", ["cashier", "manager", "print_operator"]) ||
+      moduleAccessAllowed(role, override, "pos", "FULL", ["cashier", "manager", "print_operator"])
+    );
+  }
   if (operation.procedure === "returnsReadProcedure") {
     return (
       moduleAccessAllowed(role, override, "sales", "FULL", ["cashier", "manager"]) ||

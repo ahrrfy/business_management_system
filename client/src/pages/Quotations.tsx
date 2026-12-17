@@ -18,7 +18,8 @@ import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useUrlFilters } from "@/hooks/useUrlFilters";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { ACTION_LABELS } from "@shared/actionLabels";
-import { moduleAccessAllowed, type PermissionMap, type RoleKey } from "@shared/permissions";
+import { hasModuleAccess, moduleAccessAllowed, type PermissionMap, type RoleKey } from "@shared/permissions";
+import { canLifecycleOperation } from "@/lib/lifecycleOperationAccess";
 import { Download, FileSpreadsheet, Phone, Printer, User } from "lucide-react";
 import { downloadOfficialPdf } from "@/lib/exportPdf";
 import { useMemo, useState } from "react";
@@ -82,8 +83,16 @@ export default function Quotations() {
   // بوّابة عرض مطابقة للخادم: الكتابة (create/setStatus) salesManagerProcedure(["manager"],"sales","FULL")
   // — نفس دالة الخادم moduleAccessAllowed (لا قائمة أدوار حرفية) ⇒ لا تباعُد.
   const me = trpc.auth.me.useQuery();
-  const canManage = !!me.data?.role &&
-    moduleAccessAllowed(me.data.role as RoleKey, (me.data.permissionsOverride ?? null) as PermissionMap | null, "sales", "FULL", ["manager"]);
+  const meOverride = (me.data?.permissionsOverride ?? null) as PermissionMap | null;
+  const legacyQuotationsWrite =
+    !!me.data?.role &&
+    meOverride?.sales !== "NONE" &&
+    (moduleAccessAllowed(me.data.role as RoleKey, meOverride, "sales", "FULL", ["manager"]) ||
+      (hasModuleAccess(me.data.role as RoleKey, meOverride, "sales", "READ") &&
+        moduleAccessAllowed(me.data.role as RoleKey, meOverride, "crm", "FULL", ["manager", "sales_rep"])));
+  const canCreate = canLifecycleOperation(me.data, "quotations.create", legacyQuotationsWrite);
+  const canEdit = canLifecycleOperation(me.data, "quotations.update", legacyQuotationsWrite);
+  const canSetStatus = canLifecycleOperation(me.data, "quotations.setStatus", legacyQuotationsWrite);
   // فلتر الفرع للمرتفعين فقط — غير المرتفع محصور بفرعه خادمياً (scopedBranchId) بصرف النظر عمّا يُختار هنا.
   const isElevated = me.data?.role === "admin" || me.data?.role === "manager";
   const branches = trpc.branches.list.useQuery(undefined, { enabled: isElevated });
@@ -357,8 +366,20 @@ export default function Quotations() {
               { key: "open", kind: "view", label: "فتح", href: `/quotations/${qr.id}`, gate: { module: "sales", level: "READ" } },
               {
                 key: "edit", kind: "edit", label: "تعديل", href: `/quotations/${qr.id}/edit`,
-                hidden: qr.status !== "DRAFT" || !canManage,
-                gate: { roles: ["manager"], module: "sales", level: "FULL" },
+                hidden: qr.status !== "DRAFT" || !canEdit,
+                gate: {
+                  operations: ["quotations.update"],
+                  anyOf: [
+                    { roles: ["manager"], module: "sales", level: "FULL" },
+                    {
+                      roles: ["sales_rep"],
+                      allOf: [
+                        { module: "sales", level: "READ" },
+                        { module: "crm", level: "FULL" },
+                      ],
+                    },
+                  ],
+                },
               },
               { key: "print", kind: "print", label: "طباعة رسمية (A4)", onSelect: () => void printOfficialQuoteDoc(qr.id), gate: { module: "sales", level: "READ" } },
               {
@@ -386,10 +407,22 @@ export default function Quotations() {
                   }))) return;
                   setStatusMut.mutate({ quotationId: qr.id, status: "SENT" });
                 },
-                hidden: qr.status !== "DRAFT" || !canManage,
+                hidden: qr.status !== "DRAFT" || !canSetStatus,
                 disabled: setStatusMut.isPending,
                 disabledReason: "توجد عملية تحديث قيد التنفيذ",
-                gate: { roles: ["manager"], module: "sales", level: "FULL" },
+                gate: {
+                  operations: ["quotations.setStatus"],
+                  anyOf: [
+                    { roles: ["manager"], module: "sales", level: "FULL" },
+                    {
+                      roles: ["sales_rep"],
+                      allOf: [
+                        { module: "sales", level: "READ" },
+                        { module: "crm", level: "FULL" },
+                      ],
+                    },
+                  ],
+                },
               },
             ]}
           />
@@ -397,7 +430,7 @@ export default function Quotations() {
       },
       meta: { kind: "actions" },
     },
-  ], [canManage, setStatusMut.isPending]);
+  ], [canEdit, canSetStatus, setStatusMut.isPending]);
 
   return (
     <div className="space-y-2.5">
@@ -418,7 +451,7 @@ export default function Quotations() {
             onPrint={printQuotationsSummaryReport}
             printLabel="طباعة تقرير العروض"
             printDisabled={items.length === 0}
-            add={canManage ? { href: "/quotations/new", label: "عرض سعر جديد" } : undefined}
+            add={canCreate ? { href: "/quotations/new", label: "عرض سعر جديد" } : undefined}
             filters={
               <>
                 {/* FilterField يُظهر التسمية دائماً — title كخاصية HTML أصيلة يظهر hover فقط

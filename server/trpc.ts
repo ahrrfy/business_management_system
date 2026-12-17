@@ -914,6 +914,39 @@ export const returnsProcedure = auditedProcedure
 export const returnsCashierProcedure = returnsProcedure;
 export const salesOrReceptionCashierProcedure = returnsProcedure;
 
+export function sellingStationAllowed(user: {
+  role: string;
+  permissionsOverride?: unknown;
+}): boolean {
+  if (user.role === "admin") return true;
+  const override = user.permissionsOverride as Record<string, AccessLevel> | null | undefined;
+  return (
+    moduleAccessAllowed(user.role, override, "sales", "FULL", ["cashier", "manager"]) ||
+    moduleAccessAllowed(user.role, override, "workorders", "FULL", ["cashier", "manager", "print_operator"]) ||
+    moduleAccessAllowed(user.role, override, "pos", "FULL", ["cashier", "manager", "print_operator"])
+  );
+}
+
+export const sellingStationProcedure = auditedProcedure
+  .use(
+    t.middleware(async ({ ctx, next, path }) => {
+      if (!ctx.user) throw new TRPCError({ code: "UNAUTHORIZED", message: UNAUTHED_ERR_MSG });
+      if (!canonicalOperationAllowed(ctx.user, path) && !sellingStationAllowed(ctx.user)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر طلب اعتماد المدير",
+            why: FORBIDDEN_MSG,
+            doThis: "سجّل الدخول بحساب كاشير نشط (تجزئة أو استقبال أو طباعة) أو مدير الفرع",
+          }),
+        });
+      }
+      assertSessionSecurityReady(ctx.user, path);
+      return next({ ctx: { ...ctx, user: ctx.user } });
+    }),
+  )
+  .use(requireOwnBranch);
+
 export function returnsReadAllowed(user: {
   role: string;
   permissionsOverride?: unknown;
