@@ -200,7 +200,7 @@ export async function getStudioCampaignAnalytics(actor: ProductStudioActor, camp
 
 export async function sendStudioDueNotifications(actor: ProductStudioActor, now = new Date(), horizonHours = 24) {
   assertStudioOperationBinding(actor, "productStudio.sendDueNotifications");
-  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN" });
+  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN", message: appErrorMessage({ what: "الإجراء محصور بمدير الاستوديو", why: "هذه العملية الإشرافية في الاستوديو تتطلب صلاحية مدير", doThis: "راجع مدير الفرع لتنفيذ الإجراء" }) });
   const horizon = new Date(now.getTime() + Math.max(1, Math.min(horizonHours, 168)) * 60 * 60_000);
   const branchScope = canCrossBranches(actor) ? undefined : eq(productImageJobs.branchId, Number(actor.branchId));
   // تذكيرٌ فرديّ للمهام المسنَدة فقط والتي لم يفت موعدها بعد.
@@ -333,7 +333,7 @@ export async function reconcileStudioAssignmentNotifications(
   now = new Date(),
   limit = ASSIGNMENT_RECONCILE_CREATE_LIMIT,
 ): Promise<{ createdCount: number; missing: number }> {
-  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN" });
+  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN", message: appErrorMessage({ what: "الإجراء محصور بمدير الاستوديو", why: "هذه العملية الإشرافية في الاستوديو تتطلب صلاحية مدير", doThis: "راجع مدير الفرع لتنفيذ الإجراء" }) });
   const branchScope = canCrossBranches(actor) ? undefined : eq(productImageJobs.branchId, Number(actor.branchId));
   const cutoff = new Date(now.getTime() - ASSIGNMENT_RECONCILE_GRACE_MS);
   const missing = await requireDb()
@@ -633,7 +633,7 @@ export async function listStudioTasks(
   if (statuses.length) conds.push(inArray(productImageJobs.status, statuses));
   if (priorities.length) conds.push(inArray(productImageJobs.priority, priorities));
   if (assigneeId != null) {
-    if (!isManager(actor) && assigneeId !== actor.userId) throw new TRPCError({ code: "FORBIDDEN" });
+    if (!isManager(actor) && assigneeId !== actor.userId) throw new TRPCError({ code: "FORBIDDEN", message: appErrorMessage({ what: "تعذّر عرض مهام مصوّر آخر", why: "صلاحيتك تتيح عرض مهامك المسندة إليك فقط", doThis: "اعرض مهامك الشخصية أو اطلب مراجعة المدير" }) });
     conds.push(eq(productImageJobs.assignedTo, assigneeId));
   }
   if (productId != null) conds.push(eq(productImageJobs.productId, productId));
@@ -868,7 +868,7 @@ export async function listStudioTasks(
  */
 export async function listStudioProductImages(actor: ProductStudioActor, productId: number) {
   assertStudioOperationBinding(actor, "productStudio.productImages");
-  if (!isManager(actor) && actor.role !== "auditor") throw new TRPCError({ code: "FORBIDDEN" });
+  if (!isManager(actor) && actor.role !== "auditor") throw new TRPCError({ code: "FORBIDDEN", message: appErrorMessage({ what: "تعذّر عرض سجل صور المادة", why: "استعراض لوحة الصور الإدارية متاح للمدير والمدقق فقط", doThis: "راجع مدير الفرع لعرض السجل الكامل" }) });
   const product = (
     await requireDb()
       .select({ id: products.id })

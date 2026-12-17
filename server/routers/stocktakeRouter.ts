@@ -57,6 +57,7 @@ import {
   inventoryAdminProcedure,
   inventoryManagerProcedure,
   inventoryReadProcedure,
+  inventoryWarehouseProcedure,
   managerProcedure,
   router,
   warehouseProcedure,
@@ -408,7 +409,7 @@ export const stocktakeRouter = router({
   }),
 
   /** إدارة العمال أثناء COUNTING — حفظ العدّات وإبطال الوصول عند الإزالة، بصلاحية إدارة المخزون. */
-  addWorker: inventoryManagerProcedure
+  addWorker: inventoryWarehouseProcedure
     .input(
       z.object({
         sessionId: idNum,
@@ -440,7 +441,7 @@ export const stocktakeRouter = router({
       return res;
     }),
 
-  removeWorker: inventoryManagerProcedure
+  removeWorker: inventoryWarehouseProcedure
     .input(
       z.object({
         sessionId: idNum,

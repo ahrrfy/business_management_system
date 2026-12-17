@@ -1,6 +1,7 @@
 // DeliveryCenter — المداخل اليومية الثلاثة لدورة التوصيل، مع الأدوات الإدارية تحت «المزيد».
 import { lazyWithRetry as lazy } from "@/lib/lazyWithRetry";
 import { PageTabs, type HubTab } from "@/components/PageTabs";
+import { trpc } from "@/lib/trpc";
 import { useSearch } from "wouter";
 
 const DeliveryFollowup = lazy(async () => ({
@@ -68,13 +69,16 @@ const LEGACY_TAB_ALIASES = {
 
 export default function DeliveryCenter() {
   const search = useSearch();
+  const me = trpc.auth.me.useQuery();
   if (new URLSearchParams(search).get("tab") === "fulfillment")
     return <FulfillmentHub />;
+  const defaultTab = me.data?.role === "accountant" ? "settlement" : undefined;
   return (
     <PageTabs
       tabs={TABS}
       ariaLabel="محطات التوصيل"
       tabAliases={LEGACY_TAB_ALIASES}
+      defaultTab={defaultTab}
     />
   );
 }

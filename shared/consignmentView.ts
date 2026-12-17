@@ -113,10 +113,10 @@ export function deriveConsignmentView(
  */
 export const CONSIGNMENT_VIEW_AR: Record<ConsignmentViewKey, string> = {
   PARTIAL_RETURN_PENDING: "مرتجع جزئي مستلم — بانتظار التسوية",
-  DELIVERED_WITH_RETURN: "سلم المتبقي — مرتجع جزئي مستلم",
+  DELIVERED_WITH_RETURN: "تم تسليم المتبقي — مرتجع جزئي مستلم",
   RETURN_DECLARED: "بانتظار المرتجع",
   FAILED: "تعذر التسليم",
-  DELIVERED_AWAITING_REMIT: "سلم — بانتظار التوريد",
+  DELIVERED_AWAITING_REMIT: "تم التسليم للزبون — بانتظار تسليم النقد",
   IN_TRANSIT: "بالطريق",
   AWAITING_STATEMENT: "بانتظار كشف الشركة",
   ASSIGNED: "مسند — لم يخرج",

@@ -2,7 +2,7 @@ import "dotenv/config";
 import { and, eq, isNull } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { assetCustodyLog, assetMaintenance, branches, categories, deliveryParties, employees, fixedAssets, passwordResetTokens, productVariants, products, roles, serviceTypes, suppliers, userSessions, users, waHubSettings } from "../drizzle/schema";
-import { SECTION_CASHIER_ROLES } from "../shared/permissions";
+import { SYSTEM_PRESET_ROLES } from "../shared/permissions";
 import { hashPassword } from "./auth/password";
 import { assertSeedPolicy } from "./config/seedPolicy";
 import { getDb } from "./db";
@@ -116,7 +116,7 @@ async function seed() {
 
   // أدوار قسم الكاشير الجاهزة «كاشير تجزئة»/«كاشير طباعة» (٢٣/٧) — دورا cashier مخصّصان يحصر كلٌّ
   // منهما في تبويب قسمه. idempotent بالمفتاح ⇒ آمن في الإنتاج (يُبذَر قبل عودة isProd فيَعمل بالوضعين).
-  for (const r of SECTION_CASHIER_ROLES) {
+  for (const r of SYSTEM_PRESET_ROLES) {
     const existingRole = (await db.select().from(roles).where(eq(roles.key, r.key)).limit(1))[0];
     if (!existingRole) {
       await db.insert(roles).values({
@@ -125,7 +125,7 @@ async function seed() {
         description: r.description,
         baseRole: r.baseRole,
         permissions: r.permissions,
-        canSeeCost: false, // يتبع فئة cashier (لا يرى التكلفة)
+        canSeeCost: r.canSeeCost ?? false,
         isActive: true,
         isSystem: true,               // ش٣: دور قياسيّ محميّ من الحذف/تغيير الفئة
         station: r.station ?? null,   // تلميح عرض القسم

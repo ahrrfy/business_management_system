@@ -72,6 +72,7 @@ export function PageTabs({
   header,
   actions,
   tabAliases,
+  defaultTab,
 }: {
   tabs: HubTab[];
   ariaLabel?: string;
@@ -81,6 +82,8 @@ export function PageTabs({
   actions?: React.ReactNode;
   /** Nested tab deep links activate their visible parent without rewriting the URL. */
   tabAliases?: Readonly<Record<string, string>>;
+  /** التبويب الافتراضي عند غياب ?tab= من الرابط. */
+  defaultTab?: string;
 }) {
   const [loc, navigate] = useLocation();
   const search = useSearch();
@@ -102,6 +105,7 @@ export function PageTabs({
   const requested = new URLSearchParams(search).get("tab");
   const active = visible.find((t) => t.value === requested)
     ?? (requested ? visible.find((t) => t.value === tabAliases?.[requested]) : undefined)
+    ?? (defaultTab ? visible.find((t) => t.value === defaultTab) : undefined)
     ?? visible[0];
   const activeTriggerRef = useRef<HTMLButtonElement>(null);
 

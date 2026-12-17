@@ -389,7 +389,7 @@ export async function assignStudioTask(
   },
 ) {
   assertStudioOperationBinding(actor, "productStudio.assign");
-  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN" });
+  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN", message: appErrorMessage({ what: "الإجراء محصور بمدير الاستوديو", why: "إسناد ومراجعة واعتماد مهام التصوير تتطلب صلاحية مدير", doThis: "اطلب من مدير الفرع تنفيذ الإجراء أو تفويض الصلاحية لحسابك" }) });
   assertStoragePolicy();
   const snapshot = await prepareSourceSnapshot(input.productId, input.sourceImageId);
   const result = await withStudioTx(async (tx) => {
@@ -628,7 +628,7 @@ export async function bulkAssignStudioTasks(
   },
 ) {
   assertStudioOperationBinding(actor, "productStudio.bulkAssign");
-  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN" });
+  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN", message: appErrorMessage({ what: "الإجراء محصور بمدير الاستوديو", why: "إسناد ومراجعة واعتماد مهام التصوير تتطلب صلاحية مدير", doThis: "اطلب من مدير الفرع تنفيذ الإجراء أو تفويض الصلاحية لحسابك" }) });
   const productIds = Array.from(new Set(input.productIds.map(Number)));
   if (productIds.length === 0 || productIds.length > 100 || productIds.some((id) => !Number.isSafeInteger(id) || id < 1)) {
     throw new TRPCError({
@@ -851,7 +851,7 @@ export async function reassignStudioTask(
   },
 ) {
   assertStudioOperationBinding(actor, "productStudio.reassign");
-  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN" });
+  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN", message: appErrorMessage({ what: "الإجراء محصور بمدير الاستوديو", why: "إسناد ومراجعة واعتماد مهام التصوير تتطلب صلاحية مدير", doThis: "اطلب من مدير الفرع تنفيذ الإجراء أو تفويض الصلاحية لحسابك" }) });
   const cleanReason = input.reason?.trim() ?? null;
   const result = await withStudioTx(async (tx) => {
     await assertStudioOperationTx(tx, actor, "productStudio.reassign");
@@ -945,7 +945,7 @@ export async function bulkReassignStudioTasks(
   input: { taskIds: number[]; newAssigneeId: number | null; reason?: string },
 ) {
   assertStudioOperationBinding(actor, "productStudio.bulkReassign");
-  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN" });
+  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN", message: appErrorMessage({ what: "الإجراء محصور بمدير الاستوديو", why: "إسناد ومراجعة واعتماد مهام التصوير تتطلب صلاحية مدير", doThis: "اطلب من مدير الفرع تنفيذ الإجراء أو تفويض الصلاحية لحسابك" }) });
   const taskIds = Array.from(new Set(input.taskIds.map(Number)));
   if (taskIds.length === 0 || taskIds.length > 100) {
     throw new TRPCError({ code: "BAD_REQUEST", message: appErrorMessage({ what: "تعذّر إعادة الإسناد الجماعيّة", why: "عدد المهامّ المحدَّدة خارج المسموح — الدفعة الواحدة من 1 إلى 100 مهمّة", doThis: "أنقص التحديد إلى 100 مهمّةٍ أو أقلّ ونفّذ إعادة الإسناد على دفعات" }) });
@@ -1032,7 +1032,7 @@ export async function bulkSetStudioPriority(
   input: { taskIds: number[]; priority: StudioPriority; dueAt?: Date | null },
 ) {
   assertStudioOperationBinding(actor, "productStudio.bulkSetPriority");
-  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN" });
+  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN", message: appErrorMessage({ what: "الإجراء محصور بمدير الاستوديو", why: "إسناد ومراجعة واعتماد مهام التصوير تتطلب صلاحية مدير", doThis: "اطلب من مدير الفرع تنفيذ الإجراء أو تفويض الصلاحية لحسابك" }) });
   const taskIds = Array.from(new Set(input.taskIds.map(Number)));
   if (taskIds.length === 0 || taskIds.length > 100) {
     throw new TRPCError({ code: "BAD_REQUEST", message: appErrorMessage({ what: "تعذّر ضبط الأولويّة على الدفعة", why: "عدد المهامّ المحدَّدة خارج المسموح — الدفعة الواحدة من 1 إلى 100 مهمّة", doThis: "أنقص التحديد إلى 100 مهمّةٍ أو أقلّ واضبط الأولويّة على دفعات" }) });
@@ -1083,7 +1083,7 @@ export async function updateStudioTaskSchedule(
   },
 ) {
   assertStudioOperationBinding(actor, "productStudio.updateSchedule");
-  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN" });
+  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN", message: appErrorMessage({ what: "الإجراء محصور بمدير الاستوديو", why: "إسناد ومراجعة واعتماد مهام التصوير تتطلب صلاحية مدير", doThis: "اطلب من مدير الفرع تنفيذ الإجراء أو تفويض الصلاحية لحسابك" }) });
   return withStudioTx(async (tx) => {
     await assertStudioOperationTx(tx, actor, "productStudio.updateSchedule");
     const task = await lockTask(tx, input.taskId);
@@ -1600,7 +1600,7 @@ export async function reserveStudioImageTasks(actor: ProductStudioActor, input: 
         { length: MAX_REQUIRED_IMAGES - firstAvailableOrdinal + 1 },
         (_, i) => firstAvailableOrdinal + i,
       ).find((slot) => !used.has(slot));
-      if (!activeSlot) throw new TRPCError({ code: "CONFLICT" });
+      if (!activeSlot) throw new TRPCError({ code: "CONFLICT", message: appErrorMessage({ what: "تعذّر فتح مهمة تصوير جديدة", why: "لا توجد خانة مهمة نشطة متاحة حالياً لهذا الصنف", doThis: "راجع المهمة المفتوحة الحالية على الصنف قبل إنشاء مهمة جديدة" }) });
       const [created] = await tx.insert(productImageJobs).values({
         productId: task.productId, variantId: task.variantId, campaignId: task.campaignId,
         branchId: task.branchId, assignedTo: task.assignedTo, assignedBy: actor.userId,
@@ -1835,7 +1835,7 @@ async function streamToBase64(key: string): Promise<string> {
     total += bytes.length;
     if (total > MAX_PREVIEW_BYTES) {
       stream.destroy(new imageStoreModule.ImageStoreClientAbortError());
-      throw new TRPCError({ code: "PAYLOAD_TOO_LARGE" });
+      throw new TRPCError({ code: "PAYLOAD_TOO_LARGE", message: appErrorMessage({ what: "حجم الصورة المرفوعة كبير جداً", why: "تجاوز ملف الصورة الحد الأقصى المسموح به للرفع", doThis: "اختر ملف صورة أصغر حجماً ثم أعد المحاولة" }) });
     }
     chunks.push(bytes);
   }
@@ -1859,7 +1859,7 @@ export async function getStudioCandidatePreview(actor: ProductStudioActor, taskI
       .where(eq(productImageJobs.id, taskId))
       .limit(1)
   )[0];
-  if (!task) throw new TRPCError({ code: "NOT_FOUND" });
+  if (!task) throw new TRPCError({ code: "NOT_FOUND", message: appErrorMessage({ what: "مهمة التصوير غير موجودة", why: "لم يُعثر على المهمة المطلوبة أو جرى حذفها", doThis: "حدّث قائمة مهام الاستوديو ثم افتح المهمة مجدداً" }) });
   assertTaskAccess(actor, task, false, true);
   if (!task.processedObjectKey || !task.processedMime) {
     throw new TRPCError({
@@ -1908,7 +1908,7 @@ export async function getStudioSourcePreview(actor: ProductStudioActor, taskId: 
       .where(eq(productImageJobs.id, taskId))
       .limit(1)
   )[0];
-  if (!task) throw new TRPCError({ code: "NOT_FOUND" });
+  if (!task) throw new TRPCError({ code: "NOT_FOUND", message: appErrorMessage({ what: "مهمة التصوير غير موجودة", why: "لم يُعثر على المهمة المطلوبة أو جرى حذفها", doThis: "حدّث قائمة مهام الاستوديو ثم افتح المهمة مجدداً" }) });
   assertTaskAccess(actor, task);
   if (task.originalObjectKey && !isRawOriginalKey(task.originalObjectKey) && task.originalMime) {
     if (!task.sourceImageId || (await getImageStore().head(task.originalObjectKey)).exists) {
@@ -1969,7 +1969,7 @@ export async function getStudioTaskPreviousImages(actor: ProductStudioActor, tas
       .where(eq(productImageJobs.id, taskId))
       .limit(1)
   )[0];
-  if (!task) throw new TRPCError({ code: "NOT_FOUND" });
+  if (!task) throw new TRPCError({ code: "NOT_FOUND", message: appErrorMessage({ what: "مهمة التصوير غير موجودة", why: "لم يُعثر على المهمة المطلوبة أو جرى حذفها", doThis: "حدّث قائمة مهام الاستوديو ثم افتح المهمة مجدداً" }) });
   assertTaskAccess(actor, task);
   if (task.productId == null) return [];
 
@@ -2009,7 +2009,7 @@ export async function approveStudioTask(
   replaceImageId?: number,
 ) {
   assertStudioOperationBinding(actor, "productStudio.approve");
-  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN" });
+  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN", message: appErrorMessage({ what: "الإجراء محصور بمدير الاستوديو", why: "إسناد ومراجعة واعتماد مهام التصوير تتطلب صلاحية مدير", doThis: "اطلب من مدير الفرع تنفيذ الإجراء أو تفويض الصلاحية لحسابك" }) });
   return withStudioTx(async (tx) => {
     await assertStudioOperationTx(tx, actor, "productStudio.approve");
     const task = await lockTask(tx, taskId);
@@ -2377,7 +2377,7 @@ export async function approveStudioTask(
 
 export async function rejectStudioTask(actor: ProductStudioActor, taskId: number, reason: string, adminOverrideReason?: string | null, expectedRevision?: number) {
   assertStudioOperationBinding(actor, "productStudio.reject");
-  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN" });
+  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN", message: appErrorMessage({ what: "الإجراء محصور بمدير الاستوديو", why: "إسناد ومراجعة واعتماد مهام التصوير تتطلب صلاحية مدير", doThis: "اطلب من مدير الفرع تنفيذ الإجراء أو تفويض الصلاحية لحسابك" }) });
   const cleanReason = reason.trim();
   if (cleanReason.length < 5)
     throw new TRPCError({
@@ -2460,7 +2460,7 @@ const CANCELLABLE_STUDIO_STATUSES: StudioStatus[] = ["ASSIGNED", "IN_PROGRESS", 
  */
 export async function cancelStudioTask(actor: ProductStudioActor, input: { taskId: number; reason: string; expectedRevision?: number }) {
   assertStudioOperationBinding(actor, "productStudio.cancel");
-  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN" });
+  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN", message: appErrorMessage({ what: "الإجراء محصور بمدير الاستوديو", why: "إسناد ومراجعة واعتماد مهام التصوير تتطلب صلاحية مدير", doThis: "اطلب من مدير الفرع تنفيذ الإجراء أو تفويض الصلاحية لحسابك" }) });
   const cleanReason = input.reason.trim();
   if (cleanReason.length < 5)
     throw new TRPCError({
@@ -2512,7 +2512,7 @@ export async function cancelStudioTask(actor: ProductStudioActor, input: { taskI
 
 export async function bulkCancelStudioBacklog(actor: ProductStudioActor, input: { campaignId: number; reason: string; cascadeAssigned?: boolean }) {
   assertStudioOperationBinding(actor, "productStudio.cancelCampaignBacklog");
-  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN" });
+  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN", message: appErrorMessage({ what: "الإجراء محصور بمدير الاستوديو", why: "إسناد ومراجعة واعتماد مهام التصوير تتطلب صلاحية مدير", doThis: "اطلب من مدير الفرع تنفيذ الإجراء أو تفويض الصلاحية لحسابك" }) });
   const cleanReason = input.reason.trim();
   if (cleanReason.length < 5)
     throw new TRPCError({
@@ -2542,7 +2542,7 @@ export async function bulkCancelStudioBacklog(actor: ProductStudioActor, input: 
 
 export async function revertStudioTask(actor: ProductStudioActor, taskId: number, expectedRevision?: number) {
   assertStudioOperationBinding(actor, "productStudio.revert");
-  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN" });
+  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN", message: appErrorMessage({ what: "الإجراء محصور بمدير الاستوديو", why: "إسناد ومراجعة واعتماد مهام التصوير تتطلب صلاحية مدير", doThis: "اطلب من مدير الفرع تنفيذ الإجراء أو تفويض الصلاحية لحسابك" }) });
   assertStoragePolicy();
   const snapshot = (
     await requireDb()
@@ -2559,7 +2559,7 @@ export async function revertStudioTask(actor: ProductStudioActor, taskId: number
       .where(eq(productImageJobs.id, taskId))
       .limit(1)
   )[0];
-  if (!snapshot) throw new TRPCError({ code: "NOT_FOUND" });
+  if (!snapshot) throw new TRPCError({ code: "NOT_FOUND", message: appErrorMessage({ what: "نسخة الصورة السابقة غير موجودة", why: "تعذّر العثور على اللقطة المطلوب استرجاعها", doThis: "حدّث سجل نسخ صور المادة واختر نسخة متاحة" }) });
   assertExpectedRevision(snapshot, expectedRevision);
   assertTaskAccess(actor, snapshot, true);
   if (snapshot.status !== "APPROVED" || !snapshot.originalObjectKey || isRawOriginalKey(snapshot.originalObjectKey) || !snapshot.sourceContentHash || !snapshot.originalMime) {
@@ -2589,7 +2589,7 @@ export async function revertStudioTask(actor: ProductStudioActor, taskId: number
     total += bytes.length;
     if (total > MAX_PREVIEW_BYTES) {
       originalStream.destroy(new imageStoreModule.ImageStoreClientAbortError());
-      throw new TRPCError({ code: "PAYLOAD_TOO_LARGE" });
+      throw new TRPCError({ code: "PAYLOAD_TOO_LARGE", message: appErrorMessage({ what: "حجم الصورة المرفوعة كبير جداً", why: "تجاوز ملف الصورة الحد الأقصى المسموح به للرفع", doThis: "اختر ملف صورة أصغر حجماً ثم أعد المحاولة" }) });
     }
     chunks.push(bytes);
   }

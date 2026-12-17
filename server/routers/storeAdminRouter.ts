@@ -1008,7 +1008,7 @@ const quoteRequestsRouter = router({
         limit: input?.limit ?? undefined,
       }),
     ),
-  prepareOfficialQuotation: storeManagerProcedure
+  prepareOfficialQuotation: storeFulfillProcedure
     .input(z.object({ requestId: z.number().int().positive() }))
     .query(({ input, ctx }) =>
       getStorefrontQuoteRequestForOfficialQuotation({

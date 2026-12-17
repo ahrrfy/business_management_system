@@ -913,6 +913,77 @@ export const returnsProcedure = auditedProcedure
 
 export const returnsCashierProcedure = returnsProcedure;
 export const salesOrReceptionCashierProcedure = returnsProcedure;
+
+export function returnsReadAllowed(user: {
+  role: string;
+  permissionsOverride?: unknown;
+  atomicPermissions?: unknown;
+  resolvedAtomicPermissions?: AtomicPermissionsMap;
+}): boolean {
+  if (user.role === "admin") return true;
+  if (returnOperationsAllowed(user)) return true;
+  const override = user.permissionsOverride as Record<string, AccessLevel> | null | undefined;
+  return moduleAccessAllowed(user.role, override, "sales", "READ", [
+    "manager",
+    "accountant",
+    "auditor",
+    "cashier",
+  ]);
+}
+
+export const returnsReadProcedure = auditedProcedure
+  .use(
+    t.middleware(async ({ ctx, next, path }) => {
+      if (!ctx.user) throw new TRPCError({ code: "UNAUTHORIZED", message: UNAUTHED_ERR_MSG });
+      if (!canonicalOperationAllowed(ctx.user, path) && !returnsReadAllowed(ctx.user)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر عرض سجل المرتجعات",
+            why: FORBIDDEN_MSG,
+            doThis: "تأكد من امتلاك صلاحية المبيعات أو محطة الكاشير أو المراجعة المالية",
+          }),
+        });
+      }
+      assertSessionSecurityReady(ctx.user, path);
+      return next({ ctx: { ...ctx, user: ctx.user } });
+    }),
+  )
+  .use(requireOwnBranch);
+
+export function quotationsWriteAllowed(user: {
+  role: string;
+  permissionsOverride?: unknown;
+}): boolean {
+  if (user.role === "admin") return true;
+  const override = user.permissionsOverride as Record<string, AccessLevel> | null | undefined;
+  if (override?.sales === "NONE") return false;
+  return (
+    moduleAccessAllowed(user.role, override, "sales", "FULL", ["manager"]) ||
+    (hasModuleAccess(user.role, override, "sales", "READ") &&
+      moduleAccessAllowed(user.role, override, "crm", "FULL", ["manager", "sales_rep"]))
+  );
+}
+
+export const quotationsWriteProcedure = auditedProcedure
+  .use(
+    t.middleware(async ({ ctx, next, path }) => {
+      if (!ctx.user) throw new TRPCError({ code: "UNAUTHORIZED", message: UNAUTHED_ERR_MSG });
+      if (!canonicalOperationAllowed(ctx.user, path) && !quotationsWriteAllowed(ctx.user)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر إدارة عرض السعر",
+            why: FORBIDDEN_MSG,
+            doThis: "يتطلب الإجراء صلاحية مدير المبيعات أو مندوب المبيعات المخوّل بإدارة الزبائن",
+          }),
+        });
+      }
+      assertSessionSecurityReady(ctx.user, path);
+      return next({ ctx: { ...ctx, user: ctx.user } });
+    }),
+  )
+  .use(requireOwnBranch);
 /**
  * طلب تصحيح فاتورة من محرّر البيع: مبيعات FULL، أو محطة استقبال workorders:FULL، مع
  * products:READ لأن المحرّر الأصلي يحمّل وحدات الكتالوج وأسعاره لإعادة بناء السطور.
@@ -1203,6 +1274,40 @@ export const supplierPaymentsSharedSourcesProcedure = branchScopedProcedure.use(
     return next({ ctx: { ...ctx, user: ctx.user } });
   }),
 );
+
+export function supplierInvoiceApprovalAllowed(user: {
+  role: string;
+  permissionsOverride?: unknown;
+}): boolean {
+  if (user.role === "admin") return true;
+  const override = user.permissionsOverride as Record<string, AccessLevel> | null | undefined;
+  if (override?.purchases === "NONE") return false;
+  return (
+    moduleAccessAllowed(user.role, override, "purchases", "FULL", ["manager", "purchasing"]) ||
+    (hasModuleAccess(user.role, override, "purchases", "READ") &&
+      moduleAccessAllowed(user.role, override, "treasury", "FULL", ["accountant"]))
+  );
+}
+
+export const supplierInvoiceApprovalProcedure = auditedProcedure
+  .use(
+    t.middleware(async ({ ctx, next, path }) => {
+      if (!ctx.user) throw new TRPCError({ code: "UNAUTHORIZED", message: UNAUTHED_ERR_MSG });
+      if (!canonicalOperationAllowed(ctx.user, path) && !supplierInvoiceApprovalAllowed(ctx.user)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر الوصول لمطابقة واعتماد فواتير الموردين",
+            why: FORBIDDEN_MSG,
+            doThis: "يتطلب الإجراء صلاحية المشتريات أو صلاحية المحاسب والخزينة",
+          }),
+        });
+      }
+      assertSessionSecurityReady(ctx.user, path);
+      return next({ ctx: { ...ctx, user: ctx.user } });
+    }),
+  )
+  .use(requireOwnBranch);
 // inventory (يشمل production/stocktake — كلاهما يُحرّك المخزون)
 export const inventoryReadProcedure = branchScopedProcedure.use(requireModule("inventory", "READ"));
 export const inventoryWarehouseProcedure = moduleProcedure(["warehouse", "manager"], "inventory", "FULL");
@@ -1300,7 +1405,7 @@ export function customerReadAllowed(user: {
   // يمرّ أي مستخدم يملك صلاحية صريحة بقراءة العملاء أو ينتمي لأي من بوابات ومحطات نقاط البيع
   // (التجزئة، خدمات الطباعة، استقبال أوامر الشغل) أو إدارة علاقات العملاء (CRM).
   if (levelSatisfies(override?.["customers"], "READ")) return true;
-  if (moduleAccessAllowed(user.role, override, "crm", "READ", ["cashier", "manager", "sales_rep", "accountant"])) return true;
+  if (moduleAccessAllowed(user.role, override, "crm", "READ", ["cashier", "manager", "sales_rep", "accountant", "auditor"])) return true;
   if (moduleAccessAllowed(user.role, override, "sales", "READ", ["cashier", "manager", "sales_rep"])) return true;
   if (moduleAccessAllowed(user.role, override, "pos", "READ", ["cashier", "manager", "print_operator"])) return true;
   if (moduleAccessAllowed(user.role, override, "workorders", "READ", ["cashier", "manager", "print_operator"])) return true;
@@ -1338,7 +1443,7 @@ export const customersReadProcedure = protectedProcedure.use(
 // (واتساب/انستغرام/تيك توك/اتصال) دون رفض FORBIDDEN — كان مفقوداً هنا رغم وجوده في CHANNEL_READ_ROLES
 // وبوّابة محطة الاستقبال، فيرى الموظّف القناة ولا يقدر يحفظ عميلها.
 export const customersCashierProcedure = moduleProcedure(["cashier", "manager", "sales_rep", "print_operator"], "crm", "FULL");
-export const customersManagerProcedure = moduleProcedure(["manager"], "crm", "FULL");
+export const customersManagerProcedure = moduleProcedure(["manager", "sales_rep"], "crm", "FULL");
 
 // (١٢/٨، اصلاح عاجل بطلب المالك): بوّابةُ إنشاء العميل من محطة الاستقبال — تقبل مَن يملك
 // crm=FULL (البوّابة القياسية) أو workorders=FULL (بوّابة محطة الاستقبال). السبب: كاشير
@@ -1410,6 +1515,40 @@ export const deliveryManagerProcedure = moduleProcedure(["manager"], "store", "F
 /** عمليات توصيل شديدة الحساسية: بوابة store:FULL ثم admin و2FA مركزياً. */
 export const deliveryAdminProcedure = deliveryManagerProcedure.use(requireAdmin);
 export const deliveryCashierProcedure = moduleProcedure(["cashier", "manager"], "store", "FULL");
+
+export function deliverySettlementAllowed(user: {
+  role: string;
+  permissionsOverride?: unknown;
+}): boolean {
+  if (user.role === "admin") return true;
+  const override = user.permissionsOverride as Record<string, AccessLevel> | null | undefined;
+  if (override?.store === "NONE") return false;
+  return (
+    moduleAccessAllowed(user.role, override, "store", "FULL", ["cashier", "manager"]) ||
+    (hasModuleAccess(user.role, override, "store", "READ") &&
+      moduleAccessAllowed(user.role, override, "treasury", "FULL", ["accountant"]))
+  );
+}
+
+export const deliverySettlementProcedure = auditedProcedure
+  .use(
+    t.middleware(async ({ ctx, next, path }) => {
+      if (!ctx.user) throw new TRPCError({ code: "UNAUTHORIZED", message: UNAUTHED_ERR_MSG });
+      if (!canonicalOperationAllowed(ctx.user, path) && !deliverySettlementAllowed(ctx.user)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر تنفيذ تسوية جهة التوصيل",
+            why: FORBIDDEN_MSG,
+            doThis: "يتطلب الإجراء صلاحية التوصيل الكاملة للكاشير/المدير أو صلاحية الخزينة للمحاسب",
+          }),
+        });
+      }
+      assertSessionSecurityReady(ctx.user, path);
+      return next({ ctx: { ...ctx, user: ctx.user } });
+    }),
+  )
+  .use(requireOwnBranch);
 // suppliers — القراءة بالخريطة وحدها (كالعملاء): قوالب warehouse/purchasing/auditor/user تعِد
 // بها وكان managerProcedure يصدّها. الكتابة: warehouse/purchasing قالباهما FULL.
 export const suppliersReadProcedure = protectedProcedure.use(requireModule("suppliers", "READ"));
@@ -1450,6 +1589,7 @@ export const productStudioAdminProcedure = protectedProcedure
 export const expensesReadProcedure = branchScopedProcedure.use(requireModule("expenses", "READ"));
 export const expensesCashierProcedure = moduleProcedure(["cashier", "manager", "accountant"], "expenses", "FULL");
 export const expensesManagerProcedure = moduleProcedure(["manager"], "expenses", "FULL");
+export const expensesAccountantProcedure = moduleProcedure(["manager", "accountant"], "expenses", "FULL");
 /**
  * فئات المصروفات — بياناتٌ مرجعية عامّة (الجدول بلا `branchId`)، فلا معنى لاشتراط فرعٍ مُسنَد
  * ولا لعزلٍ فرعيّ. القراءة بخريطة الوحدة وحدها كي يراها **كل من يُنشئ مصروفاً** (الكاشير منهم،

@@ -2905,7 +2905,7 @@ export const workOrderRouter = router({
    * المواصفة هو من يصحّحها** (اليوم `update` مديريّ حصراً، فالتصحيح يمرّ بالمدير بلا سبب).
    * والعقد تصريحيّ: القائمة الكاملة تُرسَل ويُشتقّ الفرق.
    */
-  setDesign: workordersCashierProcedure
+  setDesign: workordersExecProcedure
     .input(
       z.object({
         workOrderId: z.number().int().positive(),

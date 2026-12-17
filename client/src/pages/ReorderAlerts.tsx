@@ -104,7 +104,7 @@ export default function ReorderAlerts() {
   const setBranchOverride = trpc.inventory.setBranchThresholds.useMutation({
     onSuccess: async () => {
       setEditing(null);
-      notify.ok("حُدِّثت عتبات الفرع (override)");
+      notify.ok("حُدِّثت حدود الفرع المخصّصة");
       await utils.inventory.reorderAlerts.invalidate();
       await utils.inventory.listBranchThresholds.invalidate();
     },

@@ -264,6 +264,20 @@ const PROCEDURES = {
     roles: ["cashier", "manager", "print_operator"],
     branch: "required",
   },
+  returnsReadProcedure: {
+    authority: "module-gate",
+    module: "sales|workorders|pos",
+    level: "READ|FULL|FULL",
+    roles: ["cashier", "manager", "accountant", "auditor", "print_operator"],
+    branch: "required",
+  },
+  quotationsWriteProcedure: {
+    authority: "module-gate",
+    module: "sales|crm",
+    level: "FULL|FULL",
+    roles: ["manager", "sales_rep"],
+    branch: "required",
+  },
   salesManagerProcedure: {
     authority: "module-gate",
     module: "sales",
@@ -298,6 +312,13 @@ const PROCEDURES = {
     level: "READ|FULL",
     roles: ["manager", "purchasing", "accountant"],
     branch: "scoped",
+  },
+  supplierInvoiceApprovalProcedure: {
+    authority: "module-gate",
+    module: "purchases|treasury",
+    level: "FULL|FULL",
+    roles: ["manager", "purchasing", "accountant"],
+    branch: "required",
   },
   purchasesWarehouseProcedure: {
     authority: "module-gate",
@@ -386,7 +407,7 @@ const PROCEDURES = {
     authority: "module-gate",
     module: "crm",
     level: "FULL",
-    roles: ["manager"],
+    roles: ["manager", "sales_rep"],
     branch: "required",
   },
   crmReadProcedure: {
@@ -488,6 +509,13 @@ const PROCEDURES = {
     roles: ["cashier", "manager"],
     branch: "required",
   },
+  deliverySettlementProcedure: {
+    authority: "module-gate",
+    module: "store",
+    level: "FULL",
+    roles: ["cashier", "manager", "accountant"],
+    branch: "required",
+  },
   suppliersReadProcedure: {
     authority: "module-map",
     module: "suppliers",
@@ -587,6 +615,13 @@ const PROCEDURES = {
     module: "expenses",
     level: "FULL",
     roles: ["manager"],
+    branch: "required",
+  },
+  expensesAccountantProcedure: {
+    authority: "module-gate",
+    module: "expenses",
+    level: "FULL",
+    roles: ["manager", "accountant"],
     branch: "required",
   },
   workordersReadProcedure: {

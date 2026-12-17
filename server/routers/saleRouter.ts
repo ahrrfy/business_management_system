@@ -1271,7 +1271,7 @@ export const saleRouter = router({
     }),
 
   /** التحقق من اعتماد المدير (مسح باركود شارة أو PIN أو بريد وكلمة مرور) */
-  verifyManager: salesCashierProcedure
+  verifyManager: returnsProcedure
     .input(
       z.object({
         approval: managerApprovalSchema,

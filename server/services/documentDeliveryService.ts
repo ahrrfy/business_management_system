@@ -12,6 +12,7 @@ import {
   products,
   quotationItems,
   quotations,
+  shifts,
   waOutbox,
   waTemplates,
   workOrders,
@@ -43,6 +44,8 @@ export interface OfficialDocumentSnapshot {
   kind: OfficialDocumentKind;
   branchId: number;
   ownerId: number | null;
+  shiftType?: string | null;
+  sourceType?: string | null;
   workOrderOwnerId?: number | null;
   workOrderOwnerIds?: number[];
   customerId: number | null;
@@ -55,6 +58,7 @@ export interface OfficialDocumentSnapshot {
 export interface DocumentAccessScope {
   scopedBranchId: number | null;
   scopedOwnerId: number | null;
+  invoiceScope?: "sales" | "reception" | "print" | null;
 }
 
 function notFound(): never {
@@ -66,6 +70,20 @@ export function assertOfficialDocumentAccess(
   scope: DocumentAccessScope,
 ): void {
   if (scope.scopedBranchId != null && document.branchId !== scope.scopedBranchId) notFound();
+  if (document.kind === "INVOICE") {
+    if (scope.invoiceScope === "print" && document.shiftType !== "PRINT_SERVICES") {
+      notFound();
+    }
+    if (
+      scope.invoiceScope === "reception" &&
+      document.shiftType !== "RECEPTION" &&
+      document.sourceType !== "WORKORDER" &&
+      document.sourceType !== "ORDER" &&
+      !(document.workOrderOwnerIds && document.workOrderOwnerIds.length > 0)
+    ) {
+      notFound();
+    }
+  }
   if (
     document.kind === "INVOICE"
     && scope.scopedOwnerId != null
@@ -111,11 +129,14 @@ export async function loadOfficialDocumentSnapshot(
           returnedTotal: invoices.returnedTotal,
           paymentMode: invoices.paymentMode,
           notes: invoices.notes,
+          sourceType: invoices.sourceType,
           sourceId: invoices.sourceId,
           correctionOfInvoiceId: invoices.correctionOfInvoiceId,
+          shiftType: shifts.shiftType,
         })
         .from(invoices)
         .leftJoin(customers, eq(invoices.customerId, customers.id))
+        .leftJoin(shifts, eq(invoices.shiftId, shifts.id))
         .where(eq(invoices.id, documentId))
         .limit(1)
     )[0];

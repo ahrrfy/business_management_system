@@ -15,7 +15,7 @@ import {
 } from "../../drizzle/schema";
 import { getDb } from "../db";
 import { paginateKeyset, countIfOffset } from "../lib/paginateKeyset";
-import { protectedProcedure, router } from "../trpc";
+import { canSeeCostForUser, protectedProcedure, router } from "../trpc";
 import { canonicalOperationAllowed } from "../operationAuthorization";
 import { hasOperationPolicy, type OperationUser } from "@shared/operationPermissions";
 import { canCrossBranches } from "../lib/branchAuthority";
@@ -45,6 +45,33 @@ function auditBranch(user: OperationUser & { branchId?: number | null }): number
     doThis: "اطلب من مسؤول المستخدمين إسناد فرع للحساب ثم افتح السجل",
   }) });
   return Number(user.branchId);
+}
+
+const AUDIT_COST_KEY_RE =
+  /^(cost|costPrice|costBase|unitCost|totalCost|purchaseCost|profit|netProfit|grossProfit|profitMargin|margin|marginPercent|providerShare|wavgCost)$/i;
+
+function redactAuditPayloadForNonCostViewer(value: unknown): unknown {
+  if (value == null) return value;
+  if (typeof value === "string") {
+    try {
+      const parsed = JSON.parse(value);
+      return JSON.stringify(redactAuditPayloadForNonCostViewer(parsed));
+    } catch {
+      return value;
+    }
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => redactAuditPayloadForNonCostViewer(item));
+  }
+  if (typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (AUDIT_COST_KEY_RE.test(k)) continue;
+      out[k] = redactAuditPayloadForNonCostViewer(v);
+    }
+    return out;
+  }
+  return value;
 }
 
 const escLike = (s: string) => s.replace(/[!%_]/g, "!$&");
@@ -403,6 +430,7 @@ export const auditRouter = router({
             branchId,
           );
 
+          const showCost = canSeeCostForUser(ctx.user);
           const byId = new Map(
             fetched.map((r) => {
               const numId = Number(r.id);
@@ -417,6 +445,8 @@ export const auditRouter = router({
                 numId,
                 {
                   ...r,
+                  oldValue: showCost ? r.oldValue : (redactAuditPayloadForNonCostViewer(r.oldValue) as typeof r.oldValue),
+                  newValue: showCost ? r.newValue : (redactAuditPayloadForNonCostViewer(r.newValue) as typeof r.newValue),
                   resolvedRefs,
                   resolvedTarget,
                 },

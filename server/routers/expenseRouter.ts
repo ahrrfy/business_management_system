@@ -17,6 +17,7 @@ import {
 import { logAudit } from "../services/auditService";
 import { nonNegMoneyString, ymdDate } from "../lib/schemas";
 import {
+  expensesAccountantProcedure,
   expensesCashierProcedure,
   expensesGlobalProcedure,
   expensesGlobalReadProcedure,
@@ -448,8 +449,8 @@ export const expenseRouter = router({
       ),
     ),
 
-  /** أمين/مدير الخزينة ينفذ الدفع المباشر، أو طريقة الدفع غير النقدية. */
-  executeManaged: expensesManagerProcedure
+  /** أمين/مدير الخزينة أو المحاسب ينفذ الدفع المباشر، أو طريقة الدفع غير النقدية. */
+  executeManaged: expensesAccountantProcedure
     .input(
       z.object({
         expenseId: z.number().int().positive(),

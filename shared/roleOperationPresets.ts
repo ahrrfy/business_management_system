@@ -1,14 +1,15 @@
 import {
   CASHIER_BRANCH_LIFECYCLE_SCOPE_PATHS,
   OPERATION_PERMISSIONS,
+  WORK_ORDER_STATION_BRANCH_SCOPE_PATHS,
   getOperationPermission,
   legacyOperationPolicy,
   type OperationPolicy,
 } from "./operationPermissions";
 import {
+  SYSTEM_PRESET_ROLES,
   levelSatisfies,
   ROLE_TEMPLATES,
-  SECTION_CASHIER_ROLES,
   type AccessLevel,
   type PermissionMap,
   type RoleKey,
@@ -23,7 +24,9 @@ export const ROLE_DAILY_OPERATION_PATHS: Readonly<Record<string, readonly string
     "returns.getInvoice", "returns.inspectInvoiceForReturn", "returns.lookupItemForReturn",
     "returns.universalScan", "returns.forensicTrace",
     "returns.request", "returns.requests", "refundRails.preflight",
-    "invoicePrinting.requestPrint", "invoicePrinting.requestReprint", "shifts.close",
+    "invoicePrinting.requestPrint", "invoicePrinting.requestReprint",
+    "printPricing.settings", "printPricing.estimate",
+    "shifts.close",
   ],
   retail_cashier: [
     "expenses.openDrawers", "expenses.create", "expenses.executeFromOwnDrawer", "expenses.list",
@@ -33,7 +36,9 @@ export const ROLE_DAILY_OPERATION_PATHS: Readonly<Record<string, readonly string
     "returns.getInvoice", "returns.inspectInvoiceForReturn", "returns.lookupItemForReturn",
     "returns.universalScan", "returns.forensicTrace",
     "returns.request", "returns.requests", "refundRails.preflight",
-    "invoicePrinting.requestPrint", "invoicePrinting.requestReprint", "shifts.close",
+    "invoicePrinting.requestPrint", "invoicePrinting.requestReprint",
+    "printPricing.settings", "printPricing.estimate",
+    "shifts.close",
   ],
   print_cashier: [
     "expenses.openDrawers", "expenses.create", "expenses.executeFromOwnDrawer", "expenses.list",
@@ -44,7 +49,9 @@ export const ROLE_DAILY_OPERATION_PATHS: Readonly<Record<string, readonly string
     "returns.inspectInvoiceForReturn", "returns.lookupItemForReturn",
     "returns.universalScan", "returns.forensicTrace",
     "returns.request", "returns.requests", "refundRails.preflight",
-    "invoicePrinting.requestPrint", "invoicePrinting.requestReprint", "shifts.close",
+    "invoicePrinting.requestPrint", "invoicePrinting.requestReprint",
+    "printPricing.settings", "printPricing.estimate",
+    "shifts.close",
   ],
   reception_clerk: [
     "expenses.openDrawers", "expenses.create", "expenses.executeFromOwnDrawer", "expenses.list",
@@ -82,36 +89,60 @@ export const ROLE_DAILY_OPERATION_PATHS: Readonly<Record<string, readonly string
     "returns.universalScan", "returns.forensicTrace",
     "returns.request", "returns.requests", "refundRails.preflight",
     "invoicePrinting.requestPrint",
-    "invoicePrinting.requestReprint", "shifts.report", "shifts.handoverRecipients", "shifts.close",
+    "invoicePrinting.requestReprint",
+    "printPricing.settings", "printPricing.estimate",
+    "shifts.report", "shifts.handoverRecipients", "shifts.close",
   ],
   sales_rep: [
-    "customers.list", "customers.create", "production.recipes.customizableLineOptions", "quotations.list", "quotations.create",
+    "customers.list", "customers.create", "customers.update",
+    "customerNotes.dueToday", "customerNotes.dueTodayPage",
+    "production.recipes.customizableLineOptions", "quotations.list", "quotations.create",
     "quotations.update", "quotations.convert", "quotations.setStatus",
+    "storeAdmin.quoteRequests.prepareOfficialQuotation",
   ],
   purchasing: [
+    "catalog.forPurchase",
     "purchases.list", "purchases.createOrder", "purchases.updateOrder", "purchases.confirmOrder", "purchases.revisePaymentSource",
+    "supplierPayments.cashSources",
     "purchaseReturnGovernance.requestReturn", "purchaseReturns.list",
   ],
   warehouse: [
+    "catalog.forPurchase",
+    "gifts.createOutbound",
     "inventory.movements", "inventory.transferBatch", "inventory.transferReceive", "stocktakes.create",
+    "stocktakes.addWorker", "stocktakes.removeWorker",
     "stocktakes.countSheets", "stocktakes.firstSign",
   ],
   print_operator: [
     "production.recipes.customizableLineOptions", "workOrders.searchMaterials", "workOrders.lookupMaterialByBarcode",
     "workOrders.list", "workOrders.counts", "workOrders.get", "workOrders.getByNumber",
-    "workOrders.claim", "workOrders.release", "workOrders.start", "workOrders.setMaterials",
+    "workOrders.claim", "workOrders.release", "workOrders.start", "workOrders.setDesign", "workOrders.setMaterials",
     "workOrders.setKanbanState", "workOrders.markReady", "workOrders.timeline",
     "workOrders.eventTimeline", "workOrders.controlPreflight", "workOrders.requestControl",
     "workOrders.withdrawControl", "workOrders.cancel", "workOrders.refundPreflight", "workOrders.cancellationRefundStatus",
+    "printPricing.settings", "printPricing.estimate",
     "refundRails.preflight",
   ],
   courier: [
-    "delivery.consignments", "delivery.staffHandover", "delivery.staffConfirm",
-    "delivery.staffMarkFailed", "delivery.declareReturn",
+    "courier.myDeliveries", "courier.acknowledgeConsignmentClaim",
+    "courier.parcelTransition", "courier.confirmDelivery",
+    "courier.confirmConsignmentDelivery", "courier.failDelivery",
   ],
   accountant: [
-    "vouchers.list", "vouchers.create", "expenses.list", "expenses.openDrawers", "expenses.create",
+    "vouchers.list", "vouchers.create", "expenses.list", "expenses.openDrawers", "expenses.create", "expenses.executeManaged",
+    "delivery.settlementPreview", "delivery.recordRemittance", "delivery.recordCompanyStatement",
+    "delivery.payPartyFees", "delivery.settle", "delivery.settleDaily",
+    "supplierInvoiceApproval.pendingApprovals", "supplierInvoiceApproval.runThreeWayMatch", "supplierInvoiceApproval.decideApproval",
     "reports.monthCloseReadiness", "reports.monthlyClosePack",
+  ],
+  hr_specialist: [
+    "employees.list", "employees.get", "employees.create", "employees.update",
+    "attendance.list", "attendance.record",
+    "leaves.list", "leaves.create", "leaves.decide",
+    "recruitment.list", "recruitment.create", "recruitment.vacancyList", "recruitment.vacancyCreate",
+    "promotions.listPromotions", "promotions.listTerminations",
+    "payroll.preflightReadiness", "payroll.biometricReadiness", "payroll.commissionReadiness",
+    "payroll.advancesList", "payroll.advanceBalance",
   ],
   manager: [
     "salesControl.list", "salesControl.approve", "workOrders.assign", "stocktakes.approve",
@@ -163,7 +194,7 @@ export function buildDefaultRoleOperationPolicy(
   const recordScopes = { ...(policy.recordScopes ?? {}) };
   const profileModule = DAILY_PROFILE_MODULE[roleKey];
   const profileDefaults =
-    SECTION_CASHIER_ROLES.find((role) => role.key === roleKey)?.permissions ??
+    SYSTEM_PRESET_ROLES.find((role) => role.key === roleKey)?.permissions ??
     ROLE_TEMPLATES[baseRole];
   for (const path of dailyOperationPaths(roleKey, baseRole)) {
     const operation = getOperationPermission(path);
@@ -195,6 +226,18 @@ export function buildDefaultRoleOperationPolicy(
     }
   }
   if (CASHIER_PROFILE_KEYS.has(roleKey)) {
+    const stationCompanions: ReadonlyArray<readonly [string, readonly string[]]> = [
+      ["employees.posSalesReps", ["sales.create", "printPos.createSale", "workOrders.receptionCheckout", "reception.draftCommit"]],
+      ["catalog.activePromotions", ["sales.create", "printPos.createSale", "workOrders.receptionCheckout"]],
+      ["offline.lookupPreflightSaleOutcome", ["sales.create", "printPos.createSale", "workOrders.receptionCheckout", "reception.draftCommit", "returns.create"]],
+      ["offline.dismissOutboxItem", ["sales.create", "printPos.createSale", "workOrders.receptionCheckout", "reception.draftCommit", "returns.create"]],
+    ];
+    for (const [companionPath, nativePaths] of stationCompanions) {
+      const companion = getOperationPermission(companionPath);
+      if (companion?.delegable && nativePaths.some((native) => grants[`operation.${native}`] === true)) {
+        grants[companion.key] = true;
+      }
+    }
     for (const operation of OPERATION_PERMISSIONS) {
       if (!operation.delegable) continue;
       if (
@@ -213,13 +256,25 @@ export function buildDefaultRoleOperationPolicy(
       ) grants[operation.key] = false;
     }
   }
+  if (roleKey === "print_operator") {
+    for (const operation of OPERATION_PERMISSIONS) {
+      if (
+        operation.delegable &&
+        operation.supportsRecordScope === true &&
+        WORK_ORDER_STATION_BRANCH_SCOPE_PATHS.has(operation.path)
+      ) {
+        recordScopes[operation.key] = "BRANCH";
+      }
+    }
+  }
   return {
     ...policy,
     grants,
     recordScopes,
-    dataVisibility: CASHIER_PROFILE_KEYS.has(roleKey)
-      ? { purchaseCost: false, profitMargin: false }
-      : policy.dataVisibility,
+    dataVisibility:
+      CASHIER_PROFILE_KEYS.has(roleKey) || roleKey === "hr_specialist"
+        ? { purchaseCost: false, profitMargin: false }
+        : policy.dataVisibility,
   };
 }
 

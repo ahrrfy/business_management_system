@@ -12,7 +12,7 @@ import {
 } from "../services/quotationService";
 import { utcDayStart, utcNextDayStart } from "../services/businessDay";
 import { logAudit } from "../services/auditService";
-import { canSeeCostForUser, router, salesManagerProcedure, salesReadProcedure,
+import { canSeeCostForUser, quotationsWriteProcedure, router, salesReadProcedure,
 } from "../trpc";
 import { nonNegMoneyString, percentString, positiveMoneyString, positiveQtyString,
 } from "../lib/schemas";
@@ -140,7 +140,7 @@ export const quotationRouter = router({
 
   // §٧ RBAC: عرض السعر التزام تسعيري يربط الشركة بمبلغ مستقبلاً ⇒ مدير فأعلى (كان protected
   // وسمح للكاشير بإصدار عروض، مغيّراً المسؤولية التسعيرية بلا حسيب).
-  create: salesManagerProcedure
+  create: quotationsWriteProcedure
     .input(
       z.object({
         branchId: z.number().int().positive(),
@@ -191,7 +191,7 @@ export const quotationRouter = router({
       return res;
     }),
 
-  update: salesManagerProcedure
+  update: quotationsWriteProcedure
     .input(
       z.object({
         quotationId: z.number().int().positive(),
@@ -242,7 +242,7 @@ export const quotationRouter = router({
 
   // Q1 (تدقيق ١٤/٦/٢٦): عزل فرع صارم — admin فقط يعدّل حالة عرض فرع آخر (manager محصور بفرعه).
   // عرض السعر التزام سعري؛ التعديل في فرع آخر = تجاوز سلطة تسعيرية.
-  setStatus: salesManagerProcedure
+  setStatus: quotationsWriteProcedure
     .input(z.object({ quotationId: z.number().int().positive(), status: z.enum(["DRAFT", "SENT", "ACCEPTED", "REJECTED", "EXPIRED"]),
       }),
     )
@@ -262,7 +262,7 @@ export const quotationRouter = router({
     }),
 
   // Q1 (تدقيق ١٤/٦/٢٦): التحويل = إنشاء فاتورة تُلزم الشركة. admin فقط يعبُر الفروع.
-  convert: salesManagerProcedure
+  convert: quotationsWriteProcedure
     .input(
       z.object({
         quotationId: z.number().int().positive(),

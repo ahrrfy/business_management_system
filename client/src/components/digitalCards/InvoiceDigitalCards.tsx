@@ -19,7 +19,7 @@ import { Input } from "@/components/ui/input";
 import { D, fmtAr } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { trpc } from "@/lib/trpc";
-import { moduleAccessAllowed, type PermissionMap, type RoleKey } from "@shared/permissions";
+import { canUseDigitalCardsSellingStation, moduleAccessAllowed, type PermissionMap, type RoleKey } from "@shared/permissions";
 import { digitalSaleReferenceLabel } from "@shared/digitalSale";
 import { RotateCcw } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -44,23 +44,77 @@ export function InvoiceDigitalCards({ invoiceId }: { invoiceId: number }) {
   const role = (me.data?.role ?? "") as RoleKey;
   const override = (me.data?.permissionsOverride ?? null) as PermissionMap | null;
 
-  // مرآة `digitalCardsAdminReadProcedure` بالضبط (manager/accountant/auditor + منح صريح).
-  const canRead = digitalAccess.can("digitalCards.sales.saleDetails", !!me.data?.role &&
-    moduleAccessAllowed(role, override, "digital_cards", "READ", ["manager", "accountant", "auditor"]));
+  // مرآة `digitalCardsAdminReadProcedure` (manager/accountant/auditor + منح صريح)، مع بديل آمن للكاشير (`printDetails`) بلا تكلفة.
+  const canReadAdmin =
+    digitalAccess.can(
+      "digitalCards.sales.saleDetails",
+      !!me.data?.role &&
+        moduleAccessAllowed(role, override, "digital_cards", "READ", ["manager", "accountant", "auditor"]),
+    ) && digitalAccess.costVisible();
+  const canReadPos = digitalAccess.can(
+    "digitalCards.sales.printDetails",
+    !!me.data?.role && canUseDigitalCardsSellingStation(role, override),
+  );
+  const canRead = canReadAdmin || canReadPos;
   // مرآة `digitalCardsManagerProcedure` (moduleProcedure(["manager"],…,"FULL")) — العكس قرارٌ مديريّ.
   const legacyReverse = !!me.data?.role && moduleAccessAllowed(role, override, "digital_cards", "FULL", ["manager"]);
   const canReverse = digitalAccess.can("digitalCards.reversal.reversible", legacyReverse) &&
     ["approve", "requestLossRefund", "lossRefund", "rejectLossRefund"].some((action) => digitalAccess.can(`digitalCards.reversal.${action}`, legacyReverse));
-  const showCost = digitalAccess.costVisible();
+  const showCost = canReadAdmin && digitalAccess.costVisible();
 
-  const details = digitalAccess.query("digitalCards.sales.saleDetails", trpc.digitalCards.sales.saleDetails.useQuery(
+  const adminDetails = digitalAccess.query("digitalCards.sales.saleDetails", trpc.digitalCards.sales.saleDetails.useQuery(
     { invoiceId },
-    { enabled: digitalAccess.can("digitalCards.sales.saleDetails") && (Number.isFinite(invoiceId) && canRead), retry: false },
+    { enabled: canReadAdmin && Number.isFinite(invoiceId), retry: false },
   ));
+  const posDetails = digitalAccess.query("digitalCards.sales.printDetails", trpc.digitalCards.sales.printDetails.useQuery(
+    { invoiceId },
+    { enabled: !canReadAdmin && canReadPos && Number.isFinite(invoiceId), retry: false },
+  ));
+  const details = canReadAdmin ? adminDetails : posDetails;
 
   const [reversing, setReversing] = useState(false);
 
-  const rows = details.data ?? [];
+  const rows: Array<{
+    id: number;
+    offeringName: string;
+    offeringType: "TELECOM_CARD" | "GLOBAL_CARD" | "EDUCATIONAL_SUBSCRIPTION" | "OTHER";
+    settlementMode: string;
+    sellPrice: string;
+    providerShare: string | null;
+    profit: string | null;
+    providerReference: string | null;
+    referenceLabel?: string;
+    fulfillmentStatus: string;
+    studentName: string | null;
+    studentPhone: string | null;
+  }> = canReadAdmin
+    ? (adminDetails.data ?? []).map((item) => ({
+        id: item.id,
+        offeringName: item.offeringName,
+        offeringType: item.offeringType,
+        settlementMode: item.settlementMode,
+        sellPrice: item.sellPrice,
+        providerShare: item.providerShare ?? null,
+        profit: item.profit ?? null,
+        providerReference: item.providerReference ?? null,
+        fulfillmentStatus: item.fulfillmentStatus,
+        studentName: item.studentName ?? null,
+        studentPhone: item.studentPhone ?? null,
+      }))
+    : (posDetails.data ?? []).map((item, idx) => ({
+        id: Number(item.invoiceItemId || idx + 1),
+        offeringName: item.lineName,
+        offeringType: (item.offeringType as "TELECOM_CARD" | "GLOBAL_CARD" | "EDUCATIONAL_SUBSCRIPTION" | "OTHER") ?? "OTHER",
+        settlementMode: "—",
+        sellPrice: item.faceValue ?? "0.00",
+        providerShare: null,
+        profit: null,
+        providerReference: item.providerReference ?? null,
+        referenceLabel: item.referenceLabel,
+        fulfillmentStatus: "ISSUED",
+        studentName: item.studentName ?? null,
+        studentPhone: item.studentPhone ?? null,
+      }));
   // فاتورة بلا كروت: لا تُعرض البطاقة أصلاً كي لا تتغيّر شاشة الفواتير العادية.
   if (!canRead || (!details.isLoading && rows.length === 0)) return null;
 
@@ -104,7 +158,7 @@ export function InvoiceDigitalCards({ invoiceId }: { invoiceId: number }) {
                     {showCost && <td className="p-2 tabular-nums text-muted-foreground">{fmtAr(r.providerShare)}</td>}
                     {showCost && <td className="p-2 tabular-nums">{fmtAr(r.profit)}</td>}
                     <td className="p-2">
-                      <span className="block text-xs text-muted-foreground">{digitalSaleReferenceLabel(r.offeringType)}</span>
+                      <span className="block text-xs text-muted-foreground">{r.referenceLabel ?? digitalSaleReferenceLabel(r.offeringType)}</span>
                       <strong className="font-mono text-sm" dir="ltr">{r.providerReference || "—"}</strong>
                     </td>
                     <td className="p-2">{r.studentName || "—"}</td>

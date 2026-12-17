@@ -16,7 +16,7 @@ import {
   updateSupplierInvoiceDraft,
   voidSupplierInvoiceDraft,
 } from "../services/purchase/supplierInvoices";
-import { canSeeCostForUser, purchasesManagerProcedure, purchasesReadProcedure, requireAtomicPermission, router } from "../trpc";
+import { canSeeCostForUser, purchasesManagerProcedure, purchasesReadProcedure, requireAtomicPermission, router, supplierInvoiceApprovalProcedure } from "../trpc";
 
 const actor = (ctx: { user: { id: number; branchId?: number | null; role?: string; isOwner?: boolean | null } }) => ({
   userId: ctx.user.id,
@@ -153,7 +153,7 @@ export const supplierInvoiceApprovalRouter = router({
       }),
     )
     .mutation(({ input, ctx }) => voidSupplierInvoiceDraft(input, actor(ctx))),
-  runThreeWayMatch: purchasesManagerProcedure
+  runThreeWayMatch: supplierInvoiceApprovalProcedure
     .use(requireAtomicPermission("purchasing.supplier_invoice_approval.audit"))
     .input(
       z.object({
@@ -187,7 +187,7 @@ export const supplierInvoiceApprovalRouter = router({
       }),
     )
     .mutation(({ input, ctx }) => requestSupplierInvoiceApproval(input, actor(ctx))),
-  decideApproval: purchasesManagerProcedure
+  decideApproval: supplierInvoiceApprovalProcedure
     .use(requireAtomicPermission("purchasing.supplier_invoice_approval.approve"))
     .input(
       z.object({
@@ -198,7 +198,7 @@ export const supplierInvoiceApprovalRouter = router({
       }),
     )
     .mutation(({ input, ctx }) => decideSupplierInvoiceApproval(input, actor(ctx))),
-  pendingApprovals: purchasesManagerProcedure
+  pendingApprovals: supplierInvoiceApprovalProcedure
     .use(requireAtomicPermission("purchasing.supplier_invoice_approval.view"))
     .input(z.object({ branchId: z.number().int().positive() }))
     .query(({ input, ctx }) => listPendingSupplierInvoiceApprovals(input.branchId, actor(ctx))),

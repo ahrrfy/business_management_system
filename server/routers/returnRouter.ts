@@ -67,6 +67,7 @@ import {
   canSeeCostForUser,
   returnInvoiceScopeForUser,
   returnsProcedure,
+  returnsReadProcedure,
   router,
   salesManagerProcedure,
   workordersCashierProcedure,
@@ -679,7 +680,7 @@ export const returnRouter = router({
       return res;
     }),
 
-  list: salesManagerProcedure
+  list: returnsReadProcedure
     .input(
       z
         .object({
@@ -699,10 +700,11 @@ export const returnRouter = router({
         id: ctx.user.id,
         role: ctx.user.role,
         branchId: ctx.user.branchId ?? null,
+        invoiceScope: returnInvoiceScopeForUser(ctx.user, "returns.list"),
       }),
     ),
 
-  performers: salesManagerProcedure
+  performers: returnsReadProcedure
     .input(
       z.object({ branchId: z.number().int().positive().optional() }).optional(),
     )
