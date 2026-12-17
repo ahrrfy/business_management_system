@@ -1644,15 +1644,17 @@ export const catalogRouter = router({
     )
     .query(async ({ input, ctx }) => {
       const preview = await previewSplitBaseUnit(input);
-      if (canSeeCostForUser(ctx.user)) return preview;
+      const { redactedWarnings, ...publicPreview } = preview;
+      if (canSeeCostForUser(ctx.user)) return publicPreview;
       return {
-        ...preview,
-        variants: preview.variants.map((v) => ({
+        ...publicPreview,
+        warnings: redactedWarnings,
+        variants: publicPreview.variants.map((v) => ({
           ...v,
           oldCostPrice: "0.00",
           newCostPrice: "0.00",
         })),
-        branchRows: preview.branchRows.map((r) => ({
+        branchRows: publicPreview.branchRows.map((r) => ({
           ...r,
           oldValuationIqd: "0.00",
           newValuationIqd: "0.00",

@@ -220,7 +220,7 @@ export async function searchDeliveryConsignments(
       title: r.consignmentNumber,
       subtitle: [r.recipientName || r.customerName || "طرد توصيل", r.recipientPhone].filter(Boolean).join(" · "),
       meta: `تحصيل: ${r.codAmount} د.ع${statusLabel ? ` · ${statusLabel}` : ""}`,
-      route: `/delivery?q=${encodeURIComponent(r.consignmentNumber)}`,
+      route: `/delivery?tab=followup&q=${encodeURIComponent(r.consignmentNumber)}`,
       rank: isExact ? 0 : kind === "PHONE" ? 1 : 2,
     };
   });

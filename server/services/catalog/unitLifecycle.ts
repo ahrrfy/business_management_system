@@ -13,6 +13,7 @@ import {
   productUnitBarcodes,
   productUnits,
   productVariants,
+  productionRecipes,
   products,
   purchaseOrderItems,
   purchaseOrders,
@@ -648,6 +649,7 @@ export interface SplitBaseUnitPreviewResult {
   totalNewValuationIqd: string;
   totalRoundingResidualIqd: string;
   warnings: string[];
+  redactedWarnings: string[];
 }
 
 /** 3-أ) معاينة حسابية كاملة لتفكيك وحدة الأساس إلى وحدتين (قطعة + عبوة) قبل التنفيذ. */
@@ -699,7 +701,7 @@ export async function previewSplitBaseUnit(input: {
   const variants = await db
     .select()
     .from(productVariants)
-    .where(eq(productVariants.productId, input.productId));
+    .where(and(eq(productVariants.productId, input.productId), eq(productVariants.isActive, true)));
   const variantIds = variants.map((v) => Number(v.id));
   const units = variantIds.length
     ? await db.select().from(productUnits).where(inArray(productUnits.variantId, variantIds))
@@ -716,6 +718,7 @@ export async function previewSplitBaseUnit(input: {
   const branchRows: SplitBaseUnitPreviewBranchRow[] = [];
   const variantPreviews: SplitBaseUnitPreviewResult["variants"] = [];
   const warnings: string[] = [];
+  const redactedWarnings: string[] = [];
 
   for (const v of variants) {
     const oldCost = money(v.costPrice ?? 0);
@@ -752,6 +755,11 @@ export async function previewSplitBaseUnit(input: {
       ]);
       for (const issue of issues) {
         if (!warnings.includes(issue.message)) warnings.push(issue.message);
+        const safeMsg =
+          issue.code === "cost_over_retail" || issue.code === "cost_over_retail_hard"
+            ? "سعر البيع المحدد أقل من سعر التكلفة المحسوب — راجع المدير لضبط التسعير"
+            : issue.message;
+        if (!redactedWarnings.includes(safeMsg)) redactedWarnings.push(safeMsg);
       }
     }
 
@@ -788,6 +796,7 @@ export async function previewSplitBaseUnit(input: {
     totalNewValuationIqd: totalNew.toFixed(2),
     totalRoundingResidualIqd: round2(totalNew.minus(totalOld)).toFixed(2),
     warnings,
+    redactedWarnings,
   };
 }
 
@@ -884,15 +893,15 @@ export async function splitBaseUnit(
     const variants = await tx
       .select()
       .from(productVariants)
-      .where(eq(productVariants.productId, input.productId));
+      .where(and(eq(productVariants.productId, input.productId), eq(productVariants.isActive, true)));
     const variantIds = variants.map((v) => Number(v.id)).sort((a, b) => a - b);
     if (!variantIds.length) {
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: appErrorMessage({
           what: "تعذّر تعديل وحدات الصنف",
-          why: "لا توجد أي متغيّرات مسجّلة تحت هذا الصنف",
-          doThis: "أضف متغيّراً أساسياً واحداً على الأقل من صفحة تعديل الصنف ثم أعد المحاولة",
+          why: "لا توجد أي متغيّرات نشطة قابلة للتفكيك تحت هذا الصنف",
+          doThis: "فعّل متغيّراً أساسياً واحداً على الأقل من صفحة تعديل الصنف ثم أعد المحاولة",
         }),
       });
     }
@@ -912,6 +921,26 @@ export async function splitBaseUnit(
     await assertNoActiveStocktakeForVariantsTx(tx, variantIds);
     await assertNoOpenDeactivationCommitmentsTx(tx, input.productId, variantIds);
     await assertNoOpenPurchaseOrdersForVariantsTx(tx, variantIds);
+    const [activeOutputRecipe] = await tx
+      .select({ id: productionRecipes.id, name: productionRecipes.name })
+      .from(productionRecipes)
+      .where(
+        and(
+          inArray(productionRecipes.outputVariantId, variantIds),
+          eq(productionRecipes.isActive, true),
+        ),
+      )
+      .limit(1);
+    if (activeOutputRecipe) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن تفكيك وحدة الأساس لصنف مرتبط كمنتج مخرج في وصفة إنتاج نشطة",
+          why: `الصنف مستخدم كمخرج إنتاج في الوصفة النشطة «${activeOutputRecipe.name || `#${activeOutputRecipe.id}`}»`,
+          doThis: "عطّل وصفة الإنتاج المرتبطة مؤقتاً ثم أعد تفعيلها وتحديث وحدة المخرج بعد إتمام التفكيك",
+        }),
+      });
+    }
 
     // منع التفكيك أثناء وجود تحويل مخزني بالطريق (IN_TRANSIT)
     for (const v of variants) {
