@@ -421,16 +421,27 @@ export function assertVariantSanityOrThrow(
   variantLabel: string,
   costPrice: string,
   units: UnitPricing[],
+  opts?: { redactCost?: boolean },
 ): void {
   const issues = checkVariantSanity(costPrice, units);
   const blocker = issues.find((i) => i.level === "blocker");
   if (blocker) {
+    const involvesCost =
+      blocker.field === "costPrice" || blocker.code.startsWith("cost_");
+    const safeMessage =
+      opts?.redactCost && involvesCost
+        ? "سعر البيع المدخل منخفض بشكل شاذ مقارنةً بالتكلفة المسجّلة لهذه الوحدة"
+        : blocker.message;
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: appErrorMessage({
-        what: `[${variantLabel}] ${blocker.message}`,
-        why: "حارس عقلانية الأسعار (priceSanity) يوقف تكلفةً تفوق سعر البيع بخمسة أضعاف أو معاملَ تحويلٍ غير صالح قبل أن يوقفا الكاشير",
-        doThis: "صحّح التكلفة أو سعر البيع أو معامل التحويل للوحدة المذكورة ثم احفظ",
+        what: `[${variantLabel}] ${safeMessage}`,
+        why: opts?.redactCost
+          ? "حارس عقلانية الأسعار يوقف سعر بيع منخفضاً بشكل شاذ أو معامل تحويل غير صالح قبل أن يوقفا الكاشير"
+          : "حارس عقلانية الأسعار (priceSanity) يوقف تكلفةً تفوق سعر البيع بخمسة أضعاف أو معاملَ تحويلٍ غير صالح قبل أن يوقفا الكاشير",
+        doThis: opts?.redactCost
+          ? "صحّح سعر البيع أو معامل التحويل للوحدة المذكورة ثم احفظ"
+          : "صحّح التكلفة أو سعر البيع أو معامل التحويل للوحدة المذكورة ثم احفظ",
       }),
     });
   }

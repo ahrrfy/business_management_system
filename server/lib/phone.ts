@@ -60,6 +60,25 @@ export function normalizeIraqPhoneE164(raw: string): string {
 }
 
 /**
+ * يوسّع رقم الهاتف المطبّع (+964…) ليشمل الصيغ التراثية المخزّنة سابقاً قبل توحيد إزالة الصفر الزائد
+ * (+96407… والـ 07… المحلية) حتى تكتشف فحوص التكرار السجلات القديمة وتمنع شطر ذمة الزبون أو المورّد.
+ */
+export function expandIraqPhoneLookupForms(phone: string): string[] {
+  const trimmed = phone.trim();
+  if (!trimmed) return [];
+  const canonical = normalizeIraqPhoneE164(trimmed);
+  const forms = new Set<string>([trimmed, canonical]);
+  if (/^\+964[1-9]\d{7,9}$/.test(canonical)) {
+    const nationalNoZero = canonical.slice(4);
+    forms.add(`+9640${nationalNoZero}`);
+    forms.add(`0${nationalNoZero}`);
+    forms.add(`964${nationalNoZero}`);
+    forms.add(`9640${nationalNoZero}`);
+  }
+  return Array.from(forms);
+}
+
+/**
  * لاحقة آخر ١٠ أرقام من هاتف بأي صيغة كتابة — غلاف رقيق حول `similarMatch.phoneMatchSuffix`
  * (لا تكرار منطق؛ هي مصدر الحقيقة الوحيد لمطابقة الهاتف بالتشابه). `null` لمدخل بلا أرقام كافية.
  */

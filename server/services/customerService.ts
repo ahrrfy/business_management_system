@@ -65,6 +65,7 @@ import { extractInsertId } from "../lib/insertId";
 import { isElevated } from "../lib/redact";
 import {
   canonicalIraqiMobile,
+  expandIraqPhoneLookupForms,
   normalizeIraqPhoneE164,
   phoneSuffix10,
 } from "../lib/phone";
@@ -219,11 +220,14 @@ async function assertUniqueCustomerPhones(
     new Set(phonesInput.filter((p): p is string => Boolean(p && p.trim()))),
   );
   if (!uniquePhones.length) return;
+  const lookupPhones = Array.from(
+    new Set(uniquePhones.flatMap((p) => expandIraqPhoneLookupForms(p))),
+  );
   const slotMatch = or(
-    inArray(customers.phone, uniquePhones),
-    inArray(customers.phone2, uniquePhones),
-    inArray(customers.phone3, uniquePhones),
-    inArray(customers.whatsapp, uniquePhones),
+    inArray(customers.phone, lookupPhones),
+    inArray(customers.phone2, lookupPhones),
+    inArray(customers.phone3, lookupPhones),
+    inArray(customers.whatsapp, lookupPhones),
   )!;
   const conds = [slotMatch];
   if (excludeId) conds.push(ne(customers.id, excludeId));
@@ -244,13 +248,15 @@ async function assertUniqueCustomerPhones(
   )[0];
   if (!existing) return;
   const matchedPhone =
-    uniquePhones.find(
-      (p) =>
-        p === existing.phone ||
-        p === existing.phone2 ||
-        p === existing.phone3 ||
-        p === existing.whatsapp,
-    ) ?? uniquePhones[0];
+    uniquePhones.find((p) => {
+      const forms = new Set(expandIraqPhoneLookupForms(p));
+      return (
+        (existing.phone != null && forms.has(existing.phone)) ||
+        (existing.phone2 != null && forms.has(existing.phone2)) ||
+        (existing.phone3 != null && forms.has(existing.phone3)) ||
+        (existing.whatsapp != null && forms.has(existing.whatsapp))
+      );
+    }) ?? uniquePhones[0];
   const inactiveSuffix =
     existing.isActive === false
       ? ` («${existing.name}» — سجل معطّل؛ أعد تفعيله بدل إنشاء ذمة مكرّرة)`

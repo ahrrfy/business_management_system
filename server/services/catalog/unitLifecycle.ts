@@ -17,6 +17,8 @@ import {
   products,
   purchaseOrderItems,
   purchaseOrders,
+  quotationItems,
+  quotations,
   receptionDraftLines,
   receptionDrafts,
   stocktakeItems,
@@ -355,6 +357,7 @@ export async function supersedeSubUnit(
     prices: UnitTierPriceInput[];
     unitBarcodes?: Record<string, string>;
     reason?: string | null;
+    canSeeCost?: boolean;
   },
   actor: Actor,
 ): Promise<{ updatedInPlace: number; superseded: number; deactivatedContractPrices: number }> {
@@ -503,7 +506,9 @@ export async function supersedeSubUnit(
         wholesale: priceOf(normalizedPrices, "WHOLESALE"),
         government: priceOf(normalizedPrices, "GOVERNMENT"),
       });
-      assertVariantSanityOrThrow(v.color || v.sku, v.costPrice, sanityUnits);
+      assertVariantSanityOrThrow(v.color || v.sku, v.costPrice, sanityUnits, {
+        redactCost: input.canSeeCost === false,
+      });
     }
 
     const reasonText =
@@ -575,6 +580,27 @@ export async function supersedeSubUnit(
               what: "لا يمكن استبدال معامل العبوة الفرعية لوجود مسوّدة استقبال مفتوحة عليها",
               why: `توجد مسوّدة استقبال مفتوحة (#${openDraft.id}) تستخدم هذه العبوة بمعاملها الحالي`,
               doThis: "أتمم مسوّدة الاستقبال المفتوحة أو احذفها أولاً ثم أعد تعديل معامل العبوة",
+            }),
+          });
+        }
+        const [openQuote] = await tx
+          .select({ quoteNumber: quotations.quoteNumber })
+          .from(quotationItems)
+          .innerJoin(quotations, eq(quotationItems.quotationId, quotations.id))
+          .where(
+            and(
+              eq(quotationItems.productUnitId, unitId),
+              inArray(quotations.status, ["DRAFT", "SENT", "ACCEPTED"]),
+            ),
+          )
+          .limit(1);
+        if (openQuote) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: appErrorMessage({
+              what: "لا يمكن استبدال معامل العبوة الفرعية لوجود عرض سعر مفتوح عليها",
+              why: `يوجد عرض سعر مفتوح (${openQuote.quoteNumber}) يعتمد على هذه العبوة بمعاملها الحالي`,
+              doThis: "حوّل عرض السعر إلى فاتورة أو أغلقه أولاً ثم أعد تعديل معامل العبوة",
             }),
           });
         }
@@ -840,6 +866,7 @@ export async function splitBaseUnit(
     baseBarcodes?: Record<string, string>;
     packBarcodes?: Record<string, string>;
     reason: string;
+    canSeeCost?: boolean;
   },
   actor: Actor,
 ): Promise<{
@@ -1037,24 +1064,29 @@ export async function splitBaseUnit(
 
       const priceOf = (rows: ReadonlyArray<{ priceTier: PriceTier; price: string }>, tier: PriceTier) =>
         rows.find((r) => r.priceTier === tier)?.price ?? null;
-      assertVariantSanityOrThrow(v.color || v.sku, newCost.toFixed(2), [
-        {
-          unitName: newBaseName,
-          conversionFactor: "1",
-          isBaseUnit: true,
-          retail: priceOf(normalizedBasePrices, "RETAIL"),
-          wholesale: priceOf(normalizedBasePrices, "WHOLESALE"),
-          government: priceOf(normalizedBasePrices, "GOVERNMENT"),
-        },
-        {
-          unitName: packName,
-          conversionFactor: String(factorNum),
-          isBaseUnit: false,
-          retail: priceOf(normalizedPackPrices, "RETAIL"),
-          wholesale: priceOf(normalizedPackPrices, "WHOLESALE"),
-          government: priceOf(normalizedPackPrices, "GOVERNMENT"),
-        },
-      ]);
+      assertVariantSanityOrThrow(
+        v.color || v.sku,
+        newCost.toFixed(2),
+        [
+          {
+            unitName: newBaseName,
+            conversionFactor: "1",
+            isBaseUnit: true,
+            retail: priceOf(normalizedBasePrices, "RETAIL"),
+            wholesale: priceOf(normalizedBasePrices, "WHOLESALE"),
+            government: priceOf(normalizedBasePrices, "GOVERNMENT"),
+          },
+          {
+            unitName: packName,
+            conversionFactor: String(factorNum),
+            isBaseUnit: false,
+            retail: priceOf(normalizedPackPrices, "RETAIL"),
+            wholesale: priceOf(normalizedPackPrices, "WHOLESALE"),
+            government: priceOf(normalizedPackPrices, "GOVERNMENT"),
+          },
+        ],
+        { redactCost: input.canSeeCost === false },
+      );
 
       // إدارة الباركودات (نقل باركود الكرتون القديم للعبوة اختيارياً ومنع التصادم)
       const moveOldBarcodeToPack = input.transferExistingBarcodeToPack === true;
@@ -1325,28 +1357,34 @@ export async function splitBaseUnit(
             );
         }
 
-        for (const s of nonZeroStocks) {
+        const rolloverStocks = branchStocks.filter(
+          (s) => Number(s.quantity ?? 0) !== 0 || s.openedAt != null,
+        );
+        for (const s of rolloverStocks) {
           const oldQty = Number(s.quantity ?? 0);
           const newQty = multiplyQuantities(oldQty, factorNum);
           await tx.insert(branchStock).values({
             branchId: Number(s.branchId),
             variantId: newVariantId,
             quantity: toDbQuantity(newQty) as unknown as number,
+            ...(s.openedAt != null ? { openedAt: s.openedAt } : {}),
           });
-          const absNewStr = toDbQuantity(Math.abs(newQty));
-          await tx.insert(inventoryMovements).values({
-            variantId: newVariantId,
-            branchId: Number(s.branchId),
-            movementType: "ADJUST",
-            quantity: Math.abs(newQty),
-            signedDelta: newQty,
-            referenceType: "UNIT_SPLIT",
-            referenceId: input.productId,
-            documentNumber: docRef,
-            notes: `تثبيت رصيد القطع بعد تفكيك «${baseUnit.unitName}» ×${factorNum} إلى «${newBaseName}» — ${reasonText} (فرق +${absNewStr})`,
-            createdBy: actor.userId,
-          });
-          adjustedBranchRows++;
+          if (newQty !== 0) {
+            const absNewStr = toDbQuantity(Math.abs(newQty));
+            await tx.insert(inventoryMovements).values({
+              variantId: newVariantId,
+              branchId: Number(s.branchId),
+              movementType: "ADJUST",
+              quantity: Math.abs(newQty),
+              signedDelta: newQty,
+              referenceType: "UNIT_SPLIT",
+              referenceId: input.productId,
+              documentNumber: docRef,
+              notes: `تثبيت رصيد القطع بعد تفكيك «${baseUnit.unitName}» ×${factorNum} إلى «${newBaseName}» — ${reasonText} (فرق +${absNewStr})`,
+              createdBy: actor.userId,
+            });
+            adjustedBranchRows++;
+          }
         }
       } else {
         for (const s of nonZeroStocks) {

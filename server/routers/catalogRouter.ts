@@ -1618,6 +1618,7 @@ export const catalogRouter = router({
         {
           ...input,
           unitBarcodes: normalizedBarcodes,
+          canSeeCost: canSeeCostForUser(ctx.user),
         },
         {
           userId: ctx.user.id,
@@ -1691,6 +1692,7 @@ export const catalogRouter = router({
           ...input,
           baseBarcodes: cleanMap(input.baseBarcodes),
           packBarcodes: cleanMap(input.packBarcodes),
+          canSeeCost: canSeeCostForUser(ctx.user),
         },
         {
           userId: ctx.user.id,
