@@ -110,10 +110,12 @@ export type ProductFormModel = {
   isCustomizable: boolean;
   allowAutoCartRecommendations: boolean;
   isService: boolean;
+  allowZeroMaterialsWorkOrder: boolean;
   isBundle: boolean;
   allowBackorder: boolean;
   isActive: boolean;
   stockUsage: StockUsage;
+  preserveNullStockUsage?: boolean;
   showInStore: boolean;
   showInReception: boolean;
   showInPrintPos: boolean;
@@ -155,10 +157,12 @@ export function emptyProductFormModel(): ProductFormModel {
     isCustomizable: false,
     allowAutoCartRecommendations: true,
     isService: false,
+    allowZeroMaterialsWorkOrder: false,
     isBundle: false,
     allowBackorder: false,
     isActive: true,
     stockUsage: "SALE_ONLY",
+    preserveNullStockUsage: false,
     showInStore: false,
     showInReception: false,
     showInPrintPos: false,
@@ -242,14 +246,18 @@ export function productFormModelFromDocument(d: ProductEditDocument): ProductFor
     costChangeReason: "",
     managerApprovalEmail: "",
     managerApprovalPassword: "",
-    defaultMin: "0",
+    defaultMin: String(d.variants[0]?.minStock ?? 0),
     isCustomizable: d.isCustomizable,
     allowAutoCartRecommendations: d.isBundle ? d.allowAutoCartRecommendations : d.allowAutoCartRecommendations,
     isService: d.isService,
+    allowZeroMaterialsWorkOrder: Boolean(
+      (d as { allowZeroMaterialsWorkOrder?: boolean }).allowZeroMaterialsWorkOrder,
+    ),
     isBundle: Boolean(d.isBundle),
     allowBackorder: d.allowBackorder,
     isActive: d.isActive,
     stockUsage: ((d as { stockUsage?: StockUsage | null }).stockUsage ?? "SALE_ONLY"),
+    preserveNullStockUsage: (d as { stockUsage?: StockUsage | null }).stockUsage === null,
     showInStore: Boolean((d as { showInStore?: boolean }).showInStore),
     showInReception: d.showInReception,
     showInPrintPos: d.showInPrintPos,
@@ -306,7 +314,10 @@ export function productFormSignature(m: ProductFormModel): string {
 /* ─────────────── التحقّق — كلُّ الأسباب لا أوّلُها ─────────────── */
 
 /** يُرجع **كلَّ** ما يمنع الحفظ (لعرضه في `SaveBar`)؛ مصفوفة فارغة = صالح. */
-export function validateProductForm(m: ProductFormModel): string[] {
+export function validateProductForm(
+  m: ProductFormModel,
+  opts?: { actorIsOwner?: boolean },
+): string[] {
   const reasons: string[] = [];
   if (!finalName(m)) reasons.push("اسم المنتج مطلوب (اكتبه مباشرةً أو املأ النوع/الماركة/الموديل).");
   if (!m.costPrice.trim()) reasons.push("سعر التكلفة المشترك مطلوب.");
@@ -356,7 +367,11 @@ export function validateProductForm(m: ProductFormModel): string[] {
     if ((costGov.severity === "blocker" || costGov.severity === "catastrophic") && m.costChangeReason.trim().length < 10) {
       reasons.push("تغيير التكلفة الجوهري يتطلب كتابة سبب رقابي من 10 احرف على الاقل.");
     }
-    if (costGov.severity === "catastrophic" && (!m.managerApprovalEmail?.trim() || !m.managerApprovalPassword)) {
+    if (
+      costGov.severity === "catastrophic" &&
+      !opts?.actorIsOwner &&
+      (!m.managerApprovalEmail?.trim() || !m.managerApprovalPassword)
+    ) {
       reasons.push("تغيير التكلفة الكارثي (10 اضعاف او اكثر) يتطلب اعتماد مدير ثان مستقل.");
     }
   }
@@ -406,6 +421,7 @@ export function buildCreateProductPayload(
     categoryId: m.categoryId === "" ? undefined : Number(m.categoryId),
     isCustomizable: m.isCustomizable,
     isService: m.isService,
+    ...(m.isService ? { allowZeroMaterialsWorkOrder: m.allowZeroMaterialsWorkOrder } : {}),
     // Codex #1010 (دفاعٌ في العمق مع مسحِ التبديل في الشاشة): «يُباع بالطلب» يرفضه الخادمُ مع الخدمة **والأمانة**،
     // والخدمةُ لا تكون أمانة — نُصفّر التركيباتِ المرفوضة عند بناء الحمولة فلا يفشل حفظٌ يبدو صالحاً.
     allowBackorder: m.isService || m.consignment.isConsignment ? false : m.allowBackorder,
@@ -487,7 +503,9 @@ export function buildUpdateProductPayload(
     isBundle: m.isBundle,
     isConsignment: m.consignment.isConsignment,
   });
-  const effectiveStockUsage = ownedStock ? m.stockUsage : null;
+  const effectiveStockUsage = ownedStock
+    ? (m.preserveNullStockUsage ? null : m.stockUsage)
+    : null;
   const reasonTrimmed = m.costChangeReason.trim();
   const hasManagerApproval = Boolean(m.managerApprovalEmail?.trim() && m.managerApprovalPassword);
   return {
@@ -517,9 +535,12 @@ export function buildUpdateProductPayload(
     isCustomizable: m.isCustomizable,
     allowAutoCartRecommendations: m.allowAutoCartRecommendations,
     isService: m.isService,
+    ...(m.isService || m.allowZeroMaterialsWorkOrder
+      ? { allowZeroMaterialsWorkOrder: m.isService ? m.allowZeroMaterialsWorkOrder : false }
+      : {}),
     allowBackorder: m.isService || m.isBundle || m.consignment.isConsignment ? false : m.allowBackorder,
     isActive: m.isActive,
-    ...(ownedStock ? { stockUsage: m.stockUsage } : { stockUsage: null }),
+    ...(ownedStock ? { stockUsage: effectiveStockUsage } : { stockUsage: null }),
     showInStore:
       (m.isBundle || isSellableStockUsage(effectiveStockUsage)) && !m.isService
         ? m.showInStore

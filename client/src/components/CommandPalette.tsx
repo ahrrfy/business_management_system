@@ -99,9 +99,13 @@ const ENTITY_LABELS: Record<EntityType, string> = {
   PRODUCT: "المنتجات",
   INVOICE: "الفواتير",
   QUOTATION: "عروض الأسعار",
+  ONLINE_ORDER: "طلبات المتجر الإلكتروني",
+  DELIVERY_CONSIGNMENT: "الطرود ووصولات التوصيل",
   PURCHASE_ORDER: "أوامر الشراء",
-  WORK_ORDER: "طلبات خدمة العملاء",
-  CUSTOMER: "العملاء",
+  SUPPLIER_INVOICE: "فواتير الموردين",
+  VOUCHER: "وصولات القبض والصرف",
+  WORK_ORDER: "أوامر الشغل والطباعة",
+  CUSTOMER: "الزبائن",
   SUPPLIER: "الموردون",
   EXPENSE: "المصاريف",
   EMPLOYEE: "الموظفون",
@@ -112,7 +116,11 @@ const ENTITY_ICONS: Record<EntityType, React.ComponentType<{ className?: string 
   PRODUCT: Package,
   INVOICE: FileText,
   QUOTATION: Receipt,
+  ONLINE_ORDER: ShoppingCart,
+  DELIVERY_CONSIGNMENT: Truck,
   PURCHASE_ORDER: Truck,
+  SUPPLIER_INVOICE: FileText,
+  VOUCHER: Wallet,
   WORK_ORDER: Wrench,
   CUSTOMER: Users,
   SUPPLIER: Truck,
@@ -122,8 +130,8 @@ const ENTITY_ICONS: Record<EntityType, React.ComponentType<{ className?: string 
 };
 
 const ENTITY_ORDER: EntityType[] = [
-  "PRODUCT", "INVOICE", "QUOTATION", "WORK_ORDER",
-  "CUSTOMER", "SUPPLIER", "PURCHASE_ORDER", "EXPENSE",
+  "PRODUCT", "INVOICE", "ONLINE_ORDER", "DELIVERY_CONSIGNMENT", "QUOTATION", "WORK_ORDER",
+  "CUSTOMER", "SUPPLIER", "PURCHASE_ORDER", "SUPPLIER_INVOICE", "VOUCHER", "EXPENSE",
   "EMPLOYEE", "USER",
 ];
 

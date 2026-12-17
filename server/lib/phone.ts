@@ -22,6 +22,7 @@ export function canonicalIraqiMobile(raw: string | null | undefined): string | n
   if (!raw?.trim()) return null;
   let digits = toAsciiPhoneDigits(raw);
   if (digits.startsWith("00964")) digits = digits.slice(2);
+  if (/^96407\d{9}$/.test(digits)) return `+964${digits.slice(4)}`;
   if (/^07\d{9}$/.test(digits)) return `+964${digits.slice(1)}`;
   if (/^9647\d{9}$/.test(digits)) return `+${digits}`;
   return null;
@@ -34,9 +35,8 @@ export function iraqiMobileLocal(raw: string | null | undefined): string | null 
 }
 
 /**
- * تطبيع رقم عراقي إلى صيغة E.164 قانونية واحدة (+964…). منطق مُطابق حرفياً لِما كان في
- * onlineOrderService.ts (مراجعة عدائية ١٢/٧) — بلا أي تعديل سلوكي عند الاستخراج. مدخل بلا أرقام
- * (garbage) يُعاد مُشذَّباً (trim) بلا انهيار — تسامح، لا رمي.
+ * تطبيع رقم عراقي إلى صيغة E.164 قانونية واحدة (+964…). يزيل صفر البادئة المحلية الزائد بعد مفتاح
+ * الدولة (+96407… / 0096407… / 96407… ⇒ +9647…) حتى لا تنقسم ذمة الزبون بين سجلّين.
  */
 export function normalizeIraqPhoneE164(raw: string): string {
   const originalTrimmed = raw.trim();
@@ -45,10 +45,15 @@ export function normalizeIraqPhoneE164(raw: string): string {
   if (s.startsWith("00")) s = "+" + s.slice(2);
   if (s.startsWith("+")) {
     const digits = s.slice(1).replace(/\D/g, "");
-    return digits ? "+" + digits : originalTrimmed;
+    if (!digits) return originalTrimmed;
+    if (/^9640[1-9]\d{7,9}$/.test(digits)) {
+      return `+964${digits.slice(4)}`;
+    }
+    return "+" + digits;
   }
   const digits = s.replace(/\D/g, "");
   if (!digits) return originalTrimmed;
+  if (/^9640[1-9]\d{7,9}$/.test(digits)) return `+964${digits.slice(4)}`;
   if (digits.startsWith("964")) return "+" + digits;
   if (digits.startsWith("0")) return "+964" + digits.slice(1);
   return "+964" + digits;

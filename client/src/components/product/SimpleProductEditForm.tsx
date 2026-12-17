@@ -1,7 +1,7 @@
 import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAccess";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "wouter";
-import { Layers, X } from "lucide-react";
+import { Layers, Wrench, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -44,9 +44,10 @@ import {
   findTakenEditableBarcodeCodes,
   type EditableBarcodeField,
 } from "@/lib/productBarcodeOwnership";
-import { checkVariantSanity } from "@shared/priceSanity";
+import { checkStockThresholdsSanity, checkVariantSanity } from "@shared/priceSanity";
 import { normalizeConversionFactor } from "@shared/productContentAi";
 import { ProductOpenCommitmentsNotice } from "@/components/product/ProductOpenCommitmentsNotice";
+import { UnitSplitAndRepairDialog } from "@/components/product/UnitSplitAndRepairDialog";
 import {
   STOCK_USAGES,
   STOCK_USAGE_DESCRIPTIONS,
@@ -178,6 +179,8 @@ export default function SimpleProductEditForm({
   const [allowAutoCartRecommendations, setAllowAutoCartRecommendations] = useState(true);
   const [isActive, setIsActive] = useState(true);
   const [stockUsage, setStockUsage] = useState<StockUsage>("SALE_ONLY");
+  const [preserveNullStockUsage, setPreserveNullStockUsage] = useState(false);
+  const [unitRepairOpen, setUnitRepairOpen] = useState(false);
   const [showInStore, setShowInStore] = useState(false);
   // «يُباع بالطلب» (0318): يجب أن يكون هنا لا في المحرّر المتقدّم وحده — الصنف أحاديّ المتغيّر
   // (وهو حالة البند المُجهَّز خارجياً بالضبط) يفتح **هذا** المحرّر افتراضياً، فوجودُ التبديل
@@ -229,7 +232,9 @@ export default function SimpleProductEditForm({
       setIsCustomizable(d.isCustomizable);
       setAllowAutoCartRecommendations(d.allowAutoCartRecommendations);
       setIsActive(d.isActive);
-      setStockUsage(((d as { stockUsage?: StockUsage | null }).stockUsage ?? "SALE_ONLY"));
+      const rawUsage = (d as { stockUsage?: StockUsage | null }).stockUsage;
+      setPreserveNullStockUsage(rawUsage === null);
+      setStockUsage(rawUsage ?? "SALE_ONLY");
       setShowInStore(Boolean((d as { showInStore?: boolean }).showInStore));
       setAllowBackorder(d.allowBackorder);
       if (v) {
@@ -371,6 +376,9 @@ export default function SimpleProductEditForm({
     setHydrated(false); // أعد التحميل ليعكس الحالة المحفوظة
   }
 
+  const me = trpc.auth.me.useQuery();
+  const actorIsOwner = me.data?.isOwner === true;
+
   /* ── الوحدات ── */
   const addUnit = () =>
     setUnits((u) => [...u, { id: unitSeq.current++, name: "", factor: "", isBase: false, sellInStore: false, barcode: "", retail: "", wholesale: "", government: "" }]);
@@ -416,7 +424,7 @@ export default function SimpleProductEditForm({
       if ((sev === "blocker" || sev === "catastrophic") && costChangeReason.trim().length < 10) {
         return "تغيير التكلفة الجوهري يتطلب كتابة سبب رقابي حقيقي من 10 احرف على الاقل.";
       }
-      if (sev === "catastrophic" && (!mgrEmail.trim() || !mgrPassword)) {
+      if (sev === "catastrophic" && !actorIsOwner && (!mgrEmail.trim() || !mgrPassword)) {
         return "تغيير التكلفة الكارثي (10 اضعاف او اكثر) يتطلب ادخال بيانات اعتماد مدير ثان مستقل.";
       }
     }
@@ -464,10 +472,23 @@ export default function SimpleProductEditForm({
     }));
     const unitBarcodes: Record<string, string> = {};
     for (const u of units) { const b = u.barcode.trim(); if (b) unitBarcodes[u.name.trim()] = b; }
-    if (isCustomizable) {
+    const effectiveUsageToSave: StockUsage | null = canCarryStockUsage({
+      isService: product.data?.isService,
+      isBundle: product.data?.isBundle,
+      isConsignment: consignment.isConsignment,
+    })
+      ? preserveNullStockUsage
+        ? null
+        : stockUsage
+      : null;
+    const effectiveShowInStore =
+      !product.data?.isService && isSellableStockUsage(effectiveUsageToSave)
+        ? showInStore
+        : false;
+    if (isCustomizable && effectiveShowInStore) {
       const tpl = await utils.catalog.customizationTemplate.fetch({ productId });
       if (!tpl || !tpl.isActive || tpl.fields.filter((f) => f.isActive).length === 0) {
-        throw new Error("احفظ حقلا مفعلا واحدا على الاقل في قسم حقول التخصيص قبل تفعيل قابل للتخصيص حتى لا يتعطل الشراء في المتجر.");
+        throw new Error("احفظ حقلا مفعلا واحدا على الاقل في قسم حقول التخصيص قبل نشر صنف قابل للتخصيص في المتجر.");
       }
     }
     const recipeSubmission = recipeSave.prepare();
@@ -499,7 +520,7 @@ export default function SimpleProductEditForm({
         isBundle: product.data?.isBundle,
         isConsignment: consignment.isConsignment,
       })
-        ? { stockUsage }
+        ? { stockUsage: preserveNullStockUsage ? null : stockUsage }
         : {}),
       showInStore:
         !product.data?.isService &&
@@ -509,7 +530,9 @@ export default function SimpleProductEditForm({
             isBundle: product.data?.isBundle,
             isConsignment: consignment.isConsignment,
           })
-            ? stockUsage
+            ? preserveNullStockUsage
+              ? null
+              : stockUsage
             : null,
         )
           ? showInStore
@@ -656,12 +679,20 @@ export default function SimpleProductEditForm({
 
       {/* ── الوحدات والباركود ── */}
       <Card>
-        <CardHeader className="flex flex-row items-center justify-between">
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
           <div>
             <CardTitle className="text-base">الوحدات والباركود والأسعار</CardTitle>
-            <p className="text-xs text-muted-foreground mt-1">لكل وحدة باركودها المستقل وسعرها. المنتج البسيط عادةً بوحدة واحدة (قطعة).</p>
+            <p className="text-xs text-muted-foreground mt-1">لكل وحدة باركودها المستقل وسعرها. لتفكيك وحدة إلى وحدتين أو تصحيح عبوة مستخدمة اضغط «تفكيك وتصحيح الوحدات».</p>
           </div>
-          <Button type="button" variant="outline" size="sm" onClick={addUnit}>+ وحدة</Button>
+          <div className="flex items-center gap-2">
+            {!product.data?.isService && !product.data?.isBundle && (
+              <Button type="button" variant="secondary" size="sm" onClick={() => setUnitRepairOpen(true)}>
+                <Wrench className="me-1.5 size-3.5" />
+                تفكيك وتصحيح الوحدات
+              </Button>
+            )}
+            <Button type="button" variant="outline" size="sm" onClick={addUnit}>+ وحدة</Button>
+          </div>
         </CardHeader>
         <CardContent className="space-y-3">
           {units.map((u) => {
@@ -702,7 +733,7 @@ export default function SimpleProductEditForm({
                     aria-label="اسم الوحدة"
                   />
                   <div className="col-span-5 sm:col-span-3 flex items-center gap-1.5">
-                    <span className="text-xs text-muted-foreground whitespace-nowrap">معامل ×</span>
+                    <span className="text-xs text-muted-foreground whitespace-nowrap">عدد القطع ×</span>
                     <NumberInput
                       className="h-8 text-sm text-center"
                       disabled={u.isBase}
@@ -710,7 +741,7 @@ export default function SimpleProductEditForm({
                       onChange={(val) => patchUnit(u.id, { factor: val })}
                       placeholder="12"
                       decimals={4}
-                      ariaLabel="معامل التحويل"
+                      ariaLabel="عدد القطع بالعبوة"
                     />
                   </div>
                   <label className="col-span-3 sm:col-span-2 flex items-center gap-1.5 text-xs cursor-pointer whitespace-nowrap">
@@ -774,7 +805,7 @@ export default function SimpleProductEditForm({
                   </div>
                   <MoneyInput ariaLabel="سعر المفرد" className="col-span-4 sm:col-span-2 h-8 text-sm" value={u.retail} onChange={(v) => patchUnit(u.id, { retail: v })} placeholder="مفرد" />
                   <MoneyInput ariaLabel="سعر الجملة" className="col-span-4 sm:col-span-2 h-8 text-sm" value={u.wholesale} onChange={(v) => patchUnit(u.id, { wholesale: v })} placeholder="جملة" />
-                  <MoneyInput ariaLabel="سعر الحكومي" className="col-span-4 sm:col-span-2 h-8 text-sm" value={u.government} onChange={(v) => patchUnit(u.id, { government: v })} placeholder="حكومي" />
+                  <MoneyInput ariaLabel="سعر المؤسسات والدوائر" className="col-span-4 sm:col-span-2 h-8 text-sm" value={u.government} onChange={(v) => patchUnit(u.id, { government: v })} placeholder="مؤسسات" />
                 </div>
 
                 {/* حالة الباركود مرئيّة + مربوطة بـaria-describedby لقارئ الشاشة */}
@@ -785,8 +816,15 @@ export default function SimpleProductEditForm({
                 )}
 
                 {/* سطر تلميح خفيف: تسمية أعمدة السعر + هامش المفرد */}
-                <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground ps-0.5">
-                  <span className="hidden sm:block">الأسعار: مفرد · جملة · حكومي (د.ع)</span>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground ps-0.5">
+                  <span className="hidden sm:block">
+                    الأسعار: مفرد · جملة · مؤسسات ودوائر (د.ع)
+                    {!u.isBase && factor > 1 && parseFloat(u.retail) > 0 && (
+                      <b className="ms-2 text-foreground">
+                        (= {(Math.round((parseFloat(u.retail) / factor) * 100) / 100).toLocaleString("en-US")} د.ع للقطعة)
+                      </b>
+                    )}
+                  </span>
                   <span className="flex items-center gap-1.5">هامش المفرد: <MarginBadge cost={uCost} sell={u.retail} /></span>
                 </div>
               </div>
@@ -830,7 +868,7 @@ export default function SimpleProductEditForm({
                       className="h-8 text-xs"
                       dir="auto"
                     />
-                    {sev === "catastrophic" && (
+                    {sev === "catastrophic" && !actorIsOwner && (
                       <div className="space-y-1 rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] p-2">
                         <p className="text-[11px] font-bold text-[var(--sem-warn)]">تغيير تكلفة كارثي — يتطلب اعتماد مدير ثان مستقل:</p>
                         <Input
@@ -872,33 +910,49 @@ export default function SimpleProductEditForm({
           </Field>
           <Field label="نقطة إعادة الطلب" hint="يقترح الشراء عند بلوغها.">
             <NumberInput value={reorderPoint} onChange={setReorderPoint} className="text-center" ariaLabel="نقطة إعادة الطلب" />
+            {(() => {
+              const thWarn = checkStockThresholdsSanity(clampInt(minStock), clampInt(reorderPoint))[0];
+              return thWarn ? <p className="mt-1 text-[11px] text-[var(--sem-warn)]">{thWarn.message}</p> : null;
+            })()}
           </Field>
-          <Field label="قابل للتخصيص">
+          <Field label="قابل للتخصيص" hint="للأصناف التي يُطبع عليها أو تُخصَّص حسب طلب الزبون.">
             <div className="flex items-center gap-2 h-9">
               <Switch checked={isCustomizable} onCheckedChange={setIsCustomizable} />
-              <span className="text-xs text-muted-foreground">{isCustomizable ? "يدخل كمادة" : "جاهز للبيع"}</span>
+              <span className="text-xs text-muted-foreground">{isCustomizable ? "قابل للطباعة أو التخصيص" : "جاهز للبيع المباشر"}</span>
             </div>
           </Field>
           <Field label="الحالة">
             <div className="flex items-center gap-2 h-9">
               <Switch checked={isActive} onCheckedChange={setIsActive} />
-              <span className="text-xs text-muted-foreground">{isActive ? "مفعّل" : "مخفي"}</span>
+              <span className="text-xs text-muted-foreground">{isActive ? "مفعّل" : "معطّل"}</span>
             </div>
           </Field>
           {!product.data?.isService && !product.data?.isBundle && !consignment.isConsignment && (
             <Field
               label="تصنيف الاستخدام المخزني"
-              hint={STOCK_USAGE_DESCRIPTIONS[stockUsage]}
+              hint={
+                preserveNullStockUsage
+                  ? "مسموح للبيع المباشر وفي نفس الوقت كخامة في أوامر الشغل والإنتاج."
+                  : STOCK_USAGE_DESCRIPTIONS[stockUsage]
+              }
             >
               <AppSelect
-                value={stockUsage}
+                value={preserveNullStockUsage ? "__LEGACY_DUAL__" : stockUsage}
                 onValueChange={(val) => {
+                  if (val === "__LEGACY_DUAL__") {
+                    setPreserveNullStockUsage(true);
+                    return;
+                  }
                   const next = val as StockUsage;
+                  setPreserveNullStockUsage(false);
                   setStockUsage(next);
                   if (!isSellableStockUsage(next)) setShowInStore(false);
                 }}
                 aria-label="تصنيف الاستخدام المخزني"
               >
+                {(product.data as { stockUsage?: StockUsage | null } | undefined)?.stockUsage === null && (
+                  <option value="__LEGACY_DUAL__">للبيع + كخامة إنتاج (مزدوج)</option>
+                )}
                 {STOCK_USAGES.map((u) => (
                   <option key={u} value={u}>
                     {STOCK_USAGE_LABELS[u]}
@@ -913,7 +967,7 @@ export default function SimpleProductEditForm({
                         .stockUsage ?? null)
                     : undefined
                 }
-                nextStockUsage={stockUsage}
+                nextStockUsage={preserveNullStockUsage ? null : stockUsage}
               />
             </Field>
           )}
@@ -1005,6 +1059,18 @@ export default function SimpleProductEditForm({
       <ProductVersionHistory
         productId={productId}
         onRestored={() => {
+          baseline.current = null;
+          setHydrated(false);
+        }}
+      />
+      <UnitSplitAndRepairDialog
+        open={unitRepairOpen}
+        onOpenChange={setUnitRepairOpen}
+        productId={productId}
+        productName={finalName || product.data?.name || "الصنف"}
+        singleVariantId={variantId.current}
+        units={units}
+        onApplied={() => {
           baseline.current = null;
           setHydrated(false);
         }}

@@ -21,8 +21,11 @@ import {
 import type { Tx } from "../../db";
 import { canCrossBranches } from "../../lib/branchAuthority";
 import { logger } from "../../logger";
+import { createPostingIntent, creditLine, debitLine } from "../accounting/postingEngine";
+import { localTodayDate } from "../dateRange";
 import { setStock } from "../inventoryService";
-import { money, toDbMoney } from "../money";
+import { postEntry } from "../ledgerService";
+import { money, round2, toDbMoney } from "../money";
 import { type Actor, requireDb, withTx } from "../tx";
 import {
   barcodeComparisonKey,
@@ -932,7 +935,7 @@ async function persistProductsInTx(
         }
       }
 
-      // المخزون الافتتاحي (§٥.٣): حركة تسوية بمرجع OPENING داخل نفس المعاملة — ذرّيةُ الشجرة ورصيدها معاً.
+      // المخزون الافتتاحي (§٥.٣): حركة تسوية بمرجع OPENING + قيد أستاذ OPENING_INVENTORY متوازن داخل نفس المعاملة.
       if (v.openingStock !== undefined && v.openingStock > 0 && targetBranchId != null) {
         await setStock(tx, {
           variantId,
@@ -943,6 +946,36 @@ async function persistProductsInTx(
           notes: "رصيد افتتاحي (استيراد)",
           createdBy: actor.userId,
         });
+        const unitCostDec = money(v.costPrice);
+        const openingValuation = round2(unitCostDec.times(v.openingStock));
+        if (openingValuation.gt(0)) {
+          const sourceComponents = {
+            roleDebits: { INVENTORY: openingValuation },
+            roleCredits: { OPENING_EQUITY: openingValuation },
+          };
+          await postEntry(tx, {
+            entryType: "OPENING",
+            branchId: targetBranchId,
+            revenue: money("0"),
+            cost: money("0"),
+            profit: money("0"),
+            taxAmount: money("0"),
+            amount: openingValuation,
+            entryDate: localTodayDate(),
+            notes: `رصيد مخزون افتتاحي (استيراد): ${p.productName} (${v.sku}) × ${v.openingStock}`,
+            dedupeKey: `OPENING:INVENTORY:${variantId}:${targetBranchId}`,
+            postingIntent: createPostingIntent(
+              "OPENING_INVENTORY",
+              "OPENING",
+              [
+                debitLine("INVENTORY", openingValuation),
+                creditLine("OPENING_EQUITY", openingValuation),
+              ],
+              sourceComponents,
+            ),
+            postingSourceComponents: sourceComponents,
+          });
+        }
       }
     }
   }

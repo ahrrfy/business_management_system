@@ -4,8 +4,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { IntlPhoneInput } from "@/components/form/IntlPhoneInput";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { trpc } from "@/lib/trpc";
-import { Plus, AlertCircle } from "lucide-react";
+import { Plus, AlertCircle, AlertTriangle } from "lucide-react";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import type { Tier } from "./posShared";
 
@@ -35,6 +36,19 @@ export function QuickCustomerCreateForm({
   const [formError, setFormError] = useState("");
 
   const utils = trpc.useUtils();
+  const debouncedName = useDebouncedValue(newName.trim(), 300);
+  const debouncedPhone = useDebouncedValue(newPhone.trim(), 300);
+  const similarQ = trpc.customers.findSimilar.useQuery(
+    {
+      name: debouncedName.length >= 3 ? debouncedName : undefined,
+      phones: debouncedPhone.length >= 7 ? [debouncedPhone] : undefined,
+    },
+    {
+      enabled: debouncedName.length >= 3 || debouncedPhone.length >= 7,
+      staleTime: 5_000,
+    },
+  );
+  const similarMatches = similarQ.data ?? [];
 
   const createCustomer = trpc.customers.create.useMutation({
     onSuccess: async (created) => {
@@ -61,12 +75,12 @@ export function QuickCustomerCreateForm({
     <div className="p-3.5 rounded-lg border bg-muted/20 space-y-3">
       <div className="text-xs font-bold text-foreground flex items-center gap-1.5">
         <Plus className="size-3.5 text-primary" aria-hidden />
-        تسجيل عميل جديد سريع للفاتورة
+        تسجيل زبون جديد سريع للفاتورة
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div className="space-y-1">
           <Label htmlFor="new-cust-name" className="text-xs">
-            اسم العميل *
+            اسم الزبون *
           </Label>
           <Input
             id="new-cust-name"
@@ -110,10 +124,49 @@ export function QuickCustomerCreateForm({
           >
             <option value="RETAIL">مفرد</option>
             <option value="WHOLESALE">جملة</option>
-            <option value="GOVERNMENT">حكومي</option>
+            <option value="GOVERNMENT">مؤسسات ودوائر</option>
           </AppSelect>
         </div>
       </div>
+
+      {similarMatches.length > 0 && (
+        <div className="rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] p-2.5 text-xs space-y-1.5">
+          <div className="flex items-center gap-1.5 font-semibold text-[var(--sem-warn)]">
+            <AlertTriangle className="size-3.5 shrink-0" />
+            <span>تنبيه: يوجد زبون مسجّل باسم أو هاتف مشابه (اختره لمنع تشتّت الذمة):</span>
+          </div>
+          <div className="space-y-1">
+            {similarMatches.slice(0, 3).map((m) => (
+              <div key={m.id} className="flex items-center justify-between gap-2 rounded bg-background/80 px-2 py-1">
+                <span className="truncate">
+                  <b>{m.name}</b>
+                  {m.phone ? <span className="ms-1.5 font-mono text-[11px] text-muted-foreground" dir="ltr">{m.phone}</span> : null}
+                  {m.isActive === false ? <span className="ms-1.5 text-[10px] text-destructive">(حساب معطّل)</span> : null}
+                </span>
+                {m.isActive !== false && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-6 px-2 text-[11px] shrink-0"
+                    onClick={() =>
+                      onCustomerCreated(Number(m.id), {
+                        id: Number(m.id),
+                        name: m.name,
+                        phone: m.phone ?? null,
+                        customerType: m.customerType ?? undefined,
+                        defaultPriceTier: newTier,
+                      })
+                    }
+                  >
+                    اختيار هذا الزبون
+                  </Button>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {formError && (
         <div className="text-xs text-destructive flex items-center gap-1">

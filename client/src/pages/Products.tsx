@@ -43,6 +43,11 @@ import { printLabel } from "@/lib/printing/print";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { AlternativeStockCard } from "@/components/stocktake/AlternativeStockBreakdown";
 import { LegacyBarcodeConflictsDialog } from "@/components/product/LegacyBarcodeConflictsDialog";
+import {
+  DeactivateProductDialog,
+  DeleteProductDialog,
+  InactiveProductsRescueBanner,
+} from "@/components/product/ProductLifecycleDialogs";
 import { fetchAllPaged } from "@/lib/fetchAllRows";
 import { categoryOptionElements } from "@/lib/categoryTree";
 import { useEffect, useMemo, useState } from "react";
@@ -171,6 +176,7 @@ export default function Products() {
   const [moveOpen, setMoveOpen] = useState(false);
   const [moveTo, setMoveTo] = useState<number | null>(null);
   const [deleteFor, setDeleteFor] = useState<{ productId: number; name: string } | null>(null);
+  const [deactivateFor, setDeactivateFor] = useState<{ productId: number; name: string } | null>(null);
   // توزيع مخزون البدائل: التفصيل المفتوح في الحوار (يُملأ من إجراء الصفّ).
   const [breakdownProduct, setBreakdownProduct] = useState<AltBreakdown | null>(null);
   const [failedThumbKeys, setFailedThumbKeys] = useState<Set<string>>(() => new Set());
@@ -340,15 +346,9 @@ export default function Products() {
     reassignMut.mutate({ productIds: ids, categoryId: moveTo });
   }
 
-  async function toggle(productId: number, isActive: boolean, name: string) {
+  function toggle(productId: number, isActive: boolean, name: string) {
     if (isActive) {
-      if (!(await confirm({
-        variant: "danger",
-        title: "تعطيل المنتج",
-        description: `سيختفي «${name}» من شاشة البيع والبحث. تستطيع تفعيله لاحقاً. هل تتابع؟`,
-        confirmText: "تعطيل",
-      }))) return;
-      setActive.mutate({ productId, isActive: false });
+      setDeactivateFor({ productId, name });
     } else {
       setActive.mutate({ productId, isActive: true });
     }
@@ -616,6 +616,14 @@ export default function Products() {
           </ListToolbar>
         </CardHeader>
         <CardContent className="p-0">
+          {!list.isLoading && rows.length === 0 && (
+            <InactiveProductsRescueBanner
+              branchId={branchId}
+              query={dq}
+              includeInactive={includeInactive}
+              onShowInactive={() => setF({ inactive: "1", page: "0" })}
+            />
+          )}
           <DataTable<Row, string>
             data={rows}
             loading={list.isLoading}
@@ -1081,6 +1089,12 @@ export default function Products() {
         </DialogContent>
       </Dialog>
 
+      <DeactivateProductDialog
+        target={deactivateFor}
+        onClose={() => setDeactivateFor(null)}
+        onDone={() => { utils.catalog.adminList.invalidate(); utils.catalog.posList.invalidate(); }}
+      />
+
       <DeleteProductDialog
         target={deleteFor}
         onClose={() => setDeleteFor(null)}
@@ -1092,58 +1106,5 @@ export default function Products() {
         onOpenChange={setLegacyConflictsOpen}
       />
     </div>
-  );
-}
-
-/**
- * حوار الحذف النهائي — يقرأ ملخّص ارتباطات المنتج (`catalog.usage`) عند الفتح ويعرضه عبر
- * UsagePanel؛ زرّ الحذف معطَّل حتى «نظيف». البديل الآمن القابل للتراجع: «تعطيل» من قائمة الإجراءات.
- */
-function DeleteProductDialog({
-  target,
-  onClose,
-  onDone,
-}: {
-  target: { productId: number; name: string } | null;
-  onClose: () => void;
-  onDone: () => void;
-}) {
-  const { can } = useCatalogPeopleOperationAccess();
-  const utils = trpc.useUtils();
-  const usage = trpc.catalog.usage.useQuery({ productId: target?.productId ?? 0 }, { enabled: can("catalog.usage") && (!!target) });
-  const del = trpc.catalog.delete.useMutation({
-    onSuccess: () => {
-      notify.ok("حُذف المنتج نهائياً");
-      void utils.catalog.usage.invalidate();
-      onDone();
-      onClose();
-    },
-    onError: (e) => notify.err(e),
-  });
-
-  return (
-    <Dialog open={!!target} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle className="text-destructive">حذف نهائي: {target?.name}</DialogTitle>
-          <DialogDescription>
-            حذفٌ لا يمكن التراجع عنه — متاح فقط لمنتج «نظيف» بلا أيّ حركة مخزون أو فاتورة أو أمر شراء/شغل
-            أو جرد أو ارتباط آخر. البديل الآمن القابل للتراجع: «تعطيل» من قائمة الإجراءات.
-          </DialogDescription>
-        </DialogHeader>
-        <UsagePanel usage={usage.data} cleanText="لا نشاط مسجّل — نظيف، يمكن حذفه نهائياً." />
-        <DialogFooter>
-          <Button variant="outline" size="sm" onClick={onClose}>إلغاء</Button>
-          <Button
-            variant="destructive"
-            size="sm"
-            disabled={!can("catalog.delete") || (usage.isLoading || !usage.data?.clean || del.isPending)}
-            onClick={() => target && del.mutate({ productId: target.productId })}
-          >
-            {del.isPending ? ACTION_LABELS.deleting : "حذف نهائياً"}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   );
 }

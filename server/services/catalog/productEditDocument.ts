@@ -90,6 +90,7 @@ export interface ProductForVariantEdit {
   isCustomizable: boolean;
   allowAutoCartRecommendations: boolean;
   isService: boolean;
+  allowZeroMaterialsWorkOrder?: boolean;
   stockUsage: StockUsage | null;
   /** «يُباع بالطلب» (0318): يُسمح ببيعه قبل توريده؛ يُغذَّى بشراءٍ من مورّد أو إنتاجٍ داخليّ. */
   allowBackorder: boolean;
@@ -332,6 +333,7 @@ export async function getProductForVariantEdit(productId: number, exec?: ReadDb)
     isCustomizable: !!p.isCustomizable,
     allowAutoCartRecommendations: p.allowAutoCartRecommendations !== false,
     isService: !!p.isService,
+    allowZeroMaterialsWorkOrder: !!p.allowZeroMaterialsWorkOrder,
     stockUsage: (p.stockUsage as StockUsage | null) ?? null,
     allowBackorder: !!p.allowBackorder,
     isBundle: !!p.isBundle,

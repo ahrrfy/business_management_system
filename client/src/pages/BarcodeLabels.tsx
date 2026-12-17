@@ -2,6 +2,7 @@ import { CopyInline } from "@/components/CopyButton";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { FilterField } from "@/components/list";
 import { PageHeader } from "@/components/PageHeader";
+import { TodayPriceChangedLabelsButton } from "@/components/product/TodayPriceChangedLabelsButton";
 import { TableEmptyRow } from "@/components/PageState";
 import { ScrollTableShell } from "@/components/table/ScrollTableShell";
 import { confirm } from "@/lib/confirm";
@@ -422,12 +423,10 @@ export default function BarcodeLabels() {
       /* حمولة غير صالحة */
     }
     if (!ids.length) return;
-    // مراجعة Codex #3: نطبع بفرع الجرد — للمدير نختاره صراحةً؛ غير المدير مُجبَرٌ على فرعه أصلاً.
     if (srcBranch != null && canPickBranch && srcBranch !== branchId) setPickedBranch(srcBranch);
     const bId = srcBranch != null && canPickBranch ? srcBranch : branchId;
     void (async () => {
       try {
-        // دفعاتٌ من ٢٠٠ كي تُضاف كل الأصناف مهما كثرت (بلا حدٍّ صامتٍ على استعلامٍ واحد).
         let total = 0;
         for (let i = 0; i < ids.length; i += 200) {
           const part = ids.slice(i, i + 200);
@@ -740,14 +739,19 @@ export default function BarcodeLabels() {
   const aliasMap = aliasesQ.data ?? {};
 
   return (
-    // عرض كامل ديناميكي (بلا max-w): الإعدادات والمعاينة جنباً إلى جنب على الشاشات الواسعة،
-    // وقائمة الطباعة بعرض كامل ⇒ توزيع أفقيّ يقلّل الطول والتمرير. يتراصف عمودياً على الموبايل.
     <div className="space-y-2.5">
       <PageHeader
         title="طباعة ملصقات الباركود"
         description="ابحث عن منتج وأضفه. للمنتجات بلا باركود مصنّعي يُولَّد باركود داخلي (ALR…) — احفظه ليصبح قابلاً للمسح في الكاشير، ثم اطبع الملصقات."
         actions={
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <TodayPriceChangedLabelsButton
+              branchId={branchId}
+              tier={tier}
+              onAddRows={(rows) => addRows(rows, tier)}
+              onInfo={setInfo}
+              onError={setError}
+            />
             {canPickBranch && (
               <FilterField label="الفرع" hint="يصحّح المخزون المعروض" className="w-44">
                 <AppSelect

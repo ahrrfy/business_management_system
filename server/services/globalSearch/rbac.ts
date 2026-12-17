@@ -19,7 +19,11 @@ const MASTER_DATA_TYPES: ReadonlyArray<SearchEntityType> = [
 const BRANCH_SCOPED_TYPES: ReadonlyArray<SearchEntityType> = [
   "INVOICE",
   "QUOTATION",
+  "ONLINE_ORDER",
+  "DELIVERY_CONSIGNMENT",
   "PURCHASE_ORDER",
+  "SUPPLIER_INVOICE",
+  "VOUCHER",
   "WORK_ORDER",
   "EXPENSE",
 ];
@@ -35,6 +39,8 @@ const ADMIN_TYPES: ReadonlyArray<SearchEntityType> = ["EMPLOYEE", "USER"];
 const MANAGER_ONLY_TYPES: ReadonlyArray<SearchEntityType> = [
   "SUPPLIER",
   "PURCHASE_ORDER",
+  "SUPPLIER_INVOICE",
+  "VOUCHER",
   "EXPENSE",
 ];
 
@@ -50,7 +56,11 @@ const TYPE_MODULE: Record<SearchEntityType, string | null> = {
   SUPPLIER: "suppliers",
   INVOICE: "sales",
   QUOTATION: "sales",
+  ONLINE_ORDER: "store",
+  DELIVERY_CONSIGNMENT: "store",
   PURCHASE_ORDER: "purchases",
+  SUPPLIER_INVOICE: "purchases",
+  VOUCHER: "treasury",
   WORK_ORDER: "workorders",
   EXPENSE: "expenses",
   EMPLOYEE: "hr",
@@ -64,7 +74,11 @@ export const SEARCH_SOURCE_READ_PATH: Record<SearchEntityType, string> = {
   SUPPLIER: "suppliers.get",
   INVOICE: "sales.get",
   QUOTATION: "quotations.get",
+  ONLINE_ORDER: "storeAdmin.orders.list",
+  DELIVERY_CONSIGNMENT: "delivery.documents.list",
   PURCHASE_ORDER: "purchases.get",
+  SUPPLIER_INVOICE: "supplierInvoiceApproval.list",
+  VOUCHER: "vouchers.list",
   WORK_ORDER: "workOrders.get",
   EXPENSE: "expenses.list",
   EMPLOYEE: "employees.get",

@@ -35,6 +35,7 @@ import {
   logUnitPriceChanges,
   snapshotProductBeforeUpdate,
 } from "./productUpdateGuards";
+import { assertNoOpenDeactivationCommitmentsTx } from "./openCommitments";
 
 export interface UpdateProductUnitInput {
   id?: number; // existing unit id (omit for new)
@@ -204,14 +205,17 @@ export async function updateProductTx(tx: Tx, input: UpdateProductInput, actor: 
     assertUniqueNormalizedVariantCombos(mergedVariantsForComboCheck, existingVariantById);
 
     const effectiveProductIsActive = input.isActive !== undefined ? input.isActive : !!p.isActive;
+    if (!effectiveProductIsActive && p.isActive !== false) {
+      await assertNoOpenDeactivationCommitmentsTx(tx, input.productId, allVariantIdsToLock);
+    }
     const isSingleSimpleProduct =
       allProductVariantRows.length === 1 &&
       input.variants.length === 1 &&
       mergedVariantsForComboCheck[0].variantKind !== "ALTERNATIVE" &&
       !mergedVariantsForComboCheck[0].color &&
       !mergedVariantsForComboCheck[0].size;
-    const eligibleForStore =
-      effectiveProductIsActive && !p.isService && isSellableStockUsage(effectiveStockUsage);
+    const structurallyStoreEligible =
+      !p.isService && isSellableStockUsage(effectiveStockUsage);
     const effectiveCategoryId =
       input.categoryId !== undefined ? (input.categoryId ?? null) : (p.categoryId ?? null);
 
@@ -245,7 +249,7 @@ export async function updateProductTx(tx: Tx, input: UpdateProductInput, actor: 
     const effectiveShowInStore =
       input.showInStore !== undefined
         ? input.showInStore
-        : eligibleForStore
+        : structurallyStoreEligible
           ? !!p.showInStore
           : false;
 

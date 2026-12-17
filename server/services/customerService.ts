@@ -210,26 +210,55 @@ async function assertActorCreditLimitCapTx(
   }
 }
 
-async function assertUniquePhone(
+async function assertUniqueCustomerPhones(
   db: any,
-  phone: string | null,
+  phonesInput: ReadonlyArray<string | null | undefined>,
   excludeId?: number,
 ) {
-  if (!phone) return;
-  const conds = [eq(customers.phone, phone)];
+  const uniquePhones = Array.from(
+    new Set(phonesInput.filter((p): p is string => Boolean(p && p.trim()))),
+  );
+  if (!uniquePhones.length) return;
+  const slotMatch = or(
+    inArray(customers.phone, uniquePhones),
+    inArray(customers.phone2, uniquePhones),
+    inArray(customers.phone3, uniquePhones),
+    inArray(customers.whatsapp, uniquePhones),
+  )!;
+  const conds = [slotMatch];
   if (excludeId) conds.push(ne(customers.id, excludeId));
   const existing = (
     await db
-      .select({ id: customers.id })
+      .select({
+        id: customers.id,
+        name: customers.name,
+        isActive: customers.isActive,
+        phone: customers.phone,
+        phone2: customers.phone2,
+        phone3: customers.phone3,
+        whatsapp: customers.whatsapp,
+      })
       .from(customers)
       .where(and(...conds))
       .limit(1)
   )[0];
-  if (existing)
-    throw new TRPCError({
-      code: "CONFLICT",
-      message: `رقم الهاتف ${phone} مسجّل لعميل آخر`,
-    });
+  if (!existing) return;
+  const matchedPhone =
+    uniquePhones.find(
+      (p) =>
+        p === existing.phone ||
+        p === existing.phone2 ||
+        p === existing.phone3 ||
+        p === existing.whatsapp,
+    ) ?? uniquePhones[0];
+  const inactiveSuffix =
+    existing.isActive === false
+      ? ` («${existing.name}» — سجل معطّل؛ أعد تفعيله بدل إنشاء ذمة مكرّرة)`
+      : ` («${existing.name}»)`;
+  throw new TRPCError({
+    code: "CONFLICT",
+    message: `رقم الهاتف ${matchedPhone} مسجّل لعميل آخر${inactiveSuffix}`,
+  });
 }
 
 /**
@@ -273,7 +302,10 @@ export async function createCustomer(
       }
 
       const phone = normPhone(input.phone);
-      await assertUniquePhone(tx, phone);
+      const phone2 = normPhone(input.phone2);
+      const phone3 = normPhone(input.phone3);
+      const whatsapp = normPhone(input.whatsapp);
+      await assertUniqueCustomerPhones(tx, [phone, phone2, phone3, whatsapp]);
 
       const creditLimit = normalizeCreditLimit(input.creditLimit);
       await assertActorCreditLimitCapTx(tx, actor, creditLimit);
@@ -287,9 +319,9 @@ export async function createCustomer(
       const res = await tx.insert(customers).values({
         name,
         phone,
-        phone2: normPhone(input.phone2),
-        phone3: normPhone(input.phone3),
-        whatsapp: normPhone(input.whatsapp),
+        phone2,
+        phone3,
+        whatsapp,
         address: input.address?.trim() || null,
         city: input.city?.trim() || null,
         district: input.district?.trim() || null,
@@ -645,15 +677,30 @@ export async function updateCustomer(input: UpdateCustomerInput, actor: Actor) {
         });
       patch.name = name;
     }
+    const nextPhonesToCheck: Array<string | null> = [];
     if (input.phone !== undefined) {
       const phone = normPhone(input.phone);
-      await assertUniquePhone(tx, phone, input.customerId);
+      nextPhonesToCheck.push(phone);
       patch.phone = phone;
     }
-    if (input.phone2 !== undefined) patch.phone2 = normPhone(input.phone2);
-    if (input.phone3 !== undefined) patch.phone3 = normPhone(input.phone3);
-    if (input.whatsapp !== undefined)
-      patch.whatsapp = normPhone(input.whatsapp);
+    if (input.phone2 !== undefined) {
+      const phone2 = normPhone(input.phone2);
+      nextPhonesToCheck.push(phone2);
+      patch.phone2 = phone2;
+    }
+    if (input.phone3 !== undefined) {
+      const phone3 = normPhone(input.phone3);
+      nextPhonesToCheck.push(phone3);
+      patch.phone3 = phone3;
+    }
+    if (input.whatsapp !== undefined) {
+      const whatsapp = normPhone(input.whatsapp);
+      nextPhonesToCheck.push(whatsapp);
+      patch.whatsapp = whatsapp;
+    }
+    if (nextPhonesToCheck.length > 0) {
+      await assertUniqueCustomerPhones(tx, nextPhonesToCheck, input.customerId);
+    }
     if (input.address !== undefined)
       patch.address = input.address?.trim() || null;
     if (input.city !== undefined) patch.city = input.city?.trim() || null;

@@ -1,4 +1,6 @@
+import { TRPCError } from "@trpc/server";
 import { and, eq, inArray, sql } from "drizzle-orm";
+import { appErrorMessage } from "@shared/errors";
 import {
   bundleComponents,
   onlineOrderItems,
@@ -19,6 +21,7 @@ import {
   workOrderMaterials,
   workOrders,
 } from "../../../drizzle/schema";
+import type { Tx } from "../../db";
 import { requireDb } from "../tx";
 
 export interface OpenCommitmentCategory {
@@ -218,4 +221,147 @@ export async function getProductOpenCommitments(
 
   const total = categories.reduce((sum, c) => sum + c.count, 0);
   return { productId, total, categories };
+}
+
+/**
+ * حارس المنع الحتمي من تعطيل صنف مرتبط ببكج نشط أو وصفة نشطة أو طلب مفتوح (الخيار أ المعتمد):
+ * يعرض أسماء البكجات وأرقام الطلبات المرتبطة فوراً ليتم فكّ الارتباط أو حسم الطلب أولاً.
+ */
+export async function assertNoOpenDeactivationCommitmentsTx(
+  tx: Tx,
+  productId: number,
+  variantIdsInput?: readonly number[],
+): Promise<void> {
+  const variantIds =
+    variantIdsInput && variantIdsInput.length
+      ? Array.from(new Set(variantIdsInput.map(Number)))
+      : (
+          await tx
+            .select({ id: productVariants.id })
+            .from(productVariants)
+            .where(eq(productVariants.productId, productId))
+        ).map((r) => Number(r.id));
+  if (!variantIds.length) return;
+
+  const unitIds = (
+    await tx
+      .select({ id: productUnits.id })
+      .from(productUnits)
+      .where(inArray(productUnits.variantId, variantIds))
+  ).map((r) => Number(r.id));
+
+  const [
+    activeBundles,
+    activeRecipes,
+    activeOnline,
+    activeRes,
+    openDrafts,
+    openWorkOrders,
+  ] = await Promise.all([
+    tx
+      .selectDistinct({ name: products.name })
+      .from(bundleComponents)
+      .innerJoin(productVariants, eq(bundleComponents.bundleVariantId, productVariants.id))
+      .innerJoin(products, eq(productVariants.productId, products.id))
+      .where(
+        and(
+          inArray(bundleComponents.componentVariantId, variantIds),
+          eq(productVariants.isActive, true),
+          eq(products.isActive, true),
+        ),
+      )
+      .limit(8),
+    tx
+      .selectDistinct({ id: productionRecipes.id, name: products.name })
+      .from(productionRecipeLines)
+      .innerJoin(productionRecipes, eq(productionRecipeLines.recipeId, productionRecipes.id))
+      .innerJoin(productVariants, eq(productionRecipes.outputVariantId, productVariants.id))
+      .innerJoin(products, eq(productVariants.productId, products.id))
+      .where(
+        and(
+          inArray(productionRecipeLines.inputVariantId, variantIds),
+          eq(productionRecipes.isActive, true),
+          eq(products.isActive, true),
+        ),
+      )
+      .limit(8),
+    tx
+      .selectDistinct({ orderNumber: onlineOrders.orderNumber })
+      .from(onlineOrderItems)
+      .innerJoin(onlineOrders, eq(onlineOrderItems.onlineOrderId, onlineOrders.id))
+      .where(
+        and(
+          inArray(onlineOrderItems.variantId, variantIds),
+          inArray(onlineOrders.status, ["PENDING", "CONFIRMED", "PROCESSING"]),
+        ),
+      )
+      .limit(8),
+    tx
+      .selectDistinct({ id: reservations.id })
+      .from(reservationLines)
+      .innerJoin(reservations, eq(reservationLines.reservationId, reservations.id))
+      .where(
+        and(
+          inArray(reservationLines.variantId, variantIds),
+          eq(reservations.status, "ACTIVE"),
+        ),
+      )
+      .limit(8),
+    tx
+      .selectDistinct({ id: receptionDrafts.id })
+      .from(receptionDraftLines)
+      .innerJoin(receptionDrafts, eq(receptionDraftLines.draftId, receptionDrafts.id))
+      .where(
+        and(
+          unitIds.length
+            ? sql`(${inArray(receptionDraftLines.variantId, variantIds)} OR ${inArray(receptionDraftLines.productUnitId, unitIds)})`
+            : inArray(receptionDraftLines.variantId, variantIds),
+          eq(receptionDrafts.status, "OPEN"),
+        ),
+      )
+      .limit(8),
+    tx
+      .selectDistinct({ orderNumber: workOrders.orderNumber })
+      .from(workOrderMaterials)
+      .innerJoin(workOrders, eq(workOrderMaterials.workOrderId, workOrders.id))
+      .where(
+        and(
+          inArray(workOrderMaterials.variantId, variantIds),
+          inArray(workOrders.status, ["RECEIVED", "IN_PROGRESS", "READY"]),
+        ),
+      )
+      .limit(8),
+  ]);
+
+  const blockers: string[] = [];
+  if (activeBundles.length) {
+    blockers.push(`بكجات نشطة (${activeBundles.map((b) => `«${b.name}»`).join("، ")})`);
+  }
+  if (activeRecipes.length) {
+    blockers.push(`وصفات إنتاج/خدمة نشطة (${activeRecipes.map((r) => `«${r.name}»`).join("، ")})`);
+  }
+  if (activeOnline.length) {
+    blockers.push(`طلبات متجر قيد التجهيز (${activeOnline.map((o) => o.orderNumber).join("، ")})`);
+  }
+  if (activeRes.length) {
+    blockers.push(`حجوزات زبائن نشطة (${activeRes.map((r) => `#${r.id}`).join("، ")})`);
+  }
+  if (openDrafts.length) {
+    blockers.push(`مسودات استقبال مفتوحة (${openDrafts.map((d) => `#${d.id}`).join("، ")})`);
+  }
+  if (openWorkOrders.length) {
+    blockers.push(`أوامر شغل مفتوحة (${openWorkOrders.map((w) => w.orderNumber).join("، ")})`);
+  }
+
+  if (blockers.length > 0) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: appErrorMessage({
+        what: "لا يمكن تعطيل هذا الصنف لوجود ارتباطات أو طلبات مفتوحة تعتمد عليه",
+        why: `الصنف مرتبط حالياً بـ: ${blockers.join(" · ")}`,
+        doThis:
+          "فكّ ارتباط الصنف من البكجات/الوصفات النشطة أو أكمل الطلبات والحجوزات المفتوحة أولاً، ثم أعد تعطيله",
+      }),
+    });
+  }
 }

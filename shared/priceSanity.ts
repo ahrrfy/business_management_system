@@ -204,6 +204,48 @@ export function checkVariantSanity(baseUnitCost: string | null | undefined, unit
         if (priceRaw != null && priceRaw !== "") issues.push(...checkCostVsRetail(unitCost, priceRaw, tierLabel));
       }
     }
+    const retailDec = parseMoneyDecimal(u.retail);
+    const wholesaleDec = parseMoneyDecimal(u.wholesale);
+    if (retailDec && retailDec.gt(0) && wholesaleDec && wholesaleDec.gt(retailDec)) {
+      issues.push({
+        level: "warning",
+        code: "wholesale_above_retail",
+        field: "wholesale",
+        message: `سعر الجملة (${wholesaleDec.toNumber().toLocaleString("en-US")}) أعلى من سعر المفرد (${retailDec.toNumber().toLocaleString("en-US")}) في الوحدة «${u.unitName}» — راجع الرقم أو أكّد إن كان مقصوداً.`,
+      });
+    }
+  }
+  // ٣) تناسق أسعار العبوات الكبرى مع سعر وحدة الأساس المفردة:
+  const baseUnitRow = units.find((u) => {
+    const f = parseMoneyDecimal(u.conversionFactor);
+    return u.isBaseUnit !== undefined ? u.isBaseUnit : Boolean(f && f.eq(1));
+  });
+  const baseRetailDec = parseMoneyDecimal(baseUnitRow?.retail);
+  if (baseRetailDec && baseRetailDec.gt(0)) {
+    for (const u of units) {
+      if (u === baseUnitRow) continue;
+      const factorDec = parseMoneyDecimal(u.conversionFactor);
+      const isBase = u.isBaseUnit !== undefined ? u.isBaseUnit : Boolean(factorDec && factorDec.eq(1));
+      if (isBase || !factorDec || factorDec.lte(1)) continue;
+      const packRetailDec = parseMoneyDecimal(u.retail);
+      if (!packRetailDec || packRetailDec.lte(0)) continue;
+      const piecesSum = baseRetailDec.times(factorDec);
+      if (packRetailDec.lte(baseRetailDec)) {
+        issues.push({
+          level: "warning",
+          code: "pack_price_not_above_piece",
+          field: "retail",
+          message: `سعر العبوة «${u.unitName}» (×${factorDec.toNumber().toLocaleString("en-US")}) هو ${packRetailDec.toNumber().toLocaleString("en-US")} د.ع — مساوٍ لسعر القطعة الواحدة (${baseRetailDec.toNumber().toLocaleString("en-US")}) أو أقل منه! تأكّد من إدخال سعر العبوة الكاملة لا سعر القطعة.`,
+        });
+      } else if (packRetailDec.gt(piecesSum)) {
+        issues.push({
+          level: "warning",
+          code: "pack_above_sum_of_pieces",
+          field: "retail",
+          message: `سعر العبوة «${u.unitName}» (${packRetailDec.toNumber().toLocaleString("en-US")}) أعلى من مجموع قطعها المفردة (${factorDec.toNumber().toLocaleString("en-US")} × ${baseRetailDec.toNumber().toLocaleString("en-US")} = ${piecesSum.toNumber().toLocaleString("en-US")}) — راجع سعر العبوة أو عدد القطع.`,
+        });
+      }
+    }
   }
   // ترتيب: blocker → warning → info، مع الحفاظ على الترتيب الأصلي داخل كل مستوى (سلوك سلسلة سلسة).
   const order: Record<SanityLevel, number> = { blocker: 0, warning: 1, info: 2 };
@@ -212,7 +254,28 @@ export function checkVariantSanity(baseUnitCost: string | null | undefined, unit
 
 /** نصّ مطالبة التأكيد المُوحَّد (للـwarning) — يُعرَض في حوار قبل الحفظ عند وجود شذوذ غير قاطع. */
 export const CONFIRM_ABNORMAL_PRICE_PROMPT =
-  "توجد ملاحظات على الأسعار/التكلفة (بيعٌ بخسارة أو شذوذ). هل تؤكّد الحفظ رغمها؟";
+  "توجد ملاحظات على الأسعار/التكلفة (بيعٌ بخسارة أو تعارض شرائح الأسعار). هل تؤكّد الحفظ رغمها؟";
+
+/** فحص تناسق الحد الأدنى للمخزون مع نقطة إعادة الطلب (الحد الأدنى لا يتجاوز نقطة الطلب حين تكون مفعّلة). */
+export function checkStockThresholdsSanity(
+  minStockRaw: string | number | null | undefined,
+  reorderPointRaw: string | number | null | undefined,
+): SanityIssue[] {
+  const minDec = parseMoneyDecimal(minStockRaw);
+  const reorderDec = parseMoneyDecimal(reorderPointRaw);
+  if (!minDec || !reorderDec || reorderDec.lte(0)) return [];
+  if (minDec.gt(reorderDec)) {
+    return [
+      {
+        level: "warning",
+        code: "min_stock_above_reorder_point",
+        field: "reorderPoint",
+        message: `الحد الأدنى (${minDec.toNumber().toLocaleString("en-US")}) أعلى من نقطة إعادة الطلب (${reorderDec.toNumber().toLocaleString("en-US")}) — اجعل نقطة إعادة الطلب مساوية للحد الأدنى أو أعلى منه ليصل التنبيه قبل النفاد.`,
+      },
+    ];
+  }
+  return [];
+}
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // تدرّج catastrophic → blocker → warning → info (توسعة ٣٠/٧ للطبقة ١).

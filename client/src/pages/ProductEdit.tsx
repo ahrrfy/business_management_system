@@ -143,6 +143,8 @@ export default function ProductEdit() {
     [checkQ.data, barcodeFields],
   );
 
+  const actorIsOwner = me.data?.isOwner === true;
+
   const facts = useMemo(() => {
     if (!product.data) return undefined;
     const totalStock = product.data.variants.reduce((acc, v) => {
@@ -158,13 +160,15 @@ export default function ProductEdit() {
       bundleVariantId: product.data.variants?.[0]?.id ?? null,
       totalStock,
       hasNonZeroStock,
+      actorIsOwner,
+      onUnitStructureChanged: () => setHydrated(false),
       savedStockUsage:
         (product.data as { stockUsage?: ProductFormModel["stockUsage"] | null })
           .stockUsage ?? null,
       onSubEditorDirtyChange: (key: "customization" | "related", d: boolean) =>
         setSubDirty((prev) => (prev[key] === d ? prev : { ...prev, [key]: d })),
     };
-  }, [product.data]);
+  }, [product.data, actorIsOwner]);
 
   const update = trpc.catalog.updateProductVariants.useMutation({
     onSuccess: (res) => {
@@ -177,7 +181,10 @@ export default function ProductEdit() {
   const recipeSave = useProductRecipeFormSave(isSaving || update.isPending);
   const isDirty = productIsDirty || recipeSave.isDirty || subDirty.customization || subDirty.related;
 
-  const blockedBy = useMemo(() => [...validateProductForm(model), ...recipeSave.blockedBy], [model, recipeSave.blockedBy]);
+  const blockedBy = useMemo(
+    () => [...validateProductForm(model, { actorIsOwner }), ...recipeSave.blockedBy],
+    [model, actorIsOwner, recipeSave.blockedBy],
+  );
 
   async function save(): Promise<unknown> {
     if (savingRef.current) throw new Error("يوجد طلب حفظ قيد التنفيذ");

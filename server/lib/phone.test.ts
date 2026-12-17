@@ -1,15 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { canonicalIraqiMobile, iraqiMobileLocal, toAsciiPhoneDigits } from "./phone";
+import {
+  canonicalIraqiMobile,
+  iraqiMobileLocal,
+  normalizeIraqPhoneE164,
+  toAsciiPhoneDigits,
+} from "./phone";
 
 describe("هوية هاتف الاستقبال العراقي", () => {
   it.each([
     ["07701234567", "+9647701234567"],
     ["+9647701234567", "+9647701234567"],
     ["009647701234567", "+9647701234567"],
+    ["+96407701234567", "+9647701234567"],
+    ["0096407701234567", "+9647701234567"],
+    ["96407701234567", "+9647701234567"],
     ["٠٧٧٠١٢٣٤٥٦٧", "+9647701234567"],
     ["۰۷۷۰۱۲۳۴۵۶۷", "+9647701234567"],
   ])("يطبع %s إلى E.164 واحدة", (input, expected) => {
     expect(canonicalIraqiMobile(input)).toBe(expected);
+    expect(normalizeIraqPhoneE164(input)).toBe(expected);
     expect(iraqiMobileLocal(input)).toBe("07701234567");
   });
 

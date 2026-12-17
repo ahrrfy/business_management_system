@@ -413,6 +413,11 @@ const EXACT_LABELS = {
   "employees.update": "تعديل بيانات الموظف مع بقاء تعديل الأجور للإدارة",
   "customers.update": "تعديل بيانات العميل مع بقاء سقف الائتمان والرصيد للسلطة المالية",
   "stocktakes.create": "إنشاء جلسة جرد مع بقاء الافتتاحي وإعدادات الحوكمة للإدارة",
+  "catalog.renameProductUnit": "تصحيح اسم وحدة الصنف في مكانها",
+  "catalog.supersedeSubUnit": "تعديل أو استبدال عبوة فرعية للصنف",
+  "catalog.previewSplitBaseUnit": "معاينة تفكيك وحدة الأساس إلى وحدتين",
+  "catalog.splitBaseUnit": "تفكيك وتصحيح وحدة الأساس إلى وحدتين",
+  "catalog.priceChangedUnitsToday": "عرض المواد المتغيرة أسعارها اليوم لطباعة ملصقات الرف",
 };
 // These existing readers return unmasked accounting cost/profit facts. Granting
 // the operation also requires an explicit sensitive-data visibility decision.

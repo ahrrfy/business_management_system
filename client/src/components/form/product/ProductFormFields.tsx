@@ -72,6 +72,10 @@ export type ProductFormFacts = {
   hasNonZeroStock?: boolean;
   /** الاستخدام المخزنيّ المحفوظ للمنتج عند فتح شاشة التعديل. */
   savedStockUsage?: StockUsage | null;
+  /** إعفاء المالك الحقيقي من كلمة مرور مدير ثانٍ عند تغيير التكلفة الكارثي. */
+  actorIsOwner?: boolean;
+  /** إعادة تهيئة النموذج بعد تنفيذ تفكيك أو تصحيح الوحدات من النافذة المخصّصة. */
+  onUnitStructureChanged?: () => void;
   /** ابلاغ النموذج الاب باتساخ المحررات الفرعية (التخصيص / العلاقات). */
   onSubEditorDirtyChange?: (key: "customization" | "related", dirty: boolean) => void;
 };
@@ -153,13 +157,32 @@ export function ProductFormFields({
           v.id.startsWith("db:") &&
           Object.values(v.stockByBranch ?? {}).some((q) => Number(q) !== 0),
       ));
+  const hasNonOverrideDbStock =
+    isEdit &&
+    model.variants.some(
+      (v) =>
+        v.id.startsWith("db:") &&
+        !v.priceOverride &&
+        Object.values(v.stockByBranch ?? {}).some((q) => Number(q) !== 0),
+    );
   const consignmentLocked = isEdit && hasAnyBranchStock;
   const sharedCostLocked =
     !!facts?.isBundle ||
     model.isBundle ||
-    (isEdit && hasAnyBranchStock && !model.consignment.isConsignment && !facts?.isConsignment);
+    (isEdit && hasNonOverrideDbStock && !model.consignment.isConsignment && !facts?.isConsignment);
   const costLabel = model.consignment.isConsignment || facts?.isConsignment ? "حصة المودِع (د.ع)" : "سعر التكلفة (د.ع)";
   const backorderBlocked = model.isService || !!facts?.isBundle || model.consignment.isConsignment;
+  const effectiveUsage: StockUsage | null =
+    model.isService || model.isBundle || facts?.isBundle || model.consignment.isConsignment
+      ? null
+      : model.preserveNullStockUsage
+        ? null
+        : model.stockUsage;
+  const isSellableGood =
+    !model.isService && (model.isBundle || Boolean(facts?.isBundle) || isSellableStockUsage(effectiveUsage));
+  const printPosBlocked =
+    Boolean(model.isBundle || facts?.isBundle) ||
+    (!model.isService && !isSellableStockUsage(effectiveUsage));
 
   const aiProductFacts = {
     finalProductName: name || null,
@@ -302,9 +325,9 @@ export function ProductFormFields({
               placeholder={facts?.isBundle || model.isBundle ? "محسوبة آلياً" : "150"}
               disabled={sharedCostLocked}
             />
-            {isEdit && hasAnyBranchStock && !model.consignment.isConsignment && !facts?.isConsignment && !facts?.isBundle && !model.isBundle && (
+            {isEdit && hasNonOverrideDbStock && !model.consignment.isConsignment && !facts?.isConsignment && !facts?.isBundle && !model.isBundle && (
               <p className="mt-1 text-[11px] font-medium leading-normal text-[var(--sem-warn)]">
-                مقفل لوجود رصيد مخزني فعلي. لتعديل التكلفة مع اثبات القيود المحاسبية استعمل اعادة تقييم التكلفة من شاشة المخزون.
+                مقفل لوجود رصيد فعلي؛ للمتغيّرات الجديدة أو الصفرية يمكنك إدخال تكلفتها من «استثناء بسعر خاص» داخل صف اللون، وللمخزون القائم استعمل إعادة تقييم التكلفة.
               </p>
             )}
             {isEdit &&
@@ -323,7 +346,7 @@ export function ProductFormFields({
                       className="h-8 text-xs"
                       dir="auto"
                     />
-                    {sev === "catastrophic" && (
+                    {sev === "catastrophic" && !facts?.actorIsOwner && (
                       <div className="space-y-1 rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] p-2">
                         <p className="text-[11px] font-bold text-[var(--sem-warn)]">تغيير تكلفة كارثي — يتطلب اعتماد مدير ثان مستقل:</p>
                         <Input
@@ -401,10 +424,26 @@ export function ProductFormFields({
               <span className="text-xs text-muted-foreground">{model.allowBackorder ? "مسموح" : "متوقف"}</span>
             </div>
           </Field>
-          <Field label="قابل للتخصيص">
+          {model.isService && (
+            <Field
+              label="تنفيذ أمر شغل خدمي بلا خامات"
+              hint="يسمح بإكمال أمر الشغل للخدمات الذهنية (مثل التصميم أو الصف الطباعي) دون إلزام صرف مواد خام."
+            >
+              <div className="flex h-9 items-center gap-2">
+                <Switch
+                  checked={model.allowZeroMaterialsWorkOrder}
+                  onCheckedChange={(allowZeroMaterialsWorkOrder) => set({ allowZeroMaterialsWorkOrder })}
+                />
+                <span className="text-xs text-muted-foreground">
+                  {model.allowZeroMaterialsWorkOrder ? "مسموح بلا خامات" : "يشترط صرف خامات"}
+                </span>
+              </div>
+            </Field>
+          )}
+          <Field label="قابل للتخصيص" hint="يُفعَّل للأصناف التي يُطبع عليها أو تُخصَّص باسم أو قياس حسب طلب الزبون.">
             <div className="flex h-9 items-center gap-2">
               <Switch checked={model.isCustomizable} onCheckedChange={(isCustomizable) => set({ isCustomizable })} disabled={model.isService} />
-              <span className="text-xs text-muted-foreground">{model.isCustomizable ? "يدخل كمادة" : "جاهز للبيع"}</span>
+              <span className="text-xs text-muted-foreground">{model.isCustomizable ? "قابل للطباعة أو التخصيص" : "جاهز للبيع المباشر"}</span>
             </div>
           </Field>
           <Field label="التوصيات الآلية" hint="يكمل العلاقات اليدوية بمنتجات متاحة من نفس التصنيف.">
@@ -422,19 +461,31 @@ export function ProductFormFields({
           {!model.isService && !model.isBundle && !facts?.isBundle && !model.consignment.isConsignment && (
             <Field
               label="تصنيف الاستخدام المخزني"
-              hint={STOCK_USAGE_DESCRIPTIONS[model.stockUsage]}
+              hint={
+                model.preserveNullStockUsage
+                  ? "مسموح للبيع المباشر وفي نفس الوقت كخامة في أوامر الشغل والإنتاج."
+                  : STOCK_USAGE_DESCRIPTIONS[model.stockUsage]
+              }
             >
               <AppSelect
-                value={model.stockUsage}
+                value={model.preserveNullStockUsage ? "__LEGACY_DUAL__" : model.stockUsage}
                 onValueChange={(next) => {
+                  if (next === "__LEGACY_DUAL__") {
+                    set({ preserveNullStockUsage: true });
+                    return;
+                  }
                   const usage = next as StockUsage;
                   set({
                     stockUsage: usage,
-                    ...(!isSellableStockUsage(usage) ? { showInStore: false } : {}),
+                    preserveNullStockUsage: false,
+                    ...(!isSellableStockUsage(usage) ? { showInStore: false, showInPrintPos: false } : {}),
                   });
                 }}
                 aria-label="تصنيف الاستخدام المخزني"
               >
+                {facts?.savedStockUsage === null && (
+                  <option value="__LEGACY_DUAL__">للبيع + كخامة إنتاج (مزدوج)</option>
+                )}
                 {STOCK_USAGES.map((u) => (
                   <option key={u} value={u}>
                     {STOCK_USAGE_LABELS[u]}
@@ -444,14 +495,14 @@ export function ProductFormFields({
               <ProductOpenCommitmentsNotice
                 productId={productId}
                 savedStockUsage={facts?.savedStockUsage}
-                nextStockUsage={model.stockUsage}
+                nextStockUsage={effectiveUsage}
               />
             </Field>
           )}
           <Field
             label="النشر في المتجر الإلكتروني"
             hint={
-              model.isService || (!model.isBundle && !facts?.isBundle && !isSellableStockUsage(model.stockUsage))
+              !isSellableGood
                 ? "غير متاح للخدمات أو الأصناف غير المخصّصة للبيع."
                 : model.showInStore
                   ? "معروض في المتجر عند استيفاء جاهزية السعر والصورة."
@@ -460,38 +511,115 @@ export function ProductFormFields({
           >
             <div className="flex h-9 items-center gap-2">
               <Switch
-                checked={model.showInStore && !model.isService && (model.isBundle || Boolean(facts?.isBundle) || isSellableStockUsage(model.stockUsage))}
+                checked={model.showInStore && isSellableGood}
                 onCheckedChange={(showInStore) => set({ showInStore })}
-                disabled={model.isService || (!model.isBundle && !facts?.isBundle && !isSellableStockUsage(model.stockUsage))}
+                disabled={!isSellableGood}
               />
               <span className="text-xs text-muted-foreground">
-                {model.showInStore && !model.isService && (model.isBundle || Boolean(facts?.isBundle) || isSellableStockUsage(model.stockUsage)) ? "منشور" : "مخفيّ"}
+                {model.showInStore && isSellableGood ? "منشور" : "مخفيّ"}
               </span>
             </div>
           </Field>
-          <Field label="نقطة الطباعة والاستنساخ" hint={model.showInPrintPos ? "يَظهر في شبكة «خدمات طباعة» ويُباع عبر كاشير الطباعة." : "لن يَظهر في شبكة خدمات الطباعة."}>
-            <div className="flex h-9 items-center gap-2">
-              <Switch checked={model.showInPrintPos} onCheckedChange={(showInPrintPos) => set({ showInPrintPos })} />
-              <span className="text-xs text-muted-foreground">{model.showInPrintPos ? "يظهر" : "مخفيّ"}</span>
-            </div>
+          <Field
+            label="نقطة الطباعة والاستنساخ"
+            hint={
+              printPosBlocked
+                ? "غير متاح للبكجات أو المواد الخام ومستلزمات التشغيل."
+                : model.showInPrintPos
+                  ? "يَظهر في شبكة «خدمات طباعة» ويُباع عبر كاشير الطباعة."
+                  : "لن يَظهر في شبكة خدمات الطباعة."
+            }
+          >
+            {!printPosBlocked ? (
+              <div className="flex h-9 items-center gap-2">
+                <Switch
+                  checked={model.showInPrintPos}
+                  onCheckedChange={(showInPrintPos) => set({ showInPrintPos })}
+                />
+                <span className="text-xs text-muted-foreground">{model.showInPrintPos ? "يظهر" : "مخفيّ"}</span>
+              </div>
+            ) : (
+              <div className="flex h-9 items-center">
+                <Badge variant="outline" className="text-[11px]">
+                  غير متاح للبكجات أو الخامات
+                </Badge>
+              </div>
+            )}
           </Field>
-          <Field label="نقطة خدمة العملاء (الاستقبال)" hint={model.showInReception ? "يَظهر في بحث كاشير الاستقبال ويُباع عبر مسار الاستقبال." : "لن يَظهر في كاشير الاستقبال."}>
-            <div className="flex h-9 items-center gap-2">
-              <Switch checked={model.showInReception} onCheckedChange={(showInReception) => set({ showInReception })} />
-              <span className="text-xs text-muted-foreground">{model.showInReception ? "يظهر" : "مخفيّ"}</span>
-            </div>
+          <Field
+            label="كاشير الاستقبال"
+            hint={
+              model.isService
+                ? model.showInReception
+                  ? "تظهر هذه الخدمة في بحث كاشير الاستقبال."
+                  : "خدمة مخفية عن كاشير الاستقبال."
+                : isSellableGood
+                  ? "السلع المخصّصة للبيع تظهر تلقائياً في كاشير الاستقبال."
+                  : "محجوب تلقائياً لأنه مادة خام أو مستلزم تشغيل داخلي."
+            }
+          >
+            {model.isService ? (
+              <div className="flex h-9 items-center gap-2">
+                <Switch checked={model.showInReception} onCheckedChange={(showInReception) => set({ showInReception })} />
+                <span className="text-xs text-muted-foreground">{model.showInReception ? "يظهر" : "مخفيّ"}</span>
+              </div>
+            ) : (
+              <div className="flex h-9 items-center">
+                <Badge variant={isSellableGood ? "secondary" : "outline"} className="text-[11px]">
+                  {isSellableGood ? "يظهر تلقائياً (سلعة للبيع)" : "محجوب تلقائياً (خامة / تشغيل)"}
+                </Badge>
+              </div>
+            )}
           </Field>
-          <Field label="عروض الأسعار" hint={model.showInQuotations ? "يَظهر هذا البند في بحث عروض الأسعار." : "لن يَظهر في عروض الأسعار."}>
-            <div className="flex h-9 items-center gap-2">
-              <Switch checked={model.showInQuotations} onCheckedChange={(showInQuotations) => set({ showInQuotations })} />
-              <span className="text-xs text-muted-foreground">{model.showInQuotations ? "يظهر" : "مخفيّ"}</span>
-            </div>
+          <Field
+            label="عروض الأسعار"
+            hint={
+              model.isService
+                ? model.showInQuotations
+                  ? "تظهر هذه الخدمة في بحث عروض الأسعار."
+                  : "خدمة مخفية عن عروض الأسعار."
+                : isSellableGood
+                  ? "السلع المخصّصة للبيع تظهر تلقائياً في عروض الأسعار."
+                  : "محجوب تلقائياً لأنه مادة خام أو مستلزم تشغيل داخلي."
+            }
+          >
+            {model.isService ? (
+              <div className="flex h-9 items-center gap-2">
+                <Switch checked={model.showInQuotations} onCheckedChange={(showInQuotations) => set({ showInQuotations })} />
+                <span className="text-xs text-muted-foreground">{model.showInQuotations ? "يظهر" : "مخفيّ"}</span>
+              </div>
+            ) : (
+              <div className="flex h-9 items-center">
+                <Badge variant={isSellableGood ? "secondary" : "outline"} className="text-[11px]">
+                  {isSellableGood ? "يظهر تلقائياً (سلعة للبيع)" : "محجوب تلقائياً (خامة / تشغيل)"}
+                </Badge>
+              </div>
+            )}
           </Field>
-          <Field label="فواتير المبيعات المتقدمة" hint={model.showInAdvancedSales ? "يَظهر في فواتير المبيعات المتقدّمة." : "لن يَظهر في فواتير المبيعات المتقدّمة."}>
-            <div className="flex h-9 items-center gap-2">
-              <Switch checked={model.showInAdvancedSales} onCheckedChange={(showInAdvancedSales) => set({ showInAdvancedSales })} />
-              <span className="text-xs text-muted-foreground">{model.showInAdvancedSales ? "يظهر" : "مخفيّ"}</span>
-            </div>
+          <Field
+            label="فواتير المبيعات المتقدمة"
+            hint={
+              model.isService
+                ? model.showInAdvancedSales
+                  ? "تظهر هذه الخدمة في فواتير المبيعات المتقدّمة."
+                  : "خدمة مخفية عن فواتير المبيعات المتقدّمة."
+                : isSellableGood
+                  ? "السلع المخصّصة للبيع تظهر تلقائياً في المبيعات المتقدّمة."
+                  : "محجوب تلقائياً لأنه مادة خام أو مستلزم تشغيل داخلي."
+            }
+          >
+            {model.isService ? (
+              <div className="flex h-9 items-center gap-2">
+                <Switch checked={model.showInAdvancedSales} onCheckedChange={(showInAdvancedSales) => set({ showInAdvancedSales })} />
+                <span className="text-xs text-muted-foreground">{model.showInAdvancedSales ? "يظهر" : "مخفيّ"}</span>
+              </div>
+            ) : (
+              <div className="flex h-9 items-center">
+                <Badge variant={isSellableGood ? "secondary" : "outline"} className="text-[11px]">
+                  {isSellableGood ? "يظهر تلقائياً (سلعة للبيع)" : "محجوب تلقائياً (خامة / تشغيل)"}
+                </Badge>
+              </div>
+            )}
           </Field>
         </CardContent>
       </Card>
@@ -517,6 +645,8 @@ export function ProductFormFields({
         mode={mode}
         model={model}
         onChange={onChange}
+        productId={productId}
+        onUnitStructureChanged={facts?.onUnitStructureChanged}
         branches={branches}
         branchId={branchId}
         onBranchChange={onBranchChange}
