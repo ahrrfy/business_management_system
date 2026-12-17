@@ -65,9 +65,22 @@ export function buildBrowserReceiptHtml(d: ReceiptBrowserData): string {
     /* ignore */
   }
 
-  const itemRows = d.items
-    .map(
-      (it) => `
+  const totalPieces = d.items.reduce(
+    (sum, it) => sum + (Number.isFinite(Number(it.quantity)) ? Number(it.quantity) : 0),
+    0,
+  );
+  const itemsSummaryRow =
+    d.items.length > 0
+      ? `<tr style="background:#f5f5f5;">
+      <td colspan="4" style="padding:1mm 1.5mm;text-align:center;font-weight:900;font-size:10.5px;color:#000;border:1px solid #000;">
+        عدد الأصناف: ${d.items.length} • مجموع القطع: ${fmtQty(totalPieces)}
+      </td>
+    </tr>`
+      : "";
+  const itemRows =
+    d.items
+      .map(
+        (it) => `
     <tr>
       <td style="padding:0.75mm 1mm;font-weight:900;font-size:11.5px;color:#000;line-height:1.25;border:1px solid #000;">
         <div>${esc(it.name)}</div>
@@ -78,8 +91,8 @@ export function buildBrowserReceiptHtml(d: ReceiptBrowserData): string {
       <td style="text-align:left;padding:0.75mm 1mm;font-weight:900;font-size:12px;color:#000;direction:ltr;white-space:nowrap;font-variant-numeric:tabular-nums;border:1px solid #000;">${fmt(it.total)}</td>
     </tr>
   `,
-    )
-    .join("");
+      )
+      .join("") + itemsSummaryRow;
 
   // البطاقات الرقمية
   const digitalBlocks = buildDigitalBlocks(d.digitalDetails, {
@@ -136,7 +149,7 @@ export function buildBrowserReceiptHtml(d: ReceiptBrowserData): string {
         } else if (totalToCollect.isZero()) {
           customerDueRow = `
         <tr style="background:#000;color:#fff;font-weight:900;">
-          <td style="border:1px solid #000;padding:1.2mm 1.5mm;">${hasCredit ? "المطلوب عند الاستلام" : "المطلوب من الزبون"}</td>
+          <td style="border:1px solid #000;padding:1.2mm 1.5mm;">${hasCredit ? "حساب آجل — لا يُقبض شيء" : "المطلوب من الزبون"}</td>
           <td style="border:1px solid #000;padding:1.2mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">0 د.ع${hasCredit ? "" : " (مدفوع بالكامل)"}</td>
         </tr>`;
         } else if (remainingInvoice.isZero() && courierFee.gt(0)) {
@@ -164,7 +177,7 @@ export function buildBrowserReceiptHtml(d: ReceiptBrowserData): string {
         } else {
           customerDueRow = `
         <tr style="background:#000;color:#fff;font-weight:900;">
-          <td style="border:1px solid #000;padding:1.2mm 1.5mm;">${shop || fee.isZero() ? "المطلوب عند الاستلام (شامل التوصيل المجاني)" : "المطلوب عند الاستلام"}</td>
+          <td style="border:1px solid #000;padding:1.2mm 1.5mm;">المطلوب قبضه عند الاستلام</td>
           <td style="border:1px solid #000;padding:1.2mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(remainingInvoice.toFixed(2))} د.ع</td>
         </tr>`;
         }

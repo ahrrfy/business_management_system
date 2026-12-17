@@ -119,9 +119,11 @@ export function resolveShippingLabelQrTarget(
 /** حالة الملصق مشتقة من كامل المطلوب عند الباب، بما فيه أجرة جهة التوصيل. */
 export function resolveShippingLabelPaymentState(
   totalAtDoor: number | null,
+  opts?: { isCredit?: boolean },
 ): ShippingLabelData["paymentState"] {
   if (totalAtDoor == null || !Number.isFinite(totalAtDoor)) return undefined;
-  return totalAtDoor === 0 ? "PREPAID" : "COD";
+  if (totalAtDoor === 0) return opts?.isCredit ? "CREDIT" : "PREPAID";
+  return "COD";
 }
 
 function fmtDate(d: Date | string | null | undefined): string {

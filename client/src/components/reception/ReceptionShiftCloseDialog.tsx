@@ -14,6 +14,7 @@ import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
 import { releaseReservedPrintWindow, reservePrintWindow } from "@/lib/printing/brand";
 import { printShiftClose } from "@/lib/printing/print";
+import { buildShiftCloseBreakdownProps } from "@/lib/printing/shiftRaster";
 import { POS_STATION_LABEL, type PosStation } from "@shared/permissions";
 import {
   SHIFT_VARIANCE_CODES,
@@ -133,10 +134,9 @@ export function ReceptionShiftCloseDialog({
         expectedCash: r.expectedCash,
         countedCash: r.countedCash,
         variance: r.variance,
-        // ش٤ (I14): إفصاح عرابين الطلبات غير المُثبَّتة على Z المطبوع أيضاً.
         heldDepositsCount: rep?.heldDepositsCount ?? 0,
         heldDepositsTotal: rep?.heldDepositsTotal ?? "0",
-        shopPaidDeliverySummary: rep?.shopPaidDeliverySummary ?? null,
+        ...buildShiftCloseBreakdownProps(rep),
         treasuryReturn: r.treasuryReturn
           ? {
               amount: r.countedCash,

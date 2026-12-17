@@ -15,7 +15,7 @@ import type { PrintWindowOptions } from "./brand";
 import { fmtQty } from '@shared/quantityFormat';
 import Decimal from 'decimal.js';
 import { docBarcode } from '@shared/documentNumber';
-import { fmtDate as formatDate } from '../date';
+import { fmtBaghdadDate as formatDate } from '../date';
 import { productBarcodeSvg } from './barcode';
 import { canonicalizeBarcodeInput } from '@shared/barcodeNormalize';
 import {
@@ -405,7 +405,15 @@ export function buildSalesInvoiceV2Body(d: SalesInvoiceV2Data): string {
       total: it.isGift ? 'مجاناً' : fmtIQD(it.total),
     };
   });
-  const table = docTableV2(cols, rows);
+  const totalItemsPieces = d.items.reduce(
+    (sum, it) => sum + (Number.isFinite(Number(it.quantity)) ? Number(it.quantity) : 0),
+    0,
+  );
+  const itemsSummaryStrip =
+    d.items.length > 0
+      ? `<div style="margin-top:4px;padding:4px 10px;background:${B.bgWarm};border:1px solid ${B.border};border-radius:4px;font-size:10.5px;font-weight:800;color:${B.ink}">عدد الأصناف: ${d.items.length} • مجموع القطع: ${fmtQty(totalItemsPieces)}</div>`
+      : '';
+  const table = `${docTableV2(cols, rows)}${itemsSummaryStrip}`;
   const promoBanner = renderA4PromoBannerHtml(d.promoSummary, fmtIQD, isDeadInvoice(d.status));
 
   // إلغاء تكرار رصيد العميل داخل totalsBox حتى يظهر مرة واحدة فقط في ملخص الرصيد الموحد بجانب الإجماليات
@@ -1034,12 +1042,13 @@ export interface WorkOrderV2Data {
   total: string | number;
 
   operationNotes?: string | null;
+  hideFinancials?: boolean;
   settings?: CompanySettings;
 }
 
 export function printWorkOrderV2(d: WorkOrderV2Data): boolean {
   const header = pageHeader({
-    title: 'طلب خدمة',
+    title: d.hideFinancials ? 'بطاقة تشغيل ورشة — بلا أسعار' : 'طلب خدمة',
     fields: [
       { label: 'رقم الطلب', value: d.woNumber },
       ...(d.woDate ? [{ label: 'تاريخ الإصدار', value: fmtDate(d.woDate) }] : []),
@@ -1069,23 +1078,31 @@ export function printWorkOrderV2(d: WorkOrderV2Data): boolean {
     },
   ]);
 
-  const cols: DocTableCol[] = [
-    { key: 'name', label: 'البند' },
-    { key: 'unit', label: 'الوحدة', width: 58 },
-    { key: 'qty', label: 'الكمية', width: 60 },
-    { key: 'price', label: 'السعر', width: 98 },
-    { key: 'total', label: 'الإجمالي', width: 110, emphasize: true },
-  ];
+  const cols: DocTableCol[] = d.hideFinancials
+    ? [
+        { key: 'name', label: 'البند' },
+        { key: 'unit', label: 'الوحدة', width: 70 },
+        { key: 'qty', label: 'الكمية', width: 80, emphasize: true },
+      ]
+    : [
+        { key: 'name', label: 'البند' },
+        { key: 'unit', label: 'الوحدة', width: 58 },
+        { key: 'qty', label: 'الكمية', width: 60 },
+        { key: 'price', label: 'السعر', width: 98 },
+        { key: 'total', label: 'الإجمالي', width: 110, emphasize: true },
+      ];
   const rows = d.items.map((it) => ({
     name: it.name,
     unit: it.unit ?? '',
     qty: fmtQty(it.quantity),
-    price: fmtIQD(it.unitPrice),
-    total: fmtIQD(it.total),
+    price: d.hideFinancials ? '' : fmtIQD(it.unitPrice),
+    total: d.hideFinancials ? '' : fmtIQD(it.total),
   }));
-  const table = docTableV2(cols, rows);
+  const woTable = docTableV2(cols, rows);
 
-  const totalBar = `<div style="display:flex;justify-content:flex-end;margin-top:10px">
+  const totalBar = d.hideFinancials
+    ? ''
+    : `<div style="display:flex;justify-content:flex-end;margin-top:10px">
     <div style="width:290px">${grandTotalBar('الإجمالي', fmtIQD(d.total)).replace('margin-top:16px;', 'margin-top:0;')}</div>
   </div>`;
 
@@ -1105,7 +1122,7 @@ export function printWorkOrderV2(d: WorkOrderV2Data): boolean {
     </div>
   </div>`;
 
-  const body = `${pageBodyOpen()}${header}${cards}${table}${totalBar}${notes}${sigs}${pageBodyClose()}${pageFooter(d.settings, { rightText: `REF ${d.woNumber}` })}`;
+  const body = `${pageBodyOpen()}${header}${cards}${woTable}${totalBar}${notes}${sigs}${pageBodyClose()}${pageFooter(d.settings, { rightText: `REF ${d.woNumber}` })}`;
   return openPrintWindow(wrapA4Doc(`طلب خدمة ${d.woNumber}`, body));
 }
 
@@ -1256,10 +1273,18 @@ export function buildStatementV2Html(d: StatementV2Data): string {
       <td style="${cellStyle(B.ink, 11.25, { money: true, noBottom: true })};font-weight:900">${esc(fmtIQD(rowAfterD.toFixed(2)))}</td>
     </tr>`;
     const itemText = t.items && t.items.length > 0
-      ? ` · البنود: ${t.items.map((it) => `${it.productName}${it.unitName ? ` (${it.unitName})` : ''} × ${fmtQty(it.quantity)} = ${fmtIQD(it.total)}`).join(' | ')}`
+      ? `البنود: ${t.items.map((it) => `${it.productName}${it.unitName ? ` (${it.unitName})` : ''} × ${fmtQty(it.quantity)} = ${fmtIQD(it.total)}`).join(' | ')}`
       : '';
-    const details = `${t.actor ? `${t.details} — المنفذ: ${t.actor}` : t.details}${itemText}`;
-    const detailRow = docTableDetailRow(i, t.typeLabel, t.typeColor ?? B.alert, details, cols.length);
+    const rawDetail = (t.details ?? '').trim();
+    const distinctDetail = rawDetail && rawDetail !== (t.description ?? '').trim() ? rawDetail : '';
+    const extraParts = [
+      distinctDetail,
+      t.actor ? `المنفذ: ${t.actor}` : '',
+      itemText,
+    ].filter(Boolean);
+    const detailRow = extraParts.length > 0
+      ? docTableDetailRow(i, t.typeLabel, t.typeColor ?? B.alert, extraParts.join(' · '), cols.length)
+      : docTableDetailRow(i, t.typeLabel, t.typeColor ?? B.alert, `مرجع المستند: ${t.ref || '—'}`, cols.length);
     return valueRow + detailRow;
   }).join('');
 
@@ -1558,20 +1583,26 @@ export function printWarehouseSlipV2(d: WarehouseSlipV2Data): boolean {
   ]);
 
   const cols: DocTableCol[] = [
-    { key: 'seq', label: '#', width: 36 },
     { key: 'name', label: 'المنتج' },
     { key: 'unit', label: 'الوحدة', width: 70 },
     { key: 'qty', label: 'الكمية', width: 60, emphasize: true },
     { key: 'check', label: 'تم', width: 40 },
   ];
-  const rows = d.items.map((it, i) => ({
-    seq: String(i + 1),
+  const rows = d.items.map((it) => ({
     name: it.productName,
     unit: it.unitName ?? '',
     qty: fmtQty(it.quantity),
     check: '□',
   }));
-  const table = docTableV2(cols, rows);
+  const slipPieces = d.items.reduce(
+    (sum, it) => sum + (Number.isFinite(Number(it.quantity)) ? Number(it.quantity) : 0),
+    0,
+  );
+  const slipSummary =
+    d.items.length > 0
+      ? `<div style="margin-top:4px;padding:4px 10px;background:${B.bgWarm};border:1px solid ${B.border};border-radius:4px;font-size:10.5px;font-weight:800;color:${B.ink}">عدد الأصناف: ${d.items.length} • مجموع القطع: ${fmtQty(slipPieces)}</div>`
+      : '';
+  const slipTable = `${docTableV2(cols, rows)}${slipSummary}`;
 
   const notesBlock = d.notes
     ? `<div style="margin:12px 0;padding:8px 12px;border:1px solid ${B.border};border-radius:6px;font-size:11px;color:${B.text}">
@@ -1586,6 +1617,6 @@ export function printWarehouseSlipV2(d: WarehouseSlipV2Data): boolean {
     ],
   });
 
-  const body = `${pageBodyOpen()}${header}${cards}${table}${notesBlock}${sig}${pageBodyClose()}${pageFooter(d.settings, { rightText: `REF ${d.invoiceNumber}` })}`;
+  const body = `${pageBodyOpen()}${header}${cards}${slipTable}${notesBlock}${sig}${pageBodyClose()}${pageFooter(d.settings, { rightText: `REF ${d.invoiceNumber}` })}`;
   return openPrintWindow(wrapA4Doc(`سند تجهيز ${d.invoiceNumber}`, body));
 }

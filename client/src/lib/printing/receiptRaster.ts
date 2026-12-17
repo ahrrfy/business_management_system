@@ -15,13 +15,13 @@ import { drawReceiptFooter } from "./receiptLayoutFooter";
 import { drawReceiptTotals } from "./receiptLayoutTotals";
 const RECEIPT_THRESHOLD = 160;
 const COL_AMOUNT_X = PAD;
-const COL_AMOUNT_MAX_W = 132;
-const COL_PRICE_X = PAD + 140;
-const COL_PRICE_MAX_W = 122;
-const COL_QTY_CENTER = PAD + 299;
-const COL_QTY_MAX_W = 58;
+const COL_AMOUNT_MAX_W = 118;
+const COL_PRICE_X = PAD + 124;
+const COL_PRICE_MAX_W = 108;
+const COL_QTY_CENTER = PAD + 258;
+const COL_QTY_MAX_W = 50;
 const COL_NAME_R = W - PAD;
-const COL_NAME_W = COL_NAME_R - (COL_QTY_CENTER + 37);
+const COL_NAME_W = COL_NAME_R - (COL_QTY_CENTER + 28);
 
 function fitItemColFont(
   ctx: CanvasRenderingContext2D,
@@ -187,6 +187,23 @@ function drawReceipt(
       );
       y += specLines.length * 21 + 3;
     }
+  }
+  if (d.items.length > 0) {
+    const totalPieces = d.items.reduce(
+      (sum, it) => sum + (Number.isFinite(Number(it.quantity)) ? Number(it.quantity) : 0),
+      0,
+    );
+    y += 2;
+    receiptRule(ctx, y, true);
+    y += 23;
+    ctx.font = "800 18px Cairo, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(
+      `عدد الأصناف: ${d.items.length} • مجموع القطع: ${fmtQty(totalPieces)}`,
+      W / 2,
+      y,
+    );
+    y += 8;
   }
   // ───── ٤-ب) تفاصيل الكروت الرقمية (ش١٠) ─────
   // نفس الأسطر التي يبنيها قالب المتصفّح (`digitalReceiptLines`) — مصدرٌ واحد فلا ينحرف المساران.

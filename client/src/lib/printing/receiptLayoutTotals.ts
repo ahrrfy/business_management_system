@@ -420,9 +420,7 @@ export function drawReceiptTotals(
     totRow(
       "أجرة التوصيل:",
       shop
-        ? fee.gt(0)
-          ? `مجاناً — على المكتبة (${fmt(fee.toFixed(2))})`
-          : "مجاناً — على المكتبة"
+        ? "مجاناً — على المكتبة"
         : `${fmt(fee.toFixed(2))}${facts.dead ? "" : ` (${who})`}`,
       true,
     );
@@ -440,7 +438,7 @@ export function drawReceiptTotals(
       y += 4;
       if (totalToCollect.isZero()) {
         drawWidePair(
-          hasCredit ? "المطلوب عند الاستلام:" : "المطلوب من الزبون:",
+          hasCredit ? "حساب آجل — لا يُقبض شيء:" : "المطلوب من الزبون:",
           hasCredit ? "0 د.ع" : "0 د.ع (مدفوع بالكامل)",
           "900 23px Cairo, sans-serif",
           32,
@@ -494,9 +492,7 @@ export function drawReceiptTotals(
         );
       } else {
         drawWidePair(
-          shop || fee.isZero()
-            ? "المطلوب عند الاستلام (شامل التوصيل المجاني):"
-            : "المطلوب عند الاستلام:",
+          "المطلوب قبضه عند الاستلام:",
           `${fmt(remainingInvoice.toFixed(2))} د.ع`,
           "900 23px Cairo, sans-serif",
           28,

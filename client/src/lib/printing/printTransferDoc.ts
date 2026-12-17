@@ -67,7 +67,7 @@ const STATUS_META: Record<TransferDocData["status"], { label: string; color: str
 /** خلية جرد فارغة (مربّع كتابة يدوية) لسند بالطريق. */
 const HAND_BOX = `<span style="display:inline-block;width:52px;height:16px;border:1px solid #98A2B3;border-radius:3px;vertical-align:middle"></span>`;
 
-export function printTransferDoc(d: TransferDocData): boolean {
+export function transferDocHtml(d: TransferDocData): string {
   const inTransit = d.status === "IN_TRANSIT";
   const totalSent = d.lines.reduce((a, l) => a + l.quantitySent, 0);
   const totalReceived = d.lines.reduce((a, l) => a + (l.quantityReceived ?? 0), 0);
@@ -115,7 +115,7 @@ export function printTransferDoc(d: TransferDocData): boolean {
   const table = docTableV2(
     [
       { key: "item", label: "المنتج", width: 210 },
-      { key: "sku", label: "SKU", width: 90 },
+      { key: "sku", label: "رمز المادة", width: 90 },
       { key: "sent", label: "المرسَل", width: 70, emphasize: true },
       { key: "received", label: "المستلَم فعلياً", width: 90 },
       { key: "diff", label: "الفرق", width: 60 },
@@ -135,7 +135,15 @@ export function printTransferDoc(d: TransferDocData): boolean {
         sku: l.sku,
         sent: `${fmtQty(l.quantitySent)} ${unitLabel}`,
         received: inTransit ? HAND_BOX : l.quantityReceived == null ? "—" : `${fmtQty(l.quantityReceived)} ${unitLabel}`,
-        diff: inTransit ? HAND_BOX : diff == null ? "—" : diff === 0 ? "مطابق" : `−${fmtQty(diff)} ${unitLabel}`,
+        diff: inTransit
+          ? HAND_BOX
+          : diff == null
+            ? "—"
+            : diff === 0
+              ? "مطابق"
+              : diff > 0
+                ? `عجز −${fmtQty(diff)} ${unitLabel}`
+                : `فائض +${fmtQty(Math.abs(diff))} ${unitLabel}`,
         note: inTransit ? "" : l.note || "—",
       };
     }),
@@ -147,7 +155,7 @@ export function printTransferDoc(d: TransferDocData): boolean {
         inTransit
           ? ""
           : `<div>إجمالي المستلَم: <span style="direction:ltr;unicode-bidi:isolate">${esc(fmtQty(totalReceived))}</span></div>
-             <div style="color:${totalDiff > 0 ? "#B42318" : "#0D6B52"}">${totalDiff > 0 ? `عجز موثَّق في كميات الأسطر: ${esc(fmtQty(totalDiff))}` : "مطابقة كاملة"}</div>`
+             <div style="color:${totalDiff > 0 ? "#B42318" : totalDiff < 0 ? "#B54708" : "#0D6B52"}">${totalDiff > 0 ? `عجز موثَّق في كميات الأسطر: −${esc(fmtQty(totalDiff))}` : totalDiff < 0 ? `فائض مستلَم في كميات الأسطر: +${esc(fmtQty(Math.abs(totalDiff)))}` : "مطابقة كاملة"}</div>`
       }
     </div>`;
 
@@ -173,5 +181,9 @@ export function printTransferDoc(d: TransferDocData): boolean {
   }</div>`;
 
   const body = `${pageBodyOpen()}${header}${cards}${table}${totals}${receiveNotes}${signatures}${pageBodyClose()}${pageFooter(d.settings, { rightText: `REF ${d.transferNumber}` })}`;
-  return openPrintWindow(wrapA4Doc(`مستند تحويل ${d.transferNumber}`, body));
+  return wrapA4Doc(`مستند تحويل ${d.transferNumber}`, body);
+}
+
+export function printTransferDoc(d: TransferDocData): boolean {
+  return openPrintWindow(transferDocHtml(d));
 }

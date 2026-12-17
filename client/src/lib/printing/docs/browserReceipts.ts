@@ -187,7 +187,7 @@ export function printBrowserWorkOrderReceipt(
   ${barSvg ? `<div style="text-align:center;margin:2mm 0;">${barSvg}</div>` : ""}
 
   <div style="border-top:2px solid #000;border-bottom:2px solid #000;padding:2mm 0;text-align:center;margin:2mm 0;">
-    <span style="font-size:13px;font-weight:900;">أمر شغل — المطبعة</span>
+    <span style="font-size:13px;font-weight:900;">${d.hideFinancials ? "بطاقة تشغيل ورشة — بلا أسعار" : "أمر شغل — المطبعة"}</span>
   </div>
 
   <table class="receipt-grid" style="width:100%;font-size:10.5px;border-collapse:collapse;border:1.5px solid #000;margin:2mm 0;color:#000;">
@@ -197,9 +197,9 @@ export function printBrowserWorkOrderReceipt(
   <table class="receipt-grid" style="width:100%;font-size:11px;border-collapse:collapse;color:#000;table-layout:fixed;border:1.5px solid #000;margin:2mm 0;">
     <thead>
       <tr style="background:#000;color:#fff;">
-        <th style="text-align:right;padding:1.5mm 1mm;font-weight:900;font-size:11.5px;border:1px solid #000;width:52%;">الخدمة / البند</th>
-        <th style="text-align:center;padding:1.5mm 1mm;font-weight:900;font-size:11.5px;border:1px solid #000;width:18%;">الكمية</th>
-        <th style="text-align:left;padding:1.5mm 1mm;font-weight:900;font-size:11.5px;border:1px solid #000;width:30%;">المبلغ</th>
+        <th style="text-align:right;padding:1.5mm 1mm;font-weight:900;font-size:11.5px;border:1px solid #000;width:${d.hideFinancials ? "74%" : "52%"};">الخدمة / البند</th>
+        <th style="text-align:center;padding:1.5mm 1mm;font-weight:900;font-size:11.5px;border:1px solid #000;width:${d.hideFinancials ? "26%" : "18%"};">الكمية</th>
+        ${d.hideFinancials ? "" : `<th style="text-align:left;padding:1.5mm 1mm;font-weight:900;font-size:11.5px;border:1px solid #000;width:30%;">المبلغ</th>`}
       </tr>
     </thead>
     <tbody>
@@ -211,14 +211,12 @@ export function printBrowserWorkOrderReceipt(
         <td style="padding:1.5mm 1mm;font-weight:800;border:1px solid #000;text-align:center;vertical-align:top;font-variant-numeric:tabular-nums;">
           ${d.quantity != null && String(d.quantity).trim() ? esc(fmtQty(d.quantity)) : "1"}
         </td>
-        <td style="padding:1.5mm 1mm;font-weight:900;border:1px solid #000;text-align:left;direction:ltr;vertical-align:top;font-variant-numeric:tabular-nums;white-space:nowrap;">
-          ${fmtC(d.total)}
-        </td>
+        ${d.hideFinancials ? "" : `<td style="padding:1.5mm 1mm;font-weight:900;border:1px solid #000;text-align:left;direction:ltr;vertical-align:top;font-variant-numeric:tabular-nums;white-space:nowrap;">${fmtC(d.total)}</td>`}
       </tr>
     </tbody>
   </table>
 
-  <table class="receipt-grid" style="width:100%;font-size:11px;border-collapse:collapse;border:1.5px solid #000;margin:2mm 0;color:#000;">
+  ${d.hideFinancials ? "" : `<table class="receipt-grid" style="width:100%;font-size:11px;border-collapse:collapse;border:1.5px solid #000;margin:2mm 0;color:#000;">
     <tbody>
       <tr style="background:#000;color:#fff;font-weight:900;">
         <td style="border:1px solid #000;padding:1.5mm;font-size:12px;font-weight:900;">الإجمالي</td>
@@ -250,7 +248,7 @@ export function printBrowserWorkOrderReceipt(
           : ""
       }
     </tbody>
-  </table>
+  </table>`}
 
   ${notesHtml}
 

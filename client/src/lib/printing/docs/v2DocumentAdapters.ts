@@ -311,6 +311,7 @@ export interface WorkOrderPrintData {
   subtotal: string | number;
   taxAmount?: string | number | null;
   total: string | number;
+  hideFinancials?: boolean;
 }
 
 export function printWorkOrder(d: WorkOrderPrintData): void {
@@ -336,6 +337,7 @@ export function printWorkOrder(d: WorkOrderPrintData): void {
     })),
     total: d.total,
     operationNotes: d.notes,
+    hideFinancials: d.hideFinancials,
     settings: COMPANY_SETTINGS,
   });
 }

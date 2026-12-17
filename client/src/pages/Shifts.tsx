@@ -86,26 +86,7 @@ function isBlindCountProtectedRow(row: Row): boolean {
   return (row as Row & { blindCountProtected?: boolean }).blindCountProtected === true;
 }
 
-function buildShiftCloseBreakdownProps(rep: RouterOutputs["shifts"]["report"] | undefined) {
-  const br = rep?.cashReconciliationBreakdown ?? rep?.cashReconciliation;
-  if (!br) return {};
-  const otherIn = D(br.otherCashIn ?? 0);
-  const rawRemitIn = D(rep?.deliveryInTotal ?? 0);
-  const remitIn = rawRemitIn.gt(0) ? (rawRemitIn.lt(otherIn) ? rawRemitIn : otherIn) : D(0);
-  const priorAndOtherIn = D(br.priorInvoiceCollections ?? 0).plus(otherIn).minus(remitIn);
-  const refundsAndOtherOut = D(br.cashRefunds ?? 0).plus(D(br.otherCashOut ?? 0));
-  const varianceReason = (rep?.shift as { varianceReason?: string | null } | undefined)?.varianceReason ?? null;
-  return {
-    cashSalesTotal: D(br.cashSales ?? 0).toFixed(2),
-    priorCollectionsTotal: priorAndOtherIn.toFixed(2),
-    remittancesInTotal: remitIn.toFixed(2),
-    cashRefundsTotal: refundsAndOtherOut.toFixed(2),
-    expensesTotal: D(br.expenses ?? 0).toFixed(2),
-    cashDropsTotal: D(br.cashDrops ?? 0).toFixed(2),
-    shopPaidDeliverySummary: rep?.shopPaidDeliverySummary ?? null,
-    varianceReason,
-  };
-}
+import { buildShiftCloseBreakdownProps } from "@/lib/printing/shiftRaster";
 
 export default function Shifts() {
   const searchStr = useSearch();
@@ -438,40 +419,24 @@ export default function Shifts() {
       }));
 
       if (open) {
-        // وردية مفتوحة: تقرير مبدئي بالتصميم الجديد (النقد المتوقع = الرصيد الافتتاحي مبدئياً)
-        await printShiftClose({
-          shiftId,
-          openedAt: sh.openedAt,
-          closedAt: new Date(),
-          cashierName,
-          branchName: bName,
-          openingBalance: sh.openingBalance,
-          invoiceCount: rep.invoiceCount,
-          salesTotal: rep.salesTotal, discountsTotal: rep.discountTotal ?? "0", returnsTotal: rep.returnsTotal ?? "0", heldDepositsCount: rep.heldDepositsCount ?? 0, heldDepositsTotal: rep.heldDepositsTotal ?? "0",
-          payments,
-          expectedCash: rep.expectedCash ?? sh.expectedCash ?? sh.openingBalance,
-          countedCash: sh.countedCash ?? "0",
-          variance: sh.variance ?? "0",
-          ...buildShiftCloseBreakdownProps(rep),
-        });
-      } else {
-        // وردية مغلقة: Z-Report نهائي
-        await printShiftClose({
-          shiftId,
-          openedAt: sh.openedAt,
-          closedAt: sh.closedAt ? new Date(sh.closedAt) : new Date(),
-          cashierName,
-          branchName: bName,
-          openingBalance: sh.openingBalance,
-          invoiceCount: rep.invoiceCount,
-          salesTotal: rep.salesTotal, discountsTotal: rep.discountTotal ?? "0", returnsTotal: rep.returnsTotal ?? "0", heldDepositsCount: rep.heldDepositsCount ?? 0, heldDepositsTotal: rep.heldDepositsTotal ?? "0",
-          payments,
-          expectedCash: sh.expectedCash ?? "0",
-          countedCash: sh.countedCash ?? "0",
-          variance: sh.variance ?? "0",
-          ...buildShiftCloseBreakdownProps(rep),
-        });
+        notify.err("الوردية لا تزال مفتوحة — كشف الإغلاق يُطبع بعد العدّ والإغلاق الفعلي فقط حفاظاً على الجرد الأعمى");
+        return;
       }
+      await printShiftClose({
+        shiftId,
+        openedAt: sh.openedAt,
+        closedAt: sh.closedAt ? new Date(sh.closedAt) : new Date(),
+        cashierName,
+        branchName: bName,
+        openingBalance: sh.openingBalance,
+        invoiceCount: rep.invoiceCount,
+        salesTotal: rep.salesTotal, discountsTotal: rep.discountTotal ?? "0", returnsTotal: rep.returnsTotal ?? "0", heldDepositsCount: rep.heldDepositsCount ?? 0, heldDepositsTotal: rep.heldDepositsTotal ?? "0",
+        payments,
+        expectedCash: sh.expectedCash ?? "0",
+        countedCash: sh.countedCash ?? "0",
+        variance: sh.variance ?? "0",
+        ...buildShiftCloseBreakdownProps(rep),
+      });
     } catch (e) {
       notify.err(e);
     } finally {
@@ -490,6 +455,7 @@ export default function Shifts() {
         return;
       }
       const sh = rep.shift as {
+        status?: string;
         openingBalance: string;
         expectedCash: string | null;
         countedCash: string | null;
@@ -497,6 +463,10 @@ export default function Shifts() {
         openedAt: string | Date;
         closedAt: string | Date | null;
       };
+      if (sh.status === "OPEN") {
+        notify.err("الوردية لا تزال مفتوحة — لا يمكن نسخ ملخص النقد المتوقع قبل الإغلاق");
+        return;
+      }
       // النَقد الداخل/الخارج = مَجموع الحَركات النَقدِية (CASH) حَسَب الاتجاه.
       let cashIn = D(0);
       let cashOut = D(0);
@@ -1046,8 +1016,9 @@ export default function Shifts() {
                         {
                           key: "zreport",
                           kind: "print",
-                          label: printing === r.id ? "جارٍ…" : "Z-report",
+                          label: printing === r.id ? "جارٍ…" : "كشف الإغلاق",
                           icon: Printer,
+                          hidden: r.status === "OPEN",
                           disabled: printing === r.id,
                           disabledReason: "التقرير قيد التحضير",
                           onSelect: () => void reprintZ(r.id),
@@ -1056,8 +1027,9 @@ export default function Shifts() {
                         {
                           key: "copy",
                           kind: "export",
-                          label: copying === r.id ? "جارٍ…" : "نسخ",
+                          label: copying === r.id ? "جارٍ…" : "نسخ الملخص",
                           icon: Copy,
+                          hidden: r.status === "OPEN",
                           disabled: copying === r.id,
                           disabledReason: "الملخص قيد التحضير",
                           onSelect: () => void copyZ(r.id),

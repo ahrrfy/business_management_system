@@ -8,6 +8,7 @@ import { notify, notifyPrintFailure } from "@/lib/notify";
 import { D, formatIqd } from "@/lib/money";
 import { releaseReservedPrintWindow, reservePrintWindow } from "@/lib/printing/brand";
 import { printShiftClose } from "@/lib/printing/print";
+import { buildShiftCloseBreakdownProps } from "@/lib/printing/shiftRaster";
 import { readShiftOutboxSummary, subscribeOutbox, type ShiftOutboxSummary } from "@/lib/offline/outbox";
 import {
   OutboxReadErrorOverridePanel,
@@ -116,6 +117,7 @@ export function ShiftCloseDialog({ C, shift, branchId, onClose, onClosed, me, br
         expectedCash: r.expectedCash,
         countedCash:  r.countedCash,
         variance:     r.variance,
+        ...buildShiftCloseBreakdownProps(rep),
         treasuryReturn: r.treasuryReturn
           ? {
               amount: r.countedCash,

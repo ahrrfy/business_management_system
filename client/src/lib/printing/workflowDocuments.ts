@@ -1,7 +1,7 @@
 import type { PrintDoc, PrintResult } from "./print";
 import { FONT_ORIGIN, esc, fmt } from "./brand";
 import type { DispatchSlipData } from "./printDeliveryDispatchSlip";
-import { fmtDateTime } from "@/lib/date";
+import { fmtBaghdadDateTime } from "@/lib/date";
 import type { WorkflowDocumentType } from "@shared/deliveryWorkflow";
 
 export interface WorkflowDocumentSnapshot {
@@ -59,7 +59,7 @@ export function workflowEventDocument(snapshot: WorkflowDocumentSnapshot): Print
   if (payload?.schemaVersion !== 1 || !payload.title || !Array.isArray(payload.rows) || payload.rows.some((row) => typeof row.label !== "string" || typeof row.value !== "string"))
     throw new Error("بيانات المستند الأصلي غير مكتملة؛ لا يمكن إنشاء إيصال من القيم الحية");
   return { kind: "zreport", title: payload.title, subtitle: payload.documentNumber ?? snapshot.documentNumber,
-    meta: [`وقت العملية: ${fmtDateTime(snapshot.eventOccurredAt)}`, `وقت الطباعة: ${fmtDateTime(new Date())}`,
+    meta: [`وقت العملية: ${fmtBaghdadDateTime(snapshot.eventOccurredAt)}`, `وقت الطباعة: ${fmtBaghdadDateTime(new Date())}`,
       snapshot.printHistory.some((attempt) => attempt.status === "SENT") ? "نسخة معاد طباعتها — من محطة سير العمل" : "نسخة من المستند المثبت"],
     columns: ["البيان", "القيمة"], rows: payload.rows.map((row) => [row.label, row.value]),
     totals: payload.totals?.map((total) => ({
@@ -71,11 +71,25 @@ export function workflowEventDocument(snapshot: WorkflowDocumentSnapshot): Print
   };
 }
 
+function isAllowedSameOriginAssetUrl(rawUrl: string): boolean {
+  if (!FONT_ORIGIN) return false;
+  const prefix = `${FONT_ORIGIN}/`;
+  return rawUrl.startsWith(prefix) && !rawUrl.slice(FONT_ORIGIN.length).startsWith("//");
+}
+
 function sanitizeCssText(css: string): string {
   return css
     .replace(/@import\b[^;{}]*(?:;|$)/gi, "")
     .replace(/expression\s*\(/gi, "blocked(")
-    .replace(/url\s*\(\s*(['"]?)\s*(?:javascript|vbscript|data:(?!image\/(?:png|jpe?g|webp|gif);base64,)|https?:|\/\/)/gi, "url($1about:invalid#")
+    .replace(/url\s*\(\s*(['"]?)\s*([^'")\s]+)\s*\1\s*\)/gi, (_full, quote: string, rawUrl: string) => {
+      if (isAllowedSameOriginAssetUrl(rawUrl)) {
+        return `url(${quote}${rawUrl}${quote})`;
+      }
+      if (/^(?:javascript|vbscript|data:(?!image\/(?:png|jpe?g|webp|gif);base64,)|https?:|\/\/)/i.test(rawUrl)) {
+        return `url(${quote}about:invalid#blocked${quote})`;
+      }
+      return `url(${quote}${rawUrl}${quote})`;
+    })
     .replace(/-moz-binding\s*:/gi, "blocked:")
     .replace(/behavior\s*:/gi, "blocked:");
 }

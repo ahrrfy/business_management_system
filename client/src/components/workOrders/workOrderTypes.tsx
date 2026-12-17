@@ -223,7 +223,7 @@ export function workOrderContactMessage(o: {
   });
 }
 
-export function printWoFromCard(o: WO | Detail) {
+export function printWoFromCard(o: WO | Detail, opts?: { hideFinancials?: boolean }) {
   const effectiveTotal = effectiveWoTotal(o);
   const specs = (o as { customizationText?: string | null }).customizationText ?? undefined;
   printWorkOrder({
@@ -239,6 +239,7 @@ export function printWoFromCard(o: WO | Detail) {
     items: [{ name: `${o.title} (${formatQuantity(o.quantity)} نسخة)`, unit: "مهمة", quantity: 1, unitPrice: effectiveTotal, total: effectiveTotal }],
     subtotal: effectiveTotal,
     total: effectiveTotal,
+    hideFinancials: opts?.hideFinancials,
   });
 }
 
@@ -279,7 +280,7 @@ export function printWoShippingLabel(o: {
   });
 }
 
-export function printWoThermalFromCard(o: WO | Detail) {
+export function printWoThermalFromCard(o: WO | Detail, opts?: { hideFinancials?: boolean }) {
   const effectiveTotal = effectiveWoTotal(o);
   const effectivePaid = effectiveWoDeposit(o);
   const effectiveBalance = positiveDiff(effectiveTotal, effectivePaid).toFixed(2);
@@ -301,5 +302,6 @@ export function printWoThermalFromCard(o: WO | Detail) {
     hasDelivery: Boolean(o.hasDelivery),
     deliveryFee: o.deliveryCost ?? null,
     deliveryFeeCollection: o.deliveryFeeCollection ?? null,
+    hideFinancials: opts?.hideFinancials,
   });
 }

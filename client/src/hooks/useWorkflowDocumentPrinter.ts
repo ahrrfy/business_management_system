@@ -220,9 +220,12 @@ export function useWorkflowDocumentPrinter(branchId?: number | null) {
         return;
       }
       const atDoor = payload.money.codAmount == null || (payload.money.feeCollection === "COURIER" && payload.money.deliveryFee == null) ? null : D(payload.money.codAmount).plus(payload.money.feeCollection === "COURIER" ? payload.money.deliveryFee! : 0).toFixed(2);
+      const unpaidInvoiceRem = payload.money.currentTotal != null ? round2(D(payload.money.currentTotal).minus(D(payload.money.paidAmount ?? 0)).clamp(0, Infinity)) : D(0);
+      const isCreditParcel = unpaidInvoiceRem.gt(0) && D(payload.money.codAmount ?? 0).lte(0);
       const result = await printShippingLabel({ orderNumber: payload.shipment.consignmentNumber, barcodeValue: payload.shipment.consignmentNumber, customerName: payload.recipient.name, customerPhone: payload.recipient.phone,
         governorate: payload.recipient.governorate, addressText: payload.recipient.address, total: atDoor, subtotal: payload.money.currentTotal, shippingFee: payload.money.deliveryFee, paidAmount: payload.money.paidAmount,
-        paymentState: resolveShippingLabelPaymentState(atDoor == null ? null : round2(D(atDoor)).toNumber()), deliveryPartyName: payload.party.name, createdAt: snapshot.eventOccurredAt, printedAt: new Date(), isReprint: attempt.request.copyType === "REPRINT", notes: payload.evidence?.notice,
+        ...(isCreditParcel ? { creditAmount: unpaidInvoiceRem.toFixed(2) } : {}),
+        paymentState: resolveShippingLabelPaymentState(atDoor == null ? null : round2(D(atDoor)).toNumber(), { isCredit: isCreditParcel }), deliveryPartyName: payload.party.name, createdAt: snapshot.eventOccurredAt, printedAt: new Date(), isReprint: attempt.request.copyType === "REPRINT", notes: payload.evidence?.notice,
         items: payload.invoices.map((invoice) => ({ productName: `فاتورة ${invoice.invoiceNumber}`, unitName: "", quantity: "1" })) }, { into: window });
       rememberOutcome(attempt, result.ok, "حجبت نافذة معاينة الملصق", "browser");
       await acknowledgeOutcome(attempt);

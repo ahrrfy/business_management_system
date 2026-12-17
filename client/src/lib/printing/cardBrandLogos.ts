@@ -3,7 +3,11 @@
  * يُستخدم في الفواتير المطبوعة (A4 والحرارية) عندما تكون طريقة الدفع بالبطاقة.
  */
 
-export const CARD_BRAND_LOGO_URL = "/visa-mastercard.png";
+import { FONT_ORIGIN } from "./brand";
+
+export const CARD_BRAND_LOGO_URL = FONT_ORIGIN
+  ? `${FONT_ORIGIN}/visa-mastercard.png`
+  : "/visa-mastercard.png";
 
 /** يتحقّق ممّا إذا كانت قيمة طريقة الدفع ترمز للدفع بالبطاقة (CARD أو نص يحوي «بطاقة»). */
 export function isCardPaymentMethod(value: string | null | undefined): boolean {

@@ -7,7 +7,7 @@ import { paymentMethodTerm } from "@shared/terms";
 // قيد: كل العناصر بأسود صافٍ (#000) والكتل المعكوسة خلفية سوداء + نصّ أبيض، بعتبة لمعان
 // مرفوعة (THRESHOLD) لتسمين الخطوط فيظهر الإيصال غامقاً واضحاً لا باهتاً.
 import { imageDataToRaster, type Raster } from "./escpos";
-import { fmtDate, fmtDateTime } from "../date";
+import { fmtBaghdadDate, fmtBaghdadDateTime, fmtBaghdadTime } from "../date";
 import { moneyInput, round2 } from "../money";
 import { CO, fmt, logoUrl } from "./brand";
 import type { ShiftOpenData, ShiftCloseData } from "./printTemplates";
@@ -16,6 +16,52 @@ import { CARD_BRAND_LOGO_URL, isCardPaymentMethod } from "./cardBrandLogos";
 const W = 576; // 80مم @ 203dpi
 const PAD = 16;
 const THRESHOLD = 160;
+
+export interface ShiftReportWaterfallLike {
+  cashReconciliationBreakdown?: {
+    cashSales?: string | number | null;
+    priorInvoiceCollections?: string | number | null;
+    otherCashIn?: string | number | null;
+    cashRefunds?: string | number | null;
+    otherCashOut?: string | number | null;
+    expenses?: string | number | null;
+    cashDrops?: string | number | null;
+  } | null;
+  cashReconciliation?: {
+    cashSales?: string | number | null;
+    priorInvoiceCollections?: string | number | null;
+    otherCashIn?: string | number | null;
+    cashRefunds?: string | number | null;
+    otherCashOut?: string | number | null;
+    expenses?: string | number | null;
+    cashDrops?: string | number | null;
+  } | null;
+  deliveryInTotal?: string | number | null;
+  shopPaidDeliverySummary?: ShiftCloseData["shopPaidDeliverySummary"];
+  shift?: { varianceReason?: string | null } | null;
+}
+
+/** استخراج شلال النقد الكامل (مبيعات نقدية + تحصيلات سابقة + تسليمات مناديب − مرتجعات − مصروفات − تسليمات خزينة) لإيصال إغلاق الوردية. */
+export function buildShiftCloseBreakdownProps(rep: ShiftReportWaterfallLike | null | undefined) {
+  const br = rep?.cashReconciliationBreakdown ?? rep?.cashReconciliation;
+  if (!br) return {};
+  const otherIn = moneyInput(br.otherCashIn ?? 0);
+  const rawRemitIn = moneyInput(rep?.deliveryInTotal ?? 0);
+  const remitIn = rawRemitIn.gt(0) ? (rawRemitIn.lt(otherIn) ? rawRemitIn : otherIn) : moneyInput(0);
+  const priorAndOtherIn = moneyInput(br.priorInvoiceCollections ?? 0).plus(otherIn).minus(remitIn);
+  const refundsAndOtherOut = moneyInput(br.cashRefunds ?? 0).plus(moneyInput(br.otherCashOut ?? 0));
+  const varianceReason = rep?.shift?.varianceReason ?? null;
+  return {
+    cashSalesTotal: round2(moneyInput(br.cashSales ?? 0)).toFixed(2),
+    priorCollectionsTotal: round2(priorAndOtherIn).toFixed(2),
+    remittancesInTotal: round2(remitIn).toFixed(2),
+    cashRefundsTotal: round2(refundsAndOtherOut).toFixed(2),
+    expensesTotal: round2(moneyInput(br.expenses ?? 0)).toFixed(2),
+    cashDropsTotal: round2(moneyInput(br.cashDrops ?? 0)).toFixed(2),
+    shopPaidDeliverySummary: rep?.shopPaidDeliverySummary ?? null,
+    varianceReason,
+  };
+}
 
 
 
@@ -225,9 +271,9 @@ export async function shiftOpenToCanvas(
   if (typeof document === "undefined") return null;
   await ensureFonts();
 
-  const date    = fmtDate(d.openedAt);
-  const time    = fmtDateTime(d.openedAt).split("، ")[1] ?? "—";
-  const printed = fmtDateTime(d.openedAt);
+  const date    = fmtBaghdadDate(d.openedAt);
+  const time    = fmtBaghdadTime(d.openedAt);
+  const printed = fmtBaghdadDateTime(d.openedAt);
 
   const estH = 1500;
   const canvas = document.createElement("canvas");
@@ -321,9 +367,9 @@ export async function shiftCloseToCanvas(
   const cardImg = hasCardRow ? await loadImage(CARD_BRAND_LOGO_URL) : null;
 
   const openedStr = d.openedAt
-    ? fmtDateTime(d.openedAt)
+    ? fmtBaghdadDateTime(d.openedAt)
     : "—";
-  const closedStr = fmtDateTime(d.closedAt);
+  const closedStr = fmtBaghdadDateTime(d.closedAt);
   const duration  = calcDuration(d.openedAt, d.closedAt);
 
   const discounts = round2(moneyInput(d.discountsTotal));
