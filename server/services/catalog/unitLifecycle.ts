@@ -17,6 +17,8 @@ import {
   products,
   purchaseOrderItems,
   purchaseOrders,
+  purchaseRequisitionItems,
+  purchaseRequisitions,
   quotationItems,
   quotations,
   receptionDraftLines,
@@ -601,6 +603,35 @@ export async function supersedeSubUnit(
               what: "لا يمكن استبدال معامل العبوة الفرعية لوجود عرض سعر مفتوح عليها",
               why: `يوجد عرض سعر مفتوح (${openQuote.quoteNumber}) يعتمد على هذه العبوة بمعاملها الحالي`,
               doThis: "حوّل عرض السعر إلى فاتورة أو أغلقه أولاً ثم أعد تعديل معامل العبوة",
+            }),
+          });
+        }
+        const [openReq] = await tx
+          .select({ requisitionNumber: purchaseRequisitions.requisitionNumber })
+          .from(purchaseRequisitionItems)
+          .innerJoin(
+            purchaseRequisitions,
+            eq(purchaseRequisitionItems.requisitionId, purchaseRequisitions.id),
+          )
+          .where(
+            and(
+              eq(purchaseRequisitionItems.productUnitId, unitId),
+              inArray(purchaseRequisitions.status, [
+                "DRAFT",
+                "SUBMITTED",
+                "APPROVED",
+                "PARTIALLY_ORDERED",
+              ]),
+            ),
+          )
+          .limit(1);
+        if (openReq) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: appErrorMessage({
+              what: "لا يمكن استبدال معامل العبوة الفرعية لوجود طلب شراء مفتوح عليها",
+              why: `يوجد طلب شراء مفتوح (${openReq.requisitionNumber}) يعتمد على هذه العبوة بمعاملها الحالي`,
+              doThis: "أكمل أمر الشراء المرتبط بطلب الشراء أو أغلقه أولاً ثم أعد تعديل معامل العبوة",
             }),
           });
         }

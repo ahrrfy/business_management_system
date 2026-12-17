@@ -258,6 +258,7 @@ export async function assertNoOpenDeactivationCommitmentsTx(
     openDrafts,
     openWorkOrders,
     openQuotations,
+    openRequisitions,
   ] = await Promise.all([
     tx
       .selectDistinct({ name: products.name })
@@ -345,6 +346,27 @@ export async function assertNoOpenDeactivationCommitmentsTx(
         ),
       )
       .limit(8),
+    tx
+      .selectDistinct({ requisitionNumber: purchaseRequisitions.requisitionNumber })
+      .from(purchaseRequisitionItems)
+      .innerJoin(
+        purchaseRequisitions,
+        eq(purchaseRequisitionItems.requisitionId, purchaseRequisitions.id),
+      )
+      .where(
+        and(
+          unitIds.length
+            ? sql`(${inArray(purchaseRequisitionItems.variantId, variantIds)} OR ${inArray(purchaseRequisitionItems.productUnitId, unitIds)})`
+            : inArray(purchaseRequisitionItems.variantId, variantIds),
+          inArray(purchaseRequisitions.status, [
+            "DRAFT",
+            "SUBMITTED",
+            "APPROVED",
+            "PARTIALLY_ORDERED",
+          ]),
+        ),
+      )
+      .limit(8),
   ]);
 
   const blockers: string[] = [];
@@ -368,6 +390,9 @@ export async function assertNoOpenDeactivationCommitmentsTx(
   }
   if (openQuotations.length) {
     blockers.push(`عروض أسعار مفتوحة (${openQuotations.map((q) => q.quoteNumber).join("، ")})`);
+  }
+  if (openRequisitions.length) {
+    blockers.push(`طلبات شراء مفتوحة (${openRequisitions.map((r) => r.requisitionNumber).join("، ")})`);
   }
 
   if (blockers.length > 0) {
