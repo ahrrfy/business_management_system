@@ -169,7 +169,7 @@ export function StorefrontProductDialog({
                   animate={{ opacity: 1 }}
                   exit={{ opacity: 0 }}
                   transition={settleTransition}
-                  className="fixed inset-0 z-40 bg-slate-900/45 backdrop-blur-[8px]"
+                  className="fixed inset-0 z-[60] bg-slate-900/45 backdrop-blur-[8px]"
                 />
               </DialogPrimitive.Overlay>
               <DialogPrimitive.Content
@@ -216,7 +216,7 @@ export function StorefrontProductDialog({
                       setSelectedId(null);
                     }
                   }}
-                  className="storefront fixed bottom-0 left-1/2 z-50 flex max-h-[min(780px,calc(100dvh-1rem-env(safe-area-inset-top)))] w-[calc(100%-0.5rem)] max-w-4xl -translate-x-1/2 flex-col overflow-hidden overscroll-contain rounded-t-3xl border border-slate-200/70 bg-white/95 p-3 shadow-2xl outline-none backdrop-blur-[18px] saturate-150 dark:border-slate-800 dark:bg-slate-900/95 sm:bottom-auto sm:top-1/2 sm:w-[calc(100%-2rem)] sm:-translate-y-1/2 sm:rounded-2xl"
+                  className="storefront fixed bottom-0 left-1/2 z-[61] flex max-h-[min(780px,calc(100dvh-1rem-env(safe-area-inset-top)))] w-[calc(100%-0.5rem)] max-w-4xl -translate-x-1/2 flex-col overflow-hidden overscroll-contain rounded-t-3xl border border-slate-200/70 bg-white/95 p-3 shadow-2xl outline-none backdrop-blur-[18px] saturate-150 dark:border-slate-800 dark:bg-slate-900/95 sm:bottom-auto sm:top-1/2 sm:w-[calc(100%-2rem)] sm:-translate-y-1/2 sm:rounded-2xl"
                   style={{
                     paddingBottom: "calc(.75rem + env(safe-area-inset-bottom))",
                   }}

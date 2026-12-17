@@ -2537,7 +2537,7 @@ async function createOnlineOrderAttempt(
           }),
         });
       }
-      if (requiredBase > available.availableBase) {
+      if (requiredBase > available.availableBase && !available.allowBackorder) {
         throw new TRPCError({
           code: "BAD_REQUEST",
           message: appErrorMessage({

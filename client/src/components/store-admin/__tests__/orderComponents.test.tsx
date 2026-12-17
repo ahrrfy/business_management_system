@@ -656,6 +656,7 @@ describe("Store Order Components Suite", () => {
         id: 501,
         branchId: 2,
         orderNumber: "SO-501",
+        governorate: "بغداد",
         total: 27000,
         customerName: "فاطمة حيدر",
         deliveryFree: true,

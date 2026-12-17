@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { FILTER_LABELS } from "@shared/uiContracts";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { todayYmdBaghdad } from "@shared/promotionScheduling";
-import { CalendarClock, Download, Plus, X } from "lucide-react";
+import { CalendarClock, Download, Pencil, Plus, X } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -13,6 +13,7 @@ import { Badge } from "@/components/ui/badge";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { Field } from "@/components/product/variantBits";
 import { notify } from "@/lib/notify";
+import { confirm } from "@/lib/confirm";
 import { trpc } from "@/lib/trpc";
 import { canSeeGate } from "@/lib/navVisibility";
 import { useUrlFilters } from "@/hooks/useUrlFilters";
@@ -66,12 +67,30 @@ export default function Campaigns() {
   const offers = trpc.salesPromotions.list.useQuery({ includeInactive: true });
   const [f, setF, resetF] = useUrlFilters({ q: "", status: "" });
   const [show, setShow] = useState(false);
+  const [editingId, setEditingId] = useState<number | null>(null);
   const [name,setName]=useState(""); const [objective,setObjective]=useState(""); const [startsOn,setStarts]=useState(""); const [endsOn,setEnds]=useState("");
   // حارس فقد بيانات: النموذج يظهر بأزرار «حملة جديدة»، وأيّ حقل مكتوب يستحقّ التحذير قبل مغادرة الصفحة.
   const isFormDirty = show && (name.trim() !== "" || objective.trim() !== "" || startsOn !== "" || endsOn !== "");
   useUnsavedGuard(isFormDirty);
-  const create = trpc.crm.campaigns.create.useMutation({ onSuccess: async()=>{await utils.crm.campaigns.list.invalidate();await utils.crm.dashboard.invalidate();setShow(false);setName("");setObjective("");setStarts("");setEnds("");notify.ok("تم إنشاء الحملة");}, onError:e=>notify.err(e) });
+  const resetForm = () => { setShow(false); setEditingId(null); setName(""); setObjective(""); setStarts(""); setEnds(""); };
+  const create = trpc.crm.campaigns.create.useMutation({ onSuccess: async()=>{await utils.crm.campaigns.list.invalidate();await utils.crm.dashboard.invalidate();resetForm();notify.ok("تم إنشاء الحملة");}, onError:e=>notify.err(e) });
+  const update = trpc.crm.campaigns.update.useMutation({ onSuccess: async()=>{await utils.crm.campaigns.list.invalidate();await utils.crm.dashboard.invalidate();resetForm();notify.ok("تم تحديث بيانات الحملة");}, onError:e=>notify.err(e) });
   const transition = trpc.crm.campaigns.transition.useMutation({ onSuccess: async()=>{await utils.crm.campaigns.list.invalidate();await utils.crm.dashboard.invalidate();}, onError:e=>notify.err(e) });
+  const handleTransition = async (campaignId: number, campaignName: string, targetStatus: string) => {
+    if (targetStatus === "ENDED") {
+      const ok = await confirm({ variant: "danger", title: "إنهاء الحملة نهائياً", description: `سيتم إغلاق الحملة «${campaignName}» نهائياً ولا يمكن إعادة تشغيلها لاحقاً.`, confirmText: "إنهاء الحملة" });
+      if (!ok) return;
+    }
+    transition.mutate({ id: campaignId, status: targetStatus as any });
+  };
+  const openEditCampaign = (c: NonNullable<typeof list.data>[number]) => {
+    setEditingId(c.id);
+    setName(c.name);
+    setObjective(c.objective ?? "");
+    setStarts(toYmd(c.startsOn));
+    setEnds(toYmd(c.endsOn));
+    setShow(true);
+  };
 
   const rows = useMemo(() => {
     const needle = f.q.trim().toLowerCase();
@@ -111,10 +130,10 @@ export default function Campaigns() {
     });
   };
 
-  return <div className="max-w-6xl mx-auto space-y-4 pb-8"><PageHeader title="الحملات الإعلانية" description="سجلّ الهدف والاعتماد والجدولة الذي يربط العروض والكوبونات والنتائج." actions={canManage?<Button onClick={()=>setShow(v=>!v)}><Plus className="size-4"/> حملة جديدة</Button>:undefined}/>
+  return <div className="max-w-6xl mx-auto space-y-4 pb-8"><PageHeader title="الحملات الإعلانية" description="سجلّ الهدف والاعتماد والجدولة الذي يربط العروض والكوبونات والنتائج." actions={canManage?<Button onClick={()=>{ if (show && !editingId) resetForm(); else { setEditingId(null); setName(""); setObjective(""); setStarts(""); setEnds(""); setShow(true); } }}><Plus className="size-4"/> حملة جديدة</Button>:undefined}/>
     <Card><CardContent className="flex items-start gap-3 p-4 text-sm"><CalendarClock aria-hidden className="mt-0.5 size-5 shrink-0 text-muted-foreground"/><div><div className="font-medium">الجدولة وقرار التشغيل منفصلان</div><p className="mt-1 text-muted-foreground">تاريخا الحملة يحددان نافذة التخطيط، أمّا الاعتماد والتشغيل والإيقاف فتُدار من أزرار الحالة. الحملة لا تفعّل أو توقف العروض المرتبطة تلقائياً؛ لكل عرض نافذته وتفعيله الخاصان.</p></div></CardContent></Card>
     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4"><Metric label="حملات نشطة" value={operations.active} note="قرار التشغيل الحالي"/><Metric label="بانتظار قرار" value={operations.awaitingDecision} note="مراجعة أو اعتماد"/><Metric label="مجدولة" value={operations.scheduled} note="جاهزة لقرار التشغيل"/><Metric label="بلا عرض سارٍ الآن" value={operations.withoutLiveOffers} note="لن تنتج خصماً الآن"/></div>
-    {show&&<Card><CardHeader><CardTitle className="text-base">حملة جديدة</CardTitle></CardHeader><CardContent className="grid md:grid-cols-2 gap-4"><Field label="اسم الحملة" required className="md:col-span-2"><Input value={name} onChange={e=>setName(e.target.value)}/></Field><Field label="الهدف" className="md:col-span-2"><Textarea value={objective} onChange={e=>setObjective(e.target.value)} rows={3}/></Field><Field label="تبدأ" hint="نافذة تخطيط؛ لا تشغّل الحملة تلقائياً"><Input type="date" value={startsOn} onChange={e=>setStarts(e.target.value)}/></Field><Field label="تنتهي" hint="راجع قرار الإنهاء عند بلوغ التاريخ"><Input type="date" value={endsOn} onChange={e=>setEnds(e.target.value)}/></Field><div className="md:col-span-2 flex justify-end"><Button disabled={!name.trim()||create.isPending} onClick={()=>create.mutate({name,objective:objective||null,startsOn:startsOn||null,endsOn:endsOn||null})}>حفظ المسوّدة</Button></div></CardContent></Card>}
+    {show&&<Card><CardHeader className="flex flex-row items-center justify-between"><CardTitle className="text-base">{editingId != null ? "تعديل بيانات الحملة" : "حملة جديدة"}</CardTitle><Button variant="ghost" size="sm" onClick={resetForm}>إلغاء</Button></CardHeader><CardContent className="grid md:grid-cols-2 gap-4"><Field label="اسم الحملة" required className="md:col-span-2"><Input value={name} onChange={e=>setName(e.target.value)}/></Field><Field label="الهدف" className="md:col-span-2"><Textarea value={objective} onChange={e=>setObjective(e.target.value)} rows={3}/></Field><Field label="تبدأ" hint="نافذة تخطيط؛ لا تشغّل الحملة تلقائياً"><Input type="date" value={startsOn} onChange={e=>setStarts(e.target.value)}/></Field><Field label="تنتهي" hint="راجع قرار الإنهاء عند بلوغ التاريخ"><Input type="date" value={endsOn} onChange={e=>setEnds(e.target.value)}/></Field><div className="md:col-span-2 flex justify-end"><Button disabled={!name.trim()||create.isPending||update.isPending} onClick={()=> editingId != null ? update.mutate({id:editingId,name,objective:objective||null,startsOn:startsOn||null,endsOn:endsOn||null}) : create.mutate({name,objective:objective||null,startsOn:startsOn||null,endsOn:endsOn||null})}>{editingId != null ? "حفظ التعديلات" : "حفظ المسوّدة"}</Button></div></CardContent></Card>}
 
     <Card><CardContent className="p-3 flex flex-wrap items-center gap-2">
       <UnifiedSearchInput debounceMs={0} value={f.q} onChange={(val)=>setF({q:val})} placeholder="بحث بالاسم أو الهدف…" aria-label="بحث في الحملات" className="h-9 w-full sm:w-64" wrapperClassName="min-w-48 flex-1 sm:flex-none" barcode={false} />
@@ -134,7 +153,7 @@ export default function Campaigns() {
       <span className="text-xs text-muted-foreground ms-auto">{list.isLoading ? ACTION_LABELS.loading : `${rows.length.toLocaleString("ar-IQ-u-nu-latn")} حملة`}</span>
     </CardContent></Card>
 
-    <div className="grid gap-3">{rows.map(c=>{ const window = campaignWindow(c.startsOn,c.endsOn,today); const linkedOffers = offersByCampaign.get(c.id) ?? { total:0, active:0, live:0 }; const needsOffer = (c.status === "SCHEDULED" || c.status === "ACTIVE") && linkedOffers.live === 0; return <Card key={c.id}><CardContent className="p-4 flex flex-col md:flex-row md:items-center gap-3"><div className="flex-1"><div className="flex flex-wrap items-center gap-2"><b>{c.name}</b><Badge variant="outline" className={campaignStatusBadgeClass(c.status)}>{LABEL[c.status]}</Badge><Badge variant="outline" className={window.className}>{window.label}</Badge></div>{c.objective&&<p className="text-sm text-muted-foreground mt-1">{c.objective}</p>}<div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground"><span>نافذة التخطيط: {window.detail}</span><span>العروض المرتبطة: {linkedOffers.total}، النشطة: {linkedOffers.active}، السارية: {linkedOffers.live}</span></div>{needsOffer&&<p className="mt-2 text-xs text-[var(--sem-warn)]">لا يوجد عرض مرتبط سارٍ الآن؛ تشغيل الحملة وحده لا يطبّق خصماً على المبيعات.</p>}</div>{canManage&&<div className="flex flex-wrap gap-2">{(NEXT[c.status]??[]).map(status=><Button key={status} size="sm" variant={status==="ENDED"?"destructive":"outline"} disabled={transition.isPending} onClick={()=>transition.mutate({id:c.id,status:status as any})}>{transitionLabel(status)}</Button>)}</div>}</CardContent></Card>; })}{rows.length===0&&<div className="text-center py-16 text-muted-foreground">{list.data?.length?"لا حملات مطابقة للفلاتر.":"لا حملات بعد."}</div>}</div>
+    <div className="grid gap-3">{rows.map(c=>{ const window = campaignWindow(c.startsOn,c.endsOn,today); const linkedOffers = offersByCampaign.get(c.id) ?? { total:0, active:0, live:0 }; const needsOffer = (c.status === "SCHEDULED" || c.status === "ACTIVE") && linkedOffers.live === 0; return <Card key={c.id}><CardContent className="p-4 flex flex-col md:flex-row md:items-center gap-3"><div className="flex-1"><div className="flex flex-wrap items-center gap-2"><b>{c.name}</b><Badge variant="outline" className={campaignStatusBadgeClass(c.status)}>{LABEL[c.status]}</Badge><Badge variant="outline" className={window.className}>{window.label}</Badge></div>{c.objective&&<p className="text-sm text-muted-foreground mt-1">{c.objective}</p>}<div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground"><span>نافذة التخطيط: {window.detail}</span><span>العروض المرتبطة: {linkedOffers.total}، النشطة: {linkedOffers.active}، السارية: {linkedOffers.live}</span></div>{needsOffer&&<p className="mt-2 text-xs text-[var(--sem-warn)]">لا يوجد عرض مرتبط سارٍ الآن؛ تشغيل الحملة وحده لا يطبّق خصماً على المبيعات.</p>}</div>{canManage&&<div className="flex flex-wrap gap-2">{c.status!=="ENDED"&&<Button size="sm" variant="ghost" className="gap-1" onClick={()=>openEditCampaign(c)}><Pencil className="size-3.5"/> تعديل</Button>}{(NEXT[c.status]??[]).map(status=><Button key={status} size="sm" variant={status==="ENDED"?"destructive":"outline"} disabled={transition.isPending} onClick={()=>void handleTransition(c.id, c.name, status)}>{transitionLabel(status)}</Button>)}</div>}</CardContent></Card>; })}{rows.length===0&&<div className="text-center py-16 text-muted-foreground">{list.data?.length?"لا حملات مطابقة للفلاتر.":"لا حملات بعد."}</div>}</div>
   </div>;
 }
 

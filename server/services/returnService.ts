@@ -1,5 +1,8 @@
 import { lockEconomicInventoryScope, readEconomicVariant } from "./inventory/economicOwnership";
-import { voidUnusedCouponsIssuedByInvoiceTx } from "./couponService";
+import {
+  releaseRedeemedCouponsForFullReturnTx,
+  voidUnusedCouponsIssuedByInvoiceTx,
+} from "./couponService";
 import { syncInvoiceSadaqahInTx } from "./zakatSadaqah/invoiceHook";
 import { effectiveDeliveryLedgerEntrySql } from "./delivery/legacyLedger";
 import { reverseAutoOffsetShopDeliveryFeeTx } from "./delivery/shopFeeAutoOffset";
@@ -2411,12 +2414,17 @@ export async function returnSaleInTx(
         }
       }
     }
+    if (!input.internalCorrectionReversal) {
+      await voidUnusedCouponsIssuedByInvoiceTx(tx, input.invoiceId);
+    }
+    let fullReturnLinkedOrderIds: number[] = [];
     if (inv.sourceType === "ONLINE") {
       const linkedOrders = await tx
         .select({ id: onlineOrders.id, orderNumber: onlineOrders.orderNumber })
         .from(onlineOrders)
         .where(eq(onlineOrders.invoiceId, input.invoiceId))
         .for("update");
+      fullReturnLinkedOrderIds = linkedOrders.map((o) => Number(o.id));
       await tx
         .update(onlineOrders)
         .set({
@@ -2442,6 +2450,18 @@ export async function returnSaleInTx(
           reasonLabel: `استرداد نقاط مرتجع كامل للطلب ${ord.orderNumber}`,
         });
       }
+    }
+    if (!input.internalCorrectionReversal) {
+      await releaseRedeemedCouponsForFullReturnTx(tx, {
+        invoiceId: input.invoiceId,
+        onlineOrderIds: fullReturnLinkedOrderIds,
+        reason:
+          resolutionReason ||
+          (typeof input.operatorReason === "string"
+            ? input.operatorReason.trim()
+            : null) ||
+          "مرتجع فاتورة كامل",
+      });
     }
     if (!input.internalCorrectionReversal && !isUnremittedDelivery) {
       const fullExtraCodRelief = round2(
@@ -3774,9 +3794,7 @@ export async function returnSaleInTx(
     .where(eq(invoices.id, input.invoiceId));
 
   if (!input.internalCorrectionReversal) {
-    if (fullyReturned) {
-      await voidUnusedCouponsIssuedByInvoiceTx(tx, input.invoiceId);
-    }
+    let cumulativeFullReturnOrderIds: number[] = [];
     if (fullyReturned && inv.sourceType === "ONLINE") {
       await tx
         .update(onlineOrders)
@@ -3795,6 +3813,25 @@ export async function returnSaleInTx(
             sql`${onlineOrders.status} != 'CANCELLED'`,
           ),
         );
+      const linkedForCoupon = await tx
+        .select({ id: onlineOrders.id })
+        .from(onlineOrders)
+        .where(eq(onlineOrders.invoiceId, input.invoiceId))
+        .for("update");
+      cumulativeFullReturnOrderIds = linkedForCoupon.map((o) => Number(o.id));
+    }
+    if (fullyReturned) {
+      await voidUnusedCouponsIssuedByInvoiceTx(tx, input.invoiceId);
+      await releaseRedeemedCouponsForFullReturnTx(tx, {
+        invoiceId: input.invoiceId,
+        onlineOrderIds: cumulativeFullReturnOrderIds,
+        reason:
+          resolutionReason ||
+          (typeof input.operatorReason === "string"
+            ? input.operatorReason.trim()
+            : null) ||
+          "مرتجع فاتورة كامل",
+      });
     }
   }
 

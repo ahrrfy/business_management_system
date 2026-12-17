@@ -267,6 +267,69 @@ export async function createCrmCampaign(
   return { campaignId };
 }
 
+export async function updateCrmCampaign(
+  actor: CrmActor,
+  input: {
+    id: number;
+    name: string;
+    objective?: string | null;
+    startsOn?: string | null;
+    endsOn?: string | null;
+  },
+) {
+  if (input.startsOn && input.endsOn && input.endsOn < input.startsOn) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تاريخ نهاية الحملة أقدم من بدايتها",
+        why: `تاريخ النهاية (${input.endsOn}) يسبق تاريخ البداية (${input.startsOn})`,
+        doThis: "حدد تاريخ نهاية مساوياً لتاريخ البداية أو لاحقاً له ثم أعد الحفظ",
+      }),
+    });
+  }
+  const previous = await withTx(async (tx) => {
+    const campaign = await getCampaignForWrite(tx, input.id, actor);
+    if (campaign.status === "ENDED") {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "لا يمكن تعديل حملة منتهية",
+          why: "الحملة أُنهيت نهائياً وأُقفلت بياناتها التخطيطية لأغراض التقارير",
+          doThis: "أنشئ حملة جديدة بدلاً من تعديل الحملة المنتهية",
+        }),
+      });
+    }
+    await tx
+      .update(crmCampaigns)
+      .set({
+        name: input.name.trim(),
+        objective: input.objective?.trim() || null,
+        startsOn: input.startsOn ? new Date(input.startsOn) : null,
+        endsOn: input.endsOn ? new Date(input.endsOn) : null,
+      })
+      .where(eq(crmCampaigns.id, input.id));
+    return {
+      name: campaign.name,
+      objective: campaign.objective,
+      startsOn: campaign.startsOn,
+      endsOn: campaign.endsOn,
+    };
+  });
+  await logAudit(actor.audit, {
+    action: "crm.campaign.update",
+    entityType: "crmCampaign",
+    entityId: input.id,
+    oldValue: previous,
+    newValue: {
+      name: input.name.trim(),
+      objective: input.objective?.trim() || null,
+      startsOn: input.startsOn ?? null,
+      endsOn: input.endsOn ?? null,
+    },
+  });
+  return { ok: true };
+}
+
 export async function transitionCrmCampaign(
   actor: CrmActor,
   input: { id: number; status: CampaignStatus },
@@ -1115,6 +1178,87 @@ export async function createUnifiedCrmCouponProgram(
     pdf,
     pdfWarning,
   };
+}
+
+export async function updateCrmCouponProgram(
+  actor: CrmActor,
+  input: {
+    programId: number;
+    name: string;
+    validTo?: string | null;
+    campaignId?: number | null;
+  },
+) {
+  const previous = await withTx(async (tx) => {
+    const program = (
+      await tx
+        .select()
+        .from(couponPrograms)
+        .where(eq(couponPrograms.id, input.programId))
+        .for("update")
+        .limit(1)
+    )[0];
+    if (!program) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "برنامج الكوبونات غير موجود",
+          why: `لم يتم العثور على برنامج الكوبونات برقم التعريف ${input.programId}`,
+          doThis: "تأكد من اختيار برنامج كوبونات صالح من القائمة ثم أعد المحاولة",
+        }),
+      });
+    }
+    ownBranch(actor, program.branchId == null ? null : Number(program.branchId));
+    if (program.status === "ENDED") {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "لا يمكن تعديل برنامج كوبونات منتهٍ",
+          why: "البرامج المنتهية مقفلة نهائياً حفاظاً على سجلات التدقيق والأداء",
+          doThis: "أنشئ برنامج كوبونات جديداً بدلاً من تعديل البرنامج المنتهي",
+        }),
+      });
+    }
+    const validFromYmd =
+      program.validFrom instanceof Date
+        ? program.validFrom.toISOString().slice(0, 10)
+        : String(program.validFrom ?? "").slice(0, 10);
+    if (input.validTo && validFromYmd && input.validTo < validFromYmd) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تاريخ انتهاء البرنامج أقدم من تاريخ بدايته",
+          why: `تاريخ الانتهاء (${input.validTo}) يسبق تاريخ بداية البرنامج (${validFromYmd})`,
+          doThis: "اختر تاريخ انتهاء مساوياً لتاريخ البداية أو لاحقاً له",
+        }),
+      });
+    }
+    await tx
+      .update(couponPrograms)
+      .set({
+        name: input.name.trim(),
+        validTo: input.validTo ? new Date(input.validTo) : null,
+        campaignId: input.campaignId ?? null,
+      })
+      .where(eq(couponPrograms.id, input.programId));
+    return {
+      name: program.name,
+      validTo: program.validTo,
+      campaignId: program.campaignId,
+    };
+  });
+  await logAudit(actor.audit, {
+    action: "crm.couponProgram.update",
+    entityType: "couponProgram",
+    entityId: input.programId,
+    oldValue: previous,
+    newValue: {
+      name: input.name.trim(),
+      validTo: input.validTo ?? null,
+      campaignId: input.campaignId ?? null,
+    },
+  });
+  return { ok: true };
 }
 
 export async function setCrmCouponProgramStatus(

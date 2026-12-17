@@ -17,7 +17,7 @@ import {
   promotions,
 } from "../../drizzle/schema";
 import type { Tx } from "../db";
-import { extractAffectedRows } from "../lib/insertId";
+import { extractAffectedRows, extractInsertId } from "../lib/insertId";
 import { DecimalInput, money, round2, toDbMoney } from "./money";
 import type Decimal from "decimal.js";
 import type { PriceTier } from "./pricing";
@@ -377,6 +377,41 @@ export async function reserveCouponForOnlineOrder(
   if (coupon.customerId != null && coupon.customerId !== input.customerId) {
     throw new TRPCError({ code: "FORBIDDEN", message: "الكوبون مخصص لعميل آخر" });
   }
+  const existingReleased = (
+    await tx
+      .select({ id: couponReservations.id, status: couponReservations.status })
+      .from(couponReservations)
+      .where(eq(couponReservations.onlineOrderId, input.onlineOrderId))
+      .for("update")
+      .limit(1)
+  )[0];
+  if (existingReleased) {
+    if (existingReleased.status !== "RELEASED") {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "حجز القسيمة مسجّل مسبقاً على هذا الطلب",
+          why: `حالة حجز القسيمة الحالية على الطلب هي ${existingReleased.status}`,
+          doThis: "أعد تحميل تفاصيل الطلب للتحقق من حالة القسيمة",
+        }),
+      });
+    }
+    await tx
+      .update(couponReservations)
+      .set({
+        couponId: coupon.couponId,
+        programId: coupon.programId,
+        customerId: input.customerId,
+        branchId: input.branchId,
+        discountAmount: toDbMoney(input.discountAmount),
+        status: "ACTIVE",
+        expiresAt: input.expiresAt,
+        releasedAt: null,
+        releaseReason: null,
+      })
+      .where(eq(couponReservations.id, Number(existingReleased.id)));
+    return;
+  }
   await tx.insert(couponReservations).values({
     couponId: coupon.couponId,
     programId: coupon.programId,
@@ -531,6 +566,166 @@ export async function consumeReservedCoupon(
   if (extractAffectedRows(transitioned) !== 1) {
     throw new TRPCError({ code: "CONFLICT", message: "تغيّرت حالة حجز القسيمة أثناء الإرسال" });
   }
+}
+
+/**
+ * يحرّر أي قسيمة استُهلكت على الفاتورة عند إرجاعها بالكامل (`invoices.status = 'RETURNED'`)
+ * أو فشل توصيل الطرد، بنفس عقد `couponExecutor` في محرّك العكس:
+ * إنقاص `redemptionCount`، وإعادة `REDEEMED -> ACTIVE` (أو `VOID` إن انتهت الصلاحية، مع عدم المساس بـ `VOID` الإداري)،
+ * وحفظ أثر `documentEffects` `REVERSE` لتاريخ الكوبون، وحذف صف `couponRedemptions` وتحرير حجز الطلب الإلكتروني المرتبط.
+ */
+export async function releaseRedeemedCouponsForFullReturnTx(
+  tx: Tx,
+  input: { invoiceId: number; onlineOrderIds?: readonly number[]; reason?: string | null },
+): Promise<number> {
+  const redemptions = await tx
+    .select()
+    .from(couponRedemptions)
+    .where(eq(couponRedemptions.invoiceId, input.invoiceId))
+    .for("update");
+  if (redemptions.length === 0) return 0;
+
+  const todayYmd = baghdadToday();
+  let releasedCount = 0;
+  for (const redemption of redemptions) {
+    const couponRow = (
+      await tx
+        .select({ coupon: coupons, program: couponPrograms })
+        .from(coupons)
+        .leftJoin(couponPrograms, eq(coupons.programId, couponPrograms.id))
+        .where(eq(coupons.id, Number(redemption.couponId)))
+        .for("update")
+        .limit(1)
+    )[0];
+    const coupon = couponRow?.coupon;
+    if (coupon) {
+      const program = couponRow?.program ?? null;
+      const validToYmd = dateYmd(program?.validTo ?? null);
+      const bounceDays = Number(
+        (program?.designJson as { bounceBackValidityDays?: number } | null)
+          ?.bounceBackValidityDays ?? 0,
+      );
+      const bounceExpired =
+        bounceDays > 0 &&
+        coupon.issuedAt != null &&
+        todayYmd >
+          new Date(
+            new Date(coupon.issuedAt).getTime() +
+              bounceDays * 86_400_000 +
+              3 * 3_600_000,
+          )
+            .toISOString()
+            .slice(0, 10);
+      const directExpiresRaw = (coupon as { expiresAt?: Date | string | null })
+        .expiresAt;
+      const directExpired =
+        directExpiresRaw != null &&
+        new Date(directExpiresRaw).getTime() <= Date.now();
+      const couponExpired =
+        program?.status === "ENDED" ||
+        (validToYmd != null && todayYmd > validToYmd) ||
+        bounceExpired ||
+        directExpired;
+
+      await tx
+        .update(coupons)
+        .set({
+          redemptionCount: sql`GREATEST(${coupons.redemptionCount} - 1, 0)`,
+          status: couponExpired
+            ? sql`CASE WHEN ${coupons.status} = 'REDEEMED' THEN 'VOID' ELSE ${coupons.status} END`
+            : sql`CASE WHEN ${coupons.status} = 'REDEEMED' THEN 'ACTIVE' ELSE ${coupons.status} END`,
+          ...(couponExpired
+            ? {
+                voidedAt: sql`CASE WHEN ${coupons.status} = 'REDEEMED' THEN COALESCE(${coupons.voidedAt}, CURRENT_TIMESTAMP) ELSE ${coupons.voidedAt} END`,
+              }
+            : {}),
+        })
+        .where(eq(coupons.id, Number(coupon.id)));
+    }
+
+    let applyEffectId = (
+      await tx
+        .select({ id: documentEffects.id })
+        .from(documentEffects)
+        .where(
+          and(
+            eq(documentEffects.documentType, "INVOICE"),
+            eq(documentEffects.documentId, input.invoiceId),
+            eq(documentEffects.effectKind, "COUPON"),
+            eq(documentEffects.phase, "APPLY"),
+            eq(documentEffects.effectTable, "couponRedemptions"),
+            eq(documentEffects.effectRowId, Number(redemption.id)),
+          ),
+        )
+        .limit(1)
+    )[0]?.id;
+    if (applyEffectId == null) {
+      applyEffectId = extractInsertId(
+        await tx.insert(documentEffects).values({
+          documentType: "INVOICE",
+          documentId: input.invoiceId,
+          effectKind: "COUPON",
+          phase: "APPLY",
+          effectTable: "couponRedemptions",
+          effectRowId: Number(redemption.id),
+          signedAmount: toDbMoney(redemption.discountAmount),
+          branchId: Number(redemption.branchId),
+          actorUserId: Number(redemption.redeemedBy),
+          payloadJson: {
+            couponId: Number(redemption.couponId),
+            programId: Number(redemption.programId),
+          },
+        }),
+      );
+    }
+
+    await tx.insert(documentEffects).values({
+      documentType: "INVOICE",
+      documentId: input.invoiceId,
+      effectKind: "COUPON",
+      phase: "REVERSE",
+      effectTable: "couponRedemptions",
+      effectRowId: Number(redemption.id),
+      signedAmount: toDbMoney(money(redemption.discountAmount).negated()),
+      branchId: Number(redemption.branchId),
+      reversalOfEffectId: Number(applyEffectId),
+      reason: (input.reason ?? "مرتجع كامل للفاتورة").trim().slice(0, 200),
+      payloadJson: {
+        released: true,
+        releaseSource: "FULL_RETURN",
+        couponId: Number(redemption.couponId),
+        programId: Number(redemption.programId),
+        invoiceId: Number(redemption.invoiceId),
+        customerId:
+          redemption.customerId == null ? null : Number(redemption.customerId),
+        discountAmount: String(redemption.discountAmount),
+        redeemedBy: Number(redemption.redeemedBy),
+        redeemedAt: redemption.redeemedAt?.toISOString?.() ?? null,
+        couponStatusBefore: coupon?.status ?? null,
+      },
+    });
+    await tx
+      .delete(couponRedemptions)
+      .where(eq(couponRedemptions.id, Number(redemption.id)));
+    releasedCount += 1;
+  }
+
+  if (input.onlineOrderIds && input.onlineOrderIds.length > 0) {
+    await tx
+      .update(couponReservations)
+      .set({
+        status: "RELEASED",
+        releasedAt: sql`CURRENT_TIMESTAMP(3)`,
+        releaseReason: (input.reason ?? "مرتجع كامل للفاتورة").trim().slice(0, 120),
+      })
+      .where(
+        and(
+          inArray(couponReservations.onlineOrderId, [...input.onlineOrderIds]),
+          inArray(couponReservations.status, ["ACTIVE", "REDEEMED"]),
+        ),
+      );
+  }
+  return releasedCount;
 }
 
 export interface CouponProgramPerformance {

@@ -51,6 +51,7 @@ import {
   storefrontPublishableCondition,
 } from "./storefrontEligibilityService";
 import { resolveBarcodeOwnerResult } from "./catalog/barcodeAliases";
+import { expandCategorySubtreeIds } from "./catalog/categoryTree";
 import { loadVariantAvailability } from "./catalog/variantAvailability";
 import { titleForChannel } from "@shared/productChannelTitles";
 import {
@@ -485,8 +486,8 @@ async function attachAvailability<TRow extends { variantId: number }>(
       ...row,
       stockQty: state?.onHandBase ?? 0,
       reservedQty: state?.reservedBase ?? 0,
-      // الخدمة لا تستهلك مخزوناً مادياً؛ قيمة كبيرة داخلية فقط كي تمرّ مرشحات التوفّر الحالية.
-      availableQty: state?.isService ? Number.MAX_SAFE_INTEGER : state?.availableBase ?? 0,
+      // الخدمة والمسموح بيعه بالطلب قبل التوريد لا يحجبهما نفاد الرصيد الحالي.
+      availableQty: state?.isService || state?.allowBackorder ? Number.MAX_SAFE_INTEGER : state?.availableBase ?? 0,
       hasStockRow: state?.hasStockRow ?? false,
     };
   });
@@ -857,7 +858,7 @@ async function attachVariantColors(
     let m = byProduct.get(pid);
     if (!m) { m = new Map(); byProduct.set(pid, m); }
     const state = availability.get(Number(r.variantId));
-    const inStock = state?.isService === true || evaluateStorefrontUnitEligibility({
+    const inStock = state?.isService === true || state?.allowBackorder === true || evaluateStorefrontUnitEligibility({
       isActive: true,
       isStoreSaleUnit: true,
       retailPrice: r.retailPrice ?? null,
@@ -996,9 +997,12 @@ export async function resolveStorefrontPromotionScope(
     .from(promotionTargets)
     .where(eq(promotionTargets.promotionId, promotionId));
   if (promo.scope === "CATEGORIES") {
-    const categoryIds = Array.from(
+    const rawCategoryIds = Array.from(
       new Set(targets.map((t) => Number(t.categoryId ?? 0)).filter((n) => n > 0)),
     );
+    const categoryIds = rawCategoryIds.length > 0
+      ? await expandCategorySubtreeIds(db, rawCategoryIds, { storeVisibleOnly: true })
+      : [];
     return categoryIds.length > 0 ? { valid: true, categoryIds } : { valid: false };
   }
   const productIds = Array.from(
@@ -1029,7 +1033,18 @@ export async function storefrontCatalog(opts: StorefrontCatalogRefinements & {
   const cap = Math.min(Math.max(opts.limit ?? 60, 1), 120);
   const availabilityFilter = opts.availability ?? "IN_STOCK";
 
-  let effectiveCatIdsInput = opts.categoryIds ?? null;
+  let effectiveCatIdsInput = opts.categoryIds
+    ? await expandCategorySubtreeIds(db, opts.categoryIds, { storeVisibleOnly: true })
+    : null;
+  const expandedSingleCategoryIds =
+    opts.categoryId != null
+      ? await expandCategorySubtreeIds(db, [opts.categoryId], { storeVisibleOnly: true })
+      : null;
+  if (expandedSingleCategoryIds != null) {
+    effectiveCatIdsInput = effectiveCatIdsInput
+      ? effectiveCatIdsInput.filter((id) => expandedSingleCategoryIds.includes(id))
+      : expandedSingleCategoryIds;
+  }
   let effectiveProdIdsInput = opts.productIds ?? null;
   let effectivePriceFilter = opts.priceFilter;
 
@@ -1051,14 +1066,13 @@ export async function storefrontCatalog(opts: StorefrontCatalogRefinements & {
   }
 
   const effectiveSearchScope = {
-    categoryId: opts.categoryId,
+    categoryId: null,
     categoryIds: effectiveCatIdsInput,
     productIds: effectiveProdIdsInput,
   };
 
   // IN_STOCK هو السلوك الافتراضي المتوافق. ALL يعيد كل المنشور ويترك inStock=false للنافد.
   const conds: SQL<unknown>[] = [storefrontPublishableCondition()];
-  if (opts.categoryId != null) conds.push(eq(products.categoryId, opts.categoryId));
   if (effectiveCatIdsInput != null) {
     if (effectiveCatIdsInput.length === 0) {
       return { items: [], hasMore: false, nextCursor: null };
@@ -1105,6 +1119,7 @@ export async function storefrontCatalog(opts: StorefrontCatalogRefinements & {
           const state = availabilityMap.get(row.variantId);
           const inStock =
             state?.isService === true ||
+            state?.allowBackorder === true ||
             evaluateStorefrontUnitEligibility({
               isActive: true,
               isStoreSaleUnit: true,
@@ -1333,7 +1348,11 @@ async function computeStorefrontCategories(
     const productId = Number(row.productId);
     category.products.add(productId);
     const state = availability.get(Number(row.variantId));
-    if (state?.isService === true || (state?.availableBase ?? 0) >= Number(row.conversionFactor)) {
+    if (
+      state?.isService === true ||
+      state?.allowBackorder === true ||
+      (state?.availableBase ?? 0) >= Number(row.conversionFactor)
+    ) {
       category.availableProducts.add(productId);
     }
   }

@@ -33,6 +33,8 @@ export type StorefrontReadinessReason =
 export interface StorefrontEligibilityUnitInput {
   /** الخدمة تحتاج وحدةً وسعراً صالحين، لكنها لا تملك صف مخزون مادي. */
   isService?: boolean;
+  /** المنتج المسموح بيعه بالطلب قبل التوريد يُتاح شراؤه حتى عند نفاد الرصيد الحالي. */
+  allowBackorder?: boolean;
   isActive: boolean;
   isStoreSaleUnit: boolean;
   retailPrice: string | null;
@@ -51,6 +53,7 @@ export interface StorefrontEligibilityVariantInput {
 export interface StorefrontEligibilityProductInput {
   isActive: boolean;
   isService: boolean;
+  allowBackorder?: boolean;
   showInStore: boolean;
   stockUsage?: StockUsage | null;
   /** المنتج بلا فئة صالح؛ أما الفئة المعطلة/المخفية فتغلق النشر والجاهزية. */
@@ -84,7 +87,7 @@ export function evaluateStorefrontUnitEligibility(
 
   const publishable = reasons.length === 0;
   if (!publishable) return { publishable: false, available: false, reasons: uniqueReasons(reasons) };
-  if (input.isService) return { publishable: true, available: true, reasons: [] };
+  if (input.isService || input.allowBackorder) return { publishable: true, available: true, reasons: [] };
 
   const availableBase = input.availableBase ?? input.stockBase;
   if (input.stockBase == null) reasons.push("NO_STOCK_ROW");
@@ -134,7 +137,7 @@ export function evaluateStorefrontProductEligibility(
     return { publishable: false, available: false, reasons: ["INVALID_CONVERSION_FACTOR"] };
   }
 
-  if (input.isService) {
+  if (input.isService || input.allowBackorder) {
     return { publishable: true, available: true, reasons: [] };
   }
 
@@ -162,7 +165,19 @@ export function storefrontPublishableCondition() {
     )!,
     or(
       isNull(products.categoryId),
-      and(eq(categories.isActive, true), eq(categories.showInStore, true)),
+      and(
+        eq(categories.isActive, true),
+        eq(categories.showInStore, true),
+        or(
+          isNull(categories.parentId),
+          sql<boolean>`exists (
+            select 1 from \`categories\` parent_cat
+            where parent_cat.\`id\` = ${categories.parentId}
+              and parent_cat.\`isActive\` = 1
+              and parent_cat.\`showInStore\` = 1
+          )`,
+        )!,
+      ),
     )!,
     eq(productVariants.isActive, true),
     eq(productUnits.isActive, true),
@@ -176,6 +191,7 @@ export function storefrontPublishableCondition() {
 export function storefrontAvailableCondition() {
   return or(
     eq(products.isService, true),
+    eq(products.allowBackorder, true),
     sql<boolean>`GREATEST(0, COALESCE(${branchStock.quantity}, 0) - COALESCE(${reservationStock.reservedBase}, 0)) >= ${productUnits.conversionFactor}`,
   )!;
 }

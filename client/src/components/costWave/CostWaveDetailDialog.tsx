@@ -120,9 +120,12 @@ export function CostWaveDetailDialog({
   const alreadyDecided = data?.approvals.some(
     (row) => Number(row.approverId) === Number(me.data?.id),
   );
+  const isCreator = Number(data?.wave.createdBy) === Number(me.data?.id);
+  const ownerCanFinalizeCreatedWave =
+    Boolean(me.data?.isOwner) && Number(data?.wave.approvalCount ?? 0) >= 1;
   const canDecide =
     data?.wave.status === "PENDING_APPROVAL" &&
-    Number(data.wave.createdBy) !== Number(me.data?.id) &&
+    (!isCreator || ownerCanFinalizeCreatedWave) &&
     !alreadyDecided;
 
   async function approveNow() {

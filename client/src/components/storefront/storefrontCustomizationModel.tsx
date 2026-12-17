@@ -263,3 +263,63 @@ export function summarizeStorefrontCustomization(
       .join(" • ") || null
   );
 }
+
+export const STOREFRONT_PREVIEW_CUSTOMIZATION_TEMPLATE: StorefrontCustomizationTemplate = {
+  id: 0,
+  kind: "PRINT",
+  title: "خصّص طلبك قبل الإضافة",
+  description: "وضع معاينة تطويري فقط — القالب الحقيقي يأتي من الخادم بعد تطبيق الهجرة.",
+  fields: [
+    { id: 0, fieldKey: "service", label: "نوع التنفيذ", fieldType: "SELECT", isRequired: true, sortOrder: 10, maxLength: null, priceDelta: "0", dependency: null, options: [{ value: "text", label: "اسم أو عبارة", priceDelta: "0" }, { value: "file", label: "صورة أو تصميم", priceDelta: "0" }, { value: "full", label: "طباعة كاملة", priceDelta: "0" }] },
+    { id: 1, fieldKey: "packaging", label: "التغليف", fieldType: "SELECT", isRequired: false, sortOrder: 20, maxLength: null, priceDelta: "0", dependency: null, options: [{ value: "standard", label: "تغليف عادي", priceDelta: "0" }, { value: "gift", label: "تغليف هدية", priceDelta: "0" }] },
+    { id: 2, fieldKey: "message", label: "رسالة أو تفاصيل إضافية", fieldType: "TEXTAREA", isRequired: false, sortOrder: 30, maxLength: 300, priceDelta: "0", dependency: { fieldKey: "service", operator: "equals", value: ["text", "full"] }, options: [] },
+    { id: 3, fieldKey: "designFile", label: "مرجع ملف التصميم", fieldType: "FILE", isRequired: true, sortOrder: 40, maxLength: null, priceDelta: "0", dependency: { fieldKey: "service", operator: "equals", value: ["file", "full"] }, options: [] },
+  ],
+};
+
+export function computeSelectedStorefrontCustomization(
+  customizationConfig: StorefrontCustomizationConfig | null,
+  visibleCustomizationFields: StorefrontCustomizationField[],
+  customizationValues: Record<string, string | undefined>,
+  customizationDraft: StorefrontCustomization,
+): StorefrontCustomization | undefined {
+  if (!customizationConfig) return undefined;
+  const values = Object.fromEntries(
+    visibleCustomizationFields.flatMap((field) => {
+      const value = customizationValues[field.fieldKey]?.trim() ?? "";
+      return value ? [[field.fieldKey, value]] : [];
+    }),
+  );
+  const selections = visibleCustomizationFields.flatMap((field) => {
+    const value = values[field.fieldKey]?.trim() ?? "";
+    if (!value) return [];
+    return [
+      {
+        fieldKey: field.fieldKey,
+        label: field.label,
+        value,
+        displayValue:
+          field.options.find((option) => option.value === value)?.label ?? value,
+      },
+    ];
+  });
+  const priceDelta = visibleCustomizationFields.reduce((sum, field) => {
+    const value = values[field.fieldKey]?.trim() ?? "";
+    if (!value) return sum;
+    return (
+      sum +
+      Number(field.priceDelta || 0) +
+      Number(
+        field.options.find((option) => option.value === value)?.priceDelta ?? 0,
+      )
+    );
+  }, 0);
+  return {
+    ...customizationDraft,
+    templateId: customizationConfig.id,
+    kind: customizationConfig.kind,
+    values,
+    selections,
+    priceDelta: priceDelta.toFixed(2),
+  };
+}

@@ -15,6 +15,7 @@ import { TRPCError } from "@trpc/server";
 import { canonicalizeBarcodeInput } from "@shared/barcodeNormalize";
 import { appErrorMessage } from "@shared/errors";
 import { normalizeSearchText } from "@shared/searchNormalize";
+import { expandCategorySubtreeIds } from "./catalog/categoryTree";
 import Decimal from "decimal.js";
 import {
   and,
@@ -561,7 +562,9 @@ export async function assertBelowCostTargets(
     eq(products.isConsignment, false),
   ];
   if (opts.scope === "CATEGORIES") {
-    const catIds = targets.filter((t) => t.categoryId != null).map((t) => Number(t.categoryId));
+    const rawCatIds = targets.filter((t) => t.categoryId != null).map((t) => Number(t.categoryId));
+    if (rawCatIds.length === 0) return;
+    const catIds = await expandCategorySubtreeIds(tx, rawCatIds);
     if (catIds.length === 0) return;
     whereConds.push(inArray(products.categoryId, catIds));
   } else if (opts.scope === "PRODUCTS") {
@@ -1462,6 +1465,21 @@ export async function loadPromotionRuleSnapshot(
       : await baseTargetQuery;
   }
 
+  const rawTargetCategoryIds = Array.from(
+    new Set(
+      targetRows
+        .map((t) => (t.categoryId == null ? 0 : Number(t.categoryId)))
+        .filter((id) => id > 0),
+    ),
+  );
+  const expandedBySeedCategory = new Map<number, number[]>();
+  if (rawTargetCategoryIds.length > 0) {
+    for (const seedId of rawTargetCategoryIds) {
+      const subtree = await expandCategorySubtreeIds(tx, [seedId]);
+      expandedBySeedCategory.set(seedId, subtree.length > 0 ? subtree : [seedId]);
+    }
+  }
+
   const targetsByPromotion = new Map<
     number,
     Array<{
@@ -1474,12 +1492,28 @@ export async function loadPromotionRuleSnapshot(
   for (const target of targetRows) {
     const promotionId = Number(target.promotionId);
     const current = targetsByPromotion.get(promotionId) ?? [];
-    current.push({
-      categoryId: target.categoryId == null ? null : Number(target.categoryId),
-      productId: target.productId == null ? null : Number(target.productId),
-      variantId: target.variantId == null ? null : Number(target.variantId),
-      productUnitId: target.productUnitId == null ? null : Number(target.productUnitId),
-    });
+    if (target.categoryId != null) {
+      const catSubtree = expandedBySeedCategory.get(Number(target.categoryId)) ?? [
+        Number(target.categoryId),
+      ];
+      for (const expandedCatId of catSubtree) {
+        if (!current.some((existing) => existing.categoryId === expandedCatId)) {
+          current.push({
+            categoryId: expandedCatId,
+            productId: null,
+            variantId: null,
+            productUnitId: null,
+          });
+        }
+      }
+    } else {
+      current.push({
+        categoryId: null,
+        productId: target.productId == null ? null : Number(target.productId),
+        variantId: target.variantId == null ? null : Number(target.variantId),
+        productUnitId: target.productUnitId == null ? null : Number(target.productUnitId),
+      });
+    }
     targetsByPromotion.set(promotionId, current);
   }
 
@@ -2512,8 +2546,17 @@ export async function searchPromotionProducts(
     eq(productVariants.isActive, true),
   ];
 
-  if (input.categoryId != null) {
-    conditions.push(eq(products.categoryId, input.categoryId));
+  const expandedInputCatIds =
+    input.categoryId != null
+      ? await expandCategorySubtreeIds(db, [input.categoryId])
+      : null;
+
+  if (expandedInputCatIds != null) {
+    conditions.push(
+      expandedInputCatIds.length > 0
+        ? inArray(products.categoryId, expandedInputCatIds)
+        : eq(products.categoryId, input.categoryId!),
+    );
   }
 
   if (rawCodes.length > 0) {
@@ -2575,8 +2618,12 @@ export async function searchPromotionProducts(
         eq(productVariants.isActive, true),
         inArray(productVariants.id, missingExactIds),
       ];
-      if (input.categoryId != null) {
-        exactConds.push(eq(products.categoryId, input.categoryId));
+      if (expandedInputCatIds != null) {
+        exactConds.push(
+          expandedInputCatIds.length > 0
+            ? inArray(products.categoryId, expandedInputCatIds)
+            : eq(products.categoryId, input.categoryId!),
+        );
       }
       const extraRows = await db
         .select({

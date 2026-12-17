@@ -11,11 +11,13 @@ import { Input } from "@/components/ui/input";
 import { trpc } from "@/lib/trpc";
 import { fmtInt } from "@/lib/money";
 import { AppSelect } from "@/components/ui/AppSelect";
+import { GOVERNORATES, isBaghdadGovernorate } from "@shared/governorates";
 import { deliveryDriverOptions, requiresDeliveryDriver } from "@/components/delivery/driverOptions";
 export type DispatchOrder = {
   id: number;
   branchId: number;
   orderNumber: string;
+  governorate?: string | null;
   total: string;
   amountDueAtDoor?: string;
   customerName: string | null;
@@ -47,6 +49,26 @@ export function OrderDispatchDialog({
   // الشركات الخارجية بلا حساب أصبحت تُغلق بكشف الشركة الممسوح؛ لذلك تظهر هنا مع المناديب،
   // ويُفرض عليها رقم البوليصة أدناه بدل حجبها وإبقاء الطلب بلا مسار إرسال.
   const parties = partiesQ.data ?? [];
+  const govDisplayName = order.governorate
+    ? (GOVERNORATES.find((g) => g.id === order.governorate || g.name === order.governorate)?.name ?? order.governorate)
+    : null;
+  const isBaghdad = order.governorate ? isBaghdadGovernorate(order.governorate) : false;
+  const isSuggestedParty = (p: (typeof parties)[number]) => {
+    if (!order.governorate) return false;
+    const pName = p.name.toLocaleLowerCase("ar");
+    if (govDisplayName && pName.includes(govDisplayName.toLocaleLowerCase("ar"))) return true;
+    return isBaghdad ? p.partyType !== "COMPANY" : p.partyType === "COMPANY";
+  };
+  useEffect(() => {
+    if (partyId != null || parties.length === 0) return;
+    const exactSuggested = parties.filter(isSuggestedParty);
+    if (exactSuggested.length === 1) {
+      setPartyId(exactSuggested[0]!.id);
+    } else if (parties.length === 1) {
+      setPartyId(parties[0]!.id);
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [order.id, parties]);
   const selectedParty = parties.find((p) => p.id === partyId);
   const driverChoices = deliveryDriverOptions(selectedParty, order.branchId);
   const requiresDriver = requiresDeliveryDriver(selectedParty);
@@ -159,6 +181,11 @@ export function OrderDispatchDialog({
                     <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
                       {p.partyType === "COMPANY" ? "شركة توصيل" : "مندوب"}
                     </span>
+                    {isSuggestedParty(p) && govDisplayName && (
+                      <span className="rounded-full bg-teal-100 px-2 py-0.5 text-[10px] font-bold text-teal-800 dark:bg-teal-500/20 dark:text-teal-300">
+                        مقترح لـ {govDisplayName}
+                      </span>
+                    )}
                   </div>
                   <div className="mt-0.5 flex items-center gap-3 text-xs text-muted-foreground">
                     {p.phone && <span dir="ltr">{p.phone}</span>}

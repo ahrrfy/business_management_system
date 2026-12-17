@@ -19,6 +19,7 @@ import { trpc } from "@/lib/trpc";
 import { fmtInt } from "@/lib/money";
 import { ReceptionDuplicateAlert } from "@/components/reception/ReceptionDuplicateAlert";
 import { OrderLifecycleStatus } from "@/components/store-admin/OrderLifecycleStatus";
+import type { DispatchOrder } from "@/components/store-admin/OrderDispatchDialog";
 import {
   OrderCustomizationAssets,
   formatOrderGovernorate,
@@ -35,16 +36,7 @@ interface OrderQuickViewDrawerProps {
   onPrintLabel?: (id: number) => void;
   onPrintThermal?: (id: number) => void;
   onPrintPreparationA4?: (id: number) => void;
-  onDispatch?: (order: {
-    id: number;
-    branchId: number;
-    orderNumber: string;
-    total: string;
-    amountDueAtDoor?: string;
-    customerName: string | null;
-    deliveryFree?: boolean;
-    deliveryWaivedAmount?: string;
-  }) => void;
+  onDispatch?: (order: DispatchOrder) => void;
   canDispatch?: boolean;
   canReadDeliveryTimeline?: boolean;
 }
@@ -339,8 +331,9 @@ export function OrderQuickViewDrawer({
                         id: order.id,
                         branchId: order.branchId,
                         orderNumber: order.orderNumber,
+                        ...(order.governorate != null ? { governorate: order.governorate } : {}),
                         total: order.total,
-                        amountDueAtDoor: order.amountDueAtDoor,
+                        ...(order.amountDueAtDoor != null ? { amountDueAtDoor: order.amountDueAtDoor } : {}),
                         customerName: order.customerName,
                         deliveryFree: order.deliveryFree,
                         deliveryWaivedAmount: order.deliveryWaivedAmount,

@@ -20,6 +20,7 @@ import {
   ArrowRight,
   MessageCircle,
   Minus,
+  Pencil,
   Plus,
   Share2,
   ShoppingCart,
@@ -31,6 +32,7 @@ export interface StorefrontCartPanelProps {
   setPanel: React.Dispatch<React.SetStateAction<Panel>>;
   cartLines: CartLine[];
   setQty: (cartKey: string, qty: number) => void;
+  onEditLine?: (line: CartLine) => void;
   cartRecommendations:
     | RouterOutputs["storefront"]["cartRecommendations"]
     | undefined;
@@ -61,6 +63,7 @@ export function StorefrontCartPanel({
   setPanel,
   cartLines,
   setQty,
+  onEditLine,
   cartRecommendations,
   setSelectedId,
   addFeaturedToCart,
@@ -145,15 +148,28 @@ export function StorefrontCartPanel({
                       <Plus aria-hidden className="size-3.5" />
                     </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setQty(l.cartKey, 0)}
-                    aria-label={`حذف ${l.name} من السلة`}
-                    className="flex min-h-11 items-center gap-1 text-xs font-medium text-[var(--sem-neg)] hover:underline"
-                  >
-                    <Trash2 aria-hidden className="size-3" />
-                    حذف
-                  </button>
+                  <div className="flex items-center gap-3">
+                    {Boolean(l.customization) && onEditLine && (
+                      <button
+                        type="button"
+                        onClick={() => onEditLine(l)}
+                        aria-label={`تعديل تخصيص ${l.name}`}
+                        className="flex min-h-11 items-center gap-1 text-xs font-bold text-[var(--store-brand)] hover:underline"
+                      >
+                        <Pencil aria-hidden className="size-3" />
+                        تعديل التخصيص
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setQty(l.cartKey, 0)}
+                      aria-label={`حذف ${l.name} من السلة`}
+                      className="flex min-h-11 items-center gap-1 text-xs font-medium text-[var(--sem-neg)] hover:underline"
+                    >
+                      <Trash2 aria-hidden className="size-3" />
+                      حذف
+                    </button>
+                  </div>
                 </div>
               </div>
             ))}

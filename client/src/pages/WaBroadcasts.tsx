@@ -22,6 +22,7 @@ import {
   Info,
   LayoutTemplate,
   Pause,
+  Pencil,
   Play,
   Plus,
   RotateCcw,
@@ -387,25 +388,43 @@ function LivePreviewCard({ criteria }: { criteria: SegmentCriteriaInput }) {
 
 /* ═══════════ حملة جديدة ═══════════ */
 
+function segmentFormFromCriteria(seg: SegmentCriteriaInput | null | undefined, branchId: number | null): SegmentFormState {
+  if (!seg) return { ...EMPTY_SEGMENT_FORM, branchId: branchId ? String(branchId) : "" };
+  return {
+    customerTypes: seg.customerTypes ? [...seg.customerTypes] : [],
+    priceTiers: seg.priceTiers ? [...seg.priceTiers] : [],
+    branchId: (seg.branchId ?? branchId) ? String(seg.branchId ?? branchId) : "",
+    balanceMin: seg.balanceMin ?? "",
+    balanceMax: seg.balanceMax ?? "",
+    rfmPreset: (seg.rfm?.preset as SegmentFormState["rfmPreset"]) ?? "",
+    recencyDays: seg.rfm?.recencyDays ? String(seg.rfm.recencyDays) : "",
+    minInvoices: seg.rfm?.minInvoices ? String(seg.rfm.minInvoices) : "",
+    minSpend: seg.rfm?.minSpend ?? "",
+    strictPreview: seg.requireOptIn !== false,
+  };
+}
+
 function NewBroadcastDialog({
   isAdmin,
   branches,
+  initialDraft,
   onClose,
   onCreated,
 }: {
   isAdmin: boolean;
   branches: { id: number; name: string }[];
+  initialDraft?: BroadcastDetailData | null;
   onClose: () => void;
   onCreated: (id: number) => void;
 }) {
   const utils = trpc.useUtils();
-  const [name, setName] = useState("");
-  const [crmCampaignId, setCrmCampaignId] = useState("");
-  const [segment, setSegment] = useState<SegmentFormState>(EMPTY_SEGMENT_FORM);
-  const [templateId, setTemplateId] = useState<number | null>(null);
-  const [varsMap, setVarsMap] = useState<Record<string, string>>({});
-  const [scheduledAt, setScheduledAt] = useState("");
-  const [throttle, setThrottle] = useState("10");
+  const [name, setName] = useState(() => initialDraft?.name ?? "");
+  const [crmCampaignId, setCrmCampaignId] = useState(() => initialDraft?.crmCampaignId ? String(initialDraft.crmCampaignId) : "");
+  const [segment, setSegment] = useState<SegmentFormState>(() => segmentFormFromCriteria(initialDraft?.segmentJson as SegmentCriteriaInput | null, initialDraft?.branchId ?? null));
+  const [templateId, setTemplateId] = useState<number | null>(() => initialDraft?.templateId ?? null);
+  const [varsMap, setVarsMap] = useState<Record<string, string>>(() => initialDraft?.varsMapJson ?? {});
+  const [scheduledAt, setScheduledAt] = useState(() => initialDraft?.scheduledAt ? new Date(initialDraft.scheduledAt).toISOString().slice(0, 16) : "");
+  const [throttle, setThrottle] = useState(() => initialDraft?.throttlePerMinute ? String(initialDraft.throttlePerMinute) : "10");
 
   const campaignsQ = trpc.crm.campaigns.list.useQuery();
   const templatesQ = trpc.integrations.templates.list.useQuery({ category: "MARKETING", statusFilter: "APPROVED" });
@@ -422,6 +441,15 @@ function NewBroadcastDialog({
     },
     onError: (e) => notify.err(e),
   });
+  const updateDraft = trpc.broadcasts.updateDraft.useMutation({
+    onSuccess: async (res) => {
+      notify.ok("حُدِّثت مسوّدة البث", `الجمهور المقدَّر: ${fmtCount(res.audienceCount)} — الكلفة: ${formatIqd(res.costEstimate)}`);
+      await Promise.all([utils.broadcasts.list.invalidate(), utils.broadcasts.get.invalidate({ broadcastId: res.broadcastId })]);
+      onCreated(res.broadcastId);
+    },
+    onError: (e) => notify.err(e),
+  });
+  const isSaving = create.isPending || updateDraft.isPending;
 
   const unmappedCount = selectedTemplate
     ? Array.from({ length: selectedTemplate.variableCount }, (_, i) => i + 1).filter(
@@ -433,7 +461,7 @@ function NewBroadcastDialog({
     name.trim().length >= 2 &&
     templateId != null &&
     unmappedCount === 0 &&
-    !create.isPending;
+    !isSaving;
 
   function submit() {
     if (!templateId || unmappedCount > 0) return;
@@ -446,7 +474,7 @@ function NewBroadcastDialog({
           : (f ?? "");
       }
     }
-    create.mutate({
+    const payload = {
       name: name.trim(),
       branchId: isAdmin && segment.branchId ? Number(segment.branchId) : undefined,
       crmCampaignId: crmCampaignId ? Number(crmCampaignId) : undefined,
@@ -455,14 +483,19 @@ function NewBroadcastDialog({
       segment: criteria,
       throttlePerMinute: throttle.trim() ? Number(throttle) : undefined,
       scheduledAt: scheduledAt ? new Date(scheduledAt).toISOString() : undefined,
-    });
+    };
+    if (initialDraft) {
+      updateDraft.mutate({ broadcastId: initialDraft.id, ...payload });
+    } else {
+      create.mutate(payload);
+    }
   }
 
   return (
     <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
       <DialogContent className="sm:max-w-4xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>حملة بث واتساب جديدة</DialogTitle>
+          <DialogTitle>{initialDraft ? "تعديل مسوّدة بث واتساب" : "حملة بث واتساب جديدة"}</DialogTitle>
           <DialogDescription>
             تُحفَظ كمسوّدة أولاً — الإطلاق خطوة منفصلة قد تتطلّب اعتماد مديرٍ آخر فوق عتبة حجم الجمهور (فصل المهام).
           </DialogDescription>
@@ -517,7 +550,7 @@ function NewBroadcastDialog({
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>إلغاء</Button>
           <Button onClick={submit} disabled={!canSubmit}>
-            {create.isPending ? ACTION_LABELS.saving : "حفظ كمسوّدة"}
+            {isSaving ? ACTION_LABELS.saving : initialDraft ? "حفظ التعديلات" : "حفظ كمسوّدة"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -637,6 +670,7 @@ function BroadcastDetailDialog({
   templatesMap,
   branchesMap,
   usersMap,
+  onEditDraft,
   onClose,
 }: {
   broadcastId: number;
@@ -646,6 +680,7 @@ function BroadcastDetailDialog({
   templatesMap: Map<number, string>;
   branchesMap: Map<number, string>;
   usersMap: Map<number, string>;
+  onEditDraft: (draft: BroadcastDetailData) => void;
   onClose: () => void;
 }) {
   const utils = trpc.useUtils();
@@ -725,7 +760,7 @@ function BroadcastDetailDialog({
   const isSelfCreator = myId != null && d.createdBy === myId;
   const nameOf = (uid: number | null) => (uid == null ? "—" : usersMap.get(uid) ?? (myId === uid ? "أنت" : `مستخدم #${uid}`));
   const selectedTemplate = templates.find((t) => Number(t.id) === d.templateId) ?? null;
-  const preview = buildBroadcastPreviewText(selectedTemplate, {});
+  const preview = buildBroadcastPreviewText(selectedTemplate, d.varsMapJson ?? {});
 
   return (
     <Dialog
@@ -795,6 +830,15 @@ function BroadcastDetailDialog({
 
         {canManage && (
           <div className="flex flex-wrap items-center gap-2 border-t pt-3">
+            {d.broadcastStatus === "DRAFT" && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => onEditDraft(d)}
+              >
+                <Pencil aria-hidden className="size-3.5" /> تعديل المسوّدة
+              </Button>
+            )}
             {(d.broadcastStatus === "DRAFT" ||
               d.broadcastStatus === "APPROVED") && (
               <Button
@@ -978,6 +1022,7 @@ export default function WaBroadcasts() {
   const [statusFilter, setStatusFilter] = useState("");
   const [search, setSearch] = useState("");
   const [showNew, setShowNew] = useState(false);
+  const [editingDraft, setEditingDraft] = useState<BroadcastDetailData | null>(null);
   const [detailId, setDetailId] = useState<number | null>(null);
 
   const rows = useMemo(() => {
@@ -1105,12 +1150,13 @@ export default function WaBroadcasts() {
         <DataTable data={rows} columns={columns} operation={operation} emptyText="لا حملات بثّ بعد." searchable={false} pageSize={20} />
       )}
 
-      {showNew && (
+      {(showNew || editingDraft != null) && (
         <NewBroadcastDialog
           isAdmin={isAdmin}
           branches={branches.data ?? []}
-          onClose={() => setShowNew(false)}
-          onCreated={(id) => { setShowNew(false); setDetailId(id); }}
+          initialDraft={editingDraft}
+          onClose={() => { setShowNew(false); setEditingDraft(null); }}
+          onCreated={(id) => { setShowNew(false); setEditingDraft(null); setDetailId(id); }}
         />
       )}
 
@@ -1123,6 +1169,7 @@ export default function WaBroadcasts() {
           templatesMap={templatesMap}
           branchesMap={branchesMap}
           usersMap={usersMap}
+          onEditDraft={(draft) => { setDetailId(null); setEditingDraft(draft); }}
           onClose={() => setDetailId(null)}
         />
       )}

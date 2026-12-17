@@ -18,12 +18,15 @@ import {
 import { type RouterOutputs } from "@/lib/trpc";
 import { GOVERNORATES } from "@shared/governorates";
 import {
+  AlertTriangle,
   Banknote,
   Check,
   Loader2,
   MessageCircle,
   Package,
   Phone,
+  RefreshCw,
+  ShoppingCart,
   Store,
   Truck,
   User,
@@ -57,6 +60,7 @@ export interface StorefrontCheckoutPanelProps {
   quoteFetching: boolean;
   quoteError: boolean;
   quoteErrorMessage: string | undefined;
+  onRetryQuote?: () => void;
   couponSuperseded: boolean;
   quoteData: RouterOutputs["storefront"]["quoteOrder"] | undefined;
   quotedCouponDiscount: string;
@@ -91,6 +95,7 @@ export function StorefrontCheckoutPanel({
   quoteFetching,
   quoteError,
   quoteErrorMessage,
+  onRetryQuote,
   couponSuperseded,
   quoteData,
   quotedCouponDiscount,
@@ -263,6 +268,44 @@ export function StorefrontCheckoutPanel({
           couponFeedback={couponFeedback}
           setPanel={setPanel}
         />
+        {quoteError && (
+          <div
+            role="alert"
+            className="space-y-2.5 rounded-2xl border border-[var(--sem-neg)]/25 bg-[var(--sem-neg)]/5 p-3 text-xs text-[var(--sem-neg)]"
+          >
+            <div className="flex items-start gap-2 font-bold leading-relaxed">
+              <AlertTriangle aria-hidden className="mt-0.5 size-4 shrink-0" />
+              <span>
+                {quoteErrorMessage ||
+                  "تعذّر تحديث السعر النهائي لبعض أصناف السلة (قد يكون أحد الأصناف قد نفد أو أُوقف عرضه)."}
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {onRetryQuote && (
+                <button
+                  type="button"
+                  onClick={onRetryQuote}
+                  disabled={quoteFetching}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--store-brand)] px-3 py-2 text-xs font-extrabold text-white transition hover:bg-[var(--store-brand-strong)] disabled:opacity-50"
+                >
+                  <RefreshCw
+                    aria-hidden
+                    className={`size-3.5 ${quoteFetching ? "animate-spin" : ""}`}
+                  />
+                  تحديث السلة وإعادة المحاولة
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setPanel("cart")}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800 transition hover:bg-slate-50"
+              >
+                <ShoppingCart aria-hidden className="size-3.5" />
+                مراجعة السلة
+              </button>
+            </div>
+          </div>
+        )}
         <div className="rounded-2xl border border-slate-200/80 bg-[#f5f5f7] p-3.5 text-sm ring-1 ring-slate-900/[0.04] dark:border-slate-800 dark:bg-slate-900 dark:ring-slate-800">
           <div className="flex justify-between text-slate-500">
             <span>المجموع الفرعي</span>

@@ -159,6 +159,7 @@ const ordersRouter = router({
   list: storeReadProcedure
     .input(z.object({
       status: statusEnum.nullish(),
+      q: z.string().trim().max(120).optional(),
       from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "تاريخ غير صحيح").optional(),
       to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "تاريخ غير صحيح").optional(),
       cursor: z.number().int().positive().optional(),
@@ -170,6 +171,7 @@ const ordersRouter = router({
       listOnlineOrders({
         scopedBranchId: ctx.scopedBranchId,
         status: input.status ?? null,
+        q: input.q,
         from: input.from,
         to: input.to,
         cursor: input.cursor,

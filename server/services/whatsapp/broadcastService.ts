@@ -217,6 +217,64 @@ export async function createBroadcast(input: CreateBroadcastInput, actor: Actor)
   return { broadcastId, audienceCount, costEstimate };
 }
 
+export async function updateDraftBroadcast(
+  broadcastId: number,
+  input: CreateBroadcastInput,
+  actor: Actor,
+): Promise<CreateBroadcastResult> {
+  const template = await assertMarketingTemplate(input.templateId, requireDb());
+  assertBroadcastVarsMapValid(template, input.varsMapJson);
+  const { audienceCount, costEstimate } = await previewAudience(input.segment);
+  await withTx(async (tx) => {
+    const row = (
+      await tx
+        .select()
+        .from(waBroadcasts)
+        .where(eq(waBroadcasts.id, broadcastId))
+        .for("update")
+        .limit(1)
+    )[0];
+    if (!row) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "مسوّدة البث غير موجودة",
+          why: `لم يُعثر على حملة بث بالمعرّف (#${broadcastId})`,
+          doThis: "حدّث قائمة حملات البث واختر مسوّدة قائمة للتعديل",
+        }),
+      });
+    }
+    assertBroadcastBranchAccess(actor, row.branchId == null ? null : Number(row.branchId));
+    if (row.broadcastStatus !== "DRAFT") {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "لا يمكن تعديل حملة بث غادرت حالة المسوّدة",
+          why: `الحالة الحالية للحملة هي (${row.broadcastStatus}) وقد دخلت مسار الاعتماد أو الإرسال`,
+          doThis: "ألغِ الحملة الحالية وأنشئ مسوّدة جديدة إن رغبت بتغيير القالب أو الشريحة",
+        }),
+      });
+    }
+    await tx
+      .update(waBroadcasts)
+      .set({
+        branchId: input.branchId ?? null,
+        crmCampaignId: input.crmCampaignId ?? null,
+        name: input.name,
+        templateId: input.templateId,
+        templateLang: template.language,
+        varsMapJson: input.varsMapJson ?? null,
+        segmentJson: input.segment,
+        audienceCount,
+        costEstimate,
+        throttlePerMinute: input.throttlePerMinute ?? 10,
+        scheduledAt: input.scheduledAt ?? null,
+      })
+      .where(eq(waBroadcasts.id, broadcastId));
+  });
+  return { broadcastId, audienceCount, costEstimate };
+}
+
 // ── الإطلاق (SOD فوق العتبة) ──────────────────────────────────────────────────────────────────
 
 export type LaunchBroadcastStatus = "RUNNING" | "PENDING_APPROVAL";
@@ -584,6 +642,8 @@ export async function listBroadcasts(opts: { branchId?: number | null } = {}): P
 }
 
 export interface BroadcastDetail extends BroadcastListRow {
+  varsMapJson: Record<string, string> | null;
+  segmentJson: SegmentCriteria | null;
   /** تجميع حالات المستلمين — فارغ في T5.1 (لا إدراج بعد؛ يمتلئ مع التقطير في T5.2). */
   recipientCounts: Record<string, number>;
   pendingOutboxCount: number;
@@ -650,6 +710,8 @@ export async function getBroadcast(
   )[0];
   return {
     ...normalizeRow(row),
+    varsMapJson: (row.varsMapJson as Record<string, string> | null) ?? null,
+    segmentJson: (row.segmentJson as SegmentCriteria | null) ?? null,
     recipientCounts,
     pendingOutboxCount: Number(pending?.count ?? 0),
     unresolvedOutboxTotal: Number(pending?.unknownCount ?? 0),
