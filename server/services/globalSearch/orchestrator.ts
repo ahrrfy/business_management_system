@@ -6,6 +6,8 @@ import {
   hasOperationPolicy,
   operationRecordScope,
 } from "@shared/operationPermissions";
+import { canSeeCost } from "@shared/permissions";
+import { canSeeCostForUser } from "../../operationAuthorization";
 import { getDb } from "../../db";
 import type {
   SearchEntityType,
@@ -183,9 +185,13 @@ export async function executeGlobalSearch(
     tasks.push(
       searchDeliveryConsignments(db, kind, query, perEntityLimit, scopedBranchId),
     );
+  const allowCost = input.operationUser
+    ? canSeeCostForUser(input.operationUser)
+    : canSeeCost(input.role);
+
   if (requested.has("SUPPLIER_INVOICE"))
     tasks.push(
-      searchSupplierInvoices(db, kind, query, perEntityLimit, scopedBranchId),
+      searchSupplierInvoices(db, kind, query, perEntityLimit, scopedBranchId, allowCost),
     );
   if (requested.has("VOUCHER"))
     tasks.push(

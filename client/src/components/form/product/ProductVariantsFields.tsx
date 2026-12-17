@@ -253,6 +253,10 @@ export function ProductVariantsFields({
             retail: u.retail,
             wholesale: u.wholesale,
             government: u.government ?? "",
+            barcode:
+              model.variants.length === 1
+                ? model.variants[0]!.unitBarcodes[u.id]?.trim() || undefined
+                : undefined,
           }))}
           onApplied={() => onUnitStructureChanged?.()}
         />

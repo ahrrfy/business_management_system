@@ -131,7 +131,7 @@ export async function searchOnlineOrders(
       title: r.orderNumber,
       subtitle: [r.customerName || "زبون متجر", r.customerPhone].filter(Boolean).join(" · "),
       meta: `${r.total} د.ع · ${formatDate(r.orderDate)}${statusLabel ? ` · ${statusLabel}` : ""}`,
-      route: `/store-admin?tab=orders&q=${encodeURIComponent(r.orderNumber)}`,
+      route: `/store-admin?tab=orders&orderId=${Number(r.id)}`,
       rank: isExact ? 0 : kind === "PHONE" ? 1 : 2,
     };
   });
@@ -232,6 +232,7 @@ export async function searchSupplierInvoices(
   query: string,
   limit: number,
   scopedBranchId: number | null,
+  canSeeCost = false,
 ): Promise<SearchResult[]> {
   if (typeof (db as { select?: unknown })?.select !== "function") return [];
   if (kind === "PHONE") return [];
@@ -295,7 +296,9 @@ export async function searchSupplierInvoices(
       subtitle: [r.supplierName || "مورّد", r.externalInvoiceNumber ? `ورقية: ${r.externalInvoiceNumber}` : null]
         .filter(Boolean)
         .join(" · "),
-      meta: `${amountLabel} · ${r.invoiceDate}${statusLabel ? ` · ${statusLabel}` : ""}`,
+      meta: [canSeeCost ? amountLabel : null, r.invoiceDate, statusLabel || null]
+        .filter(Boolean)
+        .join(" · "),
       route: `/purchases?tab=supplier-invoice-approvals&invoiceId=${Number(r.id)}`,
       rank: isExact ? 0 : 1,
     };

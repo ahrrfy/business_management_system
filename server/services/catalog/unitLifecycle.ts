@@ -17,6 +17,8 @@ import {
   products,
   purchaseOrderItems,
   purchaseOrders,
+  receptionDraftLines,
+  receptionDrafts,
   stocktakeItems,
   stocktakeSessions,
 } from "../../../drizzle/schema";
@@ -555,6 +557,27 @@ export async function supersedeSubUnit(
         await replaceUnitPricesTx(tx, unitId, normalizedPrices, actor);
         updatedInPlace++;
       } else {
+        const [openDraft] = await tx
+          .select({ id: receptionDrafts.id })
+          .from(receptionDraftLines)
+          .innerJoin(receptionDrafts, eq(receptionDraftLines.draftId, receptionDrafts.id))
+          .where(
+            and(
+              eq(receptionDraftLines.productUnitId, unitId),
+              eq(receptionDrafts.status, "OPEN"),
+            ),
+          )
+          .limit(1);
+        if (openDraft) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: appErrorMessage({
+              what: "لا يمكن استبدال معامل العبوة الفرعية لوجود مسوّدة استقبال مفتوحة عليها",
+              why: `توجد مسوّدة استقبال مفتوحة (#${openDraft.id}) تستخدم هذه العبوة بمعاملها الحالي`,
+              doThis: "أتمم مسوّدة الاستقبال المفتوحة أو احذفها أولاً ثم أعد تعديل معامل العبوة",
+            }),
+          });
+        }
         await tx
           .update(productUnits)
           .set({

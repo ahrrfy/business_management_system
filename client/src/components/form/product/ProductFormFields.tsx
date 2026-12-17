@@ -162,7 +162,7 @@ export function ProductFormFields({
     model.variants.some(
       (v) =>
         v.id.startsWith("db:") &&
-        !v.priceOverride &&
+        !(v.priceOverride && v.costPrice.trim() !== "") &&
         Object.values(v.stockByBranch ?? {}).some((q) => Number(q) !== 0),
     );
   const consignmentLocked = isEdit && hasAnyBranchStock;

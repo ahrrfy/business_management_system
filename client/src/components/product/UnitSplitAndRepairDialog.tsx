@@ -236,6 +236,8 @@ export function UnitSplitAndRepairDialog({
       return;
     }
     const vKey = singleVariantId != null ? String(singleVariantId) : null;
+    const trimmedPieceBc = pieceBarcode.trim();
+    const trimmedPackBc = packBarcode.trim();
     splitMut.mutate({
       productId,
       splitFactor: String(numericSplitFactor),
@@ -245,12 +247,8 @@ export function UnitSplitAndRepairDialog({
       transferExistingBarcodeToPack: transferBarcodeToPack,
       basePrices: buildTierPrices(baseRetail, baseWholesale, baseGov),
       packPrices: buildTierPrices(packRetail, packWholesale, packGov),
-      ...(vKey
-        ? {
-            baseBarcodes: { [vKey]: pieceBarcode.trim() },
-            packBarcodes: { [vKey]: packBarcode.trim() },
-          }
-        : {}),
+      ...(vKey && trimmedPieceBc ? { baseBarcodes: { [vKey]: trimmedPieceBc } } : {}),
+      ...(vKey && trimmedPackBc ? { packBarcodes: { [vKey]: trimmedPackBc } } : {}),
       reason: splitReason.trim(),
     });
   }
@@ -270,6 +268,10 @@ export function UnitSplitAndRepairDialog({
       return;
     }
     const vKey = singleVariantId != null ? String(singleVariantId) : null;
+    const targetSummary = subUnits.find((u) => u.name === targetSubName);
+    const trimmedSubBc = subBarcode.trim();
+    const shouldSendSubBarcodeOverride =
+      Boolean(vKey) && (trimmedSubBc !== "" || targetSummary?.barcode != null);
     supersedeMut.mutate({
       productId,
       targetUnitName: targetSubName,
@@ -277,7 +279,7 @@ export function UnitSplitAndRepairDialog({
       newConversionFactor: String(f),
       isStoreSaleUnit: subSellInStore,
       prices: buildTierPrices(subRetail, subWholesale, subGov),
-      ...(vKey ? { unitBarcodes: { [vKey]: subBarcode.trim() } } : {}),
+      ...(shouldSendSubBarcodeOverride && vKey ? { unitBarcodes: { [vKey]: trimmedSubBc } } : {}),
       reason: subReason.trim() || null,
     });
   }
