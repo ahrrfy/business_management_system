@@ -361,7 +361,8 @@ describe("role operation presets", () => {
     expect(operationDecision(printOpActor, "printPricing.settings").allowed).toBe(true);
     expect(operationDecision(printOpActor, "printPricing.estimate").allowed).toBe(true);
     expect(operationDecision(printOpActor, "workOrders.setDesign").allowed).toBe(true);
-    expect(printOpPolicy.recordScopes?.["operation.workOrders.list"]).toBe("BRANCH");
+    expect(printOpPolicy.recordScopes?.["operation.workOrders.list"]).toBe("OWN");
+    expect(printOpPolicy.recordScopes?.["operation.workOrders.start"]).toBe("OWN");
     expect(printOpPolicy.recordScopes?.["operation.workOrders.get"]).toBe("BRANCH");
 
     const warehousePolicy = buildDefaultRoleOperationPolicy("warehouse", "warehouse", ROLE_TEMPLATES.warehouse);

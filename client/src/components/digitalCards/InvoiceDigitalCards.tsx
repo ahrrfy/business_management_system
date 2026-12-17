@@ -38,7 +38,17 @@ const SETTLEMENT: Record<string, string> = {
   POSTPAID: "آجل",
 };
 
-export function InvoiceDigitalCards({ invoiceId }: { invoiceId: number }) {
+export function InvoiceDigitalCards({
+  invoiceId,
+  invoiceItems,
+}: {
+  invoiceId: number;
+  invoiceItems?: ReadonlyArray<{
+    id?: number | null;
+    unitPrice?: string | null;
+    total?: string | null;
+  }>;
+}) {
   const digitalAccess = useDigitalGiftOperationAccess();
   const me = trpc.auth.me.useQuery();
   const role = (me.data?.role ?? "") as RoleKey;
@@ -74,6 +84,14 @@ export function InvoiceDigitalCards({ invoiceId }: { invoiceId: number }) {
 
   const [reversing, setReversing] = useState(false);
 
+  const lineSalePriceByItemId = new Map<number, string>();
+  for (const li of invoiceItems ?? []) {
+    if (li.id != null) {
+      const price = li.unitPrice ?? li.total;
+      if (price != null) lineSalePriceByItemId.set(Number(li.id), String(price));
+    }
+  }
+
   const rows: Array<{
     id: number;
     offeringName: string;
@@ -106,7 +124,10 @@ export function InvoiceDigitalCards({ invoiceId }: { invoiceId: number }) {
         offeringName: item.lineName,
         offeringType: (item.offeringType as "TELECOM_CARD" | "GLOBAL_CARD" | "EDUCATIONAL_SUBSCRIPTION" | "OTHER") ?? "OTHER",
         settlementMode: "—",
-        sellPrice: item.sellPrice ?? item.faceValue ?? "0.00",
+        sellPrice:
+          lineSalePriceByItemId.get(Number(item.invoiceItemId)) ??
+          item.faceValue ??
+          "0.00",
         providerShare: null,
         profit: null,
         providerReference: item.providerReference ?? null,

@@ -447,14 +447,9 @@ export const PURCHASE_OR_REDACTED_ROLE_GATED_PATHS = new Set<string>([
 
 export const WORK_ORDER_STATION_BRANCH_SCOPE_PATHS = new Set<string>([
   "workOrders.cancellationRefundStatus",
-  "workOrders.counts",
   "workOrders.eventTimeline",
   "workOrders.get",
   "workOrders.getByNumber",
-  "workOrders.list",
-  "workOrders.markReady",
-  "workOrders.setKanbanState",
-  "workOrders.start",
   "workOrders.timeline",
 ]);
 
