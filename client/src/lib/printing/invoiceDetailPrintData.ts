@@ -70,7 +70,7 @@ export function invoiceDetailPrintData(data: PrintSource, companyTaxId: string |
     const resolvedWoNumber =
       data.workOrder?.orderNumber?.trim() || data.workOrderNumber?.trim() || null;
 
-    const effectiveRawItems =
+    const effectiveRawItems: PrintSource['items'] =
       data.items.length > 0
         ? data.items
         : resolvedWoNumber || data.workOrder?.title?.trim() || data.notes?.trim()

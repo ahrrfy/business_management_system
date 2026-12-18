@@ -43,6 +43,6 @@ export function printedItemSummary(items: readonly SummaryLine[]): string {
     byUnit.set(key, (byUnit.get(key) ?? new Decimal(0)).plus(sold));
   }
   if (allPieces) return `${count} • مجموع القطع: ${fmtQty(pieces)}`;
-  const breakdown = [...byUnit].map(([unit, qty]) => `${fmtQty(qty)} ${unit}`);
+  const breakdown = Array.from(byUnit, ([unit, qty]) => `${fmtQty(qty)} ${unit}`);
   return `${count} • الكميات حسب الوحدة: ${breakdown.join(" + ")}`;
 }

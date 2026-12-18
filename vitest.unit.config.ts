@@ -929,6 +929,7 @@ export const UNIT_TEST_FILES: string[] = [
   "client/src/lib/storefrontMetaPixel.test.ts",
   "server/services/__tests__/pr2CatalogUnitsSearch.unit.test.ts",
   "client/src/lib/printing/__tests__/pr3PrintingHierarchy.unit.test.ts",
+  "client/src/lib/printing/__tests__/printedItemSummary.unit.test.ts",
 ];
 
 export default defineConfig({
