@@ -89,7 +89,6 @@ export function invoiceDetailPrintData(data: PrintSource, companyTaxId: string |
                 total: String(data.subtotal),
                 unitName: 'طلب',
                 baseUnitName: null,
-                baseQuantity: null,
                 isGift: false,
                 barcode: resolvedWoNumber ? `WO-${resolvedWoNumber}` : null,
               },
