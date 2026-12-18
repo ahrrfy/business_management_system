@@ -43,6 +43,8 @@ export interface InvoicePrintData {
     productName: string;
     specText?: string | null;
     unitName?: string | null;
+    baseUnitName?: string | null;
+    baseQuantity?: string | number | null;
     quantity: string | number;
     unitPrice: string | number;
     total: string | number;
@@ -160,6 +162,8 @@ export async function printInvoiceA4(
         productName: it.productName,
         specText: it.specText ?? null,
         unitName: it.unitName,
+        baseUnitName: it.baseUnitName,
+        baseQuantity: it.baseQuantity,
         quantity: it.quantity,
         unitPrice: it.unitPrice,
         taxAmount: it.taxAmount ?? null,

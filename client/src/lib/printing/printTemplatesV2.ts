@@ -13,6 +13,7 @@ import { invoicePrintAmounts } from "./receiptLayoutInvoiceAmounts";
 import { BRAND as B, esc, fmt, fmtC, openPrintWindow } from './brand';
 import type { PrintWindowOptions } from "./brand";
 import { fmtQty } from '@shared/quantityFormat';
+import { printedItemSummary } from './printedItemSummary';
 import Decimal from 'decimal.js';
 import { docBarcode } from '@shared/documentNumber';
 import { fmtBaghdadDate as formatDate } from '../date';
@@ -252,6 +253,8 @@ export interface SalesInvoiceV2Data {
     productName: string;
     specText?: string | null;
     unitName?: string | null;
+    baseUnitName?: string | null;
+    baseQuantity?: string | number | null;
     quantity: string | number;
     unitPrice: string | number;
     /** حصة السطر من الضريبة (Line-tax). إن كانت صفرية، تُعرَض «—». */
@@ -405,13 +408,9 @@ export function buildSalesInvoiceV2Body(d: SalesInvoiceV2Data): string {
       total: it.isGift ? 'مجاناً' : fmtIQD(it.total),
     };
   });
-  const totalItemsPieces = d.items.reduce(
-    (sum, it) => sum + (Number.isFinite(Number(it.quantity)) ? Number(it.quantity) : 0),
-    0,
-  );
   const itemsSummaryStrip =
     d.items.length > 0
-      ? `<div style="margin-top:4px;padding:4px 10px;background:${B.bgWarm};border:1px solid ${B.border};border-radius:4px;font-size:10.5px;font-weight:800;color:${B.ink}">عدد الأصناف: ${d.items.length} • مجموع القطع: ${fmtQty(totalItemsPieces)}</div>`
+      ? `<div style="margin-top:4px;padding:4px 10px;background:${B.bgWarm};border:1px solid ${B.border};border-radius:4px;font-size:10.5px;font-weight:800;color:${B.ink}">${esc(printedItemSummary(d.items))}</div>`
       : '';
   const table = `${docTableV2(cols, rows)}${itemsSummaryStrip}`;
   const promoBanner = renderA4PromoBannerHtml(d.promoSummary, fmtIQD, isDeadInvoice(d.status));
@@ -1540,6 +1539,8 @@ export interface WarehouseSlipV2Data {
   items: {
     productName: string;
     unitName?: string | null;
+    baseUnitName?: string | null;
+    baseQuantity?: string | number | null;
     quantity: string | number;
   }[];
 
@@ -1594,13 +1595,9 @@ export function printWarehouseSlipV2(d: WarehouseSlipV2Data): boolean {
     qty: fmtQty(it.quantity),
     check: '□',
   }));
-  const slipPieces = d.items.reduce(
-    (sum, it) => sum + (Number.isFinite(Number(it.quantity)) ? Number(it.quantity) : 0),
-    0,
-  );
   const slipSummary =
     d.items.length > 0
-      ? `<div style="margin-top:4px;padding:4px 10px;background:${B.bgWarm};border:1px solid ${B.border};border-radius:4px;font-size:10.5px;font-weight:800;color:${B.ink}">عدد الأصناف: ${d.items.length} • مجموع القطع: ${fmtQty(slipPieces)}</div>`
+      ? `<div style="margin-top:4px;padding:4px 10px;background:${B.bgWarm};border:1px solid ${B.border};border-radius:4px;font-size:10.5px;font-weight:800;color:${B.ink}">${esc(printedItemSummary(d.items))}</div>`
       : '';
   const slipTable = `${docTableV2(cols, rows)}${slipSummary}`;
 

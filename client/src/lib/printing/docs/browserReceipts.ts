@@ -41,6 +41,9 @@ export interface ReceiptBrowserData {
   items: {
     name: string;
     specText?: string | null;
+    unitName?: string | null;
+    baseUnitName?: string | null;
+    baseQuantity?: string | number | null;
     quantity: number;
     price: string | number;
     total: string | number;

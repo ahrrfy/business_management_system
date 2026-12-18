@@ -81,6 +81,8 @@ export interface InvoiceReceiptSource {
     variantKind?: string | null;
     sku?: string | null;
     unitName?: string | null;
+    baseUnitName?: string | null;
+    baseQuantity?: string | number | null;
     quantity: string | number;
     unitPrice: string | number;
     total: string | number;
@@ -210,6 +212,9 @@ export function invoiceToReceipt(d: InvoiceReceiptSource): ReceiptBrowserData {
               item.specSnapshotJson,
               d.items.length === 1 ? d.workOrder?.customizationText : null,
             ),
+            unitName: item.unitName,
+            baseUnitName: item.baseUnitName,
+            baseQuantity: item.baseQuantity,
             quantity: D(item.quantity).toNumber(),
             price: item.unitPrice,
             total: item.total,
@@ -226,6 +231,7 @@ export function invoiceToReceipt(d: InvoiceReceiptSource): ReceiptBrowserData {
                   fallbackLabel: d.notes ?? null,
                 }),
                 specText: receiptSpecText(null, d.workOrder?.customizationText ?? null),
+                unitName: "طلب",
                 quantity: qty,
                 price: round2(D(d.subtotal).div(qty)).toFixed(2),
                 total: d.subtotal,

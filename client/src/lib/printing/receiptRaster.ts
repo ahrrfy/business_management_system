@@ -1,6 +1,7 @@
 import { imageDataToRaster, type Raster } from "./escpos";
 import { fmt } from "./brand";
 import { fmtQty } from "@shared/quantityFormat";
+import { printedItemSummary } from "./printedItemSummary";
 import type { ReceiptBrowserData } from "./printTemplates";
 import { buildDigitalBlocks } from "./digitalReceiptLines";
 import {
@@ -189,21 +190,14 @@ function drawReceipt(
     }
   }
   if (d.items.length > 0) {
-    const totalPieces = d.items.reduce(
-      (sum, it) => sum + (Number.isFinite(Number(it.quantity)) ? Number(it.quantity) : 0),
-      0,
-    );
     y += 2;
     receiptRule(ctx, y, true);
     y += 23;
     ctx.font = "800 18px Cairo, sans-serif";
     ctx.textAlign = "center";
-    ctx.fillText(
-      `عدد الأصناف: ${d.items.length} • مجموع القطع: ${fmtQty(totalPieces)}`,
-      W / 2,
-      y,
-    );
-    y += 8;
+    const summaryLines = receiptTextLines(ctx, printedItemSummary(d.items));
+    summaryLines.forEach((line, index) => ctx.fillText(line, W / 2, y + index * 22));
+    y += 8 + Math.max(0, summaryLines.length - 1) * 22;
   }
   // ───── ٤-ب) تفاصيل الكروت الرقمية (ش١٠) ─────
   // نفس الأسطر التي يبنيها قالب المتصفّح (`digitalReceiptLines`) — مصدرٌ واحد فلا ينحرف المساران.

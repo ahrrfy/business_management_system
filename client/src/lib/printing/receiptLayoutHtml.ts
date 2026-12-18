@@ -4,6 +4,7 @@ import { resolvePrintedExtraChargesTotals } from "@shared/checkoutCharges";
 import { invoicePrintAmounts } from "./receiptLayoutInvoiceAmounts";
 import { esc, fmt } from "./brand";
 import { fmtQty } from "@shared/quantityFormat";
+import { printedItemSummary } from "./printedItemSummary";
 import { code128Svg } from "./barcode";
 import { formatArabicMoneyWords } from "./tafqit";
 import { formatPaymentMethodPrintHtml } from "./cardBrandLogos";
@@ -65,15 +66,11 @@ export function buildBrowserReceiptHtml(d: ReceiptBrowserData): string {
     /* ignore */
   }
 
-  const totalPieces = d.items.reduce(
-    (sum, it) => sum + (Number.isFinite(Number(it.quantity)) ? Number(it.quantity) : 0),
-    0,
-  );
   const itemsSummaryRow =
     d.items.length > 0
       ? `<tr style="background:#f5f5f5;">
       <td colspan="4" style="padding:1mm 1.5mm;text-align:center;font-weight:900;font-size:10.5px;color:#000;border:1px solid #000;">
-        عدد الأصناف: ${d.items.length} • مجموع القطع: ${fmtQty(totalPieces)}
+        ${esc(printedItemSummary(d.items))}
       </td>
     </tr>`
       : "";

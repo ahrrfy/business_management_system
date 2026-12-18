@@ -20,7 +20,10 @@ describe("PR3 — Printing Hierarchy, Confidentiality, Baghdad Timezone & Docume
     expect(fmtBaghdadDate("2026-12-13")).toBe("13/12/2026");
   });
 
-  it("suppresses default (قطعة), preserves pack units, prints item/piece totals, and hides shop-borne fee amounts from customer slips", () => {
+  it.each([
+    ["saved piece conversion", "24", "مجموع القطع: 25"],
+    ["conversion missing", null, "الكميات حسب الوحدة: 1 قطعة + 2 درزن"],
+  ] as const)("prints honest totals in thermal and A4 receipts (%s)", (_case, baseQuantity, expectedSummary) => {
     const receipt = invoiceToReceipt({
       invoiceNumber: "126735",
       invoiceDate: "2026-12-13T13:30:13.000Z",
@@ -43,6 +46,8 @@ describe("PR3 — Printing Hierarchy, Confidentiality, Baghdad Timezone & Docume
         {
           productName: "أقلام جاف",
           unitName: "درزن",
+          baseUnitName: "قطعة",
+          baseQuantity,
           quantity: "2",
           unitPrice: "6000.00",
           total: "12000.00",
@@ -56,9 +61,10 @@ describe("PR3 — Printing Hierarchy, Confidentiality, Baghdad Timezone & Docume
     expect(receipt.items[1]?.name).toContain("(درزن)");
 
     const thermalHtml = buildBrowserReceiptHtml(receipt);
-    expect(thermalHtml).toContain("عدد الأصناف: 2 • مجموع القطع: 3");
+    expect(thermalHtml).toContain(`عدد الأصناف: 2 • ${expectedSummary}`);
     expect(thermalHtml).toContain("المطلوب قبضه عند الاستلام");
-    expect(thermalHtml).not.toContain("شامل التوصيل المجاني");
+    expect(thermalHtml).toContain("على المكتبة — مجاناً للزبون");
+    expect(thermalHtml).not.toMatch(/\b5,000\b/);
 
     const a4Html = buildSalesInvoiceV2Html({
       invoiceNumber: "126735",
@@ -73,11 +79,11 @@ describe("PR3 — Printing Hierarchy, Confidentiality, Baghdad Timezone & Docume
         feeCollection: "SHOP",
       },
       items: [
-        { productName: "بكج ملازم", quantity: 1, unitPrice: "65000", total: "65000" },
-        { productName: "أقلام جاف", unitName: "درزن", quantity: 2, unitPrice: "6000", total: "12000" },
+        { productName: "بكج ملازم", unitName: "قطعة", quantity: 1, unitPrice: "65000", total: "65000" },
+        { productName: "أقلام جاف", unitName: "درزن", baseUnitName: "قطعة", baseQuantity, quantity: 2, unitPrice: "6000", total: "12000" },
       ],
     });
-    expect(a4Html).toContain("عدد الأصناف: 2 • مجموع القطع: 3");
+    expect(a4Html).toContain(`عدد الأصناف: 2 • ${expectedSummary}`);
     expect(a4Html).toContain("مجاناً (تتحمّلها المكتبة)");
     expect(a4Html).not.toContain("مجاناً (تتحمّلها المكتبة) — 5,000");
   });
