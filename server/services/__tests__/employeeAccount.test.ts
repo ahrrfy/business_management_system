@@ -133,7 +133,7 @@ describe("علاقة واحد-لواحد + تحقّقات الربط", () => {
     const { userId } = await createUser({ name: "حساب", username: "once.only", password: STRONG }, actor);
     await createEmployeeWithAccount(baseEmp, { mode: "link", userId }, actor);
     await expect(
-      createEmployeeWithAccount({ ...baseEmp, firstName: "ثانٍ" }, { mode: "link", userId }, actor),
+      createEmployeeWithAccount({ ...baseEmp, firstName: "ثانٍ", phone: "07709998877" }, { mode: "link", userId }, actor),
     ).rejects.toMatchObject({ code: "CONFLICT" });
   });
 
@@ -184,7 +184,7 @@ describe("التعديل — ربط/فكّ ربط/إنشاء لموظف قائم
     expect(u.jobTitle).toBe("محاسب");
     // تراجع: موظف آخر، بريد مكرّر ⇒ لا يتغيّر ربطه
     await createUser({ name: "x", email: "taken@test.local", password: STRONG }, actor);
-    const e2 = await createEmployee({ ...baseEmp, firstName: "ثانٍ" });
+    const e2 = await createEmployee({ ...baseEmp, firstName: "ثانٍ", phone: "07709998877" });
     await expect(
       createAccountForEmployee(e2!.id, { name: "y", email: "taken@test.local", password: STRONG }, actor),
     ).rejects.toMatchObject({ code: "CONFLICT" });

@@ -37,6 +37,7 @@ import { assertPeriodOpen } from "./periodLockService";
 import { DEFAULT_WORK_SCHEDULE, standardMonthlyHours, type WorkSchedule } from "./hr/attendancePay";
 import { resolveSelfDealingActorTx } from "./hr/selfDealingGuard";
 import { refoldMonthFingerprintAttendance } from "./hrDevices/attendanceFold";
+import { markReopenedDraftNeedsRegenerateTx } from "./payroll/helpers";
 import {
   projectIntraMonthWageSegmentsTx,
   resolveEmployeeWageOnDate,
@@ -582,11 +583,15 @@ export async function recomputeMonthRates(
   if (!existingTx && !input.skipRunLockCheck) {
     const db = requireDb();
     const [run] = await db
-      .select({ id: payrollRuns.id, status: payrollRuns.status })
+      .select({
+        id: payrollRuns.id,
+        status: payrollRuns.status,
+        revisionNo: payrollRuns.revisionNo,
+      })
       .from(payrollRuns)
       .where(eq(payrollRuns.period, period))
       .limit(1);
-    if (run) {
+    if (run && (run.status !== "draft" || Number(run.revisionNo ?? 0) === 0)) {
       const label = run.status === "paid" ? "مدفوع" : run.status === "approved" ? "معتمَد" : "مسودّة";
       throw new Error(
         run.status === "draft"
@@ -626,11 +631,19 @@ export async function recomputeMonthRates(
 
     if (!input.skipRunLockCheck) {
       const [existingRun] = await db
-        .select({ id: payrollRuns.id, status: payrollRuns.status })
+        .select({
+          id: payrollRuns.id,
+          status: payrollRuns.status,
+          revisionNo: payrollRuns.revisionNo,
+        })
         .from(payrollRuns)
         .where(eq(payrollRuns.period, period))
         .limit(1);
-      if (existingRun) {
+      if (
+        existingRun &&
+        (existingRun.status !== "draft" ||
+          Number(existingRun.revisionNo ?? 0) === 0)
+      ) {
         const label =
           existingRun.status === "paid"
             ? "مدفوع"
@@ -684,11 +697,15 @@ export async function recomputeMonthRates(
 
     if (!input.skipRunLockCheck) {
       const [run] = await tx
-        .select({ id: payrollRuns.id, status: payrollRuns.status })
+        .select({
+          id: payrollRuns.id,
+          status: payrollRuns.status,
+          revisionNo: payrollRuns.revisionNo,
+        })
         .from(payrollRuns)
         .where(eq(payrollRuns.period, period))
         .limit(1);
-      if (run) {
+      if (run && (run.status !== "draft" || Number(run.revisionNo ?? 0) === 0)) {
         const label = run.status === "paid" ? "مدفوع" : run.status === "approved" ? "معتمَد" : "مسودّة";
         throw new Error(
           run.status === "draft"
@@ -885,6 +902,9 @@ export async function recomputeMonthRates(
         })
         .where(eq(attendance.id, r.id));
       updated += 1;
+    }
+    if (updated > 0 && !input.skipRunLockCheck) {
+      await markReopenedDraftNeedsRegenerateTx(tx, period);
     }
     return { period, scanned: rows.length, updated, refoldedDays, cleanedGhostDays };
   };
@@ -1191,11 +1211,18 @@ export async function recordAttendance(input: RecordAttendanceInput) {
     // سابق تبقى محفوظة للأثر التدقيقي ولا تقبل تغيير المصدر بصمت.
     const period = String(input.attendanceDate).slice(0, 7); // YYYY-MM
     const [lockedRun] = await tx
-      .select({ id: payrollRuns.id, status: payrollRuns.status })
+      .select({
+        id: payrollRuns.id,
+        status: payrollRuns.status,
+        revisionNo: payrollRuns.revisionNo,
+      })
       .from(payrollRuns)
       .where(and(eq(payrollRuns.period, period), inArray(payrollRuns.status, ["draft", "approved", "paid"])))
       .limit(1);
-    if (lockedRun) {
+    if (
+      lockedRun &&
+      (lockedRun.status !== "draft" || Number(lockedRun.revisionNo ?? 0) === 0)
+    ) {
       const label = lockedRun.status === "paid" ? "مدفوع" : lockedRun.status === "approved" ? "معتمَد" : "مسودّة";
       throw new Error(
         `لا يمكن تسجيل الحضور: يوجد مسيّر رواتب ${label} لشهر ${period} بُني على بيانات الحضور الحالية — احذف المسودة غير المعتمدة قبل التصحيح أو استخدم مسار تصحيح الرواتب الموثق`,
@@ -1419,6 +1446,13 @@ export async function recordAttendance(input: RecordAttendanceInput) {
     } else {
       const [res] = await tx.insert(attendance).values(values);
       savedId = extractInsertId(res);
+    }
+    if (
+      lockedRun &&
+      lockedRun.status === "draft" &&
+      Number(lockedRun.revisionNo ?? 0) > 0
+    ) {
+      await markReopenedDraftNeedsRegenerateTx(tx, period);
     }
 
     const [saved] = await tx.select().from(attendance).where(eq(attendance.id, savedId)).limit(1);

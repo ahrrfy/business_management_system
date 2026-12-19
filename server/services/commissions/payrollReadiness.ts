@@ -1,6 +1,10 @@
 import { TRPCError } from "@trpc/server";
-import { and, eq, inArray, sql } from "drizzle-orm";
-import { commissionRuns, employees } from "../../../drizzle/schema";
+import { and, eq, gt, inArray } from "drizzle-orm";
+import {
+  commissionRunLines,
+  commissionRuns,
+  employees,
+} from "../../../drizzle/schema";
 import type { DB, Tx } from "../../db";
 import { loadEligible } from "./engine";
 import {
@@ -8,6 +12,10 @@ import {
   digitalCommissionPayoutHoldMessage,
   type DigitalCommissionPayoutHold,
 } from "./digitalReconciliation";
+import {
+  getStandaloneDisbursedLinesMap,
+  STANDALONE_COMMISSION_DISBURSED_MARKER,
+} from "./disbursement";
 
 export interface CommissionPayrollReadiness {
   digitalPayoutHold?: DigitalCommissionPayoutHold | null;
@@ -24,6 +32,10 @@ export interface CommissionPayrollReadiness {
   runCreatedBy: number | null;
   /** مسيّر الرواتب الذي التقط هذه التشغيلة المعتمدة فعلياً، إن وُجد. */
   capturedPayrollRunId: number | null;
+  /** هل صُرفت كافة العمولات الموجبة لهذه التشغيلة عبر مسار صرف العمولات المستقل؟ */
+  standaloneDisbursed?: boolean;
+  standaloneDisbursedLineCount?: number;
+  positiveLineCount?: number;
 }
 
 async function commissionPayrollReadiness(
@@ -39,6 +51,7 @@ async function commissionPayrollReadiness(
       status: commissionRuns.status,
       createdBy: commissionRuns.createdBy,
       payrollRunId: commissionRuns.payrollRunId,
+      notes: commissionRuns.notes,
     })
     .from(commissionRuns)
     .where(eq(commissionRuns.period, period))
@@ -69,10 +82,35 @@ async function commissionPayrollReadiness(
     }
   }
 
+  let standaloneDisbursed = false;
+  let standaloneDisbursedLineCount = 0;
+  let positiveLineCount = 0;
+  if (run && run.status === "approved" && run.payrollRunId == null) {
+    const posLines = await runner
+      .select({ id: commissionRunLines.id })
+      .from(commissionRunLines)
+      .where(
+        and(
+          eq(commissionRunLines.runId, Number(run.id)),
+          gt(commissionRunLines.commissionAmount, "0"),
+        ),
+      );
+    positiveLineCount = posLines.length;
+    const paidMap = await getStandaloneDisbursedLinesMap(runner, Number(run.id));
+    standaloneDisbursedLineCount = posLines.filter((l) =>
+      paidMap.has(Number(l.id)),
+    ).length;
+    standaloneDisbursed =
+      String(run.notes ?? "").includes(STANDALONE_COMMISSION_DISBURSED_MARKER) ||
+      (positiveLineCount > 0 &&
+        standaloneDisbursedLineCount >= positiveLineCount);
+  }
+
   const required = activeEligibleCount > 0;
-  const digitalPayoutHold = run
+  const rawDigitalPayoutHold = run
     ? await getDigitalCommissionPayoutHold(runner, run)
     : null;
+  const digitalPayoutHold = standaloneDisbursed ? null : rawDigitalPayoutHold;
   return {
     digitalPayoutHold,
     required,
@@ -81,10 +119,15 @@ async function commissionPayrollReadiness(
     terminatedOnlyCount,
     runId: run == null ? null : Number(run.id),
     status: run?.status ?? null,
-    ready: !digitalPayoutHold && (!required || run?.status === "approved"),
+    ready:
+      standaloneDisbursed ||
+      (!digitalPayoutHold && (!required || run?.status === "approved")),
     runCreatedBy: run?.createdBy == null ? null : Number(run.createdBy),
     capturedPayrollRunId:
       run?.payrollRunId == null ? null : Number(run.payrollRunId),
+    standaloneDisbursed,
+    standaloneDisbursedLineCount,
+    positiveLineCount,
   };
 }
 
@@ -99,13 +142,29 @@ export function getCommissionPayrollReadiness(runner: DB | Tx, period: string) {
 /**
  * يُستدعى بعد قفل payrollRuns وقبل اعتماد/دفع المسيّر. قفل period الفريد يمنع سباق
  * إنشاء تشغيلة عمولة بعد عبور الحارس، ويحافظ على payroll → commission كترتيب ثابت.
+ * قرار المالك: عند تأجيل العمولات صراحةً (allowUnapprovedCommissionsForOwner) وعدم التقاطها في المسيّر،
+ * لا يجوز لحجز العمولات الرقمية (digitalPayoutHold) تجميد اعتماد أو صرف الرواتب الأساسية.
  */
 export async function assertCommissionArtifactReadyForPayrollTx(
   tx: Tx,
   period: string,
-  options?: { allowUnapprovedCommissionsForOwner?: boolean },
+  options?: {
+    allowUnapprovedCommissionsForOwner?: boolean;
+    payrollRunId?: number;
+  },
 ) {
   const readiness = await commissionPayrollReadiness(tx, period, true);
+  const capturedByThisRun =
+    options?.payrollRunId != null &&
+    readiness.capturedPayrollRunId != null &&
+    Number(readiness.capturedPayrollRunId) === Number(options.payrollRunId);
+
+  if (readiness.standaloneDisbursed && !capturedByThisRun) {
+    return readiness;
+  }
+  if (options?.allowUnapprovedCommissionsForOwner && !capturedByThisRun) {
+    return readiness;
+  }
   if (readiness.digitalPayoutHold) {
     throw new TRPCError({
       code: "PRECONDITION_FAILED",

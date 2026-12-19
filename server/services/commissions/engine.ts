@@ -98,6 +98,13 @@ export async function loadEligible(
     })
     .from(commissionAssignments)
     .innerJoin(employees, eq(employees.id, commissionAssignments.employeeId))
+    .innerJoin(
+      commissionPlans,
+      and(
+        eq(commissionPlans.id, commissionAssignments.planId),
+        eq(commissionPlans.isActive, true),
+      ),
+    )
     .where(
       and(
         sql`${commissionAssignments.effectiveFrom} <= ${period}`,
@@ -262,6 +269,10 @@ export function evaluateEmployeeCommission(opts: {
   const clawedBadDebtBase = opts.clawedBadDebtBase ?? new Decimal(0);
   const historicalClawback = opts.historicalClawback ?? new Decimal(0);
   const unclawedReturns = Decimal.max(0, round2(returns.minus(clawedReturnBase)));
+  const unclawedCollectedRefunds = Decimal.max(
+    0,
+    round2(collectedRefunds.minus(clawedReturnBase)),
+  );
   const unclawedBadDebt = Decimal.max(0, round2(badDebtWriteOffs.minus(clawedBadDebtBase)));
 
   let basisDisplaySales = sales;
@@ -271,7 +282,9 @@ export function evaluateEmployeeCommission(opts: {
     if (plan.basis === "COLLECTED") {
       basisDisplaySales = collectedAmount;
       basisDisplayReturns = collectedRefunds;
-      grossBase = round2(collectedAmount.minus(collectedRefunds).plus(carryIn));
+      grossBase = round2(
+        collectedAmount.minus(unclawedCollectedRefunds).plus(carryIn),
+      );
     } else if (plan.basis === "PROFIT") {
       grossBase = round2(
         sales

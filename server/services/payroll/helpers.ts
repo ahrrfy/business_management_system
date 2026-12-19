@@ -17,6 +17,37 @@ import { money, round2, toDbMoney } from "../money";
 
 const PERIOD_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
+/** وسم يثبت أن حضور/إجازات/أسعار شهر المسودة المعاد فتحها (revisionNo >= 1) عُدِّلت بعد بنائها فيلزم «إعادة احتساب المسودة» قبل الاعتماد. */
+export const REOPENED_DRAFT_NEEDS_REGENERATE_MARKER =
+  "[REOPENED_DRAFT_NEEDS_REGENERATE]";
+
+export async function markReopenedDraftNeedsRegenerateTx(
+  tx: Tx,
+  period: string,
+): Promise<void> {
+  const [draftRun] = await tx
+    .select({
+      id: payrollRuns.id,
+      status: payrollRuns.status,
+      revisionNo: payrollRuns.revisionNo,
+      notes: payrollRuns.notes,
+    })
+    .from(payrollRuns)
+    .where(and(eq(payrollRuns.period, period), eq(payrollRuns.status, "draft")))
+    .for("update")
+    .limit(1);
+  if (!draftRun || Number(draftRun.revisionNo ?? 0) <= 0) return;
+  const existingNotes = String(draftRun.notes ?? "").trim();
+  if (existingNotes.includes(REOPENED_DRAFT_NEEDS_REGENERATE_MARKER)) return;
+  const nextNotes = existingNotes
+    ? `${existingNotes} | ${REOPENED_DRAFT_NEEDS_REGENERATE_MARKER}`.slice(0, 500)
+    : REOPENED_DRAFT_NEEDS_REGENERATE_MARKER;
+  await tx
+    .update(payrollRuns)
+    .set({ notes: nextNotes })
+    .where(eq(payrollRuns.id, Number(draftRun.id)));
+}
+
 export function assertPeriod(period: string): string {
   const p = period?.trim();
   if (!p || !PERIOD_RE.test(p)) {

@@ -32,6 +32,7 @@ import { readPenaltySnapshotsTx } from "./penaltyAllocations";
 import {
   advanceWaterfallPriority,
   computeDueAdvanceAmountForPeriod,
+  filterDisbursedActiveAdvancesTx,
 } from "../advances";
 import {
   payrollBreakdown,
@@ -197,7 +198,7 @@ async function settleItemAdvanceTx(
   if (left.isZero()) {
     return { localAdvance: money(0), byOriginBranch: [] };
   }
-  const advances = await tx
+  const rawAdvances = await tx
     .select()
     .from(employeeAdvances)
     .where(
@@ -234,6 +235,9 @@ async function settleItemAdvanceTx(
     )
     .orderBy(asc(employeeAdvances.id))
     .for("update");
+  const advances = await filterDisbursedActiveAdvancesTx(tx, rawAdvances, {
+    lockCurrent: true,
+  });
 
   // Lock order in DB stays strictly id ASC; waterfall settlement order in memory:
   // Level 2 (SALARY_ADVANCE) -> Level 3 (INSTALLMENT_LOAN) -> Level 5 (OTHER_DEDUCTION), FIFO within each level.

@@ -41,6 +41,10 @@ import {
 } from "../../lib/phone";
 import { money, toDbMoney } from "../money";
 import type { CompanyBranchScope } from "../companyBranchScope";
+import {
+  getStandaloneDisbursedLinesMap,
+  STANDALONE_COMMISSION_DISBURSED_MARKER,
+} from "../commissions/disbursement";
 
 export type ClearanceKey =
   | "OPEN_SHIFT"
@@ -429,8 +433,10 @@ export async function getEmployeeClearance(
 
   const pendingCommQuery = db
     .select({
+      lineId: commissionRunLines.id,
       runId: commissionRuns.id,
       period: commissionRuns.period,
+      notes: commissionRuns.notes,
       amount: commissionRunLines.commissionAmount,
     })
     .from(commissionRunLines)
@@ -443,7 +449,16 @@ export async function getEmployeeClearance(
         gt(commissionRunLines.commissionAmount, "0"),
       ),
     );
-  const pending = tx ? await pendingCommQuery.for("share") : await pendingCommQuery;
+  const rawPending = tx ? await pendingCommQuery.for("share") : await pendingCommQuery;
+  const pending: typeof rawPending = [];
+  for (const row of rawPending) {
+    if (String(row.notes ?? "").includes(STANDALONE_COMMISSION_DISBURSED_MARKER)) {
+      continue;
+    }
+    const paidMap = await getStandaloneDisbursedLinesMap(db, Number(row.runId));
+    if (paidMap.has(Number(row.lineId))) continue;
+    pending.push(row);
+  }
   if (pending.length) {
     const total = pending.reduce((sum, l) => sum.plus(money(l.amount)), money("0"));
     items.push({

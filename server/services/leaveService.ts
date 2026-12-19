@@ -11,10 +11,12 @@ import {
   desc,
   eq,
   getTableColumns,
+  gt,
   gte,
   inArray,
   lte,
   ne,
+  or,
   sql,
 } from "drizzle-orm";
 import {
@@ -25,7 +27,10 @@ import {
 } from "@shared/hr";
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
-import { resolveSelfDealingActorTx } from "./hr/selfDealingGuard";
+import {
+  assertNotSelfBeneficiary,
+  resolveSelfDealingActorTx,
+} from "./hr/selfDealingGuard";
 import {
   attendance,
   employees,
@@ -45,6 +50,7 @@ import {
   type WorkSchedule,
 } from "./hr/attendancePay";
 import { projectAttendanceWage } from "./attendanceService";
+import { markReopenedDraftNeedsRegenerateTx } from "./payroll/helpers";
 import {
   computeEmployeeLeaveEncashmentRates,
   LEAVE_ENCASHMENT_TYPE,
@@ -364,11 +370,21 @@ async function assertNoLockedPayroll(
   toDate: string,
 ): Promise<void> {
   const [locked] = await tx
-    .select({ period: payrollRuns.period, status: payrollRuns.status })
+    .select({
+      period: payrollRuns.period,
+      status: payrollRuns.status,
+      revisionNo: payrollRuns.revisionNo,
+    })
     .from(payrollRuns)
     .where(
       and(
-        inArray(payrollRuns.status, ["draft", "approved", "paid"]),
+        or(
+          inArray(payrollRuns.status, ["approved", "paid"]),
+          and(
+            eq(payrollRuns.status, "draft"),
+            eq(payrollRuns.revisionNo, 0),
+          ),
+        ),
         // تداخل الشهر مع مدى الإجازة: أوّل الشهر ≤ نهاية الإجازة، وآخره ≥ بدايتها.
         sql`CONCAT(${payrollRuns.period}, '-01') <= ${toDate}`,
         sql`LAST_DAY(CONCAT(${payrollRuns.period}, '-01')) >= ${fromDate}`,
@@ -591,6 +607,11 @@ export async function decideLeave(
       .update(leaveRequests)
       .set({ status: decision, decidedBy: actor.userId, decidedAt: new Date() })
       .where(eq(leaveRequests.id, id));
+    if (decision === "approved") {
+      for (const m of monthsCoveringRange(String(lv.fromDate), String(lv.toDate))) {
+        await markReopenedDraftNeedsRegenerateTx(tx, m);
+      }
+    }
   }).then(async () => (await listLeavesByIds(id))[0] ?? null); // القراءة بعد الـcommit (listLeavesByIds عبر الاتصال العام).
 }
 
@@ -733,6 +754,9 @@ export async function cancelLeave(
         decidedAt: new Date(),
       })
       .where(eq(leaveRequests.id, id));
+    for (const m of monthsCoveringRange(fromStr, toStr)) {
+      await markReopenedDraftNeedsRegenerateTx(tx, m);
+    }
 
     return {
       employeeId: Number(lv.employeeId),
@@ -774,16 +798,20 @@ export async function cancelOrWithdrawLeave(
   if (
     lv &&
     lv.status === "pending" &&
-    lv.userId != null &&
-    Number(lv.userId) === actor.userId &&
-    (actor.scopedBranchId == null || Number(lv.branchId) === Number(actor.scopedBranchId))
+    (actor.scopedBranchId == null ||
+      Number(lv.branchId) === Number(actor.scopedBranchId))
   ) {
-    return withdrawPendingLeave(id, Number(lv.employeeId));
+    return withdrawPendingLeave(id, Number(lv.employeeId), actor.userId);
   }
   return cancelLeave(id, actor);
 }
 
-async function withdrawPendingLeaveInTx(tx: Tx, id: number, employeeId: number): Promise<number> {
+async function withdrawPendingLeaveInTx(
+  tx: Tx,
+  id: number,
+  employeeId: number,
+  decidedBy?: number,
+): Promise<number> {
   const [leave] = await tx
     .select()
     .from(leaveRequests)
@@ -798,15 +826,247 @@ async function withdrawPendingLeaveInTx(tx: Tx, id: number, employeeId: number):
   }
   await tx
     .update(leaveRequests)
-    .set({ status: "rejected", decidedAt: new Date() })
+    .set({
+      status: "rejected",
+      ...(decidedBy != null ? { decidedBy } : {}),
+      decidedAt: new Date(),
+    })
     .where(eq(leaveRequests.id, id));
   return id;
 }
 
-/** يسمح للموظف بسحب طلبه المعلّق فقط؛ القرارات المعتمدة تبقى ضمن مسار الموارد البشرية. */
-export async function withdrawPendingLeave(id: number, employeeId: number) {
-  const leaveId = await withTx((tx) => withdrawPendingLeaveInTx(tx, id, employeeId));
+/** يسمح للموظف أو لمسؤول الموارد البشرية بسحب طلب الإجازة المعلّق قبل البتّ فيه. */
+export async function withdrawPendingLeave(
+  id: number,
+  employeeId: number,
+  decidedBy?: number,
+) {
+  const leaveId = await withTx((tx) =>
+    withdrawPendingLeaveInTx(tx, id, employeeId, decidedBy),
+  );
   return (await listLeavesByIds(leaveId))[0] ?? null;
+}
+
+/**
+ * قطع الإجازة المعتمدة وتقليص تاريخ نهايتها عند العودة المبكرة للموظف قبل قفل مسيّر الرواتب:
+ * يعيد احتساب أيام العمل الفعلية، يسترد أيام الرصيد غير المستنفدة، يحذف أيام الحضور المستقبلية من نوع leave،
+ * ويعيد فتح وطيّ بصمات جهاز الحضور للأيام التي عاد فيها الموظف للدوام.
+ */
+export async function shortenLeave(
+  input: { id: number; newToDate: string; reason?: string | null },
+  actor: { userId: number; scopedBranchId?: number | null; isOwner?: boolean },
+) {
+  const newToDate = input.newToDate.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(newToDate)) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تاريخ العودة المبكرة غير صالح",
+        why: "يجب أن يكون تاريخ نهاية الإجازة الجديد بصيغة YYYY-MM-DD",
+        doThis: "اختر تاريخاً صحيحاً ضمن مدة الإجازة",
+      }),
+    });
+  }
+
+  const committed = await withTx(async (tx) => {
+    const verifiedActor = await resolveSelfDealingActorTx(tx, actor);
+    const [lv] = await tx
+      .select()
+      .from(leaveRequests)
+      .where(eq(leaveRequests.id, input.id))
+      .for("update")
+      .limit(1);
+    if (!lv) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "طلب الإجازة غير موجود",
+          why: `لم يُعثر على سجل إجازة بالمعرّف #${input.id}`,
+          doThis: "حدّث قائمة الإجازات وتحقق من الطلب",
+        }),
+      });
+    }
+    if (lv.leaveType === "تعويض نقدي") {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن تقليص تعويض الإجازة النقدي من هذا المسار",
+          why: "التعويض النقدي ليس إجازة زمنية قابلة للقطع",
+          doThis: "استخدم مسار إلغاء تعويض الإجازات المخصص",
+        }),
+      });
+    }
+    const [emp] = await tx
+      .select()
+      .from(employees)
+      .where(
+        and(
+          eq(employees.id, lv.employeeId),
+          actor.scopedBranchId == null
+            ? undefined
+            : eq(employees.branchId, actor.scopedBranchId),
+        ),
+      )
+      .for("update")
+      .limit(1);
+    if (!emp) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "طلب الإجازة غير متاح ضمن نطاق الفرع",
+          why: "الموظف المرتبط بالإجازة غير موجود أو خارج نطاق الفرع المصرّح به",
+          doThis: "تحقق من صلاحيات الفرع وحدّث قائمة الإجازات",
+        }),
+      });
+    }
+    assertNotSelfBeneficiary(verifiedActor, emp.userId, {
+      what: "غير مصرّح بتعديل مدة إجازتك بنفسك بعد اعتمادها",
+      why: "مبدأ فصل المهام يحظر تعديل مدة الإجازة المعتمدة ورصيدها ذاتياً لغير المالك النشط",
+      doThis: "اطلب من مسؤول الموارد البشرية أو المالك تسجيل العودة المبكرة",
+    });
+
+    if (lv.status !== "approved") {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن تقليص إلا إجازة معتمدة",
+          why: `حالة الإجازة الحالية هي (${lv.status})`,
+          doThis:
+            lv.status === "pending"
+              ? "اسحب الطلب المعلق وأنشئ طلباً بالمدة الجديدة"
+              : "اختر إجازة معتمدة قائمة لتسجيل العودة المبكرة",
+        }),
+      });
+    }
+
+    const oldFromStr = String(lv.fromDate);
+    const oldToStr = String(lv.toDate);
+    if (newToDate < oldFromStr || newToDate >= oldToStr) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تاريخ نهاية الإجازة الجديد خارج النطاق المسموح للتقليص",
+          why: `يجب أن يكون التاريخ الجديد بين ${oldFromStr} وقبل ${oldToStr} (ولإلغاء الإجازة كاملة استخدم «إلغاء الإجازة»)`,
+          doThis: "اختر آخر يوم إجازة فعلي قبل يوم مباشرة العمل",
+        }),
+      });
+    }
+
+    await assertNoLockedPayroll(tx, oldFromStr, oldToStr);
+    await assertPeriodOpen(tx, new Date(oldFromStr));
+
+    const schedule =
+      (emp.workSchedule as HrWorkSchedule | null | undefined) ?? null;
+    const newDays = workingDaysInclusive(oldFromStr, newToDate, schedule);
+    if (newDays <= 0) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "المدة المتبقية من الإجازة لا تتضمن أيام عمل",
+          why: "النطاق الجديد يقع بالكامل في أيام راحة أسبوعية",
+          doThis: "استخدم «إلغاء الإجازة» لاسترداد كامل الرصيد، أو اختر تاريخاً يتضمن يوم عمل",
+        }),
+      });
+    }
+
+    const oldDays = Number(lv.days ?? 0);
+    const refundedDays = Math.max(0, oldDays - newDays);
+    if (refundedDays > 0 && lv.paid) {
+      if (lv.leaveType === "سنوية") {
+        await tx
+          .update(employees)
+          .set({
+            annualLeaveBalance: sql`${employees.annualLeaveBalance} + ${refundedDays}`,
+          })
+          .where(eq(employees.id, lv.employeeId));
+      } else if (lv.leaveType === "مرضية") {
+        await tx
+          .update(employees)
+          .set({
+            sickLeaveBalance: sql`${employees.sickLeaveBalance} + ${refundedDays}`,
+          })
+          .where(eq(employees.id, lv.employeeId));
+      }
+    }
+
+    await tx
+      .delete(attendance)
+      .where(
+        and(
+          eq(attendance.employeeId, lv.employeeId),
+          gt(attendance.attendanceDate, newToDate),
+          lte(attendance.attendanceDate, oldToStr),
+          eq(attendance.source, "leave"),
+        ),
+      );
+
+    const shortenedStart = nextDayIso(newToDate);
+    const punchFrom = `${shortenedStart} 00:00:00`;
+    const punchTo = `${nextDayIso(oldToStr)} 23:59:59`;
+    const existingPunches = await tx
+      .select({ id: hrAttendancePunches.id })
+      .from(hrAttendancePunches)
+      .where(
+        and(
+          eq(hrAttendancePunches.employeeId, lv.employeeId),
+          gte(hrAttendancePunches.punchAt, punchFrom),
+          lte(hrAttendancePunches.punchAt, punchTo),
+        ),
+      )
+      .limit(500);
+    if (existingPunches.length > 0) {
+      await tx
+        .update(hrAttendancePunches)
+        .set({ processedAt: null, processNote: null })
+        .where(
+          inArray(
+            hrAttendancePunches.id,
+            existingPunches.map((p) => Number(p.id)),
+          ),
+        );
+    }
+
+    const noteAdd = `[عودة مبكرة: قُلِّصت من ${oldToStr} إلى ${newToDate}${input.reason?.trim() ? ` — ${input.reason.trim()}` : ""}]`;
+    const nextReason = lv.reason?.trim()
+      ? `${lv.reason.trim()} ${noteAdd}`.slice(0, 500)
+      : noteAdd.slice(0, 500);
+
+    await tx
+      .update(leaveRequests)
+      .set({
+        toDate: newToDate,
+        days: newDays,
+        reason: nextReason,
+      })
+      .where(eq(leaveRequests.id, input.id));
+    for (const m of monthsCoveringRange(oldFromStr, oldToStr)) {
+      await markReopenedDraftNeedsRegenerateTx(tx, m);
+    }
+
+    return {
+      leaveId: input.id,
+      employeeId: Number(lv.employeeId),
+      shortenedStart,
+      oldToStr,
+      newDays,
+      refundedDays,
+      hasPunches: existingPunches.length > 0,
+    };
+  });
+
+  if (committed.hasPunches) {
+    for (const period of monthsCoveringRange(
+      committed.shortenedStart,
+      committed.oldToStr,
+    )) {
+      await refoldMonthFingerprintAttendance(period, {
+        employeeId: committed.employeeId,
+        scopedBranchId: actor.scopedBranchId,
+      }).catch(() => undefined);
+    }
+  }
+
+  return (await listLeavesByIds(committed.leaveId))[0] ?? null;
 }
 
 /**

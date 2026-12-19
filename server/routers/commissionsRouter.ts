@@ -14,6 +14,7 @@ import { z } from "zod";
 import { isDupEntry } from "@shared/errorMap.ar";
 import { logAudit } from "../services/auditService";
 import { computeCommissionRun } from "../services/commissions/engine";
+import { disburseCommissionRun } from "../services/commissions/disbursement";
 import * as perfSvc from "../services/commissions/performance";
 import * as plansSvc from "../services/commissions/plans";
 import * as policiesSvc from "../services/commissions/policies";
@@ -337,6 +338,31 @@ const runsRouter = router({
       const res = await runsSvc.deleteDraft(input.id, null);
       await logAudit(ctx, { action: "commissions.runDelete", entityType: "commissionRun", entityId: input.id, newValue: { period: res.period } });
       return res;
+    }),
+
+  /** صرف تشغيلة عمولات معتمدة عبر المسار المستقل دون التداخل مع مسيّر الرواتب. */
+  disburse: commissionsWriteProcedure
+    .input(
+      z.object({
+        runId: z.number().int().positive(),
+        lineIds: z.array(z.number().int().positive()).max(500).optional(),
+        branchId: z.number().int().positive().nullable().optional(),
+        paymentMethod: z.enum(["CASH", "CARD", "TRANSFER", "WALLET"]).default("CASH"),
+        cashBucket: z.enum(["TREASURY", "DRAWER"]).nullable().optional(),
+        shiftId: z.number().int().positive().nullable().optional(),
+        referenceNumber: z.string().trim().max(120).nullable().optional(),
+        cardLastFour: z.string().trim().max(4).nullable().optional(),
+        note: z.string().trim().max(255).nullable().optional(),
+        clientRequestId: z.string().trim().min(6).max(120),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      assertCompanyCommissionAuthority(ctx.user);
+      return disburseCommissionRun(input, {
+        ...actorOf(ctx),
+        role: ctx.user.role,
+        isOwner: ctx.user.isOwner === true,
+      });
     }),
 });
 
