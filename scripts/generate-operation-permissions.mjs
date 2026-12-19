@@ -318,6 +318,10 @@ const EXACT_LABELS = {
   "reception.checkoutCharges": "قبض أجور مستقلة في الاستقبال",
   "reception.checkoutChargeOptions": "عرض الأجور المعتمدة القابلة للقبض في الاستقبال",
   "reception.checkoutRecovery": "استعادة إيصالات قبض مسودة الاستقبال المثبتة",
+  "shifts.recountClosed": "إعادة عدّ وتصحيح وردية مغلقة بالخطأ",
+  "treasury.reverseTreasuryFunding": "عكس تغذية رأس المال للخزينة",
+  "vouchers.checkDuplicateReference": "التحقق من ازدواج الرقم المرجعي الخارجي للسند",
+  "cardAccount.settleBatch": "تصفية حساب البطاقة المصرفية (الماستر) إلى الخزينة",
   "delivery.workflow.preview": "معاينة المستند الممسوح والإجراء المسموح",
   "delivery.workflow.previewBySource": "فتح المصدر الحالي في محطة سير العمل",
   "delivery.workflow.previewBatch": "معاينة إسناد المستندات والأجرة الموحدة",
@@ -541,7 +545,16 @@ const SERVICE_ROLE_BINDINGS = new Map();
 const bindServiceRoles = (paths, source, helper) => {
   for (const path of paths) SERVICE_ROLE_BINDINGS.set(path, { source, helper });
 };
-bindServiceRoles(["treasury.fundTreasury"], "server/services/treasuryFundingService.ts", "assertOperationAuthorityTx");
+bindServiceRoles(
+  ["treasury.fundTreasury", "treasury.reverseTreasuryFunding"],
+  "server/services/treasuryFundingService.ts",
+  "assertOperationAuthorityTx",
+);
+bindServiceRoles(
+  ["shifts.recountClosed"],
+  "server/services/shiftService.ts",
+  "assertOperationAuthorityTx",
+);
 bindServiceRoles(["production.recipes.substituteMaterial"], "server/services/recipeService.ts", "assertOperationAuthorityTx");
 bindServiceRoles(
   ["delivery.cancelAssignment"],

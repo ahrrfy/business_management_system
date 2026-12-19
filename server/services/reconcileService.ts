@@ -592,12 +592,13 @@ export async function reconcileCustomerBalances(): Promise<ReconcileResult[]> {
     net: sql<string>`COALESCE(SUM(CASE
       WHEN ${accountingEntries.dedupeKey} LIKE 'FULFILLMENT_CHARGE_ACCRUAL:RETURN_FEE_DEDUCT_PAID:INV:%' THEN 0
       WHEN ${accountingEntries.dedupeKey} LIKE 'CUSTOMER_CREDIT_APPLY:HIST_REV:%'
-        OR ${accountingEntries.dedupeKey} LIKE 'CUSTOMER_INTERBRANCH_OUT:HIST_REV:%' THEN -${accountingEntries.amount}
+        OR ${accountingEntries.dedupeKey} LIKE 'CUSTOMER_INTERBRANCH_OUT:HIST_REV:%'
+        OR ${accountingEntries.dedupeKey} LIKE 'AR_BAD_DEBT_WRITEOFF:%' THEN -${accountingEntries.amount}
       ELSE ${accountingEntries.amount}
     END), 0)`,
   }).from(accountingEntries).where(and(
     sql`${accountingEntries.customerId} IS NOT NULL`,
-    sql`(${invoiceCorrectionArMovement()} OR (${accountingEntries.entryType} = 'ADJUST' AND (${accountingEntries.dedupeKey} LIKE 'CUSTOMER_INTERBRANCH_OUT:HIST:%' OR ${accountingEntries.dedupeKey} LIKE 'CUSTOMER_INTERBRANCH_OUT:HIST_REV:%' OR ${accountingEntries.dedupeKey} LIKE 'CUSTOMER_CREDIT_APPLY:HIST:%' OR ${accountingEntries.dedupeKey} LIKE 'CUSTOMER_CREDIT_APPLY:HIST_REV:%')))`,
+    sql`(${invoiceCorrectionArMovement()} OR (${accountingEntries.entryType} = 'ADJUST' AND (${accountingEntries.dedupeKey} LIKE 'CUSTOMER_INTERBRANCH_OUT:HIST:%' OR ${accountingEntries.dedupeKey} LIKE 'CUSTOMER_INTERBRANCH_OUT:HIST_REV:%' OR ${accountingEntries.dedupeKey} LIKE 'CUSTOMER_CREDIT_APPLY:HIST:%' OR ${accountingEntries.dedupeKey} LIKE 'CUSTOMER_CREDIT_APPLY:HIST_REV:%' OR ${accountingEntries.dedupeKey} LIKE 'AR_BAD_DEBT_WRITEOFF:%')))`,
   )).groupBy(accountingEntries.customerId);
   const chargeMap = new Map(chargeSum.map((r) => [Number(r.customerId), String(r.net ?? "0")]));
 

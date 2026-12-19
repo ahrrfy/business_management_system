@@ -707,7 +707,6 @@ describe("cash-nonnegative-core — عقد أبواب CASH OUT", () => {
     "purchaseReturnsService.ts", // رد مورد داخل
     "sale/create.ts", // قبض بيع
     "sale/payment.ts", // دفعة عميل داخلة
-    "treasuryFundingService.ts", // تمويل خزينة داخل
     "workOrder/create.ts", // قبض عربون
     "workOrder/deliver.ts", // قبض تسليم
   ].sort();
@@ -794,6 +793,7 @@ describe("cash-nonnegative-core — عقد أبواب CASH OUT", () => {
       ["returnService.ts", "SALE_RETURN_COMPENSATION"],
       ["digitalCards/refundPayments.ts", "DIGITAL_CARD_REVERSAL_COMPENSATION"],
       ["exchange/reverse.ts", "EXCHANGE_REVERSAL_COMPENSATION"],
+      ["treasuryFundingService.ts", "TREASURY_FUNDING_REVERSAL_COMPENSATION"],
       ["workOrder/cancel.ts", "WORK_ORDER_CANCELLATION_COMPENSATION"],
       // م٢ ق١٠ — المفتاح الناقص: عكسُ التسليم بلا وردية استقبال مفتوحة يصرف من الخزينة بصفة المعتمِد؛
       // يُعلَن في الخدمة (قفلُ المصدر) وفي المنفّذ (كتابةُ الإيصال) معاً.

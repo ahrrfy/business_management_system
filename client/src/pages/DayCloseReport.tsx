@@ -19,7 +19,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { LoadingState, ErrorState } from "@/components/PageState";
 import { fmtAr, formatIqd } from "@/lib/money";
-import { fmtDate } from "@/lib/date";
+import { fmtBaghdadDateTime, fmtDate } from "@/lib/date";
+import { formatCarryoverShiftBadge } from "@shared/shiftCarryover";
 import { exportSheets } from "@/lib/export";
 import { printReportDoc } from "@/lib/printing/reportDoc";
 
@@ -631,6 +632,7 @@ export default function DayCloseReport() {
         <div className="space-y-4">
           <FailedSectionsWarning sections={dc.failedSections} onRetry={() => void q.refetch()} />
           <PartialBlindCountWarning count={dc.withheldBlindCountShiftCount} />
+          {dc.carryoverReferences.length > 0 && <CarryoverReferencesBanner refs={dc.carryoverReferences} />}
           {dc.cashPosition && <ReconciliationHero dc={dc} daily={daily} />}
           {dailyPanel}
           {missedDailyPanel}
@@ -652,6 +654,9 @@ export default function DayCloseReport() {
           )}
           {dc.directMovements && dc.directMovements.count > 0 && (
             <DirectMovementsCard dm={dc.directMovements} />
+          )}
+          {dc.carryoverReferences.length > 0 && (
+            <CarryoverReferencesBanner refs={dc.carryoverReferences} />
           )}
           {dc.shifts.length > 0 ? (
             <ShiftTable dc={dc} />
@@ -934,7 +939,20 @@ function useShiftColumns(dc: DC) {
                   <Clock aria-hidden className="size-2.5" />مفتوحة
                 </span>
               ) : null}
+              {sh.isCrossDayCarryover && (
+                <span
+                  title={sh.carryoverLabel ?? "وردية مفتوحة من يوم سابق أُغلقت وسُلّم نقدها في هذا اليوم"}
+                  className="inline-flex items-center gap-0.5 rounded border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-1.5 py-0.5 text-[9px] font-semibold text-[var(--sem-warn)]"
+                >
+                  {formatCarryoverShiftBadge(sh.openedAt, sh.closedAt) ?? "وردية مرحّلة من يوم سابق"}
+                </span>
+              )}
             </div>
+            {sh.isCrossDayCarryover && (
+              <div className="mt-0.5 text-[10px] font-medium text-[var(--sem-warn)]">
+                {sh.carryoverLabel ?? "وردية مفتوحة من يوم سابق أُغلقت وسُلّم نقدها في هذا اليوم"}
+              </div>
+            )}
             <div className="mt-0.5 flex items-center gap-1 text-[10px] text-muted-foreground">
               <Building2 aria-hidden className="size-2.5" />
               {sh.branchName ?? "—"}
@@ -1050,12 +1068,45 @@ function useShiftColumns(dc: DC) {
   ], [dc]);
 }
 
+/** إحالات مرجعية غير مزدوجة الحساب للورديات التي بقيت مفتوحة وأُغلقت في يوم لاحق. */
+function CarryoverReferencesBanner({ refs }: { refs: DC["carryoverReferences"] }) {
+  if (!refs || refs.length === 0) return null;
+  return (
+    <Card className="border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)]">
+      <CardContent className="space-y-2 p-3.5 text-xs">
+        <div className="flex items-center gap-2 font-bold text-[var(--sem-warn)]">
+          <Clock aria-hidden className="size-4 shrink-0" />
+          <span>إحالة مرجعية لورديات عابرة للأيام (تُطابق مالياً في يوم إغلاقها وتسليم نقدها الفعلي دون ازدواج)</span>
+        </div>
+        <ul className="space-y-1 pr-5 list-disc text-foreground">
+          {refs.map((ref) => (
+            <li key={ref.shiftId}>
+              <span className="font-mono font-semibold" dir="ltr">#{ref.shiftId}</span>{" "}
+              ({ref.userName ?? "موظف"}{ref.branchName ? ` · ${ref.branchName}` : ""} — فُتحت {fmtBaghdadDateTime(ref.openedAt)}):{" "}
+              <strong className="text-[var(--sem-warn)]">{ref.label}</strong>
+            </li>
+          ))}
+        </ul>
+      </CardContent>
+    </Card>
+  );
+}
+
 /** جدول تفصيل الورديات. */
 function ShiftTable({ dc }: { dc: DC }) {
   const shiftColumns = useShiftColumns(dc);
+  const carryoverInCount = dc.shifts.filter((s) => s.isCrossDayCarryover).length;
   return (
     <Card>
       <CardContent className="p-0">
+        {carryoverInCount > 0 && (
+          <div className="border-b border-[var(--sem-warn)]/30 bg-[var(--sem-warn-bg)] px-3.5 py-2 text-xs font-semibold text-[var(--sem-warn)] flex items-center gap-2">
+            <Clock aria-hidden className="size-3.5 shrink-0" />
+            <span>
+              يتضمن الجدول ({carryoverInCount}) وردية مفتوحة من يوم سابق أُغلقت وسُلّم نقدها في هذا اليوم لتتطابق مع النقد الداخل فعلياً للخزينة.
+            </span>
+          </div>
+        )}
         <DataTable
           columns={shiftColumns}
           data={dc.shifts}

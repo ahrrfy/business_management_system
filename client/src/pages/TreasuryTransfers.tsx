@@ -133,7 +133,7 @@ export default function TreasuryTransfers() {
   });
 
   const userRole = me.data?.role ?? "";
-  const isAdmin = userRole === "admin";
+  const isAdmin = userRole === "admin" || Boolean(me.data?.isOwner);
 
   const cols: ColumnDef<TransferRow>[] = useMemo(
     () => [
@@ -321,7 +321,7 @@ export default function TreasuryTransfers() {
                 {
                   key: "cancel",
                   kind: "reverse",
-                  label: "إلغاء",
+                  label: "سحب التحويل المعلّق",
                   icon: X,
                   variant: "destructive",
                   onSelect: () => setCancellingId(r.id),
@@ -573,6 +573,7 @@ export default function TreasuryTransfers() {
         <SendDialog
           branches={branches.data ?? []}
           userRole={userRole}
+          isOwner={Boolean(me.data?.isOwner)}
           userBranchId={me.data?.branchId ?? null}
           onClose={() => setShowSendDialog(false)}
           onSuccess={() => {
@@ -645,17 +646,19 @@ export default function TreasuryTransfers() {
 function SendDialog({
   branches,
   userRole,
+  isOwner = false,
   userBranchId,
   onClose,
   onSuccess,
 }: {
   branches: Array<{ id: number; name: string }>;
   userRole: string;
+  isOwner?: boolean;
   userBranchId: number | null;
   onClose: () => void;
   onSuccess: () => void;
 }) {
-  const isAdmin = userRole === "admin";
+  const isAdmin = userRole === "admin" || isOwner;
   const defaultFrom = userBranchId ?? branches[0]?.id ?? 0;
   const [fromBranchId, setFromBranchId] = useState<number>(defaultFrom);
   const [toBranchId, setToBranchId] = useState<number>(

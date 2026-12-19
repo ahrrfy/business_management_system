@@ -711,7 +711,10 @@ export async function canActivate(options?: {
           row.invoiceId == null &&
           row.voucherNumber == null &&
           (/^VSS-(REF|IN|REV|OUT)-/.test(row.referenceNumber ?? "") ||
-            /^CV-[1-9]\d*-[A-Z]+$/.test(row.referenceNumber ?? "")),
+            /^CV-[1-9]\d*-[A-Z]+$/.test(row.referenceNumber ?? "") ||
+            /^SHR-[1-9]\d*-/.test(row.referenceNumber ?? "") ||
+            /^CANCEL-TF-/.test(row.referenceNumber ?? "") ||
+            /^CBS-[1-9]\d*-/.test(row.referenceNumber ?? "")),
       )
       .map((row) => Number(row.id)),
   );

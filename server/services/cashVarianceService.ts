@@ -695,12 +695,14 @@ export async function proposeCashVarianceCase(
     ) {
       throw new TRPCError({ code: "CONFLICT", message: "عقد العهدة الناقصة لا يحدد موظفاً مسؤولاً صالحاً" });
     }
+    const resolvedProposer = await resolveApprovalActor(tx, actor);
     if (
-      Number(source.countedByUserId) === actor.userId ||
-      (responsibleUserId != null && Number(responsibleUserId) === actor.userId) ||
-      (settlementMode === "OWNER_APPROVED_LOSS" &&
-        source.responsibleUserId != null &&
-        Number(source.responsibleUserId) === actor.userId)
+      !resolvedProposer.isOwner &&
+      (Number(source.countedByUserId) === actor.userId ||
+        (responsibleUserId != null && Number(responsibleUserId) === actor.userId) ||
+        (settlementMode === "OWNER_APPROVED_LOSS" &&
+          source.responsibleUserId != null &&
+          Number(source.responsibleUserId) === actor.userId))
     ) {
       throw new TRPCError({ code: "FORBIDDEN", message: "منفذ العد أو الموظف المسؤول لا ينشئ قضية فرق النقد" });
     }
@@ -1084,8 +1086,9 @@ export async function approveCashVarianceCase(
     // Dr خزينة / Cr التزامٌ آخر — إنشاءٌ لا عكس ⇒ تصنيفُها `null`، **وضابطُها مُستبقًى**
     // بـ`retainLegacy` حتى يحسمه المالك (نظيرُ سند القبض العاديّ). التفصيل ودليلُه في
     // `shared/approvalTriggers.ts`. والفحوصُ الثلاثة تُنقل إلى `legacy` حرفياً.
+    const approvedActor = await resolveApprovalActor(tx, actor);
     assertApprover({
-      actor: await resolveApprovalActor(tx, actor),
+      actor: approvedActor,
       trigger: cashVarianceApprovalTrigger(varianceKind, "APPROVE"),
       retainLegacy: cashVarianceApprovalRetainsLegacy(varianceKind, "APPROVE"),
       subject: `حالة فرق نقد #${input.caseId}`,
@@ -1104,7 +1107,7 @@ export async function approveCashVarianceCase(
     });
 
     const rowSettlementMode = (row.settlementMode ?? "EMPLOYEE_LIABILITY") as CashVarianceSettlementMode;
-    if (rowSettlementMode === "OWNER_APPROVED_LOSS" && !actor.isOwner) {
+    if (rowSettlementMode === "OWNER_APPROVED_LOSS" && !approvedActor.isOwner) {
       throw new TRPCError({
         code: "FORBIDDEN",
         message: appErrorMessage({

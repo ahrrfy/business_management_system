@@ -1,6 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import { and, desc, eq, gte, inArray, isNull, lt, or, sql, type SQL } from "drizzle-orm";
-import { paginateKeyset, countIfOffset } from "../lib/paginateKeyset";
+import { countIfOffset } from "../lib/paginateKeyset";
 import { escLike } from "../lib/sqlLike";
 import { z } from "zod";
 import { appErrorMessage } from "@shared/errors";
@@ -9,11 +9,23 @@ import { getDb } from "../db";
 import { logger } from "../logger";
 import { logAudit } from "../services/auditService";
 import { issueOfflineShiftCaptureGrant } from "../lib/offlineCaptureGrant";
-import { localDayStart, localNextDayStart } from "../services/dateRange";
+import { baghdadDayRangeUtc } from "../services/businessDay";
+import {
+  formatCarryoverShiftBadge,
+  isCrossDayShiftCarryover,
+  isLongOpenShift,
+} from "@shared/shiftCarryover";
 import { SHIFT_VARIANCE_CODES } from "@shared/shiftCashGovernance";
 import { managerApprovalSchema } from "@shared/managerApproval";
 import { verifyManagerApproval } from "./saleRouter";
-import { closeShift, enrichShiftListProvenance, getOpenShift, getShiftReport, openShift } from "../services/shiftService";
+import {
+  closeShift,
+  enrichShiftListProvenance,
+  getOpenShift,
+  getShiftReport,
+  openShift,
+  recountClosedShift,
+} from "../services/shiftService";
 import { remediateAndCloseLegacyNegativeShifts } from "../services/legacyNegativeShiftService";
 import { cancelPendingCashDrop, createCashDrop } from "../services/cashDropService";
 import {
@@ -30,6 +42,7 @@ import {
   selfServiceProcedure,
   treasuryCashierProcedure,
   treasuryHandoverRecipientsProcedure,
+  treasuryManagerProcedure,
   treasuryReadProcedure,
 } from "../trpc";
 import { retryOnDup } from "../lib/retryDup";
@@ -90,43 +103,80 @@ export const shiftRouter = router({
           : sql`coalesce(${users.name}, '') LIKE ${like} ESCAPE '!'`;
         if (searchCond) conds.push(searchCond);
       }
-      // فلتر الفترة على openedAt (وقت فتح الوردية).
-      // نصف مفتوح [from, to+يوم) بمنتصف ليلٍ محلي (Date("YYYY-MM-DD") = UTC ⇒ انزياح +03:00).
-      if (i.from) conds.push(gte(shifts.openedAt, localDayStart(i.from)));
-      if (i.to) conds.push(lt(shifts.openedAt, localNextDayStart(i.to)));
-      // /simplify ٣٠/٦: paginateKeyset + countIfOffset.
-      const { rows, hasMore, nextCursor, usingCursor } = await paginateKeyset({
-        cursor: i.cursor,
-        limit: i.limit,
-        offset: i.offset,
-        defaultLimit: 50,
-        idCol: shifts.id,
-        baseConds: conds,
-        runQuery: (where, lim, off) => db
-          .select({
-            id: shifts.id,
-            branchId: shifts.branchId,
-            branchName: branches.name,
-            userId: shifts.userId,
-            userName: users.name,
-            openingBalance: shifts.openingBalance,
-            expectedCash: shifts.expectedCash,
-            countedCash: shifts.countedCash,
-            variance: shifts.variance,
-            status: shifts.status,
-            shiftType: shifts.shiftType,
-            countedBreakdown: shifts.countedBreakdown,
-            openedAt: shifts.openedAt,
-            closedAt: shifts.closedAt,
-          })
-          .from(shifts)
-          .leftJoin(users, eq(shifts.userId, users.id))
-          .leftJoin(branches, eq(shifts.branchId, branches.id))
-          .where(where)
-          .orderBy(desc(shifts.id))
-          .limit(lim)
-          .offset(off),
-      });
+      // فلتر الفترة بتوقيت بغداد (+03:00): يشمل أي وردية فُتحت أو أُغلقت داخل النطاق [from, to]،
+      // مع الترتيب التنازلي بـ COALESCE(closedAt, openedAt) حتى تظهر الوردية المغلقة للتوّ في أعلى القائمة.
+      if (i.from && i.to) {
+        const { start, endExclusive } = baghdadDayRangeUtc(i.from, i.to);
+        conds.push(
+          or(
+            and(gte(shifts.openedAt, start), lt(shifts.openedAt, endExclusive)),
+            and(
+              sql`${shifts.closedAt} IS NOT NULL`,
+              gte(shifts.closedAt, start),
+              lt(shifts.closedAt, endExclusive),
+            ),
+          )!,
+        );
+      } else if (i.from) {
+        const { start } = baghdadDayRangeUtc(i.from, i.from);
+        conds.push(
+          or(
+            gte(shifts.openedAt, start),
+            and(sql`${shifts.closedAt} IS NOT NULL`, gte(shifts.closedAt, start)),
+          )!,
+        );
+      } else if (i.to) {
+        const { endExclusive } = baghdadDayRangeUtc(i.to, i.to);
+        conds.push(
+          or(
+            lt(shifts.openedAt, endExclusive),
+            and(sql`${shifts.closedAt} IS NOT NULL`, lt(shifts.closedAt, endExclusive)),
+          )!,
+        );
+      }
+      const effectiveTsExpr = sql`COALESCE(${shifts.closedAt}, ${shifts.openedAt})`;
+      const usingCursor = i.cursor != null;
+      const effLimit = i.limit ?? 50;
+      const queryConds = [...conds];
+      if (usingCursor) {
+        const cursorEffectiveAt = sql`(SELECT COALESCE(s_cur.closedAt, s_cur.openedAt) FROM shifts s_cur WHERE s_cur.id = ${i.cursor!})`;
+        queryConds.push(
+          or(
+            sql`${effectiveTsExpr} < ${cursorEffectiveAt}`,
+            and(sql`${effectiveTsExpr} = ${cursorEffectiveAt}`, lt(shifts.id, i.cursor!)),
+          )!,
+        );
+      }
+      const queryWhere = queryConds.length ? and(...queryConds) : undefined;
+      const fetchLimit = usingCursor ? effLimit + 1 : effLimit;
+      const fetchOffset = usingCursor ? 0 : (i.offset ?? 0);
+      const rawRows = await db
+        .select({
+          id: shifts.id,
+          branchId: shifts.branchId,
+          branchName: branches.name,
+          userId: shifts.userId,
+          userName: users.name,
+          openingBalance: shifts.openingBalance,
+          expectedCash: shifts.expectedCash,
+          countedCash: shifts.countedCash,
+          variance: shifts.variance,
+          status: shifts.status,
+          shiftType: shifts.shiftType,
+          countedBreakdown: shifts.countedBreakdown,
+          openedAt: shifts.openedAt,
+          closedAt: shifts.closedAt,
+        })
+        .from(shifts)
+        .leftJoin(users, eq(shifts.userId, users.id))
+        .leftJoin(branches, eq(shifts.branchId, branches.id))
+        .where(queryWhere)
+        .orderBy(sql`${effectiveTsExpr} DESC`, desc(shifts.id))
+        .limit(fetchLimit)
+        .offset(fetchOffset);
+      const hasMore = usingCursor ? rawRows.length > effLimit : rawRows.length === effLimit;
+      const rows = usingCursor && hasMore ? rawRows.slice(0, effLimit) : rawRows;
+      const nextCursor = hasMore && rows.length ? Number(rows[rows.length - 1]!.id) : null;
       const total = await countIfOffset(
         usingCursor,
         async () => {
@@ -142,7 +192,13 @@ export const shiftRouter = router({
         },
         { rowsLength: rows.length, limit: i.limit ?? 50, offset: i.offset },
       );
-      const enrichedRows = await enrichShiftListProvenance(rows);
+      const nowMs = Date.now();
+      const enrichedRows = (await enrichShiftListProvenance(rows)).map((row) => ({
+        ...row,
+        isCrossDayCarryover: isCrossDayShiftCarryover(row.openedAt, row.closedAt),
+        carryoverBadge: formatCarryoverShiftBadge(row.openedAt, row.closedAt),
+        isLongOpen: isLongOpenShift(row.status, row.openedAt, nowMs),
+      }));
       return { rows: enrichedRows, total, hasMore, nextCursor };
     }),
 
@@ -492,6 +548,52 @@ export const shiftRouter = router({
       return res;
     }),
 
+  /** إعادة عدّ وتصحيح وردية مغلقة بالخطأ في نفس يوم إغلاقها (للمالك/المدير قبل إقفال اليوم). */
+  recountClosed: treasuryManagerProcedure
+    .input(
+      z.object({
+        shiftId: z.number().int().positive(),
+        countedCash: z.string().regex(/^\d+(\.\d{1,2})?$/, "النقد المعدود مبلغ غير سالب"),
+        countedBreakdown: z.record(z.string(), z.number().int().min(0).max(10000)).nullish(),
+        varianceReasonCode: z.enum(SHIFT_VARIANCE_CODES).nullish(),
+        varianceReason: z.string().trim().max(500).nullish(),
+        recountReason: z.string().trim().min(5, "اكتب سبب إعادة العدّ (5 أحرف على الأقل)").max(500),
+        clientRequestId: z.string().trim().min(1).max(64),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const elevated = ctx.user.role === "admin" || Boolean(ctx.user.isOwner);
+      if (!elevated && ctx.user.branchId == null) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "لا فرع مُسنَد لهذا المستخدم",
+            why: "إعادة عدّ الوردية المغلقة تتطلب ارتباط الحساب بفرع محدد أو صلاحية عابرة للفروع",
+            doThis: "اطلب من المالك إسناد فرع لحسابك أو تنفيذ إعادة العدّ مباشرة",
+          }),
+        });
+      }
+      return retryOnDup(() =>
+        recountClosedShift(
+          {
+            shiftId: input.shiftId,
+            countedCash: input.countedCash,
+            countedBreakdown: input.countedBreakdown,
+            varianceReasonCode: input.varianceReasonCode,
+            varianceReason: input.varianceReason,
+            recountReason: input.recountReason,
+            clientRequestId: input.clientRequestId,
+          },
+          {
+            userId: ctx.user.id,
+            branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : -1,
+            role: ctx.user.role,
+            isOwner: Boolean(ctx.user.isOwner),
+          },
+        ),
+      );
+    }),
+
   // إغلاق الوردية لا يفتح عقد حيازة جديداً ولا يحتاج اسم مستلم.
   // كامل النقد المطابق ينتقل إلى الخزينة داخل معاملة الإغلاق نفسها،
   // بينما يبقى السحب أثناء الوردية أدناه مساراً تشغيلياً مستقلاً
@@ -515,7 +617,7 @@ export const shiftRouter = router({
       }),
     )
     .mutation(async ({ input, ctx }) => {
-      const elevated = ctx.user.role === "admin"; // عزل مدير الفرع (قرار المالك ١٢/٨): المالك/الأدمن فقط يعبُران
+      const elevated = ctx.user.role === "admin" || Boolean(ctx.user.isOwner); // عزل مدير الفرع (قرار المالك ١٢/٨): المالك/الأدمن فقط يعبُران
       if (!elevated && ctx.user.branchId == null) {
         throw new TRPCError({ code: "FORBIDDEN", message: "لا فرع مُسنَد لهذا المستخدم" });
       }
@@ -554,7 +656,7 @@ export const shiftRouter = router({
       }),
     )
     .mutation(async ({ input, ctx }) => {
-      const elevated = ctx.user.role === "admin";
+      const elevated = ctx.user.role === "admin" || Boolean(ctx.user.isOwner);
       if (!elevated && ctx.user.branchId == null) {
         throw new TRPCError({
           code: "FORBIDDEN",

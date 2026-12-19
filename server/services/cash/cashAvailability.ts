@@ -19,6 +19,8 @@ export interface CashOutAvailabilityInput {
   shiftId?: number | null;
   amount: DecimalInput;
   operation: string;
+  /** محصور حصراً بمسار إعادة عدّ وتصحيح وردية مغلقة بالخطأ (recountClosedShift) بعد قفل صف الوردية والتحقق من شروطها. */
+  allowClosedShiftCorrection?: boolean;
 }
 
 export interface CashOutAvailabilityResult {
@@ -34,6 +36,8 @@ export interface CashAccountRef {
   shiftId?: number | null;
   /** لمسار إقفال المطابقة نفسه وإعادة طلبه فقط؛ كتّاب النقد العاديون لا يمررونه. */
   allowClosedCashDay?: boolean;
+  /** محصور حصراً بمسار إعادة عدّ وتصحيح وردية مغلقة بالخطأ (recountClosedShift). */
+  allowClosedShiftCorrection?: boolean;
 }
 
 export interface MaterializedCashReceiptWrite {
@@ -272,6 +276,7 @@ export const TREASURY_OUT_EXCEPTION_POLICY = Object.freeze({
   SALE_RETURN_COMPENSATION: "REVERSAL_COMPENSATION",
   DIGITAL_CARD_REVERSAL_COMPENSATION: "REVERSAL_COMPENSATION",
   EXCHANGE_REVERSAL_COMPENSATION: "REVERSAL_COMPENSATION",
+  TREASURY_FUNDING_REVERSAL_COMPENSATION: "REVERSAL_COMPENSATION",
   // ردُّ عربون/حصص/أمانة أمرِ شغلٍ مُلغى: عكسٌ مقيَّدٌ بمصدره (إيصالُ القبض بهويّته، ومبلغٌ لا
   // يتجاوزه) — نظيرُ SALE_CANCELLATION_COMPENSATION تماماً، فيُعفى من طابور مالك الصرف الخارجي.
   WORK_ORDER_CANCELLATION_COMPENSATION: "REVERSAL_COMPENSATION",
@@ -472,7 +477,10 @@ export async function lockCashSourceForUpdate(
         .limit(1)
     )[0];
     if (!shift) throw new TRPCError({ code: "NOT_FOUND", message: "الوردية غير موجودة" });
-    if (shift.status !== "OPEN") {
+    if (
+      shift.status !== "OPEN" &&
+      !(input.allowClosedShiftCorrection === true && shift.status === "CLOSED")
+    ) {
       throw new TRPCError({ code: "PRECONDITION_FAILED", message: "لا يمكن الصرف النقدي من وردية مغلقة" });
     }
     if (Number(shift.branchId) !== input.branchId) {
@@ -627,6 +635,7 @@ export async function assertCashTransferAvailable(
     shiftId: input.source.shiftId,
     amount: input.amount,
     operation: input.operation,
+    allowClosedShiftCorrection: input.source.allowClosedShiftCorrection === true,
   });
   if (
     input.requireFullSourceBalance &&

@@ -520,10 +520,17 @@ export async function cancelTransfer(
       });
     }
 
-    // الصلاحية: المُرسِل نفسه أو admin، أو manager في فرع الإرسال.
-    if (actor.role !== "admin") {
+    const actorAuthority = await loadCurrentOperationalAuthorityTx(tx, actor.userId);
+    const isElevatedCancel =
+      actor.role === "admin" ||
+      Boolean(actor.isOwner) ||
+      Boolean(actorAuthority.isOwner) ||
+      actorAuthority.role === "admin";
+
+    // الصلاحية: المُرسِل نفسه أو المالك/الأدمن، أو مدير في فرع الإرسال.
+    if (!isElevatedCancel) {
       const isManagerOfSource =
-        (actor.role === "manager" || canonicalAuthorized) &&
+        (actor.role === "manager" || actorAuthority.role === "manager" || canonicalAuthorized) &&
         Number(actor.branchId) === Number(t.fromBranchId);
       const isSender = actor.userId === Number(t.sentBy);
       if (!isManagerOfSource && !isSender) {
@@ -536,7 +543,6 @@ export async function cancelTransfer(
 
     const amount = money(t.amount);
     const fromBranchId = Number(t.fromBranchId);
-    await loadCurrentOperationalAuthorityTx(tx, actor.userId);
 
     if (t.sentReceiptId != null) {
       const [sentReceipt] = await tx

@@ -28,6 +28,7 @@ function serviceFiles(dir: string): string[] {
 
 const RECEIPT_INSERT_INVENTORY: Readonly<Record<string, number>> = {
   "assets/dispose.ts": 1,
+  "cardAccountService.ts": 3,
   "cashDropService.ts": 3,
   "cashHandoverService.ts": 2,
   "cashTransferService.ts": 3,
@@ -76,9 +77,9 @@ const RECEIPT_INSERT_INVENTORY: Readonly<Record<string, number>> = {
   "sale/create.ts": 1,
   "sale/payment.ts": 1,
   "shiftFundingService.ts": 2,
-  "shiftService.ts": 3,
+  "shiftService.ts": 9,
   "terminationSettlementService.ts": 1,
-  "treasuryFundingService.ts": 1,
+  "treasuryFundingService.ts": 2,
   "voucher/create.ts": 1,
   "workOrder/cancel.ts": 4,
   "workOrder/create.ts": 1,

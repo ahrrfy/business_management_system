@@ -7,18 +7,23 @@ import {
   resolveScopedBranchFilter,
   resolveScopedBranchLabel,
 } from "@/components/form/ScopedBranchSelect";
-import { LoadingState } from "@/components/PageState";
 import { DataTable } from "@/components/data-table/DataTable";
-import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { ShiftCloseDialog } from "@/components/shifts/ShiftCloseDialog";
 import { ShiftFundingDialog } from "@/components/shifts/ShiftFundingDialog";
 import {
   ShiftFundingDecisionDialogs,
   ShiftPendingFundingBanners,
 } from "@/components/shifts/ShiftFundingDecisionDialogs";
+import {
+  LongOpenShiftsBanner,
+  ShiftRowLifecycleBadges,
+} from "@/components/shifts/ShiftCarryoverBadges";
+import {
+  ShiftRecountDialog,
+  type RecountShiftTarget,
+} from "@/components/shifts/ShiftRecountDialog";
 import { CardTerminalReconciliationBanner } from "@/components/treasury/CardTerminalReconciliationBanner";
 import { ShiftInvoicesDialog } from "@/components/shifts/ShiftInvoicesDialog";
 import { ShiftSurplusSettleDialog } from "@/components/shifts/ShiftSurplusSettleDialog";
@@ -28,7 +33,7 @@ import {
 } from "@/components/financial";
 import { useClipboard } from "@/hooks/useClipboard";
 import { formatZReportAsText } from "@/lib/copy/formatters";
-import { fmtDateTime } from "@/lib/date";
+import { fmtBaghdadDateTime } from "@/lib/date";
 import { D, fmt, formatIqd } from "@/lib/money";
 import { notify, notifyPrintFailure } from "@/lib/notify";
 import { releaseReservedPrintWindow, reservePrintWindow } from "@/lib/printing/brand";
@@ -39,46 +44,21 @@ import { fetchAllPaged } from "@/lib/fetchAllRows";
 import { keepPreviousData } from "@tanstack/react-query";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
-import { paymentMethodLabel } from "@/lib/paymentMethod";
-import { invoiceStatusLabel } from "@shared/invoiceStatus";
-import {
-  Check,
-  CircleDollarSign,
-  Copy,
-  CreditCard,
-  Lock,
-  Printer,
-  Receipt,
-  X,
-} from "lucide-react";
+import { CircleDollarSign, Copy, Lock, Printer, Receipt, RotateCcw } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearch } from "wouter";
-import { ACTION_LABELS } from "@shared/actionLabels";
 import { moduleAccessAllowed } from "@shared/permissions";
+import { toBaghdadParts } from "@shared/shiftCarryover";
 import { SHIFT_STATION_TYPE_LABELS, SHIFT_STATUS_LABELS } from "@shared/terms";
 
-/* ═══════════ سجلّ الورديات + إعادة طباعة Z-report ═══════════
-   يستهلك shifts.list (branch-scoped): ورديات الكاشير مع فُتحت/أُغلقت/المتوقع/المعدود/الفرق.
-   فلاتر فرع/حالة + ترقيم خادمي + تصدير Excel + زر إعادة طباعة تقرير الوردية (Z) عبر printShiftClose.
-═══════════════════════════════════════════════════════════ */
+/* ═══════════ سجلّ الورديات + إعادة طباعة Z-report ═══════════ */
 
 const PAGE = 50;
-const selectCls =
-  "h-8 rounded-md border border-input bg-transparent px-3 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
-
 const STATUS_LABEL: Record<string, string> = SHIFT_STATUS_LABELS;
-const STATUS_CLS: Record<string, string> = {
-  OPEN: "badge-status-pending",
-  CLOSED: "badge-status-active",
-};
+const STATUS_CLS: Record<string, string> = { OPEN: "badge-status-pending", CLOSED: "badge-status-active" };
 const SHIFT_TYPE_LABEL: Record<string, string> = SHIFT_STATION_TYPE_LABELS;
-
-const fmtDT = (d: string | number | Date | null | undefined) => fmtDateTime(d);
-
-// نوع الصفّ صريحاً (الإجراء يُعيد {rows,total}) — حسمٌ يُجنّب فشل استدلال T في fetchAllPaged.
+const fmtDT = (d: string | number | Date | null | undefined) => fmtBaghdadDateTime(d);
 type Row = RouterOutputs["shifts"]["list"]["rows"][number];
-/** صفُّ فواتير الوردية — مشتقٌّ من عقد `sales.list` فلا ينجرف عن الخادم. */
-type ShiftInvoiceRow = RouterOutputs["sales"]["list"][number];
 
 const BLIND_COUNT_REDACTED_LABEL = "محجوب للجرد الأعمى";
 
@@ -130,6 +110,7 @@ export default function Shifts() {
   const [copying, setCopying] = useState<number | null>(null);
   const [closingShiftId, setClosingShiftId] = useState<number | null>(null);
   const [surplusShiftTarget, setSurplusShiftTarget] = useState<{ id: number; variance: string } | null>(null);
+  const [recountTarget, setRecountTarget] = useState<RecountShiftTarget | null>(null);
   const [closeCounted, setCloseCounted] = useState("");
   const [legacyEvidenceNote, setLegacyEvidenceNote] = useState("");
   const [legacySourceReceiptId, setLegacySourceReceiptId] = useState("");
@@ -154,7 +135,9 @@ export default function Shifts() {
   const me = trpc.auth.me.useQuery();
   // إدارة أي وردية مفتوحة عن بُعد (كاشير نسي إغلاقها) — بنفس صلاحيات closeShift الخادمية
   // (admin أي فرع، manager فرعه فقط)؛ الكاشير لا يرى الزرّ أصلاً (والخادم يرفضه لو حاول).
-  const canCloseShift = treasuryOperationAllowed(me.data, "shifts.close", me.data?.role === "admin" || me.data?.role === "manager");
+  const canCloseShift = treasuryOperationAllowed(me.data, "shifts.close", me.data?.role === "admin" || me.data?.role === "manager" || Boolean(me.data?.isOwner));
+  const canRecountShift = treasuryOperationAllowed(me.data, "shifts.recountClosed", me.data?.role === "admin" || me.data?.role === "manager" || Boolean(me.data?.isOwner));
+  const todayBaghdadYmd = useMemo(() => toBaghdadParts(new Date())?.ymd ?? new Date().toISOString().slice(0, 10), []);
   const branches = trpc.branches.list.useQuery();
   const effectiveBranchId = resolveScopedBranchFilter(me.data, branchId);
   const list = trpc.shifts.list.useQuery({
@@ -624,6 +607,8 @@ export default function Shifts() {
         />
       )}
 
+      <LongOpenShiftsBanner shifts={rows} onCloseShift={canCloseShift ? openCloseDialog : undefined} />
+
       <Card>
         <CardHeader>
           <ListToolbar
@@ -898,7 +883,12 @@ export default function Shifts() {
                 header: "أُغلقت",
                 accessorFn: (r) => fmtDT(r.closedAt),
                 meta: { kind: "datetime" },
-                cell: ({ row }) => <span className="text-xs">{fmtDT(row.original.closedAt)}</span>,
+                cell: ({ row }) => (
+                  <div className="space-y-0.5">
+                    <span className="text-xs block">{fmtDT(row.original.closedAt)}</span>
+                    <ShiftRowLifecycleBadges status={row.original.status} openedAt={row.original.openedAt} closedAt={row.original.closedAt} />
+                  </div>
+                ),
               },
               {
                 id: "openingBalance",
@@ -1056,6 +1046,15 @@ export default function Shifts() {
                               variance: String(r.variance ?? "0"),
                             }),
                           gate: { module: "treasury", level: "FULL" },
+                        },
+                        {
+                          key: "recount",
+                          kind: "edit",
+                          label: "إعادة عدّ وتصحيح وردية مغلقة بالخطأ",
+                          icon: RotateCcw,
+                          hidden: r.status !== "CLOSED" || !canRecountShift || toBaghdadParts(r.closedAt)?.ymd !== todayBaghdadYmd,
+                          onSelect: () => setRecountTarget({ id: Number(r.id), userName: r.userName, expectedCash: r.expectedCash, countedCash: r.countedCash, variance: r.variance }),
+                          gate: { operations: ["shifts.recountClosed"], module: "treasury", level: "FULL" },
                         },
                         {
                           key: "close",
@@ -1222,6 +1221,15 @@ export default function Shifts() {
         onClose={() => setSurplusShiftTarget(null)}
         onSettled={async () => {
           setSurplusShiftTarget(null);
+          await utils.shifts.list.invalidate();
+        }}
+      />
+
+      <ShiftRecountDialog
+        target={recountTarget}
+        onClose={() => setRecountTarget(null)}
+        onRecounted={async () => {
+          setRecountTarget(null);
           await utils.shifts.list.invalidate();
         }}
       />

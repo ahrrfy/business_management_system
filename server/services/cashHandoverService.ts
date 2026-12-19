@@ -44,7 +44,13 @@ async function nextHandoverNumber(tx: Tx, branchId: number): Promise<string> {
 /** إرجاع كامل نقد الدرج إلى الخزينة فور إغلاق الوردية. */
 export async function settleShiftReturnTx(
   tx: Tx,
-  input: { shiftId: number; branchId: number; amount: string; notes?: string | null },
+  input: {
+    shiftId: number;
+    branchId: number;
+    amount: string;
+    notes?: string | null;
+    allowClosedShiftCorrection?: boolean;
+  },
   actor: Actor,
 ): Promise<HandoverResult> {
   const amount = money(input.amount);
@@ -55,7 +61,12 @@ export async function settleShiftReturnTx(
   const branchId = input.branchId;
   assertTreasuryOutException("CASH_HANDOVER_INTERNAL");
   await assertCashTransferAvailable(tx, {
-    source: { branchId, cashBucket: "DRAWER", shiftId: input.shiftId },
+    source: {
+      branchId,
+      cashBucket: "DRAWER",
+      shiftId: input.shiftId,
+      allowClosedShiftCorrection: input.allowClosedShiftCorrection === true,
+    },
     destination: { branchId, cashBucket: "TREASURY" },
     amount,
     operation: "إرجاع كامل نقد الوردية إلى الخزينة",

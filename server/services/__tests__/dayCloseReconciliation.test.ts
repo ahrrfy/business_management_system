@@ -347,10 +347,11 @@ describe("getDayCloseReconciliation — عزل الفرع وحدود اليوم 
     // وردية فرع٢ اليوم
     const bShift = await openShift({ branchId: 2, openingBalance: "5000" }, { userId: MANAGER2, branchId: 2, role: "manager" } as any);
     await closeShift({ shiftId: bShift.shiftId, countedCash: "5000" }, { userId: MANAGER2, branchId: 2, role: "manager" });
-    // وردية فرع١ «أمس» — نُزيح openedAt ٣٦ ساعة للوراء (ملف اختبار ⇒ خارج حارس التاريخ)
+    // وردية فرع١ «أمس» — نُزيح openedAt وclosedAt ٣٦ ساعة للوراء (وردية يوم سابق مغلقة في يومها؛ الوردية المغلقة اليوم تُطابق اليوم)
     const old = await openShift({ branchId: 1, openingBalance: "10000" }, { userId: CASHIER2, branchId: 1 });
     await closeShift({ shiftId: old.shiftId, countedCash: "10000" }, { userId: CASHIER2, branchId: 1, role: "cashier" });
-    await db().update(s.shifts).set({ openedAt: new Date(Date.now() - 36 * 3600 * 1000) }).where(eq(s.shifts.id, old.shiftId));
+    const yesterdayTs = new Date(Date.now() - 36 * 3600 * 1000);
+    await db().update(s.shifts).set({ openedAt: yesterdayTs, closedAt: yesterdayTs }).where(eq(s.shifts.id, old.shiftId));
 
     // فرع١ فقط ⇒ الوردية اليومية فقط (لا فرع٢، لا الأمس)
     const r1 = await report(1);

@@ -473,12 +473,29 @@ export const voucherRouter = router({
       const branchId = restrict ? Number(ctx.user.branchId) : (input?.branchId ?? undefined);
       return listVoucherDeliveryParties({ branchId });
     }),
+
+  /** كشف ازدواج الرقم المرجعي الخارجي عبر السندات والمصروفات الفعّالة قبل إصدار السند. */
+  checkDuplicateReference: treasuryManagerReadProcedure
+    .input(
+      z.object({
+        referenceNumber: z.string().trim().min(2).max(100),
+        branchId: z.number().int().positive().optional(),
+      }),
+    )
+    .query(async ({ input, ctx }) => {
+      const restrict = !canCrossBranches(ctx.user) && ctx.user.branchId != null;
+      const branchId = restrict ? Number(ctx.user.branchId) : (input.branchId ?? null);
+      return findDuplicateExternalReference({
+        referenceNumber: input.referenceNumber.trim(),
+        branchId,
+      });
+    }),
 });
 
 /* ============================ فئات السندات (admin CRUD) ============================ */
-import { and, asc, eq, gte, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/mysql-core";
-import { charityDisbursements, customers, deliveryParties, invoices, receipts, suppliers, users, voucherCategories } from "../../drizzle/schema";
+import { charityDisbursements, customers, deliveryParties, expenses, invoices, receipts, suppliers, users, voucherCategories } from "../../drizzle/schema";
 import { getDb } from "../db";
 import { escLike } from "../lib/sqlLike";
 import { localDayStart, localNextDayStart } from "../services/dateRange";
@@ -555,6 +572,81 @@ async function aggregateVouchers(input: VoucherListFilters) {
     pendingCount: Number(row.pendingCount ?? 0),
     reversedCount: Number(row.reversedCount ?? 0),
   };
+}
+
+async function findDuplicateExternalReference(input: {
+  referenceNumber: string;
+  branchId: number | null;
+}) {
+  const db = getDb();
+  if (!db) {
+    return {
+      hasDuplicate: false,
+      matches: [] as Array<{
+        kind: "VOUCHER" | "EXPENSE";
+        documentNumber: string;
+        amount: string;
+        createdAt: string;
+      }>,
+    };
+  }
+  const refNorm = input.referenceNumber.trim();
+  const [voucherRows, expenseRows] = await Promise.all([
+    db
+      .select({
+        id: receipts.id,
+        voucherNumber: receipts.voucherNumber,
+        amount: receipts.amount,
+        createdAt: receipts.createdAt,
+      })
+      .from(receipts)
+      .where(
+        and(
+          isNotNull(receipts.voucherNumber),
+          ne(receipts.status, "REVERSED"),
+          ne(receipts.status, "FAILED"),
+          ne(receipts.approvalStatus, "REJECTED"),
+          sql`TRIM(COALESCE(${receipts.referenceNumber}, '')) = ${refNorm}`,
+          ...(input.branchId != null ? [eq(receipts.branchId, input.branchId)] : []),
+        ),
+      )
+      .orderBy(desc(receipts.id))
+      .limit(5),
+    db
+      .select({
+        id: expenses.id,
+        amount: expenses.amount,
+        createdAt: expenses.createdAt,
+      })
+      .from(expenses)
+      .where(
+        and(
+          ne(expenses.status, "CANCELLED"),
+          ne(expenses.status, "REJECTED"),
+          sql`TRIM(COALESCE(${expenses.referenceNumber}, '')) = ${refNorm}`,
+          ...(input.branchId != null ? [eq(expenses.branchId, input.branchId)] : []),
+        ),
+      )
+      .orderBy(desc(expenses.id))
+      .limit(5),
+  ]);
+
+  const matches = [
+    ...voucherRows.map((r) => ({
+      kind: "VOUCHER" as const,
+      documentNumber: r.voucherNumber ?? `#${r.id}`,
+      amount: String(r.amount),
+      createdAt: r.createdAt instanceof Date ? r.createdAt.toISOString() : String(r.createdAt),
+    })),
+    ...expenseRows.map((e) => ({
+      kind: "EXPENSE" as const,
+      documentNumber: `EXP-${e.id}`,
+      amount: String(e.amount),
+      createdAt: e.createdAt instanceof Date ? e.createdAt.toISOString() : String(e.createdAt),
+    })),
+  ].slice(0, 5);
+
+  return { hasDuplicate: matches.length > 0, matches };
 }
 
 import { createTtlCache } from "../lib/ttlCache";

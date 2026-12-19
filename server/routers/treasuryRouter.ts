@@ -17,7 +17,7 @@ import {
   listPendingTreasuryQueue,
   reassignPendingTreasuryReceipt,
 } from "../services/treasuryService";
-import { fundTreasury } from "../services/treasuryFundingService";
+import { fundTreasury, reverseTreasuryFunding } from "../services/treasuryFundingService";
 import {
   closeDailyCashReconciliation,
   getDailyCashReconciliation,
@@ -51,6 +51,7 @@ export const treasuryRouter = router({
         userId: ctx.user.id,
         branchId: ctx.user.branchId == null ? -1 : Number(ctx.user.branchId),
         role: ctx.user.role,
+        isOwner: Boolean(ctx.user.isOwner),
       }),
     ),
 
@@ -71,6 +72,7 @@ export const treasuryRouter = router({
           userId: ctx.user.id,
           branchId: ctx.user.branchId == null ? -1 : Number(ctx.user.branchId),
           role: ctx.user.role,
+          isOwner: Boolean(ctx.user.isOwner),
         },
         auditMetadataFromContext(ctx),
       )),
@@ -89,6 +91,7 @@ export const treasuryRouter = router({
           userId: ctx.user.id,
           branchId: ctx.user.branchId == null ? -1 : Number(ctx.user.branchId),
           role: ctx.user.role,
+          isOwner: Boolean(ctx.user.isOwner),
         },
         auditMetadataFromContext(ctx),
       ),
@@ -109,6 +112,7 @@ export const treasuryRouter = router({
           userId: ctx.user.id,
           branchId: ctx.user.branchId == null ? -1 : Number(ctx.user.branchId),
           role: ctx.user.role,
+          isOwner: Boolean(ctx.user.isOwner),
         },
         auditMetadataFromContext(ctx),
       ),
@@ -333,6 +337,7 @@ export const treasuryRouter = router({
           userId: ctx.user.id,
           branchId: ctx.user.branchId == null ? -1 : Number(ctx.user.branchId),
           role: ctx.user.role,
+          isOwner: Boolean(ctx.user.isOwner),
         },
       ));
       await logAudit(ctx, {
@@ -343,6 +348,38 @@ export const treasuryRouter = router({
           referenceNumber: res.referenceNumber,
           amount: input.amount,
           branchId: input.branchId,
+          treasuryBalanceAfter: res.treasuryBalanceAfter,
+        },
+      });
+      return res;
+    }),
+
+  /** عكس تغذية رأس المال للخزينة (TF-*) بسند تعويضي معاكس (CANCEL-TF-*). */
+  reverseTreasuryFunding: treasuryManagerProcedure
+    .input(
+      z.object({
+        receiptId: z.number().int().positive(),
+        reason: z.string().trim().min(5, "سبب العكس مطلوب (5 أحرف على الأقل)").max(500),
+        clientRequestId: z.string().trim().min(1).max(64),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const res = await retryOnDup(() =>
+        reverseTreasuryFunding(input, {
+          userId: ctx.user.id,
+          branchId: ctx.user.branchId == null ? -1 : Number(ctx.user.branchId),
+          role: ctx.user.role,
+          isOwner: Boolean(ctx.user.isOwner),
+        }),
+      );
+      await logAudit(ctx, {
+        action: "treasury.reverseFunding",
+        entityType: "receipt",
+        entityId: res.reversalReceiptId,
+        newValue: {
+          originalReceiptId: res.originalReceiptId,
+          reversalReferenceNumber: res.reversalReferenceNumber,
+          reason: input.reason,
           treasuryBalanceAfter: res.treasuryBalanceAfter,
         },
       });
