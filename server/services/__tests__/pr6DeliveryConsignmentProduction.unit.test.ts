@@ -3,7 +3,12 @@ import path from "node:path";
 import Decimal from "decimal.js";
 import { describe, expect, it } from "vitest";
 import { getOperationPermission } from "@shared/operationPermissions";
+import {
+  resolveRecipeSubstitutions,
+  upsertBundleMaterialSubstitution,
+} from "@shared/recipeSubstitutionTypes";
 import { ENTRY_TYPE_PROFILES, PROFILE_POLICIES } from "../accounting/postingEngine";
+import { resolveCancellationSupplierKindFromOriginalPosting } from "../voucher/approval";
 import { voucherPostingPlan } from "../voucher/posting";
 
 function readRepoFile(relPath: string): string {
@@ -71,6 +76,36 @@ describe("PR #6 — Delivery, Settlement, Consignment & Production Remediation",
         ? regularSupplierOut?.sourceComponents.roleDebits?.AP.toFixed(2)
         : String(regularSupplierOut?.sourceComponents.roleDebits?.AP),
     ).toBe("125000.00");
+
+    // Reversing a historical CONSIGNOR voucher originally posted to AP must reverse AP, not CONSIGNMENT_PAYABLE
+    expect(
+      resolveCancellationSupplierKindFromOriginalPosting({
+        postingProfiles: ["PAYMENT_OUT_SUPPLIER"],
+        journalRoles: ["AP", "TREASURY_CASH"],
+        fallbackSupplierKind: "CONSIGNOR",
+      }),
+    ).toBe("REGULAR");
+    expect(
+      resolveCancellationSupplierKindFromOriginalPosting({
+        postingProfiles: [null],
+        journalRoles: ["ACCOUNTS_PAYABLE", "CASH"],
+        fallbackSupplierKind: "CONSIGNOR",
+      }),
+    ).toBe("REGULAR");
+    expect(
+      resolveCancellationSupplierKindFromOriginalPosting({
+        postingProfiles: ["PAYMENT_OUT_CONSIGNOR"],
+        journalRoles: ["CONSIGNMENT_PAYABLE", "TREASURY_CASH"],
+        fallbackSupplierKind: "CONSIGNOR",
+      }),
+    ).toBe("CONSIGNOR");
+    expect(
+      resolveCancellationSupplierKindFromOriginalPosting({
+        postingProfiles: [],
+        journalRoles: [],
+        fallbackSupplierKind: "CONSIGNOR",
+      }),
+    ).toBe("CONSIGNOR");
   });
 
   it("registers governed consignments.voidNote in the canonical operation catalog with unambiguous Arabic label", () => {
@@ -116,6 +151,13 @@ describe("PR #6 — Delivery, Settlement, Consignment & Production Remediation",
     expect(settleTabSrc).toContain("تقسيم: درج الوردية + البطاقة");
     expect(settleTabSrc).toContain("cashLegTarget={cashLegTarget}");
     expect(settleTabSrc).toContain("onMatchExactNet=");
+    const tenderSyncEffect = settleTabSrc.slice(
+      settleTabSrc.indexOf("const countedBreakdownRef"),
+      settleTabSrc.indexOf("const submit ="),
+    );
+    expect(tenderSyncEffect).toContain("Object.keys(prev).length === 0 ? prev : {}");
+    expect(tenderSyncEffect).not.toMatch(/setCountedBreakdown\(\s*\{\s*\}\s*\)/);
+    expect(tenderSyncEffect).not.toMatch(/\[\s*[\s\S]*?\bcountedBreakdown\s*,/);
 
     const summarySrc = readRepoFile("client/src/components/delivery/DeliverySettleSummaryCard.tsx");
     expect(summarySrc).toContain("النقد مطابق للصافي");
@@ -141,5 +183,89 @@ describe("PR #6 — Delivery, Settlement, Consignment & Production Remediation",
     const subDlgSrc = readRepoFile("client/src/components/production/MaterialSubstitutionDialog.tsx");
     expect(subDlgSrc).toContain("allowBundleWide");
     expect(subDlgSrc).toContain("const handleUnitChange =");
+
+    const scopedFirst = upsertBundleMaterialSubstitution(
+      [],
+      {
+        recipeId: 10,
+        originalVariantId: 5,
+        substituteVariantId: 50,
+        substituteProductUnitId: null,
+        qtyPerOutputBase: "2",
+      },
+      [10, 20],
+    );
+    const promotedBundleWide = upsertBundleMaterialSubstitution(
+      scopedFirst,
+      {
+        recipeId: undefined,
+        originalVariantId: 5,
+        substituteVariantId: 55,
+        substituteProductUnitId: null,
+        qtyPerOutputBase: "3",
+      },
+      [10, 20],
+    );
+    expect(promotedBundleWide).toEqual([
+      {
+        recipeId: undefined,
+        originalVariantId: 5,
+        substituteVariantId: 55,
+        substituteProductUnitId: null,
+        qtyPerOutputBase: "3",
+      },
+    ]);
+
+    const overriddenForRecipe10 = upsertBundleMaterialSubstitution(
+      promotedBundleWide,
+      {
+        recipeId: 10,
+        originalVariantId: 5,
+        substituteVariantId: 60,
+        substituteProductUnitId: null,
+        qtyPerOutputBase: "1.5",
+      },
+      [10, 20],
+    );
+    expect(overriddenForRecipe10).toEqual([
+      {
+        recipeId: 20,
+        originalVariantId: 5,
+        substituteVariantId: 55,
+        substituteProductUnitId: null,
+        qtyPerOutputBase: "3",
+      },
+      {
+        recipeId: 10,
+        originalVariantId: 5,
+        substituteVariantId: 60,
+        substituteProductUnitId: null,
+        qtyPerOutputBase: "1.5",
+      },
+    ]);
+
+    const resolvedMixed = resolveRecipeSubstitutions(
+      [
+        {
+          recipeId: undefined,
+          originalVariantId: 5,
+          substituteVariantId: 55,
+          substituteProductUnitId: null,
+          qtyPerOutputBase: "3",
+        },
+        {
+          recipeId: 10,
+          originalVariantId: 5,
+          substituteVariantId: 60,
+          substituteProductUnitId: null,
+          qtyPerOutputBase: "1.5",
+        },
+      ],
+      10,
+      new Set([5]),
+    );
+    expect(resolvedMixed).toHaveLength(1);
+    expect(resolvedMixed[0]?.substituteVariantId).toBe(60);
+    expect(resolvedMixed[0]?.recipeId).toBe(10);
   });
 });

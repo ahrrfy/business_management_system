@@ -447,6 +447,9 @@ export function DeliverySettleTab() {
       : "درج الوردية المفتوحة";
   }, [activeShift?.id, cashLegTarget, settleTender.mode]);
 
+  const countedBreakdownRef = useRef(countedBreakdown);
+  countedBreakdownRef.current = countedBreakdown;
+
   useEffect(() => {
     if (!D(totals.net).gt(0)) {
       if (
@@ -458,7 +461,9 @@ export function DeliverySettleTab() {
       ) {
         setSettleTender(DEFAULT_CASH_TENDER);
       }
-      setCountedBreakdown({});
+      setCountedBreakdown((prev) =>
+        Object.keys(prev).length === 0 ? prev : {},
+      );
       setCountedCash(0);
       setAllowCashRounding(false);
       return;
@@ -466,10 +471,12 @@ export function DeliverySettleTab() {
     if (settleTender.mode !== "CASH") {
       setAllowCashRounding(false);
       if (cashLegTarget <= 0) {
-        setCountedBreakdown({});
+        setCountedBreakdown((prev) =>
+          Object.keys(prev).length === 0 ? prev : {},
+        );
         setCountedCash(0);
       } else if (
-        Object.keys(countedBreakdown).length === 0 &&
+        Object.keys(countedBreakdownRef.current).length === 0 &&
         countedCash > cashLegTarget
       ) {
         setCountedCash(0);
@@ -477,7 +484,6 @@ export function DeliverySettleTab() {
     }
   }, [
     cashLegTarget,
-    countedBreakdown,
     countedCash,
     settleTender.mode,
     settleTender.ready,

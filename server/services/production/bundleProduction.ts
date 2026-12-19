@@ -27,7 +27,10 @@ import {
   type ProduceBundleComponentsInput,
   type ProduceBundleComponentsResult,
 } from "../../../shared/bundleProductionTypes";
-import type { MaterialSubstitutionItem } from "../../../shared/recipeSubstitutionTypes";
+import {
+  resolveRecipeSubstitutions,
+  type MaterialSubstitutionItem,
+} from "../../../shared/recipeSubstitutionTypes";
 import { loadVariantAvailability } from "../catalog/variantAvailability";
 import { ensureBranchStockRows } from "../inventoryService";
 import { money, round2, toDateStr } from "../money";
@@ -791,13 +794,16 @@ export async function produceBundleComponents(
         });
       }
       const batchInputIds = new Set(lines.map((l) => Number(l.inputVariantId)));
-      const relevantSubs = [
-        ...(input.materialSubstitutions ?? []),
-        ...(b.materialSubstitutions ?? []).map((s) => ({ ...s, recipeId: s.recipeId ?? b.recipeId })),
-      ].filter(
-        (s) =>
-          batchInputIds.has(Number(s.originalVariantId)) &&
-          (s.recipeId == null || Number(s.recipeId) === b.recipeId)
+      const relevantSubs = resolveRecipeSubstitutions(
+        [
+          ...(input.materialSubstitutions ?? []),
+          ...(b.materialSubstitutions ?? []).map((s) => ({
+            ...s,
+            recipeId: s.recipeId ?? b.recipeId,
+          })),
+        ],
+        b.recipeId,
+        batchInputIds,
       );
       const subMap = new Map(relevantSubs.map((s) => [Number(s.originalVariantId), s]));
       const compCoeffs = lines.map((l) => {
@@ -892,13 +898,16 @@ export async function produceBundleComponents(
 
       const batchLines = linesByRecipeId.get(batch.recipeId) ?? [];
       const batchInputIds = new Set(batchLines.map((l) => Number(l.inputVariantId)));
-      const rawSubs = [
-        ...(input.materialSubstitutions ?? []),
-        ...(batch.materialSubstitutions ?? []).map((s) => ({ ...s, recipeId: s.recipeId ?? batch.recipeId })),
-      ].filter(
-        (s) =>
-          batchInputIds.has(Number(s.originalVariantId)) &&
-          (s.recipeId == null || Number(s.recipeId) === batch.recipeId)
+      const rawSubs = resolveRecipeSubstitutions(
+        [
+          ...(input.materialSubstitutions ?? []),
+          ...(batch.materialSubstitutions ?? []).map((s) => ({
+            ...s,
+            recipeId: s.recipeId ?? batch.recipeId,
+          })),
+        ],
+        batch.recipeId,
+        batchInputIds,
       );
 
       const relevantSubs: MaterialSubstitutionItem[] = rawSubs.map((s) => {
