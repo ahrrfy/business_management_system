@@ -561,10 +561,20 @@ export async function assertBelowCostTargets(
     eq(productUnits.isActive, true),
     eq(products.isConsignment, false),
   ];
+  const expandedSubtreeBySeed = new Map<number, Set<number>>();
   if (opts.scope === "CATEGORIES") {
-    const rawCatIds = targets.filter((t) => t.categoryId != null).map((t) => Number(t.categoryId));
+    const rawCatIds = Array.from(
+      new Set(targets.filter((t) => t.categoryId != null).map((t) => Number(t.categoryId))),
+    );
     if (rawCatIds.length === 0) return;
-    const catIds = await expandCategorySubtreeIds(tx, rawCatIds);
+    const allExpanded = new Set<number>();
+    for (const seedId of rawCatIds) {
+      const subtree = await expandCategorySubtreeIds(tx, [seedId]);
+      const group = subtree.length > 0 ? subtree : [seedId];
+      expandedSubtreeBySeed.set(seedId, new Set(group));
+      for (const id of group) allExpanded.add(id);
+    }
+    const catIds = Array.from(allExpanded);
     if (catIds.length === 0) return;
     whereConds.push(inArray(products.categoryId, catIds));
   } else if (opts.scope === "PRODUCTS") {
@@ -741,7 +751,13 @@ export async function assertBelowCostTargets(
         if (t.productUnitId != null) return uid === Number(t.productUnitId);
         if (t.variantId != null) return Number(u.variantId) === Number(t.variantId);
         if (t.productId != null) return Number(u.productId) === Number(t.productId);
-        if (t.categoryId != null) return Number(u.categoryId) === Number(t.categoryId);
+        if (t.categoryId != null) {
+          const seedId = Number(t.categoryId);
+          return (
+            expandedSubtreeBySeed.get(seedId)?.has(Number(u.categoryId)) ??
+            Number(u.categoryId) === seedId
+          );
+        }
         return false;
       });
       let minTargetCost: Decimal | null = null;
@@ -1338,6 +1354,7 @@ export interface PromotionRuleSnapshot {
       readonly variantId: number | null;
       readonly productUnitId?: number | null;
     }>;
+    readonly targetCategoryGroups?: ReadonlyArray<ReadonlyArray<number>>;
     readonly tiers?: ReadonlyArray<TierRule>;
   }>;
 }
@@ -1489,13 +1506,25 @@ export async function loadPromotionRuleSnapshot(
       productUnitId: number | null;
     }>
   >();
+  const categoryGroupsByPromotion = new Map<number, number[][]>();
+  const seenSeedCategoriesByPromotion = new Map<number, Set<number>>();
   for (const target of targetRows) {
     const promotionId = Number(target.promotionId);
     const current = targetsByPromotion.get(promotionId) ?? [];
     if (target.categoryId != null) {
-      const catSubtree = expandedBySeedCategory.get(Number(target.categoryId)) ?? [
-        Number(target.categoryId),
-      ];
+      const seedCatId = Number(target.categoryId);
+      const catSubtree = expandedBySeedCategory.get(seedCatId) ?? [seedCatId];
+      let seenSeeds = seenSeedCategoriesByPromotion.get(promotionId);
+      if (!seenSeeds) {
+        seenSeeds = new Set<number>();
+        seenSeedCategoriesByPromotion.set(promotionId, seenSeeds);
+      }
+      if (!seenSeeds.has(seedCatId)) {
+        seenSeeds.add(seedCatId);
+        const groups = categoryGroupsByPromotion.get(promotionId) ?? [];
+        groups.push([...catSubtree]);
+        categoryGroupsByPromotion.set(promotionId, groups);
+      }
       for (const expandedCatId of catSubtree) {
         if (!current.some((existing) => existing.categoryId === expandedCatId)) {
           current.push({
@@ -1598,6 +1627,7 @@ export async function loadPromotionRuleSnapshot(
         bogoGetDiscountPercent: row.bogoGetDiscountPercent != null ? String(row.bogoGetDiscountPercent) : null,
         tieredMode: row.tieredMode ?? null,
         targets: targetsByPromotion.get(pid) ?? [],
+        targetCategoryGroups: categoryGroupsByPromotion.get(pid),
         tiers: tiersByPromotion.get(pid) ?? [],
       };
     }),
@@ -1658,6 +1688,9 @@ export function snapshotToEngineRules(snapshot: PromotionRuleSnapshot): Promotio
       tieredMode: r.tieredMode ?? null,
       tiers: r.tiers ? [...r.tiers] : [],
       targetCategoryIds,
+      ...(r.targetCategoryGroups && r.targetCategoryGroups.length > 0
+        ? { targetCategoryGroups: r.targetCategoryGroups.map((group) => [...group]) }
+        : {}),
       targetProductIds,
       targetVariantIds,
       targetUnitIds,

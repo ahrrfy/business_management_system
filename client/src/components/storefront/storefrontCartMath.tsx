@@ -314,6 +314,20 @@ export function addStorefrontCartLines(
   return next;
 }
 
+export function resolveReplacedCartLineKey(
+  current: Map<string, CartLine>,
+  candidateReplacingKey: string | null | undefined,
+  selections: readonly Pick<StorefrontCartSelection, "productId">[],
+): string | null {
+  if (!candidateReplacingKey || selections.length === 0) return null;
+  const existing = current.get(candidateReplacingKey);
+  if (!existing) return null;
+  if (!selections.every((selection) => selection.productId === existing.productId)) {
+    return null;
+  }
+  return candidateReplacingKey;
+}
+
 export function setStorefrontCartQuantity(
   current: Map<string, CartLine>,
   cartKey: string,

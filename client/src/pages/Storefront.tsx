@@ -4,7 +4,7 @@ import { StorefrontHeader } from "@/components/storefront/StorefrontHeader";
 import { type BannerItem } from "@/components/storefront/StorefrontInlineStrip";
 import { storefrontVariantMedia } from "@/components/storefront/StorefrontMedia";
 import { type StorefrontProductForCartAction,recommendationNeedsSelection,storefrontProductCanBeOrdered } from "@/components/storefront/StorefrontRecommendations";
-import { type CartLine,type StorefrontCartSelection,addStorefrontCartLine,addStorefrontCartLines,applyStorefrontProductQuantityDelta,computeStorefrontCartTotals,money,reconcileStorefrontCartPricing,reconcileStorefrontCartQuote,recordStorefrontCartChange,resolveQuotedUnitPricesForCartLines,setStorefrontCartQuantity,summarizeStorefrontProductCartQuantities } from "@/components/storefront/storefrontCartMath";
+import { type CartLine,type StorefrontCartSelection,addStorefrontCartLine,addStorefrontCartLines,applyStorefrontProductQuantityDelta,computeStorefrontCartTotals,money,reconcileStorefrontCartPricing,reconcileStorefrontCartQuote,recordStorefrontCartChange,resolveQuotedUnitPricesForCartLines,resolveReplacedCartLineKey,setStorefrontCartQuantity,summarizeStorefrontProductCartQuantities } from "@/components/storefront/storefrontCartMath";
 import { type AvailabilityFilter,type CatalogSort,type Panel,type PriceFilter,type ShareFeedbackTone,STOREFRONT_FIVE_COL_MEDIA_QUERY,collectStorefrontFailures,hasStorefrontAnalyticsConsent,shouldAutoLoadStorefrontNextPage,storefrontCatalogPageLimit } from "@/components/storefront/storefrontCatalogModel";
 import { type StorefrontCustomization,type StorefrontCustomizationField,STOREFRONT_PREVIEW_CUSTOMIZATION_TEMPLATE,buildStorefrontCustomizationPayload,computeSelectedStorefrontCustomization,customizationCartKey,getStorefrontCustomizationConfig } from "@/components/storefront/storefrontCustomizationModel";
 import { type CustomizationStudioUploadState,isCustomizationUploadBlockingAddToCart } from "@/components/storefront/storefrontCustomizationUpload";
@@ -755,11 +755,8 @@ function StorefrontContent() {
   }
 
   useEffect(() => {
-    if (selectedId == null) {
-      editingCartKeyRef.current = null;
-      pendingCartEditInitRef.current = null;
-    }
     const initLine = selectedId != null && pendingCartEditInitRef.current?.productId === selectedId ? pendingCartEditInitRef.current : null;
+    editingCartKeyRef.current = initLine ? initLine.cartKey : null;
     pendingCartEditInitRef.current = null;
     const savedCustomization = initLine?.customization;
     setSelectedStoreUnitId(initLine ? initLine.productUnitId : null);
@@ -1086,8 +1083,8 @@ function StorefrontContent() {
   }
   function commitCartSelections(selections: StorefrontCartSelection[]): boolean {
     if (!selections.length) return false;
-    const replacingKey = editingCartKeyRef.current;
     const previous = cartRef.current;
+    const replacingKey = resolveReplacedCartLineKey(previous, editingCartKeyRef.current, selections);
     const baseCart = replacingKey ? (() => { const m = new Map(previous); m.delete(replacingKey); return m; })() : previous;
     const next = addStorefrontCartLines(baseCart, selections);
     const changed = Boolean(replacingKey) || Array.from(next).some(([key, line]) => (baseCart.get(key)?.qty ?? 0) < line.qty);

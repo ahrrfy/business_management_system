@@ -9,6 +9,16 @@ import { expandCategorySubtreeIds } from "../catalog/categoryTree";
 import { reserveCouponForOnlineOrder, type LockedCoupon } from "../couponService";
 import { updateCrmCouponProgramTx } from "../crm/crmRouterOperations";
 import {
+  snapshotToEngineRules,
+  type PromotionRuleSnapshot,
+} from "../salesPromotionService";
+import { evaluateCartPromotions } from "../../../shared/promotionEngine";
+import {
+  addStorefrontCartLines,
+  resolveReplacedCartLineKey,
+  type CartLine,
+} from "../../../client/src/components/storefront/storefrontCartMath";
+import {
   extractBroadcastMakerIds,
   stripBroadcastSegmentMeta,
 } from "../whatsapp/broadcastService";
@@ -474,5 +484,217 @@ describe("PR4 — Storefront allowBackorder, Category Tree Inheritance, Coupon R
     expect(broadcastServiceSource).toContain(
       "...(isOwnerActor ? {} : { createdBy: actor.userId })",
     );
+  });
+
+  it("preserves each selected root category as a single required slot in BUNDLE_PRICE ALL_REQUIRED when category subtrees expand", () => {
+    // Selected categories: A (10, with child A1 = 11) and B (20)
+    const snapshot: PromotionRuleSnapshot = {
+      branchId: 1,
+      customerTier: "RETAIL",
+      todayYmd: "2026-12-20",
+      includeStoreManaged: true,
+      evaluationChannel: "STORE",
+      requiredApplicationMode: "AUTO",
+      specificPromotionId: null,
+      rules: [
+        {
+          id: 901,
+          name: "باقة القرطاسية (دفاتر + أقلام)",
+          type: "BUNDLE_PRICE",
+          discountPercent: "0",
+          discountAmount: "0",
+          maxDiscountAmount: null,
+          minOrderSpend: "0",
+          freeShipping: true,
+          shippingDiscountAmount: "0",
+          scope: "CATEGORIES",
+          priority: 10,
+          minLineAmount: "0",
+          channel: "ALL",
+          isStoreManaged: false,
+          allowBelowCost: false,
+          applyToBaseUnitOnly: true,
+          activeDays: null,
+          effectiveFrom: "2026-12-01",
+          effectiveTo: null,
+          branchId: null,
+          customerTier: null,
+          fixedPrice: null,
+          bundlePrice: "15000.00",
+          bundleMode: "ALL_REQUIRED",
+          bundleQuantity: null,
+          bogoBuyQuantity: null,
+          bogoGetQuantity: null,
+          bogoGetDiscountPercent: null,
+          tieredMode: null,
+          targets: [
+            { categoryId: 10, productId: null, variantId: null, productUnitId: null },
+            { categoryId: 11, productId: null, variantId: null, productUnitId: null },
+            { categoryId: 20, productId: null, variantId: null, productUnitId: null },
+          ],
+          targetCategoryGroups: [[10, 11], [20]],
+          tiers: [],
+        },
+      ],
+    };
+
+    const engineRules = snapshotToEngineRules(snapshot);
+    const evalCtx = {
+      channel: "STORE" as const,
+      todayYmd: "2026-12-20",
+      customerTier: "RETAIL",
+      branchId: 1,
+    };
+
+    // 1 item in root A (10) + 1 item in B (20) -> qualifies without needing a 3rd item from child A1 (11)
+    const rootCart = evaluateCartPromotions(
+      [
+        {
+          lineKey: "a-root",
+          productId: 1,
+          variantId: 11,
+          categoryId: 10,
+          productUnitId: 111,
+          isBaseUnit: true,
+          unitPrice: "10000.00",
+          quantity: 1,
+        },
+        {
+          lineKey: "b-root",
+          productId: 2,
+          variantId: 22,
+          categoryId: 20,
+          productUnitId: 222,
+          isBaseUnit: true,
+          unitPrice: "10000.00",
+          quantity: 1,
+        },
+      ],
+      engineRules,
+      evalCtx,
+    );
+    expect(rootCart.totalCartDiscount.toFixed(2)).toBe("5000.00");
+    expect(rootCart.freeShippingPromotion?.promotionId).toBe(901);
+
+    // 1 item in child A1 (11) + 1 item in B (20) -> also qualifies as satisfying group A + group B
+    const childCart = evaluateCartPromotions(
+      [
+        {
+          lineKey: "a-child",
+          productId: 3,
+          variantId: 33,
+          categoryId: 11,
+          productUnitId: 333,
+          isBaseUnit: true,
+          unitPrice: "10000.00",
+          quantity: 1,
+        },
+        {
+          lineKey: "b-root",
+          productId: 2,
+          variantId: 22,
+          categoryId: 20,
+          productUnitId: 222,
+          isBaseUnit: true,
+          unitPrice: "10000.00",
+          quantity: 1,
+        },
+      ],
+      engineRules,
+      evalCtx,
+    );
+    expect(childCart.totalCartDiscount.toFixed(2)).toBe("5000.00");
+    expect(childCart.freeShippingPromotion?.promotionId).toBe(901);
+
+    // 1 item in A (10) + 1 item in A1 (11) without B (20) -> must NOT satisfy group B
+    const missingBCart = evaluateCartPromotions(
+      [
+        {
+          lineKey: "a-root",
+          productId: 1,
+          variantId: 11,
+          categoryId: 10,
+          productUnitId: 111,
+          isBaseUnit: true,
+          unitPrice: "10000.00",
+          quantity: 1,
+        },
+        {
+          lineKey: "a-child",
+          productId: 3,
+          variantId: 33,
+          categoryId: 11,
+          productUnitId: 333,
+          isBaseUnit: true,
+          unitPrice: "10000.00",
+          quantity: 1,
+        },
+      ],
+      engineRules,
+      evalCtx,
+    );
+    expect(missingBCart.totalCartDiscount.toFixed(2)).toBe("0.00");
+    expect(missingBCart.freeShippingPromotion ?? null).toBeNull();
+  });
+
+  it("clears cart-edit replacement mode when navigating to another product in StorefrontProductDialog", () => {
+    const existingCustomLine: CartLine = {
+      cartKey: "501:{\"templateId\":12,\"values\":{\"message\":\"درع تكريم\"}}",
+      productUnitId: 501,
+      productId: 101,
+      name: "درع تكريم",
+      price: "25000.00",
+      imageUrl: null,
+      unitName: "قطعة",
+      qty: 1,
+      stockLimit: 10,
+      customization: {
+        templateId: 12,
+        kind: "PRINT",
+        values: { message: "درع تكريم" },
+      },
+    };
+    const cart = new Map<string, CartLine>([
+      [existingCustomLine.cartKey, existingCustomLine],
+    ]);
+
+    // Same product (101) -> valid replacement key
+    expect(
+      resolveReplacedCartLineKey(cart, existingCustomLine.cartKey, [
+        { productId: 101 },
+      ]),
+    ).toBe(existingCustomLine.cartKey);
+
+    // Related product (202) navigated inside dialog -> refuses to replace/delete product 101's line!
+    expect(
+      resolveReplacedCartLineKey(cart, existingCustomLine.cartKey, [
+        { productId: 202 },
+      ]),
+    ).toBeNull();
+
+    const afterAddingRelated = addStorefrontCartLines(cart, [
+      {
+        productUnitId: 602,
+        productId: 202,
+        productName: "علبة مخمل",
+        imageUrl: null,
+        unitName: "قطعة",
+        isCustomizable: false,
+        effectivePrice: "5000.00",
+        quantity: 1,
+        stockLimit: 10,
+      },
+    ]);
+    expect(afterAddingRelated.has(existingCustomLine.cartKey)).toBe(true);
+    expect(afterAddingRelated.size).toBe(2);
+
+    const storefrontSource = readFileSync(
+      path.resolve(process.cwd(), "client/src/pages/Storefront.tsx"),
+      "utf8",
+    );
+    expect(storefrontSource).toContain(
+      "editingCartKeyRef.current = initLine ? initLine.cartKey : null;",
+    );
+    expect(storefrontSource).toContain("resolveReplacedCartLineKey(");
   });
 });
