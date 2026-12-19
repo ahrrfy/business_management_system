@@ -35,6 +35,7 @@ import {
   type CustomizationAssetMime,
   type CustomizationStudioUploadState,
 } from "./storefrontCustomizationUpload";
+import type { StorefrontCustomizerStudioInitialState } from "./storefrontCustomizationModel";
 
 export interface StorefrontCustomizerStudioHandle {
   invalidateSavedPreview: (syncPrimaryText?: string) => void;
@@ -44,6 +45,7 @@ interface StorefrontCustomizerStudioProps {
   productName: string;
   baseImageUrl?: string | null;
   studioRef?: React.Ref<StorefrontCustomizerStudioHandle>;
+  initialState?: StorefrontCustomizerStudioInitialState | null;
   onApplyCustomization?: (data: {
     customText: string;
     secondaryText?: string;
@@ -95,6 +97,7 @@ export function StorefrontCustomizerStudio({
   productName,
   baseImageUrl,
   studioRef,
+  initialState,
   onApplyCustomization,
   onAssetsChange,
   onUploadStateChange,
@@ -170,25 +173,50 @@ export function StorefrontCustomizerStudio({
   const activeUploadKindRef = useRef<"LOGO" | "APPLY" | null>(null);
   const drawSeqRef = useRef(0);
 
-  const [customText, setCustomText] = useState("");
-  const [secondaryText, setSecondaryText] = useState("");
-  const [selectedFont, setSelectedFont] = useState(ARABIC_FONTS[0].id);
-  const [selectedColor, setSelectedColor] = useState(PRESET_COLORS[0].hex);
+  const [customText, setCustomText] = useState(
+    () => initialState?.customText ?? "",
+  );
+  const [secondaryText, setSecondaryText] = useState(
+    () => initialState?.secondaryText ?? "",
+  );
+  const [selectedFont, setSelectedFont] = useState(() => {
+    const candidate = initialState?.fontFamily;
+    return candidate && ARABIC_FONTS.some((f) => f.id === candidate)
+      ? candidate
+      : ARABIC_FONTS[0].id;
+  });
+  const [selectedColor, setSelectedColor] = useState(
+    () => initialState?.textColor || PRESET_COLORS[0].hex,
+  );
   const [fontSize] = useState(36);
   const [verticalPosition] = useState(55);
   const [logoImage, setLogoImage] = useState<HTMLImageElement | null>(null);
   const [logoPreviewUrl, setLogoPreviewUrl] = useState<string | null>(null);
-  const [applied, setApplied] = useState(false);
+  const [hasSavedLogoKey, setHasSavedLogoKey] = useState(() =>
+    Boolean(initialState?.logoAssetKey),
+  );
+  const [applied, setApplied] = useState(() => Boolean(initialState?.applied));
 
   const [uploadState, setUploadState] =
-    useState<CustomizationStudioUploadState>("idle");
+    useState<CustomizationStudioUploadState>(() =>
+      initialState?.logoAssetKey || initialState?.previewAssetKey
+        ? "uploaded"
+        : "idle",
+    );
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [failedAction, setFailedAction] = useState<"LOGO" | "PREVIEW" | null>(
     null,
   );
   const pendingLogoRef = useRef<PendingLogoPayload | null>(null);
-  const logoAssetKeyRef = useRef<string | undefined>(undefined);
-  const previewAssetKeyRef = useRef<string | undefined>(undefined);
+  const logoAssetKeyRef = useRef<string | undefined>(
+    initialState?.logoAssetKey || undefined,
+  );
+  const previewAssetKeyRef = useRef<string | undefined>(
+    initialState?.previewAssetKey || undefined,
+  );
+  const savedLogoFileNameRef = useRef<string | undefined>(
+    initialState?.logoFileName || undefined,
+  );
 
   useEffect(() => {
     mountedRef.current = true;
@@ -205,6 +233,7 @@ export function StorefrontCustomizerStudio({
       secondaryText.trim() ||
       logoImage ||
       logoPreviewUrl ||
+      hasSavedLogoKey ||
       selectedFont !== ARABIC_FONTS[0].id ||
       selectedColor !== PRESET_COLORS[0].hex,
   );
@@ -225,6 +254,7 @@ export function StorefrontCustomizerStudio({
     (nextLogoKey?: string, nextPreviewKey?: string) => {
       logoAssetKeyRef.current = nextLogoKey || undefined;
       previewAssetKeyRef.current = nextPreviewKey || undefined;
+      setHasSavedLogoKey(Boolean(logoAssetKeyRef.current));
       onAssetsChange?.({
         logoAssetKey: logoAssetKeyRef.current,
         previewAssetKey: previewAssetKeyRef.current,
@@ -238,7 +268,8 @@ export function StorefrontCustomizerStudio({
     if (activeUploadKindRef.current === "APPLY") {
       uploadEpochRef.current += 1;
       activeUploadKindRef.current = null;
-      const validLogoKey = pendingLogoRef.current?.uploadedAssetKey;
+      const validLogoKey =
+        pendingLogoRef.current?.uploadedAssetKey ?? logoAssetKeyRef.current;
       emitAssets(validLogoKey, undefined);
       if (pendingLogoRef.current && !validLogoKey) {
         setFailedAction("LOGO");
@@ -526,6 +557,7 @@ export function StorefrontCustomizerStudio({
     const epoch = ++uploadEpochRef.current;
     activeUploadKindRef.current = "LOGO";
     pendingLogoRef.current = null;
+    savedLogoFileNameRef.current = undefined;
     setLogoImage(null);
     setLogoPreviewUrl(null);
     setApplied(false);
@@ -606,6 +638,7 @@ export function StorefrontCustomizerStudio({
     uploadEpochRef.current += 1;
     activeUploadKindRef.current = null;
     pendingLogoRef.current = null;
+    savedLogoFileNameRef.current = undefined;
     setLogoImage(null);
     setLogoPreviewUrl(null);
     setApplied(false);
@@ -660,7 +693,7 @@ export function StorefrontCustomizerStudio({
       const activeLogoPayload = pendingLogoRef.current;
       let currentLogoKey = activeLogoPayload
         ? activeLogoPayload.uploadedAssetKey
-        : undefined;
+        : logoAssetKeyRef.current;
       if (activeLogoPayload && !currentLogoKey) {
         const logoTurnstileToken = await consumeTurnstileToken();
         const logoUploaded = await uploadAssetM.mutateAsync({
@@ -696,7 +729,9 @@ export function StorefrontCustomizerStudio({
         textColor: selectedColor,
         colorLabel,
         hasLogo: Boolean(currentLogoKey || logoImage),
-        logoFileName: activeLogoPayload?.fileName,
+        logoFileName:
+          activeLogoPayload?.fileName ??
+          (currentLogoKey ? savedLogoFileNameRef.current : undefined),
         previewDataUrl: exported.dataUrl,
         logoAssetKey: currentLogoKey,
         previewAssetKey: previewUploaded.assetKey,
@@ -897,7 +932,14 @@ export function StorefrontCustomizerStudio({
                 />
               </label>
 
-              {(logoPreviewUrl ||
+              {hasSavedLogoKey && !logoPreviewUrl && (
+                <span className="text-[11px] font-bold text-[var(--sem-pos)]">
+                  شعار محفوظ مع الطلب
+                </span>
+              )}
+
+              {(hasSavedLogoKey ||
+                logoPreviewUrl ||
                 uploadState === "error" ||
                 (uploadState === "uploading" &&
                   activeUploadKindRef.current === "LOGO")) && (

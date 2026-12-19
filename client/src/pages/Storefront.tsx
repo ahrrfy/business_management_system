@@ -152,9 +152,10 @@ function StorefrontContent() {
   // كي لا تختلط وحدات مختلفة للون نفسه داخل السلة أو عند التسعير الخادمي.
   const [variantQuantities, setVariantQuantities] = useState<Map<number, number>>(new Map());
   const [customizationDraft, setCustomizationDraft] = useState<StorefrontCustomization>({ templateId: 0, kind: "PRINT" });
+  const [studioSessionKey, setStudioSessionKey] = useState(0);
   const [customizationUploadState, setCustomizationUploadState] = useState<CustomizationStudioUploadState>("idle");
   const [customizationStudioPending, setCustomizationStudioPending] = useState(false);
-  const setCustomizationStudioSpecs = (specs: { secondaryText?: string; fontFamily?: string; textColor?: string }) => setCustomizationDraft((prev) => ({ ...prev, secondaryText: specs.secondaryText, fontFamily: specs.fontFamily, textColor: specs.textColor }));
+  const setCustomizationStudioSpecs = (specs: { customText?: string; secondaryText?: string; fontFamily?: string; textColor?: string }) => setCustomizationDraft((prev) => ({ ...prev, customText: specs.customText, secondaryText: specs.secondaryText, fontFamily: specs.fontFamily, textColor: specs.textColor }));
   const setCustomizationAssets = (assets: { logoAssetKey?: string; previewAssetKey?: string }) => setCustomizationDraft((prev) => ({ ...prev, logoAssetKey: assets.logoAssetKey || undefined, previewAssetKey: assets.previewAssetKey || undefined }));
   const [panel, setPanel] = useState<Panel>(null);
   const [wishlistIds, setWishlistIds] = useState<Set<number>>(loadStorefrontWishlist);
@@ -178,6 +179,7 @@ function StorefrontContent() {
       ? activeElement
       : null;
     setProductReviewOpenRequest({ open: options?.openReview ?? false, orderNumber: options?.orderNumber ?? null });
+    setStudioSessionKey((k) => k + 1);
     setSelectedId(productId);
   }
   const cartRef = useRef(cart);
@@ -759,12 +761,14 @@ function StorefrontContent() {
     }
     const initLine = selectedId != null && pendingCartEditInitRef.current?.productId === selectedId ? pendingCartEditInitRef.current : null;
     pendingCartEditInitRef.current = null;
+    const savedCustomization = initLine?.customization;
     setSelectedStoreUnitId(initLine ? initLine.productUnitId : null);
     setSelectedVariantId(null);
     setVariantQuantities(initLine ? new Map([[initLine.productUnitId, initLine.qty]]) : new Map());
-    setCustomizationDraft(initLine?.customization ?? { templateId: 0, kind: "PRINT", values: {} });
-    setCustomizationUploadState("idle"); setCustomizationStudioPending(false);
-  }, [selectedId]);
+    setCustomizationDraft(savedCustomization ?? { templateId: 0, kind: "PRINT", values: {} });
+    setCustomizationUploadState(savedCustomization?.logoAssetKey || savedCustomization?.previewAssetKey ? "uploaded" : "idle");
+    setCustomizationStudioPending(false);
+  }, [selectedId, studioSessionKey]);
 
   useEffect(() => {
     if (labelParams) setPanel("label");
@@ -1260,7 +1264,7 @@ function StorefrontContent() {
       {/* تفاصيل المنتج (ورقة سفلية) */}
       {(selectedId != null || hasOpenedProductDialog) && (
         <React.Suspense fallback={null}>
-          <StorefrontProductDialog selectedId={selectedId} setSelectedId={setSelectedId} productDialogCloseRef={productDialogCloseRef} productDialogTriggerRef={productDialogTriggerRef} product={product} toggleWishlist={toggleWishlist} wishlistIds={wishlistIds} heartPulseTarget={heartPulseTarget} heartPulseNonce={heartPulseNonce} shareProduct={shareProduct} sharePulseTarget={sharePulseTarget} sharePulseNonce={sharePulseNonce} productLoading={productLoading} detailMedia={detailMedia} setProductReviewOpenRequest={setProductReviewOpenRequest} selectCategory={selectCategory} detailUnit={detailUnit} variantQuantities={variantQuantities} setSelectedVariantId={setSelectedVariantId} setSelectedStoreUnitId={setSelectedStoreUnitId} setVariantQuantity={setVariantQuantity} detailVariant={detailVariant} customizationConfig={customizationConfig} visibleCustomizationFields={visibleCustomizationFields} customizationValues={customizationValues} customizationValidation={customizationValidation} updateCustomizationField={updateCustomizationField} customizationUploadState={customizationUploadState} setCustomizationUploadState={setCustomizationUploadState} customizationStudioPending={customizationStudioPending} setCustomizationStudioPending={setCustomizationStudioPending} setCustomizationStudioSpecs={setCustomizationStudioSpecs} setCustomizationAssets={setCustomizationAssets} addSelectedVariants={addSelectedVariants} addSelectedUnit={addSelectedUnit} getProductCartQty={getProductCartQty} settings={settings} relatedQ={relatedQ} addCatalogProduct={addCatalogProduct} trackRecommendationClick={trackRecommendationClick} productReviewOpenRequest={productReviewOpenRequest} />
+          <StorefrontProductDialog selectedId={selectedId} setSelectedId={setSelectedId} productDialogCloseRef={productDialogCloseRef} productDialogTriggerRef={productDialogTriggerRef} product={product} toggleWishlist={toggleWishlist} wishlistIds={wishlistIds} heartPulseTarget={heartPulseTarget} heartPulseNonce={heartPulseNonce} shareProduct={shareProduct} sharePulseTarget={sharePulseTarget} sharePulseNonce={sharePulseNonce} productLoading={productLoading} detailMedia={detailMedia} setProductReviewOpenRequest={setProductReviewOpenRequest} selectCategory={selectCategory} detailUnit={detailUnit} variantQuantities={variantQuantities} setSelectedVariantId={setSelectedVariantId} setSelectedStoreUnitId={setSelectedStoreUnitId} setVariantQuantity={setVariantQuantity} detailVariant={detailVariant} customizationConfig={customizationConfig} customizationDraft={customizationDraft} studioSessionKey={studioSessionKey} visibleCustomizationFields={visibleCustomizationFields} customizationValues={customizationValues} customizationValidation={customizationValidation} updateCustomizationField={updateCustomizationField} customizationUploadState={customizationUploadState} setCustomizationUploadState={setCustomizationUploadState} customizationStudioPending={customizationStudioPending} setCustomizationStudioPending={setCustomizationStudioPending} setCustomizationStudioSpecs={setCustomizationStudioSpecs} setCustomizationAssets={setCustomizationAssets} addSelectedVariants={addSelectedVariants} addSelectedUnit={addSelectedUnit} getProductCartQty={getProductCartQty} settings={settings} relatedQ={relatedQ} addCatalogProduct={addCatalogProduct} trackRecommendationClick={trackRecommendationClick} productReviewOpenRequest={productReviewOpenRequest} />
         </React.Suspense>
       )}
 

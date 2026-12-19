@@ -33,6 +33,7 @@ import {
 import { trpc, type RouterInputs, type RouterOutputs } from "@/lib/trpc";
 import { notify } from "@/lib/notify";
 import { confirm } from "@/lib/confirm";
+import { localDateTime } from "@/components/salesPipeline/pipelineFormSession";
 import { fmtDateTime } from "@/lib/date";
 import { formatIqd } from "@/lib/money";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
@@ -423,7 +424,7 @@ function NewBroadcastDialog({
   const [segment, setSegment] = useState<SegmentFormState>(() => segmentFormFromCriteria(initialDraft?.segmentJson as SegmentCriteriaInput | null, initialDraft?.branchId ?? null));
   const [templateId, setTemplateId] = useState<number | null>(() => initialDraft?.templateId ?? null);
   const [varsMap, setVarsMap] = useState<Record<string, string>>(() => initialDraft?.varsMapJson ?? {});
-  const [scheduledAt, setScheduledAt] = useState(() => initialDraft?.scheduledAt ? new Date(initialDraft.scheduledAt).toISOString().slice(0, 16) : "");
+  const [scheduledAt, setScheduledAt] = useState(() => initialDraft?.scheduledAt ? localDateTime(initialDraft.scheduledAt) : "");
   const [throttle, setThrottle] = useState(() => initialDraft?.throttlePerMinute ? String(initialDraft.throttlePerMinute) : "10");
 
   const campaignsQ = trpc.crm.campaigns.list.useQuery();

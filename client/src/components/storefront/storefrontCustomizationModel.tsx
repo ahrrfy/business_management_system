@@ -65,10 +65,186 @@ export type StorefrontCustomization = {
   recipient?: string;
   message?: string;
   uploadName?: string;
+  customText?: string;
   secondaryText?: string;
   fontFamily?: string;
   textColor?: string;
 };
+
+export type StorefrontCustomizerStudioInitialState = {
+  customText: string;
+  secondaryText: string;
+  fontFamily: string;
+  textColor: string;
+  logoAssetKey?: string;
+  previewAssetKey?: string;
+  logoFileName?: string;
+  applied: boolean;
+};
+
+const STUDIO_FONT_OPTIONS = [
+  { id: "cairo", name: "خط الرؤية المعاصر" },
+  { id: "tajawal", name: "خط تجوال الأنيق" },
+  { id: "amiri", name: "خط أميري الكلاسيكي" },
+  { id: "scheherazade", name: "خط النسخ الشريف" },
+] as const;
+
+const STUDIO_COLOR_OPTIONS = [
+  { id: "gold", name: "ذهبي ملكي", hex: "#D4AF37" },
+  { id: "silver", name: "فضي مصقول", hex: "#E2E8F0" },
+  { id: "black", name: "أسود داكن", hex: "#0F172A" },
+  { id: "white", name: "أبيض ناصع", hex: "#FFFFFF" },
+  { id: "navy", name: "كحلي فاخر", hex: "#1E3A8A" },
+  { id: "emerald", name: "أخضر زمردي", hex: "#0E806A" },
+] as const;
+
+export function deriveInitialCustomizerStudioState(
+  customization?: StorefrontCustomization | null,
+  fields: readonly StorefrontCustomizationField[] = [],
+): StorefrontCustomizerStudioInitialState {
+  const defaultFont = STUDIO_FONT_OPTIONS[0].id;
+  const defaultColor = STUDIO_COLOR_OPTIONS[0].hex;
+  if (!customization) {
+    return {
+      customText: "",
+      secondaryText: "",
+      fontFamily: defaultFont,
+      textColor: defaultColor,
+      applied: false,
+    };
+  }
+  const values = customization.values ?? {};
+  const textFields = fields.filter(
+    (f) => f.fieldType === "TEXT" || f.fieldType === "TEXTAREA",
+  );
+  const primaryField = textFields[0];
+  const secondaryField = fields.find((f) =>
+    /^(secondary_?text|line_?2|subtitle|sub_?text)$/i.test(f.fieldKey),
+  );
+  const fontField = fields.find((f) =>
+    /^(font|font_?family|arabic_?font)$/i.test(f.fieldKey),
+  );
+  const colorField = fields.find((f) =>
+    /^(text_?color|print_?color|engraving_?color|color)$/i.test(f.fieldKey),
+  );
+  const fileField = fields.find((f) => f.fieldType === "FILE");
+  const notesField = textFields.find(
+    (f) => f !== primaryField && f !== secondaryField,
+  );
+
+  const rawPrimary = primaryField ? (values[primaryField.fieldKey] ?? "") : "";
+  const rawNotes = notesField ? (values[notesField.fieldKey] ?? "") : "";
+  const extractTaggedPart = (prefix: string): string | undefined => {
+    for (const source of [rawNotes, rawPrimary]) {
+      for (const segment of source.split(" | ")) {
+        const trimmed = segment.trim();
+        if (trimmed.startsWith(prefix)) {
+          const rest = trimmed.slice(prefix.length).trim();
+          if (rest) return rest;
+        }
+      }
+    }
+    return undefined;
+  };
+
+  const customText = (
+    customization.customText ??
+    rawPrimary
+      .split(" | السطر الثاني:")[0]!
+      .split(" | الخط:")[0]!
+      .split(" | اللون:")[0]!
+  ).trim();
+
+  const secondaryText = (
+    customization.secondaryText ??
+    (secondaryField ? values[secondaryField.fieldKey] : undefined) ??
+    extractTaggedPart("السطر الثاني:") ??
+    ""
+  ).trim();
+
+  const resolveFontId = (candidates: Array<string | undefined>): string => {
+    for (const raw of candidates) {
+      const clean = raw?.trim();
+      if (!clean) continue;
+      const lower = clean.toLowerCase();
+      const matched = STUDIO_FONT_OPTIONS.find(
+        (f) => f.id === lower || f.name === clean,
+      );
+      if (matched) return matched.id;
+    }
+    return defaultFont;
+  };
+
+  const resolveColorHex = (candidates: Array<string | undefined>): string => {
+    for (const raw of candidates) {
+      const clean = raw?.trim();
+      if (!clean) continue;
+      const hexMatch = clean.match(/#[0-9a-fA-F]{6}/);
+      if (hexMatch) {
+        const upperHex = hexMatch[0].toUpperCase();
+        const preset = STUDIO_COLOR_OPTIONS.find(
+          (c) => c.hex.toUpperCase() === upperHex,
+        );
+        return preset ? preset.hex : upperHex;
+      }
+      const lower = clean.toLowerCase();
+      const matched = STUDIO_COLOR_OPTIONS.find(
+        (c) => c.id === lower || c.name === clean || clean.startsWith(c.name),
+      );
+      if (matched) return matched.hex;
+    }
+    return defaultColor;
+  };
+
+  const fontFamily = resolveFontId([
+    customization.fontFamily,
+    fontField ? values[fontField.fieldKey] : undefined,
+    extractTaggedPart("الخط:"),
+  ]);
+  const textColor = resolveColorHex([
+    customization.textColor,
+    colorField ? values[colorField.fieldKey] : undefined,
+    extractTaggedPart("اللون:"),
+  ]);
+  const logoAssetKey = customization.logoAssetKey?.trim() || undefined;
+  const previewAssetKey = customization.previewAssetKey?.trim() || undefined;
+  const logoFileName =
+    (
+      customization.uploadName ??
+      (fileField ? values[fileField.fieldKey] : undefined)
+    )?.trim() || undefined;
+
+  const hasSavedContent = Boolean(
+    logoAssetKey ||
+      previewAssetKey ||
+      Object.keys(values).length > 0 ||
+      customization.customText ||
+      customization.secondaryText ||
+      customization.fontFamily ||
+      customization.textColor,
+  );
+  const applied =
+    hasSavedContent &&
+    Boolean(
+      previewAssetKey ||
+        logoAssetKey ||
+        customText ||
+        secondaryText ||
+        fontFamily !== defaultFont ||
+        textColor !== defaultColor,
+    );
+
+  return {
+    customText,
+    secondaryText,
+    fontFamily,
+    textColor,
+    logoAssetKey,
+    previewAssetKey,
+    logoFileName,
+    applied,
+  };
+}
 
 export type StorefrontCustomizationOrderPayload = {
   templateId: number;

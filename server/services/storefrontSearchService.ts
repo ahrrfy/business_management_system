@@ -135,6 +135,7 @@ export async function storefrontSearchSuggestions(
         const state = availability.get(row.variantId);
         const inStock =
           state?.isService === true ||
+          state?.allowBackorder === true ||
           evaluateStorefrontUnitEligibility({
             isActive: true,
             isStoreSaleUnit: true,

@@ -1,5 +1,8 @@
 import { AnimatedAddToCartButton } from "@/components/storefront/AnimatedAddToCartButton";
-import { type StorefrontCustomizationField } from "@/components/storefront/storefrontCustomizationModel";
+import {
+  type StorefrontCustomization,
+  type StorefrontCustomizationField,
+} from "@/components/storefront/storefrontCustomizationModel";
 import {
   isCustomizationUploadBlockingAddToCart,
   type CustomizationStudioUploadState,
@@ -67,6 +70,8 @@ export interface StorefrontProductDialogProps {
   setVariantQuantity: (productUnitId: number, quantity: number) => void;
   detailVariant: StorefrontVariantOption | null;
   customizationConfig: StorefrontCustomizationConfig | null;
+  customizationDraft?: StorefrontCustomization;
+  studioSessionKey?: number;
   visibleCustomizationFields: StorefrontCustomizationField[];
   customizationValues: Record<string, string>;
   customizationValidation: string | null;
@@ -79,6 +84,7 @@ export interface StorefrontProductDialogProps {
   customizationStudioPending?: boolean;
   setCustomizationStudioPending?: (pending: boolean) => void;
   setCustomizationStudioSpecs?: (specs: {
+    customText?: string;
     secondaryText?: string;
     fontFamily?: string;
     textColor?: string;
@@ -123,6 +129,8 @@ export function StorefrontProductDialog({
   setVariantQuantity,
   detailVariant,
   customizationConfig,
+  customizationDraft,
+  studioSessionKey,
   visibleCustomizationFields,
   customizationValues,
   customizationValidation,
@@ -312,6 +320,8 @@ export function StorefrontProductDialog({
                       setVariantQuantity={setVariantQuantity}
                       detailVariant={detailVariant}
                       customizationConfig={customizationConfig}
+                      customizationDraft={customizationDraft}
+                      studioSessionKey={studioSessionKey}
                       visibleCustomizationFields={visibleCustomizationFields}
                       customizationValues={customizationValues}
                       customizationValidation={customizationValidation}

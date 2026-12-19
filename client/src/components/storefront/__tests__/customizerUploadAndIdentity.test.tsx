@@ -1449,4 +1449,89 @@ describe("Slice 3 — customizer asset upload, cart identity, studio gating, and
       previewAssetKey: undefined,
     });
   });
+
+  it("preserves hydrated saved logoAssetKey and studio typography when applying a text-only edit on an existing cart line", async () => {
+    uploadMutateAsyncMock.mockResolvedValueOnce({
+      assetKey: "customizer/t1/preview/updated_text_preview.png",
+      sha256: "p2",
+      mimeType: "image/png",
+      byteLength: 68,
+    });
+
+    let latestAssets: { logoAssetKey?: string; previewAssetKey?: string } | null = null;
+    let appliedData: Record<string, unknown> | null = null;
+
+    act(() => {
+      root.render(
+        <StorefrontCustomizerStudio
+          productName="درع تكريم"
+          baseImageUrl={null}
+          initialState={{
+            customText: "شركة الرؤية",
+            secondaryText: "المدير التنفيذي",
+            fontFamily: "amiri",
+            textColor: "#1E3A8A",
+            logoAssetKey: "customizer/t1/logo/saved_seal.png",
+            previewAssetKey: "customizer/t1/preview/initial_proof.png",
+            logoFileName: "seal.png",
+            applied: true,
+          }}
+          onAssetsChange={(assets) => {
+            latestAssets = assets;
+          }}
+          onApplyCustomization={(data) => {
+            appliedData = data;
+          }}
+        />,
+      );
+    });
+
+    const primaryInput = container.querySelector("#custom-text-input") as HTMLInputElement;
+    const secondaryInput = container.querySelector("#secondary-text-input") as HTMLInputElement;
+    expect(primaryInput.value).toBe("شركة الرؤية");
+    expect(secondaryInput.value).toBe("المدير التنفيذي");
+    expect(container.textContent).toContain("شعار محفوظ مع الطلب");
+
+    // Change only customText -> old preview invalidated while saved logoAssetKey remains intact
+    act(() => {
+      const valueSetter = Object.getOwnPropertyDescriptor(
+        window.HTMLInputElement.prototype,
+        "value",
+      )?.set;
+      valueSetter?.call(primaryInput, "شركة الرؤية الحديثة");
+      primaryInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    expect(latestAssets).toEqual({
+      logoAssetKey: "customizer/t1/logo/saved_seal.png",
+      previewAssetKey: undefined,
+    });
+
+    const applyButton = Array.from(container.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("اعتماد"),
+    )!;
+    await act(async () => {
+      applyButton.click();
+      await new Promise((r) => setTimeout(r, 25));
+    });
+
+    expect(uploadMutateAsyncMock).toHaveBeenCalledTimes(1);
+    expect(uploadMutateAsyncMock).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "PREVIEW" }),
+    );
+    expect(latestAssets).toEqual({
+      logoAssetKey: "customizer/t1/logo/saved_seal.png",
+      previewAssetKey: "customizer/t1/preview/updated_text_preview.png",
+    });
+    expect(appliedData).toMatchObject({
+      customText: "شركة الرؤية الحديثة",
+      secondaryText: "المدير التنفيذي",
+      fontFamily: "amiri",
+      textColor: "#1E3A8A",
+      hasLogo: true,
+      logoFileName: "seal.png",
+      logoAssetKey: "customizer/t1/logo/saved_seal.png",
+      previewAssetKey: "customizer/t1/preview/updated_text_preview.png",
+    });
+  });
 });

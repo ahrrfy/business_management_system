@@ -12,8 +12,8 @@ import { TRPCError } from "@trpc/server";
 import { withTxNamedLock } from "../../lib/mysqlNamedLock";
 import { appErrorMessage } from "@shared/errors";
 import { mysqlCodeFrom } from "@shared/errorMap.ar";
-import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, like, lt, ne, or, sql } from "drizzle-orm";
-import { normalizeSearchText } from "@shared/searchNormalize";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, like, lt, ne, or, sql, type SQL } from "drizzle-orm";
+import { ARABIC_FOLD_PAIRS, normalizeSearchText } from "@shared/searchNormalize";
 import { phoneSuffix10 } from "../../lib/phone";
 import { REALTIME_EVENT_TYPES } from "@shared/realtimeEvents";
 import { publishRealtimeEvent } from "../../realtime";
@@ -158,19 +158,35 @@ export async function listOnlineOrders(opts: {
   if (opts.status) conds.push(eq(currentOnlineOrderStatus, opts.status));
   if (opts.claimedByUserId != null) conds.push(eq(onlineOrders.claimedByUserId, opts.claimedByUserId));
   if (opts.unclaimedOnly) conds.push(sql`${onlineOrders.claimedByUserId} IS NULL`);
+  const claimedUsers = alias(users, "claimedUsers");
+  const preparedUsers = alias(users, "preparedUsers");
   const rawSearch = (opts.q ?? "").trim();
   if (rawSearch) {
     const escapedRaw = rawSearch.replace(/[%_\\]/g, "\\$&");
     const normSearch = normalizeSearchText(rawSearch).replace(/[%_\\]/g, "\\$&");
     const suffix10 = phoneSuffix10(rawSearch);
     const digitsOnly = rawSearch.replace(/[^\d]/g, "");
-    const searchParts = [
+    const foldArabicSql = (col: unknown): SQL =>
+      ARABIC_FOLD_PAIRS.reduce<SQL>(
+        (acc, [from, to]) => sql`REPLACE(${acc}, ${from}, ${to})`,
+        sql`LOWER(COALESCE(${col as SQL}, ''))`,
+      );
+    const searchParts: SQL[] = [
       like(onlineOrders.orderNumber, `%${escapedRaw}%`),
       like(onlineOrders.governorate, `%${escapedRaw}%`),
       like(customers.name, `%${escapedRaw}%`),
+      like(claimedUsers.name, `%${escapedRaw}%`),
+      like(preparedUsers.name, `%${escapedRaw}%`),
     ];
     if (normSearch) {
-      searchParts.push(like(customers.searchNorm, `%${normSearch}%`));
+      const normPattern = `%${normSearch}%`;
+      searchParts.push(
+        like(customers.searchNorm, normPattern),
+        sql`${foldArabicSql(customers.name)} LIKE ${normPattern}`,
+        sql`${foldArabicSql(onlineOrders.governorate)} LIKE ${normPattern}`,
+        sql`${foldArabicSql(claimedUsers.name)} LIKE ${normPattern}`,
+        sql`${foldArabicSql(preparedUsers.name)} LIKE ${normPattern}`,
+      );
     }
     if (suffix10) {
       searchParts.push(
@@ -212,9 +228,6 @@ export async function listOnlineOrders(opts: {
   }
   if (opts.cursor != null) conds.push(lt(onlineOrders.id, opts.cursor));
   const where = conds.length ? and(...conds) : undefined;
-
-  const claimedUsers = alias(users, "claimedUsers");
-  const preparedUsers = alias(users, "preparedUsers");
 
   const rows = await db
     .select({
@@ -1766,7 +1779,7 @@ export async function updateOnlineOrder(
             }),
           });
         }
-        if (requiredBase > available.availableBase) {
+        if (requiredBase > available.availableBase && !available.allowBackorder) {
           const item = pricing.items.find((i) => i.variantId === variantId);
           const name = item?.productName ?? `الصنف #${variantId}`;
           throw new TRPCError({

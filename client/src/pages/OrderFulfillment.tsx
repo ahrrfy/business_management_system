@@ -367,32 +367,13 @@ export default function OrderFulfillment() {
 
   const currentUserId = me.data?.id;
   const visibleOrders = useMemo(() => {
-    let filtered = orders;
     if (myOrdersOnly && currentUserId) {
-      filtered = filtered.filter((o) => o.claimedByUserId === currentUserId || o.preparedByUserId === currentUserId);
+      return orders.filter(
+        (o) => o.claimedByUserId === currentUserId || o.preparedByUserId === currentUserId,
+      );
     }
-    const needle = query.trim().toLocaleLowerCase("ar");
-    if (!needle) return filtered;
-    const localPhoneSuffix10 = (v: string) => {
-      const digits = v.replace(/[^\d]/g, "");
-      const sfx = digits.length >= 10 ? digits.slice(-10) : "";
-      return sfx.startsWith("7") ? sfx : null;
-    };
-    const queryPhoneSuffix = localPhoneSuffix10(needle);
-    return filtered.filter((order) => {
-      if (queryPhoneSuffix && localPhoneSuffix10(String(order.customerPhone ?? "")) === queryPhoneSuffix) {
-        return true;
-      }
-      return [
-        order.orderNumber,
-        order.customerName,
-        order.customerPhone,
-        order.governorate,
-        order.claimedByName,
-        order.preparedByName,
-      ].some((value) => String(value ?? "").toLocaleLowerCase("ar").includes(needle));
-    });
-  }, [orders, query, myOrdersOnly, currentUserId]);
+    return orders;
+  }, [orders, myOrdersOnly, currentUserId]);
 
   const activeFilterCount = (filter ? 1 : 0) + (f.from || f.to ? 1 : 0) + (myOrdersOnly ? 1 : 0);
 

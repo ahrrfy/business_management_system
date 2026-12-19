@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   evaluateStorefrontProductEligibility,
@@ -5,11 +7,18 @@ import {
 } from "../storefrontEligibilityService";
 import { expandCategorySubtreeIds } from "../catalog/categoryTree";
 import { reserveCouponForOnlineOrder, type LockedCoupon } from "../couponService";
+import { updateCrmCouponProgramTx } from "../crm/crmRouterOperations";
 import {
   computeSelectedStorefrontCustomization,
+  deriveInitialCustomizerStudioState,
   STOREFRONT_PREVIEW_CUSTOMIZATION_TEMPLATE,
   getStorefrontCustomizationConfig,
 } from "../../../client/src/components/storefront/storefrontCustomizationModel";
+import {
+  dateOnly,
+  localDateTime,
+} from "../../../client/src/components/salesPipeline/pipelineFormSession";
+import { couponPrograms, crmCampaigns, promotions } from "../../../drizzle/schema";
 import type { DB, Tx } from "../../db";
 
 describe("PR4 — Storefront allowBackorder, Category Tree Inheritance, Coupon Revival & Customization Edit", () => {
@@ -191,5 +200,229 @@ describe("PR4 — Storefront allowBackorder, Category Tree Inheritance, Coupon R
       "مبارك التخرج",
     ]);
     expect(result?.priceDelta).toBe("0.00");
+  });
+
+  it("synchronizes couponPrograms edits (name, validTo, campaignId) with the backing promotions row inside the same transaction", async () => {
+    const tableUpdates: Array<{ table: unknown; payload: Record<string, unknown> }> = [];
+    let couponProgramSelectCount = 0;
+
+    const stubTx = {
+      select: () => ({
+        from: (table: unknown) => ({
+          where: () => {
+            if (table === couponPrograms) {
+              couponProgramSelectCount += 1;
+              if (couponProgramSelectCount === 1) {
+                return {
+                  for: () => ({
+                    limit: async () => [
+                      {
+                        id: 41,
+                        promotionId: 88,
+                        branchId: 1,
+                        status: "ACTIVE",
+                        name: "عرض قديم",
+                        validFrom: new Date("2026-12-01T00:00:00.000Z"),
+                        validTo: new Date("2026-12-10T00:00:00.000Z"),
+                        campaignId: 7,
+                      },
+                    ],
+                  }),
+                };
+              }
+              return Promise.resolve([]);
+            }
+            if (table === crmCampaigns) {
+              return {
+                limit: async () => [
+                  {
+                    id: 12,
+                    branchId: 1,
+                    status: "ACTIVE",
+                  },
+                ],
+              };
+            }
+            if (table === promotions) {
+              return {
+                for: () => ({
+                  limit: async () => [
+                    {
+                      id: 88,
+                      applicationMode: "COUPON",
+                      effectiveFrom: new Date("2026-12-01T00:00:00.000Z"),
+                      effectiveTo: new Date("2026-12-10T00:00:00.000Z"),
+                      campaignId: 7,
+                      isActive: true,
+                    },
+                  ],
+                }),
+              };
+            }
+            return Promise.resolve([]);
+          },
+        }),
+      }),
+      update: (table: unknown) => ({
+        set: (payload: Record<string, unknown>) => {
+          tableUpdates.push({ table, payload });
+          return {
+            where: async () => ({ affectedRows: 1 }),
+          };
+        },
+      }),
+    } as unknown as Tx;
+
+    const actor = {
+      id: 1,
+      role: "admin",
+      branchId: 1,
+      audit: { userId: 1, userName: "Admin", ipAddress: "127.0.0.1" },
+    };
+
+    await updateCrmCouponProgramTx(stubTx, actor, {
+      programId: 41,
+      name: "  برنامج محدّث  ",
+      validTo: "2026-12-31",
+      campaignId: 12,
+    });
+
+    expect(tableUpdates).toHaveLength(2);
+    expect(tableUpdates[0]?.table).toBe(couponPrograms);
+    expect(tableUpdates[0]?.payload).toEqual({
+      name: "برنامج محدّث",
+      validTo: new Date("2026-12-31"),
+      campaignId: 12,
+    });
+    expect(tableUpdates[1]?.table).toBe(promotions);
+    expect(tableUpdates[1]?.payload).toEqual({
+      name: "برنامج محدّث",
+      effectiveTo: new Date("2026-12-31"),
+      campaignId: 12,
+      isActive: true,
+    });
+
+    // Clearing campaignId sets null on both couponPrograms and promotions
+    tableUpdates.length = 0;
+    couponProgramSelectCount = 0;
+    await updateCrmCouponProgramTx(stubTx, actor, {
+      programId: 41,
+      name: "بلا حملة",
+      validTo: null,
+      campaignId: null,
+    });
+    expect(tableUpdates).toHaveLength(2);
+    expect(tableUpdates[0]?.payload).toMatchObject({ validTo: null, campaignId: null });
+    expect(tableUpdates[1]?.payload).toMatchObject({ effectiveTo: null, campaignId: null });
+  });
+
+  it("formats scheduled broadcast drafts in local time and coupon expiry Dates as YYYY-MM-DD", () => {
+    const savedIso = "2026-12-20T09:00:00.000Z";
+    const localInput = localDateTime(savedIso);
+    expect(localInput).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
+    // Round-tripping through Date(localInput) preserves the exact scheduled instant in the current timezone
+    expect(new Date(localInput).toISOString()).toBe(savedIso);
+
+    // Simulated Baghdad UTC+3 offset (-180 minutes): 09:00Z must render 12:00 local, not 09:00
+    const baghdadDate = new Date(savedIso);
+    Object.defineProperty(baghdadDate, "getTimezoneOffset", {
+      value: () => -180,
+    });
+    expect(localDateTime(baghdadDate)).toBe("2026-12-20T12:00");
+
+    // SuperJSON Date from Drizzle date("validTo") formats to YYYY-MM-DD instead of "Sun Dec 20"
+    expect(dateOnly(new Date("2026-12-20T00:00:00.000Z"))).toBe("2026-12-20");
+    expect(dateOnly("2026-12-20")).toBe("2026-12-20");
+    expect(dateOnly(null)).toBe("");
+
+    const waSource = readFileSync(
+      path.resolve(process.cwd(), "client/src/pages/WaBroadcasts.tsx"),
+      "utf8",
+    );
+    expect(waSource).toContain("localDateTime(initialDraft.scheduledAt)");
+    expect(waSource).not.toMatch(/initialDraft\.scheduledAt\)\.toISOString\(\)\.slice\(0,\s*16\)/);
+
+    const couponsSource = readFileSync(
+      path.resolve(process.cwd(), "client/src/pages/Coupons.tsx"),
+      "utf8",
+    );
+    expect(couponsSource).toContain("validTo: dateOnly(program.validTo)");
+  });
+
+  it("hydrates StorefrontCustomizerStudio from saved line customization so text edits preserve uploaded logoAssetKey", () => {
+    const config = getStorefrontCustomizationConfig(
+      true,
+      "PRINT",
+      STOREFRONT_PREVIEW_CUSTOMIZATION_TEMPLATE,
+    )!;
+    const hydrated = deriveInitialCustomizerStudioState(
+      {
+        templateId: config.id,
+        kind: "PRINT",
+        logoAssetKey: "customizer/t1/logo/company-seal.png",
+        previewAssetKey: "customizer/t1/preview/proof-v1.png",
+        values: {
+          service: "full",
+          message: "شركة الرؤية | السطر الثاني: المدير التنفيذي | الخط: خط أميري الكلاسيكي | اللون: كحلي فاخر (#1E3A8A)",
+          designFile: "seal.png",
+        },
+        secondaryText: "المدير التنفيذي",
+        fontFamily: "خط أميري الكلاسيكي",
+        textColor: "كحلي فاخر (#1E3A8A)",
+      },
+      config.fields,
+    );
+
+    expect(hydrated).toEqual({
+      customText: "شركة الرؤية",
+      secondaryText: "المدير التنفيذي",
+      fontFamily: "amiri",
+      textColor: "#1E3A8A",
+      logoAssetKey: "customizer/t1/logo/company-seal.png",
+      previewAssetKey: "customizer/t1/preview/proof-v1.png",
+      logoFileName: "seal.png",
+      applied: true,
+    });
+
+    const studioSource = readFileSync(
+      path.resolve(
+        process.cwd(),
+        "client/src/components/storefront/StorefrontCustomizerStudio.tsx",
+      ),
+      "utf8",
+    );
+    expect(studioSource).toContain(": logoAssetKeyRef.current;");
+    expect(studioSource).toContain(
+      "pendingLogoRef.current?.uploadedAssetKey ?? logoAssetKeyRef.current",
+    );
+  });
+
+  it("applies allowBackorder to storefront search suggestions and online-order item edits, and aligns server/client order search", () => {
+    const searchSuggestionSource = readFileSync(
+      path.resolve(process.cwd(), "server/services/storefrontSearchService.ts"),
+      "utf8",
+    );
+    expect(searchSuggestionSource).toContain("state?.allowBackorder === true");
+
+    const fulfillmentServiceSource = readFileSync(
+      path.resolve(
+        process.cwd(),
+        "server/services/storeAdmin/orderFulfillmentService.ts",
+      ),
+      "utf8",
+    );
+    expect(fulfillmentServiceSource).toContain(
+      "if (requiredBase > available.availableBase && !available.allowBackorder)",
+    );
+    expect(fulfillmentServiceSource).toContain("like(claimedUsers.name");
+    expect(fulfillmentServiceSource).toContain("like(preparedUsers.name");
+    expect(fulfillmentServiceSource).toContain("foldArabicSql(claimedUsers.name)");
+    expect(fulfillmentServiceSource).toContain("foldArabicSql(preparedUsers.name)");
+
+    const orderFulfillmentPageSource = readFileSync(
+      path.resolve(process.cwd(), "client/src/pages/OrderFulfillment.tsx"),
+      "utf8",
+    );
+    expect(orderFulfillmentPageSource).not.toMatch(/localPhoneSuffix10/);
   });
 });
