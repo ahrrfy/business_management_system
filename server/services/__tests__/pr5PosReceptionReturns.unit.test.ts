@@ -307,4 +307,38 @@ describe("PR5 — 15-Inch Touch POS, Reception New-Customer COD, Collection Trut
     expect(receptionCollectSrc).toContain("!isNonRetailChannelOrder &&");
     expect(receptionCollectSrc).toContain("!isCodOrHandoverOrder");
   });
+
+  it("scopes useLastPosReceipt persistence to its active storageKey, reserves REJECTED unsettled partial deposit refunds, and suspends POS shortcuts while price-check modal is open", () => {
+    const lastPosReceiptSrc = readFileSync(
+      new URL("../../../client/src/components/pos/useLastPosReceipt.ts", import.meta.url),
+      "utf8",
+    );
+    expect(lastPosReceiptSrc).toContain("if (state.key !== storageKey) return;");
+    expect(lastPosReceiptSrc).toContain("state.key === storageKey ? state.lastInv : null");
+
+    const depositReceiptSetSrc = readFileSync(
+      new URL("../workOrder/depositReceiptSet.ts", import.meta.url),
+      "utf8",
+    );
+    expect(depositReceiptSetSrc).toContain('eq(receipts.approvalStatus, "REJECTED")');
+
+    const quickPriceCheckSrc = readFileSync(
+      new URL("../../../client/src/components/pos/PosQuickPriceCheckDialog.tsx", import.meta.url),
+      "utf8",
+    );
+    expect(quickPriceCheckSrc).toContain('data-pos-price-check-open="true"');
+    expect(quickPriceCheckSrc).toContain("POS_MODAL_BLOCKED_KEYS");
+
+    const keyboardShortcutsSrc = readFileSync(
+      new URL("../../../client/src/components/pos/usePOSKeyboardShortcuts.ts", import.meta.url),
+      "utf8",
+    );
+    expect(keyboardShortcutsSrc).toContain('data-pos-price-check-open="true"');
+
+    const catalogSearchSrc = readFileSync(
+      new URL("../../../client/src/components/pos/usePOSCatalogSearch.ts", import.meta.url),
+      "utf8",
+    );
+    expect(catalogSearchSrc).toContain("enabled: scannerEnabled && !priceCheckOpen");
+  });
 });

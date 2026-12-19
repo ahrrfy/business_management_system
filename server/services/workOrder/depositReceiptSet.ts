@@ -90,7 +90,10 @@ export async function loadWorkOrderDepositReceiptBalances(
           inArray(receipts.status, ["COMPLETED", "PENDING"]),
           and(
             eq(receipts.status, "FAILED"),
-            like(receipts.internalNote, "%:REPLACED_BY:%"),
+            or(
+              eq(receipts.approvalStatus, "REJECTED"),
+              like(receipts.internalNote, "%:REPLACED_BY:%"),
+            ),
           ),
         ),
         or(

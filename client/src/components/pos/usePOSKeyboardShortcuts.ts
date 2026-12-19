@@ -58,6 +58,7 @@ export function usePOSKeyboardShortcuts({
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (isDigitalCheckoutPending ? isDigitalCheckoutPending() : digitalCheckoutPending) return;
+      if (typeof document !== "undefined" && document.querySelector('[data-pos-price-check-open="true"]')) return;
       if (creditPrompt) { if (e.key === "Escape") setCreditPrompt(null); return; }
       if (receipt) {
         if (e.key === "F9") {

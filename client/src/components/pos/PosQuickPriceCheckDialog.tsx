@@ -8,6 +8,8 @@ import { fmt, type PosColors as C, type Tier } from "./posShared";
 
 type PosCatalogRow = RouterOutputs["catalog"]["posList"][number];
 
+const POS_MODAL_BLOCKED_KEYS = new Set(["F2", "F3", "F4", "F9", "F10", "F12"]);
+
 export function PosQuickPriceCheckDialog({
   open,
   onClose,
@@ -34,13 +36,28 @@ export function PosQuickPriceCheckDialog({
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("pos:price-check-open", { detail: { open } }));
+    }
     if (!open) {
       setQuery("");
       setDebounced("");
       return;
     }
     const timer = window.setTimeout(() => inputRef.current?.focus(), 30);
-    return () => window.clearTimeout(timer);
+    const blockPosShortcuts = (event: KeyboardEvent) => {
+      if (POS_MODAL_BLOCKED_KEYS.has(event.key)) {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+      }
+    };
+    window.addEventListener("keydown", blockPosShortcuts, true);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("keydown", blockPosShortcuts, true);
+      window.dispatchEvent(new CustomEvent("pos:price-check-open", { detail: { open: false } }));
+    };
   }, [open]);
 
   useEffect(() => {
@@ -58,7 +75,18 @@ export function PosQuickPriceCheckDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-      <DialogContent className="sm:max-w-2xl p-4" dir="rtl">
+      <DialogContent
+        className="sm:max-w-2xl p-4"
+        dir="rtl"
+        data-pos-price-check-open="true"
+        onKeyDownCapture={(event) => {
+          if (POS_MODAL_BLOCKED_KEYS.has(event.key)) {
+            event.preventDefault();
+            event.stopPropagation();
+            event.nativeEvent.stopImmediatePropagation();
+          }
+        }}
+      >
         <DialogHeader className="text-right">
           <DialogTitle className="flex items-center gap-2 text-base font-black">
             <ScanBarcode className="size-5 text-primary" aria-hidden />

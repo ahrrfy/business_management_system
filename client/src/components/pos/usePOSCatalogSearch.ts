@@ -47,6 +47,17 @@ export function usePOSCatalogSearch({
 
   const [offlineResults, setOfflineResults] = useState<PosRow[]>([]);
   const [offlineSearching, setOfflineSearching] = useState(false);
+  const [priceCheckOpen, setPriceCheckOpen] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onPriceCheck = (event: Event) => {
+      const open = Boolean((event as CustomEvent<{ open?: boolean }>).detail?.open);
+      setPriceCheckOpen(open);
+    };
+    window.addEventListener("pos:price-check-open", onPriceCheck);
+    return () => window.removeEventListener("pos:price-check-open", onPriceCheck);
+  }, []);
 
   useEffect(() => {
     if (!offline || debouncedSearch.trim().length < 2) {
@@ -126,7 +137,7 @@ export function usePOSCatalogSearch({
     [lookupBarcode],
   );
 
-  useBarcodeScanner(handleHidScan, { enabled: scannerEnabled });
+  useBarcodeScanner(handleHidScan, { enabled: scannerEnabled && !priceCheckOpen });
 
   return {
     debouncedSearch,

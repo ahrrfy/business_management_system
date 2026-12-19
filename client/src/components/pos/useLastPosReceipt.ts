@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type SetStateAction } from "react";
 import type { Receipt } from "./posShared";
 
 export interface LastInvoiceBadge {
@@ -10,6 +10,12 @@ interface PersistedPosReceiptState {
   lastInv: LastInvoiceBadge | null;
   lastReceipt: Receipt | null;
   savedAt: number;
+}
+
+interface ScopedPosReceiptState {
+  key: string;
+  lastInv: LastInvoiceBadge | null;
+  lastReceipt: Receipt | null;
 }
 
 const MAX_AGE_MS = 18 * 60 * 60 * 1000; // 18 hours (shift lifespan)
@@ -47,41 +53,75 @@ export function useLastPosReceipt({
   receipt: Receipt | null;
   onReprint: (rec: Receipt) => void;
 }) {
-  const [lastInv, setLastInv] = useState<LastInvoiceBadge | null>(() => readPersisted(storageKey)?.lastInv ?? null);
-  const [lastReceipt, setLastReceipt] = useState<Receipt | null>(() => readPersisted(storageKey)?.lastReceipt ?? null);
+  const [state, setState] = useState<ScopedPosReceiptState>(() => {
+    const persisted = readPersisted(storageKey);
+    return {
+      key: storageKey,
+      lastInv: persisted?.lastInv ?? null,
+      lastReceipt: persisted?.lastReceipt ?? null,
+    };
+  });
 
   useEffect(() => {
-    const persisted = readPersisted(storageKey);
-    setLastInv(persisted?.lastInv ?? null);
-    setLastReceipt(persisted?.lastReceipt ?? null);
+    setState((prev) => {
+      if (prev.key === storageKey) return prev;
+      const persisted = readPersisted(storageKey);
+      return {
+        key: storageKey,
+        lastInv: persisted?.lastInv ?? null,
+        lastReceipt: persisted?.lastReceipt ?? null,
+      };
+    });
   }, [storageKey]);
+
+  const setLastInv = useCallback(
+    (next: SetStateAction<LastInvoiceBadge | null>) => {
+      setState((prev) => {
+        const currentInv = prev.key === storageKey ? prev.lastInv : null;
+        const resolved = typeof next === "function" ? next(currentInv) : next;
+        return {
+          key: storageKey,
+          lastInv: resolved,
+          lastReceipt: prev.key === storageKey ? prev.lastReceipt : null,
+        };
+      });
+    },
+    [storageKey],
+  );
 
   useEffect(() => {
     if (receipt) {
-      setLastReceipt(receipt);
+      setState((prev) => ({
+        key: storageKey,
+        lastInv: prev.key === storageKey ? prev.lastInv : null,
+        lastReceipt: receipt,
+      }));
     }
-  }, [receipt]);
+  }, [receipt, storageKey]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    if (!lastInv && !lastReceipt) return;
+    if (state.key !== storageKey) return;
+    if (!state.lastInv && !state.lastReceipt) return;
     try {
       const payload: PersistedPosReceiptState = {
-        lastInv,
-        lastReceipt,
+        lastInv: state.lastInv,
+        lastReceipt: state.lastReceipt,
         savedAt: Date.now(),
       };
       window.sessionStorage.setItem(storageKey, JSON.stringify(payload));
     } catch {
       /* ignore quota/security errors */
     }
-  }, [storageKey, lastInv, lastReceipt]);
+  }, [storageKey, state]);
 
-  const effectiveReceipt = receipt ?? lastReceipt;
+  const lastInv = state.key === storageKey ? state.lastInv : null;
+  const scopedLastReceipt = state.key === storageKey ? state.lastReceipt : null;
+  const effectiveReceipt = receipt ?? scopedLastReceipt;
   const reprintLast = useCallback(() => {
-    const target = receipt ?? lastReceipt;
+    const target = receipt ?? scopedLastReceipt;
     if (target) onReprint(target);
-  }, [receipt, lastReceipt, onReprint]);
+  }, [receipt, scopedLastReceipt, onReprint]);
 
   return {
     lastInv,
