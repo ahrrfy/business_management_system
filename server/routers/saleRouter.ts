@@ -195,7 +195,7 @@ const unifiedConsignmentStatus = sql<
  * بالضبط نوعُ الاختلاف الذي لا يراه أحدٌ حتى ينحرف.
  * (كائنُ `SQL` غيرُ قابلٍ للتغيير فيصحّ تشاركُه بين الاستعلامات — نظير `unifiedConsignmentStatus`.)
  */
-const INVOICE_OPEN_BALANCE = openBalanceExpr(
+const INVOICE_GOODS_OPEN_BALANCE = openBalanceExpr(
   {
     total: invoices.total,
     paidAmount: invoices.paidAmount,
@@ -203,6 +203,7 @@ const INVOICE_OPEN_BALANCE = openBalanceExpr(
   },
   "COLLECTIBLE",
 );
+const INVOICE_OPEN_BALANCE = sql`(${INVOICE_GOODS_OPEN_BALANCE} + COALESCE((SELECT SUM(GREATEST(0, fc.amount - fc.paidAmount)) FROM fulfillmentCharges fc WHERE fc.invoiceId = ${invoices.id} AND fc.status IN ('APPROVED', 'COMPLETED')), 0))`;
 
 // تحصين verifyManagerApproval ضدّ تخمين كلمة المرور:
 // (١) حدّ معدّل بالبريد المُحاوَل: ≤ ٥ محاولات / ٦٠ ثانية.
@@ -3777,6 +3778,7 @@ export const saleRouter = router({
         deliveryPartyLabel: inv.courierName,
         replacementInvoiceId: inv.correctedByInvoiceId,
         dueDate: inv.dueDate,
+        hasUnpaidExtraCharges: extraChargesRemainingD.gt(0),
       });
       const nextActionReason =
         nextAction == null

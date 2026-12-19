@@ -59,7 +59,7 @@ import {
 import { getDb } from "../db";
 import { escLike } from "../lib/sqlLike";
 import { normalizeSearchText } from "../../shared/searchNormalize";
-import { money, toDbMoney } from "./money";
+import { money, round2, toDbMoney } from "./money";
 import { withTx, type Actor } from "./tx";
 import { extractInsertId } from "../lib/insertId";
 import { isElevated } from "../lib/redact";
@@ -378,6 +378,7 @@ export type ReceptionCustomerResolution = {
    * تعرضه الشاشة كي لا تَعِد بما يرفضه `assertCreditLimit`.
    */
   creditLimit: string | null;
+  creditHeadroom?: string | null;
   /**
    * أهليّة **البيع الآجل** فعلياً: هويةٌ مكتملة (موبايل عراقي صارم وعميل فعّال) **و**
    * حدُّ ائتمانٍ يسمح (ليس صفراً). كانت تُعلَن `true` ثابتةً لكل عميلٍ مرتبط — فتَعِد
@@ -429,6 +430,7 @@ export async function resolveReceptionCustomerByPhone(
           phone: customers.phone,
           defaultPriceTier: customers.defaultPriceTier,
           isActive: customers.isActive,
+          currentBalance: customers.currentBalance,
           // ١٩/٨ (بلاغ حيّ): الشاشة كانت تَعِد بـ«البيع بدون عربون متاح» لكل عميلٍ مرتبط
           // نصّاً ثابتاً، ثم يرفض الخادم لأنّ حدّه صفر (وهو **افتراضي كل عميلٍ جديد** بقرار
           // المالك). لتقول الشاشة الحقيقة لزمها الحدّ نفسه — لا استنتاجٌ من كون العميل مرتبطاً.
@@ -457,6 +459,18 @@ export async function resolveReceptionCustomerByPhone(
           "هذا الرقم مرتبط بعميل معطّل — اطلب من المدير إعادة تفعيله قبل البيع",
       });
     }
+    let creditHeadroom: string | null = null;
+    if (existing.creditLimit != null && money(existing.creditLimit).gt(0)) {
+      const db = getDb();
+      const codMap = db ? await getCustomerInTransitCodExposure(db, [Number(existing.id)]) : new Map();
+      const freshCod = money(codMap.get(Number(existing.id))?.freshInTransitCod ?? "0");
+      const effectiveDebt = round2(
+        money(existing.currentBalance ?? "0").minus(freshCod),
+      );
+      const positiveDebt = effectiveDebt.gt(0) ? effectiveDebt : money(0);
+      const headroom = round2(money(existing.creditLimit).minus(positiveDebt));
+      creditHeadroom = (headroom.gt(0) ? headroom : money(0)).toFixed(2);
+    }
     return {
       status: "RESOLVED",
       customerId: Number(existing.id),
@@ -466,6 +480,7 @@ export async function resolveReceptionCustomerByPhone(
       created: false,
       // `null` = بلا حدّ (سماحٌ كامل) · `"0"` = نقديٌّ فقط · موجب = سقفٌ يُفحَص عند البيع.
       creditLimit: existing.creditLimit,
+      creditHeadroom,
       // أهليّةُ الآجل الحقيقية = مرتبطٌ **و** حدُّه ليس صفراً (مرآةُ `assertCreditLimit`).
       deferredEligible:
         existing.creditLimit == null || Number(existing.creditLimit) !== 0,
@@ -482,6 +497,7 @@ export async function resolveReceptionCustomerByPhone(
       defaultPriceTier: "RETAIL",
       created: false,
       creditLimit: null,
+      creditHeadroom: null,
       deferredEligible: false,
     };
   }
@@ -538,6 +554,10 @@ export async function resolveReceptionCustomerByPhone(
       defaultPriceTier: row.defaultPriceTier as PriceTier,
       created: !created.idempotentReplay,
       creditLimit: row.creditLimit ?? null,
+      creditHeadroom:
+        row.creditLimit != null && money(row.creditLimit).gt(0)
+          ? round2(money(row.creditLimit)).toFixed(2)
+          : null,
       // ⚠️ جذر التناقض الذي رآه المالك: العميل يُنشأ هنا بـ`creditLimit: "0"` (نقديّ فقط —
       // قرار المالك الافتراضيّ) ثمّ يُعلَن `deferredEligible: true` ثابتاً ⇒ الشاشة تَعِد
       // بالآجل والخادم يرفضه. الأهليّة تُشتقّ الآن من الحدّ نفسه فيتطابق الوعد والتنفيذ.
@@ -557,6 +577,16 @@ export async function resolveReceptionCustomerByPhone(
           defaultPriceTier: won.defaultPriceTier as PriceTier,
           created: false,
           creditLimit: won.creditLimit,
+          creditHeadroom:
+            won.creditLimit != null && money(won.creditLimit).gt(0)
+              ? round2(
+                  money(won.creditLimit).minus(
+                    money(won.currentBalance ?? "0").gt(0)
+                      ? money(won.currentBalance ?? "0")
+                      : money(0),
+                  ),
+                ).toFixed(2)
+              : null,
           deferredEligible:
             won.creditLimit == null || Number(won.creditLimit) !== 0,
         };

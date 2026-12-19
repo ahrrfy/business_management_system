@@ -48,6 +48,7 @@ export interface CustomerByPhoneApi extends CustomerByPhoneState {
   setCustomer: (customer: PhoneCustomer) => void;
   setCustomerName: (name: string) => void;
   creditLimit: string;
+  creditHeadroom?: string | null;
   setCreditLimit: (raw: string) => void;
   /** بحثٌ (بلا اسم) أو إنشاءٌ (بالاسم). `announce` يُظهر توست الربط/الخطأ. */
   resolve: (name?: string, announce?: boolean) => Promise<PhoneResolveResult | null>;
@@ -58,6 +59,8 @@ export interface CustomerByPhoneApi extends CustomerByPhoneState {
     phone?: string | null;
     tier?: PhoneCustomerTier | null;
     creditLimit?: string | null;
+    creditHeadroom?: string | null;
+    currentBalance?: string | number | null;
     deferredEligible?: boolean;
   }) => void;
   /** إعادة تعيين إلى العميل النقدي الافتراضي (تفريغ الهاتف وهوية العميل). */
@@ -67,6 +70,7 @@ export interface CustomerByPhoneApi extends CustomerByPhoneState {
 export function useCustomerByPhone(opts: UseCustomerByPhoneOptions = {}): CustomerByPhoneApi {
   const [state, setState] = useState<CustomerByPhoneState>(() => initialCustomerByPhoneState(opts.initialPhone ?? ""));
   const [creditLimit, setCreditLimitRaw] = useState("");
+  const [creditHeadroom, setCreditHeadroom] = useState<string | null>(null);
   const mutation = trpc.customers.receptionResolveByPhone.useMutation();
   const mutateRef = useRef(mutation.mutateAsync);
   mutateRef.current = mutation.mutateAsync;
@@ -92,6 +96,9 @@ export function useCustomerByPhone(opts: UseCustomerByPhoneOptions = {}): Custom
         ...(limit ? { creditLimit: limit } : {}),
       })) as PhoneResolveResult;
       if (mySequence !== sequence.current) return null;
+      setCreditHeadroom(
+        (result as PhoneResolveResult & { creditHeadroom?: string | null }).creditHeadroom ?? null,
+      );
       setState((prev) => onResolveResult(prev, result, name));
       if (announce && result.status === "RESOLVED") {
         notify.ok(result.created ? LINK_ANNOUNCE_AR.created : LINK_ANNOUNCE_AR.linked);
@@ -110,6 +117,7 @@ export function useCustomerByPhone(opts: UseCustomerByPhoneOptions = {}): Custom
   // عميلٌ موجود يُربط فوراً، ورقمٌ جديد يفتح الاسم فقط.
   useEffect(() => {
     sequence.current += 1;
+    setCreditHeadroom(null);
     onPhoneChangeRef.current?.();
     if (phaseForPhone(state.phone) !== "READY") return;
     // إذا كان العميل مربوطاً أصلاً بنفس الهاتف، لا داعي لإعادة نداء الخادم
@@ -137,17 +145,33 @@ export function useCustomerByPhone(opts: UseCustomerByPhoneOptions = {}): Custom
     phone?: string | null;
     tier?: PhoneCustomerTier | null;
     creditLimit?: string | null;
+    creditHeadroom?: string | null;
+    currentBalance?: string | number | null;
     deferredEligible?: boolean;
   }) => {
     sequence.current += 1;
     const limit = customerData.creditLimit ? sanitizeCreditLimitInput(String(customerData.creditLimit)) : "";
     setCreditLimitRaw(limit);
+    let nextHeadroom: string | null = customerData.creditHeadroom ?? null;
+    if (
+      customerData.creditHeadroom === undefined &&
+      limit !== "" &&
+      Number.isFinite(Number(limit)) &&
+      Number(limit) > 0 &&
+      customerData.currentBalance != null &&
+      Number.isFinite(Number(customerData.currentBalance))
+    ) {
+      const positiveDebt = Math.max(0, Number(customerData.currentBalance));
+      nextHeadroom = Math.max(0, Number(limit) - positiveDebt).toFixed(2);
+    }
+    setCreditHeadroom(nextHeadroom);
     setState((prev) => onCustomerLinked(prev, customerData));
   }, []);
 
   const resetCustomer = useCallback(() => {
     sequence.current += 1;
     setCreditLimitRaw("");
+    setCreditHeadroom(null);
     setState(onCustomerReset());
   }, []);
 
@@ -159,6 +183,7 @@ export function useCustomerByPhone(opts: UseCustomerByPhoneOptions = {}): Custom
     setCustomer,
     setCustomerName,
     creditLimit,
+    creditHeadroom,
     setCreditLimit,
     resolve,
     linkCustomer,

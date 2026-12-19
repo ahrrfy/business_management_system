@@ -131,8 +131,10 @@ export type SalesReturnCartInput = {
   }>;
   extraChargeLines?: ExtraChargeReturnSelection[];
   settlement: {
-    method: "CASH" | "CARD" | "STORE_CREDIT" | "CREDIT_OFFSET";
+    method: "CASH" | "CARD" | "SPLIT" | "STORE_CREDIT" | "CREDIT_OFFSET";
     totalAmount: string;
+    cashAmount?: string;
+    cardAmount?: string;
     shiftId?: number | null;
     cashBucket?: "DRAWER" | "TREASURY" | null;
     reference?: string | null;
@@ -174,7 +176,7 @@ export type SalesReturnCartAuditParams = {
   originalInvoiceNumber: string | null | undefined;
   disposition: "RESTOCK" | "DAMAGED";
   totalAmount: string;
-  method: "CASH" | "CARD" | "STORE_CREDIT" | "CREDIT_OFFSET";
+  method: "CASH" | "CARD" | "SPLIT" | "STORE_CREDIT" | "CREDIT_OFFSET";
   shiftId: number | null | undefined;
   receiptId: number | null;
   payoutAmount: string;
@@ -316,8 +318,10 @@ async function replaySalesReturnCartResult(
       barcode?: string | null;
     }>;
     settlement: {
-      method: "CASH" | "CARD" | "STORE_CREDIT" | "CREDIT_OFFSET";
+      method: "CASH" | "CARD" | "SPLIT" | "STORE_CREDIT" | "CREDIT_OFFSET";
       totalAmount: string;
+      cashAmount?: string;
+      cardAmount?: string;
       reference?: string | null;
     };
   },
@@ -744,6 +748,19 @@ export async function executeSalesReturnCartOperation(
               why: "إيداع رصيد المتجر يتطلّب ربطَ المرتجع بالفاتورة الأصليّة — لا يُنشأ رصيدٌ دائنٌ لعميلٍ بلا بيعٍ موثَّق",
               doThis:
                 "أدخل رقم الفاتورة الأصليّة، أو اختر استرداداً نقدياً/بالبطاقة للمرتجع العابر",
+            }),
+          });
+        }
+        if (
+          !input.invoiceNumber?.trim() &&
+          input.settlement.method === "SPLIT"
+        ) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: "تعذّر تنفيذ الاسترداد المقسوم بلا فاتورة أصلية",
+              why: "الاسترداد المقسوم بين النقد والبطاقة يتطلب ربط المرتجع بالفاتورة الأصلية للتحقق من سقف البطاقة المقبوض",
+              doThis: "أدخل رقم الفاتورة الأصلية أولاً ثم نفّذ الاسترداد المقسوم",
             }),
           });
         }
@@ -1583,10 +1600,63 @@ export async function executeSalesReturnCartOperation(
             });
           }
 
+          const splitCashLegDec =
+            input.settlement.method === "SPLIT"
+              ? round2(money(input.settlement.cashAmount ?? "0"))
+              : money(0);
+          const splitCardLegDec =
+            input.settlement.method === "SPLIT"
+              ? round2(money(input.settlement.cardAmount ?? "0"))
+              : money(0);
+          if (input.settlement.method === "SPLIT") {
+            if (
+              splitCashLegDec.lte(0) ||
+              splitCardLegDec.lte(0) ||
+              !round2(splitCashLegDec.plus(splitCardLegDec)).eq(actualRefundPayoutDec)
+            ) {
+              throw new TRPCError({
+                code: "BAD_REQUEST",
+                message: appErrorMessage({
+                  what: "توزيع مبالغ الاسترداد المقسوم غير متطابق",
+                  why: `مجموع النقد (${splitCashLegDec.toFixed(2)}) والبطاقة (${splitCardLegDec.toFixed(2)}) يجب أن يساوي صافي المسترد (${actualRefundPayoutDec.toFixed(2)} د.ع) مع كون كل جزء موجباً`,
+                  doThis: "اضبط مبلغي النقد والبطاقة ليتطابق مجموعهما مع صافي المبلغ المستحق للزبون",
+                }),
+              });
+            }
+            const cardCap = lockedRefundCaps.netByMethod.get("CARD") ?? money(0);
+            if (splitCardLegDec.gt(cardCap)) {
+              throw new TRPCError({
+                code: "BAD_REQUEST",
+                message: appErrorMessage({
+                  what: "حصة البطاقة تتجاوز صافي المقبوض بالبطاقة",
+                  why: `حصة البطاقة المطلوبة (${splitCardLegDec.toFixed(2)} د.ع) أكبر من المقبوض بالبطاقة على هذه الفاتورة (${cardCap.toFixed(2)} د.ع)`,
+                  doThis: "خفّض حصة البطاقة لتكون ضمن المقبوض بالبطاقة وأكمل الباقي نقداً",
+                }),
+              });
+            }
+            if (!input.settlement.reference?.trim()) {
+              throw new TRPCError({
+                code: "BAD_REQUEST",
+                message: appErrorMessage({
+                  what: "مرجع عملية البطاقة مطلوب للاسترداد المقسوم",
+                  why: "لا يمكن قيد استرداد البطاقة دون رقم العملية المطبوع من جهاز الدفع",
+                  doThis: "أدخل رقم مرجع عملية الاسترداد بالبطاقة ثم أعد المحاولة",
+                }),
+              });
+            }
+          }
+
           if (directLimitsApply) {
+            const usesCashLeg =
+              input.settlement.method === "CASH" ||
+              input.settlement.method === "SPLIT";
+            const cashLegToVerify =
+              input.settlement.method === "SPLIT"
+                ? splitCashLegDec
+                : actualRefundPayoutDec;
             let drawerHasFunds = true;
             let effectiveShiftId: number | null = null;
-            if (input.settlement.method === "CASH") {
+            if (usesCashLeg) {
               if (input.settlement.shiftId != null) {
                 const [selectedShift] = await tx
                   .select({
@@ -1623,9 +1693,9 @@ export async function executeSalesReturnCartOperation(
               }
             }
             if (
-              input.settlement.method === "CASH" &&
+              usesCashLeg &&
               effectiveShiftId != null &&
-              actualRefundPayoutDec.gt(0)
+              cashLegToVerify.gt(0)
             ) {
               const lockedDrawer = await lockCashSourceForUpdate(tx, {
                 branchId: Number(matchedInvoice.branchId),
@@ -1638,7 +1708,7 @@ export async function executeSalesReturnCartOperation(
                   Number(effectiveShiftId),
                   lockedDrawer.openingBalance ?? "0",
                 )
-              ).gte(actualRefundPayoutDec);
+              ).gte(cashLegToVerify);
             }
             const originalPaymentMethods = Array.from(
               new Set([
@@ -1661,23 +1731,31 @@ export async function executeSalesReturnCartOperation(
                   ]
                 : []),
             ]);
+            const splitWithinOriginalRails =
+              input.settlement.method === "SPLIT" &&
+              splitCashLegDec.lte(
+                lockedRefundCaps.netByMethod.get("CASH") ?? money(0),
+              ) &&
+              splitCardLegDec.lte(
+                lockedRefundCaps.netByMethod.get("CARD") ?? money(0),
+              );
             const decision = evaluateRefundOperationalDecision({
               operationAllowed: currentCartReturnAllowed,
               sameBranch: Number(matchedInvoice.branchId) === actorBranchId,
               ownsTransaction:
                 Number(matchedInvoice.createdBy) === Number(actor.id),
               cashSourceReady:
-                input.settlement.method !== "CASH" ||
+                !usesCashLeg ||
                 (input.settlement.cashBucket !== "TREASURY" &&
                   effectiveShiftId != null),
               sameOpenShift:
-                input.settlement.method !== "CASH" ||
+                !usesCashLeg ||
                 (effectiveShiftId != null &&
                   (
                     lockedRefundCaps.cashNetByShift.get(
                       Number(effectiveShiftId),
                     ) ?? money(0)
-                  ).gte(actualRefundPayoutDec)),
+                  ).gte(cashLegToVerify)),
               sameBusinessDay:
                 matchedInvoice.invoiceDate.toISOString().slice(0, 10) ===
                 todayUtcDate(),
@@ -1686,7 +1764,8 @@ export async function executeSalesReturnCartOperation(
               hasSourceDocument: true,
               refundAmountIqd:
                 input.settlement.method === "CASH" ||
-                input.settlement.method === "CARD"
+                input.settlement.method === "CARD" ||
+                input.settlement.method === "SPLIT"
                   ? actualRefundPayoutDec.toFixed(2)
                   : input.settlement.method === "CREDIT_OFFSET"
                     ? "0.00"
@@ -1694,9 +1773,18 @@ export async function executeSalesReturnCartOperation(
               sourcePaidAmountIqd: matchedSourcePaid.toFixed(2),
               maxRefundAmountIqd:
                 currentOperationalAuthority.caps.maxRefundAmountIqd,
-              refundMethod: input.settlement.method,
-              originalPaymentMethods,
-              originalPaymentAmounts,
+              refundMethod:
+                input.settlement.method === "SPLIT" && splitWithinOriginalRails
+                  ? "CASH"
+                  : input.settlement.method,
+              originalPaymentMethods:
+                input.settlement.method === "SPLIT" && splitWithinOriginalRails
+                  ? ["CASH"]
+                  : originalPaymentMethods,
+              originalPaymentAmounts:
+                input.settlement.method === "SPLIT" && splitWithinOriginalRails
+                  ? { CASH: actualRefundPayoutDec.toFixed(2) }
+                  : originalPaymentAmounts,
               drawerHasFunds,
               approvalOperation: "salesControl.requestReturn",
             });
@@ -2013,6 +2101,7 @@ export async function executeSalesReturnCartOperation(
             }))
             .filter((line) => line.baseQuantity > 0);
           useInvoiceReturnCore =
+            input.settlement.method === "SPLIT" ||
             ((hasExtraChargeLines ||
               input.settlement.cashBucket === "TREASURY") &&
               input.settlement.method !== "STORE_CREDIT") ||
@@ -2031,22 +2120,56 @@ export async function executeSalesReturnCartOperation(
 
         if (useInvoiceReturnCore && matchedInvoice) {
           const coreReason = `${returnReason.slice(0, 430)} [${returnNumber}]`;
+          const isSplit = input.settlement.method === "SPLIT";
           const cashOrCard =
             input.settlement.method === "CASH" ||
             input.settlement.method === "CARD";
+          const splitRefundLegs =
+            isSplit && matchedActualPayout.gt(0)
+              ? [
+                  {
+                    method: "CASH" as const,
+                    amount: round2(money(input.settlement.cashAmount ?? "0")).toFixed(2),
+                    shiftId:
+                      input.settlement.cashBucket === "TREASURY"
+                        ? null
+                        : (input.settlement.shiftId ?? null),
+                    cashBucket: input.settlement.cashBucket ?? null,
+                    reference: null,
+                  },
+                  {
+                    method: "CARD" as const,
+                    amount: round2(money(input.settlement.cardAmount ?? "0")).toFixed(2),
+                    shiftId: null,
+                    cashBucket: null,
+                    reference: input.settlement.reference ?? null,
+                  },
+                ]
+              : undefined;
           const refund =
-            cashOrCard && matchedActualPayout.gt(0)
+            isSplit && matchedActualPayout.gt(0)
               ? {
-                  amount: matchedActualPayout.toFixed(2),
-                  method: input.settlement.method as "CASH" | "CARD",
+                  amount: round2(money(input.settlement.cashAmount ?? "0")).toFixed(2),
+                  method: "CASH" as const,
                   shiftId:
                     input.settlement.cashBucket === "TREASURY"
                       ? null
                       : (input.settlement.shiftId ?? null),
                   cashBucket: input.settlement.cashBucket ?? null,
-                  reference: input.settlement.reference ?? null,
+                  reference: null,
                 }
-              : undefined;
+              : cashOrCard && matchedActualPayout.gt(0)
+                ? {
+                    amount: matchedActualPayout.toFixed(2),
+                    method: input.settlement.method as "CASH" | "CARD",
+                    shiftId:
+                      input.settlement.cashBucket === "TREASURY"
+                        ? null
+                        : (input.settlement.shiftId ?? null),
+                    cashBucket: input.settlement.cashBucket ?? null,
+                    reference: input.settlement.reference ?? null,
+                  }
+                : undefined;
           const coreResult = await returnSaleInTx(
             tx,
             {
@@ -2085,6 +2208,7 @@ export async function executeSalesReturnCartOperation(
             {
               requireUnpaidSource:
                 directLimitsApply && matchedSourcePaid.isZero(),
+              ...(splitRefundLegs ? { splitRefundLegs } : {}),
             },
           );
           let [entry] = await tx

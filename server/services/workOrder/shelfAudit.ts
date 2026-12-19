@@ -4,14 +4,19 @@ import { appErrorMessage } from "@shared/errors";
 import { deliveryConsignments, invoices, workOrders } from "../../../drizzle/schema";
 import { pauseIfRetryableDbError } from "../../lib/retryDup";
 import { logAuditTx, type AuditMetadata } from "../auditService";
-import { money } from "../money";
+import { isDeadInvoiceStatus } from "@shared/invoiceStatus";
+import { loadInvoiceExtraCharges } from "../invoiceExtraChargesRead";
+import { money, round2 } from "../money";
 import { withTx, type MaybeScopedActor } from "../tx";
 import {
   deliverWorkOrderInTx,
   publishWorkOrderDeliveredRealtime,
   type DeliverWorkOrderTxResult,
 } from "./deliver";
-import { resolveWorkOrderHandoverFinancials } from "./kanbanQueries";
+import {
+  loadWorkOrderLinkedChargesBeforeInvoice,
+  resolveWorkOrderHandoverFinancials,
+} from "./kanbanQueries";
 
 export interface ShelfAuditDeliverInput {
   workOrderIds: number[];
@@ -194,6 +199,12 @@ export async function shelfAuditDeliverWorkOrders(
           }
         }
 
+        const preInvoiceChargesMap = await loadWorkOrderLinkedChargesBeforeInvoice(
+          rows
+            .filter((r) => r.invoiceId == null || isDeadInvoiceStatus(r.invoiceStatus))
+            .map((r) => Number(r.id)),
+        );
+
         for (const id of uniqueIds) {
           const wo = byId.get(id)!;
           if (allowedBranchId != null && Number(wo.branchId) !== allowedBranchId) {
@@ -226,6 +237,33 @@ export async function shelfAuditDeliverWorkOrders(
               }),
             });
           }
+          const liveInvExtra =
+            wo.invoiceId != null && wo.invoiceStatus != null && !isDeadInvoiceStatus(wo.invoiceStatus)
+              ? await loadInvoiceExtraCharges(tx as never, {
+                  id: Number(wo.invoiceId),
+                  branchId: Number(wo.branchId),
+                  sourceId: `WO-${wo.id}`,
+                  correctionOfInvoiceId: null,
+                })
+              : null;
+          const preEntry = liveInvExtra == null ? (preInvoiceChargesMap.get(id) ?? null) : null;
+          const extraTotalD = liveInvExtra
+            ? round2(money(liveInvExtra.total).minus(money(liveInvExtra.refundedTotal ?? "0")))
+            : preEntry
+              ? money(preEntry.extraTotal)
+              : money(0);
+          const extraPaidD = liveInvExtra
+            ? round2(
+                money(
+                  liveInvExtra.paidAmount ??
+                    liveInvExtra.payments?.reduce((s, p) => s.plus(money(p.amount)), money(0)) ??
+                    extraTotalD,
+                ),
+              )
+            : preEntry
+              ? money(preEntry.extraPaid)
+              : money(0);
+          const hasExtra = extraTotalD.gt(0) || extraPaidD.gt(0);
           const financials = resolveWorkOrderHandoverFinancials(
             {
               salePrice: String(wo.salePrice),
@@ -238,6 +276,12 @@ export async function shelfAuditDeliverWorkOrders(
                   total: wo.invoiceTotal,
                   returnedTotal: wo.invoiceReturnedTotal,
                   paidAmount: wo.invoicePaidAmount,
+                }
+              : null,
+            hasExtra
+              ? {
+                  extraTotal: (extraTotalD.gt(0) ? extraTotalD : money(0)).toFixed(2),
+                  extraPaid: (extraPaidD.gt(0) ? extraPaidD : money(0)).toFixed(2),
                 }
               : null,
           );

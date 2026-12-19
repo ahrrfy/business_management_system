@@ -402,7 +402,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
   const splitPayInput = splitTender.active ? splitTender.tendered : payInput;
   const { expectedNow, sumDirectNetD, sumCustomD, hasCustom, heldD, hasDigitalCards, rawInvoiceDiscountPctD, paidD, expectedNowD, mixedRoundEligible, effectiveGrandD, mixedDeltaD, cashRoundActive, regularSumRawD, printSumRawD, invoiceDiscountAmountD, saleInvoiceDiscountD, printInvoiceDiscountD, woInvoiceDiscountD, mixedCarrier, orderFeeHeldD, grandTotalD, heldDelivery, sumDirectD, cartCount, grandTotal, deferredAvailable, deferredDisabledReason, needPaymentRef, cashRoundingDelta, sumDirect, sumCustom, cashDueNow, deliveryDisclosure, paid, invoiceDiscountAmount, invoiceDiscountAllowed, CASHIER_INVOICE_DISCOUNT_MAX_PCT, effectiveHeaderCapPct, regularSumRaw, discountableSumRaw, change, remaining, isChange, isOwing, underpaidExtra, combinedExpectedNow, upfrontExtraD } = useReceptionAmounts({ cart, orderDelivery, activeDraft, offline, invoiceDiscountPct, draftHeld, method, payInput: splitPayInput, splitPayment: splitTender.active ? { hasCash: splitTender.hasCash, hasNonCash: splitTender.hasNonCash } : undefined, customer, phoneResolution, deferred, setDeferred, extraCharges: checkoutCharges });
   useEffect(() => { setDigitalCaptureConfirmed(false); }, [cart, method, paymentReference, payInput, branchId, customer.customerId, shift?.id]);
-  const paymentPreview = receptionPaymentAmounts({ paid: paidD.toFixed(2), expectedNow: expectedNowD.toFixed(2), hasExplicitAmount: Boolean(splitPayInput), directNet: sumDirectNetD.toFixed(2), deferred, quickFullPay: false, isReservation: false, method: splitTender.active ? "CASH" : method });
+  const paymentPreview = receptionPaymentAmounts({ paid: paidD.toFixed(2), expectedNow: expectedNowD.toFixed(2), hasExplicitAmount: Boolean(splitPayInput), directNet: sumDirectNetD.toFixed(2), deferred, quickFullPay: false, isReservation: false, hasDelivery: hasAssignedDeliveryParty, method: splitTender.active ? "CASH" : method });
   const previewUpfrontExtraD = splitTender.active
     ? upfrontExtraD
     : payInput.trim() !== ""
@@ -600,7 +600,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
   async function ensureCustomerId(): Promise<number | null> {
     if (customer.customerId) return customer.customerId;
     if (!isValidIqMobile(receptionPhone)) throw new Error("أكمل رقم الهاتف العراقي المكوّن من ١١ رقماً");
-    const name = customer.name.trim();
+    const name = customer.name.trim() || dispatchOrderDelivery?.recipientName?.trim() || "";
     if (name.length < 2) throw new Error("اكتب اسم العميل بحرفين على الأقل");
     const resolved = await resolveReceptionCustomer(name, false);
     const id = Number(resolved?.customerId);
@@ -814,7 +814,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
       try {
         customerId = await ensureCustomerId();
       } catch (e: unknown) {
-        if (hasCustomLines || deferred || isReserve) {
+        if (hasCustomLines || deferred || isReserve || Boolean(dispatchOrderDelivery)) {
           releaseReservedPrintWindow();
           try { receptionLabelWin?.close(); } catch { /* noop */ }
           setSubmitting(false);

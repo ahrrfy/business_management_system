@@ -675,7 +675,13 @@ export async function createPrintSaleInTx(
       if (product.isBundle || (product.productType !== PRINT_SERVICE_TYPE && product.showInPrintPos !== true)) {
         throwNonPrintService();
       }
-      if (!product.isService && product.stockUsage != null && product.stockUsage !== "SALE_ONLY" && product.stockUsage !== "SALE_AND_MATERIAL") {
+      if (
+        !(input.offlineCapture && input.offlineRecoveryAuthorized) &&
+        !product.isService &&
+        product.stockUsage != null &&
+        product.stockUsage !== "SALE_ONLY" &&
+        product.stockUsage !== "SALE_AND_MATERIAL"
+      ) {
         throw new TRPCError({
           code: "PRECONDITION_FAILED",
           message: appErrorMessage({
@@ -738,6 +744,9 @@ export async function createPrintSaleInTx(
       tx,
       allResolvedMaterialVarIds,
       "مكوّن وصفة خدمة الطباعة",
+      input.offlineCapture && input.offlineRecoveryAuthorized
+        ? { allowInactiveVariantIds: allResolvedMaterialVarIds }
+        : undefined,
     );
     const lockedLineRows = await tx
       .select({
@@ -843,7 +852,16 @@ export async function createPrintSaleInTx(
 
     for (let idx = 0; idx < input.lines.length; idx++) {
       const l = input.lines[idx]!;
-      const { baseQuantity } = await convertToBaseQuantity(tx, l.productUnitId, l.quantity, l.variantId);
+      const { baseQuantity } = await convertToBaseQuantity(
+        tx,
+        l.productUnitId,
+        l.quantity,
+        l.variantId,
+        {
+          allowInactive: Boolean(input.offlineCapture && input.offlineRecoveryAuthorized),
+          inactiveErrorCode: input.offlineCapture ? "PRECONDITION_FAILED" : "BAD_REQUEST",
+        },
+      );
       const contractPriceStr = contractPrices.get(l.productUnitId);
       const contractRef = contractPriceStr != null ? money(contractPriceStr) : null;
       const listRef = contractRef ?? (await tryGetUnitPrice(tx, l.productUnitId, tier));

@@ -1230,16 +1230,27 @@ async function createSaleInTxInner(
       serviceMaterialIds.add(rl.variantId);
     }
   }
+  const offlineRecoveryBypass = Boolean(
+    input.offlineCapture && input.offlineRecoveryAuthorized,
+  );
   await assertStockedOwnedMaterials(
     tx,
     Array.from(serviceMaterialIds),
     "مكوّن وصفة الخدمة",
+    offlineRecoveryBypass
+      ? { allowInactiveVariantIds: Array.from(serviceMaterialIds) }
+      : undefined,
   );
   await assertStockedOwnedMaterials(
     tx,
     Array.from(bundleComponentIds),
     "مكوّن البكج",
-    { usageCheck: "sellable" },
+    {
+      usageCheck: "sellable",
+      ...(offlineRecoveryBypass
+        ? { allowInactiveVariantIds: Array.from(bundleComponentIds) }
+        : {}),
+    },
   );
   const remainingGrandfathered = new Map<string, number>(
     input.grandfatheredRestrictedLineCaps
@@ -1479,10 +1490,15 @@ async function createSaleInTxInner(
       l.productUnitId,
       l.quantity,
       l.variantId,
+      {
+        allowInactive: Boolean(input.offlineCapture && input.offlineRecoveryAuthorized),
+        inactiveErrorCode: input.offlineCapture ? "PRECONDITION_FAILED" : "BAD_REQUEST",
+      },
     );
     const lineVariantMeta = variantById.get(l.variantId);
     const lineKind = kindByVariant.get(l.variantId) ?? "STOCKED";
     if (
+      !(input.offlineCapture && input.offlineRecoveryAuthorized) &&
       lineKind === "STOCKED" &&
       lineVariantMeta &&
       lineVariantMeta.stockUsage != null &&
@@ -3636,7 +3652,9 @@ async function createSaleInTxInner(
         tx,
         input.customerId,
         actor,
-        shippingRef ? { excludeInvoiceIds: [invoiceId] } : undefined,
+        shippingRef || input.paymentMode === "COD"
+          ? { excludeInvoiceIds: [invoiceId] }
+          : undefined,
       );
       if (money(settled.totalSettledAmount).gt(0)) {
         const [current] = await tx.select({ total: invoices.total, paid: invoices.paidAmount, returned: invoices.returnedTotal })

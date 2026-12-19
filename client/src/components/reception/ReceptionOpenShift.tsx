@@ -96,7 +96,7 @@ export function ReceptionOpenShift({
             })
           }
         >
-          {openShiftM.isPending ? "جارٍ البدء…" : "بدء الوردية"}
+          {openShiftM.isPending ? "جارٍ الفتح…" : "فتح وردية الآن"}
         </Button>
         <Link
           href="/"
@@ -106,5 +106,54 @@ export function ReceptionOpenShift({
         </Link>
       </div>
     </div>
+  );
+}
+
+import { trpc } from "@/lib/trpc";
+import { notify } from "@/lib/notify";
+
+export function ReceptionInlineOpenShiftButton({
+  branchId,
+  canOpen = true,
+  shiftType = "RECEPTION",
+  compact = false,
+  onOpened,
+}: {
+  branchId: number | null | undefined;
+  canOpen?: boolean;
+  shiftType?: "RECEPTION" | "RETAIL" | "PRINT_SERVICES";
+  compact?: boolean;
+  onOpened?: () => void;
+}) {
+  const utils = trpc.useUtils();
+  const openM = trpc.shifts.open.useMutation({
+    onSuccess: () => {
+      notify.ok("تم فتح الوردية بنجاح");
+      void utils.shifts.current.invalidate();
+      void utils.shifts.invalidate();
+      onOpened?.();
+    },
+    onError: (e) => notify.err(e),
+  });
+  if (!branchId || !canOpen) return null;
+  return (
+    <Button
+      type="button"
+      size={compact ? "sm" : "default"}
+      disabled={openM.isPending}
+      onClick={() =>
+        openM.mutate({
+          branchId,
+          openingBalance: "0",
+          shiftType,
+        })
+      }
+      className={cn(
+        "font-extrabold",
+        compact ? "h-7 px-2.5 text-xs" : "h-9 px-3.5 text-xs",
+      )}
+    >
+      {openM.isPending ? "جارٍ الفتح…" : "فتح وردية الآن"}
+    </Button>
   );
 }

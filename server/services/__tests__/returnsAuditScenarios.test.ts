@@ -51,7 +51,7 @@ describe("١. تدقيق الأثر المالي والمخزني والتسجي
       "يجب تحديد صنف واحد أو أجر إضافي واحد على الأقل للإرجاع",
     );
     expect(routerSrc).toContain('z.enum(["RESTOCK", "DAMAGED"])');
-    expect(routerSrc).toContain('z.enum(["CASH", "CARD", "STORE_CREDIT", "CREDIT_OFFSET"])');
+    expect(routerSrc).toContain('z.enum(["CASH", "CARD", "SPLIT", "STORE_CREDIT", "CREDIT_OFFSET"])');
     expect(routerSrc).toContain("postEntry(");
     expect(routerSrc).toContain("returnTotalDec");
   });
@@ -248,7 +248,7 @@ describe("٥. تدقيق ربط الأدراج النقدية والمطابقة
       "openDrawersQ = trpc.returns.getOpenRefundDrawers.useQuery",
     );
     expect(salesDrawersSrc).toContain("اختيار درج النقدية للصرف (الوردية)");
-    expect(salesSubmissionSrc).toMatch(/shiftId:\s*settlementMethod === "CASH" && effectiveCashOrCardRefund > 0/);
+    expect(salesSubmissionSrc).toMatch(/shiftId:\s*(?:\(settlementMethod === "CASH" \|\| settlementMethod === "SPLIT"\)\s*&&\s*cashRequiredAmount > 0|settlementMethod === "CASH" && effectiveCashOrCardRefund > 0)/);
     expect(salesPortalSrc).toContain('import { useSalesReturnPortal } from "./useSalesReturnPortal";');
     expect(salesPortalSrc).toContain("const model = useSalesReturnPortal(props)");
     expect(salesModelSrc).toContain("const state = useSalesReturnState(props)");

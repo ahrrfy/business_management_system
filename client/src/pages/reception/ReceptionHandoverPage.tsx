@@ -49,6 +49,12 @@ import {
   ReceptionCreditHandoverButton,
   ReceptionHandoverActionDialogs,
 } from "@/components/reception/ReceptionHandoverActionDialogs";
+import { ReceptionInlineOpenShiftButton } from "@/components/reception/ReceptionOpenShift";
+import {
+  ReceptionHandoverMoneyDestinationNote,
+  ReceptionHandoverScanEmptyState,
+  ReceptionHandoverSiblingsBanner,
+} from "@/components/reception/ReceptionHandoverBanners";
 import { workOrderDetailOperationAccess } from "@/lib/workOrderDetailOperationAccess";
 import { workOrderStatusLabel } from "@shared/workOrderStatus";
 import { isPartialDispatchRejection } from "@shared/partialDispatch";
@@ -127,6 +133,8 @@ function siblingToScanned(item: SiblingWorkOrder, fallbackCustomer?: { name?: st
 export default function ReceptionHandoverPage() {
   const [scanned, setScanned] = useState<ScannedOrder | null>(null);
   const [siblingOrders, setSiblingOrders] = useState<SiblingWorkOrder[]>([]);
+  const [allSiblingOrders, setAllSiblingOrders] = useState<SiblingWorkOrder[]>([]);
+  const [partialConfirmedUpfront, setPartialConfirmedUpfront] = useState(false);
   const [manualInput, setManualInput] = useState("");
   const [method, setMethod] = useState<ReceptionHandoverMethod>("CASH");
   const [reference, setReference] = useState("");
@@ -176,7 +184,7 @@ export default function ReceptionHandoverPage() {
   const confirmExternal = trpc.reception.confirmExternalPayment.useMutation();
   const effectiveBranchForSplit = shift?.branchId ?? branchId ?? null;
   const splitTender = useSplitTender({ branchId: effectiveBranchForSplit, ownerId: me.data?.id, sessionKey: scanned ? `handover:${scanned.kind ?? "wo"}:${scanned.id}` : "handover:idle", channel: "SALES_COLLECTION", station: "RECEPTION", canConfirm: true, disabled: !scanned || !effectiveBranchForSplit });
-  const resetPaymentFields = useCallback((committed = false) => { setMethod("CASH"); setReference(""); setExternalAttempt(null); splitTender.reset(committed); }, []);
+  const resetPaymentFields = useCallback((committed = false) => { setMethod("CASH"); setReference(""); setExternalAttempt(null); setPartialConfirmedUpfront(false); splitTender.reset(committed); }, []);
 
   // ─── مسح الباركود ────────────────────────────────────────────────────────
 
@@ -196,7 +204,8 @@ export default function ReceptionHandoverPage() {
             parcelStatus: string;
           } | null;
         };
-        const readyPickupSiblings = (wo.siblingWorkOrders ?? []).filter((s) => s.status === "READY" && !s.hasDelivery);
+        const allSibs = wo.siblingWorkOrders ?? [];
+        const readyPickupSiblings = allSibs.filter((s) => s.status === "READY" && !s.hasDelivery);
 
         if (wo.kind === "onlineOrder") {
           notify.info(`طلب متجر إلكتروني #${wo.orderNumber} — استخدم شاشة سير عمل التوصيل للإسناد أو التسليم`);
@@ -227,6 +236,7 @@ export default function ReceptionHandoverPage() {
             if (wo.linkedInvoice?.isUnsettled) {
               notify.info(`الطلب #${wo.orderNumber} مسلّم مسبقاً وله متبقٍ غير مستحصل (${fmt(wo.linkedInvoice.remaining)} د.ع) على فاتورة #${wo.linkedInvoice.invoiceNumber}. تم تحويل الشاشة لتحصيله الآن.`);
               setSiblingOrders(readyPickupSiblings);
+              setAllSiblingOrders(allSibs);
               setScanned({
                 id: wo.linkedInvoice.id,
                 kind: "invoice",
@@ -245,6 +255,7 @@ export default function ReceptionHandoverPage() {
             if (readyPickupSiblings.length > 0) {
               const firstReady = readyPickupSiblings[0]!;
               setSiblingOrders(readyPickupSiblings);
+              setAllSiblingOrders(allSibs);
               setScanned(siblingToScanned(firstReady, { name: wo.customerName, phone: wo.customerPhone }));
               setManualInput("");
               resetPaymentFields();
@@ -261,6 +272,7 @@ export default function ReceptionHandoverPage() {
               const firstReady = readyPickupSiblings[0]!;
               notify.info(`البند #${wo.orderNumber} حالته «${workOrderStatusLabel(wo.status)}» — فُتح البند الجاهز #${firstReady.orderNumber} ضمن نفس الوصل.`);
               setSiblingOrders(readyPickupSiblings);
+              setAllSiblingOrders(allSibs);
               setScanned(siblingToScanned(firstReady, { name: wo.customerName, phone: wo.customerPhone }));
               setManualInput("");
               resetPaymentFields();
@@ -299,6 +311,7 @@ export default function ReceptionHandoverPage() {
               ]
             : readyPickupSiblings;
           setSiblingOrders(mergedSiblings);
+          setAllSiblingOrders([selfAsSibling, ...allSibs.filter((s) => s.id !== selfAsSibling.id)]);
           setScanned({
             id: wo.id,
             kind: "workOrder",
@@ -340,6 +353,7 @@ export default function ReceptionHandoverPage() {
             if (readyPickupSiblings.length > 0) {
               const firstReady = readyPickupSiblings[0]!;
               setSiblingOrders(readyPickupSiblings);
+              setAllSiblingOrders(allSibs);
               setScanned(siblingToScanned(firstReady, { name: wo.customerName, phone: wo.customerPhone }));
               setManualInput("");
               resetPaymentFields();
@@ -483,7 +497,8 @@ export default function ReceptionHandoverPage() {
       );
     },
     onError: async (e, vars) => {
-      try { deliverPrintRef.current?.win?.close(); } catch { /* noop */ }
+      const prevSnap = deliverPrintRef.current;
+      try { prevSnap?.win?.close(); } catch { /* noop */ }
       deliverPrintRef.current = null;
       if (isPartialDispatchRejection(e) && !vars.partialDispatchConfirmed && scanned) {
         const confirmPartial = await confirm({
@@ -493,13 +508,16 @@ export default function ReceptionHandoverPage() {
           confirmText: "تأكيد التسليم الجزئي",
         });
         if (confirmPartial) {
-          deliverPrintRef.current = {
-            win: preopenDocumentWindow(),
-            order: scanned,
-            amountPaid: vars.payment?.amount ?? "0.00",
-            method: vars.payment?.method ?? "CASH",
-            reference: vars.payment?.reference ?? null,
-          };
+          deliverPrintRef.current = prevSnap
+            ? { ...prevSnap, win: preopenDocumentWindow() }
+            : {
+                win: preopenDocumentWindow(),
+                order: scanned,
+                amountPaid: vars.payment?.amount ?? "0.00",
+                method: vars.payment?.method ?? "CASH",
+                reference: vars.payment?.reference ?? null,
+                payments: vars.payments,
+              };
           deliverMut.mutate({ ...vars, partialDispatchConfirmed: true });
         }
         return;
@@ -573,16 +591,6 @@ export default function ReceptionHandoverPage() {
       return;
     }
     const win = preopenDocumentWindow();
-    if (needsAutoPickupConversion) {
-      try {
-        await setDeliveryMethodMut.mutateAsync({ workOrderId: scanned.id, hasDelivery: false });
-        setScanned((prev) => (prev ? { ...prev, hasDelivery: false } : prev));
-      } catch (err) {
-        try { win?.close(); } catch { /* noop */ }
-        notify.err(err, "تعذّر تحويل الطلب لاستلام مباشر");
-        return;
-      }
-    }
     deliverPrintRef.current = {
       win,
       order: scanned,
@@ -593,6 +601,8 @@ export default function ReceptionHandoverPage() {
     deliverMut.mutate({
       workOrderId: scanned.id,
       addToCustomerDebt: true,
+      ...(needsAutoPickupConversion ? { convertToDirectPickup: true } : {}),
+      ...(partialConfirmedUpfront ? { partialDispatchConfirmed: true } : {}),
       ...(approval ? { managerApproval: approval } : {}),
       clientRequestId: crypto.randomUUID(),
     });
@@ -734,21 +744,13 @@ export default function ReceptionHandoverPage() {
       notify.err("طلبات المتجر تُسلَّم عبر مسار التوصيل لا التسليم المباشر");
     } else {
       const win = preopenDocumentWindow();
-      if (needsAutoPickupConversion) {
-        try {
-          await setDeliveryMethodMut.mutateAsync({ workOrderId: scanned.id, hasDelivery: false });
-          setScanned((prev) => (prev ? { ...prev, hasDelivery: false } : prev));
-        } catch (err) {
-          try { win?.close(); } catch { /* noop */ }
-          notify.err(err, "تعذّر تحويل الطلب لاستلام مباشر");
-          return;
-        }
-      }
       const effWoMethod = splitSummary?.isSplit ? "MIXED" : (adjustedSplitLegs?.[0]?.method ?? method);
       const singleWoSplit = splitRes?.singleLeg ?? null;
       deliverPrintRef.current = { win, order: scanned, amountPaid: remainingVal.gt(0) ? remainingVal.toFixed(2) : "0.00", method: effWoMethod, reference: splitSummary ? (splitSummary.cardReferences.join("، ") || null) : (method !== "CASH" ? reference.trim() : null), payments: adjustedSplitLegs };
       deliverMut.mutate({
         workOrderId: scanned.id,
+        ...(needsAutoPickupConversion ? { convertToDirectPickup: true } : {}),
+        ...(partialConfirmedUpfront ? { partialDispatchConfirmed: true } : {}),
         ...(adjustedSplitLegs && remainingVal.gt(0) ? { payments: adjustedSplitLegs } : {}),
         payment: remainingVal.gt(0)
           ? adjustedSplitLegs && adjustedSplitLegs.length > 1 ? undefined
@@ -778,9 +780,13 @@ export default function ReceptionHandoverPage() {
                 وردية #{shift.id}
               </span>
             ) : (
-              <span className="rounded-full bg-destructive/10 px-3 py-1 text-xs font-bold text-destructive">
-                لا وردية
-              </span>
+              <ReceptionInlineOpenShiftButton
+                branchId={branchId ?? null}
+                onOpened={() => {
+                  void shiftQ.refetch();
+                  void utils.shifts.current.invalidate();
+                }}
+              />
             )
           }
         />
@@ -789,95 +795,37 @@ export default function ReceptionHandoverPage() {
       {/* المحتوى */}
       <div className="flex flex-1 flex-col items-center gap-6 overflow-auto p-6">
 
-        {/* منطقة المسح — تظهر إذا لم يكن هناك طلب ممسوح */}
         {!scanned && (
-          <div className="w-full max-w-lg">
-            <div className="rounded-2xl border-2 border-dashed border-green-400 bg-green-50 p-8 text-center">
-              <ScanLine aria-hidden className="mx-auto size-14 text-green-500" />
-              <p className="mt-4 text-xl font-extrabold text-green-800">
-                امسح باركود الطلب الجاهز
-              </p>
-              <p className="mt-2 text-sm text-muted-foreground">
-                وجّه الماسح نحو تذكرة الطلب أو الوصل الموحّد أو أدخل الرقم يدوياً
-              </p>
-              <div className="mt-6 flex gap-2">
-                <UnifiedSearchInput
-                  ref={inputRef}
-                  value={manualInput}
-                  onChange={setManualInput}
-                  onScan={(code: string) => void lookupOrder(code)}
-                  onSubmit={(val: string) => {
-                    if (val.trim()) void lookupOrder(val.trim());
-                  }}
-                  placeholder="رقم الطلب أو الوصل (Enter للبحث)"
-                  className="flex-1 h-12 text-center text-base font-bold"
-                  dir="ltr"
-                  barcode={true}
-                  size="lg"
-                  autoFocus
-                />
-                <Button
-                  size="lg"
-                  variant="outline"
-                  onClick={() => void lookupOrder(manualInput.trim())}
-                  disabled={!manualInput.trim()}
-                >
-                  بحث
-                </Button>
-              </div>
-            </div>
-
-            {!shift && (
-              <div className="mt-4 rounded-xl border border-[var(--sem-warn)]/30 bg-[var(--sem-warn-bg)] p-4 text-center">
-                <p className="text-sm font-bold text-[var(--sem-warn)]">
-                  لا وردية استقبال مفتوحة — يمكنك تسليم الطلبات المدفوعة مسبقاً، أما تحصيل المتبقي فيتطلب فتح وردية أولاً
-                </p>
-              </div>
-            )}
-          </div>
+          <ReceptionHandoverScanEmptyState
+            inputRef={inputRef}
+            manualInput={manualInput}
+            setManualInput={setManualInput}
+            onLookup={(code) => void lookupOrder(code)}
+            hasShift={Boolean(shift)}
+            branchId={branchId ?? null}
+            onShiftOpened={() => {
+              void shiftQ.refetch();
+              void utils.shifts.current.invalidate();
+            }}
+          />
         )}
 
         {/* بطاقة الطلب الممسوح */}
         {scanned && (
           <div className="w-full max-w-lg space-y-3">
-            {siblingOrders.length > 1 && (
-              <Card className="gap-2 p-3 py-3 shadow-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-extrabold text-foreground">
-                    بنود جاهزة ضمن نفس الوصل:
-                  </span>
-                  <Badge variant="secondary" className="text-xs">
-                    {fmtInt(siblingOrders.length)} بنود
-                  </Badge>
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {siblingOrders.map((item) => {
-                    const active = scanned.kind === "workOrder" && scanned.id === item.id;
-                    return (
-                      <Button
-                        key={item.id}
-                        type="button"
-                        size="sm"
-                        variant={active ? "default" : "outline"}
-                        className="h-8 gap-1.5 text-xs font-bold"
-                        disabled={deliverMut.isPending || collectInvoiceMut.isPending}
-                        onClick={() => {
-                          setScanned(siblingToScanned(item));
-                          resetPaymentFields();
-                        }}
-                      >
-                        <span dir="ltr">#{item.orderNumber}</span>
-                        {item.title && (
-                          <span className="max-w-36 truncate font-normal opacity-90">
-                            — {item.title}
-                          </span>
-                        )}
-                      </Button>
-                    );
-                  })}
-                </div>
-              </Card>
-            )}
+            <ReceptionHandoverSiblingsBanner
+              readySiblings={siblingOrders}
+              allSiblings={allSiblingOrders}
+              scannedId={scanned.id}
+              isWorkOrder={scanned.kind === "workOrder"}
+              busy={deliverMut.isPending || collectInvoiceMut.isPending}
+              partialConfirmed={partialConfirmedUpfront}
+              onTogglePartialConfirmed={setPartialConfirmedUpfront}
+              onSelectSibling={(item) => {
+                setScanned(siblingToScanned(item));
+                resetPaymentFields();
+              }}
+            />
 
             <Card className="overflow-hidden gap-0 py-0 shadow-md">
 
@@ -1037,23 +985,17 @@ export default function ReceptionHandoverPage() {
                       </div>
                     )}
 
-                    <p className="text-[11px] leading-relaxed text-muted-foreground">
-                      {method === "CASH" ? (
-                        <>
-                          <Banknote aria-hidden className="me-1 inline size-3.5" />
-                          يدخل المبلغ <span className="font-bold underline">درجك في الوردية #{shift?.id}</span> نقداً.
-                        </>
-                      ) : (
-                        <>
-                          {method === "CARD" ? (
-                            <CardBrandLogos size="xs" className="me-1 align-middle" />
-                          ) : (
-                            <ArrowLeftRight aria-hidden className="me-1 inline size-3.5" />
-                          )}
-                          يُسجَّل على <span className="font-bold">وردية #{shift?.id}</span> للمحاسبة والمطابقة — لا يدخل درج النقد.
-                        </>
-                      )}
-                    </p>
+                    <ReceptionHandoverMoneyDestinationNote
+                      isSplit={splitTender.active}
+                      splitSummaryText={
+                        splitTender.active && remainingDue
+                          ? summarizeTenderLegs(splitTender.appliedPayments(remainingDue.toFixed(2))?.legs ?? []).compactSummaryAr
+                          : null
+                      }
+                      method={method}
+                      shiftId={shift?.id ?? null}
+                      cashierName={me.data?.name ?? null}
+                    />
                   </div>
                 )}
 
@@ -1126,7 +1068,7 @@ export default function ReceptionHandoverPage() {
                   <div className="flex items-center justify-between">
                     <span className="text-sm font-bold">
                       {remainingDue
-                        ? `يُحصَّل الآن (${paymentMethodLabel(method)}):`
+                        ? `يُحصَّل الآن (${splitTender.active ? "نقدي + بطاقة" : paymentMethodLabel(method)}):`
                         : "مدفوع بالكامل مسبقاً"}
                     </span>
                     {!scanned.alreadyCompleted && !scanned.nonReadyStatus && remainingDue && (
@@ -1162,9 +1104,20 @@ export default function ReceptionHandoverPage() {
                     : needsShift && !shift
                     ? "افتح وردية استقبال أولاً"
                     : remainingDue
-                    ? `سلّم وحصّل ${fmt(remainingDue.toFixed(2))} د.ع (${paymentMethodLabel(method)})`
+                    ? `سلّم وحصّل ${fmt(remainingDue.toFixed(2))} د.ع (${splitTender.active ? "نقدي + بطاقة" : paymentMethodLabel(method)})`
                     : "تسليم (مدفوع كاملاً)"}
                 </Button>
+                {needsShift && !shift && (
+                  <div className="flex justify-center pt-1">
+                    <ReceptionInlineOpenShiftButton
+                      branchId={branchId ?? null}
+                      onOpened={() => {
+                        void shiftQ.refetch();
+                        void utils.shifts.current.invalidate();
+                      }}
+                    />
+                  </div>
+                )}
 
                   <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-3">
                     {scanned.kind === "workOrder" && !scanned.linkedInvoiceId && canCancelWorkOrder && (

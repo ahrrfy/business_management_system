@@ -74,10 +74,11 @@ export async function loadWorkOrderDepositReceiptBalances(
   const rows = await (options.lock === false ? ordered : ordered.for("update"));
   const result = ids.size ? rows : rows.slice(0, 1);
 
-  // احتساب أي ردود عربون جزئية مكتملة ومرتبطة بهذه الإيصالات
+  // احتساب أي ردود عربون جزئية مكتملة أو معلّقة باعتماد (أو مسوّاة نقداً بديلاً) ومرتبطة بهذه الإيصالات
   const partialRefundRows = await tx
     .select({
       amount: receipts.amount,
+      status: receipts.status,
       internalNote: receipts.internalNote,
     })
     .from(receipts)
@@ -85,16 +86,34 @@ export async function loadWorkOrderDepositReceiptBalances(
       and(
         eq(receipts.workOrderId, order.id),
         eq(receipts.direction, "OUT"),
-        eq(receipts.status, "COMPLETED"),
-        like(receipts.internalNote, `WO_DEPOSIT_REFUND:${order.id}:%`),
+        or(
+          inArray(receipts.status, ["COMPLETED", "PENDING"]),
+          and(
+            eq(receipts.status, "FAILED"),
+            or(
+              eq(receipts.approvalStatus, "REJECTED"),
+              like(receipts.internalNote, "%:REPLACED_BY:%"),
+            ),
+          ),
+        ),
+        or(
+          like(receipts.internalNote, `WO_DEPOSIT_REFUND:${order.id}:%`),
+          like(receipts.internalNote, `WORK_ORDER_CUSTOMER_REFUND:DIRECT:${order.id}:%`),
+        ),
       ),
     );
   const refundedBySourceId = new Map<number, Decimal>();
-  const prefix = `WO_DEPOSIT_REFUND:${order.id}:`;
+  const prefixDirect = `WO_DEPOSIT_REFUND:${order.id}:`;
+  const prefixPendingDirect = `WORK_ORDER_CUSTOMER_REFUND:DIRECT:${order.id}:`;
   for (const pr of partialRefundRows) {
     const note = String(pr.internalNote ?? "");
-    if (!note.startsWith(prefix)) continue;
-    const sourceId = Number(note.slice(prefix.length).split(":")[0]);
+    const matchedPrefix = note.startsWith(prefixDirect)
+      ? prefixDirect
+      : note.startsWith(prefixPendingDirect)
+        ? prefixPendingDirect
+        : null;
+    if (!matchedPrefix) continue;
+    const sourceId = Number(note.slice(matchedPrefix.length).split(":")[0]);
     if (!Number.isInteger(sourceId) || sourceId <= 0) continue;
     refundedBySourceId.set(
       sourceId,

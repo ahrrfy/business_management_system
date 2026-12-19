@@ -7,6 +7,7 @@ import { MoneyInput } from "@/components/form/MoneyInput";
 import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { Link } from "wouter";
 import { SubmitButton } from "@/components/ui/SubmitButton";
 import { confirm } from "@/lib/confirm";
 import { fmt, moneyInput } from "@/lib/money";
@@ -105,6 +106,11 @@ function ChargeExcessRefundWorkspaceContent({
     { branchId: branchId! },
     { enabled: branchId !== undefined && branchId > 0 },
   );
+  useEffect(() => {
+    if (bucket === "DRAWER" && !shift && options.data?.shifts?.length === 1) {
+      setShift(String(options.data.shifts[0]!.id));
+    }
+  }, [bucket, shift, options.data?.shifts]);
   const refund =
     trpc.delivery.fulfillment.charges.refundCourierExcess.useMutation();
   const source = list.data?.rows.find(
@@ -158,6 +164,13 @@ function ChargeExcessRefundWorkspaceContent({
       ]);
     } catch (e) {
       try { targetWin?.close(); } catch { /* noop */ }
+      const code = (e as { data?: { code?: string } })?.data?.code;
+      const keepPending =
+        !code || code === "INTERNAL_SERVER_ERROR" || code === "TIMEOUT";
+      if (!keepPending) {
+        localStorage.removeItem(scope);
+        setPending(null);
+      }
       setError(
         e instanceof Error
           ? e.message
@@ -179,6 +192,14 @@ function ChargeExcessRefundWorkspaceContent({
       moneyInput(amount).gt(source.remainingAmount)
     ) {
       setError("حدد مبلغاً موجباً ضمن الأمانة المتبقية");
+      return;
+    }
+    if (bucket === "DRAWER" && !shift) {
+      setError("اختر ورديتك المفتوحة قبل الصرف من الدرج");
+      return;
+    }
+    if (reason.trim().length < 5) {
+      setError("اكتب سبب الرد بوضوح (5 أحرف على الأقل)");
       return;
     }
     if (
@@ -414,22 +435,45 @@ function ChargeExcessRefundWorkspaceContent({
             يوجد طلب رد محفوظ لم يؤكد نجاحه. إعادة المحاولة تستعمل نفس المبلغ
             والمصدر والمفتاح.
           </p>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={refund.isPending || !canRefund}
-            onClick={() => void execute(pending)}
-          >
-            إعادة الطلب المحفوظ
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={refund.isPending || !canRefund}
+              onClick={() => void execute(pending)}
+            >
+              إعادة الطلب المحفوظ
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={refund.isPending}
+              onClick={() => {
+                void (async () => {
+                  const ok = await confirm({
+                    title: "إلغاء الطلب المحفوظ",
+                    description:
+                      "تأكد أولاً من عدم تنفيذ وصل الرد في السجل قبل مسح الطلب المحفوظ لفتح النموذج من جديد.",
+                    variant: "warning",
+                  });
+                  if (!ok) return;
+                  localStorage.removeItem(scope);
+                  setPending(null);
+                  setError("");
+                })();
+              }}
+            >
+              إلغاء الطلب المحفوظ
+            </Button>
+          </div>
         </div>
       )}
       {receiptId && (
         <p role="status" className="text-sm">
           تم تثبيت الرد.{" "}
-          <a className="underline" href={`/vouchers/${receiptId}`}>
-            عرض إيصال الرد {receiptId}
-          </a>
+          <Link className="underline" href={`/vouchers/${receiptId}`}>
+            عرض وصل الرد {receiptId}
+          </Link>
         </p>
       )}
       {(error || list.error || options.error) && (

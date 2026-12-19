@@ -20,6 +20,11 @@ export function useSalesReturnSettlement(
     ReturnType<typeof useSalesReturnState>,
     | "salesCart"
     | "salesRefundMethod"
+    | "setSalesRefundMethod"
+    | "splitCardAmount"
+    | "setSplitCardAmount"
+    | "splitCashAmount"
+    | "setSplitCashAmount"
     | "openDrawers"
     | "selectedShiftId"
     | "inspectedInvoice"
@@ -29,6 +34,10 @@ export function useSalesReturnSettlement(
   const {
     salesCart,
     salesRefundMethod,
+    splitCardAmount,
+    setSplitCardAmount,
+    splitCashAmount,
+    setSplitCashAmount,
     openDrawers,
     selectedShiftId,
     inspectedInvoice,
@@ -198,24 +207,46 @@ export function useSalesReturnSettlement(
   const noCashNoAccount =
     noCashRequired && inspectedInvoice?.customerId == null;
 
+  const cashRefundCapNum = Number(inspectedInvoice?.cashRefundCap ?? 0);
+  const cardRefundCapNum = Number(inspectedInvoice?.cardRefundCap ?? 0);
+  const canSplitRefund =
+    inspectedInvoice != null && cashRefundCapNum > 0 && cardRefundCapNum > 0;
+
+  useEffect(() => {
+    if (salesRefundMethod !== "SPLIT") return;
+    const totalToSplit = round2(D(effectiveCashOrCardRefund));
+    const defaultCard = round2(Decimal.min(totalToSplit, D(cardRefundCapNum)));
+    const defaultCash = round2(Decimal.max(0, totalToSplit.minus(defaultCard)));
+    setSplitCardAmount(defaultCard.toFixed(2).replace(/\.00$/, ""));
+    setSplitCashAmount(defaultCash.toFixed(2).replace(/\.00$/, ""));
+  }, [salesRefundMethod, effectiveCashOrCardRefund, cardRefundCapNum, setSplitCardAmount, setSplitCashAmount]);
+
+  const requiredCashForDrawer =
+    salesRefundMethod === "SPLIT"
+      ? Number(splitCashAmount || 0)
+      : effectiveCashOrCardRefund;
+
   const isInsufficientCash = useMemo(() => {
-    if (salesRefundMethod !== "CASH") return false;
+    if (salesRefundMethod !== "CASH" && salesRefundMethod !== "SPLIT") return false;
+    if (requiredCashForDrawer <= 0) return false;
     if (usesTreasury) {
       return (
         inspectedInvoice?.treasuryCash != null &&
-        D(inspectedInvoice.treasuryCash).lt(effectiveCashOrCardRefund)
+        D(inspectedInvoice.treasuryCash).lt(requiredCashForDrawer)
       );
     }
     return (
       selectedDrawer != null &&
-      D(selectedDrawer.expectedCash || 0).lt(effectiveCashOrCardRefund)
+      (selectedDrawer.expectedCash != null
+        ? D(selectedDrawer.expectedCash).lt(requiredCashForDrawer)
+        : (selectedDrawer as { sufficient?: boolean }).sufficient === false)
     );
   }, [
     salesRefundMethod,
     usesTreasury,
     inspectedInvoice?.treasuryCash,
     selectedDrawer,
-    effectiveCashOrCardRefund,
+    requiredCashForDrawer,
   ]);
 
   const isOverInvoiceLimit = useMemo(() => {

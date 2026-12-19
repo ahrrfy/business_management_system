@@ -41,6 +41,7 @@ import { assertPosPaymentMethodEnabled } from "./posPaymentPolicy";
 import type { CreateWorkOrderInput } from "./workOrder/types";
 import { createWorkOrderInTx } from "./workOrder/create";
 import { dispatchInvoiceInTx } from "./delivery/dispatchInvoice";
+import { dispatchInvoiceShipmentInTx } from "./delivery/shipments";
 import { withTx, type Actor } from "./tx";
 import {
   checkIdempotency,
@@ -748,21 +749,6 @@ async function checkoutReceptionCoreInTx(
             ? "PRINT"
             : null
         : null;
-      if (
-        input.delivery &&
-        codCarrier === "SALE" &&
-        printAmount.gt(0) &&
-        applied.lt(printAmount)
-      ) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: appErrorMessage({
-            what: "توزيع المدفوع غير صحيح",
-            why: `في طلب التوصيل الحامل للـCOD على البضاعة يجب تسديد كامل الطباعة (${printAmount.toFixed(2)}) أوّلاً، والمقبوض ${applied.toFixed(2)} أقلّ من ذلك`,
-            doThis: `اكمل المقبوض إلى ${printAmount.toFixed(2)} فأكثر — الطباعة تُسدَّد كاملة قبل ترك متبقّي البضاعة عند الاستلام (COD)`,
-          }),
-        });
-      }
 
       // حصص P: البيع العادي ثم الطباعة ثم أوامر الشغل — نفس ترتيب استهلاك N بالضبط.
       // (عند التوصيل بحاملٍ SALE يُقلب الترتيب: الطباعة أولاً كي تبقى الحاملةُ وحدها ناقصة.)
@@ -1231,34 +1217,45 @@ async function checkoutReceptionCoreInTx(
         // Re-read the stored grant before assignment; revocation rolls back the whole checkout.
         // Untouched legacy accounts retain their existing reception delivery behavior.
         await assertOperationAuthorityTx(tx, actor, "delivery.dispatchInvoice", true);
-        dispatch = await dispatchInvoiceInTx(
-          tx,
-          {
-            invoiceId: carrierInvoiceId,
-            partyId: input.delivery.partyId,
-            assignedUserId: input.delivery.assignedUserId ?? null,
-            deliveryFee: input.delivery.fee ?? "0",
-            feeCollection:
-              regularSale?.effectiveDeliveryFeeCollection ??
-              input.delivery.feeCollection ??
-              "COURIER",
-            recipientName:
-              input.delivery.recipientName ?? input.contactName ?? null,
-            recipientPhone:
-              input.delivery.recipientPhone ?? input.contactPhone ?? null,
-            deliveryAddress: input.delivery.address ?? null,
-            externalTrackingRef: input.delivery.externalTrackingRef ?? null,
-            extraChargeUnpaid: input.extraChargeExposure?.totalUnpaid ?? null,
-            extraChargeTotal: input.extraChargeExposure?.totalCharges ?? null,
-            extraChargePaid: input.extraChargeExposure?.totalPaidUpfront ?? null,
-            clientRequestId: `${input.clientRequestId}-dispatch`,
-          },
-          {
-            userId: actor.userId,
-            branchId: actor.branchId ?? null,
-            role: actor.role,
-          } as never,
-        );
+        const dispatchPayload = {
+          invoiceId: carrierInvoiceId,
+          partyId: input.delivery.partyId,
+          assignedUserId: input.delivery.assignedUserId ?? null,
+          deliveryFee: input.delivery.fee ?? "0",
+          feeCollection:
+            regularSale?.effectiveDeliveryFeeCollection ??
+            input.delivery.feeCollection ??
+            "COURIER",
+          recipientName:
+            input.delivery.recipientName ?? input.contactName ?? null,
+          recipientPhone:
+            input.delivery.recipientPhone ?? input.contactPhone ?? null,
+          deliveryAddress: input.delivery.address ?? null,
+          externalTrackingRef: input.delivery.externalTrackingRef ?? null,
+          extraChargeUnpaid: input.extraChargeExposure?.totalUnpaid ?? null,
+          extraChargeTotal: input.extraChargeExposure?.totalCharges ?? null,
+          extraChargePaid: input.extraChargeExposure?.totalPaidUpfront ?? null,
+          clientRequestId: `${input.clientRequestId}-dispatch`,
+        };
+        const dispatchActor = {
+          userId: actor.userId,
+          branchId: actor.branchId ?? null,
+          role: actor.role,
+        } as never;
+        const bothSaleAndPrintUnpaid =
+          regularSale?.invoiceId != null &&
+          printSale?.invoiceId != null &&
+          round2(money(printSale.total).minus(printApplied)).gt(0);
+        dispatch = bothSaleAndPrintUnpaid
+          ? ((await dispatchInvoiceShipmentInTx(
+              tx,
+              {
+                ...dispatchPayload,
+                invoiceIds: [regularSale!.invoiceId, printSale!.invoiceId],
+              },
+              dispatchActor,
+            )) as unknown as Awaited<ReturnType<typeof dispatchInvoiceInTx>>)
+          : await dispatchInvoiceInTx(tx, dispatchPayload, dispatchActor);
       } else if (normalizedWorkOrders.length === 0) {
         throw new TRPCError({
           code: "BAD_REQUEST",

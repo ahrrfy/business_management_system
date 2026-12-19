@@ -97,6 +97,22 @@ export function ReceptionTenderControls(
           = الكل
         </button>
       </div>
+      {!splitTender?.active && method === "CASH" && (
+        <div className="flex items-center gap-1">
+          {[5000, 10000, 25000, 50000].map((amt) => (
+            <button
+              key={amt}
+              type="button"
+              disabled={submitting || (cartEmpty && !props.chargesOnly) || !hasShift}
+              onClick={() => setPayInput(String(amt))}
+              className="h-8 rounded-md border bg-card px-2 text-xs font-extrabold tabular-nums text-foreground hover:border-primary hover:text-primary disabled:opacity-40"
+              dir="ltr"
+            >
+              {fmt(amt)}
+            </button>
+          ))}
+        </div>
+      )}
 
       {(!splitTender?.active || heldDelivery > 0) && (
         <div className="flex items-center gap-1.5">
@@ -111,7 +127,12 @@ export function ReceptionTenderControls(
                 key={p.v}
                 type="button"
                 disabled={!isPosPaymentMethodEnabled(p.v)}
-                onClick={() => setMethod(p.v)}
+                onClick={() => {
+                  setMethod(p.v);
+                  if (p.v === "CARD" && !displayPay.trim() && expectedNow > 0 && !hasCustom && !splitTender?.active) {
+                    payAll();
+                  }
+                }}
                 className={cn(
                   "inline-flex h-9 items-center gap-1.5 rounded-lg border-2 px-3.5 text-xs font-black transition-all",
                   isCash

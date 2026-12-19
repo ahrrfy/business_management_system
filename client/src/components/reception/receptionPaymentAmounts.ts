@@ -9,13 +9,14 @@ export function receptionPaymentAmounts(input: {
   deferred: boolean;
   quickFullPay: boolean;
   isReservation: boolean;
+  hasDelivery?: boolean;
   method: string;
 }) {
   const paid = D(input.paid);
   const expected = D(input.expectedNow);
   const inputPaidD = input.isReservation
     ? paid.gt(0) ? paid : D(0)
-    : input.quickFullPay || (!input.hasExplicitAmount && !input.deferred && D(input.directNet).gt(0))
+    : input.quickFullPay || (!input.hasExplicitAmount && !input.deferred && !input.hasDelivery && D(input.directNet).gt(0))
       ? expected : paid;
   const appliedPaidD = input.method === "CASH" && inputPaidD.gt(expected) ? expected : inputPaidD;
   return { inputPaidD, appliedPaidD };

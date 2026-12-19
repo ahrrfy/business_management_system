@@ -1,5 +1,6 @@
 import { FulfillmentShortcuts } from "@/components/fulfillment/FulfillmentShortcuts";
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
+import { Link } from "wouter";
 import {
   Printer,
   Search,
@@ -14,6 +15,9 @@ import {
   MessageCircle,
   Send,
   Clock,
+  FileText,
+  Maximize2,
+  Minimize2,
 } from "lucide-react";
 import { CopyButton } from "@/components/CopyButton";
 import { OfflineSyncChip } from "@/components/offline/OfflineSyncChip";
@@ -51,12 +55,42 @@ export function PrintPosHeaderActions({
   bridgeDesc,
   onTestPrint,
 }: PrintPosHeaderActionsProps) {
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(() => typeof document !== "undefined" && Boolean(document.fullscreenElement));
+  useEffect(() => {
+    const onFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener("fullscreenchange", onFs);
+    return () => document.removeEventListener("fullscreenchange", onFs);
+  }, []);
+  const toggleFullscreen = () => {
+    if (!document.fullscreenElement) {
+      void document.documentElement.requestFullscreen?.().catch(() => undefined);
+    } else {
+      void document.exitFullscreen?.().catch(() => undefined);
+    }
+  };
   return (
     <>
       <span className="inline-flex h-[var(--ui-control)] shrink-0 items-center rounded-lg border bg-muted/40 px-2.5 text-xs font-bold text-muted-foreground">
         <span aria-hidden className="me-1.5 size-2 rounded-full bg-[var(--sem-pos)]" />
         وردية #{shiftId}
       </span>
+      <Link
+        href="/invoices"
+        title="سجل الفواتير"
+        className="inline-flex h-[var(--ui-control)] shrink-0 items-center gap-1.5 rounded-lg border bg-muted/40 px-2.5 text-xs font-bold text-foreground hover:bg-muted"
+      >
+        <FileText aria-hidden size={15} />
+        <span>الفواتير</span>
+      </Link>
+      <button
+        type="button"
+        onClick={toggleFullscreen}
+        title={isFullscreen ? "إنهاء ملء الشاشة" : "ملء الشاشة لشاشة الكاشير اللمسية"}
+        aria-label={isFullscreen ? "إنهاء ملء الشاشة" : "ملء الشاشة"}
+        className="inline-flex size-[var(--ui-control)] shrink-0 items-center justify-center rounded-lg border bg-muted/40"
+      >
+        {isFullscreen ? <Minimize2 aria-hidden size={15} /> : <Maximize2 aria-hidden size={15} />}
+      </button>
       {bridgeEnabled && (
         <button
           type="button"
@@ -118,6 +152,8 @@ export interface PrintPosHeaderProps {
   setSearch: (s: string) => void;
   searchRef: React.RefObject<HTMLInputElement | null>;
   lastInv: { num: string; total: number } | null;
+  canReprintLast?: boolean;
+  onReprintLast?: () => void;
   channel: OrderChannel;
   setChannel: (c: OrderChannel) => void;
   tabId?: string | number;
@@ -142,6 +178,8 @@ export function PrintPosHeader({
   setSearch,
   searchRef,
   lastInv,
+  canReprintLast,
+  onReprintLast,
   channel,
   setChannel,
   customerId,
@@ -164,11 +202,11 @@ export function PrintPosHeader({
     <div
       style={{
         display: "flex",
-        flexWrap: "wrap",
+        flexWrap: "nowrap",
         alignItems: "center",
-        gap: 8,
-        padding: "6px 12px",
-        minHeight: 52,
+        gap: 6,
+        padding: "4px 10px",
+        minHeight: 48,
         flexShrink: 0,
         background: C.card,
         borderBottom: `1px solid ${C.border}`,
@@ -176,15 +214,17 @@ export function PrintPosHeader({
         zIndex: 40,
         direction: "rtl",
         boxSizing: "border-box",
+        overflowX: "auto",
+        scrollbarWidth: "none",
       }}
     >
       {/* ── الشعار واسم القسم ── */}
-      <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
         <div
           style={{
-            width: 34,
-            height: 34,
-            borderRadius: 9,
+            width: 30,
+            height: 30,
+            borderRadius: 8,
             background: C.primary,
             color: C.primaryFg,
             display: "flex",
@@ -193,11 +233,11 @@ export function PrintPosHeader({
           }}
           aria-hidden
         >
-          <Printer size={18} />
+          <Printer size={16} />
         </div>
-        <div>
-          <div style={{ fontSize: 13, fontWeight: 800, lineHeight: 1.2, color: C.fg }}>{SHOP}</div>
-          <div style={{ fontSize: 10.5, color: C.mutedFg, lineHeight: 1.2 }}>{DEPT}</div>
+        <div className="hidden xl:block">
+          <div style={{ fontSize: 12.5, fontWeight: 800, lineHeight: 1.15, color: C.fg, whiteSpace: "nowrap" }}>{SHOP}</div>
+          <div style={{ fontSize: 10, color: C.mutedFg, lineHeight: 1.15, whiteSpace: "nowrap" }}>{DEPT}</div>
         </div>
       </div>
 
@@ -215,7 +255,7 @@ export function PrintPosHeader({
         placeholder="ابحث عن خدمة أو امسح الباركود… (F2)"
         variant="pos"
         size="compact"
-        className="flex-1 max-w-[380px] min-w-[240px]"
+        className="flex-1 max-w-[340px] min-w-[160px]"
       />
 
       {/* فاصل */}
@@ -349,6 +389,32 @@ export function PrintPosHeader({
             </span>
             <span style={{ fontSize: 9, color: C.mutedFg }}>{lastInv.num}</span>
           </div>
+          {canReprintLast && onReprintLast && (
+            <button
+              type="button"
+              onClick={onReprintLast}
+              title="إعادة طباعة آخر وصل فوراً (F9)"
+              aria-label="إعادة طباعة آخر وصل"
+              style={{
+                height: 28,
+                padding: "0 7px",
+                borderRadius: 6,
+                border: `1px solid ${C.primary}`,
+                background: C.card,
+                color: C.primary,
+                cursor: "pointer",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 4,
+                fontSize: 11,
+                fontWeight: 800,
+                fontFamily: "inherit",
+              }}
+            >
+              <Printer size={12} aria-hidden />
+              <span className="hidden xl:inline">إعادة طباعة</span>
+            </button>
+          )}
           <div style={{ display: "flex", flexDirection: "column", gap: 1 }}>
             <CopyButton value={lastInv.num} title="نسخ رقم آخر فاتورة" successMessage="تم نسخ رقم الفاتورة" />
             <CopyButton value={lastInv.total} title="نسخ إجمالي آخر فاتورة" successMessage="تم نسخ الإجمالي" />

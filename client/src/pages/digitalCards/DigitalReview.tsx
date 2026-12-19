@@ -584,8 +584,17 @@ function ReviewResolutionDialog({ row, onClose }: { row: QueueRow | null; onClos
     if (refundMethod === "CARD") {
       return { method: "CARD", reference: refundReference.trim(), confirmed: true };
     }
-    return refundCashBucket === "AUTO"
-      ? { method: "CASH" }
+    const openIntentShiftId =
+      data?.intent.shiftStatus === "OPEN" && data.intent.shiftId != null
+        ? Number(data.intent.shiftId)
+        : undefined;
+    if (refundCashBucket === "AUTO") {
+      return openIntentShiftId != null
+        ? { method: "CASH", cashBucket: "DRAWER", shiftId: openIntentShiftId }
+        : { method: "CASH" };
+    }
+    return refundCashBucket === "DRAWER"
+      ? { method: "CASH", cashBucket: "DRAWER", ...(openIntentShiftId != null ? { shiftId: openIntentShiftId } : {}) }
       : { method: "CASH", cashBucket: refundCashBucket };
   }
   const pending = data?.resolution?.status === "PENDING";

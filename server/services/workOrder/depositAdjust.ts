@@ -8,7 +8,7 @@ import {
   refundRailReceiptShape,
   type RefundRail,
 } from "@shared/refundRails";
-import { receipts, shifts, workOrders } from "../../../drizzle/schema";
+import { orderPayments, receipts, shifts, workOrders } from "../../../drizzle/schema";
 import type { Tx } from "../../db";
 import { extractInsertId } from "../../lib/insertId";
 import { createPostingIntent, creditLine, debitLine } from "../accounting/postingEngine";
@@ -429,27 +429,26 @@ export async function refundWorkOrderDepositPartialInTx(
     appliedDeposits.reduce((sum, part) => sum.plus(money(part.amount)), money(0)),
   );
   const directDepositExpected = round2(Decimal.max(0, currentDeposit.minus(appliedDepositTotal)));
-  if (refundTotal.gt(directDepositExpected)) {
-    throw new TRPCError({
-      code: "PRECONDITION_FAILED",
-      message: appErrorMessage({
-        what: "مبلغ الرد الجزئي يتجاوز العربون المباشر القابل للرد",
-        why: `العربون المباشر المتاح للرد (${directDepositExpected.toFixed(2)} د.ع) أقل من المطلوب (${refundTotal.toFixed(2)} د.ع) لأن الباقي مرتبط بدفعة مسودة مشتركة`,
-        doThis: "أدخل مبلغاً لا يتجاوز العربون المباشر المتاح أو عالج دفعة المسودة الأصلية",
-      }),
-    });
-  }
-  const sources = await loadWorkOrderDepositReceiptBalances(tx, wo, directDepositExpected.toFixed(2));
-  const availableSources = sources.filter((s) => money(s.remainingAmount).gt(0));
-  const sumAvailable = round2(
-    availableSources.reduce((acc, s) => acc.plus(money(s.remainingAmount)), money(0)),
+  const sources = directDepositExpected.gt(0)
+    ? await loadWorkOrderDepositReceiptBalances(tx, wo, directDepositExpected.toFixed(2))
+    : [];
+  const availableDirectSources = sources.filter((s) => money(s.remainingAmount).gt(0));
+  const availableAppliedSources = appliedDeposits.filter(
+    (p) => money(p.amount).gt(0) && p.receiptId != null,
   );
+  const sumDirectAvailable = round2(
+    availableDirectSources.reduce((acc, s) => acc.plus(money(s.remainingAmount)), money(0)),
+  );
+  const sumAppliedAvailable = round2(
+    availableAppliedSources.reduce((acc, p) => acc.plus(money(p.amount)), money(0)),
+  );
+  const sumAvailable = round2(sumDirectAvailable.plus(sumAppliedAvailable));
   if (sumAvailable.lt(refundTotal)) {
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
       message: appErrorMessage({
-        what: "رصيد إيصالات العربون المباشرة غير كافٍ للرد الجزئي",
-        why: `الرصيد المتاح على الإيصالات (${sumAvailable.toFixed(2)}) أقل من المبلغ المطلوب (${refundTotal.toFixed(2)} د.ع)`,
+        what: "رصيد إيصالات العربون المتاح غير كافٍ للرد الجزئي",
+        why: `الرصيد المتاح للرد (${sumAvailable.toFixed(2)} د.ع) أقل من المبلغ المطلوب (${refundTotal.toFixed(2)} د.ع)`,
         doThis: "راجع إيصالات العربون أو مسودة الاستقبال الأصلية للطلب",
       }),
     });
@@ -511,44 +510,17 @@ export async function refundWorkOrderDepositPartialInTx(
     });
   }
 
-  if (!immediate) {
-    throw new TRPCError({
-      code: "PRECONDITION_FAILED",
-      message: appErrorMessage({
-        what: "الردّ الجزئي الفوري للعربون متاح نقداً من الدرج أو الخزينة فقط",
-        why: "ردّ البطاقة الإلكتروني يتطلب دورة تسوية إلغاء أو عكس محكومة ولا يُعلَّق كسند جزئي على أمر مفتوح.",
-        doThis: "اختر «درج الوردية» أو «الخزينة الإدارية» للردّ الجزئي الفوري، أو استخدم مسار إلغاء الأمر لردّ البطاقة.",
-      }),
-    });
-  }
-  const cashSources = availableSources.filter(
-    (s) => (s.receipt.paymentMethod ?? "CASH") === "CASH" || s.receipt.paymentMethod === "TELECOM",
-  );
-  const cashAvailableTotal = round2(
-    cashSources.reduce((sum, s) => sum.plus(money(s.remainingAmount)), money(0)),
-  );
-  if (refundTotal.gt(cashAvailableTotal)) {
-    throw new TRPCError({
-      code: "PRECONDITION_FAILED",
-      message: appErrorMessage({
-        what: "يتجاوز مبلغ الردّ الجزئي الرصيد النقدي القابل للردّ من العربون",
-        why: `الرصيد النقدي المتاح للردّ الفوري هو ${cashAvailableTotal.toFixed(2)} د.ع بينما الجزء المتبقي مقبوض بالبطاقة ويتطلب مسار الإلغاء المحكوم.`,
-        doThis: "اخفض مبلغ الردّ الجزئي إلى الحد النقدي المتاح، أو استخدم مسار إلغاء الأمر لردّ عربون البطاقة.",
-      }),
-    });
-  }
-
   let leftToRefund = refundTotal;
   const refundReceiptIds: number[] = [];
-  for (const src of cashSources) {
+  const effectiveImmediate = immediate;
+  const effectiveMethod = railShape.paymentMethod;
+  const effectiveBucket = railShape.cashBucket;
+
+  for (const src of availableDirectSources) {
     if (!leftToRefund.gt(0)) break;
     const srcRem = round2(money(src.remainingAmount));
     const take = round2(Decimal.min(leftToRefund, srcRem));
     if (!take.gt(0)) continue;
-
-    const effectiveImmediate = true;
-    const effectiveMethod = railShape.paymentMethod;
-    const effectiveBucket = railShape.cashBucket;
 
     if (!effectiveImmediate) {
       assertNonPhysicalOutReceipt({
@@ -559,6 +531,10 @@ export async function refundWorkOrderDepositPartialInTx(
         operation: "طلب رد جزئي لعربون أمر شغل غير نقدي",
       });
     }
+
+    const internalNote = effectiveImmediate
+      ? `WO_DEPOSIT_REFUND:${Number(wo.id)}:${Number(src.receipt.id)}`
+      : `WORK_ORDER_CUSTOMER_REFUND:DIRECT:${Number(wo.id)}:${Number(src.receipt.id)}`;
 
     const inserted = await tx.insert(receipts).values({
       branchId: Number(wo.branchId),
@@ -575,7 +551,7 @@ export async function refundWorkOrderDepositPartialInTx(
       partyType: wo.customerId != null ? "CUSTOMER" : "OTHER",
       partyId: wo.customerId != null ? Number(wo.customerId) : null,
       referenceNumber: effectiveMethod === "CARD" && refundRef ? refundRef : null,
-      internalNote: `WO_DEPOSIT_REFUND:${Number(wo.id)}:${Number(src.receipt.id)}`,
+      internalNote,
       description: `رد جزئي لعربون أمر الشغل ${wo.orderNumber} — ${reason}`,
       createdBy: actor.userId,
     });
@@ -596,6 +572,88 @@ export async function refundWorkOrderDepositPartialInTx(
         amount: take,
         paymentMethod: effectiveMethod,
         notes: `رد جزئي لعربون أمر الشغل ${wo.orderNumber} — ${reason}`,
+        postingIntent: createPostingIntent(
+          "PAYMENT_OUT_OTHER",
+          "PAYMENT_OUT",
+          [debitLine("OTHER_LIABILITY", take), creditLine(assetRole, take)],
+          postingSource,
+        ),
+        postingSourceComponents: postingSource,
+      });
+    }
+    leftToRefund = round2(leftToRefund.minus(take));
+  }
+
+  for (const part of availableAppliedSources) {
+    if (!leftToRefund.gt(0)) break;
+    const partRem = round2(money(part.amount));
+    const take = round2(Decimal.min(leftToRefund, partRem));
+    if (!take.gt(0)) continue;
+
+    if (!effectiveImmediate) {
+      assertNonPhysicalOutReceipt({
+        classification: "NON_CASH_METHOD",
+        paymentMethod: effectiveMethod,
+        cashBucket: null,
+        approvalStatus: "PENDING_APPROVAL",
+        operation: "طلب رد جزئي لحصة عربون مسودة أمر شغل غير نقدية",
+      });
+    }
+
+    const partyCustomerId = part.customerId ?? (wo.customerId != null ? Number(wo.customerId) : null);
+    const inserted = await tx.insert(receipts).values({
+      branchId: Number(wo.branchId),
+      shiftId: effectiveImmediate && effectiveBucket === "DRAWER" ? targetShiftId : null,
+      workOrderId: Number(wo.id),
+      direction: "OUT",
+      amount: toDbMoney(take),
+      paymentMethod: effectiveMethod,
+      cashBucket: effectiveImmediate ? effectiveBucket : null,
+      status: effectiveImmediate ? "COMPLETED" : "PENDING",
+      approvalStatus: effectiveImmediate ? "APPROVED" : "PENDING_APPROVAL",
+      approvedBy: effectiveImmediate ? (input.approvedByManagerId ?? actor.userId) : null,
+      approvedAt: effectiveImmediate ? new Date() : null,
+      partyType: partyCustomerId != null ? "CUSTOMER" : "OTHER",
+      partyId: partyCustomerId,
+      referenceNumber: effectiveMethod === "CARD" && refundRef ? refundRef : null,
+      internalNote: `WORK_ORDER_CUSTOMER_REFUND:APPLIED:${Number(wo.id)}:${Number(part.collectionId)}`,
+      description: `رد جزئي لحصة عربون مسودة على أمر الشغل ${wo.orderNumber} — ${reason}`,
+      createdBy: actor.userId,
+    });
+    const outReceiptId = extractInsertId(inserted);
+    refundReceiptIds.push(outReceiptId);
+
+    if (part.draftId != null) {
+      await tx.insert(orderPayments).values({
+        draftId: part.draftId,
+        branchId: Number(wo.branchId),
+        customerId: partyCustomerId,
+        kind: "REFUND",
+        amount: toDbMoney(take),
+        method: effectiveMethod,
+        receiptId: outReceiptId,
+        shiftId: effectiveImmediate && effectiveBucket === "DRAWER" ? targetShiftId : null,
+        parentPaymentId: part.collectionId,
+        appliedKind: "WORKORDER",
+        appliedId: Number(wo.id),
+        createdBy: actor.userId,
+      });
+    }
+
+    if (effectiveImmediate) {
+      const assetRole = paymentAssetRole(effectiveMethod, effectiveBucket, "OUT");
+      const postingSource = {
+        roleDebits: { OTHER_LIABILITY: take },
+        roleCredits: { [assetRole]: take },
+      };
+      await postEntry(tx, {
+        entryType: "PAYMENT_OUT",
+        branchId: Number(wo.branchId),
+        receiptId: outReceiptId,
+        customerId: partyCustomerId,
+        amount: take,
+        paymentMethod: effectiveMethod,
+        notes: `رد جزئي لحصة عربون مسودة أمر الشغل ${wo.orderNumber} — ${reason}`,
         postingIntent: createPostingIntent(
           "PAYMENT_OUT_OTHER",
           "PAYMENT_OUT",

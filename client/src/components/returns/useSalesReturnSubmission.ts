@@ -51,6 +51,8 @@ export function useSalesReturnSubmission(
     | "salesRefundMethod"
     | "salesCardRef"
     | "setSalesCardRef"
+    | "splitCardAmount"
+    | "splitCashAmount"
     | "salesReason"
     | "setSalesReason"
     | "openDrawers"
@@ -176,7 +178,23 @@ export function useSalesReturnSubmission(
     }
 
     const usesTreasury = selectedShiftId === SALES_RETURN_TREASURY_CHOICE;
-    if (settlementMethod === "CASH" && effectiveCashOrCardRefund > 0) {
+    const cashRequiredAmount =
+      settlementMethod === "SPLIT"
+        ? Number(ctx.splitCashAmount || 0)
+        : effectiveCashOrCardRefund;
+    if (settlementMethod === "SPLIT") {
+      const cAmt = Number(ctx.splitCashAmount || 0);
+      const bAmt = Number(ctx.splitCardAmount || 0);
+      if (!(cAmt > 0) || !(bAmt > 0) || Math.abs(cAmt + bAmt - effectiveCashOrCardRefund) > 0.01) {
+        notify.warn("تأكد من أن مجموع النقد والبطاقة يطابق صافي المسترد وأن كلا الجزأين أكبر من صفر");
+        return;
+      }
+      if (!salesCardRef.trim()) {
+        notify.warn("أدخل رقم مرجع عملية الاسترداد بالبطاقة لتوثيق حصة البطاقة");
+        return;
+      }
+    }
+    if ((settlementMethod === "CASH" || settlementMethod === "SPLIT") && cashRequiredAmount > 0) {
       if (!usesTreasury && openDrawers.length === 0) {
         notify.warn(
           "لا توجد وردية كاشير مفتوحة حالياً في الفرع لصرف النقد منها — افتح وردية أولاً أو اختر خزينة الفرع أو طريقة أخرى",
@@ -236,7 +254,9 @@ export function useSalesReturnSubmission(
           : `استرداد نقدي من درج [وردية #${selectedShiftId} — ${selectedDrawer?.userName || "الكاشير"}]`
         : settlementMethod === "CARD"
           ? "استرداد بالبطاقة"
-          : settlementMethod === "STORE_CREDIT"
+          : settlementMethod === "SPLIT"
+            ? `استرداد مقسوم (${fmt(ctx.splitCashAmount)} نقداً + ${fmt(ctx.splitCardAmount)} بطاقة)`
+            : settlementMethod === "STORE_CREDIT"
             ? "إيداع رصيد متجر بحساب العميل"
             : "معادلة ذمم وإنقاص حساب العميل الآجل";
 
@@ -297,15 +317,24 @@ export function useSalesReturnSubmission(
       settlement: {
         method: settlementMethod,
         totalAmount: String(salesTotal),
+        ...(settlementMethod === "SPLIT"
+          ? {
+              cashAmount: ctx.splitCashAmount,
+              cardAmount: ctx.splitCardAmount,
+            }
+          : {}),
         cashBucket:
-          settlementMethod === "CASH" && effectiveCashOrCardRefund > 0
+          (settlementMethod === "CASH" || settlementMethod === "SPLIT") && cashRequiredAmount > 0
             ? usesTreasury
               ? "TREASURY"
               : "DRAWER"
             : undefined,
-        shiftId: settlementMethod === "CASH" && effectiveCashOrCardRefund > 0 && !usesTreasury
-          ? (selectedShiftId ?? undefined)
-          : undefined,
+        shiftId:
+          (settlementMethod === "CASH" || settlementMethod === "SPLIT") &&
+          cashRequiredAmount > 0 &&
+          !usesTreasury
+            ? (selectedShiftId ?? undefined)
+            : undefined,
         reference: salesCardRef.trim() || undefined,
       },
       reason: salesReason.trim() || undefined,

@@ -162,7 +162,14 @@ function resolveLine(line: ResolvedDuplicateLine): ComparableLine | null {
     return null;
   const service =
     line.isService || line.lineKind === "PRINT" || line.lineKind === "CUSTOM";
-  if (service && !details) return null;
+  const titleCarriesSpecificOrder =
+    line.lineKind === "CUSTOM" &&
+    !line.printSpec &&
+    !line.customizationSnapshot &&
+    text(line.title).split(/\s+/).filter(Boolean).length >= 2;
+  const effectiveDetails =
+    details || (titleCarriesSpecificOrder ? text(line.title) : "");
+  if (service && !effectiveDetails) return null;
   if (line.variantId == null && (!service || !text(line.title))) return null;
   // Variants retain color/size identity. Bundle quantities cannot be converted through factor=0.
   const unitIdentity =
@@ -174,9 +181,9 @@ function resolveLine(line: ResolvedDuplicateLine): ComparableLine | null {
       ? `service:${text(line.title)}`
       : `variant:${line.variantId}${unitIdentity}`;
   return {
-    key: `${productIdentity}:spec:${details}`,
+    key: `${productIdentity}:spec:${effectiveDetails}`,
     productIdentity,
-    details,
+    details: effectiveDetails,
     quantity,
     source: line,
   };

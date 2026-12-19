@@ -50,6 +50,7 @@ import { InvoiceCrossLinksBar, canUserReadModule } from "@/components/invoice/In
 import { InvoiceWorkOrderSection, resolveInvoiceDisplayItems } from "@/components/invoice/InvoiceWorkOrderSection";
 import { InvoiceMaterialsPanel } from "@/components/invoice/InvoiceMaterialsPanel";
 import { InvoiceCostProfitCard } from "@/components/invoice/InvoiceCostProfitCard";
+import { InvoicePaymentRailMeta } from "@/components/invoice/InvoicePaymentRailMeta";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useParams, useSearch } from "wouter";
 import { ChevronDown, Download, FileText, FileWarning, Package, Pencil, Printer, RotateCcw, Truck } from "lucide-react";
@@ -108,6 +109,7 @@ export default function InvoiceDetail() {
   } | null>(null);
   const [error, setError] = useState("");
   const [done, setDone] = useState("");
+  const [confirmInTransitCounter, setConfirmInTransitCounter] = useState(false);
   const [printingReceipt, setPrintingReceipt] = useState(false);
   const [printingShippingLabel, setPrintingShippingLabel] = useState(false);
   const [printingDocument, setPrintingDocument] = useState(false);
@@ -342,6 +344,11 @@ export default function InvoiceDetail() {
       data.consignmentParcelStatus === "ACCEPTED" ||
       data.consignmentParcelStatus === "OUT_FOR_DELIVERY" ||
       data.consignmentParcelStatus === "FAILED");
+  const isInTransitConsignment =
+    data.consignmentId != null &&
+    ["ASSIGNED", "ACCEPTED", "DISPATCHED", "OUT_FOR_DELIVERY", "FAILED"].includes(
+      String(data.consignmentParcelStatus ?? data.consignmentStatus ?? ""),
+    );
   // Active COD is reconciled by the same cancellation transaction. Terminal
   // write-offs/returned parcels keep their dedicated delivery workflow.
   const deliveryCancellationBlockReason = data.consignmentId == null ? null
@@ -592,6 +599,9 @@ export default function InvoiceDetail() {
   async function submit() {
     setError("");
     setDone("");
+    if (isInTransitConsignment && !confirmInTransitCounter) {
+      return setError("أكّد مربع التحصيل بالفرع لطرد التوصيل النشط أولاً لمنع ازدواج القبض مع المندوب.");
+    }
     if (splitTender.active) {
       const splitRes = splitTender.appliedPayments(remaining.toFixed(2));
       if (!splitRes || !D(splitRes.appliedAmount).gt(0)) return setError(splitTender.problem(remaining.toFixed(2)) ?? "أكمل تأكيد الدفعات المقسّمة أولاً.");
@@ -601,7 +611,7 @@ export default function InvoiceDetail() {
       if (!(await confirm({ variant: "info", title: "تسجيل دفعة مقسّمة على الفاتورة؟", description: `سيُسجَّل دفع مبلغ ${fmt(amt.toFixed(2))} (${sumSummary.compactSummaryAr}) على الفاتورة ${data.invoiceNumber}. المتبقّي بعدها: ${fmt(round2(remaining.minus(amt)).toFixed(2))}.`, confirmText: "تسجيل الدفعة" }))) return;
       lastPaySnapRef.current = { amount: amt.toFixed(2), method: sumSummary.isSplit ? "MIXED" : sumSummary.effectiveMethod, reference: sumSummary.cardReferences.join("، ") || undefined, payments: splitRes.legs, invoiceTotal: hasExtraCharges ? combinedTotal : data.total, paidBefore: hasExtraCharges ? combinedPaid : data.paidAmount, remainingAfter: round2(remaining.minus(amt)).toFixed(2) };
       actionPrintWinRef.current = preopenDocumentWindow();
-      pay.mutate({ invoiceId, amount: amt.toFixed(2), payments: splitRes.legs, clientRequestId } as Parameters<typeof pay.mutate>[0]);
+      pay.mutate({ invoiceId, amount: amt.toFixed(2), payments: splitRes.legs, ...(isInTransitConsignment ? { allowInTransitCounter: true } : {}), clientRequestId } as Parameters<typeof pay.mutate>[0]);
       return;
     }
     if (!isPosPaymentMethodEnabled(payMethod)) return setError(posPaymentRejectionMessage(payMethod));
@@ -640,6 +650,7 @@ export default function InvoiceDetail() {
             externalPaymentAttemptId: externalAttempt!.attemptId!,
             externalPaymentDeviceId: externalAttempt!.deviceId,
           }),
+      ...(isInTransitConsignment ? { allowInTransitCounter: true } : {}),
       clientRequestId,
     });
   }
@@ -933,6 +944,8 @@ export default function InvoiceDetail() {
       />
 
       <InvoiceCrossLinksBar inv={data} user={me.data} />
+      <div className="grid gap-4 lg:grid-cols-12 items-start">
+      <div className="lg:col-span-8 space-y-4">
       <InvoiceWorkOrderSection inv={data} user={me.data} />
 
       {(data.returns ?? []).length > 0 && (
@@ -1002,12 +1015,15 @@ export default function InvoiceDetail() {
         </CardContent>
       </Card>
 
+      {canReadCorrectionHistory && <InvoiceCorrectionHistoryCard isLoading={corrections.isLoading} history={corrections.data} />}
+      </div>
+      <div className="lg:col-span-4 lg:sticky lg:top-4 space-y-4">
       {canPay && remaining.gt(0) && canRecordPayment && (
         <Card>
           <CardHeader className="pb-3">
             <CardTitle className="text-base">تسديد دفعة</CardTitle>
           </CardHeader>
-          <CardContent className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+          <CardContent className="grid grid-cols-1 gap-3 items-end">
             <div className="space-y-1">
               <Label>
                 المبلغ (المتبقّي:{" "}
@@ -1047,6 +1063,15 @@ export default function InvoiceDetail() {
               <SplitTenderButton draft={splitTender} due={remaining.toFixed(2)} disabled={pay.isPending} />
               {splitTender.active && <span className="text-xs font-bold text-primary">{summarizeTenderLegs(splitTender.parts).compactSummaryAr}</span>}
             </div>
+            <InvoicePaymentRailMeta
+              isSplit={splitTender.active}
+              splitSummaryAr={splitTender.active ? summarizeTenderLegs(splitTender.parts).compactSummaryAr : null}
+              payMethod={payMethod}
+              isInTransitConsignment={isInTransitConsignment}
+              consignmentNumber={(data as { consignmentNumber?: string | null }).consignmentNumber ?? null}
+              confirmInTransitCounter={confirmInTransitCounter}
+              onToggleInTransitCounter={setConfirmInTransitCounter}
+            />
             {!splitTender.active && payMethod !== "CASH" && canInitiatePayment && canConfirmPayment && (
               <div className="md:col-span-3 rounded-xl border bg-card p-3">
                 <PaymentReferenceField
@@ -1055,7 +1080,7 @@ export default function InvoiceDetail() {
                 />
               </div>
             )}
-            <Button onClick={submit} disabled={pay.isPending}>{pay.isPending ? "جارٍ…" : "تسجيل الدفعة"}</Button>
+            <Button onClick={submit} disabled={pay.isPending || (isInTransitConsignment && !confirmInTransitCounter)}>{pay.isPending ? "جارٍ…" : "تسجيل الدفعة"}</Button>
           </CardContent>
         </Card>
       )}
@@ -1069,8 +1094,8 @@ export default function InvoiceDetail() {
           </CardContent>
         </Card>
       )}
-
-      {canReadCorrectionHistory && <InvoiceCorrectionHistoryCard isLoading={corrections.isLoading} history={corrections.data} />}
+      </div>
+      </div>
 
       <Dialog open={correctionOpen} onOpenChange={setCorrectionOpen}>
         <DialogContent className="sm:max-w-xl">

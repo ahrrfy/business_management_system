@@ -616,7 +616,11 @@ export async function convertToBaseQuantity(
   productUnitId: number,
   quantity: DecimalInput,
   variantId?: number,
-  options: { allowFractionalBase?: boolean } = {},
+  options: {
+    allowFractionalBase?: boolean;
+    allowInactive?: boolean;
+    inactiveErrorCode?: "BAD_REQUEST" | "PRECONDITION_FAILED";
+  } = {},
 ): Promise<ConvertResult> {
   const rows = await tx
     // `unitName` للرسالة وحدها: «وحدة المنتج معطّلة» بلا اسمِ الوحدة تُجبر الموظّف على تخمين
@@ -652,9 +656,9 @@ export async function convertToBaseQuantity(
       }),
     });
   }
-  if (u.isActive === false) {
+  if (u.isActive === false && !options.allowInactive) {
     throw new TRPCError({
-      code: "BAD_REQUEST",
+      code: options.inactiveErrorCode ?? "BAD_REQUEST",
       message: appErrorMessage({
         what: `وحدة «${u.unitName}» معطّلة`,
         why: "الوحدة المعطّلة لا تُستعمَل في حركةٍ جديدة، وقد عُطِّلت بعد فتح هذه الشاشة",

@@ -64,6 +64,7 @@ import {
 } from "@/components/pos/posShared";
 import { serializeRecipeSelectionsKey } from "@shared/recipeVariantSelection";
 import { POSHeader } from "@/components/pos/POSHeader";
+import { useLastPosReceipt } from "@/components/pos/useLastPosReceipt";
 import { TabBar } from "@/components/pos/TabBar";
 import { CartPanel } from "@/components/pos/CartPanel";
 import { PaymentPanel } from "@/components/pos/PaymentPanel";
@@ -222,7 +223,11 @@ export default function POS() {
   const [receipt,        setReceipt]        = useState<Receipt | null>(null);
   // خطأ بيع حرِج ثابت (نقص مخزون/رفض) — بديلٌ دائم عن toast العابر: يبقى في لوحة الدفع حتى يبدأ الكاشير محاولة جديدة أو يُغلقه.
   const [saleError,      setSaleError]      = useState<string | null>(null);
-  const [lastInv,        setLastInv]        = useState<{ num: string; total: number } | null>(null);
+  const { lastInv, setLastInv, lastReceipt, canReprintLast, reprintLast } = useLastPosReceipt({
+    storageKey: `pos.lastReceipt.${branchId ?? 0}`,
+    receipt,
+    onReprint: (rec) => { reservePrintWindow(); void printAuthorizedReceipt(rec, true).catch((e) => notify.err(e)); },
+  });
   const [shifting,       setShifting]       = useState(false);
   const [cashDropping,   setCashDropping]   = useState(false);
   const [opening,        setOpening]        = useState("0");
@@ -396,10 +401,10 @@ export default function POS() {
       const { recipeSelections: rawSel, ...target } = prev[i];
       const safeSel = currentRow.isService && rawSel?.length ? rawSel : undefined;
       const targetKey = serializeRecipeSelectionsKey(safeSel);
-      const dupIdx = prev.findIndex((c, idx) => idx !== i && !c.digital && c.row.productUnitId === currentRow.productUnitId && serializeRecipeSelectionsKey(currentRow.isService ? c.recipeSelections : undefined) === targetKey);
+      const dupIdx = prev.findIndex((c, idx) => idx !== i && !c.digital && !(c as { isGift?: boolean }).isGift && !(prev[i] as { isGift?: boolean }).isGift && c.row.productUnitId === currentRow.productUnitId && serializeRecipeSelectionsKey(currentRow.isService ? c.recipeSelections : undefined) === targetKey);
       if (dupIdx >= 0) {
         const { recipeSelections: _dupSel, ...dupBase } = prev[dupIdx];
-        const merged = { ...dupBase, ...(safeSel ? { recipeSelections: safeSel } : {}), qty: prev[dupIdx].qty + target.qty, row: currentRow };
+        const merged = { ...dupBase, ...(safeSel ? { recipeSelections: safeSel } : {}), qty: prev[dupIdx].qty + target.qty, row: currentRow, disc: undefined, origPrice: undefined };
         const next = prev.filter((_, idx) => idx !== i && idx !== dupIdx);
         next.unshift(merged);
         return { ...couponReset, cart: next, selId: lineIdOf(merged) };
@@ -1007,6 +1012,7 @@ export default function POS() {
     creditPrompt,
     setCreditPrompt,
     receipt,
+    lastReceipt,
     setReceipt,
     shifting,
     setShifting,
@@ -1091,11 +1097,13 @@ export default function POS() {
         searchRef={searchRef}
         handleScanKeyDown={handleScanKeyDown}
         lastInv={lastInv}
+        canReprintLast={canReprintLast}
+        onReprintLast={reprintLast}
         onOpenCards={() => setCardsOpen(true)}
         cardsDisabled={offline}
         cardsDisabledReason={offline ? "البيع الرقمي يحتاج اتصالاً بالخادم" : undefined}
         branchName={activeBranchName}
-        branchId={branchId}
+        branchId={branchId} effectiveTier={effectiveTier} customerId={activeTab.customerId}
         offline={offline}
       />
 

@@ -110,6 +110,9 @@ import {
   addWorkOrderDeposit,
   refundWorkOrderDepositPartial,
 } from "../services/workOrder/depositAdjust";
+import { appliedCollectionsForWorkOrder } from "../services/deposits";
+import { loadWorkOrderDepositReceiptBalances } from "../services/workOrder/depositReceiptSet";
+import { recordWorkOrderSpoilage } from "../services/workOrder/materials";
 import { addWorkOrderExtraCharge } from "../services/workOrder/extraCharges";
 import { currentOnlineOrderStatus } from "../services/storeAdmin/onlineOrderTracking";
 const workOrderCreatorUser = alias(users, "workOrderCreatorUser");
@@ -1441,6 +1444,45 @@ export const workOrderRouter = router({
     const nextActionReason =
       nextAction == null ? nextActionTerminalReason("WORK_ORDER", wo.status) : null;
 
+    let getExtraCharges: InvoiceExtraChargesSummary | null = null;
+    if (wo.invoiceId != null && wo.invoiceStatus != null && !isDeadInvoiceStatus(wo.invoiceStatus)) {
+      getExtraCharges = await loadInvoiceExtraCharges(db, {
+        id: Number(wo.invoiceId),
+        branchId: Number(wo.branchId),
+        sourceId: `WO-${wo.id}`,
+        correctionOfInvoiceId: null,
+      });
+    } else {
+      const preExtraMap = await loadWorkOrderLinkedChargesBeforeInvoice([Number(wo.id)]);
+      getExtraCharges = preExtraMap.get(Number(wo.id))?.extraCharges ?? null;
+    }
+    const getExtraTotalD = getExtraCharges
+      ? round2(money(getExtraCharges.total).minus(money(getExtraCharges.refundedTotal ?? "0")))
+      : money(0);
+    const getExtraPaidD = getExtraCharges
+      ? round2(
+          money(
+            getExtraCharges.paidAmount ??
+              getExtraCharges.payments?.reduce((s, p) => s.plus(money(p.amount)), money(0)) ??
+              getExtraTotalD,
+          ),
+        )
+      : money(0);
+    const getExtraUnpaidD = getExtraCharges
+      ? round2(
+          money(
+            getExtraCharges.unpaidAmount ??
+              (getExtraTotalD.minus(getExtraPaidD).gt(0)
+                ? getExtraTotalD.minus(getExtraPaidD)
+                : money(0)),
+          ),
+        )
+      : money(0);
+    const extraTotal = (getExtraTotalD.gt(0) ? getExtraTotalD : money(0)).toFixed(2);
+    const extraPaid = (getExtraPaidD.gt(0) ? getExtraPaidD : money(0)).toFixed(2);
+    const extraUnpaid = (getExtraUnpaidD.gt(0) ? getExtraUnpaidD : money(0)).toFixed(2);
+    const hasGetExtra = money(extraTotal).gt(0) || money(extraPaid).gt(0);
+
     const getFin = resolveWorkOrderHandoverFinancials(
       {
         salePrice: String(wo.salePrice),
@@ -1455,7 +1497,57 @@ export const workOrderRouter = router({
             paidAmount: wo.invoicePaidAmount ?? "0",
           }
         : null,
+      hasGetExtra ? { extraTotal, extraPaid } : null,
     );
+
+    const depositBreakdown: Array<{ source: "DRAFT" | "DIRECT"; method: string; amount: string }> = [];
+    try {
+      const applied = await appliedCollectionsForWorkOrder(db as never, Number(wo.id));
+      for (const part of applied) {
+        if (money(part.amount).gt(0)) {
+          depositBreakdown.push({
+            source: "DRAFT",
+            method: String(part.method),
+            amount: round2(money(part.amount)).toFixed(2),
+          });
+        }
+      }
+      const appliedSum = applied.reduce((s, p) => s.plus(money(p.amount)), money(0));
+      const directExp = round2(money(wo.deposit ?? "0").minus(appliedSum));
+      if (directExp.gt(0)) {
+        const directDepositReceiptId = (wo as { depositReceiptId?: number | null }).depositReceiptId;
+        const directRows = await loadWorkOrderDepositReceiptBalances(
+          db as never,
+          {
+            id: Number(wo.id),
+            branchId: Number(wo.branchId),
+            depositReceiptId: directDepositReceiptId != null ? Number(directDepositReceiptId) : null,
+          },
+          directExp.toFixed(2),
+          { lock: false },
+        );
+        for (const dr of directRows) {
+          if (money(dr.remainingAmount).gt(0)) {
+            depositBreakdown.push({
+              source: "DIRECT",
+              method: String(dr.receipt.paymentMethod ?? "CASH"),
+              amount: round2(money(dr.remainingAmount)).toFixed(2),
+            });
+          }
+        }
+      }
+    } catch {
+      // في حال غياب سجلات تاريخية مفصلة يبقى إجمالي العربون الأساسي المصدر المعتمد للعرض.
+    }
+    const financialFields = {
+      effectiveSalePrice: getFin.salePrice,
+      effectiveDeposit: getFin.deposit,
+      extraTotal,
+      extraPaid,
+      extraUnpaid,
+      extraCharges: getExtraCharges,
+      depositBreakdown,
+    };
     const getRem = round2(money(getFin.salePrice).minus(money(getFin.deposit ?? "0")));
     const getBookedD =
       wo.invoiceId != null &&
@@ -1496,6 +1588,7 @@ export const workOrderRouter = router({
         ...wo,
         ...deliveryInfo,
         ...creditFields,
+        ...financialFields,
         materialsCost: null as unknown as string,
         laborCost: null as unknown as string,
         materials: safeMaterials,
@@ -1508,8 +1601,25 @@ export const workOrderRouter = router({
         nextActionReason,
       };
     }
-    return { ...wo, ...deliveryInfo, ...creditFields, materials, images, designPinnedRevision, blockingTask, siblings, qrPayload, nextAction, nextActionReason };
+    return { ...wo, ...deliveryInfo, ...creditFields, ...financialFields, materials, images, designPinnedRevision, blockingTask, siblings, qrPayload, nextAction, nextActionReason };
   }),
+
+  recordSpoilage: workordersExecProcedure
+    .input(
+      z.object({
+        workOrderId: z.number().int().positive(),
+        variantId: z.number().int().positive(),
+        baseQuantity: z.number().positive().refine(isQuantity, "كمية التالف غير صالحة"),
+        reason: z.string().trim().min(3).max(500),
+      }),
+    )
+    .mutation(({ input, ctx }) =>
+      recordWorkOrderSpoilage(input, {
+        userId: ctx.user.id,
+        branchId: ctx.user.branchId ?? 0,
+        role: ctx.user.role,
+      }),
+    ),
 
   getByNumber: workordersReadProcedure
     .input(z.object({ orderNumber: z.string().trim().min(1) }))
@@ -2120,9 +2230,14 @@ export const workOrderRouter = router({
               )[0]
             : null;
         const receptionCollectible =
-          (inv.shiftId == null && inv.sourceType === "WORKORDER") ||
-          (invShiftRow != null &&
-            ["RECEPTION", "PRINT_SERVICES"].includes(invShiftRow.shiftType));
+          !isDeadInvoiceStatus(inv.status) &&
+          ((invShiftRow != null &&
+            ["RECEPTION", "PRINT_SERVICES"].includes(invShiftRow.shiftType)) ||
+            inv.sourceType === "WORKORDER" ||
+            inv.sourceType === "ONLINE" ||
+            inv.sourceType === "ORDER" ||
+            inv.paymentMode === "COD" ||
+            Boolean(activeCn));
         const invRemD = round2(money(invFin.salePrice).minus(money(invFin.deposit ?? "0")));
         const invGoodsBookedD =
           inv.customerId != null && !isDeadInvoiceStatus(inv.status)
@@ -3026,6 +3141,8 @@ export const workOrderRouter = router({
         clientRequestId: z.string().optional().nullable(),
         /** إقرارُ تسليم جزءٍ من طلبٍ إخوتُه لم يجهزوا (ش٥) — يفشل مغلقاً بدونه. */
         partialDispatchConfirmed: z.boolean().optional(),
+        /** تحويل ذرّي من توصيل غير مُسنَد إلى استلام مباشر بالفرع داخل نفس معاملة التسليم */
+        convertToDirectPickup: z.boolean().optional(),
         /** إضافة المتبقي غير المستحصل إلى ذمة العميل (باعتماد مدير) */
         addToCustomerDebt: z.boolean().optional(),
         /** بيانات اعتماد المدير للموافقة على إضافة المتبقي إلى ذمة العميل (شارة باركود / PIN / بريد وكلمة مرور) */
@@ -3062,8 +3179,10 @@ export const workOrderRouter = router({
           });
         }
       }
+      const effectiveAddToDebt = Boolean(input.addToCustomerDebt || approvedByManagerId != null);
       const deliverPayload = {
         ...input,
+        addToCustomerDebt: effectiveAddToDebt,
         managerOverrideByUserId: approvedByManagerId,
         enforceDebtApproval: true,
         enforceExternalPaymentProof: true,
@@ -3073,7 +3192,7 @@ export const workOrderRouter = router({
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
           const res = await deliverWorkOrder(deliverPayload, { userId: ctx.user.id, branchId: ctx.user.branchId ?? 1, role: ctx.user.role });
-          if (input.addToCustomerDebt) {
+          if (effectiveAddToDebt) {
             await logAudit(ctx, {
               action: "workOrder.deliver.debtApproved",
               entityType: "workOrder",

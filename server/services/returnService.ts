@@ -129,6 +129,7 @@ import {
   loadRefundCaps,
 } from "./returns/refundCaps";
 import {
+  allocateSplitRefundLegsAcrossGoodsAndExtra,
   lockInvoiceExtraChargesForReversalTx,
   reverseInvoiceExtraChargesInTx,
   type ExtraChargeReturnSelection,
@@ -498,6 +499,7 @@ export async function returnSaleInTx(
     componentRights?: ComponentRightsReturn;
     componentRefunds?: ComponentRightsRefundLeg[];
     validateComponentRightsTx?: () => Promise<void>;
+    splitRefundLegs?: ComponentRightsRefundLeg[];
   } = {},
 ) {
   // `refund` يبقى عقد العملاء المسجّلين كما هو. أمّا العابر فـresolution هو مصدر الحقيقة
@@ -515,7 +517,7 @@ export async function returnSaleInTx(
       }
     : input.refund;
   const refundLegs: ComponentRightsRefundLeg[] =
-    options.componentRefunds ?? (refund ? [refund] : []);
+    options.splitRefundLegs ?? options.componentRefunds ?? (refund ? [refund] : []);
   if (
     options.componentRefunds &&
     (!options.componentRights || !options.validateComponentRightsTx)
@@ -541,7 +543,12 @@ export async function returnSaleInTx(
               componentRights: options.componentRights,
               componentRefunds: options.componentRefunds,
             }
-          : input,
+          : options.splitRefundLegs
+            ? {
+                input,
+                splitRefundLegs: options.splitRefundLegs,
+              }
+            : input,
       )
     : null;
   // Idempotency: تكرار الطلب نفسه يُعاد تشغيله بنتيجة المرتجع الأول بلا استرداد مكرّر.
@@ -1698,7 +1705,8 @@ export async function returnSaleInTx(
         }),
       });
     }
-    const refundMethod = refund?.method;
+    const refundMethod =
+      refund?.method ?? options.splitRefundLegs?.[0]?.method;
     const effectiveFeeDeduction = round2(
       Decimal.min(
         maxRecoupableDeliveryFee,
@@ -1727,10 +1735,57 @@ export async function returnSaleInTx(
         refundMethod,
         netCombinedReturnDocValue,
       );
-      if (options.componentRefunds)
+      if (options.componentRefunds || options.splitRefundLegs)
         refundCap = Decimal.min(caps.pool, netCombinedReturnDocValue);
+      if (options.splitRefundLegs && options.splitRefundLegs.length > 0) {
+        const legsSum = round2(
+          options.splitRefundLegs.reduce(
+            (s, leg) => s.plus(money(leg.amount)),
+            money(0),
+          ),
+        );
+        if (!legsSum.eq(requestedRefund) || options.splitRefundLegs.some((leg) => money(leg.amount).lte(0))) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: "تعذّر تسجيل الاسترداد المقسوم",
+              why: `مجموع أرجل الاسترداد (${legsSum.toFixed(2)} د.ع) لا يطابق صافي المبلغ المطلوب ردّه (${requestedRefund.toFixed(2)} د.ع) أو يحوي جزءاً غير موجب`,
+              doThis: "تأكد من توزيع صافي المرتجع بدقة بين النقد والبطاقة مع كون كل جزء أكبر من صفر",
+            }),
+          });
+        }
+        const splitCardSum = round2(
+          options.splitRefundLegs
+            .filter((leg) => leg.method === "CARD")
+            .reduce((s, leg) => s.plus(money(leg.amount)), money(0)),
+        );
+        const cardCap = caps.netByMethod.get("CARD") ?? money(0);
+        if (splitCardSum.gt(cardCap)) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: "مبلغ الاسترداد للبطاقة يتجاوز صافي المقبوض بالبطاقة",
+              why: `حصة البطاقة المطلوبة (${splitCardSum.toFixed(2)} د.ع) أكبر من صافي المقبوض بالبطاقة على هذه الفاتورة (${cardCap.toFixed(2)} د.ع)`,
+              doThis: "خفّض حصة البطاقة لتكون ضمن المقبوض بالبطاقة وأكمل الباقي نقداً",
+            }),
+          });
+        }
+        for (const leg of options.splitRefundLegs) {
+          if (leg.method === "CARD" && !(leg.reference?.trim())) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: appErrorMessage({
+                what: "تعذّر تسجيل استرداد المرتجع على البطاقة",
+                why: "مرجع عملية البطاقة مطلوب لتوثيق حصة البطاقة في الاسترداد المقسوم",
+                doThis: "نفّذ ردّ حصة البطاقة على الجهاز وأدخل رقم العملية المطبوع في حقل المرجع",
+              }),
+            });
+          }
+        }
+      }
       if (
         !options.componentRefunds &&
+        !options.splitRefundLegs &&
         inv.paymentMethod === "MIXED" &&
         refundMethod !== "CASH"
       ) {
@@ -1741,6 +1796,7 @@ export async function returnSaleInTx(
       }
       if (
         !options.componentRefunds &&
+        !options.splitRefundLegs &&
         refundMethod === "CARD" &&
         requestedRefund.gt(0) &&
         !(refund?.reference?.trim())
@@ -1861,9 +1917,17 @@ export async function returnSaleInTx(
         });
       }
     }
+    const cashRefundAmount = options.splitRefundLegs
+      ? round2(
+          options.splitRefundLegs
+            .filter((leg) => leg.method === "CASH")
+            .reduce((sum, leg) => sum.plus(money(leg.amount)), money(0)),
+        )
+      : refundMethod === "CASH"
+        ? requestedRefund
+        : money(0);
     if (
-      refundMethod === "CASH" &&
-      requestedRefund.gt(0) &&
+      cashRefundAmount.gt(0) &&
       prelockedRefundSource != null
     ) {
       if (prelockedRefundSource.cashBucket === "TREASURY") {
@@ -1873,7 +1937,7 @@ export async function returnSaleInTx(
         branchId: Number(inv.branchId),
         cashBucket: prelockedRefundSource.cashBucket,
         shiftId: prelockedRefundSource.shiftId,
-        amount: requestedRefund,
+        amount: cashRefundAmount,
         operation: "استرداد مرتجع البيع نقداً",
       });
     }
@@ -2024,6 +2088,16 @@ export async function returnSaleInTx(
     const { refundRequest: extraOnlyRefundReq } = await validateRefundAgainstCaps(
       money(0),
     );
+    const extraOnlySplit =
+      options.splitRefundLegs &&
+      options.splitRefundLegs.length > 0 &&
+      extraOnlyRefundReq.gt(0)
+        ? allocateSplitRefundLegsAcrossGoodsAndExtra(
+            options.splitRefundLegs,
+            money(0),
+            extraOnlyRefundReq,
+          ).extraLegs
+        : undefined;
     const extraOnlyMethod =
       refund && extraOnlyRefundReq.gt(0) && refund.method !== "CHECK"
         ? refund.method
@@ -2039,6 +2113,7 @@ export async function returnSaleInTx(
         inv.customerId != null ? Number(inv.customerId) : null,
       reference: refund?.reference ?? null,
       maxPayout: extraOnlyRefundReq,
+      ...(extraOnlySplit ? { payoutLegs: extraOnlySplit } : {}),
       allowCourierCustodyRelease: isUnremittedDelivery,
       reason:
         resolutionReason ??
@@ -2231,7 +2306,12 @@ export async function returnSaleInTx(
           .baseQuantity ?? 0;
       return (item.returnedBaseQuantity ?? 0) + requested >= item.baseQuantity;
     });
-  if (fullyReturnedNow && !input.internalCorrectionReversal && !rights.length) {
+  if (
+    fullyReturnedNow &&
+    !input.internalCorrectionReversal &&
+    !rights.length &&
+    (!options.splitRefundLegs || options.splitRefundLegs.length <= 1)
+  ) {
     const priorFull = (
       await tx
         .select({
@@ -3469,8 +3549,19 @@ export async function returnSaleInTx(
     returnedTotal,
     totalPartialRefundRequest,
   );
-  const goodsRefundLegs: ComponentRightsRefundLeg[] =
-    hasExtraChargeLines && !options.componentRefunds && refund
+  const splitAllocated =
+    hasExtraChargeLines &&
+    options.splitRefundLegs &&
+    options.splitRefundLegs.length > 0
+      ? allocateSplitRefundLegsAcrossGoodsAndExtra(
+          options.splitRefundLegs,
+          partialGoodsRefundRequest,
+          partialExtraRefundRequest,
+        )
+      : null;
+  const goodsRefundLegs: ComponentRightsRefundLeg[] = splitAllocated
+    ? splitAllocated.goodsLegs
+    : hasExtraChargeLines && !options.componentRefunds && refund
       ? partialGoodsRefundRequest.gt(0)
         ? [{ ...refund, amount: partialGoodsRefundRequest.toFixed(2) }]
         : []
@@ -3695,6 +3786,7 @@ export async function returnSaleInTx(
             inv.customerId != null ? Number(inv.customerId) : null,
           reference: refund?.reference ?? null,
           maxPayout: partialExtraRefundRequest,
+          ...(splitAllocated ? { payoutLegs: splitAllocated.extraLegs } : {}),
           allowCourierCustodyRelease: isUnremittedDelivery,
           reason:
             resolutionReason ??

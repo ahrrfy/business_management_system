@@ -86,12 +86,17 @@ export function ManagerApprovalDialog({
 
   return (
     <div
-      className={cn("fixed inset-0 grid place-items-center bg-black/50 p-4", zIndexClass ?? "z-[95]")}
+      className={cn("fixed inset-0 grid place-items-center bg-black/50 p-4", zIndexClass ?? "z-[160]")}
       dir="rtl"
-      onClick={onCancel}
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => {
+        e.stopPropagation();
+        onCancel();
+      }}
     >
       <div
         className="w-full max-w-sm space-y-3 rounded-2xl bg-card p-5 shadow-2xl"
+        onPointerDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-2">

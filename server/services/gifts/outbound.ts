@@ -10,7 +10,7 @@ import { branches, customers, giftCampaigns, giftVoucherLines, giftVouchers, pro
 import { appErrorMessage } from "@shared/errors";
 import type { Tx } from "../../db";
 import { extractInsertId } from "../../lib/insertId";
-import { applyMovement, convertToBaseQuantity, isBundleVariant, isServiceVariant } from "../inventoryService";
+import { applyMovement, applyValuedInboundMovement, convertToBaseQuantity, isBundleVariant, isServiceVariant } from "../inventoryService";
 import { lockEconomicInventoryScope, readEconomicOwnedPositions } from "../inventory/economicOwnership";
 import { findIdempotentRefId, recordIdempotencyKey } from "../idempotency";
 import { postEntry } from "../ledgerService";
@@ -836,24 +836,35 @@ export async function reverseGift(
       .select({
         variantId: giftVoucherLines.variantId,
         baseQuantity: giftVoucherLines.baseQuantity,
+        lineCost: giftVoucherLines.lineCost,
+        unitCostSnapshot: giftVoucherLines.unitCostSnapshot,
       })
       .from(giftVoucherLines)
       .where(eq(giftVoucherLines.giftVoucherId, input.giftId));
 
     const qtyByVariant = new Map<number, number>();
+    const costByVariant = new Map<number, Decimal>();
     for (const ln of lines) {
       const vid = Number(ln.variantId);
-      qtyByVariant.set(vid, (qtyByVariant.get(vid) ?? 0) + Number(ln.baseQuantity));
+      const qty = Number(ln.baseQuantity);
+      qtyByVariant.set(vid, (qtyByVariant.get(vid) ?? 0) + qty);
+      const lineHistoricalCost =
+        ln.lineCost != null
+          ? money(ln.lineCost)
+          : round2(money(ln.unitCostSnapshot ?? "0").times(qty));
+      costByVariant.set(vid, (costByVariant.get(vid) ?? money(0)).plus(lineHistoricalCost));
     }
     const sortedVariantIds = Array.from(qtyByVariant.keys()).sort((a, b) => a - b);
     const branchId = Number(gift.branchId);
 
     if (gift.direction === "OUT") {
+      await lockEconomicInventoryScope(tx, sortedVariantIds);
       for (const variantId of sortedVariantIds) {
-        await applyMovement(tx, {
+        await applyValuedInboundMovement(tx, {
           variantId,
           branchId,
           baseQuantity: qtyByVariant.get(variantId)!,
+          historicalValue: round2(costByVariant.get(variantId) ?? money(0)).toFixed(2),
           movementType: "IN",
           referenceType: "GIFT_OUT_REV",
           referenceId: input.giftId,

@@ -14,7 +14,7 @@ export interface PrintSalesReturnData {
   customerName: string;
   customerPhone?: string | null;
   disposition: "RESTOCK" | "DAMAGED";
-  method: "CASH" | "CARD" | "STORE_CREDIT" | "CREDIT_OFFSET";
+  method: "CASH" | "CARD" | "SPLIT" | "STORE_CREDIT" | "CREDIT_OFFSET";
   cashBucket?: "DRAWER" | "TREASURY" | string | null;
   shiftId?: number | string | null;
   shiftUserName?: string | null;
@@ -60,9 +60,11 @@ export async function printSalesReturnReceipt(
       ? "استرداد نقدي"
       : data.method === "CARD"
         ? "استرداد بالبطاقة"
-        : data.method === "CREDIT_OFFSET"
-          ? "معادلة ذمم (خصم من حساب العميل الآجل)"
-          : "قسيمة رصيد متجر (Store Credit)";
+        : data.method === "SPLIT"
+          ? "استرداد مقسوم (نقدي + بطاقة)"
+          : data.method === "CREDIT_OFFSET"
+            ? "معادلة ذمم (خصم من حساب الزبون الآجل)"
+            : "قسيمة رصيد متجر";
 
   const dispositionLabel =
     data.disposition === "RESTOCK"

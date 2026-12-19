@@ -420,6 +420,7 @@ export async function getReceptionDuplicateOrders(
         eq(workOrders.branchId, input.branchId),
         inArray(workOrders.status, [...WO_ACTIVE_STATUSES]),
         inArray(workOrders.receptionChannel, [
+          ...(input.channel === "WALK_IN" ? (["WALK_IN"] as const) : []),
           "WHATSAPP",
           "INSTAGRAM",
           "PHONE",

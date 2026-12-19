@@ -35,6 +35,7 @@ import { WorkOrderMaterialsEditor } from "@/components/workOrders/WorkOrderMater
 import { workOrderMaterialValue } from "@shared/workOrderMaterialCost";
 import { WorkOrderTimelineCard } from "@/components/workOrders/WorkOrderTimelineCard";
 import { WorkOrderDetailDialogs } from "@/components/workOrders/WorkOrderDetailDialogs";
+import { WorkOrderHeaderOpsButtons, WorkOrderQuickStickyBar, WorkOrderSpoilageDialog } from "@/components/workOrders/WorkOrderSpoilageDialog";
 import type { ManagerApprovalInput } from "@/components/reception/ManagerApprovalDialog";
 import { WorkOrderDeliverySection } from "@/components/delivery/WorkOrderDeliverySection";
 import { FulfillmentSourceActions } from "@/components/fulfillment/FulfillmentSourceActions";
@@ -111,6 +112,7 @@ export default function WorkOrderDetail() {
   const [depositModalOpen, setDepositModalOpen] = useState(false);
   const [extraChargeOpen, setExtraChargeOpen] = useState(false);
   const [reopenStatusOpen, setReopenStatusOpen] = useState(false);
+  const [spoilageOpen, setSpoilageOpen] = useState(false);
 
   const [error, setError] = useState("");
   const [done, setDone] = useState("");
@@ -192,7 +194,7 @@ export default function WorkOrderDetail() {
       setPayAmount(due.gt(0) ? due.toFixed(2) : "");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [wo.data?.status, wo.data?.salePrice, wo.data?.deposit, wo.data?.invoicePaidAmount, wo.data?.invoiceTotal, wo.data?.invoiceReturnedTotal, wo.data?.invoiceStatus]);
+  }, [wo.data?.status, wo.data?.salePrice, wo.data?.deposit, wo.data?.effectiveSalePrice, wo.data?.effectiveDeposit, wo.data?.invoicePaidAmount, wo.data?.invoiceTotal, wo.data?.invoiceReturnedTotal, wo.data?.invoiceStatus]);
 
   const refresh = async () => {
     await Promise.all([
@@ -551,42 +553,12 @@ export default function WorkOrderDetail() {
             plain={formatWorkOrderAsWhatsApp(workOrderCopyPayload)}
             whatsapp={formatWorkOrderAsWhatsApp(workOrderCopyPayload)}
           />
-          <Button
-            variant="outline"
-            size="sm"
-            className="gap-1"
-            disabled={!data.customerPhone}
-            title={data.customerPhone ? "فتح واتساب برسالة تحديث حالة جاهزة للعميل" : "لا رقم هاتف مسجَّل للعميل"}
-            onClick={() => openWhatsApp(data.customerPhone, buildWorkOrderStatusMessage({
-              orderNumber: data.orderNumber,
-              title: data.title,
-              status: data.status,
-              customerName: data.customerName,
-              quantity: data.quantity,
-              dueDate: data.dueDate ? String(data.dueDate) : null,
-              amountDue: remainingDue.toFixed(2),
-              // Slice E (٢٩/٨/٢٦): إجماليّ التوصيل صريحٌ في الرسالة عند الجهوزيّة.
-              hasDelivery: data.hasDelivery,
-              deliveryFee: data.deliveryCost ?? "0",
-              deliveryFeeCollection: data.deliveryFeeCollection ?? "COURIER",
-            }))}
-          >
-            <MessageCircle className="h-3.5 w-3.5" />
-            تحديث للعميل
-          </Button>
-          <Button variant="outline" size="sm" onClick={() => printWoFromCard(data)}>طباعة A4</Button>
-          <Button variant="outline" size="sm" className="gap-1" title="بطاقة تشغيل للمطبعة والورشة بدون أسعار أو عربون" onClick={() => printWoThermalFromCard(data, { hideFinancials: true })}>
-            <Printer className="h-3.5 w-3.5" /> بطاقة ورشة (بلا أسعار)
-          </Button>
-          <Button variant="outline" size="sm" className="gap-1" title="وصل للزبون يتضمن السعر والعربون والمتبقي" onClick={() => printWoThermalFromCard(data)}>
-            <Printer className="h-3.5 w-3.5" /> وصل الزبون
-          </Button>
-          <Button variant="outline" size="sm" className="gap-1" title="ملصق شحن يُلصَق على الطرد" onClick={async () => {
-              const res = await printShippingLabel({ orderNumber: data.orderNumber, customerName: data.customerName, customerPhone: data.customerPhone, governorate: null, addressText: data.deliveryAddress ?? null, total: remainingDue.toFixed(2), createdAt: data.createdAt, items: [{ productName: data.title, unitName: "", quantity: String(data.quantity) }] });
-              if (!res.ok) notify.err("افسح مانع النوافذ المنبثقة لطباعة ملصق الشحن");
-            }}>
-            <Truck className="h-3.5 w-3.5" /> ملصق شحن
-          </Button>
+          <WorkOrderHeaderOpsButtons
+            data={data}
+            remainingDueFixed={remainingDue.toFixed(2)}
+            canSpoilage={(canStartWorkOrder || canMarkReady || canSetMaterials) && (data.status === "IN_PROGRESS" || data.status === "READY")}
+            onOpenSpoilage={() => setSpoilageOpen(true)}
+          />
         </>}
       />
 
@@ -605,6 +577,24 @@ export default function WorkOrderDetail() {
           onUnblock={() => unblockKanban.mutate({ workOrderId, kanbanState: "NORMAL" })}
         />
       )}
+
+      <WorkOrderQuickStickyBar
+        orderNumber={data.orderNumber}
+        status={data.status}
+        hasDelivery={Boolean(data.hasDelivery)}
+        consignmentId={data.consignmentId == null ? null : Number(data.consignmentId)}
+        hasInvoice={data.invoiceId != null}
+        canStart={canStartWorkOrder}
+        canMarkReady={canMarkReady}
+        canDeliver={canDeliverWorkOrder}
+        canDispatch={canDispatchDelivery}
+        canEdit={canSetMaterials || canRequestCommercialControl}
+        markReadyPending={markReady.isPending}
+        dispatchPending={dispatchMut.isPending}
+        onMarkReady={() => markReady.mutate({ workOrderId })}
+        onDispatch={() => setDispatchOpen(true)}
+        onEdit={() => setEditOpen(true)}
+      />
 
       <Card>
         <CardHeader className="pb-2">
@@ -849,8 +839,10 @@ export default function WorkOrderDetail() {
 
       {data.status === "READY" && !data.hasDelivery && !data.consignmentId && canDeliverWorkOrder && (
         <WorkOrderDeliveryPaymentCard
-          salePrice={data.salePrice}
-          deposit={data.deposit}
+          salePrice={effectiveWoTotal(data)}
+          deposit={effectiveWoDeposit(data)}
+          extraTotal={(data as { extraTotal?: string | null }).extraTotal ?? null}
+          depositBreakdown={(data as { depositBreakdown?: Array<{ source: "DRAFT" | "DIRECT"; method: string; amount: string }> | null }).depositBreakdown ?? null}
           remainingDue={remainingDue}
           payAmount={payAmount}
           setPayAmount={setPayAmount}
@@ -951,7 +943,7 @@ export default function WorkOrderDetail() {
               ...(payAmount && D(payAmount).gt(0)
                 ? { payment: { amount: D(payAmount).toFixed(2), method: payMethod, reference: payMethod !== "CASH" ? payReference.trim() : undefined, ...(payMethod !== "CASH" && woExtProof ? { externalPaymentAttemptId: woExtProof.attemptId, externalPaymentDeviceId: woExtProof.deviceId } : {}) } }
                 : {}),
-              addToCustomerDebt: deliveryAddToDebt,
+              addToCustomerDebt: deliveryAddToDebt || Boolean(deliveryMgrApproval),
               managerApproval: deliveryMgrApproval ?? undefined,
             }); }}
           >
@@ -997,7 +989,7 @@ export default function WorkOrderDetail() {
         </p>
       )}
 
-      <div className="flex gap-2 flex-wrap">
+      <div id="wo-lifecycle-actions" className="flex gap-2 flex-wrap">
         {canClaimWorkOrder && data.status === "RECEIVED" && data.assignedTo == null && (
           <Button variant="secondary" onClick={() => claim.mutate({ workOrderId })} disabled={claim.isPending || start.isPending}>
             {claim.isPending ? "جارٍ…" : "سحب الأمر"}
@@ -1090,9 +1082,8 @@ export default function WorkOrderDetail() {
               if (!(await confirm({
                 variant: "danger",
                 title: "تسليم طلب الخدمة وإصدار الفاتورة",
-                description: `سيُسلَّم أمر «${data.title}» (${data.orderNumber}) وتُصدر فاتورة بقيمة ${fmt(data.salePrice)}${payNow ? ` مع دفعة ${fmt(payAmountD.toFixed(2))}` : " (آجل بالكامل)"}. لا يمكن التراجع. اكتب «تسليم» للتأكيد.`,
+                description: `سيُسلَّم أمر «${data.title}» (${data.orderNumber}) وتُصدر فاتورة بقيمة ${fmt(effectiveWoTotal(data))}${payNow ? ` مع دفعة ${fmt(payAmountD.toFixed(2))}` : " (آجل بالكامل)"}. لا يمكن التراجع.`,
                 confirmText: "تسليم وإصدار فاتورة",
-                requireText: "تسليم",
               }))) return;
               deliverWinRef.current = preopenDocumentWindow();
               deliver.mutate({
@@ -1100,7 +1091,7 @@ export default function WorkOrderDetail() {
                 clientRequestId: deliverRequestIdRef.current ?? (deliverRequestIdRef.current = newClientRequestId()),
                 payment: payNow ? { amount: payAmountD.toFixed(2), method: payMethod, reference: payMethod !== "CASH" ? payReference.trim() : undefined, ...(payMethod !== "CASH" && woExtProof ? { externalPaymentAttemptId: woExtProof.attemptId, externalPaymentDeviceId: woExtProof.deviceId } : {}) } : undefined,
                 partialDispatchConfirmed: false,
-                addToCustomerDebt: deliveryAddToDebt,
+                addToCustomerDebt: hasUnpaidRemainder && (deliveryAddToDebt || Boolean(deliveryMgrApproval)),
                 managerApproval: deliveryMgrApproval ?? undefined,
               });
             }}
@@ -1238,6 +1229,15 @@ export default function WorkOrderDetail() {
           setError("");
         }}
         onRefresh={() => { void refresh(); }}
+      />
+      <WorkOrderSpoilageDialog
+        open={spoilageOpen}
+        workOrderId={workOrderId}
+        branchId={Number(data.branchId)}
+        orderNumber={data.orderNumber}
+        materials={data.materials}
+        onClose={() => setSpoilageOpen(false)}
+        onSuccess={() => { void refresh(); }}
       />
     </div>
   );

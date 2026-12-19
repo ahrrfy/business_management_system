@@ -63,6 +63,7 @@ import { PrintServiceGrid } from "@/components/print-pos/PrintServiceGrid";
 import { type OrderChannel } from "@/components/print-pos/PrintPosHeader";
 import { HeldOrdersDrawer, type HeldSaleOrder } from "@/components/print-pos/HeldOrdersDrawer";
 import { PrintPosHeader, PrintPosHeaderActions } from "@/components/print-pos/PrintPosHeader";
+import { useLastPosReceipt } from "@/components/pos/useLastPosReceipt";
 import {buildPrintPosReceipt,type PrintReceiptSnapshot} from "@/components/print-pos/printPosReceipt";
 import { buildCorrectedPrintReceipt, CheckoutColumn, computePrintEditFinancials, computePrintPosTotals, mapHeldOrderToPrintTabPatch, preparePrintSingleSubmit, type PaymentMethod, type EditingInvoiceInfo } from "@/components/print-pos/PrintPosCheckout";
 import { useCashierExtraCharges, savedCheckout } from "@/components/pos/useCashierExtraCharges";
@@ -296,7 +297,11 @@ export default function PrintPOS() {
   const [catId, setCatId] = useState<number | null>(null);
   const [search, setSearch] = useState("");
   const [receipt, setReceipt] = useState<Receipt | null>(null);
-  const [lastInv, setLastInv] = useState<{ num: string; total: number } | null>(null);
+  const { lastInv, setLastInv, lastReceipt, canReprintLast, reprintLast } = useLastPosReceipt({
+    storageKey: `printPos.lastReceipt.${branchId ?? 0}`,
+    receipt,
+    onReprint: (rec) => { reservePrintWindow(); void printAuthorizedReceipt(rec, true).catch((e) => notify.err(e)); },
+  });
   const [shifting, setShifting] = useState(false);
   const [opening, setOpening] = useState("0");
   const [editPriceUid, setEditPriceUid] = useState<number | null>(null);
@@ -977,6 +982,7 @@ export default function PrintPOS() {
       if (shifting) { if (e.key === "Escape") setShifting(false); return; }
       if (e.key === "F2") { e.preventDefault(); searchRef.current?.focus(); }
       else if (e.key === "F4") { e.preventDefault(); submit(false); }
+      else if (e.key === "F9" && lastReceipt) { e.preventDefault(); reprintLast(); }
       else if (e.key === "F10") {
         e.preventDefault();
         void openCashDrawer().then((res) => {
@@ -1081,7 +1087,7 @@ export default function PrintPOS() {
           )}
           <button disabled={openShift.isPending || needsBranchChoice} onClick={() => { reservePrintWindow(); openShift.mutate({ branchId, openingBalance: opening || "0", shiftType: "PRINT_SERVICES" }); }}
             style={{ width: "100%", height: 52, background: openShift.isPending || needsBranchChoice ? C.muted : C.primary, color: openShift.isPending || needsBranchChoice ? C.mutedFg : C.primaryFg, border: "none", borderRadius: 10, fontFamily: "inherit", fontSize: 15, fontWeight: 800, cursor: openShift.isPending || needsBranchChoice ? "not-allowed" : "pointer" }}>
-            {openShift.isPending ? "جارٍ الفتح…" : needsBranchChoice ? "اختر الفرع أولاً" : "فتح الوردية"}
+            {openShift.isPending ? "جارٍ الفتح…" : needsBranchChoice ? "اختر الفرع أولاً" : "فتح وردية الآن"}
           </button>
           <Link href="/" style={{ display: "block", textAlign: "center", marginTop: 14, fontSize: 13, color: C.mutedFg }}>← الرئيسية</Link>
         </div>
@@ -1102,6 +1108,8 @@ export default function PrintPOS() {
         setSearch={setSearch}
         searchRef={searchRef}
         lastInv={lastInv}
+        canReprintLast={canReprintLast}
+        onReprintLast={reprintLast}
         channel={tab.channel}
         setChannel={(c) => patch({ channel: c })}
         customerId={tab.customerId}

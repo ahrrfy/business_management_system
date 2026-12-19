@@ -21,9 +21,13 @@ export const WO_PAYMENT_METHODS: { v: "CASH" | "CARD" | "CHECK" | "TRANSFER" | "
 
 export type WoPaymentMethod = (typeof WO_PAYMENT_METHODS)[number]["v"];
 
+import { trpc } from "@/lib/trpc";
+
 interface WorkOrderDeliveryPaymentCardProps {
   salePrice: string | number;
   deposit?: string | number | null;
+  extraTotal?: string | number | null;
+  depositBreakdown?: Array<{ source: "DRAFT" | "DIRECT"; method: string; amount: string }> | null;
   remainingDue: Decimal;
   payAmount: string;
   setPayAmount: (val: string) => void;
@@ -83,6 +87,8 @@ export function WorkOrderBlockedBanner({
 export function WorkOrderDeliveryPaymentCard({
   salePrice,
   deposit,
+  extraTotal,
+  depositBreakdown,
   remainingDue,
   payAmount,
   setPayAmount,
@@ -107,6 +113,18 @@ export function WorkOrderDeliveryPaymentCard({
   const payAmountD = D(payAmount || "0");
   const unpaidRemainder = positiveDiff(remainingDue.toFixed(2), payAmountD.toFixed(2));
   const hasUnpaidRemainder = unpaidRemainder.gt(0);
+  const currentShift = trpc.shifts.current.useQuery({}, { retry: false });
+  const me = trpc.auth.me.useQuery();
+  const methodLabel = (m: string) =>
+    m === "CASH"
+      ? "نقدي"
+      : m === "CARD"
+        ? "بطاقة"
+        : m === "TRANSFER"
+          ? "تحويل"
+          : m === "WALLET"
+            ? "محفظة"
+            : m;
 
   return (
     <Card>
@@ -116,13 +134,32 @@ export function WorkOrderDeliveryPaymentCard({
       <CardContent className="space-y-4">
         <div className="rounded-md border bg-muted/30 p-3 text-sm space-y-1">
           <div className="flex justify-between">
-            <span className="text-muted-foreground">سعر البيع</span>
+            <span className="text-muted-foreground">
+              إجمالي الطلب{D(extraTotal ?? 0).gt(0) ? " (شامل الأجور الإضافية)" : ""}
+            </span>
             <span dir="ltr" className="tabular-nums">{fmt(salePrice)} د.ع</span>
           </div>
+          {D(extraTotal ?? 0).gt(0) && (
+            <div className="flex justify-between text-xs">
+              <span className="text-muted-foreground">منها أجور إضافية معتمدة</span>
+              <span dir="ltr" className="tabular-nums">{fmt(extraTotal)} د.ع</span>
+            </div>
+          )}
           {D(deposit ?? 0).gt(0) && (
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">العربون المقبوض</span>
-              <span dir="ltr" className="tabular-nums text-[var(--sem-pos)]">−{fmt(deposit)} د.ع</span>
+            <div className="space-y-0.5">
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">العربون والدفعات المقبوضة</span>
+                <span dir="ltr" className="tabular-nums text-[var(--sem-pos)]">−{fmt(deposit)} د.ع</span>
+              </div>
+              {depositBreakdown && depositBreakdown.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-0.5 text-[11px] text-muted-foreground">
+                  {depositBreakdown.map((part, idx) => (
+                    <span key={idx} className="rounded bg-background/80 px-1.5 py-0.5 border">
+                      {part.source === "DRAFT" ? "عربون استقبال" : "دفعة على الأمر"} ({methodLabel(part.method)}): {fmt(part.amount)} د.ع
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
           )}
           <div className="flex justify-between border-t pt-1 font-bold">
@@ -130,6 +167,20 @@ export function WorkOrderDeliveryPaymentCard({
             <span dir="ltr" className="tabular-nums">{fmt(remainingDue.toFixed(2))} د.ع</span>
           </div>
         </div>
+        {payAmountD.gt(0) && (
+          <div className="rounded-md border border-primary/25 bg-primary/5 px-3 py-1.5 text-xs">
+            وجهة المبلغ المقبوض:{" "}
+            <span className="font-bold">
+              {payMethod === "CASH"
+                ? currentShift.data?.id
+                  ? `درج وردية #${currentShift.data.id}${me.data?.name ? ` (${me.data.name})` : ""}`
+                  : "درج وردية الاستقبال النشطة"
+                : payMethod === "CARD"
+                  ? "حساب البطاقات المصرفية (الماستر)"
+                  : "حساب التحويلات والمحافظ المعتمدة"}
+            </span>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
           <div className="space-y-1">

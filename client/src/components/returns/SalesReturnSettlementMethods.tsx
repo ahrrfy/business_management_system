@@ -1,5 +1,6 @@
 import { AlertCircle, CheckCircle2, Ticket, Wallet, Scale } from "lucide-react";
 import { Input } from "@/components/ui/input";
+import { MoneyInput } from "@/components/form/MoneyInput";
 import { Badge } from "@/components/ui/badge";
 import { fmt } from "@/lib/money";
 import { cn } from "@/lib/utils";
@@ -12,6 +13,10 @@ type Props = Pick<
   | "setSalesRefundMethod"
   | "salesCardRef"
   | "setSalesCardRef"
+  | "splitCardAmount"
+  | "setSplitCardAmount"
+  | "splitCashAmount"
+  | "setSplitCashAmount"
   | "openDrawersQ"
   | "openDrawers"
   | "selectedShiftId"
@@ -25,6 +30,10 @@ export function SalesReturnSettlementMethods({
   setSalesRefundMethod,
   salesCardRef,
   setSalesCardRef,
+  splitCardAmount,
+  setSplitCardAmount,
+  splitCashAmount,
+  setSplitCashAmount,
   openDrawersQ,
   openDrawers,
   selectedShiftId,
@@ -201,6 +210,93 @@ export function SalesReturnSettlementMethods({
           </div>
         )}
 
+        {inspectedInvoice &&
+          Number(inspectedInvoice.cashRefundCap ?? 0) > 0 &&
+          Number(inspectedInvoice.cardRefundCap ?? 0) > 0 && (
+            <>
+              <button
+                type="button"
+                onClick={() => setSalesRefundMethod("SPLIT")}
+                className={cn(
+                  "w-full p-3 rounded-lg border text-right transition-all flex items-center justify-between text-xs cursor-pointer",
+                  salesRefundMethod === "SPLIT"
+                    ? "border-emerald-600 bg-emerald-50 dark:bg-emerald-950/30 font-bold text-emerald-900 dark:text-emerald-200"
+                    : "border-border hover:bg-muted/50 text-foreground",
+                )}
+              >
+                <div className="flex items-center gap-2.5">
+                  <Wallet className="size-4 text-emerald-600" />
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <span>استرداد مقسوم: نقدي + بطاقة</span>
+                      <Badge
+                        variant="outline"
+                        className="text-[9px] px-1 py-0 border-emerald-600 text-emerald-700"
+                      >
+                        فاتورة مقسومة الدفع
+                      </Badge>
+                    </div>
+                    <div className="text-[10px] text-muted-foreground font-normal">
+                      ردّ حصة البطاقة للبطاقة الأصلية والباقي نقداً من الدرج في خطوة واحدة
+                    </div>
+                  </div>
+                </div>
+                {salesRefundMethod === "SPLIT" && (
+                  <CheckCircle2 className="size-4 text-emerald-600" />
+                )}
+              </button>
+              {salesRefundMethod === "SPLIT" && (
+                <div className="space-y-2 rounded-lg border bg-muted/20 p-2.5 text-xs">
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="space-y-1">
+                      <span className="text-[11px] font-bold">
+                        حصة البطاقة (أقصى {fmt(inspectedInvoice.cardRefundCap)} د.ع)
+                      </span>
+                      <MoneyInput
+                        dir="ltr"
+                        value={splitCardAmount}
+                        onChange={(nextCard) => {
+                          setSplitCardAmount(nextCard);
+                          const n = Number(nextCard || 0);
+                          if (Number.isFinite(n) && n >= 0) {
+                            const rem = Math.max(0, Number((effectiveCashOrCardRefund - n).toFixed(2)));
+                            setSplitCashAmount(String(rem));
+                          }
+                        }}
+                        className="h-8 text-xs font-mono"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-[11px] font-bold">حصة النقد من الدرج</span>
+                      <MoneyInput
+                        dir="ltr"
+                        value={splitCashAmount}
+                        onChange={setSplitCashAmount}
+                        className="h-8 text-xs font-mono"
+                      />
+                    </label>
+                  </div>
+                  <Input
+                    value={salesCardRef}
+                    onChange={(e) => setSalesCardRef(e.target.value)}
+                    placeholder="رقم مرجع عملية الاسترداد بالبطاقة (مطلوب)..."
+                    className="h-8 text-xs font-mono"
+                    dir="ltr"
+                  />
+                  <SalesReturnCashDrawers
+                    {...{
+                      openDrawersQ,
+                      openDrawers,
+                      selectedShiftId,
+                      setSelectedShiftId,
+                      effectiveCashOrCardRefund: Number(splitCashAmount || 0),
+                    }}
+                  />
+                </div>
+              )}
+            </>
+          )}
+
         <button
           type="button"
           onClick={() => setSalesRefundMethod("STORE_CREDIT")}
@@ -214,7 +310,7 @@ export function SalesReturnSettlementMethods({
           <div className="flex items-center gap-2.5">
             <Ticket className="size-4 text-emerald-600" />
             <div>
-              <div>رصيد متجر (Store Credit)</div>
+              <div>رصيد متجر</div>
               <div className="text-[10px] text-muted-foreground font-normal">
                 إيداع رصيد بحساب العميل للمشتريات القادمة
               </div>

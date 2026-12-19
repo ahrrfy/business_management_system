@@ -94,7 +94,7 @@ export function POSShiftOpenScreen({
           onClick={onOpenShift}
           style={{ width: "100%", height: 52, background: openPending || needsBranchChoice ? C.muted : C.primary, color: openPending || needsBranchChoice ? C.mutedFg : C.primaryFg, border: "none", borderRadius: 10, fontFamily: "inherit", fontSize: 15, fontWeight: 800, cursor: openPending || needsBranchChoice ? "not-allowed" : "pointer" }}
         >
-          {openPending ? "جارٍ الفتح…" : needsBranchChoice ? "اختر الفرع أولاً" : "فتح الوردية"}
+          {openPending ? "جارٍ الفتح…" : needsBranchChoice ? "اختر الفرع أولاً" : "فتح وردية الآن"}
         </button>
         <Link href="/" style={{ display: "block", textAlign: "center", marginTop: 14, fontSize: 13, color: C.mutedFg }}>← الرئيسية</Link>
       </div>

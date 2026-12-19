@@ -26,6 +26,7 @@ import { isDeadInvoiceStatus } from "@shared/invoiceStatus";
 import { logAuditTx } from "../auditService";
 import { recordWorkOrderEvent } from "../workOrderEvents";
 import { closeWorkOrderDirectHandoverCustodyTx } from "../delivery/custody";
+import { workOrderFeeHeldNet } from "./deliveryFeeRefund";
 import { detachWorkOrderFromOpenFulfillmentRequestsTx } from "../fulfillment/itemLifecycle";
 import {
   consumeConfirmedExternalPaymentAttemptTx,
@@ -81,6 +82,8 @@ export interface DeliverWorkOrderInput {
   enforceDebtApproval?: boolean;
   /** عزل تقارير الوردية اليومية (Z-Report) عند جرد الرفّ لطلبات مسدّدة تاريخياً */
   skipShiftAttribution?: boolean;
+  /** تحويل ذرّي من توصيل غير مُسنَد إلى استلام مباشر بالفرع داخل نفس معاملة التسليم */
+  convertToDirectPickup?: boolean;
 }
 
 export type DeliverWorkOrderTxResult = {
@@ -358,6 +361,38 @@ export async function deliverWorkOrderInTx(
     // أمرٌ مخصّص للتوصيل لا يجوز إغلاقه من مسار الاستلام المباشر. هذا المسار لا ينشئ
     // deliveryConsignment؛ السماح به كان يحوّل الأمر إلى DELIVERED ثم يُسقطه من طابور
     // التوصيل بلا أي سجل يستطيع المندوب/الشركة رؤيته.
+    if (wo.hasDelivery && input.convertToDirectPickup === true) {
+      await assertNoLiveConsignment(tx, Number(wo.id), "deliver", wo.invoiceId);
+      const feeHeld = await workOrderFeeHeldNet(tx, Number(wo.id));
+      if (feeHeld.gt(0)) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "تعذّر تحويل الطلب للاستلام المباشر قبل ردّ أمانة أجرة التوصيل",
+            why: `يوجد مبلغ أجرة توصيل مقبوض مقدّماً (${feeHeld.toFixed(2)} د.ع) لم يُردّ للزبون بعد`,
+            doThis: "استردّ أمانة أجرة التوصيل من نافذة تحويل طريقة الاستلام أولاً ثم سلّم الطلب",
+          }),
+        });
+      }
+      await tx
+        .update(workOrders)
+        .set({
+          hasDelivery: false,
+          deliveryCost: "0",
+          deliveryFeeCollection: "COURIER",
+        })
+        .where(eq(workOrders.id, Number(wo.id)));
+      wo.hasDelivery = false;
+      wo.deliveryCost = "0";
+      await recordWorkOrderEvent(tx, {
+        workOrderId: Number(wo.id),
+        eventType: "DELIVERY_RECLASSIFIED",
+        actorUserId: actor.userId,
+        branchId: Number(wo.branchId),
+        seq: `pickup-${Date.now()}`,
+        payload: { hasDelivery: false, convertedAtHandover: true },
+      });
+    }
     if (wo.hasDelivery) {
       throw new TRPCError({
         code: "PRECONDITION_FAILED",
