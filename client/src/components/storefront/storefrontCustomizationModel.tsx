@@ -2,6 +2,7 @@ import React from "react";
 import {
   DEFAULT_STOREFRONT_CUSTOMIZATION_MAX_LENGTH,
   serializeStorefrontCustomizationIdentity,
+  storefrontVisibleCustomizationFieldKeys,
 } from "@/pages/store/storefrontCustomization";
 import { getCachedCustomizationLogoDataUrl } from "./storefrontCustomizationUpload";
 
@@ -507,4 +508,50 @@ export function computeSelectedStorefrontCustomization(
     selections,
     priceDelta: priceDelta.toFixed(2),
   };
+}
+
+export function resolveVisibleStorefrontCustomizationFields(
+  customizationConfig: StorefrontCustomizationConfig | null,
+  customizationValues: Record<string, string>,
+): StorefrontCustomizationField[] {
+  const fields = customizationConfig?.fields ?? [];
+  const visibleKeys = storefrontVisibleCustomizationFieldKeys(
+    fields,
+    customizationValues,
+  );
+  return fields.filter((field) => visibleKeys.has(field.fieldKey));
+}
+
+export function applyStorefrontCustomizationFieldUpdate(
+  previous: StorefrontCustomization,
+  customizationConfig: StorefrontCustomizationConfig | null,
+  field: StorefrontCustomizationField,
+  value: string,
+): StorefrontCustomization {
+  const values = { ...(previous.values ?? {}), [field.fieldKey]: value };
+  const visibleKeys = storefrontVisibleCustomizationFieldKeys(
+    customizationConfig?.fields ?? [],
+    values,
+  );
+  for (const key of Object.keys(values)) {
+    if (!visibleKeys.has(key)) delete values[key];
+  }
+  const next: StorefrontCustomization = {
+    ...previous,
+    templateId: customizationConfig?.id ?? previous.templateId,
+    kind: customizationConfig?.kind ?? previous.kind,
+    values,
+  };
+  if (field.fieldKey === "service") {
+    next.service = value;
+    next.serviceLabel = field.options.find(
+      (option) => option.value === value,
+    )?.label;
+  }
+  if (field.fieldKey === "packaging")
+    next.packaging = value as "standard" | "gift";
+  if (field.fieldKey === "recipient") next.recipient = value;
+  if (field.fieldKey === "message") next.message = value;
+  if (field.fieldKey === "designFile") next.uploadName = value;
+  return next;
 }
