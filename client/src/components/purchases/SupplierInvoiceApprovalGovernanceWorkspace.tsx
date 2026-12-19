@@ -31,12 +31,42 @@ import { Label } from "@/components/ui/label";
 import { SubmitButton } from "@/components/ui/SubmitButton";
 import { Textarea } from "@/components/ui/textarea";
 import { AppSelect } from "@/components/ui/AppSelect";
-import { D, fmt, round2 } from "@/lib/money";
+import { D, fmt, moneyInput, round2 } from "@/lib/money";
 import { fmtDate } from "@/lib/date";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { cn } from "@/lib/utils";
 import { trpc } from "@/lib/trpc";
 import { newGovernanceKey } from "./purchaseGovernanceUiPolicy";
+
+export function computeSupplierInvoiceDraftEditPreview(input: {
+  currency?: string | null;
+  lines: ReadonlyArray<{
+    invoicedBaseQuantity: number;
+    unitPrice: string;
+  }>;
+  taxAmount: string;
+  discountAmount: string;
+  agreedRate: string;
+}): { totalDoc: string; totalIqd: string | null } {
+  const subtotalDoc = input.lines.reduce((sum, line) => {
+    const qty = Math.max(1, Math.trunc(Number(line.invoicedBaseQuantity) || 1));
+    return sum.plus(round2(moneyInput(line.unitPrice).times(qty)));
+  }, D(0));
+  const taxDoc = round2(moneyInput(input.taxAmount));
+  const discountDoc = round2(moneyInput(input.discountAmount));
+  const totalDoc = round2(subtotalDoc.plus(taxDoc).minus(discountDoc));
+  const rate = moneyInput(input.agreedRate);
+  const totalIqd =
+    input.currency === "USD"
+      ? rate.gt(0)
+        ? round2(totalDoc.times(rate))
+        : null
+      : totalDoc;
+  return {
+    totalDoc: totalDoc.toFixed(2),
+    totalIqd: totalIqd ? totalIqd.toFixed(2) : null,
+  };
+}
 
 export type SupplierInvoiceListRow = {
   id: number;
@@ -211,7 +241,7 @@ export function SupplierInvoiceApprovalGovernanceWorkspace({
     const d = editDetailQuery.data;
     if (!d || editInvoiceId == null) return;
     const isUsd = d.invoice.currency === "USD";
-    const rateDec = D(d.invoice.agreedRate ?? "0");
+    const rateDec = moneyInput(d.invoice.agreedRate);
     setEditExtNumber(d.invoice.externalInvoiceNumber ?? d.invoice.invoiceNumber);
     setEditInvoiceDate(toDateInputString(d.invoice.invoiceDate));
     setEditDueDate(toDateInputString(d.invoice.dueDate));
@@ -220,7 +250,7 @@ export function SupplierInvoiceApprovalGovernanceWorkspace({
       String(
         d.invoice.documentTaxAmount ??
           (isUsd && rateDec.gt(0)
-            ? round2(D(d.invoice.taxAmount ?? "0").dividedBy(rateDec)).toFixed(2)
+            ? round2(moneyInput(d.invoice.taxAmount).dividedBy(rateDec)).toFixed(2)
             : (d.invoice.taxAmount ?? "0.00")),
       ),
     );
@@ -228,7 +258,7 @@ export function SupplierInvoiceApprovalGovernanceWorkspace({
       String(
         d.invoice.documentDiscountAmount ??
           (isUsd && rateDec.gt(0)
-            ? round2(D(d.invoice.discountAmount ?? "0").dividedBy(rateDec)).toFixed(2)
+            ? round2(moneyInput(d.invoice.discountAmount).dividedBy(rateDec)).toFixed(2)
             : (d.invoice.discountAmount ?? "0.00")),
       ),
     );
@@ -244,7 +274,7 @@ export function SupplierInvoiceApprovalGovernanceWorkspace({
             ? l.usdUnitPrice != null
               ? String(l.usdUnitPrice)
               : rateDec.gt(0) && l.unitPriceIqd != null
-                ? D(l.unitPriceIqd).dividedBy(rateDec).toFixed(4)
+                ? moneyInput(l.unitPriceIqd).dividedBy(rateDec).toFixed(4)
                 : "0.0000"
             : String(l.unitPriceIqd ?? "0.00"),
         })),
@@ -295,29 +325,17 @@ export function SupplierInvoiceApprovalGovernanceWorkspace({
       : null);
 
   const editCurrencyCode = editInvoiceData?.currency === "USD" ? "$" : "د.ع";
-  const editPreviewTotals = useMemo(() => {
-    const subtotalDoc = editLines.reduce(
-      (sum, line) =>
-        sum.plus(
-          round2(D(line.unitPrice || 0).times(Math.max(1, line.invoicedBaseQuantity || 1))),
-        ),
-      D(0),
-    );
-    const taxDoc = round2(D(editTaxAmount || 0));
-    const discountDoc = round2(D(editDiscountAmount || 0));
-    const totalDoc = round2(subtotalDoc.plus(taxDoc).minus(discountDoc));
-    const rate = D(editAgreedRate || 0);
-    const totalIqd =
-      editInvoiceData?.currency === "USD"
-        ? rate.gt(0)
-          ? round2(totalDoc.times(rate))
-          : null
-        : totalDoc;
-    return {
-      totalDoc: totalDoc.toFixed(2),
-      totalIqd: totalIqd ? totalIqd.toFixed(2) : null,
-    };
-  }, [editLines, editTaxAmount, editDiscountAmount, editAgreedRate, editInvoiceData?.currency]);
+  const editPreviewTotals = useMemo(
+    () =>
+      computeSupplierInvoiceDraftEditPreview({
+        currency: editInvoiceData?.currency,
+        lines: editLines,
+        taxAmount: editTaxAmount,
+        discountAmount: editDiscountAmount,
+        agreedRate: editAgreedRate,
+      }),
+    [editLines, editTaxAmount, editDiscountAmount, editAgreedRate, editInvoiceData?.currency],
+  );
 
   const requestValid =
     target != null &&

@@ -15,6 +15,7 @@ import { extractSupplierInvoiceDocumentHeaderAmounts } from "../purchase/supplie
 import { archiveInactiveExternalNumberNorm } from "../purchase/supplierInvoices";
 import { computeRequisitionCloseRemainingPlan } from "../purchase/requisitions";
 import { formatPurchasePerPieceCostBadge } from "../../../client/src/components/invoice/purchasePrice";
+import { computeSupplierInvoiceDraftEditPreview } from "../../../client/src/components/purchases/SupplierInvoiceApprovalGovernanceWorkspace";
 import {
   seedReceivedPurchaseLabels,
   takeLabelQueueSeed,
@@ -170,6 +171,44 @@ describe("PR #7: Purchases, Duplicate Paper Invoice Guard, Requisitions, Shortfa
         documentDiscountAmount: "500.00",
       });
     });
+
+    it("tolerates intermediate MoneyInput values like '.' while typing '.5' in supplier invoice draft preview", () => {
+      expect(() =>
+        computeSupplierInvoiceDraftEditPreview({
+          currency: "USD",
+          lines: [{ invoicedBaseQuantity: 4, unitPrice: "." }],
+          taxAmount: ".",
+          discountAmount: ".",
+          agreedRate: ".",
+        }),
+      ).not.toThrow();
+
+      expect(
+        computeSupplierInvoiceDraftEditPreview({
+          currency: "USD",
+          lines: [{ invoicedBaseQuantity: 4, unitPrice: "." }],
+          taxAmount: ".",
+          discountAmount: ".",
+          agreedRate: ".",
+        }),
+      ).toEqual({
+        totalDoc: "0.00",
+        totalIqd: null,
+      });
+
+      expect(
+        computeSupplierInvoiceDraftEditPreview({
+          currency: "USD",
+          lines: [{ invoicedBaseQuantity: 4, unitPrice: ".5" }],
+          taxAmount: ".25",
+          discountAmount: ".",
+          agreedRate: "1500",
+        }),
+      ).toEqual({
+        totalDoc: "2.25",
+        totalIqd: "3375.00",
+      });
+    });
   });
 
   describe("2. Purchase Per-Piece Unit-Cost Badge, Sticky Bar Clearance & Post-GRN Barcode Labels", () => {
@@ -231,6 +270,60 @@ describe("PR #7: Purchases, Duplicate Paper Invoice Guard, Requisitions, Shortfa
       expect(seed?.productIds).toEqual([503]);
       expect(seed?.countsByUnitId).toEqual({ 101: 2, 102: 7 });
       expect(seed?.note).toContain("PO-2026-0042");
+    });
+
+    it("excludes explicitly unreceived lines (receivedBaseQuantity: 0) on SHORT_CLOSED or partially received POs", () => {
+      const count = seedReceivedPurchaseLabels(
+        [
+          {
+            productUnitId: 201,
+            productId: 601,
+            quantity: 5,
+            baseQuantity: 60,
+            receivedBaseQuantity: 36,
+            conversionFactor: 12, // 3 cartons actually received
+          },
+          {
+            productUnitId: 202,
+            productId: 602,
+            quantity: 8,
+            baseQuantity: 8,
+            receivedBaseQuantity: 0, // unreceived line on SHORT_CLOSED PO => must produce 0 labels!
+            conversionFactor: 1,
+          },
+          {
+            productUnitId: null,
+            productId: 603,
+            quantity: "4",
+            baseQuantity: 4,
+            receivedBaseQuantity: "0.0000", // string zero received => must also be excluded!
+          },
+        ],
+        "PO-2026-0099",
+      );
+      expect(count).toBe(1);
+
+      const seed = takeLabelQueueSeed();
+      expect(seed).not.toBeNull();
+      expect(seed?.productUnitIds).toEqual([201]);
+      expect(seed?.productIds).toBeUndefined();
+      expect(seed?.countsByUnitId).toEqual({ 201: 3 });
+
+      // When every line on a PO has receivedBaseQuantity: 0, zero labels are seeded
+      expect(
+        seedReceivedPurchaseLabels(
+          [
+            {
+              productUnitId: 202,
+              quantity: 10,
+              baseQuantity: 10,
+              receivedBaseQuantity: 0,
+            },
+          ],
+          "PO-2026-0100",
+        ),
+      ).toBe(0);
+      expect(takeLabelQueueSeed()).toBeNull();
     });
 
     it("keeps PurchaseNew sticky bar clear of table rows (pb-24) and exposes post-GRN barcode label action", () => {

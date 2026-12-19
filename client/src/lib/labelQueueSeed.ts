@@ -135,13 +135,15 @@ export interface ReceivedPurchaseLabelSourceItem {
   productUnitId?: number | null;
   productId?: number | null;
   quantity?: string | number | null;
-  baseQuantity?: number | null;
-  receivedBaseQuantity?: number | null;
+  baseQuantity?: string | number | null;
+  receivedBaseQuantity?: string | number | null;
   conversionFactor?: string | number | null;
 }
 
 /**
  * يجهز طابور طباعة ملصقات الباركود للبضاعة المستلمة فعلياً من إذن الاستلام / أمر الشراء المستلم.
+ * يستبعد صراحة البنود غير المستلمة (`receivedBaseQuantity` موجودة وتساوي 0 كما في الإغلاق الجزئي SHORT_CLOSED)،
+ * ولا يرجع إلى الكمية المطلوبة إلا عند غياب حقل `receivedBaseQuantity` كلياً.
  */
 export function seedReceivedPurchaseLabels(
   items: readonly ReceivedPurchaseLabelSourceItem[],
@@ -152,11 +154,23 @@ export function seedReceivedPurchaseLabels(
   const countsByUnitId: Record<number, number> = {};
 
   for (const item of items) {
-    const receivedBase = Number(item.receivedBaseQuantity ?? 0);
+    const hasExplicitReceivedField =
+      item.receivedBaseQuantity !== undefined &&
+      item.receivedBaseQuantity !== null &&
+      String(item.receivedBaseQuantity).trim() !== "";
+    const receivedBase = hasExplicitReceivedField
+      ? Number(item.receivedBaseQuantity)
+      : null;
+
+    if (receivedBase !== null) {
+      if (!Number.isFinite(receivedBase) || receivedBase <= 0) continue;
+    }
+
     const orderedBase = Number(item.baseQuantity ?? 0);
-    const effectiveBase = receivedBase > 0 ? receivedBase : orderedBase;
     const rawQty = Number(item.quantity ?? 0);
-    if (effectiveBase <= 0 && rawQty <= 0) continue;
+    const effectiveBase =
+      receivedBase !== null ? receivedBase : orderedBase;
+    if (receivedBase === null && effectiveBase <= 0 && rawQty <= 0) continue;
 
     const factorNum = Number(item.conversionFactor ?? 1);
     const factor = Number.isFinite(factorNum) && factorNum > 0 ? factorNum : 1;
@@ -164,11 +178,11 @@ export function seedReceivedPurchaseLabels(
       1,
       Math.min(
         500,
-        receivedBase > 0
+        receivedBase !== null
           ? Math.round(receivedBase / factor)
           : rawQty > 0
             ? Math.round(rawQty)
-            : Math.round(effectiveBase),
+            : Math.round(effectiveBase / factor),
       ),
     );
 
