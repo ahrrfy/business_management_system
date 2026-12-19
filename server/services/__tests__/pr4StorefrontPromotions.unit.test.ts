@@ -9,6 +9,14 @@ import { expandCategorySubtreeIds } from "../catalog/categoryTree";
 import { reserveCouponForOnlineOrder, type LockedCoupon } from "../couponService";
 import { updateCrmCouponProgramTx } from "../crm/crmRouterOperations";
 import {
+  extractBroadcastMakerIds,
+  stripBroadcastSegmentMeta,
+} from "../whatsapp/broadcastService";
+import {
+  __clearCustomizationLogoCacheForTests,
+  rememberCustomizationLogoDataUrl,
+} from "../../../client/src/components/storefront/storefrontCustomizationUpload";
+import {
   computeSelectedStorefrontCustomization,
   deriveInitialCustomizerStudioState,
   STOREFRONT_PREVIEW_CUSTOMIZATION_TEMPLATE,
@@ -350,6 +358,13 @@ describe("PR4 — Storefront allowBackorder, Category Tree Inheritance, Coupon R
   });
 
   it("hydrates StorefrontCustomizerStudio from saved line customization so text edits preserve uploaded logoAssetKey", () => {
+    __clearCustomizationLogoCacheForTests();
+    const cachedDataUrl =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+    rememberCustomizationLogoDataUrl(
+      "customizer/t1/logo/company-seal.png",
+      cachedDataUrl,
+    );
     const config = getStorefrontCustomizationConfig(
       true,
       "PRINT",
@@ -379,10 +394,12 @@ describe("PR4 — Storefront allowBackorder, Category Tree Inheritance, Coupon R
       fontFamily: "amiri",
       textColor: "#1E3A8A",
       logoAssetKey: "customizer/t1/logo/company-seal.png",
+      logoDataUrl: cachedDataUrl,
       previewAssetKey: "customizer/t1/preview/proof-v1.png",
       logoFileName: "seal.png",
       applied: true,
     });
+    __clearCustomizationLogoCacheForTests();
 
     const studioSource = readFileSync(
       path.resolve(
@@ -424,5 +441,38 @@ describe("PR4 — Storefront allowBackorder, Category Tree Inheritance, Coupon R
       "utf8",
     );
     expect(orderFulfillmentPageSource).not.toMatch(/localPhoneSuffix10/);
+  });
+
+  it("includes non-owner broadcast draft editors in maker-checker approval separation alongside original creator", () => {
+    const makers = extractBroadcastMakerIds({
+      createdBy: 3,
+      segmentJson: {
+        customerTypes: ["فرد"],
+        branchId: 1,
+        __makerUserIds: [2, 3],
+      },
+    });
+    expect(makers).toEqual([3, 2]);
+    expect(
+      stripBroadcastSegmentMeta({
+        customerTypes: ["فرد"],
+        branchId: 1,
+        __makerUserIds: [2, 3],
+      }),
+    ).toEqual({
+      customerTypes: ["فرد"],
+      branchId: 1,
+    });
+
+    const broadcastServiceSource = readFileSync(
+      path.resolve(process.cwd(), "server/services/whatsapp/broadcastService.ts"),
+      "utf8",
+    );
+    expect(broadcastServiceSource).toContain(
+      "if (!isOwnerActor && makerIds.includes(actor.userId))",
+    );
+    expect(broadcastServiceSource).toContain(
+      "...(isOwnerActor ? {} : { createdBy: actor.userId })",
+    );
   });
 });

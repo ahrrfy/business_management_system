@@ -24,6 +24,7 @@ import {
   createBroadcast,
   launchBroadcast,
   previewAudience,
+  updateDraftBroadcast,
   type CreateBroadcastInput,
 } from "../whatsapp/broadcastService";
 
@@ -223,6 +224,26 @@ describe("approveBroadcast — فصل المهام (SOD) صارم بلا است�
     await expect(approveBroadcast(created.broadcastId, adminActor)).rejects.toMatchObject({ code: "FORBIDDEN" });
     // admin آخر (لو وُجد) أو مدير مختلف يستطيع الاعتماد — نتحقّق أن مديراً مختلفاً ينجح.
     const res = await approveBroadcast(created.broadcastId, managerA);
+    expect(res.status).toBe("RUNNING");
+  });
+
+  it("مدير يعدّل مسوّدة أنشأها مدير آخر ⇒ يُمنع المُحرِّر والمُنشئ الأصلي معاً من اعتمادها ذاتياً (SOD)، ويعتمدها طرف ثالث", async () => {
+    await seedBase({ campaignApprovalThreshold: 3 });
+    await seedCustomers(5);
+    const created = await createBroadcast(baseCreateInput(), managerA);
+    await updateDraftBroadcast(
+      created.broadcastId,
+      baseCreateInput({ name: "حملة معدّلة من مدير ب" }),
+      managerB,
+    );
+    const launched = await launchBroadcast(created.broadcastId, managerB);
+    expect(launched.status).toBe("PENDING_APPROVAL");
+    // Editor (managerB) cannot self-approve
+    await expect(approveBroadcast(created.broadcastId, managerB)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    // Original creator (managerA) also remains excluded from approving
+    await expect(approveBroadcast(created.broadcastId, managerA)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    // Independent third actor (adminActor) can approve
+    const res = await approveBroadcast(created.broadcastId, adminActor);
     expect(res.status).toBe("RUNNING");
   });
 

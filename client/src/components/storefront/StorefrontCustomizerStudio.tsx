@@ -27,8 +27,10 @@ import {
   estimateBase64ByteLength,
   exportStudioCanvasPayload,
   formatCustomizationUploadError,
+  getCachedCustomizationLogoDataUrl,
   loadStudioImage,
   readFileAsDataUrl,
+  rememberCustomizationLogoDataUrl,
   stripDataUrlBase64,
   validateCustomizationAssetFile,
   validateCustomizationImageDimensions,
@@ -190,10 +192,29 @@ export function StorefrontCustomizerStudio({
   );
   const [fontSize] = useState(36);
   const [verticalPosition] = useState(55);
+  const initialHydratedLogoUrl = initialState?.logoAssetKey
+    ? (initialState.logoDataUrl ??
+        getCachedCustomizationLogoDataUrl(initialState.logoAssetKey) ??
+        null)
+    : null;
   const [logoImage, setLogoImage] = useState<HTMLImageElement | null>(null);
-  const [logoPreviewUrl, setLogoPreviewUrl] = useState<string | null>(null);
+  const [logoPreviewUrl, setLogoPreviewUrl] = useState<string | null>(
+    () => initialHydratedLogoUrl,
+  );
   const [hasSavedLogoKey, setHasSavedLogoKey] = useState(() =>
     Boolean(initialState?.logoAssetKey),
+  );
+  const [savedLogoStatus, setSavedLogoStatus] = useState<
+    "idle" | "loading" | "ready" | "missing"
+  >(() =>
+    !initialState?.logoAssetKey
+      ? "idle"
+      : initialHydratedLogoUrl
+        ? "loading"
+        : "missing",
+  );
+  const hydratingLogoPromiseRef = useRef<Promise<HTMLImageElement | null> | null>(
+    null,
   );
   const [applied, setApplied] = useState(() => Boolean(initialState?.applied));
 
@@ -226,6 +247,50 @@ export function StorefrontCustomizerStudio({
         tokenWaitersRef.current.shift()?.(null);
       }
     };
+  }, []);
+
+  useEffect(() => {
+    const savedKey = initialState?.logoAssetKey;
+    if (!savedKey) return;
+    const src =
+      initialState?.logoDataUrl ??
+      getCachedCustomizationLogoDataUrl(savedKey) ??
+      null;
+    if (!src) {
+      setSavedLogoStatus("missing");
+      return;
+    }
+    let cancelled = false;
+    setSavedLogoStatus("loading");
+    const promise = loadStudioImage(src)
+      .then((loadedImg) => {
+        if (cancelled || !mountedRef.current || logoAssetKeyRef.current !== savedKey) {
+          return null;
+        }
+        rememberCustomizationLogoDataUrl(savedKey, src);
+        setLogoImage(loadedImg);
+        setLogoPreviewUrl(src);
+        setSavedLogoStatus("ready");
+        return loadedImg;
+      })
+      .catch(() => {
+        if (!cancelled && mountedRef.current && logoAssetKeyRef.current === savedKey) {
+          setLogoImage(null);
+          setSavedLogoStatus("missing");
+        }
+        return null;
+      })
+      .finally(() => {
+        if (hydratingLogoPromiseRef.current === promise) {
+          hydratingLogoPromiseRef.current = null;
+        }
+      });
+    hydratingLogoPromiseRef.current = promise;
+    return () => {
+      cancelled = true;
+    };
+    // Hydrates once per studio mount (keyed by productId:studioSessionKey)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const hasStudioInputs = Boolean(
@@ -527,6 +592,8 @@ export function StorefrontCustomizerStudio({
         if (pendingLogoRef.current === payload) {
           payload.uploadedAssetKey = uploaded.assetKey;
         }
+        rememberCustomizationLogoDataUrl(uploaded.assetKey, payload.dataUrl);
+        setSavedLogoStatus("ready");
         emitAssets(uploaded.assetKey, undefined);
         reportUploadState("uploaded");
         return uploaded.assetKey;
@@ -556,8 +623,10 @@ export function StorefrontCustomizerStudio({
 
     const epoch = ++uploadEpochRef.current;
     activeUploadKindRef.current = "LOGO";
+    hydratingLogoPromiseRef.current = null;
     pendingLogoRef.current = null;
     savedLogoFileNameRef.current = undefined;
+    setSavedLogoStatus("idle");
     setLogoImage(null);
     setLogoPreviewUrl(null);
     setApplied(false);
@@ -637,8 +706,10 @@ export function StorefrontCustomizerStudio({
   const removeLogo = () => {
     uploadEpochRef.current += 1;
     activeUploadKindRef.current = null;
+    hydratingLogoPromiseRef.current = null;
     pendingLogoRef.current = null;
     savedLogoFileNameRef.current = undefined;
+    setSavedLogoStatus("idle");
     setLogoImage(null);
     setLogoPreviewUrl(null);
     setApplied(false);
@@ -670,13 +741,27 @@ export function StorefrontCustomizerStudio({
   };
 
   const handleApply = async () => {
+    let resolvedLogoImage: HTMLImageElement | null = logoImage;
+    if (hasSavedLogoKey && !resolvedLogoImage && hydratingLogoPromiseRef.current) {
+      resolvedLogoImage = await hydratingLogoPromiseRef.current;
+    }
+    if (hasSavedLogoKey && !resolvedLogoImage) {
+      setFailedAction(null);
+      setUploadError(
+        "لإعادة توليد المعاينة مع الشعار المحفوظ، يرجى إعادة اختيار ملف الشعار أولاً أو إزالته.",
+      );
+      reportUploadState("error");
+      return;
+    }
     const epoch = ++uploadEpochRef.current;
     activeUploadKindRef.current = "APPLY";
     setUploadError(null);
     setFailedAction(null);
     reportUploadState("uploading");
     try {
-      const exportCanvas = await renderDedicatedExportCanvasAsync();
+      const exportCanvas = await renderDedicatedExportCanvasAsync(
+        resolvedLogoImage ?? undefined,
+      );
       if (!mountedRef.current || epoch !== uploadEpochRef.current || !exportCanvas) return;
 
       const exported = exportStudioCanvasPayload(
@@ -705,6 +790,8 @@ export function StorefrontCustomizerStudio({
         if (!mountedRef.current || epoch !== uploadEpochRef.current) return;
         activeLogoPayload.uploadedAssetKey = logoUploaded.assetKey;
         currentLogoKey = logoUploaded.assetKey;
+        rememberCustomizationLogoDataUrl(currentLogoKey, activeLogoPayload.dataUrl);
+        setSavedLogoStatus("ready");
         emitAssets(currentLogoKey, undefined);
       }
 
@@ -932,11 +1019,28 @@ export function StorefrontCustomizerStudio({
                 />
               </label>
 
-              {hasSavedLogoKey && !logoPreviewUrl && (
-                <span className="text-[11px] font-bold text-[var(--sem-pos)]">
-                  شعار محفوظ مع الطلب
+              {hasSavedLogoKey && savedLogoStatus === "loading" && (
+                <span className="text-[11px] font-bold text-blue-600 dark:text-blue-400">
+                  جارٍ تحميل الشعار المحفوظ...
                 </span>
               )}
+
+              {hasSavedLogoKey &&
+                savedLogoStatus !== "loading" &&
+                (logoImage != null || applied) && (
+                  <span className="text-[11px] font-bold text-[var(--sem-pos)]">
+                    شعار محفوظ مع الطلب
+                  </span>
+                )}
+
+              {hasSavedLogoKey &&
+                savedLogoStatus === "missing" &&
+                !logoImage &&
+                !applied && (
+                  <span className="text-[11px] font-bold text-[var(--sem-warn)]">
+                    أعد اختيار ملف الشعار لتضمينه في المعاينة المحدّثة أو أزله
+                  </span>
+                )}
 
               {(hasSavedLogoKey ||
                 logoPreviewUrl ||
@@ -1025,7 +1129,11 @@ export function StorefrontCustomizerStudio({
             <Button
               type="button"
               onClick={handleApply}
-              disabled={uploadState === "uploading"}
+              disabled={
+                uploadState === "uploading" ||
+                savedLogoStatus === "loading" ||
+                (hasSavedLogoKey && !logoImage)
+              }
               className="w-full gap-2 bg-blue-600 text-xs font-black text-white hover:bg-blue-700"
             >
               {uploadState === "uploading" ? (

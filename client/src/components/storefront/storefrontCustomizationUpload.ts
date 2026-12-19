@@ -96,6 +96,102 @@ export function loadStudioImage(
   });
 }
 
+const LOGO_CACHE_STORAGE_PREFIX = "alroya:customizer-logo:v1:";
+const LOGO_CACHE_INDEX_KEY = "alroya:customizer-logo:index:v1";
+const MAX_PERSISTED_LOGO_ENTRIES = 4;
+const inMemoryLogoDataUrlCache = new Map<string, string>();
+
+export function rememberCustomizationLogoDataUrl(
+  assetKey?: string | null,
+  dataUrl?: string | null,
+): void {
+  const key = assetKey?.trim();
+  const url = dataUrl?.trim();
+  if (!key || !url || !url.startsWith("data:image/")) return;
+  inMemoryLogoDataUrlCache.set(key, url);
+  try {
+    if (typeof sessionStorage !== "undefined") {
+      sessionStorage.setItem(`${LOGO_CACHE_STORAGE_PREFIX}${key}`, url);
+    }
+  } catch {
+    /* sessionStorage quota/privacy is optional */
+  }
+  try {
+    if (typeof localStorage !== "undefined") {
+      const rawIdx = localStorage.getItem(LOGO_CACHE_INDEX_KEY);
+      const prevKeys = Array.isArray(rawIdx ? JSON.parse(rawIdx) : null)
+        ? (JSON.parse(rawIdx!) as unknown[]).filter(
+            (k): k is string => typeof k === "string" && k !== key,
+          )
+        : [];
+      while (prevKeys.length >= MAX_PERSISTED_LOGO_ENTRIES) {
+        const evicted = prevKeys.shift();
+        if (evicted) localStorage.removeItem(`${LOGO_CACHE_STORAGE_PREFIX}${evicted}`);
+      }
+      localStorage.setItem(`${LOGO_CACHE_STORAGE_PREFIX}${key}`, url);
+      prevKeys.push(key);
+      localStorage.setItem(LOGO_CACHE_INDEX_KEY, JSON.stringify(prevKeys));
+    }
+  } catch {
+    /* localStorage quota/privacy is optional */
+  }
+}
+
+export function getCachedCustomizationLogoDataUrl(
+  assetKey?: string | null,
+): string | undefined {
+  const key = assetKey?.trim();
+  if (!key) return undefined;
+  const mem = inMemoryLogoDataUrlCache.get(key);
+  if (mem) return mem;
+  for (const getter of [
+    () =>
+      typeof sessionStorage !== "undefined"
+        ? sessionStorage.getItem(`${LOGO_CACHE_STORAGE_PREFIX}${key}`)
+        : null,
+    () =>
+      typeof localStorage !== "undefined"
+        ? localStorage.getItem(`${LOGO_CACHE_STORAGE_PREFIX}${key}`)
+        : null,
+  ]) {
+    try {
+      const stored = getter();
+      if (stored && stored.startsWith("data:image/")) {
+        inMemoryLogoDataUrlCache.set(key, stored);
+        return stored;
+      }
+    } catch {
+      /* ignore blocked storage */
+    }
+  }
+  return undefined;
+}
+
+export function __clearCustomizationLogoCacheForTests(): void {
+  inMemoryLogoDataUrlCache.clear();
+  for (const store of [
+    typeof sessionStorage !== "undefined" ? sessionStorage : null,
+    typeof localStorage !== "undefined" ? localStorage : null,
+  ]) {
+    if (!store) continue;
+    try {
+      const toRemove: string[] = [];
+      for (let i = 0; i < store.length; i += 1) {
+        const k = store.key(i);
+        if (
+          k &&
+          (k === LOGO_CACHE_INDEX_KEY || k.startsWith(LOGO_CACHE_STORAGE_PREFIX))
+        ) {
+          toRemove.push(k);
+        }
+      }
+      for (const k of toRemove) store.removeItem(k);
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
 export function readFileAsDataUrl(file: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();

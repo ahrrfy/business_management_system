@@ -3,6 +3,7 @@ import {
   DEFAULT_STOREFRONT_CUSTOMIZATION_MAX_LENGTH,
   serializeStorefrontCustomizationIdentity,
 } from "@/pages/store/storefrontCustomization";
+import { getCachedCustomizationLogoDataUrl } from "./storefrontCustomizationUpload";
 
 export function storefrontTurnstileSubmissionReady(
   orderingEnabled: boolean,
@@ -51,6 +52,7 @@ export type StorefrontCustomization = {
   kind: StorefrontCustomizationKind;
   values?: Record<string, string>;
   logoAssetKey?: string;
+  logoDataUrl?: string;
   previewAssetKey?: string;
   selections?: Array<{
     fieldKey: string;
@@ -77,6 +79,7 @@ export type StorefrontCustomizerStudioInitialState = {
   fontFamily: string;
   textColor: string;
   logoAssetKey?: string;
+  logoDataUrl?: string;
   previewAssetKey?: string;
   logoFileName?: string;
   applied: boolean;
@@ -207,6 +210,11 @@ export function deriveInitialCustomizerStudioState(
     extractTaggedPart("اللون:"),
   ]);
   const logoAssetKey = customization.logoAssetKey?.trim() || undefined;
+  const logoDataUrl =
+    customization.logoDataUrl?.trim() ||
+    (logoAssetKey
+      ? getCachedCustomizationLogoDataUrl(logoAssetKey)
+      : undefined);
   const previewAssetKey = customization.previewAssetKey?.trim() || undefined;
   const logoFileName =
     (
@@ -240,6 +248,7 @@ export function deriveInitialCustomizerStudioState(
     fontFamily,
     textColor,
     logoAssetKey,
+    logoDataUrl,
     previewAssetKey,
     logoFileName,
     applied,

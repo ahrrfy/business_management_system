@@ -217,6 +217,40 @@ export async function createBroadcast(input: CreateBroadcastInput, actor: Actor)
   return { broadcastId, audienceCount, costEstimate };
 }
 
+const SEGMENT_MAKER_IDS_KEY = "__makerUserIds";
+
+export function extractBroadcastMakerIds(row: {
+  createdBy: number | null;
+  segmentJson?: unknown;
+}): number[] {
+  const ids = new Set<number>();
+  if (row.createdBy != null) {
+    const creator = Number(row.createdBy);
+    if (Number.isInteger(creator) && creator > 0) ids.add(creator);
+  }
+  if (row.segmentJson && typeof row.segmentJson === "object") {
+    const rawList = (row.segmentJson as Record<string, unknown>)[
+      SEGMENT_MAKER_IDS_KEY
+    ];
+    if (Array.isArray(rawList)) {
+      for (const entry of rawList) {
+        const uid = Number(entry);
+        if (Number.isInteger(uid) && uid > 0) ids.add(uid);
+      }
+    }
+  }
+  return Array.from(ids);
+}
+
+export function stripBroadcastSegmentMeta(
+  segmentJson: unknown,
+): SegmentCriteria | null {
+  if (!segmentJson || typeof segmentJson !== "object") return null;
+  const copy = { ...(segmentJson as Record<string, unknown>) };
+  delete copy[SEGMENT_MAKER_IDS_KEY];
+  return copy as SegmentCriteria;
+}
+
 export async function updateDraftBroadcast(
   broadcastId: number,
   input: CreateBroadcastInput,
@@ -224,7 +258,8 @@ export async function updateDraftBroadcast(
 ): Promise<CreateBroadcastResult> {
   const template = await assertMarketingTemplate(input.templateId, requireDb());
   assertBroadcastVarsMapValid(template, input.varsMapJson);
-  const { audienceCount, costEstimate } = await previewAudience(input.segment);
+  const cleanSegment = stripBroadcastSegmentMeta(input.segment) ?? input.segment;
+  const { audienceCount, costEstimate } = await previewAudience(cleanSegment);
   await withTx(async (tx) => {
     const row = (
       await tx
@@ -255,6 +290,19 @@ export async function updateDraftBroadcast(
         }),
       });
     }
+    const resolvedActor = await resolveApprovalActor(tx, actor);
+    const isOwnerActor = resolvedActor.isOwner || actor.isOwner === true;
+    const priorMakerIds = extractBroadcastMakerIds(row);
+    const nextMakerIds = isOwnerActor
+      ? priorMakerIds
+      : Array.from(new Set([...priorMakerIds, actor.userId]));
+    const persistedSegment =
+      nextMakerIds.length > 0
+        ? ({
+            ...cleanSegment,
+            [SEGMENT_MAKER_IDS_KEY]: nextMakerIds,
+          } as SegmentCriteria)
+        : cleanSegment;
     await tx
       .update(waBroadcasts)
       .set({
@@ -264,11 +312,12 @@ export async function updateDraftBroadcast(
         templateId: input.templateId,
         templateLang: template.language,
         varsMapJson: input.varsMapJson ?? null,
-        segmentJson: input.segment,
+        segmentJson: persistedSegment,
         audienceCount,
         costEstimate,
         throttlePerMinute: input.throttlePerMinute ?? 10,
         scheduledAt: input.scheduledAt ?? null,
+        ...(isOwnerActor ? {} : { createdBy: actor.userId }),
       })
       .where(eq(waBroadcasts.id, broadcastId));
   });
@@ -364,7 +413,8 @@ export async function approveBroadcast(broadcastId: number, actor: Actor): Promi
     }
     const resolvedActor = await resolveApprovalActor(tx, actor);
     const isOwnerActor = resolvedActor.isOwner || actor.isOwner === true;
-    if (!isOwnerActor && row.createdBy != null && Number(row.createdBy) === actor.userId) {
+    const makerIds = extractBroadcastMakerIds(row);
+    if (!isOwnerActor && makerIds.includes(actor.userId)) {
       throw new TRPCError({
         code: "FORBIDDEN",
         message: "لا يجوز اعتماد بث انشاته بنفسك — يلزم فاعل اخر او اعتماد المالك.",
@@ -607,6 +657,7 @@ export interface BroadcastListRow {
   completedAt: Date | null;
   pausedReason: string | null;
   createdBy: number | null;
+  makerUserIds: number[];
   approvedBy: number | null;
   createdAt: Date;
 }
@@ -627,6 +678,7 @@ function normalizeRow(r: typeof waBroadcasts.$inferSelect): BroadcastListRow {
     completedAt: r.completedAt,
     pausedReason: r.pausedReason,
     createdBy: r.createdBy == null ? null : Number(r.createdBy),
+    makerUserIds: extractBroadcastMakerIds(r),
     approvedBy: r.approvedBy == null ? null : Number(r.approvedBy),
     createdAt: r.createdAt,
   };
@@ -711,7 +763,7 @@ export async function getBroadcast(
   return {
     ...normalizeRow(row),
     varsMapJson: (row.varsMapJson as Record<string, string> | null) ?? null,
-    segmentJson: (row.segmentJson as SegmentCriteria | null) ?? null,
+    segmentJson: stripBroadcastSegmentMeta(row.segmentJson),
     recipientCounts,
     pendingOutboxCount: Number(pending?.count ?? 0),
     unresolvedOutboxTotal: Number(pending?.unknownCount ?? 0),

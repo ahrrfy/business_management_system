@@ -38,8 +38,10 @@ import {
 import { addStorefrontCartLine, type CartLine } from "@/components/storefront/storefrontCartMath";
 import {
   MAX_CUSTOMIZATION_ASSET_BYTES,
+  __clearCustomizationLogoCacheForTests,
   formatCustomizationUploadError,
   isCustomizationUploadBlockingAddToCart,
+  rememberCustomizationLogoDataUrl,
   stripDataUrlBase64,
   validateCustomizationAssetFile,
   type CustomizationStudioUploadState,
@@ -60,6 +62,7 @@ describe("Slice 3 — customizer asset upload, cart identity, studio gating, and
   beforeEach(() => {
     (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT =
       true;
+    __clearCustomizationLogoCacheForTests();
     uploadMutateAsyncMock.mockReset();
     container = document.createElement("div");
     document.body.appendChild(container);
@@ -1450,7 +1453,11 @@ describe("Slice 3 — customizer asset upload, cart identity, studio gating, and
     });
   });
 
-  it("preserves hydrated saved logoAssetKey and studio typography when applying a text-only edit on an existing cart line", async () => {
+  it("reloads hydrated saved logo into canvas before generating an edited preview, and blocks logo-less preview approval if saved artwork cannot load", async () => {
+    rememberCustomizationLogoDataUrl(
+      "customizer/t1/logo/saved_seal.png",
+      ONE_PIXEL_PNG_DATA_URL,
+    );
     uploadMutateAsyncMock.mockResolvedValueOnce({
       assetKey: "customizer/t1/preview/updated_text_preview.png",
       sha256: "p2",
@@ -1461,7 +1468,7 @@ describe("Slice 3 — customizer asset upload, cart identity, studio gating, and
     let latestAssets: { logoAssetKey?: string; previewAssetKey?: string } | null = null;
     let appliedData: Record<string, unknown> | null = null;
 
-    act(() => {
+    await act(async () => {
       root.render(
         <StorefrontCustomizerStudio
           productName="درع تكريم"
@@ -1484,6 +1491,7 @@ describe("Slice 3 — customizer asset upload, cart identity, studio gating, and
           }}
         />,
       );
+      await new Promise((r) => setTimeout(r, 20));
     });
 
     const primaryInput = container.querySelector("#custom-text-input") as HTMLInputElement;
@@ -1507,14 +1515,23 @@ describe("Slice 3 — customizer asset upload, cart identity, studio gating, and
       previewAssetKey: undefined,
     });
 
+    const ctxMock = HTMLCanvasElement.prototype.getContext("2d") as unknown as {
+      drawImage: ReturnType<typeof vi.fn>;
+    };
+    ctxMock.drawImage.mockClear();
+
     const applyButton = Array.from(container.querySelectorAll("button")).find((btn) =>
       btn.textContent?.includes("اعتماد"),
-    )!;
+    ) as HTMLButtonElement;
+    expect(applyButton.disabled).toBe(false);
+
     await act(async () => {
       applyButton.click();
       await new Promise((r) => setTimeout(r, 25));
     });
 
+    // Hydrated logo MUST be drawn onto the replacement preview canvas before export!
+    expect(ctxMock.drawImage).toHaveBeenCalled();
     expect(uploadMutateAsyncMock).toHaveBeenCalledTimes(1);
     expect(uploadMutateAsyncMock).toHaveBeenCalledWith(
       expect.objectContaining({ kind: "PREVIEW" }),
@@ -1533,5 +1550,46 @@ describe("Slice 3 — customizer asset upload, cart identity, studio gating, and
       logoAssetKey: "customizer/t1/logo/saved_seal.png",
       previewAssetKey: "customizer/t1/preview/updated_text_preview.png",
     });
+
+    // Now simulate an uncached saved logoAssetKey where the image bytes cannot be loaded:
+    // editing text must disable replacement preview approval until logo is re-selected or removed.
+    __clearCustomizationLogoCacheForTests();
+    uploadMutateAsyncMock.mockClear();
+
+    await act(async () => {
+      root.render(
+        <StorefrontCustomizerStudio
+          key="missing-logo-bytes"
+          productName="درع تكريم"
+          baseImageUrl={null}
+          initialState={{
+            customText: "نص أول",
+            secondaryText: "",
+            fontFamily: "cairo",
+            textColor: "#D4AF37",
+            logoAssetKey: "customizer/t1/logo/uncached_only_key.png",
+            previewAssetKey: "customizer/t1/preview/old_proof.png",
+            applied: true,
+          }}
+        />,
+      );
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    const missingInput = container.querySelector("#custom-text-input") as HTMLInputElement;
+    act(() => {
+      const valueSetter = Object.getOwnPropertyDescriptor(
+        window.HTMLInputElement.prototype,
+        "value",
+      )?.set;
+      valueSetter?.call(missingInput, "نص معدل بدون صورة شعار");
+      missingInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    const blockedApplyButton = Array.from(container.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("اعتماد"),
+    ) as HTMLButtonElement;
+    expect(blockedApplyButton.disabled).toBe(true);
+    expect(uploadMutateAsyncMock).not.toHaveBeenCalled();
   });
 });

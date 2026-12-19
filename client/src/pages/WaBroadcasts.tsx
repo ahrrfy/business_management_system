@@ -596,7 +596,9 @@ function ApprovalQueueCard({
       </CardHeader>
       <CardContent className="space-y-2">
         {pending.map((r) => {
-          const isSelf = myId != null && r.createdBy === myId;
+          const isSelf =
+            myId != null &&
+            (r.createdBy === myId || (r.makerUserIds ?? []).includes(myId));
           return (
             <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-background p-2.5">
               <div className="min-w-0">
@@ -758,7 +760,9 @@ function BroadcastDetailDialog({
   }
 
   const d: BroadcastDetailData = detailQ.data;
-  const isSelfCreator = myId != null && d.createdBy === myId;
+  const isSelfCreator =
+    myId != null &&
+    (d.createdBy === myId || (d.makerUserIds ?? []).includes(myId));
   const nameOf = (uid: number | null) => (uid == null ? "—" : usersMap.get(uid) ?? (myId === uid ? "أنت" : `مستخدم #${uid}`));
   const selectedTemplate = templates.find((t) => Number(t.id) === d.templateId) ?? null;
   const preview = buildBroadcastPreviewText(selectedTemplate, d.varsMapJson ?? {});

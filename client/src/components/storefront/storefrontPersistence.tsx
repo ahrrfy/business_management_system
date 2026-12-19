@@ -1,6 +1,7 @@
 import { serializeStorefrontCustomizationIdentity } from "@/pages/store/storefrontCustomization";
 import { type CartLine } from "./storefrontCartMath";
 import { customizationCartKey } from "./storefrontCustomizationModel";
+import { rememberCustomizationLogoDataUrl } from "./storefrontCustomizationUpload";
 
 export type CheckoutForm = {
   name: string;
@@ -179,7 +180,15 @@ export function saveCart(
 ): boolean {
   try {
     const target = storage ?? localStorage;
-    const arr = Array.from(cart.values());
+    const arr = Array.from(cart.values()).map((line) => {
+      if (!line.customization?.logoDataUrl) return line;
+      rememberCustomizationLogoDataUrl(
+        line.customization.logoAssetKey,
+        line.customization.logoDataUrl,
+      );
+      const { logoDataUrl: _omitted, ...restCustomization } = line.customization;
+      return { ...line, customization: restCustomization };
+    });
     if (arr.length === 0) target.removeItem(CART_STORAGE_KEY);
     else target.setItem(CART_STORAGE_KEY, JSON.stringify(arr));
     return true;
