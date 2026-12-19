@@ -34,6 +34,8 @@ import {
   journalEntries,
   journalLines,
   orderPayments,
+  products,
+  productVariants,
   receipts,
   workOrderEvents,
   workOrders,
@@ -147,40 +149,57 @@ export async function computeNetSalesByUser(
 
   const effectiveShare = sql`COALESCE(${invoiceAttributions.sharePct}, 1)`;
 
-  // تجميع بنود الكروت الرقمية والاشتراكات لكل فاتورة + تكلفتها المدمجة في SALE.cost
+  // تجميع بنود الكروت الرقمية والاشتراكات لكل فاتورة (لقطة بيع الكروت الرقمية + أصناف الكتالوج الرقمية)
   const digitalSales = runner
     .select({
       invoiceId: digitalSaleDetails.invoiceId,
       revenue: sql<string>`SUM(${digitalSaleDetails.sellPriceSnapshot})`.as(
         "digitalRevenue",
       ),
-      digitalLineCost: sql<string>`COALESCE(SUM(${invoiceItems.lineCost}), 0)`.as(
-        "digitalLineCost",
-      ),
     })
     .from(digitalSaleDetails)
-    .leftJoin(invoiceItems, eq(invoiceItems.id, digitalSaleDetails.invoiceItemId))
     .groupBy(digitalSaleDetails.invoiceId)
     .as("commissionDigitalSales");
 
-  // مجموع السطور المدفوعة في الفاتورة (باستثناء الهدايا المجانية isGift=1 المستبعدة أصلاً)
+  const isDigitalCatalogLineSql = sql`(
+    ${products.productType} IN ('DIGITAL_CARD', 'DIGITAL')
+    OR EXISTS (
+      SELECT 1 FROM \`digitalSaleDetails\` dsd
+      WHERE dsd.\`invoiceItemId\` = ${invoiceItems.id}
+    )
+  )`;
+
+  // مجموع السطور المدفوعة في الفاتورة + الجزء الرقمي وتكلفته دون تكرار عند تعدد أرقام البطاقات للسطر الواحد
   const paidLineTotals = runner
     .select({
       invoiceId: invoiceItems.invoiceId,
       allPaidTotal: sql<string>`COALESCE(SUM(CASE WHEN ${invoiceItems.isGift} = 0 THEN ${invoiceItems.total} ELSE 0 END), 0)`.as(
         "allPaidTotal",
       ),
+      digitalCatalogTotal: sql<string>`COALESCE(SUM(CASE WHEN ${invoiceItems.isGift} = 0 AND ${isDigitalCatalogLineSql} THEN ${invoiceItems.total} ELSE 0 END), 0)`.as(
+        "digitalCatalogTotal",
+      ),
+      digitalLineCost: sql<string>`COALESCE(SUM(CASE WHEN ${isDigitalCatalogLineSql} THEN COALESCE(${invoiceItems.lineCost}, 0) ELSE 0 END), 0)`.as(
+        "digitalLineCost",
+      ),
     })
     .from(invoiceItems)
+    .leftJoin(productVariants, eq(productVariants.id, invoiceItems.variantId))
+    .leftJoin(products, eq(products.id, productVariants.productId))
     .groupBy(invoiceItems.invoiceId)
     .as("commissionPaidLineTotals");
+
+  const effectiveDigitalRevenueSql = sql`GREATEST(
+    COALESCE(${paidLineTotals.digitalCatalogTotal}, 0),
+    COALESCE(${digitalSales.revenue}, 0)
+  )`;
 
   // نسبة غير الرقمي في الفاتورة (توزّع خصم رأس الفاتورة تناسبياً بين الرقمي وغير الرقمي — R2-6)
   const nonDigitalRatioSql = sql`(
     CASE
-      WHEN COALESCE(${digitalSales.revenue}, 0) <= 0 THEN 1
+      WHEN ${effectiveDigitalRevenueSql} <= 0 THEN 1
       WHEN COALESCE(${paidLineTotals.allPaidTotal}, 0) <= 0 THEN 0
-      ELSE GREATEST(0, (COALESCE(${paidLineTotals.allPaidTotal}, 0) - COALESCE(${digitalSales.revenue}, 0)) / COALESCE(${paidLineTotals.allPaidTotal}, 0))
+      ELSE GREATEST(0, (COALESCE(${paidLineTotals.allPaidTotal}, 0) - ${effectiveDigitalRevenueSql}) / COALESCE(${paidLineTotals.allPaidTotal}, 0))
     END
   )`;
 
@@ -281,6 +300,19 @@ export async function computeNetSalesByUser(
     OR COALESCE(${accountingEntries.dedupeKey}, '') LIKE 'DIGITAL:REV:%')`;
   const isBadDebtWriteOff = sql`(${accountingEntries.entryType} = 'ADJUST' AND COALESCE(${accountingEntries.dedupeKey}, '') LIKE 'AR_BAD_DEBT_WRITEOFF:%')`;
 
+  const effectiveDeliveryRevReturnSql = sql`COALESCE(
+    ${deliveryRevDebits.deliveryRevDebit},
+    CASE
+      WHEN COALESCE(${invoices.deliveryFee}, 0) > 0
+        AND ABS(${accountingEntries.revenue}) > GREATEST(0, COALESCE(${invoices.subtotal}, 0) - COALESCE(${invoices.discountAmount}, 0))
+      THEN LEAST(
+        COALESCE(${invoices.deliveryFee}, 0),
+        GREATEST(0, ABS(${accountingEntries.revenue}) - GREATEST(0, COALESCE(${invoices.subtotal}, 0) - COALESCE(${invoices.discountAmount}, 0)))
+      )
+      ELSE 0
+    END
+  )`;
+
   const rows = await runner
     .select({
       sellerId: sellerIdSql.as("sellerId"),
@@ -294,7 +326,7 @@ export async function computeNetSalesByUser(
       returnsPos: sql<string>`CAST(COALESCE(SUM(
         CASE
           WHEN ${accountingEntries.entryType} = 'RETURN' AND ${accountingEntries.supplierId} IS NULL AND NOT ${isDigitalReturn}
-          THEN GREATEST(0, ABS(${accountingEntries.revenue}) - COALESCE(${deliveryRevDebits.deliveryRevDebit}, 0)) * ${effectiveShare}
+          THEN GREATEST(0, ABS(${accountingEntries.revenue}) - ${effectiveDeliveryRevReturnSql}) * ${effectiveShare}
           ELSE 0
         END
       ), 0) AS CHAR)`,
@@ -322,7 +354,7 @@ export async function computeNetSalesByUser(
       ownedCogs: sql<string>`CAST(COALESCE(SUM(
         CASE
           WHEN ${accountingEntries.entryType} = 'SALE' AND ${accountingEntries.supplierId} IS NULL
-          THEN GREATEST(0, COALESCE(${accountingEntries.cost}, 0) - COALESCE(${digitalSales.digitalLineCost}, 0)) * ${effectiveShare}
+          THEN GREATEST(0, COALESCE(${accountingEntries.cost}, 0) - COALESCE(${paidLineTotals.digitalLineCost}, 0)) * ${effectiveShare}
           WHEN ${accountingEntries.entryType} = 'RETURN' AND ${accountingEntries.supplierId} IS NULL AND NOT ${isDigitalReturn}
           THEN COALESCE(${accountingEntries.cost}, 0) * ${effectiveShare}
           ELSE 0
@@ -460,7 +492,7 @@ export async function computeNetSalesByUser(
       returnEligible: sql<string>`CAST(COALESCE(SUM(
         CASE
           WHEN ${accountingEntries.entryType} = 'RETURN' AND ${accountingEntries.supplierId} IS NULL AND NOT ${isDigitalReturn}
-          THEN GREATEST(0, ABS(${accountingEntries.revenue}) - COALESCE(${deliveryRevDebits.deliveryRevDebit}, 0)) * ${nonDigitalRatioSql}
+          THEN GREATEST(0, ABS(${accountingEntries.revenue}) - ${effectiveDeliveryRevReturnSql})
           ELSE 0
         END
       ), 0) AS CHAR)`,
@@ -664,12 +696,21 @@ export async function computeNetSalesByUser(
     map.set(Number(r.sellerId), entry);
   }
 
-  // المصدر ٣: توريدات مندوبي وشركات التوصيل (deliveryRemittanceLines.cashReceived)
+  // المصدر ٣: توريدات مندوبي وشركات التوصيل
+  // cashReceived صافي بعد خصم feeOffset مسبقاً؛ لذا نعيد إجمالي المبلغ المطبّق على الفاتورة (grossApplied أو cashReceived + feeOffset)
+  // ثم نطبّق nonDeliveryRatioSql مرة واحدة فقط لمنع خصم أجرة التوصيل مرتين!
+  const remitGrossCustomerSql = sql`(
+    CASE
+      WHEN COALESCE(${deliveryRemittanceLines.grossApplied}, 0) > 0
+      THEN ${deliveryRemittanceLines.grossApplied}
+      ELSE (COALESCE(${deliveryRemittanceLines.cashReceived}, 0) + COALESCE(${deliveryRemittanceLines.feeOffset}, 0))
+    END
+  )`;
   const remitRows = await runner
     .select({
       sellerId: sellerIdSql.as("remitSellerId"),
       collected: sql<string>`CAST(COALESCE(SUM(
-        ${deliveryRemittanceLines.cashReceived} * ${nonDeliveryRatioSql} * ${nonDigitalRatioSql} * ${effectiveShare}
+        ${remitGrossCustomerSql} * ${nonDeliveryRatioSql} * ${nonDigitalRatioSql} * ${effectiveShare}
       ), 0) AS CHAR)`,
     })
     .from(deliveryRemittanceLines)
@@ -695,7 +736,7 @@ export async function computeNetSalesByUser(
     .where(
       and(
         isNotNull(deliveryConsignments.invoiceId),
-        sql`${deliveryRemittanceLines.cashReceived} > 0`,
+        sql`${remitGrossCustomerSql} > 0`,
         sql`${deliveryRemittanceLines.createdAt} >= ${from}`,
         sql`${deliveryRemittanceLines.createdAt} < ${toExclusive}`,
         branchId != null ? eq(deliveryConsignments.branchId, branchId) : undefined,

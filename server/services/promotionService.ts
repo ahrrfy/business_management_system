@@ -6,7 +6,7 @@
  * المبالغ كلها عبر money.ts (toDbMoney). الكتابات متعددة الأطراف داخل withTx.
  * ========================================================================== */
 import { TRPCError } from "@trpc/server";
-import { and, asc, desc, eq, gte, inArray, isNull, lte, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, ne, sql } from "drizzle-orm";
 import { fullEmployeeName } from "@shared/hr";
 import type { Tx } from "../db";
 import { baghdadToday, todayUtcDate } from "./businessDay";
@@ -628,6 +628,240 @@ async function applyPromotionToEmployee(
 }
 
 /**
+ * إلغاء وعكس ترقية معتمدة خاطئة قبل اعتماد/دفع مسيّر رواتب شهر السريان (أو بعد إعادة المسيّر لمسودة):
+ * يعيد حزمة الأجر والمسمّى الوظيفي التي غيّرتها هذه الترقية إلى حالتها السابقة (fromTitle / fromSalary / fromWage)
+ * ويختم سجل الترقية بحالة cancelled مع توثيق السبب.
+ */
+export async function reverseApprovedPromotion(
+  id: number,
+  actor: PromotionActor,
+  reason: string,
+) {
+  const revReason = reason?.trim() ?? "";
+  if (revReason.length < 3) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "سبب إلغاء الترقية المعتمدة مطلوب",
+        why: "يجب توثيق سبب التراجع عن الترقية المعتمدة في السجل الإداري (3 أحرف على الأقل)",
+        doThis: "أدخل سبب إلغاء الترقية الخاطئة ثم أعد المحاولة",
+      }),
+    });
+  }
+  const scope = companyBranchScope(actor);
+  return withTx(async (tx) => {
+    const verifiedActor = await resolveSelfDealingActorTx(tx, actor);
+    const [probe] = await tx
+      .select({
+        id: employeePromotions.id,
+        employeeId: employeePromotions.employeeId,
+      })
+      .from(employeePromotions)
+      .where(eq(employeePromotions.id, id))
+      .limit(1);
+    if (!probe) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر إلغاء الترقية",
+          why: "سجل الترقية المطلوب غير موجود",
+          doThis: "حدّث القائمة وتحقق من الطلب",
+        }),
+      });
+    }
+    const [emp] = await tx
+      .select({
+        id: employees.id,
+        userId: employees.userId,
+        branchId: employees.branchId,
+      })
+      .from(employees)
+      .where(
+        and(
+          eq(employees.id, probe.employeeId),
+          scope.branchId == null
+            ? undefined
+            : eq(employees.branchId, scope.branchId),
+        ),
+      )
+      .for("update")
+      .limit(1);
+    if (!emp) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر إلغاء الترقية",
+          why: "الموظف خارج نطاق الفرع المصرّح به أو غير موجود",
+          doThis: "تحقق من صلاحيات الفرع وحدّث الصفحة",
+        }),
+      });
+    }
+    assertNotSelfBeneficiary(verifiedActor, emp.userId, {
+      what: "غير مصرّح بإلغاء ترقيتك المعتمدة بنفسك",
+      why: "مبدأ فصل المهام يحظر تعديل حزمة أجرك ذاتياً لغير المالك النشط",
+      doThis: "اطلب من مالك النظام أو مدير مخوّل مستقل تنفيذ الإلغاء",
+    });
+
+    const [p] = await tx
+      .select()
+      .from(employeePromotions)
+      .where(eq(employeePromotions.id, id))
+      .for("update")
+      .limit(1);
+    if (!p || Number(p.employeeId) !== Number(probe.employeeId)) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر إلغاء الترقية",
+          why: "سجل الترقية المطلوب غير موجود أو تغيّر أثناء القفل",
+          doThis: "حدّث قائمة الترقيات وأعد المحاولة",
+        }),
+      });
+    }
+    if (p.status !== "approved") {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن عكس هذه الترقية",
+          why: `حالة الترقية الحالية هي (${p.status}) وليست معتمدة`,
+          doThis:
+            p.status === "pending"
+              ? "استخدم «إلغاء الطلب» للطلبات المعلّقة"
+              : "هذه الترقية ملغاة أو مرفوضة مسبقاً",
+        }),
+      });
+    }
+    if (
+      !verifiedActor.isOwner &&
+      p.createdBy != null &&
+      Number(p.createdBy) === Number(actor.userId)
+    ) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "غير مصرّح بعكس ترقية أنشأتها بنفسك",
+          why: "مبدأ فصل المهام يستلزم مراجعاً مستقلاً أو المالك النشط لعكس قرار ترقية معتمد",
+          doThis: "اطلب من المالك أو مدير مخوّل مستقل تنفيذ إلغاء الترقية الخاطئة",
+        }),
+      });
+    }
+
+    const effPeriod = String(p.effectiveDate).slice(0, 7);
+    const [lockedPayroll] = await tx
+      .select({ id: payrollRuns.id, period: payrollRuns.period, status: payrollRuns.status })
+      .from(payrollRuns)
+      .innerJoin(
+        payrollItems,
+        and(
+          eq(payrollItems.runId, payrollRuns.id),
+          eq(payrollItems.revisionNo, payrollRuns.revisionNo),
+          eq(payrollItems.employeeId, Number(p.employeeId)),
+        ),
+      )
+      .where(
+        and(
+          gte(payrollRuns.period, effPeriod),
+          inArray(payrollRuns.status, ["approved", "paid"]),
+        ),
+      )
+      .limit(1);
+    if (lockedPayroll) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن إلغاء الترقية لوجود مسيّر رواتب مقفل بعد تاريخ سريانها",
+          why: `مسيّر رواتب شهر ${lockedPayroll.period} بحالة (${lockedPayroll.status === "paid" ? "مدفوع" : "معتمد"}) قد احتُسب على أساس هذه الترقية`,
+          doThis: "أعد مسيّر الرواتب إلى مسودة أولاً أو أنشئ قرار تعديل أجر جديد بتاريخ سريان حديث",
+        }),
+      });
+    }
+
+    if (p.appliedAt != null) {
+      const [newerApplied] = await tx
+        .select({ id: employeePromotions.id, effectiveDate: employeePromotions.effectiveDate })
+        .from(employeePromotions)
+        .where(
+          and(
+            eq(employeePromotions.employeeId, p.employeeId),
+            eq(employeePromotions.status, "approved"),
+            isNotNull(employeePromotions.appliedAt),
+            ne(employeePromotions.id, id),
+            sql`(${employeePromotions.effectiveDate} > ${p.effectiveDate} OR (${employeePromotions.effectiveDate} = ${p.effectiveDate} AND ${employeePromotions.id} > ${id}))`,
+          ),
+        )
+        .limit(1);
+      if (newerApplied) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "توجد ترقية أحدث مطبّقة على الموظف بعد هذه الترقية",
+            why: `الترقية #${newerApplied.id} بتاريخ ${newerApplied.effectiveDate} طُبّقت بعد هذه الترقية`,
+            doThis: "ألغِ الترقيات الأحدث أولاً بالترتيب العكسي للحفاظ على سلامة سجل الأجر",
+          }),
+        });
+      }
+
+      const revertPatch: Record<string, unknown> = {};
+      if (p.toTitle && p.toTitle !== (p.fromTitle ?? "")) {
+        revertPatch.position = p.fromTitle ?? null;
+      }
+      if (p.toWage && typeof p.toWage === "object" && p.fromWage && typeof p.fromWage === "object") {
+        const to = wageProfileColumns(p.toWage as WageProfile);
+        const from = wageProfileColumns(p.fromWage as WageProfile);
+        for (const key of Object.keys(to) as (keyof typeof to)[]) {
+          if (JSON.stringify(to[key]) !== JSON.stringify(from[key])) {
+            revertPatch[key] = from[key];
+          }
+        }
+      } else if (p.toSalary != null && p.fromSalary != null) {
+        revertPatch.salary = toDbMoney(p.fromSalary);
+      }
+      if (Object.keys(revertPatch).length > 0) {
+        await tx
+          .update(employees)
+          .set(revertPatch)
+          .where(eq(employees.id, p.employeeId));
+      }
+    }
+
+    await tx
+      .update(employeePromotions)
+      .set({
+        status: "cancelled",
+        cancelledBy: actor.userId,
+        cancelledAt: new Date(),
+        cancelReason: revReason.slice(0, 255),
+        appliedAt: null,
+      })
+      .where(eq(employeePromotions.id, id));
+
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: emp.branchId ?? actor.branchId },
+      {
+        action: "promotion.reverseApproved",
+        entityType: "employeePromotion",
+        entityId: id,
+        oldValue: {
+          status: p.status,
+          toTitle: p.toTitle,
+          toSalary: p.toSalary,
+          appliedAt: p.appliedAt,
+        },
+        newValue: {
+          status: "cancelled",
+          reason: revReason.slice(0, 255),
+          restoredTitle: p.fromTitle,
+          restoredSalary: p.fromSalary,
+        },
+      },
+    );
+
+    return { id, status: "cancelled" as const };
+  });
+}
+
+/**
  * كنسة الترقيات المستحقّة (تدقيق ١٧/٧): تُطبّق كل ترقيةٍ معتمَدةٍ مؤجَّلةٍ (appliedAt=null) بلغ
  * تاريخُها (effectiveDate ≤ asOf) على راتب/مسمّى الموظف، وتَختم appliedAt. تُستدعى داخل معاملة توليد
  * الرواتب (asOf = آخر يوم في فترة المسيّر) قبل قراءة الرواتب ⇒ الترقية تسري في شهرها بلا تدخّل يدويّ.
@@ -890,8 +1124,11 @@ export async function createTermination(
   if (!input.zeroAmountsAttested || settlementEvidenceNote.length < 10) {
     throw new TRPCError({
       code: "BAD_REQUEST",
-      message:
-        "مرجع المراجعة البشرية وإقرار أن كل قيمة صفرية مقصودة إلزاميان.",
+      message: appErrorMessage({
+        what: "بيانات إثبات مراجعة تسوية نهاية الخدمة ناقصة",
+        why: "مرجع المراجعة البشرية (10 أحرف على الأقل) وإقرار القيم الصفرية إلزاميان",
+        doThis: "أكمل ملاحظة مرجع المراجعة البشرية وفعّل خيار الإقرار ثم أعد الحفظ",
+      }),
     });
   }
   const effectivePaymentMethod = input.paymentMethod ?? "CASH";
@@ -1645,7 +1882,7 @@ export async function completeTerminationTx(
       message: "مجموع تفكيك التسوية لا يطابق الإجمالي المخزن.",
     });
   }
-  if (!actor.isOwner && t.createdBy != null && Number(t.createdBy) === Number(actor.userId)) {
+  if (!recognizer.isOwner && t.createdBy != null && Number(t.createdBy) === Number(actor.userId)) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message:
@@ -2012,4 +2249,495 @@ export async function completeTermination(
       excessDebtWaiverReason: options?.excessDebtWaiverReason,
     }),
   );
+}
+
+/**
+ * تعديل إجراء إنهاء خدمة معلّق (status === 'pending') قبل إثبات استحقاقه النهائي.
+ */
+export async function updatePendingTermination(
+  id: number,
+  input: Omit<TerminationInput, "employeeId">,
+  actor: PromotionActor,
+) {
+  const scope = companyBranchScope(actor);
+  const settlementEvidenceNote = input.settlementEvidenceNote.trim();
+  if (!input.zeroAmountsAttested || settlementEvidenceNote.length < 10) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "بيانات إثبات مراجعة تسوية نهاية الخدمة ناقصة",
+        why: "مرجع المراجعة البشرية (10 أحرف على الأقل) وإقرار القيم الصفرية إلزاميان",
+        doThis: "أكمل ملاحظة مرجع المراجعة البشرية وفعّل خيار الإقرار ثم أعد الحفظ",
+      }),
+    });
+  }
+  let breakdown = normalizeTerminationBreakdown(input.breakdown ?? {});
+  const effectivePaymentMethod = input.paymentMethod ?? "CASH";
+  const payment = assertTerminationPaymentMethod(
+    effectivePaymentMethod,
+    input.paymentReference,
+    input.cardLastFour,
+  );
+  const waiverReason =
+    input.excessDebtWaiverReason?.trim() || input.waiverReason?.trim() || null;
+
+  await withTx(async (tx) => {
+    const verifiedActor = await resolveSelfDealingActorTx(tx, actor);
+    const resolvedOwnerActor = await resolveApprovalActor(tx, {
+      ...actor,
+      branchId: actor.branchId ?? 0,
+    });
+    const [probe] = await tx
+      .select({
+        id: employeeTerminations.id,
+        employeeId: employeeTerminations.employeeId,
+      })
+      .from(employeeTerminations)
+      .where(eq(employeeTerminations.id, id))
+      .limit(1);
+    if (!probe) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر تعديل إجراء إنهاء الخدمة",
+          why: "سجل إنهاء الخدمة المطلوب غير موجود",
+          doThis: "حدّث قائمة إنهاء الخدمات وتحقق من السجل",
+        }),
+      });
+    }
+    const [emp] = await tx
+      .select()
+      .from(employees)
+      .where(
+        and(
+          eq(employees.id, probe.employeeId),
+          scope.branchId == null
+            ? undefined
+            : eq(employees.branchId, scope.branchId),
+        ),
+      )
+      .for("update")
+      .limit(1);
+    if (!emp) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر تعديل إجراء إنهاء الخدمة",
+          why: "الموظف خارج نطاق الفرع المصرّح به أو غير موجود",
+          doThis: "تحقق من صلاحيات الفرع وحدّث الصفحة",
+        }),
+      });
+    }
+    assertNotSelfBeneficiary(verifiedActor, emp.userId, {
+      what: "غير مصرّح بتعديل معاملة إنهاء خدمتك بنفسك",
+      why: "مبدأ فصل المهام يحظر تعديل تسوية نهاية خدمتك ذاتياً لغير المالك النشط",
+      doThis: "اطلب من مالك النظام أو مسؤول الموارد البشرية المختص تنفيذ التعديل",
+    });
+
+    const [t] = await tx
+      .select()
+      .from(employeeTerminations)
+      .where(eq(employeeTerminations.id, id))
+      .for("update")
+      .limit(1);
+    if (!t) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر تعديل إجراء إنهاء الخدمة",
+          why: "سجل إنهاء الخدمة المطلوب لم يعد موجوداً",
+          doThis: "حدّث قائمة إنهاء الخدمات وتحقق من السجل",
+        }),
+      });
+    }
+    if (t.status !== "pending" || t.recognizedAt != null) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن تعديل إجراء إنهاء الخدمة",
+          why: "الإجراء مكتمل ومثبت الاستحقاق مسبقاً ولا يُعدَّل إلا وهو بحالة معلّق",
+          doThis: "استخدم مسارات عكس الصرف أو عكس الاستحقاق الرسمية للإنهاءات المكتملة",
+        }),
+      });
+    }
+
+    const activeAdvances = await tx
+      .select()
+      .from(employeeAdvances)
+      .where(
+        and(
+          eq(employeeAdvances.employeeId, Number(emp.id)),
+          eq(employeeAdvances.status, "ACTIVE"),
+        ),
+      )
+      .orderBy(asc(employeeAdvances.id));
+    const clawbackIds = await isCommissionClawbackAdvanceMapTx(tx, activeAdvances);
+    const openPenalties = await readOpenPenaltiesForTerminationTx(
+      tx,
+      Number(emp.id),
+      { lock: false },
+    );
+    const classifiedAdvances = activeAdvances.filter(
+      (adv) => adv.sourceType !== "LEGACY_UNCLASSIFIED",
+    );
+    const classifiedAdvBalance = round2(
+      classifiedAdvances.reduce(
+        (sum, adv) => sum.plus(money(adv.remaining)),
+        money(0),
+      ),
+    );
+    const openPenaltyBalance = round2(
+      openPenalties.reduce((sum, pen) => sum.plus(pen.remaining), money(0)),
+    );
+    const totalClassifiedDebts = round2(
+      classifiedAdvBalance.plus(openPenaltyBalance),
+    );
+    const requestedExcessHandling = input.excessDebtHandling ?? null;
+
+    if (
+      requestedExcessHandling != null ||
+      totalClassifiedDebts.gt(breakdown.netAbsorbableEntitlements)
+    ) {
+      if (!resolvedOwnerActor.isOwner) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "معالجة فائض ديون نهاية الخدمة محصورة بالمالك النشط",
+            why: "تتجاوز ديون الموظف المفتوحة إجمالي مستحقات المخالصة",
+            doThis: "اطلب من مالك النظام النشط تعديل واعتماد مخالصة نهاية الخدمة",
+          }),
+        });
+      }
+      if (!totalClassifiedDebts.gt(breakdown.netAbsorbableEntitlements)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "لا يوجد فائض دين فوق إجمالي مستحقات المخالصة",
+            why: "إجمالي السلف والعقوبات المفتوحة لا يتجاوز صافي المستحقات القابلة للمقاصة",
+            doThis: "أزل خيار معالجة فائض الدين وأدخل مبالغ الاسترداد ضمن المخالصة",
+          }),
+        });
+      }
+      if (
+        requestedExcessHandling !== "KEEP_AS_CLAIMABLE_RECEIVABLE" &&
+        requestedExcessHandling !== "WRITE_OFF_WITH_WAIVER"
+      ) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "قرار معالجة فائض ديون الموظف إلزامي",
+            why: "إجمالي السلف والعقوبات المفتوحة يتجاوز صافي مستحقات المخالصة",
+            doThis: "اختر إبقاء المتبقي ذمة قابلة للمطالبة أو إعفاءه بقرار موثق من المالك",
+          }),
+        });
+      }
+      if (
+        breakdown.totalOffsets.isZero() &&
+        breakdown.netAbsorbableEntitlements.gt(0)
+      ) {
+        const regularAvail = round2(
+          classifiedAdvances
+            .filter((a) => !clawbackIds.has(Number(a.id)))
+            .reduce((sum, a) => sum.plus(money(a.remaining)), money(0)),
+        );
+        const clawbackAvail = round2(
+          classifiedAdvances
+            .filter((a) => clawbackIds.has(Number(a.id)))
+            .reduce((sum, a) => sum.plus(money(a.remaining)), money(0)),
+        );
+        let rem = breakdown.netAbsorbableEntitlements;
+        const autoAdv = round2(Decimal.min(regularAvail, rem));
+        rem = round2(rem.minus(autoAdv));
+        const autoClaw = round2(Decimal.min(clawbackAvail, rem));
+        rem = round2(rem.minus(autoClaw));
+        const autoPen = round2(Decimal.min(openPenaltyBalance, rem));
+        breakdown = normalizeTerminationBreakdown({
+          ...(input.breakdown ?? {}),
+          advanceRecovery: toDbMoney(autoAdv),
+          commissionClawbackRecovery: toDbMoney(autoClaw),
+          penaltyRecovery: toDbMoney(autoPen),
+        });
+      }
+      if (breakdown.total.gt(0)) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "يجب استيعاب كامل المستحقات قبل معالجة فائض الدين",
+            why: "عند تجاوز ديون الموظف لإجمالي مستحقاته يجب أن يكون صافي التسوية المدفوعة صفراً",
+            doThis: "وزّع كامل صافي المستحقات على الاستردادات بحيث يصبح صافي التسوية 0.00 د.ع",
+          }),
+        });
+      }
+      if (
+        requestedExcessHandling === "WRITE_OFF_WITH_WAIVER" &&
+        (!waiverReason || waiverReason.length < 5)
+      ) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "سبب إعفاء فائض الدين غير صالح",
+            why: "يجب إدخال سبب توثيقي واضح للإعفاء لا يقل عن 5 أحرف",
+            doThis: "أدخل سبب الإعفاء التفصيلي ثم أعد المحاولة",
+          }),
+        });
+      }
+    }
+
+    let effectiveCashBucket: "TREASURY" | "DRAWER" | null = null;
+    let effectiveShiftId: number | null = null;
+    if (payment.method === "CASH") {
+      effectiveCashBucket =
+        input.cashBucket === "DRAWER" ? "DRAWER" : "TREASURY";
+      if (effectiveCashBucket === "DRAWER") {
+        const empBranchId = Number(emp.branchId ?? actor.branchId ?? 0);
+        const resolvedShift =
+          input.shiftId != null
+            ? Number(input.shiftId)
+            : empBranchId > 0
+              ? await openShiftIdTx(tx, actor.userId, empBranchId)
+              : null;
+        if (resolvedShift == null || resolvedShift <= 0) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: appErrorMessage({
+              what: "لا توجد وردية مفتوحة لصرف التسوية من الدرج",
+              why: "تم اختيار الصرف النقدي من الدرج دون تحديد وردية مفتوحة صالحة في الفرع",
+              doThis: "اختر وردية مفتوحة أو اختر الصرف من خزينة الفرع",
+            }),
+          });
+        }
+        effectiveShiftId = resolvedShift;
+      }
+    }
+
+    const fullInput: TerminationInput = {
+      ...input,
+      employeeId: Number(emp.id),
+    };
+    const wageCheck = await reconcileTerminationWage(tx, fullInput, emp);
+    if (
+      wageCheck.enforced &&
+      wageCheck.diverged &&
+      !input.wageDivergenceReason?.trim()
+    ) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "الأجر المكتسب المُدخل يختلف عن اشتقاق سجل الحضور",
+          why: `الأجر المُدخل (${wageCheck.entered} د.ع) يختلف عن اشتقاق سجل الحضور (${wageCheck.expected} د.ع) بفارق ${wageCheck.difference} د.ع`,
+          doThis: "صحّح مبلغ الأجر المكتسب أو أدخل سبب الاختلاف صراحةً في حقل السبب",
+        }),
+      });
+    }
+
+    await tx
+      .update(employeeTerminations)
+      .set({
+        terminationType: input.terminationType.trim(),
+        lastDay: input.lastDay,
+        settlement: toDbMoney(breakdown.total),
+        earnedGrossWages: toDbMoney(breakdown.earnedGrossWages),
+        wageReductions: toDbMoney(breakdown.wageReductions),
+        advanceRecovery: toDbMoney(breakdown.advanceRecovery),
+        penaltyRecovery: toDbMoney(breakdown.penaltyRecovery),
+        commissionClawbackRecovery: toDbMoney(
+          breakdown.commissionClawbackRecovery,
+        ),
+        incomeTax: toDbMoney(breakdown.incomeTax),
+        employeeSocialSecurity: toDbMoney(breakdown.employeeSocialSecurity),
+        employerSocialSecurity: toDbMoney(breakdown.employerSocialSecurity),
+        leaveCompensation: toDbMoney(breakdown.leaveCompensation),
+        noticeCompensation: toDbMoney(breakdown.noticeCompensation),
+        eosBenefit: toDbMoney(breakdown.eosBenefit),
+        otherSettlement: toDbMoney(breakdown.otherSettlement),
+        otherSettlementLabel: breakdown.otherSettlementLabel,
+        settlementEvidenceNote: wageCheck.evidenceSuffix
+          ? `${settlementEvidenceNote}${wageCheck.evidenceSuffix}`.slice(0, 500)
+          : settlementEvidenceNote,
+        zeroAmountsAttested: input.zeroAmountsAttested,
+        settlementPaymentMethod: payment.method,
+        settlementCashBucket: effectiveCashBucket,
+        settlementShiftId: effectiveShiftId,
+        settlementPaymentReference: payment.storedReference,
+        excessDebtHandling: requestedExcessHandling,
+        reason: input.reason?.trim() || null,
+      })
+      .where(eq(employeeTerminations.id, id));
+
+    if (requestedExcessHandling === "WRITE_OFF_WITH_WAIVER" && waiverReason) {
+      await logAuditTx(
+        tx,
+        { userId: actor.userId, branchId: emp.branchId ?? actor.branchId },
+        {
+          action: "termination.excessDebt.intent",
+          entityType: "employeeTermination",
+          entityId: id,
+          newValue: {
+            excessDebtHandling: requestedExcessHandling,
+            waiverReason,
+          },
+        },
+      );
+    }
+  });
+
+  return getTermination(id, actor);
+}
+
+/**
+ * إلغاء طلب إنهاء خدمة معلّق (status === 'pending') قبل اعتماده وإثبات استحقاقه،
+ * مع ضمان إعادة حالة الموظف الوظيفية إلى active وتفعيل سجله وربط جهاز البصمة إن لم يكن لديه إنهاء مكتمل آخر.
+ */
+export async function cancelPendingTermination(
+  id: number,
+  actor: PromotionActor,
+  reason?: string | null,
+) {
+  const scope = companyBranchScope(actor);
+  const cancelReason = reason?.trim() || "إلغاء إجراء إنهاء الخدمة المعلق";
+  return withTx(async (tx) => {
+    const verifiedActor = await resolveSelfDealingActorTx(tx, actor);
+    const [probe] = await tx
+      .select({
+        id: employeeTerminations.id,
+        employeeId: employeeTerminations.employeeId,
+      })
+      .from(employeeTerminations)
+      .where(eq(employeeTerminations.id, id))
+      .limit(1);
+    if (!probe) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر إلغاء إجراء إنهاء الخدمة",
+          why: "سجل إنهاء الخدمة المطلوب غير موجود",
+          doThis: "حدّث قائمة إنهاء الخدمات وتحقق من السجل",
+        }),
+      });
+    }
+    const [emp] = await tx
+      .select()
+      .from(employees)
+      .where(
+        and(
+          eq(employees.id, probe.employeeId),
+          scope.branchId == null
+            ? undefined
+            : eq(employees.branchId, scope.branchId),
+        ),
+      )
+      .for("update")
+      .limit(1);
+    if (!emp) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر إلغاء إجراء إنهاء الخدمة",
+          why: "الموظف خارج نطاق الفرع المصرّح به أو غير موجود",
+          doThis: "تحقق من صلاحيات الفرع وحدّث الصفحة",
+        }),
+      });
+    }
+    assertNotSelfBeneficiary(verifiedActor, emp.userId, {
+      what: "غير مصرّح بإلغاء معاملة إنهاء خدمتك بنفسك",
+      why: "مبدأ فصل المهام يحظر إلغاء معاملة إنهاء خدمتك ذاتياً لغير المالك النشط",
+      doThis: "اطلب من مالك النظام أو مسؤول الموارد البشرية المختص تنفيذ الإلغاء",
+    });
+
+    const [t] = await tx
+      .select()
+      .from(employeeTerminations)
+      .where(eq(employeeTerminations.id, id))
+      .for("update")
+      .limit(1);
+    if (!t) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر إلغاء إجراء إنهاء الخدمة",
+          why: "سجل إنهاء الخدمة المطلوب لم يعد موجوداً",
+          doThis: "حدّث قائمة إنهاء الخدمات وتحقق من السجل",
+        }),
+      });
+    }
+    if (t.status !== "pending" || t.recognizedAt != null) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن إلغاء إجراء إنهاء الخدمة المكتمل",
+          why: "الإجراء مكتمل ومثبت الاستحقاق مسبقاً؛ الإلغاء المباشر متاح للإجراءات المعلقة فقط",
+          doThis: "استخدم مسار «عكس إثبات الاستحقاق» للإنهاءات المكتملة",
+        }),
+      });
+    }
+
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: emp.branchId ?? actor.branchId },
+      {
+        action: "termination.cancelPending",
+        entityType: "employeeTermination",
+        entityId: id,
+        oldValue: {
+          employeeId: Number(t.employeeId),
+          terminationType: t.terminationType,
+          lastDay: t.lastDay,
+          settlement: t.settlement,
+          status: t.status,
+          reason: t.reason,
+        },
+        newValue: {
+          status: "cancelled",
+          cancelReason: cancelReason.slice(0, 255),
+          restoredEmploymentStatus: "active",
+        },
+      },
+    );
+
+    await tx
+      .delete(employeeTerminations)
+      .where(eq(employeeTerminations.id, id));
+
+    const [otherCompleted] = await tx
+      .select({ id: employeeTerminations.id })
+      .from(employeeTerminations)
+      .where(
+        and(
+          eq(employeeTerminations.employeeId, Number(emp.id)),
+          eq(employeeTerminations.status, "completed"),
+          isNull(employeeTerminations.recognitionReversedAt),
+        ),
+      )
+      .limit(1);
+
+    let restoredActive = false;
+    if (!otherCompleted) {
+      await tx
+        .update(employees)
+        .set({
+          employmentStatus: "active",
+          isActive: true,
+          terminationDate: null,
+          terminationReason: null,
+        })
+        .where(eq(employees.id, Number(emp.id)));
+      await tx
+        .update(hrDeviceUsers)
+        .set({ effectiveTo: null })
+        .where(
+          and(
+            eq(hrDeviceUsers.employeeId, Number(emp.id)),
+            eq(hrDeviceUsers.effectiveTo, t.lastDay),
+          ),
+        );
+      restoredActive = true;
+    }
+
+    return {
+      id,
+      employeeId: Number(emp.id),
+      cancelled: true as const,
+      employmentStatus: restoredActive ? ("active" as const) : emp.employmentStatus,
+    };
+  });
 }

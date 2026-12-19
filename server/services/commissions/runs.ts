@@ -29,6 +29,10 @@ import { prelockDraftPayrollRunsForEmployeeTx } from "../payroll/recomputeDraftI
 import { lockFinancialPostingGate } from "../reports/monthCloseGate";
 import { materializeCommissionClawbacksTx } from "./clawbackPosting";
 import { assertDigitalCommissionPayoutReady } from "./digitalReconciliation";
+import {
+  getStandaloneDisbursedLinesMap,
+  STANDALONE_COMMISSION_DISBURSED_MARKER,
+} from "./disbursement";
 import { OWNER_DEFERRED_COMMISSIONS_MARKER } from "./payrollReadiness";
 import { assertPeriodOpen } from "../periodLockService";
 import { requireDb, withTx, type Actor } from "../tx";
@@ -36,7 +40,41 @@ import { requireDb, withTx, type Actor } from "../tx";
 export async function listRuns(scopedBranchId: number | null = null) {
   const db = requireDb();
   const runs = await db.select().from(commissionRuns).orderBy(desc(commissionRuns.period), desc(commissionRuns.id));
-  if (scopedBranchId == null || runs.length === 0) return runs;
+  const decorateRuns = async <T extends typeof commissionRuns.$inferSelect>(items: T[]) => {
+    const out = [];
+    for (const r of items) {
+      let standaloneDisbursed = String(r.notes ?? "").includes(
+        STANDALONE_COMMISSION_DISBURSED_MARKER,
+      );
+      let standaloneDisbursedCount = 0;
+      let positiveLineCount = 0;
+      if (r.status === "approved" && r.payrollRunId == null) {
+        const pos = await db
+          .select({ id: commissionRunLines.id })
+          .from(commissionRunLines)
+          .where(
+            and(
+              eq(commissionRunLines.runId, Number(r.id)),
+              sql`${commissionRunLines.commissionAmount} > 0`,
+            ),
+          );
+        positiveLineCount = pos.length;
+        const paidMap = await getStandaloneDisbursedLinesMap(db, Number(r.id));
+        standaloneDisbursedCount = pos.filter((l) => paidMap.has(Number(l.id))).length;
+        if (positiveLineCount > 0 && standaloneDisbursedCount >= positiveLineCount) {
+          standaloneDisbursed = true;
+        }
+      }
+      out.push({
+        ...r,
+        standaloneDisbursed,
+        standaloneDisbursedCount,
+        positiveLineCount,
+      });
+    }
+    return out;
+  };
+  if (scopedBranchId == null || runs.length === 0) return decorateRuns(runs);
   const scopedTotals = await db
     .select({
       runId: commissionRunLines.runId,
@@ -49,18 +87,20 @@ export async function listRuns(scopedBranchId: number | null = null) {
     .where(eq(commissionRunLines.branchId, scopedBranchId))
     .groupBy(commissionRunLines.runId);
   const byRun = new Map(scopedTotals.map((row) => [Number(row.runId), row]));
-  return runs.flatMap((run) => {
-    const totals = byRun.get(Number(run.id));
-    return totals
-      ? [{
-          ...run,
-          employeeCount: Number(totals.employeeCount),
-          totalBaseSales: totals.totalBaseSales,
-          totalBaseReturns: totals.totalBaseReturns,
-          totalCommission: totals.totalCommission,
-        }]
-      : [];
-  });
+  return decorateRuns(
+    runs.flatMap((run) => {
+      const totals = byRun.get(Number(run.id));
+      return totals
+        ? [{
+            ...run,
+            employeeCount: Number(totals.employeeCount),
+            totalBaseSales: totals.totalBaseSales,
+            totalBaseReturns: totals.totalBaseReturns,
+            totalCommission: totals.totalCommission,
+          }]
+        : [];
+    }),
+  );
 }
 
 export async function getRun(id: number, scopedBranchId: number | null = null) {
@@ -120,6 +160,18 @@ export async function getRun(id: number, scopedBranchId: number | null = null) {
         .from(commissionRunLines)
         .where(and(eq(commissionRunLines.runId, id), eq(commissionRunLines.branchId, scopedBranchId))))[0];
 
+  const standaloneMap =
+    run.status === "approved" && run.payrollRunId == null
+      ? await getStandaloneDisbursedLinesMap(db, Number(run.id))
+      : new Map();
+  const positiveLines = lines.filter((l) => money(l.commissionAmount).gt(0));
+  const standaloneDisbursedCount = positiveLines.filter((l) =>
+    standaloneMap.has(Number(l.id)),
+  ).length;
+  const standaloneDisbursed =
+    String(run.notes ?? "").includes(STANDALONE_COMMISSION_DISBURSED_MARKER) ||
+    (positiveLines.length > 0 && standaloneDisbursedCount >= positiveLines.length);
+
   return {
     ...run,
     ...(scopedTotals
@@ -130,7 +182,14 @@ export async function getRun(id: number, scopedBranchId: number | null = null) {
           totalCommission: scopedTotals.totalCommission,
         }
       : {}),
-    lines: lines.map((l) => ({ ...l, employeeName: fullEmployeeName(l) })),
+    standaloneDisbursed,
+    standaloneDisbursedCount,
+    positiveLineCount: positiveLines.length,
+    lines: lines.map((l) => ({
+      ...l,
+      employeeName: fullEmployeeName(l),
+      standaloneReceipt: standaloneMap.get(Number(l.id)) ?? null,
+    })),
   };
 }
 

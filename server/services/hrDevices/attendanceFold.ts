@@ -145,7 +145,11 @@ async function cleanupGhostFingerprintDayTx(params: {
   const period = String(params.date).slice(0, 7);
   return withTx(async (tx) => {
     const [lockedRun] = await tx
-      .select({ id: payrollRuns.id })
+      .select({
+        id: payrollRuns.id,
+        status: payrollRuns.status,
+        revisionNo: payrollRuns.revisionNo,
+      })
       .from(payrollRuns)
       .where(
         and(
@@ -155,7 +159,11 @@ async function cleanupGhostFingerprintDayTx(params: {
       )
       .for("update")
       .limit(1);
-    let canMutate = !lockedRun;
+    const isReopenedDraft =
+      lockedRun != null &&
+      lockedRun.status === "draft" &&
+      Number(lockedRun.revisionNo ?? 0) > 0;
+    let canMutate = !lockedRun || isReopenedDraft;
     if (canMutate) {
       try {
         await assertPeriodOpen(tx, new Date(params.date));

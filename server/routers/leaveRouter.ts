@@ -271,6 +271,33 @@ export const leaveRouter = router({
       return lv;
     }),
 
+  shorten: hrWrite
+    .input(
+      z.object({
+        id: z.number().int().positive(),
+        newToDate: dateStr,
+        reason: z.string().trim().max(255).nullish(),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const lv = await svc.shortenLeave(input, {
+        userId: ctx.user.id,
+        scopedBranchId: ctx.scopedBranchId,
+        isOwner: ctx.user.isOwner,
+      });
+      await logAudit(ctx, {
+        action: "leave.shorten",
+        entityType: "leaveRequest",
+        entityId: input.id,
+        newValue: {
+          newToDate: input.newToDate,
+          days: lv?.days ?? null,
+          reason: input.reason ?? null,
+        },
+      });
+      return lv;
+    }),
+
   accrueMonth: ownerHrWrite
     .input(z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/) }))
     .mutation(async ({ input, ctx }) => {

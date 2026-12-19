@@ -29,7 +29,7 @@ import {
   receipts,
   terminationAdvanceAllocations,
 } from "../../../drizzle/schema";
-import type { Tx } from "../../db";
+import type { DB, Tx } from "../../db";
 import { extractInsertId } from "../../lib/insertId";
 import { money, round2, toDbMoney } from "../money";
 import { requireDb, withTx, type Actor } from "../tx";
@@ -1495,6 +1495,99 @@ export function computeDueAdvanceAmountForPeriod(
 }
 
 /**
+ * حارس عدم استقطاع السلف والقروض قبل اعتماد وصرف سند الصرف فعلياً:
+ * يمنع استقطاع أي قسط لسلفة أو قرض ما زال سنده بحالة غير معتمدة/مكتملة (PENDING_APPROVAL / PENDING / REJECTED / REVERSED)
+ * أو ما زال طلب القرض المرتبط به غير مصروف (status !== 'DISBURSED').
+ */
+export async function filterDisbursedActiveAdvancesTx<
+  T extends { id: number; receiptId?: number | null },
+>(runner: DB | Tx, advances: T[]): Promise<T[]> {
+  if (advances.length === 0) return [];
+  const advanceIds = advances.map((a) => Number(a.id));
+  const linkedLoans = await runner
+    .select({
+      advanceId: employeeLoanRequests.advanceId,
+      status: employeeLoanRequests.status,
+      receiptId: employeeLoanRequests.receiptId,
+    })
+    .from(employeeLoanRequests)
+    .where(inArray(employeeLoanRequests.advanceId, advanceIds));
+
+  const loanByAdvanceId = new Map<
+    number,
+    { status: string; receiptId: number | null }
+  >();
+  for (const lr of linkedLoans) {
+    if (lr.advanceId != null) {
+      loanByAdvanceId.set(Number(lr.advanceId), {
+        status: String(lr.status),
+        receiptId: lr.receiptId != null ? Number(lr.receiptId) : null,
+      });
+    }
+  }
+
+  const receiptIdSet = new Set<number>();
+  for (const adv of advances) {
+    if (adv.receiptId != null && Number(adv.receiptId) > 0) {
+      receiptIdSet.add(Number(adv.receiptId));
+    }
+  }
+  for (const lr of linkedLoans) {
+    if (lr.receiptId != null && Number(lr.receiptId) > 0) {
+      receiptIdSet.add(Number(lr.receiptId));
+    }
+  }
+
+  const receiptStatusById = new Map<
+    number,
+    { status: string; approvalStatus: string }
+  >();
+  if (receiptIdSet.size > 0) {
+    const recRows = await runner
+      .select({
+        id: receipts.id,
+        status: receipts.status,
+        approvalStatus: receipts.approvalStatus,
+      })
+      .from(receipts)
+      .where(inArray(receipts.id, Array.from(receiptIdSet)));
+    for (const r of recRows) {
+      receiptStatusById.set(Number(r.id), {
+        status: String(r.status),
+        approvalStatus: String(r.approvalStatus),
+      });
+    }
+  }
+
+  const isReceiptDisbursedAndApproved = (rid: number): boolean => {
+    const rec = receiptStatusById.get(rid);
+    return (
+      rec != null &&
+      rec.approvalStatus === "APPROVED" &&
+      rec.status === "COMPLETED"
+    );
+  };
+
+  return advances.filter((adv) => {
+    const advId = Number(adv.id);
+    if (adv.receiptId != null && Number(adv.receiptId) > 0) {
+      if (!isReceiptDisbursedAndApproved(Number(adv.receiptId))) return false;
+    }
+    const linkedLoan = loanByAdvanceId.get(advId);
+    if (linkedLoan) {
+      if (linkedLoan.status !== "DISBURSED") return false;
+      if (
+        linkedLoan.receiptId != null &&
+        !isReceiptDisbursedAndApproved(linkedLoan.receiptId)
+      ) {
+        return false;
+      }
+    }
+    return true;
+  });
+}
+
+/**
  * اقتراح استقطاع الشهر لكل موظف من السلف المؤهلة وحدها:
  * SALARY_ADVANCE لشهر المسيّر، INSTALLMENT_LOAN غير المؤجّل لهذا الشهر (شاملاً فتات التقريب الأخير)،
  * وOTHER_DEDUCTION بقسطه المخزن. الديون LEGACY_UNCLASSIFIED تبقى خارج الراتب حتى تُطابق بمصدر موثّق.
@@ -1516,7 +1609,8 @@ export async function suggestDeductionsTx(
     .from(employeeAdvances)
     .where(and(inArray(employeeAdvances.employeeId, scopedEmployeeIds), eq(employeeAdvances.status, "ACTIVE")))
     .orderBy(asc(employeeAdvances.id));
-  const rows = options.lockCurrent ? await query.for("update") : await query;
+  const rawRows = options.lockCurrent ? await query.for("update") : await query;
+  const rows = await filterDisbursedActiveAdvancesTx(tx, rawRows);
   const orderedRows = [...rows].sort((leftAdv, rightAdv) => {
     const prioDiff =
       advanceWaterfallPriority(leftAdv.sourceType) -

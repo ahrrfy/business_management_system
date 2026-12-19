@@ -278,8 +278,9 @@ export default function Payroll() {
     { enabled: ownerAccess && !!run?.period },
   );
   const commissionReadiness = commissionReadinessQ.data ?? null;
-  const commissionUncaptured = commissionReadiness?.status === "approved" && commissionReadiness.capturedPayrollRunId == null;
-  const commissionBlocking = !!run && !isPaid && !!commissionReadiness && (
+  const commissionUncaptured = commissionReadiness?.status === "approved" && commissionReadiness.capturedPayrollRunId == null && !commissionReadiness.standaloneDisbursed;
+  const isCommissionDeferredRun = String(run?.notes ?? "").includes("[COMMISSIONS_DEFERRED_BY_OWNER]");
+  const commissionBlocking = !!run && !isPaid && !!commissionReadiness && !isCommissionDeferredRun && (
     !!commissionReadiness.digitalPayoutHold || (isDraft && (!commissionReadiness.ready || commissionUncaptured))
   );
   const commissionBlock = commissionBlocking && run
@@ -894,10 +895,10 @@ export default function Payroll() {
                   <Check className="size-4" /> اعتماد الاستحقاق
                 </Button>
               )}
-              {Number(run.revisionNo) === 0 && (
-                <Button variant="outline" size="sm" className="text-destructive" onClick={async () => { if (!(await confirmDelete({ description: `حذف مسودة رواتب ${run.period} وكل بنودها (${run.employeeCount} موظف) نهائيا؟` }))) return; cancel.mutate({ id: Number(run.id) }); }} disabled={busy}>
-                  <X className="size-4" /> حذف المسودة
-                </Button>
+              {Number(run.revisionNo) === 0 ? (
+                <Button variant="outline" size="sm" className="text-destructive" onClick={async () => { if (!(await confirmDelete({ description: `حذف مسودة رواتب ${run.period} وكل بنودها (${run.employeeCount} موظف) نهائيا؟` }))) return; cancel.mutate({ id: Number(run.id) }); }} disabled={busy}><X className="size-4" /> حذف المسودة</Button>
+              ) : (
+                <Button variant="outline" size="sm" onClick={() => generate.mutate({ period: run.period })} disabled={busy}>إعادة احتساب المسودة</Button>
               )}
             </>
           )}
@@ -957,13 +958,8 @@ export default function Payroll() {
                 — {commissionBlock.body}
               </div>
               <div className="flex items-center gap-2 shrink-0">
-                {isOwner && isDraft && run && !commissionReadiness?.digitalPayoutHold && !commissionUncaptured && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="h-7 text-xs"
-                    disabled={busy || advancePreflightBlocking}
-                    title={advancePreflightBlocking ? advancePreflightTitle : undefined}
+                {isOwner && isDraft && run && (
+                  <Button size="sm" variant="outline" className="h-7 text-xs" disabled={busy || advancePreflightBlocking} title={advancePreflightBlocking ? advancePreflightTitle : undefined}
                     onClick={async () => {
                       if (uncoveredSalaryAdvances.length > 0) { setCarryoverAllowUnapproved(true); setCarryoverOpen(true); return; }
                       if (!(await confirm({ variant: "warning", title: "اعتماد الرواتب الأساسية دون انتظار العمولات", description: `سيُعتمد مسيّر رواتب ${run.period} بصرف الرواتب الأساسية الآن دون حظر؛ وتُعالج العمولات عند اعتمادها لاحقاً.`, confirmText: "اعتماد الرواتب الآن" }))) return;

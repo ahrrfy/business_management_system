@@ -204,6 +204,28 @@ export const promotionRouter = router({
       return res;
     }),
 
+  reversePromotion: hrWrite
+    .input(
+      z.object({
+        id: z.number().int().positive(),
+        reason: z.string().trim().min(3).max(255),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const res = await svc.reverseApprovedPromotion(
+        input.id,
+        promotionActor(ctx.user),
+        input.reason,
+      );
+      await logAudit(ctx, {
+        action: "promotion.reverse",
+        entityType: "employeePromotion",
+        entityId: res.id,
+        newValue: { status: res.status, reason: input.reason },
+      });
+      return res;
+    }),
+
   /* ===== إنهاء الخدمات ===== */
   listTerminations: hrRead
     .input(z.object({ employeeId: z.number().int().positive().optional() }).optional())
@@ -274,6 +296,94 @@ export const promotionRouter = router({
         },
       });
       return t;
+    }),
+
+  updateTermination: hrWrite
+    .input(
+      z.object({
+        id: z.number().int().positive(),
+        terminationType: z.enum(TERMINATION_TYPES),
+        lastDay: dateStr,
+        settlement: moneyStrOpt,
+        breakdown: z.object({
+          earnedGrossWages: moneyStrOpt,
+          wageReductions: moneyStrOpt,
+          advanceRecovery: moneyStrOpt,
+          penaltyRecovery: moneyStrOpt,
+          commissionClawbackRecovery: moneyStrOpt,
+          incomeTax: moneyStrOpt,
+          employeeSocialSecurity: moneyStrOpt,
+          employerSocialSecurity: moneyStrOpt,
+          leaveCompensation: moneyStrOpt,
+          noticeCompensation: moneyStrOpt,
+          eosBenefit: moneyStrOpt,
+          otherSettlement: moneyStrOpt,
+          otherSettlementLabel: z.string().trim().max(120).optional(),
+        }),
+        paymentMethod: paymentMethod.default("CASH"),
+        cashBucket: z.enum(["TREASURY", "DRAWER"]).nullish(),
+        shiftId: z.number().int().positive().nullish(),
+        cardLastFour: z
+          .string()
+          .trim()
+          .regex(/^\d{4}$/, "أدخل آخر 4 أرقام للبطاقة")
+          .nullish(),
+        paymentReference: z.string().trim().max(120).optional(),
+        excessDebtHandling: z
+          .enum(["KEEP_AS_CLAIMABLE_RECEIVABLE", "WRITE_OFF_WITH_WAIVER"])
+          .nullish(),
+        excessDebtWaiverReason: z.string().trim().min(5).max(255).nullish(),
+        settlementEvidenceNote: z.string().trim().min(10).max(500),
+        zeroAmountsAttested: z.literal(true),
+        reason: z.string().trim().optional(),
+        wageDivergenceReason: z.string().trim().min(10).max(300).optional(),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const { id, ...rest } = input;
+      const t = await svc.updatePendingTermination(
+        id,
+        rest,
+        promotionActor(ctx.user),
+      );
+      await logAudit(ctx, {
+        action: "termination.update",
+        entityType: "employeeTermination",
+        entityId: id,
+        newValue: {
+          terminationType: input.terminationType,
+          lastDay: input.lastDay,
+          breakdown: input.breakdown,
+          paymentMethod: input.paymentMethod,
+        },
+      });
+      return t;
+    }),
+
+  cancelTermination: hrWrite
+    .input(
+      z.object({
+        id: z.number().int().positive(),
+        reason: z.string().trim().max(255).nullish(),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const res = await svc.cancelPendingTermination(
+        input.id,
+        promotionActor(ctx.user),
+        input.reason,
+      );
+      await logAudit(ctx, {
+        action: "termination.cancel",
+        entityType: "employeeTermination",
+        entityId: input.id,
+        newValue: {
+          employeeId: res.employeeId,
+          employmentStatus: res.employmentStatus,
+          reason: input.reason ?? null,
+        },
+      });
+      return res;
     }),
 
   completeTermination: hrWrite

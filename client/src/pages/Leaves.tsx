@@ -16,6 +16,7 @@ import { EmpAvatar } from "@/lib/hr/ui";
 import { notify } from "@/lib/notify";
 import { printReportDoc } from "@/lib/printing/reportDoc";
 import { trpc } from "@/lib/trpc";
+import { ACTION_LABELS } from "@shared/actionLabels";
 import {
   baghdadCurrentMonth,
   baghdadTodayYmd,
@@ -58,12 +59,21 @@ export default function Leaves() {
   const canCreateLeave = can("leaves.create");
   const canDecideLeave = can("leaves.decide");
   const canCancelLeave = can("leaves.cancel");
+  const canShortenLeave = can("leaves.shorten");
   const [status, setStatus] = useState("");
   const [type, setType] = useState("");
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
   const [accrueOpen, setAccrueOpen] = useState(false);
   const [accrueMonth, setAccrueMonth] = useState(() => baghdadCurrentMonth());
+  const [shortenTarget, setShortenTarget] = useState<{
+    id: number;
+    employeeName: string;
+    fromDate: string;
+    toDate: string;
+  } | null>(null);
+  const [shortenToDate, setShortenToDate] = useState("");
+  const [shortenReason, setShortenReason] = useState("");
 
   // فلاتر القائمة (منفصلة عن نموذج الطلب الجديد أدناه — تتشارك الاسم لولا هذا الفصل).
   const [empFilter, setEmpFilter] = useState("");
@@ -224,6 +234,17 @@ export default function Leaves() {
     onError: (e) => notify.err(e),
   });
 
+  const shorten = trpc.leaves.shorten.useMutation({
+    onSuccess: async () => {
+      notify.ok("تم تسجيل العودة المبكرة وتحديث رصيد الاجازة");
+      setShortenTarget(null);
+      setShortenToDate("");
+      setShortenReason("");
+      await refresh();
+    },
+    onError: (e) => notify.err(e),
+  });
+
   const accrueMonthMut = trpc.leaves.accrueMonth.useMutation({
     onSuccess: async (res) => {
       notify.ok(
@@ -343,17 +364,35 @@ export default function Leaves() {
               },
               {
                 key: "withdraw", kind: "reverse", label: "سحب الطلب", variant: "destructive",
-                hidden:
-                  !canCancelLeave ||
-                  l.status !== "pending" ||
-                  me.data?.id == null ||
-                  Number(l.employeeUserId) !== Number(me.data.id),
+                hidden: !canCancelLeave || l.status !== "pending",
                 disabled: cancel.isPending,
                 disabledReason: "توجد عملية الغاء قيد التنفيذ",
                 onSelect: () => void (async () => {
                   if (!(await confirm({ variant: "warning", title: "سحب طلب الاجازة", description: "هل تريد سحب طلب الاجازة المعلق قبل البت فيه؟", confirmText: "سحب الطلب" }))) return;
                   cancel.mutate({ id: l.id });
                 })(),
+                gate: { module: "hr", level: "FULL" },
+              },
+              {
+                key: "shorten", kind: "edit", label: "عودة مبكرة",
+                hidden:
+                  !canShortenLeave ||
+                  l.status !== "approved" ||
+                  String(l.fromDate) >= String(l.toDate),
+                disabled: shorten.isPending || isSelfPending,
+                disabledReason: isSelfPending
+                  ? "لا يمكنك تعديل مدة اجازتك المعتمدة بنفسك"
+                  : "توجد عملية تعديل قيد التنفيذ",
+                onSelect: () => {
+                  setShortenTarget({
+                    id: l.id,
+                    employeeName: l.employeeName || "الموظف",
+                    fromDate: String(l.fromDate),
+                    toDate: String(l.toDate),
+                  });
+                  setShortenToDate(String(l.fromDate));
+                  setShortenReason("");
+                },
                 gate: { module: "hr", level: "FULL" },
               },
               {
@@ -372,7 +411,7 @@ export default function Leaves() {
       },
       meta: { kind: "actions" },
     },
-  ], [decide.isPending, cancel.isPending, canDecideLeave, canCancelLeave, me.data?.id]);
+  ], [decide.isPending, cancel.isPending, shorten.isPending, canDecideLeave, canCancelLeave, canShortenLeave, me.data?.id, me.data?.isOwner]);
 
   // طباعة A4 بهوية المستند بدل window.print() (كان يطبع الشاشة ببطاقات المؤشّرات والتبويبات
   // وشريط الأدوات وأزرار الموافقة/الرفض). الصفوف هي المعروضة نفسها في تبويب «الطلبات»
@@ -669,6 +708,76 @@ export default function Leaves() {
               }}
             >
               {accrueMonthMut.isPending ? "جاري التدوير..." : "تنفيذ التدوير"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={shortenTarget !== null}
+        onOpenChange={(o) => {
+          if (!o) {
+            setShortenTarget(null);
+            setShortenToDate("");
+            setShortenReason("");
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>
+              تسجيل عودة مبكرة وقطع الاجازة — {shortenTarget?.employeeName}
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3 py-2">
+            <p className="text-xs text-muted-foreground leading-relaxed">
+              تاريخ الاجازة الحالي من {shortenTarget?.fromDate} الى {shortenTarget?.toDate}. اختر اخر يوم اجازة فعلي قبل عودة الموظف للدوام لاسترداد الايام المتبقية.
+            </p>
+            <div className="space-y-1">
+              <Label htmlFor="lv-shorten-to">اخر يوم اجازة فعلي</Label>
+              <Input
+                id="lv-shorten-to"
+                type="date"
+                dir="ltr"
+                min={shortenTarget?.fromDate}
+                max={shortenTarget?.toDate}
+                value={shortenToDate}
+                onChange={(e) => setShortenToDate(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="lv-shorten-reason">ملاحظة العودة المبكرة (اختياري)</Label>
+              <Textarea
+                id="lv-shorten-reason"
+                rows={2}
+                value={shortenReason}
+                onChange={(e) => setShortenReason(e.target.value)}
+                placeholder="مباشرة العمل قبل انتهاء الاجازة..."
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setShortenTarget(null)}>
+              إلغاء
+            </Button>
+            <Button
+              disabled={
+                shorten.isPending ||
+                !shortenTarget ||
+                !shortenToDate ||
+                shortenToDate < shortenTarget.fromDate ||
+                shortenToDate >= shortenTarget.toDate
+              }
+              onClick={() => {
+                if (!shortenTarget) return;
+                shorten.mutate({
+                  id: shortenTarget.id,
+                  newToDate: shortenToDate,
+                  reason: shortenReason.trim() || null,
+                });
+              }}
+            >
+              {shorten.isPending ? ACTION_LABELS.saving : "تثبيت العودة المبكرة"}
             </Button>
           </DialogFooter>
         </DialogContent>

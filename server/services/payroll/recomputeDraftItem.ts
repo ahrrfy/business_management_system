@@ -19,7 +19,10 @@ import {
 import type { Tx } from "../../db";
 import { rethrowIfTransactionFatal } from "../../lib/txFatalError";
 import { logger } from "../../logger";
-import { computeDueAdvanceAmountForPeriod } from "../advances";
+import {
+  computeDueAdvanceAmountForPeriod,
+  filterDisbursedActiveAdvancesTx,
+} from "../advances";
 import { hoursForDay, type WorkSchedule } from "../hr/attendancePay";
 import { money, round2, toDbMoney, type DecimalInput } from "../money";
 import {
@@ -871,7 +874,7 @@ export async function recomputeDraftPayrollItemTx(
       .orderBy(asc(employeeLoanRequests.id))
       .for("share");
 
-    const activeAdvances = await tx
+    const rawActiveAdvances = await tx
       .select()
       .from(employeeAdvances)
       .where(
@@ -882,6 +885,10 @@ export async function recomputeDraftPayrollItemTx(
       )
       .orderBy(asc(employeeAdvances.id))
       .for("update");
+    const activeAdvances = await filterDisbursedActiveAdvancesTx(
+      tx,
+      rawActiveAdvances,
+    );
 
     const priorEffectiveGross = effectivePayrollItemGross({
       snapshotVersion,

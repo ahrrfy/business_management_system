@@ -47,14 +47,22 @@ import {
   recordAccountAuthenticationFailure,
 } from "./accountAuthenticationLockout";
 import {
-  passwordResetTokens,
-  roles,
   branches,
+  cashTransfers,
+  deliveryConsignments,
+  deliveryParties,
+  deliveryPartyMembers,
+  passwordResetTokens,
+  receipts,
+  roles,
+  shifts,
   userRecoveryCodes,
   userSessions,
   users,
   type UserSession,
 } from "../../drizzle/schema";
+import { computeDrawerCashBalance } from "./cash/cashAvailability";
+import { money, round2, toDbMoney } from "./money";
 import { getDb, type Tx } from "../db";
 import { hashPassword, verifyPassword } from "../auth/password";
 import { invalidateAuthSessionCache } from "../auth/sessionCacheHooks";
@@ -759,6 +767,7 @@ export async function setUserActive(userId: number, isActive: boolean, actor: Ac
       if (userId === actor.userId) throw new TRPCError({ code: "BAD_REQUEST", message: "لا يمكنك تعطيل حسابك بنفسك." });
       if (u.role === "admin") await assertNotLastActiveAdmin(tx, userId);
       assertCanAdministerUser(actor, u);
+      await assertUserDeactivationCustodyClearTx(tx, userId, u.name ?? `#${userId}`);
       const now = new Date();
       await tx.update(users).set({ isActive: false, sessionsValidFrom: now }).where(eq(users.id, userId));
       await tx
@@ -801,6 +810,221 @@ export async function setUserActive(userId: number, isActive: boolean, actor: Ac
     evictUserRealtimeStreams(userId);
   }
   return result;
+}
+
+async function assertUserDeactivationCustodyClearTx(
+  tx: Tx,
+  userId: number,
+  userName: string,
+): Promise<void> {
+  const openItems: string[] = [];
+
+  // 1) الورديات المفتوحة للمستخدم + عهدة النقد الحيّة في الدرج
+  const openShifts = await tx
+    .select({
+      id: shifts.id,
+      branchId: shifts.branchId,
+      openingBalance: shifts.openingBalance,
+    })
+    .from(shifts)
+    .where(and(eq(shifts.userId, userId), eq(shifts.status, "OPEN")))
+    .for("share");
+
+  if (openShifts.length > 0) {
+    let totalDrawerCustody = money(0);
+    for (const s of openShifts) {
+      const bal = await computeDrawerCashBalance(
+        tx,
+        Number(s.id),
+        s.openingBalance,
+      );
+      if (!bal.isZero()) {
+        totalDrawerCustody = round2(totalDrawerCustody.plus(bal));
+      }
+    }
+    const shiftIdsLabel = openShifts
+      .slice(0, 3)
+      .map((s) => `#${s.id}`)
+      .join("، ");
+    if (!totalDrawerCustody.isZero()) {
+      openItems.push(
+        `وردية مفتوحة (${openShifts.length}: ${shiftIdsLabel}) بعهدة درج نقدية قائمة قدرها ${toDbMoney(totalDrawerCustody)} د.ع`,
+      );
+    } else {
+      openItems.push(`وردية كاشير مفتوحة (${openShifts.length}: ${shiftIdsLabel})`);
+    }
+  }
+
+  // 2) تحويلات النقد بين الفروع قيد الطريق (IN_TRANSIT) المرسلة بواسطة المستخدم
+  const inTransitTransfers = await tx
+    .select({
+      id: cashTransfers.id,
+      transferNumber: cashTransfers.transferNumber,
+      amount: cashTransfers.amount,
+    })
+    .from(cashTransfers)
+    .where(
+      and(
+        eq(cashTransfers.status, "IN_TRANSIT"),
+        eq(cashTransfers.sentBy, userId),
+      ),
+    )
+    .for("share");
+
+  if (inTransitTransfers.length > 0) {
+    const totalTransit = round2(
+      inTransitTransfers.reduce((sum, t) => sum.plus(money(t.amount)), money(0)),
+    );
+    const nums = inTransitTransfers
+      .slice(0, 3)
+      .map((t) => t.transferNumber)
+      .join("، ");
+    openItems.push(
+      `تحويلات نقدية مرسلة قيد الطريق IN_TRANSIT (${inTransitTransfers.length}: ${nums} بإجمالي ${toDbMoney(totalTransit)} د.ع)`,
+    );
+  }
+
+  // 3) سحوبات نقدية معلّقة إلى الخزينة (CD-*) مرتبطة بالمستخدم ولم تُقبل أو تُلغَ بعد
+  const pendingDrops = await tx
+    .select({
+      id: receipts.id,
+      referenceNumber: receipts.referenceNumber,
+      amount: receipts.amount,
+    })
+    .from(receipts)
+    .where(
+      and(
+        eq(receipts.direction, "IN"),
+        eq(receipts.cashBucket, "TREASURY"),
+        eq(receipts.status, "PENDING"),
+        sql`${receipts.referenceNumber} LIKE 'CD-%'`,
+        or(
+          eq(receipts.createdBy, userId),
+          sql`EXISTS (
+            SELECT 1 FROM \`receipts\` ro
+            WHERE ro.\`branchId\` = ${receipts.branchId}
+              AND ro.\`referenceNumber\` = ${receipts.referenceNumber}
+              AND ro.\`direction\` = 'OUT'
+              AND ro.\`cashBucket\` = 'DRAWER'
+              AND ro.\`createdBy\` = ${userId}
+          )`,
+        ),
+      ),
+    )
+    .for("share");
+
+  if (pendingDrops.length > 0) {
+    const totalDrops = round2(
+      pendingDrops.reduce((sum, r) => sum.plus(money(r.amount)), money(0)),
+    );
+    const refs = pendingDrops
+      .slice(0, 3)
+      .map((r) => r.referenceNumber ?? `#${r.id}`)
+      .join("، ");
+    openItems.push(
+      `سحوبات نقدية معلّقة إلى الخزينة (${pendingDrops.length}: ${refs} بإجمالي ${toDbMoney(totalDrops)} د.ع)`,
+    );
+  }
+
+  // 4) عهد تحصيل المندوب الفردي (COD) والطرود المفتوحة المسندة للمستخدم
+  const [memberParties, directParties] = await Promise.all([
+    tx
+      .select({
+        partyId: deliveryParties.id,
+        partyType: deliveryParties.partyType,
+        partyName: deliveryParties.name,
+        currentBalance: deliveryParties.currentBalance,
+      })
+      .from(deliveryPartyMembers)
+      .innerJoin(deliveryParties, eq(deliveryParties.id, deliveryPartyMembers.partyId))
+      .where(eq(deliveryPartyMembers.userId, userId))
+      .for("share"),
+    tx
+      .select({
+        partyId: deliveryParties.id,
+        partyType: deliveryParties.partyType,
+        partyName: deliveryParties.name,
+        currentBalance: deliveryParties.currentBalance,
+      })
+      .from(deliveryParties)
+      .where(eq(deliveryParties.userId, userId))
+      .for("share"),
+  ]);
+
+  const individualPartiesById = new Map<
+    number,
+    { id: number; name: string; currentBalance: string }
+  >();
+  for (const p of [...memberParties, ...directParties]) {
+    if (p.partyType !== "INDIVIDUAL") continue;
+    individualPartiesById.set(Number(p.partyId), {
+      id: Number(p.partyId),
+      name: p.partyName,
+      currentBalance: p.currentBalance,
+    });
+  }
+
+  const codParties = Array.from(individualPartiesById.values()).filter((p) =>
+    money(p.currentBalance).gt(0),
+  );
+  if (codParties.length > 0) {
+    const totalCod = round2(
+      codParties.reduce((sum, p) => sum.plus(money(p.currentBalance)), money(0)),
+    );
+    const names = codParties.map((p) => p.name).join("، ");
+    openItems.push(
+      `عهدة تحصيل توصيل (COD) غير مورّدة (${names}: ${toDbMoney(totalCod)} د.ع)`,
+    );
+  }
+
+  const individualPartyIds = Array.from(individualPartiesById.keys());
+  const parcelOwnerPredicate =
+    individualPartyIds.length > 0
+      ? or(
+          eq(deliveryConsignments.assignedUserId, userId),
+          inArray(deliveryConsignments.partyId, individualPartyIds),
+        )
+      : eq(deliveryConsignments.assignedUserId, userId);
+
+  const openParcels = await tx
+    .select({
+      id: deliveryConsignments.id,
+      consignmentNumber: deliveryConsignments.consignmentNumber,
+    })
+    .from(deliveryConsignments)
+    .where(
+      and(
+        parcelOwnerPredicate,
+        or(
+          inArray(deliveryConsignments.status, ["DISPATCHED", "PARTIAL"]),
+          inArray(deliveryConsignments.moneyStatus, ["UNSETTLED", "PARTIAL"]),
+        ),
+        sql`${deliveryConsignments.status} NOT IN ('CANCELLED', 'RETURNED', 'WRITTEN_OFF')`,
+      ),
+    )
+    .for("share");
+
+  if (openParcels.length > 0) {
+    const nums = openParcels
+      .slice(0, 3)
+      .map((c) => c.consignmentNumber)
+      .join("، ");
+    openItems.push(
+      `طرود وإرساليات توصيل مفتوحة غير مسوّاة (${openParcels.length}: ${nums})`,
+    );
+  }
+
+  if (openItems.length > 0) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: appErrorMessage({
+        what: `لا يمكن تعطيل حساب المستخدم «${userName}» لوجود ذمم وعهد مالية مفتوحة`,
+        why: `يوجد على حساب المستخدم حالياً: ${openItems.join("؛ ")}`,
+        doThis:
+          "أغلق الوردية المفتوحة وسلّم عهدة الدرج، واستكمل استلام التحويلات والسحوبات المعلقة، وسوِّ عهدة التوصيل والطرود قبل تعطيل الحساب",
+      }),
+    });
+  }
 }
 
 /** إعادة تعيين كلمة مرور (بواسطة مدير) — يضبط إلزام التغيير + انتهاء 72 ساعة. */

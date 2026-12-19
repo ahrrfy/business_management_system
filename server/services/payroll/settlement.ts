@@ -860,6 +860,7 @@ export async function payRun(
       );
       await assertCommissionArtifactReadyForPayrollTx(tx, run.period, {
         allowUnapprovedCommissionsForOwner: deferredByOwner,
+        payrollRunId: id,
       });
     }
     if (

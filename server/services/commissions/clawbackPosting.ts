@@ -5,6 +5,10 @@ import {
   accountingEntries,
   commissionRunLines,
   commissionRuns,
+  customerReceiptAllocations,
+  customerReceiptSettlements,
+  deliveryConsignments,
+  deliveryRemittanceLines,
   digitalSaleDetails,
   employeeAdvances,
   employees,
@@ -13,6 +17,10 @@ import {
   invoices,
   journalEntries,
   journalLines,
+  orderPayments,
+  products,
+  productVariants,
+  receipts,
   workOrderEvents,
   workOrders,
 } from "../../../drizzle/schema";
@@ -91,21 +99,37 @@ async function queryAttributedReturnRows(
     .from(digitalSaleDetails)
     .groupBy(digitalSaleDetails.invoiceId)
     .as("clawDigitalSales");
+  const isDigitalCatalogLineSql = sql`(
+    ${products.productType} IN ('DIGITAL_CARD', 'DIGITAL')
+    OR EXISTS (
+      SELECT 1 FROM \`digitalSaleDetails\` dsd
+      WHERE dsd.\`invoiceItemId\` = ${invoiceItems.id}
+    )
+  )`;
   const paidLineTotals = runner
     .select({
       invoiceId: invoiceItems.invoiceId,
       allPaidTotal: sql<string>`COALESCE(SUM(CASE WHEN ${invoiceItems.isGift} = 0 THEN ${invoiceItems.total} ELSE 0 END), 0)`.as(
         "clawAllPaidTotal",
       ),
+      digitalCatalogTotal: sql<string>`COALESCE(SUM(CASE WHEN ${invoiceItems.isGift} = 0 AND ${isDigitalCatalogLineSql} THEN ${invoiceItems.total} ELSE 0 END), 0)`.as(
+        "clawDigitalCatalogTotal",
+      ),
     })
     .from(invoiceItems)
+    .leftJoin(productVariants, eq(productVariants.id, invoiceItems.variantId))
+    .leftJoin(products, eq(products.id, productVariants.productId))
     .groupBy(invoiceItems.invoiceId)
     .as("clawPaidLineTotals");
+  const effectiveDigitalRevenueSql = sql`GREATEST(
+    COALESCE(${paidLineTotals.digitalCatalogTotal}, 0),
+    COALESCE(${digitalSales.revenue}, 0)
+  )`;
   const nonDigitalRatioSql = sql`(
     CASE
-      WHEN COALESCE(${digitalSales.revenue}, 0) <= 0 THEN 1
+      WHEN ${effectiveDigitalRevenueSql} <= 0 THEN 1
       WHEN COALESCE(${paidLineTotals.allPaidTotal}, 0) <= 0 THEN 0
-      ELSE GREATEST(0, (COALESCE(${paidLineTotals.allPaidTotal}, 0) - COALESCE(${digitalSales.revenue}, 0)) / COALESCE(${paidLineTotals.allPaidTotal}, 0))
+      ELSE GREATEST(0, (COALESCE(${paidLineTotals.allPaidTotal}, 0) - ${effectiveDigitalRevenueSql}) / COALESCE(${paidLineTotals.allPaidTotal}, 0))
     END
   )`;
   const nonDeliveryRatioSql = sql`(
@@ -184,6 +208,19 @@ async function queryAttributedReturnRows(
     OR COALESCE(${accountingEntries.dedupeKey}, '') LIKE 'DIGITAL:REV:%')`;
   const isBadDebtWriteOff = sql`(${accountingEntries.entryType} = 'ADJUST' AND COALESCE(${accountingEntries.dedupeKey}, '') LIKE 'AR_BAD_DEBT_WRITEOFF:%')`;
 
+  const effectiveDeliveryRevReturnSql = sql`COALESCE(
+    ${deliveryRevDebits.deliveryRevDebit},
+    CASE
+      WHEN COALESCE(${invoices.deliveryFee}, 0) > 0
+        AND ABS(${accountingEntries.revenue}) > GREATEST(0, COALESCE(${invoices.subtotal}, 0) - COALESCE(${invoices.discountAmount}, 0))
+      THEN LEAST(
+        COALESCE(${invoices.deliveryFee}, 0),
+        GREATEST(0, ABS(${accountingEntries.revenue}) - GREATEST(0, COALESCE(${invoices.subtotal}, 0) - COALESCE(${invoices.discountAmount}, 0)))
+      )
+      ELSE 0
+    END
+  )`;
+
   const rows = await runner
     .select({
       invoiceId: accountingEntries.invoiceId,
@@ -201,7 +238,7 @@ async function queryAttributedReturnRows(
         CASE
           WHEN ${isBadDebtWriteOff}
           THEN ABS(${accountingEntries.amount}) * ${nonDeliveryRatioSql} * ${nonDigitalRatioSql} * ${effectiveShare}
-          ELSE GREATEST(0, ABS(${accountingEntries.revenue}) - COALESCE(${deliveryRevDebits.deliveryRevDebit}, 0)) * ${effectiveShare}
+          ELSE GREATEST(0, ABS(${accountingEntries.revenue}) - ${effectiveDeliveryRevReturnSql}) * ${effectiveShare}
         END
       ), 0) AS CHAR)`,
       returnCostPos: sql<string>`CAST(COALESCE(SUM(
@@ -336,6 +373,197 @@ export async function computeHistoricalReturnClawbacksTx(
     return { extraEligible: [], clawbackByEmployee: new Map() };
   }
 
+  // لخطط COLLECTED: حساب صافي البضاعة المحصّل فعلياً لكل فاتورة في شهر البيع الأصلي،
+  // كي لا يُسترد أكثر مما حُصّل فعلاً على الفاتورة (مثل مرتجع فاتورة آجلة لم تُحصّل في M1)!
+  const originInvoices = Array.from(originPeriodByInvoice.keys());
+  const collectedMerchByInvoiceInOrigin = new Map<number, Decimal>();
+  if (originInvoices.length > 0) {
+    const invMetaRows = await tx
+      .select({
+        id: invoices.id,
+        total: invoices.total,
+        deliveryFee: invoices.deliveryFee,
+      })
+      .from(invoices)
+      .where(inArray(invoices.id, originInvoices));
+    const digRows = await tx
+      .select({
+        invoiceId: digitalSaleDetails.invoiceId,
+        rev: sql<string>`COALESCE(SUM(${digitalSaleDetails.sellPriceSnapshot}), 0)`,
+      })
+      .from(digitalSaleDetails)
+      .where(inArray(digitalSaleDetails.invoiceId, originInvoices))
+      .groupBy(digitalSaleDetails.invoiceId);
+    const lineRows = await tx
+      .select({
+        invoiceId: invoiceItems.invoiceId,
+        allPaid: sql<string>`COALESCE(SUM(CASE WHEN ${invoiceItems.isGift} = 0 THEN ${invoiceItems.total} ELSE 0 END), 0)`,
+        digCat: sql<string>`COALESCE(SUM(CASE WHEN ${invoiceItems.isGift} = 0 AND (${products.productType} IN ('DIGITAL_CARD', 'DIGITAL') OR EXISTS (SELECT 1 FROM \`digitalSaleDetails\` dsd WHERE dsd.\`invoiceItemId\` = ${invoiceItems.id})) THEN ${invoiceItems.total} ELSE 0 END), 0)`,
+      })
+      .from(invoiceItems)
+      .leftJoin(productVariants, eq(productVariants.id, invoiceItems.variantId))
+      .leftJoin(products, eq(products.id, productVariants.productId))
+      .where(inArray(invoiceItems.invoiceId, originInvoices))
+      .groupBy(invoiceItems.invoiceId);
+    const digByInv = new Map(digRows.map((r) => [Number(r.invoiceId), money(r.rev)]));
+    const lineByInv = new Map(
+      lineRows.map((r) => [
+        Number(r.invoiceId),
+        { allPaid: money(r.allPaid), digCat: money(r.digCat) },
+      ]),
+    );
+    const merchRatioByInv = new Map<number, Decimal>();
+    for (const inv of invMetaRows) {
+      const invId = Number(inv.id);
+      const tot = money(inv.total ?? 0);
+      const deliv = money(inv.deliveryFee ?? 0);
+      const nonDeliv = tot.gt(0)
+        ? Decimal.max(0, tot.minus(deliv)).div(tot)
+        : new Decimal(1);
+      const lm = lineByInv.get(invId);
+      const effDig = Decimal.max(lm?.digCat ?? new Decimal(0), digByInv.get(invId) ?? new Decimal(0));
+      const allPaid = lm?.allPaid ?? new Decimal(0);
+      const nonDig = effDig.lte(0)
+        ? new Decimal(1)
+        : allPaid.lte(0)
+          ? new Decimal(0)
+          : Decimal.max(0, allPaid.minus(effDig)).div(allPaid);
+      merchRatioByInv.set(invId, nonDeliv.times(nonDig));
+    }
+
+    const earliestStart = periodDateRange(
+      Array.from(new Set(originPeriodByInvoice.values())).sort()[0]!,
+    ).from;
+
+    const [dirRecs, allocRecs, remitRecs, depRecs] = await Promise.all([
+      tx
+        .select({
+          invoiceId: receipts.invoiceId,
+          direction: receipts.direction,
+          amount: receipts.amount,
+          period: sql<string>`DATE_FORMAT(${receipts.cashEventAt}, '%Y-%m')`,
+        })
+        .from(receipts)
+        .where(
+          and(
+            inArray(receipts.invoiceId, originInvoices),
+            eq(receipts.status, "COMPLETED"),
+            eq(receipts.approvalStatus, "APPROVED"),
+            sql`${receipts.cashEventAt} >= ${earliestStart}`,
+            sql`${receipts.cashEventAt} < ${from}`,
+            sql`COALESCE(${receipts.referenceNumber}, '') NOT LIKE 'DLV-FEE-%'`,
+            sql`NOT EXISTS (SELECT 1 FROM fulfillmentChargePayments fcp WHERE fcp.receiptId = ${receipts.id})`,
+          ),
+        ),
+      tx
+        .select({
+          invoiceId: customerReceiptAllocations.invoiceId,
+          amount: customerReceiptAllocations.amount,
+          period: sql<string>`DATE_FORMAT(${receipts.cashEventAt}, '%Y-%m')`,
+        })
+        .from(customerReceiptAllocations)
+        .innerJoin(
+          customerReceiptSettlements,
+          eq(customerReceiptSettlements.id, customerReceiptAllocations.settlementId),
+        )
+        .innerJoin(receipts, eq(receipts.id, customerReceiptSettlements.receiptId))
+        .where(
+          and(
+            inArray(customerReceiptAllocations.invoiceId, originInvoices),
+            eq(receipts.status, "COMPLETED"),
+            eq(receipts.approvalStatus, "APPROVED"),
+            eq(receipts.direction, "IN"),
+            sql`${receipts.invoiceId} IS NULL`,
+            sql`${receipts.cashEventAt} >= ${earliestStart}`,
+            sql`${receipts.cashEventAt} < ${from}`,
+          ),
+        ),
+      tx
+        .select({
+          invoiceId: deliveryConsignments.invoiceId,
+          grossApplied: deliveryRemittanceLines.grossApplied,
+          cashReceived: deliveryRemittanceLines.cashReceived,
+          feeOffset: deliveryRemittanceLines.feeOffset,
+          period: sql<string>`DATE_FORMAT(${deliveryRemittanceLines.createdAt}, '%Y-%m')`,
+        })
+        .from(deliveryRemittanceLines)
+        .innerJoin(
+          deliveryConsignments,
+          eq(deliveryConsignments.id, deliveryRemittanceLines.consignmentId),
+        )
+        .where(
+          and(
+            inArray(deliveryConsignments.invoiceId, originInvoices),
+            sql`${deliveryRemittanceLines.createdAt} >= ${earliestStart}`,
+            sql`${deliveryRemittanceLines.createdAt} < ${from}`,
+          ),
+        ),
+      tx
+        .select({
+          invoiceId: orderPayments.appliedId,
+          amount: orderPayments.amount,
+          parentPayId: orderPayments.parentPaymentId,
+          period: sql<string>`DATE_FORMAT(${accountingEntries.entryDate}, '%Y-%m')`,
+        })
+        .from(orderPayments)
+        .innerJoin(
+          accountingEntries,
+          and(
+            eq(accountingEntries.invoiceId, orderPayments.appliedId),
+            eq(accountingEntries.entryType, "SALE"),
+            sql`${accountingEntries.supplierId} IS NULL`,
+          ),
+        )
+        .where(
+          and(
+            eq(orderPayments.kind, "APPLICATION"),
+            eq(orderPayments.appliedKind, "INVOICE"),
+            inArray(orderPayments.appliedId, originInvoices),
+            sql`${accountingEntries.entryDate} >= ${earliestStart}`,
+            sql`${accountingEntries.entryDate} < ${from}`,
+          ),
+        ),
+    ]);
+
+    const rawGrossByInv = new Map<number, Decimal>();
+    const addRaw = (invId: number, p: string, delta: Decimal) => {
+      if (originPeriodByInvoice.get(invId) !== p) return;
+      rawGrossByInv.set(invId, (rawGrossByInv.get(invId) ?? new Decimal(0)).plus(delta));
+    };
+    for (const r of dirRecs) {
+      if (r.invoiceId == null) continue;
+      const amt = money(r.amount);
+      addRaw(Number(r.invoiceId), String(r.period), r.direction === "OUT" ? amt.neg() : amt);
+    }
+    for (const r of allocRecs) {
+      addRaw(Number(r.invoiceId), String(r.period), money(r.amount));
+    }
+    for (const r of remitRecs) {
+      if (r.invoiceId == null) continue;
+      const g = money(r.grossApplied);
+      const grossAmt = g.gt(0) ? g : money(r.cashReceived).plus(money(r.feeOffset));
+      if (grossAmt.gt(0)) addRaw(Number(r.invoiceId), String(r.period), grossAmt);
+    }
+    for (const r of depRecs) {
+      if (r.invoiceId == null) continue;
+      // Avoid double-counting if direct receipt on same invoice in same originPeriod already counted
+      const invId = Number(r.invoiceId);
+      const hasSameDirect = dirRecs.some(
+        (dr) => Number(dr.invoiceId) === invId && dr.direction === "IN" && String(dr.period) === String(r.period),
+      );
+      if (!hasSameDirect) {
+        addRaw(invId, String(r.period), money(r.amount));
+      }
+    }
+    for (const [invId, rawAmt] of Array.from(rawGrossByInv.entries())) {
+      const ratio = merchRatioByInv.get(invId) ?? new Decimal(1);
+      collectedMerchByInvoiceInOrigin.set(
+        invId,
+        Decimal.max(0, round2(rawAmt.times(ratio))),
+      );
+    }
+  }
+
   // تجميع مرتجعات وشطب ديون الشهر الحالي حسب (sellerUserId, originPeriod)
   const currentBySellerAndOrigin = new Map<
     string,
@@ -343,6 +571,7 @@ export async function computeHistoricalReturnClawbacksTx(
       sellerId: number;
       originPeriod: string;
       returnBase: Decimal;
+      collectedReturnBase: Decimal;
       returnProfitBase: Decimal;
       badDebtBase: Decimal;
       fullVoidEligibleShare: Decimal;
@@ -359,6 +588,7 @@ export async function computeHistoricalReturnClawbacksTx(
       sellerId: ret.sellerId,
       originPeriod,
       returnBase: new Decimal(0),
+      collectedReturnBase: new Decimal(0),
       returnProfitBase: new Decimal(0),
       badDebtBase: new Decimal(0),
       fullVoidEligibleShare: new Decimal(0),
@@ -370,6 +600,15 @@ export async function computeHistoricalReturnClawbacksTx(
       prev.badDebtBase = round2(prev.badDebtBase.plus(ret.returnBase));
     } else {
       prev.returnBase = round2(prev.returnBase.plus(ret.returnBase));
+      const invCollectedCap = round2(
+        (collectedMerchByInvoiceInOrigin.get(ret.invoiceId) ?? new Decimal(0)).times(
+          ret.shareRatio,
+        ),
+      );
+      const boundedCollectedRet = Decimal.min(ret.returnBase, invCollectedCap);
+      prev.collectedReturnBase = round2(
+        prev.collectedReturnBase.plus(boundedCollectedRet),
+      );
       prev.returnProfitBase = round2(
         prev.returnProfitBase.plus(Decimal.max(0, round2(ret.returnBase.minus(ret.returnCostBase)))),
       );
@@ -541,7 +780,7 @@ export async function computeHistoricalReturnClawbacksTx(
     // شطب الديون المعدومة يخصّ خطط NET_SALES وPROFIT فقط، ولخطط PROFIT نخصم ربح المرتجع لا إجمالي إيراده
     const effectiveCurrentReturnBase =
       originBasis === "COLLECTED"
-        ? currentRet.returnBase
+        ? currentRet.collectedReturnBase
         : originBasis === "PROFIT"
           ? round2(currentRet.returnProfitBase.plus(currentRet.badDebtBase))
           : round2(currentRet.returnBase.plus(currentRet.badDebtBase));
@@ -660,10 +899,12 @@ export async function computeHistoricalReturnClawbacksTx(
       );
     }
 
-    const clawbackDelta = Decimal.max(
+    const rawClawbackDelta = Decimal.max(
       0,
       round2(commBefore.minus(commAfter).plus(bountyClawback).plus(perInvoiceClawback)),
     );
+    const maxOriginLineAward = Decimal.max(0, round2(money(origLine.commissionAmount)));
+    const clawbackDelta = Decimal.min(maxOriginLineAward, rawClawbackDelta);
 
     const empId = Number(origLine.employeeId);
     const existingEntry = clawbackByEmployee.get(empId) ?? {
@@ -674,8 +915,12 @@ export async function computeHistoricalReturnClawbacksTx(
       clawbackCommission: new Decimal(0),
       breakdown: [],
     };
+    const appliedReturnBaseForDedupe =
+      originBasis === "COLLECTED"
+        ? currentRet.collectedReturnBase
+        : currentRet.returnBase;
     existingEntry.clawedReturnBase = round2(
-      existingEntry.clawedReturnBase.plus(currentRet.returnBase),
+      existingEntry.clawedReturnBase.plus(appliedReturnBaseForDedupe),
     );
     if (originBasis !== "COLLECTED") {
       existingEntry.clawedBadDebtBase = round2(

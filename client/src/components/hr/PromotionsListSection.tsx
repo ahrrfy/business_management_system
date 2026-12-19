@@ -72,6 +72,8 @@ export function PromotionsListSection({
   const utils = trpc.useUtils();
   const [rejectTarget, setRejectTarget] = useState<PromoRow | null>(null);
   const [rejectReason, setRejectReason] = useState("");
+  const [reverseTarget, setReverseTarget] = useState<PromoRow | null>(null);
+  const [reverseReason, setReverseReason] = useState("");
 
   const approvePromo = trpc.promotions.approvePromotion.useMutation({
     onSuccess: async () => {
@@ -93,6 +95,18 @@ export function PromotionsListSection({
       setRejectTarget(null);
       setRejectReason("");
       await utils.promotions.listPromotions.invalidate();
+    },
+    onError: (e) => notify.err(e),
+  });
+  const reversePromo = trpc.promotions.reversePromotion.useMutation({
+    onSuccess: async () => {
+      notify.ok("تم الغاء الترقية الخاطئة واستعادة بيانات الموظف السابقة");
+      setReverseTarget(null);
+      setReverseReason("");
+      await Promise.all([
+        utils.promotions.listPromotions.invalidate(),
+        utils.employees.list.invalidate(),
+      ]);
     },
     onError: (e) => notify.err(e),
   });
@@ -211,8 +225,32 @@ export function PromotionsListSection({
       meta: { kind: "actions" },
       cell: ({ row }) => {
         const p = row.original;
-        if (p.status !== "pending") return <span className="text-xs text-muted-foreground">—</span>;
         const canReviewPromo = isOwner || Number(p.createdBy) !== Number(currentUserId);
+        if (p.status === "approved") {
+          return (
+            <RowActions
+              mode="auto"
+              actions={[
+                {
+                  key: "reverse",
+                  kind: "reverse",
+                  label: "الغاء الترقية الخاطئة",
+                  variant: "destructive",
+                  gate: { module: "hr", level: "FULL" },
+                  disabled: reversePromo.isPending || !canReviewPromo,
+                  disabledReason: !canReviewPromo
+                    ? "عكس الترقية المعتمدة يستلزم المالك او مراجعا مستقلا عن منشئها"
+                    : ACTION_LABELS.cancelling,
+                  onSelect: () => {
+                    setReverseTarget(p);
+                    setReverseReason("");
+                  },
+                },
+              ]}
+            />
+          );
+        }
+        if (p.status !== "pending") return <span className="text-xs text-muted-foreground">—</span>;
         return (
           <RowActions
             mode="auto"
@@ -320,6 +358,55 @@ export function PromotionsListSection({
               onClick={() => { if (rejectTarget && rejectReason.trim()) rejectPromo.mutate({ id: rejectTarget.id, reason: rejectReason.trim() }); }}
             >
               {rejectPromo.isPending ? ACTION_LABELS.saving : "تأكيد الرفض"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={reverseTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setReverseTarget(null);
+            setReverseReason("");
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>
+              الغاء الترقية المعتمدة الخاطئة — {reverseTarget?.employeeName}
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-2 py-2">
+            <Label htmlFor="promo-reverse-reason">سبب الغاء الترقية</Label>
+            <Textarea
+              id="promo-reverse-reason"
+              rows={3}
+              value={reverseReason}
+              onChange={(e) => setReverseReason(e.target.value)}
+              placeholder="وثق سبب التراجع عن الترقية المعتمدة واستعادة الاجر/المسمى السابق..."
+            />
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setReverseTarget(null)}>
+              {ACTION_LABELS.cancel}
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={
+                reversePromo.isPending || reverseReason.trim().length < 3
+              }
+              onClick={() => {
+                if (reverseTarget && reverseReason.trim().length >= 3) {
+                  reversePromo.mutate({
+                    id: reverseTarget.id,
+                    reason: reverseReason.trim(),
+                  });
+                }
+              }}
+            >
+              {reversePromo.isPending ? ACTION_LABELS.saving : "تأكيد الغاء الترقية"}
             </Button>
           </DialogFooter>
         </DialogContent>

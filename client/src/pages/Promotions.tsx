@@ -180,11 +180,13 @@ export default function Promotions() {
   const wagePlannedAhead = tLastDay > today();
   const wageEnforced = wageDiverged && !wagePlannedAhead && wageStatement.data?.dueBasis === "attendance";
   const [tWageReason, setTWageReason] = useState("");
+  const [editingTermId, setEditingTermId] = useState<number | null>(null);
   const [reverseTarget, setReverseTarget] = useState<TerminationReverseTarget | null>(null);
   const [retroConflict, setRetroConflict] = useState<{ employeeId: number; lastPeriod: string; message: string } | null>(null);
   const completingTermRef = useRef<{ employeeId: number; lastPeriod: string } | null>(null);
 
   const resetTerm = () => {
+    setEditingTermId(null);
     setTEmp(""); setTType(TERMINATION_TYPES[0]); setTLastDay(today()); setTBreakdown(EMPTY_TERMINATION_SETTLEMENT);
     setTPaymentRail(createInitialEmployeePaymentRailValue(isOwner));
     setTExcessDebtHandling(""); setTExcessDebtWaiverReason("");
@@ -192,6 +194,25 @@ export default function Promotions() {
   };
   const createTerm = trpc.promotions.createTermination.useMutation({
     onSuccess: async () => { notify.ok("سُجّل إجراء إنهاء الخدمة (قيد التنفيذ)"); setTermOpen(false); resetTerm(); await utils.promotions.listTerminations.invalidate(); },
+    onError: (e) => notify.err(e),
+  });
+  const updateTerm = trpc.promotions.updateTermination.useMutation({
+    onSuccess: async () => {
+      notify.ok("تم تحديث بيانات انهاء الخدمة المعلق");
+      setTermOpen(false);
+      resetTerm();
+      await utils.promotions.listTerminations.invalidate();
+    },
+    onError: (e) => notify.err(e),
+  });
+  const cancelTerm = trpc.promotions.cancelTermination.useMutation({
+    onSuccess: async () => {
+      notify.ok("الغي اجراء انهاء الخدمة المعلق وبقي الموظف نشطا على راس العمل");
+      await Promise.all([
+        utils.promotions.listTerminations.invalidate(),
+        utils.employees.list.invalidate(),
+      ]);
+    },
     onError: (e) => notify.err(e),
   });
   const completeTerm = trpc.promotions.completeTermination.useMutation({
@@ -267,8 +288,7 @@ export default function Promotions() {
     if (!tZeroAmountsAttested) {
       return notify.warn("يجب الإقرار بأن القيم الصفرية مقصودة ومراجعة.");
     }
-    createTerm.mutate({
-      employeeId: Number(tEmp),
+    const commonPayload = {
       terminationType: tType as (typeof TERMINATION_TYPES)[number],
       lastDay: tLastDay,
       breakdown: {
@@ -294,9 +314,17 @@ export default function Promotions() {
       excessDebtHandling: tExcessDebtHandling || undefined,
       excessDebtWaiverReason: tExcessDebtHandling === "WRITE_OFF_WITH_WAIVER" ? tExcessDebtWaiverReason.trim() : undefined,
       settlementEvidenceNote: tEvidenceNote.trim(),
-      zeroAmountsAttested: true,
+      zeroAmountsAttested: true as const,
       reason: tReason.trim() || undefined,
       wageDivergenceReason: tWageReason.trim() || undefined,
+    };
+    if (editingTermId != null) {
+      updateTerm.mutate({ id: editingTermId, ...commonPayload });
+      return;
+    }
+    createTerm.mutate({
+      employeeId: Number(tEmp),
+      ...commonPayload,
     });
   };
 
@@ -451,23 +479,68 @@ export default function Promotions() {
                   snapshotHash: t.settlementSnapshotHash,
                 }),
               },
-              ...(t.status === "pending" ? [{
-                key: "complete",
-                kind: "approve" as const,
-                label: "إكمال",
-                gate: { module: "hr" as const, level: "FULL" as const },
-                disabled: completeTerm.isPending || me.data?.isOwner !== true || Number(me.data?.id) === Number(t.createdBy),
-                disabledReason: completeTerm.isPending
-                  ? "جارٍ إكمال إنهاء الخدمة"
-                  : me.data?.isOwner !== true
-                    ? "إثبات الاستحقاق يتطلب مالكاً نشطاً"
-                    : "منشئ الإجراء لا يجوز أن يثبت استحقاقه",
-                onSelect: async () => {
-                  if (!(await confirm({ variant: "danger", title: "إكمال إنهاء الخدمة", description: `إنهاء خدمة «${t.employeeName}» نهائي، سيُستثنى الموظف من المسيّرات. اكتب «إنهاء الخدمة» للتأكيد.`, confirmText: "إنهاء الخدمة", requireText: "إنهاء الخدمة" }))) return;
-                  completingTermRef.current = { employeeId: Number(t.employeeId), lastPeriod: String(t.lastDay).slice(0, 7) };
-                  completeTerm.mutate({ id: t.id });
+              ...(t.status === "pending" ? [
+                {
+                  key: "complete",
+                  kind: "approve" as const,
+                  label: "إكمال",
+                  gate: { module: "hr" as const, level: "FULL" as const },
+                  disabled: completeTerm.isPending || me.data?.isOwner !== true,
+                  disabledReason: completeTerm.isPending
+                    ? "جارٍ إكمال إنهاء الخدمة"
+                    : "إثبات الاستحقاق يتطلب مالكاً نشطاً",
+                  onSelect: async () => {
+                    if (!(await confirm({ variant: "danger", title: "إكمال إنهاء الخدمة", description: `إنهاء خدمة «${t.employeeName}» نهائي، سيُستثنى الموظف من المسيّرات. اكتب «إنهاء الخدمة» للتأكيد.`, confirmText: "إنهاء الخدمة", requireText: "إنهاء الخدمة" }))) return;
+                    completingTermRef.current = { employeeId: Number(t.employeeId), lastPeriod: String(t.lastDay).slice(0, 7) };
+                    completeTerm.mutate({ id: t.id });
+                  },
                 },
-              }] : []),
+                {
+                  key: "edit-pending",
+                  kind: "edit" as const,
+                  label: "تعديل الإجراء المعلق",
+                  gate: { module: "hr" as const, level: "FULL" as const },
+                  disabled: updateTerm.isPending,
+                  onSelect: () => {
+                    setEditingTermId(Number(t.id));
+                    setTEmp(String(t.employeeId));
+                    setTType(t.terminationType);
+                    setTLastDay(String(t.lastDay));
+                    setTBreakdown({
+                      earnedGrossWages: String(t.earnedGrossWages ?? "0"),
+                      wageReductions: String(t.wageReductions ?? "0"),
+                      advanceRecovery: String(t.advanceRecovery ?? "0"),
+                      penaltyRecovery: String(t.penaltyRecovery ?? "0"),
+                      commissionClawbackRecovery: String(t.commissionClawbackRecovery ?? "0"),
+                      incomeTax: String(t.incomeTax ?? "0"),
+                      employeeSocialSecurity: String(t.employeeSocialSecurity ?? "0"),
+                      employerSocialSecurity: String(t.employerSocialSecurity ?? "0"),
+                      leaveCompensation: String(t.leaveCompensation ?? "0"),
+                      noticeCompensation: String(t.noticeCompensation ?? "0"),
+                      eosBenefit: String(t.eosBenefit ?? "0"),
+                      otherSettlement: String(t.otherSettlement ?? "0"),
+                      otherSettlementLabel: t.otherSettlementLabel ?? "",
+                    });
+                    setTExcessDebtHandling((t.excessDebtHandling as typeof tExcessDebtHandling) ?? "");
+                    setTEvidenceNote(t.settlementEvidenceNote ?? "");
+                    setTZeroAmountsAttested(Boolean(t.zeroAmountsAttested));
+                    setTReason(t.reason ?? "");
+                    setTermOpen(true);
+                  },
+                },
+                {
+                  key: "cancel-pending",
+                  kind: "cancel" as const,
+                  label: "إلغاء الإجراء المعلق",
+                  variant: "destructive" as const,
+                  gate: { module: "hr" as const, level: "FULL" as const },
+                  disabled: cancelTerm.isPending,
+                  onSelect: async () => {
+                    if (!(await confirm({ variant: "warning", title: "إلغاء إجراء إنهاء الخدمة المعلق", description: `سيُلغى إجراء إنهاء خدمة «${t.employeeName}» المعلق ويُستعاد الموظف نشطاً على رأس العمل.`, confirmText: "إلغاء الإجراء" }))) return;
+                    cancelTerm.mutate({ id: Number(t.id), reason: "إلغاء الإجراء المعلق من شاشة إنهاء الخدمات" });
+                  },
+                },
+              ] : []),
               ...(t.status === "completed" && terminationPaymentIsOutstanding(t) && !t.recognitionReversedAt ? [{
                 key: "reverse-payment",
                 kind: "reverse" as const,
@@ -637,7 +710,7 @@ export default function Promotions() {
 
       <Dialog open={termOpen} onOpenChange={(o) => { setTermOpen(o); if (!o) resetTerm(); }}>
         <DialogContent className="sm:max-w-2xl max-h-[90dvh] overflow-y-auto">
-          <DialogHeader><DialogTitle>إنهاء خدمة موظف</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>{editingTermId != null ? "تعديل إجراء إنهاء خدمة معلق" : "إنهاء خدمة موظف"}</DialogTitle></DialogHeader>
           <div className="rounded-md p-3 mb-1 text-xs flex items-start gap-2 bg-destructive/10 text-destructive">
             <UserMinus className="size-4 mt-0.5 shrink-0" />
             <span>إجراء حسّاس: عند الإكمال يُستثنى الموظف من المسيّرات ويُحسب رصيده النهائي. تبقى سجلّاته للأرشيف.</span>
@@ -645,7 +718,7 @@ export default function Promotions() {
           <div className="space-y-3">
             <div className="space-y-1">
               <Label htmlFor="t-emp">الموظف</Label>
-              <AppSelect id="t-emp" className="h-9" value={tEmp} onValueChange={(next) => setTEmp(next)}>
+              <AppSelect id="t-emp" className="h-9" value={tEmp} onValueChange={(next) => setTEmp(next)} disabled={editingTermId != null}>
                 <option value="">— اختر موظفاً —</option>
                 {activeEmps.map((e) => <option key={e.id} value={String(e.id)}>{e.fullName}{e.position ? ` — ${e.position}` : ""}</option>)}
               </AppSelect>
@@ -740,7 +813,7 @@ export default function Promotions() {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setTermOpen(false)}>إلغاء</Button>
-            <Button className="bg-destructive text-white hover:bg-destructive/90" disabled={createTerm.isPending} onClick={submitTerm}>{createTerm.isPending ? "جارٍ…" : "حفظ إجراء الإنهاء"}</Button>
+            <Button className="bg-destructive text-white hover:bg-destructive/90" disabled={createTerm.isPending || updateTerm.isPending} onClick={submitTerm}>{createTerm.isPending || updateTerm.isPending ? "جارٍ…" : editingTermId != null ? "حفظ التعديلات" : "حفظ إجراء الإنهاء"}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

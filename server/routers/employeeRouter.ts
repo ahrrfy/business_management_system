@@ -105,6 +105,7 @@ const employeeInput = z.object({
   education: z.array(educationItem).nullish(),
   annualLeaveBalance: z.number().finite().min(0).max(9999999.99).multipleOf(0.01).nullish(),
   sickLeaveBalance: z.number().finite().min(0).max(9999999.99).multipleOf(0.01).nullish(),
+  confirmDuplicateName: z.boolean().optional(),
 });
 
 export const employeeRouter = router({
@@ -154,6 +155,19 @@ export const employeeRouter = router({
   }),
 
   formOptions: hrRead.query(({ ctx }) => svc.formOptions(companyBranchScope(ctx.user))),
+
+  checkDuplicate: hrRead
+    .input(
+      z.object({
+        firstName: z.string().trim().max(100).optional(),
+        fatherName: z.string().trim().max(100).optional(),
+        grandfatherName: z.string().trim().max(100).optional(),
+        lastName: z.string().trim().max(100).optional(),
+        phone: z.string().trim().max(25).optional(),
+        excludeId: z.number().int().positive().optional(),
+      }),
+    )
+    .query(({ input }) => svc.checkEmployeeDuplicate(input)),
 
   posSalesReps: salesOrReceptionCashierProcedure.query(({ ctx }) =>
     svc.listPosSalesRepresentatives(companyBranchScope(ctx.user)),

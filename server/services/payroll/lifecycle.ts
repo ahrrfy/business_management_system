@@ -23,7 +23,8 @@ import {
 } from "./obligations";
 import { logAuditTx } from "../auditService";
 import { money, round2 } from "../money";
-import { periodAccrualDate } from "./helpers";
+import { periodAccrualDate, recomputeRunTotals } from "./helpers";
+import { recomputeDraftPayrollItemTx } from "./recomputeDraftItem";
 import { getRun } from "./queries";
 import {
   findZeroAttendanceExemptEmployeesTx,
@@ -175,14 +176,62 @@ export async function approveRun(
     if (Number(run.employeeCount) === 0) {
       throw new TRPCError({ code: "BAD_REQUEST", message: "لا يمكن اعتماد مسيّر فارغ" });
     }
-    const commissionReadiness = await assertCommissionArtifactReadyForPayrollTx(tx, run.period, {
-      allowUnapprovedCommissionsForOwner:
-        Boolean(actor.isOwner) && Boolean(options?.allowUnapprovedCommissionsForOwner),
-    });
-    const deferredCommissionsByOwner =
-      commissionReadiness?.ready === false &&
+    const allowOwnerDefer =
       Boolean(actor.isOwner) &&
       Boolean(options?.allowUnapprovedCommissionsForOwner);
+    let detachedCommissionFromDraft = false;
+    if (allowOwnerDefer && run.status === "draft") {
+      const [linkedCommission] = await tx
+        .select({ id: commissionRuns.id })
+        .from(commissionRuns)
+        .where(eq(commissionRuns.payrollRunId, id))
+        .for("update")
+        .limit(1);
+      if (linkedCommission) {
+        await tx
+          .update(commissionRuns)
+          .set({ payrollRunId: null })
+          .where(eq(commissionRuns.id, Number(linkedCommission.id)));
+        const draftCommissionItems = await tx
+          .select({
+            id: payrollItems.id,
+            employeeId: payrollItems.employeeId,
+            commission: payrollItems.commission,
+          })
+          .from(payrollItems)
+          .where(
+            and(
+              eq(payrollItems.runId, id),
+              eq(payrollItems.revisionNo, Number(run.revisionNo)),
+            ),
+          )
+          .for("update");
+        for (const it of draftCommissionItems) {
+          if (!money(it.commission).isZero()) {
+            await tx
+              .update(payrollItems)
+              .set({ commission: "0.00" })
+              .where(eq(payrollItems.id, Number(it.id)));
+            await recomputeDraftPayrollItemTx(tx, {
+              employeeId: Number(it.employeeId),
+              runId: id,
+              itemId: Number(it.id),
+            });
+          }
+        }
+        await recomputeRunTotals(tx, id);
+        detachedCommissionFromDraft = true;
+      }
+    }
+    const commissionReadiness = await assertCommissionArtifactReadyForPayrollTx(tx, run.period, {
+      allowUnapprovedCommissionsForOwner: allowOwnerDefer,
+      payrollRunId: id,
+    });
+    let deferredCommissionsByOwner =
+      allowOwnerDefer &&
+      (detachedCommissionFromDraft ||
+        commissionReadiness?.ready === false ||
+        Boolean(commissionReadiness?.digitalPayoutHold));
     if (run.status === "approved") {
       await verifyApprovalSnapshotIfPresentTx(tx, run);
       await assertRunPenaltyAllocationsTx(tx, id);
@@ -207,11 +256,15 @@ export async function approveRun(
       .orderBy(commissionRuns.id)
       .for("update")
       .limit(1);
-    if (uncaptured) {
-      throw new TRPCError({
-        code: "PRECONDITION_FAILED",
-        message: `تشغيلة عمولات معتمدة (#${uncaptured.id}) لشهر ${uncaptured.period} غير ملتقطة — أعد توليد المسيّر.`,
-      });
+    if (uncaptured && !commissionReadiness?.standaloneDisbursed) {
+      if (allowOwnerDefer) {
+        deferredCommissionsByOwner = true;
+      } else {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: `تشغيلة عمولات معتمدة (#${uncaptured.id}) لشهر ${uncaptured.period} غير ملتقطة — أعد توليد المسيّر.`,
+        });
+      }
     }
     // التوليد يلتقط المكافآت والعقوبات لموظفي بنود المسير فقط؛ ذمم الموظفين
     // المستبعدين تبقى معلّقة بمصادرها ولا تعطل اعتماد رواتب موظفين آخرين.

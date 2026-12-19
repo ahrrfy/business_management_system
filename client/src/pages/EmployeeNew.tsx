@@ -90,6 +90,7 @@ export default function EmployeeNew() {
    */
   /** إعفاءٌ من الحضور — راتبٌ ثابت (للمُلّاك ولمن لا جهاز له). الافتراضي: خاضع (قرار المالك). */
   const [exempt, setExempt] = useState(false);
+  const [confirmDuplicateName, setConfirmDuplicateName] = useState(false);
   const [sched, setSched] = useState<Record<string, WageDayValue>>(defaultWageSchedule);
   const [photo, setPhoto] = useState<ImageItem[]>([]);
   const [edu, setEdu] = useState<EduRow[]>([]);
@@ -116,6 +117,23 @@ export default function EmployeeNew() {
     roleLabel?: string; roleKey?: string | null; branchName?: string | null; jobTitle?: string | null; mustChangePassword?: boolean; employeeId: number | null;
   } | null>(null);
   const employeeFullName = [form.firstName, form.fatherName, form.lastName].map((s) => s.trim()).filter(Boolean).join(" ");
+  const hasDupQueryKey =
+    (form.firstName.trim().length >= 2 && form.lastName.trim().length >= 2) ||
+    form.phone.replace(/\D/g, "").length >= 7;
+  const dupCheckQ = trpc.employees.checkDuplicate.useQuery(
+    {
+      firstName: form.firstName.trim() || undefined,
+      fatherName: form.fatherName.trim() || undefined,
+      grandfatherName: form.grandfatherName.trim() || undefined,
+      lastName: form.lastName.trim() || undefined,
+      phone: form.phone.trim() || undefined,
+      excludeId: isEdit && editId ? editId : undefined,
+    },
+    { enabled: can("employees.checkDuplicate") && hasDupQueryKey },
+  );
+  const phoneDups = dupCheckQ.data?.phoneDuplicates ?? [];
+  const nameDups = dupCheckQ.data?.nameDuplicates ?? [];
+  const exactLineageDups = dupCheckQ.data?.exactLineageNameDuplicates ?? [];
 
   function pickMode(m: AccountMode) {
     if (m === "new" && accountMode !== "new") {
@@ -343,6 +361,7 @@ export default function EmployeeNew() {
       colorTag: form.colorTag || undefined, photoUrl: photoUrl || undefined,
       education: edu.length ? edu.map(({ key, ...e }) => ({ ...e, degree: e.degree, year: e.year ? Number(e.year) : undefined })) : undefined,
       annualLeaveBalance: Number(form.annualLeaveBalance || 0), sickLeaveBalance: Number(form.sickLeaveBalance || 0),
+      confirmDuplicateName: confirmDuplicateName || undefined,
       applicantId: !isEdit && applicantId ? applicantId : undefined,
     };
     if (isEdit) { update.mutate({ id: editId!, ...payload }); return; }
@@ -519,6 +538,56 @@ export default function EmployeeNew() {
             </span>
           </div>
         )
+      )}
+
+      {(phoneDups.length > 0 || nameDups.length > 0) && (
+        <div
+          className={`rounded-lg border px-4 py-3 text-sm space-y-2 ${
+            phoneDups.length > 0
+              ? "border-destructive/40 bg-destructive/5 text-destructive"
+              : "border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] text-foreground"
+          }`}
+          role="alert"
+        >
+          {phoneDups.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="flex items-center gap-2 font-medium">
+                <AlertCircle className="size-4 shrink-0" />
+                <span>
+                  تنبيه تكرار هاتف: الرقم مدخل بالفعل للموظف النشط «{phoneDups[0]!.fullName}» (#{phoneDups[0]!.id}).
+                </span>
+              </span>
+              <Link href={`/hr/employees/${phoneDups[0]!.id}`} className="underline text-xs font-semibold">
+                فتح ملف الموظف القائم
+              </Link>
+            </div>
+          )}
+          {nameDups.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="flex items-center gap-2">
+                  <AlertCircle className="size-4 shrink-0" />
+                  <span>
+                    يوجد موظف نشط باسم مشابه: «{nameDups[0]!.fullName}» (#{nameDups[0]!.id}).
+                  </span>
+                </span>
+                <Link href={`/hr/employees/${nameDups[0]!.id}`} className="underline text-xs font-semibold">
+                  مراجعة البطاقة القائمة
+                </Link>
+              </div>
+              {exactLineageDups.length > 0 && (
+                <label className="flex items-center gap-2 text-xs cursor-pointer pt-1">
+                  <input
+                    type="checkbox"
+                    checked={confirmDuplicateName}
+                    onChange={(e) => setConfirmDuplicateName(e.target.checked)}
+                  />
+                  <span>اؤكد ان هذا موظف مختلف يحمل نفس الاسم الثلاثي او الرباعي وليس تكرارا للسجل القائم</span>
+                </label>
+              )}
+            </div>
+          )}
+        </div>
       )}
 
       <div className="grid gap-4 lg:grid-cols-2 items-start">

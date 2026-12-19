@@ -16,9 +16,13 @@ import {
   branches,
   commissionRunLines,
   commissionRuns,
+  digitalSaleDetails,
   employees,
+  invoiceItems,
   invoices,
   onlineOrders,
+  products,
+  productVariants,
   salesTargets,
   users,
 } from "../../../drizzle/schema";
@@ -348,18 +352,40 @@ export async function getRecentCelebrations(scopedBranchId: number | null): Prom
   const db = requireDb();
   const windowStart = new Date(Date.now() - 4 * 60 * 60 * 1000);
 
+  const onlineNetExpr = sql`GREATEST(0, ${onlineOrders.total} - COALESCE(${onlineOrders.shippingCost}, 0))`;
   const onlineConds = [
     gte(onlineOrders.orderDate, windowStart),
-    gte(onlineOrders.total, "500000"),
+    sql`${onlineNetExpr} >= 500000`,
     eq(onlineOrders.status, "DELIVERED"),
   ];
   if (scopedBranchId != null) {
     onlineConds.push(eq(onlineOrders.branchId, scopedBranchId));
   }
 
+  const invoiceDigitalAmountExpr = sql`GREATEST(
+    COALESCE((
+      SELECT SUM(ii.\`total\`)
+      FROM \`invoiceItems\` ii
+      LEFT JOIN \`productVariants\` pv ON pv.\`id\` = ii.\`variantId\`
+      LEFT JOIN \`products\` pr ON pr.\`id\` = pv.\`productId\`
+      WHERE ii.\`invoiceId\` = ${invoices.id}
+        AND ii.\`isGift\` = 0
+        AND (
+          pr.\`productType\` IN ('DIGITAL_CARD', 'DIGITAL')
+          OR EXISTS (SELECT 1 FROM \`digitalSaleDetails\` dsd WHERE dsd.\`invoiceItemId\` = ii.\`id\`)
+        )
+    ), 0),
+    COALESCE((
+      SELECT SUM(dsd2.\`sellPriceSnapshot\`)
+      FROM \`digitalSaleDetails\` dsd2
+      WHERE dsd2.\`invoiceId\` = ${invoices.id}
+    ), 0)
+  )`;
+  const invoiceEligibleExpr = sql`GREATEST(0, ${invoices.total} - COALESCE(${invoices.deliveryFee}, 0) - ${invoiceDigitalAmountExpr})`;
+
   const invoiceConds = [
     gte(invoices.invoiceDate, windowStart),
-    gte(invoices.total, "500000"),
+    sql`${invoiceEligibleExpr} >= 500000`,
     ne(invoices.status, "CANCELLED"),
   ];
   if (scopedBranchId != null) {
@@ -371,7 +397,7 @@ export async function getRecentCelebrations(scopedBranchId: number | null): Prom
       .select({
         id: onlineOrders.id,
         orderNumber: onlineOrders.orderNumber,
-        total: onlineOrders.total,
+        total: sql<string>`CAST(${onlineNetExpr} AS CHAR)`,
         userId: sql<number | null>`COALESCE(${onlineOrders.preparedByUserId}, ${onlineOrders.claimedByUserId})`,
         occurredAt: onlineOrders.orderDate,
         userName: users.name,
@@ -388,7 +414,7 @@ export async function getRecentCelebrations(scopedBranchId: number | null): Prom
       .select({
         id: invoices.id,
         orderNumber: invoices.invoiceNumber,
-        total: invoices.total,
+        total: sql<string>`CAST(${invoiceEligibleExpr} AS CHAR)`,
         userId: sql<number | null>`COALESCE(${invoices.salesRepId}, ${invoices.createdBy})`,
         occurredAt: invoices.invoiceDate,
         userName: users.name,
