@@ -31,6 +31,7 @@ import {
   addStorefrontCartLine,
   addStorefrontCartLines,
   collectStorefrontFailures,
+  findStorefrontVariantIdForUnit,
   formatStorefrontReservationDeadline,
   getStorefrontCustomizationConfig,
   loadCart,
@@ -38,6 +39,7 @@ import {
   recordStorefrontCartChange,
   reconcileStorefrontCartQuote,
   reconcileStorefrontCartPricing,
+  resolveStorefrontDetailVariant,
   saveCheckoutAttempt,
   saveStorefrontSnapshot,
   setStorefrontCartQuantity,
@@ -1084,6 +1086,40 @@ describe("storefront responsive inline banner grouping and batch size", () => {
     const storefrontSource = readFileSync(new URL("./Storefront.tsx", import.meta.url), "utf8");
     expect(storefrontSource).toContain("storefrontCatalogPageLimit(");
     expect(storefrontSource).toContain("limit: catalogPageLimit");
+  });
+
+  it("restores the edited cart line's non-default variant selection so detailVariant and detailMedia match the edited unit", () => {
+    const variants = [
+      {
+        variantId: 10,
+        label: "أحمر",
+        imageUrl: "https://cdn.example.com/mug-red.png",
+        inStock: true,
+        units: [{ productUnitId: 1001 }],
+      },
+      {
+        variantId: 20,
+        label: "كحلي",
+        imageUrl: "https://cdn.example.com/mug-navy.png",
+        inStock: true,
+        units: [{ productUnitId: 2002 }],
+      },
+    ];
+
+    expect(findStorefrontVariantIdForUnit(variants, 2002)).toBe(20);
+    expect(findStorefrontVariantIdForUnit(variants, 9999)).toBeNull();
+
+    // Cached product detail: selectedVariantId restored to 20 -> picks navy variant (not first in-stock red)
+    expect(resolveStorefrontDetailVariant(variants, 20, 2002)?.variantId).toBe(20);
+    expect(resolveStorefrontDetailVariant(variants, 20, 2002)?.imageUrl).toBe(
+      "https://cdn.example.com/mug-navy.png",
+    );
+
+    // Async product detail arrival before selectedVariantId sync effect fires: selectedStoreUnitId (2002) still picks navy variant immediately
+    expect(resolveStorefrontDetailVariant(variants, null, 2002)?.variantId).toBe(20);
+
+    // Normal product open (no cart edit): falls back to first in-stock variant (10)
+    expect(resolveStorefrontDetailVariant(variants, null, null)?.variantId).toBe(10);
   });
 });
 
