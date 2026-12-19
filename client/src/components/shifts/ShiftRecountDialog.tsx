@@ -14,7 +14,8 @@ import {
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { newClientRequestId } from "@/lib/countQueue";
-import { D, fmtAr, formatIqd } from "@/lib/money";
+import { fmtAr, formatIqd } from "@/lib/money";
+import { evaluateShiftRecountState } from "./shiftRecountState";
 import { notify } from "@/lib/notify";
 import { trpc } from "@/lib/trpc";
 import {
@@ -50,7 +51,7 @@ export function ShiftRecountDialog({
 
   useEffect(() => {
     setClientRequestId(newClientRequestId());
-  }, [countedCash, varianceCode, recountReason]);
+  }, [countedCash, breakdown, varianceCode, recountReason]);
 
   useEffect(() => {
     if (target) {
@@ -76,28 +77,25 @@ export function ShiftRecountDialog({
 
   if (!target) return null;
 
-  const expected = D(target.expectedCash ?? "0");
-  const oldCounted = D(target.countedCash ?? "0");
-  const nextCounted = countedCash.trim() !== "" ? D(countedCash) : null;
-  const nextVariance =
-    nextCounted != null ? nextCounted.minus(expected) : null;
-  const delta = nextCounted != null ? nextCounted.minus(oldCounted) : null;
-  const hasVariance =
-    nextVariance != null && nextVariance.abs().gt("0.005");
-  const needsBreakdown =
-    hasVariance &&
-    nextCounted != null &&
-    nextCounted.gt(0) &&
-    Object.keys(breakdown).length === 0;
-
-  const canSubmit =
-    nextCounted != null &&
-    nextCounted.gte(0) &&
-    delta != null &&
-    !delta.isZero() &&
-    recountReason.trim().length >= 5 &&
-    !needsBreakdown &&
-    !recountM.isPending;
+  const {
+    expected,
+    oldCounted,
+    nextCounted,
+    nextVariance,
+    delta,
+    hasVariance,
+    needsBreakdown,
+    serializedBreakdown,
+    canSubmit,
+  } = evaluateShiftRecountState({
+    expectedCash: target.expectedCash,
+    oldCountedCash: target.countedCash,
+    countedCashInput: countedCash,
+    breakdown,
+    useCounter,
+    recountReason,
+    isPending: recountM.isPending,
+  });
 
   return (
     <Dialog
@@ -157,7 +155,7 @@ export function ShiftRecountDialog({
                 {useCounter ? "إدخال مباشر" : "فتح عدّاد الفئات النقدية"}
               </button>
             </div>
-            {useCounter || hasVariance ? (
+            {useCounter ? (
               <CashCounter
                 value={breakdown}
                 onChange={(counts, total) => {
@@ -174,9 +172,23 @@ export function ShiftRecountDialog({
                 placeholder="0"
               />
             )}
-            {needsBreakdown && (
+            {needsBreakdown && !useCounter && (
+              <div className="flex items-center justify-between gap-2 rounded-md border border-[color:color-mix(in_oklch,var(--sem-warn)_35%,transparent)] bg-[color:color-mix(in_oklch,var(--sem-warn)_10%,transparent)] px-2.5 py-1.5 text-[11px]">
+                <span className="text-foreground">
+                  عند وجود فرق نقدي غير صفري يلزم توثيق عدّ الفئات النقدية كدليل مادي قبل الاعتماد.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setUseCounter(true)}
+                  className="shrink-0 font-bold text-primary underline"
+                >
+                  عدّ الفئات النقدية الآن
+                </button>
+              </div>
+            )}
+            {needsBreakdown && useCounter && (
               <p className="text-[11px] text-destructive">
-                عند وجود فرق نقدي غير صفري يجب إدخال عدّ الفئات النقدية أعلاه كدليل مادي.
+                أدخل عدد الأوراق النقدية أعلاه بحيث يطابق مجموع الفئات المبلغ المعدود الفعلي.
               </p>
             )}
           </div>
@@ -227,12 +239,6 @@ export function ShiftRecountDialog({
             disabled={!canSubmit}
             onClick={() => {
               if (!nextCounted) return;
-              const serializedBreakdown =
-                Object.keys(breakdown).length > 0
-                  ? Object.fromEntries(
-                      Object.entries(breakdown).map(([k, v]) => [String(k), v]),
-                    )
-                  : undefined;
               recountM.mutate({
                 shiftId: target.id,
                 countedCash: nextCounted.toFixed(2),

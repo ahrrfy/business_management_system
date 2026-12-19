@@ -41,6 +41,7 @@ import {
   canUserCrossBranches,
   resolveScopedBranchFilter,
 } from "../../../client/src/components/form/ScopedBranchSelect";
+import { evaluateShiftRecountState } from "../../../client/src/components/shifts/shiftRecountState";
 import { money, toDbMoney } from "../money";
 
 const readRepoFile = (relPath: string) =>
@@ -193,6 +194,86 @@ describe("PR8 — الورديات الممتدة لعدة أيام، المطا
       expect(recountDialogSrc).toContain("إعادة عدّ وتصحيح وردية مغلقة بالخطأ");
       expect(recountDialogSrc).toContain("<MoneyInput");
       expect(recountDialogSrc).toContain("sm:max-w-lg");
+      expect(recountDialogSrc).not.toMatch(/useCounter\s*\|\|\s*hasVariance/);
+      expect(recountDialogSrc).toContain("{useCounter ? (");
+      expect(recountDialogSrc).toContain("عدّ الفئات النقدية الآن");
+    });
+
+    it("يفصل وضع الإدخال في ShiftRecountDialog عن hasVariance فلا يفقد MoneyInput أو CashCounter التركيز أثناء الكتابة أو العدّ", () => {
+      // ١) فتح وردية مغلقة بفرق سابق (-10,000) لتصحيحها مباشرة إلى الصفر: يبقى الإدخال المباشر فعّالاً
+      const openedWithOldVariance = evaluateShiftRecountState({
+        expectedCash: "100000.00",
+        oldCountedCash: "90000.00",
+        countedCashInput: "90000.00",
+        breakdown: {},
+        useCounter: false,
+        recountReason: "تصحيح خطأ إدخال رقم من الكاشير",
+        isPending: false,
+      });
+      expect(openedWithOldVariance.hasVariance).toBe(true);
+      expect(openedWithOldVariance.activeInputMode).toBe("direct");
+
+      // ٢) كتابة أول رقم ("1") أثناء الإدخال المباشر في وردية بلا فرق سابق: ينقلب hasVariance إلى true لكن يبقى activeInputMode = "direct" ويُحجب الإرسال حتى عدّ الفئات
+      const midKeystroke = evaluateShiftRecountState({
+        expectedCash: "100000.00",
+        oldCountedCash: "100000.00",
+        countedCashInput: "1",
+        breakdown: {},
+        useCounter: false,
+        recountReason: "تصحيح خطأ إدخال رقم من الكاشير",
+        isPending: false,
+      });
+      expect(midKeystroke.hasVariance).toBe(true);
+      expect(midKeystroke.activeInputMode).toBe("direct");
+      expect(midKeystroke.needsBreakdown).toBe(true);
+      expect(midKeystroke.canSubmit).toBe(false);
+
+      // ٣) إكمال العدّ في CashCounter حتى يصبح الفرق صفراً (100,000): يبقى عدّاد الفئات مفتوحاً ولا ينقلب فجأة إلى MoneyInput
+      const counterReachedZeroVariance = evaluateShiftRecountState({
+        expectedCash: "100000.00",
+        oldCountedCash: "90000.00",
+        countedCashInput: "100000.00",
+        breakdown: { 25000: 4 },
+        useCounter: true,
+        recountReason: "مطابقة الفئات الفعلية في الصندوق",
+        isPending: false,
+      });
+      expect(counterReachedZeroVariance.hasVariance).toBe(false);
+      expect(counterReachedZeroVariance.activeInputMode).toBe("counter");
+      expect(counterReachedZeroVariance.canSubmit).toBe(true);
+      expect(counterReachedZeroVariance.serializedBreakdown).toEqual({
+        "25000": 4,
+      });
+
+      // ٤) إذا عاد المستخدم للإدخال المباشر وعدّل المبلغ إلى فرق جديد (105,000) دون تحديث الفئات القديمة (100,000)، يُلزم بتحديث الفئات ولا يمرر تفصيلاً قديماً غير مطابق
+      const staleBreakdownWithVariance = evaluateShiftRecountState({
+        expectedCash: "100000.00",
+        oldCountedCash: "90000.00",
+        countedCashInput: "105000.00",
+        breakdown: { 25000: 4 },
+        useCounter: false,
+        recountReason: "إعادة عدّ الفئات بحضور المدير",
+        isPending: false,
+      });
+      expect(staleBreakdownWithVariance.hasMatchingBreakdown).toBe(false);
+      expect(staleBreakdownWithVariance.needsBreakdown).toBe(true);
+      expect(staleBreakdownWithVariance.canSubmit).toBe(false);
+      expect(staleBreakdownWithVariance.serializedBreakdown).toBeUndefined();
+
+      // ٥) إذا عدّل بالإدخال المباشر إلى المتوقع تماماً (بلا فرق) مع وجود فئات قديمة مختلفة، يُهمل التفصيل القديم تلقائياً ويُسمح بالاعتماد
+      const directExactAfterCounter = evaluateShiftRecountState({
+        expectedCash: "105000.00",
+        oldCountedCash: "100000.00",
+        countedCashInput: "105000.00",
+        breakdown: { 25000: 4 },
+        useCounter: false,
+        recountReason: "تصحيح الإدخال المباشر المطابق للمتوقع",
+        isPending: false,
+      });
+      expect(directExactAfterCounter.hasVariance).toBe(false);
+      expect(directExactAfterCounter.needsBreakdown).toBe(false);
+      expect(directExactAfterCounter.canSubmit).toBe(true);
+      expect(directExactAfterCounter.serializedBreakdown).toBeUndefined();
     });
 
     it("يسمح لـ allowClosedShiftCorrection فقط بتسوية درج وردية مغلقة ذرياً مع استمرار رفض الصرف العادي أو غير الممول", async () => {
