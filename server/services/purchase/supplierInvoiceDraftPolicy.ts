@@ -3,9 +3,22 @@ import {
   isWithinPriceDecimals,
   priceDecimalsMessage,
 } from "@shared/moneyPrecision";
+import {
+  findConflictingSupplierExternalInvoice,
+  isBlockingSupplierInvoiceRecord,
+  NON_BLOCKING_SUPPLIER_INVOICE_STATUSES,
+  normalizeSupplierExternalInvoiceNumber,
+} from "@shared/supplierExternalInvoiceNumber";
 import Decimal from "decimal.js";
 import { money, round2, toDbMoney } from "../money";
 import { sha256, stableCanonical } from "./grniAccounting";
+
+export {
+  findConflictingSupplierExternalInvoice,
+  isBlockingSupplierInvoiceRecord,
+  NON_BLOCKING_SUPPLIER_INVOICE_STATUSES,
+  normalizeSupplierExternalInvoiceNumber,
+};
 
 export type SupplierInvoiceDraftEvidenceType =
   | "DOCUMENT_IMAGE"
@@ -174,12 +187,62 @@ function required(
   return text;
 }
 
-export function normalizeSupplierExternalInvoiceNumber(value: string): string {
-  return value
-    .normalize("NFKC")
-    .trim()
-    .replace(/\s+/g, " ")
-    .toLocaleLowerCase("en-US");
+export function extractSupplierInvoiceDocumentHeaderAmounts(invoice: {
+  currency: "IQD" | "USD";
+  taxAmount?: string | number | null;
+  discountAmount?: string | number | null;
+  agreedRate?: string | number | null;
+  payloadCanonical?: string | null;
+}): {
+  documentTaxAmount: string;
+  documentDiscountAmount: string;
+} {
+  if (invoice.currency !== "USD") {
+    return {
+      documentTaxAmount: toDbMoney(money(invoice.taxAmount ?? "0")),
+      documentDiscountAmount: toDbMoney(money(invoice.discountAmount ?? "0")),
+    };
+  }
+  if (invoice.payloadCanonical) {
+    try {
+      const parsed = JSON.parse(invoice.payloadCanonical) as {
+        documentTaxAmount?: unknown;
+        documentDiscountAmount?: unknown;
+      };
+      const hasDocTax =
+        typeof parsed.documentTaxAmount === "string" &&
+        parsed.documentTaxAmount.trim() !== "";
+      const hasDocDiscount =
+        typeof parsed.documentDiscountAmount === "string" &&
+        parsed.documentDiscountAmount.trim() !== "";
+      if (hasDocTax || hasDocDiscount) {
+        return {
+          documentTaxAmount: toDbMoney(
+            money(hasDocTax ? (parsed.documentTaxAmount as string) : "0"),
+          ),
+          documentDiscountAmount: toDbMoney(
+            money(
+              hasDocDiscount ? (parsed.documentDiscountAmount as string) : "0",
+            ),
+          ),
+        };
+      }
+    } catch {
+      /* fallback to agreedRate conversion */
+    }
+  }
+  const rate = money(invoice.agreedRate ?? "0");
+  if (!rate.isPositive()) {
+    return { documentTaxAmount: "0.00", documentDiscountAmount: "0.00" };
+  }
+  return {
+    documentTaxAmount: toDbMoney(
+      round2(money(invoice.taxAmount ?? "0").dividedBy(rate)),
+    ),
+    documentDiscountAmount: toDbMoney(
+      round2(money(invoice.discountAmount ?? "0").dividedBy(rate)),
+    ),
+  };
 }
 
 function validDate(value: string | null | undefined): value is string {

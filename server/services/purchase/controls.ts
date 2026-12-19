@@ -1624,3 +1624,303 @@ export async function listPurchaseOrderEvents(
       ),
   );
 }
+
+/**
+ * سحب أو إلغاء ذاتي من المنشئ أو مدير الفرع لأمر شراء غير مستلم (DRAFT أو SENT قبل أي إذن استلام GRN أو دفعة).
+ * يفك الطريق المسدود حين يرسل الموظف الأمر للاعتماد ثم يكتشف خطأ أو حاجة لإلغائه قبل وصول أي بضاعة.
+ */
+export async function withdrawPurchaseOrder(
+  input: {
+    purchaseOrderId: number;
+    expectedVersion: number;
+    requestKey: string;
+    reason: string;
+    action: "RETURN_TO_DRAFT" | "CANCEL";
+  },
+  actor: Actor,
+) {
+  const reason = validateReason(
+    input.reason,
+    input.action === "RETURN_TO_DRAFT" ? "سبب سحب الامر للمسودة" : "سبب سحب والغاء الامر",
+  );
+  const requestKey = validateKey(input.requestKey, "مفتاح سحب الامر");
+  const payloadHash = idempotencyHash({
+    purchaseOrderId: input.purchaseOrderId,
+    expectedVersion: input.expectedVersion,
+    action: input.action,
+    reason,
+  });
+
+  return withTx(async (tx) => {
+    if (input.action === "CANCEL") {
+      const [previewPo] = await tx
+        .select({ branchId: purchaseOrders.branchId })
+        .from(purchaseOrders)
+        .where(eq(purchaseOrders.id, input.purchaseOrderId))
+        .limit(1);
+      if (previewPo) {
+        await tx
+          .select({ id: branches.id })
+          .from(branches)
+          .where(eq(branches.id, Number(previewPo.branchId)))
+          .for("update")
+          .limit(1);
+      }
+    }
+
+    const [po] = await tx
+      .select()
+      .from(purchaseOrders)
+      .where(eq(purchaseOrders.id, input.purchaseOrderId))
+      .for("update")
+      .limit(1);
+    if (!po) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذر سحب امر الشراء",
+          why: `امر الشراء رقم ${input.purchaseOrderId} غير موجود او ازيل`,
+          doThis: "ارجع الى قائمة اوامر الشراء واختر الامر المطلوب",
+        }),
+      });
+    }
+    assertPurchaseBranch(po, actor);
+
+    const replay = await checkIdempotency(
+      tx,
+      "purchase.order.withdraw",
+      requestKey,
+      payloadHash,
+      { requireStoredHash: true },
+    );
+    if (replay != null) {
+      return {
+        purchaseOrderId: Number(po.id),
+        orderStatus: po.status,
+        idempotent: true as const,
+      };
+    }
+
+    const isMaker =
+      (po.createdBy != null && Number(po.createdBy) === actor.userId) ||
+      (po.submittedBy != null && Number(po.submittedBy) === actor.userId);
+    const isManagerOrElevated =
+      actor.isOwner === true ||
+      actor.role === "admin" ||
+      actor.role === "manager";
+    if (!isMaker && !isManagerOrElevated) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "تعذر سحب امر الشراء",
+          why: "سحب او الغاء الامر قبل الاستلام متاح لمنشئ الامر او مدير الفرع فقط",
+          doThis: "اطلب من منشئ الامر او مدير الفرع سحب الامر او الغاءه",
+        }),
+      });
+    }
+
+    if (Number(po.version) !== input.expectedVersion) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعذر سحب امر الشراء",
+          why: "تغيرت نسخة امر الشراء اثناء فتح الشاشة",
+          doThis: "حدث صفحة امر الشراء لقراءة احدث نسخة ثم اعد المحاولة",
+        }),
+      });
+    }
+
+    if (input.action === "RETURN_TO_DRAFT" && po.status !== "SENT") {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذر اعادة الامر الى المسودة",
+          why: `الحالة الحالية (${po.status}) ليست مرسلة بانتظار الاعتماد`,
+          doThis: "حدث الصفحة لمراجعة حالة امر الشراء الحالية",
+        }),
+      });
+    }
+
+    if (input.action === "CANCEL" && !["DRAFT", "SENT"].includes(po.status)) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذر السحب والالغاء المباشر لامر الشراء",
+          why: `الامر في حالة (${po.status})؛ السحب المباشر مخصص للمسودات والاوامر المرسلة قبل الاعتماد والاستلام`,
+          doThis: "استخدم طلب الغاء الامر المحكوم او الاغلاق الجزئي حسب حالة الاستلام",
+        }),
+      });
+    }
+
+    if (money(po.paidAmount).gt(0) || money(po.paidUsd ?? "0").gt(0)) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذر سحب او الغاء امر الشراء مباشرة",
+          why: "امر الشراء عليه دفعة مالية مسجلة للمورد",
+          doThis: "استخدم مسار تسوية او الغاء الدفعة وطلب الالغاء المحكوم",
+        }),
+      });
+    }
+
+    const items = await assertCancellationSafeTx(tx, Number(po.id));
+    const [existingGrn] = await tx
+      .select({ id: goodsReceipts.id })
+      .from(goodsReceipts)
+      .where(
+        and(
+          eq(goodsReceipts.purchaseOrderId, Number(po.id)),
+          inArray(goodsReceipts.status, ["POSTED", "PARTIALLY_REVERSED"]),
+        ),
+      )
+      .limit(1);
+    if (existingGrn) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذر سحب او الغاء امر الشراء",
+          why: "صدر لامر الشراء اذن استلام مخزني فعلي",
+          doThis: "استخدم شاشة عكس استلام البضاعة او الاغلاق الجزئي حسب الحاجة",
+        }),
+      });
+    }
+
+    if (
+      input.action === "CANCEL" &&
+      po.shippingFundingSource === "DRAWER" &&
+      po.createdBy != null &&
+      money(po.shippingCost ?? "0").plus(money(po.customsCost ?? "0")).gt(0)
+    ) {
+      const recordedShippingReceiptId = await recordedPurchaseShippingPaymentTx(tx, {
+        purchaseOrderId: Number(po.id),
+        branchId: Number(po.branchId),
+        creatorId: Number(po.createdBy),
+        amount: money(po.shippingCost ?? "0")
+          .plus(money(po.customsCost ?? "0"))
+          .toFixed(2),
+        shiftId: po.shippingFundingShiftId,
+      });
+      if (recordedShippingReceiptId != null) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "تعذر الالغاء الذاتي لامر الشراء",
+            why: "تم تسجيل صرف نقدي لاجور الشحن من الدرج على هذا الامر",
+            doThis: "استخدم مسار طلب الغاء الامر المحكوم لمعالجة سند الشحن نظاميا",
+          }),
+        });
+      }
+    }
+
+    const now = new Date();
+    const pendingRequests = await tx
+      .select({
+        id: purchaseOrderControlRequests.id,
+        kind: purchaseOrderControlRequests.kind,
+        revisionId: purchaseOrderControlRequests.revisionId,
+      })
+      .from(purchaseOrderControlRequests)
+      .where(
+        and(
+          eq(purchaseOrderControlRequests.purchaseOrderId, Number(po.id)),
+          eq(purchaseOrderControlRequests.status, "PENDING"),
+        ),
+      )
+      .for("update");
+
+    for (const pending of pendingRequests) {
+      await tx
+        .update(purchaseOrderControlRequests)
+        .set({
+          status: "REJECTED",
+          pendingGuard: null,
+          reviewedBy: actor.userId,
+          reviewedAt: now,
+          reviewReason: reason,
+        })
+        .where(eq(purchaseOrderControlRequests.id, Number(pending.id)));
+    }
+
+    if (input.action === "RETURN_TO_DRAFT") {
+      await tx
+        .update(purchaseOrders)
+        .set({ status: "DRAFT", submittedBy: null, submittedAt: null })
+        .where(eq(purchaseOrders.id, po.id));
+      const [afterDraft] = await tx
+        .select({ version: purchaseOrders.version })
+        .from(purchaseOrders)
+        .where(eq(purchaseOrders.id, po.id))
+        .limit(1);
+      await appendPurchaseOrderEventTx(tx, {
+        eventKey: `PO-WITHDRAWN-TO-DRAFT:${requestKey}`,
+        purchaseOrderId: Number(po.id),
+        revisionId: po.currentRevisionId == null ? null : Number(po.currentRevisionId),
+        requestId: pendingRequests[0] ? Number(pendingRequests[0].id) : null,
+        branchId: Number(po.branchId),
+        eventType: "APPROVE_REVISION_REJECTED",
+        reason,
+        actorUserId: actor.userId,
+        payload: {
+          withdrawnByMakerOrManager: true,
+          status: "DRAFT",
+          version: Number(afterDraft?.version ?? Number(po.version) + 1),
+        },
+      });
+      await recordIdempotencyKey(
+        tx,
+        "purchase.order.withdraw",
+        requestKey,
+        Number(po.id),
+        payloadHash,
+      );
+      return {
+        purchaseOrderId: Number(po.id),
+        orderStatus: "DRAFT" as const,
+        idempotent: false as const,
+      };
+    }
+
+    const releasedAllocations =
+      po.currentRevisionId == null
+        ? []
+        : await releasePurchaseOrderRevisionAllocationsTx(
+            tx,
+            Number(po.currentRevisionId),
+          );
+    await tx
+      .update(purchaseOrders)
+      .set({ status: "CANCELLED" })
+      .where(eq(purchaseOrders.id, po.id));
+    await restoreVariantsToActiveOpeningStocktakes(
+      tx,
+      Number(po.branchId),
+      items.map((item) => Number(item.variantId)),
+    );
+    await appendPurchaseOrderEventTx(tx, {
+      eventKey: `PO-WITHDRAWN-CANCELLED:${requestKey}`,
+      purchaseOrderId: Number(po.id),
+      revisionId: po.currentRevisionId == null ? null : Number(po.currentRevisionId),
+      requestId: pendingRequests[0] ? Number(pendingRequests[0].id) : null,
+      branchId: Number(po.branchId),
+      eventType: "CANCEL_ORDER_APPROVED",
+      reason,
+      actorUserId: actor.userId,
+      payload: {
+        withdrawnByMakerOrManager: true,
+        releasedRequisitionAllocations: releasedAllocations,
+      },
+    });
+    await recordIdempotencyKey(
+      tx,
+      "purchase.order.withdraw",
+      requestKey,
+      Number(po.id),
+      payloadHash,
+    );
+    return {
+      purchaseOrderId: Number(po.id),
+      orderStatus: "CANCELLED" as const,
+      idempotent: false as const,
+    };
+  });
+}

@@ -19,6 +19,7 @@ import { D, round2 } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { trpc } from "@/lib/trpc";
 import { calcLineTotal, calcMargin, calcUnitCost, fmtNum } from "./totals";
+import { formatPurchasePerPieceCostBadge } from "./purchasePrice";
 import { formatQuantity } from "@shared/quantityFormat";
 import { ProductSearchBar } from "./ProductSearchBar";
 import { ContractPriceHint, PurchaseInsightHints, SaleLastPriceHints } from "./LinePriceHints";
@@ -536,23 +537,43 @@ export function ProductTable({
                       <span className="badge-status-active inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-extrabold">
                         <Gift aria-hidden className="size-3" /> مجاناً
                       </span>
-                    ) : readOnlyPricing ? (
-                      <span dir="ltr" className="text-sm font-bold tabular-nums">{fmtNum(item.price)}</span>
                     ) : (
-                      <InlineNumberInput
-                        // PUR-UNIT-01 (٤/٩/٢٦): الحقلُ يعرض ويحرّر **سعر وحدة الصفّ** (`price`)
-                        // — درزن يُعرَض بسعر الدرزن لا بسعر القطعة. كان `costBase || price`
-                        // يعرض ١٥٠ لدرزنٍ سعرُه ١٨٠٠ ويكتب الإدخال في `costBase` (تكلفة
-                        // الأساس المرجعيّة) فيلوّث معناها. الآن `costBase` مرجعٌ ثابت لا يُمَسّ
-                        // من الشاشة (خدمات الاعتماد الخادميّة تعتمده)، وسعر السطر وحده يُعدَّل.
-                        value={item.price}
-                        width="w-20"
-                        decimals={linePriceDecimals}
-                        ariaLabel={`سعر ${item.name}`}
-                        onChange={(v) => {
-                          dispatch({ type: "UPDATE_ITEM", idx, field: "price", value: v });
-                        }}
-                      />
+                      <div className="flex flex-col items-center gap-1">
+                        {readOnlyPricing ? (
+                          <span dir="ltr" className="text-sm font-bold tabular-nums">{fmtNum(item.price)}</span>
+                        ) : (
+                          <InlineNumberInput
+                            // PUR-UNIT-01 (٤/٩/٢٦): الحقلُ يعرض ويحرّر **سعر وحدة الصفّ** (`price`)
+                            // — درزن يُعرَض بسعر الدرزن لا بسعر القطعة. كان `costBase || price`
+                            // يعرض ١٥٠ لدرزنٍ سعرُه ١٨٠٠ ويكتب الإدخال في `costBase` (تكلفة
+                            // الأساس المرجعيّة) فيلوّث معناها. الآن `costBase` مرجعٌ ثابت لا يُمَسّ
+                            // من الشاشة (خدمات الاعتماد الخادميّة تعتمده)، وسعر السطر وحده يُعدَّل.
+                            value={item.price}
+                            width="w-20"
+                            decimals={linePriceDecimals}
+                            ariaLabel={`سعر ${item.name}`}
+                            onChange={(v) => {
+                              dispatch({ type: "UPDATE_ITEM", idx, field: "price", value: v });
+                            }}
+                          />
+                        )}
+                        {isPurchase && (() => {
+                          const perPieceBadge = formatPurchasePerPieceCostBadge({
+                            unitPrice: item.price,
+                            conversionFactor: item.conversionFactor,
+                            currency: purchaseCurrency,
+                            agreedRate: purchaseRate,
+                          });
+                          return perPieceBadge ? (
+                            <span
+                              data-testid={`purchase-per-piece-cost-${idx}`}
+                              className="whitespace-nowrap rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-bold text-primary tabular-nums"
+                            >
+                              {perPieceBadge}
+                            </span>
+                          ) : null;
+                        })()}
+                      </div>
                     )}
                   </td>
                   <td className={td}>

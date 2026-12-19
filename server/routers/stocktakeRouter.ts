@@ -3,8 +3,7 @@
 // الحُرّاس (مصفوفة README §٨):
 //   - create/list/get/monitor/requestRecount/regeneratePin/cycleSuggestions/stats/countSheets: warehouseProcedure
 //     (دور warehouse غير المرتفع يُجبَر على فرعه؛ حدود الإنشاء تُتجاهل منه فتُستعمل الافتراضيات).
-//   - review/resolveConflict/decide/firstSign/approve/forceReview/ira/report/log: managerProcedure (تكاليف وقيم وقرارات).
-//   - cancel: adminProcedure.
+//   - review/resolveConflict/decide/firstSign/approve/forceReview/ira/report/log/cancel/addItemToScope: inventoryManagerProcedure (مدير الفرع داخل فرعه أو الأدمن/المالك).
 // كل كتابة يتبعها logAudit (best-effort) بنمط stocktake.<فعل> على entityType "stocktake".
 import { TRPCError } from "@trpc/server";
 import { eq } from "drizzle-orm";
@@ -14,6 +13,7 @@ import { getDb } from "../db";
 import { logAudit } from "../services/auditService";
 import { barcodeString } from "../lib/schemas";
 import {
+  addItemToStocktakeScope,
   approveStocktake,
   approveStocktakeItems,
   addStocktakeWorker,
@@ -52,7 +52,6 @@ import {
 } from "../services/stocktakeService";
 import { getStocktakeSessionLog } from "../services/stocktake/report";
 import {
-  adminProcedure,
   canSeeCostForUser,
   inventoryAdminProcedure,
   inventoryManagerProcedure,
@@ -515,6 +514,42 @@ export const stocktakeRouter = router({
           resolvedRows: res.resolvedRows,
           addedVariantId: res.addedVariantId,
           alreadyInScope: res.alreadyInScope,
+          reopenedToCounting: res.reopenedToCounting ?? false,
+          note: input.note ?? null,
+        },
+      });
+      return res;
+    }),
+
+  /** الحاق صنف مكتشف بنطاق الجلسة اثناء العد او المراجعة قبل الاعتماد النهائي. */
+  addItemToScope: inventoryManagerProcedure
+    .input(
+      z.object({
+        sessionId: idNum,
+        variantId: idNum,
+        note: z.string().trim().max(255).optional(),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      await assertManagerStocktakeBranch(ctx, input.sessionId);
+      const res = await addItemToStocktakeScope(
+        input,
+        {
+          userId: ctx.user.id,
+          role: ctx.user.role,
+          isOwner: ctx.user.isOwner === true,
+        },
+        { restrictBranchId: restrictedBranchOf(ctx) },
+      );
+      await logAudit(ctx, {
+        action: "stocktake.addItemToScope",
+        entityType: "stocktake",
+        entityId: input.sessionId,
+        newValue: {
+          variantId: input.variantId,
+          addedVariantId: res.addedVariantId,
+          alreadyInScope: res.alreadyInScope,
+          reopenedToCounting: res.reopenedToCounting,
           note: input.note ?? null,
         },
       });
@@ -531,6 +566,7 @@ export const stocktakeRouter = router({
       return computeStocktakeReview(input.sessionId, {
         autoAdjust: input.autoAdjust,
         viewerId: ctx.user.id,
+        viewerIsOwner: ctx.user.isOwner === true,
       });
     }),
 
@@ -735,6 +771,7 @@ export const stocktakeRouter = router({
           isOwner: ctx.user.isOwner === true,
         },
         input.autoAdjust,
+        { restrictBranchId: restrictedBranchOf(ctx) },
       );
       // لا تدقيق مكرّراً لإعادة استدعاء idempotent — الاعتماد الفعلي سُجّل في مرّته الأولى.
       if (!res.alreadyApproved) {
@@ -769,7 +806,7 @@ export const stocktakeRouter = router({
       return res;
     }),
 
-  cancel: adminProcedure
+  cancel: inventoryManagerProcedure
     .input(
       z.object({
         sessionId: idNum,
@@ -777,7 +814,16 @@ export const stocktakeRouter = router({
       }),
     )
     .mutation(async ({ input, ctx }) => {
-      const res = await cancelStocktakeSession(input, { userId: ctx.user.id });
+      await assertManagerStocktakeBranch(ctx, input.sessionId);
+      const res = await cancelStocktakeSession(
+        input,
+        {
+          userId: ctx.user.id,
+          role: ctx.user.role,
+          isOwner: ctx.user.isOwner === true,
+        },
+        { restrictBranchId: restrictedBranchOf(ctx) },
+      );
       await logAudit(ctx, {
         action: "stocktake.cancel",
         entityType: "stocktake",

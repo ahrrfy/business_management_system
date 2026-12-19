@@ -49,7 +49,7 @@ import { canCrossBranches } from "../../lib/branchAuthority";
 import { extractInsertId } from "../../lib/insertId";
 import { isBundleVariant, isServiceVariant } from "../inventoryService";
 import { money, round2, toDbMoney } from "../money";
-import { type Actor, withTx } from "../tx";
+import { type Actor, type MaybeScopedActor, withTx } from "../tx";
 import {
   loadBranchQuantitySnapshot,
   lockAndCheckCostRevaluationSnapshot,
@@ -97,7 +97,7 @@ export interface ApproveCostRevaluationResult {
  */
 function assertRequestBranchAuthority(
   requestBranchId: number,
-  actor: Actor & { isOwner?: boolean | null },
+  actor: (Actor | MaybeScopedActor) & { isOwner?: boolean | null },
   verb: string,
 ): void {
   if (canCrossBranches(actor)) return;
@@ -487,10 +487,77 @@ export async function rejectCostRevaluation(
         }),
       });
     }
-    assertIndependentInventoryReviewer(r.createdBy != null ? Number(r.createdBy) : null, actor, "رفض");
+    if (r.createdBy == null || Number(r.createdBy) !== actor.userId) {
+      assertIndependentInventoryReviewer(r.createdBy != null ? Number(r.createdBy) : null, actor, "رفض");
+    }
     await tx
       .update(costRevaluationRequests)
       .set({ status: "REJECTED", approvedBy: actor.userId, approvedAt: new Date(), rejectionReason: reason?.trim() || null })
+      .where(eq(costRevaluationRequests.id, id));
+    return { requestId: id };
+  });
+}
+
+/** سحب ذاتي لطلب اعادة تقييم تكلفة معلق من منشئه قبل الاعتماد (بلا تغيير تكلفة او قيد). */
+export async function withdrawCostRevaluation(
+  id: number,
+  actor: (Actor | MaybeScopedActor) & { isOwner?: boolean | null },
+  reason?: string | null,
+): Promise<{ requestId: number }> {
+  return withTx(async (tx) => {
+    const r = (
+      await tx
+        .select({
+          id: costRevaluationRequests.id,
+          branchId: costRevaluationRequests.branchId,
+          status: costRevaluationRequests.status,
+          createdBy: costRevaluationRequests.createdBy,
+        })
+        .from(costRevaluationRequests)
+        .where(eq(costRevaluationRequests.id, id))
+        .for("update")
+        .limit(1)
+    )[0];
+    if (!r) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذر سحب طلب اعادة التقييم",
+          why: `طلب اعادة التقييم رقم ${id} غير موجود او ازيل`,
+          doThis: "حدث شاشة المخزون لمراجعة الطلبات الحالية",
+        }),
+      });
+    }
+    assertRequestBranchAuthority(Number(r.branchId), actor, "سحب");
+    if (r.status !== "PENDING_APPROVAL") {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذر سحب طلب اعادة التقييم",
+          why: `الطلب لم يعد معلقا — حالته الحالية ${r.status}`,
+          doThis: "حدث شاشة المخزون لعرض القرار النهائي على الطلب",
+        }),
+      });
+    }
+    if (r.createdBy == null || Number(r.createdBy) !== actor.userId) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "تعذر سحب طلب اعادة التقييم",
+          why: "سحب الطلب متاح لمنشئ الطلب نفسه فقط قبل الاعتماد",
+          doThis: "استعمل اجراء الرفض بصلاحية مدير الفرع ان كنت مراجعا مستقلا",
+        }),
+      });
+    }
+    const note = (reason?.trim() || "سحب الطلب من المنشئ قبل الاعتماد").slice(0, 500);
+    await tx
+      .update(costRevaluationRequests)
+      .set({
+        status: "REJECTED",
+        approvedBy: actor.userId,
+        approvedAt: new Date(),
+        rejectionReason: note,
+      })
       .where(eq(costRevaluationRequests.id, id));
     return { requestId: id };
   });

@@ -7,6 +7,8 @@ import { poItemColumns, type PoItemRow } from "./purchaseDetailColumns";
 import { useEffect, useMemo, useState } from "react";
 import { purchaseShippingAdjustmentLabel } from "./purchaseGovernanceUiPolicy";
 import { PurchaseShippingRefund } from "./PurchaseShippingRefund";
+import { PrintReceivedBarcodeLabelsButton } from "./PrintReceivedBarcodeLabelsButton";
+import { PurchaseOrderWithdrawButton } from "./PurchaseOrderWithdrawButton";
 import { PaymentMethodChip } from "@/components/common/MovementBadges";
 import {
   getPurchaseSettlement,
@@ -650,6 +652,30 @@ export function PurchaseDetailDrawer({
                       </Link>
                     </Button>
                   ) : null}
+                  {(d.status === "RECEIVED" || d.status === "SHORT_CLOSED") ? (
+                    <PrintReceivedBarcodeLabelsButton
+                      items={d.items}
+                      poNumber={d.poNumber ?? `#${d.id}`}
+                    />
+                  ) : null}
+                  <PurchaseOrderWithdrawButton
+                    purchaseOrderId={Number(d.id)}
+                    poNumber={d.poNumber ?? `#${d.id}`}
+                    status={d.status}
+                    expectedVersion={Number(d.version)}
+                    canWithdraw={
+                      canLifecycleOperation(me.data, "purchases.withdrawOrder", legacyEdit) &&
+                      (me.data?.isOwner === true ||
+                        me.data?.role === "admin" ||
+                        me.data?.role === "manager" ||
+                        (d.createdBy != null && Number(d.createdBy) === Number(me.data?.id)) ||
+                        (d.submittedBy != null && Number(d.submittedBy) === Number(me.data?.id)))
+                    }
+                    onDone={() => {
+                      void po.refetch();
+                      void utils.purchases.list.invalidate();
+                    }}
+                  />
                 </div>
 
                 {/* جدول البنود */}

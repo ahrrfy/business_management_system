@@ -240,11 +240,169 @@ export type ResolveUnknownScanResult = {
   action: "ADD_TO_SCOPE" | "DISMISS";
   addedVariantId: number | null;
   alreadyInScope: boolean;
+  reopenedToCounting?: boolean;
 };
 
+export type AddItemToStocktakeScopeResult = {
+  addedVariantId: number | null;
+  alreadyInScope: boolean;
+  reopenedToCounting: boolean;
+};
+
+async function appendVariantToStocktakeScopeTx(
+  tx: Tx,
+  session: { id: number; branchId: number; status: string; sessionType: string },
+  hit: {
+    variantId: number;
+    productName: string;
+    isService: boolean;
+    isBundle: boolean;
+    isConsignment: boolean;
+    costPrice: string;
+  },
+): Promise<AddItemToStocktakeScopeResult> {
+  if (session.status !== "COUNTING" && session.status !== "REVIEW") {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: appErrorMessage({
+        what: "تعذر اضافة الصنف لنطاق الجرد",
+        why: `حالة الجلسة الحالية (${session.status}) معتمدة او ملغاة ولا تقبل تعديل النطاق`,
+        doThis: "انشئ جلسة جرد دورية جديدة لجرد هذا الصنف",
+      }),
+    });
+  }
+  if (hit.isService || hit.isBundle) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: `لا يجرد هذا النوع: «${hit.productName}» (خدمي او بكج) — لا يضاف لنطاق الجرد.`,
+    });
+  }
+  if (session.sessionType === "OPENING" && hit.isConsignment) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "لا تضاف بضاعة الامانة الى الجرد الافتتاحي",
+        why: `الصنف «${hit.productName}» بضاعة امانة مملوكة للمودع ولا يثبت رصيدها بجرد افتتاحي`,
+        doThis: "استعمل سند ايداع امانة لتسجيل بضاعة المودع او تجاهل هذا الباركود في الجلسة الافتتاحية",
+      }),
+    });
+  }
+
+  const [existing] = await tx
+    .select({ id: stocktakeItems.id })
+    .from(stocktakeItems)
+    .where(
+      and(
+        eq(stocktakeItems.sessionId, session.id),
+        eq(stocktakeItems.variantId, hit.variantId),
+      ),
+    )
+    .limit(1);
+  if (existing) {
+    return {
+      addedVariantId: null,
+      alreadyInScope: true,
+      reopenedToCounting: false,
+    };
+  }
+
+  await assertNoActiveStocktakeOverlap(
+    tx,
+    Number(session.branchId),
+    [hit.variantId],
+    Number(session.id),
+  );
+  const [assignment] = await tx
+    .select({ id: stocktakeAssignments.id })
+    .from(stocktakeAssignments)
+    .where(eq(stocktakeAssignments.sessionId, session.id))
+    .limit(1);
+  if (!assignment) {
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "لا تكليف في الجلسة." });
+  }
+  const [stock] = await tx
+    .select({ quantity: branchStock.quantity, openedAt: branchStock.openedAt })
+    .from(branchStock)
+    .where(
+      and(
+        eq(branchStock.variantId, hit.variantId),
+        eq(branchStock.branchId, session.branchId),
+      ),
+    )
+    .for("update")
+    .limit(1);
+  if (session.sessionType === "OPENING") {
+    if (stock?.openedAt != null) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "لا يضاف صنف مفتتح مسبقا الى الجرد الافتتاحي",
+          why: `الصنف «${hit.productName}» سبق افتتاح رصيده في هذا الفرع`,
+          doThis: "اجرد الصنف ضمن جلسة جرد دوري بدلا من الجرد الافتتاحي",
+        }),
+      });
+    }
+    const purchasedSet = await loadOpeningPurchaseLinkedVariantIds(
+      tx,
+      Number(session.branchId),
+      [hit.variantId],
+    );
+    if (purchasedSet.has(hit.variantId)) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "لا يضاف صنف مرتبط بالمشتريات الى الجرد الافتتاحي",
+          why: `الصنف «${hit.productName}» مرتبط بقائمة مشتريات غير ملغاة في هذا الفرع`,
+          doThis: "ثبت كمية الصنف من فاتورة الشراء او اجرده ضمن جرد دوري",
+        }),
+      });
+    }
+  }
+  await tx
+    .insert(stocktakeItems)
+    .values({
+      sessionId: session.id,
+      assignmentId: Number(assignment.id),
+      variantId: hit.variantId,
+      branchId: session.branchId,
+      expectedQty: stock?.quantity ?? 0,
+      unitCost: toDbMoney(hit.costPrice),
+    })
+    .onDuplicateKeyUpdate({ set: { sessionId: sql`${stocktakeItems.sessionId}` } });
+
+  let reopenedToCounting = false;
+  if (session.status === "REVIEW") {
+    await tx
+      .update(stocktakeAssignments)
+      .set({ status: "ACTIVE", submittedAt: null })
+      .where(
+        and(
+          eq(stocktakeAssignments.sessionId, session.id),
+          eq(stocktakeAssignments.status, "SUBMITTED"),
+        ),
+      );
+    await tx
+      .update(stocktakeSessions)
+      .set({
+        status: "COUNTING",
+        submittedAt: null,
+        firstSignBy: null,
+        firstSignAt: null,
+      })
+      .where(eq(stocktakeSessions.id, session.id));
+    reopenedToCounting = true;
+  }
+
+  return {
+    addedVariantId: hit.variantId,
+    alreadyInScope: false,
+    reopenedToCounting,
+  };
+}
+
 /**
- * حسم باركودٍ مجهول: يعالج كل صفوفه المعلّقة في الجلسة دفعةً.
- * ADD_TO_SCOPE يلزمه COUNTING (لا تُوسَّع جلسةٌ في المراجعة) وباركودٌ يُحلّ إلى متغيّر مخزنيّ.
+ * حسم باركود مجهول: يعالج كل صفوفه المعلقة في الجلسة دفعة واحدة.
+ * ADD_TO_SCOPE متاح اثناء COUNTING او REVIEW قبل الاعتماد النهائي (وعند الاضافة في REVIEW يعيد فتح العد للصنف المضاف).
  */
 export async function resolveUnknownScan(
   input: {
@@ -262,6 +420,16 @@ export async function resolveUnknownScan(
 
   return withStocktakeScopeTx(input.sessionId, async (tx) => {
     const session = await loadSessionForManager(tx, input.sessionId, opts.restrictBranchId);
+    if (session.status === "APPROVED" || session.status === "CANCELLED") {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذر معالجة الباركود المجهول",
+          why: `جلسة الجرد بحالة (${session.status}) ومقفلة نهائيا`,
+          doThis: "افتح جلسة جرد جارية لمعالجة الباركودات المعلقة",
+        }),
+      });
+    }
 
     const pending = await tx
       .select({ id: stocktakeUnknownScans.id })
@@ -269,9 +437,6 @@ export async function resolveUnknownScan(
       .where(
         and(
           eq(stocktakeUnknownScans.sessionId, session.id),
-          // (٤/٩، مراجعة Codex P2) نطابق العمود المُطبَّع أيضاً: صفوف PENDING الملتقَطة قبل النشر قد
-          // تحمل أرقاماً عربية-هندية، والمساواةُ الخامّة على مُدخلٍ مُطبَّع تُعمي ADD_TO_SCOPE/DISMISS عنها
-          // فتبقى عالقةً في جلسةٍ جارية. الالتقاطُ الجديد مُطبَّعٌ أصلاً فالمساواة الخامّة تكفيه (المسار السريع).
           or(
             inArray(stocktakeUnknownScans.barcode, barcodeCandidates),
             normalizedMatchAny(stocktakeUnknownScans.barcode, barcodeCandidates)!,
@@ -283,7 +448,7 @@ export async function resolveUnknownScan(
     if (!pending.length) {
       throw new TRPCError({
         code: "NOT_FOUND",
-        message: "لا يوجد مسحٌ معلّقٌ بهذا الباركود — ربما عولج للتوّ. حدّث القائمة.",
+        message: "لا يوجد مسح معلق بهذا الباركود — ربما عولج للتو. حدث القائمة.",
       });
     }
     const pendingIds = pending.map((p) => Number(p.id));
@@ -291,14 +456,9 @@ export async function resolveUnknownScan(
     let addedVariantId: number | null = null;
     let alreadyInScope = false;
     let resolvedVariantId: number | null = null;
+    let reopenedToCounting = false;
 
     if (input.action === "ADD_TO_SCOPE") {
-      if (session.status !== "COUNTING") {
-        throw new TRPCError({
-          code: "PRECONDITION_FAILED",
-          message: "لا يُضاف صنفٌ للنطاق إلا والجلسة قيد العدّ — أعِد فتح العدّ أو تجاهل الباركود.",
-        });
-      }
       const resolved = await resolveBarcodesToVariants(tx, [barcode]);
       const hit = resolved.get(barcodeComparisonKey(barcode));
       if (!hit) {
@@ -307,99 +467,11 @@ export async function resolveUnknownScan(
           message: "الباركود لا يُحلّ إلى صنفٍ مسجّل — سجّله في الكتالوج أولاً، أو تجاهله.",
         });
       }
-      if (hit.isService || hit.isBundle) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: `لا يُجرَد هذا النوع: «${hit.productName}» (خدميّ أو بكج) — لا يُضاف لنطاق الجرد.`,
-        });
-      }
-      if (session.sessionType === "OPENING" && hit.isConsignment) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: appErrorMessage({
-            what: "لا تضاف بضاعة الامانة الى الجرد الافتتاحي",
-            why: `الصنف «${hit.productName}» بضاعة امانة مملوكة للمودع ولا يثبت رصيدها بجرد افتتاحي`,
-            doThis: "استعمل سند ايداع امانة لتسجيل بضاعة المودع او تجاهل هذا الباركود في الجلسة الافتتاحية",
-          }),
-        });
-      }
       resolvedVariantId = hit.variantId;
-
-      const [existing] = await tx
-        .select({ id: stocktakeItems.id })
-        .from(stocktakeItems)
-        .where(
-          and(
-            eq(stocktakeItems.sessionId, session.id),
-            eq(stocktakeItems.variantId, hit.variantId),
-          ),
-        )
-        .limit(1);
-      if (existing) {
-        alreadyInScope = true;
-      } else {
-        await assertNoActiveStocktakeOverlap(tx, Number(session.branchId), [hit.variantId], Number(session.id));
-        // assignmentId حقلٌ تقنيّ (القائمة مشتركة) — نأخذ أوّل تكليفٍ للجلسة كما في liveScope.
-        const [assignment] = await tx
-          .select({ id: stocktakeAssignments.id })
-          .from(stocktakeAssignments)
-          .where(eq(stocktakeAssignments.sessionId, session.id))
-          .limit(1);
-        if (!assignment) {
-          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "لا تكليفَ في الجلسة." });
-        }
-        const [stock] = await tx
-          .select({ quantity: branchStock.quantity, openedAt: branchStock.openedAt })
-          .from(branchStock)
-          .where(
-            and(
-              eq(branchStock.variantId, hit.variantId),
-              eq(branchStock.branchId, session.branchId),
-            ),
-          )
-          .for("update")
-          .limit(1);
-        if (session.sessionType === "OPENING") {
-          if (stock?.openedAt != null) {
-            throw new TRPCError({
-              code: "BAD_REQUEST",
-              message: appErrorMessage({
-                what: "لا يضاف صنف مفتتح مسبقا الى الجرد الافتتاحي",
-                why: `الصنف «${hit.productName}» سبق افتتاح رصيده في هذا الفرع`,
-                doThis: "اجرد الصنف ضمن جلسة جرد دوري بدلا من الجرد الافتتاحي",
-              }),
-            });
-          }
-          const purchasedSet = await loadOpeningPurchaseLinkedVariantIds(
-            tx,
-            Number(session.branchId),
-            [hit.variantId],
-          );
-          if (purchasedSet.has(hit.variantId)) {
-            throw new TRPCError({
-              code: "BAD_REQUEST",
-              message: appErrorMessage({
-                what: "لا يضاف صنف مرتبط بالمشتريات الى الجرد الافتتاحي",
-                why: `الصنف «${hit.productName}» مرتبط بقائمة مشتريات غير ملغاة في هذا الفرع`,
-                doThis: "ثبت كمية الصنف من فاتورة الشراء او اجرده ضمن جرد دوري",
-              }),
-            });
-          }
-        }
-        await tx
-          .insert(stocktakeItems)
-          .values({
-            sessionId: session.id,
-            assignmentId: Number(assignment.id),
-            variantId: hit.variantId,
-            branchId: session.branchId,
-            expectedQty: stock?.quantity ?? 0,
-            unitCost: toDbMoney(hit.costPrice),
-          })
-          // الدفاع الأخير ضد سباق مزامنة النطاق الحيّ — لا تُستبدل لقطةُ عنصرٍ قائم.
-          .onDuplicateKeyUpdate({ set: { sessionId: sql`${stocktakeItems.sessionId}` } });
-        addedVariantId = hit.variantId;
-      }
+      const appended = await appendVariantToStocktakeScopeTx(tx, session, hit);
+      addedVariantId = appended.addedVariantId;
+      alreadyInScope = appended.alreadyInScope;
+      reopenedToCounting = appended.reopenedToCounting;
     }
 
     const newStatus = input.action === "ADD_TO_SCOPE" ? "RESOLVED" : "DISMISSED";
@@ -419,6 +491,55 @@ export async function resolveUnknownScan(
       action: input.action,
       addedVariantId,
       alreadyInScope,
+      reopenedToCounting,
     };
+  });
+}
+
+/**
+ * الحاق صنف مكتشف يدويا بنطاق الجلسة اثناء العد او المراجعة قبل الاعتماد النهائي.
+ */
+export async function addItemToStocktakeScope(
+  input: { sessionId: number; variantId: number; note?: string },
+  _actor: StkActor,
+  opts: { restrictBranchId?: number | null } = {},
+): Promise<AddItemToStocktakeScopeResult> {
+  return withStocktakeScopeTx(input.sessionId, async (tx) => {
+    const session = await loadSessionForManager(
+      tx,
+      input.sessionId,
+      opts.restrictBranchId ?? null,
+    );
+    const [variantRow] = await tx
+      .select({
+        variantId: productVariants.id,
+        productName: products.name,
+        isService: products.isService,
+        isBundle: products.isBundle,
+        isConsignment: products.isConsignment,
+        costPrice: productVariants.costPrice,
+      })
+      .from(productVariants)
+      .innerJoin(products, eq(productVariants.productId, products.id))
+      .where(eq(productVariants.id, input.variantId))
+      .limit(1);
+    if (!variantRow) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذر اضافة الصنف لنطاق الجرد",
+          why: `الصنف رقم ${input.variantId} غير موجود في الكتالوج`,
+          doThis: "ابحث عن الصنف مجددا من منتقي الاصناف واختر صنفا مسجلا",
+        }),
+      });
+    }
+    return appendVariantToStocktakeScopeTx(tx, session, {
+      variantId: Number(variantRow.variantId),
+      productName: variantRow.productName,
+      isService: !!variantRow.isService,
+      isBundle: !!variantRow.isBundle,
+      isConsignment: !!variantRow.isConsignment,
+      costPrice: String(variantRow.costPrice ?? "0"),
+    });
   });
 }

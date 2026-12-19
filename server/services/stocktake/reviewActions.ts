@@ -99,11 +99,33 @@ export async function requestStocktakeRecount(
         )
         .limit(1)
     )[0];
-    if (!hasCount)
+    if (!hasCount) {
+      if (s.status === "REVIEW") {
+        await tx
+          .update(stocktakeAssignments)
+          .set({ status: "ACTIVE", submittedAt: null })
+          .where(
+            and(
+              eq(stocktakeAssignments.sessionId, args.sessionId),
+              eq(stocktakeAssignments.status, "SUBMITTED"),
+            ),
+          );
+        await tx
+          .update(stocktakeSessions)
+          .set({
+            status: "COUNTING",
+            submittedAt: null,
+            firstSignBy: null,
+            firstSignAt: null,
+          })
+          .where(eq(stocktakeSessions.id, args.sessionId));
+        return { ok: true as const };
+      }
       throw new TRPCError({
         code: "BAD_REQUEST",
-        message: "لا عدّ مسجّلاً لهذا الصنف بعد — لا حاجة لإعادة العدّ",
+        message: "لا عد مسجلا لهذا الصنف بعد — لا حاجة لاعادة العد",
       });
+    }
 
     const now = new Date();
     await recordReviewReopen(tx, item, actor, args.reason);

@@ -41,6 +41,10 @@ import { assertPurchaseBranch } from "./internal";
 import {
   buildSupplierInvoiceDraftDocument,
   buildSupplierInvoiceDraftRequestHash,
+  extractSupplierInvoiceDocumentHeaderAmounts,
+  findConflictingSupplierExternalInvoice,
+  isBlockingSupplierInvoiceRecord,
+  normalizeSupplierExternalInvoiceNumber,
   type SupplierInvoiceDraftDocumentInput,
   type SupplierInvoiceDraftEvidenceType,
   type SupplierInvoiceDraftIdentity,
@@ -266,6 +270,86 @@ async function nextInvoiceNumber(tx: Tx, branchId: number): Promise<string> {
   const counterKey = `supplier_invoice_${branchId}_${ymd}`;
   const seq = await nextCounterValue(tx, counterKey);
   return `${prefix}${String(seq).padStart(5, "0")}`;
+}
+
+export function archiveInactiveExternalNumberNorm(
+  externalNumberNorm: string | null | undefined,
+  invoiceId: number,
+  tag: "voided" | "reversed",
+): string {
+  const suffix = `#${tag}:${invoiceId}`;
+  const base = (externalNumberNorm?.trim() || `inv-${invoiceId}`).slice(
+    0,
+    Math.max(1, 160 - suffix.length),
+  );
+  return `${base}${suffix}`;
+}
+
+async function assertNoDuplicateActiveSupplierExternalInvoiceTx(
+  tx: Tx,
+  input: {
+    supplierId: number;
+    externalInvoiceNumber: string;
+    externalNumberNorm: string;
+    excludeSupplierInvoiceId?: number | null;
+    actionWhat: string;
+  },
+): Promise<void> {
+  const peerRows = await tx
+    .select({
+      id: supplierInvoices.id,
+      supplierId: supplierInvoices.supplierId,
+      invoiceNumber: supplierInvoices.invoiceNumber,
+      externalInvoiceNumber: supplierInvoices.externalInvoiceNumber,
+      externalNumberNorm: supplierInvoices.externalNumberNorm,
+      status: supplierInvoices.status,
+      draftState: supplierInvoices.draftState,
+    })
+    .from(supplierInvoices)
+    .where(eq(supplierInvoices.supplierId, input.supplierId))
+    .for("update");
+
+  const conflict = findConflictingSupplierExternalInvoice(peerRows, {
+    supplierId: input.supplierId,
+    externalInvoiceNumber: input.externalInvoiceNumber,
+    excludeSupplierInvoiceId: input.excludeSupplierInvoiceId,
+  });
+  if (conflict) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: appErrorMessage({
+        what: input.actionWhat,
+        why: `رقم فاتورة المورد الورقية (${input.externalInvoiceNumber}) مسجل مسبقا لنفس المورد تحت الفاتورة (${conflict.invoiceNumber})`,
+        doThis: "راجع الفاتورة القائمة او ادخل رقم فاتورة ورقية مختلفا ثم اعد الحفظ",
+      }),
+    });
+  }
+
+  // تحرير المفتاح الفريد الفيزيائي في القاعدة من أي مسودة ملغاة أو فاتورة معكوسة قديمة قبل الأرشفة التلقائية
+  for (const row of peerRows) {
+    if (
+      input.excludeSupplierInvoiceId != null &&
+      Number(row.id) === Number(input.excludeSupplierInvoiceId)
+    ) {
+      continue;
+    }
+    if (
+      !isBlockingSupplierInvoiceRecord(row) &&
+      row.externalNumberNorm === input.externalNumberNorm
+    ) {
+      const tag = row.draftState === "VOIDED" ? "voided" : "reversed";
+      await tx
+        .update(supplierInvoices)
+        .set({
+          externalNumberNorm: archiveInactiveExternalNumberNorm(
+            row.externalNumberNorm,
+            Number(row.id),
+            tag,
+          ),
+        })
+        .where(eq(supplierInvoices.id, Number(row.id)));
+    }
+  }
 }
 
 interface ApprovedRevisionExactAmount {
@@ -628,6 +712,12 @@ export async function createSupplierInvoiceInTx(
         });
       }
     }
+    await assertNoDuplicateActiveSupplierExternalInvoiceTx(tx, {
+      supplierId: input.supplierId,
+      externalInvoiceNumber,
+      externalNumberNorm,
+      actionWhat: "تعذر حفظ فاتورة المورد",
+    });
     const invoiceNumber = await nextInvoiceNumber(tx, input.branchId);
     const inserted = await tx.insert(supplierInvoices).values({
       invoiceNumber,
@@ -855,27 +945,13 @@ export async function updateSupplierInvoiceDraft(
       input.document,
     );
 
-    const [dupExternal] = await tx
-      .select({ id: supplierInvoices.id })
-      .from(supplierInvoices)
-      .where(
-        and(
-          eq(supplierInvoices.supplierId, Number(invoice.supplierId)),
-          eq(supplierInvoices.externalNumberNorm, built.externalNumberNorm),
-          ne(supplierInvoices.id, Number(invoice.id)),
-        ),
-      )
-      .limit(1);
-    if (dupExternal) {
-      throw new TRPCError({
-        code: "CONFLICT",
-        message: appErrorMessage({
-          what: "تعذر تعديل مسودة فاتورة المورد",
-          why: "رقم فاتورة المورد الخارجي مستعمل بالفعل لفاتورة اخرى لنفس المورد",
-          doThis: "ادخل رقم فاتورة خارجيا مميزا ثم اعد الحفظ",
-        }),
-      });
-    }
+    await assertNoDuplicateActiveSupplierExternalInvoiceTx(tx, {
+      supplierId: Number(invoice.supplierId),
+      externalInvoiceNumber: built.externalInvoiceNumber,
+      externalNumberNorm: built.externalNumberNorm,
+      excludeSupplierInvoiceId: Number(invoice.id),
+      actionWhat: "تعذر تعديل مسودة فاتورة المورد",
+    });
 
     const snapshots = await tx
       .select({
@@ -1176,12 +1252,21 @@ export async function voidSupplierInvoiceDraft(
 
     const resultVersion = input.expectedVersion + 1;
     const now = new Date();
+    const archivedExtNorm =
+      invoice.externalNumberNorm != null
+        ? archiveInactiveExternalNumberNorm(
+            invoice.externalNumberNorm,
+            Number(invoice.id),
+            "voided",
+          )
+        : invoice.externalNumberNorm;
     await tx
       .update(supplierInvoices)
       .set({
         status: "DRAFT",
         holdReason: null,
         draftState: "VOIDED",
+        externalNumberNorm: archivedExtNorm,
         voidedBy: actor.userId,
         voidedAt: now,
         voidReason: reason,
@@ -1597,7 +1682,7 @@ async function spawnReplacementDraftInvoiceOnReversalTx(
   const replacementRequestId = `rev_replace_${invoice.id}_${decidedAt.getTime()}`;
   const baseExt = (invoice.externalInvoiceNumber?.trim() || invoice.invoiceNumber).slice(0, 140);
   const initialExt = `${baseExt}-REV`;
-  const initialExtNorm = initialExt.trim().toUpperCase();
+  const initialExtNorm = normalizeSupplierExternalInvoiceNumber(initialExt);
 
   const [existingExt] = await tx
     .select({ id: supplierInvoices.id })
@@ -1613,7 +1698,7 @@ async function spawnReplacementDraftInvoiceOnReversalTx(
   const finalExt = existingExt
     ? `${initialExt}-${decidedAt.getTime().toString().slice(-6)}`
     : initialExt;
-  const finalExtNorm = finalExt.trim().toUpperCase();
+  const finalExtNorm = normalizeSupplierExternalInvoiceNumber(finalExt);
 
   const insertedDraft = await tx.insert(supplierInvoices).values({
     invoiceNumber: newInvoiceNumber,
@@ -2023,10 +2108,19 @@ export async function decideSupplierInvoiceApproval(
           Number(invoice.supplierId),
           money(invoice.usdTotal ?? "0").negated(),
         );
+      const archivedReversedExtNorm =
+        invoice.externalNumberNorm != null
+          ? archiveInactiveExternalNumberNorm(
+              invoice.externalNumberNorm,
+              Number(invoice.id),
+              "reversed",
+            )
+          : invoice.externalNumberNorm;
       await tx
         .update(supplierInvoices)
         .set({
           status: "REVERSED",
+          externalNumberNorm: archivedReversedExtNorm,
           reversalEntryId: accountingEntryId,
           reversedBy: actor.userId,
           reversedAt: decidedAt,
@@ -2102,6 +2196,7 @@ export async function getSupplierInvoice(
           totalAmount: supplierInvoices.totalAmount,
           legacySettledAmount: supplierInvoices.legacySettledAmount,
           usdTotal: supplierInvoices.usdTotal,
+          payloadCanonical: supplierInvoices.payloadCanonical,
           evidenceType: supplierInvoices.evidenceType,
           evidenceReference: supplierInvoices.evidenceReference,
           holdReason: supplierInvoices.holdReason,
@@ -2251,9 +2346,20 @@ export async function getSupplierInvoice(
         .where(eq(supplierInvoiceDraftRevisions.supplierInvoiceId, supplierInvoiceId))
         .orderBy(desc(supplierInvoiceDraftRevisions.revisionNo));
 
+      const { payloadCanonical: rawPayloadCanonical, ...invoicePublic } = invoice;
+      const docHeaderAmounts = extractSupplierInvoiceDocumentHeaderAmounts({
+        currency: invoice.currency,
+        taxAmount: invoice.taxAmount,
+        discountAmount: invoice.discountAmount,
+        agreedRate: invoice.agreedRate,
+        payloadCanonical: rawPayloadCanonical,
+      });
+
       return {
         invoice: {
-          ...invoice,
+          ...invoicePublic,
+          documentTaxAmount: docHeaderAmounts.documentTaxAmount,
+          documentDiscountAmount: docHeaderAmounts.documentDiscountAmount,
           createdBy: recoverLegacyAutoCreator ? poCreatedBy : invoice.createdBy,
           createdByName: recoverLegacyAutoCreator
             ? (poCreatedByName ?? invoice.createdByName)
@@ -2272,6 +2378,75 @@ export async function getSupplierInvoice(
         matches,
         approvals,
         draftRevisions,
+      };
+    },
+    { gate: "NONE" },
+  );
+}
+
+export async function checkSupplierExternalInvoiceDuplicate(
+  input: {
+    branchId: number;
+    supplierId: number;
+    externalInvoiceNumber: string;
+    excludeSupplierInvoiceId?: number | null;
+  },
+  actor: Actor,
+) {
+  if (actor.role !== "admin" && !actor.isOwner && actor.branchId !== input.branchId) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذر فحص رقم فاتورة المورد",
+        why: "الفرع المطلوب خارج نطاق فرعك المسند",
+        doThis: "افتح شاشة فواتير الموردين ضمن فرعك المسند",
+      }),
+    });
+  }
+  const normalized = normalizeSupplierExternalInvoiceNumber(
+    input.externalInvoiceNumber,
+  );
+  if (!normalized) {
+    return {
+      normalized: "",
+      duplicate: false,
+      conflictingInvoice: null,
+    };
+  }
+  return withTx(
+    async (tx) => {
+      const peerRows = await tx
+        .select({
+          id: supplierInvoices.id,
+          supplierId: supplierInvoices.supplierId,
+          invoiceNumber: supplierInvoices.invoiceNumber,
+          externalInvoiceNumber: supplierInvoices.externalInvoiceNumber,
+          externalNumberNorm: supplierInvoices.externalNumberNorm,
+          status: supplierInvoices.status,
+          draftState: supplierInvoices.draftState,
+          invoiceDate: supplierInvoices.invoiceDate,
+        })
+        .from(supplierInvoices)
+        .where(eq(supplierInvoices.supplierId, input.supplierId))
+        .orderBy(desc(supplierInvoices.id));
+
+      const conflict = findConflictingSupplierExternalInvoice(peerRows, {
+        supplierId: input.supplierId,
+        externalInvoiceNumber: input.externalInvoiceNumber,
+        excludeSupplierInvoiceId: input.excludeSupplierInvoiceId,
+      });
+      return {
+        normalized,
+        duplicate: conflict != null,
+        conflictingInvoice: conflict
+          ? {
+              id: Number(conflict.id),
+              invoiceNumber: conflict.invoiceNumber,
+              externalInvoiceNumber: conflict.externalInvoiceNumber,
+              status: conflict.status,
+              invoiceDate: conflict.invoiceDate,
+            }
+          : null,
       };
     },
     { gate: "NONE" },

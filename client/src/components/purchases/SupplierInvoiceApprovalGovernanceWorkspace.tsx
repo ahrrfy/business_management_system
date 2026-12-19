@@ -1,9 +1,10 @@
 import { SUPPLIER_INVOICE_STATUS_LABEL } from "@shared/supplierInvoiceStatus";
+import { findConflictingSupplierExternalInvoice } from "@shared/supplierExternalInvoiceNumber";
 import { canLifecycleOperation } from "@/lib/lifecycleOperationAccess";
 import type { OperationUser } from "@shared/operationPermissions";
 import { getPurchaseSettlementIntentLabel } from "@shared/purchaseSettlement";
 import { useEffect, useMemo, useState } from "react";
-import { CheckCircle2, ExternalLink, Eye, FileWarning, Pencil, RotateCcw, ShieldCheck, Trash2 } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ExternalLink, Eye, FileWarning, Pencil, RotateCcw, ShieldCheck, Trash2 } from "lucide-react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Link, useSearch } from "wouter";
 import { ACTION_LABELS } from "@shared/actionLabels";
@@ -30,8 +31,9 @@ import { Label } from "@/components/ui/label";
 import { SubmitButton } from "@/components/ui/SubmitButton";
 import { Textarea } from "@/components/ui/textarea";
 import { AppSelect } from "@/components/ui/AppSelect";
-import { fmt } from "@/lib/money";
+import { D, fmt, round2 } from "@/lib/money";
 import { fmtDate } from "@/lib/date";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { cn } from "@/lib/utils";
 import { trpc } from "@/lib/trpc";
 import { newGovernanceKey } from "./purchaseGovernanceUiPolicy";
@@ -208,12 +210,28 @@ export function SupplierInvoiceApprovalGovernanceWorkspace({
   useEffect(() => {
     const d = editDetailQuery.data;
     if (!d || editInvoiceId == null) return;
+    const isUsd = d.invoice.currency === "USD";
+    const rateDec = D(d.invoice.agreedRate ?? "0");
     setEditExtNumber(d.invoice.externalInvoiceNumber ?? d.invoice.invoiceNumber);
     setEditInvoiceDate(toDateInputString(d.invoice.invoiceDate));
     setEditDueDate(toDateInputString(d.invoice.dueDate));
     setEditAgreedRate(d.invoice.agreedRate ? String(d.invoice.agreedRate) : "");
-    setEditTaxAmount(String(d.invoice.taxAmount ?? "0.00"));
-    setEditDiscountAmount(String(d.invoice.discountAmount ?? "0.00"));
+    setEditTaxAmount(
+      String(
+        d.invoice.documentTaxAmount ??
+          (isUsd && rateDec.gt(0)
+            ? round2(D(d.invoice.taxAmount ?? "0").dividedBy(rateDec)).toFixed(2)
+            : (d.invoice.taxAmount ?? "0.00")),
+      ),
+    );
+    setEditDiscountAmount(
+      String(
+        d.invoice.documentDiscountAmount ??
+          (isUsd && rateDec.gt(0)
+            ? round2(D(d.invoice.discountAmount ?? "0").dividedBy(rateDec)).toFixed(2)
+            : (d.invoice.discountAmount ?? "0.00")),
+      ),
+    );
     setEditEvidenceRef(d.invoice.evidenceReference ?? "تعديل مسودة فاتورة مورد");
     setEditLines(
       d.lines
@@ -222,13 +240,84 @@ export function SupplierInvoiceApprovalGovernanceWorkspace({
           purchaseOrderRevisionItemId: Number(l.purchaseOrderRevisionItemId),
           description: l.description,
           invoicedBaseQuantity: Number(l.invoicedBaseQuantity),
-          unitPrice:
-            d.invoice.currency === "USD" && l.usdUnitPrice != null
+          unitPrice: isUsd
+            ? l.usdUnitPrice != null
               ? String(l.usdUnitPrice)
-              : String(l.unitPriceIqd),
+              : rateDec.gt(0) && l.unitPriceIqd != null
+                ? D(l.unitPriceIqd).dividedBy(rateDec).toFixed(4)
+                : "0.0000"
+            : String(l.unitPriceIqd ?? "0.00"),
         })),
     );
   }, [editDetailQuery.data, editInvoiceId]);
+
+  const debouncedEditExtNumber = useDebouncedValue(editExtNumber.trim(), 250);
+  const editInvoiceData = editDetailQuery.data?.invoice;
+  const serverDuplicateCheck =
+    trpc.supplierInvoiceApproval.checkDuplicateExternalNumber.useQuery(
+      {
+        branchId: Number(editInvoiceData?.branchId ?? 0),
+        supplierId: Number(editInvoiceData?.supplierId ?? 0),
+        externalInvoiceNumber: debouncedEditExtNumber,
+        excludeSupplierInvoiceId:
+          editInvoiceData?.id != null ? Number(editInvoiceData.id) : null,
+      },
+      {
+        enabled:
+          editInvoiceId != null &&
+          editInvoiceData != null &&
+          Number(editInvoiceData.branchId) > 0 &&
+          Number(editInvoiceData.supplierId) > 0 &&
+          debouncedEditExtNumber.length > 0 &&
+          can("supplierInvoiceApproval.checkDuplicateExternalNumber"),
+      },
+    );
+
+  const localDuplicateConflict = useMemo(() => {
+    if (!editInvoiceData || !editExtNumber.trim()) return null;
+    return findConflictingSupplierExternalInvoice(invoices, {
+      supplierId: Number(editInvoiceData.supplierId),
+      externalInvoiceNumber: editExtNumber,
+      excludeSupplierInvoiceId: Number(editInvoiceData.id),
+    });
+  }, [invoices, editInvoiceData, editExtNumber]);
+
+  const duplicateExternalConflict =
+    serverDuplicateCheck.data?.conflictingInvoice ??
+    (localDuplicateConflict
+      ? {
+          id: localDuplicateConflict.id,
+          invoiceNumber: localDuplicateConflict.invoiceNumber,
+          externalInvoiceNumber: localDuplicateConflict.externalInvoiceNumber,
+          status: localDuplicateConflict.status,
+          invoiceDate: localDuplicateConflict.invoiceDate,
+        }
+      : null);
+
+  const editCurrencyCode = editInvoiceData?.currency === "USD" ? "$" : "د.ع";
+  const editPreviewTotals = useMemo(() => {
+    const subtotalDoc = editLines.reduce(
+      (sum, line) =>
+        sum.plus(
+          round2(D(line.unitPrice || 0).times(Math.max(1, line.invoicedBaseQuantity || 1))),
+        ),
+      D(0),
+    );
+    const taxDoc = round2(D(editTaxAmount || 0));
+    const discountDoc = round2(D(editDiscountAmount || 0));
+    const totalDoc = round2(subtotalDoc.plus(taxDoc).minus(discountDoc));
+    const rate = D(editAgreedRate || 0);
+    const totalIqd =
+      editInvoiceData?.currency === "USD"
+        ? rate.gt(0)
+          ? round2(totalDoc.times(rate))
+          : null
+        : totalDoc;
+    return {
+      totalDoc: totalDoc.toFixed(2),
+      totalIqd: totalIqd ? totalIqd.toFixed(2) : null,
+    };
+  }, [editLines, editTaxAmount, editDiscountAmount, editAgreedRate, editInvoiceData?.currency]);
 
   const requestValid =
     target != null &&
@@ -913,6 +1002,17 @@ export function SupplierInvoiceApprovalGovernanceWorkspace({
                     value={editExtNumber}
                     onChange={(e) => setEditExtNumber(e.target.value)}
                   />
+                  {duplicateExternalConflict && (
+                    <p
+                      role="alert"
+                      className="flex items-start gap-1.5 rounded border border-destructive/40 bg-destructive/10 px-2 py-1 text-[11px] font-semibold text-destructive"
+                    >
+                      <AlertTriangle aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+                      <span>
+                        تنبيه تكرار فاتورة ورقية: هذا الرقم مطابق للفاتورة القائمة ({duplicateExternalConflict.invoiceNumber}) لنفس المورد. صحح الرقم قبل الحفظ.
+                      </span>
+                    </p>
+                  )}
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="edit-draft-date">تاريخ الفاتورة</Label>
@@ -924,7 +1024,7 @@ export function SupplierInvoiceApprovalGovernanceWorkspace({
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="edit-draft-tax">مبلغ الضريبة</Label>
+                  <Label htmlFor="edit-draft-tax">مبلغ الضريبة ({editCurrencyCode})</Label>
                   <MoneyInput
                     id="edit-draft-tax"
                     value={editTaxAmount}
@@ -933,7 +1033,7 @@ export function SupplierInvoiceApprovalGovernanceWorkspace({
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="edit-draft-discount">مبلغ الخصم</Label>
+                  <Label htmlFor="edit-draft-discount">مبلغ الخصم ({editCurrencyCode})</Label>
                   <MoneyInput
                     id="edit-draft-discount"
                     value={editDiscountAmount}
@@ -983,7 +1083,7 @@ export function SupplierInvoiceApprovalGovernanceWorkspace({
                       />
                     </div>
                     <div className="space-y-1">
-                      <Label className="text-[11px]">سعر الوحدة</Label>
+                      <Label className="text-[11px]">سعر الوحدة ({editCurrencyCode})</Label>
                       <MoneyInput
                         value={line.unitPrice}
                         decimals={editDetailQuery.data?.invoice.currency === "USD" ? 4 : 2}
@@ -997,6 +1097,23 @@ export function SupplierInvoiceApprovalGovernanceWorkspace({
                     </div>
                   </div>
                 ))}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/25 px-3 py-2 text-xs">
+                <span>
+                  صافي المستند ({editCurrencyCode}):{" "}
+                  <strong dir="ltr" className="font-mono">
+                    {fmt(editPreviewTotals.totalDoc)} {editCurrencyCode}
+                  </strong>
+                </span>
+                {editInvoiceData?.currency === "USD" && editPreviewTotals.totalIqd && (
+                  <span className="text-muted-foreground">
+                    المعادل الدفتري:{" "}
+                    <strong dir="ltr" className="font-mono text-foreground">
+                      {fmt(editPreviewTotals.totalIqd)} د.ع
+                    </strong>
+                  </span>
+                )}
               </div>
 
               <div className="space-y-1.5">
@@ -1026,6 +1143,7 @@ export function SupplierInvoiceApprovalGovernanceWorkspace({
               disabled={
                 editDetailQuery.isLoading ||
                 !editExtNumber.trim() ||
+                duplicateExternalConflict != null ||
                 !editInvoiceDate ||
                 editLines.length === 0 ||
                 editReason.trim().length < 3

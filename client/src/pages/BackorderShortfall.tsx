@@ -37,9 +37,11 @@ import { fmt, fmtInt } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { trpc } from "@/lib/trpc";
 import { ACTION_LABELS } from "@shared/actionLabels";
-import { Factory, PackagePlus, ShoppingCart, Truck } from "lucide-react";
+import { resolveShortfallTargetBranchId } from "@shared/shortfallBranchRouting";
+import { canLifecycleOperation } from "@/lib/lifecycleOperationAccess";
+import { ClipboardList, Factory, PackagePlus, ShoppingCart, Truck } from "lucide-react";
 import { useMemo, useState } from "react";
-import { Link } from "wouter";
+import { Link, useLocation } from "wouter";
 
 /** مفتاح صف فريد: نفس المتغيّر قد يظهر لفرعين بعجزٍ مستقلّ في كلٍّ منهما. */
 const rowKey = (r: { variantId: number; branchId: number }) => `${r.variantId}:${r.branchId}`;
@@ -59,17 +61,25 @@ function daysSince(at: Date | string | null): number | null {
 const PAGE_SIZE = 200;
 
 export default function BackorderShortfall() {
+  const [, navigate] = useLocation();
   const utils = trpc.useUtils();
   const me = trpc.auth.me.useQuery();
   const role = me.data?.role ?? "";
   const isAdmin = role === "admin";
-  const canPickBranch = isAdmin || role === "manager";
-  const canDraft = isAdmin || role === "manager" || role === "warehouse";
-  const myBranch = me.data?.branchId ?? null;
+  const canCross = isAdmin || me.data?.isOwner === true;
+  const canPickBranch = canCross;
+  const canDraft =
+    canCross || role === "manager" || role === "warehouse" || role === "purchasing";
+  const canRequisition = canLifecycleOperation(
+    me.data,
+    "purchases.createRequisition",
+    canCross || role === "manager" || role === "purchasing",
+  );
+  const myBranch = me.data?.branchId != null ? Number(me.data.branchId) : null;
 
   const branches = trpc.branches.list.useQuery(undefined, { enabled: canPickBranch });
   const [pickedBranch, setPickedBranch] = useState<number | null>(null);
-  const branchId = isAdmin ? pickedBranch : canPickBranch ? (pickedBranch ?? myBranch) : myBranch;
+  const branchId = canCross ? pickedBranch : myBranch;
 
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
@@ -111,19 +121,46 @@ export default function BackorderShortfall() {
   }
 
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [draftMode, setDraftMode] = useState<"PO" | "REQUISITION">("PO");
   const [supplierId, setSupplierId] = useState<number | null>(null);
   const [qtys, setQtys] = useState<Record<string, string>>({});
-  const suppliers = trpc.suppliers.list.useQuery(undefined, { enabled: dialogOpen });
+  const suppliers = trpc.suppliers.list.useQuery(undefined, {
+    enabled: dialogOpen && draftMode === "PO",
+  });
 
-  function openDraftDialog() {
+  const resolvedTargetBranch = useMemo(
+    () =>
+      resolveShortfallTargetBranchId({
+        canCrossBranches: canCross,
+        userBranchId: myBranch,
+        pickedBranchId: pickedBranch,
+        selectedRowBranchIds: Array.from(selectedBranchIds),
+      }),
+    [canCross, myBranch, pickedBranch, selectedBranchIds],
+  );
+  const targetBranchName = useMemo(() => {
+    if (!resolvedTargetBranch.ok) return null;
+    const fromRow = selectedRows.find(
+      (r) => Number(r.branchId) === resolvedTargetBranch.branchId,
+    )?.branchName;
+    if (fromRow) return fromRow;
+    return (
+      branches.data?.find(
+        (b) => Number(b.id) === resolvedTargetBranch.branchId,
+      )?.name ?? `فرع #${resolvedTargetBranch.branchId}`
+    );
+  }, [resolvedTargetBranch, selectedRows, branches.data]);
+
+  function openDraftDialog(mode: "PO" | "REQUISITION" = "PO") {
     if (selectedRows.length === 0) {
-      notify.err("اختر صنفاً واحداً على الأقل من الجدول");
+      notify.err("اختر صنفا واحدا على الاقل من الجدول");
       return;
     }
-    if (selectedBranchIds.size > 1) {
-      notify.err("أمر الشراء لفرع واحد", "اختر أصنافاً من نفس الفرع");
+    if (!resolvedTargetBranch.ok) {
+      notify.err(resolvedTargetBranch.message);
       return;
     }
+    setDraftMode(mode);
     setQtys(Object.fromEntries(selectedRows.map((r) => [rowKey(r), String(Math.max(1, r.netNeededBase))])));
     setSupplierId(null);
     setDialogOpen(true);
@@ -134,30 +171,66 @@ export default function BackorderShortfall() {
       setDialogOpen(false);
       setSelected(new Set());
       notify.ok(
-        res.poNumber ? `أُنشئت مسوّدة أمر الشراء ${res.poNumber}` : "أُنشئت مسوّدة أمر الشراء",
-        "تجدها في شاشة المشتريات بحالة «مسوّدة» — استلامُها يرفع الرصيد ويُنهي العجز",
+        res.poNumber ? `انشئت مسودة امر الشراء ${res.poNumber}` : "انشئت مسودة امر الشراء",
+        "تجدها في شاشة المشتريات بحالة مسودة — استلامها يرفع الرصيد وينهي العجز",
       );
       await utils.inventory.backorderShortfall.invalidate();
+      if (res.purchaseOrderId) {
+        navigate(`/purchases/${res.purchaseOrderId}`);
+      }
+    },
+    onError: (e) => notify.err(e),
+  });
+
+  const createRequisition = trpc.purchases.createRequisition.useMutation({
+    onSuccess: async () => {
+      setDialogOpen(false);
+      setSelected(new Set());
+      notify.ok("انشئت مسودة طلب الشراء الداخلي للفرع المحدد");
+      await Promise.all([
+        utils.inventory.backorderShortfall.invalidate(),
+        utils.purchases.requisitions.invalidate(),
+      ]);
+      navigate("/purchase-requisitions");
     },
     onError: (e) => notify.err(e),
   });
 
   function submitDraft() {
-    if (supplierId == null) {
-      notify.err("اختر المورّد أولاً");
+    if (!resolvedTargetBranch.ok) {
+      notify.err(resolvedTargetBranch.message);
       return;
     }
+    const targetBranch = resolvedTargetBranch.branchId;
     const lines: Array<{ variantId: number; quantity: number }> = [];
     for (const r of selectedRows) {
       const n = Number(qtys[rowKey(r)]);
       if (!Number.isInteger(n) || n <= 0) {
-        notify.err(`كمية غير صالحة لـ«${itemLabel(r)}»`, "الكمية عدد صحيح أكبر من صفر");
+        notify.err(`كمية غير صالحة لـ«${itemLabel(r)}»`, "الكمية عدد صحيح اكبر من صفر");
         return;
       }
       lines.push({ variantId: r.variantId, quantity: n });
     }
-    const targetBranch = selectedRows[0]?.branchId;
-    if (targetBranch == null) return;
+
+    if (draftMode === "REQUISITION") {
+      createRequisition.mutate({
+        branchId: targetBranch,
+        purpose: "تغطية نواقص الاصناف المباعة بالطلب في الفرع",
+        priority: "URGENT",
+        clientRequestId: `shortfall-req-${targetBranch}-${crypto.randomUUID()}`,
+        items: lines.map((line) => ({
+          variantId: line.variantId,
+          requestedBaseQuantity: line.quantity,
+          justification: "تغطية عجز بيع بالطلب مسند للزبائن",
+        })),
+      });
+      return;
+    }
+
+    if (supplierId == null) {
+      notify.err("اختر المورد اولا");
+      return;
+    }
     createDraft.mutate({ supplierId, branchId: targetBranch, lines });
   }
 
@@ -222,7 +295,7 @@ export default function BackorderShortfall() {
                 }}
                 className="h-9 w-44"
               >
-                {isAdmin && <option value="">كل الفروع</option>}
+                {canCross && <option value="">كل الفروع</option>}
                 {(branches.data ?? []).map((b) => (
                   <option key={Number(b.id)} value={String(Number(b.id))}>
                     {b.name}
@@ -266,9 +339,15 @@ export default function BackorderShortfall() {
               تصدير
             </Button>
             {canDraft && (
-              <Button type="button" size="sm" onClick={openDraftDialog} disabled={selected.size === 0}>
+              <Button type="button" size="sm" onClick={() => openDraftDialog("PO")} disabled={selected.size === 0}>
                 <ShoppingCart aria-hidden className="size-4" />
-                مسوّدة أمر شراء ({fmtInt(selected.size)})
+                مسودة امر شراء ({fmtInt(selected.size)})
+              </Button>
+            )}
+            {canRequisition && (
+              <Button type="button" size="sm" variant="outline" onClick={() => openDraftDialog("REQUISITION")} disabled={selected.size === 0}>
+                <ClipboardList aria-hidden className="size-4" />
+                طلب احتياج ({fmtInt(selected.size)})
               </Button>
             )}
           </div>
@@ -393,26 +472,34 @@ export default function BackorderShortfall() {
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>مسوّدة أمر شراء</DialogTitle>
+            <DialogTitle>
+              {draftMode === "REQUISITION"
+                ? `طلب شراء داخلي${targetBranchName ? ` — ${targetBranchName}` : ""}`
+                : `مسودة امر شراء${targetBranchName ? ` — ${targetBranchName}` : ""}`}
+            </DialogTitle>
             <DialogDescription>
-              تُنشأ بحالة «مسوّدة» في شاشة المشتريات؛ استلامُها لاحقاً يرفع الرصيد ويُغلق العجز.
+              {draftMode === "REQUISITION"
+                ? "ينشئ مسودة طلب شراء داخلي موجهة للفرع المحدد لتغطية العجز المسند."
+                : "تنشا بحالة مسودة للفرع المحدد في شاشة المشتريات؛ استلامها لاحقا يرفع الرصيد ويغلق العجز."}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
-            <div className="space-y-1.5">
-              <Label>المورّد</Label>
-              <AppSelect
-                value={supplierId == null ? "" : String(supplierId)}
-                searchable searchPlaceholder="ابحث عن المورّد..." onValueChange={(v) => setSupplierId(v === "" ? null : Number(v))}
-              >
-                <option value="">— اختر المورّد —</option>
-                {(suppliers.data ?? []).map((s: { id: number; name: string }) => (
-                  <option key={Number(s.id)} value={String(Number(s.id))}>
-                    {s.name}
-                  </option>
-                ))}
-              </AppSelect>
-            </div>
+            {draftMode === "PO" ? (
+              <div className="space-y-1.5">
+                <Label>المورد</Label>
+                <AppSelect
+                  value={supplierId == null ? "" : String(supplierId)}
+                  searchable searchPlaceholder="ابحث عن المورد..." onValueChange={(v) => setSupplierId(v === "" ? null : Number(v))}
+                >
+                  <option value="">— اختر المورد —</option>
+                  {(suppliers.data ?? []).map((s: { id: number; name: string }) => (
+                    <option key={Number(s.id)} value={String(Number(s.id))}>
+                      {s.name}
+                    </option>
+                  ))}
+                </AppSelect>
+              </div>
+            ) : null}
             <div className="max-h-64 space-y-2 overflow-y-auto">
               {selectedRows.map((r) => (
                 <div key={rowKey(r)} className="flex items-center gap-2 rounded-md border p-2">
@@ -435,8 +522,16 @@ export default function BackorderShortfall() {
             <Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>
               إلغاء
             </Button>
-            <Button type="button" onClick={submitDraft} disabled={createDraft.isPending}>
-              {createDraft.isPending ? ACTION_LABELS.saving : "إنشاء المسوّدة"}
+            <Button
+              type="button"
+              onClick={submitDraft}
+              disabled={createDraft.isPending || createRequisition.isPending}
+            >
+              {createDraft.isPending || createRequisition.isPending
+                ? ACTION_LABELS.saving
+                : draftMode === "REQUISITION"
+                  ? "انشاء طلب الاحتياج"
+                  : "انشاء المسودة"}
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -79,6 +79,7 @@ import {
   MAX_PURCHASE_INTEGRITY_LIMIT,
 } from "../services/purchaseIntegrityService";
 import {
+  closeRemainingPurchaseRequisition,
   createPurchaseRequisition,
   createPurchaseOrder,
   decidePurchaseOrderControl,
@@ -101,6 +102,7 @@ import {
   updatePurchaseControlSettings,
   updatePurchaseRequisition,
   updatePurchaseOrder,
+  withdrawPurchaseOrder,
 } from "../services/purchaseService";
 import { settlePurchaseShippingFromShift } from "../services/purchase/pay";
 import { reconcileSupplierPurchaseSettlement } from "../services/purchase/historicalSupplierSettlement";
@@ -701,6 +703,36 @@ export const purchaseRouter = router({
       return res;
     }),
 
+  withdrawOrder: purchasesManagerProcedure
+    .input(
+      z.object({
+        purchaseOrderId: z.number().int().positive(),
+        expectedVersion: z.number().int().positive(),
+        reason: z.string().trim().min(3).max(500),
+        requestKey: z.string().trim().min(1).max(120),
+        action: z.enum(["RETURN_TO_DRAFT", "CANCEL"]),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const res = await withdrawPurchaseOrder(input, {
+        userId: ctx.user.id,
+        branchId: ctx.user.branchId == null ? 0 : Number(ctx.user.branchId),
+        role: ctx.user.role,
+        isOwner: Boolean((ctx.user as { isOwner?: boolean }).isOwner),
+      });
+      await logAudit(ctx, {
+        action: "purchase.withdrawOrder",
+        entityType: "purchaseOrder",
+        entityId: input.purchaseOrderId,
+        newValue: {
+          withdrawAction: input.action,
+          orderStatus: res.orderStatus,
+          reason: input.reason,
+        },
+      });
+      return res;
+    }),
+
   requestControl: purchasesManagerProcedure
     .input(
       z.object({
@@ -1031,6 +1063,35 @@ export const purchaseRouter = router({
         role: ctx.user.role,
       }),
     ),
+
+  closeRemainingRequisition: purchasesManagerProcedure
+    .input(
+      z.object({
+        requisitionId: z.number().int().positive(),
+        expectedVersion: z.number().int().positive(),
+        requestKey: z.string().trim().min(1).max(120),
+        reason: z.string().trim().min(3).max(500),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const res = await closeRemainingPurchaseRequisition(input, {
+        userId: ctx.user.id,
+        branchId: Number(ctx.user.branchId ?? 0),
+        role: ctx.user.role,
+        isOwner: Boolean((ctx.user as { isOwner?: boolean }).isOwner),
+      });
+      await logAudit(ctx, {
+        action: "purchase.closeRemainingRequisition",
+        entityType: "purchaseRequisition",
+        entityId: input.requisitionId,
+        newValue: {
+          status: res.status,
+          closedBaseQuantity: res.closedBaseQuantity,
+          reason: input.reason,
+        },
+      });
+      return res;
+    }),
 
   decideRequisition: purchasesManagerProcedure
     .input(

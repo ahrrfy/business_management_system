@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "wouter";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
+  CheckCircle2,
   ClipboardList,
   FilePlus2,
   Pencil,
@@ -145,6 +146,9 @@ export default function PurchaseRequisitions() {
   const requestKeys = useRef(new Map<string, string>());
   const [cancelTarget, setCancelTarget] = useState<RequisitionRow | null>(null);
   const [cancelReason, setCancelReason] = useState("");
+  const [closeRemainingTarget, setCloseRemainingTarget] =
+    useState<RequisitionRow | null>(null);
+  const [closeRemainingReason, setCloseRemainingReason] = useState("");
 
   function stableKey(kind: string, id: number, version: number) {
     const slot = `${kind}:${id}:${version}`;
@@ -262,6 +266,17 @@ export default function PurchaseRequisitions() {
     },
     onError: (error) => notify.err(error),
   });
+  const closeRemaining = trpc.purchases.closeRemainingRequisition.useMutation({
+    onSuccess: async (res) => {
+      notify.ok(
+        `تم اغلاق الكمية المتبقية (${res.closedBaseQuantity} وحدة اساس) وتحديث حالة الطلب`,
+      );
+      setCloseRemainingTarget(null);
+      setCloseRemainingReason("");
+      await invalidate();
+    },
+    onError: (error) => notify.err(error),
+  });
 
   function validateDraft() {
     if (draft.branchId <= 0) return "اختر الفرع.";
@@ -355,6 +370,21 @@ export default function PurchaseRequisitions() {
     });
   }
 
+  function submitCloseRemaining() {
+    if (!canLifecycleOperation(me.data, "purchases.closeRemainingRequisition", true)) return;
+    if (!closeRemainingTarget || closeRemainingReason.trim().length < 3) return;
+    closeRemaining.mutate({
+      requisitionId: Number(closeRemainingTarget.id),
+      expectedVersion: Number(closeRemainingTarget.version),
+      requestKey: stableKey(
+        "close-remaining",
+        Number(closeRemainingTarget.id),
+        Number(closeRemainingTarget.version),
+      ),
+      reason: closeRemainingReason.trim(),
+    });
+  }
+
   const columns = useMemo<ColumnDef<RequisitionRow>[]>(
     () => [
       { header: "رقم الطلب", accessorKey: "requisitionNumber" },
@@ -436,6 +466,28 @@ export default function PurchaseRequisitions() {
                   </Link>
                 </Button>
               ) : null}
+              {value.status === "PARTIALLY_ORDERED" ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setCloseRemainingReason("");
+                    setCloseRemainingTarget(value);
+                  }}
+                  disabled={
+                    closeRemaining.isPending ||
+                    hasPendingControl ||
+                    controlStateUnavailable ||
+                    !canLifecycleOperation(
+                      me.data,
+                      "purchases.closeRemainingRequisition",
+                      true,
+                    )
+                  }
+                >
+                  <CheckCircle2 aria-hidden className="size-4" /> اغلاق المتبقي
+                </Button>
+              ) : null}
               {cancellable ? (
                 <Button
                   size="sm"
@@ -462,6 +514,7 @@ export default function PurchaseRequisitions() {
     ],
     [
       cancel.isPending,
+      closeRemaining.isPending,
       submit.isPending,
       pendingRequisitionIds,
       controlStateUnavailable,
@@ -873,6 +926,19 @@ export default function PurchaseRequisitions() {
           setCancelReason("");
         }}
         onSubmit={submitCancellation}
+      />
+      <PurchaseCancellationDialog
+        open={closeRemainingTarget != null}
+        reference={closeRemainingTarget?.requisitionNumber ?? "طلب الشراء"}
+        description="يغلق الكميات المتبقية غير المطلوبة بالوحدة الاساس مع الحفاظ التام على الكميات المطلوبة او المستلمة فعليا."
+        reason={closeRemainingReason}
+        pending={closeRemaining.isPending}
+        onReasonChange={setCloseRemainingReason}
+        onClose={() => {
+          setCloseRemainingTarget(null);
+          setCloseRemainingReason("");
+        }}
+        onSubmit={submitCloseRemaining}
       />
     </div>
   );

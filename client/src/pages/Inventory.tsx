@@ -43,6 +43,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "wouter";
 import { InventoryModals } from "@/components/inventory/InventoryModals";
 import { LowStockReorderBanner } from "@/components/inventory/LowStockReorderBanner";
+import { MakerPendingWithdrawButton } from "@/components/inventory/MakerPendingWithdrawButton";
 import { MovementSource, movementSourceText } from "@/components/inventory/MovementSource";
 
 
@@ -205,7 +206,7 @@ export default function Inventory() {
 
   // اعتماد/رفض طلبات التسوية المعلَّقة (للمدير/الأدمن — على طلبات غيره، SOD-04).
   const legacyApprove = role === "admin" || role === "manager";
-  const canApprove = canLifecycleOperation(me.data, "inventory.pendingAdjustments", legacyApprove);
+  const canApprove = canLifecycleOperation(me.data, "inventory.pendingAdjustments", legacyApprove || role === "warehouse");
   const canApproveAdjustment = canLifecycleOperation(me.data, "inventory.approveAdjustment", legacyApprove);
   const canRejectAdjustment = canLifecycleOperation(me.data, "inventory.rejectAdjustment", legacyApprove);
   const canReadRevaluations = canLifecycleOperation(me.data, "inventory.costRevaluations", legacyApprove);
@@ -851,8 +852,11 @@ export default function Inventory() {
                         </span>
                       );
                     }
-                    // فصلُ المهام: المُنشئ لا يعتمد طلبَه — نصٌّ لا زرٌّ معطَّل.
-                    if (mine) return <span className="text-xs text-muted-foreground">أنت المُنشئ — يعتمده غيرك (فصل مهام)</span>;
+                    // فصلُ المهام: المُنشئ لا يعتمد طلبَه — يظهر له زر سحب الطلب قبل الاعتماد.
+                    if (mine) return <MakerPendingWithdrawButton kind="adjustment" requestId={r.id} />;
+                    if (!canApproveAdjustment && !canRejectAdjustment) {
+                      return <span className="text-xs text-muted-foreground">بانتظار اعتماد مدير الفرع</span>;
+                    }
                     return (
                       <div className="flex items-center justify-center gap-2">
                         <Button size="sm" onClick={() => approveFlow(r.id)} disabled={!canApproveAdjustment || approveAdj.isPending}>
@@ -973,7 +977,7 @@ export default function Inventory() {
                     }
                     // فصلُ المهام كما في طلبات التسوية أعلاه.
                     if (Number(r.createdBy) === Number(me.data?.id)) {
-                      return <span className="text-xs text-muted-foreground">أنت المُنشئ — يعتمده غيرك (فصل مهام)</span>;
+                      return <MakerPendingWithdrawButton kind="costRevaluation" requestId={r.id} />;
                     }
                     return (
                       <div className="flex items-center justify-center gap-2">
