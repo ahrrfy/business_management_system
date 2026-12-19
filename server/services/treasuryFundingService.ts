@@ -10,6 +10,7 @@
 // اعتمادٍ ثنائيّ (maker-checker) لاحقاً إن أراد المالك ضبطاً أشدّ ضدّ «تمويلٍ وهميّ يُخفي عجزاً».
 
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import { eq, like, sql } from "drizzle-orm";
 import { branches, receipts } from "../../drizzle/schema";
 import type { Tx } from "../db";
@@ -21,8 +22,9 @@ import { postEntry } from "./ledgerService";
 import { money, toDateStr, toDbMoney } from "./money";
 import { nextCounterValue } from "./numbering";
 import { withTx, type Actor } from "./tx";
-import { lockCashSourceForUpdate } from "./cash/cashAvailability";
+import { assertCashOutAvailable, lockCashSourceForUpdate } from "./cash/cashAvailability";
 import { assertOperationAuthorityTx } from "./authorization/operationAuthority";
+import { assertPeriodOpen } from "./periodLockService";
 
 export interface FundTreasuryInput {
   branchId: number;
@@ -54,10 +56,11 @@ export async function fundTreasury(
 ): Promise<FundTreasuryResult> {
   return withTx(async (tx) => {
     const canonicalAuthorized = await assertOperationAuthorityTx(tx, actor, "treasury.fundTreasury", true);
-    if (actor.role !== "admin" && actor.role !== "manager" && !canonicalAuthorized) {
+    const elevated = actor.role === "admin" || Boolean(actor.isOwner);
+    if (!elevated && actor.role !== "manager" && !canonicalAuthorized) {
       throw new TRPCError({ code: "FORBIDDEN", message: "تمويل الخزينة للمدير فأعلى" });
     }
-    if (actor.role !== "admin" && Number(actor.branchId) !== Number(input.branchId)) {
+    if (!elevated && Number(actor.branchId) !== Number(input.branchId)) {
       throw new TRPCError({ code: "FORBIDDEN", message: "لا يمكنك تمويل خزينة فرعٍ غير فرعك" });
     }
     if (!input.clientRequestId?.trim()) {
@@ -139,5 +142,195 @@ export async function fundTreasury(
 
     const balAfter = await getTreasuryBalance(tx, input.branchId);
     return { receiptId, referenceNumber, treasuryBalanceAfter: toDbMoney(balAfter) };
+  });
+}
+
+export interface ReverseTreasuryFundingInput {
+  receiptId: number;
+  reason: string;
+  clientRequestId: string;
+}
+
+export interface ReverseTreasuryFundingResult {
+  originalReceiptId: number;
+  reversalReceiptId: number;
+  reversalReferenceNumber: string;
+  treasuryBalanceAfter: string;
+}
+
+/** عكس تغذية رأس المال للخزينة (TF-*) بسند تعويضي معاكس (CANCEL-TF-*) دون كسر ثبات السجل الأصلي. */
+export async function reverseTreasuryFunding(
+  input: ReverseTreasuryFundingInput,
+  actor: Actor,
+): Promise<ReverseTreasuryFundingResult> {
+  const reason = input.reason?.trim() ?? "";
+  if (reason.length < 5) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "سبب عكس تغذية رأس المال قصير جداً",
+        why: `السبب المُرسل (${reason.length} أحرف) أقل من الحد الأدنى المطلوب للتوثيق التدقيقي (٥ أحرف)`,
+        doThis: "اكتب سبباً واضحاً يبيّن ملابسات الخطأ في سند التمويل ثم أعد الإرسال",
+      }),
+    });
+  }
+  if (!input.clientRequestId?.trim()) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "معرّف طلب عكس التمويل مفقود",
+        why: "يلزم مفتاح عدم تكرار صالح لمنع سحب مبلغ التمويل من الخزينة مرتين",
+        doThis: "أغلق نافذة تمويل الخزينة وافتحها من جديد ليُولَّد معرّف طلب صالح",
+      }),
+    });
+  }
+
+  return withTx(async (tx) => {
+    const canonicalAuthorized = await assertOperationAuthorityTx(
+      tx,
+      actor,
+      "treasury.reverseTreasuryFunding",
+      true,
+    );
+    const elevated = actor.role === "admin" || Boolean(actor.isOwner);
+    if (!elevated && actor.role !== "manager" && !canonicalAuthorized) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "ليست لديك صلاحية عكس تغذية رأس المال",
+          why: "عكس سند تمويل الخزينة محصور بالمالك أو المدير المفوّض بإدارة الخزينة",
+          doThis: "اطلب من المالك أو مدير الخزينة تنفيذ عكس السند",
+        }),
+      });
+    }
+
+    const existingRefId = await findIdempotentRefId(
+      tx,
+      "treasury.reverseFunding",
+      input.clientRequestId,
+    );
+    if (existingRefId != null) {
+      const rev = (await tx.select().from(receipts).where(eq(receipts.id, existingRefId)).limit(1))[0];
+      if (!rev) {
+        throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "سند عكس تمويل idempotency مفقود" });
+      }
+      const balAfter = await getTreasuryBalance(tx, Number(rev.branchId));
+      return {
+        originalReceiptId: input.receiptId,
+        reversalReceiptId: existingRefId,
+        reversalReferenceNumber: rev.referenceNumber ?? "",
+        treasuryBalanceAfter: toDbMoney(balAfter),
+      };
+    }
+
+    const [orig] = await tx
+      .select()
+      .from(receipts)
+      .where(eq(receipts.id, input.receiptId))
+      .for("update")
+      .limit(1);
+
+    if (
+      !orig ||
+      orig.direction !== "IN" ||
+      orig.cashBucket !== "TREASURY" ||
+      orig.paymentMethod !== "CASH" ||
+      orig.status !== "COMPLETED" ||
+      !orig.referenceNumber?.startsWith("TF-")
+    ) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: `سند تمويل الخزينة #${input.receiptId} غير صالح للعكس`,
+          why: "لم يُعثر على سند إيداع رأس مال مكتمل (TF-*) بهذا المعرّف في الخزينة",
+          doThis: "تحقق من رقم معرّف سند التمويل الأصلي من جدول حركات الخزينة ثم أعد المحاولة",
+        }),
+      });
+    }
+
+    const branchId = Number(orig.branchId);
+    if (!elevated && Number(actor.branchId) !== branchId) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "تعذّر عكس تمويل خزينة فرع آخر",
+          why: `سند التمويل يتبع الفرع #${branchId} بينما صلاحيتك محصورة بالفرع #${actor.branchId}`,
+          doThis: "اطلب من مدير الفرع المعني أو المالك تنفيذ عكس التمويل",
+        }),
+      });
+    }
+
+    await assertPeriodOpen(tx, new Date());
+    await lockCashSourceForUpdate(tx, { branchId, cashBucket: "TREASURY" });
+
+    const reversalReferenceNumber = `CANCEL-${orig.referenceNumber}`;
+    const [alreadyReversed] = await tx
+      .select({ id: receipts.id })
+      .from(receipts)
+      .where(eq(receipts.referenceNumber, reversalReferenceNumber))
+      .for("update")
+      .limit(1);
+    if (alreadyReversed) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: `تم عكس سند تمويل الخزينة ${orig.referenceNumber} مسبقاً`,
+          why: `يوجد سند عكس مسجّل بالفعل بالمرجع ${reversalReferenceNumber}`,
+          doThis: "حدّث لوحة الخزينة لمراجعة الرصيد المحدّث ولا حاجة لتكرار العكس",
+        }),
+      });
+    }
+
+    const amount = money(orig.amount);
+    await assertCashOutAvailable(tx, {
+      branchId,
+      cashBucket: "TREASURY",
+      amount,
+      operation: "عكس تغذية رأس المال للخزينة",
+    });
+
+    const revRes = await tx.insert(receipts).values({
+      branchId,
+      shiftId: null,
+      direction: "OUT",
+      amount: toDbMoney(amount),
+      paymentMethod: "CASH",
+      cashBucket: "TREASURY",
+      referenceNumber: reversalReferenceNumber,
+      status: "COMPLETED",
+      approvalStatus: "APPROVED",
+      partyType: "OTHER",
+      description: `عكس تغذية رأس المال (${orig.referenceNumber}): ${reason}`,
+      createdBy: actor.userId,
+    });
+    const reversalReceiptId = extractInsertId(revRes);
+
+    await postEntry(tx, {
+      entryType: "TREASURY_FUNDING",
+      postingIntent: createPostingIntent("TREASURY_FUNDING_CAPITAL", "TREASURY_FUNDING", [
+        debitLine("CAPITAL", amount),
+        creditLine("TREASURY_CASH", amount),
+      ]),
+      branchId,
+      receiptId: reversalReceiptId,
+      amount: amount.negated(),
+      dedupeKey: `TREASURY_FUNDING_REV:${orig.referenceNumber}`,
+      notes: reason,
+    });
+
+    await recordIdempotencyKey(
+      tx,
+      "treasury.reverseFunding",
+      input.clientRequestId,
+      reversalReceiptId,
+    );
+
+    const balAfter = await getTreasuryBalance(tx, branchId);
+    return {
+      originalReceiptId: Number(orig.id),
+      reversalReceiptId,
+      reversalReferenceNumber,
+      treasuryBalanceAfter: toDbMoney(balAfter),
+    };
   });
 }

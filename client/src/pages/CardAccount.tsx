@@ -16,6 +16,7 @@ import { LoadingState } from "@/components/PageState";
 import { DataTable } from "@/components/data-table/DataTable";
 import type { ColumnDef } from "@tanstack/react-table";
 import { notify } from "@/lib/notify";
+import { newClientRequestId } from "@/lib/countQueue";
 import { fmtAr, formatIqd, D } from "@/lib/money";
 import { exportRows } from "@/lib/export";
 import { fetchAllPaged } from "@/lib/fetchAllRows";
@@ -58,7 +59,7 @@ type ReconRow = RouterOutputs["cardAccount"]["reconciliations"][number];
 
 export default function CardAccount() {
   const me = trpc.auth.me.useQuery();
-  const isAdmin = me.data?.role === "admin";
+  const isAdmin = me.data?.role === "admin" || Boolean(me.data?.isOwner);
   // منتقي الفرع للأدمن فقط: reportViewerProcedure يرفض طلبَ غير-الأدمن أيَّ branchId (حتى للمدير
   // متعدّد الفروع بـbranchId=null) ⇒ لا نعرض خياراً يرفضه الخادم. غير-الأدمن يُثبَّت خادمياً بفرعه
   // (ذو الفرع يطابق فرعه، ومتعدّد الفروع يرى المجموع بلا تقييد فرعٍ بعينه).
@@ -110,7 +111,29 @@ export default function CardAccount() {
   const [statementBalance, setStatementBalance] = useState("");
   const [statementLabel, setStatementLabel] = useState("");
   const [note, setNote] = useState("");
+  const [settleGrossAmount, setSettleGrossAmount] = useState("");
+  const [settleFeeAmount, setSettleFeeAmount] = useState("0");
+  const [settleReferenceNote, setSettleReferenceNote] = useState("");
+  const [settleClientRequestId, setSettleClientRequestId] = useState(newClientRequestId);
   const utils = trpc.useUtils();
+  const settleBatchMut = trpc.cardAccount.settleBatch.useMutation({
+    onSuccess: async (res) => {
+      notify.ok(
+        "تمت تصفية حساب البطاقة المصرفية (الماستر) إلى الخزينة",
+        `المرجع ${res.settlementReference} — الصافي المودَع بالخزينة: ${formatIqd(res.netTreasuryAmount)}`,
+      );
+      setSettleGrossAmount("");
+      setSettleFeeAmount("0");
+      setSettleReferenceNote("");
+      setSettleClientRequestId(newClientRequestId());
+      await Promise.all([
+        utils.cardAccount.summary.invalidate(),
+        utils.cardAccount.movements.invalidate(),
+        utils.treasury.getDashboard.invalidate(),
+      ]);
+    },
+    onError: (e) => notify.errBig(e),
+  });
   const createRec = trpc.cardAccount.createReconciliation.useMutation({
     onSuccess: (r) => {
       const diff = D(r.difference);
@@ -337,6 +360,108 @@ export default function CardAccount() {
             الفرق {fmtAr(s.lastReconciliation.difference)}
           </span>
         </div>
+      )}
+
+      {/* ── تصفية حساب البطاقة المصرفية (الماستر) إلى خزينة الفرع ── */}
+      {accountKind === "CARD" && (
+        <Card className="border-primary/25">
+          <CardContent className="space-y-3 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="flex items-center gap-2 font-semibold">
+                  <CreditCard aria-hidden className="size-4 text-primary" />
+                  تصفية حساب البطاقة المصرفية (الماستر)
+                </h2>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  سحب دفعة الماستر وإيداع صافيها نقداً في خزينة الفرع مع احتساب عمولة المصرف (MDR) في قيد واحد متوازن.
+                </p>
+              </div>
+              {s && D(s.balance).gt(0) && !needsBranchForRecon && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setSettleGrossAmount(D(s.balance).toFixed(2))}
+                >
+                  تصفية كامل الرصيد المتاح ({formatIqd(s.balance)})
+                </Button>
+              )}
+            </div>
+
+            {needsBranchForRecon && (
+              <div className="flex items-center gap-2 rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-3 py-2 text-xs text-[var(--sem-warn)]">
+                <AlertTriangle aria-hidden className="size-4 shrink-0" />
+                اختر فرعاً محدداً من الأعلى لتنفيذ تصفية البطاقة المصرفية وإيداع الصافي في خزينة ذلك الفرع.
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div>
+                <Label htmlFor="settle-gross">المبلغ الإجمالي المسحوب من البطاقة (د.ع) *</Label>
+                <MoneyInput
+                  id="settle-gross"
+                  value={settleGrossAmount}
+                  onChange={setSettleGrossAmount}
+                  placeholder="0"
+                  ariaLabel="المبلغ الإجمالي المسحوب من البطاقة"
+                />
+              </div>
+              <div>
+                <Label htmlFor="settle-fee">عمولة المصرف (MDR) (د.ع)</Label>
+                <MoneyInput
+                  id="settle-fee"
+                  value={settleFeeAmount}
+                  onChange={setSettleFeeAmount}
+                  placeholder="0"
+                  ariaLabel="عمولة المصرف MDR"
+                />
+              </div>
+              <div>
+                <Label htmlFor="settle-note">مرجع الإشعار المصرفي / ملاحظة</Label>
+                <Input
+                  id="settle-note"
+                  value={settleReferenceNote}
+                  onChange={(e) => setSettleReferenceNote(e.target.value)}
+                  placeholder="رقم دفعة POS أو إشعار البنك…"
+                  maxLength={240}
+                />
+              </div>
+              <div className="flex flex-col justify-end gap-1">
+                {settleGrossAmount.trim() !== "" && D(settleGrossAmount).gt(0) && (
+                  <div className="text-[11px] font-semibold text-muted-foreground">
+                    الصافي للخزينة:{" "}
+                    <span className="text-foreground tabular-nums">
+                      {formatIqd(D(settleGrossAmount).minus(D(settleFeeAmount || "0")).toFixed(2))}
+                    </span>
+                  </div>
+                )}
+                <Button
+                  className="w-full"
+                  disabled={
+                    needsBranchForRecon ||
+                    settleBatchMut.isPending ||
+                    !settleGrossAmount.trim() ||
+                    D(settleGrossAmount).lte(0) ||
+                    D(settleFeeAmount || "0").lt(0) ||
+                    D(settleGrossAmount).minus(D(settleFeeAmount || "0")).lte(0)
+                  }
+                  onClick={() =>
+                    settleBatchMut.mutate({
+                      branchId: effBranch,
+                      grossAmount: D(settleGrossAmount).toFixed(2),
+                      feeAmount: D(settleFeeAmount || "0").toFixed(2),
+                      referenceNote: settleReferenceNote.trim() || undefined,
+                      clientRequestId: settleClientRequestId,
+                    })
+                  }
+                >
+                  <Landmark aria-hidden className="size-4" />
+                  {settleBatchMut.isPending ? "جارٍ التصفية…" : "اعتماد التصفية وإيداع الخزينة"}
+                </Button>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
       )}
 
       {/* ── الحركات ── */}

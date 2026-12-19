@@ -390,16 +390,19 @@ async function postPurchaseUsdEntriesTx(
     originalReceiptId?: number;
     po: PurchaseOrderRow;
     request: PurchaseSupplierUsdSystemPaymentRequest;
+    effectiveCarryingIqd?: ReturnType<typeof money>;
     createdBy: number;
     reversed: boolean;
   },
 ): Promise<void> {
   const amounts = requestAmounts(args.request);
+  const effectiveCarryingIqd = args.effectiveCarryingIqd ?? amounts.carryingIqd;
+  const effectiveFxDiff = effectiveCarryingIqd.minus(amounts.chargedIqd);
   const sign = args.reversed ? money(-1) : money(1);
   // PAYMENT_IN is the compensating AP restoration and therefore remains a
   // positive amount (purchase payable reconciliation adds PAYMENT_IN).
-  const paymentAmount = amounts.carryingIqd;
-  const fxAmount = amounts.fxDiff.times(sign);
+  const paymentAmount = effectiveCarryingIqd;
+  const fxAmount = effectiveFxDiff.times(sign);
   const feeAmount = amounts.feeIqd.times(sign);
   const direction = args.reversed ? "IN" : "OUT";
   const paymentRole = paymentAssetRole(
@@ -438,8 +441,8 @@ async function postPurchaseUsdEntriesTx(
       paymentComponents,
     ),
   });
-  if (!amounts.fxDiff.isZero()) {
-    const originalGain = amounts.fxDiff.isPositive();
+  if (!effectiveFxDiff.isZero()) {
+    const originalGain = effectiveFxDiff.isPositive();
     // amount is signed (gain positive, loss negative). Keeping the payment
     // asset as the base debit lets signedPostingLines flip only the loss case.
     const fxDebitRole: AccountRole = paymentRole;
@@ -511,29 +514,38 @@ async function assertMaterializedEntriesTx(
   tx: Tx,
   receipt: ReceiptRow,
   request: PurchaseSupplierUsdSystemPaymentRequest,
-): Promise<void> {
+): Promise<ReturnType<typeof money>> {
   const entries = await tx
     .select()
     .from(accountingEntries)
     .where(eq(accountingEntries.receiptId, Number(receipt.id)))
     .for("update");
+  const [bookSource] = await tx
+    .select({ amount: supplierBookSettlementSources.amount })
+    .from(supplierBookSettlementSources)
+    .where(eq(supplierBookSettlementSources.sourceReceiptId, Number(receipt.id)))
+    .limit(1);
   const amounts = requestAmounts(request);
+  const effectiveCarryingIqd = bookSource
+    ? money(bookSource.amount)
+    : amounts.carryingIqd;
+  const effectiveFxDiff = effectiveCarryingIqd.minus(amounts.chargedIqd);
   const expectedCount =
-    1 + (amounts.fxDiff.isZero() ? 0 : 1) + (amounts.feeIqd.gt(0) ? 1 : 0);
+    1 + (effectiveFxDiff.isZero() ? 0 : 1) + (amounts.feeIqd.gt(0) ? 1 : 0);
   const payment = entries.filter((entry) => entry.entryType === "PAYMENT_OUT");
   const fx = entries.filter((entry) => entry.entryType === "EXCHANGE_FX_DIFF");
   const fee = entries.filter((entry) => entry.entryType === "EXCHANGE_FEE");
   if (
     entries.length !== expectedCount ||
     payment.length !== 1 ||
-    !money(payment[0]!.amount).eq(amounts.carryingIqd) ||
+    !money(payment[0]!.amount).eq(effectiveCarryingIqd) ||
     payment[0]!.dedupeKey !== `POUSD-PAY:${receipt.id}` ||
     Number(payment[0]!.purchaseOrderId ?? 0) !== request.purchaseOrderId ||
     Number(payment[0]!.supplierId ?? 0) !== Number(receipt.partyId) ||
-    (amounts.fxDiff.isZero()
+    (effectiveFxDiff.isZero()
       ? fx.length !== 0
       : fx.length !== 1 ||
-        !money(fx[0]!.amount).eq(amounts.fxDiff) ||
+        !money(fx[0]!.amount).eq(effectiveFxDiff) ||
         fx[0]!.dedupeKey !== `POUSD-FX:${receipt.id}`) ||
     (amounts.feeIqd.isZero()
       ? fee.length !== 0
@@ -547,6 +559,7 @@ async function assertMaterializedEntriesTx(
       "قيود تسديد USD الأصلية ناقصة أو زائدة أو لا تطابق المصدر المثبت",
     );
   }
+  return effectiveCarryingIqd;
 }
 
 async function preparePurchaseUsdInvoiceSettlementTx(
@@ -711,20 +724,21 @@ export async function materializePurchaseUsdSettlementTx(
     supplier,
     amounts.settledUsd,
   );
-  const effectiveIqd = preparedInvoice
+  const effectiveCarryingIqd = preparedInvoice
     ? money(preparedInvoice.amountIqd)
     : amounts.carryingIqd;
   await postPurchaseUsdEntriesTx(tx, {
     receiptId: Number(args.receipt.id),
     po,
     request: args.request,
+    effectiveCarryingIqd,
     createdBy: args.approverUserId,
     reversed: false,
   });
   await adjustSupplierBalance(
     tx,
     Number(po.supplierId),
-    effectiveIqd.negated(),
+    effectiveCarryingIqd.negated(),
   );
   await adjustSupplierBalanceUsd(
     tx,
@@ -734,7 +748,7 @@ export async function materializePurchaseUsdSettlementTx(
   await tx
     .update(purchaseOrders)
     .set({
-      paidAmount: toDbMoney(money(po.paidAmount).plus(effectiveIqd)),
+      paidAmount: toDbMoney(money(po.paidAmount).plus(effectiveCarryingIqd)),
       paidUsd: toDbMoney(money(po.paidUsd).plus(amounts.settledUsd)),
     })
     .where(eq(purchaseOrders.id, Number(po.id)));
@@ -755,7 +769,7 @@ export async function materializePurchaseUsdSettlementTx(
           purpose: "PURCHASE_USD_INVOICE_SETTLEMENT",
           sourceReceiptId: Number(args.receipt.id),
           sourceAccountingEntryId: Number(payEntry.id),
-          settledIqd: toDbMoney(effectiveIqd),
+          settledIqd: toDbMoney(effectiveCarryingIqd),
           settledUsd: preparedInvoice.amountUsd,
           entry: payEntry,
           receipt: args.receipt,
@@ -768,7 +782,7 @@ export async function materializePurchaseUsdSettlementTx(
         JSON.stringify({
           purchaseOrderId: Number(po.id),
           invoice: preparedInvoice.invoice,
-          amount: toDbMoney(effectiveIqd),
+          amount: toDbMoney(effectiveCarryingIqd),
           currencyAmount: preparedInvoice.amountUsd,
         }),
       ),
@@ -781,7 +795,7 @@ export async function materializePurchaseUsdSettlementTx(
         sourceReceiptId: Number(args.receipt.id),
         sourceExchangeTransactionId: null,
         kind: "PAYMENT",
-        amount: toDbMoney(effectiveIqd),
+        amount: toDbMoney(effectiveCarryingIqd),
         sourceSnapshot,
         sourceHash: sha256(sourceSnapshot),
         planHash: sha256(stableCanonical({ sourceSnapshot, targetSnapshot })),
@@ -793,7 +807,7 @@ export async function materializePurchaseUsdSettlementTx(
     await tx.insert(supplierBookSettlementAllocations).values({
       sourceId,
       supplierInvoiceId: Number(preparedInvoice.invoice.id),
-      allocatedAmount: toDbMoney(effectiveIqd),
+      allocatedAmount: toDbMoney(effectiveCarryingIqd),
       allocatedCurrencyAmount: preparedInvoice.amountUsd,
       targetSnapshot,
       targetHash: sha256(targetSnapshot),
@@ -867,7 +881,11 @@ export async function reversePurchaseUsdSettlementTx(
     args.originalReceipt,
     args.request,
   );
-  await assertMaterializedEntriesTx(tx, args.originalReceipt, args.request);
+  const effectiveCarryingIqd = await assertMaterializedEntriesTx(
+    tx,
+    args.originalReceipt,
+    args.request,
+  );
   const amounts = requestAmounts(args.request);
   if (
     args.cancellationReceipt.direction !== "IN" ||
@@ -879,7 +897,7 @@ export async function reversePurchaseUsdSettlementTx(
     Number(args.cancellationReceipt.partyId ?? 0) !==
       Number(args.originalReceipt.partyId) ||
     !money(args.cancellationReceipt.amount).eq(amounts.cashOutIqd) ||
-    money(po.paidAmount).lt(amounts.carryingIqd) ||
+    money(po.paidAmount).lt(effectiveCarryingIqd) ||
     money(po.paidUsd).lt(amounts.settledUsd)
   ) {
     failConflict("طلب عكس تسديد USD لا يطابق الأصل أو سيجعل المدفوع سالباً");
@@ -901,10 +919,11 @@ export async function reversePurchaseUsdSettlementTx(
     originalReceiptId: Number(args.originalReceipt.id),
     po,
     request: args.request,
+    effectiveCarryingIqd,
     createdBy: args.approverUserId,
     reversed: true,
   });
-  await adjustSupplierBalance(tx, Number(po.supplierId), amounts.carryingIqd);
+  await adjustSupplierBalance(tx, Number(po.supplierId), effectiveCarryingIqd);
   const rawUsdRestore = amounts.settledUsd.minus(money(unappliedBook.usdUndo));
   const residualUsdRestore = rawUsdRestore.gt(0)
     ? round2(rawUsdRestore)
@@ -915,7 +934,7 @@ export async function reversePurchaseUsdSettlementTx(
   await tx
     .update(purchaseOrders)
     .set({
-      paidAmount: toDbMoney(money(po.paidAmount).minus(amounts.carryingIqd)),
+      paidAmount: toDbMoney(money(po.paidAmount).minus(effectiveCarryingIqd)),
       paidUsd: toDbMoney(money(po.paidUsd).minus(amounts.settledUsd)),
     })
     .where(eq(purchaseOrders.id, Number(po.id)));

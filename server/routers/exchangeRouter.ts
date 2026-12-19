@@ -29,17 +29,58 @@ const signedMoneyStr = z.string().regex(/^-?\d+(\.\d{1,2})?$/, "مبلغ غير 
 const rateStr = z.string().regex(/^\d+(\.\d{1,4})?$/, "سعر صرف غير صالح (موجب، ٤ منازل كحدّ أقصى)");
 const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "تاريخ غير صالح (YYYY-MM-DD)");
 
-/** يحلّ فرع العملية النقدية: المدير = فرعه؛ admin يمرّر branchId صراحةً. */
+/** يحلّ فرع العملية النقدية: العابر للفروع (admin/owner) يمرّر branchId أو فرعه المُسنَد؛ المقيّد بفرع يُلزم بفرعه حصراً دون افتراض فرع صامت. */
 function resolveBranchId(ctx: any, inputBranchId?: number): number {
-  const b = ctx.user.branchId == null ? inputBranchId : Number(ctx.user.branchId);
-  if (b == null) {
-    throw new TRPCError({ code: "BAD_REQUEST", message: "حدّد الفرع (branchId)" });
+  if (canCrossBranches(ctx.user)) {
+    const b =
+      inputBranchId != null
+        ? Number(inputBranchId)
+        : ctx.user.branchId != null
+          ? Number(ctx.user.branchId)
+          : undefined;
+    if (!b || b <= 0) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذّر تحديد فرع عملية الصيرفة",
+          why: "حسابك عابر للفروع ولم يُحدَّد فرع مستهدف لهذه الحركة",
+          doThis: "اختر الفرع المطلوب من قائمة الفروع في نموذج الصيرفة ثم أعد الإرسال",
+        }),
+      });
+    }
+    return b;
   }
-  return b;
+  if (ctx.user.branchId == null) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "لا فرع مُسنَد لهذا المستخدم",
+        why: "حسابك غير مرتبط بفرع ولا يملك صلاحية عبور الفروع",
+        doThis: "اطلب من المالك أو مدير النظام إسناد فرع لحسابك ثم أعد المحاولة",
+      }),
+    });
+  }
+  const assigned = Number(ctx.user.branchId);
+  if (inputBranchId != null && Number(inputBranchId) !== assigned) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذّر تنفيذ حركة صيرفة لفرع آخر",
+        why: `صلاحيتك محصورة بفرعك المُسنَد (#${assigned}) بينما الطلب موجّه للفرع (#${inputBranchId})`,
+        doThis: "اختر فرعك الحالي أو اطلب من المالك تنفيذ الحركة عبر الفروع",
+      }),
+    });
+  }
+  return assigned;
 }
 
 function actorOf(ctx: any, branchId: number) {
-  return { userId: ctx.user.id, branchId, role: ctx.user.role };
+  return {
+    userId: ctx.user.id,
+    branchId,
+    role: ctx.user.role,
+    isOwner: Boolean(ctx.user.isOwner),
+  };
 }
 
 export const exchangeRouter = router({

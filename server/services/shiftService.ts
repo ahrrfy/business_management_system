@@ -7,6 +7,7 @@ import {
   accrualObligationEvents,
   accrualObligations,
   cashCustodyCounts,
+  cashDailyReconciliations,
   deliveryConsignments,
   digitalSaleIntents,
   employeeAdvances,
@@ -39,17 +40,20 @@ import { postEntry } from "./ledgerService";
 import {
   MATERIALIZED_RECEIPT_STATUSES,
   assertCashOutAvailable,
+  assertCashTransferAvailable,
   assertTreasuryOutException,
   computeDrawerCashBalance,
   lockCashSourceForUpdate,
   materializedDrawerCashConditions,
 } from "./cash/cashAvailability";
+import { findIdempotentRefId, recordIdempotencyKey } from "./idempotency";
+import { logAuditTx } from "./auditService";
 import {
   type FinancialCellProvenancePayload,
   type ProvenanceSubItem,
   computeProvenanceReconciliation,
 } from "@shared/financialProvenance";
-import { baghdadToday, utcTodayStart } from "./businessDay";
+import { baghdadDateStr, baghdadToday, todayUtcDate, utcTodayStart } from "./businessDay";
 import { assertPeriodOpen } from "./periodLockService";
 import { lockBranchMonthCloseGate } from "./reports/monthCloseGate";
 import {
@@ -65,7 +69,7 @@ import {
 } from "./cash/custodyBlindCount";
 import { hasOperationPolicy, operationDecision } from "@shared/operationPermissions";
 import { getAmbientAuditContext } from "./ambientAuditContext";
-import { storedOperationUser } from "./authorization/operationAuthority";
+import { assertOperationAuthorityTx, storedOperationUser } from "./authorization/operationAuthority";
 import { classifyHrReceipt } from "./hr/receiptClassification";
 
 /**
@@ -874,6 +878,754 @@ export async function closeShift(
   return withTx(executeClose, { gate: "FINANCIAL_WRITER" });
 }
 
+/**
+ * إعادة عدّ وتصحيح وردية مغلقة بالخطأ في نفس يوم إغلاقها (قبل إقفال الفترة ومطابقة اليوم).
+ * تعدّل countedCash وvariance وتسوي فروقات CH-* / SHR-* وSV-* ذرياً تحت القفل مع سجل تدقيق كامل.
+ */
+export async function recountClosedShift(
+  input: {
+    shiftId: number;
+    countedCash: string;
+    countedBreakdown?: Record<string, number> | null;
+    varianceReasonCode?: ShiftVarianceCode | null;
+    varianceReason?: string | null;
+    recountReason: string;
+    clientRequestId: string;
+  },
+  actor: Actor & { role?: string; isOwner?: boolean },
+) {
+  const recountReason = (input.recountReason ?? "").trim();
+  if (recountReason.length < 5) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "سبب إعادة عدّ الوردية قصير جداً",
+        why: "تصحيح وردية مغلقة يتطلب توثيق سبب الخطأ بوضوح في سجل التدقيق",
+        doThis: "اكتب سبباً واضحاً لا يقل عن ٥ أحرف يوضّح ملابسات إعادة العدّ",
+      }),
+    });
+  }
+  const clientRequestId = (input.clientRequestId ?? "").trim();
+  if (!clientRequestId || clientRequestId.length > 64) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "معرّف طلب إعادة العدّ غير صالح",
+        why: `طول المعرّف المُرسل (${clientRequestId.length}) يجب أن يكون بين ١ و٦٤ محرفاً لمنع تكرار التصحيح`,
+        doThis: "أغلق نافذة إعادة العدّ وافتحها من جديد ليُولَّد معرّف طلب صالح",
+      }),
+    });
+  }
+
+  return withTx(
+    async (tx) => {
+      const [sh] = await tx
+        .select()
+        .from(shifts)
+        .where(eq(shifts.id, input.shiftId))
+        .for("update")
+        .limit(1);
+      if (!sh) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: appErrorMessage({
+            what: `الوردية #${input.shiftId} غير موجودة`,
+            why: "لم يُعثر على سجل وردية بهذا الرقم في قاعدة البيانات",
+            doThis: "حدّث جدول الورديات واختر وردية مغلقة صحيحة من القائمة",
+          }),
+        });
+      }
+
+      const actorAuthority = await loadCurrentOperationalAuthorityTx(
+        tx,
+        actor.userId,
+      );
+      const isOwner = Boolean(actor.isOwner) || Boolean(actorAuthority.isOwner);
+      const liveRole = isOwner ? "admin" : actorAuthority.role;
+      const effectiveActorBranchId = actorAuthority.branchId ?? actor.branchId;
+      const canonicalAuthorized = await assertOperationAuthorityTx(
+        tx,
+        actor,
+        "shifts.recountClosed",
+        liveRole === "admin" || liveRole === "manager",
+      );
+
+      if (liveRole !== "admin") {
+        if (liveRole !== "manager" && !canonicalAuthorized) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: appErrorMessage({
+              what: "ليست لديك صلاحية إعادة عدّ وردية مغلقة",
+              why: "إعادة عدّ الوردية المغلقة محصورة بالمالك أو مدير النظام أو مدير الفرع",
+              doThis: "اطلب من مدير الفرع أو المالك تنفيذ تصحيح عدّ الوردية",
+            }),
+          });
+        }
+        if (Number(sh.branchId) !== Number(effectiveActorBranchId)) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: appErrorMessage({
+              what: "تعذّرت إعادة عدّ وردية في فرع آخر",
+              why: `الوردية تتبع الفرع #${sh.branchId} بينما صلاحيتك محصورة بالفرع #${effectiveActorBranchId}`,
+              doThis: "اطلب من مدير ذلك الفرع أو المالك تنفيذ إعادة العدّ",
+            }),
+          });
+        }
+      }
+
+      const existingRef = await findIdempotentRefId(
+        tx,
+        "shift.recountClosed",
+        clientRequestId,
+      );
+      if (existingRef != null) {
+        if (Number(existingRef) !== Number(input.shiftId)) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: appErrorMessage({
+              what: "تعارض في معرّف طلب إعادة العدّ",
+              why: `المعرّف المُرسل مستعمل مسبقاً لتصحيح الوردية #${existingRef} لا الوردية #${input.shiftId}`,
+              doThis: "أغلق نافذة إعادة العدّ وافتحها مجدداً لتوليد معرّف طلب جديد",
+            }),
+          });
+        }
+        return {
+          shiftId: input.shiftId,
+          branchId: Number(sh.branchId),
+          expectedCash: toDbMoney(money(sh.expectedCash ?? "0")),
+          previousCountedCash: toDbMoney(money(sh.countedCash ?? "0")),
+          countedCash: toDbMoney(money(sh.countedCash ?? "0")),
+          previousVariance: toDbMoney(money(sh.variance ?? "0")),
+          variance: toDbMoney(money(sh.variance ?? "0")),
+          reconciliationStatus: sh.reconciliationStatus,
+          idempotent: true as const,
+        };
+      }
+
+      if (sh.status !== "CLOSED" || sh.closedAt == null) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "تعذّرت إعادة عدّ الوردية",
+            why: "الوردية ما تزال مفتوحة ولم تُغلق بعد",
+            doThis: "أغلق الوردية بالعدّ الفعلي مباشرة من زر الإغلاق",
+          }),
+        });
+      }
+
+      const closedAtDate = new Date(sh.closedAt);
+      const closedUtcYmd = closedAtDate.toISOString().slice(0, 10);
+      const closedBaghdadYmd = baghdadDateStr(closedAtDate);
+      if (
+        closedBaghdadYmd !== baghdadToday() &&
+        closedUtcYmd !== todayUtcDate()
+      ) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "تعذّرت إعادة عدّ الوردية المغلقة",
+            why: `الوردية أُغلقت في يومٍ سابق (${closedBaghdadYmd})، وإعادة العدّ متاحة في يوم الإغلاق فقط قبل إقفال اليوم`,
+            doThis: "عالِج فروقات الأيام السابقة عبر شاشة قضايا فروقات النقد في الخزينة",
+          }),
+        });
+      }
+
+      const branchId = Number(sh.branchId);
+      await assertPeriodOpen(tx, new Date());
+      await assertPeriodOpen(tx, closedAtDate);
+
+      const [dailyRecon] = await tx
+        .select({
+          id: cashDailyReconciliations.id,
+          status: cashDailyReconciliations.status,
+        })
+        .from(cashDailyReconciliations)
+        .where(
+          and(
+            eq(cashDailyReconciliations.branchId, branchId),
+            eq(cashDailyReconciliations.businessDate, closedUtcYmd),
+          ),
+        )
+        .for("update")
+        .limit(1);
+      if (dailyRecon?.status === "CLOSED") {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "تعذّرت إعادة عدّ الوردية بعد إقفال مطابقة اليوم",
+            why: `مطابقة خزينة يوم ${closedUtcYmd} مغلقة ومعتمدة حالياً`,
+            doThis: "أعد فتح مطابقة إقفال اليوم من شاشة إقفال اليوم أولاً، ثم نفّذ إعادة عدّ الوردية",
+          }),
+        });
+      }
+
+      const [settledSurplusEntry] = await tx
+        .select({ id: accountingEntries.id })
+        .from(accountingEntries)
+        .where(
+          or(
+            like(
+              accountingEntries.dedupeKey,
+              `VARIANCE_SURPLUS_SETTLE:SHIFT:${input.shiftId}:%`,
+            ),
+            like(
+              accountingEntries.dedupeKey,
+              `VARIANCE_SURPLUS_REVENUE:SHIFT:${input.shiftId}:%`,
+            ),
+          ),
+        )
+        .limit(1);
+      if (settledSurplusEntry) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "تعذّرت إعادة عدّ الوردية",
+            why: "تمت تسوية أو ردّ فائض هذه الوردية مسبقاً بقرار مالي مستقل",
+            doThis: "راجع حركات الخزينة وقضايا الفروقات لمعالجة الأثر المالي",
+          }),
+        });
+      }
+
+      const expected =
+        sh.expectedCash != null
+          ? money(sh.expectedCash)
+          : await computeExpectedCash(tx, input.shiftId, sh.openingBalance);
+      const oldCounted = money(sh.countedCash ?? "0");
+      const oldVariance =
+        sh.variance != null ? money(sh.variance) : oldCounted.minus(expected);
+      const newCounted = money(input.countedCash);
+      const newVariance = newCounted.minus(expected);
+      const deltaCounted = newCounted.minus(oldCounted);
+
+      if (deltaCounted.isZero()) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "لم يتغيّر النقد المعدود",
+            why: `المبلغ الجديد (${toDbMoney(newCounted)} د.ع) مطابق للمعدود المسجّل مسبقاً`,
+            doThis: "أدخل النقد المعدود الفعلي الصحيح المختلف عن القيمة السابقة",
+          }),
+        });
+      }
+
+      const newHasVariance = hasCashVariance(newVariance);
+      validateCashBreakdown(input.countedBreakdown, newCounted, {
+        requiredWhenPositive: newHasVariance,
+      });
+
+      if (
+        newHasVariance &&
+        !isOwner &&
+        liveRole !== "admin" &&
+        Number(sh.userId) === actor.userId
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر اعتماد فرق الوردية ذاتياً",
+            why: "لا يجوز لصاحب الوردية اعتماد فرق نقدي على درج ورديته الخاصة (فصل المهام)",
+            doThis: "اطلب من المالك أو مدير آخر مراجعة إعادة العدّ واعتمادها",
+          }),
+        });
+      }
+
+      const reasonCode: ShiftVarianceCode =
+        input.varianceReasonCode ?? sh.varianceReasonCode ?? "COUNT_ERROR";
+      const varianceReasonText = (
+        input.varianceReason?.trim() || recountReason
+      ).slice(0, 500);
+
+      // فحص إيصال SV-<shiftId> الفعّال السابق (إن وُجد) وقفل ذمة السلفة المرتبطة به إن كانت عجزاً
+      const [activeOldSv] = await tx
+        .select()
+        .from(receipts)
+        .where(
+          and(
+            eq(receipts.shiftId, input.shiftId),
+            eq(receipts.referenceNumber, `SV-${input.shiftId}`),
+            eq(receipts.status, "COMPLETED"),
+          ),
+        )
+        .for("update")
+        .limit(1);
+
+      let oldAdvanceRow: typeof employeeAdvances.$inferSelect | null = null;
+      let oldShortageWasLoss = false;
+      if (activeOldSv && activeOldSv.direction === "OUT") {
+        const [adv] = await tx
+          .select()
+          .from(employeeAdvances)
+          .where(eq(employeeAdvances.receiptId, Number(activeOldSv.id)))
+          .for("update")
+          .limit(1);
+        if (adv) {
+          if (
+            adv.status !== "ACTIVE" ||
+            !money(adv.remaining).eq(money(adv.amount))
+          ) {
+            throw new TRPCError({
+              code: "PRECONDITION_FAILED",
+              message: appErrorMessage({
+                what: "تعذّرت إعادة عدّ الوردية",
+                why: "ذمّة عجز الوردية السابقة دخلت مسير استقطاع أو سُدِّد جزء منها بالفعل",
+                doThis: "عالِج الذمة من شاشة سلف وذمم الموظفين بدلاً من تعديل إغلاق الوردية",
+              }),
+            });
+          }
+          oldAdvanceRow = adv;
+        } else {
+          oldShortageWasLoss = true;
+        }
+      }
+
+      // ترتيب التدفقات الذري: نُدخل كل التدفقات الموجبة إلى الدرج أولاً، ثم نُخرج التدفقات السالبة،
+      // حتى لا ينخفض رصيد الدرج عن الصفر في أي خطوة وسيطة وينتهي عند 0.00 تماماً.
+
+      // (١-أ) تدفق وارد للدرج: استرداد فرق النقد الزائد من الخزينة إلى الدرج عند خفض المعدود (deltaCounted < 0)
+      let recountAdjustmentRef: string | null = null;
+      if (deltaCounted.isNegative()) {
+        const excessAmount = deltaCounted.abs();
+        assertTreasuryOutException("SHIFT_FLOAT_INTERNAL");
+        await assertCashTransferAvailable(tx, {
+          source: { branchId, cashBucket: "TREASURY" },
+          destination: { branchId, cashBucket: "DRAWER", shiftId: input.shiftId },
+          amount: excessAmount,
+          operation: "استرداد فرق إعادة عدّ الوردية من الخزينة إلى الدرج",
+        });
+        const shrRef = `SHR-${input.shiftId}-${clientRequestId.slice(0, 16)}`;
+        recountAdjustmentRef = shrRef;
+        const tOut = await tx.insert(receipts).values({
+          branchId,
+          shiftId: null,
+          direction: "OUT",
+          amount: toDbMoney(excessAmount),
+          paymentMethod: "CASH",
+          cashBucket: "TREASURY",
+          referenceNumber: shrRef,
+          status: "COMPLETED",
+          approvalStatus: "APPROVED",
+          approvedBy: actor.userId,
+          partyType: "OTHER",
+          description: `تصحيح وإرجاع فرق إعادة عدّ وردية #${input.shiftId} من الخزينة (${recountReason})`,
+          createdBy: actor.userId,
+        });
+        const tOutId = extractInsertId(tOut);
+        await tx.insert(receipts).values({
+          branchId,
+          shiftId: input.shiftId,
+          direction: "IN",
+          amount: toDbMoney(excessAmount),
+          paymentMethod: "CASH",
+          cashBucket: "DRAWER",
+          referenceNumber: shrRef,
+          status: "COMPLETED",
+          approvalStatus: "APPROVED",
+          approvedBy: actor.userId,
+          partyType: "OTHER",
+          description: `استلام فرق إعادة عدّ وردية #${input.shiftId} في الدرج للتسوية (${recountReason})`,
+          createdBy: actor.userId,
+        });
+        await postEntry(tx, {
+          entryType: "SHIFT_FLOAT_OUT",
+          postingIntent: createPostingIntent(
+            "SHIFT_FLOAT_FROM_TREASURY",
+            "SHIFT_FLOAT_OUT",
+            [debitLine("CASH", excessAmount), creditLine("TREASURY_CASH", excessAmount)],
+          ),
+          branchId,
+          receiptId: tOutId,
+          amount: excessAmount,
+          dedupeKey: `SHIFT_RECOUNT_SHR:${input.shiftId}:${clientRequestId}`,
+          notes: `إعادة عدّ وردية #${input.shiftId}: ${recountReason}`,
+          createdBy: actor.userId,
+        });
+      }
+
+      // (١-ب) تدفق وارد للدرج: عكس عجز سابق (activeOldSv.direction === 'OUT')
+      if (activeOldSv && activeOldSv.direction === "OUT") {
+        const oldShortage = money(activeOldSv.amount);
+        const revInRes = await tx.insert(receipts).values({
+          branchId,
+          shiftId: input.shiftId,
+          direction: "IN",
+          amount: toDbMoney(oldShortage),
+          paymentMethod: "CASH",
+          cashBucket: "DRAWER",
+          referenceNumber: `SV-${input.shiftId}`,
+          status: "REVERSED",
+          approvalStatus: "APPROVED",
+          approvedBy: actor.userId,
+          partyType: "OTHER",
+          description: `عكس عجز وردية #${input.shiftId} بسبب إعادة العدّ (${recountReason})`,
+          createdBy: actor.userId,
+        });
+        const revInId = extractInsertId(revInRes);
+        await tx
+          .update(receipts)
+          .set({ status: "REVERSED" })
+          .where(eq(receipts.id, Number(activeOldSv.id)));
+
+        if (oldAdvanceRow) {
+          const revComponents: PostingSourceComponents = {
+            roleDebits: { CASH: oldShortage },
+            roleCredits: { EMPLOYEE_ADVANCES: oldShortage },
+          };
+          await postEntry(tx, {
+            entryType: "PAYMENT_IN",
+            branchId,
+            receiptId: revInId,
+            amount: oldShortage,
+            paymentMethod: "CASH",
+            postingSourceComponents: revComponents,
+            postingIntent: createPostingIntent(
+              "PAYMENT_IN_EMPLOYEE_ADVANCE_REPAYMENT",
+              "PAYMENT_IN",
+              signedPostingLines("CASH", "EMPLOYEE_ADVANCES", oldShortage),
+              revComponents,
+            ),
+            createdBy: actor.userId,
+            dedupeKey: `SHIFT_RECOUNT_SV_REV:${input.shiftId}:${clientRequestId}`,
+            notes: `إلغاء ذمة عجز وردية #${input.shiftId} بعد إعادة العدّ (${recountReason})`,
+          });
+          await tx
+            .update(employeeAdvances)
+            .set({
+              remaining: "0.00",
+              status: "CANCELLED",
+              note: `${oldAdvanceRow.note ?? ""} · أُلغي بإعادة العدّ: ${recountReason}`.slice(
+                0,
+                255,
+              ),
+            })
+            .where(eq(employeeAdvances.id, Number(oldAdvanceRow.id)));
+        } else if (oldShortageWasLoss) {
+          const revLossComponents: PostingSourceComponents = {
+            roleDebits: { CASH: oldShortage },
+            roleCredits: { LOSSES: oldShortage },
+          };
+          await postEntry(tx, {
+            entryType: "PAYMENT_IN",
+            branchId,
+            receiptId: revInId,
+            amount: oldShortage,
+            cost: oldShortage.neg(),
+            profit: oldShortage,
+            paymentMethod: "CASH",
+            postingSourceComponents: revLossComponents,
+            postingIntent: createPostingIntent(
+              "PAYMENT_IN_OTHER",
+              "PAYMENT_IN",
+              signedPostingLines("CASH", "LOSSES", oldShortage),
+              revLossComponents,
+            ),
+            createdBy: actor.userId,
+            dedupeKey: `SHIFT_RECOUNT_SV_REV:${input.shiftId}:${clientRequestId}`,
+            notes: `عكس خسارة عجز وردية #${input.shiftId} بعد إعادة العدّ (${recountReason})`,
+          });
+        }
+      }
+
+      // (١-ج) تدفق وارد للدرج: إثبات زيادة جديدة (newVariance > 0)
+      if (newHasVariance && newVariance.isPositive()) {
+        const surplusAmount = newVariance;
+        const inRes = await tx.insert(receipts).values({
+          branchId,
+          shiftId: input.shiftId,
+          direction: "IN",
+          amount: toDbMoney(surplusAmount),
+          paymentMethod: "CASH",
+          cashBucket: "DRAWER",
+          referenceNumber: `SV-${input.shiftId}`,
+          status: "COMPLETED",
+          approvalStatus: "APPROVED",
+          approvedBy: actor.userId,
+          partyType: "OTHER",
+          description: `تسجيل زيادة نقد وردية #${input.shiftId} بعد إعادة العدّ (${reasonCode}: ${varianceReasonText})`,
+          createdBy: actor.userId,
+        });
+        const inReceiptId = extractInsertId(inRes);
+        const sourceComponents: PostingSourceComponents = {
+          roleDebits: { CASH: surplusAmount },
+          roleCredits: { OTHER_LIABILITY: surplusAmount },
+        };
+        await postEntry(tx, {
+          entryType: "PAYMENT_IN",
+          branchId,
+          receiptId: inReceiptId,
+          amount: surplusAmount,
+          paymentMethod: "CASH",
+          postingSourceComponents: sourceComponents,
+          postingIntent: createPostingIntent(
+            "PAYMENT_IN_OTHER",
+            "PAYMENT_IN",
+            signedPostingLines("CASH", "OTHER_LIABILITY", surplusAmount),
+            sourceComponents,
+          ),
+          createdBy: actor.userId,
+          dedupeKey: `SHIFT_RECOUNT_SV_NEW:${input.shiftId}:${clientRequestId}`,
+          notes: `زيادة وردية #${input.shiftId} بعد إعادة العدّ (${reasonCode}: ${varianceReasonText})`,
+        });
+      }
+
+      // (٢-أ) تدفق صادر من الدرج: عكس زيادة سابقة (activeOldSv.direction === 'IN')
+      if (activeOldSv && activeOldSv.direction === "IN") {
+        const oldSurplus = money(activeOldSv.amount);
+        await assertCashOutAvailable(tx, {
+          branchId,
+          cashBucket: "DRAWER",
+          shiftId: input.shiftId,
+          amount: oldSurplus,
+          operation: "عكس زيادة وردية سابقة عند إعادة العدّ",
+        });
+        const revOutRes = await tx.insert(receipts).values({
+          branchId,
+          shiftId: input.shiftId,
+          direction: "OUT",
+          amount: toDbMoney(oldSurplus),
+          paymentMethod: "CASH",
+          cashBucket: "DRAWER",
+          referenceNumber: `SV-${input.shiftId}`,
+          status: "REVERSED",
+          approvalStatus: "APPROVED",
+          approvedBy: actor.userId,
+          partyType: "OTHER",
+          description: `عكس زيادة وردية #${input.shiftId} بسبب إعادة العدّ (${recountReason})`,
+          createdBy: actor.userId,
+        });
+        const revOutId = extractInsertId(revOutRes);
+        await tx
+          .update(receipts)
+          .set({ status: "REVERSED" })
+          .where(eq(receipts.id, Number(activeOldSv.id)));
+
+        const revSurplusComponents: PostingSourceComponents = {
+          roleDebits: { OTHER_LIABILITY: oldSurplus },
+          roleCredits: { CASH: oldSurplus },
+        };
+        await postEntry(tx, {
+          entryType: "PAYMENT_OUT",
+          branchId,
+          receiptId: revOutId,
+          amount: oldSurplus,
+          paymentMethod: "CASH",
+          postingSourceComponents: revSurplusComponents,
+          postingIntent: createPostingIntent(
+            "PAYMENT_OUT_OTHER",
+            "PAYMENT_OUT",
+            signedPostingLines("OTHER_LIABILITY", "CASH", oldSurplus),
+            revSurplusComponents,
+          ),
+          createdBy: actor.userId,
+          dedupeKey: `SHIFT_RECOUNT_SV_REV:${input.shiftId}:${clientRequestId}`,
+          notes: `عكس زيادة وردية #${input.shiftId} بعد إعادة العدّ (${recountReason})`,
+        });
+      }
+
+      // (٢-ب) تدفق صادر من الدرج: إثبات عجز جديد (newVariance < 0)
+      if (newHasVariance && newVariance.isNegative()) {
+        const shortageAmount = newVariance.abs();
+        const [responsibleEmp] = await tx
+          .select({
+            id: employees.id,
+            isActive: employees.isActive,
+            employmentStatus: employees.employmentStatus,
+          })
+          .from(employees)
+          .where(
+            and(
+              eq(employees.userId, Number(sh.userId)),
+              eq(employees.isActive, true),
+              sql`${employees.employmentStatus} <> 'terminated'`,
+            ),
+          )
+          .orderBy(desc(employees.id))
+          .for("update")
+          .limit(1);
+        if (!responsibleEmp && !isOwner) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: appErrorMessage({
+              what: "تعذّر تحميل عجز الوردية كذمة موظف",
+              why: `حساب صاحب الوردية #${input.shiftId} غير مربوط بسجل موظف نشط في الموارد البشرية`,
+              doThis: "اربط حساب المستخدم بسجل موظف نشط أولاً، أو نفّذ إعادة العدّ بحساب المالك لترحيل العجز كخسارة معتمدة",
+            }),
+          });
+        }
+        await assertCashOutAvailable(tx, {
+          branchId,
+          cashBucket: "DRAWER",
+          shiftId: input.shiftId,
+          amount: shortageAmount,
+          operation: "تسجيل عجز وردية بعد إعادة العدّ",
+        });
+        const outRes = await tx.insert(receipts).values({
+          branchId,
+          shiftId: input.shiftId,
+          direction: "OUT",
+          amount: toDbMoney(shortageAmount),
+          paymentMethod: "CASH",
+          cashBucket: "DRAWER",
+          referenceNumber: `SV-${input.shiftId}`,
+          status: "COMPLETED",
+          approvalStatus: "APPROVED",
+          approvedBy: actor.userId,
+          partyType: "OTHER",
+          description: responsibleEmp
+            ? `تسوية عجز وردية #${input.shiftId} بذمة الموظف بعد إعادة العدّ (${reasonCode}: ${varianceReasonText})`
+            : `تسوية عجز وردية #${input.shiftId} كخسارة معتمدة من المالك بعد إعادة العدّ (${reasonCode}: ${varianceReasonText})`,
+          createdBy: actor.userId,
+        });
+        const outReceiptId = extractInsertId(outRes);
+
+        if (responsibleEmp) {
+          const sourceComponents: PostingSourceComponents = {
+            roleDebits: { EMPLOYEE_ADVANCES: shortageAmount },
+            roleCredits: { CASH: shortageAmount },
+          };
+          const shortageEntryId = await postEntry(tx, {
+            entryType: "PAYMENT_OUT",
+            branchId,
+            receiptId: outReceiptId,
+            amount: shortageAmount,
+            paymentMethod: "CASH",
+            postingSourceComponents: sourceComponents,
+            postingIntent: createPostingIntent(
+              "PAYMENT_OUT_EMPLOYEE_ADVANCE",
+              "PAYMENT_OUT",
+              signedPostingLines("EMPLOYEE_ADVANCES", "CASH", shortageAmount),
+              sourceComponents,
+            ),
+            createdBy: actor.userId,
+            dedupeKey: `SHIFT_RECOUNT_SV_NEW:${input.shiftId}:${clientRequestId}`,
+            notes: `عجز وردية #${input.shiftId} بذمة الموظف بعد إعادة العدّ (${reasonCode}: ${varianceReasonText})`,
+          });
+          await tx.insert(employeeAdvances).values({
+            employeeId: Number(responsibleEmp.id),
+            branchId,
+            amount: toDbMoney(shortageAmount),
+            remaining: toDbMoney(shortageAmount),
+            monthlyDeduction: null,
+            sourceType: "OTHER_DEDUCTION",
+            payrollPeriod: null,
+            status: "ACTIVE",
+            receiptId: outReceiptId,
+            sourceEntryId: shortageEntryId,
+            note: `ذمة عجز وردية #${input.shiftId} بعد إعادة العدّ (${reasonCode}: ${varianceReasonText})`.slice(
+              0,
+              255,
+            ),
+            createdBy: actor.userId,
+            grantedAt: new Date(),
+          });
+        } else {
+          const lossComponents: PostingSourceComponents = {
+            roleDebits: { LOSSES: shortageAmount },
+            roleCredits: { CASH: shortageAmount },
+          };
+          await postEntry(tx, {
+            entryType: "PAYMENT_OUT",
+            branchId,
+            receiptId: outReceiptId,
+            amount: shortageAmount,
+            cost: shortageAmount,
+            profit: shortageAmount.neg(),
+            paymentMethod: "CASH",
+            postingSourceComponents: lossComponents,
+            postingIntent: createPostingIntent(
+              "PAYMENT_OUT_EXPENSE",
+              "PAYMENT_OUT",
+              signedPostingLines("LOSSES", "CASH", shortageAmount),
+              lossComponents,
+            ),
+            createdBy: actor.userId,
+            dedupeKey: `SHIFT_RECOUNT_SV_NEW:${input.shiftId}:${clientRequestId}`,
+            notes: `عجز وردية #${input.shiftId} كخسارة معتمدة من المالك بعد إعادة العدّ (${reasonCode}: ${varianceReasonText})`,
+          });
+        }
+      }
+
+      // (٢-ج) تدفق صادر من الدرج: توريد الزيادة في النقد المعدود إلى الخزينة (deltaCounted > 0)
+      if (deltaCounted.isPositive()) {
+        const { settleShiftReturnTx } = await import("./cashHandoverService");
+        const handover = await settleShiftReturnTx(
+          tx,
+          {
+            shiftId: input.shiftId,
+            branchId,
+            amount: toDbMoney(deltaCounted),
+            notes: `فرق إعادة عدّ وردية #${input.shiftId}: ${recountReason}`,
+          },
+          { ...actor, branchId, role: liveRole },
+        );
+        recountAdjustmentRef = handover.handoverNumber;
+      }
+
+      const nextReconciliationStatus = !newHasVariance
+        ? ("MATCHED" as const)
+        : ("MANAGER_APPROVED" as const);
+
+      await tx
+        .update(shifts)
+        .set({
+          expectedCash: toDbMoney(expected),
+          countedCash: toDbMoney(newCounted),
+          variance: toDbMoney(newVariance),
+          countedBreakdown: input.countedBreakdown ?? sh.countedBreakdown ?? null,
+          varianceReasonCode: newHasVariance ? reasonCode : null,
+          varianceReason: newHasVariance ? varianceReasonText : null,
+          reconciliationStatus: nextReconciliationStatus,
+          varianceReviewedByUserId: newHasVariance ? actor.userId : null,
+        })
+        .where(eq(shifts.id, input.shiftId));
+
+      await recordIdempotencyKey(
+        tx,
+        "shift.recountClosed",
+        clientRequestId,
+        input.shiftId,
+      );
+
+      await logAuditTx(
+        tx,
+        { userId: actor.userId, branchId },
+        {
+          action: "shift.recountClosed",
+          entityType: "shift",
+          entityId: input.shiftId,
+          branchId,
+          oldValue: {
+            countedCash: toDbMoney(oldCounted),
+            variance: toDbMoney(oldVariance),
+            reconciliationStatus: sh.reconciliationStatus,
+          },
+          newValue: {
+            countedCash: toDbMoney(newCounted),
+            expectedCash: toDbMoney(expected),
+            variance: toDbMoney(newVariance),
+            reconciliationStatus: nextReconciliationStatus,
+            recountReason,
+            recountAdjustmentRef,
+          },
+        },
+      );
+
+      return {
+        shiftId: input.shiftId,
+        branchId,
+        expectedCash: toDbMoney(expected),
+        previousCountedCash: toDbMoney(oldCounted),
+        countedCash: toDbMoney(newCounted),
+        previousVariance: toDbMoney(oldVariance),
+        variance: toDbMoney(newVariance),
+        reconciliationStatus: nextReconciliationStatus,
+        recountAdjustmentRef,
+        idempotent: false as const,
+      };
+    },
+    { gate: "FINANCIAL_WRITER" },
+  );
+}
+
 type CashReconciliationCategory =
   | "opening"
   | "cashSales"
@@ -1280,6 +2032,7 @@ export async function getShiftReport(
   for (const row of receiptRows) {
     if (row.paymentMethod !== "CASH" || row.cashBucket !== "DRAWER") continue;
     if ((row.referenceNumber ?? "") === `SV-${shiftId}`) continue;
+    if ((row.referenceNumber ?? "").startsWith("SHR-")) continue;
     const pairedTransfer = pairedTransferByReceipt.get(Number(row.id));
     if (pairedTransfer && row.referenceNumber?.startsWith("CH-")) {
       treasuryHandovers.push(makeItem(row, "treasuryHandover"));
@@ -1375,6 +2128,7 @@ export async function getShiftReport(
   >();
   for (const row of receiptRows) {
     if ((row.referenceNumber ?? "") === `SV-${shiftId}`) continue;
+    if ((row.referenceNumber ?? "").startsWith("SHR-")) continue;
     if (
       pairedTransferByReceipt.has(Number(row.id)) &&
       row.referenceNumber?.trim().toUpperCase().startsWith("CH-")
@@ -2326,6 +3080,7 @@ export async function enrichShiftListProvenance<
 
     for (const r of shReceipts) {
       if ((r.referenceNumber ?? "") === `SV-${sid}`) continue;
+      if ((r.referenceNumber ?? "").startsWith("SHR-")) continue;
       const amt = money(r.amount);
       if (r.direction === "IN") {
         if (r.invoiceId != null && r.invoiceShiftId === sid) {

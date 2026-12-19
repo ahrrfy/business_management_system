@@ -531,6 +531,9 @@ function treasuryMovementReason(row: {
   if (/^CD-/.test(ref)) return { key: "CASH_DROP", label: "تسليم نقديّ من الدرج" };
   if (/^CT-/.test(ref)) return { key: "CASH_TRANSFER", label: row.direction === "IN" ? "تحويل وارد بين الفروع" : "تحويل صادر بين الفروع" };
   if (/^TF-/.test(ref)) return { key: "TREASURY_FUNDING", label: "تمويل الخزينة" };
+  if (/^CANCEL-TF-/.test(ref)) return { key: "TREASURY_FUNDING_REVERSAL", label: "عكس تمويل الخزينة" };
+  if (/^CBS-/.test(ref)) return { key: "CARD_BATCH_SETTLEMENT", label: "تصفية البطاقة المصرفية (الماستر)" };
+  if (/^SHR-/.test(ref)) return { key: "SHIFT_RECOUNT_ADJUSTMENT", label: "تسوية إعادة عدّ وردية" };
   const hrClass = classifyHrReceipt({
     direction: row.direction,
     voucherNumber: row.voucherNumber,

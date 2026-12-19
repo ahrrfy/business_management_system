@@ -184,7 +184,7 @@ async function loadDailyCountReplayTx(tx: Tx, refId: number) {
 }
 
 function assertBranchScope(actor: Actor, branchId: number) {
-  if (actor.role !== "admin" && Number(actor.branchId) !== Number(branchId)) {
+  if (actor.role !== "admin" && !actor.isOwner && Number(actor.branchId) !== Number(branchId)) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: appErrorMessage({
@@ -297,8 +297,28 @@ async function buildDailyCashEvidencePairTx(
     .where(
       and(
         eq(shifts.branchId, branchId),
-        gte(shifts.openedAt, start),
-        lt(shifts.openedAt, endExclusive),
+        or(
+          and(
+            eq(shifts.status, "CLOSED"),
+            or(
+              and(
+                sql`${shifts.closedAt} IS NOT NULL`,
+                gte(shifts.closedAt, start),
+                lt(shifts.closedAt, endExclusive),
+              ),
+              and(
+                sql`${shifts.closedAt} IS NULL`,
+                gte(shifts.openedAt, start),
+                lt(shifts.openedAt, endExclusive),
+              ),
+            ),
+          ),
+          and(
+            eq(shifts.status, "OPEN"),
+            gte(shifts.openedAt, start),
+            lt(shifts.openedAt, endExclusive),
+          ),
+        ),
       ),
     )
     .orderBy(asc(shifts.id));
@@ -879,7 +899,11 @@ async function buildDailyCashEvidencePairTx(
         WHEN r.direction = 'OUT'
           AND r.refNorm LIKE 'CH-%'
           AND handoverEvidence.receiptId IS NOT NULL
-          THEN r.amount ELSE 0 END) AS handoversCash
+          THEN r.amount
+        WHEN r.direction = 'IN'
+          AND r.refNorm LIKE 'SHR-%'
+          THEN -r.amount
+        ELSE 0 END) AS handoversCash
       FROM receipts r
       LEFT JOIN (
         SELECT
@@ -1347,6 +1371,7 @@ export async function getDailyCashReconciliation(
         });
       }
       const separationBlocked = Boolean(
+        !actor.isOwner &&
         (row?.status === "MATCHED" ||
           row?.status === "RESOLVED_WITH_ADJUSTMENT") &&
         Number(row.countedByUserId) === actor.userId,
@@ -1388,8 +1413,9 @@ export async function getDailyCashReconciliation(
           canReopen:
             row?.status === "CLOSED" &&
             input.businessDate === todayUtcDate() &&
-            Number(row.closedByUserId) !== actor.userId &&
-            Number(row.countedByUserId) !== actor.userId,
+            (actor.isOwner === true ||
+              (Number(row.closedByUserId) !== actor.userId &&
+                Number(row.countedByUserId) !== actor.userId)),
         },
       };
     },
@@ -1720,7 +1746,7 @@ export async function closeDailyCashReconciliation(
         }),
       });
     }
-    if (Number(row.countedByUserId) === actor.userId) {
+    if (!actor.isOwner && Number(row.countedByUserId) === actor.userId) {
       throw new TRPCError({
         code: "FORBIDDEN",
         message: appErrorMessage({
@@ -1991,8 +2017,9 @@ export async function reopenDailyCashReconciliation(
       });
     }
     if (
-      Number(row.closedByUserId) === actor.userId ||
-      Number(row.countedByUserId) === actor.userId
+      !actor.isOwner &&
+      (Number(row.closedByUserId) === actor.userId ||
+        Number(row.countedByUserId) === actor.userId)
     ) {
       throw new TRPCError({
         code: "FORBIDDEN",

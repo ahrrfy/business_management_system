@@ -14,6 +14,7 @@ vi.mock("../../trpc", async () => {
     selfServiceProcedure: t.procedure,
     treasuryCashierProcedure: t.procedure,
     treasuryHandoverRecipientsProcedure: t.procedure,
+    treasuryManagerProcedure: t.procedure,
     treasuryReadProcedure: t.procedure,
     salesCashierProcedure: t.procedure,
   };
@@ -36,12 +37,12 @@ vi.mock("../../db", () => ({
 vi.mock("../../services/shiftService", () => ({
   getShiftReport: state.report,
   enrichShiftListProvenance: (rows: unknown[]) => rows,
-  getOpenShift: vi.fn(), openShift: vi.fn(), closeShift: vi.fn(),
+  getOpenShift: vi.fn(), openShift: vi.fn(), closeShift: vi.fn(), recountClosedShift: vi.fn(),
 }));
 vi.mock("../../services/auditService", () => ({ logAudit: vi.fn() }));
 vi.mock("../saleRouter", () => ({ verifyManagerApproval: vi.fn() }));
 vi.mock("../../services/legacyNegativeShiftService", () => ({ remediateAndCloseLegacyNegativeShifts: vi.fn() }));
-vi.mock("../../services/cashDropService", () => ({ createCashDrop: vi.fn() }));
+vi.mock("../../services/cashDropService", () => ({ createCashDrop: vi.fn(), cancelPendingCashDrop: vi.fn() }));
 vi.mock("../../services/shiftFundingService", () => ({
   cancelShiftFundingRequest: vi.fn(), listMyPendingShiftFunding: vi.fn(),
   listEligibleShiftFundingSources: vi.fn(), listPendingShiftFundingForOwners: vi.fn(),

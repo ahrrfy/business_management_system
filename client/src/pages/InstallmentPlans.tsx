@@ -110,7 +110,7 @@ export default function InstallmentPlans() {
   const [dueSoonDays, setDueSoonDays] = useState(7);
 
   const listInput = {
-    branchId: isAdmin ? branchFilter : undefined,
+    branchId: canCrossBranches ? branchFilter : undefined,
     status: statusFilter || undefined,
     customerId: customerFilter.customerId ?? undefined,
     q: q.trim() || undefined,
@@ -121,12 +121,12 @@ export default function InstallmentPlans() {
   };
   const list = trpc.installments.list.useQuery(listInput, { staleTime: 15_000 });
   const due = trpc.installments.dueSoon.useQuery(
-    { branchId: isAdmin ? branchFilter : undefined, days: dueSoonDays },
+    { branchId: canCrossBranches ? branchFilter : undefined, days: dueSoonDays },
     { staleTime: 15_000 },
   );
   const pendingExternal =
     trpc.installments.pendingExternalPayments.useQuery(
-      { branchId: isAdmin ? branchFilter : undefined, limit: 100 },
+      { branchId: canCrossBranches ? branchFilter : undefined, limit: 100 },
       { staleTime: 10_000 },
     );
 
@@ -149,7 +149,7 @@ export default function InstallmentPlans() {
         let pageOffset = 0;
         while (true) {
           const batch = (await utils.installments.dueSoon.fetch({
-            branchId: isAdmin ? branchFilter : undefined,
+            branchId: canCrossBranches ? branchFilter : undefined,
             days: dueSoonDays,
             limit: pageSize,
             offset: pageOffset,
@@ -230,7 +230,7 @@ export default function InstallmentPlans() {
 
       {/* فلاتر */}
       <div className="flex flex-wrap items-end gap-3">
-        {isAdmin && (
+        {canCrossBranches && (
           <div className="space-y-1">
             <Label className="text-xs">الفرع</Label>
             <AppSelect

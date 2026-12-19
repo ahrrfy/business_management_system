@@ -44,6 +44,11 @@ import {
 import { getDb } from "../db";
 import { logger } from "../logger";
 import { utcDayRange } from "./businessDay";
+import {
+  DAY_CLOSE_CARRYOVER_IN_LABEL,
+  formatDayCloseCarryoverOutLabel,
+  isCrossDayShiftCarryover,
+} from "@shared/shiftCarryover";
 import { MATERIALIZED_RECEIPT_STATUSES, materializedDrawerCashConditions } from "./cash/cashAvailability";
 import { SHIFT_FLOAT_CONTRACT_CUTOFF } from "./cash/shiftFloatContract";
 import {
@@ -115,8 +120,26 @@ export interface DayCloseShiftLine {
   // ── القيم المخزَّنة (تأكيد التطابق مع Z-report) ──
   storedExpectedCash: string | null;
   storedVariance: string | null;
+  /** وردية فُتحت في يوم سابق وأُغلقت وسُلّم نقدها الفعلي للخزينة في هذا اليوم. */
+  isCrossDayCarryover?: boolean;
+  carryoverLabel?: string | null;
   // ── تفاصيل الحركات الفردية (من أين جاء الإيراد ولمن صُرف المصروف) ──
   movements: DayCloseShiftMovementItem[];
+}
+
+/** إحالة مرجعية غير مزدوجة الحساب في يوم الفتح الأصلي لوردية أُغلقت في يوم لاحق. */
+export interface DayCloseCarryoverReference {
+  shiftId: number;
+  branchId: number;
+  branchName: string | null;
+  userId: number;
+  userName: string | null;
+  shiftType: "RETAIL" | "RECEPTION" | "PRINT_SERVICES";
+  status: "OPEN" | "CLOSED";
+  openedAt: Date | string;
+  closedAt: Date | string | null;
+  referenceKind: "CLOSED_LATER" | "STILL_OPEN_FROM_PRIOR_DAY";
+  label: string;
 }
 
 /** ملخص حركات النقد المباشرة (الخزينة أو خارج الورديات المفتوحة). */
@@ -182,6 +205,8 @@ export interface DayCloseReconciliationResult {
   date: string;
   branchId: number | null;
   shifts: DayCloseShiftLine[];
+  /** إحالات مرجعية للورديات العابرة للأيام (لا تدخل مجاميع اليوم لمنع الازدواج المحاسبي). */
+  carryoverReferences: DayCloseCarryoverReference[];
   /** ورديات محجوبة عن مستلم محتمل حتى يثبّت أول عدّ أعمى للعهدة. */
   withheldBlindCountShiftCount: number;
   directOperations: DayCloseDirectSummary;
@@ -268,6 +293,7 @@ export async function getDayCloseReconciliation(opts: {
     date: opts.date,
     branchId: opts.branchId ?? null,
     shifts: [],
+    carryoverReferences: [],
     withheldBlindCountShiftCount: 0,
     directOperations: emptyDirectSummary,
     totals: emptyTotals,
@@ -347,9 +373,33 @@ export async function getDayCloseReconciliation(opts: {
     ),
   );
 
+  // الورديات المغلقة تُطابق مالياً في يوم إغلاقها الفعلي (مطابقةً ليوم دخول إيصال CH-* إلى الخزينة)،
+  // بينما الورديات المفتوحة الجارية تظهر في يوم فتحها؛ وأي وردية فُتحت في هذا اليوم وأُغلقت في يومٍ
+  // لاحق تظهر كإحالةٍ مرجعية معلوماتية فقط (carryoverReferences) بلا ازدواج في المجاميع.
+  const shiftReconciledOnDay = or(
+    and(
+      eq(shifts.status, "CLOSED"),
+      or(
+        and(
+          isNotNull(shifts.closedAt),
+          gte(shifts.closedAt, start),
+          lt(shifts.closedAt, endExclusive),
+        ),
+        and(
+          isNull(shifts.closedAt),
+          gte(shifts.openedAt, start),
+          lt(shifts.openedAt, endExclusive),
+        ),
+      ),
+    ),
+    and(
+      eq(shifts.status, "OPEN"),
+      gte(shifts.openedAt, start),
+      lt(shifts.openedAt, endExclusive),
+    ),
+  );
   const shiftConds = [
-    gte(shifts.openedAt, start),
-    lt(shifts.openedAt, endExclusive),
+    shiftReconciledOnDay,
     fundedShiftVisibleAtCutoff,
   ];
   if (opts.branchId != null) shiftConds.push(eq(shifts.branchId, opts.branchId));
@@ -376,6 +426,53 @@ export async function getDayCloseReconciliation(opts: {
     .leftJoin(openingFloatEntry, openingFloatEntryJoin)
     .leftJoin(openingFloatReceipt, openingFloatReceiptJoin)
     .where(and(...shiftConds))
+    .orderBy(
+      shifts.branchId,
+      sql`COALESCE(${shifts.closedAt}, ${shifts.openedAt}) DESC`,
+      shifts.id,
+    );
+
+  // إحالات مرجعية غير مزدوجة: ورديات فُتحت في هذا اليوم وبقيت مفتوحة ثم أُغلقت في يومٍ لاحق،
+  // أو ورديات فُتحت في يومٍ سابق وما زالت مفتوحة عند حدّ اليوم.
+  const carryoverRefRows = await db
+    .select({
+      shiftId: shifts.id,
+      branchId: shifts.branchId,
+      branchName: branches.name,
+      userId: shifts.userId,
+      userName: users.name,
+      shiftType: shifts.shiftType,
+      status: shifts.status,
+      openedAt: shifts.openedAt,
+      closedAt: shifts.closedAt,
+    })
+    .from(shifts)
+    .leftJoin(branches, eq(branches.id, shifts.branchId))
+    .leftJoin(users, eq(users.id, shifts.userId))
+    .leftJoin(openingFloatEntry, openingFloatEntryJoin)
+    .leftJoin(openingFloatReceipt, openingFloatReceiptJoin)
+    .where(
+      and(
+        ...(opts.branchId != null ? [eq(shifts.branchId, opts.branchId)] : []),
+        fundedShiftVisibleAtCutoff,
+        or(
+          and(
+            gte(shifts.openedAt, start),
+            lt(shifts.openedAt, endExclusive),
+            eq(shifts.status, "CLOSED"),
+            isNotNull(shifts.closedAt),
+            gte(shifts.closedAt, endExclusive),
+          ),
+          and(
+            lt(shifts.openedAt, start),
+            or(
+              eq(shifts.status, "OPEN"),
+              and(isNotNull(shifts.closedAt), gte(shifts.closedAt, endExclusive)),
+            ),
+          ),
+        ),
+      ),
+    )
     .orderBy(shifts.branchId, shifts.openedAt, shifts.id);
 
   const protectedShiftIds = new Set<number>();
@@ -480,11 +577,11 @@ export async function getDayCloseReconciliation(opts: {
     const aggRows = await db
       .select({
         shiftId: receipts.shiftId,
-        cashIn: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'IN' THEN ${receipts.amount} ELSE 0 END), 0)`,
+        cashIn: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'IN' AND COALESCE(${receipts.refNorm}, '') NOT LIKE 'SHR-%' THEN ${receipts.amount} ELSE 0 END), 0)`,
         cashOut: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'OUT' THEN ${receipts.amount} ELSE 0 END), 0)`,
         salesCash: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'IN' AND ${receipts.voucherNumber} IS NULL AND ${receipts.invoiceId} IS NOT NULL THEN ${receipts.amount} ELSE 0 END), 0)`,
         collectionsCash: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'IN' AND ${receipts.voucherNumber} IS NOT NULL AND ${isNotHrCollectionSql} THEN ${receipts.amount} ELSE 0 END), 0)`,
-        handoversCash: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'OUT' AND ${custodySourceEvidence.receiptId} IS NOT NULL AND ${receipts.refNorm} LIKE 'CH-%' THEN ${receipts.amount} ELSE 0 END), 0)`,
+        handoversCash: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'OUT' AND ${custodySourceEvidence.receiptId} IS NOT NULL AND ${receipts.refNorm} LIKE 'CH-%' THEN ${receipts.amount} WHEN ${receipts.direction} = 'IN' AND ${receipts.refNorm} LIKE 'SHR-%' THEN -${receipts.amount} ELSE 0 END), 0)`,
         cashDropsCash: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'OUT' AND ${custodySourceEvidence.receiptId} IS NOT NULL AND ${receipts.refNorm} LIKE 'CD-%' THEN ${receipts.amount} ELSE 0 END), 0)`,
         expensesCash: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'OUT' AND ${custodySourceEvidence.receiptId} IS NULL AND ((${receipts.voucherNumber} IS NOT NULL AND ${isNotHrBalanceSheetOutSql}) OR ${expenses.id} IS NOT NULL OR ${purchaseCharges.id} IS NOT NULL) THEN ${receipts.amount} ELSE 0 END), 0)`,
         returnsCash: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'OUT' AND ${custodySourceEvidence.receiptId} IS NULL AND ${receipts.voucherNumber} IS NULL AND ${expenses.id} IS NULL AND ${purchaseCharges.id} IS NULL AND ${receipts.invoiceId} IS NOT NULL THEN ${receipts.amount} ELSE 0 END), 0)`,
@@ -534,10 +631,13 @@ export async function getDayCloseReconciliation(opts: {
         notLike(receipts.refNorm, "CH-%"),
         notLike(receipts.refNorm, "CD-%"),
         notLike(receipts.refNorm, "SF-%"),
+        notLike(receipts.refNorm, "SHR-%"),
         notLike(receipts.refNorm, "STF-%"),
         notLike(receipts.refNorm, "CT-%"),
         notLike(receipts.refNorm, "CANCEL-CT-%"),
         notLike(receipts.refNorm, "TF-%"),
+        notLike(receipts.refNorm, "CANCEL-TF-%"),
+        notLike(receipts.refNorm, "CBS-%"),
         notLike(receipts.refNorm, "TEST-TREASURY%"),
         notLike(receipts.refNorm, "TREASURY-SEED%"),
       ),
@@ -592,6 +692,7 @@ export async function getDayCloseReconciliation(opts: {
       inArray(receipts.shiftId, shiftIds),
       ...materializedDrawerCashConditions(),
       sql`COALESCE(${receipts.refNorm}, '') <> CONCAT('SV-', ${shifts.id})`,
+      sql`COALESCE(${receipts.refNorm}, '') NOT LIKE 'SHR-%'`,
     );
     const partyCustomer = alias(customers, "partyCustomer");
     const invoiceCustomer = alias(customers, "invoiceCustomer");
@@ -954,6 +1055,16 @@ export async function getDayCloseReconciliation(opts: {
       retainedInDrawer: retained ? toDbMoney(retained) : null,
       storedExpectedCash: sh.expectedCash != null ? toDbMoney(money(sh.expectedCash)) : null,
       storedVariance: sh.variance != null ? toDbMoney(money(sh.variance)) : null,
+      isCrossDayCarryover:
+        isClosed &&
+        (new Date(sh.openedAt).getTime() < start.getTime() ||
+          isCrossDayShiftCarryover(sh.openedAt, sh.closedAt)),
+      carryoverLabel:
+        isClosed &&
+        (new Date(sh.openedAt).getTime() < start.getTime() ||
+          isCrossDayShiftCarryover(sh.openedAt, sh.closedAt))
+          ? DAY_CLOSE_CARRYOVER_IN_LABEL
+          : null,
       movements: movementsByShift.get(Number(sh.shiftId)) ?? [],
     };
   });
@@ -1668,7 +1779,7 @@ export async function getDayCloseReconciliation(opts: {
             shiftId: receipts.shiftId,
             cashIn: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'IN' THEN ${receipts.amount} ELSE 0 END), 0)`.as("cashIn"),
             cashOut: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'OUT' THEN ${receipts.amount} ELSE 0 END), 0)`.as("cashOut"),
-            handoversCash: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'OUT' AND ${custodySourceEvidence.receiptId} IS NOT NULL AND ${receipts.refNorm} LIKE 'CH-%' THEN ${receipts.amount} ELSE 0 END), 0)`.as("handoversCash"),
+            handoversCash: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'OUT' AND ${custodySourceEvidence.receiptId} IS NOT NULL AND ${receipts.refNorm} LIKE 'CH-%' THEN ${receipts.amount} WHEN ${receipts.direction} = 'IN' AND ${receipts.refNorm} LIKE 'SHR-%' THEN -${receipts.amount} ELSE 0 END), 0)`.as("handoversCash"),
           })
           .from(receipts)
           .innerJoin(
@@ -1745,8 +1856,7 @@ export async function getDayCloseReconciliation(opts: {
               .leftJoin(openingFloatReceipt, openingFloatReceiptJoin)
               .where(and(
                 inArray(shifts.branchId, scopedBranchIds),
-                gte(shifts.openedAt, start),
-                lt(shifts.openedAt, endExclusive),
+                shiftReconciledOnDay,
                 fundedShiftVisibleAtCutoff,
               ));
 
@@ -1794,10 +1904,38 @@ export async function getDayCloseReconciliation(opts: {
         };
       })();
 
+  const carryoverReferences: DayCloseCarryoverReference[] = carryoverRefRows
+    .filter((row) => !protectedShiftIds.has(Number(row.shiftId)))
+    .map((row) => {
+      const openedBeforeStart = new Date(row.openedAt).getTime() < start.getTime();
+      const referenceKind: DayCloseCarryoverReference["referenceKind"] =
+        openedBeforeStart ? "STILL_OPEN_FROM_PRIOR_DAY" : "CLOSED_LATER";
+      const label =
+        referenceKind === "CLOSED_LATER"
+          ? formatDayCloseCarryoverOutLabel(row.closedAt)
+          : row.status === "CLOSED" && row.closedAt
+            ? `وردية مفتوحة من يوم سابق وبقيت جارية في هذا اليوم (${formatDayCloseCarryoverOutLabel(row.closedAt)})`
+            : "وردية مفتوحة من يوم سابق وما زالت جارية بدون إغلاق";
+      return {
+        shiftId: Number(row.shiftId),
+        branchId: Number(row.branchId),
+        branchName: row.branchName ?? null,
+        userId: Number(row.userId),
+        userName: row.userName ?? null,
+        shiftType: row.shiftType as "RETAIL" | "RECEPTION" | "PRINT_SERVICES",
+        status: row.status as "OPEN" | "CLOSED",
+        openedAt: row.openedAt,
+        closedAt: row.closedAt ?? null,
+        referenceKind,
+        label,
+      };
+    });
+
   return {
     date: opts.date,
     branchId: opts.branchId ?? null,
     shifts: lines,
+    carryoverReferences,
     withheldBlindCountShiftCount,
     directOperations,
     directMovements: (() => {

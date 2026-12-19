@@ -632,7 +632,7 @@ export async function listManualJournals(opts: {
   }
   if (opts.to) {
     const [y, m, d] = opts.to.split("-").map(Number);
-    whereConditions.push(lte(journalEntries.entryDate, new Date(Date.UTC(y, m - 1, d))));
+    whereConditions.push(lte(journalEntries.entryDate, new Date(Date.UTC(y, m - 1, d, 23, 59, 59, 999))));
   }
   if (opts.search?.trim()) {
     const term = `%${opts.search.trim()}%`;

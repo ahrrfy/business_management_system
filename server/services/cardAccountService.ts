@@ -24,10 +24,21 @@ import { getDb } from "../db";
 import { cardReconciliations, receipts } from "../../drizzle/schema";
 import { extractInsertId } from "../lib/insertId";
 import { escLike } from "../lib/sqlLike";
-import { money, toDbMoney } from "./money";
+import { money, toDateStr, toDbMoney } from "./money";
 import { withTx } from "./tx";
 import { utcTodayStart } from "./businessDay";
-import { MATERIALIZED_RECEIPT_STATUS_SQL } from "./cash/cashAvailability";
+import { lockCashSourceForUpdate, MATERIALIZED_RECEIPT_STATUS_SQL } from "./cash/cashAvailability";
+import { getTreasuryBalance } from "./cashTransferService";
+import { findIdempotentRefId, recordIdempotencyKey } from "./idempotency";
+import {
+  createPostingIntent,
+  creditLine,
+  debitLine,
+  type PostingSourceComponents,
+} from "./accounting/postingEngine";
+import { postEntry } from "./ledgerService";
+import { nextCounterValue } from "./numbering";
+import { assertPeriodOpen } from "./periodLockService";
 
 /** تطبيع نتيجة db.execute الخام إلى مصفوفة صفوف (mysql2 يعيد [rows, fields]). */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -522,9 +533,13 @@ export interface CreateReconciliationResult {
  */
 export async function createCardReconciliation(
   input: CreateReconciliationInput,
-  actor: { userId: number; role: string; branchId: number | null },
+  actor: { userId: number; role: string; branchId: number | null; isOwner?: boolean },
 ): Promise<CreateReconciliationResult> {
-  const scope: CardScope = { role: actor.role, branchId: actor.branchId ?? null };
+  const scope: CardScope = {
+    role: actor.role,
+    branchId: actor.branchId ?? null,
+    isOwner: actor.isOwner === true,
+  };
   const branchId = resolveBranch(scope, input.branchId);
   if (branchId == null) {
     throw new TRPCError({ code: "BAD_REQUEST", message: "يجب تحديد الفرع لإنشاء مطابقة حساب البطاقة" });
@@ -569,6 +584,325 @@ export async function createCardReconciliation(
       systemBalance: toDbMoney(systemBalance),
       statementBalance: toDbMoney(statementBalance),
       difference: toDbMoney(difference),
+    };
+  });
+}
+
+// ───────────────────── تصفية حساب البطاقة المصرفية (الماستر) إلى الخزينة ─────────────────────
+
+export interface SettleCardBatchInput {
+  branchId?: number;
+  grossAmount: string;
+  feeAmount?: string;
+  referenceNote?: string;
+  clientRequestId: string;
+}
+
+export interface SettleCardBatchResult {
+  settlementReference: string;
+  branchId: number;
+  grossAmount: string;
+  feeAmount: string;
+  netTreasuryAmount: string;
+  cardOutReceiptId: number;
+  treasuryInReceiptId: number;
+  feeReceiptId: number | null;
+  cardBalanceAfter: string;
+  treasuryBalanceAfter: string;
+}
+
+/**
+ * تصفية حساب البطاقة المصرفية (الماستر) إلى خزينة الفرع مع دعم عمولة المصرف (MDR):
+ *   - الصافي الواصل للخزينة = المبلغ الإجمالي المسحوب − عمولة المصرف (MDR).
+ *   - القيد المزدوج الصافي المتوازن داخل معاملة واحدة:
+ *       Dr TREASURY_CASH (net) + Dr OPERATING_EXPENSE (fee) / Cr CARD_BANK (gross)
+ *     عبر وسيط تسوية صفري داخل المعاملة نفسها (OTHER_LIABILITY = 0.00) دون تغيير بصمة السياسة.
+ */
+export async function settleCardBatchToTreasury(
+  input: SettleCardBatchInput,
+  actor: { userId: number; role: string; branchId: number | null; isOwner?: boolean },
+): Promise<SettleCardBatchResult> {
+  const scope: CardScope = {
+    role: actor.role,
+    branchId: actor.branchId ?? null,
+    isOwner: actor.isOwner === true,
+  };
+  const branchId = resolveBranch(scope, input.branchId);
+  if (branchId == null) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "لم يُحدَّد فرع تصفية البطاقة المصرفية",
+        why: "تصفية دفعة الماستر تُودع النقد في خزينة فرع بعينه ولا تُنفَّذ على عرض كل الفروع",
+        doThis: "اختر الفرع المطلوب من منتقي الفروع أعلى الشاشة ثم اعتمد التصفية",
+      }),
+    });
+  }
+
+  const clientRequestId = input.clientRequestId?.trim() ?? "";
+  if (!clientRequestId) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "معرّف طلب التصفية مفقود",
+        why: "يلزم مفتاح عدم تكرار صالح لمنع إيداع دفعة البطاقة مرتين",
+        doThis: "حدّث شاشة حساب البطاقة ليُولَّد معرّف طلب جديد ثم أعد المحاولة",
+      }),
+    });
+  }
+
+  const gross = money(input.grossAmount);
+  const fee = money(input.feeAmount ?? "0");
+  if (gross.lte(0)) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "مبلغ التصفية الإجمالي غير صالح",
+        why: `المبلغ المُرسل (${toDbMoney(gross)} د.ع) يجب أن يكون أكبر من صفر`,
+        doThis: "أدخل مبلغاً موجباً يمثل إجمالي الدفعة المسحوبة من البطاقة المصرفية",
+      }),
+    });
+  }
+  if (fee.isNegative()) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "عمولة المصرف (MDR) غير صالحة",
+        why: `العمولة المُرسلة (${toDbMoney(fee)} د.ع) لا يجوز أن تكون سالبة`,
+        doThis: "أدخل عمولة صفرية أو موجبة كما وردت في كشف المصرف",
+      }),
+    });
+  }
+  const net = gross.minus(fee);
+  if (net.lte(0)) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "عمولة المصرف تتجاوز أو تساوي المبلغ الإجمالي",
+        why: `الإجمالي ${toDbMoney(gross)} د.ع والعمولة ${toDbMoney(fee)} د.ع فلا يبقى صافي موجب للخزينة`,
+        doThis: "تأكد من إدخال إجمالي السحب في حقل الإجمالي ومبلغ العمولة فقط في حقل MDR",
+      }),
+    });
+  }
+  const noteSuffix = input.referenceNote?.trim() ? ` — ${input.referenceNote.trim()}` : "";
+
+  return withTx(async (tx) => {
+    const existingTreasuryReceiptId = await findIdempotentRefId(
+      tx,
+      "cardAccount.settleBatch",
+      clientRequestId,
+    );
+    if (existingTreasuryReceiptId != null) {
+      const existingRows = rowsOf(
+        await tx.execute(sql`
+          SELECT id, referenceNumber, CAST(amount AS CHAR) AS amount
+          FROM receipts
+          WHERE id = ${existingTreasuryReceiptId}
+          LIMIT 1
+        `),
+      );
+      const existing = existingRows[0];
+      const ref = String(existing?.referenceNumber ?? "");
+      const balRows = rowsOf(
+        await tx.execute(sql`
+          SELECT CAST(COALESCE(SUM(${SIGNED}), 0) AS CHAR) AS bal
+          FROM receipts r
+          WHERE ${accountWhere("CARD")} AND r.branchId = ${branchId}
+        `),
+      );
+      const cardBalAfter = toDbMoney(money(balRows[0]?.bal ?? 0));
+      const treasuryBalAfter = toDbMoney(await getTreasuryBalance(tx, branchId));
+      return {
+        settlementReference: ref,
+        branchId,
+        grossAmount: toDbMoney(gross),
+        feeAmount: toDbMoney(fee),
+        netTreasuryAmount: toDbMoney(net),
+        cardOutReceiptId: 0,
+        treasuryInReceiptId: existingTreasuryReceiptId,
+        feeReceiptId: null,
+        cardBalanceAfter: cardBalAfter,
+        treasuryBalanceAfter: treasuryBalAfter,
+      };
+    }
+
+    await assertPeriodOpen(tx, new Date());
+    await lockCashSourceForUpdate(tx, { branchId, cashBucket: "TREASURY" });
+
+    const beforeRows = rowsOf(
+      await tx.execute(sql`
+        SELECT CAST(COALESCE(SUM(${SIGNED}), 0) AS CHAR) AS bal
+        FROM receipts r
+        WHERE ${accountWhere("CARD")} AND r.branchId = ${branchId}
+        FOR UPDATE
+      `),
+    );
+    const cardBalanceBefore = money(beforeRows[0]?.bal ?? 0);
+    if (cardBalanceBefore.lt(gross)) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "رصيد البطاقة المصرفية غير كافٍ للتصفية",
+          why: `المطلوب تصفيته ${toDbMoney(gross)} د.ع بينما الرصيد المتاح حالياً في حساب البطاقة للفرع هو ${toDbMoney(cardBalanceBefore)} د.ع`,
+          doThis: "راجع حركات البطاقة أو صفِّ الرصيد المتاح الفعلي فقط",
+        }),
+      });
+    }
+
+    const ymd = toDateStr().replace(/-/g, "");
+    const seq = await nextCounterValue(tx, `card_batch_settle_${branchId}_${ymd}`);
+    const settlementReference = `CBS-${branchId}-${ymd}-${String(seq).padStart(4, "0")}`;
+
+    // ١) خروج الصافي من حساب البطاقة المصرفية (CARD_BANK) إلى وسيط التسوية اللحظي.
+    const cardOutRes = await tx.insert(receipts).values({
+      branchId,
+      shiftId: null,
+      direction: "OUT",
+      amount: toDbMoney(net),
+      paymentMethod: "CARD",
+      cashBucket: null,
+      referenceNumber: settlementReference,
+      status: "COMPLETED",
+      approvalStatus: "APPROVED",
+      partyType: "OTHER",
+      description: `تصفية حساب البطاقة المصرفية (الماستر) إلى الخزينة (${settlementReference})${noteSuffix}`,
+      createdBy: actor.userId,
+    });
+    const cardOutReceiptId = extractInsertId(cardOutRes);
+
+    const cardOutComponents: PostingSourceComponents = {
+      roleDebits: { OTHER_LIABILITY: toDbMoney(net) },
+      roleCredits: { CARD_BANK: toDbMoney(net) },
+    };
+    await postEntry(tx, {
+      entryType: "PAYMENT_OUT",
+      branchId,
+      receiptId: cardOutReceiptId,
+      amount: net,
+      paymentMethod: "CARD",
+      postingIntent: createPostingIntent(
+        "PAYMENT_OUT_OTHER",
+        "PAYMENT_OUT",
+        [debitLine("OTHER_LIABILITY", net), creditLine("CARD_BANK", net)],
+        cardOutComponents,
+      ),
+      postingSourceComponents: cardOutComponents,
+      dedupeKey: `CARD_BATCH_OUT:${settlementReference}`,
+      createdBy: actor.userId,
+      notes: `تصفية البطاقة المصرفية إلى خزينة الفرع${noteSuffix}`,
+    });
+
+    // ٢) دخول الصافي نقداً إلى خزينة الفرع (TREASURY_CASH) وإقفال وسيط التسوية صفرياً.
+    const treasuryInRes = await tx.insert(receipts).values({
+      branchId,
+      shiftId: null,
+      direction: "IN",
+      amount: toDbMoney(net),
+      paymentMethod: "CASH",
+      cashBucket: "TREASURY",
+      referenceNumber: settlementReference,
+      status: "COMPLETED",
+      approvalStatus: "APPROVED",
+      partyType: "OTHER",
+      description: `استلام نقد تصفية البطاقة المصرفية (الماستر) (${settlementReference})${noteSuffix}`,
+      createdBy: actor.userId,
+    });
+    const treasuryInReceiptId = extractInsertId(treasuryInRes);
+
+    const treasuryInComponents: PostingSourceComponents = {
+      roleDebits: { TREASURY_CASH: toDbMoney(net) },
+      roleCredits: { OTHER_LIABILITY: toDbMoney(net) },
+    };
+    await postEntry(tx, {
+      entryType: "PAYMENT_IN",
+      branchId,
+      receiptId: treasuryInReceiptId,
+      amount: net,
+      paymentMethod: "CASH",
+      postingIntent: createPostingIntent(
+        "PAYMENT_IN_OTHER",
+        "PAYMENT_IN",
+        [debitLine("TREASURY_CASH", net), creditLine("OTHER_LIABILITY", net)],
+        treasuryInComponents,
+      ),
+      postingSourceComponents: treasuryInComponents,
+      dedupeKey: `CARD_BATCH_TREASURY_IN:${settlementReference}`,
+      createdBy: actor.userId,
+      notes: `إيداع صافي تصفية البطاقة المصرفية في الخزينة${noteSuffix}`,
+    });
+
+    // ٣) عمولة المصرف (MDR) عند وجودها: مصروف تشغيلي مقابل حساب البطاقة المصرفية.
+    let feeReceiptId: number | null = null;
+    if (fee.gt(0)) {
+      const feeRes = await tx.insert(receipts).values({
+        branchId,
+        shiftId: null,
+        direction: "OUT",
+        amount: toDbMoney(fee),
+        paymentMethod: "CARD",
+        cashBucket: null,
+        referenceNumber: `${settlementReference}-FEE`,
+        status: "COMPLETED",
+        approvalStatus: "APPROVED",
+        partyType: "OTHER",
+        description: `عمولة مصرفية (MDR) — تصفية البطاقة المصرفية (${settlementReference})${noteSuffix}`,
+        createdBy: actor.userId,
+      });
+      feeReceiptId = extractInsertId(feeRes);
+
+      const feeComponents: PostingSourceComponents = {
+        roleDebits: { OPERATING_EXPENSE: toDbMoney(fee) },
+        roleCredits: { CARD_BANK: toDbMoney(fee) },
+      };
+      await postEntry(tx, {
+        entryType: "PAYMENT_OUT",
+        branchId,
+        receiptId: feeReceiptId,
+        amount: fee,
+        cost: fee,
+        profit: fee.negated(),
+        paymentMethod: "CARD",
+        postingIntent: createPostingIntent(
+          "PAYMENT_OUT_EXPENSE",
+          "PAYMENT_OUT",
+          [debitLine("OPERATING_EXPENSE", fee), creditLine("CARD_BANK", fee)],
+          feeComponents,
+        ),
+        postingSourceComponents: feeComponents,
+        dedupeKey: `CARD_BATCH_FEE:${settlementReference}`,
+        createdBy: actor.userId,
+        notes: `عمولة المصرف (MDR) لتصفية البطاقة ${settlementReference}${noteSuffix}`,
+      });
+    }
+
+    await recordIdempotencyKey(
+      tx,
+      "cardAccount.settleBatch",
+      clientRequestId,
+      treasuryInReceiptId,
+    );
+
+    const afterRows = rowsOf(
+      await tx.execute(sql`
+        SELECT CAST(COALESCE(SUM(${SIGNED}), 0) AS CHAR) AS bal
+        FROM receipts r
+        WHERE ${accountWhere("CARD")} AND r.branchId = ${branchId}
+      `),
+    );
+    const cardBalanceAfter = toDbMoney(money(afterRows[0]?.bal ?? 0));
+    const treasuryBalanceAfter = toDbMoney(await getTreasuryBalance(tx, branchId));
+
+    return {
+      settlementReference,
+      branchId,
+      grossAmount: toDbMoney(gross),
+      feeAmount: toDbMoney(fee),
+      netTreasuryAmount: toDbMoney(net),
+      cardOutReceiptId,
+      treasuryInReceiptId,
+      feeReceiptId,
+      cardBalanceAfter,
+      treasuryBalanceAfter,
     };
   });
 }

@@ -29,7 +29,8 @@ export const cashTransfersRouter = router({
       }),
     )
     .mutation(async ({ input, ctx }) => {
-      if (ctx.user.branchId == null && ctx.user.role !== "admin") {
+      const elevated = ctx.user.role === "admin" || Boolean(ctx.user.isOwner);
+      if (ctx.user.branchId == null && !elevated) {
         throw new TRPCError({ code: "FORBIDDEN", message: "لا فرع مُسنَد" });
       }
       for (let attempt = 0; attempt < 3; attempt++) {
@@ -38,6 +39,7 @@ export const cashTransfersRouter = router({
             userId: ctx.user.id,
             branchId: ctx.user.branchId == null ? input.fromBranchId : Number(ctx.user.branchId),
             role: ctx.user.role,
+            isOwner: Boolean(ctx.user.isOwner),
           });
           await logAudit(ctx, {
             action: "cashTransfer.send",
@@ -71,6 +73,7 @@ export const cashTransfersRouter = router({
         userId: ctx.user.id,
         branchId: ctx.user.branchId == null ? 0 : Number(ctx.user.branchId),
         role: ctx.user.role,
+        isOwner: Boolean(ctx.user.isOwner),
       });
       await logAudit(ctx, {
         action: "cashTransfer.receive",
@@ -92,6 +95,7 @@ export const cashTransfersRouter = router({
         userId: ctx.user.id,
         branchId: ctx.user.branchId == null ? 0 : Number(ctx.user.branchId),
         role: ctx.user.role,
+        isOwner: Boolean(ctx.user.isOwner),
       });
       await logAudit(ctx, {
         action: "cashTransfer.cancel",
@@ -117,10 +121,11 @@ export const cashTransfersRouter = router({
         .optional(),
     )
     .query(async ({ input, ctx }) => {
-      if (ctx.user.role !== "admin" && ctx.user.branchId == null) {
+      const elevated = ctx.user.role === "admin" || Boolean(ctx.user.isOwner);
+      if (!elevated && ctx.user.branchId == null) {
         throw new TRPCError({ code: "FORBIDDEN", message: "لا فرع مُسنَد لهذا المستخدم" });
       }
-      const scopedBranchId = ctx.user.role === "admin" ? null : Number(ctx.user.branchId);
+      const scopedBranchId = elevated ? null : Number(ctx.user.branchId);
       return listTransfers(input ?? { direction: "ALL", limit: 50, offset: 0 }, scopedBranchId);
     }),
 });

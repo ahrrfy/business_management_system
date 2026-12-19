@@ -5,9 +5,10 @@
 // أيضاً تَرفض طلب فرعٍ غير فرع غير-الأدمن (عزل IDOR). الإنشاء يُحجَب عن المدقّق (auditor) — قراءةٌ فقط.
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
-import { reportViewerProcedure, requireAtomicPermission, router } from "../trpc";
+import { reportViewerProcedure, requireAtomicPermission, router, treasuryManagerProcedure } from "../trpc";
 import { logAudit } from "../services/auditService";
-import { moneyString, ymdDate } from "../lib/schemas";
+import { retryOnDup } from "../lib/retryDup";
+import { moneyString, positiveMoneyString, ymdDate } from "../lib/schemas";
 import { canonicalOperationAllowed } from "../operationAuthorization";
 
 /** أدوار كتابة المطابقة: المدير/المحاسب (+admin). القراءة أوسع (تشمل المدقّق ومنح reports الصريحة)
@@ -18,11 +19,16 @@ import {
   getCardMovements,
   getCardSummary,
   listCardReconciliations,
+  settleCardBatchToTreasury,
   type CardScope,
 } from "../services/cardAccountService";
 
-function scopeOf(ctx: { user: { role: string; branchId?: number | null } }): CardScope {
-  return { role: ctx.user.role, branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : null };
+function scopeOf(ctx: { user: { role: string; branchId?: number | null; isOwner?: boolean | null } }): CardScope {
+  return {
+    role: ctx.user.role,
+    branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : null,
+    isOwner: Boolean(ctx.user.isOwner),
+  };
 }
 
 const branchInput = z.number().int().positive().optional();
@@ -82,13 +88,14 @@ export const cardAccountRouter = router({
     .mutation(async ({ input, ctx }) => {
       // بوّابة كتابة صريحة: الإنشاء (سجلّ تدقيقيّ ماليّ) للمدير/المحاسب فقط — منحُ «تقارير: قراءة»
       // لدورٍ آخر (كاشير/مخزن عبر override) يُتيح القراءة لا الكتابة، والمدقّق قارئٌ فقط.
-      if (!canonicalOperationAllowed(ctx.user, "cardAccount.createReconciliation") && !RECON_WRITERS.has(ctx.user.role)) {
+      if (!canonicalOperationAllowed(ctx.user, "cardAccount.createReconciliation") && !RECON_WRITERS.has(ctx.user.role) && !ctx.user.isOwner) {
         throw new TRPCError({ code: "FORBIDDEN", message: "إنشاء سجلّ المطابقة للمدير/المحاسب فقط — الوصول القرائيّ لا يكفي." });
       }
       const res = await createCardReconciliation(input, {
         userId: ctx.user.id,
         role: ctx.user.role,
         branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : null,
+        isOwner: Boolean(ctx.user.isOwner),
       });
       // أثرٌ تدقيقيّ: مطابقة حساب البطاقة سجلٌّ ماليّ حسّاس (رصيد النظام مقابل كشف البنك + الفرق) — يُدوَّن مُنشئه (تدقيق ٢٥/٧).
       await logAudit(ctx, {
@@ -96,6 +103,44 @@ export const cardAccountRouter = router({
         entityType: "cardReconciliation",
         entityId: Number(res.id),
         newValue: { branchId: res.branchId, asOfDate: res.asOfDate, systemBalance: res.systemBalance, statementBalance: res.statementBalance, difference: res.difference },
+      });
+      return res;
+    }),
+
+  /** تصفية حساب البطاقة المصرفية (الماستر) إلى خزينة الفرع مع عمولة المصرف (MDR). */
+  settleBatch: treasuryManagerProcedure
+    .use(requireAtomicPermission("treasury.card_account.reconcile"))
+    .input(
+      z.object({
+        branchId: branchInput,
+        grossAmount: positiveMoneyString,
+        feeAmount: z.string().regex(/^\d+(\.\d{1,2})?$/, "عمولة غير صالحة").optional(),
+        referenceNote: z.string().trim().max(240).optional(),
+        clientRequestId: z.string().trim().min(1).max(64),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const res = await retryOnDup(() =>
+        settleCardBatchToTreasury(input, {
+          userId: ctx.user.id,
+          role: ctx.user.role,
+          branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : null,
+          isOwner: Boolean(ctx.user.isOwner),
+        }),
+      );
+      await logAudit(ctx, {
+        action: "cardAccount.settleBatch",
+        entityType: "receipt",
+        entityId: res.treasuryInReceiptId,
+        branchId: res.branchId,
+        newValue: {
+          settlementReference: res.settlementReference,
+          grossAmount: res.grossAmount,
+          feeAmount: res.feeAmount,
+          netTreasuryAmount: res.netTreasuryAmount,
+          cardBalanceAfter: res.cardBalanceAfter,
+          treasuryBalanceAfter: res.treasuryBalanceAfter,
+        },
       });
       return res;
     }),

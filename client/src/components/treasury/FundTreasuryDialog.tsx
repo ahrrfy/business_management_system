@@ -28,19 +28,25 @@ export function FundTreasuryDialog({
   branches,
   onSuccess,
 }: FundTreasuryDialogProps) {
+  const [mode, setMode] = useState<"FUND" | "REVERSE">("FUND");
   const [branch, setBranch] = useState<number | "">(defaultBranchId);
   const [amount, setAmount] = useState("");
   const [description, setDescription] = useState("");
   const [notes, setNotes] = useState("");
+  const [reverseReceiptId, setReverseReceiptId] = useState("");
+  const [reverseReason, setReverseReason] = useState("");
   const [requestId, setRequestId] = useState("");
 
   useEffect(() => {
     if (open) {
+      setMode("FUND");
       setRequestId(newClientRequestId());
       setBranch(defaultBranchId);
       setAmount("");
       setDescription("");
       setNotes("");
+      setReverseReceiptId("");
+      setReverseReason("");
     }
   }, [open, defaultBranchId]);
 
@@ -56,8 +62,22 @@ export function FundTreasuryDialog({
     onError: (e) => notify.err(e),
   });
 
+  const reverseFundingM = trpc.treasury.reverseTreasuryFunding.useMutation({
+    onSuccess: (r) => {
+      notify.ok(
+        "تم عكس تغذية رأس المال للخزينة",
+        `سند العكس ${r.reversalReferenceNumber} — الرصيد بعده ${fmtAr(r.treasuryBalanceAfter)} د.ع`,
+      );
+      onOpenChange(false);
+      onSuccess();
+    },
+    onError: (e) => notify.err(e),
+  });
+
   const amountValid =
     /^\d+(\.\d{1,2})?$/.test(amount) && Number(amount) > 0;
+  const reverseReceiptValid =
+    /^\d+$/.test(reverseReceiptId.trim()) && Number(reverseReceiptId.trim()) > 0;
 
   if (!open) return null;
 
@@ -78,6 +98,101 @@ export function FundTreasuryDialog({
           <Vault className="h-5 w-5 text-primary" />
           <h2 className="text-base font-bold">تمويل الخزينة</h2>
         </div>
+        <div className="mb-3 flex gap-1.5" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "FUND"}
+            onClick={() => {
+              setMode("FUND");
+              setRequestId(newClientRequestId());
+            }}
+            className={
+              mode === "FUND"
+                ? "flex-1 rounded-md border border-primary bg-primary px-3 py-1.5 text-xs font-bold text-primary-foreground"
+                : "flex-1 rounded-md border bg-muted/30 px-3 py-1.5 text-xs font-semibold hover:bg-muted"
+            }
+          >
+            تمويل الخزينة (رأس مال)
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "REVERSE"}
+            onClick={() => {
+              setMode("REVERSE");
+              setRequestId(newClientRequestId());
+            }}
+            className={
+              mode === "REVERSE"
+                ? "flex-1 rounded-md border border-destructive bg-destructive px-3 py-1.5 text-xs font-bold text-destructive-foreground"
+                : "flex-1 rounded-md border bg-muted/30 px-3 py-1.5 text-xs font-semibold hover:bg-muted"
+            }
+          >
+            عكس تغذية رأس المال
+          </button>
+        </div>
+        {mode === "REVERSE" ? (
+          <>
+            <p className="mb-4 text-xs text-muted-foreground">
+              عكس سند تمويل خزينة خاطئ (TF-*) بسند تعويضي معاكس (CANCEL-TF-*) مع التحقق من توفر النقد الفعلي بالخزينة.
+            </p>
+            <div className="grid gap-3">
+              <div>
+                <label className="mb-1 block text-xs text-muted-foreground">
+                  رقم معرّف سند التمويل الأصلي (Receipt ID) *
+                </label>
+                <input
+                  value={reverseReceiptId}
+                  dir="ltr"
+                  placeholder="مثال: 1042"
+                  onChange={(e) => setReverseReceiptId(e.target.value.replace(/\D/g, ""))}
+                  className={selectCls + " w-full"}
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs text-muted-foreground">
+                  سبب عكس تغذية رأس المال (٥ أحرف على الأقل) *
+                </label>
+                <input
+                  value={reverseReason}
+                  maxLength={500}
+                  placeholder="مثال: إدخال مبلغ رأس مال بالخطأ وتصحيحه بسند جديد"
+                  onChange={(e) => setReverseReason(e.target.value)}
+                  className={selectCls + " w-full"}
+                />
+              </div>
+            </div>
+            <div className="mt-5 flex gap-2">
+              <Button
+                variant="outline"
+                className="flex-1"
+                onClick={() => onOpenChange(false)}
+              >
+                إلغاء
+              </Button>
+              <Button
+                variant="destructive"
+                className="flex-1"
+                disabled={
+                  reverseFundingM.isPending ||
+                  !reverseReceiptValid ||
+                  reverseReason.trim().length < 5
+                }
+                onClick={() =>
+                  reverseFundingM.mutate({
+                    receiptId: Number(reverseReceiptId.trim()),
+                    reason: reverseReason.trim(),
+                    clientRequestId: requestId,
+                  })
+                }
+              >
+                {reverseFundingM.isPending ? "جارٍ العكس…" : "تأكيد عكس التمويل"}
+              </Button>
+            </div>
+          </>
+        ) : (
+          <>
         <p className="mb-4 text-xs text-muted-foreground">
           إيداع رأس مال / رصيد افتتاحيّ في خزينة الفرع — يُموّل عهد
           الورديات. يُسجَّل بسند وقيدٍ للتدقيق.
@@ -175,6 +290,8 @@ export function FundTreasuryDialog({
             {fundTreasuryM.isPending ? "جارٍ التمويل…" : "تمويل الخزينة"}
           </Button>
         </div>
+          </>
+        )}
       </div>
     </div>
   );

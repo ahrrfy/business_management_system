@@ -7,6 +7,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { InferredBranchField } from "@/components/form/InferredField";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import { formatIqd } from "@/lib/money";
+import { trpc } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
 import { isInboundPaymentMethodEnabled } from "@shared/inboundPaymentPolicy";
 import { AlertTriangle, Info, Plus } from "lucide-react";
@@ -89,6 +92,22 @@ export function VoucherPaymentFields({
   awaitsOwnerDisbursement,
   create,
 }: Props) {
+  const debouncedReference = useDebouncedValue(referenceNumber.trim(), 300);
+  const checkDupEnabled =
+    (method === "TRANSFER" || method === "CARD" || method === "WALLET") &&
+    debouncedReference.length >= 2;
+  const dupCheckApi = trpc.vouchers.checkDuplicateReference;
+  const dupRefQuery = dupCheckApi?.useQuery
+    ? dupCheckApi.useQuery(
+        {
+          referenceNumber: debouncedReference,
+          branchId: branchId ? Number(branchId) : undefined,
+        },
+        { enabled: checkDupEnabled, staleTime: 15_000 },
+      )
+    : { data: undefined };
+  const duplicateMatches = checkDupEnabled ? dupRefQuery.data?.matches ?? [] : [];
+
   return (
     <Card>
       <CardHeader className="py-2.5 px-3.5">
@@ -179,6 +198,25 @@ export function VoucherPaymentFields({
               placeholder="رقم العملية/التحويل"
               dir="ltr"
             />
+            {duplicateMatches.length > 0 && (
+              <div
+                role="alert"
+                className="mt-1 rounded-md border border-[var(--sem-warn)]/50 bg-[var(--sem-warn-bg)] px-2.5 py-1.5 text-[11px] text-[var(--sem-warn)]"
+              >
+                <p className="flex items-center gap-1 font-semibold">
+                  <AlertTriangle aria-hidden className="size-3.5 shrink-0" />
+                  <span>
+                    تنبيه: الرقم المرجعي مستخدَم مسبقاً في{" "}
+                    {duplicateMatches
+                      .map(
+                        (m) =>
+                          `${m.kind === "VOUCHER" ? "سند" : "مصروف"} ${m.documentNumber} (${formatIqd(m.amount)})`,
+                      )
+                      .join("، ")}
+                  </span>
+                </p>
+              </div>
+            )}
           </div>
         )}
         {method === "CARD" && (

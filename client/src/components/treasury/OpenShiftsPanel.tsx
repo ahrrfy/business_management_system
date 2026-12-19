@@ -1,7 +1,12 @@
 import { D, fmtAr } from "@/lib/money";
 import { LiveValue } from "@/components/financial/LiveValue";
-import { Clock, User } from "lucide-react";
+import { AlertTriangle, Clock, User } from "lucide-react";
 import { Link } from "wouter";
+import {
+  isLongOpenShift,
+  LONG_OPEN_SHIFT_ALERT_BANNER,
+  shiftOpenDurationHours,
+} from "@shared/shiftCarryover";
 
 interface OpenShiftCard {
   shiftId: number;
@@ -46,6 +51,8 @@ export function OpenShiftsPanel({ shifts, loading }: OpenShiftsPanelProps) {
     );
   }
 
+  const longOpenCount = shifts.filter((s) => isLongOpenShift("OPEN", s.openedAt)).length;
+
   return (
     <div className="rounded-md border bg-card p-4 h-full flex flex-col">
       <div className="flex items-center justify-between mb-3">
@@ -54,6 +61,17 @@ export function OpenShiftsPanel({ shifts, loading }: OpenShiftsPanelProps) {
           {shifts.length}
         </span>
       </div>
+      {longOpenCount > 0 && (
+        <div
+          role="alert"
+          className="mb-2.5 flex items-center gap-1.5 rounded-md border border-[var(--sem-warn)]/50 bg-[var(--sem-warn-bg)] px-2.5 py-1.5 text-[11px] font-bold text-[var(--sem-warn)]"
+        >
+          <AlertTriangle aria-hidden className="h-3.5 w-3.5 shrink-0" />
+          <span>
+            {LONG_OPEN_SHIFT_ALERT_BANNER} ({longOpenCount})
+          </span>
+        </div>
+      )}
       {shifts.length === 0 ? (
         <div className="flex-1 flex items-center justify-center text-sm text-muted-foreground bg-muted/30 rounded py-8">
           لا ورديات مفتوحة الآن.
@@ -77,6 +95,11 @@ export function OpenShiftsPanel({ shifts, loading }: OpenShiftsPanelProps) {
                 <div className="text-[10px] text-muted-foreground flex items-center gap-1 shrink-0">
                   <Clock className="h-3 w-3" />
                   <span>{relativeTime(s.openedAt)}</span>
+                  {isLongOpenShift("OPEN", s.openedAt) && (
+                    <span className="rounded bg-destructive/10 px-1 py-0.5 font-bold text-destructive">
+                      {shiftOpenDurationHours(s.openedAt)}+ س
+                    </span>
+                  )}
                 </div>
               </div>
               <div className="mt-2 grid grid-cols-3 gap-2 text-[11px]">
