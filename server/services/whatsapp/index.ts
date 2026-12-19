@@ -90,6 +90,7 @@ export {
   pauseBroadcast,
   previewAudience,
   resumeBroadcast,
+  updateDraftBroadcast,
 } from "./broadcastService";
 export type {
   ApproveBroadcastResult,

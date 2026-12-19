@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useLocation } from "wouter";
-import { ArrowUpLeft, Download, FileText, Phone, Plus, Printer, Sparkles, Ticket, UserCheck, XCircle } from "lucide-react";
+import { ArrowUpLeft, Download, FileText, Pencil, Phone, Plus, Printer, Sparkles, Ticket, UserCheck, XCircle } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
 import { DataTable } from "@/components/data-table/DataTable";
 import type { ColumnDef } from "@tanstack/react-table";
@@ -9,6 +9,7 @@ import { AppSelect } from "@/components/ui/AppSelect";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
@@ -33,6 +34,7 @@ import { toIraqiIntl } from "@/lib/whatsapp";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { RowActions } from "@/components/list/RowActions";
 import { PromotionBuilder } from "@/components/promotions/PromotionBuilder";
+import { dateOnly } from "@/components/salesPipeline/pipelineFormSession";
 
 type IssuedCoupon = RouterOutputs["crm"]["coupons"]["listIssued"]["rows"][number];
 type ProgramRow = RouterOutputs["crm"]["coupons"]["programs"][number];
@@ -121,6 +123,15 @@ export default function Coupons() {
   const [lastIssue, setLastIssue] = useState<LastIssue | null>(null);
   const [printing, setPrinting] = useState(false);
   const [dossierCustomerId, setDossierCustomerId] = useState<number | null>(null);
+  const [editingProgram, setEditingProgram] = useState<{ id: number; name: string; validTo: string; campaignId: string } | null>(null);
+  const updateProgramM = trpc.crm.coupons.updateProgram.useMutation({
+    onSuccess: async () => {
+      notify.ok("تم تحديث بيانات برنامج الكوبونات");
+      setEditingProgram(null);
+      await utils.crm.coupons.programs.invalidate();
+    },
+    onError: (e) => notify.err(e),
+  });
 
   const [page, setPage] = useState(0);
   const [codeQuery, setCodeQuery] = useState("");
@@ -505,7 +516,7 @@ export default function Coupons() {
       meta: { kind: "actions" },
       cell: ({ row }) => {
         const program = row.original;
-        return <RowActions mode="auto" actions={[...(program.status === "DRAFT" ? [{ key: "activate", kind: "approve" as const, label: "تفعيل", gate: { module: "crm" as const, level: "FULL" as const }, onSelect: () => status.mutate({ programId: program.id, status: "ACTIVE" }) }] : []), ...(program.status === "ACTIVE" ? [{ key: "pause", kind: "other" as const, label: "إيقاف", gate: { module: "crm" as const, level: "FULL" as const }, onSelect: () => status.mutate({ programId: program.id, status: "PAUSED" }) }] : []), ...(program.status === "PAUSED" ? [{ key: "resume", kind: "approve" as const, label: "استئناف", gate: { module: "crm" as const, level: "FULL" as const }, onSelect: () => status.mutate({ programId: program.id, status: "ACTIVE" }) }] : []), ...(program.status !== "ENDED" ? [{ key: "end", kind: "cancel" as const, label: "إنهاء", variant: "destructive" as const, gate: { module: "crm" as const, level: "FULL" as const }, onSelect: () => void endProgram(program.id, program.name) }] : []), { key: "open", kind: "view", label: "فتح", gate: { module: "crm", level: "READ" }, onSelect: () => setSelected(program.id) }]} />;
+        return <RowActions mode="auto" actions={[...(program.status === "DRAFT" ? [{ key: "activate", kind: "approve" as const, label: "تفعيل", gate: { module: "crm" as const, level: "FULL" as const }, onSelect: () => status.mutate({ programId: program.id, status: "ACTIVE" }) }] : []), ...(program.status === "ACTIVE" ? [{ key: "pause", kind: "other" as const, label: "إيقاف", gate: { module: "crm" as const, level: "FULL" as const }, onSelect: () => status.mutate({ programId: program.id, status: "PAUSED" }) }] : []), ...(program.status === "PAUSED" ? [{ key: "resume", kind: "approve" as const, label: "استئناف", gate: { module: "crm" as const, level: "FULL" as const }, onSelect: () => status.mutate({ programId: program.id, status: "ACTIVE" }) }] : []), ...(program.status !== "ENDED" ? [{ key: "edit", kind: "edit" as const, label: "تعديل البرنامج", icon: Pencil, gate: { module: "crm" as const, level: "FULL" as const }, onSelect: () => setEditingProgram({ id: program.id, name: program.name, validTo: dateOnly(program.validTo), campaignId: program.campaignId ? String(program.campaignId) : "" }) }, { key: "end", kind: "cancel" as const, label: "إنهاء", variant: "destructive" as const, gate: { module: "crm" as const, level: "FULL" as const }, onSelect: () => void endProgram(program.id, program.name) }] : []), { key: "open", kind: "view", label: "فتح", gate: { module: "crm", level: "READ" }, onSelect: () => setSelected(program.id) }]} />;
       },
     },
   ];
@@ -824,5 +835,56 @@ export default function Coupons() {
         void offers.refetch();
       }}
     />
+    {editingProgram && (
+      <Dialog open onOpenChange={(open) => { if (!open) setEditingProgram(null); }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>تعديل برنامج الكوبونات</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3">
+            <Field label="اسم البرنامج" required>
+              <Input
+                value={editingProgram.name}
+                onChange={(e) => setEditingProgram({ ...editingProgram, name: e.target.value })}
+              />
+            </Field>
+            <Field label="تاريخ انتهاء الصلاحية" hint="اتركه فارغاً ليبقى مفتوح المدة">
+              <Input
+                type="date"
+                value={editingProgram.validTo}
+                onChange={(e) => setEditingProgram({ ...editingProgram, validTo: e.target.value })}
+              />
+            </Field>
+            <Field label="الحملة التسويقية المرتبطة">
+              <AppSelect
+                value={editingProgram.campaignId}
+                onValueChange={(val) => setEditingProgram({ ...editingProgram, campaignId: val })}
+              >
+                <option value="">بلا حملة</option>
+                {(campaigns.data ?? []).map((c) => (
+                  <option key={c.id} value={c.id}>{c.name}</option>
+                ))}
+              </AppSelect>
+            </Field>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setEditingProgram(null)}>إلغاء</Button>
+            <Button
+              disabled={editingProgram.name.trim().length < 2 || updateProgramM.isPending}
+              onClick={() =>
+                updateProgramM.mutate({
+                  programId: editingProgram.id,
+                  name: editingProgram.name.trim(),
+                  validTo: editingProgram.validTo || null,
+                  campaignId: editingProgram.campaignId ? Number(editingProgram.campaignId) : null,
+                })
+              }
+            >
+              حفظ التعديلات
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    )}
   </div>;
 }

@@ -104,6 +104,13 @@ export interface PromotionRule {
   targetProductIds?: Set<number> | readonly number[];
   targetVariantIds?: Set<number> | readonly number[];
   targetCategoryIds?: Set<number> | readonly number[];
+  /**
+   * Optional per-slot category subtrees for category-scoped promotions:
+   * each group represents ONE originally selected category together with its active
+   * descendant category IDs, so `BUNDLE_PRICE` (`ALL_REQUIRED`) treats each selected
+   * category subtree as a single required slot rather than one slot per descendant.
+   */
+  targetCategoryGroups?: ReadonlyArray<Set<number> | readonly number[]>;
   targetUnitIds?: Set<number> | readonly number[];
 }
 
@@ -146,6 +153,27 @@ function toSet(val?: Set<number> | readonly number[] | null): Set<number> {
   if (!val) return new Set<number>();
   if (val instanceof Set) return val;
   return new Set<number>(val);
+}
+
+function resolveTargetCategorySet(rule: PromotionRule): Set<number> {
+  const out = new Set<number>(Array.from(toSet(rule.targetCategoryIds)));
+  if (rule.targetCategoryGroups) {
+    for (const group of rule.targetCategoryGroups) {
+      for (const id of Array.from(group)) out.add(id);
+    }
+  }
+  return out;
+}
+
+function resolveRequiredBundleCategoryGroups(rule: PromotionRule): Set<number>[] {
+  if (rule.targetCategoryGroups && rule.targetCategoryGroups.length > 0) {
+    return rule.targetCategoryGroups
+      .map((g, idx) => ({ set: toSet(g), idx }))
+      .filter((entry) => entry.set.size > 0)
+      .sort((a, b) => a.set.size - b.set.size || a.idx - b.idx)
+      .map((entry) => entry.set);
+  }
+  return Array.from(toSet(rule.targetCategoryIds), (id) => new Set([id]));
 }
 
 // ---------------------------------------------------------------------------
@@ -315,7 +343,7 @@ export function isItemEligibleForFreeShippingPerk(
 
   const targetProdSet = toSet(rule.targetProductIds);
   const targetVarSet = toSet(rule.targetVariantIds);
-  const targetCatSet = toSet(rule.targetCategoryIds);
+  const targetCatSet = resolveTargetCategorySet(rule);
   const targetUnitSet = toSet(rule.targetUnitIds);
 
   if (
@@ -397,12 +425,12 @@ function doesRuleStructurallyQualifyForFreeShipping(
         const reqUnits = Array.from(toSet(rule.targetUnitIds));
         const reqVariants = Array.from(toSet(rule.targetVariantIds));
         const reqProducts = Array.from(toSet(rule.targetProductIds));
-        const reqCategories = Array.from(toSet(rule.targetCategoryIds));
+        const reqCategoryGroups = resolveRequiredBundleCategoryGroups(rule);
         const requiredKeys = [
           ...reqUnits.map((id) => ({ kind: "UNIT" as const, id })),
           ...reqVariants.map((id) => ({ kind: "VARIANT" as const, id })),
           ...reqProducts.map((id) => ({ kind: "PRODUCT" as const, id })),
-          ...reqCategories.map((id) => ({ kind: "CATEGORY" as const, id })),
+          ...reqCategoryGroups.map((ids) => ({ kind: "CATEGORY" as const, ids })),
         ];
         if (requiredKeys.length === 0) return false;
         const buckets = eligibleLines
@@ -420,7 +448,7 @@ function doesRuleStructurallyQualifyForFreeShipping(
             if (rk.kind === "UNIT") return b.productUnitId != null && b.productUnitId === rk.id;
             if (rk.kind === "VARIANT") return b.variantId === rk.id;
             if (rk.kind === "PRODUCT") return b.productId === rk.id;
-            return b.categoryId != null && b.categoryId === rk.id;
+            return b.categoryId != null && rk.ids.has(b.categoryId);
           });
           if (!found) return false;
           found.remainingQty -= 1;
@@ -452,7 +480,7 @@ export function isPromotionApplicableToItem(
 
   const targetProdSet = toSet(rule.targetProductIds);
   const targetVarSet = toSet(rule.targetVariantIds);
-  const targetCatSet = toSet(rule.targetCategoryIds);
+  const targetCatSet = resolveTargetCategorySet(rule);
   const targetUnitSet = toSet(rule.targetUnitIds);
 
   const hasTargets =
@@ -597,9 +625,11 @@ function evaluateSingleRuleDiscounts(
         const reqUnits = Array.from(toSet(rule.targetUnitIds));
         const reqVariants = Array.from(toSet(rule.targetVariantIds));
         const reqProducts = Array.from(toSet(rule.targetProductIds));
-        const reqCategories = Array.from(toSet(rule.targetCategoryIds));
+        const reqCategoryGroups = resolveRequiredBundleCategoryGroups(rule);
 
-        type TargetKey = { kind: "UNIT" | "VARIANT" | "PRODUCT" | "CATEGORY"; id: number };
+        type TargetKey =
+          | { kind: "UNIT" | "VARIANT" | "PRODUCT"; id: number }
+          | { kind: "CATEGORY"; ids: Set<number> };
         // Ordered from most specific to least specific so narrower slots claim matching
         // physical units before broader product/category slots, preventing both starvation
         // and double-counting of a single physical unit across overlapping targets.
@@ -607,7 +637,7 @@ function evaluateSingleRuleDiscounts(
           ...reqUnits.map((id) => ({ kind: "UNIT" as const, id })),
           ...reqVariants.map((id) => ({ kind: "VARIANT" as const, id })),
           ...reqProducts.map((id) => ({ kind: "PRODUCT" as const, id })),
-          ...reqCategories.map((id) => ({ kind: "CATEGORY" as const, id })),
+          ...reqCategoryGroups.map((ids) => ({ kind: "CATEGORY" as const, ids })),
         ];
 
         if (requiredKeys.length === 0) break;
@@ -657,7 +687,7 @@ function evaluateSingleRuleDiscounts(
             case "PRODUCT":
               return b.productId === rk.id;
             case "CATEGORY":
-              return b.categoryId != null && b.categoryId === rk.id;
+              return b.categoryId != null && rk.ids.has(b.categoryId);
           }
         };
 

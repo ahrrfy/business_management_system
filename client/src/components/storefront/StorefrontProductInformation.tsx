@@ -1,6 +1,10 @@
 import React from "react";
 import { money, priceLabel } from "@/components/storefront/storefrontCartMath";
-import { CustomizationFieldControl } from "@/components/storefront/storefrontCustomizationModel";
+import {
+  CustomizationFieldControl,
+  deriveInitialCustomizerStudioState,
+  type StorefrontCustomization,
+} from "@/components/storefront/storefrontCustomizationModel";
 import {
   StorefrontCustomizerStudio,
   type StorefrontCustomizerStudioHandle,
@@ -30,6 +34,8 @@ type Props = Pick<
   | "detailMedia"
 > & {
   product: NonNullable<StorefrontProductDialogProps["product"]>;
+  customizationDraft?: StorefrontCustomization;
+  studioSessionKey?: number;
   setCustomizationAssets?: (assets: {
     logoAssetKey?: string;
     previewAssetKey?: string;
@@ -37,6 +43,7 @@ type Props = Pick<
   setCustomizationUploadState?: (state: CustomizationStudioUploadState) => void;
   setCustomizationStudioPending?: (pending: boolean) => void;
   setCustomizationStudioSpecs?: (specs: {
+    customText?: string;
     secondaryText?: string;
     fontFamily?: string;
     textColor?: string;
@@ -59,6 +66,8 @@ export function StorefrontProductInformation({
   customizationValidation,
   updateCustomizationField,
   detailMedia,
+  customizationDraft,
+  studioSessionKey,
   setCustomizationAssets,
   setCustomizationUploadState,
   setCustomizationStudioPending,
@@ -66,10 +75,22 @@ export function StorefrontProductInformation({
 }: Props) {
   const autoFilledFileValueRef = React.useRef<string | null>(null);
   const studioRef = React.useRef<StorefrontCustomizerStudioHandle | null>(null);
-  const latestLogoAssetKeyRef = React.useRef<string | undefined>(undefined);
+  const latestLogoAssetKeyRef = React.useRef<string | undefined>(
+    customizationDraft?.logoAssetKey,
+  );
   React.useEffect(() => {
-    latestLogoAssetKeyRef.current = undefined;
-  }, [product.productId]);
+    latestLogoAssetKeyRef.current = customizationDraft?.logoAssetKey;
+  }, [product.productId, studioSessionKey]);
+  const initialStudioState = React.useMemo(
+    () =>
+      deriveInitialCustomizerStudioState(
+        customizationDraft,
+        customizationConfig?.fields ?? visibleCustomizationFields,
+      ),
+    // Computed once per product/edit session when the studio mounts
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [product.productId, studioSessionKey, customizationConfig?.id],
+  );
   return (
     <div className="min-w-0">
       {product.brand && (
@@ -280,8 +301,9 @@ export function StorefrontProductInformation({
 
       {product.isCustomizable && Boolean(customizationConfig) && (
         <StorefrontCustomizerStudio
-          key={product.productId}
+          key={`${product.productId}:${studioSessionKey ?? 0}`}
           studioRef={studioRef}
+          initialState={initialStudioState}
           productName={product.productName}
           baseImageUrl={detailMedia.fallbackUrl ?? product.imageUrl}
           onAssetsChange={(assets) => {
@@ -320,6 +342,7 @@ export function StorefrontProductInformation({
               ? `${customData.colorLabel} (${customData.textColor})`
               : customData.textColor;
             setCustomizationStudioSpecs?.({
+              customText: customData.customText.trim() || undefined,
               secondaryText: secClean || undefined,
               fontFamily: fontDisplay,
               textColor: colorDisplay,

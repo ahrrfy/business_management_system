@@ -20,6 +20,8 @@ import {
   previewCrmCoupon,
   setCrmCouponProgramStatus,
   transitionCrmCampaign,
+  updateCrmCampaign,
+  updateCrmCouponProgram,
   type CrmActor,
 } from "../services/crm/crmRouterOperations";
 import type { TrpcContext } from "../context";
@@ -87,6 +89,16 @@ export const crmRouter = router({
     transition: campaignsManagerProcedure
       .input(z.object({ id: z.number().int().positive(), status: campaignStatus }))
       .mutation(({ input, ctx }) => transitionCrmCampaign(toCrmActor(ctx), input)),
+
+    update: campaignsManagerProcedure
+      .input(z.object({
+        id: z.number().int().positive(),
+        name: z.string().trim().min(2).max(255),
+        objective: z.string().trim().max(4000).nullish(),
+        startsOn: ymd.nullish(),
+        endsOn: ymd.nullish(),
+      }))
+      .mutation(({ input, ctx }) => updateCrmCampaign(toCrmActor(ctx), input)),
   }),
 
   coupons: router({
@@ -163,6 +175,15 @@ export const crmRouter = router({
     setProgramStatus: campaignsManagerProcedure
       .input(z.object({ programId: z.number().int().positive(), status: programStatus }))
       .mutation(({ input, ctx }) => setCrmCouponProgramStatus(toCrmActor(ctx), input)),
+
+    updateProgram: campaignsManagerProcedure
+      .input(z.object({
+        programId: z.number().int().positive(),
+        name: z.string().trim().min(2).max(255),
+        validTo: ymd.nullish(),
+        campaignId: z.number().int().positive().nullish(),
+      }))
+      .mutation(({ input, ctx }) => updateCrmCouponProgram(toCrmActor(ctx), input)),
 
     issue: campaignsManagerProcedure.input(z.object({
       programId: z.number().int().positive(),

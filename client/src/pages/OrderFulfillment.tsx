@@ -1,4 +1,5 @@
 import { OrderDispatchDialog, type DispatchOrder } from "@/components/store-admin/OrderDispatchDialog";
+import { OrderRowQuickActions } from "@/components/store-admin/OrderRowQuickActions";
 /**
  * OrderFulfillment — الجهة الإدارية لطلبات المتجر الإلكترونية (لوحة تنفيذ بنمط Kanban خفيف).
  *
@@ -9,7 +10,7 @@ import { OrderDispatchDialog, type DispatchOrder } from "@/components/store-admi
  */
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { useSearch } from "wouter";
-import { AlertTriangle, Check, CheckCircle2, ClipboardList, Eye, FileText, Loader2, MapPin, Package, PackageCheck, Pencil, Printer, ReceiptText, RefreshCw, Store, Trophy, Truck, UserCheck, Volume2, VolumeX, X } from "lucide-react";
+import { AlertTriangle, Check, CheckCircle2, ClipboardList, Eye, Loader2, MapPin, Package, PackageCheck, Printer, RefreshCw, Store, Trophy, Truck, UserCheck, Volume2, VolumeX } from "lucide-react";
 import { ReceptionCommandAlert } from "@/components/reception/ReceptionCommandAlert";
 import { ReceptionDuplicateAlertView } from "@/components/reception/ReceptionDuplicateAlert";
 import { canCheckReceptionDuplicates, type ReceptionDuplicateResult } from "@shared/receptionDuplicateOrders";
@@ -40,16 +41,13 @@ import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { D, fmtInt } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { confirm } from "@/lib/confirm";
-import { buildOnlineOrderFollowupMessage } from "@/lib/whatsapp";
 import { hasModuleAccess, isStoreOrderAlertRecipientUser, moduleAccessAllowed, type PermissionMap, type RoleKey } from "@shared/permissions";
 import { canUserAutoPrintStoreOrders } from "@/components/store-admin/GlobalStoreOrderAutoPrint";
 import { StoreOrderAutoPrintBar } from "@/components/store-admin/StoreOrderAutoPrintBar";
-import { printStoreOrderAlertAuto } from "@/lib/printing/storeOrderAlertSlip";
 import { lifecycleActionAllowed } from "@/lib/lifecycleActionPermission";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import {
   ONLINE_ORDER_STATUSES,
-  ORDER_NEXT_STEP,
   orderStatusLabel,
   orderStatusLabelForCustomer,
   type OnlineOrderStatus,
@@ -58,11 +56,11 @@ import { PageHeader } from "@/components/PageHeader";
 import { StatCard } from "@/components/StatCard";
 import { DataTable } from "@/components/data-table/DataTable";
 import type { ColumnDef } from "@tanstack/react-table";
-import { RowActions } from "@/components/list/RowActions";
 import { ListToolbar } from "@/components/list/ListToolbar";
 import { Input } from "@/components/ui/input";
 import { ShippingLabelSizeSelect } from "@/components/ShippingLabelSizeSelect";
 import { useUrlFilters } from "@/hooks/useUrlFilters";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { preopenShippingLabelWindow, printShippingLabel } from "@/lib/printing/shippingLabel";
 import { preopenDocumentWindow, printDoc } from "@/lib/printing/print";
 import { useWorkflowDocumentPrinter } from "@/hooks/useWorkflowDocumentPrinter";
@@ -132,6 +130,7 @@ export default function OrderFulfillment() {
   const linkedOrderId = Number(new URLSearchParams(search).get("orderId"));
   const [filter, setFilter] = useState<OnlineOrderStatus | null>(null);
   const [query, setQuery] = useState("");
+  const debouncedQuery = useDebouncedValue(query.trim(), 250);
   // مدى تاريخ الطلب (إنشاء الطلب) — محفوظ في querystring (يعيش مع الرجوع من التفاصيل، يُشارَك رابطاً).
   const [f, setF, resetF] = useUrlFilters({ from: "", to: "" });
   const [printingId, setPrintingId] = useState<number | null>(null);
@@ -188,6 +187,11 @@ export default function OrderFulfillment() {
     "storeAdmin.orders.dispatch",
     !!me.data?.role && moduleAccessAllowed(me.data.role as RoleKey, (me.data.permissionsOverride ?? null) as PermissionMap | null, "store", "FULL", ["cashier", "manager"]),
   );
+  const canFulfill = lifecycleActionAllowed(
+    me.data,
+    "storeAdmin.orders.setStatus",
+    !!me.data?.role && hasModuleAccess(me.data.role as RoleKey, (me.data.permissionsOverride ?? null) as PermissionMap | null, "store", "FULL"),
+  );
   const canAutoPrintAlerts = canUserAutoPrintStoreOrders(me.data);
   const canReadDeliveryTimeline = lifecycleActionAllowed(me.data, "delivery.consignmentTimeline", !!me.data?.role
     && hasModuleAccess(me.data.role as RoleKey, (me.data.permissionsOverride ?? null) as PermissionMap | null, "store", "READ"));
@@ -241,7 +245,7 @@ export default function OrderFulfillment() {
   // يبقى مصفوفة مسطّحة (عقدٌ يشاركه StoreDashboard.tsx خارج نطاق هذه الشاشة) ⇒ hasMore heuristic
   // بطول الصفحة (نمط BoardColumn في TasksHub.tsx)، لا حقل hasMore صريح من الخادم.
   const listQ = trpc.storeAdmin.orders.list.useInfiniteQuery(
-    { status: filter, from: f.from || undefined, to: f.to || undefined, limit: PAGE_SIZE },
+    { status: filter, q: debouncedQuery || undefined, from: f.from || undefined, to: f.to || undefined, limit: PAGE_SIZE },
     {
       getNextPageParam: (last) => (last.length === PAGE_SIZE ? last[last.length - 1]?.id : undefined),
       refetchInterval: 30_000,
@@ -363,23 +367,13 @@ export default function OrderFulfillment() {
 
   const currentUserId = me.data?.id;
   const visibleOrders = useMemo(() => {
-    let filtered = orders;
     if (myOrdersOnly && currentUserId) {
-      filtered = filtered.filter((o) => o.claimedByUserId === currentUserId || o.preparedByUserId === currentUserId);
+      return orders.filter(
+        (o) => o.claimedByUserId === currentUserId || o.preparedByUserId === currentUserId,
+      );
     }
-    const needle = query.trim().toLocaleLowerCase("ar");
-    if (!needle) return filtered;
-    return filtered.filter((order) =>
-      [
-        order.orderNumber,
-        order.customerName,
-        order.customerPhone,
-        order.governorate,
-        order.claimedByName,
-        order.preparedByName,
-      ].some((value) => String(value ?? "").toLocaleLowerCase("ar").includes(needle)),
-    );
-  }, [orders, query, myOrdersOnly, currentUserId]);
+    return orders;
+  }, [orders, myOrdersOnly, currentUserId]);
 
   const activeFilterCount = (filter ? 1 : 0) + (f.from || f.to ? 1 : 0) + (myOrdersOnly ? 1 : 0);
 
@@ -610,175 +604,54 @@ export default function OrderFulfillment() {
       cell: ({ row }) => {
         const o = row.original;
         const st = normalizeOrderStatus(o.status);
-        // طلب SHIPPED مُسنَد لمندوب يُسلَّم ويُحصَّل عبر «توصيلاتي» (لا زر «تم التسليم» بلا تحصيل
-        // — يُخفي COD؛ مراجعة عدائية ١٢/٧). النقل اليدوي لـDELIVERED محجوبٌ خادمياً أيضاً.
-        const courierShipped = st === "SHIPPED" && o.deliveryPartyId != null;
-        const next = courierShipped ? undefined : ORDER_NEXT_STEP[st];
         const canPrintPreparation = st === "CONFIRMED" || st === "PROCESSING";
-        const canPrintInvoice = st !== "PENDING" && st !== "CANCELLED";
         const isBusy = setStatusM.isPending || printingId === o.id || checkingDuplicateId === o.id;
         return (
-          <RowActions
-            mode="menu"
-            contact={{
-              phone: o.customerPhone,
-              label: `واتساب ${o.customerName ?? "العميل"}`,
-              message: buildOnlineOrderFollowupMessage({
-                orderNumber: o.orderNumber,
-                customerName: o.customerName,
-                total: o.total,
-                status: o.status,
-              }),
-              gate: { module: "store", level: "READ" },
+          <OrderRowQuickActions
+            order={o}
+            status={st}
+            canDispatch={canDispatch}
+            canFulfill={canFulfill}
+            isBusy={isBusy}
+            printingId={printingId}
+            dispatchPending={dispatchM.isPending}
+            preparation={{
+              disabled: isBusy || !canPrintPreparation,
+              disabledReason: !canPrintPreparation ? "ثبّت الطلب أولاً قبل طباعة ورقة التجهيز" : "هناك عملية جارية على الطلب",
             }}
-            actions={[
-              {
-                key: "print-alert-slip",
-                kind: "print",
-                label: "طباعة قصاصة الطلب (10 سم)",
-                icon: Printer,
-                gate: { module: "store", level: "READ" },
-                disabled: isBusy || st === "CANCELLED",
-                disabledReason: st === "CANCELLED" ? "لا يمكن الطباعة لطلب ملغى" : "هناك عملية جارية على الطلب",
-                onSelect: () => {
-                  void printStoreOrderAlertAuto(
-                    { orderNumber: o.orderNumber, createdAt: o.createdAt, itemsCount: o.itemCount, totalAmount: o.total },
-                    { allowBrowserFallback: true },
-                  );
-                },
-              },
-              {
-                key: "print-dual",
-                kind: "print",
-                label: printingId === o.id ? "جارٍ الطباعة المزدوجة…" : "طباعة مزدوجة (إيصال + ملصق)",
-                icon: printingId === o.id ? Loader2 : Printer,
-                gate: { module: "store", level: "READ" },
-                disabled: isBusy || st === "CANCELLED",
-                disabledReason: st === "CANCELLED" ? "لا يمكن الطباعة لطلب ملغى" : "هناك عملية جارية على الطلب",
-                onSelect: () => void printDualDocuments(o.id),
-              },
-              {
-                key: "print-label",
-                kind: "print",
-                label: printingId === o.id ? "جارٍ طباعة الملصق…" : "طباعة الملصق",
-                icon: printingId === o.id ? Loader2 : Printer,
-                gate: { module: "store", level: "READ" },
-                disabled: isBusy,
-                disabledReason: "هناك عملية جارية على الطلب",
-                onSelect: () => printLabel(o.id),
-              },
-              {
-                key: "print-thermal",
-                kind: "print",
-                label: "طباعة فاتورة حرارية",
-                icon: ReceiptText,
-                gate: { module: "store", level: "READ" },
-                disabled: isBusy,
-                disabledReason: "هناك عملية جارية على الطلب",
-                onSelect: () => printThermal(o.id),
-              },
-              {
-                key: "print-preparation-a4",
-                kind: "print",
-                label: "طباعة ورقة تجهيز A4",
-                icon: FileText,
-                gate: { module: "store", level: "READ" },
-                disabled: isBusy || !canPrintPreparation,
-                disabledReason: !canPrintPreparation
-                  ? "ثبّت الطلب أولاً قبل طباعة ورقة التجهيز"
-                  : "هناك عملية جارية على الطلب",
-                onSelect: () => printPreparationA4(o.id),
-              },
-              {
-                key: "print-unified-invoice-a4",
-                kind: "print",
-                label: "طباعة الفاتورة الموحدة A4",
-                icon: FileText,
-                gate: { module: "store", level: "READ" },
-                disabled: isBusy || !canPrintInvoice,
-                disabledReason: isBusy
-                  ? "هناك عملية جارية على الطلب"
-                  : st === "CANCELLED"
-                    ? "لا يمكن طباعة فاتورة لطلب ملغى"
-                    : "ثبّت الطلب أولاً قبل طباعة الفاتورة الموحدة",
-                onSelect: () => printInvoiceA4Action(o.id),
-              },
-              {
-                key: "dispatch",
-                kind: "approve",
-                label: "إرسال لمندوب",
-                icon: Truck,
-                hidden: !canDispatch || (st !== "CONFIRMED" && st !== "PROCESSING"),
-                gate: { roles: ["cashier", "manager"], module: "store", level: "FULL" },
-                disabled: isBusy || dispatchM.isPending,
-                disabledReason: "هناك عملية جارية على الطلب",
-                onSelect: () => setDispatchTarget({
-                  id: o.id,
-                  branchId: o.branchId,
-                  orderNumber: o.orderNumber,
-                  total: o.total,
-                  amountDueAtDoor: o.amountDueAtDoor,
-                  customerName: o.customerName,
-                  deliveryFree: o.deliveryFree,
-                  deliveryWaivedAmount: o.deliveryWaivedAmount,
-                }),
-              },
-              {
-                key: "edit",
-                kind: "edit",
-                label: "تعديل الطلب",
-                icon: Pencil,
-                hidden:
-                  (st !== "PENDING" && st !== "CONFIRMED" && st !== "PROCESSING") ||
-                  o.invoiceId != null,
-                gate: { module: "store", level: "FULL" },
-                disabled: isBusy,
-                disabledReason: "هناك عملية جارية على الطلب",
-                onSelect: () => setEditOrderId(o.id),
-              },
-              {
-                key: "advance",
-                kind: "approve",
-                label: next?.label ?? "تحديث الحالة",
-                icon: Check,
-                hidden: !next,
-                gate: { module: "store", level: "FULL" },
-                disabled: isBusy,
-                disabledReason: "هناك عملية جارية على الطلب",
-                onSelect: () => next && advance(o, next.to, next.label),
-              },
-              {
-                key: "cancel",
-                kind: "delete",
-                label: "إلغاء الطلب",
-                icon: X,
-                variant: "destructive",
-                hidden:
-                  (st !== "PENDING" && st !== "CONFIRMED" && st !== "PROCESSING") ||
-                  o.invoiceId != null,
-                gate: { module: "store", level: "FULL" },
-                disabled: isBusy,
-                disabledReason: "هناك عملية جارية على الطلب",
-                onSelect: () => setCancelTarget({
-                  id: o.id,
-                  orderNumber: o.orderNumber,
-                  customerName: o.customerName,
-                  customerPhone: o.customerPhone,
-                }),
-              },
-            ]}
+            onPrintDual={(id) => void printDualDocuments(id)}
+            onPrintLabel={printLabel}
+            onPrintThermal={printThermal}
+            onPrintPreparationA4={printPreparationA4}
+            onPrintInvoiceA4={printInvoiceA4Action}
+            onDispatch={() =>
+              setDispatchTarget({
+                id: o.id,
+                branchId: o.branchId,
+                orderNumber: o.orderNumber,
+                governorate: o.governorate,
+                total: o.total,
+                amountDueAtDoor: o.amountDueAtDoor,
+                customerName: o.customerName,
+                deliveryFree: o.deliveryFree,
+                deliveryWaivedAmount: o.deliveryWaivedAmount,
+              })
+            }
+            onEdit={setEditOrderId}
+            onAdvance={advance}
+            onCancel={setCancelTarget}
           />
         );
       },
     },
-  ], [canDispatch, printingId, setStatusM.isPending, dispatchM.isPending, claimM.isPending, updateContactM.isPending, markPreparedM.isPending, checkingDuplicateId, canCheckDuplicates]);
+  ], [canDispatch, canFulfill, printingId, setStatusM.isPending, dispatchM.isPending, claimM.isPending, updateContactM.isPending, markPreparedM.isPending, checkingDuplicateId, canCheckDuplicates]);
 
   // تصدير/طباعة «الكل»: نمشي بمؤشّر id حتى تنضب الصفحات المطابقة للفلاتر
   async function fetchAllOrders(): Promise<Row[]> {
     const out: Row[] = [];
     let cursor: number | undefined;
     for (let i = 0; i < 100; i++) { // صمّام أمان: حتى ٣٠ ألف طلب
-      const page = await utils.storeAdmin.orders.list.fetch({ status: filter, from: f.from || undefined, to: f.to || undefined, cursor, limit: 300 });
+      const page = await utils.storeAdmin.orders.list.fetch({ status: filter, q: debouncedQuery || undefined, from: f.from || undefined, to: f.to || undefined, cursor, limit: 300 });
       const matched = (myOrdersOnly && currentUserId)
         ? page.filter((o) => o.claimedByUserId === currentUserId || o.preparedByUserId === currentUserId)
         : page;

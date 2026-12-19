@@ -20,6 +20,7 @@ import {
   pauseBroadcast,
   previewAudience,
   resumeBroadcast,
+  updateDraftBroadcast,
   type SegmentCriteria,
 } from "../services/whatsapp";
 import { campaignsManagerProcedure, campaignsReadProcedure, router } from "../trpc";
@@ -150,6 +151,47 @@ export const broadcastsRouter = router({
         action: "broadcast.create",
         entityType: "waBroadcast",
         entityId: res.broadcastId,
+        newValue: { name: input.name, branchId, templateId: input.templateId, audienceCount: res.audienceCount, costEstimate: res.costEstimate },
+      });
+      return res;
+    }),
+
+  updateDraft: campaignsManagerProcedure
+    .input(
+      z.object({
+        broadcastId: z.number().int().positive(),
+        name: z.string().trim().min(2).max(160),
+        branchId: z.number().int().positive().nullish(),
+        crmCampaignId: z.number().int().positive().nullish(),
+        templateId: z.number().int().positive(),
+        varsMapJson: z.record(z.string(), z.string().max(200)).nullish(),
+        segment: segmentCriteriaSchema,
+        throttlePerMinute: z.number().int().min(1).max(120).optional(),
+        scheduledAt: z.string().trim().min(10).max(40).nullish(),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const branchId = ownBranch(ctx, input.branchId);
+      const segmentBranchId = resolveSegmentBranch(ctx, input.segment.branchId);
+      const scheduledAt = parseOptionalDateTime(input.scheduledAt, "تاريخ الجدولة");
+      const res = await updateDraftBroadcast(
+        input.broadcastId,
+        {
+          name: input.name,
+          branchId,
+          crmCampaignId: input.crmCampaignId ?? null,
+          templateId: input.templateId,
+          varsMapJson: input.varsMapJson ?? null,
+          segment: toCriteria({ ...input.segment, branchId: segmentBranchId }),
+          throttlePerMinute: input.throttlePerMinute,
+          scheduledAt,
+        },
+        actorOf(ctx),
+      );
+      await logAudit(ctx, {
+        action: "broadcast.updateDraft",
+        entityType: "waBroadcast",
+        entityId: input.broadcastId,
         newValue: { name: input.name, branchId, templateId: input.templateId, audienceCount: res.audienceCount, costEstimate: res.costEstimate },
       });
       return res;

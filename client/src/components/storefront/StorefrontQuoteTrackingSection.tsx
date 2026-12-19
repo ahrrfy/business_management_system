@@ -89,11 +89,25 @@ export function StorefrontQuoteTrackingSection({
     setActionError(null);
     setActionNotice(null);
     try {
-      await acceptQuoteM.mutateAsync({ trackingToken: clean });
+      const outcomeRes = await acceptQuoteM.mutateAsync({ trackingToken: clean });
       const refreshed = await trackQuoteM.mutateAsync({ trackingToken: clean });
       setQuoteResult(refreshed);
+      if (outcomeRes.outcome === "REQUOTE_REQUIRED") {
+        const reasons = outcomeRes.reasons ?? [];
+        const reasonAr = reasons.includes("EXPIRED")
+          ? "لانتهاء مدة صلاحية العرض السابق"
+          : reasons.includes("PRICE_CHANGED")
+            ? "لتغيّر أسعار أحد الأصناف منذ إصدار العرض"
+            : reasons.includes("UNAVAILABLE")
+              ? "لنفاد أو تغيّر الكمية المتاحة لأحد الأصناف"
+              : "لتغيّر شروط التسعير أو التوفّر";
+        setActionError(
+          `يحتاج هذا العرض إلى تحديث رسمي (${reasonAr}). تم إشعار فريق مبيعات المؤسسات لإصدار عرض سعر محدّث لكم.`,
+        );
+        return;
+      }
       setActionNotice(
-        "تم اعتماد عرض السعر الرسمي بنجاح وسيتواصل معكم فريق مبيعات الشركات لاتمام التجهيز.",
+        "تم اعتماد عرض السعر الرسمي بنجاح وسيتواصل معكم فريق مبيعات الشركات لإتمام التجهيز.",
       );
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "تعذر اعتماد عرض السعر حاليا.");

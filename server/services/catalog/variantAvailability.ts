@@ -35,6 +35,7 @@ export interface VariantAvailability {
   hasStockRow: boolean;
   isBundle: boolean;
   isService: boolean;
+  allowBackorder?: boolean;
   /** للبكج وحده: تفسير الطاقة المشتقّة — من يحدّها وهل يمنع البيع. `null` لغير البكج. */
   bundleCapacity: BundleCapacity | null;
 }
@@ -402,6 +403,7 @@ export async function loadVariantAvailability(
       variantId: productVariants.id,
       isBundle: products.isBundle,
       isService: products.isService,
+      allowBackorder: products.allowBackorder,
       onHandBase: branchStock.quantity,
       reservedBase: reservationStock.reservedBase,
     })
@@ -447,6 +449,7 @@ export async function loadVariantAvailability(
       hasStockRow: row.onHandBase != null,
       isBundle,
       isService: row.isService === true,
+      allowBackorder: !isBundle && row.allowBackorder === true,
       bundleCapacity: null,
     });
     if (isBundle) bundleIds.push(variantId);

@@ -12,7 +12,9 @@ import { TRPCError } from "@trpc/server";
 import { withTxNamedLock } from "../../lib/mysqlNamedLock";
 import { appErrorMessage } from "@shared/errors";
 import { mysqlCodeFrom } from "@shared/errorMap.ar";
-import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, like, lt, ne, or, sql, type SQL } from "drizzle-orm";
+import { ARABIC_FOLD_PAIRS, normalizeSearchText } from "@shared/searchNormalize";
+import { phoneSuffix10 } from "../../lib/phone";
 import { REALTIME_EVENT_TYPES } from "@shared/realtimeEvents";
 import { publishRealtimeEvent } from "../../realtime";
 import {
@@ -137,6 +139,8 @@ const onlineOrderAmountDueAtDoor = sql<string>`CASE WHEN ${invoices.id} IS NULL
 export async function listOnlineOrders(opts: {
   scopedBranchId: number | null;
   status?: string | null;
+  /** بحث خادمي برقم الطلب أو اسم الزبون أو هاتفه (0770... / +964770...) أو المحافظة */
+  q?: string | null;
   /** مدى تاريخ الإنشاء (YYYY-MM-DD) — نمط buildWoFilterConds في workOrderRouter.ts. */
   from?: string;
   to?: string;
@@ -154,6 +158,55 @@ export async function listOnlineOrders(opts: {
   if (opts.status) conds.push(eq(currentOnlineOrderStatus, opts.status));
   if (opts.claimedByUserId != null) conds.push(eq(onlineOrders.claimedByUserId, opts.claimedByUserId));
   if (opts.unclaimedOnly) conds.push(sql`${onlineOrders.claimedByUserId} IS NULL`);
+  const claimedUsers = alias(users, "claimedUsers");
+  const preparedUsers = alias(users, "preparedUsers");
+  const rawSearch = (opts.q ?? "").trim();
+  if (rawSearch) {
+    const escapedRaw = rawSearch.replace(/[%_\\]/g, "\\$&");
+    const normSearch = normalizeSearchText(rawSearch).replace(/[%_\\]/g, "\\$&");
+    const suffix10 = phoneSuffix10(rawSearch);
+    const digitsOnly = rawSearch.replace(/[^\d]/g, "");
+    const foldArabicSql = (col: unknown): SQL =>
+      ARABIC_FOLD_PAIRS.reduce<SQL>(
+        (acc, [from, to]) => sql`REPLACE(${acc}, ${from}, ${to})`,
+        sql`LOWER(COALESCE(${col as SQL}, ''))`,
+      );
+    const searchParts: SQL[] = [
+      like(onlineOrders.orderNumber, `%${escapedRaw}%`),
+      like(onlineOrders.governorate, `%${escapedRaw}%`),
+      like(customers.name, `%${escapedRaw}%`),
+      like(claimedUsers.name, `%${escapedRaw}%`),
+      like(preparedUsers.name, `%${escapedRaw}%`),
+    ];
+    if (normSearch) {
+      const normPattern = `%${normSearch}%`;
+      searchParts.push(
+        like(customers.searchNorm, normPattern),
+        sql`${foldArabicSql(customers.name)} LIKE ${normPattern}`,
+        sql`${foldArabicSql(onlineOrders.governorate)} LIKE ${normPattern}`,
+        sql`${foldArabicSql(claimedUsers.name)} LIKE ${normPattern}`,
+        sql`${foldArabicSql(preparedUsers.name)} LIKE ${normPattern}`,
+      );
+    }
+    if (suffix10) {
+      searchParts.push(
+        like(customers.phone, `%${suffix10}%`),
+        like(customers.phone2, `%${suffix10}%`),
+        like(customers.phone3, `%${suffix10}%`),
+        like(customers.whatsapp, `%${suffix10}%`),
+      );
+    } else if (digitsOnly.length >= 3) {
+      const strippedLeadingZero = digitsOnly.replace(/^0+/, "");
+      const phoneNeedle = strippedLeadingZero.length >= 3 ? strippedLeadingZero : digitsOnly;
+      searchParts.push(
+        like(customers.phone, `%${phoneNeedle}%`),
+        like(customers.phone2, `%${phoneNeedle}%`),
+        like(customers.phone3, `%${phoneNeedle}%`),
+        like(customers.whatsapp, `%${phoneNeedle}%`),
+      );
+    }
+    conds.push(or(...searchParts)!);
+  }
   if (opts.from) {
     if (/^\d{4}-\d{2}-\d{2}$/.test(opts.from)) {
       conds.push(gte(onlineOrders.createdAt, baghdadDayRangeUtc(opts.from, opts.from).start));
@@ -175,9 +228,6 @@ export async function listOnlineOrders(opts: {
   }
   if (opts.cursor != null) conds.push(lt(onlineOrders.id, opts.cursor));
   const where = conds.length ? and(...conds) : undefined;
-
-  const claimedUsers = alias(users, "claimedUsers");
-  const preparedUsers = alias(users, "preparedUsers");
 
   const rows = await db
     .select({
@@ -1729,7 +1779,7 @@ export async function updateOnlineOrder(
             }),
           });
         }
-        if (requiredBase > available.availableBase) {
+        if (requiredBase > available.availableBase && !available.allowBackorder) {
           const item = pricing.items.find((i) => i.variantId === variantId);
           const name = item?.productName ?? `الصنف #${variantId}`;
           throw new TRPCError({
@@ -2214,7 +2264,7 @@ export async function reviveAndConfirmOnlineOrder(
 
       for (const [vId, reqQty] of Array.from(stockRequirements.entries())) {
         const avail = availability.get(vId);
-        if (avail?.isService) continue;
+        if (avail?.isService || avail?.allowBackorder) continue;
         if (!avail) {
           throw new TRPCError({
             code: "BAD_REQUEST",
@@ -2274,12 +2324,14 @@ export async function reviveAndConfirmOnlineOrder(
         month: "2-digit",
         day: "2-digit",
       }).format(new Date());
+      const preCouponSubtotal = round2(
+        money(order.subtotal).plus(money(order.couponDiscount ?? "0")),
+      ).toFixed(2);
       const lockedCoupon = await lockCouponForSale(tx, {
         code: order.couponCode,
         branchId: Number(order.branchId),
         customerId: order.customerId == null ? null : Number(order.customerId),
-        subtotal: order.subtotal,
-        reservationOnlineOrderId: input.id,
+        subtotal: preCouponSubtotal,
         todayYmd,
       });
       const reservationDiscount = money(order.couponDiscount ?? "0").gt(0)

@@ -15,6 +15,7 @@ import { TRPCError } from "@trpc/server";
 import { canonicalizeBarcodeInput } from "@shared/barcodeNormalize";
 import { appErrorMessage } from "@shared/errors";
 import { normalizeSearchText } from "@shared/searchNormalize";
+import { expandCategorySubtreeIds } from "./catalog/categoryTree";
 import Decimal from "decimal.js";
 import {
   and,
@@ -560,8 +561,20 @@ export async function assertBelowCostTargets(
     eq(productUnits.isActive, true),
     eq(products.isConsignment, false),
   ];
+  const expandedSubtreeBySeed = new Map<number, Set<number>>();
   if (opts.scope === "CATEGORIES") {
-    const catIds = targets.filter((t) => t.categoryId != null).map((t) => Number(t.categoryId));
+    const rawCatIds = Array.from(
+      new Set(targets.filter((t) => t.categoryId != null).map((t) => Number(t.categoryId))),
+    );
+    if (rawCatIds.length === 0) return;
+    const allExpanded = new Set<number>();
+    for (const seedId of rawCatIds) {
+      const subtree = await expandCategorySubtreeIds(tx, [seedId]);
+      const group = subtree.length > 0 ? subtree : [seedId];
+      expandedSubtreeBySeed.set(seedId, new Set(group));
+      for (const id of group) allExpanded.add(id);
+    }
+    const catIds = Array.from(allExpanded);
     if (catIds.length === 0) return;
     whereConds.push(inArray(products.categoryId, catIds));
   } else if (opts.scope === "PRODUCTS") {
@@ -738,7 +751,13 @@ export async function assertBelowCostTargets(
         if (t.productUnitId != null) return uid === Number(t.productUnitId);
         if (t.variantId != null) return Number(u.variantId) === Number(t.variantId);
         if (t.productId != null) return Number(u.productId) === Number(t.productId);
-        if (t.categoryId != null) return Number(u.categoryId) === Number(t.categoryId);
+        if (t.categoryId != null) {
+          const seedId = Number(t.categoryId);
+          return (
+            expandedSubtreeBySeed.get(seedId)?.has(Number(u.categoryId)) ??
+            Number(u.categoryId) === seedId
+          );
+        }
         return false;
       });
       let minTargetCost: Decimal | null = null;
@@ -1335,6 +1354,7 @@ export interface PromotionRuleSnapshot {
       readonly variantId: number | null;
       readonly productUnitId?: number | null;
     }>;
+    readonly targetCategoryGroups?: ReadonlyArray<ReadonlyArray<number>>;
     readonly tiers?: ReadonlyArray<TierRule>;
   }>;
 }
@@ -1462,6 +1482,21 @@ export async function loadPromotionRuleSnapshot(
       : await baseTargetQuery;
   }
 
+  const rawTargetCategoryIds = Array.from(
+    new Set(
+      targetRows
+        .map((t) => (t.categoryId == null ? 0 : Number(t.categoryId)))
+        .filter((id) => id > 0),
+    ),
+  );
+  const expandedBySeedCategory = new Map<number, number[]>();
+  if (rawTargetCategoryIds.length > 0) {
+    for (const seedId of rawTargetCategoryIds) {
+      const subtree = await expandCategorySubtreeIds(tx, [seedId]);
+      expandedBySeedCategory.set(seedId, subtree.length > 0 ? subtree : [seedId]);
+    }
+  }
+
   const targetsByPromotion = new Map<
     number,
     Array<{
@@ -1471,15 +1506,43 @@ export async function loadPromotionRuleSnapshot(
       productUnitId: number | null;
     }>
   >();
+  const categoryGroupsByPromotion = new Map<number, number[][]>();
+  const seenSeedCategoriesByPromotion = new Map<number, Set<number>>();
   for (const target of targetRows) {
     const promotionId = Number(target.promotionId);
     const current = targetsByPromotion.get(promotionId) ?? [];
-    current.push({
-      categoryId: target.categoryId == null ? null : Number(target.categoryId),
-      productId: target.productId == null ? null : Number(target.productId),
-      variantId: target.variantId == null ? null : Number(target.variantId),
-      productUnitId: target.productUnitId == null ? null : Number(target.productUnitId),
-    });
+    if (target.categoryId != null) {
+      const seedCatId = Number(target.categoryId);
+      const catSubtree = expandedBySeedCategory.get(seedCatId) ?? [seedCatId];
+      let seenSeeds = seenSeedCategoriesByPromotion.get(promotionId);
+      if (!seenSeeds) {
+        seenSeeds = new Set<number>();
+        seenSeedCategoriesByPromotion.set(promotionId, seenSeeds);
+      }
+      if (!seenSeeds.has(seedCatId)) {
+        seenSeeds.add(seedCatId);
+        const groups = categoryGroupsByPromotion.get(promotionId) ?? [];
+        groups.push([...catSubtree]);
+        categoryGroupsByPromotion.set(promotionId, groups);
+      }
+      for (const expandedCatId of catSubtree) {
+        if (!current.some((existing) => existing.categoryId === expandedCatId)) {
+          current.push({
+            categoryId: expandedCatId,
+            productId: null,
+            variantId: null,
+            productUnitId: null,
+          });
+        }
+      }
+    } else {
+      current.push({
+        categoryId: null,
+        productId: target.productId == null ? null : Number(target.productId),
+        variantId: target.variantId == null ? null : Number(target.variantId),
+        productUnitId: target.productUnitId == null ? null : Number(target.productUnitId),
+      });
+    }
     targetsByPromotion.set(promotionId, current);
   }
 
@@ -1564,6 +1627,7 @@ export async function loadPromotionRuleSnapshot(
         bogoGetDiscountPercent: row.bogoGetDiscountPercent != null ? String(row.bogoGetDiscountPercent) : null,
         tieredMode: row.tieredMode ?? null,
         targets: targetsByPromotion.get(pid) ?? [],
+        targetCategoryGroups: categoryGroupsByPromotion.get(pid),
         tiers: tiersByPromotion.get(pid) ?? [],
       };
     }),
@@ -1624,6 +1688,9 @@ export function snapshotToEngineRules(snapshot: PromotionRuleSnapshot): Promotio
       tieredMode: r.tieredMode ?? null,
       tiers: r.tiers ? [...r.tiers] : [],
       targetCategoryIds,
+      ...(r.targetCategoryGroups && r.targetCategoryGroups.length > 0
+        ? { targetCategoryGroups: r.targetCategoryGroups.map((group) => [...group]) }
+        : {}),
       targetProductIds,
       targetVariantIds,
       targetUnitIds,
@@ -2512,8 +2579,17 @@ export async function searchPromotionProducts(
     eq(productVariants.isActive, true),
   ];
 
-  if (input.categoryId != null) {
-    conditions.push(eq(products.categoryId, input.categoryId));
+  const expandedInputCatIds =
+    input.categoryId != null
+      ? await expandCategorySubtreeIds(db, [input.categoryId])
+      : null;
+
+  if (expandedInputCatIds != null) {
+    conditions.push(
+      expandedInputCatIds.length > 0
+        ? inArray(products.categoryId, expandedInputCatIds)
+        : eq(products.categoryId, input.categoryId!),
+    );
   }
 
   if (rawCodes.length > 0) {
@@ -2575,8 +2651,12 @@ export async function searchPromotionProducts(
         eq(productVariants.isActive, true),
         inArray(productVariants.id, missingExactIds),
       ];
-      if (input.categoryId != null) {
-        exactConds.push(eq(products.categoryId, input.categoryId));
+      if (expandedInputCatIds != null) {
+        exactConds.push(
+          expandedInputCatIds.length > 0
+            ? inArray(products.categoryId, expandedInputCatIds)
+            : eq(products.categoryId, input.categoryId!),
+        );
       }
       const extraRows = await db
         .select({

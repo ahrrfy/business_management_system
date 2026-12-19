@@ -4,9 +4,9 @@ import { StorefrontHeader } from "@/components/storefront/StorefrontHeader";
 import { type BannerItem } from "@/components/storefront/StorefrontInlineStrip";
 import { storefrontVariantMedia } from "@/components/storefront/StorefrontMedia";
 import { type StorefrontProductForCartAction,recommendationNeedsSelection,storefrontProductCanBeOrdered } from "@/components/storefront/StorefrontRecommendations";
-import { type CartLine,type StorefrontCartSelection,addStorefrontCartLine,addStorefrontCartLines,applyStorefrontProductQuantityDelta,computeStorefrontCartTotals,money,reconcileStorefrontCartPricing,reconcileStorefrontCartQuote,recordStorefrontCartChange,resolveQuotedUnitPricesForCartLines,setStorefrontCartQuantity,summarizeStorefrontProductCartQuantities } from "@/components/storefront/storefrontCartMath";
+import { type CartLine,type StorefrontCartSelection,addStorefrontCartLine,addStorefrontCartLines,applyStorefrontProductQuantityDelta,computeStorefrontCartTotals,findStorefrontVariantIdForUnit,money,reconcileStorefrontCartPricing,reconcileStorefrontCartQuote,recordStorefrontCartChange,resolveQuotedUnitPricesForCartLines,resolveReplacedCartLineKey,resolveStorefrontDetailVariant,setStorefrontCartQuantity,summarizeStorefrontProductCartQuantities } from "@/components/storefront/storefrontCartMath";
 import { type AvailabilityFilter,type CatalogSort,type Panel,type PriceFilter,type ShareFeedbackTone,STOREFRONT_FIVE_COL_MEDIA_QUERY,collectStorefrontFailures,hasStorefrontAnalyticsConsent,shouldAutoLoadStorefrontNextPage,storefrontCatalogPageLimit } from "@/components/storefront/storefrontCatalogModel";
-import { type StorefrontCustomization,type StorefrontCustomizationField,buildStorefrontCustomizationPayload,customizationCartKey,getStorefrontCustomizationConfig } from "@/components/storefront/storefrontCustomizationModel";
+import { type StorefrontCustomization,type StorefrontCustomizationField,STOREFRONT_PREVIEW_CUSTOMIZATION_TEMPLATE,applyStorefrontCustomizationFieldUpdate,buildStorefrontCustomizationPayload,computeSelectedStorefrontCustomization,customizationCartKey,getStorefrontCustomizationConfig,resolveVisibleStorefrontCustomizationFields } from "@/components/storefront/storefrontCustomizationModel";
 import { type CustomizationStudioUploadState,isCustomizationUploadBlockingAddToCart } from "@/components/storefront/storefrontCustomizationUpload";
 import { type CheckoutFieldErrors,type CheckoutForm,DEFAULT_FORM,STOREFRONT_PERSIST_REQUEST_EVENT,type StorefrontCheckoutAttempt,loadCart,loadCheckoutAttempt,loadForm,loadStorefrontWishlist,saveCart,saveCheckoutAttempt,saveStorefrontSnapshot,storefrontCheckoutFingerprint,validateStorefrontCheckout } from "@/components/storefront/storefrontPersistence";
 import { storefrontSharingActions } from "@/components/storefront/storefrontSharing";
@@ -15,7 +15,7 @@ import { storefrontShippingThreshold } from "@/lib/storefrontShipping";
 import { sumStorefrontSubmittedQuantities,trackStorefrontMetaAddToCart,trackStorefrontMetaAddedCartDelta,trackStorefrontMetaPurchase } from "@/lib/storefrontMetaPixel";
 export { BundleMedia,clampStorefrontZoomPoint,computeStorefrontZoomLensGeometry,storefrontMediaUrls,storefrontVariantMedia } from "@/components/storefront/StorefrontMedia";
 export { recommendationActionLabel,recommendationNeedsSelection,storefrontProductCanBeOrdered } from "@/components/storefront/StorefrontRecommendations";
-export { addStorefrontCartLine,addStorefrontCartLines,applyStorefrontProductQuantityDelta,reconcileStorefrontCartPricing,reconcileStorefrontCartQuote,recordStorefrontCartChange,resolveStorefrontProductQuantityDelta,setStorefrontCartQuantity,summarizeStorefrontProductCartQuantities,type CartLine,type StorefrontCartProduct,type StorefrontCartSelection,type StorefrontPricingSnapshot,type StorefrontProductCartSummary,type StorefrontProductQuantityDeltaAction } from "@/components/storefront/storefrontCartMath";
+export { addStorefrontCartLine,addStorefrontCartLines,applyStorefrontProductQuantityDelta,findStorefrontVariantIdForUnit,reconcileStorefrontCartPricing,reconcileStorefrontCartQuote,recordStorefrontCartChange,resolveStorefrontDetailVariant,resolveStorefrontProductQuantityDelta,setStorefrontCartQuantity,summarizeStorefrontProductCartQuantities,type CartLine,type StorefrontCartProduct,type StorefrontCartSelection,type StorefrontPricingSnapshot,type StorefrontProductCartSummary,type StorefrontProductQuantityDeltaAction } from "@/components/storefront/storefrontCartMath";
 export { collectStorefrontFailures,shouldAutoLoadStorefrontNextPage,storefrontCategoryCount,type AvailabilityFilter,type StorefrontSource } from "@/components/storefront/storefrontCatalogModel";
 export { buildStorefrontCustomizationPayload,createStorefrontCatalogSeedBucket,getStorefrontCustomizationConfig,storefrontTurnstileSubmissionReady,summarizeStorefrontCustomization,type StorefrontCustomization,type StorefrontCustomizationConfig,type StorefrontCustomizationField,type StorefrontCustomizationKind,type StorefrontCustomizationTemplate } from "@/components/storefront/storefrontCustomizationModel";
 export { loadCart,loadCheckoutAttempt,saveCart,saveCheckoutAttempt,saveForm,saveStorefrontSnapshot,storefrontCheckoutFingerprint,validateStorefrontCheckout,type CheckoutFieldErrors,type CheckoutForm,type StorefrontCheckoutAttempt } from "@/components/storefront/storefrontPersistence";
@@ -62,7 +62,7 @@ const StorefrontTrackingPanel = React.lazy(() =>
 const StorefrontProductDialog = React.lazy(() =>
   import("@/components/storefront/StorefrontProductDialog").then((m) => ({ default: m.StorefrontProductDialog })),
 );
-import { DEFAULT_STOREFRONT_CUSTOMIZATION_MAX_LENGTH,storefrontVisibleCustomizationFieldKeys } from "./store/storefrontCustomization";
+import { DEFAULT_STOREFRONT_CUSTOMIZATION_MAX_LENGTH } from "./store/storefrontCustomization";
 
 export { formatStorefrontReservationDeadline } from "@/components/storefront/storefrontCatalogModel";
 export type TrackData = NonNullable<RouterOutputs["storefront"]["trackOrderByToken"]>;
@@ -152,9 +152,10 @@ function StorefrontContent() {
   // كي لا تختلط وحدات مختلفة للون نفسه داخل السلة أو عند التسعير الخادمي.
   const [variantQuantities, setVariantQuantities] = useState<Map<number, number>>(new Map());
   const [customizationDraft, setCustomizationDraft] = useState<StorefrontCustomization>({ templateId: 0, kind: "PRINT" });
+  const [studioSessionKey, setStudioSessionKey] = useState(0);
   const [customizationUploadState, setCustomizationUploadState] = useState<CustomizationStudioUploadState>("idle");
   const [customizationStudioPending, setCustomizationStudioPending] = useState(false);
-  const setCustomizationStudioSpecs = (specs: { secondaryText?: string; fontFamily?: string; textColor?: string }) => setCustomizationDraft((prev) => ({ ...prev, secondaryText: specs.secondaryText, fontFamily: specs.fontFamily, textColor: specs.textColor }));
+  const setCustomizationStudioSpecs = (specs: { customText?: string; secondaryText?: string; fontFamily?: string; textColor?: string }) => setCustomizationDraft((prev) => ({ ...prev, customText: specs.customText, secondaryText: specs.secondaryText, fontFamily: specs.fontFamily, textColor: specs.textColor }));
   const setCustomizationAssets = (assets: { logoAssetKey?: string; previewAssetKey?: string }) => setCustomizationDraft((prev) => ({ ...prev, logoAssetKey: assets.logoAssetKey || undefined, previewAssetKey: assets.previewAssetKey || undefined }));
   const [panel, setPanel] = useState<Panel>(null);
   const [wishlistIds, setWishlistIds] = useState<Set<number>>(loadStorefrontWishlist);
@@ -178,10 +179,13 @@ function StorefrontContent() {
       ? activeElement
       : null;
     setProductReviewOpenRequest({ open: options?.openReview ?? false, orderNumber: options?.orderNumber ?? null });
+    setStudioSessionKey((k) => k + 1);
     setSelectedId(productId);
   }
   const cartRef = useRef(cart);
   const formRef = useRef(form);
+  const editingCartKeyRef = useRef<string | null>(null);
+  const pendingCartEditInitRef = useRef<CartLine | null>(null);
   cartRef.current = cart;
   formRef.current = form;
   const [checkoutAttempt, setCheckoutAttempt] = useState<StorefrontCheckoutAttempt | null>(loadCheckoutAttempt);
@@ -447,6 +451,7 @@ function StorefrontContent() {
   const publicQuoteQ = trpc.storefront.quoteOrder.useQuery(storefrontQuoteInput, {
     enabled: panel === "checkout" && cart.size > 0 && !privateQuoteRequired,
     staleTime: 0,
+    retry: false,
     refetchOnWindowFocus: false,
   });
   const privateQuoteM = trpc.storefront.quoteOrderPrivate.useMutation();
@@ -651,16 +656,10 @@ function StorefrontContent() {
         }
         const productIds = Array.from(new Set(Array.from(cartRef.current.values()).map((line) => line.productId)));
         const latestEntries = await Promise.all(productIds.map(async (productId) => {
-          try {
-            return [productId, await utils.storefront.product.fetch({ productId })] as const;
-          } catch {
-            return [productId, undefined] as const;
-          }
+          try { return [productId, await utils.storefront.product.fetch({ productId })] as const; }
+          catch { return [productId, undefined] as const; }
         }));
-        const refreshed = reconcileStorefrontCartPricing(
-          cartRef.current,
-          new Map(latestEntries),
-        );
+        const refreshed = reconcileStorefrontCartPricing(cartRef.current, new Map(latestEntries));
         if (refreshed.priceChanged > 0 || refreshed.unavailable > 0) {
           cartRef.current = refreshed.cart;
           setCart(refreshed.cart);
@@ -681,10 +680,7 @@ function StorefrontContent() {
     },
   });
 
-  const detailVariant = useMemo(() => {
-    const variants = detailQ.data?.variants ?? [];
-    return variants.find((v) => v.variantId === selectedVariantId) ?? variants.find((v) => v.inStock) ?? variants[0] ?? null;
-  }, [detailQ.data, selectedVariantId]);
+  const detailVariant = useMemo(() => resolveStorefrontDetailVariant(detailQ.data?.variants, selectedVariantId, selectedStoreUnitId), [detailQ.data, selectedVariantId, selectedStoreUnitId]);
   const detailUnit = useMemo(() => {
     const product = detailQ.data;
     if (!product) return null;
@@ -705,20 +701,7 @@ function StorefrontContent() {
     [detailQ.data, detailVariant],
   );
   const customizationPreviewMode = import.meta.env.DEV && new URLSearchParams(window.location.search).get("preview") === "customization";
-  const previewCustomizationTemplate = customizationPreviewMode && detailQ.data?.category === "المطبوعات التجارية"
-    ? {
-        id: 0,
-        kind: "PRINT" as const,
-        title: "خصّص طلبك قبل الإضافة",
-        description: "وضع معاينة تطويري فقط — القالب الحقيقي يأتي من الخادم بعد تطبيق الهجرة.",
-        fields: [
-          { id: 0, fieldKey: "service", label: "نوع التنفيذ", fieldType: "SELECT" as const, isRequired: true, sortOrder: 10, maxLength: null, priceDelta: "0", dependency: null, options: [{ value: "text", label: "اسم أو عبارة", priceDelta: "0" }, { value: "file", label: "صورة أو تصميم", priceDelta: "0" }, { value: "full", label: "طباعة كاملة", priceDelta: "0" }] },
-          { id: 1, fieldKey: "packaging", label: "التغليف", fieldType: "SELECT" as const, isRequired: false, sortOrder: 20, maxLength: null, priceDelta: "0", dependency: null, options: [{ value: "standard", label: "تغليف عادي", priceDelta: "0" }, { value: "gift", label: "تغليف هدية", priceDelta: "0" }] },
-          { id: 2, fieldKey: "message", label: "رسالة أو تفاصيل إضافية", fieldType: "TEXTAREA" as const, isRequired: false, sortOrder: 30, maxLength: 300, priceDelta: "0", dependency: { fieldKey: "service", operator: "equals" as const, value: ["text", "full"] }, options: [] },
-          { id: 3, fieldKey: "designFile", label: "مرجع ملف التصميم", fieldType: "FILE" as const, isRequired: true, sortOrder: 40, maxLength: null, priceDelta: "0", dependency: { fieldKey: "service", operator: "equals" as const, value: ["file", "full"] }, options: [] },
-        ],
-      }
-    : null;
+  const previewCustomizationTemplate = customizationPreviewMode && detailQ.data?.category === "المطبوعات التجارية" ? STOREFRONT_PREVIEW_CUSTOMIZATION_TEMPLATE : null;
   const customizationConfig = useMemo(
     () => detailQ.data
       ? getStorefrontCustomizationConfig(
@@ -730,66 +713,43 @@ function StorefrontContent() {
     [detailQ.data, previewCustomizationTemplate],
   );
   const customizationValues = customizationDraft.values ?? {};
-  const visibleCustomizationFields = useMemo(() => {
-    const fields = customizationConfig?.fields ?? [];
-    const visibleKeys = storefrontVisibleCustomizationFieldKeys(fields, customizationValues);
-    return fields.filter((field) => visibleKeys.has(field.fieldKey));
-  }, [customizationConfig, customizationValues]);
+  const visibleCustomizationFields = useMemo(() => resolveVisibleStorefrontCustomizationFields(customizationConfig, customizationValues), [customizationConfig, customizationValues]);
   const customizationValidation = useMemo(() => {
     if (!customizationConfig) return null;
     for (const field of visibleCustomizationFields) {
       const value = customizationValues[field.fieldKey]?.trim() ?? "";
       if (field.isRequired && !value) return `أكمل الحقل «${field.label}» قبل الإضافة`;
-      if (["SELECT", "SWATCH"].includes(field.fieldType) && value && !field.options.some((option) => option.value === value)) {
-        return `اختر قيمة صحيحة للحقل «${field.label}»`;
-      }
+      if (["SELECT", "SWATCH"].includes(field.fieldType) && value && !field.options.some((option) => option.value === value)) return `اختر قيمة صحيحة للحقل «${field.label}»`;
       if (value.length > (field.maxLength ?? DEFAULT_STOREFRONT_CUSTOMIZATION_MAX_LENGTH)) return `الحقل «${field.label}» يتجاوز الحد المسموح`;
     }
     return null;
   }, [customizationConfig, visibleCustomizationFields, customizationValues]);
   function updateCustomizationField(field: StorefrontCustomizationField, value: string) {
-    setCustomizationDraft((previous) => {
-      const values = { ...(previous.values ?? {}), [field.fieldKey]: value };
-      const visibleKeys = storefrontVisibleCustomizationFieldKeys(customizationConfig?.fields ?? [], values);
-      for (const key of Object.keys(values)) if (!visibleKeys.has(key)) delete values[key];
-      const next: StorefrontCustomization = { ...previous, templateId: customizationConfig?.id ?? previous.templateId, kind: customizationConfig?.kind ?? previous.kind, values };
-      if (field.fieldKey === "service") {
-        next.service = value;
-        next.serviceLabel = field.options.find((option) => option.value === value)?.label;
-      }
-      if (field.fieldKey === "packaging") next.packaging = value as "standard" | "gift";
-      if (field.fieldKey === "recipient") next.recipient = value;
-      if (field.fieldKey === "message") next.message = value;
-      if (field.fieldKey === "designFile") next.uploadName = value;
-      return next;
-    });
+    setCustomizationDraft((previous) => applyStorefrontCustomizationFieldUpdate(previous, customizationConfig, field, value));
   }
   function selectedCustomization(): StorefrontCustomization | undefined {
-    if (!customizationConfig) return undefined;
-    const values = Object.fromEntries(visibleCustomizationFields.flatMap((field) => {
-      const value = customizationValues[field.fieldKey]?.trim() ?? "";
-      return value ? [[field.fieldKey, value]] : [];
-    }));
-    const selections = visibleCustomizationFields.flatMap((field) => {
-      const value = values[field.fieldKey]?.trim() ?? "";
-      if (!value) return [];
-      return [{ fieldKey: field.fieldKey, label: field.label, value, displayValue: field.options.find((option) => option.value === value)?.label ?? value }];
-    });
-    const priceDelta = visibleCustomizationFields.reduce((sum, field) => {
-      const value = values[field.fieldKey]?.trim() ?? "";
-      if (!value) return sum;
-      return sum + Number(field.priceDelta || 0) + Number(field.options.find((option) => option.value === value)?.priceDelta ?? 0);
-    }, 0);
-    return { ...customizationDraft, templateId: customizationConfig.id, kind: customizationConfig.kind, values, selections, priceDelta: priceDelta.toFixed(2) };
+    return computeSelectedStorefrontCustomization(customizationConfig, visibleCustomizationFields, customizationValues, customizationDraft);
   }
 
   useEffect(() => {
-    setSelectedStoreUnitId(null);
-    setSelectedVariantId(null);
-    setVariantQuantities(new Map());
-    setCustomizationDraft({ templateId: 0, kind: "PRINT", values: {} });
-    setCustomizationUploadState("idle"); setCustomizationStudioPending(false);
-  }, [selectedId]);
+    const initLine = selectedId != null && pendingCartEditInitRef.current?.productId === selectedId ? pendingCartEditInitRef.current : null;
+    editingCartKeyRef.current = initLine ? initLine.cartKey : null;
+    pendingCartEditInitRef.current = null;
+    const savedCustomization = initLine?.customization;
+    setSelectedStoreUnitId(initLine ? initLine.productUnitId : null);
+    setSelectedVariantId(initLine && detailQ.data?.productId === initLine.productId ? findStorefrontVariantIdForUnit(detailQ.data.variants, initLine.productUnitId) : null);
+    setVariantQuantities(initLine ? new Map([[initLine.productUnitId, initLine.qty]]) : new Map());
+    setCustomizationDraft(savedCustomization ?? { templateId: 0, kind: "PRINT", values: {} });
+    setCustomizationUploadState(savedCustomization?.logoAssetKey || savedCustomization?.previewAssetKey ? "uploaded" : "idle");
+    setCustomizationStudioPending(false);
+  }, [selectedId, studioSessionKey]);
+
+  useEffect(() => {
+    if (selectedVariantId == null && selectedStoreUnitId != null && detailQ.data?.productId === selectedId) {
+      const matchedVariantId = findStorefrontVariantIdForUnit(detailQ.data.variants, selectedStoreUnitId);
+      if (matchedVariantId != null) setSelectedVariantId(matchedVariantId);
+    }
+  }, [detailQ.data, selectedId, selectedVariantId, selectedStoreUnitId]);
 
   useEffect(() => {
     if (labelParams) setPanel("label");
@@ -1079,18 +1039,48 @@ function StorefrontContent() {
     };
     return commitCartSelections([selection]);
   }
+  function editCartLine(line: CartLine) {
+    pendingCartEditInitRef.current = line;
+    editingCartKeyRef.current = line.cartKey;
+    setPanel(null);
+    openProduct(line.productId);
+  }
+  async function reconcileAndRetryQuote() {
+    setCheckoutSafetyError(null);
+    const productIds = Array.from(new Set(Array.from(cartRef.current.values()).map((line) => line.productId)));
+    const latestEntries = await Promise.all(productIds.map(async (productId) => {
+      try { return [productId, await utils.storefront.product.fetch({ productId })] as const; }
+      catch { return [productId, undefined] as const; }
+    }));
+    const refreshed = reconcileStorefrontCartPricing(cartRef.current, new Map(latestEntries));
+    if (refreshed.priceChanged > 0 || refreshed.unavailable > 0) {
+      cartRef.current = refreshed.cart;
+      setCart(refreshed.cart);
+      if (refreshed.cart.size === 0) { setPanel("cart"); return; }
+    }
+    if (privateQuoteRequired && privateQuoteInput && privateQuoteInputKey) {
+      privateQuoteM.reset();
+      privateQuoteM.mutate(privateQuoteInput, { onSuccess: () => setPrivateQuoteResolvedKey(privateQuoteInputKey) });
+    } else {
+      await publicQuoteQ.refetch();
+    }
+  }
   function commitCartSelections(selections: StorefrontCartSelection[]): boolean {
     if (!selections.length) return false;
     const previous = cartRef.current;
-    const next = addStorefrontCartLines(previous, selections);
-    const changed = Array.from(next).some(([key, line]) => (previous.get(key)?.qty ?? 0) < line.qty);
+    const replacingKey = resolveReplacedCartLineKey(previous, editingCartKeyRef.current, selections);
+    const baseCart = replacingKey ? (() => { const m = new Map(previous); m.delete(replacingKey); return m; })() : previous;
+    const next = addStorefrontCartLines(baseCart, selections);
+    const changed = Boolean(replacingKey) || Array.from(next).some(([key, line]) => (baseCart.get(key)?.qty ?? 0) < line.qty);
     if (!changed) { setCartStatus("بلغت الكمية المتوفرة من الاختيارات المحددة."); return false; }
-    if (hasStorefrontAnalyticsConsent()) trackConversion.mutate({ event: "ADD_TO_CART" });
-    trackStorefrontMetaAddedCartDelta(previous, next);
+    editingCartKeyRef.current = null;
+    if (!replacingKey && hasStorefrontAnalyticsConsent()) trackConversion.mutate({ event: "ADD_TO_CART" });
+    if (!replacingKey) trackStorefrontMetaAddedCartDelta(previous, next);
     recordStorefrontCartChange();
     cartRef.current = next;
     setCart(next);
-    setCartStatus("تمت إضافة الاختيارات إلى السلة.");
+    setCartStatus(replacingKey ? "تم تحديث التخصيص في السلة." : "تمت إضافة الاختيارات إلى السلة.");
+    if (replacingKey) setPanel("cart");
     return true;
   }
   function setQty(cartKey: string, qty: number) {
@@ -1144,7 +1134,7 @@ function StorefrontContent() {
       return;
     }
     if (!quoteReady) {
-      setCheckoutSafetyError("نحدّث السعر النهائي الآن؛ انتظر لحظة ثم أعد التأكيد.");
+      setCheckoutSafetyError(quoteQ.isError ? (quoteQ.error?.message || "تعذّر تحديث تسعيرة السلة — حدّث السلة أو أعد المحاولة.") : "نحدّث السعر النهائي الآن؛ انتظر لحظة ثم أعد التأكيد.");
       return;
     }
     if (!orderingEnabled) {
@@ -1255,21 +1245,21 @@ function StorefrontContent() {
       {/* تفاصيل المنتج (ورقة سفلية) */}
       {(selectedId != null || hasOpenedProductDialog) && (
         <React.Suspense fallback={null}>
-          <StorefrontProductDialog selectedId={selectedId} setSelectedId={setSelectedId} productDialogCloseRef={productDialogCloseRef} productDialogTriggerRef={productDialogTriggerRef} product={product} toggleWishlist={toggleWishlist} wishlistIds={wishlistIds} heartPulseTarget={heartPulseTarget} heartPulseNonce={heartPulseNonce} shareProduct={shareProduct} sharePulseTarget={sharePulseTarget} sharePulseNonce={sharePulseNonce} productLoading={productLoading} detailMedia={detailMedia} setProductReviewOpenRequest={setProductReviewOpenRequest} selectCategory={selectCategory} detailUnit={detailUnit} variantQuantities={variantQuantities} setSelectedVariantId={setSelectedVariantId} setSelectedStoreUnitId={setSelectedStoreUnitId} setVariantQuantity={setVariantQuantity} detailVariant={detailVariant} customizationConfig={customizationConfig} visibleCustomizationFields={visibleCustomizationFields} customizationValues={customizationValues} customizationValidation={customizationValidation} updateCustomizationField={updateCustomizationField} customizationUploadState={customizationUploadState} setCustomizationUploadState={setCustomizationUploadState} customizationStudioPending={customizationStudioPending} setCustomizationStudioPending={setCustomizationStudioPending} setCustomizationStudioSpecs={setCustomizationStudioSpecs} setCustomizationAssets={setCustomizationAssets} addSelectedVariants={addSelectedVariants} addSelectedUnit={addSelectedUnit} getProductCartQty={getProductCartQty} settings={settings} relatedQ={relatedQ} addCatalogProduct={addCatalogProduct} trackRecommendationClick={trackRecommendationClick} productReviewOpenRequest={productReviewOpenRequest} />
+          <StorefrontProductDialog selectedId={selectedId} setSelectedId={setSelectedId} productDialogCloseRef={productDialogCloseRef} productDialogTriggerRef={productDialogTriggerRef} product={product} toggleWishlist={toggleWishlist} wishlistIds={wishlistIds} heartPulseTarget={heartPulseTarget} heartPulseNonce={heartPulseNonce} shareProduct={shareProduct} sharePulseTarget={sharePulseTarget} sharePulseNonce={sharePulseNonce} productLoading={productLoading} detailMedia={detailMedia} setProductReviewOpenRequest={setProductReviewOpenRequest} selectCategory={selectCategory} detailUnit={detailUnit} variantQuantities={variantQuantities} setSelectedVariantId={setSelectedVariantId} setSelectedStoreUnitId={setSelectedStoreUnitId} setVariantQuantity={setVariantQuantity} detailVariant={detailVariant} customizationConfig={customizationConfig} customizationDraft={customizationDraft} studioSessionKey={studioSessionKey} visibleCustomizationFields={visibleCustomizationFields} customizationValues={customizationValues} customizationValidation={customizationValidation} updateCustomizationField={updateCustomizationField} customizationUploadState={customizationUploadState} setCustomizationUploadState={setCustomizationUploadState} customizationStudioPending={customizationStudioPending} setCustomizationStudioPending={setCustomizationStudioPending} setCustomizationStudioSpecs={setCustomizationStudioSpecs} setCustomizationAssets={setCustomizationAssets} addSelectedVariants={addSelectedVariants} addSelectedUnit={addSelectedUnit} getProductCartQty={getProductCartQty} settings={settings} relatedQ={relatedQ} addCatalogProduct={addCatalogProduct} trackRecommendationClick={trackRecommendationClick} productReviewOpenRequest={productReviewOpenRequest} />
         </React.Suspense>
       )}
 
       {/* ═══ السلة ═══ */}
       {panel === "cart" && (
         <React.Suspense fallback={null}>
-          <StorefrontCartPanel setPanel={setPanel} cartLines={cartLines} setQty={setQty} cartRecommendations={cartRecommendations} setSelectedId={setSelectedId} addFeaturedToCart={addFeaturedToCart} recentlyAddedProductId={recentlyAddedProductId} cartSubtotal={cartSubtotal} freeThreshold={freeThreshold} setShowWishlist={setShowWishlist} scrollToResults={scrollToResults} shareCart={shareCart} cartHasCustomization={cartHasCustomization} sharePulseTarget={sharePulseTarget} sharePulseNonce={sharePulseNonce} openCheckout={openCheckout} storeOpen={storeOpen} orderingEnabled={orderingEnabled} settingsQ={settingsQ} settings={settings} />
+          <StorefrontCartPanel setPanel={setPanel} cartLines={cartLines} setQty={setQty} onEditLine={editCartLine} cartRecommendations={cartRecommendations} setSelectedId={setSelectedId} addFeaturedToCart={addFeaturedToCart} recentlyAddedProductId={recentlyAddedProductId} cartSubtotal={cartSubtotal} freeThreshold={freeThreshold} setShowWishlist={setShowWishlist} scrollToResults={scrollToResults} shareCart={shareCart} cartHasCustomization={cartHasCustomization} sharePulseTarget={sharePulseTarget} sharePulseNonce={sharePulseNonce} openCheckout={openCheckout} storeOpen={storeOpen} orderingEnabled={orderingEnabled} settingsQ={settingsQ} settings={settings} />
         </React.Suspense>
       )}
 
       {/* ═══ الدفع عند الاستلام ═══ */}
       {panel === "checkout" && (
         <React.Suspense fallback={null}>
-          <StorefrontCheckoutPanel setTurnstileToken={setTurnstileToken} setCheckoutErrors={setCheckoutErrors} setPanel={setPanel} submitOrder={submitOrder} cartCount={cartCount} checkoutErrors={checkoutErrors} form={form} updateCheckoutField={updateCheckoutField} orderInFlightRef={orderInFlightRef} couponDraft={couponDraft} setCouponDraft={setCouponDraft} applyCoupon={applyCoupon} appliedCouponCode={appliedCouponCode} removeCoupon={removeCoupon} quoteFetching={quoteFetching} quoteError={quoteError} quoteErrorMessage={quoteErrorMessage} couponSuperseded={couponSuperseded} quoteData={quoteData} quotedCouponDiscount={quotedCouponDiscount} couponFeedback={couponFeedback} quotedSubtotal={quotedSubtotal} quotedDeliveryFree={quotedDeliveryFree} quotedDeliveryFee={quotedDeliveryFee} quotedTotal={quotedTotal} orderingEnabled={orderingEnabled} settings={settings} turnstileResetKey={turnstileResetKey} orderFailed={orderFailed} checkoutSafetyError={checkoutSafetyError} orderErrorMessage={orderErrorMessage} orderPending={orderPending} />
+          <StorefrontCheckoutPanel setTurnstileToken={setTurnstileToken} setCheckoutErrors={setCheckoutErrors} setPanel={setPanel} submitOrder={submitOrder} cartCount={cartCount} checkoutErrors={checkoutErrors} form={form} updateCheckoutField={updateCheckoutField} orderInFlightRef={orderInFlightRef} couponDraft={couponDraft} setCouponDraft={setCouponDraft} applyCoupon={applyCoupon} appliedCouponCode={appliedCouponCode} removeCoupon={removeCoupon} quoteFetching={quoteFetching} quoteError={quoteError} quoteErrorMessage={quoteErrorMessage} onRetryQuote={() => void reconcileAndRetryQuote()} couponSuperseded={couponSuperseded} quoteData={quoteData} quotedCouponDiscount={quotedCouponDiscount} couponFeedback={couponFeedback} quotedSubtotal={quotedSubtotal} quotedDeliveryFree={quotedDeliveryFree} quotedDeliveryFee={quotedDeliveryFee} quotedTotal={quotedTotal} orderingEnabled={orderingEnabled} settings={settings} turnstileResetKey={turnstileResetKey} orderFailed={orderFailed} checkoutSafetyError={checkoutSafetyError} orderErrorMessage={orderErrorMessage} orderPending={orderPending} />
         </React.Suspense>
       )}
 

@@ -267,6 +267,69 @@ export async function createCrmCampaign(
   return { campaignId };
 }
 
+export async function updateCrmCampaign(
+  actor: CrmActor,
+  input: {
+    id: number;
+    name: string;
+    objective?: string | null;
+    startsOn?: string | null;
+    endsOn?: string | null;
+  },
+) {
+  if (input.startsOn && input.endsOn && input.endsOn < input.startsOn) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تاريخ نهاية الحملة أقدم من بدايتها",
+        why: `تاريخ النهاية (${input.endsOn}) يسبق تاريخ البداية (${input.startsOn})`,
+        doThis: "حدد تاريخ نهاية مساوياً لتاريخ البداية أو لاحقاً له ثم أعد الحفظ",
+      }),
+    });
+  }
+  const previous = await withTx(async (tx) => {
+    const campaign = await getCampaignForWrite(tx, input.id, actor);
+    if (campaign.status === "ENDED") {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "لا يمكن تعديل حملة منتهية",
+          why: "الحملة أُنهيت نهائياً وأُقفلت بياناتها التخطيطية لأغراض التقارير",
+          doThis: "أنشئ حملة جديدة بدلاً من تعديل الحملة المنتهية",
+        }),
+      });
+    }
+    await tx
+      .update(crmCampaigns)
+      .set({
+        name: input.name.trim(),
+        objective: input.objective?.trim() || null,
+        startsOn: input.startsOn ? new Date(input.startsOn) : null,
+        endsOn: input.endsOn ? new Date(input.endsOn) : null,
+      })
+      .where(eq(crmCampaigns.id, input.id));
+    return {
+      name: campaign.name,
+      objective: campaign.objective,
+      startsOn: campaign.startsOn,
+      endsOn: campaign.endsOn,
+    };
+  });
+  await logAudit(actor.audit, {
+    action: "crm.campaign.update",
+    entityType: "crmCampaign",
+    entityId: input.id,
+    oldValue: previous,
+    newValue: {
+      name: input.name.trim(),
+      objective: input.objective?.trim() || null,
+      startsOn: input.startsOn ?? null,
+      endsOn: input.endsOn ?? null,
+    },
+  });
+  return { ok: true };
+}
+
 export async function transitionCrmCampaign(
   actor: CrmActor,
   input: { id: number; status: CampaignStatus },
@@ -1117,6 +1180,170 @@ export async function createUnifiedCrmCouponProgram(
   };
 }
 
+export async function updateCrmCouponProgramTx(
+  tx: Tx,
+  actor: CrmActor,
+  input: {
+    programId: number;
+    name: string;
+    validTo?: string | null;
+    campaignId?: number | null;
+  },
+) {
+  const program = (
+    await tx
+      .select()
+      .from(couponPrograms)
+      .where(eq(couponPrograms.id, input.programId))
+      .for("update")
+      .limit(1)
+  )[0];
+  if (!program) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: appErrorMessage({
+        what: "برنامج الكوبونات غير موجود",
+        why: `لم يتم العثور على برنامج الكوبونات برقم التعريف ${input.programId}`,
+        doThis: "تأكد من اختيار برنامج كوبونات صالح من القائمة ثم أعد المحاولة",
+      }),
+    });
+  }
+  ownBranch(actor, program.branchId == null ? null : Number(program.branchId));
+  if (program.status === "ENDED") {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "لا يمكن تعديل برنامج كوبونات منتهٍ",
+        why: "البرامج المنتهية مقفلة نهائياً حفاظاً على سجلات التدقيق والأداء",
+        doThis: "أنشئ برنامج كوبونات جديداً بدلاً من تعديل البرنامج المنتهي",
+      }),
+    });
+  }
+  const validFromYmd =
+    program.validFrom instanceof Date
+      ? program.validFrom.toISOString().slice(0, 10)
+      : String(program.validFrom ?? "").slice(0, 10);
+  if (input.validTo && validFromYmd && input.validTo < validFromYmd) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تاريخ انتهاء البرنامج أقدم من تاريخ بدايته",
+        why: `تاريخ الانتهاء (${input.validTo}) يسبق تاريخ بداية البرنامج (${validFromYmd})`,
+        doThis: "اختر تاريخ انتهاء مساوياً لتاريخ البداية أو لاحقاً له",
+      }),
+    });
+  }
+  const nextCampaignId = input.campaignId ?? null;
+  if (nextCampaignId != null) {
+    const campaign = await getCampaignForWrite(tx, nextCampaignId, actor);
+    if (program.status === "ACTIVE" && !["APPROVED", "SCHEDULED", "ACTIVE"].includes(campaign.status)) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذر تفعيل برنامج الكوبونات",
+          why: "اعتمد الحملة أولاً قبل تفعيل برنامج الكوبونات المرتبط بها",
+          doThis: "اعتمد الحملة التسويقية أو انقلها إلى حالة مجدولة أو نشطة ثم فعّل البرنامج",
+        }),
+      });
+    }
+  }
+  const trimmedName = input.name.trim();
+  const nextValidTo = input.validTo ? new Date(input.validTo) : null;
+  await tx
+    .update(couponPrograms)
+    .set({
+      name: trimmedName,
+      validTo: nextValidTo,
+      campaignId: nextCampaignId,
+    })
+    .where(eq(couponPrograms.id, input.programId));
+
+  const promotion = (
+    await tx
+      .select()
+      .from(promotions)
+      .where(eq(promotions.id, program.promotionId))
+      .for("update")
+      .limit(1)
+  )[0];
+  if (promotion && promotion.applicationMode === "COUPON") {
+    const siblingPrograms = await tx
+      .select({
+        id: couponPrograms.id,
+        status: couponPrograms.status,
+        validTo: couponPrograms.validTo,
+        campaignId: couponPrograms.campaignId,
+      })
+      .from(couponPrograms)
+      .where(
+        and(
+          eq(couponPrograms.promotionId, program.promotionId),
+          ne(couponPrograms.id, input.programId),
+          ne(couponPrograms.status, "ENDED"),
+        ),
+      );
+    if (siblingPrograms.length === 0) {
+      await tx
+        .update(promotions)
+        .set({
+          name: trimmedName,
+          effectiveTo: nextValidTo,
+          campaignId: nextCampaignId,
+          isActive: program.status === "ACTIVE",
+        })
+        .where(eq(promotions.id, program.promotionId));
+    } else {
+      const toYmdVal = (v: Date | string | null | undefined) =>
+        !v ? null : v instanceof Date ? v.toISOString().slice(0, 10) : String(v).slice(0, 10);
+      const allValidTos = [input.validTo ?? null, ...siblingPrograms.map((s) => toYmdVal(s.validTo))];
+      const widestYmd = allValidTos.some((v) => v == null)
+        ? null
+        : allValidTos.reduce<string | null>((acc, cur) => (acc == null || (cur != null && cur > acc) ? cur : acc), null);
+      const allSameCampaign = siblingPrograms.every(
+        (s) => (s.campaignId == null ? null : Number(s.campaignId)) === nextCampaignId,
+      );
+      await tx
+        .update(promotions)
+        .set({
+          effectiveTo: widestYmd ? new Date(widestYmd) : null,
+          ...(allSameCampaign ? { campaignId: nextCampaignId } : {}),
+          isActive: program.status === "ACTIVE" || siblingPrograms.some((s) => s.status === "ACTIVE"),
+        })
+        .where(eq(promotions.id, program.promotionId));
+    }
+  }
+
+  return {
+    name: program.name,
+    validTo: program.validTo,
+    campaignId: program.campaignId,
+  };
+}
+
+export async function updateCrmCouponProgram(
+  actor: CrmActor,
+  input: {
+    programId: number;
+    name: string;
+    validTo?: string | null;
+    campaignId?: number | null;
+  },
+) {
+  const previous = await withTx((tx) => updateCrmCouponProgramTx(tx, actor, input));
+  await logAudit(actor.audit, {
+    action: "crm.couponProgram.update",
+    entityType: "couponProgram",
+    entityId: input.programId,
+    oldValue: previous,
+    newValue: {
+      name: input.name.trim(),
+      validTo: input.validTo ?? null,
+      campaignId: input.campaignId ?? null,
+    },
+  });
+  return { ok: true };
+}
+
 export async function setCrmCouponProgramStatus(
   actor: CrmActor,
   input: { programId: number; status: ProgramStatus },
@@ -1236,6 +1463,27 @@ export async function setCrmCouponProgramStatus(
       }
     }
     await tx.update(couponPrograms).set({ status: input.status }).where(eq(couponPrograms.id, input.programId));
+    if (input.status !== "ACTIVE") {
+      const otherActiveProgram = (
+        await tx
+          .select({ id: couponPrograms.id })
+          .from(couponPrograms)
+          .where(
+            and(
+              eq(couponPrograms.promotionId, program.promotionId),
+              ne(couponPrograms.id, input.programId),
+              eq(couponPrograms.status, "ACTIVE"),
+            ),
+          )
+          .limit(1)
+      )[0];
+      if (!otherActiveProgram) {
+        await tx
+          .update(promotions)
+          .set({ isActive: false })
+          .where(and(eq(promotions.id, program.promotionId), eq(promotions.applicationMode, "COUPON")));
+      }
+    }
   });
   await logAudit(actor.audit, {
     action: "crm.couponProgram.status",

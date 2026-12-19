@@ -314,6 +314,61 @@ export function addStorefrontCartLines(
   return next;
 }
 
+export function resolveReplacedCartLineKey(
+  current: Map<string, CartLine>,
+  candidateReplacingKey: string | null | undefined,
+  selections: readonly Pick<StorefrontCartSelection, "productId">[],
+): string | null {
+  if (!candidateReplacingKey || selections.length === 0) return null;
+  const existing = current.get(candidateReplacingKey);
+  if (!existing) return null;
+  if (!selections.every((selection) => selection.productId === existing.productId)) {
+    return null;
+  }
+  return candidateReplacingKey;
+}
+
+export function findStorefrontVariantIdForUnit<
+  T extends { variantId: number; units: readonly { productUnitId: number }[] },
+>(
+  variants: readonly T[] | null | undefined,
+  productUnitId: number | null | undefined,
+): number | null {
+  if (!variants || productUnitId == null) return null;
+  return (
+    variants.find((v) =>
+      v.units.some((u) => u.productUnitId === productUnitId),
+    )?.variantId ?? null
+  );
+}
+
+export function resolveStorefrontDetailVariant<
+  T extends {
+    variantId: number;
+    inStock: boolean;
+    units: readonly { productUnitId: number }[];
+  },
+>(
+  variants: readonly T[] | null | undefined,
+  selectedVariantId: number | null | undefined,
+  selectedStoreUnitId: number | null | undefined,
+): T | null {
+  if (!variants || variants.length === 0) return null;
+  return (
+    (selectedVariantId != null
+      ? variants.find((v) => v.variantId === selectedVariantId)
+      : undefined) ??
+    (selectedStoreUnitId != null
+      ? variants.find((v) =>
+          v.units.some((u) => u.productUnitId === selectedStoreUnitId),
+        )
+      : undefined) ??
+    variants.find((v) => v.inStock) ??
+    variants[0] ??
+    null
+  );
+}
+
 export function setStorefrontCartQuantity(
   current: Map<string, CartLine>,
   cartKey: string,
