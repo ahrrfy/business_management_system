@@ -389,6 +389,7 @@ export interface DuplicateEmployeeMatch {
   phone: string | null;
   branchId: number | null;
   employmentStatus: string;
+  redactedOutOfBranch?: boolean;
 }
 
 export async function checkEmployeeDuplicate(
@@ -401,6 +402,7 @@ export async function checkEmployeeDuplicate(
     excludeId?: number | null;
   },
   runner?: DB | Tx,
+  scope: CompanyBranchScope = COMPANY_SCOPE,
 ): Promise<{
   phoneDuplicates: DuplicateEmployeeMatch[];
   nameDuplicates: DuplicateEmployeeMatch[];
@@ -449,13 +451,26 @@ export async function checkEmployeeDuplicate(
 
   for (const r of rows) {
     if (r.employmentStatus === "terminated" || r.isActive === false) continue;
-    const matchObj: DuplicateEmployeeMatch = {
-      id: Number(r.id),
-      fullName: fullEmployeeName(r),
-      phone: r.phone ?? null,
-      branchId: r.branchId != null ? Number(r.branchId) : null,
-      employmentStatus: r.employmentStatus,
-    };
+    const rowBranchId = r.branchId != null ? Number(r.branchId) : null;
+    const outOfScopedBranch =
+      scope.branchId != null && rowBranchId !== Number(scope.branchId);
+    const matchObj: DuplicateEmployeeMatch = outOfScopedBranch
+      ? {
+          id: 0,
+          fullName: "موظف نشط في فرع آخر",
+          phone: null,
+          branchId: null,
+          employmentStatus: "active",
+          redactedOutOfBranch: true,
+        }
+      : {
+          id: Number(r.id),
+          fullName: fullEmployeeName(r),
+          phone: r.phone ?? null,
+          branchId: rowBranchId,
+          employmentStatus: r.employmentStatus,
+          redactedOutOfBranch: false,
+        };
     if (targetPhone10) {
       const rowPhone10 = phoneSuffix10(r.phone ?? undefined);
       if (rowPhone10 && rowPhone10 === targetPhone10) {
@@ -489,6 +504,7 @@ async function assertNoDuplicateActiveEmployeeTx(
   tx: Tx,
   input: EmployeeInput,
   excludeId?: number,
+  scope: CompanyBranchScope = COMPANY_SCOPE,
 ): Promise<void> {
   const dup = await checkEmployeeDuplicate(
     {
@@ -500,25 +516,32 @@ async function assertNoDuplicateActiveEmployeeTx(
       excludeId,
     },
     tx,
+    scope,
   );
   if (!input.allowDuplicatePhone && dup.phoneDuplicates.length > 0) {
     const first = dup.phoneDuplicates[0]!;
+    const targetDesc = first.redactedOutOfBranch
+      ? "موظف نشط في فرع آخر"
+      : `الموظف «${first.fullName}» (#${first.id})`;
     throw new TRPCError({
       code: "CONFLICT",
       message: appErrorMessage({
         what: "رقم الهاتف مسجّل مسبقاً لموظف نشط آخر",
-        why: `الرقم يطابق هاتف الموظف «${first.fullName}» (#${first.id})`,
+        why: `الرقم يطابق هاتف ${targetDesc}`,
         doThis: "تحقق من عدم تكرار بطاقة الموظف أو أدخل رقم هاتف مختلف",
       }),
     });
   }
   if (!input.confirmDuplicateName && dup.exactLineageNameDuplicates.length > 0) {
     const first = dup.exactLineageNameDuplicates[0]!;
+    const targetDesc = first.redactedOutOfBranch
+      ? "موظف نشط في فرع آخر"
+      : `الموظف القائم «${first.fullName}» (#${first.id})`;
     throw new TRPCError({
       code: "CONFLICT",
       message: appErrorMessage({
         what: "يوجد موظف نشط بنفس الاسم الثلاثي/الرباعي",
-        why: `الاسم يطابق سجل الموظف القائم «${first.fullName}» (#${first.id})`,
+        why: `الاسم يطابق سجل ${targetDesc}`,
         doThis: "راجع ملف الموظف القائم لتفادي التكرار، أو أكّد الحفظ إن كان تشابه أسماء حقيقياً",
       }),
     });
@@ -526,8 +549,12 @@ async function assertNoDuplicateActiveEmployeeTx(
 }
 
 /** إدراج موظف داخل معاملة قائمة (يُعيد المعرّف فقط) — للتركيب الذرّي مع إنشاء/ربط الحساب. */
-export async function createEmployeeTx(tx: Tx, input: EmployeeInput): Promise<number> {
-  await assertNoDuplicateActiveEmployeeTx(tx, input);
+export async function createEmployeeTx(
+  tx: Tx,
+  input: EmployeeInput,
+  scope: CompanyBranchScope = COMPANY_SCOPE,
+): Promise<number> {
+  await assertNoDuplicateActiveEmployeeTx(tx, input, undefined, scope);
   const [res] = await tx.insert(employees).values({ ...toValues(input), employmentStatus: "active", isActive: true });
   return extractInsertId(res);
 }
@@ -590,7 +617,7 @@ export async function createEmployee(input: EmployeeInput, scope: CompanyBranchS
   if (input.managerId != null) await assertEmployeeInScope(input.managerId, scope);
   const branchId = resolveTargetBranch(scope, input.branchId, { required: false });
   const id = await withTx(async (tx) => {
-    const empId = await createEmployeeTx(tx, { ...input, branchId });
+    const empId = await createEmployeeTx(tx, { ...input, branchId }, scope);
     if (input.applicantId != null) {
       await linkApplicantConversionTx(tx, input.applicantId, empId, scope);
     }
@@ -638,7 +665,7 @@ export async function updateEmployee(
     }
 
     if (input.managerId != null) await assertEmployeeInScope(input.managerId, scope, tx);
-    await assertNoDuplicateActiveEmployeeTx(tx, input, id);
+    await assertNoDuplicateActiveEmployeeTx(tx, input, id, scope);
     const branchId = resolveTargetBranch(scope, input.branchId, { required: false });
     const base = toValues({ ...input, branchId });
     const keptExempt = input.attendanceExempt === undefined ? !!e.attendanceExempt : !!input.attendanceExempt;
@@ -1119,7 +1146,7 @@ export async function createEmployeeWithAccount(
       await assertUserLinkable(tx, account.userId);
       userId = account.userId;
     }
-    const employeeId = await createEmployeeTx(tx, input);
+    const employeeId = await createEmployeeTx(tx, input, scope);
     if (userId != null) {
       try {
         await tx.update(employees).set({ userId }).where(eq(employees.id, employeeId));

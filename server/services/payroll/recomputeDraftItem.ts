@@ -888,6 +888,7 @@ export async function recomputeDraftPayrollItemTx(
     const activeAdvances = await filterDisbursedActiveAdvancesTx(
       tx,
       rawActiveAdvances,
+      { lockCurrent: true },
     );
 
     const priorEffectiveGross = effectivePayrollItemGross({

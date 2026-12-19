@@ -697,15 +697,9 @@ export async function computeNetSalesByUser(
   }
 
   // المصدر ٣: توريدات مندوبي وشركات التوصيل
-  // cashReceived صافي بعد خصم feeOffset مسبقاً؛ لذا نعيد إجمالي المبلغ المطبّق على الفاتورة (grossApplied أو cashReceived + feeOffset)
-  // ثم نطبّق nonDeliveryRatioSql مرة واحدة فقط لمنع خصم أجرة التوصيل مرتين!
-  const remitGrossCustomerSql = sql`(
-    CASE
-      WHEN COALESCE(${deliveryRemittanceLines.grossApplied}, 0) > 0
-      THEN ${deliveryRemittanceLines.grossApplied}
-      ELSE (COALESCE(${deliveryRemittanceLines.cashReceived}, 0) + COALESCE(${deliveryRemittanceLines.feeOffset}, 0))
-    END
-  )`;
+  // cashReceived صافي بعد خصم feeOffset مسبقاً، أما grossApplied فقد يتضمن عجز مندوب غير محصّل (SHORTFALL_ASSIGNED)؛
+  // لذا نستخدم (cashReceived + feeOffset) حصراً (النقد الفعلي المسلّم + أجرة التوصيل المستقطعة بالمقاصة) ثم نطبّق nonDeliveryRatioSql مرة واحدة فقط!
+  const remitGrossCustomerSql = sql`(COALESCE(${deliveryRemittanceLines.cashReceived}, 0) + COALESCE(${deliveryRemittanceLines.feeOffset}, 0))`;
   const remitRows = await runner
     .select({
       sellerId: sellerIdSql.as("remitSellerId"),

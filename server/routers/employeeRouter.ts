@@ -167,7 +167,9 @@ export const employeeRouter = router({
         excludeId: z.number().int().positive().optional(),
       }),
     )
-    .query(({ input }) => svc.checkEmployeeDuplicate(input)),
+    .query(({ input, ctx }) =>
+      svc.checkEmployeeDuplicate(input, undefined, companyBranchScope(ctx.user)),
+    ),
 
   posSalesReps: salesOrReceptionCashierProcedure.query(({ ctx }) =>
     svc.listPosSalesRepresentatives(companyBranchScope(ctx.user)),

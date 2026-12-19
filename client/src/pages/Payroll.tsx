@@ -305,12 +305,11 @@ export default function Payroll() {
     pendingTerminationCount +
     terminatedInDraftCount +
     unconfirmedZeroExemptCount;
-  const advancePreflightBlocking =
-    isDraft &&
-    (preflightQ.isLoading ||
-      preflightQ.isError ||
-      preflightPendingCount > 0);
-  const advancePreflightTitle = preflightQ.isLoading
+  const reopenedDraftNeedsRegen = isDraft && String(run?.notes ?? "").includes("[REOPENED_DRAFT_NEEDS_REGENERATE]");
+  const advancePreflightBlocking = isDraft && (reopenedDraftNeedsRegen || preflightQ.isLoading || preflightQ.isError || preflightPendingCount > 0);
+  const advancePreflightTitle = reopenedDraftNeedsRegen
+    ? "عدّلت بيانات الحضور أو الإجازات بعد فتح المسودة — اضغط «إعادة احتساب المسودة» أولاً"
+    : preflightQ.isLoading
     ? "جارٍ فحص جاهزية المسيّر قبل اعتماد الاستحقاق"
     : preflightQ.isError
       ? "تعذّر فحص جاهزية المسيّر — أعد المحاولة قبل اعتماد الاستحقاق"

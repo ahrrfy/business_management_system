@@ -801,20 +801,76 @@ export async function reverseApprovedPromotion(
         });
       }
 
+      // استعادة الحالة الأجرية الفعّالة السابقة: نبدأ من لقطة fromWage/fromTitle/fromSalary لهذه الترقية،
+      // ثم نعيد تطبيق فروق أي ترقيات معتمدة ومطبّقة سبقتها ولم تُلغَ، حتى لا يطمس عكسُ الترقية الأحدث
+      // أثرَ ترقيةٍ سابقة كانت معلّقة وقت إنشاء هذه الترقية ثم اعتُمدت قبلها!
+      const priorAppliedPromos = await tx
+        .select({
+          id: employeePromotions.id,
+          fromTitle: employeePromotions.fromTitle,
+          toTitle: employeePromotions.toTitle,
+          fromSalary: employeePromotions.fromSalary,
+          toSalary: employeePromotions.toSalary,
+          fromWage: employeePromotions.fromWage,
+          toWage: employeePromotions.toWage,
+        })
+        .from(employeePromotions)
+        .where(
+          and(
+            eq(employeePromotions.employeeId, p.employeeId),
+            eq(employeePromotions.status, "approved"),
+            isNotNull(employeePromotions.appliedAt),
+            ne(employeePromotions.id, id),
+          ),
+        )
+        .orderBy(asc(employeePromotions.effectiveDate), asc(employeePromotions.id));
+
+      let effectivePriorTitle: string | null = p.fromTitle ?? null;
+      let effectivePriorSalary: string | null = p.fromSalary ?? null;
+      const effectivePriorCols: Record<string, unknown> =
+        p.fromWage && typeof p.fromWage === "object"
+          ? { ...wageProfileColumns(p.fromWage as WageProfile) }
+          : {};
+
+      for (const prev of priorAppliedPromos) {
+        if (prev.toTitle && prev.toTitle !== (prev.fromTitle ?? "")) {
+          effectivePriorTitle = prev.toTitle;
+        }
+        if (prev.toWage && typeof prev.toWage === "object") {
+          const prevTo = wageProfileColumns(prev.toWage as WageProfile);
+          const prevFrom =
+            prev.fromWage && typeof prev.fromWage === "object"
+              ? wageProfileColumns(prev.fromWage as WageProfile)
+              : null;
+          for (const key of Object.keys(prevTo) as (keyof typeof prevTo)[]) {
+            if (!prevFrom || JSON.stringify(prevTo[key]) !== JSON.stringify(prevFrom[key])) {
+              effectivePriorCols[key] = prevTo[key];
+            }
+          }
+          if (prevTo.salary != null) {
+            effectivePriorSalary = String(prevTo.salary);
+          }
+        } else if (prev.toSalary != null) {
+          effectivePriorSalary = toDbMoney(prev.toSalary);
+          effectivePriorCols.salary = toDbMoney(prev.toSalary);
+        }
+      }
+
       const revertPatch: Record<string, unknown> = {};
       if (p.toTitle && p.toTitle !== (p.fromTitle ?? "")) {
-        revertPatch.position = p.fromTitle ?? null;
+        revertPatch.position = effectivePriorTitle;
       }
       if (p.toWage && typeof p.toWage === "object" && p.fromWage && typeof p.fromWage === "object") {
         const to = wageProfileColumns(p.toWage as WageProfile);
         const from = wageProfileColumns(p.fromWage as WageProfile);
         for (const key of Object.keys(to) as (keyof typeof to)[]) {
           if (JSON.stringify(to[key]) !== JSON.stringify(from[key])) {
-            revertPatch[key] = from[key];
+            revertPatch[key] =
+              key in effectivePriorCols ? effectivePriorCols[key] : from[key];
           }
         }
-      } else if (p.toSalary != null && p.fromSalary != null) {
-        revertPatch.salary = toDbMoney(p.fromSalary);
+      } else if (p.toSalary != null && effectivePriorSalary != null) {
+        revertPatch.salary = toDbMoney(effectivePriorSalary);
       }
       if (Object.keys(revertPatch).length > 0) {
         await tx

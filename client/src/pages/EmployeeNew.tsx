@@ -554,12 +554,16 @@ export default function EmployeeNew() {
               <span className="flex items-center gap-2 font-medium">
                 <AlertCircle className="size-4 shrink-0" />
                 <span>
-                  تنبيه تكرار هاتف: الرقم مدخل بالفعل للموظف النشط «{phoneDups[0]!.fullName}» (#{phoneDups[0]!.id}).
+                  {phoneDups[0]!.redactedOutOfBranch || phoneDups[0]!.id <= 0
+                    ? "تنبيه تكرار هاتف: الرقم مدخل بالفعل لموظف نشط في فرع آخر."
+                    : `تنبيه تكرار هاتف: الرقم مدخل بالفعل للموظف النشط «${phoneDups[0]!.fullName}» (#${phoneDups[0]!.id}).`}
                 </span>
               </span>
-              <Link href={`/hr/employees/${phoneDups[0]!.id}`} className="underline text-xs font-semibold">
-                فتح ملف الموظف القائم
-              </Link>
+              {!phoneDups[0]!.redactedOutOfBranch && phoneDups[0]!.id > 0 && (
+                <Link href={`/hr/employees/${phoneDups[0]!.id}`} className="underline text-xs font-semibold">
+                  فتح ملف الموظف القائم
+                </Link>
+              )}
             </div>
           )}
           {nameDups.length > 0 && (
@@ -568,12 +572,16 @@ export default function EmployeeNew() {
                 <span className="flex items-center gap-2">
                   <AlertCircle className="size-4 shrink-0" />
                   <span>
-                    يوجد موظف نشط باسم مشابه: «{nameDups[0]!.fullName}» (#{nameDups[0]!.id}).
+                    {nameDups[0]!.redactedOutOfBranch || nameDups[0]!.id <= 0
+                      ? "يوجد موظف نشط باسم مشابه مسجل في فرع آخر."
+                      : `يوجد موظف نشط باسم مشابه: «${nameDups[0]!.fullName}» (#${nameDups[0]!.id}).`}
                   </span>
                 </span>
-                <Link href={`/hr/employees/${nameDups[0]!.id}`} className="underline text-xs font-semibold">
-                  مراجعة البطاقة القائمة
-                </Link>
+                {!nameDups[0]!.redactedOutOfBranch && nameDups[0]!.id > 0 && (
+                  <Link href={`/hr/employees/${nameDups[0]!.id}`} className="underline text-xs font-semibold">
+                    مراجعة البطاقة القائمة
+                  </Link>
+                )}
               </div>
               {exactLineageDups.length > 0 && (
                 <label className="flex items-center gap-2 text-xs cursor-pointer pt-1">

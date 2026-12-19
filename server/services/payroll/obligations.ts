@@ -235,7 +235,9 @@ async function settleItemAdvanceTx(
     )
     .orderBy(asc(employeeAdvances.id))
     .for("update");
-  const advances = await filterDisbursedActiveAdvancesTx(tx, rawAdvances);
+  const advances = await filterDisbursedActiveAdvancesTx(tx, rawAdvances, {
+    lockCurrent: true,
+  });
 
   // Lock order in DB stays strictly id ASC; waterfall settlement order in memory:
   // Level 2 (SALARY_ADVANCE) -> Level 3 (INSTALLMENT_LOAN) -> Level 5 (OTHER_DEDUCTION), FIFO within each level.

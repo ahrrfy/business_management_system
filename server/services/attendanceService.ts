@@ -37,6 +37,7 @@ import { assertPeriodOpen } from "./periodLockService";
 import { DEFAULT_WORK_SCHEDULE, standardMonthlyHours, type WorkSchedule } from "./hr/attendancePay";
 import { resolveSelfDealingActorTx } from "./hr/selfDealingGuard";
 import { refoldMonthFingerprintAttendance } from "./hrDevices/attendanceFold";
+import { markReopenedDraftNeedsRegenerateTx } from "./payroll/helpers";
 import {
   projectIntraMonthWageSegmentsTx,
   resolveEmployeeWageOnDate,
@@ -902,6 +903,9 @@ export async function recomputeMonthRates(
         .where(eq(attendance.id, r.id));
       updated += 1;
     }
+    if (updated > 0 && !input.skipRunLockCheck) {
+      await markReopenedDraftNeedsRegenerateTx(tx, period);
+    }
     return { period, scanned: rows.length, updated, refoldedDays, cleanedGhostDays };
   };
 
@@ -1442,6 +1446,13 @@ export async function recordAttendance(input: RecordAttendanceInput) {
     } else {
       const [res] = await tx.insert(attendance).values(values);
       savedId = extractInsertId(res);
+    }
+    if (
+      lockedRun &&
+      lockedRun.status === "draft" &&
+      Number(lockedRun.revisionNo ?? 0) > 0
+    ) {
+      await markReopenedDraftNeedsRegenerateTx(tx, period);
     }
 
     const [saved] = await tx.select().from(attendance).where(eq(attendance.id, savedId)).limit(1);

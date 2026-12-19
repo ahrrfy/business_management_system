@@ -27,6 +27,7 @@ import {
 import { requireDb, withTx } from "../tx";
 import { logger } from "../../logger";
 import { recordAttendance } from "../attendanceService";
+import { markReopenedDraftNeedsRegenerateTx } from "../payroll/helpers";
 import { assertPeriodOpen } from "../periodLockService";
 import {
   computeDayHours,
@@ -200,6 +201,9 @@ async function cleanupGhostFingerprintDayTx(params: {
           processNote: "اسندت لوردية اليوم السابق",
         })
         .where(inArray(hrAttendancePunches.id, params.punchIds));
+    }
+    if (isReopenedDraft) {
+      await markReopenedDraftNeedsRegenerateTx(tx, period);
     }
     return "cleaned";
   });

@@ -611,11 +611,9 @@ export async function disburseCommissionRun(
       });
     }
 
-    // Belt-and-suspenders anti-double-pay: reject if an approved/paid payroll run for the same period already included commission > 0 for any target employee
-    if (
-      lockedPayroll &&
-      (lockedPayroll.status === "approved" || lockedPayroll.status === "paid")
-    ) {
+    // Belt-and-suspenders anti-double-pay: reject if ANY payroll run (including an active draft!) for the same period
+    // already holds commission > 0 for any target employee
+    if (lockedPayroll) {
       const targetEmpIds = linesToPay.map((l) => Number(l.employeeId));
       const overlappingPayrollCommission = await tx
         .select({
@@ -632,12 +630,17 @@ export async function disburseCommissionRun(
           ),
         );
       if (overlappingPayrollCommission.length > 0) {
+        const isDraftPayroll = lockedPayroll.status === "draft";
         throw new TRPCError({
           code: "CONFLICT",
           message: appErrorMessage({
             what: "تعارض ازدواج صرف عمولة مع مسيّر الرواتب",
-            why: `مسيّر رواتب ${run.period} (#${lockedPayroll.id}) يتضمن بالفعل مبالغ عمولة محتسبة لـ ${overlappingPayrollCommission.length} موظف`,
-            doThis: "لا تصرف العمولة مرتين؛ راجع بنود العمولة في مسيّر الرواتب أولاً",
+            why: isDraftPayroll
+              ? `مسودة مسيّر رواتب ${run.period} (#${lockedPayroll.id}) التقطت بالفعل مبالغ عمولة لـ ${overlappingPayrollCommission.length} موظف`
+              : `مسيّر رواتب ${run.period} (#${lockedPayroll.id}) يتضمن بالفعل مبالغ عمولة محتسبة لـ ${overlappingPayrollCommission.length} موظف`,
+            doThis: isDraftPayroll
+              ? "احذف مسودة الرواتب أو اعتمد الرواتب دون انتظار العمولات أولاً قبل الصرف المستقل لمنع ازدواج الدفع"
+              : "لا تصرف العمولة مرتين؛ راجع بنود العمولة في مسيّر الرواتب أولاً",
           }),
         });
       }

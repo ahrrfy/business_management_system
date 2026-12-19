@@ -438,7 +438,6 @@ export async function generatePayroll(
         isMarkedStandalone ||
         (positiveLines.length > 0 &&
           positiveLines.every((l) => standalonePaidMap.has(Number(l.id))));
-      const hasAnyStandalonePaid = standalonePaidMap.size > 0;
       if (!allStandalonePaid) {
         await assertDigitalCommissionPayoutReady(tx, rawCommissionRun);
         if (rawCommissionRun.payrollRunId != null) {
@@ -447,16 +446,16 @@ export async function generatePayroll(
             message: "تشغيلة العمولات مرتبطة بمسيّر آخر — فكّ الربط أولاً.",
           });
         }
+        let capturedAnyRemainingLine = false;
         for (const l of cLines) {
           if (standalonePaidMap.has(Number(l.id))) continue;
-          commissionByEmp.set(
-            Number(l.employeeId),
-            Decimal.max(0, money(l.commissionAmount)),
-          );
+          const lineAmt = Decimal.max(0, money(l.commissionAmount));
+          commissionByEmp.set(Number(l.employeeId), lineAmt);
+          if (lineAmt.gt(0)) capturedAnyRemainingLine = true;
         }
-        // Only bind payrollRunId when no lines were paid on the standalone rail;
-        // if partial standalone payout occurred, keep commissionRuns unbound so already-paid receipts remain authoritative.
-        if (!hasAnyStandalonePaid) {
+        // Bind payrollRunId whenever any remaining undisbursed lines (or a 0-total run with 0 standalone payouts)
+        // are captured into this draft payroll run, preventing concurrent standalone disbursement double-pay.
+        if (capturedAnyRemainingLine || standalonePaidMap.size === 0) {
           commissionRun = rawCommissionRun;
         }
       }

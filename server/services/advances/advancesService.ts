@@ -1501,17 +1501,25 @@ export function computeDueAdvanceAmountForPeriod(
  */
 export async function filterDisbursedActiveAdvancesTx<
   T extends { id: number; receiptId?: number | null },
->(runner: DB | Tx, advances: T[]): Promise<T[]> {
+>(
+  runner: DB | Tx,
+  advances: T[],
+  options?: { lockCurrent?: boolean },
+): Promise<T[]> {
   if (advances.length === 0) return [];
   const advanceIds = advances.map((a) => Number(a.id));
-  const linkedLoans = await runner
+  const linkedLoansQuery = runner
     .select({
       advanceId: employeeLoanRequests.advanceId,
       status: employeeLoanRequests.status,
       receiptId: employeeLoanRequests.receiptId,
     })
     .from(employeeLoanRequests)
-    .where(inArray(employeeLoanRequests.advanceId, advanceIds));
+    .where(inArray(employeeLoanRequests.advanceId, advanceIds))
+    .orderBy(asc(employeeLoanRequests.id));
+  const linkedLoans = options?.lockCurrent
+    ? await linkedLoansQuery.for("share")
+    : await linkedLoansQuery;
 
   const loanByAdvanceId = new Map<
     number,
@@ -1543,14 +1551,18 @@ export async function filterDisbursedActiveAdvancesTx<
     { status: string; approvalStatus: string }
   >();
   if (receiptIdSet.size > 0) {
-    const recRows = await runner
+    const recRowsQuery = runner
       .select({
         id: receipts.id,
         status: receipts.status,
         approvalStatus: receipts.approvalStatus,
       })
       .from(receipts)
-      .where(inArray(receipts.id, Array.from(receiptIdSet)));
+      .where(inArray(receipts.id, Array.from(receiptIdSet)))
+      .orderBy(asc(receipts.id));
+    const recRows = options?.lockCurrent
+      ? await recRowsQuery.for("share")
+      : await recRowsQuery;
     for (const r of recRows) {
       receiptStatusById.set(Number(r.id), {
         status: String(r.status),
@@ -1610,7 +1622,9 @@ export async function suggestDeductionsTx(
     .where(and(inArray(employeeAdvances.employeeId, scopedEmployeeIds), eq(employeeAdvances.status, "ACTIVE")))
     .orderBy(asc(employeeAdvances.id));
   const rawRows = options.lockCurrent ? await query.for("update") : await query;
-  const rows = await filterDisbursedActiveAdvancesTx(tx, rawRows);
+  const rows = await filterDisbursedActiveAdvancesTx(tx, rawRows, {
+    lockCurrent: options.lockCurrent,
+  });
   const orderedRows = [...rows].sort((leftAdv, rightAdv) => {
     const prioDiff =
       advanceWaterfallPriority(leftAdv.sourceType) -

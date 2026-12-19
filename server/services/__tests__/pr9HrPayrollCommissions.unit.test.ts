@@ -8,7 +8,7 @@ import {
   validatePostingIntentPolicy,
   type PostingSourceComponents,
 } from "../accounting/postingEngine";
-import { filterDisbursedActiveAdvancesTx } from "../advances/advancesService";
+import { filterDisbursedActiveAdvancesTx } from "../advances";
 import { type UserMonthBase } from "../commissions/base";
 import {
   commissionLineDedupeKey,
@@ -26,6 +26,10 @@ import {
 } from "../commissions/payrollReadiness";
 import { checkEmployeeDuplicate } from "../employeeService";
 import { money } from "../money";
+import {
+  markReopenedDraftNeedsRegenerateTx,
+  REOPENED_DRAFT_NEEDS_REGENERATE_MARKER,
+} from "../payroll/helpers";
 
 function makePlan(overrides: Partial<PlanWithTiers> = {}): PlanWithTiers {
   return {
@@ -83,6 +87,7 @@ function createMockRunner(
     idx += 1;
     return out;
   };
+  const forModes: string[] = [];
   const makeChain = () => {
     let resolved: unknown[] | null = null;
     const ensure = () => {
@@ -98,7 +103,10 @@ function createMockRunner(
       groupBy: () => chain,
       as: () => ({ createdBy: "woCreatedBy" }),
       limit: () => chain,
-      for: () => chain,
+      for: (mode: string) => {
+        forModes.push(mode);
+        return chain;
+      },
       then: (
         onFulfilled?: (v: unknown[]) => unknown,
         onRejected?: (e: unknown) => unknown,
@@ -106,8 +114,22 @@ function createMockRunner(
     };
     return chain;
   };
+  const updates: Array<Record<string, unknown>> = [];
+  const makeUpdateChain = () => {
+    const uChain: Record<string, unknown> = {
+      set: (payload: Record<string, unknown>) => {
+        updates.push(payload);
+        return uChain;
+      },
+      where: () => Promise.resolve([]),
+    };
+    return uChain;
+  };
   return {
     select: () => makeChain(),
+    update: () => makeUpdateChain(),
+    updates,
+    forModes,
   };
 }
 
@@ -327,15 +349,19 @@ describe("PR #9: HR, Payroll <-> Commissions Non-Interference, Clawback Math & D
       expect(baseSrc).toContain("IN ('DIGITAL_CARD', 'DIGITAL')");
       expect(clawbackSrc).toContain("IN ('DIGITAL_CARD', 'DIGITAL')");
 
-      // Courier remittance uses grossApplied / (cashReceived + feeOffset) before applying nonDeliveryRatioSql once
-      expect(baseSrc).toContain("deliveryRemittanceLines.grossApplied");
+      // Courier remittance uses (cashReceived + feeOffset) — excluding SHORTFALL_ASSIGNED in grossApplied — before applying nonDeliveryRatioSql once
+      expect(baseSrc).toContain("deliveryRemittanceLines.cashReceived");
       expect(baseSrc).toContain("deliveryRemittanceLines.feeOffset");
+      expect(baseSrc).not.toMatch(/deliveryRemittanceLines\.grossApplied/);
+      expect(clawbackSrc).not.toMatch(/deliveryRemittanceLines\.grossApplied/);
       expect(baseSrc).not.toMatch(
         /\$\{deliveryRemittanceLines\.cashReceived\}\s*\*\s*\$\{nonDeliveryRatioSql\}/,
       );
 
-      // Collected-basis clawback caps return base by actual collected merchandise in origin period and caps delta at origLine award
+      // Collected-basis clawback caps intermediate priorRet AND currentRet by actual collected merchandise in origin period
       expect(clawbackSrc).toContain("collectedMerchByInvoiceInOrigin");
+      expect(clawbackSrc).toContain("priorPostOriginCollectedReturns");
+      expect(clawbackSrc).toContain("consumedCollectedCapBySellerInv");
       expect(clawbackSrc).toContain("maxOriginLineAward");
     });
   });
@@ -367,8 +393,11 @@ describe("PR #9: HR, Payroll <-> Commissions Non-Interference, Clawback Math & D
       const eligible = await filterDisbursedActiveAdvancesTx(
         mockTx as never,
         advances,
+        { lockCurrent: true },
       );
       expect(eligible.map((a) => a.id)).toEqual([101, 105]);
+      // Current locking read (FOR SHARE) prevents stale REPEATABLE READ MVCC snapshots when approveRun waited on employee lock
+      expect(mockTx.forModes).toEqual(["share", "share"]);
     });
 
     it("detects proactive duplicate active employee Iraqi phone numbers and lineage Arabic names while ignoring terminated records", async () => {
@@ -475,6 +504,166 @@ describe("PR #9: HR, Payroll <-> Commissions Non-Interference, Clawback Math & D
       }
       expect(branchSrc).toContain("assertBranchDeactivationCustodyClearTx");
       expect(userSrc).toContain("assertUserDeactivationCustodyClearTx");
+    });
+  });
+
+  describe("5. Regression Guards for PR #1792 Review Findings (Partial Payout vs Draft Payroll, Branch PII Scope, Reopened Draft Stale Guard, Promotion Reversal & Termination Payment Rail)", () => {
+    it("prevents double-paying remaining commission lines across draft payroll capture, standalone disbursement, and approveRun lock check", () => {
+      const generateSrc = readFileSync(
+        path.resolve(process.cwd(), "server/services/payroll/generate.ts"),
+        "utf8",
+      );
+      const disburseSrc = readFileSync(
+        path.resolve(
+          process.cwd(),
+          "server/services/commissions/disbursement.ts",
+        ),
+        "utf8",
+      );
+      const lifecycleSrc = readFileSync(
+        path.resolve(process.cwd(), "server/services/payroll/lifecycle.ts"),
+        "utf8",
+      );
+
+      // Draft payroll binds commissionRun when any remaining unpaid line is captured
+      expect(generateSrc).toContain("capturedAnyRemainingLine");
+      // Standalone disbursement blocks when an active draft/approved/paid payroll holds commission > 0
+      expect(disburseSrc).toContain("if (lockedPayroll)");
+      expect(disburseSrc).not.toMatch(
+        /lockedPayroll\.status\s*===\s*"approved"\s*\|\|\s*lockedPayroll\.status\s*===\s*"paid"/,
+      );
+      // approveRun verifies under lock that none of the draft payroll's commission items were standalone-disbursed since draft creation
+      expect(lifecycleSrc).toContain("stalePaidOverlap");
+      expect(lifecycleSrc).toContain("getStandaloneDisbursedLinesMap");
+    });
+
+    it("redacts out-of-branch employee PII in checkEmployeeDuplicate for branch-scoped callers while returning full details within scope", async () => {
+      const makeEmployeeRows = () => [
+        {
+          id: 21,
+          firstName: "حيدر",
+          fatherName: "كاظم",
+          grandfatherName: "جواد",
+          lastName: "الشمري",
+          phone: "07711112222",
+          branchId: 1,
+          employmentStatus: "active",
+          isActive: true,
+        },
+      ];
+
+      // Branch 2 user checking duplicate matching Branch 1 employee -> redacted PII!
+      const outOfScopeDup = await checkEmployeeDuplicate(
+        {
+          firstName: "حيدر",
+          fatherName: "كاظم",
+          grandfatherName: "جواد",
+          lastName: "الشمري",
+          phone: "07711112222",
+        },
+        createMockRunner([makeEmployeeRows()]) as never,
+        { branchId: 2 },
+      );
+      expect(outOfScopeDup.phoneDuplicates).toHaveLength(1);
+      expect(outOfScopeDup.phoneDuplicates[0]).toMatchObject({
+        id: 0,
+        phone: null,
+        branchId: null,
+        redactedOutOfBranch: true,
+      });
+      expect(outOfScopeDup.phoneDuplicates[0]?.fullName).not.toMatch(/حيدر/);
+
+      // Branch 1 user checking same employee -> receives full in-branch match record
+      const inScopeDup = await checkEmployeeDuplicate(
+        {
+          firstName: "حيدر",
+          fatherName: "كاظم",
+          grandfatherName: "جواد",
+          lastName: "الشمري",
+          phone: "07711112222",
+        },
+        createMockRunner([makeEmployeeRows()]) as never,
+        { branchId: 1 },
+      );
+      expect(inScopeDup.phoneDuplicates[0]).toMatchObject({
+        id: 21,
+        phone: "07711112222",
+        branchId: 1,
+        redactedOutOfBranch: false,
+      });
+
+      const routerSrc = readFileSync(
+        path.resolve(process.cwd(), "server/routers/employeeRouter.ts"),
+        "utf8",
+      );
+      expect(routerSrc).toContain(
+        "svc.checkEmployeeDuplicate(input, undefined, companyBranchScope(ctx.user))",
+      );
+    });
+
+    it("stamps [REOPENED_DRAFT_NEEDS_REGENERATE] on reopened drafts (revisionNo >= 1) after attendance/leave mutations and blocks approveRun until regenerated", async () => {
+      // Initial draft (revisionNo = 0): does NOT stamp marker
+      const rev0Tx = createMockRunner([
+        [{ id: 301, status: "draft", revisionNo: 0, notes: null }],
+      ]);
+      await markReopenedDraftNeedsRegenerateTx(rev0Tx as never, "2026-04");
+      expect(rev0Tx.updates).toHaveLength(0);
+
+      // Reopened draft (revisionNo = 1): stamps marker while preserving existing notes
+      const rev1Tx = createMockRunner([
+        [
+          {
+            id: 302,
+            status: "draft",
+            revisionNo: 1,
+            notes: "[COMMISSIONS_DEFERRED_BY_OWNER]",
+          },
+        ],
+      ]);
+      await markReopenedDraftNeedsRegenerateTx(rev1Tx as never, "2026-04");
+      expect(rev1Tx.updates).toHaveLength(1);
+      expect(String(rev1Tx.updates[0]?.notes)).toContain(
+        "[COMMISSIONS_DEFERRED_BY_OWNER]",
+      );
+      expect(String(rev1Tx.updates[0]?.notes)).toContain(
+        REOPENED_DRAFT_NEEDS_REGENERATE_MARKER,
+      );
+
+      const lifecycleSrc = readFileSync(
+        path.resolve(process.cwd(), "server/services/payroll/lifecycle.ts"),
+        "utf8",
+      );
+      const attendanceSrc = readFileSync(
+        path.resolve(process.cwd(), "server/services/attendanceService.ts"),
+        "utf8",
+      );
+      const leaveSrc = readFileSync(
+        path.resolve(process.cwd(), "server/services/leaveService.ts"),
+        "utf8",
+      );
+      expect(lifecycleSrc).toContain("REOPENED_DRAFT_NEEDS_REGENERATE_MARKER");
+      expect(attendanceSrc).toContain("markReopenedDraftNeedsRegenerateTx");
+      expect(leaveSrc).toContain("markReopenedDraftNeedsRegenerateTx");
+    });
+
+    it("replays prior effective approved promotions on reverseApprovedPromotion and preserves pending termination payment rail on edit", () => {
+      const promoSrc = readFileSync(
+        path.resolve(process.cwd(), "server/services/promotionService.ts"),
+        "utf8",
+      );
+      const promoUiSrc = readFileSync(
+        path.resolve(process.cwd(), "client/src/pages/Promotions.tsx"),
+        "utf8",
+      );
+
+      expect(promoSrc).toContain("priorAppliedPromos");
+      expect(promoSrc).toContain("effectivePriorCols");
+      expect(promoSrc).toContain("isNotNull(employeePromotions.appliedAt)");
+
+      expect(promoUiSrc).toContain("if (termOpen && editingTermId == null)");
+      expect(promoUiSrc).toContain("CARD4:");
+      expect(promoUiSrc).toContain("t.settlementPaymentMethod");
+      expect(promoUiSrc).toContain("t.settlementCashBucket");
     });
   });
 });

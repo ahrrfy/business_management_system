@@ -3,6 +3,7 @@ import { and, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { appErrorMessage } from "@shared/errors";
 import { fullEmployeeName, payrollItemNeedsAttention } from "@shared/hr";
 import {
+  commissionRunLines,
   commissionRuns,
   employeePenalties,
   employeeSpotBonuses,
@@ -23,8 +24,16 @@ import {
 } from "./obligations";
 import { logAuditTx } from "../auditService";
 import { money, round2 } from "../money";
-import { periodAccrualDate, recomputeRunTotals } from "./helpers";
+import {
+  periodAccrualDate,
+  recomputeRunTotals,
+  REOPENED_DRAFT_NEEDS_REGENERATE_MARKER,
+} from "./helpers";
 import { recomputeDraftPayrollItemTx } from "./recomputeDraftItem";
+import {
+  getStandaloneDisbursedLinesMap,
+  STANDALONE_COMMISSION_DISBURSED_MARKER,
+} from "../commissions/disbursement";
 import { getRun } from "./queries";
 import {
   findZeroAttendanceExemptEmployeesTx,
@@ -176,6 +185,19 @@ export async function approveRun(
     if (Number(run.employeeCount) === 0) {
       throw new TRPCError({ code: "BAD_REQUEST", message: "لا يمكن اعتماد مسيّر فارغ" });
     }
+    if (
+      run.status === "draft" &&
+      String(run.notes ?? "").includes(REOPENED_DRAFT_NEEDS_REGENERATE_MARKER)
+    ) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تتطلّب مسودة الرواتب المعاد فتحها إعادة احتساب قبل الاعتماد",
+          why: `جرى تعديل سجلات الحضور أو البصمات أو الإجازات أو الأسعار لشهر ${run.period} بعد فتح المسودة`,
+          doThis: "اضغط «إعادة احتساب المسودة» من شاشة الرواتب لتحديث أجور الموظفين ثم اعتمد الاستحقاق",
+        }),
+      });
+    }
     const allowOwnerDefer =
       Boolean(actor.isOwner) &&
       Boolean(options?.allowUnapprovedCommissionsForOwner);
@@ -264,6 +286,75 @@ export async function approveRun(
           code: "PRECONDITION_FAILED",
           message: `تشغيلة عمولات معتمدة (#${uncaptured.id}) لشهر ${uncaptured.period} غير ملتقطة — أعد توليد المسيّر.`,
         });
+      }
+    }
+    // حارس منع ازدواج صرف العمولات عند الاعتماد: إذا احتوت بنود المسودة على عمولة > 0 وصُرف أيّ منها مستقلاً بعد إنشاء المسودة، نرفض الاعتماد ونلزم بإعادة احتساب المسودة
+    const draftPositiveCommItems = await tx
+      .select({
+        employeeId: payrollItems.employeeId,
+        commission: payrollItems.commission,
+      })
+      .from(payrollItems)
+      .where(
+        and(
+          eq(payrollItems.runId, id),
+          eq(payrollItems.revisionNo, Number(run.revisionNo)),
+          sql`${payrollItems.commission} > 0`,
+        ),
+      )
+      .for("share");
+    if (draftPositiveCommItems.length > 0) {
+      const [lockedPeriodComm] = await tx
+        .select({
+          id: commissionRuns.id,
+          notes: commissionRuns.notes,
+        })
+        .from(commissionRuns)
+        .where(eq(commissionRuns.period, run.period))
+        .for("update")
+        .limit(1);
+      if (lockedPeriodComm) {
+        const standalonePaidMap = await getStandaloneDisbursedLinesMap(
+          tx,
+          Number(lockedPeriodComm.id),
+        );
+        const isAllMarkedStandalone = String(
+          lockedPeriodComm.notes ?? "",
+        ).includes(STANDALONE_COMMISSION_DISBURSED_MARKER);
+        if (isAllMarkedStandalone || standalonePaidMap.size > 0) {
+          const commLines = await tx
+            .select({
+              id: commissionRunLines.id,
+              employeeId: commissionRunLines.employeeId,
+              commissionAmount: commissionRunLines.commissionAmount,
+            })
+            .from(commissionRunLines)
+            .where(eq(commissionRunLines.runId, Number(lockedPeriodComm.id)));
+          const remainingByEmp = new Map<number, ReturnType<typeof money>>();
+          for (const cl of commLines) {
+            const rem =
+              isAllMarkedStandalone || standalonePaidMap.has(Number(cl.id))
+                ? money(0)
+                : money(cl.commissionAmount).gt(0)
+                  ? money(cl.commissionAmount)
+                  : money(0);
+            remainingByEmp.set(Number(cl.employeeId), rem);
+          }
+          const stalePaidOverlap = draftPositiveCommItems.some((item) => {
+            const rem = remainingByEmp.get(Number(item.employeeId)) ?? money(0);
+            return money(item.commission).gt(rem);
+          });
+          if (stalePaidOverlap) {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: appErrorMessage({
+                what: "تتضمّن مسودة الرواتب عمولات صُرفت عبر المسار المستقل بعد توليدها",
+                why: `جرى صرف عمولات مستقلة لشهر ${run.period} بعد بناء بنود هذه المسودة مما قد يسبب ازدواج الدفع`,
+                doThis: "اضغط «إعادة احتساب المسودة» (أو احذف المسودة وأعد توليدها) لاستبعاد العمولات المصروفة مستقلاً قبل الاعتماد",
+              }),
+            });
+          }
+        }
       }
     }
     // التوليد يلتقط المكافآت والعقوبات لموظفي بنود المسير فقط؛ ذمم الموظفين

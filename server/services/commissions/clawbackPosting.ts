@@ -373,9 +373,56 @@ export async function computeHistoricalReturnClawbacksTx(
     return { extraEligible: [], clawbackByEmployee: new Map() };
   }
 
-  // لخطط COLLECTED: حساب صافي البضاعة المحصّل فعلياً لكل فاتورة في شهر البيع الأصلي،
-  // كي لا يُسترد أكثر مما حُصّل فعلاً على الفاتورة (مثل مرتجع فاتورة آجلة لم تُحصّل في M1)!
-  const originInvoices = Array.from(originPeriodByInvoice.keys());
+  // استكشاف أشهر البيع الأصلية للمرتجعات الحالية لجلب المرتجعات الوسيطة (بين M1 و period) وحساب سقف المحصّل الفعلي لكل فاتورة
+  const currentOriginPeriods = Array.from(
+    new Set(Array.from(originPeriodByInvoice.values())),
+  ).sort();
+  const earliestOriginStart = periodDateRange(currentOriginPeriods[0]!).from;
+  const intermediateReturnsRaw = await queryAttributedReturnRows(
+    tx,
+    earliestOriginStart,
+    from,
+  );
+  const intermediateInvoiceIds = Array.from(
+    new Set(intermediateReturnsRaw.map((r) => r.invoiceId)),
+  );
+  const intermediateSaleOrigins =
+    intermediateInvoiceIds.length > 0
+      ? await tx
+          .select({
+            invoiceId: accountingEntries.invoiceId,
+            salePeriod: sql<string>`DATE_FORMAT(MIN(${accountingEntries.entryDate}), '%Y-%m')`,
+          })
+          .from(accountingEntries)
+          .where(
+            and(
+              eq(accountingEntries.entryType, "SALE"),
+              inArray(accountingEntries.invoiceId, intermediateInvoiceIds),
+            ),
+          )
+          .groupBy(accountingEntries.invoiceId)
+      : [];
+  const intermediateOriginByInv = new Map<number, string>();
+  for (const row of intermediateSaleOrigins) {
+    if (row.invoiceId != null && row.salePeriod) {
+      const sp = String(row.salePeriod);
+      if (sp < period) {
+        intermediateOriginByInv.set(Number(row.invoiceId), sp);
+      }
+    }
+  }
+
+  const allOriginPeriodByInvoice = new Map<number, string>();
+  for (const [invId, sp] of Array.from(intermediateOriginByInv.entries())) {
+    allOriginPeriodByInvoice.set(invId, sp);
+  }
+  for (const [invId, sp] of Array.from(originPeriodByInvoice.entries())) {
+    allOriginPeriodByInvoice.set(invId, sp);
+  }
+
+  // لخطط COLLECTED: حساب صافي البضاعة المحصّل فعلياً لكل فاتورة في شهر البيع الأصلي (للمرتجعات الوسيطة والحالية معاً)،
+  // كي لا يُسترد أكثر مما حُصّل فعلاً على الفاتورة ولا يستهلك مرتجع فاتورة آجلة غير مدفوعة سقف الاسترداد!
+  const originInvoices = Array.from(allOriginPeriodByInvoice.keys());
   const collectedMerchByInvoiceInOrigin = new Map<number, Decimal>();
   if (originInvoices.length > 0) {
     const invMetaRows = await tx
@@ -431,8 +478,8 @@ export async function computeHistoricalReturnClawbacksTx(
       merchRatioByInv.set(invId, nonDeliv.times(nonDig));
     }
 
-    const earliestStart = periodDateRange(
-      Array.from(new Set(originPeriodByInvoice.values())).sort()[0]!,
+    const earliestAllOriginStart = periodDateRange(
+      Array.from(new Set(allOriginPeriodByInvoice.values())).sort()[0]!,
     ).from;
 
     const [dirRecs, allocRecs, remitRecs, depRecs] = await Promise.all([
@@ -449,7 +496,7 @@ export async function computeHistoricalReturnClawbacksTx(
             inArray(receipts.invoiceId, originInvoices),
             eq(receipts.status, "COMPLETED"),
             eq(receipts.approvalStatus, "APPROVED"),
-            sql`${receipts.cashEventAt} >= ${earliestStart}`,
+            sql`${receipts.cashEventAt} >= ${earliestAllOriginStart}`,
             sql`${receipts.cashEventAt} < ${from}`,
             sql`COALESCE(${receipts.referenceNumber}, '') NOT LIKE 'DLV-FEE-%'`,
             sql`NOT EXISTS (SELECT 1 FROM fulfillmentChargePayments fcp WHERE fcp.receiptId = ${receipts.id})`,
@@ -474,14 +521,13 @@ export async function computeHistoricalReturnClawbacksTx(
             eq(receipts.approvalStatus, "APPROVED"),
             eq(receipts.direction, "IN"),
             sql`${receipts.invoiceId} IS NULL`,
-            sql`${receipts.cashEventAt} >= ${earliestStart}`,
+            sql`${receipts.cashEventAt} >= ${earliestAllOriginStart}`,
             sql`${receipts.cashEventAt} < ${from}`,
           ),
         ),
       tx
         .select({
           invoiceId: deliveryConsignments.invoiceId,
-          grossApplied: deliveryRemittanceLines.grossApplied,
           cashReceived: deliveryRemittanceLines.cashReceived,
           feeOffset: deliveryRemittanceLines.feeOffset,
           period: sql<string>`DATE_FORMAT(${deliveryRemittanceLines.createdAt}, '%Y-%m')`,
@@ -494,7 +540,7 @@ export async function computeHistoricalReturnClawbacksTx(
         .where(
           and(
             inArray(deliveryConsignments.invoiceId, originInvoices),
-            sql`${deliveryRemittanceLines.createdAt} >= ${earliestStart}`,
+            sql`${deliveryRemittanceLines.createdAt} >= ${earliestAllOriginStart}`,
             sql`${deliveryRemittanceLines.createdAt} < ${from}`,
           ),
         ),
@@ -519,7 +565,7 @@ export async function computeHistoricalReturnClawbacksTx(
             eq(orderPayments.kind, "APPLICATION"),
             eq(orderPayments.appliedKind, "INVOICE"),
             inArray(orderPayments.appliedId, originInvoices),
-            sql`${accountingEntries.entryDate} >= ${earliestStart}`,
+            sql`${accountingEntries.entryDate} >= ${earliestAllOriginStart}`,
             sql`${accountingEntries.entryDate} < ${from}`,
           ),
         ),
@@ -527,7 +573,7 @@ export async function computeHistoricalReturnClawbacksTx(
 
     const rawGrossByInv = new Map<number, Decimal>();
     const addRaw = (invId: number, p: string, delta: Decimal) => {
-      if (originPeriodByInvoice.get(invId) !== p) return;
+      if (allOriginPeriodByInvoice.get(invId) !== p) return;
       rawGrossByInv.set(invId, (rawGrossByInv.get(invId) ?? new Decimal(0)).plus(delta));
     };
     for (const r of dirRecs) {
@@ -540,8 +586,8 @@ export async function computeHistoricalReturnClawbacksTx(
     }
     for (const r of remitRecs) {
       if (r.invoiceId == null) continue;
-      const g = money(r.grossApplied);
-      const grossAmt = g.gt(0) ? g : money(r.cashReceived).plus(money(r.feeOffset));
+      // Exclude uncollected courier shortfallAmount (do not use grossApplied raw)
+      const grossAmt = money(r.cashReceived).plus(money(r.feeOffset));
       if (grossAmt.gt(0)) addRaw(Number(r.invoiceId), String(r.period), grossAmt);
     }
     for (const r of depRecs) {
@@ -562,6 +608,53 @@ export async function computeHistoricalReturnClawbacksTx(
         Decimal.max(0, round2(rawAmt.times(ratio))),
       );
     }
+  }
+
+  // تتبّع السقف المحصّل المستهلك لكل (sellerId|invoiceId) عبر الأشهر الوسيطة ثم الشهر الحالي
+  const consumedCollectedCapBySellerInv = new Map<string, Decimal>();
+  const priorPostOriginReturns = new Map<string, Decimal>();
+  const priorPostOriginCollectedReturns = new Map<string, Decimal>();
+  const priorPostOriginProfitReturns = new Map<string, Decimal>();
+  for (const ir of intermediateReturnsRaw) {
+    const sPeriod = intermediateOriginByInv.get(ir.invoiceId);
+    if (!sPeriod || ir.returnPeriod <= sPeriod || ir.returnPeriod >= period) {
+      continue;
+    }
+    const key = `${ir.sellerId}|${sPeriod}`;
+    priorPostOriginReturns.set(
+      key,
+      round2((priorPostOriginReturns.get(key) ?? new Decimal(0)).plus(ir.returnBase)),
+    );
+    if (!ir.isBadDebtWriteOff) {
+      const capKey = `${ir.sellerId}|${ir.invoiceId}`;
+      const invCap = round2(
+        (collectedMerchByInvoiceInOrigin.get(ir.invoiceId) ?? new Decimal(0)).times(
+          ir.shareRatio,
+        ),
+      );
+      const prevConsumed = consumedCollectedCapBySellerInv.get(capKey) ?? new Decimal(0);
+      const remCap = Decimal.max(0, round2(invCap.minus(prevConsumed)));
+      const boundedIrCollected = Decimal.min(ir.returnBase, remCap);
+      consumedCollectedCapBySellerInv.set(
+        capKey,
+        round2(prevConsumed.plus(boundedIrCollected)),
+      );
+      priorPostOriginCollectedReturns.set(
+        key,
+        round2(
+          (priorPostOriginCollectedReturns.get(key) ?? new Decimal(0)).plus(
+            boundedIrCollected,
+          ),
+        ),
+      );
+    }
+    const profitDelta = ir.isBadDebtWriteOff
+      ? ir.returnBase
+      : Decimal.max(0, round2(ir.returnBase.minus(ir.returnCostBase)));
+    priorPostOriginProfitReturns.set(
+      key,
+      round2((priorPostOriginProfitReturns.get(key) ?? new Decimal(0)).plus(profitDelta)),
+    );
   }
 
   // تجميع مرتجعات وشطب ديون الشهر الحالي حسب (sellerUserId, originPeriod)
@@ -600,12 +693,19 @@ export async function computeHistoricalReturnClawbacksTx(
       prev.badDebtBase = round2(prev.badDebtBase.plus(ret.returnBase));
     } else {
       prev.returnBase = round2(prev.returnBase.plus(ret.returnBase));
+      const capKey = `${ret.sellerId}|${ret.invoiceId}`;
       const invCollectedCap = round2(
         (collectedMerchByInvoiceInOrigin.get(ret.invoiceId) ?? new Decimal(0)).times(
           ret.shareRatio,
         ),
       );
-      const boundedCollectedRet = Decimal.min(ret.returnBase, invCollectedCap);
+      const prevConsumed = consumedCollectedCapBySellerInv.get(capKey) ?? new Decimal(0);
+      const remCap = Decimal.max(0, round2(invCollectedCap.minus(prevConsumed)));
+      const boundedCollectedRet = Decimal.min(ret.returnBase, remCap);
+      consumedCollectedCapBySellerInv.set(
+        capKey,
+        round2(prevConsumed.plus(boundedCollectedRet)),
+      );
       prev.collectedReturnBase = round2(
         prev.collectedReturnBase.plus(boundedCollectedRet),
       );
@@ -677,61 +777,6 @@ export async function computeHistoricalReturnClawbacksTx(
     ...(loadedPlans ? Array.from(loadedPlans.entries()) : []),
     ...Array.from(extraPlans.entries()),
   ]);
-
-  // جلب جميع الفواتير المباعة في الأشهر الأصلية لحساب المرتجعات التراكمية الوسيطة (بين M1 و period) بدقة
-  const earliestOriginStart = periodDateRange(originPeriods[0]!).from;
-  const intermediateReturnsRaw = await queryAttributedReturnRows(
-    tx,
-    earliestOriginStart,
-    from,
-  );
-  const intermediateInvoiceIds = Array.from(
-    new Set(intermediateReturnsRaw.map((r) => r.invoiceId)),
-  );
-  const intermediateSaleOrigins =
-    intermediateInvoiceIds.length > 0
-      ? await tx
-          .select({
-            invoiceId: accountingEntries.invoiceId,
-            salePeriod: sql<string>`DATE_FORMAT(MIN(${accountingEntries.entryDate}), '%Y-%m')`,
-          })
-          .from(accountingEntries)
-          .where(
-            and(
-              eq(accountingEntries.entryType, "SALE"),
-              inArray(accountingEntries.invoiceId, intermediateInvoiceIds),
-            ),
-          )
-          .groupBy(accountingEntries.invoiceId)
-      : [];
-  const intermediateOriginByInv = new Map<number, string>();
-  for (const row of intermediateSaleOrigins) {
-    if (row.invoiceId != null && row.salePeriod) {
-      intermediateOriginByInv.set(Number(row.invoiceId), String(row.salePeriod));
-    }
-  }
-
-  // مجموع المرتجعات الوسيطة اللاحقة لشهر البيع الأصلي (salePeriod < returnPeriod < period)
-  const priorPostOriginReturns = new Map<string, Decimal>();
-  const priorPostOriginProfitReturns = new Map<string, Decimal>();
-  for (const ir of intermediateReturnsRaw) {
-    const sPeriod = intermediateOriginByInv.get(ir.invoiceId);
-    if (!sPeriod || ir.returnPeriod <= sPeriod || ir.returnPeriod >= period) {
-      continue;
-    }
-    const key = `${ir.sellerId}|${sPeriod}`;
-    priorPostOriginReturns.set(
-      key,
-      round2((priorPostOriginReturns.get(key) ?? new Decimal(0)).plus(ir.returnBase)),
-    );
-    const profitDelta = ir.isBadDebtWriteOff
-      ? ir.returnBase
-      : Decimal.max(0, round2(ir.returnBase.minus(ir.returnCostBase)));
-    priorPostOriginProfitReturns.set(
-      key,
-      round2((priorPostOriginProfitReturns.get(key) ?? new Decimal(0)).plus(profitDelta)),
-    );
-  }
 
   const clawbackByEmployee = new Map<number, EmployeeHistoricalClawback>();
   const extraEligibleByEmp = new Map<number, EligibleWithClawbackFlag>();
@@ -836,9 +881,11 @@ export async function computeHistoricalReturnClawbacksTx(
     if (!plan) continue;
 
     const priorRet =
-      originBasis === "PROFIT"
-        ? (priorPostOriginProfitReturns.get(key) ?? new Decimal(0))
-        : (priorPostOriginReturns.get(key) ?? new Decimal(0));
+      originBasis === "COLLECTED"
+        ? (priorPostOriginCollectedReturns.get(key) ?? new Decimal(0))
+        : originBasis === "PROFIT"
+          ? (priorPostOriginProfitReturns.get(key) ?? new Decimal(0))
+          : (priorPostOriginReturns.get(key) ?? new Decimal(0));
     const origEffBase = money(origLine.effectiveBase);
     const origTarget =
       origLine.targetAmount != null ? money(origLine.targetAmount) : null;

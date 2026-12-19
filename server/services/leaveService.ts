@@ -50,6 +50,7 @@ import {
   type WorkSchedule,
 } from "./hr/attendancePay";
 import { projectAttendanceWage } from "./attendanceService";
+import { markReopenedDraftNeedsRegenerateTx } from "./payroll/helpers";
 import {
   computeEmployeeLeaveEncashmentRates,
   LEAVE_ENCASHMENT_TYPE,
@@ -606,6 +607,11 @@ export async function decideLeave(
       .update(leaveRequests)
       .set({ status: decision, decidedBy: actor.userId, decidedAt: new Date() })
       .where(eq(leaveRequests.id, id));
+    if (decision === "approved") {
+      for (const m of monthsCoveringRange(String(lv.fromDate), String(lv.toDate))) {
+        await markReopenedDraftNeedsRegenerateTx(tx, m);
+      }
+    }
   }).then(async () => (await listLeavesByIds(id))[0] ?? null); // القراءة بعد الـcommit (listLeavesByIds عبر الاتصال العام).
 }
 
@@ -748,6 +754,9 @@ export async function cancelLeave(
         decidedAt: new Date(),
       })
       .where(eq(leaveRequests.id, id));
+    for (const m of monthsCoveringRange(fromStr, toStr)) {
+      await markReopenedDraftNeedsRegenerateTx(tx, m);
+    }
 
     return {
       employeeId: Number(lv.employeeId),
@@ -1030,6 +1039,9 @@ export async function shortenLeave(
         reason: nextReason,
       })
       .where(eq(leaveRequests.id, input.id));
+    for (const m of monthsCoveringRange(oldFromStr, oldToStr)) {
+      await markReopenedDraftNeedsRegenerateTx(tx, m);
+    }
 
     return {
       leaveId: input.id,

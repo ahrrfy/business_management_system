@@ -135,6 +135,7 @@ export default function Promotions() {
   const [tEvidenceNote, setTEvidenceNote] = useState("");
   const [tZeroAmountsAttested, setTZeroAmountsAttested] = useState(false);
   const [tReason, setTReason] = useState("");
+  const [editingTermId, setEditingTermId] = useState<number | null>(null);
   const selectedTermEmp = useMemo(() => activeEmps.find((e) => String(e.id) === tEmp), [activeEmps, tEmp]);
 
   const subIntentRef = useRef<string | null>(null);
@@ -157,14 +158,14 @@ export default function Promotions() {
   }, [search, employees.isSuccess, activeEmps]);
 
   useEffect(() => {
-    if (termOpen) {
+    if (termOpen && editingTermId == null) {
       setTPaymentRail((prev) =>
         prev.paymentMethod === "CASH" && prev.shiftId == null && prev.cashBucket == null
           ? createInitialEmployeePaymentRailValue(isOwner)
           : prev,
       );
     }
-  }, [termOpen, isOwner]);
+  }, [termOpen, editingTermId, isOwner]);
 
   const tSettlement = terminationSettlementTotal(tBreakdown);
   const tPositiveSettlement = D(tSettlement).gt(0);
@@ -180,7 +181,6 @@ export default function Promotions() {
   const wagePlannedAhead = tLastDay > today();
   const wageEnforced = wageDiverged && !wagePlannedAhead && wageStatement.data?.dueBasis === "attendance";
   const [tWageReason, setTWageReason] = useState("");
-  const [editingTermId, setEditingTermId] = useState<number | null>(null);
   const [reverseTarget, setReverseTarget] = useState<TerminationReverseTarget | null>(null);
   const [retroConflict, setRetroConflict] = useState<{ employeeId: number; lastPeriod: string; message: string } | null>(null);
   const completingTermRef = useRef<{ employeeId: number; lastPeriod: string } | null>(null);
@@ -520,6 +520,44 @@ export default function Promotions() {
                       eosBenefit: String(t.eosBenefit ?? "0"),
                       otherSettlement: String(t.otherSettlement ?? "0"),
                       otherSettlementLabel: t.otherSettlementLabel ?? "",
+                    });
+                    const savedMethod = (
+                      t.settlementPaymentMethod === "CARD" ||
+                      t.settlementPaymentMethod === "TRANSFER" ||
+                      t.settlementPaymentMethod === "WALLET"
+                        ? t.settlementPaymentMethod
+                        : "CASH"
+                    ) as EmployeePaymentRailValue["paymentMethod"];
+                    const rawSavedRef = String(t.settlementPaymentReference ?? "").trim();
+                    let savedRef = "";
+                    let savedLast4 = "";
+                    if (savedMethod === "CARD" && rawSavedRef) {
+                      const combo = rawSavedRef.match(/^(.*)\|CARD4:(\d{4})$/);
+                      if (combo) {
+                        savedRef = combo[1]?.trim() ?? "";
+                        savedLast4 = combo[2] ?? "";
+                      } else if (/^\d{4}$/.test(rawSavedRef)) {
+                        savedLast4 = rawSavedRef;
+                      } else {
+                        savedRef = rawSavedRef;
+                      }
+                    } else if (savedMethod !== "CASH") {
+                      savedRef = rawSavedRef;
+                    }
+                    setTPaymentRail({
+                      paymentMethod: savedMethod,
+                      cashBucket:
+                        savedMethod === "CASH"
+                          ? (t.settlementCashBucket === "DRAWER" ? "DRAWER" : "TREASURY")
+                          : null,
+                      shiftId:
+                        savedMethod === "CASH" &&
+                        t.settlementCashBucket === "DRAWER" &&
+                        t.settlementShiftId != null
+                          ? Number(t.settlementShiftId)
+                          : null,
+                      referenceNumber: savedRef,
+                      cardLastFour: savedLast4,
                     });
                     setTExcessDebtHandling((t.excessDebtHandling as typeof tExcessDebtHandling) ?? "");
                     setTEvidenceNote(t.settlementEvidenceNote ?? "");
