@@ -4,6 +4,7 @@ import Decimal from "decimal.js";
 import { describe, expect, it } from "vitest";
 import { getOperationPermission } from "@shared/operationPermissions";
 import {
+  effectiveSubstitutedLineQty,
   resolveRecipeSubstitutions,
   upsertBundleMaterialSubstitution,
 } from "@shared/recipeSubstitutionTypes";
@@ -175,97 +176,98 @@ describe("PR #6 — Delivery, Settlement, Consignment & Production Remediation",
     expect(collectMutSrc).toContain("لم يدخل الدرج نقد الآن");
   });
 
-  it("applies bundle-wide material substitution qtyPerOutputBase and unit-factor conversion math", () => {
+  it("applies bundle-wide material substitution qtyPerOutputBase and unit-factor conversion math without clobbering multi-recipe base rates", () => {
     const bundleSrc = readRepoFile("server/services/production/bundleProduction.ts");
-    expect(bundleSrc).not.toMatch(/sub\.recipeId\s*!=\s*null\s*&&\s*sub\.qtyPerOutputBase/);
-    expect(bundleSrc).toContain('sub.qtyPerOutputBase != null && String(sub.qtyPerOutputBase).trim() !== ""');
+    expect(bundleSrc).toContain("effectiveSubstitutedLineQty");
 
     const subDlgSrc = readRepoFile("client/src/components/production/MaterialSubstitutionDialog.tsx");
     expect(subDlgSrc).toContain("allowBundleWide");
     expect(subDlgSrc).toContain("const handleUnitChange =");
+    expect(subDlgSrc).toContain("substitutionRatio");
 
-    const scopedFirst = upsertBundleMaterialSubstitution(
-      [],
+    // Exact reproduction of bundleProduction.test.ts two-recipe shared-material math:
+    // Recipe 1 (batch 4, line 2.5000) + Recipe 2 (batch 2, line 1.0000) with bundle-wide sub { qtyPerOutputBase: "2.5000" }
+    const sharedBundleSub = [
       {
-        recipeId: 10,
-        originalVariantId: 5,
-        substituteVariantId: 50,
-        substituteProductUnitId: null,
-        qtyPerOutputBase: "2",
+        originalVariantId: 1,
+        substituteVariantId: 7,
+        qtyPerOutputBase: "2.5000",
       },
-      [10, 20],
-    );
-    const promotedBundleWide = upsertBundleMaterialSubstitution(
-      scopedFirst,
+    ];
+    const r1Winner = resolveRecipeSubstitutions(sharedBundleSub, 1, new Set([1]))[0]!;
+    const r2Winner = resolveRecipeSubstitutions(sharedBundleSub, 2, new Set([1]))[0]!;
+    expect(r1Winner.recipeId).toBeUndefined();
+    expect(r2Winner.recipeId).toBeUndefined();
+    const r1EffectiveQty = effectiveSubstitutedLineQty("2.5000", r1Winner);
+    const r2EffectiveQty = effectiveSubstitutedLineQty("1.0000", r2Winner);
+    expect(r1EffectiveQty).toBe("2.5000");
+    expect(r2EffectiveQty).toBe("1.0000");
+    const totalConsumed = new Decimal(r1EffectiveQty)
+      .times(4)
+      .plus(new Decimal(r2EffectiveQty).times(2));
+    expect(totalConsumed.toNumber()).toBe(12);
+    expect(new Decimal(50).minus(totalConsumed).toNumber()).toBe(38);
+
+    // When unit conversion / substitutionRatio (e.g. 2x) IS explicitly set on a bundle-wide sub, each recipe scales proportionally
+    const scaledBundleSub = [
       {
-        recipeId: undefined,
-        originalVariantId: 5,
-        substituteVariantId: 55,
-        substituteProductUnitId: null,
-        qtyPerOutputBase: "3",
+        originalVariantId: 1,
+        substituteVariantId: 7,
+        qtyPerOutputBase: "5.0000",
+        substitutionRatio: "2",
       },
-      [10, 20],
+    ];
+    const r1Scaled = effectiveSubstitutedLineQty(
+      "2.5000",
+      resolveRecipeSubstitutions(scaledBundleSub, 1, new Set([1]))[0]!,
     );
+    const r2Scaled = effectiveSubstitutedLineQty(
+      "1.0000",
+      resolveRecipeSubstitutions(scaledBundleSub, 2, new Set([1]))[0]!,
+    );
+    expect(r1Scaled).toBe("5.0000");
+    expect(r2Scaled).toBe("2.0000");
+
+    // Scope switching & recipe override precedence without duplicate forwarding
+    const scopedFirst = upsertBundleMaterialSubstitution([], {
+      recipeId: 10,
+      originalVariantId: 5,
+      substituteVariantId: 50,
+      substituteProductUnitId: null,
+      qtyPerOutputBase: "2",
+    });
+    const promotedBundleWide = upsertBundleMaterialSubstitution(scopedFirst, {
+      recipeId: undefined,
+      originalVariantId: 5,
+      substituteVariantId: 55,
+      substituteProductUnitId: null,
+      qtyPerOutputBase: "2.5",
+    });
     expect(promotedBundleWide).toEqual([
       {
         recipeId: undefined,
         originalVariantId: 5,
         substituteVariantId: 55,
         substituteProductUnitId: null,
-        qtyPerOutputBase: "3",
+        qtyPerOutputBase: "2.5",
       },
     ]);
 
-    const overriddenForRecipe10 = upsertBundleMaterialSubstitution(
-      promotedBundleWide,
-      {
-        recipeId: 10,
-        originalVariantId: 5,
-        substituteVariantId: 60,
-        substituteProductUnitId: null,
-        qtyPerOutputBase: "1.5",
-      },
-      [10, 20],
-    );
-    expect(overriddenForRecipe10).toEqual([
-      {
-        recipeId: 20,
-        originalVariantId: 5,
-        substituteVariantId: 55,
-        substituteProductUnitId: null,
-        qtyPerOutputBase: "3",
-      },
-      {
-        recipeId: 10,
-        originalVariantId: 5,
-        substituteVariantId: 60,
-        substituteProductUnitId: null,
-        qtyPerOutputBase: "1.5",
-      },
-    ]);
-
-    const resolvedMixed = resolveRecipeSubstitutions(
-      [
-        {
-          recipeId: undefined,
-          originalVariantId: 5,
-          substituteVariantId: 55,
-          substituteProductUnitId: null,
-          qtyPerOutputBase: "3",
-        },
-        {
-          recipeId: 10,
-          originalVariantId: 5,
-          substituteVariantId: 60,
-          substituteProductUnitId: null,
-          qtyPerOutputBase: "1.5",
-        },
-      ],
-      10,
-      new Set([5]),
-    );
-    expect(resolvedMixed).toHaveLength(1);
-    expect(resolvedMixed[0]?.substituteVariantId).toBe(60);
-    expect(resolvedMixed[0]?.recipeId).toBe(10);
+    const overriddenForRecipe10 = upsertBundleMaterialSubstitution(promotedBundleWide, {
+      recipeId: 10,
+      originalVariantId: 5,
+      substituteVariantId: 60,
+      substituteProductUnitId: null,
+      qtyPerOutputBase: "1.5",
+    });
+    const resolvedFor10 = resolveRecipeSubstitutions(overriddenForRecipe10, 10, new Set([5]));
+    const resolvedFor20 = resolveRecipeSubstitutions(overriddenForRecipe10, 20, new Set([5]));
+    expect(resolvedFor10).toHaveLength(1);
+    expect(resolvedFor10[0]?.substituteVariantId).toBe(60);
+    expect(effectiveSubstitutedLineQty("2.5000", resolvedFor10[0]!)).toBe("1.5");
+    expect(resolvedFor20).toHaveLength(1);
+    expect(resolvedFor20[0]?.substituteVariantId).toBe(55);
+    expect(resolvedFor20[0]?.recipeId).toBeUndefined();
+    expect(effectiveSubstitutedLineQty("1.0000", resolvedFor20[0]!)).toBe("1.0000");
   });
 });

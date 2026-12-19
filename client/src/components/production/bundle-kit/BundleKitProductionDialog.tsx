@@ -25,7 +25,6 @@ import type {
   ProduceBundleComponentsResult,
 } from "@shared/bundleProductionTypes";
 import {
-  resolveRecipeSubstitutions,
   upsertBundleMaterialSubstitution,
   type MaterialSubstitutionItem,
   type SubstituteRecipeMaterialResult,
@@ -332,18 +331,6 @@ export function BundleKitProductionDialog({
     }
     if (produceMut.isPending || !selectedBundleId || !validateActiveBatches()) return;
     const activeBatches = batches.filter((b) => b.selected && b.batchQty > 0);
-    const deduplicatedSubstitutions =
-      materialSubstitutions.length > 0
-        ? Array.from(
-            new Set(
-              activeBatches
-                .map((b) => b.recipeId)
-                .filter((id): id is number => id != null && id > 0),
-            ),
-          ).flatMap((recipeId) =>
-            resolveRecipeSubstitutions(materialSubstitutions, recipeId),
-          )
-        : [];
     produceMut.mutate({
       bundleVariantId: selectedBundleId,
       bundleQuantity,
@@ -352,7 +339,7 @@ export function BundleKitProductionDialog({
       notes: notes.trim() || null,
       linkedWorkOrderId,
       materialSubstitutions:
-        deduplicatedSubstitutions.length > 0 ? deduplicatedSubstitutions : undefined,
+        materialSubstitutions.length > 0 ? materialSubstitutions : undefined,
       batches: activeBatches.map((b) => ({
         recipeId: b.recipeId!,
         variantId: b.variantId,
@@ -375,12 +362,7 @@ export function BundleKitProductionDialog({
   }
 
   const handleApplySubstitution = (sub: MaterialSubstitutionItem) => {
-    const bundleRecipeIds = (analysisQ.data?.components ?? [])
-      .map((c) => c.recipeId)
-      .filter((id): id is number => id != null && id > 0);
-    setMaterialSubstitutions((p) =>
-      upsertBundleMaterialSubstitution(p, sub, bundleRecipeIds),
-    );
+    setMaterialSubstitutions((p) => upsertBundleMaterialSubstitution(p, sub));
   };
   const handleRemoveSubstitution = (mat: AggregatedMaterialDto) => {
     const oId = mat.isSubstituted ? (mat.originalVariantId ?? mat.materialVariantId) : mat.materialVariantId;

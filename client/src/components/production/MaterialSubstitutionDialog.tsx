@@ -183,12 +183,24 @@ export function MaterialSubstitutionDialog({
       });
       return;
     }
+    const isBundleWide = allowBundleWide && bundleWide;
+    const origBaseD =
+      originalQtyPerOutputBase && /^\d+(\.\d+)?$/.test(originalQtyPerOutputBase.trim())
+        ? new Decimal(originalQtyPerOutputBase.trim())
+        : new Decimal(0);
+    const computedRatio =
+      isBundleWide && origBaseD.gt(0)
+        ? new Decimal(baseQty).div(origBaseD).toDecimalPlaces(6)
+        : null;
     onApplyAdHoc?.({
-      recipeId: allowBundleWide && bundleWide ? undefined : (recipeId ?? undefined),
+      recipeId: isBundleWide ? undefined : (recipeId ?? undefined),
       originalVariantId,
       substituteVariantId: activeSubVariantId,
       substituteProductUnitId: selectedUnitId ? Number(selectedUnitId) : null,
       qtyPerOutputBase: baseQty,
+      ...(computedRatio && !computedRatio.eq(1)
+        ? { substitutionRatio: computedRatio.toString() }
+        : {}),
     });
     notify.ok(
       "تم تطبيق الاستبدال المؤقت",

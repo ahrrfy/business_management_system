@@ -28,6 +28,7 @@ import {
   type ProduceBundleComponentsResult,
 } from "../../../shared/bundleProductionTypes";
 import {
+  effectiveSubstitutedLineQty,
   resolveRecipeSubstitutions,
   type MaterialSubstitutionItem,
 } from "../../../shared/recipeSubstitutionTypes";
@@ -319,10 +320,7 @@ export async function analyzeBundleRequirements(
       return {
         recipeId: l.recipeId,
         inputVariantId: Number(sub.substituteVariantId),
-        qtyPerOutputBase:
-          sub.qtyPerOutputBase != null && String(sub.qtyPerOutputBase).trim() !== ""
-            ? String(sub.qtyPerOutputBase)
-            : String(l.qtyPerOutputBase),
+        qtyPerOutputBase: effectiveSubstitutedLineQty(String(l.qtyPerOutputBase), sub),
         materialName: subDetails?.name ?? `بديل #${sub.substituteVariantId}`,
         sku: subDetails?.sku ?? "",
         unitName: effectiveUnitName,
@@ -808,8 +806,8 @@ export async function produceBundleComponents(
       const subMap = new Map(relevantSubs.map((s) => [Number(s.originalVariantId), s]));
       const compCoeffs = lines.map((l) => {
         const sub = subMap.get(Number(l.inputVariantId));
-        return sub && sub.qtyPerOutputBase != null && String(sub.qtyPerOutputBase).trim() !== ""
-          ? String(sub.qtyPerOutputBase)
+        return sub
+          ? effectiveSubstitutedLineQty(String(l.qtyPerOutputBase), sub)
           : String(l.qtyPerOutputBase);
       });
       const reqMultiple = requiredBatchMultiple(compCoeffs);
@@ -917,12 +915,9 @@ export async function produceBundleComponents(
           originalVariantId: Number(s.originalVariantId),
           substituteVariantId: Number(s.substituteVariantId),
           substituteProductUnitId: s.substituteProductUnitId ?? null,
-          qtyPerOutputBase:
-            s.qtyPerOutputBase != null && String(s.qtyPerOutputBase).trim() !== ""
-              ? String(s.qtyPerOutputBase)
-              : line
-              ? String(line.qtyPerOutputBase)
-              : String(s.qtyPerOutputBase),
+          qtyPerOutputBase: line
+            ? effectiveSubstitutedLineQty(String(line.qtyPerOutputBase), s)
+            : String(s.qtyPerOutputBase),
         };
       });
 

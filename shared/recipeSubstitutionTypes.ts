@@ -1,3 +1,4 @@
+import Decimal from "decimal.js";
 import { z } from "zod";
 
 /**
@@ -14,6 +15,12 @@ export const materialSubstitutionItemSchema = z
       .trim()
       .regex(/^\d+(\.\d{1,4})?$/, "الكمية يجب أن تكون رقماً موجباً بأربع منازل عشرية كحد أقصى")
       .refine((v) => Number(v) > 0, "الكمية يجب أن تكون أكبر من صفر"),
+    substitutionRatio: z
+      .string()
+      .trim()
+      .regex(/^\d+(\.\d{1,6})?$/, "معامل الاستبدال غير صالح")
+      .refine((v) => Number(v) > 0, "معامل الاستبدال يجب أن يكون أكبر من صفر")
+      .nullish(),
   })
   .refine((data) => data.originalVariantId !== data.substituteVariantId, {
     message: "المادة البديلة لا يمكن أن تكون نفس المادة الأصلية",
@@ -65,15 +72,41 @@ export interface SubstituteRecipeMaterialResult {
 }
 
 /**
+ * يحسب الكمية الفعّالة بالوحدة الأساس لسطر وصفة مستبدَل:
+ * - إذا كان الاستبدال مقيداً بوصفة (sub.recipeId != null): يستخدم sub.qtyPerOutputBase الصريح لتلك الوصفة.
+ * - إذا كان الاستبدال شاملاً للطقم (sub.recipeId == null): يحافظ على كمية كل وصفة على حدة (lineQtyPerOutputBase)،
+ *   ويضربها في sub.substitutionRatio فقط عند تغيير معامل الوحدة/النسبة في حوار الاستبدال الشامل.
+ */
+export function effectiveSubstitutedLineQty(
+  lineQtyPerOutputBase: string,
+  sub: Pick<MaterialSubstitutionItem, "recipeId" | "qtyPerOutputBase" | "substitutionRatio">,
+): string {
+  if (sub.recipeId != null) {
+    return sub.qtyPerOutputBase != null && String(sub.qtyPerOutputBase).trim() !== ""
+      ? String(sub.qtyPerOutputBase)
+      : String(lineQtyPerOutputBase);
+  }
+  if (sub.substitutionRatio != null && String(sub.substitutionRatio).trim() !== "") {
+    const ratio = new Decimal(String(sub.substitutionRatio).trim());
+    if (ratio.gt(0) && !ratio.eq(1)) {
+      return new Decimal(String(lineQtyPerOutputBase))
+        .times(ratio)
+        .toDecimalPlaces(4)
+        .toFixed(4);
+    }
+  }
+  return String(lineQtyPerOutputBase);
+}
+
+/**
  * يدمج استبدال مادة خام جديداً في قائمة استبدالات الطقم دون إبقاء إدخالات متداخلة:
  * - الاستبدال الشامل للطقم (recipeId == null) يحلّ محلّ كل الاستبدالات السابقة لنفس المادة الأصلية (شاملةً أو مقيدةً بوصفة).
- * - الاستبدال المقيد بوصفة (recipeId != null) يحلّ محلّ استبدال نفس الوصفة، وإذا وُجد استبدال شامل سابق لنفس المادة
- *   مع تمرير وصفات الطقم الفعّالة يُفكّك الشامل إلى باقي الوصفات كي لا تتداخل نطاقات نفس المادة.
+ * - الاستبدال المقيد بوصفة (recipeId != null) يحلّ محلّ استبدال نفس الوصفة فقط، مع إبقاء أي استبدال شامل لباقي الوصفات
+ *   بحيث يحافظ على recipeId == null (فلا تُنسخ كمية وصفة واحدة إلى وصفة أخرى).
  */
 export function upsertBundleMaterialSubstitution(
   existing: readonly MaterialSubstitutionItem[],
   next: MaterialSubstitutionItem,
-  allBundleRecipeIds?: readonly number[],
 ): MaterialSubstitutionItem[] {
   const origId = Number(next.originalVariantId);
   if (next.recipeId == null) {
@@ -83,39 +116,6 @@ export function upsertBundleMaterialSubstitution(
     ];
   }
   const targetRecipeId = Number(next.recipeId);
-  const priorBundleWide = existing.find(
-    (s) => Number(s.originalVariantId) === origId && s.recipeId == null,
-  );
-  if (priorBundleWide && allBundleRecipeIds && allBundleRecipeIds.length > 0) {
-    const distinctOtherRecipes = Array.from(
-      new Set(
-        allBundleRecipeIds
-          .map((id) => Number(id))
-          .filter((id) => Number.isFinite(id) && id > 0 && id !== targetRecipeId),
-      ),
-    );
-    const existingScopedRecipes = new Set(
-      existing
-        .filter(
-          (s) =>
-            Number(s.originalVariantId) === origId &&
-            s.recipeId != null &&
-            Number(s.recipeId) !== targetRecipeId,
-        )
-        .map((s) => Number(s.recipeId)),
-    );
-    const withoutTargetOrBundleWide = existing.filter(
-      (s) =>
-        !(
-          Number(s.originalVariantId) === origId &&
-          (s.recipeId == null || Number(s.recipeId) === targetRecipeId)
-        ),
-    );
-    const expandedFromBundleWide = distinctOtherRecipes
-      .filter((id) => !existingScopedRecipes.has(id))
-      .map((recipeId) => ({ ...priorBundleWide, recipeId }));
-    return [...withoutTargetOrBundleWide, ...expandedFromBundleWide, next];
-  }
   return [
     ...existing.filter(
       (s) =>
@@ -131,7 +131,8 @@ export function upsertBundleMaterialSubstitution(
 
 /**
  * يحلّ الاستبدالات الفعّالة لوصفة محددة بحيث يخرج عنصر واحد على الأكثر لكل originalVariantId،
- * مع إعطاء الأولوية للاستبدال المقيد بالوصفة على الاستبدال الشامل للطقم.
+ * مع إعطاء الأولوية للاستبدال المقيد بالوصفة على الاستبدال الشامل للطقم،
+ * والحفاظ على recipeId الأصلي للعنصر الفائز حتى تميّز طبقات الاحتساب بين الشامل والمقيد.
  */
 export function resolveRecipeSubstitutions(
   substitutions: readonly MaterialSubstitutionItem[],
@@ -160,6 +161,6 @@ export function resolveRecipeSubstitutions(
   );
   return orderedOrigIds.map((origId) => {
     const chosen = scopedByOrig.get(origId) ?? bundleWideByOrig.get(origId)!;
-    return { ...chosen, recipeId: targetRecipeId };
+    return { ...chosen };
   });
 }
