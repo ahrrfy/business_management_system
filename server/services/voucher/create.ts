@@ -1323,6 +1323,16 @@ export async function createVoucherTx(
 
   // الأثر المالي يُطبَّق فقط عند الاعتماد (PENDING_APPROVAL ⇒ صفّ معلَّق بلا أثَر).
   if (!needsApproval) {
+    const supplierKindForPosting =
+      input.partyType === "SUPPLIER" && input.partyId
+        ? ((
+            await tx
+              .select({ kind: suppliers.supplierKind })
+              .from(suppliers)
+              .where(eq(suppliers.id, input.partyId))
+              .limit(1)
+          )[0]?.kind ?? null)
+        : null;
     const posting = voucherPostingPlan({
       entryType: direction === "IN" ? "PAYMENT_IN" : "PAYMENT_OUT",
       partyType: input.partyType,
@@ -1331,6 +1341,7 @@ export async function createVoucherTx(
       amount,
       referenceNumber: input.referenceNumber,
       categoryPostingRole,
+      supplierKind: supplierKindForPosting,
     });
     if (!posting) {
       throw new TRPCError({

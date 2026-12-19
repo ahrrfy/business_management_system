@@ -285,6 +285,8 @@ export async function listConsignmentNotes(input: {
       id: consignmentNotes.id, noteNumber: consignmentNotes.noteNumber, noteType: consignmentNotes.noteType,
       consignorId: consignmentNotes.consignorId, consignorName: suppliers.name, branchId: consignmentNotes.branchId,
       hasAttachment: sql<number>`CASE WHEN ${consignmentNotes.attachmentUrl} IS NULL THEN 0 ELSE 1 END`,
+      isVoided: sql<boolean>`COALESCE(${consignmentNotes.notes} LIKE '[ملغى:%', FALSE)`,
+      notes: consignmentNotes.notes,
       createdAt: consignmentNotes.createdAt,
     })
     .from(consignmentNotes).innerJoin(suppliers, eq(suppliers.id, consignmentNotes.consignorId))
@@ -345,7 +347,7 @@ export async function consignmentBalancesReport(branchId?: number) {
             JOIN journalEntries je ON je.id = jl.journalId
             WHERE jl.supplierId = s.id
               AND jl.branchId = ${branchId}
-              AND jl.role IN ('AP', 'ACCOUNTS_PAYABLE')
+              AND jl.role IN ('AP', 'ACCOUNTS_PAYABLE', 'CONSIGNMENT_PAYABLE')
               AND je.status = 'POSTED'
               AND je.postingProfile = 'MANUAL_JOURNAL'
           ), 0),
@@ -649,7 +651,7 @@ export async function consignmentSettlementStatement(input: {
             JOIN journalEntries je ON je.id = jl.journalId
             WHERE jl.supplierId = ${input.consignorId}
               AND jl.branchId = ${input.branchId}
-              AND jl.role IN ('AP', 'ACCOUNTS_PAYABLE')
+              AND jl.role IN ('AP', 'ACCOUNTS_PAYABLE', 'CONSIGNMENT_PAYABLE')
               AND je.status = 'POSTED'
               AND je.postingProfile = 'MANUAL_JOURNAL'
           )
@@ -673,7 +675,7 @@ export async function consignmentSettlementStatement(input: {
               JOIN journalEntries je ON je.id = jl.journalId
               WHERE jl.supplierId = ${input.consignorId}
                 AND jl.branchId = ${input.branchId}
-                AND jl.role IN ('AP', 'ACCOUNTS_PAYABLE')
+                AND jl.role IN ('AP', 'ACCOUNTS_PAYABLE', 'CONSIGNMENT_PAYABLE')
                 AND je.status = 'POSTED'
                 AND je.postingProfile = 'MANUAL_JOURNAL'
             ), 0),
@@ -721,4 +723,105 @@ export async function listConsignorProducts(consignorId: number, _branchId: numb
     .where(and(eq(products.consignorId, consignorId), eq(products.isConsignment, true), eq(productVariants.isActive, true)))
     .orderBy(asc(products.name)).limit(500);
   return rows.map((r) => ({ ...r, variantId: Number(r.variantId), productUnitId: Number(r.productUnitId) }));
+}
+
+/**
+ * إلغاء وعكس سند أمانة أُدخل بالخطأ قبل بيع بضاعته:
+ * يعكس حركات المخزون ذرياً تحت القفل (فإذا بِيع جزءٌ من بضاعة الإيداع يمنع applyMovement الرصيد السالب تلقائياً)
+ * ويختم السند بوسم [ملغى: السبب] لمنع الإلغاء المزدوج وحفظ أثر التدقيق.
+ */
+export async function voidConsignmentNote(
+  input: { noteId: number; reason: string; branchId?: number | null },
+  actor: Actor,
+) {
+  const cleanReason = input.reason.trim();
+  if (cleanReason.length < 3) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تعذّر إلغاء سند الأمانة بلا سبب واضح",
+        why: "سبب الإلغاء أقصر من ٣ أحرف، ويشترط توثيق سبب العكس في سجل التدقيق",
+        doThis: "اكتب سبب إلغاء السند بوضوح (مثل: خطأ في الكمية أو الصنف) ثم أعد التأكيد",
+      }),
+    });
+  }
+  return withTx(async (tx) => {
+    const [note] = await tx
+      .select()
+      .from(consignmentNotes)
+      .where(eq(consignmentNotes.id, input.noteId))
+      .for("update")
+      .limit(1);
+    if (!note) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "سند الأمانة المطلوب غير موجود",
+          why: `لم يُعثر على سند أمانة بالمعرّف #${input.noteId}`,
+          doThis: "حدّث قائمة سندات الأمانة وتحقق من رقم السند الصحيح قبل المحاولة",
+        }),
+      });
+    }
+    if (input.branchId != null && Number(note.branchId) !== Number(input.branchId)) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "لا تملك صلاحية إلغاء سند أمانة يخص فرعاً آخر",
+          why: `السند ${note.noteNumber} مسجّل على فرع مختلف عن فرعك الحالي`,
+          doThis: "انتقل إلى الفرع المختص أو اطلب من مدير الفرع تنفيذ إلغاء السند",
+        }),
+      });
+    }
+    const existingNotes = (note.notes ?? "").trim();
+    if (existingNotes.startsWith("[ملغى:")) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "سند الأمانة ملغى مسبقاً",
+          why: `السند ${note.noteNumber} عُكست حركات مخزونه وخُتم بالإلغاء من قبل`,
+          doThis: "حدّث الصفحة لمراجعة حالة السند؛ لا يلزم تكرار الإلغاء",
+        }),
+      });
+    }
+    const lines = await tx
+      .select()
+      .from(consignmentNoteLines)
+      .where(eq(consignmentNoteLines.noteId, note.id))
+      .orderBy(asc(consignmentNoteLines.variantId), asc(consignmentNoteLines.id));
+    if (!lines.length) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "لا توجد أسطر مخزنية في سند الأمانة لعكسها",
+          why: `السند ${note.noteNumber} لا يحتوي على أي بنود مسجّلة`,
+          doThis: "تحقق من تفاصيل السند في سجل الأمانة أو أنشئ سند تسوية جديداً عند الحاجة",
+        }),
+      });
+    }
+    for (const l of lines) {
+      const reverseType = l.lineDirection === "IN" ? "OUT" : "IN";
+      await applyMovement(tx, {
+        variantId: Number(l.variantId),
+        branchId: Number(note.branchId),
+        baseQuantity: Number(l.baseQuantity),
+        movementType: reverseType,
+        referenceType: reverseType === "OUT" ? "CONSIGN_OUT" : "CONSIGN_IN",
+        referenceId: Number(note.id),
+        documentNumber: note.noteNumber,
+        notes: `عكس وإلغاء سند أمانة ${note.noteNumber}: ${cleanReason}`,
+        createdBy: actor.userId,
+      });
+    }
+    const stampedNotes = `[ملغى: ${cleanReason}]${existingNotes ? ` — ${existingNotes}` : ""}`;
+    await tx
+      .update(consignmentNotes)
+      .set({ notes: stampedNotes })
+      .where(eq(consignmentNotes.id, note.id));
+    return {
+      noteId: Number(note.id),
+      noteNumber: note.noteNumber,
+      voided: true as const,
+      reversedLines: lines.length,
+    };
+  });
 }

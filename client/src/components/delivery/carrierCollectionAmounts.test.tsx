@@ -60,7 +60,7 @@ describe("carrier collection amounts", () => {
     await act(async () => root.render(<DeliveryConsignmentsTable list={[row]} rows={{ 1: { outcome: "COLLECTED", collected: "1" } }} statementMode={false} canReturn={false} onOutcomeToggle={onOutcomeToggle} onCollectedChange={vi.fn()} onReturn={vi.fn()} onOpenTimeline={vi.fn()} />));
     expect(host.querySelector("output")?.textContent?.replace(/,/g, "")).toBe(String(expected));
     expect(host.querySelector("input")).toBeNull();
-    await act(async () => button("حصل").click());
+    await act(async () => button("مقبوض بالكامل").click());
     expect(onOutcomeToggle).toHaveBeenCalledWith(1, "COLLECTED", expected);
   });
 

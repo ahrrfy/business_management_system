@@ -344,6 +344,7 @@ export async function recordReturnTripPhysicalReceiptIfNeededTx(
       dispatchedAt: cn.dispatchedAt.toISOString(),
       ownerCustomerId: cn.endCustomerId ?? null,
       evidence: receiptEvidence,
+      ...(rawReason ? { returnReason: rawReason } : {}),
       commercialActionPending: false,
     },
   });
@@ -721,7 +722,7 @@ export async function returnConsignment(
         fromParcelStatus,
         toParcelStatus: "FAILED",
         actorUserId: actor.userId,
-        payload: { reason, source: "STAFF_RETURN" },
+        payload: { reason, returnReason: reason, source: "STAFF_RETURN" },
       });
       cn.parcelStatus = "FAILED";
     } else if (cn.parcelStatus !== "ASSIGNED" && cn.parcelStatus !== "FAILED" && !physicalReceipt) {
@@ -729,6 +730,16 @@ export async function returnConsignment(
     }
     const inv = (await tx.select().from(invoices).where(eq(invoices.id, Number(cn.invoiceId))).for("update").limit(1))[0];
     if (!inv) throw new TRPCError({ code: "NOT_FOUND", message: "فاتورة الإرسالية غير موجودة" });
+
+    const receiptEvidenceReason =
+      typeof (physicalReceipt?.payload as { evidence?: unknown } | null)?.evidence === "string"
+        ? ((physicalReceipt?.payload as { evidence: string }).evidence).trim()
+        : "";
+    const resolvedReturnReason =
+      (actor.returnReason ?? "").trim() ||
+      receiptEvidenceReason ||
+      (cn.failureReason ?? "").trim() ||
+      null;
 
     const isOnlineReturnToProcessing =
       onlineOrderDisposition === "RETURN_TO_PROCESSING" &&
@@ -831,15 +842,20 @@ export async function returnConsignment(
           })
           .where(eq(workOrders.id, Number(cn.workOrderId)));
       } else if (isOnlineReturnToProcessing) {
+        const processingReset = {
+          status: "PROCESSING" as const,
+          deliveryPartyId: null,
+          reservationExpiresAt: sql`DATE_ADD(CURRENT_TIMESTAMP(3), INTERVAL 24 HOUR)`,
+        };
         if (cn.sourceType === "ONLINE_ORDER") {
           await tx
             .update(onlineOrders)
-            .set({ status: "PROCESSING" })
+            .set(processingReset)
             .where(eq(onlineOrders.id, Number(cn.sourceId)));
         } else {
           await tx
             .update(onlineOrders)
-            .set({ status: "PROCESSING" })
+            .set(processingReset)
             .where(eq(onlineOrders.invoiceId, Number(cn.invoiceId)));
         }
       }
@@ -855,6 +871,9 @@ export async function returnConsignment(
         actorUserId: actor.userId,
         payload: {
           invoiceId: Number(cn.invoiceId),
+          ...(resolvedReturnReason
+            ? { returnReason: resolvedReturnReason, reason: resolvedReturnReason }
+            : {}),
           ...(isReturnToReady ? { workOrderDisposition: "RETURN_TO_READY" } : {}),
           ...(isOnlineReturnToProcessing
             ? { onlineOrderDisposition: "RETURN_TO_PROCESSING" }
@@ -1531,7 +1550,12 @@ export async function returnConsignment(
       fromMoneyStatus: cn.moneyStatus,
       toMoneyStatus: "CANCELLED",
       actorUserId: actor.userId,
-      payload: { invoiceId: Number(cn.invoiceId) },
+      payload: {
+        invoiceId: Number(cn.invoiceId),
+        ...(resolvedReturnReason
+          ? { returnReason: resolvedReturnReason, reason: resolvedReturnReason }
+          : {}),
+      },
     });
     if (cn.invoiceId != null) {
       await syncInvoiceSadaqahInTx(tx, Number(cn.invoiceId), actor.userId);

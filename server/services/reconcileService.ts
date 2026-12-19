@@ -788,7 +788,7 @@ export async function reconcileSupplierBalances(): Promise<ReconcileResult[]> {
     .where(
       and(
         sql`${journalLines.supplierId} IS NOT NULL`,
-        inArray(journalLines.role, ["AP", "ACCOUNTS_PAYABLE"]),
+        inArray(journalLines.role, ["AP", "ACCOUNTS_PAYABLE", "CONSIGNMENT_PAYABLE"]),
         eq(journalEntries.status, "POSTED"),
         eq(journalEntries.postingProfile, "MANUAL_JOURNAL"),
       ),

@@ -35,6 +35,7 @@ export interface MaterialSubstitutionDialogProps {
   consumedQty?: number | null;
   branchId: number | null;
   defaultScope?: "adhoc" | "permanent";
+  allowBundleWide?: boolean;
   onApplyAdHoc?: (substitution: MaterialSubstitutionItem) => void;
   onPermanentSuccess?: (result: SubstituteRecipeMaterialResult) => void;
   currentSubstitution?: MaterialSubstitutionItem | null;
@@ -56,6 +57,7 @@ export function MaterialSubstitutionDialog({
   consumedQty,
   branchId,
   defaultScope,
+  allowBundleWide = false,
   onApplyAdHoc,
   onPermanentSuccess,
   currentSubstitution,
@@ -73,6 +75,7 @@ export function MaterialSubstitutionDialog({
   const [substituteUnits, setSubstituteUnits] = useState<PurchaseRow[]>([]);
   const [selectedUnitId, setSelectedUnitId] = useState<string>("");
   const [qty, setQty] = useState<string>(originalQtyPerOutputBase || "1");
+  const [bundleWide, setBundleWide] = useState<boolean>(allowBundleWide);
   const [reason, setReason] = useState<string>("نفاد المادة الأصلية من المخزون");
   const [notes, setNotes] = useState<string>("");
   const [error, setError] = useState<string>("");
@@ -84,11 +87,12 @@ export function MaterialSubstitutionDialog({
     }
     const initialScope = defaultScope ?? (!canAdHoc && recipeId ? "permanent" : "adhoc");
     setScope(initialScope);
+    setBundleWide(allowBundleWide && (currentSubstitution ? currentSubstitution.recipeId == null : true));
     setQty(currentSubstitution?.qtyPerOutputBase ?? originalQtyPerOutputBase ?? "1");
     setReason("نفاد المادة الأصلية من المخزون");
     setNotes("");
     setError("");
-  }, [open, currentSubstitution, originalQtyPerOutputBase, defaultScope, canAdHoc, recipeId]);
+  }, [open, currentSubstitution, originalQtyPerOutputBase, defaultScope, canAdHoc, recipeId, allowBundleWide]);
 
   const selectedUnit = useMemo(
     () => substituteUnits.find((u) => String(u.productUnitId) === selectedUnitId) ?? null,
@@ -122,7 +126,24 @@ export function MaterialSubstitutionDialog({
     setSubstituteVariant(v);
     setSubstituteUnits(units);
     const base = units.find((u) => u.isBaseUnit) ?? units[0] ?? v;
+    const prevFactor = selectedUnit && Number(selectedUnit.conversionFactor) > 0 ? Number(selectedUnit.conversionFactor) : 1;
+    const nextFactor = Number(base.conversionFactor) > 0 ? Number(base.conversionFactor) : 1;
+    if (qty.trim() && Number(qty) > 0 && prevFactor !== nextFactor) {
+      const baseAmount = new Decimal(qty.trim()).times(prevFactor);
+      setQty(baseAmount.div(nextFactor).toDecimalPlaces(4).toString());
+    }
     setSelectedUnitId(String(base.productUnitId));
+  };
+
+  const handleUnitChange = (nextUnitId: string) => {
+    const prevFactor = selectedUnit && Number(selectedUnit.conversionFactor) > 0 ? Number(selectedUnit.conversionFactor) : 1;
+    const nextUnit = substituteUnits.find((u) => String(u.productUnitId) === nextUnitId);
+    const nextFactor = nextUnit && Number(nextUnit.conversionFactor) > 0 ? Number(nextUnit.conversionFactor) : 1;
+    if (qty.trim() && /^\d+(\.\d+)?$/.test(qty.trim()) && Number(qty) > 0 && prevFactor !== nextFactor) {
+      const currentBase = new Decimal(qty.trim()).times(prevFactor);
+      setQty(currentBase.div(nextFactor).toDecimalPlaces(4).toString());
+    }
+    setSelectedUnitId(nextUnitId);
   };
 
   const handleApply = () => {
@@ -163,13 +184,18 @@ export function MaterialSubstitutionDialog({
       return;
     }
     onApplyAdHoc?.({
-      recipeId: recipeId ?? undefined,
+      recipeId: allowBundleWide && bundleWide ? undefined : (recipeId ?? undefined),
       originalVariantId,
       substituteVariantId: activeSubVariantId,
       substituteProductUnitId: selectedUnitId ? Number(selectedUnitId) : null,
       qtyPerOutputBase: baseQty,
     });
-    notify.ok("تم تطبيق الاستبدال المؤقت", "تم إدراج المادة البديلة على أمر التشغيل الحالي فقط.");
+    notify.ok(
+      "تم تطبيق الاستبدال المؤقت",
+      allowBundleWide && bundleWide
+        ? "تم تعميم المادة البديلة على كافة وصفات الطقم/الدفعة التي تستهلك هذه المادة."
+        : "تم إدراج المادة البديلة على أمر التشغيل الحالي فقط.",
+    );
     onOpenChange(false);
   };
 
@@ -300,15 +326,17 @@ export function MaterialSubstitutionDialog({
           {/* الكمية والوحدة */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-end">
             <div className="space-y-1">
-              <Label className="text-xs font-semibold">كمية البديل لكل وحدة ناتج</Label>
+              <Label className="text-xs font-semibold">
+                كمية البديل لكل وحدة ناتج ({selectedUnit?.unitName ?? substituteVariant?.unitName ?? originalUnitName ?? "وحدة"})
+              </Label>
               <Input dir="ltr" value={qty} onChange={(e) => setQty(e.target.value)} placeholder="الكمية المعيارية" />
-              <p className="text-[10px] text-muted-foreground">تم ملء كمية المادة السابقة تلقائياً مع إمكانية التعديل.</p>
+              <p className="text-[10px] text-muted-foreground">يُحوَّل الرقم تلقائياً عند تبديل وحدة القياس.</p>
             </div>
 
             {substituteUnits.length > 0 && (
               <div className="space-y-1">
                 <Label className="text-xs font-semibold">وحدة القياس للبديل</Label>
-                <AppSelect className="h-9" value={selectedUnitId} onValueChange={setSelectedUnitId}>
+                <AppSelect className="h-9" value={selectedUnitId} onValueChange={handleUnitChange}>
                   {substituteUnits.map((u) => (
                     <option key={u.productUnitId} value={String(u.productUnitId)}>
                       {u.unitName}{u.isBaseUnit ? " (أساس)" : ` × ${u.conversionFactor}`}
@@ -317,10 +345,10 @@ export function MaterialSubstitutionDialog({
                 </AppSelect>
                 {selectedUnit && (
                   <p className="text-[10px] text-muted-foreground">
-                    معامل التحويل: {selectedUnit.conversionFactor}
+                    عدد القطع بالعبوة: {selectedUnit.conversionFactor}
                     {Number(selectedUnit.conversionFactor) > 1 && (
                       <span className="text-primary font-semibold ms-1">
-                        (المعادل بالأساس: {formatQuantity(new Decimal(Number(qty) || 0).times(selectedUnit.conversionFactor).toDecimalPlaces(4).toFixed(4))})
+                        (= {formatQuantity(new Decimal(Number(qty) || 0).times(selectedUnit.conversionFactor).toDecimalPlaces(4).toFixed(4))} {substituteUnits.find((u) => u.isBaseUnit)?.unitName ?? "وحدة أساس"})
                       </span>
                     )}
                   </p>
@@ -328,6 +356,17 @@ export function MaterialSubstitutionDialog({
               </div>
             )}
           </div>
+
+          {allowBundleWide && scope === "adhoc" && (
+            <label className="flex items-center gap-2 rounded-lg border bg-muted/30 px-3 py-2 text-xs font-semibold cursor-pointer">
+              <input
+                type="checkbox"
+                checked={bundleWide}
+                onChange={(e) => setBundleWide(e.target.checked)}
+              />
+              <span>تعميم هذه المادة البديلة على جميع وصفات الطقم/الدفعة التي تستهلك المادة الأصلية</span>
+            </label>
+          )}
 
           {/* التدقيق والسبب عند التحديث الدائم */}
           {scope === "permanent" && (

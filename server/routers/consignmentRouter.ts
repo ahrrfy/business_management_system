@@ -14,6 +14,7 @@ import {
   getConsignmentNote,
   listConsignmentNotes,
   listConsignorProducts,
+  voidConsignmentNote,
 } from "../services/consignment/noteService";
 import { createVoucher } from "../services/voucher/create";
 import { canSeeCostForUser, consignmentReadProcedure, consignmentWriteProcedure, reportViewerProcedure, router, treasuryManagerProcedure } from "../trpc";
@@ -212,6 +213,28 @@ export const consignmentRouter = router({
         const action = input.noteType === "DEPOSIT" ? "consignment.deposit" : input.noteType === "WITHDRAW" ? "consignment.withdraw" : "consignment.swap";
         await logAudit(ctx, { action, entityType: "consignmentNote", entityId: res.noteId, newValue: { noteNumber: res.noteNumber, consignorId: input.consignorId, lines: input.lines.length } });
       }
+      return res;
+    }),
+
+  voidNote: consignmentWriteProcedure
+    .input(
+      z.object({
+        noteId: z.number().int().positive(),
+        reason: z.string().trim().min(3, "اكتب سبب إلغاء السند").max(500),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const scopedBranch = canCrossBranches(ctx.user) ? null : (ctx.user.branchId ?? null);
+      const res = await voidConsignmentNote(
+        { noteId: input.noteId, reason: input.reason, branchId: scopedBranch },
+        { userId: ctx.user.id, branchId: ctx.user.branchId ?? 0 },
+      );
+      await logAudit(ctx, {
+        action: "consignment.void",
+        entityType: "consignmentNote",
+        entityId: res.noteId,
+        newValue: { noteNumber: res.noteNumber, reason: input.reason, reversedLines: res.reversedLines },
+      });
       return res;
     }),
 });

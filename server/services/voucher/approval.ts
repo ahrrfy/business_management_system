@@ -364,6 +364,7 @@ function approvedVoucherPostingPlan(args: {
   categoryReversalOfDirection?: "IN" | "OUT" | null;
   originalDirectionForCancellation?: "IN" | "OUT" | null;
   purchaseCashClearing: boolean;
+  supplierKind?: "REGULAR" | "CONSIGNOR" | "SUPPLIER" | null;
 }): VoucherPostingPlan | null {
   const assetRole = voucherPaymentAssetRole(
     args.paymentMethod,
@@ -452,19 +453,23 @@ function approvedVoucherPostingPlan(args: {
         );
   }
   if (args.partyType === "SUPPLIER") {
+    const isConsignor = args.supplierKind === "CONSIGNOR";
+    const liabilityRole = isConsignor ? "CONSIGNMENT_PAYABLE" : "AP";
     return args.direction === "OUT"
       ? twoRolePostingPlan(
-          "PAYMENT_OUT_SUPPLIER",
+          isConsignor ? "PAYMENT_OUT_CONSIGNOR" : "PAYMENT_OUT_SUPPLIER",
           "PAYMENT_OUT",
-          "AP",
+          liabilityRole,
           assetRole,
           args.amount,
         )
       : twoRolePostingPlan(
-          "PAYMENT_IN_SUPPLIER_REFUND",
+          isConsignor
+            ? "PAYMENT_IN_CONSIGNOR_REFUND"
+            : "PAYMENT_IN_SUPPLIER_REFUND",
           "PAYMENT_IN",
           assetRole,
-          "AP",
+          liabilityRole,
           args.amount,
         );
   }
@@ -2383,6 +2388,16 @@ export async function approveVoucherTx(
     (cancellationSourceRequest?.kind === "PURCHASE_SUPPLIER" &&
       cancellationSourceRequest.liabilityAccount === "CASH_CLEARING");
 
+  let resolvedSupplierKind: "REGULAR" | "CONSIGNOR" | null = null;
+  if (effectivePartyType === "SUPPLIER" && partyId != null) {
+    const [supKindRow] = await tx
+      .select({ kind: suppliers.supplierKind })
+      .from(suppliers)
+      .where(eq(suppliers.id, partyId))
+      .limit(1);
+    resolvedSupplierKind = supKindRow?.kind ?? null;
+  }
+
   // كل دفعة مورد تعيد فحص AP الحالي تحت القفل؛ مرتجع أو دفعة أخرى بين الطلب
   // والاعتماد قد تخفض المستحق لأي مورد، لا المودِع فقط.
   if (
@@ -2529,6 +2544,7 @@ export async function approveVoucherTx(
             ? cancellationOriginal.direction
             : null,
         purchaseCashClearing,
+        supplierKind: resolvedSupplierKind,
       });
   if (!specializedAssetMovement && !standardPosting) {
     throw new TRPCError({

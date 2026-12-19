@@ -16,13 +16,14 @@ import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useUrlFilters } from "@/hooks/useUrlFilters";
 import { type ExportColumn } from "@/lib/export";
 import { fetchAllPaged } from "@/lib/fetchAllRows";
+import { confirm } from "@/lib/confirm";
 import { notify } from "@/lib/notify";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { cn } from "@/lib/utils";
 import { keepPreviousData } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
-import { Handshake, Paperclip, Plus, Printer, X } from "lucide-react";
+import { Handshake, Paperclip, Plus, Printer, RotateCcw, X } from "lucide-react";
 import { printConsignmentNote } from "@/lib/printing/printConsignmentNote";
 import { WhatsAppShare } from "@/components/WhatsAppShare";
 import { buildConsignmentWithdrawMessage } from "@/lib/whatsapp";
@@ -88,6 +89,14 @@ export default function ConsignmentNotes() {
   const total = list.data?.total ?? 0;
   const activeFilterCount = [f.type, f.consignor, isElevated ? f.branch : "", f.from, f.to].filter(Boolean).length;
 
+  const voidMut = trpc.consignments.voidNote.useMutation({
+    onSuccess: (res) => {
+      notify.ok(`تم إلغاء وعكس سند الأمانة ${res.noteNumber}`, `عُكست حركات ${res.reversedLines} صنف مخزنياً.`);
+      void utils.consignments.list.invalidate();
+    },
+    onError: (e) => notify.err(e),
+  });
+
   // أعمدة السندات — داخل المكوّن لأنّ عمود الطباعة يستدعي `printFromNote` (تصريح دالّة مرفوع).
   const noteColumns = useMemo<ColumnDef<NoteRow, unknown>[]>(
     () => [
@@ -99,8 +108,15 @@ export default function ConsignmentNotes() {
         accessorFn: (n) => TYPE_META[n.noteType as NoteType]?.label ?? n.noteType,
         meta: { kind: "status" },
         cell: ({ row }) => (
-          <span className={cn("rounded px-1.5 py-0.5 text-[10px] font-bold", TYPE_META[row.original.noteType as NoteType].cls)}>
-            {TYPE_META[row.original.noteType as NoteType].label}
+          <span className="inline-flex items-center gap-1">
+            <span className={cn("rounded px-1.5 py-0.5 text-[10px] font-bold", TYPE_META[row.original.noteType as NoteType].cls)}>
+              {TYPE_META[row.original.noteType as NoteType].label}
+            </span>
+            {row.original.isVoided ? (
+              <span className="rounded bg-destructive/10 px-1.5 py-0.5 text-[10px] font-bold text-destructive">
+                ملغى
+              </span>
+            ) : null}
           </span>
         ),
       },
@@ -121,13 +137,39 @@ export default function ConsignmentNotes() {
       },
       {
         id: "print",
-        header: "طباعة",
+        header: "الإجراءات",
         enableSorting: false,
         meta: { kind: "actions" },
         cell: ({ row }) => (
-          <Button size="sm" variant="ghost" onClick={() => printFromNote(row.original.id)} title="طباعة السند">
-            <Printer aria-hidden className="size-4" />
-          </Button>
+          <div className="inline-flex items-center gap-1">
+            <Button size="sm" variant="ghost" onClick={() => printFromNote(row.original.id)} title="طباعة السند">
+              <Printer aria-hidden className="size-4" />
+            </Button>
+            {!row.original.isVoided && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="text-destructive hover:text-destructive"
+                disabled={voidMut.isPending}
+                title="إلغاء السند وعكس حركات المخزون"
+                onClick={async () => {
+                  const ok = await confirm({
+                    variant: "danger",
+                    title: `إلغاء سند الأمانة ${row.original.noteNumber}`,
+                    description: "سيُعكس أثر هذا السند من مخزون الفرع ذرياً (بشرط بقاء رصيد بضاعة الإيداع على الرف دون بيع).",
+                    confirmText: "إلغاء السند وعكس المخزون",
+                  });
+                  if (!ok) return;
+                  voidMut.mutate({
+                    noteId: row.original.id,
+                    reason: `إلغاء سند أُدخل بالخطأ (${row.original.noteNumber})`,
+                  });
+                }}
+              >
+                <RotateCcw aria-hidden className="size-4" />
+              </Button>
+            )}
+          </div>
         ),
       },
     ],

@@ -118,6 +118,7 @@ export type PostingProfile =
   | "SUPPLIER_INVOICE_GRNI_REVERSAL"
   | "PAYMENT_IN_CUSTOMER"
   | "PAYMENT_IN_SUPPLIER_REFUND"
+  | "PAYMENT_IN_CONSIGNOR_REFUND"
   | "PAYMENT_IN_PURCHASE_CASH_CLEARING"
   | "PAYMENT_IN_OTHER"
   | "PAYMENT_IN_CATEGORY"
@@ -132,6 +133,7 @@ export type PostingProfile =
   | "PAYMENT_IN_EMPLOYEE_ADVANCE_REPAYMENT"
   | "PAYMENT_IN_SPOT_BONUS_RETURN"
   | "PAYMENT_OUT_SUPPLIER"
+  | "PAYMENT_OUT_CONSIGNOR"
   | "PAYMENT_OUT_PURCHASE_CASH_CLEARING"
   | "PAYMENT_OUT_CUSTOMER_REFUND"
   | "PAYMENT_OUT_DIGITAL_REFUND"
@@ -320,6 +322,7 @@ export const ENTRY_TYPE_PROFILES = freezeProfileRegistry({
     "FULFILLMENT_COURIER_EXCESS",
     "PAYMENT_IN_CUSTOMER",
     "PAYMENT_IN_SUPPLIER_REFUND",
+    "PAYMENT_IN_CONSIGNOR_REFUND",
     "PAYMENT_IN_PURCHASE_CASH_CLEARING",
     "PAYMENT_IN_OTHER",
     "PAYMENT_IN_CATEGORY",
@@ -339,6 +342,7 @@ export const ENTRY_TYPE_PROFILES = freezeProfileRegistry({
     "FULFILLMENT_CHARGE_EXCESS_REFUND",
     "FULFILLMENT_CHARGE_PAYEE",
     "PAYMENT_OUT_SUPPLIER",
+    "PAYMENT_OUT_CONSIGNOR",
     "PAYMENT_OUT_PURCHASE_CASH_CLEARING",
     "PAYMENT_OUT_CUSTOMER_REFUND",
     "PAYMENT_OUT_DIGITAL_REFUND",
@@ -1249,6 +1253,17 @@ export const PROFILE_POLICIES = Object.freeze({
     ],
     requireRoleComponents: [...CASH_ASSETS, "AP"],
   }),
+  PAYMENT_IN_CONSIGNOR_REFUND: profilePolicy(
+    "PAYMENT_IN",
+    CASH_ASSETS,
+    ["CONSIGNMENT_PAYABLE"],
+    {
+      sourceAssertions: [
+        sourceAssertion("amount", "DEBIT_MINUS_CREDIT", CASH_ASSETS),
+      ],
+      requireRoleComponents: [...CASH_ASSETS, "CONSIGNMENT_PAYABLE"],
+    },
+  ),
   PAYMENT_IN_PURCHASE_CASH_CLEARING: profilePolicy(
     "PAYMENT_IN",
     CASH_ASSETS,
@@ -1428,6 +1443,17 @@ export const PROFILE_POLICIES = Object.freeze({
     ],
     requireRoleComponents: ["AP", ...CASH_ASSETS],
   }),
+  PAYMENT_OUT_CONSIGNOR: profilePolicy(
+    "PAYMENT_OUT",
+    ["CONSIGNMENT_PAYABLE"],
+    CASH_ASSETS,
+    {
+      sourceAssertions: [
+        sourceAssertion("amount", "CREDIT_MINUS_DEBIT", CASH_ASSETS),
+      ],
+      requireRoleComponents: ["CONSIGNMENT_PAYABLE", ...CASH_ASSETS],
+    },
+  ),
   PAYMENT_OUT_PURCHASE_CASH_CLEARING: profilePolicy(
     "PAYMENT_OUT",
     ["OTHER_LIABILITY"],

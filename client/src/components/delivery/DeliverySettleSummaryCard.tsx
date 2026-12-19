@@ -10,6 +10,9 @@ export function DeliverySettleSummaryCard({
   countedCash,
   countedBreakdown,
   onCountedChange,
+  cashLegTarget,
+  allowCashRounding = false,
+  onMatchExactNet,
   canRemit,
   isPending,
   listStillLoading,
@@ -31,6 +34,9 @@ export function DeliverySettleSummaryCard({
   countedCash: number;
   countedBreakdown: Record<number, number>;
   onCountedChange: (breakdown: Record<number, number>, total: string) => void;
+  cashLegTarget?: number;
+  allowCashRounding?: boolean;
+  onMatchExactNet?: () => void;
   canRemit: boolean;
   isPending: boolean;
   listStillLoading: boolean;
@@ -39,24 +45,35 @@ export function DeliverySettleSummaryCard({
   onSubmit: () => void;
 }) {
   const isFeePayoutOnly = !statementMode && totals.collected === 0 && (totals.payoutFees ?? 0) > 0;
-  const cashDiff = countedCash - totals.net;
-  const isMatch = Math.abs(cashDiff) < 0.01;
-  const needsInput = totals.net > 0.01 && countedCash === 0;
-  const tone = needsInput
-    ? "text-muted-foreground"
-    : isMatch
-      ? "text-money-positive"
-      : "text-money-negative";
-  const label = needsInput
-    ? "أدخل النقد المعدود لبدء التسوية"
-    : isMatch
-      ? "النقد المعدود مطابق للصافي"
-      : "فرق العد — سو المعدود قبل التسوية";
+  const targetCash = cashLegTarget ?? totals.net;
+  const showCashCounter = targetCash > 0;
+  const cashDiff = countedCash - targetCash;
+  const needsInput = targetCash > 0.01 && countedCash === 0;
+  const isExactMatch = Math.abs(cashDiff) < 0.01;
+  const isRoundedMatch =
+    allowCashRounding && targetCash > 0 && !needsInput && Math.abs(cashDiff) <= 250.001;
+  const isMatch = !needsInput && (isExactMatch || isRoundedMatch);
+  const tone = !showCashCounter
+    ? "text-money-positive"
+    : needsInput
+      ? "text-muted-foreground"
+      : isMatch
+        ? "text-money-positive"
+        : "text-money-negative";
+  const label = !showCashCounter
+    ? "لا نقد مطلوب للدرج"
+    : needsInput
+      ? "أدخل النقد المعدود لبدء التسوية"
+      : isExactMatch
+        ? "النقد المعدود مطابق للصافي"
+        : isRoundedMatch
+          ? "النقد ضمن تقريب الفكة المسموح (≤ 250 د.ع)"
+          : "فرق العد — سو المعدود قبل التسوية";
 
   const isBlocked = isPending || listStillLoading || !isMatch;
 
   return (
-    <div className="grid gap-4 md:grid-cols-2">
+    <div className={cn("grid gap-3", showCashCounter && "md:grid-cols-2 xl:grid-cols-1")}>
       <div className="rounded-xl border bg-card p-4 text-sm">
         <div className="flex justify-between border-b py-1.5">
           <span className="text-muted-foreground">إجمالي التحصيل (COD)</span>
@@ -81,9 +98,15 @@ export function DeliverySettleSummaryCard({
           </div>
         )}
         <div className="flex justify-between border-b py-1.5">
-          <span className="font-bold">النقد المتوقَّع توريده</span>
+          <span className="font-bold">صافي التوريد المستحق</span>
           <span dir="ltr" className="font-extrabold tabular-nums text-primary">{fmt(String(totals.net))} د.ع</span>
         </div>
+        {targetCash !== totals.net && totals.net > 0 && (
+          <div className="flex justify-between border-b py-1.5">
+            <span className="font-bold">النقد المطلوب للدرج</span>
+            <span dir="ltr" className="font-extrabold tabular-nums">{fmt(String(targetCash))} د.ع</span>
+          </div>
+        )}
         {totals.shortfall > 0.01 && (
           <div className="flex items-center justify-between border-b py-1.5 font-bold text-[var(--sem-warn)]">
             <span className="inline-flex items-center gap-1" title={DT.requestedFromCustomer.tooltip}>
@@ -95,8 +118,20 @@ export function DeliverySettleSummaryCard({
         )}
         <div className={cn("flex items-center justify-between border-t py-1.5 font-bold", tone)}>
           <span>{label}</span>
-          <span dir="ltr" className="tabular-nums">{needsInput ? "—" : `${fmt(String(cashDiff))} د.ع`}</span>
+          <span dir="ltr" className="tabular-nums">{!showCashCounter ? "0 د.ع" : needsInput ? "—" : `${fmt(String(cashDiff))} د.ع`}</span>
         </div>
+        {showCashCounter && !isMatch && onMatchExactNet && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="mt-2 w-full font-bold"
+            disabled={isPending || listStillLoading}
+            onClick={onMatchExactNet}
+          >
+            النقد مطابق للصافي ({fmt(String(targetCash))} د.ع)
+          </Button>
+        )}
         {canRemit && (
           <Button
             className="mt-3 w-full"
@@ -127,7 +162,7 @@ export function DeliverySettleSummaryCard({
           </Button>
         )}
       </div>
-      <CashCounter value={countedBreakdown} onChange={onCountedChange} />
+      {showCashCounter && <CashCounter value={countedBreakdown} onChange={onCountedChange} />}
     </div>
   );
 }

@@ -317,7 +317,7 @@ export async function analyzeBundleRequirements(
         recipeId: l.recipeId,
         inputVariantId: Number(sub.substituteVariantId),
         qtyPerOutputBase:
-          sub.recipeId != null && sub.qtyPerOutputBase != null && String(sub.qtyPerOutputBase).trim() !== ""
+          sub.qtyPerOutputBase != null && String(sub.qtyPerOutputBase).trim() !== ""
             ? String(sub.qtyPerOutputBase)
             : String(l.qtyPerOutputBase),
         materialName: subDetails?.name ?? `بديل #${sub.substituteVariantId}`,
@@ -802,7 +802,7 @@ export async function produceBundleComponents(
       const subMap = new Map(relevantSubs.map((s) => [Number(s.originalVariantId), s]));
       const compCoeffs = lines.map((l) => {
         const sub = subMap.get(Number(l.inputVariantId));
-        return sub && sub.recipeId != null && sub.qtyPerOutputBase != null && String(sub.qtyPerOutputBase).trim() !== ""
+        return sub && sub.qtyPerOutputBase != null && String(sub.qtyPerOutputBase).trim() !== ""
           ? String(sub.qtyPerOutputBase)
           : String(l.qtyPerOutputBase);
       });
@@ -909,7 +909,7 @@ export async function produceBundleComponents(
           substituteVariantId: Number(s.substituteVariantId),
           substituteProductUnitId: s.substituteProductUnitId ?? null,
           qtyPerOutputBase:
-            s.recipeId != null && s.qtyPerOutputBase != null && String(s.qtyPerOutputBase).trim() !== ""
+            s.qtyPerOutputBase != null && String(s.qtyPerOutputBase).trim() !== ""
               ? String(s.qtyPerOutputBase)
               : line
               ? String(line.qtyPerOutputBase)

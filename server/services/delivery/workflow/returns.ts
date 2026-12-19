@@ -473,6 +473,7 @@ export function receiveWorkflowReturn(
             dispatchedAt: row.dispatchedAt.toISOString(),
             ownerCustomerId: row.endCustomerId,
             evidence: input.evidence.trim(),
+            returnReason: input.evidence.trim(),
             commercialActionPending: true,
             availableStockAdded: false,
           },

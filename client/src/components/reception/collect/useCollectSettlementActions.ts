@@ -146,25 +146,7 @@ export function useCollectSettlementActions(p: UseCollectSettlementActionsParams
     });
     if (!ok || generation !== p.scanSequence.current) return;
 
-    const rPhone =
-      (row as { customerPhone?: string | null; recipientPhone?: string | null }).customerPhone ??
-      (row as { recipientPhone?: string | null }).recipientPhone ??
-      null;
-    p.staffConfirmPrintContext.current = {
-      data: {
-        receiptNumber: row.shipmentNumber ?? row.consignmentNumber,
-        invoiceNumber: isGrouped ? shipmentRefs : deliverySourceView(row).reference || row.consignmentNumber,
-        customerName: row.customerName ?? null,
-        customerPhone: rPhone,
-        invoiceTotal: isGrouped ? remainingDec.toFixed(2) : (row.orderTotal ?? remainingDec.toFixed(2)),
-        amountPaid: remainingDec.toFixed(2),
-        remainingAfter: "0.00",
-        paymentMethod: "CASH",
-        reference: `إثبات تسليم ${isGrouped ? "شحنة" : "طرد"} ${row.shipmentNumber ?? row.consignmentNumber}${p.selectedParty?.name ? ` — ${p.selectedParty.name}` : ""}`,
-        cashierName: p.cashierName,
-      },
-      window: preopenDocumentWindow("width=380,height=700"),
-    };
+    p.staffConfirmPrintContext.current = null;
     p.staffConfirmMut.mutate({
       ...(isGrouped
         ? { wholeShipment: true, consignmentId: row.shipmentLeaderConsignmentId ?? row.id }
