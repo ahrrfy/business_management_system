@@ -25,6 +25,7 @@ import {
   confirmExternalPaymentAttempt,
   initiateExternalPaymentAttempt,
 } from "../services/posExternalPayment";
+import { canCrossBranches } from "../lib/branchAuthority";
 import { requireAtomicPermission, router, treasuryManagerProcedure, treasuryManagerReadProcedure } from "../trpc";
 
 const moneyStr = z
@@ -37,11 +38,11 @@ const planStatus = z.enum(["ACTIVE", "COMPLETED", "CANCELLED"]);
 // (bounceCheck) فقط — لا مسار حيّ ينشئ خطّاً أو سنداً جديداً بصك بعد اليوم.
 const payMethod = z.enum(["CASH", "CARD", "TRANSFER", "WALLET"]);
 
-type CtxUser = { id: number; role: string; branchId?: number | null };
+type CtxUser = { id: number; role: string; branchId?: number | null; isOwner?: boolean | null };
 
-/** نمط voucherRouter: غير الأدمن المُسنَد لفرع يُقيَّد بفرعه؛ admin/مدير بلا فرع يعبُر (null). */
+/** نمط voucherRouter: غير العابر للفروع المُسنَد لفرع يُقيَّد بفرعه؛ العابر للفروع (admin/owner) أو مدير بلا فرع يعبُر (null). */
 function restrictionFor(user: CtxUser): number | null {
-  return user.role !== "admin" && user.branchId != null ? Number(user.branchId) : null;
+  return !canCrossBranches(user) && user.branchId != null ? Number(user.branchId) : null;
 }
 
 export const installmentRouter = router({
@@ -166,7 +167,7 @@ export const installmentRouter = router({
       if (restrict != null && input.branchId !== restrict) {
         throw new TRPCError({ code: "FORBIDDEN", message: "لا يمكن إنشاء خطة لفرع آخر" });
       }
-      if (restrict == null && ctx.user.role !== "admin" && ctx.user.branchId == null) {
+      if (restrict == null && !canCrossBranches(ctx.user) && ctx.user.branchId == null) {
         throw new TRPCError({ code: "FORBIDDEN", message: "لا فرع مُسنَد لهذا المستخدم — لا يمكن إنشاء خطة" });
       }
       // كل الأقساط الجديدة نقدية (لا صكوك — راجع تعليق payMethod أعلاه).
@@ -281,7 +282,7 @@ export const installmentRouter = router({
     )
     .mutation(async ({ input, ctx }) => {
       assertSafeAttachmentUrl(input.attachmentUrl);
-      if (ctx.user.branchId == null && ctx.user.role !== "admin") {
+      if (ctx.user.branchId == null && !canCrossBranches(ctx.user)) {
         throw new TRPCError({ code: "FORBIDDEN", message: "لا فرع مُسنَد لهذا المستخدم — لا يمكن السداد" });
       }
       const res = await payLine(

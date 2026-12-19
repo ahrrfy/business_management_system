@@ -37,6 +37,10 @@ import {
   lockCashSourceForUpdate,
 } from "../cash/cashAvailability";
 import { checkIdempotency, idempotencyHash } from "../idempotency";
+import {
+  canUserCrossBranches,
+  resolveScopedBranchFilter,
+} from "../../../client/src/components/form/ScopedBranchSelect";
 import { money, toDbMoney } from "../money";
 
 const readRepoFile = (relPath: string) =>
@@ -557,6 +561,7 @@ describe("PR8 — الورديات الممتدة لعدة أيام، المطا
       const reconcileSrc = readRepoFile("server/services/reconcileService.ts");
       const manualJournalSrc = readRepoFile("server/services/accounting/manualJournalService.ts");
       const installmentsPageSrc = readRepoFile("client/src/pages/InstallmentPlans.tsx");
+      const installmentRouterSrc = readRepoFile("server/routers/installmentRouter.ts");
 
       expect(exchangeRouterSrc).toContain("if (canCrossBranches(ctx.user))");
       expect(exchangeRouterSrc).not.toMatch(/\?\?\s*1\b/);
@@ -568,7 +573,22 @@ describe("PR8 — الورديات الممتدة لعدة أيام، المطا
       expect(reconcileSrc).toContain("AR_BAD_DEBT_WRITEOFF:%");
       expect(manualJournalSrc).toContain("Date.UTC(y, m - 1, d, 23, 59, 59, 999)");
       expect(installmentsPageSrc).not.toMatch(/branchId:\s*isAdmin\s*\?/);
-      expect(installmentsPageSrc).toContain("branchId: canCrossBranches ? branchFilter : undefined");
+      expect(installmentsPageSrc).toContain("const isCrossBranchUser: boolean = canUserCrossBranches(me.data);");
+      expect(installmentsPageSrc).toContain("resolveScopedBranchFilter(me.data, branchFilter)");
+      expect(installmentsPageSrc).toContain("branchId: scopedBranchId");
+      expect(installmentRouterSrc).toContain("!canCrossBranches(user) && user.branchId != null");
+
+      // التحقق السلوكي لعزل الفروع في واجهة الأقساط:
+      // ١) مالك بدور مخصص غير admin يعبر الفروع ويحترم الفلتر المختار
+      const customRoleOwner = { role: "manager", isOwner: true, branchId: 1 };
+      expect(canUserCrossBranches(customRoleOwner)).toBe(true);
+      expect(resolveScopedBranchFilter(customRoleOwner, 2)).toBe(2);
+      expect(resolveScopedBranchFilter(customRoleOwner, undefined)).toBeUndefined();
+
+      // ٢) مدير فرع عادي لا يعبر الفروع أبداً ولا يتسرب له فرع آخر
+      const branchManager = { role: "manager", isOwner: false, branchId: 1 };
+      expect(canUserCrossBranches(branchManager)).toBe(false);
+      expect(resolveScopedBranchFilter(branchManager, 2)).toBe(1);
     });
 
     it("يسجّل جميع عمليات الحزمة الثامنة الجديدة في كتالوج الصلاحيات العربية الموحّد", () => {

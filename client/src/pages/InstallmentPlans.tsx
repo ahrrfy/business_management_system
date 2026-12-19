@@ -18,7 +18,10 @@ import { getDeviceCode } from "@/lib/offline/outbox";
 import { POS_METHODS, type PosPaymentMethod } from "@/lib/paymentMethod";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { useOperationPermission } from "@/hooks/useOperationPermission";
-import { canUserCrossBranches } from "@/components/form/ScopedBranchSelect";
+import {
+  canUserCrossBranches,
+  resolveScopedBranchFilter,
+} from "@/components/form/ScopedBranchSelect";
 import { fetchAllPaged } from "@/lib/fetchAllRows";
 import { exportRows } from "@/lib/export";
 import { reservePrintWindow, releaseReservedPrintWindow, preopenDocumentWindow } from "@/lib/printing/brand";
@@ -90,10 +93,9 @@ const addDays = (ymd: string, days: number) => {
 export default function InstallmentPlans() {
   const utils = trpc.useUtils();
   const me = trpc.auth.me.useQuery();
-  const isAdmin = me.data?.role === "admin";
-  const canCrossBranches = canUserCrossBranches(me.data);
+  const isCrossBranchUser: boolean = canUserCrossBranches(me.data);
   const canCreatePlan = useOperationPermission("installments.create").allowed;
-  const branches = trpc.branches.list.useQuery(undefined, { enabled: canCrossBranches });
+  const branches = trpc.branches.list.useQuery(undefined, { enabled: isCrossBranchUser });
 
   // فلاتر القائمة
   const [branchFilter, setBranchFilter] = useState<number | undefined>(undefined);
@@ -109,8 +111,12 @@ export default function InstallmentPlans() {
   // نافذة «المستحقّ قريباً» قابلة للضبط — الخادم يدعم حتى ٩٠ يوماً (installments.dueSoon).
   const [dueSoonDays, setDueSoonDays] = useState(7);
 
+  const scopedBranchId: number | undefined = isCrossBranchUser
+    ? resolveScopedBranchFilter(me.data, branchFilter)
+    : undefined;
+
   const listInput = {
-    branchId: canCrossBranches ? branchFilter : undefined,
+    branchId: scopedBranchId,
     status: statusFilter || undefined,
     customerId: customerFilter.customerId ?? undefined,
     q: q.trim() || undefined,
@@ -121,12 +127,12 @@ export default function InstallmentPlans() {
   };
   const list = trpc.installments.list.useQuery(listInput, { staleTime: 15_000 });
   const due = trpc.installments.dueSoon.useQuery(
-    { branchId: canCrossBranches ? branchFilter : undefined, days: dueSoonDays },
+    { branchId: scopedBranchId, days: dueSoonDays },
     { staleTime: 15_000 },
   );
   const pendingExternal =
     trpc.installments.pendingExternalPayments.useQuery(
-      { branchId: canCrossBranches ? branchFilter : undefined, limit: 100 },
+      { branchId: scopedBranchId, limit: 100 },
       { staleTime: 10_000 },
     );
 
@@ -149,7 +155,7 @@ export default function InstallmentPlans() {
         let pageOffset = 0;
         while (true) {
           const batch = (await utils.installments.dueSoon.fetch({
-            branchId: canCrossBranches ? branchFilter : undefined,
+            branchId: scopedBranchId,
             days: dueSoonDays,
             limit: pageSize,
             offset: pageOffset,
@@ -230,7 +236,7 @@ export default function InstallmentPlans() {
 
       {/* فلاتر */}
       <div className="flex flex-wrap items-end gap-3">
-        {canCrossBranches && (
+        {isCrossBranchUser && (
           <div className="space-y-1">
             <Label className="text-xs">الفرع</Label>
             <AppSelect
@@ -378,7 +384,7 @@ export default function InstallmentPlans() {
         offset={offset}
         limit={LIMIT}
         onPage={(next) => setOffset(next)}
-        externalFiltersActive={Boolean(branchFilter || statusFilter || customerFilter.customerId || q || from || to)}
+        externalFiltersActive={Boolean((isCrossBranchUser && branchFilter) || statusFilter || customerFilter.customerId || q || from || to)}
       />
 
       {/* حوار الإنشاء */}
@@ -386,7 +392,7 @@ export default function InstallmentPlans() {
         <CreatePlanDialog
           open={createOpen}
           onClose={() => setCreateOpen(false)}
-          canCrossBranches={canCrossBranches}
+          canCrossBranches={isCrossBranchUser}
           branches={branches.data ?? []}
           myBranchId={me.data?.branchId != null ? Number(me.data.branchId) : null}
           onCreated={async () => { setCreateOpen(false); await invalidateAll(); }}
