@@ -103,6 +103,7 @@ export function ReceptionCustomerSection({
               phone: (res as any).phone ?? "",
               defaultPriceTier: res.defaultPriceTier,
               creditLimit: (res as any).creditLimit,
+              creditHeadroom: (res as any).creditHeadroom ?? null,
             } as any;
           }
         } catch {
@@ -130,6 +131,8 @@ export function ReceptionCustomerSection({
       phone,
       tier,
       creditLimit,
+      creditHeadroom: (target as { creditHeadroom?: string | null } | null)?.creditHeadroom,
+      currentBalance: (target as { currentBalance?: string | number | null } | null)?.currentBalance ?? null,
       deferredEligible,
     });
 

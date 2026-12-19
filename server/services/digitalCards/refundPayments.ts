@@ -1,6 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import { createHash, randomUUID } from "node:crypto";
-import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, or } from "drizzle-orm";
 import { digitalIntentSettlements, digitalRefundItems, digitalRefundPayments } from "../../../drizzle/digitalSettlementSchema";
 import { digitalSaleDetails, digitalSaleIntents, externalPaymentAttempts, invoices, receipts, shifts } from "../../../drizzle/schema";
 import { logAuditTx } from "../auditService";
@@ -58,6 +58,36 @@ function assertBranch(branchId: number, actor: Actor) {
   if (actor.role !== "admin" && actor.branchId !== branchId) refundError("أصل القبض يخص فرعاً آخر");
 }
 
+export function computeAvailableDigitalCardRefundCap(
+  receiptNetCardCap: string | ReturnType<typeof money>,
+  rows: ReadonlyArray<{
+    id?: number | null;
+    amount: string;
+    method?: string | null;
+    originalMethod?: string | null;
+    status: string;
+    receiptId?: number | null;
+  }>,
+  excludeRefundId?: number | null,
+) {
+  const baseCap = money(receiptNetCardCap);
+  const committedCard = sumMoney(
+    rows
+      .filter((row) => {
+        if (excludeRefundId != null && Number(row.id) === Number(excludeRefundId)) {
+          return false;
+        }
+        const isCardRail = row.method === "CARD" || row.originalMethod === "CARD";
+        if (!isCardRail) return false;
+        if (row.status === "RESERVED" || row.status === "EVIDENCED") return true;
+        return row.status === "COMPLETED" && row.receiptId == null;
+      })
+      .map((row) => row.amount),
+  );
+  const remaining = baseCap.minus(committedCard);
+  return remaining.gt(0) ? remaining : money(0);
+}
+
 /** Must follow the owning operation's authorization; this reads the locked persisted source. */
 export async function invoiceDigitalRefundContext(tx: Tx, input: {
   invoiceId: number; detailIds: number[]; kind: "REVERSED" | "LOSS_REFUND"; reason: string;
@@ -85,8 +115,32 @@ export async function invoiceDigitalRefundContext(tx: Tx, input: {
   const netReturn = money(financialReturn.returnAmount);
   const caps = await loadRefundCaps(tx, input.invoiceId, { lock: true });
   if (!prior && (money(invoice.paidAmount).lt(0) || money(invoice.paidAmount).gt(caps.pool))) refundError("المقبوض في رأس الفاتورة لا تغطيه سندات القبض وتخصيصاتها الفعلية");
-  const pending = await tx.select({ amount: digitalRefundPayments.amount }).from(digitalRefundPayments)
-    .where(and(eq(digitalRefundPayments.invoiceId, input.invoiceId), inArray(digitalRefundPayments.status, ["RESERVED", "EVIDENCED"]))).for("update");
+  const openOrUnreceipted = await tx
+    .select({
+      id: digitalRefundPayments.id,
+      amount: digitalRefundPayments.amount,
+      method: digitalRefundPayments.method,
+      originalMethod: digitalRefundPayments.originalMethod,
+      status: digitalRefundPayments.status,
+      receiptId: digitalRefundPayments.receiptId,
+    })
+    .from(digitalRefundPayments)
+    .where(
+      and(
+        eq(digitalRefundPayments.invoiceId, input.invoiceId),
+        or(
+          inArray(digitalRefundPayments.status, ["RESERVED", "EVIDENCED"]),
+          and(
+            eq(digitalRefundPayments.status, "COMPLETED"),
+            isNull(digitalRefundPayments.receiptId),
+          ),
+        ),
+      ),
+    )
+    .for("update");
+  const pending = openOrUnreceipted.filter(
+    (p) => p.status === "RESERVED" || p.status === "EVIDENCED",
+  );
   const available = money(invoice.paidAmount).minus(sumMoney(pending.map((p) => p.amount)));
   const amount = replayedZeroReturn ? money(0) : prior ? money(prior.amount) : available.lt(netReturn) ? available : netReturn;
   if (!prior && amount.lt(netReturn) && pending.length) refundError("بعض المقبوض محجوز لإثبات رد آخر؛ أكمل تسويته قبل رد بنود جديدة");
@@ -95,7 +149,11 @@ export async function invoiceDigitalRefundContext(tx: Tx, input: {
   const [heldSource] = attempt ? [] : await tx.select({ attemptId: digitalSaleIntents.externalPaymentAttemptId })
     .from(digitalIntentSettlements).innerJoin(digitalSaleIntents, eq(digitalSaleIntents.id, digitalIntentSettlements.intentId))
     .where(and(eq(digitalIntentSettlements.invoiceId, input.invoiceId), eq(digitalIntentSettlements.status, "COMPLETED"))).limit(1);
-  const cardCap = caps.netByMethod.get("CARD") ?? money(0);
+  const cardCap = computeAvailableDigitalCardRefundCap(
+    caps.netByMethod.get("CARD") ?? money(0),
+    openOrUnreceipted,
+    prior?.id ?? null,
+  );
   const method =
     invoice.paymentMethod === "CARD"
       ? "CARD"
@@ -163,6 +221,39 @@ export async function reserveDigitalCardRefund(tx: Tx, context: DigitalRefundCon
     assertMatches(existing, context, { method: "CARD", reference: existing.normalizedReference ?? "reserved", confirmed: true }, true);
     return { refundId: Number(existing.id), reserved: true as const, evidenced: existing.status !== "RESERVED",
       newReservation: false, grantToken: null, reservationExpiresAt: existing.reservationExpiresAt };
+  }
+  if (context.invoiceId != null) {
+    const caps = await loadRefundCaps(tx, context.invoiceId, { lock: true });
+    const openRows = await tx
+      .select({
+        id: digitalRefundPayments.id,
+        amount: digitalRefundPayments.amount,
+        method: digitalRefundPayments.method,
+        originalMethod: digitalRefundPayments.originalMethod,
+        status: digitalRefundPayments.status,
+        receiptId: digitalRefundPayments.receiptId,
+      })
+      .from(digitalRefundPayments)
+      .where(
+        and(
+          eq(digitalRefundPayments.invoiceId, context.invoiceId),
+          or(
+            inArray(digitalRefundPayments.status, ["RESERVED", "EVIDENCED"]),
+            and(
+              eq(digitalRefundPayments.status, "COMPLETED"),
+              isNull(digitalRefundPayments.receiptId),
+            ),
+          ),
+        ),
+      )
+      .for("update");
+    const availableCardCap = computeAvailableDigitalCardRefundCap(
+      caps.netByMethod.get("CARD") ?? money(0),
+      openRows,
+    );
+    if (money(context.amount).gt(availableCardCap)) {
+      refundError("مبلغ الحجز بالبطاقة يتجاوز المتبقي من مقبوض البطاقة بعد خصم الحجوزات المعلقة");
+    }
   }
   await assertActorRefundCapTx(tx, actor, context.amount);
   const grantToken = randomUUID();

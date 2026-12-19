@@ -114,7 +114,9 @@ export function MarkPickedUpDialog({ order, pending, canSelfApproveDebt = false,
   const effectiveDebtSelected = addToCustomerDebt || Boolean(managerApproval);
   const debtAuthorized =
     !hasUnpaidRemainder ||
-    (effectiveDebtSelected && (canDirectCredit || canSelfApproveDebt || Boolean(managerApproval)));
+    (!noCustomerLinked &&
+      effectiveDebtSelected &&
+      (canDirectCredit || canSelfApproveDebt || Boolean(managerApproval)));
   const normalizedAmount = payNow ? payAmountD.toFixed(2) : "0.00";
   const effectiveBranchId = order.branchId ? Number(order.branchId) : null;
   const externalFingerprint = effectiveBranchId

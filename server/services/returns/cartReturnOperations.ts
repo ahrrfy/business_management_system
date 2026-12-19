@@ -2149,14 +2149,14 @@ export async function executeSalesReturnCartOperation(
           const refund =
             isSplit && matchedActualPayout.gt(0)
               ? {
-                  amount: matchedActualPayout.toFixed(2),
+                  amount: round2(money(input.settlement.cashAmount ?? "0")).toFixed(2),
                   method: "CASH" as const,
                   shiftId:
                     input.settlement.cashBucket === "TREASURY"
                       ? null
                       : (input.settlement.shiftId ?? null),
                   cashBucket: input.settlement.cashBucket ?? null,
-                  reference: input.settlement.reference ?? null,
+                  reference: null,
                 }
               : cashOrCard && matchedActualPayout.gt(0)
                 ? {

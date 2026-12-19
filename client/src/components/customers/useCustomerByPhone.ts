@@ -59,6 +59,8 @@ export interface CustomerByPhoneApi extends CustomerByPhoneState {
     phone?: string | null;
     tier?: PhoneCustomerTier | null;
     creditLimit?: string | null;
+    creditHeadroom?: string | null;
+    currentBalance?: string | number | null;
     deferredEligible?: boolean;
   }) => void;
   /** إعادة تعيين إلى العميل النقدي الافتراضي (تفريغ الهاتف وهوية العميل). */
@@ -143,11 +145,26 @@ export function useCustomerByPhone(opts: UseCustomerByPhoneOptions = {}): Custom
     phone?: string | null;
     tier?: PhoneCustomerTier | null;
     creditLimit?: string | null;
+    creditHeadroom?: string | null;
+    currentBalance?: string | number | null;
     deferredEligible?: boolean;
   }) => {
     sequence.current += 1;
     const limit = customerData.creditLimit ? sanitizeCreditLimitInput(String(customerData.creditLimit)) : "";
     setCreditLimitRaw(limit);
+    let nextHeadroom: string | null = customerData.creditHeadroom ?? null;
+    if (
+      customerData.creditHeadroom === undefined &&
+      limit !== "" &&
+      Number.isFinite(Number(limit)) &&
+      Number(limit) > 0 &&
+      customerData.currentBalance != null &&
+      Number.isFinite(Number(customerData.currentBalance))
+    ) {
+      const positiveDebt = Math.max(0, Number(customerData.currentBalance));
+      nextHeadroom = Math.max(0, Number(limit) - positiveDebt).toFixed(2);
+    }
+    setCreditHeadroom(nextHeadroom);
     setState((prev) => onCustomerLinked(prev, customerData));
   }, []);
 

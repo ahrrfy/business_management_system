@@ -63,6 +63,58 @@ export interface ExtraChargeReturnSelection {
   amount?: string;
 }
 
+export interface ExtraChargePayoutLeg {
+  method: "CASH" | "CARD" | "TRANSFER" | "WALLET";
+  amount: Decimal;
+  reference?: string | null;
+}
+
+export function allocateSplitRefundLegsAcrossGoodsAndExtra<
+  TLeg extends {
+    method: string;
+    amount: string;
+    reference?: string | null;
+  },
+>(
+  legs: readonly TLeg[],
+  goodsPayout: Decimal,
+  extraPayout: Decimal,
+): {
+  goodsLegs: TLeg[];
+  extraLegs: ExtraChargePayoutLeg[];
+} {
+  let goodsLeft = round2(Decimal.max(0, goodsPayout));
+  let extraLeft = round2(Decimal.max(0, extraPayout));
+  const goodsLegs: TLeg[] = [];
+  const extraLegs: ExtraChargePayoutLeg[] = [];
+  for (const leg of legs) {
+    const legAmt = round2(money(leg.amount));
+    if (!legAmt.gt(0)) continue;
+    const forGoods = round2(Decimal.min(legAmt, goodsLeft));
+    if (forGoods.gt(0)) {
+      goodsLegs.push({ ...leg, amount: forGoods.toFixed(2) });
+      goodsLeft = round2(Decimal.max(0, goodsLeft.minus(forGoods)));
+    }
+    const rem = round2(Decimal.max(0, legAmt.minus(forGoods)));
+    const forExtra = round2(Decimal.min(rem, extraLeft));
+    if (
+      forExtra.gt(0) &&
+      (leg.method === "CASH" ||
+        leg.method === "CARD" ||
+        leg.method === "TRANSFER" ||
+        leg.method === "WALLET")
+    ) {
+      extraLegs.push({
+        method: leg.method,
+        amount: forExtra,
+        reference: leg.reference ?? null,
+      });
+      extraLeft = round2(Decimal.max(0, extraLeft.minus(forExtra)));
+    }
+  }
+  return { goodsLegs, extraLegs };
+}
+
 export interface LockedInvoiceExtraChargesState {
   boundCharges: FulfillmentCharge[];
   unboundCharges: FulfillmentCharge[];
@@ -652,6 +704,7 @@ export async function reverseInvoiceExtraChargesInTx(
     deferredCustomerId?: number | null;
     reference?: string | null;
     maxPayout?: Decimal;
+    payoutLegs?: readonly ExtraChargePayoutLeg[];
     allowCourierCustodyRelease?: boolean;
     reason: string;
     requestKeyPrefix: string;
@@ -740,8 +793,21 @@ export async function reverseInvoiceExtraChargesInTx(
   }
   const remainingRemitToAllocate = new Map(remittedOnChargeMap);
 
-  let payoutBudget =
-    params.maxPayout != null
+  const activePayoutLegs =
+    params.payoutLegs && params.payoutLegs.length > 0
+      ? params.payoutLegs
+          .map((leg) => ({
+            method: leg.method,
+            remaining: round2(Decimal.max(0, leg.amount)),
+            reference: leg.reference ?? null,
+          }))
+          .filter((leg) => leg.remaining.gt(0))
+      : null;
+  let payoutBudget = activePayoutLegs
+    ? round2(
+        activePayoutLegs.reduce((sum, leg) => sum.plus(leg.remaining), money(0)),
+      )
+    : params.maxPayout != null
       ? round2(Decimal.max(0, params.maxPayout))
       : new Decimal("999999999999.99");
   let refundedPayoutAmount = money(0);
@@ -913,7 +979,12 @@ export async function reverseInvoiceExtraChargesInTx(
     }
 
     // 3) Refund store-collected / remitted payments
-    if (needLeft.gt(0) && params.refundMethod !== "NONE" && payoutBudget.gt(0)) {
+    if (
+      needLeft.gt(0) &&
+      (activePayoutLegs
+        ? payoutBudget.gt(0)
+        : params.refundMethod !== "NONE" && payoutBudget.gt(0))
+    ) {
       const storePayments = locked.chargePayments.filter((p) => {
         if (Number(p.chargeId) !== chargeId) return false;
         if (p.kind !== "COLLECTION" && p.kind !== "COURIER_REMITTANCE") return false;
@@ -928,110 +999,152 @@ export async function reverseInvoiceExtraChargesInTx(
 
       for (const origPay of storePayments) {
         if (!needLeft.gt(0) || !payoutBudget.gt(0)) break;
-        const alreadyRefunded = refundedByOrigPaymentId.get(Number(origPay.id)) ?? money(0);
-        const origNet = round2(Decimal.max(0, money(origPay.amount).minus(alreadyRefunded)));
-        const chargeNetLeft = round2(
-          Decimal.max(0, money(charge.paidAmount).minus(money(charge.refundedAmount))),
-        );
-        const take = round2(
-          Decimal.min(needLeft, Decimal.min(payoutBudget, Decimal.min(origNet, chargeNetLeft))),
-        );
-        if (!take.gt(0)) continue;
+        const candidateSlots: Array<{
+          method: "CASH" | "CARD" | "TRANSFER" | "WALLET" | "STORE_CREDIT";
+          reference: string | null | undefined;
+          maxLegTake: Decimal | null;
+          consumeLeg: ((taken: Decimal) => void) | null;
+          keySuffix: string;
+        }> = activePayoutLegs
+          ? activePayoutLegs.map((leg, idx) => ({
+              method: leg.method,
+              reference: leg.reference,
+              maxLegTake: leg.remaining,
+              consumeLeg: (taken: Decimal) => {
+                leg.remaining = round2(Decimal.max(0, leg.remaining.minus(taken)));
+              },
+              keySuffix: `:L${idx}`,
+            }))
+          : [
+              {
+                method: params.refundMethod as
+                  | "CASH"
+                  | "CARD"
+                  | "TRANSFER"
+                  | "WALLET"
+                  | "STORE_CREDIT",
+                reference: params.reference,
+                maxLegTake: null,
+                consumeLeg: null,
+                keySuffix: "",
+              },
+            ];
 
-        const method = params.refundMethod;
-        if (method === "STORE_CREDIT") {
-          const targetCustomerId =
-            params.storeCreditCustomerId ??
-            (charge.customerId != null ? Number(charge.customerId) : null);
-          if (!targetCustomerId) {
+        for (const slot of candidateSlots) {
+          if (!needLeft.gt(0) || !payoutBudget.gt(0)) break;
+          if (slot.maxLegTake != null && !slot.maxLegTake.gt(0)) continue;
+          const alreadyRefunded = refundedByOrigPaymentId.get(Number(origPay.id)) ?? money(0);
+          const origNet = round2(Decimal.max(0, money(origPay.amount).minus(alreadyRefunded)));
+          const chargeNetLeft = round2(
+            Decimal.max(0, money(charge.paidAmount).minus(money(charge.refundedAmount))),
+          );
+          if (!origNet.gt(0) || !chargeNetLeft.gt(0)) break;
+          const baseTake = round2(
+            Decimal.min(needLeft, Decimal.min(payoutBudget, Decimal.min(origNet, chargeNetLeft))),
+          );
+          const take =
+            slot.maxLegTake != null
+              ? round2(Decimal.min(baseTake, slot.maxLegTake))
+              : baseTake;
+          if (!take.gt(0)) continue;
+
+          const method = slot.method;
+          if (method === "STORE_CREDIT") {
+            const targetCustomerId =
+              params.storeCreditCustomerId ??
+              (charge.customerId != null ? Number(charge.customerId) : null);
+            if (!targetCustomerId) {
+              throw new TRPCError({
+                code: "BAD_REQUEST",
+                message: appErrorMessage({
+                  what: "تعذّر إيداع الأجر الإضافي كرصيد متجر",
+                  why: "طريقة رصيد المتجر تتطلب تحديد عميل مسجل لإيداع الرصيد في حسابه",
+                  doThis: "اختر العميل من CRM أو حدد طريقة استرداد نقدي/بطاقة",
+                }),
+              });
+            }
+            const scRes = await retireChargePaymentToStoreCreditInTx(
+              tx,
+              {
+                id: charge.id,
+                originalPaymentId: origPay.id,
+                customerId: targetCustomerId,
+                amount: toDbMoney(take),
+                reason: params.reason,
+                clientRequestId: `${params.requestKeyPrefix}:SC:${origPay.id}${slot.keySuffix}`,
+                skipBranchCheck: true,
+              },
+              actor,
+            );
+            if (scRes.entryId > 0) entryIds.push(scRes.entryId);
+            charge.version += 1;
+            charge.refundedAmount = toDbMoney(money(charge.refundedAmount).plus(take));
+            refundedByOrigPaymentId.set(Number(origPay.id), alreadyRefunded.plus(take));
+            storeCreditedAmount = storeCreditedAmount.plus(take);
+            slot.consumeLeg?.(take);
+            payoutBudget = round2(Decimal.max(0, payoutBudget.minus(take)));
+            needLeft = round2(needLeft.minus(take));
+            continue;
+          }
+          if (method === "CASH" && !params.cashSource) {
             throw new TRPCError({
-              code: "BAD_REQUEST",
+              code: "PRECONDITION_FAILED",
               message: appErrorMessage({
-                what: "تعذّر إيداع الأجر الإضافي كرصيد متجر",
-                why: "طريقة رصيد المتجر تتطلب تحديد عميل مسجل لإيداع الرصيد في حسابه",
-                doThis: "اختر العميل من CRM أو حدد طريقة استرداد نقدي/بطاقة",
+                what: "تعذّر صرف استرداد الأجور الإضافية نقداً",
+                why: "لم يُحدَّد مصدر النقد (درج الوردية أو الخزينة) لصرف الاسترداد",
+                doThis: "اختر درج وردية مفتوحة أو خزينة الفرع ثم أعد المحاولة",
               }),
             });
           }
-          const scRes = await retireChargePaymentToStoreCreditInTx(
+          const explicitRef = slot.reference?.trim() || null;
+          const fallbackNonCardRef =
+            method === "TRANSFER" || method === "WALLET"
+              ? locked.receiptRefById.get(Number(origPay.receiptId)) ||
+                `RET-${params.invoiceNumber}-P${origPay.id}`
+              : null;
+          const effectiveRef =
+            method === "CASH" ? null : explicitRef ?? fallbackNonCardRef;
+          const refKey =
+            method !== "CASH" && effectiveRef
+              ? `${method}:${effectiveRef.toUpperCase()}`
+              : null;
+          const skipExtConfirm =
+            (method !== "CARD" && !explicitRef) ||
+            (refKey ? reservedRefsInThisTx.has(refKey) : false);
+
+          const refunded = await refundFulfillmentChargeInTx(
             tx,
             {
               id: charge.id,
+              expectedVersion: charge.version,
               originalPaymentId: origPay.id,
-              customerId: targetCustomerId,
               amount: toDbMoney(take),
               reason: params.reason,
-              clientRequestId: `${params.requestKeyPrefix}:SC:${origPay.id}`,
+              reference: effectiveRef,
+              tenderOverride: {
+                method,
+                cashBucket: method === "CASH" ? params.cashSource!.cashBucket : null,
+                shiftId: method === "CASH" ? params.cashSource!.shiftId : null,
+                reference: effectiveRef,
+              },
+              skipExternalRefundConfirmation: skipExtConfirm,
               skipBranchCheck: true,
+              skipDrawerOwnerCheck: true,
+              skipTreasuryAuthorization: true,
+              clientRequestId: `${params.requestKeyPrefix}:P:${origPay.id}${slot.keySuffix}`,
             },
             actor,
           );
-          if (scRes.entryId > 0) entryIds.push(scRes.entryId);
+          if (refKey && explicitRef) reservedRefsInThisTx.add(refKey);
+          receiptIds.push(refunded.receiptId);
           charge.version += 1;
           charge.refundedAmount = toDbMoney(money(charge.refundedAmount).plus(take));
           refundedByOrigPaymentId.set(Number(origPay.id), alreadyRefunded.plus(take));
-          storeCreditedAmount = storeCreditedAmount.plus(take);
+          refundedPayoutAmount = refundedPayoutAmount.plus(take);
+          slot.consumeLeg?.(take);
           payoutBudget = round2(Decimal.max(0, payoutBudget.minus(take)));
           needLeft = round2(needLeft.minus(take));
-          continue;
         }
-        if (method === "CASH" && !params.cashSource) {
-          throw new TRPCError({
-            code: "PRECONDITION_FAILED",
-            message: appErrorMessage({
-              what: "تعذّر صرف استرداد الأجور الإضافية نقداً",
-              why: "لم يُحدَّد مصدر النقد (درج الوردية أو الخزينة) لصرف الاسترداد",
-              doThis: "اختر درج وردية مفتوحة أو خزينة الفرع ثم أعد المحاولة",
-            }),
-          });
-        }
-        const explicitRef = params.reference?.trim() || null;
-        const fallbackNonCardRef =
-          method === "TRANSFER" || method === "WALLET"
-            ? locked.receiptRefById.get(Number(origPay.receiptId)) ||
-              `RET-${params.invoiceNumber}-P${origPay.id}`
-            : null;
-        const effectiveRef =
-          method === "CASH" ? null : explicitRef ?? fallbackNonCardRef;
-        const refKey =
-          method !== "CASH" && effectiveRef
-            ? `${method}:${effectiveRef.toUpperCase()}`
-            : null;
-        const skipExtConfirm =
-          (method !== "CARD" && !explicitRef) ||
-          (refKey ? reservedRefsInThisTx.has(refKey) : false);
-
-        const refunded = await refundFulfillmentChargeInTx(
-          tx,
-          {
-            id: charge.id,
-            expectedVersion: charge.version,
-            originalPaymentId: origPay.id,
-            amount: toDbMoney(take),
-            reason: params.reason,
-            reference: effectiveRef,
-            tenderOverride: {
-              method,
-              cashBucket: method === "CASH" ? params.cashSource!.cashBucket : null,
-              shiftId: method === "CASH" ? params.cashSource!.shiftId : null,
-              reference: effectiveRef,
-            },
-            skipExternalRefundConfirmation: skipExtConfirm,
-            skipBranchCheck: true,
-            skipDrawerOwnerCheck: true,
-            skipTreasuryAuthorization: true,
-            clientRequestId: `${params.requestKeyPrefix}:P:${origPay.id}`,
-          },
-          actor,
-        );
-        if (refKey && explicitRef) reservedRefsInThisTx.add(refKey);
-        receiptIds.push(refunded.receiptId);
-        charge.version += 1;
-        charge.refundedAmount = toDbMoney(money(charge.refundedAmount).plus(take));
-        refundedByOrigPaymentId.set(Number(origPay.id), alreadyRefunded.plus(take));
-        refundedPayoutAmount = refundedPayoutAmount.plus(take);
-        payoutBudget = round2(Decimal.max(0, payoutBudget.minus(take)));
-        needLeft = round2(needLeft.minus(take));
       }
     }
 

@@ -4,7 +4,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { formatQuantity } from "@shared/quantityFormat";
 import { variantDisplayName } from "@shared/variantDisplay";
-import { fmt, type PosColors as C } from "./posShared";
+import { fmt, type PosColors as C, type Tier } from "./posShared";
 
 type PosCatalogRow = RouterOutputs["catalog"]["posList"][number];
 
@@ -13,6 +13,8 @@ export function PosQuickPriceCheckDialog({
   onClose,
   branchId,
   branchName,
+  tier = "RETAIL",
+  customerId,
   offline,
   onAddToCart,
   C,
@@ -21,6 +23,8 @@ export function PosQuickPriceCheckDialog({
   onClose: () => void;
   branchId?: number | null;
   branchName: string;
+  tier?: Tier;
+  customerId?: number | null;
   offline?: boolean;
   onAddToCart: (row: PosCatalogRow) => void;
   C: C;
@@ -46,7 +50,7 @@ export function PosQuickPriceCheckDialog({
 
   const targetBranchId = typeof branchId === "number" && branchId > 0 ? branchId : -1;
   const listQ = trpc.catalog.posList.useQuery(
-    { branchId: targetBranchId, query: debounced, limit: 20 },
+    { branchId: targetBranchId, tier, customerId, query: debounced, limit: 20 },
     { enabled: open && !offline && targetBranchId > 0 && debounced.length >= 2 },
   );
 

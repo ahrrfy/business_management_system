@@ -30,6 +30,8 @@ export interface useReceptionScannerInput {
     phone: string;
     tier?: PhoneCustomerTier | null;
     creditLimit?: string | null;
+    creditHeadroom?: string | null;
+    currentBalance?: string | number | null;
     deferredEligible?: boolean;
   }) => void;
   onHydrateScannedTier?: (tier: Tier) => void;
@@ -139,6 +141,8 @@ export function useReceptionScanner({
         phone?: string | null;
         defaultPriceTier?: string | null;
         creditLimit?: string | number | null;
+        creditHeadroom?: string | null;
+        currentBalance?: string | number | null;
         isCashOnly?: boolean;
       } | null = null;
       try {
@@ -154,6 +158,7 @@ export function useReceptionScanner({
               phone: (resolved as { phone?: string | null }).phone ?? null,
               defaultPriceTier: resolved.defaultPriceTier,
               creditLimit: (resolved as { creditLimit?: string | number | null }).creditLimit ?? null,
+              creditHeadroom: (resolved as { creditHeadroom?: string | null }).creditHeadroom ?? null,
             };
           }
         } catch {
@@ -179,6 +184,8 @@ export function useReceptionScanner({
           phone: validPhone,
           tier,
           creditLimit,
+          creditHeadroom: target.creditHeadroom,
+          currentBalance: target.currentBalance ?? null,
           deferredEligible: !isCashOnly,
         });
         onHydrateScannedTier?.(tier as Tier);

@@ -8,7 +8,7 @@ import type { RouterOutputs } from "@/lib/trpc";
 import { useEffect, useRef, useState } from "react";
 import { Store, Search, X, CreditCard, WifiOff, Printer, ScanBarcode } from "lucide-react";
 import { CopyButton } from "@/components/CopyButton";
-import { SHOP, fmt, type PosColors as C } from "./posShared";
+import { SHOP, fmt, type PosColors as C, type Tier } from "./posShared";
 import { PosQuickPriceCheckDialog } from "./PosQuickPriceCheckDialog";
 import { formatQuantity } from "@shared/quantityFormat";
 import { variantDisplayName } from "@shared/variantDisplay";
@@ -33,10 +33,12 @@ export interface POSHeaderProps {
   cardsDisabledReason?: string;
   branchName: string;
   branchId?: number | null;
+  effectiveTier?: Tier;
+  customerId?: number | null;
   offline?: boolean;
 }
 
-export function POSHeader({ C, search, setSearch, showDrop, setShowDrop, results, searching, searchSettled, addToCart, searchRef, handleScanKeyDown, lastInv, canReprintLast, onReprintLast, onOpenCards, cardsDisabled, cardsDisabledReason, branchName, branchId, offline }: POSHeaderProps) {
+export function POSHeader({ C, search, setSearch, showDrop, setShowDrop, results, searching, searchSettled, addToCart, searchRef, handleScanKeyDown, lastInv, canReprintLast, onReprintLast, onOpenCards, cardsDisabled, cardsDisabledReason, branchName, branchId, effectiveTier, customerId, offline }: POSHeaderProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const [priceCheckOpen, setPriceCheckOpen] = useState(false);
   useEffect(() => {
@@ -249,6 +251,8 @@ export function POSHeader({ C, search, setSearch, showDrop, setShowDrop, results
         onClose={() => { setPriceCheckOpen(false); setTimeout(() => searchRef.current?.focus(), 0); }}
         branchId={branchId}
         branchName={branchName}
+        tier={effectiveTier}
+        customerId={customerId}
         offline={offline}
         onAddToCart={addToCart}
         C={C}

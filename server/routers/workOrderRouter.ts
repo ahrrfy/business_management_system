@@ -2231,9 +2231,13 @@ export const workOrderRouter = router({
             : null;
         const receptionCollectible =
           !isDeadInvoiceStatus(inv.status) &&
-          (inv.shiftId == null ||
-            (invShiftRow != null &&
-              ["RECEPTION", "PRINT_SERVICES", "RETAIL"].includes(invShiftRow.shiftType)));
+          ((invShiftRow != null &&
+            ["RECEPTION", "PRINT_SERVICES"].includes(invShiftRow.shiftType)) ||
+            inv.sourceType === "WORKORDER" ||
+            inv.sourceType === "ONLINE" ||
+            inv.sourceType === "ORDER" ||
+            inv.paymentMode === "COD" ||
+            Boolean(activeCn));
         const invRemD = round2(money(invFin.salePrice).minus(money(invFin.deposit ?? "0")));
         const invGoodsBookedD =
           inv.customerId != null && !isDeadInvoiceStatus(inv.status)

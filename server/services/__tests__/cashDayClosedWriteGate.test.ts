@@ -84,7 +84,7 @@ const RECEIPT_INSERT_INVENTORY: Readonly<Record<string, number>> = {
   "workOrder/create.ts": 1,
   "workOrder/deliver.ts": 2,
   "workOrder/deliveryFeeRefund.ts": 2,
-  "workOrder/depositAdjust.ts": 2,
+  "workOrder/depositAdjust.ts": 3,
   "zakatSadaqah/disbursementHelper.ts": 2,
 };
 

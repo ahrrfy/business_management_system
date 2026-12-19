@@ -8,7 +8,7 @@
 // على مبيعات التجزئة (§٩.٢).
 import { TRPCError } from "@trpc/server";
 import { and, eq, inArray, notInArray } from "drizzle-orm";
-import { customers, deliveryConsignments, invoices, shifts } from "../../../drizzle/schema";
+import { customers, deliveryConsignments, invoices, reservations, shifts } from "../../../drizzle/schema";
 import { fulfillmentCharges } from "../../../drizzle/fulfillmentSchema";
 import { isCreditSaleWithinCap } from "@shared/atomicPermissions";
 import { appErrorMessage } from "@shared/errors";
@@ -79,6 +79,7 @@ export async function collectOnReceptionInvoice(
         branchId: invoices.branchId,
         shiftId: invoices.shiftId,
         sourceType: invoices.sourceType,
+        paymentMode: invoices.paymentMode,
       })
       .from(invoices)
       .where(eq(invoices.id, input.invoiceId))
@@ -100,11 +101,45 @@ export async function collectOnReceptionInvoice(
   // `shiftId = NULL` (تسليمٌ بلا وردية RECEPTION مفتوحة) كانت تظهر في الطابور بعد الإصلاح
   // ثمّ **تُرفَض عند القبض** — وهو أسوأ من إخفائها: يراها الموظّف ولا يستطيع تحصيلها.
   // الشرطان يتغيّران معاً أو لا يتغيّران.
-  const nullShiftInvoice = inv.shiftId == null;
-  const allowedShiftTypes = ["RECEPTION", "PRINT_SERVICES", "RETAIL"];
+  const isReceptionOrPrintShift =
+    invShift != null &&
+    ["RECEPTION", "PRINT_SERVICES"].includes(invShift.shiftType);
+  const isNonRetailChannelOrder =
+    inv.sourceType === "WORKORDER" ||
+    inv.sourceType === "ONLINE" ||
+    inv.sourceType === "ORDER";
+  const isCodOrHandoverOrder =
+    inv.paymentMode === "COD" ||
+    Boolean(
+      (
+        await db
+          .select({ id: deliveryConsignments.id })
+          .from(deliveryConsignments)
+          .where(
+            and(
+              eq(deliveryConsignments.invoiceId, Number(inv.id)),
+              notInArray(deliveryConsignments.parcelStatus, [
+                "CANCELLED",
+                "RETURNED",
+              ]),
+            ),
+          )
+          .limit(1)
+      )[0],
+    ) ||
+    Boolean(
+      (
+        await db
+          .select({ id: reservations.id })
+          .from(reservations)
+          .where(eq(reservations.fulfilledInvoiceId, Number(inv.id)))
+          .limit(1)
+      )[0],
+    );
   if (
-    !nullShiftInvoice &&
-    (!invShift || !allowedShiftTypes.includes(invShift.shiftType))
+    !isReceptionOrPrintShift &&
+    !isNonRetailChannelOrder &&
+    !isCodOrHandoverOrder
   ) {
     throw new TRPCError({
       code: "FORBIDDEN",

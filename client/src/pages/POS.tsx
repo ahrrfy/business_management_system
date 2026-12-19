@@ -1103,7 +1103,7 @@ export default function POS() {
         cardsDisabled={offline}
         cardsDisabledReason={offline ? "البيع الرقمي يحتاج اتصالاً بالخادم" : undefined}
         branchName={activeBranchName}
-        branchId={branchId}
+        branchId={branchId} effectiveTier={effectiveTier} customerId={activeTab.customerId}
         offline={offline}
       />
 

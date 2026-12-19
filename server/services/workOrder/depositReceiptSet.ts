@@ -74,10 +74,11 @@ export async function loadWorkOrderDepositReceiptBalances(
   const rows = await (options.lock === false ? ordered : ordered.for("update"));
   const result = ids.size ? rows : rows.slice(0, 1);
 
-  // احتساب أي ردود عربون جزئية مكتملة أو معلّقة باعتماد ومرتبطة بهذه الإيصالات
+  // احتساب أي ردود عربون جزئية مكتملة أو معلّقة باعتماد (أو مسوّاة نقداً بديلاً) ومرتبطة بهذه الإيصالات
   const partialRefundRows = await tx
     .select({
       amount: receipts.amount,
+      status: receipts.status,
       internalNote: receipts.internalNote,
     })
     .from(receipts)
@@ -85,7 +86,13 @@ export async function loadWorkOrderDepositReceiptBalances(
       and(
         eq(receipts.workOrderId, order.id),
         eq(receipts.direction, "OUT"),
-        inArray(receipts.status, ["COMPLETED", "PENDING"]),
+        or(
+          inArray(receipts.status, ["COMPLETED", "PENDING"]),
+          and(
+            eq(receipts.status, "FAILED"),
+            like(receipts.internalNote, "%:REPLACED_BY:%"),
+          ),
+        ),
         or(
           like(receipts.internalNote, `WO_DEPOSIT_REFUND:${order.id}:%`),
           like(receipts.internalNote, `WORK_ORDER_CUSTOMER_REFUND:DIRECT:${order.id}:%`),

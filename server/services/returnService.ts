@@ -129,6 +129,7 @@ import {
   loadRefundCaps,
 } from "./returns/refundCaps";
 import {
+  allocateSplitRefundLegsAcrossGoodsAndExtra,
   lockInvoiceExtraChargesForReversalTx,
   reverseInvoiceExtraChargesInTx,
   type ExtraChargeReturnSelection,
@@ -542,7 +543,12 @@ export async function returnSaleInTx(
               componentRights: options.componentRights,
               componentRefunds: options.componentRefunds,
             }
-          : input,
+          : options.splitRefundLegs
+            ? {
+                input,
+                splitRefundLegs: options.splitRefundLegs,
+              }
+            : input,
       )
     : null;
   // Idempotency: تكرار الطلب نفسه يُعاد تشغيله بنتيجة المرتجع الأول بلا استرداد مكرّر.
@@ -1699,7 +1705,8 @@ export async function returnSaleInTx(
         }),
       });
     }
-    const refundMethod = refund?.method;
+    const refundMethod =
+      refund?.method ?? options.splitRefundLegs?.[0]?.method;
     const effectiveFeeDeduction = round2(
       Decimal.min(
         maxRecoupableDeliveryFee,
@@ -1910,9 +1917,17 @@ export async function returnSaleInTx(
         });
       }
     }
+    const cashRefundAmount = options.splitRefundLegs
+      ? round2(
+          options.splitRefundLegs
+            .filter((leg) => leg.method === "CASH")
+            .reduce((sum, leg) => sum.plus(money(leg.amount)), money(0)),
+        )
+      : refundMethod === "CASH"
+        ? requestedRefund
+        : money(0);
     if (
-      refundMethod === "CASH" &&
-      requestedRefund.gt(0) &&
+      cashRefundAmount.gt(0) &&
       prelockedRefundSource != null
     ) {
       if (prelockedRefundSource.cashBucket === "TREASURY") {
@@ -1922,7 +1937,7 @@ export async function returnSaleInTx(
         branchId: Number(inv.branchId),
         cashBucket: prelockedRefundSource.cashBucket,
         shiftId: prelockedRefundSource.shiftId,
-        amount: requestedRefund,
+        amount: cashRefundAmount,
         operation: "استرداد مرتجع البيع نقداً",
       });
     }
@@ -2073,6 +2088,16 @@ export async function returnSaleInTx(
     const { refundRequest: extraOnlyRefundReq } = await validateRefundAgainstCaps(
       money(0),
     );
+    const extraOnlySplit =
+      options.splitRefundLegs &&
+      options.splitRefundLegs.length > 0 &&
+      extraOnlyRefundReq.gt(0)
+        ? allocateSplitRefundLegsAcrossGoodsAndExtra(
+            options.splitRefundLegs,
+            money(0),
+            extraOnlyRefundReq,
+          ).extraLegs
+        : undefined;
     const extraOnlyMethod =
       refund && extraOnlyRefundReq.gt(0) && refund.method !== "CHECK"
         ? refund.method
@@ -2088,6 +2113,7 @@ export async function returnSaleInTx(
         inv.customerId != null ? Number(inv.customerId) : null,
       reference: refund?.reference ?? null,
       maxPayout: extraOnlyRefundReq,
+      ...(extraOnlySplit ? { payoutLegs: extraOnlySplit } : {}),
       allowCourierCustodyRelease: isUnremittedDelivery,
       reason:
         resolutionReason ??
@@ -3523,8 +3549,19 @@ export async function returnSaleInTx(
     returnedTotal,
     totalPartialRefundRequest,
   );
-  const goodsRefundLegs: ComponentRightsRefundLeg[] =
-    hasExtraChargeLines && !options.componentRefunds && refund
+  const splitAllocated =
+    hasExtraChargeLines &&
+    options.splitRefundLegs &&
+    options.splitRefundLegs.length > 0
+      ? allocateSplitRefundLegsAcrossGoodsAndExtra(
+          options.splitRefundLegs,
+          partialGoodsRefundRequest,
+          partialExtraRefundRequest,
+        )
+      : null;
+  const goodsRefundLegs: ComponentRightsRefundLeg[] = splitAllocated
+    ? splitAllocated.goodsLegs
+    : hasExtraChargeLines && !options.componentRefunds && refund
       ? partialGoodsRefundRequest.gt(0)
         ? [{ ...refund, amount: partialGoodsRefundRequest.toFixed(2) }]
         : []
@@ -3749,6 +3786,7 @@ export async function returnSaleInTx(
             inv.customerId != null ? Number(inv.customerId) : null,
           reference: refund?.reference ?? null,
           maxPayout: partialExtraRefundRequest,
+          ...(splitAllocated ? { payoutLegs: splitAllocated.extraLegs } : {}),
           allowCourierCustodyRelease: isUnremittedDelivery,
           reason:
             resolutionReason ??
