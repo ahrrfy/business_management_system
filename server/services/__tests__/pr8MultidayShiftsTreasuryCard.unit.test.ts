@@ -1,6 +1,16 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { and, lt, or, sql } from "drizzle-orm";
+import { MySqlDialect } from "drizzle-orm/mysql-core";
 import { describe, expect, it } from "vitest";
+import {
+  branches,
+  cashDailyReconciliations,
+  idempotencyKeys,
+  receipts,
+  shifts,
+} from "../../../drizzle/schema";
+import type { Tx } from "../../db";
 import {
   DAY_CLOSE_CARRYOVER_IN_LABEL,
   LONG_OPEN_SHIFT_ALERT_BANNER,
@@ -21,6 +31,12 @@ import {
   debitLine,
   type PostingSourceComponents,
 } from "../accounting/postingEngine";
+import {
+  assertCashOutAvailable,
+  assertCashTransferAvailable,
+  lockCashSourceForUpdate,
+} from "../cash/cashAvailability";
+import { checkIdempotency, idempotencyHash } from "../idempotency";
 import { money, toDbMoney } from "../money";
 
 const readRepoFile = (relPath: string) =>
@@ -82,11 +98,61 @@ describe("PR8 — الورديات الممتدة لعدة أيام، المطا
       expect(shiftRouterSrc).toContain("baghdadDayRangeUtc(i.from, i.to)");
       expect(shiftRouterSrc).toContain("gte(shifts.openedAt, start)");
       expect(shiftRouterSrc).toContain("gte(shifts.closedAt, start)");
-      expect(shiftRouterSrc).toContain("COALESCE(${shifts.closedAt}, ${shifts.openedAt}) DESC");
+      expect(shiftRouterSrc).toContain("COALESCE(${shifts.closedAt}, ${shifts.openedAt})");
+      expect(shiftRouterSrc).toContain("cursorEffectiveAt");
       expect(shiftsPageSrc).toContain("fmtBaghdadDateTime");
       expect(shiftsPageSrc).toContain("LongOpenShiftsBanner");
       expect(shiftsPageSrc).toContain("ShiftRowLifecycleBadges");
       expect(openPanelSrc).toContain("LONG_OPEN_SHIFT_ALERT_BANNER");
+    });
+
+    it("يضمن ترقيم المؤشر المركب (COALESCE(closedAt, openedAt), id) عدم إسقاط أو تكرار الورديات المرحّلة", () => {
+      const dialect = new MySqlDialect();
+      const cursorId = 10;
+      const cursorEffectiveAt = new Date("2026-12-17T15:00:00.000Z");
+      const effectiveTsExpr = sql`COALESCE(${shifts.closedAt}, ${shifts.openedAt})`;
+      const keysetPredicate = or(
+        sql`${effectiveTsExpr} < ${cursorEffectiveAt}`,
+        and(sql`${effectiveTsExpr} = ${cursorEffectiveAt}`, lt(shifts.id, cursorId)),
+      )!;
+      const compiled = dialect.sqlToQuery(keysetPredicate);
+      expect(compiled.sql).toContain("COALESCE(");
+      expect(compiled.params).toContain(cursorId);
+
+      // محاكاة صفوف فعلية: الوردية #10 فُتحت قبل #12 (id أصغر) لكن أُغلقت بعدها (effectiveAt أحدث)
+      const allShifts = [
+        {
+          id: 10,
+          openedAt: new Date("2026-12-15T08:00:00.000Z"),
+          closedAt: new Date("2026-12-17T15:00:00.000Z"),
+        },
+        {
+          id: 14,
+          openedAt: new Date("2026-12-17T07:00:00.000Z"),
+          closedAt: new Date("2026-12-17T15:00:00.000Z"),
+        },
+        {
+          id: 12,
+          openedAt: new Date("2026-12-16T08:00:00.000Z"),
+          closedAt: new Date("2026-12-16T18:00:00.000Z"),
+        },
+      ].sort((a, b) => {
+        const tsA = (a.closedAt ?? a.openedAt).getTime();
+        const tsB = (b.closedAt ?? b.openedAt).getTime();
+        return tsB - tsA || b.id - a.id;
+      });
+      // الترتيب الصحيح: #14 (17/12 15:00, id=14) -> #10 (17/12 15:00, id=10) -> #12 (16/12 18:00, id=12)
+      expect(allShifts.map((s) => s.id)).toEqual([14, 10, 12]);
+
+      const page1 = allShifts.slice(0, 2);
+      const cursor = page1[page1.length - 1]!;
+      const cursorTs = (cursor.closedAt ?? cursor.openedAt).getTime();
+      const page2 = allShifts.filter((s) => {
+        const ts = (s.closedAt ?? s.openedAt).getTime();
+        return ts < cursorTs || (ts === cursorTs && s.id < cursor.id);
+      });
+      // الوردية #12 تظهر في الصفحة الثانية رغم أن id=12 أكبر من cursor.id=10!
+      expect(page2.map((s) => s.id)).toEqual([12]);
     });
 
     it("يطابق الورديات المغلقة مالياً في يوم إغلاقها الفعلي دون ازدواج عدّ في يوم فتحها", () => {
@@ -119,9 +185,153 @@ describe("PR8 — الورديات الممتدة لعدة أيام، المطا
       expect(shiftServiceSrc).toContain('"shift.recountClosed"');
       expect(shiftServiceSrc).toContain("SHIFT_FLOAT_FROM_TREASURY");
       expect(shiftServiceSrc).toContain("SHR-${input.shiftId}-");
+      expect(shiftServiceSrc).toContain("allowClosedShiftCorrection: true");
       expect(recountDialogSrc).toContain("إعادة عدّ وتصحيح وردية مغلقة بالخطأ");
       expect(recountDialogSrc).toContain("<MoneyInput");
       expect(recountDialogSrc).toContain("sm:max-w-lg");
+    });
+
+    it("يسمح لـ allowClosedShiftCorrection فقط بتسوية درج وردية مغلقة ذرياً مع استمرار رفض الصرف العادي أو غير الممول", async () => {
+      const dialect = new MySqlDialect();
+      function buildCashAvailabilityTx(opts: {
+        shiftStatus?: "OPEN" | "CLOSED";
+        dailyReconClosed?: boolean;
+        drawerReceipts: Array<{ direction: "IN" | "OUT"; amount: string }>;
+        treasuryReceipts: Array<{ direction: "IN" | "OUT"; amount: string }>;
+      }): Tx {
+        return {
+          select: () => {
+            let selectedTable: unknown = null;
+            let whereSql = "";
+            const resolveRows = () => {
+              if (selectedTable === shifts) {
+                return [
+                  {
+                    id: 77,
+                    branchId: 1,
+                    status: opts.shiftStatus ?? "CLOSED",
+                    openingBalance: "50000.00",
+                  },
+                ];
+              }
+              if (selectedTable === branches) {
+                return [{ id: 1 }];
+              }
+              if (selectedTable === cashDailyReconciliations) {
+                return opts.dailyReconClosed ? [{ id: 5, status: "CLOSED" }] : [];
+              }
+              if (selectedTable === receipts) {
+                return whereSql.includes("shiftId")
+                  ? opts.drawerReceipts
+                  : opts.treasuryReceipts;
+              }
+              return [];
+            };
+            const chain: Record<string, unknown> = {
+              from: (tbl: unknown) => {
+                selectedTable = tbl;
+                return chain;
+              },
+              where: (cond: unknown) => {
+                if (cond) {
+                  whereSql = dialect.sqlToQuery(cond as Parameters<typeof dialect.sqlToQuery>[0]).sql;
+                }
+                return chain;
+              },
+              for: () => chain,
+              limit: () => chain,
+              then: (resolve: (val: unknown) => unknown) =>
+                Promise.resolve(resolveRows()).then(resolve),
+            };
+            return chain;
+          },
+        } as unknown as Tx;
+      }
+
+      const txForRecount = buildCashAvailabilityTx({
+        shiftStatus: "CLOSED",
+        dailyReconClosed: false,
+        // افتتاحي 50,000 + مبيعات 100,000 - تسليم سابق 120,000 = متبقٍ في الدرج 30,000
+        drawerReceipts: [
+          { direction: "IN", amount: "100000.00" },
+          { direction: "OUT", amount: "120000.00" },
+        ],
+        treasuryReceipts: [{ direction: "IN", amount: "500000.00" }],
+      });
+
+      // ١) المسارات العادية ترفض الصرف من درج وردية مغلقة عند غياب allowClosedShiftCorrection
+      await expect(
+        lockCashSourceForUpdate(txForRecount, {
+          branchId: 1,
+          cashBucket: "DRAWER",
+          shiftId: 77,
+        }),
+      ).rejects.toThrow(/وردية مغلقة/);
+
+      // ٢) إعادة العدّ بالزيادة (CLOSED DRAWER -> TREASURY أو SV OUT) تنجح مع فحص الرصيد الفعلي
+      const drawerOut = await assertCashOutAvailable(txForRecount, {
+        branchId: 1,
+        cashBucket: "DRAWER",
+        shiftId: 77,
+        amount: "30000.00",
+        operation: "توريد فرق إعادة عدّ الوردية",
+        allowClosedShiftCorrection: true,
+      });
+      expect(drawerOut).toEqual({
+        cashBucket: "DRAWER",
+        shiftId: 77,
+        availableBefore: "30000.00",
+        availableAfter: "0.00",
+      });
+
+      // ٣) إعادة العدّ ترفض المبلغ غير الممول حتى مع allowClosedShiftCorrection: true
+      await expect(
+        assertCashOutAvailable(txForRecount, {
+          branchId: 1,
+          cashBucket: "DRAWER",
+          shiftId: 77,
+          amount: "35000.00",
+          operation: "توريد فرق غير ممول",
+          allowClosedShiftCorrection: true,
+        }),
+      ).rejects.toThrow(/أقل من المطلوب/);
+
+      // ٤) إعادة العدّ بالنقصان (TREASURY -> CLOSED DRAWER عبر SHR-*) تنجح ذرياً
+      const treasuryToClosedDrawer = await assertCashTransferAvailable(txForRecount, {
+        source: { branchId: 1, cashBucket: "TREASURY" },
+        destination: {
+          branchId: 1,
+          cashBucket: "DRAWER",
+          shiftId: 77,
+          allowClosedShiftCorrection: true,
+        },
+        amount: "20000.00",
+        operation: "استرداد فرق إعادة عدّ الوردية من الخزينة إلى الدرج",
+      });
+      expect(treasuryToClosedDrawer).toEqual({
+        cashBucket: "TREASURY",
+        shiftId: null,
+        availableBefore: "500000.00",
+        availableAfter: "480000.00",
+      });
+
+      // ٥) إذا كانت مطابقة اليوم مغلقة تظلّ العملية ممنوعة (allowClosedCashDay غير مفعّل)
+      const txClosedDay = buildCashAvailabilityTx({
+        shiftStatus: "CLOSED",
+        dailyReconClosed: true,
+        drawerReceipts: [],
+        treasuryReceipts: [{ direction: "IN", amount: "500000.00" }],
+      });
+      await expect(
+        assertCashOutAvailable(txClosedDay, {
+          branchId: 1,
+          cashBucket: "DRAWER",
+          shiftId: 77,
+          amount: "10000.00",
+          operation: "تصحيح في يوم مغلق",
+          allowClosedShiftCorrection: true,
+        }),
+      ).rejects.toThrow(/مطابقة نقد اليوم مغلقة/);
     });
 
     it("يتحقق من قيد عكس تغذية رأس المال (reverseTreasuryFunding) وتوازنه المحاسبي", () => {
@@ -260,6 +470,85 @@ describe("PR8 — الورديات الممتدة لعدة أيام، المطا
       const cardPageSrc = readRepoFile("client/src/pages/CardAccount.tsx");
       expect(cardPageSrc).toContain("تصفية حساب البطاقة المصرفية (الماستر)");
       expect(cardPageSrc).toContain("عمولة المصرف (MDR)");
+      expect(cardPageSrc).toContain(
+        "[effBranch, settleGrossAmount, settleFeeAmount, settleReferenceNote]",
+      );
+    });
+
+    it("يرفض إعادة استخدام clientRequestId في تصفية الماستر عند اختلاف الفرع أو المبلغ أو عمولة MDR ويعيد النتيجة عند التطابق التام", async () => {
+      const originalHash = idempotencyHash({
+        branchId: 1,
+        grossAmount: "1000000.00",
+        feeAmount: "15000.00",
+        referenceNote: "BATCH-01",
+      });
+      const sameReplayHash = idempotencyHash({
+        branchId: 1,
+        grossAmount: "1000000.00",
+        feeAmount: "15000.00",
+        referenceNote: "BATCH-01",
+      });
+      const mutatedFeeHash = idempotencyHash({
+        branchId: 1,
+        grossAmount: "1000000.00",
+        feeAmount: "20000.00",
+        referenceNote: "BATCH-01",
+      });
+      const mutatedBranchHash = idempotencyHash({
+        branchId: 2,
+        grossAmount: "1000000.00",
+        feeAmount: "15000.00",
+        referenceNote: "BATCH-01",
+      });
+
+      expect(sameReplayHash).toBe(originalHash);
+      expect(mutatedFeeHash).not.toBe(originalHash);
+      expect(mutatedBranchHash).not.toBe(originalHash);
+
+      const fakeIdemTx = {
+        select: () => {
+          const chain: Record<string, unknown> = {
+            from: (tbl: unknown) => {
+              expect(tbl).toBe(idempotencyKeys);
+              return chain;
+            },
+            where: () => chain,
+            for: () => chain,
+            limit: () => Promise.resolve([{ refId: 901, payloadHash: originalHash }]),
+          };
+          return chain;
+        },
+      } as unknown as Tx;
+
+      await expect(
+        checkIdempotency(
+          fakeIdemTx,
+          "cardAccount.settleBatch",
+          "req-card-1",
+          sameReplayHash,
+          { requireStoredHash: true, forUpdate: true },
+        ),
+      ).resolves.toBe(901);
+
+      await expect(
+        checkIdempotency(
+          fakeIdemTx,
+          "cardAccount.settleBatch",
+          "req-card-1",
+          mutatedFeeHash,
+          { requireStoredHash: true, forUpdate: true },
+        ),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+
+      await expect(
+        checkIdempotency(
+          fakeIdemTx,
+          "cardAccount.settleBatch",
+          "req-card-1",
+          mutatedBranchHash,
+          { requireStoredHash: true, forUpdate: true },
+        ),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
     });
 
     it("يفرض عزل الفروع في الصيرفة عبر canCrossBranches بلا ?? 1 ويوحّد effectiveCarryingIqd وشطب الديون والقيود اليدوية", () => {

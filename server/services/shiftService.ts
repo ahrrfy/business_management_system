@@ -1188,7 +1188,12 @@ export async function recountClosedShift(
         assertTreasuryOutException("SHIFT_FLOAT_INTERNAL");
         await assertCashTransferAvailable(tx, {
           source: { branchId, cashBucket: "TREASURY" },
-          destination: { branchId, cashBucket: "DRAWER", shiftId: input.shiftId },
+          destination: {
+            branchId,
+            cashBucket: "DRAWER",
+            shiftId: input.shiftId,
+            allowClosedShiftCorrection: true,
+          },
           amount: excessAmount,
           operation: "استرداد فرق إعادة عدّ الوردية من الخزينة إلى الدرج",
         });
@@ -1376,6 +1381,7 @@ export async function recountClosedShift(
           shiftId: input.shiftId,
           amount: oldSurplus,
           operation: "عكس زيادة وردية سابقة عند إعادة العدّ",
+          allowClosedShiftCorrection: true,
         });
         const revOutRes = await tx.insert(receipts).values({
           branchId,
@@ -1457,6 +1463,7 @@ export async function recountClosedShift(
           shiftId: input.shiftId,
           amount: shortageAmount,
           operation: "تسجيل عجز وردية بعد إعادة العدّ",
+          allowClosedShiftCorrection: true,
         });
         const outRes = await tx.insert(receipts).values({
           branchId,
@@ -1554,6 +1561,7 @@ export async function recountClosedShift(
             branchId,
             amount: toDbMoney(deltaCounted),
             notes: `فرق إعادة عدّ وردية #${input.shiftId}: ${recountReason}`,
+            allowClosedShiftCorrection: true,
           },
           { ...actor, branchId, role: liveRole },
         );

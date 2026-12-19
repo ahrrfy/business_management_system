@@ -49,6 +49,10 @@ export function ShiftRecountDialog({
   const [clientRequestId, setClientRequestId] = useState(newClientRequestId);
 
   useEffect(() => {
+    setClientRequestId(newClientRequestId());
+  }, [countedCash, varianceCode, recountReason]);
+
+  useEffect(() => {
     if (target) {
       setCountedCash(target.countedCash ?? "0");
       setBreakdown({});

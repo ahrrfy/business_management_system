@@ -29,7 +29,7 @@ import { withTx } from "./tx";
 import { utcTodayStart } from "./businessDay";
 import { lockCashSourceForUpdate, MATERIALIZED_RECEIPT_STATUS_SQL } from "./cash/cashAvailability";
 import { getTreasuryBalance } from "./cashTransferService";
-import { findIdempotentRefId, recordIdempotencyKey } from "./idempotency";
+import { checkIdempotency, idempotencyHash, recordIdempotencyKey } from "./idempotency";
 import {
   createPostingIntent,
   creditLine,
@@ -684,50 +684,105 @@ export async function settleCardBatchToTreasury(
       }),
     });
   }
-  const noteSuffix = input.referenceNote?.trim() ? ` — ${input.referenceNote.trim()}` : "";
+  const normalizedNote = input.referenceNote?.trim() ?? "";
+  const noteSuffix = normalizedNote ? ` — ${normalizedNote}` : "";
+  const payloadHash = idempotencyHash({
+    branchId,
+    grossAmount: toDbMoney(gross),
+    feeAmount: toDbMoney(fee),
+    referenceNote: normalizedNote,
+  });
 
   return withTx(async (tx) => {
-    const existingTreasuryReceiptId = await findIdempotentRefId(
-      tx,
-      "cardAccount.settleBatch",
-      clientRequestId,
-    );
-    if (existingTreasuryReceiptId != null) {
+    const loadReplayIfRecorded = async (): Promise<SettleCardBatchResult | null> => {
+      const existingTreasuryReceiptId = await checkIdempotency(
+        tx,
+        "cardAccount.settleBatch",
+        clientRequestId,
+        payloadHash,
+        { requireStoredHash: true, forUpdate: true },
+      );
+      if (existingTreasuryReceiptId == null) return null;
+
       const existingRows = rowsOf(
         await tx.execute(sql`
-          SELECT id, referenceNumber, CAST(amount AS CHAR) AS amount
+          SELECT id, branchId, referenceNumber, CAST(amount AS CHAR) AS amount
           FROM receipts
           WHERE id = ${existingTreasuryReceiptId}
           LIMIT 1
         `),
       );
       const existing = existingRows[0];
-      const ref = String(existing?.referenceNumber ?? "");
+      if (!existing) {
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "سند تصفية البطاقة المرتبط بمفتاح عدم التكرار مفقود",
+        });
+      }
+      const ref = String(existing.referenceNumber ?? "");
+      const storedBranchId = Number(existing.branchId);
+      const siblingRows = rowsOf(
+        await tx.execute(sql`
+          SELECT id, referenceNumber, CAST(amount AS CHAR) AS amount
+          FROM receipts
+          WHERE branchId = ${storedBranchId}
+            AND paymentMethod = 'CARD'
+            AND direction = 'OUT'
+            AND referenceNumber IN (${ref}, ${`${ref}-FEE`})
+        `),
+      );
+      const cardOutRow = siblingRows.find((r) => String(r.referenceNumber) === ref);
+      const feeRow = siblingRows.find((r) => String(r.referenceNumber) === `${ref}-FEE`);
+      const storedNet = money(existing.amount ?? 0);
+      const storedFee = feeRow ? money(feeRow.amount ?? 0) : money(0);
+      const storedGross = storedNet.plus(storedFee);
+
+      if (
+        storedBranchId !== branchId ||
+        !storedGross.eq(gross) ||
+        !storedFee.eq(fee)
+      ) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "تعارض في معرّف طلب تصفية البطاقة المصرفية",
+            why: `المعرّف المُرسل مستخدم مسبقاً لتصفية بفرع/مبلغ مختلف (الفرع #${storedBranchId}، الإجمالي ${toDbMoney(storedGross)}، العمولة ${toDbMoney(storedFee)})`,
+            doThis: "حدّث الشاشة لتوليد معرّف طلب جديد قبل تنفيذ تصفية ببيانات مختلفة",
+          }),
+        });
+      }
+
       const balRows = rowsOf(
         await tx.execute(sql`
           SELECT CAST(COALESCE(SUM(${SIGNED}), 0) AS CHAR) AS bal
           FROM receipts r
-          WHERE ${accountWhere("CARD")} AND r.branchId = ${branchId}
+          WHERE ${accountWhere("CARD")} AND r.branchId = ${storedBranchId}
         `),
       );
       const cardBalAfter = toDbMoney(money(balRows[0]?.bal ?? 0));
-      const treasuryBalAfter = toDbMoney(await getTreasuryBalance(tx, branchId));
+      const treasuryBalAfter = toDbMoney(await getTreasuryBalance(tx, storedBranchId));
       return {
         settlementReference: ref,
-        branchId,
-        grossAmount: toDbMoney(gross),
-        feeAmount: toDbMoney(fee),
-        netTreasuryAmount: toDbMoney(net),
-        cardOutReceiptId: 0,
+        branchId: storedBranchId,
+        grossAmount: toDbMoney(storedGross),
+        feeAmount: toDbMoney(storedFee),
+        netTreasuryAmount: toDbMoney(storedNet),
+        cardOutReceiptId: cardOutRow ? Number(cardOutRow.id) : 0,
         treasuryInReceiptId: existingTreasuryReceiptId,
-        feeReceiptId: null,
+        feeReceiptId: feeRow ? Number(feeRow.id) : null,
         cardBalanceAfter: cardBalAfter,
         treasuryBalanceAfter: treasuryBalAfter,
       };
-    }
+    };
+
+    const earlyReplay = await loadReplayIfRecorded();
+    if (earlyReplay) return earlyReplay;
 
     await assertPeriodOpen(tx, new Date());
     await lockCashSourceForUpdate(tx, { branchId, cashBucket: "TREASURY" });
+
+    const lockedReplay = await loadReplayIfRecorded();
+    if (lockedReplay) return lockedReplay;
 
     const beforeRows = rowsOf(
       await tx.execute(sql`
@@ -880,6 +935,7 @@ export async function settleCardBatchToTreasury(
       "cardAccount.settleBatch",
       clientRequestId,
       treasuryInReceiptId,
+      payloadHash,
     );
 
     const afterRows = rowsOf(

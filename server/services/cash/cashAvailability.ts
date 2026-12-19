@@ -19,6 +19,8 @@ export interface CashOutAvailabilityInput {
   shiftId?: number | null;
   amount: DecimalInput;
   operation: string;
+  /** محصور حصراً بمسار إعادة عدّ وتصحيح وردية مغلقة بالخطأ (recountClosedShift) بعد قفل صف الوردية والتحقق من شروطها. */
+  allowClosedShiftCorrection?: boolean;
 }
 
 export interface CashOutAvailabilityResult {
@@ -34,6 +36,8 @@ export interface CashAccountRef {
   shiftId?: number | null;
   /** لمسار إقفال المطابقة نفسه وإعادة طلبه فقط؛ كتّاب النقد العاديون لا يمررونه. */
   allowClosedCashDay?: boolean;
+  /** محصور حصراً بمسار إعادة عدّ وتصحيح وردية مغلقة بالخطأ (recountClosedShift). */
+  allowClosedShiftCorrection?: boolean;
 }
 
 export interface MaterializedCashReceiptWrite {
@@ -472,7 +476,10 @@ export async function lockCashSourceForUpdate(
         .limit(1)
     )[0];
     if (!shift) throw new TRPCError({ code: "NOT_FOUND", message: "الوردية غير موجودة" });
-    if (shift.status !== "OPEN") {
+    if (
+      shift.status !== "OPEN" &&
+      !(input.allowClosedShiftCorrection === true && shift.status === "CLOSED")
+    ) {
       throw new TRPCError({ code: "PRECONDITION_FAILED", message: "لا يمكن الصرف النقدي من وردية مغلقة" });
     }
     if (Number(shift.branchId) !== input.branchId) {
@@ -627,6 +634,7 @@ export async function assertCashTransferAvailable(
     shiftId: input.source.shiftId,
     amount: input.amount,
     operation: input.operation,
+    allowClosedShiftCorrection: input.source.allowClosedShiftCorrection === true,
   });
   if (
     input.requireFullSourceBalance &&

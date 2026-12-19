@@ -1,6 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import { and, desc, eq, gte, inArray, isNull, lt, or, sql, type SQL } from "drizzle-orm";
-import { paginateKeyset, countIfOffset } from "../lib/paginateKeyset";
+import { countIfOffset } from "../lib/paginateKeyset";
 import { escLike } from "../lib/sqlLike";
 import { z } from "zod";
 import { appErrorMessage } from "@shared/errors";
@@ -134,42 +134,49 @@ export const shiftRouter = router({
           )!,
         );
       }
-      // /simplify ٣٠/٦: paginateKeyset + countIfOffset.
-      const { rows, hasMore, nextCursor, usingCursor } = await paginateKeyset({
-        cursor: i.cursor,
-        limit: i.limit,
-        offset: i.offset,
-        defaultLimit: 50,
-        idCol: shifts.id,
-        baseConds: conds,
-        runQuery: (where, lim, off) => db
-          .select({
-            id: shifts.id,
-            branchId: shifts.branchId,
-            branchName: branches.name,
-            userId: shifts.userId,
-            userName: users.name,
-            openingBalance: shifts.openingBalance,
-            expectedCash: shifts.expectedCash,
-            countedCash: shifts.countedCash,
-            variance: shifts.variance,
-            status: shifts.status,
-            shiftType: shifts.shiftType,
-            countedBreakdown: shifts.countedBreakdown,
-            openedAt: shifts.openedAt,
-            closedAt: shifts.closedAt,
-          })
-          .from(shifts)
-          .leftJoin(users, eq(shifts.userId, users.id))
-          .leftJoin(branches, eq(shifts.branchId, branches.id))
-          .where(where)
-          .orderBy(
-            sql`COALESCE(${shifts.closedAt}, ${shifts.openedAt}) DESC`,
-            desc(shifts.id),
-          )
-          .limit(lim)
-          .offset(off),
-      });
+      const effectiveTsExpr = sql`COALESCE(${shifts.closedAt}, ${shifts.openedAt})`;
+      const usingCursor = i.cursor != null;
+      const effLimit = i.limit ?? 50;
+      const queryConds = [...conds];
+      if (usingCursor) {
+        const cursorEffectiveAt = sql`(SELECT COALESCE(s_cur.closedAt, s_cur.openedAt) FROM shifts s_cur WHERE s_cur.id = ${i.cursor!})`;
+        queryConds.push(
+          or(
+            sql`${effectiveTsExpr} < ${cursorEffectiveAt}`,
+            and(sql`${effectiveTsExpr} = ${cursorEffectiveAt}`, lt(shifts.id, i.cursor!)),
+          )!,
+        );
+      }
+      const queryWhere = queryConds.length ? and(...queryConds) : undefined;
+      const fetchLimit = usingCursor ? effLimit + 1 : effLimit;
+      const fetchOffset = usingCursor ? 0 : (i.offset ?? 0);
+      const rawRows = await db
+        .select({
+          id: shifts.id,
+          branchId: shifts.branchId,
+          branchName: branches.name,
+          userId: shifts.userId,
+          userName: users.name,
+          openingBalance: shifts.openingBalance,
+          expectedCash: shifts.expectedCash,
+          countedCash: shifts.countedCash,
+          variance: shifts.variance,
+          status: shifts.status,
+          shiftType: shifts.shiftType,
+          countedBreakdown: shifts.countedBreakdown,
+          openedAt: shifts.openedAt,
+          closedAt: shifts.closedAt,
+        })
+        .from(shifts)
+        .leftJoin(users, eq(shifts.userId, users.id))
+        .leftJoin(branches, eq(shifts.branchId, branches.id))
+        .where(queryWhere)
+        .orderBy(sql`${effectiveTsExpr} DESC`, desc(shifts.id))
+        .limit(fetchLimit)
+        .offset(fetchOffset);
+      const hasMore = usingCursor ? rawRows.length > effLimit : rawRows.length === effLimit;
+      const rows = usingCursor && hasMore ? rawRows.slice(0, effLimit) : rawRows;
+      const nextCursor = hasMore && rows.length ? Number(rows[rows.length - 1]!.id) : null;
       const total = await countIfOffset(
         usingCursor,
         async () => {

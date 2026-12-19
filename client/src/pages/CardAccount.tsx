@@ -115,6 +115,9 @@ export default function CardAccount() {
   const [settleFeeAmount, setSettleFeeAmount] = useState("0");
   const [settleReferenceNote, setSettleReferenceNote] = useState("");
   const [settleClientRequestId, setSettleClientRequestId] = useState(newClientRequestId);
+  useEffect(() => {
+    setSettleClientRequestId(newClientRequestId());
+  }, [effBranch, settleGrossAmount, settleFeeAmount, settleReferenceNote]);
   const utils = trpc.useUtils();
   const settleBatchMut = trpc.cardAccount.settleBatch.useMutation({
     onSuccess: async (res) => {
