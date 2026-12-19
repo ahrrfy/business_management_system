@@ -14,6 +14,7 @@ import { ErrorState } from "@/components/PageState";
 import { DataTable } from "@/components/data-table/DataTable";
 import type { ColumnDef } from "@tanstack/react-table";
 import { CommissionGuide } from "@/components/commissions/CommissionGuide";
+import { CommissionDisburseDialog } from "@/components/commissions/CommissionDisburseDialog";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { MonthPicker, thisMonth } from "@/components/form/MonthPicker";
@@ -86,6 +87,7 @@ export default function CommissionRuns() {
   const run = runQ.data ?? null;
 
   const [computeOpen, setComputeOpen] = useState(false);
+  const [disburseOpen, setDisburseOpen] = useState(false);
   const [computePeriod, setComputePeriod] = useState(thisMonth());
   const [detailLine, setDetailLine] = useState<RunLine | null>(null);
   const [approvalReason, setApprovalReason] = useState("");
@@ -486,7 +488,21 @@ export default function CommissionRuns() {
               <Link2 className="size-3" aria-hidden /> أُدرجت في مسيّر رواتب {run.period}
             </Link>
           )}
+          {run.status === "approved" && run.payrollRunId == null && run.standaloneDisbursed && (
+            <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium badge-status-active">
+              <Check className="size-3" aria-hidden /> صرفت مستقلة ({run.standaloneDisbursedCount} موظف)
+            </span>
+          )}
           <div className="flex-1" />
+          {run.status === "approved" &&
+            run.payrollRunId == null &&
+            !run.standaloneDisbursed &&
+            (run.positiveLineCount ?? 0) > (run.standaloneDisbursedCount ?? 0) &&
+            canApproveCompany && (
+              <Button size="sm" onClick={() => setDisburseOpen(true)} disabled={busy}>
+                <Wallet className="size-4" /> صرف العمولات مستقلا
+              </Button>
+            )}
           <Button variant="outline" size="sm" onClick={exportExcel} disabled={lines.length === 0}>
             <FileDown className="size-4" /> Excel
           </Button>
@@ -601,6 +617,15 @@ export default function CommissionRuns() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <CommissionDisburseDialog
+        open={disburseOpen}
+        onOpenChange={setDisburseOpen}
+        run={run}
+        isOwner={me.data?.isOwner === true}
+        defaultBranchId={me.data?.branchId ?? null}
+        onDisbursed={refresh}
+      />
 
       {/* حوار تفاصيل سطر */}
       <Dialog open={!!detailLine} onOpenChange={(o) => !o && setDetailLine(null)}>

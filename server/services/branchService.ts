@@ -11,12 +11,23 @@
  */
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
-import { and, asc, eq, ne } from "drizzle-orm";
-import { branches, branchStock, storeSettings } from "../../drizzle/schema";
-import { getDb } from "../db";
+import { and, asc, eq, gt, inArray, ne, or, sql } from "drizzle-orm";
+import {
+  branches,
+  branchStock,
+  cashTransfers,
+  deliveryConsignments,
+  deliveryParties,
+  receipts,
+  shifts,
+  storeSettings,
+} from "../../drizzle/schema";
+import { getDb, type Tx } from "../db";
 import { extractInsertId } from "../lib/insertId";
 import { createTtlCache } from "../lib/ttlCache";
+import { computeDrawerCashBalance } from "./cash/cashAvailability";
 import { ensureBranchStockRowsForBranch } from "./inventory/stockLock";
+import { money, round2, toDbMoney } from "./money";
 import { withTx, type Actor } from "./tx";
 
 export type BranchType = "MAIN" | "SALES";
@@ -236,10 +247,198 @@ export async function setBranchActive(id: number, isActive: boolean, _actor: Act
           }),
         });
       }
+
+      await assertBranchDeactivationCustodyClearTx(tx, id, b.name);
     }
 
     await tx.update(branches).set({ isActive }).where(eq(branches.id, id));
     invalidateActiveBranchesCache();
     return { id, isActive };
   });
+}
+
+async function assertBranchDeactivationCustodyClearTx(
+  tx: Tx,
+  branchId: number,
+  branchName: string,
+): Promise<void> {
+  const openItems: string[] = [];
+
+  // 1) الورديات المفتوحة + عهدة النقد الحيّة داخل الأدراج
+  const openShifts = await tx
+    .select({
+      id: shifts.id,
+      userId: shifts.userId,
+      openingBalance: shifts.openingBalance,
+    })
+    .from(shifts)
+    .where(and(eq(shifts.branchId, branchId), eq(shifts.status, "OPEN")))
+    .for("share");
+
+  if (openShifts.length > 0) {
+    let totalActiveDrawerCustody = money(0);
+    for (const s of openShifts) {
+      const bal = await computeDrawerCashBalance(
+        tx,
+        Number(s.id),
+        s.openingBalance,
+      );
+      if (!bal.isZero()) {
+        totalActiveDrawerCustody = round2(totalActiveDrawerCustody.plus(bal));
+      }
+    }
+    const shiftIdsLabel = openShifts
+      .slice(0, 3)
+      .map((s) => `#${s.id}`)
+      .join("، ");
+    if (!totalActiveDrawerCustody.isZero()) {
+      openItems.push(
+        `ورديات مفتوحة (${openShifts.length}: ${shiftIdsLabel}) بعهدة درج نقدية قائمة قدرها ${toDbMoney(totalActiveDrawerCustody)} د.ع`,
+      );
+    } else {
+      openItems.push(`ورديات كاشير مفتوحة (${openShifts.length}: ${shiftIdsLabel})`);
+    }
+  }
+
+  // 2) تحويلات النقد بين الفروع قيد الطريق (IN_TRANSIT) الصادرة من الفرع أو الواردة إليه
+  const inTransitTransfers = await tx
+    .select({
+      id: cashTransfers.id,
+      transferNumber: cashTransfers.transferNumber,
+      amount: cashTransfers.amount,
+      fromBranchId: cashTransfers.fromBranchId,
+      toBranchId: cashTransfers.toBranchId,
+    })
+    .from(cashTransfers)
+    .where(
+      and(
+        eq(cashTransfers.status, "IN_TRANSIT"),
+        or(
+          eq(cashTransfers.fromBranchId, branchId),
+          eq(cashTransfers.toBranchId, branchId),
+        ),
+      ),
+    )
+    .for("share");
+
+  if (inTransitTransfers.length > 0) {
+    const totalTransit = round2(
+      inTransitTransfers.reduce((sum, t) => sum.plus(money(t.amount)), money(0)),
+    );
+    const nums = inTransitTransfers
+      .slice(0, 3)
+      .map((t) => t.transferNumber)
+      .join("، ");
+    openItems.push(
+      `تحويلات نقدية قيد الطريق IN_TRANSIT (${inTransitTransfers.length}: ${nums} بإجمالي ${toDbMoney(totalTransit)} د.ع)`,
+    );
+  }
+
+  // 3) سحوبات نقدية معلّقة إلى الخزينة (CD-*) لم تُقبل أو تُلغَ بعد
+  const pendingDrops = await tx
+    .select({
+      id: receipts.id,
+      referenceNumber: receipts.referenceNumber,
+      amount: receipts.amount,
+    })
+    .from(receipts)
+    .where(
+      and(
+        eq(receipts.branchId, branchId),
+        eq(receipts.direction, "IN"),
+        eq(receipts.cashBucket, "TREASURY"),
+        eq(receipts.status, "PENDING"),
+        sql`${receipts.referenceNumber} LIKE 'CD-%'`,
+      ),
+    )
+    .for("share");
+
+  if (pendingDrops.length > 0) {
+    const totalDrops = round2(
+      pendingDrops.reduce((sum, r) => sum.plus(money(r.amount)), money(0)),
+    );
+    const refs = pendingDrops
+      .slice(0, 3)
+      .map((r) => r.referenceNumber ?? `#${r.id}`)
+      .join("، ");
+    openItems.push(
+      `سحوبات درج معلّقة بانتظار استلام الخزينة (${pendingDrops.length}: ${refs} بإجمالي ${toDbMoney(totalDrops)} د.ع)`,
+    );
+  }
+
+  // 4) عهد مندوبي وشركات التوصيل والطرود المفتوحة في الفرع
+  const [branchCourierBalances, openBranchConsignments] = await Promise.all([
+    tx
+      .select({
+        id: deliveryParties.id,
+        name: deliveryParties.name,
+        currentBalance: deliveryParties.currentBalance,
+      })
+      .from(deliveryParties)
+      .where(
+        and(
+          eq(deliveryParties.branchId, branchId),
+          gt(deliveryParties.currentBalance, "0"),
+        ),
+      )
+      .for("share"),
+    tx
+      .select({
+        id: deliveryConsignments.id,
+        consignmentNumber: deliveryConsignments.consignmentNumber,
+        codAmount: deliveryConsignments.codAmount,
+        collectedAmount: deliveryConsignments.collectedAmount,
+        counterSettledAmount: deliveryConsignments.counterSettledAmount,
+      })
+      .from(deliveryConsignments)
+      .where(
+        and(
+          eq(deliveryConsignments.branchId, branchId),
+          or(
+            inArray(deliveryConsignments.status, ["DISPATCHED", "PARTIAL"]),
+            inArray(deliveryConsignments.moneyStatus, ["UNSETTLED", "PARTIAL"]),
+          ),
+          sql`${deliveryConsignments.status} NOT IN ('CANCELLED', 'RETURNED', 'WRITTEN_OFF')`,
+        ),
+      )
+      .for("share"),
+  ]);
+
+  if (branchCourierBalances.length > 0) {
+    const totalCod = round2(
+      branchCourierBalances.reduce(
+        (sum, p) => sum.plus(money(p.currentBalance)),
+        money(0),
+      ),
+    );
+    const names = branchCourierBalances
+      .slice(0, 3)
+      .map((p) => p.name)
+      .join("، ");
+    openItems.push(
+      `ذمم تحصيل توصيل (COD) غير مورّدة على جهات الفرع (${branchCourierBalances.length}: ${names} بإجمالي ${toDbMoney(totalCod)} د.ع)`,
+    );
+  }
+
+  if (openBranchConsignments.length > 0) {
+    const nums = openBranchConsignments
+      .slice(0, 3)
+      .map((c) => c.consignmentNumber)
+      .join("، ");
+    openItems.push(
+      `إرساليات وطرود توصيل مفتوحة غير مسوّاة (${openBranchConsignments.length}: ${nums})`,
+    );
+  }
+
+  if (openItems.length > 0) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: appErrorMessage({
+        what: `لا يمكن تعطيل الفرع «${branchName}» لوجود ذمم وعهد مالية مفتوحة`,
+        why: `يوجد على الفرع حالياً: ${openItems.join("؛ ")}`,
+        doThis:
+          "أغلق جميع الورديات المفتوحة، واستلم أو ألغِ التحويلات والسحوبات النقدية المعلقة، وسوِّ عهد التوصيل والطرود قبل تعطيل الفرع",
+      }),
+    });
+  }
 }

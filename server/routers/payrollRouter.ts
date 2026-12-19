@@ -311,6 +311,7 @@ export const payrollRouter = router({
           period,
           allowStaleAttendance: z.boolean().optional(),
           staleAttendanceReason: z.string().trim().min(10).max(500).optional(),
+          deferCommissions: z.boolean().optional(),
         })
         .refine(
           (v) => !v.allowStaleAttendance || Boolean(v.staleAttendanceReason),
@@ -337,10 +338,15 @@ export const payrollRouter = router({
             role: ctx.user.role,
             isOwner: ctx.user.isOwner === true,
           },
-          input.allowStaleAttendance
+          input.allowStaleAttendance || input.deferCommissions
             ? {
-                allowStaleAttendance: true,
-                staleAttendanceReason: input.staleAttendanceReason,
+                ...(input.allowStaleAttendance
+                  ? {
+                      allowStaleAttendance: true,
+                      staleAttendanceReason: input.staleAttendanceReason,
+                    }
+                  : {}),
+                ...(input.deferCommissions ? { deferCommissions: true } : {}),
               }
             : undefined,
         );

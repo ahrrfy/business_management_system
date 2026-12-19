@@ -1,4 +1,9 @@
 import { assertDigitalCommissionPayoutReady } from "../commissions/digitalReconciliation";
+import {
+  getStandaloneDisbursedLinesMap,
+  STANDALONE_COMMISSION_DISBURSED_MARKER,
+} from "../commissions/disbursement";
+import { OWNER_DEFERRED_COMMISSIONS_MARKER } from "../commissions/payrollReadiness";
 // توليد مسيّر الرواتب الشهري (draft) — الدالّة الذرّية الرئيسية: رأس + بند لكل موظف غير منتهي
 // الخدمة (نشط/في إجازة)، بالتقاط تشغيلة العمولات المعتمدة لنفس الشهر، تطبيق المكوّنات القانونية،
 // استقطاع السلفة المقترح، وخصم الإجازة بلا راتب (أو نموذج الأجر بالحضور عند تفعيله).
@@ -33,7 +38,10 @@ import {
   listPendingAdvanceReceiptsForPeriodTx,
   listUnmaterializedLoanRequestsForPeriodTx,
 } from "../advances";
-import { computeDueAdvanceAmountForPeriod } from "../advances";
+import {
+  computeDueAdvanceAmountForPeriod,
+  filterDisbursedActiveAdvancesTx,
+} from "../advances";
 import { healAndRefoldMonthAttendance, recomputeMonthRates } from "../attendanceService";
 import { computeAttendancePay, DEFAULT_WORK_SCHEDULE, hoursForDay, type AttendancePayResult, type WorkSchedule } from "../hr/attendancePay";
 import { money, round2, toDbMoney } from "../money";
@@ -77,6 +85,7 @@ import { projectAttendanceWage } from "../attendanceService";
 export interface GeneratePayrollOptions {
   allowStaleAttendance?: boolean;
   staleAttendanceReason?: string;
+  deferCommissions?: boolean;
 }
 
 export async function generatePayroll(
@@ -107,11 +116,18 @@ export async function generatePayroll(
     periodEndYmd <= todayYmd ? periodEndYmd : todayYmd;
   let preflightCorrections: Map<number, string> | undefined;
   const [preExists] = await db
-    .select({ id: payrollRuns.id })
+    .select({
+      id: payrollRuns.id,
+      status: payrollRuns.status,
+      revisionNo: payrollRuns.revisionNo,
+    })
     .from(payrollRuns)
     .where(eq(payrollRuns.period, p))
     .limit(1);
-  if (!preExists) {
+  const canRunPreflightFold =
+    !preExists ||
+    (preExists.status === "draft" && Number(preExists.revisionNo ?? 0) > 0);
+  if (canRunPreflightFold) {
     await assertPeriodOpen(db as never, new Date(`${p}-01`));
     // Reject an unprovable historical wage before independent attendance healing can write rates.
     const preflightProjection = await withTx(async (tx) => {
@@ -205,15 +221,9 @@ export async function generatePayroll(
     const historicalRevisionByRefItemId = new Map<number, number>();
     let allExistingReopenedItemIds: number[] = [];
     if (exists) {
-      const [hasHistory] =
-        exists.status === "draft" && Number(exists.revisionNo) > 0
-          ? await tx
-              .select({ id: payrollAccountingEvents.id })
-              .from(payrollAccountingEvents)
-              .where(eq(payrollAccountingEvents.runId, Number(exists.id)))
-              .limit(1)
-          : [];
-      if (!hasHistory) {
+      const isReopenedDraft =
+        exists.status === "draft" && Number(exists.revisionNo) > 0;
+      if (!isReopenedDraft) {
         throw new TRPCError({
           code: "CONFLICT",
           message: `يوجد مسيّر رواتب لشهر ${p} بالفعل`,
@@ -395,24 +405,59 @@ export async function generatePayroll(
     // موظف داخل نفس المعاملة (قفل رأس التشغيلة يمنع سباق إلغاء الاعتماد أثناء التوليد).
     // uq_payroll_period + ON DELETE SET NULL على payrollRunId يضمنان الالتقاط مرّة واحدة بالضبط:
     // حذف مسودة المسيّر يفكّ الربط تلقائياً فيلتقطها التوليد التالي بلا ازدواج.
-    const [commissionRun] = await tx
-      .select()
-      .from(commissionRuns)
-      .where(and(eq(commissionRuns.period, p), eq(commissionRuns.status, "approved")))
-      .for("update");
+    const deferCommissions = Boolean(options?.deferCommissions);
+    const [rawCommissionRun] = deferCommissions
+      ? []
+      : await tx
+          .select()
+          .from(commissionRuns)
+          .where(and(eq(commissionRuns.period, p), eq(commissionRuns.status, "approved")))
+          .for("update");
+    let commissionRun: typeof rawCommissionRun | null = null;
     const commissionByEmp = new Map<number, Decimal>();
-    if (commissionRun) {
-      await assertDigitalCommissionPayoutReady(tx, commissionRun);
-      if (commissionRun.payrollRunId != null) {
-        // دفاعي — لا يبلغه مسار سليم (مسيّر الشهر فريد والفكّ تلقائي مع حذف مسودته).
-        throw new TRPCError({ code: "CONFLICT", message: "تشغيلة العمولات مرتبطة بمسيّر آخر — فكّ الربط أولاً." });
-      }
+    if (rawCommissionRun) {
+      const standalonePaidMap = await getStandaloneDisbursedLinesMap(
+        tx,
+        Number(rawCommissionRun.id),
+      );
+      const isMarkedStandalone = String(rawCommissionRun.notes ?? "").includes(
+        STANDALONE_COMMISSION_DISBURSED_MARKER,
+      );
       const cLines = await tx
-        .select({ employeeId: commissionRunLines.employeeId, commissionAmount: commissionRunLines.commissionAmount })
+        .select({
+          id: commissionRunLines.id,
+          employeeId: commissionRunLines.employeeId,
+          commissionAmount: commissionRunLines.commissionAmount,
+        })
         .from(commissionRunLines)
-        .where(eq(commissionRunLines.runId, Number(commissionRun.id)));
-      for (const l of cLines) {
-        commissionByEmp.set(Number(l.employeeId), Decimal.max(0, money(l.commissionAmount)));
+        .where(eq(commissionRunLines.runId, Number(rawCommissionRun.id)));
+      const positiveLines = cLines.filter((l) =>
+        money(l.commissionAmount).gt(0),
+      );
+      const allStandalonePaid =
+        isMarkedStandalone ||
+        (positiveLines.length > 0 &&
+          positiveLines.every((l) => standalonePaidMap.has(Number(l.id))));
+      if (!allStandalonePaid) {
+        await assertDigitalCommissionPayoutReady(tx, rawCommissionRun);
+        if (rawCommissionRun.payrollRunId != null) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "تشغيلة العمولات مرتبطة بمسيّر آخر — فكّ الربط أولاً.",
+          });
+        }
+        let capturedAnyRemainingLine = false;
+        for (const l of cLines) {
+          if (standalonePaidMap.has(Number(l.id))) continue;
+          const lineAmt = Decimal.max(0, money(l.commissionAmount));
+          commissionByEmp.set(Number(l.employeeId), lineAmt);
+          if (lineAmt.gt(0)) capturedAnyRemainingLine = true;
+        }
+        // Bind payrollRunId whenever any remaining undisbursed lines (or a 0-total run with 0 standalone payouts)
+        // are captured into this draft payroll run, preventing concurrent standalone disbursement double-pay.
+        if (capturedAnyRemainingLine || standalonePaidMap.size === 0) {
+          commissionRun = rawCommissionRun;
+        }
       }
     }
 
@@ -835,7 +880,7 @@ export async function generatePayroll(
     // Previously applied legacy records are deliberately not reconstructed.
     const penaltySources = await readPenaltySourcesTx(tx, emps.map((e) => Number(e.id)), p);
 
-    const activeAdvances = emps.length
+    const rawActiveAdvances = emps.length
       ? await tx
           .select()
           .from(employeeAdvances)
@@ -850,6 +895,10 @@ export async function generatePayroll(
           )
           .orderBy(asc(employeeAdvances.id))
       : [];
+    const activeAdvances = await filterDisbursedActiveAdvancesTx(
+      tx,
+      rawActiveAdvances,
+    );
 
     // المكوّنات القانونية العراقية (البند ④): إعدادات مفردة تُقرأ مرّة واحدة داخل المعاملة (لقطة).
     // **كل مكوّن معطَّل افتراضياً** ⇒ computeLegalComponents تُعيد صفراً ⇒ صفر أثر على deductions/net
@@ -877,6 +926,11 @@ export async function generatePayroll(
         };
       }),
     );
+    const initialRunNotes = deferCommissions
+      ? terminationCoverageNote
+        ? `${terminationCoverageNote} | ${OWNER_DEFERRED_COMMISSIONS_MARKER}`
+        : OWNER_DEFERRED_COMMISSIONS_MARKER
+      : terminationCoverageNote;
     let runId: number;
     if (reopenedDraftRunId != null) {
       await tx
@@ -890,7 +944,7 @@ export async function generatePayroll(
           totalOvertime: "0",
           totalDeductions: "0",
           totalNet: "0",
-          notes: terminationCoverageNote,
+          notes: initialRunNotes,
           legalPolicySnapshot: legalPolicy.snapshot,
           legalPolicyHash: legalPolicy.hash,
           approvalSnapshotHash: null,
@@ -909,7 +963,7 @@ export async function generatePayroll(
         totalOvertime: "0",
         totalDeductions: "0",
         totalNet: "0",
-        notes: terminationCoverageNote,
+        notes: initialRunNotes,
         legalPolicySnapshot: legalPolicy.snapshot,
         legalPolicyHash: legalPolicy.hash,
         createdBy: actor.userId,
