@@ -153,7 +153,8 @@ export default function StocktakeMonitor() {
   const canOperation = (path: string) => canLifecycleOperation(me.data, path, true);
   const role = me.data?.role ?? "";
   const isAdmin = role === "admin";
-  const isManager = isAdmin || role === "manager";
+  const isManager = isAdmin || role === "manager" || me.data?.isOwner === true;
+  const canCancel = canLifecycleOperation(me.data, "stocktakes.cancel", isManager);
   const canView = canLifecycleOperation(me.data, "stocktakes.monitor", isManager || role === "warehouse");
   const canReview = canLifecycleOperation(me.data, "stocktakes.review", isManager);
   const canForceReview = canLifecycleOperation(me.data, "stocktakes.forceReview", isManager);
@@ -531,7 +532,7 @@ export default function StocktakeMonitor() {
         }
         actions={
           <>
-            {isAdmin && (s.status === "COUNTING" || s.status === "REVIEW") && (
+            {canCancel && (s.status === "COUNTING" || s.status === "REVIEW") && (
               <Button variant="destructive" size="sm" onClick={() => setCancelOpen(true)} disabled={!canOperation("stocktakes.cancel")}>
                 إلغاء الجلسة
               </Button>

@@ -161,9 +161,46 @@ function PurchaseReturnPortalScoped({
     "TRANSFER" | "CARD" | "WALLET"
   >(restored?.proposal.settlement.paymentInstrument ?? "TRANSFER");
   const [cashTarget, setCashTarget] = useState<"DRAWER" | "TREASURY">("DRAWER");
+  const clearedInitialPoRef = useRef<string | null>(null);
   useEffect(() => {
-    if (initialPoRef && !submittedInput.current) setPurchaseRef(initialPoRef);
+    if (
+      initialPoRef &&
+      !submittedInput.current &&
+      clearedInitialPoRef.current !== initialPoRef
+    ) {
+      setPurchaseRef(initialPoRef);
+    }
   }, [initialPoRef]);
+
+  const stripPoQueryParam = () => {
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has("po")) return;
+    url.searchParams.delete("po");
+    window.history.replaceState(
+      window.history.state,
+      "",
+      `${url.pathname}${url.search}${url.hash}`,
+    );
+  };
+
+  const handleResetPortalSelection = () => {
+    if (inFlight.current) return;
+    if (initialPoRef) {
+      clearedInitialPoRef.current = initialPoRef;
+    }
+    stripPoQueryParam();
+    sessionStorage.removeItem(storageKey);
+    submittedInput.current = null;
+    setFrozen(false);
+    setPendingRequestId(null);
+    setRequestKey(crypto.randomUUID());
+    setSelectedSupplierId(null);
+    setPurchaseRef("");
+    setPurchaseReason("");
+    setPurchaseCart([]);
+    setLastAddedId(null);
+  };
   const openDrawersQ = trpc.returns.getOpenRefundDrawers.useQuery(undefined, {
     enabled: canReadDrawers,
     refetchInterval: false,
@@ -494,19 +531,35 @@ function PurchaseReturnPortalScoped({
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
       {frozen && (
-        <div className="lg:col-span-12 rounded border p-3 text-sm">
-          طلب {pendingRequestId} بانتظار الاعتماد. احتُفظ بالبيانات ومفتاح
-          الطلب.{" "}
-          <a href="/purchases/returns-governance" className="underline">
-            افتح سجل الحوكمة
-          </a>
-          <Button
-            variant="outline"
-            disabled={busy || purchaseReturnMutation.isPending}
-            onClick={() => void handleExecutePurchaseReturn()}
-          >
-            تحديث نتيجة الطلب
-          </Button>
+        <div className="lg:col-span-12 rounded border p-3 text-sm flex flex-wrap items-center justify-between gap-2">
+          <div>
+            طلب {pendingRequestId ?? "معلق"} بانتظار الاعتماد او المراجعة. تم الاحتفاظ بالبيانات ومفتاح
+            الطلب.{" "}
+            <a href="/purchases/returns-governance" className="underline">
+              افتح سجل الحوكمة
+            </a>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={busy || purchaseReturnMutation.isPending}
+              onClick={() => void handleExecutePurchaseReturn()}
+            >
+              تحديث نتيجة الطلب
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={busy || purchaseReturnMutation.isPending}
+              onClick={handleResetPortalSelection}
+              data-testid="purchase-return-unfreeze-reset"
+            >
+              بدء مرتجع جديد / تغيير المورد
+            </Button>
+          </div>
         </div>
       )}
       <fieldset data-no-draft disabled={frozen || busy} className="contents">
@@ -514,7 +567,27 @@ function PurchaseReturnPortalScoped({
         <div className="lg:col-span-8 space-y-3.5">
           {/* بطاقة المورد والبيانات المرجعية — تصميم رشيق ومضغوط للأعلى */}
           <Card className="shadow-xs border-blue-500/20">
-            <CardContent className="p-3">
+            <CardContent className="p-3 space-y-2">
+              {(selectedSupplierId != null ||
+                purchaseRef.trim().length > 0 ||
+                purchaseReason.trim().length > 0 ||
+                purchaseCart.length > 0) && (
+                <div className="flex items-center justify-between gap-2 pb-1 border-b border-border/50">
+                  <span className="text-[11px] text-muted-foreground">
+                    بيانات المورد ومرجع امر الشراء / الاقرار الحالية
+                  </span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={handleResetPortalSelection}
+                    data-testid="purchase-return-clear-selection"
+                    className="h-6 px-2 text-[11px] text-muted-foreground hover:text-foreground"
+                  >
+                    مسح التحديد وتغيير المورد او الامر
+                  </Button>
+                </div>
+              )}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 items-end">
                 {/* قائمة الموردين */}
                 <div className="space-y-1">

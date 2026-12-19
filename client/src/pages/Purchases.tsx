@@ -1,6 +1,7 @@
 import { purchasePaymentEvidencePrintText } from "@/components/purchases/PurchasePaymentEvidence";
 import { getPurchaseSettlement, getPurchaseSettlementIntentLabel } from "@shared/purchaseSettlement";
-import { Link } from "wouter";
+import { Link, useLocation } from "wouter";
+import { seedReceivedPurchaseLabels } from "@/lib/labelQueueSeed";
 import { balanceOptionText } from "@/components/BalanceBadge";
 import { allocateLineTax } from "@/components/invoice";
 import { PurchaseIntegrityPanel } from "@/components/purchases/PurchaseIntegrityPanel";
@@ -88,6 +89,7 @@ const PAGE_SIZE = 50;
 const FOCUS_ANCHOR_CLASS = "purchase-focus-anchor";
 
 export default function Purchases() {
+  const [, navigate] = useLocation();
   const utils = trpc.useUtils();
   const controlKeysRef = useRef(new Map<string, string>());
   const [cancelTarget, setCancelTarget] = useState<{
@@ -95,6 +97,7 @@ export default function Purchases() {
     poNumber: string;
     total: string;
     version: number;
+    status: string;
   } | null>(null);
   const [cancelReason, setCancelReason] = useState("");
   const [drawerPoId, setDrawerPoId] = useState<number | null>(null);
@@ -324,6 +327,18 @@ export default function Purchases() {
     },
     onError: (e) => notify.err(e),
   });
+  const withdrawMut = trpc.purchases.withdrawOrder.useMutation({
+    onSuccess: async () => {
+      await Promise.all([
+        utils.purchases.list.invalidate(),
+        utils.purchases.pendingControls.invalidate(),
+      ]);
+      notify.ok("تم سحب والغاء امر الشراء قبل الاستلام");
+      setCancelTarget(null);
+      setCancelReason("");
+    },
+    onError: (e) => notify.err(e),
+  });
 
   const confirmMut = trpc.purchases.confirmOrder.useMutation({
     onSuccess: async (res) => {
@@ -374,6 +389,7 @@ export default function Purchases() {
     poNumber: string;
     total: string;
     version: number;
+    status: string;
   }) {
     setCancelReason("");
     setCancelTarget(p);
@@ -381,6 +397,16 @@ export default function Purchases() {
 
   function submitCancellation() {
     if (!cancelTarget || cancelReason.trim().length < 3) return;
+    if (cancelTarget.status === "DRAFT" || cancelTarget.status === "SENT") {
+      withdrawMut.mutate({
+        purchaseOrderId: cancelTarget.id,
+        expectedVersion: cancelTarget.version,
+        reason: cancelReason.trim(),
+        requestKey: controlKey("CANCEL", cancelTarget.id, cancelTarget.version),
+        action: "CANCEL",
+      });
+      return;
+    }
     cancelMut.mutate({
       purchaseOrderId: cancelTarget.id,
       expectedVersion: cancelTarget.version,
@@ -457,6 +483,24 @@ export default function Purchases() {
         returnedAmount: costHidden ? undefined : settlement.returnedAmount,
         recognizedAmount: costHidden ? undefined : settlement.invoiceTotalAmount,
       });
+    } catch (e) {
+      notify.err(e);
+    }
+  }
+
+  async function openReceivedBarcodeLabels(purchaseOrderId: number) {
+    try {
+      const d = await utils.purchases.get.fetch({ purchaseOrderId });
+      if (!d) {
+        notify.err("تعذر تحميل بيانات امر الشراء");
+        return;
+      }
+      const seeded = seedReceivedPurchaseLabels(d.items, `أمر الشراء ${d.poNumber}`);
+      if (seeded <= 0) {
+        notify.warn("لا توجد اصناف مستلمة قابلة لطباعة الملصقات في هذا المستند");
+        return;
+      }
+      navigate("/barcode-labels");
     } catch (e) {
       notify.err(e);
     }
@@ -1058,6 +1102,14 @@ export default function Purchases() {
                           gate: { module: "purchases", level: "READ" , operations: ["purchases.get"] },
                         },
                         {
+                          key: "barcode-labels",
+                          kind: "print",
+                          label: "طباعة ملصقات باركود البضاعة المستلمة",
+                          hidden: !isReceivedOrShortClosed,
+                          onSelect: () => void openReceivedBarcodeLabels(p.id),
+                          gate: { module: "purchases", level: "READ", operations: ["purchases.get"] },
+                        },
+                        {
                           key: "stmt",
                           kind: "view",
                           label: "كشف حساب المورد",
@@ -1086,30 +1138,33 @@ export default function Purchases() {
                         {
                           key: "cancel",
                           kind: "reverse",
-                          label: "إلغاء الأمر",
+                          label: p.status === "SENT" ? "سحب والغاء الامر" : "إلغاء الأمر",
                           variant: "destructive",
                           // الحارس النهائي خادمي (يرفض المستلَم جزئياً) — رسالته العربية تظهر عبر notify.err.
                           hidden: terminal,
                           disabled:
                             cancelMut.isPending ||
-                            hasPendingControl ||
-                            controlStateUnavailable,
-                          disabledReason: controlStateUnavailable
-                            ? "تعذّر التحقق من طلبات التحكم"
-                            : hasPendingControl
-                              ? "يوجد طلب تحكم معلّق"
-                              : "توجد عملية إلغاء قيد التنفيذ",
+                            withdrawMut.isPending ||
+                            (p.status === "CONFIRMED" &&
+                              (hasPendingControl || controlStateUnavailable)),
+                          disabledReason:
+                            p.status === "CONFIRMED" && controlStateUnavailable
+                              ? "تعذّر التحقق من طلبات التحكم"
+                              : p.status === "CONFIRMED" && hasPendingControl
+                                ? "يوجد طلب تحكم معلّق"
+                                : "توجد عملية إلغاء قيد التنفيذ",
                           onSelect: () =>
                             void cancelOrder({
                               id: p.id,
                               poNumber: p.poNumber,
                               total: String(p.total ?? "0"),
                               version: Number(p.version),
+                              status: p.status,
                             }),
                           gate: {
                             roles: ["manager", "purchasing"],
                             module: "purchases",
-                            level: "FULL", operations: ["purchases.cancel"] },
+                            level: "FULL", operations: ["purchases.cancel", "purchases.withdrawOrder"] },
                         },
                       ]}
                     />
@@ -1137,7 +1192,7 @@ export default function Purchases() {
             : ""
         }
         reason={cancelReason}
-        pending={cancelMut.isPending}
+        pending={cancelMut.isPending || withdrawMut.isPending}
         onReasonChange={setCancelReason}
         onClose={() => {
           setCancelTarget(null);

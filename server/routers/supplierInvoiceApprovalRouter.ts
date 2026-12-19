@@ -7,6 +7,7 @@ import {
   unitPriceString,
 } from "../lib/schemas";
 import {
+  checkSupplierExternalInvoiceDuplicate,
   decideSupplierInvoiceApproval,
   getSupplierInvoice,
   listPendingSupplierInvoiceApprovals,
@@ -103,6 +104,8 @@ export const supplierInvoiceApprovalRouter = router({
           subtotal: null as unknown as typeof res.invoice.subtotal,
           taxAmount: null as unknown as typeof res.invoice.taxAmount,
           discountAmount: null as unknown as typeof res.invoice.discountAmount,
+          documentTaxAmount: null as unknown as typeof res.invoice.documentTaxAmount,
+          documentDiscountAmount: null as unknown as typeof res.invoice.documentDiscountAmount,
           totalAmount: null as unknown as typeof res.invoice.totalAmount,
           legacySettledAmount: null as unknown as typeof res.invoice.legacySettledAmount,
           usdTotal: null as unknown as typeof res.invoice.usdTotal,
@@ -118,6 +121,19 @@ export const supplierInvoiceApprovalRouter = router({
         })),
       };
     }),
+  checkDuplicateExternalNumber: purchasesReadProcedure
+    .use(requireAtomicPermission("purchasing.supplier_invoice_approval.view"))
+    .input(
+      z.object({
+        branchId: z.number().int().positive(),
+        supplierId: z.number().int().positive(),
+        externalInvoiceNumber: z.string().trim().min(1).max(160),
+        excludeSupplierInvoiceId: z.number().int().positive().nullish(),
+      }),
+    )
+    .query(({ input, ctx }) =>
+      checkSupplierExternalInvoiceDuplicate(input, actor(ctx)),
+    ),
   updateDraft: purchasesManagerProcedure
     .use(requireAtomicPermission("purchasing.supplier_invoice_approval.audit"))
     .input(

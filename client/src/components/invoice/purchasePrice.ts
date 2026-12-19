@@ -35,7 +35,7 @@
  *          `USD` بلا `agreedRate > 0` ⇒ `""` (لا تخمين — المستخدم يدخل يدوياً).
  */
 import Decimal from "decimal.js";
-import { D, toUnitPriceStr } from "@/lib/money";
+import { D, fmtAr, round2, toUnitPriceStr } from "@/lib/money";
 import type { PriceCurrency } from "@shared/moneyPrecision";
 
 export function estimatedPurchaseUnitPrice(
@@ -110,4 +110,35 @@ function safeDecimal(v: string | number | null | undefined): Decimal {
   } catch {
     return new Decimal(0);
   }
+}
+
+/**
+ * شارة كلفة القطعة الواحدة الحية لسطور المشتريات عندما يكون معامل التحويل > 1:
+ *   `= X د.ع للقطعة الواحدة`
+ * تكشف فوراً خطأ إدخال سعر القطعة مكان سعر الكرتون/الدرزن أو العكس.
+ */
+export function formatPurchasePerPieceCostBadge(input: {
+  unitPrice: string | number | null | undefined;
+  conversionFactor: string | number | null | undefined;
+  currency?: PriceCurrency;
+  agreedRate?: string | null | undefined;
+}): string | null {
+  const factor = safeDecimal(input.conversionFactor ?? "1");
+  if (!factor.isFinite() || factor.lte(1)) return null;
+  const price = safeDecimal(input.unitPrice ?? "0");
+  if (!price.isFinite() || price.lte(0)) return null;
+
+  const currency = input.currency ?? "IQD";
+  if (currency === "USD") {
+    if (hasPositiveRate(input.agreedRate)) {
+      const rate = safeDecimal(input.agreedRate);
+      const perPieceIqd = round2(price.times(rate).dividedBy(factor));
+      return `= ${fmtAr(perPieceIqd.toFixed(2))} د.ع للقطعة الواحدة`;
+    }
+    const perPieceUsd = price.dividedBy(factor);
+    return `= ${fmtAr(perPieceUsd.toFixed(4))} $ للقطعة الواحدة`;
+  }
+
+  const perPieceIqd = round2(price.dividedBy(factor));
+  return `= ${fmtAr(perPieceIqd.toFixed(2))} د.ع للقطعة الواحدة`;
 }

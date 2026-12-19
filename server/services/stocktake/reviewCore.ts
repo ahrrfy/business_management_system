@@ -764,6 +764,7 @@ function buildBarriers(
   valuationIntegrity: OpeningValuationIntegrity,
   countInputAnomalies: CountInputAnomaly[],
   viewerId?: number,
+  viewerIsOwner?: boolean,
 ) {
   const notCounted = rows.filter((r) => r.rawCount == null).length;
   const reviewApproved = rows.filter((r) => r.reviewApproved?.isCurrent).length;
@@ -799,6 +800,7 @@ function buildBarriers(
     rows.some((r) => r.requiresDualSign && willAdjust(r, directUnderThreshold));
   const firstSigned = s.firstSignBy != null;
   const reviewerFinalSeparationBlocked =
+    !viewerIsOwner &&
     viewerId != null &&
     rows.some(
       (r) =>
@@ -824,7 +826,7 @@ function buildBarriers(
     (!requiresDualSign ||
       (firstSigned &&
         viewerId != null &&
-        Number(s.firstSignBy) !== Number(viewerId) &&
+        (viewerIsOwner || Number(s.firstSignBy) !== Number(viewerId)) &&
         !reviewerFinalSeparationBlocked));
   return {
     notCounted,
@@ -887,7 +889,7 @@ function buildReviewSession(s: Awaited<ReturnType<typeof loadSessionHeader>>) {
 /** مخرج شاشة المراجعة — العقد §٤ حرفياً. الصفوف لا تتضمن أسراراً إضافية للمدير+. */
 export async function computeStocktakeReview(
   sessionId: number,
-  opts: { autoAdjust?: boolean; viewerId?: number } = {},
+  opts: { autoAdjust?: boolean; viewerId?: number; viewerIsOwner?: boolean } = {},
 ) {
   const db = requireDb();
   const autoAdjust = opts.autoAdjust ?? true;
@@ -919,6 +921,7 @@ export async function computeStocktakeReview(
       valuationIntegrity,
       countInputAnomalies,
       opts.viewerId,
+      opts.viewerIsOwner,
     ),
     valuationIntegrity,
     countIntegrity: {

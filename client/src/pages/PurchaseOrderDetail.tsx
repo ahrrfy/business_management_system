@@ -45,6 +45,8 @@ import {
   PurchaseOrderGovernance,
 } from "@/components/purchases/PurchaseOrderGovernance";
 import { PurchaseOrderShortCloseButton } from "@/components/purchases/PurchaseOrderShortCloseButton";
+import { PrintReceivedBarcodeLabelsButton } from "@/components/purchases/PrintReceivedBarcodeLabelsButton";
+import { PurchaseOrderWithdrawButton } from "@/components/purchases/PurchaseOrderWithdrawButton";
 import {
   PurchaseOrderActionDialogs,
   PurchaseRateAnomalyBanner,
@@ -541,17 +543,16 @@ export default function PurchaseOrderDetail() {
               <Printer aria-hidden className="size-4" />
               طباعة
             </Button>
+            <PrintReceivedBarcodeLabelsButton items={d.items} poNumber={d.poNumber ?? `#${d.id}`} status={d.status} />
             {canEdit && openForEditing ? (
               <Button asChild size="sm" variant="outline">
-                <Link href={`/purchases/${d.id}/edit`}>
-                  <Pencil aria-hidden className="size-4" />
-                  تعديل
-                </Link>
+                <Link href={`/purchases/${d.id}/edit`}><Pencil aria-hidden className="size-4" />تعديل</Link>
               </Button>
             ) : null}
             {canRequestControl && d.status === "CONFIRMED" ? (
               <PurchaseOrderShortCloseButton purchaseOrderId={Number(d.id)} poNumber={d.poNumber ?? `#${d.id}`} revisionId={d.currentRevisionId ?? null} expectedVersion={Number(d.version)} onDone={invalidateDetail} />
             ) : null}
+            <PurchaseOrderWithdrawButton purchaseOrderId={Number(d.id)} poNumber={d.poNumber ?? `#${d.id}`} status={d.status} expectedVersion={Number(d.version)} canWithdraw={canLifecycleOperation(me.data, "purchases.withdrawOrder", legacyEdit) && (me.data?.isOwner === true || me.data?.role === "admin" || me.data?.role === "manager" || (d.createdBy != null && Number(d.createdBy) === Number(me.data?.id)) || (d.submittedBy != null && Number(d.submittedBy) === Number(me.data?.id)))} onDone={invalidateDetail} />
             {canReverseReceipt && (d.status === "RECEIVED" || d.status === "SHORT_CLOSED" || d.status === "CONFIRMED") ? (
               <Button asChild size="sm" variant="outline">
                 <Link href="/purchases/goods-receipt-reversals">

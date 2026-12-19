@@ -70,8 +70,10 @@ export async function approveStocktake(
   sessionId: number,
   actor: StkActor,
   autoAdjust = true,
+  opts: { restrictBranchId?: number | null } = {},
 ): Promise<ApproveResult> {
   return withStocktakeScopeTx(sessionId, async (tx, s) => {
+    assertBranchAccess(Number(s.branchId), opts.restrictBranchId);
     // (١) قفل الجلسة. APPROVED ⇒ نجاح بلا أثر (idempotent — حماية النقر المزدوج/إعادة الشبكة).
     if (s.status === "APPROVED") {
       return {
@@ -297,7 +299,7 @@ export async function approveStocktake(
             "فروقات تتجاوز حدّ التوقيعين — يلزم توقيع أول ثم اعتماد نهائي من مسؤول آخر",
         });
       }
-      if (Number(s.firstSignBy) === actor.userId) {
+      if (actor.isOwner !== true && Number(s.firstSignBy) === actor.userId) {
         throw new TRPCError({
           code: "FORBIDDEN",
           message:
@@ -310,7 +312,7 @@ export async function approveStocktake(
           willAdjust(r, directUnderThreshold) &&
           r.reviewApproved?.byUserId === actor.userId,
       );
-      if (reviewedHighValueByFinalApprover.length) {
+      if (actor.isOwner !== true && reviewedHighValueByFinalApprover.length) {
         throw new TRPCError({
           code: "FORBIDDEN",
           message: `فصل المهام: راجعتَ ${reviewedHighValueByFinalApprover.length} فرقاً عالي القيمة مرحلياً — الاعتماد النهائي لمسؤول آخر`,
@@ -682,13 +684,15 @@ export async function forceStocktakeReview(
   return outcome;
 }
 
-/** إلغاء جلسة (أدمن): لا أثر مخزونياً — الجلسة لم تُسوَّ بعد. المعتمدة لا تُلغى. */
+/** الغاء جلسة (مدير الفرع داخل فرعه او ادمن/مالك): لا اثر مخزونيا — الجلسة لم تسو بعد. المعتمدة لا تلغى. */
 export async function cancelStocktakeSession(
   args: { sessionId: number; reason?: string },
   actor: StkActor,
+  opts: { restrictBranchId?: number | null } = {},
 ): Promise<{ ok: true }> {
   return withTx(async (tx) => {
     const s = await lockSession(tx, args.sessionId);
+    assertBranchAccess(Number(s.branchId), opts.restrictBranchId);
     if (s.status === "CANCELLED") return { ok: true as const }; // idempotent
     if (s.status === "APPROVED") {
       throw new TRPCError({

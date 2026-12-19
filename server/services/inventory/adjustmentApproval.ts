@@ -29,7 +29,8 @@ import { createPostingIntent, creditLine, debitLine } from "../accounting/postin
 import { checkIdempotency, idempotencyHash, recordIdempotencyKey } from "../idempotency";
 import { money } from "../money";
 import { requireDb } from "../tx";
-import { type Actor, withTx } from "../tx";
+import { type Actor, type MaybeScopedActor, withTx } from "../tx";
+import { canCrossBranches } from "../../lib/branchAuthority";
 
 const ADJUSTMENT_REQUEST_OPERATION = "inventory.adjustRequest";
 
@@ -533,7 +534,21 @@ export async function rejectStockAdjustment(id: number, actor: Actor, reason: st
         }),
       });
     }
-    assertIndependentInventoryReviewer({ createdBy: r.createdBy != null ? Number(r.createdBy) : null, branchId: Number(r.branchId) }, actor, "رفض");
+    const isMakerSelf = r.createdBy != null && Number(r.createdBy) === actor.userId;
+    if (isMakerSelf) {
+      if (!canCrossBranches(actor) && (actor.branchId == null || Number(r.branchId) !== Number(actor.branchId))) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذر سحب تسوية المخزون",
+            why: `التسوية مسجلة على فرع اخر (${r.branchId}) لا فرعك (${actor.branchId ?? "غير محدد"})`,
+            doThis: "افتح شاشة المخزون ضمن فرعك لسحب الطلب",
+          }),
+        });
+      }
+    } else {
+      assertIndependentInventoryReviewer({ createdBy: r.createdBy != null ? Number(r.createdBy) : null, branchId: Number(r.branchId) }, actor, "رفض");
+    }
     const trimmed = reason.trim().slice(0, 500);
     if (!trimmed) {
       throw new TRPCError({
@@ -551,6 +566,78 @@ export async function rejectStockAdjustment(id: number, actor: Actor, reason: st
       approvedAt: new Date(),
       rejectionReason: trimmed,
     }).where(eq(stockAdjustmentRequests.id, id));
+  });
+}
+
+/** سحب ذاتي لطلب تسوية مخزون معلق من منشئه قبل الاعتماد (دون كسر SOD-04 على الاعتماد). */
+export async function withdrawStockAdjustment(
+  id: number,
+  actor: Actor | MaybeScopedActor,
+  reason?: string | null,
+): Promise<{ requestId: number }> {
+  return withTx(async (tx) => {
+    const r = (
+      await tx
+        .select()
+        .from(stockAdjustmentRequests)
+        .where(eq(stockAdjustmentRequests.id, id))
+        .for("update")
+        .limit(1)
+    )[0];
+    if (!r) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذر سحب طلب تسوية المخزون",
+          why: `طلب التسوية رقم ${id} غير موجود او ازيل`,
+          doThis: "حدث شاشة المخزون لمراجعة الطلبات الحالية",
+        }),
+      });
+    }
+    if (r.status !== "PENDING_APPROVAL") {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذر سحب طلب تسوية المخزون",
+          why: `الطلب لم يعد معلقا — حالته الحالية ${r.status}`,
+          doThis: "حدث شاشة المخزون لعرض القرار النهائي على الطلب",
+        }),
+      });
+    }
+    if (
+      !canCrossBranches(actor) &&
+      (actor.branchId == null || Number(r.branchId) !== Number(actor.branchId))
+    ) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "تعذر سحب طلب تسوية المخزون",
+          why: "الطلب يتبع فرعا اخر خارج نطاق صلاحيتك",
+          doThis: "افتح شاشة المخزون ضمن الفرع الصحيح",
+        }),
+      });
+    }
+    if (r.createdBy == null || Number(r.createdBy) !== actor.userId) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "تعذر سحب طلب تسوية المخزون",
+          why: "سحب الطلب متاح لمنشئ الطلب نفسه فقط قبل الاعتماد",
+          doThis: "استعمل اجراء الرفض بصلاحية مدير الفرع ان كنت مراجعا مستقلا",
+        }),
+      });
+    }
+    const note = (reason?.trim() || "سحب الطلب من المنشئ قبل الاعتماد").slice(0, 500);
+    await tx
+      .update(stockAdjustmentRequests)
+      .set({
+        status: "REJECTED",
+        approvedBy: actor.userId,
+        approvedAt: new Date(),
+        rejectionReason: note,
+      })
+      .where(eq(stockAdjustmentRequests.id, id));
+    return { requestId: id };
   });
 }
 

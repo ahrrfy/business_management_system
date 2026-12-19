@@ -1827,3 +1827,327 @@ export async function listPendingPurchaseRequisitionControls(
     .orderBy(page.order === "ASC" ? asc(purchaseRequisitionControlRequests.id) : desc(purchaseRequisitionControlRequests.id))
     .limit(page.limit + 1);
 }
+
+export interface RequisitionCloseRemainingLineInput {
+  id: number | string;
+  requestedBaseQuantity: number | string;
+  approvedBaseQuantity: number | string;
+  orderedBaseQuantity: number | string;
+  receivedBaseQuantity: number | string;
+}
+
+export interface RequisitionCloseRemainingPlan {
+  canClose: boolean;
+  blockReason:
+    | "NO_FULFILLMENT_YET"
+    | "NOTHING_REMAINING"
+    | "OPEN_UNRECEIVED_ORDERS"
+    | null;
+  totalApprovedBeforeBase: number;
+  totalApprovedAfterBase: number;
+  totalClosedBase: number;
+  nextStatus: "FULFILLED" | "FULLY_ORDERED";
+  lines: Array<{
+    id: number;
+    nextApprovedBaseQuantity: number;
+    closedBaseQuantity: number;
+  }>;
+}
+
+/**
+ * يحسب خطة إغلاق الرصيد المتبقي لطلب الشراء بالوحدة الأساس حصراً (base-unit-safe):
+ * يضمن احترام قيد القاعدة `0 <= receivedBaseQuantity <= orderedBaseQuantity <= approvedBaseQuantity <= requestedBaseQuantity`
+ * دون أي انحراف تقريب للعبوات أو الكراتين.
+ */
+export function computeRequisitionCloseRemainingPlan(
+  items: readonly RequisitionCloseRemainingLineInput[],
+): RequisitionCloseRemainingPlan {
+  let totalApprovedBeforeBase = 0;
+  let totalApprovedAfterBase = 0;
+  let totalClosedBase = 0;
+  let totalCommittedBase = 0;
+  let hasOpenUnreceivedOrder = false;
+
+  const lines = items.map((raw) => {
+    const id = Number(raw.id);
+    const requested = Math.max(0, Math.trunc(Number(raw.requestedBaseQuantity ?? 0)));
+    const approved = Math.min(
+      requested,
+      Math.max(0, Math.trunc(Number(raw.approvedBaseQuantity ?? 0))),
+    );
+    const ordered = Math.max(0, Math.trunc(Number(raw.orderedBaseQuantity ?? 0)));
+    const received = Math.max(0, Math.trunc(Number(raw.receivedBaseQuantity ?? 0)));
+    if (ordered > received) {
+      hasOpenUnreceivedOrder = true;
+    }
+    const committed = Math.min(requested, Math.max(ordered, received));
+    const nextApproved = Math.min(approved, committed);
+    const closed = Math.max(0, approved - nextApproved);
+
+    totalApprovedBeforeBase += approved;
+    totalApprovedAfterBase += nextApproved;
+    totalClosedBase += closed;
+    totalCommittedBase += committed;
+
+    return {
+      id,
+      nextApprovedBaseQuantity: nextApproved,
+      closedBaseQuantity: closed,
+      receivedBase: received,
+    };
+  });
+
+  const approvedAfter = lines.filter((l) => l.nextApprovedBaseQuantity > 0);
+  const fullyReceived =
+    approvedAfter.length > 0 &&
+    approvedAfter.every((l) => l.receivedBase >= l.nextApprovedBaseQuantity);
+  const nextStatus: "FULFILLED" | "FULLY_ORDERED" = fullyReceived
+    ? "FULFILLED"
+    : "FULLY_ORDERED";
+
+  if (totalCommittedBase <= 0) {
+    return {
+      canClose: false,
+      blockReason: "NO_FULFILLMENT_YET",
+      totalApprovedBeforeBase,
+      totalApprovedAfterBase,
+      totalClosedBase: 0,
+      nextStatus,
+      lines: lines.map(({ receivedBase: _r, ...rest }) => rest),
+    };
+  }
+
+  if (totalClosedBase <= 0) {
+    return {
+      canClose: false,
+      blockReason: hasOpenUnreceivedOrder
+        ? "OPEN_UNRECEIVED_ORDERS"
+        : "NOTHING_REMAINING",
+      totalApprovedBeforeBase,
+      totalApprovedAfterBase,
+      totalClosedBase: 0,
+      nextStatus,
+      lines: lines.map(({ receivedBase: _r, ...rest }) => rest),
+    };
+  }
+
+  return {
+    canClose: true,
+    blockReason: null,
+    totalApprovedBeforeBase,
+    totalApprovedAfterBase,
+    totalClosedBase,
+    nextStatus,
+    lines: lines.map(({ receivedBase: _r, ...rest }) => rest),
+  };
+}
+
+export async function closeRemainingPurchaseRequisition(
+  input: {
+    requisitionId: number;
+    expectedVersion: number;
+    requestKey: string;
+    reason: string;
+  },
+  actor: Actor,
+) {
+  const reason = input.reason.trim();
+  if (reason.length < 3 || reason.length > 500) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تعذر اغلاق المتبقي من طلب الشراء",
+        why: "سبب الاغلاق يجب ان يكون بين 3 و500 حرف",
+        doThis: "اكتب سبب الاغلاق بوضوح ثم اعد المحاولة",
+      }),
+    });
+  }
+  const requestKey = input.requestKey.trim();
+  if (!requestKey || requestKey.length > 120) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تعذر اغلاق المتبقي من طلب الشراء",
+        why: "مفتاح الطلب مفقود او يتجاوز 120 حرفا",
+        doThis: "حدث الصفحة ثم اعد فتح نافذة اغلاق المتبقي وارسال الطلب",
+      }),
+    });
+  }
+  const payloadHash = idempotencyHash({
+    requisitionId: input.requisitionId,
+    expectedVersion: input.expectedVersion,
+    reason,
+  });
+
+  return withTx(async (tx) => {
+    const [requisition] = await tx
+      .select()
+      .from(purchaseRequisitions)
+      .where(eq(purchaseRequisitions.id, input.requisitionId))
+      .for("update")
+      .limit(1);
+    if (!requisition) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذر اغلاق المتبقي من طلب الشراء",
+          why: `طلب الشراء رقم ${input.requisitionId} غير موجود`,
+          doThis: "ارجع الى قائمة طلبات الشراء واختر طلبا قائما",
+        }),
+      });
+    }
+    assertBranch(Number(requisition.branchId), actor);
+
+    const existing = await checkIdempotency(
+      tx,
+      "purchase.requisition.closeRemaining",
+      requestKey,
+      payloadHash,
+      { requireStoredHash: true },
+    );
+    if (existing != null) {
+      return {
+        requisitionId: Number(requisition.id),
+        status: requisition.status,
+        closedBaseQuantity: 0,
+        idempotent: true as const,
+      };
+    }
+
+    const isMaker =
+      Number(requisition.createdBy) === actor.userId ||
+      (requisition.submittedBy != null &&
+        Number(requisition.submittedBy) === actor.userId);
+    const isManagerOrElevated =
+      actor.isOwner === true ||
+      actor.role === "admin" ||
+      actor.role === "manager";
+    if (!isMaker && !isManagerOrElevated) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "تعذر اغلاق المتبقي من طلب الشراء",
+          why: "اغلاق المتبقي متاح لمنشئ الطلب او مدير الفرع فقط",
+          doThis: "اطلب من منشئ الطلب او مدير الفرع اغلاق الكمية المتبقية",
+        }),
+      });
+    }
+
+    if (Number(requisition.version) !== input.expectedVersion) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعذر اغلاق المتبقي من طلب الشراء",
+          why: "تغيرت نسخة طلب الشراء اثناء فتح الشاشة",
+          doThis: "حدث الصفحة لقراءة احدث نسخة ثم اعد المحاولة",
+        }),
+      });
+    }
+
+    if (
+      !["APPROVED", "PARTIALLY_ORDERED", "FULLY_ORDERED"].includes(
+        requisition.status,
+      )
+    ) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذر اغلاق المتبقي من طلب الشراء",
+          why: `حالة الطلب الحالية (${requisition.status}) لا تقبل اغلاق المتبقي`,
+          doThis: "استخدم اغلاق المتبقي على طلبات الشراء المنفذة جزئيا فقط",
+        }),
+      });
+    }
+
+    const [pendingReq] = await tx
+      .select({ id: purchaseRequisitionControlRequests.id })
+      .from(purchaseRequisitionControlRequests)
+      .where(
+        and(
+          eq(purchaseRequisitionControlRequests.requisitionId, requisition.id),
+          eq(purchaseRequisitionControlRequests.status, "PENDING"),
+        ),
+      )
+      .for("update")
+      .limit(1);
+    if (pendingReq) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعذر اغلاق المتبقي من طلب الشراء",
+          why: "يوجد طلب قرار معلق على طلب الشراء الحالي",
+          doThis: "احسم طلب القرار المعلق اولا ثم اعد المحاولة",
+        }),
+      });
+    }
+
+    const items = await tx
+      .select()
+      .from(purchaseRequisitionItems)
+      .where(eq(purchaseRequisitionItems.requisitionId, requisition.id))
+      .orderBy(asc(purchaseRequisitionItems.id))
+      .for("update");
+
+    const plan = computeRequisitionCloseRemainingPlan(items);
+    if (!plan.canClose) {
+      if (plan.blockReason === "NO_FULFILLMENT_YET") {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "تعذر اغلاق المتبقي من طلب الشراء",
+            why: "لم ينفذ او يطلب اي جزء من هذا الطلب بعد",
+            doThis: "استخدم زر طلب الالغاء الكامل بدلا من اغلاق المتبقي",
+          }),
+        });
+      }
+      if (plan.blockReason === "OPEN_UNRECEIVED_ORDERS") {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "تعذر اغلاق المتبقي من طلب الشراء",
+            why: "كامل الكمية المعتمدة مرتبطة بامر شراء قائم بانتظار الاستلام",
+            doThis: "اغلق امر الشراء جزئيا اولا لتحرير الكمية غير المستلمة ثم اغلق المتبقي هنا",
+          }),
+        });
+      }
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذر اغلاق المتبقي من طلب الشراء",
+          why: "لا توجد كمية متبقية غير مطلوبة لاغلاقها",
+          doThis: "حدث الصفحة لمراجعة حالة تنفيذ الطلب",
+        }),
+      });
+    }
+
+    for (const line of plan.lines) {
+      if (line.closedBaseQuantity <= 0) continue;
+      await tx
+        .update(purchaseRequisitionItems)
+        .set({ approvedBaseQuantity: line.nextApprovedBaseQuantity })
+        .where(eq(purchaseRequisitionItems.id, line.id));
+    }
+
+    await refreshRequisitionOrderingStatusTx(tx, Number(requisition.id));
+    const [updated] = await tx
+      .select({ status: purchaseRequisitions.status })
+      .from(purchaseRequisitions)
+      .where(eq(purchaseRequisitions.id, requisition.id))
+      .limit(1);
+
+    await recordIdempotencyKey(
+      tx,
+      "purchase.requisition.closeRemaining",
+      requestKey,
+      Number(requisition.id),
+      payloadHash,
+    );
+
+    return {
+      requisitionId: Number(requisition.id),
+      status: updated?.status ?? plan.nextStatus,
+      closedBaseQuantity: plan.totalClosedBase,
+      idempotent: false as const,
+    };
+  });
+}

@@ -30,6 +30,10 @@ export type LabelSeedTier = "RETAIL" | "WHOLESALE" | "GOVERNMENT";
 
 export interface LabelQueueSeed {
   productUnitIds: number[];
+  /** معرفات منتجات احتياطية عندما يفتقد بند شراء قديم productUnitId المباشر. */
+  productIds?: number[];
+  /** عدد الملصقات المقترح لكل وحدة (مثلا الكمية المستلمة فعليا في إذن الاستلام). */
+  countsByUnitId?: Record<number, number>;
   /** فئة السعر التي تغيّرت — تضبط فئة شاشة الملصقات كي يطابق المطبوع ما تغيّر. */
   tier?: LabelSeedTier;
   /** سببٌ يُعرَض للمستخدم في شاشة الملصقات («أسعارها تغيّرت بموجة …»). */
@@ -48,9 +52,26 @@ function readSeed(): LabelQueueSeed | null {
           .map(Number)
           .filter((n) => Number.isSafeInteger(n) && n > 0)
       : [];
-    if (!ids.length) return null;
+    const productIds = Array.isArray(parsed?.productIds)
+      ? parsed.productIds
+          .map(Number)
+          .filter((n) => Number.isSafeInteger(n) && n > 0)
+      : [];
+    if (!ids.length && !productIds.length) return null;
+    const countsByUnitId: Record<number, number> = {};
+    if (parsed?.countsByUnitId && typeof parsed.countsByUnitId === "object") {
+      for (const [k, v] of Object.entries(parsed.countsByUnitId)) {
+        const unitId = Number(k);
+        const count = Math.trunc(Number(v));
+        if (Number.isSafeInteger(unitId) && unitId > 0 && count > 0) {
+          countsByUnitId[unitId] = count;
+        }
+      }
+    }
     return {
       productUnitIds: ids,
+      ...(productIds.length ? { productIds } : {}),
+      ...(Object.keys(countsByUnitId).length ? { countsByUnitId } : {}),
       tier:
         parsed.tier === "WHOLESALE" ||
         parsed.tier === "GOVERNMENT" ||
@@ -70,7 +91,12 @@ function readSeed(): LabelQueueSeed | null {
  */
 export function seedLabelQueue(
   productUnitIds: number[],
-  opts: { tier?: LabelSeedTier; note?: string } = {},
+  opts: {
+    tier?: LabelSeedTier;
+    note?: string;
+    productIds?: number[];
+    countsByUnitId?: Record<number, number>;
+  } = {},
 ): number {
   const ids = Array.from(
     new Set(
@@ -79,12 +105,21 @@ export function seedLabelQueue(
         .filter((n) => Number.isSafeInteger(n) && n > 0),
     ),
   ).slice(0, MAX_LABEL_SEED_TOTAL);
-  if (!ids.length) return 0;
+  const productIds = Array.from(
+    new Set(
+      (opts.productIds ?? [])
+        .map(Number)
+        .filter((n) => Number.isSafeInteger(n) && n > 0),
+    ),
+  ).slice(0, MAX_LABEL_SEED_TOTAL);
+  if (!ids.length && !productIds.length) return 0;
   try {
     localStorage.setItem(
       SEED_KEY,
       JSON.stringify({
         productUnitIds: ids,
+        ...(productIds.length ? { productIds } : {}),
+        ...(opts.countsByUnitId ? { countsByUnitId: opts.countsByUnitId } : {}),
         tier: opts.tier,
         note: opts.note,
       } satisfies LabelQueueSeed),
@@ -93,7 +128,79 @@ export function seedLabelQueue(
     /* تخزين محلّي ممتلئ/محجوب — الانتقال يتمّ بلا بذرة، والمستخدم يبحث يدوياً */
     return 0;
   }
-  return ids.length;
+  return ids.length + productIds.length;
+}
+
+export interface ReceivedPurchaseLabelSourceItem {
+  productUnitId?: number | null;
+  productId?: number | null;
+  quantity?: string | number | null;
+  baseQuantity?: string | number | null;
+  receivedBaseQuantity?: string | number | null;
+  conversionFactor?: string | number | null;
+}
+
+/**
+ * يجهز طابور طباعة ملصقات الباركود للبضاعة المستلمة فعلياً من إذن الاستلام / أمر الشراء المستلم.
+ * يستبعد صراحة البنود غير المستلمة (`receivedBaseQuantity` موجودة وتساوي 0 كما في الإغلاق الجزئي SHORT_CLOSED)،
+ * ولا يرجع إلى الكمية المطلوبة إلا عند غياب حقل `receivedBaseQuantity` كلياً.
+ */
+export function seedReceivedPurchaseLabels(
+  items: readonly ReceivedPurchaseLabelSourceItem[],
+  poReference: string,
+): number {
+  const unitIds: number[] = [];
+  const fallbackProductIds: number[] = [];
+  const countsByUnitId: Record<number, number> = {};
+
+  for (const item of items) {
+    const hasExplicitReceivedField =
+      item.receivedBaseQuantity !== undefined &&
+      item.receivedBaseQuantity !== null &&
+      String(item.receivedBaseQuantity).trim() !== "";
+    const receivedBase = hasExplicitReceivedField
+      ? Number(item.receivedBaseQuantity)
+      : null;
+
+    if (receivedBase !== null) {
+      if (!Number.isFinite(receivedBase) || receivedBase <= 0) continue;
+    }
+
+    const orderedBase = Number(item.baseQuantity ?? 0);
+    const rawQty = Number(item.quantity ?? 0);
+    const effectiveBase =
+      receivedBase !== null ? receivedBase : orderedBase;
+    if (receivedBase === null && effectiveBase <= 0 && rawQty <= 0) continue;
+
+    const factorNum = Number(item.conversionFactor ?? 1);
+    const factor = Number.isFinite(factorNum) && factorNum > 0 ? factorNum : 1;
+    const copies = Math.max(
+      1,
+      Math.min(
+        500,
+        receivedBase !== null
+          ? Math.round(receivedBase / factor)
+          : rawQty > 0
+            ? Math.round(rawQty)
+            : Math.round(effectiveBase / factor),
+      ),
+    );
+
+    const unitId = item.productUnitId == null ? 0 : Number(item.productUnitId);
+    if (Number.isSafeInteger(unitId) && unitId > 0) {
+      unitIds.push(unitId);
+      countsByUnitId[unitId] = Math.min(500, (countsByUnitId[unitId] ?? 0) + copies);
+    } else if (item.productId != null && Number(item.productId) > 0) {
+      fallbackProductIds.push(Number(item.productId));
+    }
+  }
+
+  return seedLabelQueue(unitIds, {
+    tier: "RETAIL",
+    note: `البضاعة المستلمة من ${poReference}`,
+    productIds: fallbackProductIds,
+    countsByUnitId,
+  });
 }
 
 /**
@@ -112,6 +219,7 @@ export function takeLabelQueueSeed(): LabelQueueSeed | null {
         JSON.stringify({
           ...seed,
           productUnitIds: rest,
+          productIds: undefined,
         } satisfies LabelQueueSeed),
       );
     } else {

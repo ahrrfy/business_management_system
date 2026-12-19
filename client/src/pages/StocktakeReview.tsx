@@ -4,6 +4,7 @@ import { StatusBadge, Pill, Stat, nf, money, pctStr, dt } from "@/components/sto
 import { ReviewDecisionDialogs } from "@/components/stocktake/ReviewDecisionDialogs";
 import { ReviewApprovalDialogs } from "@/components/stocktake/ReviewApprovalDialogs";
 import { ReviewBarriers } from "@/components/stocktake/ReviewBarriers";
+import { ReviewScopeActions } from "@/components/stocktake/ReviewScopeActions";
 import { stocktakeOperationAccess } from "@/lib/stocktakeOperationAccess";
 /**
  * مراجعة وتدقيق واعتماد الجرد — /stocktakes/:id/review (الشاشة الأهم في الدورة)
@@ -765,6 +766,14 @@ export default function StocktakeReview() {
             </Button>
           )}
         </>}
+      />
+
+      <ReviewScopeActions
+        sessionId={sessionId}
+        branchId={Number(s.branchId)}
+        sessionStatus={s.status}
+        onScopeReopened={() => navigate(`/stocktakes/${sessionId}`)}
+        onSessionCancelled={() => navigate("/stocktakes")}
       />
 
       {/* لافتات الحالة والحواجز */}

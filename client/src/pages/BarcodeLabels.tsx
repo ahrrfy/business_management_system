@@ -376,13 +376,22 @@ export default function BarcodeLabels() {
    * (بعد رجوع الدالّة) ⇒ كان العدّاد يعود صفراً دائماً فتقول رسالةُ «كل الألوان» «مضافة أصلاً»
    * بينما أضافت أربعة صفوف — كذبةٌ أمسكتها الجولة الحيّة.
    */
-  function addRows(rows: PosRow[], rowTier: LabelTier): number {
+  function addRows(
+    rows: PosRow[],
+    rowTier: LabelTier,
+    countsByUnitId?: Record<number, number>,
+  ): number {
     const seen = new Set(queueRef.current.map((q) => q.productUnitId));
     const fresh: QueueItem[] = [];
     for (const row of rows) {
       if (seen.has(row.productUnitId)) continue;
       seen.add(row.productUnitId);
-      fresh.push(queueItemFromRow(row, seqRef.current++, rowTier, canAssignBarcode));
+      const item = queueItemFromRow(row, seqRef.current++, rowTier, canAssignBarcode);
+      const seededCount = countsByUnitId?.[row.productUnitId];
+      if (seededCount != null && seededCount > 0) {
+        item.count = clampCount(seededCount);
+      }
+      fresh.push(item);
     }
     if (!fresh.length) return 0;
     // نُقدّم المرآة تزامنياً كي يدَعمَ نداءان متتاليان في نفس اللحظة إزالةَ التكرار بينهما.
@@ -496,13 +505,19 @@ export default function BarcodeLabels() {
     if (seed.tier && seed.tier !== fetchTier) setTier(seed.tier);
     void (async () => {
       try {
-        const rows = await utils.catalog.labelsByUnitIds.fetch(
-          { branchId: bId, tier: fetchTier, productUnitIds: seed.productUnitIds },
-          // البذرة تصل بعد موجةٍ غيّرت الأسعار للتوّ ⇒ لا نقبل نسخةً مخزَّنة مسبقاً،
-          // وإلّا طبعنا بالضبط الأسعار القديمة التي جاء هذا الجسر ليستبدلها.
-          { staleTime: 0 },
-        );
-        const added = addRows(rows, fetchTier);
+        const unitRows = seed.productUnitIds.length
+          ? await utils.catalog.labelsByUnitIds.fetch(
+              { branchId: bId, tier: fetchTier, productUnitIds: seed.productUnitIds },
+              { staleTime: 0 },
+            )
+          : [];
+        const fallbackRows = seed.productIds?.length
+          ? await utils.catalog.labelsByProductIds.fetch(
+              { branchId: bId, tier: fetchTier, productIds: seed.productIds },
+              { staleTime: 0 },
+            )
+          : [];
+        const added = addRows([...unitRows, ...fallbackRows], fetchTier, seed.countsByUnitId);
         const rest = seed.remaining ?? 0;
         setInfo(
           (added

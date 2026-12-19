@@ -145,7 +145,7 @@ const PERMISSION_MATRIX: PermissionMatrixRow[] = [
   { action: "تعديل حدود الاعتماد المباشر", admin: true, manager: true, warehouse: false, counter: false },
   { action: "رؤية قيمة الفروقات بالتكلفة", admin: true, manager: true, warehouse: false, counter: false },
   { action: "اعتماد التسوية النهائية", admin: true, manager: true, warehouse: false, counter: false },
-  { action: "إلغاء جلسة جارية", admin: true, manager: false, warehouse: false, counter: false },
+  { action: "إلغاء جلسة جارية", admin: true, manager: true, warehouse: false, counter: false },
 ];
 
 /** عمود «هل يملك هذا الدور الإجراء؟» — نعم/لا نصّاً للنسخ، وعلامةٌ مرئية في الخليّة. */

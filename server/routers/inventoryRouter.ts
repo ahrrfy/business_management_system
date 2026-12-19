@@ -55,6 +55,7 @@ import {
   requestStockAdjustment,
   approveStockAdjustment,
   rejectStockAdjustment,
+  withdrawStockAdjustment,
   listStockAdjustmentRequests,
   readAdjustmentAttachment,
 } from "../services/inventory/adjustmentApproval";
@@ -62,6 +63,7 @@ import {
   requestCostRevaluation,
   approveCostRevaluation,
   rejectCostRevaluation,
+  withdrawCostRevaluation,
   listCostRevaluations,
   getCostRevaluationPreview,
 } from "../services/inventory/costRevaluationRequest";
@@ -75,7 +77,7 @@ import {
 } from "../services/inventory/costWaveService";
 import { withTx } from "../services/tx";
 import { retryOnDup } from "../lib/retryDup";
-import { resolveActorBranchId } from "../lib/branchAuthority";
+import { canCrossBranches, resolveActorBranchId } from "../lib/branchAuthority";
 import { assertCostAuthorized, canSeeCostForUser, inventoryManagerProcedure, inventoryReadProcedure, inventoryWarehouseProcedure, protectedProcedure, router } from "../trpc";
 import { listBackorderShortfall } from "../services/inventory/backorderShortfall";
 import { loadMovementStocktakeSources } from "../services/inventory/movementSources";
@@ -618,6 +620,33 @@ export const inventoryRouter = router({
       return { ok: true };
     }),
 
+  withdrawAdjustment: inventoryWarehouseProcedure
+    .input(
+      z.object({
+        id: z.number().int().positive(),
+        reason: z.string().trim().min(1).max(500).optional(),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      await withdrawStockAdjustment(
+        input.id,
+        {
+          userId: ctx.user.id,
+          branchId: ctx.user.branchId == null ? null : Number(ctx.user.branchId),
+          role: ctx.user.role,
+          isOwner: ctx.user.isOwner === true,
+        },
+        input.reason,
+      );
+      await logAudit(ctx, {
+        action: "inventory.adjustWithdraw",
+        entityType: "stockAdjustmentRequest",
+        entityId: input.id,
+        newValue: { reason: input.reason ?? "سحب الطلب من المنشئ قبل الاعتماد" },
+      });
+      return { ok: true };
+    }),
+
   // قائمة طلبات التسوية (المعلَّقة افتراضياً) — معزولةٌ بالفرع (admin يرى الكل).
   /* ── إعادة تقييم تكلفة المخزون (حوكمة التكلفة — تدقيق ٢٧/٧ H3/H4/H5) ─────────────────
    * التعديل اليدويّ لتكلفة صنفٍ **له رصيد** مُغلقٌ بنيوياً (`services/costRevaluation.ts`) لأنّه
@@ -726,6 +755,33 @@ export const inventoryRouter = router({
       return { ok: true };
     }),
 
+  withdrawCostRevaluation: inventoryManagerProcedure
+    .input(
+      z.object({
+        id: z.number().int().positive(),
+        reason: z.string().trim().min(1).max(500).optional(),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      await withdrawCostRevaluation(
+        input.id,
+        {
+          userId: ctx.user.id,
+          branchId: ctx.user.branchId == null ? null : Number(ctx.user.branchId),
+          role: ctx.user.role,
+          isOwner: ctx.user.isOwner === true,
+        },
+        input.reason,
+      );
+      await logAudit(ctx, {
+        action: "inventory.costRevaluationWithdraw",
+        entityType: "costRevaluationRequest",
+        entityId: input.id,
+        newValue: { reason: input.reason ?? "سحب الطلب من المنشئ قبل الاعتماد" },
+      });
+      return { ok: true };
+    }),
+
   /** سجلّ إعادة التقييم — نطاق القراءة = نطاق الاعتماد (نمط pendingAdjustments). */
   costRevaluations: inventoryReadProcedure
     .input(
@@ -735,10 +791,11 @@ export const inventoryRouter = router({
     )
     .query(async ({ input, ctx }) => {
       assertCostAuthorized(ctx.user);
-      if (ctx.user.role !== "admin" && ctx.user.branchId == null) {
+      const elevated = canCrossBranches(ctx.user);
+      if (!elevated && ctx.user.branchId == null) {
         throw new TRPCError({ code: "FORBIDDEN", message: "لا فرع مُسنَد — لا يمكن عرض طلبات إعادة التقييم" });
       }
-      const branchId = ctx.user.role === "admin" ? null : Number(ctx.user.branchId);
+      const branchId = elevated ? null : Number(ctx.user.branchId);
       return listCostRevaluations(
         { branchId, status: input?.status ?? "PENDING_APPROVAL" },
         { userId: ctx.user.id, branchId: ctx.user.branchId ?? 1, role: ctx.user.role },
@@ -824,12 +881,11 @@ export const inventoryRouter = router({
   pendingAdjustments: inventoryReadProcedure
     .input(z.object({ status: z.enum(["PENDING_APPROVAL", "APPROVED", "REJECTED"]).optional() }).optional())
     .query(async ({ input, ctx }) => {
-      // S3 (مراجعة عدائية): غير الأدمن بلا فرع مُسنَد كان يقرأ طلبات كل الفروع (branchId=null) — تسريب.
-      // نطاق القراءة يساوي نطاق الاعتماد: admin=الكل، وإلّا فرعه، وبلا فرع ⇒ FORBIDDEN (نمط reorderAlerts).
-      if (ctx.user.role !== "admin" && ctx.user.branchId == null) {
+      const elevated = canCrossBranches(ctx.user);
+      if (!elevated && ctx.user.branchId == null) {
         throw new TRPCError({ code: "FORBIDDEN", message: "لا فرع مُسنَد — لا يمكن عرض طلبات التسوية" });
       }
-      const branchId = ctx.user.role === "admin" ? null : Number(ctx.user.branchId);
+      const branchId = elevated ? null : Number(ctx.user.branchId);
       return listStockAdjustmentRequests({ branchId, status: input?.status ?? "PENDING_APPROVAL" });
     }),
 
@@ -1467,11 +1523,12 @@ export const inventoryRouter = router({
         .optional(),
     )
     .query(async ({ input, ctx }) => {
+      const elevated = canCrossBranches(ctx.user);
       const branchId =
         ctx.scopedBranchId ??
         input?.branchId ??
-        (ctx.user.role === "admin" ? null : ctx.user.branchId != null ? Number(ctx.user.branchId) : null);
-      if (branchId == null && ctx.user.role !== "admin") {
+        (elevated ? null : ctx.user.branchId != null ? Number(ctx.user.branchId) : null);
+      if (branchId == null && !elevated) {
         throw new TRPCError({ code: "FORBIDDEN", message: "لا فرع مُسنَد لهذا المستخدم" });
       }
       return listBackorderShortfall({
@@ -1485,11 +1542,12 @@ export const inventoryRouter = router({
   lowStock: inventoryReadProcedure
     .input(z.object({ branchId: z.number().int().positive().nullish() }).optional())
     .query(async ({ input, ctx }) => {
+      const elevated = canCrossBranches(ctx.user);
       const branchId =
         ctx.scopedBranchId ??
         input?.branchId ??
-        (ctx.user.role === "admin" ? null : ctx.user.branchId != null ? Number(ctx.user.branchId) : null);
-      if (branchId == null && ctx.user.role !== "admin") {
+        (elevated ? null : ctx.user.branchId != null ? Number(ctx.user.branchId) : null);
+      if (branchId == null && !elevated) {
         throw new TRPCError({
           code: "FORBIDDEN",
           message: appErrorMessage({
@@ -1514,12 +1572,13 @@ export const inventoryRouter = router({
     )
     .query(async ({ input, ctx }) => {
       // «قراءة الكل» (قرار المالك ٢٣/٧): المدير يقرأ تنبيهات أيّ فرع (إشراف) — يمرّ input.branchId؛ الافتراضيّ فرعه أدناه.
-      // admin بلا فرع صريح ⇒ كل الفروع (null). غير الأدمن يسقط على فرعه (لا `?? 1` — نمط G3).
+      // admin/owner بلا فرع صريح ⇒ كل الفروع (null). غيرهما يسقط على فرعه (لا `?? 1` — نمط G3).
+      const elevated = canCrossBranches(ctx.user);
       const branchId =
         ctx.scopedBranchId ??
         input?.branchId ??
-        (ctx.user.role === "admin" ? null : ctx.user.branchId != null ? Number(ctx.user.branchId) : null);
-      if (branchId == null && ctx.user.role !== "admin") {
+        (elevated ? null : ctx.user.branchId != null ? Number(ctx.user.branchId) : null);
+      if (branchId == null && !elevated) {
         throw new TRPCError({ code: "FORBIDDEN", message: "لا فرع مُسنَد لهذا المستخدم" });
       }
       const limit = input?.limit ?? 200;
@@ -1646,7 +1705,7 @@ export const inventoryRouter = router({
       })
     )
     .mutation(async ({ input, ctx }) => {
-      const elevated = ctx.user.role === "admin"; // «كتابة فرعه»: المدير لم يعُد عابر الفروع كتابةً (قرار المالك ٢٣/٧)
+      const elevated = canCrossBranches(ctx.user);
       let branchId = input.branchId;
       if (!elevated) {
         if (ctx.user.branchId == null) {

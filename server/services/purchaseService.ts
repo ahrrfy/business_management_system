@@ -40,6 +40,7 @@ export {
   listPurchaseOrderEvents,
   requestPurchaseOrderControl,
   submitPurchaseOrderForApproval,
+  withdrawPurchaseOrder,
 } from "./purchase/controls";
 export {
   diffPurchaseOrderRevisions,
@@ -48,6 +49,8 @@ export {
   listPurchaseOrderRevisions,
 } from "./purchase/revisions";
 export {
+  closeRemainingPurchaseRequisition,
+  computeRequisitionCloseRemainingPlan,
   createPurchaseRequisition,
   decidePurchaseRequisitionControl,
   getPurchaseControlSettings,

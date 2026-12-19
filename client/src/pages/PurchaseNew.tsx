@@ -939,7 +939,7 @@ export default function PurchaseNew() {
     // تدفّق طبيعيّ (لا حبس بارتفاع الإطار): كان `h-full` يضغط المحرّرَ داخل ٧٢٠px فيبقى للجدول
     // صفّان فقط وتُقتَطع بطاقةُ الشحن/الإجراءات أسفل الشريط الجانبي. الآن تنمو الصفحة بمحتواها
     // ويُمرِّرها `<main overflow-auto>` — فيَظهر الجدولُ كبيراً وكلُّ حقول الشريط الجانبي كاملةً.
-    <div ref={containerRef} dir="rtl" className="flex flex-col gap-2">
+    <div ref={containerRef} dir="rtl" className="flex flex-col gap-2 pb-24">
       {/* رأس صفحة موحّد + الإجمالي الديناميكيّ كإجراء (بجانب الأزرار) */}
       <PageHeader
         title={`${meta.label} جديد`}
@@ -1100,7 +1100,8 @@ export default function PurchaseNew() {
             isAnySaving={isAnySaving}
             onSaveRequisition={handleSaveRequisition}
           />
-          <div className="sticky bottom-0 z-10 bg-background/95 backdrop-blur pt-1.5 border-t space-y-1.5">
+          <TermsAndNotes state={state} dispatch={dispatch} />
+          <div className="sticky bottom-0 z-10 bg-background/95 backdrop-blur pt-1.5 pb-1 border-t space-y-1.5">
             {Boolean(state.entityId) &&
               state.items.length > 0 &&
               canLifecycleOperation(me.data, "purchases.createOrder", true) &&
@@ -1160,7 +1161,6 @@ export default function PurchaseNew() {
               primaryLabel="حفظ المسودة"
             />
           </div>
-          <TermsAndNotes state={state} dispatch={dispatch} />
         </aside>
       </div>
 
