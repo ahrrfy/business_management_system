@@ -77,19 +77,40 @@ function isAllowedSameOriginAssetUrl(rawUrl: string): boolean {
   return rawUrl.startsWith(prefix) && !rawUrl.slice(FONT_ORIGIN.length).startsWith("//");
 }
 
+function decodeCssEscapes(s: string): string {
+  return s
+    .replace(/\\([0-9a-fA-F]{1,6})\s?/g, (_m, hex: string) =>
+      String.fromCodePoint(Math.min(parseInt(hex, 16) || 0, 0x10ffff)),
+    )
+    .replace(/\\([\s\S])/g, "$1");
+}
+
+function isSafeCssAssetUrl(rawUrl: string): boolean {
+  const cleaned = decodeCssEscapes(rawUrl).replace(/[\u0000-\u0020]+/g, "");
+  if (!cleaned) return true;
+  if (isAllowedSameOriginAssetUrl(cleaned)) return true;
+  if (/^#[A-Za-z0-9_-]+$/.test(cleaned)) return true;
+  if (/^data:image\/(?:png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(cleaned)) return true;
+  if (/^\/(?!\/)[A-Za-z0-9._~:/?#[\]@!$&'()*+,;=%-]+$/.test(cleaned)) return true;
+  return false;
+}
+
 function sanitizeCssText(css: string): string {
   return css
+    .replace(/\/\*[\s\S]*?\*\//g, "")
     .replace(/@import\b[^;{}]*(?:;|$)/gi, "")
     .replace(/expression\s*\(/gi, "blocked(")
-    .replace(/url\s*\(\s*(['"]?)\s*([^'")\s]+)\s*\1\s*\)/gi, (_full, quote: string, rawUrl: string) => {
-      if (isAllowedSameOriginAssetUrl(rawUrl)) {
-        return `url(${quote}${rawUrl}${quote})`;
-      }
-      if (/^(?:javascript|vbscript|data:(?!image\/(?:png|jpe?g|webp|gif);base64,)|https?:|\/\/)/i.test(rawUrl)) {
+    .replace(
+      /url\s*\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)/gi,
+      (_full, dq?: string, sq?: string, uq?: string) => {
+        const quote = dq !== undefined ? '"' : sq !== undefined ? "'" : '"';
+        const candidate = (dq ?? sq ?? uq ?? "").trim();
+        if (isSafeCssAssetUrl(candidate)) {
+          return `url(${quote}${candidate}${quote})`;
+        }
         return `url(${quote}about:invalid#blocked${quote})`;
-      }
-      return `url(${quote}${rawUrl}${quote})`;
-    })
+      },
+    )
     .replace(/-moz-binding\s*:/gi, "blocked:")
     .replace(/behavior\s*:/gi, "blocked:");
 }
