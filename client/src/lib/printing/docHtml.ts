@@ -608,9 +608,8 @@ export function infoCards(cards: InfoCard[]): string {
     const accent = isGreen ? B.green : "#8B8E89";
     const titleColor = isGreen ? B.green : "#000";
 
-    const body = card.bigLine
-      ? `<div style="font-size:14.25px;font-weight:900;color:${B.ink};line-height:1.4">${esc(card.bigLine.primary)}</div>${card.bigLine.secondary ? `<div style="font-size:10.75px;color:#000;margin-top:4px">${esc(card.bigLine.secondary)}</div>` : ""}`
-      : `<div style="display:flex;flex-direction:column;gap:6px">${card.fields
+    const fieldsHtml = card.fields.length > 0
+      ? `<div style="display:flex;flex-direction:column;gap:6px${card.bigLine ? `;margin-top:8px;padding-top:6px;border-top:1px dashed ${B.borderLight}` : ""}">${card.fields
           .map((f, i, all) => {
             const last = i === all.length - 1;
             const isPhone = /هاتف|رقم/.test(f.label);
@@ -629,7 +628,12 @@ export function infoCards(cards: InfoCard[]): string {
               <span style="font-weight:800;color:#000;font-size:${isPhone ? "12.75px" : "11.75px"};${isPhone ? "direction:ltr;unicode-bidi:isolate;white-space:nowrap;" : ""}">${renderedValue}</span>
             </div>`;
           })
-          .join("")}</div>`;
+          .join("")}</div>`
+      : "";
+
+    const body = card.bigLine
+      ? `<div style="font-size:14.25px;font-weight:900;color:${B.ink};line-height:1.4">${esc(card.bigLine.primary)}</div>${card.bigLine.secondary ? `<div style="font-size:10.75px;color:#000;margin-top:4px">${esc(card.bigLine.secondary)}</div>` : ""}${fieldsHtml}`
+      : fieldsHtml;
 
     return `<div style="border:1px solid ${B.border};border-inline-start:3px solid ${accent};border-radius:4px;padding:11px 14px">
       <div style="font-size:10.25px;font-weight:800;color:${titleColor};letter-spacing:.3px;margin-bottom:8px">${esc(card.title)}</div>
@@ -712,7 +716,12 @@ export function docTableV2(
               c.key,
             );
           const isUnit = /^(unit|unitName|uom)$/i.test(c.key);
-          const align = "text-align:center";
+          const isTextCol =
+            !isMoney &&
+            !isUnit &&
+            !c.rawHtml &&
+            !/^(seq|check|code|sku|barcode|ref|date|status)$/i.test(c.key);
+          const align = isTextCol ? "text-align:right" : "text-align:center";
           const font = isMoney
             ? "direction:ltr;unicode-bidi:isolate;white-space:nowrap;font-variant-numeric:tabular-nums;"
             : isUnit
@@ -972,12 +981,15 @@ export function pageFooter(
   opts: { rightText?: string } = {},
 ): string {
   const c = coFrom(cs);
-  const right = opts.rightText ?? cs?.footerRef ?? "";
+  const rawRight = opts.rightText ?? cs?.footerRef ?? "";
+  const right = rawRight
+    .replace(/^REF\s+/i, "المرجع: ")
+    .replace(/\bHASH\s+/gi, "البصمة: ");
   return `<div class="page-footer">
     <div style="height:1px;background:${B.border};margin-bottom:10px"></div>
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
       <div style="font-size:10.25px;color:#000;font-weight:600">${esc(c.footer)}</div>
-      <div style="font-size:9.25px;color:${B.textFaint};font-family:ui-monospace,monospace;direction:ltr;unicode-bidi:isolate;white-space:nowrap">${esc(right)}</div>
+      <div style="font-size:9.25px;color:${B.textFaint};unicode-bidi:plaintext;white-space:nowrap">${esc(right)}</div>
     </div>
   </div>`;
 }

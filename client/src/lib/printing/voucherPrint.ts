@@ -16,6 +16,7 @@ import { BRAND, CO, fmt } from "./brand";
 import { printVoucherV2, type VoucherV2Data } from "./printTemplatesV2";
 import { qrCodeSvg } from "./qr";
 import type { DocHeaderBarcode } from "./docHtml";
+import { fmtBaghdadDateTime } from "@/lib/date";
 import { D } from "@/lib/money";
 
 export interface VoucherPrintData {
@@ -79,12 +80,7 @@ function bucketLabel(b?: "DRAWER" | "TREASURY" | null): string | null {
 function printRequestedAtLabel(value?: string | null): string | null {
   if (!value) return null;
   const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime())
-    ? value
-    : parsed.toLocaleString("ar-IQ-u-nu-latn", {
-        dateStyle: "medium",
-        timeStyle: "medium",
-      });
+  return Number.isNaN(parsed.getTime()) ? value : fmtBaghdadDateTime(parsed);
 }
 
 function inferPartyTypeFromPrintData(d: VoucherPrintData): VoucherPrintData["partyType"] {

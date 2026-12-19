@@ -47,6 +47,40 @@ export function fmtTime(v: DateInput): string {
   return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
 
+const BAGHDAD_OFFSET_MS = 3 * 3600_000;
+
+/** تاريخ بتوقيت بغداد الثابت (UTC+3) للمطبوعات الرسمية والوصولات: «21/06/2026». */
+export function fmtBaghdadDate(v: DateInput): string {
+  if (v == null || v === "") return "—";
+  if (typeof v === "string") {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v.trim());
+    if (m) return `${m[3]}/${m[2]}/${m[1]}`;
+  }
+  const d = toDate(v);
+  if (!d) return "—";
+  const b = new Date(d.getTime() + BAGHDAD_OFFSET_MS);
+  return `${pad2(b.getUTCDate())}/${pad2(b.getUTCMonth() + 1)}/${b.getUTCFullYear()}`;
+}
+
+/** وقت بتوقيت بغداد الثابت (UTC+3) بنظام 24 ساعة للمطبوعات: «17:30». */
+export function fmtBaghdadTime(v: DateInput): string {
+  if (v == null || v === "") return "—";
+  if (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v.trim())) {
+    return "00:00";
+  }
+  const d = toDate(v);
+  if (!d) return "—";
+  const b = new Date(d.getTime() + BAGHDAD_OFFSET_MS);
+  return `${pad2(b.getUTCHours())}:${pad2(b.getUTCMinutes())}`;
+}
+
+/** تاريخ ووقت بتوقيت بغداد الثابت (UTC+3): «21/06/2026، 17:30». */
+export function fmtBaghdadDateTime(v: DateInput): string {
+  const dt = fmtBaghdadDate(v);
+  if (dt === "—") return "—";
+  return `${dt}، ${fmtBaghdadTime(v)}`;
+}
+
 /** مدى تاريخين: «21/06/2026 — 30/06/2026». كلاهما فارغ ⇒ «—». */
 export function fmtDateRange(from: DateInput, to: DateInput): string {
   const a = fmtDate(from);

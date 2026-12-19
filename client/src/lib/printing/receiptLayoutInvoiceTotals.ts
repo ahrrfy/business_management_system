@@ -134,9 +134,7 @@ export function salesInvoiceTotals(
             : courier.feeCollection === "SHOP"
               ? {
                   label: `أجرة التوصيل${facts.dead ? "" : ` (${courier.partyName ? `${courier.partyName} — ` : ""}على المكتبة)`}`,
-                  value: fee.gt(0)
-                    ? `مجاناً (تتحمّلها المكتبة) — ${money(courier.fee)}`
-                    : "مجاناً (تتحمّلها المكتبة)",
+                  value: "مجاناً (تتحمّلها المكتبة)",
                   color: B.green,
                 }
               : {

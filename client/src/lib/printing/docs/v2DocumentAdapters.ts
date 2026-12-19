@@ -43,6 +43,8 @@ export interface InvoicePrintData {
     productName: string;
     specText?: string | null;
     unitName?: string | null;
+    baseUnitName?: string | null;
+    baseQuantity?: string | number | null;
     quantity: string | number;
     unitPrice: string | number;
     total: string | number;
@@ -160,6 +162,8 @@ export async function printInvoiceA4(
         productName: it.productName,
         specText: it.specText ?? null,
         unitName: it.unitName,
+        baseUnitName: it.baseUnitName,
+        baseQuantity: it.baseQuantity,
         quantity: it.quantity,
         unitPrice: it.unitPrice,
         taxAmount: it.taxAmount ?? null,
@@ -311,6 +315,7 @@ export interface WorkOrderPrintData {
   subtotal: string | number;
   taxAmount?: string | number | null;
   total: string | number;
+  hideFinancials?: boolean;
 }
 
 export function printWorkOrder(d: WorkOrderPrintData): void {
@@ -336,6 +341,7 @@ export function printWorkOrder(d: WorkOrderPrintData): void {
     })),
     total: d.total,
     operationNotes: d.notes,
+    hideFinancials: d.hideFinancials,
     settings: COMPANY_SETTINGS,
   });
 }

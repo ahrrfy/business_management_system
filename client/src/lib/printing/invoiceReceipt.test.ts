@@ -117,7 +117,7 @@ describe("invoiceToReceipt", () => {
     expect(receipt.credit).toBe("5000");
     expect(receipt.paymentMethod).toBe("نقدي");
     expect(receipt.items[0]).toMatchObject({
-      name: "دفتر — أزرق — (قطعة)",
+      name: "دفتر — أزرق",
       quantity: 2,
     });
     expect(receipt.delivery).toBeNull();

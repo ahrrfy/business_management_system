@@ -575,31 +575,17 @@ export default function WorkOrderDetail() {
             تحديث للعميل
           </Button>
           <Button variant="outline" size="sm" onClick={() => printWoFromCard(data)}>طباعة A4</Button>
-          <Button variant="outline" size="sm" className="gap-1" onClick={() => printWoThermalFromCard(data)}>
-            <Printer className="h-3.5 w-3.5" />
-            طباعة حرارية
+          <Button variant="outline" size="sm" className="gap-1" title="بطاقة تشغيل للمطبعة والورشة بدون أسعار أو عربون" onClick={() => printWoThermalFromCard(data, { hideFinancials: true })}>
+            <Printer className="h-3.5 w-3.5" /> بطاقة ورشة (بلا أسعار)
           </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            className="gap-1"
-            title="ملصق شحن يُلصَق على الطرد (بالقياس المحفوظ — الافتراضي ٨٠×١٢٠مم)"
-            onClick={async () => {
-              const res = await printShippingLabel({
-                orderNumber: data.orderNumber,
-                customerName: data.customerName,
-                customerPhone: data.customerPhone,
-                governorate: null,
-                addressText: data.deliveryAddress ?? null,
-                total: remainingDue.toFixed(2),
-                createdAt: data.createdAt,
-                items: [{ productName: data.title, unitName: "", quantity: String(data.quantity) }],
-              });
+          <Button variant="outline" size="sm" className="gap-1" title="وصل للزبون يتضمن السعر والعربون والمتبقي" onClick={() => printWoThermalFromCard(data)}>
+            <Printer className="h-3.5 w-3.5" /> وصل الزبون
+          </Button>
+          <Button variant="outline" size="sm" className="gap-1" title="ملصق شحن يُلصَق على الطرد" onClick={async () => {
+              const res = await printShippingLabel({ orderNumber: data.orderNumber, customerName: data.customerName, customerPhone: data.customerPhone, governorate: null, addressText: data.deliveryAddress ?? null, total: remainingDue.toFixed(2), createdAt: data.createdAt, items: [{ productName: data.title, unitName: "", quantity: String(data.quantity) }] });
               if (!res.ok) notify.err("افسح مانع النوافذ المنبثقة لطباعة ملصق الشحن");
-            }}
-          >
-            <Truck className="h-3.5 w-3.5" />
-            ملصق شحن
+            }}>
+            <Truck className="h-3.5 w-3.5" /> ملصق شحن
           </Button>
         </>}
       />

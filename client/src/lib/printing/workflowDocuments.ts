@@ -1,7 +1,7 @@
 import type { PrintDoc, PrintResult } from "./print";
 import { FONT_ORIGIN, esc, fmt } from "./brand";
 import type { DispatchSlipData } from "./printDeliveryDispatchSlip";
-import { fmtDateTime } from "@/lib/date";
+import { fmtBaghdadDateTime } from "@/lib/date";
 import type { WorkflowDocumentType } from "@shared/deliveryWorkflow";
 
 export interface WorkflowDocumentSnapshot {
@@ -59,7 +59,7 @@ export function workflowEventDocument(snapshot: WorkflowDocumentSnapshot): Print
   if (payload?.schemaVersion !== 1 || !payload.title || !Array.isArray(payload.rows) || payload.rows.some((row) => typeof row.label !== "string" || typeof row.value !== "string"))
     throw new Error("بيانات المستند الأصلي غير مكتملة؛ لا يمكن إنشاء إيصال من القيم الحية");
   return { kind: "zreport", title: payload.title, subtitle: payload.documentNumber ?? snapshot.documentNumber,
-    meta: [`وقت العملية: ${fmtDateTime(snapshot.eventOccurredAt)}`, `وقت الطباعة: ${fmtDateTime(new Date())}`,
+    meta: [`وقت العملية: ${fmtBaghdadDateTime(snapshot.eventOccurredAt)}`, `وقت الطباعة: ${fmtBaghdadDateTime(new Date())}`,
       snapshot.printHistory.some((attempt) => attempt.status === "SENT") ? "نسخة معاد طباعتها — من محطة سير العمل" : "نسخة من المستند المثبت"],
     columns: ["البيان", "القيمة"], rows: payload.rows.map((row) => [row.label, row.value]),
     totals: payload.totals?.map((total) => ({
@@ -71,11 +71,46 @@ export function workflowEventDocument(snapshot: WorkflowDocumentSnapshot): Print
   };
 }
 
+function isAllowedSameOriginAssetUrl(rawUrl: string): boolean {
+  if (!FONT_ORIGIN) return false;
+  const prefix = `${FONT_ORIGIN}/`;
+  return rawUrl.startsWith(prefix) && !rawUrl.slice(FONT_ORIGIN.length).startsWith("//");
+}
+
+function decodeCssEscapes(s: string): string {
+  return s
+    .replace(/\\([0-9a-fA-F]{1,6})\s?/g, (_m, hex: string) =>
+      String.fromCodePoint(Math.min(parseInt(hex, 16) || 0, 0x10ffff)),
+    )
+    .replace(/\\([\s\S])/g, "$1");
+}
+
+function isSafeCssAssetUrl(rawUrl: string): boolean {
+  const cleaned = decodeCssEscapes(rawUrl).replace(/[\u0000-\u0020]+/g, "");
+  if (!cleaned) return true;
+  if (isAllowedSameOriginAssetUrl(cleaned)) return true;
+  if (/^#[A-Za-z0-9_-]+$/.test(cleaned)) return true;
+  if (/^data:image\/(?:png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(cleaned)) return true;
+  if (/^\/(?!\/)[A-Za-z0-9._~:/?#[\]@!$&'()*+,;=%-]+$/.test(cleaned)) return true;
+  return false;
+}
+
 function sanitizeCssText(css: string): string {
   return css
+    .replace(/\/\*[\s\S]*?\*\//g, "")
     .replace(/@import\b[^;{}]*(?:;|$)/gi, "")
     .replace(/expression\s*\(/gi, "blocked(")
-    .replace(/url\s*\(\s*(['"]?)\s*(?:javascript|vbscript|data:(?!image\/(?:png|jpe?g|webp|gif);base64,)|https?:|\/\/)/gi, "url($1about:invalid#")
+    .replace(
+      /url\s*\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)/gi,
+      (_full, dq?: string, sq?: string, uq?: string) => {
+        const quote = dq !== undefined ? '"' : sq !== undefined ? "'" : '"';
+        const candidate = (dq ?? sq ?? uq ?? "").trim();
+        if (isSafeCssAssetUrl(candidate)) {
+          return `url(${quote}${candidate}${quote})`;
+        }
+        return `url(${quote}about:invalid#blocked${quote})`;
+      },
+    )
     .replace(/-moz-binding\s*:/gi, "blocked:")
     .replace(/behavior\s*:/gi, "blocked:");
 }

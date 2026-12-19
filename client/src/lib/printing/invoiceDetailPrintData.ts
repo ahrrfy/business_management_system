@@ -38,7 +38,7 @@ type PrintSource = Pick<SavedInvoice, 'invoiceNumber' | 'subtotal' | 'total' | '
       } | null;
       items: (Pick<SavedItem, 'quantity' | 'unitPrice' | 'total'> &
         Partial<Pick<SavedItem, 'productName' | 'variantName' | 'color' | 'size' | 'variantKind' |
-          'sku' | 'unitName' | 'isGift' | 'barcode' | 'promotionId' | 'promotionDiscount'> & {
+          'sku' | 'unitName' | 'baseUnitName' | 'baseQuantity' | 'isGift' | 'barcode' | 'promotionId' | 'promotionDiscount'> & {
           itemNameSnapshot?: string | null;
           specSnapshotJson?: WorkOrderInvoiceSpecSnapshot | null;
           promotionName?: string | null;
@@ -70,7 +70,7 @@ export function invoiceDetailPrintData(data: PrintSource, companyTaxId: string |
     const resolvedWoNumber =
       data.workOrder?.orderNumber?.trim() || data.workOrderNumber?.trim() || null;
 
-    const effectiveRawItems =
+    const effectiveRawItems: PrintSource['items'] =
       data.items.length > 0
         ? data.items
         : resolvedWoNumber || data.workOrder?.title?.trim() || data.notes?.trim()
@@ -88,6 +88,7 @@ export function invoiceDetailPrintData(data: PrintSource, companyTaxId: string |
                 ).toFixed(2),
                 total: String(data.subtotal),
                 unitName: 'طلب',
+                baseUnitName: null,
                 isGift: false,
                 barcode: resolvedWoNumber ? `WO-${resolvedWoNumber}` : null,
               },
@@ -138,6 +139,8 @@ export function invoiceDetailPrintData(data: PrintSource, companyTaxId: string |
         productName: displayName,
         specText,
         unitName: it.unitName,
+        baseUnitName: it.baseUnitName,
+        baseQuantity: it.baseQuantity,
         quantity: it.quantity,
         unitPrice: it.unitPrice,
         total: it.total,

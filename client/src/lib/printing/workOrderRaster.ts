@@ -36,6 +36,8 @@ export interface WorkOrderReceiptData {
   deliveryFee?: string | number | null;
   deliveryFeeCollection?: "COURIER" | "COUNTER" | "SHOP" | null;
   notes?: string | null;
+  /** بطاقة تشغيل ورشة المطبعة — تخفي جميع الأسعار والعربون والأجور المالية وتُبرز الكمية والموعد والمواصفات كاملةً. */
+  hideFinancials?: boolean;
 }
 
 
@@ -150,7 +152,7 @@ export async function workOrderToCanvas(
 
     y += 20; solidLine(ctx, y, 2); y += 4;
     ctx.font = "900 32px Cairo, sans-serif"; ctx.textAlign = "center"; y += 40;
-    ctx.fillText("أمر شغل — المطبعة", W / 2, y);
+    ctx.fillText(d.hideFinancials ? "بطاقة تشغيل ورشة — بلا أسعار" : "أمر شغل — المطبعة", W / 2, y);
     y += 16; solidLine(ctx, y, 2); y += 28;
 
     const infoRow = (label: string, value: string) => {
@@ -170,7 +172,7 @@ export async function workOrderToCanvas(
     if (d.status) infoRow("الحالة:", workOrderStatusLabel(d.status));
     if (d.hasDelivery != null) {
       infoRow("طريقة الاستلام:", d.hasDelivery ? "توصيل" : "استلام من الفرع");
-      if (d.hasDelivery && d.deliveryFee != null && moneyInput(d.deliveryFee).gt(0)) {
+      if (!d.hideFinancials && d.hasDelivery && d.deliveryFee != null && moneyInput(d.deliveryFee).gt(0)) {
         const feeNote =
           d.deliveryFeeCollection === "SHOP"
             ? "مجاناً (على المكتبة)"
@@ -205,41 +207,45 @@ export async function workOrderToCanvas(
       ctx.font = "700 20px Cairo, sans-serif"; ctx.textAlign = "right";
       ctx.fillText("المواصفات:", W - PAD, y); y += 28;
       ctx.font = "600 19px Cairo, sans-serif";
-      const specLines = wrapLines(ctx, d.specs, W - PAD * 2, 16);
+      const specLines = wrapLines(ctx, d.specs, W - PAD * 2, d.hideFinancials ? 32 : 16);
       for (const l of specLines) { ctx.fillText(l, W - PAD, y); y += 26; }
     }
 
-    y += 8; solidLine(ctx, y, 2); y += 42;
-    ctx.font = "900 30px Cairo, sans-serif"; ctx.textAlign = "right";
-    ctx.fillText("الإجمالي:", W - PAD, y);
-    ctx.textAlign = "left";
-    ctx.fillText(`${fmt(d.total)} د.ع`, PAD, y);
-    const hasPaymentFinancials = d.balanceDue != null || d.paidUpfront != null;
-    const paidDec = round2(moneyInput(d.paidUpfront ?? 0));
-    const totalDec = round2(moneyInput(d.total ?? 0));
-    const dueDec =
-      d.balanceDue != null
-        ? round2(moneyInput(d.balanceDue).clamp(0, Infinity))
-        : round2(totalDec.minus(paidDec).clamp(0, Infinity));
-    if (paidDec.gt(0)) {
-      y += 36;
-      ctx.font = "700 24px Cairo, sans-serif"; ctx.textAlign = "right";
-      ctx.fillText("مدفوع مقدماً:", W - PAD, y);
+    if (!d.hideFinancials) {
+      y += 8; solidLine(ctx, y, 2); y += 42;
+      ctx.font = "900 30px Cairo, sans-serif"; ctx.textAlign = "right";
+      ctx.fillText("الإجمالي:", W - PAD, y);
       ctx.textAlign = "left";
-      ctx.fillText(`${fmt(d.paidUpfront!)} د.ع`, PAD, y);
+      ctx.fillText(`${fmt(d.total)} د.ع`, PAD, y);
+      const hasPaymentFinancials = d.balanceDue != null || d.paidUpfront != null;
+      const paidDec = round2(moneyInput(d.paidUpfront ?? 0));
+      const totalDec = round2(moneyInput(d.total ?? 0));
+      const dueDec =
+        d.balanceDue != null
+          ? round2(moneyInput(d.balanceDue).clamp(0, Infinity))
+          : round2(totalDec.minus(paidDec).clamp(0, Infinity));
+      if (paidDec.gt(0)) {
+        y += 36;
+        ctx.font = "700 24px Cairo, sans-serif"; ctx.textAlign = "right";
+        ctx.fillText("مدفوع مقدماً:", W - PAD, y);
+        ctx.textAlign = "left";
+        ctx.fillText(`${fmt(d.paidUpfront!)} د.ع`, PAD, y);
+      }
+      if (hasPaymentFinancials && dueDec.lte(0) && totalDec.gt(0)) {
+        y += 34;
+        ctx.font = "900 26px Cairo, sans-serif"; ctx.textAlign = "center";
+        ctx.fillText("مسدّد بالكامل مسبقاً", W / 2, y);
+      } else if (hasPaymentFinancials && totalDec.gt(0)) {
+        y += 34;
+        ctx.font = "900 28px Cairo, sans-serif"; ctx.textAlign = "right";
+        ctx.fillText("المتبقّي عند الاستلام:", W - PAD, y);
+        ctx.textAlign = "left";
+        ctx.fillText(`${fmt(dueDec.toFixed(2))} د.ع`, PAD, y);
+      }
+      y += 14; solidLine(ctx, y, 2); y += 28;
+    } else {
+      y += 10; solidLine(ctx, y, 2); y += 24;
     }
-    if (hasPaymentFinancials && dueDec.lte(0) && totalDec.gt(0)) {
-      y += 34;
-      ctx.font = "900 26px Cairo, sans-serif"; ctx.textAlign = "center";
-      ctx.fillText("مسدّد بالكامل مسبقاً", W / 2, y);
-    } else if (hasPaymentFinancials && totalDec.gt(0)) {
-      y += 34;
-      ctx.font = "900 28px Cairo, sans-serif"; ctx.textAlign = "right";
-      ctx.fillText("المتبقّي عند الاستلام:", W - PAD, y);
-      ctx.textAlign = "left";
-      ctx.fillText(`${fmt(dueDec.toFixed(2))} د.ع`, PAD, y);
-    }
-    y += 14; solidLine(ctx, y, 2); y += 28;
 
     if (d.notes) {
       ctx.font = "700 19px Cairo, sans-serif"; ctx.textAlign = "right";

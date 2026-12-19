@@ -1,4 +1,4 @@
-import { fmtDate, fmtDateTime, fmtTime, type DateInput } from "@/lib/date";
+import { fmtBaghdadDate, fmtBaghdadDateTime, fmtBaghdadTime, type DateInput } from "@/lib/date";
 import { governorateById } from "@shared/governorates";
 import { D, round2 } from "@/lib/money";
 import { paymentMethodLabel } from "@/lib/paymentMethod";
@@ -81,6 +81,8 @@ export interface InvoiceReceiptSource {
     variantKind?: string | null;
     sku?: string | null;
     unitName?: string | null;
+    baseUnitName?: string | null;
+    baseQuantity?: string | number | null;
     quantity: string | number;
     unitPrice: string | number;
     total: string | number;
@@ -199,7 +201,9 @@ export function invoiceToReceipt(d: InvoiceReceiptSource): ReceiptBrowserData {
             name: [
               baseTitle,
               desc || null,
-              item.unitName ? `(${item.unitName})` : null,
+              item.unitName && item.unitName.trim() !== "قطعة"
+                ? `(${item.unitName.trim()})`
+                : null,
               item.isGift ? "هدية مجاناً" : null,
             ]
               .filter(Boolean)
@@ -208,6 +212,9 @@ export function invoiceToReceipt(d: InvoiceReceiptSource): ReceiptBrowserData {
               item.specSnapshotJson,
               d.items.length === 1 ? d.workOrder?.customizationText : null,
             ),
+            unitName: item.unitName,
+            baseUnitName: item.baseUnitName,
+            baseQuantity: item.baseQuantity,
             quantity: D(item.quantity).toNumber(),
             price: item.unitPrice,
             total: item.total,
@@ -224,6 +231,7 @@ export function invoiceToReceipt(d: InvoiceReceiptSource): ReceiptBrowserData {
                   fallbackLabel: d.notes ?? null,
                 }),
                 specText: receiptSpecText(null, d.workOrder?.customizationText ?? null),
+                unitName: "طلب",
                 quantity: qty,
                 price: round2(D(d.subtotal).div(qty)).toFixed(2),
                 total: d.subtotal,
@@ -254,8 +262,8 @@ export function invoiceToReceipt(d: InvoiceReceiptSource): ReceiptBrowserData {
   return {
     receiptNumber: d.invoiceNumber,
     ...(d.id != null ? { invoiceId: d.id } : {}),
-    date: fmtDate(d.invoiceDate),
-    time: fmtTime(d.invoiceDate),
+    date: fmtBaghdadDate(d.invoiceDate),
+    time: fmtBaghdadTime(d.invoiceDate),
     cashierName: d.salespersonName ?? null,
     customerName: resolvedCustomerName,
     ...(resolvedPhone ? { customerPhone: resolvedPhone } : {}),
@@ -304,7 +312,7 @@ export function invoiceToReceipt(d: InvoiceReceiptSource): ReceiptBrowserData {
     ...(derivedLegs && derivedLegs.length > 0 ? { paymentLegs: derivedLegs } : {}),
     revision: d.correctionAudit ? {
       originalReceiptNumber: d.correctionAudit.originalInvoiceNumber,
-      revisedAt: d.correctionAudit.requestedAt ? fmtDateTime(d.correctionAudit.requestedAt) : "غير موثّق",
+      revisedAt: d.correctionAudit.requestedAt ? fmtBaghdadDateTime(d.correctionAudit.requestedAt) : "غير موثّق",
       revisedByName: d.correctionAudit.requestedByName?.trim()
         ? d.correctionAudit.requestedByName.trim()
         : d.correctionAudit.requestedBy != null
@@ -315,7 +323,7 @@ export function invoiceToReceipt(d: InvoiceReceiptSource): ReceiptBrowserData {
         : d.correctionAudit.reviewedBy != null
           ? `موظف #${d.correctionAudit.reviewedBy}`
           : null,
-      approvedAt: d.correctionAudit.reviewedAt ? fmtDateTime(d.correctionAudit.reviewedAt) : null,
+      approvedAt: d.correctionAudit.reviewedAt ? fmtBaghdadDateTime(d.correctionAudit.reviewedAt) : null,
     } : null,
     delivery:
       d.courierName &&

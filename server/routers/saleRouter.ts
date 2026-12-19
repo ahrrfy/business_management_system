@@ -2921,6 +2921,7 @@ export const saleRouter = router({
       } else if (!invoiceViewScope) {
         return null;
       }
+      const printBaseUnit = alias(productUnits, "invoice_print_base_unit");
       const rawItems = await db
         .select({
           id: invoiceItems.id,
@@ -2958,6 +2959,12 @@ export const saleRouter = router({
           colorHex: productVariants.colorHex,
           variantKind: productVariants.variantKind,
           unitName: productUnits.unitName,
+          baseUnitName: sql<string | null>`(
+            SELECT CASE WHEN COUNT(*) = 1 THEN MAX(${printBaseUnit.unitName}) ELSE NULL END
+            FROM ${productUnits} AS invoice_print_base_unit
+            WHERE ${printBaseUnit.variantId} = ${invoiceItems.variantId}
+              AND ${printBaseUnit.isBaseUnit} = TRUE
+          )`,
         })
         .from(invoiceItems)
         .leftJoin(

@@ -1,6 +1,7 @@
 import { imageDataToRaster, type Raster } from "./escpos";
 import { fmt } from "./brand";
 import { fmtQty } from "@shared/quantityFormat";
+import { printedItemSummary } from "./printedItemSummary";
 import type { ReceiptBrowserData } from "./printTemplates";
 import { buildDigitalBlocks } from "./digitalReceiptLines";
 import {
@@ -15,13 +16,13 @@ import { drawReceiptFooter } from "./receiptLayoutFooter";
 import { drawReceiptTotals } from "./receiptLayoutTotals";
 const RECEIPT_THRESHOLD = 160;
 const COL_AMOUNT_X = PAD;
-const COL_AMOUNT_MAX_W = 132;
-const COL_PRICE_X = PAD + 140;
-const COL_PRICE_MAX_W = 122;
-const COL_QTY_CENTER = PAD + 299;
-const COL_QTY_MAX_W = 58;
+const COL_AMOUNT_MAX_W = 118;
+const COL_PRICE_X = PAD + 124;
+const COL_PRICE_MAX_W = 108;
+const COL_QTY_CENTER = PAD + 258;
+const COL_QTY_MAX_W = 50;
 const COL_NAME_R = W - PAD;
-const COL_NAME_W = COL_NAME_R - (COL_QTY_CENTER + 37);
+const COL_NAME_W = COL_NAME_R - (COL_QTY_CENTER + 28);
 
 function fitItemColFont(
   ctx: CanvasRenderingContext2D,
@@ -187,6 +188,16 @@ function drawReceipt(
       );
       y += specLines.length * 21 + 3;
     }
+  }
+  if (d.items.length > 0) {
+    y += 2;
+    receiptRule(ctx, y, true);
+    y += 23;
+    ctx.font = "800 18px Cairo, sans-serif";
+    ctx.textAlign = "center";
+    const summaryLines = receiptTextLines(ctx, printedItemSummary(d.items));
+    summaryLines.forEach((line, index) => ctx.fillText(line, W / 2, y + index * 22));
+    y += 8 + Math.max(0, summaryLines.length - 1) * 22;
   }
   // ───── ٤-ب) تفاصيل الكروت الرقمية (ش١٠) ─────
   // نفس الأسطر التي يبنيها قالب المتصفّح (`digitalReceiptLines`) — مصدرٌ واحد فلا ينحرف المساران.

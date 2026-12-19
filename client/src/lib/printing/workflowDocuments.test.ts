@@ -76,4 +76,19 @@ describe("workflow print pack transport boundaries", () => {
     expect(out).not.toContain("srcdoc");
     expect(out).not.toContain("<form");
   });
+
+  it("blocks CSS url() payloads containing whitespace, SVG utf8 data URIs, or CSS comments", () => {
+    const hostile =
+      "<html><head><style>" +
+      ".a{background:url('https://evil.test/a b.png')}" +
+      ".b{background:url('data:image/svg+xml;utf8,<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>')}" +
+      ".c{background:url(/*c*/https://evil.test/comment.png)}" +
+      ".d{background:url('/fonts/Cairo.woff2')}" +
+      "</style></head><body>ok</body></html>";
+    const out = workflowPrintPackHtml([{ title: "pack", html: hostile }]);
+    expect(out).not.toContain("https://evil.test");
+    expect(out).not.toContain("data:image/svg+xml");
+    expect(out).toContain("about:invalid#blocked");
+    expect(out).toContain("/fonts/Cairo.woff2");
+  });
 });
