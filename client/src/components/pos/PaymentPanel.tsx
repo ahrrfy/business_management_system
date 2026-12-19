@@ -5,7 +5,7 @@ import { DeliveryFeePaymentSummary } from "./DeliveryFeePaymentSummary";
 // ومقياس الاحتكاك D4، وتبقى كلّ الحالة المالية عند الأب (POS.tsx) وتصل عبر props.
 
 import { useMediaQuery } from "@/hooks/useMobile";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, X, AlertTriangle, Banknote, ChevronDown, ChevronUp, Calculator } from "lucide-react";
 import { CardBrandLogos } from "@/components/ui/CardBrandLogos";
 import { PaymentReferenceField } from "@/components/pos/PaymentReferenceField";
@@ -77,6 +77,14 @@ export function PaymentPanel({ C, total, subtotal, invoiceDiscountAmount, invoic
       setPaymentRef("");
     }
   }, [method, setMethod, setPaymentRef]);
+  const prevMethodRef = useRef(method);
+  useEffect(() => {
+    const prev = prevMethodRef.current;
+    prevMethodRef.current = method;
+    if (prev !== "CARD" && method === "CARD" && !payInput && (cartLen > 0 || extraChargeAmount > 0)) {
+      setPayInput(D(total).plus(extraChargeAmount).toDecimalPlaces(2).toString());
+    }
+  }, [method, payInput, cartLen, extraChargeAmount, total, setPayInput]);
   const [couponOpen, setCouponOpen] = useState(false);
   const showCoupon = !!couponCode || couponOpen;
   const [numpadOpen, setNumpadOpen] = useState<boolean>(() => {
@@ -85,7 +93,7 @@ export function PaymentPanel({ C, total, subtotal, invoiceDiscountAmount, invoic
       if (stored === "1") return true;
       if (stored === "0") return false;
     } catch { /* localStorage may be blocked */ }
-    return !dense;
+    return true;
   });
   const persistNumpad = (open: boolean) => {
     setNumpadOpen(open);
@@ -109,7 +117,7 @@ export function PaymentPanel({ C, total, subtotal, invoiceDiscountAmount, invoic
     const soft = kind === "CASH" ? C.cashSoft : C.cardPaySoft;
     return {
       flex: 1, minWidth: 0, display: "flex", flexDirection: "row" as const, alignItems: "center", justifyContent: "center",
-      gap: 6, height: fluid(36, 4.8, 42), fontSize: dense ? 13 : 13.5, fontWeight: 900,
+      gap: 6, height: fluid(34, 4.4, 42), fontSize: dense ? 13 : 13.5, fontWeight: 900,
       border: `2px solid ${active ? tone : `color-mix(in oklch, ${tone} 42%, ${C.border})`}`,
       borderRadius: 9, cursor: disabled ? "not-allowed" : "pointer", fontFamily: "inherit",
       background: active ? tone : soft, color: active ? "#ffffff" : tone,
@@ -257,25 +265,25 @@ export function PaymentPanel({ C, total, subtotal, invoiceDiscountAmount, invoic
       </div>
       )}
 
-      {/* Quick amounts — رقائق المبالغ السريعة للنقد فقط */}
-      {!isSplitPayment && numMode === "PAY" && method === "CASH" && !dense && (
+      {/* Quick amounts — رقائق الفئات النقدية العراقية السريعة ظاهرة دائماً حتى على شاشات اللمس ١٥ بوصة */}
+      {!isSplitPayment && numMode === "PAY" && method === "CASH" && (
         <div style={{ padding: "2px 11px 0", display: "flex", gap: 3, flexWrap: "wrap", flexShrink: 0 }}>
           {QUICK_AMTS.map((a) => (
             <button key={a} type="button" onClick={() => setPayInput(String(a))}
-              style={{ height: fluid(24, 3.8, 30), padding: "0 8px", background: C.card, border: `1px solid ${C.border}`, borderRadius: 6, cursor: "pointer", fontSize: 11.5, fontWeight: 700, color: C.fg, fontFamily: "inherit" }}>
+              style={{ height: fluid(24, 3.4, 29), padding: "0 7px", background: C.card, border: `1px solid ${C.border}`, borderRadius: 6, cursor: "pointer", fontSize: 11.5, fontWeight: 800, color: C.fg, fontFamily: "inherit", touchAction: "manipulation" }}>
               {fmt(a)}
             </button>
           ))}
           {(cartLen > 0 || extraChargeAmount > 0) && (
             <button type="button" onClick={() => setPayInput(D(total).plus(extraChargeAmount).toDecimalPlaces(2).toString())}
-              style={{ height: fluid(24, 3.8, 30), padding: "0 8px", background: C.card, border: `1px solid ${C.primary}`, borderRadius: 6, cursor: "pointer", fontSize: 11.5, fontWeight: 700, color: C.primary, fontFamily: "inherit" }}>
+              style={{ height: fluid(24, 3.4, 29), padding: "0 7px", background: C.card, border: `1px solid ${C.primary}`, borderRadius: 6, cursor: "pointer", fontSize: 11.5, fontWeight: 800, color: C.primary, fontFamily: "inherit", touchAction: "manipulation" }}>
               = الكل
             </button>
           )}
           {cartLen > 0 && hasCustomer && (
             <button type="button" disabled={isCreditBlocked} onClick={() => { if (!isCreditBlocked) setPayInput("0"); }}
-              title={isCreditBlocked ? "هذا العميل نقديّ فقط (لا يقبل الآجل وفق بطاقته)" : "بيع آجل بالكامل (المقبوض = صفر)"}
-              style={{ height: fluid(24, 3.8, 30), padding: "0 8px", background: isCreditBlocked ? C.muted : C.card, border: `1px solid ${isCreditBlocked ? C.border : C.amber}`, borderRadius: 6, cursor: isCreditBlocked ? "not-allowed" : "pointer", fontSize: 11.5, fontWeight: 700, color: isCreditBlocked ? C.mutedFg : C.amber, fontFamily: "inherit", opacity: isCreditBlocked ? 0.65 : 1 }}>
+              title={isCreditBlocked ? "هذا الزبون نقديّ فقط (لا يقبل الآجل وفق بطاقته)" : "بيع آجل بالكامل (المقبوض = صفر)"}
+              style={{ height: fluid(24, 3.4, 29), padding: "0 7px", background: isCreditBlocked ? C.muted : C.card, border: `1px solid ${isCreditBlocked ? C.border : C.amber}`, borderRadius: 6, cursor: isCreditBlocked ? "not-allowed" : "pointer", fontSize: 11.5, fontWeight: 800, color: isCreditBlocked ? C.mutedFg : C.amber, fontFamily: "inherit", opacity: isCreditBlocked ? 0.65 : 1, touchAction: "manipulation" }}>
               = آجل كامل
             </button>
           )}

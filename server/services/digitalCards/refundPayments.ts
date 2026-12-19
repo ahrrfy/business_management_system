@@ -95,7 +95,15 @@ export async function invoiceDigitalRefundContext(tx: Tx, input: {
   const [heldSource] = attempt ? [] : await tx.select({ attemptId: digitalSaleIntents.externalPaymentAttemptId })
     .from(digitalIntentSettlements).innerJoin(digitalSaleIntents, eq(digitalSaleIntents.id, digitalIntentSettlements.intentId))
     .where(and(eq(digitalIntentSettlements.invoiceId, input.invoiceId), eq(digitalIntentSettlements.status, "COMPLETED"))).limit(1);
-  const method = invoice.paymentMethod === "CARD" ? "CARD" : invoice.paidAmount === "0.00" ? "CREDIT" : "CASH";
+  const cardCap = caps.netByMethod.get("CARD") ?? money(0);
+  const method =
+    invoice.paymentMethod === "CARD"
+      ? "CARD"
+      : invoice.paidAmount === "0.00"
+        ? "CREDIT"
+        : invoice.paymentMethod === "MIXED" && amount.gt(0) && cardCap.gte(amount)
+          ? "CARD"
+          : "CASH";
   return { branchId: Number(invoice.branchId), invoiceId: input.invoiceId, intentId: null,
     originalAttemptId: attempt ? Number(attempt.id) : heldSource?.attemptId ?? null, originalMethod: prior?.originalMethod ?? method,
     operationKey, amount: toDbMoney(amount), detailIds: ids, reason: input.reason, customerId: invoice.customerId ?? null,
@@ -244,7 +252,36 @@ export async function executeDigitalRefund(tx: Tx, context: DigitalRefundContext
   if (tender.method === "CASH") {
     const requestedBucket = tender.cashBucket ?? "TREASURY";
     if (requestedBucket === "DRAWER") {
-      const targetShiftId = tender.shiftId ?? null;
+      let targetShiftId = tender.shiftId ?? null;
+      if (!targetShiftId && context.intentId != null) {
+        const [intentRow] = await tx
+          .select({ shiftId: digitalSaleIntents.shiftId })
+          .from(digitalSaleIntents)
+          .where(eq(digitalSaleIntents.id, context.intentId))
+          .limit(1);
+        if (intentRow?.shiftId != null) {
+          const [intentShift] = await tx
+            .select({ id: shifts.id, status: shifts.status, branchId: shifts.branchId })
+            .from(shifts)
+            .where(eq(shifts.id, Number(intentRow.shiftId)))
+            .limit(1);
+          if (intentShift && intentShift.status === "OPEN" && Number(intentShift.branchId) === context.branchId) {
+            targetShiftId = Number(intentShift.id);
+          }
+        }
+      }
+      if (!targetShiftId) {
+        const branchOpenShifts = await tx
+          .select({ id: shifts.id, userId: shifts.userId })
+          .from(shifts)
+          .where(and(eq(shifts.branchId, context.branchId), eq(shifts.status, "OPEN")));
+        const ownOpenShift = branchOpenShifts.find((s) => Number(s.userId) === actor.userId);
+        if (ownOpenShift) {
+          targetShiftId = Number(ownOpenShift.id);
+        } else if (branchOpenShifts.length === 1) {
+          targetShiftId = Number(branchOpenShifts[0]!.id);
+        }
+      }
       if (!targetShiftId) {
         refundError("اختر وردية مفتوحة لرد النقد من درج الكاشير، أو اختر الصرف من خزينة الفرع");
       }

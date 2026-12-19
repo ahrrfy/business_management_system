@@ -31,11 +31,16 @@ export function ReceptionPaymentActions(
     !hasShift ||
     (deferred && !deferredAvailable);
   const implicitQuickFull =
-    !splitTender?.active && !deferred && !hasCustom && paid <= 0 && !props.payInput.trim();
+    !splitTender?.active &&
+    !deferred &&
+    !hasCustom &&
+    !props.orderDelivery &&
+    paid <= 0 &&
+    !props.payInput.trim();
   const showCodButton = !splitTender?.active && !deferred;
-  const codBlockedByDirectDeposit = !hasCustom && paid > 0;
+  const codAlreadyFullyPaid = props.expectedNow > 0 && paid >= props.expectedNow;
   const codNeedsExternalProof = paid > 0 || props.payInput.trim() !== "" || props.heldDelivery > 0;
-  const canCod = !baseDisabled && !codBlockedByDirectDeposit && (!codNeedsExternalProof || externalProofConfirmed);
+  const canCod = !baseDisabled && !codAlreadyFullyPaid && (!codNeedsExternalProof || externalProofConfirmed);
   const canSaveOnly = !baseDisabled && !saveOnlyDisabled && externalProofConfirmed;
   const canPrimary = !baseDisabled && externalProofConfirmed;
 
@@ -51,19 +56,21 @@ export function ReceptionPaymentActions(
           disabled={!canCod}
           onClick={() => onSubmit({ quickFullPay: false, isReservation: true })}
           title={
-            codBlockedByDirectDeposit
-              ? "امسح المبلغ المدفوع أو استخدم «حفظ الفاتورة» لتحصيل العربون المدخل"
-              : hasCustom && paid > 0
-                ? "حفظ بدون عربون وتأجيل كامل المبلغ للدفع عند الاستلام"
-                : "تأكيد الطلب للدفع عند الاستلام أو عبر التوصيل"
+            codAlreadyFullyPaid
+              ? "المبلغ مغطّى بالكامل — اضغط «حفظ الفاتورة وطباعة» لإتمام البيع"
+              : props.orderDelivery
+                ? "تثبيت الطلب للتوصيل مع تحصيل المتبقي عند الاستلام"
+                : paid > 0
+                  ? "تثبيت العربون المدخل وتجهيز الطلب للاستلام من المكتبة (الدفع عند الحضور)"
+                  : "تجهيز الطلب للاستلام من المكتبة مع الدفع عند حضور الزبون"
           }
           className="inline-flex h-11 items-center justify-center gap-1.5 rounded-lg border-2 border-primary/80 bg-primary/5 px-3.5 text-xs font-black text-primary shadow-xs transition-colors hover:bg-primary/15 disabled:cursor-not-allowed disabled:border-transparent disabled:bg-muted disabled:text-muted-foreground disabled:shadow-none"
         >
           <BookmarkCheck aria-hidden className="size-4" />
           <span>
-            {hasCustom && paid > 0
-              ? "دفع عند الاستلام (بلا عربون)"
-              : "الدفع عند الاستلام"}
+            {props.orderDelivery
+              ? "تثبيت للتوصيل (الدفع عند الاستلام)"
+              : "تجهيز للاستلام من المكتبة (الدفع عند الحضور)"}
           </span>
         </button>
       )}

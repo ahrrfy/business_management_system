@@ -210,6 +210,8 @@ export interface SaleInvoiceNextActionFacts {
    * يُحسَب خارجَ الوحدة كي تبقى نقيّةً وحتميّة الاختبار.
    */
   hoursUntilDue: number | null;
+  /** وجود أجور إضافية معتمدة (`fulfillmentCharges`) غير مسدّدة على الفاتورة */
+  hasUnpaidExtraCharges?: boolean;
 }
 
 /**
@@ -417,8 +419,19 @@ function action(input: {
 function deriveSaleInvoiceNextAction(d: SaleInvoiceNextActionFacts): NextAction | null {
   const sla = slaFromHoursUntil(d.hoursUntilDue);
 
-  if (d.status === "CANCELLED" || d.status === "RETURNED") {
-    // نهائيّتان: عُكِستا بالكامل فلا مالَ ولا بضاعةَ ولا ذمّةَ تنتظر أحداً.
+  if (d.status === "CANCELLED") {
+    return null;
+  }
+
+  if (d.status === "RETURNED") {
+    if (d.hasUnpaidExtraCharges) {
+      return action({
+        what: "حصل الاجور الاضافية المتبقية من العميل",
+        owner: byRole("cashier"),
+        target: { docType: "SALE_INVOICE", docId: d.invoiceId, action: "COLLECT" },
+        slaHours: sla,
+      });
+    }
     return null;
   }
 
@@ -452,6 +465,14 @@ function deriveSaleInvoiceNextAction(d: SaleInvoiceNextActionFacts): NextAction 
         what: "اثبت وصول الطرد واغلق الارسالية",
         owner: byCounterparty(d.deliveryPartyLabel, "جهة التوصيل"),
         target: { docType: "DELIVERY_CONSIGNMENT", docId: d.consignmentId ?? null, action: "CONFIRM_ARRIVAL" },
+      });
+    }
+    if (d.hasUnpaidExtraCharges) {
+      return action({
+        what: "حصل الاجور الاضافية المتبقية من العميل",
+        owner: byRole("cashier"),
+        target: { docType: "SALE_INVOICE", docId: d.invoiceId, action: "COLLECT" },
+        slaHours: sla,
       });
     }
     return null; // نهائيّة — السببُ في NEXT_ACTION_TERMINAL_REASON.

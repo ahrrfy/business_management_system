@@ -121,6 +121,15 @@ export function CustomerByPhone({
                   الرصيد: <span dir="ltr" className="tabular-nums">{fmt(balance)}</span> د.ع
                 </div>
               )}
+              {(api as { creditHeadroom?: string | null }).creditHeadroom != null && (
+                <div className="mt-0.5 inline-flex items-center rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-extrabold text-emerald-700 dark:text-emerald-300">
+                  المتاح بالآجل:{" "}
+                  <span dir="ltr" className="mx-0.5 tabular-nums">
+                    {fmt((api as { creditHeadroom?: string | null }).creditHeadroom!)}
+                  </span>{" "}
+                  د.ع
+                </div>
+              )}
             </div>
             <div className="flex items-center gap-1 shrink-0">
               {onOpenPicker && (

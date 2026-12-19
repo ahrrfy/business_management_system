@@ -498,6 +498,7 @@ export async function returnSaleInTx(
     componentRights?: ComponentRightsReturn;
     componentRefunds?: ComponentRightsRefundLeg[];
     validateComponentRightsTx?: () => Promise<void>;
+    splitRefundLegs?: ComponentRightsRefundLeg[];
   } = {},
 ) {
   // `refund` يبقى عقد العملاء المسجّلين كما هو. أمّا العابر فـresolution هو مصدر الحقيقة
@@ -515,7 +516,7 @@ export async function returnSaleInTx(
       }
     : input.refund;
   const refundLegs: ComponentRightsRefundLeg[] =
-    options.componentRefunds ?? (refund ? [refund] : []);
+    options.splitRefundLegs ?? options.componentRefunds ?? (refund ? [refund] : []);
   if (
     options.componentRefunds &&
     (!options.componentRights || !options.validateComponentRightsTx)
@@ -1727,10 +1728,57 @@ export async function returnSaleInTx(
         refundMethod,
         netCombinedReturnDocValue,
       );
-      if (options.componentRefunds)
+      if (options.componentRefunds || options.splitRefundLegs)
         refundCap = Decimal.min(caps.pool, netCombinedReturnDocValue);
+      if (options.splitRefundLegs && options.splitRefundLegs.length > 0) {
+        const legsSum = round2(
+          options.splitRefundLegs.reduce(
+            (s, leg) => s.plus(money(leg.amount)),
+            money(0),
+          ),
+        );
+        if (!legsSum.eq(requestedRefund) || options.splitRefundLegs.some((leg) => money(leg.amount).lte(0))) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: "تعذّر تسجيل الاسترداد المقسوم",
+              why: `مجموع أرجل الاسترداد (${legsSum.toFixed(2)} د.ع) لا يطابق صافي المبلغ المطلوب ردّه (${requestedRefund.toFixed(2)} د.ع) أو يحوي جزءاً غير موجب`,
+              doThis: "تأكد من توزيع صافي المرتجع بدقة بين النقد والبطاقة مع كون كل جزء أكبر من صفر",
+            }),
+          });
+        }
+        const splitCardSum = round2(
+          options.splitRefundLegs
+            .filter((leg) => leg.method === "CARD")
+            .reduce((s, leg) => s.plus(money(leg.amount)), money(0)),
+        );
+        const cardCap = caps.netByMethod.get("CARD") ?? money(0);
+        if (splitCardSum.gt(cardCap)) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: "مبلغ الاسترداد للبطاقة يتجاوز صافي المقبوض بالبطاقة",
+              why: `حصة البطاقة المطلوبة (${splitCardSum.toFixed(2)} د.ع) أكبر من صافي المقبوض بالبطاقة على هذه الفاتورة (${cardCap.toFixed(2)} د.ع)`,
+              doThis: "خفّض حصة البطاقة لتكون ضمن المقبوض بالبطاقة وأكمل الباقي نقداً",
+            }),
+          });
+        }
+        for (const leg of options.splitRefundLegs) {
+          if (leg.method === "CARD" && !(leg.reference?.trim())) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: appErrorMessage({
+                what: "تعذّر تسجيل استرداد المرتجع على البطاقة",
+                why: "مرجع عملية البطاقة مطلوب لتوثيق حصة البطاقة في الاسترداد المقسوم",
+                doThis: "نفّذ ردّ حصة البطاقة على الجهاز وأدخل رقم العملية المطبوع في حقل المرجع",
+              }),
+            });
+          }
+        }
+      }
       if (
         !options.componentRefunds &&
+        !options.splitRefundLegs &&
         inv.paymentMethod === "MIXED" &&
         refundMethod !== "CASH"
       ) {
@@ -1741,6 +1789,7 @@ export async function returnSaleInTx(
       }
       if (
         !options.componentRefunds &&
+        !options.splitRefundLegs &&
         refundMethod === "CARD" &&
         requestedRefund.gt(0) &&
         !(refund?.reference?.trim())
@@ -2231,7 +2280,12 @@ export async function returnSaleInTx(
           .baseQuantity ?? 0;
       return (item.returnedBaseQuantity ?? 0) + requested >= item.baseQuantity;
     });
-  if (fullyReturnedNow && !input.internalCorrectionReversal && !rights.length) {
+  if (
+    fullyReturnedNow &&
+    !input.internalCorrectionReversal &&
+    !rights.length &&
+    (!options.splitRefundLegs || options.splitRefundLegs.length <= 1)
+  ) {
     const priorFull = (
       await tx
         .select({

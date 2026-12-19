@@ -248,7 +248,8 @@ function isUsableInput(
     return false;
   if (input.reference)
     return Number.isInteger(input.reference.id) && input.reference.id > 0;
-  if (!input.channel || input.channel === "WALK_IN" || !input.lines?.length)
+  const hasCustomLine = input.lines?.some((line) => line.lineKind === "CUSTOM");
+  if (!input.channel || (input.channel === "WALK_IN" && !hasCustomLine) || !input.lines?.length)
     return false;
   const digits = digitsArabicToLatin(input.phone ?? "").replace(/\D/g, "");
   if (digits.length < 10 || digits.length > 15) return false;

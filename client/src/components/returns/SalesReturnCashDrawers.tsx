@@ -61,8 +61,10 @@ export function SalesReturnCashDrawers({
         <div className="space-y-1.5 max-h-56 overflow-y-auto">
           {openDrawers.map((dr) => {
             const isSelected = dr.shiftId === selectedShiftId;
-            const isLow =
-              Number(dr.expectedCash || 0) < effectiveCashOrCardRefund;
+            const hasVisibleCash = dr.expectedCash != null;
+            const isLow = hasVisibleCash
+              ? Number(dr.expectedCash) < effectiveCashOrCardRefund
+              : (dr as { sufficient?: boolean }).sufficient === false;
             const isSourceShift = Boolean(
               (dr as { isSourceShift?: boolean }).isSourceShift,
             );
@@ -113,19 +115,21 @@ export function SalesReturnCashDrawers({
                     <CheckCircle2 className="size-3.5 text-emerald-600" />
                   )}
                 </div>
-                <div className="flex items-center justify-between text-[11px] font-normal">
-                  <span className="text-muted-foreground">النقد بالدرج:</span>
-                  <span
-                    className={cn(
-                      "font-mono font-bold",
-                      isLow
-                        ? "text-amber-600 dark:text-amber-400"
-                        : "text-emerald-700 dark:text-emerald-400",
-                    )}
-                  >
-                    {fmt(dr.expectedCash)} د.ع
-                  </span>
-                </div>
+                {hasVisibleCash && (
+                  <div className="flex items-center justify-between text-[11px] font-normal">
+                    <span className="text-muted-foreground">النقد بالدرج:</span>
+                    <span
+                      className={cn(
+                        "font-mono font-bold",
+                        isLow
+                          ? "text-amber-600 dark:text-amber-400"
+                          : "text-emerald-700 dark:text-emerald-400",
+                      )}
+                    >
+                      {fmt(dr.expectedCash)} د.ع
+                    </span>
+                  </div>
+                )}
                 {isLow && isSelected && (
                   <div className="text-[10px] text-amber-600 dark:text-amber-400 flex items-center gap-1">
                     <AlertCircle className="size-3 shrink-0" />

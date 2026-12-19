@@ -20,7 +20,7 @@ export interface NumpadProps {
 export function Numpad({ C, fluid, blockPad, ultra, numMode, numpadOpen, setNumModeAndReveal, numPress }: NumpadProps) {
   const modeStyle = (active: boolean): React.CSSProperties => ({
     display: "flex", alignItems: "center", justifyContent: "center",
-    height: fluid(28, 3.8, 36), minWidth: 50, padding: "0 4px",
+    height: fluid(26, 3.5, 34), minWidth: 48, padding: "0 4px",
     fontSize: 12, fontWeight: 800, cursor: "pointer",
     fontFamily: "inherit", borderRadius: 7,
     border: active ? `1.5px solid ${C.modeBord}` : `1.5px solid ${C.border}`,
@@ -33,7 +33,7 @@ export function Numpad({ C, fluid, blockPad, ultra, numMode, numpadOpen, setNumM
 
   const numKeyStyle = (del?: boolean): React.CSSProperties => ({
     display: "flex", alignItems: "center", justifyContent: "center",
-    height: fluid(28, 3.8, 36), fontSize: fluid(15, 2.0, 19), fontWeight: 800,
+    height: fluid(26, 3.5, 34), fontSize: fluid(15, 2.0, 18), fontWeight: 800,
     background: del ? C.delKey : C.numKey,
     color: del ? C.delFg : C.fg,
     border: `1.5px solid ${C.border}`,

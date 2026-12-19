@@ -1893,6 +1893,7 @@ Object.assign(WORDS, {
   retroactive: "بأثر رجعي",
   defer: "تأجيل",
   installment: "قسط",
+  spoilage: "تالف الطباعة",
 });
 
 function labelFor(path, kind) {
@@ -1913,6 +1914,7 @@ function labelFor(path, kind) {
     "three:way": "ثلاثية",
     "pos:sales": "مبيعات نقطة البيع",
     "void:note": "إلغاء سند الأمانة",
+    "record:spoilage": "تسجيل تالف طباعة وهدر ورشة",
   };
   const translated = [];
   for (let i = 0; i < rawTokens.length; i += 1) {

@@ -39,7 +39,8 @@ import { preopenShippingLabelWindow } from "@/lib/printing/shippingLabel";
 import { preopenDocumentWindow, printReceipt } from "@/lib/printing/print";
 import { invoiceToReceipt } from "@/lib/printing/invoiceReceipt";
 import { printDeliveryFeeRefundReceipt, printInvoicePaymentReceipt } from "@/lib/printing/cashierLifecycleReceipts";
-import { D, fmt, fmtInt, round2 } from "@/lib/money";
+import { D, fmt, fmtInt, positiveDiff, round2 } from "@/lib/money";
+import { openWhatsApp } from "@/lib/whatsapp";
 import { notify } from "@/lib/notify";
 import { playReadyBeep } from "@/lib/notifyBeep";
 import { trpc, type RouterInputs, type RouterOutputs } from "@/lib/trpc";
@@ -94,6 +95,23 @@ export function isShelfAuditEligible(r: ShelfAuditCandidate): boolean {
   if (r.status !== "READY" || r.hasDelivery) return false;
   if (deriveWoDeliveryState(r.consignmentStatus, r.parcelStatus) !== "NONE") return false;
   return D(effectiveRowDeposit(r) ?? "0").gte(D(effectiveRowSalePrice(r)));
+}
+
+export function computeShelfOrderAgeDays(r: { updatedAt?: Date | string | null; createdAt?: Date | string | null }): number {
+  const ref = r.updatedAt ?? r.createdAt;
+  if (!ref) return 0;
+  const ts = new Date(ref).getTime();
+  if (!Number.isFinite(ts)) return 0;
+  return Math.max(0, Math.floor((Date.now() - ts) / 86_400_000));
+}
+
+export function isAbandonedShelfOrder(
+  r: ShelfAuditCandidate & { updatedAt?: Date | string | null; createdAt?: Date | string | null },
+): boolean {
+  if (r.status !== "READY") return false;
+  if (deriveWoDeliveryState(r.consignmentStatus, r.parcelStatus) !== "NONE") return false;
+  if (D(effectiveRowDeposit(r) ?? "0").gte(D(effectiveRowSalePrice(r)))) return false;
+  return computeShelfOrderAgeDays(r) >= 30;
 }
 
 // بوابات التوافق القديمة؛ السياسة المحفوظة تفحص مسار كل عملية مستقلاً:
@@ -158,6 +176,7 @@ export default function ReceptionOrderQueue({
   const parties = trpc.delivery.listParties.useQuery({ activeOnly: true }, { enabled: canDispatch && canReadParties });
 
   const [shelfAuditMode, setShelfAuditMode] = useState<boolean>(initialShelfAuditMode);
+  const [shelfAuditTab, setShelfAuditTab] = useState<"PREPAID" | "ABANDONED">("PREPAID");
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [shelfAuditDialogOpen, setShelfAuditDialogOpen] = useState(false);
   const [confirmationPhrase, setConfirmationPhrase] = useState("");
@@ -406,6 +425,7 @@ export default function ReceptionOrderQueue({
   const deliveredRows = deliveredToday.data ?? [];
 
   const eligibleShelfRows = useMemo(() => counterReadyRows.filter(isShelfAuditEligible), [counterReadyRows]);
+  const abandonedShelfRows = useMemo(() => counterReadyRows.filter(isAbandonedShelfOrder), [counterReadyRows]);
   const eligibleIdSet = useMemo(() => new Set(eligibleShelfRows.map((r) => Number(r.id))), [eligibleShelfRows]);
   const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const selectedShelfRows = useMemo(
@@ -418,12 +438,21 @@ export default function ReceptionOrderQueue({
       const next = prev.filter((id) => eligibleIdSet.has(id));
       return next.length === prev.length ? prev : next;
     });
-    if (shelfAuditMode && !active.isLoading && eligibleShelfRows.length === 0) {
+    if (eligibleShelfRows.length === 0 && abandonedShelfRows.length > 0 && shelfAuditTab === "PREPAID") {
+      setShelfAuditTab("ABANDONED");
+    }
+    if (
+      shelfAuditMode &&
+      !initialShelfAuditMode &&
+      !active.isLoading &&
+      eligibleShelfRows.length === 0 &&
+      abandonedShelfRows.length === 0
+    ) {
       setShelfAuditMode(false);
       setShelfAuditDialogOpen(false);
       setConfirmationPhrase("");
     }
-  }, [eligibleIdSet, eligibleShelfRows.length, shelfAuditMode, active.isLoading]);
+  }, [eligibleIdSet, eligibleShelfRows.length, abandonedShelfRows.length, shelfAuditMode, initialShelfAuditMode, shelfAuditTab, active.isLoading]);
 
   const toggleShelfAuditId = (id: number) => {
     if (!eligibleIdSet.has(id)) return;
@@ -443,7 +472,9 @@ export default function ReceptionOrderQueue({
     );
   }
 
-  const shelfAuditActive = isShelfAuditManager && shelfAuditMode && eligibleShelfRows.length > 0;
+  const hasAnyShelfAuditRows = eligibleShelfRows.length > 0 || abandonedShelfRows.length > 0;
+  const shelfAuditPanelOpen = isShelfAuditManager && shelfAuditMode && (hasAnyShelfAuditRows || initialShelfAuditMode);
+  const shelfAuditActive = shelfAuditPanelOpen && shelfAuditTab === "PREPAID" && eligibleShelfRows.length > 0;
   const phraseExactMatch = confirmationPhrase === SHELF_AUDIT_CONFIRM_PHRASE;
 
   return (
@@ -456,12 +487,12 @@ export default function ReceptionOrderQueue({
           <h1 className="font-extrabold">طابور الطلبات والتوصيل</h1>
           <p className="text-xs text-muted-foreground">من الاستلام حتى التسليم — استلام مباشر أو إسناد لمندوب/شركة توصيل.</p>
         </div>
-        {isShelfAuditManager && eligibleShelfRows.length > 0 && (
+        {isShelfAuditManager && hasAnyShelfAuditRows && (
           <Button
             type="button"
-            variant={shelfAuditActive ? "default" : "outline"}
+            variant={shelfAuditPanelOpen ? "default" : "outline"}
             size="sm"
-            aria-pressed={shelfAuditActive}
+            aria-pressed={shelfAuditPanelOpen}
             onClick={() => {
               setShelfAuditMode((prev) => {
                 const next = !prev;
@@ -476,35 +507,128 @@ export default function ReceptionOrderQueue({
             className="gap-2 text-xs font-bold shrink-0"
           >
             <ClipboardCheck aria-hidden className="size-3.5" />
-            <span>جرد الرفّ ({fmtInt(eligibleShelfRows.length)})</span>
+            <span>
+              جرد الرفّ ({fmtInt(eligibleShelfRows.length)}){abandonedShelfRows.length > 0 ? ` · مهمل (${fmtInt(abandonedShelfRows.length)})` : ""}
+            </span>
           </Button>
         )}
       </div>
 
-      {shelfAuditActive && (
-        <div className="flex flex-col gap-2 rounded-xl border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] p-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="space-y-0.5">
-            <div className="text-xs font-extrabold text-[var(--sem-warn)]">
-              وضع جرد الرفّ — المحدّد: {fmtInt(selectedIds.length)} من {fmtInt(eligibleShelfRows.length)} طلب مؤهل
-            </div>
-            <p className="text-[11px] text-muted-foreground">
-              تحديد فردي يدوي بعد مراجعة الرفّ — لا يوجد تحديد للكل
-            </p>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
+      {shelfAuditPanelOpen && (
+        <div className="space-y-3 rounded-xl border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] p-3">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               type="button"
               size="sm"
-              disabled={selectedIds.length === 0 || shelfAuditM.isPending}
-              onClick={() => {
-                setConfirmationPhrase("");
-                setShelfAuditDialogOpen(true);
-              }}
+              variant={shelfAuditTab === "PREPAID" ? "default" : "outline"}
               className="text-xs font-bold"
+              onClick={() => setShelfAuditTab("PREPAID")}
             >
-              تصفية المحدّد كجرد رفّ ({fmtInt(selectedIds.length)})
+              جرد وتسليم المدفوع ({fmtInt(eligibleShelfRows.length)})
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={shelfAuditTab === "ABANDONED" ? "default" : "outline"}
+              className="text-xs font-bold"
+              onClick={() => setShelfAuditTab("ABANDONED")}
+            >
+              معالجة الطلبات المهملة على الرف ({fmtInt(abandonedShelfRows.length)})
             </Button>
           </div>
+
+          {shelfAuditTab === "PREPAID" ? (
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div className="space-y-0.5">
+                <div className="text-xs font-extrabold text-[var(--sem-warn)]">
+                  وضع جرد الرفّ — المحدّد: {fmtInt(selectedIds.length)} من {fmtInt(eligibleShelfRows.length)} طلب مؤهل
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  تحديد فردي يدوي بعد مراجعة الرفّ — لا يوجد تحديد للكل
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={selectedIds.length === 0 || shelfAuditM.isPending}
+                  onClick={() => {
+                    setConfirmationPhrase("");
+                    setShelfAuditDialogOpen(true);
+                  }}
+                  className="text-xs font-bold"
+                >
+                  تصفية المحدّد كجرد رفّ ({fmtInt(selectedIds.length)})
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <p className="text-xs font-bold text-foreground">
+                طلبات جاهزة على الرفّ غير مسدّدة بالكامل ومضى عليها ٣٠ يوماً فأكثر — أرسل إنذاراً أخيراً بالواتساب أو عالجها بالإلغاء المحكوم وإرجاع/إتلاف المواد.
+              </p>
+              {abandonedShelfRows.length === 0 ? (
+                <p className="rounded-lg border bg-card/80 p-3 text-xs text-muted-foreground">
+                  لا توجد طلبات مهملة غير مسدّدة تجاوزت ٣٠ يوماً على الرفّ حالياً.
+                </p>
+              ) : (
+                <div className="divide-y rounded-lg border bg-card">
+                  {abandonedShelfRows.map((r) => {
+                    const ageDays = computeShelfOrderAgeDays(r);
+                    const ageTier = ageDays >= 90 ? "90+ يوم" : ageDays >= 60 ? "60–89 يوم" : "30–59 يوم";
+                    const total = effectiveRowSalePrice(r);
+                    const dep = effectiveRowDeposit(r) ?? "0";
+                    const rem = positiveDiff(total, dep).toFixed(2);
+                    return (
+                      <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 p-2.5 text-xs">
+                        <div className="space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5 font-bold">
+                            <span dir="ltr">#{r.orderNumber}</span>
+                            <span>— {r.title}</span>
+                            <span className="rounded-full bg-destructive/15 px-2 py-0.5 text-[11px] font-extrabold text-destructive">
+                              مهمل {ageTier} ({fmtInt(ageDays)} يوم)
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-muted-foreground">
+                            الزبون: {r.customerName ?? "غير مسجّل"} {r.customerPhone ? `(${r.customerPhone})` : ""} · الإجمالي: {fmt(total)} د.ع · العربون: {fmt(dep)} د.ع · المتبقي: {fmt(rem)} د.ع
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {r.customerPhone && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              className="h-7 text-xs"
+                              onClick={() =>
+                                openWhatsApp(
+                                  r.customerPhone,
+                                  `تنبيه أخير بخصوص طلبكم الجاهز #${r.orderNumber} (${r.title}): مضى على جاهزية الطلب ${ageDays} يوماً والمتبقي عليه ${fmt(rem)} د.ع. نرجو مراجعة المكتبة لاستلامه خلال ٤٨ ساعة قبل إغلاق الطلب.`,
+                                )
+                              }
+                            >
+                              تنبيه نهائي واتساب
+                            </Button>
+                          )}
+                          {canCancelWo && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="destructive"
+                              className="h-7 text-xs"
+                              onClick={() => setCancelWorkOrderId(r.id)}
+                            >
+                              معالجة وإلغاء الطلب المهمل
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 

@@ -43,11 +43,13 @@ import {
 import { getDb, type Tx } from "../../db";
 import { barcodeAmbiguityMessage, resolveBarcodeOwnerResult } from "../catalog/barcodeAliases";
 import { buildCatalogSearchOrder, buildCatalogSearchWhere } from "../catalog/search";
-import { createPostingIntent, signedPostingLines } from "../accounting/postingEngine";
+import { createPostingIntent, creditLine, debitLine, signedPostingLines } from "../accounting/postingEngine";
+import { logAuditTx } from "../auditService";
 import { applyMovement, applyValuedInboundMovement, isBundleVariant, isServiceVariant } from "../inventoryService";
 import { assertStockedOwnedMaterials } from "../inventory/materialEligibility";
 import { postEntry } from "../ledgerService";
 import { money, round2 } from "../money";
+import { assertPeriodOpen } from "../periodLockService";
 import { type Actor, withTx } from "../tx";
 import { assertWorkOrderBranch, loadWorkOrder } from "./helpers";
 import { assertWorkOrderMaterialAvailabilityTx } from "./create";
@@ -726,4 +728,141 @@ export async function lookupWorkOrderMaterialByBarcode(
     isBaseUnit: !!row.isBaseUnit,
     stockBase: Number(row.stockBase ?? 0),
   };
+}
+
+export interface RecordWorkOrderSpoilageInput {
+  workOrderId: number;
+  variantId: number;
+  baseQuantity: number;
+  reason: string;
+}
+
+export async function recordWorkOrderSpoilage(
+  input: RecordWorkOrderSpoilageInput,
+  actor: Actor & { role?: string },
+): Promise<{ workOrderId: number; variantId: number; baseQuantity: number; lossCostIqd: string }> {
+  const reason = input.reason.trim();
+  if (reason.length < 3 || reason.length > 500) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تعذّر تسجيل تالف الطباعة",
+        why: "سبب التلف أقصر من 3 أحرف أو يتجاوز 500 حرف",
+        doThis: "اكتب سبب التلف بوضوح (مثال: انحشار ورق أو خطأ كبس حراري) ثم أعد الحفظ",
+      }),
+    });
+  }
+  if (!isQuantity(input.baseQuantity) || input.baseQuantity <= 0) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تعذّر تسجيل تالف الطباعة",
+        why: "الكمية التالفة يجب أن تكون موجبة",
+        doThis: "أدخل كمية تالفة أكبر من صفر بوحدة الأساس ثم أعد الحفظ",
+      }),
+    });
+  }
+
+  return withTx(async (tx) => {
+    await assertPeriodOpen(tx, new Date());
+    const scope = await lockEconomicInventoryScope(tx, [input.variantId]);
+    const wo = await loadWorkOrder(tx, input.workOrderId);
+    assertWorkOrderBranch(wo, actor);
+    if (wo.status !== "IN_PROGRESS" && wo.status !== "READY") {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذّر تسجيل تالف طباعة على هذا الأمر",
+          why: "لا يُسجَّل تالف الورشة إلا على أمر شغل قيد التنفيذ أو جاهز قبل إغلاقه النهائي",
+          doThis: "ابدأ تنفيذ أمر الشغل أولاً إن كان مستلماً، أو سجّل تسوية مخزنية مستقلة للأوامر المغلقة",
+        }),
+      });
+    }
+    if (await isBundleVariant(tx, input.variantId) || await isServiceVariant(tx, input.variantId)) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذّر تسجيل تالف طباعة لمادة غير مخزنية",
+          why: "البكجات والخدمات لا تملك رصيداً مخزنياً ذاتياً يُخصم منه التالف",
+          doThis: "اختر المادة الخام المخزنية المفردة التي تلفت أثناء التشغيل",
+        }),
+      });
+    }
+    await assertStockedOwnedMaterials(tx, [input.variantId]);
+    const econVar = await readEconomicVariant(tx, scope, input.variantId);
+    const branchId = Number(wo.branchId);
+    await applyMovement(tx, {
+      economicScope: scope,
+      variantId: input.variantId,
+      branchId,
+      movementType: "OUT",
+      baseQuantity: input.baseQuantity,
+      referenceType: "WORKORDER_SPOILAGE",
+      referenceId: Number(wo.id),
+      documentNumber: wo.orderNumber,
+      notes: `تالف طباعة أمر الشغل ${wo.orderNumber}: ${reason}`,
+      createdBy: actor.userId,
+      respectProductBackorder: false,
+    });
+    const lossCost = round2(money(econVar.costPrice ?? "0").times(input.baseQuantity));
+    if (lossCost.gt(0)) {
+      await postEntry(tx, {
+        entryType: "ADJUST",
+        dedupeKey: `WO-SPOILAGE:${wo.id}:${input.variantId}:${Date.now()}`,
+        branchId,
+        cost: lossCost,
+        profit: lossCost.neg(),
+        amount: lossCost,
+        notes: `تالف طباعة (${wo.orderNumber}): ${reason}`,
+        postingIntent: createPostingIntent(
+          "ADJUST_INVENTORY_LOSS",
+          "ADJUST",
+          [debitLine("LOSSES", lossCost), creditLine("INVENTORY", lossCost)],
+          { roleDebits: { LOSSES: lossCost }, roleCredits: { INVENTORY: lossCost } },
+        ),
+        postingSourceComponents: {
+          roleDebits: { LOSSES: lossCost },
+          roleCredits: { INVENTORY: lossCost },
+        },
+        createdBy: actor.userId,
+      });
+    }
+    await recordWorkOrderEvent(tx, {
+      workOrderId: Number(wo.id),
+      eventType: "MATERIALS_UPDATED",
+      actorUserId: actor.userId,
+      branchId,
+      seq: `spoilage-${Date.now()}`,
+      payload: {
+        spoilage: true,
+        variantId: input.variantId,
+        baseQuantity: input.baseQuantity,
+        lossCostIqd: lossCost.toFixed(2),
+        reason,
+      },
+    });
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId },
+      {
+        action: "workOrder.spoilage.record",
+        entityType: "workOrder",
+        entityId: String(wo.id),
+        oldValue: null,
+        newValue: {
+          orderNumber: wo.orderNumber,
+          variantId: input.variantId,
+          baseQuantity: input.baseQuantity,
+          lossCostIqd: lossCost.toFixed(2),
+          reason,
+        },
+      },
+    );
+    return {
+      workOrderId: Number(wo.id),
+      variantId: input.variantId,
+      baseQuantity: input.baseQuantity,
+      lossCostIqd: lossCost.toFixed(2),
+    };
+  });
 }

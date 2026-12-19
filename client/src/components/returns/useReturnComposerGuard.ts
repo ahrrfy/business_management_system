@@ -31,7 +31,11 @@ export function canExecuteReturnDirectly(params: {
   const cashSourceReady = !needsCashShift || myShifts.length > 0;
   const drawerHasFunds =
     !needsCashShift ||
-    myShifts.some((s) => D(s.expectedCash ?? "0").gte(refundD));
+    myShifts.some((s) =>
+      s.expectedCash != null
+        ? D(s.expectedCash).gte(refundD)
+        : (s as { sufficientForPool?: boolean }).sufficientForPool !== false,
+    );
   const paidByMethod = inv.paidByMethod ?? [];
   const originalPaymentMethods = paidByMethod.map((p) => p.method);
   const originalPaymentAmounts =

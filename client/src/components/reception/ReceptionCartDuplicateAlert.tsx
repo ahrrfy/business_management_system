@@ -28,7 +28,8 @@ export function ReceptionCartDuplicateAlert({
   onVerify: () => void;
 }) {
   const input = useMemo<ReceptionDuplicateInput | null>(() => {
-    if (disabled || !cart.length || channel === "WALK_IN") return null;
+    const hasWorkOrder = cart.some((line) => Boolean(line.custom));
+    if (disabled || !cart.length || (channel === "WALK_IN" && !hasWorkOrder)) return null;
     return {
       branchId,
       phone: phone || undefined,

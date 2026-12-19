@@ -214,7 +214,8 @@ export async function prepareReceptionSubmission({
   const { inputPaidD, appliedPaidD } = receptionPaymentAmounts({
     paid: paidD.toFixed(2), expectedNow: expectedNowD.toFixed(2),
     hasExplicitAmount: Boolean(payInput), directNet: sumDirectNetD.toFixed(2),
-    deferred, quickFullPay: opts.quickFullPay, isReservation: isReserve, method,
+    deferred, quickFullPay: opts.quickFullPay, isReservation: isReserve,
+    hasDelivery: Boolean(orderDelivery), method,
   });
   if (
     digitalLines.length > 0 &&

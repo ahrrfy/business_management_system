@@ -87,10 +87,12 @@ export function useSalesReturnState(props: SalesReturnPortalProps) {
   const [salesCart, setSalesCart] = useState<SalesCartItem[]>([]);
 
   const [salesRefundMethod, setSalesRefundMethod] = useState<
-    "CASH" | "CARD" | "STORE_CREDIT" | "CREDIT_OFFSET"
+    "CASH" | "CARD" | "SPLIT" | "STORE_CREDIT" | "CREDIT_OFFSET"
   >("CASH");
 
   const [salesCardRef, setSalesCardRef] = useState("");
+  const [splitCardAmount, setSplitCardAmount] = useState("");
+  const [splitCashAmount, setSplitCashAmount] = useState("");
 
   const [salesReason, setSalesReason] = useState("");
 
@@ -271,6 +273,10 @@ export function useSalesReturnState(props: SalesReturnPortalProps) {
     setSalesRefundMethod,
     salesCardRef,
     setSalesCardRef,
+    splitCardAmount,
+    setSplitCardAmount,
+    splitCashAmount,
+    setSplitCashAmount,
     salesReason,
     setSalesReason,
     openDrawersQ,

@@ -100,11 +100,10 @@ export async function collectOnReceptionInvoice(
   // `shiftId = NULL` (تسليمٌ بلا وردية RECEPTION مفتوحة) كانت تظهر في الطابور بعد الإصلاح
   // ثمّ **تُرفَض عند القبض** — وهو أسوأ من إخفائها: يراها الموظّف ولا يستطيع تحصيلها.
   // الشرطان يتغيّران معاً أو لا يتغيّران.
-  const nullShiftWorkOrder =
-    inv.shiftId == null && inv.sourceType === "WORKORDER";
-  const allowedShiftTypes = ["RECEPTION", "PRINT_SERVICES"];
+  const nullShiftInvoice = inv.shiftId == null;
+  const allowedShiftTypes = ["RECEPTION", "PRINT_SERVICES", "RETAIL"];
   if (
-    !nullShiftWorkOrder &&
+    !nullShiftInvoice &&
     (!invShift || !allowedShiftTypes.includes(invShift.shiftType))
   ) {
     throw new TRPCError({

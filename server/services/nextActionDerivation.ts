@@ -81,6 +81,7 @@ export interface SaleInvoiceNextActionRow {
   replacementInvoiceId: number | null;
   /** `invoices.dueDate` — `null` مسموحٌ (فواتير كثيرة بلا استحقاق مسجَّل). */
   dueDate: Date | string | null;
+  hasUnpaidExtraCharges?: boolean;
 }
 
 export interface WorkOrderNextActionRow {
@@ -137,6 +138,7 @@ export function deriveInvoiceNextAction(
     consignmentId: row.consignmentId ?? null,
     replacementInvoiceId: row.replacementInvoiceId,
     hoursUntilDue: hoursFromNowUntil(now, row.dueDate),
+    hasUnpaidExtraCharges: row.hasUnpaidExtraCharges,
   };
   return deriveNextAction(facts);
 }

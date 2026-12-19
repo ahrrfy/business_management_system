@@ -220,27 +220,55 @@ export function useReceptionCartEditing({
     requestAnimationFrame(() => cartSectionRef.current?.focus());
   }
 
-  /** تبديل وحدة الصنف مع الرفع التلقائي للسعر والمعامل ومطابقة المخزون. */
+  /** تبديل وحدة الصنف مع الرفع التلقائي للسعر والمعامل ومطابقة المخزون ودمج السطر المكرر. */
   const changeLineUnit = useCallback(
     (lineKey: string, newRow: PosRow) => {
       clearCouponIfApplied();
-      setCart((prev) =>
-        prev.map((c) => {
-          if (c.key !== lineKey) return c;
-          if (c.digital) return c;
-          const { origPrice: _oldUnitPrice, draftLineDiscount: _oldDraftDisc, draftPromo: _oldDraftPromo, ...rest } = c;
-          return sanitizeReceptionCartLine({
-            ...rest,
-            row: {
-              ...newRow,
-              isCustomizable: c.row.isCustomizable,
-            },
-            disc: undefined,
-          });
-        }),
-      );
+      let mergedFocusKey: string | null = null;
+      setCart((prev) => {
+        const i = prev.findIndex((c) => c.key === lineKey);
+        if (i < 0 || prev[i]!.digital) return prev;
+        const current = prev[i]!;
+        const { origPrice: _oldUnitPrice, draftLineDiscount: _oldDraftDisc, draftPromo: _oldDraftPromo, ...rest } = current;
+        const updated = sanitizeReceptionCartLine({
+          ...rest,
+          row: {
+            ...newRow,
+            isCustomizable: current.row.isCustomizable,
+          },
+          disc: undefined,
+        });
+        if (!isCustomKind(updated)) {
+          const targetRecipeKey = serializeRecipeSelectionsKey(updated.recipeSelections);
+          const dupIdx = prev.findIndex(
+            (c, idx) =>
+              idx !== i &&
+              !c.digital &&
+              !isCustomKind(c) &&
+              c.row.productUnitId === updated.row.productUnitId &&
+              serializeRecipeSelectionsKey(c.recipeSelections) === targetRecipeKey,
+          );
+          if (dupIdx >= 0) {
+            const merged = withReceptionLineQty(
+              { ...prev[dupIdx]!, row: updated.row, disc: undefined, origPrice: undefined },
+              prev[dupIdx]!.qty + updated.qty,
+            );
+            mergedFocusKey = merged.key;
+            const next = prev.filter((_, idx) => idx !== i && idx !== dupIdx);
+            next.unshift(merged);
+            return next;
+          }
+        }
+        const next = [...prev];
+        next[i] = updated;
+        return next;
+      });
+      if (mergedFocusKey) {
+        setSelKey(mergedFocusKey);
+        setAddTick((tick) => tick + 1);
+      }
     },
-    [clearCouponIfApplied],
+    [clearCouponIfApplied, setSelKey, setAddTick],
   );
 
   function changeQty(key: string, delta: number) {

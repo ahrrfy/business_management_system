@@ -110,6 +110,9 @@ export function effectiveWoTotal(o: {
   invoiceTotal?: string | null;
   invoiceReturnedTotal?: string | null;
 }): string {
+  if (o.effectiveSalePrice != null && String(o.effectiveSalePrice).trim() !== "") {
+    return String(o.effectiveSalePrice);
+  }
   const hasLiveInv =
     o.invoiceId != null &&
     !isDeadInvoiceStatus(o.invoiceStatus) &&
@@ -118,7 +121,7 @@ export function effectiveWoTotal(o: {
     const net = D(o.invoiceTotal).minus(D(o.invoiceReturnedTotal ?? 0));
     return (net.gt(0) ? net : D(0)).toFixed(2);
   }
-  return String(o.effectiveSalePrice ?? o.salePrice ?? "0");
+  return String(o.salePrice ?? "0");
 }
 
 export function effectiveWoDeposit(o: {
@@ -128,16 +131,15 @@ export function effectiveWoDeposit(o: {
   invoiceStatus?: string | null;
   invoicePaidAmount?: string | null;
 }): string | null {
+  if (o.effectiveDeposit !== undefined) {
+    return o.effectiveDeposit == null ? null : String(o.effectiveDeposit);
+  }
   const hasLiveInv =
     o.invoiceId != null &&
     !isDeadInvoiceStatus(o.invoiceStatus) &&
     o.invoicePaidAmount !== null &&
     o.invoicePaidAmount !== undefined;
-  const val = hasLiveInv
-    ? o.invoicePaidAmount
-    : o.effectiveDeposit !== undefined
-      ? o.effectiveDeposit
-      : o.deposit;
+  const val = hasLiveInv ? o.invoicePaidAmount : o.deposit;
   return val == null ? null : String(val);
 }
 
@@ -167,19 +169,25 @@ export function computeWorkOrderRemainingDue(
     o.invoiceId != null &&
     !isDeadInvoiceStatus(o.invoiceStatus) &&
     (o.invoiceTotal != null || o.invoicePaidAmount != null);
-  const goodsTotal = hasLiveInv
-    ? (() => {
-        const net = D(o.invoiceTotal ?? o.effectiveSalePrice ?? o.salePrice ?? 0).minus(
-          D(o.invoiceReturnedTotal ?? 0),
-        );
-        return net.gt(0) ? net : D(0);
-      })()
-    : D(o.effectiveSalePrice ?? o.salePrice ?? 0);
-  const goodsPaid = hasLiveInv
-    ? D(o.invoicePaidAmount ?? 0)
-    : o.paymentMode === "PREPAID" && o.status === "DELIVERED"
-      ? goodsTotal
-      : D(o.effectiveDeposit ?? o.deposit ?? 0);
+  const goodsTotal =
+    o.effectiveSalePrice != null && String(o.effectiveSalePrice).trim() !== ""
+      ? D(o.effectiveSalePrice)
+      : hasLiveInv
+        ? (() => {
+            const net = D(o.invoiceTotal ?? o.salePrice ?? 0).minus(
+              D(o.invoiceReturnedTotal ?? 0),
+            );
+            return net.gt(0) ? net : D(0);
+          })()
+        : D(o.salePrice ?? 0);
+  const goodsPaid =
+    o.effectiveDeposit !== undefined
+      ? D(o.effectiveDeposit ?? 0)
+      : hasLiveInv
+        ? D(o.invoicePaidAmount ?? 0)
+        : o.paymentMode === "PREPAID" && o.status === "DELIVERED"
+          ? goodsTotal
+          : D(o.deposit ?? 0);
   const goodsDue = positiveDiff(goodsTotal.toString(), goodsPaid.toString());
   const feeCollection = o.deliveryFeeCollection ?? "COURIER";
   const unpaidCourierFee =
@@ -223,7 +231,7 @@ export function workOrderContactMessage(o: {
   });
 }
 
-export function printWoFromCard(o: WO | Detail, opts?: { hideFinancials?: boolean }) {
+export function printWoFromCard(o: WO | Detail, opts?: { hideFinancials?: boolean; hidePrices?: boolean }) {
   const effectiveTotal = effectiveWoTotal(o);
   const specs = (o as { customizationText?: string | null }).customizationText ?? undefined;
   printWorkOrder({
@@ -239,7 +247,7 @@ export function printWoFromCard(o: WO | Detail, opts?: { hideFinancials?: boolea
     items: [{ name: `${o.title} (${formatQuantity(o.quantity)} نسخة)`, unit: "مهمة", quantity: 1, unitPrice: effectiveTotal, total: effectiveTotal }],
     subtotal: effectiveTotal,
     total: effectiveTotal,
-    hideFinancials: opts?.hideFinancials,
+    hideFinancials: Boolean(opts?.hideFinancials || opts?.hidePrices),
   });
 }
 
@@ -280,7 +288,7 @@ export function printWoShippingLabel(o: {
   });
 }
 
-export function printWoThermalFromCard(o: WO | Detail, opts?: { hideFinancials?: boolean }) {
+export function printWoThermalFromCard(o: WO | Detail, opts?: { hideFinancials?: boolean; hidePrices?: boolean }) {
   const effectiveTotal = effectiveWoTotal(o);
   const effectivePaid = effectiveWoDeposit(o);
   const effectiveBalance = positiveDiff(effectiveTotal, effectivePaid).toFixed(2);
@@ -302,6 +310,6 @@ export function printWoThermalFromCard(o: WO | Detail, opts?: { hideFinancials?:
     hasDelivery: Boolean(o.hasDelivery),
     deliveryFee: o.deliveryCost ?? null,
     deliveryFeeCollection: o.deliveryFeeCollection ?? null,
-    hideFinancials: opts?.hideFinancials,
+    hideFinancials: Boolean(opts?.hideFinancials || opts?.hidePrices),
   });
 }

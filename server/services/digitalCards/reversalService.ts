@@ -126,7 +126,17 @@ async function prelockCashReversal(
     }
   }
 
-  if ((input.refund?.method ?? "CASH") === "CASH") await lockCashSourceForUpdate(tx, { branchId, cashBucket: "TREASURY" });
+  if (!input.refund || input.refund.method === "CASH") {
+    if (input.refund?.method === "CASH" && input.refund.cashBucket === "DRAWER" && input.refund.shiftId) {
+      await lockCashSourceForUpdate(tx, {
+        branchId,
+        cashBucket: "DRAWER",
+        shiftId: input.refund.shiftId,
+      });
+    } else {
+      await lockCashSourceForUpdate(tx, { branchId, cashBucket: "TREASURY" });
+    }
+  }
   for (const walletId of Array.from(walletIds).sort((a, b) => a - b)) {
     const [wallet] = await tx
       .select({ id: digitalWallets.id })

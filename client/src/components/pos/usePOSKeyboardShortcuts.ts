@@ -10,6 +10,7 @@ export interface UsePOSKeyboardShortcutsParams {
   creditPrompt: string | null;
   setCreditPrompt: (val: string | null) => void;
   receipt: Receipt | null;
+  lastReceipt?: Receipt | null;
   setReceipt: (val: Receipt | null) => void;
   shifting: boolean;
   setShifting: (val: boolean) => void;
@@ -35,6 +36,7 @@ export function usePOSKeyboardShortcuts({
   creditPrompt,
   setCreditPrompt,
   receipt,
+  lastReceipt,
   setReceipt,
   shifting,
   setShifting,
@@ -90,14 +92,20 @@ export function usePOSKeyboardShortcuts({
           e.preventDefault();
           if ((cart.length || hasExtraCharges) && !isSalePending) onSubmitSale();
           break;
-        case "F9":
+        case "F9": {
           e.preventDefault();
-          if (receipt) {
-            void printReceipt(buildBrandedReceipt(receipt)).then((printed) => {
-              if (!printed.ok) notify.err("تعذّرت الطباعة", "حجب المتصفح نافذة الطباعة البديلة؛ اسمح بالنوافذ المنبثقة ثم أعد المحاولة");
-            }).catch((error) => notify.err(error));
+          const target = receipt ?? lastReceipt;
+          if (target) {
+            if (onReprintReceipt) {
+              onReprintReceipt(target);
+            } else {
+              void printReceipt(buildBrandedReceipt(target)).then((printed) => {
+                if (!printed.ok) notify.err("تعذّرت الطباعة", "حجب المتصفح نافذة الطباعة البديلة؛ اسمح بالنوافذ المنبثقة ثم أعد المحاولة");
+              }).catch((error) => notify.err(error));
+            }
           }
           break;
+        }
         case "F10":
           e.preventDefault();
           void openCashDrawer().then((res) => {
@@ -128,5 +136,5 @@ export function usePOSKeyboardShortcuts({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cart, hasExtraCharges, isSalePending, receipt, creditPrompt, shifting, cashDropping, cardsOpen, offline, externalPaymentConfirmed, onReprintReceipt]);
+  }, [cart, hasExtraCharges, isSalePending, receipt, lastReceipt, creditPrompt, shifting, cashDropping, cardsOpen, offline, externalPaymentConfirmed, onReprintReceipt]);
 }

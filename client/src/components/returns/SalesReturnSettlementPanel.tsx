@@ -15,6 +15,10 @@ type Props = Pick<
   | "setSalesRefundMethod"
   | "salesCardRef"
   | "setSalesCardRef"
+  | "splitCardAmount"
+  | "setSplitCardAmount"
+  | "splitCashAmount"
+  | "setSplitCashAmount"
   | "openDrawersQ"
   | "openDrawers"
   | "selectedShiftId"
@@ -44,6 +48,10 @@ export function SalesReturnSettlementPanel({
   setSalesRefundMethod,
   salesCardRef,
   setSalesCardRef,
+  splitCardAmount,
+  setSplitCardAmount,
+  splitCashAmount,
+  setSplitCashAmount,
   openDrawersQ,
   openDrawers,
   selectedShiftId,
@@ -88,7 +96,7 @@ export function SalesReturnSettlementPanel({
             إجمالي البنود: {salesCart.length}
             {salesTotalPieces > 0 ? ` (${salesTotalPieces} قطعة)` : ""}
           </span>
-          {(salesRefundMethod === "CASH" || salesRefundMethod === "CARD") &&
+          {(salesRefundMethod === "CASH" || salesRefundMethod === "CARD" || salesRefundMethod === "SPLIT") &&
             autoDebtOffsetPortion > 0 &&
             effectiveCashOrCardRefund > 0 && (
               <div className="mt-2 pt-2 border-t border-emerald-500/20 text-right space-y-1 text-[11px]">
@@ -114,7 +122,9 @@ export function SalesReturnSettlementPanel({
                       ? selectedShiftId === SALES_RETURN_TREASURY_CHOICE
                         ? "نقدا من خزينة الفرع"
                         : "نقدا من الدرج"
-                      : "بالبطاقة"}
+                      : salesRefundMethod === "SPLIT"
+                        ? "مقسوم نقدي + بطاقة"
+                        : "بالبطاقة"}
                     ):
                   </span>
                   <span className="font-mono font-black text-xs">
@@ -139,6 +149,10 @@ export function SalesReturnSettlementPanel({
               setSalesRefundMethod,
               salesCardRef,
               setSalesCardRef,
+              splitCardAmount,
+              setSplitCardAmount,
+              splitCashAmount,
+              setSplitCashAmount,
               openDrawersQ,
               openDrawers,
               selectedShiftId,

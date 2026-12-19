@@ -186,8 +186,7 @@ export async function listSalesReturnEntries(
   const aeConds = [
     sql`${accountingEntries.entryType} = 'RETURN'`,
     sql`${accountingEntries.supplierId} IS NULL`,
-    sql`${accountingEntries.invoiceId} IS NOT NULL`,
-    sql`${invoices.status} <> 'SUPERSEDED'`,
+    sql`(${accountingEntries.invoiceId} IS NULL OR ${invoices.status} <> 'SUPERSEDED')`,
     ...(invoiceChannelCond ? [invoiceChannelCond] : []),
   ];
   const exConds = [
@@ -663,7 +662,8 @@ export async function getReturnableInvoiceDetail(
     userId: s.userId,
     userName: s.userName,
     shiftType: s.shiftType,
-    expectedCash: s.expectedCash,
+    expectedCash: exposeTreasuryCash ? s.expectedCash : null,
+    sufficientForPool: money(s.expectedCash).gte(caps.pool),
     isMine: Number(s.userId) === Number(actor.id),
     isSourceShift: sourceShiftIdSet.has(Number(s.shiftId)),
   }));
@@ -1533,6 +1533,8 @@ export async function inspectInvoiceForSalesReturn(
     previousReturns,
     scannedInvoiceNumber,
     refundablePaidAmount: caps.pool.toFixed(2),
+    cashRefundCap: round2(caps.netByMethod.get("CASH") ?? money(0)).toFixed(2),
+    cardRefundCap: round2(caps.netByMethod.get("CARD") ?? money(0)).toFixed(2),
     maxCreditOffsetAmount: maxCreditOffsetAmount.toFixed(2),
     sourcePaidAmountIqd: Decimal.max(
       paidDec,

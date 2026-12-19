@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Banknote,
   CreditCard,
@@ -168,6 +168,14 @@ export function PrintBottomToolbar({
   }, [method, setMethod, setPaymentRef]);
 
   const cartLen = cart.length;
+  const prevMethodRef = useRef(method);
+  useEffect(() => {
+    const prev = prevMethodRef.current;
+    prevMethodRef.current = method;
+    if (prev !== "CARD" && method === "CARD" && !payInput.trim() && (cartLen > 0 || extraChargeAmount > 0)) {
+      setPayInput(D(total).plus(extraChargeAmount).toDecimalPlaces(2).toString());
+    }
+  }, [method, payInput, cartLen, extraChargeAmount, total, setPayInput]);
   const splitPaidD = splitMode ? D(splitTotalPaidExact ?? splitTotalPaid) : D(0);
   const paid = splitMode ? splitPaidD.toNumber() : Number(payInput || 0);
   const cashTotal = !splitMode && method === "CASH" ? riqd(total) : total;
@@ -366,6 +374,35 @@ export function PrintBottomToolbar({
             >
               = الكل
             </button>
+            {method === "CASH" && (
+              <div style={{ display: "flex", alignItems: "center", gap: 3 }}>
+                {[5000, 10000, 25000, 50000].map((amt) => (
+                  <button
+                    key={amt}
+                    type="button"
+                    disabled={!cartLen && !(extraChargeAmount > 0)}
+                    onClick={() => setPayInput(String(amt))}
+                    style={{
+                      height: 26,
+                      minHeight: 0,
+                      padding: "0 6px",
+                      border: `1px solid ${C.border}`,
+                      borderRadius: 6,
+                      background: C.card,
+                      color: C.fg,
+                      fontFamily: "inherit",
+                      fontSize: 11,
+                      fontWeight: 800,
+                      cursor: cartLen ? "pointer" : "not-allowed",
+                      opacity: cartLen ? 1 : 0.5,
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {fmt(amt)}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         )}
 

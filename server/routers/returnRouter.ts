@@ -4,7 +4,10 @@ import { z } from "zod";
 import { appErrorMessage } from "@shared/errors";
 import { OperationalApprovalRequiredError } from "@shared/operationalDecision";
 import { operationDecision } from "@shared/operationPermissions";
+import type { PermissionMap } from "@shared/permissions";
 import { purchaseReturnCartInputSchema } from "@shared/purchaseReturnCartInput";
+import { maySeeDrawerCash } from "@shared/workOrderControlAuthority";
+import { money } from "../services/money";
 import type { Tx } from "../db";
 import { canCrossBranches } from "../lib/branchAuthority";
 import { retryOnDeadlock } from "../lib/retryDeadlock";
@@ -828,6 +831,7 @@ export const returnRouter = router({
       z
         .object({
           branchId: z.number().int().positive().optional(),
+          neededAmount: nonNegMoneyString.optional(),
         })
         .optional(),
     )
@@ -878,12 +882,26 @@ export const returnRouter = router({
           userId: ctx.user.id,
         },
       );
+      const exposeCash =
+        ctx.user.isOwner === true ||
+        ctx.user.role === "admin" ||
+        ctx.user.role === "manager" ||
+        maySeeDrawerCash(
+          ctx.user.role ?? "",
+          (ctx.user.permissionsOverride ?? null) as PermissionMap | null,
+        );
       return openShifts.map((s) => ({
         shiftId: s.shiftId,
         userId: s.userId,
         userName: s.userName,
         shiftType: s.shiftType,
-        expectedCash: s.expectedCash,
+        ...(exposeCash
+          ? { expectedCash: s.expectedCash }
+          : { expectedCash: null as string | null }),
+        sufficient:
+          input?.neededAmount != null
+            ? money(s.expectedCash).gte(money(input.neededAmount))
+            : true,
         isMine: Number(s.userId) === Number(ctx.user.id),
       }));
     }),
@@ -914,8 +932,10 @@ export const returnRouter = router({
           ),
           extraChargeLines: z.array(extraChargeLineSchema).max(50).optional(),
           settlement: z.object({
-            method: z.enum(["CASH", "CARD", "STORE_CREDIT", "CREDIT_OFFSET"]),
+            method: z.enum(["CASH", "CARD", "SPLIT", "STORE_CREDIT", "CREDIT_OFFSET"]),
             totalAmount: nonNegMoneyString,
+            cashAmount: nonNegMoneyString.optional(),
+            cardAmount: nonNegMoneyString.optional(),
             shiftId: z.number().int().positive().nullish(),
             cashBucket: cashBucketSchema,
             reference: z.string().trim().max(120).nullish(),

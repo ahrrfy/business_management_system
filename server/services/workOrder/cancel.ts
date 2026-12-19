@@ -1233,9 +1233,12 @@ export async function approveWorkOrderCancellationRefund(
      */
     const REVERSE_KINDS = ["REVERSE_LIABILITY", "REVERSE_AR"] as const;
     const isReverseKind = (REVERSE_KINDS as readonly string[]).includes(String(refundKind));
+    const isOpenPartialDepositRefund =
+      (refundKind === "DIRECT" || refundKind === "APPLIED") &&
+      (wo?.status === "RECEIVED" || wo?.status === "IN_PROGRESS");
     if (
       !wo ||
-      (wo.status !== "CANCELLED" && wo.status !== "READY" && !isReverseKind && !feeRefund) ||
+      (wo.status !== "CANCELLED" && wo.status !== "READY" && !isOpenPartialDepositRefund && !isReverseKind && !feeRefund) ||
       Number(wo.branchId) !== Number(refund.branchId) ||
       (refund.partyId != null && Number(wo.customerId ?? 0) !== Number(refund.partyId))
     ) {

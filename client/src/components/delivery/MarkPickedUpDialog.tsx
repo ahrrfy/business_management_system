@@ -30,6 +30,8 @@ export interface PickupOrder {
   title: string;
   salePrice: string;
   deposit?: string | null;
+  extraTotal?: string | null;
+  extraUnpaid?: string | null;
   customerCreditPolicy?: "NO_CUSTOMER" | "CASH_ONLY" | "CREDIT_ELIGIBLE" | null;
   creditDirectAllowed?: boolean | null;
   creditBlockReason?: string | null;
@@ -63,7 +65,7 @@ export function MarkPickedUpDialog({ order, pending, canSelfApproveDebt = false,
   const [payAmount, setPayAmount] = useState("");
   const [payMethod, setPayMethod] = useState<Method>("CASH");
   const [payReference, setPayReference] = useState("");
-  const [confirmText, setConfirmText] = useState("");
+  const [payTouched, setPayTouched] = useState(false);
   const [error, setError] = useState("");
   const [showManagerApproval, setShowManagerApproval] = useState(false);
   const [managerApproval, setManagerApproval] = useState<ManagerApprovalInput | null>(null);
@@ -75,6 +77,8 @@ export function MarkPickedUpDialog({ order, pending, canSelfApproveDebt = false,
     fingerprint: string;
     confirmed: boolean;
   } | null>(null);
+  const currentShift = trpc.shifts.current.useQuery({}, { enabled: Boolean(order), retry: false });
+  const me = trpc.auth.me.useQuery(undefined, { enabled: Boolean(order) });
   const initiateExternal = trpc.reception.initiateExternalPayment.useMutation();
   const confirmExternal = trpc.reception.confirmExternalPayment.useMutation();
 
@@ -84,7 +88,7 @@ export function MarkPickedUpDialog({ order, pending, canSelfApproveDebt = false,
       setPayAmount(dueInit.gt(0) ? dueInit.toFixed(2) : "");
       setPayMethod("CASH");
       setPayReference("");
-      setConfirmText("");
+      setPayTouched(false);
       setError("");
       setShowManagerApproval(false);
       setManagerApproval(null);
@@ -93,18 +97,24 @@ export function MarkPickedUpDialog({ order, pending, canSelfApproveDebt = false,
     }
   }, [order?.id]);
 
+  useEffect(() => {
+    if (!order || payTouched) return;
+    const dueInit = positiveDiff(order.salePrice, order.deposit ?? 0);
+    setPayAmount(dueInit.gt(0) ? dueInit.toFixed(2) : "");
+  }, [order?.id, order?.salePrice, order?.deposit, payTouched]);
+
   if (!order) return null;
   const remainingDue = positiveDiff(order.salePrice, order.deposit ?? 0);
   const payAmountD = D(payAmount || "0");
   const payNow = payAmountD.gt(0);
-  const confirmed = confirmText.trim() === "تسليم";
   const unpaidRemainder = positiveDiff(remainingDue.toFixed(2), payAmountD.toFixed(2));
   const hasUnpaidRemainder = unpaidRemainder.gt(0);
   const noCustomerLinked = order.customerCreditPolicy === "NO_CUSTOMER";
   const canDirectCredit = Boolean(order.creditDirectAllowed) && !noCustomerLinked;
+  const effectiveDebtSelected = addToCustomerDebt || Boolean(managerApproval);
   const debtAuthorized =
     !hasUnpaidRemainder ||
-    (addToCustomerDebt && (canDirectCredit || canSelfApproveDebt || Boolean(managerApproval)));
+    (effectiveDebtSelected && (canDirectCredit || canSelfApproveDebt || Boolean(managerApproval)));
   const normalizedAmount = payNow ? payAmountD.toFixed(2) : "0.00";
   const effectiveBranchId = order.branchId ? Number(order.branchId) : null;
   const externalFingerprint = effectiveBranchId
@@ -152,7 +162,6 @@ export function MarkPickedUpDialog({ order, pending, canSelfApproveDebt = false,
   };
 
   const submit = () => {
-    if (!confirmed) return;
     if (!isPosPaymentMethodEnabled(payMethod)) {
       setError(posPaymentRejectionMessage(payMethod));
       return;
@@ -188,7 +197,10 @@ export function MarkPickedUpDialog({ order, pending, canSelfApproveDebt = false,
               : {}),
           }
         : undefined,
-      { addToCustomerDebt, managerApproval: managerApproval ?? undefined },
+      {
+        addToCustomerDebt: hasUnpaidRemainder && effectiveDebtSelected,
+        managerApproval: managerApproval ?? undefined,
+      },
     );
   };
 
@@ -198,14 +210,31 @@ export function MarkPickedUpDialog({ order, pending, canSelfApproveDebt = false,
         <h3 className="mb-1 text-lg font-extrabold">تسليم «{order.title}» مباشرةً للعميل</h3>
         <p className="mb-4 text-xs text-muted-foreground">{order.orderNumber}</p>
         <div className="mb-3 space-y-1 rounded-md border bg-muted/30 p-3 text-sm">
-          <div className="flex justify-between"><span className="text-muted-foreground">سعر البيع</span><span dir="ltr" className="tabular-nums">{fmt(order.salePrice)} د.ع</span></div>
-          {D(order.deposit ?? 0).gt(0) && <div className="flex justify-between"><span className="text-muted-foreground">العربون المقبوض</span><span dir="ltr" className="tabular-nums text-[var(--sem-pos)]">−{fmt(order.deposit ?? "0")} د.ع</span></div>}
+          <div className="flex justify-between"><span className="text-muted-foreground">إجمالي الطلب{D(order.extraTotal ?? 0).gt(0) ? " (شامل الأجور الإضافية)" : ""}</span><span dir="ltr" className="tabular-nums">{fmt(order.salePrice)} د.ع</span></div>
+          {D(order.extraTotal ?? 0).gt(0) && (
+            <div className="flex justify-between text-xs"><span className="text-muted-foreground">منها أجور إضافية معتمدة</span><span dir="ltr" className="tabular-nums">{fmt(order.extraTotal ?? "0")} د.ع</span></div>
+          )}
+          {D(order.deposit ?? 0).gt(0) && <div className="flex justify-between"><span className="text-muted-foreground">العربون والدفعات المقبوضة</span><span dir="ltr" className="tabular-nums text-[var(--sem-pos)]">−{fmt(order.deposit ?? "0")} د.ع</span></div>}
           <div className="flex justify-between border-t pt-1 font-bold"><span>المتبقّي الكلي</span><span dir="ltr" className="tabular-nums">{fmt(remainingDue.toFixed(2))} د.ع</span></div>
         </div>
+        {payNow && (
+          <div className="mb-3 rounded-md border border-primary/25 bg-primary/5 px-3 py-1.5 text-xs font-medium text-foreground">
+            وجهة المبلغ المقبوض:{" "}
+            <span className="font-bold">
+              {payMethod === "CASH"
+                ? currentShift.data?.id
+                  ? `درج ورديتك الحالية #${currentShift.data.id}${me.data?.name ? ` (${me.data.name})` : ""}`
+                  : "درج وردية الاستقبال النشطة"
+                : payMethod === "CARD"
+                  ? "حساب البطاقات المصرفية (الماستر)"
+                  : "حساب التحويلات والمحافظ المعتمدة"}
+            </span>
+          </div>
+        )}
         <div className="mb-3 grid gap-3 sm:grid-cols-2">
           <div className="space-y-1">
             <Label>مبلغ الدفعة الآن</Label>
-            <MoneyInput value={payAmount} onChange={(v) => { setPayAmount(v); setExternalAttempt(null); }} placeholder="المبلغ المقبوض" ariaLabel="مبلغ الدفعة" className="h-11" />
+            <MoneyInput value={payAmount} onChange={(v) => { setPayTouched(true); setPayAmount(v); setExternalAttempt(null); }} placeholder="المبلغ المقبوض" ariaLabel="مبلغ الدفعة" className="h-11" />
           </div>
           <div className="space-y-1">
             <Label>طريقة الدفع</Label>
@@ -345,15 +374,6 @@ export function MarkPickedUpDialog({ order, pending, canSelfApproveDebt = false,
           <AlertTriangle aria-hidden className="mt-0.5 size-3.5 shrink-0 text-destructive" />
           <span>سيُسلَّم الأمر وتُصدَر فاتورة {payNow ? `مع دفعة ${fmt(payAmountD.toFixed(2))} د.ع` : "آجلة"}. لا يمكن التراجع بعد التنفيذ.</span>
         </p>
-        <div className="mb-4 space-y-1">
-          <Label htmlFor="pickup-confirm-text">اكتب «تسليم» للتأكيد</Label>
-          <Input
-            id="pickup-confirm-text"
-            value={confirmText}
-            onChange={(e) => setConfirmText(e.target.value)}
-            placeholder="تسليم"
-          />
-        </div>
         {error && <p className="mb-3 text-sm text-destructive">{error}</p>}
         <div className="flex gap-2.5">
           <Button variant="outline" className="flex-1" onClick={onClose} disabled={pending}>إلغاء</Button>
@@ -361,7 +381,7 @@ export function MarkPickedUpDialog({ order, pending, canSelfApproveDebt = false,
             variant="destructive"
             className="flex-1"
             onClick={submit}
-            disabled={pending || !confirmed || !debtAuthorized}
+            disabled={pending || !debtAuthorized}
           >
             {pending ? "جارٍ…" : "تسليم وإصدار فاتورة"}
           </Button>
@@ -369,7 +389,7 @@ export function MarkPickedUpDialog({ order, pending, canSelfApproveDebt = false,
 
         {showManagerApproval && (
           <ManagerApprovalDialog
-            zIndexClass="z-[110]"
+            zIndexClass="z-[160]"
             title="اعتماد مدير — إضافة متبقي طلب لذمة العميل"
             description={`تسليم الطلب مع بقاء ${fmt(unpaidRemainder.toFixed(2))} د.ع غير مستحصلة يتطلب موافقة المدير لتحويلها إلى ذمة العميل.`}
             onCancel={() => setShowManagerApproval(false)}

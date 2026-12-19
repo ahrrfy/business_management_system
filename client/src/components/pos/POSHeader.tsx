@@ -5,10 +5,11 @@
 
 import { FulfillmentShortcuts } from "@/components/fulfillment/FulfillmentShortcuts";
 import type { RouterOutputs } from "@/lib/trpc";
-import { useEffect, useRef } from "react";
-import { Store, Search, X, CreditCard, WifiOff } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Store, Search, X, CreditCard, WifiOff, Printer, ScanBarcode } from "lucide-react";
 import { CopyButton } from "@/components/CopyButton";
 import { SHOP, fmt, type PosColors as C } from "./posShared";
+import { PosQuickPriceCheckDialog } from "./PosQuickPriceCheckDialog";
 import { formatQuantity } from "@shared/quantityFormat";
 import { variantDisplayName } from "@shared/variantDisplay";
 
@@ -24,6 +25,8 @@ export interface POSHeaderProps {
   searchRef: React.RefObject<HTMLInputElement | null>;
   handleScanKeyDown: (e: React.KeyboardEvent<HTMLInputElement>, curVal: string, setValue: (s: string) => void) => void;
   lastInv: { num: string; total: number } | null;
+  canReprintLast?: boolean;
+  onReprintLast?: () => void;
   /** فتح شبكة «الكروت والاشتراكات» (ش٥) — معطَّل أثناء الانقطاع (البيع الرقميّ أونلاين حصراً). */
   onOpenCards: () => void;
   cardsDisabled: boolean;
@@ -33,8 +36,9 @@ export interface POSHeaderProps {
   offline?: boolean;
 }
 
-export function POSHeader({ C, search, setSearch, showDrop, setShowDrop, results, searching, searchSettled, addToCart, searchRef, handleScanKeyDown, lastInv, onOpenCards, cardsDisabled, cardsDisabledReason, branchName, branchId, offline }: POSHeaderProps) {
+export function POSHeader({ C, search, setSearch, showDrop, setShowDrop, results, searching, searchSettled, addToCart, searchRef, handleScanKeyDown, lastInv, canReprintLast, onReprintLast, onOpenCards, cardsDisabled, cardsDisabledReason, branchName, branchId, offline }: POSHeaderProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
+  const [priceCheckOpen, setPriceCheckOpen] = useState(false);
   useEffect(() => {
     function h(e: MouseEvent) {
       if (!wrapRef.current?.contains(e.target as Node)) setShowDrop(false);
@@ -47,14 +51,14 @@ export function POSHeader({ C, search, setSearch, showDrop, setShowDrop, results
     stock < 5 ? C.danger : stock < 15 ? C.amber : C.mutedFg;
 
   return (
-    <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10, padding: "7px 14px", minHeight: 64, flexShrink: 0, background: C.card, borderBottom: `1px solid ${C.border}`, position: "relative", zIndex: 40 }}>
+    <div style={{ display: "flex", flexWrap: "nowrap", alignItems: "center", gap: 7, padding: "4px 10px", minHeight: 48, flexShrink: 0, background: C.card, borderBottom: `1px solid ${C.border}`, position: "relative", zIndex: 40 }}>
 
       {/* Brand */}
-      <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
-        <div style={{ width: 40, height: 40, borderRadius: "50%", background: C.primary, color: C.primaryFg, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><Store aria-hidden size={20} /></div>
-        <div>
-          <div style={{ fontSize: 13.5, fontWeight: 800, lineHeight: 1.2, color: C.fg }}>{SHOP}</div>
-          <div style={{ fontSize: 11, color: C.mutedFg, lineHeight: 1.2 }}>نقطة البيع</div>
+      <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+        <div style={{ width: 32, height: 32, borderRadius: "50%", background: C.primary, color: C.primaryFg, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><Store aria-hidden size={17} /></div>
+        <div className="hidden xl:block">
+          <div style={{ fontSize: 12.5, fontWeight: 800, lineHeight: 1.15, color: C.fg, whiteSpace: "nowrap" }}>{SHOP}</div>
+          <div style={{ fontSize: 10.5, color: C.mutedFg, lineHeight: 1.15, whiteSpace: "nowrap" }}>نقطة البيع</div>
         </div>
       </div>
 
@@ -64,50 +68,53 @@ export function POSHeader({ C, search, setSearch, showDrop, setShowDrop, results
           style={{
             display: "inline-flex",
             alignItems: "center",
-            gap: 6,
+            gap: 5,
             background: "var(--sem-warn-bg)",
             color: "var(--sem-warn)",
             border: "1px solid var(--sem-warn)",
-            borderRadius: 8,
-            padding: "4px 10px",
-            fontSize: 12,
+            borderRadius: 7,
+            padding: "3px 8px",
+            fontSize: 11.5,
             fontWeight: 800,
             flexShrink: 0,
+            whiteSpace: "nowrap",
           }}
         >
-          <WifiOff aria-hidden size={15} />
-          <span>أوفلاين (حفظ محلي)</span>
+          <WifiOff aria-hidden size={14} />
+          <span>دون اتصال (حفظ محلي)</span>
         </div>
       )}
 
-      <div style={{ width: 1, height: 28, background: C.border, flexShrink: 0 }} />
+      <div style={{ width: 1, height: 24, background: C.border, flexShrink: 0 }} />
 
       {/* الكروت والاشتراكات (ش٥) — مدخل نافذة البطاقات الرقمية داخل نفس نقطة البيع والوردية */}
       <button
+        type="button"
         onClick={onOpenCards}
         disabled={cardsDisabled}
         title={cardsDisabled ? cardsDisabledReason : "الكروت والاشتراكات (F3)"}
         style={{
-          height: 50, padding: "0 14px", borderRadius: 10, flexShrink: 0, fontFamily: "inherit",
-          fontSize: 14, fontWeight: 800, display: "inline-flex", alignItems: "center", gap: 7,
+          height: 38, padding: "0 10px", borderRadius: 8, flexShrink: 0, fontFamily: "inherit",
+          fontSize: 12.5, fontWeight: 800, display: "inline-flex", alignItems: "center", gap: 5,
           border: `1.5px solid ${cardsDisabled ? C.border : C.primary}`,
           background: cardsDisabled ? C.muted : C.primarySoft,
           color: cardsDisabled ? C.mutedFg : C.fg,
           cursor: cardsDisabled ? "not-allowed" : "pointer",
+          whiteSpace: "nowrap",
         }}
       >
-        <CreditCard aria-hidden size={18} /> الكروت والاشتراكات
+        <CreditCard aria-hidden size={16} /> الكروت والاشتراكات
       </button>
 
       <FulfillmentShortcuts branchId={branchId} offline={offline} />
 
       {/* Search with smart scan */}
-      <div ref={wrapRef} style={{ flex: "1 1 460px", minWidth: 240, position: "relative" }}>
+      <div ref={wrapRef} style={{ flex: "1 1 240px", minWidth: 150, position: "relative" }}>
         <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
-          <span style={{ position: "absolute", right: 13, zIndex: 1, color: C.mutedFg, display: "flex", pointerEvents: "none" }} aria-hidden><Search size={17} /></span>
+          <span style={{ position: "absolute", right: 11, zIndex: 1, color: C.mutedFg, display: "flex", pointerEvents: "none" }} aria-hidden><Search size={16} /></span>
           <input
             ref={searchRef} autoFocus
-            placeholder="ابحث بالاسم أو SKU أو امسح الباركود… (F2)"
+            placeholder="ابحث بالاسم أو الرمز أو امسح الباركود… (F2)"
             value={search}
             onChange={(e) => { setSearch(e.target.value); setShowDrop(true); }}
             onFocus={(e) => { if (search) setShowDrop(true); e.target.style.borderColor = C.primary; }}
@@ -120,12 +127,12 @@ export function POSHeader({ C, search, setSearch, showDrop, setShowDrop, results
               if (e.key === "Enter" && searchSettled && results.length > 0) addToCart(results[0]);
               if (e.key === "Escape") { setSearch(""); setShowDrop(false); }
             }}
-            style={{ width: "100%", height: 50, border: `2px solid ${C.primary}`, borderRadius: 10, background: C.primarySoft, boxShadow: `inset 0 0 0 1px ${C.primary}22`, color: C.fg, fontFamily: "inherit", fontSize: 14.5, outline: "none", paddingRight: 44, paddingLeft: search ? 44 : 14 }}
+            style={{ width: "100%", height: 38, border: `2px solid ${C.primary}`, borderRadius: 8, background: C.primarySoft, boxShadow: `inset 0 0 0 1px ${C.primary}22`, color: C.fg, fontFamily: "inherit", fontSize: 13.5, outline: "none", paddingRight: 36, paddingLeft: search ? 34 : 12 }}
           />
           {search && (
-            <button onClick={() => { setSearch(""); setShowDrop(false); searchRef.current?.focus(); }}
+            <button type="button" onClick={() => { setSearch(""); setShowDrop(false); searchRef.current?.focus(); }}
               aria-label="مسح البحث"
-              style={{ position: "absolute", left: 8, background: "none", border: "none", cursor: "pointer", color: C.mutedFg, display: "flex", padding: 4 }}><X aria-hidden size={16} /></button>
+              style={{ position: "absolute", left: 6, background: "none", border: "none", cursor: "pointer", color: C.mutedFg, display: "flex", padding: 3 }}><X aria-hidden size={15} /></button>
           )}
         </div>
 
@@ -191,20 +198,61 @@ export function POSHeader({ C, search, setSearch, showDrop, setShowDrop, results
         )}
       </div>
 
-      {/* Last invoice badge */}
+      {/* فحص سعر ورصيد سريع دون مغادرة السلة */}
+      <button
+        type="button"
+        onClick={() => setPriceCheckOpen(true)}
+        title="فحص سعر ورصيد سريع دون الإضافة للسلة"
+        style={{
+          height: 38, padding: "0 9px", borderRadius: 8, flexShrink: 0, fontFamily: "inherit",
+          fontSize: 12, fontWeight: 800, display: "inline-flex", alignItems: "center", gap: 5,
+          border: `1.5px solid ${C.border}`, background: C.muted, color: C.fg, cursor: "pointer", whiteSpace: "nowrap",
+        }}
+      >
+        <ScanBarcode aria-hidden size={15} />
+        <span className="hidden lg:inline">فحص سعر</span>
+      </button>
+
+      {/* Last invoice badge + 1-tap reprint */}
       {lastInv && (
-        <div style={{ display: "flex", alignItems: "center", gap: 4, background: "var(--pos-branch-bg)", border: "1px solid var(--pos-branch-bord)", borderRadius: 8, padding: "3px 6px 3px 12px", flexShrink: 0, lineHeight: 1.3 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 5, background: "var(--pos-branch-bg)", border: "1px solid var(--pos-branch-bord)", borderRadius: 8, padding: "2px 6px 2px 10px", flexShrink: 0, lineHeight: 1.2 }}>
           <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
-            <span style={{ fontSize: 10, color: C.mutedFg, fontWeight: 600 }}>آخر فاتورة</span>
-            <span style={{ fontSize: 15, fontWeight: 900, direction: "ltr", color: C.primary }}>{fmt(lastInv.total)}</span>
-            <span style={{ fontSize: 9.5, color: C.mutedFg }}>{lastInv.num}</span>
+            <span style={{ fontSize: 9.5, color: C.mutedFg, fontWeight: 700 }}>آخر فاتورة</span>
+            <span style={{ fontSize: 13.5, fontWeight: 900, direction: "ltr", color: C.primary }}>{fmt(lastInv.total)}</span>
+            <span style={{ fontSize: 9, color: C.mutedFg }}>{lastInv.num}</span>
           </div>
+          {canReprintLast && onReprintLast && (
+            <button
+              type="button"
+              onClick={onReprintLast}
+              title="إعادة طباعة آخر وصل فوراً (F9)"
+              aria-label="إعادة طباعة آخر وصل"
+              style={{
+                height: 30, padding: "0 8px", borderRadius: 6, border: `1px solid ${C.primary}`,
+                background: C.primarySoft, color: C.primary, cursor: "pointer",
+                display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, fontWeight: 800, fontFamily: "inherit",
+              }}
+            >
+              <Printer aria-hidden size={13} />
+              <span className="hidden xl:inline">إعادة طباعة</span>
+            </button>
+          )}
           <div style={{ display: "flex", flexDirection: "column", gap: 1 }}>
             <CopyButton value={lastInv.num} title="نسخ رقم آخر فاتورة" successMessage="تم نسخ رقم الفاتورة" />
             <CopyButton value={lastInv.total} title="نسخ إجمالي آخر فاتورة" successMessage="تم نسخ الإجمالي" />
           </div>
         </div>
       )}
+
+      <PosQuickPriceCheckDialog
+        open={priceCheckOpen}
+        onClose={() => { setPriceCheckOpen(false); setTimeout(() => searchRef.current?.focus(), 0); }}
+        branchId={branchId}
+        branchName={branchName}
+        offline={offline}
+        onAddToCart={addToCart}
+        C={C}
+      />
 
     </div>
   );
