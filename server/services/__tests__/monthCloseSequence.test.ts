@@ -218,6 +218,6 @@ describe("month-close canonical sequence contract", () => {
     const saleSource = readFileSync("server/services/sale/create.ts", "utf8");
     const shiftSource = readFileSync("server/services/shiftService.ts", "utf8");
     expect(saleSource).toContain('{ gate: "FINANCIAL_WRITER" }');
-    expect(shiftSource.match(/gate: "FINANCIAL_WRITER"/g)).toHaveLength(2);
+    expect(shiftSource.match(/gate: "FINANCIAL_WRITER"/g)).toHaveLength(3);
   });
 });

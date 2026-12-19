@@ -22,7 +22,11 @@ import { postEntry } from "./ledgerService";
 import { money, toDateStr, toDbMoney } from "./money";
 import { nextCounterValue } from "./numbering";
 import { withTx, type Actor } from "./tx";
-import { assertCashOutAvailable, lockCashSourceForUpdate } from "./cash/cashAvailability";
+import {
+  assertCashOutAvailable,
+  assertTreasuryOutException,
+  lockCashSourceForUpdate,
+} from "./cash/cashAvailability";
 import { assertOperationAuthorityTx } from "./authorization/operationAuthority";
 import { assertPeriodOpen } from "./periodLockService";
 
@@ -223,6 +227,38 @@ export async function reverseTreasuryFunding(
       };
     }
 
+    // قراءة أولية لتحديد الفرع، ثم قفل الخزينة أولاً (source → receipt) منعاً لأي تعاكس أقفال.
+    const [origCandidate] = await tx
+      .select({ id: receipts.id, branchId: receipts.branchId })
+      .from(receipts)
+      .where(eq(receipts.id, input.receiptId))
+      .limit(1);
+    if (!origCandidate) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: `سند تمويل الخزينة #${input.receiptId} غير صالح للعكس`,
+          why: "لم يُعثر على سند إيداع رأس مال مكتمل (TF-*) بهذا المعرّف في الخزينة",
+          doThis: "تحقق من رقم معرّف سند التمويل الأصلي من جدول حركات الخزينة ثم أعد المحاولة",
+        }),
+      });
+    }
+
+    const branchId = Number(origCandidate.branchId);
+    if (!elevated && Number(actor.branchId) !== branchId) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "تعذّر عكس تمويل خزينة فرع آخر",
+          why: `سند التمويل يتبع الفرع #${branchId} بينما صلاحيتك محصورة بالفرع #${actor.branchId}`,
+          doThis: "اطلب من مدير الفرع المعني أو المالك تنفيذ عكس التمويل",
+        }),
+      });
+    }
+
+    await assertPeriodOpen(tx, new Date());
+    await lockCashSourceForUpdate(tx, { branchId, cashBucket: "TREASURY" });
+
     const [orig] = await tx
       .select()
       .from(receipts)
@@ -248,21 +284,6 @@ export async function reverseTreasuryFunding(
       });
     }
 
-    const branchId = Number(orig.branchId);
-    if (!elevated && Number(actor.branchId) !== branchId) {
-      throw new TRPCError({
-        code: "FORBIDDEN",
-        message: appErrorMessage({
-          what: "تعذّر عكس تمويل خزينة فرع آخر",
-          why: `سند التمويل يتبع الفرع #${branchId} بينما صلاحيتك محصورة بالفرع #${actor.branchId}`,
-          doThis: "اطلب من مدير الفرع المعني أو المالك تنفيذ عكس التمويل",
-        }),
-      });
-    }
-
-    await assertPeriodOpen(tx, new Date());
-    await lockCashSourceForUpdate(tx, { branchId, cashBucket: "TREASURY" });
-
     const reversalReferenceNumber = `CANCEL-${orig.referenceNumber}`;
     const [alreadyReversed] = await tx
       .select({ id: receipts.id })
@@ -282,6 +303,7 @@ export async function reverseTreasuryFunding(
     }
 
     const amount = money(orig.amount);
+    assertTreasuryOutException("TREASURY_FUNDING_REVERSAL_COMPENSATION");
     await assertCashOutAvailable(tx, {
       branchId,
       cashBucket: "TREASURY",

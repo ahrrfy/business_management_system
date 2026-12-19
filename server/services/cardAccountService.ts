@@ -27,7 +27,11 @@ import { escLike } from "../lib/sqlLike";
 import { money, toDateStr, toDbMoney } from "./money";
 import { withTx } from "./tx";
 import { utcTodayStart } from "./businessDay";
-import { lockCashSourceForUpdate, MATERIALIZED_RECEIPT_STATUS_SQL } from "./cash/cashAvailability";
+import {
+  assertNonPhysicalOutReceipt,
+  lockCashSourceForUpdate,
+  MATERIALIZED_RECEIPT_STATUS_SQL,
+} from "./cash/cashAvailability";
 import { getTreasuryBalance } from "./cashTransferService";
 import { checkIdempotency, idempotencyHash, recordIdempotencyKey } from "./idempotency";
 import {
@@ -809,6 +813,12 @@ export async function settleCardBatchToTreasury(
     const settlementReference = `CBS-${branchId}-${ymd}-${String(seq).padStart(4, "0")}`;
 
     // ١) خروج الصافي من حساب البطاقة المصرفية (CARD_BANK) إلى وسيط التسوية اللحظي.
+    assertNonPhysicalOutReceipt({
+      classification: "NON_CASH_METHOD",
+      paymentMethod: "CARD",
+      cashBucket: null,
+      operation: "تصفية حساب البطاقة المصرفية (الماستر)",
+    });
     const cardOutRes = await tx.insert(receipts).values({
       branchId,
       shiftId: null,
