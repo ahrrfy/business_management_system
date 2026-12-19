@@ -93,6 +93,7 @@ export function voucherPostingPlan(args: {
   referenceNumber?: string | null;
   categoryPostingRole?: VoucherCategoryPostingRole | null;
   categoryReversalOfDirection?: "IN" | "OUT" | null;
+  supplierKind?: "REGULAR" | "CONSIGNOR" | "SUPPLIER" | null;
 }): VoucherPostingPlan | undefined {
   const direction = args.entryType === "PAYMENT_IN" ? "IN" : "OUT";
   // Category reversal must move the very asset role materialized by the
@@ -125,19 +126,23 @@ export function voucherPostingPlan(args: {
   }
 
   if (args.partyType === "SUPPLIER") {
+    const isConsignor = args.supplierKind === "CONSIGNOR";
+    const liabilityRole = isConsignor ? "CONSIGNMENT_PAYABLE" : "AP";
     return args.entryType === "PAYMENT_OUT"
       ? postingPlan(
-          "PAYMENT_OUT_SUPPLIER",
+          isConsignor ? "PAYMENT_OUT_CONSIGNOR" : "PAYMENT_OUT_SUPPLIER",
           "PAYMENT_OUT",
-          "AP",
+          liabilityRole,
           assetRole,
           args.amount,
         )
       : postingPlan(
-          "PAYMENT_IN_SUPPLIER_REFUND",
+          isConsignor
+            ? "PAYMENT_IN_CONSIGNOR_REFUND"
+            : "PAYMENT_IN_SUPPLIER_REFUND",
           "PAYMENT_IN",
           assetRole,
-          "AP",
+          liabilityRole,
           args.amount,
         );
   }

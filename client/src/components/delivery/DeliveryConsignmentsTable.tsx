@@ -11,6 +11,14 @@ import {
 } from "@shared/deliveryAging";
 import type { ReturnConsignmentTarget } from "./ReturnConsignmentDialog";
 import { parseStatementAmount, statementQueueRemaining } from "./companyStatementQueue";
+import { PARCEL_STATUS } from "./companyConsignmentColumns";
+
+const PARCEL_BADGE_CLS: Record<string, string> = {
+  DELIVERED: "border-[var(--sem-pos)]/30 bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]",
+  FAILED: "border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] text-[var(--sem-warn)]",
+  RETURNED: "border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] text-[var(--sem-warn)]",
+  CANCELLED: "border-border bg-muted text-muted-foreground",
+};
 
 type OpenConsignment = RouterOutputs["delivery"]["openConsignments"]["rows"][number];
 
@@ -96,9 +104,22 @@ export function DeliveryConsignmentsTable({
             return (
               <tr key={c.id} className="border-b last:border-0">
                 <td className="p-3 font-medium">
-                  <button type="button" onClick={() => onOpenTimeline(c.shipmentLeaderConsignmentId ?? c.id)} className="text-primary hover:underline">
-                    {c.shipmentNumber ?? c.consignmentNumber}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button type="button" onClick={() => onOpenTimeline(c.shipmentLeaderConsignmentId ?? c.id)} className="text-primary hover:underline">
+                      {c.shipmentNumber ?? c.consignmentNumber}
+                    </button>
+                    {c.parcelStatus && (
+                      <span
+                        data-testid={`parcel-status-badge-${c.id}`}
+                        className={cn(
+                          "inline-block rounded border px-1.5 py-0.5 text-[10px] font-bold",
+                          PARCEL_BADGE_CLS[c.parcelStatus] ?? "border-primary/30 bg-primary/10 text-primary",
+                        )}
+                      >
+                        {PARCEL_STATUS[c.parcelStatus] ?? c.parcelStatus}
+                      </span>
+                    )}
+                  </div>
                   {c.shipmentInvoiceCount > 1 && <div className="mt-1 text-xs text-muted-foreground">شحنة تضم {c.shipmentInvoiceCount} فواتير</div>}
                 </td>
                 <td className="p-3">
@@ -145,9 +166,9 @@ export function DeliveryConsignmentsTable({
                         type="button"
                         className={cn("rounded px-2 py-1 text-xs font-bold", st.outcome === "COLLECTED" ? "bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]" : "bg-muted text-muted-foreground")}
                         onClick={() => onOutcomeToggle(c.id, st.outcome, remaining)}
-                        title={st.outcome === "COLLECTED" ? "المندوب حصّل هذا الطرد — انقر لإلغاء" : "انقر لتأكيد أنّ المندوب حصّل هذا الطرد"}
+                        title={st.outcome === "COLLECTED" ? "المندوب قبض هذا الطرد بالكامل — انقر لإلغاء" : "انقر لتأكيد أنّ المندوب قبض هذا الطرد بالكامل"}
                       >
-                        <Check aria-hidden className="inline size-3" /> {st.outcome === "COLLECTED" ? "حصل" : "لم يحصل"}
+                        <Check aria-hidden className="inline size-3" /> {st.outcome === "COLLECTED" ? "مقبوض بالكامل" : "لم يُقبض"}
                       </button>
                     )}
                     {canReturn && returnable && (

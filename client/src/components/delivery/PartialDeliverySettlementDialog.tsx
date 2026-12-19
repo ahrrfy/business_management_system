@@ -155,6 +155,7 @@ export default function PartialDeliverySettlementDialog({
                       {shifts.data?.rows.map((shift) => (
                         <option key={shift.id} value={String(shift.id)}>
                           #{shift.id} — {shiftTypeLabel(shift.shiftType)}
+                          {shift.userName ? ` (${shift.userName})` : ""}
                         </option>
                       ))}
                     </AppSelect>

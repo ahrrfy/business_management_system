@@ -212,31 +212,7 @@ export function CollectScanPreviewCard(p: CollectScanPreviewCardProps) {
                   p.confirmRetry.current = { signature, key: crypto.randomUUID() };
                 }
                 const pvw = pendingCustomerCollection.preview;
-                const shipmentCount =
-                  pvw.group?.invoiceIds?.length ?? pvw.group?.consignmentIds?.length ?? 1;
-                const shipmentDocNumber =
-                  pvw.group?.consignmentNumber ??
-                  pvw.summaries.parcel.shipmentNumber ??
-                  pvw.printSource.number;
-                const remAfter = round2(D(pvw.money.codAmount).minus(D(collectedAmount)));
-                p.workflowConfirmPrintContext.current = {
-                  data: {
-                    receiptNumber: pvw.summaries.parcel.shipmentNumber ?? pvw.printSource.number,
-                    invoiceNumber:
-                      shipmentCount > 1
-                        ? `${shipmentDocNumber} (${shipmentCount} فواتير)`
-                        : pvw.printSource.number,
-                    customerName: pvw.recipient.name,
-                    customerPhone: pvw.recipient.phone,
-                    invoiceTotal: pvw.money.codAmount,
-                    amountPaid: collectedAmount,
-                    remainingAfter: remAfter.gt(0) ? remAfter.toFixed(2) : "0.00",
-                    paymentMethod: "CASH",
-                    reference: `إثبات تسليم وتحصيل COD${shipmentCount > 1 ? ` — شحنة مجمعة (${shipmentCount} فواتير)` : ""}${pendingCustomerCollection.partyName ? ` — ${pendingCustomerCollection.partyName}` : ""}${shortfallReason ? ` (${SHORTFALL_REASON_LABEL_AR[shortfallReason]})` : ""}`,
-                    cashierName: p.cashierName,
-                  },
-                  window: preopenDocumentWindow("width=380,height=700"),
-                };
+                p.workflowConfirmPrintContext.current = null;
                 p.workflowConfirmMut.mutate(
                   {
                     source: {

@@ -93,14 +93,10 @@ export function useCollectMutations(p: UseCollectMutationsParams) {
 
   const staffConfirmMut = trpc.delivery.staffConfirm.useMutation({
     onSuccess: () => {
-      const ctx = staffConfirmPrintContext.current;
+      const win = staffConfirmPrintContext.current?.window;
       staffConfirmPrintContext.current = null;
-      notify.ok("تم إثبات تسليم الطرد للزبون", "أصبح المبلغ بعهدة المندوب وجاهزاً للتوريد للدرج.");
-      if (ctx) {
-        void printInvoicePaymentReceipt(ctx.data, { into: ctx.window }).catch(() => {
-          try { if (ctx.window && !ctx.window.closed) ctx.window.close(); } catch { /* noop */ }
-        });
-      }
+      try { if (win && !win.closed) win.close(); } catch { /* noop */ }
+      notify.ok("تم إثبات تسليم الطرد للزبون", "أصبح المبلغ بعهدة المندوب وجاهزاً لتسليمه للدرج عند التصفية (لم يدخل الدرج نقد الآن).");
       p.refetchAll();
       void utils.delivery.invalidate();
     },
@@ -115,14 +111,10 @@ export function useCollectMutations(p: UseCollectMutationsParams) {
   const workflowConfirmMut = trpc.delivery.workflow.confirmDelivery.useMutation({
     onSuccess: () => {
       p.setConfirmationUnresolved(false);
-      const ctx = workflowConfirmPrintContext.current;
+      const win = workflowConfirmPrintContext.current?.window;
       workflowConfirmPrintContext.current = null;
-      notify.ok("ثبت تسليم الشحنة ومطالبتها الحالية؛ توريد النقد إجراء مستقل");
-      if (ctx) {
-        void printInvoicePaymentReceipt(ctx.data, { into: ctx.window }).catch(() => {
-          try { if (ctx.window && !ctx.window.closed) ctx.window.close(); } catch { /* noop */ }
-        });
-      }
+      try { if (win && !win.closed) win.close(); } catch { /* noop */ }
+      notify.ok("ثبت تسليم الشحنة بعهدة المندوب؛ يُطبع وصل القبض الفعلي عند استلام النقد في الدرج");
       p.refetchAll();
       void utils.delivery.invalidate?.();
     },

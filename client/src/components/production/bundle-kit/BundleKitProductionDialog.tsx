@@ -24,9 +24,10 @@ import type {
   ComponentRequirementDto,
   ProduceBundleComponentsResult,
 } from "@shared/bundleProductionTypes";
-import type {
-  MaterialSubstitutionItem,
-  SubstituteRecipeMaterialResult,
+import {
+  upsertBundleMaterialSubstitution,
+  type MaterialSubstitutionItem,
+  type SubstituteRecipeMaterialResult,
 } from "@shared/recipeSubstitutionTypes";
 import {
   BundleKitComponentsStep,
@@ -337,7 +338,8 @@ export function BundleKitProductionDialog({
       clientRequestId: clientRequestId || `bnd-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
       notes: notes.trim() || null,
       linkedWorkOrderId,
-      materialSubstitutions: materialSubstitutions.length > 0 ? materialSubstitutions : undefined,
+      materialSubstitutions:
+        materialSubstitutions.length > 0 ? materialSubstitutions : undefined,
       batches: activeBatches.map((b) => ({
         recipeId: b.recipeId!,
         variantId: b.variantId,
@@ -360,16 +362,7 @@ export function BundleKitProductionDialog({
   }
 
   const handleApplySubstitution = (sub: MaterialSubstitutionItem) => {
-    setMaterialSubstitutions((p) => [
-      ...p.filter(
-        (s) =>
-          !(
-            s.originalVariantId === sub.originalVariantId &&
-            ((s.recipeId == null && sub.recipeId == null) || s.recipeId === sub.recipeId)
-          ),
-      ),
-      sub,
-    ]);
+    setMaterialSubstitutions((p) => upsertBundleMaterialSubstitution(p, sub));
   };
   const handleRemoveSubstitution = (mat: AggregatedMaterialDto) => {
     const oId = mat.isSubstituted ? (mat.originalVariantId ?? mat.materialVariantId) : mat.materialVariantId;

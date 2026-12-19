@@ -423,6 +423,33 @@ export function DeliverySettleTab() {
     return { collected: collected.toNumber(), fees: fees.toNumber(), payoutFees: payoutFees.toNumber(), net: net.toNumber(), deductions: deductions.toNumber(), shortfall: expected .minus(collected).toNumber(), expected: expected.toNumber(), leftInTransit, selectedCount };
   }, [list, rows, statementMode, statementDeductions]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const cashLegTarget = useMemo(() => {
+    if (!D(totals.net).gt(0)) return 0;
+    if (settleTender.mode === "CARD") return 0;
+    if (settleTender.mode === "SPLIT") {
+      return (settleTender.payments ?? [])
+        .filter((leg) => leg.method === "CASH")
+        .reduce((sum, leg) => sum.plus(D(leg.amount || 0)), D(0))
+        .toNumber();
+    }
+    return totals.net;
+  }, [settleTender.mode, settleTender.payments, totals.net]);
+
+  const moneyDestinationLabel = useMemo(() => {
+    if (settleTender.mode === "CARD") return "حساب البطاقة المصرفية";
+    if (settleTender.mode === "SPLIT") {
+      return activeShift?.id && cashLegTarget > 0
+        ? `تقسيم: درج الوردية + البطاقة (#${activeShift.id})`
+        : "تقسيم: درج الوردية + البطاقة";
+    }
+    return activeShift?.id
+      ? `درج الوردية #${activeShift.id}`
+      : "درج الوردية المفتوحة";
+  }, [activeShift?.id, cashLegTarget, settleTender.mode]);
+
+  const countedBreakdownRef = useRef(countedBreakdown);
+  countedBreakdownRef.current = countedBreakdown;
+
   useEffect(() => {
     if (!D(totals.net).gt(0)) {
       if (
@@ -434,15 +461,30 @@ export function DeliverySettleTab() {
       ) {
         setSettleTender(DEFAULT_CASH_TENDER);
       }
+      setCountedBreakdown((prev) =>
+        Object.keys(prev).length === 0 ? prev : {},
+      );
       setCountedCash(0);
       setAllowCashRounding(false);
       return;
     }
     if (settleTender.mode !== "CASH") {
-      setCountedCash(totals.net);
       setAllowCashRounding(false);
+      if (cashLegTarget <= 0) {
+        setCountedBreakdown((prev) =>
+          Object.keys(prev).length === 0 ? prev : {},
+        );
+        setCountedCash(0);
+      } else if (
+        Object.keys(countedBreakdownRef.current).length === 0 &&
+        countedCash > cashLegTarget
+      ) {
+        setCountedCash(0);
+      }
     }
   }, [
+    cashLegTarget,
+    countedCash,
     settleTender.mode,
     settleTender.ready,
     settleTender.payments?.length,
@@ -536,23 +578,25 @@ export function DeliverySettleTab() {
       notify.err(settleTender.problem ?? "أكمل تأكيد وسيلة الدفع قبل الحفظ");
       return;
     }
+    const cashDiff = D(cashLegTarget).minus(D(countedCash)).abs();
+    const cashLegMatched =
+      D(cashLegTarget).lte(0) ||
+      (D(countedCash).gt(0) &&
+        (D(countedCash).eq(D(cashLegTarget)) ||
+          (allowCashRounding &&
+            hasPositiveNet &&
+            settleTender.mode === "CASH" &&
+            cashDiff.lte(250))));
+    if (!cashLegMatched) {
+      notify.err(
+        `النقد المعدود لا يطابق الصافي المتوقع. المعدود ${fmt(String(countedCash))} والمتوقع ${fmt(String(cashLegTarget))} د.ع`,
+      );
+      return;
+    }
     const effectiveCounted =
       !hasPositiveNet || settleTender.mode !== "CASH"
         ? D(totals.net)
         : D(countedCash);
-    const cashDiff = D(totals.net).minus(effectiveCounted).abs();
-    if (
-      !effectiveCounted.eq(D(totals.net)) &&
-      !(
-        allowCashRounding &&
-        hasPositiveNet &&
-        settleTender.mode === "CASH" &&
-        cashDiff.lte(250)
-      )
-    ) {
-      notify.err(`النقد المعدود لا يطابق الصافي المتوقع. المعدود ${fmt(String(countedCash))} والمتوقع ${fmt(String(totals.net))} د.ع`);
-      return;
-    }
     const tenderFields = !hasPositiveNet
       ? {}
       : settleTender.mode === "SPLIT" && settleTender.payments?.length
@@ -776,198 +820,218 @@ export function DeliverySettleTab() {
         <EmptyState icon={Truck} title="لا التزامات مفتوحة" description="لا توجد مبالغ للتوريد أو أجور للدفع أو إرساليات قابلة للإرجاع لهذه الجهة." />
       ) : (
         <>
-          <UnifiedSearchInput
-            value={parcelFilter}
-            onChange={setParcelFilter}
-            placeholder="بحث بالاسم والهاتف والفاتورة والبوليصة…"
-            aria-label="تصفية إرساليات التسوية"
-          />
-          <p className="text-xs text-muted-foreground">
-            المعروض: {displayedStatementRows.length} من {list.length} · التحديد
-            المحفوظ يشمل النتائج المخفية؛ راجعه قبل التأكيد.
-          </p>
-          {cons.isError && (
-            <p role="alert" className="text-sm text-destructive">
-              تعذر تحميل قائمة الإرساليات كاملة. التحديد محفوظ؛ أعد المحاولة قبل
-              التسوية.{" "}
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => void cons.refetch()}
-              >
-                إعادة المحاولة
-              </Button>
-            </p>
-          )}
-          <DeliveryConsignmentsTable
-            list={displayedStatementRows}
-            rows={rows}
-            statementMode={statementMode}
-            canReturn={canReturn}
-            onOutcomeToggle={(id, current) => {
-              if (draftBusyRef.current) return;
-              const members = shipmentStatementCandidates(list.filter(isSettleable), id);
-              const memberIds = members.map((row) => row.id);
-              if (current !== "COLLECTED") setClaimSnapshots((snapshots) => ({ ...snapshots, ...Object.fromEntries(members.filter((member) => rows[member.id]?.outcome !== "COLLECTED").map((member) => [member.id, statementClaimSnapshot(member)])) }));
-              else setStatementDecisions((decisions) => Object.fromEntries(Object.entries(decisions).filter(([key]) => !memberIds.includes(Number(key)))));
-              if (statementMode) {
-                setStatementQueueIds((ids) => current === "COLLECTED"
-                  ? ids.filter((queuedId) => !memberIds.includes(queuedId))
-                  : Array.from(new Set([...ids, ...memberIds])));
-              }
-              setRows((r) => ({
-                ...r,
-                ...Object.fromEntries(members.filter((member) => current === "COLLECTED" || r[member.id]?.outcome !== "COLLECTED").map((member) => [member.id, {
-                  outcome: current === "COLLECTED" ? "NONE" : "COLLECTED",
-                  collected: current === "COLLECTED" ? "0" : (statementMode ? remainingOf(member) : remittableOf(member)).toFixed(2),
-                }] as const)),
-              }));
-            }}
-            onCollectedChange={(id, value) => {
-              if (draftBusyRef.current) return;
-              setRows((r) => ({ ...r, [id]: { outcome: "COLLECTED", collected: value } }));
-            }}
-            onReturn={setReturnTarget}
-            onOpenTimeline={setDrawerId}
-          />
-
-          <CompanyStatementBox
-            required={partyRow?.partyType === "COMPANY"}
-            disabled={companyStatement.isPending || remit.isPending || pendingStatement != null || pendingRemittance != null}
-            statementNumber={statementNumber} onStatementNumberChange={(v) => { setStatementNumber(v); setRows({}); setClaimSnapshots({}); setStatementDecisions({}); setStatementQueueIds([]); }}
-            statementDate={statementDate} onStatementDateChange={setStatementDate}
-            deductions={statementDeductions} onDeductionsChange={setStatementDeductions}
-            notes={statementNotes} onNotesChange={setStatementNotes}
-            onSelectAll={selectAll}
-            onClearSelection={clearDisplayed}
-            displayedCount={ displayedEligible.length}
-            selectionDisabled={listStillLoading || companyStatement.isPending || remit.isPending || pendingStatement != null || pendingRemittance != null
-            }
-            lines={list.filter((c) => isSettleable(c)).map((c) => ({ consignmentId: c.id, consignmentNumber: c.consignmentNumber, remaining: (statementMode ? remainingOf(c) : remittableOf(c)).toFixed(2), selected: get(c).outcome === "COLLECTED", collected: get(c).outcome === "COLLECTED" ? (parseStatementAmount(get(c).collected)?.toFixed(2) ?? "0") : "0" }))}
-          />
-
-          {partyRow?.partyType === "COMPANY" && (
-            <label className="flex items-start gap-2 text-sm">
-              <input type="checkbox" checked={appendToStatement} disabled={companyStatement.isPending || remit.isPending || pendingStatement != null || pendingRemittance != null}
-                onChange={(event) => setAppendToStatement(event.target.checked)} />
-              <span>إكمال كشف مسجّل سابقاً: أضف الشحنات المحددة إلى الكشف الأصلي كدفعة مستقلة.</span>
-            </label>
-          )}
-
-          {partyRow?.partyType === "COMPANY" && (
-            <CompanyStatementScanQueue
-              candidates={list.filter((candidate) => isSettleable(candidate)) as CompanyStatementQueueCandidate[]}
-              queuedIds={statementQueueIds}
-              collectedById={Object.fromEntries(Object.entries(rows).map(([id, row]) => [Number(id), row.collected]))}
-              claimSnapshots={claimSnapshots}
-              decisionsById={statementDecisions}
-              disabled={statementNumber.trim().length < 2 || listStillLoading||
-                companyStatement.isPending || pendingStatement != null || pendingRemittance != null
-              }
-              onQueue={(candidate, collected) => {
-                setClaimSnapshots((current) => ({ ...current, [candidate.id]: statementClaimSnapshot(candidate) }));
-                setStatementQueueIds((ids) => ids.includes(candidate.id) ? ids : [...ids, candidate.id]);
-                setRows((current) => ({ ...current, [candidate.id]: { outcome: "COLLECTED", collected } }));
-              }}
-              onRemove={(consignmentId) => {
-                const memberIds = shipmentStatementCandidates(list, consignmentId).map((row) => row.id);
-                setStatementQueueIds((ids) => ids.filter((id) => !memberIds.includes(id)));
-                setRows((current) => ({ ...current, ...Object.fromEntries(memberIds.map((id) => [id, { outcome: "NONE" as const, collected: "0" }])) }));
-                setStatementDecisions((current) => Object.fromEntries(Object.entries(current).filter(([key]) => !memberIds.includes(Number(key)))));
-              }}
-              onCollectedChange={(consignmentId, collected) => {
-                setRows((current) => ({ ...current, [consignmentId]: { outcome: "COLLECTED", collected } }));
-                setStatementDecisions((current) => ({ ...current, [consignmentId]: {} }));
-              }}
-              onDecisionChange={(consignmentId, decision) => setStatementDecisions((current) => ({ ...current, [consignmentId]: decision }))}
-            />
-          )}
-
-          {partyRow?.partyType === "COMPANY" && (
-            <CompanyStatementImport
-              key={partyId}
-              partyId={Number(partyId)}
-              candidates={list.filter(isSettleable)}
-              selectedIds={list
-                .filter((candidate) => get(candidate).outcome === "COLLECTED")
-                .map((candidate) => candidate.id)}
-              disabled={
-                statementNumber.trim().length < 2 ||
-                listStillLoading ||
-                companyStatement.isPending || pendingStatement != null || pendingRemittance != null
-              }
-              onApply={(lines) => {
-                const expanded = lines;
-                setClaimSnapshots((current) => ({ ...current, ...Object.fromEntries(lines.flatMap((line) => {
-                  const candidate = list.find((row) => row.id === line.consignmentId);
-                  return candidate ? [[candidate.id, statementClaimSnapshot(candidate)]] : [];
-                })) }));
-                setRows((current) => ({
-                  ...current,
-                  ...Object.fromEntries(
-                    expanded.map((line) => [
-                      line.consignmentId,
-                      {
-                        outcome: "COLLECTED" as const,
-                        collected: line.collectedAmount,
-                      },
-                    ]),
-                  ),
-                }));
-                setStatementQueueIds((current) => Array.from(new Set([...current, ...expanded.map((line) => line.consignmentId)])));
-
-              }}
-            />
-          )}
-
-          {totals.selectedCount > 0 && (
-            <div className="rounded-xl border border-primary/30 bg-card p-3.5 space-y-2.5">
-              <div className="text-xs font-bold tabular-nums">
-                تحصيل المندوب {fmt(String(totals.collected))} − أجوره المستحقة بالمقاصة{" "}
-                {fmt(String(totals.fees))} = الصافي المسلم{" "}
-                <span className="text-[var(--sem-pos)] font-extrabold">
-                  {fmt(String(totals.net))} د.ع
-                </span>
-              </div>
-              {D(totals.net).gt(0) && branchId != null && branchId > 0 && (
-                <DeliveryInboundTenderPicker
-                  branchId={branchId}
-                  sessionKey={`settle-tab:${partyId}:${remitReqId}`}
-                  due={D(totals.net).toFixed(2)}
-                  disabled={draftBusyRef.current}
-                  value={settleTender}
-                  onChange={setSettleTender}
-                />
+          <div className="space-y-4 xl:grid xl:grid-cols-[minmax(0,1fr)_400px] xl:items-start xl:gap-4 xl:space-y-0">
+            <div className="min-w-0 space-y-3">
+              <UnifiedSearchInput
+                value={parcelFilter}
+                onChange={setParcelFilter}
+                placeholder="بحث بالاسم والهاتف والفاتورة والبوليصة…"
+                aria-label="تصفية إرساليات التسوية"
+              />
+              <p className="text-xs text-muted-foreground">
+                المعروض: {displayedStatementRows.length} من {list.length} · التحديد
+                المحفوظ يشمل النتائج المخفية؛ راجعه قبل التأكيد.
+              </p>
+              {cons.isError && (
+                <p role="alert" className="text-sm text-destructive">
+                  تعذر تحميل قائمة الإرساليات كاملة. التحديد محفوظ؛ أعد المحاولة قبل
+                  التسوية.{" "}
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void cons.refetch()}
+                  >
+                    إعادة المحاولة
+                  </Button>
+                </p>
               )}
-              {settleTender.mode === "CASH" && D(totals.net).gt(0) && !statementMode && (
-                <label className="flex items-center gap-2 text-xs text-muted-foreground">
-                  <input
-                    type="checkbox"
-                    checked={allowCashRounding}
-                    disabled={draftBusyRef.current}
-                    onChange={(e) => setAllowCashRounding(e.target.checked)}
+              <DeliveryConsignmentsTable
+                list={displayedStatementRows}
+                rows={rows}
+                statementMode={statementMode}
+                canReturn={canReturn}
+                onOutcomeToggle={(id, current) => {
+                  if (draftBusyRef.current) return;
+                  const members = shipmentStatementCandidates(list.filter(isSettleable), id);
+                  const memberIds = members.map((row) => row.id);
+                  if (current !== "COLLECTED") setClaimSnapshots((snapshots) => ({ ...snapshots, ...Object.fromEntries(members.filter((member) => rows[member.id]?.outcome !== "COLLECTED").map((member) => [member.id, statementClaimSnapshot(member)])) }));
+                  else setStatementDecisions((decisions) => Object.fromEntries(Object.entries(decisions).filter(([key]) => !memberIds.includes(Number(key)))));
+                  if (statementMode) {
+                    setStatementQueueIds((ids) => current === "COLLECTED"
+                      ? ids.filter((queuedId) => !memberIds.includes(queuedId))
+                      : Array.from(new Set([...ids, ...memberIds])));
+                  }
+                  setRows((r) => ({
+                    ...r,
+                    ...Object.fromEntries(members.filter((member) => current === "COLLECTED" || r[member.id]?.outcome !== "COLLECTED").map((member) => [member.id, {
+                      outcome: current === "COLLECTED" ? "NONE" : "COLLECTED",
+                      collected: current === "COLLECTED" ? "0" : (statementMode ? remainingOf(member) : remittableOf(member)).toFixed(2),
+                    }] as const)),
+                  }));
+                }}
+                onCollectedChange={(id, value) => {
+                  if (draftBusyRef.current) return;
+                  setRows((r) => ({ ...r, [id]: { outcome: "COLLECTED", collected: value } }));
+                }}
+                onReturn={setReturnTarget}
+                onOpenTimeline={setDrawerId}
+              />
+
+              {partyRow?.partyType === "COMPANY" && (
+                <>
+                  <CompanyStatementBox
+                    required
+                    disabled={companyStatement.isPending || remit.isPending || pendingStatement != null || pendingRemittance != null}
+                    statementNumber={statementNumber} onStatementNumberChange={setStatementNumber}
+                    statementDate={statementDate} onStatementDateChange={setStatementDate}
+                    deductions={statementDeductions} onDeductionsChange={setStatementDeductions}
+                    notes={statementNotes} onNotesChange={setStatementNotes}
+                    onSelectAll={selectAll}
+                    onClearSelection={clearDisplayed}
+                    displayedCount={ displayedEligible.length}
+                    selectionDisabled={listStillLoading || companyStatement.isPending || remit.isPending || pendingStatement != null || pendingRemittance != null
+                    }
+                    lines={list.filter((c) => isSettleable(c)).map((c) => ({ consignmentId: c.id, consignmentNumber: c.consignmentNumber, remaining: (statementMode ? remainingOf(c) : remittableOf(c)).toFixed(2), selected: get(c).outcome === "COLLECTED", collected: get(c).outcome === "COLLECTED" ? (parseStatementAmount(get(c).collected)?.toFixed(2) ?? "0") : "0" }))}
                   />
-                  <span>السماح بتقريب فكة الدينار النقدية (حتى 250 د.ع)</span>
-                </label>
+
+                  <label className="flex items-start gap-2 text-sm">
+                    <input type="checkbox" checked={appendToStatement} disabled={companyStatement.isPending || remit.isPending || pendingStatement != null || pendingRemittance != null}
+                      onChange={(event) => setAppendToStatement(event.target.checked)} />
+                    <span>إكمال كشف مسجّل سابقاً: أضف الشحنات المحددة إلى الكشف الأصلي كدفعة مستقلة.</span>
+                  </label>
+
+                  <CompanyStatementScanQueue
+                    candidates={list.filter((candidate) => isSettleable(candidate)) as CompanyStatementQueueCandidate[]}
+                    queuedIds={statementQueueIds}
+                    collectedById={Object.fromEntries(Object.entries(rows).map(([id, row]) => [Number(id), row.collected]))}
+                    claimSnapshots={claimSnapshots}
+                    decisionsById={statementDecisions}
+                    disabled={statementNumber.trim().length < 2 || listStillLoading||
+                      companyStatement.isPending || pendingStatement != null || pendingRemittance != null
+                    }
+                    onQueue={(candidate, collected) => {
+                      setClaimSnapshots((current) => ({ ...current, [candidate.id]: statementClaimSnapshot(candidate) }));
+                      setStatementQueueIds((ids) => ids.includes(candidate.id) ? ids : [...ids, candidate.id]);
+                      setRows((current) => ({ ...current, [candidate.id]: { outcome: "COLLECTED", collected } }));
+                    }}
+                    onRemove={(consignmentId) => {
+                      const memberIds = shipmentStatementCandidates(list, consignmentId).map((row) => row.id);
+                      setStatementQueueIds((ids) => ids.filter((id) => !memberIds.includes(id)));
+                      setRows((current) => ({ ...current, ...Object.fromEntries(memberIds.map((id) => [id, { outcome: "NONE" as const, collected: "0" }])) }));
+                      setStatementDecisions((current) => Object.fromEntries(Object.entries(current).filter(([key]) => !memberIds.includes(Number(key)))));
+                    }}
+                    onCollectedChange={(consignmentId, collected) => {
+                      setRows((current) => ({ ...current, [consignmentId]: { outcome: "COLLECTED", collected } }));
+                      setStatementDecisions((current) => ({ ...current, [consignmentId]: {} }));
+                    }}
+                    onDecisionChange={(consignmentId, decision) => setStatementDecisions((current) => ({ ...current, [consignmentId]: decision }))}
+                  />
+
+                  <CompanyStatementImport
+                    key={partyId}
+                    partyId={Number(partyId)}
+                    candidates={list.filter(isSettleable)}
+                    selectedIds={list
+                      .filter((candidate) => get(candidate).outcome === "COLLECTED")
+                      .map((candidate) => candidate.id)}
+                    disabled={
+                      statementNumber.trim().length < 2 ||
+                      listStillLoading ||
+                      companyStatement.isPending || pendingStatement != null || pendingRemittance != null
+                    }
+                    onApply={(lines) => {
+                      const expanded = lines;
+                      setClaimSnapshots((current) => ({ ...current, ...Object.fromEntries(lines.flatMap((line) => {
+                        const candidate = list.find((row) => row.id === line.consignmentId);
+                        return candidate ? [[candidate.id, statementClaimSnapshot(candidate)]] : [];
+                      })) }));
+                      setRows((current) => ({
+                        ...current,
+                        ...Object.fromEntries(
+                          expanded.map((line) => [
+                            line.consignmentId,
+                            {
+                              outcome: "COLLECTED" as const,
+                              collected: line.collectedAmount,
+                            },
+                          ]),
+                        ),
+                      }));
+                      setStatementQueueIds((current) => Array.from(new Set([...current, ...expanded.map((line) => line.consignmentId)])));
+
+                    }}
+                  />
+                </>
               )}
             </div>
-          )}
 
-          {(feeNeedsExplicit && !pendingStatement) ? <p role="alert" className="text-sm font-bold text-destructive">تعذرت مطابقة مصدر أجرة الشحنة تلقائياً؛ أدخل استقطاع الأجرة المثبت في كشف الشركة قبل حساب الصافي.</p> : <DeliverySettleSummaryCard
-            totals={totals}
-            countedCash={countedCash}
-            countedBreakdown={countedBreakdown}
-            onCountedChange={(c, total) => { if (draftBusyRef.current) return; setCountedBreakdown(c); setCountedCash(D(total).toNumber()); }}
-            canRemit={statementMode ? canRecordStatement && !feePreview.insufficient && !feeMismatch && !statementDeduction.gt(D(totals.collected)) : (totals.payoutFees > 0 ? (totals.collected === 0 ? canPayPartyFees : canRemit && canPayPartyFees) : canRemit)}
-            isPending={remit.isPending || companyStatement.isPending || payPartyFees.isPending || pendingStatement != null || pendingRemittance != null || pendingFeePayout != null}
-            listStillLoading={listStillLoading}
-            statementMode={statementMode}
-            statementNumber={statementNumber}
-            onSubmit={submit}
-          />}
-          {statementMode && feePreview.insufficient && <p role="alert" className="text-sm font-bold text-destructive">نقد إحدى الشحنات لا يكفي لأجرتها؛ لا تُحسم من شحنة أخرى.</p>}
-          {feeMismatch && <p role="alert" className="text-sm font-bold text-destructive">الاستقطاع لا يطابق أجور الشحنات المحددة؛ راجع الكشف.</p>}
-          {statementMode && statementDeduction.gt(D(totals.collected)) && <p role="alert" className="text-sm font-bold text-destructive">الاستقطاع يتجاوز نقد الكشف المحدد.</p>}
+            <div className="space-y-3 xl:sticky xl:top-3">
+              <div
+                data-testid="settlement-money-destination-banner"
+                className="flex items-center justify-between rounded-xl border border-primary/25 bg-primary/5 px-3.5 py-2.5 text-xs"
+              >
+                <span className="inline-flex items-center gap-1.5 font-bold text-muted-foreground">
+                  <Wallet aria-hidden className="size-3.5 text-primary" />
+                  وجهة قيد التوريد
+                </span>
+                <span className="font-extrabold text-foreground">
+                  {moneyDestinationLabel}
+                </span>
+              </div>
+
+              {totals.selectedCount > 0 && (
+                <div className="rounded-xl border border-primary/30 bg-card p-3.5 space-y-2.5">
+                  <div className="text-xs font-bold tabular-nums">
+                    تحصيل المندوب {fmt(String(totals.collected))} − أجوره المستحقة بالمقاصة{" "}
+                    {fmt(String(totals.fees))} = الصافي المسلم{" "}
+                    <span className="text-[var(--sem-pos)] font-extrabold">
+                      {fmt(String(totals.net))} د.ع
+                    </span>
+                  </div>
+                  {D(totals.net).gt(0) && branchId != null && branchId > 0 && (
+                    <DeliveryInboundTenderPicker
+                      branchId={branchId}
+                      sessionKey={`settle-tab:${partyId}:${remitReqId}`}
+                      due={D(totals.net).toFixed(2)}
+                      disabled={draftBusyRef.current}
+                      value={settleTender}
+                      onChange={setSettleTender}
+                    />
+                  )}
+                  {settleTender.mode === "CASH" && D(totals.net).gt(0) && !statementMode && (
+                    <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                      <input
+                        type="checkbox"
+                        checked={allowCashRounding}
+                        disabled={draftBusyRef.current}
+                        onChange={(e) => setAllowCashRounding(e.target.checked)}
+                      />
+                      <span>السماح بتقريب فكة الدينار النقدية (حتى 250 د.ع)</span>
+                    </label>
+                  )}
+                </div>
+              )}
+
+              {(feeNeedsExplicit && !pendingStatement) ? <p role="alert" className="text-sm font-bold text-destructive">تعذرت مطابقة مصدر أجرة الشحنة تلقائياً؛ أدخل استقطاع الأجرة المثبت في كشف الشركة قبل حساب الصافي.</p> : <DeliverySettleSummaryCard
+                totals={totals}
+                countedCash={countedCash}
+                countedBreakdown={countedBreakdown}
+                onCountedChange={(c, total) => { if (draftBusyRef.current) return; setCountedBreakdown(c); setCountedCash(D(total).toNumber()); }}
+                cashLegTarget={cashLegTarget}
+                allowCashRounding={allowCashRounding && settleTender.mode === "CASH" && !statementMode}
+                onMatchExactNet={() => { if (draftBusyRef.current) return; setCountedBreakdown({}); setCountedCash(cashLegTarget); }}
+                canRemit={statementMode ? canRecordStatement && !feePreview.insufficient && !feeMismatch && !statementDeduction.gt(D(totals.collected)) : (totals.payoutFees > 0 ? (totals.collected === 0 ? canPayPartyFees : canRemit && canPayPartyFees) : canRemit)}
+                isPending={remit.isPending || companyStatement.isPending || payPartyFees.isPending || pendingStatement != null || pendingRemittance != null || pendingFeePayout != null}
+                listStillLoading={listStillLoading}
+                statementMode={statementMode}
+                statementNumber={statementNumber}
+                onSubmit={submit}
+              />}
+              {statementMode && feePreview.insufficient && <p role="alert" className="text-sm font-bold text-destructive">نقد إحدى الشحنات لا يكفي لأجرتها؛ لا تُحسم من شحنة أخرى.</p>}
+              {feeMismatch && <p role="alert" className="text-sm font-bold text-destructive">الاستقطاع لا يطابق أجور الشحنات المحددة؛ راجع الكشف.</p>}
+              {statementMode && statementDeduction.gt(D(totals.collected)) && <p role="alert" className="text-sm font-bold text-destructive">الاستقطاع يتجاوز نقد الكشف المحدد.</p>}
+            </div>
+          </div>
 
           <DeliveryRemittanceHistoryCard
             partyName={partyName}

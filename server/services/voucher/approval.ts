@@ -41,6 +41,8 @@ import {
   fixedAssets,
   idempotencyKeys,
   invoices,
+  journalEntries,
+  journalLines,
   purchaseOrders,
   receipts,
   shifts,
@@ -352,6 +354,38 @@ function twoRolePostingPlan(
   };
 }
 
+export function resolveCancellationSupplierKindFromOriginalPosting(evidence: {
+  postingProfiles: Array<string | null | undefined>;
+  journalRoles: Array<string | null | undefined>;
+  fallbackSupplierKind: "REGULAR" | "CONSIGNOR" | null;
+}): "REGULAR" | "CONSIGNOR" | null {
+  const profiles = evidence.postingProfiles.filter(
+    (p): p is string => typeof p === "string" && p.length > 0,
+  );
+  const roles = evidence.journalRoles.filter(
+    (r): r is string => typeof r === "string" && r.length > 0,
+  );
+  if (
+    profiles.some(
+      (p) =>
+        p === "PAYMENT_OUT_CONSIGNOR" || p === "PAYMENT_IN_CONSIGNOR_REFUND",
+    ) ||
+    roles.some((r) => r === "CONSIGNMENT_PAYABLE")
+  ) {
+    return "CONSIGNOR";
+  }
+  if (
+    profiles.some(
+      (p) =>
+        p === "PAYMENT_OUT_SUPPLIER" || p === "PAYMENT_IN_SUPPLIER_REFUND",
+    ) ||
+    roles.some((r) => r === "AP" || r === "ACCOUNTS_PAYABLE")
+  ) {
+    return "REGULAR";
+  }
+  return evidence.fallbackSupplierKind;
+}
+
 function approvedVoucherPostingPlan(args: {
   direction: "IN" | "OUT";
   paymentMethod: PaymentMethod;
@@ -364,6 +398,7 @@ function approvedVoucherPostingPlan(args: {
   categoryReversalOfDirection?: "IN" | "OUT" | null;
   originalDirectionForCancellation?: "IN" | "OUT" | null;
   purchaseCashClearing: boolean;
+  supplierKind?: "REGULAR" | "CONSIGNOR" | "SUPPLIER" | null;
 }): VoucherPostingPlan | null {
   const assetRole = voucherPaymentAssetRole(
     args.paymentMethod,
@@ -452,19 +487,23 @@ function approvedVoucherPostingPlan(args: {
         );
   }
   if (args.partyType === "SUPPLIER") {
+    const isConsignor = args.supplierKind === "CONSIGNOR";
+    const liabilityRole = isConsignor ? "CONSIGNMENT_PAYABLE" : "AP";
     return args.direction === "OUT"
       ? twoRolePostingPlan(
-          "PAYMENT_OUT_SUPPLIER",
+          isConsignor ? "PAYMENT_OUT_CONSIGNOR" : "PAYMENT_OUT_SUPPLIER",
           "PAYMENT_OUT",
-          "AP",
+          liabilityRole,
           assetRole,
           args.amount,
         )
       : twoRolePostingPlan(
-          "PAYMENT_IN_SUPPLIER_REFUND",
+          isConsignor
+            ? "PAYMENT_IN_CONSIGNOR_REFUND"
+            : "PAYMENT_IN_SUPPLIER_REFUND",
           "PAYMENT_IN",
           assetRole,
-          "AP",
+          liabilityRole,
           args.amount,
         );
   }
@@ -2383,6 +2422,54 @@ export async function approveVoucherTx(
     (cancellationSourceRequest?.kind === "PURCHASE_SUPPLIER" &&
       cancellationSourceRequest.liabilityAccount === "CASH_CLEARING");
 
+  let resolvedSupplierKind: "REGULAR" | "CONSIGNOR" | null = null;
+  if (effectivePartyType === "SUPPLIER" && partyId != null) {
+    const [supKindRow] = await tx
+      .select({ kind: suppliers.supplierKind })
+      .from(suppliers)
+      .where(eq(suppliers.id, partyId))
+      .limit(1);
+    const currentSupplierKind = supKindRow?.kind ?? null;
+    if (cancellationOriginal) {
+      const origEntries = await tx
+        .select({
+          entryPostingProfile: accountingEntries.postingProfile,
+          journalId: journalEntries.id,
+          journalPostingProfile: journalEntries.postingProfile,
+        })
+        .from(accountingEntries)
+        .leftJoin(
+          journalEntries,
+          eq(journalEntries.entryId, accountingEntries.id),
+        )
+        .where(eq(accountingEntries.receiptId, Number(cancellationOriginal.id)));
+      const origJournalIds = Array.from(
+        new Set(
+          origEntries
+            .map((row) => (row.journalId != null ? Number(row.journalId) : 0))
+            .filter((id) => id > 0),
+        ),
+      );
+      const origLines =
+        origJournalIds.length > 0
+          ? await tx
+              .select({ role: journalLines.role })
+              .from(journalLines)
+              .where(inArray(journalLines.journalId, origJournalIds))
+          : [];
+      resolvedSupplierKind = resolveCancellationSupplierKindFromOriginalPosting({
+        postingProfiles: origEntries.flatMap((row) => [
+          row.entryPostingProfile,
+          row.journalPostingProfile,
+        ]),
+        journalRoles: origLines.map((row) => row.role),
+        fallbackSupplierKind: currentSupplierKind,
+      });
+    } else {
+      resolvedSupplierKind = currentSupplierKind;
+    }
+  }
+
   // كل دفعة مورد تعيد فحص AP الحالي تحت القفل؛ مرتجع أو دفعة أخرى بين الطلب
   // والاعتماد قد تخفض المستحق لأي مورد، لا المودِع فقط.
   if (
@@ -2529,6 +2616,7 @@ export async function approveVoucherTx(
             ? cancellationOriginal.direction
             : null,
         purchaseCashClearing,
+        supplierKind: resolvedSupplierKind,
       });
   if (!specializedAssetMovement && !standardPosting) {
     throw new TRPCError({

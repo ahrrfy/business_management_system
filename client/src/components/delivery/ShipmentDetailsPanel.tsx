@@ -75,14 +75,8 @@ export function ShipmentDetailsPanel({ shipment }: { shipment: Shipment }) {
       if (wins.kind === "driver") {
         void workflowPrinter.printShipmentAndLabel(shipment.leaderConsignmentId, wins.pack, wins.label, Number(leader.branchId));
       } else if (wins.kind === "confirm") {
-        void printInvoicePaymentReceipt({
-          invoiceNumber: shipment.consignmentNumber,
-          customerName: leader.recipientName,
-          customerPhone: leader.recipientPhone,
-          amountPaid: new Decimal(wins.amount || 0).toFixed(2),
-          reference: operational.map((m) => m.invoiceNumber).join("، ") || null,
-          cashierName: me.data?.name ?? null,
-        }, { into: wins.pack });
+        // إثبات تسليم الطرد بعهدة المندوب لا يُدخل نقداً لدرج الوردية الآن — لا يُطبع وصل قبض نقدي كاذب قبل التوريد الفعلي.
+        if (wins.pack && !wins.pack.closed) wins.pack.close();
       } else if (wins.kind === "cancel" || wins.kind === "declare" || wins.kind === "return") {
         void printAssignmentCancelReceipt({
           action: wins.kind === "declare" ? "declareReturn" : "cancelAssignment",

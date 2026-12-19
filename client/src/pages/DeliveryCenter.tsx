@@ -11,6 +11,8 @@ const DeliverySettlement = lazy(async () => ({
   default: (await import("@/pages/DeliveryHub")).DeliverySettlementHub,
 }));
 const DeliveryMore = lazy(() => import("@/pages/DeliveryMore"));
+const DeliveryParties = lazy(() => import("@/pages/DeliveryParties"));
+const DeliveryPricingZones = lazy(() => import("@/pages/DeliveryPricingZones"));
 const FulfillmentHub = lazy(() => import("@/pages/FulfillmentHub"));
 const ReceptionWorkflowPage = lazy(
   () => import("@/pages/reception/ReceptionWorkflowPage"),
@@ -37,7 +39,7 @@ const TABS: HubTab[] = [
   },
   {
     value: "settlement",
-    label: "تسوية الجهات",
+    label: "تصفية المناديب والشركات",
     gate: {
       roles: ["admin", "manager", "accountant", "cashier", "auditor"],
       module: "store",
@@ -45,8 +47,27 @@ const TABS: HubTab[] = [
     Component: DeliverySettlement,
   },
   {
+    value: "parties-hub",
+    label: "جهات التوصيل والعهد",
+    gate: {
+      roles: ["admin", "manager", "accountant", "cashier", "auditor"],
+      module: "store",
+    },
+    Component: DeliveryParties,
+  },
+  {
+    value: "pricing-zones",
+    label: "تسعير المناطق",
+    gate: {
+      roles: ["admin", "manager"],
+      module: "store",
+      operations: ["delivery.listZones", "delivery.listPricingRules"],
+    },
+    Component: DeliveryPricingZones,
+  },
+  {
     value: "more",
-    label: "المزيد",
+    label: "تقارير التوصيل",
     gate: {
       roles: ["admin", "manager", "accountant", "cashier", "auditor"],
       module: "store",

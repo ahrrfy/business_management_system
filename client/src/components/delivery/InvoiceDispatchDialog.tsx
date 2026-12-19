@@ -87,6 +87,7 @@ export function InvoiceDispatchDialog({
   const [invoiceIds, setInvoiceIds] = useState<number[]>([]);
   const [collectCreditOnDelivery, setCollectCreditOnDelivery] = useState<boolean>();
   const request = useRef({ fingerprint: "", key: crypto.randomUUID() });
+  const autoPrefilledPartyKey = useRef<string>("");
   const candidatesQ = trpc.delivery.invoiceCandidates.useQuery(
     { invoiceId: invoice?.id ?? 0 },
     { enabled: open && invoice != null, staleTime: 0, retry: false },
@@ -179,6 +180,15 @@ export function InvoiceDispatchDialog({
     } else if (anchorHeaderFee.gt(0)) {
       setFeeCollection("SHOP");
       setFee(anchorHeaderFee.toFixed(2));
+    } else {
+      const anchorGov =
+        (candidatesQ.data.anchor as { governorate?: string | null }).governorate ??
+        invoice?.governorate ??
+        "";
+      if (anchorGov && moneyInput(fee).lte(0)) {
+        const quote = deliveryFeeFor(anchorGov);
+        if (quote > 0) setFee(new Decimal(quote).toFixed(2));
+      }
     }
   }, [open, candidatesQ.data]);
   useEffect(() => {
@@ -197,6 +207,26 @@ export function InvoiceDispatchDialog({
 
   const parties = partiesQ.data ?? [];
   const party = parties.find((p) => String(p.id) === partyId);
+  useEffect(() => {
+    if (!open || !invoice) {
+      autoPrefilledPartyKey.current = "";
+      return;
+    }
+    if (partyId || parties.length === 0) return;
+    const key = `${invoice.id}`;
+    if (autoPrefilledPartyKey.current === key) return;
+    const preferred =
+      parties.length === 1
+        ? parties[0]
+        : parties.find((p) => Boolean((p as { isDefault?: boolean }).isDefault));
+    if (!preferred) return;
+    autoPrefilledPartyKey.current = key;
+    setPartyId(String(preferred.id));
+    const def = new Decimal(preferred.defaultFee ?? 0);
+    if (def.gt(0) && moneyInput(fee).lte(0)) {
+      setFee(def.toFixed(2));
+    }
+  }, [fee, invoice, open, parties, partyId]);
   const driverBranchId = candidatesQ.data?.anchor.branchId ?? invoice?.branchId;
   const driverChoices = driverBranchId == null ? [] : deliveryDriverOptions(party, driverBranchId);
   const requiresDriver = requiresDeliveryDriver(party);
@@ -345,6 +375,12 @@ export function InvoiceDispatchDialog({
     const initHeaderFee = !isFreeOnShop && initHeld.lte(0)
       ? Decimal.max(0, new Decimal(candidatesQ.data?.anchor.deliveryFee ?? invoice.deliveryFee ?? 0))
       : new Decimal(0);
+    const initGov =
+      (candidatesQ.data?.anchor as { governorate?: string | null } | undefined)?.governorate ??
+      invoice.governorate ??
+      "";
+    const initGovQuote = initGov ? deliveryFeeFor(initGov) : 0;
+    autoPrefilledPartyKey.current = "";
     setPartyId(source ? String(source.partyId) : "");
     setFee(
       initHeld.gt(0)
@@ -354,7 +390,9 @@ export function InvoiceDispatchDialog({
             ? waivedFee.toFixed(2)
             : initHeaderFee.gt(0)
               ? initHeaderFee.toFixed(2)
-              : "0"),
+              : initGovQuote > 0
+                ? new Decimal(initGovQuote).toFixed(2)
+                : "0"),
     );
     setFeeCollection(
       initHeld.gt(0)
@@ -366,7 +404,7 @@ export function InvoiceDispatchDialog({
     setName(invoice.customerName ?? "");
     setPhone(invoice.customerPhone ?? "");
     setAddress(invoice.deliveryAddress ?? "");
-    setGovernorate(invoice.governorate ?? "");
+    setGovernorate(initGov);
     setAssignedUserId("");
     setExternalTrackingRef(source?.externalTrackingRef ?? "");
     setInvoiceIds(candidatesQ.data?.requiredInvoiceIds.length ? candidatesQ.data.requiredInvoiceIds : [invoice.id]);

@@ -333,11 +333,12 @@ export function BundleKitMaterialsStep({
           consumedQty={Number(selectedMaterialForSub.totalRequiredBase)}
           branchId={branchId}
           defaultScope="adhoc"
+          allowBundleWide
           currentSubstitution={currentSub}
           onApplyAdHoc={(sub) => {
             onApplySubstitution({
               ...sub,
-              recipeId: sub.recipeId ?? selectedMaterialForSub.recipeId ?? undefined,
+              recipeId: sub.recipeId,
             });
             setIsSubDialogOpen(false);
             setSelectedMaterialForSub(null);

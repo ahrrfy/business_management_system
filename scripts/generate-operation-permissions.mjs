@@ -1912,6 +1912,7 @@ function labelFor(path, kind) {
     "my:deliveries": "طرودي المسندة",
     "three:way": "ثلاثية",
     "pos:sales": "مبيعات نقطة البيع",
+    "void:note": "إلغاء سند الأمانة",
   };
   const translated = [];
   for (let i = 0; i < rawTokens.length; i += 1) {

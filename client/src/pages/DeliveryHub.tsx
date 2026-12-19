@@ -269,22 +269,10 @@ function InTransitTab() {
   const flushConfirmPrint = () => {
     const snap = confirmPrintRef.current;
     confirmPrintRef.current = null;
-    if (!snap) return;
-    const rem = D(snap.row.codDue ?? 0).minus(snap.collectedAmount || 0);
-    void printInvoicePaymentReceipt(
-      {
-        invoiceNumber: snap.row.invoiceNumber ?? snap.row.orderNumber ?? snap.row.consignmentNumber ?? String(snap.row.id),
-        customerName: snap.row.recipientName ?? snap.row.customerName ?? null,
-        customerPhone: snap.row.recipientPhone ?? null,
-        invoiceTotal: snap.row.codAmount,
-        amountPaid: snap.collectedAmount,
-        remainingAfter: rem.lt(0) ? "0.00" : rem.toFixed(2),
-        paymentMethod: "CASH",
-        reference: snap.reference,
-        cashierName: me.data?.name ?? null,
-      },
-      ...(snap.win ? [{ into: snap.win }] : []),
-    );
+    // إثبات تسليم الطرد يسجّل المبلغ بعهدة المندوب (0 د.ع دخلت درج الكاشير الآن) — لا نطبع وصل قبض نقدي قبل التوريد الفعلي.
+    if (snap?.win && !snap.win.closed) {
+      try { snap.win.close(); } catch { /* noop */ }
+    }
   };
 
   const staffHandover = trpc.delivery.staffHandover.useMutation({
