@@ -467,7 +467,7 @@ describe("التصحيح الكامل — تسوية مقبوضات الأصل",
       priceTier: "RETAIL",
       customerId: SON,
       lines: [line(20)],
-    }, CASHIER);
+    }, MANAGER);
     const init = await initiateExternalPaymentAttempt({
       branchId: 1,
       channel: "SALES_COLLECTION",
@@ -476,13 +476,13 @@ describe("التصحيح الكامل — تسوية مقبوضات الأصل",
       reference: "2142",
       requestId: "card-129497-init",
       deviceId: "dev-129497",
-    }, CASHIER);
+    }, MANAGER);
     await confirmExternalPaymentAttempt({
       branchId: 1,
       channel: "SALES_COLLECTION",
       attemptId: init.attemptId,
       deviceId: "dev-129497",
-    }, CASHIER);
+    }, MANAGER);
     await processPayment({
       invoiceId: sale.invoiceId,
       amount: "20000.00",
@@ -491,7 +491,7 @@ describe("التصحيح الكامل — تسوية مقبوضات الأصل",
       reference: "2142",
       externalPaymentAttemptId: init.attemptId,
       externalPaymentDeviceId: "dev-129497",
-    }, CASHIER);
+    }, MANAGER);
     expect((await drawer(2)).toFixed(2)).toBe("50000.00"); // الافتتاحي فقط — لم يدخل الدرج نقد
 
     // أ) محاولة صرف فرق الخصم نقداً من الدرج تُرفض بصرامة (الخيار ١)
