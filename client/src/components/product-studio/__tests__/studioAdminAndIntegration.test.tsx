@@ -194,7 +194,7 @@ vi.mock("@/lib/trpc", () => ({
       },
       autoPublishOwnCapture: {
         useQuery: () => ({
-          data: { allowed: false },
+          data: { enabled: false },
           isLoading: false,
         }),
       },

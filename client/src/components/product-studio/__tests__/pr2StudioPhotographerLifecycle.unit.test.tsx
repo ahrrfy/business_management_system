@@ -113,6 +113,15 @@ describe("Package 2: Permanent Photographer Lifecycle & Focused Studio UX", () =
     expect(trustedResolved.grants["operation.productStudio.autoPublishOwnCapture"]).toBe(true);
     expect(trustedResolved.grants["operation.productStudio.approve"]).toBe(false);
     expect(trustedResolved.grants["operation.productStudio.bulkApproveStudioTasks"]).toBe(false);
+
+    const supervisorPreset = SYSTEM_PRESET_ROLES.find((r) => r.key === "catalog_media_supervisor");
+    expect(supervisorPreset).toBeDefined();
+    const supervisorPolicy = buildDefaultRoleOperationPolicy(
+      supervisorPreset!.key,
+      supervisorPreset!.baseRole,
+      supervisorPreset!.permissions,
+    );
+    expect(supervisorPolicy.grants["operation.productStudio.autoPublishOwnCapture"]).toBe(false);
   });
 
   it("hides pending barcode link banner completely when canAttachBarcode is false (Option B)", async () => {

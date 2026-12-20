@@ -193,7 +193,7 @@ export default function ProductImageStudio({
       <PageHeader
         title="استوديو صور المنتجات"
         description={
-          autoPublishStatusQ.data?.allowed
+          autoPublishStatusQ.data?.enabled
             ? "حسابك مخوّل بالنشر الفوري للقطاتك المعتمدة في الكتالوج ونقاط البيع"
             : "منظومة متكاملة وخفيفة لتصوير وتجهيز واعتماد صور المنتجات بالذكاء الاصطناعي"
         }

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Camera,
   CheckCircle2,
@@ -67,9 +67,20 @@ export function StudioPhotographersCard() {
   const [permName, setPermName] = useState("");
   const [permUsername, setPermUsername] = useState("");
   const [permPassword, setPermPassword] = useState("");
-  const [permBranchId, setPermBranchId] = useState<number>(
-    Number(me.data?.branchId ?? 1),
+  const [permBranchId, setPermBranchId] = useState<number | null>(() =>
+    me.data?.branchId != null ? Number(me.data.branchId) : null,
   );
+  useEffect(() => {
+    if (permBranchId != null) return;
+    if (me.data?.branchId != null) {
+      setPermBranchId(Number(me.data.branchId));
+      return;
+    }
+    const firstBranchId = branchesQuery.data?.[0]?.id;
+    if (firstBranchId != null) {
+      setPermBranchId(Number(firstBranchId));
+    }
+  }, [permBranchId, me.data?.branchId, branchesQuery.data]);
   const [permTrusted, setPermTrusted] = useState(false);
   const [permMustChange, setPermMustChange] = useState(false);
 
@@ -180,7 +191,14 @@ export function StudioPhotographersCard() {
   const handleCreatePermanent = (e: React.FormEvent) => {
     e.preventDefault();
     if (!isAdminOrOwner || !createPermMutation) return;
-    const resolvedBranch = permBranchId || Number(branchesQuery?.data?.[0]?.id ?? 1);
+    const resolvedBranch =
+      permBranchId ??
+      (me.data?.branchId != null ? Number(me.data.branchId) : null) ??
+      (branchesQuery?.data?.[0]?.id != null ? Number(branchesQuery.data[0].id) : null);
+    if (!resolvedBranch) {
+      toast.error("يرجى اختيار الفرع المخصص لحساب المصوّر");
+      return;
+    }
     createPermMutation.mutate({
       name: permName.trim(),
       username: permUsername.trim().toLowerCase(),
@@ -340,12 +358,14 @@ export function StudioPhotographersCard() {
                     </Label>
                     <select
                       id="perm-photo-branch"
-                      value={permBranchId}
-                      onChange={(e) => setPermBranchId(Number(e.target.value))}
+                      value={permBranchId ?? ""}
+                      onChange={(e) =>
+                        setPermBranchId(e.target.value ? Number(e.target.value) : null)
+                      }
                       className="h-10 w-full rounded-md border border-input bg-background px-3 text-xs sm:text-sm"
                     >
                       {branches.length === 0 ? (
-                        <option value={1}>الفرع الرئيسي</option>
+                        <option value="">اختر الفرع…</option>
                       ) : (
                         branches.map((b) => (
                           <option key={b.id} value={b.id}>

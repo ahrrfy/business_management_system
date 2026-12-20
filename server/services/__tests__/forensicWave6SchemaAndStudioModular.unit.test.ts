@@ -54,6 +54,7 @@ const EXPECTED_STUDIO_EXPORTS = [
   "cleanupExpiredTemporaryStudioPhotographers",
   "cleanupStudioStaging",
   "clearRecentCacheInvalidations",
+  "createPermanentStudioPhotographer",
   "createStudioCampaign",
   "createStudioCampaignBacklog",
   "createTemporaryCampaignPhotographer",
@@ -78,7 +79,9 @@ const EXPECTED_STUDIO_EXPORTS = [
   "invalidateProductStudioCaches",
   "isCompleteStillWebp",
   "linkStudioBarcode",
+  "listMissingStudioImagesQueue",
   "listMyStudioCampaigns",
+  "listPermanentStudioPhotographers",
   "listStudioAssignees",
   "listStudioCampaigns",
   "listStudioProductImages",
@@ -105,6 +108,7 @@ const EXPECTED_STUDIO_EXPORTS = [
   "saveStudioDraft",
   "sendStudioDueNotifications",
   "setProductImagePrimaryStatus",
+  "setStudioPhotographerAutoPublish",
   "submitStudioCandidate",
   "sweepLegacyStudioOriginalsSystem",
   "transitionStudioCampaign",
@@ -217,8 +221,8 @@ describe("Wave 6 — modularization of drizzle/schema.ts and productStudioServic
     expect(resolvedForeignKeyCount).toBeGreaterThanOrEqual(1200);
   });
 
-  it("loads productStudioService and exports all 74 expected functions", () => {
-    expect(EXPECTED_STUDIO_EXPORTS).toHaveLength(74);
+  it("loads productStudioService and exports all 78 expected functions", () => {
+    expect(EXPECTED_STUDIO_EXPORTS).toHaveLength(78);
     const actualExports = Object.keys(productStudioService).sort();
     expect(actualExports).toEqual([...EXPECTED_STUDIO_EXPORTS]);
 

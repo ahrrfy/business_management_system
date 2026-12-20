@@ -836,7 +836,10 @@ export async function listStudioTasks(
       existingImageCount: imgMeta?.count ?? 0,
       existingImageThumbs: imgMeta?.thumbs ?? [],
       previewThumbUrl:
-        input.scope === "REVIEW" && (isManager(actor) || Number(row.assignedTo) === actor.userId)
+        (input.scope === "REVIEW" || input.scope === "MINE") &&
+        (isManager(actor) ||
+          Number(row.assignedTo) === actor.userId ||
+          Number(row.submittedBy) === actor.userId)
           ? row.previewThumbUrl
           : null,
       hasOriginal: Boolean(row.hasOriginal),

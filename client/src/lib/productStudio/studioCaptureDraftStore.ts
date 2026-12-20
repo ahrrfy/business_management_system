@@ -9,6 +9,8 @@ export interface PersistedStudioCaptureItem {
   processedDataUrl: string;
   originalDataUrl?: string;
   sizeKB: number;
+  capturedVariantId?: number | null;
+  capturedBarcode?: string | null;
   aiEnhancedDataUrl: string | null;
   aiEnhancedSizeKB: number | null;
   removebgDataUrl: string | null;

@@ -133,6 +133,8 @@ export function StudioContinuousWorkflow({
   type QueuedCaptureItem = {
     id: string;
     captured: CapturedImageData;
+    capturedVariantId: number | null;
+    capturedBarcode: string | null;
     aiEnhancedDataUrl: string | null;
     aiEnhancedSizeKB: number | null;
     removebgDataUrl: string | null;
@@ -173,6 +175,8 @@ export function StudioContinuousWorkflow({
   const savingRef = useRef(false);
   const captureGenRef = useRef(0);
   const lockedTargetRef = useRef<{ productId: number; variantId?: number | null } | null>(null);
+  const hadPersistedDraftRef = useRef(false);
+  const skipHistoryPushRef = useRef(false);
 
   useEffect(() => {
     setTargetProductId(initialProductId);
@@ -278,12 +282,20 @@ export function StudioContinuousWorkflow({
   }, [effectiveUserId]);
 
   useEffect(() => {
-    if (!effectiveUserId || !productData?.id) return;
-    if (capturedQueue.length === 0) return;
+    if (!effectiveUserId) return;
+    if (capturedQueue.length === 0) {
+      if (hadPersistedDraftRef.current) {
+        hadPersistedDraftRef.current = false;
+        void clearCaptureDraftQueue(effectiveUserId);
+      }
+      return;
+    }
+    if (!productData?.id) return;
+    hadPersistedDraftRef.current = true;
     void saveCaptureDraftQueue(effectiveUserId, {
       productId: productData.id,
       productName: productData.name,
-      variantId: productData.variantId ?? targetVariantId ?? null,
+      variantId: targetVariantId ?? productData.variantId ?? null,
       barcode: submittedBarcode || productData.barcode || null,
       selectedAction,
       replaceTargetImageId,
@@ -293,6 +305,8 @@ export function StudioContinuousWorkflow({
         processedDataUrl: it.captured.processedDataUrl,
         ...(it.captured.originalDataUrl ? { originalDataUrl: it.captured.originalDataUrl } : {}),
         sizeKB: it.captured.sizeKB,
+        capturedVariantId: it.capturedVariantId,
+        capturedBarcode: it.capturedBarcode,
         aiEnhancedDataUrl: it.aiEnhancedDataUrl,
         aiEnhancedSizeKB: it.aiEnhancedSizeKB,
         removebgDataUrl: it.removebgDataUrl,
@@ -319,16 +333,21 @@ export function StudioContinuousWorkflow({
     if (typeof window === "undefined") return;
     if (step !== "CAPTURE" && step !== "PREVIEW") return;
     const handlePopState = () => {
+      skipHistoryPushRef.current = true;
       if (step === "PREVIEW") {
         setStep("CAPTURE");
       } else if (step === "CAPTURE") {
         setStep("SCAN");
       }
     };
-    try {
-      window.history.pushState({ studioStepGuard: step }, "");
-    } catch {
-      // ignore history errors in sandboxed frames
+    if (skipHistoryPushRef.current) {
+      skipHistoryPushRef.current = false;
+    } else {
+      try {
+        window.history.pushState({ studioStepGuard: step }, "");
+      } catch {
+        // ignore history errors in sandboxed frames
+      }
     }
     window.addEventListener("popstate", handlePopState);
     return () => {
@@ -686,9 +705,13 @@ export function StudioContinuousWorkflow({
   const enqueueCapturedImages = (items: CapturedImageData[]) => {
     if (items.length === 0) return;
     const autoEnhance = aiTriggerMode === "AUTO";
+    const boundVariantId = targetVariantId ?? productData?.variantId ?? null;
+    const boundBarcode = submittedBarcode || productData?.barcode || null;
     const created: QueuedCaptureItem[] = items.map((data, idx) => ({
       id: `cap-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
       captured: data,
+      capturedVariantId: boundVariantId,
+      capturedBarcode: boundBarcode,
       aiEnhancedDataUrl: null,
       aiEnhancedSizeKB: null,
       removebgDataUrl: null,
@@ -848,10 +871,14 @@ export function StudioContinuousWorkflow({
                undefined)
             : undefined;
 
+        const itemVariantId =
+          item.capturedVariantId ?? targetVariantId ?? productData.variantId ?? undefined;
+        const itemBarcode =
+          item.capturedBarcode || submittedBarcode || productData.barcode || undefined;
         const payload = {
           productId: productData.id,
-          variantId: productData.variantId ?? undefined,
-          barcode: submittedBarcode || productData.barcode || undefined,
+          variantId: itemVariantId,
+          barcode: itemBarcode,
           processedDataUrl: finalProcessedUrl,
           thumbnailDataUrl,
           mode: effectiveMode,
@@ -879,11 +906,16 @@ export function StudioContinuousWorkflow({
       }
 
       if (effectiveUserId) {
+        hadPersistedDraftRef.current = false;
         void clearCaptureDraftQueue(effectiveUserId);
       }
       setRestorableDraft(null);
 
-      const handledVariantId = productData.variantId ?? targetVariantId ?? null;
+      const handledVariantId =
+        capturedQueue[capturedQueue.length - 1]?.capturedVariantId ??
+        targetVariantId ??
+        productData.variantId ??
+        null;
       const nextMissingVariantId = findNextUnphotographedVariantId(
         variantMatrixItems,
         handledVariantId,
@@ -985,6 +1017,7 @@ export function StudioContinuousWorkflow({
                 }
                 setSelectedAction(restorableDraft.selectedAction);
                 setReplaceTargetImageId(restorableDraft.replaceTargetImageId);
+                hadPersistedDraftRef.current = true;
                 setCapturedQueue(
                   restorableDraft.items.map((it) => ({
                     id: it.id,
@@ -993,6 +1026,14 @@ export function StudioContinuousWorkflow({
                       ...(it.originalDataUrl ? { originalDataUrl: it.originalDataUrl } : {}),
                       sizeKB: it.sizeKB,
                     },
+                    capturedVariantId:
+                      it.capturedVariantId !== undefined
+                        ? it.capturedVariantId
+                        : restorableDraft.variantId,
+                    capturedBarcode:
+                      it.capturedBarcode !== undefined
+                        ? it.capturedBarcode
+                        : restorableDraft.barcode,
                     aiEnhancedDataUrl: it.aiEnhancedDataUrl,
                     aiEnhancedSizeKB: it.aiEnhancedSizeKB,
                     removebgDataUrl: it.removebgDataUrl,
@@ -1294,7 +1335,7 @@ export function StudioContinuousWorkflow({
           {productData?.id && (
             <StudioVariantColorStrip
               productId={productData.id}
-              activeVariantId={productData.variantId ?? targetVariantId ?? null}
+              activeVariantId={targetVariantId ?? productData.variantId ?? null}
               mockVariants={mockVariants}
               onSelectVariant={(variant) => {
                 setTargetProductId(productData.id);
@@ -1378,7 +1419,7 @@ export function StudioContinuousWorkflow({
           {productData.id && (
             <StudioVariantColorStrip
               productId={productData.id}
-              activeVariantId={productData.variantId ?? targetVariantId ?? null}
+              activeVariantId={targetVariantId ?? productData.variantId ?? null}
               mockVariants={mockVariants}
               onSelectVariant={(variant) => {
                 setTargetProductId(productData.id);
@@ -1509,7 +1550,7 @@ export function StudioContinuousWorkflow({
           {productData.id && (
             <StudioVariantColorStrip
               productId={productData.id}
-              activeVariantId={productData.variantId ?? targetVariantId ?? null}
+              activeVariantId={targetVariantId ?? productData.variantId ?? null}
               mockVariants={mockVariants}
               disabled={isSaving}
               onSelectVariant={(variant) => {

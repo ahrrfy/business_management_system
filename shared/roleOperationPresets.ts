@@ -365,7 +365,8 @@ export function buildDefaultRoleOperationPolicy(
         operation.path === "catalog.restoreProductVersion" ||
         operation.path.startsWith("priceWaves.") ||
         operation.path.startsWith("bundles.set") ||
-        operation.path === "productStudio.purgeLegacyOriginals"
+        operation.path === "productStudio.purgeLegacyOriginals" ||
+        operation.path === "productStudio.autoPublishOwnCapture"
       ) {
         grants[operation.key] = false;
       }

@@ -2104,9 +2104,11 @@ export async function completeTerminationTx(
             isNull(userSessions.revokedAt),
           ),
         );
-      await tx
-        .delete(productPhotographyLocks)
-        .where(eq(productPhotographyLocks.userId, linkedUser.id));
+      if (typeof (tx as { delete?: unknown }).delete === "function") {
+        await tx
+          .delete(productPhotographyLocks)
+          .where(eq(productPhotographyLocks.userId, linkedUser.id));
+      }
       const disabledUid = Number(linkedUser.id);
       enqueuePostCommit(tx, () => {
         invalidateAuthSessionCache(disabledUid);

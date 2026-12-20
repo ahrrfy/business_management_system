@@ -1037,6 +1037,7 @@ export async function listMissingStudioImagesQueue(
   );
 
   // مرشّح سريع في SQL: المنتج يملك على الأقل متغيّراً نشطاً بلا صورة معتمدة وبلا مهمة مراجعة معلّقة
+  // (مع اشتراط صورة خاصة بالمتغيّر نفسه للمتغيّرات المسمّاة أو الملوّنة حتى تتطابق تغطية الأب مع منطق البدائل).
   conds.push(
     sql`EXISTS (
       SELECT 1 FROM ${productVariants} pv_m
@@ -1046,13 +1047,27 @@ export async function listMissingStudioImagesQueue(
           SELECT 1 FROM ${productImages} pi_m
           WHERE pi_m.productId = ${products.id}
             AND pi_m.reviewStatus = 'APPROVED'
-            AND (pi_m.variantId = pv_m.id OR pi_m.variantId IS NULL)
+            AND (
+              pi_m.variantId = pv_m.id
+              OR (
+                pi_m.variantId IS NULL
+                AND COALESCE(TRIM(pv_m.color), '') = ''
+                AND COALESCE(TRIM(pv_m.variantName), '') = ''
+              )
+            )
         )
         AND NOT EXISTS (
           SELECT 1 FROM ${productImageJobs} pj_m
           WHERE pj_m.productId = ${products.id}
             AND pj_m.status = 'PENDING_REVIEW'
-            AND (pj_m.variantId = pv_m.id OR pj_m.variantId IS NULL)
+            AND (
+              pj_m.variantId = pv_m.id
+              OR (
+                pj_m.variantId IS NULL
+                AND COALESCE(TRIM(pv_m.color), '') = ''
+                AND COALESCE(TRIM(pv_m.variantName), '') = ''
+              )
+            )
         )
     )`,
   );
@@ -1154,13 +1169,13 @@ export async function listMissingStudioImagesQueue(
     const pid = Number(p.id);
     const activeVariants = variantsByProduct.get(pid) ?? [];
     if (activeVariants.length === 0) continue;
-    const isMultiVariant = activeVariants.length > 1 || Boolean(activeVariants[0]?.color || activeVariants[0]?.size || activeVariants[0]?.variantName);
     const missingVariants: MissingStudioImagesVariantChip[] = [];
     let coveredVariants = 0;
     for (const v of activeVariants) {
       const vid = Number(v.id);
-      const covered = isMultiVariant
-        ? variantCoveredIds.has(vid) || (!v.color && !v.variantName && parentCoveredProducts.has(pid))
+      const isNamedOrColored = Boolean((v.color ?? "").trim() || (v.variantName ?? "").trim());
+      const covered = isNamedOrColored
+        ? variantCoveredIds.has(vid)
         : variantCoveredIds.has(vid) || parentCoveredProducts.has(pid);
       if (covered) {
         coveredVariants += 1;
