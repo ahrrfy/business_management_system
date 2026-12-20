@@ -398,6 +398,7 @@ export const STUDIO_EMPLOYEE_CAPTURE_OPERATIONS: readonly string[] = [
   "productStudio.resolveBarcode",
   "productStudio.variantMatrix",
   "productStudio.tasks",
+  "productStudio.missingImagesQueue",
   "productStudio.candidatePreview",
   "productStudio.quickBarcodeLookup",
   "productStudio.acquireOrCheckLock",

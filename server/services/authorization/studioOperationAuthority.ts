@@ -32,6 +32,7 @@ export const STUDIO_MANAGER_OPERATIONS = new Set([
   "productStudio.listTemporaryStudioPhotographers",
   "productStudio.createTemporaryStudioPhotographer",
   "productStudio.revokeTemporaryStudioPhotographer",
+  "productStudio.listPermanentPhotographers",
   "productStudio.storageHygieneStatus",
   "productStudio.purgeLegacyOriginals",
 ]);
@@ -82,6 +83,7 @@ export const STUDIO_TASK_MANAGEMENT_OPERATIONS = new Set([
 /** Complete RPC surface used by active Studio photographer workflows. */
 export const STUDIO_PHOTOGRAPHER_OPERATIONS = [
   "productStudio.tasks",
+  "productStudio.missingImagesQueue",
   "productStudio.resolveBarcode",
   "productStudio.productImages",
   "productStudio.variantMatrix",
@@ -139,11 +141,13 @@ export async function canAutoApproveStudioTx(
 ): Promise<boolean> {
   if (!actor.operationAuthority) return isStudioManager(actor);
   const user = await loadOperationUserTx(tx, actor.userId);
-  // Delegated reviewers still cannot approve their own submissions. Legacy direct
-  // manager capture stays unchanged; canonical automatic publication is administrative.
+  // Delegated reviewers still cannot approve their own submissions unless explicitly
+  // granted `productStudio.autoPublishOwnCapture` (trusted photographer self-publish),
+  // which never exposes other photographers' review queue.
   return (
-    canonicalOperationAllowed(user, "productStudio.approve") === true &&
-    (user.role === "admin" || user.isOwner === true)
+    canonicalOperationAllowed(user, "productStudio.autoPublishOwnCapture") === true ||
+    (canonicalOperationAllowed(user, "productStudio.approve") === true &&
+      (user.role === "admin" || user.isOwner === true))
   );
 }
 

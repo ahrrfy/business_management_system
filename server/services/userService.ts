@@ -53,6 +53,7 @@ import {
   deliveryParties,
   deliveryPartyMembers,
   passwordResetTokens,
+  productPhotographyLocks,
   receipts,
   roles,
   shifts,
@@ -784,6 +785,9 @@ export async function setUserActive(userId: number, isActive: boolean, actor: Ac
             isNull(passwordResetTokens.invalidatedAt),
           ),
         );
+      await tx
+        .delete(productPhotographyLocks)
+        .where(eq(productPhotographyLocks.userId, userId));
       return { userId, isActive: false };
     }
     assertCanAdministerUser(actor, u);

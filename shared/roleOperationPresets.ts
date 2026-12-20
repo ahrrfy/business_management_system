@@ -176,6 +176,7 @@ export const ROLE_DAILY_OPERATION_PATHS: Readonly<Record<string, readonly string
     "productStudio.listTemporaryStudioPhotographers",
     "productStudio.createTemporaryStudioPhotographer",
     "productStudio.revokeTemporaryStudioPhotographer",
+    "productStudio.listPermanentPhotographers",
     "catalog.categories", "catalog.adminList", "catalog.getForVariantEdit", "catalog.updateProductVariants",
     "catalog.byBarcode", "catalog.byProductIds", "catalog.byUnitIds", "catalog.variantUnits",
     "catalog.checkBarcodes", "catalog.assignBarcode",
@@ -364,7 +365,8 @@ export function buildDefaultRoleOperationPolicy(
         operation.path === "catalog.restoreProductVersion" ||
         operation.path.startsWith("priceWaves.") ||
         operation.path.startsWith("bundles.set") ||
-        operation.path === "productStudio.purgeLegacyOriginals"
+        operation.path === "productStudio.purgeLegacyOriginals" ||
+        operation.path === "productStudio.autoPublishOwnCapture"
       ) {
         grants[operation.key] = false;
       }

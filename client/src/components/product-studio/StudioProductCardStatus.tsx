@@ -296,8 +296,8 @@ export function StudioProductCardStatus({
         </div>
       )}
 
-      {/* 1ب. راية ربط الباركود الممسوح غير المسجل بالمنتج المختار يدويا */}
-      {pendingBarcodeToLink && (!product.barcode || !barcodesEquivalent(pendingBarcodeToLink, product.barcode)) && (
+      {/* 1ب. راية ربط الباركود الممسوح غير المسجل بالمنتج المختار يدويا (تظهر فقط للمخولين بربط الباركود) */}
+      {canAttachBarcode && pendingBarcodeToLink && (!product.barcode || !barcodesEquivalent(pendingBarcodeToLink, product.barcode)) && (
         <div
           data-testid="studio-pending-barcode-link-banner"
           className="rounded-lg border border-primary/30 bg-primary/5 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"

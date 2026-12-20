@@ -122,7 +122,7 @@ export function StudioPreviewSubmitBar({
             }`}
           >
             <Scissors aria-hidden className="size-4 shrink-0 text-primary" />
-            <span>عزل الخلفية Pro</span>
+            <span>تفريغ الخلفية</span>
           </button>
         )}
 
@@ -150,7 +150,7 @@ export function StudioPreviewSubmitBar({
             disabled={isSaving || isAiEnhancing}
             onChange={(e) => onToggleRemovebgPreview(e.target.checked)}
           />
-          <span>معاينة مجانية منخفضة الدقة لتوفير رصيد remove.bg</span>
+          <span>معاينة سريعة منخفضة الدقة لتوفير رصيد التفريغ</span>
         </label>
       )}
 

@@ -1,7 +1,7 @@
 import { assertStudioOperationBinding, assertStudioOperationTx, canStudioPhotographTx, STUDIO_PHOTOGRAPHER_OPERATIONS } from "../authorization/studioOperationAuthority";
 import { TRPCError } from "@trpc/server";
 import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
-import { productImageJobs, productImages, productStudioCampaignAssignees, productStudioCampaigns, productUnitBarcodes, productUnits, productVariants, products, users } from "../../../drizzle/schema";
+import { categories, productImageJobs, productImages, productPhotographyLocks, productStudioCampaignAssignees, productStudioCampaigns, productUnitBarcodes, productUnits, productVariants, products, users } from "../../../drizzle/schema";
 import { appErrorMessage } from "@shared/errors";
 import type { OperationPolicy } from "@shared/operationPermissions";
 import { acquireCatalogBarcodeWriteLock, addUnitBarcodeAliasTx } from "../catalog/barcodeAliases";
@@ -961,4 +961,251 @@ export async function getStudioProductVariantMatrix(actor: ProductStudioActor, p
       : null,
     items: matrixItems,
   };
+}
+
+export interface MissingStudioImagesQueueInput {
+  categoryId?: number | null;
+  search?: string | null;
+  limit?: number;
+}
+
+export interface MissingStudioImagesVariantChip {
+  variantId: number;
+  label: string;
+  colorHex: string | null;
+  barcode: string | null;
+}
+
+export interface MissingStudioImagesQueueItem {
+  productId: number;
+  productName: string;
+  categoryId: number | null;
+  categoryName: string | null;
+  isBundle: boolean;
+  primaryBarcode: string | null;
+  totalActiveVariants: number;
+  coveredVariants: number;
+  missingVariants: MissingStudioImagesVariantChip[];
+}
+
+/**
+ * طابور «منتجات بلا صور» الموجّه للمصوّر الدائم والمؤقت:
+ * يعرض المنتجات النشطة غير الخدمية وغير البطاقات الرقمية التي تفتقر لصورة معتمدة (أو تنقصها صورة لأحد ألوانها النشطة)،
+ * مع استبعاد ما ينتظر المراجعة حالياً (`PENDING_REVIEW`) أو ما يحجزه مصوّر نشط آخر الآن.
+ */
+export async function listMissingStudioImagesQueue(
+  actor: ProductStudioActor,
+  input: MissingStudioImagesQueueInput = {},
+): Promise<{ totalMissingProducts: number; items: MissingStudioImagesQueueItem[] }> {
+  assertStudioOperationBinding(actor, "productStudio.missingImagesQueue");
+  const db = requireDb();
+  const now = new Date();
+  const limit = Math.max(1, Math.min(120, Math.trunc(input.limit ?? 60)));
+  const search = (input.search ?? "").trim();
+
+  const conds = [
+    eq(products.isActive, true),
+    eq(products.isService, false),
+    sql`(${products.productType} IS NULL OR ${products.productType} <> 'DIGITAL_CARD')`,
+  ];
+  if (input.categoryId != null && input.categoryId > 0) {
+    conds.push(eq(products.categoryId, input.categoryId));
+  }
+  if (search.length > 0) {
+    const pattern = `%${search.replace(/[%_]/g, "\\$&")}%`;
+    conds.push(
+      sql`(${products.name} LIKE ${pattern} OR COALESCE(${products.searchNorm}, '') LIKE ${pattern} OR EXISTS (
+        SELECT 1 FROM ${productVariants} pv_s
+        LEFT JOIN ${productUnits} pu_s ON pu_s.variantId = pv_s.id
+        WHERE pv_s.productId = ${products.id}
+          AND (pv_s.sku LIKE ${pattern} OR pu_s.barcode LIKE ${pattern})
+      ))`,
+    );
+  }
+
+  // استبعاد المنتجات المحجوزة حالياً لمصوّر نشط آخر
+  conds.push(
+    sql`NOT EXISTS (
+      SELECT 1 FROM ${productPhotographyLocks} ppl
+      INNER JOIN ${users} u_l ON u_l.id = ppl.userId
+      WHERE ppl.productId = ${products.id}
+        AND ppl.expiresAt > ${now}
+        AND ppl.userId <> ${actor.userId}
+        AND u_l.isActive = TRUE
+        AND (u_l.accessExpiresAt IS NULL OR u_l.accessExpiresAt > ${now})
+    )`,
+  );
+
+  // مرشّح سريع في SQL: المنتج يملك على الأقل متغيّراً نشطاً بلا صورة معتمدة وبلا مهمة مراجعة معلّقة
+  // (مع اشتراط صورة خاصة بالمتغيّر نفسه للمتغيّرات المسمّاة أو الملوّنة حتى تتطابق تغطية الأب مع منطق البدائل).
+  conds.push(
+    sql`EXISTS (
+      SELECT 1 FROM ${productVariants} pv_m
+      WHERE pv_m.productId = ${products.id}
+        AND pv_m.isActive = TRUE
+        AND NOT EXISTS (
+          SELECT 1 FROM ${productImages} pi_m
+          WHERE pi_m.productId = ${products.id}
+            AND pi_m.reviewStatus = 'APPROVED'
+            AND (
+              pi_m.variantId = pv_m.id
+              OR (
+                pi_m.variantId IS NULL
+                AND COALESCE(TRIM(pv_m.color), '') = ''
+                AND COALESCE(TRIM(pv_m.variantName), '') = ''
+              )
+            )
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM ${productImageJobs} pj_m
+          WHERE pj_m.productId = ${products.id}
+            AND pj_m.status = 'PENDING_REVIEW'
+            AND (
+              pj_m.variantId = pv_m.id
+              OR (
+                pj_m.variantId IS NULL
+                AND COALESCE(TRIM(pv_m.color), '') = ''
+                AND COALESCE(TRIM(pv_m.variantName), '') = ''
+              )
+            )
+        )
+    )`,
+  );
+
+  const [countRow] = await db
+    .select({ n: sql<number>`COUNT(*)` })
+    .from(products)
+    .where(and(...conds));
+  const totalMissingProducts = Number(countRow?.n ?? 0);
+  if (totalMissingProducts === 0) {
+    return { totalMissingProducts: 0, items: [] };
+  }
+
+  const candidateProducts = await db
+    .select({
+      id: products.id,
+      name: products.name,
+      categoryId: products.categoryId,
+      categoryName: categories.name,
+      isBundle: products.isBundle,
+    })
+    .from(products)
+    .leftJoin(categories, eq(categories.id, products.categoryId))
+    .where(and(...conds))
+    .orderBy(desc(products.id))
+    .limit(limit);
+
+  const productIds = candidateProducts.map((p) => Number(p.id));
+  if (productIds.length === 0) {
+    return { totalMissingProducts: 0, items: [] };
+  }
+
+  const [variantRows, unitRows, approvedImgRows, pendingJobRows] = await Promise.all([
+    db
+      .select({
+        id: productVariants.id,
+        productId: productVariants.productId,
+        color: productVariants.color,
+        colorHex: productVariants.colorHex,
+        size: productVariants.size,
+        variantName: productVariants.variantName,
+      })
+      .from(productVariants)
+      .where(and(inArray(productVariants.productId, productIds), eq(productVariants.isActive, true)))
+      .orderBy(asc(productVariants.id)),
+    db
+      .select({
+        variantId: productUnits.variantId,
+        barcode: productUnits.barcode,
+        isBaseUnit: productUnits.isBaseUnit,
+      })
+      .from(productUnits)
+      .innerJoin(productVariants, eq(productVariants.id, productUnits.variantId))
+      .where(and(inArray(productVariants.productId, productIds), eq(productUnits.isActive, true))),
+    db
+      .select({
+        productId: productImages.productId,
+        variantId: productImages.variantId,
+      })
+      .from(productImages)
+      .where(and(inArray(productImages.productId, productIds), eq(productImages.reviewStatus, "APPROVED"))),
+    db
+      .select({
+        productId: productImageJobs.productId,
+        variantId: productImageJobs.variantId,
+      })
+      .from(productImageJobs)
+      .where(and(inArray(productImageJobs.productId, productIds), eq(productImageJobs.status, "PENDING_REVIEW"))),
+  ]);
+
+  const barcodeByVariant = new Map<number, string>();
+  for (const u of unitRows) {
+    const vid = Number(u.variantId);
+    const bc = (u.barcode ?? "").trim();
+    if (!bc) continue;
+    if (u.isBaseUnit || !barcodeByVariant.has(vid)) {
+      barcodeByVariant.set(vid, bc);
+    }
+  }
+
+  const parentCoveredProducts = new Set<number>();
+  const variantCoveredIds = new Set<number>();
+  for (const row of [...approvedImgRows, ...pendingJobRows]) {
+    const pid = Number(row.productId);
+    if (row.variantId == null) parentCoveredProducts.add(pid);
+    else variantCoveredIds.add(Number(row.variantId));
+  }
+
+  const variantsByProduct = new Map<number, typeof variantRows>();
+  for (const v of variantRows) {
+    const pid = Number(v.productId);
+    const list = variantsByProduct.get(pid) ?? [];
+    list.push(v);
+    variantsByProduct.set(pid, list);
+  }
+
+  const items: MissingStudioImagesQueueItem[] = [];
+  for (const p of candidateProducts) {
+    const pid = Number(p.id);
+    const activeVariants = variantsByProduct.get(pid) ?? [];
+    if (activeVariants.length === 0) continue;
+    const missingVariants: MissingStudioImagesVariantChip[] = [];
+    let coveredVariants = 0;
+    for (const v of activeVariants) {
+      const vid = Number(v.id);
+      const isNamedOrColored = Boolean((v.color ?? "").trim() || (v.variantName ?? "").trim());
+      const covered = isNamedOrColored
+        ? variantCoveredIds.has(vid)
+        : variantCoveredIds.has(vid) || parentCoveredProducts.has(pid);
+      if (covered) {
+        coveredVariants += 1;
+      } else {
+        const label = [v.color, v.size, v.variantName].map((s) => (s ?? "").trim()).filter(Boolean).join(" / ") || "النسخة الأساسية";
+        missingVariants.push({
+          variantId: vid,
+          label,
+          colorHex: v.colorHex ?? null,
+          barcode: barcodeByVariant.get(vid) ?? null,
+        });
+      }
+    }
+    if (missingVariants.length === 0) continue;
+    const firstBarcode =
+      missingVariants.find((mv) => mv.barcode)?.barcode ??
+      barcodeByVariant.get(Number(activeVariants[0]?.id)) ??
+      null;
+    items.push({
+      productId: pid,
+      productName: p.name,
+      categoryId: p.categoryId == null ? null : Number(p.categoryId),
+      categoryName: p.categoryName ?? null,
+      isBundle: Boolean(p.isBundle),
+      primaryBarcode: firstBarcode,
+      totalActiveVariants: activeVariants.length,
+      coveredVariants,
+      missingVariants,
+    });
+  }
+
+  return { totalMissingProducts, items };
 }

@@ -41,6 +41,19 @@ import {
   type CapturedImageData,
 } from "./StudioCameraCapture";
 import { StudioPreviewSubmitBar } from "./StudioPreviewSubmitBar";
+import {
+  StudioVariantColorStrip,
+  findNextUnphotographedVariantId,
+  formatStudioVariantDisplayLabel,
+  type StudioVariantChipItem,
+} from "./StudioVariantColorStrip";
+import {
+  clearCaptureDraftQueue,
+  loadCaptureDraftQueue,
+  saveCaptureDraftQueue,
+  useStudioScreenWakeLock,
+  type PersistedStudioCaptureDraft,
+} from "@/lib/productStudio/studioCaptureDraftStore";
 
 export type WorkflowStep = "SCAN" | "CAPTURE" | "PREVIEW";
 
@@ -72,6 +85,12 @@ export interface StudioContinuousWorkflowProps {
   mockOnSave?: (data: any) => Promise<any>;
   /** تجاوز عملية معالجة الذكاء الاصطناعي للاختبارات الآلية */
   mockOnAiTransform?: (data: any) => Promise<any>;
+  /** وضع تشغيل الذكاء الاصطناعي: عند الطلب افتراضياً في الإنتاج لحماية الرصيد وسرعة الالتقاط */
+  aiTriggerMode?: "ON_DEMAND" | "AUTO";
+  /** معرف المستخدم الحالي لعزل مسودة اللقطات غير المرسلة محلياً */
+  currentUserId?: number | null;
+  /** بدائل المنتج المحاكاة للاختبارات المعزولة */
+  mockVariants?: StudioVariantChipItem[];
   className?: string;
 }
 
@@ -84,6 +103,9 @@ export function StudioContinuousWorkflow({
   mockOnSave,
   mockOnAiTransform,
   mockOnAttachBarcode,
+  aiTriggerMode = "AUTO",
+  currentUserId = null,
+  mockVariants,
   className = "",
 }: StudioContinuousWorkflowProps) {
   const utils = trpc.useUtils?.();
@@ -111,6 +133,8 @@ export function StudioContinuousWorkflow({
   type QueuedCaptureItem = {
     id: string;
     captured: CapturedImageData;
+    capturedVariantId: number | null;
+    capturedBarcode: string | null;
     aiEnhancedDataUrl: string | null;
     aiEnhancedSizeKB: number | null;
     removebgDataUrl: string | null;
@@ -125,6 +149,9 @@ export function StudioContinuousWorkflow({
   const [isSaving, setIsSaving] = useState(false);
   const [isRemovebgPreview, setIsRemovebgPreview] = useState(false);
   const [successBanner, setSuccessBanner] = useState<string | null>(null);
+  const [restorableDraft, setRestorableDraft] = useState<PersistedStudioCaptureDraft | null>(null);
+
+  useStudioScreenWakeLock(step === "CAPTURE" || step === "PREVIEW");
 
   const activeItem = capturedQueue[activeQueueIndex] ?? null;
   const capturedImage = activeItem?.captured ?? null;
@@ -148,11 +175,20 @@ export function StudioContinuousWorkflow({
   const savingRef = useRef(false);
   const captureGenRef = useRef(0);
   const lockedTargetRef = useRef<{ productId: number; variantId?: number | null } | null>(null);
+  const hadPersistedDraftRef = useRef(false);
+  const skipHistoryPushRef = useRef(false);
 
   useEffect(() => {
     setTargetProductId(initialProductId);
     setTargetVariantId(initialVariantId);
-  }, [initialProductId, initialVariantId]);
+    if (initialBarcode != null) {
+      setBarcodeInput(initialBarcode);
+      setSubmittedBarcode(initialBarcode || null);
+    } else if (initialProductId != null && initialProductId > 0) {
+      setSubmittedBarcode(null);
+      setBarcodeInput("");
+    }
+  }, [initialBarcode, initialProductId, initialVariantId]);
 
   // استعلام المنتج بالباركود أو المعرف
   const hasLookupInput = Boolean(
@@ -218,6 +254,106 @@ export function StudioContinuousWorkflow({
     enabled: mockLookupData === null,
   });
   const currentUser = meQuery?.data as OperationUser | undefined;
+  const effectiveUserId =
+    currentUserId ?? ((currentUser as { id?: number } | undefined)?.id ?? null);
+
+  const variantMatrixQuery = trpc.productStudio?.variantMatrix?.useQuery?.(
+    { productId: Number(productData?.id ?? 0) },
+    {
+      enabled: mockLookupData === null && mockVariants === undefined && Boolean(productData?.id),
+      staleTime: 15_000,
+    },
+  );
+  const variantMatrixItems: StudioVariantChipItem[] =
+    mockVariants ??
+    ((variantMatrixQuery?.data as { items?: StudioVariantChipItem[] } | undefined)?.items ?? []);
+
+  useEffect(() => {
+    if (!effectiveUserId || capturedQueue.length > 0) return;
+    let active = true;
+    void loadCaptureDraftQueue(effectiveUserId).then((draft) => {
+      if (active && draft && draft.items.length > 0) {
+        setRestorableDraft(draft);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [effectiveUserId]);
+
+  useEffect(() => {
+    if (!effectiveUserId) return;
+    if (capturedQueue.length === 0) {
+      if (hadPersistedDraftRef.current) {
+        hadPersistedDraftRef.current = false;
+        void clearCaptureDraftQueue(effectiveUserId);
+      }
+      return;
+    }
+    if (!productData?.id) return;
+    hadPersistedDraftRef.current = true;
+    void saveCaptureDraftQueue(effectiveUserId, {
+      productId: productData.id,
+      productName: productData.name,
+      variantId: targetVariantId ?? productData.variantId ?? null,
+      barcode: submittedBarcode || productData.barcode || null,
+      selectedAction,
+      replaceTargetImageId,
+      activeQueueIndex,
+      items: capturedQueue.map((it) => ({
+        id: it.id,
+        processedDataUrl: it.captured.processedDataUrl,
+        ...(it.captured.originalDataUrl ? { originalDataUrl: it.captured.originalDataUrl } : {}),
+        sizeKB: it.captured.sizeKB,
+        capturedVariantId: it.capturedVariantId,
+        capturedBarcode: it.capturedBarcode,
+        aiEnhancedDataUrl: it.aiEnhancedDataUrl,
+        aiEnhancedSizeKB: it.aiEnhancedSizeKB,
+        removebgDataUrl: it.removebgDataUrl,
+        removebgSizeKB: it.removebgSizeKB,
+        fallbackApplied: it.fallbackApplied,
+        previewMode: it.previewMode,
+      })),
+    });
+  }, [
+    effectiveUserId,
+    productData?.id,
+    productData?.name,
+    productData?.variantId,
+    productData?.barcode,
+    targetVariantId,
+    submittedBarcode,
+    selectedAction,
+    replaceTargetImageId,
+    activeQueueIndex,
+    capturedQueue,
+  ]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (step !== "CAPTURE" && step !== "PREVIEW") return;
+    const handlePopState = () => {
+      skipHistoryPushRef.current = true;
+      if (step === "PREVIEW") {
+        setStep("CAPTURE");
+      } else if (step === "CAPTURE") {
+        setStep("SCAN");
+      }
+    };
+    if (skipHistoryPushRef.current) {
+      skipHistoryPushRef.current = false;
+    } else {
+      try {
+        window.history.pushState({ studioStepGuard: step }, "");
+      } catch {
+        // ignore history errors in sandboxed frames
+      }
+    }
+    window.addEventListener("popstate", handlePopState);
+    return () => {
+      window.removeEventListener("popstate", handlePopState);
+    };
+  }, [step]);
   const proAvailable = mockLookupData?.proAvailable != null
     ? Boolean(mockLookupData.proAvailable)
     : Boolean(aiConfigQuery?.data?.proAvailable);
@@ -568,18 +704,24 @@ export function StudioContinuousWorkflow({
 
   const enqueueCapturedImages = (items: CapturedImageData[]) => {
     if (items.length === 0) return;
+    const autoEnhance = aiTriggerMode === "AUTO";
+    const boundVariantId = targetVariantId ?? productData?.variantId ?? null;
+    const boundBarcode = submittedBarcode || productData?.barcode || null;
     const created: QueuedCaptureItem[] = items.map((data, idx) => ({
       id: `cap-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
       captured: data,
+      capturedVariantId: boundVariantId,
+      capturedBarcode: boundBarcode,
       aiEnhancedDataUrl: null,
       aiEnhancedSizeKB: null,
       removebgDataUrl: null,
       removebgSizeKB: null,
-      isAiEnhancing: true,
+      isAiEnhancing: autoEnhance,
       fallbackApplied: false,
-      previewMode: "AI",
+      previewMode: autoEnhance ? "AI" : "ORIGINAL",
     }));
 
+    setRestorableDraft(null);
     setCapturedQueue((prev) => {
       const next = [...prev, ...created];
       setActiveQueueIndex(prev.length);
@@ -587,17 +729,19 @@ export function StudioContinuousWorkflow({
     });
     setStep("PREVIEW");
 
-    const barcode = submittedBarcode || productData?.barcode;
-    void (async () => {
-      for (const item of created) {
-        await triggerAiEnhancement(
-          item.id,
-          item.captured.processedDataUrl,
-          productData?.id,
-          barcode,
-        );
-      }
-    })();
+    if (autoEnhance) {
+      const barcode = submittedBarcode || productData?.barcode;
+      void (async () => {
+        for (const item of created) {
+          await triggerAiEnhancement(
+            item.id,
+            item.captured.processedDataUrl,
+            productData?.id,
+            barcode,
+          );
+        }
+      })();
+    }
   };
 
   // اكتمال تجهيز الصورة من الكاميرا
@@ -727,10 +871,18 @@ export function StudioContinuousWorkflow({
                undefined)
             : undefined;
 
+        const itemVariantId =
+          item.capturedVariantId !== undefined
+            ? (item.capturedVariantId ?? undefined)
+            : (targetVariantId ?? productData.variantId ?? undefined);
+        const itemBarcode =
+          item.capturedBarcode !== undefined
+            ? (item.capturedBarcode || undefined)
+            : (submittedBarcode || productData.barcode || undefined);
         const payload = {
           productId: productData.id,
-          variantId: productData.variantId ?? undefined,
-          barcode: submittedBarcode || productData.barcode || undefined,
+          variantId: itemVariantId,
+          barcode: itemBarcode,
           processedDataUrl: finalProcessedUrl,
           thumbnailDataUrl,
           mode: effectiveMode,
@@ -757,23 +909,57 @@ export function StudioContinuousWorkflow({
         void utils.catalog?.getForVariantEdit?.invalidate?.();
       }
 
+      if (effectiveUserId) {
+        hadPersistedDraftRef.current = false;
+        void clearCaptureDraftQueue(effectiveUserId);
+      }
+      setRestorableDraft(null);
+
+      const handledVariantId =
+        capturedQueue[capturedQueue.length - 1]?.capturedVariantId ??
+        targetVariantId ??
+        productData.variantId ??
+        null;
+      const nextMissingVariantId = findNextUnphotographedVariantId(
+        variantMatrixItems,
+        handledVariantId,
+      );
+      const nextVariantObj =
+        nextMissingVariantId != null
+          ? variantMatrixItems.find((v) => v.variantId === nextMissingVariantId) ?? null
+          : null;
+
       onProductHandled?.(productData.id);
 
       const totalCount = capturedQueue.length;
+      const nextColorHint = nextVariantObj
+        ? ` تم الانتقال تلقائياً إلى اللون التالي (${formatStudioVariantDisplayLabel(nextVariantObj)}).`
+        : "";
       setSuccessBanner(
-        canAutoApprove
+        (canAutoApprove
           ? totalCount > 1
             ? `تم اعتماد ونشر ${totalCount} صور لـ «${productData.name}» بنجاح في الكتالوج ونقاط البيع.`
             : `تم اعتماد ونشر صورة «${productData.name}» بنجاح في الكتالوج ونقاط البيع.`
           : totalCount > 1
             ? `تم إرسال ${totalCount} صور لـ «${productData.name}» بنجاح إلى طابور الاعتماد الإداري.`
-            : `تم إرسال صورة «${productData.name}» بنجاح إلى طابور الاعتماد الإداري.`,
+            : `تم إرسال صورة «${productData.name}» بنجاح إلى طابور الاعتماد الإداري.`) +
+          nextColorHint,
       );
       lockedTargetRef.current = null;
       setCapturedQueue([]);
       setActiveQueueIndex(0);
       setSelectedAction(null);
       setReplaceTargetImageId(null);
+      if (nextVariantObj) {
+        setTargetProductId(productData.id);
+        setTargetVariantId(nextVariantObj.variantId);
+        if (nextVariantObj.primaryBarcode) {
+          setBarcodeInput(nextVariantObj.primaryBarcode);
+          setSubmittedBarcode(nextVariantObj.primaryBarcode);
+        } else {
+          setSubmittedBarcode(null);
+        }
+      }
       setStep("SCAN");
 
       // إعادة الاستعلام لتحديث معرض الصور المعتمدة
@@ -800,6 +986,82 @@ export function StudioContinuousWorkflow({
       data-testid="studio-continuous-workflow"
       className={`w-full max-w-xl mx-auto space-y-4 px-2 sm:px-4 py-3 sm:py-5 transition-all ${className}`}
     >
+      {restorableDraft && capturedQueue.length === 0 && (
+        <div
+          data-testid="studio-restorable-draft-banner"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/35 bg-primary/5 p-3 text-xs sm:text-sm"
+        >
+          <span className="font-semibold text-foreground">
+            لديك مسودة لقطة غير مرسلة لمنتج «{restorableDraft.productName}» ({restorableDraft.items.length})
+          </span>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                if (effectiveUserId) void clearCaptureDraftQueue(effectiveUserId);
+                setRestorableDraft(null);
+              }}
+              className="h-8 text-xs"
+            >
+              تجاهل
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => {
+                setTargetProductId(restorableDraft.productId);
+                setTargetVariantId(restorableDraft.variantId);
+                if (restorableDraft.barcode) {
+                  setBarcodeInput(restorableDraft.barcode);
+                  setSubmittedBarcode(restorableDraft.barcode);
+                } else {
+                  setSubmittedBarcode(null);
+                }
+                setSelectedAction(restorableDraft.selectedAction);
+                setReplaceTargetImageId(restorableDraft.replaceTargetImageId);
+                hadPersistedDraftRef.current = true;
+                setCapturedQueue(
+                  restorableDraft.items.map((it) => ({
+                    id: it.id,
+                    captured: {
+                      processedDataUrl: it.processedDataUrl,
+                      ...(it.originalDataUrl ? { originalDataUrl: it.originalDataUrl } : {}),
+                      sizeKB: it.sizeKB,
+                    },
+                    capturedVariantId:
+                      it.capturedVariantId !== undefined
+                        ? it.capturedVariantId
+                        : restorableDraft.variantId,
+                    capturedBarcode:
+                      it.capturedBarcode !== undefined
+                        ? it.capturedBarcode
+                        : restorableDraft.barcode,
+                    aiEnhancedDataUrl: it.aiEnhancedDataUrl,
+                    aiEnhancedSizeKB: it.aiEnhancedSizeKB,
+                    removebgDataUrl: it.removebgDataUrl,
+                    removebgSizeKB: it.removebgSizeKB,
+                    isAiEnhancing: false,
+                    fallbackApplied: it.fallbackApplied,
+                    previewMode: it.previewMode,
+                  })),
+                );
+                setActiveQueueIndex(
+                  Math.min(restorableDraft.activeQueueIndex, restorableDraft.items.length - 1),
+                );
+                setRestorableDraft(null);
+                setStep("PREVIEW");
+              }}
+              data-testid="btn-restore-studio-draft"
+              className="h-8 text-xs font-semibold"
+            >
+              استئناف اللقطة
+            </Button>
+          </div>
+        </div>
+      )}
+
       {/* 1. مؤشر خطوات التدفق المتصل الثلاث (Single-screen 3-step breadcrumb) */}
       <div
         data-testid="workflow-step-indicator"
@@ -935,7 +1197,7 @@ export function StudioContinuousWorkflow({
                   className="h-7 px-2 text-xs gap-1"
                 >
                   <Search aria-hidden className="size-3.5" />
-                  <span>بحث بالاسم / SKU</span>
+                  <span>بحث بالاسم / الباركود</span>
                 </Button>
               </div>
 
@@ -1002,7 +1264,9 @@ export function StudioContinuousWorkflow({
                         <span className="font-mono font-bold dir-ltr inline-block px-1.5 py-0.5 bg-muted rounded">
                           {pendingBarcodeToLink}
                         </span>{" "}
-                        — اختر المنتج المطابق لتصويره وربط الباركود به
+                        {canAttachBarcode
+                          ? "اختر المنتج المطابق لتصويره وربط الباركود به"
+                          : "اختر المنتج المطابق بالاسم لمتابعة التصوير فقط"}
                       </span>
                       <button
                         type="button"
@@ -1020,7 +1284,7 @@ export function StudioContinuousWorkflow({
                     onChange={setManualQuery}
                     barcode={false}
                     debounceMs={0}
-                    placeholder="ابحث باسم المنتج او الموديل او رمز SKU..."
+                    placeholder="ابحث باسم المنتج أو الموديل أو الباركود..."
                     className="w-full min-h-10"
                   />
                   {debouncedManualQuery.trim().length >= 2 && (
@@ -1068,6 +1332,25 @@ export function StudioContinuousWorkflow({
               open={scannerOpen}
               onClose={() => setScannerOpen(false)}
               onDetect={handleBarcodeDetected}
+            />
+          )}
+
+          {/* شريط اختيار اللون أو البديل النشط للمنتجات متعددة الألوان */}
+          {productData?.id && (
+            <StudioVariantColorStrip
+              productId={productData.id}
+              activeVariantId={targetVariantId ?? productData.variantId ?? null}
+              mockVariants={mockVariants}
+              onSelectVariant={(variant) => {
+                setTargetProductId(productData.id);
+                setTargetVariantId(variant.variantId);
+                if (variant.primaryBarcode) {
+                  setBarcodeInput(variant.primaryBarcode);
+                  setSubmittedBarcode(variant.primaryBarcode);
+                } else {
+                  setSubmittedBarcode(null);
+                }
+              }}
             />
           )}
 
@@ -1136,6 +1419,24 @@ export function StudioContinuousWorkflow({
               <ArrowRight aria-hidden className="size-3.5" />
             </Button>
           </div>
+
+          {productData.id && (
+            <StudioVariantColorStrip
+              productId={productData.id}
+              activeVariantId={targetVariantId ?? productData.variantId ?? null}
+              mockVariants={mockVariants}
+              onSelectVariant={(variant) => {
+                setTargetProductId(productData.id);
+                setTargetVariantId(variant.variantId);
+                if (variant.primaryBarcode) {
+                  setBarcodeInput(variant.primaryBarcode);
+                  setSubmittedBarcode(variant.primaryBarcode);
+                } else {
+                  setSubmittedBarcode(null);
+                }
+              }}
+            />
+          )}
 
           {/* مكون التقاط الكاميرا المباشر وتصحيح EXIF والضغط المحلي */}
           <StudioCameraCapture
@@ -1249,6 +1550,40 @@ export function StudioContinuousWorkflow({
               <span>إضافة صورة أخرى</span>
             </Button>
           </div>
+
+          {productData.id && (
+            <StudioVariantColorStrip
+              productId={productData.id}
+              activeVariantId={
+                activeItem
+                  ? activeItem.capturedVariantId
+                  : (targetVariantId ?? productData.variantId ?? null)
+              }
+              mockVariants={mockVariants}
+              disabled={isSaving}
+              onSelectVariant={(variant) => {
+                setTargetProductId(productData.id);
+                setTargetVariantId(variant.variantId);
+                if (variant.primaryBarcode) {
+                  setBarcodeInput(variant.primaryBarcode);
+                  setSubmittedBarcode(variant.primaryBarcode);
+                } else {
+                  setSubmittedBarcode(null);
+                }
+                setCapturedQueue((prev) =>
+                  prev.map((it, idx) =>
+                    idx === activeQueueIndex
+                      ? {
+                          ...it,
+                          capturedVariantId: variant.variantId,
+                          capturedBarcode: variant.primaryBarcode || null,
+                        }
+                      : it,
+                  ),
+                );
+              }}
+            />
+          )}
 
           {/* شريط المعاينة والتبديل وزر الإرسال بنقرة واحدة */}
           <StudioPreviewSubmitBar

@@ -695,10 +695,10 @@ export async function listStudioTasks(
       hasOriginal: sql<boolean>`${productImageJobs.originalObjectKey} is not null`,
       hasCandidate: sql<boolean>`${productImageJobs.processedObjectKey} is not null`,
       previewThumbUrl:
-        input.scope === "REVIEW"
+        input.scope === "REVIEW" || input.scope === "MINE"
           ? isManager(actor)
             ? productImageJobs.processedUrl
-            : sql<string | null>`CASE WHEN ${productImageJobs.assignedTo} = ${actor.userId} THEN ${productImageJobs.processedUrl} ELSE NULL END`
+            : sql<string | null>`CASE WHEN ${productImageJobs.assignedTo} = ${actor.userId} OR ${productImageJobs.submittedBy} = ${actor.userId} THEN ${productImageJobs.processedUrl} ELSE NULL END`
           : sql<string | null>`null`,
       createdAt: productImageJobs.createdAt,
       updatedAt: productImageJobs.updatedAt,
@@ -836,7 +836,10 @@ export async function listStudioTasks(
       existingImageCount: imgMeta?.count ?? 0,
       existingImageThumbs: imgMeta?.thumbs ?? [],
       previewThumbUrl:
-        input.scope === "REVIEW" && (isManager(actor) || Number(row.assignedTo) === actor.userId)
+        (input.scope === "REVIEW" || input.scope === "MINE") &&
+        (isManager(actor) ||
+          Number(row.assignedTo) === actor.userId ||
+          Number(row.submittedBy) === actor.userId)
           ? row.previewThumbUrl
           : null,
       hasOriginal: Boolean(row.hasOriginal),

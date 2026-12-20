@@ -2,13 +2,17 @@ import { z } from "zod";
 import { operationDecision, type OperationUser } from "@shared/operationPermissions";
 import { STUDIO_REVIEW_READ_OPERATIONS, STUDIO_TASK_MANAGEMENT_OPERATIONS } from "../services/authorization/studioOperationAuthority";
 import { routeOperationAuthority } from "../services/authorization/operationAuthority";
-import { productStudioManagerProcedure, productStudioReadProcedure, productStudioWriteProcedure, requireRole, router } from "../trpc";
+import { productStudioManagerProcedure, productStudioReadProcedure, productStudioWriteProcedure, requireRole, router, usersAdminProcedure } from "../trpc";
 import { barcodeString, optionalBarcodeString } from "../lib/schemas";
 import {
   approveStudioTask,
+  createPermanentStudioPhotographer,
   createTemporaryStudioPhotographer,
+  listMissingStudioImagesQueue,
+  listPermanentStudioPhotographers,
   listTemporaryStudioPhotographers,
   revokeTemporaryStudioPhotographer,
+  setStudioPhotographerAutoPublish,
   getStudioCandidatePreview,
   listStudioProductImages,
   listStudioTasks,
@@ -64,6 +68,22 @@ export const productStudioRouter = router({
   authorizeExport: productStudioReadProcedure.use(requireRole("manager")).query(({ ctx }) => {
     return { authorized: true, scope: ctx.scopedOwnerId == null ? "BRANCH" as const : "OWN" as const };
   }),
+  autoPublishOwnCapture: productStudioWriteProcedure.use(requireRole("manager")).query(() => {
+    return { enabled: true as const };
+  }),
+  missingImagesQueue: productStudioReadProcedure
+    .input(
+      z
+        .object({
+          categoryId: z.number().int().positive().nullish(),
+          search: z.string().trim().max(80).nullish(),
+          limit: z.number().int().min(1).max(120).optional(),
+        })
+        .optional(),
+    )
+    .query(({ ctx, input }) =>
+      listMissingStudioImagesQueue(actor(ctx, "productStudio.missingImagesQueue"), input ?? {}),
+    ),
   resolveBarcode: productStudioReadProcedure
     .input(z.object({ barcode: barcodeString }))
     .query(({ ctx, input }) => resolveStudioBarcode(actor(ctx, "productStudio.resolveBarcode"), input.barcode)),
@@ -110,11 +130,32 @@ export const productStudioRouter = router({
   listTemporaryStudioPhotographers: productStudioManagerProcedure
     .query(({ ctx }) => listTemporaryStudioPhotographers(actor(ctx, "productStudio.listTemporaryStudioPhotographers"))),
   createTemporaryStudioPhotographer: productStudioManagerProcedure
-    .input(z.object({ name: z.string().trim().min(3).max(80), hoursValid: z.number().int().min(1).max(24).optional() }))
+    .input(z.object({ name: z.string().trim().min(3).max(80), hoursValid: z.number().int().min(1).max(720).optional() }))
     .mutation(({ ctx, input }) => createTemporaryStudioPhotographer(actor(ctx, "productStudio.createTemporaryStudioPhotographer"), input)),
   revokeTemporaryStudioPhotographer: productStudioManagerProcedure
     .input(z.object({ userId: z.number().int().positive() }))
     .mutation(({ ctx, input }) => revokeTemporaryStudioPhotographer(actor(ctx, "productStudio.revokeTemporaryStudioPhotographer"), input.userId)),
+  listPermanentPhotographers: productStudioManagerProcedure
+    .query(({ ctx }) => listPermanentStudioPhotographers(actor(ctx, "productStudio.listPermanentPhotographers"))),
+  createPermanentPhotographer: usersAdminProcedure
+    .input(
+      z.object({
+        name: z.string().trim().min(3).max(80),
+        username: z.string().trim().min(3).max(40),
+        password: z.string().min(8).max(128),
+        branchId: z.number().int().positive(),
+        mustChangePassword: z.boolean().optional(),
+        trustedAutoPublish: z.boolean().optional(),
+      }),
+    )
+    .mutation(({ ctx, input }) =>
+      createPermanentStudioPhotographer(actor(ctx, "productStudio.createPermanentPhotographer"), input),
+    ),
+  setPhotographerAutoPublish: usersAdminProcedure
+    .input(z.object({ userId: z.number().int().positive(), trustedAutoPublish: z.boolean() }))
+    .mutation(({ ctx, input }) =>
+      setStudioPhotographerAutoPublish(actor(ctx, "productStudio.setPhotographerAutoPublish"), input),
+    ),
   candidatePreview: productStudioReadProcedure.input(z.object({ taskId })).query(({ ctx, input }) => {
     ctx.res.setHeader("Cache-Control", "private, no-store, max-age=0");
     ctx.res.setHeader("Pragma", "no-cache");

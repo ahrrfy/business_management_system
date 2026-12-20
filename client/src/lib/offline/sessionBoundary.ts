@@ -16,6 +16,7 @@ import {
 } from "./outbox";
 import { setCountQueueActorScope } from "@/lib/countQueue";
 import { lockOfflineSession } from "./pinLock";
+import { clearAllCaptureDraftQueues } from "@/lib/productStudio/studioCaptureDraftStore";
 
 const FINANCIAL_INTENT_KEY_PREFIX = "financial-intent:v1:";
 
@@ -73,6 +74,7 @@ export async function resetSessionForLogin(
   const previousIdentity = await dependencies.loadStudioIdentity().catch(() => null);
   if (!sameStudioTenantScope(previousIdentity, nextScope)) {
     await dependencies.purgeStudioDrafts().catch(() => undefined);
+    await clearAllCaptureDraftQueues().catch(() => undefined);
     purgeRecipeClipboard();
   }
 }
@@ -132,6 +134,7 @@ export async function resetSessionForLogout(
   lockOfflineSession();
   purgeRecipeClipboard();
   purgeLogoutBrowserArtifacts();
+  await clearAllCaptureDraftQueues().catch(() => undefined);
   await resetSessionQueryCache(queryClient);
   await Promise.resolve().then(() => dependencies.purgeReceptionSnapshots()).catch(() => undefined);
   try {
