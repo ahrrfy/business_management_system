@@ -159,6 +159,14 @@ export default function Users() {
     onSuccess: () => utils.users.list.invalidate(),
     onError: (e) => setErr(e.message),
   });
+  const unlockLockout = trpc.users.unlockLockout.useMutation({
+    onSuccess: () => utils.users.list.invalidate(),
+    onError: (e) => setErr(e.message),
+  });
+  const extendTempPassword = trpc.users.extendTempPassword.useMutation({
+    onSuccess: () => utils.users.list.invalidate(),
+    onError: (e) => setErr(e.message),
+  });
   const [err, setErr] = useState("");
 
   const total = list.data?.total ?? 0;
@@ -308,11 +316,35 @@ export default function Users() {
         header: "الحالة",
         accessorFn: (u) => (u.isActive ? "مفعّل" : "معطّل"),
         meta: { kind: "status" },
-        cell: ({ row }) => (
-          <span className={`inline-block rounded-full px-2 py-0.5 text-xs ${row.original.isActive ? "badge-status-active" : "badge-stock-out"}`}>
-            {row.original.isActive ? "مفعّل" : "معطّل"}
-          </span>
-        ),
+        cell: ({ row }) => {
+          const r = row.original as Row & {
+            isTemporarilyLocked?: boolean;
+            isTempPasswordExpired?: boolean;
+            isAccessExpired?: boolean;
+          };
+          return (
+            <div className="flex flex-wrap items-center gap-1">
+              <span className={`inline-block rounded-full px-2 py-0.5 text-xs ${row.original.isActive ? "badge-status-active" : "badge-stock-out"}`}>
+                {row.original.isActive ? "مفعّل" : "معطّل"}
+              </span>
+              {r.isTemporarilyLocked && (
+                <span className="inline-block rounded-full px-2 py-0.5 text-[11px] bg-destructive/15 text-destructive font-semibold">
+                  مقفل مؤقتاً
+                </span>
+              )}
+              {r.isTempPasswordExpired && (
+                <span className="inline-block rounded-full px-2 py-0.5 text-[11px] bg-[var(--sem-warn-bg)] text-[var(--sem-warn)] font-medium">
+                  انتهت مهلة 72س
+                </span>
+              )}
+              {r.isAccessExpired && (
+                <span className="inline-block rounded-full px-2 py-0.5 text-[11px] bg-muted text-muted-foreground">
+                  منتهي الصلاحية
+                </span>
+              )}
+            </div>
+          );
+        },
       },
       {
         id: "actions",
@@ -321,6 +353,10 @@ export default function Users() {
         cell: ({ row }) => {
           const id = Number(row.original.id);
           const isActive = !!row.original.isActive;
+          const r = row.original as Row & {
+            isTemporarilyLocked?: boolean;
+            isTempPasswordExpired?: boolean;
+          };
           return (
             <RowActions
               actions={[
@@ -328,10 +364,34 @@ export default function Users() {
                 {
                   key: "reset",
                   kind: "edit",
-                  label: "إعادة تعيين كلمة المرور",
+                  label: "إدارة كلمة المرور",
                   href: `/users/${id}/edit?section=password-reset`,
                   gate: { adminOnly: true },
                 },
+                ...(r.isTemporarilyLocked
+                  ? [
+                      {
+                        key: "unlock",
+                        kind: "approve" as const,
+                        label: "فك القفل المؤقت الآن",
+                        disabled: unlockLockout.isPending,
+                        onSelect: () => unlockLockout.mutate({ userId: id }),
+                        gate: { adminOnly: true },
+                      },
+                    ]
+                  : []),
+                ...(r.isTempPasswordExpired
+                  ? [
+                      {
+                        key: "extendTemp",
+                        kind: "approve" as const,
+                        label: "تمديد الكلمة المؤقتة 72 ساعة",
+                        disabled: extendTempPassword.isPending,
+                        onSelect: () => extendTempPassword.mutate({ userId: id }),
+                        gate: { adminOnly: true },
+                      },
+                    ]
+                  : []),
                 {
                   key: "toggle",
                   kind: "approve",

@@ -1877,6 +1877,11 @@ function procedureUsesOwnerScope(name, info, visited = new Set()) {
 }
 
 Object.assign(WORDS, {
+  code: "رمز",
+  direct: "مباشر",
+  lockout: "القفل",
+  person: "حضوري",
+  temp: "المؤقتة",
   auth: "الدخول",
   workflow: "سير العمل",
   rights: "حقوق العميل",

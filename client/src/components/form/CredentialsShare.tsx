@@ -1,8 +1,9 @@
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { buildCredentialsMessage, whatsappLink } from "@/lib/credentialsMessage";
+import { printCredentialsSlip80mm } from "@/lib/printing/credentialsSlip80mm";
 import { INTERNAL_ORIGIN } from "@/lib/siteHosts";
-import { AlertTriangle, CheckCircle2, CheckIcon, CopyIcon, MessageCircleIcon, XIcon } from "lucide-react";
+import { AlertTriangle, CheckCircle2, CheckIcon, CopyIcon, MessageCircleIcon, Printer, XIcon } from "lucide-react";
 import { useState } from "react";
 
 export interface CredentialsShareProps {
@@ -131,6 +132,28 @@ export function CredentialsShare({
           <Button variant="outline" size="sm" onClick={copyAll} className="gap-1">
             {copied ? <CheckIcon className="h-4 w-4 text-[var(--sem-pos)]" /> : <CopyIcon className="h-4 w-4" />}
             {copied ? "تمّ النسخ!" : "نسخ الكل"}
+          </Button>
+
+          <Button
+            variant="outline"
+            size="sm"
+            data-testid="btn-print-80mm-credentials-slip"
+            onClick={() =>
+              printCredentialsSlip80mm({
+                employeeName: name,
+                roleLabel,
+                branchName,
+                loginUrl: resolvedUrl,
+                username,
+                email,
+                password,
+                mustChangePassword,
+              })
+            }
+            className="gap-1"
+          >
+            <Printer className="h-4 w-4" />
+            طباعة قصاصة 80مم
           </Button>
         </div>
 

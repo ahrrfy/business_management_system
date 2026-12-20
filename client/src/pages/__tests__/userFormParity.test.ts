@@ -162,10 +162,8 @@ describe("تماثل نموذجَي المستخدم (إضافة/تعديل)", (
     expect(issueFn).not.toContain("mustChangePassword");
   });
 
-  it("تشرح شاشة التعديل غياب حقل كلمة المرور بدل أن تُسقطه صامتاً", () => {
-    // الحجب أمنيّ ويبقى: المدير لا يختار كلمة مستخدمٍ آخر ولا يراها.
-    expect(editSource).toContain("ولا حقلَ لكلمة المرور في هذه الشاشة");
-    expect(editSource).toContain("رمزاً أحادي الاستخدام");
+  it("توفر شاشة التعديل بطاقة إدارة كلمة المرور المباشرة والاستئناف الحضوري بدلاً من الإجراء القديم المحذوف", () => {
+    expect(editSource).toContain("UserDirectPasswordCard");
     expect(editSource).not.toContain("users.resetPassword");
   });
 

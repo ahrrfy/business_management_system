@@ -43,6 +43,11 @@ function isSensitiveKey(key: string) {
   return (
     normalized === "headers" ||
     normalized === "dsn" ||
+    normalized === "pin" ||
+    normalized === "pinhash" ||
+    normalized === "pincode" ||
+    normalized === "userpin" ||
+    normalized === "resumecode" ||
     sensitiveKeySuffixes.some((suffix) => normalized.endsWith(suffix))
   );
 }

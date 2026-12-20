@@ -331,7 +331,10 @@ export function StudioContinuousWorkflow({
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    if (step !== "CAPTURE" && step !== "PREVIEW") return;
+    if (step !== "CAPTURE" && step !== "PREVIEW") {
+      skipHistoryPushRef.current = false;
+      return;
+    }
     const handlePopState = () => {
       skipHistoryPushRef.current = true;
       if (step === "PREVIEW") {

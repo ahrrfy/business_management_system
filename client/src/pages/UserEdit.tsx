@@ -22,21 +22,25 @@ import {
   hasRoleOperationPreset,
 } from "@shared/roleOperationPresets";
 import { OperationalCapsPanel } from "@/components/permissions/OperationalCapsPanel";
+import { PermissionCardsMatrix } from "@/components/permissions/PermissionCardsMatrix";
+import { LiveEffectiveMirrorPanel } from "@/components/permissions/LiveEffectiveMirrorPanel";
+import { UserDirectPasswordCard } from "@/components/users/UserDirectPasswordCard";
+import { UserEmployeeLinkField } from "@/components/users/UserEmployeeLinkField";
+import { UserSecurityActionsGrid } from "@/components/users/UserSecurityActionsGrid";
+import {
+  cloneUserOperationPolicy,
+  isSupervisoryApproverAccount,
+} from "@shared/permissionCardsCatalog";
 import { BarcodeDisplay } from "@/components/BarcodeDisplay";
-import { UsagePanel } from "@/components/UsagePanel";
 import { PageHeader } from "@/components/PageHeader";
 import { LoadingState } from "@/components/PageState";
 import { USERNAME_POLICY_MSG, USERNAME_REGEX } from "@shared/const";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { confirm } from "@/lib/confirm";
 import { trpc } from "@/lib/trpc";
-import { fmtDateTime } from "@/lib/date";
-import { describeUserAgent } from "@/lib/userAgent";
 import { useSaveShortcuts } from "@/hooks/useSaveShortcuts";
 import { useUnsavedGuard, bypassUnsavedGuard } from "@/hooks/useUnsavedGuard";
-import { AlertTriangle, Check, Copy, Monitor, Zap, KeyRound, Printer, RefreshCw, Trash2, ShieldCheck, ScanLine } from "lucide-react";
-import { notify } from "@/lib/notify";
-import { printManagerBadge } from "@/lib/printing/managerBadge";
+import { AlertTriangle, Check, ShieldCheck, Zap } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useRoute, useSearch } from "wouter";
 import { ROLE_LABEL, ROLE_OPTIONS } from "@/lib/roles";
@@ -82,6 +86,7 @@ export default function UserEdit() {
   const usage = trpc.users.usage.useQuery({ userId }, { enabled: userId > 0 });
   const branches = trpc.branches.list.useQuery();
   const rolesQ = trpc.roles.list.useQuery();
+  const cloneUsersQ = trpc.users.list.useQuery({ limit: 200 }, { staleTime: 30_000 });
   const customRoles = rolesQ.data?.custom ?? [];
 
   const [name, setName] = useState("");
@@ -100,6 +105,9 @@ export default function UserEdit() {
   const [phone, setPhone] = useState("");
   const [jobTitle, setJobTitle] = useState("");
   const [hiredAt, setHiredAt] = useState("");
+  const [accessExpiryDate, setAccessExpiryDate] = useState("");
+  const [linkEmployeeId, setLinkEmployeeId] = useState<number | null>(null);
+  const [showDetailedTable, setShowDetailedTable] = useState(false);
   const [permsOverride, setPermsOverride] = useState<PermissionMap>({});
   const [operationPolicy, setOperationPolicy] =
     useState<OperationPolicy | null>(null);
@@ -116,13 +124,7 @@ export default function UserEdit() {
 
   const search = useSearch();
   const passwordResetCardRef = useRef<HTMLDivElement | null>(null);
-  const passwordResetButtonRef = useRef<HTMLButtonElement | null>(null);
   const passwordResetFocusedRef = useRef(false);
-  const [resetToken, setResetToken] = useState("");
-  const [resetExpiresAt, setResetExpiresAt] = useState<Date | string | null>(null);
-  const [resetMsg, setResetMsg] = useState("");
-  const [resetCopied, setResetCopied] = useState(false);
-  const [revokeMsg, setRevokeMsg] = useState("");
 
   // لقطة القيم عند التحميل (وبعد كل حفظ ناجح) — أساس مقارنة حارس فقد البيانات (useUnsavedGuard).
   // مبنيّة من سجلّ الخادم مباشرةً (لا من الحالة) لتفادي سباق التحديثات المُجمَّعة عند setLoaded.
@@ -143,6 +145,10 @@ export default function UserEdit() {
       setPhone((u as { phone?: string | null }).phone ?? "");
       setJobTitle((u as { jobTitle?: string | null }).jobTitle ?? "");
       setHiredAt(toDateInput((u as { hiredAt?: unknown }).hiredAt));
+      const initExpiry = (u as { accessExpiryDate?: string | null }).accessExpiryDate ?? "";
+      const initLinkEmp = (u as { linkedEmployeeId?: number | null }).linkedEmployeeId ?? null;
+      setAccessExpiryDate(initExpiry);
+      setLinkEmployeeId(initLinkEmp);
       setPermsOverride(((u as { permissionsOverride?: PermissionMap | null }).permissionsOverride as PermissionMap) ?? {});
       const inherited = u.inheritedOperationPolicy;
       const legacyIndividual = applyLegacyIndividualOperationDenials({ version: 1, grants: {} }, u.role, u.permissionsOverride as PermissionMap | null, u.atomicPermissions as Record<string, boolean> | null);
@@ -177,6 +183,8 @@ export default function UserEdit() {
         phone: (u as { phone?: string | null }).phone ?? "",
         jobTitle: (u as { jobTitle?: string | null }).jobTitle ?? "",
         hiredAt: toDateInput((u as { hiredAt?: unknown }).hiredAt),
+        accessExpiryDate: initExpiry,
+        linkEmployeeId: initLinkEmp,
         permsOverride: ((u as { permissionsOverride?: PermissionMap | null }).permissionsOverride as PermissionMap) ?? {},
         operationPolicy: initOperationPolicy,
         operationalCaps: initCaps,
@@ -196,6 +204,8 @@ export default function UserEdit() {
       phone,
       jobTitle,
       hiredAt,
+      accessExpiryDate,
+      linkEmployeeId,
       permsOverride,
       operationPolicy,
       operationalCaps,
@@ -236,27 +246,6 @@ export default function UserEdit() {
       navigate("/users");
     },
     onError: (e) => setError(e.message),
-  });
-  const issueResetToken = trpc.users.issuePasswordResetToken.useMutation({
-    onSuccess: (data) => {
-      setResetToken(data.token);
-      setResetExpiresAt(data.expiresAt);
-      setResetCopied(false);
-      setResetMsg("صدر الرمز. انسخه الآن؛ لن يعرضه النظام مرة أخرى.");
-    },
-    onError: (e) => setResetMsg(e.message),
-  });
-  const revokeSessions = trpc.users.revokeSessions.useMutation({
-    onSuccess: () => setRevokeMsg("أُبطِلت كل جلسات المستخدم — سيُطلَب منه الدخول من جديد."),
-    onError: (e) => setRevokeMsg(e.message),
-  });
-  const reset2fa = trpc.users.resetTwoFactor.useMutation({
-    onSuccess: () => setRevokeMsg("صُفِّرت المصادقة الثنائية وأُبطِلت جلسات المستخدم — يدخل الآن بكلمة المرور وحدها."),
-    onError: (e) => setRevokeMsg(e.message),
-  });
-  const userSessions = trpc.users.sessions.useQuery({ userId }, { enabled: userId > 0 });
-  const revokeOneSession = trpc.users.revokeSession.useMutation({
-    onSuccess: async () => { await utils.users.sessions.invalidate({ userId }); },
   });
   const selectedCustomRole = useMemo(
     () => (customRoleId ? customRoles.find((r) => r.id === customRoleId) : null),
@@ -322,7 +311,6 @@ export default function UserEdit() {
     if (!passwordResetCardRef.current) return;
     passwordResetFocusedRef.current = true;
     passwordResetCardRef.current.scrollIntoView({ behavior: "smooth", block: "center" });
-    passwordResetButtonRef.current?.focus({ preventScroll: true });
   }, [search, detail.isLoading, detail.data]);
 
   async function handleRoleChange(val: string) {
@@ -459,6 +447,8 @@ export default function UserEdit() {
       phone: phone.trim() || null,
       jobTitle: jobTitle.trim() || null,
       hiredAt: hiredAt || null,
+      accessExpiryDate: accessExpiryDate || "",
+      linkEmployeeId,
       // isOwner: يُرسَل فقط إن كان المستخدم الحالي مالكاً (وإلا يتجاهله الخادم بحارس FORBIDDEN).
       ...(meIsOwner ? { isOwner } : {}),
       ...(!policyEdited ? { permissionsOverride: override } : {}),
@@ -470,30 +460,6 @@ export default function UserEdit() {
         : {}),
       ...(capsEdited ? { operationalCaps } : {}),
     });
-  }
-
-  async function doIssueResetToken() {
-    setResetMsg("");
-    if (!(await confirm({
-      variant: "warning",
-      title: "إصدار رمز استعادة",
-      description: `سيُلغى أي رمز استعادة سابق لـ«${name || u?.email || `#${userId}`}». الرمز الجديد صالح 15 دقيقة ويُعرض مرة واحدة. هل تتابع؟`,
-      confirmText: "إصدار الرمز",
-    }))) return;
-    setResetToken("");
-    setResetExpiresAt(null);
-    issueResetToken.mutate({ userId });
-  }
-
-  async function doRevokeSessions() {
-    setRevokeMsg("");
-    if (!(await confirm({
-      variant: "warning",
-      title: "إبطال الجلسات النشطة",
-      description: `سيُطرَد «${name || u?.email || `#${userId}`}» من كل جلساته الحالية فوراً بلا تغيير كلمة مروره — يحتاج دخولاً جديداً. هل تتابع؟`,
-      confirmText: "إبطال الجلسات",
-    }))) return;
-    revokeSessions.mutate({ userId });
   }
 
   async function handleDelete() {
@@ -638,7 +604,7 @@ export default function UserEdit() {
               id="email" dir="ltr" value={email}
               onChange={(e) => { setEmail(e.target.value); setEmailChecked(false); setEmailError(""); }}
               onBlur={() => void checkEmailFn()}
-              placeholder="user@alroya.local"
+              placeholder="name@company.com"
               className={emailError ? "border-destructive" : emailChecked && !emailError ? "border-[var(--status-active)]" : ""}
             />
                 {emailError && <p className="text-[11px] text-destructive">{emailError}</p>}
@@ -726,8 +692,7 @@ export default function UserEdit() {
               جديدةٍ يُغيَّر إليها يُلزم بتغييرٍ لا سبيل إليه.
             </p>
             <p className="text-[11px] text-muted-foreground">
-              ولا حقلَ لكلمة المرور في هذه الشاشة: المدير لا يختار كلمة مستخدمٍ آخر ولا يراها — يصدر
-              له رمزاً أحادي الاستخدام من البطاقة نفسها ويختارها المستخدم بنفسه.
+              تُدار كلمة المرور ورموز الاستعادة الأحادية أو الحضورية (6 أرقام للوردية المفتوحة) من بطاقة «إدارة كلمة المرور والإنقاذ السريع» أسفل الصفحة.
             </p>
           </div>
             </CardContent>
@@ -749,23 +714,93 @@ export default function UserEdit() {
             <Label htmlFor="hired">تاريخ التوظيف</Label>
             <Input id="hired" type="date" dir="ltr" value={hiredAt} onChange={(e) => setHiredAt(e.target.value)} />
           </div>
+          <div className="space-y-1">
+            <Label htmlFor="accessExpiry">تاريخ انتهاء الحساب تلقائياً (اختياري)</Label>
+            <Input
+              id="accessExpiry"
+              type="date"
+              dir="ltr"
+              value={accessExpiryDate}
+              onChange={(e) => setAccessExpiryDate(e.target.value)}
+            />
+          </div>
+          <div className="md:col-span-2">
+            <UserEmployeeLinkField
+              value={linkEmployeeId}
+              includeEmployeeId={(u as { linkedEmployeeId?: number | null }).linkedEmployeeId ?? null}
+              linkedEmployeeName={(u as { linkedEmployeeName?: string | null }).linkedEmployeeName ?? null}
+              onSelectEmployee={(emp) => setLinkEmployeeId(emp ? emp.id : null)}
+            />
+          </div>
+          <div className="space-y-1 md:col-span-2">
+            <Label htmlFor="edit-clone-user">نسخ الصلاحيات والسقوف من مستخدم آخر (اختياري)</Label>
+            <AppSelect
+              id="edit-clone-user"
+              value=""
+              onValueChange={(val) => {
+                const uid = Number(val);
+                const src = (cloneUsersQ.data?.rows ?? []).find((row) => Number(row.id) === uid);
+                if (!src) return;
+                setRole((src.role as RoleKey) ?? "user");
+                setCustomRoleId((src.customRoleId as number | null) ?? null);
+                setOperationPolicy(
+                  cloneUserOperationPolicy(
+                    {
+                      role: src.role,
+                      customRoleId: (src.customRoleId as number | null) ?? null,
+                      operationPolicy: (src.operationPolicy as OperationPolicy | null) ?? null,
+                      permissionsOverride:
+                        ((src as { permissionsOverride?: PermissionMap | null }).permissionsOverride as PermissionMap | null) ??
+                        null,
+                      atomicPermissions:
+                        ((src as { atomicPermissions?: Record<string, boolean> | null }).atomicPermissions as Record<string, boolean> | null) ??
+                        null,
+                    },
+                    customRoles,
+                  ),
+                );
+                setOperationalCaps((src.operationalCaps as OperationalCaps | null) ?? null);
+                policyGenerationRef.current++;
+                setPolicyEdited(true);
+                setCapsEdited(true);
+              }}
+            >
+              <option value="">اختر مستخدماً لنسخ دوره واستثناءاته وسقوفه...</option>
+              {(cloneUsersQ.data?.rows ?? [])
+                .filter((row) => Number(row.id) !== userId)
+                .map((row) => (
+                  <option key={row.id} value={String(row.id)}>
+                    {row.name} ({row.customRoleLabel ?? row.role})
+                  </option>
+                ))}
+            </AppSelect>
+          </div>
         </CardContent>
       </Card>
         </div>
 
         {/* الصلاحيات */}
         <Card>
-          <CardHeader>
+          <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
           <CardTitle className="text-base">
-            الصلاحيات
+            بطاقات الصلاحيات التشغيلية والاستثناءات الفردية
             {customCount > 0 && (
               <span className="text-[10px] font-medium text-primary mr-2 align-middle">
                 {customCount} مخصّص
               </span>
             )}
           </CardTitle>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => setShowDetailedTable((v) => !v)}
+            className="h-8 text-xs"
+          >
+            {showDetailedTable ? "عرض البطاقات الذكية (10 أقسام)" : "عرض الجدول التفصيلي المتقدم"}
+          </Button>
         </CardHeader>
-          <CardContent>
+          <CardContent className="space-y-4">
             {customRoleId && (
               <div className="text-xs text-muted-foreground mb-3 flex items-center justify-between gap-2 p-2.5 rounded-lg bg-muted/40 border border-border flex-wrap">
                 <div className="flex items-center gap-1.5">
@@ -782,23 +817,55 @@ export default function UserEdit() {
               </Link>
               </div>
             )}
-            <OperationPermissionMatrix
+            {showDetailedTable ? (
+              <OperationPermissionMatrix
+                mode="user"
+                value={operationPolicy}
+                inherited={inheritedOperationPolicy}
+                baseline={initialOperationPolicy}
+                onChange={(policy) => {
+                  policyGenerationRef.current++;
+                  setOperationPolicy(policy);
+                  setPolicyEdited(true);
+                }}
+                disabled={update.isPending}
+                dailyOperationPaths={dailyOperationPaths(String(selectedCustomRole?.key ?? effectiveBaseRole), effectiveBaseRole)}
+                operationalCaps={operationalCaps}
+                inheritedOperationalCaps={inheritedOperationalCaps}
+                onOperationalCapsChange={(caps) => {
+                  setOperationalCaps(caps);
+                  setCapsEdited(true);
+                }}
+              />
+            ) : (
+              <PermissionCardsMatrix
+                mode="user"
+                baseRole={effectiveBaseRole}
+                modules={roleBasePerms}
+                value={operationPolicy}
+                inherited={inheritedOperationPolicy}
+                onChange={(policy) => {
+                  policyGenerationRef.current++;
+                  setOperationPolicy(policy);
+                  setPolicyEdited(true);
+                }}
+                disabled={update.isPending}
+              />
+            )}
+            <LiveEffectiveMirrorPanel
               mode="user"
+              baseRole={effectiveBaseRole}
+              roleKey={selectedCustomRole?.key ?? effectiveBaseRole}
+              roleLabel={selectedCustomRole?.label ?? ROLE_LABEL[effectiveBaseRole]}
+              isOwner={isOwner}
+              modules={roleBasePerms}
               value={operationPolicy}
               inherited={inheritedOperationPolicy}
-              baseline={initialOperationPolicy}
+              linkedEmployeeId={linkEmployeeId}
               onChange={(policy) => {
                 policyGenerationRef.current++;
                 setOperationPolicy(policy);
                 setPolicyEdited(true);
-              }}
-              disabled={update.isPending}
-              dailyOperationPaths={dailyOperationPaths(String(selectedCustomRole?.key ?? effectiveBaseRole), effectiveBaseRole)}
-              operationalCaps={operationalCaps}
-              inheritedOperationalCaps={inheritedOperationalCaps}
-              onOperationalCapsChange={(caps) => {
-                setOperationalCaps(caps);
-                setCapsEdited(true);
               }}
             />
             <div className="mt-4 space-y-2 border-t pt-4">
@@ -864,438 +931,46 @@ export default function UserEdit() {
       </div>
       </form>
 
-      <div className="grid gap-4 lg:grid-cols-2 items-start">
-        {/* اصدار رمز استعادة — المدير لا يرى كلمة المرور التي يختارها المستخدم. */}
-        <Card id="password-reset" ref={passwordResetCardRef}>
-          <CardHeader><CardTitle className="text-base">استعادة كلمة المرور</CardTitle></CardHeader>
-          <CardContent className="space-y-3">
-            <p className="text-xs text-muted-foreground">
-            أصدر رمزاً أحادي الاستخدام وأرسله للمستخدم عبر قناة موثوقة. يختار المستخدم كلمته
-            الجديدة بنفسه من شاشة الدخول؛ لا يعرفها المدير. صلاحية الرمز 15 دقيقة.
-          </p>
-            <Button ref={passwordResetButtonRef} type="button" variant="outline" onClick={() => void doIssueResetToken()} disabled={issueResetToken.isPending}>
-            {issueResetToken.isPending ? "جارٍ الإصدار…" : resetToken ? "إصدار رمز بديل" : "إصدار رمز استعادة"}
-          </Button>
-            {resetMsg && (
-            <p role="status" className={`text-sm ${issueResetToken.isError ? "text-destructive" : "text-money-positive"}`}>
-              {resetMsg}
-            </p>
-          )}
-            {resetToken && (
-              <div className="rounded-lg border bg-muted/30 p-3 space-y-2">
-                <Label htmlFor="passwordResetToken">الرمز — يظهر في هذه الجلسة فقط</Label>
-                <div className="flex gap-2">
-                <Input id="passwordResetToken" readOnly dir="ltr" value={resetToken} className="font-mono text-xs" />
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="shrink-0"
-                  onClick={async () => {
-                    try {
-                      await navigator.clipboard.writeText(resetToken);
-                      setResetCopied(true);
-                    } catch {
-                      setResetMsg("تعذّر النسخ التلقائي؛ حدّد الرمز وانسخه يدوياً.");
-                    }
-                  }}
-                >
-                  <Copy aria-hidden className="size-4" />
-                  {resetCopied ? "نُسخ" : "نسخ"}
-                </Button>
-              </div>
-                <p className="text-xs text-muted-foreground">
-                  ينتهي{" "}
-                  {resetExpiresAt ? fmtDateTime(resetExpiresAt) : "خلال 15 دقيقة"}
-                  . إصدار رمز آخر يُبطل هذا الرمز فوراً.
-              </p>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-
-        {/* اعتماد المدير وشارة الباركود (نقطة البيع والاستقبال) */}
-        <UserManagerBadgeCard userId={userId} user={detail.data} branches={branches.data} />
-
-        {/* إبطال الجلسات النشطة */}
-        <Card>
-        <CardHeader><CardTitle className="text-base">إبطال الجلسات النشطة</CardTitle></CardHeader>
-        <CardContent className="space-y-3">
-          <p className="text-xs text-muted-foreground">
-            يَطرد المستخدم من كل جلساته الحالية فوراً (جهاز مفقود/موظف مطرود) بلا تغيير كلمة مروره —
-            بديل أخفّ من «إعادة تعيين كلمة المرور» عندما لا داعي لكلمة مرور جديدة.
-          </p>
-          <Button variant="outline" onClick={() => void doRevokeSessions()} disabled={revokeSessions.isPending}>
-            {revokeSessions.isPending ? "…" : "تسجيل الخروج من كل الأجهزة"}
-          </Button>
-          {revokeMsg && <p className={`text-sm ${revokeSessions.isSuccess ? "text-money-positive" : "text-destructive"}`}>{revokeMsg}</p>}
-          {/* إنقاذ 2FA: المستخدم فقد هاتفه ورموز استرداده معاً ⇒ الأدمن يصفّرها ليدخل بكلمة المرور. */}
-          <div className="border-t pt-3 space-y-2">
-            <p className="text-xs text-muted-foreground">
-              فقد المستخدم هاتفه ورموز الاسترداد معاً؟ صفّر مصادقته الثنائية ليدخل بكلمة المرور
-              وحدها (تُبطَل جلساته كلها احتياطاً). يستطيع إعادة تفعيلها من «حسابي».
-            </p>
-            <Button
-              variant="outline"
-              onClick={async () => {
-                if (!(await confirm({
-                  variant: "danger",
-                  title: "تصفير المصادقة الثنائية",
-                  description: `سيُعطَّل رمز التحقق لـ«${name || u?.email || `#${userId}`}» وتُحذف رموز استرداده وتُبطل جلساته. هل تتابع؟`,
-                  confirmText: "تصفير",
-                }))) return;
-                reset2fa.mutate({ userId });
-              }}
-              disabled={reset2fa.isPending}
-            >
-              {reset2fa.isPending ? "…" : "تصفير المصادقة الثنائية (2FA)"}
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
-
-        {/* الجلسات النشطة (فردياً) */}
-        <Card>
-          <CardHeader><CardTitle className="text-base">الجلسات النشطة</CardTitle></CardHeader>
-          <CardContent className="space-y-2">
-            <p className="text-xs text-muted-foreground">
-            أجهزة هذا المستخدم المسجَّل دخولها حالياً — يمكن إنهاء جهازٍ واحدٍ بعينه بدل كل الأجهزة.
-          </p>
-            {userSessions.isLoading && <p className="text-sm text-muted-foreground">{ACTION_LABELS.loading}</p>}
-            {!userSessions.isLoading && (userSessions.data?.length ?? 0) === 0 && (
-            <p className="text-sm text-muted-foreground">لا جلسات مسجَّلة (ربما دخل قبل تفعيل هذه الميزة).</p>
-          )}
-            <div className="space-y-2">
-              {userSessions.data?.map((s) => (
-                <div key={s.id} className="flex items-center justify-between gap-3 rounded-lg border p-3 text-sm">
-                  <div className="flex items-start gap-3 min-w-0">
-                    <Monitor aria-hidden className="size-4 mt-0.5 shrink-0 text-muted-foreground" />
-                    <div className="min-w-0">
-                      <div className="font-medium">{describeUserAgent(s.userAgent)}</div>
-                      <div className="text-xs text-muted-foreground" dir="ltr">
-                        {s.ipAddress ?? "—"} · آخر نشاط:{" "}
-                        {fmtDateTime(s.lastSeenAt)} · دخول:{" "}
-                        {fmtDateTime(s.createdAt)}
-                      </div>
-                    </div>
-                  </div>
-                  <Button
-                  variant="outline"
-                  size="sm"
-                  className="shrink-0"
-                  disabled={revokeOneSession.isPending}
-                  onClick={async () => {
-                    if (!(await confirm({
-                      variant: "danger",
-                      title: "إنهاء هذه الجلسة",
-                      description: `سيُطرَد «${name || u?.email || `#${userId}`}» من هذا الجهاز تحديداً فوراً. هل تتابع؟`,
-                      confirmText: "إنهاء الجلسة",
-                    }))) return;
-                    revokeOneSession.mutate({ userId, sessionId: s.id });
-                  }}
-                >
-                  إنهاء
-                </Button>
-                </div>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* الحذف النهائي — للنظيف فقط */}
-        <Card className="border-destructive/40">
-        <CardHeader><CardTitle className="text-base text-destructive">الحذف النهائي</CardTitle></CardHeader>
-        <CardContent className="space-y-3">
-          <p className="text-xs text-muted-foreground">
-            يُحذف الحساب نهائياً من القاعدة ولا يمكن التراجع. متاح فقط للحساب «النظيف» (بلا أيّ نشاط أو ارتباط).
-            البديل الآمن القابل للتراجع: «تعطيل المستخدم» أعلاه.
-          </p>
-          <UsagePanel usage={usage.data} />
-          <Button
-            variant="outline"
-            className="text-destructive border-destructive/50 hover:bg-destructive/10"
-            disabled={usage.isLoading || !usage.data?.clean || del.isPending}
-            onClick={() => void handleDelete()}
-          >
-            {del.isPending ? ACTION_LABELS.deleting : "حذف نهائياً"}
-          </Button>
-        </CardContent>
-      </Card>
-      </div>
+      <UserSecurityActionsGrid
+        userId={userId}
+        user={detail.data}
+        displayName={name || u.email || `#${userId}`}
+        branches={(branches.data ?? []).map((b) => ({ id: Number(b.id), name: b.name }))}
+        isSupervisoryApprover={isSupervisoryApproverAccount({
+          baseRole: effectiveBaseRole,
+          isOwner,
+          effectivePolicy: resolveOperationPolicy(
+            effectiveBaseRole,
+            roleBasePerms,
+            inheritedOperationPolicy,
+            operationPolicy,
+          ),
+        })}
+        usageData={usage.data}
+        usageLoading={usage.isLoading}
+        deletePending={del.isPending}
+        onDelete={handleDelete}
+        childrenFirstSlot={
+          <UserDirectPasswordCard
+            userId={userId}
+            userName={name || u.name || ""}
+            username={username || (u as { username?: string | null }).username}
+            email={email || u.email}
+            phone={phone || (u as { phone?: string | null }).phone}
+            roleLabel={selectedCustomRole?.label ?? ROLE_LABEL[effectiveBaseRole]}
+            branchName={
+              branchId
+                ? branches.data?.find((b) => String(b.id) === branchId)?.name ?? null
+                : null
+            }
+            isCashCustodyRole={effectiveBaseRole === "cashier"}
+            hasOpenShift={Boolean((u as { hasOpenShift?: boolean }).hasOpenShift)}
+            isTemporarilyLocked={Boolean((u as { isTemporarilyLocked?: boolean }).isTemporarilyLocked)}
+            isTempPasswordExpired={Boolean((u as { isTempPasswordExpired?: boolean }).isTempPasswordExpired)}
+            cardRef={passwordResetCardRef}
+          />
+        }
+      />
     </div>
-  );
-}
-
-function UserManagerBadgeCard({
-  userId,
-  user,
-  branches,
-}: {
-  userId: number;
-  user: any;
-  branches?: any[];
-}) {
-  const utils = trpc.useUtils();
-  const [pinInput, setPinInput] = useState("");
-  const [issuedBarcode, setIssuedBarcode] = useState<string | null>(null);
-  useEffect(() => {
-    setIssuedBarcode(null);
-  }, [userId]);
-  const setPinMut = trpc.users.setPin.useMutation({
-    onSuccess: async () => {
-      await utils.users.get.invalidate({ userId });
-      setPinInput("");
-      notify.ok("تم تعيين رمز PIN بنجاح");
-    },
-    onError: (err) => notify.err(err.message || "فشل تعيين رمز PIN"),
-  });
-
-  const clearPinMut = trpc.users.clearPin.useMutation({
-    onSuccess: async () => {
-      await utils.users.get.invalidate({ userId });
-      notify.ok("تم إلغاء رمز PIN بنجاح");
-    },
-    onError: (err) => notify.err(err.message || "فشل إلغاء رمز PIN"),
-  });
-
-  const genBadgeMut = trpc.users.generateBadgeBarcode.useMutation({
-    onSuccess: async (res) => {
-      setIssuedBarcode(res.barcode);
-      await utils.users.get.invalidate({ userId });
-      notify.ok("تم توليد شارة الباركود بنجاح — اطبعها الآن إذ لا يُعرض الرمز لاحقاً");
-    },
-    onError: (err) => notify.err(err.message || "فشل توليد شارة الباركود"),
-  });
-
-  const clearBadgeMut = trpc.users.clearBadgeBarcode.useMutation({
-    onSuccess: async () => {
-      setIssuedBarcode(null);
-      await utils.users.get.invalidate({ userId });
-      notify.ok("تم إلغاء شارة الباركود بنجاح");
-    },
-    onError: (err) => notify.err(err.message || "فشل إلغاء شارة الباركود"),
-  });
-
-  if (!user) return null;
-  const hasBadge = Boolean(user.hasBadgeBarcode || issuedBarcode);
-
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-base flex items-center gap-2">
-          <ScanLine className="size-4" aria-hidden />
-          اعتماد المدير وشارة الباركود (نقطة البيع والاستقبال)
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-2.5">
-        <p className="text-xs text-muted-foreground">
-          تُتيح للمدير والمسؤول اعتماد سقف الائتمان، وردّ العربون، وردّ أمانة التوصيل، والتسليم على الحساب بمسح الباركود المباشر أو إدخال رمز PIN السريع دون الحاجة لكتابة كلمة المرور الكاملة.
-        </p>
-
-        {/* قسم رمز PIN السريع */}
-        <div className="space-y-3 rounded-lg border p-3">
-          <div className="flex items-center justify-between">
-            <span className="text-sm font-semibold flex items-center gap-2">
-              <KeyRound className="size-4 text-primary" aria-hidden />
-              رمز PIN السريع (4-8 أرقام)
-            </span>
-            {user.hasPin ? (
-              <span className="text-xs font-medium text-money-positive bg-money-positive/10 px-2 py-0.5 rounded flex items-center gap-1">
-                <ShieldCheck className="size-3.5" aria-hidden />
-                مفعّل
-              </span>
-            ) : (
-              <span className="text-xs text-muted-foreground bg-muted px-2 py-0.5 rounded">
-                غير معيّن
-              </span>
-            )}
-          </div>
-
-          <div className="flex gap-2 flex-wrap items-center">
-            <Input
-              type="password"
-              inputMode="numeric"
-              pattern="[0-9]*"
-              maxLength={8}
-              dir="ltr"
-              placeholder="أدخل رمز PIN جديد (4-8 أرقام)"
-              value={pinInput}
-              onChange={(e) => setPinInput(e.target.value.replace(/\D/g, ""))}
-              className="max-w-[240px] text-sm"
-            />
-            <Button
-              type="button"
-              size="sm"
-              disabled={pinInput.length < 4 || setPinMut.isPending}
-              onClick={() => setPinMut.mutate({ userId, pin: pinInput })}
-            >
-              {setPinMut.isPending ? ACTION_LABELS.saving : user.hasPin ? "تحديث رمز PIN" : "تعيين رمز PIN"}
-            </Button>
-            {user.hasPin && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="text-destructive hover:text-destructive"
-                disabled={clearPinMut.isPending}
-                onClick={async () => {
-                  const ok = await confirm({
-                    title: "إلغاء رمز PIN",
-                    description: "هل أنت متأكد من إلغاء رمز PIN لهذا المستخدم؟",
-                    confirmText: "إلغاء الرمز",
-                    variant: "danger",
-                  });
-                  if (ok) clearPinMut.mutate({ userId });
-                }}
-              >
-                <Trash2 className="size-3.5 ml-1" aria-hidden />
-                {clearPinMut.isPending ? ACTION_LABELS.cancelling : "إلغاء الرمز"}
-              </Button>
-            )}
-          </div>
-        </div>
-
-        {/* قسم شارة الباركود (Manager Badge) */}
-        <div className="space-y-3 rounded-lg border p-3">
-          <div className="flex items-center justify-between">
-            <span className="text-sm font-semibold flex items-center gap-2">
-              <ScanLine className="size-4 text-primary" aria-hidden />
-              شارة الاعتماد الممسوحة (باركود مباشر)
-            </span>
-            {issuedBarcode ? (
-              <span className="text-xs font-mono font-bold text-primary bg-primary/10 px-2 py-0.5 rounded" dir="ltr">
-                {issuedBarcode}
-              </span>
-            ) : hasBadge ? (
-              <span className="text-xs font-medium text-money-positive bg-money-positive/10 px-2 py-0.5 rounded flex items-center gap-1">
-                <ShieldCheck className="size-3.5" aria-hidden />
-                صادرة ومحمية بتشفير أحادي الاتجاه
-              </span>
-            ) : (
-              <span className="text-xs text-muted-foreground bg-muted px-2 py-0.5 rounded">
-                لا توجد شارة صادرة
-              </span>
-            )}
-          </div>
-
-          {hasBadge ? (
-            <div className="space-y-3">
-              {!issuedBarcode && (
-                <p className="text-xs text-muted-foreground">
-                  لأسباب أمنية لا يُخزَّن نص الشارة قابلاً للقراءة بعد إصدارها. لإعادة الطباعة اضغط «تجديد الباركود» ثم اطبع الشارة الجديدة فوراً.
-                </p>
-              )}
-              <div className="flex gap-2 flex-wrap items-center">
-                {issuedBarcode && (
-                  <>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        const branch = branches?.find((b) => b.id === user.branchId);
-                        printManagerBadge({
-                          userName: user.name ?? "",
-                          userRole: ROLE_LABEL[user.role as RoleKey] ?? user.role ?? "مدير",
-                          userIdentifier: user.username ?? user.email ?? "",
-                          branchName: branch?.name,
-                          badgeBarcode: issuedBarcode,
-                        }, "card");
-                      }}
-                    >
-                      <Printer className="size-3.5 ml-1" aria-hidden />
-                      طباعة شارة (بطاقة هوية)
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        const branch = branches?.find((b) => b.id === user.branchId);
-                        printManagerBadge({
-                          userName: user.name ?? "",
-                          userRole: ROLE_LABEL[user.role as RoleKey] ?? user.role ?? "مدير",
-                          userIdentifier: user.username ?? user.email ?? "",
-                          branchName: branch?.name,
-                          badgeBarcode: issuedBarcode,
-                        }, "thermal");
-                      }}
-                    >
-                      <Printer className="size-3.5 ml-1" aria-hidden />
-                      طباعة شارة (طابعة إيصالات 80مم)
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        const branch = branches?.find((b) => b.id === user.branchId);
-                        printManagerBadge({
-                          userName: user.name ?? "",
-                          userRole: ROLE_LABEL[user.role as RoleKey] ?? user.role ?? "مدير",
-                          userIdentifier: user.username ?? user.email ?? "",
-                          branchName: branch?.name,
-                          badgeBarcode: issuedBarcode,
-                        }, "thermal-58");
-                      }}
-                    >
-                      <Printer className="size-3.5 ml-1" aria-hidden />
-                      طباعة شارة (طابعة إيصالات 58مم)
-                    </Button>
-                  </>
-                )}
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={genBadgeMut.isPending}
-                  onClick={async () => {
-                    const ok = await confirm({
-                      title: "تجديد شارة الباركود",
-                      description: "سيؤدي هذا إلى توليد باركود جديد وإبطال الباركود المطبوع حالياً. هل تريد المتابعة؟",
-                      confirmText: "تجديد الباركود",
-                    });
-                    if (ok) genBadgeMut.mutate({ userId });
-                  }}
-                >
-                  <RefreshCw className="size-3.5 ml-1" aria-hidden />
-                  {genBadgeMut.isPending ? ACTION_LABELS.refreshing : "تجديد الباركود"}
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="text-destructive hover:text-destructive"
-                  disabled={clearBadgeMut.isPending}
-                  onClick={async () => {
-                    const ok = await confirm({
-                      title: "إلغاء شارة الباركود",
-                      description: "هل أنت متأكد من إلغاء شارة الباركود؟ لن يتمكن المستخدم من الاعتماد بالمسح المباشر.",
-                      confirmText: "إلغاء الشارة",
-                      variant: "danger",
-                    });
-                    if (ok) clearBadgeMut.mutate({ userId });
-                  }}
-                >
-                  <Trash2 className="size-3.5 ml-1" aria-hidden />
-                  {clearBadgeMut.isPending ? ACTION_LABELS.cancelling : "إلغاء الشارة"}
-                </Button>
-              </div>
-            </div>
-          ) : (
-            <div className="flex items-center gap-3">
-              <Button
-                type="button"
-                size="sm"
-                disabled={genBadgeMut.isPending}
-                onClick={() => genBadgeMut.mutate({ userId })}
-              >
-                <ScanLine className="size-3.5 ml-1" aria-hidden />
-                {genBadgeMut.isPending ? ACTION_LABELS.processing : "إصدار شارة باركود جديدة"}
-              </Button>
-            </div>
-          )}
-        </div>
-      </CardContent>
-    </Card>
   );
 }
