@@ -72,6 +72,7 @@ import {
   supersedeSubUnit,
 } from "../services/catalog/unitLifecycle";
 import { trySyncActiveFullStocktakeScopes } from "../services/stocktakeService";
+import { assertOperationAuthorized } from "../operationAuthorization";
 import {
   canSeeCostForUser,
   productsManagerProcedure,
@@ -281,7 +282,7 @@ const editVariantSchema = z.object({
     .regex(/^#[0-9a-fA-F]{6}$/, "لون غير صالح")
     .nullish(),
   size: z.string().nullish(),
-  costPrice: nonNegMoneyString,
+  costPrice: nonNegMoneyString.optional(),
   // priceSanity L1.7: سبب تغيير التكلفة (يُفرَض إن الشذوذ blocker/catastrophic خادمياً).
   costChangeReason: z.string().max(500).nullish(),
   baseRetail: z.union([z.literal(""), nonNegMoneyString]).optional(),
@@ -1145,26 +1146,35 @@ export const catalogRouter = router({
         if (img.url?.startsWith("data:"))
           assertValidImageDataUrl(img.url, 2_000_000, true);
       const before = await getProductForVariantEdit(input.productId);
+      if (input.isActive !== undefined && before && input.isActive !== before.isActive) {
+        assertOperationAuthorized(ctx.user, "catalog.setProductActive");
+      }
       const callerCanSeeCost = canSeeCostForUser(ctx.user);
       const fallbackExistingCost =
         before?.variants[0]?.costPrice && before.variants[0].costPrice.trim()
           ? before.variants[0].costPrice
           : "0.00";
-      const sanitizedInput = callerCanSeeCost
-        ? input
-        : {
-            ...input,
-            isConsignment: before?.isConsignment,
-            consignorId: before?.consignorId ?? null,
-            variants: input.variants.map((v) => {
-              const oldVariant = before?.variants.find((ov) => ov.id === v.id);
-              return {
-                ...v,
-                costPrice: oldVariant?.costPrice ?? fallbackExistingCost,
-                costChangeReason: undefined,
-              };
-            }),
+      const sanitizedInput = {
+        ...input,
+        ...(!callerCanSeeCost
+          ? {
+              isConsignment: before?.isConsignment,
+              consignorId: before?.consignorId ?? null,
+            }
+          : {}),
+        variants: input.variants.map((v) => {
+          const oldVariant = before?.variants.find((ov) => ov.id === v.id);
+          const effectiveCost =
+            callerCanSeeCost && v.costPrice && v.costPrice.trim()
+              ? v.costPrice
+              : (oldVariant?.costPrice ?? fallbackExistingCost);
+          return {
+            ...v,
+            costPrice: effectiveCost,
+            costChangeReason: callerCanSeeCost ? v.costChangeReason : undefined,
           };
+        }),
+      };
       // priceSanity (٣٠/٧): كل متغيّر يمرّ بحرّاس التكلفة/السعر/المعامل من قالب الوحدات المشترك
       // (baseRetail يمرَّر عبر السطر ⇒ يتقدّم على المشترك للوحدة الأساس). المصدر: shared/priceSanity.
       for (const v of sanitizedInput.variants) {

@@ -140,6 +140,7 @@ exports[`role operation presets > keeps a fixed snapshot for every role daily-ta
     "sales.listPage",
     "sales.listSummary",
     "sales.get",
+    "shifts.list",
     "shifts.current",
     "shifts.open",
     "shifts.close",

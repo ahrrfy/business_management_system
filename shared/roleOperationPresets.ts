@@ -196,7 +196,7 @@ export const ROLE_DAILY_OPERATION_PATHS: Readonly<Record<string, readonly string
     "arReminders.queue", "arReminders.history", "arReminders.logSent", "arReminders.logSkipped", "arReminders.sendViaApi",
     "creditApproval.list", "creditApproval.listForCustomer", "creditApproval.customerOptions",
     "sales.list", "sales.listPage", "sales.listSummary", "sales.get",
-    "shifts.current", "shifts.open", "shifts.close", "shifts.report", "shifts.handoverRecipients", "shifts.cashDrop",
+    "shifts.list", "shifts.current", "shifts.open", "shifts.close", "shifts.report", "shifts.handoverRecipients", "shifts.cashDrop",
     "vouchers.list", "vouchers.get", "vouchers.create", "vouchers.recentForParty",
     "vouchers.checkDuplicateReference", "vouchers.aggregate",
     "cashTransfers.list", "cashTransfers.send",
@@ -403,7 +403,8 @@ export function buildDefaultRoleOperationPolicy(
         operation.supportsRecordScope === true &&
         grants[operation.key] === true
       ) {
-        recordScopes[operation.key] = "BRANCH";
+        recordScopes[operation.key] =
+          operation.path === "shifts.list" ? "OWN" : "BRANCH";
       }
     }
   }

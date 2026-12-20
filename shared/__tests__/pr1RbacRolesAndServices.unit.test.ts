@@ -144,7 +144,7 @@ describe("الحزمة ١ — الأدوار القياسية الـ ١٨، إغ
       COLLECTIONS_OFFICER_ROLE.permissions,
     );
     expect(policy.dataVisibility).toEqual({ purchaseCost: false, profitMargin: false });
-    for (const path of ["customers.list", "customerNotes.create", "arReminders.queue", "shifts.open", "vouchers.create"]) {
+    for (const path of ["customers.list", "customerNotes.create", "arReminders.queue", "shifts.list", "shifts.open", "shifts.close", "vouchers.create"]) {
       expect(
         operationDecision(
           {
@@ -157,6 +157,7 @@ describe("الحزمة ١ — الأدوار القياسية الـ ١٨، إغ
         `collections_officer:${path}`,
       ).toBe(true);
     }
+    expect(policy.recordScopes?.["operation.shifts.list"]).toBe("OWN");
     for (const blocked of ["sales.create", "expenses.create", "accounts.tree", "statutoryAccounting.profiles"]) {
       expect(
         operationDecision(
@@ -233,7 +234,7 @@ describe("الحزمة ١ — الأدوار القياسية الـ ١٨، إغ
     model.units[0].retail = "10000";
     expect(validateProductForm(model, { actorCanSeeCost: false })).toEqual([]);
     const payload = buildUpdateProductPayload(model, 55);
-    expect(payload.variants[0].costPrice).toBe("0.00");
+    expect(payload.variants[0].costPrice).toBeUndefined();
 
     const fieldsSource = readFileSync(
       new URL("../../client/src/components/form/product/ProductFormFields.tsx", import.meta.url),

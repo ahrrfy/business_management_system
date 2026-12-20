@@ -401,7 +401,7 @@ export default function SimpleProductEditForm({
   function validate(): string | null {
     if (!finalName) return "اسم المنتج مطلوب.";
     if (!sku.trim()) return "رمز المنتج (SKU) مطلوب.";
-    if (!costPrice.trim()) return "سعر التكلفة مطلوب.";
+    if (actorCanSeeCost && !costPrice.trim()) return "سعر التكلفة مطلوب.";
     if (units.some((u) => !u.name.trim())) return "كل وحدة تحتاج اسماً.";
     if (units.filter((u) => u.isBase).length !== 1) return "حدّد وحدة أساس واحدة فقط.";
     if (units.some((u) => !u.isBase && !(Number(u.factor.trim()) > 1)))

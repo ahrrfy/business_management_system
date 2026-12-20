@@ -283,6 +283,8 @@ const EXTRA_MIGRATIONS = [
   "drizzle/migrations/0448_delivery_ar_and_cross_module_deadends.sql",
   // A3 + A7 (PR #6 / 0449): ربط كوبون العودة بالفاتورة المصدر + إضافة VOID لحالة شهادة الزكاة.
   "drizzle/migrations/0449_coupons_issued_by_invoice.sql",
+  // PR #1796 (0450): توسعة shifts.shiftType بقيمة COLLECTION بعد 0105 وبذر الأدوار القياسية وتفعيل تخصيص الخدمات.
+  "drizzle/migrations/0450_preset_roles_and_collection_shift.sql",
 ];
 
 // Production deploys may need one narrowly-scoped, idempotent repair without

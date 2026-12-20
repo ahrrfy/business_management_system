@@ -567,6 +567,13 @@ export function buildUpdateProductPayload(
         const b = (v.unitBarcodes[u.id] || "").trim();
         if (b) unitBarcodes[u.name.trim()] = b;
       }
+      const resolvedVariantCost =
+        (v.priceOverride && v.costPrice.trim()
+          ? v.costPrice.trim()
+          : m.costPrice.trim()) ||
+        (m.originalCostByVariantId?.[v.id]?.trim() ||
+          m.originalSharedCost?.trim() ||
+          "");
       return {
         id: dbVariantId(v.id),
         sku: v.sku.trim(),
@@ -575,10 +582,7 @@ export function buildUpdateProductPayload(
         color: v.color.trim() || null,
         colorHex: v.colorHex || null,
         size: v.size.trim() || null,
-        costPrice:
-          (v.priceOverride && v.costPrice.trim()
-            ? v.costPrice.trim()
-            : m.costPrice.trim()) || "0.00",
+        ...(resolvedVariantCost ? { costPrice: resolvedVariantCost } : {}),
         ...(reasonTrimmed ? { costChangeReason: reasonTrimmed } : {}),
         baseRetail: v.priceOverride && v.retail.trim() ? v.retail.trim() : undefined,
         minStock: clampInt(v.minStock),
