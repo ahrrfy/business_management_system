@@ -13,6 +13,7 @@ import { sql } from "drizzle-orm";
 import { getDb, type DB, type Tx } from "../db";
 import { money, toDbMoney } from "./money";
 import { MATERIALIZED_RECEIPT_STATUS_SQL } from "./cash/cashAvailability";
+import { notNettedSaleCorrectionReversalRawSql } from "./cash/bookReversalNetting";
 import {
   reconcileCustomerBalances,
   reconcileSupplierBalances,
@@ -3095,6 +3096,7 @@ export async function getCashFlow(opts: {
       AND r.receiptApprovalStatus = 'APPROVED'
       AND r.cashEventAt >= ${start.toISOString().slice(0, 19).replace("T", " ")}
       AND r.cashEventAt < ${endExclusive.toISOString().slice(0, 19).replace("T", " ")}
+      AND ${notNettedSaleCorrectionReversalRawSql("r", "CASH_EVENT_DAY")}
       ${opts.branchId ? sql`AND r.branchId = ${opts.branchId}` : sql``}
     GROUP BY r.direction, r.paymentMethod, internalMovement
   `));

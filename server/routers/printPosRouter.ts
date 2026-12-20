@@ -336,6 +336,7 @@ export const printPosRouter = router({
           total: invoices.total,
           discountAmount: invoices.discountAmount,
           paidAmount: invoices.paidAmount,
+          paymentMethod: invoices.paymentMethod,
           createdAt: invoices.createdAt,
           notes: invoices.notes,
           contactName: invoices.contactName,
@@ -605,7 +606,8 @@ export const printPosRouter = router({
     .input(z.object({
       invoiceId: z.number().int().positive(),
       reason: z.string().trim().min(3, "اكتب سبب الإلغاء").max(500),
-      refundPaymentMethod: z.enum(["CASH", "CARD", "CHECK", "TRANSFER", "WALLET", "MIXED"]).default("CASH"),
+      cancelRefundMethod: z.enum(["CASH", "CARD", "CHECK", "TRANSFER", "WALLET", "MIXED"]).optional(),
+      refundPaymentMethod: z.enum(["CASH", "CARD", "CHECK", "TRANSFER", "WALLET", "MIXED"]).optional(),
       reference: z.string().trim().min(1).max(100).optional(),
       clientRequestId: z.string().optional(),
     }))
@@ -682,12 +684,21 @@ export const printPosRouter = router({
       const effectiveBranchId = Number(inv.branchId);
       const actor = { userId: ctx.user.id, branchId: effectiveBranchId, role: ctx.user.role };
 
+      const requestedCancelMethod = input.refundPaymentMethod ?? input.cancelRefundMethod;
+      const effectiveCancelMethod =
+        requestedCancelMethod == null
+          ? inv.paymentMethod === "MIXED"
+            ? "MIXED"
+            : inv.paymentMethod === "CARD"
+              ? "CARD"
+              : "CASH"
+          : inv.paymentMethod === "MIXED" && requestedCancelMethod === "CASH"
+            ? "MIXED"
+            : requestedCancelMethod;
+
       const res = await cancelSale({
         invoiceId: input.invoiceId,
-        refundPaymentMethod:
-          inv.paymentMethod === "MIXED" && input.refundPaymentMethod === "CASH"
-            ? "MIXED"
-            : input.refundPaymentMethod,
+        refundPaymentMethod: effectiveCancelMethod,
         reference: input.reference ?? null,
         reason: input.reason,
         clientRequestId: input.clientRequestId,
@@ -738,6 +749,7 @@ export const printPosRouter = router({
       }).nullish(),
       overpayHandling: z.enum(["CREDIT", "CASH_REFUND"]).optional(),
       overpayRefundShiftId: z.number().int().positive().nullish(),
+      priorPaymentReceivedAmount: nonNegMoneyString.nullish(),
       clientRequestId: z.string().optional(),
     }))
     .mutation(async ({ input, ctx }) => {
@@ -809,6 +821,9 @@ export const printPosRouter = router({
         additionalPayment: input.additionalPayment,
         overpayHandling: input.overpayHandling,
         overpayRefundShiftId: input.overpayRefundShiftId ?? undefined,
+        ...(input.priorPaymentReceivedAmount !== undefined
+          ? { priorPaymentReceivedAmount: input.priorPaymentReceivedAmount }
+          : {}),
         clientRequestId: input.clientRequestId,
       }, actor);
 

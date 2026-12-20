@@ -65,7 +65,7 @@ import { HeldOrdersDrawer, type HeldSaleOrder } from "@/components/print-pos/Hel
 import { PrintPosHeader, PrintPosHeaderActions } from "@/components/print-pos/PrintPosHeader";
 import { useLastPosReceipt } from "@/components/pos/useLastPosReceipt";
 import {buildPrintPosReceipt,type PrintReceiptSnapshot} from "@/components/print-pos/printPosReceipt";
-import { buildCorrectedPrintReceipt, CheckoutColumn, computePrintEditFinancials, computePrintPosTotals, mapHeldOrderToPrintTabPatch, preparePrintSingleSubmit, type PaymentMethod, type EditingInvoiceInfo } from "@/components/print-pos/PrintPosCheckout";
+import { buildCorrectedPrintReceipt, CheckoutColumn, computePrintEditFinancials, computePrintPosTotals, mapHeldOrderToPrintTabPatch, preparePrintSingleSubmit, type PaymentMethod, type EditingInvoiceInfo, type PrintEditOverpayMode } from "@/components/print-pos/PrintPosCheckout";
 import { useCashierExtraCharges, savedCheckout } from "@/components/pos/useCashierExtraCharges";
 import {checkoutExtraTotal,checkoutExtraPayload,clearedChargeOnlyTender,resolvePosCheckoutSplit,splitCombinedCashierPaid,validateCheckoutExtraCharges,UNDERPAID_EXTRA_CHARGES_ERROR} from "@/components/pos/checkoutExtraAmounts";
 import { lifecycleActionAllowed } from "@/lib/lifecycleActionPermission";
@@ -101,6 +101,7 @@ type Tab = {
   contactPhone: string;
   channel: OrderChannel;
   editingInvoice: EditingInvoiceInfo | null;
+  editOverpayMode?: PrintEditOverpayMode;
   selUid: number | null;
   /** مرجع ومحاولة الدفع غير النقدي المؤكدة خادمياً. */
   paymentRef: string;
@@ -884,6 +885,18 @@ export default function PrintPOS() {
         return;
       }
       const additionalAmount = additionalPaid > 0 ? additionalPaid.toFixed(2) : undefined;
+      const isReducedBelowPreCollected = !additionalAmount && D(total).lt(D(tab.editingInvoice.preCollected ?? "0"));
+      const resolvedOverpayMode: PrintEditOverpayMode = tab.editOverpayMode ?? "NET_ONLY";
+      if (isReducedBelowPreCollected && resolvedOverpayMode === "CREDIT" && tab.customerId == null) {
+        releaseReservedPrintWindow();
+        setMessage({ kind: "err", text: "ترصيد الفرق يتطلّب اختيار عميل مسجّل، أو اختر «دفع الصافي فقط (بلا خروج نقدي)»." });
+        return;
+      }
+      if (isReducedBelowPreCollected && resolvedOverpayMode === "CASH_REFUND" && tab.editingInvoice.paymentMethod === "CARD") {
+        releaseReservedPrintWindow();
+        setMessage({ kind: "err", text: "لا يجوز صرف فرق الخصم نقداً من الدرج لأن الدفعة الأصلية بالبطاقة؛ اختر «دفع الصافي فقط» أو «رصيد للعميل»." });
+        return;
+      }
       correctSaleMut.mutate({
         originalInvoiceId: tab.editingInvoice.id,
         customerId: tab.customerId,
@@ -901,8 +914,12 @@ export default function PrintPOS() {
           externalPaymentAttemptId: tab.externalPayment?.attemptId,
           externalPaymentDeviceId: tab.externalPayment?.deviceId,
         } : null,
-        ...(!additionalAmount && D(total).lt(D(tab.editingInvoice.preCollected ?? "0"))
-          ? { overpayHandling: "CASH_REFUND" as const, overpayRefundShiftId: shift.id }
+        ...(isReducedBelowPreCollected
+          ? resolvedOverpayMode === "NET_ONLY"
+            ? { priorPaymentReceivedAmount: round2(D(total)).toFixed(2) }
+            : resolvedOverpayMode === "CREDIT"
+              ? { overpayHandling: "CREDIT" as const }
+              : { overpayHandling: "CASH_REFUND" as const, overpayRefundShiftId: shift.id }
           : {}),
         clientRequestId,
       });
@@ -1207,7 +1224,7 @@ export default function PrintPOS() {
           changeQty={changeQty} removeRow={removeRow} onClear={clearCart}
           setPrice={setPrice} editPriceUid={editPriceUid} setEditPriceUid={setEditPriceUid}
           customerId={tab.customerId} setCustomerId={(id) => patch({ customerId: id })}
-          editingInvoice={tab.editingInvoice} onCancelEdit={cancelEditingHeldOrder} addTick={addTick} subtotal={rawTotal} invoiceDiscountType={tab.invoiceDiscountType} invoiceDiscountValue={tab.invoiceDiscountValue} invoiceDiscountAmount={invoiceDiscountAmount} onInvoiceDiscountChange={(type, value) => patch({ invoiceDiscountType: type, invoiceDiscountValue: value })}
+          editingInvoice={tab.editingInvoice} editOverpayMode={tab.editOverpayMode ?? "NET_ONLY"} onEditOverpayModeChange={(mode) => patch({ editOverpayMode: mode })} onCancelEdit={cancelEditingHeldOrder} addTick={addTick} subtotal={rawTotal} invoiceDiscountType={tab.invoiceDiscountType} invoiceDiscountValue={tab.invoiceDiscountValue} invoiceDiscountAmount={invoiceDiscountAmount} onInvoiceDiscountChange={(type, value) => patch({ invoiceDiscountType: type, invoiceDiscountValue: value })}
           customizableVariantIds={customizableVariantIds}
           onChangeRecipeSelections={openForCartLine as any}
         />

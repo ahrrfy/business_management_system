@@ -116,7 +116,7 @@ export function EditWorkOrderDialog({ workOrderId, onClose, onSaved }: { workOrd
     setReason("");
     setBaseSearch("");
     setRefundExcessEnabled(false);
-    setExcessRail("DRAWER");
+    setExcessRail((preflight.data?.preferredDepositRefundRail as RefundRail | undefined) ?? "DRAWER");
     setExcessShiftId(null);
     setExcessReference("");
     setReturnBaseInput("");
@@ -483,26 +483,36 @@ export function EditWorkOrderDialog({ workOrderId, onClose, onSaved }: { workOrd
                     />
                     رد فرق العربون فوراً ({fmtAr(excessAmountD.toFixed(2))} د.ع) مع تخفيض السعر
                   </label>
-                  {refundExcessEnabled && (
-                    <div className="grid grid-cols-2 gap-2">
-                      <AppSelect value={excessRail} onValueChange={(v) => setExcessRail(v as RefundRail)}>
-                        <option value="DRAWER">درج الاستقبال</option>
-                        <option value="TREASURY">الخزينة الإدارية</option>
-                        <option value="CARD">بطاقة إلكترونية</option>
-                      </AppSelect>
-                      {excessRail === "DRAWER" && openShifts.length > 1 && (
-                        <AppSelect value={excessShiftId != null ? String(excessShiftId) : ""} onValueChange={(v) => setExcessShiftId(v ? Number(v) : null)}>
-                          <option value="">اختر الوردية...</option>
-                          {openShifts.map((sh) => (
-                            <option key={sh.id} value={String(sh.id)}>{sh.userName} (#{sh.id})</option>
-                          ))}
+                  {refundExcessEnabled && (() => {
+                    const cardOnlyDeposit =
+                      preflight.data != null &&
+                      D(preflight.data.cashDepositNet ?? "0").lt(excessAmountD) &&
+                      D(preflight.data.cardDepositNet ?? "0").gt(0);
+                    return (
+                      <div className="grid grid-cols-2 gap-2">
+                        <AppSelect value={excessRail} onValueChange={(v) => setExcessRail(v as RefundRail)}>
+                          <option value="DRAWER" disabled={cardOnlyDeposit}>
+                            درج الاستقبال{cardOnlyDeposit ? " (غير متاح — العربون بالبطاقة)" : ""}
+                          </option>
+                          <option value="TREASURY" disabled={cardOnlyDeposit}>
+                            الخزينة الإدارية{cardOnlyDeposit ? " (غير متاح — العربون بالبطاقة)" : ""}
+                          </option>
+                          <option value="CARD">بطاقة إلكترونية</option>
                         </AppSelect>
-                      )}
-                      {excessRail === "CARD" && (
-                        <Input value={excessReference} onChange={(e) => setExcessReference(e.target.value)} placeholder="مرجع البطاقة" />
-                      )}
-                    </div>
-                  )}
+                        {excessRail === "DRAWER" && openShifts.length > 1 && (
+                          <AppSelect value={excessShiftId != null ? String(excessShiftId) : ""} onValueChange={(v) => setExcessShiftId(v ? Number(v) : null)}>
+                            <option value="">اختر الوردية...</option>
+                            {openShifts.map((sh) => (
+                              <option key={sh.id} value={String(sh.id)}>{sh.userName} (#{sh.id})</option>
+                            ))}
+                          </AppSelect>
+                        )}
+                        {excessRail === "CARD" && (
+                          <Input value={excessReference} onChange={(e) => setExcessReference(e.target.value)} placeholder="مرجع البطاقة" />
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
               <div className="grid grid-cols-2 gap-3">

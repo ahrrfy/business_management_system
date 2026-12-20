@@ -379,6 +379,12 @@ async function saleInvoicePreflight(
       mixedRails.push({ method, amount: toDbMoney(round2(amt)) });
     }
   });
+  const cashNet = caps.netByMethod.get("CASH") ?? money(0);
+  const cardNet = caps.netByMethod.get("CARD") ?? money(0);
+  const cardRefundAllowed =
+    cardCap.gt(0) && (mode === "CANCEL" || cashOut.lte(cardCap));
+  const preferredRail: "DRAWER" | "CARD" | undefined =
+    cardRefundAllowed && cardNet.gt(0) && !cashNet.gt(0) ? "CARD" : undefined;
   return {
     needsCashDrawer,
     estimatedCashOut: toDbMoney(cashOut),
@@ -386,8 +392,8 @@ async function saleInvoicePreflight(
     drawers,
     treasuryCash: needsCashDrawer && exposeCash ? toDbMoney(round2(treasury)) : null,
     treasurySufficient: needsCashDrawer ? treasury.gte(cashOut) : false,
-    cardRefundAllowed:
-      cardCap.gt(0) && (mode === "CANCEL" || cashOut.lte(cardCap)),
+    cardRefundAllowed,
+    ...(preferredRail ? { preferredRail } : {}),
     sourceShiftIds,
     ...(unremittedCustody.gt(0)
       ? {

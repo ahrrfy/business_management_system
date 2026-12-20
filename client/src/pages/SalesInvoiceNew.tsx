@@ -99,7 +99,7 @@ import {
 } from "@/components/invoice";
 import { createPricingIntentEpoch } from "@/components/invoice/productSearchResolution"; import { ACTION_LABELS } from "@shared/actionLabels";
 import { salesInvoiceWithPromotionsReducer, useInvoiceCartPromotions } from "@/components/invoice/useInvoiceCartPromotions";
-import { SalesCorrectionPanel, resolvePriorReceipt, isPendingCodCorrection, correctionOutstandingBlockReason, type PriorReceiptMode, type CorrectionExternalProof } from "@/components/invoice/SalesCorrectionPanel";
+import { SalesCorrectionPanel, resolvePriorReceipt, computeOriginalCashRefundCap, isPendingCodCorrection, correctionOutstandingBlockReason, type PriorReceiptMode, type CorrectionExternalProof } from "@/components/invoice/SalesCorrectionPanel";
 import { salesRepresentativeOptions } from "@/components/invoice/salesRepresentatives";
 import { salesOperationAllowed, salesCostVisible, salesCorrectionKinds, salesEditorActions, salesDigitalAllowed, salesExternalPaymentAllowed, salesEditorShortcuts } from "@/lib/salesOperationAccess";
 
@@ -163,15 +163,13 @@ export default function SalesInvoice() {
   const availableActions = salesEditorActions(me.data, isCorrection, correctionKind, state.items.some((line) => line.digital != null));
   const canUseDigital = salesDigitalAllowed(me.data);
   useEffect(() => { if (!allowedKinds.includes(correctionKind) && allowedKinds[0]) setCorrectionKind(allowedKinds[0]); }, [allowedKinds.join("|"), correctionKind]);
-  const [overpayHandling, setOverpayHandling] = useState<"CREDIT" | "CASH_REFUND">("CASH_REFUND");
+  const [overpayHandling, setOverpayHandling] = useState<"CREDIT" | "CASH_REFUND">("CREDIT");
   const [collectNow, setCollectNow] = useState("");
   // التسوية تُستنتَج من كان/أصبح: الأصل نقديّ صار آجلاً ⇒ المقبوض لم يُستلم؛ والمفتاح يصحّح الاستنتاج.
   const [receiptMode, setReceiptMode] = useState<PriorReceiptMode>("AUTO");
   const originalTerms = useMemo(() => (original.data ? derivePaymentTerms(original.data) : "CASH"), [original.data]);
   const ownerExecutes = me.data?.isOwner === true;
   const pendingCodCorrection = isPendingCodCorrection(original.data);
-  const priorReceipt = resolvePriorReceipt({ recordedPaid: originalPaid.toFixed(2), originalTerms, targetTerms: state.paymentTerms, mode: receiptMode });
-  const receivedPrior = D(priorReceipt.amount ?? "0");
   const customerChanged = isCorrection && !!original.data && (original.data.customerId ?? null) !== (state.entityId ?? null);
   const correctionHydratedRef = useRef(false);
   // مُعرَّف هنا (لا لاحقاً) كي تتمكّن هيدرة التصحيح من تثبيته ⇒ لا تطمس تهيئةُ الضريبة الافتراضية ضريبةَ الأصل.
@@ -182,7 +180,14 @@ export default function SalesInvoice() {
     const d = original.data;
     const catalogByUnit = new Map((correctionCatalog.data ?? []).map((row) => [row.productUnitId, row]),
     );
-    if (d.customerId) dispatch({ type: "SET_ENTITY", id: d.customerId });
+    if (d.customerId) {
+      dispatch({ type: "SET_ENTITY", id: d.customerId });
+      setOverpayHandling("CREDIT");
+    } else if (computeOriginalCashRefundCap(d).gt(0)) {
+      setOverpayHandling("CASH_REFUND");
+    } else {
+      setOverpayHandling("CREDIT");
+    }
     if (d.priceTier) dispatch({ type: "SET_FIELD", field: "tier", value: d.priceTier as PriceTier,
       });
     // شروط الدفع وطريقته من الأصل — لا تُترَك على افتراضيّ «نقدي». الشروط تُظهر حقل تاريخ
@@ -365,6 +370,17 @@ export default function SalesInvoice() {
   const showCost = salesCostVisible(me.data);
 
   const totals = useMemo(() => calcTotals(state.items, state), [state]);
+  const priorReceipt = resolvePriorReceipt({ recordedPaid: originalPaid.toFixed(2), grandTotal: totals.grandTotal, originalTerms, targetTerms: state.paymentTerms, mode: receiptMode });
+  const receivedPrior = D(priorReceipt.amount ?? "0");
+  const originalCashRefundCap = useMemo(() => computeOriginalCashRefundCap(original.data), [original.data]);
+  const overpayAmountD = useMemo(() => receivedPrior.minus(D(totals.grandTotal)).clamp(0, Infinity), [receivedPrior, totals.grandTotal]);
+  const canCashRefundOverpay = overpayAmountD.lte(0) || originalCashRefundCap.gte(overpayAmountD);
+  useEffect(() => {
+    if (!isCorrection) return;
+    if (!canCashRefundOverpay && overpayHandling === "CASH_REFUND") {
+      setOverpayHandling("CREDIT");
+    }
+  }, [isCorrection, canCashRefundOverpay, overpayHandling]);
   /**
    * حصص ضريبة الفاتورة الموزَّعة تناسبياً على السطور (عرض فقط، سنت حصريّ = totals.totalTax
    * بالضبط بفضل خوارزمية «آخر سطر يمتصّ التقريب»). تُمرَّر إلى `ProductTable` كعمود «حصة
@@ -718,7 +734,10 @@ export default function SalesInvoice() {
       const outstandingError = correctionOutstandingBlockReason(diff.minus(collect).toFixed(2), state.entityId != null, pendingCodCorrection);
       if (outstandingError) return outstandingError;
     }
-    if (diff.lt(0) && overpayHandling === "CREDIT" && !state.entityId) return "الرصيد الدائن يتطلّب عميلاً — اختر عميلاً أو اختر استرداداً نقدياً.";
+    if (diff.lt(0) && overpayHandling === "CASH_REFUND" && !canCashRefundOverpay) {
+      return "لا يجوز استرداد فرق التعديل نقداً من الدرج لأن الفاتورة الأصلية غير نقدية (أو نقدها لا يكفي)؛ اختر «الزبون دفع الصافي بعد التعديل/الخصم فقط» أو «رصيد دائن للعميل».";
+    }
+    if (diff.lt(0) && overpayHandling === "CREDIT" && !state.entityId) return "الرصيد الدائن يتطلّب عميلاً — اختر عميلاً أو اختر «الزبون دفع الصافي بعد التعديل/الخصم فقط».";
     return null;
   }
 
@@ -1296,6 +1315,7 @@ export default function SalesInvoice() {
                 })}
               overpayHandling={overpayHandling}
               setOverpayHandling={setOverpayHandling}
+              canCashRefundOverpay={canCashRefundOverpay}
               hasCustomer={state.entityId != null} pendingCod={pendingCodCorrection} branchId={state.branchId} fromReception={correctionFromReception} canConfirmExternal={canConfirmExternal} splitTender={splitTender} corrCardProof={corrCardProof} setCorrCardProof={setCorrCardProof}
             />
           )}

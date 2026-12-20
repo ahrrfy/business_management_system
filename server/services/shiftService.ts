@@ -46,6 +46,10 @@ import {
   lockCashSourceForUpdate,
   materializedDrawerCashConditions,
 } from "./cash/cashAvailability";
+import {
+  filterNettedSameBucketCorrectionReceipts,
+  isSaleCorrectionBookReversalNote,
+} from "./cash/bookReversalNetting";
 import { findIdempotentRefId, recordIdempotencyKey } from "./idempotency";
 import { logAuditTx } from "./auditService";
 import {
@@ -2037,7 +2041,10 @@ export async function getShiftReport(
   };
   const treasuryHandovers: ShiftCashReconciliationItem[] = [];
 
-  for (const row of receiptRows) {
+  const effectiveReceiptRows =
+    filterNettedSameBucketCorrectionReceipts(receiptRows);
+
+  for (const row of effectiveReceiptRows) {
     if (row.paymentMethod !== "CASH" || row.cashBucket !== "DRAWER") continue;
     if ((row.referenceNumber ?? "") === `SV-${shiftId}`) continue;
     if ((row.referenceNumber ?? "").startsWith("SHR-")) continue;
@@ -2069,6 +2076,14 @@ export async function getShiftReport(
     }
     if (pairedTransfer && row.referenceNumber?.startsWith("CD-")) {
       breakdown.cashDrops.push(makeItem(row, "cashDrops"));
+    } else if (isSaleCorrectionBookReversalNote(row.internalNote)) {
+      breakdown.otherCashOut.push(
+        makeItem(
+          row,
+          "otherCashOut",
+          "عكس قيد مقبوض بتصحيح فاتورة (دفتري — بلا خروج نقدي)",
+        ),
+      );
     } else if (
       row.invoiceId != null &&
       row.voucherNumber == null &&
@@ -2134,7 +2149,7 @@ export async function getShiftReport(
       count: number;
     }
   >();
-  for (const row of receiptRows) {
+  for (const row of effectiveReceiptRows) {
     if ((row.referenceNumber ?? "") === `SV-${shiftId}`) continue;
     if ((row.referenceNumber ?? "").startsWith("SHR-")) continue;
     if (
@@ -2946,7 +2961,9 @@ export async function enrichShiftListProvenance<
       shiftId: receipts.shiftId,
       direction: receipts.direction,
       amount: receipts.amount,
+      status: receipts.status,
       referenceNumber: receipts.referenceNumber,
+      internalNote: receipts.internalNote,
       invoiceId: receipts.invoiceId,
       workOrderId: receipts.workOrderId,
       invoiceShiftId: invoices.shiftId,
@@ -3076,7 +3093,9 @@ export async function enrichShiftListProvenance<
         blindCountProtected: true,
       };
     }
-    const shReceipts = receiptsByShift.get(sid) ?? [];
+    const shReceipts = filterNettedSameBucketCorrectionReceipts(
+      receiptsByShift.get(sid) ?? [],
+    );
 
     let cashSales = money(0);
     let collections = money(0);

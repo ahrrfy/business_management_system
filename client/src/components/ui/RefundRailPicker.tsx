@@ -373,7 +373,8 @@ export function RefundRailPickerView({
     if (seededRef.current === key) return;
     seededRef.current = key;
     const initial = initialSelection?.rail && rails[initialSelection.rail].available ? initialSelection.rail : null;
-    let next: RefundRail | null = initial ?? available[0] ?? null;
+    const preferred = preflight.preferredRail && rails[preflight.preferredRail].available ? preflight.preferredRail : null;
+    let next: RefundRail | null = initial ?? preferred ?? available[0] ?? null;
     // درجٌ لا يكفي (سواءٌ اقترحه الطالبُ ساعةَ الطلب أم كان الافتراض) وتكفي الخزينةُ المتاحة ⇒ نبدأ
     // عليها (بلاغ المالك ١/٩ + مراجعة Codex P1 على #930: «جوهر الإصلاح» في مسار الاعتماد).
     if (next === "DRAWER") {

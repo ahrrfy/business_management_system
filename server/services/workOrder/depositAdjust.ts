@@ -456,6 +456,37 @@ export async function refundWorkOrderDepositPartialInTx(
 
   const rail = input.refundRail;
   const railShape = refundRailReceiptShape(rail);
+  const cashDirectAvailable = round2(
+    availableDirectSources.reduce(
+      (acc, s) =>
+        s.receipt.paymentMethod === "CASH" || s.receipt.paymentMethod === "TELECOM"
+          ? acc.plus(money(s.remainingAmount))
+          : acc,
+      money(0),
+    ),
+  );
+  const cashAppliedAvailable = round2(
+    availableAppliedSources.reduce(
+      (acc, p) =>
+        p.method === "CASH" || p.method === "TELECOM"
+          ? acc.plus(money(p.amount))
+          : acc,
+      money(0),
+    ),
+  );
+  const provenCashDepositAvailable = round2(cashDirectAvailable.plus(cashAppliedAvailable));
+  if (railShape.paymentMethod === "CASH" && refundTotal.gt(provenCashDepositAvailable)) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: appErrorMessage({
+        what: "لا يجوز صرف عربون البطاقة نقداً من درج الوردية أو الخزينة",
+        why: provenCashDepositAvailable.gt(0)
+          ? `صافي العربون المقبوض نقداً (${provenCashDepositAvailable.toFixed(2)} د.ع) أقل من المبلغ المطلوب صرفه نقداً (${refundTotal.toFixed(2)} د.ع)`
+          : "عربون أمر الشغل مقبوض بالبطاقة/وسيلة غير نقدية ولم يدخل درج النقد منه أي مبلغ",
+        doThis: "اختر وسيلة الاسترداد «بطاقة مصرفية» وأدخل رقم مرجع عملية الاسترداد من جهاز البطاقة",
+      }),
+    });
+  }
   const refundRef = (input.refundReference ?? "").trim();
   if (refundRailNeedsReference(rail) && refundRef.length < 3) {
     throw new TRPCError({

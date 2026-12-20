@@ -1,6 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import { assertOperationAuthorityTx, canonicalOperationAllowed, loadOperationUserTx } from "../authorization/operationAuthority";
-import { and, desc, eq, getTableColumns, sql } from "drizzle-orm";
+import { and, desc, eq, getTableColumns, inArray, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/mysql-core";
 import {
   receipts,
@@ -976,6 +976,10 @@ export async function getWorkOrderControlPreflight(
         : sum,
       money(0),
     );
+    const appliedCardRefund = appliedDeposits.reduce(
+      (sum, part) => (part.method === "CARD" ? sum.plus(money(part.amount)) : sum),
+      money(0),
+    );
     const cashReceipt = (
       await tx.select({ value: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'IN' THEN ${receipts.amount} ELSE -${receipts.amount} END), 0)` })
         .from(receipts)
@@ -986,7 +990,21 @@ export async function getWorkOrderControlPreflight(
           sql`(${receipts.referenceNumber} IS NULL OR ${receipts.referenceNumber} <> ${`DLV-FEE-WO-${workOrderId}`})`,
         ))
     )[0];
+    const cardReceipt = (
+      await tx.select({ value: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'IN' THEN ${receipts.amount} ELSE -${receipts.amount} END), 0)` })
+        .from(receipts)
+        .where(and(
+          eq(receipts.workOrderId, workOrderId),
+          eq(receipts.paymentMethod, "CARD"),
+          inArray(receipts.status, ["COMPLETED", "PENDING"]),
+          sql`(${receipts.referenceNumber} IS NULL OR ${receipts.referenceNumber} <> ${`DLV-FEE-WO-${workOrderId}`})`,
+        ))
+    )[0];
     const cashRefund = round2(money(cashReceipt?.value ?? "0"));
+    const rawCardNet = money(cardReceipt?.value ?? "0").plus(appliedCardRefund);
+    const rawCashNet = cashRefund.plus(appliedCashRefund);
+    const cardDepositNet = round2(rawCardNet.gt(0) ? rawCardNet : money(0));
+    const cashDepositNet = round2(rawCashNet.gt(0) ? rawCashNet : money(0));
     const openReceptionShiftRows = await tx.select({
       id: shifts.id,
       userId: shifts.userId,
@@ -1052,6 +1070,10 @@ export async function getWorkOrderControlPreflight(
       feeHeld: feeHeld.toFixed(2),
       cashRefundRequired: cashRefund.gt(0) || appliedCashRefund.gt(0) || feeHeld.gt(0),
       expectedCashRefund: expectedCashRefundAmt.toFixed(2),
+      cashDepositNet: cashDepositNet.toFixed(2),
+      cardDepositNet: cardDepositNet.toFixed(2),
+      preferredDepositRefundRail:
+        cardDepositNet.gt(0) && !cashDepositNet.gt(0) ? ("CARD" as const) : ("DRAWER" as const),
       // البطاقةُ ممنوعةٌ حين يوجد جزءٌ نقديٌّ لا يقبلها (حصصٌ مطبَّقة أو أمانةُ أجرة تُردّان
       // نقداً حتماً) — فاختيارُها يُنشئ طلبَ تحكّمٍ يستحيل اعتمادُه (مراجعة Codex P2 على #930).
       cardRefundAllowed: !(appliedCashRefund.gt(0) || feeHeld.gt(0)),

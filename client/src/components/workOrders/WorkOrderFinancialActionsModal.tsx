@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Banknote, PlusCircle, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AppSelect } from "@/components/ui/AppSelect";
@@ -60,6 +60,26 @@ export function WorkOrderDepositDialog({
   );
   const [refundReference, setRefundReference] = useState("");
   const [reason, setReason] = useState("");
+  const controlPreflight = trpc.workOrders.controlPreflight.useQuery(
+    { workOrderId },
+    { enabled: open && workOrderId > 0 },
+  );
+  const cashDepAvailD = D(controlPreflight.data?.cashDepositNet ?? currentDeposit ?? "0");
+  const cardDepAvailD = D(controlPreflight.data?.cardDepositNet ?? "0");
+  const refundAmtD = D(refundAmount || "0");
+  const cashRailInsufficientForDeposit =
+    controlPreflight.data != null &&
+    cardDepAvailD.gt(0) &&
+    (cashDepAvailD.lte(0) || (refundAmtD.gt(0) && refundAmtD.gt(cashDepAvailD)));
+  useEffect(() => {
+    if (!open || !controlPreflight.data?.preferredDepositRefundRail) return;
+    setRefundRail(controlPreflight.data.preferredDepositRefundRail as RefundRail);
+  }, [open, controlPreflight.data?.preferredDepositRefundRail]);
+  useEffect(() => {
+    if (cashRailInsufficientForDeposit && (refundRail === "DRAWER" || refundRail === "TREASURY")) {
+      setRefundRail("CARD");
+    }
+  }, [cashRailInsufficientForDeposit, refundRail]);
 
   const saleD = D(salePrice || "0");
   const depD = D(currentDeposit || "0");
@@ -246,8 +266,12 @@ export function WorkOrderDepositDialog({
                 value={refundRail}
                 onValueChange={(v) => setRefundRail(v as RefundRail)}
               >
-                <option value="DRAWER">درج الاستقبال المفتوح (نقدي)</option>
-                <option value="TREASURY">الخزينة الإدارية (نقدي)</option>
+                <option value="DRAWER" disabled={cashRailInsufficientForDeposit}>
+                  درج الاستقبال المفتوح (نقدي){cashRailInsufficientForDeposit ? " — غير متاح لعربون البطاقة" : ""}
+                </option>
+                <option value="TREASURY" disabled={cashRailInsufficientForDeposit}>
+                  الخزينة الإدارية (نقدي){cashRailInsufficientForDeposit ? " — غير متاح لعربون البطاقة" : ""}
+                </option>
                 <option value="CARD">بطاقة إلكترونية (بمرجع)</option>
               </AppSelect>
             </div>
