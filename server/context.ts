@@ -155,7 +155,7 @@ export function normalizeOwnerAuthority(user: AuthUser): AuthUser {
   return user;
 }
 
-const AUTH_POLICY_CACHE_TTL_MS = 20_000;
+const AUTH_POLICY_CACHE_TTL_MS = 2_500;
 const AUTH_POLICY_CACHE_MAX_ENTRIES = 512;
 
 type ResolvedAuthPolicySnapshot = Pick<

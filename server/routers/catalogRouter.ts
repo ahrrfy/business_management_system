@@ -1144,10 +1144,31 @@ export const catalogRouter = router({
       for (const img of input.images ?? [])
         if (img.url?.startsWith("data:"))
           assertValidImageDataUrl(img.url, 2_000_000, true);
+      const before = await getProductForVariantEdit(input.productId);
+      const callerCanSeeCost = canSeeCostForUser(ctx.user);
+      const fallbackExistingCost =
+        before?.variants[0]?.costPrice && before.variants[0].costPrice.trim()
+          ? before.variants[0].costPrice
+          : "0.00";
+      const sanitizedInput = callerCanSeeCost
+        ? input
+        : {
+            ...input,
+            isConsignment: before?.isConsignment,
+            consignorId: before?.consignorId ?? null,
+            variants: input.variants.map((v) => {
+              const oldVariant = before?.variants.find((ov) => ov.id === v.id);
+              return {
+                ...v,
+                costPrice: oldVariant?.costPrice ?? fallbackExistingCost,
+                costChangeReason: undefined,
+              };
+            }),
+          };
       // priceSanity (٣٠/٧): كل متغيّر يمرّ بحرّاس التكلفة/السعر/المعامل من قالب الوحدات المشترك
       // (baseRetail يمرَّر عبر السطر ⇒ يتقدّم على المشترك للوحدة الأساس). المصدر: shared/priceSanity.
-      for (const v of input.variants) {
-        const pricings: UnitPricing[] = input.unitTemplate.map((u) => {
+      for (const v of sanitizedInput.variants) {
+        const pricings: UnitPricing[] = sanitizedInput.unitTemplate.map((u) => {
           const priceOf = (tier: "RETAIL" | "WHOLESALE" | "GOVERNMENT") =>
             u.prices.find((p) => p.priceTier === tier)?.price ?? null;
           const retail =
@@ -1163,17 +1184,16 @@ export const catalogRouter = router({
         });
         assertVariantSanityOrThrow(v.color || v.sku, v.costPrice, pricings);
       }
-      const before = await getProductForVariantEdit(input.productId);
       let approvedByManagerId: number | null = null;
-      if (input.managerApproval) {
+      if (sanitizedInput.managerApproval) {
         approvedByManagerId = await verifyManagerApproval(
-          input.managerApproval,
+          sanitizedInput.managerApproval,
           ctx,
           ctx.user.branchId ?? undefined,
         );
       }
       // priceSanity L1.7: حارس السبب + اعتماد المدير المستقل للتغيير الكارثي.
-      for (const v of input.variants) {
+      for (const v of sanitizedInput.variants) {
         const oldVariant = before?.variants.find((ov) => ov.id === v.id);
         if (oldVariant) {
           assertCostChangeReasonOrThrow(
@@ -1189,7 +1209,7 @@ export const catalogRouter = router({
           );
         }
       }
-      const res = await updateProductWithVariants(input, {
+      const res = await updateProductWithVariants(sanitizedInput, {
         userId: ctx.user.id,
         branchId: ctx.user.branchId ?? 0,
         role: ctx.user.role,

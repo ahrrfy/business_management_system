@@ -550,7 +550,7 @@ export async function createProduct(
         invoiceLabel: input.invoiceLabel?.trim() || composedName,
         marketingCopy: input.marketingCopy?.trim() || null,
         categoryId: input.categoryId ?? null,
-        isCustomizable: input.isCustomizable ?? false,
+        isCustomizable: input.isCustomizable ?? isService,
         isService,
         allowZeroMaterialsWorkOrder: isService ? Boolean(input.allowZeroMaterialsWorkOrder) : false,
         stockUsage: effectiveStockUsage,

@@ -517,6 +517,7 @@ export const SHIFT_STATION_TYPE_LABELS = {
   RETAIL: "كاشير التجزئة",
   RECEPTION: "كاشير الاستقبال",
   PRINT_SERVICES: "كاشير الطباعة والاستنساخ",
+  COLLECTION: "محفظة تحصيل الذمم",
 } as const;
 export type ShiftStationTypeCode = keyof typeof SHIFT_STATION_TYPE_LABELS;
 

@@ -2843,6 +2843,13 @@
       "when": 1788148907000,
       "tag": "0449_coupons_issued_by_invoice",
       "breakpoints": true
+    },
+    {
+      "idx": 450,
+      "version": "5",
+      "when": 1788148908000,
+      "tag": "0450_preset_roles_and_collection_shift",
+      "breakpoints": true
     }
   ]
 }

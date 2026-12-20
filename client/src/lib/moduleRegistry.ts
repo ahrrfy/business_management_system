@@ -5,7 +5,7 @@ import {
   Receipt, RotateCcw, ScanLine, Server, Settings, ShoppingCart, Sparkles, Store, Truck, Users, Wallet,
   WalletCards, BellRing,
 } from "lucide-react";
-import { AUDIT_LOGS_GATE, CASHIER_NAV_PATHS, CLOSING_ENTRY_GATE, INVOICE_LIST_GATE, RETURNS_WORKSPACE_GATE, WORK_ORDERS_HUB_GATE, canSeeGate, type RoleGate } from "@/lib/navVisibility";
+import { ADMIN_SETTINGS_HUB_GATE, AUDIT_LOGS_GATE, CASHIER_NAV_PATHS, CLOSING_ENTRY_GATE, CONTENT_DRAFTS_GATE, INVOICE_LIST_GATE, RETURNS_WORKSPACE_GATE, WORK_ORDERS_HUB_GATE, canSeeGate, type RoleGate } from "@/lib/navVisibility";
 import { STUDIO_ACCESS_ROLES, type PermissionMap } from "@shared/permissions";
 import type { OperationPolicy } from "@shared/operationPermissions";
 
@@ -59,7 +59,7 @@ export const APPLICATION_MODULES: readonly ApplicationModule[] = [
   { id: "myDeliveries", href: "/my-deliveries", label: "توصيلاتي", description: "طلبات المندوب ومسار التسليم", section: 4, icon: PackageCheck, roles: ["courier"], module: "courier" },
   { id: "store", href: "/store-admin", label: "طلبات المتجر", description: "طلبات وبنرات وإعدادات", section: 4, icon: Store, roles: ["admin", "manager", "cashier", "sales_rep", "accountant", "auditor"], module: "store" },
   { id: "productStudio", href: "/catalog/image-studio", label: "استوديو المنتجات", description: "صور المنتجات والكتالوج", section: 4, icon: Images, roles: STUDIO_ACCESS_ROLES, module: "productStudio" },
-  { id: "contentDrafts", href: "/products/content-drafts", label: "مسودّات المحتوى", description: "مراجعة المحتوى المولّد للمنتجات", section: 4, icon: Sparkles, roles: ["admin", "manager"], module: "products" },
+  { id: "contentDrafts", href: "/products/content-drafts", label: "مسودّات المحتوى", description: "مراجعة المحتوى المولّد للمنتجات", section: 4, icon: Sparkles, ...CONTENT_DRAFTS_GATE },
   { id: "inventory", href: "/inventory", label: "المخزون والبضاعة", description: "الأرصدة والتسويات", section: 2, icon: Boxes, module: "inventory" },
   { id: "purchases", href: "/purchases", label: "المشتريات", description: "الفواتير والاعتمادات والترحيل التلقائي", section: 2, icon: Package, module: "purchases" },
   { id: "suppliers", href: "/suppliers", label: "الموردون", description: "إدارة الموردين وذممهم", section: 2, icon: Building2, module: "suppliers" },
@@ -75,7 +75,7 @@ export const APPLICATION_MODULES: readonly ApplicationModule[] = [
   { id: "hr", href: "/hr", label: "الموارد البشرية", description: "موظفون وحضور ورواتب", section: 5, icon: Briefcase, roles: ["admin", "manager", "accountant", "auditor"], module: "hr" },
   { id: "closing", href: "/closing", label: "الإقفال والرَقابة", description: "فترات واعتمادات وتوافق", section: 5, icon: Lock, ...CLOSING_ENTRY_GATE },
   { id: "audit", href: "/audit", label: "سجل التدقيق", description: "الحركات والتغييرات وهوية منفّذها", section: 5, icon: ListChecks, ...AUDIT_LOGS_GATE },
-  { id: "settings", href: "/settings", label: "الإدارة والإعدادات", description: "فروع وأدوار وتكاملات", section: 5, icon: Settings, managerOnly: true },
+  { id: "settings", href: "/settings", label: "الإدارة والإعدادات", description: "فروع وأدوار وتكاملات", section: 5, icon: Settings, ...ADMIN_SETTINGS_HUB_GATE },
 ] as const;
 
 export const APPLICATION_MODULE_IDS = new Set(APPLICATION_MODULES.map((module) => module.id));

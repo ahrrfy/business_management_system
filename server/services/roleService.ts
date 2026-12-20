@@ -48,6 +48,7 @@ import {
 import { getDb } from "../db";
 import { createTtlCache } from "../lib/ttlCache";
 import { evictUserRealtimeStreams } from "../realtime";
+import { logAuditTx } from "./auditService";
 import { enqueuePostCommit, withTx, type Actor } from "./tx";
 import { extractInsertId } from "../lib/insertId";
 import {
@@ -192,7 +193,7 @@ const activeCustomRoleCache = createTtlCache<
   number,
   typeof roles.$inferSelect | null
 >({
-  ttlMs: 20_000,
+  ttlMs: 2_500,
   maxEntries: 256,
 });
 export { invalidateRolePolicyCache, onRolePolicyCacheInvalidate };
@@ -368,6 +369,19 @@ export async function updateRole(input: UpdateRoleInput, _actor: Actor) {
       return { id: input.id, changed: false, operationPolicyRevision };
     locked.assertAuthority();
     await tx.update(roles).set(patch).where(eq(roles.id, input.id));
+    if (
+      input.operationalCaps !== undefined &&
+      JSON.stringify(existing.operationalCaps ?? null) !==
+        JSON.stringify(input.operationalCaps ?? null)
+    ) {
+      await logAuditTx(tx, locked.actor, {
+        action: "role.operationalCaps",
+        entityType: "role",
+        entityId: input.id,
+        oldValue: existing.operationalCaps ?? null,
+        newValue: input.operationalCaps ?? null,
+      });
+    }
     if (policyChanged)
       await auditOperationPolicyTx(
         tx,

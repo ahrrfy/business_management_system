@@ -1,3 +1,4 @@
+import { canSeeCost } from "@shared/permissions";
 import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAccess";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useParams } from "wouter";
@@ -41,7 +42,7 @@ import {
  * مع RecordForm لإدارة اختصارات الحفظ وحارس المغادرة، وSimpleProductEditForm للمنتجات البسيطة.
  */
 export default function ProductEdit() {
-  const { can } = useCatalogPeopleOperationAccess();
+  const { can, canViewCost } = useCatalogPeopleOperationAccess();
   const params = useParams<{ id: string }>();
   const productId = Number(params.id);
   const [, navigate] = useLocation();
@@ -144,6 +145,10 @@ export default function ProductEdit() {
   );
 
   const actorIsOwner = me.data?.isOwner === true;
+  const actorCanSeeCost =
+    typeof canViewCost === "function"
+      ? canViewCost(canSeeCost(me.data?.role ?? ""))
+      : canSeeCost(me.data?.role ?? "");
 
   const facts = useMemo(() => {
     if (!product.data) return undefined;
@@ -161,6 +166,7 @@ export default function ProductEdit() {
       totalStock,
       hasNonZeroStock,
       actorIsOwner,
+      actorCanSeeCost,
       onUnitStructureChanged: () => setHydrated(false),
       savedStockUsage:
         (product.data as { stockUsage?: ProductFormModel["stockUsage"] | null })
@@ -168,7 +174,7 @@ export default function ProductEdit() {
       onSubEditorDirtyChange: (key: "customization" | "related", d: boolean) =>
         setSubDirty((prev) => (prev[key] === d ? prev : { ...prev, [key]: d })),
     };
-  }, [product.data, actorIsOwner]);
+  }, [product.data, actorIsOwner, actorCanSeeCost]);
 
   const update = trpc.catalog.updateProductVariants.useMutation({
     onSuccess: (res) => {
@@ -182,8 +188,8 @@ export default function ProductEdit() {
   const isDirty = productIsDirty || recipeSave.isDirty || subDirty.customization || subDirty.related;
 
   const blockedBy = useMemo(
-    () => [...validateProductForm(model, { actorIsOwner }), ...recipeSave.blockedBy],
-    [model, actorIsOwner, recipeSave.blockedBy],
+    () => [...validateProductForm(model, { actorIsOwner, actorCanSeeCost }), ...recipeSave.blockedBy],
+    [model, actorIsOwner, actorCanSeeCost, recipeSave.blockedBy],
   );
 
   async function save(): Promise<unknown> {

@@ -441,6 +441,7 @@ export const CASHIER_BRANCH_LIFECYCLE_SCOPE_PATHS = new Set<string>([
 
 export const PURCHASE_OR_REDACTED_ROLE_GATED_PATHS = new Set<string>([
   "catalog.forPurchase",
+  "catalog.getForVariantEdit",
   "printPricing.estimate",
   "printPricing.settings",
 ]);
@@ -913,15 +914,61 @@ export function resolveOperationPolicy(
       !explicitlyDenied &&
       nativePaths.some((native) => grants[`operation.${native}`] === true);
   }
+  const additiveSharedSupportCompanions: ReadonlyArray<
+    readonly [string, readonly string[]]
+  > = [
+    [
+      "customers.receptionResolveByPhone",
+      ["sales.create", "printPos.createSale", "workOrders.receptionCheckout", "reception.draftSync", "reception.draftCommit"],
+    ],
+    [
+      "customers.receptionResolveById",
+      ["sales.create", "printPos.createSale", "workOrders.receptionCheckout", "reception.draftSync", "reception.draftCommit"],
+    ],
+    [
+      "employees.posSalesReps",
+      ["sales.create", "printPos.createSale", "workOrders.receptionCheckout", "reception.draftCommit"],
+    ],
+    [
+      "invoicePrinting.requestPrint",
+      ["sales.create", "printPos.createSale", "workOrders.receptionCheckout", "reception.draftCommit", "workOrders.deliver"],
+    ],
+    [
+      "invoicePrinting.requestReprint",
+      ["sales.create", "printPos.createSale", "workOrders.receptionCheckout", "reception.draftCommit", "workOrders.deliver"],
+    ],
+    [
+      "refundRails.preflight",
+      ["returns.create", "returns.executeSalesReturnCart", "workOrders.cancel", "reception.refundDeposit"],
+    ],
+  ];
+  for (const [path, nativePaths] of additiveSharedSupportCompanions) {
+    const operation = getOperationPermission(path);
+    if (!operation?.delegable) continue;
+    const explicitlyDenied =
+      userPolicy?.grants[operation.key] === false ||
+      (userPolicy?.grants[operation.key] !== true &&
+        rolePolicy?.grants[operation.key] === false);
+    if (
+      !explicitlyDenied &&
+      nativePaths.some((native) => grants[`operation.${native}`] === true)
+    ) {
+      grants[operation.key] = true;
+    }
+  }
   // Baseline Product Studio capture & submit-for-approval operations for all
   // company employees (excluding delivery couriers and read-only auditors),
   // even when a saved role/user policy snapshot predates this baseline.
-  // Keep fail-closed empty role policies (e.g. inactive/missing custom roles)
-  // and explicit user denials intact, while ignoring stale pre-baseline
-  // full-catalog user snapshots (>= 500 keys predating studio lock operations)
-  // unless productStudio is explicitly set to NONE.
+  // Keep fail-closed empty role policies (e.g. inactive/missing custom roles),
+  // explicit modern role denials, and explicit user denials intact, while
+  // ignoring stale pre-baseline full-catalog snapshots (>= 500 keys predating
+  // studio lock operations) unless productStudio is explicitly set to NONE.
   const isEmptyFailClosedRolePolicy =
     rolePolicy != null && Object.keys(rolePolicy.grants).length === 0;
+  const isPreBaselineCatalogRoleSnapshot =
+    rolePolicy != null &&
+    Object.keys(rolePolicy.grants).length >= 500 &&
+    !("operation.productStudio.acquireOrCheckLock" in rolePolicy.grants);
   const isPreBaselineCatalogUserSnapshot =
     userPolicy != null &&
     Object.keys(userPolicy.grants).length >= 500 &&
@@ -936,6 +983,13 @@ export function resolveOperationPolicy(
       const operation = getOperationPermission(path);
       if (!operation?.delegable) continue;
       if (!isPreBaselineCatalogUserSnapshot && userPolicy?.grants[operation.key] === false) {
+        continue;
+      }
+      if (
+        !isPreBaselineCatalogRoleSnapshot &&
+        userPolicy?.grants[operation.key] !== true &&
+        rolePolicy?.grants[operation.key] === false
+      ) {
         continue;
       }
       grants[operation.key] = true;

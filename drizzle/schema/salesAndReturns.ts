@@ -254,7 +254,12 @@ export const shifts = mysqlTable(
     // (٢٣/٧/٢٦): فصلٌ كامل بين كاشير التجزئة وكاشير خدمات الطباعة (صلاحية + درج). DEFAULT RETAIL ⇒ كل
     // الورديات القائمة تجزئة. يدخل في openGuard ⇒ وردية مفتوحة واحدة لكل (موظّف×فرع×نوع)، فيُمكن
     // لموظّفٍ حملُ ورديات تجزئة واستقبال وطباعة معاً.
-    shiftType: mysqlEnum("shiftType", ["RETAIL", "RECEPTION", "PRINT_SERVICES"])
+    shiftType: mysqlEnum("shiftType", [
+      "RETAIL",
+      "RECEPTION",
+      "PRINT_SERVICES",
+      "COLLECTION",
+    ])
       .default("RETAIL")
       .notNull(),
     // حارس ذرّي: «userId:branchId:shiftType» عند الفتح، NULL عند الإغلاق. UNIQUE يسمح بـNULL متعدّد

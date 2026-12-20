@@ -316,11 +316,12 @@ export function productFormSignature(m: ProductFormModel): string {
 /** يُرجع **كلَّ** ما يمنع الحفظ (لعرضه في `SaveBar`)؛ مصفوفة فارغة = صالح. */
 export function validateProductForm(
   m: ProductFormModel,
-  opts?: { actorIsOwner?: boolean },
+  opts?: { actorIsOwner?: boolean; actorCanSeeCost?: boolean },
 ): string[] {
+  const canSeeCost = opts?.actorCanSeeCost !== false;
   const reasons: string[] = [];
   if (!finalName(m)) reasons.push("اسم المنتج مطلوب (اكتبه مباشرةً أو املأ النوع/الماركة/الموديل).");
-  if (!m.costPrice.trim()) reasons.push("سعر التكلفة المشترك مطلوب.");
+  if (canSeeCost && !m.costPrice.trim()) reasons.push("سعر التكلفة المشترك مطلوب.");
   if (m.units.some((u) => !u.name.trim())) reasons.push("كل وحدة في القالب تحتاج اسماً.");
   // اسمُ الوحدة مفتاحُ مطابقةٍ في مسار الحفظ ⇒ وحدتان بنفس الاسم تتصادمان فيُطمَس باركود/سعر إحداهما.
   const unitNames = m.units.map((u) => u.name.trim());
@@ -350,29 +351,31 @@ export function validateProductForm(
   if (m.consignment.isConsignment && !m.consignment.consignorId)
     reasons.push("منتج الأمانة يلزمه مودِع — اختر المودِع أو أطفئ «بضاعة أمانة».");
   // حرّاس عقلانية الأسعار — يمنع «حادثة SINARLINE ٣٠/٧». المصدر: shared/priceSanity.ts (يُشارَك خادمياً).
-  for (const v of m.variants) {
-    const overrideCost = v.priceOverride && v.costPrice.trim() ? v.costPrice.trim() : m.costPrice.trim();
-    const unitPricings = m.units.map((u) => ({
-      unitName: u.name.trim() || (u.isBase ? "الأساس" : "وحدة"),
-      conversionFactor: u.isBase ? 1 : Number((u.factor ?? "").trim()) || 1,
-      retail: u.isBase && v.priceOverride && v.retail.trim() ? v.retail.trim() : u.retail || null,
-      wholesale: u.wholesale || null,
-      government: u.government || null,
-    }));
-    const blocker = checkVariantSanity(overrideCost, unitPricings).find((i) => i.level === "blocker");
-    if (blocker) reasons.push(`[${v.color || v.sku || "متغيّر"}] ${blocker.message}`);
-  }
-  const costGov = evaluateProductCostChangeGovernance(m);
-  if (costGov.changed) {
-    if ((costGov.severity === "blocker" || costGov.severity === "catastrophic") && m.costChangeReason.trim().length < 10) {
-      reasons.push("تغيير التكلفة الجوهري يتطلب كتابة سبب رقابي من 10 احرف على الاقل.");
+  if (canSeeCost) {
+    for (const v of m.variants) {
+      const overrideCost = v.priceOverride && v.costPrice.trim() ? v.costPrice.trim() : m.costPrice.trim();
+      const unitPricings = m.units.map((u) => ({
+        unitName: u.name.trim() || (u.isBase ? "الأساس" : "وحدة"),
+        conversionFactor: u.isBase ? 1 : Number((u.factor ?? "").trim()) || 1,
+        retail: u.isBase && v.priceOverride && v.retail.trim() ? v.retail.trim() : u.retail || null,
+        wholesale: u.wholesale || null,
+        government: u.government || null,
+      }));
+      const blocker = checkVariantSanity(overrideCost, unitPricings).find((i) => i.level === "blocker");
+      if (blocker) reasons.push(`[${v.color || v.sku || "متغيّر"}] ${blocker.message}`);
     }
-    if (
-      costGov.severity === "catastrophic" &&
-      !opts?.actorIsOwner &&
-      (!m.managerApprovalEmail?.trim() || !m.managerApprovalPassword)
-    ) {
-      reasons.push("تغيير التكلفة الكارثي (10 اضعاف او اكثر) يتطلب اعتماد مدير ثان مستقل.");
+    const costGov = evaluateProductCostChangeGovernance(m);
+    if (costGov.changed) {
+      if ((costGov.severity === "blocker" || costGov.severity === "catastrophic") && m.costChangeReason.trim().length < 10) {
+        reasons.push("تغيير التكلفة الجوهري يتطلب كتابة سبب رقابي من 10 احرف على الاقل.");
+      }
+      if (
+        costGov.severity === "catastrophic" &&
+        !opts?.actorIsOwner &&
+        (!m.managerApprovalEmail?.trim() || !m.managerApprovalPassword)
+      ) {
+        reasons.push("تغيير التكلفة الكارثي (10 اضعاف او اكثر) يتطلب اعتماد مدير ثان مستقل.");
+      }
     }
   }
   return Array.from(new Set(reasons));
@@ -572,7 +575,10 @@ export function buildUpdateProductPayload(
         color: v.color.trim() || null,
         colorHex: v.colorHex || null,
         size: v.size.trim() || null,
-        costPrice: v.priceOverride && v.costPrice.trim() ? v.costPrice.trim() : m.costPrice.trim(),
+        costPrice:
+          (v.priceOverride && v.costPrice.trim()
+            ? v.costPrice.trim()
+            : m.costPrice.trim()) || "0.00",
         ...(reasonTrimmed ? { costChangeReason: reasonTrimmed } : {}),
         baseRetail: v.priceOverride && v.retail.trim() ? v.retail.trim() : undefined,
         minStock: clampInt(v.minStock),

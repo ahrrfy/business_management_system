@@ -82,9 +82,13 @@ import { classifyHrReceipt } from "./hr/receiptClassification";
  *  - RECEPTION: خدمة الزبائن (استقبال أوامر الشغل — عرابين).
  *  - PRINT_SERVICES: كاشير خدمات الطباعة والاستنساخ (قرار المالك ٢٣/٧/٢٦: فصلٌ كامل عن التجزئة).
  */
-export type ShiftType = "RETAIL" | "RECEPTION" | "PRINT_SERVICES";
+export type ShiftType =
+  | "RETAIL"
+  | "RECEPTION"
+  | "PRINT_SERVICES"
+  | "COLLECTION";
 
-/** Open a shift. One open shift per user per branch **per type** (RETAIL/RECEPTION/PRINT_SERVICES). */
+/** Open a shift. One open shift per user per branch **per type** (RETAIL/RECEPTION/PRINT_SERVICES/COLLECTION). */
 export async function openShift(
   input: {
     branchId: number;
@@ -99,6 +103,32 @@ export async function openShift(
     // الصفر في الرصيد الافتتاحي لا يجوز أن يصنع مساراً يتجاوز الحارس لغياب postEntry.
     await lockBranchMonthCloseGate(tx, input.branchId);
     await assertPeriodOpen(tx, utcTodayStart());
+
+    const [activeUserRow] = await tx
+      .select({
+        id: users.id,
+        isActive: users.isActive,
+        accessExpiresAt: users.accessExpiresAt,
+      })
+      .from(users)
+      .where(eq(users.id, actor.userId))
+      .for("share")
+      .limit(1);
+    if (
+      !activeUserRow ||
+      !activeUserRow.isActive ||
+      (activeUserRow.accessExpiresAt != null &&
+        activeUserRow.accessExpiresAt.getTime() <= Date.now())
+    ) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "تعذّر فتح الوردية",
+          why: "هذا الحساب معطّل أو انتهت مدة صلاحية دخوله",
+          doThis: "راجع مدير النظام لإعادة تفعيل الحساب أو تمديد صلاحيته قبل فتح الوردية",
+        }),
+      });
+    }
 
     const existing = await tx
       .select({ id: shifts.id })
@@ -120,7 +150,9 @@ export async function openShift(
             ? "لديك وردية خدمة زبائن مفتوحة بالفعل في هذا الفرع"
             : shiftType === "PRINT_SERVICES"
               ? "لديك وردية خدمات طباعة مفتوحة بالفعل في هذا الفرع"
-              : "لديك وردية مفتوحة بالفعل في هذا الفرع",
+              : shiftType === "COLLECTION"
+                ? "لديك محفظة تحصيل ذمم مفتوحة بالفعل في هذا الفرع"
+                : "لديك وردية مفتوحة بالفعل في هذا الفرع",
       });
     }
 
@@ -131,6 +163,16 @@ export async function openShift(
     // المدفوعات ويقارنه بالمعدود ⇒ فرق الوردية مسجَّلٌ ومعزولٌ لصاحبها. العمودان openingExpectedCash/
     // openingDiscrepancyReason مُهمَلان الآن (يبقيان null بلا هجرة إسقاط).
     const opening = money(input.openingBalance);
+    if (shiftType === "COLLECTION" && opening.gt(0)) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذّر فتح محفظة تحصيل الذمم",
+          why: `أُدخل رصيد افتتاحي بقيمة ${opening.toFixed(2)} د.ع بينما محفظة التحصيل لا تسحب عهدة نقدية من الخزينة`,
+          doThis: "اجعل الرصيد الافتتاحي صفراً (0 د.ع) ثم أعد فتح محفظة التحصيل",
+        }),
+      });
+    }
     // حتى وردية الرصيد الصفري لا يجوز أن تُفتح بعد إقفال مطابقة اليوم؛ قفل الخزينة
     // المركزي يفرض بوابة اليوم قبل إنشاء صف الوردية، ثم يعاد استعماله لتمويل العهدة إن وجدت.
     await lockCashSourceForUpdate(tx, {

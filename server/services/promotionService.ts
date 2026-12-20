@@ -21,12 +21,15 @@ import {
   payrollItems,
   payrollRuns,
   shifts,
+  userSessions,
   users,
 } from "../../drizzle/schema";
+import { invalidateAuthSessionCache } from "../auth/sessionCacheHooks";
+import { evictUserRealtimeStreams } from "../realtime";
 import { logAuditTx } from "./auditService";
 import { openShiftIdTx } from "./shiftService";
 import { readOpenPenaltiesForTerminationTx } from "./payroll/penaltyAllocations";
-import { requireDb, withTx, type Actor } from "./tx";
+import { enqueuePostCommit, requireDb, withTx, type Actor } from "./tx";
 import { resolveApprovalActor } from "./approval/ownerGate";
 import { extractInsertId } from "../lib/insertId";
 import Decimal from "decimal.js";
@@ -2086,10 +2089,25 @@ export async function completeTerminationTx(
             "لا يمكن تعطيل/تخفيض آخر مدير نشط في النظام — عيّن مديراً آخر أولاً.",
         });
       }
+      const revokedAt = new Date();
       await tx
         .update(users)
-        .set({ isActive: false, sessionsValidFrom: new Date() })
+        .set({ isActive: false, sessionsValidFrom: revokedAt })
         .where(eq(users.id, linkedUser.id));
+      await tx
+        .update(userSessions)
+        .set({ revokedAt })
+        .where(
+          and(
+            eq(userSessions.userId, linkedUser.id),
+            isNull(userSessions.revokedAt),
+          ),
+        );
+      const disabledUid = Number(linkedUser.id);
+      enqueuePostCommit(tx, () => {
+        invalidateAuthSessionCache(disabledUid);
+        evictUserRealtimeStreams(disabledUid);
+      });
       userDisabled = true;
     }
   }

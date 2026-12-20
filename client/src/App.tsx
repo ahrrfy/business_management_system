@@ -34,7 +34,7 @@ import { Redirect, Route, Switch, useLocation } from "wouter";
 import { RedirectKeepQuery } from "@/components/RedirectKeepQuery";
 import { isPublicHost, redirectTargetUrl, resolveHostRedirect } from "@/lib/siteHosts";
 import { STUDIO_ACCESS_ROLES } from "@shared/permissions";
-import { AUDIT_LOGS_GATE, CLOSING_ENTRY_GATE, EDITOR_OPERATION_GATES, INVOICE_CORRECTION_GATE, INVOICE_LIST_GATE, PURCHASE_RETURNS_GOVERNANCE_GATE, RECEPTION_STATION_GATE, RETURNS_WORKSPACE_GATE, SALE_CREATION_OPERATION_GATE, SUPPLIER_PAYMENTS_GOVERNANCE_GATE, WORK_ORDERS_HUB_GATE } from "@/lib/navVisibility";
+import { ADMIN_SETTINGS_HUB_GATE, AUDIT_LOGS_GATE, CLOSING_ENTRY_GATE, CONTENT_DRAFTS_GATE, EDITOR_OPERATION_GATES, INVOICE_CORRECTION_GATE, INVOICE_LIST_GATE, PURCHASE_RETURNS_GOVERNANCE_GATE, RECEPTION_STATION_GATE, RETURNS_WORKSPACE_GATE, SALE_CREATION_OPERATION_GATE, SUPPLIER_PAYMENTS_GOVERNANCE_GATE, WORK_ORDERS_HUB_GATE } from "@/lib/navVisibility";
 import { RECEPTION_HANDOVER_GATE, RECEPTION_INVOICES_GATE, RECEPTION_WORKFLOW_GATE } from "@/lib/receptionOperationsHub";
 import { QuranAudioProvider, pauseGlobalQuranAudio, useQuranAudio } from "@/components/quran/QuranAudioContext";
 
@@ -447,7 +447,7 @@ export default function App() {
       <Route path="/products/new"><Shell><RequireRole module="products" level="FULL" operations={["catalog.createProduct"]}><ProductNew /></RequireRole></Shell></Route>
       {/* الهجين (٢٩/٨): طابور مسودّات المحتوى المولَّدة تلقائياً بعد اعتماد صور الاستوديو —
           أسبق من `/products/:id/edit` لأنّ wouter يطابق بالنصّ (وإلّا ابتلعت :id هذه الشاشة). */}
-      <Route path="/products/content-drafts"><Shell><RequireRole roles={["admin","manager"]} module="products" level="FULL"><ProductContentDrafts /></RequireRole></Shell></Route>
+      <Route path="/products/content-drafts"><Shell><RequireRole gate={CONTENT_DRAFTS_GATE}><ProductContentDrafts /></RequireRole></Shell></Route>
       <Route path="/products/:id/edit"><Shell><RequireRole module="products" level="FULL" canonicalGate={EDITOR_OPERATION_GATES.product}><ProductEdit /></RequireRole></Shell></Route>
       <Route path="/catalog/image-studio"><Shell><StudioRouteAccess><ProductImageStudio /></StudioRouteAccess></Shell></Route>
       {/* gstack B10 (٧/٧/٢٦): موجات الأسعار — تبويب داخل InventoryHub. المسار المستقلّ يبقى للحفاظ على الروابط. */}
@@ -682,7 +682,7 @@ export default function App() {
       <Route path="/year-end"><Redirect to="/closing?tab=yearend" /></Route>
       <Route path="/wip-report"><Redirect to="/closing?tab=wip" /></Route>
       <Route path="/reconcile"><Redirect to="/closing?tab=reconcile" /></Route>
-      <Route path="/settings"><Shell><RequireRole roles={["admin","manager"]}><AdminHub /></RequireRole></Shell></Route>
+      <Route path="/settings"><Shell><RequireRole gate={ADMIN_SETTINGS_HUB_GATE}><AdminHub /></RequireRole></Shell></Route>
       <Route><Shell><NotFound /></Shell></Route>
     </Switch>
     </Suspense>

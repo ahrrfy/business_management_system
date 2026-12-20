@@ -220,6 +220,18 @@ export const AUDIT_LOGS_GATE: RoleGate = {
   operations: ["audit.list", "audit.facets"],
 };
 
+export const CONTENT_DRAFTS_GATE: RoleGate = {
+  operations: ["catalog.listPendingContentDrafts"],
+  roles: ["admin", "manager"],
+  module: "products",
+  level: "FULL",
+};
+
+export const ADMIN_SETTINGS_HUB_GATE: RoleGate = {
+  managerOnly: true,
+  module: "settings",
+};
+
 /**
  * هل يرى المستخدم (بدوره role وصلاحياته الممنوحة override) عنصراً يحمل القيد gate؟
  * قيد الدور يطابق حرفياً منطق AppLayout التاريخي، وmodule يفتح مساراً إضافياً بالمنح الصريح.
@@ -260,11 +272,20 @@ export function canSeeGate(
       return operation != null && operationAllowed(operation);
     });
   if (operationPolicy && gate.module) {
+    const roleSatisfied =
+      isAdmin ||
+      (!gate.managerOnly && !gate.roles) ||
+      (gate.managerOnly === true && role === "manager") ||
+      (gate.roles != null && role != null && gate.roles.includes(role as RoleKey));
     return OPERATION_PERMISSIONS.some(
       (operation) =>
         operation.delegable &&
         (operation.navigationModule ?? operation.module)?.split("|").includes(gate.module!) &&
         (gate.level !== "FULL" || operation.level === "FULL" || operation.kind === "mutation") &&
+        (roleSatisfied ||
+          (operation.roles.length > 0
+            ? !(role != null && operation.roles.includes(role))
+            : !hasModuleAccess(role ?? "", null, gate.module!, gate.level ?? "READ"))) &&
         // A cashier's shift helpers share treasury, but do not authorize its financial pages.
         (gate.module !== "treasury" || operation.domain === "treasury" ||
           ["cashTransfers.list", "cashTransfers.send", "vouchers.list", "vouchers.create", "voucherCategories.list", "shifts.list"].includes(operation.path)) &&
