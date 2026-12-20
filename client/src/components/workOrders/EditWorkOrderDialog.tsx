@@ -172,6 +172,20 @@ export function EditWorkOrderDialog({ workOrderId, onClose, onSaved }: { workOrd
     refreshSnapshot();
   }, [workOrderId, detail.data, detail.error, detail.isLoading, detail.isFetching, preflight.data, preflight.error, preflight.isLoading, preflight.isFetching]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  useEffect(() => {
+    if (!preflight.data) return;
+    const depositD = D(baseline?.deposit ?? detail.data?.deposit ?? 0);
+    const nextPriceD = D(form?.salePrice || "0");
+    const nextExcessD = form && nextPriceD.gt(0) && nextPriceD.lt(depositD) ? round2(depositD.minus(nextPriceD)) : D(0);
+    const cashInsufficientForCardDeposit =
+      D(preflight.data.cardDepositNet ?? "0").gt(0) &&
+      (D(preflight.data.cashDepositNet ?? "0").lte(0) ||
+        (nextExcessD.gt(0) && D(preflight.data.cashDepositNet ?? "0").lt(nextExcessD)));
+    if (cashInsufficientForCardDeposit && (excessRail === "DRAWER" || excessRail === "TREASURY")) {
+      setExcessRail("CARD");
+    }
+  }, [preflight.data, baseline?.deposit, detail.data?.deposit, form?.salePrice, excessRail]);
+
   const update = trpc.workOrders.update.useMutation({
     onSuccess: () => {
       notify.ok("حُفظ التعديل");

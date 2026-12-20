@@ -105,6 +105,46 @@ export function computePrintPosTotals(
   };
 }
 
+export function resolveHeldPrintEditOverpay(input: {
+  editingInvoice: EditingInvoiceInfo;
+  total: number;
+  additionalAmount?: string;
+  editOverpayMode?: PrintEditOverpayMode;
+  customerId: number | null;
+  shiftId: number;
+}): {
+  error?: string;
+  patch: {
+    priorPaymentReceivedAmount?: string;
+    overpayHandling?: "CREDIT" | "CASH_REFUND";
+    overpayRefundShiftId?: number;
+  };
+} {
+  const isReducedBelowPreCollected =
+    !input.additionalAmount && D(input.total).lt(D(input.editingInvoice.preCollected ?? "0"));
+  if (!isReducedBelowPreCollected) return { patch: {} };
+  const resolvedOverpayMode: PrintEditOverpayMode = input.editOverpayMode ?? "NET_ONLY";
+  if (resolvedOverpayMode === "CREDIT" && input.customerId == null) {
+    return {
+      error: "ترصيد الفرق يتطلّب اختيار عميل مسجّل، أو اختر «دفع الصافي فقط (بلا خروج نقدي)».",
+      patch: {},
+    };
+  }
+  if (resolvedOverpayMode === "CASH_REFUND" && input.editingInvoice.paymentMethod === "CARD") {
+    return {
+      error: "لا يجوز صرف فرق الخصم نقداً من الدرج لأن الدفعة الأصلية بالبطاقة؛ اختر «دفع الصافي فقط» أو «رصيد للعميل».",
+      patch: {},
+    };
+  }
+  if (resolvedOverpayMode === "NET_ONLY") {
+    return { patch: { priorPaymentReceivedAmount: round2(D(input.total)).toFixed(2) } };
+  }
+  if (resolvedOverpayMode === "CREDIT") {
+    return { patch: { overpayHandling: "CREDIT" } };
+  }
+  return { patch: { overpayHandling: "CASH_REFUND", overpayRefundShiftId: input.shiftId } };
+}
+
 export function computePrintEditFinancials(
   editingInvoice: EditingInvoiceInfo | null,
   total: number,

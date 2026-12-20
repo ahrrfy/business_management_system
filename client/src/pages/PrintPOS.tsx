@@ -65,7 +65,7 @@ import { HeldOrdersDrawer, type HeldSaleOrder } from "@/components/print-pos/Hel
 import { PrintPosHeader, PrintPosHeaderActions } from "@/components/print-pos/PrintPosHeader";
 import { useLastPosReceipt } from "@/components/pos/useLastPosReceipt";
 import {buildPrintPosReceipt,type PrintReceiptSnapshot} from "@/components/print-pos/printPosReceipt";
-import { buildCorrectedPrintReceipt, CheckoutColumn, computePrintEditFinancials, computePrintPosTotals, mapHeldOrderToPrintTabPatch, preparePrintSingleSubmit, type PaymentMethod, type EditingInvoiceInfo, type PrintEditOverpayMode } from "@/components/print-pos/PrintPosCheckout";
+import { buildCorrectedPrintReceipt, CheckoutColumn, computePrintEditFinancials, computePrintPosTotals, mapHeldOrderToPrintTabPatch, preparePrintSingleSubmit, resolveHeldPrintEditOverpay, type PaymentMethod, type EditingInvoiceInfo, type PrintEditOverpayMode } from "@/components/print-pos/PrintPosCheckout";
 import { useCashierExtraCharges, savedCheckout } from "@/components/pos/useCashierExtraCharges";
 import {checkoutExtraTotal,checkoutExtraPayload,clearedChargeOnlyTender,resolvePosCheckoutSplit,splitCombinedCashierPaid,validateCheckoutExtraCharges,UNDERPAID_EXTRA_CHARGES_ERROR} from "@/components/pos/checkoutExtraAmounts";
 import { lifecycleActionAllowed } from "@/lib/lifecycleActionPermission";
@@ -688,10 +688,11 @@ export default function PrintPOS() {
   const correctSaleMut = trpc.printPos.correctHeldSale.useMutation({
     onSuccess: async (r) => {
       const priorExtra = tab.editingInvoice?.extraCharges ?? null;
-      const correctedInv = priorExtra ? await utils.sales.get.fetch({ invoiceId: r.correctedInvoiceId }).catch(() => null) : null;
+      const reduced = D(r.total).lt(D(tab.editingInvoice?.preCollected ?? "0"));
+      const correctedInv = (priorExtra || reduced) ? await utils.sales.get.fetch({ invoiceId: r.correctedInvoiceId }).catch(() => null) : null;
       const { receipt: rec, grandTotal } = buildCorrectedPrintReceipt({
         correctedInvoiceId: r.correctedInvoiceId, correctedInvoiceNumber: r.correctedInvoiceNumber,
-        serverTotal: r.total, serverPaid: correctedInv?.paidAmount, serverExtraCharges: correctedInv?.extraCharges,
+        serverTotal: r.total, serverPaid: correctedInv?.paidAmount ?? r.settlement?.carriedAmount ?? (reduced ? r.total : undefined), serverExtraCharges: correctedInv?.extraCharges,
         priorExtraCharges: priorExtra, preCollected: tab.editingInvoice?.preCollected, additionalPayInput: tab.payInput,
         cart, rawTotal, invoiceDiscountAmount, cashierName: me.data?.name ?? undefined,
         customerName: selectedCustomer?.name ?? (tab.contactName.trim() || undefined),
@@ -885,18 +886,8 @@ export default function PrintPOS() {
         return;
       }
       const additionalAmount = additionalPaid > 0 ? additionalPaid.toFixed(2) : undefined;
-      const isReducedBelowPreCollected = !additionalAmount && D(total).lt(D(tab.editingInvoice.preCollected ?? "0"));
-      const resolvedOverpayMode: PrintEditOverpayMode = tab.editOverpayMode ?? "NET_ONLY";
-      if (isReducedBelowPreCollected && resolvedOverpayMode === "CREDIT" && tab.customerId == null) {
-        releaseReservedPrintWindow();
-        setMessage({ kind: "err", text: "ترصيد الفرق يتطلّب اختيار عميل مسجّل، أو اختر «دفع الصافي فقط (بلا خروج نقدي)»." });
-        return;
-      }
-      if (isReducedBelowPreCollected && resolvedOverpayMode === "CASH_REFUND" && tab.editingInvoice.paymentMethod === "CARD") {
-        releaseReservedPrintWindow();
-        setMessage({ kind: "err", text: "لا يجوز صرف فرق الخصم نقداً من الدرج لأن الدفعة الأصلية بالبطاقة؛ اختر «دفع الصافي فقط» أو «رصيد للعميل»." });
-        return;
-      }
+      const overpayRes = resolveHeldPrintEditOverpay({ editingInvoice: tab.editingInvoice, total, additionalAmount, editOverpayMode: tab.editOverpayMode, customerId: tab.customerId, shiftId: shift.id });
+      if (overpayRes.error) { releaseReservedPrintWindow(); setMessage({ kind: "err", text: overpayRes.error }); return; }
       correctSaleMut.mutate({
         originalInvoiceId: tab.editingInvoice.id,
         customerId: tab.customerId,
@@ -914,13 +905,7 @@ export default function PrintPOS() {
           externalPaymentAttemptId: tab.externalPayment?.attemptId,
           externalPaymentDeviceId: tab.externalPayment?.deviceId,
         } : null,
-        ...(isReducedBelowPreCollected
-          ? resolvedOverpayMode === "NET_ONLY"
-            ? { priorPaymentReceivedAmount: round2(D(total)).toFixed(2) }
-            : resolvedOverpayMode === "CREDIT"
-              ? { overpayHandling: "CREDIT" as const }
-              : { overpayHandling: "CASH_REFUND" as const, overpayRefundShiftId: shift.id }
-          : {}),
+        ...overpayRes.patch,
         clientRequestId,
       });
       return;

@@ -988,6 +988,7 @@ export async function getWorkOrderControlPreflight(
           eq(receipts.paymentMethod, "CASH"),
           eq(receipts.status, "COMPLETED"),
           sql`(${receipts.referenceNumber} IS NULL OR ${receipts.referenceNumber} <> ${`DLV-FEE-WO-${workOrderId}`})`,
+          sql`(${receipts.internalNote} IS NULL OR ${receipts.internalNote} NOT LIKE 'WORK_ORDER_CUSTOMER_REFUND:APPLIED:%')`,
         ))
     )[0];
     const cardReceipt = (
@@ -998,6 +999,7 @@ export async function getWorkOrderControlPreflight(
           eq(receipts.paymentMethod, "CARD"),
           inArray(receipts.status, ["COMPLETED", "PENDING"]),
           sql`(${receipts.referenceNumber} IS NULL OR ${receipts.referenceNumber} <> ${`DLV-FEE-WO-${workOrderId}`})`,
+          sql`(${receipts.internalNote} IS NULL OR ${receipts.internalNote} NOT LIKE 'WORK_ORDER_CUSTOMER_REFUND:APPLIED:%')`,
         ))
     )[0];
     const cashRefund = round2(money(cashReceipt?.value ?? "0"));

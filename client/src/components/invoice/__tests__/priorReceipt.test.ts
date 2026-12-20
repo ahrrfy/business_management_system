@@ -194,9 +194,11 @@ describe("priorReceipt & bookReversalNetting — منع الخروج النقد�
     expect(depositAdjustTs).toContain("لا يجوز صرف عربون البطاقة نقداً من درج الوردية أو الخزينة");
     expect(depositAdjustTs).toContain("refundTotal.gt(provenCashDepositAvailable)");
 
+    const printPosCheckoutTsx = readRepoFile("client/src/components/print-pos/PrintPosCheckout.tsx");
+    expect(printPosCheckoutTsx).toContain('resolvedOverpayMode === "NET_ONLY"');
+    expect(printPosCheckoutTsx).toContain("priorPaymentReceivedAmount: round2(D(input.total)).toFixed(2)");
     const printPosTsx = readRepoFile("client/src/pages/PrintPOS.tsx");
-    expect(printPosTsx).toContain('resolvedOverpayMode === "NET_ONLY"');
-    expect(printPosTsx).toContain("priorPaymentReceivedAmount: round2(D(total)).toFixed(2)");
+    expect(printPosTsx).toContain("resolveHeldPrintEditOverpay(");
 
     const salesNewTsx = readRepoFile("client/src/pages/SalesInvoiceNew.tsx");
     expect(salesNewTsx).toContain('useState<"CREDIT" | "CASH_REFUND">("CREDIT")');
