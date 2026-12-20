@@ -1,7 +1,8 @@
 import { PASSWORD_POLICY_MSG, isStrongPassword } from "@shared/const";
 import { TRPCError } from "@trpc/server";
 import { and, eq, isNull, ne, or } from "drizzle-orm";
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
+import { appErrorMessage } from "@shared/errors";
 import {
   passwordResetTokens,
   userRecoveryCodes,
@@ -14,14 +15,17 @@ import { withTx, type Actor } from "./tx";
 import { assertCanAdministerUser } from "./userAdminPolicy";
 
 export const PASSWORD_RESET_TTL_MS = 15 * 60 * 1000;
+export const IN_PERSON_RESUME_TTL_MS = 10 * 60 * 1000;
 export const PASSWORD_RESET_MAX_ATTEMPTS = 5;
 export const PASSWORD_RESET_GENERIC_ERROR =
   "تعذّرت إعادة تعيين كلمة المرور. تحقّق من الرمز أو اطلب رمزاً جديداً من المدير.";
 
 const TOKEN_PREFIX = "PR1";
+const IN_PERSON_LOOKUP_PREFIX = "R6-";
 const LOOKUP_BYTES = 12; // 96 bits; base64url => 16 chars.
 const SECRET_BYTES = 32; // 256-bit secret; base64url => 43 chars.
 const TOKEN_RE = /^PR1-([A-Za-z0-9_-]{16})-([A-Za-z0-9_-]{43})$/;
+const IN_PERSON_CODE_RE = /^(\d{6})$/;
 
 function tokenFailure(): TRPCError {
   return new TRPCError({
@@ -51,7 +55,15 @@ export function parsePasswordResetToken(
 ): { token: string; lookupId: string } | null {
   const token = raw.trim();
   const match = TOKEN_RE.exec(token);
-  return match ? { token, lookupId: match[1] } : null;
+  if (match) return { token, lookupId: match[1] };
+  const codeMatch = IN_PERSON_CODE_RE.exec(token);
+  if (codeMatch) {
+    return {
+      token: codeMatch[1],
+      lookupId: `${IN_PERSON_LOOKUP_PREFIX}${codeMatch[1]}`,
+    };
+  }
+  return null;
 }
 
 function hashesEqual(actualHex: string, expectedHex: string): boolean {
@@ -242,6 +254,93 @@ export async function consumePasswordResetToken(
   });
   if (!result.ok) throw tokenFailure();
   return { userId: result.userId, resetAt: result.resetAt };
+}
+
+/**
+ * إصدار رمز استئناف حضوري مكوّن من 6 أرقام صالح لمدة 10 دقائق فقط للكاشير صاحب الوردية المفتوحة،
+ * حتى يختار الموظف كلمته الجديدة بنفسه من شاشة الكاشير دون أن يعرفها المدير أو تتلوث مسؤولية الصندوق.
+ */
+export async function issueInPersonResumeCode(userId: number, actor: Actor) {
+  return withTx(async (tx) => {
+    const target = (
+      await tx
+        .select({ id: users.id, isActive: users.isActive, role: users.role, isOwner: users.isOwner })
+        .from(users)
+        .where(eq(users.id, userId))
+        .for("update")
+        .limit(1)
+    )[0];
+    if (!target) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "المستخدم غير موجود",
+          why: "لم نعثر على الحساب المطلوب إصدار رمز استئناف حضوري له",
+          doThis: "حدّث صفحة المستخدمين وتأكد من الحساب المحدد",
+        }),
+      });
+    }
+    assertCanAdministerUser(actor, target);
+    if (!target.isActive) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "الحساب معطّل حالياً",
+          why: "لا يمكن إصدار رمز استئناف حضوري لحساب موقوف",
+          doThis: "فعّل حساب المستخدم أولاً ثم أصدر رمز الاستئناف",
+        }),
+      });
+    }
+
+    const now = new Date();
+    await tx
+      .update(passwordResetTokens)
+      .set({ invalidatedAt: now })
+      .where(
+        and(
+          eq(passwordResetTokens.userId, userId),
+          isNull(passwordResetTokens.consumedAt),
+          isNull(passwordResetTokens.invalidatedAt),
+        ),
+      );
+
+    let chosenCode: string | null = null;
+    let chosenLookupId: string | null = null;
+    for (let attempt = 0; attempt < 12; attempt++) {
+      const candidateCode = String(randomInt(100_000, 1_000_000));
+      const candidateLookup = `${IN_PERSON_LOOKUP_PREFIX}${candidateCode}`;
+      const existing = await tx
+        .select({ id: passwordResetTokens.id })
+        .from(passwordResetTokens)
+        .where(eq(passwordResetTokens.lookupId, candidateLookup))
+        .limit(1);
+      if (existing.length === 0) {
+        chosenCode = candidateCode;
+        chosenLookupId = candidateLookup;
+        break;
+      }
+    }
+    if (!chosenCode || !chosenLookupId) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعذّر توليد رمز استئناف فريد",
+          why: "تكرّرت محاولات حجز رمز سداسي غير مستخدم",
+          doThis: "أعد الضغط على زر إصدار الرمز الحضوري لتوليد رقم جديد",
+        }),
+      });
+    }
+
+    const expiresAt = new Date(now.getTime() + IN_PERSON_RESUME_TTL_MS);
+    await tx.insert(passwordResetTokens).values({
+      userId,
+      lookupId: chosenLookupId,
+      tokenHash: hashPasswordResetToken(chosenCode),
+      expiresAt,
+      createdByUserId: actor.userId,
+    });
+    return { code: chosenCode, expiresAt };
+  });
 }
 
 /**

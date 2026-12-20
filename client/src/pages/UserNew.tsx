@@ -106,6 +106,8 @@ export default function UserNew() {
       mustChangePassword: account.mustChangePassword,
       operationPolicy: account.operationPolicy ?? null,
       operationalCaps: account.operationalCaps ?? null,
+      accessExpiryDate: account.accessExpiryDate || null,
+      linkEmployeeId: account.linkEmployeeId ?? null,
     });
   }
 

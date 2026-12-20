@@ -5,17 +5,25 @@ import { Label } from "@/components/ui/label";
 import { PasswordInput } from "@/components/form/PasswordInput";
 import { IntlPhoneInput } from "@/components/form/IntlPhoneInput";
 import { OperationPermissionMatrix } from "@/components/form/OperationPermissionMatrix";
+import { LiveEffectiveMirrorPanel } from "@/components/permissions/LiveEffectiveMirrorPanel";
 import { OperationalCapsPanel } from "@/components/permissions/OperationalCapsPanel";
+import { PermissionCardsMatrix } from "@/components/permissions/PermissionCardsMatrix";
+import { UserEmployeeLinkField } from "@/components/users/UserEmployeeLinkField";
 import {
   resolveOperationalCaps,
   type OperationalCaps,
 } from "@shared/atomicPermissions";
-import { dailyOperationPaths } from "@shared/roleOperationPresets";
+import {
+  buildDefaultRoleOperationPolicy,
+  dailyOperationPaths,
+  hasRoleOperationPreset,
+} from "@shared/roleOperationPresets";
 import {
   buildOperationPolicyFromLegacy,
   resolveOperationPolicy,
   type OperationPolicy,
 } from "@shared/operationPermissions";
+import { cloneUserOperationPolicy } from "@shared/permissionCardsCatalog";
 import { isStrongPassword, PASSWORD_POLICY_MSG, USERNAME_POLICY_MSG, USERNAME_REGEX } from "@shared/const";
 import {
   ROLES,
@@ -60,13 +68,15 @@ export interface AccountFieldsValue {
   mustChangePassword: boolean;
   operationPolicy?: OperationPolicy | null;
   operationalCaps?: OperationalCaps | null;
+  accessExpiryDate?: string;
+  linkEmployeeId?: number | null;
 }
 
 export const emptyAccountValue: AccountFieldsValue = {
   name: "", email: "", username: "", password: "", passwordConfirm: "",
   phone: "", jobTitle: "", hiredAt: "",
   role: "user", customRoleId: null, branchId: "", permsOverride: {}, mustChangePassword: true,
-  operationalCaps: null,
+  operationalCaps: null, accessExpiryDate: "", linkEmployeeId: null,
 };
 
 /** تحويل الاسم العربي إلى بريد مقترح @alroya.local. */
@@ -138,9 +148,11 @@ export function AccountFields({
   const [emailChecked, setEmailChecked] = useState(false);
   const [usernameError, setUsernameError] = useState("");
   const [usernameChecked, setUsernameChecked] = useState(false);
+  const [showDetailedTable, setShowDetailedTable] = useState(false);
 
   const branches = trpc.branches.list.useQuery();
   const rolesQ = trpc.roles.list.useQuery();
+  const cloneUsersQ = trpc.users.list.useQuery({ limit: 200 }, { staleTime: 30_000 });
   const customRoles = rolesQ.data?.custom ?? [];
 
   const roleInfo = ROLES.find((r) => r.key === value.role);
@@ -164,20 +176,25 @@ export function AccountFields({
       ROLE_TEMPLATES[base],
       selectedCustomRole?.permissions as PermissionMap | null,
     );
-    return selectedCustomRole?.operationPolicy
-      ? resolveOperationPolicy(
-          base,
-          modules,
-          selectedCustomRole.operationPolicy,
-          null,
-          selectedCustomRole.permissions as PermissionMap | null,
-        )
-      : buildOperationPolicyFromLegacy(
-          base,
-          modules,
-          selectedCustomRole?.atomicPermissions as Record<string, boolean> | null | undefined,
-          selectedCustomRole?.permissions as PermissionMap | null,
-        );
+    const rKey = String(selectedCustomRole?.key ?? base);
+    if (selectedCustomRole?.operationPolicy) {
+      return resolveOperationPolicy(
+        base,
+        modules,
+        selectedCustomRole.operationPolicy,
+        null,
+        selectedCustomRole.permissions as PermissionMap | null,
+      );
+    }
+    if (hasRoleOperationPreset(rKey)) {
+      return buildDefaultRoleOperationPolicy(rKey, base, modules);
+    }
+    return buildOperationPolicyFromLegacy(
+      base,
+      modules,
+      selectedCustomRole?.atomicPermissions as Record<string, boolean> | null | undefined,
+      selectedCustomRole?.permissions as PermissionMap | null,
+    );
   }, [selectedCustomRole, value.role]);
   const branchWarn = value.role !== "admin" && value.branchId === "";
   const customCount = Object.keys(value.permsOverride).length;
@@ -225,15 +242,11 @@ export function AccountFields({
     }
   }, [suggestName, onChange, utils.users.suggestUsername]);
 
-  // اقتراح تلقائي لاسم المستخدم/البريد إن كانا فارغين (يُستدعى عند مغادرة حقل الاسم أو عبر إشارة).
+  // اقتراح تلقائي لاسم المستخدم فقط (دون تعبئة بريد وهمي @alroya.local)
   const maybeAutoSuggest = useCallback(async () => {
     if (!suggestName) return;
     if (!value.username.trim()) await fillSuggestedUsername();
-    if (!value.email.trim()) {
-      const s = suggestEmail(suggestName);
-      if (s) onChange({ email: s });
-    }
-  }, [suggestName, value.username, value.email, fillSuggestedUsername, onChange]);
+  }, [suggestName, value.username, fillSuggestedUsername]);
 
   // إشارة الاقتراح التلقائي (شاشة الموظف عند فتح وضع «إنشاء حساب جديد»).
   const lastSignal = useRef<number | undefined>(autoSuggestSignal);
@@ -289,6 +302,31 @@ export function AccountFields({
 
   return (
     <div className="space-y-4">
+      {showJobData && (
+        <Card>
+          <CardHeader><CardTitle className="text-base">ربط اختياري بملف الموظف في الموارد البشرية</CardTitle></CardHeader>
+          <CardContent>
+            <UserEmployeeLinkField
+              value={value.linkEmployeeId ?? null}
+              onSelectEmployee={(emp) => {
+                if (!emp) {
+                  onChange({ linkEmployeeId: null });
+                  return;
+                }
+                onChange({
+                  linkEmployeeId: emp.id,
+                  ...(value.name.trim() === "" ? { name: emp.fullName } : {}),
+                  ...(value.phone.trim() === "" && emp.phone ? { phone: emp.phone } : {}),
+                  ...(value.jobTitle.trim() === "" && emp.position ? { jobTitle: emp.position } : {}),
+                  ...(value.hiredAt === "" && emp.hireDate ? { hiredAt: emp.hireDate } : {}),
+                  ...(value.branchId === "" && emp.branchId ? { branchId: emp.branchId } : {}),
+                });
+              }}
+            />
+          </CardContent>
+        </Card>
+      )}
+
       {/* بيانات الدخول */}
       <Card>
         <CardHeader><CardTitle className="text-base">بيانات الدخول</CardTitle></CardHeader>
@@ -333,7 +371,7 @@ export function AccountFields({
               value={value.email}
               onChange={(e) => { onChange({ email: e.target.value }); setEmailChecked(false); setEmailError(""); }}
               onBlur={() => void checkEmailFn()}
-              placeholder="user@alroya.local"
+              placeholder="name@company.com"
               className={emailError ? "border-destructive" : emailChecked && !emailError ? "border-[var(--sem-pos)]" : ""}
             />
             {emailError && <p className="text-[11px] text-destructive">{emailError}</p>}
@@ -384,6 +422,17 @@ export function AccountFields({
               <Label htmlFor="acc-hired">تاريخ التوظيف</Label>
               <Input id="acc-hired" type="date" dir="ltr" value={value.hiredAt} onChange={(e) => onChange({ hiredAt: e.target.value })} />
             </div>
+            <div className="space-y-1">
+              <Label htmlFor="acc-expiry">تاريخ انتهاء الحساب تلقائياً (اختياري)</Label>
+              <Input
+                id="acc-expiry"
+                type="date"
+                dir="ltr"
+                value={value.accessExpiryDate ?? ""}
+                onChange={(e) => onChange({ accessExpiryDate: e.target.value })}
+              />
+              <p className="text-[11px] text-muted-foreground">اتركه فارغاً للحساب الدائم، أو حدّد تاريخاً لموظفي التدريب والمواسم.</p>
+            </div>
           </CardContent>
         </Card>
       )}
@@ -432,34 +481,112 @@ export function AccountFields({
               </p>
             )}
           </div>
+          <div className="space-y-1 md:col-span-2">
+            <Label htmlFor="acc-clone-user">نسخ الصلاحيات والسقوف من مستخدم قائم (اختياري)</Label>
+            <select
+              id="acc-clone-user"
+              className={selectCls}
+              value=""
+              onChange={(e) => {
+                const uid = Number(e.target.value);
+                const src = (cloneUsersQ.data?.rows ?? []).find((u) => Number(u.id) === uid);
+                if (!src) return;
+                onChange({
+                  role: (src.role as RoleKey) ?? "user",
+                  customRoleId: (src.customRoleId as number | null) ?? null,
+                  ...(src.branchId && value.branchId === "" ? { branchId: Number(src.branchId) } : {}),
+                  operationPolicy: cloneUserOperationPolicy(
+                    {
+                      role: src.role,
+                      customRoleId: (src.customRoleId as number | null) ?? null,
+                      operationPolicy: (src.operationPolicy as OperationPolicy | null) ?? null,
+                      permissionsOverride:
+                        ((src as { permissionsOverride?: PermissionMap | null }).permissionsOverride as PermissionMap | null) ??
+                        null,
+                      atomicPermissions:
+                        ((src as { atomicPermissions?: Record<string, boolean> | null }).atomicPermissions as Record<string, boolean> | null) ??
+                        null,
+                    },
+                    customRoles,
+                  ),
+                  operationalCaps: (src.operationalCaps as OperationalCaps | null) ?? null,
+                });
+              }}
+            >
+              <option value="">اختر مستخدماً لنسخ دوره واستثناءاته وسقوفه بنقرة واحدة...</option>
+              {(cloneUsersQ.data?.rows ?? []).map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.name} ({u.customRoleLabel ?? u.role})
+                </option>
+              ))}
+            </select>
+          </div>
         </CardContent>
       </Card>
 
       {/* الصلاحيات */}
       <Card>
-        <CardHeader>
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
           <CardTitle className="text-base">
-            الصلاحيات
+            بطاقات الصلاحيات التشغيلية والاستثناءات الفردية
             {customCount > 0 && (
               <span className="text-[10px] font-medium text-primary mr-2 align-middle">{customCount} مخصّص</span>
             )}
           </CardTitle>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => setShowDetailedTable((v) => !v)}
+            className="h-8 text-xs"
+          >
+            {showDetailedTable ? "عرض البطاقات الذكية (10 أقسام)" : "عرض الجدول التفصيلي المتقدم"}
+          </Button>
         </CardHeader>
-        <CardContent>
-          <OperationPermissionMatrix
+        <CardContent className="space-y-4">
+          {showDetailedTable ? (
+            <OperationPermissionMatrix
+              mode="user"
+              value={value.operationPolicy ?? null}
+              inherited={inheritedOperationPolicy}
+              onChange={(operationPolicy) => onChange({ operationPolicy })}
+              dailyOperationPaths={dailyOperationPaths(
+                String(selectedCustomRole?.key ?? effectiveBaseRole),
+                effectiveBaseRole,
+              )}
+              operationalCaps={value.operationalCaps ?? null}
+              inheritedOperationalCaps={inheritedOperationalCaps}
+              onOperationalCapsChange={(operationalCaps) =>
+                onChange({ operationalCaps })
+              }
+            />
+          ) : (
+            <PermissionCardsMatrix
+              mode="user"
+              baseRole={effectiveBaseRole}
+              modules={applyPermissionOverrides(
+                ROLE_TEMPLATES[effectiveBaseRole],
+                selectedCustomRole?.permissions as PermissionMap | null,
+              )}
+              value={value.operationPolicy ?? null}
+              inherited={inheritedOperationPolicy}
+              onChange={(operationPolicy) => onChange({ operationPolicy })}
+            />
+          )}
+
+          <LiveEffectiveMirrorPanel
             mode="user"
+            baseRole={effectiveBaseRole}
+            roleKey={selectedCustomRole?.key ?? effectiveBaseRole}
+            roleLabel={selectedCustomRole?.label ?? roleInfo?.label}
+            modules={applyPermissionOverrides(
+              ROLE_TEMPLATES[effectiveBaseRole],
+              selectedCustomRole?.permissions as PermissionMap | null,
+            )}
             value={value.operationPolicy ?? null}
             inherited={inheritedOperationPolicy}
+            linkedEmployeeId={value.linkEmployeeId ?? null}
             onChange={(operationPolicy) => onChange({ operationPolicy })}
-            dailyOperationPaths={dailyOperationPaths(
-              String(selectedCustomRole?.key ?? effectiveBaseRole),
-              effectiveBaseRole,
-            )}
-            operationalCaps={value.operationalCaps ?? null}
-            inheritedOperationalCaps={inheritedOperationalCaps}
-            onOperationalCapsChange={(operationalCaps) =>
-              onChange({ operationalCaps })
-            }
           />
           <div className="mt-4 space-y-2 border-t pt-4">
             <div className="flex flex-wrap items-center justify-between gap-2">

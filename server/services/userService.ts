@@ -47,11 +47,13 @@ import {
   recordAccountAuthenticationFailure,
 } from "./accountAuthenticationLockout";
 import {
+  auditLogs,
   branches,
   cashTransfers,
   deliveryConsignments,
   deliveryParties,
   deliveryPartyMembers,
+  employees,
   passwordResetTokens,
   productPhotographyLocks,
   receipts,
@@ -134,6 +136,8 @@ export interface CreateUserInput {
   operationalCaps?: OperationalCaps | null;
   operationPolicy?: OperationPolicy | null;
   mustChangePassword?: boolean;
+  accessExpiryDate?: string | null;
+  linkEmployeeId?: number | null;
 }
 
 export interface UpdateUserInput {
@@ -155,6 +159,8 @@ export interface UpdateUserInput {
   operationalCaps?: OperationalCaps | null;
   operationPolicy?: OperationPolicy | null;
   expectedOperationPolicyRevision?: number;
+  accessExpiryDate?: string | null;
+  linkEmployeeId?: number | null;
 }
 
 export interface ListUsersInput {
@@ -191,6 +197,13 @@ const SAFE_COLUMNS = {
   createdAt: users.createdAt,
   hasBadgeBarcode: sql<boolean>`CASE WHEN ${users.badgeBarcode} IS NOT NULL THEN TRUE ELSE FALSE END`,
   hasPin: sql<boolean>`CASE WHEN ${users.pinHash} IS NOT NULL THEN TRUE ELSE FALSE END`,
+  isTemporarilyLocked: sql<boolean>`CASE WHEN ${users.lockedUntil} IS NOT NULL AND ${users.lockedUntil} > NOW() THEN TRUE ELSE FALSE END`,
+  isTempPasswordExpired: sql<boolean>`CASE WHEN ${users.mustChangePassword} = TRUE AND ${users.tempPasswordExpiresAt} IS NOT NULL AND ${users.tempPasswordExpiresAt} <= NOW() THEN TRUE ELSE FALSE END`,
+  isAccessExpired: sql<boolean>`CASE WHEN ${users.accessExpiresAt} IS NOT NULL AND ${users.accessExpiresAt} <= NOW() THEN TRUE ELSE FALSE END`,
+  accessExpiryDate: sql<string | null>`CASE WHEN ${users.accessExpiresAt} IS NOT NULL THEN DATE_FORMAT(${users.accessExpiresAt}, '%Y-%m-%d') ELSE NULL END`,
+  hasOpenShift: sql<boolean>`EXISTS (SELECT 1 FROM ${shifts} sh_open WHERE sh_open.userId = ${users.id} AND sh_open.shiftStatus = 'OPEN')`,
+  linkedEmployeeId: sql<number | null>`(SELECT emp_l.id FROM ${employees} emp_l WHERE emp_l.userId = ${users.id} LIMIT 1)`,
+  linkedEmployeeName: sql<string | null>`(SELECT TRIM(CONCAT_WS(' ', emp_l.firstName, emp_l.fatherName, emp_l.grandfatherName, emp_l.lastName)) FROM ${employees} emp_l WHERE emp_l.userId = ${users.id} LIMIT 1)`,
 } as const;
 
 function normEmail(s: string | null | undefined): string {
@@ -264,11 +277,19 @@ function sameOperationalCaps(a: OperationalCaps | null | undefined, b: Operation
 }
 
 export async function assertNotLastActiveAdmin(tx: any, excludeUserId: number) {
+  const now = new Date();
   const other = (
     await tx
       .select({ id: users.id })
       .from(users)
-      .where(and(eq(users.role, "admin"), eq(users.isActive, true), ne(users.id, excludeUserId)))
+      .where(
+        and(
+          eq(users.role, "admin"),
+          eq(users.isActive, true),
+          or(isNull(users.accessExpiresAt), gt(users.accessExpiresAt, now)),
+          ne(users.id, excludeUserId),
+        ),
+      )
       // قفلُ المدير البديل يمنع سباق معاملتين ترى كلٌّ منهما الأخرى ثم تعطّلان المديرين معاً.
       // إن تعارضتا، تتراجع إحداهما/تنتظر ثم تعيد الفحص على الحالة الملتزمة، فيبقى مدير نشط.
       .for("update")
@@ -395,6 +416,7 @@ export async function createUserTx(
         operationPolicyRevision: operationPolicy ? 1 : 0,
         mustChangePassword: mustChange,
         tempPasswordExpiresAt: expiresAt,
+        accessExpiresAt: parseAccessExpiryEndOfDay(input.accessExpiryDate),
         // AUTH-02: حدّ الإبطال أقدم بثانيتين من الإنشاء كي لا تُرفَض أوّل جلسةٍ يُصدرها دخولٌ
         // يقع في نفس ثانية الإنشاء (الإبطال يرفض iat <= validFromSec). نطرح ٢٠٠٠ms (لا ١٠٠٠)
         // لأنّ عمود TIMESTAMP يُقرِّب لأقرب ثانية ⇒ قد يستردّ التقريب ~٥٠٠ms؛ ثانيتان تضمنان
@@ -402,6 +424,9 @@ export async function createUserTx(
         sessionsValidFrom: new Date(Date.now() - 2000),
       });
       const userId = extractInsertId(res);
+      if (input.linkEmployeeId != null) {
+        await bindEmployeeToUserTx(tx, userId, input.linkEmployeeId, assignedBranchId);
+      }
       if (operationPolicy)
         await auditOperationPolicyTx(
           tx,
@@ -431,7 +456,10 @@ export async function updateUser(
     const locked = await lockIdentityAdministrationTx(tx, requestActor, {
       userIds: [input.userId],
       roleIds: input.customRoleId == null ? [] : [input.customRoleId],
-      includeActiveAdmins: input.role !== undefined || input.customRoleId !== undefined,
+      includeActiveAdmins:
+        input.role !== undefined ||
+        input.customRoleId !== undefined ||
+        input.accessExpiryDate !== undefined,
     });
     const actor = locked.actor;
     const existing = locked.users.get(input.userId);
@@ -464,6 +492,46 @@ export async function updateUser(
     if (input.phone !== undefined) patch.phone = input.phone?.trim() || null;
     if (input.jobTitle !== undefined) patch.jobTitle = input.jobTitle?.trim() || null;
     if (input.hiredAt !== undefined) patch.hiredAt = input.hiredAt ? new Date(input.hiredAt) : null;
+    if (input.accessExpiryDate !== undefined) {
+      const nextExpiry = parseAccessExpiryEndOfDay(input.accessExpiryDate);
+      const willBeOwner =
+        input.isOwner !== undefined
+          ? Boolean(input.isOwner)
+          : Boolean((existing as { isOwner?: boolean }).isOwner);
+      if (nextExpiry instanceof Date && willBeOwner) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "لا يمكن تحديد تاريخ انتهاء لحساب مالك المنشأة",
+            why: "حساب مالك المنشأة هو المرجع الإداري الأعلى ولا يجوز تعريضه للإيقاف التلقائي",
+            doThis: "اترك حقل تاريخ الانتهاء فارغاً لحساب المالك",
+          }),
+        });
+      }
+      if (nextExpiry instanceof Date && existing.role === "admin") {
+        const hasNonExpiringReplacementAdmin = Array.from(locked.users.values()).some(
+          (user) =>
+            user.id !== input.userId &&
+            user.role === "admin" &&
+            user.isActive &&
+            user.accessExpiresAt == null,
+        );
+        if (!hasNonExpiringReplacementAdmin) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: "لا يمكن وضع تاريخ انتهاء لآخر مدير نظام دائم",
+              why: "تحديد تاريخ انتهاء دون وجود مدير نظام آخر نشط وغير محدد المدة سيؤدي إلى قفل الإدارة بالكامل",
+              doThis: "عيّن مدير نظام آخر دائم النشاط بلا تاريخ انتهاء أولاً",
+            }),
+          });
+        }
+      }
+      patch.accessExpiresAt = nextExpiry;
+      if (nextExpiry instanceof Date && nextExpiry <= new Date()) {
+        patch.sessionsValidFrom = new Date();
+      }
+    }
 
     // مالك النظام (isOwner): حارسان أمنيان لمنع تصعيد الصلاحيات وقفل الحساب:
     //  1) فقط مالك حالي يمنح/يسحب الصفة (وإلا لأمكن لأدمن عادي أن يرفع نفسه لمالك).
@@ -512,7 +580,7 @@ export async function updateUser(
           });
         }
         if (existing.role === "admin" && nextRole !== "admin" &&
-          !Array.from(locked.users.values()).some((user) => user.id !== input.userId && user.role === "admin" && user.isActive)) {
+          !Array.from(locked.users.values()).some((user) => user.id !== input.userId && user.role === "admin" && user.isActive && user.accessExpiresAt == null)) {
           throw new TRPCError({
             code: "BAD_REQUEST",
             message: "لا يمكن تعطيل/تخفيض آخر مدير نشط في النظام — عيّن مديراً آخر أولاً.",
@@ -533,6 +601,22 @@ export async function updateUser(
       // تغيير الدور إلى غير إداري لا يجوز أن يترك الحساب بلا فرع؛ نتحقق من الفرع الفعلي النهائي.
       const assignedBranchId = input.branchId !== undefined ? input.branchId : existing.branchId;
       await assertUserBranchAssignmentTx(tx, assignedBranchId, (nextRole ?? existing.role) as Role);
+      const branchChanged =
+        input.branchId !== undefined &&
+        Number(input.branchId ?? 0) !== Number(existing.branchId ?? 0);
+      const roleOrCustomChanged =
+        nextRole !== undefined &&
+        (nextRole !== existing.role || (nextCustomRoleId ?? null) !== (existing.customRoleId ?? null));
+      if (
+        (branchChanged || roleOrCustomChanged) &&
+        typeof (tx as { insert?: unknown }).insert === "function"
+      ) {
+        await assertUserDeactivationCustodyClearTx(
+          tx,
+          input.userId,
+          existing.name ?? `#${input.userId}`,
+        );
+      }
       if (input.branchId !== undefined) patch.branchId = input.branchId ?? null;
     }
     const requestedOverride = input.permissionsOverride === undefined
@@ -685,7 +769,8 @@ export async function updateUser(
         });
     }
 
-    if (Object.keys(patch).length === 0)
+    const employeeLinkRequested = input.linkEmployeeId !== undefined;
+    if (Object.keys(patch).length === 0 && !employeeLinkRequested)
       return { userId: input.userId, changed: false, operationPolicyRevision };
     try {
       locked.assertAuthority();
@@ -695,7 +780,23 @@ export async function updateUser(
           .set({ revokedAt: patch.sessionsValidFrom })
           .where(and(eq(userSessions.userId, input.userId), isNull(userSessions.revokedAt)));
       }
-      await tx.update(users).set(patch).where(eq(users.id, input.userId));
+      if (Object.keys(patch).length > 0) {
+        await tx.update(users).set(patch).where(eq(users.id, input.userId));
+      }
+      const effectiveBranchId =
+        input.branchId !== undefined ? (input.branchId ?? null) : (existing.branchId ?? null);
+      if (employeeLinkRequested) {
+        await bindEmployeeToUserTx(tx, input.userId, input.linkEmployeeId ?? null, effectiveBranchId);
+      } else if (
+        input.branchId !== undefined &&
+        effectiveBranchId != null &&
+        typeof (tx as { insert?: unknown }).insert === "function"
+      ) {
+        await tx
+          .update(employees)
+          .set({ branchId: effectiveBranchId })
+          .where(eq(employees.userId, input.userId));
+      }
     } catch (e) { rethrowDup(e); }
     if (policyChanged)
       await auditOperationPolicyTx(
@@ -1036,13 +1137,31 @@ export async function resetUserPassword(
   userId: number,
   newPassword: string,
   actor: Actor,
-  options?: { mustChange?: boolean }
+  options?: { mustChange?: boolean; rejectIfOpenShift?: boolean }
 ) {
   const result = await withTx(async (tx) => {
     assertPasswordPolicy(newPassword);
     const u = (await tx.select({ id: users.id, role: users.role, isOwner: users.isOwner }).from(users).where(eq(users.id, userId)).for("update").limit(1))[0];
     if (!u) throw new TRPCError({ code: "NOT_FOUND", message: "المستخدم غير موجود" });
     assertCanAdministerUser(actor, u);
+    if (options?.rejectIfOpenShift && typeof (tx as { select?: unknown }).select === "function") {
+      const [openShift] = await tx
+        .select({ id: shifts.id, shiftType: shifts.shiftType })
+        .from(shifts)
+        .where(and(eq(shifts.userId, userId), eq(shifts.status, "OPEN")))
+        .for("share")
+        .limit(1);
+      if (openShift) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "لا يمكن تغيير كلمة المرور مباشرة أثناء وجود وردية مفتوحة باسم الموظف",
+            why: `الموظف يحمل حالياً عهدة وردية مفتوحة (#${openShift.id})، وتغيير كلمته عن بُعد يخلّ بالمسؤولية الفردية عن الصندوق`,
+            doThis: "استخدم زر «إصدار رمز استئناف حضوري (6 أرقام - 10 دقائق)» ليدخل الموظف كلمته الجديدة بنفسه أمام شاشة الكاشير، أو أغلق الوردية أولاً",
+          }),
+        });
+      }
+    }
     const mustChange = options?.mustChange ?? true;
     const expiresAt = mustChange ? new Date(Date.now() + 72 * 60 * 60 * 1000) : null;
     const now = new Date();
@@ -2108,3 +2227,232 @@ export async function clearMyBadgeBarcode(
 }
 
 export const PASSWORD_MIN = PASSWORD_MIN_LEN;
+
+function parseAccessExpiryEndOfDay(raw: string | null | undefined): Date | null {
+  if (raw == null || raw.trim() === "") return null;
+  const trimmed = raw.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تاريخ انتهاء الحساب غير صالح",
+        why: "يجب أن يكون تاريخ الانتهاء بصيغة YYYY-MM-DD",
+        doThis: "اختر تاريخ انتهاء صحيحاً من التقويم أو اتركه فارغاً للحساب الدائم",
+      }),
+    });
+  }
+  const dt = new Date(`${trimmed}T20:59:59.000Z`); // 23:59:59 توقيت بغداد (+03:00)
+  if (Number.isNaN(dt.getTime())) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تاريخ انتهاء الحساب غير صالح",
+        why: "تعذّر تفسير التاريخ المدخل",
+        doThis: "اختر تاريخاً صالحاً من حقل التاريخ",
+      }),
+    });
+  }
+  return dt;
+}
+
+async function bindEmployeeToUserTx(
+  tx: Tx,
+  userId: number,
+  employeeId: number | null,
+  syncBranchId: number | null,
+): Promise<void> {
+  await tx.update(employees).set({ userId: null }).where(eq(employees.userId, userId));
+  if (employeeId == null) return;
+  const [emp] = await tx
+    .select({ id: employees.id, userId: employees.userId })
+    .from(employees)
+    .where(eq(employees.id, employeeId))
+    .for("update")
+    .limit(1);
+  if (!emp) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: appErrorMessage({
+        what: "ملف الموظف غير موجود",
+        why: "لم نعثر على سجل الموظف المحدد في الموارد البشرية",
+        doThis: "حدّث قائمة الموظفين واختر موظفاً قائماً غير مرتبط بحساب آخر",
+      }),
+    });
+  }
+  if (emp.userId != null && Number(emp.userId) !== userId) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: appErrorMessage({
+        what: "ملف الموظف مرتبط بحساب مستخدم آخر",
+        why: "لا يمكن ربط ملف موظف واحد بأكثر من حساب دخول",
+        doThis: "اختر موظفاً غير مرتبط أو افكك ارتباط الحساب السابق أولاً",
+      }),
+    });
+  }
+  await tx
+    .update(employees)
+    .set({
+      userId,
+      ...(syncBranchId != null ? { branchId: syncBranchId } : {}),
+    })
+    .where(eq(employees.id, employeeId));
+}
+
+export async function listUnlinkedEmployeesForUserAccount(opts: {
+  includeEmployeeId?: number | null;
+} = {}) {
+  const db = getDb();
+  if (!db) return [];
+  const includeId = opts.includeEmployeeId ?? null;
+  const cond = includeId
+    ? and(
+        eq(employees.isActive, true),
+        or(isNull(employees.userId), eq(employees.id, includeId)),
+      )
+    : and(eq(employees.isActive, true), isNull(employees.userId));
+  const rows = await db
+    .select({
+      id: employees.id,
+      firstName: employees.firstName,
+      fatherName: employees.fatherName,
+      grandfatherName: employees.grandfatherName,
+      lastName: employees.lastName,
+      phone: employees.phone,
+      position: employees.position,
+      hireDate: employees.hireDate,
+      branchId: employees.branchId,
+    })
+    .from(employees)
+    .where(cond)
+    .orderBy(asc(employees.firstName), asc(employees.id))
+    .limit(200);
+  return rows.map((r) => ({
+    id: Number(r.id),
+    fullName: [r.firstName, r.fatherName, r.grandfatherName, r.lastName]
+      .map((s) => (s ?? "").trim())
+      .filter(Boolean)
+      .join(" "),
+    phone: r.phone ?? "",
+    position: r.position ?? "",
+    hireDate: r.hireDate ? String(r.hireDate).slice(0, 10) : "",
+    branchId: r.branchId == null ? null : Number(r.branchId),
+  }));
+}
+
+export async function setUserPasswordDirect(
+  input: { userId: number; newPassword: string; mustChangePassword: boolean },
+  actor: Actor,
+) {
+  return resetUserPassword(input.userId, input.newPassword, actor, {
+    mustChange: input.mustChangePassword,
+    rejectIfOpenShift: true,
+  });
+}
+
+export async function unlockTemporarilyLockedUser(userId: number, actor: Actor) {
+  const res = await withTx(async (tx) => {
+    const [target] = await tx
+      .select({ id: users.id, role: users.role, isOwner: users.isOwner })
+      .from(users)
+      .where(eq(users.id, userId))
+      .for("update")
+      .limit(1);
+    if (!target) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "المستخدم غير موجود",
+          why: "لم نعثر على الحساب المطلوب فك قفله المؤقت",
+          doThis: "حدّث قائمة المستخدمين ثم أعد المحاولة",
+        }),
+      });
+    }
+    assertCanAdministerUser(actor, target);
+    await tx
+      .update(users)
+      .set({
+        failedLoginAttempts: 0,
+        lockedUntil: null,
+        lastFailedLoginAt: null,
+      })
+      .where(eq(users.id, userId));
+    return { userId, unlocked: true };
+  });
+  invalidateAuthSessionCache(userId);
+  return res;
+}
+
+export async function extendUserTempPasswordExpiry(userId: number, actor: Actor) {
+  const res = await withTx(async (tx) => {
+    const [target] = await tx
+      .select({
+        id: users.id,
+        role: users.role,
+        isOwner: users.isOwner,
+        mustChangePassword: users.mustChangePassword,
+      })
+      .from(users)
+      .where(eq(users.id, userId))
+      .for("update")
+      .limit(1);
+    if (!target) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "المستخدم غير موجود",
+          why: "لم نعثر على الحساب المطلوب تمديد مهلة كلمته المؤقتة",
+          doThis: "حدّث قائمة المستخدمين ثم أعد المحاولة",
+        }),
+      });
+    }
+    assertCanAdministerUser(actor, target);
+    const nextExpiry = new Date(Date.now() + 72 * 60 * 60 * 1000);
+    await tx
+      .update(users)
+      .set({
+        mustChangePassword: true,
+        tempPasswordExpiresAt: nextExpiry,
+        failedLoginAttempts: 0,
+        lockedUntil: null,
+        lastFailedLoginAt: null,
+      })
+      .where(eq(users.id, userId));
+    return { userId, expiresAt: nextExpiry };
+  });
+  invalidateAuthSessionCache(userId);
+  return res;
+}
+
+export async function listUserPermissionAuditHistory(userId: number) {
+  const db = getDb();
+  if (!db) return [];
+  const rows = await db
+    .select({
+      id: auditLogs.id,
+      action: auditLogs.action,
+      actorUserId: auditLogs.userId,
+      actorName: users.name,
+      oldValue: auditLogs.oldValue,
+      newValue: auditLogs.newValue,
+      createdAt: auditLogs.createdAt,
+    })
+    .from(auditLogs)
+    .leftJoin(users, eq(users.id, auditLogs.userId))
+    .where(
+      and(
+        eq(auditLogs.entityType, "user"),
+        eq(auditLogs.entityId, String(userId)),
+      ),
+    )
+    .orderBy(desc(auditLogs.id))
+    .limit(25);
+  return rows.map((r) => ({
+    id: Number(r.id),
+    action: r.action,
+    actorUserId: r.actorUserId == null ? null : Number(r.actorUserId),
+    actorName: r.actorName ?? "النظام",
+    oldValue: r.oldValue,
+    newValue: r.newValue,
+    createdAt: r.createdAt,
+  }));
+}

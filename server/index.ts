@@ -659,7 +659,10 @@ async function startServer() {
     limit: Number(process.env.PASSWORD_RECOVERY_RATE_LIMIT_MAX ?? 10),
     standardHeaders: "draft-7",
     legacyHeaders: false,
-    skip: (req) => !req.path.includes("auth.resetPasswordWithToken"),
+    skip: (req) =>
+      !req.path.includes("auth.resetPasswordWithToken") &&
+      !req.path.includes("users.setPasswordDirect") &&
+      !req.path.includes("users.issueInPersonResumeCode"),
     handler: rateLimitHandler(
       "محاولات استعادة كلمة المرور كثيرة، انتظر ١٥ دقيقة ثم أعد المحاولة.",
     ),

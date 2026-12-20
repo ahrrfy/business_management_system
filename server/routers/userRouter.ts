@@ -28,9 +28,14 @@ import {
   changeMyPin,
   generateMyBadgeBarcode,
   clearMyBadgeBarcode,
+  listUnlinkedEmployeesForUserAccount,
+  setUserPasswordDirect,
+  unlockTemporarilyLockedUser,
+  extendUserTempPasswordExpiry,
+  listUserPermissionAuditHistory,
 } from "../services/userService";
 import { getUserUsage } from "../services/entityUsage";
-import { issuePasswordResetToken } from "../services/passwordResetService";
+import { issueInPersonResumeCode, issuePasswordResetToken } from "../services/passwordResetService";
 import { adminProcedure, protectedProcedure, router, selfServiceProcedure, usersAdminProcedure } from "../trpc";
 
 // تحفظ tuple الـenum أنواع RoleKey الحرفية ⇒ z.infer ينتج RoleKey لا string ⇒ يُغني عن as any.
@@ -139,6 +144,8 @@ export const userRouter = router({
           operationalCaps: operationalCapsSchema.nullish(),
           operationPolicy: operationPolicySchema.nullish(),
           mustChangePassword: z.boolean().default(true),
+          accessExpiryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(),
+          linkEmployeeId: z.number().int().positive().nullish(),
         })
         .refine((d) => !!(d.email || d.username), { message: NEED_IDENTIFIER, path: ["username"] }),
     )
@@ -185,6 +192,8 @@ export const userRouter = router({
           .int()
           .nonnegative()
           .optional(),
+        accessExpiryDate: z.union([z.string().regex(/^\d{4}-\d{2}-\d{2}$/), z.literal("")]).nullish(),
+        linkEmployeeId: z.number().int().positive().nullish(),
       }),
     )
     .mutation(async ({ input, ctx }) => {
@@ -257,6 +266,103 @@ export const userRouter = router({
       });
       return res;
     }),
+
+  /** قائمة موظفي الموارد البشرية غير المرتبطين بحساب مستخدم (للربط الاختياري عند إنشاء أو تعديل حساب). */
+  unlinkedEmployees: usersAdminProcedure
+    .input(z.object({ includeEmployeeId: z.number().int().positive().nullish() }).optional())
+    .query(({ input }) =>
+      listUnlinkedEmployeesForUserAccount({ includeEmployeeId: input?.includeEmployeeId ?? null }),
+    ),
+
+  /** تعيين كلمة مرور مباشرة للمستخدم من قبل المالك أو مدير النظام (يُمنع أثناء وجود وردية مفتوحة). */
+  setPasswordDirect: usersAdminProcedure
+    .input(
+      z.object({
+        userId: z.number().int().positive(),
+        newPassword: z
+          .string()
+          .min(PASSWORD_MIN_LEN, PASSWORD_POLICY_MSG)
+          .max(128)
+          .regex(PASSWORD_REGEX, PASSWORD_POLICY_MSG),
+        mustChangePassword: z.boolean().default(true),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const res = await setUserPasswordDirect(input, {
+        userId: ctx.user.id,
+        branchId: ctx.user.branchId ?? 0,
+        role: ctx.user.role,
+        isOwner: ctx.user.isOwner === true,
+      });
+      await logAudit(ctx, {
+        action: "user.setPasswordDirect",
+        entityType: "user",
+        entityId: input.userId,
+        newValue: { mustChangePassword: input.mustChangePassword },
+      });
+      return res;
+    }),
+
+  /** إصدار رمز استئناف حضوري (6 أرقام - 10 دقائق) لكاشير يحمل وردية مفتوحة ونسي كلمة مروره. */
+  issueInPersonResumeCode: usersAdminProcedure
+    .input(z.object({ userId: z.number().int().positive() }))
+    .mutation(async ({ input, ctx }) => {
+      const result = await issueInPersonResumeCode(input.userId, {
+        userId: ctx.user.id,
+        branchId: ctx.user.branchId ?? 0,
+        role: ctx.user.role,
+        isOwner: ctx.user.isOwner === true,
+      });
+      await logAudit(ctx, {
+        action: "user.issueInPersonResumeCode",
+        entityType: "user",
+        entityId: input.userId,
+        newValue: { expiresAt: result.expiresAt },
+      });
+      return result;
+    }),
+
+  /** فك القفل المؤقت عن حساب مقفل بسبب تكرار محاولات الدخول الخاطئة بنقرة واحدة. */
+  unlockLockout: usersAdminProcedure
+    .input(z.object({ userId: z.number().int().positive() }))
+    .mutation(async ({ input, ctx }) => {
+      const res = await unlockTemporarilyLockedUser(input.userId, {
+        userId: ctx.user.id,
+        branchId: ctx.user.branchId ?? 0,
+        role: ctx.user.role,
+        isOwner: ctx.user.isOwner === true,
+      });
+      await logAudit(ctx, {
+        action: "user.unlockLockout",
+        entityType: "user",
+        entityId: input.userId,
+      });
+      return res;
+    }),
+
+  /** تمديد مهلة كلمة المرور المؤقتة المنتهية لمدة 72 ساعة إضافية بنقرة واحدة. */
+  extendTempPassword: usersAdminProcedure
+    .input(z.object({ userId: z.number().int().positive() }))
+    .mutation(async ({ input, ctx }) => {
+      const res = await extendUserTempPasswordExpiry(input.userId, {
+        userId: ctx.user.id,
+        branchId: ctx.user.branchId ?? 0,
+        role: ctx.user.role,
+        isOwner: ctx.user.isOwner === true,
+      });
+      await logAudit(ctx, {
+        action: "user.extendTempPassword",
+        entityType: "user",
+        entityId: input.userId,
+        newValue: { expiresAt: res.expiresAt },
+      });
+      return res;
+    }),
+
+  /** سجل تدقيق تغييرات الصلاحيات والأمان لهذا الحساب. */
+  permissionAuditHistory: usersAdminProcedure
+    .input(z.object({ userId: z.number().int().positive() }))
+    .query(({ input }) => listUserPermissionAuditHistory(input.userId)),
 
   /** يصدر رمزاً أحادي الاستخدام يُعرض للأدمن مرّة واحدة؛ الأدمن لا يختار كلمة المستخدم. */
   issuePasswordResetToken: usersAdminProcedure

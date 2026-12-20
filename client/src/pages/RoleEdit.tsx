@@ -22,6 +22,8 @@ import {
   hasRoleOperationPreset,
 } from "@shared/roleOperationPresets";
 import { OperationalCapsPanel } from "@/components/permissions/OperationalCapsPanel";
+import { PermissionCardsMatrix } from "@/components/permissions/PermissionCardsMatrix";
+import { LiveEffectiveMirrorPanel } from "@/components/permissions/LiveEffectiveMirrorPanel";
 import {
   ROLE_TEMPLATES,
   ROLES,
@@ -73,6 +75,7 @@ export default function RoleEdit() {
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState("");
   const [loaded, setLoaded] = useState(false);
+  const [showDetailedTable, setShowDetailedTable] = useState(false);
   const baseline = useRef("");
 
   useEffect(() => {
@@ -356,36 +359,63 @@ export default function RoleEdit() {
           </CardContent>
         </Card>
         <Card>
-          <CardHeader>
+          <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
             <CardTitle className="text-base">
-              تفويض العمليات ومراحل العمل
+              بطاقات الصلاحيات وتفويض العمليات
             </CardTitle>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setShowDetailedTable((v) => !v)}
+              className="h-8 text-xs"
+            >
+              {showDetailedTable ? "عرض البطاقات الذكية (10 أقسام)" : "عرض الجدول التفصيلي المتقدم"}
+            </Button>
           </CardHeader>
-          <CardContent className="space-y-3">
+          <CardContent className="space-y-4">
             {isEdit && !detail.data?.operationPolicy && (
               <p className="border p-3 text-xs text-muted-foreground">
                 عُرضت الصلاحيات الحالية للمراجعة. تعديل اختيارات المصفوفة يحوّل
                 الدور إلى تفويض العمليات المستقل عند الحفظ.
               </p>
             )}
-            <OperationPermissionMatrix
+            {showDetailedTable ? (
+              <OperationPermissionMatrix
+                mode="role"
+                value={operationPolicy}
+                baseline={initialPolicy}
+                onChange={changePolicy}
+                disabled={pending}
+                dailyOperationPaths={dailyOperationPaths(String(detail.data?.key ?? baseRole), baseRole)}
+                operationalCaps={operationalCaps}
+                inheritedOperationalCaps={resolveOperationalCaps(
+                  String(detail.data?.key ?? baseRole),
+                  null,
+                  null,
+                  baseRole,
+                )}
+                onOperationalCapsChange={(caps) => {
+                  setOperationalCaps(caps ?? {});
+                  setCapsEdited(true);
+                }}
+              />
+            ) : (
+              <PermissionCardsMatrix
+                mode="role"
+                baseRole={baseRole}
+                value={operationPolicy}
+                onChange={(next) => changePolicy(next ?? emptyPolicy())}
+                disabled={pending}
+              />
+            )}
+            <LiveEffectiveMirrorPanel
               mode="role"
+              baseRole={baseRole}
+              roleKey={detail.data?.key ?? baseRole}
+              roleLabel={label || undefined}
               value={operationPolicy}
-              baseline={initialPolicy}
-              onChange={changePolicy}
-              disabled={pending}
-              dailyOperationPaths={dailyOperationPaths(String(detail.data?.key ?? baseRole), baseRole)}
-              operationalCaps={operationalCaps}
-              inheritedOperationalCaps={resolveOperationalCaps(
-                String(detail.data?.key ?? baseRole),
-                null,
-                null,
-                baseRole,
-              )}
-              onOperationalCapsChange={(caps) => {
-                setOperationalCaps(caps ?? {});
-                setCapsEdited(true);
-              }}
+              onChange={(next) => changePolicy(next ?? emptyPolicy())}
             />
           </CardContent>
         </Card>
