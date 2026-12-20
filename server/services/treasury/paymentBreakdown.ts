@@ -5,6 +5,7 @@ import { money, toDbMoney } from "../money";
 import { PAY_METHOD_AR, isCashier, rowsOf } from "./helpers";
 import { utcTodayStart } from "../businessDay";
 import { MATERIALIZED_RECEIPT_STATUS_SQL } from "../cash/cashAvailability";
+import { notNettedSaleCorrectionReversalRawSql } from "../cash/bookReversalNetting";
 
 export interface MethodSlice {
   key: string;
@@ -58,6 +59,7 @@ export async function getPaymentMethodBreakdown(
         AND r.receiptApprovalStatus = 'APPROVED'
         AND r.createdAt >= ${from}
         AND r.createdAt < ${to}
+        AND ${notNettedSaleCorrectionReversalRawSql("r", "CREATED_AT_DAY")}
         ${branchFilter}
         ${bucketFilter}
       GROUP BY r.paymentMethod, r.direction

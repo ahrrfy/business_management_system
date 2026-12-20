@@ -2,6 +2,7 @@
 import { sql } from "drizzle-orm";
 import { getDb } from "../../db";
 import { MATERIALIZED_DRAWER_CASH_RAW_SQL } from "../cash/cashAvailability";
+import { notNettedSaleCorrectionReversalRawSql } from "../cash/bookReversalNetting";
 import { money, toDbMoney } from "../money";
 import { isCashier, rowsOf } from "./helpers";
 
@@ -46,10 +47,12 @@ export async function getOpenShifts(
         CAST(COALESCE((
           SELECT SUM(r.amount) FROM receipts r
           WHERE r.shiftId = s.id AND r.direction = 'IN' AND ${MATERIALIZED_DRAWER_CASH_RAW_SQL}
+            AND ${notNettedSaleCorrectionReversalRawSql("r", "NONE")}
         ), 0) AS CHAR) AS cashIn,
         CAST(COALESCE((
           SELECT SUM(r.amount) FROM receipts r
           WHERE r.shiftId = s.id AND r.direction = 'OUT' AND ${MATERIALIZED_DRAWER_CASH_RAW_SQL}
+            AND ${notNettedSaleCorrectionReversalRawSql("r", "NONE")}
         ), 0) AS CHAR) AS cashOut
       FROM shifts s
       LEFT JOIN branches b ON b.id = s.branchId

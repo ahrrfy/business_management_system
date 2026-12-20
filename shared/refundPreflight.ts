@@ -87,6 +87,8 @@ export interface RefundPreflight {
   approvalReason?: string | null;
   /** تفصيل المبالغ القابلة للاسترداد حسب وسيلة القبض الأصلية عند تعدد الوسائل. */
   mixedRails?: Array<{ method: string; amount: string }>;
+  /** الرافد المفضّل افتراضياً بحسب وسيلة القبض الأصلية للمستند (مثلاً CARD إذا كان مدفوعاً ١٠٠٪ بالبطاقة). */
+  preferredRail?: "DRAWER" | "TREASURY" | "CARD";
 }
 
 /** عمليّاتُ أمر الشغل التي قد تُخرج نقداً. */

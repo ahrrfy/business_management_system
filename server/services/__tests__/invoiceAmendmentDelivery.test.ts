@@ -883,7 +883,7 @@ describe("atomic invoice amendment with courier custody", () => {
       expect((await consignment(original.consignmentId!)).codAmount).toBe("0.00");
     });
 
-    it("preserves pooled CASH refunds of CARD receipts on their original rails when reassigned", async () => {
+    it("rejects new CASH_REFUND on CARD-only correction while preserving historical cross-rail CASH refunds when reassigned", async () => {
       await db().insert(s.doubleEntrySettings).values({ id: 1, mode: "SHADOW", shadowCycleId: "pooled-refund" });
       await db().update(s.customers).set({ creditLimit: "10000" }).where(eq(s.customers.id, 1));
       await db().insert(s.customers).values({ id: 2, name: "العميل الصحيح", currentBalance: "0", creditLimit: "0" });
@@ -898,8 +898,44 @@ describe("atomic invoice amendment with courier custody", () => {
         await tx.update(s.invoices).set({ paidAmount: "10000", status: "PAID", paymentMethod: "CARD" }).where(eq(s.invoices.id, original.invoiceId));
         await tx.update(s.customers).set({ currentBalance: "0" }).where(eq(s.customers.id, 1));
       });
-      const first = await correctSale({ originalInvoiceId: original.invoiceId, lines: [line("8")], overpayHandling: "CASH_REFUND", clientRequestId: "pooled-cash-refund" }, actor);
-      const physicalRefund = (await db().select().from(s.receipts)).find(row => row.direction === "OUT")!;
+      await expect(
+        correctSale({ originalInvoiceId: original.invoiceId, lines: [line("8")], overpayHandling: "CASH_REFUND", clientRequestId: "pooled-cash-refund-blocked" }, actor),
+      ).rejects.toThrow(/لا يجوز صرف فرق تعديل\/خصم الفاتورة نقداً من درج الوردية/);
+      // Simulate a historical pre-guard cross-rail CASH refund (e.g. legacy 129497-1 or walk-in return)
+      // and ensure subsequent customer reassignment still preserves the historical rail invariant.
+      const first = await correctSale({ originalInvoiceId: original.invoiceId, lines: [line("8")], overpayHandling: "CREDIT", clientRequestId: "pooled-credit-first" }, actor);
+      let physicalRefundId = 0;
+      await withTx(async tx => {
+        physicalRefundId = extractInsertId(await tx.insert(s.receipts).values({
+          invoiceId: first.correctedInvoiceId,
+          branchId: 1,
+          shiftId: Number(shift.id),
+          cashBucket: "DRAWER",
+          direction: "OUT",
+          amount: "2000",
+          paymentMethod: "CASH",
+          status: "COMPLETED",
+          approvalStatus: "APPROVED",
+          description: "استرداد نقدي تاريخي عابر للسكّة",
+          partyType: "CUSTOMER",
+          partyId: 1,
+          createdBy: 1,
+        }));
+        const refundAmt = money("2000");
+        const refundSource = { roleDebits: { AR: refundAmt }, roleCredits: { CASH: refundAmt } };
+        await postEntry(tx, {
+          entryType: "PAYMENT_OUT",
+          invoiceId: first.correctedInvoiceId,
+          receiptId: physicalRefundId,
+          branchId: 1,
+          customerId: 1,
+          amount: refundAmt,
+          postingIntent: createPostingIntent("PAYMENT_OUT_CUSTOMER_REFUND", "PAYMENT_OUT", [debitLine("AR", refundAmt), creditLine("CASH", refundAmt)], refundSource),
+          postingSourceComponents: refundSource,
+        });
+        await tx.update(s.customers).set({ currentBalance: "0" }).where(eq(s.customers.id, 1));
+      });
+      const physicalRefund = (await db().select().from(s.receipts)).find(row => row.id === physicalRefundId)!;
       const reassigned = await correctSale({ originalInvoiceId: first.correctedInvoiceId, customerId: 2, priorPaymentReceivedAmount: "8000", lines: [line("8")], clientRequestId: "pooled-reassign" }, actor);
       const after = await db().select().from(s.receipts);
       expect(after.find(row => row.id === physicalRefund.id)).toEqual(physicalRefund);

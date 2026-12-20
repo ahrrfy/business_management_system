@@ -5,6 +5,7 @@ import { money, toDbMoney } from "../money";
 import { isCashier, rowsOf } from "./helpers";
 import { utcTodayStart } from "../businessDay";
 import { MATERIALIZED_RECEIPT_STATUS_SQL } from "../cash/cashAvailability";
+import { notNettedSaleCorrectionReversalRawSql } from "../cash/bookReversalNetting";
 import { receiptCashEventAtSql } from "../cash/cashEventAt";
 
 export interface DailyPoint {
@@ -43,6 +44,7 @@ export async function getCashFlowSeries(
       WHERE r.receiptStatus ${MATERIALIZED_RECEIPT_STATUS_SQL}
         AND r.receiptApprovalStatus = 'APPROVED'
         AND ${RECEIPT_CASH_EVENT_AT_SQL} >= DATE_SUB(CURDATE(), INTERVAL ${days - 1} DAY)
+        AND ${notNettedSaleCorrectionReversalRawSql("r", "CASH_EVENT_DAY")}
         ${branchFilter}
         ${bucketFilter}
       GROUP BY DATE(${RECEIPT_CASH_EVENT_AT_SQL})

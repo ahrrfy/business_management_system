@@ -10,6 +10,7 @@ import { roles, users } from "../../drizzle/schema";
 import { getDb } from "../db";
 import { money, toDbMoney } from "./money";
 import { MATERIALIZED_RECEIPT_STATUS_SQL } from "./cash/cashAvailability";
+import { notNettedSaleCorrectionReversalRawSql } from "./cash/bookReversalNetting";
 import { receiptCashEventAtSql } from "./cash/cashEventAt";
 import {
   isPotentialCashCustodyRecipient,
@@ -166,6 +167,7 @@ export async function getTreasurySummary(opts: {
         AND r.receiptApprovalStatus = 'APPROVED'
         AND DATE(${RECEIPT_CASH_EVENT_AT_SQL}) >= ${opts.from}
         AND DATE(${RECEIPT_CASH_EVENT_AT_SQL}) <= ${opts.to}
+        AND ${notNettedSaleCorrectionReversalRawSql("r", "CASH_EVENT_DAY")}
         -- العهدة الوسيطة: استبعاد الحركة الداخلية وإلغاء التحويل فقط؛ CANCEL-VCH/EXP أثر تعويضي خارجي.
         -- (نقلٌ بين الدلاء/الفروع أو رأس مال، لا قبض/صرف تشغيليّ ⇒ يمنع ازدواج نقد المبيعات).
         AND COALESCE(r.referenceNumber, '') NOT REGEXP '^(CH|CD|SF|CT|TF)-|^CANCEL-CT-'

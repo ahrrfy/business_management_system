@@ -401,6 +401,31 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
   const splitTender = useSplitTender({ branchId, ownerId: me.data?.id, sessionKey: reqIdRef.current, channel: "RECEPTION", additionalFirstPaymentAmount: "0", canConfirm: canAction("reception.initiateExternalPayment") && canAction("reception.confirmExternalPayment"), disabled: offline || submitting || cart.some(line => line.digital) });
   const splitPayInput = splitTender.active ? splitTender.tendered : payInput;
   const { expectedNow, sumDirectNetD, sumCustomD, hasCustom, heldD, hasDigitalCards, rawInvoiceDiscountPctD, paidD, expectedNowD, mixedRoundEligible, effectiveGrandD, mixedDeltaD, cashRoundActive, regularSumRawD, printSumRawD, invoiceDiscountAmountD, saleInvoiceDiscountD, printInvoiceDiscountD, woInvoiceDiscountD, mixedCarrier, orderFeeHeldD, grandTotalD, heldDelivery, sumDirectD, cartCount, grandTotal, deferredAvailable, deferredDisabledReason, needPaymentRef, cashRoundingDelta, sumDirect, sumCustom, cashDueNow, deliveryDisclosure, paid, invoiceDiscountAmount, invoiceDiscountAllowed, CASHIER_INVOICE_DISCOUNT_MAX_PCT, effectiveHeaderCapPct, regularSumRaw, discountableSumRaw, change, remaining, isChange, isOwing, underpaidExtra, combinedExpectedNow, upfrontExtraD } = useReceptionAmounts({ cart, orderDelivery, activeDraft, offline, invoiceDiscountPct, draftHeld, method, payInput: splitPayInput, splitPayment: splitTender.active ? { hasCash: splitTender.hasCash, hasNonCash: splitTender.hasNonCash } : undefined, customer, phoneResolution, deferred, setDeferred, extraCharges: checkoutCharges });
+  const discountSyncFingerprint = useMemo(
+    () => `${invoiceDiscountPct}|${couponCode ?? ""}|${cart.map((c) => `${c.key}:${c.disc ?? 0}`).join(",")}`,
+    [invoiceDiscountPct, couponCode, cart],
+  );
+  const discountPaySyncRef = useRef<{ fp: string; expected: number; fillPct: number | null }>({
+    fp: discountSyncFingerprint,
+    expected: combinedExpectedNow,
+    fillPct: null,
+  });
+  useEffect(() => {
+    const prev = discountPaySyncRef.current;
+    if (prev.fp !== discountSyncFingerprint && !splitTender.active && payInput.trim() !== "") {
+      if (prev.fillPct != null) {
+        const nextDeposit = round2(sumDirectNetD.plus(sumCustomD.times(prev.fillPct)));
+        setPayInput(nextDeposit.toFixed(0));
+      } else if (/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(payInput.trim()) && D(payInput.trim()).eq(D(prev.expected))) {
+        setPayInput(D(combinedExpectedNow).toFixed(2).replace(/\.00$/, ""));
+      }
+    }
+    discountPaySyncRef.current = {
+      fp: discountSyncFingerprint,
+      expected: combinedExpectedNow,
+      fillPct: prev.fillPct,
+    };
+  }, [discountSyncFingerprint, combinedExpectedNow, splitTender.active, payInput, sumDirectNetD, sumCustomD]);
   useEffect(() => { setDigitalCaptureConfirmed(false); }, [cart, method, paymentReference, payInput, branchId, customer.customerId, shift?.id]);
   const paymentPreview = receptionPaymentAmounts({ paid: paidD.toFixed(2), expectedNow: expectedNowD.toFixed(2), hasExplicitAmount: Boolean(splitPayInput), directNet: sumDirectNetD.toFixed(2), deferred, quickFullPay: false, isReservation: false, hasDelivery: hasAssignedDeliveryParty, method: splitTender.active ? "CASH" : method });
   const previewUpfrontExtraD = splitTender.active
@@ -542,6 +567,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
    *  اقتراحاً يفوق المستحقّ بمقدار الخصم فيصير الفارقُ عربوناً خفياً على المخصّص بغير علم الكاشير. */
   function fillDeposit(pctOfCustom: number) {
     const v = round2(sumDirectNetD.plus(sumCustomD.times(pctOfCustom)));
+    discountPaySyncRef.current.fillPct = pctOfCustom;
     setPayInput(v.toFixed(0));
     setDepositMenuOpen(false);
   }
@@ -1228,7 +1254,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
       <PaymentPanel chargesOnly={!cart.length&&extraChargeAmount.gt(0)} expectingUpfrontCollection={expectingUpfrontCollection} extraChargesSlot={isValidElement(extraCheckout.slot) ? cloneElement(extraCheckout.slot as React.ReactElement<Record<string, unknown>>, { collectionMode: (deferred ? (previewUpfrontExtraD.gt(0) ? "PARTIAL" : "CREDIT") : orderDelivery ? (previewUpfrontExtraD.gt(0) ? (previewUpfrontExtraD.lt(extraChargeAmount) ? "PARTIAL" : "UPFRONT") : "COD") : (splitTender.active || payInput.trim() !== "") && previewUpfrontExtraD.lt(extraChargeAmount) ? (previewUpfrontExtraD.gt(0) ? "PARTIAL" : "CREDIT") : hasCustom && sumDirect === 0 && !payInput.trim() && !splitTender.active ? "COD" : "UPFRONT") as CashierCollectionMode, upfrontExtraAmount: previewUpfrontExtraD.toFixed(2), deferredExtraAmount: (extraChargeAmount.minus(previewUpfrontExtraD).gt(0) ? extraChargeAmount.minus(previewUpfrontExtraD) : D(0)).toFixed(2), firstMethodLabel: splitTender.active ? undefined : PAY_METHOD_LABEL[method] }) : extraCheckout.slot} extraChargeAmount={extraChargeAmount.toNumber()}
         deliveryFeePayment={heldDelivery > 0 || (!splitTender.active && !hasDigitalCards && method !== "CASH" && (previewGoodsAmountD.gt(0) || previewUpfrontExtraD.gt(0))) ? feePayment : undefined}
         payInput={splitPayInput}
-        setPayInput={setPayInput}
+        setPayInput={(v) => { discountPaySyncRef.current.fillPct = null; setPayInput(v); }}
         deferred={deferred}
         setDeferred={setDeferred}
         deferredAvailable={deferredAvailable}

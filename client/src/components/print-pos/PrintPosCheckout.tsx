@@ -15,6 +15,7 @@ export function mapHeldOrderToPrintTabPatch(
     invoiceNumber: string;
     total: string;
     paidAmount: string;
+    paymentMethod?: string | null;
     discountAmount?: string | null;
     notes?: string | null;
     customerId: number | null;
@@ -67,7 +68,8 @@ export function mapHeldOrderToPrintTabPatch(
     contactName: order.contactName ?? "",
     contactPhone: order.contactPhone ?? "",
     channel,
-    editingInvoice: { id: order.id, invoiceNumber: order.invoiceNumber, preCollected: order.paidAmount, originalTotal: order.total, extraCharges: order.extraCharges ?? null },
+    editingInvoice: { id: order.id, invoiceNumber: order.invoiceNumber, preCollected: order.paidAmount, originalTotal: order.total, paymentMethod: order.paymentMethod ?? null, extraCharges: order.extraCharges ?? null },
+    editOverpayMode: "NET_ONLY" as PrintEditOverpayMode,
     payInput: "",
     selUid: lines[0]?.uid ?? null,
     invoiceDiscountType: (discNum > 0 ? "amount" : "percent") as "percent" | "amount",
@@ -101,6 +103,46 @@ export function computePrintPosTotals(
     invoiceDiscountAmount: calc.discountAmountD.toNumber(),
     total: round2(rawTotalD.minus(calc.discountAmountD)).toNumber(),
   };
+}
+
+export function resolveHeldPrintEditOverpay(input: {
+  editingInvoice: EditingInvoiceInfo;
+  total: number;
+  additionalAmount?: string;
+  editOverpayMode?: PrintEditOverpayMode;
+  customerId: number | null;
+  shiftId: number;
+}): {
+  error?: string;
+  patch: {
+    priorPaymentReceivedAmount?: string;
+    overpayHandling?: "CREDIT" | "CASH_REFUND";
+    overpayRefundShiftId?: number;
+  };
+} {
+  const isReducedBelowPreCollected =
+    !input.additionalAmount && D(input.total).lt(D(input.editingInvoice.preCollected ?? "0"));
+  if (!isReducedBelowPreCollected) return { patch: {} };
+  const resolvedOverpayMode: PrintEditOverpayMode = input.editOverpayMode ?? "NET_ONLY";
+  if (resolvedOverpayMode === "CREDIT" && input.customerId == null) {
+    return {
+      error: "ترصيد الفرق يتطلّب اختيار عميل مسجّل، أو اختر «دفع الصافي فقط (بلا خروج نقدي)».",
+      patch: {},
+    };
+  }
+  if (resolvedOverpayMode === "CASH_REFUND" && input.editingInvoice.paymentMethod === "CARD") {
+    return {
+      error: "لا يجوز صرف فرق الخصم نقداً من الدرج لأن الدفعة الأصلية بالبطاقة؛ اختر «دفع الصافي فقط» أو «رصيد للعميل».",
+      patch: {},
+    };
+  }
+  if (resolvedOverpayMode === "NET_ONLY") {
+    return { patch: { priorPaymentReceivedAmount: round2(D(input.total)).toFixed(2) } };
+  }
+  if (resolvedOverpayMode === "CREDIT") {
+    return { patch: { overpayHandling: "CREDIT" } };
+  }
+  return { patch: { overpayHandling: "CASH_REFUND", overpayRefundShiftId: input.shiftId } };
 }
 
 export function computePrintEditFinancials(
@@ -290,12 +332,14 @@ export function preparePrintSingleSubmit(input: {
 export { checkoutExtraPayload };
 
 export type PaymentMethod = "CASH" | "CARD" | "TRANSFER" | "WALLET";
+export type PrintEditOverpayMode = "NET_ONLY" | "CREDIT" | "CASH_REFUND";
 
 export type EditingInvoiceInfo = {
   id: number;
   invoiceNumber: string;
   preCollected: string;
   originalTotal: string;
+  paymentMethod?: string | null;
   extraCharges?: InvoiceExtraChargesSummary | null;
 };
 
@@ -315,6 +359,8 @@ export interface CheckoutProps {
   customerId: number | null;
   setCustomerId: (id: number | null) => void;
   editingInvoice: EditingInvoiceInfo | null;
+  editOverpayMode?: PrintEditOverpayMode;
+  onEditOverpayModeChange?: (mode: PrintEditOverpayMode) => void;
   onCancelEdit: () => void;
   addTick: number;
   subtotal?: number;
@@ -537,6 +583,94 @@ export function CheckoutColumn(props: CheckoutProps) {
                 </button>
               </div>
             )}
+          </div>
+        );
+      })()}
+      {props.editingInvoice && D(props.total).lt(D(props.editingInvoice.preCollected || 0)) && (() => {
+        const overpayD = round2(D(props.editingInvoice.preCollected || 0).minus(D(props.total)));
+        const mode = props.editOverpayMode ?? "NET_ONLY";
+        const canCashRefund = props.editingInvoice.paymentMethod !== "CARD";
+        const canCredit = props.customerId != null;
+        return (
+          <div
+            role="group"
+            aria-label="معالجة فرق تخفيض/خصم الطلب المحجوز"
+            style={{
+              padding: "7px 10px",
+              borderRadius: 10,
+              border: `1.5px solid ${props.C.primary}`,
+              background: props.C.primarySoft,
+              fontSize: 11.5,
+              flexShrink: 0,
+              display: "flex",
+              flexDirection: "column",
+              gap: 5,
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 800 }}>
+              <span>الإجمالي أقل من المسجَّل بـ {fmt(overpayD.toNumber())} د.ع</span>
+              <span style={{ color: props.C.primary }}>كيف يُعالَج الفرق؟</span>
+            </div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+              <button
+                type="button"
+                aria-pressed={mode === "NET_ONLY"}
+                onClick={() => props.onEditOverpayModeChange?.("NET_ONLY")}
+                style={{
+                  flex: "1 1 auto",
+                  padding: "4px 8px",
+                  borderRadius: 7,
+                  border: `1px solid ${mode === "NET_ONLY" ? props.C.primary : props.C.border}`,
+                  background: mode === "NET_ONLY" ? props.C.primary : props.C.card,
+                  color: mode === "NET_ONLY" ? props.C.primaryFg : props.C.fg,
+                  fontSize: 11,
+                  fontWeight: 800,
+                  cursor: "pointer",
+                }}
+              >
+                دفع الصافي فقط (بلا خروج نقدي)
+              </button>
+              <button
+                type="button"
+                disabled={!canCredit}
+                aria-pressed={mode === "CREDIT"}
+                onClick={() => canCredit && props.onEditOverpayModeChange?.("CREDIT")}
+                title={canCredit ? "ترصيد الفرق لحساب العميل" : "اختر عميلاً مسجّلاً أولاً"}
+                style={{
+                  padding: "4px 8px",
+                  borderRadius: 7,
+                  border: `1px solid ${mode === "CREDIT" ? props.C.primary : props.C.border}`,
+                  background: mode === "CREDIT" ? props.C.primary : props.C.card,
+                  color: mode === "CREDIT" ? props.C.primaryFg : props.C.fg,
+                  opacity: canCredit ? 1 : 0.45,
+                  fontSize: 11,
+                  fontWeight: 800,
+                  cursor: canCredit ? "pointer" : "not-allowed",
+                }}
+              >
+                رصيد للعميل
+              </button>
+              <button
+                type="button"
+                disabled={!canCashRefund}
+                aria-pressed={mode === "CASH_REFUND"}
+                onClick={() => canCashRefund && props.onEditOverpayModeChange?.("CASH_REFUND")}
+                title={canCashRefund ? "ردّ الفرق نقداً من الدرج الآن" : "غير متاح لأن الدفعة الأصلية بالبطاقة ولم تدخل الدرج"}
+                style={{
+                  padding: "4px 8px",
+                  borderRadius: 7,
+                  border: `1px solid ${mode === "CASH_REFUND" ? props.C.amber : props.C.border}`,
+                  background: mode === "CASH_REFUND" ? props.C.amber : props.C.card,
+                  color: mode === "CASH_REFUND" ? "#fff" : props.C.fg,
+                  opacity: canCashRefund ? 1 : 0.45,
+                  fontSize: 11,
+                  fontWeight: 800,
+                  cursor: canCashRefund ? "pointer" : "not-allowed",
+                }}
+              >
+                ردّ نقداً من الدرج
+              </button>
+            </div>
           </div>
         );
       })()}

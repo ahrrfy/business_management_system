@@ -50,6 +50,10 @@ import {
   isCrossDayShiftCarryover,
 } from "@shared/shiftCarryover";
 import { MATERIALIZED_RECEIPT_STATUSES, materializedDrawerCashConditions } from "./cash/cashAvailability";
+import {
+  isSaleCorrectionBookReversalNote,
+  notNettedSaleCorrectionReversalDrizzleSql,
+} from "./cash/bookReversalNetting";
 import { SHIFT_FLOAT_CONTRACT_CUTOFF } from "./cash/shiftFloatContract";
 import {
   isPotentialCashCustodyRecipient,
@@ -573,6 +577,7 @@ export async function getDayCloseReconciliation(opts: {
       inArray(receipts.shiftId, shiftIds),
       ...materializedDrawerCashConditions(),
       sql`COALESCE(${receipts.refNorm}, '') <> CONCAT('SV-', ${shifts.id})`,
+      notNettedSaleCorrectionReversalDrizzleSql("NONE"),
     );
     const aggRows = await db
       .select({
@@ -642,6 +647,7 @@ export async function getDayCloseReconciliation(opts: {
         notLike(receipts.refNorm, "TREASURY-SEED%"),
       ),
     ),
+    notNettedSaleCorrectionReversalDrizzleSql("CASH_EVENT_DAY"),
     // كل حركة نقد مادية في الخزينة تدخل المطابقة مرة واحدة، بما فيها الرواتب والضرائب.
     // التصنيف يشرح الحركة، لكنه لا يجوز أن يخفيها من معادلة النقد الفعلي.
   ];
@@ -693,6 +699,7 @@ export async function getDayCloseReconciliation(opts: {
       ...materializedDrawerCashConditions(),
       sql`COALESCE(${receipts.refNorm}, '') <> CONCAT('SV-', ${shifts.id})`,
       sql`COALESCE(${receipts.refNorm}, '') NOT LIKE 'SHR-%'`,
+      notNettedSaleCorrectionReversalDrizzleSql("NONE"),
     );
     const partyCustomer = alias(customers, "partyCustomer");
     const invoiceCustomer = alias(customers, "invoiceCustomer");
@@ -884,6 +891,14 @@ export async function getDayCloseReconciliation(opts: {
         "مصروفات عامة";
       documentNumber =
         r.voucherNumber || r.expenseReferenceNumber || r.referenceNumber || null;
+    } else if (r.direction === "OUT" && isSaleCorrectionBookReversalNote(r.internalNote)) {
+      categoryType = isReturn ? "RETURN" : "OTHER_OUT";
+      categoryLabel = "عكس قيد مقبوض بتصحيح فاتورة";
+      partyName = r.invoiceCustomerName || r.partyCustomerName || "زبون";
+      payee = partyName;
+      description = r.description || "عكس قبض فاتورة سابقة بالتصحيح الكامل — تسوية دفترية";
+      classification = "تسوية دفترية (لا مال خرج فعلاً)";
+      documentNumber = r.invoiceNumber || r.referenceNumber || null;
     } else if (isReturn) {
       categoryType = "RETURN";
       categoryLabel = "مرتجع مبيعات";
@@ -894,16 +909,32 @@ export async function getDayCloseReconciliation(opts: {
       documentNumber = r.invoiceNumber || null;
     } else if (r.direction === "OUT") {
       categoryType = "OTHER_OUT";
-      categoryLabel = "خارج تشغيلي آخر";
-      payee =
-        r.counterpartyName ||
-        r.partyCustomerName ||
-        r.supplierName ||
-        "جهة غير محددة";
-      partyName = payee;
-      description = r.description || "صرف نقدي من الدرج";
-      classification = "صرف نقدي";
-      documentNumber = r.referenceNumber || null;
+      if (ref.startsWith("DRF-REFUND-")) {
+        categoryLabel = "استرداد عربون طلب محفوظ";
+        payee = r.counterpartyName || r.partyCustomerName || "زبون طلب محفوظ";
+        partyName = payee;
+        description = r.description || "استرداد نقدي لعربون طلب محفوظ من الدرج";
+        classification = "ردّ عربون للزبون";
+        documentNumber = r.referenceNumber || null;
+      } else if (r.workOrderId != null) {
+        categoryLabel = "استرداد عربون أمر شغل";
+        payee = r.partyCustomerName || r.counterpartyName || "عميل أمر الشغل";
+        partyName = payee;
+        description = r.description || "استرداد نقدي لعربون أمر شغل من الدرج";
+        classification = "ردّ عربون أمر شغل";
+        documentNumber = r.workOrderNumber || r.referenceNumber || null;
+      } else {
+        categoryLabel = "خارج تشغيلي آخر";
+        payee =
+          r.counterpartyName ||
+          r.partyCustomerName ||
+          r.supplierName ||
+          "جهة غير محددة";
+        partyName = payee;
+        description = r.description || "صرف نقدي من الدرج";
+        classification = "صرف نقدي";
+        documentNumber = r.referenceNumber || null;
+      }
     } else if (isSale) {
       categoryType = "SALE";
       categoryLabel = "مبيعات نقدية";

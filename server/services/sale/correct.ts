@@ -659,9 +659,8 @@ export async function correctSaleInTx(
       });
     }
     // Capture the proven remaining rails before reversal/rebinding moves receipts.
-    const operationalRefundCaps = currentOperationalAuthority
-      ? await loadRefundCaps(tx, input.originalInvoiceId, { lock: true })
-      : null;
+    const provenSourceRefundCaps = await loadRefundCaps(tx, input.originalInvoiceId, { lock: true });
+    const operationalRefundCaps = currentOperationalAuthority ? provenSourceRefundCaps : null;
     // ⚠️ `undefined` = «الحقل لم يُرسَل ⇒ بلا تغيير»، بخلاف `null` = «أزِل العميل صراحةً».
     //    نُطابق الاشتقاق حرفياً لما تمرّره خطوة ⑦ لإعادة الترحيل.
     const targetCustomerId = input.customerId === undefined
@@ -1340,6 +1339,22 @@ export async function correctSaleInTx(
         overpayHandled = "CREDIT";
       } else {
         // استردادٌ نقديّ من الدرج المُقفَل سلفاً (خطوة ٠.٥) — الترتيب المصدر←المستند محفوظ.
+        const provenCashNet = round2(provenSourceRefundCaps.netByMethod.get("CASH") ?? money(0));
+        if (overpay.gt(provenCashNet)) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: appErrorMessage({
+              what: "لا يجوز صرف فرق تعديل/خصم الفاتورة نقداً من درج الوردية",
+              why: provenCashNet.gt(0)
+                ? `صافي النقد المقبوض فعلياً على الفاتورة الأصلية (${provenCashNet.toFixed(2)} د.ع) أقل من فرق التعديل المطلوب صرفه نقداً (${overpay.toFixed(2)} د.ع)`
+                : "الفاتورة الأصلية مدفوعة بوسيلة غير نقدية (بطاقة/حوالة) ولم يدخل درج النقد منها أي مبلغ",
+              doThis:
+                targetCustomerId != null
+                  ? "اختر «الزبون دفع الصافي بعد التعديل/الخصم فقط» لتصحيح الإيصال بلا خروج نقدي، أو اختر «رصيد دائن لحساب العميل»"
+                  : "اختر «الزبون دفع الصافي بعد التعديل/الخصم فقط» لتصحيح مبلغ الإيصال، أو اربط الفاتورة بعميل لترصيد الفرق",
+            }),
+          });
+        }
         if (currentOperationalAuthority && operationalRefundCaps) {
           const drawerHasFunds = prelockedOverpayShift != null && prelockedOverpayAccount != null &&
             (await computeDrawerCashBalance(tx, prelockedOverpayShift.shiftId,

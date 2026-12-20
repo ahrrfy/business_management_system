@@ -50,6 +50,7 @@ export interface HeldSaleOrder {
   status: string;
   total: string;
   paidAmount: string;
+  paymentMethod?: string | null;
   remainingAmount: string;
   createdAt: string | Date;
   notes: string | null;
@@ -269,7 +270,7 @@ export function HeldOrdersDrawer({
 
   function handleCancelOrder(order: HeldSaleOrder) {
     setSelectedForCancel(order);
-    setCancelRefundMethod("CASH");
+    setCancelRefundMethod(order.paymentMethod === "CARD" ? "CARD" : "CASH");
     setCancelRef("");
     setCancelReason("إلغاء بطلب من الزبون في كاشير الطباعة");
   }

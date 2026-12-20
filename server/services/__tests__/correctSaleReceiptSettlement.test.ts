@@ -13,6 +13,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import * as s from "../../../drizzle/schema";
 import { getDb } from "../../db";
 import { createSale } from "../saleService";
+import { processPayment } from "../sale/payment";
 import { correctSale } from "../sale/correct";
 import {
   approveSalesControlRequest,
@@ -28,8 +29,22 @@ import {
   confirmExternalPaymentAttempt,
   initiateExternalPaymentAttempt,
 } from "../posExternalPayment";
+import { getShiftReport } from "../shiftService";
+import { getDayCloseReconciliation } from "../reportsDayCloseService";
+import { getOpenShifts } from "../treasury/openShifts";
+import { getCashFlowSeries } from "../treasury/cashFlow";
+import { getPaymentMethodBreakdown } from "../treasury/paymentBreakdown";
+import { getTreasurySummary } from "../reportsTreasuryService";
+import { getCashFlow } from "../reportsFinancialService";
+import { todayUtcDate } from "../businessDay";
+import { refundWorkOrderDepositPartial } from "../workOrder/depositAdjust";
+import { getWorkOrderControlPreflight } from "../workOrder/controlRequests";
+import { extractInsertId } from "../../lib/insertId";
+import { postEntry } from "../ledgerService";
+import { createPostingIntent, creditLine, debitLine } from "../accounting/postingEngine";
 
 const TABLES = [
+  "workOrderEvents", "orderPayments", "workOrders",
   "salesExchangeCommands", "salesControlRequests", "returnRequests", "digitalSaleDetails",
   "installmentPlans", "deliveryConsignments", "onlineOrders", "cashDailyReconciliations",
   "externalPaymentAttempts", "auditLogs", "idempotencyKeys", "accountingEntries", "receipts",
@@ -442,5 +457,264 @@ describe("التصحيح الكامل — تسوية مقبوضات الأصل",
     expect(Number(moved.invoiceId)).toBe(corrected.correctedInvoiceId);
     expect(moved.status).toBe("COMPLETED");
     expect((await db().select().from(s.receipts)).length).toBe(1);
+  });
+
+  it("١٠) واقعة الفاتورة 129497 (بطاقة 20,000 ثم خصم 3,000): يُمنع الاسترداد النقدي من الدرج رغم توفر سيولة نقدية فيه، وتصحيح الصافي يعمل بصفر خروج نقدي", async () => {
+    await walkInCashSale(50); // سيولة نقدية 50,000 من بيع آخر في درج الوردية #1 حتى لا يكون المنع بسبب فراغ الدرج
+    const sale = await createSale({
+      branchId: 1,
+      shiftId: 1,
+      sourceType: "POS",
+      priceTier: "RETAIL",
+      customerId: SON,
+      lines: [line(20)],
+    }, CASHIER);
+    const init = await initiateExternalPaymentAttempt({
+      branchId: 1,
+      channel: "SALES_COLLECTION",
+      method: "CARD",
+      amount: "20000.00",
+      reference: "2142",
+      requestId: "card-129497-init",
+      deviceId: "dev-129497",
+    }, CASHIER);
+    await confirmExternalPaymentAttempt({
+      branchId: 1,
+      channel: "SALES_COLLECTION",
+      attemptId: init.attemptId,
+      deviceId: "dev-129497",
+    }, CASHIER);
+    await processPayment({
+      invoiceId: sale.invoiceId,
+      amount: "20000.00",
+      method: "CARD",
+      shiftId: 1,
+      reference: "2142",
+      externalPaymentAttemptId: init.attemptId,
+      externalPaymentDeviceId: "dev-129497",
+    }, CASHIER);
+    expect((await drawer(1)).toFixed(2)).toBe("50000.00"); // فاتورة البطاقة لم تدخل الدرج النقدي
+
+    // أ) محاولة صرف فرق الخصم نقداً من الدرج تُرفض بصرامة (الخيار ١) رغم وجود 50,000 نقد بالدرج
+    await expect(
+      correctSale({
+        originalInvoiceId: sale.invoiceId,
+        customerId: SON,
+        lines: [line(20)],
+        invoiceDiscount: "3000.00",
+        overpayHandling: "CASH_REFUND",
+        overpayRefundShiftId: 1,
+        clientRequestId: "corr-129497-cash-blocked",
+      }, ADMIN),
+    ).rejects.toThrow(/لا يجوز صرف فرق تعديل\/خصم الفاتورة نقداً من درج الوردية/);
+    expect((await drawer(1)).toFixed(2)).toBe("50000.00");
+
+    // ب) اختيار «الزبون دفع الصافي بعد الخصم فقط (17,000)» يصحّح إيصال البطاقة بلا أي خروج نقدي أو تشغيلي
+    const corrected = await correctSale({
+      originalInvoiceId: sale.invoiceId,
+      customerId: SON,
+      lines: [line(20)],
+      invoiceDiscount: "3000.00",
+      priorPaymentReceivedAmount: "17000.00",
+      clientRequestId: "corr-129497-net-only",
+    }, ADMIN);
+
+    expect((await drawer(1)).toFixed(2)).toBe("50000.00");
+    const rep = await invoice(corrected.correctedInvoiceId);
+    expect(rep.total).toBe("17000.00");
+    expect(rep.paidAmount).toBe("17000.00");
+    expect(rep.paymentMethod).toBe("CARD");
+    expect(await balance(SON)).toBe(0);
+
+    const zReport = await getShiftReport(1);
+    expect(zReport?.cashReconciliation.cashSales).toBe("50000.00");
+    expect(zReport?.cashReconciliation.cashRefunds).toBe("0.00");
+    expect(zReport?.cashReconciliation.otherCashOut).toBe("0.00");
+    expect(zReport?.cardTerminalSummary).toMatchObject({
+      inCount: 1,
+      inTotal: "17000.00",
+      outCount: 0,
+      outTotal: "0.00",
+      netTotal: "17000.00",
+    });
+
+    const today = todayUtcDate();
+    const dayClose = await getDayCloseReconciliation({ date: today, branchId: 1 });
+    const sh1 = dayClose.shifts.find((sh) => sh.shiftId === 1)!;
+    expect(sh1.salesCash).toBe("50000.00");
+    expect(sh1.operatingOut).toBe("0.00");
+    expect(sh1.returnsCash).toBe("0.00");
+    expect(sh1.expected).toBe("50000.00");
+  });
+
+  it("١١) فاتورة نقدية 20,000 عُدِّلت بخصم 3,000 («دفع الصافي 17,000 فقط»): الزوج الدفتري CORR-REV يصافر تماماً ولا يظهر كخروج تشغيلي أو مرتجع في أي تقرير", async () => {
+    const sale = await walkInCashSale(20); // 20,000 نقد في وردية #1
+    expect((await drawer(1)).toFixed(2)).toBe("20000.00");
+
+    const corrected = await correctSale({
+      originalInvoiceId: sale.invoiceId,
+      lines: [line(20)],
+      invoiceDiscount: "3000.00",
+      priorPaymentReceivedAmount: "17000.00",
+      clientRequestId: "corr-cash-net-17000",
+    }, ADMIN);
+
+    expect((await drawer(1)).toFixed(2)).toBe("17000.00");
+    const rep = await invoice(corrected.correctedInvoiceId);
+    expect(rep.total).toBe("17000.00");
+    expect(rep.paidAmount).toBe("17000.00");
+
+    // ١) تقرير الوردية (Z-Report): مبيعات نقدية = 17,000 فقط، ومرتجعات/خروج = 0.00
+    const zReport = await getShiftReport(1);
+    expect(zReport?.cashReconciliation.cashSales).toBe("17000.00");
+    expect(zReport?.cashReconciliation.cashRefunds).toBe("0.00");
+    expect(zReport?.cashReconciliation.otherCashOut).toBe("0.00");
+    expect(zReport?.cashReconciliation.expectedCash).toBe("17000.00");
+    expect(zReport?.payments).toEqual([
+      { method: "CASH", direction: "IN", total: "17000.00", count: 1 },
+    ]);
+
+    // ٢) إقفال اليوم: المبيعات النقدية = 17,000، والخارج التشغيلي = 0.00، والمرتجعات = 0.00
+    const today = todayUtcDate();
+    const dayClose = await getDayCloseReconciliation({ date: today, branchId: 1 });
+    const sh1 = dayClose.shifts.find((sh) => sh.shiftId === 1)!;
+    expect(sh1.salesCash).toBe("17000.00");
+    expect(sh1.cashIn).toBe("17000.00");
+    expect(sh1.returnsCash).toBe("0.00");
+    expect(sh1.operatingOut).toBe("0.00");
+    expect(sh1.expected).toBe("17000.00");
+    expect(sh1.movements).toHaveLength(1);
+    expect(sh1.movements[0]?.categoryType).toBe("SALE");
+    expect(sh1.movements[0]?.amount).toBe("17000.00");
+
+    // ٣) بطاقات الورديات المفتوحة + التدفق النقدي + ملخص الخزينة + القوائم المالية: صفر تضخيم في الـOUT
+    const scope = { scopedBranchId: 1, role: "admin", userId: 1 };
+    const openCards = await getOpenShifts({ branchId: 1 }, scope);
+    const card1 = openCards.find((c) => c.shiftId === 1)!;
+    expect(card1.cashIn).toBe("17000.00");
+    expect(card1.cashOut).toBe("0.00");
+    expect(card1.expectedCash).toBe("17000.00");
+
+    const series = await getCashFlowSeries({ days: 1, branchId: 1 }, scope);
+    expect(series.at(-1)).toMatchObject({ inflow: "17000.00", outflow: "0.00", net: "17000.00" });
+
+    const breakdown = await getPaymentMethodBreakdown({ period: "today", branchId: 1 }, scope);
+    expect(breakdown.find((m) => m.key === "CASH")).toMatchObject({
+      inTotal: "17000.00",
+      outTotal: "0.00",
+      count: 1,
+    });
+
+    const treasurySummary = await getTreasurySummary({ from: today, to: today, branchId: 1 });
+    expect(treasurySummary.totalIn).toBe("17000.00");
+    expect(treasurySummary.totalOut).toBe("0.00");
+
+    const finCashFlow = await getCashFlow({ from: today, to: today, branchId: 1 });
+    expect(finCashFlow.totalIn).toBe("17000.00");
+    expect(finCashFlow.totalOut).toBe("0.00");
+    expect(finCashFlow.net).toBe("17000.00");
+  });
+
+  it("١٢) أمر شغل بعربون بطاقة (CARD) فقط: التمهيد يقترح CARD تلقائياً ويُمنع رد العربون نقداً من الدرج بينما ينجح الرد عبر البطاقة", async () => {
+    await db().insert(s.shifts).values({
+      id: 3,
+      userId: 3,
+      branchId: 1,
+      shiftType: "RECEPTION",
+      status: "OPEN",
+      openedAt: new Date(),
+      openGuard: "3:1:RECEPTION",
+      openingBalance: "40000",
+    });
+    let woId = 0;
+    await withTx(async (tx) => {
+      woId = extractInsertId(
+        await tx.insert(s.workOrders).values({
+          orderNumber: "WO-1-20261220-001",
+          branchId: 1,
+          customerId: SON,
+          title: "طباعة بوستر",
+          status: "RECEIVED",
+          priority: "NORMAL",
+          receptionChannel: "WALK_IN",
+          quantity: 1,
+          salePrice: "20000.00",
+          deposit: "15000.00",
+          materialsCost: "0.00",
+          laborCost: "0.00",
+          version: 1,
+          createdBy: 1,
+        }),
+      );
+      const recId = extractInsertId(
+        await tx.insert(s.receipts).values({
+          workOrderId: woId,
+          branchId: 1,
+          shiftId: 3,
+          cashBucket: null,
+          direction: "IN",
+          amount: "15000.00",
+          paymentMethod: "CARD",
+          referenceNumber: "CARD-WO-991",
+          status: "COMPLETED",
+          approvalStatus: "APPROVED",
+          partyType: "CUSTOMER",
+          partyId: SON,
+          createdBy: 1,
+        }),
+      );
+      const amt = money("15000.00");
+      const src = { roleDebits: { CARD_BANK: amt }, roleCredits: { OTHER_LIABILITY: amt } };
+      await postEntry(tx, {
+        entryType: "PAYMENT_IN",
+        branchId: 1,
+        receiptId: recId,
+        customerId: SON,
+        amount: amt,
+        paymentMethod: "CARD",
+        notes: `[WO_DEPOSIT:${woId}]`,
+        postingIntent: createPostingIntent(
+          "PAYMENT_IN_OTHER",
+          "PAYMENT_IN",
+          [debitLine("CARD_BANK", amt), creditLine("OTHER_LIABILITY", amt)],
+          src,
+        ),
+        postingSourceComponents: src,
+      });
+    });
+
+    const preflight = await getWorkOrderControlPreflight(woId, OWNER);
+    expect(preflight.cashDepositNet).toBe("0.00");
+    expect(preflight.cardDepositNet).toBe("15000.00");
+    expect(preflight.preferredDepositRefundRail).toBe("CARD");
+
+    await expect(
+      refundWorkOrderDepositPartial(
+        {
+          workOrderId: woId,
+          amount: "5000.00",
+          refundRail: "DRAWER",
+          refundShiftId: 3,
+          reason: "تخفيض سعر أمر الشغل بعد الخصم",
+          clientRequestId: "wo-card-dep-drawer-blocked",
+        },
+        { ...OWNER, isOwner: true },
+      ),
+    ).rejects.toThrow(/لا يجوز صرف عربون البطاقة نقداً من درج الوردية أو الخزينة/);
+    expect((await drawer(3)).toFixed(2)).toBe("40000.00");
+
+    const ok = await refundWorkOrderDepositPartial(
+      {
+        workOrderId: woId,
+        amount: "5000.00",
+        refundRail: "CARD",
+        refundReference: "REV-CARD-991",
+        reason: "تخفيض سعر أمر الشغل ورد الفرق للبطاقة",
+        clientRequestId: "wo-card-dep-card-ok",
+      },
+      { ...OWNER, isOwner: true },
+    );
+    expect(ok.deposit).toBe("10000.00");
+    expect((await drawer(3)).toFixed(2)).toBe("40000.00");
   });
 });

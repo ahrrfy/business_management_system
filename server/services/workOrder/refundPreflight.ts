@@ -83,9 +83,10 @@ async function eligibleDrawers(
  * القاعدةُ الحاكمة: **يُحسَب بنفس شرط التنفيذ حرفاً بحرف** — أيّ انحرافٍ يُنتج حائطاً أو تقديراً
  * كاذباً. أُثبت هذا التلازمُ باختبار تكاملٍ ([`refundPreflightAppliedGap.test.ts`](../__tests__/refundPreflightAppliedGap.test.ts)).
  */
-async function cancelCashOut(tx: Tx, order: { id: number; branchId: number; deposit: string | null; depositReceiptId: number | null }): Promise<{ total: ReturnType<typeof money>; hasCashOnlyPortion: boolean }> {
+async function cancelCashOut(tx: Tx, order: { id: number; branchId: number; deposit: string | null; depositReceiptId: number | null }): Promise<{ total: ReturnType<typeof money>; cardTotal: ReturnType<typeof money>; hasCashOnlyPortion: boolean }> {
   const workOrderId = Number(order.id);
   let total = money(0);
+  let cardTotal = money(0);
   // **الجزءُ النقديُّ الذي لا يقبل البطاقة** — حصصٌ مطبَّقة أو أمانةُ أجرة: كلاهما يُردّ نقداً
   // حتماً (مراجعة Codex P2). وجودُه يمنع رافدَ CARD كي لا يُنشأ طلبُ تحكّمٍ يستحيل اعتمادُه.
   let hasCashOnlyPortion = false;
@@ -98,6 +99,7 @@ async function cancelCashOut(tx: Tx, order: { id: number; branchId: number; depo
     const direct = await loadWorkOrderDepositReceiptBalances(tx, order, directExpected.toFixed(2), { lock: false });
     for (const dep of direct) {
       if (exitsCashDrawer(dep.receipt.paymentMethod)) total = total.plus(money(dep.remainingAmount));
+      else if (dep.receipt.paymentMethod === "CARD") cardTotal = cardTotal.plus(money(dep.remainingAmount));
     }
   }
 
@@ -110,6 +112,8 @@ async function cancelCashOut(tx: Tx, order: { id: number; branchId: number; depo
     if (exitsCashDrawer(part.method)) {
       total = total.plus(amt);
       hasCashOnlyPortion = true;
+    } else if (part.method === "CARD") {
+      cardTotal = cardTotal.plus(amt);
     }
   }
 
@@ -118,7 +122,7 @@ async function cancelCashOut(tx: Tx, order: { id: number; branchId: number; depo
   total = total.plus(feeHeld);
   if (feeHeld.gt(0)) hasCashOnlyPortion = true;
 
-  return { total: round2(total), hasCashOnlyPortion };
+  return { total: round2(total), cardTotal: round2(cardTotal), hasCashOnlyPortion };
 }
 
 /**
@@ -205,6 +209,11 @@ export async function workOrderRefundPreflight(
     ? cancel.total
     : round2(reverseBaseCash.plus(reverseHeldFee));
   const needsCashDrawer = cashOut.gt(0);
+  const cardRefundAllowed = cancel != null ? !cancel.hasCashOnlyPortion : false;
+  const preferredRail: "DRAWER" | "CARD" | undefined =
+    cardRefundAllowed && cancel != null && cancel.cardTotal.gt(0) && !cancel.total.gt(0)
+      ? "CARD"
+      : undefined;
   return {
     needsCashDrawer,
     estimatedCashOut: toDbMoney(cashOut),
@@ -215,7 +224,8 @@ export async function workOrderRefundPreflight(
      * (الخدمةُ ترفضه عند التنفيذ فيبقى معلّقاً للأبد). ⇒ تُخفيه الشاشةُ ويرفضه الطلبُ عند
      * الإنشاء. للاسترجاع لا نُبيح البطاقةَ أصلاً (تفويضٌ لا ردٌّ مباشر) ⇒ `false`.
      */
-    cardRefundAllowed: cancel != null ? !cancel.hasCashOnlyPortion : false,
+    cardRefundAllowed,
+    ...(preferredRail ? { preferredRail } : {}),
     // لا نُحمّل الأدراج حين لا نقدَ يخرج — استعلامٌ بلا مستهلك.
     drawers: needsCashDrawer ? await eligibleDrawers(tx, branchId, "RECEPTION", { needed: cashOut, exposeCash: opts.exposeCash }) : [],
     ...(needsCashDrawer

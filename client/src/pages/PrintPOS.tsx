@@ -65,7 +65,7 @@ import { HeldOrdersDrawer, type HeldSaleOrder } from "@/components/print-pos/Hel
 import { PrintPosHeader, PrintPosHeaderActions } from "@/components/print-pos/PrintPosHeader";
 import { useLastPosReceipt } from "@/components/pos/useLastPosReceipt";
 import {buildPrintPosReceipt,type PrintReceiptSnapshot} from "@/components/print-pos/printPosReceipt";
-import { buildCorrectedPrintReceipt, CheckoutColumn, computePrintEditFinancials, computePrintPosTotals, mapHeldOrderToPrintTabPatch, preparePrintSingleSubmit, type PaymentMethod, type EditingInvoiceInfo } from "@/components/print-pos/PrintPosCheckout";
+import { buildCorrectedPrintReceipt, CheckoutColumn, computePrintEditFinancials, computePrintPosTotals, mapHeldOrderToPrintTabPatch, preparePrintSingleSubmit, resolveHeldPrintEditOverpay, type PaymentMethod, type EditingInvoiceInfo, type PrintEditOverpayMode } from "@/components/print-pos/PrintPosCheckout";
 import { useCashierExtraCharges, savedCheckout } from "@/components/pos/useCashierExtraCharges";
 import {checkoutExtraTotal,checkoutExtraPayload,clearedChargeOnlyTender,resolvePosCheckoutSplit,splitCombinedCashierPaid,validateCheckoutExtraCharges,UNDERPAID_EXTRA_CHARGES_ERROR} from "@/components/pos/checkoutExtraAmounts";
 import { lifecycleActionAllowed } from "@/lib/lifecycleActionPermission";
@@ -101,6 +101,7 @@ type Tab = {
   contactPhone: string;
   channel: OrderChannel;
   editingInvoice: EditingInvoiceInfo | null;
+  editOverpayMode?: PrintEditOverpayMode;
   selUid: number | null;
   /** مرجع ومحاولة الدفع غير النقدي المؤكدة خادمياً. */
   paymentRef: string;
@@ -687,10 +688,11 @@ export default function PrintPOS() {
   const correctSaleMut = trpc.printPos.correctHeldSale.useMutation({
     onSuccess: async (r) => {
       const priorExtra = tab.editingInvoice?.extraCharges ?? null;
-      const correctedInv = priorExtra ? await utils.sales.get.fetch({ invoiceId: r.correctedInvoiceId }).catch(() => null) : null;
+      const reduced = D(r.total).lt(D(tab.editingInvoice?.preCollected ?? "0"));
+      const correctedInv = (priorExtra || reduced) ? await utils.sales.get.fetch({ invoiceId: r.correctedInvoiceId }).catch(() => null) : null;
       const { receipt: rec, grandTotal } = buildCorrectedPrintReceipt({
         correctedInvoiceId: r.correctedInvoiceId, correctedInvoiceNumber: r.correctedInvoiceNumber,
-        serverTotal: r.total, serverPaid: correctedInv?.paidAmount, serverExtraCharges: correctedInv?.extraCharges,
+        serverTotal: r.total, serverPaid: correctedInv?.paidAmount ?? r.settlement?.carriedAmount ?? (reduced ? r.total : undefined), serverExtraCharges: correctedInv?.extraCharges,
         priorExtraCharges: priorExtra, preCollected: tab.editingInvoice?.preCollected, additionalPayInput: tab.payInput,
         cart, rawTotal, invoiceDiscountAmount, cashierName: me.data?.name ?? undefined,
         customerName: selectedCustomer?.name ?? (tab.contactName.trim() || undefined),
@@ -884,6 +886,8 @@ export default function PrintPOS() {
         return;
       }
       const additionalAmount = additionalPaid > 0 ? additionalPaid.toFixed(2) : undefined;
+      const overpayRes = resolveHeldPrintEditOverpay({ editingInvoice: tab.editingInvoice, total, additionalAmount, editOverpayMode: tab.editOverpayMode, customerId: tab.customerId, shiftId: shift.id });
+      if (overpayRes.error) { releaseReservedPrintWindow(); setMessage({ kind: "err", text: overpayRes.error }); return; }
       correctSaleMut.mutate({
         originalInvoiceId: tab.editingInvoice.id,
         customerId: tab.customerId,
@@ -901,9 +905,7 @@ export default function PrintPOS() {
           externalPaymentAttemptId: tab.externalPayment?.attemptId,
           externalPaymentDeviceId: tab.externalPayment?.deviceId,
         } : null,
-        ...(!additionalAmount && D(total).lt(D(tab.editingInvoice.preCollected ?? "0"))
-          ? { overpayHandling: "CASH_REFUND" as const, overpayRefundShiftId: shift.id }
-          : {}),
+        ...overpayRes.patch,
         clientRequestId,
       });
       return;
@@ -1207,7 +1209,7 @@ export default function PrintPOS() {
           changeQty={changeQty} removeRow={removeRow} onClear={clearCart}
           setPrice={setPrice} editPriceUid={editPriceUid} setEditPriceUid={setEditPriceUid}
           customerId={tab.customerId} setCustomerId={(id) => patch({ customerId: id })}
-          editingInvoice={tab.editingInvoice} onCancelEdit={cancelEditingHeldOrder} addTick={addTick} subtotal={rawTotal} invoiceDiscountType={tab.invoiceDiscountType} invoiceDiscountValue={tab.invoiceDiscountValue} invoiceDiscountAmount={invoiceDiscountAmount} onInvoiceDiscountChange={(type, value) => patch({ invoiceDiscountType: type, invoiceDiscountValue: value })}
+          editingInvoice={tab.editingInvoice} editOverpayMode={tab.editOverpayMode ?? "NET_ONLY"} onEditOverpayModeChange={(mode) => patch({ editOverpayMode: mode })} onCancelEdit={cancelEditingHeldOrder} addTick={addTick} subtotal={rawTotal} invoiceDiscountType={tab.invoiceDiscountType} invoiceDiscountValue={tab.invoiceDiscountValue} invoiceDiscountAmount={invoiceDiscountAmount} onInvoiceDiscountChange={(type, value) => patch({ invoiceDiscountType: type, invoiceDiscountValue: value })}
           customizableVariantIds={customizableVariantIds}
           onChangeRecipeSelections={openForCartLine as any}
         />

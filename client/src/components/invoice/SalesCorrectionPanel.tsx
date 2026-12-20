@@ -32,7 +32,11 @@ export interface CorrectionExternalProof {
   amount: string;
 }
 
-export { resolvePriorReceipt, type PriorReceiptMode } from "./priorReceipt";
+export {
+  resolvePriorReceipt,
+  computeOriginalCashRefundCap,
+  type PriorReceiptMode,
+} from "./priorReceipt";
 
 /** Preview only; the server revalidates the linked delivery state before replacing the invoice. */
 export function isPendingCodCorrection(invoice: { paymentMode?: string | null; consignmentId?: number | null } | null | undefined): boolean {
@@ -82,6 +86,8 @@ export interface SalesCorrectionPanelProps {
   setPaymentMethod: (v: PaymentMethod) => void;
   overpayHandling: "CREDIT" | "CASH_REFUND";
   setOverpayHandling: (v: "CREDIT" | "CASH_REFUND") => void;
+  /** هل يغطّي صافي النقد المقبوض على الأصل مبلغ الفائض ليُسمح بصرفه نقداً من الدرج؟ */
+  canCashRefundOverpay?: boolean;
   hasCustomer: boolean;
   pendingCod?: boolean;
   branchId?: number;
@@ -104,6 +110,8 @@ export function SalesCorrectionPanel(p: SalesCorrectionPanelProps) {
   const remainingCredit = isShort ? diff.minus(collect) : D("0");
   const notReceived = p.recordedPaid.minus(p.receivedPrior);
   const hasPrior = p.recordedPaid.gt(0);
+  const totalReducedBelowRecorded = hasPrior && D(p.grandTotal).lt(p.recordedPaid);
+  const cashRefundAllowed = p.canCashRefundOverpay !== false;
   const [corrRef, setCorrRef] = useState("");
   const [corrAttempt, setCorrAttempt] = useState<{ attemptId: number | null; requestId: string; deviceId: string; fingerprint: string } | null>(null);
   const extRouter = p.fromReception && trpc.reception ? trpc.reception : trpc.sales;
@@ -204,13 +212,21 @@ export function SalesCorrectionPanel(p: SalesCorrectionPanelProps) {
           <RadioGroup value={p.receiptMode} onValueChange={(v) => p.setReceiptMode(v as PriorReceiptMode)} className="gap-2">
             <label className="flex cursor-pointer items-center gap-2 text-xs">
               <RadioGroupItem value="AUTO" />
-              {p.inferredNotReceived ? "يستنتجه النظام: لم يُستلم (صارت آجلة)" : "يستنتجه النظام: استُلم فعلاً"}
+              {p.inferredNotReceived ? "يستنتجه النظام: لم يُستلم (صارت آجلة)" : "يستنتجه النظام: استُلم كامل المسجَّل"}
+            </label>
+            {totalReducedBelowRecorded && (
+              <label className="flex cursor-pointer items-center gap-2 rounded-md border border-primary/30 bg-primary/10 px-2 py-1.5 text-xs font-semibold text-primary">
+                <RadioGroupItem value="NET_AFTER_EDIT" />
+                <span>
+                  الزبون دفع الصافي بعد التعديل/الخصم فقط ({fmt(p.grandTotal)} د.ع — تصحيح الإيصال بلا خروج نقدي)
+                </span>
+              </label>
+            )}
+            <label className="flex cursor-pointer items-center gap-2 text-xs">
+              <RadioGroupItem value="RECEIVED" /> استُلم كامل المسجَّل ({fmt(p.recordedPaid.toString())} د.ع)
             </label>
             <label className="flex cursor-pointer items-center gap-2 text-xs">
-              <RadioGroupItem value="RECEIVED" /> استُلم فعلاً
-            </label>
-            <label className="flex cursor-pointer items-center gap-2 text-xs">
-              <RadioGroupItem value="NOT_RECEIVED" /> لم يُستلم
+              <RadioGroupItem value="NOT_RECEIVED" /> لم يُستلم أي مبلغ (تحويل إلى ذمّة)
             </label>
           </RadioGroup>
           {notReceived.gt(0) && (
@@ -291,17 +307,25 @@ export function SalesCorrectionPanel(p: SalesCorrectionPanelProps) {
         <div className="space-y-1.5">
           <Label className="text-xs font-semibold">معالجة الفائض</Label>
           <RadioGroup value={p.overpayHandling} onValueChange={(v) => p.setOverpayHandling(v as "CREDIT" | "CASH_REFUND")} className="gap-2">
-            <label className="flex cursor-pointer items-center gap-2 text-xs">
-              <RadioGroupItem value="CASH_REFUND" /> استرداد نقديّ من الدرج
+            <label className={`flex items-center gap-2 text-xs ${cashRefundAllowed ? "cursor-pointer" : "cursor-not-allowed opacity-50"}`}>
+              <RadioGroupItem value="CASH_REFUND" disabled={!cashRefundAllowed} />
+              <span>
+                استرداد نقديّ من الدرج{!cashRefundAllowed ? " (غير متاح — الأصل غير نقدي)" : ""}
+              </span>
             </label>
             <label className="flex cursor-pointer items-center gap-2 text-xs">
               <RadioGroupItem value="CREDIT" /> رصيدٌ دائنٌ للعميل
             </label>
           </RadioGroup>
-          {p.overpayHandling === "CREDIT" && !p.hasCustomer && (
-            <p className="text-xs text-destructive">الرصيد الدائن يتطلّب عميلاً — اختر عميلاً أو استرداداً نقدياً.</p>
+          {!cashRefundAllowed && (
+            <p className="text-xs text-amber-700 dark:text-amber-400">
+              الفاتورة الأصلية مدفوعة بغير النقد (بطاقة/حوالة) ولم يدخل درج النقد منها رصيدٌ يكفي للصرف؛ اختر «رصيد دائن للعميل» أو اختر أعلاه «الزبون دفع الصافي بعد التعديل/الخصم فقط» لتصحيح الإيصال بلا خروج نقدي.
+            </p>
           )}
-          {p.overpayHandling === "CASH_REFUND" && (
+          {p.overpayHandling === "CREDIT" && !p.hasCustomer && (
+            <p className="text-xs text-destructive">الرصيد الدائن يتطلّب عميلاً — اختر عميلاً أو اختر أعلاه «الزبون دفع الصافي بعد التعديل/الخصم فقط».</p>
+          )}
+          {p.overpayHandling === "CASH_REFUND" && cashRefundAllowed && (
             <p className="text-xs text-muted-foreground">
               {p.ownerExecutes
                 ? "يُصرف الاسترداد من الدرج المفتوح الآن."

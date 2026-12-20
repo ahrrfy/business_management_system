@@ -4,6 +4,7 @@ import { appErrorMessage } from "@shared/errors";
 import { getDb } from "../../db";
 import { money, toDbMoney } from "../money";
 import { MATERIALIZED_RECEIPT_STATUS_SQL } from "../cash/cashAvailability";
+import { isSaleCorrectionBookReversalNote } from "../cash/bookReversalNetting";
 import { isPotentialCashCustodyRecipient } from "../cash/custodyBlindCount";
 import { classifyHrReceipt } from "../hr/receiptClassification";
 import { PAY_METHOD_AR, isCashier, rowsOf } from "./helpers";
@@ -508,7 +509,23 @@ export async function getRecentMovements(
         movementType = "delivery";
       }
     } else if (r.direction === "OUT") {
-      movementType = r.partyType === "SUPPLIER" ? "delivery" : "expense";
+      const refUpper = String(r.referenceNumber ?? "").trim().toUpperCase();
+      const isCustomerRefundOrBookReversal =
+        isSaleCorrectionBookReversalNote(
+          r.internalNote == null ? null : String(r.internalNote),
+        ) ||
+        (expenseId == null &&
+          !r.voucherNumber &&
+          (invoiceId != null ||
+            r.workOrderId != null ||
+            r.reservationId != null ||
+            refUpper.startsWith("DRF-REFUND-")));
+      movementType =
+        r.partyType === "SUPPLIER"
+          ? "delivery"
+          : isCustomerRefundOrBookReversal
+            ? "difference"
+            : "expense";
     } else {
       movementType =
         r.partyType === "CUSTOMER" && invoiceId == null
