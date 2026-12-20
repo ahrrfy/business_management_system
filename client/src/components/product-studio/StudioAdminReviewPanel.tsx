@@ -710,8 +710,30 @@ export function StudioAdminReviewPanel({
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-2 py-2">
-            <Label htmlFor="studio-reject-reason-input">سبب الرفض</Label>
+          <div className="space-y-2.5 py-2">
+            <Label htmlFor="studio-reject-reason-input">سبب الرفض السريع أو التفصيلي</Label>
+            <div className="flex flex-wrap gap-1.5" data-testid="studio-quick-reject-reasons">
+              {[
+                "الصورة مهزوزة وغير واضحة",
+                "الإضاءة معتمة أو عليها انعكاس",
+                "اللون المصوّر لا يطابق البديل المختار",
+                "الخلفية غير نظيفة أو مقطوعة",
+                "صورة لمنتج آخر غير مطابق للاسم",
+              ].map((presetReason) => (
+                <button
+                  key={presetReason}
+                  type="button"
+                  onClick={() => setRejectReason(presetReason)}
+                  className={`rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+                    rejectReason.trim() === presetReason
+                      ? "border-destructive bg-destructive/10 text-destructive font-semibold"
+                      : "border-border bg-muted/50 text-foreground hover:border-destructive/40"
+                  }`}
+                >
+                  {presetReason}
+                </button>
+              ))}
+            </div>
             <Textarea
               id="studio-reject-reason-input"
               data-testid="studio-review-reject-reason-input"

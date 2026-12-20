@@ -192,6 +192,12 @@ vi.mock("@/lib/trpc", () => ({
           isPending: false,
         }),
       },
+      autoPublishOwnCapture: {
+        useQuery: () => ({
+          data: { allowed: false },
+          isLoading: false,
+        }),
+      },
       get storageHygieneStatus() {
         if (!mockStorageHygieneQueryState.enabled) return undefined;
         return {
@@ -256,6 +262,24 @@ vi.mock("../StudioImageExportPanel", () => ({
     >
       مكون تصدير الصور
     </div>
+  ),
+}));
+
+vi.mock("../StudioPhotographersCard", () => ({
+  StudioPhotographersCard: () => (
+    <div data-testid="mock-studio-photographers-card">إدارة مصوري الاستوديو</div>
+  ),
+}));
+
+vi.mock("../StudioMissingImagesQueue", () => ({
+  StudioMissingImagesQueue: () => (
+    <div data-testid="mock-studio-missing-queue">منتجات بلا صور</div>
+  ),
+}));
+
+vi.mock("../StudioMySubmissionsTab", () => ({
+  StudioMySubmissionsTab: () => (
+    <div data-testid="mock-studio-my-submissions">صوري ومراجعتها</div>
   ),
 }));
 

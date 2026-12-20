@@ -462,9 +462,17 @@ async function quickBarcodeLookupDirect(
   const canAutoApprove = await withTx((tx) => canAutoApproveStudioTx(tx, actor), { gate: "NONE" });
 
   const now = new Date();
-  const [currentLock] = await db
-    .select()
+  const [currentLockRow] = await db
+    .select({ lock: productPhotographyLocks })
     .from(productPhotographyLocks)
+    .innerJoin(
+      users,
+      and(
+        eq(users.id, productPhotographyLocks.userId),
+        eq(users.isActive, true),
+        or(isNull(users.accessExpiresAt), gt(users.accessExpiresAt, now)),
+      ),
+    )
     .where(
       and(
         eq(productPhotographyLocks.productId, productId),
@@ -472,6 +480,7 @@ async function quickBarcodeLookupDirect(
       ),
     )
     .limit(1);
+  const currentLock = currentLockRow?.lock;
 
   const effectiveLock = resolveEffectivePhotographyLock(currentLock, productId, variantId, now);
   const lockStatus = effectiveLock
@@ -1363,13 +1372,28 @@ export async function acquireOrCheckLock(
         .delete(productPhotographyLocks)
         .where(lte(productPhotographyLocks.expiresAt, now));
 
-      // 2. فحص القفل الساري مع قفل الصف للقراءة الحصرية (FOR UPDATE)
-      const [existingLock] = await tx
-        .select()
+      // 2. فحص القفل الساري مع قفل الصف للقراءة الحصرية (FOR UPDATE) وتجاهل الحسابات المعطلة/المنتهية
+      const [existingLockRow] = await tx
+        .select({
+          lock: productPhotographyLocks,
+          holderActive: users.isActive,
+          holderExpiresAt: users.accessExpiresAt,
+        })
         .from(productPhotographyLocks)
+        .leftJoin(users, eq(users.id, productPhotographyLocks.userId))
         .where(eq(productPhotographyLocks.productId, input.productId))
         .limit(1)
         .for("update");
+
+      const holderValid =
+        existingLockRow?.holderActive === true &&
+        (existingLockRow.holderExpiresAt == null || existingLockRow.holderExpiresAt > now);
+      if (existingLockRow && !holderValid) {
+        await tx
+          .delete(productPhotographyLocks)
+          .where(eq(productPhotographyLocks.productId, input.productId));
+      }
+      const existingLock = holderValid ? existingLockRow?.lock : undefined;
 
       pruneExpiredAuxVariantLocks(now);
       if (existingLock && existingLock.expiresAt > now) {

@@ -20,6 +20,7 @@ import {
   payrollAccountingEvents,
   payrollItems,
   payrollRuns,
+  productPhotographyLocks,
   shifts,
   userSessions,
   users,
@@ -2103,6 +2104,9 @@ export async function completeTerminationTx(
             isNull(userSessions.revokedAt),
           ),
         );
+      await tx
+        .delete(productPhotographyLocks)
+        .where(eq(productPhotographyLocks.userId, linkedUser.id));
       const disabledUid = Number(linkedUser.id);
       enqueuePostCommit(tx, () => {
         invalidateAuthSessionCache(disabledUid);

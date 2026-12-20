@@ -185,6 +185,8 @@ const queryClient = new QueryClient({
   },
 });
 
+import { clearAllCaptureDraftQueues } from "@/lib/productStudio/studioCaptureDraftStore";
+
 function handleUnauthorized(error: unknown) {
   if (!(error instanceof TRPCClientError)) return;
   if (typeof window === "undefined") return;
@@ -199,6 +201,7 @@ function handleUnauthorized(error: unknown) {
     code === "UNAUTHORIZED" &&
     (error.message === UNAUTHED_ERR_MSG || error.message === "يجب تسجيل الدخول.");
   if (!sessionGone) return;
+  void clearAllCaptureDraftQueues().catch(() => undefined);
   if (window.location.pathname !== "/login") {
     window.location.href = "/login";
   }

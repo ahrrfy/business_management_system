@@ -179,10 +179,13 @@ export default function Login() {
       window.location.replace(`${INTERNAL_ORIGIN}/login`);
       return;
     }
+    const studioShellOnly = Boolean(freshMe?.studioShellOnly && !freshMe?.isOwner);
     if (data.mustChangePassword) {
       navigate("/account?mustChange=1");
     } else if (role === "courier") {
       navigate("/my-deliveries");
+    } else if (studioShellOnly) {
+      navigate("/catalog/image-studio");
     } else {
       navigate("/");
     }

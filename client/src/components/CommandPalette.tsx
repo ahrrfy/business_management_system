@@ -275,8 +275,10 @@ export function CommandPalette() {
     const courierShellOnly =
       (me.data.courierShellOnly ?? (effRole === "courier" && !me.data.operationPolicyEnabled)) &&
       !me.data.isOwner;
+    const studioShellOnly = Boolean(me.data.studioShellOnly && !me.data.isOwner);
     return PAGES.filter((p) => {
       if (courierShellOnly && p.href !== "/account") return false;
+      if (studioShellOnly && p.href !== "/account" && p.href !== "/catalog/image-studio") return false;
       return canSeeGate(p.gate, effRole, effOverride, effPolicy);
     });
   }, [me.data]);

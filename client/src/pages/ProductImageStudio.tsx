@@ -2,16 +2,19 @@ import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   Camera,
   CheckCircle2,
+  ClipboardList,
+  ImageOff,
   Library,
   Download,
   Loader2,
-  Sparkles,
 } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { StudioContinuousWorkflow } from "@/components/product-studio/StudioContinuousWorkflow";
+import { StudioMissingImagesQueue } from "@/components/product-studio/StudioMissingImagesQueue";
+import { StudioMySubmissionsTab } from "@/components/product-studio/StudioMySubmissionsTab";
 import { StudioAdminReviewPanel } from "@/components/product-studio/StudioAdminReviewPanel";
-import { StudioTempPhotographerCard } from "@/components/product-studio/StudioTempPhotographerCard";
+import { StudioPhotographersCard } from "@/components/product-studio/StudioPhotographersCard";
 import { StudioStandaloneImageManagerCard } from "@/components/product-studio/StudioStandaloneImageManagerCard";
 import { StudioStorageHygieneCard } from "@/components/product-studio/StudioStorageHygieneCard";
 import { StudioImageExportPanel } from "@/components/product-studio/StudioImageExportPanel";
@@ -100,10 +103,25 @@ export default function ProductImageStudio({
 
   const exportPerm = useOperationPermission("productStudio.authorizeExport");
   const canExport = mockCanManage !== undefined ? mockCanManage : (canManage && exportPerm.allowed);
+  const autoPublishStatusQ = trpc.productStudio.autoPublishOwnCapture.useQuery(undefined, {
+    enabled: mockCanManage === undefined && !canManage && Boolean(me.data),
+    staleTime: 30_000,
+  });
+
+  const [selectedTarget, setSelectedTarget] = useState<{
+    barcode: string | null;
+    productId: number | null;
+    variantId: number | null;
+  }>({
+    barcode: barcodeParam,
+    productId: productIdParam,
+    variantId: variantIdParam,
+  });
 
   // تحديد التبويب الابتدائي وفق الصلاحيات الفعلية
   const requestedTab = propInitialTab ?? urlTab ?? "workflow";
   const [activeTab, setActiveTab] = useState<string>(() => {
+    if (requestedTab === "missing" || requestedTab === "mine") return requestedTab;
     if (requestedTab === "review" && canManage) return "review";
     if (requestedTab === "library" && canManage) return "library";
     if (requestedTab === "export" && canExport) return "export";
@@ -113,7 +131,9 @@ export default function ProductImageStudio({
 
   useEffect(() => {
     if (propInitialTab) {
-      if (propInitialTab === "review" && canManage) {
+      if (propInitialTab === "missing" || propInitialTab === "mine") {
+        setActiveTab(propInitialTab);
+      } else if (propInitialTab === "review" && canManage) {
         setActiveTab("review");
       } else if (propInitialTab === "library" && canManage) {
         setActiveTab("library");
@@ -126,6 +146,10 @@ export default function ProductImageStudio({
     }
     if (!me.isLoading && !syncedInitialUrlTabRef.current) {
       syncedInitialUrlTabRef.current = true;
+      if (urlTab === "missing" || urlTab === "mine") {
+        setActiveTab(urlTab);
+        return;
+      }
       if (urlTab === "review" && canManage) {
         setActiveTab("review");
         return;
@@ -168,7 +192,11 @@ export default function ProductImageStudio({
     >
       <PageHeader
         title="استوديو صور المنتجات"
-        description="منظومة متكاملة وخفيفة لتصوير وتجهيز واعتماد صور المنتجات بالذكاء الاصطناعي"
+        description={
+          autoPublishStatusQ.data?.allowed
+            ? "حسابك مخوّل بالنشر الفوري للقطاتك المعتمدة في الكتالوج ونقاط البيع"
+            : "منظومة متكاملة وخفيفة لتصوير وتجهيز واعتماد صور المنتجات بالذكاء الاصطناعي"
+        }
         icon={<Camera aria-hidden className="size-6 text-primary" />}
       />
 
@@ -183,6 +211,24 @@ export default function ProductImageStudio({
             >
               <Camera className="size-4" />
               <span>استوديو التصوير السريع</span>
+            </TabsTrigger>
+
+            <TabsTrigger
+              value="missing"
+              data-testid="tab-trigger-missing"
+              className="flex items-center gap-2 px-3 py-1.5 text-xs sm:text-sm"
+            >
+              <ImageOff className="size-4" />
+              <span>منتجات بلا صور</span>
+            </TabsTrigger>
+
+            <TabsTrigger
+              value="mine"
+              data-testid="tab-trigger-mine"
+              className="flex items-center gap-2 px-3 py-1.5 text-xs sm:text-sm"
+            >
+              <ClipboardList className="size-4" />
+              <span>صوري ومراجعتها</span>
             </TabsTrigger>
 
             {canManage && (
@@ -227,9 +273,48 @@ export default function ProductImageStudio({
           className="space-y-4"
         >
           <StudioContinuousWorkflow
-            initialBarcode={barcodeParam}
-            initialProductId={productIdParam}
-            initialVariantId={variantIdParam}
+            initialBarcode={selectedTarget.barcode}
+            initialProductId={selectedTarget.productId}
+            initialVariantId={selectedTarget.variantId}
+            aiTriggerMode="ON_DEMAND"
+            currentUserId={(me.data as { id?: number } | undefined)?.id ?? null}
+          />
+        </TabsContent>
+
+        {/* تبويب المنتجات الناقصة الجاهزة للتصوير */}
+        <TabsContent
+          value="missing"
+          data-testid="tab-content-missing"
+          className="space-y-4"
+        >
+          <StudioMissingImagesQueue
+            categories={categoriesQ.data ?? []}
+            onSelectTarget={(target) => {
+              setSelectedTarget({
+                productId: target.productId,
+                variantId: target.variantId ?? null,
+                barcode: target.barcode ?? null,
+              });
+              setActiveTab("workflow");
+            }}
+          />
+        </TabsContent>
+
+        {/* تبويب صوري وحالة مراجعتها للمصور */}
+        <TabsContent
+          value="mine"
+          data-testid="tab-content-mine"
+          className="space-y-4"
+        >
+          <StudioMySubmissionsTab
+            onRetakeTarget={(target) => {
+              setSelectedTarget({
+                productId: target.productId,
+                variantId: target.variantId ?? null,
+                barcode: null,
+              });
+              setActiveTab("workflow");
+            }}
           />
         </TabsContent>
 
@@ -241,7 +326,7 @@ export default function ProductImageStudio({
             className="space-y-4"
           >
             <StudioAdminReviewPanel />
-            <StudioTempPhotographerCard />
+            <StudioPhotographersCard />
           </TabsContent>
         )}
 

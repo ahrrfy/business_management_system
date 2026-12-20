@@ -1,12 +1,13 @@
 import { assertStudioOperationBinding, assertStudioOperationTx } from "../authorization/studioOperationAuthority";
 import { TRPCError } from "@trpc/server";
+import { nanoid } from "nanoid";
 import { randomBytes, randomInt } from "node:crypto";
-import { and, desc, eq, gt, inArray, isNull, like, lte } from "drizzle-orm";
-import { productPhotographyLocks, productStudioCampaignAssignees, userSessions, users } from "../../../drizzle/schema";
+import { and, desc, eq, gt, inArray, isNull, like, lte, or } from "drizzle-orm";
+import { productPhotographyLocks, productStudioCampaignAssignees, roles, userSessions, users } from "../../../drizzle/schema";
 import { appErrorMessage } from "@shared/errors";
-import type { PermissionMap } from "@shared/permissions";
-import { resolvePermissions } from "@shared/permissions";
-import { requireDb, withTx } from "../tx";
+import type { OperationPolicy } from "@shared/operationPermissions";
+import { PRODUCT_PHOTOGRAPHER_ROLE, type PermissionMap, resolvePermissions } from "@shared/permissions";
+import { enqueuePostCommit, requireDb, withTx } from "../tx";
 import { hashPassword } from "../../auth/password";
 import { mysqlCodeFrom } from "@shared/errorMap.ar";
 import { canCrossBranches } from "../../lib/branchAuthority";
@@ -133,7 +134,18 @@ export async function revokeTemporaryCampaignPhotographers(actor: ProductStudioA
     const revokedAt = new Date(now.getTime() - 1000);
     // ثلاثيّ الإبطال: `accessExpiresAt` يمنع دخولاً جديداً، `isActive` يُسقط الحساب،
     // و`sessionsValidFrom` يُبطل كل توكنٍ قائم — لا يُعوَّل على واحدٍ منها وحده.
+    await tx.delete(productPhotographyLocks).where(inArray(productPhotographyLocks.userId, ids));
     await tx.update(users).set({ accessExpiresAt: revokedAt, isActive: false, sessionsValidFrom: now }).where(inArray(users.id, ids));
+    await tx
+      .update(userSessions)
+      .set({ revokedAt: now })
+      .where(and(inArray(userSessions.userId, ids), isNull(userSessions.revokedAt)));
+    enqueuePostCommit(tx, () => {
+      for (const uid of ids) {
+        invalidateAuthSessionCache(uid);
+        evictUserRealtimeStreams(uid);
+      }
+    });
     await writeStudioAuditTx(tx, {
       userId: actor.userId,
       branchId: Number(campaign.branchId),
@@ -176,6 +188,7 @@ export async function cleanupExpiredTemporaryStudioPhotographers(now = new Date(
       // عند وجود سجل صور أو تدقيق منسوب لهذا المستخدم المؤقت، نُغلق وصوله نهائياً دون كسر FK
       await withTx(
         async (tx) => {
+          await tx.delete(productPhotographyLocks).where(eq(productPhotographyLocks.userId, uid));
           await tx
             .update(users)
             .set({ isActive: false, accessExpiresAt: past, sessionsValidFrom: now })
@@ -243,7 +256,7 @@ export async function createTemporaryStudioPhotographer(
     });
   }
   await cleanupExpiredTemporaryStudioPhotographers();
-  const hours = Math.max(1, Math.min(24, Math.floor(input.hoursValid ?? 24)));
+  const hours = Math.max(1, Math.min(24 * 30, Math.floor(input.hoursValid ?? 24)));
   const expiresAt = new Date(Date.now() + hours * 60 * 60_000);
   assertStudioOperationBinding(actor, "productStudio.createTemporaryStudioPhotographer");
   if (!canCrossBranches(actor) && actor.branchId == null) {
@@ -431,6 +444,7 @@ export async function revokeTemporaryStudioPhotographer(actor: ProductStudioActo
   } catch {
     await withTx(
       async (tx) => {
+        await tx.delete(productPhotographyLocks).where(eq(productPhotographyLocks.userId, userId));
         await tx
           .update(users)
           .set({ isActive: false, accessExpiresAt: past, sessionsValidFrom: now })
@@ -458,4 +472,276 @@ export async function revokeTemporaryStudioPhotographer(actor: ProductStudioActo
     evictUserRealtimeStreams(userId);
     return { revoked: true, deleted: false };
   }
+}
+
+async function ensureProductPhotographerRoleTx(tx: Parameters<Parameters<typeof withTx>[0]>[0]): Promise<number> {
+  const existing = (
+    await tx
+      .select({ id: roles.id })
+      .from(roles)
+      .where(eq(roles.key, PRODUCT_PHOTOGRAPHER_ROLE.key))
+      .limit(1)
+  )[0];
+  if (existing) return Number(existing.id);
+  const [inserted] = await tx
+    .insert(roles)
+    .values({
+      key: PRODUCT_PHOTOGRAPHER_ROLE.key,
+      label: PRODUCT_PHOTOGRAPHER_ROLE.label,
+      description: PRODUCT_PHOTOGRAPHER_ROLE.description,
+      baseRole: PRODUCT_PHOTOGRAPHER_ROLE.baseRole,
+      permissions: PRODUCT_PHOTOGRAPHER_ROLE.permissions,
+      canSeeCost: false,
+      isActive: true,
+      isSystem: true,
+    })
+    .$returningId();
+  return Number(inserted.id);
+}
+
+export async function listPermanentStudioPhotographers(actor: ProductStudioActor) {
+  assertStudioOperationBinding(actor, "productStudio.listPermanentPhotographers");
+  if (!isManager(actor)) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذّر عرض حسابات المصوّرين الدائمين",
+        why: "إدارة فريق الاستوديو تتطلب صلاحية إشرافية في استوديو المنتجات",
+        doThis: "اطلب من مدير النظام تفويض إدارة استوديو المنتجات لحسابك",
+      }),
+    });
+  }
+  const db = requireDb();
+  const [photoRole] = await db
+    .select({ id: roles.id })
+    .from(roles)
+    .where(eq(roles.key, PRODUCT_PHOTOGRAPHER_ROLE.key))
+    .limit(1);
+  if (!photoRole) return [];
+  const rows = await db
+    .select({
+      id: users.id,
+      name: users.name,
+      username: users.username,
+      branchId: users.branchId,
+      isActive: users.isActive,
+      accessExpiresAt: users.accessExpiresAt,
+      operationPolicy: users.operationPolicy,
+      createdAt: users.createdAt,
+    })
+    .from(users)
+    .where(
+      and(
+        eq(users.customRoleId, Number(photoRole.id)),
+        canCrossBranches(actor) || actor.branchId == null
+          ? undefined
+          : eq(users.branchId, Number(actor.branchId)),
+      ),
+    )
+    .orderBy(desc(users.id));
+  return rows.map((r) => {
+    const policy = r.operationPolicy as OperationPolicy | null;
+    return {
+      id: Number(r.id),
+      name: r.name ?? "مصوّر منتجات",
+      username: r.username ?? "",
+      branchId: r.branchId == null ? null : Number(r.branchId),
+      isActive: Boolean(r.isActive),
+      accessExpiresAt: r.accessExpiresAt,
+      trustedAutoPublish:
+        policy?.grants?.["operation.productStudio.autoPublishOwnCapture"] === true,
+      createdAt: r.createdAt,
+    };
+  });
+}
+
+export async function createPermanentStudioPhotographer(
+  actor: ProductStudioActor,
+  input: {
+    name: string;
+    username: string;
+    password: string;
+    branchId: number;
+    mustChangePassword?: boolean;
+    trustedAutoPublish?: boolean;
+  },
+) {
+  if (actor.role !== "admin" && actor.isOwner !== true) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذّر إصدار حساب مصوّر دائم",
+        why: "إنشاء الحسابات الدائمة محصور بالمالك ومدير النظام فقط",
+        doThis: "اطلب من المالك أو مدير النظام إنشاء الحساب الدائم، أو استعمل حساب التصوير المؤقت",
+      }),
+    });
+  }
+  const name = input.name.trim();
+  const username = input.username.trim().toLowerCase();
+  if (!/^[a-z0-9._-]{3,40}$/.test(username)) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "اسم المستخدم غير صالح",
+        why: "اسم المستخدم يجب أن يتكوّن من 3 إلى 40 حرفاً إنجليزياً صغيراً أو أرقاماً أو نقطة أو شرطة",
+        doThis: "اكتب اسم مستخدم واضحاً مثل studio.ali ثم أعد المحاولة",
+      }),
+    });
+  }
+  if (input.password.length < 8) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "كلمة المرور قصيرة",
+        why: "الحد الأدنى لطول كلمة المرور هو 8 أحرف لحماية الحساب",
+        doThis: "أدخل كلمة مرور من 8 أحرف أو أرقام على الأقل ثم أعد المحاولة",
+      }),
+    });
+  }
+  const passwordHash = await hashPassword(input.password);
+  const trustedPolicy: OperationPolicy | null = input.trustedAutoPublish
+    ? {
+        version: 1,
+        grants: { "operation.productStudio.autoPublishOwnCapture": true },
+      }
+    : null;
+  try {
+    const created = await withTx(async (tx) => {
+      const roleId = await ensureProductPhotographerRoleTx(tx);
+      const dup = await tx
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.username, username))
+        .limit(1);
+      if (dup.length > 0) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "اسم المستخدم مستخدم مسبقاً",
+            why: `الحساب «${username}» مسجّل لمستخدم آخر في النظام`,
+            doThis: "اختر اسم مستخدم آخر غير مكرر ثم أعد المحاولة",
+          }),
+        });
+      }
+      const [ins] = await tx
+        .insert(users)
+        .values({
+          openId: `local:${nanoid(16)}`,
+          name,
+          username,
+          passwordHash,
+          loginMethod: "local",
+          role: "user",
+          customRoleId: roleId,
+          branchId: input.branchId,
+          isActive: true,
+          mustChangePassword: input.mustChangePassword === true,
+          operationPolicy: trustedPolicy,
+          operationPolicyRevision: trustedPolicy ? 1 : 0,
+        })
+        .$returningId();
+      const userId = Number(ins.id);
+      await writeStudioAuditTx(tx, {
+        userId: actor.userId,
+        branchId: input.branchId,
+        action: "productStudio.permanentPhotographer.create",
+        entityType: "user",
+        entityId: String(userId),
+        newValue: {
+          photographerUserId: userId,
+          name,
+          username,
+          branchId: input.branchId,
+          mustChangePassword: input.mustChangePassword === true,
+          trustedAutoPublish: Boolean(input.trustedAutoPublish),
+        },
+      });
+      return { userId, username };
+    });
+    return {
+      ...created,
+      name,
+      branchId: input.branchId,
+      trustedAutoPublish: Boolean(input.trustedAutoPublish),
+    };
+  } catch (error) {
+    if (mysqlCodeFrom(error) === "ER_DUP_ENTRY") {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "اسم المستخدم مستخدم مسبقاً",
+          why: `الحساب «${username}» مسجّل لمستخدم آخر`,
+          doThis: "اختر اسم مستخدم مختلفاً ثم أعد الحفظ",
+        }),
+      });
+    }
+    throw error;
+  }
+}
+
+export async function setStudioPhotographerAutoPublish(
+  actor: ProductStudioActor,
+  input: { userId: number; trustedAutoPublish: boolean },
+) {
+  if (actor.role !== "admin" && actor.isOwner !== true) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذّر تعديل صلاحية النشر الفوري للمصوّر",
+        why: "منح أو سحب صلاحية النشر الفوري للمصوّر محصور بالمالك ومدير النظام",
+        doThis: "اطلب من المالك أو مدير النظام تعديل حالة المصوّر الموثوق",
+      }),
+    });
+  }
+  const updated = await withTx(async (tx) => {
+    const roleId = await ensureProductPhotographerRoleTx(tx);
+    const [target] = await tx
+      .select()
+      .from(users)
+      .where(and(eq(users.id, input.userId), eq(users.customRoleId, roleId)))
+      .for("update")
+      .limit(1);
+    if (!target) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "حساب المصوّر غير موجود",
+          why: "المستخدم المحدد ليس مصوّر منتجات دائماً في النظام",
+          doThis: "حدّث قائمة المصوّرين وتأكد من الحساب المختار",
+        }),
+      });
+    }
+    const prevPolicy = (target.operationPolicy as OperationPolicy | null) ?? {
+      version: 1 as const,
+      grants: {},
+    };
+    const nextGrants = { ...(prevPolicy.grants ?? {}) };
+    if (input.trustedAutoPublish) {
+      nextGrants["operation.productStudio.autoPublishOwnCapture"] = true;
+    } else {
+      delete nextGrants["operation.productStudio.autoPublishOwnCapture"];
+    }
+    const nextPolicy: OperationPolicy | null =
+      Object.keys(nextGrants).length > 0 || prevPolicy.recordScopes || prevPolicy.dataVisibility
+        ? { ...prevPolicy, version: 1, grants: nextGrants }
+        : null;
+    await tx
+      .update(users)
+      .set({
+        operationPolicy: nextPolicy,
+        operationPolicyRevision: Number(target.operationPolicyRevision ?? 0) + 1,
+      })
+      .where(eq(users.id, input.userId));
+    await writeStudioAuditTx(tx, {
+      userId: actor.userId,
+      branchId: target.branchId == null ? null : Number(target.branchId),
+      action: "productStudio.permanentPhotographer.setAutoPublish",
+      entityType: "user",
+      entityId: String(input.userId),
+      newValue: { trustedAutoPublish: input.trustedAutoPublish },
+    });
+    return { userId: input.userId, trustedAutoPublish: input.trustedAutoPublish };
+  });
+  invalidateAuthSessionCache(input.userId);
+  return updated;
 }

@@ -424,6 +424,11 @@ const EXACT_LABELS = {
   "invoicePrinting.requestReprint": "إعادة طباعة فاتورة المبيعات",
   "invoicePrinting.authorizeBridge": "الإرسال إلى جسر طابعة المتجر",
   "productStudio.authorizeExport": "تفويض تصدير صور الأصناف",
+  "productStudio.autoPublishOwnCapture": "النشر الفوري للقطات المصوّر الموثوق دون مراجعة",
+  "productStudio.missingImagesQueue": "استعراض طابور المنتجات والألوان بلا صور",
+  "productStudio.listPermanentPhotographers": "عرض حسابات المصوّرين الدائمين في الاستوديو",
+  "productStudio.createPermanentPhotographer": "إنشاء حساب مصوّر منتجات دائم",
+  "productStudio.setPhotographerAutoPublish": "ضبط صلاحية النشر الفوري للمصوّر الدائم",
   "employees.createWithAccount":
     "إنشاء موظف مع بقاء إنشاء أو ربط حسابه للإدارة",
   "employees.update": "تعديل بيانات الموظف مع بقاء تعديل الأجور للإدارة",

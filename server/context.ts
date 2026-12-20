@@ -32,6 +32,7 @@ const roleCacheHooks = {
   onRolePolicyCacheInvalidate,
 };
 import {
+  OPERATION_PERMISSIONS,
   buildOperationPolicyFromLegacy,
   storedOperationPolicySchema,
   resolveOperationPolicy,
@@ -61,6 +62,8 @@ export type AuthUser = User & {
   roleOperationPolicy?: OperationPolicy | null;
   /** Default courier profile keeps the historical one-screen delivery shell. */
   courierShellOnly?: boolean;
+  /** Focused photographer shell: user only has Product Studio navigable access (+ /account). */
+  studioShellOnly?: boolean;
   /** جلسة مقيدة بتفعيل المصادقة الثنائية فقط لحين استكمال الإعداد الأولي للأدوار الملزمة. */
   twoFactorSetupRequired?: boolean;
 };
@@ -149,6 +152,7 @@ export function normalizeOwnerAuthority(user: AuthUser): AuthUser {
   user.operationPolicyEnabled = false;
   user.roleOperationPolicy = null;
   user.courierShellOnly = false;
+  user.studioShellOnly = false;
   user.resolvedOperationPolicy = getCachedAdminOwnerPolicy();
   user.inheritedOperationPolicy = user.resolvedOperationPolicy;
   user.inheritedOperationPolicyRevision = 0;
@@ -175,7 +179,42 @@ type ResolvedAuthPolicySnapshot = Pick<
   | "inheritedOperationPolicyRevision"
   | "resolvedOperationPolicy"
   | "courierShellOnly"
+  | "studioShellOnly"
 >;
+
+function deriveStudioShellOnly(user: AuthUser): boolean {
+  if (
+    user.isOwner ||
+    user.role === "admin" ||
+    user.courierShellOnly ||
+    user.roleLockedByInactiveCustomRole
+  ) {
+    return false;
+  }
+  if (typeof user.openId === "string" && user.openId.startsWith("studio-temp:")) {
+    return true;
+  }
+  if (!user.resolvedOperationPolicy) return false;
+  const summary = summarizeOperationModules(user.resolvedOperationPolicy);
+  if (summary.productStudio === "NONE") return false;
+  for (const [mod, lvl] of Object.entries(summary)) {
+    if (mod === "productStudio" || mod === "tasks") continue;
+    if (lvl !== "NONE") {
+      if (mod === "products") {
+        const hasNonCategoryProductOp = OPERATION_PERMISSIONS.some(
+          (op) =>
+            op.delegable &&
+            (op.navigationModule ?? op.module)?.split("|").includes("products") &&
+            op.path !== "catalog.categories" &&
+            user.resolvedOperationPolicy?.grants[op.key] === true,
+        );
+        if (!hasNonCategoryProductOp) continue;
+      }
+      return false;
+    }
+  }
+  return true;
+}
 
 type CachedResolvedAuthPolicy = {
   at: number;
@@ -241,6 +280,7 @@ function captureResolvedAuthPolicySnapshot(
     inheritedOperationPolicyRevision: user.inheritedOperationPolicyRevision,
     resolvedOperationPolicy: user.resolvedOperationPolicy,
     courierShellOnly: user.courierShellOnly,
+    studioShellOnly: user.studioShellOnly,
   };
 }
 
@@ -274,6 +314,7 @@ function applyResolvedAuthPolicySnapshot(
     snapshot.inheritedOperationPolicyRevision;
   user.resolvedOperationPolicy = snapshot.resolvedOperationPolicy;
   user.courierShellOnly = snapshot.courierShellOnly;
+  user.studioShellOnly = snapshot.studioShellOnly;
 }
 
 /**
@@ -428,6 +469,7 @@ async function resolveCustomRoleUncached(
         baseRole,
         summarizeOperationModules(user.resolvedOperationPolicy),
       );
+    user.studioShellOnly = deriveStudioShellOnly(user);
     return;
   }
   const role =
@@ -452,6 +494,7 @@ async function resolveCustomRoleUncached(
     user.operationPolicyEnabled = true;
     user.roleOperationPolicy = { version: 1, grants: {} };
     user.courierShellOnly = false;
+    user.studioShellOnly = false;
     user.resolvedOperationPolicy = resolveOperationPolicy(
       "user",
       {},
@@ -581,6 +624,7 @@ async function resolveCustomRoleUncached(
       baseRole,
       summarizeOperationModules(user.resolvedOperationPolicy),
     );
+  user.studioShellOnly = deriveStudioShellOnly(user);
 }
 
 export async function createContext(

@@ -360,6 +360,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
   // بلا معنى له) بدل عرض جدارٍ من روابط ميتة (مراجعة عدائية ١٢/٧). العزل الحقيقي خادميّ؛ هذا تحسين UX.
   const operationPolicy = me.data?.operationPolicyEnabled && !me.data.isOwner ? me.data.resolvedOperationPolicy : null;
   const isCourier = (me.data?.courierShellOnly ?? (role === "courier" && !me.data?.operationPolicyEnabled)) && !me.data?.isOwner;
+  const isStudioShellOnly = Boolean(me.data?.studioShellOnly && !me.data?.isOwner);
   // «مساحة العمل المركّزة» لفئة الكاشير (٢٤/٧، قرار المالك): موظف الوردية عمله فتح وردية ← بيع ←
   // إغلاق وتسليم — يرى أدوات منضدته فقط لا جدار وحدات النظام (تعميم نمط المندوب أعلاه). القائمة
   // البيضاء تُقاطَع مع canSeeGate ⇒ ما يظهر محكوم بصلاحيات دوره الفعلية (كاشير طباعة بلا store
@@ -378,9 +379,12 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
   // اختبارُ تطابقٍ مع الخادم بعد أن أخفت مدخلاً مسموحاً (بلاغ ٢٠/٨).
   // `coldStudio` (من main): شلٌّ كاملٌ للتنقّل في وضع الاستوديو البارد — يبقى **قبل** كلّ
   // فرعٍ آخر، فالإضافةُ أعلاه لا تفتح مدخلاً في وضعٍ صُمّم ليكون بلا مداخل.
-  const visibleNav = coldStudio || !me.data
+  const rawVisibleNav = coldStudio || !me.data
     ? []
     : visibleApplicationModules(me.data.isOwner ? "admin" : role, me.data.isOwner ? null : permsOverride, operationPolicy, true);
+  const visibleNav = isStudioShellOnly
+    ? rawVisibleNav.filter((item) => item.href === "/catalog/image-studio")
+    : rawVisibleNav;
   const workspaceProfile = resolveWorkspaceProfile({
     role: role ?? null,
     permissionsOverride: permsOverride,
@@ -438,7 +442,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
   const sidebarInner = (
     <>
         {/* شريط البحث — يفتح CommandPalette */}
-        {shellCapabilities.mountGlobalSearch && (
+        {shellCapabilities.mountGlobalSearch && !isStudioShellOnly && (
           <div className="px-2 pt-1.5 pb-1">
             <button
               type="button"
@@ -461,7 +465,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
           <HybridSidebarNav
             currentPath={loc}
             currentSearch={search}
-            showDashboard={!isCourier && !isCashier}
+            showDashboard={!isCourier && !isCashier && !isStudioShellOnly}
             hasMyStocktake={hasMyStocktake}
             primaryNav={primaryNav}
             visibleModules={visibleNav}
@@ -533,7 +537,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
           >
             <PanelRightOpen className="size-4" aria-hidden />
           </Button>
-          {shellCapabilities.mountGlobalSearch && (
+          {shellCapabilities.mountGlobalSearch && !isStudioShellOnly && (
             <Button
               type="button"
               variant="ghost"
@@ -608,7 +612,9 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
             </div>
             <div className="flex items-center gap-0 shrink-0 [&_button]:size-7">
               <NotificationBell enabled={!coldStudio && Boolean(me.data)} identity={String(me.data?.id ?? "")} />
-              <PrinterStatusButton printerReady={printer.printerReady} connect={printer.connect} supported={printer.supported} />
+              {!isStudioShellOnly && (
+                <PrinterStatusButton printerReady={printer.printerReady} connect={printer.connect} supported={printer.supported} />
+              )}
               <DisplayScaleControl />
               <ThemeToggle />
             </div>
@@ -635,7 +641,9 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
           <div className="flex items-center gap-1">
             {!coldStudio && <QuranHeaderButton />}
             <NotificationBell enabled={!coldStudio && Boolean(me.data)} identity={String(me.data?.id ?? "")} />
-            <PrinterStatusButton printerReady={printer.printerReady} connect={printer.connect} supported={printer.supported} />
+            {!isStudioShellOnly && (
+              <PrinterStatusButton printerReady={printer.printerReady} connect={printer.connect} supported={printer.supported} />
+            )}
             <DisplayScaleControl />
             <ThemeToggle />
           </div>
@@ -666,7 +674,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
         )}
 
       {/* شريط التنقل السريع للهاتف أسفل الشاشة (<lg) */}
-      {shellCapabilities.mountMobileBottomNav && (
+      {shellCapabilities.mountMobileBottomNav && !isStudioShellOnly && (
         <MobileBottomNav
           role={me.data?.isOwner ? "admin" : role}
           permsOverride={me.data?.isOwner ? null : permsOverride}

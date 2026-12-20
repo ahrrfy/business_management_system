@@ -695,10 +695,10 @@ export async function listStudioTasks(
       hasOriginal: sql<boolean>`${productImageJobs.originalObjectKey} is not null`,
       hasCandidate: sql<boolean>`${productImageJobs.processedObjectKey} is not null`,
       previewThumbUrl:
-        input.scope === "REVIEW"
+        input.scope === "REVIEW" || input.scope === "MINE"
           ? isManager(actor)
             ? productImageJobs.processedUrl
-            : sql<string | null>`CASE WHEN ${productImageJobs.assignedTo} = ${actor.userId} THEN ${productImageJobs.processedUrl} ELSE NULL END`
+            : sql<string | null>`CASE WHEN ${productImageJobs.assignedTo} = ${actor.userId} OR ${productImageJobs.submittedBy} = ${actor.userId} THEN ${productImageJobs.processedUrl} ELSE NULL END`
           : sql<string | null>`null`,
       createdAt: productImageJobs.createdAt,
       updatedAt: productImageJobs.updatedAt,

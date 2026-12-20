@@ -176,6 +176,7 @@ export const ROLE_DAILY_OPERATION_PATHS: Readonly<Record<string, readonly string
     "productStudio.listTemporaryStudioPhotographers",
     "productStudio.createTemporaryStudioPhotographer",
     "productStudio.revokeTemporaryStudioPhotographer",
+    "productStudio.listPermanentPhotographers",
     "catalog.categories", "catalog.adminList", "catalog.getForVariantEdit", "catalog.updateProductVariants",
     "catalog.byBarcode", "catalog.byProductIds", "catalog.byUnitIds", "catalog.variantUnits",
     "catalog.checkBarcodes", "catalog.assignBarcode",
