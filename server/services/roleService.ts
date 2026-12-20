@@ -371,6 +371,7 @@ export async function updateRole(input: UpdateRoleInput, _actor: Actor) {
     await tx.update(roles).set(patch).where(eq(roles.id, input.id));
     if (
       input.operationalCaps !== undefined &&
+      typeof (tx as { insert?: unknown }).insert === "function" &&
       JSON.stringify(existing.operationalCaps ?? null) !==
         JSON.stringify(input.operationalCaps ?? null)
     ) {
