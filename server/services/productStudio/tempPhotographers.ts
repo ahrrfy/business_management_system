@@ -4,6 +4,7 @@ import { nanoid } from "nanoid";
 import { randomBytes, randomInt } from "node:crypto";
 import { and, desc, eq, gt, inArray, isNull, like, lte, or } from "drizzle-orm";
 import { productPhotographyLocks, productStudioCampaignAssignees, roles, userSessions, users } from "../../../drizzle/schema";
+import { PASSWORD_MIN_LEN, PASSWORD_POLICY_MSG, isStrongPassword } from "@shared/const";
 import { appErrorMessage } from "@shared/errors";
 import type { OperationPolicy } from "@shared/operationPermissions";
 import { PRODUCT_PHOTOGRAPHER_ROLE, type PermissionMap, resolvePermissions } from "@shared/permissions";
@@ -588,13 +589,13 @@ export async function createPermanentStudioPhotographer(
       }),
     });
   }
-  if (input.password.length < 8) {
+  if (input.password.length < PASSWORD_MIN_LEN || !isStrongPassword(input.password)) {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: appErrorMessage({
-        what: "كلمة المرور قصيرة",
-        why: "الحد الأدنى لطول كلمة المرور هو 8 أحرف لحماية الحساب",
-        doThis: "أدخل كلمة مرور من 8 أحرف أو أرقام على الأقل ثم أعد المحاولة",
+        what: "كلمة المرور لا تستوفي سياسة الأمان",
+        why: PASSWORD_POLICY_MSG,
+        doThis: "أدخل كلمة مرور قوية من 8 أحرف على الأقل تتضمن حرفاً كبيراً أو رمزاً خاصاً ثم أعد المحاولة",
       }),
     });
   }
@@ -716,11 +717,9 @@ export async function setStudioPhotographerAutoPublish(
       grants: {},
     };
     const nextGrants = { ...(prevPolicy.grants ?? {}) };
-    if (input.trustedAutoPublish) {
-      nextGrants["operation.productStudio.autoPublishOwnCapture"] = true;
-    } else {
-      delete nextGrants["operation.productStudio.autoPublishOwnCapture"];
-    }
+    nextGrants["operation.productStudio.autoPublishOwnCapture"] = Boolean(
+      input.trustedAutoPublish,
+    );
     const nextPolicy: OperationPolicy | null =
       Object.keys(nextGrants).length > 0 || prevPolicy.recordScopes || prevPolicy.dataVisibility
         ? { ...prevPolicy, version: 1, grants: nextGrants }

@@ -872,9 +872,13 @@ export function StudioContinuousWorkflow({
             : undefined;
 
         const itemVariantId =
-          item.capturedVariantId ?? targetVariantId ?? productData.variantId ?? undefined;
+          item.capturedVariantId !== undefined
+            ? (item.capturedVariantId ?? undefined)
+            : (targetVariantId ?? productData.variantId ?? undefined);
         const itemBarcode =
-          item.capturedBarcode || submittedBarcode || productData.barcode || undefined;
+          item.capturedBarcode !== undefined
+            ? (item.capturedBarcode || undefined)
+            : (submittedBarcode || productData.barcode || undefined);
         const payload = {
           productId: productData.id,
           variantId: itemVariantId,
@@ -1550,12 +1554,33 @@ export function StudioContinuousWorkflow({
           {productData.id && (
             <StudioVariantColorStrip
               productId={productData.id}
-              activeVariantId={targetVariantId ?? productData.variantId ?? null}
+              activeVariantId={
+                activeItem
+                  ? activeItem.capturedVariantId
+                  : (targetVariantId ?? productData.variantId ?? null)
+              }
               mockVariants={mockVariants}
               disabled={isSaving}
               onSelectVariant={(variant) => {
                 setTargetProductId(productData.id);
                 setTargetVariantId(variant.variantId);
+                if (variant.primaryBarcode) {
+                  setBarcodeInput(variant.primaryBarcode);
+                  setSubmittedBarcode(variant.primaryBarcode);
+                } else {
+                  setSubmittedBarcode(null);
+                }
+                setCapturedQueue((prev) =>
+                  prev.map((it, idx) =>
+                    idx === activeQueueIndex
+                      ? {
+                          ...it,
+                          capturedVariantId: variant.variantId,
+                          capturedBarcode: variant.primaryBarcode || null,
+                        }
+                      : it,
+                  ),
+                );
               }}
             />
           )}
