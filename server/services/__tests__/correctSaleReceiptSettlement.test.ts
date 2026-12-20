@@ -459,15 +459,16 @@ describe("التصحيح الكامل — تسوية مقبوضات الأصل",
     expect((await db().select().from(s.receipts)).length).toBe(1);
   });
 
-  it("١٠) واقعة الفاتورة 129497 (بطاقة 20,000 ثم خصم 3,000): يُمنع الاسترداد النقدي من الدرج، وتصحيح الصافي أو الترصيد يعمل بصفر خروج نقدي", async () => {
+  it("١٠) واقعة الفاتورة 129497 (بطاقة 20,000 ثم خصم 3,000): يُمنع الاسترداد النقدي من الدرج رغم توفر سيولة نقدية فيه، وتصحيح الصافي يعمل بصفر خروج نقدي", async () => {
+    await walkInCashSale(50); // سيولة نقدية 50,000 من بيع آخر في درج الوردية #1 حتى لا يكون المنع بسبب فراغ الدرج
     const sale = await createSale({
       branchId: 1,
-      shiftId: 2,
+      shiftId: 1,
       sourceType: "POS",
       priceTier: "RETAIL",
       customerId: SON,
       lines: [line(20)],
-    }, MANAGER);
+    }, CASHIER);
     const init = await initiateExternalPaymentAttempt({
       branchId: 1,
       channel: "SALES_COLLECTION",
@@ -476,25 +477,25 @@ describe("التصحيح الكامل — تسوية مقبوضات الأصل",
       reference: "2142",
       requestId: "card-129497-init",
       deviceId: "dev-129497",
-    }, MANAGER);
+    }, CASHIER);
     await confirmExternalPaymentAttempt({
       branchId: 1,
       channel: "SALES_COLLECTION",
       attemptId: init.attemptId,
       deviceId: "dev-129497",
-    }, MANAGER);
+    }, CASHIER);
     await processPayment({
       invoiceId: sale.invoiceId,
       amount: "20000.00",
       method: "CARD",
-      shiftId: 2,
+      shiftId: 1,
       reference: "2142",
       externalPaymentAttemptId: init.attemptId,
       externalPaymentDeviceId: "dev-129497",
-    }, MANAGER);
-    expect((await drawer(2)).toFixed(2)).toBe("50000.00"); // الافتتاحي فقط — لم يدخل الدرج نقد
+    }, CASHIER);
+    expect((await drawer(1)).toFixed(2)).toBe("50000.00"); // فاتورة البطاقة لم تدخل الدرج النقدي
 
-    // أ) محاولة صرف فرق الخصم نقداً من الدرج تُرفض بصرامة (الخيار ١)
+    // أ) محاولة صرف فرق الخصم نقداً من الدرج تُرفض بصرامة (الخيار ١) رغم وجود 50,000 نقد بالدرج
     await expect(
       correctSale({
         originalInvoiceId: sale.invoiceId,
@@ -502,11 +503,11 @@ describe("التصحيح الكامل — تسوية مقبوضات الأصل",
         lines: [line(20)],
         invoiceDiscount: "3000.00",
         overpayHandling: "CASH_REFUND",
-        overpayRefundShiftId: 2,
+        overpayRefundShiftId: 1,
         clientRequestId: "corr-129497-cash-blocked",
       }, ADMIN),
     ).rejects.toThrow(/لا يجوز صرف فرق تعديل\/خصم الفاتورة نقداً من درج الوردية/);
-    expect((await drawer(2)).toFixed(2)).toBe("50000.00");
+    expect((await drawer(1)).toFixed(2)).toBe("50000.00");
 
     // ب) اختيار «الزبون دفع الصافي بعد الخصم فقط (17,000)» يصحّح إيصال البطاقة بلا أي خروج نقدي أو تشغيلي
     const corrected = await correctSale({
@@ -518,14 +519,15 @@ describe("التصحيح الكامل — تسوية مقبوضات الأصل",
       clientRequestId: "corr-129497-net-only",
     }, ADMIN);
 
-    expect((await drawer(2)).toFixed(2)).toBe("50000.00");
+    expect((await drawer(1)).toFixed(2)).toBe("50000.00");
     const rep = await invoice(corrected.correctedInvoiceId);
     expect(rep.total).toBe("17000.00");
     expect(rep.paidAmount).toBe("17000.00");
     expect(rep.paymentMethod).toBe("CARD");
     expect(await balance(SON)).toBe(0);
 
-    const zReport = await getShiftReport(2);
+    const zReport = await getShiftReport(1);
+    expect(zReport?.cashReconciliation.cashSales).toBe("50000.00");
     expect(zReport?.cashReconciliation.cashRefunds).toBe("0.00");
     expect(zReport?.cashReconciliation.otherCashOut).toBe("0.00");
     expect(zReport?.cardTerminalSummary).toMatchObject({
@@ -538,10 +540,11 @@ describe("التصحيح الكامل — تسوية مقبوضات الأصل",
 
     const today = todayUtcDate();
     const dayClose = await getDayCloseReconciliation({ date: today, branchId: 1 });
-    const sh2 = dayClose.shifts.find((sh) => sh.shiftId === 2)!;
-    expect(sh2.operatingOut).toBe("0.00");
-    expect(sh2.returnsCash).toBe("0.00");
-    expect(sh2.expected).toBe("50000.00");
+    const sh1 = dayClose.shifts.find((sh) => sh.shiftId === 1)!;
+    expect(sh1.salesCash).toBe("50000.00");
+    expect(sh1.operatingOut).toBe("0.00");
+    expect(sh1.returnsCash).toBe("0.00");
+    expect(sh1.expected).toBe("50000.00");
   });
 
   it("١١) فاتورة نقدية 20,000 عُدِّلت بخصم 3,000 («دفع الصافي 17,000 فقط»): الزوج الدفتري CORR-REV يصافر تماماً ولا يظهر كخروج تشغيلي أو مرتجع في أي تقرير", async () => {
