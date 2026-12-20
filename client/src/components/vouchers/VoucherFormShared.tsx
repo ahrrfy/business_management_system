@@ -8,6 +8,9 @@ import { ImageUploader } from "@/components/form/ImageUploader";
 import { DataTable } from "@/components/data-table/DataTable";
 import { AlertTriangle, Printer } from "lucide-react";
 import { Link } from "wouter";
+import { useOperationPermission } from "@/hooks/useOperationPermission";
+import { notify } from "@/lib/notify";
+import { trpc } from "@/lib/trpc";
 import { voucherCreateActionLabel } from "@/components/vouchers/voucherUiPolicy";
 import { VoucherCategoryQuickCreate } from "@/components/vouchers/VoucherCategoryQuickCreate";
 import { useVoucherForm } from "./useVoucherForm";
@@ -107,6 +110,16 @@ export default function VoucherFormShared(props: VoucherFormProps) {
     requestCancel,
     ledgerPreview,
   } = model;
+
+  const utils = trpc.useUtils();
+  const canOpenShift = useOperationPermission("shifts.open").allowed;
+  const openCollectionShiftM = trpc.shifts.open.useMutation({
+    onSuccess: async () => {
+      await utils.shifts.current.invalidate();
+      notify.ok("فُتحت محفظة تحصيل الذمم اليومية (رصيد افتتاحي 0 د.ع)");
+    },
+    onError: (e) => notify.err(e),
+  });
 
   const customerBalanceHidden = Boolean(
     (customerData.data as { balanceHidden?: boolean } | null | undefined)?.balanceHidden,
@@ -300,15 +313,36 @@ export default function VoucherFormShared(props: VoucherFormProps) {
       />
 
       {hardBlock && (
-        <div className="rounded-md border badge-stock-low text-sm p-3 flex items-start gap-2">
-          <AlertTriangle aria-hidden className="size-4 shrink-0 mt-0.5" />
-          <span>
-            لا توجد وردية مفتوحة في هذا الفرع للسند النقدي —{" "}
-            <Link href="/shifts" className="underline font-medium">
-              افتح وردية
-            </Link>{" "}
-            أو اختر طريقة غير نقدية.
-          </span>
+        <div className="rounded-md border badge-stock-low text-sm p-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-start gap-2">
+            <AlertTriangle aria-hidden className="size-4 shrink-0 mt-0.5" />
+            <span>
+              لا توجد وردية أو محفظة تحصيل مفتوحة في هذا الفرع للسند النقدي —{" "}
+              <Link href="/shifts" className="underline font-medium">
+                افتح وردية
+              </Link>{" "}
+              أو اختر طريقة غير نقدية.
+            </span>
+          </div>
+          {canOpenShift && branchId != null && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={openCollectionShiftM.isPending}
+              onClick={() =>
+                openCollectionShiftM.mutate({
+                  branchId,
+                  openingBalance: "0",
+                  shiftType: "COLLECTION",
+                })
+              }
+            >
+              {openCollectionShiftM.isPending
+                ? "جارٍ الفتح..."
+                : "فتح محفظة تحصيل اليوم (0 د.ع)"}
+            </Button>
+          )}
         </div>
       )}
 

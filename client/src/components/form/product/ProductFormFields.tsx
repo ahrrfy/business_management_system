@@ -74,6 +74,8 @@ export type ProductFormFacts = {
   savedStockUsage?: StockUsage | null;
   /** إعفاء المالك الحقيقي من كلمة مرور مدير ثانٍ عند تغيير التكلفة الكارثي. */
   actorIsOwner?: boolean;
+  /** صلاحية رؤية التكلفة والربح (عند false يُخفى حقل التكلفة في التعديل ويحمي الخادم القيمة المخزّنة). */
+  actorCanSeeCost?: boolean;
   /** إعادة تهيئة النموذج بعد تنفيذ تفكيك أو تصحيح الوحدات من النافذة المخصّصة. */
   onUnitStructureChanged?: () => void;
   /** ابلاغ النموذج الاب باتساخ المحررات الفرعية (التخصيص / العلاقات). */
@@ -307,6 +309,7 @@ export function ProductFormFields({
       <Card>
         <CardHeader><CardTitle className="text-base">التسعير والتصنيف · مشترك</CardTitle></CardHeader>
         <CardContent className="grid grid-cols-2 gap-4 md:grid-cols-4">
+          {facts?.actorCanSeeCost !== false && (
           <Field
             label={facts?.isBundle ? "تكلفة البكج (د.ع)" : costLabel}
             required={!facts?.isBundle}
@@ -380,6 +383,7 @@ export function ProductFormFields({
               />
             )}
           </Field>
+          )}
           <Field label="الحد الادنى الافتراضي" hint="لتعبئة الحد الادنى لكافة المتغيرات وتلقائيا للجديدة.">
             <div className="flex items-center gap-1.5">
               <NumberInput value={model.defaultMin} onChange={(defaultMin) => set({ defaultMin })} className="text-center" ariaLabel="الحد الادنى الافتراضي" />
@@ -405,7 +409,21 @@ export function ProductFormFields({
             <div className="flex h-9 items-center gap-2">
               {/* Codex #1010: تفعيلُ الخدمة يمسح «يُباع بالطلب» **والأمانة** معاً — حقلُ الأمانة يختفي (لا خدمةَ أمانة)
                   لكنّ علمَه يبقى في النموذج فيرسله الحفظ ويرفضه `assertConsignmentValid`. */}
-              <Switch checked={model.isService} onCheckedChange={(isService) => set({ isService, ...(isService ? { allowBackorder: false, consignment: { isConsignment: false, consignorId: null } } : {}) })} />
+              <Switch
+                checked={model.isService}
+                onCheckedChange={(isService) =>
+                  set({
+                    isService,
+                    ...(isService
+                      ? {
+                          isCustomizable: true,
+                          allowBackorder: false,
+                          consignment: { isConsignment: false, consignorId: null },
+                        }
+                      : {}),
+                  })
+                }
+              />
               <span className="text-xs text-muted-foreground">{model.isService ? "خِدمة" : "سِلعة"}</span>
             </div>
           </Field>
@@ -440,9 +458,16 @@ export function ProductFormFields({
               </div>
             </Field>
           )}
-          <Field label="قابل للتخصيص" hint="يُفعَّل للأصناف التي يُطبع عليها أو تُخصَّص باسم أو قياس حسب طلب الزبون.">
+          <Field
+            label="قابل للتخصيص"
+            hint={
+              model.isService
+                ? "مفعّل تلقائياً للخدمات ليفتح نافذة تفاصيل أمر الشغل في الاستقبال؛ أطفئه فقط للخدمات الفورية السريعة."
+                : "يُفعَّل للأصناف التي يُطبع عليها أو تُخصَّص باسم أو قياس حسب طلب الزبون."
+            }
+          >
             <div className="flex h-9 items-center gap-2">
-              <Switch checked={model.isCustomizable} onCheckedChange={(isCustomizable) => set({ isCustomizable })} disabled={model.isService} />
+              <Switch checked={model.isCustomizable} onCheckedChange={(isCustomizable) => set({ isCustomizable })} />
               <span className="text-xs text-muted-foreground">{model.isCustomizable ? "قابل للطباعة أو التخصيص" : "جاهز للبيع المباشر"}</span>
             </div>
           </Field>
@@ -627,17 +652,19 @@ export function ProductFormFields({
       {/* مساعداتٌ تحتاج سجلاً محفوظاً — تُعرض بوجود المعرّف لا بالوضع (هذا هو الفرق الوحيد المشروع). */}
       {productId != null && (
         <>
-          <Suspense fallback={null}>
-            <ProductCustomizationTemplateEditor
-              productId={productId}
-              enabled={model.isCustomizable}
-              onDirtyChange={(d) => facts?.onSubEditorDirtyChange?.("customization", d)}
+          {!model.isService && (
+            <Suspense fallback={null}>
+              <ProductCustomizationTemplateEditor productId={productId}
+                enabled={model.isCustomizable}
+                onDirtyChange={(d) => facts?.onSubEditorDirtyChange?.("customization", d)}
+              />
+            </Suspense>
+          )}
+          {!model.isService && (
+            <ProductRelatedProductsEditor productId={productId}
+              onDirtyChange={(d) => facts?.onSubEditorDirtyChange?.("related", d)}
             />
-          </Suspense>
-          <ProductRelatedProductsEditor
-            productId={productId}
-            onDirtyChange={(d) => facts?.onSubEditorDirtyChange?.("related", d)}
-          />
+          )}
         </>
       )}
 

@@ -310,7 +310,15 @@ export default function DeliveryWorkflowPage() {
     { branchId: branchId!, shiftType: "RECEPTION" },
     { enabled: !!branchId },
   );
-  const anyShiftQ = trpc.shifts.current.useQuery({ branchId: branchId! }, { enabled: !!branchId && shiftQ.isSuccess && !shiftQ.data }); const shift = shiftQ.data ?? anyShiftQ.data ?? null;
+  const anyShiftQ = trpc.shifts.current.useQuery({ branchId: branchId! }, { enabled: !!branchId && shiftQ.isSuccess && !shiftQ.data });
+  const fallbackStationShift =
+    anyShiftQ.data && anyShiftQ.data.shiftType !== "COLLECTION"
+      ? { ...anyShiftQ.data, shiftType: anyShiftQ.data.shiftType }
+      : null;
+  const shift =
+    shiftQ.data && shiftQ.data.shiftType !== "COLLECTION"
+      ? { ...shiftQ.data, shiftType: shiftQ.data.shiftType }
+      : fallbackStationShift;
   const partiesQ = trpc.delivery.listParties.useQuery(
     { activeOnly: true },
     { staleTime: 60_000 },

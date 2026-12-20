@@ -29,7 +29,7 @@ const TABS: HubTab[] = [
   { value: "recipes", label: "وصفات الإنتاج", gate: { roles: ["manager"], module: "inventory", level: "FULL" }, Component: ProductionRecipes },
   // محرّك تسعير الطباعة الرقمية (البند⑥ ط٢) — حاسبة + إعدادات، محصورة بالمدير.
   { value: "print-pricing", label: "حاسبة التسعير", gate: { roles: ["cashier", "manager", "print_operator"], module: "workorders", level: "FULL" }, Component: PrintPricingCalculator },
-  { value: "print-pricing-settings", label: "إعدادات التسعير", gate: { managerOnly: true }, Component: PrintPricingSettings },
+  { value: "print-pricing-settings", label: "إعدادات التسعير", gate: { operations: ["printPricing.updateSettings"], managerOnly: true, module: "workorders", level: "FULL" }, Component: PrintPricingSettings },
 ];
 
 export default function PrintHub() {

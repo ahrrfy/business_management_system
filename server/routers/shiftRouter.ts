@@ -61,7 +61,7 @@ export const shiftRouter = router({
         .object({
           branchId: z.number().int().positive().optional(),
           status: z.enum(["OPEN", "CLOSED"]).optional(),
-          shiftType: z.enum(["RETAIL", "RECEPTION", "PRINT_SERVICES"]).optional(),
+          shiftType: z.enum(["RETAIL", "RECEPTION", "PRINT_SERVICES", "COLLECTION"]).optional(),
           varianceState: z.enum(["WITH_VARIANCE", "MATCHED", "UNRECONCILED"]).optional(),
           q: z.string().trim().max(100).optional(),
           from: ymd.optional(),
@@ -318,7 +318,7 @@ export const shiftRouter = router({
         openingBalance: z.string().regex(/^\d+(\.\d{1,2})?$/, "الرصيد الافتتاحي مبلغ غير سالب").default("0"),
         // نوع الوردية: RETAIL (كاشير التجزئة) / RECEPTION (خدمة الزبائن، يُفتَح من شاشة الاستقبال) /
         // PRINT_SERVICES (كاشير خدمات الطباعة، يُفتَح من شاشة الطباعة — درج مستقلّ بقرار المالك ٢٣/٧/٢٦).
-        shiftType: z.enum(["RETAIL", "RECEPTION", "PRINT_SERVICES"]).default("RETAIL"),
+        shiftType: z.enum(["RETAIL", "RECEPTION", "PRINT_SERVICES", "COLLECTION"]).default("RETAIL"),
       }),
     )
     .mutation(async ({ input, ctx }) => {

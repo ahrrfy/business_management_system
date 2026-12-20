@@ -149,6 +149,7 @@ export default function ServiceForm() {
   const [government, setGovernment] = useState("");
   const [directCost, setDirectCost] = useState("");
   const [isStockedOutput, setIsStockedOutput] = useState(false);
+  const [isCustomizable, setIsCustomizable] = useState(true);
   // «يُباع بالطلب» (0318): الناتج المخزنيّ الذي يُباع **قبل** توريده — الحالة الحاكمة عملُ
   // طباعةٍ يُباع للزبون ثمّ يُشترى جاهزاً من مطبعةٍ أخرى أو يُنتَج داخلياً بالوصفة.
   const [allowBackorder, setAllowBackorder] = useState(false);
@@ -175,6 +176,7 @@ export default function ServiceForm() {
     government,
     directCost,
     isStockedOutput,
+    isCustomizable,
     allowBackorder,
     showInPrintPos,
     showInReception,
@@ -283,6 +285,7 @@ export default function ServiceForm() {
       name: name.trim(),
       categoryId: categoryId === "" ? undefined : Number(categoryId),
       isService: !isStockedOutput,
+      isCustomizable,
       showInStore: false,
       allowBackorder: isStockedOutput && allowBackorder,
       printService: !isStockedOutput && showInPrintPos,
@@ -342,6 +345,7 @@ export default function ServiceForm() {
     setGovernment("");
     setDirectCost("");
     setIsStockedOutput(false);
+    setIsCustomizable(true);
     setAllowBackorder(false);
     setShowInPrintPos(true);
     setShowInReception(false);
@@ -433,13 +437,31 @@ export default function ServiceForm() {
         <CardHeader><CardTitle className="text-base">توجيه العرض (أين تُباع الخدمة؟)</CardTitle></CardHeader>
         <CardContent className="space-y-2">
           <label className="flex items-start gap-3 rounded-lg border p-3 cursor-pointer hover:bg-muted/30">
-            <Switch checked={isStockedOutput} onCheckedChange={setIsStockedOutput} className="mt-0.5" />
+            <Switch
+              checked={isStockedOutput}
+              onCheckedChange={(next) => {
+                setIsStockedOutput(next);
+                if (!next) setIsCustomizable(true);
+              }}
+              className="mt-0.5"
+            />
             <span className="text-sm">
               <b>ناتج مخزني قابل للشراء والإنتاج</b>
               <span className="block text-xs text-muted-foreground">
                 {isStockedOutput
                   ? "الشراء والإنتاج يزيدان رصيد المنتج نفسه، والبيع يخصم منه. الوصفة تُنفّذ عند الإنتاج فقط."
                   : "خدمة فورية بلا رصيد؛ إن كانت لها وصفة فتُستهلك موادها عند البيع."}
+              </span>
+            </span>
+          </label>
+          <label className="flex items-start gap-3 rounded-lg border p-3 cursor-pointer hover:bg-muted/30">
+            <Switch checked={isCustomizable} onCheckedChange={setIsCustomizable} className="mt-0.5" />
+            <span className="text-sm">
+              <b>قابل للتخصيص (تفاصيل وأمر شغل في الاستقبال)</b>
+              <span className="block text-xs text-muted-foreground">
+                {isCustomizable
+                  ? "مفعّل تلقائياً للخدمات ليفتح نافذة تفاصيل التخصيص وأمر الشغل في الاستقبال؛ ولا يبطئ كاشير الطباعة السريع."
+                  : "خدمة فورية تُضاف مباشرةً في الاستقبال دون فتح نافذة أمر شغل."}
               </span>
             </span>
           </label>

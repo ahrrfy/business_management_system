@@ -386,7 +386,7 @@ export const SECTION_CASHIER_ROLES: SectionRoleSpec[] = [
     // يدويّ (فخّ سوء الإسناد نفسه). استقبال أوامر الشغل (عربون/تصميم) بلا تجزئة ولا خدمات طباعة.
     key: "reception_clerk",
     label: "موظف استقبال",
-    description: "موظف استقبال أوامر الشغل (عربون/تصميم) فقط — لا يرى «التجزئة» ولا «خدمات الطباعة».",
+    description: "موظف استقبال أوامر الشغل وطلبات المتجر الإلكتروني والتوصيل والحجوزات — لا يرى «التجزئة» ولا «خدمات الطباعة».",
     baseRole: "cashier",
     // قراءة الفواتير فقط: يرى فاتورة طلبه بعد التسليم/الإرسال من دون أن يفتح
     // كاشير التجزئة أو يستطيع إصدار مبيعات مستقلة.
@@ -408,9 +408,55 @@ export const HR_SPECIALIST_ROLE: SectionRoleSpec = {
   canSeeCost: false,
 };
 
+export const PRODUCT_PHOTOGRAPHER_ROLE: SectionRoleSpec = {
+  key: "product_photographer",
+  label: "مصوّر منتجات",
+  description: "حساب مخصّص ومركّز لتصوير المنتجات وطابور المنتجات بلا صور فقط، دون ربط باركود أو تعديل أسعار أو قوائم أخرى.",
+  baseRole: "user",
+  permissions: {
+    ...Object.fromEntries(ALL_PERMISSION_MODULE_KEYS.map((k) => [k, "NONE" as AccessLevel])),
+    productStudio: "FULL",
+  },
+  canSeeCost: false,
+};
+
+export const CATALOG_MEDIA_SUPERVISOR_ROLE: SectionRoleSpec = {
+  key: "catalog_media_supervisor",
+  label: "مشرف استوديو ومحتوى منتجات",
+  description: "مراجعة واعتماد صور المصوّرين ومكتبة الاستوديو ومسودات المحتوى وأوصاف وباركودات المنتجات دون كشف سعر التكلفة أو الربح.",
+  baseRole: "user",
+  permissions: {
+    ...Object.fromEntries(ALL_PERMISSION_MODULE_KEYS.map((k) => [k, "NONE" as AccessLevel])),
+    products: "FULL",
+    productStudio: "FULL",
+    announcements: "READ",
+  },
+  canSeeCost: false,
+};
+
+export const COLLECTIONS_OFFICER_ROLE: SectionRoleSpec = {
+  key: "collections_officer",
+  label: "محصّل ذمم ومتابعة عملاء",
+  description: "متابعة ذمم الزبائن والوعود بالدفع وتحصيل المبالغ بسندات قبض ضمن محفظة تحصيل يومية دون فتح شاشات البيع أو التكلفة.",
+  baseRole: "accountant",
+  permissions: {
+    ...Object.fromEntries(ALL_PERMISSION_MODULE_KEYS.map((k) => [k, "NONE" as AccessLevel])),
+    crm: "FULL",
+    customers: "FULL",
+    collections: "FULL",
+    sales: "READ",
+    treasury: "FULL",
+    announcements: "READ",
+  },
+  canSeeCost: false,
+};
+
 export const SYSTEM_PRESET_ROLES: SectionRoleSpec[] = [
   ...SECTION_CASHIER_ROLES,
   HR_SPECIALIST_ROLE,
+  PRODUCT_PHOTOGRAPHER_ROLE,
+  CATALOG_MEDIA_SUPERVISOR_ROLE,
+  COLLECTIONS_OFFICER_ROLE,
 ];
 
 export function resolvePermissions(

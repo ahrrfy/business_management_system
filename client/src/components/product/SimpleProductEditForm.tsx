@@ -1,3 +1,4 @@
+import { canSeeCost } from "@shared/permissions";
 import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAccess";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "wouter";
@@ -89,7 +90,7 @@ function SimpleEditCostCoach({
   onUseLastPurchase: (cost: string) => void;
   disabled?: boolean;
 }) {
-  const { can } = useCatalogPeopleOperationAccess();
+  const { can, canViewCost } = useCatalogPeopleOperationAccess();
   const statsQ = trpc.catalog.categoryStats.useQuery(
     { categoryId, brand: brand.trim() || null, productType: productType.trim() || null, excludeProductId: productId },
     { enabled: can("catalog.categoryStats") && (categoryId != null || !!brand.trim() || !!productType.trim()), staleTime: 5 * 60 * 1000 }
@@ -135,7 +136,7 @@ export default function SimpleProductEditForm({
   productId: number;
   onAdvanced: () => void;
 }) {
-  const { can } = useCatalogPeopleOperationAccess();
+  const { can, canViewCost } = useCatalogPeopleOperationAccess();
   const utils = trpc.useUtils();
   const update = trpc.catalog.updateProductVariants.useMutation();
   const [isSaving, setIsSaving] = useState(false);
@@ -378,6 +379,10 @@ export default function SimpleProductEditForm({
 
   const me = trpc.auth.me.useQuery();
   const actorIsOwner = me.data?.isOwner === true;
+  const actorCanSeeCost =
+    typeof canViewCost === "function"
+      ? canViewCost(canSeeCost(me.data?.role ?? ""))
+      : canSeeCost(me.data?.role ?? "");
 
   /* ── الوحدات ── */
   const addUnit = () =>
@@ -396,7 +401,7 @@ export default function SimpleProductEditForm({
   function validate(): string | null {
     if (!finalName) return "اسم المنتج مطلوب.";
     if (!sku.trim()) return "رمز المنتج (SKU) مطلوب.";
-    if (!costPrice.trim()) return "سعر التكلفة مطلوب.";
+    if (actorCanSeeCost && !costPrice.trim()) return "سعر التكلفة مطلوب.";
     if (units.some((u) => !u.name.trim())) return "كل وحدة تحتاج اسماً.";
     if (units.filter((u) => u.isBase).length !== 1) return "حدّد وحدة أساس واحدة فقط.";
     if (units.some((u) => !u.isBase && !(Number(u.factor.trim()) > 1)))
@@ -407,25 +412,27 @@ export default function SimpleProductEditForm({
     const dup = codes.find((c, i) => codes.indexOf(c) !== i);
     if (dup) return `باركود مكرّر داخل النموذج: ${dup} — لكل وحدة باركود فريد.`;
     if (consignment.isConsignment && !consignment.consignorId) return "صنف الأمانة يلزمه مودِع — اختر المودِع.";
-    // حرّاس عقلانية الأسعار — يمنع «حادثة SINARLINE ٣٠/٧». المصدر: shared/priceSanity.ts.
-    const unitPricings = units.map((u) => ({
-      unitName: u.name.trim() || (u.isBase ? "الأساس" : "وحدة"),
-      conversionFactor: u.isBase ? 1 : Number((u.factor ?? "").trim()) || 1,
-      retail: u.retail || null,
-      wholesale: u.wholesale || null,
-      government: u.government || null,
-    }));
-    const issues = checkVariantSanity(costPrice, unitPricings);
-    const blocker = issues.find((i) => i.level === "blocker");
-    if (blocker) return blocker.message;
-    const oldCostVal = product.data?.variants[0]?.costPrice ?? null;
-    if (!isCostLocked && hydrated && oldCostVal != null && costPrice.trim() !== String(oldCostVal).trim()) {
-      const sev = classifySeverity(costPrice, { oldCost: oldCostVal });
-      if ((sev === "blocker" || sev === "catastrophic") && costChangeReason.trim().length < 10) {
-        return "تغيير التكلفة الجوهري يتطلب كتابة سبب رقابي حقيقي من 10 احرف على الاقل.";
-      }
-      if (sev === "catastrophic" && !actorIsOwner && (!mgrEmail.trim() || !mgrPassword)) {
-        return "تغيير التكلفة الكارثي (10 اضعاف او اكثر) يتطلب ادخال بيانات اعتماد مدير ثان مستقل.";
+    if (actorCanSeeCost) {
+      // حرّاس عقلانية الأسعار — يمنع «حادثة SINARLINE ٣٠/٧». المصدر: shared/priceSanity.ts.
+      const unitPricings = units.map((u) => ({
+        unitName: u.name.trim() || (u.isBase ? "الأساس" : "وحدة"),
+        conversionFactor: u.isBase ? 1 : Number((u.factor ?? "").trim()) || 1,
+        retail: u.retail || null,
+        wholesale: u.wholesale || null,
+        government: u.government || null,
+      }));
+      const issues = checkVariantSanity(costPrice, unitPricings);
+      const blocker = issues.find((i) => i.level === "blocker");
+      if (blocker) return blocker.message;
+      const oldCostVal = product.data?.variants[0]?.costPrice ?? null;
+      if (!isCostLocked && hydrated && oldCostVal != null && costPrice.trim() !== String(oldCostVal).trim()) {
+        const sev = classifySeverity(costPrice, { oldCost: oldCostVal });
+        if ((sev === "blocker" || sev === "catastrophic") && costChangeReason.trim().length < 10) {
+          return "تغيير التكلفة الجوهري يتطلب كتابة سبب رقابي حقيقي من 10 احرف على الاقل.";
+        }
+        if (sev === "catastrophic" && !actorIsOwner && (!mgrEmail.trim() || !mgrPassword)) {
+          return "تغيير التكلفة الكارثي (10 اضعاف او اكثر) يتطلب ادخال بيانات اعتماد مدير ثان مستقل.";
+        }
       }
     }
     return null;
@@ -545,8 +552,9 @@ export default function SimpleProductEditForm({
           sku: sku.trim(),
           color: null,
           size: null,
-          costPrice: costPrice.trim(),
+          costPrice: costPrice.trim() || "0.00",
           costChangeReason:
+            actorCanSeeCost &&
             costPrice.trim() !== String(product.data?.variants[0]?.costPrice ?? "").trim()
               ? costChangeReason.trim() || undefined
               : undefined,
@@ -825,7 +833,9 @@ export default function SimpleProductEditForm({
                       </b>
                     )}
                   </span>
-                  <span className="flex items-center gap-1.5">هامش المفرد: <MarginBadge cost={uCost} sell={u.retail} /></span>
+                  {actorCanSeeCost && (
+                    <span className="flex items-center gap-1.5">هامش المفرد: <MarginBadge cost={uCost} sell={u.retail} /></span>
+                  )}
                 </div>
               </div>
             );
@@ -837,6 +847,7 @@ export default function SimpleProductEditForm({
       <Card>
         <CardHeader><CardTitle className="text-base">التكلفة والضبط</CardTitle></CardHeader>
         <CardContent className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          {actorCanSeeCost && (
           <Field
             label={product.data?.isConsignment ? "حصة المودِع (د.ع)" : "سعر التكلفة (د.ع)"}
             required
@@ -905,6 +916,7 @@ export default function SimpleProductEditForm({
               />
             )}
           </Field>
+          )}
           <Field label="الحد الأدنى" hint="ينبّه عند النزول عنه.">
             <NumberInput value={minStock} onChange={setMinStock} className="text-center" ariaLabel="الحد الأدنى" />
           </Field>

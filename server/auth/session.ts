@@ -22,7 +22,7 @@ import { SSE_USER_EVICT_EVENT } from "../realtime/sseManager";
 
 /** لا كتابة على كل طلب — نحدّث `lastSeenAt` فقط إن كانت أقدم من هذه المهلة. */
 const LAST_SEEN_TOUCH_MS = 5 * 60 * 1000;
-const AUTH_SESSION_CACHE_TTL_MS = 20_000;
+const AUTH_SESSION_CACHE_TTL_MS = 2_500;
 const AUTH_SESSION_CACHE_MAX_ENTRIES = 512;
 
 type CachedAuthSessionRow = {
