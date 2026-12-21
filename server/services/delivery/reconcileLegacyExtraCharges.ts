@@ -3,6 +3,7 @@ import Decimal from "decimal.js";
 import { and, asc, desc, eq, inArray, isNotNull, isNull, notInArray, sql } from "drizzle-orm";
 import { appErrorMessage } from "@shared/errors";
 import {
+  accountingEntries,
   customers,
   deliveryConsignments,
   deliveryEvents,
@@ -22,6 +23,7 @@ import {
   createPostingIntent,
   creditLine,
   debitLine,
+  signedPostingLines,
 } from "../accounting/postingEngine";
 import { logAuditTx } from "../auditService";
 import {
@@ -1270,6 +1272,159 @@ export async function reconcileLegacyCodCharges(
       chargeIds,
       compensatingReceiptIds,
       accountingEntryIds,
+    };
+  });
+}
+
+/** تسوية محاسبية غير نقدية (محصورة بالمالك فقط) لتصفية التزام LEGACY_RECLASS العالق دون لمس أي نقد أو خزينة. */
+export async function settleLegacyReclassLiability(
+  input: {
+    consignmentId: number;
+    chargeId: number;
+    reason: string;
+    dryRun?: boolean;
+  },
+  actor: Actor & { isOwner?: boolean },
+) {
+  if (!actor.isOwner) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تسوية التزام LEGACY_RECLASS محصورة بالمالك فقط",
+        why: "تصفية التزامات إعادة التصنيف التاريخية تعدّل أرصدة الذمم والالتزامات مباشرة دون حركة نقدية.",
+        doThis: "اطلب من المالك مراجعة المعاينة وتنفيذ التسوية من حسابه.",
+      }),
+    });
+  }
+  const reason = input.reason.trim();
+  if (reason.length < 5) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "يجب كتابة سبب واضح للتسوية",
+        why: "التسويات المحاسبية غير النقدية تتطلب توثيقاً رقابياً.",
+        doThis: "أدخل سبباً لا يقل عن 5 أحرف ثم أعد المحاولة.",
+      }),
+    });
+  }
+  const accrualKey = `FULFILLMENT_CHARGE_ACCRUAL:LEGACY_RECLASS:${input.consignmentId}:${input.chargeId}`;
+  const settleKey = `LEGACY_RECLASS_SETTLE:${input.consignmentId}:${input.chargeId}`;
+
+  return withTx(async (tx) => {
+    const [accrual] = await tx
+      .select()
+      .from(accountingEntries)
+      .where(eq(accountingEntries.dedupeKey, accrualKey))
+      .for("update")
+      .limit(1);
+    if (!accrual || !money(accrual.amount).gt(0)) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "لا يوجد التزام LEGACY_RECLASS مفتوح لهذا الطرد والأجر",
+          why: `لم يُعثر على قيد إعادة تصنيف موجب بالمفتاح ${accrualKey}.`,
+          doThis: "تحقق من رقم الإرسالية ومعرّف الأجر الإضافي.",
+        }),
+      });
+    }
+    const [existingSettle] = await tx
+      .select({ id: accountingEntries.id, amount: accountingEntries.amount })
+      .from(accountingEntries)
+      .where(eq(accountingEntries.dedupeKey, settleKey))
+      .limit(1);
+    if (existingSettle) {
+      return {
+        consignmentId: input.consignmentId,
+        chargeId: input.chargeId,
+        settled: true,
+        alreadySettled: true,
+        dryRun: input.dryRun === true,
+        amount: toDbMoney(money(existingSettle.amount).abs()),
+        accountingEntryId: Number(existingSettle.id),
+      };
+    }
+    const [chargeRow] = await tx
+      .select({
+        id: fulfillmentCharges.id,
+        status: fulfillmentCharges.status,
+        amount: fulfillmentCharges.amount,
+        paidAmount: fulfillmentCharges.paidAmount,
+      })
+      .from(fulfillmentCharges)
+      .where(eq(fulfillmentCharges.id, input.chargeId))
+      .for("update")
+      .limit(1);
+    const collectibleLeft = chargeRow
+      ? money(chargeRow.amount).minus(money(chargeRow.paidAmount ?? 0))
+      : money(0);
+    if (
+      chargeRow &&
+      chargeRow.status !== "CANCELLED" &&
+      collectibleLeft.gt(0)
+    ) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن تسوية التزام إعادة التصنيف قبل إغلاق مطالبة الأجر القابلة للتحصيل",
+          why: `الأجر الإضافي #${input.chargeId} ما زال يحمل مبلغاً قابلاً للتحصيل (${toDbMoney(collectibleLeft)} د.ع)، وتسوية الالتزام الآن قد تُحدث دائن عميل مكرراً عند التحصيل.`,
+          doThis: "أنهِ تحصيل أو إلغاء مطالبة الأجر أولاً ثم نفّذ التسوية غير النقدية.",
+        }),
+      });
+    }
+    const amt = round2(money(accrual.amount));
+    if (input.dryRun) {
+      return {
+        consignmentId: input.consignmentId,
+        chargeId: input.chargeId,
+        settled: false,
+        alreadySettled: false,
+        dryRun: true,
+        amount: toDbMoney(amt),
+        accountingEntryId: null,
+      };
+    }
+    const entryId = await postEntry(tx, {
+      entryType: "ADJUST",
+      dedupeKey: settleKey,
+      postingIntent: createPostingIntent(
+        "ADJUST_LEGACY_COD_CHARGE_RECLASS",
+        "ADJUST",
+        signedPostingLines("AR", "OTHER_LIABILITY", amt.neg()),
+      ),
+      postingSourceComponents: {
+        roleDebits: { OTHER_LIABILITY: toDbMoney(amt) },
+        roleCredits: { AR: toDbMoney(amt) },
+      },
+      branchId: Number(accrual.branchId),
+      invoiceId: accrual.invoiceId != null ? Number(accrual.invoiceId) : null,
+      receiptId: null,
+      customerId: accrual.customerId != null ? Number(accrual.customerId) : null,
+      amount: amt.neg(),
+      createdBy: actor.userId,
+      notes: `تسوية غير نقدية لالتزام LEGACY_RECLASS (إرسالية #${input.consignmentId} / أجر #${input.chargeId}) — ${reason}`,
+    });
+    if (accrual.customerId != null) {
+      await adjustCustomerBalance(tx, Number(accrual.customerId), amt.neg());
+    }
+    await logAuditTx(tx, actor, {
+      action: "delivery.settleLegacyReclassLiability",
+      entityType: "deliveryConsignment",
+      entityId: input.consignmentId,
+      oldValue: { accrualDedupeKey: accrualKey, amount: toDbMoney(amt) },
+      newValue: {
+        settleDedupeKey: settleKey,
+        accountingEntryId: entryId,
+        reason,
+      },
+    });
+    return {
+      consignmentId: input.consignmentId,
+      chargeId: input.chargeId,
+      settled: true,
+      alreadySettled: false,
+      dryRun: false,
+      amount: toDbMoney(amt),
+      accountingEntryId: entryId,
     };
   });
 }

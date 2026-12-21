@@ -213,7 +213,11 @@ export async function reconcileDeliveryCustomerAr(
       .where(
         and(
           eq(accountingEntries.entryType, "PAYMENT_IN"),
-          consignmentCustomerCreditDedupeFilter(cnId, { invoiceId: invId }),
+          consignmentCustomerCreditDedupeFilter(cnId, {
+            invoiceId: invId,
+            includeFulfillmentCharges: true,
+            includeExcess: true,
+          }),
         ),
       );
 
@@ -324,6 +328,8 @@ export async function reconcileDeliveryCustomerAr(
               eq(accountingEntries.entryType, "PAYMENT_IN"),
               consignmentCustomerCreditDedupeFilter(Number(cn.id), {
                 invoiceId: Number(inv.id),
+                includeFulfillmentCharges: true,
+                includeExcess: true,
               }),
             ),
           );

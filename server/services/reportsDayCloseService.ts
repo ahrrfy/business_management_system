@@ -584,12 +584,12 @@ export async function getDayCloseReconciliation(opts: {
         shiftId: receipts.shiftId,
         cashIn: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'IN' AND COALESCE(${receipts.refNorm}, '') NOT LIKE 'SHR-%' THEN ${receipts.amount} ELSE 0 END), 0)`,
         cashOut: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'OUT' THEN ${receipts.amount} ELSE 0 END), 0)`,
-        salesCash: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'IN' AND ${receipts.voucherNumber} IS NULL AND ${receipts.invoiceId} IS NOT NULL THEN ${receipts.amount} ELSE 0 END), 0)`,
+        salesCash: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'IN' AND ${receipts.voucherNumber} IS NULL AND ${receipts.invoiceId} IS NOT NULL AND COALESCE(${receipts.refNorm}, '') NOT LIKE 'DLV-FEE-%' THEN ${receipts.amount} ELSE 0 END), 0)`,
         collectionsCash: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'IN' AND ${receipts.voucherNumber} IS NOT NULL AND ${isNotHrCollectionSql} THEN ${receipts.amount} ELSE 0 END), 0)`,
         handoversCash: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'OUT' AND ${custodySourceEvidence.receiptId} IS NOT NULL AND ${receipts.refNorm} LIKE 'CH-%' THEN ${receipts.amount} WHEN ${receipts.direction} = 'IN' AND ${receipts.refNorm} LIKE 'SHR-%' THEN -${receipts.amount} ELSE 0 END), 0)`,
         cashDropsCash: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'OUT' AND ${custodySourceEvidence.receiptId} IS NOT NULL AND ${receipts.refNorm} LIKE 'CD-%' THEN ${receipts.amount} ELSE 0 END), 0)`,
         expensesCash: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'OUT' AND ${custodySourceEvidence.receiptId} IS NULL AND ((${receipts.voucherNumber} IS NOT NULL AND ${isNotHrBalanceSheetOutSql}) OR ${expenses.id} IS NOT NULL OR ${purchaseCharges.id} IS NOT NULL) THEN ${receipts.amount} ELSE 0 END), 0)`,
-        returnsCash: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'OUT' AND ${custodySourceEvidence.receiptId} IS NULL AND ${receipts.voucherNumber} IS NULL AND ${expenses.id} IS NULL AND ${purchaseCharges.id} IS NULL AND ${receipts.invoiceId} IS NOT NULL THEN ${receipts.amount} ELSE 0 END), 0)`,
+        returnsCash: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'OUT' AND ${custodySourceEvidence.receiptId} IS NULL AND ${receipts.voucherNumber} IS NULL AND ${expenses.id} IS NULL AND ${purchaseCharges.id} IS NULL AND ${receipts.invoiceId} IS NOT NULL AND COALESCE(${receipts.refNorm}, '') NOT LIKE 'CN-%' AND COALESCE(${receipts.refNorm}, '') NOT LIKE 'DLV-FEE-%' THEN ${receipts.amount} ELSE 0 END), 0)`,
       })
       .from(receipts)
       .innerJoin(
@@ -788,9 +788,15 @@ export async function getDayCloseReconciliation(opts: {
       r.direction === "OUT" &&
       !hasCustodyEvidence &&
       (r.voucherNumber != null || r.expenseId != null || r.purchaseChargeId != null);
+    const isDeliveryFeeHeld =
+      r.direction === "IN" && ref.startsWith("DLV-FEE-");
+    const isDeliveryFeePayout =
+      r.direction === "OUT" &&
+      (ref.startsWith("CN-") || ref.startsWith("DLV-FEE-"));
     const isReturn =
       r.direction === "OUT" &&
       !hasCustodyEvidence &&
+      !isDeliveryFeePayout &&
       r.voucherNumber == null &&
       r.expenseId == null &&
       r.purchaseChargeId == null &&
@@ -798,6 +804,7 @@ export async function getDayCloseReconciliation(opts: {
 
     const isSale =
       r.direction === "IN" &&
+      !isDeliveryFeeHeld &&
       r.voucherNumber == null &&
       r.invoiceId != null;
     const isCollection =
@@ -935,6 +942,21 @@ export async function getDayCloseReconciliation(opts: {
         classification = "صرف نقدي";
         documentNumber = r.referenceNumber || null;
       }
+    } else if (isDeliveryFeeHeld) {
+      categoryType = "OTHER_IN";
+      categoryLabel = "أمانة أجرة توصيل";
+      partyName = r.invoiceCustomerName || r.partyCustomerName || "زبون توصيل";
+      description = r.description || "أمانة أجرة توصيل مقبوضة بالمكتبة لحساب المندوب";
+      classification = "تمرير للمندوب";
+      documentNumber = r.referenceNumber || r.invoiceNumber || null;
+    } else if (isDeliveryFeePayout) {
+      categoryType = "OTHER_OUT";
+      categoryLabel = "صرف/رد أجرة توصيل";
+      payee = r.counterpartyName || r.partyCustomerName || "جهة توصيل";
+      partyName = payee;
+      description = r.description || "صرف أو رد أجرة توصيل";
+      classification = "أجرة توصيل";
+      documentNumber = r.referenceNumber || r.invoiceNumber || null;
     } else if (isSale) {
       categoryType = "SALE";
       categoryLabel = "مبيعات نقدية";

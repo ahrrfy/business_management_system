@@ -67,6 +67,7 @@ import {
   recordIdempotencyKey,
 } from "../idempotency";
 import { assertNoActiveInstallmentPlanAfterInvoiceLockTx } from "../installment/guards";
+import { releaseRedeemedCouponsForFullReturnTx } from "../couponService";
 import { reverseOnlineOrderLoyaltyPoints } from "../storeAdmin/loyaltyService";
 import { lockEconomicInventoryScope } from "../inventory/economicOwnership";
 import {
@@ -3468,6 +3469,22 @@ export async function executeSalesReturnCartOperation(
               })
               .where(eq(invoices.id, matchedInvoice.id));
 
+            if (isFullyReturned) {
+              await releaseRedeemedCouponsForFullReturnTx(tx, {
+                invoiceId: Number(matchedInvoice.id),
+                onlineOrderIds:
+                  matchedInvoice.sourceType === "ONLINE"
+                    ? await tx
+                        .select({ id: onlineOrders.id })
+                        .from(onlineOrders)
+                        .where(eq(onlineOrders.invoiceId, Number(matchedInvoice.id)))
+                        .then((rows) => rows.map((r) => Number(r.id)))
+                    : undefined,
+                reason:
+                  input.reason?.trim().slice(0, 500) ||
+                  "مرتجع فاتورة كامل (رصيد متجر)",
+              });
+            }
             if (matchedInvoice.sourceType === "ONLINE") {
               if (isFullyReturned) {
                 await tx

@@ -989,6 +989,17 @@ export async function collectAssignedConsignmentClaimsTx(
     (invoice && (invoice.customerId ?? null) !== (customerId ?? null))
   )
     throw fulfillmentError("مطالبات الإرسالية لا تخص عميل الطلب الحقيقي");
+  const [undoCycleAgg] = await tx
+    .select({ cnt: sql<number>`COUNT(*)` })
+    .from(deliveryEvents)
+    .where(
+      and(
+        eq(deliveryEvents.consignmentId, cn.id),
+        eq(deliveryEvents.eventType, "DELIVERY_CONFIRMATION_UNDONE"),
+      ),
+    );
+  const prevUndoCount = Number(undoCycleAgg?.cnt ?? 0);
+  const activeCycleSuffix = prevUndoCount > 0 ? `:R${prevUndoCount}` : "";
   if (goodsPaid.gt(0) && invoice) {
     await postEntry(tx, {
       entryType: "PAYMENT_IN",
@@ -1000,7 +1011,7 @@ export async function collectAssignedConsignmentClaimsTx(
       createdBy: actor.userId,
       dedupeKey: input.supplementary
         ? `PAYMENT_IN:COURIER_DELIVERY_SUPP:${cn.id}:${hash.slice(0, 32)}`
-        : `PAYMENT_IN:COURIER_DELIVERY:${cn.id}`,
+        : `PAYMENT_IN:COURIER_DELIVERY:${cn.id}${activeCycleSuffix}`,
       postingIntent: deliveryCustomerCollectionIntent(goodsPaid),
       postingSourceComponents: {
         roleDebits: { DELIVERY_FLOAT: toDbMoney(goodsPaid) },
@@ -1135,7 +1146,7 @@ export async function collectAssignedConsignmentClaimsTx(
       await appendDeliveryLedgerEntry(tx, {
         eventKey: input.supplementary
           ? `CN:${cn.id}:COD_COLLECTED_SUPP:${hash.slice(0, 32)}`
-          : `CN:${cn.id}:COD_COLLECTED`,
+          : `CN:${cn.id}:COD_COLLECTED${activeCycleSuffix}`,
         partyId: cn.partyId,
         consignmentId: cn.id,
         branchId: cn.branchId,
@@ -1145,7 +1156,7 @@ export async function collectAssignedConsignmentClaimsTx(
       });
     if (input.shortfallReason && shortfall.gt(0))
       await appendDeliveryLedgerEntry(tx, {
-        eventKey: `CN:${cn.id}:SHORTFALL_ASSIGNED`,
+        eventKey: `CN:${cn.id}:SHORTFALL_ASSIGNED${activeCycleSuffix}`,
         partyId: cn.partyId,
         consignmentId: cn.id,
         branchId: cn.branchId,
@@ -1163,7 +1174,7 @@ export async function collectAssignedConsignmentClaimsTx(
       createdBy: actor.userId,
       dedupeKey: input.supplementary
         ? `DELIVERY_CUSTODY_SUPP:${cn.id}:${hash.slice(0, 32)}`
-        : `DELIVERY_CUSTODY:${cn.id}`,
+        : `DELIVERY_CUSTODY:${cn.id}${activeCycleSuffix}`,
       postingIntent: deliveryDispatchMemoIntent(),
       notes: `عهدة مطالبات مصنفة ${cn.consignmentNumber}`,
     });

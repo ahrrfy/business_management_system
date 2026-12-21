@@ -980,22 +980,49 @@ export async function getCustomerStatement(
       status: orderPayments.status,
     })
     .from(orderPayments)
-    .where(and(eq(orderPayments.customerId, customerId),
-      branchId ? eq(orderPayments.branchId, branchId) : undefined,
-      sql`${orderPayments.kind} IN ('COLLECTION','REFUND')`));
+    .where(
+      and(
+        eq(orderPayments.customerId, customerId),
+        branchId ? eq(orderPayments.branchId, branchId) : undefined,
+        sql`${orderPayments.kind} IN ('COLLECTION','APPLICATION','REFUND')`,
+      ),
+    );
+  const collectionRemaining = new Map<number, Decimal>();
+  for (const r of heldRows) {
+    if (r.kind === "COLLECTION") {
+      collectionRemaining.set(Number(r.id), money(r.amount));
+    }
+  }
+  for (const r of heldRows) {
+    if (
+      (r.kind === "APPLICATION" || r.kind === "REFUND") &&
+      r.parentPaymentId != null &&
+      collectionRemaining.has(Number(r.parentPaymentId))
+    ) {
+      const pid = Number(r.parentPaymentId);
+      collectionRemaining.set(
+        pid,
+        Decimal.max(0, collectionRemaining.get(pid)!.minus(money(r.amount))),
+      );
+    }
+  }
   let heldDeposits = money(0);
-  const heldCollectionIds = new Set<number>();
-  for (const r of heldRows) {
-    if (r.kind === "COLLECTION" && r.status === "HELD") {
-      heldDeposits = heldDeposits.plus(money(r.amount));
-      heldCollectionIds.add(Number(r.id));
-    }
+  for (const rem of Array.from(collectionRemaining.values())) {
+    heldDeposits = heldDeposits.plus(rem);
   }
-  for (const r of heldRows) {
-    if (r.kind === "REFUND" && r.parentPaymentId != null && heldCollectionIds.has(Number(r.parentPaymentId))) {
-      heldDeposits = heldDeposits.minus(money(r.amount));
-    }
-  }
+  // إضافة عرابين أوامر الشغل المفتوحة غير المفوترة (دون ازدواج لأن APPLICATION خُصمت أعلاه)
+  const openWoConds = [
+    eq(workOrders.customerId, customerId),
+    inArray(workOrders.status, ["RECEIVED", "IN_PROGRESS", "READY"]),
+    isNull(workOrders.invoiceId),
+    sql`${workOrders.deposit} > 0`,
+  ];
+  if (branchId) openWoConds.push(eq(workOrders.branchId, branchId));
+  const [openWoDepAgg] = await db
+    .select({ total: sql<string>`COALESCE(SUM(${workOrders.deposit}), 0)` })
+    .from(workOrders)
+    .where(and(...openWoConds));
+  heldDeposits = heldDeposits.plus(money(openWoDepAgg?.total ?? 0));
 
   // أموال بدقّة decimal.js (§٥) — لا Number/toFixed على الأموال.
   // Current sales exclude voided originals and returned goods. Historical rows and

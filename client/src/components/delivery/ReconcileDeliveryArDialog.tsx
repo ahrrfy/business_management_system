@@ -38,6 +38,30 @@ export function ReconcileDeliveryArDialog({
   const [reason, setReason] = useState(
     "تصفية ذمم عملاء تاريخية لفواتير مستحصلة عبر التوصيل",
   );
+  const [legacyOpen, setLegacyOpen] = useState(false);
+  const [legacyCnId, setLegacyCnId] = useState("");
+  const [legacyChargeId, setLegacyChargeId] = useState("");
+  const [legacyReason, setLegacyReason] = useState(
+    "تسوية التزام إعادة تصنيف قديم غير نقدية",
+  );
+
+  const legacyPreviewMut = trpc.delivery.settleLegacyReclassLiability.useMutation({
+    onError: (err) => toast.error(err.message),
+  });
+  const legacyApplyMut = trpc.delivery.settleLegacyReclassLiability.useMutation({
+    onSuccess: (res) => {
+      toast.success(
+        res.alreadySettled
+          ? "الالتزام مسوى مسبقا"
+          : `تمت التسوية غير النقدية بمبلغ ${fmtMoney(res.amount)} د.ع`,
+      );
+      void utils.delivery.invalidate();
+      void utils.customers.invalidate();
+      void utils.reports.invalidate();
+      legacyPreviewMut.reset();
+    },
+    onError: (err) => toast.error(err.message),
+  });
 
   const previewMutation = trpc.delivery.reconcileCustomerAr.useMutation({
     onError: (err) => toast.error(err.message),
@@ -163,6 +187,104 @@ export function ReconcileDeliveryArDialog({
             />
           </div>
         )}
+
+        <div className="border-t pt-2 space-y-2">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="text-xs"
+            onClick={() => setLegacyOpen((v) => !v)}
+          >
+            {legacyOpen
+              ? "إخفاء تسوية التزام إعادة التصنيف القديم"
+              : "تسوية التزام إعادة تصنيف قديم (للمالك، غير نقدية)"}
+          </Button>
+          {legacyOpen && (
+            <div className="rounded-md border p-3 space-y-2 bg-muted/20 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <Input
+                  type="number"
+                  min={1}
+                  placeholder="رقم الإرسالية"
+                  value={legacyCnId}
+                  onChange={(e) => {
+                    setLegacyCnId(e.target.value);
+                    legacyPreviewMut.reset();
+                  }}
+                />
+                <Input
+                  type="number"
+                  min={1}
+                  placeholder="رقم الأجر الإضافي"
+                  value={legacyChargeId}
+                  onChange={(e) => {
+                    setLegacyChargeId(e.target.value);
+                    legacyPreviewMut.reset();
+                  }}
+                />
+                <Input
+                  placeholder="سبب التسوية"
+                  value={legacyReason}
+                  onChange={(e) => setLegacyReason(e.target.value)}
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={
+                    !(Number(legacyCnId) > 0) ||
+                    !(Number(legacyChargeId) > 0) ||
+                    legacyReason.trim().length < 5 ||
+                    legacyPreviewMut.isPending ||
+                    legacyApplyMut.isPending
+                  }
+                  onClick={() =>
+                    legacyPreviewMut.mutate({
+                      consignmentId: Number(legacyCnId),
+                      chargeId: Number(legacyChargeId),
+                      reason: legacyReason.trim(),
+                      dryRun: true,
+                    })
+                  }
+                >
+                  معاينة الالتزام
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={
+                    !legacyPreviewMut.data ||
+                    legacyPreviewMut.data.alreadySettled ||
+                    legacyApplyMut.isPending
+                  }
+                  onClick={() =>
+                    legacyApplyMut.mutate({
+                      consignmentId: Number(legacyCnId),
+                      chargeId: Number(legacyChargeId),
+                      reason: legacyReason.trim(),
+                      dryRun: false,
+                    })
+                  }
+                >
+                  {legacyApplyMut.isPending && (
+                    <Loader2 className="h-3.5 w-3.5 ml-1 animate-spin" />
+                  )}
+                  تنفيذ تسوية غير نقدية
+                </Button>
+                {legacyPreviewMut.data && (
+                  <span className="text-muted-foreground">
+                    {legacyPreviewMut.data.alreadySettled
+                      ? `مسوى مسبقا (${fmtMoney(legacyPreviewMut.data.amount)} د.ع)`
+                      : `المبلغ القابل للتسوية: ${fmtMoney(legacyPreviewMut.data.amount)} د.ع`}
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
 
         <DialogFooter className="gap-2 pt-2">
           <Button

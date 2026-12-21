@@ -1362,6 +1362,8 @@ const WORDS = {
   align: "مواءمة",
   cross: "متقاطع",
   legacy: "التاريخي",
+  liability: "الالتزام",
+  reclass: "إعادة التصنيف",
   baseline: "خط الأساس",
   diagnostics: "التشخيص",
   inspect: "فحص",

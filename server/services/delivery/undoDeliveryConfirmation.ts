@@ -20,7 +20,7 @@
 import Decimal from "decimal.js";
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, or, sql } from "drizzle-orm";
 import {
   accountingEntries,
   commissionRuns,
@@ -33,6 +33,7 @@ import {
   loyaltyAccounts,
   loyaltyLedgerEntries,
   onlineOrders,
+  receipts,
   workOrders,
 } from "../../../drizzle/schema";
 import { recordWorkOrderEvent } from "../workOrderEvents";
@@ -515,11 +516,12 @@ export async function undoDeliveryConfirmation(
         const nextChargePaid = round2(
           Decimal.max(0, money(ch.paidAmount ?? 0).minus(cpAmt)),
         );
+        // لا نرجع status من COMPLETED إلى APPROVED احتراماً لقيد chk_fc_lifecycle.
         await tx
           .update(fulfillmentCharges)
           .set({
             paidAmount: toDbMoney(nextChargePaid),
-            status: nextChargePaid.gte(money(ch.amount)) ? "COMPLETED" : "APPROVED",
+            version: ch.version + 1,
           })
           .where(eq(fulfillmentCharges.id, Number(ch.id)));
         await postEntry(tx, {
@@ -550,10 +552,163 @@ export async function undoDeliveryConfirmation(
         .where(eq(fulfillmentChargePayments.id, Number(cp.id)));
     }
 
+    // (3-أ) عكس الأجور المغطاة بعجز المندوب (بلا صف COURIER_COLLECTION) بحساب الصافي متعدد الدورات
+    const custodyEntries = await tx
+      .select({
+        dedupeKey: accountingEntries.dedupeKey,
+        amount: accountingEntries.amount,
+      })
+      .from(accountingEntries)
+      .where(
+        or(
+          sql`${accountingEntries.dedupeKey} LIKE ${`FULFILLMENT_CHARGE_CUSTODY:${consignmentId}:%`}`,
+          sql`${accountingEntries.dedupeKey} LIKE ${`FULFILLMENT_CHARGE_CUSTODY_UNDO:${consignmentId}:%`}`,
+        ),
+      );
+    const netShortfallChargeMap = new Map<number, Decimal>();
+    for (const ce of custodyEntries) {
+      const key = String(ce.dedupeKey ?? "");
+      const m = key.match(/^FULFILLMENT_CHARGE_CUSTODY(?:_UNDO)?:\d+:(\d+):/);
+      if (!m) continue;
+      const cid = Number(m[1]);
+      netShortfallChargeMap.set(
+        cid,
+        round2((netShortfallChargeMap.get(cid) ?? money(0)).plus(money(ce.amount))),
+      );
+    }
+    for (const [cid, amt] of Array.from(netShortfallChargeMap.entries())) {
+      if (amt.lte(0)) continue;
+      const [ch] = await tx
+        .select()
+        .from(fulfillmentCharges)
+        .where(eq(fulfillmentCharges.id, cid))
+        .for("update")
+        .limit(1);
+      if (ch) {
+        const nextChargePaid = round2(Decimal.max(0, money(ch.paidAmount ?? 0).minus(amt)));
+        await tx
+          .update(fulfillmentCharges)
+          .set({
+            paidAmount: toDbMoney(nextChargePaid),
+            version: ch.version + 1,
+          })
+          .where(eq(fulfillmentCharges.id, Number(ch.id)));
+        await postEntry(tx, {
+          entryType: "PAYMENT_IN",
+          postingIntent: createPostingIntent(
+            "FULFILLMENT_CHARGE_CUSTODY",
+            "PAYMENT_IN",
+            signedPostingLines("DELIVERY_FLOAT", "AR", amt.neg()),
+          ),
+          postingSourceComponents: {
+            roleDebits: { AR: toDbMoney(amt) },
+            roleCredits: { DELIVERY_FLOAT: toDbMoney(amt) },
+          },
+          dedupeKey: `FULFILLMENT_CHARGE_CUSTODY_UNDO:${consignmentId}:${ch.id}:SF:U${undoCycle}`,
+          branchId: Number(cn.branchId),
+          customerId: ch.customerId != null ? Number(ch.customerId) : null,
+          deliveryPartyId: Number(cn.partyId),
+          amount: amt.neg(),
+          notes: `عكس تحصيل أجر مغطى بعجز مندوب #${ch.id} ضمن ${cn.consignmentNumber} (تراجع #${undoCycle}) — ${reason}`,
+          createdBy: actor.userId,
+        });
+        if (ch.customerId != null) {
+          await adjustCustomerBalance(tx, Number(ch.customerId), amt);
+        }
+      }
+    }
+
+    // (3-ب) عكس فائض المندوب (FULFILLMENT_COURIER_EXCESS) مع منع التراجع إن رُد الفائض للزبون
+    const excessRows = await tx
+      .select({
+        id: accountingEntries.id,
+        dedupeKey: accountingEntries.dedupeKey,
+        amount: accountingEntries.amount,
+        customerId: accountingEntries.customerId,
+      })
+      .from(accountingEntries)
+      .where(
+        or(
+          sql`${accountingEntries.dedupeKey} LIKE ${`FULFILLMENT_COURIER_EXCESS:${consignmentId}:%`}`,
+          sql`${accountingEntries.dedupeKey} LIKE ${`FULFILLMENT_COURIER_EXCESS_UNDO:${consignmentId}:%`}`,
+        ),
+      );
+    let netExcess = money(0);
+    let excessCustomerId: number | null = inv.customerId != null ? Number(inv.customerId) : null;
+    const excessEntryIds: number[] = [];
+    for (const ex of excessRows) {
+      const k = String(ex.dedupeKey ?? "");
+      if (k.startsWith("FULFILLMENT_COURIER_EXCESS_UNDO:")) {
+        netExcess = netExcess.plus(money(ex.amount));
+      } else {
+        netExcess = netExcess.plus(money(ex.amount));
+        if (money(ex.amount).gt(0)) excessEntryIds.push(Number(ex.id));
+        if (ex.customerId != null) excessCustomerId = Number(ex.customerId);
+      }
+    }
+    netExcess = round2(netExcess);
+    if (netExcess.gt(0)) {
+      let refundedExcessAmt = money(0);
+      if (excessEntryIds.length > 0) {
+        const [refundedAgg] = await tx
+          .select({
+            refunded: sql<string>`COALESCE(SUM(${receipts.amount}), 0)`,
+          })
+          .from(receipts)
+          .where(
+            and(
+              inArray(
+                receipts.referenceNumber,
+                excessEntryIds.map((id) => `FC-COURIER-EXCESS:${id}`),
+              ),
+              eq(receipts.direction, "OUT"),
+              sql`${receipts.status} IN ('COMPLETED', 'REVERSED')`,
+            ),
+          );
+        refundedExcessAmt = money(refundedAgg?.refunded ?? "0");
+      }
+      if (refundedExcessAmt.gt(0)) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "تم رد فائض المندوب للزبون بالفعل؛ لا يمكن التراجع عن تأكيد التسليم",
+            why: `يوجد قيد رد فائض مسجل بقيمة ${toDbMoney(refundedExcessAmt)} مرتبط بهذا الفائض`,
+            doThis: "استخدم مسار المرتجعات أو التسويات الإدارية لمعالجة الحالة.",
+          }),
+        });
+      }
+      await postEntry(tx, {
+        entryType: "PAYMENT_IN",
+        postingIntent: createPostingIntent(
+          "FULFILLMENT_COURIER_EXCESS",
+          "PAYMENT_IN",
+          signedPostingLines("DELIVERY_FLOAT", "OTHER_LIABILITY", netExcess.neg()),
+        ),
+        postingSourceComponents: {
+          roleDebits: { OTHER_LIABILITY: toDbMoney(netExcess) },
+          roleCredits: { DELIVERY_FLOAT: toDbMoney(netExcess) },
+        },
+        dedupeKey: `FULFILLMENT_COURIER_EXCESS_UNDO:${consignmentId}:U${undoCycle}`,
+        branchId: Number(cn.branchId),
+        customerId: excessCustomerId,
+        deliveryPartyId: Number(cn.partyId),
+        amount: netExcess.neg(),
+        notes: `عكس فائض قبض مندوب ضمن ${cn.consignmentNumber} (تراجع #${undoCycle}) — ${reason}`,
+        createdBy: actor.userId,
+      });
+      await tx
+        .update(deliveryConsignments)
+        .set({
+          codAmount: toDbMoney(Decimal.max(0, money(cn.codAmount).minus(netExcess))),
+          codClaimVersion: cn.codClaimVersion + 1,
+        })
+        .where(eq(deliveryConsignments.id, consignmentId));
+    }
+
     // (4) عكس استحقاق أجرة التوصيل
     const [feeAgg] = await tx
       .select({
-        netFee: sql<string>`COALESCE(SUM(CASE WHEN ${deliveryLedgerEntries.entryType} = 'FEE_EARNED' THEN ${deliveryLedgerEntries.amount} WHEN ${deliveryLedgerEntries.entryType} IN ('FEE_REFUNDED', 'FEE_PAID') THEN -${deliveryLedgerEntries.amount} ELSE 0 END), 0)`,
+        netFee: sql<string>`COALESCE(SUM(CASE WHEN ${deliveryLedgerEntries.entryType} = 'FEE_EARNED' THEN ${deliveryLedgerEntries.amount} WHEN ${deliveryLedgerEntries.entryType} IN ('FEE_REFUNDED', 'FEE_PAID', 'FEE_OFFSET') THEN -${deliveryLedgerEntries.amount} ELSE 0 END), 0)`,
       })
       .from(deliveryLedgerEntries)
       .where(eq(deliveryLedgerEntries.consignmentId, consignmentId));
@@ -585,6 +740,48 @@ export async function undoDeliveryConfirmation(
           cost: reversedFee.neg(),
           profit: reversedFee,
           notes: `عكس استحقاق أجرة توصيل ${cn.consignmentNumber} (تراجع #${undoCycle})`,
+          createdBy: actor.userId,
+        });
+      }
+    }
+    if (cn.feeCollection === "COUNTER") {
+      const [cdiffAgg] = await tx
+        .select({
+          netDiff: sql<string>`COALESCE(SUM(CASE
+            WHEN ${accountingEntries.dedupeKey} = ${`DELIVERY_FEE_ACCRUAL:COUNTER_DIFF:${consignmentId}`}
+              OR ${accountingEntries.dedupeKey} LIKE ${`DELIVERY_FEE_ACCRUAL:COUNTER_DIFF:${consignmentId}:%`}
+              OR ${accountingEntries.dedupeKey} LIKE ${`DELIVERY_FEE_ACCRUAL_UNDO:COUNTER_DIFF:${consignmentId}:%`} THEN ${accountingEntries.amount}
+            WHEN ${accountingEntries.dedupeKey} LIKE ${`DELIVERY_FEE_PAID:COUNTER_DIFF:${consignmentId}:%`}
+              OR ${accountingEntries.dedupeKey} LIKE ${`DELIVERY_FEE_OFFSET:COUNTER_DIFF:${consignmentId}:%`} THEN -${accountingEntries.amount}
+            ELSE 0 END), 0)`,
+        })
+        .from(accountingEntries)
+        .where(
+          or(
+            eq(
+              accountingEntries.dedupeKey,
+              `DELIVERY_FEE_ACCRUAL:COUNTER_DIFF:${consignmentId}`,
+            ),
+            sql`${accountingEntries.dedupeKey} LIKE ${`DELIVERY_FEE_%:COUNTER_DIFF:${consignmentId}:%`}`,
+          ),
+        );
+      const revCounterDiff = round2(Decimal.max(0, money(cdiffAgg?.netDiff ?? "0")));
+      if (revCounterDiff.gt(0)) {
+        await postEntry(tx, {
+          entryType: "DELIVERY_FEE",
+          postingIntent: createPostingIntent(
+            "DELIVERY_FEE_ACCRUAL",
+            "DELIVERY_FEE",
+            signedPostingLines("DELIVERY_EXPENSE", "COURIER_PAYABLE", revCounterDiff.neg()),
+          ),
+          dedupeKey: `DELIVERY_FEE_ACCRUAL_UNDO:COUNTER_DIFF:${consignmentId}:U${undoCycle}`,
+          branchId: Number(cn.branchId),
+          invoiceId: Number(inv.id),
+          deliveryPartyId: Number(cn.partyId),
+          amount: revCounterDiff.neg(),
+          cost: revCounterDiff.neg(),
+          profit: revCounterDiff,
+          notes: `عكس فرق أجرة COUNTER_DIFF للإرسالية ${cn.consignmentNumber} (تراجع #${undoCycle})`,
           createdBy: actor.userId,
         });
       }

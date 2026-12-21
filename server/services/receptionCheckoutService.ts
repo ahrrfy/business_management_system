@@ -1053,6 +1053,11 @@ async function checkoutReceptionCoreInTx(
         const attributionPlan = resolveSaleAttribution({
           branchId: input.branchId,
           cashierUserId: actor.userId,
+          receptionistUserId:
+            input.receptionistUserId ??
+            (resolvedPrintAttribution?.role === "RECEPTIONIST"
+              ? (resolvedPrintAttribution.repId ?? null)
+              : null),
           attribution: resolvedPrintAttribution,
           salesRepId:
             resolvedPrintAttribution?.repId ??

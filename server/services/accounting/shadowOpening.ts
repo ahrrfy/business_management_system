@@ -649,7 +649,16 @@ export async function readOperationalBalanceSnapshot(
           WHEN ${invoices.customerId} IS NOT NULL
             AND NOT EXISTS (
               SELECT 1 FROM accountingEntries ae
-              WHERE ae.dedupeKey = CONCAT('PAYMENT_IN:COURIER_DELIVERY:', ${deliveryConsignments.id})
+              WHERE (
+                ae.dedupeKey = CONCAT('PAYMENT_IN:COURIER_DELIVERY:', ${deliveryConsignments.id})
+                OR ae.dedupeKey LIKE CONCAT('PAYMENT_IN:COURIER_DELIVERY:', ${deliveryConsignments.id}, ':R%')
+              )
+              AND (
+                SELECT COALESCE(SUM(ae_net.amount), 0) FROM accountingEntries ae_net
+                WHERE ae_net.dedupeKey = CONCAT('PAYMENT_IN:COURIER_DELIVERY:', ${deliveryConsignments.id})
+                  OR ae_net.dedupeKey LIKE CONCAT('PAYMENT_IN:COURIER_DELIVERY:', ${deliveryConsignments.id}, ':R%')
+                  OR ae_net.dedupeKey LIKE CONCAT('PAYMENT_IN:COURIER_DELIVERY_UNDO:', ${deliveryConsignments.id}, ':U%')
+              ) > 0
             )
           THEN CASE
             WHEN ${deliveryLedgerEntries.entryType} IN ('COD_COLLECTED', 'SHORTFALL_ASSIGNED') THEN ${deliveryLedgerEntries.amount}
@@ -946,6 +955,45 @@ export async function readOperationalBalanceSnapshot(
 
   for (const row of customerRows)
     add("AR", null, row.balance, "customers.currentBalance");
+
+  // ذمم الزبائن العابرين غير المربوطين بحساب عميل (guest COD invoices + fulfillmentCharges)
+  const guestArResult = await db.execute(sql`
+    SELECT branchId, CAST(COALESCE(SUM(amount), 0) AS CHAR) AS openAmount
+    FROM (
+      SELECT i.branchId AS branchId,
+        GREATEST(0, CAST(i.total AS DECIMAL(15,2)) - CAST(i.paidAmount AS DECIMAL(15,2)) - CAST(i.returnedTotal AS DECIMAL(15,2))) AS amount
+      FROM invoices i
+      WHERE i.customerId IS NULL
+        AND i.invoiceStatus NOT IN ('CANCELLED', 'SUPERSEDED', 'PAID', 'RETURNED')
+        AND i.createdAt < ${asOfExclusiveUtc}
+      UNION ALL
+      SELECT fc.branchId AS branchId,
+        GREATEST(0, CAST(fc.amount AS DECIMAL(15,2)) - CAST(fc.paidAmount AS DECIMAL(15,2))) AS amount
+      FROM fulfillmentCharges fc
+      WHERE fc.customerId IS NULL
+        AND fc.status IN ('APPROVED', 'COMPLETED')
+        AND COALESCE(fc.approvedAt, fc.completedAt, fc.createdAt) < ${asOfExclusiveUtc}
+    ) guest_ar
+    WHERE amount > 0
+    GROUP BY branchId
+  `);
+  const guestArRows =
+    (
+      guestArResult as unknown as [
+        Array<{ branchId: number | null; openAmount: string }>,
+      ]
+    )[0] ?? [];
+  for (const row of guestArRows) {
+    const amt = money(row.openAmount);
+    if (amt.gt(0)) {
+      add(
+        "AR",
+        row.branchId == null ? null : Number(row.branchId),
+        amt,
+        "guest.invoices+fulfillmentCharges.unpaid",
+      );
+    }
+  }
   for (const row of supplierRows) {
     add(
       row.kind === "CONSIGNOR" ? "CONSIGNMENT_PAYABLE" : "AP",
@@ -1046,7 +1094,15 @@ export async function readOperationalBalanceSnapshot(
       SELECT ae.branchId AS branchId, ae.entryDate AS entryDate, ae.amount AS creditDelta
       FROM accountingEntries ae
       WHERE ae.entryType = 'PAYMENT_IN'
-        AND ae.dedupeKey LIKE 'SHIFT_VARIANCE_SURPLUS:%'
+        AND (
+          ae.dedupeKey LIKE 'SHIFT_VARIANCE_SURPLUS:%'
+          OR ae.dedupeKey LIKE 'SHIFT_RECOUNT_SV_NEW:%'
+        )
+      UNION ALL
+      SELECT ae.branchId AS branchId, ae.entryDate AS entryDate, -ae.amount AS creditDelta
+      FROM accountingEntries ae
+      WHERE ae.entryType = 'PAYMENT_OUT'
+        AND ae.dedupeKey LIKE 'SHIFT_RECOUNT_SV_REV:%'
       UNION ALL
       SELECT cvc.branchId AS branchId,
         COALESCE(ae.entryDate, DATE(cve.createdAt)) AS entryDate,
@@ -1111,6 +1167,26 @@ export async function readOperationalBalanceSnapshot(
       SELECT 'OTHER_LIABILITY' AS role, ae.branchId AS branchId, -ae.amount AS netDebit
       FROM accountingEntries ae
       INNER JOIN fulfillmentCharges fc ON ae.dedupeKey = CONCAT('FULFILLMENT_CHARGE_CANCEL:', fc.id)
+      WHERE fc.category = 'PASS_THROUGH' AND ae.entryType = 'ADJUST' AND ae.entryDate <= ${asOf}
+      UNION ALL
+      SELECT 'OTHER_LIABILITY' AS role, ae.branchId AS branchId, -ae.amount AS netDebit
+      FROM accountingEntries ae
+      INNER JOIN fulfillmentCharges fc ON ae.dedupeKey LIKE CONCAT('FULFILLMENT_CHARGE_PARTIAL_RETURN:', fc.id, ':%')
+      WHERE fc.category = 'PASS_THROUGH' AND ae.entryType = 'ADJUST' AND ae.entryDate <= ${asOf}
+      UNION ALL
+      SELECT 'OTHER_LIABILITY' AS role, ae.branchId AS branchId, -ae.amount AS netDebit
+      FROM accountingEntries ae
+      INNER JOIN fulfillmentCharges fc ON ae.dedupeKey LIKE CONCAT('FULFILLMENT_CHARGE_COURIER_CANCEL:', fc.id, ':%')
+      WHERE fc.category = 'PASS_THROUGH' AND ae.entryType = 'ADJUST' AND ae.entryDate <= ${asOf}
+      UNION ALL
+      SELECT 'OTHER_LIABILITY' AS role, ae.branchId AS branchId, -ae.amount AS netDebit
+      FROM accountingEntries ae
+      INNER JOIN fulfillmentCharges fc ON ae.dedupeKey LIKE CONCAT('FULFILLMENT_CHARGE_SHORTFALL_CANCEL:', fc.id, ':%')
+      WHERE fc.category = 'PASS_THROUGH' AND ae.entryType = 'ADJUST' AND ae.entryDate <= ${asOf}
+      UNION ALL
+      SELECT 'OTHER_LIABILITY' AS role, ae.branchId AS branchId, -ae.amount AS netDebit
+      FROM accountingEntries ae
+      INNER JOIN fulfillmentCharges fc ON ae.dedupeKey LIKE CONCAT('FULFILLMENT_CHARGE_STORE_CREDIT:', fc.id, ':%')
       WHERE fc.category = 'PASS_THROUGH' AND ae.entryType = 'ADJUST' AND ae.entryDate <= ${asOf}
       UNION ALL
       SELECT 'OTHER_LIABILITY' AS role, ae.branchId AS branchId, fcp.amount AS netDebit
@@ -1719,6 +1795,43 @@ export async function readOperationalBalanceSnapshot(
     );
   }
 
+  // سحوبات الدرج المعلقة بالطريق إلى الخزينة (CD-* PENDING غير ملغاة بـ CD-CANCEL-{id})
+  const pendingCashDropResult = await db.execute(sql`
+    SELECT r.branchId AS branchId,
+      CAST(COALESCE(SUM(r.amount), 0) AS CHAR) AS pendingAmount
+    FROM receipts r
+    WHERE r.cashBucket = 'TREASURY'
+      AND r.direction = 'IN'
+      AND r.receiptStatus = 'PENDING'
+      AND r.receiptApprovalStatus = 'APPROVED'
+      AND r.paymentMethod = 'CASH'
+      AND r.referenceNumber LIKE 'CD-%'
+      AND r.createdAt < ${asOfExclusiveUtc}
+      AND NOT EXISTS (
+        SELECT 1 FROM receipts rc
+        WHERE rc.referenceNumber = CONCAT('CD-CANCEL-', r.id)
+          AND rc.receiptStatus = 'COMPLETED'
+      )
+    GROUP BY r.branchId
+  `);
+  const pendingCashDropRows =
+    (
+      pendingCashDropResult as unknown as [
+        Array<{ branchId: number | null; pendingAmount: string }>,
+      ]
+    )[0] ?? [];
+  for (const row of pendingCashDropRows) {
+    const amt = money(row.pendingAmount);
+    if (amt.gt(0)) {
+      add(
+        "CASH_IN_TRANSIT",
+        row.branchId == null ? null : Number(row.branchId),
+        amt,
+        "receipts.CD.pendingInTransit",
+      );
+    }
+  }
+
   const otherLiabilityByBranch = new Map<number, ReturnType<typeof money>>();
   const addHeldDeposit = (
     branchId: number,
@@ -1749,6 +1862,33 @@ export async function readOperationalBalanceSnapshot(
         ? money(row.amount)
         : money(row.amount).negated(),
     );
+  }
+  // ردود عرابين أوامر الشغل غير النقدية المعلقة قبل Wave A (التي خفضت workOrders.deposit مسبقاً بلا علامة :DEFERRED_APPLY)
+  const legacyPendingWoRefundResult = await db.execute(sql`
+    SELECT r.branchId AS branchId,
+      CAST(COALESCE(SUM(r.amount), 0) AS CHAR) AS pendingRefund
+    FROM receipts r
+    WHERE r.workOrderId IS NOT NULL
+      AND r.direction = 'OUT'
+      AND r.paymentMethod <> 'CASH'
+      AND r.receiptApprovalStatus = 'PENDING_APPROVAL'
+      AND r.receiptStatus = 'PENDING'
+      AND r.createdAt < ${asOfExclusiveUtc}
+      AND COALESCE(r.internalNote, '') NOT LIKE '%:DEFERRED_APPLY%'
+      AND COALESCE(r.internalNote, '') NOT LIKE '%:REPLACED_BY:%'
+    GROUP BY r.branchId
+  `);
+  const legacyPendingWoRefundRows =
+    (
+      legacyPendingWoRefundResult as unknown as [
+        Array<{ branchId: number | null; pendingRefund: string }>,
+      ]
+    )[0] ?? [];
+  for (const row of legacyPendingWoRefundRows) {
+    const amt = money(row.pendingRefund);
+    if (amt.gt(0) && row.branchId != null) {
+      addHeldDeposit(Number(row.branchId), amt);
+    }
   }
   for (const [branchId, net] of Array.from(otherLiabilityByBranch.entries())) {
     if (net.isNegative()) {
@@ -1815,6 +1955,46 @@ export async function readOperationalBalanceSnapshot(
       continue;
     }
     addCourierPayable(row.branchId, net);
+  }
+  // فرق أجرة رحلة المرتجع/التسليم فوق أمانة COUNTER (COUNTER_DIFF) ضمن COURIER_PAYABLE
+  const counterDiffResult = await db.execute(sql`
+    SELECT ae.branchId AS branchId,
+      CAST(COALESCE(SUM(CASE
+        WHEN ae.dedupeKey LIKE 'DELIVERY_FEE_ACCRUAL:COUNTER_DIFF:%'
+          OR ae.dedupeKey LIKE 'DELIVERY_FEE_ACCRUAL_UNDO:COUNTER_DIFF:%' THEN ae.amount
+        WHEN ae.dedupeKey LIKE 'DELIVERY_FEE_PAID:COUNTER_DIFF:%'
+          OR ae.dedupeKey LIKE 'DELIVERY_FEE_OFFSET:COUNTER_DIFF:%' THEN -ae.amount
+        ELSE 0 END), 0) AS CHAR) AS netDue
+    FROM accountingEntries ae
+    WHERE ae.dedupeKey LIKE 'DELIVERY_FEE_%:COUNTER_DIFF:%'
+      AND ae.entryDate <= ${asOf}
+    GROUP BY ae.branchId
+  `);
+  const counterDiffRows =
+    (
+      counterDiffResult as unknown as [
+        Array<{ branchId: number | null; netDue: string }>,
+      ]
+    )[0] ?? [];
+  for (const row of counterDiffRows) {
+    const net = money(row.netDue);
+    if (net.isNegative()) {
+      blockers.push({
+        code: "COURIER_PAYABLE_NEGATIVE",
+        source: `accountingEntries.COUNTER_DIFF:${row.branchId ?? "GLOBAL"}`,
+        message:
+          "صافي فرق أجور COUNTER_DIFF سالب؛ صحّح استحقاق/دفع فرق الأجرة قبل القطع.",
+        count: 1,
+        amount: round2(net.abs()).toFixed(2),
+      });
+      continue;
+    }
+    if (net.gt(0)) {
+      addCourierPayable(
+        row.branchId == null ? null : Number(row.branchId),
+        net,
+      );
+    }
   }
   for (const [branchId, net] of Array.from(courierByBranch.entries())) {
     add(
