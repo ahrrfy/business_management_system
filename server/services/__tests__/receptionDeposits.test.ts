@@ -74,8 +74,8 @@ const TABLES = [
 const MANAGER = { userId: 1, branchId: 1, role: "manager" };
 const CASHIER = { userId: 2, branchId: 1, role: "cashier" };
 const CASHIER2 = { userId: 5, branchId: 1, role: "cashier" };
-const OWNER = { userId: 9, branchId: 1, role: "admin", isOwner: true };
-const ownerAuditCtx = () => ({ user: { id: 9, role: "admin" as const, branchId: 1, isOwner: true }, req: { ip: "127.0.0.1", headers: {} } }) as never;
+const OWNER = { userId: 99, branchId: 1, role: "admin", isOwner: true };
+const ownerAuditCtx = () => ({ user: { id: 99, role: "admin" as const, branchId: 1, isOwner: true }, req: { ip: "127.0.0.1", headers: {} } }) as never;
 
 function db() {
   const d = getDb();
@@ -96,7 +96,7 @@ async function seed() {
     { id: 1, openId: "mgr", name: "مدير", email: "m@t.test", role: "manager", loginMethod: "local", branchId: 1 },
     { id: 2, openId: "rc", name: "موظف خدمة", email: "r@t.test", role: "cashier", loginMethod: "local", branchId: 1 },
     { id: 5, openId: "rc2", name: "موظف ثانٍ", email: "r2@t.test", role: "cashier", loginMethod: "local", branchId: 1 },
-    { id: 9, openId: "own", name: "المالك", email: "owner@t.test", role: "admin", isOwner: true, loginMethod: "local", branchId: 1 },
+    { id: 99, openId: "own", name: "المالك", email: "owner@t.test", role: "admin", isOwner: true, loginMethod: "local", branchId: 1 },
   ]);
   await d.insert(s.serviceTypes).values({
     name: "موافقة تصميم",
