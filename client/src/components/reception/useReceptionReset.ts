@@ -37,6 +37,7 @@ export interface UseReceptionResetInput {
   setPaymentReference: (v: string) => void;
   setActiveDraft: (v: { id: number; version: number } | null) => void;
   setDraftHeld: (v: string) => void;
+  setDraftHeldHasNonCash?: (v: boolean) => void;
   setDraftInfo: (v: { draftNumber: string } | null) => void;
   setOrderDelivery: (v: OrderDeliveryValue | null) => void;
   setCustomerContextId: (v: number | null) => void;
@@ -89,6 +90,7 @@ export function useReceptionReset(input: UseReceptionResetInput) {
     input.activeDraftRef.current = null;
     input.setActiveDraft(null);
     input.setDraftHeld("0.00");
+    input.setDraftHeldHasNonCash?.(false);
     input.setDraftInfo(null);
     input.setOrderDelivery(null);
     input.setCustomerContextId(null);

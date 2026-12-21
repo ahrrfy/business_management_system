@@ -59,6 +59,7 @@ export interface ReceptionResumeDraftInput {
     preserveStoredPrices?: boolean,
   ) => Promise<boolean>;
   setDraftHeld: React.Dispatch<React.SetStateAction<string>>;
+  setDraftHeldHasNonCash?: React.Dispatch<React.SetStateAction<boolean>>;
   setDraftInfo: React.Dispatch<
     React.SetStateAction<{ draftNumber: string } | null>
   >;
@@ -114,6 +115,7 @@ export async function ReceptionResumeDraft(
     setDraftRestoreRecovery,
     restoreLocalWorkspace,
     setDraftHeld,
+    setDraftHeldHasNonCash,
     setDraftInfo,
     setDetachedRecoveryPending,
     clearCouponIfApplied,
@@ -236,6 +238,7 @@ export async function ReceptionResumeDraft(
       activeDraftRef.current = restoredDraft;
       setActiveDraft(restoredDraft);
       setDraftHeld(String((d as { heldTotal?: string }).heldTotal ?? "0.00"));
+      setDraftHeldHasNonCash?.(Boolean((d as { heldHasNonCash?: boolean }).heldHasNonCash));
       setDraftInfo({ draftNumber: d.draftNumber });
       setDraftRestoreRecovery(null);
       setDetachedRecoveryPending(false);
@@ -302,6 +305,7 @@ export async function ReceptionResumeDraft(
     setActiveDraft(restoredDraft);
     // ش٤: صافي المقبوض سلفاً يرافق الاستئناف — «المتوقّع الآن» يهبط به فوراً.
     setDraftHeld(String((d as { heldTotal?: string }).heldTotal ?? "0.00"));
+    setDraftHeldHasNonCash?.(Boolean((d as { heldHasNonCash?: boolean }).heldHasNonCash));
     setDraftInfo({ draftNumber: d.draftNumber });
     setDraftRestoreRecovery(null);
     setDetachedRecoveryPending(false);

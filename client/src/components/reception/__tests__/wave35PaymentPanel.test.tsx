@@ -210,5 +210,23 @@ describe("reception payment controls", () => {
     });
     expect(setInvoiceDiscountPct).toHaveBeenCalledWith("15");
   });
+  it("keeps the COD reservation button enabled on partial combined goods and extra-charge payment", () => {
+    render({
+      grandTotal: 10000,
+      extraChargeAmount: 10000,
+      expectedNow: 10000,
+      cashDueNow: 10000,
+      payInput: "10000",
+      paid: 5000,
+      upfrontExtra: 5000,
+      remaining: 10000,
+      isOwing: true,
+    });
+    const codBtn = [...host.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("تجهيز للاستلام من المكتبة"),
+    );
+    expect(codBtn).toBeDefined();
+    expect(codBtn?.disabled).toBe(false);
+  });
 
 });
