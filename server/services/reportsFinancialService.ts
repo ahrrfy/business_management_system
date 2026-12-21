@@ -2147,6 +2147,26 @@ export async function getFinancialPosition(
       JOIN fulfillmentCharges fc ON ae.dedupeKey = CONCAT('FULFILLMENT_CHARGE_CANCEL:', fc.id)
       WHERE fc.category = 'PASS_THROUGH' AND ae.entryType = 'ADJUST'
       UNION ALL
+      SELECT ae.branchId, ae.entryDate, 'PASS_THROUGH', ae.amount
+      FROM accountingEntries ae
+      JOIN fulfillmentCharges fc ON ae.dedupeKey LIKE CONCAT('FULFILLMENT_CHARGE_PARTIAL_RETURN:', fc.id, ':%')
+      WHERE fc.category = 'PASS_THROUGH' AND ae.entryType = 'ADJUST'
+      UNION ALL
+      SELECT ae.branchId, ae.entryDate, 'PASS_THROUGH', ae.amount
+      FROM accountingEntries ae
+      JOIN fulfillmentCharges fc ON ae.dedupeKey LIKE CONCAT('FULFILLMENT_CHARGE_COURIER_CANCEL:', fc.id, ':%')
+      WHERE fc.category = 'PASS_THROUGH' AND ae.entryType = 'ADJUST'
+      UNION ALL
+      SELECT ae.branchId, ae.entryDate, 'PASS_THROUGH', ae.amount
+      FROM accountingEntries ae
+      JOIN fulfillmentCharges fc ON ae.dedupeKey LIKE CONCAT('FULFILLMENT_CHARGE_SHORTFALL_CANCEL:', fc.id, ':%')
+      WHERE fc.category = 'PASS_THROUGH' AND ae.entryType = 'ADJUST'
+      UNION ALL
+      SELECT ae.branchId, ae.entryDate, 'PASS_THROUGH', ae.amount
+      FROM accountingEntries ae
+      JOIN fulfillmentCharges fc ON ae.dedupeKey LIKE CONCAT('FULFILLMENT_CHARGE_STORE_CREDIT:', fc.id, ':%')
+      WHERE fc.category = 'PASS_THROUGH' AND ae.entryType = 'ADJUST'
+      UNION ALL
       SELECT ae.branchId, ae.entryDate,
         CASE WHEN fc.category = 'PASS_THROUGH' THEN 'PASS_THROUGH' ELSE 'PAYEE' END,
         -fcp.amount

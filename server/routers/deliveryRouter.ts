@@ -2067,4 +2067,28 @@ export const deliveryRouter = router({
         ),
       );
     }),
+
+  settleLegacyReclassLiability: ownerProcedure
+    .input(
+      z.object({
+        consignmentId: z.number().int().positive(),
+        chargeId: z.number().int().positive(),
+        reason: z.string().trim().min(5).max(500),
+        dryRun: z.boolean().optional(),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const { settleLegacyReclassLiability } = await import(
+        "../services/delivery/reconcileLegacyExtraCharges"
+      );
+      return retryOnDeadlock(() =>
+        retryOnDup(() =>
+          settleLegacyReclassLiability(input, {
+            userId: ctx.user.id,
+            branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : 0,
+            isOwner: Boolean((ctx.user as { isOwner?: boolean }).isOwner),
+          }),
+        ),
+      );
+    }),
 });

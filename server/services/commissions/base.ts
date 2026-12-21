@@ -631,6 +631,9 @@ export async function computeNetSalesByUser(
         sql`${receipts.cashEventAt} >= ${from}`,
         sql`${receipts.cashEventAt} < ${toExclusive}`,
         sql`COALESCE(${receipts.referenceNumber}, '') NOT LIKE 'DLV-FEE-%'`,
+        sql`COALESCE(${receipts.referenceNumber}, '') NOT LIKE 'CN-%'`,
+        sql`COALESCE(${receipts.referenceNumber}, '') NOT LIKE 'CORR-REV-%'`,
+        sql`NOT (${receipts.direction} = 'OUT' AND COALESCE(${receipts.internalNote}, '') LIKE 'SALE_CORRECTION_REVERSAL:%')`,
         sql`NOT EXISTS (SELECT 1 FROM fulfillmentChargePayments fcp WHERE fcp.receiptId = ${receipts.id})`,
         branchId != null ? eq(receipts.branchId, branchId) : undefined,
         targetUserId != null ? sql`${sellerIdSql} = ${targetUserId}` : undefined,
@@ -698,8 +701,11 @@ export async function computeNetSalesByUser(
 
   // المصدر ٣: توريدات مندوبي وشركات التوصيل
   // cashReceived صافي بعد خصم feeOffset مسبقاً، أما grossApplied فقد يتضمن عجز مندوب غير محصّل (SHORTFALL_ASSIGNED)؛
-  // لذا نستخدم (cashReceived + feeOffset) حصراً (النقد الفعلي المسلّم + أجرة التوصيل المستقطعة بالمقاصة) ثم نطبّق nonDeliveryRatioSql مرة واحدة فقط!
-  const remitGrossCustomerSql = sql`(COALESCE(${deliveryRemittanceLines.cashReceived}, 0) + COALESCE(${deliveryRemittanceLines.feeOffset}, 0))`;
+  // لذا نستخدم (cashReceived + feeOffset) حصراً (النقد الفعلي المسلّم + أجرة التوصيل المستقطعة بالمقاصة)
+  // مع استبعاد الأجور الإضافية (COURIER_COLLECTION) وغرامات شركة التوصيل ثم تطبيق nonDeliveryRatioSql مرة واحدة فقط!
+  const remitChargeCollectedSql = sql`COALESCE((SELECT SUM(fcp.amount) FROM fulfillmentChargePayments fcp WHERE fcp.consignmentId = ${deliveryConsignments.id} AND fcp.kind = 'COURIER_COLLECTION'), 0)`;
+  const remitMerchRatioSql = sql`CASE WHEN COALESCE(${deliveryConsignments.codAmount}, 0) > 0 THEN GREATEST(0, COALESCE(${deliveryConsignments.codAmount}, 0) - ${remitChargeCollectedSql}) / COALESCE(${deliveryConsignments.codAmount}, 0) ELSE 1 END`;
+  const remitGrossCustomerSql = sql`(COALESCE(${deliveryRemittanceLines.cashReceived}, 0) + COALESCE(${deliveryRemittanceLines.feeOffset}, 0)) * ${remitMerchRatioSql}`;
   const remitRows = await runner
     .select({
       sellerId: sellerIdSql.as("remitSellerId"),
@@ -757,7 +763,17 @@ export async function computeNetSalesByUser(
       ), 0) AS CHAR)`,
     })
     .from(orderPayments)
-    .innerJoin(invoices, eq(invoices.id, orderPayments.appliedId))
+    .leftJoin(
+      workOrders,
+      and(
+        eq(orderPayments.appliedKind, "WORKORDER"),
+        eq(workOrders.id, orderPayments.appliedId),
+      ),
+    )
+    .innerJoin(
+      invoices,
+      sql`${invoices.id} = CASE WHEN ${orderPayments.appliedKind} = 'INVOICE' THEN ${orderPayments.appliedId} ELSE ${workOrders.invoiceId} END`,
+    )
     .innerJoin(
       accountingEntries,
       and(
@@ -788,7 +804,7 @@ export async function computeNetSalesByUser(
     .where(
       and(
         eq(orderPayments.kind, "APPLICATION"),
-        eq(orderPayments.appliedKind, "INVOICE"),
+        sql`${orderPayments.appliedKind} IN ('INVOICE', 'WORKORDER')`,
         sql`${accountingEntries.entryDate} >= ${from}`,
         sql`${accountingEntries.entryDate} < ${toExclusive}`,
         sql`(${parentReceipt.id} IS NULL OR ${parentReceipt.invoiceId} IS NULL OR ${parentReceipt.cashEventAt} < ${from} OR ${parentReceipt.cashEventAt} >= ${toExclusive})`,

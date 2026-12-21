@@ -1921,30 +1921,59 @@ export async function settleCashVarianceSurplus(
           }),
         });
       }
-      const [surplusEntry] = await tx
+      const surplusEntries = await tx
         .select()
         .from(accountingEntries)
         .where(
-          eq(
-            accountingEntries.dedupeKey,
-            `SHIFT_VARIANCE_SURPLUS:${input.sourceId}`,
+          or(
+            and(
+              eq(accountingEntries.entryType, "PAYMENT_IN"),
+              or(
+                eq(
+                  accountingEntries.dedupeKey,
+                  `SHIFT_VARIANCE_SURPLUS:${input.sourceId}`,
+                ),
+                like(
+                  accountingEntries.dedupeKey,
+                  `SHIFT_RECOUNT_SV_NEW:${input.sourceId}:%`,
+                ),
+              ),
+            ),
+            and(
+              eq(accountingEntries.entryType, "PAYMENT_OUT"),
+              like(
+                accountingEntries.dedupeKey,
+                `SHIFT_RECOUNT_SV_REV:${input.sourceId}:%`,
+              ),
+            ),
           ),
         )
-        .for("update")
-        .limit(1);
-      if (!surplusEntry || !money(surplusEntry.amount).gt(0)) {
+        .for("update");
+      let netSurplus = money(0);
+      let latestPositiveReceiptId: number | null = null;
+      for (const row of surplusEntries) {
+        const amt = money(row.amount);
+        if (row.entryType === "PAYMENT_IN") {
+          netSurplus = netSurplus.plus(amt);
+          if (amt.gt(0) && row.receiptId != null) {
+            latestPositiveReceiptId = Number(row.receiptId);
+          }
+        } else {
+          netSurplus = netSurplus.minus(amt);
+        }
+      }
+      if (!netSurplus.gt(0)) {
         throw new TRPCError({
           code: "PRECONDITION_FAILED",
           message: appErrorMessage({
             what: "لا يوجد فائض أمانات مسجل لهذه الوردية",
-            why: `لم يُسجَّل قيد فائض موجب للوردية #${input.sourceId} عند الإغلاق`,
-            doThis: "راجع تقرير إغلاق الوردية للتحقق من وجود فائض نقدي فعلي",
+            why: `صافي قيود الفائض النشطة للوردية #${input.sourceId} (${toDbMoney(netSurplus)}) ليس موجباً أو أُلغي بإعادة العدّ`,
+            doThis: "راجع تقرير إغلاق الوردية للتحقق من وجود فائض نقدي فعلي قائم",
           }),
         });
       }
-      originalSurplus = money(surplusEntry.amount);
-      varianceReceiptId =
-        surplusEntry.receiptId != null ? Number(surplusEntry.receiptId) : null;
+      originalSurplus = netSurplus;
+      varianceReceiptId = latestPositiveReceiptId;
     }
 
     if (!originalSurplus.gt(0)) {

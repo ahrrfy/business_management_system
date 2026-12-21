@@ -2220,7 +2220,11 @@ export async function getShiftReport(
       payrollEventKind: row.payrollEventKind,
     });
     if (row.direction === "IN") {
-      if (row.invoiceId != null && Number(row.invoiceShiftId) === shiftId) {
+      if ((row.referenceNumber ?? "").startsWith("DLV-FEE-")) {
+        breakdown.otherCashIn.push(
+          makeItem(row, "otherCashIn", "أمانة أجرة توصيل (تمرير للمندوب)"),
+        );
+      } else if (row.invoiceId != null && Number(row.invoiceShiftId) === shiftId) {
         breakdown.cashSales.push(makeItem(row, "cashSales"));
       } else if (row.invoiceId != null) {
         breakdown.priorInvoiceCollections.push(
@@ -2242,6 +2246,13 @@ export async function getShiftReport(
           "otherCashOut",
           "عكس قيد مقبوض بتصحيح فاتورة (دفتري — بلا خروج نقدي)",
         ),
+      );
+    } else if (
+      (row.referenceNumber ?? "").startsWith("CN-") ||
+      (row.referenceNumber ?? "").startsWith("DLV-FEE-")
+    ) {
+      breakdown.otherCashOut.push(
+        makeItem(row, "otherCashOut", "صرف/رد أجرة توصيل"),
       );
     } else if (
       row.invoiceId != null &&
@@ -2491,16 +2502,24 @@ export async function getShiftReport(
     };
   }
 
-  const cardInGroup = paymentGroups.get("CARD:IN");
-  const cardOutGroup = paymentGroups.get("CARD:OUT");
-  const cardInTotal = cardInGroup?.total ?? money("0");
-  const cardOutTotal = cardOutGroup?.total ?? money("0");
-  const cardTerminalSummary = {
-    inCount: cardInGroup?.count ?? 0,
-    inTotal: toDbMoney(cardInTotal),
-    outCount: cardOutGroup?.count ?? 0,
-    outTotal: toDbMoney(cardOutTotal),
-    netTotal: toDbMoney(cardInTotal.minus(cardOutTotal)),
+  const summarizeMethod = (method: string) => {
+    const inG = paymentGroups.get(`${method}:IN`);
+    const outG = paymentGroups.get(`${method}:OUT`);
+    const inT = inG?.total ?? money("0");
+    const outT = outG?.total ?? money("0");
+    return {
+      inCount: inG?.count ?? 0,
+      inTotal: toDbMoney(inT),
+      outCount: outG?.count ?? 0,
+      outTotal: toDbMoney(outT),
+      netTotal: toDbMoney(inT.minus(outT)),
+    };
+  };
+  const cardTerminalSummary = summarizeMethod("CARD");
+  const nonCashMethodSummaries = {
+    TRANSFER: summarizeMethod("TRANSFER"),
+    WALLET: summarizeMethod("WALLET"),
+    TELECOM: summarizeMethod("TELECOM"),
   };
 
   const fullCashReconciliationBreakdown = {
@@ -2578,6 +2597,7 @@ export async function getShiftReport(
       heldCardDepositsTotal: heldCardDeposits.total,
       heldCardDeposits,
       cardTerminalSummary,
+      nonCashMethodSummaries,
       cashReconciliationBreakdown: zeroBreakdown,
       invoiceSummary: {
         count: Number(inv?.count ?? 0),
@@ -2674,6 +2694,7 @@ export async function getShiftReport(
       heldCardDepositsTotal: heldCardDeposits.total,
       heldCardDeposits,
       cardTerminalSummary,
+      nonCashMethodSummaries,
       cashReconciliationBreakdown: zeroBreakdown,
       invoiceSummary: {
         count: Number(inv?.count ?? 0),
@@ -2743,6 +2764,7 @@ export async function getShiftReport(
     heldCardDepositsTotal: heldCardDeposits.total,
     heldCardDeposits,
     cardTerminalSummary,
+    nonCashMethodSummaries,
     cashReconciliationBreakdown: fullCashReconciliationBreakdown,
     // إجمالي رؤوس الفواتير معلومات مبيعات خام، وليس نقداً ولا يدخل معادلة الدرج.
     invoiceSummary: {

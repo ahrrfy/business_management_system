@@ -973,12 +973,22 @@ export async function listPartyShopFeeMovements(
     .from(deliveryConsignments)
     .where(and(...baseConds));
 
+  const [fcPayableAgg] = await db.execute(sql`
+    SELECT CAST(COALESCE(SUM(GREATEST(0, CAST(fc.externalCost AS DECIMAL(15,2)) - CAST(fc.payeePaidAmount AS DECIMAL(15,2)))), 0) AS CHAR) AS payable
+    FROM fulfillmentCharges fc
+    INNER JOIN accountingEntries ae ON ae.dedupeKey = CONCAT('FULFILLMENT_CHARGE_COST:', fc.id)
+    WHERE fc.payeePartyId = ${partyId}
+      AND fc.category <> 'PASS_THROUGH'
+      AND fc.payeeSupplierId IS NULL
+      AND ae.entryType = 'ADJUST'
+  `).then((res) => ((res as unknown as [Array<{ payable: string }>])[0] ?? []));
   const summary = {
     totalShopFees: round2(money(aggRow?.totalShopFees ?? "0")).toFixed(2),
     offsetTotal: round2(money(aggRow?.offsetTotal ?? "0")).toFixed(2),
     cashPaidTotal: round2(money(aggRow?.cashPaidTotal ?? "0")).toFixed(2),
     dueNowTotal: round2(money(aggRow?.dueNowTotal ?? "0")).toFixed(2),
     inTransitTotal: round2(money(aggRow?.inTransitTotal ?? "0")).toFixed(2),
+    fulfillmentChargesPayable: round2(money(fcPayableAgg?.payable ?? "0")).toFixed(2),
   };
 
   if (opts?.summaryOnly || Number(aggRow?.count ?? 0) === 0) {

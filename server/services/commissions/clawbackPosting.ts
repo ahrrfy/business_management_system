@@ -499,6 +499,9 @@ export async function computeHistoricalReturnClawbacksTx(
             sql`${receipts.cashEventAt} >= ${earliestAllOriginStart}`,
             sql`${receipts.cashEventAt} < ${from}`,
             sql`COALESCE(${receipts.referenceNumber}, '') NOT LIKE 'DLV-FEE-%'`,
+            sql`COALESCE(${receipts.referenceNumber}, '') NOT LIKE 'CN-%'`,
+            sql`COALESCE(${receipts.referenceNumber}, '') NOT LIKE 'CORR-REV-%'`,
+            sql`NOT (${receipts.direction} = 'OUT' AND COALESCE(${receipts.internalNote}, '') LIKE 'SALE_CORRECTION_REVERSAL:%')`,
             sql`NOT EXISTS (SELECT 1 FROM fulfillmentChargePayments fcp WHERE fcp.receiptId = ${receipts.id})`,
           ),
         ),
@@ -528,8 +531,10 @@ export async function computeHistoricalReturnClawbacksTx(
       tx
         .select({
           invoiceId: deliveryConsignments.invoiceId,
+          codAmount: deliveryConsignments.codAmount,
           cashReceived: deliveryRemittanceLines.cashReceived,
           feeOffset: deliveryRemittanceLines.feeOffset,
+          chargeCollected: sql<string>`COALESCE((SELECT SUM(fcp.amount) FROM fulfillmentChargePayments fcp WHERE fcp.consignmentId = ${deliveryConsignments.id} AND fcp.kind = 'COURIER_COLLECTION'), 0)`,
           period: sql<string>`DATE_FORMAT(${deliveryRemittanceLines.createdAt}, '%Y-%m')`,
         })
         .from(deliveryRemittanceLines)
@@ -546,16 +551,23 @@ export async function computeHistoricalReturnClawbacksTx(
         ),
       tx
         .select({
-          invoiceId: orderPayments.appliedId,
+          invoiceId: sql<number>`CASE WHEN ${orderPayments.appliedKind} = 'INVOICE' THEN ${orderPayments.appliedId} ELSE ${workOrders.invoiceId} END`,
           amount: orderPayments.amount,
           parentPayId: orderPayments.parentPaymentId,
           period: sql<string>`DATE_FORMAT(${accountingEntries.entryDate}, '%Y-%m')`,
         })
         .from(orderPayments)
+        .leftJoin(
+          workOrders,
+          and(
+            eq(orderPayments.appliedKind, "WORKORDER"),
+            eq(workOrders.id, orderPayments.appliedId),
+          ),
+        )
         .innerJoin(
           accountingEntries,
           and(
-            eq(accountingEntries.invoiceId, orderPayments.appliedId),
+            sql`${accountingEntries.invoiceId} = CASE WHEN ${orderPayments.appliedKind} = 'INVOICE' THEN ${orderPayments.appliedId} ELSE ${workOrders.invoiceId} END`,
             eq(accountingEntries.entryType, "SALE"),
             sql`${accountingEntries.supplierId} IS NULL`,
           ),
@@ -563,8 +575,8 @@ export async function computeHistoricalReturnClawbacksTx(
         .where(
           and(
             eq(orderPayments.kind, "APPLICATION"),
-            eq(orderPayments.appliedKind, "INVOICE"),
-            inArray(orderPayments.appliedId, originInvoices),
+            sql`${orderPayments.appliedKind} IN ('INVOICE', 'WORKORDER')`,
+            sql`CASE WHEN ${orderPayments.appliedKind} = 'INVOICE' THEN ${orderPayments.appliedId} ELSE ${workOrders.invoiceId} END IN (${sql.join(originInvoices.map((id) => sql`${id}`), sql`, `)})`,
             sql`${accountingEntries.entryDate} >= ${earliestAllOriginStart}`,
             sql`${accountingEntries.entryDate} < ${from}`,
           ),
@@ -586,8 +598,12 @@ export async function computeHistoricalReturnClawbacksTx(
     }
     for (const r of remitRecs) {
       if (r.invoiceId == null) continue;
-      // Exclude uncollected courier shortfallAmount (do not use grossApplied raw)
-      const grossAmt = money(r.cashReceived).plus(money(r.feeOffset));
+      // Exclude uncollected courier shortfallAmount and prorate extra-charge collections on partial remittances
+      const codD = money(r.codAmount ?? 0);
+      const ratio = codD.gt(0)
+        ? Decimal.max(0, codD.minus(money(r.chargeCollected ?? 0))).div(codD)
+        : new Decimal(1);
+      const grossAmt = round2(money(r.cashReceived).plus(money(r.feeOffset)).times(ratio));
       if (grossAmt.gt(0)) addRaw(Number(r.invoiceId), String(r.period), grossAmt);
     }
     for (const r of depRecs) {

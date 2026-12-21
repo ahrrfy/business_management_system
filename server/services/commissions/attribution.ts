@@ -258,9 +258,15 @@ export function resolveSaleAttribution(
     };
   }
 
-  // 3. حالة مسودات الاستقبال (Reception Draft Conversion)
-  if (input.receptionistUserId && input.receptionistUserId > 0) {
-    const receptionistId = input.receptionistUserId;
+  // 3. حالة مسودات ومبيعات الاستقبال (Reception Draft / Direct Checkout)
+  const effectiveReceptionistId =
+    input.receptionistUserId && input.receptionistUserId > 0
+      ? input.receptionistUserId
+      : input.attribution?.role === "RECEPTIONIST"
+        ? (input.attribution.repId ?? input.salesRepId ?? null)
+        : null;
+  if (effectiveReceptionistId && effectiveReceptionistId > 0) {
+    const receptionistId = effectiveReceptionistId;
     if (receptionistId === cashierId) {
       // موظف الاستقبال هو الكاشير نفسه
       return {
