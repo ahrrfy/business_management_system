@@ -1,6 +1,8 @@
 import { TRPCError } from "@trpc/server";
+import { and, eq, ne } from "drizzle-orm";
 import { isDupEntry } from "@shared/errorMap.ar";
 import { appErrorMessage } from "@shared/errors";
+import { externalPaymentAttempts, receipts } from "../../drizzle/schema";
 import type { Tx } from "../db";
 import {
   checkIdempotency,
@@ -15,6 +17,56 @@ export async function reserveExternalRefundConfirmationTx(
 ) {
   const reference = input.reference.trim();
   const key = reference.toUpperCase();
+  const incomingConflict = () =>
+    new TRPCError({
+      code: "CONFLICT",
+      message: appErrorMessage({
+        what: "لا يمكن استخدام مرجع القبض الأصلي كمرجع استرداد",
+        why: "رقم المرجع المدخل يطابق عملية قبض واردة مسجلة سابقاً ولا يثبت تنفيذ استرداد جديد",
+        doThis: "نفذ الاسترداد على جهاز الدفع أو المصرف وأدخل رقم عملية الاسترداد الجديدة فقط",
+      }),
+    });
+  const [incomingAttempt] = await tx
+    .select({
+      id: externalPaymentAttempts.id,
+      normalizedReference: externalPaymentAttempts.normalizedReference,
+    })
+    .from(externalPaymentAttempts)
+    .where(eq(externalPaymentAttempts.normalizedReference, key))
+    .limit(1);
+  if (
+    incomingAttempt &&
+    String(incomingAttempt.normalizedReference ?? "").trim().toUpperCase() === key
+  ) {
+    throw incomingConflict();
+  }
+  const [incomingReceipt] = await tx
+    .select({
+      id: receipts.id,
+      direction: receipts.direction,
+      status: receipts.status,
+      refNorm: receipts.refNorm,
+      referenceNumber: receipts.referenceNumber,
+    })
+    .from(receipts)
+    .where(
+      and(
+        eq(receipts.direction, "IN"),
+        eq(receipts.refNorm, key),
+        ne(receipts.status, "REVERSED"),
+      ),
+    )
+    .limit(1);
+  if (
+    incomingReceipt &&
+    incomingReceipt.direction === "IN" &&
+    incomingReceipt.status !== "REVERSED" &&
+    String(incomingReceipt.refNorm ?? incomingReceipt.referenceNumber ?? "")
+      .trim()
+      .toUpperCase() === key
+  ) {
+    throw incomingConflict();
+  }
   const conflict = () =>
     new TRPCError({
       code: "CONFLICT",

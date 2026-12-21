@@ -374,21 +374,29 @@ export function DraftDetailsModal({
   const [managerApprovalAsk, setManagerApprovalAsk] = useState<RefundVars | null>(null);
 
   const refundM = trpc.reception.refundDeposit.useMutation({
-    onSuccess: (_, vars) => {
+    onSuccess: (res, vars) => {
       const origPayment = (paymentsQ.data?.rows ?? []).find((row) => Number(row.id) === Number(vars.paymentId));
       const d = draftQ.data;
-      notify.ok("تم رد العربون بنجاح وتسجيل الإيصال");
-      void printOrderCancellationReceipt({
-        documentNumber: d?.draftNumber ?? `DRF-${draftId}`,
-        orderKind: "مسودة طلب استقبال",
-        customerName: d?.contactName ?? null,
-        customerPhone: d?.contactPhone ?? null,
-        originalTotal: d?.total ?? null,
-        refundedAmount: vars.amount,
-        refundMethod: origPayment?.method === "TELECOM" ? "CASH" : (origPayment?.method ?? "CASH"),
-        reason: vars.reason,
-        cashierName: me.data?.name ?? null,
-      }).catch(notifyPrintFailure).finally(() => releaseReservedPrintWindow());
+      if ("pendingApproval" in res && res.pendingApproval) {
+        releaseReservedPrintWindow();
+        notify.ok(
+          "تم تسجيل طلب رد العربون غير النقدي",
+          "بانتظار اعتماد المالك في قائمة طلبات رد العربون",
+        );
+      } else {
+        notify.ok("تم رد العربون بنجاح وتسجيل الإيصال");
+        void printOrderCancellationReceipt({
+          documentNumber: d?.draftNumber ?? `DRF-${draftId}`,
+          orderKind: "مسودة طلب استقبال",
+          customerName: d?.contactName ?? null,
+          customerPhone: d?.contactPhone ?? null,
+          originalTotal: d?.total ?? null,
+          refundedAmount: vars.amount,
+          refundMethod: origPayment?.method === "TELECOM" ? "CASH" : (origPayment?.method ?? "CASH"),
+          reason: vars.reason,
+          cashierName: me.data?.name ?? null,
+        }).catch(notifyPrintFailure).finally(() => releaseReservedPrintWindow());
+      }
       setRefundPaymentId(null);
       setRefundAmount("");
       setRefundReason("");

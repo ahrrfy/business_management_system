@@ -255,7 +255,10 @@ export async function loadRefundCaps(
   const extraChargeReceiptRows = opts.includeExtraCharges
     ? rowsOf(
         await exec.execute(sql`
-          SELECT ${receipts.paymentMethod} AS rail,
+          SELECT CASE
+                   WHEN COALESCE(orig.kind, fcp.kind) = 'COURIER_REMITTANCE' THEN 'CASH'
+                   ELSE ${receipts.paymentMethod}
+                 END AS rail,
                  CASE WHEN fcp.kind = 'REFUND' THEN 'OUT' ELSE ${receipts.direction} END AS direction,
                  ${receipts.shiftId} AS shiftId,
                  CAST(COALESCE(SUM(fcp.amount), 0) AS CHAR) AS amount
@@ -281,7 +284,10 @@ export async function loadRefundCaps(
               OR ${receipts.invoiceId} IS NULL
               OR ${receipts.invoiceId} <> ${invoiceId}
             )
-          GROUP BY ${receipts.paymentMethod},
+          GROUP BY CASE
+                     WHEN COALESCE(orig.kind, fcp.kind) = 'COURIER_REMITTANCE' THEN 'CASH'
+                     ELSE ${receipts.paymentMethod}
+                   END,
                    CASE WHEN fcp.kind = 'REFUND' THEN 'OUT' ELSE ${receipts.direction} END,
                    ${receipts.shiftId}
         `),

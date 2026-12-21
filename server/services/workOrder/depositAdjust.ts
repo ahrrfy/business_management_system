@@ -1,6 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import Decimal from "decimal.js";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, like } from "drizzle-orm";
 import { appErrorMessage } from "@shared/errors";
 import {
   refundRailIsImmediate,
@@ -14,10 +14,13 @@ import { extractInsertId } from "../../lib/insertId";
 import { createPostingIntent, creditLine, debitLine } from "../accounting/postingEngine";
 import { logAuditTx } from "../auditService";
 import {
+  assertApprovedTreasuryOutAvailable,
   assertCashOutAvailable,
   assertNonPhysicalOutReceipt,
   assertTreasuryOutException,
+  authorizeExternalTreasuryDisbursement,
   lockMaterializedCashReceiptSourceForWrite,
+  type ExternalTreasuryDisbursementApproval,
 } from "../cash/cashAvailability";
 import { postEntry } from "../ledgerService";
 import { money, round2, toDbMoney } from "../money";
@@ -374,6 +377,71 @@ export async function refundWorkOrderDepositPartialInTx(
     });
   }
 
+  const rail = input.refundRail;
+  const railShape = refundRailReceiptShape(rail);
+  const refundTotal = round2(money(input.amount));
+  const immediate = refundRailIsImmediate(rail);
+
+  // قراءة استرشادية غير قافلة لضمان الترتيب القياسي للأقفال (cashSource -> workOrder)
+  const [woPreview] = await tx
+    .select({ id: workOrders.id, branchId: workOrders.branchId })
+    .from(workOrders)
+    .where(eq(workOrders.id, input.workOrderId))
+    .limit(1);
+  if (!woPreview) {
+    // نمرّر إلى loadWorkOrder لتوليد خطأ NOT_FOUND القياسي
+    await loadWorkOrder(tx, input.workOrderId);
+  }
+
+  let targetShiftId: number | null = null;
+  let treasuryApproval: ExternalTreasuryDisbursementApproval | null = null;
+  if (woPreview && immediate && railShape.paymentMethod === "CASH") {
+    if (railShape.cashBucket === "TREASURY") {
+      assertTreasuryOutException("WORK_ORDER_CANCELLATION_COMPENSATION");
+      const lockedSource = await lockMaterializedCashReceiptSourceForWrite(tx, {
+        branchId: Number(woPreview.branchId),
+        shiftId: null,
+        cashBucket: "TREASURY",
+        paymentMethod: "CASH",
+        status: "COMPLETED",
+      });
+      treasuryApproval = await authorizeExternalTreasuryDisbursement(tx, {
+        actor,
+        makerUserIds: [],
+        branchIds: [Number(woPreview.branchId)],
+        operation: "رد جزئي لعربون أمر شغل من الخزينة",
+        prelockedTreasurySources: lockedSource ? [lockedSource] : undefined,
+      });
+    } else {
+      const [openShift] = await tx
+        .select({ id: shifts.id })
+        .from(shifts)
+        .where(
+          and(
+            input.refundShiftId != null
+              ? eq(shifts.id, Number(input.refundShiftId))
+              : eq(shifts.userId, actor.userId),
+            eq(shifts.branchId, Number(woPreview.branchId)),
+            eq(shifts.status, "OPEN"),
+            eq(shifts.shiftType, "RECEPTION"),
+          ),
+        )
+        .for("update")
+        .limit(1);
+      if (!openShift) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "تعذّر صرف رد العربون من الدرج",
+            why: "لا توجد وردية استقبال (RECEPTION) مفتوحة مطابقة للصرف من الدرج",
+            doThis: "افتح وردية استقبال أو اطلب من المالك الصرف من الخزينة الإدارية",
+          }),
+        });
+      }
+      targetShiftId = Number(openShift.id);
+    }
+  }
+
   const wo = await loadWorkOrder(tx, input.workOrderId);
   assertWorkOrderBranch(wo, actor);
   if (
@@ -411,7 +479,6 @@ export async function refundWorkOrderDepositPartialInTx(
     });
   }
 
-  const refundTotal = round2(money(input.amount));
   const currentDeposit = round2(money(wo.deposit ?? "0"));
   if (!refundTotal.gt(0) || refundTotal.gt(currentDeposit)) {
     throw new TRPCError({
@@ -424,6 +491,33 @@ export async function refundWorkOrderDepositPartialInTx(
     });
   }
 
+  const pendingRefundReceipts = await tx
+    .select({
+      amount: receipts.amount,
+      paymentMethod: receipts.paymentMethod,
+      internalNote: receipts.internalNote,
+    })
+    .from(receipts)
+    .where(
+      and(
+        eq(receipts.workOrderId, Number(wo.id)),
+        eq(receipts.direction, "OUT"),
+        eq(receipts.status, "PENDING"),
+        eq(receipts.approvalStatus, "PENDING_APPROVAL"),
+        like(receipts.internalNote, "WORK_ORDER_CUSTOMER_REFUND:%"),
+      ),
+    )
+    .for("update");
+  const pendingByMethod = new Map<string, Decimal>();
+  for (const r of pendingRefundReceipts) {
+    const m = r.paymentMethod === "TELECOM" ? "CASH" : String(r.paymentMethod);
+    pendingByMethod.set(m, round2((pendingByMethod.get(m) ?? money(0)).plus(money(r.amount))));
+  }
+  const matchesRailMethod = (sourceMethod: string | null | undefined) => {
+    const normalized = sourceMethod === "TELECOM" ? "CASH" : String(sourceMethod ?? "CASH");
+    return normalized === railShape.paymentMethod;
+  };
+
   const appliedDeposits = await appliedCollectionsForWorkOrder(tx, input.workOrderId);
   const appliedDepositTotal = round2(
     appliedDeposits.reduce((sum, part) => sum.plus(money(part.amount)), money(0)),
@@ -432,17 +526,22 @@ export async function refundWorkOrderDepositPartialInTx(
   const sources = directDepositExpected.gt(0)
     ? await loadWorkOrderDepositReceiptBalances(tx, wo, directDepositExpected.toFixed(2))
     : [];
-  const availableDirectSources = sources.filter((s) => money(s.remainingAmount).gt(0));
+  const availableDirectSources = sources.filter(
+    (s) => money(s.remainingAmount).gt(0) && matchesRailMethod(s.receipt.paymentMethod),
+  );
   const availableAppliedSources = appliedDeposits.filter(
-    (p) => money(p.amount).gt(0) && p.receiptId != null,
+    (p) => money(p.amount).gt(0) && p.receiptId != null && matchesRailMethod(p.method),
   );
-  const sumDirectAvailable = round2(
-    availableDirectSources.reduce((acc, s) => acc.plus(money(s.remainingAmount)), money(0)),
+  const allDirectAvailable = round2(
+    sources.reduce((acc, s) => acc.plus(Decimal.max(0, money(s.remainingAmount))), money(0)),
   );
-  const sumAppliedAvailable = round2(
-    availableAppliedSources.reduce((acc, p) => acc.plus(money(p.amount)), money(0)),
+  const allAppliedAvailable = round2(
+    appliedDeposits.reduce(
+      (acc, p) => (money(p.amount).gt(0) && p.receiptId != null ? acc.plus(money(p.amount)) : acc),
+      money(0),
+    ),
   );
-  const sumAvailable = round2(sumDirectAvailable.plus(sumAppliedAvailable));
+  const sumAvailable = round2(allDirectAvailable.plus(allAppliedAvailable));
   if (sumAvailable.lt(refundTotal)) {
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
@@ -454,36 +553,25 @@ export async function refundWorkOrderDepositPartialInTx(
     });
   }
 
-  const rail = input.refundRail;
-  const railShape = refundRailReceiptShape(rail);
-  const cashDirectAvailable = round2(
-    availableDirectSources.reduce(
-      (acc, s) =>
-        s.receipt.paymentMethod === "CASH" || s.receipt.paymentMethod === "TELECOM"
-          ? acc.plus(money(s.remainingAmount))
-          : acc,
-      money(0),
+  const provenMethodAvailable = round2(
+    Decimal.max(
+      0,
+      availableDirectSources
+        .reduce((acc, s) => acc.plus(money(s.remainingAmount)), money(0))
+        .plus(availableAppliedSources.reduce((acc, p) => acc.plus(money(p.amount)), money(0)))
+        .minus(pendingByMethod.get(railShape.paymentMethod) ?? money(0)),
     ),
   );
-  const cashAppliedAvailable = round2(
-    availableAppliedSources.reduce(
-      (acc, p) =>
-        p.method === "CASH" || p.method === "TELECOM"
-          ? acc.plus(money(p.amount))
-          : acc,
-      money(0),
-    ),
-  );
-  const provenCashDepositAvailable = round2(cashDirectAvailable.plus(cashAppliedAvailable));
-  if (railShape.paymentMethod === "CASH" && refundTotal.gt(provenCashDepositAvailable)) {
+  if (refundTotal.gt(provenMethodAvailable)) {
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
       message: appErrorMessage({
-        what: "لا يجوز صرف عربون البطاقة نقداً من درج الوردية أو الخزينة",
-        why: provenCashDepositAvailable.gt(0)
-          ? `صافي العربون المقبوض نقداً (${provenCashDepositAvailable.toFixed(2)} د.ع) أقل من المبلغ المطلوب صرفه نقداً (${refundTotal.toFixed(2)} د.ع)`
-          : "عربون أمر الشغل مقبوض بالبطاقة/وسيلة غير نقدية ولم يدخل درج النقد منه أي مبلغ",
-        doThis: "اختر وسيلة الاسترداد «بطاقة مصرفية» وأدخل رقم مرجع عملية الاسترداد من جهاز البطاقة",
+        what:
+          railShape.paymentMethod === "CASH"
+            ? "لا يجوز صرف عربون البطاقة نقداً من درج الوردية أو الخزينة"
+            : "لا يجوز رد العربون على وسيلة دفع مخالفة لأصل القبض",
+        why: `صافي العربون المتاح على هذه الوسيلة (${provenMethodAvailable.toFixed(2)} د.ع) أقل من المبلغ المطلوب (${refundTotal.toFixed(2)} د.ع)`,
+        doThis: "اختر نفس وسيلة القبض الأصلية (نقدي لنقدي، بطاقة لبطاقة، تحويل لتحويل، محفظة لمحفظة)",
       }),
     });
   }
@@ -494,51 +582,41 @@ export async function refundWorkOrderDepositPartialInTx(
       message: appErrorMessage({
         what: "مرجع استرداد البطاقة مطلوب",
         why: "رد العربون عبر البطاقة يشترط رقم مرجع عملية الاسترداد من جهاز الدفع (3 محارف على الأقل)",
-        doThis: "أدخل رقم مرجع عملية الاسترداد أو اختر الرد النقدي",
+        doThis: "أدخل رقم مرجع عملية الاسترداد أو اختر وسيلة القبض الأصلية",
       }),
     });
   }
 
-  const immediate = refundRailIsImmediate(rail);
-  let targetShiftId: number | null = null;
   if (immediate && railShape.paymentMethod === "CASH") {
     if (railShape.cashBucket === "TREASURY") {
-      assertTreasuryOutException("WORK_ORDER_CANCELLATION_COMPENSATION");
-    } else {
-      const [openShift] = await tx
-        .select({ id: shifts.id })
-        .from(shifts)
-        .where(
-          and(
-            input.refundShiftId != null
-              ? eq(shifts.id, Number(input.refundShiftId))
-              : eq(shifts.userId, actor.userId),
-            eq(shifts.branchId, Number(wo.branchId)),
-            eq(shifts.status, "OPEN"),
-            eq(shifts.shiftType, "RECEPTION"),
-          ),
-        )
-        .for("update")
-        .limit(1);
-      if (!openShift) {
+      if (!treasuryApproval) {
         throw new TRPCError({
-          code: "PRECONDITION_FAILED",
+          code: "FORBIDDEN",
           message: appErrorMessage({
-            what: "تعذّر صرف رد العربون من الدرج",
-            why: "لا توجد وردية استقبال (RECEPTION) مفتوحة مطابقة للصرف من الدرج",
-            doThis: "افتح وردية استقبال أو اختر الصرف من الخزينة الإدارية بمصادقة المدير",
+            what: "تعذر تثبيت اعتماد الصرف من الخزينة",
+            why: "الصرف من خزينة الفرع محصور بحساب مالك نشط",
+            doThis: "استخدم درج ورديتك المفتوح أو ارفع الطلب إلى المالك",
           }),
         });
       }
-      targetShiftId = Number(openShift.id);
+      await assertApprovedTreasuryOutAvailable(
+        tx,
+        {
+          branchId: Number(wo.branchId),
+          amount: refundTotal,
+          operation: "رد جزئي لعربون أمر شغل من الخزينة",
+        },
+        treasuryApproval,
+      );
+    } else {
+      await assertCashOutAvailable(tx, {
+        branchId: Number(wo.branchId),
+        cashBucket: "DRAWER",
+        shiftId: targetShiftId,
+        amount: refundTotal,
+        operation: "رد جزئي لعربون أمر شغل",
+      });
     }
-    await assertCashOutAvailable(tx, {
-      branchId: Number(wo.branchId),
-      cashBucket: railShape.cashBucket === "TREASURY" ? "TREASURY" : "DRAWER",
-      shiftId: targetShiftId,
-      amount: refundTotal,
-      operation: "رد جزئي لعربون أمر شغل",
-    });
   }
 
   let leftToRefund = refundTotal;
@@ -565,7 +643,7 @@ export async function refundWorkOrderDepositPartialInTx(
 
     const internalNote = effectiveImmediate
       ? `WO_DEPOSIT_REFUND:${Number(wo.id)}:${Number(src.receipt.id)}`
-      : `WORK_ORDER_CUSTOMER_REFUND:DIRECT:${Number(wo.id)}:${Number(src.receipt.id)}`;
+      : `WORK_ORDER_CUSTOMER_REFUND:DIRECT:${Number(wo.id)}:${Number(src.receipt.id)}:DEFERRED_APPLY`;
 
     const inserted = await tx.insert(receipts).values({
       branchId: Number(wo.branchId),
@@ -581,7 +659,7 @@ export async function refundWorkOrderDepositPartialInTx(
       approvedAt: effectiveImmediate ? new Date() : null,
       partyType: wo.customerId != null ? "CUSTOMER" : "OTHER",
       partyId: wo.customerId != null ? Number(wo.customerId) : null,
-      referenceNumber: effectiveMethod === "CARD" && refundRef ? refundRef : null,
+      referenceNumber: null,
       internalNote,
       description: `رد جزئي لعربون أمر الشغل ${wo.orderNumber} — ${reason}`,
       createdBy: actor.userId,
@@ -646,15 +724,15 @@ export async function refundWorkOrderDepositPartialInTx(
       approvedAt: effectiveImmediate ? new Date() : null,
       partyType: partyCustomerId != null ? "CUSTOMER" : "OTHER",
       partyId: partyCustomerId,
-      referenceNumber: effectiveMethod === "CARD" && refundRef ? refundRef : null,
-      internalNote: `WORK_ORDER_CUSTOMER_REFUND:APPLIED:${Number(wo.id)}:${Number(part.collectionId)}`,
+      referenceNumber: null,
+      internalNote: `WORK_ORDER_CUSTOMER_REFUND:APPLIED:${Number(wo.id)}:${Number(part.collectionId)}:DEFERRED_APPLY`,
       description: `رد جزئي لحصة عربون مسودة على أمر الشغل ${wo.orderNumber} — ${reason}`,
       createdBy: actor.userId,
     });
     const outReceiptId = extractInsertId(inserted);
     refundReceiptIds.push(outReceiptId);
 
-    if (part.draftId != null) {
+    if (effectiveImmediate && part.draftId != null) {
       await tx.insert(orderPayments).values({
         draftId: part.draftId,
         branchId: Number(wo.branchId),
@@ -663,7 +741,7 @@ export async function refundWorkOrderDepositPartialInTx(
         amount: toDbMoney(take),
         method: effectiveMethod,
         receiptId: outReceiptId,
-        shiftId: effectiveImmediate && effectiveBucket === "DRAWER" ? targetShiftId : null,
+        shiftId: effectiveBucket === "DRAWER" ? targetShiftId : null,
         parentPaymentId: part.collectionId,
         appliedKind: "WORKORDER",
         appliedId: Number(wo.id),
@@ -697,11 +775,17 @@ export async function refundWorkOrderDepositPartialInTx(
     leftToRefund = round2(leftToRefund.minus(take));
   }
 
-  const nextDeposit = round2(Decimal.max(0, currentDeposit.minus(refundTotal)));
-  await tx
-    .update(workOrders)
-    .set({ deposit: toDbMoney(nextDeposit) })
-    .where(eq(workOrders.id, Number(wo.id)));
+  // في الرد غير النقدي المعلّق لا يُخفّض deposit ولا يُدرَج orderPayments حتى اعتماد المالك الفعلي
+  // لمنع انجراف OTHER_LIABILITY عند التعليق أو الرفض.
+  const nextDeposit = effectiveImmediate
+    ? round2(Decimal.max(0, currentDeposit.minus(refundTotal)))
+    : currentDeposit;
+  if (effectiveImmediate) {
+    await tx
+      .update(workOrders)
+      .set({ deposit: toDbMoney(nextDeposit) })
+      .where(eq(workOrders.id, Number(wo.id)));
+  }
 
   await recordWorkOrderEvent(tx, {
     workOrderId: Number(wo.id),
