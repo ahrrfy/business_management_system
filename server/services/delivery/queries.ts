@@ -929,6 +929,7 @@ export async function listPartyShopFeeMovements(
     cashPaidTotal: string;
     dueNowTotal: string;
     inTransitTotal: string;
+    fulfillmentChargesPayable: string;
   };
 }> {
   const empty = {
@@ -941,6 +942,7 @@ export async function listPartyShopFeeMovements(
       cashPaidTotal: "0.00",
       dueNowTotal: "0.00",
       inTransitTotal: "0.00",
+      fulfillmentChargesPayable: "0.00",
     },
   };
   const db = getDb();

@@ -1023,7 +1023,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
       const { printedChange, printedCredit, receiptsToPrint, workOrdersToPrint } = buildReceptionCheckoutReceipts({ customerName, receiptPhone, method: splitTender.active && splitTender.hasCash ? "CASH" : method, inputPaidD, expectedNowD, appliedPaidD, result, shift, orderDelivery, printLines, regularLines, saleAmount, printAmount, checkoutPaymentMode, printedAt, me, hasCarrierInvoice, invoiceDiscountAmountD, saleInvoiceDiscountD, printInvoiceDiscountD, extraCharges: extraChargesSummary, customWithDeposits, effectiveWoDelivery });
       // نجاح الحفظ لا يُلغى إذا تعذّرت الطابعة. نحاول المسارات بالترتيب الموحّد:
       // جسر الخادم ← WebUSB ← نافذة طباعة المتصفح، ثم نُفرغ السلة دائماً.
-      await presentReceptionCheckout({ receiptsToPrint, printAuthorizedReceiptData, workOrdersToPrint, invoiceId, createdWoIds, isReserve, result, setLastSale, effectiveGrandD, printedChange, printedCredit, checkoutPaymentMode, setShowReceiptOverlay, resetAfterCommittedWorkspace, utils, skipPrint: Boolean(opts.skipPrint), deferFirstPrint, extraCharges: extraChargesSummary, extraCheckout: savedExtraCheckout ?? null, deliveryDepartureSnapshot: builtDeparture ?? null });
+      await presentReceptionCheckout({ receiptsToPrint, printAuthorizedReceiptData, workOrdersToPrint, invoiceId, createdWoIds, isReserve, result, setLastSale, effectiveGrandD, printedChange, printedCredit, collectedNowStr: round2(appliedPaidD.plus(D(extraChargesSummary?.paidAmount ?? 0))).toFixed(2), checkoutPaymentMode, setShowReceiptOverlay, resetAfterCommittedWorkspace, utils, skipPrint: Boolean(opts.skipPrint), deferFirstPrint, extraCharges: extraChargesSummary, extraCheckout: savedExtraCheckout ?? null, deliveryDepartureSnapshot: builtDeparture ?? null });
       releaseReservedPrintWindow();
       if (builtDeparture && !opts.skipPrint) {
         const autoSummary: LastSaleSummary = { invoiceNumbers: [result.regularSale?.invoiceNumber, result.printSale?.invoiceNumber].filter(Boolean) as string[], workOrderNumbers: result.workOrders.map((o) => o.orderNumber).filter(Boolean), totalStr: round2(effectiveGrandD).toFixed(2), changeStr: printedChange, creditStr: printedCredit, paymentMode: checkoutPaymentMode, receipts: receiptsToPrint, workOrders: workOrdersToPrint, printFailures: 0 };
@@ -1138,7 +1138,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
     showReceiptOverlay, cashDropping, approvalOpen: !!approvalAsk, showInbox, depositMenuOpen,
     discountOpen: !!discountFor, showDrop, cardsOpen, offline, depositOpen,
     canOpenCards: canAction("digitalCards.pos.listCards"), onReprint: () => reprintLastRef.current?.(),
-    onFocusSearch: () => searchRef.current?.focus(), onSubmit: () => submitRef.current?.({ quickFullPay: !orderDelivery && !deferred }),
+    onFocusSearch: () => searchRef.current?.focus(), onSubmit: () => submitRef.current?.({ quickFullPay: !splitTender.active && !deferred && !hasCustom && !orderDelivery && paid <= 0 && !payInput.trim() }),
     onClear: () => { void clearCartRef.current?.(); }, onCloseApproval: () => setApprovalAsk(null),
     onCloseDiscount: () => setDiscountFor(null), setShowReceiptOverlay, setCashDropping, setCardsOpen,
     setDepositOpen, setShowInbox, setDepositMenuOpen, setShowDrop });

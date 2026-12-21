@@ -51,6 +51,7 @@ export interface DispatchConfirmArgs {
   /** رقم التتبع / المرجع الخارجي من شركة التوصيل (إلزامي للشركات). */
   externalTrackingRef?: string;
   collectCreditOnDelivery?: boolean;
+  absorbHeldFeeDifferenceByShop?: boolean;
 }
 
 /**
@@ -80,6 +81,7 @@ export function DispatchDialog({ order, parties, pending, onClose, onConfirm, on
   const [assignedUserId, setAssignedUserId] = useState("");
   const [externalTrackingRef, setExternalTrackingRef] = useState("");
   const [collectCreditOnDelivery, setCollectCreditOnDelivery] = useState<boolean>();
+  const [absorbHeldDiff, setAbsorbHeldDiff] = useState(false);
   const selectedParty = parties.find((p) => String(p.id) === partyId);
   const driverChoices = order?.branchId != null ? deliveryDriverOptions(selectedParty, order.branchId) : [];
   const requiresDriver = requiresDeliveryDriver(selectedParty);
@@ -98,6 +100,7 @@ export function DispatchDialog({ order, parties, pending, onClose, onConfirm, on
       setAssignedUserId("");
       setExternalTrackingRef("");
       setCollectCreditOnDelivery(undefined);
+      setAbsorbHeldDiff(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [order?.id, order?.sourceType]);
@@ -109,6 +112,13 @@ export function DispatchDialog({ order, parties, pending, onClose, onConfirm, on
   const cod = creditChoiceRequired && collectCreditOnDelivery !== true ? D(0) : remaining;
   const feeNum = moneyInput(fee).isPositive() ? moneyInput(fee) : D(0);
   const feeCollection = order.deliveryFeeCollection ?? "COURIER";
+  const savedCounterFeeD =
+    feeCollection === "COUNTER" ? D(order.deliveryCost ?? 0) : D(0);
+  const counterHeldDiffD =
+    feeCollection === "COUNTER" && savedCounterFeeD.gt(0) && feeNum.gt(savedCounterFeeD)
+      ? feeNum.minus(savedCounterFeeD)
+      : D(0);
+  const needsHeldDiffAbsorption = counterHeldDiffD.gt(0);
   // «الكلي الذي سيدفعه العميل للمندوب» — تغيَّر بمَن قبض الأجرة (بلاغ المالك ٢٨/٨/٢٦):
   //   COURIER: المندوب يقبض COD + الأجرة معاً.
   //   COUNTER: الأجرة قُبضت أمانةً في الاستقبال ⇒ للمندوب COD فقط.
@@ -158,6 +168,9 @@ export function DispatchDialog({ order, parties, pending, onClose, onConfirm, on
       assignedUserId: assignedUserId ? Number(assignedUserId) : undefined,
       externalTrackingRef: selectedParty?.partyType === "COMPANY" && externalTrackingRef.trim() ? externalTrackingRef.trim() : undefined,
       ...(creditChoiceRequired ? { collectCreditOnDelivery } : {}),
+      ...(needsHeldDiffAbsorption && absorbHeldDiff
+        ? { absorbHeldFeeDifferenceByShop: true }
+        : {}),
     });
   };
 
@@ -225,7 +238,15 @@ export function DispatchDialog({ order, parties, pending, onClose, onConfirm, on
             {fixedOnlineFee ? (
               <div role="status" aria-label="أجرة التوصيل المثبتة" className="flex h-11 items-center justify-end rounded-md border px-3 tabular-nums">{fmt(fee)} د.ع</div>
             ) : (
-              <MoneyInput value={fee} onChange={setFee} className="h-11 text-end tabular-nums" ariaLabel="أجرة التوصيل" />
+            <MoneyInput
+              value={fee}
+              onChange={(next) => {
+                setFee(next);
+                setAbsorbHeldDiff(false);
+              }}
+              className="h-11 text-end tabular-nums"
+              ariaLabel="أجرة التوصيل"
+            />
             )}
           </div>
         </div>
@@ -242,12 +263,27 @@ export function DispatchDialog({ order, parties, pending, onClose, onConfirm, on
         {feeCollection === "COUNTER" && (
           <div
             role="status"
-            className="mb-3 flex items-start gap-2 rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] p-2.5 text-xs font-semibold text-[var(--sem-warn)]"
+            className="mb-3 space-y-2 rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] p-2.5 text-xs font-semibold text-[var(--sem-warn)]"
           >
-            <CheckCircle2 aria-hidden className="mt-0.5 size-4 shrink-0" />
-            <span>
-              أجرة التوصيل مقبوضة مسبقا في الاستقبال ({fmt(String(feeNum))} د.ع) — لا تطلب الأجرة من الزبون عند التسليم
-            </span>
+            <div className="flex items-start gap-2">
+              <CheckCircle2 aria-hidden className="mt-0.5 size-4 shrink-0" />
+              <span>
+                أجرة التوصيل مقبوضة مسبقا في الاستقبال ({fmt(savedCounterFeeD.gt(0) ? savedCounterFeeD.toFixed(2) : String(feeNum))} د.ع) — لا تطلب الأجرة من الزبون عند التسليم
+              </span>
+            </div>
+            {needsHeldDiffAbsorption && (
+              <label className="flex cursor-pointer items-start gap-2 border-t border-[var(--sem-warn)]/30 pt-2 text-xs font-bold text-foreground">
+                <input
+                  type="checkbox"
+                  checked={absorbHeldDiff}
+                  onChange={(e) => setAbsorbHeldDiff(e.target.checked)}
+                  className="mt-0.5 size-4 accent-primary"
+                />
+                <span>
+                  تحمل المكتبة فرق الأجرة ({fmt(counterHeldDiffD.toFixed(2))} د.ع) فوق الأمانة المقبوضة والمتابعة
+                </span>
+              </label>
+            )}
           </div>
         )}
         {feeCollection === "SHOP" && (
@@ -373,7 +409,7 @@ export function DispatchDialog({ order, parties, pending, onClose, onConfirm, on
             variant="destructive"
             className="flex-1"
             onClick={submit}
-            disabled={pending || !partyId || (feeCollection === "SHOP" && feeNum.lte(0)) || (creditChoiceRequired && collectCreditOnDelivery == null) || (requiresDriver && !assignedUserId) || invalidDriver || (selectedParty?.partyType === "COMPANY" && !externalTrackingRef.trim())}
+            disabled={pending || !partyId || (feeCollection === "SHOP" && feeNum.lte(0)) || (needsHeldDiffAbsorption && !absorbHeldDiff) || (creditChoiceRequired && collectCreditOnDelivery == null) || (requiresDriver && !assignedUserId) || invalidDriver || (selectedParty?.partyType === "COMPANY" && !externalTrackingRef.trim())}
             isDispatching={pending}
             label="تأكيد التسليم للمندوب"
           />

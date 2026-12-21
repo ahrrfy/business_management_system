@@ -76,7 +76,7 @@ export function salesInvoiceTotals(
         : D(0)
     : D(0);
   const totalCollectedWithDeliveryD =
-    heldOrCounterFeeD.gt(0) && D(extra.combinedPaid ?? 0).gt(0)
+    heldOrCounterFeeD.gt(0)
       ? D(extra.combinedPaid ?? 0).plus(heldOrCounterFeeD)
       : null;
   const hasGoodsRevision =
@@ -182,6 +182,10 @@ export function salesInvoiceTotals(
       : []),
     ...(totalCollectedWithDeliveryD
       ? [
+          {
+            label: "أجرة التوصيل (مدفوعة الآن للمندوب)",
+            value: money(heldOrCounterFeeD.toFixed(2)),
+          },
           {
             label: "إجمالي المقبوض من العميل (شاملاً التوصيل)",
             value: money(totalCollectedWithDeliveryD.toFixed(2)),

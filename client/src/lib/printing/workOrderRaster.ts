@@ -176,14 +176,38 @@ export async function workOrderToCanvas(
     if (d.status) infoRow("الحالة:", workOrderStatusLabel(d.status));
     if (d.hasDelivery != null) {
       infoRow("طريقة الاستلام:", d.hasDelivery ? "توصيل" : "استلام من الفرع");
-      if (!d.hideFinancials && d.hasDelivery && d.deliveryFee != null && moneyInput(d.deliveryFee).gt(0)) {
-        const feeNote =
-          d.deliveryFeeCollection === "SHOP"
-            ? "مجاناً (على المكتبة)"
-            : d.deliveryFeeCollection === "COUNTER"
-              ? `${fmt(d.deliveryFee)} د.ع (مقبوضة بالفرع)`
-              : `${fmt(d.deliveryFee)} د.ع (عند التوصيل)`;
-        infoRow("أجرة التوصيل:", feeNote);
+      if (d.hasDelivery) {
+        if (d.deliveryPartyName?.trim()) {
+          infoRow("جهة التوصيل:", d.deliveryPartyName.trim());
+        }
+        const recName = d.recipientName?.trim();
+        if (recName && (!d.customerName?.trim() || recName !== d.customerName.trim())) {
+          infoRow("المستلم:", recName);
+        }
+        const recPhone = d.recipientPhone?.trim();
+        if (recPhone && (!d.customerPhone?.trim() || recPhone !== d.customerPhone.trim())) {
+          infoRow("هاتف المستلم:", recPhone);
+        }
+        if (d.deliveryAddress?.trim()) {
+          ctx.font = "700 20px Cairo, sans-serif"; ctx.textAlign = "right";
+          ctx.fillText("العنوان:", W - PAD, y);
+          y += 28;
+          ctx.font = "600 19px Cairo, sans-serif";
+          const addrLines = wrapLines(ctx, d.deliveryAddress.trim(), W - PAD * 2, 2);
+          for (const l of addrLines) { ctx.fillText(l, W - PAD, y); y += 26; }
+        }
+        if (!d.hideFinancials) {
+          const feeVal = d.deliveryFee != null ? moneyInput(d.deliveryFee) : null;
+          if (d.deliveryFeeCollection === "SHOP") {
+            infoRow("أجرة التوصيل:", "مجاناً (على المكتبة)");
+          } else if (feeVal && feeVal.gt(0)) {
+            const feeNote =
+              d.deliveryFeeCollection === "COUNTER"
+                ? `${fmt(d.deliveryFee)} د.ع (مقبوضة بالفرع)`
+                : `${fmt(d.deliveryFee)} د.ع (عند التوصيل)`;
+            infoRow("أجرة التوصيل:", feeNote);
+          }
+        }
       }
     }
 

@@ -25,7 +25,10 @@ export type LastSaleSummary = {
   totalStr: string;
   changeStr: string | null;
   creditStr: string | null;
+  /** صافي المقبوض الفعلي في عملية التثبيت الحالية فقط (دون العرابين السابقة على المسودة ودون أمانة التوصيل). */
+  collectedNowStr?: string | null;
   paymentMode?: "PREPAID" | "COD" | "CREDIT" | null;
+  createdAtIso?: string | null;
   receipts: ReceiptBrowserData[];
   workOrders: WorkOrderReceiptData[];
   printFailures: number;
