@@ -362,7 +362,7 @@ export function DeliveryReadyForDispatchTab() {
           parties={parties.data ?? []}
           pending={dispatch.isPending || dispatchByBarcodeMutation.isPending}
           onClose={() => setTarget(null)}
-          onConfirm={async ({ partyId, fee, recipientName, recipientPhone, deliveryAddress, governorate, notes, assignedUserId, externalTrackingRef, collectCreditOnDelivery }) => {
+          onConfirm={async ({ partyId, fee, recipientName, recipientPhone, deliveryAddress, governorate, notes, assignedUserId, externalTrackingRef, collectCreditOnDelivery, absorbHeldFeeDifferenceByShop }) => {
             const ord = target!;
             if (
               ord.sourceType === "ONLINE_ORDER"
@@ -488,6 +488,7 @@ export function DeliveryReadyForDispatchTab() {
                   assignedUserId,
                   collectCreditOnDelivery,
                   externalTrackingRef: externalTrackingRef || undefined,
+                  ...(absorbHeldFeeDifferenceByShop ? { absorbHeldFeeDifferenceByShop: true } : {}),
                 };
                 try {
                   r = await dispatch.mutateAsync(woDispatchInput);

@@ -26,6 +26,7 @@ export type LastSaleSummary = {
   changeStr: string | null;
   creditStr: string | null;
   paymentMode?: "PREPAID" | "COD" | "CREDIT" | null;
+  createdAtIso?: string | null;
   receipts: ReceiptBrowserData[];
   workOrders: WorkOrderReceiptData[];
   printFailures: number;

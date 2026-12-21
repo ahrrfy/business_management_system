@@ -185,7 +185,7 @@ export function WorkOrderDetailDialogs({
         parties={dispatchParties}
         pending={dispatchPending}
         onClose={() => setDispatchOpen(false)}
-        onConfirm={async ({ partyId, fee, recipientName, recipientPhone, deliveryAddress, governorate, notes, assignedUserId, externalTrackingRef, collectCreditOnDelivery }) => {
+        onConfirm={async ({ partyId, fee, recipientName, recipientPhone, deliveryAddress, governorate, notes, assignedUserId, externalTrackingRef, collectCreditOnDelivery, absorbHeldFeeDifferenceByShop }) => {
           const party = dispatchParties.find((p) => Number(p.id) === partyId);
           const labelWin = preopenShippingLabelWindow(), slipWin = preopenDocumentWindow();
           try {
@@ -202,6 +202,7 @@ export function WorkOrderDetailDialogs({
               assignedUserId,
               externalTrackingRef,
               collectCreditOnDelivery,
+              ...(absorbHeldFeeDifferenceByShop ? { absorbHeldFeeDifferenceByShop: true } : {}),
             };
             let r: DispatchResult;
             try {

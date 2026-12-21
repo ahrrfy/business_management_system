@@ -478,6 +478,11 @@ export function RemittancesTab({
                   قيد التوصيل: <span dir="ltr" className="tabular-nums">{fmt(shopFees.summary.inTransitTotal)}</span> د.ع
                 </span>
               )}
+              {Number(shopFees.summary.fulfillmentChargesPayable) > 0 && (
+                <span className="rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-2.5 py-1 font-bold text-[var(--sem-warn)]">
+                  أجور خدمات مستحقة للجهة (مستفيد خارجي): <span dir="ltr" className="tabular-nums">{fmt(shopFees.summary.fulfillmentChargesPayable)}</span> د.ع
+                </span>
+              )}
             </div>
           )}
         </div>

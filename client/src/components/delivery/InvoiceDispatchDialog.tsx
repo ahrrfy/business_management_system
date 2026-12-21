@@ -299,7 +299,12 @@ export function InvoiceDispatchDialog({
         setPartialNotice(error.message);
         return;
       }
-      if (error.message.includes("absorbHeldFeeDifferenceByShop") || error.message.includes("أمانة التوصيل المحتجزة")) {
+      if (
+        error.message.includes("absorbHeldFeeDifferenceByShop") ||
+        error.message.includes("أمانة التوصيل المحتجزة") ||
+        error.message.includes("تحمّل المكتبة لفرق الأجرة") ||
+        error.message.includes("تحمل المكتبة لفرق الأجرة")
+      ) {
         setHeldDiffNotice(error.message);
       }
       notify.err(error);
@@ -464,7 +469,7 @@ export function InvoiceDispatchDialog({
                 setAssignedUserId("");
                 setExternalTrackingRef("");
                 const selected = parties.find((p) => String(p.id) === value);
-                if (selected) {
+                if (selected && !hasAutoHeldFee && !hasHeaderBilledFee) {
                   const def = new Decimal(selected.defaultFee ?? 0);
                   if (def.gt(0) || moneyInput(fee).lte(0)) {
                     setFee(def.toFixed(2));

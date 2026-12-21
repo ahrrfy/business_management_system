@@ -1138,7 +1138,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
     showReceiptOverlay, cashDropping, approvalOpen: !!approvalAsk, showInbox, depositMenuOpen,
     discountOpen: !!discountFor, showDrop, cardsOpen, offline, depositOpen,
     canOpenCards: canAction("digitalCards.pos.listCards"), onReprint: () => reprintLastRef.current?.(),
-    onFocusSearch: () => searchRef.current?.focus(), onSubmit: () => submitRef.current?.({ quickFullPay: !orderDelivery && !deferred }),
+    onFocusSearch: () => searchRef.current?.focus(), onSubmit: () => submitRef.current?.({ quickFullPay: !splitTender.active && !deferred && !hasCustom && !orderDelivery && paid <= 0 && !payInput.trim() }),
     onClear: () => { void clearCartRef.current?.(); }, onCloseApproval: () => setApprovalAsk(null),
     onCloseDiscount: () => setDiscountFor(null), setShowReceiptOverlay, setCashDropping, setCardsOpen,
     setDepositOpen, setShowInbox, setDepositMenuOpen, setShowDrop });

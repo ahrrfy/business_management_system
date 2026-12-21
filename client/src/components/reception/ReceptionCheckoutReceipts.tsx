@@ -328,6 +328,13 @@ export function buildReceptionCheckoutReceipts({
       total: x.salePriceStr,
       paidUpfront: Number(woDeposit) > 0 ? woDeposit : null,
       balanceDue: Number(woDeposit) > 0 ? woBalance.toFixed(2) : null,
+      hasDelivery: eff.has,
+      deliveryFee: eff.has ? eff.cost : null,
+      deliveryFeeCollection: eff.has ? eff.feeColl : null,
+      deliveryPartyName: eff.has ? (eff.partyName || null) : null,
+      recipientName: eff.has ? (orderDelivery?.recipientName?.trim() || customerName) : null,
+      recipientPhone: eff.has ? (eff.phone || receiptPhone || null) : null,
+      deliveryAddress: eff.has ? (eff.address || null) : null,
       // ٥/٨ + ٨/٨ — أجرة التوصيل تُطبع صراحةً على التذكرة **خارج الإجمالي**، مع الجهة ومَن
       // يقبضها: يمنع سوءَ الفهم الذي كان يجعل الموظّف والزبون يظنّانها جزءاً من قيمة الطلب،
       // ويُظهر التوصيل حتى حين جاء من زرّ «توصيل هذا الطلب» (كان لا يُطبَع إطلاقاً قبل الإصلاح).

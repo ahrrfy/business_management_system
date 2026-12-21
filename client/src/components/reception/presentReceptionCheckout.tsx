@@ -129,6 +129,7 @@ export async function presentReceptionCheckout({
     changeStr: printedChange,
     creditStr: printedCredit,
     paymentMode: checkoutPaymentMode,
+    createdAtIso: new Date().toISOString(),
     receipts: receiptsToPrint,
     workOrders: workOrdersToPrint,
     printFailures,

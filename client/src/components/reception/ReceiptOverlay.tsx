@@ -34,8 +34,32 @@ export function ReceiptOverlay({
     ? combinedTotalD.minus(combinedRemainingD)
     : D(0);
   const allItems = (lastSale.receipts ?? []).flatMap((r) => r.items ?? []);
-  const now = new Date();
-  const timeStr = fmtTime(now);
+  const savedDateObj = lastSale.createdAtIso ? new Date(lastSale.createdAtIso) : null;
+  const firstReceipt = lastSale.receipts?.[0];
+  const dateStr =
+    savedDateObj && !Number.isNaN(savedDateObj.getTime())
+      ? fmtDate(savedDateObj)
+      : firstReceipt?.date || fmtDate(new Date());
+  const timeStr =
+    savedDateObj && !Number.isNaN(savedDateObj.getTime())
+      ? fmtTime(savedDateObj)
+      : firstReceipt?.time || fmtTime(new Date());
+  const receiptHeldFeeD = (lastSale.receipts ?? []).reduce((sum, r) => {
+    const f =
+      r.heldDeliveryFee != null
+        ? D(r.heldDeliveryFee).clamp(0, Infinity)
+        : r.delivery?.feeCollection === "COUNTER"
+          ? D(r.delivery.fee ?? 0).clamp(0, Infinity)
+          : D(0);
+    return sum.plus(f);
+  }, D(0));
+  const heldDeliveryFeeD = receiptHeldFeeD.gt(0)
+    ? receiptHeldFeeD
+    : deliveryDeparture?.feeCollection === "COUNTER"
+      ? D(deliveryDeparture.deliveryFee ?? 0).clamp(0, Infinity)
+      : D(0);
+  const totalCollectedNowD = combinedPaidD.plus(heldDeliveryFeeD);
+  const paymentLegs = (lastSale.receipts ?? []).flatMap((r) => r.paymentLegs ?? []);
 
   return (
     <div
@@ -113,7 +137,7 @@ export function ReceiptOverlay({
             <div className="text-base font-black text-slate-900">الرؤية العربية</div>
             <div className="text-[11px] text-slate-500">إيصال قسم الاستقبال والمبيعات المعتمد</div>
             <div className="mt-1 flex items-center justify-between text-[10px] text-slate-400">
-              <span className="font-mono">{fmtDate(new Date())}</span>
+              <span className="font-mono">{dateStr}</span>
               <span dir="ltr" className="font-mono">{timeStr}</span>
             </div>
           </div>
@@ -233,6 +257,32 @@ export function ReceiptOverlay({
                 <span className="text-xl font-black tabular-nums text-slate-900" dir="ltr">
                   {fmt(lastSale.totalStr)} <span className="text-xs font-normal">د.ع</span>
                 </span>
+              </div>
+            )}
+            {heldDeliveryFeeD.gt(0) && (
+              <div className="mt-1.5 space-y-1 border-t border-dashed border-amber-300 pt-1.5 text-[11px]">
+                <div className="flex items-center justify-between font-bold text-amber-800">
+                  <span>أمانة التوصيل (مقبوضة الآن للمندوب)</span>
+                  <span className="tabular-nums" dir="ltr">{fmt(heldDeliveryFeeD.toFixed(2))} د.ع</span>
+                </div>
+                <div className="flex items-center justify-between font-black text-slate-900">
+                  <span>إجمالي المقبوض الآن (مواد + توصيل)</span>
+                  <span className="tabular-nums" dir="ltr">{fmt(totalCollectedNowD.toFixed(2))} د.ع</span>
+                </div>
+              </div>
+            )}
+            {paymentLegs.length > 1 && (
+              <div className="mt-1.5 space-y-0.5 border-t border-dashed border-slate-300 pt-1.5 text-[11px]">
+                <div className="font-bold text-slate-600">تفصيل الدفعات</div>
+                {paymentLegs.map((leg, i) => (
+                  <div key={i} className="flex items-center justify-between text-slate-700">
+                    <span>
+                      • {leg.method}
+                      {leg.reference ? ` (${leg.reference})` : ""}
+                    </span>
+                    <span className="font-bold tabular-nums" dir="ltr">{fmt(leg.amount)} د.ع</span>
+                  </div>
+                ))}
               </div>
             )}
           </div>

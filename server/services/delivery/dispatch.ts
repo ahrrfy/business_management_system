@@ -109,6 +109,8 @@ export interface DispatchInput {
   externalTrackingRef?: string | null;
   /** ملاحظات التوصيل للمندوب أو شركة الشحن. */
   notes?: string | null;
+  /** موافقة صريحة على تحمّل المكتبة فرق أجرة التوصيل حين تزيد أجرة الجهة عن أمانة الاستقبال. */
+  absorbHeldFeeDifferenceByShop?: boolean;
 }
 
 function reopenedConsignmentSourceId(wo: {
@@ -246,6 +248,7 @@ async function runWorkOrderDispatchTx(
   );
   const payloadHash = idempotencyHash({
     ...(input.collectCreditOnDelivery === true ? { collectCreditOnDelivery: true } : {}),
+    ...(input.absorbHeldFeeDifferenceByShop === true ? { absorbHeldFeeDifferenceByShop: true } : {}),
     workOrderId: Number(input.workOrderId),
     partyId: Number(input.partyId),
     deliveryFee:
@@ -510,6 +513,8 @@ async function runWorkOrderDispatchTx(
     | "COURIER"
     | "COUNTER"
     | "SHOP";
+  let heldDeliveryFeeD = money(0);
+  let absorbedHeldFeeDifference = money(0);
   if (!prepareOnly && feeCollection === "COUNTER") {
     // مراجعة عدائية ٩/٨ — حارسان بدل فحص wo.deliveryCost الاسمي:
     // (١) الأمانة تُقاس بصافي **إيصالات القبض الفعلية** (DLV-FEE-WO) لا بحقل الطلب — أمرٌ
@@ -532,19 +537,33 @@ async function runWorkOrderDispatchTx(
           ),
         )
     )[0];
-    const heldD = round2(money(heldRow?.v ?? "0"));
-    if (heldD.lte(0)) {
+    heldDeliveryFeeD = round2(money(heldRow?.v ?? "0"));
+    if (heldDeliveryFeeD.lte(0)) {
       throw new TRPCError({
         code: "PRECONDITION_FAILED",
-        message:
-          "«مقبوضة في الاستقبال» بلا إيصال قبض أمانة لهذا الطلب — اقبض الأجرة أولاً أو غيّر طريقة قبضها إلى «المندوب يقبضها» / «على المكتبة»",
+        message: appErrorMessage({
+          what: "تعذر اختيار أجرة مقبوضة في الاستقبال بلا قبض مسبق",
+          why: "«مقبوضة في الاستقبال» بلا إيصال قبض أمانة لهذا الطلب — تتطلّب قبض الأجرة مع الطلب نفسه",
+          doThis:
+            "اقبض أجرة التوصيل أولاً، أو غيّر طريقة قبضها إلى «المندوب يقبضها» / «على المكتبة»",
+        }),
       });
     }
-    if (!fee.eq(heldD)) {
-      throw new TRPCError({
-        code: "PRECONDITION_FAILED",
-        message: `الأمانة المقبوضة من الزبون (${heldD.toFixed(2)}) يجب أن تساوي أجرة المندوب — اجعل الأجرة ${heldD.toFixed(2)} أو صحّح المقبوض قبل الإرسال`,
-      });
+    if (!fee.eq(heldDeliveryFeeD)) {
+      if (fee.gt(heldDeliveryFeeD) && input.absorbHeldFeeDifferenceByShop === true) {
+        absorbedHeldFeeDifference = round2(fee.minus(heldDeliveryFeeD));
+      } else {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "تعذر إسناد أمر الشغل لاختلاف أمانة أجرة التوصيل",
+            why: `أمانة الأجرة المقبوضة (${heldDeliveryFeeD.toFixed(2)}) يجب أن تساوي الأجرة (${fee.toFixed(2)}) — الفرق ${fee.minus(heldDeliveryFeeD).abs().toFixed(2)} د.ع`,
+            doThis: fee.gt(heldDeliveryFeeD)
+              ? `فعّل خيار «تحمّل المكتبة لفرق الأجرة (${fee.minus(heldDeliveryFeeD).toFixed(2)} د.ع)»، أو اجعل الأجرة ${heldDeliveryFeeD.toFixed(2)}`
+              : `اجعل الأجرة ${heldDeliveryFeeD.toFixed(2)} أو ردّ فائض الأمانة (${heldDeliveryFeeD.minus(fee).toFixed(2)} د.ع) أولاً`,
+          }),
+        });
+      }
     }
   }
 
@@ -893,6 +912,19 @@ async function runWorkOrderDispatchTx(
     }
   }
 
+  // اربط إيصال أمانة التوصيل (DLV-FEE-WO) بالفاتورة دائماً (وليس في prepareOnly فقط)
+  // حتى يقرأ مسار التسليم (loadInvoiceDeliveryFeeHeldTx) الأمانة الفعلية ويقيّد فرق COUNTER_DIFF بدقة.
+  await tx
+    .update(receipts)
+    .set({ invoiceId })
+    .where(
+      and(
+        eq(receipts.workOrderId, Number(wo.id)),
+        eq(receipts.referenceNumber, `DLV-FEE-WO-${wo.id}`),
+        isNull(receipts.invoiceId),
+      ),
+    );
+
   if (prepareOnly) {
     // Materialize the existing sale/deposit contract without creating a parcel,
     // collecting money, consuming materials again or changing a delivered invoice.
@@ -900,16 +932,6 @@ async function runWorkOrderDispatchTx(
       .update(workOrders)
       .set({ invoiceId, hasDelivery: true })
       .where(eq(workOrders.id, Number(wo.id)));
-    await tx
-      .update(receipts)
-      .set({ invoiceId })
-      .where(
-        and(
-          eq(receipts.workOrderId, Number(wo.id)),
-          eq(receipts.referenceNumber, `DLV-FEE-WO-${wo.id}`),
-          isNull(receipts.invoiceId),
-        ),
-      );
     return { invoiceId, invoiceNumber };
   }
 
@@ -1056,6 +1078,14 @@ async function runWorkOrderDispatchTx(
       partyId: input.partyId,
       sourceType: "WORK_ORDER",
       sourceId: consignmentSourceId,
+      ...(absorbedHeldFeeDifference.gt(0)
+        ? {
+            heldFeeAmount: toDbMoney(heldDeliveryFeeD),
+            absorbedHeldFeeDifferenceByShop: toDbMoney(
+              absorbedHeldFeeDifference,
+            ),
+          }
+        : {}),
     },
   });
   await initializeConsignmentCustodyTx(tx, {
