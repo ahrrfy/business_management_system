@@ -164,6 +164,13 @@ export function StorefrontCheckoutPanel({
               id="storefront-checkout-phone"
               value={form.phone}
               onChange={(phone) => updateCheckoutField("phone", phone)}
+              required
+              ariaInvalid={Boolean(checkoutErrors.phone)}
+              ariaDescribedBy={
+                checkoutErrors.phone
+                  ? "storefront-checkout-phone-error"
+                  : undefined
+              }
               ariaLabel="رقم الهاتف"
               placeholder="770 123 4567"
               className="border-0 shadow-none"

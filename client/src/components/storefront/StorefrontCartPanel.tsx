@@ -174,19 +174,6 @@ export function StorefrontCartPanel({
               </div>
             ))}
           </div>
-          {cartRecommendations && cartRecommendations.length > 0 && (
-            <div className="mt-5 rounded-xl border border-slate-900/[0.08] bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900/60">
-              <CuratedRow
-                title="أكمل تجهيزك"
-                icon={<Tag aria-hidden className="size-4 text-[var(--store-brand)]" />}
-                products={cartRecommendations}
-                onSelect={setSelectedId}
-                onAdd={addFeaturedToCart}
-                recentlyAddedId={recentlyAddedProductId}
-                canBeOrdered={storefrontProductCanBeOrdered}
-              />
-            </div>
-          )}
           <div className="mt-4 rounded-xl bg-white p-3.5 text-sm ring-1 ring-slate-100 dark:bg-slate-900 dark:ring-slate-800">
             <div className="flex justify-between text-slate-500">
               <span>المجموع الفرعي</span>
@@ -200,7 +187,27 @@ export function StorefrontCartPanel({
             freeShippingThreshold={freeThreshold}
             className="mt-3"
           />
-          <div className="mt-4 grid grid-cols-2 gap-2">
+          <button
+            onClick={openCheckout}
+            disabled={!storeOpen || !orderingEnabled}
+            className="store-primary-action store-mobile-action mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--store-brand)] py-4 text-sm font-extrabold text-white shadow-xs transition motion-safe:active:scale-[0.98] hover:bg-[var(--store-brand-strong)] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 disabled:shadow-none dark:disabled:bg-slate-800"
+          >
+            {storeOpen && orderingEnabled ? (
+              <>
+                متابعة إلى الدفع عند الاستلام
+                <ArrowRight aria-hidden className="size-4 rotate-180" />
+              </>
+            ) : settingsQ.isLoading || settingsQ.isFetching ? (
+              "جارٍ التحقق من حالة المتجر"
+            ) : settingsQ.isError ? (
+              "تعذّر التحقق من استقبال الطلبات — أعد المحاولة"
+            ) : storeOpen && !orderingEnabled ? (
+              "استقبال الطلبات متوقف مؤقتاً — التصفح متاح"
+            ) : (
+              "المتجر مغلق مؤقتاً — تعذّر إتمام الطلب"
+            )}
+          </button>
+          <div className="mt-3 grid grid-cols-2 gap-2">
             <button
               type="button"
               onClick={() => {
@@ -231,26 +238,6 @@ export function StorefrontCartPanel({
               مشاركة السلة
             </button>
           </div>
-          <button
-            onClick={openCheckout}
-            disabled={!storeOpen || !orderingEnabled}
-            className="store-primary-action store-mobile-action mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--store-brand)] py-4 text-sm font-extrabold text-white shadow-xs transition motion-safe:active:scale-[0.98] hover:bg-[var(--store-brand-strong)] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 disabled:shadow-none dark:disabled:bg-slate-800"
-          >
-            {storeOpen && orderingEnabled ? (
-              <>
-                متابعة إلى الدفع عند الاستلام
-                <ArrowRight aria-hidden className="size-4 rotate-180" />
-              </>
-            ) : settingsQ.isLoading || settingsQ.isFetching ? (
-              "جارٍ التحقق من حالة المتجر"
-            ) : settingsQ.isError ? (
-              "تعذّر التحقق من استقبال الطلبات — أعد المحاولة"
-            ) : storeOpen && !orderingEnabled ? (
-              "استقبال الطلبات متوقف مؤقتاً — التصفح متاح"
-            ) : (
-              "المتجر مغلق مؤقتاً — تعذّر إتمام الطلب"
-            )}
-          </button>
           {settings?.whatsappNumber && (
             <button
               onClick={() =>
@@ -281,6 +268,19 @@ export function StorefrontCartPanel({
             turnstileSiteKey={settings?.turnstileSiteKey ?? null}
             className="mt-2 w-full"
           />
+          {cartRecommendations && cartRecommendations.length > 0 && (
+            <div className="mt-5 rounded-xl border border-slate-900/[0.08] bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900/60">
+              <CuratedRow
+                title="أكمل تجهيزك"
+                icon={<Tag aria-hidden className="size-4 text-[var(--store-brand)]" />}
+                products={cartRecommendations}
+                onSelect={setSelectedId}
+                onAdd={addFeaturedToCart}
+                recentlyAddedId={recentlyAddedProductId}
+                canBeOrdered={storefrontProductCanBeOrdered}
+              />
+            </div>
+          )}
         </>
       )}
     </StorefrontPanelShell>

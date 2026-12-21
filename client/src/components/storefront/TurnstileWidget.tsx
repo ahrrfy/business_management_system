@@ -22,7 +22,7 @@ export function turnstileStatusAllowsRetry(status: TurnstileStatus): boolean {
   return status === "error" || status === "expired";
 }
 
-interface TurnstileApi {
+export interface TurnstileApi {
   render(
     container: HTMLElement,
     options: {
@@ -31,9 +31,13 @@ interface TurnstileApi {
       theme: "light";
       language: "ar";
       size: "flexible";
+      retry?: "auto" | "never";
+      "retry-interval"?: number;
       callback: (token: string) => void;
       "expired-callback": () => void;
       "error-callback": () => void;
+      "timeout-callback"?: () => void;
+      "unsupported-callback"?: () => void;
     },
   ): string;
   reset(widgetId: string): void;
@@ -47,6 +51,7 @@ declare global {
 }
 
 let scriptPromise: Promise<void> | null = null;
+const TURNSTILE_SCRIPT_TIMEOUT_MS = 15_000;
 
 export function loadTurnstileScript(): Promise<void> {
   if (window.turnstile) return Promise.resolve();
@@ -56,16 +61,35 @@ export function loadTurnstileScript(): Promise<void> {
       `script[src="${STOREFRONT_TURNSTILE_SCRIPT_URL}"]`,
     );
     const script = existing ?? document.createElement("script");
+    let settled = false;
+    let loadTimer: ReturnType<typeof setTimeout> | null = null;
+    const clearLoadTimer = () => {
+      if (loadTimer !== null) {
+        clearTimeout(loadTimer);
+        loadTimer = null;
+      }
+    };
     const rejectFailedLoad = (reason: string) => {
+      if (settled) return;
+      settled = true;
+      clearLoadTimer();
       // لا نُبقِ عنصراً سبق أن أطلق error/load ناقصاً؛ إعادة فتح checkout يجب أن
       // تنشئ طلب تحميل جديداً بدل ربط listeners متأخرة بعنصر لن يطلق حدثاً آخر.
       script.remove();
       reject(new Error(reason));
     };
     const failed = () => rejectFailedLoad("TURNSTILE_SCRIPT_FAILED");
-    const loaded = () => window.turnstile
-      ? resolve()
-      : rejectFailedLoad("TURNSTILE_API_MISSING");
+    const loaded = () => {
+      if (settled) return;
+      if (window.turnstile) {
+        settled = true;
+        clearLoadTimer();
+        resolve();
+        return;
+      }
+      rejectFailedLoad("TURNSTILE_API_MISSING");
+    };
+    loadTimer = setTimeout(() => rejectFailedLoad("TURNSTILE_SCRIPT_TIMEOUT"), TURNSTILE_SCRIPT_TIMEOUT_MS);
     script.addEventListener("load", loaded, { once: true });
     script.addEventListener("error", failed, { once: true });
     if (!existing) {
@@ -110,6 +134,8 @@ export function TurnstileWidget({ siteKey, resetKey, onTokenChange, autoRetry = 
           theme: "light",
           language: "ar",
           size: "flexible",
+          retry: autoRetry ? "auto" : "never",
+          "retry-interval": 5_000,
           callback: (token) => {
             if (cancelled) return;
             onTokenChangeRef.current(token);
@@ -120,6 +146,16 @@ export function TurnstileWidget({ siteKey, resetKey, onTokenChange, autoRetry = 
             onTokenChangeRef.current(null);
             dispatch("EXPIRED");
             if (autoRetry && widgetIdRef.current) window.turnstile?.reset(widgetIdRef.current);
+          },
+          "timeout-callback": () => {
+            if (cancelled) return;
+            onTokenChangeRef.current(null);
+            dispatch("ERROR");
+          },
+          "unsupported-callback": () => {
+            if (cancelled) return;
+            onTokenChangeRef.current(null);
+            dispatch("ERROR");
           },
           "error-callback": () => {
             if (cancelled) return;
@@ -183,12 +219,18 @@ export function TurnstileWidget({ siteKey, resetKey, onTokenChange, autoRetry = 
       dir="rtl"
       role="group"
       aria-label="تحقق أمان الطلب"
-      className="w-full overflow-hidden rounded-2xl bg-white p-3 ring-1 ring-slate-200"
+      style={{ colorScheme: "light" }}
+      className="w-full rounded-2xl bg-white p-3 ring-1 ring-slate-200 [color-scheme:light]"
     >
       <p className="mb-2 text-xs font-bold text-slate-600">
         التحقق من أن الطلب صادر من شخص حقيقي
       </p>
-      <div ref={containerRef} className="min-h-16 w-full" />
+      <div
+        ref={containerRef}
+        dir="ltr"
+        style={{ colorScheme: "light" }}
+        className="min-h-[65px] w-full [color-scheme:light]"
+      />
       <p
         aria-live="polite"
         className={`mt-2 text-xs ${status === "error" || status === "expired" ? "text-[var(--sem-neg)]" : "text-slate-500"}`}

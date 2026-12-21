@@ -12,7 +12,7 @@ import { type CheckoutFieldErrors,type CheckoutForm,DEFAULT_FORM,STOREFRONT_PERS
 import { storefrontSharingActions } from "@/components/storefront/storefrontSharing";
 import { storefrontCatalogProductScope } from "@/components/storefront/storefrontCatalogModel";
 import { storefrontShippingThreshold } from "@/lib/storefrontShipping";
-import { sumStorefrontSubmittedQuantities,trackStorefrontMetaAddToCart,trackStorefrontMetaAddedCartDelta,trackStorefrontMetaPurchase } from "@/lib/storefrontMetaPixel";
+import { sumStorefrontSubmittedQuantities,trackStorefrontMetaAddToCart,trackStorefrontMetaAddedCartDelta,trackStorefrontMetaInitiateCheckout,trackStorefrontMetaPurchase } from "@/lib/storefrontMetaPixel";
 export { BundleMedia,clampStorefrontZoomPoint,computeStorefrontZoomLensGeometry,storefrontMediaUrls,storefrontVariantMedia } from "@/components/storefront/StorefrontMedia";
 export { recommendationActionLabel,recommendationNeedsSelection,storefrontProductCanBeOrdered } from "@/components/storefront/StorefrontRecommendations";
 export { addStorefrontCartLine,addStorefrontCartLines,applyStorefrontProductQuantityDelta,findStorefrontVariantIdForUnit,reconcileStorefrontCartPricing,reconcileStorefrontCartQuote,recordStorefrontCartChange,resolveStorefrontDetailVariant,resolveStorefrontProductQuantityDelta,setStorefrontCartQuantity,summarizeStorefrontProductCartQuantities,type CartLine,type StorefrontCartProduct,type StorefrontCartSelection,type StorefrontPricingSnapshot,type StorefrontProductCartSummary,type StorefrontProductQuantityDeltaAction } from "@/components/storefront/storefrontCartMath";
@@ -1098,6 +1098,7 @@ function StorefrontContent() {
   function openCheckout() {
     if (!storeOpen || !orderingEnabled) return; // بوابتا المتجر والطلب ظاهرتان للزبون.
     if (hasStorefrontAnalyticsConsent()) trackConversion.mutate({ event: "BEGIN_CHECKOUT" });
+    trackStorefrontMetaInitiateCheckout({ lines: cartLines, total: cartSubtotal });
     setTurnstileToken(null);
     setTurnstileResetKey((key) => key + 1);
     setPanel("checkout");

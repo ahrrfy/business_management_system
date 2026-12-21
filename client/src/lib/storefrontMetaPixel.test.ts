@@ -4,6 +4,7 @@ import {
   sumStorefrontSubmittedQuantities,
   trackStorefrontMetaAddToCart,
   trackStorefrontMetaAddedCartDelta,
+  trackStorefrontMetaInitiateCheckout,
   trackStorefrontMetaPurchase,
 } from "./storefrontMetaPixel";
 
@@ -214,5 +215,52 @@ describe("storefrontMetaPixel", () => {
     expect(() =>
       trackStorefrontMetaPurchase({ orderNumber: "ORD-99", total: 5000 }),
     ).not.toThrow();
+  });
+
+  it("forwards InitiateCheckout with deduplicated content_ids, num_items, IQD value, and zero PII", () => {
+    const track = vi.fn();
+    vi.stubGlobal("window", {
+      localStorage: createMemoryStorage(),
+      zaraz: { track },
+    });
+
+    trackStorefrontMetaInitiateCheckout({
+      lines: [
+        { productId: 513, qty: 2, price: "250.00" },
+        { productId: 513, qty: 1, price: "250.00" },
+        { productId: 800, qty: 1, price: "65000.00" },
+      ],
+      total: 65750,
+    });
+
+    expect(track).toHaveBeenCalledTimes(1);
+    expect(track).toHaveBeenCalledWith("InitiateCheckout", {
+      content_ids: ["513", "800"],
+      content_type: "product",
+      currency: "IQD",
+      num_items: 4,
+      value: 65750,
+    });
+  });
+
+  it("blocks InitiateCheckout when marketing consent is explicitly false", () => {
+    const track = vi.fn();
+    vi.stubGlobal("window", {
+      localStorage: createMemoryStorage({
+        [STOREFRONT_CONSENT_KEY]: JSON.stringify({
+          necessary: true,
+          analytics: false,
+          marketing: false,
+          updatedAt: "2026-12-21T08:00:00.000Z",
+        }),
+      }),
+      zaraz: { track },
+    });
+
+    trackStorefrontMetaInitiateCheckout({
+      lines: [{ productId: 800, qty: 1, price: "65000.00" }],
+      total: 65000,
+    });
+    expect(track).not.toHaveBeenCalled();
   });
 });

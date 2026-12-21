@@ -22,6 +22,8 @@ describe("managed Turnstile widget contract", () => {
     }));
 
     expect(html).toContain('dir="rtl"');
+    expect(html).toContain('dir="ltr"');
+    expect(html).toContain('color-scheme:light');
     expect(html).toContain('aria-live="polite"');
     expect(html).toContain("التحقق من أن الطلب صادر من شخص حقيقي");
     expect(html).not.toContain("public-site-key-placeholder");

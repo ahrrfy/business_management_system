@@ -101,6 +101,45 @@ export function sumStorefrontSubmittedQuantities(
   return total;
 }
 
+export function trackStorefrontMetaInitiateCheckout(input: {
+  lines: ReadonlyArray<{
+    productId: number;
+    qty: number;
+    price?: number | string | null;
+  }>;
+  total?: number | string | null;
+}): void {
+  if (!input.lines?.length) return;
+  const contentIds = Array.from(
+    new Set(
+      input.lines
+        .filter((line) => Number.isFinite(line.productId) && line.productId > 0)
+        .map((line) => String(Math.floor(line.productId))),
+    ),
+  );
+  if (!contentIds.length) return;
+  let numItems = 0;
+  let computedSum = 0;
+  for (const line of input.lines) {
+    const qty = normalizePositiveCount(line.qty);
+    if (!qty) continue;
+    numItems += qty;
+    const unitPrice = parsePositiveFiniteAmount(line.price);
+    if (unitPrice !== undefined) computedSum += unitPrice * qty;
+  }
+  const payload: Record<string, unknown> = {
+    content_ids: contentIds,
+    content_type: "product",
+    currency: "IQD",
+  };
+  if (numItems > 0) payload.num_items = numItems;
+  const totalValue =
+    parsePositiveFiniteAmount(input.total) ??
+    parsePositiveFiniteAmount(computedSum);
+  if (totalValue !== undefined) payload.value = totalValue;
+  dispatchZarazEvent("InitiateCheckout", payload);
+}
+
 export function trackStorefrontMetaPurchase(input: {
   orderNumber: string;
   total?: number | string | null;

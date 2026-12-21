@@ -18,6 +18,9 @@ export interface IntlPhoneInputProps {
   onChange: (e164: string) => void;
   placeholder?: string;
   disabled?: boolean;
+  required?: boolean;
+  ariaInvalid?: boolean;
+  ariaDescribedBy?: string;
   ariaLabel?: string;
   className?: string;
 }
@@ -28,6 +31,9 @@ export function IntlPhoneInput({
   onChange,
   placeholder = "770 123 4567",
   disabled,
+  required,
+  ariaInvalid,
+  ariaDescribedBy,
   ariaLabel,
   className,
 }: IntlPhoneInputProps) {
@@ -81,6 +87,10 @@ export function IntlPhoneInput({
         dir="ltr"
         inputMode="numeric"
         autoComplete="tel"
+        required={required}
+        aria-required={required}
+        aria-invalid={ariaInvalid}
+        aria-describedby={ariaDescribedBy}
         aria-label={ariaLabel ?? "رقم الهاتف"}
         value={national}
         placeholder={placeholder}
