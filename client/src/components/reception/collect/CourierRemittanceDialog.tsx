@@ -71,11 +71,13 @@ export function CourierRemittanceDialog({
   );
   let remainingForDetached = selectedGross.minus(selectedParcelFees);
   let detachedFeeTotal = D(0);
-  for (const row of zeroCodFeeRows) {
-    const f = round2(D(row.feeWithholdingCash ?? "0"));
-    if (f.gt(0) && remainingForDetached.gte(f)) {
-      detachedFeeTotal = round2(detachedFeeTotal.plus(f));
-      remainingForDetached = round2(remainingForDetached.minus(f));
+  if (!returnedCustodyOnly) {
+    for (const row of zeroCodFeeRows) {
+      const f = round2(D(row.feeWithholdingCash ?? "0"));
+      if (f.gt(0) && remainingForDetached.gte(f)) {
+        detachedFeeTotal = round2(detachedFeeTotal.plus(f));
+        remainingForDetached = round2(remainingForDetached.minus(f));
+      }
     }
   }
   const totalWithheldFees = round2(selectedParcelFees.plus(detachedFeeTotal));
@@ -84,8 +86,7 @@ export function CourierRemittanceDialog({
 
   return (
     <>
-      {canReceiveSelectedTender &&
-        (remittableTotal > 0 || selectedCourierShipments.length > 0 || hasPendingRemittance) && (
+      {(remittableTotal > 0 || selectedCourierShipments.length > 0 || hasPendingRemittance) && (
           <div
             ref={remittanceBoxRef}
             className="rounded-xl border border-[var(--sem-pos)]/30 bg-[var(--sem-pos-bg)]/20 p-4 space-y-3"

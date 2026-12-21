@@ -27,6 +27,7 @@ import { SalesReturnDrawer } from "./SalesReturnDrawer";
 import { QuickCancelInvoiceDialog } from "./QuickCancelInvoiceDialog";
 import ReverseDeliveryRequestDialog from "@/components/workOrders/ReverseDeliveryRequestDialog";
 import { useInvoiceActionPermissions } from "@/hooks/useInvoiceActionPermissions";
+import { receptionOperationAllowed } from "@/lib/receptionOperationAccess";
 import { financialIntentScopeKey, loadFinancialIntent, type FinancialIntentScope } from "@/lib/persistedFinancialIntent";
 import { InvoiceCrossLinksBar, canUserReadModule } from "./InvoiceCrossLinksBar";
 import { InvoiceWorkOrderSection, resolveInvoiceDisplayItems } from "./InvoiceWorkOrderSection";
@@ -35,6 +36,7 @@ import { InvoiceCostProfitCard } from "./InvoiceCostProfitCard";
 
 export interface InvoiceDetailDrawerProps {
   invoiceId: number | null;
+  stationChannel?: "SALES" | "RECEPTION";
   onClose: () => void;
   onOpenReturn?: (id: number) => void;
   onPrintThermal?: (id: number) => void;
@@ -43,6 +45,7 @@ export interface InvoiceDetailDrawerProps {
 
 export function InvoiceDetailDrawer({
   invoiceId,
+  stationChannel = "SALES",
   onClose,
   onOpenReturn,
   onPrintThermal,
@@ -108,7 +111,11 @@ export function InvoiceDetailDrawer({
     return m ? Number(m[1]) : null;
   })();
   const canReverseWo = Boolean(isNotDeadStatus && inv?.sourceType === "WORKORDER" && canReverseWorkOrder && linkedWorkOrderId != null);
-  const canPay = Boolean(canRecordPayment && isNotDeadStatus && !isInvoiceFullyReturned && remaining.gt(0));
+  const canCollectHere =
+    stationChannel === "RECEPTION"
+      ? receptionOperationAllowed(me.data, "reception.collectOnInvoice")
+      : canRecordPayment;
+  const canPay = Boolean(canCollectHere && isNotDeadStatus && !isInvoiceFullyReturned && remaining.gt(0));
 
   const [payOpen, setPayOpen] = useState(false);
   const [badDebtOpen, setBadDebtOpen] = useState(false);
@@ -356,6 +363,7 @@ export function InvoiceDetailDrawer({
             {canPay || hasRecovery ? (
               <QuickSalesPaymentDialog
                 open={payOpen}
+                stationChannel={stationChannel}
                 onClose={() => setPayOpen(false)}
                 invoiceId={inv.id}
                 invoiceNumber={inv.invoiceNumber}

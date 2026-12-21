@@ -15,6 +15,8 @@ export interface BuildDepartureInput {
     partyName?: string | null;
     fee?: string | number | null;
     feeCollection?: "COURIER" | "COUNTER" | "SHOP" | null;
+    recipientName?: string | null;
+    recipientPhone?: string | null;
   };
   courierPhone?: string | null;
 }
@@ -25,8 +27,8 @@ export function buildReceptionDepartureData(input: BuildDepartureInput): Deliver
     consignmentNumber: dispatched.consignmentNumber,
     orderNumber: result.workOrders[0]?.orderNumber ?? (result.regularSale?.invoiceNumber ?? null),
     title: result.workOrders[0] ? `طلب #${result.workOrders[0].orderNumber}` : (cart[0]?.custom?.title ?? "طلب من الاستقبال"),
-    customerName,
-    customerPhone: receiptPhone,
+    customerName: orderDelivery.recipientName?.trim() || customerName,
+    customerPhone: orderDelivery.recipientPhone?.trim() || receiptPhone,
     deliveryAddress: orderDelivery.address,
     courierName: orderDelivery.partyName ?? "جهة التوصيل",
     courierPhone,

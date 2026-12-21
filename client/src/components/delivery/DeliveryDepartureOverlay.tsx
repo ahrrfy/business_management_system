@@ -96,7 +96,7 @@ export function DeliveryDepartureOverlay({
   open,
   onClose,
   data,
-  durationMs = 6000,
+  durationMs = 10000,
 }: DeliveryDepartureOverlayProps) {
   const [soundEnabled, setSoundEnabled] = useState(() => isAudioFeedbackEnabled());
   const [progress, setProgress] = useState(100);

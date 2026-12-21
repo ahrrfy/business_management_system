@@ -41,6 +41,7 @@ export interface presentReceptionCheckoutInput {
   deferFirstPrint?: (invoiceId: number | null | undefined) => void;
   extraCharges?: LastSaleSummary["extraCharges"];
   extraCheckout?: LastSaleSummary["extraCheckout"];
+  deliveryDepartureSnapshot?: LastSaleSummary["deliveryDepartureSnapshot"];
 }
 export async function presentReceptionCheckout({
   receiptsToPrint,
@@ -62,6 +63,7 @@ export async function presentReceptionCheckout({
   deferFirstPrint,
   extraCharges,
   extraCheckout,
+  deliveryDepartureSnapshot,
 }: presentReceptionCheckoutInput) {
   let browserFallbacks = 0;
   let printFailures = 0;
@@ -108,7 +110,7 @@ export async function presentReceptionCheckout({
       `تم تأكيد فاتورة الدفع عند الاستلام #${result.regularSale?.invoiceNumber ?? ""}`,
       skipPrint
         ? "حُفظت بدون طباعة — جاهزة للتسليم المباشر أو الإسناد للتوصيل"
-        : "جاهزة للتسليم المباشر (/reception/handover) أو الإسناد للتوصيل (/reception/workflow)",
+        : "جاهزة للتسليم المباشر أو الإسناد للتوصيل من شاشة التوصيل والإسناد",
     );
   } else {
     notify.ok(`تمّ ${summary}`, printDescription);
@@ -132,6 +134,7 @@ export async function presentReceptionCheckout({
     printFailures,
     extraCharges: extraCharges ?? null,
     extraCheckout: extraCheckout ?? null,
+    deliveryDepartureSnapshot: deliveryDepartureSnapshot ?? null,
   });
   if (!skipPrint) setShowReceiptOverlay(true);
   resetAfterCommittedWorkspace();

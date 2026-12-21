@@ -31,6 +31,7 @@ export type LastSaleSummary = {
   printFailures: number;
   extraCharges?: InvoiceExtraChargesSummary | null;
   extraCheckout?: import("@/components/pos/useCashierExtraCharges").SavedCheckout | null;
+  deliveryDepartureSnapshot?: import("@/components/delivery/DeliveryDepartureOverlay").DeliveryDepartureData | null;
 };
 export const PAY_METHOD_LABEL: Record<PayMethod, string> = paymentMethodLabels(["CASH", "CARD", "TRANSFER", "WALLET", "TELECOM"] as const);
 export type Tier = "RETAIL" | "WHOLESALE" | "GOVERNMENT";

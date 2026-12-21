@@ -221,6 +221,15 @@ export function buildReceptionCheckoutReceipts({
       receiptDelivery && isFreeShipPromo
         ? { ...receiptDelivery, feeCollection: "SHOP" as const }
         : receiptDelivery;
+    const regPaymentLegs = receptionDocumentPaymentLegs(result, { invoiceId: result.regularSale.invoiceId }, regularSettlement!.paid, { includePaymentIndex: true });
+    const regMethodLabel =
+      regPaymentLegs && regPaymentLegs.length === 1
+        ? regPaymentLegs[0]!.method
+        : regPaymentLegs && regPaymentLegs.length > 1
+          ? "مختلطة (موضح في تفصيل الدفعات)"
+          : result.paymentAllocations
+            ? "موضح في تفصيل الدفعات"
+            : PAY_METHOD_LABEL[method];
     receiptsToPrint.push({
       ...receiptHead,
       receiptNumber: result.regularSale.invoiceNumber,
@@ -235,10 +244,10 @@ export function buildReceptionCheckoutReceipts({
       change: printedChange,
       credit: regularSettlement!.credit,
       paymentMode: checkoutPaymentMode,
-      paymentLegs: receptionDocumentPaymentLegs(result, { invoiceId: result.regularSale.invoiceId }, regularSettlement!.paid, { includePaymentIndex: true }),
+      paymentLegs: regPaymentLegs,
       paymentMethod: receptionReceiptMethodLabel({
         settlement: regularSettlement!,
-        methodLabel: result.paymentAllocations ? "موضح في تفصيل الدفعات" : PAY_METHOD_LABEL[method],
+        methodLabel: regMethodLabel,
         paymentMode: checkoutPaymentMode,
       }),
       delivery: effectiveReceiptDelivery,
@@ -255,6 +264,15 @@ export function buildReceptionCheckoutReceipts({
     });
   }
   if (result.printSale) {
+    const printPaymentLegs = receptionDocumentPaymentLegs(result, { invoiceId: result.printSale.invoiceId }, printSettlement!.paid, { includePaymentIndex: true });
+    const printMethodLabel =
+      printPaymentLegs && printPaymentLegs.length === 1
+        ? printPaymentLegs[0]!.method
+        : printPaymentLegs && printPaymentLegs.length > 1
+          ? "مختلطة (موضح في تفصيل الدفعات)"
+          : result.paymentAllocations
+            ? "موضح في تفصيل الدفعات"
+            : PAY_METHOD_LABEL[method];
     receiptsToPrint.push({
       ...receiptHead,
       receiptNumber: result.printSale.invoiceNumber,
@@ -269,10 +287,10 @@ export function buildReceptionCheckoutReceipts({
       change: result.regularSale ? null : printedChange,
       credit: printSettlement!.credit,
       paymentMode: checkoutPaymentMode,
-      paymentLegs: receptionDocumentPaymentLegs(result, { invoiceId: result.printSale.invoiceId }, printSettlement!.paid, { includePaymentIndex: true }),
+      paymentLegs: printPaymentLegs,
       paymentMethod: receptionReceiptMethodLabel({
         settlement: printSettlement!,
-        methodLabel: result.paymentAllocations ? "موضح في تفصيل الدفعات" : PAY_METHOD_LABEL[method],
+        methodLabel: printMethodLabel,
         paymentMode: checkoutPaymentMode,
       }),
       delivery: result.regularSale ? null : receiptDelivery,

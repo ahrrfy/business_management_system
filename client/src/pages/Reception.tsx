@@ -1021,7 +1021,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
       const { printedChange, printedCredit, receiptsToPrint, workOrdersToPrint } = buildReceptionCheckoutReceipts({ customerName, receiptPhone, method: splitTender.active && splitTender.hasCash ? "CASH" : method, inputPaidD, expectedNowD, appliedPaidD, result, shift, orderDelivery, printLines, regularLines, saleAmount, printAmount, checkoutPaymentMode, printedAt, me, hasCarrierInvoice, invoiceDiscountAmountD, saleInvoiceDiscountD, printInvoiceDiscountD, extraCharges: extraChargesSummary, customWithDeposits, effectiveWoDelivery });
       // نجاح الحفظ لا يُلغى إذا تعذّرت الطابعة. نحاول المسارات بالترتيب الموحّد:
       // جسر الخادم ← WebUSB ← نافذة طباعة المتصفح، ثم نُفرغ السلة دائماً.
-      await presentReceptionCheckout({ receiptsToPrint, printAuthorizedReceiptData, workOrdersToPrint, invoiceId, createdWoIds, isReserve, result, setLastSale, effectiveGrandD, printedChange, printedCredit, checkoutPaymentMode, setShowReceiptOverlay, resetAfterCommittedWorkspace, utils, skipPrint: Boolean(opts.skipPrint), deferFirstPrint, extraCharges: extraChargesSummary, extraCheckout: savedExtraCheckout ?? null });
+      await presentReceptionCheckout({ receiptsToPrint, printAuthorizedReceiptData, workOrdersToPrint, invoiceId, createdWoIds, isReserve, result, setLastSale, effectiveGrandD, printedChange, printedCredit, checkoutPaymentMode, setShowReceiptOverlay, resetAfterCommittedWorkspace, utils, skipPrint: Boolean(opts.skipPrint), deferFirstPrint, extraCharges: extraChargesSummary, extraCheckout: savedExtraCheckout ?? null, deliveryDepartureSnapshot: builtDeparture ?? null });
       releaseReservedPrintWindow();
       if (builtDeparture && !opts.skipPrint) {
         const autoSummary: LastSaleSummary = { invoiceNumbers: [result.regularSale?.invoiceNumber, result.printSale?.invoiceNumber].filter(Boolean) as string[], workOrderNumbers: result.workOrders.map((o) => o.orderNumber).filter(Boolean), totalStr: round2(effectiveGrandD).toFixed(2), changeStr: printedChange, creditStr: printedCredit, paymentMode: checkoutPaymentMode, receipts: receiptsToPrint, workOrders: workOrdersToPrint, printFailures: 0 };
@@ -1136,7 +1136,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
     showReceiptOverlay, cashDropping, approvalOpen: !!approvalAsk, showInbox, depositMenuOpen,
     discountOpen: !!discountFor, showDrop, cardsOpen, offline, depositOpen,
     canOpenCards: canAction("digitalCards.pos.listCards"), onReprint: () => reprintLastRef.current?.(),
-    onFocusSearch: () => searchRef.current?.focus(), onSubmit: () => submitRef.current?.({ quickFullPay: false }),
+    onFocusSearch: () => searchRef.current?.focus(), onSubmit: () => submitRef.current?.({ quickFullPay: !orderDelivery && !deferred }),
     onClear: () => { void clearCartRef.current?.(); }, onCloseApproval: () => setApprovalAsk(null),
     onCloseDiscount: () => setDiscountFor(null), setShowReceiptOverlay, setCashDropping, setCardsOpen,
     setDepositOpen, setShowInbox, setDepositMenuOpen, setShowDrop });
@@ -1187,9 +1187,9 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
       <fieldset disabled={digitalWorkspaceLocked} className="contents">
       {/* ─── الجسم: عمود السلة يملأ العرض؛ لوحة الدفع شريطٌ مستقلّ أسفله (خارج الحشوة، حافّة-لحافّة) ─── */}
       <div className="flex min-h-0 flex-1 flex-col gap-2 p-2 pb-0">
-        <ReceptionCartDuplicateAlert branchId={branchId} phone={receptionPhone || customer.phone || ""} customerId={customer.customerId}
+        <ReceptionCartDuplicateAlert branchId={branchId} phone={receptionPhone || customer.phone || orderDelivery?.recipientPhone || ""} customerId={customer.customerId}
           channel={channel} cart={cart} total={round2(grandTotalD).toFixed(2)} draftId={activeDraft?.id}
-          disabled={hasDigitalCards} onVerify={() => void saveDraft()} />
+          disabled={hasDigitalCards} hasDelivery={Boolean(orderDelivery)} onVerify={() => void saveDraft()} />
         {/* ─ عمود العمل: تبويبات الورش تركب رأس السلة (§٨.١ — صفر تكلفة عمودية) ─ */}
         <div ref={cartSectionRef} tabIndex={-1} className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border bg-card outline-none focus:ring-2 focus:ring-primary/30">
           <ReceptionCartHeaderBar

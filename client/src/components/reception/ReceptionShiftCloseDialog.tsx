@@ -193,6 +193,19 @@ export function ReceptionShiftCloseDialog({
     },
   });
 
+  const closeShiftPending = closeShiftM.isPending;
+  useEffect(() => {
+    if (!open || showManagerApproval) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !closeShiftPending) {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, showManagerApproval, closeShiftPending, onClose]);
+
   // رقم الخادم نفسه الذي يفرضه closeShift (DRAWER فقط)؛ نستخدم Decimal لتفادي كسور الفاصلة العائمة.
   const outboxUnreadable = isShiftOutboxUnreadable(outboxSummary);
   const outboxBypassReady = canBypassUnreadableOutbox({

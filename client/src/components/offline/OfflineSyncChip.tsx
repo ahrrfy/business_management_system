@@ -257,7 +257,7 @@ export function OfflineSyncChip({
                     ? `${summary.parked} معلقة للمراجعة`
                     : offline
                       ? "دون اتصال"
-                      : "الأوفلاين"}
+                      : "متصل"}
           </span>
         </button>
       </PopoverTrigger>

@@ -333,13 +333,25 @@ export function drawReceiptTotals(
         ? D(d.delivery.fee ?? 0).clamp(0, Infinity)
         : D(0)
     : D(0);
-  if (heldOrCounterFeeD.gt(0) && D(extra.combinedPaid ?? 0).gt(0)) {
-    const totalWithDelivery = D(extra.combinedPaid ?? 0).plus(heldOrCounterFeeD);
+  if (heldOrCounterFeeD.gt(0)) {
+    const goodsPaidD = D(extra.combinedPaid ?? 0);
+    const totalWithDelivery = goodsPaidD.plus(heldOrCounterFeeD);
     totRow(
-      "إجمالي المقبوض من العميل (شاملاً التوصيل):",
+      "أجرة التوصيل (مدفوعة الآن للمندوب):",
+      `${fmt(heldOrCounterFeeD.toFixed(2))} د.ع`,
+      true,
+    );
+    totRow(
+      "إجمالي المقبوض الآن (مواد + توصيل):",
       `${fmt(totalWithDelivery.toFixed(2))} د.ع`,
       true,
     );
+    ctx.font = "600 17px Cairo, sans-serif";
+    ctx.textAlign = "right";
+    ctx.fillStyle = "#333";
+    ctx.fillText("ملاحظة: أجرة التوصيل تمرير للمندوب وليست ضمن مبيعات المكتبة", W - PAD, y);
+    ctx.fillStyle = "#000";
+    y += 24;
   }
   if (d.change != null) totRow("الباقي:", fmt(d.change), true);
   if (moneyInput(d.heldDeposits).gt(0))
