@@ -150,9 +150,9 @@ describe("بيع مباشر آجل في الاستقبال — deferredDirect", 
         workOrders: [],
       }),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
-    expect(await balance(customer.customerId)).toBe(0);
+    expect(await balance(customer.customerId!)).toBe(0);
 
-    await d.update(s.customers).set({ creditLimit: "20000.00" }).where(eq(s.customers.id, customer.customerId));
+    await d.update(s.customers).set({ creditLimit: "20000.00" }).where(eq(s.customers.id, customer.customerId!));
 
     const checkout = await caller.workOrders.receptionCheckout({
       branchId: 1,

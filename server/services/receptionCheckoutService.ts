@@ -1135,7 +1135,7 @@ async function checkoutReceptionCoreInTx(
       );
     }
 
-    if (!completeReplay && receptionDeferredAuthorized) {
+    if (!completeReplay && input.deferredDirect === true) {
       const deferredAmount = round2(
         money(regularSale?.total ?? "0")
           .minus(saleApplied)

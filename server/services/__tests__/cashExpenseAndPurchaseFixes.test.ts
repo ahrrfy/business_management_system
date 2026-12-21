@@ -250,13 +250,23 @@ describe("إصلاح المصروف النقدي (جميع أنواع الورد
       branchId: 1,
       isOwner: true,
     });
+    await db().insert(s.shifts).values({
+      id: 102,
+      userId: 4,
+      branchId: 1,
+      openingBalance: "150000.00",
+      status: "OPEN",
+      shiftType: "RECEPTION",
+      openGuard: "1:4:RECEPTION",
+    });
     const ownerDrawers = await ownerCaller.expenses.openDrawers({ branchId: 1 });
     expect(ownerDrawers).toHaveLength(1);
     expect(ownerDrawers[0]).toMatchObject({
-      id: 101,
+      id: 102,
       shiftType: "RECEPTION",
       availableCash: "150000.00",
     });
+    await db().delete(s.shifts).where(eq(s.shifts.id, 102));
 
     const created = await receptionCaller.expenses.create({
       branchId: 1,
