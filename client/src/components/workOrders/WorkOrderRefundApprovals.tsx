@@ -274,10 +274,16 @@ export function WorkOrderRefundApprovalRow({
       <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(260px,0.7fr)]">
         <div className="space-y-2 text-sm">
           <div className="flex flex-wrap items-center gap-2">
-            <a id={`refund-title-${receiptId}`} href={`/work-orders/${row.workOrderId}`} className="font-bold text-primary hover:underline">
-              أمر الشغل {row.orderNumber ?? `#${row.workOrderId}`}
-            </a>
-            <ExternalLink aria-hidden className="size-3.5 text-muted-foreground" />
+            {row.workOrderId != null ? (
+              <a id={`refund-title-${receiptId}`} href={`/work-orders/${row.workOrderId}`} className="font-bold text-primary hover:underline">
+                أمر الشغل {row.orderNumber ?? `#${row.workOrderId}`}
+              </a>
+            ) : (
+              <span id={`refund-title-${receiptId}`} className="font-bold text-primary">
+                عربون مسوّدة {row.orderNumber ?? `#${receiptId}`}
+              </span>
+            )}
+            {row.workOrderId != null && <ExternalLink aria-hidden className="size-3.5 text-muted-foreground" />}
             <span className="rounded-md bg-muted px-2 py-0.5 text-xs">طلب صرف #{receiptId}</span>
           </div>
           <dl className="grid grid-cols-2 gap-x-5 gap-y-2 sm:grid-cols-3">

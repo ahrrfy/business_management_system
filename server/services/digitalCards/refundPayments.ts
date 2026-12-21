@@ -88,6 +88,36 @@ export function computeAvailableDigitalCardRefundCap(
   return remaining.gt(0) ? remaining : money(0);
 }
 
+export function computeAvailableDigitalCashRefundCap(
+  receiptNetCashCap: string | ReturnType<typeof money>,
+  rows: ReadonlyArray<{
+    id?: number | null;
+    amount: string;
+    method?: string | null;
+    originalMethod?: string | null;
+    status: string;
+    receiptId?: number | null;
+  }>,
+  excludeRefundId?: number | null,
+) {
+  const baseCap = money(receiptNetCashCap);
+  const committedCash = sumMoney(
+    rows
+      .filter((row) => {
+        if (excludeRefundId != null && Number(row.id) === Number(excludeRefundId)) {
+          return false;
+        }
+        const isCashRail = row.method === "CASH" || (row.method == null && row.originalMethod === "CASH");
+        if (!isCashRail) return false;
+        if (row.status === "RESERVED" || row.status === "EVIDENCED") return true;
+        return row.status === "COMPLETED" && row.receiptId == null;
+      })
+      .map((row) => row.amount),
+  );
+  const remaining = baseCap.minus(committedCash);
+  return remaining.gt(0) ? remaining : money(0);
+}
+
 /** Must follow the owning operation's authorization; this reads the locked persisted source. */
 export async function invoiceDigitalRefundContext(tx: Tx, input: {
   invoiceId: number; detailIds: number[]; kind: "REVERSED" | "LOSS_REFUND"; reason: string;
@@ -154,14 +184,29 @@ export async function invoiceDigitalRefundContext(tx: Tx, input: {
     openOrUnreceipted,
     prior?.id ?? null,
   );
-  const method =
-    invoice.paymentMethod === "CARD"
-      ? "CARD"
-      : invoice.paidAmount === "0.00"
-        ? "CREDIT"
-        : invoice.paymentMethod === "MIXED" && amount.gt(0) && cardCap.gte(amount)
-          ? "CARD"
-          : "CASH";
+  const cashCap = computeAvailableDigitalCashRefundCap(
+    caps.netByMethod.get("CASH") ?? money(0),
+    openOrUnreceipted,
+    prior?.id ?? null,
+  );
+  let method: "CASH" | "CARD" | "CREDIT";
+  if (invoice.paymentMethod === "CARD") {
+    method = "CARD";
+  } else if (invoice.paidAmount === "0.00") {
+    method = "CREDIT";
+  } else if (invoice.paymentMethod === "MIXED" && amount.gt(0)) {
+    if (cardCap.gte(amount)) {
+      method = "CARD";
+    } else if (cashCap.gte(amount)) {
+      method = "CASH";
+    } else {
+      refundError(
+        "لا يمكن صرف حصة البطاقة من فاتورة مختلطة نقداً؛ نفّذ رد كل بند بما يطابق سكة قبضه أو راجع الإدارة",
+      );
+    }
+  } else {
+    method = "CASH";
+  }
   return { branchId: Number(invoice.branchId), invoiceId: input.invoiceId, intentId: null,
     originalAttemptId: attempt ? Number(attempt.id) : heldSource?.attemptId ?? null, originalMethod: prior?.originalMethod ?? method,
     operationKey, amount: toDbMoney(amount), detailIds: ids, reason: input.reason, customerId: invoice.customerId ?? null,

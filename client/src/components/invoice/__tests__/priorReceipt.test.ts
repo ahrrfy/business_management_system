@@ -192,7 +192,7 @@ describe("priorReceipt & bookReversalNetting — منع الخروج النقد�
 
     const depositAdjustTs = readRepoFile("server/services/workOrder/depositAdjust.ts");
     expect(depositAdjustTs).toContain("لا يجوز صرف عربون البطاقة نقداً من درج الوردية أو الخزينة");
-    expect(depositAdjustTs).toContain("refundTotal.gt(provenCashDepositAvailable)");
+    expect(depositAdjustTs).toContain("refundTotal.gt(provenMethodAvailable)");
 
     const printPosCheckoutTsx = readRepoFile("client/src/components/print-pos/PrintPosCheckout.tsx");
     expect(printPosCheckoutTsx).toContain('resolvedOverpayMode === "NET_ONLY"');

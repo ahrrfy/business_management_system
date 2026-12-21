@@ -16,7 +16,7 @@ import { linkConversationToWorkOrderTx } from "../conversationService";
 import { TRPCError } from "@trpc/server";
 import Decimal from "decimal.js";
 import { z } from "zod";
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, like, sql } from "drizzle-orm";
 import {
   customers,
   invoices,
@@ -24,6 +24,7 @@ import {
   productUnits,
   productVariants,
   products,
+  receipts,
   receptionDraftLines,
   receptionDrafts,
   workOrders as workOrdersTable,
@@ -689,6 +690,34 @@ export async function commitDraft(input: CommitDraftInput, actor: Actor & { role
     // القاعدة ٧ (ش٤ — بالجمع الفعليّ من orderPayments تحت قفل المسوّدة): إجمالي المستند
     // المُعاد حسابه >= صافي المقبوض سلفاً، وإلا فالموظّف حذف/خفّض بعد القبض بما يجعل المال
     // بلا وعاء — يُردّ الفارق أولاً (refundDeposit) ثم يُثبَّت.
+    // منع تثبيت الطلب المحفوظ ما دام يوجد طلب رد عربون غير نقدي معلّق بانتظار قرار المالك،
+    // كي لا يُصرَف العربون نفسه مرّتين (مرّة عند التثبيت ومرّة عند اعتماد الرد).
+    const pendingDraftRefunds = await tx
+      .select({ id: receipts.id })
+      .from(receipts)
+      .where(
+        and(
+          eq(receipts.direction, "OUT"),
+          eq(receipts.status, "PENDING"),
+          eq(receipts.approvalStatus, "PENDING_APPROVAL"),
+          like(
+            receipts.internalNote,
+            `WORK_ORDER_CUSTOMER_REFUND:DRAFT_DEPOSIT:${input.draftId}:%`,
+          ),
+        ),
+      )
+      .for("update")
+      .limit(1);
+    if (pendingDraftRefunds.length > 0) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذّر تثبيت الطلب المحفوظ",
+          why: "يوجد طلب رد عربون غير نقدي معلّق بانتظار اعتماد المالك على هذه المسوّدة",
+          doThis: "اعتمد أو ارفض طلب رد العربون المعلّق أولاً ثم أعد تثبيت الطلب",
+        }),
+      });
+    }
     const heldNet = await heldNetOfDraft(tx, input.draftId);
     if (heldNet.gt(recomputed)) {
       throw new TRPCError({

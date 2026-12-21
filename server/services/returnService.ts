@@ -7,6 +7,7 @@ import { syncInvoiceSadaqahInTx } from "./zakatSadaqah/invoiceHook";
 import { effectiveDeliveryLedgerEntrySql } from "./delivery/legacyLedger";
 import { reverseAutoOffsetShopDeliveryFeeTx } from "./delivery/shopFeeAutoOffset";
 import { deactivateReleasedFulfillmentItemForConsignmentTx } from "./fulfillment/itemLifecycle";
+import { ledgerFeeDue } from "./delivery/fees";
 import { reverseOnlineOrderLoyaltyPoints } from "./storeAdmin/loyaltyService";
 import { TRPCError } from "@trpc/server";
 import { assertNoActiveAftercareForInvoiceTx } from "./fulfillment/aftercareSources";
@@ -427,13 +428,21 @@ export async function reverseUnremittedDeliveryConsignment(
     });
   }
 
-  const targetMoneyStatus = isFullReturn
-    ? "CANCELLED"
-    : remainingCustody.lte(0)
-      ? "SETTLED"
-      : cn.moneyStatus;
+  const unpaidFeeDue =
+    cn.parcelStatus === "DELIVERED" ? await ledgerFeeDue(tx, Number(cn.id)) : money(0);
+  const preserveDeliveredOnReturn =
+    isFullReturn &&
+    cn.parcelStatus === "DELIVERED" &&
+    (remainingCustody.gt(0) || unpaidFeeDue.gt(0));
+  const targetMoneyStatus = preserveDeliveredOnReturn && remainingCustody.gt(0)
+    ? cn.moneyStatus
+    : isFullReturn
+      ? "CANCELLED"
+      : remainingCustody.lte(0)
+        ? "SETTLED"
+        : cn.moneyStatus;
   if (isFullReturn) {
-    if (cn.parcelStatus !== "DELIVERED") {
+    if (!preserveDeliveredOnReturn) {
       await reverseAutoOffsetShopDeliveryFeeTx(tx, {
         consignmentId: Number(cn.id),
         actor: {
@@ -449,7 +458,7 @@ export async function reverseUnremittedDeliveryConsignment(
   }
   await tx
     .update(deliveryConsignments)
-    .set(isFullReturn
+    .set(isFullReturn && !preserveDeliveredOnReturn
       ? {
           counterSettledAmount: toDbMoney(newCounterSettled),
           status: "RETURNED",
@@ -461,15 +470,20 @@ export async function reverseUnremittedDeliveryConsignment(
       : {
           counterSettledAmount: toDbMoney(newCounterSettled),
           moneyStatus: targetMoneyStatus,
+          ...(isFullReturn
+            ? {
+                notes: sql`CONCAT(COALESCE(${deliveryConsignments.notes}, ''), ' | مرتجع بيع بعد التسليم')`,
+              }
+            : {}),
         })
     .where(eq(deliveryConsignments.id, Number(cn.id)));
 
   await appendDeliveryEvent(tx, {
-    eventKey: `CN:${cn.id}:${isFullReturn ? "PARCEL_RETURNED" : "RETURN_SETTLEMENT"}:SALE_RETURN:${eventKeySuffix}`,
+    eventKey: `CN:${cn.id}:${isFullReturn && !preserveDeliveredOnReturn ? "PARCEL_RETURNED" : "RETURN_SETTLEMENT"}:SALE_RETURN:${eventKeySuffix}`,
     consignmentId: Number(cn.id),
-    eventType: isFullReturn ? "PARCEL_RETURNED" : "RETURN_SETTLEMENT",
+    eventType: isFullReturn && !preserveDeliveredOnReturn ? "PARCEL_RETURNED" : "RETURN_SETTLEMENT",
     fromParcelStatus: cn.parcelStatus,
-    toParcelStatus: isFullReturn ? "RETURNED" : cn.parcelStatus,
+    toParcelStatus: isFullReturn && !preserveDeliveredOnReturn ? "RETURNED" : cn.parcelStatus,
     fromMoneyStatus: cn.moneyStatus,
     toMoneyStatus: targetMoneyStatus,
     actorUserId,
@@ -3119,8 +3133,23 @@ export async function returnSaleInTx(
   if (returnVariantIds.length) {
     for (const id of returnVariantIds) {
       const { product } = await readEconomicVariant(tx, economicScope, id);
-      if (product.isConsignment && product.consignorId != null)
-        consignByVariant.set(id, product.consignorId);
+      if (product.isConsignment && product.consignorId != null) {
+        // حارس الفواتير التاريخية في خدمات الطباعة: لا يُخصم 2632 إلا إذا ثُبّت قيد CONSIG عند البيع.
+        const [consigEntry] = await tx
+          .select({ id: accountingEntries.id })
+          .from(accountingEntries)
+          .where(
+            and(
+              eq(accountingEntries.invoiceId, Number(inv.id)),
+              eq(accountingEntries.entryType, "PURCHASE"),
+              sql`${accountingEntries.dedupeKey} LIKE ${`CONSIG:${Number(inv.id)}:${Number(product.consignorId)}`}`,
+            ),
+          )
+          .limit(1);
+        if (consigEntry) {
+          consignByVariant.set(id, product.consignorId);
+        }
+      }
       if (product.productType === "DIGITAL_CARD")
         digitalVariants.add(id);
     }

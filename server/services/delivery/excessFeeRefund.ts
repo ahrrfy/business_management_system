@@ -1,4 +1,4 @@
-import { and, eq, inArray, or } from "drizzle-orm";
+import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { normalizeBarcodeScannerInput } from "@shared/barcodeScanner";
 import {
@@ -68,7 +68,7 @@ export async function loadExcessFeeSourceTx(
     );
   if (wo && wo.status !== "READY")
     throw deliveryRefundError("رد الأجرة قبل التجميع متاح لأمر شغل جاهز فقط");
-  if (inv && ["CANCELLED", "RETURNED", "SUPERSEDED"].includes(inv.status))
+  if (inv && ["RETURNED", "SUPERSEDED"].includes(inv.status))
     throw deliveryRefundError("الفاتورة مغلقة؛ استخدم رد الأجرة بعد المرتجع");
   const woIds = linked.map((r) => Number(r.id));
   const sourcePredicates = [
@@ -119,7 +119,10 @@ export async function loadExcessFeeSourceTx(
     .from(receipts)
     .where(
       and(
-        inArray(receipts.referenceNumber, refs),
+        or(
+          inArray(receipts.referenceNumber, refs),
+          sql`EXISTS (SELECT 1 FROM accountingEntries ae WHERE ae.receiptId = ${receipts.id} AND ae.entryType = 'DELIVERY_FEE_HELD')`,
+        ),
         or(
           ...[
             ...(invoiceId == null ? [] : [eq(receipts.invoiceId, invoiceId)]),

@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq, inArray, like, or } from "drizzle-orm";
+import { and, desc, eq, inArray, like, or, sql } from "drizzle-orm";
 import { appErrorMessage } from "@shared/errors";
 import {
   deliveryConsignments,
@@ -37,6 +37,7 @@ import {
 import { type Actor, withTx } from "../tx";
 import { allocateVoucherToInvoiceTx } from "../voucher/invoiceAllocation";
 import { paymentAccountRole } from "./posting";
+import { consignmentFeeDueSql } from "./fees";
 import { refundHeldDeliveryFeeForReturnTx } from "./returns";
 import type { DeliveryTxActor } from "./types";
 
@@ -293,17 +294,29 @@ export async function requestReturnedInvoiceFeeRefund(
       };
     }
     const original =
-      preview.invoiceId == null
+      preview.invoiceId == null && preview.workOrderId == null
         ? []
         : await tx
             .select({ method: receipts.paymentMethod })
             .from(receipts)
             .where(
               and(
-                eq(receipts.invoiceId, Number(preview.invoiceId)),
-                eq(
-                  receipts.referenceNumber,
-                  `DLV-FEE-INV-${Number(preview.invoiceId)}`,
+                preview.workOrderId == null
+                  ? eq(receipts.invoiceId, Number(preview.invoiceId))
+                  : preview.invoiceId == null
+                    ? eq(receipts.workOrderId, Number(preview.workOrderId))
+                    : or(
+                        eq(receipts.invoiceId, Number(preview.invoiceId)),
+                        eq(receipts.workOrderId, Number(preview.workOrderId)),
+                      ),
+                or(
+                  ...(preview.invoiceId == null
+                    ? []
+                    : [eq(receipts.referenceNumber, `DLV-FEE-INV-${Number(preview.invoiceId)}`)]),
+                  ...(preview.workOrderId == null
+                    ? []
+                    : [eq(receipts.referenceNumber, `DLV-FEE-WO-${Number(preview.workOrderId)}`)]),
+                  sql`EXISTS (SELECT 1 FROM accountingEntries ae WHERE ae.receiptId = ${receipts.id} AND ae.entryType = 'DELIVERY_FEE_HELD')`,
                 ),
                 eq(receipts.direction, "IN"),
                 eq(receipts.status, "COMPLETED"),
@@ -525,7 +538,7 @@ export async function approveDeliveryPaymentRefund(
     )[0]!;
     const amount = round2(money(refund.amount));
     if (note.kind === "FEE") {
-      if (cn?.feeSettledAt != null)
+      if (cn?.feeSettledAt != null && cn.feeCollection !== "SHOP")
         throw deliveryRefundError(
           "أجرة الناقل سددت فعلياً؛ ردها للعميل يحتاج قرار مصروف مستقل",
         );
@@ -548,29 +561,31 @@ export async function approveDeliveryPaymentRefund(
         .where(
           and(
             eq(receipts.invoiceId, note.invoiceId),
-            inArray(receipts.referenceNumber, [
-              `DLV-FEE-INV-${note.invoiceId}`,
-              ...(cn == null ? [] : [String(cn.consignmentNumber)]),
-            ]),
+            or(
+              inArray(receipts.referenceNumber, [
+                `DLV-FEE-INV-${note.invoiceId}`,
+                ...(cn == null ? [] : [String(cn.consignmentNumber)]),
+              ]),
+              sql`EXISTS (SELECT 1 FROM accountingEntries ae WHERE ae.receiptId = ${receipts.id} AND ae.entryType = 'DELIVERY_FEE_HELD')`,
+            ),
             eq(receipts.direction, "OUT"),
             eq(receipts.status, "COMPLETED"),
             eq(receipts.approvalStatus, "APPROVED"),
           ),
         )
         .for("update");
+      const remainingHeld = sources
+        .reduce((s, r) => s.plus(money(r.amount)), money(0))
+        .minus(outs.reduce((s, r) => s.plus(money(r.amount)), money(0)));
       if (
         sources.length !== new Set(note.sourceReceiptIds).size ||
         sources.some(
           (r) =>
-            r.referenceNumber !== `DLV-FEE-INV-${note.invoiceId}` ||
+            !(String(r.referenceNumber ?? "").startsWith("DLV-FEE-")) ||
             r.paymentMethod !== refund.paymentMethod ||
             r.branchId !== refund.branchId,
         ) ||
-        amount.gt(
-          sources
-            .reduce((s, r) => s.plus(money(r.amount)), money(0))
-            .minus(outs.reduce((s, r) => s.plus(money(r.amount)), money(0))),
-        )
+        amount.gt(remainingHeld)
       )
         throw deliveryRefundError(
           "الرد يتجاوز صافي أمانة الأجرة أو يخالف وسيلة القبض الأصلية",
@@ -773,6 +788,7 @@ export async function listDeliveryPaymentRefunds(
         invoiceNumber: invoices.invoiceNumber,
         fee: deliveryConsignments.deliveryFee,
         feeSettledAt: deliveryConsignments.feeSettledAt,
+        ledgerFeeDue: consignmentFeeDueSql(),
       })
       .from(deliveryConsignments)
       .innerJoin(invoices, eq(invoices.id, deliveryConsignments.invoiceId))
@@ -806,7 +822,10 @@ export async function listDeliveryPaymentRefunds(
             : null),
       })),
       candidates: candidates.filter(
-        (r) => money(r.fee).gt(0) && r.feeSettledAt == null,
+        (r) =>
+          money(r.fee).gt(0) &&
+          r.feeSettledAt == null &&
+          !money(r.ledgerFeeDue ?? "0").gt(0),
       ),
     };
   });

@@ -49,7 +49,7 @@ import { assertOfflineReplayNotDiscardedTx } from "./offline/replayStatus";
 import { addQuantities } from "@shared/quantity";
 import { lockInventoryVariants } from "./inventory/stockLock";
 import { assertStockedOwnedMaterials } from "./inventory/materialEligibility";
-import { adjustCustomerBalance, computeInvoiceStatus, postEntry } from "./ledgerService";
+import { adjustCustomerBalance, adjustSupplierBalance, computeInvoiceStatus, postEntry } from "./ledgerService";
 import { autoSettleCustomerAccountTx } from "./reconciliation/autoSettlementService";
 import { createPostingIntent, creditLine, debitLine, signedPostingLines } from "./accounting/postingEngine";
 import { money, round2, roundCashIQD, toDbMoney } from "./money";
@@ -621,6 +621,8 @@ export async function createPrintSaleInTx(
         invoiceLabel: products.invoiceLabel,
         shortTitle: products.shortTitle,
         isService: products.isService,
+        isConsignment: products.isConsignment,
+        consignorId: products.consignorId,
       })
       .from(products)
       .where(inArray(products.id, lineProductIds))
@@ -797,6 +799,8 @@ export async function createPrintSaleInTx(
         invoiceLabel: product.invoiceLabel,
         shortTitle: product.shortTitle,
         isService: product.isService,
+        isConsignment: Boolean(product.isConsignment),
+        consignorId: product.consignorId != null ? Number(product.consignorId) : null,
         costPrice: String(row.costPrice ?? "0"),
       };
     });
@@ -828,6 +832,8 @@ export async function createPrintSaleInTx(
       unitCost: string; // لقطة كلفة الوحدة الأساس وقت البيع
       lineCost: string; // الكلفة الدقيقة الكاملة؛ لا يُعاد اشتقاقها من unitCost المدوّر
       isService: boolean;
+      isConsignment: boolean;
+      consignorId: number | null;
       serviceMaterials: ServiceMaterialSnapshot[];
       recipeSelections: Array<{ recipeLineId: number; variantId: number }> | null;
       invoiceName: string;
@@ -960,6 +966,8 @@ export async function createPrintSaleInTx(
         unitCost: unitCost.toFixed(2),
         lineCost: lineCost.toFixed(2),
         isService: !isStocked,
+        isConsignment: isStocked && variant.isConsignment && variant.consignorId != null,
+        consignorId: isStocked && variant.isConsignment && variant.consignorId != null ? variant.consignorId : null,
         serviceMaterials,
         recipeSelections: l.recipeSelections?.length
           ? l.recipeSelections.map((s) => ({
@@ -1451,11 +1459,26 @@ export async function createPrintSaleInTx(
       });
     }
 
-    // ١٢. قيد البيع (revenue = صافٍ قبل الضريبة، cost = كلفة المواد المستهلكة).
+    // ١٢. قيد البيع (revenue = صافٍ قبل الضريبة، cost = كلفة المواد المملوكة فقط؛ حصة الأمانة في 2632).
     const revenue = money(totals.subtotal).minus(money(totals.discountAmount));
+    const byConsignor = new Map<number, Decimal>();
+    let ownedCostTotal = money(0);
+    let hasServiceOrNonConsignment = false;
+    for (const c of computed) {
+      if (c.isConsignment && c.consignorId != null) {
+        const share = round2(money(c.lineCost));
+        if (share.gt(0)) {
+          byConsignor.set(c.consignorId, round2((byConsignor.get(c.consignorId) ?? money(0)).plus(share)));
+        }
+      } else {
+        hasServiceOrNonConsignment = true;
+        ownedCostTotal = round2(ownedCostTotal.plus(money(c.lineCost)));
+      }
+    }
+    const saleProfile = byConsignor.size > 0 ? "SALE_MIXED" : "SALE_SERVICE";
   const salePostingSource = {
-    roleDebits: { AR: money(totals.total), OTHER_LIABILITY: preCollectedD, COGS: costTotal },
-    roleCredits: { AR: preCollectedD, SALES_PRINT: revenue, TAX_PAYABLE: money(totals.taxAmount), INVENTORY: costTotal },
+    roleDebits: { AR: money(totals.total), OTHER_LIABILITY: preCollectedD, COGS: ownedCostTotal },
+    roleCredits: { AR: preCollectedD, SALES_PRINT: revenue, TAX_PAYABLE: money(totals.taxAmount), INVENTORY: ownedCostTotal },
   };
   await postEntry(tx, {
       entryType: "SALE",
@@ -1464,15 +1487,46 @@ export async function createPrintSaleInTx(
       invoiceId,
       customerId: input.customerId ?? null,
       revenue,
-      cost: costTotal,
-      profit: revenue.minus(costTotal),
+      cost: ownedCostTotal,
+      profit: revenue.minus(ownedCostTotal),
       taxAmount: money(totals.taxAmount),
       amount: money(totals.total),
       createdBy: actor.userId,
       createdByNameSnapshot: salespersonNameSnapshot,
-    postingIntent: createPostingIntent("SALE_SERVICE", "SALE", [debitLine("AR", money(totals.total)), creditLine("SALES_PRINT", revenue), ...(money(totals.taxAmount).isZero() ? [] : [creditLine("TAX_PAYABLE", money(totals.taxAmount))]), ...(costTotal.isZero() ? [] : [debitLine("COGS", costTotal), creditLine("INVENTORY", costTotal)]), ...(preCollectedD.isZero() ? [] : [debitLine("OTHER_LIABILITY", preCollectedD), creditLine("AR", preCollectedD)])], salePostingSource),
+    postingIntent: createPostingIntent(saleProfile, "SALE", [debitLine("AR", money(totals.total)), creditLine("SALES_PRINT", revenue), ...(money(totals.taxAmount).isZero() ? [] : [creditLine("TAX_PAYABLE", money(totals.taxAmount))]), ...(ownedCostTotal.isZero() ? [] : [debitLine("COGS", ownedCostTotal), creditLine("INVENTORY", ownedCostTotal)]), ...(preCollectedD.isZero() ? [] : [debitLine("OTHER_LIABILITY", preCollectedD), creditLine("AR", preCollectedD)])], salePostingSource),
     postingSourceComponents: salePostingSource,
   });
+  // ١٢.أ بضاعة الأمانة ضمن خدمات الطباعة (2632): قفل المورّدين تصاعدياً لمنع deadlock.
+  for (const cId of Array.from(byConsignor.keys()).sort((a, b) => a - b)) {
+    const share = round2(byConsignor.get(cId)!);
+    if (share.lte(0)) continue;
+    await postEntry(tx, {
+      entryType: "PURCHASE",
+      supplierId: cId,
+      invoiceId,
+      branchId: input.branchId,
+      amount: share,
+      revenue: money(0),
+      cost: share,
+      profit: share.neg(),
+      dedupeKey: `CONSIG:${invoiceId}:${cId}`,
+      notes: `استحقاق أمانة (خدمات الطباعة)؛ COGS=${toDbMoney(share)}`,
+      postingIntent: createPostingIntent(
+        "PURCHASE_CONSIGNMENT",
+        "PURCHASE",
+        [debitLine("COGS", share), creditLine("CONSIGNMENT_PAYABLE", share)],
+        {
+          roleDebits: { COGS: share },
+          roleCredits: { CONSIGNMENT_PAYABLE: share },
+        },
+      ),
+      postingSourceComponents: {
+        roleDebits: { COGS: share },
+        roleCredits: { CONSIGNMENT_PAYABLE: share },
+      },
+    });
+    await adjustSupplierBalance(tx, cId, share);
+  }
 
     // ١٢.b تسوية التقريب النقدي.
     // G15 (١٩/٦/٢٦): dedupeKey حارس ضدّ تكرار ADJUST لو حدثت إعادة محاولة بعد ER_DUP_ENTRY

@@ -133,7 +133,7 @@ export async function aftercarePermissionTx(
         current.persistedPermissionsOverride,
         "store",
         read ? "READ" : "FULL",
-        ["approve", "approveSettlement"].includes(action) ? ["manager"] : ["cashier", "manager"],
+        ["approve", "approveSettlement", "rightsFallbackRefund"].includes(action) ? ["manager"] : ["cashier", "manager"],
       ),
   );
 }

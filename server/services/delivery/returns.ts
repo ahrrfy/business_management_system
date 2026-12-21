@@ -28,6 +28,7 @@ import { createPostingIntent, signedPostingLines, type AccountRole, type Posting
 import { adjustCustomerBalance, adjustDeliveryBalance, adjustSupplierBalance, postEntry } from "../ledgerService";
 import { money, round2, toDbMoney } from "../money";
 import { classifyGiftPosting } from "../sale/giftPosting";
+import { releaseRedeemedCouponsForFullReturnTx } from "../couponService";
 import { resolveBranchCashShiftTx } from "../shiftService";
 import {
   assertCashOutAvailable,
@@ -133,7 +134,10 @@ export async function refundHeldInvoiceFeeTx(
               eq(receipts.invoiceId, Number(source.invoiceId)),
               eq(receipts.workOrderId, Number(source.workOrderId)),
             ),
-        inArray(receipts.referenceNumber, allFeeRefs),
+        or(
+          inArray(receipts.referenceNumber, allFeeRefs),
+          sql`EXISTS (SELECT 1 FROM accountingEntries ae WHERE ae.receiptId = ${receipts.id} AND ae.entryType = 'DELIVERY_FEE_HELD')`,
+        ),
         inArray(receipts.status, [...MATERIALIZED_RECEIPT_STATUSES]),
         eq(receipts.approvalStatus, "APPROVED"),
       ),
@@ -146,25 +150,47 @@ export async function refundHeldInvoiceFeeTx(
       : sum.minus(money(receipt.amount)),
     money(0),
   ));
-  // الإفصاح: أمانةٌ قُبضت فعلاً (وارِدٌ موجب) ثم غادرت الدرج إلى المندوب ⇒ لا التزامَ باقياً
-  // نُحرّره، لكن الكاشير يجب أن يعلم (ردُّها للزبون قرارُ إدارةٍ يُسجَّل مصروفاً).
+  // الإفصاح: أمانةٌ قُبضت فعلاً (وارِدٌ موجب) ثم غادرت الدرج إلى المندوب أو استحقت له في الدفتر (FEE_EARNED)
+  // ⇒ لا التزامَ باقياً نُحرّره، لمنع صرف الأجرة مرّتين للعميل وللمندوب.
   const feeCollected = round2(feeHeldRows.reduce(
     (sum, receipt) =>
       receipt.direction === "IN" &&
-      heldSourceRefs.includes(String(receipt.referenceNumber ?? ""))
+      (heldSourceRefs.includes(String(receipt.referenceNumber ?? "")) ||
+        String(receipt.referenceNumber ?? "").startsWith("DLV-FEE-"))
         ? sum.plus(money(receipt.amount))
         : sum,
     money(0),
   ));
+  let courierFeeDue = money(0);
+  const cnIdForFeeCheck = source.consignmentId ?? (source.consignment ? Number(source.consignment.id) : null);
+  if (cnIdForFeeCheck != null && source.feeSettledAt == null) {
+    let partyIdForCheck = source.consignment?.partyId != null ? Number(source.consignment.partyId) : 0;
+    if (partyIdForCheck <= 0) {
+      const [cnParty] = await tx
+        .select({ partyId: deliveryConsignments.partyId })
+        .from(deliveryConsignments)
+        .where(eq(deliveryConsignments.id, Number(cnIdForFeeCheck)))
+        .limit(1);
+      partyIdForCheck = Number(cnParty?.partyId ?? 0);
+    }
+    if (partyIdForCheck > 0) {
+      courierFeeDue = await verifiedLedgerFeeDue(tx, {
+        id: Number(cnIdForFeeCheck),
+        partyId: partyIdForCheck,
+        branchId: Number(source.branchId),
+      });
+    }
+  }
   const feeAlreadyPaidToCourier =
-    source.feeSettledAt != null && feeCollected.gt(0);
+    (source.feeSettledAt != null || courierFeeDue.gt(0)) && feeCollected.gt(0);
   let pendingFeeRefundReceiptId: number | null = null;
   let feeRefunded = false;
-  if (feeHeldNet.gt(0) && source.feeSettledAt == null) {
+  if (feeHeldNet.gt(0) && source.feeSettledAt == null && !courierFeeDue.gt(0)) {
     const sources = feeHeldRows.filter(
       (r) =>
         r.direction === "IN" &&
-        heldSourceRefs.includes(String(r.referenceNumber ?? "")),
+        (heldSourceRefs.includes(String(r.referenceNumber ?? "")) ||
+          String(r.referenceNumber ?? "").startsWith("DLV-FEE-")),
     );
     if (sources.length !== 1)
       throw deliveryRefundError("إيصال أمانة الأجرة الأصلي غير محدد؛ راجع مصادر القبض قبل الرد");
@@ -389,6 +415,50 @@ export async function applyCourierReturnTripFeeOrRefundHeldTx(
         notes: `استحقاق أجرة مشوار طرد راجع من أمانة العميل — ${cn.consignmentNumber}`,
         actorUserId: actor.userId,
       });
+      // إن كانت أجرة مشوار الإرجاع أكبر من أمانة التوصيل المقبوضة بالمكتبة، نقيّد الفرق
+      // كـ COUNTER_DIFF على مصروف التوصيل حتى لا يصبح رصيد DELIVERY_FEE_HELD سالباً.
+      const heldRows =
+        cn.invoiceId == null && cn.workOrderId == null
+          ? []
+          : await tx
+              .select({ direction: receipts.direction, amount: receipts.amount })
+              .from(receipts)
+              .where(
+                and(
+                  cn.workOrderId == null
+                    ? eq(receipts.invoiceId, Number(cn.invoiceId))
+                    : cn.invoiceId == null
+                      ? eq(receipts.workOrderId, Number(cn.workOrderId))
+                      : or(
+                          eq(receipts.invoiceId, Number(cn.invoiceId)),
+                          eq(receipts.workOrderId, Number(cn.workOrderId)),
+                        ),
+                  sql`EXISTS (SELECT 1 FROM accountingEntries ae WHERE ae.receiptId = ${receipts.id} AND ae.entryType = 'DELIVERY_FEE_HELD')`,
+                  inArray(receipts.status, [...MATERIALIZED_RECEIPT_STATUSES]),
+                  eq(receipts.approvalStatus, "APPROVED"),
+                ),
+              );
+      const heldNet = round2(
+        heldRows.reduce(
+          (sum, r) => (r.direction === "IN" ? sum.plus(money(r.amount)) : sum.minus(money(r.amount))),
+          money(0),
+        ),
+      );
+      const shopDiff = round2(Decimal.max(0, tripFee.minus(Decimal.max(0, heldNet))));
+      if (shopDiff.gt(0)) {
+        await postEntry(tx, {
+          entryType: "DELIVERY_FEE",
+          postingIntent: deliveryFeeAccrualIntent(shopDiff),
+          dedupeKey: `DELIVERY_FEE_ACCRUAL:COUNTER_DIFF:${cn.id}:${keyTag}`,
+          branchId: Number(cn.branchId),
+          invoiceId: cn.invoiceId == null ? null : Number(cn.invoiceId),
+          deliveryPartyId: Number(cn.partyId),
+          amount: shopDiff,
+          cost: shopDiff,
+          profit: shopDiff.neg(),
+          notes: `فرق أجرة مشوار طرد راجع فوق أمانة العميل ${cn.consignmentNumber}`,
+        });
+      }
     }
     return {
       feeAlreadyPaidToCourier: false,
@@ -1558,6 +1628,10 @@ export async function returnConsignment(
       },
     });
     if (cn.invoiceId != null) {
+      await releaseRedeemedCouponsForFullReturnTx(tx, {
+        invoiceId: Number(cn.invoiceId),
+        reason: resolvedReturnReason ?? `مرتجع إرسالية ${cn.consignmentNumber}`,
+      });
       await syncInvoiceSadaqahInTx(tx, Number(cn.invoiceId), actor.userId);
     }
     if (actor.clientRequestId)

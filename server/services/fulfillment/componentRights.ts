@@ -13,6 +13,7 @@ import {
   productVariants,
   products,
   receipts,
+  shifts,
 } from "../../../drizzle/schema";
 import type { Tx } from "../../db";
 import { extractInsertId } from "../../lib/insertId";
@@ -25,8 +26,12 @@ import {
 } from "../returnService";
 import { loadRefundCaps } from "../returns/refundCaps";
 import {
+  assertApprovedTreasuryOutAvailable,
   assertCashOutAvailable,
+  assertTreasuryOutException,
+  authorizeExternalTreasuryDisbursement,
   lockCashSourceForUpdate,
+  type ExternalTreasuryDisbursementApproval,
 } from "../cash/cashAvailability";
 import { withTx, type Actor } from "../tx";
 import { aftercarePermissionTx, lockedCase } from "./aftercare";
@@ -1147,7 +1152,7 @@ export async function failAndFallbackComponentRightsRefund(
   actor: Actor & { role?: string; isOwner?: boolean },
 ) {
   return withTx(async (tx) => {
-    await aftercarePermissionTx(tx, actor, "rightsConfirmRefund");
+    await aftercarePermissionTx(tx, actor, "rightsFallbackRefund");
     const reason = input.reason.trim();
     if (reason.length < 5 || !input.clientRequestId?.trim() || input.clientRequestId.length > 80) {
       throw fulfillmentError("أدخل سبب رفض المصرف (٥ أحرف على الأقل) ومفتاح عدم تكرار صالح");
@@ -1158,16 +1163,66 @@ export async function failAndFallbackComponentRightsRefund(
         adjustmentId: componentRightsAdjustments.id,
         invoiceId: componentRightsAdjustments.invoiceId,
         settlementId: componentRightsAdjustments.settlementId,
+        branchId: invoices.branchId,
       })
       .from(componentRightsRefunds)
       .innerJoin(
         componentRightsAdjustments,
         eq(componentRightsAdjustments.id, componentRightsRefunds.adjustmentId),
       )
+      .innerJoin(invoices, eq(invoices.id, componentRightsAdjustments.invoiceId))
       .where(eq(componentRightsRefunds.receiptId, input.receiptId))
       .limit(1);
     if (!preview) {
       throw fulfillmentError("إيصال الرد المعلّق لا يرتبط بحق مصدر أصلي", "NOT_FOUND");
+    }
+    assertFulfillmentBranch(actor, preview.branchId);
+
+    // الترتيب القياسي للأقفال (C-03): cashSource -> invoice -> receipt
+    let cashBucket: "DRAWER" | "TREASURY" | null = null;
+    let cashShiftId: number | null = null;
+    let treasuryApproval: ExternalTreasuryDisbursementApproval | null = null;
+    if (input.fallbackMode === "CASH") {
+      cashBucket = input.cashBucket === "TREASURY" ? "TREASURY" : "DRAWER";
+      cashShiftId = cashBucket === "DRAWER" ? (input.shiftId ?? null) : null;
+      if (cashBucket === "TREASURY") {
+        assertTreasuryOutException("WORK_ORDER_CANCELLATION_COMPENSATION");
+        treasuryApproval = await authorizeExternalTreasuryDisbursement(tx, {
+          actor,
+          makerUserIds: [],
+          branchIds: [preview.branchId],
+          operation: "صرف نقدي بديل لرد بطاقة مرفوض (ما بعد البيع)",
+        });
+      } else {
+        if (cashShiftId == null) {
+          throw fulfillmentError("يلزم اختيار وردية مفتوحة لصرف الرد النقدي البديل من الدرج");
+        }
+        const currentUser = await loadOperationUserTx(tx, actor.userId);
+        const [shift] = await tx
+          .select({
+            id: shifts.id,
+            status: shifts.status,
+            branchId: shifts.branchId,
+            userId: shifts.userId,
+          })
+          .from(shifts)
+          .where(eq(shifts.id, cashShiftId))
+          .for("update")
+          .limit(1);
+        if (
+          !shift ||
+          shift.status !== "OPEN" ||
+          Number(shift.branchId) !== Number(preview.branchId) ||
+          (Number(shift.userId) !== Number(actor.userId) && currentUser?.isOwner !== true)
+        ) {
+          throw fulfillmentError("اختر ورديتك المفتوحة في فرع المستند لصرف الرد النقدي البديل", "FORBIDDEN");
+        }
+        await lockCashSourceForUpdate(tx, {
+          branchId: preview.branchId,
+          cashBucket: "DRAWER",
+          shiftId: cashShiftId,
+        });
+      }
     }
 
     const [invoice] = await tx
@@ -1255,25 +1310,31 @@ export async function failAndFallbackComponentRightsRefund(
       };
     }
 
-    // fallbackMode === "CASH"
-    const bucket: "DRAWER" | "TREASURY" =
-      input.cashBucket === "TREASURY" ? "TREASURY" : "DRAWER";
-    const shiftId = bucket === "DRAWER" ? (input.shiftId ?? null) : null;
-    if (bucket === "DRAWER" && shiftId == null) {
-      throw fulfillmentError("يلزم اختيار وردية مفتوحة لصرف الرد النقدي البديل من الدرج");
+    // fallbackMode === "CASH" (الأقفال مأخوذة مسبقاً بالترتيب القياسي)
+    const bucket: "DRAWER" | "TREASURY" = cashBucket ?? "DRAWER";
+    const shiftId = bucket === "DRAWER" ? cashShiftId : null;
+    if (bucket === "TREASURY") {
+      if (!treasuryApproval) {
+        throw fulfillmentError("تعذر تثبيت اعتماد الصرف من الخزينة", "FORBIDDEN");
+      }
+      await assertApprovedTreasuryOutAvailable(
+        tx,
+        {
+          branchId: invoice.branchId,
+          amount,
+          operation: "صرف نقدي بديل لرد بطاقة مرفوض (ما بعد البيع)",
+        },
+        treasuryApproval,
+      );
+    } else {
+      await assertCashOutAvailable(tx, {
+        branchId: invoice.branchId,
+        cashBucket: "DRAWER",
+        shiftId,
+        amount,
+        operation: "صرف نقدي بديل لرد بطاقة مرفوض (ما بعد البيع)",
+      });
     }
-    await lockCashSourceForUpdate(tx, {
-      branchId: invoice.branchId,
-      cashBucket: bucket,
-      shiftId,
-    });
-    await assertCashOutAvailable(tx, {
-      branchId: invoice.branchId,
-      cashBucket: bucket,
-      shiftId,
-      amount,
-      operation: "صرف نقدي بديل لرد بطاقة مرفوض (ما بعد البيع)",
-    });
 
     await tx
       .update(receipts)

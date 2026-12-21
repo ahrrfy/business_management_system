@@ -183,7 +183,10 @@ import {
 } from "../accounting/shadowOpening";
 import { cancelExpense } from "../expenseService";
 import { refundDeposit } from "../reception/deposits";
-import { refundFulfillmentChargeInTx } from "../fulfillment/charges";
+import { refundFulfillmentChargeExcess, refundFulfillmentChargeInTx } from "../fulfillment/charges";
+import { reserveExternalRefundConfirmationTx } from "../externalRefundConfirmation";
+import { failAndFallbackComponentRightsRefund } from "../fulfillment/componentRights";
+import { computeAvailableDigitalCardRefundCap, computeAvailableDigitalCashRefundCap } from "../digitalCards/refundPayments";
 import { settleCashVarianceSurplus } from "../cashVarianceService";
 import {
   requestAdditionalShiftFunding,
@@ -467,6 +470,9 @@ describe("Forensic Wave 3 — Deep Accounting, Balance Sheet, Treasury Reversals
         if (table === "branches") {
           return [{ id: 1, name: "الرئيسي" }];
         }
+        if (table === "users") {
+          return [{ id: 1, isActive: true, isOwner: true }];
+        }
         return [];
       });
       const insert = vi.fn((target: Table) => ({
@@ -547,6 +553,7 @@ describe("Forensic Wave 3 — Deep Accounting, Balance Sheet, Treasury Reversals
               : [];
           }
           if (table === "branches") return [{ id: 1, name: "الرئيسي" }];
+          if (table === "users") return [{ id: 1, isActive: true, isOwner: true }];
           if (table === "receipts") {
             if (selectedKeys === "direction,amount") {
               return [{ direction: "IN", amount: "250000.00" }];
@@ -570,7 +577,7 @@ describe("Forensic Wave 3 — Deep Accounting, Balance Sheet, Treasury Reversals
         state.tx = { select, insert, update } as unknown as Tx;
       };
 
-      // 1) Plain cashier without external reference on CARD deposit refund -> FORBIDDEN
+      // 1) Plain cashier requesting CARD deposit refund -> routed to Owner PENDING_APPROVAL queue (zero immediate receipt/entry/ref reuse)
       state.operationUser = storedOperationUser({
         id: 2,
         role: "cashier",
@@ -582,38 +589,58 @@ describe("Forensic Wave 3 — Deep Accounting, Balance Sheet, Treasury Reversals
         operationPolicy: null,
       });
       makeDepositTx("CARD", "OPEN");
+      const pendingCardRes = await refundDeposit(
+        {
+          paymentId: 401,
+          amount: "50000.00",
+          reason: "تراجع الزبون عن الطلب",
+          clientRequestId: "dep-card-no-ref",
+        },
+        { userId: 2, branchId: 1, role: "cashier" },
+      );
+      expect(pendingCardRes.pendingApproval).toBe(true);
+      expect(pendingCardRes.refundPaymentId).toBeNull();
+      expect(pendingCardRes.refundReceiptId).toBe(701);
+      expect(state.insertedReceipts[0]).toMatchObject({
+        direction: "OUT",
+        paymentMethod: "CARD",
+        cashBucket: null,
+        status: "PENDING",
+        approvalStatus: "PENDING_APPROVAL",
+        referenceNumber: null,
+      });
+
+      // 2) Plain cashier requesting TREASURY cash bucket on own open shift -> FORBIDDEN
+      state.insertedReceipts = [];
+      makeDepositTx("CASH", "OPEN");
       await expect(
         refundDeposit(
           {
             paymentId: 401,
             amount: "50000.00",
-            reason: "تراجع الزبون عن الطلب",
-            clientRequestId: "dep-card-no-ref",
+            reason: "محاولة صرف من الخزينة بينما الوردية مفتوحة",
+            cashBucket: "TREASURY",
+            clientRequestId: "dep-cash-open-treasury-blocked",
           },
           { userId: 2, branchId: 1, role: "cashier" },
         ),
       ).rejects.toMatchObject({ code: "FORBIDDEN" });
       expect(state.insertedReceipts).toHaveLength(0);
 
-      // 2) Plain cashier WITH external refund reference on CARD deposit refund -> succeeds
-      makeDepositTx("CARD", "OPEN");
-      const cardRes = await refundDeposit(
-        {
-          paymentId: 401,
-          amount: "50000.00",
-          reason: "تراجع الزبون مع إشعار عكس البطاقة",
-          reference: "POS-REV-99412",
-          clientRequestId: "dep-card-with-ref",
-        },
-        { userId: 2, branchId: 1, role: "cashier" },
-      );
-      expect(cardRes.refundReceiptId).toBe(701);
-      expect(state.insertedReceipts[0]).toMatchObject({
-        direction: "OUT",
-        paymentMethod: "CARD",
-        cashBucket: null,
-        referenceNumber: "POS-REV-99412",
-      });
+      // 2b) Even when original shift is CLOSED, plain cashier cannot withdraw from TREASURY
+      makeDepositTx("CASH", "CLOSED");
+      await expect(
+        refundDeposit(
+          {
+            paymentId: 401,
+            amount: "50000.00",
+            reason: "محاولة كاشير سحب من الخزينة بعد إغلاق الوردية",
+            clientRequestId: "dep-cash-closed-cashier-blocked",
+          },
+          { userId: 2, branchId: 1, role: "cashier" },
+        ),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      expect(state.insertedReceipts).toHaveLength(0);
 
       // 3) Closed-shift CASH deposit refund by owner/manager without open drawer -> routes to TREASURY
       state.insertedReceipts = [];
@@ -691,6 +718,9 @@ describe("Forensic Wave 3 — Deep Accounting, Balance Sheet, Treasury Reversals
         if (table === "branches") {
           return [{ id: 1, name: "الرئيسي" }];
         }
+        if (table === "users") {
+          return [{ id: 1, isActive: true, isOwner: true }];
+        }
         if (table === "invoices") {
           return [{ id: 500 }];
         }
@@ -715,6 +745,16 @@ describe("Forensic Wave 3 — Deep Accounting, Balance Sheet, Treasury Reversals
         execute: vi.fn(async () => [[{ net: "200000.00" }]]),
       } as unknown as Tx;
 
+      state.operationUser = storedOperationUser({
+        id: 1,
+        role: "admin",
+        isActive: true,
+        isOwner: true,
+        customRoleId: null,
+        branchId: 1,
+        permissionsOverride: null,
+        operationPolicy: null,
+      });
       const res = await refundFulfillmentChargeInTx(
         state.tx,
         {
@@ -748,6 +788,143 @@ describe("Forensic Wave 3 — Deep Accounting, Balance Sheet, Treasury Reversals
       expect(invoiceLockIdx).toBeGreaterThan(branchLockIdx);
       expect(chargeLockIdx).toBeGreaterThan(invoiceLockIdx);
       expect(paymentLockIdx).toBeGreaterThan(chargeLockIdx);
+    });
+
+    it("blocks non-owner cashier from refundFulfillmentChargeInTx TREASURY fallback and rejects incoming payment refs in reserveExternalRefundConfirmationTx", async () => {
+      state.operationUser = storedOperationUser({
+        id: 2,
+        role: "cashier",
+        isActive: true,
+        isOwner: false,
+        customRoleId: null,
+        branchId: 1,
+        permissionsOverride: null,
+        operationPolicy: null,
+      });
+      const selectCashier = makeChainSelect((table) => {
+        if (table === "fulfillmentChargePayments") {
+          return [{ id: 91, chargeId: 42, kind: "COLLECTION", receiptId: 301, amount: "25000.00" }];
+        }
+        if (table === "receipts") {
+          return [{
+            id: 301, branchId: 1, invoiceId: 500, shiftId: 66, direction: "IN",
+            amount: "200000.00", paymentMethod: "CASH", cashBucket: "DRAWER",
+            status: "COMPLETED", approvalStatus: "APPROVED",
+          }];
+        }
+        if (table === "shifts") return [{ id: 66, branchId: 1, userId: 2, status: "CLOSED" }];
+        if (table === "branches") return [{ id: 1, name: "الرئيسي" }];
+        if (table === "users") return [{ id: 2, isActive: true, isOwner: false }];
+        return [];
+      });
+      state.tx = { select: selectCashier, insert: vi.fn(), update: vi.fn() } as unknown as Tx;
+      await expect(
+        refundFulfillmentChargeInTx(
+          state.tx,
+          {
+            id: 42, expectedVersion: 3, originalPaymentId: 91, amount: "25000.00",
+            reason: "محاولة كاشير سحب من الخزينة", clientRequestId: "fc-cashier-treasury-blocked",
+          },
+          { userId: 2, branchId: 1, role: "cashier", isOwner: false },
+        ),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+      // Incoming payment reference POS-9912 must be rejected as refund confirmation
+      const selectAttempt = makeChainSelect((table) => {
+        if (table === "externalPaymentAttempts") {
+          return [{ id: 10, normalizedReference: "POS-9912" }];
+        }
+        return [];
+      });
+      await expect(
+        reserveExternalRefundConfirmationTx(
+          { select: selectAttempt, insert: vi.fn(), update: vi.fn() } as unknown as Tx,
+          { receiptId: 77, method: "CARD", reference: "pos-9912" },
+        ),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+
+      // Incoming receipt reference RV-7788 must also be rejected
+      const selectReceiptRef = makeChainSelect((table) => {
+        if (table === "receipts") {
+          return [{ id: 55, direction: "IN", status: "COMPLETED", refNorm: "RV-7788", referenceNumber: "RV-7788" }];
+        }
+        return [];
+      });
+      await expect(
+        reserveExternalRefundConfirmationTx(
+          { select: selectReceiptRef, insert: vi.fn(), update: vi.fn() } as unknown as Tx,
+          { receiptId: 78, method: "TRANSFER", reference: "rv-7788" },
+        ),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+    });
+
+    it("blocks refundFulfillmentChargeExcess when source receipt is NOT a standalone FULFILLMENT_CHARGE_COLLECTION, blocks non-owner componentRights TREASURY fallback, and caps digital MIXED cash refund", async () => {
+      // 1) 60k combined invoice+charge receipt lacks FULFILLMENT_CHARGE_COLLECTION:R:* -> rejected
+      state.operationUser = storedOperationUser({
+        id: 1, role: "admin", isActive: true, isOwner: true,
+        customRoleId: null, branchId: 1, permissionsOverride: null, operationPolicy: null,
+      });
+      const selectExcess = makeChainSelect((table) => {
+        if (table === "receipts") {
+          return [{
+            id: 901, branchId: 1, invoiceId: 500, shiftId: 66,
+            partyType: "CUSTOMER", partyId: 9, direction: "IN",
+            amount: "60000.00", paymentMethod: "CARD", cashBucket: null,
+            status: "COMPLETED", approvalStatus: "APPROVED",
+          }];
+        }
+        if (table === "fulfillmentChargePayments") {
+          return [{ id: 1, chargeId: 42, receiptId: 901, kind: "COLLECTION", amount: "10000.00" }];
+        }
+        if (table === "accountingEntries") {
+          return []; // combined invoice sale receipt, NOT FULFILLMENT_CHARGE_COLLECTION:R:901
+        }
+        return [];
+      });
+      state.tx = { select: selectExcess, insert: vi.fn(), update: vi.fn() } as unknown as Tx;
+      await expect(
+        refundFulfillmentChargeExcess(
+          {
+            id: 42, expectedVersion: 3, originalReceiptId: 901, amount: "50000.00",
+            reason: "محاولة صرف حصة البضاعة كفائض أجور", reference: "REF-NEW-1",
+            clientRequestId: "fc-excess-goods-blocked",
+          },
+          { userId: 1, branchId: 1, role: "admin", isOwner: true },
+        ),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+
+      // 2) Non-owner manager cannot pull TREASURY cash in failAndFallbackComponentRightsRefund
+      state.operationUser = storedOperationUser({
+        id: 3, role: "manager", isActive: true, isOwner: false,
+        customRoleId: null, branchId: 1, permissionsOverride: null, operationPolicy: null,
+      });
+      const selectCr = makeChainSelect((table) => {
+        if (table === "componentRightsRefunds") {
+          return [{ bindingId: 1, adjustmentId: 2, invoiceId: 500, settlementId: 3, branchId: 1 }];
+        }
+        if (table === "branches") return [{ id: 1, name: "الرئيسي" }];
+        if (table === "users") return [{ id: 3, isActive: true, isOwner: false }];
+        return [];
+      });
+      state.tx = { select: selectCr, insert: vi.fn(), update: vi.fn() } as unknown as Tx;
+      await expect(
+        failAndFallbackComponentRightsRefund(
+          {
+            receiptId: 99, reason: "رفض المصرف للبطاقة",
+            fallbackMode: "CASH", cashBucket: "TREASURY",
+            clientRequestId: "cr-treasury-manager-blocked",
+          },
+          { userId: 3, branchId: 1, role: "manager", isOwner: false },
+        ),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+      // 3) Mixed digital card caps prevent 30k refund from draining 20k CARD as CASH
+      const cardCap = computeAvailableDigitalCardRefundCap("20000.00", []);
+      const cashCap = computeAvailableDigitalCashRefundCap("10000.00", []);
+      expect(cardCap.toFixed(2)).toBe("20000.00");
+      expect(cashCap.toFixed(2)).toBe("10000.00");
+      expect(cardCap.gte("30000.00")).toBe(false);
+      expect(cashCap.gte("30000.00")).toBe(false);
     });
 
     it("preserves original cashier shiftId on EMPLOYEE_ADVANCE approval when open and routes to TREASURY when closed without overwriting with owner's shift", async () => {
@@ -839,6 +1016,7 @@ describe("Forensic Wave 3 — Deep Accounting, Balance Sheet, Treasury Reversals
             ];
           }
           if (table === "branches") return [{ id: 1, name: "الرئيسي" }];
+          if (table === "users") return [{ id: 1, isActive: true, isOwner: true }];
           return [];
         });
         const update = vi.fn((target: Table) => ({
@@ -918,6 +1096,7 @@ describe("Forensic Wave 3 — Deep Accounting, Balance Sheet, Treasury Reversals
             return [{ id: 1, isActive: true, isOwner: true }];
           }
           if (table === "branches") return [{ id: 1, name: "الرئيسي" }];
+          if (table === "users") return [{ id: 1, isActive: true, isOwner: true }];
           if (table === "receipts") {
             if (selectedKeys === "direction,amount") {
               return [{ direction: "IN", amount: "300000.00" }];
@@ -1046,6 +1225,7 @@ describe("Forensic Wave 3 — Deep Accounting, Balance Sheet, Treasury Reversals
             }
             if (table === "users") return activeOwners;
             if (table === "branches") return [{ id: 1, name: "الرئيسي" }];
+          if (table === "users") return [{ id: 1, isActive: true, isOwner: true }];
             if (table === "receipts") {
               if (selectedKeys === "direction,amount") {
                 return [{ direction: "IN", amount: "500000.00" }];

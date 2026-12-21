@@ -696,6 +696,7 @@ export async function composeCheckoutChargesInTx<T>(
       eventType: "CHECKOUT_CHARGES_LINKED",
       payload: {
         chargeIds: linkedChargeIds,
+        ownedChargeIds: serviceRows.map((r) => r.id),
         workOrderIds: carrierWorkOrderIds,
       } as never,
       actorUserId: actor.userId,
