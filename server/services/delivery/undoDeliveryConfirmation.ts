@@ -748,14 +748,23 @@ export async function undoDeliveryConfirmation(
       const [cdiffAgg] = await tx
         .select({
           netDiff: sql<string>`COALESCE(SUM(CASE
-            WHEN ${accountingEntries.dedupeKey} LIKE ${`DELIVERY_FEE_ACCRUAL:COUNTER_DIFF:${consignmentId}%`}
+            WHEN ${accountingEntries.dedupeKey} = ${`DELIVERY_FEE_ACCRUAL:COUNTER_DIFF:${consignmentId}`}
+              OR ${accountingEntries.dedupeKey} LIKE ${`DELIVERY_FEE_ACCRUAL:COUNTER_DIFF:${consignmentId}:%`}
               OR ${accountingEntries.dedupeKey} LIKE ${`DELIVERY_FEE_ACCRUAL_UNDO:COUNTER_DIFF:${consignmentId}:%`} THEN ${accountingEntries.amount}
             WHEN ${accountingEntries.dedupeKey} LIKE ${`DELIVERY_FEE_PAID:COUNTER_DIFF:${consignmentId}:%`}
               OR ${accountingEntries.dedupeKey} LIKE ${`DELIVERY_FEE_OFFSET:COUNTER_DIFF:${consignmentId}:%`} THEN -${accountingEntries.amount}
             ELSE 0 END), 0)`,
         })
         .from(accountingEntries)
-        .where(sql`${accountingEntries.dedupeKey} LIKE ${`DELIVERY_FEE_%:COUNTER_DIFF:${consignmentId}%`}`);
+        .where(
+          or(
+            eq(
+              accountingEntries.dedupeKey,
+              `DELIVERY_FEE_ACCRUAL:COUNTER_DIFF:${consignmentId}`,
+            ),
+            sql`${accountingEntries.dedupeKey} LIKE ${`DELIVERY_FEE_%:COUNTER_DIFF:${consignmentId}:%`}`,
+          ),
+        );
       const revCounterDiff = round2(Decimal.max(0, money(cdiffAgg?.netDiff ?? "0")));
       if (revCounterDiff.gt(0)) {
         await postEntry(tx, {

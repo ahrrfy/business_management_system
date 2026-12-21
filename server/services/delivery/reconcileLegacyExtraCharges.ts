@@ -1343,6 +1343,34 @@ export async function settleLegacyReclassLiability(
         accountingEntryId: Number(existingSettle.id),
       };
     }
+    const [chargeRow] = await tx
+      .select({
+        id: fulfillmentCharges.id,
+        status: fulfillmentCharges.status,
+        amount: fulfillmentCharges.amount,
+        paidAmount: fulfillmentCharges.paidAmount,
+      })
+      .from(fulfillmentCharges)
+      .where(eq(fulfillmentCharges.id, input.chargeId))
+      .for("update")
+      .limit(1);
+    const collectibleLeft = chargeRow
+      ? money(chargeRow.amount).minus(money(chargeRow.paidAmount ?? 0))
+      : money(0);
+    if (
+      chargeRow &&
+      chargeRow.status !== "CANCELLED" &&
+      collectibleLeft.gt(0)
+    ) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن تسوية التزام إعادة التصنيف قبل إغلاق مطالبة الأجر القابلة للتحصيل",
+          why: `الأجر الإضافي #${input.chargeId} ما زال يحمل مبلغاً قابلاً للتحصيل (${toDbMoney(collectibleLeft)} د.ع)، وتسوية الالتزام الآن قد تُحدث دائن عميل مكرراً عند التحصيل.`,
+          doThis: "أنهِ تحصيل أو إلغاء مطالبة الأجر أولاً ثم نفّذ التسوية غير النقدية.",
+        }),
+      });
+    }
     const amt = round2(money(accrual.amount));
     if (input.dryRun) {
       return {

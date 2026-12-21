@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, or, sql } from "drizzle-orm";
 import type Decimal from "decimal.js";
 import {
   customers,
@@ -2948,6 +2948,29 @@ export function refundFulfillmentCourierExcess(
         );
       if (amount.plus(refunded).gt(money(evidence.amount)))
         throw fulfillmentError("الرد يتجاوز صافي أمانة القبض الزائد الأصلية");
+      // Check if delivery confirmation was undone and excess liability already reversed
+      const [undoAgg] = await tx
+        .select({
+          netExcess: sql<string>`COALESCE(SUM(${accountingEntries.amount}), 0)`,
+        })
+        .from(accountingEntries)
+        .where(
+          or(
+            sql`${accountingEntries.dedupeKey} LIKE ${`FULFILLMENT_COURIER_EXCESS:${cn.id}:%`}`,
+            sql`${accountingEntries.dedupeKey} LIKE ${`FULFILLMENT_COURIER_EXCESS_UNDO:${cn.id}:%`}`,
+          ),
+        );
+      const netAvailableExcess = money(undoAgg?.netExcess ?? "0");
+      if (netAvailableExcess.lte(0)) {
+        throw fulfillmentError(
+          "تم التراجع عن تأكيد التسليم وعكس فائض المندوب؛ لا يمكن صرفه مرة ثانية",
+        );
+      }
+      if (amount.plus(refunded).gt(netAvailableExcess)) {
+        throw fulfillmentError(
+          "الرد يتجاوز صافي أمانة القبض الزائد المتبقية بعد التراجع",
+        );
+      }
       const { receiptId, bucket } = await writeReceiptTx(
         tx,
         row,

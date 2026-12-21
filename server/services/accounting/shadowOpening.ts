@@ -964,7 +964,7 @@ export async function readOperationalBalanceSnapshot(
         GREATEST(0, CAST(i.total AS DECIMAL(15,2)) - CAST(i.paidAmount AS DECIMAL(15,2)) - CAST(i.returnedTotal AS DECIMAL(15,2))) AS amount
       FROM invoices i
       WHERE i.customerId IS NULL
-        AND i.status NOT IN ('CANCELLED', 'SUPERSEDED', 'PAID', 'RETURNED')
+        AND i.invoiceStatus NOT IN ('CANCELLED', 'SUPERSEDED', 'PAID', 'RETURNED')
         AND i.createdAt < ${asOfExclusiveUtc}
       UNION ALL
       SELECT fc.branchId AS branchId,
@@ -1802,15 +1802,15 @@ export async function readOperationalBalanceSnapshot(
     FROM receipts r
     WHERE r.cashBucket = 'TREASURY'
       AND r.direction = 'IN'
-      AND r.status = 'PENDING'
-      AND r.approvalStatus = 'APPROVED'
+      AND r.receiptStatus = 'PENDING'
+      AND r.receiptApprovalStatus = 'APPROVED'
       AND r.paymentMethod = 'CASH'
       AND r.referenceNumber LIKE 'CD-%'
       AND r.createdAt < ${asOfExclusiveUtc}
       AND NOT EXISTS (
         SELECT 1 FROM receipts rc
         WHERE rc.referenceNumber = CONCAT('CD-CANCEL-', r.id)
-          AND rc.status = 'COMPLETED'
+          AND rc.receiptStatus = 'COMPLETED'
       )
     GROUP BY r.branchId
   `);
@@ -1871,8 +1871,8 @@ export async function readOperationalBalanceSnapshot(
     WHERE r.workOrderId IS NOT NULL
       AND r.direction = 'OUT'
       AND r.paymentMethod <> 'CASH'
-      AND r.approvalStatus = 'PENDING_APPROVAL'
-      AND r.status = 'PENDING'
+      AND r.receiptApprovalStatus = 'PENDING_APPROVAL'
+      AND r.receiptStatus = 'PENDING'
       AND r.createdAt < ${asOfExclusiveUtc}
       AND COALESCE(r.internalNote, '') NOT LIKE '%:DEFERRED_APPLY%'
       AND COALESCE(r.internalNote, '') NOT LIKE '%:REPLACED_BY:%'

@@ -28,6 +28,10 @@ describe("Wave C2 (PR 7): Accounting, GL Reconciliation, Commissions, Z-Report &
     expect(shadow).toContain("receipts.CD.pendingInTransit");
     expect(shadow).toContain("DELIVERY_FEE_%:COUNTER_DIFF:%");
     expect(shadow).toContain("guest.invoices+fulfillmentCharges.unpaid");
+    expect(shadow).toContain("i.invoiceStatus");
+    expect(shadow).toContain("r.receiptStatus");
+    expect(shadow).toContain("r.receiptApprovalStatus");
+    expect(shadow).toContain("rc.receiptStatus");
     expect(shadow).toContain("NOT LIKE '%:DEFERRED_APPLY%'");
     expect(shadow).toContain("PAYMENT_IN:COURIER_DELIVERY_UNDO:");
   });
