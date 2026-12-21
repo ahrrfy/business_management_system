@@ -283,6 +283,47 @@ describe("PR 8B functional, print, dispatch, and payee parity fixes", () => {
     );
     expect(draftHtml).toContain("20,000");
     expect(draftHtml).not.toContain("30,000");
+
+    // Mixed checkout: 5,000 retail COUNTER fee + 3,000 custom work-order COUNTER fee + 15,000 goods paid now => 8,000 held, 23,000 total collected now
+    const mixedHeldHtml = renderToStaticMarkup(
+      React.createElement(ReceiptOverlay, {
+        lastSale: {
+          invoiceNumbers: ["130057"],
+          workOrderNumbers: ["WO-701"],
+          totalStr: "35000.00",
+          changeStr: null,
+          creditStr: "20000.00",
+          collectedNowStr: "15000.00",
+          paymentMode: "PREPAID",
+          createdAtIso: "2026-08-15T09:30:00.000Z",
+          printFailures: 0,
+          workOrders: [
+            {
+              orderNumber: "WO-701",
+              total: "20000.00",
+              hasDelivery: true,
+              deliveryFee: "3000.00",
+              deliveryFeeCollection: "COUNTER",
+            },
+          ],
+          receipts: [
+            {
+              receiptNumber: "130057",
+              date: "15/08/2026",
+              items: [{ name: "قرطاسية", quantity: 1, price: "15000", total: "15000" }],
+              subtotal: "15000",
+              total: "15000",
+              paid: "15000",
+              heldDeliveryFee: "5000",
+            },
+          ],
+        },
+        onReprint: vi.fn(),
+        onClose: vi.fn(),
+      }),
+    );
+    expect(mixedHeldHtml).toContain("8,000");
+    expect(mixedHeldHtml).toContain("23,000");
   });
 
   it("Fix 5: DispatchDialog enforces explicit shop-absorption confirmation when COUNTER fee exceeds held amount, and InvoiceDispatchDialog & dispatch.ts protect held fees", () => {

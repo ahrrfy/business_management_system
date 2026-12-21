@@ -53,8 +53,16 @@ export function ReceiptOverlay({
           : D(0);
     return sum.plus(f);
   }, D(0));
-  const heldDeliveryFeeD = receiptHeldFeeD.gt(0)
-    ? receiptHeldFeeD
+  const workOrderHeldFeeD = (lastSale.workOrders ?? []).reduce((sum, w) => {
+    const f =
+      w.hasDelivery && w.deliveryFeeCollection === "COUNTER"
+        ? D(w.deliveryFee ?? 0).clamp(0, Infinity)
+        : D(0);
+    return sum.plus(f);
+  }, D(0));
+  const combinedDocumentHeldFeeD = receiptHeldFeeD.plus(workOrderHeldFeeD);
+  const heldDeliveryFeeD = combinedDocumentHeldFeeD.gt(0)
+    ? combinedDocumentHeldFeeD
     : deliveryDeparture?.feeCollection === "COUNTER"
       ? D(deliveryDeparture.deliveryFee ?? 0).clamp(0, Infinity)
       : D(0);
