@@ -4,6 +4,7 @@ import {
   createPostingIntent,
   debitLine,
   creditLine,
+  signedPostingLines,
   type AccountRole,
 } from "../accounting/postingEngine";
 import { paymentAccountRole } from "../delivery/posting";
@@ -73,6 +74,17 @@ export function chargeCostIntent(cost: Decimal, payable: ChargePayableRole) {
     {
       roleDebits: { OPERATING_EXPENSE: cost },
       roleCredits: { [payable]: cost },
+    },
+  );
+}
+export function chargeCostReversalIntent(cost: Decimal, payable: ChargePayableRole) {
+  return createPostingIntent(
+    "FULFILLMENT_CHARGE_COST",
+    "ADJUST",
+    signedPostingLines("OPERATING_EXPENSE", payable, cost.negated()),
+    {
+      roleDebits: { [payable]: cost },
+      roleCredits: { OPERATING_EXPENSE: cost },
     },
   );
 }

@@ -463,7 +463,9 @@ export async function cancelDeliveryAssignmentInTx(
           (r) => r.direction === "IN" && r.status === "COMPLETED",
         );
         if (inv && srcRec) {
-          const method = srcRec.paymentMethod === "CASH" ? "CASH" : "CARD";
+          const method = (["CASH", "CARD", "TRANSFER", "WALLET"].includes(String(srcRec.paymentMethod))
+            ? String(srcRec.paymentMethod)
+            : "CARD") as "CASH" | "CARD" | "TRANSFER" | "WALLET";
           if (method === "CASH" && !prelockedCashForHeldFee) {
             const src = await shiftIdForCashTx(
               tx,
@@ -582,6 +584,17 @@ export async function cancelDeliveryAssignmentInTx(
               .where(eq(invoices.id, Number(inv.id)));
           }
 
+          if (woIds.length > 0) {
+            await tx
+              .update(workOrders)
+              .set({ deliveryFeeCollection: "COURIER" })
+              .where(
+                and(
+                  inArray(workOrders.id, woIds),
+                  eq(workOrders.deliveryFeeCollection, "COUNTER"),
+                ),
+              );
+          }
           if (excessCredit.gt(0)) {
             const rCreditIn = await tx.insert(receipts).values({
               branchId: Number(cn.branchId),

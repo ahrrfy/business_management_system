@@ -621,6 +621,30 @@ export async function correctSaleInTx(
     //    reception/deposits.ts + returnService.ts). حينها detachedSum < paidAmount، فيُعيد
     //    الترحيلُ تحميلَ الفرق ذمّةً وهميّةً على العميل. الحلّ: لا نُصحّح إن اختلّ المجموع — بل
     //    نوجّه لإلغاءٍ كامل ثمّ إعادة بيع. (المجموع محسوبٌ قبل أيّ تعديل ⇒ رفضٌ فاشلٌ نظيف.)
+    // حارس أمانة أجرة التوصيل المعلّقة: لا نُصحّح فاتورة عليها طلب رد أجرة غير نقدي قيد اعتماد المالك.
+    const [pendingFeeRefund] = await tx
+      .select({ id: receipts.id })
+      .from(receipts)
+      .where(
+        and(
+          eq(receipts.invoiceId, input.originalInvoiceId),
+          eq(receipts.direction, "OUT"),
+          eq(receipts.status, "PENDING"),
+          eq(receipts.approvalStatus, "PENDING_APPROVAL"),
+          sql`${receipts.internalNote} LIKE '%"kind":"FEE"%'`,
+        ),
+      )
+      .limit(1);
+    if (pendingFeeRefund) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعذّر تصحيح الفاتورة",
+          why: "يوجد طلب رد أمانة أجرة توصيل معلّق بانتظار اعتماد المالك على هذه الفاتورة",
+          doThis: "احسم طلب رد الأجرة من شاشة الاعتمادات أولاً ثم أعد تصحيح الفاتورة",
+        }),
+      });
+    }
     const directPayRcpts = await tx.select().from(receipts).where(and(
       eq(receipts.invoiceId, input.originalInvoiceId),
       eq(receipts.direction, "IN"),
@@ -1069,6 +1093,27 @@ export async function correctSaleInTx(
     }, actor,
     );
     const newId = repost.invoiceId;
+    // نقل أمانة أجرة التوصيل (DELIVERY_FEE_HELD) للفاتورة المصحّحة مع حفظ رقم المرجع الأصلي غير القابل للتعديل.
+    if (Number(input.originalInvoiceId) !== Number(newId)) {
+      await tx
+        .update(receipts)
+        .set({ invoiceId: newId })
+        .where(
+          and(
+            eq(receipts.invoiceId, input.originalInvoiceId),
+            sql`EXISTS (SELECT 1 FROM accountingEntries ae WHERE ae.receiptId = ${receipts.id} AND ae.entryType = 'DELIVERY_FEE_HELD')`,
+          ),
+        );
+      await tx
+        .update(accountingEntries)
+        .set({ invoiceId: newId })
+        .where(
+          and(
+            eq(accountingEntries.invoiceId, input.originalInvoiceId),
+            eq(accountingEntries.entryType, "DELIVERY_FEE_HELD"),
+          ),
+        );
+    }
     // نفس وعاء createSaleInTx: الصافي التجاري، دون الهدايا أو الضريبة أو الشحن.
     const [replacement] = await tx.select({
       subtotal: invoices.subtotal,

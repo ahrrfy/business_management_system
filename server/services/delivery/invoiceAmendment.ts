@@ -4,6 +4,7 @@ import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 import {
+  accountingEntries,
   deliveryConsignments,
   deliveryLedgerEntries,
   deliveryParties,
@@ -457,6 +458,27 @@ export async function rebindCorrectedInvoiceDeliveryTx(
         sql`NOT EXISTS (SELECT 1 FROM accountingEntries ae WHERE ae.receiptId=${receipts.id} AND ae.entryType='DELIVERY_FEE_HELD')`,
       ),
     );
+  // نقل أمانة أجرة التوصيل (DELIVERY_FEE_HELD) للفاتورة المصححة مع بقاء رقم المرجع الأصلي ثابتاً.
+  if (Number(state.cn.invoiceId) !== Number(invoiceId)) {
+    await tx
+      .update(receipts)
+      .set({ invoiceId })
+      .where(
+        and(
+          eq(receipts.invoiceId, Number(state.cn.invoiceId)),
+          sql`EXISTS (SELECT 1 FROM accountingEntries ae WHERE ae.receiptId=${receipts.id} AND ae.entryType='DELIVERY_FEE_HELD')`,
+        ),
+      );
+    await tx
+      .update(accountingEntries)
+      .set({ invoiceId })
+      .where(
+        and(
+          eq(accountingEntries.invoiceId, Number(state.cn.invoiceId)),
+          eq(accountingEntries.entryType, "DELIVERY_FEE_HELD"),
+        ),
+      );
+  }
   await bumpShipmentLeaderClaimVersionTx(tx, Number(state.cn.id));
   await appendDeliveryEvent(tx, {
     eventKey: `CN:${state.cn.id}:INVOICE_CORRECTED:${key}`,

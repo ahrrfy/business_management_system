@@ -4,8 +4,10 @@ import { splitWorkOrderMaterialValue } from "@shared/workOrderMaterialCost";
 import { loadWorkOrderDepositReceiptBalances, loadWorkOrderDepositReceiptSet } from "./depositReceiptSet";
 // إلغاء أمر شغل: يعيد المواد المُستهلَكة للمخزون ويسترد العربون المقبوض (إن وُجد).
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq, isNull, like, notLike, or, sql } from "drizzle-orm";
-import { accountingEntries, customers, invoices, orderPayments, receipts, receptionDrafts, shifts, users, workOrderMaterials, workOrders } from "../../../drizzle/schema";
+import { and, asc, desc, eq, inArray, isNull, like, notLike, or, sql } from "drizzle-orm";
+import { accountingEntries, customers, invoices, orderPayments, receipts, receptionDrafts, shifts, users, workOrderEvents, workOrderMaterials, workOrders } from "../../../drizzle/schema";
+import { fulfillmentChargePayments, fulfillmentCharges } from "../../../drizzle/fulfillmentSchema";
+import { cancelUnpaidInvoiceChargeInTx, refundFulfillmentChargeInTx } from "../fulfillment/charges";
 import { extractInsertId } from "../../lib/insertId";
 import type { Tx } from "../../db";
 import { applyValuedInboundMovement, isBundleVariant, isServiceVariant } from "../inventoryService";
@@ -991,6 +993,156 @@ export async function cancelWorkOrderInTx(
       });
     }
 
+    }
+
+    // تفكيك الأجور المرتبطة بأمر الشغل عبر CHECKOUT_CHARGES_LINKED:
+    // • إن بقي أمر شغل شقيق نشط: نرحّل الحدث لأول شقيق نشط ولا نلغي الأجر المشترك بعد.
+    // • إن كان هذا آخر أمر شغل نشط: نلغي/نرد الأجور الحصرية (ownedChargeIds) فقط، ونرفض
+    //   بأمان إن كان هناك أجر مدفوع بوسيلة غير نقدية قبل ردّه.
+    const linkedChargeEvents = await tx
+      .select()
+      .from(workOrderEvents)
+      .where(
+        and(
+          eq(workOrderEvents.branchId, Number(wo.branchId)),
+          eq(workOrderEvents.eventType, "CHECKOUT_CHARGES_LINKED"),
+          sql`JSON_CONTAINS(JSON_EXTRACT(${workOrderEvents.payload}, '$.workOrderIds'), ${JSON.stringify(workOrderId)})`,
+        ),
+      );
+    const directLinkedEvents = await tx
+      .select()
+      .from(workOrderEvents)
+      .where(
+        and(
+          eq(workOrderEvents.workOrderId, workOrderId),
+          eq(workOrderEvents.eventType, "CHECKOUT_CHARGES_LINKED"),
+        ),
+      );
+    const allLinkedEventsMap = new Map<number, typeof directLinkedEvents[number]>();
+    for (const ev of [...linkedChargeEvents, ...directLinkedEvents]) {
+      allLinkedEventsMap.set(Number(ev.id), ev);
+    }
+    for (const ev of Array.from(allLinkedEventsMap.values())) {
+      const payload = (ev.payload ?? {}) as {
+        chargeIds?: number[];
+        ownedChargeIds?: number[];
+        workOrderIds?: number[];
+      };
+      const siblingIds = Array.from(
+        new Set((payload.workOrderIds ?? [workOrderId]).map(Number).filter((id) => Number.isInteger(id) && id > 0 && id !== workOrderId)),
+      );
+      const activeSiblings = siblingIds.length
+        ? await tx
+            .select({ id: workOrders.id })
+            .from(workOrders)
+            .where(and(inArray(workOrders.id, siblingIds), sql`${workOrders.status} <> 'CANCELLED'`))
+            .orderBy(asc(workOrders.id))
+        : [];
+      if (activeSiblings.length > 0) {
+        if (Number(ev.workOrderId) === workOrderId) {
+          const nextOwnerId = Number(activeSiblings[0]!.id);
+          await tx.insert(workOrderEvents).values({
+            eventKey: `WO:${nextOwnerId}:CHECKOUT_CHARGES_LINKED:RELINK:${ev.id}`,
+            workOrderId: nextOwnerId,
+            eventType: "CHECKOUT_CHARGES_LINKED",
+            payload: {
+              ...payload,
+              workOrderIds: activeSiblings.map((s) => Number(s.id)),
+            } as never,
+            actorUserId: actor.userId,
+            branchId: Number(wo.branchId),
+          });
+        }
+        continue;
+      }
+      const exclusiveIds = Array.from(
+        new Set(
+          (payload.ownedChargeIds ?? payload.chargeIds ?? [])
+            .map(Number)
+            .filter((id) => Number.isInteger(id) && id > 0),
+        ),
+      ).sort((a, b) => a - b);
+      if (exclusiveIds.length === 0) continue;
+      const chargeRows = await tx
+        .select()
+        .from(fulfillmentCharges)
+        .where(inArray(fulfillmentCharges.id, exclusiveIds))
+        .orderBy(asc(fulfillmentCharges.id))
+        .for("update");
+      for (const ch of chargeRows) {
+        if (ch.status === "CANCELLED") continue;
+        // في المسارات القديمة (بلا ownedChargeIds) لا نلغي أجوراً مستقلة مرتبطة بفاتورة أو طلب توصيل آخر.
+        if (payload.ownedChargeIds == null && (ch.invoiceId != null || ch.requestId != null)) continue;
+        const paidNet = round2(Decimal.max(0, money(ch.paidAmount).minus(money(ch.refundedAmount))));
+        if (paidNet.gt(0)) {
+          const collections = await tx
+            .select({
+              paymentId: fulfillmentChargePayments.id,
+              amount: fulfillmentChargePayments.amount,
+              receiptId: fulfillmentChargePayments.receiptId,
+              paymentMethod: receipts.paymentMethod,
+            })
+            .from(fulfillmentChargePayments)
+            .innerJoin(receipts, eq(receipts.id, fulfillmentChargePayments.receiptId))
+            .where(
+              and(
+                eq(fulfillmentChargePayments.chargeId, ch.id),
+                eq(fulfillmentChargePayments.kind, "COLLECTION"),
+                eq(receipts.status, "COMPLETED"),
+              ),
+            )
+            .orderBy(asc(fulfillmentChargePayments.id));
+          if (collections.some((c) => c.paymentMethod !== "CASH")) {
+            throw new TRPCError({
+              code: "PRECONDITION_FAILED",
+              message: appErrorMessage({
+                what: `تعذّر إلغاء أمر الشغل ${wo.orderNumber} قبل رد الأجر الإضافي غير النقدي`,
+                why: `الأجر الإضافي #${ch.id} مدفوع بوسيلة غير نقدية ويحتاج استرداداً مستقلّاً بمرجع المزوّد`,
+                doThis: "استرد الأجر الإضافي غير النقدي من شاشة الأجور أولاً ثم أعد إلغاء أمر الشغل",
+              }),
+            });
+          }
+          const feeShiftId = await resolveCashSinkShift();
+          if (cashSinkBucket === "TREASURY") assertTreasuryOutException("WORK_ORDER_CANCELLATION_COMPENSATION");
+          let left = paidNet;
+          for (const coll of collections) {
+            if (!left.gt(0)) break;
+            const take = round2(Decimal.min(left, money(coll.amount)));
+            if (!take.gt(0)) continue;
+            await refundFulfillmentChargeInTx(
+              tx,
+              {
+                id: ch.id,
+                expectedVersion: ch.version,
+                originalPaymentId: coll.paymentId,
+                amount: toDbMoney(take),
+                reason: `إلغاء أمر الشغل ${wo.orderNumber}: ${reason}`,
+                clientRequestId: `wo-cancel-ch-${workOrderId}-${ch.id}-${coll.paymentId}`,
+                cashBucket: cashSinkBucket,
+                tenderOverride: {
+                  method: "CASH",
+                  cashBucket: cashSinkBucket,
+                  shiftId: cashSinkBucket === "DRAWER" ? feeShiftId : null,
+                },
+                skipBranchCheck: true,
+              },
+              actor,
+            );
+            ch.version += 1;
+            left = round2(left.minus(take));
+            refundedAmountD = refundedAmountD.plus(take);
+          }
+        }
+        await cancelUnpaidInvoiceChargeInTx(
+          tx,
+          {
+            id: ch.id,
+            reason: `إلغاء أمر الشغل ${wo.orderNumber}: ${reason}`,
+            skipBranchCheck: true,
+          },
+          actor,
+        );
+      }
     }
 
     await tx.update(workOrders).set({

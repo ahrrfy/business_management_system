@@ -449,7 +449,7 @@ export async function reverseUnremittedDeliveryConsignment(
   }
   await tx
     .update(deliveryConsignments)
-    .set(isFullReturn
+    .set(isFullReturn && cn.parcelStatus !== "DELIVERED"
       ? {
           counterSettledAmount: toDbMoney(newCounterSettled),
           status: "RETURNED",
@@ -461,13 +461,19 @@ export async function reverseUnremittedDeliveryConsignment(
       : {
           counterSettledAmount: toDbMoney(newCounterSettled),
           moneyStatus: targetMoneyStatus,
+          ...(isFullReturn
+            ? {
+                notes: sql`CONCAT(COALESCE(${deliveryConsignments.notes}, ''), ' | مرتجع بيع بعد التسليم')`,
+              }
+            : {}),
         })
     .where(eq(deliveryConsignments.id, Number(cn.id)));
 
+  const preserveDeliveredOnReturn = isFullReturn && cn.parcelStatus === "DELIVERED";
   await appendDeliveryEvent(tx, {
-    eventKey: `CN:${cn.id}:${isFullReturn ? "PARCEL_RETURNED" : "RETURN_SETTLEMENT"}:SALE_RETURN:${eventKeySuffix}`,
+    eventKey: `CN:${cn.id}:${isFullReturn && !preserveDeliveredOnReturn ? "PARCEL_RETURNED" : "RETURN_SETTLEMENT"}:SALE_RETURN:${eventKeySuffix}`,
     consignmentId: Number(cn.id),
-    eventType: isFullReturn ? "PARCEL_RETURNED" : "RETURN_SETTLEMENT",
+    eventType: isFullReturn && !preserveDeliveredOnReturn ? "PARCEL_RETURNED" : "RETURN_SETTLEMENT",
     fromParcelStatus: cn.parcelStatus,
     toParcelStatus: isFullReturn ? "RETURNED" : cn.parcelStatus,
     fromMoneyStatus: cn.moneyStatus,
@@ -3119,8 +3125,23 @@ export async function returnSaleInTx(
   if (returnVariantIds.length) {
     for (const id of returnVariantIds) {
       const { product } = await readEconomicVariant(tx, economicScope, id);
-      if (product.isConsignment && product.consignorId != null)
-        consignByVariant.set(id, product.consignorId);
+      if (product.isConsignment && product.consignorId != null) {
+        // حارس الفواتير التاريخية في خدمات الطباعة: لا يُخصم 2632 إلا إذا ثُبّت قيد CONSIG عند البيع.
+        const [consigEntry] = await tx
+          .select({ id: accountingEntries.id })
+          .from(accountingEntries)
+          .where(
+            and(
+              eq(accountingEntries.invoiceId, Number(inv.id)),
+              eq(accountingEntries.entryType, "PURCHASE"),
+              sql`${accountingEntries.dedupeKey} LIKE ${`CONSIG:${Number(inv.id)}:${Number(product.consignorId)}`}`,
+            ),
+          )
+          .limit(1);
+        if (consigEntry) {
+          consignByVariant.set(id, product.consignorId);
+        }
+      }
       if (product.productType === "DIGITAL_CARD")
         digitalVariants.add(id);
     }

@@ -82,6 +82,7 @@ import {
   chargeRecognitionIntent,
   chargeCollectionIntent,
   chargeCostIntent,
+  chargeCostReversalIntent,
   chargeCreditIntent,
   chargeRefundIntent,
   chargePayeeIntent,
@@ -2198,6 +2199,49 @@ export async function cancelUnpaidInvoiceChargeInTx(
     unpaid.gt(0) &&
     (row.category === "SERVICE" || row.category === "OUTSOURCED");
   if (canMarkCancelled) {
+    // عكس تكلفة مصروف المتجر غير المنجز فقط؛ أما الخدمة الخارجية المنجزة فيبقى استحقاق موردها قائماً.
+    if (
+      row.category === "SHOP_EXPENSE" &&
+      row.status === "APPROVED" &&
+      money(row.externalCost).gt(0)
+    ) {
+      const costKey = `FULFILLMENT_CHARGE_COST:${row.id}`;
+      const revKey = `FULFILLMENT_CHARGE_COST_REV:${row.id}`;
+      const [accruedCost] = await tx
+        .select({ id: accountingEntries.id })
+        .from(accountingEntries)
+        .where(eq(accountingEntries.dedupeKey, costKey))
+        .limit(1);
+      const [reversedCost] = await tx
+        .select({ id: accountingEntries.id })
+        .from(accountingEntries)
+        .where(eq(accountingEntries.dedupeKey, revKey))
+        .limit(1);
+      if (accruedCost && !reversedCost) {
+        const payable = chargePayableRole(row);
+        const costAmt = money(row.externalCost);
+        await postEntry(tx, {
+          entryType: "ADJUST",
+          branchId: row.branchId,
+          supplierId: row.payeeSupplierId,
+          deliveryPartyId: row.payeePartyId,
+          amount: costAmt.negated(),
+          cost: costAmt.negated(),
+          profit: costAmt,
+          createdBy: actor.userId,
+          dedupeKey: revKey,
+          notes: `عكس تكلفة غير منجزة: ${input.reason}`,
+          postingIntent: chargeCostReversalIntent(costAmt, payable),
+          postingSourceComponents: {
+            roleDebits: { [payable]: costAmt },
+            roleCredits: { OPERATING_EXPENSE: costAmt },
+          },
+        });
+        if (row.payeeSupplierId) {
+          await adjustSupplierBalance(tx, row.payeeSupplierId, costAmt.negated());
+        }
+      }
+    }
     await tx
       .update(fulfillmentCharges)
       .set({
@@ -3007,10 +3051,30 @@ export function settleFulfillmentChargePayee(
       const replay = await findFulfillmentReplayTx(tx, ctx);
       if (replay) return { receiptId: replay };
       assertFulfillmentVersion(previewRow, input.expectedVersion);
+      const isAccruedCancelledPayable = async (target: FulfillmentCharge) => {
+        if (target.status !== "CANCELLED") return false;
+        const performed =
+          target.category === "OUTSOURCED"
+            ? target.completedAt != null || !!target.legacyPostedAt
+            : target.approvedAt != null;
+        if (!performed) return false;
+        const [accrued] = await tx
+          .select({ id: accountingEntries.id })
+          .from(accountingEntries)
+          .where(eq(accountingEntries.dedupeKey, `FULFILLMENT_CHARGE_COST:${target.id}`))
+          .limit(1);
+        const [reversed] = await tx
+          .select({ id: accountingEntries.id })
+          .from(accountingEntries)
+          .where(eq(accountingEntries.dedupeKey, `FULFILLMENT_CHARGE_COST_REV:${target.id}`))
+          .limit(1);
+        return Boolean(accrued && !reversed);
+      };
       const previewPayableReady =
-        previewRow.category === "OUTSOURCED"
+        (previewRow.category === "OUTSOURCED"
           ? previewRow.status === "COMPLETED" || !!previewRow.legacyPostedAt
-          : ["APPROVED", "COMPLETED"].includes(previewRow.status);
+          : ["APPROVED", "COMPLETED"].includes(previewRow.status)) ||
+        (await isAccruedCancelledPayable(previewRow));
       const selfApproved =
         previewRow.approvedBy != null &&
         Number(previewRow.approvedBy) === Number(previewRow.createdBy);
@@ -3058,9 +3122,10 @@ export function settleFulfillmentChargePayee(
       });
       assertFulfillmentVersion(row, input.expectedVersion);
       const payableReady =
-        row.category === "OUTSOURCED"
+        (row.category === "OUTSOURCED"
           ? row.status === "COMPLETED" || !!row.legacyPostedAt
-          : ["APPROVED", "COMPLETED"].includes(row.status);
+          : ["APPROVED", "COMPLETED"].includes(row.status)) ||
+        (await isAccruedCancelledPayable(row));
       if (!payableReady || !row.approvedBy)
         throw fulfillmentError(
           "سداد الجهة يحتاج استحقاقاً معتمداً من مسؤول مستقل عن منشئه",

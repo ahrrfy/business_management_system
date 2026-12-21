@@ -32,6 +32,7 @@ import { isDeadInvoice } from "@shared/predicates";
 import Decimal from "decimal.js";
 import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
+  accountingEntries,
   digitalSaleDetails,
   installmentPlans,
   invoiceItems,
@@ -71,6 +72,7 @@ import type { RefundLegDecision } from "../reversal/types";
 import { loadRefundCaps } from "../returns/refundCaps";
 import { userNameSnapshot } from "../userSnapshot";
 import { assertInvoiceCancellationDeliverySafeTx } from "./invoiceCancellationGuard";
+import { refundHeldInvoiceFeeTx } from "../delivery/returns";
 import type { Tx } from "../../db";
 import { assertLockedInvoiceControlSnapshotTx, type InvoiceControlSnapshot } from "./controlSnapshot";
 import { cancelInvoiceDeliveryTx, invoiceDeliveryAmendmentTx } from "../delivery/invoiceAmendment";
@@ -402,13 +404,35 @@ export async function cancelSaleInTx(
         : input.refundPaymentMethod === "MIXED"
           ? previewCashNet
           : (previewRefundCaps?.pool ?? money(0));
+    const previewHeldFeeRows = !input.unpaidCodOnly
+      ? await tx
+          .select({ direction: receipts.direction, amount: receipts.amount, paymentMethod: receipts.paymentMethod })
+          .from(receipts)
+          .where(
+            and(
+              eq(receipts.invoiceId, input.invoiceId),
+              sql`EXISTS (SELECT 1 FROM accountingEntries ae WHERE ae.receiptId = ${receipts.id} AND ae.entryType = 'DELIVERY_FEE_HELD')`,
+              eq(receipts.status, "COMPLETED"),
+              eq(receipts.approvalStatus, "APPROVED"),
+            ),
+          )
+      : [];
+    const previewHeldFeeNet = round2(
+      previewHeldFeeRows.reduce(
+        (sum, r) => (r.direction === "IN" ? sum.plus(money(r.amount)) : sum.minus(money(r.amount))),
+        money(0),
+      ),
+    );
+    const previewHeldFeeHasCash =
+      previewHeldFeeNet.gt(0) && previewHeldFeeRows.some((r) => r.direction === "IN" && r.paymentMethod === "CASH");
     const expectsCashRefund =
-      !input.unpaidCodOnly &&
-      previewRefundCaps != null &&
-      previewRefundCaps.pool.gt(0) &&
-      (input.refundPaymentMethod === "CASH" ||
-        (input.refundPaymentMethod === "MIXED" && previewCashNet.gt(0)) ||
-        Boolean(input.refunds?.some((r) => r.method === "CASH" && money(r.amount || 0).gt(0))));
+      (!input.unpaidCodOnly &&
+        previewRefundCaps != null &&
+        previewRefundCaps.pool.gt(0) &&
+        (input.refundPaymentMethod === "CASH" ||
+          (input.refundPaymentMethod === "MIXED" && previewCashNet.gt(0)) ||
+          Boolean(input.refunds?.some((r) => r.method === "CASH" && money(r.amount || 0).gt(0))))) ||
+      previewHeldFeeHasCash;
     if (expectsCashRefund) {
       const directLimitsApply =
         input.enforceOperationalDecision === true &&
@@ -688,17 +712,36 @@ export async function cancelSaleInTx(
     const deliveryAmendment = await invoiceDeliveryAmendmentTx(tx, input.invoiceId);
     // Refund caps intentionally exclude held delivery fees and unsupported rails.
     // This authority allows no collected funds, including pending money documents.
+    const heldFeeCancelCheckRows = await tx
+      .select({ direction: receipts.direction, amount: receipts.amount, paymentMethod: receipts.paymentMethod })
+      .from(receipts)
+      .where(
+        and(
+          eq(receipts.invoiceId, input.invoiceId),
+          sql`EXISTS (SELECT 1 FROM accountingEntries ae WHERE ae.receiptId = ${receipts.id} AND ae.entryType = 'DELIVERY_FEE_HELD')`,
+          eq(receipts.status, "COMPLETED"),
+          eq(receipts.approvalStatus, "APPROVED"),
+        ),
+      )
+      .for("update");
+    const heldFeeCancelNet = round2(
+      heldFeeCancelCheckRows.reduce(
+        (sum, r) => (r.direction === "IN" ? sum.plus(money(r.amount)) : sum.minus(money(r.amount))),
+        money(0),
+      ),
+    );
     const cancellationReceipts = input.unpaidCodOnly ? await tx
       .select({ amount: receipts.amount, status: receipts.status })
       .from(receipts).where(eq(receipts.invoiceId, input.invoiceId)).for("update") : [];
     if (input.unpaidCodOnly && (
       Number(inv.branchId) !== Number(actor.branchId) ||
       extraPaidTotal.gt(0) ||
+      heldFeeCancelNet.gt(0) ||
       !isUnpaidCodCancellationSource(inv, lockedPaidPool.totalIn, lockedPaidPool.outPrior,
         deliveryAmendment?.custody ?? money(0), cancellationReceipts)
     )) {
       throw new TRPCError({ code: "FORBIDDEN", message: appErrorMessage({ what: "تعذر إلغاء COD دون قبض",
-        why: "يلزم أن تكون الفاتورة في فرعك، وبلا عربون أو قبض أو عهدة تحصيل",
+        why: "يلزم أن تكون الفاتورة في فرعك، وبلا عربون أو قبض أو أمانة توصيل أو عهدة تحصيل",
         doThis: "حدث الفاتورة؛ أحل الفاتورة المقبوضة إلى موظف مخول بالاسترداد" }) });
     }
     const lockedRefundable = lockedPaidPool.totalIn.minus(lockedPaidPool.outPrior);
@@ -1406,6 +1449,25 @@ export async function cancelSaleInTx(
         actor,
         requestKey: input.clientRequestId ?? `cancel-${input.invoiceId}`,
       });
+    }
+    // تصفية أمانة أجرة التوصيل (DLV-FEE-INV-*) عند إلغاء الفاتورة حتى لا تبقى يتيمة في DELIVERY_FEE_HELD.
+    if (!input.unpaidCodOnly && heldFeeCancelNet.gt(0)) {
+      await refundHeldInvoiceFeeTx(
+        tx,
+        {
+          invoiceId: input.invoiceId,
+          branchId: Number(inv.branchId),
+          sourceNumber: inv.invoiceNumber,
+          reason: reasonNote ?? `إلغاء فاتورة ${inv.invoiceNumber}`,
+          approvedByManagerId: null,
+        },
+        {
+          userId: actor.userId,
+          branchId: Number(inv.branchId),
+          role: actor.role,
+        },
+        prelockedCashSource,
+      );
     }
 
     // Codex P2 (١٢/٨) — مزامنة الطلب الإلكتروني: فاتورة ONLINE مرتبطة بطلب في `onlineOrders`؛ الإلغاء
