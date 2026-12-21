@@ -39,6 +39,7 @@ import { getAnomalyWatch } from "../reports/anomalyWatch";
 import { returnSale } from "../returnService";
 import { cancelSale } from "../sale/cancel";
 import { deliverWorkOrder } from "../workOrder/deliver";
+import { approveWorkOrderCancellationRefund } from "../workOrder/cancel";
 import {
   decideWorkOrderDesignApproval,
   requestWorkOrderDesignApproval,
@@ -73,6 +74,8 @@ const TABLES = [
 const MANAGER = { userId: 1, branchId: 1, role: "manager" };
 const CASHIER = { userId: 2, branchId: 1, role: "cashier" };
 const CASHIER2 = { userId: 5, branchId: 1, role: "cashier" };
+const OWNER = { userId: 9, branchId: 1, role: "admin", isOwner: true };
+const ownerAuditCtx = () => ({ user: { id: 9, role: "admin" as const, branchId: 1, isOwner: true }, req: { ip: "127.0.0.1", headers: {} } }) as never;
 
 function db() {
   const d = getDb();
@@ -93,6 +96,7 @@ async function seed() {
     { id: 1, openId: "mgr", name: "مدير", email: "m@t.test", role: "manager", loginMethod: "local", branchId: 1 },
     { id: 2, openId: "rc", name: "موظف خدمة", email: "r@t.test", role: "cashier", loginMethod: "local", branchId: 1 },
     { id: 5, openId: "rc2", name: "موظف ثانٍ", email: "r2@t.test", role: "cashier", loginMethod: "local", branchId: 1 },
+    { id: 9, openId: "own", name: "المالك", email: "owner@t.test", role: "admin", isOwner: true, loginMethod: "local", branchId: 1 },
   ]);
   await d.insert(s.serviceTypes).values({
     name: "موافقة تصميم",
@@ -400,16 +404,31 @@ describe("D7 — I17: الردّ بطريقة القبض حصراً وبسقف �
       { paymentId: dep.paymentId, amount: "5000.00", reason: "استرداد جزئي بطلب الزبون", clientRequestId: uuid("d7r00002") },
       CASHIER,
     );
+    expect(r1.pendingApproval).toBe(true);
     const refundReceipt = (await db().select().from(s.receipts).where(eq(s.receipts.id, r1.refundReceiptId!)))[0];
-    // بطريقة القبض حتماً: بطاقة، خارج الدرج — «ردّ غير النقدي نقداً» مستحيلٌ بنيوياً.
+    // بطريقة القبض حتماً: بطاقة، خارج الدرج، ومعلّق حتى اعتماد المالك الفعلي (Decision 3 أ).
     expect(refundReceipt.paymentMethod).toBe("CARD");
     expect(refundReceipt.cashBucket).toBeNull();
     expect(refundReceipt.direction).toBe("OUT");
+    expect(refundReceipt.status).toBe("PENDING");
+    expect(refundReceipt.approvalStatus).toBe("PENDING_APPROVAL");
 
-    await refundDeposit(
+    const r2 = await refundDeposit(
       { paymentId: dep.paymentId, amount: "15000.00", reason: "استرداد الباقي كاملاً", clientRequestId: uuid("d7r00003") },
       CASHIER,
     );
+    expect(r2.pendingApproval).toBe(true);
+    const collPending = (await db().select().from(s.orderPayments).where(eq(s.orderPayments.id, dep.paymentId)))[0];
+    expect(collPending.status).toBe("HELD");
+    // المعلّق يستنفد كامل السقف المتاح (20,000) فيُمنع أي طلب رد إضافي قبل البت فيه.
+    await expect(refundDeposit(
+      { paymentId: dep.paymentId, amount: "1000.00", reason: "محاولة فوق المعلّق", clientRequestId: uuid("d7r00003b") },
+      CASHIER,
+    )).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+    // اعتماد المالك للردّين بمرجعَي استرداد خارجيَّين جديدَين يقفل القبض REFUNDED.
+    await approveWorkOrderCancellationRefund(r1.refundReceiptId!, OWNER, "REV-D7-001", ownerAuditCtx());
+    await approveWorkOrderCancellationRefund(r2.refundReceiptId!, OWNER, "REV-D7-002", ownerAuditCtx());
     const coll = (await db().select().from(s.orderPayments).where(eq(s.orderPayments.id, dep.paymentId)))[0];
     expect(coll.status).toBe("REFUNDED");
     // بعد الاستنزاف الكامل: أيّ ردٍّ إضافيّ مرفوض.
@@ -923,16 +942,22 @@ describe("DB — قرار المالك (ب): سلطة ردّ العربون ال
       { draftId: p.draftId, amount: "20000.00", method: "CARD", reference: "CARD-42", clientRequestId: uuid("dbdd0001") },
       CASHIER,
     );
-    // كاشير آخر (userId=5) بلا وردية ولا اعتماد مدير ⇒ الردّ بطاقةً ذاتيٌّ (غير النقد لا يمرّ بالحارس).
+    // كاشير آخر (userId=5) يرفع طلب رد البطاقة لطابور اعتماد المالك (Decision 3 أ).
     const done = await refundDeposit(
       { paymentId: dep.paymentId, amount: "20000.00", reason: "الزبون ألغى — استرداد على البطاقة", clientRequestId: uuid("dbdd0002") },
       CASHIER2,
     );
     expect(done.idempotentReplay).toBe(false);
+    expect(done.pendingApproval).toBe(true);
     const out = (await db().select().from(s.receipts).where(eq(s.receipts.id, done.refundReceiptId!)))[0];
     expect(out.direction).toBe("OUT");
     expect(out.paymentMethod).toBe("CARD");
     expect(out.cashBucket).toBeNull();
+    expect(out.status).toBe("PENDING");
+    expect(out.approvalStatus).toBe("PENDING_APPROVAL");
+    const collPending = (await db().select().from(s.orderPayments).where(eq(s.orderPayments.id, dep.paymentId)))[0];
+    expect(collPending.status).toBe("HELD");
+    await approveWorkOrderCancellationRefund(done.refundReceiptId!, OWNER, "REV-DBD-042", ownerAuditCtx());
     const coll = (await db().select().from(s.orderPayments).where(eq(s.orderPayments.id, dep.paymentId)))[0];
     expect(coll.status).toBe("REFUNDED");
   });

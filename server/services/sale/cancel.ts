@@ -30,9 +30,11 @@ import { appErrorMessage } from "@shared/errors";
 import { moduleAccessAllowed, type PermissionMap } from "@shared/permissions";
 import { isDeadInvoice } from "@shared/predicates";
 import Decimal from "decimal.js";
-import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, ne, notInArray, sql } from "drizzle-orm";
 import {
   accountingEntries,
+  deliveryConsignments,
+  deliveryShipmentMembers,
   digitalSaleDetails,
   installmentPlans,
   invoiceItems,
@@ -78,6 +80,27 @@ import { assertLockedInvoiceControlSnapshotTx, type InvoiceControlSnapshot } fro
 import { cancelInvoiceDeliveryTx, invoiceDeliveryAmendmentTx } from "../delivery/invoiceAmendment";
 import { reverseAutoOffsetShopDeliveryFeeTx } from "../delivery/shopFeeAutoOffset";
 import { adjustCustomerBalance } from "../ledgerService";
+
+async function hasActiveShipmentSiblingTx(tx: Tx, invoiceId: number): Promise<boolean> {
+  const [row] = await tx
+    .select({ consignmentId: deliveryShipmentMembers.consignmentId })
+    .from(deliveryShipmentMembers)
+    .innerJoin(deliveryConsignments, eq(deliveryConsignments.id, deliveryShipmentMembers.consignmentId))
+    .where(
+      and(
+        sql`${deliveryShipmentMembers.leaderConsignmentId} IN (
+          SELECT dsm2.leaderConsignmentId
+          FROM deliveryShipmentMembers dsm2
+          INNER JOIN deliveryConsignments dc2 ON dc2.id = dsm2.consignmentId
+          WHERE dc2.invoiceId = ${invoiceId}
+        )`,
+        ne(deliveryConsignments.invoiceId, invoiceId),
+        notInArray(deliveryConsignments.parcelStatus, ["CANCELLED", "RETURNED"]),
+      ),
+    )
+    .limit(1);
+  return Boolean(row);
+}
 import { releaseHistoricalCreditOnInvoiceCancelTx } from "../customerReceiptSettlement";
 import {
   evaluateRefundOperationalDecision,
@@ -404,7 +427,8 @@ export async function cancelSaleInTx(
         : input.refundPaymentMethod === "MIXED"
           ? previewCashNet
           : (previewRefundCaps?.pool ?? money(0));
-    const previewHeldFeeRows = !input.unpaidCodOnly
+    const hasActiveSibling = !input.unpaidCodOnly && (await hasActiveShipmentSiblingTx(tx, input.invoiceId));
+    const previewHeldFeeRows = !input.unpaidCodOnly && !hasActiveSibling
       ? await tx
           .select({ direction: receipts.direction, amount: receipts.amount, paymentMethod: receipts.paymentMethod })
           .from(receipts)
@@ -1451,7 +1475,8 @@ export async function cancelSaleInTx(
       });
     }
     // تصفية أمانة أجرة التوصيل (DLV-FEE-INV-*) عند إلغاء الفاتورة حتى لا تبقى يتيمة في DELIVERY_FEE_HELD.
-    if (!input.unpaidCodOnly && heldFeeCancelNet.gt(0)) {
+    // لا تُردّ الأمانة المشتركة عند إلغاء عضو واحد داخل شحنة مجمّعة ما دام هناك عضو شقيق نشط.
+    if (!input.unpaidCodOnly && heldFeeCancelNet.gt(0) && !(await hasActiveShipmentSiblingTx(tx, input.invoiceId))) {
       await refundHeldInvoiceFeeTx(
         tx,
         {

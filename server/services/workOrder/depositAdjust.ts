@@ -11,6 +11,8 @@ import {
 import { orderPayments, receipts, shifts, workOrders } from "../../../drizzle/schema";
 import type { Tx } from "../../db";
 import { extractInsertId } from "../../lib/insertId";
+import { loadOperationUserTx } from "../authorization/operationAuthority";
+import { reserveExternalRefundConfirmationTx } from "../externalRefundConfirmation";
 import { createPostingIntent, creditLine, debitLine } from "../accounting/postingEngine";
 import { logAuditTx } from "../auditService";
 import {
@@ -576,6 +578,11 @@ export async function refundWorkOrderDepositPartialInTx(
     });
   }
   const refundRef = (input.refundReference ?? "").trim();
+  const liveOwnerImmediate =
+    !immediate &&
+    refundRef.length >= 3 &&
+    Boolean((await loadOperationUserTx(tx, actor.userId))?.isOwner);
+  const effectiveImmediate = immediate || liveOwnerImmediate;
   if (refundRailNeedsReference(rail) && refundRef.length < 3) {
     throw new TRPCError({
       code: "BAD_REQUEST",
@@ -621,7 +628,6 @@ export async function refundWorkOrderDepositPartialInTx(
 
   let leftToRefund = refundTotal;
   const refundReceiptIds: number[] = [];
-  const effectiveImmediate = immediate;
   const effectiveMethod = railShape.paymentMethod;
   const effectiveBucket = railShape.cashBucket;
 
@@ -659,7 +665,10 @@ export async function refundWorkOrderDepositPartialInTx(
       approvedAt: effectiveImmediate ? new Date() : null,
       partyType: wo.customerId != null ? "CUSTOMER" : "OTHER",
       partyId: wo.customerId != null ? Number(wo.customerId) : null,
-      referenceNumber: null,
+      referenceNumber:
+        effectiveImmediate && effectiveMethod !== "CASH" && refundReceiptIds.length === 0
+          ? refundRef
+          : null,
       internalNote,
       description: `رد جزئي لعربون أمر الشغل ${wo.orderNumber} — ${reason}`,
       createdBy: actor.userId,
@@ -724,7 +733,10 @@ export async function refundWorkOrderDepositPartialInTx(
       approvedAt: effectiveImmediate ? new Date() : null,
       partyType: partyCustomerId != null ? "CUSTOMER" : "OTHER",
       partyId: partyCustomerId,
-      referenceNumber: null,
+      referenceNumber:
+        effectiveImmediate && effectiveMethod !== "CASH" && refundReceiptIds.length === 0
+          ? refundRef
+          : null,
       internalNote: `WORK_ORDER_CUSTOMER_REFUND:APPLIED:${Number(wo.id)}:${Number(part.collectionId)}:DEFERRED_APPLY`,
       description: `رد جزئي لحصة عربون مسودة على أمر الشغل ${wo.orderNumber} — ${reason}`,
       createdBy: actor.userId,
@@ -773,6 +785,14 @@ export async function refundWorkOrderDepositPartialInTx(
       });
     }
     leftToRefund = round2(leftToRefund.minus(take));
+  }
+
+  if (effectiveImmediate && effectiveMethod !== "CASH" && refundReceiptIds.length > 0) {
+    await reserveExternalRefundConfirmationTx(tx, {
+      receiptId: refundReceiptIds[0],
+      method: effectiveMethod,
+      reference: refundRef,
+    });
   }
 
   // في الرد غير النقدي المعلّق لا يُخفّض deposit ولا يُدرَج orderPayments حتى اعتماد المالك الفعلي

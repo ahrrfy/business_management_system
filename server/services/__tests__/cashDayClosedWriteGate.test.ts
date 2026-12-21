@@ -67,7 +67,7 @@ const RECEIPT_INSERT_INVENTORY: Readonly<Record<string, number>> = {
   "purchase/returnGovernance.ts": 2,
   "purchase/supplierPayments.ts": 2,
   "purchaseReturnsService.ts": 1,
-  "reception/deposits.ts": 3,
+  "reception/deposits.ts": 4,
   "returnService.ts": 5,
   // م٢ ق٧: ردُّ إلغاء البيع/المرتجع الكامل وردُّ عكس تسليم أمر الشغل يكتبهما منفّذا محرّك العكس —
   // `sale/cancel.ts` و`workOrder/reverseDelivery.ts` لم يعودا يكتبان إيصالاً (يقفلان المصدر وحسب).
@@ -82,7 +82,7 @@ const RECEIPT_INSERT_INVENTORY: Readonly<Record<string, number>> = {
   "terminationSettlementService.ts": 1,
   "treasuryFundingService.ts": 2,
   "voucher/create.ts": 1,
-  "workOrder/cancel.ts": 4,
+  "workOrder/cancel.ts": 5,
   "workOrder/create.ts": 1,
   "workOrder/deliver.ts": 2,
   "workOrder/deliveryFeeRefund.ts": 2,

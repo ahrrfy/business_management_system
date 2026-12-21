@@ -7,6 +7,7 @@ import { syncInvoiceSadaqahInTx } from "./zakatSadaqah/invoiceHook";
 import { effectiveDeliveryLedgerEntrySql } from "./delivery/legacyLedger";
 import { reverseAutoOffsetShopDeliveryFeeTx } from "./delivery/shopFeeAutoOffset";
 import { deactivateReleasedFulfillmentItemForConsignmentTx } from "./fulfillment/itemLifecycle";
+import { ledgerFeeDue } from "./delivery/fees";
 import { reverseOnlineOrderLoyaltyPoints } from "./storeAdmin/loyaltyService";
 import { TRPCError } from "@trpc/server";
 import { assertNoActiveAftercareForInvoiceTx } from "./fulfillment/aftercareSources";
@@ -427,13 +428,21 @@ export async function reverseUnremittedDeliveryConsignment(
     });
   }
 
-  const targetMoneyStatus = isFullReturn
-    ? "CANCELLED"
-    : remainingCustody.lte(0)
-      ? "SETTLED"
-      : cn.moneyStatus;
+  const unpaidFeeDue =
+    cn.parcelStatus === "DELIVERED" ? await ledgerFeeDue(tx, Number(cn.id)) : money(0);
+  const preserveDeliveredOnReturn =
+    isFullReturn &&
+    cn.parcelStatus === "DELIVERED" &&
+    (remainingCustody.gt(0) || unpaidFeeDue.gt(0));
+  const targetMoneyStatus = preserveDeliveredOnReturn && remainingCustody.gt(0)
+    ? cn.moneyStatus
+    : isFullReturn
+      ? "CANCELLED"
+      : remainingCustody.lte(0)
+        ? "SETTLED"
+        : cn.moneyStatus;
   if (isFullReturn) {
-    if (cn.parcelStatus !== "DELIVERED") {
+    if (!preserveDeliveredOnReturn) {
       await reverseAutoOffsetShopDeliveryFeeTx(tx, {
         consignmentId: Number(cn.id),
         actor: {
@@ -449,7 +458,7 @@ export async function reverseUnremittedDeliveryConsignment(
   }
   await tx
     .update(deliveryConsignments)
-    .set(isFullReturn && cn.parcelStatus !== "DELIVERED"
+    .set(isFullReturn && !preserveDeliveredOnReturn
       ? {
           counterSettledAmount: toDbMoney(newCounterSettled),
           status: "RETURNED",
@@ -469,13 +478,12 @@ export async function reverseUnremittedDeliveryConsignment(
         })
     .where(eq(deliveryConsignments.id, Number(cn.id)));
 
-  const preserveDeliveredOnReturn = isFullReturn && cn.parcelStatus === "DELIVERED";
   await appendDeliveryEvent(tx, {
     eventKey: `CN:${cn.id}:${isFullReturn && !preserveDeliveredOnReturn ? "PARCEL_RETURNED" : "RETURN_SETTLEMENT"}:SALE_RETURN:${eventKeySuffix}`,
     consignmentId: Number(cn.id),
     eventType: isFullReturn && !preserveDeliveredOnReturn ? "PARCEL_RETURNED" : "RETURN_SETTLEMENT",
     fromParcelStatus: cn.parcelStatus,
-    toParcelStatus: isFullReturn ? "RETURNED" : cn.parcelStatus,
+    toParcelStatus: isFullReturn && !preserveDeliveredOnReturn ? "RETURNED" : cn.parcelStatus,
     fromMoneyStatus: cn.moneyStatus,
     toMoneyStatus: targetMoneyStatus,
     actorUserId,
