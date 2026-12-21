@@ -60,7 +60,7 @@ export function ReceiptOverlay({
             />
             <span className="text-[11px] font-semibold text-slate-300">طابعة الاستقبال الحرارية</span>
           </div>
-          <span className="font-mono text-[10px] text-slate-400">ESC/POS 80mm</span>
+          <span className="text-[10px] text-slate-400">حراري 80مم</span>
           {/* شق خروج الورقة في المنتصف */}
           <div className="absolute -bottom-[2px] left-1/2 h-[3px] w-[88%] -translate-x-1/2 rounded bg-slate-950" />
         </div>
@@ -81,22 +81,29 @@ export function ReceiptOverlay({
               "pointer-events-none absolute top-4 left-4 flex items-center gap-1.5 rounded-lg border-2 px-2.5 py-0.5 text-xs font-black tracking-wider",
               isCredit && !isCod
                 ? "border-amber-600 bg-amber-50/90 text-amber-700"
-                : (isCredit && isCod) || deliveryDeparture
+                : isCredit && isCod
                   ? "border-sky-600 bg-sky-50/90 text-sky-700"
-                  : "border-emerald-600 bg-emerald-50/90 text-emerald-700",
+                  : deliveryDeparture
+                    ? "border-sky-600 bg-sky-50/90 text-sky-700"
+                    : "border-emerald-600 bg-emerald-50/90 text-emerald-700",
             )}
           >
             {isCredit && !isCod ? (
-              <span>آجل • DEFERRED</span>
-            ) : (isCredit && isCod) || deliveryDeparture ? (
+              <span>آجل</span>
+            ) : isCredit && isCod ? (
               <>
                 <Truck size={13} strokeWidth={2.5} aria-hidden />
-                <span>دفع عند الاستلام • COD</span>
+                <span>دفع عند الاستلام</span>
+              </>
+            ) : deliveryDeparture ? (
+              <>
+                <Truck size={13} strokeWidth={2.5} aria-hidden />
+                <span>مدفوع · توصيل</span>
               </>
             ) : (
               <>
                 <Check size={13} strokeWidth={3} aria-hidden />
-                <span>مدفوع • PAID</span>
+                <span>مدفوع</span>
               </>
             )}
           </motion.div>
@@ -128,7 +135,7 @@ export function ReceiptOverlay({
               isCod ? "border-sky-600/40 bg-sky-50" : "border-amber-600/40 bg-amber-50"
             )}>
               <div className={cn("text-xs font-bold", isCod ? "text-sky-800" : "text-amber-800")}>
-                {isCod ? "المطلوب عند الاستلام (COD)" : "المتبقّي (حساب آجل)"}
+                {isCod ? "المطلوب عند الاستلام" : "المتبقّي (حساب آجل)"}
               </div>
               <div className={cn("text-3xl font-black tabular-nums", isCod ? "text-sky-700" : "text-amber-700")} dir="ltr">
                 {fmt(lastSale.creditStr)}
@@ -243,7 +250,7 @@ export function ReceiptOverlay({
               <div className="font-bold text-slate-800">تسوق عبر متجرنا الإلكتروني</div>
               <div className="font-mono text-[9px] text-sky-600" dir="ltr">alarabiya.online/store</div>
             </div>
-            <div className="font-mono text-[9px] text-slate-400">#RECEPTION</div>
+            <div className="text-[9px] text-slate-400">الاستقبال</div>
           </div>
 
           {/* الحافة السفلية المسننة (Sawtooth Tear-off Edge) */}
@@ -265,7 +272,7 @@ export function ReceiptOverlay({
             <Printer aria-hidden className="size-4 me-1" /> طباعة إيصال (F9)
           </Button>
           
-          {onReprintLabel && (
+          {onReprintLabel && Boolean(deliveryDeparture || lastSale.deliveryDepartureSnapshot || lastSale.paymentMode === "COD") && (
             <Button
               variant="outline"
               className="flex-1 bg-slate-800 border-slate-700 text-white hover:bg-slate-700 hover:text-white"

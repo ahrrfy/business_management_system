@@ -81,7 +81,7 @@ describe("DeliveryOperationalIntelligenceBar", () => {
       root.render(<DeliveryOperationalIntelligenceBar parties={testParties} />);
     });
 
-    expect(host.textContent).toContain("المناديب النشطون");
+    expect(host.textContent).toContain("جهات التوصيل النشطة");
     expect(host.textContent).toContain("2");
     expect(host.textContent).toContain("1 داخلي");
     expect(host.textContent).toContain("1 شركة");
@@ -130,7 +130,7 @@ describe("DeliveryOperationalIntelligenceBar", () => {
 
     // 143,000 + 72,000 = 215,000 د.ع (يتجاوز السقف 200,000)
     expect(host.textContent).toContain("215,000");
-    expect(host.textContent).toContain("نقد بيده: 143,000");
+    expect(host.textContent).toContain("نقد بعهدة الجهة: 143,000");
     expect(host.textContent).toContain("بالطريق: 72,000");
     expect(host.textContent).toContain("1 تجاوز السقف");
   });

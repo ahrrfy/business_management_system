@@ -22,6 +22,7 @@ import { confirm } from "@/lib/confirm";
 import { trpc } from "@/lib/trpc";
 import { ACTION_LABELS as L } from "@shared/actionLabels";
 import { WorkflowPrintActions } from "./workflow/WorkflowPrintActions";
+import { WorkflowInquirySummaryCard } from "./workflow/WorkflowInquirySummaryCard";
 import { useWorkflowDocumentPrinter } from "@/hooks/useWorkflowDocumentPrinter";
 import { preopenDocumentWindow } from "@/lib/printing/print";
 import { preopenShippingLabelWindow } from "@/lib/printing/shippingLabel";
@@ -477,18 +478,16 @@ export function CancelDeliveryAssignmentSection({
               disabled={busyRef.current}
             />
           </div>
-          <p className="text-sm">
-            {preview.recipient.name ?? "مستلم عابر"} —{" "}
-            {preview.recipient.phone ?? "حدد هوية المستلم في طلبه"}
-          </p>
-          <p className="text-sm text-muted-foreground">
-            المطلوب الحالي {fmt(preview.money.codAmount)} د.ع ·{" "}
-            {preview.group?.consignmentIds.length ?? 0} مستند توصيل مرتبط
-          </p>
-          <WorkflowPrintActions
-            branchId={preview.source.branchId}
+          <WorkflowInquirySummaryCard
             preview={preview}
-            mode="cancel"
+            onClear={busyRef.current ? undefined : resetLookup}
+            printActions={
+              <WorkflowPrintActions
+                branchId={preview.source.branchId}
+                preview={preview}
+                mode="cancel"
+              />
+            }
           />
           <div className="flex flex-wrap gap-2">
             {preview.relations.chargeId != null && (

@@ -132,6 +132,9 @@ export interface WorkflowScanPreview {
       parcelStatus: string | null;
       dispatchedAt: string | null;
       physicallyReturned: boolean;
+      partyName?: string | null;
+      driverName?: string | null;
+      externalTrackingRef?: string | null;
     };
     inventory: {
       custodyTracked: boolean;

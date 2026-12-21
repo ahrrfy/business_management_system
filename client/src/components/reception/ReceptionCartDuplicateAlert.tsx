@@ -15,6 +15,7 @@ export function ReceptionCartDuplicateAlert({
   total,
   draftId,
   disabled,
+  hasDelivery,
   onVerify,
 }: {
   branchId: number;
@@ -25,11 +26,12 @@ export function ReceptionCartDuplicateAlert({
   total: string;
   draftId?: number;
   disabled: boolean;
+  hasDelivery?: boolean;
   onVerify: () => void;
 }) {
   const input = useMemo<ReceptionDuplicateInput | null>(() => {
     const hasWorkOrder = cart.some((line) => Boolean(line.custom));
-    if (disabled || !cart.length || (channel === "WALK_IN" && !hasWorkOrder)) return null;
+    if (disabled || !cart.length || (channel === "WALK_IN" && !hasWorkOrder && !hasDelivery)) return null;
     return {
       branchId,
       phone: phone || undefined,
@@ -64,7 +66,7 @@ export function ReceptionCartDuplicateAlert({
         };
       }),
     };
-  }, [disabled, cart, channel, branchId, phone, customerId, draftId, total]);
+  }, [disabled, cart, channel, branchId, phone, customerId, draftId, total, hasDelivery]);
   return (
     <ReceptionDuplicateAlert
       input={input}

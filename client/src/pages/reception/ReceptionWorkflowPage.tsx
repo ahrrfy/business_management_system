@@ -47,6 +47,8 @@ import {
   BadgeDollarSign,
   BarChart3,
   Building2,
+  ChevronDown,
+  ChevronUp,
   CheckCircle2,
   CheckSquare,
   Clock,
@@ -131,6 +133,7 @@ export default function DeliveryWorkflowPage() {
   const [aftercareScannedCode, setAftercareScannedCode] = useState<
     string | null
   >(null);
+  const [showKpis, setShowKpis] = useState(false);
   const [returnWorkflow, setReturnWorkflow] =
     useState<WorkflowScanPreview | null>(null);
   const [refundCodes, setRefundCodes] = useState<string[]>([]);
@@ -649,7 +652,7 @@ export default function DeliveryWorkflowPage() {
           actions={
             <div className="flex items-center gap-2">
               {shift ? (
-                <span className="rounded-full bg-green-100 px-3 py-1 text-xs font-bold text-green-700">
+                <span className="rounded-full bg-[var(--sem-pos-bg)] px-3 py-1 text-xs font-bold text-[var(--sem-pos)]">
                   وردية #{shift.id}
                 </span>
               ) : (
@@ -725,8 +728,30 @@ export default function DeliveryWorkflowPage() {
         className="min-h-0 flex-1 overflow-y-auto p-3 md:p-4"
       >
         {allParties.length > 0 && (
-          <div className="mx-auto max-w-4xl mb-4">
-            <DeliveryOperationalIntelligenceBar parties={allParties} />
+          <div className="mx-auto max-w-7xl mb-3 space-y-2">
+            <button
+              type="button"
+              aria-expanded={showKpis}
+              onClick={() => setShowKpis((v) => !v)}
+              className="inline-flex h-8 items-center gap-2 rounded-full border bg-card px-3 text-xs font-bold text-foreground hover:bg-muted transition-colors"
+            >
+              <BarChart3 aria-hidden className="size-3.5 text-primary" />
+              <span>
+                {allParties.length} جهات توصيل ·{" "}
+                {allParties.reduce((s, p) => s + Number(p.openConsignments ?? 0), 0)} طرد مفتوح
+              </span>
+              <span className="inline-flex items-center gap-1 text-muted-foreground">
+                {showKpis ? "إخفاء الملخص" : "عرض الملخص"}
+                {showKpis ? (
+                  <ChevronUp aria-hidden className="size-3.5" />
+                ) : (
+                  <ChevronDown aria-hidden className="size-3.5" />
+                )}
+              </span>
+            </button>
+            {showKpis && (
+              <DeliveryOperationalIntelligenceBar parties={allParties} />
+            )}
           </div>
         )}
         {activeSection === "dispatch" && branchId && me.data && (

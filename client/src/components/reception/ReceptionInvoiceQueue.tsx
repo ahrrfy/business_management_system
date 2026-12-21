@@ -426,7 +426,7 @@ export function ReceptionInvoiceQueue({
                             تعديل
                           </a>
                         )}
-                        {isLiveRow && (!row.consignmentId || row.consignmentStatus === "CANCELLED") && actions.canDispatch && (
+                        {isLiveRow && (!row.consignmentId || row.consignmentStatus === "CANCELLED" || row.consignmentStatus === "RETURNED") && actions.canDispatch && (
                           <Button size="sm" variant="outline" className="h-7 px-1.5" title="إسناد للتوصيل" aria-label={`إسناد الفاتورة ${row.invoiceNumber} للتوصيل`} onClick={() => setDispatchTarget(row)}>
                             <Truck aria-hidden className="size-3" />
                           </Button>
@@ -510,6 +510,7 @@ export function ReceptionInvoiceQueue({
 
       <InvoiceDetailDrawer
         invoiceId={detailInvoiceId}
+        stationChannel="RECEPTION"
         onClose={() => setDetailInvoiceId(null)}
         onOpenReturn={(id) => {
           setDetailInvoiceId(null);

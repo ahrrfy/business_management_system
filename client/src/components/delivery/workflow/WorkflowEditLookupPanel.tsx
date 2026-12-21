@@ -6,6 +6,7 @@ import { Card } from "@/components/ui/card";
 import { CardBrandLogos } from "@/components/ui/CardBrandLogos";
 import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
 import { WorkflowPrintActions } from "@/components/delivery/workflow/WorkflowPrintActions";
+import { WorkflowInquirySummaryCard } from "@/components/delivery/workflow/WorkflowInquirySummaryCard";
 import { WorkflowResetButton } from "@/components/delivery/workflow/workflowScanReset";
 import { workflowSourceBarcode } from "@/components/delivery/workflow/navigation";
 import { fmtDateTime } from "@/lib/date";
@@ -156,7 +157,23 @@ export function WorkflowEditLookupPanel(props: WorkflowEditLookupPanelProps) {
             </Button>
           </div>
           <div className="space-y-4 p-4">
-            {branchId && (
+            {currentEditContext && (
+              <WorkflowInquirySummaryCard
+                preview={currentEditContext}
+                compact
+                printActions={
+                  branchId ? (
+                    <WorkflowPrintActions
+                      branchId={branchId}
+                      invoiceIds={[editScanned.id]}
+                      preview={editScanContext ?? undefined}
+                      mode="edit"
+                    />
+                  ) : undefined
+                }
+              />
+            )}
+            {!currentEditContext && branchId && (
               <WorkflowPrintActions
                 branchId={branchId}
                 invoiceIds={[editScanned.id]}

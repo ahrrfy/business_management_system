@@ -70,6 +70,10 @@ export interface ShippingLabelData {
   /** التوصيل على حساب المكتبة (SHOP) بدون عرض ترويجي. */
   shopBorneDelivery?: boolean;
   waivedShippingAmount?: string | number | null;
+  /** جهة تحصيل أجرة التوصيل — لطباعة تحذير عدم قبض الأجرة عند COUNTER. */
+  feeCollection?: "COURIER" | "COUNTER" | "SHOP" | null;
+  /** أجرة التوصيل المدفوعة مسبقاً في المكتبة (COUNTER). */
+  paidShippingFee?: string | number | null;
   promoTitle?: string | null;
 }
 
@@ -211,12 +215,20 @@ export async function shippingLabelHtml(
     ? `<div style="font-size:${isCompact ? "5.3" : "6"}pt;font-weight:800;margin-top:0.2mm;">رصيد البضاعة آجل؛ لا يحصله المندوب: <span dir="ltr">${fmt(o.creditAmount)} د.ع</span></div>`
     : "";
   const waivedShipD = moneyInput(o.waivedShippingAmount);
+  const paidShipD = moneyInput(o.paidShippingFee);
+  const isCounterPaidShip =
+    !isClosed &&
+    !o.freeShippingPromo &&
+    !o.shopBorneDelivery &&
+    (o.feeCollection === "COUNTER" || paidShipD.gt(0));
   const freeShippingStripRow =
     !isClosed && o.freeShippingPromo
       ? `<tr data-testid="shipping-label-free-shipping-strip" style="background:#000;color:#fff;"><td colspan="2" style="border-top:1.5px solid #000;padding:0.35mm 0.8mm;text-align:center;font-size:6.2pt;font-weight:900;">عرض التوصيل المجاني${o.promoTitle ? ` (${esc(o.promoTitle)})` : ""} · عرض توصيل مجاني — لا تقبض أجرة توصيل من الزبون${waivedShipD.gt(0) ? ` (وفّر العميل ${fmt(waivedShipD.toFixed(2))} د.ع على حساب المكتبة)` : " (على حساب المكتبة)"}</td></tr>`
       : !isClosed && o.shopBorneDelivery
         ? `<tr data-testid="shipping-label-free-shipping-strip" style="background:#000;color:#fff;"><td colspan="2" style="border-top:1.5px solid #000;padding:0.35mm 0.8mm;text-align:center;font-size:6.2pt;font-weight:900;">التوصيل على حساب المكتبة — لا تُحصَّل أجرة توصيل من الزبون${waivedShipD.gt(0) ? ` (أجرة الجهة: ${fmt(waivedShipD.toFixed(2))} د.ع)` : ""}</td></tr>`
-        : "";
+        : isCounterPaidShip
+          ? `<tr data-testid="shipping-label-counter-paid-strip" style="background:#000;color:#fff;"><td colspan="2" style="border-top:1.5px solid #000;padding:0.35mm 0.8mm;text-align:center;font-size:6.2pt;font-weight:900;">أجرة التوصيل (${fmt((paidShipD.gt(0) ? paidShipD : moneyInput(o.shippingFee)).toFixed(2))} د.ع) مدفوعة مسبقا في المكتبة : لا تطلب أجرة توصيل من الزبون</td></tr>`
+          : "";
   const logo = logoUrl();
 
   // حساب سعة الأصناف ديناميكياً حسب الارتفاع المتاح لمنع تجاوز صفحة واحدة

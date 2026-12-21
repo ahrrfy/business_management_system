@@ -1,14 +1,11 @@
-import { useEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type ClipboardEvent } from "react";
 import { cn } from "@/lib/utils";
 
 /**
- * حقل هاتف عراقيّ بـ١١ خانة ذكيّة (طلب المالك) — رقمٌ واحد لكل خانة، انتقالٌ تلقائيّ للخانة التالية
- * عند الكتابة، ورجوعٌ بالمسافة الخلفية، ولصقٌ يملأ الكل. تصير الخانات **خضراء** عند اكتمال رقمٍ
- * عراقيّ صحيح (07 + ٩ أرقام = ١١). القيمة أرقامٌ فقط (بلا فراغات/رموز). dir=ltr للأرقام.
- *
- * حالةٌ داخليّة موضعيّة (slots): تحافظ على موضع كل خانة عند **تصحيح خانةٍ وسطية** — لولاها كان
- * تفريغُ خانةٍ في الوسط يزيح ما بعدها يساراً فيُفسد الرقم (مراجعة Codex). المزامنة من القيمة
- * الخارجيّة تقع فقط حين تختلف عمّا انبعثناه (لا نُعيد طيّ فراغٍ وسطيٍّ أثناء التحرير).
+ * حقل هاتف عراقي لمسي موحّد (+964):
+ * - يقبل الكتابة أو اللصق محلياً (`0770...` أو `770...`) أو دولياً (`+964770...` / `00964770...`)
+ * - يطبع القيمة المنبعثة إلى الصيغة المحلية `07xxxxxxxxx` (11 رقماً) للحفاظ على توافق كل النماذج
+ * - يعرض داخل الحقل 10 أرقام بعد `+964` (`770 123 4567`) بلمس مريح `h-11` بدل 11 مربعاً ضيقاً.
  */
 
 const LEN = 11;
@@ -29,9 +26,16 @@ export const toLocalIqMobileDigits = (value: string): string => {
   return digits.slice(0, LEN);
 };
 
-const toSlots = (v: string): string[] => {
-  const digits = toLocalIqMobileDigits(v || "").split("");
-  return Array.from({ length: LEN }, (_, i) => digits[i] ?? "");
+const toDisplayNational = (localOrRaw: string): string => {
+  const local = toLocalIqMobileDigits(localOrRaw);
+  const national = local.startsWith("0") ? local.slice(1) : local;
+  return national.slice(0, 10);
+};
+
+const formatDisplayGroups = (national: string): string => {
+  if (national.length <= 3) return national;
+  if (national.length <= 6) return `${national.slice(0, 3)} ${national.slice(3)}`;
+  return `${national.slice(0, 3)} ${national.slice(3, 6)} ${national.slice(6, 10)}`;
 };
 
 interface PhoneDigitsInputProps {
@@ -43,66 +47,47 @@ interface PhoneDigitsInputProps {
 }
 
 export function PhoneDigitsInput({ value, onChange, className, ariaLabel }: PhoneDigitsInputProps) {
-  const [slots, setSlots] = useState<string[]>(() => toSlots(value));
+  const [national, setNational] = useState<string>(() => toDisplayNational(value || ""));
   const emittedRef = useRef<string>(toLocalIqMobileDigits(value || ""));
-  const refs = useRef<(HTMLInputElement | null)[]>([]);
 
-  // مزامنة من قيمةٍ خارجيّة فقط (ضبطٌ من الأب) — لا من انبعاثنا، فلا يُطوى فراغُ خانةٍ وسطيّة أثناء التصحيح.
   useEffect(() => {
     const compact = toLocalIqMobileDigits(value || "");
     if (compact !== emittedRef.current) {
       emittedRef.current = compact;
-      setSlots(toSlots(compact));
+      setNational(toDisplayNational(compact));
     }
   }, [value]);
 
-  const commit = (next: string[]) => {
-    setSlots(next);
-    const compact = next.join("").replace(/\D/g, "").slice(0, LEN);
-    emittedRef.current = compact;
-    onChange(compact);
+  const emitFromRaw = (raw: string) => {
+    const local = toLocalIqMobileDigits(raw);
+    const nextNational = toDisplayNational(local);
+    setNational(nextNational);
+    emittedRef.current = local;
+    onChange(local);
   };
 
-  const valid = isValidIqMobile(slots.join(""));
-
-  const handleInput = (i: number, e: ChangeEvent<HTMLInputElement>) => {
-    const ch = asciiDigits(e.target.value).slice(-1); // آخر رقمٍ كُتب (الخانة مُحدَّدة عند التركيز فيُستبدَل في مكانه)
-    const next = slots.slice();
-    next[i] = ch;
-    commit(next);
-    if (ch && i < LEN - 1) refs.current[i + 1]?.focus();
-  };
-
-  const handleKey = (i: number, e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "Backspace" && !slots[i] && i > 0) {
-      e.preventDefault();
-      refs.current[i - 1]?.focus();
-    } else if (e.key === "ArrowLeft" && i > 0) {
-      refs.current[i - 1]?.focus();
-    } else if (e.key === "ArrowRight" && i < LEN - 1) {
-      refs.current[i + 1]?.focus();
-    }
+  const handleChange = (e: ChangeEvent<HTMLInputElement>) => {
+    emitFromRaw(e.target.value);
   };
 
   const handlePaste = (e: ClipboardEvent<HTMLInputElement>) => {
     e.preventDefault();
-    const pasted = toLocalIqMobileDigits(e.clipboardData.getData("text"));
-    if (!pasted) return;
-    commit(toSlots(pasted));
-    refs.current[Math.min(pasted.length, LEN - 1)]?.focus();
+    emitFromRaw(e.clipboardData.getData("text"));
   };
+
+  const valid = isValidIqMobile(emittedRef.current || toLocalIqMobileDigits(national));
 
   return (
     <div
       dir="ltr"
       role="group"
-      aria-label={ariaLabel ?? "رقم الهاتف — ١١ خانة"}
-      className={cn("inline-flex items-center gap-1", className)}
+      aria-label={ariaLabel ?? "رقم الهاتف العراقي"}
+      className={cn("inline-flex items-center", className)}
     >
       <span
         aria-hidden
         className={cn(
-          "inline-flex h-8 shrink-0 items-center rounded-md border px-2 font-mono text-xs font-black tabular-nums",
+          "inline-flex h-11 shrink-0 items-center rounded-l-lg border border-r-0 px-2.5 font-mono text-xs font-black tabular-nums",
           valid
             ? "border-[var(--sem-pos)] bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]"
             : "border-input bg-muted/50 text-muted-foreground",
@@ -110,30 +95,23 @@ export function PhoneDigitsInput({ value, onChange, className, ariaLabel }: Phon
       >
         +964
       </span>
-      {slots.map((d, i) => (
-        <input
-          key={i}
-          ref={(el) => {
-            refs.current[i] = el;
-          }}
-          value={d}
-          inputMode="numeric"
-          autoComplete="off"
-          maxLength={1}
-          aria-label={`الخانة ${i + 1} من ${LEN}`}
-          onChange={(e) => handleInput(i, e)}
-          onKeyDown={(e) => handleKey(i, e)}
-          onPaste={handlePaste}
-          onFocus={(e) => e.currentTarget.select()}
-          className={cn(
-            "h-8 w-6 rounded-md border text-center text-sm font-bold tabular-nums outline-none transition-colors",
-            "focus:border-primary focus:ring-1 focus:ring-primary",
-            valid
-              ? "border-[var(--sem-pos)] bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]"
-              : "border-input bg-background text-foreground",
-          )}
-        />
-      ))}
+      <input
+        type="tel"
+        inputMode="numeric"
+        autoComplete="tel-national"
+        value={formatDisplayGroups(national)}
+        placeholder="770 123 4567"
+        aria-label={ariaLabel ?? "رقم الهاتف العراقي (10 أرقام بعد +964)"}
+        onChange={handleChange}
+        onPaste={handlePaste}
+        className={cn(
+          "h-11 w-[170px] rounded-r-lg border px-2.5 font-mono text-sm font-bold tracking-wide tabular-nums outline-none transition-colors",
+          "focus:border-primary focus:ring-1 focus:ring-primary",
+          valid
+            ? "border-[var(--sem-pos)] bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]"
+            : "border-input bg-background text-foreground",
+        )}
+      />
     </div>
   );
 }

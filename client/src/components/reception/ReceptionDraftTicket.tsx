@@ -29,6 +29,16 @@ export async function ReceptionDraftTicket(
       })),
       total: String(d.total),
       notes: d.notes,
+      orderDelivery: (d as {
+        orderDelivery?: {
+          partyName?: string | null;
+          fee?: string | number | null;
+          feeCollection?: "COURIER" | "COUNTER" | "SHOP" | null;
+          recipientName?: string | null;
+          recipientPhone?: string | null;
+          address?: string | null;
+        } | null;
+      }).orderDelivery ?? null,
     });
   } catch (e) {
     notify.err(e, "تعذّرت طباعة تذكرة المسوّدة");

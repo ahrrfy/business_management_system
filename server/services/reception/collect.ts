@@ -268,7 +268,15 @@ export async function convertHandoverInvoiceToCredit(
             )[0]
           : null;
       const nullShiftWorkOrder = inv.shiftId == null && inv.sourceType === "WORKORDER";
-      if (!nullShiftWorkOrder && (!invShift || !["RECEPTION", "PRINT_SERVICES"].includes(invShift.shiftType))) {
+      const isCodChannelInvoice =
+        inv.paymentMode === "COD" ||
+        inv.sourceType === "ORDER" ||
+        inv.sourceType === "POS";
+      if (
+        !nullShiftWorkOrder &&
+        !isCodChannelInvoice &&
+        (!invShift || !["RECEPTION", "PRINT_SERVICES"].includes(invShift.shiftType))
+      ) {
         throw new TRPCError({
           code: "FORBIDDEN",
           message: appErrorMessage({
@@ -368,12 +376,22 @@ export async function convertHandoverInvoiceToCredit(
       const hasManagerOverride = isManagerOrAdmin || input.managerOverrideByUserId != null;
       const openingActive = (await readOpeningWindowState(tx)).active;
 
-      await tx
-        .select({ id: customers.id })
+      const [custRow] = await tx
+        .select({ id: customers.id, isActive: customers.isActive })
         .from(customers)
         .where(eq(customers.id, Number(inv.customerId)))
         .for("update")
         .limit(1);
+      if (!custRow || !custRow.isActive) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر تحويل الفاتورة إلى آجل",
+            why: "ملف العميل معطّل أو محذوف ولا يجوز فتح ذمة عليه حتى باعتماد مدير",
+            doThis: "استوفِ قيمة الفاتورة نقداً أو بالبطاقة، أو اطلب من الإدارة إعادة تفعيل ملف العميل",
+          }),
+        });
+      }
 
       let approvalMode: "CREDIT_CUSTOMER_WITHIN_LIMIT" | "MANAGER_OVERRIDE";
       if (hasManagerOverride) {

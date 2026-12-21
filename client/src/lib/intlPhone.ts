@@ -92,10 +92,13 @@ export function displayE164(s: string | null | undefined): string {
   return `${dial} ${parts.join(" ")}`.trim();
 }
 
-/** تحقّق بسيط: الرقم الوطني ٧–١٥ رقماً. */
+/** تحقّق من الهاتف الدولي: العراق (+964) يُشترط له 10 أرقام تبدأ بـ 7؛ وبقية الدول 7–15 رقماً. */
 export function isValidE164(s: string | null | undefined): boolean {
   if (!s) return false;
-  const { national } = parseE164(s);
+  const { dial, national } = parseE164(s);
+  if (dial === "+964") {
+    return /^7\d{9}$/.test(national);
+  }
   return national.length >= 7 && national.length <= 15;
 }
 
