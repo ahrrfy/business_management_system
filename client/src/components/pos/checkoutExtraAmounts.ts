@@ -114,12 +114,15 @@ export function splitCombinedCashierPaid(input: {
   payInput: string;
   extraCharges?: CheckoutChargesInput;
   goodsDue: string | number;
+  heldDelivery?: Decimal.Value;
   codMode?: boolean;
   deferred?: boolean;
 }) {
   const extraD = checkoutExtraTotal(input.extraCharges);
   const goodsDueD = Decimal.max(0, D(input.goodsDue || 0));
+  const heldDeliveryD = Decimal.max(0, D(input.heldDelivery != null ? String(input.heldDelivery) : 0));
   const combinedDueD = goodsDueD.plus(extraD);
+  const totalDueWithHeldD = combinedDueD.plus(heldDeliveryD);
   const trimmed = input.payInput.trim();
   const hasExplicit = trimmed !== "";
   const parseExplicitD = (raw: string) => {
@@ -131,21 +134,35 @@ export function splitCombinedCashierPaid(input: {
     ? parseExplicitD(trimmed)
     : defaultZeroUpfront
       ? D(0)
+      : totalDueWithHeldD;
+  const underpaidHeldDelivery =
+    heldDeliveryD.gt(0) &&
+    hasExplicit &&
+    paidNowD.gt(0) &&
+    paidNowD.lt(heldDeliveryD);
+  const paidAfterHeldD = hasExplicit
+    ? paidNowD.gte(heldDeliveryD)
+      ? paidNowD.minus(heldDeliveryD)
+      : D(0)
+    : defaultZeroUpfront
+      ? D(0)
       : combinedDueD;
   const split = allocateCombinedUpfrontSplit({
     goodsDue: goodsDueD,
     extraTotal: extraD,
-    paidNow: paidNowD,
+    paidNow: paidAfterHeldD,
   });
   const isChargeOnly = goodsDueD.lte(0) && extraD.gt(0);
-  const underpaidExtra = isChargeOnly && hasExplicit && paidNowD.lt(extraD);
+  const underpaidExtra = isChargeOnly && hasExplicit && paidAfterHeldD.lt(extraD);
   const upfrontGoodsD = D(split.upfrontGoods);
   const changeD = D(split.changeAmount);
   return {
     goodsTenderD: upfrontGoodsD.plus(changeD),
     extraTenderD: D(split.upfrontExtra),
     extraD,
+    heldDeliveryD,
     combinedDueD,
+    totalDueWithHeldD,
     remainingGoodsD: D(split.remainingGoods),
     remainingExtraD: D(split.remainingExtra),
     remainingTotalD: D(split.remainingTotal),
@@ -154,8 +171,12 @@ export function splitCombinedCashierPaid(input: {
     splitMode: split.mode,
     hasExplicit,
     underpaidExtra,
+    underpaidHeldDelivery,
   };
 }
+
+export const UNDERPAID_HELD_DELIVERY_ERROR =
+  "المبلغ المدفوع أقل من أمانة أجرة التوصيل المطلوبة الآن";
 
 export const UNDERPAID_EXTRA_CHARGES_ERROR =
   "الأجور الفورية المستقلة تتطلب قبض قيمتها كاملة الآن";
@@ -281,10 +302,12 @@ export function resolvePosCheckoutSplit<
     };
   }
   const defaultZeroUpfront = input.codMode;
+  const isChargeOnly = goodsDueD.lte(0) && extraD.gt(0);
   const split = splitCombinedCashierPaid({
     payInput: input.payInput,
     extraCharges: input.extraCharges,
     goodsDue: goodsDueD.toFixed(2),
+    heldDelivery: isChargeOnly ? D(0) : feeHeldD,
     codMode: defaultZeroUpfront,
   });
   const hasExplicit = split.hasExplicit;
@@ -382,6 +405,7 @@ export function buildPosSingleOrSplitPaymentFields(input: {
 export function resolveReceptionUpfrontExtra(input: {
   extraCharges?: CheckoutChargesInput;
   goodsDue: Decimal.Value;
+  heldDelivery?: Decimal.Value;
   payInput: string;
   deferred: boolean;
   isReserve: boolean;
@@ -397,11 +421,12 @@ export function resolveReceptionUpfrontExtra(input: {
       payInput: trimmed,
       extraCharges: input.extraCharges,
       goodsDue: new Decimal(input.goodsDue || 0).toFixed(2),
+      heldDelivery: input.heldDelivery,
       codMode: Boolean(input.hasDelivery || input.isReserve),
       deferred: input.deferred,
     }).extraTenderD;
   }
-  if (input.isReserve || input.deferred) return D(0);
+  if (input.isReserve || input.deferred || input.hasDelivery) return D(0);
   return input.quickFullPay || input.hasDirect ? extraD : D(0);
 }
 

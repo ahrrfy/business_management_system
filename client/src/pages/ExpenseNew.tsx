@@ -411,6 +411,7 @@ export default function ExpenseNew() {
     if (
       executionMode === "DRAWER_IMMEDIATE" &&
       selectedDrawer &&
+      selectedDrawer.availableCash != null &&
       D(amount).gt(D(selectedDrawer.availableCash))
     ) {
       return setError(
@@ -529,7 +530,8 @@ export default function ExpenseNew() {
               if (selectedDrawer) {
                 return (
                   <p className="text-xs text-money-positive">
-                    لديك وردية نشطة #{Number(selectedDrawer.id)} ({shiftTypeLabel(selectedDrawer.shiftType)}) — المتاح {fmt(selectedDrawer.availableCash)} د.ع.
+                    لديك وردية نشطة #{Number(selectedDrawer.id)} ({shiftTypeLabel(selectedDrawer.shiftType)})
+                    {selectedDrawer.availableCash != null ? ` — المتاح ${fmt(selectedDrawer.availableCash)} د.ع.` : "."}
                   </p>
                 );
               }
@@ -638,7 +640,7 @@ export default function ExpenseNew() {
                       <span className="block text-sm font-bold">
                         درج ورديتي
                         {selectedDrawer
-                          ? ` #${Number(selectedDrawer.id)} (${shiftTypeLabel(selectedDrawer.shiftType)}) — المتاح ${fmt(selectedDrawer.availableCash)} د.ع`
+                          ? ` #${Number(selectedDrawer.id)} (${shiftTypeLabel(selectedDrawer.shiftType)})${selectedDrawer.availableCash != null ? ` — المتاح ${fmt(selectedDrawer.availableCash)} د.ع` : ""}`
                           : ""}
                       </span>
                       <span className="mt-1 block text-xs text-muted-foreground">
@@ -682,7 +684,7 @@ export default function ExpenseNew() {
                       >
                         {(openDrawers.data ?? []).map((s) => (
                           <option key={s.id} value={String(s.id)}>
-                            وردية #{s.id} ({shiftTypeLabel(s.shiftType)}) — المتاح {fmt(s.availableCash)} د.ع
+                            وردية #{s.id} ({shiftTypeLabel(s.shiftType)}){s.availableCash != null ? ` — المتاح ${fmt(s.availableCash)} د.ع` : ""}
                           </option>
                         ))}
                       </AppSelect>
@@ -690,6 +692,7 @@ export default function ExpenseNew() {
                   ) : null}
                   {cashSource === "OWN_DRAWER" &&
                   selectedDrawer &&
+                  selectedDrawer.availableCash != null &&
                   amount.trim() !== "" &&
                   D(amount).gt(D(selectedDrawer.availableCash)) ? (
                     <p className="text-xs text-[var(--sem-warn)]" role="alert">

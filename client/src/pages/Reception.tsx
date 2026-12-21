@@ -1,8 +1,10 @@
 import {useReceptionCheckoutCharges} from "@/components/reception/useReceptionCheckoutCharges";
-import {buildPrintedExtraCharges,checkoutExtraPayload,checkoutExtraTotal,resolveReceptionUpfrontExtra,validateCheckoutExtraCharges,type CashierCollectionMode} from "@/components/pos/checkoutExtraAmounts";
+import {buildPrintedExtraCharges,checkoutExtraPayload,checkoutExtraTotal,resolveReceptionUpfrontExtra,UNDERPAID_HELD_DELIVERY_ERROR,validateCheckoutExtraCharges,type CashierCollectionMode} from "@/components/pos/checkoutExtraAmounts";
 import {allocateCombinedPaymentLegs,type CheckoutChargesInput} from "@shared/checkoutCharges";
 import { useSplitTender } from "@/components/payments/useSplitTender";
-import { FulfillmentShortcuts } from "@/components/fulfillment/FulfillmentShortcuts";
+import { ReceptionCartHeaderBar } from "@/components/reception/ReceptionCartHeaderBar";
+import { useReceptionReset } from "@/components/reception/useReceptionReset";
+import { ReceptionDialogsHost } from "@/components/reception/ReceptionDialogsHost";
 import { useReceptionCartEditing } from "@/components/reception/useReceptionCartEditing";
 import { useReceptionScanner } from "@/components/reception/useReceptionScanner";
 import { useReceptionPrinter } from "@/components/reception/useReceptionPrinter";
@@ -26,19 +28,14 @@ import type { StartOrderFromConversation } from "@/pages/Inbox";
 import { type WorkOrderChannel } from "@shared/receptionChannel";
 import { cloneElement, isValidElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useSearch } from "wouter";
-import { CheckCircle2, FilePenLine, ShoppingCart, Truck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { isValidIqMobile } from "@/components/form/PhoneDigitsInput";
 import { useCustomerByPhone } from "@/components/customers/useCustomerByPhone";
-import { CustomizationDialog } from "@/components/CustomizationDialog";
-import { RecipeVariantPickerDialog } from "@/components/recipe/RecipeVariantPickerDialog";
 import type { CustomizableLineOption } from "@/components/recipe/RecipeVariantSelectorList";
 import { usePrintCustomizableLines } from "@/components/recipe/usePrintCustomizableLines";
-import { stripRecipeSelectionMeta, type RecipeLineSelectionWithMeta } from "@shared/recipeVariantSelection"; import { variantDisplayName } from "@shared/variantDisplay";
+import { stripRecipeSelectionMeta, type RecipeLineSelectionWithMeta } from "@shared/recipeVariantSelection";
 import { useInvoiceReceiptPrinter } from "@/hooks/useInvoiceReceiptPrinter";
 import { receptionOperationAllowed, receptionCheckoutPaths, receptionDeliveryAuthorityRequired } from "@/lib/receptionOperationAccess";
-import { canSeeGate } from "@/lib/navVisibility";
-import { RECEPTION_HANDOVER_GATE, RECEPTION_WORKFLOW_GATE } from "@/lib/receptionOperationsHub";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useMediaQuery } from "@/hooks/useMobile";
 import { isDisconnected, useConnectivity } from "@/lib/offline/connectivity";
@@ -48,20 +45,16 @@ import { confirm } from "@/lib/confirm";
 import { D, fmt, round2 } from "@/lib/money";
 import { notify, notifyPrintFailure } from "@/lib/notify";
 import { buildDraftPayload } from "@/components/reception/draftPayloadBuilder";
-import { DigitalCardsPickerDialog } from "@/components/pos/DigitalCardsPickerDialog";
-import { DigitalFulfillmentDialog } from "@/components/pos/DigitalFulfillmentDialog";
 import { useReceptionDigitalCheckout } from "@/components/digitalCards/useReceptionDigitalCheckout";
 import { toDigitalPrepareLine } from "@/components/pos/digitalBasket";
 import { trpc } from "@/lib/trpc";
 import { ACTION_LABELS } from "@shared/actionLabels";
-import { Contact360Panel } from "@/components/contacts/Contact360Panel";
 import { ReceptionCartDuplicateAlert } from "@/components/reception/ReceptionCartDuplicateAlert";
 import { applyReceptionCouponPreview, clearReceptionCouponPricing, createReceptionDraftSyncQueue, isDefinitiveReceptionPromotionRejection, prepareReceptionConversationStart, prepareReceptionDepositDraft, type ReceptionDraftSyncOutcome as DraftSyncOutcome, type ReceptionDraftSyncQueue, type ReceptionLocalWorkspaceSnapshot, type ReceptionServerDraftPointer, useReceptionWorkspacePersistence } from "@/lib/receptionWorkspaceState";
-import { canCarryReceptionRecipeSelections, cumulativeManualDiscountPct, effectivePrice, formatDiscountPct, isCustomKind, lineTotal, officialReceptionPromoInfo, PAY_METHOD_LABEL, type CartLine, type LastSaleSummary, type PayMethod, type PosRow, type Tier, withReceptionLineDiscount, withReceptionLineQty } from "@/components/reception/cartMath";
+import { canCarryReceptionRecipeSelections, cumulativeManualDiscountPct, isCustomKind, lineTotal, officialReceptionPromoInfo, PAY_METHOD_LABEL, type CartLine, type LastSaleSummary, type PayMethod, type PosRow, type Tier, withReceptionLineDiscount, withReceptionLineQty } from "@/components/reception/cartMath";
 import { applyFreeShippingToOrderDelivery, freezeReceptionDraftCart, useReceptionCartPromotions } from "@/components/reception/useReceptionCartPromotions";
 import { CartTable } from "@/components/reception/CartTable";
 import { PaymentPanel } from "@/components/reception/PaymentPanel";
-import { ReceiptOverlay } from "@/components/reception/ReceiptOverlay";
 import { triggerReceptionShippingLabel } from "@/components/reception/receptionShippingLabel";
 import { preopenShippingLabelWindow } from "@/lib/printing/shippingLabel";
 import { reservePrintWindow, releaseReservedPrintWindow } from "@/lib/printing/brand";
@@ -70,13 +63,8 @@ import { fmtDate, fmtDateTime, fmtTime } from "@/lib/date";
 import { type Receipt } from "@/components/pos/posShared";
 import type { DeliveryDepartureData } from "@/components/delivery/DeliveryDepartureOverlay";
 import { buildReceptionDepartureData } from "@/components/reception/receptionDepartureHelper";
-import { ManagerApprovalDialog, type ManagerApprovalInput } from "@/components/reception/ManagerApprovalDialog";
+import { type ManagerApprovalInput } from "@/components/reception/ManagerApprovalDialog";
 import { ReceptionShiftCloseDialog } from "@/components/reception/ReceptionShiftCloseDialog";
-import DepositDialog from "@/components/reception/DepositDialog";
-import { ReceptionOrderDeliveryDialog } from "@/components/reception/ReceptionOrderDeliveryDialog";
-import { canUserWaiveDeliveryFee } from "@shared/deliveryFeeCollection";
-import { DraftDetailsModal } from "@/pages/reception/ReceptionDraftsPage";
-import { CashDropDialog, type PosTokens } from "@/components/pos/CashDropDialog";
 import { isPaired, printShiftOpen, printWorkOrderReceipt } from "@/lib/printing/print";
 
 /**
@@ -89,12 +77,6 @@ import { isPaired, printShiftOpen, printWorkOrderReceipt } from "@/lib/printing/
  *
  * شريحة customer-service-reception (٢٣/٦/٢٦) — README §5.1.
  */
-
-/** رموز ألوان CashDropDialog (بنية PosTokens المشتركة). */
-const RECEPTION_TOKENS: PosTokens = {
-  card: "#ffffff", border: "#e2e8f0", muted: "#f1f5f9", mutedFg: "#64748b",
-  fg: "#0f172a", primary: "#7c3aed", danger: "#dc2626",
-};
 const RESERVATION_READ_ROLES = ["admin", "manager", "accountant", "cashier", "warehouse", "sales_rep", "auditor"] as const;
 const CHANNEL_READ_ROLES = ["admin", "manager", "cashier", "sales_rep", "accountant", "auditor", "warehouse", "print_operator"] as const;
 /** مرآة قائمة أدوار customersCashierProcedure الخادمية (server/trpc.ts) — لا تنجرف عنها. */
@@ -193,11 +175,14 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
   const [approvalAsk, setApprovalAsk] = useState<{ lineKey: string; pct: number } | null>(null);
   /** اعتماد المدير للخصم >١٠٪ — يُحمل حتى الإرسال (يتحقّق خادمياً عند الالتزام). */
   const mgrCredsRef = useRef<ManagerApprovalInput | null>(null);
+  const [, setMgrCredsVersion] = useState(0);
+  const bumpMgrCreds = useCallback(() => setMgrCredsVersion((v) => v + 1), []);
   const [activeDraft, setActiveDraft] = useState<{ id: number; version: number } | null>(null);
   const activeDraftRef = useRef(activeDraft); useEffect(() => { activeDraftRef.current = activeDraft; }, [activeDraft]);
   const draftSyncTimer = useRef<ReturnType<typeof setTimeout> | null>(null), draftResumeEpochRef = useRef(0); const draftSyncQueueRef = useRef<ReceptionDraftSyncQueue<ReturnType<typeof buildDraftPayload>> | null>(null), draftPromotionFlightRef = useRef(false), draftRecoveryPromptRef = useRef(false);
   const [draftTransitionPending, setDraftTransitionPending] = useState(false), [draftPromotionPending, setDraftPromotionPending] = useState(false), [draftPromotionShiftId, setDraftPromotionShiftId] = useState<number | null>(null), [workspaceSafetyBlocked, setWorkspaceSafetyBlocked] = useState(false), [detachedRecoveryPending, setDetachedRecoveryPending] = useState(false), [draftRestoreRecovery, setDraftRestoreRecovery] = useState<{ snapshot: ReceptionServerDraftPointer; serverAvailable: boolean } | null>(null); useEffect(() => () => { draftResumeEpochRef.current += 1; activeDraftRef.current = null; draftSyncQueueRef.current?.reset(); }, []);
   const [draftHeld, setDraftHeld] = useState("0.00");
+  const [draftHeldHasNonCash, setDraftHeldHasNonCash] = useState(false);
   const [draftInfo, setDraftInfo] = useState<{ draftNumber: string } | null>(null);
   const [depositOpen, setDepositOpen] = useState(false);
   const [paymentsOpen, setPaymentsOpen] = useState(false);
@@ -257,20 +242,28 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
   const [cardsOpen, setCardsOpen] = useState(false);
   const [fulfillIntentId, setFulfillIntentId] = useState<number | null>(null);
   const [digitalCaptureConfirmed, setDigitalCaptureConfirmed] = useState(false);
-  const resetScreen = () => {
-    draftResumeEpochRef.current += 1; if (draftSyncTimer.current) clearTimeout(draftSyncTimer.current);
-    draftSyncQueueRef.current?.reset(); setDraftTransitionPending(false); setDraftPromotionPending(false); setDraftPromotionShiftId(null); setWorkspaceSafetyBlocked(false); setDraftRestoreRecovery(null); setDetachedRecoveryPending(false);
-    mgrCredsRef.current = null; pendingDeferredRestoreRef.current = false; suppressHydratedPhoneResetRef.current = false;
-    setDiscountFor(null); setApprovalAsk(null);
-    setCheckoutCharges({}); setCart([]); setAddTick(0); setSelKey(null); setSearch("");
-    setPayInput(""); setDeferred(false); setMethod("CASH"); setPaymentReference("");
-    activeDraftRef.current = null; setActiveDraft(null); setDraftHeld("0.00"); setDraftInfo(null);
-    setOrderDelivery(null); setCustomerContextId(null);
-    setTierOverride(null); setHydratedAutomaticTier(null); setInvoiceDiscountPct("");
-    setCouponInput(""); setCouponCode(null); setCouponLabel(null); setCouponFreeShippingPromo(null);
-    setChannel("WALK_IN"); setChannelHandle(""); setLinkedConversationId(null);
-    setCustomer({ customerId: null, name: "", phone: null, isNew: false }); setReceptionPhone(""); setCustomerCreditLimit("");
-  };
+  const feePaymentResetRef = useRef<() => void>(() => {});
+  const splitTenderResetRef = useRef<(force?: boolean) => void>(() => {});
+  const discountPaySyncRef = useRef<{ fp: string; expected: number; fillPct: number | null }>({
+    fp: "",
+    expected: 0,
+    fillPct: null,
+  });
+  const resetScreen = useReceptionReset({
+    draftResumeEpochRef, draftSyncTimer, draftSyncQueueRef, activeDraftRef, mgrCredsRef,
+    pendingDeferredRestoreRef, suppressHydratedPhoneResetRef, discountPaySyncRef,
+    onMgrCredsChanged: bumpMgrCreds,
+    feePaymentResetRef, splitTenderResetRef,
+    setDraftTransitionPending, setDraftPromotionPending, setDraftPromotionShiftId,
+    setWorkspaceSafetyBlocked, setDraftRestoreRecovery, setDetachedRecoveryPending,
+    setDiscountFor, setApprovalAsk, setShowDrop, setCheckoutCharges, setCart,
+    setAddTick, setSelKey, setSearch, setPayInput, setDeferred, setMethod,
+    setPaymentReference, setActiveDraft, setDraftHeld, setDraftHeldHasNonCash, setDraftInfo, setOrderDelivery,
+    setCustomerContextId, setTierOverride, setHydratedAutomaticTier, setInvoiceDiscountPct,
+    setCouponInput, setCouponCode, setCouponLabel, setCouponFreeShippingPromo,
+    setChannel, setChannelHandle, setLinkedConversationId, setCustomer,
+    setReceptionPhone, setCustomerCreditLimit,
+  });
 
   const digitalCheckout = useReceptionDigitalCheckout({
     scope: me.data?.id && branchId > 0 ? { companyId: me.data.companyId ?? null, userId: me.data.id, branchId, operation: "DIGITAL_RECEPTION", target: "workspace" } : null,
@@ -337,7 +330,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
     return { ...applied, fee: defFee };
   }, [rawOrderDelivery, freeShippingPromoName, partiesQ.data]);
   const hasAssignedDeliveryParty = Boolean(orderDelivery && Number(orderDelivery.partyId) > 0);
-  const dispatchOrderDelivery = hasAssignedDeliveryParty ? orderDelivery : null;
+  const dispatchOrderDelivery = orderDelivery;
   const barcodePricingContextRef = useRef("");
   barcodePricingContextRef.current = `${branchId}:${customer.customerId ?? "walk-in"}:${effectiveTier}`;
   useEffect(() => { if (hydratedAutomaticTier && phoneResolution === "RESOLVED" && resolvedCustomerTier) setHydratedAutomaticTier(null); }, [hydratedAutomaticTier, phoneResolution, resolvedCustomerTier]);
@@ -365,7 +358,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
   const restoreCouponPreviewM = trpc.crm.coupons.preview.useMutation();
   const restoreCustomerM = trpc.customers.receptionResolveByPhone.useMutation();
   const resolvePromotionM = trpc.reception.draftResolvePromotion.useMutation();
-  async function restoreLocalWorkspace(snapshot: ReceptionLocalWorkspaceSnapshot, isCurrent: () => boolean, preserveStoredPrices = false): Promise<boolean> { return ReceptionRestoreWorkspace({ branchId, setDraftPromotionPending, setDraftPromotionShiftId, resolvePromotionM, attachResolvedPromotion, setDraftRestoreRecovery, restoreCustomerM, utils, restoreCouponPreviewM, isElevatedRole, prevCustomerIdRef, pendingDeferredRestoreRef, suppressHydratedPhoneResetRef, receptionPhone, setCheckoutCharges, setOrderDelivery, setCart, setSelKey, setReceptionPhone, setCustomer, setCustomerCreditLimit, setTierOverride, setHydratedAutomaticTier, setInvoiceDiscountPct, setPayInput, setMethod, setPaymentReference, setDeferred, setCouponInput, setCouponCode, setCouponLabel, setCouponFreeShippingPromo, setChannel, setChannelHandle, setLinkedConversationId, setDetachedRecoveryPending, activeDraftRef, setActiveDraft, setDraftHeld, setDraftInfo, mgrCredsRef }, snapshot, isCurrent, preserveStoredPrices); }
+  async function restoreLocalWorkspace(snapshot: ReceptionLocalWorkspaceSnapshot, isCurrent: () => boolean, preserveStoredPrices = false): Promise<boolean> { return ReceptionRestoreWorkspace({ branchId, setDraftPromotionPending, setDraftPromotionShiftId, resolvePromotionM, attachResolvedPromotion, setDraftRestoreRecovery, restoreCustomerM, utils, restoreCouponPreviewM, isElevatedRole, prevCustomerIdRef, pendingDeferredRestoreRef, suppressHydratedPhoneResetRef, receptionPhone, setCheckoutCharges, setOrderDelivery, setCart, setSelKey, setReceptionPhone, setCustomer, setCustomerCreditLimit, setTierOverride, setHydratedAutomaticTier, setInvoiceDiscountPct, setPayInput, setMethod, setPaymentReference, setDeferred, setCouponInput, setCouponCode, setCouponLabel, setCouponFreeShippingPromo, setChannel, setChannelHandle, setLinkedConversationId, setDetachedRecoveryPending, activeDraftRef, setActiveDraft, setDraftHeld, setDraftHeldHasNonCash, setDraftInfo, mgrCredsRef, onMgrCredsChanged: bumpMgrCreds }, snapshot, isCurrent, preserveStoredPrices); }
 
   const { clearPersistedWorkspace, markDraftPromotionPending, workspaceState, workspaceDirty, persistenceDegraded } = useReceptionWorkspacePersistence({
     companyId: me.data === undefined ? undefined : (me.data?.companyId ?? null),
@@ -400,16 +393,11 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
   const { connectPrinter, testServerPrint } = useReceptionPrinter({ setPrinterReady, setBridge });
   const splitTender = useSplitTender({ branchId, ownerId: me.data?.id, sessionKey: reqIdRef.current, channel: "RECEPTION", additionalFirstPaymentAmount: "0", canConfirm: canAction("reception.initiateExternalPayment") && canAction("reception.confirmExternalPayment"), disabled: offline || submitting || cart.some(line => line.digital) });
   const splitPayInput = splitTender.active ? splitTender.tendered : payInput;
-  const { expectedNow, sumDirectNetD, sumCustomD, hasCustom, heldD, hasDigitalCards, rawInvoiceDiscountPctD, paidD, expectedNowD, mixedRoundEligible, effectiveGrandD, mixedDeltaD, cashRoundActive, regularSumRawD, printSumRawD, invoiceDiscountAmountD, saleInvoiceDiscountD, printInvoiceDiscountD, woInvoiceDiscountD, mixedCarrier, orderFeeHeldD, grandTotalD, heldDelivery, sumDirectD, cartCount, grandTotal, deferredAvailable, deferredDisabledReason, needPaymentRef, cashRoundingDelta, sumDirect, sumCustom, cashDueNow, deliveryDisclosure, paid, invoiceDiscountAmount, invoiceDiscountAllowed, CASHIER_INVOICE_DISCOUNT_MAX_PCT, effectiveHeaderCapPct, regularSumRaw, discountableSumRaw, change, remaining, isChange, isOwing, underpaidExtra, combinedExpectedNow, upfrontExtraD } = useReceptionAmounts({ cart, orderDelivery, activeDraft, offline, invoiceDiscountPct, draftHeld, method, payInput: splitPayInput, splitPayment: splitTender.active ? { hasCash: splitTender.hasCash, hasNonCash: splitTender.hasNonCash } : undefined, customer, phoneResolution, deferred, setDeferred, extraCharges: checkoutCharges });
+  const { expectedNow, sumDirectNetD, sumCustomD, hasCustom, heldD, hasDigitalCards, rawInvoiceDiscountPctD, paidD, expectedNowD, mixedRoundEligible, effectiveGrandD, mixedDeltaD, cashRoundActive, regularSumRawD, printSumRawD, invoiceDiscountAmountD, saleInvoiceDiscountD, printInvoiceDiscountD, woInvoiceDiscountD, mixedCarrier, orderFeeHeldD, grandTotalD, heldDelivery, sumDirectD, cartCount, grandTotal, deferredAvailable, deferredDisabledReason, needPaymentRef, cashRoundingDelta, sumDirect, sumCustom, cashDueNow, deliveryDisclosure, paid, invoiceDiscountAmount, invoiceDiscountAllowed, CASHIER_INVOICE_DISCOUNT_MAX_PCT, effectiveHeaderCapPct, regularSumRaw, discountableSumRaw, change, remaining, isChange, isOwing, underpaidExtra, underpaidHeldDelivery, totalCollectWithHeldD, combinedExpectedNow, upfrontExtraD } = useReceptionAmounts({ cart, orderDelivery, activeDraft, offline, invoiceDiscountPct, draftHeld, draftHeldHasNonCash, method, payInput: splitPayInput, splitPayment: splitTender.active ? { hasCash: splitTender.hasCash, hasNonCash: splitTender.hasNonCash } : undefined, customer, phoneResolution, deferred, setDeferred, extraCharges: checkoutCharges });
   const discountSyncFingerprint = useMemo(
     () => `${invoiceDiscountPct}|${couponCode ?? ""}|${cart.map((c) => `${c.key}:${c.disc ?? 0}`).join(",")}`,
     [invoiceDiscountPct, couponCode, cart],
   );
-  const discountPaySyncRef = useRef<{ fp: string; expected: number; fillPct: number | null }>({
-    fp: discountSyncFingerprint,
-    expected: combinedExpectedNow,
-    fillPct: null,
-  });
   useEffect(() => {
     const prev = discountPaySyncRef.current;
     if (prev.fp !== discountSyncFingerprint && !splitTender.active && payInput.trim() !== "") {
@@ -427,18 +415,22 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
     };
   }, [discountSyncFingerprint, combinedExpectedNow, splitTender.active, payInput, sumDirectNetD, sumCustomD]);
   useEffect(() => { setDigitalCaptureConfirmed(false); }, [cart, method, paymentReference, payInput, branchId, customer.customerId, shift?.id]);
-  const paymentPreview = receptionPaymentAmounts({ paid: paidD.toFixed(2), expectedNow: expectedNowD.toFixed(2), hasExplicitAmount: Boolean(splitPayInput), directNet: sumDirectNetD.toFixed(2), deferred, quickFullPay: false, isReservation: false, hasDelivery: hasAssignedDeliveryParty, method: splitTender.active ? "CASH" : method });
+  const isChargesOnly = !cart.length && extraChargeAmount.gt(0);
+  const effectiveHeldForTender = isChargesOnly ? 0 : heldDelivery;
+  const paymentPreview = receptionPaymentAmounts({ paid: paidD.toFixed(2), expectedNow: expectedNowD.toFixed(2), hasExplicitAmount: Boolean(splitPayInput), directNet: sumDirectNetD.toFixed(2), deferred, quickFullPay: false, isReservation: false, hasDelivery: Boolean(orderDelivery), method: splitTender.active ? "CASH" : method });
   const previewUpfrontExtraD = splitTender.active
     ? upfrontExtraD
     : payInput.trim() !== ""
       ? upfrontExtraD
-      : !deferred && !hasAssignedDeliveryParty && sumDirectNetD.gt(0)
+      : !deferred && !orderDelivery && sumDirectNetD.gt(0)
         ? extraChargeAmount
-        : D(0);
+        : isChargesOnly && method !== "CASH"
+          ? extraChargeAmount
+          : D(0);
   const feePaymentExtraD = splitTender.active ? D(0) : previewUpfrontExtraD;
   const previewGoodsAmountD = splitTender.active
     ? D(0)
-    : !deferred && !hasAssignedDeliveryParty && !payInput.trim() && sumDirectNetD.gt(0)
+    : !deferred && !orderDelivery && !payInput.trim() && sumDirectNetD.gt(0)
       ? expectedNowD
       : paidD.gt(expectedNowD)
         ? expectedNowD
@@ -446,10 +438,12 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
   const expectingUpfrontCollection =
     !deferred &&
     !splitTender.active &&
-    !hasAssignedDeliveryParty &&
-    (sumDirectNetD.gt(0) || (!cart.length && extraChargeAmount.gt(0))) &&
+    !orderDelivery &&
+    (sumDirectNetD.gt(0) || isChargesOnly) &&
     previewGoodsAmountD.plus(previewUpfrontExtraD).gt(0);
-  const feePayment = useDeliveryFeeTender({ branchId,ownerId:me.data?.id, method, goodsAmount: previewGoodsAmountD.toFixed(2), feeHeld: D(heldDelivery).plus(feePaymentExtraD).toFixed(2), reference: paymentReference, clientRequestId: reqIdRef.current, hasCombinedExtraCharges: feePaymentExtraD.gt(0) });
+  const feePayment = useDeliveryFeeTender({ branchId,ownerId:me.data?.id, method, goodsAmount: previewGoodsAmountD.toFixed(2), feeHeld: D(effectiveHeldForTender).plus(feePaymentExtraD).toFixed(2), reference: paymentReference, clientRequestId: reqIdRef.current, hasCombinedExtraCharges: feePaymentExtraD.gt(0) });
+  feePaymentResetRef.current = feePayment.reset;
+  splitTenderResetRef.current = splitTender.reset;
 
   useEffect(()=>{if(feePayment.restoredReference&&!paymentReference)setPaymentReference(feePayment.restoredReference);},[feePayment.restoredReference,paymentReference]);
   const extraCheckout=useReceptionCheckoutCharges({branchId,shiftId:shift?.id,customerId:customer.customerId??null,token:reqIdRef.current,value:checkoutCharges,setValue:setCheckoutCharges,disabled:offline||submitting||hasDigitalCards||!canAction("workOrders.receptionCheckout")||draftTransitionPending||draftPromotionPending||detachedRecoveryPending,goodsTender:paymentPreview.appliedPaidD.toFixed(2),cartLength:cart.length,onSubmit:()=>void handleSubmit({quickFullPay:true}),onSplit:()=>{if(!splitTender.active)splitTender.enable(extraChargeAmount.toFixed(2));splitTender.setEditorOpen(true);},resetCommitted:resetAfterCommittedWorkspace});
@@ -512,15 +506,8 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
     }))) return;
     await draftSyncQueueRef.current?.supersedeAndDrain();
     if (!clearPersistedWorkspace()) return;
-    reqIdRef.current = crypto.randomUUID(); draftResumeEpochRef.current += 1; setDetachedRecoveryPending(false); setDraftRestoreRecovery(null);
-    setCouponCode(null); setCouponLabel(null); setCouponFreeShippingPromo(null); setCouponInput("");
-    // يفكّ الارتباط قبل مسح السلة حتى لا تمسح مزامنة مؤجلة المسودة البعيدة.
-    if (draftSyncTimer.current) clearTimeout(draftSyncTimer.current);
-    activeDraftRef.current = null; setActiveDraft(null); setDraftHeld("0.00"); setDraftInfo(null);
-    setCheckoutCharges({}); setCart([]); setSelKey(null); setPayInput(""); setDeferred(false);
-    setMethod("CASH"); setPaymentReference("");
-    // ٢٣/٨ — تفريغ خصم رأس الفاتورة مع تفريغ السلّة كي لا يُطبَّق سهواً على سلّةٍ جديدةٍ لعميلٍ آخر.
-    setInvoiceDiscountPct("");
+    reqIdRef.current = crypto.randomUUID();
+    resetScreen();
   }
 
   // ───── الباركود ───────────────────────────────────────────────────────────
@@ -537,8 +524,8 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
 
   // ───── لوحة المبلغ (م٤ — مبلغٌ فقط، لا أوضاع ولا أزرار فئات نقدية ثابتة) ────────────
   function payAll() {
-    // ش٠: «= الكل» يملأ الإجمالي **الفعليّ** (المقرَّب لفئة ٢٥٠ في البيع المباشر النقديّ الخالص).
-    setPayInput(String(expectedNow));
+    // ش٠: «= الكل» يملأ الإجمالي الفعلي شاملاً أمانة التوصيل COUNTER (خارج وضع تقسيم الدفع).
+    setPayInput((splitTender.active ? D(combinedExpectedNow) : totalCollectWithHeldD).toFixed(2));
   }
   /** م٤ — الكمية داخل الصفّ: مدخلٌ رقميّ مباشر (والزرّان ± يبقيان للمس السريع). */
   function setQty(key: string, qty: number) {
@@ -566,9 +553,14 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
    *  ٢٣/٨ — Codex P1: «الجاهز» = `sumDirectNetD` (بعد خصم رأس الفاتورة) لا الخام، وإلّا عبَّأت
    *  اقتراحاً يفوق المستحقّ بمقدار الخصم فيصير الفارقُ عربوناً خفياً على المخصّص بغير علم الكاشير. */
   function fillDeposit(pctOfCustom: number) {
-    const v = round2(sumDirectNetD.plus(sumCustomD.times(pctOfCustom)));
+    const customNetD = sumCustomD.minus(woInvoiceDiscountD ?? D(0));
+    const baseDepositD = sumDirectNetD
+      .plus(customNetD.gt(0) ? customNetD.times(pctOfCustom) : D(0))
+      .plus(extraChargeAmount)
+      .minus(heldD);
+    const withHeldD = (baseDepositD.gt(0) ? baseDepositD : D(0)).plus(splitTender.active ? 0 : heldDelivery);
     discountPaySyncRef.current.fillPct = pctOfCustom;
-    setPayInput(v.toFixed(0));
+    setPayInput(round2(withHeldD).toFixed(0));
     setDepositMenuOpen(false);
   }
   /** ش٤ — «قبض عربون الآن»: يقبض مبلغاً **فوراً بإيصالٍ وسند** على الطلب المحفوظ (يُرقّى تلقائياً
@@ -598,7 +590,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
       if (result.idempotentReplay) {
         await attachResolvedPromotion({ draftId: result.draft.id, version: result.draft.version, draftNumber: result.draftNumber! }); return;
       }
-      if (result.promoted) { setCart(freezeReceptionDraftCart(cart)); setDraftPromotionPending(false); setDraftPromotionShiftId(null); activeDraftRef.current = result.draft; setActiveDraft(result.draft); setDraftInfo({ draftNumber: result.draftNumber! }); setDraftHeld("0.00"); setDetachedRecoveryPending(false); void utils.reception.draftList.invalidate(); }
+      if (result.promoted) { setCart(freezeReceptionDraftCart(cart)); setDraftPromotionPending(false); setDraftPromotionShiftId(null); activeDraftRef.current = result.draft; setActiveDraft(result.draft); setDraftInfo({ draftNumber: result.draftNumber! }); setDraftHeld("0.00"); setDraftHeldHasNonCash(false); setDetachedRecoveryPending(false); void utils.reception.draftList.invalidate(); }
       setDepositOpen(true);
     } finally { draftPromotionFlightRef.current = false; if (transitionEpoch === draftResumeEpochRef.current) setDraftTransitionPending(false); }
   }
@@ -694,7 +686,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
     setCustomer(prepared.customer); setShowInbox(false);
     notify.ok(`فُتح طلبٌ من محادثة ${v.displayName ?? v.channelHandle} — أضف ما يطلبه الزبون`);
   }
-  const getDraftPayload = (customerIdOverride?: number | null) => buildDraftPayload({ customer, effectiveTier, channel, channelHandle, linkedConversationId, cart, checkoutCharges, orderDelivery: rawOrderDelivery && Number(rawOrderDelivery.partyId) > 0 ? rawOrderDelivery : null, customerIdOverride });
+  const getDraftPayload = (customerIdOverride?: number | null) => buildDraftPayload({ customer, effectiveTier, channel, channelHandle, linkedConversationId, cart, checkoutCharges, orderDelivery: rawOrderDelivery ?? null, customerIdOverride });
   const promoteM = trpc.reception.draftPromote.useMutation(), syncM = trpc.reception.draftSync.useMutation();
   async function attachResolvedPromotion(result: { draftId: number; version: number; draftNumber: string }): Promise<boolean> { const draft = { id: result.draftId, version: result.version }; setDraftPromotionPending(false); setDraftPromotionShiftId(null); activeDraftRef.current = draft; setActiveDraft(draft);
     if (!(await resumeDraft(result.draftId, () => true, true))) { setWorkspaceSafetyBlocked(true); notify.warn("تعذّر التحقق من الطلب المحفوظ", "حُجبت السلة لمنع قبض أو تثبيت مكرر. أعد التحميل ثم تحقق من الطلب المحفوظ."); return false; }
@@ -756,7 +748,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
         await attachResolvedPromotion(r); return;
       }
       const draft = { id: r.draftId, version: r.version }; setCart(freezeReceptionDraftCart(cart)); activeDraftRef.current = draft; setActiveDraft(draft);
-      setDraftInfo({ draftNumber: r.draftNumber }); setDraftHeld("0.00"); setDetachedRecoveryPending(false);
+      setDraftInfo({ draftNumber: r.draftNumber }); setDraftHeld("0.00"); setDraftHeldHasNonCash(false); setDetachedRecoveryPending(false);
       notify.ok(`حُفظ الطلب — ${r.draftNumber}`, "يُزامَن تلقائياً مع كل تعديل، ويستطيع زميلك إكماله من جهازه");
       void utils.reception.draftList.invalidate();
     } catch (error) { if (epoch === draftResumeEpochRef.current) { if (isDefinitiveReceptionPromotionRejection(error)) { setDraftPromotionPending(false); setDraftPromotionShiftId(null); notify.err(error, "رفض الخادم حفظ الطلب؛ صحّح البيانات ثم أعد المحاولة"); } else notify.warn("لم يُحسم وصول طلب الحفظ", "لا تقبض ولا تثبّت ولا تعدّل السلة؛ أعد الضغط على حفظ الطلب ليفحص الخادم المفتاح نفسه."); void utils.reception.draftList.invalidate(); } }
@@ -776,7 +768,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
   }, [cart, checkoutCharges, rawOrderDelivery, customer.customerId, customer.name, customer.phone, effectiveTier, channel, channelHandle, linkedConversationId, activeDraft?.id, offline, draftTransitionPending]);
 
   /** استئناف مسوّدة (من هذا الجهاز أو جهاز زميل): صفوفٌ حيّة عبر catalog.byUnitIds + مواصفة CUSTOM من printSpec. */
-  async function resumeDraft(draftId: number, isHydrationCurrent: () => boolean = () => true, forceReload = false, shadow?: ReceptionServerDraftPointer): Promise<boolean> { return ReceptionResumeDraft({ onCommittedRecovery:(id)=>extraCheckout.recoverDraft(id), branchId, offline, activeDraftRef, phoneResolution, phoneCustomer, couponPreview, draftResumeEpochRef, setDraftTransitionPending, draftSyncTimer, draftSyncQueueRef, workspaceDirty, flushActiveDraft, utils, handleDraftSyncFailure, setActiveDraft, setDraftRestoreRecovery, restoreLocalWorkspace, setDraftHeld, setDraftInfo, setDetachedRecoveryPending, clearCouponIfApplied, setCheckoutCharges, setOrderDelivery, setCart, setReceptionPhone, prevCustomerIdRef, setCustomer, setTierOverride, setChannel, setChannelHandle, setLinkedConversationId, setPayInput, setMethod, setPaymentReference, setDeferred, setCustomerCreditLimit, setInvoiceDiscountPct, setCouponInput, onPaymentScopeChanged: workspaceState !== "HYDRATING" ? () => { splitTender.reset(); reqIdRef.current = crypto.randomUUID(); } : undefined }, draftId, isHydrationCurrent, forceReload, shadow); }
+  async function resumeDraft(draftId: number, isHydrationCurrent: () => boolean = () => true, forceReload = false, shadow?: ReceptionServerDraftPointer): Promise<boolean> { return ReceptionResumeDraft({ onCommittedRecovery:(id)=>extraCheckout.recoverDraft(id), branchId, offline, activeDraftRef, phoneResolution, phoneCustomer, couponPreview, draftResumeEpochRef, setDraftTransitionPending, draftSyncTimer, draftSyncQueueRef, workspaceDirty, flushActiveDraft, utils, handleDraftSyncFailure, setActiveDraft, setDraftRestoreRecovery, restoreLocalWorkspace, setDraftHeld, setDraftHeldHasNonCash, setDraftInfo, setDetachedRecoveryPending, clearCouponIfApplied, setCheckoutCharges, setOrderDelivery, setCart, setReceptionPhone, prevCustomerIdRef, setCustomer, setTierOverride, setChannel, setChannelHandle, setLinkedConversationId, setPayInput, setMethod, setPaymentReference, setDeferred, setCustomerCreditLimit, setInvoiceDiscountPct, setCouponInput, onPaymentScopeChanged: workspaceState !== "HYDRATING" ? () => { mgrCredsRef.current = null; bumpMgrCreds(); discountPaySyncRef.current.fillPct = null; splitTender.reset(); reqIdRef.current = crypto.randomUUID(); } : undefined }, draftId, isHydrationCurrent, forceReload, shadow); }
 
   async function recoverDraftFromServer() { const recovery = draftRestoreRecovery; if (!recovery?.serverAvailable || !(await resumeDraft(recovery.snapshot.activeDraftId, () => true, true))) return; if (!clearPersistedWorkspace(true)) { setWorkspaceSafetyBlocked(true); return; } setDraftRestoreRecovery(null); setDetachedRecoveryPending(false); notify.ok("حُمّلت نسخة الخادم", "أُهملت النسخة المحلية بعد اختيارك ولم تعد قابلة للتثبيت المكرر."); }
   async function recoverDraftAsLocalCopy() { const recovery = draftRestoreRecovery; if (!recovery || !(await restoreLocalWorkspace(recovery.snapshot.pendingLocal, () => true, true))) return; reqIdRef.current = crypto.randomUUID(); if (!clearPersistedWorkspace(true)) { setWorkspaceSafetyBlocked(true); return; } setDraftRestoreRecovery(null); setDetachedRecoveryPending(true); notify.warn("استُعيدت نسخة محلية منفصلة", "راجعها واحفظها كطلب جديد قبل قبض مبلغ أو التثبيت؛ قد تكون بعض تعديلات النسخة القديمة وصلت إلى الخادم."); }
@@ -799,6 +791,10 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
       : null;
     const splitPayments = splitAllocation ? splitAllocation.goodsLegs : rawSplitPayments;
     const splitChargePayments = splitAllocation?.chargePayments;
+    if (underpaidHeldDelivery) {
+      notify.err(UNDERPAID_HELD_DELIVERY_ERROR);
+      return;
+    }
     if(!cart.length&&extraChargeAmount.gt(0)){if(phoneResolution==="CHECKING"||phoneCustomer.isPending)return notify.warn("انتظر اكتمال حسم العميل قبل القبض");if(activeDraftRef.current)return notify.err("أكمل بنود الطلب المحفوظ أو فرغه قبل قبض أجور منفصلة");await extraCheckout.submitOnly({payments:splitPayments??undefined,method,payInput,proof:feePayment.tender,confirmed:splitTender.active||feePayment.confirmed});return;}
     const preparation = await prepareReceptionSubmission({ activeDraftRef, activeDraft, couponCode, phoneResolution, phoneCustomer, couponPreview, method: splitTender.active ? "CASH" : method, cart, shift, setSelKey, offline, connState, orderDelivery: dispatchOrderDelivery, deferred, rawInvoiceDiscountPctD, woInvoiceDiscountD, opts: splitTender.active ? { ...opts, quickFullPay: false } : opts, paidD, payInput: splitPayInput, sumDirectNetD, expectedNowD, paymentReference, mixedRoundEligible, heldD, effectiveGrandD, mixedDeltaD, cashRoundActive, customer, receptionPhone, customerSectionRef, canCreateCustomer });
     if (!preparation || !shift) return;
@@ -807,13 +803,15 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
       ? D(splitAllocation.split.upfrontExtra)
       : splitTender.active
         ? extraChargeAmount
-        : resolveReceptionUpfrontExtra({ extraCharges: checkoutCharges, goodsDue: expectedNowD, payInput: splitPayInput, deferred, isReserve, quickFullPay: opts.quickFullPay, hasDirect: sumDirectNetD.gt(0), hasDelivery: Boolean(dispatchOrderDelivery) });
-    const needsExternalProof = heldDelivery > 0 || (!splitTender.active && !hasDigitalCards && method !== "CASH" && (appliedPaidD.gt(0) || submitUpfrontExtraD.gt(0)));
+        : resolveReceptionUpfrontExtra({ extraCharges: checkoutCharges, goodsDue: expectedNowD, heldDelivery: splitTender.active ? 0 : heldDelivery, payInput: splitPayInput, deferred, isReserve, quickFullPay: opts.quickFullPay, hasDirect: sumDirectNetD.gt(0), hasDelivery: Boolean(dispatchOrderDelivery) });
+    const needsExternalProof =
+      (!splitTender.active && !hasDigitalCards && method !== "CASH" && (appliedPaidD.gt(0) || submitUpfrontExtraD.gt(0) || heldDelivery > 0)) ||
+      (splitTender.active && heldDelivery > 0 && method !== "CASH");
     const expectedFeeGoodsD = splitTender.active ? D(0) : appliedPaidD;
     const expectedFeeCapturedD = expectedFeeGoodsD.plus(heldDelivery).plus(splitTender.active ? 0 : submitUpfrontExtraD);
     if (needsExternalProof && (!feePayment.confirmed || !D(feePayment.goodsAmount).eq(expectedFeeGoodsD) || !D(feePayment.capturedAmount).eq(expectedFeeCapturedD))) {
-      if (!payInput.trim() && (appliedPaidD.gt(0) || submitUpfrontExtraD.gt(0))) {
-        setPayInput(appliedPaidD.plus(submitUpfrontExtraD).toFixed(2));
+      if (!payInput.trim() && (appliedPaidD.gt(0) || submitUpfrontExtraD.gt(0) || heldDelivery > 0)) {
+        setPayInput(appliedPaidD.plus(submitUpfrontExtraD).plus(splitTender.active ? 0 : heldDelivery).toFixed(2));
       }
       notify.warn("أكّد مبلغ القبض قبل التثبيت", "راجع مبلغ البضاعة والأجور وأجرة التوصيل، ثم أكّد عملية الدفع الظاهرة وأعد التثبيت.");
       return;
@@ -870,7 +868,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
       const singlePaymentLeg = hasSingleUpfrontTender
         ? [{ amount: (method === "CASH" ? inputPaidD : appliedPaidD).toFixed(2), method: method as "CASH" | "CARD" | "TRANSFER" | "WALLET", externalPaymentAttemptId: feePayment.tender?.externalPaymentAttemptId, externalPaymentDeviceId: feePayment.tender?.externalPaymentDeviceId }]
         : undefined;
-      const feeTenderPayload = heldDelivery > 0 && (hasAssignedDeliveryParty || feePayment.tender?.method !== "CASH") ? feePayment.tender : null;
+      const feeTenderPayload = heldDelivery > 0 ? feePayment.tender : null;
       const { directCheckoutPayload: rawDirectPayload, deliveryPayload: rawDeliveryPayload, saleAmount, printAmount, checkoutPaymentMode, hasCarrierInvoice } = buildReceptionCheckoutPayload({ payments: splitPayments ?? singlePaymentLeg, checkoutCharges, upfrontExtraAmount: submitUpfrontExtraD, chargePaymentsOverride: splitChargePayments, heldDelivery: D(heldDelivery).toFixed(2), deliveryFeeTender: feeTenderPayload, goodsExternalPayment:!splitTender.active&&heldDelivery===0&&!submitUpfrontExtraD.gt(0)&&method!=="CASH"&&appliedPaidD.gt(0)?feePayment.tender:null, branchId, cashRoundActive, effectiveGrandD, regularSumRawD, printSumRawD, invoiceDiscountAmountD, saleInvoiceDiscountD, printInvoiceDiscountD, mixedRoundApplied, mixedCarrier, mixedDeltaAppliedD, printLines, customWithDeposits, effectiveWoDelivery, method, paymentReference, channel, channelHandle, receptionPhone, regularLines, orderDelivery: dispatchOrderDelivery, hasGrandShortfall, isReserve, hasDirectShortfall, deferred, customer, shift, customerId, customerName, receiptPhone, appliedPaidD, orderFeeHeldD, routeDeliveryToWO, opts, mgrCredsRef, reqIdRef, effectiveTier, couponCode, freeShippingPromoName });
       const deliveryPayload = rawDeliveryPayload && rawDeliveryPayload.feeCollection === "SHOP" && !D(rawDeliveryPayload.fee || 0).gt(0) ? { ...rawDeliveryPayload, fee: undefined } : rawDeliveryPayload;
       const directCheckoutPayload = deliveryPayload !== rawDeliveryPayload ? { ...rawDirectPayload, delivery: deliveryPayload } : rawDirectPayload;
@@ -968,6 +966,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
             });
             setActiveDraft(null);
             setDraftHeld("0.00");
+            setDraftHeldHasNonCash(false);
             setDraftInfo(null);
             void utils.reception.draftList.invalidate();
             return committed;
@@ -1195,21 +1194,17 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
           disabled={hasDigitalCards} onVerify={() => void saveDraft()} />
         {/* ─ عمود العمل: تبويبات الورش تركب رأس السلة (§٨.١ — صفر تكلفة عمودية) ─ */}
         <div ref={cartSectionRef} tabIndex={-1} className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border bg-card outline-none focus:ring-2 focus:ring-primary/30">
-          <div className="flex h-9 flex-shrink-0 items-center gap-2 border-b bg-muted/40 px-2.5">
-            <span className="inline-flex items-center gap-1.5 text-xs font-extrabold">
-              <ShoppingCart aria-hidden className="size-3.5" />
-              {cart.length > 0 ? `السلة (${cart.length})` : "السلة"}
-            </span>
-            {cart.length > 0 && (
-              <div className="flex items-center gap-2">
-                <span className="hidden text-[11px] text-muted-foreground sm:inline">{cartCount} وحدة</span>
-                <Button size="sm" variant="ghost" className="text-destructive" onClick={() => void clearCart()}>
-                  تفريغ
-                </Button>
-              </div>
-            )}
-            {/* مخارج الموظف من شاشة عمله */}<div className="ms-auto flex flex-wrap items-center gap-1.5"><Button type="button" size="sm" variant={rawOrderDelivery ? "default" : "outline"} disabled={offline || !canAction("delivery.listParties")} onClick={() => setDeliveryDialogOpen(true)} className="h-7 gap-1 px-2 text-xs font-extrabold"><Truck aria-hidden className="size-3.5" />{rawOrderDelivery ? `توصيل: ${rawOrderDelivery.partyName ?? "محدد"}` : "توصيل الطلب"}</Button><a href="/reception/drafts" className="inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-xs font-extrabold hover:bg-muted">المسودات</a><FulfillmentShortcuts branchId={branchId} offline={offline} />{canSeeGate(RECEPTION_WORKFLOW_GATE, me.data?.isOwner ? "admin" : me.data?.role, me.data?.isOwner ? null : (me.data?.permissionsOverride ?? null) as import("@shared/permissions").PermissionMap | null, me.data?.operationPolicyEnabled && !me.data?.isOwner ? me.data?.resolvedOperationPolicy : null) && <a href="/reception/workflow?section=edit" className="inline-flex items-center gap-1.5 rounded-lg border border-primary/50 bg-primary/5 px-2 py-1 text-xs font-extrabold text-primary hover:bg-primary/10"><FilePenLine aria-hidden className="size-3.5" /> تعديل فاتورة</a>}{canSeeGate(RECEPTION_HANDOVER_GATE, me.data?.isOwner ? "admin" : me.data?.role, me.data?.isOwner ? null : (me.data?.permissionsOverride ?? null) as import("@shared/permissions").PermissionMap | null, me.data?.operationPolicyEnabled && !me.data?.isOwner ? me.data?.resolvedOperationPolicy : null) && <a href="/reception/handover" className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--sem-pos)]/50 bg-[var(--sem-pos-bg)] px-2 py-1 text-xs font-extrabold text-[var(--sem-pos)] hover:opacity-90" title="تسليم الطلبات الجاهزة للزبون مباشرة"><CheckCircle2 aria-hidden className="size-3.5" /> تسليم مباشر</a>}{canSeeGate(RECEPTION_WORKFLOW_GATE, me.data?.isOwner ? "admin" : me.data?.role, me.data?.isOwner ? null : (me.data?.permissionsOverride ?? null) as import("@shared/permissions").PermissionMap | null, me.data?.operationPolicyEnabled && !me.data?.isOwner ? me.data?.resolvedOperationPolicy : null) && <a href="/reception/workflow" className="inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-xs font-extrabold hover:bg-muted" title="اسناد للمندوب والتوصيل"><Truck aria-hidden className="size-3.5" /> اسناد وتوصيل</a>}</div>
-          </div>
+          <ReceptionCartHeaderBar
+            cartLength={cart.length}
+            cartCount={cartCount}
+            branchId={branchId}
+            offline={offline}
+            canListDeliveryParties={canAction("delivery.listParties")}
+            rawOrderDelivery={rawOrderDelivery}
+            onClearCart={() => void clearCart()}
+            onOpenDelivery={() => setDeliveryDialogOpen(true)}
+            me={me.data}
+          />
 
             <CartTable
               branchId={branchId}
@@ -1252,6 +1247,10 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
           آخر عنصرٍ في عمود الصفحة الجذر (flex-col)؛ منطقة السلة أعلاه وحدها flex-1/تُمرَّر،
           فزرّا الدفع لا يُدفَعان خارج الشاشة أبداً مهما ضاق الارتفاع أو تغيّر تكبير المتصفّح. */}
       <PaymentPanel chargesOnly={!cart.length&&extraChargeAmount.gt(0)} expectingUpfrontCollection={expectingUpfrontCollection} extraChargesSlot={isValidElement(extraCheckout.slot) ? cloneElement(extraCheckout.slot as React.ReactElement<Record<string, unknown>>, { collectionMode: (deferred ? (previewUpfrontExtraD.gt(0) ? "PARTIAL" : "CREDIT") : orderDelivery ? (previewUpfrontExtraD.gt(0) ? (previewUpfrontExtraD.lt(extraChargeAmount) ? "PARTIAL" : "UPFRONT") : "COD") : (splitTender.active || payInput.trim() !== "") && previewUpfrontExtraD.lt(extraChargeAmount) ? (previewUpfrontExtraD.gt(0) ? "PARTIAL" : "CREDIT") : hasCustom && sumDirect === 0 && !payInput.trim() && !splitTender.active ? "COD" : "UPFRONT") as CashierCollectionMode, upfrontExtraAmount: previewUpfrontExtraD.toFixed(2), deferredExtraAmount: (extraChargeAmount.minus(previewUpfrontExtraD).gt(0) ? extraChargeAmount.minus(previewUpfrontExtraD) : D(0)).toFixed(2), firstMethodLabel: splitTender.active ? undefined : PAY_METHOD_LABEL[method] }) : extraCheckout.slot} extraChargeAmount={extraChargeAmount.toNumber()}
+        upfrontExtra={round2(upfrontExtraD).toNumber()}
+        underpaidHeldDelivery={underpaidHeldDelivery}
+        creditBlockedReason={deferred && !phoneDeferredEligible && !mgrCredsRef.current ? "هذا العميل نقدي فقط (سقف الآجل = 0)؛ يلزم اعتماد مدير لتجاوز السقف" : null}
+        onRequestCreditOverride={() => setApprovalAsk({ lineKey: "__CREDIT_OVERRIDE__", pct: 0 })}
         deliveryFeePayment={heldDelivery > 0 || (!splitTender.active && !hasDigitalCards && method !== "CASH" && (previewGoodsAmountD.gt(0) || previewUpfrontExtraD.gt(0))) ? feePayment : undefined}
         payInput={splitPayInput}
         setPayInput={(v) => { discountPaySyncRef.current.fillPct = null; setPayInput(v); }}
@@ -1292,7 +1291,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
         depositMenuOpen={depositMenuOpen}
         setDepositMenuOpen={setDepositMenuOpen}
         depositOptions={depositOptions}
-        payAll={() => setPayInput(combinedExpectedNow.toFixed(2))}
+        payAll={() => setPayInput((splitTender.active ? D(combinedExpectedNow) : totalCollectWithHeldD).toFixed(2))}
         couponCode={couponCode}
         couponLabel={couponLabel}
         couponInput={couponInput}
@@ -1312,73 +1311,73 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
       {/* شارة المزامنة */}
       <OfflineSyncChip userRole={me.data?.role} />
 
-      {/* سحب نقدي من الدرج */}
-      {cashDropping && shift && canAction("shifts.cashDrop") && (
-        <CashDropDialog
-          C={RECEPTION_TOKENS}
-          shiftId={shift.id}
-          onClose={() => setCashDropping(false)}
-        />
-      )}
-
-      {/* ─── ش٤: حوار قبض العربون (على الطلب المحفوظ النشط) ─── */}
-      {depositOpen && activeDraft && <DepositDialog branchId={branchId} draftId={activeDraft.id} draftNumber={draftInfo?.draftNumber ?? `طلب #${activeDraft.id}`} contactName={customer.name?.trim() || null} orderTotal={round2(grandTotalD).toFixed(2)} heldTotal={draftHeld} suggestedAmount={paidD.gt(0) ? round2(paidD).toFixed(2) : round2(sumCustomD.times(0.25)).toFixed(0)} currentShiftId={shift?.id ?? null} branchName={branchName} cashierName={me.data?.name ?? null} onClose={() => setDepositOpen(false)} onCollected={(total) => { setDraftHeld(total); setPayInput(""); void utils.reception.draftList.invalidate(); }} />}
-      {paymentsOpen && activeDraft && <DraftDetailsModal draftId={activeDraft.id} isElevated={isElevatedRole} onClose={() => setPaymentsOpen(false)} onActionSuccess={() => { void resumeDraft(activeDraft.id, () => true, true); void utils.reception.draftList.invalidate(); }} />}
-      <ReceptionOrderDeliveryDialog open={deliveryDialogOpen} value={rawOrderDelivery} parties={(partiesQ.data ?? []) as never} defaultRecipientName={customer.name} defaultRecipientPhone={receptionPhone || customer.phone || ""} canWaiveShipping={canUserWaiveDeliveryFee(me.data)} freeShippingPromoName={freeShippingPromoName} onClose={() => setDeliveryDialogOpen(false)} onSave={setOrderDelivery} />
-
-      {/* ─── نافذة التخصيص ─── */}
-      {showCustomization && <CustomizationDialog open productName={variantDisplayName(showCustomization.row)} price={showCustomization.row.price ?? "0"} quantity={showCustomization.editingKey ? cart.find((c) => c.key === showCustomization.editingKey)?.qty ?? 1 : 1} productId={Number(showCustomization.row.variantId) > 0 ? showCustomization.row.productId : undefined} variantId={Number(showCustomization.row.variantId) > 0 ? showCustomization.row.variantId : undefined} branchId={branchId} isService={showCustomization.row.isService} offline={offline} conversionFactor={Number(showCustomization.row.conversionFactor) > 0 ? Number(showCustomization.row.conversionFactor) : 1} initial={showCustomization.editingKey ? cart.find((c) => c.key === showCustomization.editingKey)?.custom : undefined} preloadedCustomizableLines={!showCustomization.row.isService || !(Number(showCustomization.row.variantId) > 0) ? [] : hasKnownBranchCustomOptions ? (customizableLinesByVariantId.get(Number(showCustomization.row.variantId)) ?? []) : undefined} staff={(staffQ.data ?? []).map((member) => ({ id: Number(member.id), name: member.name ?? null, role: member.role ?? null }))} canEditInternalCost={isElevatedRole} onAddPlain={!showCustomization.editingKey && Number(showCustomization.row.variantId) > 0 ? (recipeSelections) => { addDirectLine(showCustomization.row, recipeSelections); setShowCustomization(null); searchRef.current?.focus(); } : undefined} onCancel={() => setShowCustomization(null)} onSave={saveCustomization} />}
-
-      {variantPicker && (
-        <RecipeVariantPickerDialog
-          open
-          title={`اختيار ألوان/متغيرات: ${variantDisplayName(variantPicker.row)}`}
-          lines={variantPicker.lines}
-          initialSelections={variantPicker.initialSelections}
-          quantity={variantPicker.quantity ?? 1}
-          conversionFactor={Number(variantPicker.row.conversionFactor) || 1}
-          confirmLabel={variantPicker.editingLineKey ? "تحديث اللون" : "إضافة للسلة"}
-          onCancel={() => setVariantPicker(null)}
-          onConfirm={(selections) => {
-            if (variantPicker.editingLineKey) {
-              changeLineRecipeSelections(variantPicker.editingLineKey, selections);
-            } else {
-              addDirectLine(variantPicker.row, selections);
-              searchRef.current?.focus();
-            }
-            setVariantPicker(null);
-          }}
-        />
-      )}
-
-      {customerContextId != null && <Contact360Panel kind="customer" id={customerContextId} onClose={() => setCustomerContextId(null)} onOpenContact={(kind, id) => { if (kind === "customer") setCustomerContextId(id); }} />}
-
-      {/* ش١ (§٨.٦) — نافذة الإيصال بعد الإتمام */}
-      {showReceiptOverlay && lastSale && <ReceiptOverlay lastSale={lastSale} deliveryDeparture={deliveryDeparture} onCloseDeliveryDeparture={() => setDeliveryDeparture(null)} onReprint={() => reprintLastRef.current?.()} onReprintLabel={() => { if (!lastSale.workOrders.length) { const reprintWin = preopenShippingLabelWindow(); const render = async () => { const result = await triggerReceptionShippingLabel(lastSale, deliveryDeparture, customer.phone, { into: reprintWin, isReprint: true }); return result.ok ? { ok: true as const, via: "browser" as const } : { ok: false as const, via: "browser" as const, reason: "popup-blocked" as const }; }; void printAuthorizedDocument(lastSale.receipts[0]?.invoiceId ?? 0, "SHIPPING_LABEL", true, render).catch((error) => { try { reprintWin?.close(); } catch { /* noop */ } notify.err(error); }); } else { void triggerReceptionShippingLabel(lastSale, deliveryDeparture, customer.phone, { isReprint: true }); } }} onClose={() => setShowReceiptOverlay(false)} />}
-
-      {/* م٦ — اعتماد المدير للخصم >١٠٪ */}
-      {approvalAsk && <ManagerApprovalDialog pct={approvalAsk.pct} onCancel={() => setApprovalAsk(null)} onApprove={(appr) => { mgrCredsRef.current = appr; setLineDiscount(approvalAsk.lineKey, approvalAsk.pct); setApprovalAsk(null); notify.ok(`خصم ${formatDiscountPct(approvalAsk.pct)}٪ بانتظار اعتماد المدير عند التثبيت`, "تُفحص بيانات المدير خادمياً لحظة إتمام الطلب"); }} />}
-
-      <DigitalCardsPickerDialog
-        open={cardsOpen}
+      <ReceptionDialogsHost
         branchId={branchId}
+        branchName={branchName}
+        shiftId={shift?.id ?? null}
         offline={offline}
-        onClose={() => setCardsOpen(false)}
-        onPickBasket={addDigitalBasket}
-        existingReferences={cart.flatMap((line) => line.digital
-          ? [{ providerId: line.digital.providerId, providerReference: line.digital.providerReference }]
-          : [])}
-        existingCardCount={cart.filter((line) => line.digital).length}
-      />
-      <DigitalFulfillmentDialog
-        intentId={fulfillIntentId}
-        finalizing={digitalCheckout.busy}
-        finalizeError={digitalCheckout.error}
-        onClose={() => { releaseReservedPrintWindow(); setFulfillIntentId(null); }}
-        onAllExecuted={(id: number) => {
-          if (!canActionRef.current("digitalCards.sales.finalize")) { notify.err("تثبيت البيع الرقمي غير مفوض لحسابك"); return; }
-          if (!digitalCheckout.busy) void digitalCheckout.finalizePrepared(id).catch(() => releaseReservedPrintWindow());
-        }}
+        isElevatedRole={isElevatedRole}
+        meData={me.data}
+        canAction={canAction}
+        canActionRef={canActionRef}
+        cashDropping={cashDropping}
+        setCashDropping={setCashDropping}
+        depositOpen={depositOpen}
+        setDepositOpen={setDepositOpen}
+        activeDraft={activeDraft}
+        draftInfo={draftInfo}
+        customer={customer}
+        receptionPhone={receptionPhone}
+        grandTotalStr={round2(grandTotalD).toFixed(2)}
+        draftHeld={draftHeld}
+        setDraftHeld={setDraftHeld}
+        setDraftHeldHasNonCash={setDraftHeldHasNonCash}
+        setPayInput={setPayInput}
+        suggestedDepositAmount={paidD.gt(0) ? round2(paidD).toFixed(2) : round2(sumCustomD.times(0.25)).toFixed(0)}
+        onDraftListInvalidate={() => { void utils.reception.draftList.invalidate(); }}
+        onResumeActiveDraft={(id) => { void resumeDraft(id, () => true, true); }}
+        paymentsOpen={paymentsOpen}
+        setPaymentsOpen={setPaymentsOpen}
+        deliveryDialogOpen={deliveryDialogOpen}
+        setDeliveryDialogOpen={setDeliveryDialogOpen}
+        rawOrderDelivery={rawOrderDelivery}
+        setOrderDelivery={setOrderDelivery}
+        parties={(partiesQ.data ?? []) as unknown[]}
+        freeShippingPromoName={freeShippingPromoName}
+        showCustomization={showCustomization}
+        setShowCustomization={setShowCustomization}
+        cart={cart}
+        hasKnownBranchCustomOptions={hasKnownBranchCustomOptions}
+        customizableLinesByVariantId={customizableLinesByVariantId}
+        staff={staffQ.data ?? []}
+        addDirectLine={addDirectLine}
+        saveCustomization={saveCustomization}
+        focusSearch={() => searchRef.current?.focus()}
+        variantPicker={variantPicker}
+        setVariantPicker={setVariantPicker}
+        changeLineRecipeSelections={changeLineRecipeSelections}
+        customerContextId={customerContextId}
+        setCustomerContextId={setCustomerContextId}
+        showReceiptOverlay={showReceiptOverlay}
+        setShowReceiptOverlay={setShowReceiptOverlay}
+        lastSale={lastSale}
+        deliveryDeparture={deliveryDeparture}
+        setDeliveryDeparture={setDeliveryDeparture}
+        onReprintLast={() => reprintLastRef.current?.()}
+        printAuthorizedDocument={printAuthorizedDocument}
+        approvalAsk={approvalAsk}
+        setApprovalAsk={setApprovalAsk}
+        mgrCredsRef={mgrCredsRef}
+        onMgrCredsChanged={bumpMgrCreds}
+        setLineDiscount={setLineDiscount}
+        cardsOpen={cardsOpen}
+        setCardsOpen={setCardsOpen}
+        addDigitalBasket={addDigitalBasket}
+        fulfillIntentId={fulfillIntentId}
+        setFulfillIntentId={setFulfillIntentId}
+        digitalCheckoutBusy={digitalCheckout.busy}
+        digitalCheckoutError={digitalCheckout.error}
+        finalizeDigitalPrepared={(id) => digitalCheckout.finalizePrepared(id)}
       />
     </div>
   );

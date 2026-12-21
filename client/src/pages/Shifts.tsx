@@ -218,9 +218,10 @@ export default function Shifts() {
     { shiftId: closingShiftId ?? 0 },
     { enabled: closingShiftId != null },
   );
-  const closeExpected = closeReportQ.data
-    ? D(closeReportQ.data.expectedCash)
-    : null;
+  const closeExpected =
+    closeReportQ.data?.expectedCash != null
+      ? D(closeReportQ.data.expectedCash)
+      : null;
   const closeDiff =
     closeExpected != null && closeCounted
       ? D(closeCounted).minus(closeExpected)
@@ -247,6 +248,7 @@ export default function Shifts() {
   const closingSnapRef = useRef<{ shiftId: number; row: Row | null; report: RouterOutputs["shifts"]["report"] | undefined; counted: string } | null>(null);
   const closeShiftM = trpc.shifts.close.useMutation({
     onSuccess: async (result) => {
+      if ("previewOnly" in result) return;
       const snap = closingSnapRef.current; closingSnapRef.current = null;
       const sId = "shiftId" in result && typeof result.shiftId === "number" ? result.shiftId : (snap?.shiftId ?? 0);
       const rep = snap?.report; const row = snap?.row;
@@ -290,9 +292,10 @@ export default function Shifts() {
     { shiftId: fundingShiftId ?? 0 },
     { enabled: fundingShiftId != null },
   );
-  const fundingExpected = fundingReportQ.data
-    ? D(fundingReportQ.data.expectedCash)
-    : null;
+  const fundingExpected =
+    fundingReportQ.data?.expectedCash != null
+      ? D(fundingReportQ.data.expectedCash)
+      : null;
   const requestFundingM = trpc.shifts.requestFunding.useMutation({
     onSuccess: async () => {
       notify.ok("أُنشئ طلب العهدة؛ لن تتحرك الخزنة حتى يؤكد صاحب الوردية الاستلام");
@@ -465,7 +468,7 @@ export default function Shifts() {
         openingFloat: sh.openingBalance,
         cashIn: cashIn.toFixed(2),
         cashOut: cashOut.toFixed(2),
-        expectedCash: rep.expectedCash,
+        expectedCash: rep.expectedCash ?? sh.expectedCash ?? "0",
         countedCash: sh.countedCash,
         variance: sh.variance,
       });

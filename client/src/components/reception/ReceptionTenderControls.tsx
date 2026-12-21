@@ -129,7 +129,7 @@ export function ReceptionTenderControls(
                 disabled={!isPosPaymentMethodEnabled(p.v)}
                 onClick={() => {
                   setMethod(p.v);
-                  if (p.v === "CARD" && !displayPay.trim() && expectedNow > 0 && !hasCustom && !splitTender?.active) {
+                  if (p.v === "CARD" && !displayPay.trim() && expectedNow > 0 && !hasCustom && !props.orderDelivery && !splitTender?.active) {
                     payAll();
                   }
                 }}

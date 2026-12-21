@@ -109,6 +109,7 @@ export function computePOSTotals({ cart, activeTab }: ComputePOSTotalsParams) {
       )
     : D(0);
 
+  const deliveryFeeHeldD = !chargeOnly && deliveryPayload?.feeCollection === "COUNTER" ? D(deliveryPayload.fee) : D(0);
   const canCashRound =
     (isSplitPayment ? splitHasCash && !splitHasNonCash : activeTab.method === "CASH") &&
     !cartHasDigital &&
@@ -126,7 +127,7 @@ export function computePOSTotals({ cart, activeTab }: ComputePOSTotalsParams) {
     canCashRound &&
     (isSplitPayment
       ? rawLegsPaidD.gte(cashRoundedTotalD.plus(serviceChargeD))
-      : !hasExplicitPayInput || explicitPayInputD.gte(cashRoundedTotalD.plus(serviceChargeD)));
+      : !hasExplicitPayInput || explicitPayInputD.gte(cashRoundedTotalD.plus(serviceChargeD).plus(deliveryFeeHeldD)));
   const effectiveTotalD = isCashFull ? cashRoundedTotalD : netAfterHeaderD;
 
   const splitAlloc = isSplitPayment
@@ -141,6 +142,7 @@ export function computePOSTotals({ cart, activeTab }: ComputePOSTotalsParams) {
         payInput: activeTab.payInput,
         extraCharges: activeTab.extraCharges,
         goodsDue: effectiveTotalD.toFixed(2),
+        heldDelivery: deliveryFeeHeldD,
         codMode,
       })
     : null;
@@ -191,7 +193,6 @@ export function computePOSTotals({ cart, activeTab }: ComputePOSTotalsParams) {
     isSplitPayment &&
     (nonCashLegsPaidD.gt(splitCombinedMaxD) || (!splitHasCash && rawLegsPaidD.gt(splitCombinedMaxD)));
 
-  const deliveryFeeHeldD = deliveryPayload?.feeCollection === "COUNTER" ? D(deliveryPayload.fee) : D(0);
   const externalPaymentAmountD = round2(
     (combinedSplit
       ? combinedSplit.hasExplicit
@@ -203,7 +204,7 @@ export function computePOSTotals({ cart, activeTab }: ComputePOSTotalsParams) {
     ).plus(deliveryFeeHeldD),
   );
   const externalPaymentAmount = externalPaymentAmountD.toFixed(2);
-  const externalPaymentFingerprint = `${activeTab.method}|${externalPaymentAmount}|${(activeTab.paymentRef ?? "").trim().toUpperCase()}`;
+  const externalPaymentFingerprint = `${activeTab.method}|${externalPaymentAmount}|${(activeTab.paymentRef ?? "").trim().toUpperCase()}${deliveryFeeHeldD.gt(0) ? `|fee:${deliveryFeeHeldD.toFixed(2)}` : ""}`;
   const externalPaymentConfirmed = isSplitPayment
     ? !splitInvalidLeg &&
       !splitNonCashOverpay &&

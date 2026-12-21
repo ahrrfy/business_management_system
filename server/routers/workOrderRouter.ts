@@ -341,7 +341,7 @@ const receptionCheckoutSchema = z.object({
 }).nullish(),
   // ش٧: إسناد الطلب لمندوبٍ داخل نفس المعاملة — المتبقّي عهدةٌ عليه لا نقدٌ في الدرج.
   delivery: z.object({
-    partyId: z.number().int().positive(),
+    partyId: z.number().int().min(0).nullish(),
     assignedUserId: z.number().int().positive().nullish(),
     fee: nonNegMoneyString.nullish(),
     feeCollection: z.enum(["COURIER", "COUNTER", "SHOP"]).nullish(),

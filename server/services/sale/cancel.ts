@@ -30,7 +30,7 @@ import { appErrorMessage } from "@shared/errors";
 import { moduleAccessAllowed, type PermissionMap } from "@shared/permissions";
 import { isDeadInvoice } from "@shared/predicates";
 import Decimal from "decimal.js";
-import { and, asc, eq, inArray, isNull, ne, notInArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, ne, notInArray, or, sql } from "drizzle-orm";
 import {
   accountingEntries,
   deliveryConsignments,
@@ -47,6 +47,8 @@ import {
 import {
   fulfillmentChargePayments,
   fulfillmentCharges,
+  fulfillmentRequestItems,
+  fulfillmentRequests,
 } from "../../../drizzle/fulfillmentSchema";
 import {
   cancelUnpaidInvoiceChargeInTx,
@@ -1533,6 +1535,114 @@ export async function cancelSaleInTx(
         requestKey: input.clientRequestId ?? `cancel-${input.invoiceId}`,
       });
     }
+        // تصفية عناصر وطلبات التجهيز غير المسندة المرتبطة بهذه الفاتورة (Decision 1 أ).
+        const activeReqItems = await tx
+          .select({
+            id: fulfillmentRequestItems.id,
+            requestId: fulfillmentRequestItems.requestId,
+            status: fulfillmentRequestItems.status,
+          })
+          .from(fulfillmentRequestItems)
+          .where(
+            and(
+              eq(fulfillmentRequestItems.isActive, true),
+              or(
+                eq(fulfillmentRequestItems.invoiceId, input.invoiceId),
+                eq(fulfillmentRequestItems.materializedInvoiceId, input.invoiceId),
+              ),
+            ),
+          )
+          .for("update");
+        if (activeReqItems.length > 0) {
+          const pendingItemIds = activeReqItems
+            .filter((item) => item.status === "WAITING" || item.status === "READY")
+            .map((item) => Number(item.id));
+          const releasedItemIds = activeReqItems
+            .filter((item) => item.status === "RELEASED")
+            .map((item) => Number(item.id));
+          if (pendingItemIds.length > 0) {
+            await tx
+              .update(fulfillmentRequestItems)
+              .set({ status: "CANCELLED", isActive: false })
+              .where(inArray(fulfillmentRequestItems.id, pendingItemIds));
+          }
+          if (releasedItemIds.length > 0) {
+            await tx
+              .update(fulfillmentRequestItems)
+              .set({ isActive: false })
+              .where(inArray(fulfillmentRequestItems.id, releasedItemIds));
+          }
+          const touchedRequestIds = Array.from(
+            new Set(activeReqItems.map((item) => Number(item.requestId))),
+          );
+          for (const requestId of touchedRequestIds) {
+            const [req] = await tx
+              .select({
+                id: fulfillmentRequests.id,
+                partyId: fulfillmentRequests.partyId,
+                status: fulfillmentRequests.status,
+              })
+              .from(fulfillmentRequests)
+              .where(eq(fulfillmentRequests.id, requestId))
+              .for("update")
+              .limit(1);
+            if (
+              !req ||
+              req.partyId != null ||
+              (req.status !== "DRAFT" &&
+                req.status !== "PREPARING" &&
+                req.status !== "READY")
+            ) {
+              continue;
+            }
+            const remaining = await tx
+              .select({
+                id: fulfillmentRequestItems.id,
+                status: fulfillmentRequestItems.status,
+                isActive: fulfillmentRequestItems.isActive,
+              })
+              .from(fulfillmentRequestItems)
+              .where(eq(fulfillmentRequestItems.requestId, requestId))
+              .for("update");
+            const hasRemainingActive = remaining.some(
+              (r) =>
+                r.isActive &&
+                (r.status === "WAITING" ||
+                  r.status === "READY" ||
+                  r.status === "RELEASED"),
+            );
+            if (!hasRemainingActive) {
+              await tx
+                .update(fulfillmentRequests)
+                .set({
+                  status: "CANCELLED",
+                  cancelledBy: actor.userId,
+                  cancelledAt: new Date(),
+                  cancellationReason: reasonNote ?? `إلغاء فاتورة ${inv.invoiceNumber}`,
+                  version: sql`${fulfillmentRequests.version} + 1`,
+                })
+                .where(eq(fulfillmentRequests.id, requestId));
+            }
+          }
+        }
+        await tx
+          .update(fulfillmentRequests)
+          .set({
+            status: "CANCELLED",
+            cancelledBy: actor.userId,
+            cancelledAt: new Date(),
+            cancellationReason: reasonNote ?? `إلغاء فاتورة ${inv.invoiceNumber}`,
+            version: sql`${fulfillmentRequests.version} + 1`,
+          })
+          .where(
+            and(
+              eq(fulfillmentRequests.branchId, Number(inv.branchId)),
+              eq(fulfillmentRequests.notes, `INV:${input.invoiceId}`),
+              isNull(fulfillmentRequests.partyId),
+              inArray(fulfillmentRequests.status, ["DRAFT", "PREPARING", "READY"]),
+            ),
+          );
+
     // تصفية أمانة أجرة التوصيل (DLV-FEE-INV-*) عند إلغاء الفاتورة حتى لا تبقى يتيمة في DELIVERY_FEE_HELD.
     // لا تُردّ الأمانة المشتركة عند إلغاء عضو واحد داخل شحنة مجمّعة ما دام هناك عضو شقيق نشط.
     if (willRefundHeldFee) {

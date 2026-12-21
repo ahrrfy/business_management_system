@@ -22,6 +22,7 @@ export interface ReceptionAmountsInput {
   offline: boolean;
   invoiceDiscountPct: string;
   draftHeld: string;
+  draftHeldHasNonCash?: boolean;
   method: import("@/components/reception/cartMath").PayMethod;
   splitPayment?: { hasCash: boolean; hasNonCash: boolean };
   payInput: string;
@@ -38,6 +39,7 @@ export function useReceptionAmounts({
   offline,
   invoiceDiscountPct,
   draftHeld,
+  draftHeldHasNonCash = false,
   method,
   splitPayment,
   payInput,
@@ -222,6 +224,9 @@ export function useReceptionAmounts({
     splitRoundingEligible &&
     cart.length > 0 &&
     !hasDigitalCards &&
+    !deferred &&
+    !orderDelivery &&
+    !draftHeldHasNonCash &&
     !cart.some(isCustomKind) &&
     !hasPrintInCart &&
     !offline &&
@@ -248,6 +253,9 @@ export function useReceptionAmounts({
     splitRoundingEligible &&
     cart.length > 0 &&
     !hasDigitalCards &&
+    !deferred &&
+    !orderDelivery &&
+    !draftHeldHasNonCash &&
     !cashRoundActive &&
     !offline &&
     !roundedWouldTrapHeld &&
@@ -273,22 +281,27 @@ export function useReceptionAmounts({
   const expectedNowD = dueNowRawD.lt(0) ? D(0) : dueNowRawD;
   const expectedNow = round2(expectedNowD).toNumber();
 
-  // ما أدخله الكاشير في لوحة الأرقام (شاملاً الأجور الإضافية؛ يُفصَل تلقائياً بدقة Decimal).
+  // ما أدخله الكاشير في لوحة الأرقام (شاملاً أمانة التوصيل COUNTER كشريحة أولى ثم الأجور الإضافية؛
+  // في وضع تقسيم الدفع تبقى أمانة التوصيل في عملية مستقلة حفاظاً على العقد المختبَر wave35Amounts).
   const extraChargeD = checkoutExtraTotal(extraCharges);
+  const effectiveHeldForSingleD = splitPayment ? D(0) : heldDeliveryD;
   const combinedExpectedNowD = expectedNowD.plus(extraChargeD);
   const combinedExpectedNow = round2(combinedExpectedNowD).toNumber();
+  const totalCollectWithHeldD = combinedExpectedNowD.plus(effectiveHeldForSingleD);
   const combinedSplit = splitCombinedCashierPaid({
     payInput,
     extraCharges,
     goodsDue: expectedNowD.toFixed(2),
+    heldDelivery: effectiveHeldForSingleD,
     codMode: Boolean(orderDelivery),
     deferred,
   });
   const underpaidExtra = Boolean(combinedSplit.underpaidExtra);
+  const underpaidHeldDelivery = Boolean(combinedSplit.underpaidHeldDelivery);
   const paidD = combinedSplit.hasExplicit ? combinedSplit.goodsTenderD : D(0);
   const upfrontExtraD = combinedSplit.hasExplicit ? combinedSplit.extraTenderD : D(0);
   const paid = round2(paidD).toNumber();
-  const changeD = underpaidExtra ? D(0) : combinedSplit.hasExplicit ? combinedSplit.changeD : D(0);
+  const changeD = underpaidExtra || underpaidHeldDelivery ? D(0) : combinedSplit.hasExplicit ? combinedSplit.changeD : D(0);
   const change = round2(changeD).toNumber();
   const remainingD = underpaidExtra
     ? extraChargeD.minus(D(payInput || 0))
@@ -299,15 +312,17 @@ export function useReceptionAmounts({
   const combinedPaidInputD = D(payInput || 0);
   const isChange =
     !underpaidExtra &&
+    !underpaidHeldDelivery &&
     (splitPayment ? splitPayment.hasCash : method === "CASH") &&
     (splitPayment
       ? combinedPaidInputD.gt(0) && combinedPaidInputD.gte(combinedExpectedNowD)
-      : Boolean(combinedSplit.hasExplicit) && combinedPaidInputD.gte(combinedExpectedNowD));
+      : Boolean(combinedSplit.hasExplicit) && combinedPaidInputD.gte(totalCollectWithHeldD));
   const isOwing =
     underpaidExtra ||
+    underpaidHeldDelivery ||
     (splitPayment
       ? combinedPaidInputD.gt(0) && combinedPaidInputD.lt(combinedExpectedNowD)
-      : Boolean(combinedSplit.hasExplicit) && combinedPaidInputD.lt(combinedExpectedNowD));
+      : Boolean(combinedSplit.hasExplicit) && combinedPaidInputD.lt(totalCollectWithHeldD));
 
   const hasCustom = cart.some(isCustomKind);
   // البيع متاح لكل عميل مرتبط بلا قيود حد ائتمان — التحصيل والنقود لها شاشات مستقلة
@@ -335,9 +350,11 @@ export function useReceptionAmounts({
   // مراجعة عدائية ٦/٨: الحقل يظهر فور اختيار طريقةٍ غير نقدية وسلّةٍ غير فارغة — كان مشروطاً
   // بمبلغٍ مُدخَل، فالمسار السريع (تحصيل المطلوب الآن) يطلب المرجع/الكود وحقله مخفيّ.
   const needPaymentRef =
-    method !== "CASH" && (paidD.gt(0) || expectedNowD.gt(0));
+    method !== "CASH" && (paidD.gt(0) || expectedNowD.gt(0) || extraChargeD.gt(0) || heldDeliveryD.gt(0));
 
   return {
+    underpaidHeldDelivery,
+    totalCollectWithHeldD,
     expectedNow,
     sumDirectNetD,
     sumCustomD,

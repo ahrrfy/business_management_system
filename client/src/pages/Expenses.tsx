@@ -78,7 +78,7 @@ export default function Expenses() {
   );
   const [drawerExecTarget, setDrawerExecTarget] = useState<{
     row: ExpenseRow;
-    drawers: Array<{ id: number; shiftType: string; availableCash: string }>;
+    drawers: Array<{ id: number; shiftType: string; availableCash: string | null }>;
     selectedShiftId: string;
   } | null>(null);
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -641,7 +641,7 @@ export default function Expenses() {
         disabledReason: "توجد عملية تنفيذ قيد المعالجة",
         onSelect: () =>
           void (async () => {
-            let drawers: Array<{ id: number; shiftType: string; availableCash: string }> = [];
+            let drawers: Array<{ id: number; shiftType: string; availableCash: string | null }> = [];
             try {
               drawers = await utils.expenses.openDrawers.fetch({
                 branchId: Number(r.branchId),
@@ -657,7 +657,7 @@ export default function Expenses() {
               return;
             }
             const chosenShift =
-              drawers.find((d) => D(d.availableCash).gte(D(r.amount))) ?? drawers[0]!;
+              drawers.find((d) => d.availableCash != null && D(d.availableCash).gte(D(r.amount))) ?? drawers[0]!;
             if (drawers.length > 1) {
               setDrawerExecTarget({
                 row: r,
@@ -671,7 +671,7 @@ export default function Expenses() {
               !(await confirm({
                 variant: "warning",
                 title: "تنفيذ المصروف من درج الوردية",
-                description: `سيُخصم ${fmt(r.amount)} د.ع من ورديتك #${chosenShift.id} (${shiftKind} — المتاح ${fmt(chosenShift.availableCash)} د.ع)، وتُسجل أنت منفذَ التسليم.`,
+                description: `سيُخصم ${fmt(r.amount)} د.ع من ورديتك #${chosenShift.id} (${shiftKind}${chosenShift.availableCash != null ? ` — المتاح ${fmt(chosenShift.availableCash)} د.ع` : ""})، وتُسجل أنت منفذَ التسليم.`,
                 confirmText: "تنفيذ من ورديتي",
                 cancelText: "تراجع",
               }))
@@ -1151,7 +1151,7 @@ export default function Expenses() {
               >
                 {drawerExecTarget.drawers.map((d) => (
                   <option key={d.id} value={String(d.id)}>
-                    وردية #{d.id} ({SHIFT_TYPE_LABEL[d.shiftType] ?? d.shiftType}) — المتاح {fmt(d.availableCash)} د.ع
+                    وردية #{d.id} ({SHIFT_TYPE_LABEL[d.shiftType] ?? d.shiftType}){d.availableCash != null ? ` — المتاح ${fmt(d.availableCash)} د.ع` : ""}
                   </option>
                 ))}
               </AppSelect>

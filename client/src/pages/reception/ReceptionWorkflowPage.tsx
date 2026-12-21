@@ -5,6 +5,8 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useIsMutating } from "@tanstack/react-query";
 import { useSessionBranchInference } from "@/hooks/useSessionContext";
+import { WorkflowBranchBar } from "@/components/delivery/workflow/WorkflowBranchBar";
+import { WorkflowEditLookupPanel } from "@/components/delivery/workflow/WorkflowEditLookupPanel";
 import { WorkflowDispatchStation } from "@/components/delivery/workflow/WorkflowDispatchStation";
 import { WorkflowPrintActions } from "@/components/delivery/workflow/WorkflowPrintActions";
 import { WorkflowCollectStation } from "@/components/delivery/workflow/WorkflowCollectStation";
@@ -678,74 +680,32 @@ export default function DeliveryWorkflowPage() {
         />
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 border-b bg-card px-3 py-2 text-sm">
-        <span>فرع العمل:</span>
-        {branchContext.canOverride ? (
-          <AppSelect
-            aria-label="فرع محطات سير العمل"
-            value={branchId ? String(branchId) : ""}
-            className="w-56"
-              disabled={resetBlocked}
-            onValueChange={async (value) => {
-              if (!value || Number(value) === branchId) return;
-              const ok = await confirm({
-                title: "تغيير فرع العمل",
-                description:
-                  "ستفتح محطات الفرع المختار؛ مسودة الإسناد محفوظة لكل فرع. أكمل أو احفظ أي نموذج آخر قبل الانتقال.",
-                confirmText: "تغيير الفرع",
-              });
-              if (!ok) return;
-              setChosenBranch(Number(value));
-              setReturnScanned(null);
-              setReturnWorkflow(null);
-              setEditInvoiceNumber(null);
-              const params = new URLSearchParams(pageSearch);
-              params.set("branchId", value);
-              for (const key of [
-                "invoiceId",
-                "workOrderId",
-                "consignmentId",
-                "onlineOrderId",
-                "requestId",
-                "caseId",
-                "executionId",
-                "chargeId",
-                "invoice",
-              ])
-                params.delete(key);
-              navigate(location + "?" + params.toString(), { replace: true });
-            }}
-          >
-            <option value="">اختر الفرع</option>
-            {branchContext.branches.map((branch) => (
-              <option key={branch.id} value={branch.id}>
-                {branch.name}
-              </option>
-            ))}
-          </AppSelect>
-        ) : (
-          <strong>{branchContext.branchName ?? "لم يحدد فرع العمل"}</strong>
-        )}
-        {branchContext.message && (
-          <span className="text-destructive">
-            {branchContext.message}
-            <Button
-              type="button"
-              variant="link"
-              size="sm"
-              onClick={branchContext.retry}
-            >
-              إعادة المحاولة
-            </Button>
-          </span>
-        )}
-        {!branchId && !branchContext.message && (
-          <span className="text-destructive">
-            اختر فرعاً مصرحاً به قبل تنفيذ أي إجراء؛ الفرع المطلوب غير متاح لهذه
-            الجلسة.
-          </span>
-        )}
-      </div>
+      <WorkflowBranchBar
+        branchId={branchId}
+        resetBlocked={resetBlocked}
+        branchContext={branchContext}
+        onBranchSelected={(nextBranchId) => {
+          setChosenBranch(nextBranchId);
+          setReturnScanned(null);
+          setReturnWorkflow(null);
+          setEditInvoiceNumber(null);
+          const params = new URLSearchParams(pageSearch);
+          params.set("branchId", String(nextBranchId));
+          for (const key of [
+            "invoiceId",
+            "workOrderId",
+            "consignmentId",
+            "onlineOrderId",
+            "requestId",
+            "caseId",
+            "executionId",
+            "chargeId",
+            "invoice",
+          ])
+            params.delete(key);
+          navigate(location + "?" + params.toString(), { replace: true });
+        }}
+      />
 
       <WorkflowModeNavigation
         activeSection={activeSection}
@@ -857,280 +817,41 @@ export default function DeliveryWorkflowPage() {
         )}
 
         {activeSection === "edit" && (
-          <div className="mx-auto max-w-2xl space-y-4">
-              <WorkflowResetButton
-                onReset={clearLookup}
-                disabled={resetBlocked}
-              />
-            {!editInvoiceNumber && (
-              <div className="rounded-2xl border-2 border-dashed border-primary/40 bg-primary/5 p-6 text-center">
-                <ScanLine
-                  aria-hidden
-                  className="mx-auto size-10 text-primary/60"
-                />
-                <p className="mt-2 text-base font-extrabold text-primary">
-                  امسح باركود الفاتورة للتعديل
-                </p>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  أو أدخل رقم الفاتورة يدوياً
-                </p>
-                <div className="mt-4 flex gap-2">
-                  <UnifiedSearchInput
-                    ref={editRef}
-                    value={editBarcodeInput}
-                    onChange={setEditBarcodeInput}
-                    onScan={(code: string) => void lookupInvoiceForEdit(code)}
-                    onSubmit={(val: string) => {
-                      if (val.trim()) void lookupInvoiceForEdit(val.trim());
-                    }}
-                    placeholder="امسح أو أدخل رقم الفاتورة"
-                    className="flex-1"
-                    inputClassName="text-center font-mono font-bold placeholder:font-sans placeholder:font-normal"
-                    dir="ltr"
-                    barcode={true}
-                  />
-                  <Button
-                    variant="outline"
-                    onClick={() =>
-                      void lookupInvoiceForEdit(editBarcodeInput.trim())
-                    }
-                    disabled={!editBarcodeInput.trim()}
-                  >
-                    بحث
-                  </Button>
-                </div>
-              </div>
-            )}
-
-            {editInvoiceNumber && (!editScanned || editPreview.error) && (
-              <Card className="space-y-3 p-4" role="status">
-                <p className="text-sm">
-                  {editPreview.error?.message ??
-                    (editPreview.isFetching
-                      ? "جارٍ تحميل الفاتورة الحالية…"
-                      : "الفاتورة غير متاحة حالياً. أعد مسحها للتحقق من حالتها.")}
-                </p>
-                <Button
-                  variant="outline"
-                    disabled={resetBlocked}
-                    onClick={clearLookup}
-                >
-                  مسح فاتورة أخرى
-                </Button>
-              </Card>
-            )}
-
-            {editScanned && !editPreview.error && (
-              <Card className="overflow-hidden gap-0 py-0 shadow-sm">
-                <div className="flex items-start justify-between border-b bg-muted/30 p-4">
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <FileText aria-hidden className="size-5 text-primary" />
-                      <span className="text-lg font-extrabold">
-                        فاتورة #{editScanned.invoiceNumber}
-                      </span>
-                      <Badge
-                        variant={invoiceStatusBadgeVariant(editScanned.status)}
-                        className="font-bold"
-                      >
-                        {invoiceStatusLabel(editScanned.status)}
-                      </Badge>
-                    </div>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      أُنشئت {fmtDateTime(editScanned.invoiceDate)} · آخر تحديث{" "}
-                      {fmtDateTime(editScanned.updatedAt)}
-                    </p>
-                  </div>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                      disabled={resetBlocked}
-                      onClick={clearLookup}
-                  >
-                    مسح فاتورة أخرى
-                  </Button>
-                </div>
-                <div className="space-y-4 p-4">
-                  {branchId && <WorkflowPrintActions branchId={branchId} invoiceIds={[editScanned.id]} preview={editScanContext ?? undefined} mode="edit" />}
-                  <div className="grid overflow-hidden rounded-md border bg-background sm:grid-cols-2">
-                    <div className="border-b p-3 sm:border-e">
-                      <p className="text-xs text-muted-foreground">العميل</p>
-                      <p className="font-bold">
-                        {editScanned.customerName ?? "زبون نقدي"}
-                      </p>
-                      {editScanned.customerPhone && (
-                        <p className="text-xs text-muted-foreground" dir="ltr">
-                          {editScanned.customerPhone}
-                        </p>
-                      )}
-                    </div>
-                    <div className="border-b p-3">
-                      <p className="text-xs text-muted-foreground">
-                        الفاتورة والدفع
-                      </p>
-                      <p className="font-bold">
-                        {fmt(editScanned.total)} د.ع · مدفوع{" "}
-                        {fmt(editScanned.paidAmount)} د.ع
-                      </p>
-                      <p className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-                        {editScanned.paymentMethod === "CARD" && (
-                          <CardBrandLogos size="xs" />
-                        )}
-                        <span>
-                          {paymentMethodLabel(editScanned.paymentMethod)} ·{" "}
-                          {editScanned.itemCount} صنف/خدمة
-                        </span>
-                      </p>
-                    </div>
-                    <div className="border-b p-3 sm:border-b-0 sm:border-e">
-                      <p className="text-xs text-muted-foreground">أنشأها</p>
-                      <p className="font-bold">
-                        {editScanned.salespersonName ?? "غير موثّق"}
-                      </p>
-                      <p className="text-xs text-muted-foreground">
-                        {editScanned.shiftType === "RECEPTION"
-                          ? "نقطة الاستقبال"
-                          : "نقطة البيع"}
-                      </p>
-                    </div>
-                    <div className="p-3">
-                      <p className="text-xs text-muted-foreground">التوصيل</p>
-                      <p className="font-bold">
-                        {editScanned.consignmentNumber ?? "غير مسندة"}
-                      </p>
-                      <p className="text-xs text-muted-foreground">
-                        {editScanned.consignmentStatus ?? "لا توجد عهدة توصيل"}
-                      </p>
-                      {currentEditContext?.money?.sourceCodAmount != null &&
-                        currentEditContext.money.sourceCodAmount !==
-                          currentEditContext.money.codAmount && (
-                          <p className="mt-1 text-xs font-semibold text-primary">
-                            متبقي هذه الفاتورة:{" "}
-                            {fmt(currentEditContext.money.sourceCodAmount)} د.ع
-                            {" · "}إجمالي الشحنة:{" "}
-                            {fmt(currentEditContext.money.codAmount)} د.ع
-                          </p>
-                        )}
-                    </div>
-                  </div>
-                  {(currentEditContext?.group?.members ?? []).filter(
-                    (member) => member.invoiceId != null,
-                  ).length > 1 && (
-                    <div className="rounded-lg border bg-muted/20 p-3 space-y-2">
-                      <p className="text-xs font-bold text-muted-foreground">
-                        شحنة متعددة الفواتير — اختر الفاتورة المراد تصحيحها:
-                      </p>
-                      <div className="flex flex-wrap gap-1.5">
-                        {(currentEditContext?.group?.members ?? [])
-                          .filter((member) => member.invoiceId != null)
-                          .map((member) => {
-                            const selected = member.invoiceId === editScanned.id;
-                            return (
-                              <Button
-                                key={member.consignmentId}
-                                type="button"
-                                size="sm"
-                                variant={selected ? "default" : "outline"}
-                                className="h-7 px-2 font-mono text-xs"
-                                dir="ltr"
-                                onClick={() => {
-                                  if (!selected && member.invoiceNumber)
-                                    void lookupInvoiceForEdit(
-                                      `INV-${member.invoiceNumber}`,
-                                    );
-                                }}
-                              >
-                                INV-{member.invoiceNumber} ({fmt(member.codAmount)} د.ع)
-                              </Button>
-                            );
-                          })}
-                      </div>
-                    </div>
-                  )}
-
-                  {editBlockReason && (
-                    <div className="flex items-start gap-2 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm">
-                      <AlertTriangle
-                        aria-hidden
-                        className="mt-0.5 size-4 shrink-0 text-destructive"
-                      />
-                      <div>
-                        <p className="font-extrabold text-destructive">
-                          لا يمكن بدء التعديل الآن
-                        </p>
-                        <p className="text-muted-foreground">
-                          {editBlockReason}
-                        </p>
-                        <div className="mt-2 flex flex-wrap gap-2">
-                          {currentEditContext?.relations.consignmentId && (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              onClick={() => {
-                                setCancelScannedCode(
-                                  workflowSourceBarcode(currentEditContext.source),
-                                );
-                                chooseSection("cancelAssignment");
-                              }}
-                            >
-                              مراجعة الإسناد والعهدة
-                            </Button>
-                          )}
-                          {currentEditContext?.relations.aftercareCaseId && (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              onClick={() =>
-                                openAftercare({
-                                  caseId:
-                                    currentEditContext.relations
-                                      .aftercareCaseId,
-                                })
-                              }
-                            >
-                              فتح المعالجة المرتبطة
-                            </Button>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  <Button
-                    className="w-full py-6 text-base font-extrabold"
-                    disabled={
-                      !editScanned.canCorrect ||
-                      !!editBlockReason ||
-                      editPreview.isFetching ||
-                      editWorkflow.isFetching ||
-                      !!editWorkflow.error
-                    }
-                    onClick={() => {
-                      const returnParams = new URLSearchParams();
-                      if (isDeliveryModule) returnParams.set("tab", "workflow");
-                      returnParams.set("section", "edit");
-                      if (branchId) returnParams.set("branchId", String(branchId));
-                      const returnTo = encodeURIComponent(
-                        `${location}?${returnParams.toString()}`,
-                      );
-                      navigate(
-                        `/invoices/${editScanned.id}/correct?from=reception-edit&returnTo=${returnTo}`,
-                      );
-                    }}
-                  >
-                    <FilePenLine aria-hidden className="size-5" />
-                    تعديل الفاتورة
-                  </Button>
-                  <p className="text-center text-xs text-muted-foreground">
-                    يُفتح محرر الفاتورة الحالية. عند عدم وجود مبلغ مقبوض لا يوجد
-                    استرداد مالي؛ يحدّد الخادم مسار الحفظ حسب حالة الفاتورة.
-                  </p>
-                </div>
-              </Card>
-            )}
-          </div>
+          <WorkflowEditLookupPanel
+            branchId={branchId}
+            editRef={editRef}
+            editBarcodeInput={editBarcodeInput}
+            setEditBarcodeInput={setEditBarcodeInput}
+            editInvoiceNumber={editInvoiceNumber}
+            editScanned={editScanned ?? null}
+            editPreviewError={editPreview.error}
+            editPreviewFetching={editPreview.isFetching}
+            editWorkflowFetching={editWorkflow.isFetching}
+            editWorkflowError={editWorkflow.error}
+            editScanContext={editScanContext ?? null}
+            currentEditContext={currentEditContext ?? null}
+            editBlockReason={editBlockReason}
+            resetBlocked={resetBlocked}
+            clearLookup={clearLookup}
+            lookupInvoiceForEdit={lookupInvoiceForEdit}
+            onReviewCancelAssignment={(raw) => {
+              setCancelScannedCode(raw);
+              chooseSection("cancelAssignment");
+            }}
+            onOpenAftercare={openAftercare}
+            onStartEdit={(invoiceId) => {
+              const returnParams = new URLSearchParams();
+              if (isDeliveryModule) returnParams.set("tab", "workflow");
+              returnParams.set("section", "edit");
+              if (branchId) returnParams.set("branchId", String(branchId));
+              const returnTo = encodeURIComponent(
+                `${location}?${returnParams.toString()}`,
+              );
+              navigate(
+                `/invoices/${invoiceId}/correct?from=reception-edit&returnTo=${returnTo}`,
+              );
+            }}
+          />
         )}
 
         {activeSection === "return" && returnWorkflow && branchId && (

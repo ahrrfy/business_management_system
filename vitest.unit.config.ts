@@ -11,6 +11,7 @@ export const UNIT_TEST_FILES: string[] = [
   "server/services/__tests__/pr3WorkOrderLifecycle.unit.test.ts",
   "server/services/__tests__/pr4CommissionsAndBadDebt.unit.test.ts",
   "server/services/__tests__/pr5PosReceptionReturns.unit.test.ts",
+  "server/services/__tests__/waveBBlindCloseAndSecurity.unit.test.ts",
   "server/services/__tests__/pr7PurchasesInventoryStocktakes.unit.test.ts",
   "server/services/__tests__/pr8MultidayShiftsTreasuryCard.unit.test.ts",
   "server/services/__tests__/pr9HrPayrollCommissions.unit.test.ts",

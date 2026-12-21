@@ -6,8 +6,8 @@ const readServer = (path: string) => readFileSync(new URL(`../../../../server/${
 
 describe("مسار تعديل الفاتورة من الاستقبال", () => {
   it("يوفر اختصاراً ثم مسحاً دقيقاً وزراً كبيراً إلى محرر الفاتورة الأصلي", () => {
-    const reception = readClient("pages/Reception.tsx");
-    const workflow = readClient("pages/reception/ReceptionWorkflowPage.tsx");
+    const reception = `${readClient("pages/Reception.tsx")}\n${readClient("components/reception/ReceptionCartHeaderBar.tsx")}`;
+    const workflow = `${readClient("pages/reception/ReceptionWorkflowPage.tsx")}\n${readClient("components/delivery/workflow/WorkflowEditLookupPanel.tsx")}`;
     expect(reception).toContain("/reception/workflow?section=edit");
     expect(reception).toContain("تعديل فاتورة");
     for (const station of ["dispatch", "collect", "edit", "return", "cancelAssignment", "aftercare"]) expect(workflow).toContain(`"${station}"`);
@@ -29,7 +29,7 @@ describe("مسار تعديل الفاتورة من الاستقبال", () => {
   });
 
   it("يراقب معاينة التعديل برقم المسح ومعاينة المرتجع بمعرفه دون إعادة ضبط مسودة المرتجع", () => {
-    const workflow = readClient("pages/reception/ReceptionWorkflowPage.tsx");
+    const workflow = `${readClient("pages/reception/ReceptionWorkflowPage.tsx")}\n${readClient("components/delivery/workflow/WorkflowEditLookupPanel.tsx")}`;
     const returns = readClient("components/delivery/workflow/WorkflowLegacyReturnStation.tsx");
     expect(workflow).toContain("trpc.sales.lookupForCorrection.useQuery");
     expect(workflow).toContain("invoiceNumber: editInvoiceNumber");

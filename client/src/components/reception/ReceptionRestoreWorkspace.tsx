@@ -93,10 +93,12 @@ export interface ReceptionRestoreWorkspaceInput {
     React.SetStateAction<{ id: number; version: number } | null>
   >;
   setDraftHeld: React.Dispatch<React.SetStateAction<string>>;
+  setDraftHeldHasNonCash?: React.Dispatch<React.SetStateAction<boolean>>;
   setDraftInfo: React.Dispatch<
     React.SetStateAction<{ draftNumber: string } | null>
   >;
   mgrCredsRef: React.RefObject<ManagerApprovalInput | null>;
+  onMgrCredsChanged?: () => void;
 }
 export async function ReceptionRestoreWorkspace(
   {
@@ -139,8 +141,10 @@ export async function ReceptionRestoreWorkspace(
     activeDraftRef,
     setActiveDraft,
     setDraftHeld,
+    setDraftHeldHasNonCash,
     setDraftInfo,
     mgrCredsRef,
+    onMgrCredsChanged,
   }: ReceptionRestoreWorkspaceInput,
   snapshot: ReceptionLocalWorkspaceSnapshot,
   isCurrent: () => boolean,
@@ -284,8 +288,10 @@ export async function ReceptionRestoreWorkspace(
     activeDraftRef.current = null;
     setActiveDraft(null);
     setDraftHeld("0.00");
+    setDraftHeldHasNonCash?.(false);
     setDraftInfo(null);
     mgrCredsRef.current = null;
+    onMgrCredsChanged?.();
     return true;
   } catch (error) {
     if (isCurrent())

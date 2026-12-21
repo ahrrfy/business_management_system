@@ -249,7 +249,10 @@ export function buildReceptionCheckoutPayload({
   const deliveryPayload =
     effectiveOrderDelivery && hasCarrierInvoice
       ? {
-          partyId: effectiveOrderDelivery.partyId,
+          partyId:
+            effectiveOrderDelivery.partyId && effectiveOrderDelivery.partyId > 0
+              ? effectiveOrderDelivery.partyId
+              : null,
           fee: effectiveOrderDelivery.fee?.trim() ? effectiveOrderDelivery.fee : "0",
           feeCollection: effectiveOrderDelivery.feeCollection,
           recipientName: effectiveOrderDelivery.recipientName || undefined,

@@ -93,6 +93,16 @@ describe("reception split amounts and wire", () => {
     expect(value.heldDelivery).toBe(5000);
     expect(value.change).toBe(0);
   });
+  it("disables cash rounding when the saved draft carries a non-cash held deposit", () => {
+    const value = amounts("50100", "40000", {
+      activeDraft: { id: 9, version: 1 },
+      draftHeld: "10000",
+      draftHeldHasNonCash: true,
+    });
+    expect(value.cashRoundActive).toBe(false);
+    expect(value.mixedRoundEligible).toBe(false);
+    expect(value.expectedNow).toBe(40100);
+  });
   it("sends raw legs plus the applied echo, without legacy scalar payment fields or fee duplication", () => {
     const legs = [
       { amount: "5000.00", method: "CASH" as const },

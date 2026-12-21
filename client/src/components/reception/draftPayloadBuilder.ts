@@ -43,7 +43,16 @@ export function buildDraftPayload(ctx: DraftPayloadContext) {
     channelHandle: channelHandle.trim() || null,
     conversationId: linkedConversationId,
     ...(ctx.checkoutCharges===undefined?{}:{checkoutCharges:(ctx.checkoutCharges.serviceCharges?.length||ctx.checkoutCharges.approvedChargeAllocations?.length)?{serviceCharges:ctx.checkoutCharges.serviceCharges??[],approvedChargeAllocations:ctx.checkoutCharges.approvedChargeAllocations??[]}:null}),
-    ...(ctx.orderDelivery === undefined ? {} : { orderDelivery: ctx.orderDelivery }),
+    ...(ctx.orderDelivery === undefined
+      ? {}
+      : {
+          orderDelivery: ctx.orderDelivery
+            ? {
+                ...ctx.orderDelivery,
+                fee: ctx.orderDelivery.fee?.trim() ? ctx.orderDelivery.fee.trim() : "0.00",
+              }
+            : null,
+        }),
   };
 
   const lines = cart.map((c, i) => {

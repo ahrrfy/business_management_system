@@ -122,6 +122,34 @@ export function maySeeDrawerCash(
 }
 
 /**
+ * مصدر حقيقة موحّد لرؤية رصيد الدرج النقدي في الوردية المفتوحة والأدوات المرتبطة به
+ * (التقرير، المصاريف، المرتجعات، السحب النقدي). غير المخوّلين يعملون بنمط العدّ الأعمى.
+ */
+export function canViewDrawerCash(
+  user:
+    | {
+        isOwner?: boolean | null;
+        role?: string | null;
+        permissionsOverride?: unknown;
+      }
+    | null
+    | undefined,
+): boolean {
+  if (!user) return false;
+  return (
+    user.isOwner === true ||
+    user.role === "admin" ||
+    user.role === "manager" ||
+    hasModuleAccess(
+      String(user.role ?? ""),
+      (user.permissionsOverride ?? null) as PermissionMap | null,
+      "treasury",
+      "FULL",
+    )
+  );
+}
+
+/**
  * **الإلغاءُ المباشر بلا اعتماد** — شرطُ المالك حرفياً: أمرٌ لم يبدأ تنفيذُه ولا مالَ فيه.
  *
  * ⚠️ متعمَّدٌ ألّا يُقاس على `controlRequired.cancel` (بوّابةُ المدير): تلك تشترط زيادةً

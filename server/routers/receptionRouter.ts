@@ -125,7 +125,7 @@ const draftLineSchema = z.object({
 const draftHeaderSchema = z.object({
   checkoutCharges:checkoutChargesIntentSchema.nullish(),
   orderDelivery: z.object({
-    partyId: z.number().int().positive(),
+    partyId: z.number().int().min(0).nullish(),
     partyName: z.string().trim().max(255).nullish(),
     fee: nonNegMoneyString,
     feeCollection: z.enum(["COUNTER", "COURIER", "SHOP"]),
@@ -869,7 +869,7 @@ export const receptionRouter = router({
 }).nullish(),
       // ش٧: إسناد الطلب لمندوبٍ داخل معاملة التثبيت — المتبقّي عهدةٌ عليه لا نقدٌ في الدرج.
       delivery: z.object({
-        partyId: z.number().int().positive(),
+        partyId: z.number().int().min(0).nullish(),
         assignedUserId: z.number().int().positive().nullish(),
         fee: nonNegMoneyString.nullish(),
         feeCollection: z.enum(["COURIER", "COUNTER", "SHOP"]).nullish(),

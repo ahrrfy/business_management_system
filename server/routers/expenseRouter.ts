@@ -2,6 +2,7 @@ import { TRPCError } from "@trpc/server";
 import { assertSafeAttachmentUrl } from "@shared/attachmentUrl";
 import { failOpaque } from "../lib/opaqueFailure";
 import { z } from "zod";
+import { canViewDrawerCash } from "@shared/workOrderControlAuthority";
 import { isQuantity } from "@shared/quantity";
 import {
   approveExpense,
@@ -177,12 +178,16 @@ export const expenseRouter = router({
   openDrawers: expensesReadProcedure
     .input(z.object({ branchId: z.number().int().positive() }))
     .query(({ input, ctx }) =>
-      listOpenExpenseDrawers(ctx.scopedBranchId ?? input.branchId, {
-        userId: ctx.user.id,
-        branchId: Number(ctx.user.branchId ?? 0),
-        role: ctx.user.role,
-        isOwner: ctx.user.isOwner === true,
-      }),
+      listOpenExpenseDrawers(
+        ctx.scopedBranchId ?? input.branchId,
+        {
+          userId: ctx.user.id,
+          branchId: Number(ctx.user.branchId ?? 0),
+          role: ctx.user.role,
+          isOwner: ctx.user.isOwner === true,
+        },
+        { exposeCash: canViewDrawerCash(ctx.user) },
+      ),
     ),
 
   list: expensesReadProcedure

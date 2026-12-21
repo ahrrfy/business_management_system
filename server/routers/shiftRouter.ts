@@ -17,6 +17,7 @@ import {
 } from "@shared/shiftCarryover";
 import { SHIFT_VARIANCE_CODES } from "@shared/shiftCashGovernance";
 import { managerApprovalSchema } from "@shared/managerApproval";
+import { canViewDrawerCash } from "@shared/workOrderControlAuthority";
 import { verifyManagerApproval } from "./saleRouter";
 import {
   closeShift,
@@ -24,6 +25,7 @@ import {
   getOpenShift,
   getShiftReport,
   openShift,
+  previewShiftCloseVariance,
   recountClosedShift,
 } from "../services/shiftService";
 import { remediateAndCloseLegacyNegativeShifts } from "../services/legacyNegativeShiftService";
@@ -392,6 +394,8 @@ export const shiftRouter = router({
             clientRequestId: z.string().trim().min(1).max(64),
           })
           .optional(),
+        /** وضع معاينة فرق الوردية العمياء بعد مصادقة المدير وقبل تنفيذ الإغلاق الفعلي. */
+        previewOnly: z.boolean().optional(),
       }),
     )
     .mutation(async ({ input, ctx }) => {
@@ -439,6 +443,73 @@ export const shiftRouter = router({
             cutoff: batch.cutoff,
           },
         };
+      }
+      if (input.previewOnly === true) {
+        const db = getDb();
+        if (!db) {
+          throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
+        }
+        const shRow = (
+          await db
+            .select({ branchId: shifts.branchId })
+            .from(shifts)
+            .where(eq(shifts.id, input.shiftId))
+            .limit(1)
+        )[0];
+        if (!shRow) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: appErrorMessage({
+              what: "تعذّر كشف فرق الوردية",
+              why: "الوردية المطلوبة غير موجودة",
+              doThis: "حدّث قائمة الورديات ثم أعد المحاولة",
+            }),
+          });
+        }
+        let approvedByUserId: number;
+        if (input.managerApproval) {
+          approvedByUserId = await verifyManagerApproval(
+            input.managerApproval,
+            ctx,
+            Number(shRow.branchId),
+          );
+        } else if (ctx.user.role === "admin" || ctx.user.role === "manager" || ctx.user.isOwner === true) {
+          approvedByUserId = ctx.user.id;
+        } else {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: appErrorMessage({
+              what: "تعذّر كشف فرق الوردية",
+              why: "معاينة فرق الإغلاق الأعمى تتطلب مصادقة مدير الفرع أو الإدارة العامة",
+              doThis: "اطلب من المدير المصادقة برمز PIN أو الشارة أو كلمة المرور ثم أعد المحاولة",
+            }),
+          });
+        }
+        const preview = await previewShiftCloseVariance(
+          {
+            shiftId: input.shiftId,
+            countedCash: input.countedCash,
+            managerApprovedByUserId: approvedByUserId,
+          },
+          {
+            userId: ctx.user.id,
+            branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : -1,
+            role: ctx.user.role,
+            isOwner: Boolean(ctx.user.isOwner),
+          },
+        );
+        await logAudit(ctx, {
+          action: "shift.previewCloseVariance",
+          entityType: "shift",
+          entityId: input.shiftId,
+          newValue: {
+            countedCash: preview.countedCash,
+            expectedCash: preview.expectedCash,
+            variance: preview.variance,
+            approverId: preview.approverId,
+          },
+        });
+        return { previewOnly: true as const, ...preview };
       }
       // سياسة #14: نمرّر دور الفاعل + فرعه ليفرض closeShift فحص الملكية/الفرع.
       // G4: استبدال `?? -1` الذي كان يُمرَّر للخدمة فيرفع رسالة مضلّلة (لا تطابُق فرع)
@@ -621,9 +692,17 @@ export const shiftRouter = router({
       if (!elevated && ctx.user.branchId == null) {
         throw new TRPCError({ code: "FORBIDDEN", message: "لا فرع مُسنَد لهذا المستخدم" });
       }
+      const exposeCash = canViewDrawerCash(ctx.user);
       const res = await retryOnDup(() =>
         createCashDrop(
-          { shiftId: input.shiftId, amount: input.amount, clientRequestId: input.clientRequestId, dropTo: input.dropTo, notes: input.notes ?? null },
+          {
+            shiftId: input.shiftId,
+            amount: input.amount,
+            clientRequestId: input.clientRequestId,
+            dropTo: input.dropTo,
+            notes: input.notes ?? null,
+            redactAvailableInError: !exposeCash,
+          },
           {
             userId: ctx.user.id,
             branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : -1,
@@ -643,7 +722,13 @@ export const shiftRouter = router({
           drawerAfter: res.drawerAfter,
         },
       });
-      return res;
+      return exposeCash
+        ? res
+        : {
+            ...res,
+            drawerBefore: null as string | null,
+            drawerAfter: null as string | null,
+          };
     }),
 
   /** T2 (PR #5): إلغاء سحب نقدي معلّق (CD-*) قبل قبوله أو عدّه وإعادته لدرج الوردية المفتوحة. */
@@ -739,7 +824,14 @@ export const shiftRouter = router({
   report: treasuryReadProcedure
     .input(z.object({ shiftId: z.number().int().positive() }))
     .query(async ({ input, ctx }) => {
-      const report = await getShiftReport(input.shiftId);
+      const report = await getShiftReport(input.shiftId, {
+        actor: {
+          userId: ctx.user.id,
+          role: ctx.user.role,
+          branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : null,
+        },
+        hideOpenShiftCash: !canViewDrawerCash(ctx.user),
+      });
       if (!report) return null;
       // نطاق الفرع يُفرض حتى على المشرف؛ null محصور بالعابرين المفوّضين.
       // إصلاح تدقيق ٢٧/٧: فرعُ الوردية مُعشَّشٌ تحت report.shift لا في جذر report — كان القالب
