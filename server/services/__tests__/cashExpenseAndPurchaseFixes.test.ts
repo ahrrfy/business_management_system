@@ -239,6 +239,22 @@ describe("إصلاح المصروف النقدي (جميع أنواع الورد
     expect(drawers[0]).toMatchObject({
       id: 101,
       shiftType: "RECEPTION",
+      availableCash: null,
+    });
+
+    const ownerCaller = makeCaller({
+      id: 4,
+      openId: "owner-approver-4",
+      name: "المالك المعتمد",
+      role: "manager",
+      branchId: 1,
+      isOwner: true,
+    });
+    const ownerDrawers = await ownerCaller.expenses.openDrawers({ branchId: 1 });
+    expect(ownerDrawers).toHaveLength(1);
+    expect(ownerDrawers[0]).toMatchObject({
+      id: 101,
+      shiftType: "RECEPTION",
       availableCash: "150000.00",
     });
 
