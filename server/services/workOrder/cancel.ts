@@ -1074,6 +1074,27 @@ export async function cancelWorkOrderInTx(
         // في المسارات القديمة (بلا ownedChargeIds) لا نلغي أجوراً مستقلة مرتبطة بفاتورة أو طلب توصيل آخر.
         if (payload.ownedChargeIds == null && (ch.invoiceId != null || ch.requestId != null)) continue;
         const paidNet = round2(Decimal.max(0, money(ch.paidAmount).minus(money(ch.refundedAmount))));
+        const priorChargeRefunds = await tx
+          .select({
+            originalPaymentId: fulfillmentChargePayments.originalPaymentId,
+            amount: fulfillmentChargePayments.amount,
+          })
+          .from(fulfillmentChargePayments)
+          .where(
+            and(
+              eq(fulfillmentChargePayments.chargeId, ch.id),
+              eq(fulfillmentChargePayments.kind, "REFUND"),
+            ),
+          );
+        const refundedByOrigId = new Map<number, Decimal>();
+        for (const rf of priorChargeRefunds) {
+          if (rf.originalPaymentId == null) continue;
+          const origId = Number(rf.originalPaymentId);
+          refundedByOrigId.set(
+            origId,
+            round2((refundedByOrigId.get(origId) ?? money(0)).plus(money(rf.amount))),
+          );
+        }
         if (paidNet.gt(0)) {
           const collections = await tx
             .select({
@@ -1092,7 +1113,18 @@ export async function cancelWorkOrderInTx(
               ),
             )
             .orderBy(asc(fulfillmentChargePayments.id));
-          if (collections.some((c) => c.paymentMethod !== "CASH")) {
+          const activeCollections = collections
+            .map((coll) => ({
+              ...coll,
+              remaining: round2(
+                Decimal.max(
+                  0,
+                  money(coll.amount).minus(refundedByOrigId.get(Number(coll.paymentId)) ?? money(0)),
+                ),
+              ),
+            }))
+            .filter((coll) => coll.remaining.gt(0));
+          if (activeCollections.some((c) => c.paymentMethod !== "CASH")) {
             throw new TRPCError({
               code: "PRECONDITION_FAILED",
               message: appErrorMessage({
@@ -1105,9 +1137,9 @@ export async function cancelWorkOrderInTx(
           const feeShiftId = await resolveCashSinkShift();
           if (cashSinkBucket === "TREASURY") assertTreasuryOutException("WORK_ORDER_CANCELLATION_COMPENSATION");
           let left = paidNet;
-          for (const coll of collections) {
+          for (const coll of activeCollections) {
             if (!left.gt(0)) break;
-            const take = round2(Decimal.min(left, money(coll.amount)));
+            const take = round2(Decimal.min(left, coll.remaining));
             if (!take.gt(0)) continue;
             await refundFulfillmentChargeInTx(
               tx,
@@ -1423,6 +1455,16 @@ export async function approveWorkOrderCancellationRefund(
           newValue: { status: "FAILED", approvalStatus: "REJECTED", draftId, collectionId, amount: toDbMoney(amount), reason: settlementReason },
         });
         return { receiptId, status: "FAILED" as const, approvalStatus: "REJECTED" as const, replayed: false as const };
+      }
+      if (collectionRow.status !== "HELD" || draftRow.status === "COMMITTED") {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "تعذّر اعتماد رد عربون المسوّدة",
+            why: "تم تطبيق هذا العربون مسبقاً عند تثبيت الطلب المحفوظ، فلا يجوز صرفه كعربون معلّق",
+            doThis: "ارفض طلب الرد المعلّق ونفّذ الاسترداد عبر مرتجع الفاتورة أو أمر الشغل الناتج",
+          }),
+        });
       }
       const priorRefunded = await tx
         .select({ v: sql<string>`COALESCE(SUM(${orderPayments.amount}), 0)` })

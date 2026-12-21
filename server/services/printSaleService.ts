@@ -1475,12 +1475,7 @@ export async function createPrintSaleInTx(
         ownedCostTotal = round2(ownedCostTotal.plus(money(c.lineCost)));
       }
     }
-    const saleProfile =
-      byConsignor.size > 0
-        ? ownedCostTotal.gt(0) || hasServiceOrNonConsignment
-          ? "SALE_MIXED"
-          : "SALE_CONSIGNMENT"
-        : "SALE_SERVICE";
+    const saleProfile = byConsignor.size > 0 ? "SALE_MIXED" : "SALE_SERVICE";
   const salePostingSource = {
     roleDebits: { AR: money(totals.total), OTHER_LIABILITY: preCollectedD, COGS: ownedCostTotal },
     roleCredits: { AR: preCollectedD, SALES_PRINT: revenue, TAX_PAYABLE: money(totals.taxAmount), INVENTORY: ownedCostTotal },

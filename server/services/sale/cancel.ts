@@ -737,7 +737,12 @@ export async function cancelSaleInTx(
     // Refund caps intentionally exclude held delivery fees and unsupported rails.
     // This authority allows no collected funds, including pending money documents.
     const heldFeeCancelCheckRows = await tx
-      .select({ direction: receipts.direction, amount: receipts.amount, paymentMethod: receipts.paymentMethod })
+      .select({
+        direction: receipts.direction,
+        amount: receipts.amount,
+        paymentMethod: receipts.paymentMethod,
+        shiftId: receipts.shiftId,
+      })
       .from(receipts)
       .where(
         and(
@@ -754,6 +759,29 @@ export async function cancelSaleInTx(
         money(0),
       ),
     );
+    const willRefundHeldFee =
+      !input.unpaidCodOnly && heldFeeCancelNet.gt(0) && !hasActiveSibling;
+    const heldFeeByMethod = new Map<string, Decimal>();
+    const heldFeeCashByShift = new Map<string, Decimal>();
+    if (willRefundHeldFee) {
+      for (const r of heldFeeCancelCheckRows) {
+        const delta = r.direction === "IN" ? money(r.amount) : money(r.amount).neg();
+        const mKey = String(r.paymentMethod ?? "CASH");
+        heldFeeByMethod.set(mKey, (heldFeeByMethod.get(mKey) ?? money(0)).plus(delta));
+        if (mKey === "CASH" && r.shiftId != null) {
+          const sKey = String(r.shiftId);
+          heldFeeCashByShift.set(sKey, (heldFeeCashByShift.get(sKey) ?? money(0)).plus(delta));
+        }
+      }
+      for (const [mKey, val] of Array.from(heldFeeByMethod.entries())) {
+        if (val.lte(0)) heldFeeByMethod.delete(mKey);
+        else heldFeeByMethod.set(mKey, round2(val));
+      }
+    }
+    const heldFeeCashAmount = willRefundHeldFee
+      ? Decimal.max(0, round2(heldFeeByMethod.get("CASH") ?? money(0)))
+      : money(0);
+    const heldFeeTotalAmount = willRefundHeldFee ? heldFeeCancelNet : money(0);
     const cancellationReceipts = input.unpaidCodOnly ? await tx
       .select({ amount: receipts.amount, status: receipts.status })
       .from(receipts).where(eq(receipts.invoiceId, input.invoiceId)).for("update") : [];
@@ -806,8 +834,28 @@ export async function cancelSaleInTx(
     ) {
       const pool = lockedPaidPool;
       const refundable = lockedRefundable;
+      const decisionRefundTotal = round2(refundable.plus(heldFeeTotalAmount));
+      const decisionCashRefundAmount = round2(cashRefundAmount.plus(heldFeeCashAmount));
+      const decisionHasCashRefund = decisionCashRefundAmount.gt(0);
+      const decisionPoolByMethod: Record<string, string> = { ...pool.byMethod };
+      if (willRefundHeldFee) {
+        for (const [mKey, amt] of Array.from(heldFeeByMethod.entries())) {
+          if (amt.lte(0)) continue;
+          decisionPoolByMethod[mKey] = round2(
+            money(decisionPoolByMethod[mKey] ?? "0").plus(amt),
+          ).toFixed(2);
+        }
+      }
+      const decisionShiftCash =
+        prelockedCashSource?.shiftId != null
+          ? round2(
+              money(lockedPaidPool.cashByShift[String(prelockedCashSource.shiftId)] ?? "0").plus(
+                Decimal.max(0, heldFeeCashByShift.get(String(prelockedCashSource.shiftId)) ?? money(0)),
+              ),
+            )
+          : money(0);
       const drawerHasFunds =
-        !hasCashRefund ||
+        !decisionHasCashRefund ||
         prelockedCashAccount == null ||
         (prelockedCashAccount?.cashBucket === "DRAWER" &&
           prelockedCashAccount.shiftId != null &&
@@ -815,7 +863,7 @@ export async function cancelSaleInTx(
             tx,
             prelockedCashAccount.shiftId,
             prelockedCashAccount.openingBalance ?? "0",
-          )).gte(cashRefundAmount));
+          )).gte(decisionCashRefundAmount));
       const requestedByMethod = new Map<string, Decimal>();
       if (resolvedLegs) {
         for (const leg of resolvedLegs) {
@@ -833,39 +881,50 @@ export async function cancelSaleInTx(
         : undefined;
       const legsMatchOriginalRails =
         resolvedLegs != null && resolvedLegs.length > 0 && failingLegEntry == null;
+      const decisionMethodCount = Object.values(decisionPoolByMethod).filter((v) => money(v).gt(0)).length;
+      const combinedMatchesOriginalRails =
+        willRefundHeldFee &&
+        decisionMethodCount > 1 &&
+        (resolvedLegs ? legsMatchOriginalRails : money(pool.byMethod[input.refundPaymentMethod] ?? "0").gte(refundable) || refundable.lte(0));
 
       directDecision = evaluateRefundOperationalDecision({
         operationAllowed: currentCancellationAllowed,
         sameBranch: Number(inv.branchId) === Number(actor.branchId),
         ownsTransaction: Number(inv.createdBy) === Number(actor.userId),
         cashSourceReady:
-          !hasCashRefund ||
+          !decisionHasCashRefund ||
           (prelockedCashSource?.cashBucket === "DRAWER" && prelockedCashSource.shiftId != null),
         sameOpenShift:
-          !hasCashRefund ||
+          !decisionHasCashRefund ||
           (prelockedCashSource?.cashBucket === "DRAWER" &&
             prelockedCashSource.shiftId != null &&
-            money(lockedPaidPool.cashByShift[String(prelockedCashSource.shiftId)] ?? "0").gte(cashRefundAmount)),
+            decisionShiftCash.gte(decisionCashRefundAmount)),
         sameBusinessDay: inv.invoiceDate.toISOString().slice(0, 10) === todayUtcDate(),
         accountingPeriodOpen: true,
         hasDownstreamEffects: returnedTotalDec.gt(0),
         hasSourceDocument: true,
-        refundAmountIqd: (failingLegEntry ? failingLegEntry[1] : refundable).toFixed(2),
-        sourcePaidAmountIqd: Decimal.max(money(inv.paidAmount).plus(extraPaidTotal), refundable, deliveryAmendment?.custody ?? money(0)).toFixed(2),
+        refundAmountIqd: (failingLegEntry ? failingLegEntry[1] : decisionRefundTotal).toFixed(2),
+        sourcePaidAmountIqd: Decimal.max(
+          money(inv.paidAmount).plus(extraPaidTotal).plus(heldFeeTotalAmount),
+          decisionRefundTotal,
+          deliveryAmendment?.custody ?? money(0),
+        ).toFixed(2),
         maxRefundAmountIqd: currentOperationalAuthority.caps.maxRefundAmountIqd,
-        refundMethod: resolvedLegs
-          ? legsMatchOriginalRails
-            ? "MIXED"
-            : (failingLegEntry?.[0] ?? "MIXED")
-          : input.refundPaymentMethod,
+        refundMethod: combinedMatchesOriginalRails
+          ? "MIXED"
+          : resolvedLegs
+            ? legsMatchOriginalRails
+              ? "MIXED"
+              : (failingLegEntry?.[0] ?? "MIXED")
+            : input.refundPaymentMethod,
         originalPaymentMethods:
-          resolvedLegs && legsMatchOriginalRails
-            ? [...Object.keys(pool.byMethod), "MIXED"]
-            : Object.keys(pool.byMethod),
+          combinedMatchesOriginalRails || (resolvedLegs && legsMatchOriginalRails)
+            ? [...Object.keys(decisionPoolByMethod), "MIXED"]
+            : Object.keys(decisionPoolByMethod),
         originalPaymentAmounts:
-          resolvedLegs && legsMatchOriginalRails
-            ? { ...pool.byMethod, MIXED: refundable.toFixed(2) }
-            : pool.byMethod,
+          combinedMatchesOriginalRails || (resolvedLegs && legsMatchOriginalRails)
+            ? { ...decisionPoolByMethod, MIXED: decisionRefundTotal.toFixed(2) }
+            : decisionPoolByMethod,
         drawerHasFunds,
         approvalOperation: "salesControl.requestCancel",
       });
@@ -1476,7 +1535,7 @@ export async function cancelSaleInTx(
     }
     // تصفية أمانة أجرة التوصيل (DLV-FEE-INV-*) عند إلغاء الفاتورة حتى لا تبقى يتيمة في DELIVERY_FEE_HELD.
     // لا تُردّ الأمانة المشتركة عند إلغاء عضو واحد داخل شحنة مجمّعة ما دام هناك عضو شقيق نشط.
-    if (!input.unpaidCodOnly && heldFeeCancelNet.gt(0) && !(await hasActiveShipmentSiblingTx(tx, input.invoiceId))) {
+    if (willRefundHeldFee) {
       await refundHeldInvoiceFeeTx(
         tx,
         {

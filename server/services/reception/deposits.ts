@@ -592,6 +592,41 @@ export async function refundDeposit(
   } = {},
 ) {
   return withTx(async (tx) => {
+    const existingPendingId = await findIdempotentRefId(tx, "reception.refundDeposit.pending", input.clientRequestId);
+    if (existingPendingId) {
+      const pendingReceipt = (
+        await tx.select().from(receipts).where(eq(receipts.id, existingPendingId)).limit(1)
+      )[0];
+      if (
+        !pendingReceipt ||
+        !pendingReceipt.internalNote?.startsWith("WORK_ORDER_CUSTOMER_REFUND:DRAFT_DEPOSIT:")
+      ) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "مفتاح طلب رد العربون غير متوافق",
+            why: "معرّف الإعادة لا يطابق طلب رد عربون مسوّدة معلّق",
+            doThis: "أعد المحاولة بمفتاح طلب جديد",
+          }),
+        });
+      }
+      if (!canCrossBranches(actor) && Number(pendingReceipt.branchId) !== Number(actor.branchId)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "لا تستطيع الوصول إلى طلب رد عربون فرع آخر",
+            why: "مفتاح الطلب يخص فرعاً مختلفاً عن فرع حسابك",
+            doThis: "استخدم الفرع الصحيح أو مفتاح طلب جديد",
+          }),
+        });
+      }
+      return {
+        refundPaymentId: null,
+        refundReceiptId: Number(pendingReceipt.id),
+        pendingApproval: pendingReceipt.approvalStatus === "PENDING_APPROVAL",
+        idempotentReplay: true as const,
+      };
+    }
     const existingId = await findIdempotentRefId(tx, "reception.refundDeposit", input.clientRequestId);
     if (existingId) {
       const row = (
@@ -622,30 +657,6 @@ export async function refundDeposit(
           refundPaymentId: existingId,
           refundReceiptId: row.receiptId != null ? Number(row.receiptId) : null,
           pendingApproval: false as const,
-          idempotentReplay: true as const,
-        };
-      }
-      const pendingReceipt = (
-        await tx.select().from(receipts).where(eq(receipts.id, existingId)).limit(1)
-      )[0];
-      if (
-        pendingReceipt &&
-        pendingReceipt.internalNote?.startsWith("WORK_ORDER_CUSTOMER_REFUND:DRAFT_DEPOSIT:")
-      ) {
-        if (!canCrossBranches(actor) && Number(pendingReceipt.branchId) !== Number(actor.branchId)) {
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message: appErrorMessage({
-              what: "لا تستطيع الوصول إلى طلب رد عربون فرع آخر",
-              why: "مفتاح الطلب يخص فرعاً مختلفاً عن فرع حسابك",
-              doThis: "استخدم الفرع الصحيح أو مفتاح طلب جديد",
-            }),
-          });
-        }
-        return {
-          refundPaymentId: null,
-          refundReceiptId: Number(pendingReceipt.id),
-          pendingApproval: pendingReceipt.approvalStatus === "PENDING_APPROVAL",
           idempotentReplay: true as const,
         };
       }
@@ -1061,7 +1072,7 @@ export async function refundDeposit(
         createdBy: actor.userId,
       });
       const refundReceiptId = extractInsertId(rRes);
-      await recordIdempotencyKey(tx, "reception.refundDeposit", input.clientRequestId, refundReceiptId);
+      await recordIdempotencyKey(tx, "reception.refundDeposit.pending", input.clientRequestId, refundReceiptId);
       return {
         refundPaymentId: null,
         refundReceiptId,
