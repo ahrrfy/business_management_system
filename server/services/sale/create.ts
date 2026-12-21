@@ -1368,13 +1368,16 @@ async function createSaleInTxInner(
   let resolvedDeliveryFee: string | null = null;
   let shippingPartyDefaultFeeD = money(0);
   if (shippingRef) {
-    const dp = (
-      await tx
-        .select({ defaultFee: deliveryParties.defaultFee })
-        .from(deliveryParties)
-        .where(eq(deliveryParties.id, shippingRef.partyId))
-        .limit(1)
-    )[0];
+    const dp =
+      shippingRef.partyId != null && shippingRef.partyId > 0
+        ? (
+            await tx
+              .select({ defaultFee: deliveryParties.defaultFee })
+              .from(deliveryParties)
+              .where(eq(deliveryParties.id, shippingRef.partyId))
+              .limit(1)
+          )[0]
+        : undefined;
     shippingPartyDefaultFeeD = round2(money(dp?.defaultFee ?? "0"));
     resolvedDeliveryFee = shippingRef.fee ?? dp?.defaultFee ?? "0";
   }

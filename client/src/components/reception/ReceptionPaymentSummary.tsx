@@ -86,9 +86,9 @@ export function ReceptionPaymentSummary(
       )}
       {heldDelivery > 0 && (
         <span className="inline-flex items-center gap-1 rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-2 py-0.5 text-[11px] font-bold text-[var(--sem-warn)]">
-          <Truck aria-hidden className="size-3" /> أجرة توصيل أمانةً:{" "}
-          <span dir="ltr">{fmt(heldDelivery)}</span> — المقبوض الآن:{" "}
-          <span dir="ltr">{fmt(cashDueNow)}</span>
+          <Truck aria-hidden className="size-3" /> أمانة توصيل:{" "}
+          <span dir="ltr">{fmt(heldDelivery)}</span> · المطلوب الآن:{" "}
+          <span dir="ltr">{fmt(expectedNow + heldDelivery)}</span>
         </span>
       )}
       {/* ٨/٨ — شفافية أجرة التوصيل غير المقبوضة في الكاونتر (COURIER/SHOP): كانت تختفي كلياً
@@ -204,10 +204,10 @@ export function ReceptionPaymentSummary(
                 if (!/^\d+\.?\d*$|^\d*\.\d+$/.test(norm)) return;
                 const n = Number(norm);
                 if (!Number.isFinite(n) || n < 0) return;
-                if (n > invoiceDiscountMaxPct) {
-                  const capStr = Number.isInteger(invoiceDiscountMaxPct)
-                    ? String(invoiceDiscountMaxPct)
-                    : invoiceDiscountMaxPct.toFixed(2).replace(/\.?0+$/, "");
+                if (n > effectiveCapPct) {
+                  const capStr = Number.isInteger(effectiveCapPct)
+                    ? String(effectiveCapPct)
+                    : effectiveCapPct.toFixed(2).replace(/\.?0+$/, "");
                   setPctDraft(capStr);
                   setInvoiceDiscountPct(capStr);
                   return;

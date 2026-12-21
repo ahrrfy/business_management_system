@@ -1509,9 +1509,14 @@ export function receptionWorkspaceFingerprint(snapshot: ReceptionWorkspaceSnapsh
 
 function validOrderDelivery(value: unknown): boolean {
   if (!isRecord(value) || !hasOnlyKeys(value, ["partyId", "partyName", "fee", "feeCollection", "recipientPhone", "recipientName", "address", "externalTrackingRef"])) return false;
-  return positiveInt(value.partyId)
+  const partyOk =
+    value.partyId === null ||
+    value.partyId === undefined ||
+    (typeof value.partyId === "number" && Number.isSafeInteger(value.partyId) && value.partyId >= 0);
+  const feeOk = value.fee === "" || decimalText(value.fee);
+  return partyOk
     && nullableBoundedString(value.partyName, 255)
-    && decimalText(value.fee)
+    && feeOk
     && (value.feeCollection === "COUNTER" || value.feeCollection === "COURIER" || value.feeCollection === "SHOP")
     && nullableBoundedString(value.recipientPhone, 32)
     && nullableBoundedString(value.recipientName, 255)

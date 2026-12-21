@@ -606,6 +606,21 @@ export async function closeShift(
       input.enforceCashGovernance ?? (!isTestRuntime ? !varianceApproverId : false);
 
     if (effectiveEnforceCashGovernance && hasVariance) {
+      const canRevealExpected =
+        actor.isOwner === true ||
+        liveActorRole === "admin" ||
+        liveActorRole === "manager" ||
+        Boolean(varianceApproverId);
+      if (!canRevealExpected) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "[BLIND_CLOSE_VARIANCE_REQUIRED] يوجد فرق نقدي بين المعدود والمتوقع",
+            why: "العدّ الأعمى مفعّل ولا يُكشف النقد المتوقع قبل مصادقة المدير",
+            doThis: "اطلب حضور مدير الفرع والمصادقة بكلمة المرور أو الشارة لكشف الفرق وإتمام الإغلاق",
+          }),
+        });
+      }
       throw new TRPCError({
         code: "PRECONDITION_FAILED",
         message:
@@ -1733,6 +1748,108 @@ export interface ShiftCashReconciliationItem {
 export interface ShiftBlindCountViewOptions {
   actor?: CashCustodyVisibilityActor;
   enforceBlindCount?: boolean;
+  /** إخفاء أرصدة النقد المتوقع وتفاصيل الدرج للورديات المفتوحة (العدّ الأعمى الحقيقي لغير المخوّلين). */
+  hideOpenShiftCash?: boolean;
+}
+
+/**
+ * المرحلة ٢ من العدّ الأعمى: بعد مصادقة مدير معتمد، يكشف هذا الإجراء المتوقع والفرق
+ * للوردية المفتوحة مع فرض نفس قاعدة فصل المهام وعزل الفروع الخاصة بـ closeShift.
+ */
+export async function previewShiftCloseVariance(
+  input: {
+    shiftId: number;
+    countedCash: string;
+    managerApprovedByUserId: number;
+  },
+  actor: Actor,
+) {
+  const db = getDb();
+  if (!db) {
+    throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
+  }
+  const sh = (
+    await db.select().from(shifts).where(eq(shifts.id, input.shiftId)).limit(1)
+  )[0];
+  if (!sh) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: appErrorMessage({
+        what: "تعذّر العثور على الوردية",
+        why: "الرقم المرسل لا يطابق أي وردية مسجّلة",
+        doThis: "حدّث الشاشة وتأكد من رقم الوردية المفتوحة",
+      }),
+    });
+  }
+  if (sh.status !== "OPEN") {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تعذّر كشف فرق الوردية",
+        why: "هذه الوردية مغلقة بالفعل",
+        doThis: "اعرض تقرير الوردية المغلقة مباشرة من سجل الورديات",
+      }),
+    });
+  }
+  const shiftBranchId = Number(sh.branchId);
+  const elevated = Boolean(actor.isOwner) || actor.role === "admin";
+  if (!elevated && Number(actor.branchId) !== shiftBranchId) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "لا يمكنك كشف فرق هذه الوردية",
+        why: "الوردية تتبع فرعاً مختلفاً عن فرع حسابك",
+        doThis: "تحقق من الفرع المختار أو اطلب من مدير ذلك الفرع المتابعة",
+      }),
+    });
+  }
+  const approverRow = (
+    await db
+      .select({
+        id: users.id,
+        name: users.name,
+        role: users.role,
+        isOwner: users.isOwner,
+      })
+      .from(users)
+      .where(eq(users.id, input.managerApprovedByUserId))
+      .limit(1)
+  )[0];
+  if (!approverRow) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذّر التحقق من هوية المدير المعتمد",
+        why: "حساب المدير المستخدم في المصادقة غير موجود",
+        doThis: "أعد المصادقة بحساب مدير نشط ومخوّل",
+      }),
+    });
+  }
+  const approverIsAdmin = Boolean(approverRow.isOwner) || approverRow.role === "admin";
+  if (Number(approverRow.id) === Number(sh.userId) && !approverIsAdmin) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذّر كشف فرق الوردية ذاتياً",
+        why: "لا يجوز لصاحب الوردية اعتماد فرق نقدي على درج ورديته الخاصة (فصل المهام)",
+        doThis: "اطلب من مدير آخر أو مسؤول النظام المصادقة على كشف الفرق",
+      }),
+    });
+  }
+  const expected = await withTx(
+    (tx) => computeDrawerCashBalance(tx, input.shiftId, sh.openingBalance ?? "0"),
+    { gate: "NONE" },
+  );
+  const counted = money(input.countedCash);
+  const variance = counted.minus(expected);
+  return {
+    shiftId: input.shiftId,
+    expectedCash: toDbMoney(expected),
+    countedCash: toDbMoney(counted),
+    variance: toDbMoney(variance),
+    approverId: Number(approverRow.id),
+    approverName: approverRow.name ?? null,
+  };
 }
 
 async function resolveBlindCountVisibilityOptions(
@@ -2445,6 +2562,7 @@ export async function getShiftReport(
         variance: null,
       },
       blindCountProtected: true,
+      blindMode: false,
       payments: payments.filter((p) => p.method !== "CASH"),
       expectedCash: "0.00",
       invoiceCount: Number(inv?.count ?? 0),
@@ -2510,9 +2628,106 @@ export async function getShiftReport(
     };
   }
 
+  if (options?.hideOpenShiftCash === true && sh.status === "OPEN") {
+    const emptyBreakdown: Record<
+      CashReconciliationCategory,
+      ShiftCashReconciliationItem[]
+    > = {
+      opening: [],
+      cashSales: [],
+      priorInvoiceCollections: [],
+      otherCashIn: [],
+      cashRefunds: [],
+      expenses: [],
+      cashDrops: [],
+      otherCashOut: [],
+    };
+    const zeroBreakdown = {
+      opening: "0.00",
+      cashSales: "0.00",
+      priorInvoiceCollections: "0.00",
+      otherCashIn: "0.00",
+      cashRefunds: "0.00",
+      expenses: "0.00",
+      cashDrops: "0.00",
+      otherCashOut: "0.00",
+    };
+    return {
+      shift: {
+        ...sh,
+        expectedCash: null,
+      },
+      blindCountProtected: false,
+      blindMode: true,
+      payments: payments.filter((p) => p.method !== "CASH"),
+      expectedCash: null as string | null,
+      invoiceCount: Number(inv?.count ?? 0),
+      salesTotal: inv?.total ?? "0.00",
+      discountTotal: inv?.discountTotal ?? "0.00",
+      returnsTotal: inv?.returnsTotal ?? "0.00",
+      woInvoicesCount: Number(woInv?.count ?? 0),
+      woInvoicesTotal: woInv?.total ?? "0.00",
+      heldDepositsCount: 0,
+      heldDepositsTotal: "0.00",
+      heldDeposits: { count: 0, total: "0.00" },
+      heldCardDepositsCount: heldCardDeposits.count,
+      heldCardDepositsTotal: heldCardDeposits.total,
+      heldCardDeposits,
+      cardTerminalSummary,
+      cashReconciliationBreakdown: zeroBreakdown,
+      invoiceSummary: {
+        count: Number(inv?.count ?? 0),
+        grossTotal: inv?.total ?? "0.00",
+        basis: "INVOICE_TOTAL_BY_SHIFT" as const,
+        usedInCashReconciliation: false as const,
+      },
+      cashReconciliation: {
+        ...zeroBreakdown,
+        expectedCash: null as string | null,
+        storedExpectedCash: null,
+        matchesStoredExpectedCash: null,
+        equation: [
+          { key: "opening", operation: "ADD", amount: "0.00" },
+          { key: "cashSales", operation: "ADD", amount: "0.00" },
+          { key: "priorInvoiceCollections", operation: "ADD", amount: "0.00" },
+          { key: "otherCashIn", operation: "ADD", amount: "0.00" },
+          { key: "cashRefunds", operation: "SUBTRACT", amount: "0.00" },
+          { key: "expenses", operation: "SUBTRACT", amount: "0.00" },
+          { key: "cashDrops", operation: "SUBTRACT", amount: "0.00" },
+          { key: "otherCashOut", operation: "SUBTRACT", amount: "0.00" },
+        ] as const,
+        breakdown: emptyBreakdown,
+        excludedTreasuryHandovers: [],
+      },
+      lateSyncedCount: lateSynced.count,
+      lateSyncedTotal: lateSynced.total,
+      deliveryInCount: 0,
+      deliveryInTotal: "0.00",
+      deliveryOutCount: 0,
+      deliveryOutTotal: "0.00",
+      deliveryCardInCount: Number(dlv?.cardInCount ?? 0),
+      deliveryCardInTotal: toDbMoney(money(dlv?.cardInTotal ?? "0.00")),
+      deliveryCardOutCount: Number(dlv?.cardOutCount ?? 0),
+      deliveryCardOutTotal: toDbMoney(money(dlv?.cardOutTotal ?? "0.00")),
+      cardDeliveryRemittances: {
+        inCount: Number(dlv?.cardInCount ?? 0),
+        inTotal: toDbMoney(money(dlv?.cardInTotal ?? "0.00")),
+        outCount: Number(dlv?.cardOutCount ?? 0),
+        outTotal: toDbMoney(money(dlv?.cardOutTotal ?? "0.00")),
+        netTotal: toDbMoney(
+          money(dlv?.cardInTotal ?? "0.00").minus(
+            money(dlv?.cardOutTotal ?? "0.00"),
+          ),
+        ),
+      },
+      shopPaidDeliverySummary,
+    };
+  }
+
   return {
     shift: sh,
     blindCountProtected: false,
+    blindMode: false,
     payments,
     expectedCash: toDbMoney(expectedCash),
     invoiceCount: Number(inv?.count ?? 0),

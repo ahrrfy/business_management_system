@@ -58,6 +58,7 @@ import { withTx, type Actor } from "./tx";
 import { assertApprover, resolveApprovalActor } from "./approval/ownerGate";
 import { autoDecideForActiveOwner } from "./approval/ownerAutoDecision";
 import { resolveExpenseCategory } from "./expenseCategoryService";
+import { canViewDrawerCash } from "@shared/workOrderControlAuthority";
 import { extractInsertId } from "../lib/insertId";
 import { parseSystemPaymentRequest } from "./voucher/create";
 import { computeSignature } from "./voucher/helpers";
@@ -892,6 +893,7 @@ export async function createExpense(input: CreateExpenseInput, actor: Actor) {
           shiftId: effectiveShiftId,
           amount: amt,
           operation: "تسجيل المصروف النقدي الصغير",
+          redactAvailableInError: !canViewDrawerCash(actor),
         });
       }
 
@@ -3946,7 +3948,11 @@ export async function getExpenseTrace(
   };
 }
 
-export async function listOpenExpenseDrawers(branchId: number, actor: Actor) {
+export async function listOpenExpenseDrawers(
+  branchId: number,
+  actor: Actor,
+  options?: { exposeCash?: boolean },
+) {
   if (actor.role !== "admin" && Number(actor.branchId) !== Number(branchId)) {
     throw new TRPCError({
       code: "FORBIDDEN",
@@ -3957,6 +3963,7 @@ export async function listOpenExpenseDrawers(branchId: number, actor: Actor) {
       }),
     });
   }
+  const exposeCash = options?.exposeCash !== false;
   return withTx(
     async (tx) => {
       const rows = await tx
@@ -3978,19 +3985,21 @@ export async function listOpenExpenseDrawers(branchId: number, actor: Actor) {
         id: number;
         shiftType: string;
         openingBalance: string;
-        availableCash: string;
+        availableCash: string | null;
       }> = [];
       for (const row of rows) {
-        const bal = await computeDrawerCashBalance(
-          tx,
-          Number(row.id),
-          row.openingBalance ?? "0",
-        );
+        const bal = exposeCash
+          ? await computeDrawerCashBalance(
+              tx,
+              Number(row.id),
+              row.openingBalance ?? "0",
+            )
+          : null;
         out.push({
           id: Number(row.id),
           shiftType: row.shiftType,
           openingBalance: toDbMoney(row.openingBalance ?? "0"),
-          availableCash: toDbMoney(bal),
+          availableCash: bal == null ? null : toDbMoney(bal),
         });
       }
       return out;

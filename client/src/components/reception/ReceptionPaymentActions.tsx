@@ -38,8 +38,9 @@ export function ReceptionPaymentActions(
     paid <= 0 &&
     !props.payInput.trim();
   const showCodButton = !splitTender?.active && !deferred;
-  const codAlreadyFullyPaid = props.expectedNow > 0 && paid >= props.expectedNow;
-  const codNeedsExternalProof = paid > 0 || props.payInput.trim() !== "" || props.heldDelivery > 0;
+  const effectiveUpfrontPaid = paid + (props.upfrontExtra ?? 0);
+  const codAlreadyFullyPaid = props.expectedNow > 0 && effectiveUpfrontPaid >= props.expectedNow;
+  const codNeedsExternalProof = effectiveUpfrontPaid > 0 || props.payInput.trim() !== "" || props.heldDelivery > 0;
   const canCod = !baseDisabled && !codAlreadyFullyPaid && (!codNeedsExternalProof || externalProofConfirmed);
   const canSaveOnly = !baseDisabled && !saveOnlyDisabled && externalProofConfirmed;
   const canPrimary = !baseDisabled && externalProofConfirmed;

@@ -175,6 +175,17 @@ export async function ReceptionOfflineCapture(
     return false;
   }
   // الدفع الكامل شرطٌ: الأوفلاين لا يُقيّم ذمّة عميل ولا سقف ائتمانه من نسخةٍ محليّة.
+  const isElevatedOfflineActor =
+    me.data?.isOwner === true ||
+    me.data?.role === "admin" ||
+    me.data?.role === "manager";
+  if (!isElevatedOfflineActor && cart.some((line) => (line.disc ?? 0) > 10)) {
+    notify.errBig(
+      "دون اتصال: خصم السطر فوق 10% يتطلب اتصالاً",
+      "اعتماد المدير للخصم فوق 10% لا يُوثَّق أوفلاين؛ خفّض الخصم إلى 10% أو انتظر عودة الاتصال.",
+    );
+    return false;
+  }
   const paidNowD = round2(
     quickFullPay && !payInput.trim() ? grandTotalD : D(payInput || 0),
   );

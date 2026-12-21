@@ -1,5 +1,5 @@
 import {describe,expect,it} from "vitest";
-import {buildChargeOnlyTender,clearedChargeOnlyTender,checkoutGoodsTenderAmount,checkoutExtraPayload,splitCombinedCashierPaid,validateCheckoutExtraCharges,extractExtraChargeLines} from "./checkoutExtraAmounts";
+import {buildChargeOnlyTender,clearedChargeOnlyTender,checkoutGoodsTenderAmount,checkoutExtraPayload,resolveReceptionUpfrontExtra,splitCombinedCashierPaid,validateCheckoutExtraCharges,extractExtraChargeLines} from "./checkoutExtraAmounts";
 const service={serviceCharges:[{description:"تغليف",amount:"3000"}]};
 describe("charge-only actual tender mapping",()=>{
   it("completed POS charge-only split removes consumed proof legs before the next checkout",()=>{
@@ -73,5 +73,36 @@ describe("charge-only actual tender mapping",()=>{
     expect(validateCheckoutExtraCharges({ serviceCharges: [{ description: "تغليف", amount: "100." }] })).toMatch(/مبلغاً موجباً/);
     expect(validateCheckoutExtraCharges(service)).toBeNull();
     expect(extractExtraChargeLines(service)).toEqual([{ description: "تغليف", amount: "3000.00" }]);
+  });
+  it("reserves heldDelivery as Slice 0 before extra charges and goods, and computes change above totalDueWithHeld", () => {
+    const under = splitCombinedCashierPaid({ payInput: "2000", extraCharges: service, goodsDue: "10000", heldDelivery: "5000" });
+    expect(under.underpaidHeldDelivery).toBe(true);
+    expect(under.goodsTenderD.toFixed(2)).toBe("0.00");
+    expect(under.extraTenderD.toFixed(2)).toBe("0.00");
+
+    const feeOnly = splitCombinedCashierPaid({ payInput: "5000", extraCharges: service, goodsDue: "10000", heldDelivery: "5000", codMode: true });
+    expect(feeOnly.underpaidHeldDelivery).toBe(false);
+    expect(feeOnly.extraTenderD.toFixed(2)).toBe("0.00");
+    expect(feeOnly.goodsTenderD.toFixed(2)).toBe("0.00");
+
+    const over = splitCombinedCashierPaid({ payInput: "20000", extraCharges: service, goodsDue: "10000", heldDelivery: "5000" });
+    expect(over.underpaidHeldDelivery).toBe(false);
+    expect(over.extraTenderD.toFixed(2)).toBe("3000.00");
+    expect(over.goodsTenderD.toFixed(2)).toBe("12000.00");
+    expect(over.changeD.toFixed(2)).toBe("2000.00");
+  });
+  it("resolveReceptionUpfrontExtra defaults to 0 when hasDelivery is true and payInput is blank", () => {
+    const result = resolveReceptionUpfrontExtra({
+      extraCharges: service,
+      goodsDue: "10000",
+      heldDelivery: "5000",
+      payInput: "",
+      deferred: false,
+      isReserve: false,
+      quickFullPay: true,
+      hasDirect: true,
+      hasDelivery: true,
+    });
+    expect(result.toFixed(2)).toBe("0.00");
   });
 });

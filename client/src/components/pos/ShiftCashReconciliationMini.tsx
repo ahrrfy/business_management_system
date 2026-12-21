@@ -49,7 +49,7 @@ interface ShiftCashReconciliationMiniProps {
   invoiceCount?: number;
   salesTotal?: string | number;
   openingBalance?: string | number;
-  expectedCash?: string | number;
+  expectedCash?: string | number | null;
   showExpected?: boolean;
 }
 
@@ -132,107 +132,110 @@ export function ShiftCashReconciliationMini({
 
   return (
     <div className="my-3 space-y-2 text-xs">
-      {/* ملخص تفكيك معادلة النقد الصندوقي */}
-      <div className="rounded-xl border border-border/70 bg-card/60 p-3 space-y-1.5">
-        <div className="flex items-center justify-between pb-1.5 border-b border-border/50 text-[11.5px] font-semibold text-muted-foreground">
-          <span>حركة النقد في الدرج</span>
-          <span className="text-[10.5px]">المعادلة الصندوقية</span>
+      {!showExpected ? (
+        <div className="rounded-xl border border-border/70 bg-muted/35 p-3 text-xs leading-relaxed text-muted-foreground">
+          <p className="font-bold text-foreground mb-1">العدّ الأعمى للدرج مفعّل</p>
+          <p>
+            عدّ النقد الفعلي الموجود أمامك في الصندوق ثم اضغط «إغلاق الوردية» للمطابقة.
+            تُحجب حركة النقد المتوقع وتفاصيل الدرج حتى تكتمل المطابقة أو يصادق المدير عند وجود فرق.
+          </p>
         </div>
-
-        {/* 1. الرصيد الافتتاحي */}
-        <div className="flex items-center justify-between text-muted-foreground">
-          <span>الرصيد الافتتاحي بالدرج</span>
-          <span className="font-semibold text-foreground tabular-nums" dir="ltr">{fmt(Number(openingBalance))} د.ع</span>
-        </div>
-
-        {/* 2. مبيعات نقدية للوردية */}
-        <div className="flex items-center justify-between text-muted-foreground">
-          <span>
-            مبيعات نقدية (فواتير الوردية)
-            {invoiceCount > 0 && <span className="mr-1 text-[11px] opacity-75">({invoiceCount} فاتورة)</span>}
-          </span>
-          <span className={`font-semibold ${cashSalesD.gt(0) ? "text-emerald-500 font-bold" : "text-foreground"}`} dir="ltr">
-            {cashSalesD.gt(0) ? `+${fmt(cashSalesD.toNumber())}` : "0"} د.ع
-          </span>
-        </div>
-
-        {/* 3. تحصيل فواتير/ديون سابقة لعملاء */}
-        {priorCollectionsD.gt(0) && (
-          <div className="flex items-center justify-between bg-emerald-500/10 dark:bg-emerald-950/30 px-2 py-1 rounded-md text-emerald-600 dark:text-emerald-400 font-medium">
-            <span className="flex items-center gap-1">
-              <ArrowDownLeft className="h-3.5 w-3.5 shrink-0" />
-              تحصيل ديون / فواتير سابقة
-            </span>
-            <span className="font-bold" dir="ltr">+{fmt(priorCollectionsD.toNumber())} د.ع</span>
+      ) : (
+        <div className="rounded-xl border border-border/70 bg-card/60 p-3 space-y-1.5">
+          <div className="flex items-center justify-between pb-1.5 border-b border-border/50 text-[11.5px] font-semibold text-muted-foreground">
+            <span>حركة النقد في الدرج</span>
+            <span className="text-[10.5px]">المعادلة الصندوقية</span>
           </div>
-        )}
 
-        {/* 4. مقبوضات وعرابين نقدية أخرى */}
-        {otherInD.gt(0) && (
-          <div className="flex items-center justify-between bg-emerald-500/10 dark:bg-emerald-950/30 px-2 py-1 rounded-md text-emerald-600 dark:text-emerald-400 font-medium">
-            <span className="flex items-center gap-1">
-              <ArrowDownLeft className="h-3.5 w-3.5 shrink-0" />
-              مقبوضات وعرابين نقدية واردة
-            </span>
-            <span className="font-bold" dir="ltr">+{fmt(otherInD.toNumber())} د.ع</span>
+          {/* 1. الرصيد الافتتاحي */}
+          <div className="flex items-center justify-between text-muted-foreground">
+            <span>الرصيد الافتتاحي بالدرج</span>
+            <span className="font-semibold text-foreground tabular-nums" dir="ltr">{fmt(Number(openingBalance))} د.ع</span>
           </div>
-        )}
 
-        {/* 5. مصاريف نقدية */}
-        {expensesD.gt(0) && (
-          <div className="flex items-center justify-between bg-rose-500/10 dark:bg-rose-950/30 px-2 py-1 rounded-md text-rose-600 dark:text-rose-400">
-            <span className="flex items-center gap-1">
-              <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
-              مصاريف نقدية من الدرج
+          {/* 2. مبيعات نقدية للوردية */}
+          <div className="flex items-center justify-between text-muted-foreground">
+            <span>
+              مبيعات نقدية (فواتير الوردية)
+              {invoiceCount > 0 && <span className="mr-1 text-[11px] opacity-75">({invoiceCount} فاتورة)</span>}
             </span>
-            <span className="font-bold" dir="ltr">−{fmt(expensesD.toNumber())} د.ع</span>
+            <span className={`font-semibold ${cashSalesD.gt(0) ? "text-emerald-500 font-bold" : "text-foreground"}`} dir="ltr">
+              {cashSalesD.gt(0) ? `+${fmt(cashSalesD.toNumber())}` : "0"} د.ع
+            </span>
           </div>
-        )}
 
-        {/* 6. مرتجعات نقدية */}
-        {refundsD.gt(0) && (
-          <div className="flex items-center justify-between text-rose-600 dark:text-rose-400">
-            <span className="flex items-center gap-1">
-              <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
-              مرتجعات نقدية للعملاء
-            </span>
-            <span className="font-bold" dir="ltr">−{fmt(refundsD.toNumber())} د.ع</span>
-          </div>
-        )}
-
-        {/* 7. سحب نقد إلى الخزينة */}
-        {dropsD.gt(0) && (
-          <div className="flex items-center justify-between text-[var(--sem-warn)]">
-            <span className="flex items-center gap-1">
-              <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
-              توريد نقد للخزينة أثناء الوردية
-            </span>
-            <span className="font-bold tabular-nums" dir="ltr">−{fmt(dropsD.toNumber())} د.ع</span>
-          </div>
-        )}
-
-        {/* 8. مدفوعات أخرى خارجة */}
-        {otherOutD.gt(0) && (
-          <div className="flex items-center justify-between text-rose-600 dark:text-rose-400">
-            <span>مدفوعات نقدية أخرى</span>
-            <span className="font-bold" dir="ltr">−{fmt(otherOutD.toNumber())} د.ع</span>
-          </div>
-        )}
-
-        {/* النتيجة النهائية المتوقعة */}
-        <div className="pt-2 mt-1 border-t border-border flex items-center justify-between font-bold text-sm">
-          <span className="text-foreground">النقد المتوقع في درج الكاشير</span>
-          {showExpected ? (
-            <span className="text-primary text-base font-extrabold" dir="ltr">
-              {fmt(Number(expectedCash))} د.ع
-            </span>
-          ) : (
-            <span className="text-muted-foreground text-xs font-normal">
-              (يظهر بعد إدخال النقد المعدود)
-            </span>
+          {/* 3. تحصيل فواتير/ديون سابقة لعملاء */}
+          {priorCollectionsD.gt(0) && (
+            <div className="flex items-center justify-between bg-emerald-500/10 dark:bg-emerald-950/30 px-2 py-1 rounded-md text-emerald-600 dark:text-emerald-400 font-medium">
+              <span className="flex items-center gap-1">
+                <ArrowDownLeft className="h-3.5 w-3.5 shrink-0" />
+                تحصيل ديون / فواتير سابقة
+              </span>
+              <span className="font-bold" dir="ltr">+{fmt(priorCollectionsD.toNumber())} د.ع</span>
+            </div>
           )}
+
+          {/* 4. مقبوضات وعرابين نقدية أخرى */}
+          {otherInD.gt(0) && (
+            <div className="flex items-center justify-between bg-emerald-500/10 dark:bg-emerald-950/30 px-2 py-1 rounded-md text-emerald-600 dark:text-emerald-400 font-medium">
+              <span className="flex items-center gap-1">
+                <ArrowDownLeft className="h-3.5 w-3.5 shrink-0" />
+                مقبوضات وعرابين نقدية واردة
+              </span>
+              <span className="font-bold" dir="ltr">+{fmt(otherInD.toNumber())} د.ع</span>
+            </div>
+          )}
+
+          {/* 5. مصاريف نقدية */}
+          {expensesD.gt(0) && (
+            <div className="flex items-center justify-between bg-rose-500/10 dark:bg-rose-950/30 px-2 py-1 rounded-md text-rose-600 dark:text-rose-400">
+              <span className="flex items-center gap-1">
+                <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
+                مصاريف نقدية من الدرج
+              </span>
+              <span className="font-bold" dir="ltr">−{fmt(expensesD.toNumber())} د.ع</span>
+            </div>
+          )}
+
+          {/* 6. مرتجعات نقدية */}
+          {refundsD.gt(0) && (
+            <div className="flex items-center justify-between text-rose-600 dark:text-rose-400">
+              <span className="flex items-center gap-1">
+                <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
+                مرتجعات نقدية للعملاء
+              </span>
+              <span className="font-bold" dir="ltr">−{fmt(refundsD.toNumber())} د.ع</span>
+            </div>
+          )}
+
+          {/* 7. سحب نقد إلى الخزينة */}
+          {dropsD.gt(0) && (
+            <div className="flex items-center justify-between text-[var(--sem-warn)]">
+              <span className="flex items-center gap-1">
+                <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
+                توريد نقد للخزينة أثناء الوردية
+              </span>
+              <span className="font-bold tabular-nums" dir="ltr">−{fmt(dropsD.toNumber())} د.ع</span>
+            </div>
+          )}
+
+          {/* 8. مدفوعات أخرى خارجة */}
+          {otherOutD.gt(0) && (
+            <div className="flex items-center justify-between text-rose-600 dark:text-rose-400">
+              <span>مدفوعات نقدية أخرى</span>
+              <span className="font-bold" dir="ltr">−{fmt(otherOutD.toNumber())} د.ع</span>
+            </div>
+          )}
+
+          {/* النتيجة النهائية المتوقعة */}
+          <div className="pt-2 mt-1 border-t border-border flex items-center justify-between font-bold text-sm">
+            <span className="text-foreground">النقد المتوقع في درج الكاشير</span>
+            <span className="text-primary text-base font-extrabold" dir="ltr">
+              {expectedCash != null ? `${fmt(Number(expectedCash))} د.ع` : "—"}
+            </span>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* تنبيه تعليمي في حال وجود مقبوضات نقدية دون مبيعات فواتير */}
       {showExpected && invoiceCount === 0 && (priorCollectionsD.gt(0) || otherInD.gt(0)) && (

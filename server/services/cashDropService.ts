@@ -54,6 +54,8 @@ export interface CashDropInput {
   /** مستلِمٌ إلزاميّ، مختلف عن المُسلِّم ومن الفرع نفسه. */
   dropTo?: number | null;
   notes?: string | null;
+  /** حجب رصيد الدرج المتاح عند الرفض لغير المخوّلين برؤية النقد المتوقع. */
+  redactAvailableInError?: boolean;
 }
 
 export interface CashDropResult {
@@ -238,6 +240,7 @@ async function cashDropTx(
     destination: { branchId, cashBucket: "TREASURY" },
     amount,
     operation: "السحب النقدي من الدرج إلى الخزينة",
+    redactAvailableInError: input.redactAvailableInError === true,
   });
   const drawer = money(availability.availableBefore);
 

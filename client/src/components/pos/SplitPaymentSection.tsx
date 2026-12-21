@@ -168,6 +168,11 @@ export function SplitPaymentSection({
               gap: 5,
             }}
           >
+            {idx === 0 && D(deliveryFeeHeld).gt(0) && (
+              <div style={{ fontSize: 10.5, fontWeight: 700, color: C.amber }}>
+                يشمل أمانة التوصيل: {fmt(deliveryFeeHeld)} د.ع — الإجمالي على الجهاز: {fmt(D(leg.amount || 0).plus(D(deliveryFeeHeld)).toNumber())} د.ع
+              </div>
+            )}
             <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
               <span
                 style={{

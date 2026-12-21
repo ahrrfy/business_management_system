@@ -6,7 +6,7 @@ import { OperationalApprovalRequiredError } from "@shared/operationalDecision";
 import { operationDecision } from "@shared/operationPermissions";
 import type { PermissionMap } from "@shared/permissions";
 import { purchaseReturnCartInputSchema } from "@shared/purchaseReturnCartInput";
-import { maySeeDrawerCash } from "@shared/workOrderControlAuthority";
+import { canViewDrawerCash } from "@shared/workOrderControlAuthority";
 import { money } from "../services/money";
 import type { Tx } from "../db";
 import { canCrossBranches } from "../lib/branchAuthority";
@@ -882,14 +882,7 @@ export const returnRouter = router({
           userId: ctx.user.id,
         },
       );
-      const exposeCash =
-        ctx.user.isOwner === true ||
-        ctx.user.role === "admin" ||
-        ctx.user.role === "manager" ||
-        maySeeDrawerCash(
-          ctx.user.role ?? "",
-          (ctx.user.permissionsOverride ?? null) as PermissionMap | null,
-        );
+      const exposeCash = canViewDrawerCash(ctx.user);
       return openShifts.map((s) => ({
         shiftId: s.shiftId,
         userId: s.userId,
@@ -899,7 +892,7 @@ export const returnRouter = router({
           ? { expectedCash: s.expectedCash }
           : { expectedCash: null as string | null }),
         sufficient:
-          input?.neededAmount != null
+          exposeCash && input?.neededAmount != null
             ? money(s.expectedCash).gte(money(input.neededAmount))
             : true,
         isMine: Number(s.userId) === Number(ctx.user.id),

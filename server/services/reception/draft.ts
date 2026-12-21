@@ -21,6 +21,9 @@ import { and, asc, desc, eq, inArray, like, lt, or, sql, type SQL } from "drizzl
 import {
   accountingEntries,
   auditLogs,
+  customers,
+  journalEntries,
+  journalLines,
   orderPayments,
   productVariants,
   products,
@@ -29,6 +32,7 @@ import {
   receptionDrafts,
   users,
 } from "../../../drizzle/schema";
+import { assertPeriodOpen } from "../periodLockService";
 import { PRINT_SERVICE_TYPE } from "../printSaleService";
 import { getDb, type Tx } from "../../db";
 import { extractInsertId } from "../../lib/insertId";
@@ -66,7 +70,7 @@ export interface DraftLineInput {
 }
 
 export interface DraftOrderDeliveryInput {
-  partyId: number;
+  partyId?: number | null;
   partyName?: string | null;
   fee: string;
   feeCollection: "COUNTER" | "COURIER" | "SHOP";
@@ -551,10 +555,38 @@ export async function syncDraft(
                 partyId: nextCustomer,
               })
               .where(inArray(receipts.id, heldReceiptIds));
+            const affectedEntries = await tx
+              .select({ id: accountingEntries.id, entryDate: accountingEntries.entryDate })
+              .from(accountingEntries)
+              .where(inArray(accountingEntries.receiptId, heldReceiptIds));
+            for (const ae of affectedEntries) {
+              if (ae.entryDate) await assertPeriodOpen(tx, new Date(ae.entryDate));
+            }
             await tx
               .update(accountingEntries)
               .set({ customerId: nextCustomer })
               .where(inArray(accountingEntries.receiptId, heldReceiptIds));
+            if (affectedEntries.length > 0) {
+              const affectedEntryIds = affectedEntries.map((ae) => Number(ae.id));
+              const linkedJournals = await tx
+                .select({ id: journalEntries.id })
+                .from(journalEntries)
+                .where(inArray(journalEntries.entryId, affectedEntryIds));
+              if (linkedJournals.length > 0) {
+                await tx
+                  .update(journalLines)
+                  .set({ customerId: nextCustomer })
+                  .where(
+                    and(
+                      inArray(
+                        journalLines.journalId,
+                        linkedJournals.map((j) => Number(j.id)),
+                      ),
+                      eq(journalLines.role, "OTHER_LIABILITY"),
+                    ),
+                  );
+              }
+            }
           }
           await logAuditTx(
             tx,
@@ -651,6 +683,13 @@ export async function getDraft(draftId: number, actor: Actor & { role?: string }
   if (!row) throw new TRPCError({ code: "NOT_FOUND", message: "المسوّدة غير موجودة" });
   assertDraftBranch(row, actor);
   const owner = (await db.select({ name: users.name }).from(users).where(eq(users.id, Number(row.createdBy))).limit(1))[0];
+  const linkedCustomer = row.customerId != null
+    ? (await db
+        .select({ name: customers.name, phone: customers.phone, defaultPriceTier: customers.defaultPriceTier })
+        .from(customers)
+        .where(eq(customers.id, Number(row.customerId)))
+        .limit(1))[0]
+    : null;
   // get المفرد يحمل الصور والمواصفة (الاستئناف الوفيّ) — القوائم لا تنتقيها أبداً (I22).
   const lines = await db
     .select()
@@ -667,7 +706,17 @@ export async function getDraft(draftId: number, actor: Actor & { role?: string }
     heldNet = r.kind === "COLLECTION" ? heldNet.plus(money(r.amount)) : heldNet.minus(money(r.amount));
   }
   const decodedNotes = decodeDraftNotes(row.notes);
-  return { ...row, notes: decodedNotes.notes, orderDelivery: decodedNotes.orderDelivery, ownerName: owner?.name ?? null, lines, heldTotal: toDbMoney(round2(heldNet)) };
+  return {
+    ...row,
+    contactName: row.contactName?.trim() ? row.contactName : (linkedCustomer?.name ?? row.contactName),
+    contactPhone: row.contactPhone?.trim() ? row.contactPhone : (linkedCustomer?.phone ?? row.contactPhone),
+    priceTier: row.priceTier ?? linkedCustomer?.defaultPriceTier ?? null,
+    notes: decodedNotes.notes,
+    orderDelivery: decodedNotes.orderDelivery,
+    ownerName: owner?.name ?? null,
+    lines,
+    heldTotal: toDbMoney(round2(heldNet)),
+  };
 }
 
 export async function listDrafts(
@@ -701,6 +750,8 @@ export async function listDrafts(
       like(receptionDrafts.draftNumber, pat),
       like(receptionDrafts.contactName, pat),
       like(receptionDrafts.contactPhone, pat),
+      like(customers.name, pat),
+      like(customers.phone, pat),
     );
     if (cond) baseConds.push(cond);
   }
@@ -723,8 +774,8 @@ export async function listDrafts(
           version: receptionDrafts.version,
           moneyLocked: receptionDrafts.moneyLocked,
           customerId: receptionDrafts.customerId,
-          contactName: receptionDrafts.contactName,
-          contactPhone: receptionDrafts.contactPhone,
+          contactName: sql<string | null>`COALESCE(NULLIF(TRIM(${receptionDrafts.contactName}), ''), ${customers.name})`,
+          contactPhone: sql<string | null>`COALESCE(NULLIF(TRIM(${receptionDrafts.contactPhone}), ''), ${customers.phone})`,
           total: receptionDrafts.total,
           createdBy: receptionDrafts.createdBy,
           ownerName: users.name,
@@ -735,6 +786,7 @@ export async function listDrafts(
         })
         .from(receptionDrafts)
         .leftJoin(users, eq(users.id, receptionDrafts.createdBy))
+        .leftJoin(customers, eq(customers.id, receptionDrafts.customerId))
         .where(where)
         .orderBy(desc(receptionDrafts.id))
         .limit(fetchLimit)

@@ -5,6 +5,7 @@ import {
   type DeliveryFeeTender,
 } from "./delivery/feeHeld";
 import { externalPaymentAttempts } from "../../drizzle/schema";
+import { fulfillmentRequests } from "../../drizzle/fulfillmentSchema";
 import {
   lockConfirmedExternalPaymentAttempt,
   consumeExternalReceiptAllocationsTx,
@@ -49,6 +50,7 @@ import {
   idempotencyHash,
   recordIdempotencyKey,
 } from "./idempotency";
+import Decimal from "decimal.js";
 import { money, round2 } from "./money";
 import { assertTelecomCollectAllowed } from "./reception/telecom";
 import { canonicalIraqiMobile } from "../lib/phone";
@@ -150,7 +152,7 @@ export interface ReceptionCheckoutInput extends CheckoutChargesInput {
    * المعاملة — فلا لحظةَ تكون فيها الفاتورة بلا دافعٍ ولا حاملِ عهدة.
    */
   delivery?: {
-    partyId: number;
+    partyId?: number | null;
     assignedUserId?: number | null;
     fee?: string | null;
     feeCollection?: "COURIER" | "COUNTER" | "SHOP" | null;
@@ -654,7 +656,16 @@ async function checkoutReceptionCoreInTx(
           }),
         });
       }
-      receptionDeferredAuthorized = true;
+      // القرار ٥ (أ): لا يُعفى البيع الآجل (CREDIT) من assertCreditLimit إلا باعتماد مدير صريح؛
+      // أما COD فيبقى بلا سقف ائتماني لأن البضاعة/التحصيل مرتبط بالمندوب أو الحجز.
+      const hasCreditOverrideApproval = Boolean(
+        receptionOverrideManagerAuthority &&
+          (receptionOverrideManagerAuthority.isOwner ||
+            receptionOverrideManagerAuthority.role === "admin" ||
+            receptionOverrideManagerAuthority.role === "manager"),
+      );
+      receptionDeferredAuthorized =
+        input.paymentMode === "COD" || hasCreditOverrideApproval;
     }
 
     // ش٥ (§٩.٤): رصيد زين على أيّ قبضٍ جديد في السلة — خلف ضوابطه (كودٌ أحاديّ + سقفان + قفل
@@ -825,18 +836,26 @@ async function checkoutReceptionCoreInTx(
     const roundDirectCash =
       input.cashRoundIQD === true &&
       input.paymentMethod === "CASH" &&
+      !input.delivery &&
+      input.deferredDirect !== true &&
       !input.printSale &&
       normalizedWorkOrders.length === 0;
     const roundDirectPrintCash =
       input.cashRoundIQD === true &&
       input.paymentMethod === "CASH" &&
+      !input.delivery &&
+      input.deferredDirect !== true &&
       !input.regularSale &&
       Boolean(input.printSale) &&
       normalizedWorkOrders.length === 0;
     // ش٦ — تقريب السلّة المختلطة: الفاتورة الحاملة تستلم مبلغها (المبيَّت فيه فرق السلّة كلّها)
-    // إجماليّاً فعّالاً صريحاً. نقديّ فقط، ولا يجتمع مع علم البيع الخالص.
+    // إجماليّاً فعّالاً صريحاً. نقديّ فقط، ولا يجتمع مع علم البيع الخالص أو التوصيل أو الآجل.
     const overrideTarget =
-      input.paymentMethod === "CASH" && !roundDirectCash && !roundDirectPrintCash
+      input.paymentMethod === "CASH" &&
+      !input.delivery &&
+      input.deferredDirect !== true &&
+      !roundDirectCash &&
+      !roundDirectPrintCash
         ? input.cashRoundingOverride === "SALE" && input.regularSale
           ? "SALE"
           : input.cashRoundingOverride === "PRINT" && input.printSale
@@ -1142,7 +1161,13 @@ async function checkoutReceptionCoreInTx(
     const workOrderHeldD = normalizedWorkOrders.reduce((sum,order)=>sum.plus(order.hasDelivery && order.deliveryFeeCollection==="COUNTER"?money(order.deliveryCost??"0"):money(0)),money(0));
     const orderHeldD = input.delivery?.feeCollection==="COUNTER"?round2(money(input.delivery.fee??"0")):money(0);
     if(basketFeeTender && !feeHeldD.eq(workOrderHeldD.plus(orderHeldD)))throw new TRPCError({code:"BAD_REQUEST",message:appErrorMessage({what:"إجمالي أمانة الأجرة لا يطابق مصادرها",why:`المقبوض ${feeHeldD.toFixed(2)} لا يساوي أجرة الطلب وأوامر الشغل ${workOrderHeldD.plus(orderHeldD).toFixed(2)}`,doThis:"أرسل مجموع أجور COUNTER المقبوضة مرة واحدة واترك مبلغ البضاعة منفصلاً"})});
-    const invoiceFeeHeldD = basketFeeTender ? (input.regularSale || input.printSale ? orderHeldD : money(0)) : feeHeldD;
+    const invoiceFeeHeldD = basketFeeTender
+      ? input.regularSale || input.printSale
+        ? orderHeldD
+        : money(0)
+      : input.regularSale || input.printSale
+        ? Decimal.max(0, feeHeldD.minus(workOrderHeldD))
+        : money(0);
     if (invoiceFeeHeldD.gt(0) && !completeReplay) {
       // حارس خادميّ (مراجعة عدائية ٩/٨): حين يُرافق الالتقاطَ توصيلٌ في نفس التثبيت يجب أن
       // تكون أجرته «مقبوضة في الاستقبال» وبنفس المبلغ — أمانةٌ مع توصيل COURIER = المندوب
@@ -1213,13 +1238,55 @@ async function checkoutReceptionCoreInTx(
     if (input.delivery && !completeReplay) {
       const carrierInvoiceId =
         regularSale?.invoiceId ?? printSale?.invoiceId ?? null;
-      if (carrierInvoiceId != null) {
+      const assignedPartyId =
+        input.delivery.partyId != null && Number(input.delivery.partyId) > 0
+          ? Number(input.delivery.partyId)
+          : null;
+      if (carrierInvoiceId != null && assignedPartyId == null) {
+        // القرار ١ (أ): حفظ بيانات التوصيل غير المسندة (partyId=0) في fulfillmentRequests بلا DDL
+        // وبانتظار إسناد المندوب من شاشة التوصيل والإسناد، مع تصفية الأمانة تلقائياً عند الإلغاء.
+        const recipientName =
+          (input.delivery.recipientName ?? input.contactName ?? "مستلم غير محدد").trim() || "مستلم غير محدد";
+        const recipientPhone =
+          (input.delivery.recipientPhone ?? input.contactPhone ?? "").trim() || "-";
+        const deliveryAddress =
+          (input.delivery.address ?? "").trim() || "يُحدد عند الإسناد";
+        const reqFee = round2(money(input.delivery.fee ?? "0"));
+        const reqFeeCollection =
+          regularSale?.effectiveDeliveryFeeCollection ??
+          input.delivery.feeCollection ??
+          "COURIER";
+        const frClientReqId = `${input.clientRequestId}-fr`.slice(0, 80);
+        await tx.insert(fulfillmentRequests).values({
+          branchId: input.branchId,
+          customerId: input.customerId ?? null,
+          requestNumber: `FR-INV-${carrierInvoiceId}`,
+          status: "READY",
+          recipientName,
+          recipientPhone,
+          deliveryAddress,
+          partyId: null,
+          deliveryFee: toDbMoney(reqFee),
+          feeCollection: reqFeeCollection,
+          notes: `INV:${carrierInvoiceId}`,
+          createdBy: actor.userId,
+          clientRequestId: frClientReqId,
+          sourceHash: idempotencyHash({
+            invoiceId: carrierInvoiceId,
+            recipientName,
+            recipientPhone,
+            deliveryAddress,
+            deliveryFee: toDbMoney(reqFee),
+            feeCollection: reqFeeCollection,
+          }),
+        });
+      } else if (carrierInvoiceId != null && assignedPartyId != null) {
         // Re-read the stored grant before assignment; revocation rolls back the whole checkout.
         // Untouched legacy accounts retain their existing reception delivery behavior.
         await assertOperationAuthorityTx(tx, actor, "delivery.dispatchInvoice", true);
         const dispatchPayload = {
           invoiceId: carrierInvoiceId,
-          partyId: input.delivery.partyId,
+          partyId: assignedPartyId,
           assignedUserId: input.delivery.assignedUserId ?? null,
           deliveryFee: input.delivery.fee ?? "0",
           feeCollection:
@@ -1326,6 +1393,9 @@ async function checkoutReceptionCoreInTx(
           } else if (input.delivery!.fee) {
             woDeliveryCost = input.delivery!.fee;
           }
+        }
+        if (carrierInvoiceId != null && order.hasDelivery === false) {
+          return order;
         }
         return {
           ...order,

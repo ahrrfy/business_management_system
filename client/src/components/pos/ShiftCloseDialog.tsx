@@ -51,7 +51,14 @@ export interface ShiftCloseDialogProps {
 export function ShiftCloseDialog({ C, shift, branchId, onClose, onClosed, me, branches }: ShiftCloseDialogProps) {
   const modalRef = useModalFocus<HTMLDivElement>();
   const [counted, setCounted] = useState("");
-  const [countEntered, setCountEntered] = useState(false);
+  const [managerApproval, setManagerApproval] = useState<ManagerApprovalInput | null>(null);
+  const [showManagerApproval, setShowManagerApproval] = useState(false);
+  const [blindPreview, setBlindPreview] = useState<{
+    expectedCash: string;
+    variance: string;
+    approverName?: string | null;
+  } | null>(null);
+  const [pendingBlindApproval, setPendingBlindApproval] = useState(false);
   const utils = trpc.useUtils();
 
   // ش٤ أوفلاين — حارس الطابور: إغلاق الوردية وثمة مبيعات غير مُزامنة يترك نقداً في الدرج بلا
@@ -87,9 +94,28 @@ export function ShiftCloseDialog({ C, shift, branchId, onClose, onClosed, me, br
   );
   const report = reportQ.data;
 
+  const previewCloseVariance = trpc.shifts.previewCloseVariance.useMutation({
+    onSuccess: (res, vars) => {
+      setManagerApproval(vars.managerApproval);
+      setBlindPreview({
+        expectedCash: res.expectedCash,
+        variance: res.variance,
+        approverName: res.approverName,
+      });
+      setPendingBlindApproval(false);
+      setShowManagerApproval(false);
+    },
+    onError: (e) => {
+      notify.err(e);
+    },
+  });
+
   const closeShift = trpc.shifts.close.useMutation({
     onSuccess: async (r) => {
-      const rep = report;
+      const freshRep =
+        (await utils.shifts.report.fetch({ shiftId: r.shiftId }).catch(() => null)) ??
+        report;
+      const rep = freshRep;
       const deptLabel = shift?.shiftType && shift.shiftType in POS_STATION_LABEL
         ? POS_STATION_LABEL[shift.shiftType as PosStation]
         : undefined;
@@ -134,14 +160,24 @@ export function ShiftCloseDialog({ C, shift, branchId, onClose, onClosed, me, br
       await utils.shifts.current.invalidate();
       onClosed();
     },
-    onError: (e) => { releaseReservedPrintWindow(); notify.errBig(e); },
+    onError: (e) => {
+      releaseReservedPrintWindow();
+      if (e.message.includes("BLIND_CLOSE_VARIANCE_REQUIRED")) {
+        setPendingBlindApproval(true);
+        setShowManagerApproval(true);
+        notify.warn(
+          "يوجد فرق نقدي في الدرج",
+          "يتطلب الأمر مصادقة مدير الفرع لكشف الفرق وتوثيق السبب وإتمام الإغلاق.",
+        );
+        return;
+      }
+      notify.errBig(e);
+    },
   });
 
   const [varianceReasonCode, setVarianceReasonCode] = useState<ShiftVarianceCode | "">("");
   const [varianceReason, setVarianceReason] = useState("");
   const [countedBreakdown, setCountedBreakdown] = useState<Record<number, number>>({});
-  const [managerApproval, setManagerApproval] = useState<ManagerApprovalInput | null>(null);
-  const [showManagerApproval, setShowManagerApproval] = useState(false);
 
   useEffect(() => {
     setVarianceReasonCode("");
@@ -149,23 +185,29 @@ export function ShiftCloseDialog({ C, shift, branchId, onClose, onClosed, me, br
     setCountedBreakdown({});
     setManagerApproval(null);
     setShowManagerApproval(false);
+    setBlindPreview(null);
+    setPendingBlindApproval(false);
     setOutboxOverrideChecked(false);
     setOutboxOverrideReason("");
   }, [shift?.id]);
 
   // النقد المتوقع يأتي من نفس مصدر حقيقة closeShift على الخادم (DRAWER حصراً).
   const openingD    = D(shift?.openingBalance ?? 0);
-  // ش٤: النقد غير المُزامَن موجود فيزيائياً بالدرج ⇒ يدخل المتوقع المعروض للعدّ (الخادم عند
-  // الإغلاق يحسب المُزامَن فقط، والفرق يُفسَّر لاحقاً بقسم «مُزامنة لاحقاً» في التقرير).
-  const expectedD   = report != null ? D(report.expectedCash).plus(D(outboxQueued.total)) : null;
+  const isBlindMode = report?.blindMode === true || report?.expectedCash == null;
+  // ش٤: النقد غير المُزامَن موجود فيزيائياً بالدرج ⇒ يدخل المتوقع المعروض للعدّ.
+  const expectedD   =
+    !isBlindMode && report?.expectedCash != null
+      ? D(report.expectedCash).plus(D(outboxQueued.total))
+      : blindPreview != null
+        ? D(blindPreview.expectedCash).plus(D(outboxQueued.total))
+        : null;
   const countedD    = counted ? D(counted) : null;
-  // فقدان التركيز من حقل المعدود يُثبّت انتهاء الإدخال ويكشف المطابقة تلقائياً بلا زر إضافي.
   const isElevatedRole = me?.role === "admin" || me?.role === "manager" || me?.isOwner === true;
   const shiftUserId = (shift as { userId?: number | null } | null)?.userId;
   const isOwnShift = shiftUserId != null && me?.id != null && Number(shiftUserId) === Number(me.id);
   const canSelfApproveVariance =
     me?.isOwner === true || me?.role === "admin" || (me?.role === "manager" && shiftUserId != null && !isOwnShift);
-  const showExpected = isElevatedRole || countEntered;
+  const showExpected = expectedD != null;
   const diffD       = showExpected && expectedD != null && countedD != null ? countedD.minus(expectedD) : null;
   const hasVariance = diffD != null && diffD.abs().gt("0.005");
 
@@ -203,10 +245,10 @@ export function ShiftCloseDialog({ C, shift, branchId, onClose, onClosed, me, br
           ? "فحص الأوفلاين أو تجاوز مدير"
           : hasVariance
             ? canCloseWithVariance
-              ? isElevatedRole
+              ? canSelfApproveVariance
                 ? "إغلاق معتمد وطباعة Z"
                 : "إغلاق باعتماد المدير وطباعة Z"
-              : isElevatedRole
+              : canSelfApproveVariance
                 ? "حدد سبب الفرق وبيانه"
                 : "يتطلب اعتماد المدير وبيان السبب"
             : "إغلاق وطباعة Z";
@@ -301,10 +343,7 @@ export function ShiftCloseDialog({ C, shift, branchId, onClose, onClosed, me, br
               );
             })()}
 
-            <div
-              style={{ marginTop: 16 }}
-              onBlur={() => setCountEntered(counted.trim() !== "")}
-            >
+            <div style={{ marginTop: 16 }}>
               <label htmlFor="pos-counted-cash" style={{ display: "block", marginBottom: 6, fontSize: 13, fontWeight: 800, color: C.fg }}>
                 النقد المعدود (د.ع)
               </label>
@@ -313,7 +352,6 @@ export function ShiftCloseDialog({ C, shift, branchId, onClose, onClosed, me, br
                 value={counted}
                 onChange={(value) => {
                   setCounted(value);
-                  setCountEntered(false);
                 }}
                 placeholder="0"
                 ariaLabel="النقد المعدود عند إغلاق الوردية"
@@ -321,7 +359,7 @@ export function ShiftCloseDialog({ C, shift, branchId, onClose, onClosed, me, br
               />
               {!showExpected && (
                 <div style={{ marginTop: 6, fontSize: 12, color: C.mutedFg }}>
-                  أدخل ما عددته فعلياً في الصندوق لتظهر نتيجة المطابقة.
+                  عدّ ما في الصندوق فعلياً ثم اضغط «إغلاق وطباعة Z» للمطابقة الآلية.
                 </div>
               )}
               {diff !== null && (
@@ -343,7 +381,6 @@ export function ShiftCloseDialog({ C, shift, branchId, onClose, onClosed, me, br
                     setCounterSticky(true);
                     setCountedBreakdown(counts);
                     setCounted(totalIQD);
-                    setCountEntered(true);
                   }}
                 />
                 {requiresBreakdown && !hasValidBreakdown && (
@@ -498,6 +535,14 @@ export function ShiftCloseDialog({ C, shift, branchId, onClose, onClosed, me, br
           description="إغلاق الوردية بفرق نقدي يتطلب مصادقة مدير الفرع أو الإدارة العامة برمز PIN أو الشارة أو كلمة المرور."
           onCancel={() => setShowManagerApproval(false)}
           onApprove={(approval) => {
+            if (isBlindMode && !blindPreview && (pendingBlindApproval || hasVariance || counted.trim() !== "")) {
+              previewCloseVariance.mutate({
+                shiftId: shift!.id,
+                countedCash: counted || "0",
+                managerApproval: approval,
+              });
+              return;
+            }
             setManagerApproval(approval);
             setShowManagerApproval(false);
           }}

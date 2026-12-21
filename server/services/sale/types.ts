@@ -236,7 +236,7 @@ export interface CreateSaleInput {
    * وإرجاع `effectiveDeliveryFeeCollection` دون استدعاء `dispatchInvoiceInTx` مرّتين داخل `createSaleInTx`.
    */
   externalDeliveryContext?: {
-    partyId: number;
+    partyId?: number | null;
     fee?: string | null;
     feeCollection?: "COURIER" | "COUNTER" | "SHOP" | null;
     deliveryFeeHeld?: string | null;

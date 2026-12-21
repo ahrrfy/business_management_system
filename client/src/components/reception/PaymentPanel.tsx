@@ -50,6 +50,10 @@ export interface PaymentPanelProps {
   expectingUpfrontCollection?: boolean;
   extraChargesSlot?: React.ReactNode;
   extraChargeAmount?: number;
+  upfrontExtra?: number;
+  underpaidHeldDelivery?: boolean;
+  creditBlockedReason?: string | null;
+  onRequestCreditOverride?: () => void;
   splitTender?: SplitTenderDraft;
   splitDisabledReason?: string | null;
   payInput: string;
@@ -106,7 +110,7 @@ export interface PaymentPanelProps {
   depositMenuOpen: boolean;
   setDepositMenuOpen: (v: boolean | ((p: boolean) => boolean)) => void;
   /** خيارات «عربون» المنسدلة محسوبة في الصفحة (label + المبلغ المعروض + onPick). */
-  depositOptions: Array<{
+  depositOptions?: Array<{
     label: string;
     amountLabel: string;
     onPick: () => void;
@@ -233,7 +237,13 @@ export function PaymentPanel(props: PaymentPanelProps) {
    * لا تُرسَل طريقةٌ للخادم فتُختَم الفاتورة `paymentMethod = NULL` = «آجل» بالاشتقاق، ولا
    * تُعرَض طريقةٌ في الواجهة كي لا تُقرأ العملية مدفوعةً وهي ليست كذلك (بلاغ المالك).
    */
-  const noCollectionNow = !deferred && !props.chargesOnly && !props.expectingUpfrontCollection && !(paid > 0) && !(heldDelivery > 0);
+  const noCollectionNow =
+    !deferred &&
+    !props.chargesOnly &&
+    !props.expectingUpfrontCollection &&
+    !(paid > 0) &&
+    !((props.upfrontExtra ?? 0) > 0) &&
+    !(heldDelivery > 0);
 
   return (
     <div
@@ -255,18 +265,28 @@ export function PaymentPanel(props: PaymentPanelProps) {
           <div>
             <div className="text-[9px] font-bold opacity-80">المدفوع الآن</div>
             <div className="text-base font-black tabular-nums" dir="ltr">
-              0 د.ع
+              {fmt(paid + (props.upfrontExtra ?? 0) + heldDelivery)} د.ع
             </div>
           </div>
           <div>
             <div className="text-[9px] font-bold opacity-80">المتبقّي ذمّة</div>
             <div className="text-base font-black tabular-nums" dir="ltr">
-              {fmt(expectedNow)} د.ع
+              {fmt(Math.max(0, expectedNow - paid - (props.upfrontExtra ?? 0)))} د.ع
             </div>
           </div>
           <div className="text-end text-[11px] font-extrabold">
-            سيُسجَّل المبلغ ديناً على {deferredCustomerName || "العميل المرتبط"}{" "}
-            · بلا إيصال قبض أو حركة درج
+            {paid + (props.upfrontExtra ?? 0) + heldDelivery > 0
+              ? `يُسجَّل المتبقي ديناً على ${deferredCustomerName || "العميل المرتبط"}`
+              : `سيُسجَّل المبلغ ديناً على ${deferredCustomerName || "العميل المرتبط"} · بلا إيصال قبض أو حركة درج`}
+            {props.creditBlockedReason && props.onRequestCreditOverride && (
+              <button
+                type="button"
+                onClick={props.onRequestCreditOverride}
+                className="ms-2 inline-flex items-center rounded border border-[var(--sem-warn)] bg-background px-2 py-0.5 text-[10px] font-black text-[var(--sem-warn)] hover:bg-[var(--sem-warn)]/10"
+              >
+                اعتماد مدير لتجاوز السقف
+              </button>
+            )}
           </div>
         </div>
       )}

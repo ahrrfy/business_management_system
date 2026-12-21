@@ -155,13 +155,14 @@ export default function DepositDialog({
     }
     try {
       const deviceId = await getDeviceCode();
+      const refKey = reference.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "").slice(0, 24);
       const initiated = await initiateExternalM.mutateAsync({
         branchId,
         method,
         channel: "PRINT_POS",
         amount: round2(amountD).toFixed(2),
         reference: reference.trim(),
-        requestId: `${clientRequestId}:${method}:${round2(amountD).toFixed(2)}`,
+        requestId: `${clientRequestId}:${method}:${round2(amountD).toFixed(2)}:${refKey}`,
         deviceId,
       });
       await confirmExternalM.mutateAsync({

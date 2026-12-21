@@ -203,6 +203,7 @@ export function materialize(
   input: CommitDraftInput,
   heldNet: ReturnType<typeof money>,
   meta: DraftLineMeta,
+  heldHasNonCash = false,
 ): ReceptionCheckoutInput {
   const goods = lines.filter((l) => l.lineKind === "GOODS");
   const prints = lines.filter((l) => l.lineKind === "PRINT");
@@ -221,7 +222,10 @@ export function materialize(
   const roundingTender = input.payments
     ? { method: input.payments.every(l => l.method === "CASH") ? "CASH" : "CARD", amount: input.payments.reduce((sum, leg) => sum.plus(money(leg.amount)), money(0)).toFixed(2) }
     : input.collectNow;
+  const hasDraftOrderDelivery = Boolean(input.delivery || decodeDraftNotes(draft.notes).orderDelivery);
+  const roundingDisabled = heldHasNonCash || hasDraftOrderDelivery;
   const rawRound =
+    !roundingDisabled &&
     input.cashRoundIQD === true &&
     roundingTender?.method === "CASH" &&
     (input.payments === undefined || money(roundingTender!.amount).plus(heldNet).gte(roundCashIQD(sum(goods)))) &&
@@ -238,6 +242,7 @@ export function materialize(
   // وفاتورةٌ تحمل الفرق، وحاملُها لا ينقلب صفراً/سالباً، والمقرَّب فوق المحتجز (نفس مأزق ش٤).
   let mixedRoundTarget: "SALE" | "PRINT" | null = null;
   if (
+    !roundingDisabled &&
     input.cashRoundIQD === true &&
     roundingTender?.method === "CASH" &&
     !rawRound &&
@@ -770,8 +775,21 @@ export async function commitDraft(input: CommitDraftInput, actor: Actor & { role
       }
     }
 
+    const heldMethodRows = await tx
+      .select({ method: orderPayments.method })
+      .from(orderPayments)
+      .where(
+        and(
+          eq(orderPayments.draftId, input.draftId),
+          eq(orderPayments.kind, "COLLECTION"),
+          eq(orderPayments.status, "HELD"),
+        ),
+      );
+    const heldHasNonCash = heldMethodRows.some(
+      (r) => r.method !== "CASH" && r.method !== "TELECOM",
+    );
     const lineMeta = await loadDraftLineMeta(tx, lines);
-    const checkoutInput = materialize(draft, lines, input, heldNet, lineMeta);
+    const checkoutInput = materialize(draft, lines, input, heldNet, lineMeta, heldHasNonCash);
     const result = await checkoutReceptionInTx(tx, checkoutInput, actor,"reception.draftCommit");
     if ((input.deliveryFeeTender != null || input.payments !== undefined||savedCharges!=null) && tenderRecorded == null) {
       await recordIdempotencyKey(tx,"reception.draftFeeTender",draft.commitRequestId,Number(draft.id),tenderFingerprint);

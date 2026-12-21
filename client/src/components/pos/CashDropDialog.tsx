@@ -73,7 +73,10 @@ export function CashDropDialog({
         },
         { into: win },
       ).catch(() => {});
-      notify.ok(`تمّ السحب — سند ${r.dropNumber}`, `المتبقّي في الدرج: ${r.drawerAfter} د.ع`);
+      notify.ok(
+        `تمّ السحب — سند ${r.dropNumber}`,
+        r.drawerAfter != null ? `المتبقّي في الدرج: ${r.drawerAfter} د.ع` : undefined,
+      );
       void utils.shifts.report.invalidate();
       onDone?.();
       onClose();

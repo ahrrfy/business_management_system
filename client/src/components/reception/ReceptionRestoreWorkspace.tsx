@@ -97,6 +97,7 @@ export interface ReceptionRestoreWorkspaceInput {
     React.SetStateAction<{ draftNumber: string } | null>
   >;
   mgrCredsRef: React.RefObject<ManagerApprovalInput | null>;
+  onMgrCredsChanged?: () => void;
 }
 export async function ReceptionRestoreWorkspace(
   {
@@ -141,6 +142,7 @@ export async function ReceptionRestoreWorkspace(
     setDraftHeld,
     setDraftInfo,
     mgrCredsRef,
+    onMgrCredsChanged,
   }: ReceptionRestoreWorkspaceInput,
   snapshot: ReceptionLocalWorkspaceSnapshot,
   isCurrent: () => boolean,
@@ -286,6 +288,7 @@ export async function ReceptionRestoreWorkspace(
     setDraftHeld("0.00");
     setDraftInfo(null);
     mgrCredsRef.current = null;
+    onMgrCredsChanged?.();
     return true;
   } catch (error) {
     if (isCurrent())

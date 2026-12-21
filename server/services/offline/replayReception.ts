@@ -10,6 +10,7 @@
 // ما يُلتقَط فعلاً: السلّة **المدفوعة نقداً بالكامل** التي لا تحمل إلا بضاعةً جاهزة و/أو خدمات
 // طباعة — وهي بالضبط `regularSale` + `printSale` داخل معاملةٍ واحدة، ولها كل ضمانات
 // idempotency القائمة (`{clientRequestId}-sale` و`-print` على `invoices.sourceId`).
+import { appErrorMessage } from "@shared/errors";
 import { TRPCError } from "@trpc/server";
 import type { Actor } from "../tx";
 import { checkoutReception, type ReceptionCheckoutInput } from "../receptionCheckoutService";
@@ -50,6 +51,21 @@ export async function replayOfflineReception(input: ReplayOfflineReceptionInput,
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: "أوامر الشغل لا تُلتقَط دون اتصال — تحتاج ترقيماً وإسناداً وصوراً من الخادم",
+    });
+  }
+
+  const isElevatedActor =
+    actor.isOwner === true ||
+    actor.role === "admin" ||
+    actor.role === "manager";
+  if (input.priceOverrideApproved === true && !isElevatedActor) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "رُفض اعتماد تجاوز السعر أو الخصم دون اتصال",
+        why: "الحساب المرسل للمزامنة ليس حساب إدارة أو مدير فرع",
+        doThis: "أعد مزامنة الفاتورة بحساب مخوّل أو راجعها مع مدير الفرع",
+      }),
     });
   }
 

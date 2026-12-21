@@ -47,6 +47,7 @@ import {
 import {
   fulfillmentChargePayments,
   fulfillmentCharges,
+  fulfillmentRequests,
 } from "../../../drizzle/fulfillmentSchema";
 import {
   cancelUnpaidInvoiceChargeInTx,
@@ -1474,6 +1475,25 @@ export async function cancelSaleInTx(
         requestKey: input.clientRequestId ?? `cancel-${input.invoiceId}`,
       });
     }
+        // تصفية طلب التجهيز غير المسند المرتبط بهذه الفاتورة (Decision 1 أ).
+        await tx
+          .update(fulfillmentRequests)
+          .set({
+            status: "CANCELLED",
+            cancelledBy: actor.userId,
+            cancelledAt: new Date(),
+            cancellationReason: reasonNote ?? `إلغاء فاتورة ${inv.invoiceNumber}`,
+            version: sql`${fulfillmentRequests.version} + 1`,
+          })
+          .where(
+            and(
+              eq(fulfillmentRequests.branchId, Number(inv.branchId)),
+              eq(fulfillmentRequests.notes, `INV:${input.invoiceId}`),
+              isNull(fulfillmentRequests.partyId),
+              inArray(fulfillmentRequests.status, ["DRAFT", "PREPARING", "READY"]),
+            ),
+          );
+
     // تصفية أمانة أجرة التوصيل (DLV-FEE-INV-*) عند إلغاء الفاتورة حتى لا تبقى يتيمة في DELIVERY_FEE_HELD.
     // لا تُردّ الأمانة المشتركة عند إلغاء عضو واحد داخل شحنة مجمّعة ما دام هناك عضو شقيق نشط.
     if (!input.unpaidCodOnly && heldFeeCancelNet.gt(0) && !(await hasActiveShipmentSiblingTx(tx, input.invoiceId))) {

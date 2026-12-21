@@ -81,10 +81,10 @@ export function PaymentPanel({ C, total, subtotal, invoiceDiscountAmount, invoic
   useEffect(() => {
     const prev = prevMethodRef.current;
     prevMethodRef.current = method;
-    if (prev !== "CARD" && method === "CARD" && !payInput && (cartLen > 0 || extraChargeAmount > 0)) {
-      setPayInput(D(total).plus(extraChargeAmount).toDecimalPlaces(2).toString());
+    if (prev !== "CARD" && method === "CARD" && !payInput && !codMode && (cartLen > 0 || extraChargeAmount > 0)) {
+      setPayInput(D(total).plus(extraChargeAmount).plus(chargeOnlyDue ? 0 : deliveryFeeHeld).toDecimalPlaces(2).toString());
     }
-  }, [method, payInput, cartLen, extraChargeAmount, total, setPayInput]);
+  }, [method, payInput, codMode, cartLen, extraChargeAmount, deliveryFeeHeld, chargeOnlyDue, total, setPayInput]);
   const [couponOpen, setCouponOpen] = useState(false);
   const showCoupon = !!couponCode || couponOpen;
   const [numpadOpen, setNumpadOpen] = useState<boolean>(() => {
@@ -275,7 +275,7 @@ export function PaymentPanel({ C, total, subtotal, invoiceDiscountAmount, invoic
             </button>
           ))}
           {(cartLen > 0 || extraChargeAmount > 0) && (
-            <button type="button" onClick={() => setPayInput(D(total).plus(extraChargeAmount).toDecimalPlaces(2).toString())}
+            <button type="button" onClick={() => setPayInput(D(total).plus(extraChargeAmount).plus(chargeOnlyDue ? 0 : deliveryFeeHeld).toDecimalPlaces(2).toString())}
               style={{ height: fluid(24, 3.4, 29), padding: "0 7px", background: C.card, border: `1px solid ${C.primary}`, borderRadius: 6, cursor: "pointer", fontSize: 11.5, fontWeight: 800, color: C.primary, fontFamily: "inherit", touchAction: "manipulation" }}>
               = الكل
             </button>

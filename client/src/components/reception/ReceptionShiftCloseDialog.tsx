@@ -50,12 +50,17 @@ export function ReceptionShiftCloseDialog({
   const utils = trpc.useUtils();
   const meQ = trpc.auth.me.useQuery();
   const [counted, setCounted] = useState("");
-  const [countEntered, setCountEntered] = useState(false);
   const [countedBreakdown, setCountedBreakdown] = useState<Record<number, number>>({});
   const [varianceReasonCode, setVarianceReasonCode] = useState<ShiftVarianceCode | "">("");
   const [varianceReason, setVarianceReason] = useState("");
   const [managerApproval, setManagerApproval] = useState<ManagerApprovalInput | null>(null);
   const [showManagerApproval, setShowManagerApproval] = useState(false);
+  const [blindPreview, setBlindPreview] = useState<{
+    expectedCash: string;
+    variance: string;
+    approverName?: string | null;
+  } | null>(null);
+  const [pendingBlindApproval, setPendingBlindApproval] = useState(false);
   const [outboxSummary, setOutboxSummary] = useState<ShiftOutboxSummary>({
     status: "ok",
     queued: 0,
@@ -89,12 +94,13 @@ export function ReceptionShiftCloseDialog({
   useEffect(() => {
     if (!open) {
       setCounted("");
-      setCountEntered(false);
       setCountedBreakdown({});
       setVarianceReasonCode("");
       setVarianceReason("");
       setManagerApproval(null);
       setShowManagerApproval(false);
+      setBlindPreview(null);
+      setPendingBlindApproval(false);
       setOutboxOverrideChecked(false);
       setOutboxOverrideReason("");
       setCounterSticky(false);
@@ -107,9 +113,28 @@ export function ReceptionShiftCloseDialog({
     { enabled: open, staleTime: 0 }
   );
 
+  const previewCloseVarianceM = trpc.shifts.previewCloseVariance.useMutation({
+    onSuccess: (res, vars) => {
+      setManagerApproval(vars.managerApproval);
+      setBlindPreview({
+        expectedCash: res.expectedCash,
+        variance: res.variance,
+        approverName: res.approverName,
+      });
+      setPendingBlindApproval(false);
+      setShowManagerApproval(false);
+    },
+    onError: (e) => {
+      notify.err(e);
+    },
+  });
+
   const closeShiftM = trpc.shifts.close.useMutation({
     onSuccess: async (r) => {
-      const rep = reportQ.data;
+      const freshRep =
+        (await utils.shifts.report.fetch({ shiftId: r.shiftId }).catch(() => null)) ??
+        reportQ.data;
+      const rep = freshRep;
       const deptLabel = shift.shiftType && shift.shiftType in POS_STATION_LABEL
         ? POS_STATION_LABEL[shift.shiftType as PosStation]
         : "الاستقبال";
@@ -153,7 +178,19 @@ export function ReceptionShiftCloseDialog({
       onClose();
       await utils.shifts.current.invalidate();
     },
-    onError: (e) => { releaseReservedPrintWindow(); notify.err(e); },
+    onError: (e) => {
+      releaseReservedPrintWindow();
+      if (e.message.includes("BLIND_CLOSE_VARIANCE_REQUIRED")) {
+        setPendingBlindApproval(true);
+        setShowManagerApproval(true);
+        notify.warn(
+          "يوجد فرق نقدي في الدرج",
+          "يتطلب الأمر مصادقة مدير الفرع لكشف الفرق وتوثيق السبب وإتمام الإغلاق.",
+        );
+        return;
+      }
+      notify.err(e);
+    },
   });
 
   // رقم الخادم نفسه الذي يفرضه closeShift (DRAWER فقط)؛ نستخدم Decimal لتفادي كسور الفاصلة العائمة.
@@ -167,13 +204,17 @@ export function ReceptionShiftCloseDialog({
   });
   const closeBlocked = outboxSummary.queued > 0 || (outboxUnreadable && !outboxBypassReady);
   const reportMissing = reportQ.isError || !reportQ.data;
-  const expectedD = reportQ.data != null
-    ? D(reportQ.data.expectedCash).plus(D(outboxSummary.queuedTotal))
-    : D(shift.openingBalance ?? 0);
-  const recExpected = expectedD.toNumber();
+  const isBlindMode = reportQ.data?.blindMode === true || reportQ.data?.expectedCash == null;
+  const expectedD =
+    !isBlindMode && reportQ.data?.expectedCash != null
+      ? D(reportQ.data.expectedCash).plus(D(outboxSummary.queuedTotal))
+      : blindPreview != null
+        ? D(blindPreview.expectedCash).plus(D(outboxSummary.queuedTotal))
+        : null;
+  const recExpected = expectedD?.toNumber() ?? null;
   const countedD = counted ? D(counted) : null;
-  const showRecExpected = isElevatedRole || countEntered;
-  const recDiffD = showRecExpected && countedD != null ? countedD.minus(expectedD) : null;
+  const showRecExpected = expectedD != null;
+  const recDiffD = showRecExpected && expectedD != null && countedD != null ? countedD.minus(expectedD) : null;
   const recDiff = recDiffD?.toNumber() ?? null;
   const hasRecVariance = recDiffD != null && recDiffD.abs().gt("0.005");
 
@@ -312,10 +353,7 @@ export function ReceptionShiftCloseDialog({
                 </p>
               </div>
             )}
-            <div
-              className="my-4 space-y-1.5"
-              onBlur={() => setCountEntered(counted.trim() !== "")}
-            >
+            <div className="my-4 space-y-1.5">
               <label htmlFor="rec-counted-cash" className="block text-sm font-bold">
                 المبلغ الذي عددته في الدرج (د.ع)
               </label>
@@ -324,7 +362,6 @@ export function ReceptionShiftCloseDialog({
                 value={counted}
                 onChange={(value) => {
                   setCounted(value);
-                  setCountEntered(false);
                 }}
                 placeholder="0"
                 ariaLabel="النقد المعدود عند إغلاق الوردية"
@@ -332,7 +369,7 @@ export function ReceptionShiftCloseDialog({
               />
               {!showRecExpected && (
                 <p className="text-xs text-muted-foreground">
-                  أدخل ما عددته فعلياً في الصندوق لتظهر نتيجة المطابقة.
+                  عدّ ما في الصندوق فعلياً ثم اضغط «إغلاق وطباعة Z» للمطابقة الآلية.
                 </p>
               )}
             </div>
@@ -365,7 +402,6 @@ export function ReceptionShiftCloseDialog({
                     setCounterSticky(true);
                     setCountedBreakdown(counts);
                     setCounted(totalIQD);
-                    setCountEntered(true);
                   }}
                 />
                 {requiresBreakdown && !hasValidBreakdown && (
@@ -483,10 +519,10 @@ export function ReceptionShiftCloseDialog({
                         ? "فحص الأوفلاين أو تجاوز مدير"
                         : hasRecVariance
                       ? canCloseWithVariance
-                        ? isElevatedRole
+                        ? canSelfApproveVariance
                           ? "إغلاق معتمد وطباعة Z"
                           : "إغلاق باعتماد المدير وطباعة Z"
-                        : isElevatedRole
+                        : canSelfApproveVariance
                           ? "حدد سبب الفرق وبيانه"
                           : "يتطلب اعتماد المدير وبيان السبب"
                       : "إغلاق وطباعة Z"}
@@ -502,6 +538,14 @@ export function ReceptionShiftCloseDialog({
           description="إنهاء الوردية بفرق نقدي يتطلب مصادقة مدير الفرع أو الإدارة العامة برمز PIN أو الشارة أو كلمة المرور."
           onCancel={() => setShowManagerApproval(false)}
           onApprove={(approval) => {
+            if (isBlindMode && !blindPreview && (pendingBlindApproval || hasRecVariance || counted.trim() !== "")) {
+              previewCloseVarianceM.mutate({
+                shiftId: shift.id,
+                countedCash: counted || "0",
+                managerApproval: approval,
+              });
+              return;
+            }
             setManagerApproval(approval);
             setShowManagerApproval(false);
           }}

@@ -21,6 +21,8 @@ export interface CashOutAvailabilityInput {
   operation: string;
   /** محصور حصراً بمسار إعادة عدّ وتصحيح وردية مغلقة بالخطأ (recountClosedShift) بعد قفل صف الوردية والتحقق من شروطها. */
   allowClosedShiftCorrection?: boolean;
+  /** حجب الرقم الدقيق للرصيد المتاح في رسالة الخطأ لحماية العدّ الأعمى لغير المخوّلين برؤية الدرج. */
+  redactAvailableInError?: boolean;
 }
 
 export interface CashOutAvailabilityResult {
@@ -115,6 +117,8 @@ export interface CashTransferAvailabilityInput {
   operation: string;
   /** تسليم الإغلاق يفرّغ الدرج كله؛ السحب الجزئي والتحويل بين الفروع لا يشترطان ذلك. */
   requireFullSourceBalance?: boolean;
+  /** حجب الرقم الدقيق للرصيد المتاح في رسالة الخطأ لحماية العدّ الأعمى. */
+  redactAvailableInError?: boolean;
 }
 
 /**
@@ -529,18 +533,20 @@ function insufficientCash(
   requested: Decimal,
 ): never {
   const source = input.cashBucket === "DRAWER" ? "الدرج" : "الخزينة";
+  const redacted = input.redactAvailableInError === true;
   throw new TRPCError({
     code: "PRECONDITION_FAILED",
-    message:
-      `${input.operation} مرفوض: رصيد ${source} المتاح ` +
-      `${available.toFixed(2)} د.ع أقل من المطلوب ${requested.toFixed(2)} د.ع. ` +
-      "لا يجوز تسجيل صرف نقدي غير ممول.",
+    message: redacted
+      ? `${input.operation} مرفوض: رصيد ${source} غير كافٍ لتغطية المبلغ المطلوب ${requested.toFixed(2)} د.ع. لا يجوز تسجيل صرف نقدي غير ممول.`
+      : `${input.operation} مرفوض: رصيد ${source} المتاح ` +
+        `${available.toFixed(2)} د.ع أقل من المطلوب ${requested.toFixed(2)} د.ع. ` +
+        "لا يجوز تسجيل صرف نقدي غير ممول.",
     cause: {
       cashAvailability: {
         cashBucket: input.cashBucket,
         shiftId: input.shiftId ?? null,
         branchId: input.branchId,
-        available: available.toFixed(2),
+        available: redacted ? null : available.toFixed(2),
         requested: requested.toFixed(2),
       },
     } as never,
@@ -636,6 +642,7 @@ export async function assertCashTransferAvailable(
     amount: input.amount,
     operation: input.operation,
     allowClosedShiftCorrection: input.source.allowClosedShiftCorrection === true,
+    redactAvailableInError: input.redactAvailableInError === true,
   });
   if (
     input.requireFullSourceBalance &&
