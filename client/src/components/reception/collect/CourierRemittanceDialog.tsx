@@ -69,6 +69,11 @@ export function CourierRemittanceDialog({
       .filter((r) => selectedIds.has(r.id))
       .reduce((sum, r) => sum.plus(D(r.feeWithholdingCash ?? "0").clamp(0, D(r.cashInCourierCustody ?? "0"))), D(0)),
   );
+  const returnedCustodyOnly =
+    selectedIds.size > 0 &&
+    remittableRows
+      .filter((r) => selectedIds.has(r.id))
+      .every((r) => r.parcelStatus === "RETURNED");
   let remainingForDetached = selectedGross.minus(selectedParcelFees);
   let detachedFeeTotal = D(0);
   if (!returnedCustodyOnly) {

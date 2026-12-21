@@ -273,6 +273,8 @@ export function buildReceptionCheckoutReceipts({
           : result.paymentAllocations
             ? "موضح في تفصيل الدفعات"
             : PAY_METHOD_LABEL[method];
+    const printNetBeforeRoundD = round2(Decimal.max(0, printGrossD.minus(effectivePrintDiscD)));
+    const printCashRoundingD = round2(D(printAmount).minus(printNetBeforeRoundD));
     receiptsToPrint.push({
       ...receiptHead,
       receiptNumber: result.printSale.invoiceNumber,
@@ -281,6 +283,9 @@ export function buildReceptionCheckoutReceipts({
       subtotal: round2(printGrossD).toFixed(2),
       discount: effectivePrintDiscD.gt(0)
         ? round2(effectivePrintDiscD).toFixed(2)
+        : null,
+      cashRounding: !printCashRoundingD.isZero()
+        ? printCashRoundingD.toFixed(2)
         : null,
       total: printAmount,
       paid: printSettlement!.paid,

@@ -179,7 +179,7 @@ export function ReceptionTenderControls(
             onChange={(e) => setPaymentReference(e.target.value)}
             placeholder={
               method === "CARD"
-                ? "رقم إيصال الـ POS"
+                ? "رقم وصل البطاقة"
                 : method === "WALLET"
                   ? "رقم عملية المحفظة"
                   : "رقم العملية"

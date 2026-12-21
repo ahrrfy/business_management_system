@@ -124,7 +124,7 @@ export function DispatchDialog({ order, parties, pending, onClose, onConfirm, on
     setAssignedUserId("");
     setExternalTrackingRef("");
     const p = parties.find((x) => String(x.id) === id);
-    if (p && !fixedOnlineFee) {
+    if (p && !fixedOnlineFee && feeCollection !== "COUNTER") {
       const partyDef = D(p.defaultFee ?? 0);
       const savedOrderFee = D(order.deliveryCost ?? 0);
       if (partyDef.gt(0) || savedOrderFee.lte(0)) {
@@ -239,6 +239,17 @@ export function DispatchDialog({ order, parties, pending, onClose, onConfirm, on
             <IntlPhoneInput value={recipientPhone} onChange={setRecipientPhone} ariaLabel="هاتف المستلم" className="h-11" />
           </div>
         </div>
+        {feeCollection === "COUNTER" && (
+          <div
+            role="status"
+            className="mb-3 flex items-start gap-2 rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] p-2.5 text-xs font-semibold text-[var(--sem-warn)]"
+          >
+            <CheckCircle2 aria-hidden className="mt-0.5 size-4 shrink-0" />
+            <span>
+              أجرة التوصيل مقبوضة مسبقا في الاستقبال ({fmt(String(feeNum))} د.ع) — لا تطلب الأجرة من الزبون عند التسليم
+            </span>
+          </div>
+        )}
         {feeCollection === "SHOP" && (
           <div
             role="status"

@@ -140,12 +140,21 @@ export function WorkflowDispatchStation({
         row.preview.source.kind !== "aftercareExecution",
     );
   const lockedShopFee = aftercare || isFreeShipping;
+  const hasHeldCounterFee =
+    !aftercare &&
+    !lockedShopFee &&
+    rows.some((row) => D(row.preview.money.heldDeliveryFee ?? 0).gt(0));
+  const lockedFeeCollection = lockedShopFee
+    ? ("SHOP" as const)
+    : hasHeldCounterFee
+      ? ("COUNTER" as const)
+      : null;
   const batch = trpc.delivery.workflow.previewBatch.useQuery(
     {
       sources: references,
       branchId,
       deliveryFee: draft.deliveryFee,
-      feeCollection: lockedShopFee ? "SHOP" : draft.feeCollection,
+      feeCollection: lockedFeeCollection ?? draft.feeCollection,
       ...(draft.collectCreditOnDelivery == null ? {} : { collectCreditOnDelivery: draft.collectCreditOnDelivery }),
     },
     { enabled: references.length > 0 && pendingScans === 0 && !frozen },
@@ -607,7 +616,7 @@ export function WorkflowDispatchStation({
         recipientPhone: snapshot.phone.trim(),
         deliveryAddress: normalizedAddress,
         deliveryFee: snapshot.deliveryFee,
-        feeCollection: lockedShopFee ? "SHOP" : snapshot.feeCollection,
+        feeCollection: lockedFeeCollection ?? snapshot.feeCollection,
         ...(creditChoiceRequired ? { collectCreditOnDelivery: snapshot.collectCreditOnDelivery } : {}),
         externalTrackingRef: snapshot.tracking.trim() || undefined,
         notes: snapshot.notes.trim() || undefined,
@@ -1185,11 +1194,11 @@ export function WorkflowDispatchStation({
           <label className="space-y-1 text-sm">
             تحمل وقبض الأجرة
             <AppSelect
-              value={lockedShopFee ? "SHOP" : draft.feeCollection}
-              disabled={formFrozen || lockedShopFee}
+              value={lockedFeeCollection ?? draft.feeCollection}
+              disabled={formFrozen || lockedFeeCollection != null}
               onValueChange={(value) => {
                 if (
-                  !lockedShopFee &&
+                  lockedFeeCollection == null &&
                   (value === "COURIER" ||
                     value === "COUNTER" ||
                     value === "SHOP")

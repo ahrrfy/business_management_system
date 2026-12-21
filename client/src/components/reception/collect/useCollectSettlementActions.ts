@@ -180,12 +180,20 @@ export function useCollectSettlementActions(p: UseCollectSettlementActionsParams
       return sum.plus(D(row?.feeWithholdingCash ?? "0").clamp(0, D(line.collectedAmount)));
     }, D(0));
     let availForZeroCod = round2(amount.minus(fees));
-    for (const zRow of p.zeroCodFeeRows) {
-      const zFee = round2(D(zRow.feeWithholdingCash ?? "0"));
-      if (zFee.gt(0) && availForZeroCod.gte(zFee)) {
-        lines.push({ consignmentId: zRow.id, collectedAmount: "0.00" });
-        fees = round2(fees.plus(zFee));
-        availForZeroCod = round2(availForZeroCod.minus(zFee));
+    const returnedCustodyOnly =
+      lines.length > 0 &&
+      lines.every((line) => {
+        const row = p.remittableRows.find((item) => item.id === line.consignmentId);
+        return row?.parcelStatus === "RETURNED";
+      });
+    if (!returnedCustodyOnly) {
+      for (const zRow of p.zeroCodFeeRows) {
+        const zFee = round2(D(zRow.feeWithholdingCash ?? "0"));
+        if (zFee.gt(0) && availForZeroCod.gte(zFee)) {
+          lines.push({ consignmentId: zRow.id, collectedAmount: "0.00" });
+          fees = round2(fees.plus(zFee));
+          availForZeroCod = round2(availForZeroCod.minus(zFee));
+        }
       }
     }
     const net = round2(amount.minus(fees));
@@ -211,7 +219,13 @@ export function useCollectSettlementActions(p: UseCollectSettlementActionsParams
         `الجهة: ${p.selectedParty?.name ?? ""}`,
         `تحصيل المندوب: ${fmt(amount.toFixed(2))} د.ع`,
         ...(fees.gt(0) ? [`أجوره المستحقة بالمقاصة: ${fmt(fees.toFixed(2))} د.ع`] : []),
-        `الصافي المسلم: ${fmt(net.toFixed(2))} د.ع (${p.remittanceTender.mode === "CARD" ? "بطاقة" : p.remittanceTender.mode === "SPLIT" ? "تقسيم نقدي + بطاقة" : "نقدي"})`,
+        `الصافي المسلم: ${fmt(net.toFixed(2))} د.ع (${
+          p.remittanceTender.mode === "CARD"
+            ? "بطاقة — لا يدخل درج النقد"
+            : p.remittanceTender.mode === "SPLIT"
+              ? "تقسيم نقدي + بطاقة (النقد وحده يدخل الدرج)"
+              : "نقدي"
+        })`,
         ...lines.map((line) => {
           const row = p.remittableRows.find((item) => item.id === line.consignmentId);
           return `${row ? deliverySourceView(row).reference || row.consignmentNumber : line.consignmentId}: ${fmt(line.collectedAmount)} د.ع`;

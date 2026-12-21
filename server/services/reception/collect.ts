@@ -270,8 +270,8 @@ export async function convertHandoverInvoiceToCredit(
       const nullShiftWorkOrder = inv.shiftId == null && inv.sourceType === "WORKORDER";
       const isCodChannelInvoice =
         inv.paymentMode === "COD" ||
-        inv.sourceType === "ONLINE" ||
-        inv.sourceType === "RETAIL";
+        inv.sourceType === "ORDER" ||
+        inv.sourceType === "POS";
       if (
         !nullShiftWorkOrder &&
         !isCodChannelInvoice &&

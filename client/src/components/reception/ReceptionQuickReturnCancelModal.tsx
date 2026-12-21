@@ -36,6 +36,7 @@ export function ReceptionQuickReturnCancelModal({
   onOpenChange,
 }: ReceptionQuickReturnCancelModalProps) {
   const me = trpc.auth.me.useQuery();
+  const utils = trpc.useUtils();
   const actions = receptionInvoiceActions(me.data);
   const canReadQueue = receptionOperationAllowed(me.data, "reception.invoiceQueue");
   const canListOrders = receptionOperationAllowed(me.data, "workOrders.list");
@@ -64,7 +65,7 @@ export function ReceptionQuickReturnCancelModal({
       branchId,
       branchQueue: true,
       statuses: ["RECEIVED", "IN_PROGRESS", "READY"],
-      limit: 60,
+      limit: 200,
     },
     { enabled: open && branchId > 0 && canListOrders && actions.canCancelWorkOrder },
   );
@@ -165,9 +166,12 @@ export function ReceptionQuickReturnCancelModal({
                       })();
                     const canCancelRow =
                       !isWorkOrderInvoice &&
+                      r.status !== "RETURNED" &&
                       r.consignmentStatus !== "DELIVERED" &&
                       r.consignmentStatus !== "PARTIAL" &&
-                      (actions.canCancelInvoice || actions.canCancelUnpaidCod);
+                      (actions.canCancelInvoice ||
+                        (actions.canCancelUnpaidCod &&
+                          Number(r.paidAmount ?? 0) <= 0));
 
                     return (
                       <div
@@ -324,6 +328,7 @@ export function ReceptionQuickReturnCancelModal({
         onSuccess={() => {
           setReturnInvoiceId(null);
           void invoicesQ.refetch();
+          void utils.shifts.invalidate();
         }}
       />
 
@@ -352,6 +357,7 @@ export function ReceptionQuickReturnCancelModal({
         onSuccess={() => {
           setCancelInvoiceId(null);
           void invoicesQ.refetch();
+          void utils.shifts.invalidate();
         }}
       />
 

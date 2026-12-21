@@ -40,7 +40,6 @@ import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useMediaQuery } from "@/hooks/useMobile";
 import { isDisconnected, useConnectivity } from "@/lib/offline/connectivity";
 import { offlineSearchCatalog, useOfflineCatalogSync } from "@/lib/offline/catalogSync";
-import { OfflineSyncChip } from "@/components/offline/OfflineSyncChip";
 import { confirm } from "@/lib/confirm";
 import { D, fmt, round2 } from "@/lib/money";
 import { notify, notifyPrintFailure } from "@/lib/notify";
@@ -1308,8 +1307,6 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
       />
 
       </fieldset>
-      {/* شارة المزامنة */}
-      <OfflineSyncChip userRole={me.data?.role} />
 
       <ReceptionDialogsHost
         branchId={branchId}

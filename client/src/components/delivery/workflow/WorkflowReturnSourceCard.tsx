@@ -18,6 +18,7 @@ import { preopenDocumentWindow } from "@/lib/printing/brand";
 import { printAssignmentCancelReceipt } from "@/lib/printing/cashierLifecycleReceipts";
 import { useWorkflowDocumentPrinter } from "@/hooks/useWorkflowDocumentPrinter";
 import { WorkflowPrintActions } from "./WorkflowPrintActions";
+import { WorkflowInquirySummaryCard } from "./WorkflowInquirySummaryCard";
 import {
   WorkflowCommercialReturn,
   useWorkflowCommercialReturnBusy,
@@ -492,20 +493,23 @@ function WorkflowReturnSourceCardContent({
   }
 
   return (
-    <Card className="mx-auto max-w-3xl gap-3 p-3">
-      <WorkflowResetButton onReset={onClear} disabled={locked} />
-      <h2 className="break-words font-semibold">
-        الطرد المرتبط: {current.printSource.number}
-      </h2>
-      <WorkflowPrintActions
-        branchId={branchId}
+    <Card className="mx-auto max-w-4xl gap-3 p-3">
+      <WorkflowInquirySummaryCard
         preview={current}
-        mode="return"
+        onClear={locked ? undefined : onClear}
+        printActions={
+          <WorkflowPrintActions
+            branchId={branchId}
+            preview={current}
+            mode="return"
+          />
+        }
       />
-      <p className="text-sm text-muted-foreground">
-        {current.recipient.name} · تحصيل العميل {fmt(current.money.codAmount)}{" "}
-        د.ع{aftercare ? " · معالجة على حساب المكتبة" : ""}
-      </p>
+      {aftercare && (
+        <p className="text-xs font-bold text-[var(--sem-warn)]">
+          معالجة على حساب المكتبة
+        </p>
+      )}
       <label className="space-y-1 text-sm">
         سبب الرجوع والدليل
         <Input

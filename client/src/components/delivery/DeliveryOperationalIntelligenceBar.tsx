@@ -70,7 +70,7 @@ export function DeliveryOperationalIntelligenceBar({ parties, className = "" }: 
             <Truck aria-hidden className="size-4 shrink-0" />
           </div>
           <div>
-            <p className="text-[11px] text-muted-foreground font-medium">المناديب النشطون</p>
+            <p className="text-[11px] text-muted-foreground font-medium">جهات التوصيل النشطة</p>
             <div className="flex items-baseline gap-1 mt-0.5 flex-wrap">
               <span className="text-base font-extrabold font-mono text-foreground">
                 {activePartiesCount}
@@ -114,7 +114,7 @@ export function DeliveryOperationalIntelligenceBar({ parties, className = "" }: 
             </div>
             {totalCashInHand > 0 && (
               <p className="text-[10px] text-muted-foreground font-mono mt-0.5">
-                نقد بيده: {fmt(totalCashInHand)} · بالطريق: {fmt(totalInTransitCod)}
+                نقد بعهدة الجهة: {fmt(totalCashInHand)} · بالطريق: {fmt(totalInTransitCod)}
               </p>
             )}
           </div>

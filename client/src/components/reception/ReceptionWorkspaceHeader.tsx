@@ -24,6 +24,7 @@ import { useCustomerByPhone } from "@/components/customers/useCustomerByPhone";
 import { notify } from "@/lib/notify";
 import { cn } from "@/lib/utils";
 import { DraftStrip } from "@/components/reception/DraftStrip";
+import { OfflineSyncChip } from "@/components/offline/OfflineSyncChip";
 import { ReceptionQuickReturnCancelModal } from "@/components/reception/ReceptionQuickReturnCancelModal";
 import { type ReceptionServerDraftPointer } from "@/lib/receptionWorkspaceState";
 import {
@@ -162,7 +163,9 @@ export function ReceptionWorkspaceHeader({
   const canOpenQuickReturn =
     !offline &&
     (canAction("returns.create") ||
+      canAction("returns.request") ||
       canAction("sales.cancel") ||
+      canAction("sales.cancelUnpaidCod") ||
       canAction("workOrders.requestControl"));
   return (
     <div
@@ -277,6 +280,7 @@ export function ReceptionWorkspaceHeader({
       {headerActionsNode &&
         createPortal(
           <>
+            <OfflineSyncChip userRole={me.data?.role} placement="inline" />
             {bridge.enabled && (
               <button
                 type="button"

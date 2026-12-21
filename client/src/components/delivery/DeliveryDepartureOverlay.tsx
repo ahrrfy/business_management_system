@@ -229,6 +229,16 @@ export function DeliveryDepartureOverlay({
           <div className="absolute top-3 left-3 z-30 flex items-center gap-1">
             <button
               type="button"
+              onClick={() => setIsPaused((prev) => !prev)}
+              className="rounded-full border border-border/70 bg-background/80 px-2.5 py-1 text-[11px] font-bold text-foreground hover:bg-muted transition-colors"
+              title={isPaused ? "استئناف العد التلقائي" : "إيقاف مؤقت للعد"}
+              aria-label={isPaused ? "استئناف العد التلقائي" : "إيقاف مؤقت للعد"}
+              aria-pressed={isPaused}
+            >
+              {isPaused ? "استئناف" : "إيقاف مؤقت"}
+            </button>
+            <button
+              type="button"
               data-audio-feedback="none"
               onClick={() => setAudioFeedbackEnabled(!soundEnabled)}
               className="p-1.5 rounded-full text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors"

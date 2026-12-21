@@ -147,6 +147,9 @@ export default function ReceptionHandoverPage() {
   } | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const [showDebtApproval, setShowDebtApproval] = useState(false);
+  const [pendingDebtApproval, setPendingDebtApproval] = useState<
+    Parameters<typeof deliverMut.mutate>[0]["managerApproval"] | null
+  >(null);
   const utils = trpc.useUtils();
 
   const me = trpc.auth.me.useQuery();
@@ -184,7 +187,7 @@ export default function ReceptionHandoverPage() {
   const confirmExternal = trpc.reception.confirmExternalPayment.useMutation();
   const effectiveBranchForSplit = shift?.branchId ?? branchId ?? null;
   const splitTender = useSplitTender({ branchId: effectiveBranchForSplit, ownerId: me.data?.id, sessionKey: scanned ? `handover:${scanned.kind ?? "wo"}:${scanned.id}` : "handover:idle", channel: "SALES_COLLECTION", station: "RECEPTION", canConfirm: true, disabled: !scanned || !effectiveBranchForSplit });
-  const resetPaymentFields = useCallback((committed = false) => { setMethod("CASH"); setReference(""); setExternalAttempt(null); setPartialConfirmedUpfront(false); splitTender.reset(committed); }, []);
+  const resetPaymentFields = useCallback((committed = false) => { setMethod("CASH"); setReference(""); setExternalAttempt(null); setPartialConfirmedUpfront(false); setPendingDebtApproval(null); splitTender.reset(committed); }, []);
 
   // ─── مسح الباركود ────────────────────────────────────────────────────────
 
@@ -587,6 +590,7 @@ export default function ReceptionHandoverPage() {
     }
     const needsAutoPickupConversion = Boolean(scanned.hasDelivery);
     if (needsAutoPickupConversion && Number(feeHeldQ.data?.net ?? "0") > 0) {
+      setPendingDebtApproval(approval ?? null);
       setShowReclassify(true);
       return;
     }
@@ -612,7 +616,9 @@ export default function ReceptionHandoverPage() {
     ? round2(D(scanned.salePrice).minus(D(scanned.deposit ?? "0")))
     : null;
   const remainingDue = remaining && remaining.gt(0) ? remaining : null;
-  const needsShift = remainingDue !== null;
+  const needsShift =
+    remainingDue !== null &&
+    (splitTender.active ? splitTender.hasCash : method === "CASH");
   const needRef = method !== "CASH";
   const normalizedAmount = remainingDue ? remainingDue.toFixed(2) : "0.00";
   const effectiveBranchId = shift?.branchId ?? branchId ?? null;
@@ -680,8 +686,12 @@ export default function ReceptionHandoverPage() {
   async function handleHandover() {
     if (!scanned) return;
     const remainingVal = round2(D(scanned.salePrice).minus(D(scanned.deposit ?? "0")));
-    if (remainingVal.gt(0) && !shift) {
-      notify.err("لا توجد وردية استقبال مفتوحة لتحصيل المبلغ المتبقي");
+    if (
+      remainingVal.gt(0) &&
+      (splitTender.active ? splitTender.hasCash : method === "CASH") &&
+      !shift
+    ) {
+      notify.err("لا توجد وردية استقبال مفتوحة لتحصيل المبلغ النقدي المتبقي");
       return;
     }
     const docLabel = scanned.kind === "invoice" ? "الفاتورة" : "الطلب";
@@ -1184,6 +1194,12 @@ export default function ReceptionHandoverPage() {
                   await setDeliveryMethodMut.mutateAsync({ workOrderId: scanned.id, ...payload });
                   setShowReclassify(false);
                   setScanned((prev) => (prev ? { ...prev, hasDelivery: payload.hasDelivery } : prev));
+                  if (pendingDebtApproval) {
+                    const savedApproval = pendingDebtApproval;
+                    setPendingDebtApproval(null);
+                    void executeCreditHandover(savedApproval);
+                    return;
+                  }
                   notify.ok("تم تحديث طريقة التسليم إلى استلام مباشر — يمكنك إتمام التسليم الآن");
                 } catch (err) {
                   notify.err(err, "تعذّر تحديث طريقة التسليم");

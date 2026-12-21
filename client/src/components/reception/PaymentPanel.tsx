@@ -327,10 +327,8 @@ export function PaymentPanel(props: PaymentPanelProps) {
           {splitTender.problem(splitDue)}
         </p>
       )}
-      {/* صفّ الإجراءات: مبلغ مدفوع + رقائق سريعة | طريقة الدفع | عربون/كوبون | زرّا الإتمام.
-          pe-28 يحجز حافّة الشريط اليسرى فارغةً — شارة مزامنة الأوفلاين (fixed bottom-3 left-3
-          مشتركة بكل شاشات الكاشير) تطفو فوق تلك الزاوية بالضبط في أي شاشةٍ بشريطٍ سفليّ حافّة-لحافّة. */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pe-28">
+      {/* صفّ الإجراءات: مبلغ مدفوع + رقائق سريعة | طريقة الدفع | عربون/كوبون | زرّا الإتمام. */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <ReceptionTenderControls
           {...props}
           displayPay={displayPay}

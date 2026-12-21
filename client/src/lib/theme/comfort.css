@@ -162,7 +162,7 @@ body {
 }
 
 .pos-modebar {
-  min-height: 3.5rem;
+  min-height: 2.75rem;
 }
 
 .pos-modebar :is(button, a[href]) {
