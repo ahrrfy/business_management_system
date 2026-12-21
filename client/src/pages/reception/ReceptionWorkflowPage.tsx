@@ -89,6 +89,7 @@ import { DispatchPreviewCard } from "@/components/delivery/DispatchPreviewCard";
 import { CancelDeliveryAssignmentDialog } from "@/components/delivery/CancelDeliveryAssignmentDialog";
 import { CancelDeliveryAssignmentSection } from "@/components/delivery/CancelDeliveryAssignmentSection";
 import { DeliveryOperationalIntelligenceBar } from "@/components/delivery/DeliveryOperationalIntelligenceBar";
+import { computePartySummaryExposure } from "@/components/delivery/DeliveryPartyExposureBadge";
 import {
   invoiceStatusBadgeVariant,
   invoiceStatusLabel,
@@ -636,7 +637,7 @@ export default function DeliveryWorkflowPage() {
       className="flex h-full min-h-0 flex-col overflow-hidden bg-background"
       dir="rtl"
     >
-      <div className="shrink-0 border-b bg-card px-4 py-3">
+      <div className="shrink-0 border-b bg-card px-3 py-1.5">
         <PageHeader
           title={
             isDeliveryModule ? "تنفيذ التوصيل بالباركود" : "التوصيل والإسناد"
@@ -650,13 +651,68 @@ export default function DeliveryWorkflowPage() {
           backHref={isDeliveryModule ? undefined : "/pos?mode=RECEPTION"}
           backLabel={isDeliveryModule ? undefined : "الاستقبال"}
           actions={
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <WorkflowBranchBar
+                inline
+                branchId={branchId}
+                resetBlocked={resetBlocked}
+                branchContext={branchContext}
+                onBranchSelected={(nextBranchId) => {
+                  setChosenBranch(nextBranchId);
+                  setReturnScanned(null);
+                  setReturnWorkflow(null);
+                  setEditInvoiceNumber(null);
+                  const params = new URLSearchParams(pageSearch);
+                  params.set("branchId", String(nextBranchId));
+                  for (const key of [
+                    "invoiceId",
+                    "workOrderId",
+                    "consignmentId",
+                    "onlineOrderId",
+                    "requestId",
+                    "caseId",
+                    "executionId",
+                    "chargeId",
+                    "invoice",
+                  ])
+                    params.delete(key);
+                  navigate(location + "?" + params.toString(), { replace: true });
+                }}
+              />
+              {allParties.length > 0 && (
+                <button
+                  type="button"
+                  aria-expanded={showKpis}
+                  onClick={() => setShowKpis((v) => !v)}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full border bg-muted/40 px-2.5 text-xs font-bold text-foreground hover:bg-muted transition-colors"
+                >
+                  <BarChart3 aria-hidden className="size-3.5 text-primary" />
+                  <span>
+                    {allParties.length} جهات ·{" "}
+                    {allParties.reduce((s, p) => s + Number(p.openConsignments ?? 0), 0)} طرد ·{" "}
+                    <span dir="ltr" className="tabular-nums">
+                      {fmt(
+                        allParties.reduce(
+                          (s, p) => s + computePartySummaryExposure(p).totalExposureAmount,
+                          0,
+                        ),
+                      )}
+                    </span>{" "}
+                    د.ع
+                  </span>
+                  {showKpis ? (
+                    <ChevronUp aria-hidden className="size-3.5 text-muted-foreground" />
+                  ) : (
+                    <ChevronDown aria-hidden className="size-3.5 text-muted-foreground" />
+                  )}
+                </button>
+              )}
               {shift ? (
-                <span className="rounded-full bg-[var(--sem-pos-bg)] px-3 py-1 text-xs font-bold text-[var(--sem-pos)]">
+                <span className="rounded-full bg-[var(--sem-pos-bg)] px-2.5 py-1 text-xs font-bold text-[var(--sem-pos)]">
                   وردية #{shift.id}
                 </span>
               ) : (
-                <span className="rounded-full bg-destructive/10 px-3 py-1 text-xs font-bold text-destructive">
+                <span className="rounded-full bg-destructive/10 px-2.5 py-1 text-xs font-bold text-destructive">
                   لا وردية
                 </span>
               )}
@@ -683,33 +739,6 @@ export default function DeliveryWorkflowPage() {
         />
       </div>
 
-      <WorkflowBranchBar
-        branchId={branchId}
-        resetBlocked={resetBlocked}
-        branchContext={branchContext}
-        onBranchSelected={(nextBranchId) => {
-          setChosenBranch(nextBranchId);
-          setReturnScanned(null);
-          setReturnWorkflow(null);
-          setEditInvoiceNumber(null);
-          const params = new URLSearchParams(pageSearch);
-          params.set("branchId", String(nextBranchId));
-          for (const key of [
-            "invoiceId",
-            "workOrderId",
-            "consignmentId",
-            "onlineOrderId",
-            "requestId",
-            "caseId",
-            "executionId",
-            "chargeId",
-            "invoice",
-          ])
-            params.delete(key);
-          navigate(location + "?" + params.toString(), { replace: true });
-        }}
-      />
-
       <WorkflowModeNavigation
         activeSection={activeSection}
           disabled={resetBlocked}
@@ -725,33 +754,11 @@ export default function DeliveryWorkflowPage() {
         id="workflow-active-panel"
         role="tabpanel"
         aria-labelledby={`workflow-tab-${activeSection}`}
-        className="min-h-0 flex-1 overflow-y-auto p-3 md:p-4"
+        className="min-h-0 flex-1 overflow-y-auto p-3"
       >
-        {allParties.length > 0 && (
-          <div className="mx-auto max-w-7xl mb-3 space-y-2">
-            <button
-              type="button"
-              aria-expanded={showKpis}
-              onClick={() => setShowKpis((v) => !v)}
-              className="inline-flex h-8 items-center gap-2 rounded-full border bg-card px-3 text-xs font-bold text-foreground hover:bg-muted transition-colors"
-            >
-              <BarChart3 aria-hidden className="size-3.5 text-primary" />
-              <span>
-                {allParties.length} جهات توصيل ·{" "}
-                {allParties.reduce((s, p) => s + Number(p.openConsignments ?? 0), 0)} طرد مفتوح
-              </span>
-              <span className="inline-flex items-center gap-1 text-muted-foreground">
-                {showKpis ? "إخفاء الملخص" : "عرض الملخص"}
-                {showKpis ? (
-                  <ChevronUp aria-hidden className="size-3.5" />
-                ) : (
-                  <ChevronDown aria-hidden className="size-3.5" />
-                )}
-              </span>
-            </button>
-            {showKpis && (
-              <DeliveryOperationalIntelligenceBar parties={allParties} />
-            )}
+        {showKpis && allParties.length > 0 && (
+          <div className="mx-auto max-w-7xl mb-3">
+            <DeliveryOperationalIntelligenceBar parties={allParties} />
           </div>
         )}
         {activeSection === "dispatch" && branchId && me.data && (

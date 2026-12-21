@@ -170,8 +170,8 @@ export function ReceptionWorkspaceHeader({
   return (
     <div
       className={cn(
-        "flex-shrink-0 border-b bg-card px-3",
-        compactHeader ? "space-y-1 py-1" : "space-y-1.5 py-1.5",
+        "flex-shrink-0 border-b bg-card px-2.5",
+        compactHeader ? "space-y-1 py-1" : "space-y-1 py-1",
       )}
     >
       {/* إصلاح (٧/٨): شريط التسلسل العلوي (١-٤ بأسماء مختلفة) حُذف — كان يكرّر حرفياً نفس
@@ -180,14 +180,14 @@ export function ReceptionWorkspaceHeader({
             ضيق الارتفاع فقط. */}
       <div
         ref={customerSectionRef}
-        className="grid gap-1.5 rounded-xl border border-border/80 bg-muted/20 p-1.5 xl:grid-cols-[minmax(260px,0.85fr)_minmax(380px,1.15fr)_minmax(280px,0.95fr)]"
+        className="grid gap-1.5 rounded-xl border border-border/80 bg-muted/20 p-1 xl:grid-cols-[minmax(300px,1.05fr)_minmax(310px,1fr)_minmax(270px,0.95fr)]"
       >
         {/* ١ — قناة الوصول: قرار سريع واضح، مع إبقاء هوية العميل عند تبديل القناة. */}
         <section
-          className="rounded-lg border bg-card p-1.5"
+          className="rounded-lg border bg-card px-2 py-1"
           aria-labelledby="reception-channel-title"
         >
-          <div className="mb-1 flex items-center gap-2">
+          <div className="mb-0.5 flex items-center gap-1.5">
             <span className="grid size-4 place-items-center rounded-full bg-primary text-[9px] font-black text-primary-foreground">
               ١
             </span>
@@ -197,20 +197,22 @@ export function ReceptionWorkspaceHeader({
             {canReadChannels && (
               <button
                 type="button"
+                data-compact-control=""
                 onClick={() => setShowInbox(true)}
-                className="ms-auto inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-extrabold text-muted-foreground hover:bg-muted hover:text-foreground"
+                className="ms-auto inline-flex h-6 items-center gap-1 rounded-md border px-2 text-[10px] font-extrabold text-muted-foreground hover:bg-muted hover:text-foreground"
                 title="افتح طلباً من رسالة زبون"
               >
                 <MessageCircle aria-hidden className="size-3" /> من محادثة
               </button>
             )}
           </div>
-          <div className="grid grid-cols-3 sm:grid-cols-5 gap-1">
+          <div className="grid grid-cols-3 gap-1 sm:grid-cols-6">
             {receptionChannelOptions(WORK_ORDER_CHANNELS).map(
               ({ value, label }) => (
                 <button
                   key={value}
                   type="button"
+                  data-compact-control=""
                   aria-pressed={channel === value}
                   onClick={() => {
                     setChannel(value);
@@ -218,14 +220,14 @@ export function ReceptionWorkspaceHeader({
                       setChannelHandle("");
                   }}
                   className={cn(
-                    "flex h-9 min-w-0 flex-col items-center justify-center gap-0.5 rounded-md border text-[9px] font-extrabold transition-colors",
+                    "flex h-8 min-w-0 flex-col items-center justify-center gap-0.5 rounded-md border px-0.5 text-[9px] font-extrabold transition-colors",
                     channel === value
                       ? "border-primary bg-primary/10 text-primary shadow-sm"
                       : "bg-background text-muted-foreground hover:border-primary/40 hover:text-foreground",
                   )}
                 >
                   <ChannelMark channel={value} />
-                  <span className="truncate">{label}</span>
+                  <span className="w-full truncate text-center leading-none">{label}</span>
                 </button>
               ),
             )}
@@ -275,6 +277,25 @@ export function ReceptionWorkspaceHeader({
         setCardsOpen={setCardsOpen}
         offline={offline}
         canAction={canAction}
+        draftSlot={
+          <DraftStrip
+            branchId={branchId}
+            meUserId={Number(me.data?.id ?? 0)}
+            activeDraftId={activeDraft?.id ?? null}
+            offline={offline}
+            compact
+            canSave={
+              cart.length > 0 &&
+              !hasDigitalCards &&
+              (draftPromotionPending
+                ? canAction("reception.draftResolvePromotion")
+                : canAction("reception.draftPromote"))
+            }
+            onSave={saveDraft}
+            onResume={(id) => void resumeDraft(id)}
+            onPrintTicket={(id) => void printDraftTicketById(id)}
+          />
+        }
       />
 
       {headerActionsNode &&
@@ -293,7 +314,7 @@ export function ReceptionWorkspaceHeader({
                 <Globe aria-hidden className="size-3.5" />
               </button>
             )}
-            {isWebUsbSupported() && (
+            {isWebUsbSupported() && !bridge.enabled && (
               <button
                 type="button"
                 onClick={() => void connectPrinter()}
@@ -382,23 +403,6 @@ export function ReceptionWorkspaceHeader({
           onOpenChange={setQuickReturnOpen}
         />
       )}
-      <DraftStrip
-        branchId={branchId}
-        meUserId={Number(me.data?.id ?? 0)}
-        activeDraftId={activeDraft?.id ?? null}
-        offline={offline}
-        compact={compactHeader}
-        canSave={
-          cart.length > 0 &&
-          !hasDigitalCards &&
-          (draftPromotionPending
-            ? canAction("reception.draftResolvePromotion")
-            : canAction("reception.draftPromote"))
-        }
-        onSave={saveDraft}
-        onResume={(id) => void resumeDraft(id)}
-        onPrintTicket={(id) => void printDraftTicketById(id)}
-      />
     </div>
   );
 }

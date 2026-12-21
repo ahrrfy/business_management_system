@@ -6,7 +6,10 @@ import { Card } from "@/components/ui/card";
 import { CardBrandLogos } from "@/components/ui/CardBrandLogos";
 import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
 import { WorkflowPrintActions } from "@/components/delivery/workflow/WorkflowPrintActions";
-import { WorkflowInquirySummaryCard } from "@/components/delivery/workflow/WorkflowInquirySummaryCard";
+import {
+  WorkflowInquirySummaryCard,
+  parcelStatusLabel,
+} from "@/components/delivery/workflow/WorkflowInquirySummaryCard";
 import { WorkflowResetButton } from "@/components/delivery/workflow/workflowScanReset";
 import { workflowSourceBarcode } from "@/components/delivery/workflow/navigation";
 import { fmtDateTime } from "@/lib/date";
@@ -80,18 +83,24 @@ export function WorkflowEditLookupPanel(props: WorkflowEditLookupPanelProps) {
   } = props;
 
   return (
-    <div className="mx-auto max-w-2xl space-y-4">
-      <WorkflowResetButton onReset={clearLookup} disabled={resetBlocked} />
+    <div className="mx-auto max-w-7xl space-y-3">
       {!editInvoiceNumber && (
-        <div className="rounded-2xl border-2 border-dashed border-primary/40 bg-primary/5 p-6 text-center">
-          <ScanLine aria-hidden className="mx-auto size-10 text-primary/60" />
-          <p className="mt-2 text-base font-extrabold text-primary">
-            امسح باركود الفاتورة للتعديل
-          </p>
-          <p className="mt-1 text-sm text-muted-foreground">
-            أو أدخل رقم الفاتورة يدوياً
-          </p>
-          <div className="mt-4 flex gap-2">
+        <div className="mx-auto max-w-3xl rounded-2xl border-2 border-dashed border-primary/40 bg-primary/5 p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <ScanLine aria-hidden className="size-6 text-primary/70" />
+              <div>
+                <p className="text-base font-extrabold text-primary">
+                  امسح باركود الفاتورة للتعديل
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  أو أدخل رقم الفاتورة يدوياً
+                </p>
+              </div>
+            </div>
+            <WorkflowResetButton onReset={clearLookup} disabled={resetBlocked} />
+          </div>
+          <div className="flex gap-2">
             <UnifiedSearchInput
               ref={editRef}
               value={editBarcodeInput}
@@ -132,99 +141,105 @@ export function WorkflowEditLookupPanel(props: WorkflowEditLookupPanelProps) {
       )}
 
       {editScanned && !editPreviewError && (
-        <Card className="overflow-hidden gap-0 py-0 shadow-sm">
-          <div className="flex items-start justify-between border-b bg-muted/30 p-4">
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <FileText aria-hidden className="size-5 text-primary" />
-                <span className="text-lg font-extrabold">
-                  فاتورة #{editScanned.invoiceNumber}
-                </span>
-                <Badge
-                  variant={invoiceStatusBadgeVariant(editScanned.status)}
-                  className="font-bold"
-                >
-                  {invoiceStatusLabel(editScanned.status)}
-                </Badge>
-              </div>
-              <p className="mt-1 text-xs text-muted-foreground">
-                أُنشئت {fmtDateTime(editScanned.invoiceDate)} · آخر تحديث{" "}
-                {fmtDateTime(editScanned.updatedAt)}
-              </p>
-            </div>
-            <Button variant="ghost" size="sm" disabled={resetBlocked} onClick={clearLookup}>
-              مسح فاتورة أخرى
-            </Button>
-          </div>
-          <div className="space-y-4 p-4">
-            {currentEditContext && (
-              <WorkflowInquirySummaryCard
-                preview={currentEditContext}
-                compact
-                printActions={
-                  branchId ? (
-                    <WorkflowPrintActions
-                      branchId={branchId}
-                      invoiceIds={[editScanned.id]}
-                      preview={editScanContext ?? undefined}
-                      mode="edit"
-                    />
-                  ) : undefined
-                }
-              />
-            )}
-            {!currentEditContext && branchId && (
-              <WorkflowPrintActions
-                branchId={branchId}
-                invoiceIds={[editScanned.id]}
-                preview={editScanContext ?? undefined}
-                mode="edit"
-              />
-            )}
-            <div className="grid overflow-hidden rounded-md border bg-background sm:grid-cols-2">
-              <div className="border-b p-3 sm:border-e">
-                <p className="text-xs text-muted-foreground">العميل</p>
-                <p className="font-bold">{editScanned.customerName ?? "زبون نقدي"}</p>
-                {editScanned.customerPhone && (
-                  <p className="text-xs text-muted-foreground" dir="ltr">
-                    {editScanned.customerPhone}
+        <div className="grid grid-cols-1 items-start gap-3 xl:grid-cols-[minmax(360px,1fr)_minmax(380px,1fr)]">
+          <div className="space-y-3">
+            <Card className="overflow-hidden gap-0 py-0 shadow-sm">
+              <div className="flex items-start justify-between border-b bg-muted/30 p-3.5">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <FileText aria-hidden className="size-5 text-primary" />
+                    <span className="text-lg font-extrabold">
+                      فاتورة #{editScanned.invoiceNumber}
+                    </span>
+                    <Badge
+                      variant={invoiceStatusBadgeVariant(editScanned.status)}
+                      className="font-bold"
+                    >
+                      {invoiceStatusLabel(editScanned.status)}
+                    </Badge>
+                  </div>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    أُنشئت {fmtDateTime(editScanned.invoiceDate)} · آخر تحديث{" "}
+                    {fmtDateTime(editScanned.updatedAt)}
                   </p>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <WorkflowResetButton onReset={clearLookup} disabled={resetBlocked} />
+                </div>
+              </div>
+              <div className="space-y-3 p-3.5">
+                {currentEditContext && (
+                  <WorkflowInquirySummaryCard
+                    preview={currentEditContext}
+                    compact
+                    printActions={
+                      branchId ? (
+                        <WorkflowPrintActions
+                          branchId={branchId}
+                          invoiceIds={[editScanned.id]}
+                          preview={editScanContext ?? undefined}
+                          mode="edit"
+                        />
+                      ) : undefined
+                    }
+                  />
                 )}
-              </div>
-              <div className="border-b p-3">
-                <p className="text-xs text-muted-foreground">الفاتورة والدفع</p>
-                <p className="font-bold">
-                  {fmt(editScanned.total)} د.ع · مدفوع {fmt(editScanned.paidAmount)} د.ع
-                </p>
-                <p className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-                  {editScanned.paymentMethod === "CARD" && <CardBrandLogos size="xs" />}
-                  <span>
-                    {paymentMethodLabel(editScanned.paymentMethod)} · {editScanned.itemCount} صنف/خدمة
-                  </span>
-                </p>
-              </div>
-              <div className="border-b p-3 sm:border-b-0 sm:border-e">
-                <p className="text-xs text-muted-foreground">أنشأها</p>
-                <p className="font-bold">{editScanned.salespersonName ?? "غير موثّق"}</p>
-                <p className="text-xs text-muted-foreground">
-                  {editScanned.shiftType === "RECEPTION" ? "نقطة الاستقبال" : "نقطة البيع"}
-                </p>
-              </div>
-              <div className="p-3">
-                <p className="text-xs text-muted-foreground">التوصيل</p>
-                <p className="font-bold">{editScanned.consignmentNumber ?? "غير مسندة"}</p>
-                <p className="text-xs text-muted-foreground">
-                  {editScanned.consignmentStatus ?? "لا توجد عهدة توصيل"}
-                </p>
-                {currentEditContext?.money?.sourceCodAmount != null &&
-                  currentEditContext.money.sourceCodAmount !== currentEditContext.money.codAmount && (
-                    <p className="mt-1 text-xs font-semibold text-primary">
-                      متبقي هذه الفاتورة: {fmt(currentEditContext.money.sourceCodAmount)} د.ع
-                      {" · "}إجمالي الشحنة: {fmt(currentEditContext.money.codAmount)} د.ع
+                {!currentEditContext && branchId && (
+                  <WorkflowPrintActions
+                    branchId={branchId}
+                    invoiceIds={[editScanned.id]}
+                    preview={editScanContext ?? undefined}
+                    mode="edit"
+                  />
+                )}
+                <div className="grid overflow-hidden rounded-md border bg-background sm:grid-cols-2">
+                  <div className="border-b p-2.5 sm:border-e">
+                    <p className="text-xs text-muted-foreground">العميل</p>
+                    <p className="font-bold">{editScanned.customerName ?? "زبون نقدي"}</p>
+                    {editScanned.customerPhone && (
+                      <p className="text-xs text-muted-foreground" dir="ltr">
+                        {editScanned.customerPhone}
+                      </p>
+                    )}
+                  </div>
+                  <div className="border-b p-2.5">
+                    <p className="text-xs text-muted-foreground">الفاتورة والدفع</p>
+                    <p className="font-bold">
+                      {fmt(editScanned.total)} د.ع · مدفوع {fmt(editScanned.paidAmount)} د.ع
                     </p>
-                  )}
+                    <p className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                      {editScanned.paymentMethod === "CARD" && <CardBrandLogos size="xs" />}
+                      <span>
+                        {paymentMethodLabel(editScanned.paymentMethod)} · {editScanned.itemCount} صنف/خدمة
+                      </span>
+                    </p>
+                  </div>
+                  <div className="border-b p-2.5 sm:border-b-0 sm:border-e">
+                    <p className="text-xs text-muted-foreground">أنشأها</p>
+                    <p className="font-bold">{editScanned.salespersonName ?? "غير موثق"}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {editScanned.shiftType === "RECEPTION" ? "نقطة الاستقبال" : "نقطة البيع"}
+                    </p>
+                  </div>
+                  <div className="p-2.5">
+                    <p className="text-xs text-muted-foreground">التوصيل</p>
+                    <p className="font-bold">{editScanned.consignmentNumber ?? "غير مسندة"}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {parcelStatusLabel(editScanned.consignmentStatus)}
+                    </p>
+                    {currentEditContext?.money?.sourceCodAmount != null &&
+                      currentEditContext.money.sourceCodAmount !== currentEditContext.money.codAmount && (
+                        <p className="mt-1 text-xs font-semibold text-primary">
+                          متبقي هذه الفاتورة: {fmt(currentEditContext.money.sourceCodAmount)} د.ع
+                          {" · "}إجمالي الشحنة: {fmt(currentEditContext.money.codAmount)} د.ع
+                        </p>
+                      )}
+                  </div>
+                </div>
               </div>
-            </div>
+            </Card>
+          </div>
+          <Card className="space-y-3 p-4 shadow-sm">
             {(currentEditContext?.group?.members ?? []).filter((member) => member.invoiceId != null).length > 1 && (
               <div className="rounded-lg border bg-muted/20 p-3 space-y-2">
                 <p className="text-xs font-bold text-muted-foreground">
@@ -307,10 +322,10 @@ export function WorkflowEditLookupPanel(props: WorkflowEditLookupPanelProps) {
               تعديل الفاتورة
             </Button>
             <p className="text-center text-xs text-muted-foreground">
-              يُفتح محرر الفاتورة الحالية. عند عدم وجود مبلغ مقبوض لا يوجد استرداد مالي؛ يحدّد الخادم مسار الحفظ حسب حالة الفاتورة.
+              يفتح محرر الفاتورة الحالية. عند عدم وجود مبلغ مقبوض لا يوجد استرداد مالي؛ يحدد الخادم مسار الحفظ حسب حالة الفاتورة.
             </p>
-          </div>
-        </Card>
+          </Card>
+        </div>
       )}
     </div>
   );

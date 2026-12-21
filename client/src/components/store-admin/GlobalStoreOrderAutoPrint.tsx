@@ -356,12 +356,12 @@ export function StoreOrderAutoPrintQuickToggle({
       >
         <Printer aria-hidden className="size-3.5" />
         <span className="hidden xl:inline">
-          {activeReady ? "تلقائي المتجر" : "تلقائي (اربط USB)"}
+          {activeReady ? "طباعة المتجر" : "طباعة المتجر (يدوي)"}
         </span>
         {activeReady && <Check aria-hidden className="size-3" strokeWidth={3} />}
       </span>
 
-      {printer.supported && !printer.printerReady && (
+      {printer.supported && !printer.printerReady && !bridgeEnabled && (
         <button
           type="button"
           onClick={() => void printer.connect()}

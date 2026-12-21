@@ -1,5 +1,3 @@
-import { SplitTenderButton } from "@/components/payments/SplitTenderButton";
-
 import { Banknote, CreditCard, ShieldCheck, X } from "lucide-react";
 
 import { fmt } from "@/lib/money";
@@ -23,11 +21,7 @@ export function ReceptionTenderControls(
 ) {
   const {
     splitTender,
-    splitDisabledReason,
     setPayInput,
-    deferred,
-    setDeferred,
-    deferredAvailable,
     method,
     setMethod,
     paymentReference,
@@ -46,27 +40,15 @@ export function ReceptionTenderControls(
     setDisplayPay,
   } = props;
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      {splitTender && (
-        <SplitTenderButton
-          draft={splitTender}
-          due={String(props.chargesOnly ? (props.extraChargeAmount ?? 0) : expectedNow)}
-          disabled={
-            submitting ||
-            (cartEmpty && !props.chargesOnly) ||
-            !hasShift ||
-            (!splitTender.active && !!splitDisabledReason)
-          }
-          reason={splitDisabledReason}
-        />
-      )}
-      <div className="flex items-center rounded-lg border bg-card p-1">
-        <span className="px-2 text-xs font-bold text-muted-foreground">
+    <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex h-10 items-center rounded-lg border bg-card px-1">
+        <span className="px-1.5 text-xs font-bold text-muted-foreground">
           المدفوع:
         </span>
         <input
           type="text"
           inputMode="decimal"
+          data-compact-control=""
           value={displayPay}
           readOnly={splitTender?.active === true}
           onChange={(e) => {
@@ -84,15 +66,16 @@ export function ReceptionTenderControls(
               if (/^(?:\d+\.?\d*|\.\d+)$/.test(fallback)) setPayInput(fallback);
             }
           }}
-          className="h-8 w-24 rounded bg-transparent px-2 text-sm font-black tabular-nums outline-none focus:bg-accent/50"
+          className="h-8 w-24 rounded bg-transparent px-1.5 text-sm font-black tabular-nums outline-none focus:bg-accent/50"
           dir="ltr"
           placeholder="0"
         />
         <button
           type="button"
+          data-compact-control=""
           onClick={payAll}
           disabled={splitTender?.active === true}
-          className="rounded bg-muted px-2 py-1 text-xs font-bold text-muted-foreground hover:bg-primary/20 hover:text-primary"
+          className="h-7 rounded bg-muted px-2 text-xs font-bold text-muted-foreground hover:bg-primary/20 hover:text-primary"
         >
           = الكل
         </button>
@@ -103,9 +86,10 @@ export function ReceptionTenderControls(
             <button
               key={amt}
               type="button"
+              data-compact-control=""
               disabled={submitting || (cartEmpty && !props.chargesOnly) || !hasShift}
               onClick={() => setPayInput(String(amt))}
-              className="h-8 rounded-md border bg-card px-2 text-xs font-extrabold tabular-nums text-foreground hover:border-primary hover:text-primary disabled:opacity-40"
+              className="h-9 rounded-md border bg-card px-2 text-xs font-extrabold tabular-nums text-foreground hover:border-primary hover:text-primary disabled:opacity-40"
               dir="ltr"
             >
               {fmt(amt)}
@@ -134,7 +118,7 @@ export function ReceptionTenderControls(
                   }
                 }}
                 className={cn(
-                  "inline-flex h-9 items-center gap-1.5 rounded-lg border-2 px-3.5 text-xs font-black transition-all",
+                  "inline-flex h-10 items-center gap-1.5 rounded-lg border-2 px-3 text-xs font-black transition-all",
                   isCash
                     ? active
                       ? "border-[var(--pos-cash)] bg-[var(--pos-cash)] text-white shadow-sm"
@@ -159,7 +143,7 @@ export function ReceptionTenderControls(
       {method !== "CASH" && (!splitTender?.active || heldDelivery > 0) && (
         <div
           className={cn(
-            "flex items-center rounded-lg border bg-card p-1 shadow-xs transition-colors",
+            "flex h-10 items-center rounded-lg border bg-card px-1 shadow-xs transition-colors",
             needPaymentRef && !paymentReference.trim()
               ? "border-[var(--sem-warn)] ring-1 ring-[var(--sem-warn)]/30"
               : "border-primary/40",
@@ -170,11 +154,12 @@ export function ReceptionTenderControls(
           ) : (
             <CreditCard aria-hidden className="size-4 text-primary ms-1" />
           )}
-          <span className="px-1.5 text-xs font-bold text-muted-foreground whitespace-nowrap">
+          <span className="px-1 text-xs font-bold text-muted-foreground whitespace-nowrap">
             {method === "CARD" ? "رقم العملية:" : "رقم المرجع:"}
           </span>
           <input
             type="text"
+            data-compact-control=""
             value={paymentReference}
             onChange={(e) => setPaymentReference(e.target.value)}
             placeholder={
@@ -184,15 +169,16 @@ export function ReceptionTenderControls(
                   ? "رقم عملية المحفظة"
                   : "رقم العملية"
             }
-            className="h-8 w-36 rounded bg-transparent px-2 text-xs font-bold outline-none focus:bg-accent/50 text-foreground placeholder:text-muted-foreground/60"
+            className="h-8 w-32 rounded bg-transparent px-1.5 text-xs font-bold outline-none focus:bg-accent/50 text-foreground placeholder:text-muted-foreground/60"
             dir="ltr"
             autoFocus
           />
           {paymentReference && (
             <button
               type="button"
+              data-compact-control=""
               onClick={() => setPaymentReference("")}
-              className="p-1 text-muted-foreground hover:text-foreground"
+              className="inline-flex size-6 items-center justify-center rounded text-muted-foreground hover:text-foreground"
               title="مسح"
             >
               <X aria-hidden className="size-3.5" />
@@ -201,25 +187,10 @@ export function ReceptionTenderControls(
         </div>
       )}
 
-      {deferredAvailable && (
-        <button
-          type="button"
-          onClick={() => setDeferred(!deferred)}
-          className={cn(
-            "rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-colors",
-            deferred
-              ? "border-[var(--sem-warn)] bg-[var(--sem-warn-bg)] text-[var(--sem-warn)]"
-              : "text-muted-foreground hover:bg-muted",
-          )}
-        >
-          آجل (ذمّة)
-        </button>
-      )}
-
       {hasCustom && !splitTender?.active && (
         <span
           className={cn(
-            "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-bold",
+            "inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-xs font-bold",
             paid > 0
               ? "border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]"
               : "border-[var(--sem-warn)]/45 bg-[var(--sem-warn-bg)] text-[var(--sem-warn)]",

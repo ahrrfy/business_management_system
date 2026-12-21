@@ -50,6 +50,7 @@ export interface PaymentPanelProps {
   expectingUpfrontCollection?: boolean;
   extraChargesSlot?: React.ReactNode;
   extraChargeAmount?: number;
+  onOpenExtraCharges?: () => void;
   upfrontExtra?: number;
   underpaidHeldDelivery?: boolean;
   creditBlockedReason?: string | null;
@@ -248,7 +249,7 @@ export function PaymentPanel(props: PaymentPanelProps) {
   return (
     <div
       tabIndex={-1}
-      className="flex flex-shrink-0 flex-col gap-1.5 border-t-2 bg-card px-4 py-2 outline-none focus:ring-2 focus:ring-primary/30"
+      className="flex flex-shrink-0 flex-col gap-1 border-t-2 bg-card px-3 py-1.5 outline-none focus:ring-2 focus:ring-primary/30"
     >
       {props.extraChargesSlot}
       {/* صفّ المعلومات: تنبيهات (تقريب/عربون سابق/أمانة توصيل) + الإجمالي + الفكّة أو المتبقّي. */}
@@ -327,8 +328,8 @@ export function PaymentPanel(props: PaymentPanelProps) {
           {splitTender.problem(splitDue)}
         </p>
       )}
-      {/* صفّ الإجراءات: مبلغ مدفوع + رقائق سريعة | طريقة الدفع | عربون/كوبون | زرّا الإتمام. */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      {/* صفّ الإجراءات: مبلغ مدفوع + رقائق سريعة | طريقة الدفع | زرّا الإتمام. */}
+      <div className="flex flex-wrap items-center justify-between gap-2 xl:flex-nowrap">
         <ReceptionTenderControls
           {...props}
           displayPay={displayPay}

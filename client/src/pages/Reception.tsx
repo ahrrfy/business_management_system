@@ -187,6 +187,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
   const [paymentsOpen, setPaymentsOpen] = useState(false);
   const [rawOrderDelivery, setOrderDelivery] = useState<OrderDeliveryValue | null>(null);
   const [deliveryDialogOpen, setDeliveryDialogOpen] = useState(false);
+  const [extraChargesOpen, setExtraChargesOpen] = useState(false);
   const partiesQ = trpc.delivery.listParties.useQuery(
     { activeOnly: true },
     { enabled: canAction("delivery.listParties") && (deliveryDialogOpen || rawOrderDelivery != null), staleTime: 60_000 },
@@ -1200,8 +1201,11 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
             offline={offline}
             canListDeliveryParties={canAction("delivery.listParties")}
             rawOrderDelivery={rawOrderDelivery}
+            extraChargeAmount={extraChargeAmount.toNumber()}
+            extraChargesDisabled={offline || submitting || hasDigitalCards || !canAction("workOrders.receptionCheckout") || draftTransitionPending || draftPromotionPending || detachedRecoveryPending}
             onClearCart={() => void clearCart()}
             onOpenDelivery={() => setDeliveryDialogOpen(true)}
+            onOpenExtraCharges={() => setExtraChargesOpen(true)}
             me={me.data}
           />
 
@@ -1245,7 +1249,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
       {/* ─ لوحة الدفع — شريطٌ ثابتٌ حافّة-لحافّة أسفل الصفحة (خارج حشوة عمود السلة) ─
           آخر عنصرٍ في عمود الصفحة الجذر (flex-col)؛ منطقة السلة أعلاه وحدها flex-1/تُمرَّر،
           فزرّا الدفع لا يُدفَعان خارج الشاشة أبداً مهما ضاق الارتفاع أو تغيّر تكبير المتصفّح. */}
-      <PaymentPanel chargesOnly={!cart.length&&extraChargeAmount.gt(0)} expectingUpfrontCollection={expectingUpfrontCollection} extraChargesSlot={isValidElement(extraCheckout.slot) ? cloneElement(extraCheckout.slot as React.ReactElement<Record<string, unknown>>, { collectionMode: (deferred ? (previewUpfrontExtraD.gt(0) ? "PARTIAL" : "CREDIT") : orderDelivery ? (previewUpfrontExtraD.gt(0) ? (previewUpfrontExtraD.lt(extraChargeAmount) ? "PARTIAL" : "UPFRONT") : "COD") : (splitTender.active || payInput.trim() !== "") && previewUpfrontExtraD.lt(extraChargeAmount) ? (previewUpfrontExtraD.gt(0) ? "PARTIAL" : "CREDIT") : hasCustom && sumDirect === 0 && !payInput.trim() && !splitTender.active ? "COD" : "UPFRONT") as CashierCollectionMode, upfrontExtraAmount: previewUpfrontExtraD.toFixed(2), deferredExtraAmount: (extraChargeAmount.minus(previewUpfrontExtraD).gt(0) ? extraChargeAmount.minus(previewUpfrontExtraD) : D(0)).toFixed(2), firstMethodLabel: splitTender.active ? undefined : PAY_METHOD_LABEL[method] }) : extraCheckout.slot} extraChargeAmount={extraChargeAmount.toNumber()}
+      <PaymentPanel chargesOnly={!cart.length&&extraChargeAmount.gt(0)} expectingUpfrontCollection={expectingUpfrontCollection} extraChargeAmount={extraChargeAmount.toNumber()} onOpenExtraCharges={() => setExtraChargesOpen(true)}
         upfrontExtra={round2(upfrontExtraD).toNumber()}
         underpaidHeldDelivery={underpaidHeldDelivery}
         creditBlockedReason={deferred && !phoneDeferredEligible && !mgrCredsRef.current ? "هذا العميل نقدي فقط (سقف الآجل = 0)؛ يلزم اعتماد مدير لتجاوز السقف" : null}
@@ -1290,7 +1294,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
         depositMenuOpen={depositMenuOpen}
         setDepositMenuOpen={setDepositMenuOpen}
         depositOptions={depositOptions}
-        payAll={() => setPayInput((splitTender.active ? D(combinedExpectedNow) : totalCollectWithHeldD).toFixed(2))}
+        payAll={() => setPayInput((splitTender.active ? D(combinedExpectedNow) : totalCollectWithHeldD).toFixed(2).replace(/\.00$/, ""))}
         couponCode={couponCode}
         couponLabel={couponLabel}
         couponInput={couponInput}
@@ -1375,6 +1379,9 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
         digitalCheckoutBusy={digitalCheckout.busy}
         digitalCheckoutError={digitalCheckout.error}
         finalizeDigitalPrepared={(id) => digitalCheckout.finalizePrepared(id)}
+        extraChargesOpen={extraChargesOpen}
+        setExtraChargesOpen={setExtraChargesOpen}
+        extraChargesContent={isValidElement(extraCheckout.slot) ? cloneElement(extraCheckout.slot as React.ReactElement<Record<string, unknown>>, { alwaysExpanded: true, collectionMode: (deferred ? (previewUpfrontExtraD.gt(0) ? "PARTIAL" : "CREDIT") : orderDelivery ? (previewUpfrontExtraD.gt(0) ? (previewUpfrontExtraD.lt(extraChargeAmount) ? "PARTIAL" : "UPFRONT") : "COD") : (splitTender.active || payInput.trim() !== "") && previewUpfrontExtraD.lt(extraChargeAmount) ? (previewUpfrontExtraD.gt(0) ? "PARTIAL" : "CREDIT") : hasCustom && sumDirect === 0 && !payInput.trim() && !splitTender.active ? "COD" : "UPFRONT") as CashierCollectionMode, upfrontExtraAmount: previewUpfrontExtraD.toFixed(2), deferredExtraAmount: (extraChargeAmount.minus(previewUpfrontExtraD).gt(0) ? extraChargeAmount.minus(previewUpfrontExtraD) : D(0)).toFixed(2), firstMethodLabel: splitTender.active ? undefined : PAY_METHOD_LABEL[method] }) : extraCheckout.slot}
       />
     </div>
   );

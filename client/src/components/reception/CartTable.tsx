@@ -95,18 +95,19 @@ function UnitSelector({
     <select
       value={currentUnitId}
       disabled={disabled}
+      data-compact-control=""
       onClick={(e) => e.stopPropagation()}
       onChange={(e) => {
         const id = Number(e.target.value);
         const match = units.find((u) => u.productUnitId === id);
         if (match) onUnitChange(match);
       }}
-      className="h-6 max-w-[90px] rounded border border-border bg-card px-1 text-[11px] font-extrabold text-foreground outline-none transition-colors hover:border-primary focus:border-primary"
+      className="h-7 max-w-[110px] rounded border border-border bg-card px-1 text-[11px] font-extrabold text-foreground outline-none transition-colors hover:border-primary focus:border-primary"
       title="تبديل وحدة القياس للصنف مع رفع السعر والمخزون تلقائياً"
     >
       {units.map((u) => (
         <option key={u.productUnitId} value={u.productUnitId}>
-          {u.unitName} ({u.conversionFactor}x)
+          {u.unitName} ({u.conversionFactor} وحدة)
         </option>
       ))}
     </select>
@@ -414,6 +415,7 @@ export function CartTable({
                         <div className="relative inline-block">
                           <button
                             type="button"
+                            data-compact-control=""
                             onClick={(e) => { e.stopPropagation(); setDiscountFor(discountFor === l.key ? null : l.key); }}
                             className={cn(
                               "inline-flex min-h-[28px] items-center gap-1 rounded-md border px-1.5 tabular-nums transition-colors hover:bg-muted",
@@ -450,9 +452,13 @@ export function CartTable({
                         "px-1 py-1.5 text-center text-xs font-bold tabular-nums",
                         isCustom ? "text-muted-foreground" : stock.isOut ? "text-destructive" : stock.isShort ? "text-[var(--sem-warn)]" : "text-muted-foreground",
                       )}
-                      dir="ltr"
                     >
-                      {isCustom || l.digital ? "—" : l.row.isService ? "∞" : formatQuantity(stock.availInUnit)}
+                      {isCustom || l.digital ? "—" : l.row.isService ? "∞" : (
+                        <span className="inline-flex flex-col items-center leading-tight">
+                          <span dir="ltr">{formatQuantity(stock.availInUnit)}</span>
+                          <span className="text-[9px] font-semibold text-muted-foreground">{l.row.unitName}</span>
+                        </span>
+                      )}
                     </td>
                     <td className="px-1 py-1">
                       {l.digital ? (
@@ -461,11 +467,12 @@ export function CartTable({
                       <div className="flex items-center justify-center gap-1">
                         <button
                           type="button"
+                          data-compact-control=""
                           onClick={(e) => {
                             e.stopPropagation();
                             changeQty(l.key, -1);
                           }}
-                          className="grid size-7 place-items-center rounded-md border bg-card hover:bg-muted disabled:opacity-40 disabled:cursor-not-allowed"
+                          className="grid size-8 place-items-center rounded-md border bg-card hover:bg-muted disabled:opacity-40 disabled:cursor-not-allowed"
                           disabled={Boolean(l.digital) || (isCustom && l.qty <= 1)}
                           title={l.digital ? "كمية البطاقة الرقمية ثابتة" : isCustom && l.qty <= 1 ? "لا يُمكن تقليل كمية منتج مخصَّص دون ١ — احذف السطر بدلاً من ذلك" : "تقليل الكمية"}
                           aria-label="تقليل الكمية"
@@ -474,6 +481,7 @@ export function CartTable({
                         </button>
                         <input
                           value={l.qty}
+                          data-compact-control=""
                           readOnly={Boolean(l.digital)}
                           onClick={(e) => e.stopPropagation()}
                           onChange={(e) => {
@@ -485,16 +493,17 @@ export function CartTable({
                           inputMode="numeric"
                           dir="ltr"
                           aria-label={`كمية ${isCustom ? l.custom!.title : l.row.productName}`}
-                          className="h-7 w-11 rounded-md border bg-card text-center text-xs font-extrabold tabular-nums outline-none focus:border-primary"
+                          className="h-8 w-11 rounded-md border bg-card text-center text-xs font-extrabold tabular-nums outline-none focus:border-primary"
                         />
                         <button
                           type="button"
+                          data-compact-control=""
                           onClick={(e) => {
                             e.stopPropagation();
                             changeQty(l.key, +1);
                           }}
                           disabled={Boolean(l.digital)}
-                          className="grid size-7 place-items-center rounded-md border bg-card hover:bg-muted disabled:opacity-40 disabled:cursor-not-allowed"
+                          className="grid size-8 place-items-center rounded-md border bg-card hover:bg-muted disabled:opacity-40 disabled:cursor-not-allowed"
                           title={l.digital ? "كمية البطاقة الرقمية ثابتة" : "زيادة الكمية"}
                           aria-label="زيادة الكمية"
                         >
@@ -507,11 +516,12 @@ export function CartTable({
                     <td className="px-1 py-1.5 text-center">
                       <button
                         type="button"
+                        data-compact-control=""
                         onClick={(e) => {
                           e.stopPropagation();
                           removeRow(l.key);
                         }}
-                        className="text-muted-foreground hover:text-destructive"
+                        className="inline-flex size-8 items-center justify-center rounded text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                         aria-label="حذف المنتج"
                       >
                         <Trash2 aria-hidden className="size-3.5" />

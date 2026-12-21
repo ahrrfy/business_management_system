@@ -46,8 +46,9 @@ describe("تكامل اختيار العميل في كاشير الاستقبا�
   it("قسم عميل الاستقبال يحتوي على زر فتح منتقي العملاء ونافذة الاختيار", () => {
     const section = readCustomerSection();
 
-    // زر البحث في السجل / اختيار عميل
-    expect(section).toContain("بحث في السجل / اختيار عميل");
+    // زر اختيار عميل (مضغوط بوضوح مع تلميح كامل)
+    expect(section).toContain("اختيار عميل");
+    expect(section).toContain("بحث في السجل واختيار عميل");
     expect(section).toContain("<Users");
     expect(section).toContain("onClick={() => setShowPicker(true)}");
 

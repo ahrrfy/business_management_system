@@ -53,7 +53,7 @@ export function ReceptionPaymentActions(
     : "حفظ الفاتورة وطباعة";
 
   return (
-    <div className="ms-auto flex flex-wrap items-center gap-2">
+    <div className="ms-auto flex shrink-0 flex-wrap items-center gap-1.5">
       {showCodButton && (
         <button
           type="button"
@@ -68,13 +68,11 @@ export function ReceptionPaymentActions(
                   ? "تثبيت العربون المدخل وتجهيز الطلب للاستلام من المكتبة (الدفع عند الحضور)"
                   : "تجهيز الطلب للاستلام من المكتبة مع الدفع عند حضور الزبون"
           }
-          className="inline-flex h-11 items-center justify-center gap-1.5 rounded-lg border-2 border-primary/80 bg-primary/5 px-3.5 text-xs font-black text-primary shadow-xs transition-colors hover:bg-primary/15 disabled:cursor-not-allowed disabled:border-transparent disabled:bg-muted disabled:text-muted-foreground disabled:shadow-none"
+          className="inline-flex h-11 items-center justify-center gap-1.5 rounded-lg border-2 border-primary/80 bg-primary/5 px-3 text-xs font-black text-primary shadow-xs transition-colors hover:bg-primary/15 disabled:cursor-not-allowed disabled:border-transparent disabled:bg-muted disabled:text-muted-foreground disabled:shadow-none"
         >
           <BookmarkCheck aria-hidden className="size-4" />
           <span>
-            {props.orderDelivery
-              ? "تثبيت للتوصيل (الدفع عند الاستلام)"
-              : "تجهيز للاستلام من المكتبة (الدفع عند الحضور)"}
+            {props.orderDelivery ? "تثبيت للتوصيل" : "تجهيز للاستلام"}
           </span>
         </button>
       )}
@@ -90,7 +88,7 @@ export function ReceptionPaymentActions(
             ? saveOnlyDisabledReason
             : "حفظ العملية في النظام بدون طباعة إيصال"
         }
-        className="inline-flex h-11 items-center justify-center gap-1.5 rounded-lg border-2 border-border bg-card px-3.5 text-xs font-black text-foreground shadow-xs transition-colors hover:border-primary/60 hover:bg-muted/60 disabled:cursor-not-allowed disabled:border-transparent disabled:bg-muted disabled:text-muted-foreground disabled:shadow-none"
+        className="inline-flex h-11 items-center justify-center gap-1.5 rounded-lg border-2 border-border bg-card px-3 text-xs font-black text-foreground shadow-xs transition-colors hover:border-primary/60 hover:bg-muted/60 disabled:cursor-not-allowed disabled:border-transparent disabled:bg-muted disabled:text-muted-foreground disabled:shadow-none"
       >
         <Save aria-hidden className="size-4" />
         <span>حفظ فقط</span>
@@ -101,7 +99,7 @@ export function ReceptionPaymentActions(
         disabled={!canPrimary}
         onClick={() => onSubmit({ quickFullPay: implicitQuickFull })}
         title={`${primaryLabel} (F4)`}
-        className="inline-flex h-11 min-w-48 items-center justify-center gap-2 rounded-lg bg-[var(--pos-cash)] px-5 text-sm font-black text-white shadow-md transition-colors hover:opacity-95 disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground disabled:shadow-none"
+        className="inline-flex h-11 min-w-44 items-center justify-center gap-2 rounded-lg bg-[var(--pos-cash)] px-4 text-sm font-black text-white shadow-md transition-colors hover:opacity-95 disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground disabled:shadow-none"
       >
         {submitting ? (
           "جارٍ الإرسال…"

@@ -26,6 +26,7 @@ export interface ReceptionProductSearchInput {
   setCardsOpen: React.Dispatch<React.SetStateAction<boolean>>;
   offline: boolean;
   canAction: (path: string) => boolean;
+  draftSlot?: React.ReactNode;
 }
 export function ReceptionProductSearch({
   searchWrapRef,
@@ -45,15 +46,16 @@ export function ReceptionProductSearch({
   setCardsOpen,
   offline,
   canAction,
+  draftSlot,
 }: ReceptionProductSearchInput) {
   return (
-    <div className="flex flex-col items-stretch gap-1.5 sm:flex-row sm:items-center sm:gap-2">
+    <div className="flex flex-col items-stretch gap-1.5 sm:flex-row sm:flex-nowrap sm:items-center sm:gap-1.5">
       <span className="shrink-0 text-xs font-extrabold">
-        ٢. أضف ما يريده العميل
+        ٤. الأصناف والخدمات
       </span>
       <div
         ref={searchWrapRef}
-        className="relative w-full flex-1 sm:max-w-[640px] sm:min-w-72"
+        className="relative w-full min-w-0 flex-1 sm:min-w-60"
       >
         <UnifiedSearchInput
           ref={searchRef}
@@ -81,14 +83,14 @@ export function ReceptionProductSearch({
               setShowDrop(false);
             }
           }}
-          placeholder="امسح الباركود أو ابحث بالاسم / SKU…  (F2)"
+          placeholder="امسح الباركود أو ابحث بالاسم أو الرمز… (F2)"
           inputClassName="h-9 rounded-lg border-[1.5px] text-xs font-semibold focus:border-primary"
         />
         {showDrop && debounced.trim().length >= 2 && (
           <div className="absolute inset-x-0 top-[calc(100%+6px)] z-40 max-h-[340px] overflow-y-auto rounded-xl border bg-card p-1.5 shadow-xl">
             {resultsEmpty && (
               <div className="p-5 text-center text-xs text-muted-foreground">
-                لا نتائج — جرّب اسماً آخر أو SKU
+                لا نتائج — جرّب اسماً آخر أو رمزاً آخر
               </div>
             )}
             {results.map((r) => (
@@ -139,17 +141,16 @@ export function ReceptionProductSearch({
                     </span>
                   </div>
                   <div
-                    className="mt-0.5 text-[11px] text-muted-foreground"
-                    dir="ltr"
+                    className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11px] text-muted-foreground"
+                    dir="rtl"
                   >
-                    <span className="text-right">
-                      {r.sku} · {r.unitName}
-                    </span>
+                    <bdi dir="ltr" className="font-mono">{r.sku}</bdi>
+                    <span>· {r.unitName}</span>
                     {!r.isService && (
-                      <span className="ms-2">
-                        · فعلي: {r.stockBase ?? 0} · محجوز:{" "}
-                        {r.reservedBase ?? 0} · متاح:{" "}
-                        {r.availableBase ?? r.stockBase ?? 0}
+                      <span>
+                        · فعلي: <bdi dir="ltr">{r.stockBase ?? 0}</bdi> · محجوز:{" "}
+                        <bdi dir="ltr">{r.reservedBase ?? 0}</bdi> · متاح:{" "}
+                        <bdi dir="ltr" className="font-bold text-foreground">{r.availableBase ?? r.stockBase ?? 0}</bdi>
                       </span>
                     )}
                   </div>
@@ -168,14 +169,16 @@ export function ReceptionProductSearch({
 
       <button
         type="button"
+        data-compact-control=""
         onClick={addManualService}
-        className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border-2 border-violet-500 bg-violet-50 px-3 text-xs font-extrabold text-violet-700 transition-colors hover:bg-violet-100"
+        className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border-2 border-violet-500 bg-violet-50 px-2.5 text-xs font-extrabold text-violet-700 transition-colors hover:bg-violet-100"
       >
         <ClipboardList aria-hidden className="size-3.5" /> إضافة خدمة / أمر شغل
       </button>
 
       <button
         type="button"
+        data-compact-control=""
         onClick={() =>
           canActionRef.current("digitalCards.pos.listCards") &&
           setCardsOpen(true)
@@ -187,7 +190,7 @@ export function ReceptionProductSearch({
             : "الكروت والاشتراكات (F3)"
         }
         className={cn(
-          "inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border-2 px-3 text-xs font-extrabold transition-colors",
+          "inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border-2 px-2.5 text-xs font-extrabold transition-colors",
           offline
             ? "cursor-not-allowed border-border bg-muted text-muted-foreground"
             : "border-primary/60 bg-primary/10 text-primary hover:bg-primary/20",
@@ -195,6 +198,8 @@ export function ReceptionProductSearch({
       >
         <CreditCard aria-hidden className="size-3.5" /> الكروت والاشتراكات
       </button>
+
+      {draftSlot && <div className="shrink-0">{draftSlot}</div>}
     </div>
   );
 }

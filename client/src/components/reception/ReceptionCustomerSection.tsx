@@ -149,6 +149,7 @@ export function ReceptionCustomerSection({
         canCreate={canCreateCustomer}
         steps={{ phone: "٢", identity: "٣" }}
         idPrefix="reception"
+        compact
         onOpenProfile={
           canReadCustomerContext && setCustomerContextId
             ? (id) => setCustomerContextId(id)
@@ -156,30 +157,32 @@ export function ReceptionCustomerSection({
         }
         onOpenPicker={() => setShowPicker(true)}
         phoneHeaderExtra={
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1">
             {customerId != null && (
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
+                data-compact-control=""
                 onClick={() => setShowDossier(true)}
                 className="h-6 gap-1 px-2 text-[10px] font-bold border-primary/30 text-primary hover:bg-primary/10 hover:text-primary shrink-0"
-                title="فتح ملف الزبون الشامل 360°"
+                title="فتح ملف العميل الشامل"
               >
                 <Sparkles className="size-3" aria-hidden />
-                <span>360°</span>
+                <span>ملف العميل</span>
               </Button>
             )}
             <Button
               type="button"
               variant="outline"
               size="sm"
+              data-compact-control=""
               onClick={() => setShowPicker(true)}
               className="h-6 gap-1 px-2 text-[10px] font-bold border-primary/30 text-primary hover:bg-primary/10 hover:text-primary shrink-0"
               title="بحث في السجل واختيار عميل أو تسجيل عميل جديد"
             >
               <Users className="size-3" aria-hidden />
-              بحث في السجل / اختيار عميل
+              اختيار عميل
             </Button>
           </div>
         }
@@ -190,12 +193,13 @@ export function ReceptionCustomerSection({
             </span>
             <AppSelect
               value={effectiveTier}
+              data-compact-control=""
               onValueChange={(value) => {
                 setTierOverride(value as Tier);
                 clearCouponIfApplied();
               }}
               aria-label="فئة السعر"
-              className="h-7 w-20 text-[10px] font-bold"
+              className="h-6 w-20 text-[10px] font-bold"
             >
               <option value="RETAIL">مفرد</option>
               <option value="WHOLESALE">جملة</option>

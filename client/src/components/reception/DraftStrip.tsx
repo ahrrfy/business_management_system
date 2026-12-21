@@ -125,17 +125,17 @@ export function DraftStrip({
           </span>
         )}
       </button>
-      <button type="button" onClick={() => onPrintTicket(Number(row.id))} aria-label={`طباعة تذكرة ${row.draftNumber}`} className="text-muted-foreground hover:text-foreground">
+      <button type="button" data-compact-control="" onClick={() => onPrintTicket(Number(row.id))} aria-label={`طباعة تذكرة ${row.draftNumber}`} className="text-muted-foreground hover:text-foreground">
         <Printer aria-hidden className="size-3" />
       </button>
-      <button type="button" onClick={() => void cancelRow(row)} aria-label={`إلغاء ${row.draftNumber}`} className="text-muted-foreground hover:text-destructive">
+      <button type="button" data-compact-control="" onClick={() => void cancelRow(row)} aria-label={`إلغاء ${row.draftNumber}`} className="text-muted-foreground hover:text-destructive">
         <X aria-hidden className="size-3" />
       </button>
     </span>
   );
 
   const saveBtn = canSave && (
-    <Button size="sm" variant="outline" className="h-8 shrink-0 text-[11px] font-extrabold" onClick={onSave} disabled={activeDraftId != null}>
+    <Button size="sm" variant="outline" data-compact-control="" className={cn("shrink-0 px-2.5 text-[11px] font-extrabold", compact ? "h-9" : "h-8")} onClick={onSave} disabled={activeDraftId != null}>
       <Save aria-hidden className="size-3.5 me-1" />
       {activeDraftId != null ? "محفوظ — يُزامَن تلقائياً" : "احفظ الطلب"}
     </Button>
@@ -192,9 +192,13 @@ export function DraftStrip({
   const browseBtn = (
     <button
       type="button"
+      data-compact-control=""
       onClick={() => setMenuOpen((v) => !v)}
       aria-expanded={menuOpen}
-      className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border bg-card px-2 text-[11px] font-bold hover:bg-muted"
+      className={cn(
+        "inline-flex shrink-0 items-center gap-1 rounded-lg border bg-card px-2.5 text-[11px] font-bold hover:bg-muted",
+        compact ? "h-9" : "h-8",
+      )}
     >
       {compact ? `مسودات (${rows.length})` : rows.length > 0 ? `مسودات (${rows.length})` : "مسودات"}
       <ChevronDown aria-hidden className="size-3" />

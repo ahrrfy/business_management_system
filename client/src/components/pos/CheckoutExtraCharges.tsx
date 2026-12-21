@@ -27,8 +27,10 @@ export function CheckoutExtraCharges(props: {
   deferredExtraAmount?: string;
   firstMethodLabel?: string;
   lastResult?: { result: CheckoutChargesResult; recoveryToken: string } | null;
+  alwaysExpanded?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const expanded = props.alwaysExpanded === true || open;
   const value = props.value ?? {},
     services = value.serviceCharges ?? [],
     approved = value.approvedChargeAllocations ?? [];
@@ -59,21 +61,25 @@ export function CheckoutExtraCharges(props: {
   return (
     <div
       className={
-        props.channel === "RECEPTION"
-          ? "shrink-0 max-h-56 overflow-y-auto border-b border-border px-3 py-2 space-y-2 text-xs"
-          : "shrink-0 border-b border-border px-3 py-2 space-y-2 text-xs"
+        props.alwaysExpanded
+          ? "space-y-2 text-xs"
+          : props.channel === "RECEPTION"
+            ? "shrink-0 max-h-56 overflow-y-auto border-b border-border px-3 py-2 space-y-2 text-xs"
+            : "shrink-0 border-b border-border px-3 py-2 space-y-2 text-xs"
       }
     >
-      <Button
-        type="button"
-        variant={total.gt(0) ? "secondary" : "outline"}
-        size="sm"
-        disabled={props.disabled}
-        onClick={() => setOpen(!open)}
-      >
-        أجور إضافية{total.gt(0) ? ` — ${formatIqd(total.toFixed(2))}` : ""}
-      </Button>
-      {(open || services.length > 0 || approved.length > 0) && (
+      {!props.alwaysExpanded && (
+        <Button
+          type="button"
+          variant={total.gt(0) ? "secondary" : "outline"}
+          size="sm"
+          disabled={props.disabled}
+          onClick={() => setOpen(!open)}
+        >
+          أجور إضافية{total.gt(0) ? ` — ${formatIqd(total.toFixed(2))}` : ""}
+        </Button>
+      )}
+      {(expanded || services.length > 0 || approved.length > 0) && (
         <div className="space-y-2">
           {services.map((line, index) => (
             <div key={index} className="flex gap-1 items-center">
@@ -138,7 +144,7 @@ export function CheckoutExtraCharges(props: {
           >
             إضافة خدمة
           </Button>
-          {props.customerId != null && <ApprovedCheckoutCharges key={props.lastResult?.recoveryToken} branchId={props.branchId} customerId={props.customerId} channel={props.channel} open={open} disabled={props.disabled} value={value} approved={approved} onChange={props.onChange}/> }
+          {props.customerId != null && <ApprovedCheckoutCharges key={props.lastResult?.recoveryToken} branchId={props.branchId} customerId={props.customerId} channel={props.channel} open={expanded} disabled={props.disabled} value={value} approved={approved} onChange={props.onChange}/> }
           <p className="text-muted-foreground">{helperCopy}</p>
           {total.gt(0) && (
             <p className="font-semibold">
@@ -248,7 +254,7 @@ function ApprovedCheckoutCharges(props:{branchId:number;customerId:number;channe
                     })
                   }
                 >
-                  CHG-{row.id} · {row.description} ·{" "}
+                  أجر #{row.id} · {row.description} ·{" "}
                   {formatIqd(row.remainingAmount)}
                 </Button>
               ))}

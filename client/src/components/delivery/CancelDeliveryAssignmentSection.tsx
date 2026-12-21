@@ -420,30 +420,7 @@ export function CancelDeliveryAssignmentSection({
     inputRef.current?.focus();
   }
   return (
-    <div className="mx-auto max-w-2xl space-y-4" dir="rtl">
-      <div className="rounded-xl border border-dashed p-4 space-y-3">
-        <WorkflowResetButton onReset={resetLookup} disabled={busyRef.current} />
-        <p className="flex items-center gap-2 font-bold">
-          <ScanLine aria-hidden className="size-5" /> مسح مصدر التوصيل لإلغاء
-          الإسناد أو إعلان الرجوع
-        </p>
-        <UnifiedSearchInput
-          ref={inputRef}
-          value={barcodeInput}
-          onChange={setBarcodeInput}
-          onScan={(raw) => void lookup(raw)}
-          onSubmit={(raw) => void lookup(raw)}
-          placeholder="امسح باركود الفاتورة أو الطلب أو الشحنة"
-          aria-label="باركود الفاتورة أو الطلب أو CN أو AE"
-          inputClassName="font-mono placeholder:font-sans"
-          barcode
-          dir="ltr"
-          disabled={mutation.isPending}
-        />
-        {isSearching && (
-          <p className="text-sm text-muted-foreground">{L.loading}</p>
-        )}
-      </div>
+    <div className="mx-auto max-w-7xl space-y-3" dir="rtl">
       {completed && (
         <Card className="p-3 space-y-2" role="status">
           <p className="font-medium">
@@ -469,27 +446,56 @@ export function CancelDeliveryAssignmentSection({
           </div>
         </Card>
       )}
-      {preview && (
-        <Card className="p-4 space-y-4">
-          <div className="flex items-center justify-between gap-2">
-            <strong dir="ltr">{preview.printSource.number}</strong>
-            <WorkflowResetButton
-              onReset={resetLookup}
-              disabled={busyRef.current}
+      <div
+        className={
+          preview
+            ? "grid grid-cols-1 items-start gap-3 xl:grid-cols-[minmax(360px,0.95fr)_minmax(440px,1.2fr)]"
+            : "mx-auto max-w-3xl space-y-3"
+        }
+      >
+        <div className="space-y-3">
+          <div className="rounded-xl border border-dashed p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="flex items-center gap-2 font-bold">
+                <ScanLine aria-hidden className="size-5" /> مسح مصدر التوصيل لإلغاء
+                الإسناد أو إعلان الرجوع
+              </p>
+              <WorkflowResetButton onReset={resetLookup} disabled={busyRef.current} />
+            </div>
+            <UnifiedSearchInput
+              ref={inputRef}
+              value={barcodeInput}
+              onChange={setBarcodeInput}
+              onScan={(raw) => void lookup(raw)}
+              onSubmit={(raw) => void lookup(raw)}
+              placeholder="امسح باركود الفاتورة أو الطلب أو الشحنة"
+              aria-label="باركود الفاتورة أو الطلب أو CN أو AE"
+              inputClassName="font-mono placeholder:font-sans"
+              barcode
+              dir="ltr"
+              disabled={mutation.isPending}
             />
+            {isSearching && (
+              <p className="text-sm text-muted-foreground">{L.loading}</p>
+            )}
           </div>
-          <WorkflowInquirySummaryCard
-            preview={preview}
-            onClear={busyRef.current ? undefined : resetLookup}
-            printActions={
-              <WorkflowPrintActions
-                branchId={preview.source.branchId}
-                preview={preview}
-                mode="cancel"
-              />
-            }
-          />
-          <div className="flex flex-wrap gap-2">
+          {preview && (
+            <WorkflowInquirySummaryCard
+              preview={preview}
+              onClear={busyRef.current ? undefined : resetLookup}
+              printActions={
+                <WorkflowPrintActions
+                  branchId={preview.source.branchId}
+                  preview={preview}
+                  mode="cancel"
+                />
+              }
+            />
+          )}
+        </div>
+        {preview && (
+          <Card className="p-4 space-y-3">
+            <div className="flex flex-wrap gap-2">
             {preview.relations.chargeId != null && (
               <Button
                 variant="outline"
@@ -714,7 +720,8 @@ export function CancelDeliveryAssignmentSection({
             </>
           )}
         </Card>
-      )}
+        )}
+      </div>
     </div>
   );
 }

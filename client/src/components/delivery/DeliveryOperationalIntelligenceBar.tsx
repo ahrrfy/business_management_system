@@ -105,7 +105,7 @@ export function DeliveryOperationalIntelligenceBar({ parties, className = "" }: 
             <Wallet aria-hidden className="size-4 shrink-0" />
           </div>
           <div>
-            <p className="text-[11px] text-muted-foreground font-medium">مبالغ بعهدة المناديب (COD)</p>
+            <p className="text-[11px] text-muted-foreground font-medium">مبالغ بعهدة جهات التوصيل</p>
             <div className="flex items-baseline gap-1 mt-0.5">
               <span className="text-base font-extrabold font-mono text-foreground">
                 {fmt(totalOpenCod)}
@@ -149,7 +149,7 @@ export function DeliveryOperationalIntelligenceBar({ parties, className = "" }: 
                   {nearLimitCount} قرب السقف
                 </Badge>
               ) : (
-                <span className="text-xs font-bold text-emerald-600">جميع المناديب ضمن السقف</span>
+                <span className="text-xs font-bold text-emerald-600">جميع الجهات ضمن السقف</span>
               )}
             </div>
           </div>

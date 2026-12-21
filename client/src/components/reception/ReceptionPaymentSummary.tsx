@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { Banknote, Percent, Ticket, Truck, X } from "lucide-react";
+import { Banknote, Percent, PlusCircle, Ticket, Truck, X } from "lucide-react";
 
 import { fmt } from "@/lib/money";
 import { cn } from "@/lib/utils";
+import { SplitTenderButton } from "@/components/payments/SplitTenderButton";
 
 import {
   discountAmountToPct,
@@ -19,12 +20,17 @@ export function ReceptionPaymentSummary(
 ) {
   const {
     deferred,
+    setDeferred,
+    deferredAvailable,
+    splitTender,
+    splitDisabledReason,
+    submitting,
+    hasShift,
     method,
     grandTotal,
     expectedNow,
     cashRoundingDelta,
     heldDelivery,
-    cashDueNow,
     invoiceDiscountPct,
     setInvoiceDiscountPct,
     invoiceDiscountAmount,
@@ -71,7 +77,7 @@ export function ReceptionPaymentSummary(
     }
   }, [discountMode, amountFocused, invoiceDiscountAmount, invoiceDiscountPct, amountDraft]);
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
       {cashRoundingDelta !== 0 && (
         <span className="text-[11px] font-semibold text-muted-foreground">
           قُرّب نقدياً لفئة ٢٥٠ ({cashRoundingDelta > 0 ? "+" : "−"}
@@ -86,14 +92,34 @@ export function ReceptionPaymentSummary(
       )}
       {heldDelivery > 0 && (
         <span className="inline-flex items-center gap-1 rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-2 py-0.5 text-[11px] font-bold text-[var(--sem-warn)]">
-          <Truck aria-hidden className="size-3" /> أمانة توصيل:{" "}
-          <span dir="ltr">{fmt(heldDelivery)}</span> · المطلوب الآن:{" "}
-          <span dir="ltr">{fmt(expectedNow + heldDelivery)}</span>
+          <Truck aria-hidden className="size-3" />
+          {paid <= 0 && remaining > 0 ? (
+            <>
+              أمانة التوصيل (تُقبض الآن):{" "}
+              <span dir="ltr">{fmt(heldDelivery)}</span> · متبقي المواد عند الاستلام:{" "}
+              <span dir="ltr">{fmt(expectedNow)}</span>
+            </>
+          ) : (
+            <>
+              المواد: <span dir="ltr">{fmt(expectedNow)}</span> + أمانة التوصيل:{" "}
+              <span dir="ltr">{fmt(heldDelivery)}</span> = المطلوب الآن:{" "}
+              <span dir="ltr">{fmt(expectedNow + heldDelivery)}</span>
+            </>
+          )}
         </span>
       )}
-      {/* ٨/٨ — شفافية أجرة التوصيل غير المقبوضة في الكاونتر (COURIER/SHOP): كانت تختفي كلياً
-            فيتساءل الزبون والموظّف. COURIER: الأجرة خارج فاتورة المكتبة لكن الزبون يدفعها للمندوب
-            ⇒ نُظهر «إجمالي ما يدفعه الزبون». SHOP: على المكتبة (لا يدفعها الزبون). */}
+      {(props.extraChargeAmount ?? 0) > 0 && (
+        <button
+          type="button"
+          data-compact-control=""
+          onClick={() => props.onOpenExtraCharges?.()}
+          className="inline-flex h-6 items-center gap-1 rounded-md border border-[var(--sem-warn)]/50 bg-[var(--sem-warn-bg)] px-2 text-[11px] font-bold text-[var(--sem-warn)] hover:bg-[var(--sem-warn)]/15"
+        >
+          <PlusCircle aria-hidden className="size-3" />
+          أجور إضافية: <span dir="ltr">{fmt(props.extraChargeAmount!)}</span> د.ع
+        </button>
+      )}
+      {/* ٨/٨ — شفافية أجرة التوصيل غير المقبوضة في الكاونتر (COURIER/SHOP): عرض مختصر دون تكرار إجمالي الزبون */}
       {orderDelivery &&
         orderDelivery.feeCollection !== "COUNTER" &&
         orderDelivery.fee > 0 &&
@@ -101,9 +127,7 @@ export function ReceptionPaymentSummary(
           <span className="inline-flex items-center gap-1 rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-2 py-0.5 text-[11px] font-bold text-[var(--sem-warn)]">
             <Truck aria-hidden className="size-3" /> توصيل (
             {orderDelivery.partyName}): المندوب يقبض{" "}
-            <span dir="ltr">{fmt(orderDelivery.fee)}</span> من الزبون — إجمالي
-            ما يدفعه الزبون{" "}
-            <span dir="ltr">{fmt(expectedNow + orderDelivery.fee)}</span>
+            <span dir="ltr">{fmt(orderDelivery.fee)}</span>
           </span>
         ) : (
           <span className="inline-flex items-center gap-1 rounded-md border border-muted-foreground/30 bg-muted/40 px-2 py-0.5 text-[11px] font-bold text-muted-foreground">
@@ -118,6 +142,7 @@ export function ReceptionPaymentSummary(
           <Ticket aria-hidden className="size-3" /> {couponLabel ?? couponCode}
           <button
             type="button"
+            data-compact-control=""
             onClick={clearCoupon}
             className="font-semibold underline text-destructive hover:text-destructive/80"
           >
@@ -125,10 +150,11 @@ export function ReceptionPaymentSummary(
           </button>
         </span>
       ) : (
-        <div className="inline-flex items-center gap-1 rounded-md border border-dashed border-primary/40 bg-card px-2 py-0.5 text-foreground transition-colors hover:border-primary">
+        <div className="inline-flex h-7 items-center gap-1 rounded-md border border-dashed border-primary/40 bg-card px-2 text-foreground transition-colors hover:border-primary">
           <Ticket aria-hidden className="size-3 text-primary" />
           <input
             type="text"
+            data-compact-control=""
             value={couponInput}
             onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
             onKeyDown={(e) => {
@@ -138,15 +164,16 @@ export function ReceptionPaymentSummary(
               }
             }}
             placeholder="كود الكوبون"
-            className="w-20 bg-transparent text-xs font-bold uppercase outline-none placeholder:text-muted-foreground/60"
+            className="h-6 w-20 bg-transparent text-xs font-bold uppercase outline-none placeholder:text-muted-foreground/60"
             dir="ltr"
             disabled={couponPending || cartEmpty}
           />
           <button
             type="button"
+            data-compact-control=""
             disabled={couponPending || !couponInput.trim() || cartEmpty}
             onClick={applyCoupon}
-            className="rounded bg-primary px-1.5 py-0.5 text-[10px] font-bold text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-40"
+            className="h-5 rounded bg-primary px-1.5 text-[10px] font-bold text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-40"
           >
             {couponPending ? "…" : "تطبيق"}
           </button>
@@ -176,6 +203,7 @@ export function ReceptionPaymentSummary(
             <input
               type="text"
               inputMode="decimal"
+              data-compact-control=""
               value={
                 pctFocused
                   ? pctDraft
@@ -233,12 +261,13 @@ export function ReceptionPaymentSummary(
               placeholder="0"
               aria-label="نسبة خصم الفاتورة"
               dir="ltr"
-              className="w-10 min-w-0 bg-transparent text-center text-sm font-black tabular-nums outline-none"
+              className="h-6 w-10 min-w-0 bg-transparent text-center text-sm font-black tabular-nums outline-none"
             />
           ) : (
             <input
               type="text"
               inputMode="decimal"
+              data-compact-control=""
               value={amountDraft}
               onFocus={() => setAmountFocused(true)}
               onChange={(e) => {
@@ -286,7 +315,7 @@ export function ReceptionPaymentSummary(
               placeholder="0"
               aria-label="مبلغ خصم الفاتورة"
               dir="ltr"
-              className="w-16 min-w-0 bg-transparent text-center text-sm font-black tabular-nums outline-none"
+              className="h-6 w-16 min-w-0 bg-transparent text-center text-sm font-black tabular-nums outline-none"
             />
           )}
           <div
@@ -296,13 +325,14 @@ export function ReceptionPaymentSummary(
           >
             <button
               type="button"
+              data-compact-control=""
               onClick={() => {
                 if (discountMode === "pct") return;
                 setDiscountMode("pct");
               }}
               aria-pressed={discountMode === "pct"}
               className={cn(
-                "rounded px-1.5 py-0.5 leading-none transition-colors",
+                "h-5 rounded px-1.5 leading-none transition-colors",
                 discountMode === "pct"
                   ? "bg-primary text-primary-foreground"
                   : "text-muted-foreground hover:text-foreground",
@@ -312,6 +342,7 @@ export function ReceptionPaymentSummary(
             </button>
             <button
               type="button"
+              data-compact-control=""
               onClick={() => {
                 if (discountMode === "amount") return;
                 setAmountDraft(
@@ -322,7 +353,7 @@ export function ReceptionPaymentSummary(
               aria-pressed={discountMode === "amount"}
               disabled={!canUseAmountMode}
               className={cn(
-                "rounded px-1.5 py-0.5 leading-none transition-colors disabled:opacity-40",
+                "h-5 rounded px-1.5 leading-none transition-colors disabled:opacity-40",
                 discountMode === "amount"
                   ? "bg-primary text-primary-foreground"
                   : "text-muted-foreground hover:text-foreground",
@@ -340,18 +371,50 @@ export function ReceptionPaymentSummary(
               </span>
               <button
                 type="button"
+                data-compact-control=""
                 onClick={() => {
                   setAmountDraft("");
                   setInvoiceDiscountPct("");
                 }}
                 aria-label="إزالة خصم الفاتورة"
-                className="inline-flex size-4 items-center justify-center rounded hover:bg-[var(--sem-warn)]/20"
+                className="inline-flex size-5 items-center justify-center rounded hover:bg-[var(--sem-warn)]/20"
               >
                 <X aria-hidden className="size-3" strokeWidth={2.5} />
               </button>
             </>
           )}
         </div>
+      )}
+
+      {splitTender && (
+        <SplitTenderButton
+          compact
+          draft={splitTender}
+          due={String(props.chargesOnly ? (props.extraChargeAmount ?? 0) : expectedNow)}
+          disabled={
+            submitting ||
+            (cartEmpty && !props.chargesOnly) ||
+            !hasShift ||
+            (!splitTender.active && !!splitDisabledReason)
+          }
+          reason={splitDisabledReason}
+        />
+      )}
+
+      {deferredAvailable && (
+        <button
+          type="button"
+          data-compact-control=""
+          onClick={() => setDeferred(!deferred)}
+          className={cn(
+            "h-7 rounded-lg border px-2 text-xs font-bold transition-colors",
+            deferred
+              ? "border-[var(--sem-warn)] bg-[var(--sem-warn-bg)] text-[var(--sem-warn)]"
+              : "text-muted-foreground hover:bg-muted",
+          )}
+        >
+          آجل (ذمّة)
+        </button>
       )}
 
       <div className="ms-auto flex items-baseline gap-1.5">

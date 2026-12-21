@@ -493,23 +493,26 @@ function WorkflowReturnSourceCardContent({
   }
 
   return (
-    <Card className="mx-auto max-w-4xl gap-3 p-3">
-      <WorkflowInquirySummaryCard
-        preview={current}
-        onClear={locked ? undefined : onClear}
-        printActions={
-          <WorkflowPrintActions
-            branchId={branchId}
-            preview={current}
-            mode="return"
-          />
-        }
-      />
-      {aftercare && (
-        <p className="text-xs font-bold text-[var(--sem-warn)]">
-          معالجة على حساب المكتبة
-        </p>
-      )}
+    <div className="mx-auto max-w-7xl grid grid-cols-1 items-start gap-3 xl:grid-cols-[minmax(360px,0.95fr)_minmax(440px,1.15fr)]">
+      <div className="space-y-3">
+        <WorkflowInquirySummaryCard
+          preview={current}
+          onClear={locked ? undefined : onClear}
+          printActions={
+            <WorkflowPrintActions
+              branchId={branchId}
+              preview={current}
+              mode="return"
+            />
+          }
+        />
+        {aftercare && (
+          <p className="rounded-lg border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-3 py-1.5 text-xs font-bold text-[var(--sem-warn)]">
+            معالجة على حساب المكتبة
+          </p>
+        )}
+      </div>
+      <Card className="gap-3 p-3.5">
       <label className="space-y-1 text-sm">
         سبب الرجوع والدليل
         <Input
@@ -744,6 +747,7 @@ function WorkflowReturnSourceCardContent({
           }}
         />
       )}
-    </Card>
+      </Card>
+    </div>
   );
 }

@@ -482,8 +482,7 @@ function LegacyReturnContext({
   const activeShipment = source?.activeConsignment;
   const cancelled = (order.data?.status ?? source?.status) === "CANCELLED";
   return (
-    <div className="mx-auto max-w-2xl space-y-4">
-      {!source && <WorkflowResetButton onReset={onClear} disabled={frozen} />}
+    <div className="mx-auto max-w-5xl space-y-3">
       {source?.kind === "invoice" && (
         <Card className="gap-0 p-4">
           <h2 className="mb-3 font-extrabold">نوع الإجراء</h2>
@@ -525,10 +524,15 @@ function LegacyReturnContext({
         </div>
       )}
       {!source && (
-        <div className="rounded border border-dashed p-6 text-center">
-          <ScanLine aria-hidden className="mx-auto size-8 text-destructive" />
-          <p className="mt-2 font-semibold">امسح باركود الطلب أو الفاتورة</p>
-          <div className="mt-4 flex gap-2">
+        <div className="rounded-xl border border-dashed p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="flex items-center gap-2 font-semibold">
+              <ScanLine aria-hidden className="size-5 text-destructive" />
+              امسح باركود الطلب أو الفاتورة
+            </p>
+            <WorkflowResetButton onReset={onClear} disabled={frozen} />
+          </div>
+          <div className="flex gap-2">
             <UnifiedSearchInput
               ref={inputRef}
               value={barcode}

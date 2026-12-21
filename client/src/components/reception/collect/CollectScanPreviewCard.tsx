@@ -7,6 +7,7 @@ import { preopenDocumentWindow } from "@/lib/printing/print";
 import type { InvoicePaymentReceiptData } from "@/lib/printing/cashierLifecycleReceipts";
 import type { RouterInputs } from "@/lib/trpc";
 import { WorkflowPrintActions } from "@/components/delivery/workflow/WorkflowPrintActions";
+import { WorkflowInquirySummaryCard } from "@/components/delivery/workflow/WorkflowInquirySummaryCard";
 import { PartialDeliverySettlementButton } from "@/components/delivery/PartialDeliverySettlementButton";
 import type { SelectedCourierShipment } from "@/lib/deliveryOperations";
 import type { WorkflowScanPreview } from "@shared/deliveryWorkflow";
@@ -122,12 +123,11 @@ export function CollectScanPreviewCard(p: CollectScanPreviewCardProps) {
   const { scanContext, pendingCustomerCollection, partialCollection } = p;
   return (
     <div ref={p.scanContextRef}>
-      <Card className="p-3 space-y-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <strong dir="ltr">{scanContext.preview.printSource.number}</strong>
-          {(scanContext.preview.group?.invoiceIds?.length ??
-            scanContext.preview.group?.consignmentIds?.length ??
-            0) > 1 && (
+      <Card className="p-3 space-y-2.5">
+        {(scanContext.preview.group?.invoiceIds?.length ??
+          scanContext.preview.group?.consignmentIds?.length ??
+          0) > 1 && (
+          <div className="flex flex-wrap items-center gap-2">
             <Badge variant="outline" className="text-[11px] font-bold tabular-nums">
               شحنة مجمعة ·{" "}
               {scanContext.preview.group?.invoiceIds?.length ??
@@ -137,16 +137,17 @@ export function CollectScanPreviewCard(p: CollectScanPreviewCardProps) {
                 ? ` (${scanContext.preview.summaries.parcel.shipmentNumber})`
                 : ""}
             </Badge>
-          )}
-        </div>
-        <p className="text-sm">
-          مطالبة العميل الحالية {fmt(scanContext.preview.money.codAmount)} د.ع ·
-          أمانة الأجرة {fmt(scanContext.preview.money.heldDeliveryFee)} د.ع
-        </p>
-        <WorkflowPrintActions
-          branchId={scanContext.preview.source.branchId}
+          </div>
+        )}
+        <WorkflowInquirySummaryCard
           preview={scanContext.preview}
-          mode="collect"
+          printActions={
+            <WorkflowPrintActions
+              branchId={scanContext.preview.source.branchId}
+              preview={scanContext.preview}
+              mode="collect"
+            />
+          }
         />
         {partialCollection && (
           <div className="space-y-2 rounded-md border p-3" role="status">
