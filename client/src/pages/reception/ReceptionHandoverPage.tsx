@@ -579,7 +579,10 @@ export default function ReceptionHandoverPage() {
     },
   });
 
-  async function executeCreditHandover(approval?: Parameters<typeof deliverMut.mutate>[0]["managerApproval"]) {
+  async function executeCreditHandover(
+    approval?: Parameters<typeof deliverMut.mutate>[0]["managerApproval"],
+    opts?: { skipDeliveryReclassCheck?: boolean },
+  ) {
     if (!scanned || !remainingDue) return;
     if (scanned.kind === "invoice") {
       convertInvoiceToCreditMut.mutate({
@@ -588,7 +591,8 @@ export default function ReceptionHandoverPage() {
       });
       return;
     }
-    const needsAutoPickupConversion = Boolean(scanned.hasDelivery);
+    const needsAutoPickupConversion =
+      !opts?.skipDeliveryReclassCheck && Boolean(scanned.hasDelivery);
     if (needsAutoPickupConversion && Number(feeHeldQ.data?.net ?? "0") > 0) {
       setPendingDebtApproval(approval ?? null);
       setShowReclassify(true);
@@ -1197,7 +1201,9 @@ export default function ReceptionHandoverPage() {
                   if (pendingDebtApproval) {
                     const savedApproval = pendingDebtApproval;
                     setPendingDebtApproval(null);
-                    void executeCreditHandover(savedApproval);
+                    void executeCreditHandover(savedApproval, {
+                      skipDeliveryReclassCheck: !payload.hasDelivery,
+                    });
                     return;
                   }
                   notify.ok("تم تحديث طريقة التسليم إلى استلام مباشر — يمكنك إتمام التسليم الآن");
