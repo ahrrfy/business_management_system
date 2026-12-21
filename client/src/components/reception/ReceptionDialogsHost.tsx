@@ -339,7 +339,7 @@ export function ReceptionDialogsHost(props: ReceptionDialogsHostProps) {
           onCloseDeliveryDeparture={() => setDeliveryDeparture(null)}
           onReprint={onReprintLast}
           onReprintLabel={() => {
-            const snap = deliveryDeparture ?? null;
+            const snap = deliveryDeparture ?? lastSale.deliveryDepartureSnapshot ?? null;
             if (!lastSale.workOrders.length) {
               const reprintWin = preopenShippingLabelWindow();
               const render = async () => {

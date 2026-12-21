@@ -4,10 +4,12 @@ import {
   customers,
   deliveryConsignments,
   deliveryLedgerEntries,
+  deliveryParties,
   deliveryShipmentMembers,
   invoices,
   onlineOrders,
   receipts,
+  users,
   workOrderEvents,
   workOrders,
 } from "../../../../drizzle/schema";
@@ -2053,6 +2055,25 @@ export async function loadWorkflowPreviewTx(
         : "تتاح بوليصة المعالجة ضمن إسناد دفعة المعالجة",
     ),
   ];
+  const parcelMetaTarget = leaderMember ?? cn ?? null;
+  let parcelPartyName: string | null = null;
+  let parcelDriverName: string | null = null;
+  if (parcelMetaTarget?.partyId != null && Number(parcelMetaTarget.partyId) > 0) {
+    const [partyRow] = await tx
+      .select({ name: deliveryParties.name })
+      .from(deliveryParties)
+      .where(eq(deliveryParties.id, Number(parcelMetaTarget.partyId)))
+      .limit(1);
+    parcelPartyName = partyRow?.name ?? null;
+  }
+  if (parcelMetaTarget?.assignedUserId != null && Number(parcelMetaTarget.assignedUserId) > 0) {
+    const [driverRow] = await tx
+      .select({ name: users.name })
+      .from(users)
+      .where(eq(users.id, Number(parcelMetaTarget.assignedUserId)))
+      .limit(1);
+    parcelDriverName = driverRow?.name ?? null;
+  }
   const summaries: WorkflowScanPreview["summaries"] = {
     commercial: {
       documentNumber: number,
@@ -2070,6 +2091,9 @@ export async function loadWorkflowPreviewTx(
         cn?.dispatchedAt?.toISOString() ??
         null,
       physicallyReturned: physicallyReceived,
+      partyName: parcelPartyName,
+      driverName: parcelDriverName,
+      externalTrackingRef: parcelMetaTarget?.externalTrackingRef ?? null,
     },
     inventory: {
       custodyTracked: custodyRows.length > 0,

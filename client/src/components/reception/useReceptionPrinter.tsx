@@ -1,11 +1,9 @@
 import { useEffect } from "react";
+import { usePrinterConnection } from "@/hooks/usePrinterConnection";
 import { notify } from "@/lib/notify";
 import {
   getServerBridgeStatus,
-  isWebUsbSupported,
-  pairPrinter,
   serverPrintTest,
-  tryReconnectPrinter,
 } from "@/lib/printing/print";
 export interface useReceptionPrinterInput {
   setPrinterReady: React.Dispatch<React.SetStateAction<boolean>>;
@@ -17,14 +15,14 @@ export function useReceptionPrinter({
   setPrinterReady,
   setBridge,
 }: useReceptionPrinterInput) {
+  const { printerReady, connect } = usePrinterConnection("receipt");
+
+  useEffect(() => {
+    setPrinterReady(printerReady);
+  }, [printerReady, setPrinterReady]);
+
   const connectPrinter = async () => {
-    try {
-      await pairPrinter();
-      setPrinterReady(true);
-      notify.ok("تم ربط طابعة الإيصالات");
-    } catch (e: unknown) {
-      notify.err(e, "تعذّر ربط الطابعة");
-    }
+    await connect();
   };
 
   const testServerPrint = async () => {
@@ -37,37 +35,13 @@ export function useReceptionPrinter({
     }
   };
 
-  // نفس تكامل الطابعة في كاشير التجزئة وكاشير الطباعة: حالة جسر الخادم،
-  // وإعادة ربط WebUSB الصامتة عند فتح الشاشة أو إعادة توصيل الطابعة.
   useEffect(() => {
     getServerBridgeStatus()
       .then(setBridge)
       .catch(() => {
         /* الجسر اختياري */
       });
-  }, []);
-
-  useEffect(() => {
-    if (!isWebUsbSupported()) return;
-    tryReconnectPrinter()
-      .then((ok) => setPrinterReady(ok))
-      .catch(() => setPrinterReady(false));
-
-    const usb = (navigator as unknown as { usb?: EventTarget }).usb;
-    if (!usb) return;
-    const onConnect = () => {
-      tryReconnectPrinter()
-        .then((ok) => setPrinterReady(ok))
-        .catch(() => setPrinterReady(false));
-    };
-    const onDisconnect = () => setPrinterReady(false);
-    usb.addEventListener("connect", onConnect);
-    usb.addEventListener("disconnect", onDisconnect);
-    return () => {
-      usb.removeEventListener("connect", onConnect);
-      usb.removeEventListener("disconnect", onDisconnect);
-    };
-  }, []);
+  }, [setBridge]);
 
   return { connectPrinter, testServerPrint };
 }

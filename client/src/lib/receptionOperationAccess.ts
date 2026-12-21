@@ -22,7 +22,7 @@ export function receptionInvoiceActions(user: OperationUser | null | undefined) 
   return {
     canReadInvoice: allowed("sales.get"),
     canCollect: allowed("reception.collectOnInvoice"),
-    canConfirmExternalPayment: allowed("sales.initiateExternalPayment") && allowed("sales.confirmExternalPayment"),
+    canConfirmExternalPayment: allowed("reception.initiateExternalPayment") && allowed("reception.confirmExternalPayment"),
     canDispatch: allowed("delivery.dispatchInvoice") && allowed("delivery.listParties"),
     canCorrect: allowed("sales.lookupForCorrection") && allowed("sales.get") && allowed("catalog.byUnitIds") &&
       (allowed("sales.reissue") || allowed("salesControl.requestExchange")),

@@ -35,6 +35,10 @@ export interface WorkOrderReceiptData {
   hasDelivery?: boolean | null;
   deliveryFee?: string | number | null;
   deliveryFeeCollection?: "COURIER" | "COUNTER" | "SHOP" | null;
+  deliveryPartyName?: string | null;
+  recipientName?: string | null;
+  recipientPhone?: string | null;
+  deliveryAddress?: string | null;
   notes?: string | null;
   /** بطاقة تشغيل ورشة المطبعة — تخفي جميع الأسعار والعربون والأجور المالية وتُبرز الكمية والموعد والمواصفات كاملةً. */
   hideFinancials?: boolean;

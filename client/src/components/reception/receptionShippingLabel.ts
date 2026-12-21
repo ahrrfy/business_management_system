@@ -22,10 +22,18 @@ export function triggerReceptionShippingLabel(
   const rawTotal = firstWo
     ? round2(moneyInput(firstWo.total))
     : round2(moneyInput(firstRec?.total));
-  const rawDeposit = firstWo ? round2(moneyInput(firstWo.paidUpfront)) : D(0);
+  const rawDeposit = firstWo
+    ? round2(moneyInput(firstWo.paidUpfront))
+    : firstRec?.paid != null
+      ? round2(moneyInput(firstRec.paid))
+      : D(0);
   const rawBalance = firstWo
     ? round2(moneyInput(firstWo.balanceDue ?? rawTotal.toFixed(2)))
-    : rawTotal;
+    : firstRec?.credit != null
+      ? round2(moneyInput(firstRec.credit))
+      : D(0).lte(rawTotal.minus(rawDeposit))
+        ? round2(rawTotal.minus(rawDeposit))
+        : D(0);
 
   const subtotal: string | null = rawTotal.gt(0) ? rawTotal.toFixed(2) : null;
   const paidAmount: string | null = rawDeposit.gt(0) ? rawDeposit.toFixed(2) : null;
@@ -87,6 +95,9 @@ export function triggerReceptionShippingLabel(
         }
       : {}),
     paidAmount,
+    feeCollection: deliveryDeparture?.feeCollection ?? null,
+    paidShippingFee:
+      deliveryDeparture?.feeCollection === "COUNTER" ? shippingFee : null,
     paymentState: resolveShippingLabelPaymentState(dueDec.toNumber()),
     isReprint: options?.isReprint,
     qrUrl,

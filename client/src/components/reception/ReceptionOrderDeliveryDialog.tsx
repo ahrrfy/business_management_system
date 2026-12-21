@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { IntlPhoneInput } from "@/components/form/IntlPhoneInput";
+import { isValidIqMobile, toLocalIqMobileDigits } from "@/components/form/PhoneDigitsInput";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { D, round2 } from "@/lib/money";
 import {
@@ -71,6 +72,15 @@ export function ReceptionOrderDeliveryDialog({
     setValidationError(null);
   }, [open, value, defaultRecipientName, defaultRecipientPhone, isPromoFreeShipping]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const selectedParty = parties.find((p) => Number(p.id) === Number(partyId)) ?? null;
@@ -91,7 +101,15 @@ export function ReceptionOrderDeliveryDialog({
       setValidationError("اختر جهة التوصيل او المندوب اولا.");
       return;
     }
-    if (hasParty && !address.trim()) {
+    if (!recipientName.trim()) {
+      setValidationError("اكتب اسم المستلم اولا.");
+      return;
+    }
+    if (!isValidIqMobile(toLocalIqMobileDigits(recipientPhone.trim()))) {
+      setValidationError("اكتب رقم هاتف المستلم الصحيح (11 رقما تبدأ بـ 07).");
+      return;
+    }
+    if (!address.trim()) {
       setValidationError("اكتب عنوان التوصيل التفصيلي.");
       return;
     }

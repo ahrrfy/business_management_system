@@ -128,7 +128,8 @@ export function CustomerHandoverList({
               s.memberIds.includes(row.id),
             );
             const isReadyRemittable =
-              isDelivered && D(row.cashInCourierCustody ?? "0").gt(0);
+              (isDelivered || row.status === "RETURNED" || row.parcelStatus === "RETURNED") &&
+              D(row.cashInCourierCustody ?? "0").gt(0);
 
             return (
               <div
@@ -236,7 +237,7 @@ export function CustomerHandoverList({
                     <span>
                       المتبقي للتوريد:{" "}
                       <strong className="text-foreground tabular-nums">
-                        {fmt(cod.toFixed(2))} د.ع
+                        {fmt(D(row.cashInCourierCustody ?? "0").gt(0) ? String(row.cashInCourierCustody) : cod.toFixed(2))} د.ع
                       </strong>
                     </span>
                     {D(row.collectedAmount).gt(0) && (
@@ -248,7 +249,7 @@ export function CustomerHandoverList({
                   </div>
                 </div>
                 <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
-                  {isReadyRemittable && canReceiveCash && (
+                  {isReadyRemittable && (
                     <Button
                       size="sm"
                       variant={selectedShipment ? "default" : "outline"}

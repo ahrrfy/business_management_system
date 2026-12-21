@@ -1,4 +1,5 @@
 import { CheckCircle2, FilePenLine, ShoppingCart, Truck } from "lucide-react";
+import { Link } from "wouter";
 import { Button } from "@/components/ui/button";
 import { FulfillmentShortcuts } from "@/components/fulfillment/FulfillmentShortcuts";
 import { canSeeGate } from "@/lib/navVisibility";
@@ -69,38 +70,38 @@ export function ReceptionCartHeaderBar({
           <Truck aria-hidden className="size-3.5" />
           {rawOrderDelivery ? `توصيل: ${rawOrderDelivery.partyName ?? "محدد"}` : "توصيل الطلب"}
         </Button>
-        <a
+        <Link
           href="/reception/drafts"
           className="inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-xs font-extrabold hover:bg-muted"
         >
           المسودات
-        </a>
+        </Link>
         <FulfillmentShortcuts branchId={branchId} offline={offline} />
         {showWorkflow && (
-          <a
+          <Link
             href="/reception/workflow?section=edit"
             className="inline-flex items-center gap-1.5 rounded-lg border border-primary/50 bg-primary/5 px-2 py-1 text-xs font-extrabold text-primary hover:bg-primary/10"
           >
             <FilePenLine aria-hidden className="size-3.5" /> تعديل فاتورة
-          </a>
+          </Link>
         )}
         {showHandover && (
-          <a
+          <Link
             href="/reception/handover"
             className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--sem-pos)]/50 bg-[var(--sem-pos-bg)] px-2 py-1 text-xs font-extrabold text-[var(--sem-pos)] hover:opacity-90"
             title="تسليم الطلبات الجاهزة للزبون مباشرة"
           >
             <CheckCircle2 aria-hidden className="size-3.5" /> تسليم مباشر
-          </a>
+          </Link>
         )}
         {showWorkflow && (
-          <a
+          <Link
             href="/reception/workflow"
             className="inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-xs font-extrabold hover:bg-muted"
             title="إسناد للمندوب والتوصيل"
           >
             <Truck aria-hidden className="size-3.5" /> إسناد وتوصيل
-          </a>
+          </Link>
         )}
       </div>
     </div>

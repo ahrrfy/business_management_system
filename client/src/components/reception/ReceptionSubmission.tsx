@@ -1,7 +1,7 @@
 import { validateReceptionDigitalCart } from "@/components/reception/ReceptionDigitalValidation";
 import type { RouterOutputs } from "@/lib/trpc";
 import type { OrderDeliveryValue } from "@/components/reception/ReceptionTypes";
-import { isValidIqMobile } from "@/components/form/PhoneDigitsInput";
+import { isValidIqMobile, toLocalIqMobileDigits } from "@/components/form/PhoneDigitsInput";
 import { type CustomizationData } from "@/components/CustomizationDialog";
 
 import Decimal from "decimal.js";
@@ -278,14 +278,20 @@ export async function prepareReceptionSubmission({
     }
   }
   const hasCustomLines = customWithDeposits.length > 0;
-  // طلب الدفع عند الاستلام يتطلب معرفة المستلم (اسمه وهاتفه)
-  if (isReserve) {
+  // طلب الدفع عند الاستلام أو التوصيل يتطلب معرفة المستلم (اسمه وهاتفه) سواء من الزر الأخضر أو الأزرق.
+  if (isReserve || Boolean(orderDelivery)) {
+    const effectivePhone = toLocalIqMobileDigits(
+      receptionPhone.trim() || orderDelivery?.recipientPhone?.trim() || "",
+    );
+    const effectiveName = customer.name.trim() || orderDelivery?.recipientName?.trim() || "";
     if (
       !customer.customerId &&
-      (!isValidIqMobile(receptionPhone) || customer.name.trim().length < 2)
+      (!isValidIqMobile(effectivePhone) || effectiveName.length < 2)
     ) {
       notify.err(
-        "للدفع عند الاستلام يرجى إدخال اسم العميل ورقم هاتفه العراقي (١١ رقماً تبدأ بـ07)",
+        orderDelivery
+          ? "لطلب التوصيل يرجى إدخال اسم المستلم ورقم هاتفه العراقي (11 رقماً تبدأ بـ07)"
+          : "للدفع عند الاستلام يرجى إدخال اسم العميل ورقم هاتفه العراقي (11 رقماً تبدأ بـ07)",
       );
       customerSectionRef.current?.scrollIntoView({
         behavior: "smooth",

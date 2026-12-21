@@ -739,7 +739,7 @@ describe("Post-sale ReceiptOverlays & Cashier Helpers SSR verification", () => {
     expect(text).toContain("مجموع الأصناف / الطلبات 20,000 د.ع");
     expect(text).toContain("• قص وتغليف 3,000 د.ع");
     expect(text).toContain("الإجمالي النهائي 23,000 د.ع");
-    expect(text).toContain("المطلوب عند الاستلام (COD) 20,000");
+    expect(text).toContain("المطلوب عند الاستلام 20,000");
   });
 
   it("populates extraCharges.payments in buildPrintPosReceipt and preserves extraChargesSnapshot & skipPrint in preflight replay", () => {

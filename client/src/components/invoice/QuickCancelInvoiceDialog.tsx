@@ -214,20 +214,22 @@ export function InvoiceCancelCashSourcePicker({
           <ArrowRightLeft aria-hidden className="size-3" />
           درج الوردية
         </button>
-        <button
-          type="button"
-          onClick={() => setCashBucket("TREASURY")}
-          disabled={disabled}
-          aria-pressed={cashBucket === "TREASURY"}
-          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-bold transition-colors ${
-            cashBucket === "TREASURY"
-              ? "border-transparent bg-primary text-primary-foreground"
-              : "hover:bg-muted"
-          }`}
-        >
-          <ArrowRightLeft aria-hidden className="size-3" />
-          خزينة الفرع
-        </button>
+        {isApproverRole && (
+          <button
+            type="button"
+            onClick={() => setCashBucket("TREASURY")}
+            disabled={disabled}
+            aria-pressed={cashBucket === "TREASURY"}
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-bold transition-colors ${
+              cashBucket === "TREASURY"
+                ? "border-transparent bg-primary text-primary-foreground"
+                : "hover:bg-muted"
+            }`}
+          >
+            <ArrowRightLeft aria-hidden className="size-3" />
+            خزينة الفرع
+          </button>
+        )}
       </div>
 
       {cashBucket === "DRAWER" ? (

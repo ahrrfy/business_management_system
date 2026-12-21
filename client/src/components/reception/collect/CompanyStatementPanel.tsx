@@ -228,7 +228,7 @@ export function CompanyStatementPanel(p: CompanyStatementPanelProps) {
         releaseStatementGroupKeys={p.releaseStatementGroupKeys}
       />
 
-      {canReceiveSelectedTender && (p.statementSelectedRows.length > 0 || p.hasPendingStatement) && (
+      {(p.statementSelectedRows.length > 0 || p.hasPendingStatement) && (
         <div className="rounded-xl border border-[var(--sem-pos)]/30 bg-[var(--sem-pos-bg)]/20 p-4 space-y-3">
           <p className="text-sm font-extrabold text-[var(--sem-pos)]">
             مطابقة كشف الجهة وتوريد الصافي للمكتبة
@@ -253,13 +253,13 @@ export function CompanyStatementPanel(p: CompanyStatementPanelProps) {
               <span className="font-extrabold text-sm">{p.statementSelectedRows.length} طرود</span>
             </div>
             <div>
-              <span className="text-muted-foreground block">مجموع الـ COD</span>
+              <span className="text-muted-foreground block">مجموع المطلوب عند الاستلام</span>
               <span className="font-extrabold text-sm">
                 {fmt(p.statementSelectedCodTotal.toFixed(2))} د.ع
               </span>
             </div>
             <div>
-              <span className="text-muted-foreground block">صافي النقد المتوقع</span>
+              <span className="text-muted-foreground block">الصافي المتوقع للتوريد</span>
               <span className="font-extrabold text-sm text-[var(--sem-pos)]">
                 {p.statementFeeNeedsExplicit
                   ? "يتطلب مطابقة الاستقطاع"

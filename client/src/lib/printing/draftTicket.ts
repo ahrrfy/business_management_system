@@ -51,6 +51,14 @@ export interface DraftTicketData {
   items: Array<{ name: string; quantity: string | number; total: string }>;
   total: string;
   notes?: string | null;
+  orderDelivery?: {
+    partyName?: string | null;
+    fee?: string | number | null;
+    feeCollection?: "COURIER" | "COUNTER" | "SHOP" | null;
+    recipientName?: string | null;
+    recipientPhone?: string | null;
+    address?: string | null;
+  } | null;
 }
 
 /** ش٤ — سند قبض عربونٍ على طلبٍ محفوظ: إثبات الزبون قبل وجود فاتورة. يحمل رقم الطلب
@@ -205,6 +213,25 @@ export function buildDraftTicketDoc(d: DraftTicketData): PrintDoc {
       ...(d.contactName ? [`الزبون: ${d.contactName}`] : []),
       ...(d.contactPhone ? [`الهاتف: ${d.contactPhone}`] : []),
       ...(d.cashierName ? [`الموظف: ${d.cashierName}`] : []),
+      ...(d.orderDelivery
+        ? [
+            `التوصيل: ${d.orderDelivery.partyName || "يُحدد عند الإسناد"}`,
+            ...(d.orderDelivery.recipientName ? [`المستلم: ${d.orderDelivery.recipientName}`] : []),
+            ...(d.orderDelivery.recipientPhone ? [`هاتف المستلم: ${d.orderDelivery.recipientPhone}`] : []),
+            ...(d.orderDelivery.address ? [`العنوان: ${d.orderDelivery.address}`] : []),
+            ...(D(d.orderDelivery.fee ?? 0).gt(0)
+              ? [
+                  `أجرة التوصيل: ${fmtIqd(d.orderDelivery.fee)} (${
+                    d.orderDelivery.feeCollection === "COUNTER"
+                      ? "مقبوضة بالمكتبة"
+                      : d.orderDelivery.feeCollection === "SHOP"
+                        ? "على المكتبة"
+                        : "يدفعها الزبون للمندوب"
+                  })`,
+                ]
+              : []),
+          ]
+        : []),
     ],
     columns: ["الصنف", "الكمية", "الإجمالي"],
     rows: d.items.map((it) => [it.name, fmtQty(it.quantity), fmtIqd(it.total)]),

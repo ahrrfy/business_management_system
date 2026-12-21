@@ -96,7 +96,7 @@ export function DeliveryDepartureOverlay({
   open,
   onClose,
   data,
-  durationMs = 6000,
+  durationMs = 10000,
 }: DeliveryDepartureOverlayProps) {
   const [soundEnabled, setSoundEnabled] = useState(() => isAudioFeedbackEnabled());
   const [progress, setProgress] = useState(100);
@@ -227,6 +227,16 @@ export function DeliveryDepartureOverlay({
 
           {/* أزرار التحكم في الزوايا العلوية */}
           <div className="absolute top-3 left-3 z-30 flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setIsPaused((prev) => !prev)}
+              className="rounded-full border border-border/70 bg-background/80 px-2.5 py-1 text-[11px] font-bold text-foreground hover:bg-muted transition-colors"
+              title={isPaused ? "استئناف العد التلقائي" : "إيقاف مؤقت للعد"}
+              aria-label={isPaused ? "استئناف العد التلقائي" : "إيقاف مؤقت للعد"}
+              aria-pressed={isPaused}
+            >
+              {isPaused ? "استئناف" : "إيقاف مؤقت"}
+            </button>
             <button
               type="button"
               data-audio-feedback="none"
