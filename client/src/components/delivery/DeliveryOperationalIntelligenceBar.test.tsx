@@ -98,7 +98,7 @@ describe("DeliveryOperationalIntelligenceBar", () => {
     expect(host.textContent).toContain("طرد مفتوح");
 
     // 450,000 + 250,000 = 700,000 د.ع
-    expect(host.textContent).toContain("مبالغ بعهدة المناديب (COD)");
+    expect(host.textContent).toContain("مبالغ بعهدة جهات التوصيل");
     expect(host.textContent).toContain("700,000");
   });
 

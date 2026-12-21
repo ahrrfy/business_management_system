@@ -5,6 +5,7 @@ import { confirm } from "@/lib/confirm";
 export interface WorkflowBranchBarProps {
   branchId: number | null | undefined;
   resetBlocked: boolean;
+  inline?: boolean;
   branchContext: {
     canOverride: boolean;
     branches: ReadonlyArray<{ id: number; name: string }>;
@@ -18,17 +19,24 @@ export interface WorkflowBranchBarProps {
 export function WorkflowBranchBar({
   branchId,
   resetBlocked,
+  inline = false,
   branchContext,
   onBranchSelected,
 }: WorkflowBranchBarProps) {
   return (
-    <div className="flex flex-wrap items-center gap-2 border-b bg-card px-3 py-2 text-sm">
-      <span>فرع العمل:</span>
+    <div
+      className={
+        inline
+          ? "flex flex-wrap items-center gap-1.5 text-xs"
+          : "flex flex-wrap items-center gap-2 border-b bg-card px-3 py-2 text-sm"
+      }
+    >
+      <span className={inline ? "font-semibold text-muted-foreground" : undefined}>فرع العمل:</span>
       {branchContext.canOverride ? (
         <AppSelect
           aria-label="فرع محطات سير العمل"
           value={branchId ? String(branchId) : ""}
-          className="w-56"
+          className={inline ? "h-8 w-40 text-xs font-bold" : "w-56"}
           disabled={resetBlocked}
           onValueChange={async (value) => {
             if (!value || Number(value) === branchId) return;

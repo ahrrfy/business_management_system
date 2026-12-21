@@ -29,7 +29,14 @@ import { DraftDetailsModal } from "@/pages/reception/ReceptionDraftsPage";
 import { canUserWaiveDeliveryFee } from "@shared/deliveryFeeCollection";
 import type { RecipeLineSelectionWithMeta } from "@shared/recipeVariantSelection";
 import { variantDisplayName } from "@shared/variantDisplay";
-import type { MutableRefObject } from "react";
+import type { MutableRefObject, ReactNode } from "react";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 
 const RECEPTION_TOKENS: PosTokens = {
   card: "#ffffff",
@@ -119,6 +126,9 @@ export interface ReceptionDialogsHostProps {
   digitalCheckoutBusy: boolean;
   digitalCheckoutError: string | null;
   finalizeDigitalPrepared: (id: number) => Promise<unknown>;
+  extraChargesOpen?: boolean;
+  setExtraChargesOpen?: (v: boolean) => void;
+  extraChargesContent?: ReactNode;
 }
 
 export function ReceptionDialogsHost(props: ReceptionDialogsHostProps) {
@@ -183,6 +193,9 @@ export function ReceptionDialogsHost(props: ReceptionDialogsHostProps) {
     setLineDiscount,
     cardsOpen,
     setCardsOpen,
+    extraChargesOpen,
+    setExtraChargesOpen,
+    extraChargesContent,
     addDigitalBasket,
     fulfillIntentId,
     setFulfillIntentId,
@@ -437,6 +450,20 @@ export function ReceptionDialogsHost(props: ReceptionDialogsHostProps) {
           }
         }}
       />
+
+      {setExtraChargesOpen && (
+        <Dialog open={Boolean(extraChargesOpen)} onOpenChange={setExtraChargesOpen}>
+          <DialogContent className="sm:max-w-lg max-h-[85dvh] overflow-y-auto" dir="rtl">
+            <DialogHeader>
+              <DialogTitle>أجور إضافية على الطلب</DialogTitle>
+              <DialogDescription>
+                أضف خدمات إضافية أو خصّص أجوراً معتمدة للزبون لتُدرج تلقائياً ضمن إجمالي الفاتورة.
+              </DialogDescription>
+            </DialogHeader>
+            {extraChargesContent}
+          </DialogContent>
+        </Dialog>
+      )}
     </>
   );
 }

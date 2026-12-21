@@ -36,6 +36,18 @@ const MODE_ICONS = {
   returns: PackageCheck,
 } as const;
 
+const MODE_TAB_ACTIVE_CLS: Record<WorkflowMode, string> = {
+  assignment: "border-primary bg-primary/10 text-primary",
+  money: "border-[var(--sem-pos)] bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]",
+  returns: "border-[var(--sem-warn)] bg-[var(--sem-warn-bg)] text-[var(--sem-warn)]",
+};
+
+const MODE_ACTION_ACTIVE_CLS: Record<WorkflowMode, string> = {
+  assignment: "border-primary bg-primary text-primary-foreground",
+  money: "border-[var(--sem-pos)] bg-[var(--sem-pos)] text-background",
+  returns: "border-[var(--sem-warn)] bg-[var(--sem-warn)] text-background",
+};
+
 const OPERATION_ICONS = {
   dispatch: ScanBarcode,
   cancelAssignment: Ban,
@@ -102,9 +114,9 @@ export function WorkflowModeNavigation({
                 if (!selected) onModeChange(mode.key);
               }}
               className={cn(
-                "flex min-h-12 items-center justify-center gap-2 border-s-2 border-transparent px-3 py-2 text-sm font-extrabold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset disabled:cursor-not-allowed disabled:opacity-55 sm:border-s-0 sm:border-b-2",
+                "flex min-h-10 items-center justify-center gap-2 border-s-2 border-transparent px-3 py-1.5 text-sm font-extrabold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset disabled:cursor-not-allowed disabled:opacity-55 sm:border-s-0 sm:border-b-2",
                 selected
-                  ? "border-primary bg-primary/5 text-primary"
+                  ? MODE_TAB_ACTIVE_CLS[mode.key]
                   : "text-muted-foreground hover:bg-muted/50 hover:text-foreground",
               )}
             >
@@ -116,7 +128,7 @@ export function WorkflowModeNavigation({
       </div>
 
       <div
-        className="flex min-h-11 flex-wrap items-center gap-2 px-3 py-2"
+        className="flex min-h-9 flex-wrap items-center gap-1.5 px-3 py-1"
         role="tablist"
         aria-label="إجراءات المحطة المختارة"
       >
@@ -152,9 +164,9 @@ export function WorkflowModeNavigation({
                 onSectionChange(operation.section);
               }}
               className={cn(
-                "inline-flex min-h-9 items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-55",
+                "inline-flex min-h-8 items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-55",
                 selected
-                  ? "border-primary bg-primary text-primary-foreground"
+                  ? MODE_ACTION_ACTIVE_CLS[activeMode]
                   : "border-border bg-background text-foreground hover:bg-muted",
               )}
             >
@@ -179,9 +191,9 @@ export function WorkflowModeNavigation({
                 title={disabled ? `${disabledReason} ${nextStep}` : sub.tooltip}
                 onClick={() => onCollectActionChange(sub.action)}
                 className={cn(
-                  "inline-flex min-h-9 items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-55",
+                  "inline-flex min-h-8 items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-55",
                   selected
-                    ? "border-primary bg-primary text-primary-foreground"
+                    ? MODE_ACTION_ACTIVE_CLS[activeMode]
                     : "border-border bg-background text-foreground hover:bg-muted",
                 )}
               >

@@ -44,9 +44,10 @@ interface PhoneDigitsInputProps {
   onChange: (digits: string) => void;
   className?: string;
   ariaLabel?: string;
+  compact?: boolean;
 }
 
-export function PhoneDigitsInput({ value, onChange, className, ariaLabel }: PhoneDigitsInputProps) {
+export function PhoneDigitsInput({ value, onChange, className, ariaLabel, compact = false }: PhoneDigitsInputProps) {
   const [national, setNational] = useState<string>(() => toDisplayNational(value || ""));
   const emittedRef = useRef<string>(toLocalIqMobileDigits(value || ""));
 
@@ -87,7 +88,8 @@ export function PhoneDigitsInput({ value, onChange, className, ariaLabel }: Phon
       <span
         aria-hidden
         className={cn(
-          "inline-flex h-11 shrink-0 items-center rounded-l-lg border border-r-0 px-2.5 font-mono text-xs font-black tabular-nums",
+          "inline-flex shrink-0 items-center rounded-l-lg border border-r-0 px-2 font-mono text-xs font-black tabular-nums",
+          compact ? "h-8" : "h-11",
           valid
             ? "border-[var(--sem-pos)] bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]"
             : "border-input bg-muted/50 text-muted-foreground",
@@ -99,13 +101,15 @@ export function PhoneDigitsInput({ value, onChange, className, ariaLabel }: Phon
         type="tel"
         inputMode="numeric"
         autoComplete="tel-national"
+        data-compact-control={compact ? "" : undefined}
         value={formatDisplayGroups(national)}
         placeholder="770 123 4567"
         aria-label={ariaLabel ?? "رقم الهاتف العراقي (10 أرقام بعد +964)"}
         onChange={handleChange}
         onPaste={handlePaste}
         className={cn(
-          "h-11 w-[170px] rounded-r-lg border px-2.5 font-mono text-sm font-bold tracking-wide tabular-nums outline-none transition-colors",
+          "w-[162px] rounded-r-lg border px-2 font-mono text-sm font-bold tracking-wide tabular-nums outline-none transition-colors",
+          compact ? "h-8" : "h-11",
           "focus:border-primary focus:ring-1 focus:ring-primary",
           valid
             ? "border-[var(--sem-pos)] bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]"

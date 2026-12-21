@@ -21,11 +21,13 @@ export function SplitTenderButton({
   due,
   disabled = false,
   reason,
+  compact = false,
 }: {
   draft: SplitTenderDraft;
   due: string;
   disabled?: boolean;
   reason?: string | null;
+  compact?: boolean;
 }) {
   const open = draft.editorOpen;
   const setOpen = draft.setEditorOpen;
@@ -36,6 +38,8 @@ export function SplitTenderButton({
         <Button
           type="button"
           size="sm"
+          data-compact-control={compact ? "" : undefined}
+          className={compact ? "h-7 gap-1 px-2 text-[11px] font-bold" : undefined}
           variant={draft.active ? "default" : "outline"}
           disabled={disabled}
           onClick={() => {
@@ -46,7 +50,9 @@ export function SplitTenderButton({
           <Split aria-hidden className="size-3.5" />
           {draft.active
             ? `دفع مقسّم · ${fmtAr(draft.tendered)} د.ع`
-            : "تقسيم الدفع (نقدي + بطاقة)"}
+            : compact
+              ? "تقسيم الدفع"
+              : "تقسيم الدفع (نقدي + بطاقة)"}
         </Button>
       </span>
       {open ? (

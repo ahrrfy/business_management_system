@@ -22,15 +22,22 @@ const FEE_COLLECTION_LABEL: Record<"COURIER" | "COUNTER" | "SHOP", string> = {
 };
 
 const PARCEL_STATUS_LABEL: Record<string, string> = {
+  PENDING: "قيد التجهيز",
   ASSIGNED: "مسندة لمندوب",
   PICKED_UP: "مستلمة من المندوب",
   IN_TRANSIT: "بالطريق",
   OUT_FOR_DELIVERY: "خارج للتوصيل",
   DELIVERED: "مسلمة للزبون",
+  FAILED: "فشل التسليم",
   RETURNED: "مرتجعة",
   RETURN_PENDING: "بانتظار استلام المرتجع",
   CANCELLED: "ملغاة",
 };
+
+export function parcelStatusLabel(status: string | null | undefined): string {
+  if (!status) return "لا توجد عهدة توصيل";
+  return PARCEL_STATUS_LABEL[status] ?? status;
+}
 
 function commercialStatusLabel(preview: WorkflowScanPreview): string {
   if (preview.source.kind === "workOrder") {
@@ -53,16 +60,21 @@ export function WorkflowInquirySummaryCard({
   const paidD = D(money?.paidAmount ?? 0);
   const parcel = preview.summaries?.parcel;
   const recipient = preview.recipient;
+  const docNumber =
+    preview.source?.number ||
+    preview.printSource?.number ||
+    parcel?.shipmentNumber ||
+    "—";
   const docTitle =
-    preview.source.kind === "invoice"
-      ? `فاتورة #${preview.source.number}`
-      : preview.source.kind === "workOrder"
-        ? `أمر شغل #${preview.source.number}`
-        : preview.source.kind === "onlineOrder"
-          ? `طلب متجر #${preview.source.number}`
-          : preview.source.kind === "consignment"
-            ? `إرسالية #${preview.source.number}`
-            : `#${preview.source.number}`;
+    preview.source?.kind === "invoice"
+      ? `فاتورة #${docNumber}`
+      : preview.source?.kind === "workOrder"
+        ? `أمر شغل #${docNumber}`
+        : preview.source?.kind === "onlineOrder"
+          ? `طلب متجر #${docNumber}`
+          : preview.source?.kind === "consignment"
+            ? `إرسالية #${docNumber}`
+            : `#${docNumber}`;
 
   return (
     <section

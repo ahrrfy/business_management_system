@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   CheckCircle2,
-  Package,
   Printer,
   ScanLine,
   Trash2,
@@ -36,6 +35,7 @@ import {
   useWorkflowResetBlocked,
   useWorkflowResetGuard,
 } from "./workflowScanReset";
+import { WorkflowInquirySummaryCard } from "./WorkflowInquirySummaryCard";
 import type {
   WorkflowDispatchBatchInput,
   WorkflowDispatchBatchResult,
@@ -672,7 +672,7 @@ export function WorkflowDispatchStation({
     );
 
   return (
-    <div className="mx-auto max-w-4xl space-y-3">
+    <div className="mx-auto max-w-7xl space-y-3">
       {committed && (
         <Card className="gap-2 p-3" role="status">
           <div className="flex flex-wrap items-center gap-2">
@@ -704,24 +704,28 @@ export function WorkflowDispatchStation({
           </div>
         </Card>
       )}
-      <Card className="gap-3 p-3">
-        <WorkflowResetButton
-          onReset={resetLookup}
-          disabled={formFrozen || requestBusy}
-        />
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          className="self-start"
-          disabled={formFrozen || pendingScans > 0}
-          onClick={() => setRequestContext({})}
-        >
-          طلبات التجهيز والتسليم الجزئي
-        </Button>
-        <div className="flex items-center gap-2 font-semibold">
-          <ScanLine className="size-4" aria-hidden />
-          امسح المستندات تباعاً لإسناد واحد
+      <div className="grid grid-cols-1 items-start gap-3 xl:grid-cols-[minmax(360px,0.95fr)_minmax(440px,1.25fr)]">
+      <Card className="gap-2.5 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 font-semibold">
+            <ScanLine className="size-4" aria-hidden />
+            امسح المستندات تباعاً لإسناد واحد
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={formFrozen || pendingScans > 0}
+              onClick={() => setRequestContext({})}
+            >
+              طلبات التجهيز والتسليم الجزئي
+            </Button>
+            <WorkflowResetButton
+              onReset={resetLookup}
+              disabled={formFrozen || requestBusy}
+            />
+          </div>
         </div>
         <UnifiedSearchInput
           ref={inputRef}
@@ -735,7 +739,7 @@ export function WorkflowDispatchStation({
           barcode
           aria-label="مسح مستندات الإسناد"
         />
-        <p role="status" className="break-words text-sm text-muted-foreground">
+        <p role="status" className="break-words text-xs text-muted-foreground">
           {message ||
             "المسح يجهز القائمة فقط؛ الإرسال يتم بعد مراجعة الملخص والتأكيد."}
         </p>
@@ -747,30 +751,44 @@ export function WorkflowDispatchStation({
             {rows.map(({ raw, preview }) => (
               <li
                 key={preview.source.canonicalKey}
-                className="flex items-start gap-2 p-2 text-sm"
+                className="space-y-2 p-2.5 text-sm"
               >
-                <Package
-                  className="mt-0.5 size-4 shrink-0 text-primary"
-                  aria-hidden
-                />
-                <div className="min-w-0 flex-1">
-                  <strong className="break-all" dir="ltr">
-                    {preview.source.number}
-                  </strong>
-                  <p className="break-words text-muted-foreground">
-                    {preview.recipient.name || "مستلم عابر"} · المتبقي{" "}
-                    {fmt(preview.money.codAmount)} د.ع
-                  </p>
-                  {!preview.actions.find((a) => a.action === "dispatch")
-                    ?.allowed && (
-                    <p className="text-destructive">
-                      {
-                        preview.actions.find((a) => a.action === "dispatch")
-                          ?.reason
-                      }
-                    </p>
-                  )}
+                <div className="flex items-start gap-2">
+                  <WorkflowInquirySummaryCard
+                    preview={preview}
+                    compact
+                    className="min-w-0 flex-1 border-0 p-0 shadow-none"
+                  />
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant="ghost"
+                    aria-label={`حذف ${preview.source.number} من قائمة الإسناد`}
+                    disabled={formFrozen || pendingScans > 0}
+                    onClick={() =>
+                      syncRows(
+                        rowsRef.current.filter(
+                          (row) =>
+                            row.preview.source.canonicalKey !==
+                            preview.source.canonicalKey,
+                        ),
+                        true,
+                      )
+                    }
+                  >
+                    <Trash2 className="size-4" aria-hidden />
+                  </Button>
                 </div>
+                {!preview.actions.find((a) => a.action === "dispatch")
+                  ?.allowed && (
+                  <p className="text-xs font-semibold text-destructive">
+                    {
+                      preview.actions.find((a) => a.action === "dispatch")
+                        ?.reason
+                    }
+                  </p>
+                )}
+                <div className="flex flex-wrap items-center gap-1.5">
                 {(preview.source.kind === "fulfillmentRequest" ||
                   preview.relations.fulfillmentRequestId != null) && (
                   <Button
@@ -932,25 +950,7 @@ export function WorkflowDispatchStation({
                       )}
                     </div>
                   )}
-                <Button
-                  type="button"
-                  size="icon"
-                  variant="ghost"
-                  aria-label={`حذف ${preview.source.number} من قائمة الإسناد`}
-                  disabled={formFrozen || pendingScans > 0}
-                  onClick={() =>
-                    syncRows(
-                      rowsRef.current.filter(
-                        (row) =>
-                          row.preview.source.canonicalKey !==
-                          preview.source.canonicalKey,
-                      ),
-                      true,
-                    )
-                  }
-                >
-                  <Trash2 className="size-4" aria-hidden />
-                </Button>
+                </div>
               </li>
             ))}
           </ul>
@@ -1089,8 +1089,14 @@ export function WorkflowDispatchStation({
             </span>
           </div>
         )}
-        <div className="grid gap-3 sm:grid-cols-2">
-          <label className="space-y-1 text-sm">
+        <div className="grid gap-2.5 sm:grid-cols-2">
+          <label
+            className={
+              selectedParty && needsDriver
+                ? "space-y-1 text-sm"
+                : "space-y-1 text-sm sm:col-span-2"
+            }
+          >
             جهة التوصيل
             <AppSelect
               value={draft.partyId}
@@ -1191,7 +1197,7 @@ export function WorkflowDispatchStation({
               onChange={(value) => change("deliveryFee", value || "0")}
             />
           </label>
-          <label className="space-y-1 text-sm">
+          <label className="space-y-1 text-sm sm:col-span-2">
             تحمل وقبض الأجرة
             <AppSelect
               value={lockedFeeCollection ?? draft.feeCollection}
@@ -1244,27 +1250,30 @@ export function WorkflowDispatchStation({
             المخزون.
           </p>
         )}
-        <SubmitButton
-          type="button"
-          className="w-full"
-          pending={dispatch.isPending}
-          disabled={
-            confirming ||
-            (!frozen &&
-              (!rows.length ||
-                unresolvedCodes.length > 0 ||
-                pendingScans > 0 ||
-                batch.isFetching ||
-                !batch.data ||
-                blocked.length > 0 ||
-                (creditChoiceRequired && draft.collectCreditOnDelivery == null) ||
-                !selectedParty))
-          }
-          onClick={() => void submit()}
-        >
-          {frozen ? "استعادة نتيجة الإسناد" : "تأكيد الإسناد وطباعة"}
-        </SubmitButton>
+        <div className="sticky bottom-0 z-10 -mx-3 -mb-3 border-t bg-card px-3 py-2.5">
+          <SubmitButton
+            type="button"
+            className="w-full"
+            pending={dispatch.isPending}
+            disabled={
+              confirming ||
+              (!frozen &&
+                (!rows.length ||
+                  unresolvedCodes.length > 0 ||
+                  pendingScans > 0 ||
+                  batch.isFetching ||
+                  !batch.data ||
+                  blocked.length > 0 ||
+                  (creditChoiceRequired && draft.collectCreditOnDelivery == null) ||
+                  !selectedParty))
+            }
+            onClick={() => void submit()}
+          >
+            {frozen ? "استعادة نتيجة الإسناد" : "تأكيد الإسناد وطباعة"}
+          </SubmitButton>
+        </div>
       </Card>
+      </div>
     </div>
   );
 }

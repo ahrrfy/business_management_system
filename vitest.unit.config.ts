@@ -941,6 +941,7 @@ export const UNIT_TEST_FILES: string[] = [
   "client/src/lib/printing/__tests__/printedItemSummary.unit.test.ts",
   "server/services/__tests__/pr4StorefrontPromotions.unit.test.ts",
   "server/services/__tests__/pr6DeliveryConsignmentProduction.unit.test.ts",
+  "client/src/components/reception/__tests__/pr8aVisualErgonomics.unit.test.tsx",
 ];
 
 export default defineConfig({

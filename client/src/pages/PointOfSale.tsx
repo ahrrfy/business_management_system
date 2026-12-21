@@ -238,7 +238,7 @@ export default function PointOfSale() {
   return (
     <div className="pos-workspace flex h-dvh flex-col overflow-hidden bg-background" dir="rtl" data-pos-mode={activeMode}>
       {/* شريط الأوضاع — مَوحَّد عبر الأوضاع الثلاثة */}
-      <div className="pos-modebar flex flex-shrink-0 items-center gap-2 overflow-x-auto border-b bg-card px-2.5 py-1">
+      <div className="pos-modebar flex flex-shrink-0 items-center gap-2 overflow-x-auto border-b bg-card px-2.5 py-0.5">
         <div className="flex items-center gap-1" role="tablist" aria-label="أوضاع نقطة البيع">
           {visibleModes.map((m) => {
             const active = m.v === activeMode;

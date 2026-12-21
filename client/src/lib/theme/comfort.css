@@ -176,12 +176,12 @@ body {
   touch-action: manipulation;
 }
 
-.pos-workspace button[aria-label] {
+.pos-workspace button[aria-label]:not([data-compact-control]) {
   min-inline-size: var(--ui-control);
 }
 
 .pos-workspace[data-pos-mode="RECEPTION"]
-  :is(button, input, select, [role="combobox"]) {
+  :is(button, input, select, [role="combobox"]):not([data-compact-control]) {
   min-height: var(--ui-control);
   touch-action: manipulation;
 }

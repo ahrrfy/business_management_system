@@ -223,7 +223,7 @@ describe("reception payment controls", () => {
       isOwing: true,
     });
     const codBtn = [...host.querySelectorAll("button")].find((b) =>
-      b.textContent?.includes("تجهيز للاستلام من المكتبة"),
+      b.textContent?.includes("تجهيز للاستلام"),
     );
     expect(codBtn).toBeDefined();
     expect(codBtn?.disabled).toBe(false);
