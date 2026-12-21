@@ -22,6 +22,7 @@ export interface ReceptionAmountsInput {
   offline: boolean;
   invoiceDiscountPct: string;
   draftHeld: string;
+  draftHeldHasNonCash?: boolean;
   method: import("@/components/reception/cartMath").PayMethod;
   splitPayment?: { hasCash: boolean; hasNonCash: boolean };
   payInput: string;
@@ -38,6 +39,7 @@ export function useReceptionAmounts({
   offline,
   invoiceDiscountPct,
   draftHeld,
+  draftHeldHasNonCash = false,
   method,
   splitPayment,
   payInput,
@@ -224,6 +226,7 @@ export function useReceptionAmounts({
     !hasDigitalCards &&
     !deferred &&
     !orderDelivery &&
+    !draftHeldHasNonCash &&
     !cart.some(isCustomKind) &&
     !hasPrintInCart &&
     !offline &&
@@ -252,6 +255,7 @@ export function useReceptionAmounts({
     !hasDigitalCards &&
     !deferred &&
     !orderDelivery &&
+    !draftHeldHasNonCash &&
     !cashRoundActive &&
     !offline &&
     !roundedWouldTrapHeld &&

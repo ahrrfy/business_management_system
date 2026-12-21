@@ -46,7 +46,7 @@ async function seed() {
     },
   ]);
   await d.insert(s.customers).values([
-    { id: 1, name: "عميل موثوق", phone: "+9647701234567", currentBalance: "0.00", creditLimit: "0.00",
+    { id: 1, name: "عميل موثوق", phone: "+9647701234567", currentBalance: "0.00", creditLimit: "50000.00",
     },
   ]);
   await d.insert(s.products).values([{ id: 1, name: "دفتر" }]);

@@ -105,7 +105,6 @@
     "shiftRouter.cashDrop@server/routers/shiftRouter.ts",
     "shiftRouter.close@server/routers/shiftRouter.ts",
     "shiftRouter.open@server/routers/shiftRouter.ts",
-    "shiftRouter.previewCloseVariance@server/routers/shiftRouter.ts",
     "stocktakeRouter.assignableUsers@server/routers/stocktakeRouter.ts",
     "stocktakeRouter.cancel@server/routers/stocktakeRouter.ts",
     "stocktakeRouter.countSheets@server/routers/stocktakeRouter.ts",

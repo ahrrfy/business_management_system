@@ -248,6 +248,7 @@ export default function Shifts() {
   const closingSnapRef = useRef<{ shiftId: number; row: Row | null; report: RouterOutputs["shifts"]["report"] | undefined; counted: string } | null>(null);
   const closeShiftM = trpc.shifts.close.useMutation({
     onSuccess: async (result) => {
+      if ("previewOnly" in result) return;
       const snap = closingSnapRef.current; closingSnapRef.current = null;
       const sId = "shiftId" in result && typeof result.shiftId === "number" ? result.shiftId : (snap?.shiftId ?? 0);
       const rep = snap?.report; const row = snap?.row;

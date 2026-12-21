@@ -814,9 +814,8 @@ export async function commitDraft(input: CommitDraftInput, actor: Actor & { role
           eq(orderPayments.status, "HELD"),
         ),
       );
-    const heldHasNonCash = heldMethodRows.some(
-      (r) => r.method !== "CASH" && r.method !== "TELECOM",
-    );
+    const heldHasNonCash =
+      heldNet.gt(0) && heldMethodRows.some((r) => r.method !== "CASH");
     const lineMeta = await loadDraftLineMeta(tx, lines);
     const checkoutInput = materialize(draft, lines, input, heldNet, lineMeta, heldHasNonCash);
     const result = await checkoutReceptionInTx(tx, checkoutInput, actor,"reception.draftCommit");

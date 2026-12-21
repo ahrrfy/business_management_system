@@ -5,7 +5,8 @@ import {
   type DeliveryFeeTender,
 } from "./delivery/feeHeld";
 import { externalPaymentAttempts } from "../../drizzle/schema";
-import { fulfillmentRequests } from "../../drizzle/fulfillmentSchema";
+import { fulfillmentRequestItems, fulfillmentRequests } from "../../drizzle/fulfillmentSchema";
+import { extractInsertId } from "../lib/insertId";
 import {
   lockConfirmedExternalPaymentAttempt,
   consumeExternalReceiptAllocationsTx,
@@ -658,11 +659,17 @@ async function checkoutReceptionCoreInTx(
       }
       // القرار ٥ (أ): لا يُعفى البيع الآجل (CREDIT) من assertCreditLimit إلا باعتماد مدير صريح؛
       // أما COD فيبقى بلا سقف ائتماني لأن البضاعة/التحصيل مرتبط بالمندوب أو الحجز.
+      const creditApproverAuthority =
+        receptionOverrideManagerAuthority ??
+        (input.priceApprovedBy != null &&
+        Number(input.priceApprovedBy) === Number(actor.userId)
+          ? receptionActorAuthority
+          : null);
       const hasCreditOverrideApproval = Boolean(
-        receptionOverrideManagerAuthority &&
-          (receptionOverrideManagerAuthority.isOwner ||
-            receptionOverrideManagerAuthority.role === "admin" ||
-            receptionOverrideManagerAuthority.role === "manager"),
+        creditApproverAuthority &&
+          (creditApproverAuthority.isOwner ||
+            creditApproverAuthority.role === "admin" ||
+            creditApproverAuthority.role === "manager"),
       );
       receptionDeferredAuthorized =
         input.paymentMode === "COD" || hasCreditOverrideApproval;
@@ -1128,7 +1135,7 @@ async function checkoutReceptionCoreInTx(
       );
     }
 
-    if (!completeReplay && receptionDeferredAuthorized) {
+    if (!completeReplay && input.deferredDirect === true) {
       const deferredAmount = round2(
         money(regularSale?.total ?? "0")
           .minus(saleApplied)
@@ -1257,29 +1264,48 @@ async function checkoutReceptionCoreInTx(
           input.delivery.feeCollection ??
           "COURIER";
         const frClientReqId = `${input.clientRequestId}-fr`.slice(0, 80);
-        await tx.insert(fulfillmentRequests).values({
-          branchId: input.branchId,
-          customerId: input.customerId ?? null,
-          requestNumber: `FR-INV-${carrierInvoiceId}`,
-          status: "READY",
-          recipientName,
-          recipientPhone,
-          deliveryAddress,
-          partyId: null,
-          deliveryFee: toDbMoney(reqFee),
-          feeCollection: reqFeeCollection,
-          notes: `INV:${carrierInvoiceId}`,
-          createdBy: actor.userId,
-          clientRequestId: frClientReqId,
-          sourceHash: idempotencyHash({
-            invoiceId: carrierInvoiceId,
+        const requestId = extractInsertId(
+          await tx.insert(fulfillmentRequests).values({
+            branchId: input.branchId,
+            customerId: input.customerId ?? null,
+            requestNumber: `FR-INV-${carrierInvoiceId}`,
+            status: "READY",
             recipientName,
             recipientPhone,
             deliveryAddress,
+            partyId: null,
             deliveryFee: toDbMoney(reqFee),
             feeCollection: reqFeeCollection,
+            notes: `INV:${carrierInvoiceId}`,
+            createdBy: actor.userId,
+            clientRequestId: frClientReqId,
+            sourceHash: idempotencyHash({
+              invoiceId: carrierInvoiceId,
+              recipientName,
+              recipientPhone,
+              deliveryAddress,
+              deliveryFee: toDbMoney(reqFee),
+              feeCollection: reqFeeCollection,
+            }),
           }),
-        });
+        );
+        const sourceInvoiceIds = Array.from(
+          new Set(
+            [regularSale?.invoiceId, printSale?.invoiceId].filter(
+              (id): id is number => id != null,
+            ),
+          ),
+        );
+        if (sourceInvoiceIds.length > 0) {
+          await tx.insert(fulfillmentRequestItems).values(
+            sourceInvoiceIds.map((invoiceId) => ({
+              requestId,
+              invoiceId,
+              status: "READY" as const,
+              isActive: true,
+            })),
+          );
+        }
       } else if (carrierInvoiceId != null && assignedPartyId != null) {
         // Re-read the stored grant before assignment; revocation rolls back the whole checkout.
         // Untouched legacy accounts retain their existing reception delivery behavior.

@@ -88,4 +88,23 @@ describe("Wave B — blind shift close, cash-leak redaction, and offline replay 
     expect(src).toContain("heldHasNonCash");
     expect(vi.isMockFunction(canViewDrawerCash)).toBe(false);
   });
+
+  it("shiftRouter close previewOnly requires managerApproval or elevated role and omits standalone mutation", () => {
+    const src = readFileSync(
+      path.resolve(process.cwd(), "server/routers/shiftRouter.ts"),
+      "utf8",
+    );
+    expect(src).not.toContain("previewCloseVariance: treasuryCashierProcedure");
+    expect(src).toContain("if (input.previewOnly === true)");
+    expect(src).toContain("معاينة فرق الإغلاق الأعمى تتطلب مصادقة مدير الفرع أو الإدارة العامة");
+  });
+
+  it("receptionCheckoutService links unassigned fulfillmentRequests to fulfillmentRequestItems and checks acting manager self-approval", () => {
+    const src = readFileSync(
+      path.resolve(process.cwd(), "server/services/receptionCheckoutService.ts"),
+      "utf8",
+    );
+    expect(src).toContain("tx.insert(fulfillmentRequestItems).values");
+    expect(src).toContain("const creditApproverAuthority =");
+  });
 });

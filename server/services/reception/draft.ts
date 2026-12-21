@@ -698,13 +698,23 @@ export async function getDraft(draftId: number, actor: Actor & { role?: string }
     .orderBy(receptionDraftLines.sortOrder, receptionDraftLines.id);
   // ش٤: صافي المحتجز — تعتمده الشاشة («مقبوض سلفاً») وتقلّص به «المتوقّع الآن».
   const opRows = await db
-    .select({ kind: orderPayments.kind, amount: orderPayments.amount })
+    .select({
+      kind: orderPayments.kind,
+      amount: orderPayments.amount,
+      method: orderPayments.method,
+      status: orderPayments.status,
+    })
     .from(orderPayments)
     .where(and(eq(orderPayments.draftId, draftId), inArray(orderPayments.kind, ["COLLECTION", "REFUND"])));
   let heldNet = money(0);
   for (const r of opRows) {
     heldNet = r.kind === "COLLECTION" ? heldNet.plus(money(r.amount)) : heldNet.minus(money(r.amount));
   }
+  const heldHasNonCash =
+    heldNet.gt(0) &&
+    opRows.some(
+      (r) => r.kind === "COLLECTION" && r.status === "HELD" && r.method !== "CASH",
+    );
   const decodedNotes = decodeDraftNotes(row.notes);
   return {
     ...row,
@@ -716,6 +726,7 @@ export async function getDraft(draftId: number, actor: Actor & { role?: string }
     ownerName: owner?.name ?? null,
     lines,
     heldTotal: toDbMoney(round2(heldNet)),
+    heldHasNonCash,
   };
 }
 

@@ -60,7 +60,7 @@ export default function DepositDialog({
   cashierName?: string | null;
   onClose: () => void;
   /** النجاح يعيد صافي المقبوض الجديد على الطلب — الشاشة تحدّث «مقبوض سلفاً» فوراً. */
-  onCollected: (collectedTotal: string) => void;
+  onCollected: (collectedTotal: string, hasNonCash?: boolean) => void;
 }) {
   const [amount, setAmount] = useState(suggestedAmount);
   const [method, setMethod] = useState<PosEnabledPaymentMethod>("CASH");
@@ -114,7 +114,10 @@ export default function DepositDialog({
               : `سُجِّل على وردية #${shiftNo} (لا يدخل درج النقد)`
         }`,
       );
-      onCollected(String(r.collectedTotal));
+      onCollected(
+        String(r.collectedTotal),
+        legs.some((l) => l.method !== "CASH"),
+      );
       void printDepositReceipt({
         draftNumber,
         date: new Date().toLocaleString("ar-IQ-u-nu-latn"),

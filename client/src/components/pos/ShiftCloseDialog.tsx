@@ -94,9 +94,10 @@ export function ShiftCloseDialog({ C, shift, branchId, onClose, onClosed, me, br
   );
   const report = reportQ.data;
 
-  const previewCloseVariance = trpc.shifts.previewCloseVariance.useMutation({
+  const previewCloseVariance = trpc.shifts.close.useMutation({
     onSuccess: (res, vars) => {
-      setManagerApproval(vars.managerApproval);
+      if (!("previewOnly" in res)) return;
+      if (vars.managerApproval) setManagerApproval(vars.managerApproval);
       setBlindPreview({
         expectedCash: res.expectedCash,
         variance: res.variance,
@@ -112,6 +113,7 @@ export function ShiftCloseDialog({ C, shift, branchId, onClose, onClosed, me, br
 
   const closeShift = trpc.shifts.close.useMutation({
     onSuccess: async (r) => {
+      if ("previewOnly" in r) return;
       const freshRep =
         (await utils.shifts.report.fetch({ shiftId: r.shiftId }).catch(() => null)) ??
         report;
@@ -540,6 +542,7 @@ export function ShiftCloseDialog({ C, shift, branchId, onClose, onClosed, me, br
                 shiftId: shift!.id,
                 countedCash: counted || "0",
                 managerApproval: approval,
+                previewOnly: true,
               });
               return;
             }

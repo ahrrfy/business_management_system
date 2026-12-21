@@ -61,6 +61,7 @@ export interface ReceptionDialogsHostProps {
   grandTotalStr: string;
   draftHeld: string;
   setDraftHeld: (v: string) => void;
+  setDraftHeldHasNonCash?: (v: boolean) => void;
   setPayInput: (v: string) => void;
   suggestedDepositAmount: string;
   onDraftListInvalidate: () => void;
@@ -141,6 +142,7 @@ export function ReceptionDialogsHost(props: ReceptionDialogsHostProps) {
     grandTotalStr,
     draftHeld,
     setDraftHeld,
+    setDraftHeldHasNonCash,
     setPayInput,
     suggestedDepositAmount,
     onDraftListInvalidate,
@@ -212,8 +214,9 @@ export function ReceptionDialogsHost(props: ReceptionDialogsHostProps) {
           branchName={branchName}
           cashierName={meData?.name ?? null}
           onClose={() => setDepositOpen(false)}
-          onCollected={(total) => {
+          onCollected={(total, hasNonCash) => {
             setDraftHeld(total);
+            if (hasNonCash) setDraftHeldHasNonCash?.(true);
             setPayInput("");
             onDraftListInvalidate();
           }}

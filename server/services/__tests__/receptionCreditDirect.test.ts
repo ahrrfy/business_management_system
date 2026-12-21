@@ -45,6 +45,7 @@ async function seed() {
     { id: 1, name: "عميل موثوق", phone: "+9647701234567", currentBalance: "0.00", creditLimit: "0.00" },
     { id: 2, name: "عميل محدود", phone: "+9647801234567", currentBalance: "0.00", creditLimit: "5000.00" },
     { id: 3, name: "عميل بلا هاتف", currentBalance: "0.00", creditLimit: "1000000.00" },
+    { id: 4, name: "عميل آجل موثوق", phone: "+9647711234567", currentBalance: "0.00", creditLimit: "50000.00" },
   ]);
   await d.insert(s.products).values([{ id: 1, name: "دفتر" }]);
   await d.insert(s.productVariants).values([{ id: 1, productId: 1, sku: "NB-1", costPrice: "500.00" }]);
@@ -136,6 +137,23 @@ describe("بيع مباشر آجل في الاستقبال — deferredDirect", 
       openingBalance: "0",
       shiftType: "RECEPTION",
     });
+    await expect(
+      caller.workOrders.receptionCheckout({
+        branchId: 1,
+        shiftId: shift.shiftId,
+        customerId: customer.customerId,
+        paymentMethod: "CASH",
+        paidAmount: "0",
+        deferredDirect: true,
+        clientRequestId: "strict-reception-user-deferred-cash-only",
+        regularSale: { lines: [LINE], amount: "10000.00" },
+        workOrders: [],
+      }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await balance(customer.customerId!)).toBe(0);
+
+    await d.update(s.customers).set({ creditLimit: "20000.00" }).where(eq(s.customers.id, customer.customerId!));
+
     const checkout = await caller.workOrders.receptionCheckout({
       branchId: 1,
       shiftId: shift.shiftId,
@@ -143,7 +161,7 @@ describe("بيع مباشر آجل في الاستقبال — deferredDirect", 
       paymentMethod: "CASH",
       paidAmount: "0",
       deferredDirect: true,
-      clientRequestId: "strict-reception-user-deferred",
+      clientRequestId: "strict-reception-user-deferred-approved",
       regularSale: { lines: [LINE], amount: "10000.00" },
       workOrders: [],
     });
@@ -175,7 +193,7 @@ describe("بيع مباشر آجل في الاستقبال — deferredDirect", 
   it("بالعلَم + عميل موثوق + مقبوض 0 ⇒ بيعٌ آجل، الإجمالي كلّه ذمّة على العميل", async () => {
     const shift = await openReception();
     const r = await checkoutReception({
-      branchId: 1, shiftId: shift.shiftId, customerId: 1,
+      branchId: 1, shiftId: shift.shiftId, customerId: 4,
       paymentMethod: "CASH", paidAmount: "0", deferredDirect: true, clientRequestId: "def-full",
       regularSale: { lines: [LINE], amount: "10000.00" },
     }, CASHIER);
@@ -183,7 +201,7 @@ describe("بيع مباشر آجل في الاستقبال — deferredDirect", 
     const inv = await invoiceOf(r.regularSale!.invoiceId);
     expect(inv.total).toBe("10000.00");
     expect(inv.paidAmount).toBe("0.00"); // لا نقد وهميّ
-    expect(await balance(1)).toBe(10000); // كامل الدَّين ذمّة (رُخّي الحاجز لا التسجيل)
+    expect(await balance(4)).toBe(10000); // كامل الدَّين ذمّة (رُخّي الحاجز لا التسجيل)
     expect((await db().select().from(s.receipts)).length).toBe(0); // لا إيصال قبض ولا حركة درج
     const audit = await db().select().from(s.auditLogs).where(eq(s.auditLogs.action, "reception.deferredDirect"));
     expect(audit).toHaveLength(1);
@@ -192,13 +210,13 @@ describe("بيع مباشر آجل في الاستقبال — deferredDirect", 
   it("بالعلَم + دفعة جزئية ⇒ المدفوع نقدٌ فعليّ والباقي ذمّة", async () => {
     const shift = await openReception();
     const r = await checkoutReception({
-      branchId: 1, shiftId: shift.shiftId, customerId: 1,
+      branchId: 1, shiftId: shift.shiftId, customerId: 4,
       paymentMethod: "CASH", paidAmount: "4000", deferredDirect: true, clientRequestId: "def-part",
       regularSale: { lines: [LINE], amount: "10000.00" },
     }, CASHIER);
     const inv = await invoiceOf(r.regularSale!.invoiceId);
     expect(inv.paidAmount).toBe("4000.00");
-    expect(await balance(1)).toBe(6000); // 10000 − 4000
+    expect(await balance(4)).toBe(6000); // 10000 − 4000
   });
 
   it("بالعلَم لكن بلا عميلٍ مسجَّل (عابر) ⇒ يبقى الحاجز صارماً — لا ذمّة بلا صاحب", async () => {
@@ -210,11 +228,20 @@ describe("بيع مباشر آجل في الاستقبال — deferredDirect", 
     }, CASHIER)).rejects.toThrowError(/يتطلب عميلاً محفوظاً/);
   });
 
-  it("بالعلَم + هوية مكتملة ⇒ تفويض الاستقبال محصور بالمعاملة ويتجاوز السقف الصفري مع إبقاء AR", async () => {
+  it("بالعلَم + تجاوز سقف الائتمان: يُرفض بلا اعتماد مدير وينجح باعتماد مدير مع إبقاء AR", async () => {
     const shift = await openReception();
+    await expect(
+      checkoutReception({
+        branchId: 1, shiftId: shift.shiftId, customerId: 2, // حدّه 5000 < 10000
+        paymentMethod: "CASH", paidAmount: "0", deferredDirect: true, clientRequestId: "def-over-blocked",
+        regularSale: { lines: [LINE], amount: "10000.00" },
+      }, CASHIER),
+    ).rejects.toThrowError(/تجاوز حدّ الائتمان/);
+    expect(await balance(2)).toBe(0);
+
     const r = await checkoutReception({
       branchId: 1, shiftId: shift.shiftId, customerId: 2, // حدّه 5000 < 10000
-      paymentMethod: "CASH", paidAmount: "0", deferredDirect: true, clientRequestId: "def-over",
+      paymentMethod: "CASH", paidAmount: "0", deferredDirect: true, priceApprovedBy: 1, clientRequestId: "def-over-approved",
       regularSale: { lines: [LINE], amount: "10000.00" },
     }, CASHIER);
     expect(r.regularSale).toBeTruthy();
