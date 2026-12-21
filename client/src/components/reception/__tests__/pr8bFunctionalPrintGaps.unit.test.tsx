@@ -130,9 +130,13 @@ describe("PR 8B functional, print, dispatch, and payee parity fixes", () => {
     const receiptsBuilderSrc = readRepo("client/src/components/reception/ReceptionCheckoutReceipts.tsx");
     expect(receiptsBuilderSrc).toContain("hasDelivery: eff.has");
     expect(receiptsBuilderSrc).toContain("deliveryPartyName:");
-    expect(receiptsBuilderSrc).toContain("recipientName:");
+    expect(receiptsBuilderSrc).toContain("recipientName: eff.has ? (eff.recipientName?.trim() || customerName) : null");
+    expect(receiptsBuilderSrc).not.toContain("orderDelivery?.recipientName?.trim() || customerName");
     expect(receiptsBuilderSrc).toContain("recipientPhone:");
     expect(receiptsBuilderSrc).toContain("deliveryAddress:");
+    const submissionSrc = readRepo("client/src/components/reception/ReceptionSubmission.tsx");
+    expect(submissionSrc).toContain("recipientName: orderDelivery.recipientName?.trim() || null");
+    expect(submissionSrc).toContain("recipientName: null as string | null");
 
     const drawnTexts: string[] = [];
     const fakeCtx = {
@@ -246,6 +250,39 @@ describe("PR 8B functional, print, dispatch, and payee parity fixes", () => {
     expect(html).toContain("30,000");
     expect(html).toContain("تفصيل الدفعات");
     expect(html).toContain("AUTH-77");
+
+    // Draft completion with prior 10,000 deposit + 15,000 paid now + 5,000 COUNTER fee => collected now = 20,000 (not 30,000)
+    const draftHtml = renderToStaticMarkup(
+      React.createElement(ReceiptOverlay, {
+        lastSale: {
+          invoiceNumbers: ["130056"],
+          workOrderNumbers: [],
+          totalStr: "25000.00",
+          changeStr: null,
+          creditStr: null,
+          collectedNowStr: "15000.00",
+          paymentMode: "PREPAID",
+          createdAtIso: "2026-08-15T09:30:00.000Z",
+          printFailures: 0,
+          workOrders: [],
+          receipts: [
+            {
+              receiptNumber: "130056",
+              date: "15/08/2026",
+              items: [{ name: "طلب مسودة", quantity: 1, price: "25000", total: "25000" }],
+              subtotal: "25000",
+              total: "25000",
+              paid: "15000",
+              heldDeliveryFee: "5000",
+            },
+          ],
+        },
+        onReprint: vi.fn(),
+        onClose: vi.fn(),
+      }),
+    );
+    expect(draftHtml).toContain("20,000");
+    expect(draftHtml).not.toContain("30,000");
   });
 
   it("Fix 5: DispatchDialog enforces explicit shop-absorption confirmation when COUNTER fee exceeds held amount, and InvoiceDispatchDialog & dispatch.ts protect held fees", () => {

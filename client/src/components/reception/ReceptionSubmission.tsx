@@ -176,6 +176,7 @@ export async function prepareReceptionSubmission({
             idx === 0 ? round2(D(orderDelivery.fee || 0)).toFixed(2) : "0.00",
           feeColl: orderDelivery.feeCollection,
           partyName: orderDelivery.partyName as string | null,
+          recipientName: orderDelivery.recipientName?.trim() || null,
         }
       : {
           has: custom.hasDelivery,
@@ -188,6 +189,7 @@ export async function prepareReceptionSubmission({
             ? custom.deliveryFeeCollection
             : "COURIER") as "COURIER" | "COUNTER" | "SHOP",
           partyName: null as string | null,
+          recipientName: null as string | null,
         };
 
   // سعر كل أمر فقط (بعد خصم السطر + حصة خصم الفاتورة إن وُجدت)؛ العربون يوزّعه الخادم من دفعة الطلب الكلية.

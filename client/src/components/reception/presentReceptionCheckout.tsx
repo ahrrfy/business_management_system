@@ -33,6 +33,7 @@ export interface presentReceptionCheckoutInput {
   effectiveGrandD: import("decimal.js").Decimal;
   printedChange: string | null;
   printedCredit: string | null;
+  collectedNowStr?: string | null;
   checkoutPaymentMode: "PREPAID" | "COD" | "CREDIT";
   setShowReceiptOverlay: React.Dispatch<React.SetStateAction<boolean>>;
   resetAfterCommittedWorkspace: () => boolean;
@@ -55,6 +56,7 @@ export async function presentReceptionCheckout({
   effectiveGrandD,
   printedChange,
   printedCredit,
+  collectedNowStr,
   checkoutPaymentMode,
   setShowReceiptOverlay,
   resetAfterCommittedWorkspace,
@@ -128,6 +130,7 @@ export async function presentReceptionCheckout({
     totalStr: round2(effectiveGrandD).toFixed(2),
     changeStr: printedChange,
     creditStr: printedCredit,
+    collectedNowStr: collectedNowStr ?? null,
     paymentMode: checkoutPaymentMode,
     createdAtIso: new Date().toISOString(),
     receipts: receiptsToPrint,

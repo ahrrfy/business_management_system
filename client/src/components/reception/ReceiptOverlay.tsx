@@ -58,7 +58,11 @@ export function ReceiptOverlay({
     : deliveryDeparture?.feeCollection === "COUNTER"
       ? D(deliveryDeparture.deliveryFee ?? 0).clamp(0, Infinity)
       : D(0);
-  const totalCollectedNowD = combinedPaidD.plus(heldDeliveryFeeD);
+  const goodsAndExtraCollectedNowD =
+    lastSale.collectedNowStr != null
+      ? D(lastSale.collectedNowStr).clamp(0, Infinity)
+      : combinedPaidD;
+  const totalCollectedNowD = goodsAndExtraCollectedNowD.plus(heldDeliveryFeeD);
   const paymentLegs = (lastSale.receipts ?? []).flatMap((r) => r.paymentLegs ?? []);
 
   return (
@@ -239,7 +243,7 @@ export function ReceiptOverlay({
                 </div>
                 <div className="flex items-center justify-between text-[11px] font-bold text-slate-700">
                   <span>المدفوع الآن</span>
-                  <span className="tabular-nums" dir="ltr">{fmt(combinedPaidD.toFixed(2))} د.ع</span>
+                  <span className="tabular-nums" dir="ltr">{fmt(goodsAndExtraCollectedNowD.toFixed(2))} د.ع</span>
                 </div>
                 {lastSale.extraCheckout && (
                   <button

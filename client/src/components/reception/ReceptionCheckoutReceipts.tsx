@@ -70,6 +70,7 @@ export interface ReceptionCheckoutReceiptsInput {
     cost: string;
     feeColl: "COURIER" | "COUNTER" | "SHOP";
     partyName: string | null;
+    recipientName?: string | null;
   };
 }
 export function buildReceptionCheckoutReceipts({
@@ -332,7 +333,7 @@ export function buildReceptionCheckoutReceipts({
       deliveryFee: eff.has ? eff.cost : null,
       deliveryFeeCollection: eff.has ? eff.feeColl : null,
       deliveryPartyName: eff.has ? (eff.partyName || null) : null,
-      recipientName: eff.has ? (orderDelivery?.recipientName?.trim() || customerName) : null,
+      recipientName: eff.has ? (eff.recipientName?.trim() || customerName) : null,
       recipientPhone: eff.has ? (eff.phone || receiptPhone || null) : null,
       deliveryAddress: eff.has ? (eff.address || null) : null,
       // ٥/٨ + ٨/٨ — أجرة التوصيل تُطبع صراحةً على التذكرة **خارج الإجمالي**، مع الجهة ومَن
