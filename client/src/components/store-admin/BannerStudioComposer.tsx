@@ -42,6 +42,7 @@ import { ImageUploader, type ImageItem } from "@/components/form/ImageUploader";
 import {
   BANNER_STUDIO_PRESETS,
   BANNER_STUDIO_PRESET_IDS,
+  checkBannerCopyAndAspectFit,
   DEFAULT_BANNER_SCENE_MODEL,
   validateBannerMarketingCopy,
   type BannerCompositionStyle,
@@ -160,6 +161,7 @@ const EFFECT_OPTIONS: Array<{ id: BannerCreativeEffect; labelAr: string }> = [
   { id: "LIGHT_RAYS", labelAr: "نسيم ضوء نهاري" },
   { id: "PROMO_SEAL", labelAr: "كبسولة سعر زجاجية" },
   { id: "GLASS_CARD", labelAr: "لوح نص زجاجي" },
+  { id: "CONTACT_STRIP", labelAr: "شريط التواصل الرسمي" },
 ];
 
 function parseStoredSlides(banner: EditableBannerRecord | null): StoredBannerSlide[] {
@@ -218,6 +220,7 @@ export function BannerStudioComposer({
 
   const [sceneHint, setSceneHint] = useState("");
   const [previewViewport, setPreviewViewport] = useState<"DESKTOP" | "MOBILE">("DESKTOP");
+  const [uploadedDims, setUploadedDims] = useState<{ width: number; height: number } | null>(null);
 
   const [natureLabelAr, setNatureLabelAr] = useState<string | null>(null);
   const [facts, setFacts] = useState<BannerCopySourceFacts | null>(null);
@@ -355,7 +358,12 @@ export function BannerStudioComposer({
           setPulledProducts(res.products);
           setOrderedProductIds(res.products.map((p) => p.productId));
           setExcludedProductIds([]);
-          if (!presetLockRef.current) setPresetId(res.recommendedPresetId);
+          if (!presetLockRef.current) {
+            setPresetId(res.recommendedPresetId);
+            if (res.recommendedPresetId === "AL_ARABIYA_SIGNATURE" || res.recommendedPresetId === "EDITORIAL_COLLAGE") {
+              setEffects((prev) => (prev.includes("CONTACT_STRIP") ? prev : [...prev, "CONTACT_STRIP"]));
+            }
+          }
           if (!isInitialEditFetch) {
             if (res.variants[0]) setCopy(res.variants[0]);
             if (res.facts.ctaUrl) {
@@ -523,6 +531,7 @@ export function BannerStudioComposer({
         compositionStyle,
         productScale,
         effects,
+        showContactStrip: effects.includes("CONTACT_STRIP"),
         copy,
       })
         .then((pair) => {
@@ -558,6 +567,25 @@ export function BannerStudioComposer({
     if (!facts) return { ok: true, sanitized: copy, issues: [] as string[] };
     return validateBannerMarketingCopy(copy, facts);
   }, [copy, facts]);
+
+  const activeUploadUrl =
+    (previewViewport === "MOBILE" ? (uploadedMobile[0]?.dataUrl ?? uploadedMobile[0]?.url) : null) ??
+    uploadedDesktop[0]?.dataUrl ??
+    uploadedDesktop[0]?.url ??
+    null;
+
+  const fitWarnings = useMemo(() => {
+    const base = checkBannerCopyAndAspectFit({
+      placement: studioPlacement,
+      viewport: previewViewport,
+      copy,
+      uploadedDimensions: subject.mode === "UPLOAD" && activeUploadUrl ? uploadedDims : null,
+    });
+    if (subject.mode !== "UPLOAD" && composed?.quality.copyTruncated && base.length === 0) {
+      return ["طول النص الحالي أدّى لاختصار جزء من الكلمات داخل مساحة البنر؛ اختصر العنوان أو الوصف لظهور كامل."];
+    }
+    return base;
+  }, [studioPlacement, previewViewport, copy, subject.mode, activeUploadUrl, uploadedDims, composed?.quality.copyTruncated]);
 
   function restoreVerifiedCopy() {
     if (variants[0]) {
@@ -924,6 +952,9 @@ export function BannerStudioComposer({
                       onClick={() => {
                         setPresetId(id);
                         setPresetLockedByUser(true);
+                        if (id === "AL_ARABIYA_SIGNATURE" || id === "EDITORIAL_COLLAGE") {
+                          setEffects((prev) => (prev.includes("CONTACT_STRIP") ? prev : [...prev, "CONTACT_STRIP"]));
+                        }
                       }}
                       title={p.descriptionAr}
                       className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-right text-xs transition ${
@@ -1414,6 +1445,12 @@ export function BannerStudioComposer({
                       uploadedDesktop[0]?.dataUrl ??
                       uploadedDesktop[0]?.url
                     }
+                    onLoad={(e) =>
+                      setUploadedDims({
+                        width: e.currentTarget.naturalWidth,
+                        height: e.currentTarget.naturalHeight,
+                      })
+                    }
                     alt={copy.headline}
                     className="w-full rounded-lg object-contain"
                   />
@@ -1437,6 +1474,14 @@ export function BannerStudioComposer({
                 <Loader2 aria-hidden className="size-6 animate-spin text-muted-foreground" />
               )}
             </div>
+
+            {fitWarnings.length > 0 && (
+              <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                {fitWarnings.map((w, idx) => (
+                  <p key={idx}>{w}</p>
+                ))}
+              </div>
+            )}
 
             {subject.mode !== "UPLOAD" && composed && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-background px-3 py-2 text-[11px] text-muted-foreground">

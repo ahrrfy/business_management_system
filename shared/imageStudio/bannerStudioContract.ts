@@ -36,9 +36,9 @@ export const BANNER_STUDIO_PRESET_IDS = [
 ] as const;
 export type BannerStudioPresetId = (typeof BANNER_STUDIO_PRESET_IDS)[number];
 
-/** شريط أرقام التواصل المعتمدة للمكتبة العربية (يجمع رقمَي المدارس والجملة والحسابات مع رقم الطلبات الموحّد). */
+/** شريط التواصل والحساب الرسمي للمكتبة العربية (يجمع رقمَي المدارس والجملة والحسابات مع رقم الطلبات الموحّد والحساب الرسمي). */
 export const AL_ARABIYA_BANNER_CONTACT_LINE =
-  "للطلب: 07838666999 · المدارس والجملة: 07838000017 · الحسابات: 07883000017";
+  "للطلب: 07838666999 · المدارس والجملة: 07838000017 · الحسابات: 07883000017 · @alarabiya_st";
 
 /** العدسات الإبداعية الخمس (من مهارة generate-fresh-ideas) لتنويع زوايا الإعلانات بلا حشو أو إعادة صياغة. */
 export const BANNER_CREATIVE_LENSES = [
@@ -90,6 +90,7 @@ export const BANNER_CREATIVE_EFFECTS = [
   "LIGHT_RAYS",
   "PROMO_SEAL",
   "GLASS_CARD",
+  "CONTACT_STRIP",
 ] as const;
 export type BannerCreativeEffect = (typeof BANNER_CREATIVE_EFFECTS)[number];
 
@@ -951,6 +952,53 @@ export function validateBannerMarketingCopy(
     sanitized: { eyebrow, headline, subtitle, ctaLabel, priceBadge: rawDraftBadge },
     issues,
   };
+}
+
+/**
+ * يتحقّق من ملاءمة طول النصوص ونسبة أبعاد الصورة المرفوعة لمقاس موضع البنر
+ * (HERO سطح مكتب 2.5:1 · INLINE فاصل 3:1 · MOBILE هاتف 2:1) لمنع القص أو الاكتظاظ.
+ */
+export function checkBannerCopyAndAspectFit(input: {
+  placement: StudioBannerPlacement;
+  viewport?: "DESKTOP" | "MOBILE";
+  copy: Partial<BannerCopyVariant>;
+  uploadedDimensions?: { width: number; height: number } | null;
+}): string[] {
+  const warnings: string[] = [];
+  const rawHead = (input.copy.headline ?? "").trim();
+  const rawSub = (input.copy.subtitle ?? "").trim();
+  const rawEye = (input.copy.eyebrow ?? "").trim();
+  const rawCta = (input.copy.ctaLabel ?? "").trim();
+
+  if (rawHead.length > 52) {
+    warnings.push(`العنوان الرئيسي طويل (${rawHead.length}/52 حرفاً) وسيُختصر عند الرسم لمنع التداخل.`);
+  }
+  const maxSub = input.placement === "INLINE" && input.viewport !== "MOBILE" ? 80 : 95;
+  if (rawSub.length > maxSub) {
+    warnings.push(
+      `سطر الوصف يتجاوز السعة المريحة لمقاس ${input.placement === "INLINE" ? "الشريط الفاصل 3:1" : "البنر"} (${rawSub.length}/${maxSub} حرفاً).`,
+    );
+  }
+  if (rawEye.length > 28 || rawCta.length > 24) {
+    warnings.push("الشارة العلوية أو نص الزر أطول من الحد الموصى به (28 للشارة · 24 للزر).");
+  }
+
+  const dims = input.uploadedDimensions;
+  if (dims && dims.width > 0 && dims.height > 0) {
+    const spec = BANNER_PLACEMENT_SPECS[input.placement];
+    const isMob = input.viewport === "MOBILE";
+    const targetW = isMob ? spec.mobileWidth : spec.desktopWidth;
+    const targetH = isMob ? spec.mobileHeight : spec.desktopHeight;
+    const targetRatio = targetW / targetH;
+    const actualRatio = dims.width / dims.height;
+    const ratioLabel = isMob ? "2:1" : input.placement === "INLINE" ? "3:1" : "2.5:1";
+    if (Math.abs(actualRatio - targetRatio) / targetRatio > 0.18) {
+      warnings.push(
+        `نسبة أبعاد الصورة (${dims.width}×${dims.height} ≈ ${actualRatio.toFixed(2)}:1) لا تطابق نسبة الموضع المطلوبة (${ratioLabel} أي ${targetW}×${targetH}) وقد تتعرض لقص من الأطراف.`,
+      );
+    }
+  }
+  return warnings;
 }
 
 /** بدائل نصية تسويقية حتمية فورية (0$ بلا API) مفصّلة منطقياً حسب طبيعة المنتج أو الفئة المختارة. */

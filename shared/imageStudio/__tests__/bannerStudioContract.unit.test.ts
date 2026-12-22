@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AL_ARABIYA_BANNER_CONTACT_LINE,
+  BANNER_CREATIVE_EFFECTS,
   BANNER_CREATIVE_LENSES,
   BANNER_PRODUCT_FIDELITY_GUARD,
   BANNER_STUDIO_PRESETS,
@@ -8,6 +9,7 @@ import {
   buildAiBannerScenePrompt,
   buildDeterministicBannerCopyVariants,
   buildSafeBannerDestinationUrl,
+  checkBannerCopyAndAspectFit,
   extractNumericTokens,
   inferBannerNatureAndPreset,
   sanitizeBannerCopyText,
@@ -102,7 +104,27 @@ describe("bannerStudioContract — حارس الصدق التسويقي والر
     expect(AL_ARABIYA_BANNER_CONTACT_LINE).toContain("07838666999");
     expect(AL_ARABIYA_BANNER_CONTACT_LINE).toContain("07838000017");
     expect(AL_ARABIYA_BANNER_CONTACT_LINE).toContain("07883000017");
+    expect(AL_ARABIYA_BANNER_CONTACT_LINE).toContain("@alarabiya_st");
+    expect(BANNER_CREATIVE_EFFECTS).toContain("CONTACT_STRIP");
     expect(BANNER_CREATIVE_LENSES).toHaveLength(5);
+
+    expect(
+      checkBannerCopyAndAspectFit({
+        placement: "HERO",
+        viewport: "DESKTOP",
+        copy: { headline: "عنوان قصير", subtitle: "وصف مختصر" },
+        uploadedDimensions: { width: 1600, height: 640 },
+      }),
+    ).toEqual([]);
+
+    const badAspect = checkBannerCopyAndAspectFit({
+      placement: "INLINE",
+      viewport: "DESKTOP",
+      copy: { headline: "أ".repeat(60), subtitle: "ب".repeat(90) },
+      uploadedDimensions: { width: 1200, height: 800 }, // 1.5:1 vs 3:1
+    });
+    expect(badAspect.some((w) => w.includes("52"))).toBe(true);
+    expect(badAspect.some((w) => w.includes("3:1"))).toBe(true);
   });
 
   it("يرفض المصطلحات التقنية الداخلية في إعلانات العميل مع استثناء A4 داخل اسم المنتج ويضبط الكاميرا العلوية للسلك العلوي", () => {
