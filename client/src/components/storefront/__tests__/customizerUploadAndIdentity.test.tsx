@@ -285,7 +285,7 @@ describe("Slice 3 — customizer asset upload, cart identity, studio gating, and
     });
   });
 
-  it("gates StorefrontCustomizerStudio on Boolean(customizationConfig) in StorefrontProductInformation", () => {
+  it("does not render StorefrontCustomizerStudio in StorefrontProductInformation", () => {
     const baseProduct = {
       productId: 99,
       productName: "كوب مطبوع",
@@ -371,7 +371,8 @@ describe("Slice 3 — customizer asset upload, cart identity, studio gating, and
         />,
       );
     });
-    expect(container.textContent).toContain(
+    expect(container.textContent).toContain("خيارات الطباعة");
+    expect(container.textContent).not.toContain(
       "استوديو المعاينة الحية للطباعة والتخصيص",
     );
   });
@@ -744,79 +745,11 @@ describe("Slice 3 — customizer asset upload, cart identity, studio gating, and
       renderInfo(101, "درع كريستال");
     });
 
-    uploadMutateAsyncMock
-      .mockResolvedValueOnce({
-        assetKey: "customizer/t1/logo/logo_v1.png",
-        sha256: "1",
-        mimeType: "image/png",
-        byteLength: 68,
-      })
-      .mockResolvedValueOnce({
-        assetKey: "customizer/t1/preview/preview_v1.png",
-        sha256: "2",
-        mimeType: "image/png",
-        byteLength: 68,
-      });
-
-    const studioFileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
-    const validLogo = new File([new Uint8Array([137, 80, 78, 71])], "brand.png", {
-      type: "image/png",
-    });
-    await act(async () => {
-      Object.defineProperty(studioFileInput, "files", { value: [validLogo], configurable: true });
-      studioFileInput.dispatchEvent(new Event("change", { bubbles: true }));
-      await new Promise((r) => setTimeout(r, 20));
-    });
-
-    expect(fieldValues.logo_ref).toBe("شعار مرفوع مع الطلب");
-    expect(latestAssets.logoAssetKey).toBe("customizer/t1/logo/logo_v1.png");
-
-    const applyBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("اعتماد"),
-    )!;
-    await act(async () => {
-      applyBtn.click();
-      await new Promise((r) => setTimeout(r, 20));
-    });
-    expect(latestAssets).toEqual({
-      logoAssetKey: "customizer/t1/logo/logo_v1.png",
-      previewAssetKey: "customizer/t1/preview/preview_v1.png",
-    });
-
-    // Editing studio customText must invalidate stale previewAssetKey while keeping logoAssetKey
-    const textInput = container.querySelector("#custom-text-input") as HTMLInputElement;
-    act(() => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
-        textInput,
-        "نص جديد مختلف",
-      );
-      textInput.dispatchEvent(new Event("input", { bubbles: true }));
-      textInput.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    expect(latestAssets).toEqual({
-      logoAssetKey: "customizer/t1/logo/logo_v1.png",
-      previewAssetKey: undefined,
-    });
-
-    // Removing logo must clear BOTH logoAssetKey & previewAssetKey AND clear auto-filled FILE placeholder
-    const removeBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("إزالة الشعار"),
-    )!;
-    act(() => {
-      removeBtn.click();
-    });
-    expect(latestAssets).toEqual({
-      logoAssetKey: undefined,
-      previewAssetKey: undefined,
-    });
-    expect(fieldValues.logo_ref).toBe("");
-
-    // Switching productId resets studio text input cleanly (no state bleed across products)
-    act(() => {
-      renderInfo(202, "قلم معدني محفور");
-    });
-    const nextTextInput = container.querySelector("#custom-text-input") as HTMLInputElement;
-    expect(nextTextInput.value).toBe("");
+    expect(container.textContent).toContain("أدخل رابط أو مرجع التصميم ليُحفظ مع طلبك.");
+    expect(container.textContent).not.toContain("استوديو المعاينة الحية");
+    expect(container.querySelector("#custom-text-input")).toBeNull();
+    expect(container.querySelector('input[type="file"]')).toBeNull();
+    expect(latestAssets.logoAssetKey).toBeUndefined();
   });
 
   it("aborts in-flight APPLY preview upload when studio text changes before upload resolves", async () => {
@@ -1024,7 +957,7 @@ describe("Slice 3 — customizer asset upload, cart identity, studio gating, and
     expect(uploadMutateAsyncMock).not.toHaveBeenCalled();
   });
 
-  it("invalidates saved previewAssetKey and syncs studio text when customer edits template TEXT field above studio", async () => {
+  it("invalidates saved previewAssetKey while keeping logoAssetKey when customer edits template TEXT field", async () => {
     const textFieldDef = {
       id: 11,
       fieldKey: "engraving_text",
@@ -1089,6 +1022,13 @@ describe("Slice 3 — customizer asset upload, cart identity, studio gating, and
           setVariantQuantity={vi.fn()}
           detailVariant={null}
           customizationConfig={validConfig}
+          customizationDraft={{
+            templateId: 15,
+            kind: "PRINT",
+            values: fieldValues,
+            logoAssetKey: "customizer/t1/logo/logo_A.png",
+            previewAssetKey: "customizer/t1/preview/preview_A.png",
+          }}
           visibleCustomizationFields={[textFieldDef]}
           customizationValues={fieldValues}
           customizationValidation={null}
@@ -1108,36 +1048,9 @@ describe("Slice 3 — customizer asset upload, cart identity, studio gating, and
       renderInfo();
     });
 
-    // Apply studio text A -> saves preview_A and populates engraving_text = "النص أ"
-    uploadMutateAsyncMock.mockResolvedValueOnce({
-      assetKey: "customizer/t1/preview/preview_A.png",
-      sha256: "pa",
-      mimeType: "image/png",
-      byteLength: 68,
-    });
+    expect(container.querySelector("#custom-text-input")).toBeNull();
 
-    const studioInput = container.querySelector("#custom-text-input") as HTMLInputElement;
-    act(() => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
-        studioInput,
-        "النص أ",
-      );
-      studioInput.dispatchEvent(new Event("input", { bubbles: true }));
-      studioInput.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-
-    const applyBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("اعتماد"),
-    )!;
-    await act(async () => {
-      applyBtn.click();
-      await new Promise((r) => setTimeout(r, 20));
-    });
-
-    expect(fieldValues.engraving_text).toBe("النص أ");
-    expect(latestAssets.previewAssetKey).toBe("customizer/t1/preview/preview_A.png");
-
-    // Customer now edits template TEXT field above studio to "النص ب"
+    // Customer edits template TEXT field -> invalidates stale previewAssetKey while preserving logoAssetKey
     const templateInput = container.querySelector(
       "#storefront-customization-11",
     ) as HTMLInputElement;
@@ -1152,10 +1065,10 @@ describe("Slice 3 — customizer asset upload, cart identity, studio gating, and
     });
 
     expect(fieldValues.engraving_text).toBe("النص ب");
-    expect(latestAssets.previewAssetKey).toBeUndefined();
-    expect((container.querySelector("#custom-text-input") as HTMLInputElement).value).toBe(
-      "النص ب",
-    );
+    expect(latestAssets).toEqual({
+      logoAssetKey: "customizer/t1/logo/logo_A.png",
+      previewAssetKey: undefined,
+    });
   });
 
   it("marks logo preparation as uploading and clears stale assets synchronously before slow FileReader finishes", async () => {
