@@ -38,7 +38,7 @@ export type BannerStudioPresetId = (typeof BANNER_STUDIO_PRESET_IDS)[number];
 
 /** شريط التواصل والحساب الرسمي للمكتبة العربية (يجمع رقمَي المدارس والجملة والحسابات مع رقم الطلبات الموحّد والحساب الرسمي). */
 export const AL_ARABIYA_BANNER_CONTACT_LINE =
-  "للطلب: 07838666999 · المدارس والجملة: 07838000017 · الحسابات: 07883000017 · @alarabiya_st";
+  "للطلب: 07838666999 · المدارس والجملة: 07838000017 · الحسابات: 07883000017 · \u2066@alarabiya_st\u2069";
 
 /** العدسات الإبداعية الخمس (من مهارة generate-fresh-ideas) لتنويع زوايا الإعلانات بلا حشو أو إعادة صياغة. */
 export const BANNER_CREATIVE_LENSES = [

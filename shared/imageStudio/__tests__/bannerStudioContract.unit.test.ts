@@ -104,7 +104,7 @@ describe("bannerStudioContract — حارس الصدق التسويقي والر
     expect(AL_ARABIYA_BANNER_CONTACT_LINE).toContain("07838666999");
     expect(AL_ARABIYA_BANNER_CONTACT_LINE).toContain("07838000017");
     expect(AL_ARABIYA_BANNER_CONTACT_LINE).toContain("07883000017");
-    expect(AL_ARABIYA_BANNER_CONTACT_LINE).toContain("@alarabiya_st");
+    expect(AL_ARABIYA_BANNER_CONTACT_LINE).toContain("\u2066@alarabiya_st\u2069");
     expect(BANNER_CREATIVE_EFFECTS).toContain("CONTACT_STRIP");
     expect(BANNER_CREATIVE_LENSES).toHaveLength(5);
 
