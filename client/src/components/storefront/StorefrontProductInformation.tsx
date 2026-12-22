@@ -2,13 +2,8 @@ import React from "react";
 import { money, priceLabel } from "@/components/storefront/storefrontCartMath";
 import {
   CustomizationFieldControl,
-  deriveInitialCustomizerStudioState,
   type StorefrontCustomization,
 } from "@/components/storefront/storefrontCustomizationModel";
-import {
-  StorefrontCustomizerStudio,
-  type StorefrontCustomizerStudioHandle,
-} from "@/components/storefront/StorefrontCustomizerStudio";
 import { type CustomizationStudioUploadState } from "@/components/storefront/storefrontCustomizationUpload";
 import { formatQuantity } from "@/lib/money";
 import { ArrowRight, Flame, Star, Store, Tag } from "lucide-react";
@@ -69,28 +64,13 @@ export function StorefrontProductInformation({
   customizationDraft,
   studioSessionKey,
   setCustomizationAssets,
-  setCustomizationUploadState,
-  setCustomizationStudioPending,
-  setCustomizationStudioSpecs,
 }: Props) {
-  const autoFilledFileValueRef = React.useRef<string | null>(null);
-  const studioRef = React.useRef<StorefrontCustomizerStudioHandle | null>(null);
   const latestLogoAssetKeyRef = React.useRef<string | undefined>(
     customizationDraft?.logoAssetKey,
   );
   React.useEffect(() => {
     latestLogoAssetKeyRef.current = customizationDraft?.logoAssetKey;
   }, [product.productId, studioSessionKey]);
-  const initialStudioState = React.useMemo(
-    () =>
-      deriveInitialCustomizerStudioState(
-        customizationDraft,
-        customizationConfig?.fields ?? visibleCustomizationFields,
-      ),
-    // Computed once per product/edit session when the studio mounts
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [product.productId, studioSessionKey, customizationConfig?.id],
-  );
   return (
     <div className="min-w-0">
       {product.brand && (
@@ -254,21 +234,10 @@ export function StorefrontProductInformation({
                     value={customizationValues[field.fieldKey] ?? ""}
                     onChange={(value) => {
                       updateCustomizationField(field, value);
-                      const primaryField = visibleCustomizationFields.find(
-                        (f) => f.fieldType === "TEXT" || f.fieldType === "TEXTAREA",
-                      );
-                      const syncPrimaryText =
-                        primaryField && field.fieldKey === primaryField.fieldKey
-                          ? value.split(" | السطر الثاني:")[0]!.split(" | الخط:")[0]!.split(" | اللون:")[0]!
-                          : undefined;
-                      if (studioRef.current) {
-                        studioRef.current.invalidateSavedPreview(syncPrimaryText);
-                      } else {
-                        setCustomizationAssets?.({
-                          logoAssetKey: latestLogoAssetKeyRef.current,
-                          previewAssetKey: undefined,
-                        });
-                      }
+                      setCustomizationAssets?.({
+                        logoAssetKey: latestLogoAssetKeyRef.current,
+                        previewAssetKey: undefined,
+                      });
                     }}
                     controlId={controlId}
                     labelId={labelId}
@@ -280,7 +249,7 @@ export function StorefrontProductInformation({
                       id={hintId}
                       className="mt-1 block text-xs font-medium text-slate-500 dark:text-slate-400"
                     >
-                      ارفع الشعار من استوديو المعاينة الحية أدناه ليُحفظ مع الطلب أو اكتب مرجع التصميم.
+                      أدخل رابط أو مرجع التصميم ليُحفظ مع طلبك.
                     </span>
                   )}
                 </div>
@@ -299,158 +268,6 @@ export function StorefrontProductInformation({
         </section>
       ) : null}
 
-      {product.isCustomizable && Boolean(customizationConfig) && (
-        <StorefrontCustomizerStudio
-          key={`${product.productId}:${studioSessionKey ?? 0}`}
-          studioRef={studioRef}
-          initialState={initialStudioState}
-          productName={product.productName}
-          baseImageUrl={detailMedia.fallbackUrl ?? product.imageUrl}
-          onAssetsChange={(assets) => {
-            latestLogoAssetKeyRef.current = assets.logoAssetKey;
-            setCustomizationAssets?.(assets);
-            const fileField = visibleCustomizationFields.find(
-              (f) => f.fieldType === "FILE",
-            );
-            if (!fileField) return;
-            const currentFileVal = (customizationValues[fileField.fieldKey] ?? "").trim();
-            if (assets.logoAssetKey && !currentFileVal) {
-              autoFilledFileValueRef.current = "شعار مرفوع مع الطلب";
-              updateCustomizationField(fileField, "شعار مرفوع مع الطلب");
-            } else if (
-              !assets.logoAssetKey &&
-              currentFileVal &&
-              (currentFileVal === "شعار مرفوع مع الطلب" ||
-                currentFileVal === "شعار مرفق من استوديو المعاينة الحية" ||
-                currentFileVal === autoFilledFileValueRef.current)
-            ) {
-              autoFilledFileValueRef.current = null;
-              updateCustomizationField(fileField, "");
-            }
-          }}
-          onUploadStateChange={setCustomizationUploadState}
-          onPendingApprovalChange={setCustomizationStudioPending}
-          onApplyCustomization={(customData) => {
-            latestLogoAssetKeyRef.current = customData.logoAssetKey;
-            setCustomizationAssets?.({
-              logoAssetKey: customData.logoAssetKey,
-              previewAssetKey: customData.previewAssetKey,
-            });
-            const secClean = customData.secondaryText?.trim() || "";
-            const fontDisplay = customData.fontLabel || customData.fontFamily;
-            const colorDisplay = customData.colorLabel
-              ? `${customData.colorLabel} (${customData.textColor})`
-              : customData.textColor;
-            setCustomizationStudioSpecs?.({
-              customText: customData.customText.trim() || undefined,
-              secondaryText: secClean || undefined,
-              fontFamily: fontDisplay,
-              textColor: colorDisplay,
-            });
-            const textFields = visibleCustomizationFields.filter(
-              (f) => f.fieldType === "TEXT" || f.fieldType === "TEXTAREA",
-            );
-            const primaryField = textFields[0];
-            const secondaryField = visibleCustomizationFields.find((f) =>
-              /^(secondary_?text|line_?2|subtitle|sub_?text)$/i.test(f.fieldKey),
-            );
-            const fontField = visibleCustomizationFields.find((f) =>
-              /^(font|font_?family|arabic_?font)$/i.test(f.fieldKey),
-            );
-            const colorField = visibleCustomizationFields.find((f) =>
-              /^(text_?color|print_?color|engraving_?color|color)$/i.test(f.fieldKey),
-            );
-            const resolveFieldVal = (
-              field: (typeof visibleCustomizationFields)[number],
-              candidates: string[],
-            ): string | null => {
-              if (field.fieldType === "SELECT" || field.fieldType === "SWATCH") {
-                const opt = field.options.find((o) =>
-                  candidates.some(
-                    (c) =>
-                      c &&
-                      (o.value.toLowerCase() === c.toLowerCase() ||
-                        o.label === c),
-                  ),
-                );
-                return opt ? opt.value : null;
-              }
-              return candidates.find(Boolean) ?? null;
-            };
-            let handledSecondary = false;
-            if (secondaryField && secClean) {
-              const val = resolveFieldVal(secondaryField, [secClean]);
-              if (val != null) {
-                updateCustomizationField(secondaryField, val.slice(0, secondaryField.maxLength ?? 2000));
-                handledSecondary = true;
-              }
-            }
-            let handledFont = false;
-            if (fontField) {
-              const val = resolveFieldVal(fontField, [customData.fontFamily, fontDisplay]);
-              if (val != null) {
-                updateCustomizationField(fontField, val);
-                handledFont = true;
-              }
-            }
-            let handledColor = false;
-            if (colorField) {
-              const val = resolveFieldVal(colorField, [
-                customData.textColor,
-                customData.colorLabel ?? "",
-                colorDisplay,
-              ]);
-              if (val != null) {
-                updateCustomizationField(colorField, val);
-                handledColor = true;
-              }
-            }
-            const includeNonDefaultTypography =
-              Boolean(secClean) ||
-              customData.fontFamily !== "cairo" ||
-              customData.textColor !== "#D4AF37";
-            const extraParts = [
-              !handledSecondary && secClean ? `السطر الثاني: ${secClean}` : null,
-              !handledFont && includeNonDefaultTypography ? `الخط: ${fontDisplay}` : null,
-              !handledColor && includeNonDefaultTypography ? `اللون: ${colorDisplay}` : null,
-            ].filter(Boolean) as string[];
-            const notesField = textFields.find(
-              (f) => f !== primaryField && f !== secondaryField,
-            );
-            if (notesField && extraParts.length > 0) {
-              updateCustomizationField(
-                notesField,
-                extraParts.join(" | ").slice(0, notesField.maxLength ?? 2000),
-              );
-              if (primaryField && customData.customText) {
-                updateCustomizationField(
-                  primaryField,
-                  customData.customText.slice(0, primaryField.maxLength ?? 2000),
-                );
-              }
-            } else if (primaryField && (customData.customText || extraParts.length > 0)) {
-              const combined = [
-                customData.customText.trim(),
-                ...extraParts,
-              ]
-                .filter(Boolean)
-                .join(" | ")
-                .slice(0, primaryField.maxLength ?? 2000);
-              if (combined) updateCustomizationField(primaryField, combined);
-            }
-            const fileField = visibleCustomizationFields.find(
-              (f) => f.fieldType === "FILE",
-            );
-            if (fileField && customData.hasLogo) {
-              const nextFileLabel =
-                customData.logoFileName || "شعار مرفق من استوديو المعاينة الحية";
-              autoFilledFileValueRef.current = nextFileLabel;
-              updateCustomizationField(fileField, nextFileLabel);
-            }
-          }}
-          className="mt-4"
-        />
-      )}
       <div className="mt-3 flex items-baseline gap-2">
         <p className="text-xl font-extrabold text-money-positive">
           {priceLabel(detailUnit?.salePrice ?? detailUnit?.price ?? null)}
