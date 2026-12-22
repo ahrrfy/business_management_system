@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
+  AL_ARABIYA_BANNER_CONTACT_LINE,
+  BANNER_CREATIVE_EFFECTS,
+  BANNER_CREATIVE_LENSES,
   BANNER_PRODUCT_FIDELITY_GUARD,
   BANNER_STUDIO_PRESETS,
   BANNER_STUDIO_PRESET_IDS,
   buildAiBannerScenePrompt,
   buildDeterministicBannerCopyVariants,
   buildSafeBannerDestinationUrl,
+  checkBannerCopyAndAspectFit,
   extractNumericTokens,
   inferBannerNatureAndPreset,
   sanitizeBannerCopyText,
@@ -87,13 +91,171 @@ describe("bannerStudioContract — حارس الصدق التسويقي والر
     }
   });
 
-  it("يضمن تباين قراءة WCAG AA (4.5:1+) في جميع القوالب العشرة المعتمدة", () => {
-    expect(BANNER_STUDIO_PRESET_IDS).toHaveLength(10);
+  it("يضمن تباين قراءة WCAG AA (4.5:1+) في جميع القوالب الاثني عشر المعتمدة ويضبط الهوية والكولاج", () => {
+    expect(BANNER_STUDIO_PRESET_IDS).toHaveLength(12);
     for (const id of BANNER_STUDIO_PRESET_IDS) {
       const p = BANNER_STUDIO_PRESETS[id];
-      const ratio = computeHexContrastRatio(p.palette.bgStart, p.palette.textPrimaryHex);
-      expect(ratio).toBeGreaterThanOrEqual(4.5);
+      expect(computeHexContrastRatio(p.palette.bgStart, p.palette.textPrimaryHex)).toBeGreaterThanOrEqual(4.5);
+      expect(computeHexContrastRatio(p.palette.accentHex, p.palette.accentTextHex)).toBeGreaterThanOrEqual(4.5);
     }
+    expect(BANNER_STUDIO_PRESETS.AL_ARABIYA_SIGNATURE.fontFamily).toBe("Cairo");
+    expect(BANNER_STUDIO_PRESETS.EDITORIAL_COLLAGE.fontFamily).toBe("IBM Plex Sans Arabic");
+    expect(BANNER_STUDIO_PRESETS.EDITORIAL_COLLAGE.isFlatCollage).toBe(true);
+    expect(BANNER_STUDIO_PRESETS.EDITORIAL_COLLAGE.palette.bgStart).toBe("#F6F4EE");
+    expect(BANNER_STUDIO_PRESETS.EDITORIAL_COLLAGE.palette.badgeBgRgba).toBe("#FFFFFF");
+    expect(AL_ARABIYA_BANNER_CONTACT_LINE).toContain("07838666999");
+    expect(AL_ARABIYA_BANNER_CONTACT_LINE).toContain("07838000017");
+    expect(AL_ARABIYA_BANNER_CONTACT_LINE).toContain("07883000017");
+    expect(AL_ARABIYA_BANNER_CONTACT_LINE).toContain("\u2066@alarabiya_st\u2069");
+    expect(AL_ARABIYA_BANNER_CONTACT_LINE).toContain("\u2066@alarabiya_st2\u2069");
+    expect(AL_ARABIYA_BANNER_CONTACT_LINE).toContain("\u2066alarabiya.online/store\u2069");
+    expect(BANNER_CREATIVE_EFFECTS).toContain("BRAND_LOGO");
+    expect(BANNER_CREATIVE_EFFECTS).toContain("CONTACT_STRIP");
+    expect(BANNER_CREATIVE_EFFECTS).toContain("COLLAGE_BW");
+    expect(BANNER_CREATIVE_LENSES).toHaveLength(5);
+
+    expect(
+      checkBannerCopyAndAspectFit({
+        placement: "HERO",
+        viewport: "DESKTOP",
+        copy: { headline: "عنوان قصير", subtitle: "وصف مختصر" },
+        uploadedDimensions: { width: 1600, height: 640 },
+      }),
+    ).toEqual([]);
+
+    const badAspect = checkBannerCopyAndAspectFit({
+      placement: "INLINE",
+      viewport: "DESKTOP",
+      copy: { headline: "أ".repeat(60), subtitle: "ب".repeat(90) },
+      uploadedDimensions: { width: 1200, height: 800 }, // 1.5:1 vs 3:1
+    });
+    expect(badAspect.some((w) => w.includes("52"))).toBe(true);
+    expect(badAspect.some((w) => w.includes("3:1"))).toBe(true);
+  });
+
+  it("يرفض المصطلحات التقنية الداخلية في إعلانات العميل مع استثناء A4 داخل اسم المنتج ويضبط الكاميرا العلوية للسلك العلوي", () => {
+    const baseFacts = {
+      targetKind: "PRODUCTS" as const,
+      subjectTitle: "دفتر رسم سلك علوي",
+      priceBadgeText: "3,600 د.ع",
+      verifiedNumbers: ["3600"],
+      ctaUrl: "/store/product/700",
+    };
+
+    const with3600Price = validateBannerMarketingCopy(
+      {
+        eyebrow: "مختارات الرسم",
+        headline: "دفتر رسم سلك علوي",
+        subtitle: "متوفر الآن بسعر 3,600 د.ع مع توصيل سريع",
+        ctaLabel: "اطلب الآن",
+      },
+      baseFacts,
+    );
+    expect(with3600Price.ok).toBe(true);
+
+    for (const badText of [
+      "بدقة 400 DPI",
+      "ألوان CMYK",
+      "عرض 360°",
+      "جودة 8K",
+      "قياس A4",
+      "الإصدار العالمي",
+      "مميزات هذا الإصدار",
+    ]) {
+      const check = validateBannerMarketingCopy(
+        {
+          eyebrow: "مختارات",
+          headline: `دفتر رسم ${badText}`,
+          subtitle: "اطلب الآن",
+          ctaLabel: "تسوّق الآن",
+        },
+        baseFacts,
+      );
+      expect(check.ok, badText).toBe(false);
+    }
+
+    const paperA4Facts = {
+      targetKind: "PRODUCTS" as const,
+      subjectTitle: "ورق طباعة A4 أبيض",
+      verifiedNumbers: [],
+      ctaUrl: "/store/product/701",
+    };
+    expect(
+      validateBannerMarketingCopy(
+        {
+          eyebrow: "ورق ومستلزمات",
+          headline: "ورق طباعة A4 أبيض",
+          subtitle: "جودة ممتازة للاستخدام اليومي",
+          ctaLabel: "اطلب الآن",
+        },
+        paperA4Facts,
+      ).ok,
+    ).toBe(true);
+
+    const spiralPrompt = buildAiBannerScenePrompt({
+      presetId: "AL_ARABIYA_SIGNATURE",
+      placement: "HERO",
+      productNames: ["دفتر سلك علوي 100 ورقة"],
+      hasReferenceImages: true,
+      referenceCount: 1,
+      customHint: "صورة 8K احترافية 4K sparkles glitter superhero lens flare fake barcode إضاءة ناعمة",
+    });
+    expect(spiralPrompt).toContain("Top-Down direct overhead flat-lay");
+    expect(spiralPrompt).toContain("ONE primary key light source");
+    expect(spiralPrompt).toContain("ZERO FAKE BARCODES");
+    expect(spiralPrompt).not.toMatch(/\b(?:8k|4k|sparkles|glitter|superhero|lens\s*flare)\b/i);
+
+    const coloringFacts = {
+      targetKind: "PRODUCTS" as const,
+      subjectTitle: "دفتر تلوين مغامرات البحار",
+      categoryName: "دفاتر التلوين",
+      verifiedNumbers: ["100", "2", "5"],
+      ctaUrl: "/store/product/702",
+    };
+    expect(
+      validateBannerMarketingCopy(
+        {
+          eyebrow: "دفاتر التلوين",
+          headline: "دفتر تلوين مغامرات البحار 100 صفحة",
+          subtitle: "رسومات واضحة للتلوين",
+          ctaLabel: "اطلب الآن",
+        },
+        coloringFacts,
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateBannerMarketingCopy(
+        {
+          eyebrow: "دفاتر التلوين",
+          headline: "دفتر تلوين مغامرات البحار",
+          subtitle: "مناسب لعمر 2-5 سنوات",
+          ctaLabel: "اطلب الآن",
+        },
+        coloringFacts,
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateBannerMarketingCopy(
+        {
+          eyebrow: "دفاتر التلوين",
+          headline: "دفتر تلوين مغامرات البحار",
+          subtitle: "مناسب لعمر سنتين ولعدة سنوات",
+          ctaLabel: "اطلب الآن",
+        },
+        coloringFacts,
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateBannerMarketingCopy(
+        {
+          eyebrow: "ستوديو العربية",
+          headline: "دفتر تلوين مغامرات البحار",
+          subtitle: "رسومات بخطوط عريضة وورق سميك مع توصيل لباب البيت",
+          ctaLabel: "اطلب الآن",
+        },
+        coloringFacts,
+      ).ok,
+    ).toBe(true);
   });
 
   it("يطبق حارس أمانة المنتج والنص (Sandwich Guard) ويطهر محاولات حقن البرومت وتغيير الملامح", () => {

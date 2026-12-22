@@ -6,7 +6,7 @@
  *    الوضع الهجين والاستوديو الفوري يفرّغان الخلفية الخارجية حول المنتجات ويركّبان بكسلات المنتجات
  *    الأصلية المعتمدة كما هي دون أي إعادة رسم توليدي قد يشوّه شكل المنتج أو كتابة الغلاف أو الشعارات.
  * 2. دمج وتكتيل 1 إلى 5 منتجات في البنر الواحد مع تحديد «المنتج البطل» ودمج أصناف إضافية في أي وضع.
- * 3. ضبط الإضاءة (Softbox / Spotlight / Golden Sunbeam / Rim Glow) + 10 لوحات تدرج لوني + فعاليات تصميمية
+ * 3. ضبط الإضاءة (Softbox / Spotlight / Golden Sunbeam / Rim Glow) + 12 لوحة لونية + فعاليات تصميمية
  *    (منصة عرض 3D، أشعة وبوكيه، ختم السعر/العرض الدائري، وبطاقة نص زجاجية).
  * 4. بوابة أمانة صارمة قبل النشر: تمنع نشر أي رقم مخترع أو مبالغة أو انحراف عن هوية المنتج المختار.
  */
@@ -42,6 +42,7 @@ import { ImageUploader, type ImageItem } from "@/components/form/ImageUploader";
 import {
   BANNER_STUDIO_PRESETS,
   BANNER_STUDIO_PRESET_IDS,
+  checkBannerCopyAndAspectFit,
   DEFAULT_BANNER_SCENE_MODEL,
   validateBannerMarketingCopy,
   type BannerCompositionStyle,
@@ -156,10 +157,13 @@ const SCALE_OPTIONS: Array<{ value: number; labelAr: string }> = [
 ];
 
 const EFFECT_OPTIONS: Array<{ id: BannerCreativeEffect; labelAr: string }> = [
+  { id: "BRAND_LOGO", labelAr: "شعار المكتبة الرسمي" },
+  { id: "CONTACT_STRIP", labelAr: "شريط التواصل الرسمي" },
   { id: "PODIUM_3D", labelAr: "منصة Apple نحيفة" },
   { id: "LIGHT_RAYS", labelAr: "نسيم ضوء نهاري" },
   { id: "PROMO_SEAL", labelAr: "كبسولة سعر زجاجية" },
   { id: "GLASS_CARD", labelAr: "لوح نص زجاجي" },
+  { id: "COLLAGE_BW", labelAr: "قصاصة أبيض وأسود (كولاج)" },
 ];
 
 function parseStoredSlides(banner: EditableBannerRecord | null): StoredBannerSlide[] {
@@ -218,6 +222,7 @@ export function BannerStudioComposer({
 
   const [sceneHint, setSceneHint] = useState("");
   const [previewViewport, setPreviewViewport] = useState<"DESKTOP" | "MOBILE">("DESKTOP");
+  const [uploadedDims, setUploadedDims] = useState<{ width: number; height: number } | null>(null);
 
   const [natureLabelAr, setNatureLabelAr] = useState<string | null>(null);
   const [facts, setFacts] = useState<BannerCopySourceFacts | null>(null);
@@ -355,7 +360,14 @@ export function BannerStudioComposer({
           setPulledProducts(res.products);
           setOrderedProductIds(res.products.map((p) => p.productId));
           setExcludedProductIds([]);
-          if (!presetLockRef.current) setPresetId(res.recommendedPresetId);
+          if (!presetLockRef.current) {
+            setPresetId(res.recommendedPresetId);
+            if (res.recommendedPresetId === "AL_ARABIYA_SIGNATURE") {
+              setEffects((prev) => Array.from(new Set<BannerCreativeEffect>([...prev, "BRAND_LOGO", "CONTACT_STRIP"])));
+            } else if (res.recommendedPresetId === "EDITORIAL_COLLAGE") {
+              setEffects((prev) => (prev.includes("CONTACT_STRIP") ? prev : [...prev, "CONTACT_STRIP"]));
+            }
+          }
           if (!isInitialEditFetch) {
             if (res.variants[0]) setCopy(res.variants[0]);
             if (res.facts.ctaUrl) {
@@ -523,6 +535,8 @@ export function BannerStudioComposer({
         compositionStyle,
         productScale,
         effects,
+        showContactStrip: effects.includes("CONTACT_STRIP"),
+        showBrandLogo: effects.includes("BRAND_LOGO"),
         copy,
       })
         .then((pair) => {
@@ -558,6 +572,25 @@ export function BannerStudioComposer({
     if (!facts) return { ok: true, sanitized: copy, issues: [] as string[] };
     return validateBannerMarketingCopy(copy, facts);
   }, [copy, facts]);
+
+  const activeUploadUrl =
+    (previewViewport === "MOBILE" ? (uploadedMobile[0]?.dataUrl ?? uploadedMobile[0]?.url) : null) ??
+    uploadedDesktop[0]?.dataUrl ??
+    uploadedDesktop[0]?.url ??
+    null;
+
+  const fitWarnings = useMemo(() => {
+    const base = checkBannerCopyAndAspectFit({
+      placement: studioPlacement,
+      viewport: previewViewport,
+      copy,
+      uploadedDimensions: subject.mode === "UPLOAD" && activeUploadUrl ? uploadedDims : null,
+    });
+    if (subject.mode !== "UPLOAD" && composed?.quality.copyTruncated && base.length === 0) {
+      return ["طول النص الحالي أدّى لاختصار جزء من الكلمات داخل مساحة البنر؛ اختصر العنوان أو الوصف لظهور كامل."];
+    }
+    return base;
+  }, [studioPlacement, previewViewport, copy, subject.mode, activeUploadUrl, uploadedDims, composed?.quality.copyTruncated]);
 
   function restoreVerifiedCopy() {
     if (variants[0]) {
@@ -912,7 +945,7 @@ export function BannerStudioComposer({
                 </div>
               </div>
 
-              {/* 10 لوحات تدرج لوني بمستوى الوكالات العالمية */}
+              {/* 12 لوحة لونية بمستوى الوكالات وهوية المكتبة العربية */}
               <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
                 {BANNER_STUDIO_PRESET_IDS.map((id) => {
                   const p = BANNER_STUDIO_PRESETS[id];
@@ -924,6 +957,13 @@ export function BannerStudioComposer({
                       onClick={() => {
                         setPresetId(id);
                         setPresetLockedByUser(true);
+                        if (id === "AL_ARABIYA_SIGNATURE") {
+                          setEffects((prev) =>
+                            Array.from(new Set<BannerCreativeEffect>([...prev, "BRAND_LOGO", "CONTACT_STRIP"])),
+                          );
+                        } else if (id === "EDITORIAL_COLLAGE") {
+                          setEffects((prev) => (prev.includes("CONTACT_STRIP") ? prev : [...prev, "CONTACT_STRIP"]));
+                        }
                       }}
                       title={p.descriptionAr}
                       className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-right text-xs transition ${
@@ -936,7 +976,10 @@ export function BannerStudioComposer({
                         aria-hidden
                         className="size-4 shrink-0 rounded-full border border-black/15"
                         style={{
-                          background: `linear-gradient(135deg, ${p.palette.bgStart} 0%, ${p.palette.bgEnd} 58%, ${p.palette.accentHex} 100%)`,
+                          background: p.isFlatCollage
+                            ? `conic-gradient(${p.palette.accentHex} 0 50%, ${p.palette.bgStart} 50% 100%)`
+                            : `linear-gradient(135deg, ${p.palette.bgStart} 0%, ${p.palette.bgEnd} 58%, ${p.palette.accentHex} 100%)`,
+                          borderColor: p.isFlatCollage ? "#121212" : undefined,
                         }}
                       />
                       <span className="truncate">{p.labelAr}</span>
@@ -1411,6 +1454,12 @@ export function BannerStudioComposer({
                       uploadedDesktop[0]?.dataUrl ??
                       uploadedDesktop[0]?.url
                     }
+                    onLoad={(e) =>
+                      setUploadedDims({
+                        width: e.currentTarget.naturalWidth,
+                        height: e.currentTarget.naturalHeight,
+                      })
+                    }
                     alt={copy.headline}
                     className="w-full rounded-lg object-contain"
                   />
@@ -1434,6 +1483,14 @@ export function BannerStudioComposer({
                 <Loader2 aria-hidden className="size-6 animate-spin text-muted-foreground" />
               )}
             </div>
+
+            {fitWarnings.length > 0 && (
+              <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                {fitWarnings.map((w, idx) => (
+                  <p key={idx}>{w}</p>
+                ))}
+              </div>
+            )}
 
             {subject.mode !== "UPLOAD" && composed && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-background px-3 py-2 text-[11px] text-muted-foreground">
