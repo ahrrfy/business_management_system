@@ -157,11 +157,13 @@ const SCALE_OPTIONS: Array<{ value: number; labelAr: string }> = [
 ];
 
 const EFFECT_OPTIONS: Array<{ id: BannerCreativeEffect; labelAr: string }> = [
+  { id: "BRAND_LOGO", labelAr: "شعار المكتبة الرسمي" },
+  { id: "CONTACT_STRIP", labelAr: "شريط التواصل الرسمي" },
   { id: "PODIUM_3D", labelAr: "منصة Apple نحيفة" },
   { id: "LIGHT_RAYS", labelAr: "نسيم ضوء نهاري" },
   { id: "PROMO_SEAL", labelAr: "كبسولة سعر زجاجية" },
   { id: "GLASS_CARD", labelAr: "لوح نص زجاجي" },
-  { id: "CONTACT_STRIP", labelAr: "شريط التواصل الرسمي" },
+  { id: "COLLAGE_BW", labelAr: "قصاصة أبيض وأسود (كولاج)" },
 ];
 
 function parseStoredSlides(banner: EditableBannerRecord | null): StoredBannerSlide[] {
@@ -360,7 +362,9 @@ export function BannerStudioComposer({
           setExcludedProductIds([]);
           if (!presetLockRef.current) {
             setPresetId(res.recommendedPresetId);
-            if (res.recommendedPresetId === "AL_ARABIYA_SIGNATURE" || res.recommendedPresetId === "EDITORIAL_COLLAGE") {
+            if (res.recommendedPresetId === "AL_ARABIYA_SIGNATURE") {
+              setEffects((prev) => Array.from(new Set<BannerCreativeEffect>([...prev, "BRAND_LOGO", "CONTACT_STRIP"])));
+            } else if (res.recommendedPresetId === "EDITORIAL_COLLAGE") {
               setEffects((prev) => (prev.includes("CONTACT_STRIP") ? prev : [...prev, "CONTACT_STRIP"]));
             }
           }
@@ -532,6 +536,7 @@ export function BannerStudioComposer({
         productScale,
         effects,
         showContactStrip: effects.includes("CONTACT_STRIP"),
+        showBrandLogo: effects.includes("BRAND_LOGO"),
         copy,
       })
         .then((pair) => {
@@ -952,7 +957,11 @@ export function BannerStudioComposer({
                       onClick={() => {
                         setPresetId(id);
                         setPresetLockedByUser(true);
-                        if (id === "AL_ARABIYA_SIGNATURE" || id === "EDITORIAL_COLLAGE") {
+                        if (id === "AL_ARABIYA_SIGNATURE") {
+                          setEffects((prev) =>
+                            Array.from(new Set<BannerCreativeEffect>([...prev, "BRAND_LOGO", "CONTACT_STRIP"])),
+                          );
+                        } else if (id === "EDITORIAL_COLLAGE") {
                           setEffects((prev) => (prev.includes("CONTACT_STRIP") ? prev : [...prev, "CONTACT_STRIP"]));
                         }
                       }}

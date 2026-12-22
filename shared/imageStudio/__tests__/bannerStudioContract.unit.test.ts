@@ -98,14 +98,20 @@ describe("bannerStudioContract — حارس الصدق التسويقي والر
       expect(computeHexContrastRatio(p.palette.bgStart, p.palette.textPrimaryHex)).toBeGreaterThanOrEqual(4.5);
       expect(computeHexContrastRatio(p.palette.accentHex, p.palette.accentTextHex)).toBeGreaterThanOrEqual(4.5);
     }
+    expect(BANNER_STUDIO_PRESETS.AL_ARABIYA_SIGNATURE.fontFamily).toBe("Cairo");
+    expect(BANNER_STUDIO_PRESETS.EDITORIAL_COLLAGE.fontFamily).toBe("IBM Plex Sans Arabic");
     expect(BANNER_STUDIO_PRESETS.EDITORIAL_COLLAGE.isFlatCollage).toBe(true);
     expect(BANNER_STUDIO_PRESETS.EDITORIAL_COLLAGE.palette.bgStart).toBe("#F6F4EE");
-    expect(BANNER_STUDIO_PRESETS.EDITORIAL_COLLAGE.palette.bgEnd).toBe("#F6F4EE");
+    expect(BANNER_STUDIO_PRESETS.EDITORIAL_COLLAGE.palette.badgeBgRgba).toBe("#FFFFFF");
     expect(AL_ARABIYA_BANNER_CONTACT_LINE).toContain("07838666999");
     expect(AL_ARABIYA_BANNER_CONTACT_LINE).toContain("07838000017");
     expect(AL_ARABIYA_BANNER_CONTACT_LINE).toContain("07883000017");
     expect(AL_ARABIYA_BANNER_CONTACT_LINE).toContain("\u2066@alarabiya_st\u2069");
+    expect(AL_ARABIYA_BANNER_CONTACT_LINE).toContain("\u2066@alarabiya_st2\u2069");
+    expect(AL_ARABIYA_BANNER_CONTACT_LINE).toContain("\u2066alarabiya.online/store\u2069");
+    expect(BANNER_CREATIVE_EFFECTS).toContain("BRAND_LOGO");
     expect(BANNER_CREATIVE_EFFECTS).toContain("CONTACT_STRIP");
+    expect(BANNER_CREATIVE_EFFECTS).toContain("COLLAGE_BW");
     expect(BANNER_CREATIVE_LENSES).toHaveLength(5);
 
     expect(
@@ -147,7 +153,15 @@ describe("bannerStudioContract — حارس الصدق التسويقي والر
     );
     expect(with3600Price.ok).toBe(true);
 
-    for (const badText of ["بدقة 400 DPI", "ألوان CMYK", "عرض 360°", "جودة 8K", "قياس A4", "الإصدار العالمي"]) {
+    for (const badText of [
+      "بدقة 400 DPI",
+      "ألوان CMYK",
+      "عرض 360°",
+      "جودة 8K",
+      "قياس A4",
+      "الإصدار العالمي",
+      "مميزات هذا الإصدار",
+    ]) {
       const check = validateBannerMarketingCopy(
         {
           eyebrow: "مختارات",
@@ -184,10 +198,53 @@ describe("bannerStudioContract — حارس الصدق التسويقي والر
       productNames: ["دفتر سلك علوي 100 ورقة"],
       hasReferenceImages: true,
       referenceCount: 1,
-      customHint: "صورة 8K احترافية 4K إضاءة ناعمة",
+      customHint: "صورة 8K احترافية 4K sparkles glitter superhero lens flare fake barcode إضاءة ناعمة",
     });
     expect(spiralPrompt).toContain("Top-Down direct overhead flat-lay");
-    expect(spiralPrompt).not.toMatch(/\b(?:8k|4k)\b/i);
+    expect(spiralPrompt).toContain("ONE primary key light source");
+    expect(spiralPrompt).toContain("ZERO FAKE BARCODES");
+    expect(spiralPrompt).not.toMatch(/\b(?:8k|4k|sparkles|glitter|superhero|lens\s*flare)\b/i);
+
+    const coloringFacts = {
+      targetKind: "PRODUCTS" as const,
+      subjectTitle: "دفتر تلوين مغامرات البحار",
+      categoryName: "دفاتر التلوين",
+      verifiedNumbers: ["100", "2", "5"],
+      ctaUrl: "/store/product/702",
+    };
+    expect(
+      validateBannerMarketingCopy(
+        {
+          eyebrow: "دفاتر التلوين",
+          headline: "دفتر تلوين مغامرات البحار 100 صفحة",
+          subtitle: "رسومات واضحة للتلوين",
+          ctaLabel: "اطلب الآن",
+        },
+        coloringFacts,
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateBannerMarketingCopy(
+        {
+          eyebrow: "دفاتر التلوين",
+          headline: "دفتر تلوين مغامرات البحار",
+          subtitle: "مناسب لعمر 2-5 سنوات",
+          ctaLabel: "اطلب الآن",
+        },
+        coloringFacts,
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateBannerMarketingCopy(
+        {
+          eyebrow: "ستوديو العربية",
+          headline: "دفتر تلوين مغامرات البحار",
+          subtitle: "رسومات بخطوط عريضة وورق سميك مع توصيل لباب البيت",
+          ctaLabel: "اطلب الآن",
+        },
+        coloringFacts,
+      ).ok,
+    ).toBe(true);
   });
 
   it("يطبق حارس أمانة المنتج والنص (Sandwich Guard) ويطهر محاولات حقن البرومت وتغيير الملامح", () => {

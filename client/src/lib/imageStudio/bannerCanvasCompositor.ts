@@ -47,6 +47,8 @@ export interface ComposeBannerInput {
   productScale?: number;
   effects?: BannerCreativeEffect[];
   showContactStrip?: boolean;
+  showBrandLogo?: boolean;
+  logoImageUrl?: string | null;
   copy: BannerCopyVariant;
 }
 
@@ -139,7 +141,15 @@ function loadHtmlImage(src: string): Promise<HTMLImageElement | null> {
       }
     }
     const img = new Image();
-    img.crossOrigin = "anonymous";
+    const isExternalHttp =
+      /^https?:\/\//i.test(src) &&
+      (typeof window === "undefined" ||
+        !window.location?.origin ||
+        window.location.origin === "null" ||
+        !src.startsWith(window.location.origin));
+    if (isExternalHttp) {
+      img.crossOrigin = "anonymous";
+    }
     const timer = window.setTimeout(() => resolve(null), 6000);
     img.onload = () => {
       window.clearTimeout(timer);
@@ -158,6 +168,224 @@ function loadHtmlImage(src: string): Promise<HTMLImageElement | null> {
     };
     img.src = src;
   });
+}
+
+interface VisibleAlphaBounds {
+  sx: number;
+  sy: number;
+  sw: number;
+  sh: number;
+}
+
+const alphaBoundsCache = new WeakMap<HTMLImageElement, VisibleAlphaBounds>();
+
+/** يحسب الحدود المرئية الفعالة للشعار (Bounding Box) لتوسيطه بصرياً دون انزياح الهوامش الشفافة (style-rules.md / pitfalls.md). */
+function getVisibleLogoBounds(img: HTMLImageElement): VisibleAlphaBounds {
+  const cached = alphaBoundsCache.get(img);
+  if (cached) return cached;
+  const nw = img.naturalWidth || 1;
+  const nh = img.naturalHeight || 1;
+  const fallback = { sx: 0, sy: 0, sw: nw, sh: nh };
+  if (typeof document === "undefined") return fallback;
+  try {
+    const c = document.createElement("canvas");
+    c.width = nw;
+    c.height = nh;
+    const octx = c.getContext("2d", { willReadFrequently: true });
+    if (!octx) return fallback;
+    octx.drawImage(img, 0, 0);
+    const { data } = octx.getImageData(0, 0, nw, nh);
+    let minX = nw;
+    let minY = nh;
+    let maxX = -1;
+    let maxY = -1;
+    for (let y = 0; y < nh; y += 1) {
+      for (let x = 0; x < nw; x += 1) {
+        if (data[(y * nw + x) * 4 + 3]! > 16) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    const res =
+      maxX >= minX && maxY >= minY
+        ? { sx: minX, sy: minY, sw: Math.max(1, maxX - minX + 1), sh: Math.max(1, maxY - minY + 1) }
+        : fallback;
+    alphaBoundsCache.set(img, res);
+    return res;
+  } catch {
+    return fallback;
+  }
+}
+
+/** يرسم فاصل الورق الممزق العمودي بين منطقة الكولاج ومنطقة النص التحريري (صفر تدرجات لونية). */
+function drawTornPaperVerticalEdge(
+  ctx: CanvasRenderingContext2D,
+  splitX: number,
+  height: number,
+  leftPaperHex: string,
+  hardOffset: number,
+) {
+  const step = Math.max(10, Math.round(height / 36));
+  const jag = Math.max(5, Math.round(height * 0.011));
+  const pts: Array<[number, number]> = [[splitX, 0]];
+  let seed = 41729;
+  for (let y = step; y < height; y += step) {
+    seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff;
+    const dx = ((seed % 100) / 100 - 0.5) * 2 * jag;
+    pts.push([splitX + dx, y]);
+  }
+  pts.push([splitX, height]);
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  for (const [px, py] of pts) ctx.lineTo(px + Math.max(2, Math.round(hardOffset * 0.75)), py);
+  ctx.lineTo(0, height);
+  ctx.closePath();
+  ctx.fillStyle = "#121212";
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  for (const [px, py] of pts) ctx.lineTo(px, py);
+  ctx.lineTo(0, height);
+  ctx.closePath();
+  ctx.fillStyle = leftPaperHex;
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.moveTo(pts[0]![0], pts[0]![1]);
+  for (let i = 1; i < pts.length; i += 1) ctx.lineTo(pts[i]![0], pts[i]![1]);
+  ctx.lineWidth = Math.max(2, Math.round(height * 0.0038));
+  ctx.strokeStyle = "#121212";
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** يرسم قصاصات المنتجات الأصلية داخل إطار الكولاج الورقي بحد حبري رفيع وظل صلب بلا أي انعكاس زجاجي أو خروج عن الإطار. */
+function drawFlatCollageProductCutouts(opts: {
+  ctx: CanvasRenderingContext2D;
+  sprites: CutoutProductSprite[];
+  frameX: number;
+  frameY: number;
+  frameW: number;
+  frameH: number;
+  productScale: number;
+  hardOffset: number;
+  useCollageBw: boolean;
+  reserveTopRightSeal: boolean;
+}) {
+  const {
+    ctx,
+    sprites,
+    frameX,
+    frameY,
+    frameW,
+    frameH,
+    productScale,
+    hardOffset,
+    useCollageBw,
+    reserveTopRightSeal,
+  } = opts;
+  const count = Math.min(sprites.length, 5);
+  if (count === 0) return;
+
+  const safeTop = frameY + Math.round(frameH * 0.095);
+  const safeH = Math.round(frameH * 0.825);
+  const safeBottom = safeTop + safeH;
+  const usableW = Math.round(frameW * (reserveTopRightSeal ? 0.80 : 0.88));
+  const usableX0 = frameX + Math.round(frameW * 0.06);
+  const scaleClamp = Math.max(0.88, Math.min(1.12, productScale));
+  const cutShadow = Math.max(3, Math.round(hardOffset * 0.75));
+
+  interface CollageSlot {
+    sprite: CutoutProductSprite;
+    cx: number;
+    bottomY: number;
+    maxW: number;
+    maxH: number;
+    tiltRad: number;
+    z: number;
+  }
+
+  const layouts: Record<number, Array<{ xFrac: number; hFrac: number; wFrac: number; tilt: number; z: number }>> = {
+    1: [{ xFrac: 0.50, hFrac: 0.94, wFrac: 0.74, tilt: -0.02, z: 10 }],
+    2: [
+      { xFrac: 0.34, hFrac: 0.84, wFrac: 0.50, tilt: -0.055, z: 4 },
+      { xFrac: 0.64, hFrac: 0.91, wFrac: 0.54, tilt: 0.015, z: 10 },
+    ],
+    3: [
+      { xFrac: 0.24, hFrac: 0.78, wFrac: 0.42, tilt: -0.065, z: 3 },
+      { xFrac: 0.76, hFrac: 0.78, wFrac: 0.42, tilt: 0.055, z: 4 },
+      { xFrac: 0.50, hFrac: 0.90, wFrac: 0.48, tilt: 0, z: 10 },
+    ],
+    4: [
+      { xFrac: 0.20, hFrac: 0.72, wFrac: 0.36, tilt: -0.07, z: 2 },
+      { xFrac: 0.80, hFrac: 0.72, wFrac: 0.36, tilt: 0.06, z: 3 },
+      { xFrac: 0.38, hFrac: 0.83, wFrac: 0.42, tilt: -0.025, z: 6 },
+      { xFrac: 0.62, hFrac: 0.89, wFrac: 0.45, tilt: 0.015, z: 10 },
+    ],
+    5: [
+      { xFrac: 0.17, hFrac: 0.68, wFrac: 0.32, tilt: -0.075, z: 1 },
+      { xFrac: 0.83, hFrac: 0.68, wFrac: 0.32, tilt: 0.07, z: 2 },
+      { xFrac: 0.33, hFrac: 0.78, wFrac: 0.36, tilt: -0.035, z: 5 },
+      { xFrac: 0.68, hFrac: 0.78, wFrac: 0.36, tilt: 0.035, z: 6 },
+      { xFrac: 0.50, hFrac: 0.88, wFrac: 0.42, tilt: 0, z: 10 },
+    ],
+  };
+
+  const chosen = layouts[count] ?? layouts[1]!;
+  // المنتج الأول (index 0) هو البطل في المقدمة دائماً
+  const orderedSprites =
+    count === 1
+      ? [sprites[0]!]
+      : [...sprites.slice(1, count), sprites[0]!];
+
+  const slots: CollageSlot[] = chosen
+    .map((slot, idx) => ({
+      sprite: orderedSprites[idx]!,
+      cx: usableX0 + Math.round(usableW * slot.xFrac),
+      bottomY: safeBottom - Math.round((1 - slot.hFrac) * safeH * 0.18),
+      maxW: Math.round(usableW * slot.wFrac * scaleClamp),
+      maxH: Math.round(safeH * slot.hFrac * scaleClamp),
+      tiltRad: slot.tilt,
+      z: slot.z,
+    }))
+    .sort((a, b) => a.z - b.z);
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(frameX + 2, frameY + 2, frameW - 4, frameH - 4);
+  ctx.clip();
+
+  for (const s of slots) {
+    const fit = Math.min(s.maxW / Math.max(1, s.sprite.sw), s.maxH / Math.max(1, s.sprite.sh));
+    const dw = Math.max(16, Math.round(s.sprite.sw * fit));
+    const dh = Math.max(16, Math.round(s.sprite.sh * fit));
+    const centerY = s.bottomY - dh / 2;
+
+    ctx.save();
+    ctx.translate(s.cx, centerY);
+    if (s.tiltRad) ctx.rotate(s.tiltRad);
+    ctx.filter = `${useCollageBw ? "grayscale(100%) contrast(118%) " : ""}drop-shadow(1px 0 0 #121212) drop-shadow(-1px 0 0 #121212) drop-shadow(0 1px 0 #121212) drop-shadow(0 -1px 0 #121212) drop-shadow(${cutShadow}px ${cutShadow}px 0px #121212)`;
+    ctx.drawImage(
+      s.sprite.source,
+      s.sprite.sx,
+      s.sprite.sy,
+      s.sprite.sw,
+      s.sprite.sh,
+      Math.round(-dw / 2),
+      Math.round(-dh / 2),
+      dw,
+      dh,
+    );
+    ctx.restore();
+  }
+
+  ctx.restore();
 }
 
 function drawRoundedRect(
@@ -382,6 +610,8 @@ function renderSingleBannerCanvas(opts: {
   isFlatCollage: boolean;
   fontFamily?: string;
   showContactStrip: boolean;
+  showBrandLogo: boolean;
+  logoImg: HTMLImageElement | null;
   visualMode: StudioVisualRenderMode;
   sceneImg: HTMLImageElement | null;
   lightingMode: BannerLightingMode;
@@ -406,6 +636,8 @@ function renderSingleBannerCanvas(opts: {
     isFlatCollage,
     fontFamily,
     showContactStrip,
+    showBrandLogo,
+    logoImg,
     visualMode,
     sceneImg,
     lightingMode,
@@ -415,17 +647,19 @@ function renderSingleBannerCanvas(opts: {
     productSprites,
     copy,
   } = opts;
-  const fontStack = fontFamily ? `"${fontFamily}", Cairo, system-ui, sans-serif` : "Cairo, system-ui, sans-serif";
+  const fontStack = fontFamily && fontFamily !== "Cairo" ? `"${fontFamily}", Cairo, system-ui, sans-serif` : "Cairo, system-ui, sans-serif";
   const weightBold = fontFamily === "IBM Plex Sans Arabic" ? 700 : 800;
   const weightRegular = fontFamily === "IBM Plex Sans Arabic" ? 400 : 500;
-  const hardOffset = Math.max(4, Math.round(height * 0.009));
+  // مضاعفة إزاحة الظل الصلب (4px 4px 0px #121212) بمعامل دقة الرسم (pitfalls.md)
+  const hardOffset = Math.max(3, Math.round(4 * (height / 500)));
   const contactStripH = showContactStrip ? Math.round(height * (isMobile ? 0.078 : 0.072)) : 0;
   const contentAreaH = height - contactStripH;
 
   if (isFlatCollage) {
-    // كولاج ورقي تحريري: خلفية مسطّحة دافئة بلا أي تدرجات لونية أو توهجات + إطار منتج بشريط لاصق
+    // كولاج ورقي تحريري: خلفية ورقية دافئة (#F6F4EE) + فاصل ورق ممزق (#F7F5F0) + إطار منتج بشريط لاصق بلا أي تدرج
     ctx.fillStyle = palette.bgStart;
     ctx.fillRect(0, 0, width, height);
+    drawTornPaperVerticalEdge(ctx, Math.round(width * (isMobile ? 0.448 : 0.462)), contentAreaH, palette.bgMid, hardOffset);
     const grain = getStudioFilmGrainPattern(ctx);
     if (grain) {
       ctx.save();
@@ -435,11 +669,12 @@ function renderSingleBannerCanvas(opts: {
       ctx.restore();
     }
 
-    const frameX = Math.round(width * (isMobile ? 0.038 : 0.044));
+    const frameX = Math.round(width * (isMobile ? 0.036 : 0.042));
     const frameY = Math.round(contentAreaH * 0.115);
-    const frameW = Math.round(width * (isMobile ? 0.395 : 0.405));
+    const frameW = Math.round(width * (isMobile ? 0.375 : 0.388));
     const frameH = Math.round(contentAreaH * 0.77);
-    const borderPx = Math.max(3, Math.round(height * 0.0055));
+    const borderPx = Math.max(3, Math.round(height * 0.0052));
+    const useCollageBw = effects.has("COLLAGE_BW");
 
     ctx.save();
     ctx.fillStyle = "#121212";
@@ -453,6 +688,7 @@ function renderSingleBannerCanvas(opts: {
       ctx.beginPath();
       ctx.rect(frameX, frameY, frameW, frameH);
       ctx.clip();
+      if (useCollageBw) ctx.filter = "grayscale(100%) contrast(118%)";
       const sScale = Math.max(frameW / sceneImg.naturalWidth, frameH / sceneImg.naturalHeight);
       const sw = sceneImg.naturalWidth * sScale;
       const sh = sceneImg.naturalHeight * sScale;
@@ -479,16 +715,17 @@ function renderSingleBannerCanvas(opts: {
     ctx.restore();
 
     if (productSprites.length > 0 && visualMode !== "AI_FULL_SCENE") {
-      drawMergedProductEnsemble({
+      drawFlatCollageProductCutouts({
         ctx,
         sprites: productSprites,
-        width,
-        height: contentAreaH,
-        isMobile,
-        isDarkTheme: false,
-        compositionStyle,
-        productScaleBoost: productScale * 0.94,
-        hasPodium: false,
+        frameX,
+        frameY,
+        frameW,
+        frameH,
+        productScale,
+        hardOffset,
+        useCollageBw,
+        reserveTopRightSeal: effects.has("PROMO_SEAL") && Boolean(copy.priceBadge),
       });
     }
 
@@ -594,13 +831,19 @@ function renderSingleBannerCanvas(opts: {
   const ctaLabel = sanitizeBannerCopyText(copy.ctaLabel, 24);
   const priceBadge = copy.priceBadge ? sanitizeBannerCopyText(copy.priceBadge, 32) : null;
 
-  // ختم السعر/العرض الدائري البارز بجوار منطقة المنتجات (أو ختم ملصق مسطّح بحد أسود في وضع الكولاج)
+  // ختم السعر/العرض الدائري البارز بجوار منطقة المنتجات (أو ختم ملصق مسطّح على زاوية إطار الكولاج دون حجب عنوان الكتاب)
   const showPromoSeal = effects.has("PROMO_SEAL") && Boolean(priceBadge);
   if (showPromoSeal && priceBadge) {
-    const sx = Math.round(width * (isMobile ? 0.41 : 0.405));
-    const sy = Math.round(contentAreaH * 0.24);
-    const sr = Math.round(height * (isMobile ? 0.105 : 0.112));
+    const sr = Math.round(height * (isMobile ? 0.096 : 0.102));
+    const sx = isFlatCollage
+      ? Math.round(width * (isMobile ? 0.392 : 0.412))
+      : Math.round(width * (isMobile ? 0.41 : 0.405));
+    const sy = isFlatCollage
+      ? Math.round(contentAreaH * 0.195)
+      : Math.round(contentAreaH * 0.24);
     if (isFlatCollage) {
+      // في الكولاج الورقي يبقى #FFD600 لون تمييز وحيد لزر الشراء، لذا يُرسم ختم السعر كملصق ورقي أبيض بحد حبري حاد
+      const sealFill = ctaLabel ? "#FFFFFF" : "#FFD600";
       ctx.save();
       ctx.beginPath();
       ctx.arc(sx + hardOffset, sy + hardOffset, sr, 0, Math.PI * 2);
@@ -608,7 +851,7 @@ function renderSingleBannerCanvas(opts: {
       ctx.fill();
       ctx.beginPath();
       ctx.arc(sx, sy, sr, 0, Math.PI * 2);
-      ctx.fillStyle = "#FFD600";
+      ctx.fillStyle = sealFill;
       ctx.fill();
       ctx.lineWidth = Math.max(2, Math.round(height * 0.005));
       ctx.strokeStyle = "#121212";
@@ -667,7 +910,8 @@ function renderSingleBannerCanvas(opts: {
   }
 
   const inlinePriceBadge = showPromoSeal ? null : priceBadge;
-  const badgeH = eyebrow || inlinePriceBadge ? Math.round(badgeFontPx * 1.9) : 0;
+  const hasBrandRow = showBrandLogo || Boolean(eyebrow) || Boolean(inlinePriceBadge);
+  const badgeH = hasBrandRow ? Math.round(badgeFontPx * (showBrandLogo ? 2.15 : 1.9)) : 0;
   const headlineLineH = Math.round(headlineFontPx * 1.24);
   const subtitleLineH = Math.round(subtitleFontPx * 1.46);
   const ctaH = ctaLabel ? Math.round(ctaFontPx * 2.15) : 0;
@@ -730,54 +974,124 @@ function renderSingleBannerCanvas(opts: {
     ctx.restore();
   }
 
-  // 1. سطر الشارة التحريرية (Eyebrow Overline + Price Tag)
+  // 1. سطر الهوية الرسمية والشارة التحريرية (Official Brand Logo Lockup + Eyebrow + Price Tag)
   if (badgeH > 0) {
     let pillRight = rightEdge;
+    if (showBrandLogo) {
+      const brandMain = "مكتبة العربية";
+      const brandSub = "للطباعة والقرطاسية";
+      const mainPx = Math.round(badgeFontPx * 0.86);
+      const subPx = Math.round(badgeFontPx * 0.58);
+      ctx.save();
+      ctx.font = `800 ${mainPx}px Cairo, system-ui, sans-serif`;
+      const mainW = ctx.measureText(brandMain).width;
+      ctx.font = `700 ${subPx}px Cairo, system-ui, sans-serif`;
+      const subW = ctx.measureText(brandSub).width;
+      const textColW = Math.ceil(Math.max(mainW, subW));
+      const padX = Math.round(badgeFontPx * 0.55);
+      let iconDrawW = 0;
+      let iconDrawH = 0;
+      let bounds: VisibleAlphaBounds | null = null;
+      if (logoImg && logoImg.naturalWidth > 0) {
+        bounds = getVisibleLogoBounds(logoImg);
+        iconDrawH = Math.round(badgeH * 0.72);
+        iconDrawW = Math.max(10, Math.round(iconDrawH * (bounds.sw / bounds.sh)));
+      }
+      const gapIcon = iconDrawW > 0 ? Math.round(badgeFontPx * 0.42) : 0;
+      const lockupW = padX * 2 + iconDrawW + gapIcon + textColW;
+      const lockupX = pillRight - lockupW;
+
+      if (isFlatCollage) {
+        ctx.fillStyle = "#121212";
+        ctx.fillRect(lockupX + hardOffset, cursorY + hardOffset, lockupW, badgeH);
+        ctx.fillStyle = "#FFFFFF";
+        ctx.fillRect(lockupX, cursorY, lockupW, badgeH);
+        ctx.lineWidth = Math.max(2, Math.round(height * 0.004));
+        ctx.strokeStyle = "#121212";
+        ctx.strokeRect(lockupX, cursorY, lockupW, badgeH);
+      } else {
+        ctx.shadowColor = "rgba(0, 0, 0, 0.16)";
+        ctx.shadowBlur = 10;
+        ctx.shadowOffsetY = 3;
+        ctx.fillStyle = "rgba(255, 255, 255, 0.96)";
+        drawRoundedRect(ctx, lockupX, cursorY, lockupW, badgeH, Math.round(badgeH * 0.28));
+        ctx.fill();
+        ctx.shadowColor = "transparent";
+        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = "rgba(10, 107, 83, 0.36)";
+        ctx.stroke();
+      }
+
+      // رسم الشعار الرسمي الأصلي دون تحريف وموازنته على حدوده المرئية (Bounding Box)
+      let innerRight = pillRight - padX;
+      if (logoImg && bounds && iconDrawW > 0) {
+        const iconX = innerRight - iconDrawW;
+        const iconY = Math.round(cursorY + (badgeH - iconDrawH) / 2);
+        ctx.drawImage(logoImg, bounds.sx, bounds.sy, bounds.sw, bounds.sh, iconX, iconY, iconDrawW, iconDrawH);
+        innerRight = iconX - gapIcon;
+      }
+      ctx.direction = "rtl";
+      ctx.textAlign = "right";
+      ctx.textBaseline = "top";
+      const textTopY = cursorY + Math.max(2, Math.round((badgeH - (mainPx + subPx + 2)) / 2));
+      ctx.font = `800 ${mainPx}px Cairo, system-ui, sans-serif`;
+      ctx.fillStyle = "#0A6B53";
+      ctx.fillText(brandMain, innerRight, textTopY);
+      ctx.font = `700 ${subPx}px Cairo, system-ui, sans-serif`;
+      ctx.fillStyle = "#C86D1F";
+      ctx.fillText(brandSub, innerRight, textTopY + mainPx + 1);
+      ctx.restore();
+
+      pillRight -= lockupW + Math.round(badgeFontPx * 0.5);
+    }
     if (eyebrow) {
       ctx.font = `700 ${badgeFontPx}px ${fontStack}`;
       const textW = ctx.measureText(eyebrow).width;
       const pillW = Math.round(textW + badgeFontPx * 1.7);
-      if (isFlatCollage) {
-        ctx.fillStyle = "#121212";
-        ctx.fillRect(pillRight - pillW + hardOffset, cursorY + hardOffset, pillW, badgeH);
-        ctx.fillStyle = palette.badgeBgRgba;
-        ctx.fillRect(pillRight - pillW, cursorY, pillW, badgeH);
-        ctx.lineWidth = Math.max(2, Math.round(height * 0.004));
-        ctx.strokeStyle = "#121212";
-        ctx.strokeRect(pillRight - pillW, cursorY, pillW, badgeH);
-      } else {
-        ctx.fillStyle = palette.badgeBgRgba;
-        drawRoundedRect(ctx, pillRight - pillW, cursorY, pillW, badgeH, badgeH / 2);
-        ctx.fill();
+      if (pillRight - pillW > width * (isFlatCollage ? 0.45 : 0.38)) {
+        const pillY = cursorY + Math.round((badgeH - Math.round(badgeFontPx * 1.9)) / 2);
+        const pillH = Math.round(badgeFontPx * 1.9);
+        if (isFlatCollage) {
+          ctx.fillStyle = "#121212";
+          ctx.fillRect(pillRight - pillW + hardOffset, pillY + hardOffset, pillW, pillH);
+          ctx.fillStyle = palette.badgeBgRgba;
+          ctx.fillRect(pillRight - pillW, pillY, pillW, pillH);
+          ctx.lineWidth = Math.max(2, Math.round(height * 0.004));
+          ctx.strokeStyle = "#121212";
+          ctx.strokeRect(pillRight - pillW, pillY, pillW, pillH);
+        } else {
+          ctx.fillStyle = palette.badgeBgRgba;
+          drawRoundedRect(ctx, pillRight - pillW, pillY, pillW, pillH, pillH / 2);
+          ctx.fill();
+        }
+        ctx.fillStyle = palette.badgeTextHex;
+        ctx.fillText(eyebrow, pillRight - Math.round(badgeFontPx * 0.85), pillY + Math.round(badgeFontPx * 0.36));
+        pillRight -= pillW + Math.round(badgeFontPx * 0.5);
       }
-      ctx.fillStyle = palette.badgeTextHex;
-      ctx.fillText(eyebrow, pillRight - Math.round(badgeFontPx * 0.85), cursorY + Math.round(badgeFontPx * 0.36));
-      pillRight -= pillW + Math.round(badgeFontPx * 0.5);
     }
     if (inlinePriceBadge) {
       ctx.font = `${weightBold} ${badgeFontPx}px ${fontStack}`;
       const pTextW = ctx.measureText(inlinePriceBadge).width;
       const pPillW = Math.round(pTextW + badgeFontPx * 1.65);
-      if (pillRight - pPillW > width * 0.38) {
+      const pillH = Math.round(badgeFontPx * 1.9);
+      const pillY = cursorY + Math.round((badgeH - pillH) / 2);
+      if (pillRight - pPillW > width * (isFlatCollage ? 0.45 : 0.38)) {
         if (isFlatCollage) {
           ctx.fillStyle = "#121212";
-          ctx.fillRect(pillRight - pPillW + hardOffset, cursorY + hardOffset, pPillW, badgeH);
-          ctx.fillStyle = "#FFFFFF";
-          ctx.fillRect(pillRight - pPillW, cursorY, pPillW, badgeH);
-          ctx.lineWidth = Math.max(2, Math.round(height * 0.004));
-          ctx.strokeStyle = "#121212";
-          ctx.strokeRect(pillRight - pPillW, cursorY, pPillW, badgeH);
+          ctx.fillRect(pillRight - pPillW + hardOffset, pillY + hardOffset, pPillW, pillH);
           ctx.fillStyle = "#121212";
+          ctx.fillRect(pillRight - pPillW, pillY, pPillW, pillH);
+          ctx.fillStyle = "#F6F4EE";
         } else {
           ctx.fillStyle = palette.accentHex;
-          drawRoundedRect(ctx, pillRight - pPillW, cursorY, pPillW, badgeH, badgeH / 2);
+          drawRoundedRect(ctx, pillRight - pPillW, pillY, pPillW, pillH, pillH / 2);
           ctx.fill();
           ctx.fillStyle = palette.accentTextHex;
         }
         ctx.fillText(
           inlinePriceBadge,
           pillRight - Math.round(badgeFontPx * 0.82),
-          cursorY + Math.round(badgeFontPx * 0.36),
+          pillY + Math.round(badgeFontPx * 0.36),
         );
       }
     }
@@ -875,9 +1189,13 @@ export async function composeStudioBannerPair(input: ComposeBannerInput): Promis
     (effects.has("CONTACT_STRIP") ||
       input.presetId === "AL_ARABIYA_SIGNATURE" ||
       input.presetId === "EDITORIAL_COLLAGE");
+  const showBrandLogo =
+    input.showBrandLogo ?? (effects.has("BRAND_LOGO") || input.presetId === "AL_ARABIYA_SIGNATURE");
+  const resolvedLogoUrl = showBrandLogo ? (input.logoImageUrl ?? "/logo.png") : null;
 
-  const [sceneImg, ...loadedProducts] = await Promise.all([
+  const [sceneImg, logoImg, ...loadedProducts] = await Promise.all([
     input.sceneDataUrl ? loadHtmlImage(input.sceneDataUrl) : Promise.resolve(null),
+    resolvedLogoUrl ? loadHtmlImage(resolvedLogoUrl) : Promise.resolve(null),
     ...(input.productImageUrls ?? []).slice(0, 5).map((url) => loadHtmlImage(url)),
   ]);
   const productSprites = loadedProducts
@@ -893,6 +1211,8 @@ export async function composeStudioBannerPair(input: ComposeBannerInput): Promis
     isFlatCollage,
     fontFamily: preset.fontFamily,
     showContactStrip,
+    showBrandLogo,
+    logoImg,
     visualMode,
     sceneImg,
     lightingMode,
@@ -912,6 +1232,8 @@ export async function composeStudioBannerPair(input: ComposeBannerInput): Promis
     isFlatCollage,
     fontFamily: preset.fontFamily,
     showContactStrip,
+    showBrandLogo,
+    logoImg,
     visualMode,
     sceneImg,
     lightingMode,

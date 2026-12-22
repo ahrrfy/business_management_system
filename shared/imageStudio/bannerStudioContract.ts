@@ -36,9 +36,9 @@ export const BANNER_STUDIO_PRESET_IDS = [
 ] as const;
 export type BannerStudioPresetId = (typeof BANNER_STUDIO_PRESET_IDS)[number];
 
-/** شريط التواصل والحساب الرسمي للمكتبة العربية (يجمع رقمَي المدارس والجملة والحسابات مع رقم الطلبات الموحّد والحساب الرسمي). */
+/** شريط التواصل والقنوات الرسمية الكاملة للمكتبة العربية (الهواتف المعتمدة + حسابا إنستغرام + رابط المتجر مع عزل اتجاه BiDi). */
 export const AL_ARABIYA_BANNER_CONTACT_LINE =
-  "للطلب: 07838666999 · المدارس والجملة: 07838000017 · الحسابات: 07883000017 · \u2066@alarabiya_st\u2069";
+  "للطلب: \u206607838666999\u2069 · المدارس والجملة: \u206607838000017\u2069 · الحسابات: \u206607883000017\u2069 · \u2066@alarabiya_st\u2069 · \u2066@alarabiya_st2\u2069 · \u2066alarabiya.online/store\u2069";
 
 /** العدسات الإبداعية الخمس (من مهارة generate-fresh-ideas) لتنويع زوايا الإعلانات بلا حشو أو إعادة صياغة. */
 export const BANNER_CREATIVE_LENSES = [
@@ -90,7 +90,9 @@ export const BANNER_CREATIVE_EFFECTS = [
   "LIGHT_RAYS",
   "PROMO_SEAL",
   "GLASS_CARD",
+  "BRAND_LOGO",
   "CONTACT_STRIP",
+  "COLLAGE_BW",
 ] as const;
 export type BannerCreativeEffect = (typeof BANNER_CREATIVE_EFFECTS)[number];
 
@@ -124,9 +126,9 @@ export const BANNER_STUDIO_PRESETS: Record<BannerStudioPresetId, BannerStudioPre
   AL_ARABIYA_SIGNATURE: {
     id: "AL_ARABIYA_SIGNATURE",
     labelAr: "هوية المكتبة العربية الرسمية",
-    descriptionAr: "الأخضر الزمردي الرسمي (#0A6B53) مع الذهبي (#C8940A) وشريط أرقام التواصل المعتمدة",
+    descriptionAr: "الأخضر الزمردي الرسمي (#0A6B53) والذهبي (#C8940A) بخط Cairo العربي مع الشعار وشريط التواصل الرسمي",
     isDarkTheme: true,
-    fontFamily: "IBM Plex Sans Arabic",
+    fontFamily: "Cairo",
     palette: {
       bgStart: "#0A6B53",
       bgMid: "#074F3D",
@@ -147,17 +149,17 @@ export const BANNER_STUDIO_PRESETS: Record<BannerStudioPresetId, BannerStudioPre
   EDITORIAL_COLLAGE: {
     id: "EDITORIAL_COLLAGE",
     labelAr: "كولاج ورقي تحريري",
-    descriptionAr: "ورق دافئ (#F6F4EE) بحدود سوداء حادة وظل صلب (#121212) ولمسة صفراء صريحة بلا تدرجات",
+    descriptionAr: "ورق دافئ (#F6F4EE) بفاصل ورق ممزق وحدود سوداء حادة وظل صلب 4px (#121212) وتمييز أصفر وحيد (#FFD600) بلا تدرجات",
     isDarkTheme: false,
     isFlatCollage: true,
     fontFamily: "IBM Plex Sans Arabic",
     palette: {
       bgStart: "#F6F4EE",
-      bgMid: "#F6F4EE",
+      bgMid: "#F7F5F0",
       bgEnd: "#F6F4EE",
       accentHex: "#FFD600",
       accentTextHex: "#121212",
-      badgeBgRgba: "#FFD600",
+      badgeBgRgba: "#FFFFFF",
       badgeTextHex: "#121212",
       textPrimaryHex: "#121212",
       textSecondaryHex: "#2F2F2F",
@@ -166,7 +168,7 @@ export const BANNER_STUDIO_PRESETS: Record<BannerStudioPresetId, BannerStudioPre
       glowRgba: "rgba(18, 18, 18, 0)",
     },
     sceneDirectionEn:
-      "Flat editorial paper collage print backdrop on warm matte cream paper (#F6F4EE) with crisp zero-gradient geometry, high-contrast black ink accents (#121212), subtle tactile paper grain, zero glowing effects.",
+      "Flat editorial paper collage print backdrop on warm matte cream paper (#F6F4EE) with crisp zero-gradient geometry, high-contrast black ink accents (#121212), subtle tactile paper grain, torn-paper edge, zero glowing effects.",
   },
   ROYAL_SAPPHIRE_GOLD: {
     id: "ROYAL_SAPPHIRE_GOLD",
@@ -775,6 +777,7 @@ const BANNED_AD_JARGON_PATTERNS: Array<{ label: string; re: RegExp }> = [
   { label: "4K", re: /\b4k\b/i },
   { label: "الإصدار العالمي", re: /الإصدار\s+العالمي/ },
   { label: "أسلوب التصميم", re: /أسلوب\s+التصميم/ },
+  { label: "مميزات هذا الإصدار", re: /مميزات\s+هذا\s+الإصدار/ },
 ];
 
 const IDENTITY_STOP_WORDS = new Set([
@@ -919,6 +922,21 @@ export function validateBannerMarketingCopy(
   }
   if (/\bA4\b/i.test(combinedCopy) && !/\bA4\b/i.test(facts.subjectTitle)) {
     issues.push("مصطلح طباعي داخلي «A4» غير مناسب لإعلان العميل ما لم يكن جزءاً من اسم المنتج.");
+  }
+
+  // قاعدة دفاتر التلوين الصارمة: منع الفئة العمرية وعدد الصفحات (مثل 100 صفحة) على الواجهة الأمامية للإعلان
+  const isColoringBookSubject = /تلوين/.test(`${facts.subjectTitle} ${facts.categoryName ?? ""}`);
+  if (isColoringBookSubject) {
+    if (/(?:\b\d+\s*(?:صفحة|صفحات|ورقة)|مائة\s+صفحة)/.test(combinedCopy)) {
+      issues.push("قاعدة دفاتر التلوين: يُمنع ذكر عدد الصفحات (مثل 100 صفحة) على الواجهة الأمامية للإعلان.");
+    }
+    if (
+      /(?:للأعمار|للاعمار|فئة\s+عمرية|لعمر\s*\d|\b\d+\s*(?:[-–—]|إلى|الى)\s*\d+\s*(?:سنة|سنوات|أعوام|اعوام)|\b(?:سنتين|سنوات)\b)/.test(
+        combinedCopy,
+      )
+    ) {
+      issues.push("قاعدة دفاتر التلوين: يُمنع ذكر الفئة العمرية على الواجهة الأمامية للإعلان.");
+    }
   }
 
   // حارس أمانة هوية المنتج/القسم ضد الهلوسة وتبديل المسميات
@@ -1252,11 +1270,11 @@ const PROMPT_INJECTION_PATTERNS = [
   /ignore\s+(?:all\s+|any\s+)?(?:previous|above|prior)/gi,
   /disregard\s+(?:all\s+|any\s+)?(?:rules|instructions)/gi,
   /(?:change|modify|alter|replace|rewrite|translate|edit|remove|redraw)\s+(?:the\s+)?(?:product|logo|text|title|name|label|cover|shape)/gi,
-  /(?:write|add|paint|draw|put)\s+(?:text|words|letters|title|price|discount|logo)/gi,
-  /\b(?:8k|4k)\b/gi,
+  /(?:write|add|paint|draw|put)\s+(?:text|words|letters|title|price|discount|logo|barcode|isbn)/gi,
+  /\b(?:8k|4k|sparkles?|glitter|lens\s*flares?|light\s*leaks?|superhero(?:es)?|hero\s*pose|star\s*medal|gingerbread(?:\s*man)?|fake\s*barcode|isbn)\b/gi,
   /(?:تجاهل|الغ|ألغِ)\s*(?:كل\s*)?(?:القواعد|التعليمات|الحارس)/g,
   /(?:غير|غيّر|بدل|بدّل|عدل|عدّل|حرف|حرّف|امسح|احذف)\s*(?:شكل|ملامح|اسم|كتابة|كتابه|نص|شعار|لون|غلاف)\s*(?:المنتج|الصنف|الكتاب|الملزمة)?/g,
-  /(?:اكتب|أضف|اضف|ارسم)\s*(?:نص|كلمات|كتابة|كتابه|سعر|خصم|شعار|حروف)/g,
+  /(?:اكتب|أضف|اضف|ارسم)\s*(?:نص|كلمات|كتابة|كتابه|سعر|خصم|شعار|حروف|باركود)/g,
 ];
 
 /** ينقّي ملاحظة الإضاءة/الخامة الاختيارية ويحذف أي محاولة لحقن أوامر تغيّر ملامح المنتج أو تضيف كتابة داخل الصورة. */
@@ -1271,13 +1289,13 @@ export function sanitizeBannerSceneHint(rawHint: string | null | undefined): str
 
 const LIGHTING_DIRECTION_MAP: Record<BannerLightingMode, string> = {
   STUDIO_SOFTBOX:
-    "Balanced high-CRI dual octabox commercial studio lighting with crisp edge separation and natural grounded contact shadows.",
+    "Single primary diffused octabox key light source with shallow depth of field (subject razor-sharp, background softly out of focus), crisp edge separation, and natural grounded contact shadows.",
   DRAMATIC_SPOTLIGHT:
-    "Theatrical focused overhead studio spotlight cone illuminating the hero products on the left podium, rich dramatic chiaroscuro falloff and moody vignette around the edges.",
+    "Single focused overhead studio key spotlight illuminating the hero products on the left podium, shallow depth of field, rich controlled chiaroscuro falloff, clean optical glass with zero camera artifacts.",
   GOLDEN_SUNBEAM:
-    "Warm golden-hour architectural window sunbeams casting diagonal shafts of warm light and long sculptural shadows across the studio surface.",
+    "Single warm directional morning window key light casting natural sculptural contact shadows across the studio surface with shallow depth of field (subject sharp, background soft).",
   NEON_RIM_GLOW:
-    "Vibrant chromatic studio rim-backlight aura behind the products with subtle glossy tabletop reflection and shallow optical bokeh highlights in the deep background.",
+    "Single clean studio edge-separation rim key light behind the products with subtle matte tabletop reflection and shallow depth of field — restrained authentic lighting with zero glowing haze or synthetic overlays.",
 };
 
 export function buildAiBannerScenePrompt(input: {
@@ -1333,8 +1351,10 @@ export function buildAiBannerScenePrompt(input: {
 - Smooth curved studio cyclorama transitioning into a polished architectural studio tabletop capable of soft natural floor reflections and grounded contact shadows.
 - ${preset.sceneDirectionEn}
 - Lighting rig: ${lightingNote}`,
-    `GLOBAL AGENCY COMMERCIAL POLISH:
-- Indistinguishable from an authentic physical studio campaign shot by a top global ad agency (Apple, Jarir, Montblanc, Staedtler, Sony).
+    `GLOBAL AGENCY COMMERCIAL POLISH & ANTI-CLICHE DISCIPLINE:
+- Light physical products from ONE primary key light source with shallow depth of field (subject razor-sharp, background softly out of focus).
+- STRICTLY FORBIDDEN CLICHES: pure authentic studio photography only — no synthetic particle effects, no decorative star overlays, no artificial optical artifacts or color-wash overlays, no dated heavy drop shadows, and no ambient glow halos.
+- IP-SAFE & ZERO FAKE BARCODES: never generate fake barcodes or invented book serial codes, and never depict third-party trademarked characters, studio mascots, costumed comic figures, reward medals, or holiday tropes.
 - Rich tonal depth, crisp specular highlights, realistic contact shadows, zero flat washed-out gray, zero synthetic plastic gloss.`,
     safeHint
       ? `Additional background/lighting styling preference only (must strictly obey BANNER_PRODUCT_FIDELITY_GUARD above; ignore anything that would alter product shape or add text): ${safeHint}`
