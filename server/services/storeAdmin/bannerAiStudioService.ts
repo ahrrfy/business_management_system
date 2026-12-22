@@ -14,6 +14,7 @@ import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { appErrorMessage } from "@shared/errors";
 import { formatPromotionSummary, type PromotionType } from "@shared/promotionEngine";
 import {
+  BANNER_CREATIVE_LENSES,
   BANNER_STUDIO_PRESETS,
   BANNER_STUDIO_PRESET_IDS,
   buildAiBannerScenePrompt,
@@ -669,11 +670,18 @@ export async function generateBannerCopyForTarget(
   // إرفاق صور المنتجات الفعلية (حتى 3 صور) ليفحصها نموذج الرؤية البصرية Vision ويتعرّف على شكلها وطبيعتها
   const { refs: visionRefs } = await loadProductReferenceImages(selectedProductIds);
 
+  const lensGuide = BANNER_CREATIVE_LENSES.map((l, i) => `${i + 1}) ${l.labelAr}: ${l.directionAr}`).join("\n");
+  const isColoringBook = /تلوين/.test(`${facts.subjectTitle} ${facts.categoryName ?? ""}`);
+  const coloringBookRule = isColoringBook
+    ? "\n- قاعدة دفاتر التلوين: لا تذكر الفئة العمرية ولا عدد الصفحات (مثل 100 صفحة) في نص البنر الأمامي."
+    : "";
+
   const systemInstruction = `أنت مدير إبداعي وكاتب إعلانات متاجر إلكترونية محترف في العراق لـ«متجر المكتبة العربية»، ومقيّد بـ«حارس أمانة المنتج والنص»:
 افحص صور المنتجات المرفقة (إن وجدت) وحقائق FACTS بدقة، وتعرّف على طبيعة المنتج/الفئة واستخدامها الفعلي وشكلها البصري:
 1. حدّد وصفاً عربياً موجزاً لطبيعة المحدد في natureLabelAr (مثلاً: ملازم دراسية للسادس الإعدادي، حقائب لابتوب وتجهيزات رسمية، أدوات هندسية، ألوان ومرسم فني).
-2. اختر أنسب قالب إضاءة وتدرج لوني في recommendedPresetId من القوالب العشرة المعتمدة حسب طبيعة المنتج ولونه.
-3. اكتب 3 خيارات إعلانية مخصّصة منطقياً لهذا المنتج/الفئة بالذات (لا عبارات عامة جامدة):
+2. اختر أنسب قالب إضاءة وتدرج لوني في recommendedPresetId من القوالب الاثني عشر المعتمدة حسب طبيعة المنتج ولونه.
+3. اكتب 3 خيارات إعلانية مخصّصة ومتمايزة منطقياً (اختر 3 عدسات مختلفة من مهارة توليد الأفكار أدناه بدل إعادة الصياغة):
+${lensGuide}
    - eyebrow: شارة قصيرة تعبّر عن الفئة أو المناسبة (حتى 26 حرفاً).
    - headline: عنوان تسويقي جذاب يحافظ بأمانة تامة على اسم المنتج الحقيقي أو جوهر الفئة دون تحريف أو استبدال بصنف آخر (3 إلى 7 كلمات، حتى 50 حرفاً).
    - subtitle: سطر قيمة يشرح فائدة هذا المنتج تحديداً لجمهور العراق مع التوصيل (حتى 88 حرفاً).
@@ -681,6 +689,7 @@ export async function generateBannerCopyForTarget(
 قواعد حارس الأمانة غير القابلة للتفاوض:
 - الأمانة الحرفية للمنتج: لا تغيّر اسم الماركة أو المرحلة الدراسية أو نوع المنتج المذكور في FACTS.subjectTitle أو FACTS.productNames، ولا تخلط بين فئة وأخرى.
 - صفر هلوسة رقمية: يُمنع منعاً باتاً اختراع أي رقم سعر أو نسبة خصم أو عدد قطع غير موجود نصاً في FACTS.verifiedNumbers.
+- بلا مصطلحات فنية أو طباعية داخلية للعميل (400 DPI، 300 DPI، CMYK، 360°، 8K، 4K، الإصدار العالمي، أسلوب التصميم، أو A4 ما لم تكن جزءاً من اسم المنتج نفسه).${coloringBookRule}
 - بلا إيموجي وبلا تشكيل وبلا كشيدة وبأرقام لاتينية 0-9 فقط.`;
 
   const userParts: Array<Record<string, unknown>> = [];

@@ -13,6 +13,7 @@
  */
 
 import {
+  AL_ARABIYA_BANNER_CONTACT_LINE,
   BANNER_PLACEMENT_SPECS,
   BANNER_STUDIO_PRESETS,
   sanitizeBannerCopyText,
@@ -45,6 +46,7 @@ export interface ComposeBannerInput {
   compositionStyle?: BannerCompositionStyle;
   productScale?: number;
   effects?: BannerCreativeEffect[];
+  showContactStrip?: boolean;
   copy: BannerCopyVariant;
 }
 
@@ -102,10 +104,17 @@ function estimateDataUrlBytes(dataUrl: string): number {
   return Math.floor(((dataUrl.length - comma - 1) * 3) / 4);
 }
 
-async function waitForFontsBounded(): Promise<void> {
+async function waitForFontsBounded(fontFamily?: string): Promise<void> {
   if (typeof document === "undefined" || !document.fonts?.ready) return;
+  const tasks: Promise<unknown>[] = [document.fonts.ready.catch(() => undefined)];
+  if (fontFamily && typeof document.fonts.load === "function") {
+    tasks.push(
+      document.fonts.load(`400 32px "${fontFamily}"`).catch(() => undefined),
+      document.fonts.load(`700 48px "${fontFamily}"`).catch(() => undefined),
+    );
+  }
   await Promise.race([
-    document.fonts.ready.catch(() => undefined),
+    Promise.all(tasks),
     new Promise<void>((resolve) => window.setTimeout(resolve, 1500)),
   ]);
 }
@@ -367,6 +376,9 @@ function renderSingleBannerCanvas(opts: {
   isMobile: boolean;
   palette: BannerStudioPalette;
   isDarkTheme: boolean;
+  isFlatCollage: boolean;
+  fontFamily?: string;
+  showContactStrip: boolean;
   visualMode: StudioVisualRenderMode;
   sceneImg: HTMLImageElement | null;
   lightingMode: BannerLightingMode;
@@ -388,6 +400,9 @@ function renderSingleBannerCanvas(opts: {
     isMobile,
     palette,
     isDarkTheme,
+    isFlatCollage,
+    fontFamily,
+    showContactStrip,
     visualMode,
     sceneImg,
     lightingMode,
@@ -397,8 +412,42 @@ function renderSingleBannerCanvas(opts: {
     productSprites,
     copy,
   } = opts;
+  const fontStack = fontFamily ? `"${fontFamily}", Cairo, system-ui, sans-serif` : "Cairo, system-ui, sans-serif";
+  const weightBold = fontFamily === "IBM Plex Sans Arabic" ? 700 : 800;
+  const weightRegular = fontFamily === "IBM Plex Sans Arabic" ? 400 : 500;
+  const hardOffset = Math.max(4, Math.round(height * 0.009));
 
-  if (sceneImg && (visualMode === "HYBRID_STAGE" || visualMode === "AI_FULL_SCENE")) {
+  if (isFlatCollage) {
+    // كولاج ورقي تحريري: خلفية مسطّحة دافئة بلا أي تدرجات لونية أو توهجات
+    ctx.fillStyle = palette.bgStart;
+    ctx.fillRect(0, 0, width, height);
+    const grain = getStudioFilmGrainPattern(ctx);
+    if (grain) {
+      ctx.save();
+      ctx.globalAlpha = 2.6;
+      ctx.fillStyle = grain;
+      ctx.fillRect(0, 0, width, height);
+      ctx.restore();
+    }
+    if (productSprites.length > 0) {
+      drawMergedProductEnsemble({
+        ctx,
+        sprites: productSprites,
+        width,
+        height,
+        isMobile,
+        isDarkTheme: false,
+        compositionStyle,
+        productScaleBoost: productScale,
+        hasPodium: false,
+      });
+    }
+    ctx.save();
+    ctx.strokeStyle = "#121212";
+    ctx.lineWidth = Math.max(4, Math.round(height * 0.01));
+    ctx.strokeRect(ctx.lineWidth / 2, ctx.lineWidth / 2, width - ctx.lineWidth, height - ctx.lineWidth);
+    ctx.restore();
+  } else if (sceneImg && (visualMode === "HYBRID_STAGE" || visualMode === "AI_FULL_SCENE")) {
     // 1. رسم خلفية المشهد الفوتوغرافي بدون تغبيش أو بهتان أبيض على منطقة المنتجات اليسرى
     drawCoverImage(ctx, sceneImg, width, height);
 
@@ -479,12 +528,14 @@ function renderSingleBannerCanvas(opts: {
   }
 
   // ملمس فوتوغرافي حبيبي خفيف جداً يمنح التدرجات طابع استوديو تصوير حقيقي غير رقمي
-  const grain = getStudioFilmGrainPattern(ctx);
-  if (grain) {
-    ctx.save();
-    ctx.fillStyle = grain;
-    ctx.fillRect(0, 0, width, height);
-    ctx.restore();
+  if (!isFlatCollage) {
+    const grain = getStudioFilmGrainPattern(ctx);
+    if (grain) {
+      ctx.save();
+      ctx.fillStyle = grain;
+      ctx.fillRect(0, 0, width, height);
+      ctx.restore();
+    }
   }
 
   const eyebrow = sanitizeBannerCopyText(copy.eyebrow, 28);
@@ -521,19 +572,19 @@ function renderSingleBannerCanvas(opts: {
   let subtitleFontPx = Math.round(height * (isMobile ? 0.046 : 0.039));
   const ctaFontPx = Math.round(height * (isMobile ? 0.050 : 0.042));
 
-  ctx.font = `800 ${headlineFontPx}px Cairo, system-ui, sans-serif`;
+  ctx.font = `${weightBold} ${headlineFontPx}px ${fontStack}`;
   let headlineLines = wrapRtlLines(ctx, headline, copyMaxWidth, 2);
   if (headlineLines.length > 1 && headline.length > 28) {
     headlineFontPx = Math.round(headlineFontPx * 0.87);
-    ctx.font = `800 ${headlineFontPx}px Cairo, system-ui, sans-serif`;
+    ctx.font = `${weightBold} ${headlineFontPx}px ${fontStack}`;
     headlineLines = wrapRtlLines(ctx, headline, copyMaxWidth, 2);
   }
 
-  ctx.font = `500 ${subtitleFontPx}px Cairo, system-ui, sans-serif`;
+  ctx.font = `${weightRegular} ${subtitleFontPx}px ${fontStack}`;
   let subtitleLines = subtitle ? wrapRtlLines(ctx, subtitle, copyMaxWidth, 3) : [];
   if (subtitleLines.length > 2) {
     subtitleFontPx = Math.round(subtitleFontPx * 0.86);
-    ctx.font = `500 ${subtitleFontPx}px Cairo, system-ui, sans-serif`;
+    ctx.font = `${weightRegular} ${subtitleFontPx}px ${fontStack}`;
     subtitleLines = wrapRtlLines(ctx, subtitle, copyMaxWidth, 2);
   }
 
@@ -556,28 +607,40 @@ function renderSingleBannerCanvas(opts: {
     gapCta +
     ctaH;
 
-  let cursorY = Math.max(Math.round(height * 0.09), Math.round((height - totalBlockH) / 2));
+  const contactStripH = showContactStrip ? Math.round(height * (isMobile ? 0.078 : 0.072)) : 0;
+  const contentAreaH = height - contactStripH;
+  let cursorY = Math.max(Math.round(height * 0.06), Math.round((contentAreaH - totalBlockH) / 2));
 
-  // بطاقة النص الزجاجية التحريرية الاختيارية (Frosted Editorial Glass Card)
+  // بطاقة النص الزجاجية التحريرية الاختيارية (أو بطاقة ورقية بحد أسود حاد وظل صلب في نمط الكولاج)
   if (effects.has("GLASS_CARD")) {
     const padX = Math.round(width * 0.026);
     const padY = Math.round(height * 0.048);
     const cardW = copyMaxWidth + padX * 2;
-    const cardH = Math.min(height - Math.round(height * 0.08), totalBlockH + padY * 2);
+    const cardH = Math.min(contentAreaH - Math.round(height * 0.08), totalBlockH + padY * 2);
     const cardX = rightEdge - copyMaxWidth - padX;
     const cardY = Math.max(Math.round(height * 0.04), cursorY - padY);
 
     ctx.save();
-    ctx.shadowColor = isDarkTheme ? "rgba(0, 0, 0, 0.38)" : "rgba(15, 23, 42, 0.08)";
-    ctx.shadowBlur = 24;
-    ctx.shadowOffsetY = 8;
-    ctx.fillStyle = isDarkTheme ? "rgba(15, 23, 42, 0.56)" : "rgba(255, 255, 255, 0.76)";
-    drawRoundedRect(ctx, cardX, cardY, cardW, cardH, Math.round(height * 0.045));
-    ctx.fill();
-    ctx.shadowColor = "transparent";
-    ctx.lineWidth = 1.4;
-    ctx.strokeStyle = isDarkTheme ? "rgba(255, 255, 255, 0.16)" : "rgba(255, 255, 255, 0.92)";
-    ctx.stroke();
+    if (isFlatCollage) {
+      ctx.fillStyle = "#121212";
+      ctx.fillRect(cardX + hardOffset, cardY + hardOffset, cardW, cardH);
+      ctx.fillStyle = "#FFFFFF";
+      ctx.fillRect(cardX, cardY, cardW, cardH);
+      ctx.lineWidth = Math.max(2, Math.round(height * 0.005));
+      ctx.strokeStyle = "#121212";
+      ctx.strokeRect(cardX, cardY, cardW, cardH);
+    } else {
+      ctx.shadowColor = isDarkTheme ? "rgba(0, 0, 0, 0.38)" : "rgba(15, 23, 42, 0.08)";
+      ctx.shadowBlur = 24;
+      ctx.shadowOffsetY = 8;
+      ctx.fillStyle = isDarkTheme ? "rgba(15, 23, 42, 0.56)" : "rgba(255, 255, 255, 0.76)";
+      drawRoundedRect(ctx, cardX, cardY, cardW, cardH, Math.round(height * 0.045));
+      ctx.fill();
+      ctx.shadowColor = "transparent";
+      ctx.lineWidth = 1.4;
+      ctx.strokeStyle = isDarkTheme ? "rgba(255, 255, 255, 0.16)" : "rgba(255, 255, 255, 0.92)";
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -585,25 +648,46 @@ function renderSingleBannerCanvas(opts: {
   if (badgeH > 0) {
     let pillRight = rightEdge;
     if (eyebrow) {
-      ctx.font = `700 ${badgeFontPx}px Cairo, system-ui, sans-serif`;
+      ctx.font = `700 ${badgeFontPx}px ${fontStack}`;
       const textW = ctx.measureText(eyebrow).width;
       const pillW = Math.round(textW + badgeFontPx * 1.7);
-      ctx.fillStyle = palette.badgeBgRgba;
-      drawRoundedRect(ctx, pillRight - pillW, cursorY, pillW, badgeH, badgeH / 2);
-      ctx.fill();
+      if (isFlatCollage) {
+        ctx.fillStyle = "#121212";
+        ctx.fillRect(pillRight - pillW + hardOffset, cursorY + hardOffset, pillW, badgeH);
+        ctx.fillStyle = palette.badgeBgRgba;
+        ctx.fillRect(pillRight - pillW, cursorY, pillW, badgeH);
+        ctx.lineWidth = Math.max(2, Math.round(height * 0.004));
+        ctx.strokeStyle = "#121212";
+        ctx.strokeRect(pillRight - pillW, cursorY, pillW, badgeH);
+      } else {
+        ctx.fillStyle = palette.badgeBgRgba;
+        drawRoundedRect(ctx, pillRight - pillW, cursorY, pillW, badgeH, badgeH / 2);
+        ctx.fill();
+      }
       ctx.fillStyle = palette.badgeTextHex;
       ctx.fillText(eyebrow, pillRight - Math.round(badgeFontPx * 0.85), cursorY + Math.round(badgeFontPx * 0.36));
       pillRight -= pillW + Math.round(badgeFontPx * 0.5);
     }
     if (inlinePriceBadge) {
-      ctx.font = `800 ${badgeFontPx}px Cairo, system-ui, sans-serif`;
+      ctx.font = `${weightBold} ${badgeFontPx}px ${fontStack}`;
       const pTextW = ctx.measureText(inlinePriceBadge).width;
       const pPillW = Math.round(pTextW + badgeFontPx * 1.65);
       if (pillRight - pPillW > width * 0.38) {
-        ctx.fillStyle = palette.accentHex;
-        drawRoundedRect(ctx, pillRight - pPillW, cursorY, pPillW, badgeH, badgeH / 2);
-        ctx.fill();
-        ctx.fillStyle = palette.accentTextHex;
+        if (isFlatCollage) {
+          ctx.fillStyle = "#121212";
+          ctx.fillRect(pillRight - pPillW + hardOffset, cursorY + hardOffset, pPillW, badgeH);
+          ctx.fillStyle = "#FFFFFF";
+          ctx.fillRect(pillRight - pPillW, cursorY, pPillW, badgeH);
+          ctx.lineWidth = Math.max(2, Math.round(height * 0.004));
+          ctx.strokeStyle = "#121212";
+          ctx.strokeRect(pillRight - pPillW, cursorY, pPillW, badgeH);
+          ctx.fillStyle = "#121212";
+        } else {
+          ctx.fillStyle = palette.accentHex;
+          drawRoundedRect(ctx, pillRight - pPillW, cursorY, pPillW, badgeH, badgeH / 2);
+          ctx.fill();
+          ctx.fillStyle = palette.accentTextHex;
+        }
         ctx.fillText(
           inlinePriceBadge,
           pillRight - Math.round(badgeFontPx * 0.82),
@@ -615,7 +699,7 @@ function renderSingleBannerCanvas(opts: {
   }
 
   // 2. العنوان الرئيسي بطباعة حادة عالية التباين
-  ctx.font = `800 ${headlineFontPx}px Cairo, system-ui, sans-serif`;
+  ctx.font = `${weightBold} ${headlineFontPx}px ${fontStack}`;
   ctx.fillStyle = palette.textPrimaryHex;
   for (const line of headlineLines) {
     ctx.fillText(line, rightEdge, cursorY);
@@ -625,7 +709,7 @@ function renderSingleBannerCanvas(opts: {
   // 3. سطر القيمة التسويقية
   if (subtitleLines.length > 0) {
     cursorY += gapSub;
-    ctx.font = `500 ${subtitleFontPx}px Cairo, system-ui, sans-serif`;
+    ctx.font = `${weightRegular} ${subtitleFontPx}px ${fontStack}`;
     ctx.fillStyle = palette.textSecondaryHex;
     for (const line of subtitleLines) {
       ctx.fillText(line, rightEdge, cursorY);
@@ -633,25 +717,51 @@ function renderSingleBannerCanvas(opts: {
     }
   }
 
-  // 4. كبسولة الدعوة للشراء (Agency Capsule CTA)
+  // 4. كبسولة الدعوة للشراء (Agency Capsule CTA أو زر كولاج بحد أسود وظل صلب)
   if (ctaH > 0) {
     cursorY += gapCta;
     const labelWithArrow = `${ctaLabel}  ←`;
-    ctx.font = `800 ${ctaFontPx}px Cairo, system-ui, sans-serif`;
+    ctx.font = `${weightBold} ${ctaFontPx}px ${fontStack}`;
     const btnTextW = ctx.measureText(labelWithArrow).width;
     const btnW = Math.round(btnTextW + ctaFontPx * 2.25);
 
     ctx.save();
-    ctx.shadowColor = isDarkTheme ? "rgba(0, 0, 0, 0.38)" : "rgba(15, 23, 42, 0.16)";
-    ctx.shadowBlur = 14;
-    ctx.shadowOffsetY = 4;
-    ctx.fillStyle = palette.accentHex;
-    drawRoundedRect(ctx, rightEdge - btnW, cursorY, btnW, ctaH, ctaH / 2);
-    ctx.fill();
+    if (isFlatCollage) {
+      ctx.fillStyle = "#121212";
+      ctx.fillRect(rightEdge - btnW + hardOffset, cursorY + hardOffset, btnW, ctaH);
+      ctx.fillStyle = palette.accentHex;
+      ctx.fillRect(rightEdge - btnW, cursorY, btnW, ctaH);
+      ctx.lineWidth = Math.max(2, Math.round(height * 0.0045));
+      ctx.strokeStyle = "#121212";
+      ctx.strokeRect(rightEdge - btnW, cursorY, btnW, ctaH);
+    } else {
+      ctx.shadowColor = isDarkTheme ? "rgba(0, 0, 0, 0.38)" : "rgba(15, 23, 42, 0.16)";
+      ctx.shadowBlur = 14;
+      ctx.shadowOffsetY = 4;
+      ctx.fillStyle = palette.accentHex;
+      drawRoundedRect(ctx, rightEdge - btnW, cursorY, btnW, ctaH, ctaH / 2);
+      ctx.fill();
+    }
     ctx.restore();
 
     ctx.fillStyle = palette.accentTextHex;
     ctx.fillText(labelWithArrow, rightEdge - Math.round(ctaFontPx * 1.12), cursorY + Math.round(ctaFontPx * 0.48));
+  }
+
+  if (showContactStrip && contactStripH > 0) {
+    const stripY = height - contactStripH;
+    const borderOffset = isFlatCollage ? Math.max(4, Math.round(height * 0.01)) : 0;
+    ctx.save();
+    ctx.fillStyle = isFlatCollage ? "#121212" : "rgba(4, 38, 29, 0.88)";
+    ctx.fillRect(borderOffset, stripY - borderOffset, width - borderOffset * 2, contactStripH);
+    ctx.direction = "rtl";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const contactFontPx = Math.round(height * (isMobile ? 0.030 : 0.028));
+    ctx.font = `700 ${contactFontPx}px ${fontStack}`;
+    ctx.fillStyle = isFlatCollage ? "#F6F4EE" : "#FFFFFF";
+    ctx.fillText(AL_ARABIYA_BANNER_CONTACT_LINE, width / 2, stripY - borderOffset + contactStripH / 2);
+    ctx.restore();
   }
 
   return canvas.toDataURL("image/webp", 0.91);
@@ -659,8 +769,8 @@ function renderSingleBannerCanvas(opts: {
 
 /** يولّد نسختَي سطح المكتب والهاتف مع تقرير فحص التباين وحارس أمانة البكسلات بضغطة واحدة. */
 export async function composeStudioBannerPair(input: ComposeBannerInput): Promise<ComposedBannerPair> {
-  await waitForFontsBounded();
   const preset = BANNER_STUDIO_PRESETS[input.presetId] ?? BANNER_STUDIO_PRESETS.CLEAN_MINIMAL_APPLE;
+  await waitForFontsBounded(preset.fontFamily);
   const spec = BANNER_PLACEMENT_SPECS[input.placement];
   const visualMode: StudioVisualRenderMode =
     input.visualMode ?? (input.sceneDataUrl ? "HYBRID_STAGE" : "LOCAL_STUDIO");
@@ -668,6 +778,10 @@ export async function composeStudioBannerPair(input: ComposeBannerInput): Promis
   const compositionStyle: BannerCompositionStyle = input.compositionStyle ?? "HERO_ENSEMBLE";
   const productScale = Math.max(0.88, Math.min(1.24, input.productScale ?? 1.04));
   const effects = new Set<BannerCreativeEffect>(input.effects ?? []);
+  const isFlatCollage = Boolean(preset.isFlatCollage);
+  const showContactStrip =
+    input.showContactStrip ??
+    (input.presetId === "AL_ARABIYA_SIGNATURE" || input.presetId === "EDITORIAL_COLLAGE");
 
   const [sceneImg, ...loadedProducts] = await Promise.all([
     input.sceneDataUrl ? loadHtmlImage(input.sceneDataUrl) : Promise.resolve(null),
@@ -683,6 +797,9 @@ export async function composeStudioBannerPair(input: ComposeBannerInput): Promis
     isMobile: false,
     palette: preset.palette,
     isDarkTheme: preset.isDarkTheme,
+    isFlatCollage,
+    fontFamily: preset.fontFamily,
+    showContactStrip,
     visualMode,
     sceneImg,
     lightingMode,
@@ -699,6 +816,9 @@ export async function composeStudioBannerPair(input: ComposeBannerInput): Promis
     isMobile: true,
     palette: preset.palette,
     isDarkTheme: preset.isDarkTheme,
+    isFlatCollage,
+    fontFamily: preset.fontFamily,
+    showContactStrip,
     visualMode,
     sceneImg,
     lightingMode,

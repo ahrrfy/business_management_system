@@ -6,7 +6,7 @@
  *    الوضع الهجين والاستوديو الفوري يفرّغان الخلفية الخارجية حول المنتجات ويركّبان بكسلات المنتجات
  *    الأصلية المعتمدة كما هي دون أي إعادة رسم توليدي قد يشوّه شكل المنتج أو كتابة الغلاف أو الشعارات.
  * 2. دمج وتكتيل 1 إلى 5 منتجات في البنر الواحد مع تحديد «المنتج البطل» ودمج أصناف إضافية في أي وضع.
- * 3. ضبط الإضاءة (Softbox / Spotlight / Golden Sunbeam / Rim Glow) + 10 لوحات تدرج لوني + فعاليات تصميمية
+ * 3. ضبط الإضاءة (Softbox / Spotlight / Golden Sunbeam / Rim Glow) + 12 لوحة لونية + فعاليات تصميمية
  *    (منصة عرض 3D، أشعة وبوكيه، ختم السعر/العرض الدائري، وبطاقة نص زجاجية).
  * 4. بوابة أمانة صارمة قبل النشر: تمنع نشر أي رقم مخترع أو مبالغة أو انحراف عن هوية المنتج المختار.
  */
@@ -912,7 +912,7 @@ export function BannerStudioComposer({
                 </div>
               </div>
 
-              {/* 10 لوحات تدرج لوني بمستوى الوكالات العالمية */}
+              {/* 12 لوحة لونية بمستوى الوكالات وهوية المكتبة العربية */}
               <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
                 {BANNER_STUDIO_PRESET_IDS.map((id) => {
                   const p = BANNER_STUDIO_PRESETS[id];
@@ -936,7 +936,10 @@ export function BannerStudioComposer({
                         aria-hidden
                         className="size-4 shrink-0 rounded-full border border-black/15"
                         style={{
-                          background: `linear-gradient(135deg, ${p.palette.bgStart} 0%, ${p.palette.bgEnd} 58%, ${p.palette.accentHex} 100%)`,
+                          background: p.isFlatCollage
+                            ? `conic-gradient(${p.palette.accentHex} 0 50%, ${p.palette.bgStart} 50% 100%)`
+                            : `linear-gradient(135deg, ${p.palette.bgStart} 0%, ${p.palette.bgEnd} 58%, ${p.palette.accentHex} 100%)`,
+                          borderColor: p.isFlatCollage ? "#121212" : undefined,
                         }}
                       />
                       <span className="truncate">{p.labelAr}</span>

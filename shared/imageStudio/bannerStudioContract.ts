@@ -21,6 +21,8 @@ export const FALLBACK_BANNER_SCENE_MODEL: BannerSceneModel = "gemini-3.1-flash-i
 export type StudioBannerPlacement = "HERO" | "INLINE";
 
 export const BANNER_STUDIO_PRESET_IDS = [
+  "AL_ARABIYA_SIGNATURE",
+  "EDITORIAL_COLLAGE",
   "CLEAN_MINIMAL_APPLE",
   "ACADEMIC_BRIGHT",
   "VIBRANT_HIGHLIGHT_POP",
@@ -33,6 +35,39 @@ export const BANNER_STUDIO_PRESET_IDS = [
   "CRIMSON_DEAL_IMPACT",
 ] as const;
 export type BannerStudioPresetId = (typeof BANNER_STUDIO_PRESET_IDS)[number];
+
+/** شريط أرقام التواصل المعتمدة للمكتبة العربية (يجمع رقمَي المدارس والجملة والحسابات مع رقم الطلبات الموحّد). */
+export const AL_ARABIYA_BANNER_CONTACT_LINE =
+  "للطلب: 07838666999 · المدارس والجملة: 07838000017 · الحسابات: 07883000017";
+
+/** العدسات الإبداعية الخمس (من مهارة generate-fresh-ideas) لتنويع زوايا الإعلانات بلا حشو أو إعادة صياغة. */
+export const BANNER_CREATIVE_LENSES = [
+  {
+    id: "CONTRARIAN",
+    labelAr: "زاوية مغايرة",
+    directionAr: "اطرح مفارقة صادقة أو خطأ شائع يقع فيه الزبون وتوضح كيف يحله المنتج الفعلي.",
+  },
+  {
+    id: "STORY_HOOK",
+    labelAr: "موقف واقعي",
+    directionAr: "اربط المنتج بلحظة يومية مألوفة للطالب أو المكتب أو ولي الأمر (تحدٍ حقيقي ← حل مباشر).",
+  },
+  {
+    id: "EVIDENCE",
+    labelAr: "دليل وحقائق",
+    directionAr: "ابدأ بحقيقة موثّقة فقط من FACTS (سعر أو عدد أصناف أو ماركة) دون أي رقم مخترع.",
+  },
+  {
+    id: "PLAYBOOK",
+    labelAr: "خطوات عملية",
+    directionAr: "قدّم فائدة تنفيذية سريعة توضح كيف ينجز العميل طلبه أو تجهيزه بوضوح.",
+  },
+  {
+    id: "MISSED_DETAIL",
+    labelAr: "تفصيل مهم",
+    directionAr: "سلّط الضوء على ميزة عملية أو أثر ثانوي مفيد يغفل عنه الزبون عادةً.",
+  },
+] as const;
 
 export const BANNER_LIGHTING_MODES = [
   "STUDIO_SOFTBOX",
@@ -78,11 +113,60 @@ export interface BannerStudioPreset {
   labelAr: string;
   descriptionAr: string;
   isDarkTheme: boolean;
+  isFlatCollage?: boolean;
+  fontFamily?: string;
   palette: BannerStudioPalette;
   sceneDirectionEn: string;
 }
 
 export const BANNER_STUDIO_PRESETS: Record<BannerStudioPresetId, BannerStudioPreset> = {
+  AL_ARABIYA_SIGNATURE: {
+    id: "AL_ARABIYA_SIGNATURE",
+    labelAr: "هوية المكتبة العربية الرسمية",
+    descriptionAr: "الأخضر الزمردي الرسمي (#0A6B53) مع الذهبي (#C8940A) وشريط أرقام التواصل المعتمدة",
+    isDarkTheme: true,
+    fontFamily: "IBM Plex Sans Arabic",
+    palette: {
+      bgStart: "#0A6B53",
+      bgMid: "#074F3D",
+      bgEnd: "#053B2E",
+      accentHex: "#C8940A",
+      accentTextHex: "#121212",
+      badgeBgRgba: "rgba(255, 255, 255, 0.14)",
+      badgeTextHex: "#FFFFFF",
+      textPrimaryHex: "#FFFFFF",
+      textSecondaryHex: "#E6F4EF",
+      scrimStartRgba: "rgba(10, 107, 83, 0.94)",
+      scrimMidRgba: "rgba(7, 79, 61, 0.78)",
+      glowRgba: "rgba(200, 148, 10, 0.22)",
+    },
+    sceneDirectionEn:
+      "Official Al-Arabiya Library brand campaign photography on matte deep emerald green (#0A6B53) architectural stone with subtle warm gold (#C8940A) trim, soft diffused studio lighting, grounded contact shadow, calm clean negative space.",
+  },
+  EDITORIAL_COLLAGE: {
+    id: "EDITORIAL_COLLAGE",
+    labelAr: "كولاج ورقي تحريري",
+    descriptionAr: "ورق دافئ (#F6F4EE) بحدود سوداء حادة وظل صلب (#121212) ولمسة صفراء صريحة بلا تدرجات",
+    isDarkTheme: false,
+    isFlatCollage: true,
+    fontFamily: "IBM Plex Sans Arabic",
+    palette: {
+      bgStart: "#F6F4EE",
+      bgMid: "#F6F4EE",
+      bgEnd: "#F6F4EE",
+      accentHex: "#FFD600",
+      accentTextHex: "#121212",
+      badgeBgRgba: "#FFD600",
+      badgeTextHex: "#121212",
+      textPrimaryHex: "#121212",
+      textSecondaryHex: "#2F2F2F",
+      scrimStartRgba: "rgba(246, 244, 238, 1)",
+      scrimMidRgba: "rgba(246, 244, 238, 0.96)",
+      glowRgba: "rgba(18, 18, 18, 0)",
+    },
+    sceneDirectionEn:
+      "Flat editorial paper collage print backdrop on warm matte cream paper (#F6F4EE) with crisp zero-gradient geometry, high-contrast black ink accents (#121212), subtle tactile paper grain, zero glowing effects.",
+  },
   ROYAL_SAPPHIRE_GOLD: {
     id: "ROYAL_SAPPHIRE_GOLD",
     labelAr: "كحلي Apple Midnight النقي",
@@ -682,6 +766,16 @@ const BANNED_UNVERIFIED_CLAIMS = [
   "خصم 80",
 ];
 
+const BANNED_AD_JARGON_PATTERNS: Array<{ label: string; re: RegExp }> = [
+  { label: "DPI", re: /\b(?:\d{2,4}\s*)?dpi\b/i },
+  { label: "CMYK", re: /\bcmyk\b/i },
+  { label: "360°", re: /360\s*°/ },
+  { label: "8K", re: /\b8k\b/i },
+  { label: "4K", re: /\b4k\b/i },
+  { label: "الإصدار العالمي", re: /الإصدار\s+العالمي/ },
+  { label: "أسلوب التصميم", re: /أسلوب\s+التصميم/ },
+];
+
 const IDENTITY_STOP_WORDS = new Set([
   "متجر",
   "مكتبه",
@@ -815,6 +909,15 @@ export function validateBannerMarketingCopy(
     if (combinedCopy.includes(claim) && !sourceRaw.includes(claim)) {
       issues.push(`عبارة مبالغة غير موثّقة: «${claim}».`);
     }
+  }
+
+  for (const jargon of BANNED_AD_JARGON_PATTERNS) {
+    if (jargon.re.test(combinedCopy)) {
+      issues.push(`مصطلح فني داخلي غير مناسب لإعلان العميل: «${jargon.label}».`);
+    }
+  }
+  if (/\bA4\b/i.test(combinedCopy) && !/\bA4\b/i.test(facts.subjectTitle)) {
+    issues.push("مصطلح طباعي داخلي «A4» غير مناسب لإعلان العميل ما لم يكن جزءاً من اسم المنتج.");
   }
 
   // حارس أمانة هوية المنتج/القسم ضد الهلوسة وتبديل المسميات
@@ -1102,6 +1205,7 @@ const PROMPT_INJECTION_PATTERNS = [
   /disregard\s+(?:all\s+|any\s+)?(?:rules|instructions)/gi,
   /(?:change|modify|alter|replace|rewrite|translate|edit|remove|redraw)\s+(?:the\s+)?(?:product|logo|text|title|name|label|cover|shape)/gi,
   /(?:write|add|paint|draw|put)\s+(?:text|words|letters|title|price|discount|logo)/gi,
+  /\b(?:8k|4k)\b/gi,
   /(?:تجاهل|الغ|ألغِ)\s*(?:كل\s*)?(?:القواعد|التعليمات|الحارس)/g,
   /(?:غير|غيّر|بدل|بدّل|عدل|عدّل|حرف|حرّف|امسح|احذف)\s*(?:شكل|ملامح|اسم|كتابة|كتابه|نص|شعار|لون|غلاف)\s*(?:المنتج|الصنف|الكتاب|الملزمة)?/g,
   /(?:اكتب|أضف|اضف|ارسم)\s*(?:نص|كلمات|كتابة|كتابه|سعر|خصم|شعار|حروف)/g,
@@ -1144,6 +1248,10 @@ export function buildAiBannerScenePrompt(input: {
   const lightingNote = LIGHTING_DIRECTION_MAP[input.lightingMode ?? "STUDIO_SOFTBOX"];
   const names = (input.productNames ?? []).slice(0, 5);
   const refCount = Math.max(input.referenceCount ?? (input.hasReferenceImages ? Math.max(1, names.length) : 0), 0);
+  const isTopSpiral = /(?:سلك\s*علوي|سپيرال|سبيرال|top[- ]?spiral)/i.test(`${names.join(" ")} ${safeHint}`);
+  const cameraFramingLine = isTopSpiral
+    ? "Top-Down direct overhead flat-lay camera framing showing top-spiral binding opening vertically from the top edge (never opening sideways)."
+    : "Shot on medium-format Hasselblad H6D-100c with 55mm f/2.8 cinema-commercial prime lens from a subtle heroic low camera angle (studio horizon plane positioned at 79% from top), converging gently toward a natural central vanishing point behind the left hero stage.";
 
   const subjectRule =
     input.sceneMode === "STAGE_BACKDROP"
@@ -1173,7 +1281,7 @@ export function buildAiBannerScenePrompt(input: {
 - Keep the ENTIRE RIGHT 55% of the canvas completely clean, calm, uncluttered color-graded negative space with smooth tonal falloff so overlaid typography has effortless legibility (NO harsh white wall — keep cohesive studio color mood across the frame).
 - Place all focal objects/podium strictly within the LEFT 38% to 42% hero zone.`,
     `CAMERA, PERSPECTIVE & GLOBAL-AGENCY OPTICS:
-- Shot on medium-format Hasselblad H6D-100c with 55mm f/2.8 cinema-commercial prime lens from a subtle heroic low camera angle (studio horizon plane positioned at 79% from top), converging gently toward a natural central vanishing point behind the left hero stage.
+- ${cameraFramingLine}
 - Smooth curved studio cyclorama transitioning into a polished architectural studio tabletop capable of soft natural floor reflections and grounded contact shadows.
 - ${preset.sceneDirectionEn}
 - Lighting rig: ${lightingNote}`,
