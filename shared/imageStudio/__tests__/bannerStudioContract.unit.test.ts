@@ -237,6 +237,17 @@ describe("bannerStudioContract — حارس الصدق التسويقي والر
     expect(
       validateBannerMarketingCopy(
         {
+          eyebrow: "دفاتر التلوين",
+          headline: "دفتر تلوين مغامرات البحار",
+          subtitle: "مناسب لعمر سنتين ولعدة سنوات",
+          ctaLabel: "اطلب الآن",
+        },
+        coloringFacts,
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateBannerMarketingCopy(
+        {
           eyebrow: "ستوديو العربية",
           headline: "دفتر تلوين مغامرات البحار",
           subtitle: "رسومات بخطوط عريضة وورق سميك مع توصيل لباب البيت",
