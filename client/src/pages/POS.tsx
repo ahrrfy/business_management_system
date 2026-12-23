@@ -466,8 +466,8 @@ export default function POS() {
   },[restoredDraftKey,branchId,me.data?.id,me.data?.companyId]);
   const durable=useDurableDigitalSale(digitalScope,{
     onError:(err)=>{releaseReservedPrintWindow();notify.err(err);},
-    onNotAdmitted:()=>{patchTab(activeId,{clientRequestId:crypto.randomUUID()});notify.ok("أُغلق الطلب المرفوض بلا قبض؛ صحح السلة");},
-    onRefunded:()=>{digitalCheckoutRef.current=null;patchTab(activeId,{cart:[],clientRequestId:crypto.randomUUID(),externalPayment:null,paymentRef:""});notify.ok("أُغلق أمر البيع بعد رد كامل القبض");},
+    onNotAdmitted:(cause)=>{digitalCheckoutRef.current=null;patchTab(activeId,{clientRequestId:crypto.randomUUID(),externalPayment:null,paymentRef:""});if(!cause)notify.ok("أُغلق الطلب المرفوض بلا قبض؛ صحح السلة");},
+    onRefunded:()=>{digitalCheckoutRef.current=null;patchTab(activeId,{cart:[],clientRequestId:crypto.randomUUID(),externalPayment:null,paymentRef:""});notify.ok("أُغلق أمر البيع بعد حسم العملية");},
     onCompleted:(r,c)=>{
       const checkout={tabId:activeId,received:c.received,method:c.prepare.paymentMethod as "CARD"|"CASH",shiftId:c.prepare.shiftId,customerName:c.customerName};
       const now = new Date();
@@ -1041,11 +1041,6 @@ export default function POS() {
   });
 
   // ── Shift open screen ─────────────────────────────────────────────────────
-  if(digitalScope && (!durable.ready || durable.pending || durable.busy)) return <>
-    <DigitalWorkspaceRecovery message={durable.error} busy={!durable.ready || durable.busy} retry={()=>void durable.retry()} closeRejected={durable.canCloseRejected?()=>void durable.closeRejected():undefined}/>
-    <DigitalFulfillmentDialog intentId={durable.intentId} finalizing={durable.busy} finalizeError={durable.error}
-      onClose={()=>{releaseReservedPrintWindow();durable.dismiss();}} onAllExecuted={id=>void durable.finish(id)}/>
-  </>;
   if ((shiftQ.isLoading && !shift) || !shift) {
     return (
       <POSShiftOpenScreen
@@ -1067,6 +1062,8 @@ export default function POS() {
       />
     );
   }
+
+  const activeTabDigitalLocked = Boolean(digitalScope && (!durable.ready || durable.pending || durable.busy));
 
   // ── Main UI ───────────────────────────────────────────────────────────────
   // تدقيق ١٧/٧: أتِح زرّ الدفع للبيع الآجل الجزئي عند اختيار عميل — كان معطَّلاً لأي دفعة أقل من الإجمالي
@@ -1093,15 +1090,15 @@ export default function POS() {
         results={search.trim().length >= 2 ? offline ? offlineResults : (searchResults.data ?? []) : []}
         searching={offline ? offlineSearching : searchResults.isFetching}
         searchSettled={(offline ? !offlineSearching : !searchResults.isFetching) && debouncedSearch.trim() === search.trim() && search.trim().length >= 2}
-        addToCart={addRow}
+        addToCart={activeTabDigitalLocked ? () => notify.warn("استكمل العملية الرقمية المحفوظة في هذا التبويب أو انتقل لتبويب آخر") : addRow}
         searchRef={searchRef}
         handleScanKeyDown={handleScanKeyDown}
         lastInv={lastInv}
         canReprintLast={canReprintLast}
         onReprintLast={reprintLast}
         onOpenCards={() => setCardsOpen(true)}
-        cardsDisabled={offline}
-        cardsDisabledReason={offline ? "البيع الرقمي يحتاج اتصالاً بالخادم" : undefined}
+        cardsDisabled={offline || activeTabDigitalLocked}
+        cardsDisabledReason={offline ? "البيع الرقمي يحتاج اتصالاً بالخادم" : activeTabDigitalLocked ? "استكمل العملية المحفوظة في هذا التبويب أولاً" : undefined}
         branchName={activeBranchName}
         branchId={branchId} effectiveTier={effectiveTier} customerId={activeTab.customerId}
         offline={offline}
@@ -1172,6 +1169,13 @@ export default function POS() {
       <TabBar C={C} tabs={tabs} activeId={activeId} onSwitch={setActiveId} onAdd={addTab} onClose={id=>{if(!digitalScope){closeTab(id);return;}void loadFinancialIntent({...digitalScope,target:`tab:${id}`}).then(saved=>saved?notify.warn("استعد العملية الرقمية قبل إغلاق التبويب"):closeTab(id)).catch(notify.err);}} />
 
       {/* Body */}
+      {activeTabDigitalLocked ? (
+        <div style={{ flex: 1, overflow: "auto", minHeight: 0 }}>
+          <DigitalWorkspaceRecovery message={durable.error} busy={!durable.ready || durable.busy} retry={()=>void durable.retry()} closeRejected={durable.canCloseRejected?()=>void durable.closeRejected():undefined}/>
+          <DigitalFulfillmentDialog intentId={durable.intentId} finalizing={durable.busy} finalizeError={durable.error}
+            onClose={()=>{releaseReservedPrintWindow();durable.dismiss();}} onAllExecuted={id=>void durable.finish(id)}/>
+        </div>
+      ) : (
       <div style={{ flex: 1, display: "flex", flexDirection: stacked ? "column-reverse" : "row", overflow: "hidden", padding: "7px 8px 8px", gap: 7, minHeight: 0 }}>
 
         {/* Payment Panel (right in RTL) */}
@@ -1279,6 +1283,7 @@ export default function POS() {
           })()}
         />
       </div>
+      )}
 
       {/* Overlays */}
       <POSOverlays

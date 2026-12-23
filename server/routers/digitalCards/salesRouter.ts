@@ -79,7 +79,7 @@ export const salesRouter = router({
           .min(1)
           .max(50),
       }).superRefine((input, ctx) => {
-        if (input.paymentMethod === "CARD" && !input.externalPaymentAttemptId) {
+        if (input.paymentMethod === "CARD" && !input.externalPaymentAttemptId && !input.closeRejectedWithoutPayment) {
           ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["externalPaymentAttemptId"], message: "أكّد دفع البطاقة قبل إعداد الكروت" });
         }
         if (input.paymentMethod === "CASH" && input.externalPaymentAttemptId != null) {

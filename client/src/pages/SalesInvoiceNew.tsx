@@ -480,8 +480,8 @@ export default function SalesInvoice() {
       if(/حدّ الائتمان|بأقل من التكلفة|موافقة مدير|اعتماد مدير/.test(message))setCreditPrompt(message);
       else {releaseReservedPrintWindow();notify.err(message);}
     },
-    onNotAdmitted:()=>{setClientRequestId(crypto.randomUUID());notify.ok("أُغلق الطلب المرفوض بلا قبض؛ صحح الفاتورة");},
-    onRefunded:()=>{setClientRequestId(crypto.randomUUID());notify.ok("أُغلق الأمر بعد رد كامل القبض");},
+    onNotAdmitted:(cause)=>{setClientRequestId(crypto.randomUUID());if(!cause)notify.ok("أُغلق الطلب المرفوض بلا قبض؛ صحح الفاتورة");},
+    onRefunded:()=>{setClientRequestId(crypto.randomUUID());notify.ok("أُغلق الأمر بعد حسم العملية");},
     onCompleted:(r)=>{
       utils.sales.list.invalidate();
       const id = (r as { invoiceId: number }).invoiceId;

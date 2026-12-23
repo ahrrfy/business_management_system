@@ -11,6 +11,7 @@ import type { Actor } from "../tx";
 import { checkoutRequestFingerprint } from "./mixedCartService";
 import type { PrepareInput } from "./intentService";
 import { loadDigitalIntentScopeTx, assertDigitalIntentScope } from "./intentOperationScope";
+import { isCapturedReceptionCash } from "./receptionSource";
 
 function invalid(): never {
   throw new TRPCError({ code: "PRECONDITION_FAILED", message: appErrorMessage({what:"تعذّر ربط القبض قبل قبول البيع الرقمي",why:"إثبات القبض أو الجهاز أو صاحب الوردية لا يطابق الأمر المحفوظ",doThis:"استعد أمر البيع من الجهاز والحساب الأصليين؛ لا تُعد القبض أو الإصدار"}) });
@@ -66,19 +67,62 @@ export async function prepareCapturedDigitalSale(tx: Tx, input: PrepareInput, ac
 /** Explicit cashier attestation is additional to server proof of rejected admission, never inferred from an absent journal. */
 export async function closeRejectedDigitalSale(tx: Tx, input: PrepareInput, actor: Actor, fingerprint: string,
   admit: (inner: Tx) => Promise<{ intentId: number; replay: boolean; expiresAt: Date }>) {
-  if (input.capturedDigitalPayment || input.externalPaymentAttemptId || input.externalPaymentDeviceId ||
-      !((input.sourceType === "POS" && input.paymentMethod === "CASH") ||
-        (input.sourceType === "INVOICE" && ["CASH","CREDIT"].includes(input.paymentMethod)))) invalid();
+  const validSourceMethod =
+    (input.sourceType === "POS" && ["CASH", "CARD"].includes(input.paymentMethod)) ||
+    (input.sourceType === "RECEPTION" && ["CASH", "CARD"].includes(input.paymentMethod)) ||
+    (input.sourceType === "INVOICE" && ["CASH", "CREDIT"].includes(input.paymentMethod));
+  if (input.capturedDigitalPayment || input.externalPaymentAttemptId || input.externalPaymentDeviceId || !validSourceMethod) invalid();
   const [shift] = await tx.select().from(shifts).where(eq(shifts.id,input.shiftId)).for("update").limit(1);
   if (!shift || shift.branchId !== input.branchId || shift.userId !== actor.userId) invalid();
   const authority = await loadDigitalIntentScopeTx(tx,actor,"digitalCards.sales.prepare");
   assertDigitalIntentScope(authority,{createdBy:actor.userId,branchId:input.branchId});
   const [prior] = await tx.select().from(digitalSaleIntents).where(eq(digitalSaleIntents.clientRequestId,input.clientRequestId)).for("update").limit(1);
   // Even PREPARED / UNKNOWN / lost responses are recovered, never tombstoned.
-  if (prior) return admit(tx);
-  const [proof] = await tx.select({id:externalPaymentAttempts.id}).from(externalPaymentAttempts)
+  if (prior) {
+    if (
+      prior.checkoutSnapshot?.noAdmissionClosed != null &&
+      prior.cartFingerprint === fingerprint &&
+      Number(prior.branchId) === input.branchId &&
+      Number(prior.shiftId) === input.shiftId &&
+      prior.paymentMethod === input.paymentMethod &&
+      Number(prior.createdBy) === actor.userId
+    ) {
+      return { intentId: Number(prior.id), replay: true, expiresAt: prior.expiresAt };
+    }
+    if (
+      prior.paymentMethod === "CARD" ||
+      prior.externalPaymentAttemptId != null ||
+      prior.checkoutSnapshot?.unadmittedCapture != null ||
+      isCapturedReceptionCash(prior.paymentMethod, prior.checkoutSnapshot)
+    ) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "توجد عملية مسجلة لهذا الطلب على الخادم",
+          why: "سُجِّلت نية بيع أو إثبات قبض سابق لهذا الطلب فلا يُغلق كطلب غير مقبول",
+          doThis: "اضغط «استعادة عملية البيع» لاستكمال العملية الأصلية أو متابعة قرار الإدارة",
+        }),
+      });
+    }
+    return admit(tx);
+  }
+  const [proof] = await tx.select().from(externalPaymentAttempts)
     .where(eq(externalPaymentAttempts.requestId,input.clientRequestId+":card")).for("update").limit(1);
-  if (proof) invalid();
+  if (proof) {
+    if (
+      Number(proof.createdBy) !== actor.userId ||
+      Number(proof.branchId) !== input.branchId ||
+      proof.consumedAt != null ||
+      proof.invoiceId != null ||
+      proof.receiptId != null ||
+      proof.state === "CONFIRMED"
+    ) {
+      invalid();
+    }
+    if (proof.state === "INITIATED" && proof.confirmedAt == null) {
+      await tx.delete(externalPaymentAttempts).where(eq(externalPaymentAttempts.id, Number(proof.id)));
+    }
+  }
   const admissible = new Error("admission would succeed");
   let rejection: string;
   try {

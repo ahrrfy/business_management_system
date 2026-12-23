@@ -6,11 +6,16 @@ import type { FinancialIntent, FinancialIntentScope } from "@/lib/persistedFinan
 const state = vi.hoisted(() => ({
   saved: new Map<string, FinancialIntent<unknown>>(), failSave: false, losePrepare: false, loseFinalize: false,
   intents: new Map<string, number>(), invoices: new Map<number, number>(), status: "EXECUTED", refunded: false,
-  prepare: vi.fn(), finalize: vi.fn(), initiate: vi.fn(), confirm: vi.fn(), read: vi.fn(), completed: vi.fn(), prepared: vi.fn(), onRefunded: vi.fn(),
+  prepare: vi.fn(), finalize: vi.fn(), initiate: vi.fn(), confirm: vi.fn(), read: vi.fn(), completed: vi.fn(), prepared: vi.fn(), onRefunded: vi.fn(), onNotAdmitted: vi.fn(),
 }));
+vi.mock("@/lib/confirm", () => ({ confirm: async () => true }));
 vi.mock("@/lib/offline/outbox", () => ({ getDeviceCode: async () => "reception-device-1" }));
 vi.mock("@/lib/persistedFinancialIntent", () => ({
   financialIntentScopeKey: (scope: unknown) => JSON.stringify(scope),
+  isDefinitiveIntentRejection: (error: unknown) => {
+    const code = (error as { data?: { code?: unknown } } | null)?.data?.code;
+    return typeof code === "string" && ["BAD_REQUEST", "FORBIDDEN", "UNAUTHORIZED", "NOT_FOUND", "CONFLICT", "PRECONDITION_FAILED", "TOO_MANY_REQUESTS"].includes(code);
+  },
   loadFinancialIntent: async (scope: unknown) => state.saved.get(JSON.stringify(scope)) ?? null,
   reserveFinancialIntent: async (scope: unknown, envelope: FinancialIntent<unknown>) => {
     if (state.failSave) throw Error("quota");
@@ -34,7 +39,7 @@ const candidate = (request = "original", method: "CASH" | "CARD" = "CARD"): Omit
 let api: ReturnType<typeof useReceptionDigitalCheckout>;
 let root: Root; let element: HTMLDivElement;
 function Harness({ currentScope = scope }: { currentScope?: FinancialIntentScope }) {
-  api = useReceptionDigitalCheckout({ scope: currentScope, onPrepared: state.prepared, onCompleted: state.completed, onRefunded: state.onRefunded }); return null;
+  api = useReceptionDigitalCheckout({ scope: currentScope, onPrepared: state.prepared, onCompleted: state.completed, onRefunded: state.onRefunded, onNotAdmitted: state.onNotAdmitted }); return null;
 }
 async function mount() { element = document.createElement("div"); document.body.append(element); root = createRoot(element); await act(async () => { root.render(<Harness />); }); }
 beforeEach(() => {
@@ -96,5 +101,19 @@ describe("durable digital reception command", () => {
     await mount(); state.refunded = true;
     await act(async () => { await api.start(candidate()); });
     expect(state.saved.size).toBe(0); expect(state.onRefunded).toHaveBeenCalledWith("250000.00"); expect(state.finalize).not.toHaveBeenCalled();
+  });
+  it("auto-releases RECEPTION/CARD duplicate reference CONFLICT via server-proven noAdmissionClosed while preserving network errors", async () => {
+    await mount();
+    const dupErr = Object.assign(new Error("مرجع العملية مستهلك مسبقاً"), { data: { code: "CONFLICT" } });
+    state.initiate.mockRejectedValueOnce(new Error("Failed to fetch"));
+    await act(async () => { await expect(api.start(candidate())).rejects.toThrow("Failed to fetch"); });
+    expect(api.pending).toBe(true); expect(state.saved.size).toBe(1); expect(state.prepare).not.toHaveBeenCalled();
+
+    state.initiate.mockRejectedValueOnce(dupErr);
+    state.read.mockResolvedValueOnce({ intent: { id: 9, status: "CANCELLED" }, noAdmissionClosed: true, financialSettlement: null });
+    await act(async () => { await expect(api.retry()).rejects.toThrow("مرجع العملية مستهلك مسبقاً"); });
+    expect(state.prepare).toHaveBeenCalledOnce();
+    expect(state.prepare.mock.calls[0][0]).toMatchObject({ clientRequestId: "original", paymentMethod: "CARD", closeRejectedWithoutPayment: true });
+    expect(api.pending).toBe(false); expect(state.saved.size).toBe(0); expect(state.onNotAdmitted).toHaveBeenCalledOnce();
   });
 });
