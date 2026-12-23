@@ -1,8 +1,9 @@
 import { confirm as confirmDialog } from "@/lib/confirm";
 import React, { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { D } from "@/lib/money";
 import { trpc, type RouterInputs, type RouterOutputs } from "@/lib/trpc";
-import { digitalWorkspaceScopes, financialIntentScopeKey, loadFinancialIntent, reserveFinancialIntent, resolveFinancialIntent,
+import { digitalWorkspaceScopes, financialIntentScopeKey, isDefinitiveIntentRejection, loadFinancialIntent, reserveFinancialIntent, resolveFinancialIntent,
   type FinancialIntent, type FinancialIntentScope } from "@/lib/persistedFinancialIntent";
 
 type Prepare = RouterInputs["digitalCards"]["sales"]["prepare"];
@@ -13,9 +14,9 @@ export type DigitalWorkspaceCommand = {
 };
 type Active = { scope:FinancialIntentScope; envelope:FinancialIntent<DigitalWorkspaceCommand> };
 export function useDurableDigitalSale(scope:FinancialIntentScope | null, callbacks:{
-  onCompleted:(sale:Finalized, command:DigitalWorkspaceCommand)=>void;
-  onRefunded?:()=>void;
-  onNotAdmitted?:()=>void;
+  onCompleted:(sale:Finalized, command:DigitalWorkspaceCommand, originScope:FinancialIntentScope)=>void;
+  onRefunded?:(originScope:FinancialIntentScope)=>void;
+  onNotAdmitted?:(cause?:unknown, originScope?:FinancialIntentScope)=>void;
   onPrepared?:()=>void;
   onError?:(error:unknown)=>void;
 }) {
@@ -48,7 +49,34 @@ export function useDurableDigitalSale(scope:FinancialIntentScope | null, callbac
     const sale=await finalize.mutateAsync({intentId:id,clientRequestId:saved.envelope.id,paymentAmount:c.amount,
       paymentMethod:c.prepare.paymentMethod as "CASH"|"CREDIT"|"CARD",customerId:c.prepare.customerId});
     if(sale.intentId!==id || !sale.invoiceId || !await resolveFinancialIntent(saved.scope,saved.envelope.id)) throw Error("لم تتطابق الفاتورة مع أمر البيع المحفوظ");
-    if(held.current===saved){held.current=null;setIntentId(null);setPending(false);cb.current.onCompleted(sale,c);}
+    if(held.current===saved){held.current=null;setIntentId(null);setPending(false);}
+    cb.current.onCompleted(sale,c,saved.scope);
+  }
+  async function settleIntentView(saved:Active,id:number,cause?:unknown) {
+    const c=saved.envelope.payload;
+    const view=await utils.digitalCards.sales.getIntent.fetch({intentId:id});
+    if(view.intent.status==="CANCELLED" && view.noAdmissionClosed){
+      if(!await resolveFinancialIntent(saved.scope,saved.envelope.id))throw Error("تعذّر تحرير الطلب المغلق");
+      if(held.current===saved){held.current=null;setPending(false);setIntentId(null);}
+      cb.current.onNotAdmitted?.(cause,saved.scope);
+      return true;
+    }
+    if(view.intent.status==="FINALIZED"){await complete(saved,id);return true;}
+    const fullRefund=view.intent.status==="CANCELLED" && view.financialSettlement?.status==="COMPLETED" && view.financialSettlement.saleAmount==="0.00" && D(view.financialSettlement.refundAmount).eq(c.amount);
+    if(fullRefund || (view as {terminalClosed?:boolean}).terminalClosed){
+      if(!await resolveFinancialIntent(saved.scope,saved.envelope.id)) throw Error("تعذّر تحرير الأمر الأصلي");
+      if(held.current===saved){held.current=null;setPending(false);setIntentId(null);}
+      cb.current.onRefunded?.(saved.scope);
+      return true;
+    }
+    if(!["PREPARED","EXECUTING","EXECUTED"].includes(view.intent.status))throw Error("العملية تحتاج مراجعة المدير؛ لا تُعد الإصدار أو القبض");
+    if(held.current===saved){cb.current.onPrepared?.();setIntentId(id);}
+    return false;
+  }
+  async function closeUnadmittedOnServer(saved:Active,cause?:unknown) {
+    const c=saved.envelope.payload;
+    const r=await prepare.mutateAsync({...c.prepare,closeRejectedWithoutPayment:true,externalPaymentAttemptId:undefined,externalPaymentDeviceId:undefined});
+    return settleIntentView(saved,r.intentId,cause);
   }
   async function resume(saved:Active,approval?:Prepare["managerApproval"],closeRejectedWithoutPayment?:true) {
     const c=saved.envelope.payload;
@@ -56,30 +84,31 @@ export function useDurableDigitalSale(scope:FinancialIntentScope | null, callbac
     if(c.prepare.clientRequestId!==saved.envelope.id || c.prepare.branchId!==saved.scope.branchId ||
       c.prepare.sourceType!==(invoice?"INVOICE":"POS") || !(invoice?["CASH","CREDIT"]:["CASH","CARD"]).includes(c.prepare.paymentMethod))
       throw Error("طريقة الدفع أو هوية أمر البيع المحفوظ غير مدعومة");
+    if(closeRejectedWithoutPayment){
+      await closeUnadmittedOnServer(saved);
+      return;
+    }
     let attemptId=c.prepare.externalPaymentAttemptId;
     if(c.prepare.paymentMethod==="CARD"){
       const p=c.proof;
       if(invoice || !p || p.requestId!==saved.envelope.id+":card") throw Error("إثبات قبض البطاقة غير مطابق للأمر");
-      const proof=await initiate.mutateAsync({branchId:saved.scope.branchId,channel:"POS",method:"CARD",amount:c.amount,...p});
+      let proof;
+      try {
+        proof=await initiate.mutateAsync({branchId:saved.scope.branchId,channel:"POS",method:"CARD",amount:c.amount,...p});
+      } catch(initErr) {
+        if(isDefinitiveIntentRejection(initErr)){
+          try { await closeUnadmittedOnServer(saved,initErr); } catch { /* Retain durable envelope until server proof succeeds. */ }
+        }
+        throw initErr;
+      }
       if(proof.state==="INITIATED") await confirm.mutateAsync({branchId:saved.scope.branchId,channel:"POS",attemptId:proof.attemptId,deviceId:p.deviceId});
       else if(proof.state!=="CONFIRMED") throw Error("إثبات البطاقة غير محسوم؛ لا تُعد القبض");
       attemptId=proof.attemptId;
     }
-    const r=await prepare.mutateAsync({...c.prepare,closeRejectedWithoutPayment,externalPaymentAttemptId:attemptId,externalPaymentDeviceId:c.proof?.deviceId,
+    const r=await prepare.mutateAsync({...c.prepare,externalPaymentAttemptId:attemptId,externalPaymentDeviceId:c.proof?.deviceId,
       ...(c.proof?{capturedDigitalPayment:{confirmed:true as const,amount:c.amount,deviceId:c.proof.deviceId}}:{}),
       ...(approval?{managerApproval:approval}:{})});
-    const view=await utils.digitalCards.sales.getIntent.fetch({intentId:r.intentId});
-    if(view.intent.status==="CANCELLED" && view.noAdmissionClosed){
-      if(!await resolveFinancialIntent(saved.scope,saved.envelope.id))throw Error("تعذّر تحرير الطلب المغلق");
-      if(held.current===saved){held.current=null;setPending(false);setIntentId(null);cb.current.onNotAdmitted?.();}return;
-    }
-    if(view.intent.status==="FINALIZED"){await complete(saved,r.intentId);return;}
-    if(view.intent.status==="CANCELLED" && view.financialSettlement?.status==="COMPLETED" && view.financialSettlement.saleAmount==="0.00" && view.financialSettlement.refundAmount===c.amount){
-      if(!await resolveFinancialIntent(saved.scope,saved.envelope.id)) throw Error("تعذّر تحرير الأمر الأصلي");
-      if(held.current===saved){held.current=null;setPending(false);setIntentId(null);cb.current.onRefunded?.();} return;
-    }
-    if(!["PREPARED","EXECUTING","EXECUTED"].includes(view.intent.status))throw Error("العملية تحتاج مراجعة المدير؛ لا تُعد الإصدار أو القبض");
-    if(held.current===saved){cb.current.onPrepared?.();setIntentId(r.intentId);}
+    await settleIntentView(saved,r.intentId);
   }
   async function perform(fn:()=>Promise<void>) {
     if(running.current)return;
@@ -104,9 +133,9 @@ export function useDurableDigitalSale(scope:FinancialIntentScope | null, callbac
       await resume(saved,approval);
     });
   }
-  return {start, canCloseRejected:pending && !!error && held.current?.envelope.payload.prepare.paymentMethod!=="CARD",
+  return {start, canCloseRejected:pending && !!error,
     closeRejected:()=>perform(async()=>{
-      if(!held.current || held.current.envelope.payload.prepare.paymentMethod==="CARD")return;
+      if(!held.current)return;
       if(!await confirmDialog({title:"إغلاق طلب مرفوض بلا قبض",description:"أؤكد أنه لم يُقبض أي نقد أو دفع خارجي لهذا الطلب ولم يصدر أي كرت. يتحقق الخادم من الرفض وعدم وجود نيّة تنفيذ؛ لا تستخدم هذا الخيار إذا قبضت المال.",variant:"warning",confirmText:"أؤكد عدم القبض وأطلب الإغلاق"}))return;
       await resume(held.current,undefined,true);
     }), ready:!!key && readyKey===key, pending, busy,error,intentId,

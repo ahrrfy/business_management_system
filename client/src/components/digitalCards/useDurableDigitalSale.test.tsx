@@ -12,6 +12,10 @@ vi.mock("@/lib/offline/outbox", () => ({ getDeviceCode: async () => "reception-d
 vi.mock("@/lib/persistedFinancialIntent", () => ({
   digitalWorkspaceScopes:async(scope:FinancialIntentScope)=>Array.from(state.saved.keys()).map(s=>JSON.parse(s) as FinancialIntentScope).filter(s=>s.operation===scope.operation && s.userId===scope.userId && s.companyId===scope.companyId && s.target===scope.target),
   financialIntentScopeKey: (scope: unknown) => JSON.stringify(scope),
+  isDefinitiveIntentRejection: (error: unknown) => {
+    const code = (error as { data?: { code?: unknown } } | null)?.data?.code;
+    return typeof code === "string" && ["BAD_REQUEST", "FORBIDDEN", "UNAUTHORIZED", "NOT_FOUND", "CONFLICT", "PRECONDITION_FAILED", "TOO_MANY_REQUESTS"].includes(code);
+  },
   loadFinancialIntent: async (scope: unknown) => state.saved.get(JSON.stringify(scope)) ?? null,
   reserveFinancialIntent: async (scope: unknown, envelope: FinancialIntent<unknown>) => {
     if (state.failSave) throw Error("quota");
@@ -117,5 +121,43 @@ describe("server-proven rejected closure",()=>{
    state.read.mockResolvedValue({intent:{status:"CANCELLED"},noAdmissionClosed:true});
    await act(async()=>{await api.retry();});
    expect(api.pending).toBe(false);expect(state.saved.size).toBe(0);expect(state.onRefunded).toHaveBeenCalledOnce();
+ });
+
+ it("auto-releases POS/CARD duplicate reference CONFLICT via server-proven noAdmissionClosed on fresh start and stuck reload retry, while preserving transient network failures",async()=>{
+   await mount(pos);
+   const dupErr=Object.assign(new Error("تعذّر استخدام مرجع دفع مستهلك مسبقاً — مرجع العملية «1519» مستهلك مسبقاً في الفاتورة رقم #9877"),{data:{code:"CONFLICT"}});
+   state.initiate.mockRejectedValueOnce(dupErr);
+   state.read.mockResolvedValueOnce({intent:{status:"CANCELLED"},noAdmissionClosed:true});
+   await act(async()=>{await api.start(command("POS","CARD"));});
+   expect(state.prepare).toHaveBeenCalledOnce();
+   expect(state.prepare.mock.calls[0][0]).toMatchObject({clientRequestId:"original",paymentMethod:"CARD",closeRejectedWithoutPayment:true});
+   expect(state.prepare.mock.calls[0][0].externalPaymentAttemptId).toBeUndefined();
+   expect(api.pending).toBe(false);expect(state.saved.size).toBe(0);expect(state.onRefunded).toHaveBeenCalledOnce();
+
+   // Simulate an already-saved stuck POS/CARD envelope from before deployment, plus a transient network failure first
+   state.onRefunded.mockClear();state.prepare.mockClear();
+   state.saved.set(JSON.stringify(pos),{id:"original",createdAt:new Date().toISOString(),payload:command("POS","CARD")});
+   await act(async()=>root.unmount());element.remove();await mount(pos);
+   expect(api.pending).toBe(true);
+   state.initiate.mockRejectedValueOnce(new Error("Failed to fetch"));
+   await act(async()=>{await api.retry();});
+   expect(api.pending).toBe(true);expect(state.saved.size).toBe(1);expect(state.prepare).not.toHaveBeenCalled();
+
+   state.initiate.mockRejectedValueOnce(dupErr);
+   state.read.mockResolvedValueOnce({intent:{status:"CANCELLED"},noAdmissionClosed:true});
+   await act(async()=>{await api.retry();});
+   expect(state.prepare).toHaveBeenCalledOnce();
+   expect(state.prepare.mock.calls[0][0]).toMatchObject({clientRequestId:"original",paymentMethod:"CARD",closeRejectedWithoutPayment:true});
+   expect(api.pending).toBe(false);expect(state.saved.size).toBe(0);expect(state.onRefunded).toHaveBeenCalledOnce();
+ });
+
+ it("releases a manager-resolved terminalClosed intent on retry",async()=>{
+   await mount(pos);
+   state.status="NEEDS_REVIEW";
+   await act(async()=>{await api.start(command("POS","CASH"));});
+   expect(api.pending).toBe(true);expect(state.saved.size).toBe(1);
+   state.read.mockResolvedValueOnce({intent:{status:"CANCELLED"},noAdmissionClosed:false,terminalClosed:true,financialSettlement:null});
+   await act(async()=>{await api.retry();});
+   expect(api.pending).toBe(false);expect(state.saved.size).toBe(0);
  });
 });

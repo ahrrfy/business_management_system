@@ -26,6 +26,7 @@ import {
   digitalSaleIntents,
   digitalWalletReservations,
   digitalWallets,
+  externalPaymentAttempts,
   products,
   productUnits,
   productVariants,
@@ -262,6 +263,44 @@ async function settledCancellation(tx: Tx, intentId: number) {
     && row.refund.status === "COMPLETED" && row.refund.receiptId != null && money(row.refund.amount).eq(row.settlement.refundAmount);
 }
 
+async function terminalClosedWithoutPendingCapture(
+  tx: Tx,
+  intent: {
+    id: number | bigint;
+    status: string;
+    paymentMethod: string;
+    externalPaymentAttemptId: number | bigint | null;
+    checkoutSnapshot: typeof digitalSaleIntents.$inferSelect["checkoutSnapshot"];
+  },
+) {
+  if (!["CANCELLED", "EXPIRED", "WRITTEN_OFF"].includes(intent.status)) return false;
+  if (intent.checkoutSnapshot?.noAdmissionClosed != null) return true;
+  const intentId = Number(intent.id);
+  if (await settledCancellation(tx, intentId)) return true;
+  const [settlement] = await tx
+    .select()
+    .from(digitalIntentSettlements)
+    .where(eq(digitalIntentSettlements.intentId, intentId))
+    .limit(1);
+  if (settlement) {
+    return (
+      settlement.status === "COMPLETED" &&
+      settlement.invoiceId == null &&
+      money(settlement.saleAmount).plus(money(settlement.refundAmount)).eq(money(settlement.capturedAmount))
+    );
+  }
+  if (isCapturedReceptionCash(intent.paymentMethod, intent.checkoutSnapshot)) return false;
+  if (intent.externalPaymentAttemptId != null) {
+    const [attempt] = await tx
+      .select({ state: externalPaymentAttempts.state, consumedAt: externalPaymentAttempts.consumedAt })
+      .from(externalPaymentAttempts)
+      .where(eq(externalPaymentAttempts.id, Number(intent.externalPaymentAttemptId)))
+      .limit(1);
+    return Boolean(attempt && (attempt.state === "REVERSED" || attempt.state === "FAILED") && attempt.consumedAt == null);
+  }
+  return true;
+}
+
 export async function prepare(
   tx: Tx,
   input: PrepareInput,
@@ -339,13 +378,14 @@ async function prepareAdmitted(tx: Tx, input: PrepareInput, actor: DigitalIntent
     if (existing.checkoutSnapshot?.unadmittedCapture && (!input.capturedDigitalPayment || existing.checkoutSnapshot.unadmittedCapture.deviceId !== input.capturedDigitalPayment.deviceId || !money(existing.expectedTotal).eq(input.capturedDigitalPayment.amount) || Number(existing.createdBy) !== actor.userId)) throw new TRPCError({ code: "CONFLICT", message: intentOperationError("إثبات القبض المحفوظ لا يطابق طلب الاستعادة", "استعد الأمر الأصلي دون قبض أو إصدار جديد") });
     assertCheckoutReplay(existing.checkoutSnapshot, input);
     const refundComplete = existing.status === "CANCELLED" && await settledCancellation(tx, Number(existing.id));
-    if (!["PREPARED", "EXECUTING", "EXECUTED", "NEEDS_REVIEW", "FINALIZED"].includes(existing.status) && !refundComplete && !existing.checkoutSnapshot?.noAdmissionClosed) {
+    const terminalClosed = refundComplete || await terminalClosedWithoutPendingCapture(tx, existing);
+    if (!["PREPARED", "EXECUTING", "EXECUTED", "NEEDS_REVIEW", "FINALIZED"].includes(existing.status) && !terminalClosed && !existing.checkoutSnapshot?.noAdmissionClosed) {
       throw new TRPCError({
         code: "CONFLICT",
         message: "المحاولة السابقة أُغلقت — ابدأ طلباً جديداً قبل إعادة بيع الكروت",
       });
     }
-    if (!refundComplete && existing.paymentMethod === "CARD" && input.externalPaymentAttemptId != null) {
+    if (!terminalClosed && existing.paymentMethod === "CARD" && input.externalPaymentAttemptId != null) {
       const binding = {
         branchId: input.branchId,
         channel: digitalPaymentChannel(input.sourceType),
@@ -1564,6 +1604,7 @@ export async function getIntent(db: DB, intentId: number, actor: DigitalIntentAc
     return {
       intent: publicDigitalIntent(intent),
       noAdmissionClosed: intent.status === "CANCELLED" && intent.checkoutSnapshot?.noAdmissionClosed != null,
+      terminalClosed: await terminalClosedWithoutPendingCapture(tx, intent),
       financialSettlement: (await tx.select({ status: digitalIntentSettlements.status, saleAmount: digitalIntentSettlements.saleAmount,
         refundAmount: digitalIntentSettlements.refundAmount, refundMethod: digitalIntentSettlements.refundMethod,
         invoiceId: digitalIntentSettlements.invoiceId }).from(digitalIntentSettlements).where(eq(digitalIntentSettlements.intentId, intentId)).limit(1))[0] ?? null,

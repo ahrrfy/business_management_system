@@ -288,7 +288,8 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
       void utils.shifts.current.invalidate();
       resetAfterCommittedWorkspace();
     },
-    onRefunded: (amount) => { setFulfillIntentId(null); notify.ok(`سُوّي رد المبلغ الأصلي ${fmt(amount)} د.ع`); resetAfterCommittedWorkspace(); },
+    onRefunded: (amount) => { setFulfillIntentId(null); notify.ok(D(amount).gt(0) ? `سُوّي رد المبلغ الأصلي ${fmt(amount)} د.ع` : "أُغلق أمر البيع بعد حسم العملية"); resetAfterCommittedWorkspace(); },
+    onNotAdmitted: (cause) => { setFulfillIntentId(null); reqIdRef.current = crypto.randomUUID(); setPaymentReference(""); if (!cause) notify.ok("أُغلق الطلب المرفوض بلا قبض؛ صحح السلة"); },
   });
   const digitalWorkspaceLocked = !!me.data && (!digitalCheckout.ready || digitalCheckout.pending);
   const submitting = checkoutSubmitting || digitalCheckout.busy || digitalWorkspaceLocked;
@@ -1180,7 +1181,8 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
 
       {(digitalCheckout.pending || digitalCheckout.error || !digitalCheckout.ready) && <div className="mx-2 border p-3 text-sm" role="status">
         {digitalCheckout.error ?? (digitalCheckout.pending ? "عملية كروت محفوظة قيد الاستكمال. لا تقبض المبلغ ولا تصدر الكروت مرة ثانية." : "جارٍ التحقق من العمليات المحفوظة…")}
-        {digitalCheckout.pending && <Button type="button" size="sm" variant="outline" className="ms-3" disabled={digitalCheckout.busy} onClick={() => { reservePrintWindow(); void digitalCheckout.retry().catch(() => releaseReservedPrintWindow()); }}>استكمال العملية الأصلية</Button>}
+        {digitalCheckout.pending && <Button type="button" size="sm" variant="outline" className="ms-3" disabled={digitalCheckout.busy} onClick={() => { reservePrintWindow(); void digitalCheckout.retry().catch((err) => { releaseReservedPrintWindow(); notify.err(err); }); }}>استكمال العملية الأصلية</Button>}
+        {digitalCheckout.canCloseRejected && <Button type="button" size="sm" variant="outline" className="ms-2" disabled={digitalCheckout.busy} onClick={() => void digitalCheckout.closeRejected()?.catch(notify.err)}>طلب إغلاق مرفوض لم يُقبض</Button>}
       </div>}
       {hasDigitalCards && !digitalCheckout.pending && <label className="mx-2 flex items-start gap-2 border p-3 text-sm">
         <input type="checkbox" checked={digitalCaptureConfirmed} disabled={!digitalCheckout.ready || checkoutSubmitting} onChange={(event) => setDigitalCaptureConfirmed(event.target.checked)} />

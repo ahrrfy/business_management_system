@@ -740,6 +740,33 @@ describe("second review guarded recovery",()=>{
    expect((await intentService.getIntent(db(),intentId,actor))?.noAdmissionClosed).toBe(false);
    expect((await db().select().from(s.digitalSaleIntentItems))[0].fulfillmentStatus).toBe("UNKNOWN");
  });
+ it.each([["POS","CARD"],["RECEPTION","CARD"]] as const)("durably closes unadmitted %s/%s when card reference was rejected before confirmation, and blocks closure if card proof is CONFIRMED",async(sourceType,paymentMethod)=>{
+   const f=await fixture("CARD",sourceType==="RECEPTION"?"PRINT_POS":"POS");
+   if(sourceType==="POS")await db().update(s.shifts).set({shiftType:"RETAIL"}).where(eq(s.shifts.id,1));
+   const unadmittedReqId="unadmitted-card-"+sourceType;
+   const base={...f.input,clientRequestId:unadmittedReqId,sourceType,paymentMethod,externalPaymentAttemptId:undefined,externalPaymentDeviceId:undefined,capturedDigitalPayment:undefined,
+     sourcePayload:sourceType==="RECEPTION"?f.input.sourcePayload:undefined};
+   const closed=await withTx(tx=>intentService.prepare(tx,{...base,closeRejectedWithoutPayment:true},actor));
+   const view=await intentService.getIntent(db(),closed.intentId,actor);
+   expect(view?.noAdmissionClosed).toBe(true);
+   expect(view?.terminalClosed).toBe(true);
+   expect(await withTx(tx=>intentService.prepare(tx,{...base,closeRejectedWithoutPayment:true},actor))).toMatchObject({intentId:closed.intentId,replay:true});
+
+   // Confirmed card attempt (f.input.clientRequestId + ":card") must NEVER be tombstoned as noAdmissionClosed
+   await expect(withTx(tx=>intentService.prepare(tx,{...base,clientRequestId:f.input.clientRequestId,closeRejectedWithoutPayment:true},actor))).rejects.toThrow();
+
+   // If RECEPTION/CASH closeRejectedWithoutPayment committed with a lost response, normal captured retry replays the tombstone cleanly
+   if(sourceType==="RECEPTION"){
+     const cashReq="reception-cash-lost-close";
+     const cashBase={...f.input,clientRequestId:cashReq,sourceType:"RECEPTION" as const,paymentMethod:"CASH",externalPaymentAttemptId:undefined,externalPaymentDeviceId:undefined,
+       sourcePayload:{version:1,cashRoundIQD:false,contactName:"طالب",contactPhone:"07800000000"}};
+     await db().update(s.digitalPriceVersions).set({validUntil:new Date()});
+     const cashClosed=await withTx(tx=>intentService.prepare(tx,{...cashBase,closeRejectedWithoutPayment:true},actor));
+     await db().update(s.digitalPriceVersions).set({validUntil:null});
+     expect(await withTx(tx=>intentService.prepare(tx,{...cashBase,capturedDigitalPayment:{confirmed:true,amount:"10100.00",deviceId:"reception-device"}},actor))).toMatchObject({intentId:cashClosed.intentId,replay:true});
+     expect((await intentService.getIntent(db(),cashClosed.intentId,actor))?.noAdmissionClosed).toBe(true);
+   }
+ });
 });
 
 
