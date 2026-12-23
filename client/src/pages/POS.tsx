@@ -464,12 +464,13 @@ export default function POS() {
       return missing.length?[...old,...missing.map(id=>createTab(id,`طلب ${id}`))]:old;
     });}).catch(notify.err);return()=>{live=false;};
   },[restoredDraftKey,branchId,me.data?.id,me.data?.companyId]);
+  const tabIdFromScope=(s?:FinancialIntentScope)=>(s?.target.startsWith("tab:")?Number(s.target.slice(4)):activeId)||activeId;
   const durable=useDurableDigitalSale(digitalScope,{
     onError:(err)=>{releaseReservedPrintWindow();notify.err(err);},
-    onNotAdmitted:(cause)=>{digitalCheckoutRef.current=null;patchTab(activeId,{clientRequestId:crypto.randomUUID(),externalPayment:null,paymentRef:""});if(!cause)notify.ok("أُغلق الطلب المرفوض بلا قبض؛ صحح السلة");},
-    onRefunded:()=>{digitalCheckoutRef.current=null;patchTab(activeId,{cart:[],clientRequestId:crypto.randomUUID(),externalPayment:null,paymentRef:""});notify.ok("أُغلق أمر البيع بعد حسم العملية");},
-    onCompleted:(r,c)=>{
-      const checkout={tabId:activeId,received:c.received,method:c.prepare.paymentMethod as "CARD"|"CASH",shiftId:c.prepare.shiftId,customerName:c.customerName};
+    onNotAdmitted:(cause,originScope)=>{digitalCheckoutRef.current=null;patchTab(tabIdFromScope(originScope),{clientRequestId:crypto.randomUUID(),externalPayment:null,paymentRef:""});if(!cause)notify.ok("أُغلق الطلب المرفوض بلا قبض؛ صحح السلة");},
+    onRefunded:(originScope)=>{digitalCheckoutRef.current=null;patchTab(tabIdFromScope(originScope),{cart:[],clientRequestId:crypto.randomUUID(),externalPayment:null,paymentRef:""});notify.ok("أُغلق أمر البيع بعد حسم العملية");},
+    onCompleted:(r,c,originScope)=>{
+      const checkout={tabId:tabIdFromScope(originScope),received:c.received,method:c.prepare.paymentMethod as "CARD"|"CASH",shiftId:c.prepare.shiftId,customerName:c.customerName};
       const now = new Date();
       // §١٢.٣: الإيصال يُبنى من استجابة الخادم (السعر والمرجع وبيانات الطالب) لا من حالة React.
       const rec: Receipt = {
@@ -621,6 +622,11 @@ export default function POS() {
     setSearch(""); setShowDrop(false);
   }
 
+  const activeTabDigitalLocked = Boolean(digitalScope && (!durable.ready || durable.pending || durable.busy));
+  const guardedAddRow = activeTabDigitalLocked
+    ? () => notify.warn("استكمل العملية الرقمية المحفوظة في هذا التبويب أو انتقل لتبويب آخر")
+    : addRow;
+
   // ── Barcode & Catalog Search ───────────────────────────────────────────────
   const {
     debouncedSearch,
@@ -635,9 +641,9 @@ export default function POS() {
     effectiveTier,
     customerId: activeTab.customerId,
     offline,
-    addRow,
+    addRow: guardedAddRow,
     setCustId,
-    scannerEnabled: !receipt && !shifting && !creditPrompt && !cashDropping,
+    scannerEnabled: !receipt && !shifting && !creditPrompt && !cashDropping && !activeTabDigitalLocked,
   });
 
   // ── Sale ──────────────────────────────────────────────────────────────────
@@ -1063,8 +1069,6 @@ export default function POS() {
     );
   }
 
-  const activeTabDigitalLocked = Boolean(digitalScope && (!durable.ready || durable.pending || durable.busy));
-
   // ── Main UI ───────────────────────────────────────────────────────────────
   // تدقيق ١٧/٧: أتِح زرّ الدفع للبيع الآجل الجزئي عند اختيار عميل — كان معطَّلاً لأي دفعة أقل من الإجمالي
   // فيستحيل إتمام الآجل الجزئي باللمس/الفأرة (F4 وحده كان يتجاوزه، وهو غائب على اللوحي).
@@ -1090,7 +1094,7 @@ export default function POS() {
         results={search.trim().length >= 2 ? offline ? offlineResults : (searchResults.data ?? []) : []}
         searching={offline ? offlineSearching : searchResults.isFetching}
         searchSettled={(offline ? !offlineSearching : !searchResults.isFetching) && debouncedSearch.trim() === search.trim() && search.trim().length >= 2}
-        addToCart={activeTabDigitalLocked ? () => notify.warn("استكمل العملية الرقمية المحفوظة في هذا التبويب أو انتقل لتبويب آخر") : addRow}
+        addToCart={guardedAddRow}
         searchRef={searchRef}
         handleScanKeyDown={handleScanKeyDown}
         lastInv={lastInv}
@@ -1166,7 +1170,7 @@ export default function POS() {
       />
 
       {/* Tab Bar */}
-      <TabBar C={C} tabs={tabs} activeId={activeId} onSwitch={setActiveId} onAdd={addTab} onClose={id=>{if(!digitalScope){closeTab(id);return;}void loadFinancialIntent({...digitalScope,target:`tab:${id}`}).then(saved=>saved?notify.warn("استعد العملية الرقمية قبل إغلاق التبويب"):closeTab(id)).catch(notify.err);}} />
+      <TabBar C={C} tabs={tabs} activeId={activeId} onSwitch={id=>{if(durable.busy){notify.warn("انتظر اكتمال العملية الجارية قبل تبديل التبويب");return;}setActiveId(id);}} onAdd={()=>{if(durable.busy){notify.warn("انتظر اكتمال العملية الجارية قبل فتح تبويب جديد");return;}addTab();}} onClose={id=>{if(durable.busy){notify.warn("انتظر اكتمال العملية الجارية قبل إغلاق التبويب");return;}if(!digitalScope){closeTab(id);return;}void loadFinancialIntent({...digitalScope,target:`tab:${id}`}).then(saved=>saved?notify.warn("استعد العملية الرقمية قبل إغلاق التبويب"):closeTab(id)).catch(notify.err);}} />
 
       {/* Body */}
       {activeTabDigitalLocked ? (

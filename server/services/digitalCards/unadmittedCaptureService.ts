@@ -34,6 +34,16 @@ export async function prepareCapturedDigitalSale(tx: Tx, input: PrepareInput, ac
   assertDigitalIntentScope(authority, { createdBy: actor.userId, branchId: input.branchId });
   const [prior] = await tx.select().from(digitalSaleIntents).where(eq(digitalSaleIntents.clientRequestId,input.clientRequestId)).for("update").limit(1);
   if (prior) {
+    if (
+      prior.checkoutSnapshot?.noAdmissionClosed != null &&
+      prior.cartFingerprint === fingerprint &&
+      Number(prior.branchId) === input.branchId &&
+      Number(prior.shiftId) === input.shiftId &&
+      prior.paymentMethod === input.paymentMethod &&
+      Number(prior.createdBy) === actor.userId
+    ) {
+      return { intentId: Number(prior.id), replay: true, expiresAt: prior.expiresAt };
+    }
     if (Number(prior.createdBy) !== actor.userId || !money(prior.expectedTotal).eq(capture.amount) ||
         (input.paymentMethod === "CARD" && input.externalPaymentDeviceId !== capture.deviceId)) invalid();
     return admit(tx, true);

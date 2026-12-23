@@ -754,6 +754,18 @@ describe("second review guarded recovery",()=>{
 
    // Confirmed card attempt (f.input.clientRequestId + ":card") must NEVER be tombstoned as noAdmissionClosed
    await expect(withTx(tx=>intentService.prepare(tx,{...base,clientRequestId:f.input.clientRequestId,closeRejectedWithoutPayment:true},actor))).rejects.toThrow();
+
+   // If RECEPTION/CASH closeRejectedWithoutPayment committed with a lost response, normal captured retry replays the tombstone cleanly
+   if(sourceType==="RECEPTION"){
+     const cashReq="reception-cash-lost-close";
+     const cashBase={...f.input,clientRequestId:cashReq,sourceType:"RECEPTION" as const,paymentMethod:"CASH",externalPaymentAttemptId:undefined,externalPaymentDeviceId:undefined,
+       sourcePayload:{version:1,cashRoundIQD:false,contactName:"طالب",contactPhone:"07800000000"}};
+     await db().update(s.digitalPriceVersions).set({validUntil:new Date()});
+     const cashClosed=await withTx(tx=>intentService.prepare(tx,{...cashBase,closeRejectedWithoutPayment:true},actor));
+     await db().update(s.digitalPriceVersions).set({validUntil:null});
+     expect(await withTx(tx=>intentService.prepare(tx,{...cashBase,capturedDigitalPayment:{confirmed:true,amount:"10100.00",deviceId:"reception-device"}},actor))).toMatchObject({intentId:cashClosed.intentId,replay:true});
+     expect((await intentService.getIntent(db(),cashClosed.intentId,actor))?.noAdmissionClosed).toBe(true);
+   }
  });
 });
 

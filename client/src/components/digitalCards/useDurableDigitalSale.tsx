@@ -14,9 +14,9 @@ export type DigitalWorkspaceCommand = {
 };
 type Active = { scope:FinancialIntentScope; envelope:FinancialIntent<DigitalWorkspaceCommand> };
 export function useDurableDigitalSale(scope:FinancialIntentScope | null, callbacks:{
-  onCompleted:(sale:Finalized, command:DigitalWorkspaceCommand)=>void;
-  onRefunded?:()=>void;
-  onNotAdmitted?:(cause?:unknown)=>void;
+  onCompleted:(sale:Finalized, command:DigitalWorkspaceCommand, originScope:FinancialIntentScope)=>void;
+  onRefunded?:(originScope:FinancialIntentScope)=>void;
+  onNotAdmitted?:(cause?:unknown, originScope?:FinancialIntentScope)=>void;
   onPrepared?:()=>void;
   onError?:(error:unknown)=>void;
 }) {
@@ -49,20 +49,25 @@ export function useDurableDigitalSale(scope:FinancialIntentScope | null, callbac
     const sale=await finalize.mutateAsync({intentId:id,clientRequestId:saved.envelope.id,paymentAmount:c.amount,
       paymentMethod:c.prepare.paymentMethod as "CASH"|"CREDIT"|"CARD",customerId:c.prepare.customerId});
     if(sale.intentId!==id || !sale.invoiceId || !await resolveFinancialIntent(saved.scope,saved.envelope.id)) throw Error("لم تتطابق الفاتورة مع أمر البيع المحفوظ");
-    if(held.current===saved){held.current=null;setIntentId(null);setPending(false);cb.current.onCompleted(sale,c);}
+    if(held.current===saved){held.current=null;setIntentId(null);setPending(false);}
+    cb.current.onCompleted(sale,c,saved.scope);
   }
   async function settleIntentView(saved:Active,id:number,cause?:unknown) {
     const c=saved.envelope.payload;
     const view=await utils.digitalCards.sales.getIntent.fetch({intentId:id});
     if(view.intent.status==="CANCELLED" && view.noAdmissionClosed){
       if(!await resolveFinancialIntent(saved.scope,saved.envelope.id))throw Error("تعذّر تحرير الطلب المغلق");
-      if(held.current===saved){held.current=null;setPending(false);setIntentId(null);cb.current.onNotAdmitted?.(cause);}return true;
+      if(held.current===saved){held.current=null;setPending(false);setIntentId(null);}
+      cb.current.onNotAdmitted?.(cause,saved.scope);
+      return true;
     }
     if(view.intent.status==="FINALIZED"){await complete(saved,id);return true;}
     const fullRefund=view.intent.status==="CANCELLED" && view.financialSettlement?.status==="COMPLETED" && view.financialSettlement.saleAmount==="0.00" && D(view.financialSettlement.refundAmount).eq(c.amount);
     if(fullRefund || (view as {terminalClosed?:boolean}).terminalClosed){
       if(!await resolveFinancialIntent(saved.scope,saved.envelope.id)) throw Error("تعذّر تحرير الأمر الأصلي");
-      if(held.current===saved){held.current=null;setPending(false);setIntentId(null);cb.current.onRefunded?.();} return true;
+      if(held.current===saved){held.current=null;setPending(false);setIntentId(null);}
+      cb.current.onRefunded?.(saved.scope);
+      return true;
     }
     if(!["PREPARED","EXECUTING","EXECUTED"].includes(view.intent.status))throw Error("العملية تحتاج مراجعة المدير؛ لا تُعد الإصدار أو القبض");
     if(held.current===saved){cb.current.onPrepared?.();setIntentId(id);}
