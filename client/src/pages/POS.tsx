@@ -1096,9 +1096,9 @@ export default function POS() {
         lastInv={lastInv}
         canReprintLast={canReprintLast}
         onReprintLast={reprintLast}
-        onOpenCards={() => setCardsOpen(true)}
-        cardsDisabled={offline || activeTabDigitalLocked}
-        cardsDisabledReason={offline ? "البيع الرقمي يحتاج اتصالاً بالخادم" : activeTabDigitalLocked ? "استكمل العملية المحفوظة في هذا التبويب أولاً" : undefined}
+        onOpenCards={() => activeTabDigitalLocked ? notify.warn("استكمل العملية المحفوظة في هذا التبويب أو انتقل لتبويب آخر") : setCardsOpen(true)}
+        cardsDisabled={offline}
+        cardsDisabledReason={offline ? "البيع الرقمي يحتاج اتصالاً بالخادم" : undefined}
         branchName={activeBranchName}
         branchId={branchId} effectiveTier={effectiveTier} customerId={activeTab.customerId}
         offline={offline}
