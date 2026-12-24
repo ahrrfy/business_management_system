@@ -126,6 +126,7 @@ export interface ReceptionDialogsHostProps {
   digitalCheckoutBusy: boolean;
   digitalCheckoutError: string | null;
   finalizeDigitalPrepared: (id: number) => Promise<unknown>;
+  cancelDigitalPrepared?: (id: number) => Promise<unknown>;
   extraChargesOpen?: boolean;
   setExtraChargesOpen?: (v: boolean) => void;
   extraChargesContent?: ReactNode;
@@ -202,6 +203,7 @@ export function ReceptionDialogsHost(props: ReceptionDialogsHostProps) {
     digitalCheckoutBusy,
     digitalCheckoutError,
     finalizeDigitalPrepared,
+    cancelDigitalPrepared,
   } = props;
 
   return (
@@ -447,6 +449,11 @@ export function ReceptionDialogsHost(props: ReceptionDialogsHostProps) {
           }
           if (!digitalCheckoutBusy) {
             void finalizeDigitalPrepared(id).catch(() => releaseReservedPrintWindow());
+          }
+        }}
+        onCancelledWithoutExecution={(id: number) => {
+          if (cancelDigitalPrepared) {
+            return cancelDigitalPrepared(id).then(() => undefined);
           }
         }}
       />

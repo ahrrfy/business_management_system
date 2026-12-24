@@ -14,7 +14,7 @@
  */
 import { TRPCError } from "@trpc/server";
 import { createHash } from "node:crypto";
-import { and, asc, eq, inArray, lt, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, like, lt, ne, sql } from "drizzle-orm";
 import {
   branches,
   digitalCurrentPrices,
@@ -52,6 +52,9 @@ import { GIFT_APPROVAL_THRESHOLD } from "../gifts/outbound";
 import Decimal from "decimal.js";
 import { money, sumMoney, toDbMoney } from "../money";
 import { loadCurrentOperationalAuthorityTx } from "../authorization/currentOperationalAuthority";
+import { loadOperationUserTx, routeOperationAuthority } from "../authorization/operationAuthority";
+import { resolveApprovalActor } from "../approval/ownerGate";
+import { recoverNeedsReview, type FinalizeResult } from "./finalizeService";
 import { assertDigitalDiscountWithinCaps } from "./mixedCartService";
 import { assertPeriodOpen } from "../periodLockService";
 import type { Actor } from "../tx";
@@ -361,6 +364,16 @@ async function prepareAdmitted(tx: Tx, input: PrepareInput, actor: DigitalIntent
   const [existing] = await (currentReplay ? existingQuery.for("update") : existingQuery);
   if (existing) {
     if (authority.canonical) assertDigitalIntentScope(authority, existing);
+    if (
+      existing.status === "CANCELLED" &&
+      existing.checkoutSnapshot?.noAdmissionClosed != null &&
+      Number(existing.branchId) === input.branchId &&
+      Number(existing.createdBy) === actor.userId &&
+      !input.capturedDigitalPayment &&
+      input.externalPaymentAttemptId == null
+    ) {
+      return { intentId: Number(existing.id), replay: true, expiresAt: existing.expiresAt };
+    }
     if (
       existing.fp !== (existing.checkoutSnapshot == null ? input.cartFingerprint : digitalCartFingerprint(input)) ||
       Number(existing.branchId) !== input.branchId ||
@@ -1450,50 +1463,692 @@ export async function markExecution(
 
 /* ────────── الإلغاء والانتهاء ────────── */
 
+export type CancelIntentInput = {
+  intentId?: number;
+  clientRequestId?: string;
+  branchId?: number;
+  authoritativeBranchId?: number;
+  shiftId?: number | null;
+  paymentMethod?: "CASH" | "CARD" | "CREDIT";
+  sourceType?: "POS" | "INVOICE" | "RECEPTION";
+  cartFingerprint?: string;
+  reason?: string | null;
+  approvedBy?: number | null;
+  releaseWorkspaceAfterReview?: boolean;
+  unreadableOverride?: {
+    scopeKey: string;
+    rawSha256: string;
+    excludeClientRequestIds?: string[];
+  };
+};
+
+export type CancelIntentResult = {
+  intentId: number;
+  outcome: "CANCELLED" | "NEEDS_REVIEW" | "FINALIZED";
+  noAdmissionClosed?: boolean;
+  cancelledWithoutExecution?: boolean;
+  terminalClosed?: boolean;
+  releasedToReview?: boolean;
+  quarantined?: boolean;
+  preserveCart?: boolean;
+  alreadyFinalized?: boolean;
+  sale?: FinalizeResult;
+};
+
+export async function resolveCancelTargetBranchId(
+  db: DB,
+  input: Pick<CancelIntentInput, "intentId" | "clientRequestId" | "branchId">,
+  scopedBranchId: number | null,
+): Promise<number> {
+  let targetBranchId: number | null = null;
+  if (input.intentId != null) {
+    const [row] = await db
+      .select({ branchId: digitalSaleIntents.branchId })
+      .from(digitalSaleIntents)
+      .where(eq(digitalSaleIntents.id, input.intentId))
+      .limit(1);
+    if (!row) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر العثور على العملية الرقمية",
+          why: `لا يوجد سجل عملية رقمية بالمعرّف #${input.intentId}`,
+          doThis: "حدّث الشاشة وتحقق من حالة العملية في سجل الفواتير أو طابور المراجعة",
+        }),
+      });
+    }
+    targetBranchId = Number(row.branchId);
+  } else if (input.clientRequestId != null) {
+    const [row] = await db
+      .select({ branchId: digitalSaleIntents.branchId })
+      .from(digitalSaleIntents)
+      .where(eq(digitalSaleIntents.clientRequestId, input.clientRequestId))
+      .limit(1);
+    targetBranchId = row ? Number(row.branchId) : (scopedBranchId ?? input.branchId ?? null);
+  } else {
+    targetBranchId = scopedBranchId ?? input.branchId ?? null;
+  }
+  if (targetBranchId == null || !Number.isFinite(targetBranchId) || targetBranchId <= 0) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تعذّر تحديد الفرع المرتبط بالعملية الرقمية",
+        why: "طلب الإلغاء أو المعالجة لم يتضمن معرّف فرع صالحاً",
+        doThis: "أعد تحميل تبويب نقطة البيع وتأكد من اختيار الفرع قبل المحاولة",
+      }),
+    });
+  }
+  if (scopedBranchId != null && targetBranchId !== scopedBranchId) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذّر تنفيذ الإجراء على العملية الرقمية",
+        why: "العملية تتبع فرعاً آخر خارج نطاق صلاحية حسابك",
+        doThis: "اطلب اعتماد مدير الفرع المعني أو مالك النظام",
+      }),
+    });
+  }
+  return targetBranchId;
+}
+
+async function expireOpenExecutionClaimTimers(tx: Tx, intentId: number): Promise<void> {
+  await tx.execute(sql`
+    UPDATE digitalSaleExecutionClaims c
+    INNER JOIN digitalSaleIntentItems i ON i.id = c.intentItemId
+    SET c.expiresAt = CURRENT_TIMESTAMP(3)
+    WHERE i.intentId = ${intentId}
+      AND c.completedAt IS NULL
+      AND c.expiresAt > CURRENT_TIMESTAMP(3)
+  `);
+}
+
+async function resolveFallbackShiftForBranchTx(
+  tx: Tx,
+  branchId: number,
+  preferredShiftId: number | null | undefined,
+  preferredUserId: number,
+  allowOtherUserShift: boolean,
+): Promise<{ shiftId: number | null; shiftUserId: number }> {
+  if (preferredShiftId != null && preferredShiftId > 0) {
+    const [shiftRow] = await tx
+      .select({ id: shifts.id, branchId: shifts.branchId, userId: shifts.userId })
+      .from(shifts)
+      .where(eq(shifts.id, preferredShiftId))
+      .for("update")
+      .limit(1);
+    if (shiftRow) {
+      if (Number(shiftRow.branchId) !== branchId) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر ربط المحاولة بالوردية المحفوظة",
+            why: "الوردية المحددة تتبع فرعاً مختلفاً عن فرع العملية",
+            doThis: "استخدم زر معالجة وفك القفل باعتماد مدير الفرع الحالي",
+          }),
+        });
+      }
+      if (Number(shiftRow.userId) !== preferredUserId && !allowOtherUserShift) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر إغلاق المحاولة من حساب كاشير مختلف",
+            why: "الوردية المحفوظة في هذا التبويب تخص موظفاً آخر",
+            doThis: "سجّل الدخول بحساب الموظف صاحب العملية أو اطلب معالجة وفك القفل باعتماد المدير",
+          }),
+        });
+      }
+      return { shiftId: Number(shiftRow.id), shiftUserId: Number(shiftRow.userId) };
+    }
+  }
+  const [ownShift] = await tx
+    .select({ id: shifts.id, userId: shifts.userId })
+    .from(shifts)
+    .where(and(eq(shifts.branchId, branchId), eq(shifts.userId, preferredUserId)))
+    .orderBy(desc(shifts.id))
+    .for("update")
+    .limit(1);
+  if (ownShift) {
+    return { shiftId: Number(ownShift.id), shiftUserId: Number(ownShift.userId) };
+  }
+  if (allowOtherUserShift) {
+    const [anyBranchShift] = await tx
+      .select({ id: shifts.id, userId: shifts.userId })
+      .from(shifts)
+      .where(eq(shifts.branchId, branchId))
+      .orderBy(desc(shifts.id))
+      .for("update")
+      .limit(1);
+    if (anyBranchShift) {
+      return { shiftId: Number(anyBranchShift.id), shiftUserId: Number(anyBranchShift.userId) };
+    }
+  }
+  return { shiftId: null, shiftUserId: preferredUserId };
+}
+
 /**
  * إلغاء نيّة **لم يُنفَّذ منها شيء**: يحرّر الحجوزات ويعيد الرصيد المحجوز.
- * وجودُ بندٍ ناجحٍ واحد يمنع الإلغاء ⇒ تنتقل إلى NEEDS_REVIEW بدلاً منه.
+ * وجودُ بندٍ ناجحٍ واحد أو قبضٍ مؤكد يمنع الإلغاء ⇒ تنتقل إلى NEEDS_REVIEW أو تُحسم باعتماد المدير.
  */
 export async function cancelIntent(
   tx: Tx,
-  input: { intentId: number; reason?: string | null },
+  input: CancelIntentInput,
   actor: DigitalIntentActor,
-): Promise<{ intentId: number; outcome: "CANCELLED" | "NEEDS_REVIEW" }> {
+): Promise<CancelIntentResult> {
   const authority = await loadDigitalIntentScopeTx(tx, actor, "digitalCards.sales.cancelIntent");
-  const intent = await lockIntent(tx, input.intentId);
-  assertDigitalIntentScope(authority, intent);
-  if (intent.status === "CANCELLED") {
-    return { intentId: input.intentId, outcome: "CANCELLED" };
+  const liveActor = await resolveApprovalActor(tx, actor, { current: true });
+  const now = new Date();
+
+  // ── الفئة D: عزل سجل محلي تالف باعتماد مدير مستقل أو مالك النظام ──
+  if (input.unreadableOverride != null) {
+    const targetBranchId = input.authoritativeBranchId ?? input.branchId;
+    if (!targetBranchId) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذّر عزل السجل المحلي التالف",
+          why: "لم يُحدَّد الفرع المرتبط بالتبويب الحالي",
+          doThis: "اختر الفرع في شاشة نقطة البيع ثم أعد تنفيذ اعتماد المدير",
+        }),
+      });
+    }
+    const cleanReason = (input.reason ?? "").trim();
+    if (cleanReason.length < 5) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "سبب عزل السجل التالف قصير جداً",
+          why: "التوثيق الرقابي يتطلب سبباً واضحاً لا يقل عن 5 أحرف",
+          doThis: "اكتب وصفاً موجزاً لسبب عزل السجل التالف ثم أعد التأكيد",
+        }),
+      });
+    }
+    if (!liveActor.isOwner && (input.approvedBy == null || input.approvedBy === actor.userId)) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "يلزم اعتماد مدير مستقل لعزل السجل المحلي التالف",
+          why: "فصل المهام يتطلب اعتماد مدير الفرع (أو المالك) قبل فك قفل سجل غير مقروء",
+          doThis: "امسح شارة المدير أو أدخل اسم المستخدم وكلمة المرور الخاصة به",
+        }),
+      });
+    }
+    assertDigitalIntentScope(authority, { createdBy: actor.userId, branchId: targetBranchId });
+    const excluded = new Set(input.unreadableOverride.excludeClientRequestIds ?? []);
+
+    const openIntents = await tx
+      .select()
+      .from(digitalSaleIntents)
+      .where(
+        and(
+          eq(digitalSaleIntents.branchId, targetBranchId),
+          eq(digitalSaleIntents.createdBy, actor.userId),
+          inArray(digitalSaleIntents.status, ["PREPARED", "EXECUTING", "EXECUTED"]),
+        ),
+      )
+      .orderBy(asc(digitalSaleIntents.id))
+      .for("update");
+
+    let cancelledOpen = 0;
+    let movedToReview = 0;
+    for (const row of openIntents) {
+      if (excluded.has(row.clientRequestId)) continue;
+      const rowId = Number(row.id);
+      const unsafe = await hasUnsafeExecution(tx, rowId);
+      const hasCapture = row.externalPaymentAttemptId != null || isCapturedReceptionCash(row.paymentMethod, row.checkoutSnapshot);
+      if (unsafe || hasCapture) {
+        await expireOpenExecutionClaimTimers(tx, rowId);
+        await tx.update(digitalSaleIntents).set({ status: "NEEDS_REVIEW" }).where(eq(digitalSaleIntents.id, rowId));
+        movedToReview++;
+      } else {
+        await deleteExecutionClaims(tx, rowId);
+        await releaseReservations(tx, rowId);
+        await tx.update(digitalSaleIntentItems).set({ providerReference: null }).where(eq(digitalSaleIntentItems.intentId, rowId));
+        await tx.update(digitalSaleIntents).set({ status: "CANCELLED" }).where(eq(digitalSaleIntents.id, rowId));
+        cancelledOpen++;
+      }
+    }
+
+    const orphanCaptures = await tx
+      .select()
+      .from(externalPaymentAttempts)
+      .where(
+        and(
+          eq(externalPaymentAttempts.createdBy, actor.userId),
+          eq(externalPaymentAttempts.branchId, targetBranchId),
+          eq(externalPaymentAttempts.state, "CONFIRMED"),
+          isNull(externalPaymentAttempts.consumedAt),
+          isNull(externalPaymentAttempts.invoiceId),
+          isNull(externalPaymentAttempts.receiptId),
+          like(externalPaymentAttempts.requestId, "%:card"),
+        ),
+      )
+      .for("update");
+
+    const { shiftId: fallbackShiftId } = await resolveFallbackShiftForBranchTx(tx, targetBranchId, input.shiftId, actor.userId, true);
+    let materializedCaptures = 0;
+    for (const attempt of orphanCaptures) {
+      const reqClientId = attempt.requestId.slice(0, -5);
+      if (!reqClientId || excluded.has(reqClientId)) continue;
+      const [alreadyLinked] = await tx
+        .select({ id: digitalSaleIntents.id })
+        .from(digitalSaleIntents)
+        .where(eq(digitalSaleIntents.clientRequestId, reqClientId))
+        .limit(1);
+      if (alreadyLinked || fallbackShiftId == null) continue;
+      const fp = createHash("sha256").update(`quarantine-orphan:${reqClientId}`).digest("hex");
+      await tx.insert(digitalSaleIntents).values({
+        branchId: targetBranchId,
+        shiftId: fallbackShiftId,
+        createdBy: Number(attempt.createdBy),
+        clientRequestId: reqClientId,
+        cartFingerprint: fp,
+        paymentMethod: "CARD",
+        externalPaymentAttemptId: Number(attempt.id),
+        externalPaymentDeviceId: attempt.deviceId,
+        status: "NEEDS_REVIEW",
+        expectedTotal: toDbMoney(attempt.amount),
+        expiresAt: now,
+        checkoutSnapshot: {
+          version: 1,
+          requestFingerprint: fp,
+          customerId: null,
+          priceTier: "RETAIL",
+          sourceType: attempt.channel === "PRINT_POS" ? "RECEPTION" : "POS",
+          regularLines: [],
+          expectedSubtotal: "0.00",
+          unadmittedCapture: {
+            deviceId: attempt.deviceId,
+            reason: `unreadable-quarantine:${cleanReason}`.slice(0, 500),
+            command: { clientRequestId: reqClientId, branchId: targetBranchId },
+          },
+        },
+      });
+      materializedCaptures++;
+    }
+
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: targetBranchId },
+      {
+        action: "digitalCards.workspace.unreadableQuarantined",
+        entityType: "digitalSaleIntent",
+        entityId: input.unreadableOverride.rawSha256.slice(0, 32),
+        newValue: {
+          approvedBy: input.approvedBy ?? actor.userId,
+          reason: cleanReason,
+          scopeKey: input.unreadableOverride.scopeKey,
+          rawSha256: input.unreadableOverride.rawSha256,
+          cancelledOpen,
+          movedToReview,
+          materializedCaptures,
+        },
+      },
+    );
+    return { intentId: 0, outcome: "CANCELLED", quarantined: true, preserveCart: false };
   }
-  if (!["PREPARED", "EXECUTING", "EXECUTED", "NEEDS_REVIEW"].includes(intent.status)) {
+
+  // ── تحديد أو إنشاء النيّة المستهدفة (الفئات A / B / C) ──
+  let intent: typeof digitalSaleIntents.$inferSelect | null = null;
+  if (input.intentId != null) {
+    intent = await lockIntent(tx, input.intentId);
+  } else if (input.clientRequestId != null) {
+    const [found] = await tx
+      .select()
+      .from(digitalSaleIntents)
+      .where(eq(digitalSaleIntents.clientRequestId, input.clientRequestId))
+      .for("update")
+      .limit(1);
+    intent = found ?? null;
+  } else {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "بيانات إلغاء العملية الرقمية غير مكتملة",
+        why: "لم يُمرَّر رقم العملية ولا مفتاح الطلب المحلي",
+        doThis: "أعد تحميل شاشة نقطة البيع ثم اضغط زر الإلغاء أو المعالجة مرة أخرى",
+      }),
+    });
+  }
+
+  if (!intent) {
+    const clientRequestId = input.clientRequestId!;
+    const targetBranchId = input.authoritativeBranchId ?? input.branchId;
+    if (!targetBranchId) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذّر إغلاق المحاولة الرقمية غير المكتملة",
+          why: "لم يُحدَّد الفرع المرتبط بالمحاولة المحفوظة",
+          doThis: "تأكد من اختيار الفرع أو اطلب معالجة مدير الفرع",
+        }),
+      });
+    }
+    const allowOtherShift = digitalIntentCanUseOtherShift(authority) || input.approvedBy != null || liveActor.isOwner === true;
+    if (!allowOtherShift) {
+      assertDigitalIntentScope(authority, { createdBy: actor.userId, branchId: targetBranchId });
+    }
+    const { shiftId: resolvedShiftId, shiftUserId } = await resolveFallbackShiftForBranchTx(
+      tx,
+      targetBranchId,
+      input.shiftId,
+      actor.userId,
+      allowOtherShift,
+    );
+    const [proof] = await tx
+      .select()
+      .from(externalPaymentAttempts)
+      .where(
+        and(
+          eq(externalPaymentAttempts.createdBy, shiftUserId),
+          eq(externalPaymentAttempts.requestId, `${clientRequestId}:card`),
+        ),
+      )
+      .for("update")
+      .limit(1);
+
+    if (
+      proof &&
+      proof.state === "CONFIRMED" &&
+      proof.consumedAt == null &&
+      proof.invoiceId == null &&
+      proof.receiptId == null
+    ) {
+      if (resolvedShiftId == null) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "تعذّر تحويل قبض البطاقة المؤكد إلى طابور المراجعة",
+            why: "لا توجد أي وردية مسجلة في هذا الفرع لربط سجل المراجعة بها",
+            doThis: "افتح وردية في الفرع أولاً ثم أعد تنفيذ معالجة وفك القفل باعتماد المدير",
+          }),
+        });
+      }
+      const fp = input.cartFingerprint ?? createHash("sha256").update(`orphan-card:${clientRequestId}`).digest("hex");
+      const inserted = await tx.insert(digitalSaleIntents).values({
+        branchId: targetBranchId,
+        shiftId: resolvedShiftId,
+        createdBy: Number(proof.createdBy),
+        clientRequestId,
+        cartFingerprint: fp,
+        paymentMethod: "CARD",
+        externalPaymentAttemptId: Number(proof.id),
+        externalPaymentDeviceId: proof.deviceId,
+        status: "NEEDS_REVIEW",
+        expectedTotal: toDbMoney(proof.amount),
+        expiresAt: now,
+        checkoutSnapshot: {
+          version: 1,
+          requestFingerprint: fp,
+          customerId: null,
+          priceTier: "RETAIL",
+          sourceType: proof.channel === "PRINT_POS" ? "RECEPTION" : (input.sourceType ?? "POS"),
+          regularLines: [],
+          expectedSubtotal: "0.00",
+          unadmittedCapture: {
+            deviceId: proof.deviceId,
+            reason: (input.reason ?? "orphan-confirmed-card-capture").slice(0, 500),
+            command: { clientRequestId, branchId: targetBranchId, shiftId: resolvedShiftId },
+          },
+        },
+      });
+      intent = await lockIntent(tx, extractInsertId(inserted));
+    } else {
+      // ── الفئة A: لا نيّة خادمية ولا قبض بطاقة مؤكد ──
+      if (
+        proof &&
+        proof.state === "INITIATED" &&
+        proof.confirmedAt == null &&
+        proof.consumedAt == null &&
+        proof.invoiceId == null &&
+        proof.receiptId == null
+      ) {
+        await tx.delete(externalPaymentAttempts).where(eq(externalPaymentAttempts.id, Number(proof.id)));
+      }
+      const rejectionReason = (input.reason ?? "cashier-cancelled-unadmitted-attempt").slice(0, 500);
+      if (resolvedShiftId == null) {
+        await logAuditTx(
+          tx,
+          { userId: actor.userId, branchId: targetBranchId },
+          {
+            action: "digitalCards.admission.closedWithoutPayment",
+            entityType: "digitalSaleIntent",
+            entityId: clientRequestId,
+            newValue: { reason: rejectionReason, confirmedNoPayment: true, clientRequestId },
+          },
+        );
+        return { intentId: 0, outcome: "CANCELLED", noAdmissionClosed: true, preserveCart: true };
+      }
+      const fp = input.cartFingerprint ?? createHash("sha256").update(`unadmitted-cancel:${clientRequestId}`).digest("hex");
+      const inserted = await tx.insert(digitalSaleIntents).values({
+        branchId: targetBranchId,
+        shiftId: resolvedShiftId,
+        createdBy: shiftUserId,
+        clientRequestId,
+        cartFingerprint: fp,
+        paymentMethod: input.paymentMethod ?? "CASH",
+        status: "CANCELLED",
+        expectedTotal: "0.00",
+        expiresAt: now,
+        checkoutSnapshot: {
+          version: 1,
+          requestFingerprint: fp,
+          customerId: null,
+          priceTier: "RETAIL",
+          sourceType: input.sourceType ?? "POS",
+          regularLines: [],
+          expectedSubtotal: "0.00",
+          noAdmissionClosed: {
+            reason: rejectionReason,
+            confirmedNoPaymentBy: input.approvedBy ?? actor.userId,
+            closedAt: now.toISOString(),
+          },
+        },
+      });
+      const newIntentId = extractInsertId(inserted);
+      await logAuditTx(
+        tx,
+        { userId: actor.userId, branchId: targetBranchId },
+        {
+          action: "digitalCards.admission.closedWithoutPayment",
+          entityType: "digitalSaleIntent",
+          entityId: String(newIntentId),
+          newValue: { reason: rejectionReason, confirmedNoPayment: true, clientRequestId },
+        },
+      );
+      return { intentId: newIntentId, outcome: "CANCELLED", noAdmissionClosed: true, preserveCart: true };
+    }
+  }
+
+  const intentId = Number(intent.id);
+  if (input.approvedBy == null) {
+    assertDigitalIntentScope(authority, intent);
+  } else if (input.authoritativeBranchId != null && Number(intent.branchId) !== input.authoritativeBranchId) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "اعتماد المدير لا يطابق فرع العملية",
+        why: `العملية الرقمية #${intentId} تتبع فرعاً مختلفاً عن الفرع الذي اعتُمِد عليه التفويض`,
+        doThis: "اعتمد المعالجة بحساب مدير الفرع التابع للعملية أو بحساب مالك النظام",
+      }),
+    });
+  }
+
+  if (intent.status === "FINALIZED") {
+    if (input.clientRequestId != null || input.releaseWorkspaceAfterReview) {
+      return { intentId, outcome: "FINALIZED", alreadyFinalized: true };
+    }
     throw new TRPCError({ code: "CONFLICT", message: `Intent status ${intent.status} is final and cannot be cancelled` });
   }
 
-  const unsafe = await hasUnsafeExecution(tx, input.intentId);
-  const hasConfirmedExternalPayment = intent.externalPaymentAttemptId != null || isCapturedReceptionCash(intent.paymentMethod, intent.checkoutSnapshot);
-  if (unsafe || hasConfirmedExternalPayment) {
-    // الحجز **لا يُحرَّر**: كرتٌ صدر فعلاً وله أثرٌ ماليّ مستحقّ. المراجعة الإدارية تحسمه.
-    await tx.update(digitalSaleIntents).set({ status: "NEEDS_REVIEW" }).where(eq(digitalSaleIntents.id, input.intentId));
-    await auditLog(tx, actor, "digitalCards.intent.needsReview", input.intentId, {
+  if (intent.status === "CANCELLED") {
+    const isNoAdm = intent.checkoutSnapshot?.noAdmissionClosed != null;
+    const isPreExec = intent.checkoutSnapshot?.cancelledWithoutExecution != null;
+    const isTermClosed = await terminalClosedWithoutPendingCapture(tx, intent);
+    return {
+      intentId,
+      outcome: "CANCELLED",
+      ...(isNoAdm ? { noAdmissionClosed: true, preserveCart: true } : {}),
+      ...(isPreExec ? { cancelledWithoutExecution: true, preserveCart: true } : {}),
+      ...(!isNoAdm && !isPreExec && isTermClosed ? { terminalClosed: true, preserveCart: false } : {}),
+    };
+  }
+
+  if (["EXPIRED", "WRITTEN_OFF"].includes(intent.status)) {
+    if ((input.clientRequestId != null || input.releaseWorkspaceAfterReview) && await terminalClosedWithoutPendingCapture(tx, intent)) {
+      return { intentId, outcome: "CANCELLED", terminalClosed: true, preserveCart: false };
+    }
+    throw new TRPCError({ code: "CONFLICT", message: `Intent status ${intent.status} is final and cannot be cancelled` });
+  }
+
+  if (!["PREPARED", "EXECUTING", "EXECUTED", "NEEDS_REVIEW", "WRITEOFF_PENDING"].includes(intent.status)) {
+    throw new TRPCError({ code: "CONFLICT", message: `Intent status ${intent.status} is final and cannot be cancelled` });
+  }
+
+  // ربط أي محاولة بطاقة CONFIRMED غير مربوطة قبل اتخاذ قرار الإلغاء
+  if (intent.externalPaymentAttemptId == null) {
+    const [unlinkedProof] = await tx
+      .select()
+      .from(externalPaymentAttempts)
+      .where(
+        and(
+          eq(externalPaymentAttempts.createdBy, Number(intent.createdBy)),
+          eq(externalPaymentAttempts.requestId, `${intent.clientRequestId}:card`),
+        ),
+      )
+      .for("update")
+      .limit(1);
+    if (
+      unlinkedProof &&
+      unlinkedProof.state === "CONFIRMED" &&
+      unlinkedProof.consumedAt == null &&
+      unlinkedProof.invoiceId == null &&
+      unlinkedProof.receiptId == null
+    ) {
+      await tx
+        .update(digitalSaleIntents)
+        .set({
+          externalPaymentAttemptId: Number(unlinkedProof.id),
+          externalPaymentDeviceId: unlinkedProof.deviceId,
+        })
+        .where(eq(digitalSaleIntents.id, intentId));
+      intent.externalPaymentAttemptId = Number(unlinkedProof.id);
+      intent.externalPaymentDeviceId = unlinkedProof.deviceId;
+    }
+  }
+
+  const unsafe = await hasUnsafeExecution(tx, intentId);
+  const hasConfirmedExternalPayment =
+    (intent.externalPaymentAttemptId != null && !(await terminalClosedWithoutPendingCapture(tx, intent))) ||
+    isCapturedReceptionCash(intent.paymentMethod, intent.checkoutSnapshot);
+
+  // ── الفئة B: نية PREPARED / EXECUTING بلا أي كرت صادر وبلا مطالبة مفتوحة وبلا قبض ──
+  if (!unsafe && !hasConfirmedExternalPayment && ["PREPARED", "EXECUTING"].includes(intent.status)) {
+    await deleteExecutionClaims(tx, intentId);
+    await releaseReservations(tx, intentId);
+    await tx
+      .update(digitalSaleIntentItems)
+      .set({ providerReference: null })
+      .where(eq(digitalSaleIntentItems.intentId, intentId));
+    const nextSnapshot = intent.checkoutSnapshot
+      ? {
+          ...intent.checkoutSnapshot,
+          cancelledWithoutExecution: {
+            by: actor.userId,
+            at: now.toISOString(),
+            reason: input.reason ?? null,
+          },
+        }
+      : null;
+    await tx
+      .update(digitalSaleIntents)
+      .set({
+        status: "CANCELLED",
+        ...(nextSnapshot ? { checkoutSnapshot: nextSnapshot } : {}),
+      })
+      .where(eq(digitalSaleIntents.id, intentId));
+    await auditLog(tx, actor, "digitalCards.intent.cancelled", intentId, { reason: input.reason ?? null });
+    return { intentId, outcome: "CANCELLED", cancelledWithoutExecution: true, preserveCart: true };
+  }
+
+  // ── الفئة C: قبض مؤكد أو كرت صادر أو عملية في طابور المراجعة ──
+  const canSessionManage =
+    liveActor.isOwner === true ||
+    authority.legacyElevated ||
+    digitalIntentCanRecover(authority, intent);
+  const hasManagerAuthorization = input.approvedBy != null || canSessionManage;
+
+  if (hasManagerAuthorization && (input.releaseWorkspaceAfterReview || input.approvedBy != null)) {
+    const intentItems = await tx
+      .select({ id: digitalSaleIntentItems.id, fulfillmentStatus: digitalSaleIntentItems.fulfillmentStatus })
+      .from(digitalSaleIntentItems)
+      .where(eq(digitalSaleIntentItems.intentId, intentId))
+      .for("update");
+    const allItemsSuccess = intentItems.length > 0 && intentItems.every((it) => it.fulfillmentStatus === "SUCCESS");
+    const [intentShift] = await tx
+      .select({ status: shifts.status })
+      .from(shifts)
+      .where(eq(shifts.id, Number(intent.shiftId)))
+      .limit(1);
+
+    if (
+      allItemsSuccess &&
+      intent.checkoutSnapshot?.unadmittedCapture == null &&
+      intentShift?.status === "OPEN" &&
+      intent.status !== "WRITEOFF_PENDING"
+    ) {
+      if (intent.status !== "NEEDS_REVIEW") {
+        await tx.update(digitalSaleIntents).set({ status: "NEEDS_REVIEW" }).where(eq(digitalSaleIntents.id, intentId));
+      }
+      const managerUserId = input.approvedBy ?? actor.userId;
+      const mgrSnap = await loadOperationUserTx(tx, managerUserId);
+      const managerActor: DigitalIntentActor = {
+        userId: managerUserId,
+        role: mgrSnap.role,
+        branchId: mgrSnap.branchId ?? Number(intent.branchId),
+        isOwner: mgrSnap.isOwner === true,
+        operationAuthority: routeOperationAuthority({ ...mgrSnap, id: managerUserId }, "digitalCards.sales.recover"),
+      };
+      const sale = await recoverNeedsReview(tx, intentId, managerActor);
+      return { intentId, outcome: "FINALIZED", sale };
+    }
+
+    if (input.releaseWorkspaceAfterReview) {
+      if (!["NEEDS_REVIEW", "WRITEOFF_PENDING"].includes(intent.status)) {
+        await tx.update(digitalSaleIntents).set({ status: "NEEDS_REVIEW" }).where(eq(digitalSaleIntents.id, intentId));
+        await auditLog(tx, actor, "digitalCards.intent.needsReview", intentId, {
+          reason: input.reason ?? (hasConfirmedExternalPayment ? "cancel-after-confirmed-external-payment" : "cancel-after-execution"),
+        });
+      }
+      await expireOpenExecutionClaimTimers(tx, intentId);
+      await logAuditTx(
+        tx,
+        { userId: actor.userId, branchId: Number(intent.branchId) },
+        {
+          action: "digitalCards.workspace.releasedToServerReview",
+          entityType: "digitalSaleIntent",
+          entityId: String(intentId),
+          newValue: {
+            approvedBy: input.approvedBy ?? actor.userId,
+            reason: input.reason ?? "workspace-released-to-server-review",
+            clientRequestId: intent.clientRequestId,
+          },
+        },
+      );
+      return { intentId, outcome: "NEEDS_REVIEW", releasedToReview: true, preserveCart: false };
+    }
+  }
+
+  if (!["NEEDS_REVIEW", "WRITEOFF_PENDING"].includes(intent.status)) {
+    await tx.update(digitalSaleIntents).set({ status: "NEEDS_REVIEW" }).where(eq(digitalSaleIntents.id, intentId));
+    await auditLog(tx, actor, "digitalCards.intent.needsReview", intentId, {
       reason:
         input.reason ??
         (hasConfirmedExternalPayment
           ? "cancel-after-confirmed-external-payment"
           : "cancel-after-execution"),
     });
-    return { intentId: input.intentId, outcome: "NEEDS_REVIEW" };
   }
-
-  await deleteExecutionClaims(tx, input.intentId);
-  await releaseReservations(tx, input.intentId);
-  // لم يبدأ إصدار أي بطاقة؛ تحرير الرقم يسمح باستعماله في محاولة صحيحة لاحقة.
-  await tx
-    .update(digitalSaleIntentItems)
-    .set({ providerReference: null })
-    .where(eq(digitalSaleIntentItems.intentId, input.intentId));
-  await tx.update(digitalSaleIntents).set({ status: "CANCELLED" }).where(eq(digitalSaleIntents.id, input.intentId));
-  await auditLog(tx, actor, "digitalCards.intent.cancelled", input.intentId, { reason: input.reason ?? null });
-  return { intentId: input.intentId, outcome: "CANCELLED" };
+  return { intentId, outcome: "NEEDS_REVIEW", releasedToReview: false };
 }
 
 /**
@@ -1551,12 +2206,102 @@ export async function expireStaleIntents(
 
 /* ────────── قراءات ────────── */
 
-export async function getIntent(db: DB, intentId: number, actor: DigitalIntentActor) {
+export type GetIntentLookup =
+  | number
+  | {
+      intentId?: number;
+      clientRequestId?: string;
+      branchId?: number;
+      shiftId?: number | null;
+    };
+
+export async function getIntent(db: DB, lookup: GetIntentLookup, actor: DigitalIntentActor) {
   return db.transaction(async (tx) => {
     const authority = await loadDigitalIntentScopeTx(tx, actor, "digitalCards.sales.getIntent");
-    const [intent] = await tx.select().from(digitalSaleIntents).where(eq(digitalSaleIntents.id, intentId)).limit(1);
-    if (!intent) return null;
+    const byId = typeof lookup === "number" ? lookup : lookup.intentId;
+    let intent: typeof digitalSaleIntents.$inferSelect | undefined;
+    if (byId != null) {
+      [intent] = await tx.select().from(digitalSaleIntents).where(eq(digitalSaleIntents.id, byId)).limit(1);
+      if (!intent) return null;
+    } else if (typeof lookup === "object" && lookup.clientRequestId && lookup.branchId) {
+      [intent] = await tx
+        .select()
+        .from(digitalSaleIntents)
+        .where(eq(digitalSaleIntents.clientRequestId, lookup.clientRequestId))
+        .limit(1);
+      if (!intent) {
+        assertDigitalIntentScope(authority, { createdBy: actor.userId, branchId: lookup.branchId });
+        const [shiftRow] = lookup.shiftId != null
+          ? await tx.select({ status: shifts.status }).from(shifts).where(eq(shifts.id, lookup.shiftId)).limit(1)
+          : [];
+        const [attempt] = await tx
+          .select()
+          .from(externalPaymentAttempts)
+          .where(
+            and(
+              eq(externalPaymentAttempts.createdBy, actor.userId),
+              eq(externalPaymentAttempts.requestId, `${lookup.clientRequestId}:card`),
+            ),
+          )
+          .limit(1);
+        const hasConfirmedCard = Boolean(
+          attempt &&
+          attempt.state === "CONFIRMED" &&
+          attempt.consumedAt == null &&
+          attempt.invoiceId == null &&
+          attempt.receiptId == null,
+        );
+        return {
+          intent: publicDigitalIntent({
+            id: 0,
+            branchId: lookup.branchId,
+            shiftId: lookup.shiftId ?? 0,
+            createdBy: actor.userId,
+            status: "UNADMITTED",
+            paymentMethod: attempt?.paymentMethod ?? "CASH",
+            expectedTotal: attempt?.amount ?? "0.00",
+            clientRequestId: lookup.clientRequestId,
+            expiresAt: new Date(0),
+            invoiceId: null,
+            externalPaymentAttemptId: attempt ? Number(attempt.id) : null,
+            externalPaymentDeviceId: attempt?.deviceId ?? null,
+            checkoutSnapshot: null,
+          }),
+          noAdmissionClosed: false,
+          cancelledWithoutExecution: false,
+          terminalClosed: false,
+          financialSettlement: null,
+          items: [] as Array<{
+            id: number;
+            lineKey: string;
+            providerBasketKey: string | null;
+            referenceOwnerItemId: number | null;
+            offeringId: number;
+            offeringType: "VOUCHER_CARD" | "SUBSCRIPTION";
+            name: string;
+            providerName: string;
+            referencePolicy: "REQUIRED" | "OPTIONAL" | "AUTO";
+            sellPrice: string;
+            fulfillmentStatus: "PENDING" | "SUCCESS" | "FAILED" | "UNKNOWN";
+            providerReference: string | null;
+            studentName: string | null;
+            confirmedAt: Date | null;
+            chargeAmount: string;
+          }>,
+          recoveryDiagnostics: {
+            existsOnServer: false,
+            recoveryBucket: hasConfirmedCard ? ("C_NEEDS_MANAGER" as const) : ("A_UNADMITTED" as const),
+            shiftOpen: shiftRow ? shiftRow.status === "OPEN" : false,
+            externalAttemptState: (attempt?.state ?? "NONE") as string,
+          },
+        };
+      }
+    } else {
+      return null;
+    }
+
     assertDigitalIntentScope(authority, intent);
+    const intentId = Number(intent.id);
 
     const items = await tx
       .select({
@@ -1587,7 +2332,7 @@ export async function getIntent(db: DB, intentId: number, actor: DigitalIntentAc
 
     let netByLineKey: Map<string, string> | null = null;
     const checkout = intent.checkoutSnapshot ?? null;
-    if (checkout?.sourceType === "INVOICE" && !checkout.noAdmissionClosed) {
+    if (checkout?.sourceType === "INVOICE" && !checkout.noAdmissionClosed && !checkout.unadmittedCapture) {
       const payload = parseInvoiceSourcePayload(checkout.sourcePayload);
       netByLineKey = computeInvoiceIntentTotal({
         regularSubtotal: checkout.expectedSubtotal,
@@ -1601,10 +2346,33 @@ export async function getIntent(db: DB, intentId: number, actor: DigitalIntentAc
       }).digitalLineTotals;
     }
 
+    const terminalClosed = await terminalClosedWithoutPendingCapture(tx, intent);
+    const unsafe = ["PREPARED", "EXECUTING"].includes(intent.status) ? await hasUnsafeExecution(tx, intentId) : true;
+    const hasCapture =
+      (intent.externalPaymentAttemptId != null && !terminalClosed) ||
+      isCapturedReceptionCash(intent.paymentMethod, checkout);
+    const [shiftRow] = await tx
+      .select({ status: shifts.status })
+      .from(shifts)
+      .where(eq(shifts.id, Number(intent.shiftId)))
+      .limit(1);
+    const [extAttempt] = intent.externalPaymentAttemptId != null
+      ? await tx
+          .select({ state: externalPaymentAttempts.state })
+          .from(externalPaymentAttempts)
+          .where(eq(externalPaymentAttempts.id, Number(intent.externalPaymentAttemptId)))
+          .limit(1)
+      : [];
+    const recoveryBucket =
+      !unsafe && !hasCapture && ["PREPARED", "EXECUTING"].includes(intent.status)
+        ? ("B_CANCELLABLE" as const)
+        : ("C_NEEDS_MANAGER" as const);
+
     return {
       intent: publicDigitalIntent(intent),
       noAdmissionClosed: intent.status === "CANCELLED" && intent.checkoutSnapshot?.noAdmissionClosed != null,
-      terminalClosed: await terminalClosedWithoutPendingCapture(tx, intent),
+      cancelledWithoutExecution: intent.status === "CANCELLED" && intent.checkoutSnapshot?.cancelledWithoutExecution != null,
+      terminalClosed,
       financialSettlement: (await tx.select({ status: digitalIntentSettlements.status, saleAmount: digitalIntentSettlements.saleAmount,
         refundAmount: digitalIntentSettlements.refundAmount, refundMethod: digitalIntentSettlements.refundMethod,
         invoiceId: digitalIntentSettlements.invoiceId }).from(digitalIntentSettlements).where(eq(digitalIntentSettlements.intentId, intentId)).limit(1))[0] ?? null,
@@ -1613,6 +2381,12 @@ export async function getIntent(db: DB, intentId: number, actor: DigitalIntentAc
         /** المبلغ الفعلي المحصّل لهذا السطر؛ سعر القائمة وحده يضلّل عند خصم السطر. */
         chargeAmount: netByLineKey?.get(item.lineKey) ?? item.sellPrice,
       })),
+      recoveryDiagnostics: {
+        existsOnServer: true,
+        recoveryBucket,
+        shiftOpen: shiftRow ? shiftRow.status === "OPEN" : false,
+        externalAttemptState: (extAttempt?.state ?? "NONE") as string,
+      },
     };
   });
 }
@@ -1886,14 +2660,25 @@ async function lockExecutionClaim(tx: Tx, intentItemId: number): Promise<Executi
 
 /** SUCCESS/UNKNOWN or an uncompleted provider lease means money must stay reserved for review. */
 async function hasUnsafeExecution(tx: Tx, intentId: number): Promise<boolean> {
-  const result = await tx.execute(sql`
-    SELECT COUNT(*) AS n
-    FROM digitalSaleIntentItems i
-    LEFT JOIN digitalSaleExecutionClaims c ON c.intentItemId = i.id
-    WHERE i.intentId = ${intentId}
-      AND (i.fulfillmentStatus IN ('SUCCESS', 'UNKNOWN') OR (c.intentItemId IS NOT NULL AND c.completedAt IS NULL))
+  const itemsRes = await tx.execute(sql`
+    SELECT id
+    FROM digitalSaleIntentItems
+    WHERE intentId = ${intentId}
+      AND fulfillmentStatus IN ('SUCCESS', 'UNKNOWN')
+    LIMIT 1
+    FOR UPDATE
   `);
-  return Number(rowsOf(result)[0]?.n ?? 0) > 0;
+  if (rowsOf(itemsRes).length > 0) return true;
+  const claimsRes = await tx.execute(sql`
+    SELECT c.intentItemId
+    FROM digitalSaleExecutionClaims c
+    INNER JOIN digitalSaleIntentItems i ON i.id = c.intentItemId
+    WHERE i.intentId = ${intentId}
+      AND c.completedAt IS NULL
+    LIMIT 1
+    FOR UPDATE
+  `);
+  return rowsOf(claimsRes).length > 0;
 }
 
 async function deleteExecutionClaims(tx: Tx, intentId: number): Promise<void> {

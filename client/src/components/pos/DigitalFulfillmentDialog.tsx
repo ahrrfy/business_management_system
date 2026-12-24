@@ -6,8 +6,9 @@ import { notify } from "@/lib/notify";
 import { D, fmtAr } from "@/lib/money";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { AlertTriangle, Check, CircleHelp, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { receptionOperationAllowed } from "@/lib/receptionOperationAccess";
+import { clearDigitalClaimToken, persistDigitalClaimToken, readDigitalClaimToken } from "@/lib/persistedFinancialIntent";
 
 type IntentData = RouterOutputs["digitalCards"]["sales"]["getIntent"];
 type IntentItem = IntentData["items"][number];
@@ -43,6 +44,7 @@ export function DigitalFulfillmentDialog({
   finalizeError = null,
   onClose,
   onAllExecuted,
+  onCancelledWithoutExecution,
 }: {
   intentId: number | null;
   finalizing?: boolean;
@@ -51,6 +53,8 @@ export function DigitalFulfillmentDialog({
   onClose: () => void;
   /** كل البنود نُفِّذت بنجاح — تثبيت الفاتورة يتولّاه المستدعي. */
   onAllExecuted: (intentId: number) => void;
+  /** يُستدعى حين تُلغى النيّة خادمياً قبل أي إصدار أو قبض خارجي لتحرير القفل المحلي مع بقاء السلة. */
+  onCancelledWithoutExecution?: (intentId: number) => Promise<void> | void;
 }) {
   const utils = trpc.useUtils();
   const me = trpc.auth.me.useQuery();
@@ -72,24 +76,46 @@ export function DigitalFulfillmentDialog({
     { enabled: intentId != null && canRead, refetchOnWindowFocus: false },
   );
 
+  const autoReplayedItemRef = useRef<string | null>(null);
   const claim = trpc.digitalCards.sales.claimExecution.useMutation({
     onSuccess: (r) => {
+      if (intentId != null) {
+        persistDigitalClaimToken(intentId, r.intentItemId, r.claimToken);
+      }
       setActiveClaim(r);
     },
     onError: (e) => notify.err(e),
   });
   const mark = trpc.digitalCards.sales.markExecution.useMutation({
-    onSuccess: () => { setActiveClaim(null); void utils.digitalCards.sales.getIntent.invalidate(); },
+    onSuccess: (_res, vars) => {
+      clearDigitalClaimToken(vars.intentId, vars.intentItemId);
+      setActiveClaim(null);
+      void utils.digitalCards.sales.getIntent.invalidate();
+    },
     onError: (e) => notify.err(e),
   });
   const cancel = trpc.digitalCards.sales.cancelIntent.useMutation({
-    onSuccess: (r) => {
+    onSuccess: async (r) => {
       void utils.digitalCards.sales.getIntent.invalidate();
-      if (r.outcome === "NEEDS_REVIEW") {
-        notify.errBig("انتقلت العملية إلى طابور المراجعة", "كرتٌ صدر فعلاً — لا تُهمَل؛ يعالجها المدير.");
-      } else {
-        notify.ok("أُلغيت العملية وحُرّر رصيد المحفظة");
+      if (intentId != null) {
+        for (const item of q.data?.items ?? []) {
+          clearDigitalClaimToken(intentId, item.id);
+        }
       }
+      if (r.outcome === "CANCELLED") {
+        if (intentId != null && onCancelledWithoutExecution) {
+          try {
+            await onCancelledWithoutExecution(intentId);
+          } catch (err) {
+            notify.err(err);
+            return;
+          }
+        }
+        notify.ok("أُلغيت العملية وحُرّر رصيد المحفظة مع بقاء السلة");
+        onClose();
+        return;
+      }
+      notify.errBig("انتقلت العملية إلى طابور المراجعة", "استخدم زر اعتماد المدير في الشاشة لفك القفل أو تثبيت البيع.");
       onClose();
     },
     onError: (e) => notify.err(e),
@@ -109,12 +135,24 @@ export function DigitalFulfillmentDialog({
   }, [current?.id]);
 
   useEffect(() => {
+    if (!canClaim || intentId == null || !current || activeClaim || claim.isPending) return;
+    const savedToken = readDigitalClaimToken(intentId, current.id);
+    const replayKey = `${intentId}:${current.id}`;
+    if (savedToken && autoReplayedItemRef.current !== replayKey) {
+      autoReplayedItemRef.current = replayKey;
+      claim.mutate({ intentId, intentItemId: current.id, claimToken: savedToken });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canClaim, intentId, current?.id, activeClaim]);
+
+  useEffect(() => {
     if (canFinalize && allSuccess && intentId != null && !finalizing && !finalizeError) onAllExecuted(intentId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [canFinalize, allSuccess, intentId, finalizing, finalizeError]);
 
   function attemptClose() {
     if (finalizing) return;
+    if (settledNotAllSuccess) { onClose(); return; }
     if (intentId != null && !canCancel) { notify.err("إلغاء النية الرقمية غير مفوض لحسابك"); return; }
     // §٨.٧: قبل أيّ تنفيذ يجوز التراجع؛ بعده لا تجاهُل — تحذير مراجعة صريح.
     if (anySuccess || activeClaim != null) { setWarnLeave(true); return; }
@@ -139,14 +177,19 @@ export function DigitalFulfillmentDialog({
 
   function beginIssuance() {
     if (!canClaim || !current || intentId == null || claim.isPending) return;
-    const cryptoApi = globalThis.crypto;
-    if (!cryptoApi?.getRandomValues) {
-      notify.err("تعذّر إنشاء رمز إصدار آمن؛ حدّث المتصفح ثم أعد المحاولة");
-      return;
+    const storedToken = readDigitalClaimToken(intentId, current.id);
+    let claimToken = storedToken;
+    if (!claimToken) {
+      const cryptoApi = globalThis.crypto;
+      if (!cryptoApi?.getRandomValues) {
+        notify.err("تعذّر إنشاء رمز إصدار آمن؛ حدّث المتصفح ثم أعد المحاولة");
+        return;
+      }
+      claimToken = typeof cryptoApi.randomUUID === "function"
+        ? cryptoApi.randomUUID()
+        : Array.from(cryptoApi.getRandomValues(new Uint8Array(24)), (b) => b.toString(16).padStart(2, "0")).join("");
+      persistDigitalClaimToken(intentId, current.id, claimToken);
     }
-    const claimToken = typeof cryptoApi.randomUUID === "function"
-      ? cryptoApi.randomUUID()
-      : Array.from(cryptoApi.getRandomValues(new Uint8Array(24)), (b) => b.toString(16).padStart(2, "0")).join("");
     claim.mutate({ intentId, intentItemId: current.id, claimToken });
   }
 
@@ -305,7 +348,7 @@ export function DigitalFulfillmentDialog({
             disabled={cancel.isPending || finalizing}
             style={{ flex: 1, height: 48, borderRadius: 10, border: `1.5px solid ${C.border}`, background: C.card, color: C.fg, fontFamily: "inherit", fontSize: 15, fontWeight: 700, cursor: "pointer" }}
           >
-            {anySuccess || activeClaim ? "إنهاء ونقل للمراجعة" : "إلغاء العملية"}
+            {settledNotAllSuccess ? "إغلاق والانتقال لمعالجة المدير" : (anySuccess || activeClaim ? "إنهاء ونقل للمراجعة" : "إلغاء العملية")}
           </button>
         </div>
       </div>

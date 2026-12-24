@@ -441,6 +441,25 @@ export async function initiateExternalPaymentAttempt(input: ExternalPaymentAttem
 
   try {
     return await withTx(async (tx) => {
+      const digitalClientReqId = requestId.endsWith(":card") ? requestId.slice(0, -5) : null;
+      const [closedIntent] = digitalClientReqId
+        ? await tx
+            .select({ status: digitalSaleIntents.status })
+            .from(digitalSaleIntents)
+            .where(eq(digitalSaleIntents.clientRequestId, digitalClientReqId))
+            .for("update")
+            .limit(1)
+        : [];
+      if (closedIntent && ["CANCELLED", "EXPIRED", "WRITTEN_OFF"].includes(closedIntent.status)) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "تعذّر فتح محاولة الدفع الخارجي",
+            why: "أمر البيع الرقمي المرتبط بهذا الطلب أُغلق مسبقاً ولا يقبل قبضاً جديداً",
+            doThis: "ابدأ عملية بيع جديدة في التبويب قبل تمرير البطاقة",
+          }),
+        });
+      }
       const existing = (await tx
         .select()
         .from(externalPaymentAttempts)
@@ -454,6 +473,16 @@ export async function initiateExternalPaymentAttempt(input: ExternalPaymentAttem
       if (existing) {
         if (fingerprintMatches(existing, input, actor)) {
           return publicAttempt(existing);
+        }
+        if (closedIntent?.status === "FINALIZED") {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: appErrorMessage({
+              what: "تعذّر فتح محاولة الدفع الخارجي",
+              why: "أمر البيع الرقمي المرتبط بهذا الطلب ثُبّت بفاتورة سابقة بإثبات مختلف",
+              doThis: "استرجع الفاتورة الأصلية من سجل المبيعات أو ابدأ عملية بيع جديدة",
+            }),
+          });
         }
         const canRepriceExisting =
           existing.consumedAt == null &&
@@ -870,6 +899,25 @@ export async function confirmExternalPaymentAttempt(
       });
     }
     if (row.state === "CONFIRMED") return publicAttempt(row);
+    if (row.requestId.endsWith(":card")) {
+      const digitalClientReqId = row.requestId.slice(0, -5);
+      const [closedIntent] = await tx
+        .select({ status: digitalSaleIntents.status })
+        .from(digitalSaleIntents)
+        .where(eq(digitalSaleIntents.clientRequestId, digitalClientReqId))
+        .for("update")
+        .limit(1);
+      if (closedIntent && ["CANCELLED", "EXPIRED", "WRITTEN_OFF", "FINALIZED"].includes(closedIntent.status)) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "تعذّر تأكيد الدفع الخارجي",
+            why: "أمر البيع الرقمي المرتبط بهذا الطلب أُغلق مسبقاً قبل تأكيد البطاقة",
+            doThis: "لا تُعد تمرير البطاقة؛ راجع إيصال الجهاز وابدأ عملية جديدة عند عدم السحب",
+          }),
+        });
+      }
+    }
     if (row.state !== "INITIATED") {
       throw new TRPCError({ code: "CONFLICT", message: appErrorMessage({
         what: "تعذّر تأكيد الدفع الخارجي",

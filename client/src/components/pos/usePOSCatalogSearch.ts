@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useBarcodeScanner } from "@/hooks/useBarcodeScanner";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { getLastSyncAt, offlineFindByBarcode, offlineSearchCatalog } from "@/lib/offline/catalogSync";
@@ -48,6 +48,8 @@ export function usePOSCatalogSearch({
   const [offlineResults, setOfflineResults] = useState<PosRow[]>([]);
   const [offlineSearching, setOfflineSearching] = useState(false);
   const [priceCheckOpen, setPriceCheckOpen] = useState(false);
+  const latestCallbacksRef = useRef({ addRow, setCustId, setSearch });
+  latestCallbacksRef.current = { addRow, setCustId, setSearch };
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -108,20 +110,21 @@ export function usePOSCatalogSearch({
             if (!row) throw fetchErr;
           }
         }
+        const { addRow } = latestCallbacksRef.current;
         if (!row) notify.err(`باركود غير معروف: ${code}`);
         else addRow(row as PosRow);
       } catch (e: unknown) {
         notify.err(e, "خطأ في المسح");
       }
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [branchId, effectiveTier, customerId, offline],
+    [branchId, effectiveTier, customerId, offline, utils.catalog.byBarcode],
   );
 
   const { handleKeyDown: handleScanKeyDown } = useSmartScanInput(lookupBarcode);
 
   const handleHidScan = useCallback(
     async (raw: string) => {
+      const { setCustId, setSearch } = latestCallbacksRef.current;
       const result = parseScan(raw);
       if (result.type === "product") {
         await lookupBarcode(result.barcode);
@@ -133,7 +136,6 @@ export function usePOSCatalogSearch({
         notify.err("كود موظف/مستخدم — افتح البحث الشامل (Ctrl+K) لعرضه؛ لا ينطبق على نقطة البيع.");
       }
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [lookupBarcode],
   );
 

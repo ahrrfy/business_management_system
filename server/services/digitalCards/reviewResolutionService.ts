@@ -85,16 +85,17 @@ async function lockIntent(tx: Tx, intentId: number) {
 
 async function activeClaimCount(tx: Tx, intentId: number): Promise<number> {
   const result = await tx.execute(sql`
-    SELECT COUNT(*) AS n
+    SELECT c.intentItemId
     FROM digitalSaleExecutionClaims c
     INNER JOIN digitalSaleIntentItems i ON i.id = c.intentItemId
     WHERE i.intentId = ${intentId}
       AND c.completedAt IS NULL
       AND c.expiresAt > CURRENT_TIMESTAMP(3)
+    FOR UPDATE
   `);
   const raw = Array.isArray(result) ? result[0] : (result as { rows?: unknown }).rows;
   const rows = Array.isArray(raw) ? raw : [];
-  return Number((rows[0] as { n?: number } | undefined)?.n ?? 0);
+  return rows.length;
 }
 
 async function deleteClaims(tx: Tx, intentId: number): Promise<void> {
@@ -450,6 +451,19 @@ export async function approveResolution(
   } else if (resolution.decision === "SETTLE_PARTIAL") {
     const { settlement, invoiceId } = await materializeRetainedSale(tx, intent, actor);
     let refund = input.refund ?? (settlement.refundMethod === "CASH" ? { method: "CASH" as const } : undefined);
+    if (intent.paymentMethod !== "CASH" && refund?.method === "CASH") {
+      if (refund.cashBucket === "DRAWER") {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "تعذّر صرف رد الكرت النقدي من درج الوردية",
+            why: "عملية البطاقة لم تدخل نقداً في درج الكاشير فلا يُصرف ردّها من الدرج",
+            doThis: "اختر «الخزينة الإدارية مباشرة» أو «تلقائي» لصرف الرد من خزينة الفرع",
+          }),
+        });
+      }
+      refund = { method: "CASH", cashBucket: "TREASURY" };
+    }
     const wantsAutoOrUnboundDrawer =
       settlement.refundMethod === "CASH" &&
       refund?.method === "CASH" &&
@@ -619,6 +633,11 @@ export async function getReviewDetails(
       recoveryReason: sql<string | null>`JSON_UNQUOTE(JSON_EXTRACT(${digitalSaleIntents.checkoutSnapshot}, '$.captureRecovery.reason'))`,
       capturedDevice: sql<string | null>`JSON_UNQUOTE(JSON_EXTRACT(${digitalSaleIntents.checkoutSnapshot}, '$.unadmittedCapture.deviceId'))`,
       admissionFailure: sql<string | null>`JSON_UNQUOTE(JSON_EXTRACT(${digitalSaleIntents.checkoutSnapshot}, '$.unadmittedCapture.reason'))`,
+      hasCapturedPayment: sql<number>`(
+        ${digitalSaleIntents.externalPaymentAttemptId} IS NOT NULL
+        OR JSON_EXTRACT(${digitalSaleIntents.checkoutSnapshot}, '$.capturedDigitalPayment.confirmed') = true
+        OR JSON_EXTRACT(${digitalSaleIntents.checkoutSnapshot}, '$.unadmittedCapture') IS NOT NULL
+      )`,
       shiftStatus: shifts.status,
       shiftOpenedAt: shifts.openedAt,
       shiftClosedAt: shifts.closedAt,

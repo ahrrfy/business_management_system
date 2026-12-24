@@ -170,6 +170,77 @@ export async function resolveFinancialIntent(
   });
 }
 
+async function sha256Hex(input: string): Promise<string> {
+  const bytes = new TextEncoder().encode(input);
+  if (globalThis.crypto?.subtle?.digest) {
+    const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes);
+    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < bytes.length; i++) {
+    const byte = bytes[i]!;
+    h1 = Math.imul(h1 ^ byte, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (byte + 0x9e3779b9), 0x85ebca6b) >>> 0;
+  }
+  return `${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`;
+}
+
+export async function inspectRawFinancialIntentDigest(
+  scope: FinancialIntentScope,
+): Promise<{ scopeKey: string; rawSha256: string }> {
+  const scopeKey = financialIntentScopeKey(scope);
+  const row = await offlineDb.meta.get(scopeKey);
+  const rawSha256 = await sha256Hex(row?.value ?? scopeKey);
+  return { scopeKey, rawSha256 };
+}
+
+/** Moves an unreadable/corrupted local envelope under an isolated non-matching prefix after server quarantine audit. */
+export async function quarantineUnreadableFinancialIntent(
+  scope: FinancialIntentScope,
+): Promise<{ scopeKey: string; rawSha256: string }> {
+  const scopeKey = financialIntentScopeKey(scope);
+  const row = await offlineDb.meta.get(scopeKey);
+  const rawSha256 = await sha256Hex(row?.value ?? scopeKey);
+  const quarantineKey = `quarantined-financial-intent:v1:${Date.now()}:${scopeKey}`;
+  await offlineDb.transaction("rw", offlineDb.meta, async () => {
+    const current = await offlineDb.meta.get(scopeKey);
+    if (current) {
+      await offlineDb.meta.put({ key: quarantineKey, value: current.value });
+      await offlineDb.meta.delete(scopeKey);
+    }
+  });
+  return { scopeKey, rawSha256 };
+}
+
+function claimTokenStorageKey(intentId: number, intentItemId: number): string {
+  return `digital-claim:v1:${intentId}:${intentItemId}`;
+}
+
+export function persistDigitalClaimToken(intentId: number, intentItemId: number, claimToken: string): void {
+  try {
+    globalThis.localStorage?.setItem(claimTokenStorageKey(intentId, intentItemId), claimToken);
+  } catch {
+    /* localStorage unavailable */
+  }
+}
+
+export function readDigitalClaimToken(intentId: number, intentItemId: number): string | null {
+  try {
+    return globalThis.localStorage?.getItem(claimTokenStorageKey(intentId, intentItemId)) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearDigitalClaimToken(intentId: number, intentItemId: number): void {
+  try {
+    globalThis.localStorage?.removeItem(claimTokenStorageKey(intentId, intentItemId));
+  } catch {
+    /* localStorage unavailable */
+  }
+}
+
 /** A response rejecting a fresh command differs from a lost response or a recovery rejection. */
 export function isDefinitiveIntentRejection(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;

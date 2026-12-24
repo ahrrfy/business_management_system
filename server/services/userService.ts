@@ -2052,15 +2052,29 @@ export async function evaluateManagerApprovalAuthority(u: {
   role: string;
   isOwner?: boolean | null;
   isActive?: boolean | null;
+  accessExpiresAt?: Date | string | null;
   customRoleId?: number | null;
   mustChangePassword?: boolean | null;
+  tempPasswordExpiresAt?: Date | string | null;
   passwordChangedAt?: Date | string | null;
   createdAt?: Date | string | null;
 }): Promise<{ eligible: boolean; reason?: string }> {
   if (u.isActive === false) {
     return { eligible: false, reason: "inactive" };
   }
+  if (u.accessExpiresAt != null) {
+    const expMs = new Date(u.accessExpiresAt).getTime();
+    if (!Number.isFinite(expMs) || expMs <= Date.now()) {
+      return { eligible: false, reason: "access_expired" };
+    }
+  }
   if (u.mustChangePassword) {
+    if (u.tempPasswordExpiresAt != null) {
+      const tempExpMs = new Date(u.tempPasswordExpiresAt).getTime();
+      if (!Number.isFinite(tempExpMs) || tempExpMs <= Date.now()) {
+        return { eligible: false, reason: "temp_password_expired" };
+      }
+    }
     const anchorRaw = u.passwordChangedAt ?? u.createdAt;
     const anchorMs = anchorRaw ? new Date(anchorRaw).getTime() : NaN;
     if (Number.isFinite(anchorMs) && Date.now() - anchorMs > TEMP_PASSWORD_TTL_MS) {

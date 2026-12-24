@@ -29,6 +29,16 @@ export type SettlementOptions = { captureConfirmed: true; refundMethod: DigitalR
 
 async function quotedAllocation(tx: Tx, intent: typeof digitalSaleIntents.$inferSelect,
   details: (typeof digitalSaleIntentItems.$inferSelect)[], issued: (typeof digitalSaleIntentItems.$inferSelect)[], regularDisposition: SettlementOptions["regularDisposition"]) {
+  if (intent.checkoutSnapshot?.unadmittedCapture != null && details.length === 0) {
+    return digitalSettlementAmounts({
+      captured: intent.expectedTotal,
+      issuedPrices: [],
+      regularSubtotal: "0",
+      regularDisposition: "RELEASE",
+      unknownCount: 0,
+      cashRound: false,
+    });
+  }
   const source = intent.checkoutSnapshot?.sourceType === "RECEPTION" ? parseReceptionSource(intent.checkoutSnapshot.sourcePayload, intent.paymentMethod) : null;
   let issuedPrices = issued.map(item => item.sellPriceSnapshot);
   if (intent.checkoutSnapshot?.sourceType === "INVOICE") {

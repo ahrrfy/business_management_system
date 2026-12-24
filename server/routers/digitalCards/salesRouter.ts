@@ -3,6 +3,7 @@ import { routeOperationAuthority } from "../../services/authorization/operationA
 // `prepare` يحجز رصيد المحفظة ويسجّل النيّة **قبل** لمس جهاز المزوّد — بلا فاتورة ولا خصم رصيد.
 // `markExecution` يسجّل نجاح كل كرت لحظةَ إصداره، فيبقى أثره حتى لو أُغلق المتصفّح بعدها.
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import { z } from "zod";
 import { nonNegMoneyString } from "../../lib/schemas";
 import { finalizeService, intentService, reviewResolutionService, writeoffService } from "../../services/digitalCards";
@@ -145,18 +146,100 @@ export const salesRouter = router({
     ),
 
   getIntent: digitalCardsPosProcedure
-    .input(z.object({ intentId: z.number().int().positive() }))
+    .input(
+      z.object({
+        intentId: z.number().int().positive().optional(),
+        clientRequestId: z.string().min(8).max(80).optional(),
+        branchId: z.number().int().positive().optional(),
+        shiftId: z.number().int().positive().nullish(),
+      }).refine(
+        (d) => d.intentId != null || (d.clientRequestId != null && d.branchId != null),
+        { message: "يلزم تحديد رقم العملية أو مفتاح الطلب والفرع" },
+      ),
+    )
     .query(async ({ input, ctx }) => {
-      const res = await intentService.getIntent(requireDb(), input.intentId, actorOf(ctx));
+      const scoped = scopedBranchOf(ctx);
+      if (scoped != null && input.branchId != null && input.branchId !== scoped) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر قراءة حالة العملية الرقمية",
+            why: "حسابك مقيّد بفرع محدد ولا يملك صلاحية الوصول إلى بيانات فرع آخر",
+            doThis: "افتح شاشة نقطة البيع ضمن فرعك المعتمد أو راجع مدير النظام",
+          }),
+        });
+      }
+      const res = await intentService.getIntent(
+        requireDb(),
+        input.intentId != null
+          ? input.intentId
+          : {
+              clientRequestId: input.clientRequestId,
+              branchId: scoped ?? input.branchId,
+              shiftId: input.shiftId,
+            },
+        actorOf(ctx),
+      );
       if (!res) throw new TRPCError({ code: "NOT_FOUND", message: "النيّة غير موجودة" });
       return res;
     }),
 
   cancelIntent: digitalCardsPosProcedure
-    .input(z.object({ intentId: z.number().int().positive(), reason: z.string().max(300).nullish() }))
-    .mutation(async ({ input, ctx }) =>
-      withTx((tx) => intentService.cancelIntent(tx, input, actorOf(ctx))),
-    ),
+    .input(
+      z.object({
+        intentId: z.number().int().positive().optional(),
+        clientRequestId: z.string().min(8).max(80).optional(),
+        branchId: z.number().int().positive().optional(),
+        shiftId: z.number().int().positive().nullish(),
+        paymentMethod: z.enum(["CASH", "CARD", "CREDIT"]).optional(),
+        sourceType: z.enum(["POS", "INVOICE", "RECEPTION"]).optional(),
+        cartFingerprint: z.string().min(1).max(64).optional(),
+        reason: z.string().max(300).nullish(),
+        managerApproval: managerApprovalSchema.optional(),
+        releaseWorkspaceAfterReview: z.boolean().optional(),
+        unreadableOverride: z.object({
+          scopeKey: z.string().min(1).max(240),
+          rawSha256: z.string().min(8).max(128),
+          excludeClientRequestIds: z.array(z.string().min(8).max(80)).max(50).default([]),
+        }).optional(),
+      }).refine(
+        (d) =>
+          d.intentId != null ||
+          (d.clientRequestId != null && d.branchId != null) ||
+          (d.unreadableOverride != null && d.branchId != null),
+        { message: "يلزم تحديد رقم العملية أو مفتاح الطلب والفرع" },
+      ),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const scoped = scopedBranchOf(ctx);
+      if (scoped != null && input.branchId != null && input.branchId !== scoped) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر إلغاء العملية الرقمية",
+            why: "حسابك مقيّد بفرع محدد ولا يملك صلاحية تعديل عمليات فرع آخر",
+            doThis: "نفّذ الإجراء من حساب الفرع نفسه أو اطلب معالجة مدير الفرع",
+          }),
+        });
+      }
+      const db = requireDb();
+      const authoritativeBranchId = await intentService.resolveCancelTargetBranchId(db, input, scoped);
+      const { managerApproval, ...rest } = input;
+      const approvedBy = managerApproval
+        ? await verifyManagerApproval(managerApproval, ctx, authoritativeBranchId)
+        : null;
+      return withTx((tx) =>
+        intentService.cancelIntent(
+          tx,
+          {
+            ...rest,
+            authoritativeBranchId,
+            approvedBy,
+          },
+          actorOf(ctx),
+        ),
+      );
+    }),
 
   /** طابور المراجعة — إشرافيّ: كروتٌ صدرت ولم تُثبَّت بفاتورة. */
   needsReview: digitalCardsAdminReadProcedure

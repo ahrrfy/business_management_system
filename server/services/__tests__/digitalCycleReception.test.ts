@@ -998,3 +998,195 @@ describe("refund preview and current mixed-return state", () => {
     expect((await db().select().from(s.receipts)).filter(row => row.direction === "OUT")).toHaveLength(1);
   });
 });
+
+describe("workspace recovery 4-bucket cancelIntent & orphan capture settlement", () => {
+  it("Bucket A tombstones unadmitted attempts even after shift close and blocks late :card confirmation races", async () => {
+    const { closeShift } = await import("../shiftService");
+    await closeShift({ shiftId: 1, countedCash: "0", enforceCashGovernance: true }, actor);
+    const closedShiftReq = "naba-consumed-ref-1519-closed-shift";
+    const res = await withTx(tx =>
+      intentService.cancelIntent(
+        tx,
+        {
+          clientRequestId: closedShiftReq,
+          branchId: 1,
+          shiftId: 1,
+          reason: "إلغاء محاولة مرجع بطاقة مرفوض بعد إغلاق وردية الأمس",
+        },
+        actor,
+      ),
+    );
+    expect(res).toMatchObject({ outcome: "CANCELLED", noAdmissionClosed: true, preserveCart: true });
+    const view = await intentService.getIntent(db(), { clientRequestId: closedShiftReq, branchId: 1, shiftId: 1 }, actor);
+    expect(view?.noAdmissionClosed).toBe(true);
+    expect(view?.terminalClosed).toBe(true);
+    await expect(
+      initiateExternalPaymentAttempt(
+        {
+          branchId: 1,
+          channel: "POS",
+          method: "CARD",
+          amount: "10000.00",
+          reference: "LATE-CARD-9911",
+          requestId: `${closedShiftReq}:card`,
+          deviceId: "pos-device-1",
+        },
+        actor,
+      ),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+  });
+
+  it("Bucket B cancels an unexecuted PREPARED intent with cancelledWithoutExecution and releases wallet reservation", async () => {
+    const f = await fixture("CASH");
+    await db().update(s.shifts).set({ shiftType: "RETAIL" }).where(eq(s.shifts.id, 1));
+    const posInput = { ...f.input, sourceType: "POS" as const, sourcePayload: undefined };
+    const { intentId } = await withTx(tx => intentService.prepare(tx, posInput, actor));
+    const cancelled = await withTx(tx =>
+      intentService.cancelIntent(
+        tx,
+        { intentId, clientRequestId: posInput.clientRequestId, reason: "تراجع الكاشير قبل إصدار الكرت" },
+        actor,
+      ),
+    );
+    expect(cancelled).toMatchObject({ intentId, outcome: "CANCELLED", cancelledWithoutExecution: true, preserveCart: true });
+    const view = await intentService.getIntent(db(), intentId, actor);
+    expect(view?.cancelledWithoutExecution).toBe(true);
+    expect(view?.terminalClosed).toBe(true);
+    const [wallet] = await db().select().from(s.digitalWallets).where(eq(s.digitalWallets.id, f.walletId));
+    expect(wallet.reservedBalance).toBe("0.00");
+  });
+
+  it("Bucket C materializes orphan PRINT_POS CONFIRMED card captures into NEEDS_REVIEW without crashing zero-item settlement and releases tab under manager approval", async () => {
+    const orphanReq = "orphan-reception-card-capture";
+    const attempt = await initiateExternalPaymentAttempt(
+      {
+        branchId: 1,
+        channel: "PRINT_POS",
+        method: "CARD",
+        amount: "15000.00",
+        reference: "BANK-ORPHAN-771",
+        requestId: `${orphanReq}:card`,
+        deviceId: "reception-device",
+      },
+      actor,
+    );
+    await confirmExternalPaymentAttempt(
+      { branchId: 1, channel: "PRINT_POS", attemptId: attempt.attemptId, deviceId: "reception-device" },
+      actor,
+    );
+    const firstPass = await withTx(tx =>
+      intentService.cancelIntent(
+        tx,
+        { clientRequestId: orphanReq, branchId: 1, shiftId: 1, reason: "محاولة إلغاء كاشير مع قبض بطاقة مؤكد" },
+        actor,
+      ),
+    );
+    expect(firstPass).toMatchObject({ outcome: "NEEDS_REVIEW", releasedToReview: false });
+    expect(firstPass.intentId).toBeGreaterThan(0);
+
+    // Zero-item unadmittedCapture in RECEPTION must settle refundAmount cleanly without crashing quotedAllocation
+    await withTx(tx =>
+      reviewResolutionService.requestResolution(
+        tx,
+        {
+          intentId: firstPass.intentId,
+          items: [],
+          decision: "SETTLE_PARTIAL",
+          reason: "رد قبض بطاقة يتيم في الاستقبال",
+          settlement: { captureConfirmed: true, regularDisposition: "RELEASE", refundMethod: "CARD" },
+        },
+        manager,
+      ),
+    );
+    const [settlementRow] = await db()
+      .select()
+      .from(digitalIntentSettlements)
+      .where(eq(digitalIntentSettlements.intentId, firstPass.intentId));
+    expect(settlementRow.refundAmount).toBe("15000.00");
+
+    const released = await withTx(tx =>
+      intentService.cancelIntent(
+        tx,
+        {
+          intentId: firstPass.intentId,
+          clientRequestId: orphanReq,
+          branchId: 1,
+          releaseWorkspaceAfterReview: true,
+          approvedBy: manager.userId,
+          authoritativeBranchId: 1,
+          reason: "تحرير تبويب الكاشير مع إبقاء التسوية في المراجعة",
+        },
+        actor,
+      ),
+    );
+    expect(released).toMatchObject({ intentId: firstPass.intentId, outcome: "NEEDS_REVIEW", releasedToReview: true, preserveCart: false });
+  });
+
+  it("Bucket D unreadableOverride enforces SOD-03, skips active excluded sibling tabs, and materializes orphan CONFIRMED captures", async () => {
+    const f = await fixture("CASH");
+    const activeTabReq = f.input.clientRequestId;
+    const { intentId: activeIntentId } = await withTx(tx => intentService.prepare(tx, f.input, actor));
+
+    const orphanCorruptReq = "corrupt-tab-orphan-card";
+    const orphanAttempt = await initiateExternalPaymentAttempt(
+      {
+        branchId: 1,
+        channel: "POS",
+        method: "CARD",
+        amount: "20000.00",
+        reference: "BANK-CORRUPT-882",
+        requestId: `${orphanCorruptReq}:card`,
+        deviceId: "pos-device-2",
+      },
+      actor,
+    );
+    await confirmExternalPaymentAttempt(
+      { branchId: 1, channel: "POS", attemptId: orphanAttempt.attemptId, deviceId: "pos-device-2" },
+      actor,
+    );
+
+    await expect(
+      withTx(tx =>
+        intentService.cancelIntent(
+          tx,
+          {
+            branchId: 1,
+            shiftId: 1,
+            approvedBy: actor.userId,
+            authoritativeBranchId: 1,
+            reason: "محاولة اعتماد ذاتي غير مسموحة",
+            unreadableOverride: {
+              scopeKey: "financial-intent:v1:digital-card-sale:1:default:tab-corrupt",
+              rawSha256: "a".repeat(64),
+              excludeClientRequestIds: [activeTabReq],
+            },
+          },
+          actor,
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    const quarantined = await withTx(tx =>
+      intentService.cancelIntent(
+        tx,
+        {
+          branchId: 1,
+          shiftId: 1,
+          approvedBy: manager.userId,
+          authoritativeBranchId: 1,
+          reason: "عزل سجل محلي تالف باعتماد مدير الفرع",
+          unreadableOverride: {
+            scopeKey: "financial-intent:v1:digital-card-sale:1:default:tab-corrupt",
+            rawSha256: "b".repeat(64),
+            excludeClientRequestIds: [activeTabReq],
+          },
+        },
+        actor,
+      ),
+    );
+    expect(quarantined).toMatchObject({ outcome: "CANCELLED", quarantined: true, preserveCart: false });
+    expect((await intentService.getIntent(db(), activeIntentId, actor))?.intent.status).toBe("PREPARED");
+    const orphanView = await intentService.getIntent(db(), { clientRequestId: orphanCorruptReq, branchId: 1, shiftId: 1 }, manager);
+    expect(orphanView?.intent.status).toBe("NEEDS_REVIEW");
+  });
+});

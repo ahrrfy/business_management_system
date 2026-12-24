@@ -16,6 +16,8 @@ export function ManagerApprovalDialog({
   onApprove,
   onCancel,
   zIndexClass,
+  loading = false,
+  error = null,
 }: {
   pct?: number;
   title?: string;
@@ -23,11 +25,14 @@ export function ManagerApprovalDialog({
   onApprove: (approval: ManagerApprovalInput) => void;
   onCancel: () => void;
   zIndexClass?: string;
+  loading?: boolean;
+  error?: string | null;
 }) {
   const [tab, setTab] = useState<"BARCODE" | "PIN" | "PASSWORD">("BARCODE");
   const barcodeRef = useRef<HTMLInputElement>(null);
   const pinIdentRef = useRef<HTMLInputElement>(null);
   const pinRef = useRef<HTMLInputElement>(null);
+  const pwdIdentRef = useRef<HTMLInputElement>(null);
 
   // Barcode
   const [barcode, setBarcode] = useState("");
@@ -44,7 +49,7 @@ export function ManagerApprovalDialog({
   const heading = title ?? `اعتماد مدير — خصم ${pct}٪`;
   const desc =
     description ??
-    "العمليات الحساسة تتطلب موافقة المدير (مسح شارة الباركود، رمز PIN السريع، أو كلمة المرور).";
+    "العمليات الحساسة تتطلب موافقة المدير (مسح شارة الباركود، رمز PIN السريع، أو اسم المستخدم وكلمة المرور).";
 
   useEffect(() => {
     hasApprovedRef.current = false;
@@ -52,11 +57,19 @@ export function ManagerApprovalDialog({
       setTimeout(() => barcodeRef.current?.focus(), 50);
     } else if (tab === "PIN") {
       setTimeout(() => pinIdentRef.current?.focus(), 50);
+    } else if (tab === "PASSWORD") {
+      setTimeout(() => pwdIdentRef.current?.focus(), 50);
     }
   }, [tab]);
 
+  useEffect(() => {
+    if (!loading) {
+      hasApprovedRef.current = false;
+    }
+  }, [loading, error]);
+
   function handleBarcodeSubmit() {
-    if (hasApprovedRef.current) return;
+    if (hasApprovedRef.current || loading) return;
     const cleanMatch = barcode.trim().match(/MGR-\d+-\d+/i);
     const code = cleanMatch ? cleanMatch[0].toUpperCase() : barcode.trim();
     if (!code) return;
@@ -66,7 +79,7 @@ export function ManagerApprovalDialog({
   }
 
   function handlePinSubmit() {
-    if (hasApprovedRef.current) return;
+    if (hasApprovedRef.current || loading) return;
     const p = pin.trim();
     const ident = identifier.trim();
     if (!p || !ident) return;
@@ -76,22 +89,40 @@ export function ManagerApprovalDialog({
   }
 
   function handlePasswordSubmit() {
-    if (hasApprovedRef.current) return;
-    const e = email.trim();
-    if (!e || !pwd) return;
+    if (hasApprovedRef.current || loading) return;
+    const ident = email.trim();
+    if (!ident || !pwd) return;
     hasApprovedRef.current = true;
-    onApprove({ email: e, password: pwd });
+    onApprove({ identifier: ident, password: pwd });
     setTimeout(() => { hasApprovedRef.current = false; }, 600);
   }
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={heading}
+      data-state="open"
+      data-manager-approval-dialog="open"
       className={cn("fixed inset-0 grid place-items-center bg-black/50 p-4", zIndexClass ?? "z-[160]")}
       dir="rtl"
+      onKeyDownCapture={(e) => {
+        if (["F2", "F3", "F4", "F9", "F12"].includes(e.key)) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && !loading) {
+          e.preventDefault();
+          e.stopPropagation();
+          onCancel();
+        }
+      }}
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => {
         e.stopPropagation();
-        onCancel();
+        if (!loading) onCancel();
       }}
     >
       <div
@@ -112,10 +143,11 @@ export function ManagerApprovalDialog({
           <button
             type="button"
             role="tab"
+            disabled={loading}
             aria-selected={tab === "BARCODE"}
             onClick={() => setTab("BARCODE")}
             className={cn(
-              "flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-md font-bold transition-all",
+              "min-h-11 flex-1 flex items-center justify-center gap-1.5 px-2 py-2 rounded-md font-bold transition-all",
               tab === "BARCODE" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
             )}
           >
@@ -125,10 +157,11 @@ export function ManagerApprovalDialog({
           <button
             type="button"
             role="tab"
+            disabled={loading}
             aria-selected={tab === "PIN"}
             onClick={() => setTab("PIN")}
             className={cn(
-              "flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-md font-bold transition-all",
+              "min-h-11 flex-1 flex items-center justify-center gap-1.5 px-2 py-2 rounded-md font-bold transition-all",
               tab === "PIN" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
             )}
           >
@@ -138,10 +171,11 @@ export function ManagerApprovalDialog({
           <button
             type="button"
             role="tab"
+            disabled={loading}
             aria-selected={tab === "PASSWORD"}
             onClick={() => setTab("PASSWORD")}
             className={cn(
-              "flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-md font-bold transition-all",
+              "min-h-11 flex-1 flex items-center justify-center gap-1.5 px-2 py-2 rounded-md font-bold transition-all",
               tab === "PASSWORD" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
             )}
           >
@@ -157,13 +191,14 @@ export function ManagerApprovalDialog({
             <Input
               ref={barcodeRef}
               value={barcode}
+              disabled={loading}
               onFocus={(e) => e.target.select()}
               onChange={(e) => {
                 const val = e.target.value;
                 setBarcode(val);
                 hasApprovedRef.current = false;
                 const match = val.trim().match(/MGR-\d+-\d+/i);
-                if (match && !hasApprovedRef.current) {
+                if (match && !hasApprovedRef.current && !loading) {
                   hasApprovedRef.current = true;
                   onApprove({ barcode: match[0].toUpperCase() });
                   setTimeout(() => { hasApprovedRef.current = false; }, 600);
@@ -171,7 +206,7 @@ export function ManagerApprovalDialog({
               }}
               placeholder="امسح باركود الشارة هنا"
               dir="ltr"
-              className="h-10 text-sm"
+              className="h-11 text-sm"
               onKeyDown={(e) => {
                 if (e.key === "Enter" && barcode.trim()) {
                   e.preventDefault();
@@ -189,13 +224,14 @@ export function ManagerApprovalDialog({
             <Input
               ref={pinIdentRef}
               value={identifier}
+              disabled={loading}
               onChange={(e) => {
                 hasApprovedRef.current = false;
                 setIdentifier(e.target.value);
               }}
               placeholder="اسم المستخدم أو البريد"
               dir="ltr"
-              className="h-10 text-sm"
+              className="h-11 text-sm"
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
                   e.preventDefault();
@@ -211,6 +247,7 @@ export function ManagerApprovalDialog({
             <Input
               ref={pinRef}
               value={pin}
+              disabled={loading}
               type="password"
               inputMode="numeric"
               maxLength={8}
@@ -220,7 +257,7 @@ export function ManagerApprovalDialog({
               }}
               placeholder="••••"
               dir="ltr"
-              className="h-10 text-base tracking-widest"
+              className="h-11 text-base tracking-widest"
               onKeyDown={(e) => {
                 if (e.key === "Enter" && identifier.trim() && pin.trim()) {
                   e.preventDefault();
@@ -233,21 +270,25 @@ export function ManagerApprovalDialog({
 
         {tab === "PASSWORD" && (
           <div className="space-y-2 pt-1">
-            <label className="text-xs font-bold text-foreground">بريد المدير</label>
+            <label className="text-xs font-bold text-foreground">اسم مستخدم المدير (أو البريد)</label>
             <Input
+              ref={pwdIdentRef}
+              type="text"
               value={email}
+              disabled={loading}
               onChange={(e) => {
                 hasApprovedRef.current = false;
                 setEmail(e.target.value);
               }}
-              placeholder="user@domain"
+              placeholder="اسم المستخدم أو البريد"
               dir="ltr"
-              className="h-10 text-sm"
-              autoComplete="off"
+              className="h-11 text-sm"
+              autoComplete="username"
             />
             <label className="text-xs font-bold text-foreground">كلمة المرور</label>
             <Input
               value={pwd}
+              disabled={loading}
               onChange={(e) => {
                 hasApprovedRef.current = false;
                 setPwd(e.target.value);
@@ -255,7 +296,8 @@ export function ManagerApprovalDialog({
               type="password"
               placeholder="كلمة المرور"
               dir="ltr"
-              className="h-10 text-sm"
+              className="h-11 text-sm"
+              autoComplete="current-password"
               onKeyDown={(e) => {
                 if (e.key === "Enter" && email.trim() && pwd) {
                   e.preventDefault();
@@ -266,14 +308,22 @@ export function ManagerApprovalDialog({
           </div>
         )}
 
+        {error && (
+          <p role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs font-bold text-destructive">
+            {error}
+          </p>
+        )}
+
         {/* الإجراءات */}
         <div className="flex gap-2 pt-2">
-          <Button variant="outline" className="flex-1" onClick={onCancel}>
+          <Button type="button" variant="outline" className="min-h-11 flex-1" disabled={loading} onClick={onCancel}>
             إلغاء
           </Button>
           <Button
-            className="flex-1"
+            type="button"
+            className="min-h-11 flex-1"
             disabled={
+              loading ||
               (tab === "BARCODE" && !barcode.trim()) ||
               (tab === "PIN" && (!identifier.trim() || !pin.trim())) ||
               (tab === "PASSWORD" && (!email.trim() || !pwd))
@@ -284,7 +334,7 @@ export function ManagerApprovalDialog({
               else handlePasswordSubmit();
             }}
           >
-            اعتماد
+            {loading ? "جارٍ التحقق…" : "اعتماد"}
           </Button>
         </div>
       </div>

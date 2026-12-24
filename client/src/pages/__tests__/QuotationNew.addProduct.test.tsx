@@ -290,8 +290,9 @@ vi.mock("@/lib/trpc", () => ({
     },
     digitalCards: {
       sales: {
-        prepare: { useMutation: () => ({ isPending: false, mutate: vi.fn() }) },
-        finalize: { useMutation: () => ({ isPending: false, mutate: vi.fn() }) },
+        prepare: { useMutation: () => ({ isPending: false, mutate: vi.fn(), mutateAsync: vi.fn() }) },
+        finalize: { useMutation: () => ({ isPending: false, mutate: vi.fn(), mutateAsync: vi.fn() }) },
+        cancelIntent: { useMutation: () => ({ isPending: false, mutate: vi.fn(), mutateAsync: vi.fn() }) },
       },
     },
     quotations: {

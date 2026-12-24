@@ -209,10 +209,10 @@ export function CreditApprovalDialog({
 
   function handlePasswordSubmit() {
     if (isSubmittingRef.current) return;
-    const e = localEmail.trim();
+    const ident = localEmail.trim();
     const p = localPwd;
-    if (!e || !p) return;
-    submitApproval({ email: e, password: p });
+    if (!ident || !p) return;
+    submitApproval({ identifier: ident, password: p });
   }
 
   const busy = isPending || verifyMutation.isPending;
@@ -527,13 +527,14 @@ export function CreditApprovalDialog({
           <div style={{ marginBottom: 12 }}>
             <div style={{ marginBottom: 10 }}>
               <label style={{ fontSize: 13, fontWeight: 700, display: "block", marginBottom: 5, color: C.fg }}>
-                بريد المدير
+                اسم مستخدم المدير (أو البريد)
               </label>
               <input
-                type="email"
+                type="text"
                 dir="ltr"
+                autoComplete="username"
                 value={localEmail}
-                placeholder="manager@alroya.local"
+                placeholder="اسم المستخدم أو البريد"
                 onChange={(e) => setEmail(e.target.value)}
                 style={{
                   width: "100%",
