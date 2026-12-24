@@ -44,7 +44,7 @@ export async function prepareCapturedDigitalSale(tx: Tx, input: PrepareInput, ac
         if (proof.requestId !== input.clientRequestId + ":card" || proof.createdBy !== actor.userId || proof.confirmedBy !== actor.userId) invalid();
         confirmedAttemptId = Number(proof.id);
       }
-      if (money(capture.amount).gt(0)) {
+      if (confirmedAttemptId != null && money(capture.amount).gt(0)) {
         const requestFingerprint = checkoutRequestFingerprint(input);
         const command = { clientRequestId:input.clientRequestId, branchId:input.branchId, shiftId:input.shiftId, paymentMethod:input.paymentMethod,
           cartFingerprint:input.cartFingerprint, lines:input.lines, regularLines:input.regularLines ?? [], customerId:input.customerId ?? null,

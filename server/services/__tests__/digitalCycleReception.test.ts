@@ -1038,11 +1038,13 @@ describe("workspace recovery 4-bucket cancelIntent & orphan capture settlement",
 
   it("Bucket B cancels an unexecuted PREPARED intent with cancelledWithoutExecution and releases wallet reservation", async () => {
     const f = await fixture("CASH");
-    const { intentId } = await withTx(tx => intentService.prepare(tx, f.input, actor));
+    await db().update(s.shifts).set({ shiftType: "RETAIL" }).where(eq(s.shifts.id, 1));
+    const posInput = { ...f.input, sourceType: "POS" as const, sourcePayload: undefined };
+    const { intentId } = await withTx(tx => intentService.prepare(tx, posInput, actor));
     const cancelled = await withTx(tx =>
       intentService.cancelIntent(
         tx,
-        { intentId, clientRequestId: f.input.clientRequestId, reason: "تراجع الكاشير قبل إصدار الكرت" },
+        { intentId, clientRequestId: posInput.clientRequestId, reason: "تراجع الكاشير قبل إصدار الكرت" },
         actor,
       ),
     );
