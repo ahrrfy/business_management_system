@@ -20,6 +20,10 @@ vi.mock("@/lib/persistedFinancialIntent", () => ({
     if (state.failLoad) throw Error("corrupted-aes-gcm");
     return state.saved.get(JSON.stringify(scope)) ?? null;
   },
+  inspectRawFinancialIntentDigest: async (scope: unknown) => {
+    const key = JSON.stringify(scope);
+    return { scopeKey: key, rawSha256: "deadbeef12345678" };
+  },
   quarantineUnreadableFinancialIntent: async (scope: unknown) => {
     const key = JSON.stringify(scope);
     state.saved.delete(key);
@@ -205,18 +209,22 @@ describe("server-proven rejected closure",()=>{
    expect(api.pending).toBe(true);expect(api.needsManager).toBe(true);expect(state.saved.size).toBe(1);
 
    state.cancel.mockResolvedValueOnce({intentId:9,outcome:"NEEDS_REVIEW",releasedToReview:true,preserveCart:false});
-   await act(async()=>{await api.managerResolveWorkspace({identifier:"branch_mgr",password:"Secret123!"},{reason:"ترحيل لطابور الإدارة",excludeClientRequestIds:["tab-2-req"]});});
+   await act(async()=>{await api.managerResolveWorkspace({identifier:"manager",password:"SECRET"},{reason:"ترحيل لطابور الإدارة",excludeClientRequestIds:["tab-2-req"]});});
    expect(api.pending).toBe(false);expect(state.saved.size).toBe(0);
    expect(state.onReleased).toHaveBeenCalledWith(pos,{releasedToReview:true,intentId:9});
 
-   // 3) Bucket D unreadable IndexedDB record -> ready is true (never frozen busy), manager quarantine unlocks
+   // 3) Bucket D unreadable IndexedDB record -> failed manager approval rethrows & preserves local entry, valid approval quarantines
    state.onReleased.mockClear();
+   state.saved.set(JSON.stringify(pos),{id:"corrupt-1",createdAt:new Date().toISOString(),payload:command("POS","CARD")});
    state.failLoad=true;
    await act(async()=>root.unmount());element.remove();await mount(pos);
    expect(api.ready).toBe(true);expect(api.unreadable).toBe(true);expect(api.busy).toBe(false);
+   state.cancel.mockRejectedValueOnce(new Error("كلمة مرور المدير غير صحيحة"));
+   await act(async()=>{await expect(api.managerResolveWorkspace({barcode:"MGR-2-000000"},{reason:"محاولة فاشلة"})).rejects.toThrow("كلمة مرور المدير غير صحيحة");});
+   expect(api.unreadable).toBe(true);expect(state.saved.has(JSON.stringify(pos))).toBe(true);
    state.cancel.mockResolvedValueOnce({intentId:0,outcome:"CANCELLED",quarantined:true,preserveCart:false});
    await act(async()=>{await api.managerResolveWorkspace({barcode:"MGR-2-999999"},{reason:"تلف سجل المتصفح بعد انقطاع التيار"});});
-   expect(api.unreadable).toBe(false);expect(api.pending).toBe(false);
+   expect(api.unreadable).toBe(false);expect(api.pending).toBe(false);expect(state.saved.has(JSON.stringify(pos))).toBe(false);
    expect(state.onReleased).toHaveBeenCalledWith(pos,{quarantined:true});
  });
 });

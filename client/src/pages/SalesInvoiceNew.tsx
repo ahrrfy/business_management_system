@@ -1039,7 +1039,7 @@ export default function SalesInvoice() {
       typeof document !== "undefined" && !!document.querySelector('[role="alertdialog"][data-state="open"]');
 
     const onKey = (e: KeyboardEvent) => {
-      if (typeof document !== "undefined" && document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      if (typeof document !== "undefined" && document.querySelector('[data-manager-approval-dialog="open"]')) return;
       if(durable.pending || durable.busy || durable.unreadable) return;
       if (document.querySelector('[data-split-tender-editor][data-state="open"]')) return;
       // أثناء فتح حوار الموافقة: Esc يغلقه فقط.

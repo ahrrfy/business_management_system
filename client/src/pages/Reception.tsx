@@ -1149,7 +1149,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
     };
   });
 
-  useReceptionShortcuts({ digitalWorkspaceLocked: showReceptionDigitalRecovery || digitalCheckout.busy, draftTransitionPending, blockingDialogOpen, showCustomization: !!showCustomization,
+  useReceptionShortcuts({ draftTransitionPending, digitalWorkspaceLocked: showReceptionDigitalRecovery || digitalCheckout.busy, blockingDialogOpen, showCustomization: !!showCustomization,
     showReceiptOverlay, cashDropping, approvalOpen: !!approvalAsk, showInbox, depositMenuOpen,
     discountOpen: !!discountFor, showDrop, cardsOpen, offline, depositOpen,
     canOpenCards: canAction("digitalCards.pos.listCards"), onReprint: () => reprintLastRef.current?.(),

@@ -633,6 +633,11 @@ export async function getReviewDetails(
       recoveryReason: sql<string | null>`JSON_UNQUOTE(JSON_EXTRACT(${digitalSaleIntents.checkoutSnapshot}, '$.captureRecovery.reason'))`,
       capturedDevice: sql<string | null>`JSON_UNQUOTE(JSON_EXTRACT(${digitalSaleIntents.checkoutSnapshot}, '$.unadmittedCapture.deviceId'))`,
       admissionFailure: sql<string | null>`JSON_UNQUOTE(JSON_EXTRACT(${digitalSaleIntents.checkoutSnapshot}, '$.unadmittedCapture.reason'))`,
+      hasCapturedPayment: sql<number>`(
+        ${digitalSaleIntents.externalPaymentAttemptId} IS NOT NULL
+        OR JSON_EXTRACT(${digitalSaleIntents.checkoutSnapshot}, '$.capturedDigitalPayment.confirmed') = true
+        OR JSON_EXTRACT(${digitalSaleIntents.checkoutSnapshot}, '$.unadmittedCapture') IS NOT NULL
+      )`,
       shiftStatus: shifts.status,
       shiftOpenedAt: shifts.openedAt,
       shiftClosedAt: shifts.closedAt,

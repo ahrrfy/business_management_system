@@ -6,6 +6,7 @@ import { trpc, type RouterInputs, type RouterOutputs } from "@/lib/trpc";
 import { getDeviceCode } from "@/lib/offline/outbox";
 import {
   financialIntentScopeKey,
+  inspectRawFinancialIntentDigest,
   isDefinitiveIntentRejection,
   loadFinancialIntent,
   quarantineUnreadableFinancialIntent,
@@ -58,7 +59,12 @@ export function useReceptionDigitalCheckout(input: {
 
   const prepare = trpc.digitalCards.sales.prepare.useMutation();
   const finalize = trpc.digitalCards.sales.finalize.useMutation();
-  const cancelMut = trpc.digitalCards.sales.cancelIntent.useMutation();
+  const cancelMut = trpc.digitalCards.sales.cancelIntent?.useMutation?.() ?? ({
+    isPending: false,
+    mutateAsync: async () => {
+      throw new Error("خدمة إلغاء العملية الرقمية غير مهيأة");
+    },
+  } as unknown as ReturnType<typeof trpc.digitalCards.sales.cancelIntent.useMutation>);
   const initiate = trpc.reception.initiateExternalPayment.useMutation();
   const confirm = trpc.reception.confirmExternalPayment.useMutation();
   const utils = trpc.useUtils();
@@ -165,6 +171,11 @@ export function useReceptionDigitalCheckout(input: {
           cartFingerprint: cmd.prepare.cartFingerprint,
           reason: cause instanceof Error ? cause.message.slice(0, 280) : "reception-rejected-admission-fallback",
         });
+        if (fallback.outcome === "FINALIZED") {
+          saved.intentId = fallback.intentId;
+          await finish(saved);
+          return true;
+        }
         if (fallback.outcome === "CANCELLED") {
           await resolveFinancialIntent(saved.scope, saved.envelope.id);
           if (currentKey.current === key) {
@@ -451,7 +462,7 @@ export function useReceptionDigitalCheckout(input: {
       const capturedScope = input.scope!;
       if (unreadableRef.current) {
         const cleanReason = (reason ?? "").trim() || "عزل سجل استقبال رقمي محلي تالف باعتماد المدير";
-        const rawInfo = await quarantineUnreadableFinancialIntent(capturedScope);
+        const rawInfo = await inspectRawFinancialIntentDigest(capturedScope);
         await cancelMut.mutateAsync({
           branchId: capturedScope.branchId,
           reason: cleanReason,
@@ -462,6 +473,7 @@ export function useReceptionDigitalCheckout(input: {
             excludeClientRequestIds: [],
           },
         });
+        await quarantineUnreadableFinancialIntent(capturedScope);
         clearSavedState(scopeKey);
         callbacks.current.onRefunded?.("0.00", { quarantined: true });
         return;

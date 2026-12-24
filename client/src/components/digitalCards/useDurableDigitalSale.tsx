@@ -8,6 +8,7 @@ import { trpc, type RouterInputs, type RouterOutputs } from "@/lib/trpc";
 import {
   digitalWorkspaceScopes,
   financialIntentScopeKey,
+  inspectRawFinancialIntentDigest,
   isDefinitiveIntentRejection,
   loadFinancialIntent,
   quarantineUnreadableFinancialIntent,
@@ -60,7 +61,12 @@ export function useDurableDigitalSale(
 
   const prepare = trpc.digitalCards.sales.prepare.useMutation();
   const finalize = trpc.digitalCards.sales.finalize.useMutation();
-  const cancelMut = trpc.digitalCards.sales.cancelIntent.useMutation();
+  const cancelMut = trpc.digitalCards.sales.cancelIntent?.useMutation?.() ?? ({
+    isPending: false,
+    mutateAsync: async () => {
+      throw Error("خدمة إلغاء العملية الرقمية غير مهيأة");
+    },
+  } as unknown as ReturnType<typeof trpc.digitalCards.sales.cancelIntent.useMutation>);
   const initiate = trpc.sales.initiateExternalPayment.useMutation();
   const confirm = trpc.sales.confirmExternalPayment.useMutation();
   const utils = trpc.useUtils();
@@ -246,6 +252,10 @@ export function useDurableDigitalSale(
         cartFingerprint: c.prepare.cartFingerprint,
         reason: cause instanceof Error ? cause.message.slice(0, 280) : "rejected-admission-fallback",
       });
+      if (fallback.outcome === "FINALIZED") {
+        await complete(saved, fallback.intentId);
+        return true;
+      }
       if (fallback.outcome === "CANCELLED") {
         if (!(await resolveFinancialIntent(saved.scope, saved.envelope.id))) throw Error("تعذّر تحرير الطلب المغلق");
         clearHeldLocalState(saved);
@@ -337,7 +347,7 @@ export function useDurableDigitalSale(
     await settleIntentView(saved, r.intentId);
   }
 
-  async function perform(fn: () => Promise<void>) {
+  async function perform(fn: () => Promise<void>, opts?: { rethrow?: boolean }) {
     if (running.current) return;
     running.current = true;
     setBusy(true);
@@ -347,6 +357,7 @@ export function useDurableDigitalSale(
     } catch (err) {
       setError(err instanceof Error ? err.message : "تعذّرت استعادة البيع الرقمي");
       cb.current.onError?.(err);
+      if (opts?.rethrow) throw err;
     } finally {
       running.current = false;
       setBusy(false);
@@ -431,7 +442,7 @@ export function useDurableDigitalSale(
     await perform(async () => {
       if (unreadableRef.current) {
         const cleanReason = (options?.reason ?? "").trim() || "عزل سجل عملية رقمية محلي تالف باعتماد المدير";
-        const rawInfo = await quarantineUnreadableFinancialIntent(scope);
+        const rawInfo = await inspectRawFinancialIntentDigest(scope);
         await cancelMut.mutateAsync({
           branchId: scope.branchId,
           reason: cleanReason,
@@ -442,6 +453,7 @@ export function useDurableDigitalSale(
             excludeClientRequestIds: options?.excludeClientRequestIds ?? [],
           },
         });
+        await quarantineUnreadableFinancialIntent(scope);
         unreadableRef.current = false;
         scopeCacheRef.current.set(key, { active: null, unreadableError: null });
         setUnreadable(false);
@@ -495,7 +507,7 @@ export function useDurableDigitalSale(
       }
 
       throw Error("تعذّر فك قفل التبويب؛ راجع العملية من شاشة معالجة الكروت الرقمية");
-    });
+    }, { rethrow: true });
   }
 
   return {

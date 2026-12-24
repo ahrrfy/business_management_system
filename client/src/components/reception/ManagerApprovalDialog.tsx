@@ -103,6 +103,7 @@ export function ManagerApprovalDialog({
       aria-modal="true"
       aria-label={heading}
       data-state="open"
+      data-manager-approval-dialog="open"
       className={cn("fixed inset-0 grid place-items-center bg-black/50 p-4", zIndexClass ?? "z-[160]")}
       dir="rtl"
       onKeyDownCapture={(e) => {

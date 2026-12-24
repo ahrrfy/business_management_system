@@ -20,6 +20,10 @@ vi.mock("@/lib/persistedFinancialIntent", () => ({
     if (state.failLoad) throw Error("corrupted-aes-gcm");
     return state.saved.get(JSON.stringify(scope)) ?? null;
   },
+  inspectRawFinancialIntentDigest: async (scope: unknown) => {
+    const key = JSON.stringify(scope);
+    return { scopeKey: key, rawSha256: "deadbeef12345678" };
+  },
   quarantineUnreadableFinancialIntent: async (scope: unknown) => {
     const key = JSON.stringify(scope);
     state.saved.delete(key);
@@ -150,12 +154,16 @@ describe("durable digital reception command", () => {
     expect(api.pending).toBe(false); expect(state.saved.size).toBe(0);
     expect(state.onRefunded).toHaveBeenCalledWith("0.00", { releasedToReview: true, intentId: 91 });
 
-    // Unreadable IndexedDB record (Bucket D)
+    // Unreadable IndexedDB record (Bucket D): failed manager auth preserves local record; valid auth quarantines
+    state.saved.set(JSON.stringify(scope), { id: "corrupt-rec", createdAt: new Date().toISOString(), payload: { ...candidate("corrupt-rec"), version: 1, deviceId: "reception-device-1" } });
     state.failLoad = true;
     await act(async () => root.unmount()); element.remove(); await mount();
     expect(api.ready).toBe(true); expect(api.unreadable).toBe(true);
+    state.cancel.mockRejectedValueOnce(new Error("رمز PIN غير صحيح"));
+    await act(async () => { await expect(api.managerResolveWorkspace({ pin: "0000", identifier: "mgr_iraq" }, "محاولة فاشلة")).rejects.toThrow("رمز PIN غير صحيح"); });
+    expect(api.unreadable).toBe(true); expect(state.saved.has(JSON.stringify(scope))).toBe(true);
     state.cancel.mockResolvedValueOnce({ intentId: 0, outcome: "CANCELLED", quarantined: true, preserveCart: false });
     await act(async () => { await api.managerResolveWorkspace({ pin: "1234", identifier: "mgr_iraq" }, "تلف سجل الاستقبال بعد انقطاع الكهرباء"); });
-    expect(api.unreadable).toBe(false);
+    expect(api.unreadable).toBe(false); expect(state.saved.has(JSON.stringify(scope))).toBe(false);
   });
 });

@@ -744,7 +744,7 @@ function ReviewResolutionDialog({ row, onClose }: { row: QueueRow | null; onClos
                   <div className="grid gap-2 md:grid-cols-3">
                     {(Object.keys(PAID_DECISION_COPY) as Decision[])
                       .filter((key) => !data.intent.admissionFailure || key === "SETTLE_PARTIAL")
-                      .filter((key) => (data.intent.capturedAttemptId == null && data.intent.capturedRequestId == null) || key === "SETTLE_PARTIAL" || key === "FINALIZE_SALE")
+                      .filter((key) => !(data.intent.capturedAttemptId != null || Number(data.intent.hasCapturedPayment) > 0 || data.intent.admissionFailure || data.settlement) || key === "SETTLE_PARTIAL" || key === "FINALIZE_SALE")
                       .filter((key) => data.intent.paymentMethod !== "CREDIT" || key !== "SETTLE_PARTIAL")
                       .map((key) => {
                       const copy = decisionCopy(data.intent.paymentMethod)[key];
@@ -868,7 +868,7 @@ function ReviewResolutionDialog({ row, onClose }: { row: QueueRow | null; onClos
               {recoverMut.isPending ? ACTION_LABELS.saving : "تثبيت البيع فورا"}
             </Button>
           )}
-          {data && !pending && data.intent.status !== "WRITEOFF_PENDING" && data.intent.capturedAttemptId == null && data.intent.capturedRequestId == null && decision === "WRITEOFF_LOSS" && reason.trim().length >= 3 && digitalAccess.can("digitalCards.sales.requestWriteoff") && (
+          {data && !pending && data.intent.status !== "WRITEOFF_PENDING" && !(data.intent.capturedAttemptId != null || Number(data.intent.hasCapturedPayment) > 0 || data.intent.admissionFailure || data.settlement) && decision === "WRITEOFF_LOSS" && reason.trim().length >= 3 && digitalAccess.can("digitalCards.sales.requestWriteoff") && (
             <Button variant="outline" size="sm" disabled={requestWriteoffMut.isPending} onClick={() => requestWriteoffMut.mutate({ intentId: data.intent.id, reason: reason.trim() })}>
               {requestWriteoffMut.isPending ? ACTION_LABELS.sending : "طلب شطب مباشر"}
             </Button>

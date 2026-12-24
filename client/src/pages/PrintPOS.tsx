@@ -982,11 +982,11 @@ export default function PrintPOS() {
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (typeof document !== "undefined" && document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
       const cur = printShortcutStateRef.current;
       if (cur.creditPrompt) { if (e.key === "Escape") { setCreditPrompt(null); pendingSubmitIntentRef.current = { forceFullPayment: false, isReservation: false }; } return; }
       if (cur.receipt) { if (e.key === "F9") { e.preventDefault(); void cur.printAuthorizedReceipt(cur.receipt, true); } else if (e.key === "Escape" || e.key === "Enter") { setReceipt(null); setTimeout(() => searchRef.current?.focus(), 0); } return; }
       if (cur.shifting) { if (e.key === "Escape") setShifting(false); return; }
+      if (typeof document !== "undefined" && document.querySelector('[data-manager-approval-dialog="open"], [role="alertdialog"][data-state="open"]')) return;
       if (e.key === "F2") { e.preventDefault(); searchRef.current?.focus(); }
       else if (e.key === "F4") { e.preventDefault(); cur.submit(false); }
       else if (e.key === "F9" && cur.lastReceipt) { e.preventDefault(); cur.reprintLast(); }

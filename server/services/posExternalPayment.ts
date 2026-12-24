@@ -442,23 +442,23 @@ export async function initiateExternalPaymentAttempt(input: ExternalPaymentAttem
   try {
     return await withTx(async (tx) => {
       const digitalClientReqId = requestId.endsWith(":card") ? requestId.slice(0, -5) : null;
-      if (digitalClientReqId) {
-        const [closedIntent] = await tx
-          .select({ status: digitalSaleIntents.status })
-          .from(digitalSaleIntents)
-          .where(eq(digitalSaleIntents.clientRequestId, digitalClientReqId))
-          .for("update")
-          .limit(1);
-        if (closedIntent && ["CANCELLED", "EXPIRED", "WRITTEN_OFF", "FINALIZED"].includes(closedIntent.status)) {
-          throw new TRPCError({
-            code: "CONFLICT",
-            message: appErrorMessage({
-              what: "تعذّر فتح محاولة الدفع الخارجي",
-              why: "أمر البيع الرقمي المرتبط بهذا الطلب أُغلق مسبقاً ولا يقبل قبضاً جديداً",
-              doThis: "ابدأ عملية بيع جديدة في التبويب قبل تمرير البطاقة",
-            }),
-          });
-        }
+      const [closedIntent] = digitalClientReqId
+        ? await tx
+            .select({ status: digitalSaleIntents.status })
+            .from(digitalSaleIntents)
+            .where(eq(digitalSaleIntents.clientRequestId, digitalClientReqId))
+            .for("update")
+            .limit(1)
+        : [];
+      if (closedIntent && ["CANCELLED", "EXPIRED", "WRITTEN_OFF"].includes(closedIntent.status)) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "تعذّر فتح محاولة الدفع الخارجي",
+            why: "أمر البيع الرقمي المرتبط بهذا الطلب أُغلق مسبقاً ولا يقبل قبضاً جديداً",
+            doThis: "ابدأ عملية بيع جديدة في التبويب قبل تمرير البطاقة",
+          }),
+        });
       }
       const existing = (await tx
         .select()
@@ -473,6 +473,16 @@ export async function initiateExternalPaymentAttempt(input: ExternalPaymentAttem
       if (existing) {
         if (fingerprintMatches(existing, input, actor)) {
           return publicAttempt(existing);
+        }
+        if (closedIntent?.status === "FINALIZED") {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: appErrorMessage({
+              what: "تعذّر فتح محاولة الدفع الخارجي",
+              why: "أمر البيع الرقمي المرتبط بهذا الطلب ثُبّت بفاتورة سابقة بإثبات مختلف",
+              doThis: "استرجع الفاتورة الأصلية من سجل المبيعات أو ابدأ عملية بيع جديدة",
+            }),
+          });
         }
         const canRepriceExisting =
           existing.consumedAt == null &&

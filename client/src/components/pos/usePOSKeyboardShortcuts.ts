@@ -61,7 +61,6 @@ export function usePOSKeyboardShortcuts(params: UsePOSKeyboardShortcutsParams) {
         setShowDrop,
       } = latestRef.current;
 
-      if (typeof document !== "undefined" && document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
       if (isDigitalCheckoutPending ? isDigitalCheckoutPending() : digitalCheckoutPending) return;
       if (typeof document !== "undefined" && document.querySelector('[data-pos-price-check-open="true"]')) return;
       if (creditPrompt) { if (e.key === "Escape") setCreditPrompt(null); return; }
@@ -84,6 +83,7 @@ export function usePOSKeyboardShortcuts(params: UsePOSKeyboardShortcutsParams) {
       if (shifting)     { if (e.key === "Escape") setShifting(false); return; }
       if (cashDropping) { if (e.key === "Escape") setCashDropping(false); return; }
       if (cardsOpen)    { if (e.key === "Escape") setCardsOpen(false); return; }
+      if (typeof document !== "undefined" && document.querySelector('[data-manager-approval-dialog="open"], [role="alertdialog"][data-state="open"]')) return;
 
       switch (e.key) {
         case "F2":
