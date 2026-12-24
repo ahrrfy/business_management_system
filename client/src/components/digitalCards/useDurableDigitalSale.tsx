@@ -28,7 +28,7 @@ export type DigitalWorkspaceCommand = {
   proof?: { requestId: string; reference: string; deviceId: string };
 };
 type Active = { scope: FinancialIntentScope; envelope: FinancialIntent<DigitalWorkspaceCommand> };
-type CachedScopeState = { active: Active | null; unreadableError: string | null };
+type CachedScopeState = { active: Active | null; unreadableError: string | null; unreadableScopes?: FinancialIntentScope[] };
 
 export function useDurableDigitalSale(
   scope: FinancialIntentScope | null,
@@ -48,6 +48,7 @@ export function useDurableDigitalSale(
   const held = useRef<Active | null>(null);
   const running = useRef(false);
   const unreadableRef = useRef(false);
+  const unreadableScopesRef = useRef<FinancialIntentScope[]>([]);
   const scopeCacheRef = useRef(new Map<string, CachedScopeState>());
   const readyWaitersRef = useRef<Array<(state: { locked: boolean }) => void>>([]);
 
@@ -83,6 +84,7 @@ export function useDurableDigitalSale(
     if (!scope) {
       held.current = null;
       unreadableRef.current = false;
+      unreadableScopesRef.current = [];
       setPending(false);
       setUnreadable(false);
       setError(null);
@@ -95,6 +97,7 @@ export function useDurableDigitalSale(
     if (cached) {
       held.current = cached.active;
       unreadableRef.current = cached.unreadableError != null;
+      unreadableScopesRef.current = cached.unreadableScopes ?? (cached.unreadableError != null ? [scope] : []);
       setPending(cached.active != null);
       setUnreadable(cached.unreadableError != null);
       setError(cached.unreadableError);
@@ -105,14 +108,17 @@ export function useDurableDigitalSale(
 
     held.current = null;
     unreadableRef.current = false;
+    unreadableScopesRef.current = [];
     setPending(false);
     setUnreadable(false);
     setError(null);
     setReadyKey(null);
 
     void (async () => {
+      let candidateScopes: FinancialIntentScope[] = [scope];
       try {
         const matches = scope.operation === "DIGITAL_INVOICE" ? await digitalWorkspaceScopes(scope) : [];
+        if (matches.length) candidateScopes = matches;
         if (matches.length > 1) throw Error("توجد أكثر من عملية محفوظة لهذا التبويب؛ راجع الفرع قبل الاستمرار");
         const original = matches[0] ?? scope;
         const envelope = await loadFinancialIntent<DigitalWorkspaceCommand>(original);
@@ -120,7 +126,8 @@ export function useDurableDigitalSale(
         const nextActive = envelope ? { scope: original, envelope } : null;
         held.current = nextActive;
         unreadableRef.current = false;
-        scopeCacheRef.current.set(key, { active: nextActive, unreadableError: null });
+        unreadableScopesRef.current = [];
+        scopeCacheRef.current.set(key, { active: nextActive, unreadableError: null, unreadableScopes: [] });
         setPending(nextActive != null);
         setUnreadable(false);
         setReadyKey(key);
@@ -130,7 +137,8 @@ export function useDurableDigitalSale(
         const msg = err instanceof Error ? err.message : "تعذّرت قراءة أمر البيع المحفوظ";
         held.current = null;
         unreadableRef.current = true;
-        scopeCacheRef.current.set(key, { active: null, unreadableError: msg });
+        unreadableScopesRef.current = candidateScopes;
+        scopeCacheRef.current.set(key, { active: null, unreadableError: msg, unreadableScopes: candidateScopes });
         setPending(false);
         setUnreadable(true);
         setError(msg);
@@ -442,25 +450,32 @@ export function useDurableDigitalSale(
     await perform(async () => {
       if (unreadableRef.current) {
         const cleanReason = (options?.reason ?? "").trim() || "عزل سجل عملية رقمية محلي تالف باعتماد المدير";
-        const rawInfo = await inspectRawFinancialIntentDigest(scope);
-        await cancelMut.mutateAsync({
-          branchId: scope.branchId,
-          reason: cleanReason,
-          managerApproval: approval,
-          unreadableOverride: {
-            scopeKey: rawInfo.scopeKey,
-            rawSha256: rawInfo.rawSha256,
-            excludeClientRequestIds: options?.excludeClientRequestIds ?? [],
-          },
-        });
-        await quarantineUnreadableFinancialIntent(scope);
+        const targetScopes = unreadableScopesRef.current.length ? unreadableScopesRef.current : [scope];
+        for (const targetScope of targetScopes) {
+          const rawInfo = await inspectRawFinancialIntentDigest(targetScope);
+          await cancelMut.mutateAsync({
+            branchId: targetScope.branchId,
+            reason: cleanReason,
+            managerApproval: approval,
+            unreadableOverride: {
+              scopeKey: rawInfo.scopeKey,
+              rawSha256: rawInfo.rawSha256,
+              excludeClientRequestIds: options?.excludeClientRequestIds ?? [],
+            },
+          });
+        }
+        for (const targetScope of targetScopes) {
+          await quarantineUnreadableFinancialIntent(targetScope);
+          scopeCacheRef.current.set(financialIntentScopeKey(targetScope), { active: null, unreadableError: null, unreadableScopes: [] });
+        }
         unreadableRef.current = false;
-        scopeCacheRef.current.set(key, { active: null, unreadableError: null });
+        unreadableScopesRef.current = [];
+        scopeCacheRef.current.set(key, { active: null, unreadableError: null, unreadableScopes: [] });
         setUnreadable(false);
         setPending(false);
         setNeedsManager(false);
         setError(null);
-        cb.current.onRefunded?.(scope, { quarantined: true });
+        cb.current.onRefunded?.(targetScopes[0] ?? scope, { quarantined: true });
         return;
       }
 

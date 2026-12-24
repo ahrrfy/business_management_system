@@ -226,5 +226,17 @@ describe("server-proven rejected closure",()=>{
    await act(async()=>{await api.managerResolveWorkspace({barcode:"MGR-2-999999"},{reason:"تلف سجل المتصفح بعد انقطاع التيار"});});
    expect(api.unreadable).toBe(false);expect(api.pending).toBe(false);expect(state.saved.has(JSON.stringify(pos))).toBe(false);
    expect(state.onReleased).toHaveBeenCalledWith(pos,{quarantined:true});
+
+   // 4) Cross-branch DIGITAL_INVOICE unreadable quarantine targets original matching branch scope(s)
+   state.onReleased.mockClear();
+   state.saved.set(JSON.stringify(invoice),{id:"corrupt-inv-1",createdAt:new Date().toISOString(),payload:command("INVOICE","CREDIT")});
+   state.failLoad=true;
+   await act(async()=>root.unmount());element.remove();await mount({...invoice,branchId:8});
+   expect(api.unreadable).toBe(true);
+   state.cancel.mockResolvedValueOnce({intentId:0,outcome:"CANCELLED",quarantined:true,preserveCart:false});
+   await act(async()=>{await api.managerResolveWorkspace({barcode:"MGR-2-999999"},{reason:"عزل فاتورة تالفة على الفرع الأصلي"});});
+   expect(state.cancel.mock.calls.at(-1)?.[0]).toMatchObject({branchId:1});
+   expect(state.saved.has(JSON.stringify(invoice))).toBe(false);
+   expect(api.unreadable).toBe(false);
  });
 });
