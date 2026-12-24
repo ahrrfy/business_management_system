@@ -45,6 +45,7 @@ import { D, fmt, round2 } from "@/lib/money";
 import { notify, notifyPrintFailure } from "@/lib/notify";
 import { buildDraftPayload } from "@/components/reception/draftPayloadBuilder";
 import { useReceptionDigitalCheckout } from "@/components/digitalCards/useReceptionDigitalCheckout";
+import { DigitalWorkspaceRecovery, guardDigitalWorkspaceAction, notifyDigitalWorkspaceNotAdmitted, notifyDigitalWorkspaceRefunded } from "@/components/digitalCards/useDurableDigitalSale";
 import { toDigitalPrepareLine } from "@/components/pos/digitalBasket";
 import { trpc } from "@/lib/trpc";
 import { ACTION_LABELS } from "@shared/actionLabels";
@@ -288,11 +289,20 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
       void utils.shifts.current.invalidate();
       resetAfterCommittedWorkspace();
     },
-    onRefunded: (amount) => { setFulfillIntentId(null); notify.ok(D(amount).gt(0) ? `سُوّي رد المبلغ الأصلي ${fmt(amount)} د.ع` : "أُغلق أمر البيع بعد حسم العملية"); resetAfterCommittedWorkspace(); },
-    onNotAdmitted: (cause) => { setFulfillIntentId(null); reqIdRef.current = crypto.randomUUID(); setPaymentReference(""); if (!cause) notify.ok("أُغلق الطلب المرفوض بلا قبض؛ صحح السلة"); },
+    onRefunded: (amount, meta) => {
+      setFulfillIntentId(null);
+      notifyDigitalWorkspaceRefunded(notify, meta, { releasedTitle: (id) => `رُحّلت العملية #${id} لطابور معالجة الإدارة وفُتحت شاشة الاستقبال`, releasedDesc: "لا تُعد بيع نفس الطلب قبل قرار المدير؛ تبقى الوردية محمية حتى حسمها.", quarantinedTitle: "عُزل السجل المحلي التالف وفُتحت شاشة الاستقبال باعتماد المدير", fallbackTitle: D(amount).gt(0) ? `سُوّي رد المبلغ الأصلي ${fmt(amount)} د.ع` : "أُغلق أمر البيع بعد حسم العملية" });
+      resetAfterCommittedWorkspace();
+    },
+    onNotAdmitted: (cause) => {
+      setFulfillIntentId(null); reqIdRef.current = crypto.randomUUID(); setPaymentReference("");
+      notifyDigitalWorkspaceNotAdmitted(notify, cause, cart.length === 0, "أُلغيت المحاولة المحفوظة السابقة وفُتحت شاشة الاستقبال", "أُلغيت المحاولة المحفوظة بلا قبض؛ يمكنك تصحيح المرجع أو السلة");
+    },
   });
-  const digitalWorkspaceLocked = !!me.data && (!digitalCheckout.ready || digitalCheckout.pending);
+  const showReceptionDigitalRecovery = !!me.data && (digitalCheckout.pending || digitalCheckout.unreadable);
+  const digitalWorkspaceLocked = !!me.data && (!digitalCheckout.ready || digitalCheckout.pending || digitalCheckout.unreadable);
   const submitting = checkoutSubmitting || digitalCheckout.busy || digitalWorkspaceLocked;
+  const scannerLocked = checkoutSubmitting || digitalCheckout.busy || showReceptionDigitalRecovery;
   const guardedSetClosing: typeof setClosing = (next) => {
     const value = typeof next === "function" ? next(closing) : next;
     if (value && digitalWorkspaceLocked) { notify.warn("استكمل عملية الكروت المحفوظة أو حسم مراجعتها قبل إغلاق الوردية من هذه الشاشة"); return; }
@@ -496,8 +506,12 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
 
   /** يضيف صنفاً جاهزاً (بلا تخصيص) بسعره العادي — يدمج مع سطرٍ مطابق ويصعّده لأول السلة ليبقى ظاهراً للكاشير. */
   const { addRow, addManualService, changeQty, removeRow, addPlainFromCustomization, changeLineUnit, changeLineRecipeSelections, addDirectLine, saveCustomization, addDigitalBasket } = useReceptionCartEditing({ clearCouponIfApplied, setCart, setSelKey, setAddTick, canActionRef, offline, activeDraft, branchId, setInvoiceDiscountPct, setCardsOpen, effectiveTier, setShowCustomization, setSearch, setShowDrop, searchRef, showCustomization, cartSectionRef, selKey, onPickRecipeVariants });
+  const guardedReceptionAddRow = useCallback(
+    guardDigitalWorkspaceAction({ locked: showReceptionDigitalRecovery, busy: digitalCheckout.busy, waitReady: Boolean(me.data && !digitalCheckout.ready), whenReady: digitalCheckout.whenReady, onWarn: () => notify.warn("استكمل عملية الكروت المحفوظة أو احسمها قبل إضافة أصناف جديدة") }, addRow),
+    [addRow, digitalCheckout, me.data, showReceptionDigitalRecovery],
+  );
   async function clearCart() {
-    if (draftTransitionPending || draftPromotionFlightRef.current || cart.length === 0) return;
+    if (digitalWorkspaceLocked || digitalCheckout.busy || draftTransitionPending || draftPromotionFlightRef.current || cart.length === 0) return;
     if (draftPromotionPending) { notify.warn("لا تفرّغ محاولة حفظ غير محسومة", "اضغط حفظ الطلب مرة أخرى للتحقق من نتيجتها أولاً؛ التفريغ الآن قد يتيح إنشاء طلب مكرر."); return; }
     if (!(await confirm({
       variant: "warning",
@@ -512,7 +526,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
   }
 
   // ───── الباركود ───────────────────────────────────────────────────────────
-  const { blockingDialogOpen, handleSearchScan } = useReceptionScanner({ paymentEditorOpen: splitTender.editorOpen || paymentsOpen || couponOpen || Boolean(discountFor), draftResumeEpochRef, barcodePricingContextRef, requireAction, offline, effectiveTier, branchId, utils, customer, addRow, draftPromotionFlightRef, draftTransitionPending, setSearch, setCustomer, linkCustomer: phoneCustomer.linkCustomer, onHydrateScannedTier: (nextTier) => { setTierOverride(null); setHydratedAutomaticTier(nextTier); setDeferred(false); clearCouponIfApplied(); }, depositOpen, cardsOpen, fulfillIntentId, closing, deliveryDialogOpen, customerContextId, showInbox, showCustomization, cashDropping, approvalAsk, showReceiptOverlay, submitting, setShowDrop });
+  const { blockingDialogOpen, handleSearchScan } = useReceptionScanner({ paymentEditorOpen: splitTender.editorOpen || paymentsOpen || couponOpen || Boolean(discountFor), draftResumeEpochRef, barcodePricingContextRef, requireAction, offline, effectiveTier, branchId, utils, customer, addRow: guardedReceptionAddRow, draftPromotionFlightRef, draftTransitionPending, setSearch, setCustomer, linkCustomer: phoneCustomer.linkCustomer, onHydrateScannedTier: (nextTier) => { setTierOverride(null); setHydratedAutomaticTier(nextTier); setDeferred(false); clearCouponIfApplied(); }, depositOpen, cardsOpen, fulfillIntentId, closing, deliveryDialogOpen, customerContextId, showInbox, showCustomization, cashDropping, approvalAsk, showReceiptOverlay, submitting: scannerLocked, setShowDrop });
   // إصلاح (٧/٨، طلب مالك): أزرار الفواتير/الطلبات/الحجوزات/الوردية… تنتقل إلى الشريط العلوي
   // المشترك بين الأوضاع الثلاثة (بجانب زرّ «الفواتير» الأصلي، الذي تستبدله محطة الاستقبال بنسخةٍ
   // أغنى) — عبر portal إلى المُقبس `#pos-header-actions` الذي يرسمه PointOfSale.tsx. الـportal
@@ -1135,7 +1149,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
     };
   });
 
-  useReceptionShortcuts({ draftTransitionPending, blockingDialogOpen, showCustomization: !!showCustomization,
+  useReceptionShortcuts({ digitalWorkspaceLocked: showReceptionDigitalRecovery || digitalCheckout.busy, draftTransitionPending, blockingDialogOpen, showCustomization: !!showCustomization,
     showReceiptOverlay, cashDropping, approvalOpen: !!approvalAsk, showInbox, depositMenuOpen,
     discountOpen: !!discountFor, showDrop, cardsOpen, offline, depositOpen,
     canOpenCards: canAction("digitalCards.pos.listCards"), onReprint: () => reprintLastRef.current?.(),
@@ -1176,19 +1190,17 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
           isElevatedRole={isElevatedRole}
         />
       )}
+      {(showReceptionDigitalRecovery || digitalCheckout.error) && (
+        <DigitalWorkspaceRecovery workspace={digitalCheckout} busy={digitalCheckout.busy} onBeforeManagerAction={reservePrintWindow} onReleasePrint={releaseReservedPrintWindow} onError={notify.err} />
+      )}
+      <fieldset disabled={showReceptionDigitalRecovery || digitalCheckout.busy} className="contents">
       {/* أربع مناطق حقيقية: تفاصيل أمر الشغل جزء من السلة، فلا نكررها كمرحلة مستقلة. */}
-      <ReceptionWorkspaceHeader compactHeader={compactHeader} customerSectionRef={customerSectionRef} canReadChannels={canReadChannels} setShowInbox={setShowInbox} channel={channel} setChannel={setChannel} setChannelHandle={setChannelHandle} channelHandle={channelHandle} phoneCustomer={phoneCustomer} canCreateCustomer={canCreateCustomer} canReadCustomerContext={canReadCustomerContext} effectiveTier={effectiveTier} tierOverride={tierOverride} setTierOverride={setTierOverride} setHydratedAutomaticTier={setHydratedAutomaticTier} setDeferred={setDeferred} clearCouponIfApplied={clearCouponIfApplied} setCustomerContextId={setCustomerContextId} searchWrapRef={searchWrapRef} searchRef={searchRef} search={search} setSearch={setSearch} setShowDrop={setShowDrop} handleSearchScan={handleSearchScan} searchSettled={searchSettled} results={results} addRow={addRow} showDrop={showDrop} debounced={debounced} resultsEmpty={resultsEmpty} addManualService={addManualService} canActionRef={canActionRef} setCardsOpen={setCardsOpen} offline={offline} canAction={canAction} headerActionsNode={headerActionsNode} bridge={bridge} testServerPrint={testServerPrint} connectPrinter={connectPrinter} printerReady={printerReady} lastSale={lastSale} setCashDropping={setCashDropping} setClosing={guardedSetClosing} shift={shift} branchId={branchId} me={me} activeDraft={activeDraft} cart={cart} hasDigitalCards={hasDigitalCards} draftPromotionPending={draftPromotionPending} saveDraft={saveDraft} resumeDraft={resumeDraft} printDraftTicketById={printDraftTicketById} />
+      <ReceptionWorkspaceHeader compactHeader={compactHeader} customerSectionRef={customerSectionRef} canReadChannels={canReadChannels} setShowInbox={setShowInbox} channel={channel} setChannel={setChannel} setChannelHandle={setChannelHandle} channelHandle={channelHandle} phoneCustomer={phoneCustomer} canCreateCustomer={canCreateCustomer} canReadCustomerContext={canReadCustomerContext} effectiveTier={effectiveTier} tierOverride={tierOverride} setTierOverride={setTierOverride} setHydratedAutomaticTier={setHydratedAutomaticTier} setDeferred={setDeferred} clearCouponIfApplied={clearCouponIfApplied} setCustomerContextId={setCustomerContextId} searchWrapRef={searchWrapRef} searchRef={searchRef} search={search} setSearch={setSearch} setShowDrop={setShowDrop} handleSearchScan={handleSearchScan} searchSettled={searchSettled} results={results} addRow={guardedReceptionAddRow} showDrop={showDrop} debounced={debounced} resultsEmpty={resultsEmpty} addManualService={addManualService} canActionRef={canActionRef} setCardsOpen={setCardsOpen} offline={offline} canAction={canAction} headerActionsNode={headerActionsNode} bridge={bridge} testServerPrint={testServerPrint} connectPrinter={connectPrinter} printerReady={printerReady} lastSale={lastSale} setCashDropping={setCashDropping} setClosing={guardedSetClosing} shift={shift} branchId={branchId} me={me} activeDraft={activeDraft} cart={cart} hasDigitalCards={hasDigitalCards} draftPromotionPending={draftPromotionPending} saveDraft={saveDraft} resumeDraft={resumeDraft} printDraftTicketById={printDraftTicketById} />
 
-      {(digitalCheckout.pending || digitalCheckout.error || !digitalCheckout.ready) && <div className="mx-2 border p-3 text-sm" role="status">
-        {digitalCheckout.error ?? (digitalCheckout.pending ? "عملية كروت محفوظة قيد الاستكمال. لا تقبض المبلغ ولا تصدر الكروت مرة ثانية." : "جارٍ التحقق من العمليات المحفوظة…")}
-        {digitalCheckout.pending && <Button type="button" size="sm" variant="outline" className="ms-3" disabled={digitalCheckout.busy} onClick={() => { reservePrintWindow(); void digitalCheckout.retry().catch((err) => { releaseReservedPrintWindow(); notify.err(err); }); }}>استكمال العملية الأصلية</Button>}
-        {digitalCheckout.canCloseRejected && <Button type="button" size="sm" variant="outline" className="ms-2" disabled={digitalCheckout.busy} onClick={() => void digitalCheckout.closeRejected()?.catch(notify.err)}>طلب إغلاق مرفوض لم يُقبض</Button>}
-      </div>}
-      {hasDigitalCards && !digitalCheckout.pending && <label className="mx-2 flex items-start gap-2 border p-3 text-sm">
+      {hasDigitalCards && !digitalCheckout.pending && !digitalCheckout.unreadable && <label className="mx-2 flex items-start gap-2 border p-3 text-sm">
         <input type="checkbox" checked={digitalCaptureConfirmed} disabled={!digitalCheckout.ready || checkoutSubmitting} onChange={(event) => setDigitalCaptureConfirmed(event.target.checked)} />
         {method === "CARD" ? "تحققت من نجاح دفع كامل المبلغ على جهاز البطاقة ومن مرجع العملية المدخل" : "تحققت من استلام كامل المبلغ نقداً قبل إصدار الكروت"}
       </label>}
-      <fieldset disabled={digitalWorkspaceLocked} className="contents">
       {/* ─── الجسم: عمود السلة يملأ العرض؛ لوحة الدفع شريطٌ مستقلّ أسفله (خارج الحشوة، حافّة-لحافّة) ─── */}
       <div className="flex min-h-0 flex-1 flex-col gap-2 p-2 pb-0">
         <ReceptionCartDuplicateAlert branchId={branchId} phone={receptionPhone || customer.phone || orderDelivery?.recipientPhone || ""} customerId={customer.customerId}
@@ -1381,6 +1393,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
         digitalCheckoutBusy={digitalCheckout.busy}
         digitalCheckoutError={digitalCheckout.error}
         finalizeDigitalPrepared={(id) => digitalCheckout.finalizePrepared(id)}
+        cancelDigitalPrepared={(id) => digitalCheckout.syncCancelledIntent(id)}
         extraChargesOpen={extraChargesOpen}
         setExtraChargesOpen={setExtraChargesOpen}
         extraChargesContent={isValidElement(extraCheckout.slot) ? cloneElement(extraCheckout.slot as React.ReactElement<Record<string, unknown>>, { alwaysExpanded: true, collectionMode: (deferred ? (previewUpfrontExtraD.gt(0) ? "PARTIAL" : "CREDIT") : orderDelivery ? (previewUpfrontExtraD.gt(0) ? (previewUpfrontExtraD.lt(extraChargeAmount) ? "PARTIAL" : "UPFRONT") : "COD") : (splitTender.active || payInput.trim() !== "") && previewUpfrontExtraD.lt(extraChargeAmount) ? (previewUpfrontExtraD.gt(0) ? "PARTIAL" : "CREDIT") : hasCustom && sumDirect === 0 && !payInput.trim() && !splitTender.active ? "COD" : "UPFRONT") as CashierCollectionMode, upfrontExtraAmount: previewUpfrontExtraD.toFixed(2), deferredExtraAmount: (extraChargeAmount.minus(previewUpfrontExtraD).gt(0) ? extraChargeAmount.minus(previewUpfrontExtraD) : D(0)).toFixed(2), firstMethodLabel: splitTender.active ? undefined : PAY_METHOD_LABEL[method] }) : extraCheckout.slot}

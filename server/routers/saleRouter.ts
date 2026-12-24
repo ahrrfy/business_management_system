@@ -81,7 +81,7 @@ import { getDb } from "../db";
 import { logger } from "../logger";
 import { users } from "../../drizzle/schema";
 import { localDayStart, localNextDayStart } from "../services/dateRange";
-import { verifyPassword } from "../auth/password";
+import { DUMMY_STORED, verifyPassword } from "../auth/password";
 import {
   isAccountAuthenticationLocked,
   recordAccountAuthenticationFailure,
@@ -423,12 +423,16 @@ export async function verifyManagerApproval(
     }
 
     if (ident) {
+      const lookup = ident.toLowerCase();
+      const isEmail = ident.includes("@");
       u = (
         await db
           .select()
           .from(users)
           .where(
-            or(eq(users.email, ident.toLowerCase()), eq(users.username, ident)),
+            isEmail
+              ? eq(users.email, lookup)
+              : or(eq(users.username, lookup), eq(users.username, ident)),
           )
           .limit(1)
       )[0];
@@ -445,9 +449,9 @@ export async function verifyManagerApproval(
       });
     }
 
-    const pinMatch = u?.pinHash
-      ? await verifyPassword(pinVal, u.pinHash)
-      : false;
+    const hasPinHash = Boolean(u?.pinHash);
+    const verifiedPin = await verifyPassword(pinVal, u?.pinHash ?? DUMMY_STORED);
+    const pinMatch = Boolean(u && hasPinHash && verifiedPin);
     const eligibility = u ? await evaluateManagerApprovalAuthority(u) : { eligible: false };
     const isManagerOrOwner = eligibility.eligible;
     ok = Boolean(
@@ -468,24 +472,30 @@ export async function verifyManagerApproval(
       failureReason = "wrong_pin";
     }
   }
-  // المسار الثالث: البريد وكلمة المرور الكلاسيكي (التوافق الكامل)
+  // المسار الثالث: اسم المستخدم (أو البريد) وكلمة المرور
   else if (explicitMethod === "PASSWORD" || (!explicitMethod && hasPassword)) {
     method = "PASSWORD";
-    const email = (appRec.email ?? "").trim().toLowerCase();
+    const rawIdent = (
+      appRec.identifier ||
+      appRec.username ||
+      appRec.email ||
+      ""
+    ).trim();
+    const lookup = rawIdent.toLowerCase();
     const pwd = appRec.password ?? "";
 
-    if (!email || !pwd) {
+    if (!rawIdent || !pwd) {
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: appErrorMessage({
           what: "بيانات اعتماد كلمة المرور غير مكتملة",
-          why: "يلزم إدخال البريد الإلكتروني وكلمة المرور",
-          doThis: "أدخل البريد الإلكتروني وكلمة المرور وأعد المحاولة",
+          why: "يلزم إدخال اسم المستخدم (أو البريد الإلكتروني) وكلمة المرور",
+          doThis: "أدخل اسم مستخدم المدير وكلمة المرور وأعد المحاولة",
         }),
       });
     }
 
-    attemptKey = email;
+    attemptKey = `pwd:${lookup}`;
 
     const keysToTrack = [attemptKey];
     if (actorKey) keysToTrack.push(actorKey);
@@ -502,7 +512,7 @@ export async function verifyManagerApproval(
         outcome: "FAILURE",
         newValue: {
           method,
-          email,
+          identifier: lookup,
           attempts: mgrApprovalAttempts.get(attemptKey)?.length ?? 0,
         },
       });
@@ -516,11 +526,16 @@ export async function verifyManagerApproval(
       });
     }
 
+    const isEmail = rawIdent.includes("@");
     u = (
       await db
         .select()
         .from(users)
-        .where(or(eq(users.email, email), eq(users.username, email)))
+        .where(
+          isEmail
+            ? eq(users.email, lookup)
+            : or(eq(users.username, lookup), eq(users.username, rawIdent)),
+        )
         .limit(1)
     )[0];
 
@@ -535,7 +550,9 @@ export async function verifyManagerApproval(
       });
     }
 
-    const pwdMatch = u ? await verifyPassword(pwd, u.passwordHash) : false;
+    const hasPasswordHash = Boolean(u?.passwordHash);
+    const verifiedPwd = await verifyPassword(pwd, u?.passwordHash ?? DUMMY_STORED);
+    const pwdMatch = Boolean(u && hasPasswordHash && verifiedPwd);
     const eligibility = u ? await evaluateManagerApprovalAuthority(u) : { eligible: false };
     const isManagerOrOwner = eligibility.eligible;
     ok = Boolean(
@@ -589,7 +606,7 @@ export async function verifyManagerApproval(
     });
 
     let msg =
-      "موافقة المدير غير صالحة (تأكّد من البريد وكلمة المرور وأنّ الحساب مدير).";
+      "موافقة المدير غير صالحة (تأكّد من اسم المستخدم أو البريد وكلمة المرور وأنّ الحساب مدير مفعّل).";
     if (method === "BARCODE") {
       msg =
         "رمز باركود المدير غير صالح (تأكّد من مسح شارة مدير صالحة لهذا الفرع ومفعّلة).";

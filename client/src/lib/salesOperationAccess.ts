@@ -87,6 +87,7 @@ export function salesDigitalAllowed(
     "digitalCards.sales.getIntent",
     "digitalCards.sales.claimExecution",
     "digitalCards.sales.markExecution",
+    "digitalCards.sales.cancelIntent",
     "digitalCards.sales.finalize",
   ].every((path) => salesOperationAllowed(user, path, true));
 }

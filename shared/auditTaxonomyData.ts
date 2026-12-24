@@ -1037,6 +1037,8 @@ export const AUDIT_ACTION_AR: Readonly<Record<string, string>> = {
   "digitalCards.admission.closedWithoutPayment": "إغلاق نية بيع رقمي غير مسدّدة دون أثر مالي",
   "digitalCards.capture.recoveryRequested": "طلب استرداد مبلغ محجوز لعملية بيع رقمي",
   "digitalCards.refund.reservationReleased": "تحرير حجز محفظة رقمية بعد استرداد المبلغ",
+  "digitalCards.workspace.releasedToServerReview": "تحرير تبويب الكاشير وترحيل العملية الرقمية لطابور مراجعة الإدارة",
+  "digitalCards.workspace.unreadableQuarantined": "عزل سجل عملية رقمية محلي تالف وفك قفل الشاشة باعتماد المدير",
   "customer.receptionResolveCreate": "تسجيل عميل جديد سريع من محطة الاستقبال",
   "customer.autoSettle": "مقاصّة وتسوية تلقائية لذمّة عميل",
   "customer.balanceProjection.reconciled": "مطابقة وتصحيح الرصيد الدفتري لعميل",

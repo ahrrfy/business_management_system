@@ -85,6 +85,7 @@ describe("sales operation choices", () => {
       "digitalCards.sales.getIntent",
       "digitalCards.sales.claimExecution",
       "digitalCards.sales.markExecution",
+      "digitalCards.sales.cancelIntent",
       "digitalCards.sales.finalize",
     ];
     expect(salesDigitalAllowed(user(paths))).toBe(true);

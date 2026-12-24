@@ -18,9 +18,13 @@ export const managerApprovalSchema = z.union([
   }),
   z.object({
     method: z.literal("PASSWORD"),
-    email: z.string().min(1, "البريد الإلكتروني مطلوب"),
+    identifier: z.string().min(1).optional(),
+    username: z.string().min(1).optional(),
+    email: z.string().min(1).optional(),
     password: z.string().min(1, "كلمة المرور مطلوبة"),
-  }).passthrough(),
+  }).passthrough().refine((d) => !!(d.identifier?.trim() || d.username?.trim() || d.email?.trim()), {
+    message: "يجب إدخال اسم المستخدم أو البريد الإلكتروني",
+  }),
   z.object({
     method: z.literal("BARCODE"),
     barcode: z.string().min(1, "رمز الباركود مطلوب"),
@@ -40,9 +44,13 @@ export const managerApprovalSchema = z.union([
   }),
   z.object({
     method: z.enum(["BARCODE", "PIN", "PASSWORD"]).optional(),
-    email: z.string().min(1, "البريد الإلكتروني مطلوب"),
+    identifier: z.string().min(1).optional(),
+    username: z.string().min(1).optional(),
+    email: z.string().min(1).optional(),
     password: z.string().min(1, "كلمة المرور مطلوبة"),
-  }).passthrough(),
+  }).passthrough().refine((d) => !!(d.identifier?.trim() || d.username?.trim() || d.email?.trim()), {
+    message: "يجب إدخال اسم المستخدم أو البريد الإلكتروني",
+  }),
   z.object({
     method: z.enum(["BARCODE", "PIN", "PASSWORD"]).optional(),
     barcode: z.string().min(1).optional(),
@@ -56,7 +64,7 @@ export const managerApprovalSchema = z.union([
       !!(
         d.barcode?.trim() ||
         (d.pin?.trim() && (d.identifier?.trim() || d.username?.trim() || d.email?.trim())) ||
-        (d.email?.trim() && d.password)
+        (d.password && (d.identifier?.trim() || d.username?.trim() || d.email?.trim()))
       ),
     { message: "بيانات اعتماد المدير غير مكتملة" }
   ),

@@ -4,9 +4,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FinancialIntent, FinancialIntentScope } from "@/lib/persistedFinancialIntent";
 const state = vi.hoisted(() => ({
-  saved: new Map<string, FinancialIntent<unknown>>(), failSave: false, losePrepare: false, loseFinalize: false,
+  saved: new Map<string, FinancialIntent<unknown>>(), failSave: false, failLoad: false, losePrepare: false, loseFinalize: false,
   intents: new Map<string, number>(), invoices: new Map<number, number>(), status: "EXECUTED", refunded: false,
-  prepare: vi.fn(), finalize: vi.fn(), initiate: vi.fn(), confirm: vi.fn(), read: vi.fn(), completed: vi.fn(), prepared: vi.fn(), onRefunded: vi.fn(), onNotAdmitted: vi.fn(),
+  prepare: vi.fn(), finalize: vi.fn(), cancel: vi.fn(), initiate: vi.fn(), confirm: vi.fn(), read: vi.fn(), completed: vi.fn(), prepared: vi.fn(), onRefunded: vi.fn(), onNotAdmitted: vi.fn(),
 }));
 vi.mock("@/lib/confirm", () => ({ confirm: async () => true }));
 vi.mock("@/lib/offline/outbox", () => ({ getDeviceCode: async () => "reception-device-1" }));
@@ -16,7 +16,15 @@ vi.mock("@/lib/persistedFinancialIntent", () => ({
     const code = (error as { data?: { code?: unknown } } | null)?.data?.code;
     return typeof code === "string" && ["BAD_REQUEST", "FORBIDDEN", "UNAUTHORIZED", "NOT_FOUND", "CONFLICT", "PRECONDITION_FAILED", "TOO_MANY_REQUESTS"].includes(code);
   },
-  loadFinancialIntent: async (scope: unknown) => state.saved.get(JSON.stringify(scope)) ?? null,
+  loadFinancialIntent: async (scope: unknown) => {
+    if (state.failLoad) throw Error("corrupted-aes-gcm");
+    return state.saved.get(JSON.stringify(scope)) ?? null;
+  },
+  quarantineUnreadableFinancialIntent: async (scope: unknown) => {
+    const key = JSON.stringify(scope);
+    state.saved.delete(key);
+    return { scopeKey: key, rawSha256: "deadbeef12345678" };
+  },
   reserveFinancialIntent: async (scope: unknown, envelope: FinancialIntent<unknown>) => {
     if (state.failSave) throw Error("quota");
     const key = JSON.stringify(scope); if (!state.saved.has(key)) state.saved.set(key, structuredClone(envelope)); return state.saved.get(key);
@@ -25,7 +33,11 @@ vi.mock("@/lib/persistedFinancialIntent", () => ({
 }));
 vi.mock("@/lib/trpc", () => ({ trpc: {
   useUtils: () => ({ digitalCards: { sales: { getIntent: { fetch: state.read } } } }),
-  digitalCards: { sales: { prepare: { useMutation: () => ({ mutateAsync: state.prepare }) }, finalize: { useMutation: () => ({ mutateAsync: state.finalize }) } } },
+  digitalCards: { sales: {
+    prepare: { useMutation: () => ({ mutateAsync: state.prepare }) },
+    finalize: { useMutation: () => ({ mutateAsync: state.finalize }) },
+    cancelIntent: { useMutation: () => ({ mutateAsync: state.cancel }) },
+  } },
   reception: { initiateExternalPayment: { useMutation: () => ({ mutateAsync: state.initiate }) }, confirmExternalPayment: { useMutation: () => ({ mutateAsync: state.confirm }) } },
 } }));
 import { useReceptionDigitalCheckout, type ReceptionDigitalCommand } from "./useReceptionDigitalCheckout";
@@ -45,7 +57,7 @@ async function mount() { element = document.createElement("div"); document.body.
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.clearAllMocks(); state.saved.clear(); state.intents.clear(); state.invoices.clear();
-  state.failSave = false; state.losePrepare = false; state.loseFinalize = false; state.status = "EXECUTED"; state.refunded = false;
+  state.failSave = false; state.failLoad = false; state.losePrepare = false; state.loseFinalize = false; state.status = "EXECUTED"; state.refunded = false;
   state.initiate.mockResolvedValue({ attemptId: 44, state: "CONFIRMED" }); state.confirm.mockResolvedValue({ attemptId: 44 });
   state.prepare.mockImplementation(async (input: { clientRequestId: string }) => {
     if (!state.intents.has(input.clientRequestId)) state.intents.set(input.clientRequestId, 9);
@@ -115,5 +127,35 @@ describe("durable digital reception command", () => {
     expect(state.prepare).toHaveBeenCalledOnce();
     expect(state.prepare.mock.calls[0][0]).toMatchObject({ clientRequestId: "original", paymentMethod: "CARD", closeRejectedWithoutPayment: true });
     expect(api.pending).toBe(false); expect(state.saved.size).toBe(0); expect(state.onNotAdmitted).toHaveBeenCalledOnce();
+  });
+
+  it("supports REVERSED card settlement, closed-shift fallback, manager release to review, and unreadable quarantine in Reception", async () => {
+    state.saved.set(JSON.stringify(scope), { id: "original", createdAt: new Date().toISOString(), payload: { ...candidate(), version: 1, deviceId: "reception-device-1" } });
+    await mount();
+    expect(api.pending).toBe(true);
+
+    // Closed-shift duplicate reference fallback to Bucket A cancelIntent
+    const dupErr = Object.assign(new Error("مرجع العملية مستهلك مسبقاً"), { data: { code: "CONFLICT" } });
+    state.initiate.mockRejectedValueOnce(dupErr);
+    state.prepare.mockRejectedValueOnce(Object.assign(new Error("الوردية مغلقة"), { data: { code: "PRECONDITION_FAILED" } }));
+    state.cancel.mockResolvedValueOnce({ intentId: 88, outcome: "CANCELLED", noAdmissionClosed: true, preserveCart: true });
+    await act(async () => { await expect(api.retry()).rejects.toThrow("مرجع العملية مستهلك مسبقاً"); });
+    expect(api.pending).toBe(false); expect(state.saved.size).toBe(0); expect(state.onNotAdmitted).toHaveBeenCalledOnce();
+
+    // Manager release to server review (Bucket C)
+    state.saved.set(JSON.stringify(scope), { id: "original-c", createdAt: new Date().toISOString(), payload: { ...candidate("original-c"), version: 1, deviceId: "reception-device-1" } });
+    await act(async () => root.unmount()); element.remove(); await mount();
+    state.cancel.mockResolvedValueOnce({ intentId: 91, outcome: "NEEDS_REVIEW", releasedToReview: true, preserveCart: false });
+    await act(async () => { await api.managerResolveWorkspace({ identifier: "manager", password: "SECRET" }, "ترحيل للمراجعة"); });
+    expect(api.pending).toBe(false); expect(state.saved.size).toBe(0);
+    expect(state.onRefunded).toHaveBeenCalledWith("0.00", { releasedToReview: true, intentId: 91 });
+
+    // Unreadable IndexedDB record (Bucket D)
+    state.failLoad = true;
+    await act(async () => root.unmount()); element.remove(); await mount();
+    expect(api.ready).toBe(true); expect(api.unreadable).toBe(true);
+    state.cancel.mockResolvedValueOnce({ intentId: 0, outcome: "CANCELLED", quarantined: true, preserveCart: false });
+    await act(async () => { await api.managerResolveWorkspace({ pin: "1234", identifier: "mgr_iraq" }, "تلف سجل الاستقبال بعد انقطاع الكهرباء"); });
+    expect(api.unreadable).toBe(false);
   });
 });

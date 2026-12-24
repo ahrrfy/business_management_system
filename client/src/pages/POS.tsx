@@ -1,5 +1,12 @@
 import { digitalRecoveredReceiptMoney } from "@/components/pos/posShared";
-import { DigitalWorkspaceRecovery, useDurableDigitalSale, type DigitalWorkspaceCommand } from "@/components/digitalCards/useDurableDigitalSale";
+import {
+  DigitalWorkspaceRecovery,
+  guardDigitalWorkspaceAction,
+  notifyDigitalWorkspaceNotAdmitted,
+  notifyDigitalWorkspaceRefunded,
+  useDurableDigitalSale,
+  type DigitalWorkspaceCommand,
+} from "@/components/digitalCards/useDurableDigitalSale";
 import { digitalWorkspaceScopes, loadFinancialIntent, type FinancialIntentScope } from "@/lib/persistedFinancialIntent";
 import { deliveryFeeTenderForGoods } from "@/components/pos/feeTenderUi";
 /**
@@ -367,6 +374,7 @@ export default function POS() {
   const canSubmitSale = me.data
     ? cartHasDigital
       ? lifecycleActionAllowed(me.data, "digitalCards.sales.prepare", true) &&
+        lifecycleActionAllowed(me.data, "digitalCards.sales.cancelIntent", true) &&
         lifecycleActionAllowed(me.data, "digitalCards.sales.finalize", true)
       : lifecycleActionAllowed(me.data, "sales.create", true)
     : Boolean(offline && !cartHasDigital && offlinePermSnap?.canCreateRetailSale === true);
@@ -467,8 +475,18 @@ export default function POS() {
   const tabIdFromScope=(s?:FinancialIntentScope)=>(s?.target.startsWith("tab:")?Number(s.target.slice(4)):activeId)||activeId;
   const durable=useDurableDigitalSale(digitalScope,{
     onError:(err)=>{releaseReservedPrintWindow();notify.err(err);},
-    onNotAdmitted:(cause,originScope)=>{digitalCheckoutRef.current=null;patchTab(tabIdFromScope(originScope),{clientRequestId:crypto.randomUUID(),externalPayment:null,paymentRef:""});if(!cause)notify.ok("أُغلق الطلب المرفوض بلا قبض؛ صحح السلة");},
-    onRefunded:(originScope)=>{digitalCheckoutRef.current=null;patchTab(tabIdFromScope(originScope),{cart:[],clientRequestId:crypto.randomUUID(),externalPayment:null,paymentRef:""});notify.ok("أُغلق أمر البيع بعد حسم العملية");},
+    onNotAdmitted:(cause,originScope)=>{
+      const targetTabId = tabIdFromScope(originScope);
+      const targetCartEmpty = !(tabs.find((t) => t.id === targetTabId)?.cart.length);
+      digitalCheckoutRef.current=null;
+      patchTab(targetTabId,{clientRequestId:crypto.randomUUID(),externalPayment:null,paymentRef:""});
+      notifyDigitalWorkspaceNotAdmitted(notify, cause, targetCartEmpty, "أُلغيت المحاولة المحفوظة السابقة وفُتح التبويب لبدء البيع", "أُلغيت المحاولة المحفوظة بلا قبض؛ يمكنك تصحيح المرجع أو السلة");
+    },
+    onRefunded:(originScope,meta)=>{
+      digitalCheckoutRef.current=null;
+      patchTab(tabIdFromScope(originScope),{cart:[],clientRequestId:crypto.randomUUID(),externalPayment:null,paymentRef:""});
+      notifyDigitalWorkspaceRefunded(notify, meta, { releasedTitle: (id) => `رُحّلت العملية #${id} لطابور معالجة الإدارة وفُتح التبويب`, releasedDesc: "لا تُعد بيع نفس الطلب قبل قرار المدير؛ تبقى الوردية محمية حتى حسمها.", quarantinedTitle: "عُزل السجل المحلي التالف وفُتح التبويب باعتماد المدير", fallbackTitle: "أُغلق أمر البيع بعد حسم العملية" });
+    },
     onCompleted:(r,c,originScope)=>{
       const checkout={tabId:tabIdFromScope(originScope),received:c.received,method:c.prepare.paymentMethod as "CARD"|"CASH",shiftId:c.prepare.shiftId,customerName:c.customerName};
       const now = new Date();
@@ -504,7 +522,7 @@ export default function POS() {
 
   /** يبدأ مسار البيع الرقميّ: تحقّقٌ خادميّ + حجز رصيد، **قبل** لمس جهاز المزوّد. */
   async function startDigitalFulfillment(bankProof?:{requestId:string;reference:string;deviceId:string}) {
-    if (!shift || !durable.ready || durable.pending || durable.busy || !canSubmitSale) return;
+    if (!shift || !durable.ready || durable.pending || durable.busy || durable.unreadable || !canSubmitSale) return;
     const validation=validatePosSaleBeforeSubmit({activeTab,cart,codMode,isSplitPayment,splitInvalidLeg,splitNonCashOverpay,externalPaymentConfirmed:bankProof?true:externalPaymentConfirmed,isCredit});
     if(validation || checkoutExtraTotal(activeTab.extraCharges).gt(0)){notify.err(validation??"أكمل الكروت قبل إضافة أجر خدمة مستقل");return;}
     // م١ PR-B (تدقيق Codex P1): نواةُ التثبيت الرقميّة لا تُنشئ إرساليّةَ توصيل — سلّةٌ رقميّة/مختلطة في
@@ -622,28 +640,17 @@ export default function POS() {
     setSearch(""); setShowDrop(false);
   }
 
-  const activeTabDigitalLocked = Boolean(digitalScope && (!durable.ready || durable.pending || durable.busy));
-  const guardedAddRow = activeTabDigitalLocked
-    ? () => notify.warn("استكمل العملية الرقمية المحفوظة في هذا التبويب أو انتقل لتبويب آخر")
-    : addRow;
+  const showDigitalRecovery = Boolean(digitalScope && (durable.pending || durable.unreadable));
+  const activeTabDigitalLocked = Boolean(digitalScope && (!durable.ready || durable.pending || durable.busy || durable.unreadable));
+  const posDigitalGuardOpts = { locked: showDigitalRecovery, busy: durable.busy, waitReady: Boolean(digitalScope && !durable.ready), whenReady: durable.whenReady, onWarn: () => notify.warn("استكمل العملية الرقمية المحفوظة في هذا التبويب أو انتقل لتبويب آخر") };
+  const guardedAddRow = guardDigitalWorkspaceAction(posDigitalGuardOpts, addRow);
+  const guardedSetCustId = guardDigitalWorkspaceAction(posDigitalGuardOpts, setCustId);
 
   // ── Barcode & Catalog Search ───────────────────────────────────────────────
-  const {
-    debouncedSearch,
-    searchResults,
-    offlineResults,
-    offlineSearching,
-    handleScanKeyDown,
-  } = usePOSCatalogSearch({
-    search,
-    setSearch,
-    branchId,
-    effectiveTier,
-    customerId: activeTab.customerId,
-    offline,
-    addRow: guardedAddRow,
-    setCustId,
-    scannerEnabled: !receipt && !shifting && !creditPrompt && !cashDropping && !activeTabDigitalLocked,
+  const { debouncedSearch, searchResults, offlineResults, offlineSearching, handleScanKeyDown } = usePOSCatalogSearch({
+    search, setSearch, branchId, effectiveTier, customerId: activeTab.customerId, offline,
+    addRow: guardedAddRow, setCustId: guardedSetCustId,
+    scannerEnabled: !receipt && !shifting && !creditPrompt && !cashDropping && !showDigitalRecovery && !durable.busy,
   });
 
   // ── Sale ──────────────────────────────────────────────────────────────────
@@ -852,7 +859,7 @@ export default function POS() {
       notify.errBig(preflight.getBlockingMessage());
       return;
     }
-    if(durable.pending || durable.busy || (digitalScope && !durable.ready))return;
+    if(durable.pending || durable.busy || durable.unreadable || (digitalScope && !durable.ready))return;
     if (!canSubmitSale) { notify.err("صلاحية تنفيذ البيع غير ممنوحة لحسابك"); setSaleError("صلاحية تنفيذ البيع غير ممنوحة لحسابك"); return; }
     setSaleError(null);
     if (!shift) return;
@@ -940,7 +947,7 @@ export default function POS() {
       notify.errBig(preflight.getBlockingMessage());
       return;
     }
-    if(durable.pending || durable.busy || (digitalScope && !durable.ready))return;
+    if(durable.pending || durable.busy || durable.unreadable || (digitalScope && !durable.ready))return;
     if (checkoutExtraTotal(activeTab.extraCharges).gt(0)) {
       await submitSale();
       return;
@@ -1014,7 +1021,7 @@ export default function POS() {
 
   // ── Keyboard ──────────────────────────────────────────────────────────────
   usePOSKeyboardShortcuts({
-    isDigitalCheckoutPending: () => Boolean(digitalCheckoutRef.current || durable.pending || durable.busy),
+    isDigitalCheckoutPending: () => Boolean(digitalCheckoutRef.current || activeTabDigitalLocked),
     creditPrompt,
     setCreditPrompt,
     receipt,
@@ -1100,12 +1107,13 @@ export default function POS() {
         lastInv={lastInv}
         canReprintLast={canReprintLast}
         onReprintLast={reprintLast}
-        onOpenCards={() => activeTabDigitalLocked ? notify.warn("استكمل العملية المحفوظة في هذا التبويب أو انتقل لتبويب آخر") : setCardsOpen(true)}
+        onOpenCards={() => activeTabDigitalLocked ? notify.warn("استكمل العملية المحفوظة في هذا التبويب أو انتقل لتبويب آخر") : (me.data && (!lifecycleActionAllowed(me.data, "digitalCards.sales.prepare", true) || !lifecycleActionAllowed(me.data, "digitalCards.sales.cancelIntent", true) || !lifecycleActionAllowed(me.data, "digitalCards.sales.finalize", true))) ? notify.err("تفويضات بيع وإدارة الكروت الرقمية غير مكتملة لحسابك") : setCardsOpen(true)}
         cardsDisabled={offline}
         cardsDisabledReason={offline ? "البيع الرقمي يحتاج اتصالاً بالخادم" : undefined}
         branchName={activeBranchName}
         branchId={branchId} effectiveTier={effectiveTier} customerId={activeTab.customerId}
         offline={offline}
+        searchDisabled={showDigitalRecovery}
       />
 
       {headerActionsNode && createPortal(
@@ -1173,11 +1181,10 @@ export default function POS() {
       <TabBar C={C} tabs={tabs} activeId={activeId} onSwitch={id=>{if(durable.busy){notify.warn("انتظر اكتمال العملية الجارية قبل تبديل التبويب");return;}setActiveId(id);}} onAdd={()=>{if(durable.busy){notify.warn("انتظر اكتمال العملية الجارية قبل فتح تبويب جديد");return;}addTab();}} onClose={id=>{if(durable.busy){notify.warn("انتظر اكتمال العملية الجارية قبل إغلاق التبويب");return;}if(!digitalScope){closeTab(id);return;}void loadFinancialIntent({...digitalScope,target:`tab:${id}`}).then(saved=>saved?notify.warn("استعد العملية الرقمية قبل إغلاق التبويب"):closeTab(id)).catch(notify.err);}} />
 
       {/* Body */}
-      {activeTabDigitalLocked ? (
+      {showDigitalRecovery ? (
         <div style={{ flex: 1, overflow: "auto", minHeight: 0 }}>
-          <DigitalWorkspaceRecovery message={durable.error} busy={!durable.ready || durable.busy} retry={()=>void durable.retry()} closeRejected={durable.canCloseRejected?()=>void durable.closeRejected():undefined}/>
-          <DigitalFulfillmentDialog intentId={durable.intentId} finalizing={durable.busy} finalizeError={durable.error}
-            onClose={()=>{releaseReservedPrintWindow();durable.dismiss();}} onAllExecuted={id=>void durable.finish(id)}/>
+          <DigitalWorkspaceRecovery workspace={durable} retry={() => void durable.retry()} excludeClientRequestIds={tabs.filter((t) => t.id !== activeId).map((t) => t.clientRequestId)} onBeforeManagerAction={reservePrintWindow} onReleasePrint={releaseReservedPrintWindow} />
+          <DigitalFulfillmentDialog intentId={durable.intentId} finalizing={durable.busy} finalizeError={durable.error} onClose={() => { releaseReservedPrintWindow(); durable.dismiss(); }} onAllExecuted={(id) => void durable.finish(id)} onCancelledWithoutExecution={(id) => durable.syncCancelledIntent(id)} />
         </div>
       ) : (
       <div style={{ flex: 1, display: "flex", flexDirection: stacked ? "column-reverse" : "row", overflow: "hidden", padding: "7px 8px 8px", gap: 7, minHeight: 0 }}>
@@ -1319,7 +1326,7 @@ export default function POS() {
         mgrPwd={mgrPwd}
         setMgrPwd={setMgrPwd}
         isSalePending={sale.isPending}
-        onApproveCredit={(appr) => submitSale(appr ?? (mgrEmail && mgrPwd ? { email: mgrEmail, password: mgrPwd } : undefined))}
+        onApproveCredit={(appr) => submitSale(appr ?? (mgrEmail && mgrPwd ? { identifier: mgrEmail.trim(), password: mgrPwd } : undefined))}
         onCancelCredit={() => setCreditPrompt(null)}
       />
       {retailCustom.picker && (

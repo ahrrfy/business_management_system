@@ -1,6 +1,6 @@
 import { appErrorMessage } from "../../../shared/errors";
 import { TRPCError } from "@trpc/server";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { digitalSaleIntents, externalPaymentAttempts, shifts } from "../../../drizzle/schema";
 import { logAuditTx } from "../auditService";
 import type { Tx } from "../../db";
@@ -34,14 +34,38 @@ export async function prepareCapturedDigitalSale(tx: Tx, input: PrepareInput, ac
   assertDigitalIntentScope(authority, { createdBy: actor.userId, branchId: input.branchId });
   const [prior] = await tx.select().from(digitalSaleIntents).where(eq(digitalSaleIntents.clientRequestId,input.clientRequestId)).for("update").limit(1);
   if (prior) {
-    if (
-      prior.checkoutSnapshot?.noAdmissionClosed != null &&
-      prior.cartFingerprint === fingerprint &&
-      Number(prior.branchId) === input.branchId &&
-      Number(prior.shiftId) === input.shiftId &&
-      prior.paymentMethod === input.paymentMethod &&
-      Number(prior.createdBy) === actor.userId
-    ) {
+    if (prior.checkoutSnapshot?.noAdmissionClosed != null) {
+      if (Number(prior.branchId) !== input.branchId || Number(prior.createdBy) !== actor.userId) invalid();
+      let confirmedAttemptId: number | null = null;
+      if (input.paymentMethod === "CARD") {
+        if (!input.externalPaymentAttemptId || input.externalPaymentDeviceId !== capture.deviceId) invalid();
+        const proof = await lockConfirmedExternalPaymentAttempt(tx, { branchId: input.branchId, channel: reception ? "PRINT_POS" : "POS", method: "CARD",
+          amount: capture.amount, attemptId: input.externalPaymentAttemptId, deviceId: capture.deviceId }, actor);
+        if (proof.requestId !== input.clientRequestId + ":card" || proof.createdBy !== actor.userId || proof.confirmedBy !== actor.userId) invalid();
+        confirmedAttemptId = Number(proof.id);
+      }
+      if (money(capture.amount).gt(0)) {
+        const requestFingerprint = checkoutRequestFingerprint(input);
+        const command = { clientRequestId:input.clientRequestId, branchId:input.branchId, shiftId:input.shiftId, paymentMethod:input.paymentMethod,
+          cartFingerprint:input.cartFingerprint, lines:input.lines, regularLines:input.regularLines ?? [], customerId:input.customerId ?? null,
+          priceTier:input.priceTier ?? null, sourceType:input.sourceType, sourcePayload:input.sourcePayload, notes:input.notes ?? null, dueDate:input.dueDate ?? null,
+          attemptId:confirmedAttemptId, capture };
+        await tx.update(digitalSaleIntents).set({
+          status: "NEEDS_REVIEW",
+          shiftId: input.shiftId,
+          cartFingerprint: fingerprint,
+          paymentMethod: input.paymentMethod,
+          externalPaymentAttemptId: confirmedAttemptId,
+          externalPaymentDeviceId: input.externalPaymentDeviceId ?? null,
+          expectedTotal: toDbMoney(capture.amount),
+          checkoutSnapshot: {
+            version: 1, requestFingerprint, customerId: input.customerId ?? null, priceTier: input.priceTier ?? "RETAIL",
+            sourceType: reception ? "RECEPTION" : "POS", sourcePayload: input.sourcePayload, regularLines: [], expectedSubtotal: "0.00",
+            unadmittedCapture: { deviceId: capture.deviceId, reason: "late-confirmed-capture-after-close", command },
+          },
+        }).where(eq(digitalSaleIntents.id, prior.id));
+        return { intentId: Number(prior.id), replay: false, expiresAt: prior.expiresAt };
+      }
       return { intentId: Number(prior.id), replay: true, expiresAt: prior.expiresAt };
     }
     if (Number(prior.createdBy) !== actor.userId || !money(prior.expectedTotal).eq(capture.amount) ||
@@ -90,11 +114,9 @@ export async function closeRejectedDigitalSale(tx: Tx, input: PrepareInput, acto
   // Even PREPARED / UNKNOWN / lost responses are recovered, never tombstoned.
   if (prior) {
     if (
+      prior.status === "CANCELLED" &&
       prior.checkoutSnapshot?.noAdmissionClosed != null &&
-      prior.cartFingerprint === fingerprint &&
       Number(prior.branchId) === input.branchId &&
-      Number(prior.shiftId) === input.shiftId &&
-      prior.paymentMethod === input.paymentMethod &&
       Number(prior.createdBy) === actor.userId
     ) {
       return { intentId: Number(prior.id), replay: true, expiresAt: prior.expiresAt };
@@ -117,7 +139,7 @@ export async function closeRejectedDigitalSale(tx: Tx, input: PrepareInput, acto
     return admit(tx);
   }
   const [proof] = await tx.select().from(externalPaymentAttempts)
-    .where(eq(externalPaymentAttempts.requestId,input.clientRequestId+":card")).for("update").limit(1);
+    .where(and(eq(externalPaymentAttempts.createdBy, actor.userId), eq(externalPaymentAttempts.requestId, input.clientRequestId + ":card"))).for("update").limit(1);
   if (proof) {
     if (
       Number(proof.createdBy) !== actor.userId ||

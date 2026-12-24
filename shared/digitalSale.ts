@@ -94,6 +94,8 @@ export interface DigitalCheckoutSnapshot {
   requestFingerprint: string;
   /** Server-only: verified capture that failed admission before any provider execution. No priced items or stock. */
   noAdmissionClosed?: { reason: string; confirmedNoPaymentBy: number; closedAt: string };
+  /** Server-only: pre-execution cancellation of an admitted intent before any card issuance or external capture. */
+  cancelledWithoutExecution?: { by: number; at: string; reason: string | null };
   captureRecovery?: { postingShiftId: number; cashCustodyReceiptId?: number; reason: string; requestedBy: number };
   unadmittedCapture?: { deviceId: string; reason: string; command: Record<string, unknown> };
   customerId: number | null;

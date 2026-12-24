@@ -102,7 +102,8 @@ export async function requestWriteoff(
   if (reason.length < 3) throw new TRPCError({ code: "BAD_REQUEST", message: "اكتب سبباً واضحاً للشطب" });
 
   const intent = await lockIntent(tx, input.intentId);
-  if (actor.role !== "admin" && !actor.isOwner && Number(intent.branchId) !== Number(actor.branchId)) {
+  const resolvedRequester = await resolveApprovalActor(tx, actor, { current: true });
+  if (actor.role !== "admin" && !resolvedRequester.isOwner && Number(intent.branchId) !== Number(actor.branchId)) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: appErrorMessage({
@@ -175,11 +176,12 @@ export async function approveWriteoff(
     throw new TRPCError({ code: "CONFLICT", message: "لا طلب شطبٍ معلّقاً على هذه النيّة" });
   }
   // فصل المهام: المُعتمِد ≠ الطالب. مالك النظام وحده مستثنى بصفته المرجع النهائي.
-  if (Number(intent.writeoffRequestedBy) === actor.userId && !actor.isOwner) {
+  const resolvedApprover = await resolveApprovalActor(tx, actor, { current: true });
+  if (Number(intent.writeoffRequestedBy) === actor.userId && !resolvedApprover.isOwner) {
     throw new TRPCError({ code: "FORBIDDEN", message: "لا يعتمد الشطب من طلبه — يلزم مديرٌ آخر" });
   }
   // عزل مدير الفرع (قرار المالك ١٢/٨): المالك/الأدمن فقط يعبُران (owner مُطبَّع ⇒ admin)؛ المدير لا يشطب نيّة فرعٍ آخر.
-  if (actor.role !== "admin" && Number(intent.branchId) !== Number(actor.branchId)) {
+  if (actor.role !== "admin" && !resolvedApprover.isOwner && Number(intent.branchId) !== Number(actor.branchId)) {
     throw new TRPCError({ code: "FORBIDDEN", message: "النيّة تخصّ فرعاً آخر" });
   }
 
@@ -438,7 +440,8 @@ export async function rejectWriteoff(
 ): Promise<{ intentId: number }> {
   await assertServiceOperationTx(tx, actor, "digitalCards.sales.rejectWriteoff");
   const intent = await lockIntent(tx, input.intentId);
-  if (actor.role !== "admin" && !actor.isOwner && Number(intent.branchId) !== Number(actor.branchId)) {
+  const resolvedRejecter = await resolveApprovalActor(tx, actor, { current: true });
+  if (actor.role !== "admin" && !resolvedRejecter.isOwner && Number(intent.branchId) !== Number(actor.branchId)) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: appErrorMessage({
@@ -451,7 +454,7 @@ export async function rejectWriteoff(
   if (intent.status !== "WRITEOFF_PENDING") {
     throw new TRPCError({ code: "CONFLICT", message: "لا طلب شطبٍ معلّقاً على هذه النيّة" });
   }
-  if (Number(intent.writeoffRequestedBy) === actor.userId && !actor.isOwner) {
+  if (Number(intent.writeoffRequestedBy) === actor.userId && !resolvedRejecter.isOwner) {
     throw new TRPCError({ code: "FORBIDDEN", message: "لا يبتّ في الطلب من قدّمه — يلزم مديرٌ آخر" });
   }
 

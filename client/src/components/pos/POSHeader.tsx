@@ -36,9 +36,10 @@ export interface POSHeaderProps {
   effectiveTier?: Tier;
   customerId?: number | null;
   offline?: boolean;
+  searchDisabled?: boolean;
 }
 
-export function POSHeader({ C, search, setSearch, showDrop, setShowDrop, results, searching, searchSettled, addToCart, searchRef, handleScanKeyDown, lastInv, canReprintLast, onReprintLast, onOpenCards, cardsDisabled, cardsDisabledReason, branchName, branchId, effectiveTier, customerId, offline }: POSHeaderProps) {
+export function POSHeader({ C, search, setSearch, showDrop, setShowDrop, results, searching, searchSettled, addToCart, searchRef, handleScanKeyDown, lastInv, canReprintLast, onReprintLast, onOpenCards, cardsDisabled, cardsDisabledReason, branchName, branchId, effectiveTier, customerId, offline, searchDisabled = false }: POSHeaderProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const [priceCheckOpen, setPriceCheckOpen] = useState(false);
   useEffect(() => {
@@ -115,13 +116,15 @@ export function POSHeader({ C, search, setSearch, showDrop, setShowDrop, results
         <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
           <span style={{ position: "absolute", right: 11, zIndex: 1, color: C.mutedFg, display: "flex", pointerEvents: "none" }} aria-hidden><Search size={16} /></span>
           <input
-            ref={searchRef} autoFocus
+            ref={searchRef} autoFocus={!searchDisabled}
+            disabled={searchDisabled}
             placeholder="ابحث بالاسم أو الرمز أو امسح الباركود… (F2)"
             value={search}
-            onChange={(e) => { setSearch(e.target.value); setShowDrop(true); }}
-            onFocus={(e) => { if (search) setShowDrop(true); e.target.style.borderColor = C.primary; }}
+            onChange={(e) => { if (!searchDisabled) { setSearch(e.target.value); setShowDrop(true); } }}
+            onFocus={(e) => { if (!searchDisabled && search) setShowDrop(true); e.target.style.borderColor = C.primary; }}
             onBlur={(e) => (e.target.style.borderColor = C.primary)}
             onKeyDown={(e) => {
+              if (searchDisabled) return;
               handleScanKeyDown(e, search, setSearch);
               if (e.defaultPrevented) return;
               // Enter يضيف أول نتيجة — فقط حين تطابق النتائج نصَّ البحث الحالي
@@ -129,9 +132,9 @@ export function POSHeader({ C, search, setSearch, showDrop, setShowDrop, results
               if (e.key === "Enter" && searchSettled && results.length > 0) addToCart(results[0]);
               if (e.key === "Escape") { setSearch(""); setShowDrop(false); }
             }}
-            style={{ width: "100%", height: 38, border: `2px solid ${C.primary}`, borderRadius: 8, background: C.primarySoft, boxShadow: `inset 0 0 0 1px ${C.primary}22`, color: C.fg, fontFamily: "inherit", fontSize: 13.5, outline: "none", paddingRight: 36, paddingLeft: search ? 34 : 12 }}
+            style={{ width: "100%", height: 38, border: `2px solid ${searchDisabled ? C.border : C.primary}`, borderRadius: 8, background: searchDisabled ? C.muted : C.primarySoft, boxShadow: searchDisabled ? "none" : `inset 0 0 0 1px ${C.primary}22`, color: C.fg, fontFamily: "inherit", fontSize: 13.5, outline: "none", paddingRight: 36, paddingLeft: search ? 34 : 12, opacity: searchDisabled ? 0.65 : 1 }}
           />
-          {search && (
+          {search && !searchDisabled && (
             <button type="button" onClick={() => { setSearch(""); setShowDrop(false); searchRef.current?.focus(); }}
               aria-label="مسح البحث"
               style={{ position: "absolute", left: 6, background: "none", border: "none", cursor: "pointer", color: C.mutedFg, display: "flex", padding: 3 }}><X aria-hidden size={15} /></button>
@@ -139,7 +142,7 @@ export function POSHeader({ C, search, setSearch, showDrop, setShowDrop, results
         </div>
 
         {/* Dropdown — نتائج، أو حالة واضحة (قصير/جارٍ البحث/لا نتائج) بدل الصمت */}
-        {showDrop && search.trim().length > 0 && (
+        {!searchDisabled && showDrop && search.trim().length > 0 && (
           <div style={{ position: "absolute", top: "calc(100% + 6px)", right: 0, left: 0, background: C.card, border: `1px solid ${C.border}`, borderRadius: 10, boxShadow: "0 10px 36px rgb(0 0 0/.18)", zIndex: 60, maxHeight: "60vh", overflowY: "auto" }}>
             {results.length === 0 && (
               <div style={{ padding: "14px 16px", fontSize: 12.5, color: C.mutedFg, textAlign: "center" }}>

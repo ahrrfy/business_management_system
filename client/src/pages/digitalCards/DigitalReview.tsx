@@ -489,11 +489,14 @@ function ReviewResolutionDialog({ row, onClose }: { row: QueueRow | null; onClos
     setOutcomes({});
     setReferences({});
     setRejectReason("");
-    setPostingShiftId(""); setCashCustodyReceiptId(""); setCaptureConfirmed(false); setRefundMethod("CASH"); setRefundCashBucket("AUTO"); setRefundReference(""); setRefundConfirmed(false); setRegularDisposition("SELL"); setBankGrant(null);
-  }, [row?.id]);
+    setPostingShiftId(""); setCashCustodyReceiptId(""); setCaptureConfirmed(false); setRefundMethod(row?.paymentMethod === "CARD" ? "CARD" : "CASH"); setRefundCashBucket("AUTO"); setRefundReference(""); setRefundConfirmed(false); setRegularDisposition("SELL"); setBankGrant(null);
+  }, [row?.id, row?.paymentMethod]);
 
   useEffect(() => {
     if (!details.data) return;
+    if (!details.data.settlement) {
+      setRefundMethod(details.data.intent.paymentMethod === "CARD" ? "CARD" : "CASH");
+    }
     setOutcomes(Object.fromEntries(details.data.items.map((item) => [
       Number(item.id),
       item.fulfillmentStatus === "SUCCESS" ? "ISSUED" : item.fulfillmentStatus === "FAILED" ? "NOT_ISSUED" : "",
@@ -583,6 +586,9 @@ function ReviewResolutionDialog({ row, onClose }: { row: QueueRow | null; onClos
   function tender(): DigitalRefundTender {
     if (refundMethod === "CARD") {
       return { method: "CARD", reference: refundReference.trim(), confirmed: true };
+    }
+    if (data?.intent.paymentMethod !== "CASH") {
+      return { method: "CASH", cashBucket: "TREASURY" };
     }
     const openIntentShiftId =
       data?.intent.shiftStatus === "OPEN" && data.intent.shiftId != null
@@ -712,11 +718,15 @@ function ReviewResolutionDialog({ row, onClose }: { row: QueueRow | null; onClos
                     <label className="block text-sm">
                       مصدر صرف الرد النقدي
                       <AppSelect
-                        value={refundCashBucket}
+                        value={data.intent.paymentMethod !== "CASH" ? "TREASURY" : refundCashBucket}
                         onValueChange={(value) => setRefundCashBucket(value as "AUTO" | "DRAWER" | "TREASURY")}
                       >
-                        <option value="AUTO">تلقائي (درج وردية التحصيل إن كانت مفتوحة، وإلا الخزينة الإدارية)</option>
-                        <option value="DRAWER">درج وردية التحصيل المفتوحة (منع فرق وهمي بالدرج)</option>
+                        {data.intent.paymentMethod === "CASH" && (
+                          <>
+                            <option value="AUTO">تلقائي (درج وردية التحصيل إن كانت مفتوحة، وإلا الخزينة الإدارية)</option>
+                            <option value="DRAWER">درج وردية التحصيل المفتوحة (منع فرق وهمي بالدرج)</option>
+                          </>
+                        )}
                         <option value="TREASURY">الخزينة الإدارية مباشرة</option>
                       </AppSelect>
                     </label>
@@ -732,7 +742,11 @@ function ReviewResolutionDialog({ row, onClose }: { row: QueueRow | null; onClos
                 <div className="space-y-2">
                   <p className="text-sm font-semibold">1. ما الذي أثبته تقرير جهاز المزوّد؟</p>
                   <div className="grid gap-2 md:grid-cols-3">
-                    {(Object.keys(PAID_DECISION_COPY) as Decision[]).filter((key) => !data.intent.admissionFailure || key === "SETTLE_PARTIAL").filter((key) => data.intent.paymentMethod !== "CREDIT" || key !== "SETTLE_PARTIAL").map((key) => {
+                    {(Object.keys(PAID_DECISION_COPY) as Decision[])
+                      .filter((key) => !data.intent.admissionFailure || key === "SETTLE_PARTIAL")
+                      .filter((key) => (data.intent.capturedAttemptId == null && data.intent.capturedRequestId == null) || key === "SETTLE_PARTIAL" || key === "FINALIZE_SALE")
+                      .filter((key) => data.intent.paymentMethod !== "CREDIT" || key !== "SETTLE_PARTIAL")
+                      .map((key) => {
                       const copy = decisionCopy(data.intent.paymentMethod)[key];
                       return (
                         <button
@@ -854,14 +868,14 @@ function ReviewResolutionDialog({ row, onClose }: { row: QueueRow | null; onClos
               {recoverMut.isPending ? ACTION_LABELS.saving : "تثبيت البيع فورا"}
             </Button>
           )}
-          {data && !pending && data.intent.status !== "WRITEOFF_PENDING" && decision === "WRITEOFF_LOSS" && reason.trim().length >= 3 && digitalAccess.can("digitalCards.sales.requestWriteoff") && (
+          {data && !pending && data.intent.status !== "WRITEOFF_PENDING" && data.intent.capturedAttemptId == null && data.intent.capturedRequestId == null && decision === "WRITEOFF_LOSS" && reason.trim().length >= 3 && digitalAccess.can("digitalCards.sales.requestWriteoff") && (
             <Button variant="outline" size="sm" disabled={requestWriteoffMut.isPending} onClick={() => requestWriteoffMut.mutate({ intentId: data.intent.id, reason: reason.trim() })}>
               {requestWriteoffMut.isPending ? ACTION_LABELS.sending : "طلب شطب مباشر"}
             </Button>
           )}
           {data && !pending && data.intent.status !== "WRITEOFF_PENDING" && (
             <Button size="sm" disabled={!digitalAccess.can("digitalCards.sales.requestReviewResolution") || (requestMut.isPending || !decision)} onClick={submitRequest}>
-              {requestMut.isPending ? ACTION_LABELS.sending : "ارسال لمدير اخر"}
+              {requestMut.isPending ? ACTION_LABELS.sending : (me.data?.isOwner ? "اعتماد القرار فورا" : "ارسال لمدير اخر")}
             </Button>
           )}
         </DialogFooter>

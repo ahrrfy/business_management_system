@@ -1,4 +1,4 @@
-import { DigitalWorkspaceRecovery, useDurableDigitalSale } from "@/components/digitalCards/useDurableDigitalSale";
+import { DigitalWorkspaceRecovery, notifyDigitalWorkspaceNotAdmitted, notifyDigitalWorkspaceRefunded, useDurableDigitalSale } from "@/components/digitalCards/useDurableDigitalSale";
 import { useInvoicePaymentSession } from "@/components/payments/useInvoicePaymentSession";
 import { fmtAr } from "@/lib/money";
 import { useSplitTender } from "@/components/payments/useSplitTender";
@@ -103,10 +103,11 @@ import { SalesCorrectionPanel, resolvePriorReceipt, computeOriginalCashRefundCap
 import { salesRepresentativeOptions } from "@/components/invoice/salesRepresentatives";
 import { salesOperationAllowed, salesCostVisible, salesCorrectionKinds, salesEditorActions, salesDigitalAllowed, salesExternalPaymentAllowed, salesEditorShortcuts } from "@/lib/salesOperationAccess";
 
+import type { ManagerApprovalInput } from "@shared/managerApproval";
 const INVOICE_TYPE = "SALE" as const;
 
-/** موافقة مدير لتجاوز حدّ الائتمان (بريد + كلمة مرور). */
-type Approval = { email: string; password: string };
+/** موافقة مدير لتجاوز حدّ الائتمان (اسم مستخدم أو بريد + كلمة مرور / شارة / PIN). */
+type Approval = ManagerApprovalInput;
 
 /** تنسيق تاريخ (بقيم UTC — التواريخ يومية مخزَّنة عند منتصف ليل UTC) إلى YYYY-MM-DD أو "". */
 function toYmdUtc(v: unknown): string {
@@ -480,8 +481,14 @@ export default function SalesInvoice() {
       if(/حدّ الائتمان|بأقل من التكلفة|موافقة مدير|اعتماد مدير/.test(message))setCreditPrompt(message);
       else {releaseReservedPrintWindow();notify.err(message);}
     },
-    onNotAdmitted:(cause)=>{setClientRequestId(crypto.randomUUID());if(!cause)notify.ok("أُغلق الطلب المرفوض بلا قبض؛ صحح الفاتورة");},
-    onRefunded:()=>{setClientRequestId(crypto.randomUUID());notify.ok("أُغلق الأمر بعد حسم العملية");},
+    onNotAdmitted:(cause)=>{
+      setClientRequestId(crypto.randomUUID());
+      notifyDigitalWorkspaceNotAdmitted(notify, cause, state.items.length === 0, "أُلغيت المحاولة المحفوظة السابقة وفُتح المحرر لبدء فاتورة جديدة", "أُلغيت المحاولة المحفوظة بلا قبض؛ صحح الفاتورة");
+    },
+    onRefunded:(_origin,meta)=>{
+      dispatch({ type: "CLEAR_ITEMS" }); setClientRequestId(crypto.randomUUID());
+      notifyDigitalWorkspaceRefunded(notify, meta, { releasedTitle: (id) => `رُحّلت العملية #${id} لطابور معالجة الإدارة وفُتح محرر الفواتير`, quarantinedTitle: "عُزل السجل المحلي التالف وفُتح المحرر باعتماد المدير", fallbackTitle: "أُغلق الأمر بعد حسم العملية" });
+    },
     onCompleted:(r)=>{
       utils.sales.list.invalidate();
       const id = (r as { invoiceId: number }).invoiceId;
@@ -844,7 +851,7 @@ export default function SalesInvoice() {
   }
 
   function handleSubmit(approval?: Approval, requestReview = false) {
-    if(!isCorrection && (durable.pending || durable.busy || (clientRequestId && state.branchId && !durable.ready)))return;
+    if(!isCorrection && (durable.pending || durable.busy || durable.unreadable || (clientRequestId && state.branchId && !durable.ready)))return;
     // قيمة مالية غير رقمية (في المدفوع/الخصم) تجعل decimal.js يرمي — نلتقطها برسالة واضحة بدل تعطّل صامت.
     let err: string | null;
     try {
@@ -906,7 +913,7 @@ export default function SalesInvoice() {
   }
 
   function handleReset() {
-    if(durable.pending || durable.busy)return;
+    if(durable.pending || durable.busy || durable.unreadable)return;
     splitTender.reset();
     dispatch({ type: "RESET", invoiceType: INVOICE_TYPE });
     setClientRequestId(crypto.randomUUID());
@@ -922,10 +929,11 @@ export default function SalesInvoice() {
       return;
     }
     if (!mgrEmail.trim() || !mgrPwd.trim()) {
-      notify.warn("أدخل بريد المدير وكلمة المرور للاعتماد.");
+      notify.warn("أدخل اسم مستخدم المدير (أو البريد) وكلمة المرور للاعتماد.");
       return;
     }
-    const approval={ email:mgrEmail.trim(),password:mgrPwd };
+    const ident = mgrEmail.trim();
+    const approval: Approval = { identifier: ident, password: mgrPwd };
     if(durable.pending) void durable.retry(approval); else handleSubmit(approval);
   }
 
@@ -1031,7 +1039,8 @@ export default function SalesInvoice() {
       typeof document !== "undefined" && !!document.querySelector('[role="alertdialog"][data-state="open"]');
 
     const onKey = (e: KeyboardEvent) => {
-      if(durable.pending || durable.busy) return;
+      if (typeof document !== "undefined" && document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      if(durable.pending || durable.busy || durable.unreadable) return;
       if (document.querySelector('[data-split-tender-editor][data-state="open"]')) return;
       // أثناء فتح حوار الموافقة: Esc يغلقه فقط.
       if (creditPrompt) {
@@ -1101,7 +1110,7 @@ export default function SalesInvoice() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state, bulkOpen, creditPrompt, submitPending, isDirty, me.data, correctionKind, externalAttempt, durable.pending, durable.busy]);
+  }, [state, bulkOpen, creditPrompt, submitPending, isDirty, me.data, correctionKind, externalAttempt, durable.pending, durable.busy, durable.unreadable]);
 
   const typeInfo = INVOICE_TYPES[INVOICE_TYPE];
 
@@ -1152,8 +1161,10 @@ export default function SalesInvoice() {
         isCorrection && "rounded-lg ring-2 ring-[var(--sem-warn)]/40",
       )}
     >
-      {!isCorrection && (durable.pending || durable.busy || (!!clientRequestId && !!state.branchId && !durable.ready)) && <DigitalWorkspaceRecovery message={durable.error} busy={!durable.ready || durable.busy} retry={()=>void durable.retry()} closeRejected={durable.canCloseRejected?()=>void durable.closeRejected():undefined}/>}
-      <div className="contents" style={!isCorrection && (durable.pending || durable.busy || (!!clientRequestId && !!state.branchId && !durable.ready)) ? {display:"none"}:undefined}>
+      {!isCorrection && (durable.pending || durable.unreadable) && (
+        <DigitalWorkspaceRecovery workspace={durable} retry={() => void durable.retry()} onBeforeManagerAction={() => { if (printAfterSaveRef.current) reservePrintWindow(); }} onReleasePrint={releaseReservedPrintWindow} />
+      )}
+      <div className="contents" style={!isCorrection && (durable.pending || durable.unreadable) ? {display:"none"}:undefined}>
       {isCorrection && (
         <div className="flex items-center gap-2 rounded-md border-2 border-[var(--sem-warn)]/60 bg-[var(--sem-warn-bg)] px-3 py-1.5 text-xs font-extrabold text-[var(--sem-warn)]">
           <AlertTriangle aria-hidden className="size-4 shrink-0" />
@@ -1353,15 +1364,8 @@ export default function SalesInvoice() {
           </DialogHeader>
           {!isCorrection && <div className="space-y-3 py-2">
             <div className="space-y-1.5">
-              <Label className="text-xs">بريد المدير</Label>
-              <Input
-                dir="ltr"
-                type="email"
-                value={mgrEmail}
-                onChange={(e) => setMgrEmail(e.target.value)}
-                placeholder="manager@alroya.local"
-                autoFocus
-              />
+              <Label className="text-xs">اسم مستخدم المدير (أو البريد)</Label>
+              <Input dir="ltr" type="text" autoComplete="username" value={mgrEmail} onChange={(e) => setMgrEmail(e.target.value)} placeholder="اسم المستخدم أو البريد" autoFocus />
             </div>
             <div className="space-y-1.5">
               <Label className="text-xs">كلمة المرور</Label>
@@ -1395,10 +1399,7 @@ export default function SalesInvoice() {
         </DialogContent>
       </Dialog>
 
-      <DigitalFulfillmentDialog intentId={durable.intentId} finalizing={durable.busy} finalizeError={durable.error}
-        onClose={() => { releaseReservedPrintWindow(); printAfterSaveRef.current = false; shareAfterSaveRef.current = false; durable.dismiss(); }}
-        onAllExecuted={finalizeDigitalIntent}
-      />
+      <DigitalFulfillmentDialog intentId={durable.intentId} finalizing={durable.busy} finalizeError={durable.error} onClose={() => { releaseReservedPrintWindow(); printAfterSaveRef.current = false; shareAfterSaveRef.current = false; durable.dismiss(); }} onAllExecuted={finalizeDigitalIntent} onCancelledWithoutExecution={(id) => durable.syncCancelledIntent(id)} />
     </div>
   );
 }

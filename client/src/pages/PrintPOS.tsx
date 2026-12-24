@@ -976,28 +976,26 @@ export default function PrintPOS() {
   });
 
 
-  // ── اختصارات ──
+  // ── اختصارات (عبر مرجع حي لمنع قراءة حالة عميل/هاتف/سلة قديمة عند F4/F9/F12) ──
+  const printShortcutStateRef = useRef({ creditPrompt, receipt, lastReceipt, shifting, submit, reprintLast, clearCart, printAuthorizedReceipt });
+  printShortcutStateRef.current = { creditPrompt, receipt, lastReceipt, shifting, submit, reprintLast, clearCart, printAuthorizedReceipt };
+
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (creditPrompt) { if (e.key === "Escape") { setCreditPrompt(null); pendingSubmitIntentRef.current = { forceFullPayment: false, isReservation: false }; } return; }
-      if (receipt) { if (e.key === "F9") { e.preventDefault(); void printAuthorizedReceipt(receipt, true); } else if (e.key === "Escape" || e.key === "Enter") { setReceipt(null); setTimeout(() => searchRef.current?.focus(), 0); } return; }
-      if (shifting) { if (e.key === "Escape") setShifting(false); return; }
+      if (typeof document !== "undefined" && document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      const cur = printShortcutStateRef.current;
+      if (cur.creditPrompt) { if (e.key === "Escape") { setCreditPrompt(null); pendingSubmitIntentRef.current = { forceFullPayment: false, isReservation: false }; } return; }
+      if (cur.receipt) { if (e.key === "F9") { e.preventDefault(); void cur.printAuthorizedReceipt(cur.receipt, true); } else if (e.key === "Escape" || e.key === "Enter") { setReceipt(null); setTimeout(() => searchRef.current?.focus(), 0); } return; }
+      if (cur.shifting) { if (e.key === "Escape") setShifting(false); return; }
       if (e.key === "F2") { e.preventDefault(); searchRef.current?.focus(); }
-      else if (e.key === "F4") { e.preventDefault(); submit(false); }
-      else if (e.key === "F9" && lastReceipt) { e.preventDefault(); reprintLast(); }
-      else if (e.key === "F10") {
-        e.preventDefault();
-        void openCashDrawer().then((res) => {
-          if (res.ok) notify.ok("تم فتح درج النقود");
-          else notify.err("تعذّر فتح الدرج", "تأكد من توصيل الطابعة الحرارية وربطها");
-        });
-      }
-      else if (e.key === "F12") { e.preventDefault(); void clearCart(); }
+      else if (e.key === "F4") { e.preventDefault(); cur.submit(false); }
+      else if (e.key === "F9" && cur.lastReceipt) { e.preventDefault(); cur.reprintLast(); }
+      else if (e.key === "F10") { e.preventDefault(); void openCashDrawer().then((res) => res.ok ? notify.ok("تم فتح درج النقود") : notify.err("تعذّر فتح الدرج", "تأكد من توصيل الطابعة الحرارية وربطها")); }
+      else if (e.key === "F12") { e.preventDefault(); void cur.clearCart(); }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cart, sale.isPending, receipt, creditPrompt, shifting, tab.method, tab.payInput, tab.extraCharges, total, externalPaymentConfirmed, externalFullPaymentConfirmed, isSplitPayment, splitLegsValid]);
+  }, []);
 
   // ── الطابعة الحرارية (WebUSB) + جسر الخادم ──
   const connectPrinter = async () => {

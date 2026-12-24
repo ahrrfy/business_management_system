@@ -379,6 +379,16 @@ export async function recordDigitalRefundEvidence(tx: Tx, context: DigitalRefund
 export async function executeDigitalRefund(tx: Tx, context: DigitalRefundContext, tender: DigitalRefundTender, actor: Actor,
   liabilityRole: "AR" | "OTHER_LIABILITY" = "AR") {
   if (money(context.amount).isZero()) return null;
+  if (tender.method === "CASH" && (tender.cashBucket ?? "TREASURY") === "DRAWER" && context.originalMethod !== "CASH") {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: appErrorMessage({
+        what: "تعذّر صرف رد الكرت من درج الوردية",
+        why: "أصل القبض ليس نقداً في درج الكاشير فلا يُخصم الرد من الدرج",
+        doThis: "اختر الصرف من خزينة الفرع المعتمدة أو الرد على وسيلة الدفع الأصلية",
+      }),
+    });
+  }
   const row = await reserveRefund(tx, context, tender, actor, tender.method === "CASH");
   if (row.status === "COMPLETED") return { refundId: Number(row.id), receiptId: Number(row.receiptId), replay: true };
   await assertActorRefundCapTx(tx, actor, context.amount);

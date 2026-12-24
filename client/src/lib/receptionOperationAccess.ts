@@ -6,7 +6,7 @@ export function receptionOperationAllowed(user: OperationUser | null | undefined
 }
 
 export function receptionCheckoutPaths(digital: boolean, draft: boolean, offline: boolean, assignsDelivery = false): string[] {
-  const paths = digital ? ["prepare", "getIntent", "claimExecution", "markExecution", "finalize"].map((action) => `digitalCards.sales.${action}`)
+  const paths = digital ? ["prepare", "getIntent", "claimExecution", "markExecution", "cancelIntent", "finalize"].map((action) => `digitalCards.sales.${action}`)
     : draft ? ["reception.draftSync", "reception.draftCommit"]
     : [offline ? "offline.replayReception" : "workOrders.receptionCheckout"];
   return assignsDelivery ? [...paths, "delivery.dispatchInvoice"] : paths;

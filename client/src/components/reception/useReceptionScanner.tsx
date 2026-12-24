@@ -244,6 +244,7 @@ export function useReceptionScanner({
   // تلقائياً» بلا الاعتماد على استقرار البحث المؤجَّل، ويصحّح المسح حين تكون اللوحة عربيةً.
   const handleSearchScan = useCallback(
     (code: string) => {
+      if (submitting || draftTransitionPending) return;
       setSearch("");
       setShowDrop(false);
       const r = parseScan(code);
@@ -257,7 +258,7 @@ export function useReceptionScanner({
         notify.info("باركود مستند نظام — استخدم شاشة التسليم المباشر أو سير عمل التوصيل");
       }
     },
-    [handleWorkOrderScan, lookupBarcode, resolveScannedCustomer, setSearch, setShowDrop],
+    [draftTransitionPending, handleWorkOrderScan, lookupBarcode, resolveScannedCustomer, setSearch, setShowDrop, submitting],
   );
 
   return { blockingDialogOpen, handleSearchScan };

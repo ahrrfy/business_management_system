@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 export interface ReceptionShortcutsInput {
+  digitalWorkspaceLocked?: boolean;
   draftTransitionPending: boolean;
   blockingDialogOpen: boolean;
   showCustomization: boolean;
@@ -30,6 +31,7 @@ export interface ReceptionShortcutsInput {
 }
 export function useReceptionShortcuts(input: ReceptionShortcutsInput) {
   const {
+    digitalWorkspaceLocked = false,
     draftTransitionPending,
     blockingDialogOpen,
     showCustomization,
@@ -68,6 +70,10 @@ export function useReceptionShortcuts(input: ReceptionShortcutsInput) {
       const hasOpenDomDialog =
         typeof document !== "undefined" &&
         document.querySelector('[role="dialog"], [role="alertdialog"]') != null;
+      if (digitalWorkspaceLocked && !hasOpenDomDialog) {
+        if (["F2", "F3", "F4", "F9", "F12"].includes(e.key)) e.preventDefault();
+        return;
+      }
       if (showReceiptOverlay) {
         if (e.key === "Escape" && !e.defaultPrevented) {
           e.preventDefault();

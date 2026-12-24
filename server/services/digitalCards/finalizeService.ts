@@ -15,6 +15,7 @@
  */
 import { TRPCError } from "@trpc/server";
 import { routeOperationAuthority, type ServiceOperationActor } from "../authorization/operationAuthority";
+import { resolveApprovalActor } from "../approval/ownerGate";
 import { and, asc, eq, sql } from "drizzle-orm";
 import {
   digitalOfferingBranches,
@@ -880,7 +881,8 @@ export async function recoverNeedsReview(tx: Tx, intentId: number, actor: Actor 
       }) });
     }
     const customerId = checkoutSnapshot.customerId;
-    if (Number(intent.createdBy) === Number(actor.userId)) {
+    const approvalActor = await resolveApprovalActor(tx, actor, { current: true });
+    if (Number(intent.createdBy) === Number(actor.userId) && !approvalActor.isOwner) {
       throw new TRPCError({
         code: "FORBIDDEN",
         message: appErrorMessage({

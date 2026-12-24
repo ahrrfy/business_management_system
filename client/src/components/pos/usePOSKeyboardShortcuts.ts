@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { confirm } from "@/lib/confirm";
 import { notify } from "@/lib/notify";
 import { openCashDrawer, printReceipt } from "@/lib/printing/print";
@@ -30,33 +30,38 @@ export interface UsePOSKeyboardShortcutsParams {
   setShowDrop: (val: boolean) => void;
 }
 
-export function usePOSKeyboardShortcuts({
-  isDigitalCheckoutPending,
-  digitalCheckoutPending,
-  creditPrompt,
-  setCreditPrompt,
-  receipt,
-  lastReceipt,
-  setReceipt,
-  shifting,
-  setShifting,
-  cashDropping,
-  setCashDropping,
-  cardsOpen,
-  setCardsOpen,
-  cart,
-  hasExtraCharges = false,
-  isSalePending,
-  offline,
-  externalPaymentConfirmed,
-  searchRef,
-  onSubmitSale,
-  onReprintReceipt,
-  onClearCart,
-  setShowDrop,
-}: UsePOSKeyboardShortcutsParams) {
+export function usePOSKeyboardShortcuts(params: UsePOSKeyboardShortcutsParams) {
+  const latestRef = useRef(params);
+  latestRef.current = params;
+
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
+      const {
+        isDigitalCheckoutPending,
+        digitalCheckoutPending,
+        creditPrompt,
+        setCreditPrompt,
+        receipt,
+        lastReceipt,
+        setReceipt,
+        shifting,
+        setShifting,
+        cashDropping,
+        setCashDropping,
+        cardsOpen,
+        setCardsOpen,
+        cart,
+        hasExtraCharges = false,
+        isSalePending,
+        offline,
+        searchRef,
+        onSubmitSale,
+        onReprintReceipt,
+        onClearCart,
+        setShowDrop,
+      } = latestRef.current;
+
+      if (typeof document !== "undefined" && document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
       if (isDigitalCheckoutPending ? isDigitalCheckoutPending() : digitalCheckoutPending) return;
       if (typeof document !== "undefined" && document.querySelector('[data-pos-price-check-open="true"]')) return;
       if (creditPrompt) { if (e.key === "Escape") setCreditPrompt(null); return; }
@@ -124,7 +129,7 @@ export function usePOSKeyboardShortcuts({
                 description: "ستُفقد كل المنتجات المُضافة في هذه السلّة. هل تتابع؟",
                 confirmText: "تفريغ",
               }))) return;
-              onClearCart();
+              latestRef.current.onClearCart();
             })();
           }
           break;
@@ -136,6 +141,5 @@ export function usePOSKeyboardShortcuts({
 
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cart, hasExtraCharges, isSalePending, receipt, lastReceipt, creditPrompt, shifting, cashDropping, cardsOpen, offline, externalPaymentConfirmed, onReprintReceipt]);
+  }, []);
 }
