@@ -5,6 +5,7 @@ import { EscPos } from "../escpos";
 import { RECEIPT_PAD as PAD, RECEIPT_WIDTH as W, RECEIPT_WIDTH_58 } from "../receiptLayout";
 import { buildBrowserReceiptHtml } from "../receiptLayoutHtml";
 import { receiptToCanvas, receiptToRaster } from "../receiptRaster";
+import { shiftCloseToRaster } from "../shiftRaster";
 import { workOrderToRaster } from "../workOrderRaster";
 import { defaultPrintDesignConfig } from "@shared/printDesignConfig";
 import { setActivePrintDesign } from "../printDesignStore";
@@ -49,6 +50,7 @@ function setupInstrumentedCanvas(opts: { includeBoxMetrics: boolean }) {
     translate: vi.fn(),
     rotate: vi.fn(),
     strokeRect: vi.fn(),
+    fill: vi.fn(),
     fillRect: vi.fn((x: number, y: number) => {
       // Clear measurement-pass draws only on full-canvas origin clear (0, 0).
       if (x === 0 && y === 0) {
@@ -676,6 +678,73 @@ describe("80mm Receipt Layout Geometry, No-Overlap, Bottom Quiet Zone & Simplifi
       expect(allText).not.toContain("320,000");
       expect(allText).not.toContain("120,000");
       expect(allText).not.toContain("998877");
+    } finally {
+      setActivePrintDesign(def, { broadcast: false });
+    }
+  });
+
+  it("applies approved shiftClose80 design (58mm width, custom branding, footer, phones, signatures, and custom blocks) to silent shiftCloseToRaster", async () => {
+    const def = defaultPrintDesignConfig();
+    setActivePrintDesign(
+      {
+        ...def,
+        shiftClose80: {
+          ...def.shiftClose80,
+          paperWidthMm: 58,
+          primaryTitle: "مكتبة العربية — خزينة المنصور",
+          subtitleText: "تصفية الصندوق المسائية",
+          signatureLabels: ["أمين الصندوق المناوب", "مدير التدقيق"],
+          footerNote: "تذييل وردية معتمد {{shiftId}}",
+          showPhones: true,
+          customPhonesText: "07883000017",
+          blocks: [
+            ...def.shiftClose80.blocks,
+            {
+              id: "sh_blk_1",
+              kind: "custom_note",
+              label: "ملاحظة وردية",
+              visible: true,
+              align: "center",
+              text: "يرجى إرفاق شريط جهاز البطاقة مع السند",
+            },
+          ],
+        },
+      },
+      { broadcast: false },
+    );
+    try {
+      const harness = setupInstrumentedCanvas({ includeBoxMetrics: true });
+      const raster = await shiftCloseToRaster({
+        shiftId: 904,
+        openedAt: new Date("2026-12-26T08:00:00.000Z"),
+        closedAt: new Date("2026-12-26T16:00:00.000Z"),
+        cashierName: "سجاد الكاشير",
+        branchName: "فرع المنصور",
+        openingBalance: 100000,
+        invoiceCount: 12,
+        salesTotal: 450000,
+        payments: [
+          { method: "CASH", direction: "IN", count: 10, total: 350000 },
+          { method: "CARD", direction: "IN", count: 2, total: 100000 },
+        ],
+        expectedCash: 450000,
+        countedCash: 450000,
+        variance: 0,
+      });
+      expect(raster).not.toBeNull();
+      expect(raster!.width).toBe(RECEIPT_WIDTH_58);
+      expect(raster!.data.length).toBe((RECEIPT_WIDTH_58 / 8) * raster!.height);
+      const allText = harness
+        .getDrawn()
+        .map((d) => d.value)
+        .join(" ");
+      expect(allText).toContain("مكتبة العربية — خزينة المنصور");
+      expect(allText).toContain("تصفية الصندوق المسائية");
+      expect(allText).toContain("أمين الصندوق المناوب");
+      expect(allText).toContain("مدير التدقيق");
+      expect(allText).toContain("تذييل وردية معتمد #904");
+      expect(allText).toContain("07883000017");
+      expect(allText).toContain("يرجى إرفاق شريط جهاز البطاقة مع السند");
     } finally {
       setActivePrintDesign(def, { broadcast: false });
     }

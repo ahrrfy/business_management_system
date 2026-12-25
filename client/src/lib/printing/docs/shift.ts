@@ -15,7 +15,15 @@ import {
 import { cardBrandLogosHtml, isCardPaymentMethod } from "../cardBrandLogos";
 import { wrapReceiptDoc } from "../docHtml";
 import { getActivePrintDesign } from "../printDesignStore";
-import { resolvePrintFontStack, sanitizeCustomPrintCss } from "@shared/printDesignConfig";
+import {
+  evaluatePrintCondition,
+  resolvePrintFontStack,
+  resolvePrintTemplateVars,
+  sanitizeCustomPrintCss,
+  type PrintTemplateContext,
+} from "@shared/printDesignConfig";
+import { RICH_FLOW_BLOCK_KINDS, renderRichFlowBlockHtml } from "../customPrintBlocksHtml";
+import { renderFloatingElementsHtml } from "../floatingElementsHtml";
 import { formatArabicMoneyWords } from "../tafqit";
 
 function calcDuration(openedAt: Date | string | null, closedAt: Date): string {
@@ -160,7 +168,11 @@ export function buildShiftOpenHtml(d: ShiftOpenData): string {
     ${phones}
   </div>`;
 
-  return wrapReceiptDoc(`فتح الوردية #${d.shiftId}`, body);
+  return wrapReceiptDoc(
+    `فتح الوردية #${d.shiftId}`,
+    body,
+    getActivePrintDesign().shiftClose80.paperWidthMm === 58 ? 58 : 80,
+  );
 }
 
 export function printShiftOpenBrowser(
@@ -287,6 +299,18 @@ export function buildShiftCloseHtml(d: ShiftCloseData): string {
   const discounts = round2(moneyInput(d.discountsTotal));
   const returns = round2(moneyInput(d.returnsTotal));
   const netSales = round2(moneyInput(d.salesTotal).minus(returns));
+  const shCtx: PrintTemplateContext = {
+    invoiceNumber: String(d.shiftId),
+    date: closedStr,
+    cashierName: d.cashierName,
+    shiftId: d.shiftId,
+    total: fmt(netSales.toFixed(2)),
+    itemCount: d.invoiceCount,
+    hasDiscount: discounts.gt(0),
+    hasDelivery: false,
+    isCredit: false,
+    numericTotal: Number(netSales.toFixed(0)),
+  };
 
   const varDec = round2(moneyInput(d.variance));
   const varIsZero = varDec.isZero();
@@ -302,7 +326,7 @@ export function buildShiftCloseHtml(d: ShiftCloseData): string {
 
   const phones = shDesign.showPhones
     ? (shDesign.customPhonesText?.trim()
-        ? `<div><strong dir="ltr" style="unicode-bidi:isolate;">${esc(shDesign.customPhonesText.trim())}</strong></div>`
+        ? `<div><strong dir="ltr" style="unicode-bidi:isolate;">${esc(resolvePrintTemplateVars(shDesign.customPhonesText.trim(), shCtx))}</strong></div>`
         : RECEIPT_PHONES.slice(0, 2)
             .map(
               (p) =>
@@ -310,6 +334,31 @@ export function buildShiftCloseHtml(d: ShiftCloseData): string {
             )
             .join(""))
     : "";
+  const addressHtml = shDesign.showAddress
+    ? `<div>${esc(resolvePrintTemplateVars(shDesign.customAddressText?.trim() || CO.address, shCtx))}</div>`
+    : "";
+  const socialHtml =
+    shDesign.showSocialHandle && shDesign.socialHandle?.trim()
+      ? `<div dir="ltr" style="unicode-bidi:isolate;">${esc(resolvePrintTemplateVars(shDesign.socialHandle.trim(), shCtx))}</div>`
+      : "";
+  const richBlocksHtml = shDesign.blocks
+    .filter((b) => b.visible && RICH_FLOW_BLOCK_KINDS.has(b.kind) && evaluatePrintCondition(b.condition, shCtx))
+    .map((b) => `<div style="margin:1.5mm 0;">${renderRichFlowBlockHtml(b, shDesign, shCtx, "thermal80")}</div>`)
+    .join("");
+  const floatingHtml = renderFloatingElementsHtml(shDesign.floatingElements, {
+    surface: "thermal80",
+    ctx: shCtx,
+  });
+  const frameStyle = shDesign.showPageFrame ? `border:${shDesign.borderWidthPx ?? 1}px solid #000;padding:1.5mm;` : "";
+  const titleText = resolvePrintTemplateVars(shDesign.primaryTitle || CO.short || CO.sub, shCtx);
+  const legalName = String(CO.name || "").trim();
+  const subtitleText = shDesign.showSubtitle
+    ? resolvePrintTemplateVars(shDesign.subtitleText?.trim() || CO.subtitle, shCtx)
+    : "";
+  const footerText = resolvePrintTemplateVars(
+    shDesign.footerNote?.trim() || "نهاية الوردية — شكراً لجهودكم",
+    shCtx,
+  );
 
   const sectionTitle = (title: string) =>
     `<div style="font-size:11.5px;font-weight:900;background:#f2f2f2;border-right:3px solid #000;padding:1mm 2mm;margin:2.5mm 0 1mm;color:#000;">${title}</div>`;
@@ -321,14 +370,17 @@ export function buildShiftCloseHtml(d: ShiftCloseData): string {
     </tr>`;
 
   const body = `
+  <div style="position:relative;${frameStyle}">
+  ${floatingHtml}
   <div style="text-align:center;padding:1.5mm 0;">
     ${shDesign.showLogo ? `<img src="${esc(logo)}" style="width:${shDesign.logoSize}px;height:${shDesign.logoSize}px;object-fit:contain;margin-bottom:2px;filter:grayscale(100%) contrast(1000%);" alt="" onerror="this.style.display='none'">` : ""}
-    <div style="font-size:${shDesign.primaryTitleSize}px;font-weight:900;color:#000;">${esc(shDesign.primaryTitle || CO.short || CO.sub)}</div>
-    ${shDesign.showSubtitle ? `<div style="font-size:11.5px;font-weight:800;margin-top:1px;color:#000;">${esc(shDesign.subtitleText?.trim() || CO.subtitle)}</div>` : ""}
+    <div style="font-size:${shDesign.primaryTitleSize}px;font-weight:900;color:#000;">${esc(titleText)}</div>
+    ${shDesign.showLegalCompany && legalName && legalName !== titleText ? `<div style="font-size:10.5px;font-weight:700;margin-top:1px;color:#000;">${esc(legalName)}</div>` : ""}
+    ${subtitleText ? `<div style="font-size:11.5px;font-weight:800;margin-top:1px;color:#000;">${esc(subtitleText)}</div>` : ""}
   </div>
 
   <div style="border-top:2px solid #000;border-bottom:2px solid #000;text-align:center;padding:1.2mm 0;margin:1.5mm 0;">
-    <div style="font-size:14.5px;font-weight:900;">تقرير إغلاق الوردية (Z)</div>
+    <div style="font-size:14.5px;font-weight:900;">تقرير إغلاق الوردية</div>
   </div>
 
   <div style="border:2px solid #000;border-radius:4px;padding:2mm;margin:2mm 0;background:#fff;color:#000;">
@@ -446,6 +498,7 @@ export function buildShiftCloseHtml(d: ShiftCloseData): string {
       : ""
   }
 
+  ${richBlocksHtml}
   <div style="display:flex;justify-content:space-between;gap:4mm;margin:4mm 0 2mm;padding-top:2mm;color:#000;">
     <div style="flex:1;text-align:center;">
       <div style="font-size:10px;font-weight:900;margin-bottom:10mm;">${esc(shDesign.signatureLabels[0] ?? "توقيع الكاشير")}</div>
@@ -464,8 +517,11 @@ export function buildShiftCloseHtml(d: ShiftCloseData): string {
   <div style="height:1.5px;background:#000;margin:1.5mm 0;"></div>
 
   <div style="text-align:center;font-size:${shDesign.footerFontSize}px;font-weight:800;line-height:1.5;padding-bottom:1mm;color:#000;">
-    <div style="font-weight:900;font-size:11.5px;">${esc(shDesign.footerNote?.trim() || "نهاية الوردية — شكراً لجهودكم")}</div>
+    <div style="font-weight:900;font-size:11.5px;">${esc(footerText)}</div>
     ${phones}
+    ${addressHtml}
+    ${socialHtml}
+  </div>
   </div>`;
 
   return wrapShiftReceiptDoc(`إغلاق الوردية #${d.shiftId}`, body, shWidthMm, shFont, shCss);

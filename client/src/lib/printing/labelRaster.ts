@@ -16,6 +16,7 @@ import { attrsLineText, ellipsize, wrapTwoLines } from "./labelItem";
 import { labelContentOf, PT_MM, solveLabelLayout } from "./labelLayout";
 import { labelHeightDots, labelWidthDots, PRINT_DPMM, type LabelSize } from "./labelSize";
 import { labelHorizontalPaddingMm } from "@shared/barcodeLabelPolicy";
+import { getActivePrintDesign } from "./printDesignStore";
 
 export interface LabelRenderItem {
   /** اسم العرض الكامل — يشمل اللون/القياس/الوحدة مدموجةً (انظر `labelName`). */
@@ -106,11 +107,15 @@ export async function labelToCanvas(
   const pt2px = (pt: number) => Math.max(1, Math.round(pt * PT_MM * MM)); // نقطة→بكسل @203dpi
   const PADX = Math.round(labelHorizontalPaddingMm(size.heightMm) * MM);
 
+  const lblDesign = getActivePrintDesign().barcodeLabel;
   // ارتفاعات الكتل (نقاط) من قرار الحلّال نفسه ⇒ تطابقٌ مع المعاينة المتّجهة.
   const nameH = L.name.show ? Math.round(L.name.heightMm * MM) : 0;
   const attrsH = L.attrs.show ? Math.round(L.attrs.heightMm * MM) : 0;
   const barH = L.barcode.show ? Math.max(1, Math.round(L.barcode.heightMm * MM)) : 0;
-  const digitsH = L.digits.show ? Math.round(L.digits.heightMm * MM) : 0;
+  const digitsH =
+    L.digits.show && lblDesign.showBarcodeText !== false
+      ? Math.round(L.digits.heightMm * MM)
+      : 0;
   const bottomH = L.bottom.show ? Math.round(L.bottom.heightMm * MM) : 0;
   const gap = Math.round(L.gapMm * MM);
   const blocks = [nameH > 0, attrsH > 0, barH > 0, digitsH > 0, bottomH > 0].filter(Boolean).length;
@@ -259,6 +264,15 @@ export async function labelToCanvas(
       ctx.fillText(tierText, bx + 3, baseY);
       ctx.fillStyle = "#000";
     }
+  }
+
+  if (lblDesign.showPageFrame) {
+    const bw = Math.max(1, lblDesign.borderWidthPx ?? 1);
+    ctx.save();
+    ctx.strokeStyle = "#000";
+    ctx.lineWidth = bw;
+    ctx.strokeRect(bw / 2 + 1, bw / 2 + 1, W - bw - 2, H - bw - 2);
+    ctx.restore();
   }
 
   return canvas;
