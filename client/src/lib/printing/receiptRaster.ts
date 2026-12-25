@@ -5,8 +5,8 @@ import { printedItemSummary } from "./printedItemSummary";
 import type { ReceiptBrowserData } from "./printTemplates";
 import { buildDigitalBlocks } from "./digitalReceiptLines";
 import {
-  RECEIPT_WIDTH as W,
   RECEIPT_PAD as PAD,
+  activeReceiptWidth,
   receiptRule,
   receiptTextLines,
 } from "./receiptLayout";
@@ -15,14 +15,47 @@ import { drawReceiptHeader } from "./receiptLayoutHeader";
 import { drawReceiptFooter } from "./receiptLayoutFooter";
 import { drawReceiptTotals } from "./receiptLayoutTotals";
 const RECEIPT_THRESHOLD = 160;
-const COL_AMOUNT_X = PAD;
-const COL_AMOUNT_MAX_W = 118;
-const COL_PRICE_X = PAD + 124;
-const COL_PRICE_MAX_W = 108;
-const COL_QTY_CENTER = PAD + 258;
-const COL_QTY_MAX_W = 50;
-const COL_NAME_R = W - PAD;
-const COL_NAME_W = COL_NAME_R - (COL_QTY_CENTER + 28);
+
+function resolveItemColumnGeometry(W: number) {
+  if (W <= 384) {
+    const colAmountX = PAD;
+    const colAmountMaxW = 78;
+    const colPriceX = PAD + 82;
+    const colPriceMaxW = 68;
+    const colQtyCenter = PAD + 174;
+    const colQtyMaxW = 38;
+    const colNameR = W - PAD;
+    const colNameW = colNameR - (colQtyCenter + 22);
+    return {
+      colAmountX,
+      colAmountMaxW,
+      colPriceX,
+      colPriceMaxW,
+      colQtyCenter,
+      colQtyMaxW,
+      colNameR,
+      colNameW,
+    };
+  }
+  const colAmountX = PAD;
+  const colAmountMaxW = 118;
+  const colPriceX = PAD + 124;
+  const colPriceMaxW = 108;
+  const colQtyCenter = PAD + 258;
+  const colQtyMaxW = 50;
+  const colNameR = W - PAD;
+  const colNameW = colNameR - (colQtyCenter + 28);
+  return {
+    colAmountX,
+    colAmountMaxW,
+    colPriceX,
+    colPriceMaxW,
+    colQtyCenter,
+    colQtyMaxW,
+    colNameR,
+    colNameW,
+  };
+}
 
 function fitItemColFont(
   ctx: CanvasRenderingContext2D,
@@ -91,7 +124,18 @@ function drawReceipt(
   ctx: CanvasRenderingContext2D,
   d: ReceiptBrowserData,
   assets: ReceiptAssets,
+  W: number,
 ): number {
+  const {
+    colAmountX: COL_AMOUNT_X,
+    colAmountMaxW: COL_AMOUNT_MAX_W,
+    colPriceX: COL_PRICE_X,
+    colPriceMaxW: COL_PRICE_MAX_W,
+    colQtyCenter: COL_QTY_CENTER,
+    colQtyMaxW: COL_QTY_MAX_W,
+    colNameR: COL_NAME_R,
+    colNameW: COL_NAME_W,
+  } = resolveItemColumnGeometry(W);
   ctx.fillStyle = "#000";
   ctx.direction = "rtl";
   ctx.textBaseline = "alphabetic";
@@ -253,17 +297,18 @@ export async function receiptToCanvas(
 ): Promise<{ canvas: HTMLCanvasElement; height: number } | null> {
   if (typeof document === "undefined") return null;
   await ensureFonts();
+  const W = activeReceiptWidth();
   const assets = await receiptAssets(d);
   const canvas = document.createElement("canvas");
   canvas.width = W;
   canvas.height = 1;
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
-  const height = Math.ceil(drawReceipt(ctx, d, assets)) + 10;
+  const height = Math.ceil(drawReceipt(ctx, d, assets, W)) + 10;
   canvas.height = height + 4;
   ctx.fillStyle = "#fff";
   ctx.fillRect(0, 0, W, canvas.height);
-  drawReceipt(ctx, d, assets);
+  drawReceipt(ctx, d, assets, W);
   return { canvas, height };
 }
 export async function receiptToRaster(
@@ -273,9 +318,10 @@ export async function receiptToRaster(
   if (!drawn) return null;
   const ctx = drawn.canvas.getContext("2d");
   if (!ctx) return null;
-  const image = ctx.getImageData(0, 0, W, drawn.height);
+  const width = drawn.canvas.width;
+  const image = ctx.getImageData(0, 0, width, drawn.height);
   return imageDataToRaster(
-    { width: W, height: drawn.height, data: image.data },
+    { width, height: drawn.height, data: image.data },
     RECEIPT_THRESHOLD,
   );
 }

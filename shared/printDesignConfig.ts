@@ -306,6 +306,7 @@ export interface PrintTemplateContext {
   hasDelivery?: boolean;
   isCredit?: boolean;
   numericTotal?: number;
+  hideFinancials?: boolean;
 }
 
 /** استبدال المتغيرات الديناميكية {{...}} بقيم الفاتورة الفعلية بأمان. */
@@ -319,7 +320,7 @@ export function resolvePrintTemplateVars(text: string, ctx: PrintTemplateContext
     customerPhone: String(ctx.customerPhone ?? ""),
     cashierName: String(ctx.cashierName ?? ""),
     shiftId: ctx.shiftId != null ? `#${ctx.shiftId}` : "",
-    total: ctx.total != null ? String(ctx.total) : "",
+    total: ctx.hideFinancials ? "—" : ctx.total != null ? String(ctx.total) : "",
     itemCount: ctx.itemCount != null ? String(ctx.itemCount) : "",
     companyName: String(ctx.companyName || "الرؤية العربية للتجارة العامة"),
   };
@@ -334,6 +335,14 @@ export function evaluatePrintCondition(
   ctx: PrintTemplateContext,
 ): boolean {
   if (!condition || condition.type === "always") return true;
+  if (
+    ctx.hideFinancials &&
+    (condition.type === "has_discount" ||
+      condition.type === "is_credit" ||
+      condition.type === "total_gte")
+  ) {
+    return false;
+  }
   switch (condition.type) {
     case "has_discount":
       return Boolean(ctx.hasDiscount);

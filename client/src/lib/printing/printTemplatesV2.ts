@@ -619,18 +619,20 @@ export interface PurchaseInvoiceV2Data {
 }
 
 export function buildPurchaseInvoiceV2Body(d: PurchaseInvoiceV2Data): string {
+  const poDesign = getActivePrintDesign().purchaseA4;
   const date = fmtDate(d.invoiceDate);
   const badge = d.statusLabel ? { label: d.statusLabel, color: d.statusColor ?? B.orange } : null;
 
   const header = pageHeader({
     title: 'فاتورة مشتريات',
+    subtitle: poDesign.showSubtitle && poDesign.subtitleText?.trim() ? poDesign.subtitleText.trim() : undefined,
     fields: [
       { label: 'رقم الفاتورة', value: d.invoiceNumber },
       { label: 'التاريخ', value: date },
     ],
     badge,
     barcode: resolveDocBarcode('PO', d.invoiceNumber, d.barcode, d.barcodePlacement),
-  }, d.settings);
+  }, d.settings, poDesign);
 
   const isUsd = d.agreedCurrency === 'USD' || (dMoney(d.usdTotal).gt(0) && dMoney(d.agreedRate).gt(0));
   const cards = infoCards([
@@ -674,7 +676,6 @@ export function buildPurchaseInvoiceV2Body(d: PurchaseInvoiceV2Data): string {
       </div>`
     : '';
 
-  const poDesign = getActivePrintDesign().purchaseA4;
   const poColL = poDesign.tableColLabels;
   const poCtx: PrintTemplateContext = {
     invoiceNumber: d.invoiceNumber,
@@ -826,11 +827,13 @@ export function buildPurchaseInvoiceV2Body(d: PurchaseInvoiceV2Data): string {
       ${totals}
     </div>
   </div>`;
-  return `${poFloatingHtml}${pageBodyOpen()}${header}${showPoMeta ? cards : ''}${usdEquation}${poCustomBefore}${table}${poCustomAfter}${purchaseFooterGrid}${pageBodyClose()}${pageFooter(d.settings, { rightText: `REF ${d.invoiceNumber}` })}`;
+  return `${poFloatingHtml}${pageBodyOpen()}${header}${showPoMeta ? cards : ''}${usdEquation}${poCustomBefore}${table}${poCustomAfter}${purchaseFooterGrid}${pageBodyClose()}${pageFooter(d.settings, { rightText: `REF ${d.invoiceNumber}`, surfaceDesign: poDesign })}`;
 }
 
 export function buildPurchaseInvoiceV2Html(d: PurchaseInvoiceV2Data): string {
-  return wrapA4Doc(`فاتورة مشتريات ${d.invoiceNumber}`, buildPurchaseInvoiceV2Body(d));
+  return wrapA4Doc(`فاتورة مشتريات ${d.invoiceNumber}`, buildPurchaseInvoiceV2Body(d), {
+    surfaceDesign: getActivePrintDesign().purchaseA4,
+  });
 }
 
 export function printPurchaseInvoiceV2(d: PurchaseInvoiceV2Data): boolean {
@@ -1315,7 +1318,7 @@ export function buildStatementV2Html(d: StatementV2Data): string {
       ...(d.printedByName ? [{ label: 'طالب الطباعة', value: d.printedByName }] : []),
       ...(d.printRequestedAt ? [{ label: 'وقت طلب الطباعة', value: d.printRequestedAt }] : []),
     ],
-  }, d.settings);
+  }, d.settings, stDesign);
 
   const usdD = dMoney(d.usdReference);
   const heldD = dMoney(d.heldDepositsTotal);
@@ -1445,11 +1448,9 @@ export function buildStatementV2Html(d: StatementV2Data): string {
   </div>`;
 
   const stStyle = `<style>body,.page-body{font-family:${stFont};}${stCss}</style>`;
-  const stFooterRight = stDesign.footerNote?.trim()
-    ? `${stDesign.footerNote.trim()} · ${d.transactionsCount} حركة`
-    : `${isCustomer ? 'كشف حساب عميل' : 'كشف حساب مورد'} · ${d.transactionsCount} حركة`;
-  const body = `${stStyle}${pageBodyOpen()}${header}${cards}${disclosureLine}${table}${closingBar}${sig}${pageBodyClose()}${pageFooter(d.settings, { rightText: stFooterRight })}`;
-  return wrapA4Doc(`كشف حساب — ${d.partyName}`, body);
+  const stFooterRight = `${isCustomer ? 'كشف حساب عميل' : 'كشف حساب مورد'} · ${d.transactionsCount} حركة`;
+  const body = `${stStyle}${pageBodyOpen()}${header}${cards}${disclosureLine}${table}${closingBar}${sig}${pageBodyClose()}${pageFooter(d.settings, { rightText: stFooterRight, surfaceDesign: stDesign })}`;
+  return wrapA4Doc(`كشف حساب — ${d.partyName}`, body, { surfaceDesign: stDesign });
 }
 
 export function printStatementV2(d: StatementV2Data): boolean {
@@ -1543,6 +1544,7 @@ export function buildVoucherV2Body(d: VoucherV2Data): string {
 
   const header = pageHeader({
     title,
+    subtitle: vDesign.showSubtitle && vDesign.subtitleText?.trim() ? vDesign.subtitleText.trim() : undefined,
     fields: [
       { label: 'رقم السند', value: d.voucherNumber },
       { label: 'التاريخ', value: fmtDate(d.voucherDate) },
@@ -1550,7 +1552,7 @@ export function buildVoucherV2Body(d: VoucherV2Data): string {
     ],
     badge,
     barcode: resolveDocBarcode('VCH', d.voucherNumber, d.barcode, d.barcodePlacement),
-  }, d.settings);
+  }, d.settings, vDesign);
 
   const partyFields = [
     ...(d.counterpartyName && d.counterpartyName !== d.partyName ? [{ label: 'المستفيد / المستلم', value: d.counterpartyName }] : []),
@@ -1637,13 +1639,17 @@ export function buildVoucherV2Body(d: VoucherV2Data): string {
   const footerRef = d.signatureShortHash ? `بصمة التحقق: ${d.signatureShortHash}` : `المرجع: ${d.voucherNumber}`;
   const footerLeft = vDesign.footerNote?.trim() || 'سند مرقّم تسلسلياً ومؤرشف إلكترونياً — لا يُعتمد بلا توقيع مستلم';
 
-  const customFooter = `<div class="page-footer">
-    <div style="height:1px;background:${B.border};margin-bottom:10px"></div>
+  const footerBlk = vDesign.blocks.find((b) => b.kind === 'footer_contacts');
+  const showVoucherFooter = !footerBlk || footerBlk.visible;
+  const customFooter = showVoucherFooter
+    ? `<div class="page-footer">
+    <div style="height:1.5px;background:${vDesign.accentHex || B.border};margin-bottom:10px"></div>
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
       <div style="font-size:${vDesign.footerFontSize}px;color:#000;font-weight:600">${esc(footerLeft)}</div>
       <div style="font-size:9.25px;color:${B.textFaint};font-family:ui-monospace,monospace;direction:ltr;unicode-bidi:isolate;white-space:nowrap">${esc(footerRef)}</div>
     </div>
-  </div>`;
+  </div>`
+    : '';
 
   const vStyle = `<style>body,.page-body{font-family:${vFont};}${vCss}</style>`;
   return `${vStyle}${pageBodyOpen()}${header}${cards}${balanceStrip}${descBox}${amountBar}${tafqit}${sig}${attachmentBlock}${pageBodyClose()}${customFooter}`;
@@ -1651,7 +1657,9 @@ export function buildVoucherV2Body(d: VoucherV2Data): string {
 
 export function buildVoucherV2Html(d: VoucherV2Data): string {
   const title = d.direction === 'IN' ? 'سند قبض' : 'سند دفع';
-  return wrapA4Doc(`${title} ${d.voucherNumber}`, buildVoucherV2Body(d));
+  return wrapA4Doc(`${title} ${d.voucherNumber}`, buildVoucherV2Body(d), {
+    surfaceDesign: getActivePrintDesign().voucherA4,
+  });
 }
 
 export function printVoucherV2(d: VoucherV2Data): boolean {

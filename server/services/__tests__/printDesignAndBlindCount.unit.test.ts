@@ -98,4 +98,15 @@ describe("printDesignService & blind-count redaction", () => {
     expect(seenSql.some((s) => s.includes("s_blind") && s.includes("EXISTS"))).toBe(true);
     expect(seenSql.some((s) => s.includes("e.shiftId IN"))).toBe(false);
   });
+
+  it("wires variantId direct lookup from Transfers.tsx through catalogRouter.warehouseList and listForWarehouse", () => {
+    const root = path.resolve(import.meta.dirname, "../../..");
+    const transfersSrc = fs.readFileSync(path.join(root, "client/src/pages/Transfers.tsx"), "utf8");
+    const routerSrc = fs.readFileSync(path.join(root, "server/routers/catalogRouter.ts"), "utf8");
+    const posSrc = fs.readFileSync(path.join(root, "server/services/catalog/pos.ts"), "utf8");
+
+    expect(transfersSrc).toContain("variantId: prefillVariantId ?? undefined");
+    expect(routerSrc).toContain("variantId: z.number().int().positive().optional()");
+    expect(posSrc).toContain("eq(productVariants.id, opts.variantId)");
+  });
 });

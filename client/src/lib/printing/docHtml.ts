@@ -11,7 +11,11 @@
  */
 import { BRAND as B, CO, esc, logoUrl, CAIRO_FONT, FONT_ORIGIN } from "./brand";
 import { getActivePrintDesign } from "./printDesignStore";
-import { resolvePrintFontStack, sanitizeCustomPrintCss } from "@shared/printDesignConfig";
+import {
+  resolvePrintFontStack,
+  sanitizeCustomPrintCss,
+  type PrintSurfaceDesign,
+} from "@shared/printDesignConfig";
 import { sanitizeCompanyLogoUrl } from "@shared/companyIdentity";
 import { code128Svg } from "./barcode";
 import { docBarcode } from "@shared/documentNumber";
@@ -79,13 +83,18 @@ const PAYSLIP_PENDING_MESSAGE = '<div id="payslip-print-error" role="alert" hidd
 export function wrapA4Doc(
   title: string,
   bodyContent: string,
-  options: { orientation?: "portrait" | "landscape"; autoPrint?: boolean; layout?: "payslip" } = {},
+  options: {
+    orientation?: "portrait" | "landscape";
+    autoPrint?: boolean;
+    layout?: "payslip";
+    surfaceDesign?: PrintSurfaceDesign;
+  } = {},
 ): string {
   const landscape = options.orientation === "landscape";
   const payslip = options.layout === "payslip";
   const pageWidth = landscape ? PAGE_H : PAGE_W;
   const pageHeight = landscape ? PAGE_W : PAGE_H;
-  const a4Design = getActivePrintDesign().a4;
+  const a4Design = options.surfaceDesign ?? getActivePrintDesign().a4;
   const bodyPadTop = payslip ? 0 : Math.round(Math.max(20, a4Design.marginTopMm * 2.7));
   const bodyPadSide = payslip ? 0 : Math.round(Math.max(24, a4Design.marginSideMm * 3.5));
   const footerPadBottom = payslip ? 0 : Math.round(Math.max(16, a4Design.marginBottomMm * 2));
@@ -194,7 +203,7 @@ ${CAIRO_FONT}
   body.doc-exporting-pdf .doc-toolbar { display: none !important; }
   body.doc-exporting-pdf .page { margin: 0 !important; box-shadow: none !important; }
   ${payslip ? PAYSLIP_PAGE_STYLES : ""}
-  ${!payslip ? sanitizeCustomPrintCss(getActivePrintDesign().a4.customCss) : ""}
+  ${!payslip ? sanitizeCustomPrintCss(a4Design.customCss) : ""}
 </style>
 </head>
 <body${payslip ? ' class="payslip-print-pending"' : ""}>
@@ -249,12 +258,14 @@ export function wrapMultiA4Doc(
     badgeLabel?: string;
     autoPrint?: boolean;
     layout?: "payslip";
+    surfaceDesign?: PrintSurfaceDesign;
   } = {},
 ): string {
   const landscape = options.orientation === "landscape";
   const payslip = options.layout === "payslip";
   const pageWidth = landscape ? PAGE_H : PAGE_W;
   const pageHeight = landscape ? PAGE_W : PAGE_H;
+  const a4Design = options.surfaceDesign ?? getActivePrintDesign().a4;
   const badge =
     options.badgeLabel ??
     `معاينة المستند الرسمي A4 — ${pagesContent.length} صفحة`;
@@ -375,7 +386,7 @@ ${CAIRO_FONT}
   body.doc-exporting-pdf .doc-toolbar { display: none !important; }
   body.doc-exporting-pdf .page { margin: 0 !important; box-shadow: none !important; }
   ${payslip ? PAYSLIP_PAGE_STYLES : ""}
-  ${!payslip ? sanitizeCustomPrintCss(getActivePrintDesign().a4.customCss) : ""}
+  ${!payslip ? sanitizeCustomPrintCss(a4Design.customCss) : ""}
 </style>
 </head>
 <body${payslip ? ' class="payslip-print-pending"' : ""}>
@@ -413,16 +424,20 @@ ${pagesHtml}
 }
 
 /** مغلّف HTML لإيصال حراري 80mm (كما كان — لا تغيير في وحدة نقطة البيع). */
-export function wrapReceiptDoc(title: string, bodyContent: string): string {
+export function wrapReceiptDoc(
+  title: string,
+  bodyContent: string,
+  widthMm: 58 | 80 = 80,
+): string {
   return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <title>${esc(title)}</title>
 ${CAIRO_FONT}
 <style>
   *,*::before,*::after{margin:0;padding:0;box-sizing:border-box}
   *{-webkit-print-color-adjust:exact !important;print-color-adjust:exact !important;color-adjust:exact !important}
-  @page{size:80mm auto;margin:0}
-  body{font-family:'Cairo',sans-serif;width:80mm;box-sizing:border-box;background:#fff;color:#000;margin:0;padding:3mm 3mm 6mm;font-size:11.5px;font-weight:700;line-height:1.5;overflow-wrap:anywhere;-webkit-font-smoothing:antialiased}
-  @media print{body{width:80mm;padding:3mm 3mm 6mm}}
+  @page{size:${widthMm}mm auto;margin:0}
+  body{font-family:'Cairo',sans-serif;width:${widthMm}mm;box-sizing:border-box;background:#fff;color:#000;margin:0;padding:3mm 3mm 6mm;font-size:11.5px;font-weight:700;line-height:1.5;overflow-wrap:anywhere;-webkit-font-smoothing:antialiased}
+  @media print{body{width:${widthMm}mm;padding:3mm 3mm 6mm}}
 </style>
 <body data-auto-print="true" data-auto-close="true" data-print-delay="150">
 ${bodyContent}
@@ -494,7 +509,11 @@ export interface DocHeaderMeta {
  * ترويسة موحَّدة: شعار 96×96 + اسم الشركة والأرقام القانونية على اليسار، وعنوان المستند بخط سميك
  * مع خط سفلي أخضر + جدول حقول + شارة حالة على اليمين. تنتهي بخط أفقي 1.5px أسود عرض 100%.
  */
-export function pageHeader(meta: DocHeaderMeta, cs?: CompanySettings): string {
+export function pageHeader(
+  meta: DocHeaderMeta,
+  cs?: CompanySettings,
+  surfaceDesign?: PrintSurfaceDesign,
+): string {
   const c = coFrom(cs);
   const logo = sanitizeCompanyLogoUrl(cs?.logoUrl) ?? logoUrl();
   const badgeColor = meta.badge?.color ?? B.orange;
@@ -578,7 +597,7 @@ export function pageHeader(meta: DocHeaderMeta, cs?: CompanySettings): string {
     ? `<div style="font-size:10px;color:${B.borderDk};font-weight:700;margin-top:3px">${esc(meta.subtitle)}</div>`
     : "";
 
-  const a4Design = getActivePrintDesign().a4;
+  const a4Design = surfaceDesign ?? getActivePrintDesign().a4;
   const primaryTitle = a4Design.primaryTitle.trim() || c.sub;
   const logoPx = Math.min(Math.max(a4Design.logoSize || 92, 48), 110);
   const titlePx = Math.min(Math.max(a4Design.primaryTitleSize || 22, 16), 30);
@@ -1003,9 +1022,9 @@ export function signaturesBlock(b: SignatureBlock): string {
 /** يُدمَج داخل `.page-footer` تلقائياً في `pageClose(footer)`. */
 export function pageFooter(
   cs?: CompanySettings,
-  opts: { rightText?: string } = {},
+  opts: { rightText?: string; surfaceDesign?: PrintSurfaceDesign } = {},
 ): string {
-  const a4 = getActivePrintDesign().a4;
+  const a4 = opts.surfaceDesign ?? getActivePrintDesign().a4;
   const footerBlk = a4.blocks.find((b) => b.kind === "footer_contacts");
   if (footerBlk && !footerBlk.visible) return "";
   const c = coFrom(cs);

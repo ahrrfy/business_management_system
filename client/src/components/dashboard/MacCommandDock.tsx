@@ -109,6 +109,24 @@ export interface MacCommandDockProps {
   onActivityChange?: (active: boolean) => void;
 }
 
+export function isDockSearchResultFresh(state: {
+  trimmedQuery: string;
+  debouncedQuery: string;
+  isPlaceholderData: boolean;
+  isLoading: boolean;
+  isError: boolean;
+  hasData: boolean;
+}): boolean {
+  return (
+    state.trimmedQuery.length > 0 &&
+    state.debouncedQuery === state.trimmedQuery &&
+    !state.isPlaceholderData &&
+    !state.isLoading &&
+    !state.isError &&
+    state.hasData
+  );
+}
+
 export function MacCommandDock({
   branchScope,
   canViewReports,
@@ -255,7 +273,18 @@ export function MacCommandDock({
     inputRef.current?.focus();
   };
 
-  const searchHits: SearchResult[] = globalSearchQ.data?.results?.slice(0, 6) ?? [];
+  const trimmedQuery = query.trim();
+  const isSearchFresh = isDockSearchResultFresh({
+    trimmedQuery,
+    debouncedQuery,
+    isPlaceholderData: globalSearchQ.isPlaceholderData,
+    isLoading: globalSearchQ.isLoading,
+    isError: globalSearchQ.isError,
+    hasData: Boolean(globalSearchQ.data),
+  });
+  const searchHits: SearchResult[] = isSearchFresh
+    ? (globalSearchQ.data?.results?.slice(0, 6) ?? [])
+    : [];
   const buildPosScanHref = useCallback(
     (code: string) => {
       const sep = posStationHref.includes("?") ? "&" : "?";
@@ -432,7 +461,7 @@ export function MacCommandDock({
           {/* ٢. بطاقة فحص السعر والباركود والبحث الفوري مع تمرير حقيقي للكاشير/الاستوديو/الملصقات */}
           {activePopover === "island" &&
             islandExpanded &&
-            debouncedQuery.length > 0 && (
+            trimmedQuery.length > 0 && (
               <motion.div
                 key="peek-island"
                 initial={
@@ -451,7 +480,8 @@ export function MacCommandDock({
                 className="absolute bottom-[calc(100%+12px)] left-1/2 -translate-x-1/2 w-[440px] max-w-[94vw] rounded-2xl border border-[#DEDAD0]/95 dark:border-[#283244] bg-[#FCFBF8]/97 dark:bg-[#131924]/97 backdrop-blur-2xl p-3.5 shadow-[0_24px_54px_-12px_rgba(15,23,42,0.24)] dark:shadow-[0_28px_60px_-12px_rgba(0,0,0,0.78)] text-foreground"
               >
                 <div className="space-y-1.5 max-h-[340px] overflow-y-auto">
-                  {globalSearchQ.isLoading && searchHits.length === 0 ? (
+                  {(!isSearchFresh && !globalSearchQ.isError) ||
+                  (globalSearchQ.isLoading && searchHits.length === 0) ? (
                     <div className="py-5 flex items-center justify-center gap-2 text-xs text-muted-foreground font-semibold">
                       <Loader2 className="size-4 animate-spin text-[#0A6B53]" />
                       <span>جارٍ البحث…</span>
@@ -606,7 +636,7 @@ export function MacCommandDock({
                     </div>
                   ) : (
                     <div className="py-4 text-center text-xs text-muted-foreground font-semibold">
-                      لا توجد نتائج لـ «{debouncedQuery}»
+                      لا توجد نتائج لـ «{trimmedQuery}»
                     </div>
                   )}
                 </div>
@@ -795,6 +825,13 @@ export function MacCommandDock({
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
+                  if (!trimmedQuery) return;
+                  if (!isSearchFresh) {
+                    if (debouncedQuery !== trimmedQuery) {
+                      setDebouncedQuery(trimmedQuery);
+                    }
+                    return;
+                  }
                   if (topHit?.type === "PRODUCT" && canUsePos && topProductBarcode) {
                     setActivePopover(null);
                     setIslandExpanded(false);

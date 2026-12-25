@@ -4,7 +4,7 @@ import type { ReceiptBrowserData } from "./printTemplates";
 import type { ReceiptAssets } from "./receiptLayoutAssets";
 import {
   RECEIPT_PAD as PAD,
-  RECEIPT_WIDTH as W,
+  resolveReceiptDotsWidth,
   receiptRule,
   receiptTextLines,
 } from "./receiptLayout";
@@ -22,8 +22,9 @@ export function drawReceiptHeader(
   assets: ReceiptAssets,
 ): number {
   const design = getActivePrintDesign().thermal80;
+  const W = resolveReceiptDotsWidth(design.paperWidthMm);
   let y = 8;
-  const logoSize = design.showLogo ? Math.min(Math.max(design.logoSize, 32), 76) : 0;
+  const logoSize = design.showLogo ? Math.min(Math.max(design.logoSize, 32), W <= 384 ? 60 : 76) : 0;
   if (design.showLogo && assets.logo) {
     const natW = assets.logo.naturalWidth || logoSize;
     const natH = assets.logo.naturalHeight || logoSize;
@@ -97,7 +98,19 @@ export function drawReceiptHeader(
   const meta = (right: string, left = "", strong = false) => {
     ctx.font = `${strong ? "900" : "700"} 18px Cairo, sans-serif`;
     const leftWidth = left ? ctx.measureText(left).width + 14 : 0;
-    const availRight = Math.max(120, W - PAD * 2 - leftWidth);
+    const remRight = W - PAD * 2 - leftWidth;
+    if (left && right && remRight < 110) {
+      const rightLines = receiptTextLines(ctx, right, W - PAD * 2);
+      ctx.textAlign = "right";
+      rightLines.forEach((line, index) => ctx.fillText(line, W - PAD, y + index * 21));
+      y += Math.max(rightLines.length, 1) * 21;
+      const leftLines = receiptTextLines(ctx, left, W - PAD * 2);
+      ctx.textAlign = "left";
+      leftLines.forEach((line, index) => ctx.fillText(line, PAD, y + index * 21));
+      y += Math.max(leftLines.length, 1) * 21;
+      return;
+    }
+    const availRight = Math.max(110, remRight);
     const lines = right ? receiptTextLines(ctx, right, availRight) : [];
     if (lines.length) {
       ctx.textAlign = "right";

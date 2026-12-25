@@ -459,5 +459,9 @@ export function buildBrowserReceiptHtml(d: ReceiptBrowserData): string {
   ${renderedBlocks}
   </div>`;
 
-  return wrapReceiptDoc(`إيصال ${d.receiptNumber}`, body);
+  return wrapReceiptDoc(
+    `إيصال ${d.receiptNumber}`,
+    body,
+    design.paperWidthMm === 58 ? 58 : 80,
+  );
 }

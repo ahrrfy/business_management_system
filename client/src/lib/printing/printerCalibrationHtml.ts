@@ -33,5 +33,5 @@ export function buildThermalCalibrationHtml(design: PrintSurfaceDesign): string 
       ▲ خط أمان سكين القطع (Auto-Cut Safe Line) ▲
     </div>
   </div>`;
-  return wrapReceiptDoc(`معايرة طابعة ${widthMm}مم`, body);
+  return wrapReceiptDoc(`معايرة طابعة ${widthMm}مم`, body, widthMm);
 }

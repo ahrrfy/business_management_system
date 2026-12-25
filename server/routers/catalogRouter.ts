@@ -441,6 +441,7 @@ export const catalogRouter = router({
         branchId: z.number().int().positive(),
         tier,
         query: z.string().optional(),
+        variantId: z.number().int().positive().optional(),
         limit: z.number().int().positive().max(1000).default(200),
         includeBundles: z.boolean().optional(),
         includeServices: z.boolean().optional(),
@@ -452,7 +453,11 @@ export const catalogRouter = router({
         input.tier,
         input.query,
         input.limit,
-        { includeBundles: input.includeBundles, includeServices: input.includeServices },
+        {
+          includeBundles: input.includeBundles,
+          includeServices: input.includeServices,
+          variantId: input.variantId,
+        },
       );
       return redactPosCost(rows, ctx.user);
     }),

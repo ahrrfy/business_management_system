@@ -1,19 +1,26 @@
+import { getActivePrintDesign } from "./printDesignStore";
 import { wrapMeasuredText, type TextMeasureLike } from "./render";
 
 export const RECEIPT_WIDTH = 576;
+export const RECEIPT_WIDTH_58 = 384;
 export const RECEIPT_PAD = 12;
 export const RECEIPT_DPI = 203;
+export const resolveReceiptDotsWidth = (paperWidthMm?: number | null): number =>
+  paperWidthMm === 58 ? RECEIPT_WIDTH_58 : RECEIPT_WIDTH;
+export const activeReceiptWidth = (): number =>
+  resolveReceiptDotsWidth(getActivePrintDesign().thermal80.paperWidthMm);
 export const receiptDotsToMm = (dots: number) => (dots * 25.4) / RECEIPT_DPI;
 export const receiptTextLines = (
   ctx: TextMeasureLike,
   text: string,
-  width = RECEIPT_WIDTH - RECEIPT_PAD * 2,
+  width = activeReceiptWidth() - RECEIPT_PAD * 2,
 ) => wrapMeasuredText(ctx, text, width);
 
 export function receiptRule(
   ctx: CanvasRenderingContext2D,
   y: number,
   dashed = false,
+  receiptWidth = activeReceiptWidth(),
 ) {
   ctx.save();
   ctx.strokeStyle = "#000";
@@ -21,7 +28,7 @@ export function receiptRule(
   ctx.setLineDash(dashed ? [5, 4] : []);
   ctx.beginPath();
   ctx.moveTo(RECEIPT_PAD, y);
-  ctx.lineTo(RECEIPT_WIDTH - RECEIPT_PAD, y);
+  ctx.lineTo(receiptWidth - RECEIPT_PAD, y);
   ctx.stroke();
   ctx.restore();
 }
@@ -33,8 +40,9 @@ export function receiptPair(
   label: string,
   value: string,
   strong = false,
+  receiptWidth = activeReceiptWidth(),
 ) {
-  const totalAvail = RECEIPT_WIDTH - RECEIPT_PAD * 2 - 16;
+  const totalAvail = receiptWidth - RECEIPT_PAD * 2 - 16;
   const halfWidth = totalAvail / 2;
   const labelFont = `${strong ? "900" : "800"} 20px Cairo, sans-serif`;
   const valueFont = "900 20px Cairo, sans-serif";
@@ -62,7 +70,7 @@ export function receiptPair(
   const values = receiptTextLines(ctx, value, valueMaxW);
   ctx.textAlign = "right";
   labels.forEach((line, index) =>
-    ctx.fillText(line, RECEIPT_WIDTH - RECEIPT_PAD, y + index * 23),
+    ctx.fillText(line, receiptWidth - RECEIPT_PAD, y + index * 23),
   );
   ctx.textAlign = "left";
   values.forEach((line, index) =>

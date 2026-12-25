@@ -8,7 +8,7 @@ import type { ReceiptBrowserData } from "./printTemplates";
 import type { ReceiptAssets } from "./receiptLayoutAssets";
 import {
   RECEIPT_PAD as PAD,
-  RECEIPT_WIDTH as W,
+  activeReceiptWidth,
   receiptPair,
   receiptRule,
   receiptTextLines,
@@ -31,6 +31,7 @@ export function drawReceiptTotals(
   assets: ReceiptAssets,
   top: number,
 ): number {
+  const W = activeReceiptWidth();
   const facts = invoicePrintAmounts({
     total: d.total,
     paidAmount: d.paid,
@@ -349,9 +350,16 @@ export function drawReceiptTotals(
     ctx.font = "600 17px Cairo, sans-serif";
     ctx.textAlign = "right";
     ctx.fillStyle = "#333";
-    ctx.fillText("ملاحظة: أجرة التوصيل تمرير للمندوب وليست ضمن مبيعات المكتبة", W - PAD, y);
+    for (const noteLine of receiptTextLines(
+      ctx,
+      "ملاحظة: أجرة التوصيل تمرير للمندوب وليست ضمن مبيعات المكتبة",
+      W - PAD * 2,
+    )) {
+      ctx.fillText(noteLine, W - PAD, y);
+      y += 22;
+    }
     ctx.fillStyle = "#000";
-    y += 24;
+    y += 2;
   }
   if (d.change != null) totRow("الباقي:", fmt(d.change), true);
   if (moneyInput(d.heldDeposits).gt(0))

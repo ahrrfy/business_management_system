@@ -126,7 +126,13 @@ export default function Transfers() {
 
   const appliedVariantKeyRef = useRef<string | null>(null);
   const prefillCatalogQ = trpc.catalog.warehouseList.useQuery(
-    { branchId: effectiveFrom ?? -1, tier: "RETAIL", limit: 1000, includeBundles: true },
+    {
+      branchId: effectiveFrom ?? -1,
+      tier: "RETAIL",
+      variantId: prefillVariantId ?? undefined,
+      limit: 50,
+      includeBundles: true,
+    },
     { enabled: tab === "new" && prefillVariantId != null && effectiveFrom != null },
   );
   useEffect(() => {

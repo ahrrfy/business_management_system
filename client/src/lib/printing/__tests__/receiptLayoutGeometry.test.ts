@@ -2,9 +2,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EscPos } from "../escpos";
-import { RECEIPT_PAD as PAD, RECEIPT_WIDTH as W } from "../receiptLayout";
+import { RECEIPT_PAD as PAD, RECEIPT_WIDTH as W, RECEIPT_WIDTH_58 } from "../receiptLayout";
 import { buildBrowserReceiptHtml } from "../receiptLayoutHtml";
-import { receiptToCanvas } from "../receiptRaster";
+import { receiptToCanvas, receiptToRaster } from "../receiptRaster";
+import { workOrderToRaster } from "../workOrderRaster";
+import { defaultPrintDesignConfig } from "@shared/printDesignConfig";
+import { setActivePrintDesign } from "../printDesignStore";
 import { formatArabicMoneyWords } from "../tafqit";
 import type { ReceiptBrowserData } from "../printTemplates";
 
@@ -446,5 +449,62 @@ describe("80mm Receipt Layout Geometry, No-Overlap, Bottom Quiet Zone & Simplifi
     const feedTwoCutMatches = printTsSource.match(/\.feed\(2\)\.cut\(\)/g) ?? [];
     expect(feedTwoCutMatches.length).toBe(4);
     expect(printTsSource).not.toMatch(/\.feed\(6\)\.cut\(\)/);
+  });
+
+  it("honors 58mm thermal width (384 dots / 48 bytes per row) in silent receiptToRaster and workOrderToRaster without overflowing margins", async () => {
+    const def = defaultPrintDesignConfig();
+    setActivePrintDesign(
+      {
+        ...def,
+        thermal80: { ...def.thermal80, paperWidthMm: 58 },
+        workOrder80: { ...def.workOrder80, paperWidthMm: 58 },
+      },
+      { broadcast: false },
+    );
+    try {
+      const harness = setupInstrumentedCanvas({ includeBoxMetrics: true });
+      const sample: ReceiptBrowserData = {
+        receiptNumber: "INV-58MM-01",
+        date: "2026-12-26",
+        time: "10:15",
+        cashierName: "أحمد خالد",
+        customerName: "علي محمد",
+        customerPhone: "07838666999",
+        items: [
+          {
+            name: "دفتر جامعي سلك علوي 200 ورقة عربي",
+            quantity: 3,
+            price: 3500,
+            total: 10500,
+          },
+        ],
+        subtotal: 10500,
+        total: 10500,
+        paid: 10500,
+        paymentMethod: "نقدي",
+      };
+      const raster = await receiptToRaster(sample);
+      expect(raster).not.toBeNull();
+      expect(raster!.width).toBe(RECEIPT_WIDTH_58);
+      expect(raster!.data.length).toBe((RECEIPT_WIDTH_58 / 8) * raster!.height);
+      for (const box of harness.getDrawn()) {
+        expect(box.left).toBeGreaterThanOrEqual(PAD - 2);
+        expect(box.right).toBeLessThanOrEqual(RECEIPT_WIDTH_58 - PAD + 2);
+      }
+
+      const woRaster = await workOrderToRaster({
+        orderNumber: "WO-58-01",
+        orderDate: "2026-12-26",
+        customerName: "عميل مطبعة",
+        jobTitle: "طباعة ملازم ملونة",
+        quantity: 50,
+        total: 125000,
+      });
+      expect(woRaster).not.toBeNull();
+      expect(woRaster!.width).toBe(RECEIPT_WIDTH_58);
+      expect(woRaster!.data.length).toBe((RECEIPT_WIDTH_58 / 8) * woRaster!.height);
+    } finally {
+      setActivePrintDesign(def, { broadcast: false });
+    }
   });
 });

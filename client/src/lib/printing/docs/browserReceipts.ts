@@ -145,18 +145,20 @@ export function buildWorkOrderReceiptHtml(d: WorkOrderReceiptData): string {
   const woDesign = getActivePrintDesign().workOrder80;
   const logo = logoUrl();
   const machineBarcode = docBarcode("WO", d.orderNumber);
+  const hideFin = Boolean(d.hideFinancials);
   const woCtx: PrintTemplateContext = {
     invoiceNumber: d.orderNumber,
     date: d.orderDate ? formatArabicReceiptDate(d.orderDate) : "",
     customerName: d.customerName,
     customerPhone: d.customerPhone,
     cashierName: d.employeeName,
-    total: fmtC(d.total),
+    total: hideFin ? "—" : fmtC(d.total),
     itemCount: 1,
     hasDiscount: false,
-    hasDelivery: false,
-    isCredit: moneyInput(d.balanceDue ?? 0).gt(0),
-    numericTotal: Number(moneyInput(d.total).toFixed(0)),
+    hasDelivery: Boolean(d.hasDelivery),
+    isCredit: hideFin ? false : moneyInput(d.balanceDue ?? 0).gt(0),
+    numericTotal: hideFin ? 0 : Number(moneyInput(d.total).toFixed(0)),
+    hideFinancials: hideFin,
   };
 
   let barSvg = "";
@@ -332,7 +334,11 @@ export function buildWorkOrderReceiptHtml(d: WorkOrderReceiptData): string {
   ${woDesign.showAddress ? `<div style="text-align:center;font-size:8.5px;color:#555;margin-top:1.5mm;">${esc(addressText)}</div>` : ""}
   </div>`;
 
-  return wrapReceiptDoc(`طلب خدمة ${d.orderNumber}`, body);
+  return wrapReceiptDoc(
+    `طلب خدمة ${d.orderNumber}`,
+    body,
+    woDesign.paperWidthMm === 58 ? 58 : 80,
+  );
 }
 
 export function printBrowserWorkOrderReceipt(

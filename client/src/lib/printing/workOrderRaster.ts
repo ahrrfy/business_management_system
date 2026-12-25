@@ -8,8 +8,9 @@ import { code128Svg } from "./barcode";
 import { moneyInput, round2 } from "@/lib/money";
 import { CO, RECEIPT_PHONES, fmt, logoUrl } from "./brand";
 import { fmtQty } from "@shared/quantityFormat";
+import { getActivePrintDesign } from "./printDesignStore";
+import { resolveReceiptDotsWidth } from "./receiptLayout";
 
-const W = 576;
 const PAD = 12;
 // ٥/٨ — عتبة تسمين الخطّ: كانت غائبةً هنا فتُستعمل ١٢٨ الافتراضية بينما إيصال الكاشير يمرّر
 // ١٦٠ ⇒ تذكرة أمر الشغل تخرج **رفيعةً باهتة** والإيصال غامقاً. توحيدها مع receiptRaster
@@ -102,11 +103,11 @@ function wrapLines(
   return lines;
 }
 
-function solidLine(ctx: CanvasRenderingContext2D, y: number, lw = 2): void {
+function solidLine(ctx: CanvasRenderingContext2D, y: number, W: number, lw = 2): void {
   ctx.save(); ctx.fillStyle = "#000"; ctx.fillRect(PAD, y, W - PAD * 2, lw); ctx.restore();
 }
 
-function dashedLine(ctx: CanvasRenderingContext2D, y: number): void {
+function dashedLine(ctx: CanvasRenderingContext2D, y: number, W: number): void {
   ctx.save(); ctx.strokeStyle = "#000"; ctx.lineWidth = 2; ctx.setLineDash([8, 6]);
   ctx.beginPath(); ctx.moveTo(PAD, y); ctx.lineTo(W - PAD, y); ctx.stroke(); ctx.restore();
 }
@@ -117,6 +118,7 @@ export async function workOrderToCanvas(
 ): Promise<{ canvas: HTMLCanvasElement; height: number } | null> {
   if (typeof document === "undefined") return null;
   await ensureFonts();
+  const W = resolveReceiptDotsWidth(getActivePrintDesign().workOrder80.paperWidthMm);
 
   const logo = await loadImage(logoUrl());
   let machineBarcode = "";
@@ -143,7 +145,7 @@ export async function workOrderToCanvas(
     ctx.textAlign = "center";
     ctx.font = "900 34px Cairo, sans-serif"; y += 40; ctx.fillText(CO.short || CO.sub || "مكتبة العربية", W / 2, y);
     ctx.font = "800 22px Cairo, sans-serif"; y += 28; ctx.fillText(CO.subtitle || "للطباعة والقرطاسية", W / 2, y);
-    y += 12; solidLine(ctx, y, 4); y += 4;
+    y += 12; solidLine(ctx, y, W, 4); y += 4;
 
     if (bcMeta) {
       y += 14;
@@ -154,17 +156,32 @@ export async function workOrderToCanvas(
       ctx.fillText(machineBarcode, W / 2, y);
     }
 
-    y += 20; solidLine(ctx, y, 2); y += 4;
-    ctx.font = "900 32px Cairo, sans-serif"; ctx.textAlign = "center"; y += 40;
+    y += 20; solidLine(ctx, y, W, 2); y += 4;
+    ctx.font = W <= 384 ? "900 24px Cairo, sans-serif" : "900 32px Cairo, sans-serif"; ctx.textAlign = "center"; y += 40;
     ctx.fillText(d.hideFinancials ? "بطاقة تشغيل ورشة — بلا أسعار" : "أمر شغل — المطبعة", W / 2, y);
-    y += 16; solidLine(ctx, y, 2); y += 28;
+    y += 16; solidLine(ctx, y, W, 2); y += 28;
 
     const infoRow = (label: string, value: string) => {
-      ctx.font = "700 20px Cairo, sans-serif"; ctx.textAlign = "right";
-      ctx.fillText(label, W - PAD, y);
-      ctx.font = "600 20px Cairo, sans-serif"; ctx.textAlign = "left";
-      ctx.fillText(value, PAD, y);
-      y += 30;
+      ctx.font = "700 20px Cairo, sans-serif";
+      const lw = ctx.measureText(label).width;
+      ctx.font = "600 20px Cairo, sans-serif";
+      const vw = ctx.measureText(value).width;
+      if (lw + vw + 12 <= W - PAD * 2) {
+        ctx.font = "700 20px Cairo, sans-serif"; ctx.textAlign = "right";
+        ctx.fillText(label, W - PAD, y);
+        ctx.font = "600 20px Cairo, sans-serif"; ctx.textAlign = "left";
+        ctx.fillText(value, PAD, y);
+        y += 30;
+      } else {
+        ctx.font = "700 20px Cairo, sans-serif"; ctx.textAlign = "right";
+        ctx.fillText(label, W - PAD, y);
+        y += 26;
+        ctx.font = "600 19px Cairo, sans-serif"; ctx.textAlign = "left";
+        for (const vl of wrapLines(ctx, value, W - PAD * 2, 2)) {
+          ctx.fillText(vl, PAD, y);
+          y += 26;
+        }
+      }
     };
 
     infoRow("رقم الأمر:", d.orderNumber);
@@ -211,7 +228,7 @@ export async function workOrderToCanvas(
       }
     }
 
-    y += 4; dashedLine(ctx, y); y += 28;
+    y += 4; dashedLine(ctx, y, W); y += 28;
 
     if (d.jobTitle) {
       ctx.font = "700 22px Cairo, sans-serif"; ctx.textAlign = "right";
@@ -240,7 +257,7 @@ export async function workOrderToCanvas(
     }
 
     if (!d.hideFinancials) {
-      y += 8; solidLine(ctx, y, 2); y += 42;
+      y += 8; solidLine(ctx, y, W, 2); y += 42;
       ctx.font = "900 30px Cairo, sans-serif"; ctx.textAlign = "right";
       ctx.fillText("الإجمالي:", W - PAD, y);
       ctx.textAlign = "left";
@@ -270,9 +287,9 @@ export async function workOrderToCanvas(
         ctx.textAlign = "left";
         ctx.fillText(`${fmt(dueDec.toFixed(2))} د.ع`, PAD, y);
       }
-      y += 14; solidLine(ctx, y, 2); y += 28;
+      y += 14; solidLine(ctx, y, W, 2); y += 28;
     } else {
-      y += 10; solidLine(ctx, y, 2); y += 24;
+      y += 10; solidLine(ctx, y, W, 2); y += 24;
     }
 
     if (d.notes) {
@@ -284,7 +301,7 @@ export async function workOrderToCanvas(
       y += 8;
     }
 
-    y += 10; dashedLine(ctx, y); y += 38;
+    y += 10; dashedLine(ctx, y, W); y += 38;
     ctx.font = "600 19px Cairo, sans-serif"; ctx.textAlign = "center";
     ctx.fillText("توقيع المسؤول", W * 0.25, y);
     ctx.fillText("توقيع العميل", W * 0.75, y);
@@ -293,7 +310,7 @@ export async function workOrderToCanvas(
     ctx.fillRect(W / 2 + 30, y, W / 2 - PAD - 30, 2);
     y += 26;
 
-    dashedLine(ctx, y); y += 34;
+    dashedLine(ctx, y, W); y += 34;
     ctx.font = "700 20px Cairo, sans-serif"; ctx.textAlign = "center";
     ctx.fillText(CO.footer || "شكراً لتعاملكم معنا", W / 2, y); y += 28;
     ctx.font = "600 18px Cairo, sans-serif";
@@ -326,6 +343,7 @@ export async function workOrderToRaster(d: WorkOrderReceiptData): Promise<Raster
   if (!drawn) return null;
   const ctx = drawn.canvas.getContext("2d");
   if (!ctx) return null;
-  const img = ctx.getImageData(0, 0, W, drawn.height);
-  return imageDataToRaster({ width: W, height: drawn.height, data: img.data }, WORKORDER_THRESHOLD);
+  const width = drawn.canvas.width;
+  const img = ctx.getImageData(0, 0, width, drawn.height);
+  return imageDataToRaster({ width, height: drawn.height, data: img.data }, WORKORDER_THRESHOLD);
 }

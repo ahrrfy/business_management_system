@@ -2,7 +2,14 @@ import { afterEach, describe, expect, it } from "vitest";
 import { defaultPrintDesignConfig } from "@shared/printDesignConfig";
 import { getActivePrintDesign, setActivePrintDesign, withTemporaryPrintDesign } from "./printDesignStore";
 import { buildBrowserReceiptHtml } from "./receiptLayoutHtml";
-import { buildSalesInvoiceV2Html } from "./printTemplatesV2";
+import { buildWorkOrderReceiptHtml } from "./docs/browserReceipts";
+import {
+  buildPurchaseInvoiceV2Html,
+  buildSalesInvoiceV2Html,
+  buildStatementV2Html,
+  buildVoucherV2Html,
+} from "./printTemplatesV2";
+import { isDockSearchResultFresh } from "@/components/dashboard/MacCommandDock";
 
 describe("Print Canvas -> Live Print Engines (Real 1:1 WYSIWYG Verification)", () => {
   afterEach(() => {
@@ -139,5 +146,216 @@ describe("Print Canvas -> Live Print Engines (Real 1:1 WYSIWYG Verification)", (
     );
     expect(previewHtml).toContain("مسودة معاينة غير محفوظة");
     expect(getActivePrintDesign().thermal80.primaryTitle).toBe(approved.thermal80.primaryTitle);
+  });
+
+  it("يحجب المتغيرات والشروط المالية مثل {{total}} و is_credit و total_gte عند طباعة أمر شغل بلا أسعار (hideFinancials)", () => {
+    const def = defaultPrintDesignConfig();
+    setActivePrintDesign(
+      {
+        ...def,
+        workOrder80: {
+          ...def.workOrder80,
+          paperWidthMm: 58,
+          footerNote: "مرجع الإجمالي: {{total}}",
+          floatingElements: [
+            {
+              id: "fl_price_leak",
+              type: "text",
+              label: "نص عائم",
+              text: "سعر الطلب {{total}}",
+              xPct: 10,
+              yPx: 30,
+              widthPx: 140,
+              heightPx: 28,
+              rotation: 0,
+              opacity: 100,
+              zIndex: 5,
+            },
+          ],
+          blocks: [
+            ...def.workOrder80.blocks,
+            {
+              id: "blk_uncond",
+              kind: "custom_note",
+              label: "ملاحظة",
+              visible: true,
+              align: "center",
+              text: "المبلغ {{total}}",
+            },
+            {
+              id: "blk_credit_only",
+              kind: "custom_promo",
+              label: "شرط آجل",
+              visible: true,
+              align: "center",
+              condition: { type: "is_credit" },
+              text: "كتلة شرطية للآجل 987654",
+            },
+            {
+              id: "blk_total_gte",
+              kind: "custom_promo",
+              label: "شرط حد أدنى",
+              visible: true,
+              align: "center",
+              condition: { type: "total_gte", threshold: 0 },
+              text: "كتلة شرطية للإجمالي 654321",
+            },
+          ],
+        },
+      },
+      { broadcast: false },
+    );
+
+    const html = buildWorkOrderReceiptHtml({
+      orderNumber: "WO-HIDE-77",
+      orderDate: "2026-12-26",
+      customerName: "زيد",
+      jobTitle: "تجليد كتب",
+      quantity: 10,
+      total: 175000,
+      paidUpfront: 25000,
+      balanceDue: 150000,
+      hideFinancials: true,
+    });
+
+    expect(html).toContain("size:58mm auto");
+    expect(html).toContain("بطاقة تشغيل ورشة — بلا أسعار");
+    expect(html).toContain("مرجع الإجمالي: —");
+    expect(html).not.toContain("175,000");
+    expect(html).not.toContain("175000");
+    expect(html).not.toContain("150,000");
+    expect(html).not.toContain("25,000");
+    expect(html).not.toContain("987654");
+    expect(html).not.toContain("654321");
+  });
+
+  it("يفصل ترويسة وتذييل وهوامش وخطوط purchaseA4 و voucherA4 و statementA4 عن تصميم مبيعات a4", () => {
+    const def = defaultPrintDesignConfig();
+    setActivePrintDesign(
+      {
+        ...def,
+        a4: {
+          ...def.a4,
+          primaryTitle: "عنوان مبيعات A4 فقط",
+          footerNote: "تذييل مبيعات A4 فقط",
+          customCss: ".sales-only-marker { color: #111; }",
+        },
+        purchaseA4: {
+          ...def.purchaseA4,
+          primaryTitle: "عنوان المشتريات المستقل",
+          footerNote: "تذييل المشتريات المستقل",
+          fontFamily: "ibm",
+          customCss: ".purchase-only-marker { color: #222; }",
+        },
+        voucherA4: {
+          ...def.voucherA4,
+          primaryTitle: "عنوان السندات المستقل",
+          footerNote: "تذييل السندات المستقل",
+          customCss: ".voucher-only-marker { color: #333; }",
+        },
+        statementA4: {
+          ...def.statementA4,
+          primaryTitle: "عنوان كشف الحساب المستقل",
+          footerNote: "تذييل كشف الحساب المستقل",
+          customCss: ".statement-only-marker { color: #444; }",
+        },
+      },
+      { broadcast: false },
+    );
+
+    const poHtml = buildPurchaseInvoiceV2Html({
+      invoiceNumber: "PO-101",
+      invoiceDate: "2026-12-26",
+      supplierName: "مورد الورق",
+      items: [{ productName: "ورق A4", quantity: 10, unitPrice: 5000, total: 50000 }],
+      subtotal: 50000,
+      total: 50000,
+    });
+    expect(poHtml).toContain("عنوان المشتريات المستقل");
+    expect(poHtml).toContain("تذييل المشتريات المستقل");
+    expect(poHtml).toContain("purchase-only-marker");
+    expect(poHtml).toContain("IBM Plex Sans Arabic");
+    expect(poHtml).not.toContain("عنوان مبيعات A4 فقط");
+    expect(poHtml).not.toContain("تذييل مبيعات A4 فقط");
+    expect(poHtml).not.toContain("sales-only-marker");
+
+    const voucherHtml = buildVoucherV2Html({
+      direction: "IN",
+      partyType: "CUSTOMER",
+      voucherNumber: "RV-202",
+      voucherDate: "2026-12-26",
+      partyName: "عميل الجملة",
+      partyTypeLabel: "عميل",
+      paymentMethodLabel: "نقدي",
+      description: "دفعة حساب",
+      amount: 100000,
+    });
+    expect(voucherHtml).toContain("عنوان السندات المستقل");
+    expect(voucherHtml).toContain("تذييل السندات المستقل");
+    expect(voucherHtml).toContain("voucher-only-marker");
+    expect(voucherHtml).not.toContain("عنوان مبيعات A4 فقط");
+    expect(voucherHtml).not.toContain("sales-only-marker");
+
+    const statementHtml = buildStatementV2Html({
+      partyKind: "customer",
+      partyName: "عميل الكشف",
+      periodLabel: "2026-12",
+      openingBalance: 0,
+      closingBalance: 50000,
+      totalDebit: 50000,
+      totalCredit: 0,
+      transactionsCount: 1,
+      transactions: [
+        {
+          date: "2026-12-26",
+          ref: "INV-1",
+          description: "فاتورة",
+          debit: 50000,
+          credit: 0,
+          balance: 50000,
+          typeLabel: "بيع",
+          details: "تفصيل فاتورة",
+        },
+      ],
+    });
+    expect(statementHtml).toContain("عنوان كشف الحساب المستقل");
+    expect(statementHtml).toContain("تذييل كشف الحساب المستقل");
+    expect(statementHtml).toContain("statement-only-marker");
+    expect(statementHtml).not.toContain("عنوان مبيعات A4 فقط");
+    expect(statementHtml).not.toContain("تذييل مبيعات A4 فقط");
+    expect(statementHtml).not.toContain("sales-only-marker");
+  });
+
+  it("يمنع البيع التلقائي في شريط ماك عندما تكون نتائج البحث قديمة (debounce أو placeholderData)", () => {
+    expect(
+      isDockSearchResultFresh({
+        trimmedQuery: "6291002",
+        debouncedQuery: "6291001",
+        isPlaceholderData: false,
+        isLoading: false,
+        isError: false,
+        hasData: true,
+      }),
+    ).toBe(false);
+    expect(
+      isDockSearchResultFresh({
+        trimmedQuery: "6291002",
+        debouncedQuery: "6291002",
+        isPlaceholderData: true,
+        isLoading: false,
+        isError: false,
+        hasData: true,
+      }),
+    ).toBe(false);
+    expect(
+      isDockSearchResultFresh({
+        trimmedQuery: "6291002",
+        debouncedQuery: "6291002",
+        isPlaceholderData: false,
+        isLoading: false,
+        isError: false,
+        hasData: true,
+      }),
+    ).toBe(true);
   });
 });

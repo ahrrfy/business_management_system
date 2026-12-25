@@ -562,14 +562,19 @@ export async function listForWarehouse(
   tier: PriceTier,
   query?: string,
   limit = 200,
-  opts?: { includeBundles?: boolean; includeServices?: boolean },
+  opts?: { includeBundles?: boolean; includeServices?: boolean; variantId?: number },
 ): Promise<PosRow[]> {
   const db = getDb();
   if (!db) return [];
   const active = warehouseVisibility(opts);
+  const variantFilter = opts?.variantId != null ? eq(productVariants.id, opts.variantId) : undefined;
   const search = buildCatalogSearchWhere(query);
-  const where = search ? and(active, search) : active;
-  const order = search ? buildCatalogSearchOrder(query) : [desc(products.id)];
+  const where = and(active, variantFilter, search ?? undefined);
+  const order = search
+    ? buildCatalogSearchOrder(query)
+    : opts?.variantId != null
+      ? [desc(productUnits.isBaseUnit), asc(productUnits.id)]
+      : [desc(products.id)];
   const rows = await baseSelect(db, branchId, tier).where(where).orderBy(...order).limit(limit);
   const priced = await applyContractPrices(db, normalize(rows, branchId), null);
   const withAvail = await applyBundleUnitCost(db, await applyBundleAvailability(db, priced, branchId));

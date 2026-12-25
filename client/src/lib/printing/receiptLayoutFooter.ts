@@ -3,7 +3,7 @@ import type { ReceiptBrowserData } from "./printTemplates";
 import type { ReceiptAssets } from "./receiptLayoutAssets";
 import {
   RECEIPT_PAD as PAD,
-  RECEIPT_WIDTH as W,
+  resolveReceiptDotsWidth,
   receiptRule,
   receiptTextLines,
 } from "./receiptLayout";
@@ -25,6 +25,7 @@ export function drawReceiptFooter(
   top: number,
 ): number {
   const design = getActivePrintDesign().thermal80;
+  const W = resolveReceiptDotsWidth(design.paperWidthMm);
   const defDesign = defaultPrintDesignConfig().thermal80;
   const tplCtx: PrintTemplateContext = {
     invoiceNumber: data.receiptNumber,
@@ -45,7 +46,7 @@ export function drawReceiptFooter(
   let y = top + 2;
   receiptRule(ctx, y);
   const store = receiptStorefrontModel();
-  const qrSize = 140; // ~17.5mm @ 203dpi
+  const qrSize = W <= 384 ? 112 : 140;
 
   const centeredIn = (
     text: string,
@@ -276,7 +277,7 @@ export function drawReceiptFooter(
   for (const el of visibleFloats) {
     const label = resolvePrintTemplateVars(el.text || "", tplCtx).trim();
     if (!label) continue;
-    const scaleX = W / 368;
+    const scaleX = W / (design.paperWidthMm === 58 ? 268 : 368);
     const boxW = Math.min(fullW - 12, Math.max(80, el.widthPx * scaleX));
     const boxH = Math.max(30, el.heightPx * scaleX);
     const cx = Math.min(W - PAD - 20, Math.max(PAD + 20, (el.xPct / 100) * W + boxW / 2));
