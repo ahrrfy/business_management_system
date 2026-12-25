@@ -266,15 +266,24 @@ export function wrapMultiA4Doc(
   const pageWidth = landscape ? PAGE_H : PAGE_W;
   const pageHeight = landscape ? PAGE_W : PAGE_H;
   const a4Design = options.surfaceDesign ?? getActivePrintDesign().a4;
+  const bodyPadTop = payslip ? 0 : Math.round(Math.max(20, a4Design.marginTopMm * 2.7));
+  const bodyPadSide = payslip ? 0 : Math.round(Math.max(24, a4Design.marginSideMm * 3.5));
+  const footerPadBottom = payslip ? 0 : Math.round(Math.max(16, a4Design.marginBottomMm * 2));
+  const lineHeight = payslip ? 1.55 : a4Design.lineHeight;
   const badge =
     options.badgeLabel ??
     `معاينة المستند الرسمي A4 — ${pagesContent.length} صفحة`;
+  const watermarkHtml =
+    !payslip && a4Design.watermarkEnabled && a4Design.watermarkText.trim()
+      ? `<div aria-hidden="true" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none;z-index:0;overflow:hidden"><div style="transform:rotate(-32deg);font-size:68px;font-weight:900;color:${a4Design.accentHex || "#0A6B53"};opacity:${Math.min(0.25, Math.max(0.03, a4Design.watermarkOpacity / 100))};white-space:nowrap;user-select:none">${esc(a4Design.watermarkText.trim())}</div></div>`
+      : "";
 
   const pagesHtml = pagesContent
     .map(
       (body, idx) => `
 <div class="page${payslip ? " payslip-page" : ""}" data-page-index="${idx + 1}">
-  <div class="page-inset"></div>
+  ${!payslip && a4Design.showPageFrame ? '<div class="page-inset"></div>' : ""}
+  ${watermarkHtml}
   ${body}
 </div>`,
     )
@@ -290,12 +299,12 @@ ${CAIRO_FONT}
   @page{size:A4 ${landscape ? "landscape" : "portrait"};margin:0}
   body{margin:0;padding:0;font-family:'Cairo',sans-serif}
   .page{width:${pageWidth}px;min-height:${pageHeight}px;background:#fff;position:relative;
-    margin:20px auto;font-family:'Cairo',sans-serif;color:#000;direction:rtl;font-size:11.5px;line-height:1.55;
+    margin:20px auto;font-family:${payslip ? "'Cairo',sans-serif" : resolvePrintFontStack(a4Design.fontFamily)};color:#000;direction:rtl;font-size:11.5px;line-height:${lineHeight};
     display:flex;flex-direction:column;box-shadow:0 4px 18px rgba(0,0,0,0.12);page-break-after:always;break-after:page;}
   .page:last-child{margin-bottom:30px;page-break-after:avoid;break-after:avoid;}
   .page-inset{position:absolute;top:${SAFETY_INSET}px;right:${SAFETY_INSET}px;bottom:${SAFETY_INSET}px;left:${SAFETY_INSET}px;border:1px solid ${B.borderMist};pointer-events:none;z-index:2;}
-  .page-body{position:relative;z-index:1;padding:32px 42px 0;flex:1 0 auto;}
-  .page-footer{margin-top:auto;padding:14px 42px 24px;z-index:1;position:relative;}
+  .page-body{position:relative;z-index:1;padding:${bodyPadTop}px ${bodyPadSide}px 0;flex:1 0 auto;}
+  .page-footer{margin-top:auto;padding:14px ${bodyPadSide}px ${footerPadBottom}px;z-index:1;position:relative;}
   table{border-collapse:collapse}
   thead{display:table-header-group} tfoot{display:table-footer-group}
   tr,td,th{page-break-inside:avoid;break-inside:avoid}

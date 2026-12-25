@@ -22,6 +22,7 @@ import {
   type SalesInvoiceV2Data,
   type VoucherV2Data,
 } from "./printTemplatesV2";
+import { getActivePrintDesign } from "./printDesignStore";
 import { voucherPrintToV2Data, type VoucherPrintData } from "./voucherPrint";
 import { fmtDate } from "../date";
 import { D } from "@/lib/money";
@@ -99,6 +100,7 @@ function fmtMoneyVal(v: string | number | Decimal | null | undefined): string {
 
 function buildInvoicesCoverBody(opts: BatchInvoicesPrintOptions, list: BatchInvoiceItem[]): string {
   const isCustomer = opts.partyType === "CUSTOMER";
+  const coverSurface = isCustomer ? getActivePrintDesign().a4 : getActivePrintDesign().purchaseA4;
   const periodLabel = [opts.from || "البداية", opts.to || "الآن"].join(" — ");
 
   let totalSum = D(0);
@@ -121,6 +123,7 @@ function buildInvoicesCoverBody(opts: BatchInvoicesPrintOptions, list: BatchInvo
       ],
     },
     opts.settings,
+    coverSurface,
   );
 
   const cards = infoCards([
@@ -192,7 +195,7 @@ function buildInvoicesCoverBody(opts: BatchInvoicesPrintOptions, list: BatchInvo
           .join("")
       : "";
 
-  return `${pageBodyOpen()}${header}${cards}${summaryTable}${detailedItemsBlock}${pageBodyClose()}${pageFooter(opts.settings, { rightText: `مجموع الفواتير: ${list.length}` })}`;
+  return `${pageBodyOpen()}${header}${cards}${summaryTable}${detailedItemsBlock}${pageBodyClose()}${pageFooter(opts.settings, { rightText: `مجموع الفواتير: ${list.length}`, surfaceDesign: coverSurface })}`;
 }
 
 function toSalesV2Data(opts: BatchInvoicesPrintOptions, inv: BatchInvoiceItem): SalesInvoiceV2Data {
@@ -300,6 +303,7 @@ export async function printInvoicesBatch(opts: BatchInvoicesPrintOptions): Promi
           ];
     const html = wrapMultiA4Doc(`فواتير ${opts.partyName}`, invoiceBodies, {
       badgeLabel: `مجمّع (${list.length} فاتورة)`,
+      surfaceDesign: opts.partyType === "CUSTOMER" ? getActivePrintDesign().a4 : getActivePrintDesign().purchaseA4,
     });
     const ok = openPrintWindow(html);
     return { ok, count: list.length, documents };
@@ -380,6 +384,7 @@ export async function printVouchersBatch(opts: {
     else totalOut = totalOut.plus(D(v.amount));
   }
 
+  const vDesign = getActivePrintDesign().voucherA4;
   const periodLabel = [opts.from || "البداية", opts.to || "الآن"].join(" — ");
   const header = pageHeader(
     {
@@ -393,6 +398,7 @@ export async function printVouchersBatch(opts: {
       ],
     },
     opts.settings,
+    vDesign,
   );
 
   const cols: DocTableCol[] = [
@@ -414,7 +420,7 @@ export async function printVouchersBatch(opts: {
   }));
 
   const table = docTableV2(cols, rows);
-  const indexBody = `${pageBodyOpen()}${header}${table}${pageBodyClose()}${pageFooter(opts.settings, { rightText: `إجمالي السندات: ${v2List.length}` })}`;
+  const indexBody = `${pageBodyOpen()}${header}${table}${pageBodyClose()}${pageFooter(opts.settings, { rightText: `إجمالي السندات: ${v2List.length}`, surfaceDesign: vDesign })}`;
 
   const pages =
     opts.detailLevel === "normal" && v2List.length > 1
@@ -423,6 +429,7 @@ export async function printVouchersBatch(opts: {
 
   const html = wrapMultiA4Doc(opts.title ?? "طباعة السندات", pages, {
     badgeLabel: `مجمّع (${v2List.length} سند)`,
+    surfaceDesign: vDesign,
   });
   return openPrintWindow(html);
 }

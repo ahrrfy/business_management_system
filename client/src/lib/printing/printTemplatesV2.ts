@@ -1309,9 +1309,34 @@ export function buildStatementV2Html(d: StatementV2Data): string {
   const stFont = resolvePrintFontStack(stDesign.fontFamily);
   const stCss = sanitizeCustomPrintCss(stDesign.customCss);
   const isCustomer = d.partyKind === 'customer';
+  const closingSigned = dMoney(d.closingBalance);
+  const closingAbs = closingSigned.abs();
+  const closingDir = isCustomer ? balanceDirCustomer(closingSigned) : balanceDirSupplier(closingSigned);
+  const stCtx: PrintTemplateContext = {
+    invoiceNumber: d.periodLabel,
+    date: d.printRequestedAt ?? d.periodLabel,
+    customerName: d.partyName,
+    customerPhone: d.partyPhone,
+    cashierName: d.printedByName,
+    total: `${fmtIQD(closingAbs.toFixed(2))} د.ع`,
+    itemCount: d.transactionsCount,
+    hasDiscount: false,
+    hasDelivery: false,
+    isCredit: closingSigned.gt(0),
+    numericTotal: Number(closingAbs.toFixed(0)),
+  };
+  const stMetaBlk = stDesign.blocks.find((b) => b.kind === 'meta_grid');
+  const stSigBlk = stDesign.blocks.find((b) => b.kind === 'signatures');
+  const showStMeta = !stMetaBlk || (stMetaBlk.visible && evaluatePrintCondition(stMetaBlk.condition, stCtx));
+  const showStSig = !stSigBlk || (stSigBlk.visible && evaluatePrintCondition(stSigBlk.condition, stCtx));
   const header = pageHeader({
     title: 'كشف حساب',
-    subtitle: stDesign.showSubtitle ? (stDesign.subtitleText?.trim() || 'بيان تفصيلي — يوضح محتوى كل فاتورة وسند مرتبط بالحركة') : undefined,
+    subtitle: stDesign.showSubtitle
+      ? resolvePrintTemplateVars(
+          stDesign.subtitleText?.trim() || 'بيان تفصيلي — يوضح محتوى كل فاتورة وسند مرتبط بالحركة',
+          stCtx,
+        )
+      : undefined,
     fields: [
       { label: 'الفترة', value: d.periodLabel },
       ...(d.scopeLabel ? [{ label: 'نطاق الكشف', value: d.scopeLabel }] : []),
@@ -1433,23 +1458,57 @@ export function buildStatementV2Html(d: StatementV2Data): string {
     </table>
   </div>`;
 
-  const closingSigned = dMoney(d.closingBalance);
-  const closingAbs = closingSigned.abs();
-  const closingDir = isCustomer ? balanceDirCustomer(closingSigned) : balanceDirSupplier(closingSigned);
   const closingBar = `<div style="display:flex;justify-content:flex-end;margin-top:10px">
     <div style="width:290px">${grandTotalBar(`الرصيد الختامي المستحق (${closingDir})`, fmtIQD(closingAbs.toFixed(2))).replace('margin-top:16px;', 'margin-top:0;')}</div>
   </div>`;
 
-  const sig = `<div style="display:flex;justify-content:flex-start;margin-top:24px">
+  const hasCustomStSigs =
+    stDesign.signatureLabels.length > 0 &&
+    (stDesign.signatureLabels.length !== 2 ||
+      stDesign.signatureLabels[0] !== 'توقيع صاحب الحساب بالمطابقة' ||
+      stDesign.signatureLabels[1] !== 'توقيع المحاسب');
+  const sig = !showStSig
+    ? ''
+    : hasCustomStSigs
+      ? `<div style="margin-top:20px">${signaturesBlock({
+          qrSvg: null,
+          items: stDesign.signatureLabels.flatMap((lbl, idx) => {
+            const base: Array<{ kind: 'sig'; label: string; width: number } | { kind: 'stamp'; width: number }> = [
+              { kind: 'sig', label: lbl, width: stDesign.signatureLabels.length >= 3 ? 110 : 160 },
+            ];
+            if (stDesign.showStampSlot && idx === 0) base.push({ kind: 'stamp', width: 48 });
+            return base;
+          }),
+        })}</div>`
+      : `<div style="display:flex;justify-content:flex-start;margin-top:24px">
     <div style="text-align:center;width:260px">
       <div style="height:28px"></div>
       <div style="border-top:1px solid ${B.ink};padding-top:5px;font-size:10.25px;color:#000;font-weight:600">توقيع ${isCustomer ? 'العميل' : 'المورّد'} إقراراً بمطابقة الرصيد أعلاه — التاريخ: ___________</div>
     </div>
   </div>`;
 
+  const renderStCustomBlock = (blk: (typeof stDesign.blocks)[number]): string => {
+    if (!blk.visible || !evaluatePrintCondition(blk.condition, stCtx)) return '';
+    const inner = renderRichFlowBlockHtml(blk, stDesign, stCtx, 'a4');
+    return inner ? `<div style="margin:6px 0">${inner}</div>` : '';
+  };
+  const stItemsIdx = stDesign.blocks.findIndex((b) => b.kind === 'items_table');
+  const stCustomBefore = stDesign.blocks
+    .filter((b, i) => (stItemsIdx < 0 ? false : i < stItemsIdx) && RICH_FLOW_BLOCK_KINDS.has(b.kind))
+    .map(renderStCustomBlock)
+    .join('');
+  const stCustomAfter = stDesign.blocks
+    .filter((b, i) => (stItemsIdx < 0 ? true : i > stItemsIdx) && RICH_FLOW_BLOCK_KINDS.has(b.kind))
+    .map(renderStCustomBlock)
+    .join('');
+  const stFloatingHtml = renderFloatingElementsHtml(stDesign.floatingElements, {
+    surface: 'a4',
+    ctx: stCtx,
+  });
+
   const stStyle = `<style>body,.page-body{font-family:${stFont};}${stCss}</style>`;
   const stFooterRight = `${isCustomer ? 'كشف حساب عميل' : 'كشف حساب مورد'} · ${d.transactionsCount} حركة`;
-  const body = `${stStyle}${pageBodyOpen()}${header}${cards}${disclosureLine}${table}${closingBar}${sig}${pageBodyClose()}${pageFooter(d.settings, { rightText: stFooterRight, surfaceDesign: stDesign })}`;
+  const body = `${stStyle}${stFloatingHtml}${pageBodyOpen()}${header}${showStMeta ? cards : ''}${disclosureLine}${stCustomBefore}${table}${stCustomAfter}${closingBar}${sig}${pageBodyClose()}${pageFooter(d.settings, { rightText: stFooterRight, surfaceDesign: stDesign })}`;
   return wrapA4Doc(`كشف حساب — ${d.partyName}`, body, { surfaceDesign: stDesign });
 }
 
@@ -1541,17 +1600,40 @@ export function buildVoucherV2Body(d: VoucherV2Data): string {
 
   const cleanStatus = (d.statusLabel ?? 'معتمد').replace(/[✓✗⏳]/g, '').trim() || 'معتمد';
   const badge = { label: cleanStatus, color: d.statusColor ?? B.green };
+  const vDateStr = fmtDate(d.voucherDate);
+  const vCtx: PrintTemplateContext = {
+    invoiceNumber: d.voucherNumber,
+    date: vDateStr,
+    customerName: d.partyName,
+    cashierName: d.createdByName,
+    total: `${fmtIQD(amtD.toFixed(2))} د.ع`,
+    itemCount: 1,
+    hasDiscount: false,
+    hasDelivery: false,
+    isCredit: balAfterD != null ? balAfterD.gt(0) : false,
+    numericTotal: Number(amtD.toFixed(0)),
+  };
+  const vBarcodeBlk = vDesign.blocks.find((b) => b.kind === 'doc_barcode');
+  const vMetaBlk = vDesign.blocks.find((b) => b.kind === 'meta_grid');
+  const vSigBlk = vDesign.blocks.find((b) => b.kind === 'signatures');
+  const showVBarcode =
+    vDesign.showBarcode && (!vBarcodeBlk || (vBarcodeBlk.visible && evaluatePrintCondition(vBarcodeBlk.condition, vCtx)));
+  const showVMeta = !vMetaBlk || (vMetaBlk.visible && evaluatePrintCondition(vMetaBlk.condition, vCtx));
+  const showVSig = !vSigBlk || (vSigBlk.visible && evaluatePrintCondition(vSigBlk.condition, vCtx));
 
   const header = pageHeader({
     title,
-    subtitle: vDesign.showSubtitle && vDesign.subtitleText?.trim() ? vDesign.subtitleText.trim() : undefined,
+    subtitle:
+      vDesign.showSubtitle && vDesign.subtitleText?.trim()
+        ? resolvePrintTemplateVars(vDesign.subtitleText.trim(), vCtx)
+        : undefined,
     fields: [
       { label: 'رقم السند', value: d.voucherNumber },
-      { label: 'التاريخ', value: fmtDate(d.voucherDate) },
+      { label: 'التاريخ', value: vDateStr },
       ...(d.branchName ? [{ label: 'الفرع', value: d.branchName }] : []),
     ],
     badge,
-    barcode: resolveDocBarcode('VCH', d.voucherNumber, d.barcode, d.barcodePlacement),
+    barcode: showVBarcode ? resolveDocBarcode('VCH', d.voucherNumber, d.barcode, d.barcodePlacement) : null,
   }, d.settings, vDesign);
 
   const partyFields = [
@@ -1615,18 +1697,21 @@ export function buildVoucherV2Body(d: VoucherV2Data): string {
   const tafqit = vDesign.showTafqeet ? tafqitLine(wordsText) : '';
 
   const vSigLabels = vDesign.signatureLabels;
-  const sig = signaturesBlock({
-    qrSvg: d.qrSvg ?? null,
-    qrCaption: vDesign.qrCaption?.trim() || 'للتحقق من صحة السند',
-    qrSize: 52,
-    spaceHeight: 28,
-    labelSize: 9.75,
-    items: [
-      { kind: 'sig', label: d.createdByName ? `${vSigLabels[1] ?? 'المنشئ'} (${d.createdByName})` : (vSigLabels[1] ?? 'المُنشئ / المحاسب'), width: 115 },
-      { kind: 'sig', label: d.approvedByName ? `${vSigLabels[2] ?? 'المعتمد'} (${d.approvedByName})` : (vSigLabels[2] ?? 'المُعتمِد'), width: 115 },
-      { kind: 'sig', label: vSigLabels[0] ?? 'المُستلم', width: 110 },
-    ],
-  });
+  const sig = showVSig
+    ? signaturesBlock({
+        qrSvg: d.qrSvg ?? null,
+        qrCaption: resolvePrintTemplateVars(vDesign.qrCaption?.trim() || 'للتحقق من صحة السند', vCtx),
+        qrSize: 52,
+        spaceHeight: 28,
+        labelSize: 9.75,
+        items: [
+          { kind: 'sig', label: d.createdByName ? `${vSigLabels[1] ?? 'المنشئ'} (${d.createdByName})` : (vSigLabels[1] ?? 'المُنشئ / المحاسب'), width: 115 },
+          ...(vDesign.showStampSlot ? [{ kind: 'stamp' as const, width: 44 }] : []),
+          { kind: 'sig', label: d.approvedByName ? `${vSigLabels[2] ?? 'المعتمد'} (${d.approvedByName})` : (vSigLabels[2] ?? 'المُعتمِد'), width: 115 },
+          { kind: 'sig', label: vSigLabels[0] ?? 'المُستلم', width: 110 },
+        ],
+      })
+    : '';
 
   const attachmentBlock = d.attachmentImageUrl
     ? `<div style="margin-top:10px;text-align:center">
@@ -1637,10 +1722,13 @@ export function buildVoucherV2Body(d: VoucherV2Data): string {
     : '';
 
   const footerRef = d.signatureShortHash ? `بصمة التحقق: ${d.signatureShortHash}` : `المرجع: ${d.voucherNumber}`;
-  const footerLeft = vDesign.footerNote?.trim() || 'سند مرقّم تسلسلياً ومؤرشف إلكترونياً — لا يُعتمد بلا توقيع مستلم';
+  const footerLeft = resolvePrintTemplateVars(
+    vDesign.footerNote?.trim() || 'سند مرقّم تسلسلياً ومؤرشف إلكترونياً — لا يُعتمد بلا توقيع مستلم',
+    vCtx,
+  );
 
   const footerBlk = vDesign.blocks.find((b) => b.kind === 'footer_contacts');
-  const showVoucherFooter = !footerBlk || footerBlk.visible;
+  const showVoucherFooter = !footerBlk || (footerBlk.visible && evaluatePrintCondition(footerBlk.condition, vCtx));
   const customFooter = showVoucherFooter
     ? `<div class="page-footer">
     <div style="height:1.5px;background:${vDesign.accentHex || B.border};margin-bottom:10px"></div>
@@ -1651,8 +1739,27 @@ export function buildVoucherV2Body(d: VoucherV2Data): string {
   </div>`
     : '';
 
+  const renderVCustomBlock = (blk: (typeof vDesign.blocks)[number]): string => {
+    if (!blk.visible || !evaluatePrintCondition(blk.condition, vCtx)) return '';
+    const inner = renderRichFlowBlockHtml(blk, vDesign, vCtx, 'a4');
+    return inner ? `<div style="margin:6px 0">${inner}</div>` : '';
+  };
+  const vTotalsIdx = vDesign.blocks.findIndex((b) => b.kind === 'totals_box');
+  const vCustomBefore = vDesign.blocks
+    .filter((b, i) => (vTotalsIdx < 0 ? false : i < vTotalsIdx) && RICH_FLOW_BLOCK_KINDS.has(b.kind))
+    .map(renderVCustomBlock)
+    .join('');
+  const vCustomAfter = vDesign.blocks
+    .filter((b, i) => (vTotalsIdx < 0 ? true : i > vTotalsIdx) && RICH_FLOW_BLOCK_KINDS.has(b.kind))
+    .map(renderVCustomBlock)
+    .join('');
+  const vFloatingHtml = renderFloatingElementsHtml(vDesign.floatingElements, {
+    surface: 'a4',
+    ctx: vCtx,
+  });
+
   const vStyle = `<style>body,.page-body{font-family:${vFont};}${vCss}</style>`;
-  return `${vStyle}${pageBodyOpen()}${header}${cards}${balanceStrip}${descBox}${amountBar}${tafqit}${sig}${attachmentBlock}${pageBodyClose()}${customFooter}`;
+  return `${vStyle}${vFloatingHtml}${pageBodyOpen()}${header}${showVMeta ? cards : ''}${balanceStrip}${descBox}${vCustomBefore}${amountBar}${tafqit}${vCustomAfter}${sig}${attachmentBlock}${pageBodyClose()}${customFooter}`;
 }
 
 export function buildVoucherV2Html(d: VoucherV2Data): string {

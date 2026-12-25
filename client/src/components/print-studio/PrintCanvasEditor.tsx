@@ -1610,94 +1610,98 @@ export function PrintCanvasEditor() {
               </SortableContext>
             </div>
 
-            <div className="border-t border-border/70 pt-2.5">
-              <div className="mb-2 flex items-center justify-between">
-                <h4 className="text-[11px] font-extrabold text-muted-foreground">
-                  مكتبة المكوّنات الشاملة ({ADDABLE_BLOCKS.length})
-                </h4>
-              </div>
-              <div className="grid max-h-[180px] grid-cols-1 gap-1 overflow-y-auto pe-0.5">
-                {ADDABLE_BLOCKS.map((item) => (
-                  <button
-                    key={item.kind}
-                    type="button"
-                    onClick={() => {
-                      setSelectedFloatingId(null);
-                      addBlock(item);
-                    }}
-                    className="flex items-center justify-between gap-1.5 rounded-lg border border-dashed border-border bg-background px-2.5 py-1.5 text-[11px] font-bold text-foreground transition hover:border-primary/60 hover:bg-primary/5"
-                  >
-                    <span className="truncate">{item.label}</span>
-                    <Plus className="size-3 shrink-0 text-primary" />
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* طبقة العناصر الحرة 2D (8 أنواع: أختام، صور، نصوص، باركود، شارات، خطوط، QR، إطارات) */}
-            <div className="border-t border-border/70 pt-2.5">
-              <div className="mb-2 flex items-center justify-between">
-                <h4 className="text-[11px] font-extrabold text-sky-600">
-                  عناصر حرة 2D (سحب وتحجيم وتدوير)
-                </h4>
-                <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] font-bold">
-                  {activeSurface.floatingElements.length}
-                </span>
-              </div>
-              <div className="grid grid-cols-2 gap-1.5">
-                {(
-                  [
-                    ["stamp", "ختم رسمي"],
-                    ["badge", "شارة شريطية"],
-                    ["text", "نص حر 2D"],
-                    ["image", "صورة / توقيع"],
-                    ["barcode", "باركود حر"],
-                    ["qr", "رمز QR حر"],
-                    ["box", "إطار / صندوق"],
-                    ["line", "خط هندسي"],
-                  ] as [PrintFloatingElementType, string][]
-                ).map(([type, lbl]) => (
-                  <button
-                    key={type}
-                    type="button"
-                    onClick={() => addFloatingElement(type)}
-                    className="flex items-center justify-between rounded-lg border border-dashed border-sky-500/40 bg-sky-500/5 px-2 py-1.5 text-[11px] font-bold text-foreground transition hover:border-sky-500 hover:bg-sky-500/12"
-                  >
-                    <span className="truncate">{lbl}</span>
-                    <Plus className="size-3 shrink-0 text-sky-600" />
-                  </button>
-                ))}
-              </div>
-
-              {activeSurface.floatingElements.length > 0 && (
-                <div className="mt-2 space-y-1">
-                  {activeSurface.floatingElements.map((fl) => (
-                    <div
-                      key={fl.id}
-                      onClick={() => setSelectedFloatingId(fl.id)}
-                      className={`flex cursor-pointer items-center justify-between rounded-lg border px-2 py-1 text-[11px] font-bold ${
-                        selectedFloatingId === fl.id
-                          ? "border-sky-500 bg-sky-500/10 text-foreground"
-                          : "border-border/70 bg-background text-muted-foreground hover:text-foreground"
-                      }`}
-                    >
-                      <span className="truncate">{fl.label}</span>
+            {surface !== "barcodeLabel" && (
+              <>
+                <div className="border-t border-border/70 pt-2.5">
+                  <div className="mb-2 flex items-center justify-between">
+                    <h4 className="text-[11px] font-extrabold text-muted-foreground">
+                      مكتبة المكوّنات الشاملة ({ADDABLE_BLOCKS.length})
+                    </h4>
+                  </div>
+                  <div className="grid max-h-[180px] grid-cols-1 gap-1 overflow-y-auto pe-0.5">
+                    {ADDABLE_BLOCKS.map((item) => (
                       <button
+                        key={item.kind}
                         type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          removeFloatingElement(fl.id);
+                        onClick={() => {
+                          setSelectedFloatingId(null);
+                          addBlock(item);
                         }}
-                        className="text-destructive hover:opacity-80"
-                        title="حذف"
+                        className="flex items-center justify-between gap-1.5 rounded-lg border border-dashed border-border bg-background px-2.5 py-1.5 text-[11px] font-bold text-foreground transition hover:border-primary/60 hover:bg-primary/5"
                       >
-                        <Trash2 className="size-3" />
+                        <span className="truncate">{item.label}</span>
+                        <Plus className="size-3 shrink-0 text-primary" />
                       </button>
-                    </div>
-                  ))}
+                    ))}
+                  </div>
                 </div>
-              )}
-            </div>
+
+                {/* طبقة العناصر الحرة 2D (8 أنواع: أختام، صور، نصوص، باركود، شارات، خطوط، QR، إطارات) */}
+                <div className="border-t border-border/70 pt-2.5">
+                  <div className="mb-2 flex items-center justify-between">
+                    <h4 className="text-[11px] font-extrabold text-sky-600">
+                      عناصر حرة 2D (سحب وتحجيم وتدوير)
+                    </h4>
+                    <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] font-bold">
+                      {activeSurface.floatingElements.length}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(
+                      [
+                        ["stamp", "ختم رسمي"],
+                        ["badge", "شارة شريطية"],
+                        ["text", "نص حر 2D"],
+                        ["image", "صورة / توقيع"],
+                        ["barcode", "باركود حر"],
+                        ["qr", "رمز QR حر"],
+                        ["box", "إطار / صندوق"],
+                        ["line", "خط هندسي"],
+                      ] as [PrintFloatingElementType, string][]
+                    ).map(([type, lbl]) => (
+                      <button
+                        key={type}
+                        type="button"
+                        onClick={() => addFloatingElement(type)}
+                        className="flex items-center justify-between rounded-lg border border-dashed border-sky-500/40 bg-sky-500/5 px-2 py-1.5 text-[11px] font-bold text-foreground transition hover:border-sky-500 hover:bg-sky-500/12"
+                      >
+                        <span className="truncate">{lbl}</span>
+                        <Plus className="size-3 shrink-0 text-sky-600" />
+                      </button>
+                    ))}
+                  </div>
+
+                  {activeSurface.floatingElements.length > 0 && (
+                    <div className="mt-2 space-y-1">
+                      {activeSurface.floatingElements.map((fl) => (
+                        <div
+                          key={fl.id}
+                          onClick={() => setSelectedFloatingId(fl.id)}
+                          className={`flex cursor-pointer items-center justify-between rounded-lg border px-2 py-1 text-[11px] font-bold ${
+                            selectedFloatingId === fl.id
+                              ? "border-sky-500 bg-sky-500/10 text-foreground"
+                              : "border-border/70 bg-background text-muted-foreground hover:text-foreground"
+                          }`}
+                        >
+                          <span className="truncate">{fl.label}</span>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              removeFloatingElement(fl.id);
+                            }}
+                            className="text-destructive hover:opacity-80"
+                            title="حذف"
+                          >
+                            <Trash2 className="size-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
           </aside>
           <DragOverlay>
             {activeDragBlock ? (
@@ -2387,19 +2391,21 @@ export function PrintCanvasEditor() {
                 </SortableContext>
 
                 {/* طبقة العناصر الحرة 2D القابلة للسحب والتحجيم والتدوير فوق الورقة */}
-                <FloatingCanvasLayer
-                  elements={activeSurface.floatingElements}
-                  selectedId={selectedFloatingId}
-                  paperWidthPx={basePaperPx}
-                  zoom={zoom}
-                  snapGrid={snapGrid}
-                  surface={surface}
-                  sampleCtx={sampleCtx}
-                  onSelect={(id) => setSelectedFloatingId(id)}
-                  onChange={updateFloatingElement}
-                  onDuplicate={duplicateFloatingElement}
-                  onDelete={removeFloatingElement}
-                />
+                {surface !== "barcodeLabel" && (
+                  <FloatingCanvasLayer
+                    elements={activeSurface.floatingElements}
+                    selectedId={selectedFloatingId}
+                    paperWidthPx={basePaperPx}
+                    zoom={zoom}
+                    snapGrid={snapGrid}
+                    surface={surface}
+                    sampleCtx={sampleCtx}
+                    onSelect={(id) => setSelectedFloatingId(id)}
+                    onChange={updateFloatingElement}
+                    onDuplicate={duplicateFloatingElement}
+                    onDelete={removeFloatingElement}
+                  />
+                )}
               </div>
               )}
             </div>

@@ -358,4 +358,144 @@ describe("Print Canvas -> Live Print Engines (Real 1:1 WYSIWYG Verification)", (
       }),
     ).toBe(true);
   });
+
+  it("يصيّر العناصر الحرة 2D والمكوّنات المخصّصة في سندات القبض/الدفع وكشف الحساب A4", () => {
+    const def = defaultPrintDesignConfig();
+    const sampleSigDataUrl = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    setActivePrintDesign(
+      {
+        ...def,
+        voucherA4: {
+          ...def.voucherA4,
+          floatingElements: [
+            {
+              id: "v_sig_img",
+              type: "image",
+              label: "توقيع المدير",
+              imageDataUrl: sampleSigDataUrl,
+              xPct: 12,
+              yPx: 420,
+              widthPx: 96,
+              heightPx: 44,
+              rotation: 0,
+              opacity: 100,
+              zIndex: 4,
+            },
+            {
+              id: "v_stamp",
+              type: "stamp",
+              label: "ختم الصندوق",
+              text: "مقبوض {{invoiceNumber}}",
+              xPct: 68,
+              yPx: 390,
+              widthPx: 110,
+              heightPx: 48,
+              rotation: -12,
+              opacity: 92,
+              zIndex: 5,
+            },
+          ],
+          blocks: [
+            ...def.voucherA4.blocks,
+            {
+              id: "v_note_custom",
+              kind: "custom_note",
+              label: "ملاحظة سند",
+              visible: true,
+              align: "center",
+              text: "قيمة السند المعتمدة: {{total}}",
+            },
+          ],
+        },
+        statementA4: {
+          ...def.statementA4,
+          floatingElements: [
+            {
+              id: "st_qr",
+              type: "qr",
+              label: "رمز مطابقة",
+              text: "https://alarabiya.online/store/",
+              xPct: 8,
+              yPx: 500,
+              widthPx: 64,
+              heightPx: 64,
+              rotation: 0,
+              opacity: 100,
+              zIndex: 6,
+            },
+            {
+              id: "st_txt",
+              type: "text",
+              label: "نص ختم الكشف",
+              text: "رصيد {{customerName}} = {{total}}",
+              xPct: 50,
+              yPx: 515,
+              widthPx: 180,
+              heightPx: 36,
+              rotation: 0,
+              opacity: 95,
+              zIndex: 7,
+            },
+          ],
+          blocks: [
+            ...def.statementA4.blocks,
+            {
+              id: "st_terms_custom",
+              kind: "custom_note",
+              label: "شرط مطابقة",
+              visible: true,
+              align: "right",
+              text: "يُعدّ الكشف مطابقاً بعد 7 أيام من تاريخ {{date}}",
+            },
+          ],
+        },
+      },
+      { broadcast: false },
+    );
+
+    const voucherHtml = buildVoucherV2Html({
+      direction: "IN",
+      partyType: "CUSTOMER",
+      voucherNumber: "RV-909",
+      voucherDate: "2026-12-26",
+      partyName: "شركة النور",
+      partyTypeLabel: "عميل",
+      paymentMethodLabel: "نقدي",
+      description: "تسديد دفعة",
+      amount: 250000,
+    });
+    expect(voucherHtml).toContain('data-floating-el="v_sig_img"');
+    expect(voucherHtml).toContain(sampleSigDataUrl);
+    expect(voucherHtml).toContain('data-floating-el="v_stamp"');
+    expect(voucherHtml).toContain("مقبوض RV-909");
+    expect(voucherHtml).toContain("قيمة السند المعتمدة: 250,000 د.ع");
+
+    const statementHtml = buildStatementV2Html({
+      partyKind: "customer",
+      partyName: "مكتبة الرافدين",
+      periodLabel: "2026-12",
+      printRequestedAt: "2026-12-26",
+      openingBalance: 0,
+      closingBalance: 125000,
+      totalDebit: 125000,
+      totalCredit: 0,
+      transactionsCount: 1,
+      transactions: [
+        {
+          date: "2026-12-26",
+          ref: "INV-88",
+          description: "فاتورة مبيعات",
+          debit: 125000,
+          credit: 0,
+          balance: 125000,
+          typeLabel: "بيع",
+          details: "تفصيل بنود",
+        },
+      ],
+    });
+    expect(statementHtml).toContain('data-floating-el="st_qr"');
+    expect(statementHtml).toContain('data-floating-el="st_txt"');
+    expect(statementHtml).toContain("رصيد مكتبة الرافدين = 125,000 د.ع");
+    expect(statementHtml).toContain("يُعدّ الكشف مطابقاً بعد 7 أيام من تاريخ 2026-12-26");
+  });
 });
