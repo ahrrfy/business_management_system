@@ -17,6 +17,8 @@ import {
   defaultPrintDesignConfig,
   evaluatePrintCondition,
   resolvePrintTemplateVars,
+  type PrintFloatingElement,
+  type PrintTemplateContext,
 } from "@shared/printDesignConfig";
 
 /** Compact ~17.5mm (140px) storefront QR + 2-column compact contacts grid + live Print Studio blocks & stamps. */
@@ -258,13 +260,34 @@ export function drawReceiptFooter(
     );
   }
 
-  // عناصر الطبقة الحرة 2D على الإيصال الحراري الصامت (صور/تواقيع، QR، باركود، أختام، شارات، صناديق، خطوط، نصوص)
-  const visibleFloats = design.floatingElements ?? [];
-  let maxFloatBottom = y - 6;
-  const scaleX = W / (design.paperWidthMm === 58 ? 268 : 368);
+  return drawFloatingElementsOnCanvas(
+    ctx,
+    design.floatingElements,
+    assets.floatingImages,
+    tplCtx,
+    W,
+    design.paperWidthMm,
+    y - 6,
+  );
+}
+
+/** رسم عناصر الطبقة الحرة 2D (صور/تواقيع، QR، باركود، أختام، شارات، صناديق، خطوط، نصوص) على أي راسم حراري نقطي. */
+export function drawFloatingElementsOnCanvas(
+  ctx: CanvasRenderingContext2D,
+  elements: PrintFloatingElement[] | undefined,
+  floatingImages: Record<string, HTMLImageElement> | undefined,
+  tplCtx: PrintTemplateContext,
+  W: number,
+  paperWidthMm: number,
+  baseBottomY: number,
+): number {
+  const visibleFloats = elements ?? [];
+  let maxFloatBottom = baseBottomY;
+  const fullW = W - PAD * 2;
+  const scaleX = W / (paperWidthMm === 58 ? 268 : 368);
   for (const el of visibleFloats) {
     const label = resolvePrintTemplateVars(el.text || el.label || "", tplCtx).trim();
-    const floatImg = assets.floatingImages?.[el.id] ?? null;
+    const floatImg = floatingImages?.[el.id] ?? null;
     if (
       (el.type === "stamp" || el.type === "text" || el.type === "badge") &&
       !label

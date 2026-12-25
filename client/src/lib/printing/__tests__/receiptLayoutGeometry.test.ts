@@ -594,4 +594,90 @@ describe("80mm Receipt Layout Geometry, No-Overlap, Bottom Quiet Zone & Simplifi
       setActivePrintDesign(def, { broadcast: false });
     }
   });
+
+  it("applies approved workOrder80 design (title, footer, contacts, custom blocks, floating elements, and hideFinancials redaction) to silent workOrderToRaster", async () => {
+    const def = defaultPrintDesignConfig();
+    setActivePrintDesign(
+      {
+        ...def,
+        workOrder80: {
+          ...def.workOrder80,
+          primaryTitle: "مطبعة العربية — قسم التجليد",
+          subtitleText: "وحدة الإنتاج السريع",
+          footerNote: "تذييل ورشة مخصص {{total}}",
+          customPhonesText: "07838000017",
+          customAddressText: "بغداد — العامرية — الفرع الإنتاجي",
+          signatureLabels: ["مشرف الورشة", "فني الطباعة"],
+          blocks: [
+            ...def.workOrder80.blocks,
+            {
+              id: "wo_custom_blk",
+              kind: "custom_note",
+              label: "تنبيه",
+              visible: true,
+              align: "center",
+              text: "فحص الجودة إلزامي قبل التسليم ({{total}})",
+            },
+            {
+              id: "wo_credit_blk",
+              kind: "custom_promo",
+              label: "شرط مالي",
+              visible: true,
+              align: "center",
+              condition: { type: "is_credit" },
+              text: "سرب مالي 998877",
+            },
+          ],
+          floatingElements: [
+            {
+              id: "wo_float_stamp",
+              type: "stamp",
+              label: "ختم",
+              text: "أولوية قصوى",
+              xPct: 20,
+              yPx: 200,
+              widthPx: 120,
+              heightPx: 36,
+              rotation: 0,
+              opacity: 100,
+              zIndex: 5,
+            },
+          ],
+        },
+      },
+      { broadcast: false },
+    );
+    try {
+      const harness = setupInstrumentedCanvas({ includeBoxMetrics: true });
+      const raster = await workOrderToRaster({
+        orderNumber: "WO-DESIGN-09",
+        orderDate: "2026-12-26",
+        customerName: "شركة الرافدين",
+        jobTitle: "تجليد فني فاخر",
+        quantity: 25,
+        total: 320000,
+        balanceDue: 120000,
+        hideFinancials: true,
+      });
+      expect(raster).not.toBeNull();
+      const allText = harness
+        .getDrawn()
+        .map((d) => d.value)
+        .join(" ");
+      expect(allText).toContain("مطبعة العربية — قسم التجليد");
+      expect(allText).toContain("وحدة الإنتاج السريع");
+      expect(allText).toContain("تذييل ورشة مخصص —");
+      expect(allText).toContain("07838000017");
+      expect(allText).toContain("بغداد — العامرية — الفرع الإنتاجي");
+      expect(allText).toContain("مشرف الورشة");
+      expect(allText).toContain("فني الطباعة");
+      expect(allText).toContain("فحص الجودة إلزامي قبل التسليم (—)");
+      expect(allText).toContain("أولوية قصوى");
+      expect(allText).not.toContain("320,000");
+      expect(allText).not.toContain("120,000");
+      expect(allText).not.toContain("998877");
+    } finally {
+      setActivePrintDesign(def, { broadcast: false });
+    }
+  });
 });

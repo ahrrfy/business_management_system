@@ -217,7 +217,117 @@ function resolveHistoryFilePath(): string {
   return path.join(path.dirname(fp), "print-design-history.json");
 }
 
-function writeAtomicJson(fp: string, payload: unknown): number {
+function resolveLockFilePath(): string {
+  const fp = resolveConfigFilePath();
+  return path.join(path.dirname(fp), "print-design-lock.json");
+}
+
+const LOCK_WAIT_STEP_MS = 12;
+const LOCK_MAX_WAIT_MS = 4_000;
+const LOCK_STALE_MS = 10_000;
+const lockSleepBuf = new Int32Array(new SharedArrayBuffer(4));
+let localLockDepth = 0;
+
+function isProcessAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException)?.code === "EPERM";
+  }
+}
+
+function tryBreakStaleLock(lockPath: string): void {
+  try {
+    const st = fs.statSync(lockPath);
+    let holderAlive = true;
+    try {
+      const raw = JSON.parse(fs.readFileSync(lockPath, "utf8")) as { pid?: number };
+      if (typeof raw?.pid === "number") {
+        holderAlive = isProcessAlive(raw.pid);
+      }
+    } catch {
+      // قد يكون الملف قيد الكتابة اللحظية؛ نعتمد عمر القفل في تلك الحالة
+    }
+    if (!holderAlive || Date.now() - st.mtimeMs > LOCK_STALE_MS) {
+      fs.unlinkSync(lockPath);
+    }
+  } catch {
+    /* انتهى القفل أو حُذف من العامل الآخر */
+  }
+}
+
+function withPrintDesignFileLock<T>(fn: () => T): T {
+  if (localLockDepth > 0) {
+    return fn();
+  }
+  const lockPath = resolveLockFilePath();
+  fs.mkdirSync(path.dirname(lockPath), { recursive: true });
+  const token = `${process.pid}:${crypto.randomUUID()}`;
+  const deadline = Date.now() + LOCK_MAX_WAIT_MS;
+  let acquired = false;
+
+  while (Date.now() <= deadline) {
+    try {
+      const fd = fs.openSync(lockPath, "wx", 0o600);
+      try {
+        fs.writeFileSync(
+          fd,
+          JSON.stringify({ token, pid: process.pid, ts: Date.now() }),
+          "utf8",
+        );
+      } finally {
+        fs.closeSync(fd);
+      }
+      acquired = true;
+      break;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code !== "EEXIST") {
+        throw err;
+      }
+      tryBreakStaleLock(lockPath);
+      Atomics.wait(lockSleepBuf, 0, 0, LOCK_WAIT_STEP_MS);
+    }
+  }
+
+  if (!acquired) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: appErrorMessage({
+        what: "تعذّر حفظ تصميم الطباعة حالياً بسبب عملية حفظ متزامنة",
+        why: "عامل خادم آخر يُحدّث سجل إصدارات التصميم في اللحظة نفسها",
+        doThis: "أعد الضغط على حفظ بعد ثانية واحدة",
+      }),
+    });
+  }
+
+  localLockDepth += 1;
+  // إبطال الكاش المحلي فور حيازة القفل لقراءة أحدث إصدار وسجل من القرص عبر عمّال PM2
+  cachedConfig = null;
+  cachedConfigStamp = "";
+  cachedHistory = null;
+  cachedHistoryStamp = "";
+  try {
+    return fn();
+  } finally {
+    localLockDepth -= 1;
+    try {
+      const cur = JSON.parse(fs.readFileSync(lockPath, "utf8")) as { token?: string };
+      if (cur?.token === token) {
+        fs.unlinkSync(lockPath);
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+function statStamp(st: fs.Stats): string {
+  return `${st.ino}:${st.size}:${st.mtimeMs}`;
+}
+
+function writeAtomicJson(fp: string, payload: unknown): string {
   fs.mkdirSync(path.dirname(fp), { recursive: true });
   const tmp = `${fp}.${process.pid}.${crypto.randomUUID()}.tmp`;
   const content = JSON.stringify(payload, null, 2);
@@ -229,7 +339,7 @@ function writeAtomicJson(fp: string, payload: unknown): number {
     fs.closeSync(fd);
     fd = null;
     fs.renameSync(tmp, fp);
-    return fs.statSync(fp).mtimeMs;
+    return statStamp(fs.statSync(fp));
   } catch (err) {
     if (fd != null) {
       try { fs.closeSync(fd); } catch { /* ignore */ }
@@ -240,27 +350,27 @@ function writeAtomicJson(fp: string, payload: unknown): number {
 }
 
 let cachedConfig: PrintDesignConfig | null = null;
-let cachedConfigMtimeMs = -1;
+let cachedConfigStamp = "";
 let cachedHistory: PrintDesignVersionEntry[] | null = null;
-let cachedHistoryMtimeMs = -1;
+let cachedHistoryStamp = "";
 
 export function getPrintDesignConfig(): PrintDesignConfig {
   const fp = resolveConfigFilePath();
   try {
     if (fs.existsSync(fp)) {
-      const mtimeMs = fs.statSync(fp).mtimeMs;
-      if (cachedConfig && cachedConfigMtimeMs === mtimeMs) return cachedConfig;
+      const stamp = statStamp(fs.statSync(fp));
+      if (cachedConfig && cachedConfigStamp === stamp) return cachedConfig;
       const raw = JSON.parse(fs.readFileSync(fp, "utf8"));
       cachedConfig = resolvePrintDesignConfig(raw);
-      cachedConfigMtimeMs = mtimeMs;
+      cachedConfigStamp = stamp;
       return cachedConfig;
     }
   } catch {
     // سقوط آمن للتصميم الافتراضي
   }
-  if (cachedConfig && cachedConfigMtimeMs === 0) return cachedConfig;
+  if (cachedConfig && cachedConfigStamp === "DEFAULT") return cachedConfig;
   cachedConfig = defaultPrintDesignConfig();
-  cachedConfigMtimeMs = 0;
+  cachedConfigStamp = "DEFAULT";
   return cachedConfig;
 }
 
@@ -268,8 +378,8 @@ export function getPrintDesignHistory(): PrintDesignVersionEntry[] {
   const hp = resolveHistoryFilePath();
   try {
     if (fs.existsSync(hp)) {
-      const mtimeMs = fs.statSync(hp).mtimeMs;
-      if (cachedHistory && cachedHistoryMtimeMs === mtimeMs) return cachedHistory;
+      const stamp = statStamp(fs.statSync(hp));
+      if (cachedHistory && cachedHistoryStamp === stamp) return cachedHistory;
       const raw = JSON.parse(fs.readFileSync(hp, "utf8"));
       if (Array.isArray(raw)) {
         cachedHistory = raw
@@ -282,16 +392,16 @@ export function getPrintDesignHistory(): PrintDesignVersionEntry[] {
             templateName: typeof e.templateName === "string" ? e.templateName : "قياسي مكتبة العربية",
             snapshot: resolvePrintDesignConfig(e.snapshot),
           }));
-        cachedHistoryMtimeMs = mtimeMs;
+        cachedHistoryStamp = stamp;
         return cachedHistory;
       }
     }
   } catch {
     // تجاهل تلف سجل الإصدارات
   }
-  if (cachedHistory && cachedHistoryMtimeMs === 0) return cachedHistory;
+  if (cachedHistory && cachedHistoryStamp === "EMPTY") return cachedHistory;
   cachedHistory = [];
-  cachedHistoryMtimeMs = 0;
+  cachedHistoryStamp = "EMPTY";
   return cachedHistory;
 }
 
@@ -305,38 +415,42 @@ function appendHistoryEntry(prev: PrintDesignConfig, savedBy: string): void {
     snapshot: prev,
   };
   const nextHistory = [entry, ...current.filter((e) => e.version !== entry.version)].slice(0, 10);
-  cachedHistoryMtimeMs = writeAtomicJson(resolveHistoryFilePath(), nextHistory);
+  cachedHistoryStamp = writeAtomicJson(resolveHistoryFilePath(), nextHistory);
   cachedHistory = nextHistory;
 }
 
 export function savePrintDesignConfig(input: unknown, savedBy = "مدير النظام"): PrintDesignConfig {
-  const prev = getPrintDesignConfig();
   const parsed = printDesignConfigZod.parse(input);
   const sanitized = resolvePrintDesignConfig(parsed);
-  const next: PrintDesignConfig = enforcePrintDesignLocks({
-    ...sanitized,
-    version: (prev.version ?? 0) + 1,
-    updatedAt: new Date().toISOString(),
-  });
-  if (Buffer.byteLength(JSON.stringify(next), "utf8") > MAX_PRINT_DESIGN_JSON_BYTES) {
-    throw new TRPCError({
-      code: "PAYLOAD_TOO_LARGE",
-      message: appErrorMessage({
-        what: "حجم تصميم الطباعة يتجاوز الحد المسموح (950 كيلوبايت)",
-        why: "مجموع الصور المضمّنة والقوالب المحفوظة في التصميم أكبر من السعة القصوى",
-        doThis: "قلّل حجم صور الأختام أو احذف القوالب المحفوظة غير المستخدمة ثم أعد الحفظ",
-      }),
+  return withPrintDesignFileLock(() => {
+    const prev = getPrintDesignConfig();
+    const next: PrintDesignConfig = enforcePrintDesignLocks({
+      ...sanitized,
+      version: (prev.version ?? 0) + 1,
+      updatedAt: new Date().toISOString(),
     });
-  }
-  cachedConfigMtimeMs = writeAtomicJson(resolveConfigFilePath(), next);
-  cachedConfig = next;
-  appendHistoryEntry(prev, savedBy);
-  return next;
+    if (Buffer.byteLength(JSON.stringify(next), "utf8") > MAX_PRINT_DESIGN_JSON_BYTES) {
+      throw new TRPCError({
+        code: "PAYLOAD_TOO_LARGE",
+        message: appErrorMessage({
+          what: "حجم تصميم الطباعة يتجاوز الحد المسموح (950 كيلوبايت)",
+          why: "مجموع الصور المضمّنة والقوالب المحفوظة في التصميم أكبر من السعة القصوى",
+          doThis: "قلّل حجم صور الأختام أو احذف القوالب المحفوظة غير المستخدمة ثم أعد الحفظ",
+        }),
+      });
+    }
+    cachedConfigStamp = writeAtomicJson(resolveConfigFilePath(), next);
+    cachedConfig = next;
+    appendHistoryEntry(prev, savedBy);
+    return next;
+  });
 }
 
 export function rollbackPrintDesignConfig(targetVersion: number, savedBy = "مدير النظام"): PrintDesignConfig | null {
-  const history = getPrintDesignHistory();
-  const hit = history.find((e) => e.version === targetVersion);
-  if (!hit) return null;
-  return savePrintDesignConfig(hit.snapshot, savedBy);
+  return withPrintDesignFileLock(() => {
+    const history = getPrintDesignHistory();
+    const hit = history.find((e) => e.version === targetVersion);
+    if (!hit) return null;
+    return savePrintDesignConfig(hit.snapshot, savedBy);
+  });
 }

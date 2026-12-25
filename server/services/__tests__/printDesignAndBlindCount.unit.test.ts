@@ -1,8 +1,12 @@
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { defaultPrintDesignConfig } from "@shared/printDesignConfig";
+
+const execFileAsync = promisify(execFile);
 
 const mockExecute = vi.fn();
 vi.mock("../../db", () => ({
@@ -119,4 +123,42 @@ describe("printDesignService & blind-count redaction", () => {
     expect(appSrc).toContain("setActivePrintDesign(printDesignQuery.data");
     expect(layoutSrc).not.toContain("trpc.system.getPrintDesign.useQuery");
   });
+
+  it("serializes concurrent saves across two OS worker processes without losing versions or history", async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "print-design-mp-"));
+    const cfgPath = path.join(tmpDir, "print-design-config.json");
+    process.env.PRINT_DESIGN_CONFIG_PATH = cfgPath;
+
+    const root = path.resolve(import.meta.dirname, "../../..");
+    const tsxBin = path.join(root, "node_modules/.bin/tsx");
+    const workerScript = `
+      import { defaultPrintDesignConfig } from "./shared/printDesignConfig.ts";
+      import { savePrintDesignConfig } from "./server/services/printDesignService.ts";
+      const label = process.argv[2];
+      const base = defaultPrintDesignConfig();
+      const res = savePrintDesignConfig({ ...base, activeTemplateName: label }, label);
+      process.stdout.write(JSON.stringify({ version: res.version, name: res.activeTemplateName }));
+    `;
+
+    const [w1, w2] = await Promise.all([
+      execFileAsync(tsxBin, ["-e", workerScript, "عامل-1"], {
+        cwd: root,
+        env: { ...process.env, PRINT_DESIGN_CONFIG_PATH: cfgPath },
+      }),
+      execFileAsync(tsxBin, ["-e", workerScript, "عامل-2"], {
+        cwd: root,
+        env: { ...process.env, PRINT_DESIGN_CONFIG_PATH: cfgPath },
+      }),
+    ]);
+
+    const r1 = JSON.parse(w1.stdout.trim()) as { version: number; name: string };
+    const r2 = JSON.parse(w2.stdout.trim()) as { version: number; name: string };
+    expect([r1.version, r2.version].sort((a, b) => a - b)).toEqual([2, 3]);
+
+    const latest = getPrintDesignConfig();
+    expect(latest.version).toBe(3);
+    const history = getPrintDesignHistory();
+    expect(history.map((h) => h.version)).toEqual([2, 1]);
+    expect(fs.existsSync(path.join(tmpDir, "print-design-lock.json"))).toBe(false);
+  }, 20_000);
 });

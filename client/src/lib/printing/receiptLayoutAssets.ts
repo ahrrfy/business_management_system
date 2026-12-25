@@ -105,6 +105,27 @@ async function loadFloatingElementImage(
   }
 }
 
+export async function loadFloatingElementImages(
+  elements: PrintFloatingElement[] | undefined,
+  tplCtx: PrintTemplateContext,
+): Promise<Record<string, HTMLImageElement>> {
+  const candidates = (elements ?? []).filter(
+    (el) => el.type === "image" || el.type === "qr" || el.type === "barcode",
+  );
+  if (candidates.length === 0) return {};
+  const pairs = await Promise.all(
+    candidates.map(async (el) => {
+      const img = await loadFloatingElementImage(el, tplCtx);
+      return img ? ([el.id, img] as const) : null;
+    }),
+  );
+  const out: Record<string, HTMLImageElement> = {};
+  for (const pair of pairs) {
+    if (pair) out[pair[0]] = pair[1];
+  }
+  return out;
+}
+
 export async function receiptAssets(
   data: ReceiptBrowserData,
 ): Promise<ReceiptAssets> {
@@ -114,26 +135,14 @@ export async function receiptAssets(
     data.extraCharges?.payments?.some((p) => isCardPaymentMethod(p.method));
   const design = getActivePrintDesign().thermal80;
   const tplCtx = buildReceiptTemplateContext(data);
-  const floatCandidates = (design.floatingElements ?? []).filter(
-    (el) => el.type === "image" || el.type === "qr" || el.type === "barcode",
-  );
-  const [logo, barcode, storefront, card, floatPairs] = await Promise.all([
+  const [logo, barcode, storefront, card, floatingImages] = await Promise.all([
     loadImage(logoUrl()),
     barcodeImage(data.receiptNumber),
     receiptStorefrontPng()
       .then(loadImage)
       .catch(() => null),
     needsCard ? loadImage(CARD_BRAND_LOGO_URL) : null,
-    Promise.all(
-      floatCandidates.map(async (el) => {
-        const img = await loadFloatingElementImage(el, tplCtx);
-        return img ? ([el.id, img] as const) : null;
-      }),
-    ),
+    loadFloatingElementImages(design.floatingElements, tplCtx),
   ]);
-  const floatingImages: Record<string, HTMLImageElement> = {};
-  for (const pair of floatPairs) {
-    if (pair) floatingImages[pair[0]] = pair[1];
-  }
   return { logo, barcode, storefront, card, floatingImages };
 }
