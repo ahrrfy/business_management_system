@@ -124,7 +124,7 @@ export function PreviewTable({
               />
             </th>
             <th className={th}>المنتج</th>
-            <th className={th}>SKU</th>
+            <th className={th}>رمز الصنف</th>
             <th className={th}>الوحدة</th>
             <th className={th}>فئة السعر</th>
             <th className={th}>تكلفة الوحدة</th>

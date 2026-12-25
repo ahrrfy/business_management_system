@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { fmtDate } from "@/lib/date";
-import { Gift, CheckCircle2, Star, Sparkles, Check } from "lucide-react";
+import { Gift, CheckCircle2, Star, Check } from "lucide-react";
 import {
   FEEDBACK_CATEGORY_LABELS,
   type FeedbackCategory,
@@ -136,7 +136,7 @@ export function CustomerDossierFeedback({
 
                 {fb.smartGuidance && (
                   <div className="text-[11px] text-primary bg-primary/5 p-2 rounded flex items-start gap-1.5">
-                    <Sparkles
+                    <CheckCircle2
                       aria-hidden
                       className="size-3.5 shrink-0 mt-0.5"
                     />

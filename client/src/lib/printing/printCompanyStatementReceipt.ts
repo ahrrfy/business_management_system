@@ -232,7 +232,7 @@ export function buildCompanyStatementReceiptDoc(
     meta,
     totals,
     footer:
-      "توقيع الكاشير: ____________  توقيع ممثل الشركة: ____________\nسند تسوية مالي موثق بنظام إدارة أعمال الرؤية العربية",
+      "توقيع الكاشير: ____________  توقيع ممثل الشركة: ____________\nسند تسوية مالي موثق — مكتبة ومطبعة العربية",
     barcodeSet: {
       barcode128: d.statementNumber,
       qrPayload,

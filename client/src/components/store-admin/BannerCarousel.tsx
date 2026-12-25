@@ -237,7 +237,7 @@ export function BannerCarousel({ banners: rawBanners, slot = "HERO", className =
                 setAutoPlayPaused(true);
               }}
               aria-label="الشريحة السابقة"
-              className="absolute right-2.5 top-1/2 z-20 hidden size-9 -translate-y-1/2 items-center justify-center rounded-full border border-white/20 bg-black/45 text-white opacity-0 shadow backdrop-blur-md transition hover:bg-black/65 active:scale-95 sm:flex sm:group-hover/carousel:opacity-100 focus-visible:opacity-100"
+              className="absolute right-2.5 top-1/2 z-20 hidden size-9 -translate-y-1/2 items-center justify-center rounded-full border border-white/20 bg-black/45 text-white opacity-0 shadow backdrop-blur-md transition hover:bg-black/65 active:scale-95 sm:flex sm:group-hover/carousel:opacity-100 [@media(hover:none)]:opacity-85 focus-visible:opacity-100"
             >
               <ChevronRight aria-hidden className="size-4" />
             </button>
@@ -248,7 +248,7 @@ export function BannerCarousel({ banners: rawBanners, slot = "HERO", className =
                 setAutoPlayPaused(true);
               }}
               aria-label="الشريحة التالية"
-              className="absolute left-2.5 top-1/2 z-20 hidden size-9 -translate-y-1/2 items-center justify-center rounded-full border border-white/20 bg-black/45 text-white opacity-0 shadow backdrop-blur-md transition hover:bg-black/65 active:scale-95 sm:flex sm:group-hover/carousel:opacity-100 focus-visible:opacity-100"
+              className="absolute left-2.5 top-1/2 z-20 hidden size-9 -translate-y-1/2 items-center justify-center rounded-full border border-white/20 bg-black/45 text-white opacity-0 shadow backdrop-blur-md transition hover:bg-black/65 active:scale-95 sm:flex sm:group-hover/carousel:opacity-100 [@media(hover:none)]:opacity-85 focus-visible:opacity-100"
             >
               <ChevronLeft aria-hidden className="size-4" />
             </button>
@@ -263,12 +263,13 @@ export function BannerCarousel({ banners: rawBanners, slot = "HERO", className =
             onClick={() => setAutoPlayPaused((value) => !value)}
             aria-label={autoPlayPaused ? "تشغيل تبديل البنرات تلقائياً" : "إيقاف تبديل البنرات تلقائياً"}
             aria-pressed={autoPlayPaused}
-            className="flex size-7 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-700 shadow-2xs transition hover:bg-slate-50 active:scale-95"
+            data-carousel-dot=""
+            className="flex size-7 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-700 shadow-2xs transition hover:bg-slate-50 active:scale-95 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
           >
             {autoPlayPaused ? <Play aria-hidden className="size-3" /> : <Pause aria-hidden className="size-3" />}
           </button>
 
-          <div className="flex items-center gap-1.5 rounded-full border border-slate-200/80 bg-white/90 px-2.5 py-1.5 shadow-2xs backdrop-blur-xs">
+          <div className="flex items-center gap-1.5 rounded-full border border-slate-200/80 bg-white/90 px-2.5 py-1.5 shadow-2xs backdrop-blur-xs dark:border-slate-700/80 dark:bg-slate-900/90">
             {visibleIndices.map((idx) => {
               const isEdge =
                 total > maxVisibleDots &&
@@ -277,6 +278,7 @@ export function BannerCarousel({ banners: rawBanners, slot = "HERO", className =
               return (
                 <button
                   type="button"
+                  data-carousel-dot=""
                   key={`${banners[idx]!.id}-${banners[idx]!.imageIndex ?? idx}`}
                   onClick={() => {
                     setCur(idx);

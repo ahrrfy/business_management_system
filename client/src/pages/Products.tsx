@@ -2,7 +2,7 @@ import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAcc
 // شاشة إدارة المنتجات — قائمة خادمية كاملة (بحث ذكي + تقسيم صفحات + إظهار المعطّل)
 // على نمط Customers.tsx. تستبدل posList (INNER JOIN يخفي الناقص + حدّ 500) بـadminList
 // التي تعرض كل منتجات المالك (~9413) حتى الناقصة بلا متغيّرات/وحدات.
-import { AlertTriangle, Camera, CheckCircle2, Image as ImageIcon, ImageOff, Sparkles } from "lucide-react";
+import { AlertTriangle, Camera, CheckCircle2, FileText, Image as ImageIcon, ImageOff } from "lucide-react";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { Link, useLocation } from "wouter";
 import { ACTION_LABELS } from "@shared/actionLabels";
@@ -196,7 +196,7 @@ export default function Products() {
   function openQuickStudioForRow(r: Row) {
     if (!canRowOpenQuickStudio(r)) return;
     const barcode = r.barcode ?? r.barcodeAliases?.[0] ?? "";
-    setLocation(`/inventory/studio?productId=${r.productId}&variantId=${r.variantId}&barcode=${encodeURIComponent(barcode)}`);
+    setLocation(`/catalog/image-studio?productId=${r.productId}&variantId=${r.variantId}&barcode=${encodeURIComponent(barcode)}`);
   }
 
   useEffect(() => {
@@ -406,7 +406,7 @@ export default function Products() {
             search={{
               value: q,
               onChange: (v) => setQ(v),
-              placeholder: "بحث (اسم/SKU/باركود)",
+              placeholder: "بحث (اسم / رمز الصنف / باركود)",
               barcode: true,
               // ٢٤/٨ (تدقيق): القائمة تُفتح مئات المرّات يومياً؛ الموظّف يمسك الماسح وينتظر — بلا
               // تركيزٍ تلقائيّ يسقط أوّل مسحٍ في العدم.
@@ -546,7 +546,7 @@ export default function Products() {
                 { key: "productCreatedAt", header: "إنشاء المنتج", map: (r) => fmtDateTime(r.productCreatedAt) },
                 { key: "productUpdatedAt", header: "آخر تحديث للمنتج", map: (r) => fmtDateTime(r.productUpdatedAt) },
                 { key: "variantId", header: "معرّف المتغيّر", map: (r) => r.variantId ?? "" },
-                { key: "sku", header: "SKU" },
+                { key: "sku", header: "رمز الصنف" },
                 { key: "variantName", header: "المتغيّر", map: (r) => r.variantName ?? r.color ?? r.sku ?? "" },
                 { key: "color", header: "اللون" },
                 { key: "colorHex", header: "رمز اللون" },
@@ -598,19 +598,32 @@ export default function Products() {
                 <span>تعارضات الباركود</span>
               </Button>
             )}
+            {canEditProduct && (
+              <Button
+                asChild
+                variant="outline"
+                size="sm"
+                className="h-8 gap-1.5"
+                data-testid="products-content-drafts-btn"
+              >
+                <Link href="/products/content-drafts">
+                  <FileText className="w-4 h-4" aria-hidden />
+                  <span>مسودات المحتوى</span>
+                </Link>
+              </Button>
+            )}
             {canQuickStudio && (
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
                 className="h-8 gap-1.5 border-primary/40 bg-primary/5 text-primary hover:bg-primary/10"
-                onClick={() => setLocation("/inventory/studio")}
+                onClick={() => setLocation("/catalog/image-studio")}
                 data-testid="products-quick-camera-scan-btn"
-                title="فتح استوديو المنتجات للمسح والتصوير بالذكاء"
+                title="فتح استوديو صور المنتجات"
               >
-                <Camera className="w-4 h-4" />
-                <span>مسح وتصوير بالذكاء</span>
-                <Sparkles className="w-3.5 h-3.5" />
+                <Camera className="w-4 h-4" aria-hidden />
+                <span>استوديو الصور</span>
               </Button>
             )}
           </ListToolbar>
@@ -675,7 +688,7 @@ export default function Products() {
                             ? `توجد صورة قيد المراجعة (${r.pendingReviewCount ?? 1}) — اضغط لفتح الاستوديو ومتابعة الاعتماد`
                             : hasOtherVariantOnly
                             ? `المنتج يحتوي على صور لمتغيرات أخرى (${r.siblingVariantImageCount ?? 1}) لكن هذا الصف بلا صورة — اضغط لفتح معرض الاستوديو`
-                            : "هذا المنتج لا يحتوي على صورة بعد — اضغط لالتقاط صورة بالكاميرا أو رفعها ومعالجتها بالذكاء"
+                            : "هذا المنتج بلا صورة — اضغط لالتقاط صورة بالكاميرا أو رفعها في الاستوديو"
                         }
                         className={`group relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border transition-all ${
                           hasOwnOrShared
@@ -747,24 +760,6 @@ export default function Products() {
                             <ImageOff className="h-2.5 w-2.5 shrink-0" />
                             بلا صورة
                           </span>
-                        )}
-
-                        {rowStudioAllowed && (
-                          <button
-                            type="button"
-                            onClick={() => openQuickStudioForRow(r)}
-                            data-testid={`product-row-quick-upload-${r.productId}-${r.variantId ?? 0}`}
-                            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold text-primary hover:bg-primary/10 active:scale-95 transition-all"
-                          >
-                            <Camera className="h-3 w-3 shrink-0" />
-                            <span>
-                              {!canQuickSaveStudio
-                                ? "معاينة الصور"
-                                : hasOwnOrShared || hasOtherVariantOnly
-                                ? "معرض الاستوديو"
-                                : "رفع / تصوير"}
-                            </span>
-                          </button>
                         )}
                       </div>
                     </div>
@@ -958,8 +953,8 @@ export default function Products() {
                           label: !canQuickSaveStudio
                             ? "معاينة الصور"
                             : r.hasVariantImage
-                            ? "تحديث صورة / ذكاء اصطناعي"
-                            : "رفع / التقاط صورة بالذكاء",
+                            ? "تحديث صورة المنتج"
+                            : "رفع / التقاط صورة",
                           hidden: !canRowOpenQuickStudio(r),
                           onSelect: () => openQuickStudioForRow(r),
                           gate: { operations: ["productStudio.quickBarcodeLookup"], module: "productStudio", level: "READ" },

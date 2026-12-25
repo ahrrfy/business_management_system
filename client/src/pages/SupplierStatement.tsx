@@ -57,6 +57,7 @@ interface LedgerRow {
   description: string;
   descriptionSub?: string;
   kind: string;
+  kindLabel?: string;
   paymentMethod?: string | null;
   cashBucket?: string | null;
   cardLastFour?: string | null;
@@ -126,9 +127,9 @@ function getLedgerColumns(
     {
       id: "kind",
       header: "النوع",
-      accessorFn: (r) => r.description,
+      accessorFn: (r) => r.kindLabel ?? r.description,
       meta: { kind: "status" },
-      cell: ({ row }) => <MovementTypeBadge kind={row.original.kind} />,
+      cell: ({ row }) => <MovementTypeBadge kind={row.original.kind} label={row.original.kindLabel} />,
     },
     {
       id: "description",
@@ -228,7 +229,8 @@ export default function SupplierStatement() {
   // الـURL مصدر الحقيقة لهوية المورد ⇒ رابط مستقلّ قابل للمشاركة + يتحدّث فوراً عند تغيّر ?id=
   const [loc, navigate] = useLocation();
   const search = useSearch();
-  const supplierId = useMemo(() => Number(new URLSearchParams(search).get("id")) || 0, [search]);
+  const urlParams = useMemo(() => new URLSearchParams(search), [search]);
+  const supplierId = useMemo(() => Number(urlParams.get("id")) || 0, [urlParams]);
   // اختيار المورد يكتب المعرّف في الـURL (مع حفظ بقية المعاملات مثل tab) فيبقى الكشف مشاركاً ومستقلاً.
   const selectSupplier = (id: number) => {
     const p = new URLSearchParams(search);
@@ -236,8 +238,8 @@ export default function SupplierStatement() {
     const qs = p.toString();
     navigate(qs ? `${loc}?${qs}` : loc, { replace: true });
   };
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
+  const [from, setFrom] = useState(() => urlParams.get("from")?.trim() ?? "");
+  const [to, setTo] = useState(() => urlParams.get("to")?.trim() ?? "");
   const [detailLevel, setDetailLevel] = useState<StatementDetailLevel>("normal");
   const [ledgerFilter, setLedgerFilter] = useState<"all" | LedgerFilterGroup>("all");
   const [drilldownTarget, setDrilldownTarget] = useState<DrilldownTarget | null>(null);
@@ -356,7 +358,7 @@ export default function SupplierStatement() {
         : grni === "REVERSAL"
           ? "ADJUSTMENT"
           : grni === "FORWARD"
-            ? "GRNI"
+            ? "PURCHASE"
             : p.entryType === "RETURN"
               ? "PURCHASE_RETURN"
               : p.entryType === "PAYMENT_IN"
@@ -368,6 +370,7 @@ export default function SupplierStatement() {
                     : p.entryType === "OPENING"
                       ? "OPENING"
                       : "PAYMENT_OUT";
+      const kindLabel = grni === "FORWARD" ? "بضاعة مستلمة قيد الفوترة" : undefined;
 
       const description = isFulfillmentCost
         ? "تكلفة تنفيذ مستحقة للمورد"
@@ -408,6 +411,7 @@ export default function SupplierStatement() {
         description,
         descriptionSub,
         kind,
+        kindLabel,
         paymentMethod: (p as { paymentMethod?: string | null }).paymentMethod ?? null,
         cashBucket: (p as { cashBucket?: string | null }).cashBucket ?? null,
         cardLastFour: (p as { cardLastFour?: string | null }).cardLastFour ?? null,
@@ -802,7 +806,7 @@ export default function SupplierStatement() {
                   <div className="flex items-start gap-2">
                     <Info aria-hidden className="size-4 shrink-0 mt-0.5 text-[var(--sem-info)]" />
                     <div>
-                      <span className="font-semibold">بضاعة مستلمة مخزنياً بانتظار فاتورة المورد: </span>
+                      <span className="font-semibold">بضاعة مستلمة قيد الفوترة: </span>
                       <span>
                         توجد {stmt.data.unbilledReceipts?.length} أذونات استلام مخزني غير مفوترة بإجمالي{" "}
                         <span className="tabular-nums font-semibold" dir="ltr">

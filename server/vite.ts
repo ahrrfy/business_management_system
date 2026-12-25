@@ -163,7 +163,9 @@ export function serveStatic(app: Express, distPathOverride?: string) {
     if (!handler) {
       handler = express.static(key, {
         // index:false — وإلا قدّم static ملف index.html الخام للجذر `/` قبل معالج حقن SEO أدناه.
+        // redirect:false — يمنع تحويل مسار وحدة الأصول الثابتة `/assets` إلى `/assets/` بسبب وجود مجلد dist/public/assets.
         index: false,
+        redirect: false,
         setHeaders: (res, filePath) => {
           const lower = filePath.toLowerCase();
           if (lower.endsWith(".woff2")) {

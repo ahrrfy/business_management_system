@@ -185,7 +185,10 @@ export function EmployeePaymentRailFields({
       ? dashboardQ.data && !dashboardQ.data.hideTreasury && treasuryRow
         ? treasuryRow.balance
         : null
-      : isCash && effectiveBucket === "DRAWER" && selectedShiftCard
+      : isCash &&
+          effectiveBucket === "DRAWER" &&
+          selectedShiftCard &&
+          !selectedShiftCard.blindCountProtected
         ? selectedShiftCard.expectedCash
         : null;
 

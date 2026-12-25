@@ -120,7 +120,7 @@ export function PartyCommandBar({
       {onOpenDossier && (
         <Button type="button" size="sm" variant="outline" className="h-8 gap-1 text-xs" onClick={onOpenDossier}>
           <UserCheck aria-hidden className="size-3.5" />
-          <span>الملف الشامل 360°</span>
+          <span>الملف الشامل</span>
         </Button>
       )}
       {intlPhone && (

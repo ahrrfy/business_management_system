@@ -210,7 +210,7 @@ export default function StocktakeCountSheets() {
                       <th className="w-8 py-1.5 pl-2 font-bold">#</th>
                       <th className="px-2 py-1.5 font-bold">المنتج</th>
                       <th className="px-2 py-1.5 font-bold">المتغيّر</th>
-                      <th className="px-2 py-1.5 font-bold">SKU</th>
+                      <th className="px-2 py-1.5 font-bold">رمز الصنف</th>
                       <th className="px-2 py-1.5 font-bold">الباركود</th>
                       <th className="w-20 px-2 py-1.5 text-center font-bold">الوحدة الأساس</th>
                       <th className="w-24 px-2 py-1.5 text-center font-bold">العدّ 1</th>

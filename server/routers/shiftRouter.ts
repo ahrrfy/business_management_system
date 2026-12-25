@@ -195,7 +195,16 @@ export const shiftRouter = router({
         { rowsLength: rows.length, limit: i.limit ?? 50, offset: i.offset },
       );
       const nowMs = Date.now();
-      const enrichedRows = (await enrichShiftListProvenance(rows)).map((row) => ({
+      const enrichedRows = (
+        await enrichShiftListProvenance(rows, {
+          actor: {
+            userId: ctx.user.id,
+            role: ctx.user.role,
+            branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : null,
+          },
+          hideOpenShiftCash: !canViewDrawerCash(ctx.user),
+        })
+      ).map((row) => ({
         ...row,
         isCrossDayCarryover: isCrossDayShiftCarryover(row.openedAt, row.closedAt),
         carryoverBadge: formatCarryoverShiftBadge(row.openedAt, row.closedAt),
@@ -883,7 +892,14 @@ export const shiftRouter = router({
       }
       const shift = await getOpenShift(ctx.user.id, effective, input.shiftType);
       if (!shift) return null;
-      const [enriched] = await enrichShiftListProvenance([shift]);
+      const [enriched] = await enrichShiftListProvenance([shift], {
+        actor: {
+          userId: ctx.user.id,
+          role: ctx.user.role,
+          branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : null,
+        },
+        hideOpenShiftCash: !canViewDrawerCash(ctx.user),
+      });
       const baseShift = enriched ?? shift;
       const offlineCaptureGrant =
         shift.status === "OPEN" && Number(shift.userId) === Number(ctx.user.id)

@@ -19,7 +19,7 @@ function Table({ className, grid = false, ...props }: TableProps) {
         data-grid={grid || undefined}
         className={cn(
           "relative w-full overflow-x-auto",
-          grid && "rounded-md border border-border/80 shadow-xs"
+          grid && "rounded-xl border border-border/80 shadow-2xs dark:shadow-none"
         )}
       >
         <table
@@ -74,7 +74,7 @@ function TableRow({ className, ...props }: React.ComponentProps<"tr">) {
     <tr
       data-slot="table-row"
       className={cn(
-        "odd:bg-background even:bg-muted/20 hover:bg-accent/35 data-[state=selected]:bg-muted border-b transition-colors",
+        "odd:bg-background even:bg-muted/18 hover:bg-[#007aff]/[0.05] dark:hover:bg-[#0a84ff]/[0.09] data-[state=selected]:bg-[#007aff]/[0.11] dark:data-[state=selected]:bg-[#0a84ff]/[0.18] border-b transition-colors",
         className
       )}
       {...props}

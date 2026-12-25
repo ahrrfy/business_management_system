@@ -375,7 +375,7 @@ describe("Milestone 6 Challenger: Overview Cockpit & Shared Operational Toolbar"
       expect(content).toContain("fmtAr(c.currentBalance)");
       expect(content).toContain("var(--sem-warn-bg)");
       expect(content).toContain("var(--sem-pos-bg)");
-      expect(content).toContain("الملف الشامل 360°");
+      expect(content).toContain("الملف الشامل");
     });
 
     it("CrmOverview mounts CustomerSearchPicker and CustomerDossierDrawer", () => {

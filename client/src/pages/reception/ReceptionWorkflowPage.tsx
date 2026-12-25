@@ -644,7 +644,7 @@ export default function DeliveryWorkflowPage() {
           }
           description={
             isDeliveryModule
-              ? "امسح المستند في محطته المعتادة، راجع الأثر، ثم نفذ الإجراء الرئيسي مرة واحدة."
+              ? "مسح المستندات وإسنادها وتحصيلها ومعالجة المرتجعات."
               : undefined
           }
           icon={<Truck aria-hidden className="size-5 text-primary" />}
@@ -742,8 +742,8 @@ export default function DeliveryWorkflowPage() {
       <WorkflowModeNavigation
         activeSection={activeSection}
           disabled={resetBlocked}
-        disabledReason="توجد عملية قيد الحفظ؛ منعنا تغيير المحطة حتى لا يفقد الموظف نتيجتها."
-        nextStep="انتظر اكتمال الحفظ ثم تابع المسح من المحطة المختارة."
+        disabledReason="توجد عملية قيد الحفظ حالياً."
+        nextStep="انتظر اكتمال الحفظ قبل تغيير المحطة."
         onModeChange={chooseMode}
         onSectionChange={chooseSection}
         activeCollectAction={pageParams.get("action")}

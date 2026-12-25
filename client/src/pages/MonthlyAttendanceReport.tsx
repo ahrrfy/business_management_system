@@ -191,7 +191,7 @@ export default function MonthlyAttendanceReport() {
     <div className="space-y-4">
       <PageHeader
         title="تقرير الحضور الشهريّ"
-        description="ملخّص شامل لكل موظف — ساعات جدول الدوام، صافي الساعات المحتسَبة، الغياب، الإضافي، وإجمالي الأجر المستحقّ قبل توليد مسيّر الرواتب."
+        description="ملخص ساعات الجدول وصافي الدوام والغياب والإضافي والأجر المستحق قبل مسيّر الرواتب."
         actions={
           <Button asChild variant="outline" size="sm">
             <Link href="/hr/attendance"><CalendarDays className="size-4" /> سجلّ الحضور اليومي</Link>

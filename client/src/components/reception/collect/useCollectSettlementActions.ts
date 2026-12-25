@@ -91,12 +91,12 @@ export function useCollectSettlementActions(p: UseCollectSettlementActionsParams
     const amt = String(candidate.chargeAmount ?? candidate.amount ?? "0");
     const ok = await confirm({
       variant: "warning",
-      title: "إعادة تصنيف أجور إضافية على طلب COD مفتوح",
+      title: "إعادة تصنيف أجور إضافية على طلب دفع عند الاستلام مفتوح",
       description: [
         `الإرسالية: ${label}${invLabel}`,
         `مبلغ الأجور الإضافية المقيد نقداً بالخطأ: ${fmt(amt)} د.ع`,
         candidate.projectedCodAmount != null
-          ? `سيصبح المطلوب عند الاستلام (COD): ${fmt(String(candidate.projectedCodAmount))} د.ع`
+          ? `سيصبح المطلوب عند الاستلام: ${fmt(String(candidate.projectedCodAmount))} د.ع`
           : "",
         candidate.shiftId != null
           ? `الوردية الأصلية #${candidate.shiftId} (${candidate.shiftStatus === "OPEN" ? "مفتوحة — عكس بالدرج" : "مغلقة — قيد تسوية محاسبي"})`

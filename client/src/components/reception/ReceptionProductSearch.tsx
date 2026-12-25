@@ -50,7 +50,7 @@ export function ReceptionProductSearch({
 }: ReceptionProductSearchInput) {
   return (
     <div className="flex flex-col items-stretch gap-1.5 sm:flex-row sm:flex-nowrap sm:items-center sm:gap-1.5">
-      <span className="shrink-0 text-xs font-extrabold">
+      <span className="shrink-0 whitespace-nowrap pe-1.5 text-xs font-extrabold">
         ٤. الأصناف والخدمات
       </span>
       <div

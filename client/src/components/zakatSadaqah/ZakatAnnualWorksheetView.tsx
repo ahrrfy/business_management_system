@@ -663,7 +663,7 @@ export function ZakatAnnualWorksheetView({
               </h2>
               <p className="text-xs text-muted-foreground">
                 تقييم عروض التجارة المملوكة بسعر البيع السائد افتراضياً مع إتاحة
-                التبديل الفوري إلى التكلفة المرجحة (WAVG) قبل الاعتماد.
+                التبديل الفوري إلى متوسط الكلفة المرجّح قبل الاعتماد.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">

@@ -145,7 +145,7 @@ describe("E2E Unified Commissions Hub & Sales Attribution UX (F5, F6)", () => {
       expect(unifiedHubSource).toMatch(/const\s+canSelfApprove\s*=\s*(?:run\s*==\s*null\s*\|\|\s*)?isOwner\s*\|\|\s*\(runCreatedBy\s*!=\s*null\s*&&\s*runCreatedBy\s*!==\s*myUserId\);/);
       expect(unifiedHubSource).toContain("بانتظار مراجع مستقل (فصل مهام)");
       expect(unifiedHubSource).toContain("جاهزة للمراجعة والاعتماد");
-      expect(unifiedHubSource).toContain("معتمدة من مراجع مستقل (SOD)");
+      expect(unifiedHubSource).toContain("معتمدة من مراجع مستقل");
     });
 
     it("C6: SOD UI indicator evaluation is deterministic and safe", () => {

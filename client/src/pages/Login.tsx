@@ -1,4 +1,5 @@
 import { PasswordInput } from "@/components/form/PasswordInput";
+import { ThemeToggle } from "@/components/ThemeToggle";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -9,101 +10,50 @@ import { studioOfflineProfileInput } from "@/lib/productStudio/coldOfflinePolicy
 import { saveStudioDraftIdentity } from "@/lib/productStudio/studioDrafts";
 import { resetSessionForLogin } from "@/lib/offline/sessionBoundary";
 import { PASSWORD_MIN_LEN, isStrongPassword } from "@shared/const";
+import { ACTION_LABELS } from "@shared/actionLabels";
 import { trpc } from "@/lib/trpc";
 import { useQueryClient } from "@tanstack/react-query";
 import { INTERNAL_ORIGIN, isPublicHost } from "@/lib/siteHosts";
 import { TurnstileWidget } from "@/components/storefront/TurnstileWidget";
-import { useEffect, useState, useMemo, Suspense } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { useEffect, useState, Suspense } from "react";
 import { lazyWithRetry as lazy } from "@/lib/lazyWithRetry";
+import { useLocation } from "wouter";
+import { AlertCircle, ArrowRight, CheckCircle2, KeyRound, Loader2, X } from "lucide-react";
 
 const TwoFactorForm = lazy(() => import("@/components/auth/TwoFactorForm"));
-const LoginShowcase = lazy(() => import("@/components/auth/LoginShowcase"));
-import { useLocation } from "wouter";
-import { motion, AnimatePresence } from "framer-motion";
-import {
-  ShieldCheck,
-  Lock,
-  User,
-  KeyRound,
-  ArrowRight,
-  CheckCircle2,
-  AlertCircle,
-  FileCheck2,
-  Fingerprint,
-  X,
-} from "lucide-react";
-import { cn } from "@/lib/utils";
 
-const REMEMBER_KEY = "erp.rememberMe";
+const REMEMBER_ME_KEY = "erp.rememberMe";
 const SAVED_IDENTIFIER_KEY = "erp.savedIdentifier";
+
+const APPLE_EASE = [0.22, 1, 0.36, 1] as const;
+const APPLE_CARD_SPRING = {
+  type: "spring" as const,
+  stiffness: 360,
+  damping: 32,
+  mass: 0.85,
+};
+const APPLE_MICRO_SPRING = {
+  type: "spring" as const,
+  stiffness: 460,
+  damping: 30,
+};
 
 export default function Login() {
   const [, navigate] = useLocation();
   const queryClient = useQueryClient();
   const utils = trpc.useUtils();
-  const [identifier, setIdentifier] = useState(() => {
-    try {
-      if (localStorage.getItem(REMEMBER_KEY) === "1") {
-        return localStorage.getItem(SAVED_IDENTIFIER_KEY) || "";
-      }
-    } catch {
-      // ignore
-    }
-    return "";
-  });
+  const shouldReduceMotion = Boolean(useReducedMotion());
+
+  const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
-  const [remember, setRemember] = useState(() => {
-    try {
-      return localStorage.getItem(REMEMBER_KEY) === "1";
-    } catch {
-      return false;
-    }
-  });
+  const [remember, setRemember] = useState(false);
   const [error, setError] = useState("");
+  const [errorShakeKey, setErrorShakeKey] = useState(0);
   const [capsLockActive, setCapsLockActive] = useState(false);
-  const [baghdadTime, setBaghdadTime] = useState("");
-  const [mouseCoord, setMouseCoord] = useState({ x: 0, y: 0 });
-
-  // تحية ترحيبية إنسانية مخصصة حسب توقيت بغداد
-  const greeting = useMemo(() => {
-    try {
-      const now = new Date();
-      const hour = parseInt(
-        now.toLocaleTimeString("en-US", { timeZone: "Asia/Baghdad", hour: "numeric", hour12: false }),
-        10
-      );
-      if (hour >= 5 && hour < 12) return "صباح الخير والبركة";
-      if (hour >= 12 && hour < 17) return "طاب يومكم بكل خير";
-      if (hour >= 17 && hour < 24) return "مساء الخير والمسرة";
-      return "أهلاً وسهلاً بكم في منظومة الرؤية";
-    } catch {
-      return "أهلاً وسهلاً بكم في منظومة الرؤية";
-    }
-  }, []);
-
-  // تحديث توقيت بغداد الحي كل ثانية لإضفاء نبض حقيقي للمنظومة
-  useEffect(() => {
-    const updateTime = () => {
-      try {
-        const now = new Date();
-        setBaghdadTime(
-          now.toLocaleTimeString("ar-IQ-u-nu-latn", {
-            timeZone: "Asia/Baghdad",
-            hour: "2-digit",
-            minute: "2-digit",
-            second: "2-digit",
-          })
-        );
-      } catch {
-        // ignore
-      }
-    };
-    updateTime();
-    const timer = setInterval(updateTime, 1000);
-    return () => clearInterval(timer);
-  }, []);
 
   const [step, setStep] = useState<"credentials" | "otp" | "reset">("credentials");
+  const [stepDirection, setStepDirection] = useState<1 | -1>(1);
   const [ticket, setTicket] = useState<string | null>(null);
   const [resetToken, setResetToken] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -111,27 +61,27 @@ export default function Login() {
   const [resetDone, setResetDone] = useState(false);
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
   const [turnstileResetKey, setTurnstileResetKey] = useState(0);
-  const isLocalLanHost = useMemo(() => {
-    if (typeof window === "undefined") return false;
-    const h = window.location.hostname.toLowerCase();
-    return (
-      h === "localhost" ||
-      h === "127.0.0.1" ||
-      h === "::1" ||
-      h.endsWith(".local") ||
-      /^192\.168\.\d{1,3}\.\d{1,3}$/.test(h) ||
-      /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h)
-    );
-  }, []);
-  const settingsQ = trpc.storefront.settings.useQuery(undefined, {
-    staleTime: 5 * 60 * 1000,
-    enabled: !isLocalLanHost,
-  });
-  const turnstileSiteKey = isLocalLanHost
-    ? null
-    : (settingsQ.data?.turnstileSiteKey ?? null);
 
-  // رصد زر Caps Lock لتنبيه المستخدم وتفادي أخطاء الإدخال غير المقصودة
+  const challengeQ = trpc.storefront.authChallenge.useQuery(undefined, {
+    staleTime: 5 * 60 * 1000,
+    retry: false,
+  });
+  const turnstileSiteKey = challengeQ.data?.turnstileSiteKey ?? null;
+
+  useEffect(() => {
+    document.title = "مكتبة ومطبعة العربية";
+    try {
+      const wasRemembered = localStorage.getItem(REMEMBER_ME_KEY) === "1";
+      const savedId = localStorage.getItem(SAVED_IDENTIFIER_KEY)?.trim() ?? "";
+      if (wasRemembered && savedId) {
+        setRemember(true);
+        setIdentifier((curr) => curr || savedId);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
       if (typeof e.getModifierState === "function") {
@@ -146,13 +96,10 @@ export default function Login() {
     };
   }, []);
 
-  // تتبع حركة الفأرة لإضفاء عمق بارالاكس ثلاثي الأبعاد وتفاعل حي للقمرة
-  const handleMouseMove = (e: React.MouseEvent) => {
-    if (typeof window === "undefined") return;
-    const x = (e.clientX / window.innerWidth) * 2 - 1;
-    const y = (e.clientY / window.innerHeight) * 2 - 1;
-    setMouseCoord({ x, y });
-  };
+  function triggerError(msg: string) {
+    setError(msg);
+    setErrorShakeKey((k) => k + 1);
+  }
 
   async function finishLogin(data: { mustChangePassword: boolean }) {
     const freshMe = await utils.client.auth.me.query();
@@ -168,7 +115,9 @@ export default function Login() {
         companyId: freshMe.companyId ?? null,
         userId: Number(freshMe.id),
       }).catch(() => undefined);
-      await saveOfflineProfile(studioOfflineProfileInput(freshMe)).catch(() => undefined);
+      await saveOfflineProfile(studioOfflineProfileInput(freshMe)).catch(
+        () => undefined,
+      );
     }
     const role = freshMe?.role;
     if (
@@ -193,17 +142,31 @@ export default function Login() {
 
   const login = trpc.auth.login.useMutation({
     onSuccess: async (data) => {
+      try {
+        if (remember && identifier.trim()) {
+          localStorage.setItem(REMEMBER_ME_KEY, "1");
+          localStorage.setItem(SAVED_IDENTIFIER_KEY, identifier.trim());
+        } else {
+          localStorage.removeItem(REMEMBER_ME_KEY);
+          localStorage.removeItem(SAVED_IDENTIFIER_KEY);
+        }
+      } catch {
+        // ignore
+      }
+      setPassword("");
       if (data.requiresTwoFactor) {
         setTicket(data.ticket);
+        setStepDirection(1);
         setStep("otp");
         return;
       }
       await finishLogin(data);
     },
     onError: (e) => {
+      setPassword("");
       setTurnstileToken(null);
       setTurnstileResetKey((k) => k + 1);
-      setError(translateLoginError(e.message));
+      triggerError(translateLoginError(e.message));
     },
   });
 
@@ -215,508 +178,487 @@ export default function Login() {
       setConfirmPassword("");
       setError("");
     },
-    onError: (e) => setError(e.message),
+    onError: (e) => triggerError(translateLoginError(e.message)),
   });
 
   function backToCredentials() {
+    setStepDirection(-1);
     setStep("credentials");
     setTicket(null);
+    setPassword("");
+    setResetToken("");
+    setNewPassword("");
+    setConfirmPassword("");
     setResetDone(false);
     setError("");
   }
 
-  return (
-    <div
-      onMouseMove={handleMouseMove}
-      className="min-h-screen lg:h-screen lg:max-h-screen w-full flex bg-[#03060d] text-slate-100 selection:bg-white/20 selection:text-white relative overflow-hidden"
-      dir="rtl"
-    >
-      {/* خلفية أبل الكونية الموحدة مع أطياف شفقية متدرجة تعكس ألوان الهوية المؤسسية */}
-      <div className="absolute inset-0 pointer-events-none overflow-hidden">
-        {/* شفق كاوستيك علوي بلمسة الأخضر الزمردي المعتمد */}
-        <div
-          className="absolute -top-32 right-1/4 w-[650px] h-[650px] rounded-full blur-[140px] opacity-25"
-          style={{ background: "radial-gradient(circle, rgba(16,123,99,0.3) 0%, rgba(13,110,87,0.1) 50%, transparent 80%)" }}
-        />
-        {/* شفق كاوستيك سفلي بلمسة العنبر والنحاس الدافئ */}
-        <div
-          className="absolute -bottom-32 left-1/4 w-[700px] h-[700px] rounded-full blur-[150px] opacity-20"
-          style={{ background: "radial-gradient(circle, rgba(200,90,39,0.25) 0%, rgba(154,67,25,0.08) 50%, transparent 80%)" }}
-        />
-        {/* شبكة ناعمة فائقة الدقة تحاكي شبكات أبل الزجاجية */}
-        <div className="absolute inset-0 bg-[radial-gradient(rgba(255,255,255,0.03)_1px,transparent_1px)] bg-[size:32px_32px] opacity-60" />
+  const stepHeading =
+    step === "credentials"
+      ? "مكتبة ومطبعة العربية"
+      : step === "otp"
+      ? "رمز التحقق"
+      : "تعيين كلمة المرور";
 
-        {/* إضاءة انعكاسية تفاعلية ناعمة تتبع حركة الفأرة بنمط أبل التفاعلي */}
-        <div
-          className="absolute inset-0 transition-opacity duration-700 opacity-30"
-          style={{
-            background: `radial-gradient(800px circle at ${(mouseCoord.x + 1) * 50}% ${(mouseCoord.y + 1) * 50}%, rgba(255,255,255,0.04), transparent 60%)`,
-          }}
-        />
+  const stepVariants = {
+    enter: (dir: number) =>
+      shouldReduceMotion
+        ? { opacity: 0 }
+        : { opacity: 0, x: dir > 0 ? -18 : 18 },
+    center: { opacity: 1, x: 0 },
+    exit: (dir: number) =>
+      shouldReduceMotion
+        ? { opacity: 0 }
+        : { opacity: 0, x: dir > 0 ? 18 : -18 },
+  };
+
+  return (
+    <main
+      dir="rtl"
+      className="min-h-screen w-full flex flex-col items-center justify-center p-4 bg-[#F4F2EC] dark:bg-[#0B0F15] text-foreground relative select-none overflow-hidden transition-colors duration-300"
+    >
+      <div className="fixed top-4 left-4 z-20 flex items-center gap-2">
+        <AnimatePresence initial={false}>
+          {step !== "credentials" && (
+            <motion.button
+              key="back-pill"
+              type="button"
+              onClick={backToCredentials}
+              initial={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, x: -8, scale: 0.96 }}
+              animate={{ opacity: 1, x: 0, scale: 1 }}
+              exit={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, x: -6, scale: 0.96 }}
+              transition={{ duration: 0.18, ease: APPLE_EASE }}
+              whileTap={shouldReduceMotion ? undefined : { scale: 0.96 }}
+              className="h-9 px-3 rounded-lg border border-border bg-card/90 backdrop-blur-md hover:bg-accent text-xs font-bold text-foreground inline-flex items-center gap-1.5 transition-colors"
+            >
+              <span>رجوع</span>
+              <ArrowRight className="size-3.5" aria-hidden />
+            </motion.button>
+          )}
+        </AnimatePresence>
+        <div className="rounded-lg border border-border bg-card/90 backdrop-blur-md p-0.5 transition-colors">
+          <ThemeToggle />
+        </div>
       </div>
 
-      {/* الجانب الجانبي: واجهة الاستعراض البصري والشعار بنمط أبل الصافي (محمّلة بالطلب لتخفيف الحزمة الأساسية) */}
-      <Suspense fallback={<div className="hidden lg:flex lg:w-1/2 bg-[#040711]" />}>
-        <LoginShowcase mouseCoord={mouseCoord} baghdadTime={baghdadTime} />
-      </Suspense>
-
-{/* الجانب الأيسر: بوابة الولوج التنفيذية بنمط تصميم أبل الفاخر (Apple Executive Terminal) */}
-      <div className="w-full lg:w-1/2 flex items-center justify-center p-4 sm:p-6 lg:p-10 relative overflow-hidden bg-[#03060d]/50 backdrop-blur-3xl h-full overflow-y-auto lg:overflow-hidden select-none">
-        <div className="w-full max-w-md relative z-10">
-          {/* ترويسة الشاشات الصغيرة للموبايل بنمط أبل المنظم */}
-          <div className="lg:hidden text-center mb-6">
-            <div className="inline-flex size-14 items-center justify-center rounded-2xl bg-white/[0.04] border border-white/[0.1] p-2.5 mb-3 shadow-lg ring-1 ring-white/5 backdrop-blur-xl">
-              <img
-                src="/logo.png"
-                alt="شركة الرؤية العربية"
-                className="w-full h-full object-contain"
-              />
-            </div>
-            <div role="heading" aria-level={1} className="text-xl font-bold text-white tracking-tight">
-              شركة الرؤية العربية للتجارة العامة
-            </div>
-            <p className="text-xs text-slate-400 mt-1 font-light">منظومة الإدارة المركزية والطباعة ونقاط البيع</p>
-          </div>
-
-          {/* الكارت التنفيذي الرئيسي المصقول بنمط زجاج أبل السائل (Apple Liquid Glass Card) */}
-          <motion.div
-            layout
-            initial={{ opacity: 0, scale: 0.97 }}
-            animate={
-              error
-                ? { opacity: 1, scale: 1, x: [-10, 10, -8, 8, -4, 4, 0] }
-                : { opacity: 1, scale: 1, x: 0 }
+      <motion.div
+        layout={shouldReduceMotion ? false : "position"}
+        initial={
+          shouldReduceMotion
+            ? { opacity: 0 }
+            : { opacity: 0, y: 14, scale: 0.985 }
+        }
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={APPLE_CARD_SPRING}
+        className="w-full max-w-[380px] rounded-2xl border border-[#DEDAD0] dark:border-[#212834] bg-[#FCFBF8] dark:bg-[#11161F] px-7 py-8 shadow-[0_16px_40px_-14px_rgba(15,23,42,0.11),0_2px_6px_-1px_rgba(15,23,42,0.04)] dark:shadow-[0_22px_52px_-16px_rgba(0,0,0,0.68)] overflow-hidden transition-colors duration-300"
+      >
+        <motion.div
+          layout={shouldReduceMotion ? false : "position"}
+          className="flex flex-col items-center text-center mb-6"
+        >
+          <motion.img
+            src="/logo.png"
+            alt="مكتبة ومطبعة العربية"
+            draggable={false}
+            initial={
+              shouldReduceMotion
+                ? false
+                : { opacity: 0, scale: 0.92, y: 4 }
             }
-            transition={{ duration: 0.35, ease: "easeOut" }}
-            className="rounded-[36px] border border-white/[0.12] bg-white/[0.03] backdrop-blur-3xl p-6 sm:p-8 shadow-[0_32px_90px_-20px_rgba(0,0,0,0.85),0_0_0_1px_rgba(255,255,255,0.06)_inset] relative overflow-hidden group"
-          >
-            {/* لمعان الحافة العلوية (Apple Top Specular Bevel) */}
-            <div className="absolute top-0 inset-x-0 h-px bg-gradient-to-r from-transparent via-white/30 to-transparent pointer-events-none" />
-
-            {/* وميض ضوئي ناعم على الكارت */}
-            <motion.div
-              aria-hidden
-              className="absolute inset-0 pointer-events-none z-10 overflow-hidden rounded-[36px]"
-            >
-              <motion.div
-                className="w-[180%] h-full bg-gradient-to-r from-transparent via-white/[0.04] to-transparent -skew-x-25"
-                animate={{ x: ["-140%", "240%"] }}
-                transition={{ duration: 6, repeat: Infinity, repeatDelay: 4, ease: "easeInOut" }}
-              />
-            </motion.div>
-
-            {/* شارة أبل الرقيقة لتوثيق البوابة مع زر حساب الإدارة التجريبي */}
-            <div className="flex items-center justify-between mb-6 relative z-20">
-              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/[0.04] border border-white/[0.08] backdrop-blur-xl text-[11px] font-medium text-slate-300 shadow-sm">
-                <Lock className="size-3 text-slate-400" aria-hidden />
-                <span>بوابة الولوج المعتمدة</span>
-              </div>
-
-              {step !== "credentials" && (
-                <button
-                  type="button"
-                  onClick={backToCredentials}
-                  className="text-xs text-slate-400 hover:text-white inline-flex items-center gap-1.5 transition active:scale-[0.96] px-3 py-1 rounded-full bg-white/[0.03] border border-white/[0.06]"
-                >
-                  <span>العودة</span>
-                  <ArrowRight className="size-3 rotate-180" aria-hidden />
-                </button>
-              )}
-            </div>
-
-            {/* عنوان وتفاصيل الشاشة بأسلوب أبل الصافي */}
-            <div className="mb-6 relative z-20">
-              <div className="inline-flex items-center gap-2 mb-2">
-                <span className="size-1.5 rounded-full bg-money-positive animate-pulse" />
-                <span className="text-xs font-medium text-slate-400">{greeting}</span>
-              </div>
-              <h2 className="text-2xl sm:text-[26px] font-bold tracking-tight text-white/95">
-                {step === "credentials"
-                  ? "تسجيل الدخول إلى المنظومة"
-                  : step === "otp"
-                  ? "رمز التحقق الثنائي (2FA)"
-                  : "استعادة كلمة المرور"}
-              </h2>
-              <p className="text-xs sm:text-sm text-slate-400 mt-1.5 leading-relaxed font-light">
-                {step === "credentials"
-                  ? "أدخل بيانات الاعتماد الرسمية لبدء جلسة عمل مشفّرة وموثقة"
-                  : step === "otp"
-                  ? "أدخل رمز التحقق المكون من 6 أرقام لتأكيد هويتك وحصانة الجلسة"
-                  : "أدخل الرمز السري الممنوح لك لتعيين كلمة مرور جديدة"}
-              </p>
-            </div>
-
-            {/* تنبيه زر Caps Lock النشط بأسلوب حسي راقٍ */}
-            <AnimatePresence>
-              {capsLockActive && (
-                <motion.div
-                  initial={{ opacity: 0, height: 0, marginBottom: 0 }}
-                  animate={{ opacity: 1, height: "auto", marginBottom: 16 }}
-                  exit={{ opacity: 0, height: 0, marginBottom: 0 }}
-                  role="status"
-                  className="p-3 rounded-2xl bg-white/[0.04] border border-white/[0.1] text-xs text-slate-300 flex items-center gap-2.5 font-medium overflow-hidden shadow-inner backdrop-blur-xl"
-                >
-                  <KeyRound className="size-4 shrink-0 text-slate-400" aria-hidden />
-                  <span>تنبيه: زر Caps Lock مفعّل (قد يؤدي لكتابة أحرف كبيرة غير مقصودة)</span>
-                </motion.div>
-              )}
-            </AnimatePresence>
-
-            {/* رسالة الخطأ التفاعلية */}
-            {error && (
-              <motion.div
-                initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            whileHover={
+              shouldReduceMotion
+                ? undefined
+                : { scale: 1.03, y: -1.5, transition: APPLE_MICRO_SPRING }
+            }
+            transition={{ ...APPLE_MICRO_SPRING, delay: 0.035 }}
+            className="h-16 w-auto object-contain block mb-3 will-change-transform"
+          />
+          <div className="min-h-[28px] flex items-center justify-center">
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.h1
+                key={stepHeading}
+                initial={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, y: 4 }}
                 animate={{ opacity: 1, y: 0 }}
-                role="alert"
-                className="mb-4 p-3 rounded-2xl bg-destructive/10 border border-destructive/25 text-destructive text-xs flex items-center gap-2 font-medium"
+                exit={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
+                transition={{ duration: 0.16, ease: APPLE_EASE }}
+                className="text-lg font-extrabold text-foreground leading-snug"
               >
-                <AlertCircle className="size-4 shrink-0" aria-hidden />
-                <span>{error}</span>
-              </motion.div>
-            )}
+                {stepHeading}
+              </motion.h1>
+            </AnimatePresence>
+          </div>
+        </motion.div>
 
-            {/* محتوى النماذج بحركات انسيابية راقية */}
-            <AnimatePresence mode="wait">
-              {step === "credentials" ? (
-                <motion.form
-                  key="credentials-form"
-                  initial={{ opacity: 0, x: -16 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  exit={{ opacity: 0, x: 16 }}
-                  transition={{ duration: 0.2 }}
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    setError("");
-                    if (turnstileSiteKey && !turnstileToken) {
-                      setError("يرجى إكمال التحقق الأمني قبل تسجيل الدخول.");
-                      return;
-                    }
-                    try {
-                      if (remember && identifier.trim()) {
-                        localStorage.setItem(SAVED_IDENTIFIER_KEY, identifier.trim());
-                        localStorage.setItem(REMEMBER_KEY, "1");
-                      } else {
-                        localStorage.removeItem(SAVED_IDENTIFIER_KEY);
-                        localStorage.setItem(REMEMBER_KEY, "0");
-                      }
-                    } catch {
-                      // ignore
-                    }
-                    login.mutate({
-                      identifier: identifier.trim(),
-                      password,
-                      remember,
-                      ...(turnstileSiteKey && turnstileToken
-                        ? { turnstileToken }
-                        : {}),
-                    });
-                  }}
-                  className="space-y-4 relative z-20"
-                >
-                  <div className="space-y-1.5">
-                    <Label htmlFor="identifier" className="text-xs font-medium text-slate-300 tracking-wide block">
-                      البريد الإلكتروني أو اسم المستخدم
-                    </Label>
-                    <div className="relative">
-                      <User className="absolute right-3.5 top-1/2 -translate-y-1/2 size-4 text-slate-400" aria-hidden />
-                      <Input
-                        id="identifier"
-                        name="username"
-                        type="text"
-                        dir="ltr"
-                        autoComplete="username"
-                        autoCapitalize="none"
-                        value={identifier}
-                        onChange={(e) => setIdentifier(e.target.value)}
-                        className="pe-10 ps-10 h-12 text-sm bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.07] border border-white/[0.1] focus:border-white/30 rounded-2xl text-white placeholder:text-slate-500 shadow-[0_2px_8px_rgba(0,0,0,0.25)_inset] focus:ring-2 focus:ring-white/15 focus:outline-none transition-all duration-200"
-                        placeholder="اسم المستخدم أو البريد الإلكتروني"
-                        required
-                      />
+        <AnimatePresence initial={false}>
+          {capsLockActive && (
+            <motion.div
+              key="capslock-banner"
+              role="status"
+              initial={
+                shouldReduceMotion
+                  ? { opacity: 0 }
+                  : { opacity: 0, height: 0, marginBottom: 0, y: -4 }
+              }
+              animate={{ opacity: 1, height: "auto", marginBottom: 14, y: 0 }}
+              exit={
+                shouldReduceMotion
+                  ? { opacity: 0 }
+                  : { opacity: 0, height: 0, marginBottom: 0, y: -4 }
+              }
+              transition={{ duration: 0.2, ease: APPLE_EASE }}
+              className="overflow-hidden"
+            >
+              <div className="px-3 py-2 rounded-xl bg-[var(--sem-warn-bg)] border border-[var(--sem-warn)]/30 text-xs text-[var(--sem-warn)] flex items-center gap-2 font-bold">
+                <KeyRound className="size-3.5 shrink-0" aria-hidden />
+                <span>Caps Lock مفعّل</span>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence initial={false}>
+          {error && (
+            <motion.div
+              key="error-banner"
+              role="alert"
+              initial={
+                shouldReduceMotion
+                  ? { opacity: 0 }
+                  : { opacity: 0, height: 0, marginBottom: 0, y: -4 }
+              }
+              animate={{ opacity: 1, height: "auto", marginBottom: 14, y: 0 }}
+              exit={
+                shouldReduceMotion
+                  ? { opacity: 0 }
+                  : { opacity: 0, height: 0, marginBottom: 0, y: -4 }
+              }
+              transition={{ duration: 0.22, ease: APPLE_EASE }}
+              className="overflow-hidden"
+            >
+              <div className="px-3 py-2.5 rounded-xl bg-[var(--sem-neg-bg)] border border-[var(--sem-neg)]/30 text-[var(--sem-neg)] text-xs flex items-start gap-2 font-bold leading-relaxed">
+                <AlertCircle className="size-4 shrink-0 mt-0.5" aria-hidden />
+                <span>{error}</span>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <motion.div
+          key={`shake-${errorShakeKey}`}
+          animate={
+            errorShakeKey > 0 && !shouldReduceMotion
+              ? { x: [0, -10, 10, -7, 7, -3.5, 3.5, 0] }
+              : { x: 0 }
+          }
+          transition={{ duration: 0.38, ease: [0.36, 0.07, 0.19, 0.97] }}
+        >
+          <AnimatePresence mode="wait" initial={false} custom={stepDirection}>
+            {step === "credentials" ? (
+              <motion.form
+                key="step-credentials"
+                custom={stepDirection}
+                variants={stepVariants}
+                initial="enter"
+                animate="center"
+                exit="exit"
+                transition={{ duration: 0.22, ease: APPLE_EASE }}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setError("");
+                  if (turnstileSiteKey && !turnstileToken) {
+                    triggerError("أكمل التحقق أولاً.");
+                    return;
+                  }
+                  login.mutate({
+                    identifier: identifier.trim(),
+                    password,
+                    remember,
+                    ...(turnstileSiteKey && turnstileToken ? { turnstileToken } : {}),
+                  });
+                }}
+                className="space-y-4"
+              >
+                <div className="space-y-1.5">
+                  <Label htmlFor="identifier" className="text-xs font-bold text-foreground block">
+                    اسم المستخدم أو البريد الإلكتروني
+                  </Label>
+                  <div className="relative">
+                    <Input
+                      id="identifier"
+                      name="username"
+                      type="text"
+                      dir="ltr"
+                      autoComplete="username"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      value={identifier}
+                      onChange={(e) => setIdentifier(e.target.value)}
+                      className="pe-3.5 ps-9 h-11 text-sm font-semibold bg-white dark:bg-[#0B0F15] border-[#CFC9BE] dark:border-[#2A3341] focus-visible:border-[#0A6B53] dark:focus-visible:border-[#3FB950] focus-visible:ring-[3px] focus-visible:ring-[#0A6B53]/15 dark:focus-visible:ring-[#3FB950]/20 rounded-xl text-foreground transition-[border-color,box-shadow,background-color] duration-200 ease-out"
+                      required
+                    />
+                    <AnimatePresence>
                       {identifier && (
-                        <button
+                        <motion.button
+                          key="clear-identifier"
                           type="button"
                           onClick={() => setIdentifier("")}
-                          className="absolute left-3.5 top-1/2 -translate-y-1/2 p-1 rounded-full text-slate-400 hover:text-white hover:bg-white/[0.1] transition"
-                          title="مسح الحقل"
+                          initial={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.72 }}
+                          animate={{ opacity: 1, scale: 1 }}
+                          exit={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.72 }}
+                          transition={APPLE_MICRO_SPRING}
+                          whileTap={shouldReduceMotion ? undefined : { scale: 0.88 }}
+                          className="absolute left-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+                          aria-label="مسح"
                         >
                           <X className="size-3.5" aria-hidden />
-                        </button>
+                        </motion.button>
                       )}
-                    </div>
+                    </AnimatePresence>
                   </div>
+                </div>
 
-                  <div className="space-y-1.5">
-                    <Label htmlFor="password" className="text-xs font-medium text-slate-300 tracking-wide block">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <Label htmlFor="password" className="text-xs font-bold text-foreground">
                       كلمة المرور
                     </Label>
-                    <PasswordInput
-                      id="password"
-                      name="password"
-                      autoComplete="current-password"
-                      value={password}
-                      onChange={setPassword}
-                      required
-                      className="h-12 [&_input]:h-12 [&_input]:rounded-2xl [&_input]:bg-white/[0.04] [&_input]:hover:bg-white/[0.06] [&_input]:focus:bg-white/[0.07] [&_input]:border-white/[0.1] [&_input]:focus:border-white/30 [&_input]:text-white [&_input]:placeholder:text-slate-500 [&_input]:shadow-[0_2px_8px_rgba(0,0,0,0.25)_inset] [&_input]:focus:ring-2 [&_input]:focus:ring-white/15 [&_input]:transition-all [&_input]:duration-200"
-                    />
-                  </div>
-
-                  <div className="flex items-center justify-between pt-1">
-                    <div className="flex items-center gap-2">
-                      <Checkbox
-                        id="remember"
-                        checked={remember}
-                        onCheckedChange={(v) => setRemember(v === true)}
-                        className="rounded-lg border-white/20 data-[state=checked]:bg-blue-600 data-[state=checked]:border-blue-500"
-                      />
-                      <Label htmlFor="remember" className="text-xs font-normal cursor-pointer text-slate-400 select-none hover:text-slate-300 transition-colors">
-                        تذكّرني على هذا الجهاز (30 يوماً)
-                      </Label>
-                    </div>
-
                     <button
                       type="button"
-                      className="text-xs text-blue-400 hover:text-blue-300 font-medium transition-colors"
+                      className="text-xs font-bold text-[#0A6B53] hover:text-[#085441] dark:text-[#3FB950] transition-colors active:opacity-75"
                       onClick={() => {
+                        setPassword("");
+                        setResetToken("");
+                        setNewPassword("");
+                        setConfirmPassword("");
+                        setStepDirection(1);
                         setStep("reset");
                         setResetDone(false);
                         setError("");
                       }}
                     >
-                      استعادة الرمز؟
+                      رمز استعادة؟
                     </button>
                   </div>
+                  <PasswordInput
+                    id="password"
+                    name="password"
+                    autoComplete="current-password"
+                    placeholder=""
+                    value={password}
+                    onChange={setPassword}
+                    required
+                    className="h-11 [&_input]:h-11 [&_input]:rounded-xl [&_input]:bg-white dark:[&_input]:bg-[#0B0F15] [&_input]:border-[#CFC9BE] dark:[&_input]:border-[#2A3341] [&_input]:focus-visible:border-[#0A6B53] dark:[&_input]:focus-visible:border-[#3FB950] [&_input]:focus-visible:ring-[3px] [&_input]:focus-visible:ring-[#0A6B53]/15 dark:[&_input]:focus-visible:ring-[#3FB950]/20 [&_input]:text-foreground [&_input]:transition-[border-color,box-shadow,background-color] [&_input]:duration-200 [&_input]:ease-out"
+                  />
+                </div>
 
-                  {turnstileSiteKey && (
-                    <div className="pt-1">
-                      <TurnstileWidget
-                        siteKey={turnstileSiteKey}
-                        resetKey={turnstileResetKey}
-                        onTokenChange={setTurnstileToken}
+                <div className="flex items-center gap-2 pt-0.5">
+                  <Checkbox
+                    id="remember"
+                    checked={remember}
+                    onCheckedChange={(v) => setRemember(v === true)}
+                    className="rounded-[5px] border-[#BDB6A9] dark:border-[#384354] data-[state=checked]:bg-[#0A6B53] data-[state=checked]:border-[#0A6B53] transition-colors duration-150"
+                  />
+                  <Label
+                    htmlFor="remember"
+                    className="text-xs font-semibold cursor-pointer text-muted-foreground hover:text-foreground transition-colors"
+                  >
+                    تذكّرني
+                  </Label>
+                </div>
+
+                {turnstileSiteKey && (
+                  <div className="pt-1">
+                    <TurnstileWidget
+                      siteKey={turnstileSiteKey}
+                      resetKey={turnstileResetKey}
+                      onTokenChange={setTurnstileToken}
+                    />
+                  </div>
+                )}
+
+                <Button
+                  type="submit"
+                  className="w-full h-11 rounded-xl font-extrabold text-sm bg-[#0A6B53] hover:bg-[#085743] dark:bg-[#15803D] dark:hover:bg-[#166534] text-white shadow-[0_1px_2px_rgba(10,107,83,0.22)] active:scale-[0.985] transition-all duration-150 ease-out"
+                  disabled={login.isPending || Boolean(turnstileSiteKey && !turnstileToken)}
+                >
+                  <AnimatePresence mode="wait" initial={false}>
+                    {login.isPending ? (
+                      <motion.span
+                        key="pending"
+                        initial={{ opacity: 0, y: 3 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -3 }}
+                        transition={{ duration: 0.14 }}
+                        className="inline-flex items-center gap-2"
+                      >
+                        <Loader2 className="size-4 animate-spin" aria-hidden />
+                        <span>{ACTION_LABELS.verifying}</span>
+                      </motion.span>
+                    ) : (
+                      <motion.span
+                        key="idle"
+                        initial={{ opacity: 0, y: 3 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -3 }}
+                        transition={{ duration: 0.14 }}
+                      >
+                        دخول
+                      </motion.span>
+                    )}
+                  </AnimatePresence>
+                </Button>
+              </motion.form>
+            ) : step === "reset" ? (
+              <motion.form
+                key="step-reset"
+                custom={stepDirection}
+                variants={stepVariants}
+                initial="enter"
+                animate="center"
+                exit="exit"
+                transition={{ duration: 0.22, ease: APPLE_EASE }}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setError("");
+                  if (newPassword !== confirmPassword) {
+                    triggerError("كلمتا المرور غير متطابقتين.");
+                    return;
+                  }
+                  if (newPassword.length < PASSWORD_MIN_LEN || !isStrongPassword(newPassword)) {
+                    triggerError("8 خانات على الأقل مع حرف كبير (A-Z) أو رمز خاص.");
+                    return;
+                  }
+                  resetPassword.mutate({
+                    token: resetToken.trim(),
+                    newPassword,
+                  });
+                }}
+                className="space-y-4"
+              >
+                {resetDone ? (
+                  <motion.div
+                    initial={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    transition={APPLE_MICRO_SPRING}
+                    className="space-y-4 text-center py-2"
+                  >
+                    <div className="inline-flex size-11 items-center justify-center rounded-xl bg-[#0A6B53]/12 text-[#0A6B53] dark:text-[#3FB950]">
+                      <CheckCircle2 className="size-6" aria-hidden />
+                    </div>
+                    <p role="status" className="text-sm font-bold text-foreground">
+                      تم تحديث كلمة المرور.
+                    </p>
+                    <Button
+                      type="button"
+                      className="w-full h-11 rounded-xl font-bold text-sm bg-[#0A6B53] hover:bg-[#085743] dark:bg-[#15803D] text-white active:scale-[0.985] transition-all duration-150"
+                      onClick={backToCredentials}
+                    >
+                      تسجيل الدخول
+                    </Button>
+                  </motion.div>
+                ) : (
+                  <>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="resetToken" className="text-xs font-bold text-foreground block">
+                        رمز الاستعادة
+                      </Label>
+                      <Input
+                        id="resetToken"
+                        type="text"
+                        dir="ltr"
+                        autoComplete="off"
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        value={resetToken}
+                        onChange={(e) => setResetToken(e.target.value)}
+                        className="px-3.5 h-11 text-sm font-mono bg-white dark:bg-[#0B0F15] border-[#CFC9BE] dark:border-[#2A3341] focus-visible:border-[#0A6B53] dark:focus-visible:border-[#3FB950] focus-visible:ring-[3px] focus-visible:ring-[#0A6B53]/15 rounded-xl text-foreground transition-[border-color,box-shadow] duration-200"
+                        required
+                        autoFocus
                       />
                     </div>
-                  )}
 
-                  <Button
-                    type="submit"
-                    className="w-full h-12 rounded-2xl font-semibold text-sm bg-gradient-to-b from-[#2563eb] to-[#1d4ed8] hover:from-[#3b82f6] hover:to-[#2563eb] text-white shadow-[0_4px_18px_rgba(37,99,235,0.35),0_1px_0_rgba(255,255,255,0.25)_inset] border border-blue-400/30 active:scale-[0.98] transition-all duration-200 flex items-center justify-center gap-2 relative overflow-hidden group"
-                    disabled={login.isPending || Boolean(turnstileSiteKey && !turnstileToken)}
-                  >
-                    <span className="absolute inset-0 w-full h-full bg-gradient-to-r from-transparent via-white/20 to-transparent -translate-x-full group-hover:translate-x-full transition-transform duration-1000 ease-out pointer-events-none" />
-                    {login.isPending ? (
-                      <>
-                        <span className="size-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                        <span>جارٍ التحقق وتأمين الجلسة…</span>
-                      </>
-                    ) : (
-                      <>
-                        <ShieldCheck className="size-4" aria-hidden />
-                        <span>دخول المنظومة</span>
-                      </>
-                    )}
-                  </Button>
-                </motion.form>
-              ) : step === "reset" ? (
-                <motion.form
-                  key="reset-form"
-                  initial={{ opacity: 0, x: -16 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  exit={{ opacity: 0, x: 16 }}
-                  transition={{ duration: 0.2 }}
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    setError("");
-                    if (newPassword !== confirmPassword) {
-                      setError("كلمتا المرور غير متطابقتين.");
-                      return;
-                    }
-                    const tooShort = newPassword.length < PASSWORD_MIN_LEN;
-                    if (!isStrongPassword(newPassword)) {
-                      setError(
-                        tooShort
-                          ? "كلمة المرور يجب أن تتكون من 8 خانات على الأقل وتحتوي على حرف إنجليزي كبير أو رمز خاص."
-                          : "كلمة المرور تحتاج إلى حرف إنجليزي كبير (A-Z) أو رمز خاص واحد على الأقل."
-                      );
-                      return;
-                    }
-                    resetPassword.mutate({
-                      token: resetToken.trim(),
-                      newPassword,
-                    });
-                  }}
-                  className="space-y-4 relative z-20"
-                >
-                  {resetDone ? (
-                    <div className="space-y-4 text-center py-4">
-                      <div className="inline-flex size-12 items-center justify-center rounded-2xl bg-money-positive/10 text-money-positive border border-money-positive/20">
-                        <CheckCircle2 className="size-6" aria-hidden />
-                      </div>
-                      <p role="status" className="text-sm font-bold text-money-positive">
-                        تم تغيير كلمة المرور بنجاح وإبطال الجلسات السابقة. يمكنك الآن تسجيل الدخول بالكلمة الجديدة.
+                    <div className="space-y-1.5">
+                      <Label htmlFor="newPassword" className="text-xs font-bold text-foreground block">
+                        كلمة المرور الجديدة
+                      </Label>
+                      <PasswordInput
+                        id="newPassword"
+                        name="new-password"
+                        autoComplete="new-password"
+                        placeholder=""
+                        value={newPassword}
+                        onChange={setNewPassword}
+                        required
+                        className="h-11 [&_input]:h-11 [&_input]:rounded-xl [&_input]:bg-white dark:[&_input]:bg-[#0B0F15] [&_input]:border-[#CFC9BE] dark:[&_input]:border-[#2A3341] [&_input]:focus-visible:border-[#0A6B53] dark:[&_input]:focus-visible:border-[#3FB950] [&_input]:focus-visible:ring-[3px] [&_input]:focus-visible:ring-[#0A6B53]/15 [&_input]:text-foreground [&_input]:transition-[border-color,box-shadow] [&_input]:duration-200"
+                      />
+                      <p className="text-[11px] text-muted-foreground">
+                        8 خانات على الأقل مع حرف كبير (A-Z) أو رمز خاص. صلاحية الرمز 15 دقيقة لمرة واحدة.
                       </p>
-                      <Button
-                        type="button"
-                        className="w-full h-11 rounded-2xl font-semibold text-sm bg-gradient-to-b from-[#2563eb] to-[#1d4ed8] hover:from-[#3b82f6] hover:to-[#2563eb] text-white"
-                        onClick={backToCredentials}
-                      >
-                        العودة إلى تسجيل الدخول
-                      </Button>
                     </div>
-                  ) : (
-                    <>
-                      <p className="text-xs text-slate-400 leading-relaxed font-light">
-                        أدخل الرمز الذي سلّمه لك مدير النظام، ثم اختر كلمة مرور قوية وخاصة بك. الرمز صالح 15 دقيقة لمرة واحدة فقط.
-                      </p>
 
-                      <div className="space-y-1.5">
-                        <Label htmlFor="resetToken" className="text-xs font-medium text-slate-300 tracking-wide block">
-                          رمز الاستعادة
-                        </Label>
-                        <div className="relative">
-                          <KeyRound className="absolute right-3.5 top-1/2 -translate-y-1/2 size-4 text-slate-400" aria-hidden />
-                          <Input
-                            id="resetToken"
-                            type="text"
-                            dir="ltr"
-                            autoComplete="one-time-code"
-                            value={resetToken}
-                            onChange={(e) => setResetToken(e.target.value)}
-                            className="pe-10 ps-4 h-12 text-sm font-mono bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.07] border border-white/[0.1] rounded-2xl text-white placeholder:text-slate-500 shadow-[0_2px_8px_rgba(0,0,0,0.25)_inset]"
-                            placeholder="أدخل الرمز السري"
-                            required
-                            autoFocus
-                          />
-                        </div>
-                      </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="confirmPassword" className="text-xs font-bold text-foreground block">
+                        تأكيد كلمة المرور
+                      </Label>
+                      <PasswordInput
+                        id="confirmPassword"
+                        name="confirm-password"
+                        autoComplete="new-password"
+                        placeholder=""
+                        value={confirmPassword}
+                        onChange={setConfirmPassword}
+                        required
+                        className="h-11 [&_input]:h-11 [&_input]:rounded-xl [&_input]:bg-white dark:[&_input]:bg-[#0B0F15] [&_input]:border-[#CFC9BE] dark:[&_input]:border-[#2A3341] [&_input]:focus-visible:border-[#0A6B53] dark:[&_input]:focus-visible:border-[#3FB950] [&_input]:focus-visible:ring-[3px] [&_input]:focus-visible:ring-[#0A6B53]/15 [&_input]:text-foreground [&_input]:transition-[border-color,box-shadow] [&_input]:duration-200"
+                      />
+                    </div>
 
-                      <div className="space-y-1.5">
-                        <Label htmlFor="newPassword" className="text-xs font-medium text-slate-300 tracking-wide block">
-                          كلمة المرور الجديدة
-                        </Label>
-                        <PasswordInput
-                          id="newPassword"
-                          name="new-password"
-                          autoComplete="new-password"
-                          value={newPassword}
-                          onChange={setNewPassword}
-                          required
-                          className="h-12 [&_input]:h-12 [&_input]:rounded-2xl [&_input]:bg-white/[0.04] [&_input]:hover:bg-white/[0.06] [&_input]:border-white/[0.1] [&_input]:text-white"
-                        />
-
-                        {/* مقياس دقيق لقوة وتعقيد كلمة المرور بنمط أبل */}
-                        {newPassword && (() => {
-                          const hasMinLen = newPassword.length >= PASSWORD_MIN_LEN;
-                          const meetsPolicy = isStrongPassword(newPassword);
-                          const isExtraStrong = meetsPolicy && newPassword.length >= 12 && /[0-9]/.test(newPassword);
-                          return (
-                            <div className="space-y-1.5 pt-1">
-                              <div className="flex items-center justify-between text-[11px] text-slate-400">
-                                <span>قوة كلمة المرور:</span>
-                                <span className="font-semibold text-slate-200">
-                                  {!hasMinLen
-                                    ? "قصيرة (أقل من 8 خانات)"
-                                    : !meetsPolicy
-                                    ? "غير مقبولة (تحتاج إلى حرف كبير A-Z أو رمز خاص)"
-                                    : !isExtraStrong
-                                    ? "جيدة ومقبولة"
-                                    : "قوية ومحصنة"}
-                                </span>
-                              </div>
-                              <div className="h-1.5 w-full rounded-full bg-white/[0.08] overflow-hidden flex gap-1.5">
-                                <div
-                                  className={cn(
-                                    "h-full rounded-full flex-1 transition-all",
-                                    hasMinLen ? (meetsPolicy ? "bg-blue-500" : "bg-[var(--sem-warn)]") : "bg-white/10"
-                                  )}
-                                />
-                                <div
-                                  className={cn(
-                                    "h-full rounded-full flex-1 transition-all",
-                                    meetsPolicy ? "bg-blue-500" : "bg-white/10"
-                                  )}
-                                />
-                                <div
-                                  className={cn(
-                                    "h-full rounded-full flex-1 transition-all",
-                                    isExtraStrong ? "bg-blue-500" : "bg-white/10"
-                                  )}
-                                />
-                              </div>
-                            </div>
-                          );
-                        })()}
-                      </div>
-
-                      <div className="space-y-1.5">
-                        <Label htmlFor="confirmPassword" className="text-xs font-medium text-slate-300 tracking-wide block">
-                          تأكيد كلمة المرور
-                        </Label>
-                        <PasswordInput
-                          id="confirmPassword"
-                          name="confirm-password"
-                          autoComplete="new-password"
-                          value={confirmPassword}
-                          onChange={setConfirmPassword}
-                          required
-                          className="h-12 [&_input]:h-12 [&_input]:rounded-2xl [&_input]:bg-white/[0.04] [&_input]:hover:bg-white/[0.06] [&_input]:border-white/[0.1] [&_input]:text-white"
-                        />
-                      </div>
-
-                      <Button
-                        type="submit"
-                        className="w-full h-12 rounded-2xl font-semibold text-sm bg-gradient-to-b from-[#2563eb] to-[#1d4ed8] hover:from-[#3b82f6] hover:to-[#2563eb] text-white shadow-[0_4px_18px_rgba(37,99,235,0.35),0_1px_0_rgba(255,255,255,0.25)_inset]"
-                        disabled={resetPassword.isPending}
-                      >
-                        {resetPassword.isPending ? "جارٍ التغيير…" : "تغيير كلمة المرور"}
-                      </Button>
-
-                      <button
-                        type="button"
-                        className="w-full text-xs text-slate-400 hover:text-white transition text-center pt-1"
-                        onClick={backToCredentials}
-                      >
-                        إلغاء والعودة لتسجيل الدخول
-                      </button>
-                    </>
-                  )}
-                </motion.form>
-              ) : (
+                    <Button
+                      type="submit"
+                      className="w-full h-11 rounded-xl font-extrabold text-sm bg-[#0A6B53] hover:bg-[#085743] dark:bg-[#15803D] text-white active:scale-[0.985] transition-all duration-150"
+                      disabled={resetPassword.isPending}
+                    >
+                      {resetPassword.isPending ? ACTION_LABELS.saving : ACTION_LABELS.save}
+                    </Button>
+                  </>
+                )}
+              </motion.form>
+            ) : (
+              <motion.div
+                key="step-otp"
+                custom={stepDirection}
+                variants={stepVariants}
+                initial="enter"
+                animate="center"
+                exit="exit"
+                transition={{ duration: 0.22, ease: APPLE_EASE }}
+              >
                 <Suspense
                   fallback={
-                    <div className="flex items-center justify-center p-8">
-                      <span className="size-6 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                    <div className="flex items-center justify-center p-6">
+                      <span className="size-5 border-2 border-muted border-t-[#0A6B53] rounded-full animate-spin" />
                     </div>
                   }
                 >
                   <TwoFactorForm
                     ticket={ticket}
-                    onSuccess={async (data: { mustChangePassword: boolean; recoveryCodesRemaining?: number | null }) => {
+                    onSuccess={async (data) => {
                       await finishLogin(data);
                     }}
-                    onError={(err: string) => {
-                      setError(err);
-                    }}
+                    onError={(err) => setError(err)}
                     onBack={backToCredentials}
                     onExpired={() => {
-                      setStep("credentials");
-                      setTicket(null);
+                      backToCredentials();
                     }}
                   />
                 </Suspense>
-              )}
-            </AnimatePresence>
-
-            {/* ختم الأمان السيبراني أسفل الكارت بنمط أبل الرقيق */}
-            <div className="mt-6 pt-4 border-t border-white/[0.06] flex items-center justify-center gap-2 text-[11px] text-slate-400 text-center relative z-20">
-              <ShieldCheck className="size-3.5 text-slate-400 shrink-0" aria-hidden />
-              <span>اتصال مشفّر ومحمي بأنظمة الرقابة ومكافحة التخمين · بغداد</span>
-            </div>
-          </motion.div>
-
-          <p className="text-center text-[11px] text-slate-400/80 mt-6 tracking-wide">
-            جميع الحقوق محفوظة © شركة الرؤية العربية للتجارة العامة
-          </p>
-        </div>
-      </div>
-    </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </motion.div>
+      </motion.div>
+    </main>
   );
 }

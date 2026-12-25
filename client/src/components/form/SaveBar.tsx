@@ -81,6 +81,8 @@ export type SaveBarProps = {
   outcome?: SaveOutcome | null;
   /** نصٌّ صغير في الشريط (ملخّص ما سيُحفظ) — يُخفى على الشاشات الضيّقة. */
   hint?: React.ReactNode;
+  /** تأجيل عرض شريط الشروط على نموذج إنشاء فارغ لم يُلمس بعد حتى يبدأ الإدخال أو يحاول الحفظ. */
+  deferBlockers?: boolean;
   /** نصّ الزرّ الرئيسيّ. الافتراضي «حفظ» من `ACTION_LABELS`. */
   saveLabel?: string;
   className?: string;
@@ -103,6 +105,7 @@ export function SaveBar({
   onCancel,
   outcome,
   hint,
+  deferBlockers = false,
   saveLabel,
   className,
 }: SaveBarProps) {
@@ -143,7 +146,11 @@ export function SaveBar({
   const reasonsRef = React.useRef<HTMLDivElement | null>(null);
   /** وميضٌ قصير على لوحة الأسباب حين يُحاول المستخدم الحفظ وهو محجوب (Ctrl+S خاصّة). */
   const [nudged, setNudged] = React.useState(false);
+  const [saveAttempted, setSaveAttempted] = React.useState(false);
   const nudgeTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  React.useEffect(() => {
+    if (!blocked || !deferBlockers) setSaveAttempted(false);
+  }, [blocked, deferBlockers]);
   React.useEffect(
     () => () => {
       if (nudgeTimer.current) clearTimeout(nudgeTimer.current);
@@ -157,13 +164,16 @@ export function SaveBar({
    * قارئ الشاشة، وهي أصلاً ظاهرةٌ للعين.
    */
   function nudgeBlocked() {
+    setSaveAttempted(true);
     setNudged(true);
     if (nudgeTimer.current) clearTimeout(nudgeTimer.current);
     nudgeTimer.current = setTimeout(() => {
       if (alive.current) setNudged(false);
     }, 2000);
-    reasonsRef.current?.focus();
+    queueMicrotask(() => reasonsRef.current?.focus());
   }
+
+  const showReasons = blocked && (!deferBlockers || saveAttempted || lockedByRecord);
 
   /*
    * تشغيل معالِج: نرصد الانشغال للـPromise وحده.
@@ -211,11 +221,11 @@ export function SaveBar({
         // فـ`sticky bottom-0` على آخر عنصرٍ لا يُسحَب إلى العرض في النماذج الطويلة (تحقّقٌ بصريّ) ⇒ لا أزرارَ
         // حفظٍ ولا أسبابُ منعٍ مرئيّة حتى التمرير للنهاية. `fixed` يُبقيه ظاهراً دائماً (استعادةُ الأشرطة الثابتة
         // السابقة)؛ `lg:start-64` يُخلي الشريطَ الجانبيّ (w-64) في RTL، والحاوياتُ تحجز `pb-28` أسفلها.
-        "fixed inset-x-0 bottom-[calc(3.75rem+env(safe-area-inset-bottom,0px))] lg:bottom-0 z-40 lg:z-30 lg:start-64 flex flex-col gap-2 border-t bg-background/95 px-4 py-3 backdrop-blur supports-[backdrop-filter]:bg-background/80 md:px-6",
+        "fixed inset-x-0 bottom-[calc(3.75rem+env(safe-area-inset-bottom,0px))] lg:bottom-0 z-40 lg:z-30 xl:start-[var(--sidebar-w,16rem)] flex flex-col gap-2 border-t bg-background/95 px-4 py-3 backdrop-blur supports-[backdrop-filter]:bg-background/80 md:px-6",
         className,
       )}
     >
-      {blocked && (
+      {showReasons && (
         /*
          * `role="status"` + `aria-live="polite"` لا `alert`: اللوحة **دائمة** ما دام الشرط
          * قائماً وتتغيّر مع كل حرفٍ يكتبه المستخدم؛ فالإعلان الحادّ (`assertive`) يقاطعه
@@ -269,7 +279,7 @@ export function SaveBar({
           pending={savePending}
           pendingText={ACTION_LABELS.saving}
           disabled={disabled}
-          aria-describedby={blocked ? reasonsId : undefined}
+          aria-describedby={showReasons ? reasonsId : undefined}
           title={blocked ? undefined : SAVE_SHORTCUT_HINT}
           onClick={() => run("save", onSave)}
         >
@@ -284,7 +294,7 @@ export function SaveBar({
             pending={running === "saveAndNew"}
             pendingText={ACTION_LABELS.saving}
             disabled={disabled}
-            aria-describedby={blocked ? reasonsId : undefined}
+            aria-describedby={showReasons ? reasonsId : undefined}
             onClick={() => run("saveAndNew", onSaveAndNew)}
           >
             <Plus aria-hidden className="size-4" />
@@ -299,7 +309,7 @@ export function SaveBar({
             pending={running === "saveAndClose"}
             pendingText={ACTION_LABELS.saving}
             disabled={disabled}
-            aria-describedby={blocked ? reasonsId : undefined}
+            aria-describedby={showReasons ? reasonsId : undefined}
             onClick={() => run("saveAndClose", onSaveAndClose)}
           >
             <CheckCheck aria-hidden className="size-4" />

@@ -165,8 +165,6 @@ export default function PurchaseIntegrityCases() {
         title="نزاهة المشتريات وإقفال الفترة"
         description="قضايا عدم المطابقة، الأدلة، مسار الحل المستقل، وموانع الإقفال المالي."
         icon={<ShieldAlert aria-hidden className="size-6" />}
-        backHref="/purchases"
-        backLabel="المشتريات"
         actions={
           <ScopedBranchSelect
             user={me.data}

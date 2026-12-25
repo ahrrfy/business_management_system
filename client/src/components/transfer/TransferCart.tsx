@@ -201,9 +201,9 @@ export function TransferCart({ lines, setLines, branchId, bulkOpen, setBulkOpen,
             {lines.length === 0 && (
               <tr>
                 <td colSpan={8} className="py-12 text-center text-muted-foreground">
-                  <div className="opacity-50 flex justify-center"><Package aria-hidden size={40} /></div>
+                  <img src="/visuals/empty-cart.webp" alt="" aria-hidden className="mx-auto size-20 object-contain drop-shadow-sm" draggable={false} />
                   <div className="mt-2 text-sm font-semibold">لا منتجات في السند</div>
-                  <div className="mx-auto mt-1 max-w-xs text-xs">ابحث بالاسم أو SKU أو امسح الباركود، أو استعمل «إضافة متعددة»</div>
+                  <div className="mx-auto mt-1 max-w-xs text-xs">ابحث بالاسم أو رمز الصنف أو امسح الباركود، أو استعمل «إضافة متعددة»</div>
                 </td>
               </tr>
             )}

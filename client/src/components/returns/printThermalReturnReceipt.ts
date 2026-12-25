@@ -124,7 +124,7 @@ export async function printSalesReturnReceipt(
 
   const doc: PrintDoc = {
     kind: "receipt",
-    title: "مكتبة الرؤية العربية",
+    title: "مكتبة ومطبعة العربية",
     subtitle: `إيصال مرتجع مبيعات: ${data.returnNumber}`,
     meta,
     itemBlocks,
@@ -134,7 +134,7 @@ export async function printSalesReturnReceipt(
       barcode128: data.returnNumber,
       displayLabel: `سند مرتجع مبيعات: ${data.returnNumber}`,
     },
-    footer: "شكراً لتعاملكم معنا — نظام إدارة أعمال الرؤية العربية",
+    footer: "شكراً لتعاملكم معنا — مكتبة ومطبعة العربية",
   };
 
   return printDoc(doc, options);
@@ -183,7 +183,7 @@ export async function printPurchaseReturnVoucher(
 
   const doc: PrintDoc = {
     kind: "receipt",
-    title: "مكتبة الرؤية العربية",
+    title: "مكتبة ومطبعة العربية",
     subtitle: `سند مرتجع مشتريات: ${data.returnNumber}`,
     meta,
     itemBlocks,
@@ -193,7 +193,7 @@ export async function printPurchaseReturnVoucher(
       barcode128: data.returnNumber,
       displayLabel: `مرتجع مشتريات للمورد: ${data.returnNumber}`,
     },
-    footer: "سند رسمي صادر من قسم المشتريات والمخازن — الرؤية العربية",
+    footer: "سند رسمي صادر من قسم المشتريات والمخازن — مكتبة ومطبعة العربية",
   };
 
   return printDoc(doc, options);

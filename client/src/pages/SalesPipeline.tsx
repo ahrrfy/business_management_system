@@ -120,10 +120,10 @@ function EnhancedLeadCard({
           </p>
         </div>
 
-        {/* أدوات تشغيلية سريعة: ملف شامل 360، اتصال، وواتساب */}
+        {/* أدوات تشغيلية سريعة: ملف الزبون الموحّد، اتصال، وواتساب */}
         <div className="flex flex-wrap items-center gap-1.5 border-t pt-2">
           {lead.customerId && (
-            <Button type="button" variant="ghost" size="icon-sm" className="size-7 text-primary hover:bg-primary/10" onClick={() => onOpenDossier(lead.customerId!)} title="الملف الشامل 360°" aria-label={`الملف الشامل 360° للعميل ${lead.contactName}`}>
+            <Button type="button" variant="ghost" size="icon-sm" className="size-7 text-primary hover:bg-primary/10" onClick={() => onOpenDossier(lead.customerId!)} title="الملف الموحّد للزبون" aria-label={`الملف الموحّد للزبون ${lead.contactName}`}>
               <User className="size-3.5" aria-hidden />
             </Button>
           )}
@@ -220,7 +220,7 @@ function EnhancedOpportunityCard({
         {/* أدوات تشغيلية ميدانية سريعة */}
         <div className="flex flex-wrap items-center gap-1.5 border-t pt-2">
           {opportunity.customerId && (
-            <Button type="button" variant="ghost" size="icon-sm" className="size-7 text-primary hover:bg-primary/10" onClick={() => onOpenDossier(opportunity.customerId!)} title="الملف الشامل 360° للزبون" aria-label={`الملف الشامل 360° للزبون ${opportunity.customerName ?? ""}`}>
+            <Button type="button" variant="ghost" size="icon-sm" className="size-7 text-primary hover:bg-primary/10" onClick={() => onOpenDossier(opportunity.customerId!)} title="الملف الموحّد للزبون" aria-label={`الملف الموحّد للزبون ${opportunity.customerName ?? ""}`}>
               <User className="size-3.5" aria-hidden />
             </Button>
           )}
@@ -751,7 +751,7 @@ export default function SalesPipeline() {
     <div className="mx-auto max-w-[1800px] space-y-4 pb-8">
       <PageHeader
         title="متابعة الصفقات والطلبات"
-        description="متابعة مسار صفقات وطلبات الزبائن والعملاء المحتملين من أول تواصل حتى إتمام البيع وفاتورة الفوز."
+        description="متابعة مسار طلبات الزبائن والصفقات من أول استفسار حتى إصدار الفاتورة."
         actions={
           canWrite ? (
             <>

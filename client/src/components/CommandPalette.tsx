@@ -39,6 +39,7 @@ import {
   WORK_ORDERS_HUB_GATE,
   type RoleGate,
 } from "@/lib/navVisibility";
+import { visibleApplicationModules } from "@/lib/moduleRegistry";
 import type { PermissionMap } from "@shared/permissions";
 
 /**
@@ -68,32 +69,51 @@ export function hasLocalScanner(
 type SearchResult = RouterOutputs["globalSearch"]["search"]["results"][number];
 type EntityType = SearchResult["type"];
 
-type PageItem = { label: string; href: string; icon: React.ComponentType<{ className?: string }>; keywords?: string; gate?: RoleGate };
+type PageItem = {
+  label: string;
+  href: string;
+  icon: React.ComponentType<{ className?: string }>;
+  iconSrc?: string;
+  keywords?: string;
+  gate?: RoleGate;
+};
 
-const PAGES: PageItem[] = [
-  { label: "لوحة التحكّم", href: "/", icon: LayoutDashboard, keywords: "dashboard home رئيسية" },
-  { label: "نقطة البيع — تجزئة", href: "/pos", icon: ShoppingCart, keywords: "pos cashier كاشير بيع نقطة تجزئة retail", gate: { roles: ["cashier", "manager"], module: "sales", level: "FULL" } },
-  { label: "نقطة البيع — خدمات طباعة", href: "/pos?mode=PRINT_SERVICES", icon: ShoppingCart, keywords: "print pos طباعة خدمات نسخ", gate: { roles: ["cashier", "manager"], module: "pos", level: "FULL" } },
-  { label: "نقطة البيع — استقبال أوامر شغل", href: "/pos?mode=RECEPTION", icon: ShoppingCart, keywords: "reception استقبال تخصيص أمر شغل قنوات", gate: RECEPTION_STATION_GATE },
-  { label: "صَندوق الوارد (القَنوات)", href: "/inbox", icon: InboxIcon, keywords: "inbox channels whatsapp instagram phone قنوات واتساب انستغرام اتصال محادثات", gate: { module: "channels", level: "READ" } },
-  { label: "المنتجات", href: "/products", icon: Package, keywords: "products منتجات", gate: { module: "products", level: "READ" } },
-  { label: "فواتير المبيعات", href: "/invoices", icon: FileText, keywords: "invoices sales فواتير", gate: INVOICE_LIST_GATE },
-  { label: "عروض الأسعار", href: "/quotations", icon: Receipt, keywords: "quotations عرض سعر", gate: { module: "sales", level: "READ" } },
-  { label: "بوابة المرتجعات المركزية", href: "/returns", icon: RotateCcw, keywords: "returns sales purchases إرجاع مرتجع فواتير مفقودة تقصي", gate: RETURNS_WORKSPACE_GATE },
-  { label: "المشتريات", href: "/purchases", icon: Truck, keywords: "purchases شراء", gate: { module: "purchases", level: "READ" } },
-  { label: "الموردون", href: "/suppliers", icon: Truck, keywords: "suppliers موردين", gate: { module: "suppliers", level: "READ" } },
-  { label: "طلبات خدمة العملاء", href: "/work-orders", icon: Wrench, keywords: "work orders مطبعة خدمة", gate: WORK_ORDERS_HUB_GATE },
-  { label: "المخزون", href: "/inventory", icon: Boxes, keywords: "inventory stock حركات", gate: { module: "inventory", level: "READ" } },
-  { label: "تحويلات مَخزون بين الفروع", href: "/transfers", icon: Truck, keywords: "transfers stock نقل مخزون", gate: { module: "inventory", level: "READ" } },
-  { label: "تحويلات نَقدية بين الفروع", href: "/treasury/transfers", icon: Truck, keywords: "transfers cash نقل نقد", gate: { operations: ["cashTransfers.list", "cashTransfers.send"], roles: ["manager", "accountant"], module: "treasury" } },
-  { label: "لوحة الخزينة", href: "/treasury", icon: Wallet, keywords: "treasury cash خزينة", gate: { roles: ["manager", "accountant", "cashier", "auditor"], module: "treasury" } },
-  { label: "المصروفات", href: "/expenses", icon: Wallet, keywords: "expenses مصاريف", gate: { operations: ["expenses.list", "expenses.create"], roles: ["admin", "manager", "accountant", "cashier", "auditor"], module: "expenses" } },
-  { label: "أعمار الذمم (مدينة)", href: "/ar-aging", icon: Receipt, keywords: "ar aging ذمم تحصيل", gate: { roles: ["manager", "accountant", "auditor"], module: "reports", level: "READ" } },
-  { label: "كشف حساب عميل", href: "/customers-statement", icon: Users, keywords: "customer statement كشف", gate: { roles: ["manager", "accountant", "auditor"], module: "reports", level: "READ" } },
-  { label: "أعمار الذمم (دائنة)", href: "/ap-aging", icon: Receipt, keywords: "ap aging موردين", gate: { roles: ["manager", "accountant", "auditor"], module: "reports", level: "READ" } },
-  { label: "كشف حساب مورد", href: "/suppliers-statement", icon: Users, keywords: "supplier statement", gate: { roles: ["manager", "accountant", "auditor"], module: "reports", level: "READ" } },
-  { label: "حسابي (كلمة المرور)", href: "/account", icon: UserCog, keywords: "account profile password حساب" },
+const EXTRA_PAGES: PageItem[] = [
+  { label: "الرئيسية", href: "/", icon: LayoutDashboard, keywords: "dashboard home رئيسية لوحة التحكم" },
+  { label: "نقطة البيع — خدمات طباعة", href: "/pos?mode=PRINT_SERVICES", icon: ShoppingCart, iconSrc: "/icons/home/workOrders.webp", keywords: "print pos طباعة خدمات نسخ", gate: { roles: ["cashier", "manager"], module: "pos", level: "FULL" } },
+  { label: "نقطة البيع — استقبال أوامر شغل", href: "/pos?mode=RECEPTION", icon: ShoppingCart, iconSrc: "/icons/home/crm.webp", keywords: "reception استقبال تخصيص أمر شغل قنوات", gate: RECEPTION_STATION_GATE },
+  { label: "صندوق الوارد (القنوات)", href: "/inbox", icon: InboxIcon, iconSrc: "/icons/home/crm.webp", keywords: "inbox channels whatsapp instagram phone قنوات واتساب انستغرام اتصال محادثات", gate: { module: "channels", level: "READ" } },
+  { label: "المنتجات", href: "/products", icon: Package, iconSrc: "/icons/home/inventory.webp", keywords: "products منتجات اصناف", gate: { module: "products", level: "READ" } },
+  { label: "فواتير المبيعات", href: "/invoices", icon: FileText, iconSrc: "/icons/home/sales.webp", keywords: "invoices sales فواتير مبيعات", gate: INVOICE_LIST_GATE },
+  { label: "عروض الأسعار", href: "/quotations", icon: Receipt, iconSrc: "/icons/home/sales.webp", keywords: "quotations عرض سعر عروض الاسعار", gate: { module: "sales", level: "READ" } },
+  { label: "بوابة المرتجعات المركزية", href: "/returns", icon: RotateCcw, iconSrc: "/icons/home/returns.webp", keywords: "returns sales purchases إرجاع مرتجع فواتير مفقودة تقصي", gate: RETURNS_WORKSPACE_GATE },
+  { label: "طلبات خدمة العملاء", href: "/work-orders", icon: Wrench, iconSrc: "/icons/home/workOrders.webp", keywords: "work orders مطبعة خدمة اوامر شغل", gate: WORK_ORDERS_HUB_GATE },
+  { label: "تحويلات مخزون بين الفروع", href: "/transfers", icon: Truck, iconSrc: "/icons/home/inventory.webp", keywords: "transfers stock نقل مخزون تحويلات", gate: { module: "inventory", level: "READ" } },
+  { label: "تحويلات نقدية بين الفروع", href: "/treasury/transfers", icon: Truck, iconSrc: "/icons/home/treasury.webp", keywords: "transfers cash نقل نقد خزينة تحويلات", gate: { operations: ["cashTransfers.list", "cashTransfers.send"], roles: ["manager", "accountant"], module: "treasury" } },
+  { label: "المصروفات", href: "/expenses", icon: Wallet, iconSrc: "/icons/home/treasury.webp", keywords: "expenses مصاريف مصروفات سند صرف", gate: { operations: ["expenses.list", "expenses.create"], roles: ["admin", "manager", "accountant", "cashier", "auditor"], module: "expenses" } },
+  { label: "أعمار الذمم (مدينة)", href: "/ar-aging", icon: Receipt, iconSrc: "/icons/home/crm.webp", keywords: "ar aging ذمم تحصيل متاخرة عملاء", gate: { roles: ["manager", "accountant", "auditor"], module: "reports", level: "READ" } },
+  { label: "كشف حساب عميل", href: "/customers-statement", icon: Users, iconSrc: "/icons/home/crm.webp", keywords: "customer statement كشف حساب عميل زبون", gate: { roles: ["manager", "accountant", "auditor"], module: "reports", level: "READ" } },
+  { label: "أعمار الذمم (دائنة)", href: "/ap-aging", icon: Receipt, iconSrc: "/icons/home/suppliers.webp", keywords: "ap aging موردين ذمم دائنة", gate: { roles: ["manager", "accountant", "auditor"], module: "reports", level: "READ" } },
+  { label: "كشف حساب مورد", href: "/suppliers-statement", icon: Users, iconSrc: "/icons/home/suppliers.webp", keywords: "supplier statement كشف حساب مورد", gate: { roles: ["manager", "accountant", "auditor"], module: "reports", level: "READ" } },
+  { label: "حسابي والأمان", href: "/account", icon: UserCog, iconSrc: "/icons/home/settings.webp", keywords: "account profile password 2fa حساب كلمة المرور" },
 ];
+
+const ENTITY_ICON_SRC: Record<EntityType, string> = {
+  PRODUCT: "/icons/home/inventory.webp",
+  INVOICE: "/icons/home/sales.webp",
+  QUOTATION: "/icons/home/sales.webp",
+  ONLINE_ORDER: "/icons/home/store.webp",
+  DELIVERY_CONSIGNMENT: "/icons/home/delivery.webp",
+  PURCHASE_ORDER: "/icons/home/purchases.webp",
+  SUPPLIER_INVOICE: "/icons/home/suppliers.webp",
+  VOUCHER: "/icons/home/treasury.webp",
+  WORK_ORDER: "/icons/home/workOrders.webp",
+  CUSTOMER: "/icons/home/crm.webp",
+  SUPPLIER: "/icons/home/suppliers.webp",
+  EXPENSE: "/icons/home/treasury.webp",
+  EMPLOYEE: "/icons/home/hr.webp",
+  USER: "/icons/home/settings.webp",
+};
 
 const ENTITY_LABELS: Record<EntityType, string> = {
   PRODUCT: "المنتجات",
@@ -193,8 +213,20 @@ export function CommandPalette() {
     { minLength: 2 },
   );
 
-  // ── مسح الباركود العالمي (خارج POS والحقول المخصصة) ──────────────
-  const scanToSearch = handleBarcodeScan;
+  // ── مسح الباركود العالمي (خارج POS والحقول المخصصة وعند عدم نشاط شريط مهام ماك) ──
+  const scanToSearch = useCallback(
+    (code: string) => {
+      if (
+        !open &&
+        typeof document !== "undefined" &&
+        document.querySelector('[data-local-dock-scanner="1"]')
+      ) {
+        return;
+      }
+      handleBarcodeScan(code);
+    },
+    [open, handleBarcodeScan],
+  );
   useBarcodeScanner(scanToSearch, { enabled: !blockedRoute && !hasLocalScanner(loc), ignoreInputFields: true });
 
   useEffect(() => {
@@ -276,10 +308,22 @@ export function CommandPalette() {
       (me.data.courierShellOnly ?? (effRole === "courier" && !me.data.operationPolicyEnabled)) &&
       !me.data.isOwner;
     const studioShellOnly = Boolean(me.data.studioShellOnly && !me.data.isOwner);
-    return PAGES.filter((p) => {
-      if (courierShellOnly && p.href !== "/account") return false;
+    const modules = visibleApplicationModules(effRole, effOverride, effPolicy).map((m): PageItem => ({
+      label: m.label,
+      href: m.href,
+      icon: m.icon,
+      iconSrc: `/icons/home/${m.id}.webp`,
+      keywords: `${m.id} ${m.description}`,
+    }));
+    const extras = EXTRA_PAGES.filter((p) => canSeeGate(p.gate, effRole, effOverride, effPolicy));
+    const combined = [...extras.slice(0, 1), ...modules, ...extras.slice(1)];
+    const seen = new Set<string>();
+    return combined.filter((p) => {
+      if (seen.has(p.href)) return false;
+      seen.add(p.href);
+      if (courierShellOnly && p.href !== "/account" && p.href !== "/my-deliveries") return false;
       if (studioShellOnly && p.href !== "/account" && p.href !== "/catalog/image-studio") return false;
-      return canSeeGate(p.gate, effRole, effOverride, effPolicy);
+      return true;
     });
   }, [me.data]);
 
@@ -300,7 +344,7 @@ export function CommandPalette() {
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent className="overflow-hidden p-0" showCloseButton={false}>
+      <DialogContent className="overflow-hidden p-0 rounded-2xl border-border/80 bg-card/95 backdrop-blur-2xl shadow-2xl" showCloseButton={false}>
         <DialogHeader className="sr-only">
           <DialogTitle>البحث الشامل</DialogTitle>
           <DialogDescription>
@@ -361,10 +405,15 @@ export function CommandPalette() {
           </div>
           <CommandList>
             {!term && allowedPages.length > 0 && (
-              <CommandGroup heading="الصفحات">
+              <CommandGroup heading={`الوحدات والصفحات (${allowedPages.length})`}>
                 {allowedPages.map((p) => (
                   <CommandItem key={p.href} value={p.href} onSelect={() => go(p.href)}>
-                    <p.icon className="size-4" /> {p.label}
+                    {p.iconSrc ? (
+                      <img src={p.iconSrc} alt="" aria-hidden className="size-5 shrink-0 object-contain" />
+                    ) : (
+                      <p.icon className="size-4" />
+                    )}
+                    <span>{p.label}</span>
                   </CommandItem>
                 ))}
               </CommandGroup>
@@ -402,7 +451,12 @@ export function CommandPalette() {
               <CommandGroup heading="الصفحات">
                 {matchedPages.map((p) => (
                   <CommandItem key={p.href} value={`page:${p.href}`} onSelect={() => go(p.href)}>
-                    <p.icon className="size-4" /> {p.label}
+                    {p.iconSrc ? (
+                      <img src={p.iconSrc} alt="" aria-hidden className="size-5 shrink-0 object-contain" />
+                    ) : (
+                      <p.icon className="size-4" />
+                    )}
+                    <span>{p.label}</span>
                   </CommandItem>
                 ))}
               </CommandGroup>
@@ -410,6 +464,7 @@ export function CommandPalette() {
 
             {grouped.map((g, gi) => {
               const Icon = ENTITY_ICONS[g.type];
+              const entityThumb = ENTITY_ICON_SRC[g.type];
               return (
                 <div key={g.type}>
                   {(gi > 0 || (term && matchedPages.length > 0)) && <CommandSeparator />}
@@ -419,9 +474,13 @@ export function CommandPalette() {
                         key={`${r.type}:${r.id}`}
                         value={`${r.type}:${r.id}:${r.title}`}
                         onSelect={() => go(r.route)}
-                        className="flex items-center gap-2 cursor-pointer"
+                        className="flex items-center gap-2.5 cursor-pointer"
                       >
-                        <Icon className="size-4 shrink-0" />
+                        {entityThumb ? (
+                          <img src={entityThumb} alt="" aria-hidden className="size-6 shrink-0 object-contain" />
+                        ) : (
+                          <Icon className="size-4 shrink-0" />
+                        )}
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-2">
                             <span className="truncate text-sm font-semibold">{r.title}</span>

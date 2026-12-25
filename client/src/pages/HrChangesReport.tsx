@@ -120,6 +120,10 @@ export default function HrChangesReport() {
     [allTerminations, query],
   );
   const hasAny = promotions.length > 0 || terminations.length > 0;
+  const totalSettlementD = useMemo(
+    () => terminations.reduce((acc, t) => acc.plus(D(t.settlement)), D(0)),
+    [terminations],
+  );
   /* فلاترُ الشاشة (بحث/مدى تاريخ) تُغذّي الجدولين من خارجهما — لا بحثَ داخليّ فيهما. */
   const filtersActive = query.trim() !== "" || from !== "" || to !== "";
 
@@ -229,6 +233,28 @@ export default function HrChangesReport() {
           )}
         </CardContent>
       </Card>
+
+      {/* ملخص سريع */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <Card>
+          <CardContent className="p-3.5">
+            <div className="text-xs text-muted-foreground">الترقيات</div>
+            <div className="mt-1 text-xl font-bold tabular-nums">{promotions.length}</div>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="p-3.5">
+            <div className="text-xs text-muted-foreground">إنهاء الخدمات</div>
+            <div className="mt-1 text-xl font-bold tabular-nums">{terminations.length}</div>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="p-3.5">
+            <div className="text-xs text-muted-foreground">إجمالي التسويات</div>
+            <div className="mt-1 text-xl font-bold tabular-nums">{fmtAr(round2(totalSettlementD).toFixed(2))}</div>
+          </CardContent>
+        </Card>
+      </div>
 
       {/* الترقيات */}
       <Card>

@@ -59,7 +59,7 @@ function DirectMovementsCard({ dm }: { dm: NonNullable<DC["directMovements"]> })
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Card className="border-[var(--sem-info)]/30 bg-blue-50/50 dark:bg-blue-900/10">
+      <Card className="border-[var(--sem-info)]/30 bg-[var(--sem-info-bg)]/50">
         <CardContent className="flex items-center justify-between p-4 text-sm">
           <div className="flex items-center gap-2">
             <span className="text-[var(--sem-info)] font-semibold">
@@ -93,7 +93,7 @@ function DirectMovementsCard({ dm }: { dm: NonNullable<DC["directMovements"]> })
                 <TableBody>
                   {dm.details.map((d) => (
                     <TableRow key={d.id}>
-                      <TableCell className="tabular-nums" dir="ltr">{new Date(d.time).toLocaleTimeString('en-US')}</TableCell>
+                      <TableCell className="tabular-nums" dir="ltr">{fmtBaghdadDateTime(d.time)}</TableCell>
                       <TableCell>{d.userName}</TableCell>
                       <TableCell>
                         {d.direction === "IN" ? (

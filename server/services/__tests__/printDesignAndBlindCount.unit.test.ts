@@ -1,0 +1,99 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { defaultPrintDesignConfig } from "@shared/printDesignConfig";
+
+const mockExecute = vi.fn();
+vi.mock("../../db", () => ({
+  getDb: () => ({ execute: mockExecute }),
+}));
+
+import {
+  getPrintDesignConfig,
+  getPrintDesignHistory,
+  savePrintDesignConfig,
+} from "../printDesignService";
+import { getDashboard } from "../treasury/dashboard";
+import { getKpiTrends } from "../treasury/kpiTrends";
+
+describe("printDesignService & blind-count redaction", () => {
+  const prevEnv = process.env.PRINT_DESIGN_CONFIG_PATH;
+  let tmpDir: string | null = null;
+
+  afterEach(() => {
+    if (prevEnv === undefined) delete process.env.PRINT_DESIGN_CONFIG_PATH;
+    else process.env.PRINT_DESIGN_CONFIG_PATH = prevEnv;
+    if (tmpDir && fs.existsSync(tmpDir)) {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+    tmpDir = null;
+    mockExecute.mockReset();
+  });
+
+  it("enforces monotonic server version, reloads on external disk mtime change, and blocks >950KB payloads", () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "print-design-test-"));
+    const cfgPath = path.join(tmpDir, "print-design-config.json");
+    process.env.PRINT_DESIGN_CONFIG_PATH = cfgPath;
+
+    const base = defaultPrintDesignConfig();
+    const saved = savePrintDesignConfig(
+      { ...base, version: 999_999, activeTemplateName: "قالب الاختبار" },
+      "مدير الاختبار",
+    );
+    expect(saved.version).toBe(2);
+    expect(getPrintDesignHistory()[0]?.version).toBe(1);
+
+    // محاكاة تعديل من عامل PM2 آخر على القرص مع تحديث mtime
+    const external = { ...saved, version: 3, activeTemplateName: "تحديث عامل آخر" };
+    fs.writeFileSync(cfgPath, JSON.stringify(external, null, 2), "utf8");
+    const future = new Date(Date.now() + 2000);
+    fs.utimesSync(cfgPath, future, future);
+    expect(getPrintDesignConfig().activeTemplateName).toBe("تحديث عامل آخر");
+
+    // رفض الحمولة المتضخمة فوق 950 كيلوبايت
+    const validPngPrefix = "data:image/png;base64,iVBORw0KGgo" + "A".repeat(250_000);
+    const bloated = {
+      ...base,
+      thermal80: {
+        ...base.thermal80,
+        floatingElements: Array.from({ length: 5 }, (_, idx) => ({
+          id: `f_${idx}`,
+          type: "image" as const,
+          label: `صورة ${idx}`,
+          xPct: 10,
+          yPx: 10,
+          widthPx: 60,
+          heightPx: 60,
+          rotation: 0,
+          opacity: 100,
+          zIndex: 5,
+          imageDataUrl: validPngPrefix,
+        })),
+      },
+    };
+    expect(() => savePrintDesignConfig(bloated, "مدير")).toThrow(/950/);
+  });
+
+  it("excludes OPEN-shift DRAWER cash movements from treasury dashboard and kpiTrends when hideOpenShiftCash is true", async () => {
+    const seenSql: string[] = [];
+    mockExecute.mockImplementation(async (q: { queryChunks?: unknown[] }) => {
+      const flat = JSON.stringify(q);
+      seenSql.push(flat);
+      return [[]];
+    });
+
+    await getDashboard(
+      { branchId: 1 },
+      { scopedBranchId: 1, role: "accountant", userId: 7, hideOpenShiftCash: true },
+    );
+    expect(seenSql.some((s) => s.includes("s_blind") && s.includes("OPEN"))).toBe(true);
+
+    seenSql.length = 0;
+    await getKpiTrends(
+      { branchId: 1 },
+      { scopedBranchId: 1, role: "accountant", userId: 7, hideOpenShiftCash: true },
+    );
+    expect(seenSql.some((s) => s.includes("s_blind") && s.includes("OPEN"))).toBe(true);
+  });
+});

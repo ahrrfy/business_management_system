@@ -244,98 +244,97 @@
 }
 
 :root {
-  --primary: oklch(0.48 0.15 262);
-  --primary-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.48 0.15 262);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --chart-1: oklch(0.55 0.12 262);
-  --chart-2: oklch(0.58 0.11 200);
-  --chart-3: oklch(0.55 0.12 152);
+  --primary: #0a6b53;
+  --primary-foreground: #ffffff;
+  --sidebar-primary: #0a6b53;
+  --sidebar-primary-foreground: #ffffff;
+  --chart-1: #0a6b53;
+  --chart-2: #007aff;
+  --chart-3: #c8940a;
   --chart-4: oklch(0.62 0.11 70);
   --chart-5: oklch(0.58 0.12 340);
   --radius: 0.625rem;
-  --background: oklch(0.958 0.010 82);
-  --foreground: oklch(0.260 0.012 70);
-  --card: oklch(0.976 0.006 82);
-  --card-foreground: oklch(0.260 0.012 70);
-  --popover: oklch(0.976 0.006 82);
-  --popover-foreground: oklch(0.260 0.012 70);
-  --secondary: oklch(0.945 0.008 82);
-  --secondary-foreground: oklch(0.450 0.011 70);
-  --muted: oklch(0.940 0.008 82);
+  --background: oklch(0.962 0.008 82);
+  --foreground: oklch(0.245 0.014 250);
+  --card: oklch(0.985 0.004 82);
+  --card-foreground: oklch(0.245 0.014 250);
+  --popover: oklch(0.988 0.003 82);
+  --popover-foreground: oklch(0.245 0.014 250);
+  --secondary: oklch(0.946 0.007 82);
+  --secondary-foreground: oklch(0.410 0.014 250);
+  --muted: oklch(0.940 0.007 82);
   /* WCAG AA: كان 0.552 (٤.٦٣ على الأبيض، يهبط ٤.٣٠ على أي سطح مُلوَّن). أُظلِم ليصمد ≥٤.٥ على bg-muted/accent. */
-  --muted-foreground: oklch(0.515 0.012 70);
-  --accent: oklch(0.940 0.008 82);
-  --accent-foreground: oklch(0.260 0.012 70);
+  --muted-foreground: oklch(0.495 0.014 250);
+  --accent: oklch(0.940 0.008 245);
+  --accent-foreground: oklch(0.245 0.014 250);
   --destructive: oklch(0.577 0.245 27.325);
   --destructive-foreground: oklch(0.985 0 0);
-  --border: oklch(0.900 0.008 78);
+  --border: oklch(0.892 0.008 80);
   /* WCAG 1.4.11 (حدود عناصر التحكم ≥٣:١): كان 0.922 (١.٢١:١، الحقل الفارغ شبه مخفيّ). حدّ الإدخال أُظلِم لـ≈٣.٥:١؛ حدّ البطاقات/الفواصل (--border) يبقى أنعم. */
-  --input: oklch(0.62 0.010 78);
-  --ring: oklch(0.48 0.15 262);
+  --input: oklch(0.66 0.010 80);
+  --ring: #007aff;
   --sidebar: oklch(0.966 0.008 82);
-  --sidebar-foreground: oklch(0.260 0.012 70);
+  --sidebar-foreground: oklch(0.245 0.014 250);
   --sidebar-accent: oklch(0.940 0.008 82);
-  --sidebar-accent-foreground: oklch(0.260 0.012 70);
-  --sidebar-border: oklch(0.900 0.008 78);
-  --sidebar-ring: oklch(0.48 0.15 262);
-  /* ── الشريط الجانبي المصمَّت (أزرق) + الشريحة النشطة بمنحنى ── (الفاتح)
-     منفصلة عن رموز shadcn أعلاه (--sidebar…) لأنها لوحة كاملة بلون العلامة لا سطحاً محايداً. */
-  --sidebar-solid: oklch(0.360 0.055 262);          /* «صَفا»: نيليّ عميق مُطفأ (خُفِض التشبّع ٠٫٢٤٣→٠٫٠٥٥) — لوحة هادئة لساعات طويلة؛ نصّ أبيض ≈٩٫٣:١ */
-  --sidebar-on: oklch(1 0 0 / 0.80);                 /* نصّ العناصر غير النشطة على الأزرق */
-  --sidebar-on-strong: oklch(1 0 0 / 0.97);          /* نصّ بارز (العنوان/التحويم) */
-  --sidebar-soft: oklch(1 0 0 / 0.12);               /* خلفية زرّ/تحويم شفّافة */
-  --sidebar-soft-hover: oklch(1 0 0 / 0.20);
-  --sidebar-line: oklch(1 0 0 / 0.17);               /* فواصل/حدود على الأزرق */
-  --sidebar-pill: oklch(0.962 0.009 82);             /* = لون خلفية المحتوى الدافئ (صَفا) ⇒ تتدفّق الخلفية خلال الشريحة */
-  --sidebar-pill-on: oklch(0.44 0.14 262);            /* نصّ/أيقونة الشريحة النشطة (نيليّ مُطفأ على الشريحة الفاتحة، تباين ≈٧٫٤:١) */
+  --sidebar-accent-foreground: oklch(0.245 0.014 250);
+  --sidebar-border: oklch(0.892 0.008 80);
+  --sidebar-ring: #007aff;
+  /* ── الشريط الجانبي المصمَّت بنمط macOS Sequoia + الشريحة النشطة ── (الفاتح) */
+  --sidebar-solid: #162338;
+  --sidebar-on: oklch(1 0 0 / 0.82);
+  --sidebar-on-strong: oklch(1 0 0 / 0.98);
+  --sidebar-soft: oklch(1 0 0 / 0.10);
+  --sidebar-soft-hover: oklch(1 0 0 / 0.17);
+  --sidebar-line: oklch(1 0 0 / 0.13);
+  --sidebar-pill: #faf8f3;
+  --sidebar-pill-on: #0a6b53;
 }
 
 .dark {
-  /* WCAG AA: كان 0.623 (نصّ الزرّ الأبيض ٣.٦٥:١). أُظلِم لـ٤.٨٨:١ — يشمل كل زرّ primary وعنصر التنقّل النشِط في الوضع الداكن. */
+  /* macOS Sequoia Dark Slate + زمردي العربية المضيء + أزرق ماك الأصلي للتحديد والتركيز */
   color-scheme: dark;
-  --radius: 0.375rem;
-  --primary: #1f6feb;
+  --radius: 0.625rem;
+  --primary: #118264;
   --primary-foreground: #ffffff;
-  --sidebar-primary: #1f6feb;
+  --sidebar-primary: #118264;
   --sidebar-primary-foreground: #ffffff;
-  --background: #010409;
+  --background: #0b1018;
   --foreground: #e6edf3;
-  --card: #0d1117;
+  --card: #121925;
   --card-foreground: #e6edf3;
-  --popover: #0d1117;
+  --popover: #141d2b;
   --popover-foreground: #e6edf3;
-  --secondary: #161b22;
-  --secondary-foreground: #c9d1d9;
-  --muted: #161b22;
-  --muted-foreground: #8b949e;
-  --accent: #21262d;
+  --secondary: #192232;
+  --secondary-foreground: #d0d8e2;
+  --muted: #161f2e;
+  --muted-foreground: #94a3b8;
+  --accent: #1d283a;
   --accent-foreground: #f0f6fc;
   --destructive: #da3633;
   --destructive-foreground: #ffffff;
-  --border: #21262d;
-  --input: #30363d;
-  --ring: #2f81f7;
-  --chart-1: oklch(0.55 0.12 262);
-  --chart-2: oklch(0.58 0.11 200);
-  --chart-3: oklch(0.55 0.12 152);
+  --border: #253044;
+  --input: #2f3d55;
+  --ring: #0a84ff;
+  --chart-1: #24b48e;
+  --chart-2: #0a84ff;
+  --chart-3: #e5a91a;
   --chart-4: oklch(0.62 0.11 70);
   --chart-5: oklch(0.58 0.12 340);
-  --sidebar: #010409;
+  --sidebar: #0d131e;
   --sidebar-foreground: #c9d1d9;
-  --sidebar-accent: #161b22;
+  --sidebar-accent: #182232;
   --sidebar-accent-foreground: #f0f6fc;
-  --sidebar-border: #21262d;
-  --sidebar-ring: #2f81f7;
-  /* الشريط الأزرق (الداكن): أزرق عميق مريح + شريحة تندمج بلون المحتوى الداكن */
-  --sidebar-solid: #010409;
-  --sidebar-on: rgb(201 209 217 / 0.82);
-  --sidebar-on-strong: #f0f6fc;
-  --sidebar-soft: rgb(177 186 196 / 0.12);
-  --sidebar-soft-hover: rgb(177 186 196 / 0.20);
-  --sidebar-line: #21262d;
-  --sidebar-pill: #0d1117;
-  --sidebar-pill-on: #58a6ff;
+  --sidebar-border: #232e42;
+  --sidebar-ring: #0a84ff;
+  /* الشريط الجانبي (الداكن بنمط macOS Sequoia): زجاج ليلي عميق مع كبسولة ماك زرقاء مضيئة */
+  --sidebar-solid: #0d131e;
+  --sidebar-on: rgb(206 215 226 / 0.82);
+  --sidebar-on-strong: #f4f8fc;
+  --sidebar-soft: rgb(255 255 255 / 0.07);
+  --sidebar-soft-hover: rgb(255 255 255 / 0.13);
+  --sidebar-line: rgb(255 255 255 / 0.08);
+  --sidebar-pill: rgb(10 132 255 / 0.17);
+  --sidebar-pill-on: #70b8ff;
 }
 
 @layer base {
@@ -426,13 +425,13 @@
     min-height: 44px;
   }
 
-  .storefront button:not(:disabled),
+  .storefront button:not(:disabled):not([data-carousel-dot]),
   .storefront a {
     min-height: 44px;
     touch-action: manipulation;
   }
 
-  .storefront button[aria-label]:not(:disabled) {
+  .storefront button[aria-label]:not(:disabled):not([data-carousel-dot]) {
     min-width: 44px;
   }
 }
@@ -530,32 +529,32 @@ input[type="month"]::-webkit-calendar-picker-indicator {
   /* Storefront palette tokens exported at :root too so Radix Portals (dialogs, popovers, sheets) resolve them reliably. */
   :root,
   .storefront {
-    --store-brand: #1e3a8a;
-    --store-brand-strong: #172554;
-    --store-accent: #b43d31;
-    --store-accent-strong: #922f28;
-    --store-sun: #f59e0b;
+    --store-brand: #0A6B53;
+    --store-brand-strong: #085743;
+    --store-accent: #C8940A;
+    --store-accent-strong: #A17606;
+    --store-sun: #C8940A;
     --store-mint: #10b981;
     --store-lilac: #8b5cf6;
-    --store-peach: #ffedd5;
-    --store-canvas: #f5f5f7;
-    --store-surface-glass: rgba(255, 255, 255, 0.82);
-    --store-surface-glass-strong: rgba(255, 255, 255, 0.94);
+    --store-peach: #fdf6e3;
+    --store-canvas: #f6f4ee;
+    --store-surface-glass: rgba(252, 251, 248, 0.88);
+    --store-surface-glass-strong: rgba(252, 251, 248, 0.96);
     --store-hairline: rgba(15, 23, 42, 0.08);
     --store-ink: #1d1d1f;
     --store-muted: #6e6e73;
-    --store-sale: #ef4444;
+    --store-sale: #dc2626;
   }
 
   .dark:root,
   .dark .storefront {
-    --store-canvas: #16181d;
-    --store-surface-glass: rgba(24, 27, 34, 0.84);
-    --store-surface-glass-strong: rgba(22, 24, 29, 0.94);
+    --store-canvas: #0b0f15;
+    --store-surface-glass: rgba(19, 25, 36, 0.86);
+    --store-surface-glass-strong: rgba(19, 25, 36, 0.95);
     --store-hairline: rgba(255, 255, 255, 0.1);
     --store-ink: #f5f5f7;
-    --store-brand: #60a5fa;
-    --store-brand-strong: #3b82f6;
+    --store-brand: #3fb950;
+    --store-brand-strong: #15803d;
     --store-muted: #a1a1a6;
   }
 
@@ -610,6 +609,9 @@ input[type="month"]::-webkit-calendar-picker-indicator {
   .storefront .store-category-grid > button:nth-child(3n + 1) { background: #eff6ff; border-color: #bfdbfe; }
   .storefront .store-category-grid > button:nth-child(3n + 2) { background: #ecfdf5; border-color: #a7f3d0; }
   .storefront .store-category-grid > button:nth-child(3n) { background: #faf5ff; border-color: #e9d5ff; }
+  .dark .storefront .store-category-grid > button:nth-child(3n + 1) { background: rgba(30, 58, 138, 0.24); border-color: rgba(96, 165, 250, 0.3); }
+  .dark .storefront .store-category-grid > button:nth-child(3n + 2) { background: rgba(10, 107, 83, 0.28); border-color: rgba(52, 211, 153, 0.3); }
+  .dark .storefront .store-category-grid > button:nth-child(3n) { background: rgba(180, 130, 20, 0.2); border-color: rgba(251, 191, 36, 0.28); }
   .storefront .store-category-grid > button:hover { transform: translateY(-2px); box-shadow: 0 10px 24px -6px rgba(15, 23, 42, 0.09); }
   .storefront .store-category-grid > button:active { transform: scale(0.97); transition-duration: 100ms; }
   .storefront .store-category-grid > button:nth-child(3n + 1) > span:first-child { background: #3b82f6; color: #ffffff; }
@@ -855,11 +857,11 @@ input[type="month"]::-webkit-calendar-picker-indicator {
 
   .storefront .bg-emerald-600 { background-color: var(--store-brand) !important; }
   .storefront .hover\:bg-emerald-700:hover { background-color: var(--store-brand-strong) !important; }
-  .storefront .bg-emerald-50 { background-color: #eff6ff !important; }
+  .storefront .bg-emerald-50 { background-color: rgba(10, 107, 83, 0.08) !important; }
   .storefront .text-emerald-600, .storefront .text-emerald-700 { color: var(--store-brand) !important; }
   .storefront .bg-amber-500 { background-color: var(--store-accent) !important; }
   .storefront .hover\:bg-amber-600:hover { background-color: var(--store-accent-strong) !important; }
-  .storefront .bg-amber-100 { background-color: #ffedd5 !important; }
+  .storefront .bg-amber-100 { background-color: rgba(200, 148, 10, 0.14) !important; }
   .storefront .text-amber-700 { color: var(--store-accent-strong) !important; }
   .storefront .border-emerald-100, .storefront .border-emerald-100\/70 { border-color: #e2e8f0 !important; }
   .storefront .ring-emerald-100\/80 { --tw-ring-color: #e2e8f0 !important; }

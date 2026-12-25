@@ -252,42 +252,41 @@ export default function AssetRegister() {
   return (
     <div className="space-y-2">
       {report.data?.kpis && (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-1.5">
-          <Card className="px-2.5 py-1.5 bg-card/60">
-            <div className="text-muted-foreground text-[11px] leading-tight">إجمالي التكلفة التاريخية</div>
-            <div className="text-sm font-bold tabular-nums text-foreground" dir="ltr">
-              {iqd(report.data.kpis.totalCost)} <span className="text-[11px] font-normal text-muted-foreground">د.ع</span>
-            </div>
-          </Card>
-          <Card className="px-2.5 py-1.5 bg-card/60">
-            <div className="text-muted-foreground text-[11px] leading-tight">إهلاك ما قبل النظام</div>
-            <div className="text-sm font-bold tabular-nums text-foreground" dir="ltr">
-              {iqd(report.data.kpis.totalOpeningDepreciation)} <span className="text-[11px] font-normal text-muted-foreground">د.ع</span>
-            </div>
-          </Card>
-          <Card className="px-2.5 py-1.5 bg-card/60">
-            <div className="text-muted-foreground text-[11px] leading-tight">إهلاك النظام المرحل</div>
-            <div className="text-sm font-bold tabular-nums text-foreground" dir="ltr">
-              {iqd(report.data.kpis.totalSystemDepreciation)} <span className="text-[11px] font-normal text-muted-foreground">د.ع</span>
-            </div>
-          </Card>
-          <Card className="px-2.5 py-1.5 bg-card/60">
-            <div className="text-muted-foreground text-[11px] leading-tight">إجمالي مجمع الإهلاك</div>
-            <div className="text-sm font-bold tabular-nums text-foreground" dir="ltr">
-              {iqd(report.data.kpis.totalAccumulatedDepreciation)} <span className="text-[11px] font-normal text-muted-foreground">د.ع</span>
-            </div>
-          </Card>
-          <Card className="px-2.5 py-1.5 bg-card/60">
-            <div className="text-muted-foreground text-[11px] leading-tight">صافي القيمة الدفترية</div>
-            <div className="text-sm font-bold tabular-nums text-primary" dir="ltr">
-              {iqd(report.data.kpis.totalNetBookValue)} <span className="text-[11px] font-normal text-muted-foreground">د.ع</span>
-            </div>
-          </Card>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-xl border border-border/80 bg-muted/25 px-3.5 py-2 text-xs">
+          <div className="flex items-center gap-1.5">
+            <span className="text-muted-foreground">إجمالي التكلفة التاريخية:</span>
+            <bdi dir="ltr" className="font-extrabold tabular-nums text-foreground">{iqd(report.data.kpis.totalCost)}</bdi>
+            <span className="text-muted-foreground">د.ع</span>
+          </div>
+          <span className="text-border" aria-hidden>|</span>
+          <div className="flex items-center gap-1.5">
+            <span className="text-muted-foreground">إهلاك ما قبل النظام:</span>
+            <bdi dir="ltr" className="font-extrabold tabular-nums text-foreground">{iqd(report.data.kpis.totalOpeningDepreciation)}</bdi>
+            <span className="text-muted-foreground">د.ع</span>
+          </div>
+          <span className="text-border" aria-hidden>|</span>
+          <div className="flex items-center gap-1.5">
+            <span className="text-muted-foreground">إهلاك النظام المرحل:</span>
+            <bdi dir="ltr" className="font-extrabold tabular-nums text-foreground">{iqd(report.data.kpis.totalSystemDepreciation)}</bdi>
+            <span className="text-muted-foreground">د.ع</span>
+          </div>
+          <span className="text-border" aria-hidden>|</span>
+          <div className="flex items-center gap-1.5">
+            <span className="text-muted-foreground">إجمالي مجمع الإهلاك:</span>
+            <bdi dir="ltr" className="font-extrabold tabular-nums text-foreground">{iqd(report.data.kpis.totalAccumulatedDepreciation)}</bdi>
+            <span className="text-muted-foreground">د.ع</span>
+          </div>
+          <span className="text-border" aria-hidden>|</span>
+          <div className="flex items-center gap-1.5">
+            <span className="text-muted-foreground">صافي القيمة الدفترية:</span>
+            <bdi dir="ltr" className="font-extrabold tabular-nums text-primary">{iqd(report.data.kpis.totalNetBookValue)}</bdi>
+            <span className="text-muted-foreground">د.ع</span>
+          </div>
         </div>
       )}
 
       <Card>
-        <CardHeader>
+        <CardHeader className="px-3.5 py-2.5">
           <ListToolbar
             title="سجلّ الأصول"
             pageTitle

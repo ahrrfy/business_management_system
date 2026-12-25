@@ -143,7 +143,7 @@ const LIGHT = {
 const DARK = LIGHT;
 type C = typeof LIGHT;
 
-const SHOP = "الرؤية العربية";
+const SHOP = "مكتبة ومطبعة العربية";
 const DEPT = "قسم الطباعة والاستنساخ";
 const fmt = (n: number) => Number(n || 0).toLocaleString("en-US");
 const riqd = (n: number) => roundCashIQD(n).toNumber();

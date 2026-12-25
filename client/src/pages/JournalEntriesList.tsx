@@ -32,7 +32,16 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { fmtAr } from "@/lib/money";
+import { doubleEntryRoleLabel } from "@/lib/doubleEntryRoleLabels";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
+
+const ACCOUNT_TYPE_AR: Record<string, string> = {
+  ASSET: "أصول",
+  LIABILITY: "التزامات",
+  EQUITY: "حقوق ملكية",
+  REVENUE: "إيرادات",
+  EXPENSE: "مصروفات",
+};
 
 type JournalRow = RouterOutputs["accounts"]["listManualJournals"]["rows"][number];
 
@@ -161,7 +170,7 @@ export default function JournalEntriesList() {
     <div className="space-y-2.5 max-w-7xl mx-auto p-4 md:p-6" dir="rtl">
       <PageHeader
         title="سجل القيود اليومية اليدوية"
-        description="استعراض وتدقيق قيود اليومية اليدوية والتسويات المحاسبية المعتمدة ومطابقتها"
+        description="استعراض وتدقيق قيود اليومية اليدوية والتسويات المعتمدة."
         actions={
           canCreateJournal ? (
             <Link href="/journal/new">
@@ -303,9 +312,10 @@ export default function JournalEntriesList() {
                           {line.accountCode} - {line.accountName}
                         </div>
                         <div className="text-xs text-muted-foreground">
-                          نوع الحساب: {line.accountType} {line.role ? `(${line.role})` : ""}
-                          {line.customerName && ` | العميل: ${line.customerName}`}
-                          {line.supplierName && ` | المورد: ${line.supplierName}`}
+                          تصنيف الحساب: {line.accountType ? (ACCOUNT_TYPE_AR[line.accountType] ?? line.accountType) : "—"}
+                          {line.role ? ` (${doubleEntryRoleLabel(line.role)})` : ""}
+                          {line.customerName && ` | الزبون: ${line.customerName}`}
+                          {line.supplierName && ` | المجهز: ${line.supplierName}`}
                         </div>
                       </div>
 
@@ -319,7 +329,7 @@ export default function JournalEntriesList() {
 
                       <div className="sm:col-span-3 text-start font-mono">
                         {line.credit && Number(line.credit) > 0 ? (
-                          <span className="text-blue-600 dark:text-blue-400 font-bold">
+                          <span className="text-[var(--sem-info)] font-bold">
                             دائن: {fmtAr(line.credit)} د.ع
                           </span>
                         ) : null}

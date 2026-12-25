@@ -9,7 +9,6 @@ import {
   Palette,
   Receipt,
   ShieldAlert,
-  Sparkles,
   Tag,
   Ticket,
   Truck,

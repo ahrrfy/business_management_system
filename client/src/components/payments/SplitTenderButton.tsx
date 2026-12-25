@@ -152,7 +152,7 @@ export function SplitTenderButton({
                   {!isCash && (
                     <div className="space-y-2">
                       <Label htmlFor={`split-ref-${part.id}`}>
-                        رقم إيصال جهاز البطاقة (POS Reference)
+                        رقم إيصال جهاز البطاقة
                       </Label>
                       <div className="flex flex-wrap items-center gap-2">
                         <Input

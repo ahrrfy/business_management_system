@@ -63,7 +63,7 @@ export function ImportModal({
 }) {
   const [text, setText] = useState("");
   const parsed = parseVariantPaste(text, units.length);
-  const headerHint = ["اللون", "القياس", "SKU", ...units.map((u) => `باركود ${u.name || "وحدة"}`), ...(hideStock ? [] : ["المخزون"])].join(" · ");
+  const headerHint = ["اللون", "القياس", "رمز الصنف", ...units.map((u) => `باركود ${u.name || "وحدة"}`), ...(hideStock ? [] : ["المخزون"])].join(" · ");
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

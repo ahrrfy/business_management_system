@@ -178,7 +178,7 @@ export default function WorkOrdersReport() {
   return (
     <ReportShell
       title="تقرير أوامر الشغل"
-      description="توزيع أوامر الشغل حسب الحالة وقناة الاستلام مع ربحية الأوامر المُسلَّمة."
+      description="توزيع أوامر الشغل حسب الحالة والقناة وربحية المُسلَّم."
       kpis={kpis}
       onExport={onExport}
       onPrint={onPrint}

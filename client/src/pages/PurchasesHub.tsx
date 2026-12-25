@@ -96,9 +96,11 @@ const TABS: HubTab[] = [
     value: "supplier-invoice-approvals",
     label: "اعتماد فواتير الموردين",
     gate: {
-      roles: ["manager", "purchasing"],
-      module: "purchases",
-      level: "FULL",
+      operations: ["supplierInvoiceApproval.pendingApprovals"],
+      anyOf: [
+        { roles: ["manager", "purchasing"], module: "purchases", level: "FULL" },
+        { roles: ["manager", "accountant"], module: "treasury", level: "FULL" },
+      ],
     },
     Component: SupplierInvoiceApprovalGovernance,
   },

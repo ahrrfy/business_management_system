@@ -1,15 +1,29 @@
 import * as React from "react";
-import { Link } from "wouter";
+import * as wouter from "wouter";
 import { ArrowRight, ChevronRight, Home, Info } from "lucide-react";
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { resolveModuleIconSrc } from "@/lib/moduleRegistry";
 import { cn } from "@/lib/utils";
 import { WorkspaceBar } from "@/components/workspace/OperationalWorkspace";
+
+const Link = wouter.Link;
+const useSafePathname: () => string = (() => {
+  try {
+    if ("useLocation" in wouter && typeof wouter.useLocation === "function") {
+      const useWouterLocation = wouter.useLocation;
+      return () => useWouterLocation()[0];
+    }
+  } catch {
+    // اختبارات تعزل wouter جزئياً بـ Link فقط.
+  }
+  return () => (typeof window !== "undefined" ? window.location.pathname : "/");
+})();
 
 /** عنصر مسار تنقّل — رابط للأصل (href) أو الصفحة الحالية (بلا href). */
 export type Crumb = { label: string; href?: string };
 
-const EmbeddedPageHeaderContext = React.createContext<boolean>(false);
+export const EmbeddedPageHeaderContext = React.createContext<boolean>(false);
 
 /** مزوّد سياق تضمين الترويسة — يكتم العنوان المكرر للتبويبات الداخلية داخل المحاور (Hubs) مع الإبقاء على أزرار الإجراءات. */
 export function EmbeddedPageHeaderProvider({
@@ -65,8 +79,9 @@ type PageHeaderProps = {
  * يوحّد ما كان متفاوتاً عبر الشاشات: عناوين h1 بأنماط مختلفة، أو صفحات بلا h1،
  * أو padding/تباعد متباين. ضعه أعلى كل صفحة قائمة/لوحة داخل حاوية `space-y-3`.
  */
-export function PageHeader({ title, description, actions, actionsClassName, icon, breadcrumbs, backHref, backLabel, homeHref, variant = "default", embedded = false, className }: PageHeaderProps) {
+export function PageHeader({ title, description, actions, actionsClassName, icon, breadcrumbs, backHref, backLabel, homeHref = null, variant = "workspace", embedded = false, className }: PageHeaderProps) {
   const contextEmbedded = React.useContext(EmbeddedPageHeaderContext);
+  const pathname = useSafePathname();
   const isEmbedded = embedded || contextEmbedded;
   if (isEmbedded) {
     if (!actions) return <h1 className="sr-only">{title}</h1>;
@@ -78,34 +93,85 @@ export function PageHeader({ title, description, actions, actionsClassName, icon
     );
   }
 
+  const resolvedModuleIconSrc = resolveModuleIconSrc(pathname);
+  const isCustomImageIcon = React.isValidElement(icon) && icon.type === "img";
+  const resolvedIcon =
+    resolvedModuleIconSrc && !isCustomImageIcon ? (
+      <span className="inline-flex size-7.5 shrink-0 items-center justify-center rounded-[9px] border border-black/[0.07] bg-gradient-to-b from-white to-muted/70 shadow-[0_1px_3px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.9)] transition-transform duration-200 ease-out hover:-translate-y-0.5 hover:scale-105 dark:border-white/[0.11] dark:from-white/[0.11] dark:to-white/[0.03] dark:shadow-[0_2px_6px_rgba(0,0,0,0.42),inset_0_1px_0_rgba(255,255,255,0.12)]">
+        <img
+          src={resolvedModuleIconSrc}
+          alt=""
+          aria-hidden
+          width={24}
+          height={24}
+          decoding="async"
+          className="size-5.5 shrink-0 object-contain drop-shadow-xs"
+          draggable={false}
+        />
+      </span>
+    ) : (
+      icon
+    );
+
+  const breadcrumbEl =
+    breadcrumbs && breadcrumbs.length > 0 ? (
+      <Breadcrumb className="hidden sm:block px-1">
+        <BreadcrumbList className="text-2xs">
+          {breadcrumbs.map((c, i) => {
+            const isLast = i === breadcrumbs.length - 1;
+            return (
+              <React.Fragment key={i}>
+                <BreadcrumbItem>
+                  {isLast || !c.href ? (
+                    <BreadcrumbPage className="text-2xs font-semibold">{c.label}</BreadcrumbPage>
+                  ) : (
+                    <BreadcrumbLink asChild>
+                      <Link href={c.href}>{c.label}</Link>
+                    </BreadcrumbLink>
+                  )}
+                </BreadcrumbItem>
+                {!isLast && (
+                  <BreadcrumbSeparator>
+                    <ChevronRight className="size-3 rtl:rotate-180" />
+                  </BreadcrumbSeparator>
+                )}
+              </React.Fragment>
+            );
+          })}
+        </BreadcrumbList>
+      </Breadcrumb>
+    ) : null;
+
   if (variant === "workspace") {
-    return (
+    const bar = (
       <WorkspaceBar variant="command" label="أوامر الصفحة" className={cn("justify-between overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden", className)}>
         <div className="flex min-w-0 flex-1 items-center gap-2">
-          <div className="flex shrink-0 items-center gap-1">
-            {backHref && (
-              <Link
-                href={backHref}
-                className="grid size-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                title={String(backLabel ?? "رجوع")}
-                aria-label={String(backLabel ?? "رجوع")}
-              >
-                <ArrowRight aria-hidden className="size-3.5" />
-              </Link>
-            )}
-            {homeHref !== null && (
-              <Link
-                href={homeHref ?? "/"}
-                className="grid size-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                title="الصفحة الرئيسية"
-                aria-label="الصفحة الرئيسية"
-              >
-                <Home aria-hidden className="size-3.5" />
-              </Link>
-            )}
-          </div>
-          <h1 className="flex min-w-0 shrink-0 items-center gap-1.5 text-base font-extrabold leading-none">
-            {icon}
+          {(backHref || homeHref !== null) && (
+            <div className="flex shrink-0 items-center gap-1">
+              {backHref && (
+                <Link
+                  href={backHref}
+                  className="grid size-7 place-items-center rounded-[var(--ui-radius-control)] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                  title={String(backLabel ?? "رجوع")}
+                  aria-label={String(backLabel ?? "رجوع")}
+                >
+                  <ArrowRight aria-hidden className="size-3.5" />
+                </Link>
+              )}
+              {homeHref !== null && (
+                <Link
+                  href={homeHref ?? "/"}
+                  className="grid size-7 place-items-center rounded-[var(--ui-radius-control)] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                  title="الصفحة الرئيسية"
+                  aria-label="الصفحة الرئيسية"
+                >
+                  <Home aria-hidden className="size-3.5" />
+                </Link>
+              )}
+            </div>
+          )}
+          <h1 className="flex min-w-0 shrink-0 items-center gap-1.5 py-0.5 text-base font-extrabold leading-snug">
+            {resolvedIcon}
             <span className="truncate">{title}</span>
           </h1>
           {description && (
@@ -134,33 +200,36 @@ export function PageHeader({ title, description, actions, actionsClassName, icon
         )}
       </WorkspaceBar>
     );
+    return breadcrumbEl ? <div className="space-y-1">{breadcrumbEl}{bar}</div> : bar;
   }
 
   return (
-    <div className={cn("flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2", className)}>
+    <div className={cn("flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border/80 bg-card/86 backdrop-blur-xl px-3.5 py-2 shadow-[0_2px_10px_-3px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,0.82)] dark:bg-[#131b28]/88 dark:shadow-[0_8px_22px_-8px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.08)]", className)}>
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-        <div className="flex shrink-0 items-center gap-1">
-          {backHref && (
-            <Link
-              href={backHref}
-              className="inline-flex h-7 items-center gap-1 rounded-md border border-border/60 bg-card px-2 text-2xs font-semibold text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-              title={typeof backLabel === "string" ? backLabel : "رجوع"}
-            >
-              <ArrowRight aria-hidden className="size-3" />
-              <span>{backLabel ?? "رجوع"}</span>
-            </Link>
-          )}
-          {homeHref !== null && (
-            <Link
-              href={homeHref ?? "/"}
-              className="inline-flex size-7 items-center justify-center rounded-md border border-border/60 bg-card text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-              title="الصفحة الرئيسية"
-              aria-label="الصفحة الرئيسية"
-            >
-              <Home aria-hidden className="size-3.5" />
-            </Link>
-          )}
-        </div>
+        {(backHref || homeHref !== null) && (
+          <div className="flex shrink-0 items-center gap-1">
+            {backHref && (
+              <Link
+                href={backHref}
+                className="inline-flex h-7 items-center gap-1 rounded-[var(--ui-radius-control)] border border-border/60 bg-card px-2 text-2xs font-semibold text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                title={typeof backLabel === "string" ? backLabel : "رجوع"}
+              >
+                <ArrowRight aria-hidden className="size-3" />
+                <span>{backLabel ?? "رجوع"}</span>
+              </Link>
+            )}
+            {homeHref !== null && (
+              <Link
+                href={homeHref ?? "/"}
+                className="inline-flex size-7 items-center justify-center rounded-[var(--ui-radius-control)] border border-border/60 bg-card text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                title="الصفحة الرئيسية"
+                aria-label="الصفحة الرئيسية"
+              >
+                <Home aria-hidden className="size-3.5" />
+              </Link>
+            )}
+          </div>
+        )}
 
         {breadcrumbs && breadcrumbs.length > 0 && (
           <Breadcrumb className="hidden sm:block">
@@ -180,7 +249,7 @@ export function PageHeader({ title, description, actions, actionsClassName, icon
                     </BreadcrumbItem>
                     {!isLast && (
                       <BreadcrumbSeparator>
-                        <ChevronRight className="size-3" />
+                        <ChevronRight className="size-3 rtl:rotate-180" />
                       </BreadcrumbSeparator>
                     )}
                   </React.Fragment>
@@ -190,8 +259,8 @@ export function PageHeader({ title, description, actions, actionsClassName, icon
           </Breadcrumb>
         )}
 
-        <h1 className="flex min-w-0 items-center gap-1.5 text-lg font-extrabold leading-tight">
-          {icon}
+        <h1 className="flex min-w-0 items-center gap-1.5 py-0.5 text-lg font-extrabold leading-snug">
+          {resolvedIcon}
           <span className="truncate">{title}</span>
         </h1>
 

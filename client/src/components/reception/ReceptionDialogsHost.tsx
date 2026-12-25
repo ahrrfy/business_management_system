@@ -39,13 +39,13 @@ import {
 } from "@/components/ui/dialog";
 
 const RECEPTION_TOKENS: PosTokens = {
-  card: "#ffffff",
-  border: "#e2e8f0",
-  muted: "#f1f5f9",
-  mutedFg: "#64748b",
-  fg: "#0f172a",
-  primary: "#7c3aed",
-  danger: "#dc2626",
+  card: "var(--card)",
+  border: "var(--border)",
+  muted: "var(--muted)",
+  mutedFg: "var(--muted-foreground)",
+  fg: "var(--foreground)",
+  primary: "var(--primary)",
+  danger: "var(--sem-neg)",
 };
 
 export interface ReceptionDialogsHostProps {

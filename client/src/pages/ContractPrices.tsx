@@ -164,7 +164,7 @@ export default function ContractPrices() {
   // و`meta.kind` يتكفّل بالمحاذاة و`tabular-nums` وعزل اتّجاه الأرقام بدل `dir`/`text-*` يدويّة.
   const columns = useMemo<ColumnDef<ContractRow>[]>(() => [
     { id: "product", header: "المنتج", accessorFn: (r) => variantLabel(r), meta: { width: "wide" }, cell: ({ row }) => variantLabel(row.original) },
-    { id: "sku", header: "SKU", accessorFn: (r) => r.sku, meta: { kind: "code" }, cell: ({ row }) => <span className="text-muted-foreground">{row.original.sku}</span> },
+    { id: "sku", header: "رمز الصنف", accessorFn: (r) => r.sku, meta: { kind: "code" }, cell: ({ row }) => <span className="text-muted-foreground">{row.original.sku}</span> },
     { id: "unit", header: "الوحدة", accessorFn: (r) => r.unitName, cell: ({ row }) => row.original.unitName },
     { id: "price", header: "السعر التعاقدي", accessorFn: (r) => fmtMoney(r.price), meta: { kind: "money" }, cell: ({ row }) => <span className="font-bold">{fmtMoney(row.original.price)}</span> },
     {
@@ -199,7 +199,7 @@ export default function ContractPrices() {
               key: "dossier360",
               kind: "view",
               icon: User,
-              label: "الملف الشامل 360° للعميل",
+              label: "الملف الموحّد للعميل",
               onSelect: () => {
                 if (customerId != null) setDossierCustomerId(customerId);
               },
@@ -263,7 +263,7 @@ export default function ContractPrices() {
       note: "الأسعار الواردة في هذا الملحق خاصة ومعتمدة رسميّاً وتتقدّم على أسعار الفئات الافتراضية.",
       columns: [
         { key: "product", label: "المنتج والصنف" },
-        { key: "sku", label: "الرمز SKU", align: "center" },
+        { key: "sku", label: "رمز الصنف", align: "center" },
         { key: "unit", label: "الوحدة", align: "center" },
         { key: "price", label: "السعر التعاقدي (د.ع)", align: "left" },
         { key: "note", label: "ملاحظات" },
@@ -300,7 +300,7 @@ export default function ContractPrices() {
       format,
       columns: [
         { key: "product", header: "المنتج", map: (r) => variantLabel(r) },
-        { key: "sku", header: "SKU", text: true, map: (r) => r.sku },
+        { key: "sku", header: "رمز الصنف", text: true, map: (r) => r.sku },
         { key: "unitName", header: "الوحدة", map: (r) => r.unitName },
         { key: "price", header: "السعر التعاقدي (د.ع)", money: true, map: (r) => Number(r.price) },
         { key: "isActive", header: "الحالة", map: (r) => (r.isActive ? "نشط" : "معطَّل") },
@@ -392,10 +392,10 @@ export default function ContractPrices() {
                   size="sm"
                   onClick={() => setDossierCustomerId(customerId)}
                   className="gap-1.5"
-                  title="الملف الشامل 360° للعميل"
+                  title="الملف الموحّد للعميل"
                 >
                   <User className="size-4 text-primary" aria-hidden />
-                  الملف الشامل 360°
+                  الملف الموحّد
                 </Button>
                 {customer.data.phone && (
                   <Button
@@ -492,7 +492,7 @@ export default function ContractPrices() {
 
             {/* ── جدول الأسعار التعاقدية ── */}
             {rows.length > 0 && (
-              <UnifiedSearchInput barcode={false} dir="auto" debounceMs={0} wrapperClassName="max-w-xs" value={q} onChange={setQ} placeholder="ابحث بالمنتج/SKU/ملاحظة…" />
+              <UnifiedSearchInput barcode={false} dir="auto" debounceMs={0} wrapperClassName="max-w-xs" value={q} onChange={setQ} placeholder="ابحث بالمنتج أو رمز الصنف أو الملاحظة…" />
             )}
             <DataTable
               columns={columns}

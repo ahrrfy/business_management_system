@@ -469,29 +469,6 @@ export default function Stocktakes() {
         }
       />
 
-      {/* شريط خطوات الدورة */}
-      <Card>
-        <CardContent className="px-3 py-2">
-          <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold">
-            {[
-              "1 إنشاء الجلسة وتحديد النطاق",
-              "2 العدّ الميداني (أعمى)",
-              "3 المراجعة والتدقيق",
-              "4 الاعتماد والتسوية",
-              "5 التقرير النهائي",
-            ].map((s, i) => (
-              <span key={s} className="flex items-center gap-1.5">
-                {i > 0 && <span className="text-border">←</span>}
-                <span className="rounded-full border border-border bg-muted px-2.5 py-1">{s}</span>
-              </span>
-            ))}
-            <span className="me-auto font-normal text-muted-foreground">
-              الفروقات ضمن الحدّ تُعتمد مباشرة، وما يتجاوزه يستوجب قرار مشرف أو إعادة عدّ.
-            </span>
-          </div>
-        </CardContent>
-      </Card>
-
       {/* المؤشرات */}
       <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
         <Stat label="جلسات قيد العدّ الآن" value={!canReadStats ? "—" : statsQ.isLoading ? "…" : fmtInt(stats.counting)} tone="blue" />

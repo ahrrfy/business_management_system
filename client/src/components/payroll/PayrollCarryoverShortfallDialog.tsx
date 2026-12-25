@@ -75,7 +75,7 @@ export function PayrollCarryoverShortfallDialog({
         <div className="space-y-3 py-1 text-sm">
           <div className="rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] p-3 text-xs leading-relaxed">
             أجر الموظفين أدناه في شهر <b>{period}</b> لا يكفي لتغطية كامل السلفة الراتبية الشهرية.
-            بصفتك المالك، يمكنك اعتماد خصم الجزء المتاح الآن وترحيل الرصيد غير المغطى إلى <b>ذمة مستقلة موثقة (OTHER_DEDUCTION)</b> تُحصّل في الأشهر القادمة دون المساس بسند الصرف الأصلي.
+            بصفتك المالك، يمكنك اعتماد خصم الجزء المتاح الآن وترحيل الرصيد غير المغطى إلى <b>ذمة استقطاع تشغيلي مستقلة</b> تُحصّل في الأشهر القادمة دون المساس بسند الصرف الأصلي.
           </div>
 
           <div className="space-y-3">

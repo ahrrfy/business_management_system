@@ -202,7 +202,7 @@ export function PayrollPaymentDialog({
                 </div>
                 {rail.paymentMethod === "CASH" && !roundingDiff.isZero() && (
                   <div className="flex justify-between gap-3 text-[11px] text-muted-foreground">
-                    <span>صافي فرق تقريب النقد (ROUNDING_DIFF)</span>
+                    <span>صافي فرق تقريب النقد</span>
                     <span className="tabular-nums" dir="ltr">{roundingDiff.gt(0) ? "+" : ""}{iqd(roundingDiff.toFixed(2))} د.ع</span>
                   </div>
                 )}

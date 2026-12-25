@@ -851,7 +851,7 @@ export default function Promotions() {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setTermOpen(false)}>إلغاء</Button>
-            <Button className="bg-destructive text-white hover:bg-destructive/90" disabled={createTerm.isPending || updateTerm.isPending} onClick={submitTerm}>{createTerm.isPending || updateTerm.isPending ? "جارٍ…" : editingTermId != null ? "حفظ التعديلات" : "حفظ إجراء الإنهاء"}</Button>
+            <Button variant="destructive" disabled={createTerm.isPending || updateTerm.isPending} onClick={submitTerm}>{createTerm.isPending || updateTerm.isPending ? "جارٍ…" : editingTermId != null ? "حفظ التعديلات" : "حفظ إجراء الإنهاء"}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

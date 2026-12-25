@@ -180,7 +180,7 @@ export function ReceptionWorkspaceHeader({
             ضيق الارتفاع فقط. */}
       <div
         ref={customerSectionRef}
-        className="grid gap-1.5 rounded-xl border border-border/80 bg-muted/20 p-1 xl:grid-cols-[minmax(300px,1.05fr)_minmax(310px,1fr)_minmax(270px,0.95fr)]"
+        className="grid gap-1.5 rounded-xl border border-border/80 bg-muted/20 p-1 lg:grid-cols-3 xl:grid-cols-[minmax(300px,1.05fr)_minmax(310px,1fr)_minmax(270px,0.95fr)]"
       >
         {/* ١ — قناة الوصول: قرار سريع واضح، مع إبقاء هوية العميل عند تبديل القناة. */}
         <section

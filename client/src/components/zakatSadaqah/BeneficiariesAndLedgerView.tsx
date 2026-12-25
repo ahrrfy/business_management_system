@@ -3,6 +3,7 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { Printer } from "lucide-react";
 import { DataTable } from "@/components/data-table/DataTable";
 import { IntlPhoneInput } from "@/components/form/IntlPhoneInput";
+import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -49,6 +50,8 @@ export function BeneficiariesAndLedgerView({
     useState<CharityBeneficiaryCategory>("POOR_FAMILIES");
   const [contactPhone, setContactPhone] = useState("");
   const [locationNote, setLocationNote] = useState("");
+  const [kindFilter, setKindFilter] = useState<"" | "ZAKAT_ASSESSMENT" | "SADAQAH_RUN">("");
+  const [ledgerQuery, setLedgerQuery] = useState("");
 
   const upsertMutation = trpc.zakatSadaqah.upsertBeneficiary.useMutation({
     onSuccess: async () => {
@@ -247,7 +250,7 @@ export function BeneficiariesAndLedgerView({
   );
 
   function printDisbursementLedger() {
-    const rows = (disbursementsQuery.data ?? [])
+    const rows = filteredDisbursements
       .filter((d) => d.receiptStatus !== "REVERSED")
       .map((d) => ({
       voucher: d.voucherNumber ?? `#${d.receiptId}`,
@@ -271,18 +274,87 @@ export function BeneficiariesAndLedgerView({
     });
   }
 
+  const filteredDisbursements = useMemo(() => {
+    const all = disbursementsQuery.data ?? [];
+    const q = ledgerQuery.trim().toLowerCase();
+    return all.filter((d) => {
+      if (kindFilter && d.kind !== kindFilter) return false;
+      if (!q) return true;
+      return (
+        (d.voucherNumber ?? "").toLowerCase().includes(q) ||
+        d.beneficiaryName.toLowerCase().includes(q) ||
+        (d.referenceNumber ?? "").toLowerCase().includes(q)
+      );
+    });
+  }, [disbursementsQuery.data, kindFilter, ledgerQuery]);
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-2.5">
+      <div className="flex flex-wrap lg:flex-nowrap items-center gap-2 rounded-xl border border-border/75 bg-muted/35 px-2.5 py-1.5">
+        <AppSelect
+          value={kindFilter}
+          onValueChange={(v) => setKindFilter(v as typeof kindFilter)}
+          aria-label="نوع الصرف"
+          className="h-8 w-44 text-xs shrink-0"
+        >
+          <option value="">كل سندات الصرف</option>
+          <option value="SADAQAH_RUN">صدقة جارية</option>
+          <option value="ZAKAT_ASSESSMENT">زكاة رأس المال</option>
+        </AppSelect>
+
+        <div className="min-w-48 flex-1">
+          <UnifiedSearchInput
+            barcode={false}
+            debounceMs={0}
+            value={ledgerQuery}
+            onChange={setLedgerQuery}
+            placeholder="بحث برقم سند الصرف أو المستفيد أو المرجع..."
+            className="h-8 text-xs"
+          />
+        </div>
+
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-8 text-xs shrink-0"
+          disabled={filteredDisbursements.length === 0}
+          onClick={printDisbursementLedger}
+        >
+          <Printer className="size-3.5 me-1.5" aria-hidden />
+          {ACTION_LABELS.print} الكشف
+        </Button>
+      </div>
+
+      <Card className="overflow-hidden py-0 gap-0">
+        <div className="flex items-center justify-between gap-2 border-b bg-muted/20 px-3 py-1.5">
+          <h2 className="text-xs font-bold">سجل دفعات وسندات الصرف الفعلية</h2>
+          <span className="text-[11px] text-muted-foreground tabular-nums">
+            {filteredDisbursements.length} سند
+          </span>
+        </div>
+        <CardContent className="p-0">
+          <DataTable
+            embedded
+            bounded={false}
+            searchable={false}
+            columns={disbColumns}
+            data={filteredDisbursements}
+            externalFiltersActive={Boolean(kindFilter || ledgerQuery.trim())}
+            emptyText="لا توجد سندات صرف منفذة بعد."
+          />
+        </CardContent>
+      </Card>
+
       {canManage && (
-        <Card>
-          <CardContent className="p-4">
-            <form onSubmit={onSubmit} className="space-y-3">
-              <div className="text-sm font-bold">
+        <Card className="py-3 gap-0">
+          <CardContent className="px-3.5 py-0">
+            <form onSubmit={onSubmit} className="space-y-2.5">
+              <div className="text-xs font-bold">
                 {editId
                   ? "تعديل جهة مستحقة في الدليل"
-                  : "إضافة سريعة لمصرف شرعي أو عائلة متعففة"}
+                  : "إضافة مصرف شرعي أو عائلة متعففة للدليل"}
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                 <div className="space-y-1">
                   <Label htmlFor="benef-name">الاسم</Label>
                   <Input
@@ -357,35 +429,15 @@ export function BeneficiariesAndLedgerView({
         </Card>
       )}
 
-      <Card>
-        <CardContent className="p-4 space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-bold">سجل دفعات وسندات الصرف الفعلية</h2>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={(disbursementsQuery.data?.length ?? 0) === 0}
-              onClick={printDisbursementLedger}
-            >
-              <Printer className="size-3.5 me-1.5" />
-              {ACTION_LABELS.print} الكشف
-            </Button>
-          </div>
-          <DataTable
-            columns={disbColumns}
-            data={disbursementsQuery.data ?? []}
-            emptyText="لا توجد سندات صرف منفذة بعد."
-          />
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardContent className="p-4 space-y-2">
-          <h2 className="text-sm font-bold">دليل المصارف والجهات المستحقة</h2>
+      <Card className="overflow-hidden py-0 gap-0">
+        <div className="flex items-center justify-between gap-2 border-b bg-muted/20 px-3 py-1.5">
+          <h2 className="text-xs font-bold">دليل المصارف والجهات المستحقة</h2>
+        </div>
+        <CardContent className="p-3">
           <DataTable
             columns={benefColumns}
             data={beneficiariesQuery.data ?? []}
-            emptyText="الدليل فارغ حالياً؛ يمكنك إضافة جهات الصرف المعتمدة لتسريع الصرف الشهري بنقرة واحدة."
+            emptyText="الدليل فارغ حالياً؛ يمكنك إضافة جهات الصرف المعتمدة لتسريع الصرف الشهري."
           />
         </CardContent>
       </Card>

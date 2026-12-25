@@ -357,7 +357,7 @@ export default function CustomerStatement() {
                 label="إرسال كشف الحساب"
               />
             )}
-            <Link href="/ar-aging"><Button variant="outline">أعمار الذمم</Button></Link>
+            <Link href={customerId > 0 ? `/ar-aging?customerId=${customerId}` : "/ar-aging"}><Button variant="outline">أعمار الذمم</Button></Link>
           </>
         }
       />

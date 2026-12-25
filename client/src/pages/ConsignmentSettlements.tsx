@@ -186,7 +186,7 @@ export default function ConsignmentSettlements() {
     <div className="space-y-4">
       <PageHeader
         title="تسويات الأمانة"
-        description="المستحقّ لكل مودِع عن مبيعات بضاعته — تُسوّى بسند صرف يخضع لاعتماد المالك."
+        description="مستحقات المودِعين عن المبيعات وتسويتها بسندات صرف معتمدة."
       />
 
       <Card>
@@ -326,7 +326,7 @@ export default function ConsignmentSettlements() {
               {
                 id: "actions",
                 header: "إجراء",
-                meta: { kind: "actions" },
+                meta: { kind: "actions", stickyActions: false },
                 cell: ({ row }) => {
                   const r = row.original;
                   const owed = D(r.owed);
@@ -378,7 +378,7 @@ export default function ConsignmentSettlements() {
       <Card>
         <CardHeader>
           <CardTitle className="text-base">هوامش الأمانة</CardTitle>
-          <p className="text-xs text-muted-foreground">ربح المكتبة المُحقَّق من بيع بضاعة كل مودِع خلال الفترة (صافي المرتجعات) = المُباع − حصّة المودِع.</p>
+          <p className="text-xs text-muted-foreground">صافي ربح المكتبة خلال الفترة (المُباع ناقص حصّة المودِع).</p>
         </CardHeader>
         <CardContent className="space-y-3">
           <div className="flex flex-wrap items-end gap-3">
@@ -460,7 +460,7 @@ export default function ConsignmentSettlements() {
           {statement.data && (
             <div className="space-y-4">
               <div className="flex items-center justify-between gap-2">
-                <p className="text-xs text-muted-foreground">الفترة من {statement.data.period.startDate} إلى {statement.data.period.endDate}. مستندٌ استرشاديٌّ للمعاينة يرافق سند التسوية.</p>
+                <p className="text-xs text-muted-foreground">الفترة: {statement.data.period.startDate} — {statement.data.period.endDate}</p>
                 <Button variant="outline" size="sm" onClick={printStatement} className="shrink-0 gap-1">
                   <Printer aria-hidden className="size-3.5" /> طباعة الكشف
                 </Button>

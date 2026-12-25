@@ -1219,7 +1219,7 @@ describe("Slice 3 — customizer asset upload, cart identity, studio gating, and
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
         textInput,
-        "شركة الرؤية العربية",
+        "مكتبة ومطبعة العربية",
       );
       textInput.dispatchEvent(new Event("input", { bubbles: true }));
       textInput.dispatchEvent(new Event("change", { bubbles: true }));
@@ -1257,7 +1257,7 @@ describe("Slice 3 — customizer asset upload, cart identity, studio gating, and
     });
 
     expect(exportedCanvasLog).toContain("drawImage");
-    expect(exportedCanvasLog).toContain("fillText:شركة الرؤية العربية");
+    expect(exportedCanvasLog).toContain("fillText:مكتبة ومطبعة العربية");
     expect(latestAssets.previewAssetKey).toBe("customizer/t1/preview/dedicated_canvas_ok.png");
   });
 

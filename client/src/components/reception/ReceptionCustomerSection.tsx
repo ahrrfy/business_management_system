@@ -7,7 +7,7 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { AppSelect } from "@/components/ui/AppSelect";
-import { Users, Sparkles } from "lucide-react";
+import { Users, User } from "lucide-react";
 import { CustomerByPhone } from "@/components/customers/CustomerByPhone";
 import type { CustomerByPhoneApi } from "@/components/customers/useCustomerByPhone";
 import { CustomerSelectionDialog } from "@/components/pos/CustomerSelectionDialog";
@@ -168,7 +168,7 @@ export function ReceptionCustomerSection({
                 className="h-6 gap-1 px-2 text-[10px] font-bold border-primary/30 text-primary hover:bg-primary/10 hover:text-primary shrink-0"
                 title="فتح ملف العميل الشامل"
               >
-                <Sparkles className="size-3" aria-hidden />
+                <User className="size-3" aria-hidden />
                 <span>ملف العميل</span>
               </Button>
             )}
@@ -203,7 +203,7 @@ export function ReceptionCustomerSection({
             >
               <option value="RETAIL">مفرد</option>
               <option value="WHOLESALE">جملة</option>
-              <option value="GOVERNMENT">حكومي</option>
+              <option value="GOVERNMENT">مؤسسات ودوائر</option>
             </AppSelect>
           </div>
         }

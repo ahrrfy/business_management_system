@@ -1,0 +1,435 @@
+import { useState } from "react";
+import { AlignCenterHorizontal, Copy, Lock, RotateCw, Trash2, Unlock } from "lucide-react";
+import {
+  resolvePrintTemplateVars,
+  type PrintFloatingElement,
+  type PrintSurfaceKey,
+  type PrintTemplateContext,
+} from "@shared/printDesignConfig";
+import { qrCodeSvgSync } from "@/lib/printing/qr";
+
+const WEIGHT_MAP = {
+  normal: 400,
+  medium: 600,
+  bold: 700,
+  extrabold: 900,
+} as const;
+
+interface FloatingCanvasLayerProps {
+  elements: PrintFloatingElement[];
+  selectedId: string | null;
+  paperWidthPx: number;
+  zoom: number;
+  snapGrid: boolean;
+  surface: PrintSurfaceKey;
+  sampleCtx: PrintTemplateContext;
+  onSelect: (id: string) => void;
+  onChange: (id: string, patch: Partial<PrintFloatingElement>, commit?: boolean) => void;
+  onDuplicate: (el: PrintFloatingElement) => void;
+  onDelete: (id: string) => void;
+}
+
+/** طبقة عناصر حرة 2D فوق الورقة (سحب حر + تحجيم + تدوير + تحرير نصي مباشر) بنمط Figma/Canva. */
+export function FloatingCanvasLayer({
+  elements,
+  selectedId,
+  paperWidthPx,
+  zoom,
+  snapGrid,
+  surface,
+  sampleCtx,
+  onSelect,
+  onChange,
+  onDuplicate,
+  onDelete,
+}: FloatingCanvasLayerProps) {
+  const [liveHud, setLiveHud] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+
+  if (elements.length === 0) return null;
+
+  const scale = zoom / 100 || 1;
+  const snap = (v: number) => (snapGrid ? Math.round(v / 4) * 4 : Math.round(v));
+
+  const startDrag = (el: PrintFloatingElement, e: React.PointerEvent) => {
+    if (editingId === el.id || el.locked) return;
+    e.preventDefault();
+    e.stopPropagation();
+    onSelect(el.id);
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const origXPx = (el.xPct / 100) * paperWidthPx;
+    const origYPx = el.yPx;
+    let lastXPct = el.xPct;
+    let lastYPx = el.yPx;
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = (ev.clientX - startX) / scale;
+      const dy = (ev.clientY - startY) / scale;
+      const nextXPx = Math.min(paperWidthPx - 20, Math.max(0, snap(origXPx + dx)));
+      const nextYPx = Math.min(1350, Math.max(0, snap(origYPx + dy)));
+      lastXPct = Math.round((nextXPx / paperWidthPx) * 1000) / 10;
+      lastYPx = nextYPx >= 0 ? nextYPx : 0;
+      setLiveHud(`X: ${lastXPct}% · Y: ${lastYPx}px`);
+      onChange(el.id, { xPct: lastXPct, yPx: lastYPx }, false);
+    };
+
+    const onUp = () => {
+      setLiveHud(null);
+      onChange(el.id, { xPct: lastXPct, yPx: lastYPx }, true);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
+  const startResize = (el: PrintFloatingElement, e: React.PointerEvent) => {
+    if (el.locked) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const origW = el.widthPx;
+    const origH = el.heightPx;
+    let nextW = origW;
+    let nextH = origH;
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = (ev.clientX - startX) / scale;
+      const dy = (ev.clientY - startY) / scale;
+      nextW = Math.min(580, Math.max(24, snap(origW + dx)));
+      nextH = Math.min(380, Math.max(20, snap(origH + dy)));
+      setLiveHud(`${nextW} × ${nextH}px`);
+      onChange(el.id, { widthPx: nextW, heightPx: nextH }, false);
+    };
+
+    const onUp = () => {
+      setLiveHud(null);
+      onChange(el.id, { widthPx: nextW, heightPx: nextH }, true);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
+  const startRotate = (el: PrintFloatingElement, e: React.PointerEvent) => {
+    if (el.locked) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const origRot = el.rotation;
+    let nextRot = origRot;
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = (ev.clientX - startX) / scale;
+      nextRot = Math.max(-180, Math.min(180, Math.round((origRot + dx * 0.8) / 5) * 5));
+      setLiveHud(`${nextRot}°`);
+      onChange(el.id, { rotation: nextRot }, false);
+    };
+
+    const onUp = () => {
+      setLiveHud(null);
+      onChange(el.id, { rotation: nextRot }, true);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
+  return (
+    <div className="pointer-events-none absolute inset-0 z-20 overflow-visible">
+      {elements.map((el) => {
+        const selected = selectedId === el.id;
+        const resolvedText = resolvePrintTemplateVars(el.text || el.label, sampleCtx);
+        const inkColor = surface === "thermal80" ? "#000000" : el.color || "#0A6B53";
+        const borderCol = surface === "thermal80" ? "#000000" : el.borderColor || inkColor;
+
+        return (
+          <div
+            key={el.id}
+            onPointerDown={(e) => startDrag(el, e)}
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelect(el.id);
+            }}
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              if (!el.locked && (el.type === "text" || el.type === "stamp" || el.type === "badge")) setEditingId(el.id);
+            }}
+            style={{
+              left: `${el.xPct}%`,
+              top: `${el.yPx}px`,
+              width: `${el.widthPx}px`,
+              height: `${el.heightPx}px`,
+              zIndex: el.zIndex + 10,
+              opacity: el.opacity / 100,
+              transform: `rotate(${el.rotation}deg)`,
+            }}
+            className={`pointer-events-auto absolute select-none ${
+              editingId === el.id ? "cursor-text" : "cursor-move"
+            } ${selected ? "ring-2 ring-sky-500" : "hover:ring-1 hover:ring-dashed hover:ring-sky-500/75"}`}
+          >
+            {/* شريط أدوات عائم فوق العنصر الحر المحدّد */}
+            {selected && (
+              <div
+                dir="rtl"
+                onPointerDown={(e) => e.stopPropagation()}
+                className="absolute -top-7 right-0 z-30 flex items-center gap-0.5 whitespace-nowrap rounded-md bg-slate-900 px-1.5 py-0.5 text-[10px] font-bold text-white shadow-md"
+              >
+                <span className="max-w-[82px] truncate px-0.5">{el.label}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const centerPct = Math.max(0, Math.round((((paperWidthPx - el.widthPx) / 2) / paperWidthPx) * 1000) / 10);
+                    onChange(el.id, { xPct: centerPct }, true);
+                  }}
+                  disabled={el.locked}
+                  className="inline-flex size-5 items-center justify-center rounded hover:bg-white/15 disabled:opacity-35"
+                  title="توسيط أفقي تلقائي"
+                >
+                  <AlignCenterHorizontal className="size-3" />
+                </button>
+                <button
+                  type="button"
+                  onPointerDown={(e) => startRotate(el, e)}
+                  disabled={el.locked}
+                  className="inline-flex size-5 cursor-ew-resize items-center justify-center rounded hover:bg-white/15 disabled:opacity-35"
+                  title="اسحب للتدوير"
+                >
+                  <RotateCw className="size-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChange(el.id, { locked: !el.locked }, true)}
+                  className="inline-flex size-5 items-center justify-center rounded hover:bg-white/15"
+                  title={el.locked ? "فتح القفل" : "قفل الموضع"}
+                >
+                  {el.locked ? <Lock className="size-3 text-amber-300" /> : <Unlock className="size-3" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onDuplicate(el)}
+                  className="inline-flex size-5 items-center justify-center rounded hover:bg-white/15"
+                  title="تكرار العنصر"
+                >
+                  <Copy className="size-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onDelete(el.id)}
+                  className="inline-flex size-5 items-center justify-center rounded text-rose-300 hover:bg-rose-500/25"
+                  title="حذف العنصر"
+                >
+                  <Trash2 className="size-3" />
+                </button>
+              </div>
+            )}
+
+            {/* المحتوى الفعلي للعنصر الحر */}
+            {el.type === "text" && (
+              <div
+                className="flex h-full w-full items-center justify-center overflow-hidden px-1.5 text-center leading-tight"
+                style={{
+                  fontSize: `${el.fontSize ?? 13}px`,
+                  fontWeight: WEIGHT_MAP[el.fontWeight ?? "bold"],
+                  color: inkColor,
+                  backgroundColor: el.bgColor && el.bgColor !== "transparent" ? el.bgColor : undefined,
+                  border: el.borderWidth ? `${el.borderWidth}px solid ${borderCol}` : undefined,
+                  borderRadius: `${el.borderRadius ?? 6}px`,
+                }}
+              >
+                {editingId === el.id ? (
+                  <input
+                    type="text"
+                    autoFocus
+                    value={el.text ?? ""}
+                    onChange={(e) => onChange(el.id, { text: e.target.value }, false)}
+                    onBlur={() => {
+                      setEditingId(null);
+                      onChange(el.id, { text: el.text }, true);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === "Escape") {
+                        setEditingId(null);
+                        onChange(el.id, { text: el.text }, true);
+                      }
+                    }}
+                    className="w-full bg-transparent text-center outline-none"
+                  />
+                ) : (
+                  <span>{resolvedText}</span>
+                )}
+              </div>
+            )}
+
+            {el.type === "stamp" && (
+              <div
+                className="flex h-full w-full flex-col items-center justify-center border-2 border-double px-2 text-center font-black uppercase leading-tight"
+                style={{
+                  fontSize: `${el.fontSize ?? 13}px`,
+                  color: inkColor,
+                  borderColor: borderCol,
+                  borderRadius: `${el.borderRadius ?? 99}px`,
+                  backgroundColor: el.bgColor && el.bgColor !== "transparent" ? el.bgColor : undefined,
+                }}
+              >
+                {editingId === el.id ? (
+                  <input
+                    type="text"
+                    autoFocus
+                    value={el.text ?? ""}
+                    onChange={(e) => onChange(el.id, { text: e.target.value }, false)}
+                    onBlur={() => {
+                      setEditingId(null);
+                      onChange(el.id, { text: el.text }, true);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === "Escape") {
+                        setEditingId(null);
+                        onChange(el.id, { text: el.text }, true);
+                      }
+                    }}
+                    className="w-full bg-transparent text-center outline-none"
+                  />
+                ) : (
+                  <span>{resolvedText}</span>
+                )}
+              </div>
+            )}
+
+            {el.type === "image" && (
+              <img
+                src={el.imageDataUrl || "/logo.png"}
+                alt={el.label}
+                draggable={false}
+                className="h-full w-full object-contain"
+                style={{
+                  filter: surface === "thermal80" ? "grayscale(100%) contrast(1.2)" : undefined,
+                  borderRadius: `${el.borderRadius ?? 0}px`,
+                }}
+              />
+            )}
+
+            {el.type === "qr" && (
+              <div className="flex h-full w-full flex-col items-center justify-center overflow-hidden rounded border border-black bg-white p-1">
+                <div
+                  className="flex flex-1 items-center justify-center overflow-hidden"
+                  dangerouslySetInnerHTML={{
+                    __html: qrCodeSvgSync(
+                      resolvePrintTemplateVars(
+                        el.qrValue?.trim() || el.text?.trim() || "https://alarabiya.online/store",
+                        sampleCtx,
+                      ),
+                      {
+                        size: Math.max(32, Math.min(el.widthPx - 8, el.heightPx - (el.text ? 18 : 8))),
+                        margin: 1,
+                        errorCorrectionLevel: "M",
+                      },
+                    ),
+                  }}
+                />
+                {el.text && <span className="mt-0.5 max-w-full truncate text-[8px] font-bold">{resolvedText}</span>}
+              </div>
+            )}
+
+            {el.type === "badge" && (
+              <div
+                className="flex h-full w-full items-center justify-center px-2 text-center font-black text-white"
+                style={{
+                  fontSize: `${el.fontSize ?? 12}px`,
+                  backgroundColor: inkColor,
+                  borderRadius: `${el.borderRadius ?? 99}px`,
+                }}
+              >
+                {editingId === el.id ? (
+                  <input
+                    type="text"
+                    autoFocus
+                    value={el.text ?? ""}
+                    onChange={(e) => onChange(el.id, { text: e.target.value }, false)}
+                    onBlur={() => {
+                      setEditingId(null);
+                      onChange(el.id, { text: el.text }, true);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === "Escape") {
+                        setEditingId(null);
+                        onChange(el.id, { text: el.text }, true);
+                      }
+                    }}
+                    className="w-full bg-transparent text-center text-white outline-none"
+                  />
+                ) : (
+                  <span>{resolvedText}</span>
+                )}
+              </div>
+            )}
+
+            {el.type === "line" && (
+              <div className="flex h-full w-full items-center">
+                <div
+                  className="w-full"
+                  style={{
+                    height: `${Math.max(1, el.borderWidth ?? 2)}px`,
+                    backgroundColor: borderCol,
+                  }}
+                />
+              </div>
+            )}
+
+            {el.type === "barcode" && (
+              <div className="flex h-full w-full flex-col items-center justify-center overflow-hidden bg-white px-1">
+                <div className="flex w-full flex-1 items-end justify-center gap-[1.5px]">
+                  {[2, 1, 3, 1, 2, 1, 3, 2, 1, 2, 3, 1, 2, 1, 3, 1, 2, 2, 1, 3].map((w, i) => (
+                    <span key={i} className="inline-block h-full bg-black" style={{ width: `${w}px` }} />
+                  ))}
+                </div>
+                <span dir="ltr" className="truncate font-mono text-[8.5px] font-bold">
+                  {resolvedText}
+                </span>
+              </div>
+            )}
+
+            {el.type === "box" && (
+              <div
+                className="h-full w-full"
+                style={{
+                  backgroundColor: el.bgColor && el.bgColor !== "transparent" ? el.bgColor : undefined,
+                  border: `${Math.max(1, el.borderWidth ?? 2)}px solid ${borderCol}`,
+                  borderRadius: `${el.borderRadius ?? 6}px`,
+                }}
+              />
+            )}
+
+            {/* مقبض التحجيم في الزاوية */}
+            {selected && (
+              <button
+                type="button"
+                onPointerDown={(e) => startResize(el, e)}
+                title="اسحب لتغيير العرض والارتفاع"
+                className="absolute -bottom-1.5 -right-1.5 z-30 size-3.5 cursor-nwse-resize rounded-sm border-2 border-white bg-sky-600 shadow-sm"
+              />
+            )}
+
+            {/* مؤشر الإحداثيات الحي أثناء السحب / التحجيم / التدوير */}
+            {selected && liveHud && (
+              <span
+                dir="ltr"
+                className="absolute -bottom-6 left-1/2 z-30 -translate-x-1/2 whitespace-nowrap rounded bg-slate-900 px-1.5 py-0.5 font-mono text-[9.5px] font-bold text-white shadow"
+              >
+                {liveHud}
+              </span>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}

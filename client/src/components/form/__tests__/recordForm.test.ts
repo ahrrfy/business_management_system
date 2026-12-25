@@ -70,6 +70,13 @@ describe("SaveBar — النتيجة وسبب المنع وEsc", () => {
   it("Esc يمرّ إلى useSaveShortcuts بلا مستمعٍ ثانٍ", () => {
     expect(SAVE_BAR).toMatch(/useSaveShortcuts\(\{\s*onSave: \(\) => run\("save", onSave\),\s*onCancel,\s*\}\)/);
   });
+
+  it("يؤجّل عرض شريط الشروط على نموذج إنشاء فارغ حتى يبدأ التعديل أو يحاول الحفظ", () => {
+    expect(RECORD_FORM).toContain('deferBlockers={mode === "create" && !isDirty && !hasEdited}');
+    expect(SAVE_BAR).toContain("const showReasons = blocked && (!deferBlockers || saveAttempted || lockedByRecord);");
+    expect(SAVE_BAR).toContain("{showReasons && (");
+    expect(SAVE_BAR).toContain("title={blocked ? undefined : SAVE_SHORTCUT_HINT}");
+  });
 });
 
 describe("تصنيفُ المآل داخل الغلاف — محاكاةٌ نقيّة لـclassify", () => {

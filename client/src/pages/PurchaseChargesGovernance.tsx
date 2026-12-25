@@ -192,8 +192,6 @@ export default function PurchaseChargesGovernance() {
         title="مصاريف الشراء"
         description="الشحن والكمرك والنقل كمصروف شركة موزّع على مستنداته، بلا تحميل على المخزون."
         icon={<ReceiptText aria-hidden className="size-6" />}
-        backHref="/purchases"
-        backLabel="المشتريات"
         actions={
           <ScopedBranchSelect
             user={me.data}

@@ -177,7 +177,7 @@ export function PaymentPanel({ C, total, subtotal, invoiceDiscountAmount, invoic
 
       {/* طريقة الدفع — زرّان بارزان بألوان مميزة (نقدي أخضر زمردي / بطاقة أزرق ملكي) */}
       {!isSplitPayment && (
-      <div style={{ padding: "5px 11px 3px", flexShrink: 0 }}>
+      <div style={{ padding: dense ? "3px 11px 2px" : "5px 11px 3px", flexShrink: 0 }}>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 7 }}>
           <button type="button" style={payMethodStyle("CASH", method === "CASH")} onClick={() => setMethod("CASH")}>
             <Banknote aria-hidden size={18} /><span>نقدي</span>

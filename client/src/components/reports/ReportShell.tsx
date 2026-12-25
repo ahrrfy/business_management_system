@@ -141,9 +141,9 @@ export function ReportShell({
           {kpis.map((k, i) => {
             const hint = k.hintNode ?? k.hint;
             return (
-              <div key={i} className="min-w-32 flex-1 border-e border-border/70 px-2.5 py-0.5 text-center last:border-e-0">
-                <div className="flex items-center justify-center gap-1 text-2xs text-muted-foreground">
-                  <span className="truncate">
+              <div key={i} className="min-w-fit flex-1 border-e border-border/70 px-3 py-1 text-center last:border-e-0">
+                <div className="flex items-center justify-center gap-1 text-2xs text-muted-foreground whitespace-nowrap">
+                  <span>
                     {splitBidiTokens(k.label).map((tok, idx) =>
                       tok.ltr ? <bdi key={idx} dir="ltr">{tok.text}</bdi> : <span key={idx}>{tok.text}</span>
                     )}
@@ -161,7 +161,7 @@ export function ReportShell({
                     </Popover>
                   )}
                 </div>
-                <p className={cn("truncate text-xs font-bold tabular-nums", TONE_TEXT_CLASS[k.tone ?? "default"])} dir="ltr">
+                <p className={cn("whitespace-nowrap text-xs sm:text-[13px] font-extrabold tabular-nums", TONE_TEXT_CLASS[k.tone ?? "default"])} dir="ltr">
                   {k.value}
                 </p>
               </div>

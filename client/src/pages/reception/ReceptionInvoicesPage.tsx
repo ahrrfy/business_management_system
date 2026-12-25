@@ -38,7 +38,7 @@ export default function ReceptionInvoicesPage() {
     <div className="mx-auto w-full max-w-[1180px] px-4 py-5">
       <StationPageHeader
         title="فواتير المبيعات"
-        description="فواتير محطة الاستقبال — التحصيل، المرتجع، الإلغاء، وإعادة الطباعة من شاشة واحدة."
+        description="تحصيل الفواتير والمرتجعات والإلغاء وإعادة الطباعة."
         Icon={Receipt}
       />
       {branchId == null ? (

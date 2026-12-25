@@ -1,3 +1,4 @@
+import React from "react";
 import { ShoppingBag, ArrowLeft } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { fmtInt } from "@/lib/money";
@@ -40,17 +41,17 @@ export function StorefrontFloatingCart({
           className={`store-floating-cart fixed inset-x-3 sm:inset-x-6 z-50 mx-auto max-w-lg ${className}`}
           style={{ bottom: "calc(1rem + env(safe-area-inset-bottom))" }}
         >
-          <div className="flex items-center justify-between gap-3 rounded-2xl bg-[#1d1d1f]/90 p-2 sm:p-2.5 text-white shadow-xl shadow-slate-950/25 ring-1 ring-white/15 backdrop-blur-[18px] saturate-180">
+          <div className="flex items-center justify-between gap-3 rounded-2xl bg-[#0d241e]/94 p-2 sm:p-2.5 text-white shadow-xl shadow-slate-950/25 ring-1 ring-[#C8940A]/30 backdrop-blur-[18px] saturate-180">
             {/* معلومات السلة وإجمالي المبلغ */}
             <div className="flex items-center gap-2.5 pr-2">
               <div className="relative flex size-9 sm:size-10 shrink-0 items-center justify-center rounded-xl bg-white/12 text-white">
                 <ShoppingBag aria-hidden className="size-4 sm:size-5" />
-                <span className="absolute -top-1.5 -right-1.5 flex h-4 min-w-4 sm:h-5 sm:min-w-5 items-center justify-center rounded-full bg-white px-1 text-[10px] sm:text-[11px] font-bold text-slate-950 shadow-xs tabular-nums">
+                <span className="absolute -top-1.5 -right-1.5 flex h-4 min-w-4 sm:h-5 sm:min-w-5 items-center justify-center rounded-full bg-[#C8940A] px-1 text-[10px] sm:text-[11px] font-extrabold text-[#1d1d1f] shadow-xs tabular-nums">
                   {cartCount}
                 </span>
               </div>
               <div className="min-w-0">
-                <p className="truncate text-[10px] sm:text-[11px] font-medium text-slate-300">
+                <p className="truncate text-[10px] sm:text-[11px] font-medium text-emerald-100/85">
                   {cartCount === 1
                     ? "منتج واحد"
                     : cartCount === 2
@@ -69,7 +70,7 @@ export function StorefrontFloatingCart({
             <button
               type="button"
               onClick={onOpenCart}
-              className="store-action-button flex h-9 sm:h-10 shrink-0 touch-manipulation items-center gap-1.5 rounded-xl bg-white px-3.5 sm:px-4 text-xs font-bold text-slate-950 shadow-xs transition-[transform,background-color] duration-100 ease-out hover:bg-slate-100 active:scale-[0.97] whitespace-nowrap"
+              className="store-action-button flex h-9 sm:h-10 shrink-0 touch-manipulation items-center gap-1.5 rounded-xl bg-[#0A6B53] px-3.5 sm:px-4 text-xs font-extrabold text-white shadow-xs ring-1 ring-white/15 transition-[transform,background-color] duration-100 ease-out hover:bg-[#085743] active:scale-[0.97] whitespace-nowrap"
             >
               <span>إتمام الطلب</span>
               <ArrowLeft aria-hidden className="size-3.5 sm:size-4" />

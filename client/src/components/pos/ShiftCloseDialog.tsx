@@ -195,7 +195,10 @@ export function ShiftCloseDialog({ C, shift, branchId, onClose, onClosed, me, br
 
   // النقد المتوقع يأتي من نفس مصدر حقيقة closeShift على الخادم (DRAWER حصراً).
   const openingD    = D(shift?.openingBalance ?? 0);
-  const isBlindMode = report?.blindMode === true || report?.expectedCash == null;
+  const isBlindMode =
+    report?.blindMode === true ||
+    report?.blindCountProtected === true ||
+    report?.expectedCash == null;
   // ش٤: النقد غير المُزامَن موجود فيزيائياً بالدرج ⇒ يدخل المتوقع المعروض للعدّ.
   const expectedD   =
     !isBlindMode && report?.expectedCash != null

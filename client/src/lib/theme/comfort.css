@@ -70,8 +70,10 @@ body {
   touch-action: manipulation;
 }
 
-/* أدوات القوائم كثيرة الاستخدام تبقى مريحة حتى إن طلبت صفحة قديمة قياساً مضغوطاً. */
+/* أدوات القوائم كثيرة الاستخدام تبقى مريحة ومتساوية الارتفاع والزوايا داخل السطر الواحد. */
 .list-toolbar-actions
+  :is([data-slot="button"], [data-slot="input"], [data-slot="select-trigger"]),
+.list-toolbar-filter-panel
   :is([data-slot="button"], [data-slot="input"], [data-slot="select-trigger"]) {
   min-height: var(--workspace-control-h);
 }
@@ -83,6 +85,89 @@ body {
 .workspace-status-bar
   :is([data-slot="button"], [data-slot="input"], [data-slot="select-trigger"]) {
   min-height: var(--workspace-control-h);
+}
+
+/* توحيد الهندسة الشكلية ومنع ازدواج الإطارات المتداخلة (Zero Box-in-Box):
+   1) الجدول المباشر الملاصق لحواف بطاقة (p-0 / px-0) يندمج مع إطار البطاقة على الشاشة بلا إطار مزدوج، مع الحفاظ على حدود الطباعة.
+   2) الجدول المحاط بحشوة داخل بطاقة يتّخذ نصف القطر الداخلي المتمركز (8px داخل 12px) بلا ظل مزدوج. */
+@media screen {
+  [data-slot="card"] > .print-table-shell,
+  [data-slot="card-content"]:is(.p-0, .px-0) > .print-table-shell,
+  [data-slot="card-content"]:is(.p-0, .px-0) > [data-slot="table-container"][data-grid],
+  [data-slot="card-content"]:is(.p-0, .px-0) > div > .print-table-shell:only-child {
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+  }
+}
+
+[data-slot="card-content"]:not(.p-0):not(.px-0) .print-table-shell,
+[data-slot="card-content"]:not(.p-0):not(.px-0) [data-slot="table-container"][data-grid] {
+  border-radius: var(--ui-radius-control);
+  box-shadow: none;
+}
+
+/* استقرار الأرقام والمجاميع ومنع اهتزاز العرض الأفقي عند تغيّر القيم الحية */
+:is([data-kpi], [data-stat-value], .kpi-value, tfoot td, [data-slot="table-cell"][data-align="end"]) {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ═══ طبقة تجربة macOS Sequoia للصفحات الداخلية (1+2: زمردي العربية + أزرق التحديد لماك) ═══ */
+::selection {
+  background: rgb(0 122 255 / 0.20);
+  color: inherit;
+}
+.dark ::selection {
+  background: rgb(10 132 255 / 0.32);
+  color: #ffffff;
+}
+
+/* انتقال نافذة ماك الانسيابي عند فتح الصفحات الداخلية بدون إبقاء transform يكسر العناصر الثابتة */
+@keyframes macos-window-enter {
+  from {
+    opacity: 0;
+    translate: 0 5px;
+  }
+  to {
+    opacity: 1;
+    translate: none;
+  }
+}
+
+.macos-page-stage {
+  animation: macos-window-enter 175ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .macos-page-stage {
+    animation: none;
+  }
+}
+
+/* روابط السجلات والمستندات داخل الجداول بلون أزرق ماك التفاعلي الواضح */
+.app-main tbody td a[href]:not([data-slot="button"]):not([class*="bg-"]) {
+  color: #0066cc;
+  transition: color 140ms ease;
+}
+.app-main tbody td a[href]:not([data-slot="button"]):not([class*="bg-"]):hover {
+  color: #0051a8;
+}
+.dark .app-main tbody td a[href]:not([data-slot="button"]):not([class*="bg-"]) {
+  color: #58a6ff;
+}
+.dark .app-main tbody td a[href]:not([data-slot="button"]):not([class*="bg-"]):hover {
+  color: #79b8ff;
+}
+
+/* أشرطة تمرير رشيقة وهادئة بنمط macOS داخل مساحات العمل والجداول */
+.app-main,
+.print-table-shell {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(100 116 139 / 0.32) transparent;
+}
+.dark .app-main,
+.dark .print-table-shell {
+  scrollbar-color: rgb(148 163 184 / 0.26) transparent;
 }
 
 /* فلاتر التقارير القديمة رتبت label فوق الحقل. داخل الشريط التشغيلي نسطّح الحاوية فقط،
@@ -120,7 +205,7 @@ body {
     box-shadow: var(--ui-shadow-surface);
   }
 
-  .app-shell > .app-main {
+  .app-shell .app-main {
     width: 100%;
     min-width: 0;
     padding: 1.25rem !important;

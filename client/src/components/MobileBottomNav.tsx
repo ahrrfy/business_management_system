@@ -207,7 +207,10 @@ export function MobileBottomNav({ role, permsOverride, operationPolicy, onOpenMe
   return (
     <nav
       aria-label="التنقّل السريع للهاتف"
-      className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-card/95 backdrop-blur-md border-t border-border/80 shadow-lg px-2 pb-[max(env(safe-area-inset-bottom,0px),0.5rem)] pt-1.5 transition-all"
+      className={cn(
+        "fixed bottom-0 inset-x-0 z-40 bg-card/95 backdrop-blur-md border-t border-border/80 shadow-lg px-2 pb-[max(env(safe-area-inset-bottom,0px),0.5rem)] pt-1.5 transition-all",
+        loc === "/" ? "lg:hidden" : "md:hidden",
+      )}
     >
       <div className="flex items-center justify-around gap-1 max-w-md mx-auto">
         {items.map((item, index) => {

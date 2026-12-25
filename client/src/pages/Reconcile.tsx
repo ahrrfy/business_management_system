@@ -16,11 +16,13 @@ import {
 import {
   AlertTriangle,
   Check,
+  ChevronDown,
+  ChevronUp,
   ClipboardList,
   FileDown,
 } from "lucide-react";
-import { Link } from "wouter";
-import { useMemo, useState } from "react";
+import { Link, useSearch } from "wouter";
+import { useEffect, useMemo, useState } from "react";
 import { DriftSection } from "@/components/reconcile/DriftSection";
 import { DoubleEntryStatus } from "@/components/reconcile/DoubleEntryStatus";
 import { ReconcileReasonDialog } from "@/components/reconcile/ReconcileReasonDialog";
@@ -32,9 +34,49 @@ import type { OpeningAllocation } from "@/components/reconcile/types";
    الأرصدة المُشتقّة والمسجَّلة في الذمم والعهد والمخزون والدفتر.
 ═══════════════════════════════════════════════════════════════ */
 
+function monthBounds(ym: string): { from: string; to: string } {
+  const [yStr, mStr] = ym.split("-");
+  const y = Number(yStr);
+  const m = Number(mStr);
+  if (!Number.isInteger(y) || !Number.isInteger(m) || m < 1 || m > 12) {
+    return { from: "", to: "" };
+  }
+  const pad2 = (n: number) => String(n).padStart(2, "0");
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return { from: `${y}-${pad2(m)}-01`, to: `${y}-${pad2(m)}-${pad2(lastDay)}` };
+}
+
 export default function Reconcile() {
-  const [month, setMonth] = useState(thisMonth());
-  const [branchId, setBranchId] = useState<number | "">("");
+  const searchStr = useSearch();
+  const initialSearch = useMemo(() => {
+    try {
+      const sp = new URLSearchParams(searchStr);
+      const m = sp.get("month")?.trim() ?? "";
+      const b = Number(sp.get("branch"));
+      return {
+        month: /^\d{4}-\d{2}$/.test(m) ? m : thisMonth(),
+        branch: Number.isInteger(b) && b > 0 ? (b as number | "") : ("" as number | ""),
+      };
+    } catch {
+      return { month: thisMonth(), branch: "" as number | "" };
+    }
+  }, [searchStr]);
+
+  const [month, setMonth] = useState(initialSearch.month);
+  const [branchId, setBranchId] = useState<number | "">(initialSearch.branch);
+  const [showMatchedAxes, setShowMatchedAxes] = useState(false);
+
+  useEffect(() => {
+    try {
+      const sp = new URLSearchParams(searchStr);
+      const m = sp.get("month")?.trim() ?? "";
+      if (/^\d{4}-\d{2}$/.test(m)) setMonth(m);
+      if (sp.has("branch")) {
+        const b = Number(sp.get("branch"));
+        setBranchId(Number.isInteger(b) && b > 0 ? b : "");
+      }
+    } catch {}
+  }, [searchStr]);
   const [policyReference, setPolicyReference] = useState("");
   const [policyAccountantName, setPolicyAccountantName] = useState("");
   const [openingAllocationAmounts, setOpeningAllocationAmounts] = useState<
@@ -70,9 +112,9 @@ export default function Reconcile() {
     onSuccess: (result) => {
       notify.ok(
         result.mode === "SHADOW"
-          ? "بدأ وضع الظل وسُجّل القرار في التدقيق."
+          ? "بدأت المطابقة الموازية وسُجّل القرار في سجل التدقيق."
           : result.mode === "ACTIVE"
-            ? "اعتمد الدفتر المزدوج بوضع ACTIVE."
+            ? "اعتُمد الدفتر المزدوج بالوضع الفعّال الرسمي."
             : "أُوقف الدفتر المزدوج مع حفظ اليوميات التاريخية.",
       );
       setReasonOpen(false);
@@ -182,10 +224,10 @@ export default function Reconcile() {
     if (
       !(await confirm({
         variant: "danger",
-        title: "اعتماد الدفتر المزدوج بوضع ACTIVE؟",
+        title: "اعتماد الدفتر المزدوج بالوضع الفعّال الرسمي؟",
         description:
-          "بعد التفعيل سيفشل أي حدث مالي لا يملك خريطة أو بيانات مكتملة، وستتراجع معاملة الأعمال كاملة. هل راجعت كل موانع البوابة وتريد المتابعة؟",
-        confirmText: "اعتماد ACTIVE",
+          "بعد التفعيل الرسمي سيفشل أي حدث مالي لا يملك ربطاً محاسبياً أو بيانات مكتملة، وستتراجع العملية كاملة حفاظاً على توازن الدفاتر. هل راجعت جميع متطلبات البوابة وتريد المتابعة؟",
+        confirmText: "اعتماد التفعيل الرسمي",
       }))
     )
       return;
@@ -385,8 +427,7 @@ export default function Reconcile() {
             </AppSelect>
           </div>
           <p className="max-w-xl text-[11px] text-muted-foreground">
-            نطاق التقرير يتبع تاريخ القيد داخل الشهر والفرع المختارين. بوابة
-            ACTIVE مستقلة وتفحص كل الأحداث منذ بدء الظل على جميع الفروع.
+            نطاق التقرير يتبع تاريخ القيد داخل الشهر والفرع المختارين. بوابة التفعيل الرسمي مستقلة وتفحص كل الأحداث منذ بدء المطابقة الموازية على جميع الفروع.
           </p>
         </CardContent>
       </Card>
@@ -453,118 +494,188 @@ export default function Reconcile() {
             </CardContent>
           </Card>
 
-          <DriftSection
-            title="ذمم العملاء"
-            desc="الفرق بين الرصيد المُشتقّ من الفواتير (إجمالي − مدفوع − مُرتجَع) والمسجَّل في currentBalance."
-            idLabel="رقم العميل"
-            money
-            rows={data.customers}
-            names={customerNames}
-            link={(id) => `/customers-statement?id=${id}`}
-            linkLabel="كشف الحساب"
-          />
+          {(() => {
+            const { from: mFrom, to: mTo } = monthBounds(month);
+            const buildCtxQuery = (extra: Record<string, string | number | undefined>) => {
+              const sp = new URLSearchParams();
+              for (const [k, v] of Object.entries(extra)) {
+                if (v !== undefined && v !== "") sp.set(k, String(v));
+              }
+              if (branchId) sp.set("branch", String(branchId));
+              if (mFrom) sp.set("from", mFrom);
+              if (mTo) sp.set("to", mTo);
+              const qs = sp.toString();
+              return qs ? `?${qs}` : "";
+            };
 
-          <DriftSection
-            title="ذمم الموردين"
-            desc="الفرق بين الرصيد المُشتقّ من المشتريات والتسديدات والمسجَّل على المورد."
-            idLabel="رقم المورد"
-            money
-            rows={data.suppliers}
-            names={supplierNames}
-            link={(id) => `/suppliers-statement?id=${id}`}
-            linkLabel="كشف الحساب"
-          />
+            const sections = [
+              {
+                key: "customers",
+                title: "ذمم الزبائن",
+                desc: "الفرق بين الرصيد المُشتق من الفواتير (الإجمالي − المسدّد − المرتجع) والرصيد الدفتري المسجّل للزبون.",
+                idLabel: "رقم الزبون",
+                money: true,
+                rows: data.customers,
+                names: customerNames,
+                link: (id: number) => `/customers-statement${buildCtxQuery({ id })}`,
+                linkLabel: "كشف الحساب",
+              },
+              {
+                key: "suppliers",
+                title: "ذمم المجهزين",
+                desc: "الفرق بين الرصيد المُشتق من المشتريات والتسديدات والرصيد الدفتري المسجّل للمجهز.",
+                idLabel: "رقم المجهز",
+                money: true,
+                rows: data.suppliers,
+                names: supplierNames,
+                link: (id: number) => `/suppliers-statement${buildCtxQuery({ id })}`,
+                linkLabel: "كشف الحساب",
+              },
+              {
+                key: "delivery",
+                title: "عهدة تحصيلات التوصيل",
+                desc: "الفرق بين مبالغ التحصيل عند التسليم المسلّمة للمندوب والمبالغ المورّدة أو المسوّاة وبين رصيد عهدته المسجّل.",
+                idLabel: "رقم جهة التوصيل",
+                money: true,
+                rows: data.delivery,
+                names: partyNames,
+                link: (id: number) => `/delivery?tab=settlement&party=${id}${branchId ? `&branch=${branchId}` : ""}`,
+                linkLabel: "تسوية التوصيل",
+              },
+              {
+                key: "inventory",
+                title: "أرصدة المخزون",
+                desc: "رصيد مخزني سالب لصنف في فرع — يجب ألا يقل الرصيد الفعلي عن صفر.",
+                idLabel: "رقم الصنف",
+                rows: data.inventory,
+                link: () => `/inventory${branchId ? `?branch=${branchId}` : ""}`,
+                linkLabel: "المخزون",
+                action:
+                  data.inventory.length > 0 ? (
+                    <Link
+                      href={`/stocktakes/new?variants=${Array.from(new Set(data.inventory.map((r) => r.id))).join(",")}&name=${encodeURIComponent("جرد تحقّق — انحرافات التدقيق المالي")}${branchId ? `&branch=${branchId}` : ""}`}
+                    >
+                      <Button
+                        size="sm"
+                        className="inline-flex items-center gap-1.5"
+                      >
+                        <ClipboardList aria-hidden className="size-4" />
+                        أنشئ جلسة جرد لهذه الأصناف
+                      </Button>
+                    </Link>
+                  ) : null,
+              },
+              {
+                key: "ledger",
+                title: "قيود الدفتر والربحية",
+                desc: "قيود لا يتطابق فيها مجمل الربح مع معادلة (الإيراد − كلفة البضاعة المباعة).",
+                idLabel: "رقم القيد",
+                money: true,
+                rows: data.ledger,
+              },
+              {
+                key: "onlineOrders",
+                title: "طلبات المتجر وإرساليات التوصيل",
+                desc: "فروقات حالة أو إسناد بين سجل طلبات المتجر وسجل إرساليات التوصيل تستوجب المراجعة اليدوية.",
+                idLabel: "رقم الطلب",
+                rows: data.onlineOrders ?? [],
+                link: (id: number) => `/store-admin?tab=orders&orderId=${id}${branchId ? `&branch=${branchId}` : ""}`,
+                linkLabel: "فتح الطلب",
+              },
+              {
+                key: "journalOrphans",
+                title: "سطور يومية غير مربوطة بحساب",
+                desc: "سطور قيود يومية مرحّلة تفتقد الربط بحساب في دليل الحسابات المعتمد.",
+                idLabel: "رقم السطر",
+                rows: data.journalOrphans ?? [],
+              },
+              {
+                key: "unbilledGoodsReceipts",
+                title: "وصولات استلام مخزني غير مفوترة",
+                desc: "بضاعة مستلمة ومثبتة مخزنياً لم تقابلها فاتورة شراء مرحّلة في ذمم المجهزين بعد.",
+                idLabel: "رقم وصل الاستلام",
+                money: true,
+                rows: data.unbilledGoodsReceipts ?? [],
+                link: (id: number) => {
+                  const sp = new URLSearchParams();
+                  sp.set("q", String(id));
+                  if (branchId) sp.set("branchId", String(branchId));
+                  return `/purchases?${sp.toString()}`;
+                },
+                linkLabel: "أوامر الشراء",
+              },
+              {
+                key: "employeeAdvances",
+                title: "سلف وذمم الموظفين",
+                desc: "مطابقة مجموع أرصدة السلف المتبقية في الموارد البشرية مع صافي حساب سلف الموظفين في الأستاذ العام.",
+                idLabel: "رقم السلفة / الموظف",
+                money: true,
+                rows: data.employeeAdvances ?? [],
+              },
+            ];
 
-          <DriftSection
-            title="عهدة تحصيلات التوصيل"
-            desc="الفرق بين مبالغ COD المسلّمة للمندوب والمبالغ المورّدة أو المشطوبة وبين رصيده المسجّل."
-            idLabel="رقم جهة التوصيل"
-            money
-            rows={data.delivery}
-            names={partyNames}
-            link={() => "/delivery?tab=parties"}
-            linkLabel="جهات التوصيل"
-          />
+            const driftingSections = sections.filter((s) => s.rows.length > 0);
+            const matchedSections = sections.filter((s) => s.rows.length === 0);
 
-          <DriftSection
-            title="أرصدة المخزون"
-            desc="رصيد سالب لمتغيّر في فرع — يجب ألّا يقلّ عن صفر."
-            idLabel="رقم المتغيّر"
-            rows={data.inventory}
-            link={() => `/inventory`}
-            linkLabel="المخزون"
-            action={
-              data.inventory.length > 0 ? (
-                <Link
-                  href={`/stocktakes/new?variants=${Array.from(new Set(data.inventory.map((r) => r.id))).join(",")}&name=${encodeURIComponent("جرد تحقّق — انحرافات التدقيق المالي")}`}
-                >
-                  <Button
-                    size="sm"
-                    className="inline-flex items-center gap-1.5"
-                  >
-                    <ClipboardList aria-hidden className="size-4" />
-                    أنشئ جلسة جرد لهذه المنتجات
-                  </Button>
-                </Link>
-              ) : null
-            }
-          />
+            return (
+              <>
+                {driftingSections.map(({ key, ...sectionProps }) => (
+                  <DriftSection key={key} {...sectionProps} />
+                ))}
 
-          <DriftSection
-            title="قيود الدفتر"
-            desc="قيود لا يتطابق فيها الربح مع (الإيراد − التكلفة)."
-            idLabel="رقم القيد"
-            money
-            rows={data.ledger}
-          />
-
-          {/*
-            Tier-2 #4 (٢٦/٨): سلامة الربط بين طلب المتجر والإرسالية — أربع حالاتٍ حاكمة
-            (يحسبها `reconcileOnlineOrderConsignmentSync`). العمود «الانحراف» رقمٌ رمزيّ
-            (١ لكل صفّ)، والمحتوى الحاكم في `note` الذي يسمّي الطلب والإرسالية والحالة.
-          */}
-          <DriftSection
-            title="طلبات المتجر × الإرساليات"
-            desc="فروق حالة/إسناد بين onlineOrders وdeliveryConsignments — الإصلاح يدويّ بفتح الطلب."
-            idLabel="رقم الطلب"
-            rows={data.onlineOrders ?? []}
-            link={(id) => `/store-admin?tab=orders&orderId=${id}`}
-            linkLabel="فتح الطلب"
-          />
-
-          {/*
-            Tier-3 #5 (٢٧/٨): أيتام journalLines بلا accountId. الحالة الطبيعية «صفر»: كل
-            سطرٍ POSTED جديد يحمل accountId بعد Tier-3 #2/#4. أيّ صفٍّ هنا يعني إمّا خرقاً
-            من backfill أو drift في `accounts.systemRole` — الإصلاح في السجلاّت التاريخيّة.
-          */}
-          <DriftSection
-            title="أيتام قيود الدفتر"
-            desc="أسطرٌ في journalLines بلا accountId — خرقُ عقد الكاتب بعد أن أصبح الحقل يُملأ تلقائياً من الرأس."
-            idLabel="رقم السطر"
-            rows={data.journalOrphans ?? []}
-          />
-
-          {/*
-            أذونات استلام مخزني غير مفوترة مقابل وسيط GRNI (دليل التحقيق: docs/grni-three-way-matching-playbook.md).
-            الحالة الطبيعية «صفر»: كل إذن استلام NATIVE POSTED يجب أن يقابله فاتورة مورد مرحلة ومطابقة في AP.
-          */}
-          <DriftSection
-            title="أذونات استلام غير مفوترة (GRNI)"
-            desc="أذونات استلام مخزني مرحّلة (POSTED) لم تُربط بفاتورة مورد مرحّلة ومطابقة — وسيط GRNI معلّق بلا ترحيل AP."
-            idLabel="رقم إذن الاستلام"
-            money
-            rows={data.unbilledGoodsReceipts ?? []}
-            link={(id) => `/purchases?search=${id}`}
-            linkLabel="أوامر الشراء"
-          />
-
-          <DriftSection
-            title="سلف وذمم الموظفين"
-            desc="مطابقة مجموع أرصدة السلف النشطة في الموارد البشرية (employeeAdvances.remaining) مع صافي حساب EMPLOYEE_ADVANCES في الدفتر المزدوج."
-            idLabel="المعرّف"
-            money
-            rows={data.employeeAdvances ?? []}
-          />
+                {matchedSections.length > 0 && (
+                  <div className="rounded-xl border border-[var(--sem-pos)]/25 bg-[var(--sem-pos-bg)]/45 px-3.5 py-2.5 transition-colors">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2 min-w-0">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--sem-pos)]">
+                          <Check aria-hidden className="size-3.5 shrink-0" />
+                          المحاور المتطابقة ({matchedSections.length} من {sections.length} — صفر انحراف)
+                        </span>
+                        {!showMatchedAxes && (
+                          <div className="flex flex-wrap items-center gap-1">
+                            {matchedSections.map((s) => (
+                              <span
+                                key={s.key}
+                                className="rounded-full border border-[var(--sem-pos)]/20 bg-background/75 px-2 py-0.5 text-[11px] text-muted-foreground"
+                              >
+                                {s.title}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 shrink-0 gap-1 px-2.5 text-xs text-muted-foreground hover:text-foreground"
+                        onClick={() => setShowMatchedAxes((prev) => !prev)}
+                      >
+                        {showMatchedAxes ? (
+                          <>
+                            <ChevronUp aria-hidden className="size-3.5" />
+                            طيّ المتطابق
+                          </>
+                        ) : (
+                          <>
+                            <ChevronDown aria-hidden className="size-3.5" />
+                            عرض المتطابق
+                          </>
+                        )}
+                      </Button>
+                    </div>
+                    {showMatchedAxes && (
+                      <div className="mt-2.5 space-y-2 border-t border-[var(--sem-pos)]/15 pt-2.5">
+                        {matchedSections.map(({ key, ...sectionProps }) => (
+                          <DriftSection key={key} {...sectionProps} />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </>
+            );
+          })()}
         </>
       )}
 

@@ -111,8 +111,8 @@ const RANGES = [
 ] as const;
 type RangeKey = (typeof RANGES)[number]["key"];
 
-/** تاريخ اليوم **بتوقيت الجهاز** لا UTC: تواريخ البصمات توقيتُ حائطٍ محليّ، وقبل الثالثة
- *  فجراً كان UTC يُرجع «أمس» فيفتح السجلّ على يومٍ فارغ. */
+/** تاريخ اليوم **بتوقيت الجهاز** لا التوقيت الموحّد: تواريخ البصمات توقيتُ حائطٍ محليّ، وقبل الثالثة
+ *  فجراً كان التوقيت الموحّد يُرجع «أمس» فيفتح السجلّ على يومٍ فارغ. */
 function todayLocal(): string {
   return baghdadTodayYmd();
 }
@@ -622,7 +622,7 @@ export default function Attendance() {
       {/* الترويسة */}
       <PageHeader
         title="الحضور والانصراف"
-        description="نظام احتساب بالساعة — أجر اليوم = صافي ساعات العمل × سعر ساعة ذلك اليوم. يدعم الدوام المتصل، الاستراحة/الزمنية، والدوام المجزّأ على فترتين أو أكثر."
+        description="احتساب ساعات العمل اليومية والأجر المستحق وفق التوقيت الموحّد لسجل البصمات (متصل أو مجزّأ)."
         actions={
           <div className="flex items-center gap-2 flex-wrap">
             {canUpdateSettings && <AttendanceSettingsCard />}
@@ -1130,9 +1130,8 @@ function AttendanceSettingsCard() {
         <DialogContent>
           <DialogHeader><DialogTitle>إعدادات احتساب الحضور والأجر</DialogTitle></DialogHeader>
           <div className="space-y-3 text-sm">
-            <p className="text-xs text-muted-foreground rounded-md border p-2 leading-relaxed">
-              ساعات كل يوم وسعر ساعته تُضبط <span className="font-medium">في بطاقة كل موظف</span> — لا هنا،
-              فلكلٍّ جدولُه. هذه الشاشة للإعدادات العامّة التي لا تخصّ موظفاً بعينه.
+            <p className="text-xs text-muted-foreground rounded-md border p-2">
+              ساعات كل يوم وسعر ساعته تُضبط في <span className="font-medium">بطاقة الموظف</span>؛ هذه الإعدادات عامّة للنظام.
             </p>
 
             <div className="rounded-md border p-3 space-y-2">
@@ -1140,18 +1139,16 @@ function AttendanceSettingsCard() {
                 <input type="checkbox" className="size-4 mt-0.5" checked={payOn} onChange={(e) => setPayOn(e.target.checked)} />
                 <span>
                   <span className="font-medium">الأجر بالحضور (للموظفين الشهريّين)</span>
-                  <span className="block text-xs text-muted-foreground mt-0.5 leading-relaxed">
-                    أجر اليوم = صافي ساعات العمل × سعر ساعة اليوم، والمستحقّ = مجموع أيام الشهر. الغياب بلا أجر،
-                    والإجازة المدفوعة يوم دوامٍ كامل، والساعات التي تزيد على ساعات جدول الموظف اليومية تُحسب عملًا إضافياً (أوفر تايم).
+                  <span className="block text-xs text-muted-foreground mt-0.5">
+                    يُحتسب الأجر بصافي ساعات العمل الفعلية؛ الغياب بلا أجر، والإجازة المدفوعة يوم كامل، وما زاد عن الجدول يُحسب إضافياً.
                   </span>
                 </span>
               </label>
               <div className="space-y-1">
                 <Label htmlFor="ap-from">يسري من تاريخ</Label>
                 <Input id="ap-from" type="date" dir="ltr" value={payFrom} disabled={!payOn} onChange={(e) => setPayFrom(e.target.value)} />
-                <p className="text-xs text-muted-foreground leading-relaxed">
-                  إلزاميّ: ما قبل هذا التاريخ يُعامَل دواماً مدفوعاً كاملاً. بدونه تُحتسب أشهرٌ سبقت تشغيل
-                  جهاز الحضور — ولا بيانات فيها — غياباً كاملاً فتُصفَّر رواتبها.
+                <p className="text-xs text-muted-foreground">
+                  إلزامي: ما قبله يُعامل دواماً مدفوعاً كاملاً لحماية الأشهر السابقة لتشغيل البصمة.
                 </p>
               </div>
             </div>
@@ -1159,10 +1156,8 @@ function AttendanceSettingsCard() {
             <div className="rounded-md border p-3 space-y-1">
               <Label htmlFor="max-daily">حارس الساعات — السقف الأعلى لليوم الواحد</Label>
               <Input id="max-daily" type="number" min={1} max={24} step="0.5" dir="ltr" value={maxDaily} onChange={(e) => setMaxDaily(Number(e.target.value))} />
-              <p className="text-xs text-muted-foreground leading-relaxed">
-                يومٌ تتجاوز بصماتُه هذا السقف يُقصّ عنده ويُوسَم «يحتاج تصحيح». ومعه تعمل تنبيهاتٌ أخرى:
-                خروجٌ قبل دخول · بصمة مكرّرة بأقلّ من ٥ دقائق · يومٌ أقلّ من نصف دوام اليوم · بصمة خروجٍ ناقصة.
-                كلُّها تنبيهٌ للمراجعة لا منع — القيمة تبقى وتظهر في قائمة «يحتاج تصحيح».
+              <p className="text-xs text-muted-foreground">
+                اليوم المتجاوز للسقف يُقصّ عنده ويُوسم «يحتاج تصحيح» مع تنبيهات البصمات الناقصة أو المكررة.
               </p>
             </div>
 
@@ -1171,9 +1166,8 @@ function AttendanceSettingsCard() {
                 <input type="checkbox" className="size-4 mt-0.5" checked={nightOn} onChange={(e) => setNightOn(e.target.checked)} />
                 <span>
                   <span className="font-medium">الوردية الليلية العابرة منتصف الليل</span>
-                  <span className="block text-xs text-muted-foreground mt-0.5 leading-relaxed">
-                    بدونها تُسجَّل وردية ٢٢:٠٠ ← ٠٦:٠٠ يومين ببصمةٍ واحدة لكلٍّ ⇒ صفر ساعات وصفر أجر
-                    لليلة عملٍ كاملة. ومعها تُغلق بصمةُ الفجر وردية أمس ولا تفتح يوماً جديداً.
+                  <span className="block text-xs text-muted-foreground mt-0.5">
+                    تُغلق بصمة الفجر وردية اليوم السابق بدل فتح يوم جديد بصمةٍ منفردة.
                   </span>
                 </span>
               </label>
@@ -1184,9 +1178,8 @@ function AttendanceSettingsCard() {
                   value={nightCutoff} disabled={!nightOn}
                   onChange={(e) => setNightCutoff(Number(e.target.value))}
                 />
-                <p className="text-xs text-muted-foreground leading-relaxed">
-                  بصمةٌ قبل هذه الساعة تخصّ وردية اليوم السابق. اضبطها بعد آخر انصرافٍ ليليّ متوقَّع
-                  وقبل أوّل دخولٍ صباحيّ — الافتراضي ٨ صباحاً.
+                <p className="text-xs text-muted-foreground">
+                  البصمة قبل هذه الساعة تتبع وردية أمس (الافتراضي: 8 صباحاً).
                 </p>
               </div>
             </div>

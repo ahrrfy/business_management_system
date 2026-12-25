@@ -21,7 +21,7 @@
  *   `check:branch` — والمكوّن يبني قيمتَه من `useSessionBranchInference` وحدها.
  */
 import { useEffect, useMemo, useState } from "react";
-import { AlertCircle, Building2, Pencil, RefreshCw, Sparkles, X } from "lucide-react";
+import { AlertCircle, Building2, CheckCircle2, Pencil, RefreshCw, X } from "lucide-react";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
@@ -304,7 +304,7 @@ export function InferredField({
         id={id}
         className="flex h-9 items-center gap-2 rounded-md border border-input bg-muted/30 px-3 text-sm"
       >
-        {icon ?? <Sparkles aria-hidden className="size-4 shrink-0 text-muted-foreground" />}
+        {icon ?? <CheckCircle2 aria-hidden className="size-4 shrink-0 text-muted-foreground" />}
         <span className="truncate font-medium">{value}</span>
         {sourceLabel && (
           <span className="text-xs text-muted-foreground">({sourceLabel})</span>

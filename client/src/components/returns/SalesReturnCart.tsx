@@ -68,7 +68,7 @@ export function SalesReturnCart({
           onNotify={(msg, kind) =>
             kind === "error" ? notify.err(msg) : notify.info(msg)
           }
-          placeholder="ابحث بالاسم أو SKU أو امسح الباركود لإضافته للسلة مباشرة... (F2)"
+          placeholder="ابحث بالاسم أو رمز الصنف أو امسح الباركود لإضافته للسلة مباشرة... (F2)"
           compact={true}
           autoFocus={true}
         />
@@ -77,7 +77,7 @@ export function SalesReturnCart({
       <CardContent className="p-3 pt-0">
         {salesCart.length === 0 ? (
           <div className="py-10 border-2 border-dashed rounded-xl text-center flex flex-col items-center justify-center gap-2 text-muted-foreground bg-muted/10">
-            <ShoppingCart className="size-9 text-muted-foreground/40" />
+            <img src="/visuals/empty-cart.webp" alt="" aria-hidden className="mx-auto size-20 object-contain drop-shadow-sm" draggable={false} />
             <p className="font-semibold text-sm">سلة المرتجعات فارغة</p>
             <p className="text-xs max-w-sm">
               استخدم حقل البحث الموحد أعلاه للبحث اليدوي بالاسم أو مسح الباركود
@@ -108,7 +108,7 @@ export function SalesReturnCart({
                         className={cn(
                           "transition-colors duration-700",
                           isRecentlyAdded
-                            ? "bg-emerald-500/20 dark:bg-emerald-500/25 font-medium"
+                            ? "bg-[var(--sem-pos-bg)] font-medium"
                             : "hover:bg-muted/20",
                         )}
                       >
@@ -118,7 +118,7 @@ export function SalesReturnCart({
                             {item.isBundle && (
                               <Badge
                                 variant="secondary"
-                                className="text-[9px] px-1 py-0 bg-blue-100 dark:bg-blue-950 text-blue-800 dark:text-blue-300 border-blue-300"
+                                className="text-[9px] px-1 py-0 bg-[var(--sem-info-bg)] text-[var(--sem-info)] border-[var(--sem-info)]/30"
                               >
                                 بكج
                               </Badge>
@@ -293,7 +293,7 @@ export function SalesReturnCart({
                 </span>
                 <span>
                   المجموع:{" "}
-                  <strong className="text-emerald-700 dark:text-emerald-400 font-mono font-bold text-sm">
+                  <strong className="text-[var(--sem-pos)] font-mono font-bold text-sm">
                     {fmt(String(salesTotal))} د.ع
                   </strong>
                 </span>

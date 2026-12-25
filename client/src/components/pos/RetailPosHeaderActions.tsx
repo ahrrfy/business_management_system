@@ -6,7 +6,7 @@ import { Link } from "wouter";
 import { isWebUsbSupported, openCashDrawer } from "@/lib/printing/print";
 import { notify } from "@/lib/notify";
 import { OfflineSyncChip } from "@/components/offline/OfflineSyncChip";
-import { Printer, Power, Globe, Banknote, Vault, FileText, Maximize2, Minimize2, Receipt } from "lucide-react";
+import { Printer, Power, Globe, Banknote, Vault, Maximize2, Minimize2, Receipt } from "lucide-react";
 import type { ShiftData, PosColors as C } from "./posShared";
 
 export interface RetailPosHeaderActionsProps {
@@ -59,22 +59,14 @@ export function RetailPosHeaderActions({
           وردية #{shift.id}
         </span>
       )}
-      <Link
-        href="/invoices"
-        title="سجل الفواتير"
-        className="inline-flex h-[var(--ui-control)] shrink-0 items-center gap-1.5 rounded-lg border bg-muted/40 px-2.5 text-xs font-bold text-foreground hover:bg-muted"
-      >
-        <FileText aria-hidden size={15} />
-        <span className="hidden xl:inline">الفواتير</span>
-      </Link>
       {shift && (
         <Link
-          href="/vouchers"
-          title="تسجيل وصل صرف أو مصروف نثري سريع"
+          href="/expenses/new"
+          title="تسجيل مصروف نثري سريع"
           className="inline-flex h-[var(--ui-control)] shrink-0 items-center gap-1.5 rounded-lg border bg-muted/40 px-2.5 text-xs font-bold text-foreground hover:bg-muted"
         >
           <Receipt aria-hidden size={15} />
-          <span className="hidden 2xl:inline">مصروف نثري</span>
+          <span className="hidden lg:inline whitespace-nowrap">مصروف نثري</span>
         </Link>
       )}
       <button
@@ -117,7 +109,7 @@ export function RetailPosHeaderActions({
           className="inline-flex h-[var(--ui-control)] shrink-0 items-center gap-1.5 rounded-lg border bg-muted/40 px-2.5 text-xs font-bold"
         >
           <Banknote aria-hidden size={16} />
-          <span className="hidden 2xl:inline">سحب نقدي</span>
+          <span className="hidden lg:inline whitespace-nowrap">سحب نقدي</span>
         </button>
       )}
       {shift && (
@@ -133,7 +125,7 @@ export function RetailPosHeaderActions({
           className="inline-flex h-[var(--ui-control)] shrink-0 items-center gap-1.5 rounded-lg border bg-muted/40 px-2.5 text-xs font-bold active:scale-[0.98] transition-transform"
         >
           <Vault aria-hidden size={16} />
-          <span className="hidden 2xl:inline">فتح الدرج</span>
+          <span className="hidden lg:inline whitespace-nowrap">فتح الدرج</span>
         </button>
       )}
       <button
@@ -143,7 +135,7 @@ export function RetailPosHeaderActions({
         className="inline-flex h-[var(--ui-control)] shrink-0 items-center gap-1.5 rounded-lg border bg-muted/40 px-2.5 text-xs font-bold"
       >
         <Power aria-hidden size={16} />
-        <span className="hidden 2xl:inline">إغلاق الوردية</span>
+        <span className="hidden lg:inline whitespace-nowrap">إغلاق الوردية</span>
       </button>
       <OfflineSyncChip userRole={userRole} placement="inline" />
     </>

@@ -18,7 +18,7 @@ export function DigitalStampOverlay({
   isOpen,
   onClose,
   title = "مُعتمَد رسمياً",
-  subtitle = "نظام إدارة الرؤية العربية",
+  subtitle = "مكتبة ومطبعة العربية",
   referenceNumber,
   actorName,
   variant = "approved",

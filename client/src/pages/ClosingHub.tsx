@@ -1,5 +1,5 @@
 // ClosingHub — وحدة «الإقفال والرقابة المالية» بتبويبات (الإقفال الشهري + تدقيق التوافق +
-// موافقات الائتمان + WIP + إقفال الفترات + الإقفال السنوي). مُركَّبة على مسار /closing.
+// موافقات الائتمان + أوامر قيد التشغيل + إقفال الفترات + الإقفال السنوي). مُركَّبة على مسار /closing.
 import { lazyWithRetry as lazy } from "@/lib/lazyWithRetry";
 import { PageTabs, type HubTab } from "@/components/PageTabs";
 import { CREDIT_APPROVAL_CREATE_GATE, RECONCILE_CONTROL_GATE } from "@/lib/navVisibility";
@@ -21,7 +21,7 @@ const TABS: HubTab[] = [
   },
   { value: "reconcile", label: "تدقيق التوافق المالي", gate: RECONCILE_CONTROL_GATE, Component: Reconcile },
   { value: "credit", label: "موافقات الائتمان", gate: CREDIT_APPROVAL_CREATE_GATE, Component: CreditApprovals },
-  { value: "wip", label: "الإنتاج تحت التنفيذ", gate: { operations: ["reports.wipReport"], managerOnly: true }, Component: WIPReport },
+  { value: "wip", label: "أوامر قيد التشغيل", gate: { operations: ["reports.wipReport"], roles: ["manager", "accountant", "auditor"], module: "reports", level: "READ" }, Component: WIPReport },
   { value: "period", label: "إقفال الفترات", gate: { adminOnly: true }, Component: PeriodLock },
   { value: "yearend", label: "الإقفال السنوي", gate: { operations: ["yearEnd.list"], roles: ["admin", "manager"], module: "reports", level: "FULL" }, Component: YearEnd },
 ];

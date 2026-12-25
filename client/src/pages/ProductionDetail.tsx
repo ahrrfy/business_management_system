@@ -37,7 +37,7 @@ const lineName = (l: ProductionLine) => (l.productName ?? "") + (l.variantName ?
 function lineHeadColumns(nameHeader: string): ColumnDef<ProductionLine, unknown>[] {
   return [
     { id: "name", header: nameHeader, accessorFn: lineName, meta: { width: "wide" }, cell: ({ row }) => lineName(row.original) },
-    { id: "sku", header: "SKU", accessorFn: (l) => l.sku ?? "", meta: { kind: "code" }, cell: ({ row }) => <span className="text-xs">{row.original.sku}</span> },
+    { id: "sku", header: "رمز الصنف", accessorFn: (l) => l.sku ?? "", meta: { kind: "code" }, cell: ({ row }) => <span className="text-xs">{row.original.sku}</span> },
     {
       id: "qty",
       header: "الكمية (أساس)",

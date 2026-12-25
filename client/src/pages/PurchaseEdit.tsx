@@ -834,10 +834,10 @@ export default function PurchaseEdit() {
   const meta = INVOICE_TYPES[INVOICE_TYPE];
 
   return (
-    <div ref={containerRef} dir="rtl" className="flex flex-col gap-3">
-      {stale && <div role="alert" className="rounded-md border p-3 text-sm">
-        تغيّر هذا الأمر لدى مستخدم آخر. مدخلاتك محفوظة ومرتبطة بالنسخة الأصلية؛ راجع الأحدث قبل الحفظ.
-        <button type="button" className="rounded-md border px-3 py-2" disabled={update.isPending} onClick={async () => {
+    <div ref={containerRef} dir="rtl" className="flex flex-col gap-1.5 pb-16">
+      {stale && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-xs leading-relaxed">
+        <span>تغيّر هذا الأمر لدى مستخدم آخر. مدخلاتك محفوظة ومرتبطة بالنسخة الأصلية؛ راجع الأحدث قبل الحفظ.</span>
+        <button type="button" className="rounded-md border px-2.5 py-1 text-xs font-medium" disabled={update.isPending} onClick={async () => {
           if (await confirm({ title: "تحميل النسخة الأحدث", description: "ستُلغى تعديلاتك الحالية ويُحمّل أمر الشراء الأحدث كاملاً.", confirmText: "تحميل الأحدث" })) hydrate();
         }}>تحميل الأحدث وإلغاء تعديلاتي</button>
       </div>}
@@ -884,8 +884,8 @@ export default function PurchaseEdit() {
         currency={state.currency}
       />
 
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-start">
-        <div className="flex min-w-0 flex-1 flex-col gap-2 h-[60vh] min-h-[420px] print:h-auto print:min-h-fit">
+      <div className="flex flex-col gap-2 lg:flex-row lg:items-start">
+        <div className="flex min-w-0 flex-1 flex-col gap-1.5 h-[62vh] min-h-[380px] print:h-auto print:min-h-fit">
           <ProductTable
             items={state.items}
             dispatch={dispatch}
@@ -914,7 +914,7 @@ export default function PurchaseEdit() {
           />
         </div>
 
-        <aside className="flex w-full shrink-0 flex-col gap-2 lg:w-80">
+        <aside className="flex w-full shrink-0 flex-col gap-1.5 lg:w-80">
           <PurchaseShippingCard
             shippingCost={shippingCost}
             onShippingCostChange={setShippingCost}
@@ -979,19 +979,18 @@ export default function PurchaseEdit() {
             onApplyAsDiscount={applyDifferenceAsDiscount}
             canDistribute={D(totals.subtotal).gt(0)}
           />
-          <section className="space-y-2 rounded-xl border bg-card px-4 py-3">
-            <Label htmlFor="purchase-revision-reason">سبب المراجعة</Label>
+          <section className="space-y-1.5 rounded-xl border bg-card px-3 py-2.5">
+            <Label htmlFor="purchase-revision-reason" className="text-xs">سبب المراجعة</Label>
             <Textarea
               id="purchase-revision-reason"
               value={revisionReason}
               maxLength={500}
-              rows={3}
+              rows={2}
               placeholder="مثال: تعديل كمية البند الثاني وفق عرض المورد المحدّث"
               onChange={(event) => setRevisionReason(event.target.value)}
             />
-            <p className="text-xs text-muted-foreground">
-              مطلوب ويُحفظ مع المراجعة الجديدة؛ الاعتماد اللاحق يطابق هذه النسخة
-              تحديداً.
+            <p className="text-[11px] text-muted-foreground">
+              مطلوب لتوثيق المراجعة ومطابقة الاعتماد.
             </p>
           </section>
           {state.currency === "USD" && landed.rate.gt(0) && (

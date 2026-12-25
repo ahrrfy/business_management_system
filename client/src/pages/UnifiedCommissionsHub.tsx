@@ -25,10 +25,7 @@ import {
   ShieldAlert,
   Undo2,
   RefreshCw,
-  Sparkles,
-  Store,
   UserCheck,
-  Receipt,
   Check,
   ArrowRightLeft,
 } from "lucide-react";
@@ -328,15 +325,7 @@ export default function UnifiedCommissionsHub() {
       {/* الترويسة الرئيسية لمحطة عمل العمولات */}
       <PageHeader
         title="مركز إدارة العمولات والأهداف"
-        description="محطة عمل موحدة تجمع كشوفات وتشغيلات العمولات، الأهداف الشهرية، هيكل الخطط، وسياسات إسناد صالة العرض والمبيعات."
-        actions={
-          <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" onClick={handleRefreshAll}>
-              <RefreshCw className="size-4" aria-hidden />
-              تحديث البيانات
-            </Button>
-          </div>
-        }
+        description="كشوفات العمولات الشهرية، الأهداف، الخطط، وسياسات إسناد المبيعات."
       />
 
       {/* لوحة المؤشرات العليا الحية (Live Interactive Executive KPI Summary Cockpit) */}
@@ -459,7 +448,7 @@ export default function UnifiedCommissionsHub() {
             </div>
             <div className="mt-0.5 text-[11px] text-muted-foreground">
               {kpiData.runStatus === "approved"
-                ? "معتمدة من مراجع مستقل (SOD)"
+                ? "معتمدة من مراجع مستقل"
                 : kpiData.runStatus === "draft"
                   ? kpiData.canSelfApprove
                     ? "جاهزة للمراجعة والاعتماد"
@@ -503,69 +492,75 @@ export default function UnifiedCommissionsHub() {
             aria-hidden
           />
           <div className="text-xs text-muted-foreground">
-            <span className="font-bold text-foreground me-1">تحذير فصل المهام (SOD):</span>
-            أنت من أنشأ هذه المسودة، ويلزم اعتمادها من مراجع/مدير آخر لضمان الحوكمة المؤسسية.
+            <span className="font-bold text-foreground me-1">تحذير فصل المهام:</span>
+            أنت من أنشأ هذه المسودة؛ يلزم اعتمادها من مدير أو مراجع آخر.
           </div>
         </Card>
       )}
 
-      {/* شريط التحكم المجزأ بين الأقسام (Segmented View Controls - Zero Draft Loss) */}
-      <div className="flex items-center gap-1.5 border-b border-border pb-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        <button
-          type="button"
-          onClick={() => handleViewChange("runs")}
-          className={cn(
-            "inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-all shrink-0 cursor-pointer",
-            activeView === "runs"
-              ? "bg-primary text-primary-foreground shadow-sm"
-              : "bg-card border border-border text-muted-foreground hover:bg-accent hover:text-foreground",
-          )}
-        >
-          <Calculator className="size-3.5" aria-hidden />
-          احتساب وتشغيل العمولات
-        </button>
+      {/* شريط التحكم المجزأ بين الأقسام بنمط macOS Segmented Control (Zero Draft Loss) */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex max-w-full items-center gap-1 rounded-xl border border-border/75 bg-muted/55 p-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <button
+            type="button"
+            onClick={() => handleViewChange("runs")}
+            className={cn(
+              "inline-flex h-7.5 items-center gap-1.5 rounded-lg border px-3 text-xs font-bold transition-all shrink-0 cursor-pointer",
+              activeView === "runs"
+                ? "border-border/80 bg-card text-foreground shadow-xs"
+                : "border-transparent text-muted-foreground hover:bg-background/60 hover:text-foreground",
+            )}
+          >
+            <Calculator className="size-3.5" aria-hidden />
+            احتساب وتشغيل العمولات
+          </button>
 
-        <button
-          type="button"
-          onClick={() => handleViewChange("targets")}
-          className={cn(
-            "inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-all shrink-0 cursor-pointer",
-            activeView === "targets"
-              ? "bg-primary text-primary-foreground shadow-sm"
-              : "bg-card border border-border text-muted-foreground hover:bg-accent hover:text-foreground",
-          )}
-        >
-          <Target className="size-3.5" aria-hidden />
-          الأهداف الشهرية
-        </button>
+          <button
+            type="button"
+            onClick={() => handleViewChange("targets")}
+            className={cn(
+              "inline-flex h-7.5 items-center gap-1.5 rounded-lg border px-3 text-xs font-bold transition-all shrink-0 cursor-pointer",
+              activeView === "targets"
+                ? "border-border/80 bg-card text-foreground shadow-xs"
+                : "border-transparent text-muted-foreground hover:bg-background/60 hover:text-foreground",
+            )}
+          >
+            <Target className="size-3.5" aria-hidden />
+            الأهداف الشهرية
+          </button>
 
-        <button
-          type="button"
-          onClick={() => handleViewChange("plans")}
-          className={cn(
-            "inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-all shrink-0 cursor-pointer",
-            activeView === "plans"
-              ? "bg-primary text-primary-foreground shadow-sm"
-              : "bg-card border border-border text-muted-foreground hover:bg-accent hover:text-foreground",
-          )}
-        >
-          <Layers className="size-3.5" aria-hidden />
-          خطط العمولات
-        </button>
+          <button
+            type="button"
+            onClick={() => handleViewChange("plans")}
+            className={cn(
+              "inline-flex h-7.5 items-center gap-1.5 rounded-lg border px-3 text-xs font-bold transition-all shrink-0 cursor-pointer",
+              activeView === "plans"
+                ? "border-border/80 bg-card text-foreground shadow-xs"
+                : "border-transparent text-muted-foreground hover:bg-background/60 hover:text-foreground",
+            )}
+          >
+            <Layers className="size-3.5" aria-hidden />
+            خطط العمولات
+          </button>
 
-        <button
-          type="button"
-          onClick={() => handleViewChange("attribution")}
-          className={cn(
-            "inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-all shrink-0 cursor-pointer",
-            activeView === "attribution"
-              ? "bg-primary text-primary-foreground shadow-sm"
-              : "bg-card border border-border text-muted-foreground hover:bg-accent hover:text-foreground",
-          )}
-        >
-          <Users className="size-3.5" aria-hidden />
-          إسناد صالة العرض والمبيعات
-        </button>
+          <button
+            type="button"
+            onClick={() => handleViewChange("attribution")}
+            className={cn(
+              "inline-flex h-7.5 items-center gap-1.5 rounded-lg border px-3 text-xs font-bold transition-all shrink-0 cursor-pointer",
+              activeView === "attribution"
+                ? "border-border/80 bg-card text-foreground shadow-xs"
+                : "border-transparent text-muted-foreground hover:bg-background/60 hover:text-foreground",
+            )}
+          >
+            <Users className="size-3.5" aria-hidden />
+            إسناد صالة العرض والمبيعات
+          </button>
+        </div>
+        <Button variant="outline" size="sm" className="h-8" onClick={handleRefreshAll}>
+          <RefreshCw className="size-3.5" aria-hidden />
+          تحديث البيانات
+        </Button>
       </div>
 
       <EmbeddedPageHeaderProvider>
@@ -618,7 +613,7 @@ export default function UnifiedCommissionsHub() {
                 onClick={() => setShowAttributionGuide((v) => !v)}
                 className="cursor-pointer select-none inline-flex items-center gap-1 rounded-md border border-primary/20 bg-primary/5 px-2.5 py-1 text-xs font-semibold text-primary hover:bg-primary/10"
               >
-                <Sparkles className="size-3.5" aria-hidden />
+                <ArrowRightLeft className="size-3.5" aria-hidden />
                 هندسة إسناد المبيعات (نمطان معتمدان)
               </button>
             </div>
@@ -627,7 +622,7 @@ export default function UnifiedCommissionsHub() {
                 <div className="space-y-0.5">
                   <div className="font-bold text-foreground flex items-center gap-1">
                     <Check className="size-3 text-primary" aria-hidden />
-                    إسناد مباشر (Direct - 100%)
+                    إسناد مباشر (100%)
                   </div>
                   <div className="text-[11px] text-muted-foreground">
                     تُسند المبيعات والعمولة بالكامل لموظف المبيعات الذي باشر الفاتورة.
@@ -636,7 +631,7 @@ export default function UnifiedCommissionsHub() {
                 <div className="space-y-0.5">
                   <div className="font-bold text-foreground flex items-center gap-1">
                     <ArrowRightLeft className="size-3 text-[var(--sem-info)]" aria-hidden />
-                    عمولة مقسمة (Split Ratio)
+                    عمولة مقسمة (نسبة مشتركة)
                   </div>
                   <div className="text-[11px] text-muted-foreground">
                     تقسيم نسبة الفاتورة بين البائع الأساسي والمشارك الثانوي وفق نسب الإسناد الفعلية.

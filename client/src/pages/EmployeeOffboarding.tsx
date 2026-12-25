@@ -5,7 +5,7 @@ import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAcc
 // «أغلق الوردية من هنا» تخلق باباً ثانياً بلا الحوكمة نفسها — وهذا ما تتجنّبه الشاشة.
 import { useEffect, useState } from "react";
 import { Link, useSearch } from "wouter";
-import { AlertTriangle, CheckCircle2, ExternalLink, ShieldAlert, UserMinus } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ExternalLink, ShieldAlert } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { fmt } from "@/lib/money";
 import { PageHeader } from "@/components/PageHeader";
@@ -39,10 +39,10 @@ export default function EmployeeOffboarding() {
   const rows = (list.data as { rows?: Array<{ id: number; firstName: string; lastName: string }> } | undefined)?.rows ?? [];
 
   return (
-    <div className="space-y-4 p-4">
+    <div className="space-y-3">
       <PageHeader
         title="تصفية خروج الموظف"
-        description="كل ما يربط الموظّف بالنظام قبل إنهاء خدمته — وردية، عهدة، سلفة، عمولة، توصيل، جلسات."
+        description="فحص ذمّة الموظّف عبر الورديات والعُهد والسلف والعمولات والتوصيل والجلسات قبل إنهاء خدمته — يُعالَج كل بند من شاشته المخوَّلة."
       />
 
       <Card>
@@ -123,12 +123,11 @@ export default function EmployeeOffboarding() {
                   <Card
                     key={item.key}
                     className={cn(
-                      "border-r-4",
                       isHardBlocker
-                        ? "border-r-destructive"
+                        ? "border-destructive/45 bg-destructive/5"
                         : isSettledInTerm
-                          ? "border-r-primary"
-                          : "border-r-[var(--sem-warn)]",
+                          ? "border-primary/40 bg-primary/5"
+                          : "border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)]/40",
                     )}
                   >
                     <CardHeader className="flex flex-row items-start justify-between gap-2 pb-2">
@@ -188,11 +187,6 @@ export default function EmployeeOffboarding() {
               })}
             </div>
           )}
-
-          <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <UserMinus aria-hidden className="size-3.5" />
-            هذه الشاشة تشخّص ولا تُنفّذ — كل بند يُعالَج من شاشته المخوَّلة بحوكمتها.
-          </p>
         </>
       )}
     </div>

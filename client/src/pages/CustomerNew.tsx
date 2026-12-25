@@ -50,7 +50,7 @@ type CreditMode = "none" | "limit" | "unlimited";
 const PRICE_OPTIONS: { v: PriceTier; l: string }[] = [
   { v: "RETAIL", l: "مفرد" },
   { v: "WHOLESALE", l: "جملة" },
-  { v: "GOVERNMENT", l: "حكومي" },
+  { v: "GOVERNMENT", l: "مؤسسات ودوائر" },
 ];
 
 /** فئة السعر المقترحة حسب نوع العميل. */
@@ -245,7 +245,6 @@ export default function CustomerNew() {
     <div className="space-y-4">
       <PageHeader
         title="إضافة عميل"
-        description="سجّل عميلاً جديداً ببياناته وفئة سعره وسقف ائتمانه."
         actions={
           // زرّ لا رابط: يمرّ بنفس تأكيد Esc (handleCancel) — نقرة الفأرة لا تتجاوز تحذير فقد البيانات.
           // نتركه في `actions` (لا `backHref`) لأنّه يستدعي تأكيداً قبل الرجوع؛ backHref رابطٌ مباشر يتخطّاه.
@@ -282,7 +281,7 @@ export default function CustomerNew() {
               onValueChange={(value) => onTypeChange(value as CustomerType)}
             >
               {TYPE_OPTIONS.map((t) => (
-                <option key={t} value={t}>{t}</option>
+                <option key={t} value={t}>{t === "حكومي" ? "مؤسسات ودوائر" : t}</option>
               ))}
             </AppSelect>
           </div>

@@ -78,7 +78,7 @@ export function ActionButtons({
     availableActions.includes(action);
 
   return (
-    <section className="flex flex-col gap-2 rounded-xl border bg-card p-4">
+    <section className="flex flex-col gap-1.5 rounded-xl border bg-card p-3">
       <div className="mb-0.5 flex items-center gap-1.5 text-xs font-extrabold">
         <Zap aria-hidden className="size-4" /> الإجراءات
       </div>
@@ -96,7 +96,7 @@ export function ActionButtons({
             `${primaryLabel ?? "حفظ واعتماد"} (F4)`
           }
           className={cn(
-            "h-11 w-full text-sm font-bold text-white",
+            "h-9.5 w-full text-sm font-bold text-white",
             hasItems && typeInfo.colorBg,
           )}
         >
@@ -119,7 +119,7 @@ export function ActionButtons({
               variant="outline"
               onClick={() => onAction("draft")}
               title="حفظ كمسوّدة — بلا اعتماد، قابلة للاستكمال لاحقاً"
-              className="h-11 border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] text-[var(--sem-warn)] hover:bg-[var(--sem-warn-bg)]/80"
+              className="h-9 border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] text-xs text-[var(--sem-warn)] hover:bg-[var(--sem-warn-bg)]/80"
             >
               <FilePen aria-hidden className="size-4" /> مسوّدة
             </Button>
@@ -131,7 +131,7 @@ export function ActionButtons({
               disabled={!hasItems}
               onClick={() => onAction("print")}
               title={!hasItems ? "أضف منتجاً واحداً على الأقل" : `${printLabel ?? "حفظ وطباعة"} (F9)`}
-              className="h-11"
+              className="h-9 text-xs"
             >
               <Printer aria-hidden className="size-4" /> {printLabel ?? "حفظ وطباعة"}
               <kbd className="ms-1 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] font-bold">F9</kbd>
@@ -147,7 +147,7 @@ export function ActionButtons({
               type="button"
               variant="outline"
               onClick={() => onAction("send")}
-              className="h-11 border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] text-[var(--sem-pos)] hover:bg-[var(--sem-pos-bg)]/80"
+              className="h-9 border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] text-xs text-[var(--sem-pos)] hover:bg-[var(--sem-pos-bg)]/80"
             >
               <Send aria-hidden className="size-4" /> إرسال
             </Button>
@@ -157,7 +157,7 @@ export function ActionButtons({
               type="button"
               variant="outline"
               onClick={() => onAction("pdf")}
-              className="h-11"
+              className="h-9 text-xs"
             >
               <FileText aria-hidden className="size-4" /> تصدير PDF
             </Button>
@@ -171,7 +171,7 @@ export function ActionButtons({
           variant="outline"
           disabled={!hasItems}
           onClick={() => onAction("convert")}
-          className="h-11 w-full border-primary/40 bg-primary/10 text-primary hover:bg-primary/20"
+          className="h-9.5 w-full border-primary/40 bg-primary/10 text-xs text-primary hover:bg-primary/20"
         >
           <RefreshCw aria-hidden className="size-4" /> تحويل إلى فاتورة بيع
         </Button>

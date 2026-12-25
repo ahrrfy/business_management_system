@@ -115,7 +115,7 @@ const STATUS_CLS: Record<string, string> = {
   SENT: "bg-[var(--sem-info-bg)] text-[var(--sem-info)]",
   ACCEPTED: "bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]",
   REJECTED: "bg-[var(--sem-neg-bg)] text-[var(--sem-neg)]",
-  CONVERTED: "bg-violet-100 text-violet-700",
+  CONVERTED: "bg-violet-100 text-violet-800 dark:bg-violet-500/20 dark:text-violet-300",
   EXPIRED: "bg-[var(--sem-warn-bg)] text-[var(--sem-warn)]",
 };
 /**

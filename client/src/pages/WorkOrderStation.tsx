@@ -92,7 +92,7 @@ const materialColumns: ColumnDef<WorkOrderMaterialRow, unknown>[] = [
       );
     },
   },
-  { id: "sku", header: "SKU", accessorFn: (m) => m.sku ?? "—", meta: { kind: "code" }, cell: ({ row }) => <span className="text-xs">{row.original.sku ?? "—"}</span> },
+  { id: "sku", header: "رمز الصنف", accessorFn: (m) => m.sku ?? "—", meta: { kind: "code" }, cell: ({ row }) => <span className="text-xs">{row.original.sku ?? "—"}</span> },
   { id: "baseQuantity", header: "الكمية (أساس)", accessorFn: (m) => formatQuantity(m.baseQuantity), meta: { kind: "number", align: "center" }, sortingFn: (a, b) => Number(a.original.baseQuantity ?? 0) - Number(b.original.baseQuantity ?? 0), cell: ({ row }) => formatQuantity(row.original.baseQuantity) },
 ];
 
@@ -357,7 +357,7 @@ function StationDetail({ id, onChanged, canOperateWorkOrders }: { id: number; on
       {d.kanbanState === "BLOCKED" && d.status !== "DELIVERED" && d.status !== "CANCELLED" && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--sem-warn)]/50 bg-[var(--sem-warn-bg)] px-3.5 py-2.5 text-xs text-[var(--sem-warn)]" role="alert">
           <div>
-            <p className="font-extrabold">امر الشغل موقوف مؤقتا (BLOCKED)</p>
+            <p className="font-extrabold">أمر الشغل موقوف مؤقتاً</p>
             <p className="mt-0.5 text-foreground/85">{d.blockedReason?.trim() || "توجد ملاحظة او تحديث تصميم يتطلب المراجعة ورفع الايقاف قبل المتابعة."}</p>
           </div>
           {(canStart || canMarkReady) && (

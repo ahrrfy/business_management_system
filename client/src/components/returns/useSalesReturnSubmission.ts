@@ -218,7 +218,7 @@ export function useSalesReturnSubmission(
     } else if (settlementMethod === "STORE_CREDIT") {
       if (!salesCustomerId) {
         notify.warn(
-          "طريقة استرداد رصيد المتجر تتطلب اختيار عميل مسجل في CRM لإيداع الرصيد في حسابه",
+          "طريقة استرداد رصيد المتجر تتطلب اختيار عميل مسجل في سجل الزبائن لإيداع الرصيد في حسابه",
         );
         return;
       }

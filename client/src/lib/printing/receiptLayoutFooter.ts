@@ -8,14 +8,40 @@ import {
   receiptTextLines,
 } from "./receiptLayout";
 import { receiptStorefrontModel } from "./receiptStorefront";
+import { getActivePrintDesign } from "./printDesignStore";
+import { RICH_FLOW_BLOCK_KINDS } from "./customPrintBlocksHtml";
+import {
+  defaultPrintDesignConfig,
+  evaluatePrintCondition,
+  resolvePrintTemplateVars,
+  type PrintTemplateContext,
+} from "@shared/printDesignConfig";
 
-/** Compact ~17.5mm (140px) storefront QR + 2-column compact contacts grid; zero information loss. */
+/** Compact ~17.5mm (140px) storefront QR + 2-column compact contacts grid + live Print Studio blocks & stamps. */
 export function drawReceiptFooter(
   ctx: CanvasRenderingContext2D,
   data: ReceiptBrowserData,
   assets: ReceiptAssets,
   top: number,
 ): number {
+  const design = getActivePrintDesign().thermal80;
+  const defDesign = defaultPrintDesignConfig().thermal80;
+  const tplCtx: PrintTemplateContext = {
+    invoiceNumber: data.receiptNumber,
+    date: data.date,
+    time: data.time,
+    customerName: data.customerName,
+    customerPhone: data.customerPhone,
+    cashierName: data.cashierName,
+    shiftId: data.shiftId,
+    total: String(data.total ?? ""),
+    itemCount: data.items.length,
+    hasDiscount: Number(data.discount ?? 0) > 0,
+    hasDelivery: Boolean(data.delivery),
+    isCredit: Number(data.remainingAmount ?? data.credit ?? 0) > 0,
+    numericTotal: Number(data.total ?? 0) || 0,
+  };
+
   let y = top + 2;
   receiptRule(ctx, y);
   const store = receiptStorefrontModel();
@@ -40,7 +66,25 @@ export function drawReceiptFooter(
     return curY;
   };
 
-  if (assets.storefront) {
+  const footerHeadline =
+    design.footerNote && design.footerNote !== defDesign.footerNote
+      ? resolvePrintTemplateVars(design.footerNote, tplCtx)
+      : "شكراً لتسوقكم معنا";
+  const qrCaptionText =
+    design.qrCaption && design.qrCaption !== defDesign.qrCaption
+      ? resolvePrintTemplateVars(design.qrCaption, tplCtx)
+      : "امسح الرمز للتسوق عبر متجرنا الإلكتروني";
+  const addressText =
+    design.showAddress
+      ? design.customAddressText?.trim()
+        ? resolvePrintTemplateVars(design.customAddressText, tplCtx)
+        : CO.address
+      : "";
+
+  const qrBlock = design.blocks.find((b) => b.kind === "qr_verify");
+  const showQrBlock = !qrBlock || (qrBlock.visible && evaluatePrintCondition(qrBlock.condition, tplCtx));
+
+  if (showQrBlock && assets.storefront) {
     const blockTop = y + 6;
     ctx.save();
     ctx.imageSmoothingEnabled = false;
@@ -51,22 +95,38 @@ export function drawReceiptFooter(
     const colW = W - PAD - colLeft;
     const colCenter = colLeft + colW / 2;
     let textY = blockTop + 22;
-    textY = centeredIn("شكراً لتسوقكم معنا", "800 18px Cairo, sans-serif", 21, colCenter, colW, textY);
-    textY = centeredIn("امسح الرمز للتسوق عبر متجرنا الإلكتروني", "800 15px Cairo, sans-serif", 19, colCenter, colW, textY);
+    textY = centeredIn(footerHeadline, "800 18px Cairo, sans-serif", 21, colCenter, colW, textY);
+    textY = centeredIn(qrCaptionText, "800 15px Cairo, sans-serif", 19, colCenter, colW, textY);
     textY = centeredIn(store.displayUrl, "800 16px Cairo, sans-serif", 19, colCenter, colW, textY);
-    textY = centeredIn(CO.address, "700 15px Cairo, sans-serif", 18, colCenter, colW, textY);
+    if (addressText) {
+      textY = centeredIn(addressText, "700 15px Cairo, sans-serif", 18, colCenter, colW, textY);
+    }
     y = Math.max(blockTop + qrSize, textY - 12) + 18;
   } else {
     y += 18;
     const fullW = W - PAD * 2;
-    y = centeredIn("شكراً لتسوقكم معنا", "800 18px Cairo, sans-serif", 20, W / 2, fullW, y);
-    y = centeredIn("امسح الرمز للتسوق عبر متجرنا الإلكتروني", "800 15px Cairo, sans-serif", 18, W / 2, fullW, y);
-    y = centeredIn(store.displayUrl, "800 16px Cairo, sans-serif", 18, W / 2, fullW, y);
-    y = centeredIn(CO.address, "700 15px Cairo, sans-serif", 18, W / 2, fullW, y);
+    y = centeredIn(footerHeadline, "800 18px Cairo, sans-serif", 20, W / 2, fullW, y);
+    if (showQrBlock) {
+      y = centeredIn(qrCaptionText, "800 15px Cairo, sans-serif", 18, W / 2, fullW, y);
+      y = centeredIn(store.displayUrl, "800 16px Cairo, sans-serif", 18, W / 2, fullW, y);
+    }
+    if (addressText) {
+      y = centeredIn(addressText, "700 15px Cairo, sans-serif", 18, W / 2, fullW, y);
+    }
   }
 
   // أرقام هواتف الفروع والأقسام في شبكة متراصة ثنائية الأعمدة
-  if (RECEIPT_PHONES.length > 0) {
+  const fullW = W - PAD * 2;
+  if (design.showPhones && design.customPhonesText?.trim()) {
+    y = centeredIn(
+      resolvePrintTemplateVars(design.customPhonesText, tplCtx),
+      "800 15px Cairo, sans-serif",
+      19,
+      W / 2,
+      fullW,
+      y,
+    );
+  } else if (design.showPhones && RECEIPT_PHONES.length > 0) {
     const colGap = 16;
     const colW = (W - PAD * 2 - colGap) / 2;
     for (let index = 0; index < RECEIPT_PHONES.length; index += 2) {
@@ -117,25 +177,77 @@ export function drawReceiptFooter(
     }
   }
 
+  // كتل المحتوى المخصصة من استوديو المطبوعات (عروض، شروط، كوبون، ملاحظات، ساعات العمل)
+  const richBlocks = design.blocks.filter(
+    (b) => b.visible && RICH_FLOW_BLOCK_KINDS.has(b.kind) && evaluatePrintCondition(b.condition, tplCtx),
+  );
+  for (const blk of richBlocks) {
+    if (blk.kind === "custom_divider") {
+      receiptRule(ctx, y + 4, blk.dividerTop === "dashed");
+      y += 14;
+      continue;
+    }
+    const title = blk.title ? resolvePrintTemplateVars(blk.title, tplCtx) : "";
+    const bodyText = blk.text ? resolvePrintTemplateVars(blk.text, tplCtx) : "";
+    const kvLines = (blk.rows ?? [])
+      .filter((r) => r.label.trim() || r.value.trim())
+      .map((r) => `${resolvePrintTemplateVars(r.label, tplCtx)}: ${resolvePrintTemplateVars(r.value, tplCtx)}`);
+    const linesToDraw = [title, bodyText, ...kvLines].filter((s) => s.trim().length > 0);
+    if (linesToDraw.length === 0) continue;
+
+    const boxTop = y + 4;
+    let innerY = boxTop + 20;
+    const innerW = fullW - 20;
+    if (title) {
+      innerY = centeredIn(title, "900 16px Cairo, sans-serif", 20, W / 2, innerW, innerY);
+    }
+    if (bodyText) {
+      innerY = centeredIn(bodyText, "700 14px Cairo, sans-serif", 18, W / 2, innerW, innerY);
+    }
+    for (const kv of kvLines) {
+      innerY = centeredIn(kv, "800 14px Cairo, sans-serif", 18, W / 2, innerW, innerY);
+    }
+    const boxBottom = innerY - 4;
+    ctx.save();
+    ctx.strokeStyle = "#000";
+    ctx.lineWidth = blk.kind === "coupon_box" ? 2 : 1.5;
+    if (blk.kind === "coupon_box") {
+      ctx.setLineDash([6, 4]);
+    }
+    ctx.strokeRect(PAD + 2, boxTop, fullW - 4, Math.max(24, boxBottom - boxTop));
+    ctx.restore();
+    y = boxBottom + 12;
+  }
+
   receiptRule(ctx, y - 5, true);
   y += 12;
-  const fullW = W - PAD * 2;
-  y = centeredIn(
-    "نعتذر عن قبول الاسترجاع — والاستبدال متاح",
-    "800 15px Cairo, sans-serif",
-    18,
-    W / 2,
-    fullW,
-    y,
-  );
-  y = centeredIn(
-    "خلال 48 ساعة بشرط سلامة المنتج بـ100%",
-    "800 15px Cairo, sans-serif",
-    18,
-    W / 2,
-    fullW,
-    y,
-  );
+  if (design.returnPolicyText && design.returnPolicyText !== defDesign.returnPolicyText) {
+    y = centeredIn(
+      resolvePrintTemplateVars(design.returnPolicyText, tplCtx),
+      "800 15px Cairo, sans-serif",
+      18,
+      W / 2,
+      fullW,
+      y,
+    );
+  } else {
+    y = centeredIn(
+      "نعتذر عن قبول الاسترجاع — والاستبدال متاح",
+      "800 15px Cairo, sans-serif",
+      18,
+      W / 2,
+      fullW,
+      y,
+    );
+    y = centeredIn(
+      "خلال 48 ساعة بشرط سلامة المنتج بـ100%",
+      "800 15px Cairo, sans-serif",
+      18,
+      W / 2,
+      fullW,
+      y,
+    );
+  }
 
   if (data.bounceBackCoupon) {
     const coupon = data.bounceBackCoupon;
@@ -156,5 +268,39 @@ export function drawReceiptFooter(
       y,
     );
   }
+
+  // عناصر الأختام والنصوص الحرة 2D على الإيصال الحراري الصامت
+  const visibleFloats = (design.floatingElements ?? []).filter(
+    (el) => el.type === "stamp" || el.type === "text" || el.type === "badge",
+  );
+  for (const el of visibleFloats) {
+    const label = resolvePrintTemplateVars(el.text || "", tplCtx).trim();
+    if (!label) continue;
+    const scaleX = W / 368;
+    const boxW = Math.min(fullW - 12, Math.max(80, el.widthPx * scaleX));
+    const boxH = Math.max(30, el.heightPx * scaleX);
+    const cx = Math.min(W - PAD - 20, Math.max(PAD + 20, (el.xPct / 100) * W + boxW / 2));
+    const cy = Math.min(Math.max(40, el.yPx * scaleX), Math.max(40, y - 24));
+    ctx.save();
+    ctx.translate(cx, cy);
+    if (el.rotation) {
+      ctx.rotate((el.rotation * Math.PI) / 180);
+    }
+    const rawOpacity =
+      typeof el.opacity === "number" ? (el.opacity > 1 ? el.opacity / 100 : el.opacity) : 0.35;
+    ctx.globalAlpha = Math.max(0.05, Math.min(1, rawOpacity));
+    ctx.strokeStyle = "#000";
+    ctx.fillStyle = "#000";
+    if (el.type === "stamp" || el.type === "badge") {
+      ctx.lineWidth = el.type === "stamp" ? 3 : 2;
+      ctx.strokeRect(-boxW / 2, -boxH / 2, boxW, boxH);
+    }
+    ctx.font = `900 ${Math.round(Math.max(14, (el.fontSize || 13) * 1.35))}px Cairo, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, 0, 0, boxW - 10);
+    ctx.restore();
+  }
+
   return y - 6;
 }

@@ -192,7 +192,7 @@ export default function SalesReturns({ embedded = false }: { embedded?: boolean 
           />
         );
       },
-      meta: { kind: "actions" },
+      meta: { kind: "actions", stickyActions: false },
     },
   ], [branchName]);
 
@@ -206,7 +206,7 @@ export default function SalesReturns({ embedded = false }: { embedded?: boolean 
               {pendingReturns.length} طلب مرتجع معلّق لم يُنفَّذ بعد
             </span>
             <span className="text-muted-foreground">
-              — لا يظهر في هذا السجلّ لأنّه لم يمسّ المخزون ولا المال بعد؛ ينتظر اعتماد مراجعٍ مستقل.
+              — بانتظار اعتماد مستقل قبل تحديث المخزون والمالية.
             </span>
             <Link href="/invoices?tab=controls">
               <Button variant="outline" size="sm">افتح طلبات العمليات</Button>

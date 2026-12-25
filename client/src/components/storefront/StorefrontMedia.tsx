@@ -8,6 +8,9 @@ export interface LoadedProductImageInfo {
   naturalHeight: number;
 }
 
+export const STOREFRONT_PRODUCT_PLACEHOLDER_SRC =
+  "/visuals/product-placeholder.webp";
+
 export function ProductImage({
   url,
   alt,
@@ -25,9 +28,11 @@ export function ProductImage({
   onImageReady?: (info: LoadedProductImageInfo | null) => void;
 }) {
   const [resolvedUrl, setResolvedUrl] = useState<string | null>(url);
+  const [placeholderFailed, setPlaceholderFailed] = useState(false);
   const imgRef = useRef<HTMLImageElement | null>(null);
   useEffect(() => {
     setResolvedUrl(url);
+    setPlaceholderFailed(false);
   }, [url]);
 
   useEffect(() => {
@@ -46,19 +51,37 @@ export function ProductImage({
   }, [resolvedUrl, onImageReady]);
 
   if (!resolvedUrl) {
+    if (!placeholderFailed) {
+      return (
+        <div
+          className={`store-product-image-placeholder relative flex items-center justify-center overflow-hidden bg-[#f6f4ee] dark:bg-slate-900 ${className ?? ""}`}
+        >
+          <img
+            src={STOREFRONT_PRODUCT_PLACEHOLDER_SRC}
+            alt={alt ? `منتج من مكتبة ومطبعة العربية: ${alt}` : ""}
+            aria-hidden={alt ? undefined : true}
+            loading={eager ? "eager" : "lazy"}
+            decoding="async"
+            draggable={false}
+            onError={() => setPlaceholderFailed(true)}
+            className="size-full object-cover select-none"
+          />
+        </div>
+      );
+    }
     return (
       <div
-        className={`store-product-image-placeholder flex flex-col items-center justify-center gap-2 bg-[#f5f5f7] text-slate-400 dark:bg-slate-900 ${className ?? ""}`}
+        className={`store-product-image-placeholder flex flex-col items-center justify-center gap-2 bg-[#f6f4ee] text-slate-400 dark:bg-slate-900 ${className ?? ""}`}
         role="img"
-        aria-label={`منتج قرطاسية: ${alt}`}
+        aria-label={alt ? `منتج قرطاسية: ${alt}` : "صورة منتج رمزية"}
       >
         <Package
           aria-hidden
-          className="size-7 text-slate-300 dark:text-slate-600"
+          className="size-7 text-[#0A6B53]/35 dark:text-slate-600"
         />
         {showFallbackLabel && (
-          <span className="text-[10px] font-medium text-slate-400 dark:text-slate-500">
-            المكتبة العربية
+          <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+            مكتبة ومطبعة العربية
           </span>
         )}
       </div>

@@ -581,7 +581,7 @@ export default function DigitalPricing() {
     <div className="space-y-2.5">
       <PageHeader
         title="أسعار الكروت اليوم"
-        description="أدخِل تكلفة الشراء وسعر البيع لكل بطاقة بشكل مباشر وواضح. الربح يُحسب ويُرحّل تلقائياً، ولا تصل الأسعار إلى الكاشير إلا بعد «نشر»."
+        description="تحديث تكلفة الشراء وسعر البيع اليومي ونشرها للكاشير."
       />
 
       <Card>

@@ -90,6 +90,7 @@ export type ShelfPriceLookupSuccess = {
   brand: string | null;
   category: string | null;
   branchName?: string | null;
+  showInStore?: boolean;
   unitName: string;
   barcode: string | null;
   price: string | null;
@@ -205,6 +206,7 @@ export async function lookupShelfPrice(
       and(
         eq(productUnits.id, owner.productUnitId),
         eq(products.isActive, true),
+        eq(products.isService, false),
         eq(productVariants.isActive, true),
         eq(productUnits.isActive, true),
       ),
@@ -425,6 +427,7 @@ export async function lookupShelfPrice(
     brand: row.brand ?? null,
     category: row.category ?? null,
     branchName,
+    showInStore: Boolean(row.showInStore),
     unitName: row.unitName,
     barcode: row.barcode ?? owner.primaryBarcode ?? code,
     price: effectivePrice,

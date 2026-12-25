@@ -9,7 +9,7 @@
  *
  * خالي تماماً من الإيموجي ويستخدم خط Cairo المحلي والرموز الخطية النظيفة.
  */
-import { BRAND, CO, CAIRO_FONT, FONT_ORIGIN, esc, openPrintWindow } from "./brand";
+import { BRAND, CO, CAIRO_FONT, FONT_ORIGIN, esc, logoUrl, openPrintWindow } from "./brand";
 
 export type ShelfQrTemplateType = "shelf-strip" | "a4-sheet" | "table-stand" | "poster-a4";
 
@@ -42,7 +42,7 @@ function buildSingleStripHtml(opts: ShelfQrPrintOptions): string {
     <div class="strip-info">
       <div class="strip-header">
         ${SCAN_SVG_MINI}
-        <span class="strip-brand">${esc(opts.title || "الرؤية العربية")}</span>
+        <span class="strip-brand">${esc(opts.title || "مكتبة ومطبعة العربية")}</span>
       </div>
       <div class="strip-action">${esc(opts.subtitle || "امسح لمعرفة السعر")}</div>
       ${noteHtml}
@@ -68,12 +68,12 @@ function buildA4SheetHtml(opts: ShelfQrPrintOptions): string {
 }
 
 function buildTableStandHtml(opts: ShelfQrPrintOptions): string {
-  const branchLabel = opts.branchName ? `فرع: ${esc(opts.branchName)}` : "خدمة المعرض الذكي";
+  const branchLabel = opts.branchName ? `فرع: ${esc(opts.branchName)}` : "مكتبة ومطبعة العربية";
   return `
   <div class="stand-wrapper">
     <div class="stand-card">
       <div class="stand-header">
-        <div class="stand-logo-box">${STORE_LOGO_SVG}</div>
+        <div class="stand-logo-box"><img src="${esc(logoUrl())}" alt="شعار مكتبة ومطبعة العربية" style="max-width:100%;max-height:100%;object-fit:contain;display:block" /></div>
         <div class="stand-company">${esc(CO.name)}</div>
         <div class="stand-branch">${branchLabel}</div>
       </div>
@@ -118,12 +118,13 @@ function buildTableStandHtml(opts: ShelfQrPrintOptions): string {
 }
 
 function buildPosterA4Html(opts: ShelfQrPrintOptions): string {
-  const branchLabel = opts.branchName ? `فرع ${esc(opts.branchName)}` : "معرض الرؤية العربية";
+  const branchLabel = opts.branchName ? `فرع ${esc(opts.branchName)}` : "مكتبة ومطبعة العربية";
   return `
   <div class="poster-page">
     <div class="poster-inner">
       <div class="poster-top">
-        <div class="poster-tag">خدمة التسوّق الذكي</div>
+        <img src="${esc(logoUrl())}" alt="شعار مكتبة ومطبعة العربية" style="height:48px;width:auto;object-fit:contain;margin:0 auto 3mm;display:block" />
+        <div class="poster-tag">قارئ الأسعار الفوري</div>
         <h1 class="poster-title">${esc(opts.title || "قارئ الأسعار الفوري")}</h1>
         <p class="poster-subtitle">${esc(opts.subtitle || "وجّه كاميرا هاتفك نحو باركود أي سلعة أو كتاب لمعرفة سعره وعروضه")}</p>
       </div>
@@ -403,10 +404,12 @@ function getStyleForTemplate(template: ShelfQrTemplateType): string {
         margin-bottom: 5mm;
       }
       .stand-logo-box {
-        width: 44px;
-        height: 44px;
-        border-radius: 50%;
-        background: #CFE7DE;
+        width: 48px;
+        height: 48px;
+        border-radius: 10px;
+        background: #ffffff;
+        border: 1px solid #CFE7DE;
+        padding: 4px;
         display: flex;
         align-items: center;
         justify-content: center;

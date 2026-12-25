@@ -362,7 +362,7 @@ export function ProductTable({
             {items.length === 0 && (
               <tr>
                 <td colSpan={colCount} className="py-12 text-center text-muted-foreground">
-                  <div className="opacity-50 flex justify-center"><Package aria-hidden size={40} /></div>
+                  <img src="/visuals/empty-cart.webp" alt="" aria-hidden className="mx-auto size-20 object-contain drop-shadow-sm" draggable={false} />
                   <div className="mt-2 text-sm font-semibold">لا توجد منتجات في السلة</div>
                   {/* ٢٣/٨ (بلاغ فحص UX): كان النصّ عاماً يكرّر شريط البحث فوقه. صار دعوةَ فعلٍ محدَّدةً
                       بأيقونتَي لوحة المفاتيح والحزمة كي يعرف الموظّف طريقين واضحَين. */}

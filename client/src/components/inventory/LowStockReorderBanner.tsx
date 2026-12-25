@@ -53,42 +53,38 @@ export function LowStockReorderBanner({
   };
 
   return (
-    <div className="rounded-lg border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)]/20 p-3.5 flex flex-wrap items-center justify-between gap-3 text-sm animate-in fade-in">
-      <div className="flex items-center gap-2.5">
-        <div className="rounded-full bg-[var(--sem-warn)]/10 p-2 text-[var(--sem-warn)]">
-          <AlertTriangle className="h-5 w-5" />
-        </div>
-        <div>
-          <p className="font-semibold text-foreground">
-            تنبيه نواقص المخزون: يوجد {totalProblematic} صنف يحتاج لإعادة طلب وتأمين
-          </p>
-          <p className="text-xs text-muted-foreground">
-            {outOfStockCount > 0 ? `${outOfStockCount} نفد رصيدها تماماً · ` : ""}
-            {lowCount > 0 ? `${lowCount} صنف تحت حد الأمان الأدنى · ` : ""}
-            نظام التوريد المرن للسوق العراقي (بحث وتفاوض بدون مورد أو شراء مباشر)
-          </p>
-        </div>
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--sem-warn)]/35 bg-[var(--sem-warn-bg)]/25 px-3 py-1.5 text-xs">
+      <div className="flex min-w-0 items-center gap-2">
+        <AlertTriangle aria-hidden className="size-4 shrink-0 text-[var(--sem-warn)]" />
+        <span className="font-semibold text-foreground">
+          نواقص المخزون: {totalProblematic} صنف بحاجة للتأمين
+        </span>
+        <span className="hidden text-muted-foreground sm:inline">
+          ({outOfStockCount > 0 ? `${outOfStockCount} نافد` : ""}
+          {outOfStockCount > 0 && lowCount > 0 ? " · " : ""}
+          {lowCount > 0 ? `${lowCount} تحت الحد الأدنى` : ""})
+        </span>
       </div>
 
       {canManagePurchases && (
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           <Button
             size="sm"
-            className="gap-1.5 font-medium bg-[var(--sem-warn)] hover:bg-[var(--sem-warn)]/90 text-background"
+            className="h-7 gap-1 px-2.5 text-xs font-medium bg-[var(--sem-warn)] hover:bg-[var(--sem-warn)]/90 text-background"
             onClick={() => handleCreateReorder(true)}
           >
-            <ClipboardList className="h-4 w-4" />
-            طلب تأمين النواقص (إسناد للمدير للتفاوض في السوق) ({totalProblematic})
+            <ClipboardList aria-hidden className="size-3.5" />
+            طلب تأمين النواقص
           </Button>
 
           <Button
             size="sm"
             variant="outline"
-            className="gap-1.5 font-medium border-[var(--sem-warn)]/50 hover:bg-[var(--sem-warn-bg)]/50"
+            className="h-7 gap-1 px-2.5 text-xs font-medium border-[var(--sem-warn)]/50 hover:bg-[var(--sem-warn-bg)]/50"
             onClick={() => handleCreateReorder(false)}
           >
-            <ShoppingCart className="h-4 w-4" />
-            أمر شراء مباشر (مورد محدد)
+            <ShoppingCart aria-hidden className="size-3.5" />
+            أمر شراء مباشر
           </Button>
         </div>
       )}

@@ -229,7 +229,7 @@ export default function PurchasesReport() {
   return (
     <ReportShell
       title="تقرير المشتريات"
-      description="إجمالي المشتريات حسب المورد (أوامر شراء مؤكدة/مستلمة)."
+      description="ملخص أوامر الشراء المؤكدة والمستلمة لكل مورد."
       kpis={kpis}
       onExport={onExport}
       onPrint={onPrint}

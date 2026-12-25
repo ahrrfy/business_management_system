@@ -348,7 +348,7 @@ export default function ProductionNew() {
     <div className="space-y-2.5" dir="rtl">
       <PageHeader
         title="الإنتاج / تحويل المخزون"
-        description="يُخصَم الورق المُدخَل ويُنتَج المنتج بكلفته الحقيقية. الورق مصدر حقيقة واحد ⇒ لا سالب."
+        description="خصم المواد المدخلة وتسجيل المنتجات التامة بكلفتها الفعلية."
         backHref="/production"
         actions={
           <Button
@@ -412,7 +412,7 @@ export default function ProductionNew() {
                 <Card>
                   <CardHeader>
                     <CardTitle className="text-sm font-bold">الإنتاجية</CardTitle>
-                    <p className="text-xs text-muted-foreground">رقم واحد يقود الاستهلاك = حجم الدفعة. الوحدة التالفة استهلكت ورقها — نتتبّعها بدل أن تختفي. السليم = الدفعة − التالف.</p>
+                    <p className="text-xs text-muted-foreground">حجم الدفعة يحدد استهلاك المواد، والصافي السليم = الدفعة ناقص التالف.</p>
                   </CardHeader>
                   <CardContent className="space-y-3">
                     <div className="grid grid-cols-[1fr_auto_1fr_auto_1fr] gap-2 items-end">
@@ -464,7 +464,7 @@ export default function ProductionNew() {
                     )}
                     {pv && (
                       <div>
-                        <Meter value={pv.good} max={pv.batch || 1} tone={pv.yieldPct >= 1 - Number(pv.wasteStdPct) ? "ok" : "warn"} label="الإنتاجية (Yield)" right={pct(pv.yieldPct)} />
+                        <Meter value={pv.good} max={pv.batch || 1} tone={pv.yieldPct >= 1 - Number(pv.wasteStdPct) ? "ok" : "warn"} label="نسبة الإنتاج السليم" right={pct(pv.yieldPct)} />
                         <div className="flex gap-4 flex-wrap text-xs text-muted-foreground mt-1.5">
                           <span>بدأ التشغيل: <b className="text-foreground" dir="ltr">{formatQuantity(pv.batch)}</b></span>
                           <span>مسموح طبيعي: <b className="text-foreground" dir="ltr">{formatQuantity(pv.normalAllow)}</b></span>
@@ -655,7 +655,7 @@ export default function ProductionNew() {
 
             <Card>
               <CardHeader>
-                <CardTitle className="text-base">أثر المتوسّط المرجّح (WAVG)</CardTitle>
+                <CardTitle className="text-base">أثر المتوسط المرجّح للكلفة</CardTitle>
                 {pv && <p className="text-xs text-muted-foreground">{pv.outputName}</p>}
               </CardHeader>
               <CardContent>

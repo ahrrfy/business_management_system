@@ -175,7 +175,7 @@ export default function AttendanceReport() {
   return (
     <ReportShell
       title="تقرير الحضور والانصراف"
-      description="سجلّ الحضور اليومي في فترة محدّدة مع إجماليات الساعات والأجر."
+      description="سجلّ الحضور اليومي وإجماليات الساعات والأجور."
       backHref="/reports"
       kpis={kpis}
       onExport={onExport}

@@ -1,5 +1,7 @@
+import React from "react";
 import { BadgePercent, X } from "lucide-react";
 import type { RouterOutputs } from "@/lib/trpc";
+import { polishStorefrontArabicCopy } from "./storefrontCatalogModel";
 
 export type LiveStoreOffer = RouterOutputs["storefront"]["offers"][number];
 
@@ -29,11 +31,12 @@ export function StorefrontOffersBar({
     >
       {visibleOffers.map((offer) => {
         const isSelected = activeOfferId === offer.id;
-        const badge =
+        const badge = polishStorefrontArabicCopy(
           offer.summary ||
-          (offer.type === "PERCENT"
-            ? `خصم ${Number(offer.discountPercent)}%`
-            : `خصم ${Number(offer.discountAmount)} د.ع`);
+            (offer.type === "PERCENT"
+              ? `خصم ${Number(offer.discountPercent)}%`
+              : `خصم ${Number(offer.discountAmount)} د.ع`),
+        );
         return (
           <button
             key={offer.id}
@@ -42,20 +45,20 @@ export function StorefrontOffersBar({
             onClick={() => (isSelected ? onClearOffer() : onSelectOffer(offer))}
             className={`inline-flex shrink-0 touch-manipulation items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-bold whitespace-nowrap transition active:scale-[0.98] ${
               isSelected
-                ? "border-[#1d1d1f] bg-[#1d1d1f] text-white shadow-2xs dark:border-white dark:bg-white dark:text-[#1d1d1f]"
-                : "border-slate-900/[0.08] bg-white text-[#1d1d1f] hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                ? "border-[#0A6B53] bg-[#0A6B53] text-white shadow-2xs"
+                : "border-[#0A6B53]/18 bg-white text-[#1d1d1f] hover:border-[#0A6B53]/45 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
             }`}
           >
             <BadgePercent
               aria-hidden
-              className={`size-3.5 ${isSelected ? "text-white dark:text-[#1d1d1f]" : "text-[var(--store-accent)]"}`}
+              className={`size-3.5 ${isSelected ? "text-[#C8940A]" : "text-[#0A6B53]"}`}
             />
-            <span>{offer.name}</span>
+            <span>{polishStorefrontArabicCopy(offer.name)}</span>
             <span
-              className={`rounded-full px-2 py-0.5 text-[10px] font-bold tabular-nums ${
+              className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold tabular-nums ${
                 isSelected
-                  ? "bg-white/15 text-white dark:bg-black/10 dark:text-[#1d1d1f]"
-                  : "bg-[#f5f5f7] text-[var(--store-accent)] dark:bg-slate-800"
+                  ? "bg-[#C8940A] text-[#1d1d1f]"
+                  : "bg-[#C8940A]/15 text-[#8A6504] dark:bg-[#C8940A]/20 dark:text-[#f3c64f]"
               }`}
             >
               {badge}

@@ -31,7 +31,7 @@ type HistoricalBranchRow = {
 };
 
 const NOTE =
-  "التقييم بالتكلفة الحالية المحفوظة لكل وحدة أساس. المجموع المالي يشمل البضاعة المملوكة بالطريق، والأمانة إفصاح خارجه. العدد والكمية في الإجماليات للرصيد المستقر فقط.";
+  "التقييم بتكلفة المتوسط المرجّح لكل وحدة أساس؛ يشمل المجموع المالي البضاعة المملوكة بالطريق وتُفصح بضاعة الأمانة خارجه.";
 
 export default function InventoryValuation() {
   const me = trpc.auth.me.useQuery();
@@ -270,7 +270,7 @@ export default function InventoryValuation() {
   return (
     <ReportShell
       title="تقييم المخزون بالتكلفة"
-      description="قيمة الرصيد الحالي مجمّعةً حسب الفئة، او لقطة التقييم كما في تاريخ سابق."
+      description="قيمة المخزون حسب الفئة بتكلفة المتوسط المرجّح، أو لقطة التقييم لتاريخ سابق."
       note={isHistorical && histSourceNote ? histSourceNote : NOTE}
       kpis={kpis}
       onExport={onExport}

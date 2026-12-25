@@ -213,7 +213,7 @@ export default function PurchaseRegister() {
   return (
     <ReportShell
       title="سجلّ المشتريات"
-      description="تفصيل بنود أوامر الشراء بفلاتر وتنقّل لأمر الشراء."
+      description="بنود أوامر الشراء بالتفصيل مع الكميات والأسعار."
       kpis={kpis}
       onExport={onExport}
       onPrint={onPrint}

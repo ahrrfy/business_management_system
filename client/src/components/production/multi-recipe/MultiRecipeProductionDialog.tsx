@@ -21,7 +21,7 @@ import type {
   MaterialSubstitutionItem,
   SubstituteRecipeMaterialResult,
 } from "@shared/recipeSubstitutionTypes";
-import { AlertCircle, Layers, Loader2, Sparkles } from "lucide-react";
+import { AlertCircle, CheckCircle2, Layers, Loader2 } from "lucide-react";
 import { MultiRecipeItemsStep, type MultiRecipeBatchDraft } from "./MultiRecipeItemsStep";
 import { MultiRecipeMaterialsSummary } from "./MultiRecipeMaterialsSummary";
 import { MultiRecipeSuccessStep } from "./MultiRecipeSuccessStep";
@@ -219,7 +219,7 @@ export function MultiRecipeProductionDialog({
               إنتاج الوصفات المحددة دفعة واحدة
             </DialogTitle>
             <Badge variant="outline" className="gap-1 text-xs">
-              <Sparkles aria-hidden className="size-3 text-primary" />
+              <CheckCircle2 aria-hidden className="size-3 text-primary" />
               {batches.length} وصفات
             </Badge>
           </div>

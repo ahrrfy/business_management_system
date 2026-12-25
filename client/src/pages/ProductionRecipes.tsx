@@ -12,15 +12,15 @@ import { Input } from "@/components/ui/input";
 import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
 import { Label } from "@/components/ui/label";
 import { confirm, confirmDelete } from "@/lib/confirm";
-import { D, fmt, pct, round2 } from "@/lib/money";
+import { D, fmt, fmtInt, pct, round2 } from "@/lib/money";
 import { formatQuantity } from "@shared/quantityFormat";
 import { quantityDecimal } from "@shared/quantity";
 import { notify } from "@/lib/notify";
 import { trpc } from "@/lib/trpc";
 import { coefficientBatchMultiple, requiredBatchMultiple } from "@shared/batchDivisibility";
 import { normalizeSearchText } from "@shared/searchNormalize";
-import { ArrowLeft, ArrowLeftRight, Boxes, Layers } from "lucide-react";
-import { useMemo, useState } from "react";
+import { ArrowLeft, ArrowLeftRight, Boxes, ChevronLeft, ChevronRight, Layers, Plus } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "wouter";
 import { selectClsFull } from "@/lib/ui/formStyles";
 import { ACTION_LABELS } from "@shared/actionLabels";
@@ -30,6 +30,7 @@ import { MaterialSubstitutionDialog } from "@/components/production/MaterialSubs
 
 
 let _k = 1;
+const PAGE_SIZE = 24;
 type CompUnit = { productUnitId: number; unitName: string; conversionFactor: string; isBaseUnit?: boolean };
 type Comp = {
   key: number;
@@ -88,6 +89,7 @@ export default function ProductionRecipes() {
   const [error, setError] = useState("");
   const [showForm, setShowForm] = useState(false);
   const [q, setQ] = useState("");
+  const [page, setPage] = useState(1);
   const [isBundleKitOpen, setIsBundleKitOpen] = useState(false);
   const [selectedRecipeIds, setSelectedRecipeIds] = useState<Set<number>>(new Set());
   const [isMultiRecipeOpen, setIsMultiRecipeOpen] = useState(false);
@@ -269,6 +271,18 @@ export default function ProductionRecipes() {
   const normQ = normalizeSearchText(q.trim());
   const filtered = rows.filter((r) => !normQ || normalizeSearchText(String(r.name)).includes(normQ));
 
+  useEffect(() => {
+    setPage(1);
+  }, [normQ, branchId, activeOnly]);
+
+  const totalFiltered = filtered.length;
+  const totalPages = Math.max(1, Math.ceil(totalFiltered / PAGE_SIZE));
+  const currentPage = Math.min(page, totalPages);
+  const pageStartIdx = (currentPage - 1) * PAGE_SIZE;
+  const pagedRecipes = filtered.slice(pageStartIdx, pageStartIdx + PAGE_SIZE);
+  const rangeFrom = totalFiltered === 0 ? 0 : pageStartIdx + 1;
+  const rangeTo = Math.min(pageStartIdx + PAGE_SIZE, totalFiltered);
+
   // تصفية الوصفات المحددة الصالحة فقط واستبعاد أي وصفة معطلة أو غير مؤهلة
   const validSelectedRecipeIds = useMemo(() => {
     const validSet = new Set(
@@ -294,43 +308,96 @@ export default function ProductionRecipes() {
           : `${selectedCount} وصفة`;
 
   return (
-    <div className={`space-y-4 ${selectedCount > 0 ? "pb-20" : ""}`} dir="rtl">
+    <div className={`space-y-3 ${selectedCount > 0 ? "pb-20" : ""}`} dir="rtl">
       <PageHeader
         title="وصفات الإنتاج"
-        description="إدارة وصفات الإنتاج المخزني ووصفات استهلاك الخدمة. الإنتاج المخزني يُشغَّل من شاشة الإنتاج، ووصفة الخدمة تُستهلك تلقائياً عند البيع."
-        actions={
-          <div className="flex flex-wrap items-center gap-2">
-            {canCross && (
-              <ScopedBranchSelect
-                user={me.data}
-                branches={branchesQ.data}
-                value={branchId != null ? String(branchId) : pickedBranchId}
-                onValueChange={setPickedBranchId}
-                allOptionLabel="— فرع التشغيل —"
-                ariaLabel="فرع التشغيل"
-                className="h-9 w-44"
+        description="تعريف مكوّنات وكلفة الإنتاج المخزني واستهلاك الخدمات."
+      />
+
+      {/* شريط أدوات أفقي موحّد بنمط macOS */}
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border/70 bg-card/90 px-3 py-2 shadow-2xs lg:flex-nowrap">
+        {!showForm && (
+          <>
+            <UnifiedSearchInput
+              debounceMs={0}
+              size="compact"
+              wrapperClassName="w-full sm:w-56 lg:w-64 min-w-0 flex-1 max-w-xs"
+              value={q}
+              onChange={(val) => {
+                setQ(val);
+                setPage(1);
+              }}
+              placeholder="ابحث في الوصفات…"
+              dir="auto"
+              barcode={false}
+            />
+            <label className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-border/70 bg-muted/30 px-2.5 text-xs font-medium text-foreground cursor-pointer select-none hover:bg-muted/60 transition-colors">
+              <input
+                type="checkbox"
+                checked={activeOnly}
+                onChange={(e) => {
+                  setActiveOnly(e.target.checked);
+                  setPage(1);
+                }}
+                className="size-3.5 accent-primary rounded"
               />
-            )}
+              <span>فقط النشطة</span>
+            </label>
+          </>
+        )}
+
+        {canCross && (
+          <ScopedBranchSelect
+            user={me.data}
+            branches={branchesQ.data}
+            value={branchId != null ? String(branchId) : pickedBranchId}
+            onValueChange={(val) => {
+              setPickedBranchId(val);
+              setPage(1);
+            }}
+            allOptionLabel="— فرع التشغيل —"
+            ariaLabel="فرع التشغيل"
+            className="h-8 w-40 shrink-0 text-xs"
+          />
+        )}
+
+        {!showForm && (
+          <span className="inline-flex h-6 shrink-0 items-center rounded-full bg-muted px-2.5 text-xs font-semibold tabular-nums text-muted-foreground">
+            {fmtInt(totalFiltered)} وصفة
+          </span>
+        )}
+
+        <div className="ms-auto flex shrink-0 items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-8 gap-1.5 text-xs"
+            onClick={() => {
+              if (branchId == null && !canCross) {
+                notify.err("لا يوجد فرع مسند لحسابك لتشغيل انتاج البكج");
+                return;
+              }
+              setIsBundleKitOpen(true);
+            }}
+          >
+            <Boxes aria-hidden className="size-3.5" />
+            إنتاج مكونات بكج
+          </Button>
+          {!showForm && (
             <Button
-              variant="outline"
-              className="gap-2"
+              size="sm"
+              className="h-8 gap-1.5 text-xs"
               onClick={() => {
-                if (branchId == null && !canCross) {
-                  notify.err("لا يوجد فرع مسند لحسابك لتشغيل انتاج البكج");
-                  return;
-                }
-                setIsBundleKitOpen(true);
+                resetForm();
+                setShowForm(true);
               }}
             >
-              <Boxes aria-hidden className="size-4" />
-              إنتاج مكونات بكج
+              <Plus aria-hidden className="size-3.5" />
+              وصفة جديدة
             </Button>
-            {!showForm && (
-              <Button onClick={() => { resetForm(); setShowForm(true); }}>＋ وصفة جديدة</Button>
-            )}
-          </div>
-        }
-      />
+          )}
+        </div>
+      </div>
 
       {showForm && (
         <div className="grid grid-cols-1 lg:grid-cols-[1fr_330px] gap-4 items-start">
@@ -545,25 +612,8 @@ export default function ProductionRecipes() {
       {/* قائمة البطاقات */}
       {!showForm && (
         <>
-          <div className="flex flex-wrap items-center gap-3">
-            <UnifiedSearchInput
-              debounceMs={0}
-              className="max-w-xs w-full"
-              value={q}
-              onChange={setQ}
-              placeholder="ابحث في الوصفات…"
-              dir="auto"
-              barcode={false}
-            />
-            <label className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground cursor-pointer select-none">
-              <input type="checkbox" checked={activeOnly} onChange={(e) => setActiveOnly(e.target.checked)} className="size-3.5" />
-              فقط النشطة
-            </label>
-            <span className="inline-block rounded-full px-2 py-0.5 text-xs bg-muted text-muted-foreground">{filtered.length} وصفة</span>
-          </div>
-
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {filtered.map((r) => {
+            {pagedRecipes.map((r) => {
               const kind = recipeKindMeta(r);
               const isSelected = selectedRecipeIds.has(Number(r.id));
               const canSelect = r.isActive && r.canRunProduction && !r.outputIsService && !r.outputIsBundle;
@@ -632,8 +682,52 @@ export default function ProductionRecipes() {
               </Card>;
             })}
           </div>
-          {!list.isLoading && filtered.length === 0 && (
+          {!list.isLoading && totalFiltered === 0 && (
             <Card><CardContent className="p-6 text-center text-muted-foreground">{q.trim() ? "لا نتائج." : "لا وصفات بعد."}</CardContent></Card>
+          )}
+
+          {totalFiltered > 0 && (
+            <div
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-card/90 px-3.5 py-2 text-xs shadow-2xs"
+              aria-label="ترقيم صفحات الوصفات"
+            >
+              <span className="font-medium text-muted-foreground tabular-nums">
+                عرض {fmtInt(rangeFrom)}–{fmtInt(rangeTo)} من {fmtInt(totalFiltered)} وصفة
+              </span>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-7 gap-1 px-2.5 text-xs"
+                  disabled={currentPage <= 1}
+                  onClick={() => {
+                    setPage((p) => Math.max(1, Math.min(p, totalPages) - 1));
+                    if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" });
+                  }}
+                >
+                  <ChevronRight aria-hidden className="size-3.5" />
+                  <span>السابق</span>
+                </Button>
+                <span className="px-2 font-semibold tabular-nums text-foreground">
+                  {fmtInt(currentPage)} / {fmtInt(totalPages)}
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-7 gap-1 px-2.5 text-xs"
+                  disabled={currentPage >= totalPages}
+                  onClick={() => {
+                    setPage((p) => Math.min(totalPages, Math.min(p, totalPages) + 1));
+                    if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" });
+                  }}
+                >
+                  <span>التالي</span>
+                  <ChevronLeft aria-hidden className="size-3.5" />
+                </Button>
+              </div>
+            </div>
           )}
 
           {/* شريط عائم عند تحديد وصفات متعددة */}

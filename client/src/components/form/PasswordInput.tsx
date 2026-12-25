@@ -44,6 +44,9 @@ export function PasswordInput({
         type={shown ? "text" : "password"}
         dir="ltr"
         autoComplete={autoComplete}
+        autoCapitalize="none"
+        autoCorrect="off"
+        spellCheck={false}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}

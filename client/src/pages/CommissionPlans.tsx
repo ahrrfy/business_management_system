@@ -69,6 +69,12 @@ type TierDraft = { threshold: string; ratePct: string; fixedBonus: string };
 
 const EMPTY_TIER: TierDraft = { threshold: "0", ratePct: "", fixedBonus: "0" };
 
+/** تعريب المصطلحات الإنجليزية الخام في أسماء وملاحظات خطط العمولات عند العرض والتصدير. */
+function cleanPlanText(text: string | null | undefined): string {
+  if (!text) return "";
+  return text.replace(/\bSLA\b/gi, "مهلة الالتزام");
+}
+
 function tierSummary(p: PlanRow): string {
   return p.tiers
     .map((t) => {
@@ -87,7 +93,13 @@ export default function CommissionPlans() {
   const [query, setQuery] = useState("");
   const visibleRows = useMemo(() => {
     const q = query.trim().toLocaleLowerCase("ar");
-    return q ? rows.filter((p) => [p.name, p.notes, MODE_LABEL[p.tierMode], tierSummary(p)].some((v) => String(v ?? "").toLocaleLowerCase("ar").includes(q))) : rows;
+    return q
+      ? rows.filter((p) =>
+          [p.name, cleanPlanText(p.name), p.notes, cleanPlanText(p.notes), MODE_LABEL[p.tierMode], tierSummary(p)].some((v) =>
+            String(v ?? "").toLocaleLowerCase("ar").includes(q),
+          ),
+        )
+      : rows;
   }, [rows, query]);
 
   // الخطة نفسها عقد شركة لا يعدله مدير فرع؛ الإسنادات فقط تُقصَر إلى موظفي فرعه.
@@ -270,7 +282,7 @@ export default function CommissionPlans() {
     const ok = await confirm({
       variant: "warning",
       title: "فكّ ربط الموظف بالخطة",
-      description: `سيتوقّف العمل بخطة «${r.assignment.planName}» للموظف ${r.employeeName} بنهاية الشهر الحالي — لن تُحتسَب له عمولة بعد ذلك حتى تربطه بخطة جديدة. متابعة؟`,
+      description: `سيتوقّف العمل بخطة «${cleanPlanText(r.assignment.planName)}» للموظف ${r.employeeName} بنهاية الشهر الحالي — لن تُحتسَب له عمولة بعد ذلك حتى تربطه بخطة جديدة. متابعة؟`,
       confirmText: "فكّ الربط",
     });
     if (!ok) return;
@@ -298,11 +310,11 @@ export default function CommissionPlans() {
         { key: "isActive", label: "الحالة", align: "center" },
       ],
       rows: visibleRows.map((p) => ({
-        name: p.name,
+        name: cleanPlanText(p.name),
         tierMode: MODE_LABEL[p.tierMode],
         tiers: tierSummary(p),
         openAssignments: p.openAssignments.toLocaleString("ar-IQ-u-nu-latn"),
-        notes: p.notes ?? "—",
+        notes: cleanPlanText(p.notes) || "—",
         isActive: p.isActive ? "فعّالة" : "معطّلة",
       })),
       emptyText: "لا خطط عمولات مطابقة.",
@@ -344,11 +356,11 @@ export default function CommissionPlans() {
               rows: visibleRows,
               formats: ["xlsx", "csv"],
               columns: [
-                { key: "name", header: "الخطة" },
+                { key: "name", header: "الخطة", map: (p) => cleanPlanText(p.name) },
                 { key: "tierMode", header: "طريقة الاحتساب", map: (p) => MODE_LABEL[p.tierMode] },
                 { key: "tiers", header: "المستويات", map: (p) => tierSummary(p) },
                 { key: "openAssignments", header: "عدد الموظفين" },
-                { key: "notes", header: "الملاحظات" },
+                { key: "notes", header: "الملاحظات", map: (p) => cleanPlanText(p.notes) },
                 { key: "isActive", header: "الحالة", map: (p) => p.isActive ? "فعّالة" : "معطّلة" },
               ],
             }}
@@ -369,12 +381,12 @@ export default function CommissionPlans() {
               {
                 id: "name",
                 header: "اسم الخطة",
-                accessorFn: (p) => p.name,
+                accessorFn: (p) => cleanPlanText(p.name),
                 meta: { width: "wide" },
                 cell: ({ row }) => (
                   <span className="font-medium">
-                    {row.original.name}
-                    {row.original.notes ? <div className="text-xs font-normal text-muted-foreground">{row.original.notes}</div> : null}
+                    {cleanPlanText(row.original.name)}
+                    {row.original.notes ? <div className="text-xs font-normal text-muted-foreground">{cleanPlanText(row.original.notes)}</div> : null}
                   </span>
                 ),
               },
@@ -700,7 +712,7 @@ export default function CommissionPlans() {
                     <td className="p-2">
                       {r.assignment ? (
                         <div>
-                          <div className="whitespace-nowrap">{r.assignment.planName}</div>
+                          <div className="whitespace-nowrap">{cleanPlanText(r.assignment.planName)}</div>
                           <div className="text-xs text-muted-foreground whitespace-nowrap">
                             منذ <span dir="ltr" className="tabular-nums">{r.assignment.effectiveFrom}</span>
                           </div>
@@ -719,7 +731,7 @@ export default function CommissionPlans() {
                         >
                           <option value="">اختر خطة…</option>
                           {activePlans.map((p) => (
-                            <option key={p.id} value={p.id}>{p.name}</option>
+                            <option key={p.id} value={p.id}>{cleanPlanText(p.name)}</option>
                           ))}
                         </AppSelect>
                       ) : (

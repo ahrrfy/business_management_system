@@ -22,9 +22,10 @@ import { notify } from "@/lib/notify";
 import { trpc } from "@/lib/trpc";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { ArrowRightLeft, Inbox, PackagePlus, UserRound } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { addQuantities, isQuantity, multiplyQuantities } from "@shared/quantity";
-import { Link } from "wouter";
+import { variantDisplayName } from "@shared/variantDisplay";
+import { useSearch } from "wouter";
 import TransfersLog from "@/pages/TransfersLog";
 import { selectClsFull } from "@/lib/ui/formStyles";
 
@@ -68,12 +69,19 @@ export default function Transfers() {
   const me = trpc.auth.me.useQuery();
   const utils = trpc.useUtils();
   const branches = trpc.branches.list.useQuery();
-  const initialFocusId = useMemo(() => {
-    if (typeof window === "undefined") return null;
-    const raw = new URLSearchParams(window.location.search).get("focus");
-    const n = raw ? Number(raw) : NaN;
-    return Number.isInteger(n) && n > 0 ? n : null;
-  }, []);
+  const search = useSearch();
+  const { initialFocusId, prefillVariantId, prefillFromBranchId } = useMemo(() => {
+    const params = new URLSearchParams(search);
+    const parsePosInt = (raw: string | null) => {
+      const n = raw ? Number(raw) : NaN;
+      return Number.isInteger(n) && n > 0 ? n : null;
+    };
+    return {
+      initialFocusId: parsePosInt(params.get("focus")),
+      prefillVariantId: parsePosInt(params.get("variantId")),
+      prefillFromBranchId: parsePosInt(params.get("fromBranchId")),
+    };
+  }, [search]);
   const [tab, setTab] = useState<"new" | "log">(() =>
     initialFocusId != null ? "log" : "new",
   );
@@ -104,6 +112,53 @@ export default function Transfers() {
     (effectiveFrom != null && branches.data?.find((b) => Number(b.id) !== effectiveFrom)
       ? Number(branches.data.find((b) => Number(b.id) !== effectiveFrom)!.id)
       : 0);
+
+  const appliedBranchKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (prefillFromBranchId == null) return;
+    const key = String(prefillFromBranchId);
+    if (appliedBranchKeyRef.current === key) return;
+    if (canCrossBranches || Number(me.data?.branchId) === prefillFromBranchId) {
+      appliedBranchKeyRef.current = key;
+      setFromBranchId(prefillFromBranchId);
+    }
+  }, [prefillFromBranchId, canCrossBranches, me.data?.branchId]);
+
+  const appliedVariantKeyRef = useRef<string | null>(null);
+  const prefillCatalogQ = trpc.catalog.warehouseList.useQuery(
+    { branchId: effectiveFrom ?? -1, tier: "RETAIL", limit: 1000, includeBundles: true },
+    { enabled: tab === "new" && prefillVariantId != null && effectiveFrom != null },
+  );
+  useEffect(() => {
+    if (prefillVariantId == null || effectiveFrom == null || !prefillCatalogQ.data) return;
+    const key = `${effectiveFrom}:${prefillVariantId}`;
+    if (appliedVariantKeyRef.current === key) return;
+    const candidates = prefillCatalogQ.data.filter((r) => Number(r.variantId) === prefillVariantId);
+    const picked =
+      candidates.find((r) => r.isBaseUnit || Number(r.conversionFactor) === 1) ?? candidates[0];
+    appliedVariantKeyRef.current = key;
+    if (!picked) return;
+    setCart((prev) => {
+      if (prev.some((l) => l.variantId === prefillVariantId)) return prev;
+      return [
+        ...prev,
+        {
+          productId: picked.productId,
+          variantId: picked.variantId,
+          productUnitId: picked.productUnitId,
+          name: variantDisplayName(picked),
+          sku: picked.sku,
+          barcode: picked.barcode ?? null,
+          unit: picked.unitName,
+          qty: 1,
+          conversionFactor: picked.conversionFactor,
+          stockBase: Number(picked.stockBase ?? 0),
+          availableBase: Number(picked.availableBase ?? picked.stockBase ?? 0),
+          isBundle: picked.isBundle === true,
+        },
+      ];
+    });
+  }, [prefillVariantId, effectiveFrom, prefillCatalogQ.data]);
 
   // F2 يركّز حقل بحث السلة (اختصار الكاشير — ProductSearchBar يعرض الشارة ويترك التركيز للأب).
   useEffect(() => {
@@ -194,13 +249,10 @@ export default function Transfers() {
   );
 
   return (
-    <div className="space-y-2.5">
+    <div className="space-y-2">
       <PageHeader
         title="تحويل بين الفروع"
-        description="بخطوتين: الإرسال يخصم المصدر ويضع البضاعة «بالطريق»، والفرع الوجهة يستلمها بمطابقة فعلية — العجز يُوثَّق على السند."
-        // كان يشير إلى «/inventory» (مركز المخزون، تبويبه الافتراضي ليس الحركات) — رابطٌ يحمل اسم
-        // «حركات المخزون» يجب أن يفتح شاشتها فعلاً لا مركزاً عاماً.
-        actions={<Link href="/inventory-movements" className="text-xs text-muted-foreground">حركات المخزون ←</Link>}
+        description="إرسال البضاعة «بالطريق» واستلامها في الفرع الوجهة بمطابقة فعلية."
       />
 
       {/* تبويبا الشاشة: إنشاء سند | سجلّ السندات (مع شارة الوارد بالطريق) */}
@@ -235,10 +287,10 @@ export default function Transfers() {
       {tab === "new" && (
       <>
       {/* الفروع: من → إلى + عكس */}
-      <Card>
-        <CardHeader className="pb-2"><CardTitle className="text-sm font-bold">الفروع</CardTitle></CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-1 md:grid-cols-[1fr_auto_1fr] gap-2.5 items-end">
+      <Card className="gap-1.5 py-2.5">
+        <CardHeader className="px-3.5 pb-0"><CardTitle className="text-xs font-bold text-muted-foreground">الفروع</CardTitle></CardHeader>
+        <CardContent className="px-3.5">
+          <div className="grid grid-cols-1 md:grid-cols-[1fr_auto_1fr] gap-2 items-end">
             {/* المصدرُ استنتاجٌ خادميّ (م٤ ق١): «فرعك المسند» للمخزن قراءةً (الخادم يُلزمه به)،
                 وزرُّ «تغيير» للأدمن/المالك — ولا «الفرع الأوّل في القائمة» صامتاً. */}
             <InferredBranchField
@@ -267,14 +319,14 @@ export default function Transfers() {
       </Card>
 
       {/* رأس السند: رقم/سبب/مسؤول/ملاحظات */}
-      <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-sm font-bold flex items-center justify-between">
+      <Card className="gap-1.5 py-2.5">
+        <CardHeader className="px-3.5 pb-0">
+          <CardTitle className="text-xs font-bold flex items-center justify-between">
             <span>سند تحويل مخزني</span>
             <span className="text-xs font-mono text-muted-foreground" dir="ltr">{trf}</span>
           </CardTitle>
         </CardHeader>
-        <CardContent className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <CardContent className="px-3.5 grid grid-cols-1 md:grid-cols-3 gap-2.5">
           <div className="space-y-1">
             <Label htmlFor="trf-reason">سبب التحويل</Label>
             <AppSelect id="trf-reason" className="h-8" value={reason} onValueChange={(next) => setReason(next)}>

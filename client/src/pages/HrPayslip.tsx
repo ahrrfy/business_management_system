@@ -6,6 +6,7 @@ import { PayslipDocument } from "@/components/payroll/PayslipDocument";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { D } from "@/lib/money";
+import { errMsg } from "@/lib/notify";
 import { normalizeToPayslipDto } from "@/lib/payrollPayslipBreakdown";
 import { printPayslip } from "@/lib/printing/printPayslip";
 import { trpc } from "@/lib/trpc";
@@ -37,8 +38,9 @@ export default function HrPayslip() {
             <AlertCircle className="w-10 h-10 text-destructive mx-auto" />
             <h2 className="text-base font-semibold">تعذّر عرض قسيمة الراتب</h2>
             <p className="text-xs text-muted-foreground max-w-md mx-auto">
-              {q.error?.message ||
-                "لا توجد قسيمة راتب مطابقة لهذا المعرّف أو ليس لديك صلاحية للاطلاع عليها."}
+              {q.error
+                ? errMsg(q.error)
+                : "لا توجد قسيمة راتب مطابقة لهذا المعرّف أو ليس لديك صلاحية للاطلاع عليها."}
             </p>
           </CardContent>
         </Card>

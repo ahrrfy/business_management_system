@@ -16,7 +16,7 @@
   padding: 0 0.75rem;
   border: 0;
   border-radius: 0.75rem;
-  background: var(--store-brand, #1e3a8a);
+  background: var(--store-brand, #0A6B53);
   color: white;
   cursor: pointer;
   font-size: 0.92rem;
@@ -25,13 +25,13 @@
   transition: transform 100ms ease-out, background-color 140ms ease;
 }
 .animated-cart-btn:hover:not(:disabled) {
-  background: var(--store-brand-strong, #172554);
+  background: var(--store-brand-strong, #085743);
 }
 .animated-cart-btn:active:not(:disabled) {
   transform: scale(0.97);
 }
 .animated-cart-btn:focus-visible {
-  outline: 2px solid var(--store-brand, #1e3a8a);
+  outline: 2px solid var(--store-brand, #0A6B53);
   outline-offset: 3px;
 }
 .animated-cart-btn:disabled {
@@ -55,7 +55,7 @@
   gap: 0.3rem;
   margin-top: 0.4rem;
   font-size: 0.8rem;
-  color: var(--store-brand, #1e3a8a);
+  color: var(--store-brand, #0A6B53);
 }
 @media (prefers-reduced-motion: reduce) {
   .animated-cart-btn {

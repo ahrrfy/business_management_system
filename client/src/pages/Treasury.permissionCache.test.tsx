@@ -176,9 +176,11 @@ describe("treasury cached data follows current exact grants", () => {
     "treasury.fundTreasury",
     "treasury.pendingHandoverReceipts",
     "treasury.pendingHandoverQueue",
-  ])("does not unlock the dashboard tab with %s", (path) => {
+  ])("unifies custody and funding in the single dashboard tab without a duplicate custody tab (%s)", (path) => {
     state.user = grants(path);
     renderToStaticMarkup(<TreasuryHub />);
+    const custody = state.tabs.find((tab) => tab.value === "custody");
+    expect(custody).toBeUndefined();
     const dashboard = state.tabs.find((tab) => tab.value === "dashboard");
     expect(
       canSeeGate(
@@ -187,11 +189,6 @@ describe("treasury cached data follows current exact grants", () => {
         null,
         state.user.roleOperationPolicy,
       ),
-    ).toBe(false);
-    const custody = state.tabs.find((tab) => tab.value === "custody");
-    expect(custody).toBeDefined();
-    expect(
-      canSeeGate(custody.gate, "cashier", null, state.user.roleOperationPolicy),
     ).toBe(true);
   });
   it("preserves deliberate dashboard access and legacy cashier access", () => {

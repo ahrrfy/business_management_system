@@ -61,13 +61,143 @@ function stripHash() {
 }
 
 const wrap: React.CSSProperties = {
-  position: "fixed", inset: 0, display: "flex", alignItems: "center", justifyContent: "center",
-  background: "#0b0d16", color: "#e9ecf5", fontFamily: '"Cairo", system-ui, sans-serif', direction: "rtl", padding: 24,
+  position: "fixed",
+  inset: 0,
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  background: "radial-gradient(ellipse 80% 55% at 50% 0%, rgba(10, 107, 83, 0.22), transparent 68%), #090D0C",
+  color: "#F3F6F5",
+  fontFamily: '"Cairo", system-ui, sans-serif',
+  direction: "rtl",
+  padding: 24,
 };
 const card: React.CSSProperties = {
-  width: "min(440px, 92vw)", background: "#141826", border: "1px solid rgba(255,255,255,.08)",
-  borderRadius: 18, padding: "30px 26px", textAlign: "center", boxShadow: "0 30px 80px -30px rgba(0,0,0,.7)",
+  position: "relative",
+  width: "min(480px, 92vw)",
+  background: "rgba(18, 25, 23, 0.84)",
+  backdropFilter: "blur(24px)",
+  WebkitBackdropFilter: "blur(24px)",
+  border: "1px solid rgba(255, 255, 255, 0.10)",
+  borderRadius: 24,
+  padding: "30px 28px",
+  textAlign: "center",
+  boxShadow: "0 32px 80px -28px rgba(0, 0, 0, 0.78), inset 0 1px 0 rgba(200, 148, 10, 0.28)",
 };
+
+function KioskBrandHeader() {
+  return (
+    <div
+      style={{
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: 12,
+        paddingBottom: 18,
+        marginBottom: 22,
+        borderBottom: "1px solid rgba(255, 255, 255, 0.08)",
+        textAlign: "right",
+      }}
+    >
+      <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
+        <div
+          style={{
+            height: 52,
+            padding: "5px 10px",
+            borderRadius: 13,
+            background: "#FFFFFF",
+            border: "1px solid rgba(255, 255, 255, 0.22)",
+            display: "inline-flex",
+            alignItems: "center",
+            justifyContent: "center",
+            flexShrink: 0,
+            boxShadow: "0 10px 24px -12px rgba(0, 0, 0, 0.55)",
+          }}
+        >
+          <img
+            src="/logo.png"
+            alt="شعار مكتبة ومطبعة العربية"
+            style={{ height: "100%", width: "auto", objectFit: "contain", display: "block" }}
+            draggable={false}
+          />
+        </div>
+        <div style={{ minWidth: 0 }}>
+          <div style={{ fontSize: 16, fontWeight: 800, color: "#FFFFFF", lineHeight: 1.3 }}>
+            مكتبة ومطبعة العربية
+          </div>
+          <div style={{ fontSize: 12, color: "rgba(243, 246, 245, 0.66)", marginTop: 2 }}>
+            مكتبة العربية للطباعة والقرطاسية
+          </div>
+        </div>
+      </div>
+      <span
+        style={{
+          fontSize: 11.5,
+          fontWeight: 800,
+          color: "#F3C969",
+          background: "rgba(200, 148, 10, 0.14)",
+          border: "1px solid rgba(200, 148, 10, 0.34)",
+          padding: "5px 11px",
+          borderRadius: 999,
+          whiteSpace: "nowrap",
+          flexShrink: 0,
+        }}
+      >
+        قارئ الأسعار
+      </span>
+    </div>
+  );
+}
+
+function KioskScannerCapsule({ badge }: { badge?: React.ReactNode }) {
+  return (
+    <div style={{ position: "relative", width: 84, height: 84, margin: "0 auto 18px" }}>
+      <div
+        style={{
+          width: "100%",
+          height: "100%",
+          borderRadius: 22,
+          background: "linear-gradient(180deg, rgba(255,255,255,0.09) 0%, rgba(255,255,255,0.03) 100%)",
+          border: "1px solid rgba(255, 255, 255, 0.12)",
+          padding: 10,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          boxShadow: "0 18px 36px -16px rgba(0, 0, 0, 0.65)",
+        }}
+      >
+        <img
+          src="/icons/home/priceChecker.webp"
+          alt=""
+          aria-hidden="true"
+          style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
+          draggable={false}
+        />
+      </div>
+      {badge && (
+        <div
+          style={{
+            position: "absolute",
+            bottom: -6,
+            left: -6,
+            width: 30,
+            height: 30,
+            borderRadius: 10,
+            background: "#121917",
+            border: "1px solid rgba(200, 148, 10, 0.45)",
+            color: "#F3C969",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            boxShadow: "0 8px 18px -6px rgba(0,0,0,0.7)",
+          }}
+        >
+          {badge}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export default function Kiosk() {
   const utils = trpc.useUtils();
@@ -191,11 +321,14 @@ export default function Kiosk() {
     return (
       <div style={wrap}>
         <div style={card}>
-          <div style={{ width: 54, height: 54, margin: "0 auto 16px", borderRadius: 14, background: "#1d2336", display: "flex", alignItems: "center", justifyContent: "center", color: "#6366f1" }}>
-            <RefreshCw className="motion-safe:animate-spin" size={26} aria-hidden />
+          <KioskBrandHeader />
+          <KioskScannerCapsule
+            badge={<RefreshCw className="motion-safe:animate-spin" size={16} aria-hidden />}
+          />
+          <div style={{ fontSize: 19, fontWeight: 800, color: "#FFFFFF" }}>جارٍ تجهيز شاشة قارئ الأسعار…</div>
+          <div style={{ fontSize: 13.5, color: "rgba(243, 246, 245, 0.72)", marginTop: 8 }}>
+            لحظات للتحقق والاتصال بالخادم
           </div>
-          <div style={{ fontSize: 18, fontWeight: 700 }}>جارٍ تجهيز شاشة قارئ الأسعار…</div>
-          <div style={{ fontSize: 13.5, opacity: 0.7, marginTop: 8 }}>لحظات للتحقق والاتصال بالخادم</div>
         </div>
       </div>
     );
@@ -206,20 +339,33 @@ export default function Kiosk() {
     return (
       <div style={wrap}>
         <div style={card}>
-          <div style={{ width: 56, height: 56, margin: "0 auto 14px", borderRadius: 16, background: "#2a1e24", display: "flex", alignItems: "center", justifyContent: "center", color: "#f87171" }}>
-            <WifiOff aria-hidden size={28} />
-          </div>
-          <div style={{ fontSize: 19, fontWeight: 800 }}>في انتظار الاتصال بالشبكة</div>
-          <p style={{ fontSize: 13.5, opacity: 0.75, lineHeight: 1.8, margin: "10px 0 18px" }}>
+          <KioskBrandHeader />
+          <KioskScannerCapsule
+            badge={<WifiOff aria-hidden size={16} style={{ color: "#FCA5A5" }} />}
+          />
+          <div style={{ fontSize: 19, fontWeight: 800, color: "#FFFFFF" }}>في انتظار الاتصال بالشبكة</div>
+          <p style={{ fontSize: 13.5, color: "rgba(243, 246, 245, 0.76)", lineHeight: 1.85, margin: "10px 0 20px" }}>
             تعذّر الوصول إلى شبكة المتجر حالياً. سيعيد القارئ الاتصال تلقائياً فور توفر الشبكة.
           </p>
           <button
+            type="button"
             onClick={() => {
               const t = tokenRef.current || getStoredToken();
               if (t) login.mutate({ token: t });
               else void utils.kiosk.deviceMe.invalidate();
             }}
-            style={{ padding: "10px 20px", borderRadius: 10, border: "none", background: "#3f46d6", color: "#fff", fontFamily: "inherit", fontWeight: 700, fontSize: 14, cursor: "pointer" }}
+            style={{
+              padding: "11px 22px",
+              borderRadius: 12,
+              border: "1px solid rgba(255, 255, 255, 0.12)",
+              background: "#0A6B53",
+              color: "#FFFFFF",
+              fontFamily: "inherit",
+              fontWeight: 800,
+              fontSize: 14,
+              cursor: "pointer",
+              boxShadow: "0 12px 26px -12px rgba(10, 107, 83, 0.85)",
+            }}
           >
             إعادة فحص الشبكة
           </button>
@@ -230,47 +376,92 @@ export default function Kiosk() {
 
   // غير مُصرَّح: شاشة واضحة + تفعيل يدوي للموظّف.
   const failed = login.isError;
+  const hasTokenText = manual.length > 0;
+  const submitManualToken = () => {
+    const t = manual.trim();
+    if (t) {
+      tokenRef.current = t;
+      setStoredToken(t);
+      login.mutate({ token: t });
+    }
+  };
+
   return (
     <div style={wrap}>
       <div style={card}>
-        <div style={{ width: 60, height: 60, margin: "0 auto 14px", borderRadius: 16, background: "#1d2336", display: "flex", alignItems: "center", justifyContent: "center" }}>
-          <Lock aria-hidden size={28} />
-        </div>
-        <div style={{ fontSize: 19, fontWeight: 800 }}>هذا الجهاز غير مُصرَّح</div>
-        <p style={{ fontSize: 13.5, opacity: 0.75, lineHeight: 1.9, margin: "10px 0 18px" }}>
+        <KioskBrandHeader />
+        <KioskScannerCapsule badge={<Lock aria-hidden size={15} />} />
+        <div style={{ fontSize: 20, fontWeight: 800, color: "#FFFFFF" }}>هذه الشاشة بحاجة إلى تفعيل</div>
+        <p style={{ fontSize: 13.5, color: "rgba(243, 246, 245, 0.76)", lineHeight: 1.9, margin: "10px 0 20px" }}>
           {failed
-            ? "رمز الجهاز غير صحيح أو مُلغى."
-            : "لم يُفعَّل هذا الجهاز بعد."}
-          {" "}اطلب من المدير إنشاء جهاز من:
-          <br />
-          <b>الإدارة ← شاشات قارئ الأسعار (الأجهزة)</b>
-          <br />
-          ثم استعمل المُشغّل، أو الصق رمز الجهاز هنا:
+            ? "رمز التفعيل غير صحيح أو منتهي الصلاحية."
+            : "لم تُربط هذه الشاشة بالفرع بعد."}
+          {" "}راجع مسؤول النظام أو الصق رمز تفعيل الشاشة هنا:
         </p>
 
-        <div style={{ display: "flex", gap: 8 }}>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            submitManualToken();
+          }}
+          style={{ display: "flex", gap: 8 }}
+        >
           <input
             value={manual}
             onChange={(e) => setManual(e.target.value)}
-            placeholder="kde_..."
-            dir="ltr"
-            style={{ flex: 1, padding: "10px 12px", borderRadius: 10, border: "1px solid rgba(255,255,255,.14)", background: "#0b0d16", color: "#e9ecf5", fontFamily: "monospace", fontSize: 13 }}
+            placeholder="رمز تفعيل الشاشة"
+            dir="auto"
+            className={hasTokenText ? "font-mono" : undefined}
+            style={{
+              flex: 1,
+              padding: "11px 14px",
+              borderRadius: 12,
+              border: "1px solid rgba(255, 255, 255, 0.16)",
+              background: "rgba(9, 13, 12, 0.85)",
+              color: "#F3F6F5",
+              fontFamily: hasTokenText
+                ? 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace'
+                : "inherit",
+              fontSize: 13.5,
+              outline: "none",
+            }}
           />
           <button
-            onClick={() => { const t = manual.trim(); if (t) { tokenRef.current = t; setStoredToken(t); login.mutate({ token: t }); } }}
+            type="submit"
             disabled={!manual.trim() || login.isPending}
-            style={{ padding: "10px 18px", borderRadius: 10, border: "none", background: "#3f46d6", color: "#fff", fontFamily: "inherit", fontWeight: 700, fontSize: 14, cursor: "pointer" }}
+            style={{
+              padding: "11px 22px",
+              borderRadius: 12,
+              border: "1px solid rgba(255, 255, 255, 0.12)",
+              background: !manual.trim() || login.isPending ? "rgba(10, 107, 83, 0.45)" : "#0A6B53",
+              color: "#FFFFFF",
+              fontFamily: "inherit",
+              fontWeight: 800,
+              fontSize: 14,
+              cursor: !manual.trim() || login.isPending ? "not-allowed" : "pointer",
+              boxShadow: !manual.trim() || login.isPending ? "none" : "0 12px 26px -12px rgba(10, 107, 83, 0.85)",
+            }}
           >
             تفعيل
           </button>
-        </div>
+        </form>
         {(tokenRef.current || getStoredToken()) && failed && (
           <button
+            type="button"
             onClick={() => {
               const t = tokenRef.current || getStoredToken();
               if (t) login.mutate({ token: t });
             }}
-            style={{ marginTop: 12, border: "none", background: "transparent", color: "#9aa3e8", fontFamily: "inherit", fontSize: 13, fontWeight: 700, cursor: "pointer" }}
+            style={{
+              marginTop: 14,
+              border: "none",
+              background: "transparent",
+              color: "#F3C969",
+              fontFamily: "inherit",
+              fontSize: 13,
+              fontWeight: 700,
+              cursor: "pointer",
+            }}
           >
             إعادة المحاولة بالرمز السابق
           </button>

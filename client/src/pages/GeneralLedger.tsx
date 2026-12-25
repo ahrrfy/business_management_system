@@ -38,8 +38,13 @@ const PAGE_SIZE = 100;
 const selectCls =
   "h-9 rounded-md border border-input bg-background px-3 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
 const SIDE_LABEL: Record<string, string> = LEDGER_BALANCE_SIDE_LABELS;
+const LEDGER_MODE_AR: Record<string, string> = {
+  ACTIVE: "الدفتر الفعال",
+  SHADOW: "المطابقة الموازية (وضع الظل)",
+  OFF: "متوقف",
+};
 const ENTRY_LABEL: Record<string, string> = {
-  SHADOW_OPENING: "رصيد افتتاح SHADOW",
+  SHADOW_OPENING: "رصيد افتتاح المطابقة الموازية",
   SALE: "بيع",
   PURCHASE: "شراء",
   PAYMENT_IN: "قبض",
@@ -111,7 +116,7 @@ function ModeNotice({ result, availableFrom }: { result: Result; availableFrom: 
         ) : (
           <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--sem-pos)]">
             <CheckCircle2 aria-hidden className="size-3.5 shrink-0" />
-            الدفتر المزدوج في وضع ACTIVE.
+            الدفتر المزدوج مفعل رسمياً.
           </span>
         )}
       </div>
@@ -147,7 +152,7 @@ export default function GeneralLedger() {
       clampDoubleEntryReportPeriod(current, availableFrom),
     );
   }, [availableFrom]);
-  const canChooseBranch = me.data?.role === "admin";
+  const canChooseBranch = me.data?.role === "admin" || me.data?.isOwner === true;
   const branches = trpc.branches.list.useQuery(undefined, {
     enabled: canChooseBranch,
   });
@@ -344,7 +349,7 @@ export default function GeneralLedger() {
         meta: [
           { label: "الفترة", value: `${period.from} — ${period.to}` },
           { label: "الفرع", value: branchLabel },
-          { label: "الوضع", value: result.mode },
+          { label: "الوضع", value: LEDGER_MODE_AR[result.mode] ?? result.mode },
           { label: "دورة الدفتر", value: result.cycleId ?? "غير مفعلة" },
           {
             label: "بداية تغطية الدورة",
@@ -430,7 +435,7 @@ export default function GeneralLedger() {
   async function onPrint() {
     if (!result || accountId == null || q.isLoading || q.isError) return;
     if (!reservePrintWindow()) {
-      notify.err("تعذّر فتح نافذة الطباعة — تحقّق من مانع النوافذ المنبثقة (Popup Blocker)");
+      notify.err("تعذّر فتح نافذة الطباعة — تحقّق من مانع النوافذ المنبثقة");
       return;
     }
     try {
@@ -467,7 +472,7 @@ export default function GeneralLedger() {
               : "للمطابقة فقط (وضع الظل)"
             : hasGaps
               ? "غير مكتمل للاعتماد"
-              : "مكتمل (وضع ACTIVE)";
+              : "مكتمل (الدفتر الفعال)";
       const ok = printReportDoc({
         title: `دفتر الأستاذ — ${result.account.code} ${result.account.name}`,
         orientation: "landscape",
@@ -476,7 +481,7 @@ export default function GeneralLedger() {
         headerExtra: [
           { label: "الفترة", value: `${period.from} — ${period.to}` },
           { label: "الفرع", value: branchLabel },
-          { label: "الوضع", value: result.mode },
+          { label: "الوضع", value: LEDGER_MODE_AR[result.mode] ?? result.mode },
           { label: "الرصيد الافتتاحي", value: `${fmtAr(result.openingBalance)} ${SIDE_LABEL[result.openingSide]}` },
           { label: "فجوات قبل الفترة", value: String(result.openingUnmappedCount) },
           { label: "فجوات داخل الفترة", value: String(result.periodUnmappedCount) },
@@ -519,7 +524,7 @@ export default function GeneralLedger() {
   return (
     <ReportShell
       title="دفتر الأستاذ العام"
-      description="حركات حساب واحد من القيود المزدوجة، مرتبة زمنياً وبرصيد جارٍ مرتبط بمستند المصدر."
+      description="حركات الحساب مرتبة زمنياً مع الرصيد الجاري ومستند المصدر."
       kpis={kpis}
       onExport={onExport}
       onPrint={() => void onPrint()}

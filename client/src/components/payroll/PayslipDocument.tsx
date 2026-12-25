@@ -43,19 +43,26 @@ export function PayslipDocument({ dto }: PayslipDocumentProps) {
       <Card>
         <CardContent className="p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
-            <div>
-              <div className="text-sm font-bold text-foreground">
-                الرؤية العربية — ورقة دفع راتب الموظف لشهر:{" "}
-                <span dir="ltr" className="tabular-nums">{dto.period}</span>
-              </div>
-              <div className="text-xs text-muted-foreground mt-0.5">
-                رقم المسيّر: <span dir="ltr" className="font-mono">PR-{dto.runId}</span>
-                {dto.accrualDate ? (
-                  <>
-                    {" · "}تاريخ الاستحقاق:{" "}
-                    <span dir="ltr" className="tabular-nums">{fmtDate(dto.accrualDate)}</span>
-                  </>
-                ) : null}
+            <div className="flex items-center gap-2.5">
+              <img
+                src="/logo.png"
+                alt="شعار مكتبة ومطبعة العربية"
+                className="h-9 w-auto shrink-0 object-contain"
+              />
+              <div>
+                <div className="text-sm font-bold text-foreground">
+                  مكتبة ومطبعة العربية — ورقة دفع راتب الموظف لشهر:{" "}
+                  <span dir="ltr" className="tabular-nums">{dto.period}</span>
+                </div>
+                <div className="text-xs text-muted-foreground mt-0.5">
+                  رقم المسيّر: <span dir="ltr" className="font-mono">PR-{dto.runId}</span>
+                  {dto.accrualDate ? (
+                    <>
+                      {" · "}تاريخ الاستحقاق:{" "}
+                      <span dir="ltr" className="tabular-nums">{fmtDate(dto.accrualDate)}</span>
+                    </>
+                  ) : null}
+                </div>
               </div>
             </div>
             <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${statusBadgeCls}`}>

@@ -772,8 +772,6 @@ export default function SalesControlApprovals() {
           ? "طلبات الإرجاع والإلغاء وإعادة الإصدار والاستبدال — الطلب صفري الأثر حتى اعتماد مراجع مستقل."
           : "تابع حالة طلباتك؛ لا يتغير المال أو المخزون قبل اعتماد مدير مستقل."}
         icon={<FileWarning className="size-5" />}
-        backHref="/invoices?tab=controls"
-        backLabel="المبيعات"
         actions={(
           <Button variant="outline" onClick={refresh} disabled={pending.isFetching}>
             <RefreshCcw aria-hidden className="me-1 size-4" />
@@ -1053,7 +1051,9 @@ export default function SalesControlApprovals() {
                           <option key={dr.shiftId} value={String(dr.shiftId)}>
                             وردية #{dr.shiftId} — {dr.userName}
                             {dr.isMine ? " (ورديتك)" : ""}
-                            {` · النقد المتاح ${fmt(dr.expectedCash)} د.ع`}
+                            {dr.expectedCash != null
+                              ? ` · النقد المتاح ${fmt(dr.expectedCash)} د.ع`
+                              : " · محمي بالجرد الأعمى"}
                           </option>
                         ))}
                       </AppSelect>

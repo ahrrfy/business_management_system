@@ -173,7 +173,7 @@ export default function Production() {
         const moreCount = (r.outputCount ?? outputs.length) - 1;
 
         return (
-          <div className="flex flex-col gap-1 py-1 min-w-[200px] max-w-[340px]">
+          <div className="flex flex-col gap-1 py-1 min-w-[180px] max-w-[300px]">
             {/* سطر المنتج الناتج */}
             <div className="flex items-center gap-1.5 flex-wrap">
               <Package aria-hidden className="size-3.5 text-primary shrink-0" />
@@ -306,7 +306,7 @@ export default function Production() {
           ]}
         />
       ),
-      meta: { kind: "actions" },
+      meta: { kind: "actions", stickyActions: false },
     },
   ], []);
 

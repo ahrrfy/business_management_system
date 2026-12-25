@@ -31,6 +31,13 @@ import { Link } from "wouter";
 type LockHistoryRow = RouterOutputs["periodLock"]["history"]["rows"][number];
 type LockCertificateRow = RouterOutputs["periodLock"]["certificates"][number];
 
+const CERTIFICATE_LIFECYCLE_AR: Record<string, string> = {
+  ACTIVE: "نافذة",
+  SUPERSEDED: "مستبدلة بمراجعة أحدث",
+  REOPENED: "مفتوحة بعد الإقفال",
+  HISTORICAL: "تاريخية سابقة",
+};
+
 /** جداول هذه الشاشة مُضمَّنة في بطاقاتٍ تحمل عناوينها ⇒ بلا شريط حالةٍ ولا منتقي أعمدة. */
 const PANEL_TABLE = { embedded: true, searchable: false, bounded: false, pageSize: Infinity } as const;
 
@@ -112,7 +119,7 @@ export default function PeriodLockPage() {
     <div className="container mx-auto p-4 space-y-4">
       <PageHeader
         title="إقفال الفترات المالية"
-        description="القفل الشهري يُنشأ حصراً بعد طلب الإقفال واعتماده؛ هذه الشاشة للمتابعة والفتح الموثّق."
+        description="متابعة الأقفال الشهرية وشهادات الاعتماد والفتح الإداري الموثق."
       />
 
       {sequence?.status === "NEEDS_BOOTSTRAP" ? (
@@ -247,7 +254,7 @@ export default function PeriodLockPage() {
                     هذا القفل سنوي (إقفال نهاية السنة) ولا يفتح من هذه الشاشة؛ استخدم مسار إعادة فتح السنة المالية.
                   </p>
                   <Button asChild size="sm" variant="outline">
-                    <Link href="/accounting/year-end">فتح شاشة الإقفال السنوي</Link>
+                    <Link href="/year-end">فتح شاشة الإقفال السنوي</Link>
                   </Button>
                 </div>
               ) : !canUnlockPeriod ? (
@@ -440,7 +447,7 @@ export default function PeriodLockPage() {
                       {
                         key: "export",
                         kind: "export",
-                        label: "Excel",
+                        label: "تصدير Excel",
                         icon: Download,
                         gate: { module: "reports", level: "READ" },
                         onSelect: () => void exportCertificate(row.original.id, row.original.certificateNumber),
@@ -470,7 +477,11 @@ export default function PeriodLockPage() {
                         ? "البصمات سليمة"
                         : "فشل التحقق"}
                     </span>
-                    <span>الحالة: {verification.data.lifecycle}</span>
+                    <span>
+                      الحالة:{" "}
+                      {CERTIFICATE_LIFECYCLE_AR[verification.data.lifecycle] ??
+                        verification.data.lifecycle}
+                    </span>
                   </div>
                   <div className="font-mono break-all" dir="ltr">
                     {verification.data.certificateHash}

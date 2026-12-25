@@ -79,7 +79,7 @@ export const emptyAccountValue: AccountFieldsValue = {
   operationalCaps: null, accessExpiryDate: "", linkEmployeeId: null,
 };
 
-/** تحويل الاسم العربي إلى بريد مقترح @alroya.local. */
+/** تحويل الاسم العربي إلى بريد مقترح @alarabiya.local. */
 export function suggestEmail(name: string): string {
   if (!name.trim()) return "";
   const map: Record<string, string> = {
@@ -93,7 +93,7 @@ export function suggestEmail(name: string): string {
     .map((w) => w.split("").map((c) => map[c] ?? (c.match(/[a-z0-9]/i) ? c.toLowerCase() : "")).join(""))
     .filter(Boolean)
     .join(".");
-  return slug ? `${slug}@alroya.local` : "";
+  return slug ? `${slug}@alarabiya.local` : "";
 }
 
 /** تحقّق مشترك لقيمة الحساب (يُستعمل في الشاشتين) — يعيد رسالة الخطأ أو null. */
@@ -242,7 +242,7 @@ export function AccountFields({
     }
   }, [suggestName, onChange, utils.users.suggestUsername]);
 
-  // اقتراح تلقائي لاسم المستخدم فقط (دون تعبئة بريد وهمي @alroya.local)
+  // اقتراح تلقائي لاسم المستخدم فقط (دون تعبئة بريد وهمي @alarabiya.local)
   const maybeAutoSuggest = useCallback(async () => {
     if (!suggestName) return;
     if (!value.username.trim()) await fillSuggestedUsername();

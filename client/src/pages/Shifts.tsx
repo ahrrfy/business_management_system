@@ -10,23 +10,14 @@ import {
 import { DataTable } from "@/components/data-table/DataTable";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { ShiftCloseDialog } from "@/components/shifts/ShiftCloseDialog";
-import { ShiftFundingDialog } from "@/components/shifts/ShiftFundingDialog";
-import {
-  ShiftFundingDecisionDialogs,
-  ShiftPendingFundingBanners,
-} from "@/components/shifts/ShiftFundingDecisionDialogs";
+import { ShiftPendingFundingBanners } from "@/components/shifts/ShiftFundingDecisionDialogs";
 import {
   LongOpenShiftsBanner,
   ShiftRowLifecycleBadges,
 } from "@/components/shifts/ShiftCarryoverBadges";
-import {
-  ShiftRecountDialog,
-  type RecountShiftTarget,
-} from "@/components/shifts/ShiftRecountDialog";
+import { type RecountShiftTarget } from "@/components/shifts/ShiftRecountDialog";
 import { CardTerminalReconciliationBanner } from "@/components/treasury/CardTerminalReconciliationBanner";
-import { ShiftInvoicesDialog } from "@/components/shifts/ShiftInvoicesDialog";
-import { ShiftSurplusSettleDialog } from "@/components/shifts/ShiftSurplusSettleDialog";
+import { ShiftsModalsCluster } from "@/components/shifts/ShiftsModalsCluster";
 import {
   adaptShiftCashReconciliation,
   FinancialCellProvenanceHover,
@@ -79,10 +70,24 @@ export default function Shifts() {
     } catch {}
     return "OPEN";
   }, [searchStr]);
+  const initialUrlParams = useMemo(() => {
+    try {
+      const sp = new URLSearchParams(searchStr);
+      const b = Number(sp.get("branch"));
+      return {
+        branch: (Number.isInteger(b) && b > 0 ? b : "") as number | "",
+        from: sp.get("from")?.trim() ?? "",
+        to: sp.get("to")?.trim() ?? "",
+        q: sp.get("q")?.trim() ?? "",
+      };
+    } catch {
+      return { branch: "" as const, from: "", to: "", q: "" };
+    }
+  }, [searchStr]);
 
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(initialUrlParams.q);
   const debouncedQuery = useDebouncedValue(query.trim(), 250);
-  const [branchId, setBranchId] = useState<number | "">("");
+  const [branchId, setBranchId] = useState<number | "">(initialUrlParams.branch);
   const [status, setStatus] = useState<"" | "OPEN" | "CLOSED">(initialStatus);
   const [shiftType, setShiftType] = useState<
     "" | "RETAIL" | "RECEPTION" | "PRINT_SERVICES"
@@ -91,8 +96,8 @@ export default function Shifts() {
     "" | "WITH_VARIANCE" | "MATCHED" | "UNRECONCILED"
   >("");
   // فلتر الفترة خادمي (openedAt) — أسماء dateFrom/dateTo لتفادي تصادم from/to الترقيم أدناه.
-  const [dateFrom, setDateFrom] = useState("");
-  const [dateTo, setDateTo] = useState("");
+  const [dateFrom, setDateFrom] = useState(initialUrlParams.from);
+  const [dateTo, setDateTo] = useState(initialUrlParams.to);
   const [page, setPage] = useState(0);
 
   useEffect(() => {
@@ -104,6 +109,13 @@ export default function Shifts() {
       } else if (s === "ALL") {
         setStatus("");
       }
+      if (sp.has("branch")) {
+        const b = Number(sp.get("branch"));
+        setBranchId(Number.isInteger(b) && b > 0 ? b : "");
+      }
+      if (sp.has("from")) setDateFrom(sp.get("from")?.trim() ?? "");
+      if (sp.has("to")) setDateTo(sp.get("to")?.trim() ?? "");
+      if (sp.has("q")) setQuery(sp.get("q")?.trim() ?? "");
     } catch {}
   }, [searchStr]);
   const [printing, setPrinting] = useState<number | null>(null);
@@ -218,8 +230,13 @@ export default function Shifts() {
     { shiftId: closingShiftId ?? 0 },
     { enabled: closingShiftId != null },
   );
+  const closeBlindMode = Boolean(
+    closeReportQ.data?.blindMode ||
+      closeReportQ.data?.blindCountProtected ||
+      (closeReportQ.data != null && closeReportQ.data.expectedCash == null),
+  );
   const closeExpected =
-    closeReportQ.data?.expectedCash != null
+    !closeBlindMode && closeReportQ.data?.expectedCash != null
       ? D(closeReportQ.data.expectedCash)
       : null;
   const closeDiff =
@@ -227,7 +244,7 @@ export default function Shifts() {
       ? D(closeCounted).minus(closeExpected)
       : null;
   const closeHasVariance = closeDiff != null && closeDiff.abs().gt("0.005");
-  const isLegacyNegative = closeExpected?.lt(0) ?? false;
+  const isLegacyNegative = !closeBlindMode && (closeExpected?.lt(0) ?? false);
   const isOwner = me.data?.isOwner === true;
   const fundingSourcesQ = trpc.shifts.fundingSources.useQuery(
     {
@@ -239,11 +256,13 @@ export default function Shifts() {
   const fundingOutgoingQ = trpc.shifts.fundingOutgoing.useQuery(undefined, {
     enabled: isOwner,
   });
-  const closeReconciliation = adaptShiftCashReconciliation(closeReportQ.data, {
-    countedCash: closeCounted || null,
-    variance: closeDiff?.toFixed(2) ?? null,
-    isMatched: closeDiff == null ? null : !closeHasVariance,
-  });
+  const closeReconciliation = closeBlindMode
+    ? null
+    : adaptShiftCashReconciliation(closeReportQ.data, {
+        countedCash: closeCounted || null,
+        variance: closeDiff?.toFixed(2) ?? null,
+        isMatched: closeDiff == null ? null : !closeHasVariance,
+      });
 
   const closingSnapRef = useRef<{ shiftId: number; row: Row | null; report: RouterOutputs["shifts"]["report"] | undefined; counted: string } | null>(null);
   const closeShiftM = trpc.shifts.close.useMutation({
@@ -251,8 +270,12 @@ export default function Shifts() {
       if ("previewOnly" in result) return;
       const snap = closingSnapRef.current; closingSnapRef.current = null;
       const sId = "shiftId" in result && typeof result.shiftId === "number" ? result.shiftId : (snap?.shiftId ?? 0);
-      const rep = snap?.report; const row = snap?.row;
+      const row = snap?.row;
       if (sId > 0) {
+        const freshRep =
+          (await utils.shifts.report.fetch({ shiftId: sId }).catch(() => null)) ??
+          snap?.report;
+        const rep = freshRep;
         void printShiftClose({
           shiftId: sId, openedAt: row?.openedAt ?? rep?.shift?.openedAt ?? null, closedAt: new Date(),
           cashierName: row?.userName ?? me.data?.name ?? `#${sId}`, branchName: branchName(row?.branchId),
@@ -292,8 +315,13 @@ export default function Shifts() {
     { shiftId: fundingShiftId ?? 0 },
     { enabled: fundingShiftId != null },
   );
+  const fundingBlindHidden = Boolean(
+    fundingReportQ.data?.blindMode ||
+      fundingReportQ.data?.blindCountProtected ||
+      fundingReportQ.data?.expectedCash == null,
+  );
   const fundingExpected =
-    fundingReportQ.data?.expectedCash != null
+    !fundingBlindHidden && fundingReportQ.data?.expectedCash != null
       ? D(fundingReportQ.data.expectedCash)
       : null;
   const requestFundingM = trpc.shifts.requestFunding.useMutation({
@@ -1083,157 +1111,108 @@ export default function Shifts() {
         </CardContent>
       </Card>
 
-      <ShiftFundingDialog
-        fundingShiftId={fundingShiftId}
-        fundingRowUserName={fundingRow?.userName}
-        fundingReportLoading={fundingReportQ.isLoading}
-        fundingExpected={fundingExpected}
-        fundingSources={fundingSources}
-        fundingSourcesLoading={fundingSourcesQ.isFetching}
-        treasuryAvailable={fundingSourcesQ.data?.treasuryAvailable}
-        fundingSourcesError={fundingSourcesQ.error?.message}
-        fundingSourcesNextCursor={fundingSourcesQ.data?.nextCursor}
-        fundingSourceReceiptId={fundingSourceReceiptId}
-        setFundingSourceReceiptId={(val) => {
-          setFundingSourceReceiptId(val);
-          const selected = fundingSources.find(
-            (source) => Number(source.receiptId) === Number(val),
-          );
-          setFundingAmount(selected?.amount ?? "");
+      <ShiftsModalsCluster
+        fundingProps={{
+          fundingShiftId,
+          fundingRowUserName: fundingRow?.userName,
+          fundingReportLoading: fundingReportQ.isLoading,
+          fundingExpected,
+          fundingSources,
+          fundingSourcesLoading: fundingSourcesQ.isFetching,
+          treasuryAvailable: fundingSourcesQ.data?.treasuryAvailable,
+          fundingSourcesError: fundingSourcesQ.error?.message,
+          fundingSourcesNextCursor: fundingSourcesQ.data?.nextCursor,
+          fundingSourceReceiptId,
+          setFundingSourceReceiptId: (val) => {
+            setFundingSourceReceiptId(val);
+            const selected = fundingSources.find((s) => Number(s.receiptId) === Number(val));
+            setFundingAmount(selected?.amount ?? "");
+          },
+          fundingAmount,
+          setFundingAmount,
+          fundingNote,
+          setFundingNote,
+          fundingSourceCursor,
+          setFundingSourceCursor,
+          fundingSourceCursorHistory,
+          setFundingSourceCursorHistory,
+          fundingClientRequestId,
+          isPending: requestFundingM.isPending,
+          onClose: () => { setFundingShiftId(null); setFundingAmount(""); setFundingNote(""); setFundingSourceReceiptId(""); setFundingClientRequestId(""); setFundingSourceCursor(null); setFundingSourceCursorHistory([]); },
+          onSubmit: () => {
+            if (fundingShiftId == null) return;
+            requestFundingM.mutate({ shiftId: fundingShiftId, amount: D(fundingAmount).toFixed(2), evidenceNote: fundingNote.trim(), sourceKind: fundingSourceReceiptId === "TREASURY" ? "TREASURY" : "CASH_DROP", sourceTreasuryReceiptId: fundingSourceReceiptId === "TREASURY" ? null : Number(fundingSourceReceiptId), clientRequestId: fundingClientRequestId });
+          },
         }}
-        fundingAmount={fundingAmount}
-        setFundingAmount={setFundingAmount}
-        fundingNote={fundingNote}
-        setFundingNote={setFundingNote}
-        fundingSourceCursor={fundingSourceCursor}
-        setFundingSourceCursor={setFundingSourceCursor}
-        fundingSourceCursorHistory={fundingSourceCursorHistory}
-        setFundingSourceCursorHistory={setFundingSourceCursorHistory}
-        fundingClientRequestId={fundingClientRequestId}
-        isPending={requestFundingM.isPending}
-        onClose={() => {
-          setFundingShiftId(null);
-          setFundingAmount("");
-          setFundingNote("");
-          setFundingSourceReceiptId("");
-          setFundingClientRequestId("");
-          setFundingSourceCursor(null);
-          setFundingSourceCursorHistory([]);
+        fundingDecisionProps={{
+          rejectFundingId,
+          fundingRejectionReason,
+          setFundingRejectionReason,
+          onCloseReject: () => { setRejectFundingId(null); setFundingRejectionReason(""); },
+          onConfirmReject: () => { if (rejectFundingId != null) respondFundingM.mutate({ requestReceiptId: rejectFundingId, decision: "REJECT", rejectionReason: fundingRejectionReason.trim() }); },
+          isRejectPending: respondFundingM.isPending,
+          cancelFundingId,
+          fundingCancellationReason,
+          setFundingCancellationReason,
+          onCloseCancel: () => { setCancelFundingId(null); setFundingCancellationReason(""); },
+          onConfirmCancel: () => { if (cancelFundingId != null) cancelFundingM.mutate({ requestReceiptId: cancelFundingId, cancellationReason: fundingCancellationReason.trim() }); },
+          isCancelPending: cancelFundingM.isPending,
         }}
-        onSubmit={() => {
-          if (fundingShiftId == null) return;
-          requestFundingM.mutate({
-            shiftId: fundingShiftId,
-            amount: D(fundingAmount).toFixed(2),
-            evidenceNote: fundingNote.trim(),
-            sourceKind: fundingSourceReceiptId === "TREASURY" ? "TREASURY" : "CASH_DROP",
-            sourceTreasuryReceiptId: fundingSourceReceiptId === "TREASURY" ? null : Number(fundingSourceReceiptId),
-            clientRequestId: fundingClientRequestId,
-          });
+        closeProps={{
+          closingShiftId,
+          closingRowUserId: closingRow?.userId ?? null,
+          closingRowUserName: closingRow?.userName,
+          currentUserId: me.data?.id ?? null,
+          currentUserRole: me.data?.role ?? null,
+          isLoading: closeReportQ.isLoading,
+          isReportError: closeReportQ.isError,
+          onRetryReport: () => void closeReportQ.refetch(),
+          closeReportData: closeReportQ.data,
+          isBlindMode: closeBlindMode,
+          closeReconciliation,
+          isLegacyNegative,
+          isOwner,
+          closeExpected,
+          closeCounted,
+          setCloseCounted,
+          closeDiff,
+          closeHasVariance,
+          varianceCls,
+          legacySourceReceiptId,
+          setLegacySourceReceiptId,
+          legacyEvidenceNote,
+          setLegacyEvidenceNote,
+          legacyConfirmedZero,
+          setLegacyConfirmedZero,
+          legacyClientRequestId,
+          isPending: closeShiftM.isPending,
+          onClose: () => { setClosingShiftId(null); setCloseCounted(""); setLegacyEvidenceNote(""); setLegacySourceReceiptId(""); setLegacyConfirmedZero(false); setLegacyClientRequestId(""); },
+          onSubmit: ({ isLegacyNegative: isNeg, closingShiftId: sId, closeExpected, legacySourceReceiptId: srcId, legacyEvidenceNote: note, legacyClientRequestId: reqId, closeCounted: counted, countedBreakdown, varianceReasonCode, varianceReason, managerApproval, outboxReadErrorOverride }) => {
+            closingSnapRef.current = { shiftId: sId, row: closingRow, report: closeReportQ.data, counted: isNeg ? "0" : counted };
+            reservePrintWindow();
+            if (isNeg) { closeShiftM.mutate({ shiftId: sId, countedCash: "0", legacyNegativeRemediation: { expectedCash: closeExpected.toFixed(2), sourceTreasuryReceiptId: srcId ? Number(srcId) : undefined, evidenceNote: note.trim(), confirmDrawerCountedZero: true, clientRequestId: reqId } }); return; }
+            closeShiftM.mutate({ shiftId: sId, countedCash: counted, countedBreakdown, varianceReasonCode, varianceReason, managerApproval, outboxReadErrorOverride });
+          },
         }}
-      />
-
-      <ShiftFundingDecisionDialogs
-        rejectFundingId={rejectFundingId}
-        fundingRejectionReason={fundingRejectionReason}
-        setFundingRejectionReason={setFundingRejectionReason}
-        onCloseReject={() => {
-          setRejectFundingId(null);
-          setFundingRejectionReason("");
+        invoicesProps={{
+          invoicesShiftId,
+          invoicesShiftRowUserName: invoicesShiftRow?.userName,
+          isLoading: invoicesShiftQ.isLoading,
+          isError: invoicesShiftQ.isError,
+          errorMessage: invoicesShiftQ.error?.message,
+          invoices: invoicesShiftQ.data ?? [],
+          onRetry: () => void invoicesShiftQ.refetch(),
+          onClose: () => setInvoicesShiftId(null),
         }}
-        onConfirmReject={() => {
-          if (rejectFundingId == null) return;
-          respondFundingM.mutate({
-            requestReceiptId: rejectFundingId,
-            decision: "REJECT",
-            rejectionReason: fundingRejectionReason.trim(),
-          });
+        surplusProps={{
+          target: surplusShiftTarget,
+          onClose: () => setSurplusShiftTarget(null),
+          onSettled: async () => { setSurplusShiftTarget(null); await utils.shifts.list.invalidate(); },
         }}
-        isRejectPending={respondFundingM.isPending}
-        cancelFundingId={cancelFundingId}
-        fundingCancellationReason={fundingCancellationReason}
-        setFundingCancellationReason={setFundingCancellationReason}
-        onCloseCancel={() => {
-          setCancelFundingId(null);
-          setFundingCancellationReason("");
-        }}
-        onConfirmCancel={() => {
-          if (cancelFundingId == null) return;
-          cancelFundingM.mutate({
-            requestReceiptId: cancelFundingId,
-            cancellationReason: fundingCancellationReason.trim(),
-          });
-        }}
-        isCancelPending={cancelFundingM.isPending}
-      />
-
-      <ShiftCloseDialog
-        closingShiftId={closingShiftId}
-        closingRowUserId={closingRow?.userId ?? null}
-        closingRowUserName={closingRow?.userName}
-        currentUserId={me.data?.id ?? null}
-        currentUserRole={me.data?.role ?? null}
-        isLoading={closeReportQ.isLoading}
-        isReportError={closeReportQ.isError}
-        onRetryReport={() => void closeReportQ.refetch()}
-        closeReportData={closeReportQ.data}
-        closeReconciliation={closeReconciliation}
-        isLegacyNegative={isLegacyNegative}
-        isOwner={isOwner}
-        closeExpected={closeExpected}
-        closeCounted={closeCounted}
-        setCloseCounted={setCloseCounted}
-        closeDiff={closeDiff}
-        closeHasVariance={closeHasVariance}
-        varianceCls={varianceCls}
-        legacySourceReceiptId={legacySourceReceiptId}
-        setLegacySourceReceiptId={setLegacySourceReceiptId}
-        legacyEvidenceNote={legacyEvidenceNote}
-        setLegacyEvidenceNote={setLegacyEvidenceNote}
-        legacyConfirmedZero={legacyConfirmedZero}
-        setLegacyConfirmedZero={setLegacyConfirmedZero}
-        legacyClientRequestId={legacyClientRequestId}
-        isPending={closeShiftM.isPending}
-        onClose={() => {
-          setClosingShiftId(null); setCloseCounted(""); setLegacyEvidenceNote(""); setLegacySourceReceiptId(""); setLegacyConfirmedZero(false); setLegacyClientRequestId("");
-        }}
-        onSubmit={({ isLegacyNegative: isNeg, closingShiftId: sId, closeExpected, legacySourceReceiptId: srcId, legacyEvidenceNote: note, legacyClientRequestId: reqId, closeCounted: counted, countedBreakdown, varianceReasonCode, varianceReason, managerApproval, outboxReadErrorOverride }) => {
-          closingSnapRef.current = { shiftId: sId, row: closingRow, report: closeReportQ.data, counted: isNeg ? "0" : counted };
-          reservePrintWindow();
-          if (isNeg) {
-            closeShiftM.mutate({ shiftId: sId, countedCash: "0", legacyNegativeRemediation: { expectedCash: closeExpected.toFixed(2), sourceTreasuryReceiptId: srcId ? Number(srcId) : undefined, evidenceNote: note.trim(), confirmDrawerCountedZero: true, clientRequestId: reqId } });
-            return;
-          }
-          closeShiftM.mutate({ shiftId: sId, countedCash: counted, countedBreakdown, varianceReasonCode, varianceReason, managerApproval, outboxReadErrorOverride });
-        }}
-      />
-
-      <ShiftInvoicesDialog
-        invoicesShiftId={invoicesShiftId}
-        invoicesShiftRowUserName={invoicesShiftRow?.userName}
-        isLoading={invoicesShiftQ.isLoading}
-        isError={invoicesShiftQ.isError}
-        errorMessage={invoicesShiftQ.error?.message}
-        invoices={invoicesShiftQ.data ?? []}
-        onRetry={() => void invoicesShiftQ.refetch()}
-        onClose={() => setInvoicesShiftId(null)}
-      />
-
-      <ShiftSurplusSettleDialog
-        target={surplusShiftTarget}
-        onClose={() => setSurplusShiftTarget(null)}
-        onSettled={async () => {
-          setSurplusShiftTarget(null);
-          await utils.shifts.list.invalidate();
-        }}
-      />
-
-      <ShiftRecountDialog
-        target={recountTarget}
-        onClose={() => setRecountTarget(null)}
-        onRecounted={async () => {
-          setRecountTarget(null);
-          await utils.shifts.list.invalidate();
+        recountProps={{
+          target: recountTarget,
+          onClose: () => setRecountTarget(null),
+          onRecounted: async () => { setRecountTarget(null); await utils.shifts.list.invalidate(); },
         }}
       />
     </div>

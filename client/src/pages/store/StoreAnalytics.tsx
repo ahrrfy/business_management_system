@@ -32,6 +32,15 @@ const PRESETS: { key: Preset; label: string; range: () => { fromYmd: string; toY
   { key: "month", label: "هذا الشهر", range: () => ({ fromYmd: firstOfMonthBaghdad(), toYmd: ymdBaghdad() }) },
 ];
 
+const BRAND_STATUS_FILL: Record<string, string> = {
+  PENDING: "#C8940A",
+  CONFIRMED: "#1E3A5F",
+  PROCESSING: "#2B5B84",
+  SHIPPED: "#0F8A6B",
+  DELIVERED: "#0A6B53",
+  CANCELLED: "#DC2626",
+};
+
 export default function StoreAnalytics() {
   const [preset, setPreset] = useState<Preset>("30");
   const range = useMemo(() => PRESETS.find((p) => p.key === preset)!.range(), [preset]);
@@ -42,12 +51,12 @@ export default function StoreAnalytics() {
   const pct = (v: number) => `${Math.round(v * 100)}٪`;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 font-['Cairo',sans-serif]">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="flex items-center gap-2 text-lg font-bold"><BarChart3 aria-hidden className="size-5 text-primary" /> تحليلات المتجر</h2>
+        <h2 className="flex items-center gap-2 text-lg font-bold"><BarChart3 aria-hidden className="size-5 text-[#0A6B53] dark:text-[#28B491]" /> تحليلات المتجر</h2>
         <div className="flex flex-wrap gap-1.5">
           {PRESETS.map((p) => (
-            <button key={p.key} onClick={() => setPreset(p.key)} className={`rounded-full px-3 py-1 text-xs font-bold transition ${preset === p.key ? "bg-primary text-primary-foreground" : "border border-border text-muted-foreground hover:bg-accent"}`}>
+            <button key={p.key} type="button" onClick={() => setPreset(p.key)} className={`rounded-full px-3 py-1 text-xs font-bold transition ${preset === p.key ? "bg-[#0A6B53] text-white shadow-2xs" : "border border-border/75 text-muted-foreground hover:bg-accent hover:text-foreground"}`}>
               {p.label}
             </button>
           ))}
@@ -57,8 +66,8 @@ export default function StoreAnalytics() {
       {q.isLoading ? (
         <div className="flex justify-center py-20 text-muted-foreground"><Loader2 aria-hidden className="size-6 animate-spin" /></div>
       ) : !d || (d.kpis.totalOrders === 0 && d.conversionFunnel.productViews === 0 && d.conversionFunnel.cartAdds === 0 && d.conversionFunnel.checkoutStarts === 0 && d.recommendationClicks.length === 0) ? (
-        <div className="rounded-2xl border border-dashed border-border py-20 text-center text-sm text-muted-foreground">
-          <BarChart3 aria-hidden className="mx-auto mb-2 size-8 opacity-40" />
+        <div className="rounded-2xl border border-dashed border-border/75 bg-card/50 py-14 text-center text-sm text-muted-foreground">
+          <img src="/visuals/empty-cart.webp" alt="" aria-hidden draggable={false} className="mx-auto mb-3 size-20 object-contain drop-shadow-sm" />
           لا طلبات في هذه الفترة — ستظهر التحليلات مع أوّل طلب.
         </div>
       ) : (
@@ -82,7 +91,7 @@ export default function StoreAnalytics() {
                     <MousePointerClick aria-hidden className="size-4" /> أداء البنرات الإعلانية (آخر {bm.days} يوماً)
                   </div>
                   <span className="text-xs font-bold text-primary tabular-nums">
-                    CTR الإجمالي: {(bm.overallCtr * 100).toFixed(1)}%
+                    نسبة التفاعل الإجمالية: {(bm.overallCtr * 100).toFixed(1)}%
                   </span>
                 </div>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
@@ -95,7 +104,7 @@ export default function StoreAnalytics() {
                     <div className="mt-1 text-xl font-bold tabular-nums">{fmtInt(bm.totalClicks)}</div>
                   </div>
                   <div className="rounded-xl bg-muted/50 p-3">
-                    <div className="text-[11px] text-muted-foreground">معدل التحويل البصري (CTR)</div>
+                    <div className="text-[11px] text-muted-foreground">نسبة النقر والتفاعل</div>
                     <div className="mt-1 text-xl font-bold tabular-nums">{(bm.overallCtr * 100).toFixed(1)}%</div>
                   </div>
                 </div>
@@ -108,17 +117,21 @@ export default function StoreAnalytics() {
 
           <div className="grid gap-4 lg:grid-cols-2">
             {/* قُمع الحالات */}
-            <div className="rounded-2xl border border-border bg-card p-4">
-              <h3 className="mb-3 flex items-center gap-1.5 text-sm font-bold text-muted-foreground"><ShoppingBag aria-hidden className="size-4" /> حالات الطلبات</h3>
+            <div className="rounded-2xl border border-border/70 bg-card p-4 shadow-2xs">
+              <h3 className="mb-3 flex items-center gap-1.5 text-sm font-bold text-muted-foreground"><ShoppingBag aria-hidden className="size-4 text-[#0A6B53] dark:text-[#28B491]" /> حالات الطلبات</h3>
               <div className="space-y-2">
                 {ONLINE_ORDER_STATUSES.filter((s) => (d.statusBreakdown[s] ?? 0) > 0).map((s) => {
                   const n = d.statusBreakdown[s] ?? 0;
                   const w = d.kpis.totalOrders > 0 ? Math.max((n / d.kpis.totalOrders) * 100, 3) : 0;
+                  const brandFill = BRAND_STATUS_FILL[s];
                   return (
-                    <div key={s} className="flex items-center gap-2 text-xs">
+                    <div key={s} className="group relative flex items-center gap-2 text-xs">
                       <span className="w-20 shrink-0 text-muted-foreground">{orderStatusLabel(s)}</span>
-                      <div className="h-5 flex-1 overflow-hidden rounded-md bg-muted">
-                        <div className={`h-full ${orderStatusChartColor(s)} rounded-md transition-all`} style={{ width: `${w}%` }} />
+                      <div className="h-5 flex-1 overflow-hidden rounded-md bg-muted/70">
+                        <div
+                          className={`h-full ${brandFill ? "" : orderStatusChartColor(s)} rounded-md transition-all group-hover:opacity-90`}
+                          style={{ width: `${w}%`, ...(brandFill ? { backgroundColor: brandFill } : {}) }}
+                        />
                       </div>
                       <span className="w-8 shrink-0 text-left font-bold tabular-nums">{fmtInt(n)}</span>
                     </div>
@@ -128,15 +141,15 @@ export default function StoreAnalytics() {
             </div>
 
             {/* أعلى المنتجات */}
-            <div className="rounded-2xl border border-border bg-card p-4">
-              <h3 className="mb-3 flex items-center gap-1.5 text-sm font-bold text-muted-foreground"><Trophy aria-hidden className="size-4" /> الأكثر مبيعاً</h3>
+            <div className="rounded-2xl border border-border/70 bg-card p-4 shadow-2xs">
+              <h3 className="mb-3 flex items-center gap-1.5 text-sm font-bold text-muted-foreground"><Trophy aria-hidden className="size-4 text-[#C8940A]" /> الأكثر مبيعاً</h3>
               {d.topProducts.length === 0 ? (
                 <p className="py-6 text-center text-xs text-muted-foreground">لا بيانات</p>
               ) : (
                 <div className="space-y-1.5">
                   {d.topProducts.map((p, i) => (
                     <div key={p.productId} className="flex items-center gap-2 text-sm">
-                      <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[10px] font-bold text-primary">{i + 1}</span>
+                      <span className={`flex size-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${i === 0 ? "bg-[#C8940A]/15 text-[#C8940A]" : "bg-[#0A6B53]/12 text-[#0A6B53] dark:text-[#28B491]"}`}>{i + 1}</span>
                       <span className="min-w-0 flex-1 truncate">{p.name}</span>
                       <span className="shrink-0 text-[11px] text-muted-foreground">{formatQuantity(p.qty)} قطعة</span>
                       <span className="w-24 shrink-0 text-left font-bold tabular-nums text-xs">{fmt(p.revenue)} د.ع</span>
@@ -148,15 +161,15 @@ export default function StoreAnalytics() {
           </div>
 
           {/* الأكثر نقراً في التوصيات */}
-          <div className="rounded-2xl border border-border bg-card p-4">
-            <h3 className="mb-3 flex items-center gap-1.5 text-sm font-bold text-muted-foreground"><MousePointerClick aria-hidden className="size-4" /> الأكثر نقراً في «قد يعجبك أيضاً»</h3>
+          <div className="rounded-2xl border border-border/70 bg-card p-4 shadow-2xs">
+            <h3 className="mb-3 flex items-center gap-1.5 text-sm font-bold text-muted-foreground"><MousePointerClick aria-hidden className="size-4 text-[#1E3A5F] dark:text-[#5B8FD9]" /> الأكثر نقراً في «قد يعجبك أيضاً»</h3>
             {d.recommendationClicks.length === 0 ? (
               <p className="py-6 text-center text-xs text-muted-foreground">لا توجد نقرات مسجلة في هذه الفترة أو لم تُمنح موافقة التحليلات.</p>
             ) : (
               <div className="space-y-1.5">
                 {d.recommendationClicks.map((item, i) => (
                   <div key={item.recommendedProductId} className="flex items-center gap-2 text-sm">
-                    <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[10px] font-bold text-primary">{i + 1}</span>
+                    <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-[#0A6B53]/12 text-[10px] font-bold text-[#0A6B53] dark:text-[#28B491]">{i + 1}</span>
                     <span className="min-w-0 flex-1 truncate">{item.name}</span>
                     <span className="shrink-0 text-xs font-bold tabular-nums">{fmtInt(item.clicks)} نقرة</span>
                   </div>
@@ -166,8 +179,8 @@ export default function StoreAnalytics() {
           </div>
 
           {/* التوزيع الجغرافيّ */}
-          <div className="rounded-2xl border border-border bg-card p-4">
-            <h3 className="mb-3 flex items-center gap-1.5 text-sm font-bold text-muted-foreground"><MapPin aria-hidden className="size-4" /> التوزيع حسب المحافظة</h3>
+          <div className="rounded-2xl border border-border/70 bg-card p-4 shadow-2xs">
+            <h3 className="mb-3 flex items-center gap-1.5 text-sm font-bold text-muted-foreground"><MapPin aria-hidden className="size-4 text-[#1E3A5F] dark:text-[#5B8FD9]" /> التوزيع حسب المحافظة</h3>
             {d.byGovernorate.length === 0 ? (
               <p className="py-6 text-center text-xs text-muted-foreground">لا بيانات</p>
             ) : (
@@ -177,8 +190,8 @@ export default function StoreAnalytics() {
                   return (
                     <div key={g.governorate} className="flex items-center gap-2 text-xs">
                       <span className="w-24 shrink-0 truncate text-muted-foreground">{g.governorate}</span>
-                      <div className="h-4 flex-1 overflow-hidden rounded bg-muted">
-                        <div className="h-full rounded bg-primary/60" style={{ width: `${(g.orders / maxOrders) * 100}%` }} />
+                      <div className="h-4 flex-1 overflow-hidden rounded bg-muted/70">
+                        <div className="h-full rounded bg-[#1E3A5F]/85 dark:bg-[#3B73B9]" style={{ width: `${(g.orders / maxOrders) * 100}%` }} />
                       </div>
                       <span className="w-8 shrink-0 text-left font-bold tabular-nums">{fmtInt(g.orders)}</span>
                     </div>
@@ -201,8 +214,8 @@ function ConversionFunnel({ funnel, pct }: { funnel: { productViews: number; car
     { label: "طلبات مكتملة", value: funnel.completedOrders, icon: PackageCheck, hint: `من الدفع: ${pct(funnel.checkoutToOrderRate)}` },
   ];
   return (
-    <section className="rounded-2xl border border-border bg-card p-4">
-      <div className="mb-3 flex items-center gap-1.5 text-sm font-bold text-muted-foreground"><TrendingUp aria-hidden className="size-4" /> قمع التحويل</div>
+    <section className="rounded-2xl border border-border/70 bg-card p-4 shadow-2xs">
+      <div className="mb-3 flex items-center gap-1.5 text-sm font-bold text-muted-foreground"><TrendingUp aria-hidden className="size-4 text-[#0A6B53] dark:text-[#28B491]" /> قمع التحويل</div>
       <div className="grid gap-2 sm:grid-cols-4">
         {steps.map(({ label, value, icon: Icon, hint }) => (
           <div key={label} className="rounded-xl bg-muted/50 p-3">
@@ -218,9 +231,9 @@ function ConversionFunnel({ funnel, pct }: { funnel: { productViews: number; car
 
 function Kpi({ icon: Icon, label, value, unit, hint, tone = "muted" }: { icon: React.ComponentType<{ className?: string; "aria-hidden"?: boolean }>; label: string; value: string; unit?: string; hint?: string; tone?: "primary" | "positive" | "danger" | "muted" }) {
   // ألوان الحالة من التوكنز الدلالية (تتنفّس مع الوضع الداكن) بدل emerald/rose الخام.
-  const toneCls = tone === "primary" ? "text-primary" : tone === "positive" ? "text-[var(--sem-pos)]" : tone === "danger" ? "text-[var(--sem-neg)]" : "text-foreground";
+  const toneCls = tone === "primary" ? "text-[#0A6B53] dark:text-[#28B491]" : tone === "positive" ? "text-[var(--sem-pos)]" : tone === "danger" ? "text-[#DC2626] dark:text-[var(--sem-neg)]" : "text-foreground";
   return (
-    <div className="rounded-2xl border border-border bg-card p-3">
+    <div className="rounded-2xl border border-border/70 bg-card p-3 shadow-2xs">
       <div className="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
         <Icon aria-hidden className="size-3.5" /> {label}
       </div>
@@ -234,21 +247,48 @@ function Kpi({ icon: Icon, label, value, unit, hint, tone = "muted" }: { icon: R
 }
 
 function TrendChart({ trend }: { trend: { ymd: string; orders: number; revenue: string }[] }) {
+  const [hovered, setHovered] = useState<{ ymd: string; orders: number; revenue: string } | null>(null);
   const maxRev = Math.max(...trend.map((t) => Number(t.revenue)), 1);
   return (
-    <div className="rounded-2xl border border-border bg-card p-4">
-      <h3 className="mb-3 flex items-center gap-1.5 text-sm font-bold text-muted-foreground"><TrendingUp aria-hidden className="size-4" /> إيراد الطلبات اليوميّ</h3>
-      <div className="flex h-32 items-end gap-0.5 overflow-x-auto" dir="ltr">
+    <div className="rounded-2xl border border-border/70 bg-card p-4 shadow-2xs">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h3 className="flex items-center gap-1.5 text-sm font-bold text-muted-foreground">
+          <TrendingUp aria-hidden className="size-4 text-[#0A6B53] dark:text-[#28B491]" /> إيراد الطلبات اليوميّ
+        </h3>
+        {hovered && (
+          <div
+            dir="rtl"
+            className="flex items-center gap-3 rounded-xl border border-border/75 bg-popover/95 px-3 py-1 text-xs text-popover-foreground shadow-md backdrop-blur-md"
+          >
+            <span className="font-bold tabular-nums" dir="ltr">{hovered.ymd}</span>
+            <span className="font-bold tabular-nums text-[#0A6B53] dark:text-[#28B491]">{fmt(hovered.revenue)} د.ع</span>
+            <span className="text-muted-foreground tabular-nums">{fmtInt(hovered.orders)} طلب</span>
+          </div>
+        )}
+      </div>
+      <div
+        className="flex h-32 items-end gap-0.5 overflow-x-auto rounded-lg bg-muted/25 px-1.5 pt-2"
+        dir="ltr"
+        onMouseLeave={() => setHovered(null)}
+      >
         {trend.map((t) => {
           const h = Math.max((Number(t.revenue) / maxRev) * 100, t.revenue !== "0.00" ? 4 : 0);
           return (
-            <div key={t.ymd} className="group relative flex min-w-[6px] flex-1 flex-col items-center justify-end" title={`${t.ymd}: ${fmt(t.revenue)} د.ع · ${t.orders} طلب`}>
-              <div className="w-full rounded-t bg-primary/70 transition-all group-hover:bg-primary" style={{ height: `${h}%` }} />
+            <div
+              key={t.ymd}
+              className="group relative flex h-full min-w-[6px] flex-1 flex-col items-center justify-end"
+              title={`${t.ymd}: ${fmt(t.revenue)} د.ع · ${t.orders} طلب`}
+              onMouseEnter={() => setHovered(t)}
+            >
+              <div
+                className="w-full rounded-t bg-[#0A6B53]/85 transition-all group-hover:bg-[#C8940A] dark:bg-[#199D7B]/85 dark:group-hover:bg-[#E0A814]"
+                style={{ height: `${h}%` }}
+              />
             </div>
           );
         })}
       </div>
-      <div className="mt-1.5 flex justify-between text-[10px] text-muted-foreground" dir="ltr">
+      <div className="mt-1.5 flex justify-between text-[10px] text-muted-foreground tabular-nums" dir="ltr">
         <span>{trend[0]?.ymd}</span>
         <span>{trend[trend.length - 1]?.ymd}</span>
       </div>

@@ -14,6 +14,8 @@ import {
 } from "../brand";
 import { cardBrandLogosHtml, isCardPaymentMethod } from "../cardBrandLogos";
 import { wrapReceiptDoc } from "../docHtml";
+import { getActivePrintDesign } from "../printDesignStore";
+import { resolvePrintFontStack, sanitizeCustomPrintCss } from "@shared/printDesignConfig";
 import { formatArabicMoneyWords } from "../tafqit";
 
 function calcDuration(openedAt: Date | string | null, closedAt: Date): string {
@@ -29,7 +31,7 @@ function calcDuration(openedAt: Date | string | null, closedAt: Date): string {
 /**
  * غلاف خاص بإيصالات الوردية على Epson 80mm (عرض الطباعة الفعلي في TM-T20III هو 72mm).
  */
-function wrapShiftReceiptDoc(title: string, bodyContent: string): string {
+function wrapShiftReceiptDoc(title: string, bodyContent: string, widthMm = 72, fontStack = "'Cairo',sans-serif", customCss = ""): string {
   return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <title>${esc(title)}</title>
 ${CAIRO_FONT}
@@ -38,7 +40,7 @@ ${CAIRO_FONT}
   *{-webkit-print-color-adjust:exact !important;print-color-adjust:exact !important;color-adjust:exact !important}
   @page{size:auto;margin:0}
   html{direction:rtl;background:#fff}
-  body{font-family:'Cairo',sans-serif;width:72mm;max-width:72mm;background:#fff;color:#000;
+  body{font-family:${fontStack};width:${widthMm}mm;max-width:${widthMm}mm;background:#fff;color:#000;
     margin:0 auto;padding:2mm;font-size:11px;line-height:1.6;direction:rtl;overflow:visible}
   .shift-close-report{width:100%;direction:rtl;overflow:visible}
   .shift-close-report>*,.shift-close-report div,.shift-close-report span{min-width:0}
@@ -47,9 +49,10 @@ ${CAIRO_FONT}
   .shift-close-report [data-shift-row]>:last-child{max-width:64%;overflow-wrap:anywhere}
   .shift-close-report [data-payment-row]{column-gap:4px;line-height:1.55;min-height:27px}
   @media print{
-    html,body{width:72mm;max-width:72mm}
+    html,body{width:${widthMm}mm;max-width:${widthMm}mm}
     body{margin:0 auto;padding:2mm}
   }
+  ${customCss}
 </style>
 </head>
 <body data-auto-print="true" data-auto-close="true" data-print-delay="100"><main class="shift-close-report">${bodyContent}</main>
@@ -217,6 +220,10 @@ export interface ShiftCloseData {
 }
 
 export function buildShiftCloseHtml(d: ShiftCloseData): string {
+  const shDesign = getActivePrintDesign().shiftClose80;
+  const shWidthMm = shDesign.paperWidthMm <= 58 ? 54 : 72;
+  const shFont = resolvePrintFontStack(shDesign.fontFamily);
+  const shCss = sanitizeCustomPrintCss(shDesign.customCss);
   const logo = logoUrl();
   const openedStr = d.openedAt ? fmtDateTime(d.openedAt) : "—";
   const closedStr = fmtDateTime(d.closedAt);
@@ -293,12 +300,16 @@ export function buildShiftCloseHtml(d: ShiftCloseData): string {
     : iqdHtml(varDec.abs().toFixed(2), varDec.gt(0) ? "+" : "−");
   const handoverAmount = d.treasuryReturn?.amount ?? d.countedCash;
 
-  const phones = RECEIPT_PHONES.slice(0, 2)
-    .map(
-      (p) =>
-        `<div>${esc(p.l)}: <strong dir="ltr" style="unicode-bidi:isolate;">${esc(p.n)}</strong></div>`,
-    )
-    .join("");
+  const phones = shDesign.showPhones
+    ? (shDesign.customPhonesText?.trim()
+        ? `<div><strong dir="ltr" style="unicode-bidi:isolate;">${esc(shDesign.customPhonesText.trim())}</strong></div>`
+        : RECEIPT_PHONES.slice(0, 2)
+            .map(
+              (p) =>
+                `<div>${esc(p.l)}: <strong dir="ltr" style="unicode-bidi:isolate;">${esc(p.n)}</strong></div>`,
+            )
+            .join(""))
+    : "";
 
   const sectionTitle = (title: string) =>
     `<div style="font-size:11.5px;font-weight:900;background:#f2f2f2;border-right:3px solid #000;padding:1mm 2mm;margin:2.5mm 0 1mm;color:#000;">${title}</div>`;
@@ -311,10 +322,9 @@ export function buildShiftCloseHtml(d: ShiftCloseData): string {
 
   const body = `
   <div style="text-align:center;padding:1.5mm 0;">
-    <img src="${esc(logo)}" style="width:38px;height:38px;object-fit:contain;margin-bottom:2px;filter:grayscale(100%) contrast(1000%);"
-         alt="" onerror="this.style.display='none'">
-    <div style="font-size:16px;font-weight:900;color:#000;">${esc(CO.short || CO.sub)}</div>
-    <div style="font-size:11.5px;font-weight:800;margin-top:1px;color:#000;">${esc(CO.subtitle)}</div>
+    ${shDesign.showLogo ? `<img src="${esc(logo)}" style="width:${shDesign.logoSize}px;height:${shDesign.logoSize}px;object-fit:contain;margin-bottom:2px;filter:grayscale(100%) contrast(1000%);" alt="" onerror="this.style.display='none'">` : ""}
+    <div style="font-size:${shDesign.primaryTitleSize}px;font-weight:900;color:#000;">${esc(shDesign.primaryTitle || CO.short || CO.sub)}</div>
+    ${shDesign.showSubtitle ? `<div style="font-size:11.5px;font-weight:800;margin-top:1px;color:#000;">${esc(shDesign.subtitleText?.trim() || CO.subtitle)}</div>` : ""}
   </div>
 
   <div style="border-top:2px solid #000;border-bottom:2px solid #000;text-align:center;padding:1.2mm 0;margin:1.5mm 0;">
@@ -438,11 +448,11 @@ export function buildShiftCloseHtml(d: ShiftCloseData): string {
 
   <div style="display:flex;justify-content:space-between;gap:4mm;margin:4mm 0 2mm;padding-top:2mm;color:#000;">
     <div style="flex:1;text-align:center;">
-      <div style="font-size:10px;font-weight:900;margin-bottom:10mm;">توقيع الكاشير</div>
+      <div style="font-size:10px;font-weight:900;margin-bottom:10mm;">${esc(shDesign.signatureLabels[0] ?? "توقيع الكاشير")}</div>
       <div style="border-top:1px solid #000;padding-top:1mm;font-size:9px;font-weight:800;">${esc(d.cashierName)}</div>
     </div>
     <div style="flex:1;text-align:center;">
-      <div style="font-size:10px;font-weight:900;margin-bottom:10mm;">توقيع المشرف</div>
+      <div style="font-size:10px;font-weight:900;margin-bottom:10mm;">${esc(shDesign.signatureLabels[1] ?? "توقيع المشرف")}</div>
       <div style="border-top:1px solid #000;padding-top:1mm;font-size:9px;font-weight:800;">الاعتماد</div>
     </div>
   </div>
@@ -453,12 +463,12 @@ export function buildShiftCloseHtml(d: ShiftCloseData): string {
 
   <div style="height:1.5px;background:#000;margin:1.5mm 0;"></div>
 
-  <div style="text-align:center;font-size:10.5px;font-weight:800;line-height:1.5;padding-bottom:1mm;color:#000;">
-    <div style="font-weight:900;font-size:11.5px;">نهاية الوردية — شكراً لجهودكم</div>
+  <div style="text-align:center;font-size:${shDesign.footerFontSize}px;font-weight:800;line-height:1.5;padding-bottom:1mm;color:#000;">
+    <div style="font-weight:900;font-size:11.5px;">${esc(shDesign.footerNote?.trim() || "نهاية الوردية — شكراً لجهودكم")}</div>
     ${phones}
   </div>`;
 
-  return wrapShiftReceiptDoc(`إغلاق الوردية #${d.shiftId}`, body);
+  return wrapShiftReceiptDoc(`إغلاق الوردية #${d.shiftId}`, body, shWidthMm, shFont, shCss);
 }
 
 export function printShiftCloseBrowser(

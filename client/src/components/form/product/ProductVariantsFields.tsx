@@ -143,7 +143,7 @@ export function ProductVariantsFields({
         { key: "name", header: "الاسم الكامل", map: (v) => [name, v.color, v.size].filter(Boolean).join(" ") },
         { key: "color", header: "اللون", map: (v) => v.color },
         { key: "size", header: "القياس", map: (v) => v.size },
-        { key: "sku", header: "SKU", map: (v) => v.sku },
+        { key: "sku", header: "رمز الصنف", map: (v) => v.sku },
         ...model.units.map((u) => ({ key: `bc_${u.id}`, header: `باركود ${u.name || "وحدة"}`, map: (v: ClientVariant) => v.unitBarcodes[u.id] || "" })),
         { key: "stock", header: "المخزون (كل الفروع)", map: (v) => variantStockTotal(v.stockByBranch) },
         { key: "price", header: "سعر البيع", map: (v) => (v.priceOverride && v.retail.trim() ? v.retail.trim() : baseRetail) },
@@ -173,8 +173,7 @@ export function ProductVariantsFields({
           <div>
             <CardTitle className="text-base">قالب الوحدات والأسعار · مشترك</CardTitle>
             <p className="mt-1 text-xs text-muted-foreground">
-              يُطبَّق على كل المتغيّرات (مطابقة بالاسم). ولكل وحدة من كل لون <b>باركودها المستقل</b> (يُدخَل في جدول المتغيّرات).
-              {!isCreate && " حذف وحدة من القالب يُعطّلها — لا يمحو تاريخها."}
+              يُطبَّق على كل المتغيّرات، ولكل وحدة باركود مستقل في جدول المتغيّرات.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -272,8 +271,8 @@ export function ProductVariantsFields({
             </CardTitle>
             <p className="mt-1 text-xs text-muted-foreground">
               {isCreate
-                ? "كل صف منتج مخزني مستقل برمز SKU وباركود مستقل لكل وحدة. يعرف الصنف برصيد افتتاحي صفري، ويثبت الرصيد بعد الحفظ عبر فاتورة شراء او جرد افتتاحي معتمد."
-                : "عدّل الموجود أو أضِف جديداً. حذف لون موجود يعطّله (حفظاً للمخزون). المخزون قراءة فقط هنا."}
+                ? "كل صف متغيّر مستقل برمز صنف وباركود خاص، ويُثبت الرصيد بعد الحفظ بشراء أو جرد."
+                : "عدّل المتغيّرات أو أضِف جديداً؛ حذف الموجود يعطّله حفظاً للمخزون."}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -302,7 +301,7 @@ export function ProductVariantsFields({
           />
           {isCreate && (
             <div className="rounded-md border bg-[var(--sem-info-bg)] px-3 py-2 text-xs text-[var(--sem-info)]">
-              يعرف الصنف الجديد برصيد افتتاحي صفري وفق القاعدة المحاسبية. بعد حفظ الصنف يمكنك ادخال الرصيد عبر فاتورة شراء او جرد افتتاحي معتمد او تسوية مخزون.
+              يُعرّف الصنف الجديد برصيد صفري، ويُدخل الرصيد بعد الحفظ عبر فاتورة شراء أو جرد معتمد.
             </div>
           )}
           {model.variants.length > 0 && (
@@ -347,7 +346,7 @@ export function ProductVariantsFields({
           <CardHeader>
             <CardTitle className="text-base">بدائل الباركود</CardTitle>
             <p className="mt-1 text-xs text-muted-foreground">
-              باركودات إضافية تُشير لنفس الوحدة (نفس السعر والمخزون) — لمسّاح لا يقرأ نوعاً معيّناً، أو لباركود مصنّعٍ قديم. تُحفَظ فوراً.
+              باركودات إضافية لنفس الوحدة بنفس السعر والمخزون، وتُحفَظ فوراً.
             </p>
           </CardHeader>
           <CardContent className="space-y-2">

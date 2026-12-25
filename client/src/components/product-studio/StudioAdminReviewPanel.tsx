@@ -4,7 +4,7 @@ import {
   XCircle,
   Star,
   Loader2,
-  Sparkles,
+  SlidersHorizontal,
   RefreshCw,
   Clock,
   User,
@@ -335,7 +335,7 @@ export function StudioAdminReviewPanel({
     const m = (mode ?? "FLATTEN").toUpperCase();
     const label =
       m === "AI"
-        ? "ذكاء اصطناعي"
+        ? "معالجة الاستوديو"
         : m === "CUT"
         ? "عزل خلفية"
         : m === "PRO"
@@ -348,7 +348,7 @@ export function StudioAdminReviewPanel({
         variant="outline"
         className="text-[10px] font-semibold gap-1 border-primary/30 bg-primary/5 text-primary"
       >
-        <Sparkles className="size-2.5" />
+        <SlidersHorizontal className="size-2.5" aria-hidden />
         {label}
       </Badge>
     );

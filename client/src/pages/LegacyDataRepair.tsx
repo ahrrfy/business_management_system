@@ -27,7 +27,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { PageHeader } from "@/components/PageHeader";
 import { LoadingState } from "@/components/PageState";
-import { notify } from "@/lib/notify";
+import { errMsg, notify } from "@/lib/notify";
 import { D, formatIqd } from "@/lib/money";
 import { trpc, type RouterInputs, type RouterOutputs } from "@/lib/trpc";
 import { RowActions } from "@/components/list/RowActions";
@@ -221,7 +221,7 @@ export default function LegacyDataRepair() {
             action: "CREATE_MISSING_CONSIGNMENT",
             targetId: row.original.id,
             title: "إنشاء الإرسالية المفقودة",
-            description: "اختر الجهة والأجرة صراحةً. ستنشأ الإرسالية DISPATCHED بلا ختم تسليم.",
+            description: "اختر الجهة والأجرة صراحةً. ستنشأ الإرسالية بحالة «قيد التوصيل» بلا ختم تسليم.",
             expectedConfirmation: row.original.orderNumber,
             externalTrackingRef: "",
             deliveryFee: String(row.original.deliveryCost ?? "0"),
@@ -239,7 +239,7 @@ export default function LegacyDataRepair() {
       cell: ({ row }) => (
         <div>
           <div className="font-medium">{row.original.consignmentNumber}</div>
-          <Badge variant="outline">COD = 0</Badge>
+          <Badge variant="outline">مدفوع مسبقاً (تحصيل = 0)</Badge>
         </div>
       ),
     },
@@ -288,7 +288,7 @@ export default function LegacyDataRepair() {
               action: "REOPEN_PREPAID_CONSIGNMENT" as const,
               targetId: row.original.id,
               title: "إعادة فتح الإرسالية",
-              description: "يُعاد الصف إلى DISPATCHED ليظهر في العمل الميداني؛ لا يُسجل إثبات تسليم.",
+              description: "يُعاد الصف إلى حالة «قيد التوصيل» ليظهر في العمل الميداني؛ لا يُسجل إثبات تسليم.",
               expectedConfirmation: row.original.consignmentNumber,
               partyId: String(row.original.partyId),
               partyType: row.original.partyType,
@@ -491,7 +491,7 @@ export default function LegacyDataRepair() {
 
       {reportQ.error && (
         <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">
-          تعذر تحميل التقرير: {reportQ.error.message}
+          تعذر تحميل التقرير: {errMsg(reportQ.error)}
         </div>
       )}
 
@@ -531,7 +531,7 @@ export default function LegacyDataRepair() {
           </FindingSection>
 
           <FindingSection
-            title="إرساليات PARTIAL برصيد مفتوح"
+            title="إرساليات بتحصيل جزئي ورصيد مفتوح"
             description="هذه ليست تسوية تلقائية. يسجل الإجراء أن المسؤول راجع الرصيد وأبقاه مفتوحاً للتحصيل."
             count={data.partialOutstanding.length}
           >
@@ -556,7 +556,7 @@ export default function LegacyDataRepair() {
 
           <FindingSection
             title="فواتير توصيل فقدت هوية العميل"
-            description="يعيد customerId من أمر الشغل المعروف؛ أثر الذمة قرار صريح لأن السجل القديم لا يثبت إن كانت أضيفت سابقاً."
+            description="يعيد ربط العميل من أمر الشغل المعروف؛ أثر الذمة قرار صريح لأن السجل القديم لا يثبت إن كانت أضيفت سابقاً."
             count={data.invoicesMissingCustomer.length}
           >
             <DataTable<InvoiceMissingCustomerRow>

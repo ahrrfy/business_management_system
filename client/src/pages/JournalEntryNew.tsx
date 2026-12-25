@@ -38,6 +38,14 @@ const FORBIDDEN_MANUAL_JOURNAL_ROLES = new Set([
   "CASH_IN_TRANSIT",
 ]);
 
+const ACCOUNT_TYPE_AR: Record<string, string> = {
+  ASSET: "أصول",
+  LIABILITY: "التزامات",
+  EQUITY: "حقوق ملكية",
+  REVENUE: "إيرادات",
+  EXPENSE: "مصروفات",
+};
+
 interface JournalLineForm {
   id: string;
   accountId: string;
@@ -282,7 +290,7 @@ export default function JournalEntryNew() {
     <div className="space-y-2.5 max-w-7xl mx-auto p-3 md:p-4" dir="rtl">
       <PageHeader
         title="قيد يومية يدوي جديد"
-        description="تسجيل قيد محاسبي مزدوج ومتوازن وترحيله مباشرة للأستاذ العام ودفاتر الذمم المساعدة"
+        description="تسجيل قيد محاسبي مزدوج ومتوازن وترحيله للأستاذ العام والذمم."
         backHref="/journal"
         backLabel="سجل القيود"
         actions={
@@ -395,10 +403,10 @@ export default function JournalEntryNew() {
                   الطرف المساعد (عميل / مورد)
                 </TableHead>
                 <TableHead className="w-40 px-2.5 py-1.5 text-right font-semibold text-money-positive">
-                  مدين (Debit)
+                  مدين
                 </TableHead>
                 <TableHead className="w-40 px-2.5 py-1.5 text-right font-semibold text-primary">
-                  دائن (Credit)
+                  دائن
                 </TableHead>
                 <TableHead className="w-12 px-2 py-1.5 text-center font-semibold">حذف</TableHead>
               </TableRow>
@@ -434,7 +442,7 @@ export default function JournalEntryNew() {
                         <option value="">-- اختر الحساب من الدليل --</option>
                         {postableAccounts.map((acc) => (
                           <option key={acc.id} value={String(acc.id)}>
-                            {acc.code} - {acc.name} ({acc.type})
+                            {acc.code} - {acc.name} ({ACCOUNT_TYPE_AR[acc.type] ?? acc.type})
                           </option>
                         ))}
                       </AppSelect>

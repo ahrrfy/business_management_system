@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { Crown, Award, Medal, TrendingUp, Tv, Maximize2, Minimize2, Sparkles, User, RotateCw } from "lucide-react";
+import { Crown, Tv, Minimize2, RotateCw } from "lucide-react";
 import { iqd } from "@/lib/hr/ui";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -67,7 +67,6 @@ export function LeaderboardPodium({ rows, period, onRefresh, isRefetching }: Lea
           <div>
             <h3 className="font-black text-sm sm:text-base text-foreground flex items-center gap-1.5">
               <span>منصة صدارة المبيعات والتكريم — شهر {period}</span>
-              <Sparkles aria-hidden className="size-4 text-amber-500 animate-pulse" />
             </h3>
             <p className="text-xs text-muted-foreground">
               المراكز الثلاثة الأولى الأكثر إنجازاً وتحقيقاً للمبيعات والعمولات
@@ -107,7 +106,7 @@ export function LeaderboardPodium({ rows, period, onRefresh, isRefetching }: Lea
             ) : (
               <>
                 <Tv aria-hidden className="size-3.5" />
-                <span>وضع شاشة الصالة (TV)</span>
+                <span>وضع شاشة الصالة</span>
               </>
             )}
           </Button>

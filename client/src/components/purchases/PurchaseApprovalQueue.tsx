@@ -256,8 +256,13 @@ export function PurchaseApprovalQueue({
         <CardHeader className="pb-3">
           <CardTitle className="flex flex-wrap items-center justify-between gap-2 text-base">
             <span className="inline-flex items-center gap-2">
-              <FileCheck2 aria-hidden className="size-4" />
+              <FileCheck2 aria-hidden className="size-4 text-primary" />
               طلبات المشتريات بانتظار قرار مستقل
+              {queueRows.length > 0 && (
+                <span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-bold text-primary tabular-nums">
+                  {queueRows.length}
+                </span>
+              )}
             </span>
             <Button
               size="sm"
@@ -302,7 +307,7 @@ export function PurchaseApprovalQueue({
             return (
               <section
                 key={`${row.documentType}:${row.id}`}
-                className="rounded-md border bg-background p-4"
+                className="rounded-xl border bg-card/80 p-4 transition-colors hover:border-primary/30"
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="space-y-2">

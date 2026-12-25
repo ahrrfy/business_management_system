@@ -212,11 +212,11 @@ export default function ContactsBank() {
                   variant="ghost"
                   size="sm"
                   className="size-8 p-0"
-                  title="الملف الشامل 360°"
+                  title="الملف الموحّد للعميل"
                   onClick={() => setDossierCustomerId(r.id)}
                 >
                   <User className="size-4 text-primary" />
-                  <span className="sr-only">الملف الشامل 360°</span>
+                  <span className="sr-only">الملف الموحّد للعميل</span>
                 </Button>
                 <Button
                   variant="ghost"
@@ -264,7 +264,7 @@ export default function ContactsBank() {
     <div className="space-y-4">
       <PageHeader
         title="دليل أرقام وهواتف الزبائن"
-        description="بحث موحّد في أرقام وهواتف الزبائن ومسؤولي المشتريات والمندوبين والموردين وأطراف التوصيل مع اتصال مباشر وواتساب وبطاقة 360° وتصدير."
+        description="ملف موحّد للعملاء والموردين وأطراف التوصيل مع اتصال مباشر ومراسلة واتساب وتصدير."
         actions={
           <div className="flex items-center gap-2">
             <Button

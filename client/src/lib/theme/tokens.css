@@ -43,8 +43,8 @@
   --dash-stat-bg: oklch(0.976 0.006 82);
   --dash-stat-bord: oklch(0.900 0.008 78);
   --dash-alert-bg: oklch(0.955 0.022 27);
-  --dash-featured-bg: oklch(0.960 0.035 262);
-  --dash-featured-bd: oklch(0.60 0.11 262);
+  --dash-featured-bg: oklch(0.962 0.024 162);
+  --dash-featured-bd: #007aff;
   --dash-metrics-bg: oklch(0.966 0.008 82);
   --dash-metrics-bord: oklch(0.922 0.007 78);
   /* عائلات الأقسام: ink=نصّ/إجراء أساسي، icon=غليف الأيقونة، chip=خلفية الرقاقة، chipbd=حدّ الرقاقة */
@@ -53,9 +53,9 @@
   --sec3-ink: oklch(0.52 0.24 300);  --sec3-icon: oklch(0.52 0.24 300);  --sec3-chip: oklch(0.960 0.045 300);  --sec3-chipbd: color-mix(in oklch, var(--sec3-icon) 22%, transparent);
   --sec4-ink: oklch(0.58 0.20 52);   --sec4-icon: oklch(0.58 0.20 52);   --sec4-chip: oklch(0.960 0.045 52);   --sec4-chipbd: color-mix(in oklch, var(--sec4-icon) 22%, transparent);
   --sec5-ink: oklch(0.54 0.19 220);  --sec5-icon: oklch(0.54 0.19 220);  --sec5-chip: oklch(0.960 0.045 220);  --sec5-chipbd: color-mix(in oklch, var(--sec5-icon) 22%, transparent);
-  /* استثناء الكاشير المُشبَع الوحيد المسموح (POS) — الهدف اللونيّ الأقوى حيث يُحتاج أكثر */
-  --dash-pos-chip: oklch(0.48 0.14 262);
-  --dash-pos-glyph: oklch(0.99 0.006 262);
+  /* استثناء الكاشير المُشبَع الوحيد المسموح (POS) — زمردي الهوية المعتمد (1+2) */
+  --dash-pos-chip: #0a6b53;
+  --dash-pos-glyph: #ffffff;
   /* ألوان دلالية للوحة (حالة فقط): تِنت خفيف ٨٪ + حبر عالي التباين — لا تعبئة مُشبَعة */
   --sem-pos: oklch(0.505 0.120 152);  --sem-pos-bg: oklch(0.952 0.035 152);
   --sem-neg: oklch(0.530 0.170 27);   --sem-neg-bg: oklch(0.955 0.022 27);
@@ -88,10 +88,10 @@
   --pos-muted: oklch(0.940 0.008 82);
   --pos-muted-fg: oklch(0.515 0.012 70);
   --pos-fg: oklch(0.260 0.012 70);
-  --pos-primary: oklch(0.48 0.15 262);
-  --pos-primary-h: oklch(0.42 0.15 262);
-  --pos-primary-fg: oklch(1 0 0);
-  --pos-primary-soft: oklch(0.945 0.030 262);
+  --pos-primary: #0a6b53;
+  --pos-primary-h: #085743;
+  --pos-primary-fg: #ffffff;
+  --pos-primary-soft: oklch(0.952 0.028 162);
   --pos-success: oklch(0.505 0.120 152);
   --pos-success-h: oklch(0.44 0.120 152);
   --pos-amber: oklch(0.62 0.110 80);
@@ -106,12 +106,12 @@
   --pos-delkey: oklch(0.955 0.033 27);
   --pos-del-fg: oklch(0.55 0.190 27);
   --pos-overlay: oklch(0.15 0.01 75 / .88);
-  --pos-branch-bg: oklch(0.945 0.030 262);
-  --pos-branch-bord: oklch(0.86 0.055 262);
+  --pos-branch-bg: oklch(0.952 0.024 250);
+  --pos-branch-bord: #007aff;
   --pos-cash: oklch(0.505 0.145 152);
   --pos-cash-soft: oklch(0.952 0.035 152);
-  --pos-card-pay: oklch(0.49 0.175 258);
-  --pos-card-pay-soft: oklch(0.948 0.032 258);
+  --pos-card-pay: #007aff;
+  --pos-card-pay-soft: oklch(0.952 0.028 250);
 }
 
 .dark {
@@ -131,28 +131,28 @@
   --chart-transfer: #d29922;
   --chart-wallet: #db61a2;
   --chart-out: #f85149;
-  /* «صَفا» v2 — الوضع الداكن: فحمٌ دافئ مرفوع (لا أسود نقيّ)، الارتفاع بالحدود لا الظلال، نصٌّ مخفوض الهالة. */
-  --dash-bg: #010409;
-  --dash-card-bg: #0d1117;
-  --dash-card-bord: #21262d;
-  --dash-sec-line: #21262d;
-  --dash-sec-label: #8b949e;
+  /* «صَفا» × macOS Sequoia — الوضع الداكن: ألواح ليلية زجاجية متعددة الطبقات متطابقة مع الشاشة الرئيسية */
+  --dash-bg: #0b1018;
+  --dash-card-bg: #121925;
+  --dash-card-bord: #253044;
+  --dash-sec-line: #253044;
+  --dash-sec-label: #94a3b8;
   --dash-text: #e6edf3;
-  --dash-sub: #b1bac4;
-  --dash-muted: #8b949e;
-  --dash-stat-bg: #0d1117;
-  --dash-stat-bord: #21262d;
-  --dash-alert-bg: #1f0f0f;
-  --dash-featured-bg: #0d1117;
-  --dash-featured-bd: #1f6feb;
-  --dash-metrics-bg: #010409;
-  --dash-metrics-bord: #21262d;
+  --dash-sub: #b8c4d4;
+  --dash-muted: #94a3b8;
+  --dash-stat-bg: #121925;
+  --dash-stat-bord: #253044;
+  --dash-alert-bg: #221216;
+  --dash-featured-bg: #121925;
+  --dash-featured-bd: #0a84ff;
+  --dash-metrics-bg: #0e141f;
+  --dash-metrics-bord: #253044;
   --sec1-ink: #38bdf8; --sec1-icon: #38bdf8; --sec1-chip: #0c2d48; --sec1-chipbd: #1e4976;
   --sec2-ink: #34d399; --sec2-icon: #34d399; --sec2-chip: #063726; --sec2-chipbd: #0f6044;
   --sec3-ink: #c084fc; --sec3-icon: #c084fc; --sec3-chip: #2e1065; --sec3-chipbd: #581c87;
   --sec4-ink: #fbbf24; --sec4-icon: #fbbf24; --sec4-chip: #3a2203; --sec4-chipbd: #78350f;
   --sec5-ink: #22d3ee; --sec5-icon: #22d3ee; --sec5-chip: #083344; --sec5-chipbd: #155e75;
-  --dash-pos-chip: #1f6feb;
+  --dash-pos-chip: #118264;
   --dash-pos-glyph: #ffffff;
   --sem-pos: oklch(0.740 0.140 152);  --sem-pos-bg: oklch(0.300 0.048 152);
   --sem-neg: oklch(0.725 0.150 27);   --sem-neg-bg: oklch(0.315 0.058 27);
@@ -171,16 +171,16 @@
   --chan-print: oklch(0.760 0.070 190);    --chan-print-bg: oklch(0.290 0.035 190);
   --chan-store: oklch(0.760 0.070 145);    --chan-store-bg: oklch(0.290 0.035 145);
   --chan-other: oklch(0.740 0.010 260);    --chan-other-bg: oklch(0.285 0.005 260);
-  --pos-bg: #010409;
-  --pos-card: #0d1117;
-  --pos-border: #21262d;
-  --pos-muted: #161b22;
-  --pos-muted-fg: #8b949e;
+  --pos-bg: #0b1018;
+  --pos-card: #121925;
+  --pos-border: #253044;
+  --pos-muted: #161f2e;
+  --pos-muted-fg: #94a3b8;
   --pos-fg: #e6edf3;
-  --pos-primary: #1f6feb;
-  --pos-primary-h: #388bfd;
+  --pos-primary: #118264;
+  --pos-primary-h: #159a77;
   --pos-primary-fg: #ffffff;
-  --pos-primary-soft: #111d2e;
+  --pos-primary-soft: #0e241f;
   --pos-success: #3fb950;
   --pos-success-h: #56d364;
   --pos-amber: #d29922;
@@ -196,10 +196,10 @@
   --pos-del-fg: #ff7b72;
   --pos-overlay: rgb(1 4 9 / .92);
   --pos-branch-bg: #111d2e;
-  --pos-branch-bord: #1f6feb;
+  --pos-branch-bord: #0a84ff;
   --pos-cash: #10b981;
   --pos-cash-soft: #0f291e;
-  --pos-card-pay: #3b82f6;
+  --pos-card-pay: #0a84ff;
   --pos-card-pay-soft: #111f38;
 }
 

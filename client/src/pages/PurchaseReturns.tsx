@@ -304,7 +304,7 @@ export default function PurchaseReturns({
             />
           );
         },
-        meta: { kind: "actions" },
+        meta: { kind: "actions", stickyActions: false },
       },
     ],
     [supplierName, branchName, supplierContacts],
@@ -322,7 +322,7 @@ export default function PurchaseReturns({
             search={{
               value: f.q,
               onChange: (v) => setF({ q: v }),
-              placeholder: "بحث (مورد/رقم قيد/أمر شراء/ملاحظة)…",
+              placeholder: "بحث (مورد، رقم مرتجع، أمر شراء)…",
             }}
             activeFilterCount={activeFilterCount}
             onResetFilters={resetF}

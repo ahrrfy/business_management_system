@@ -68,6 +68,8 @@ type Settings = {
   enableSound: boolean;
 };
 
+const OFFICIAL_STORE_QR_URL = "https://alarabiya.online/store/";
+
 const DEFAULTS: Settings = {
   branchId: null,
   theme: "light",
@@ -77,8 +79,8 @@ const DEFAULTS: Settings = {
   showLogo: true,
   showInstruction: true,
   showQr: true,
-  contactLabel: "تابعنا وتواصل معنا",
-  contactUrl: "https://alarabiya.online/store",
+  contactLabel: "تسوّق من متجرنا الإلكتروني",
+  contactUrl: OFFICIAL_STORE_QR_URL,
   enableSound: true,
 };
 const LS_KEY = "kiosk_settings_v1";
@@ -191,7 +193,7 @@ function PromoSlideMedia({ promo, defer = false }: { promo: KPromo; defer?: bool
   return (
     <div className="kpc-ph">
       <span className="kpc-ph-cat">عرض خاص</span>
-      <span className="kpc-ph-sub">الرؤية العربية</span>
+      <span className="kpc-ph-sub">مكتبة ومطبعة العربية</span>
     </div>
   );
 }
@@ -330,8 +332,63 @@ function Banner({
   if (n === 0) {
     return (
       <div className="banner">
-        <div className="kpc-empty">
-          <div className="kpc-empty-title">مرحباً بكم في المكتبة العربية</div>
+        <div
+          className="kpc-empty"
+          style={{
+            maxWidth: 920,
+            margin: "0 auto",
+            padding: "56px 64px",
+            borderRadius: 32,
+            border: "1px solid rgba(10, 107, 83, 0.18)",
+            background: "linear-gradient(180deg, rgba(10, 107, 83, 0.06) 0%, rgba(200, 148, 10, 0.03) 100%)",
+            boxShadow: "0 30px 70px -36px rgba(10, 107, 83, 0.28)",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 18, marginBottom: 14 }}>
+            <div
+              style={{
+                height: 88,
+                padding: "8px 16px",
+                borderRadius: 20,
+                background: "#FFFFFF",
+                border: "1px solid rgba(10, 107, 83, 0.16)",
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                boxShadow: "0 14px 30px -16px rgba(0, 0, 0, 0.22)",
+              }}
+            >
+              <img
+                src="/logo.png"
+                alt="شعار مكتبة ومطبعة العربية"
+                style={{ height: "100%", width: "auto", objectFit: "contain", display: "block" }}
+                draggable={false}
+              />
+            </div>
+            <div
+              style={{
+                width: 88,
+                height: 88,
+                padding: 10,
+                borderRadius: 22,
+                background: "rgba(255, 255, 255, 0.78)",
+                border: "1px solid rgba(200, 148, 10, 0.28)",
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                boxShadow: "0 14px 30px -16px rgba(0, 0, 0, 0.22)",
+              }}
+            >
+              <img
+                src="/icons/home/priceChecker.webp"
+                alt=""
+                aria-hidden="true"
+                style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
+                draggable={false}
+              />
+            </div>
+          </div>
+          <div className="kpc-empty-title">مرحباً بكم في مكتبة ومطبعة العربية</div>
           <div className="kpc-empty-sub">مرّر الباركود أمام الماسح لعرض سعر المنتج فوراً</div>
         </div>
       </div>
@@ -662,18 +719,30 @@ export default function KioskView({
     return () => { window.removeEventListener("resize", fit); clearTimeout(t); };
   }, []);
 
-  // ── QR التواصل ──
+  // ── رمز QR للتواصل/المتجر (يعتمد الرابط المضبوط أو المتجر الرسمي افتراضياً) ──
+  const effectiveContactUrl = settings.contactUrl?.trim() || OFFICIAL_STORE_QR_URL;
   const [qrUrl, setQrUrl] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
-    if (!settings.showQr || !settings.contactUrl) { setQrUrl(null); return; }
-    QRCode.toDataURL(settings.contactUrl, { margin: 0, width: 220, errorCorrectionLevel: "M" })
+    if (!settings.showQr || !effectiveContactUrl) { setQrUrl(null); return; }
+    QRCode.toDataURL(effectiveContactUrl, { margin: 0, width: 220, errorCorrectionLevel: "M" })
       .then((u) => { if (alive) setQrUrl(u); })
       .catch(() => { if (alive) setQrUrl(null); });
     return () => { alive = false; };
-  }, [settings.showQr, settings.contactUrl]);
+  }, [settings.showQr, effectiveContactUrl]);
 
   const [panelOpen, setPanelOpen] = useState(false);
+  const logoTapRef = useRef<{ count: number; lastAt: number }>({ count: 0, lastAt: 0 });
+  const handleLogoTap = useCallback(() => {
+    const now = Date.now();
+    const withinWindow = now - logoTapRef.current.lastAt <= 2000;
+    const nextCount = withinWindow ? logoTapRef.current.count + 1 : 1;
+    logoTapRef.current = { count: nextCount, lastAt: now };
+    if (nextCount >= 5) {
+      logoTapRef.current = { count: 0, lastAt: 0 };
+      setPanelOpen((v) => !v);
+    }
+  }, []);
   const dismiss = () => setScan({ mode: "idle", token: 0 });
 
   return (
@@ -686,24 +755,26 @@ export default function KioskView({
           {/* الترويسة */}
           <header className="kiosk-header">
             {settings.showLogo ? (
-              <div className="logo">
-                {/* الشعار الحقيقي (icon-512.png = نفس logo.png بحجمٍ خفيف) بدل مربّع «ر.ع» المصطنع */}
-                <div className="logo-mark">
+              <div className="logo" onClick={handleLogoTap} style={{ cursor: "default" }}>
+                <div
+                  className="logo-mark"
+                  style={{ width: "auto", minWidth: 74, maxWidth: 180, padding: "6px 10px", overflow: "visible" }}
+                >
                   <img
-                    src="/icon-512.png"
-                    alt="شعار المكتبة العربية للطباعة والقرطاسية"
-                    width={74}
-                    height={74}
+                    src="/logo.png"
+                    alt="شعار مكتبة ومطبعة العربية"
+                    className="object-contain"
+                    style={{ width: "auto", height: 60, maxWidth: 160, objectFit: "contain" }}
                     draggable={false}
                     onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none"; }}
                   />
                 </div>
                 <div className="logo-text">
-                  <strong>الرؤية العربية</strong>
+                  <strong>مكتبة ومطبعة العربية</strong>
                   <span>للطباعة والقرطاسية</span>
                 </div>
               </div>
-            ) : <div />}
+            ) : <div onClick={handleLogoTap} style={{ minWidth: 80, minHeight: 60 }} />}
             <div className="header-right">
               <div className="kiosk-tag">قارئ الأسعار</div>
               {settings.showLogo && <div className="branch-chip"><span className="dot" />{branchName}</div>}
@@ -723,7 +794,16 @@ export default function KioskView({
           <footer className="kiosk-footer">
             {settings.showInstruction ? (
               <div className="instruction">
-                <span className="scan-badge"><IconScan s={52} /></span>
+                <span className="scan-badge" style={{ padding: 10, overflow: "hidden" }}>
+                  <img
+                    src="/icons/home/priceChecker.webp"
+                    alt=""
+                    aria-hidden="true"
+                    className="object-contain"
+                    style={{ width: "100%", height: "100%", objectFit: "contain" }}
+                    draggable={false}
+                  />
+                </span>
                 <div className="instruction-text">
                   <strong>مرّر الباركود أمام الماسح</strong>
                   <span>لعرض سعر المنتج فوراً</span>
@@ -752,12 +832,14 @@ export default function KioskView({
         </div>
       </div>
 
-      {/* أدوات الموظّف (خارج اللوحة المُحجَّمة) — في وضع الجهاز ترسٌ خافت غير لافت للزبون */}
-      <div className={"kpc-tools" + (isDevice ? " kpc-tools-device" : "")}>
-        <button className="kpc-fab" onClick={() => setPanelOpen((v) => !v)} title="إعدادات الكشك">
-          <IconScan s={20} /> {isDevice ? "" : "إعدادات الكشك"}
-        </button>
-      </div>
+      {/* أدوات الموظّف (وضع الموظّف فقط؛ في وضع الجهاز يُفتح بالضغط 5 نقرات سريعة على الشعار) */}
+      {!isDevice && (
+        <div className="kpc-tools">
+          <button className="kpc-fab" onClick={() => setPanelOpen((v) => !v)} title="إعدادات الكشك">
+            <IconScan s={20} /> إعدادات الكشك
+          </button>
+        </div>
+      )}
 
       {panelOpen && (
         <div className="kpc-panel">
@@ -822,12 +904,18 @@ export default function KioskView({
             </label>
 
             <div className="kpc-field">
-              <label>نص التواصل</label>
+              <label>نص رمز QR للمتجر الرسمي</label>
               <input type="text" value={settings.contactLabel} onChange={(e) => setTweak("contactLabel", e.target.value)} />
             </div>
             <div className="kpc-field">
-              <label>رابط QR (واتساب/صفحة)</label>
-              <input type="text" value={settings.contactUrl} onChange={(e) => setTweak("contactUrl", e.target.value)} />
+              <label>رابط رمز QR (المتجر أو واتساب)</label>
+              <input
+                type="text"
+                value={settings.contactUrl}
+                placeholder={OFFICIAL_STORE_QR_URL}
+                onChange={(e) => setTweak("contactUrl", e.target.value)}
+                dir="ltr"
+              />
             </div>
 
             <div className="kpc-field">

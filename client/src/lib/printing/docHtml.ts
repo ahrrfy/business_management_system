@@ -10,6 +10,8 @@
  * وأُعيد تشكيلها لتُخرج التصميم الجديد نفسه، فتلتقط شاشات التقارير القديمة اللمسة الجديدة تلقائياً.
  */
 import { BRAND as B, CO, esc, logoUrl, CAIRO_FONT, FONT_ORIGIN } from "./brand";
+import { getActivePrintDesign } from "./printDesignStore";
+import { resolvePrintFontStack, sanitizeCustomPrintCss } from "@shared/printDesignConfig";
 import { sanitizeCompanyLogoUrl } from "@shared/companyIdentity";
 import { code128Svg } from "./barcode";
 import { docBarcode } from "@shared/documentNumber";
@@ -83,6 +85,11 @@ export function wrapA4Doc(
   const payslip = options.layout === "payslip";
   const pageWidth = landscape ? PAGE_H : PAGE_W;
   const pageHeight = landscape ? PAGE_W : PAGE_H;
+  const a4Design = getActivePrintDesign().a4;
+  const bodyPadTop = payslip ? 0 : Math.round(Math.max(20, a4Design.marginTopMm * 2.7));
+  const bodyPadSide = payslip ? 0 : Math.round(Math.max(24, a4Design.marginSideMm * 3.5));
+  const footerPadBottom = payslip ? 0 : Math.round(Math.max(16, a4Design.marginBottomMm * 2));
+  const lineHeight = payslip ? 1.55 : a4Design.lineHeight;
   return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <title>${esc(title)}</title>
 ${CAIRO_FONT}
@@ -93,16 +100,16 @@ ${CAIRO_FONT}
   @page{size:A4 ${landscape ? "landscape" : "portrait"};margin:0}
   body{margin:0;padding:0;font-family:'Cairo',sans-serif}
   .page{width:${pageWidth}px;min-height:${pageHeight}px;background:#fff;position:relative;
-    margin:0 auto;font-family:'Cairo',sans-serif;color:#000;direction:rtl;font-size:11.5px;line-height:1.55;
+    margin:0 auto;font-family:${payslip ? "'Cairo',sans-serif" : resolvePrintFontStack(a4Design.fontFamily)};color:#000;direction:rtl;font-size:11.5px;line-height:${lineHeight};
     display:flex;flex-direction:column;}
   /* إطار الزخرفة الداخلي على بعد 24px من حواف الصفحة. على الشاشة يظهر كإطار واحد؛ على الطباعة
      يُخفى لأن position:absolute مع inset لا يتعامل جيداً مع الصفحات المتعدّدة (يمتدّ سطرياً بين
      الصفحات). في الطباعة يعوّض الإطار بهامش الأمان الطبيعي عبر @page margin. */
   .page-inset{position:absolute;top:${SAFETY_INSET}px;right:${SAFETY_INSET}px;bottom:${SAFETY_INSET}px;left:${SAFETY_INSET}px;border:1px solid ${B.borderMist};pointer-events:none;z-index:2;}
-  .page-body{position:relative;z-index:1;padding:32px 42px 0;flex:1 0 auto;}
+  .page-body{position:relative;z-index:1;padding:${bodyPadTop}px ${bodyPadSide}px 0;flex:1 0 auto;}
   /* التذييل يدفعه margin-top:auto لأسفل .page (flex column) ⇒ يبقى ملتصقاً بالحافة السفلى للصفحة
      الأولى للمستند ذي الصفحة الواحدة، ويتدفّق مع نهاية آخر صفحة للمستندات الطويلة (كشف/تقرير). */
-  .page-footer{margin-top:auto;padding:14px 42px 24px;z-index:1;position:relative;}
+  .page-footer{margin-top:auto;padding:14px ${bodyPadSide}px ${footerPadBottom}px;z-index:1;position:relative;}
   table{border-collapse:collapse}
   thead{display:table-header-group} tfoot{display:table-footer-group}
   tr,td,th{page-break-inside:avoid;break-inside:avoid}
@@ -187,6 +194,7 @@ ${CAIRO_FONT}
   body.doc-exporting-pdf .doc-toolbar { display: none !important; }
   body.doc-exporting-pdf .page { margin: 0 !important; box-shadow: none !important; }
   ${payslip ? PAYSLIP_PAGE_STYLES : ""}
+  ${!payslip ? sanitizeCustomPrintCss(getActivePrintDesign().a4.customCss) : ""}
 </style>
 </head>
 <body${payslip ? ' class="payslip-print-pending"' : ""}>
@@ -217,7 +225,12 @@ ${CAIRO_FONT}
 </div>
 ${payslip ? PAYSLIP_PENDING_MESSAGE : ""}
 <div class="page${payslip ? " payslip-page" : ""}">
-  <div class="page-inset"></div>
+  ${!payslip && a4Design.showPageFrame ? '<div class="page-inset"></div>' : ""}
+  ${
+    !payslip && a4Design.watermarkEnabled && a4Design.watermarkText.trim()
+      ? `<div aria-hidden="true" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none;z-index:0;overflow:hidden"><div style="transform:rotate(-32deg);font-size:68px;font-weight:900;color:${a4Design.accentHex || "#0A6B53"};opacity:${Math.min(0.25, Math.max(0.03, a4Design.watermarkOpacity / 100))};white-space:nowrap;user-select:none">${esc(a4Design.watermarkText.trim())}</div></div>`
+      : ""
+  }
   ${bodyContent}
 </div>
 <script src="${FONT_ORIGIN}/vendor/doc-toolbar.js"></script>
@@ -362,6 +375,7 @@ ${CAIRO_FONT}
   body.doc-exporting-pdf .doc-toolbar { display: none !important; }
   body.doc-exporting-pdf .page { margin: 0 !important; box-shadow: none !important; }
   ${payslip ? PAYSLIP_PAGE_STYLES : ""}
+  ${!payslip ? sanitizeCustomPrintCss(getActivePrintDesign().a4.customCss) : ""}
 </style>
 </head>
 <body${payslip ? ' class="payslip-print-pending"' : ""}>
@@ -564,12 +578,23 @@ export function pageHeader(meta: DocHeaderMeta, cs?: CompanySettings): string {
     ? `<div style="font-size:10px;color:${B.borderDk};font-weight:700;margin-top:3px">${esc(meta.subtitle)}</div>`
     : "";
 
+  const a4Design = getActivePrintDesign().a4;
+  const primaryTitle = a4Design.primaryTitle.trim() || c.sub;
+  const logoPx = Math.min(Math.max(a4Design.logoSize || 92, 48), 110);
+  const titlePx = Math.min(Math.max(a4Design.primaryTitleSize || 22, 16), 30);
+  const legalPx = Math.min(Math.max(a4Design.legalCompanySize || 12, 10), 18);
+  const accent = a4Design.accentHex || B.green;
+  const customA4Banners = a4Design.blocks
+    .filter((b) => b.visible && (b.kind === "custom_promo" || b.kind === "custom_note") && b.text?.trim())
+    .map((b) => `<div style="margin-top:8px;padding:6px 12px;border:1px solid ${accent}44;border-radius:6px;background:#F6FBF9;color:${B.ink};font-size:10.5px;font-weight:700;text-align:${b.align}">${esc(b.text!)}</div>`)
+    .join("");
+
   return `<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px">
   <div style="display:flex;gap:16px;align-items:flex-start">
-    <img src="${esc(logo)}" alt="شعار ${esc(c.sub)}" style="width:96px;height:96px;object-fit:contain;border:1.5px solid ${B.borderLogo};border-radius:6px;padding:6px;flex-shrink:0" data-hide-on-error="true" />
+    ${a4Design.showLogo ? `<img src="${esc(logo)}" alt="شعار ${esc(primaryTitle)}" style="width:${logoPx}px;height:${logoPx}px;object-fit:contain;border:1.5px solid ${B.borderLogo};border-radius:6px;padding:6px;flex-shrink:0" data-hide-on-error="true" />` : ""}
     <div>
-      <div style="font-size:17.5px;font-weight:800;color:${B.ink};line-height:1.3">${esc(c.sub)}</div>
-      <div style="font-size:11.75px;font-weight:700;color:${B.green};margin-top:2px">${esc(c.name)}</div>
+      <div style="font-size:${titlePx}px;font-weight:900;color:${B.ink};line-height:1.25;letter-spacing:-0.01em">${esc(primaryTitle)}</div>
+      ${a4Design.showLegalCompany && c.name && c.name !== primaryTitle ? `<div style="font-size:${legalPx}px;font-weight:700;color:${accent};margin-top:2px">${esc(c.name)}</div>` : ""}
       <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:7px;padding-top:6px;border-top:1px solid #F1F1EC;max-width:340px">
         <span style="font-size:9.25px;color:#000;font-weight:600">الرقم الضريبي <b style="color:#000;font-weight:800">${esc(c.taxId)}</b></span>
         <span style="font-size:9.25px;color:#000;font-weight:600">السجل التجاري <b style="color:#000;font-weight:800">${esc(c.cr)}</b></span>
@@ -580,14 +605,14 @@ export function pageHeader(meta: DocHeaderMeta, cs?: CompanySettings): string {
   <div style="text-align:left;flex-shrink:0;min-width:300px">
     <div style="font-size:24.5px;font-weight:800;color:${B.ink};display:inline-block;position:relative;padding-bottom:6px;white-space:nowrap">
       ${esc(meta.title)}
-      <div style="position:absolute;bottom:0;right:0;left:0;height:3px;background:${B.green}"></div>
+      <div style="position:absolute;bottom:0;right:0;left:0;height:3px;background:${accent}"></div>
     </div>
     ${subtitle}
     <div style="margin-top:10px;display:flex;flex-direction:column;gap:4px">${fields}</div>
     ${badge}
   </div>
 </div>
-<div style="height:1.5px;background:${B.ink};margin-top:13px"></div>`;
+<div style="height:1.5px;background:${B.ink};margin-top:13px"></div>${customA4Banners}`;
 }
 
 // ─── بطاقات معلومات (بطاقتان جنب بعض) ────────────────────────────────────────
@@ -980,15 +1005,21 @@ export function pageFooter(
   cs?: CompanySettings,
   opts: { rightText?: string } = {},
 ): string {
+  const a4 = getActivePrintDesign().a4;
+  const footerBlk = a4.blocks.find((b) => b.kind === "footer_contacts");
+  if (footerBlk && !footerBlk.visible) return "";
   const c = coFrom(cs);
   const rawRight = opts.rightText ?? cs?.footerRef ?? "";
   const right = rawRight
     .replace(/^REF\s+/i, "المرجع: ")
     .replace(/\bHASH\s+/gi, "البصمة: ");
+  const note = cs?.footerLine?.trim() || a4.footerNote.trim() || c.footer;
+  const policy = a4.returnPolicyText.trim();
+  const social = a4.showSocialHandle ? a4.socialHandle.trim() : "";
   return `<div class="page-footer">
-    <div style="height:1px;background:${B.border};margin-bottom:10px"></div>
+    <div style="height:1.5px;background:${a4.accentHex || B.border};margin-bottom:8px"></div>
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
-      <div style="font-size:10.25px;color:#000;font-weight:600">${esc(c.footer)}</div>
+      <div style="font-size:10.25px;color:#000;font-weight:700">${esc(note)}${policy ? `<div style="font-size:9px;color:#444;font-weight:600;margin-top:2px">${esc(policy)}</div>` : ""}${social ? `<div dir="ltr" style="font-size:9px;color:#333;font-weight:700;margin-top:2px;unicode-bidi:isolate">${esc(social)}</div>` : ""}</div>
       <div style="font-size:9.25px;color:${B.textFaint};unicode-bidi:plaintext;white-space:nowrap">${esc(right)}</div>
     </div>
   </div>`;

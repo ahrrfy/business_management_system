@@ -12,7 +12,7 @@ const ExchangeReconcile = lazy(() => import("@/pages/ExchangeReconcile"));
 
 const TABS: HubTab[] = [
   { value: "accounts", label: "الصيرفات", Component: ExchangeAccounts },
-  { value: "operations", label: "إيداع / سحب / شراء دولار", Component: ExchangeOperations },
+  { value: "operations", label: "العمليات والتحويل", Component: ExchangeOperations },
   { value: "settle", label: "تسديد مورد", Component: ExchangeSettle },
   { value: "statement", label: "كشف الحساب", Component: ExchangeStatement },
   { value: "reconcile", label: "مطابقة الأرصدة", Component: ExchangeReconcile },

@@ -11,7 +11,7 @@ import {
 import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { UserCheck, Check, Mic2, Sparkles } from "lucide-react";
+import { UserCheck, Check, Mic2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 interface QuranReciterModalProps {
@@ -128,7 +128,7 @@ export function QuranReciterModal({ open, onOpenChange }: QuranReciterModalProps
               onClick={() => setActiveCategory("haramain")}
               className="h-7 text-xs px-2.5 rounded-full gap-1"
             >
-              <Sparkles className="size-3 text-amber-500" aria-hidden />
+              <Mic2 className="size-3" aria-hidden />
               <span>أئمة الحرمين (4)</span>
             </Button>
           </div>

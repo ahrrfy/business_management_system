@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowRight, Download, Loader2, Save, Sparkles, X } from "lucide-react";
+import { ArrowRight, Download, Loader2, Save, Ticket, X } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -157,11 +157,11 @@ export function PromotionBuilder({ open, onOpenChange, onSuccess }: PromotionBui
           <div className="flex items-center justify-between">
             <div className="space-y-1">
               <DialogTitle className="text-lg font-bold flex items-center gap-2">
-                <Sparkles className="size-5 text-primary" />
-                <span>منشئ العروض والكوبونات السريع</span>
+                <Ticket className="size-5 text-primary" />
+                <span>منشئ العروض والكوبونات</span>
               </DialogTitle>
               <DialogDescription className="text-xs text-muted-foreground">
-                إنشاء كوبونات الخصم، أكواد المؤثرين، قسائم العودة للكاشير، وعروض الترحيب مع الطباعة الفورية.
+                إصدار كوبونات الخصم وأكواد التسويق وقسائم العودة والطباعة المباشرة.
               </DialogDescription>
             </div>
           </div>

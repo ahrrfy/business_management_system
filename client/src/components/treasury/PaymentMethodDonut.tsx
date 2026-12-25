@@ -1,6 +1,6 @@
 import { fmtAr } from "@/lib/money";
-import { useMemo } from "react";
-import { Cell, Pie, PieChart, ResponsiveContainer } from "recharts";
+import React, { useMemo } from "react";
+import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
 
 export interface MethodSlice {
   key: string;
@@ -18,14 +18,64 @@ interface PaymentMethodDonutProps {
   direction?: "in" | "out";
 }
 
-// سيمياء طُرُق الدَفع — مَربوطة بـtokens.css ⇒ تَتجاوب مع .dark تِلقائياً.
-const COLORS: Record<string, string> = {
-  CASH: "var(--chart-cash)",
-  CARD: "var(--chart-card)",
-  CHECK: "var(--chart-check)",
-  TRANSFER: "var(--chart-transfer)",
-  WALLET: "var(--chart-wallet)",
+// لوحة الهوية البصرية لمكتبة ومطبعة العربية (زمردي #0A6B53 · ذهبي ملكي #C8940A · كحلي #1E3A5F · قرمزي الصرف #DC2626).
+const INFLOW_COLORS: Record<string, string> = {
+  CASH: "#0A6B53",
+  CARD: "#1E3A5F",
+  TRANSFER: "#C8940A",
+  CHECK: "#2B6CB0",
+  WALLET: "#0F9D78",
 };
+
+const OUTFLOW_COLORS: Record<string, string> = {
+  CASH: "#DC2626",
+  CARD: "#1E3A5F",
+  TRANSFER: "#C8940A",
+  CHECK: "#2B6CB0",
+  WALLET: "#9F1239",
+};
+
+interface DonutSliceDatum {
+  name: string;
+  key: string;
+  value: number;
+  count: number;
+  fill: string;
+}
+
+function MethodTooltip({
+  active,
+  payload,
+  total,
+}: {
+  active?: boolean;
+  payload?: { payload?: DonutSliceDatum }[];
+  total: number;
+}) {
+  const item = active ? payload?.[0]?.payload : undefined;
+  if (!item) return null;
+  const pct = total > 0 ? ((item.value / total) * 100).toFixed(1) : "0.0";
+  return (
+    <div className="rounded-xl border border-border/75 bg-popover/95 px-3 py-2 text-xs text-popover-foreground shadow-lg backdrop-blur-md font-['Cairo',sans-serif]">
+      <div className="mb-1 flex items-center gap-1.5 border-b border-border/60 pb-1 font-bold">
+        <span className="size-2.5 shrink-0 rounded-full" style={{ background: item.fill }} />
+        <span>{item.name}</span>
+      </div>
+      <div className="flex items-center justify-between gap-4">
+        <span className="text-muted-foreground">المبلغ</span>
+        <span className="tabular-nums font-bold text-foreground" dir="ltr">
+          {fmtAr(item.value)}
+        </span>
+      </div>
+      <div className="mt-0.5 flex items-center justify-between gap-4">
+        <span className="text-muted-foreground">الحصة ({item.count} حركة)</span>
+        <span className="tabular-nums font-semibold text-muted-foreground" dir="ltr">
+          {pct}%
+        </span>
+      </div>
+    </div>
+  );
+}
 
 export function PaymentMethodDonut({
   data,
@@ -33,7 +83,8 @@ export function PaymentMethodDonut({
   height = 240,
   direction = "in",
 }: PaymentMethodDonutProps) {
-  const slices = useMemo(
+  const palette = direction === "out" ? OUTFLOW_COLORS : INFLOW_COLORS;
+  const slices = useMemo<DonutSliceDatum[]>(
     () =>
       data
         .map((d) => ({
@@ -41,16 +92,17 @@ export function PaymentMethodDonut({
           key: d.key,
           value: Number(direction === "in" ? d.inTotal : d.outTotal),
           count: d.count,
+          fill: palette[d.key] ?? "#64748B",
         }))
         .filter((d) => d.value > 0),
-    [data, direction],
+    [data, direction, palette],
   );
 
   const total = slices.reduce((sum, s) => sum + s.value, 0);
 
   if (loading) {
     return (
-      <div className="rounded-md border p-4 animate-pulse">
+      <div className="rounded-xl border border-border/70 bg-card p-4 animate-pulse">
         <div className="h-3 w-32 bg-muted rounded mb-3" />
         <div className="bg-muted rounded-full mx-auto" style={{ width: 180, height: 180 }} />
       </div>
@@ -58,14 +110,21 @@ export function PaymentMethodDonut({
   }
 
   return (
-    <div className="rounded-md border bg-card p-4">
-      <h3 className="text-sm font-semibold mb-3">
-        {direction === "in" ? "المقبوضات بطرق الدفع" : "المدفوعات بطرق الدفع"}
-      </h3>
+    <div className="rounded-xl border border-border/70 bg-card p-4 shadow-2xs font-['Cairo',sans-serif]">
+      <div className="mb-3 flex items-center gap-2">
+        <span
+          aria-hidden
+          className="size-2.5 shrink-0 rounded-full"
+          style={{ background: direction === "in" ? "#0A6B53" : "#DC2626" }}
+        />
+        <h3 className="text-sm font-bold text-foreground">
+          {direction === "in" ? "المقبوضات بطرق الدفع" : "المدفوعات بطرق الدفع"}
+        </h3>
+      </div>
 
       {slices.length === 0 ? (
         <div
-          className="flex items-center justify-center text-sm text-muted-foreground bg-muted/30 rounded"
+          className="flex items-center justify-center text-sm text-muted-foreground bg-muted/30 rounded-lg"
           style={{ height }}
         >
           لا حركات في الفترة.
@@ -75,6 +134,7 @@ export function PaymentMethodDonut({
           <div className="relative" style={{ height }} role="img" aria-label={`${direction === "in" ? "المقبوضات" : "المدفوعات"} بطرق الدفع — الإجمالي ${fmtAr(total)} دينار. التفصيل في القائمة أدناه.`}>
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
+                <Tooltip content={<MethodTooltip total={total} />} />
                 <Pie
                   data={slices}
                   dataKey="value"
@@ -84,14 +144,14 @@ export function PaymentMethodDonut({
                   isAnimationActive={false}
                 >
                   {slices.map((s) => (
-                    <Cell key={s.key} fill={COLORS[s.key] ?? "var(--muted-foreground)"} stroke="transparent" />
+                    <Cell key={s.key} fill={s.fill} stroke="transparent" />
                   ))}
                 </Pie>
               </PieChart>
             </ResponsiveContainer>
             <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
               <div className="text-xs text-muted-foreground">الإجمالي</div>
-              <div className="text-lg font-bold tabular-nums" dir="ltr">
+              <div className="text-lg font-extrabold tabular-nums text-foreground" dir="ltr">
                 {fmtAr(total)}
               </div>
             </div>
@@ -103,10 +163,10 @@ export function PaymentMethodDonut({
                 <div key={s.key} className="flex items-center gap-2">
                   <span
                     className="w-2.5 h-2.5 rounded-full shrink-0"
-                    style={{ background: COLORS[s.key] ?? "var(--muted-foreground)" }}
+                    style={{ background: s.fill }}
                   />
-                  <span className="flex-1">{s.name}</span>
-                  <span className="tabular-nums text-muted-foreground" dir="ltr">
+                  <span className="flex-1 truncate">{s.name}</span>
+                  <span className="tabular-nums font-semibold text-muted-foreground" dir="ltr">
                     {pct}%
                   </span>
                 </div>

@@ -206,7 +206,7 @@ export function CourierObligationsSummary({
       <div className="rounded-xl border bg-muted/30 p-4 space-y-3">
         <div className="flex items-center justify-between">
           <div>
-            <span className="font-bold">إجمالي الذمة المسندة (COD)</span>
+            <span className="font-bold">إجمالي الذمة المسندة (الدفع عند الاستلام)</span>
             <p className="text-xs text-muted-foreground mt-0.5">
               مجموع قيمة الإرساليات غير المُسدَّدة — الأجرة معزولة
             </p>
@@ -264,7 +264,7 @@ export function CourierObligationsSummary({
           <div className="flex items-center gap-2 text-xs font-extrabold text-[var(--sem-warn)]">
             <AlertTriangle aria-hidden className="size-4 shrink-0" />
             <span>
-              تسوية أجور إضافية سابقة مقيدة نقداً بالخطأ على طلبات COD (
+              تسوية أجور إضافية سابقة مقيدة نقداً بالخطأ على طلبات الدفع عند الاستلام (
               {legacyCandidates.length})
             </span>
           </div>
@@ -292,7 +292,7 @@ export function CourierObligationsSummary({
                       {cand.projectedCodAmount != null && (
                         <>
                           {" "}
-                          · COD بعد التصنيف:{" "}
+                          · المطلوب عند الاستلام بعد التصنيف:{" "}
                           <strong className="tabular-nums text-foreground">
                             {fmt(String(cand.projectedCodAmount))} د.ع
                           </strong>
@@ -315,7 +315,7 @@ export function CourierObligationsSummary({
                     disabled={reconcilePending}
                     onClick={() => void onReconcileLegacyCandidate(cand)}
                   >
-                    إعادة تصنيف وإدراج بالـ COD
+                    إعادة تصنيف وإدراج بالدفع عند الاستلام
                   </Button>
                 </div>
               );

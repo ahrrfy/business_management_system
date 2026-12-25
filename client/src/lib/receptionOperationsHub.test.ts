@@ -23,6 +23,7 @@ const browser = vi.hoisted(() => ({
 vi.mock("wouter", () => ({
   useLocation: () => [browser.location, browser.navigate],
   useSearch: () => browser.search,
+  Link: ({ children }: { children?: React.ReactNode }) => children ?? null,
 }));
 
 vi.mock("@/lib/trpc", () => ({

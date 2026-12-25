@@ -264,11 +264,11 @@ export default function SupplierNew() {
         </CardHeader>
         <CardContent className="space-y-3">
           <p className="text-xs text-muted-foreground">
-            3 أرقام بصيغة دولية لدعم واتساب. الأول هو الرئيسي.
+            ٣ أرقام بصيغة دولية لدعم واتساب؛ الأول هو الرئيسي.
           </p>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-1">
-              <Label htmlFor="ph1">Phone 1 <span className="text-[10px] text-primary mr-1">رئيسي</span></Label>
+              <Label htmlFor="ph1">الهاتف ١ <span className="text-[10px] text-primary mr-1">رئيسي</span></Label>
               <IntlPhoneInput id="ph1" value={phone} onChange={setPhone} />
               {wa && (
                 <p className="text-[11px] text-muted-foreground">
@@ -280,11 +280,11 @@ export default function SupplierNew() {
               )}
             </div>
             <div className="space-y-1">
-              <Label htmlFor="ph2">Phone 2</Label>
+              <Label htmlFor="ph2">الهاتف ٢</Label>
               <IntlPhoneInput id="ph2" value={phone2} onChange={setPhone2} />
             </div>
             <div className="space-y-1">
-              <Label htmlFor="ph3">Phone 3</Label>
+              <Label htmlFor="ph3">الهاتف ٣</Label>
               <IntlPhoneInput id="ph3" value={phone3} onChange={setPhone3} />
             </div>
             <div className="space-y-1">

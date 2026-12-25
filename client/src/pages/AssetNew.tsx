@@ -205,7 +205,7 @@ export default function AssetNew() {
                   <Coins className="size-4 text-primary shrink-0" />
                 </div>
                 <p className="text-xs text-muted-foreground mt-1">
-                  رصيد افتتاحي مدفوع ومقتنى قبل تشغيل النظام. يُثبت مقابل حقوق الملكية بلا أي طلب صرف نقدي.
+                  مقتنى ومسدد قبل تشغيل النظام؛ يُثبت مقابل حقوق الملكية بلا صرف نقدي.
                 </p>
               </div>
               <span className="text-[11px] font-medium text-primary">لا يمس رصيد الخزينة</span>
@@ -226,7 +226,7 @@ export default function AssetNew() {
                   <Receipt className="size-4 text-muted-foreground shrink-0" />
                 </div>
                 <p className="text-xs text-muted-foreground mt-1">
-                  شراء حديث يُموَّل من الخزينة. يُنشئ التزام اقتناء وسند صرف نقدي معلّق بانتظار اعتماد مالك آخر.
+                  يُموَّل من الخزينة بسند صرف نقدي معلّق بانتظار اعتماد مالك آخر.
                 </p>
               </div>
               <span className="text-[11px] font-medium text-muted-foreground">يتطلب اعتماد سند صرف</span>
@@ -244,26 +244,17 @@ export default function AssetNew() {
               <div>
                 <div className="font-semibold text-sm flex items-center justify-between">
                   <span>شراء آجل على ذمة مورد</span>
-                  <Building2 className="size-4 text-blue-600 shrink-0" />
+                  <Building2 className="size-4 text-sky-700 dark:text-sky-400 shrink-0" />
                 </div>
                 <p className="text-xs text-muted-foreground mt-1">
-                  شراء على الحساب من مورّد معتمد. يُثبت ذمة دائنة للمورّد بلا صرف نقدي فوري حتى سداد الفاتورة.
+                  شراء على الحساب يثبت ذمة دائنة للمورّد بلا صرف نقدي فوري.
                 </p>
               </div>
-              <span className="text-[11px] font-medium text-blue-600">ذمم دائنة (موردون)</span>
+              <span className="text-[11px] font-medium text-sky-700 dark:text-sky-400">ذمم دائنة (موردون)</span>
             </button>
           </div>
 
-          {acquisitionType === "OPENING" && (
-            <div className="rounded-md border border-primary/20 bg-primary/5 p-3 text-sm space-y-1">
-              <div className="font-semibold text-primary">أصل ممول مسبقاً (رصيد افتتاحي)</div>
-              <p className="text-xs text-muted-foreground">
-                هذا الأصل مُقتنى ومُسدد بالكامل في الماضي قبل بدء استخدام النظام. لن يتم إصدار أي طلب صرف نقدي ولن يظهر أي بند معلّق في «مهامي اليومية»، بل يُرحّل مباشرة إلى الأصول الثابتة وحقوق الملكية الافتتاحية.
-              </p>
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
             <div className="space-y-1">
               <Label>تاريخ الشراء / بدء الحيازة *</Label>
               <Input type="date" dir="ltr" value={form.purchaseDate} onChange={(e) => set({ purchaseDate: e.target.value })} />
@@ -321,10 +312,10 @@ export default function AssetNew() {
         <CardHeader><CardTitle className="text-base">الإهلاك</CardTitle></CardHeader>
         <CardContent className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {form.category === "land" ? (
-            <div className="md:col-span-3 rounded-md border border-sky-500/20 bg-sky-50/50 dark:bg-sky-950/20 p-4 text-sm text-sky-800 dark:text-sky-300">
-              <p className="font-semibold mb-1">أصل غير خاضع للاستهلاك (الأراضي)</p>
-              <p className="text-xs text-muted-foreground">
-                وفقاً للمعيار المحاسبي الدولي IAS 16 والنظام المحاسبي الموحد، تتميز الأراضي بعمر إنتاجي غير محدد ولا تخضع لأقساط إهلاك سنوية، وتظل قيمتها الدفترية مساوية لتكلفة الاقتناء.
+            <div className="md:col-span-3 rounded-md border border-sky-500/25 dark:border-sky-400/30 bg-sky-500/10 dark:bg-sky-400/10 p-3.5 text-sm text-sky-900 dark:text-sky-200">
+              <p className="font-semibold mb-0.5">أصل غير خاضع للاستهلاك (الأراضي)</p>
+              <p className="text-xs text-sky-800/85 dark:text-sky-200/80">
+                الأراضي غير قابلة للإهلاك؛ تبقى قيمتها الدفترية مساوية لتكلفة الاقتناء.
               </p>
             </div>
           ) : (

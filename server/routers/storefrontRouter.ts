@@ -39,7 +39,11 @@ import { listActiveBanners } from "../services/storeAdmin/bannerService";
 import { getPublicStoreSettings } from "../services/storeAdmin/storeSettingsService";
 import { recordBannerMetric } from "../services/storeAdmin/bannerMetricsService";
 import { recordStoreConversionMetric, recordStoreRecommendationClick } from "../services/storeAdmin/storeConversionMetricsService";
-import { verifyStorefrontTurnstile } from "../services/storefrontTurnstile";
+import {
+  getPublicStorefrontTurnstileSettings,
+  isAuthLoginTurnstileRequired,
+  verifyStorefrontTurnstile,
+} from "../services/storefrontTurnstile";
 import { createVerifiedStorefrontOrder } from "../services/storefrontOrderGate";
 import { createVerifiedStorefrontQuoteRequest } from "../services/storefrontQuoteRequestGate"; import { quoteCustomizationAssetsInputSchema } from "../lib/quoteRequestCustomizationMeta";
 import { STOREFRONT_TURNSTILE_TOKEN_MAX_LENGTH } from "@shared/storefrontTurnstile";
@@ -150,6 +154,13 @@ export const storefrontRouter = router({
 
   /** إعدادات المتجر العامة (فتح/إغلاق + إعلان + واتساب) — آمنة للعرض. */
   settings: publicProcedure.query(() => getPublicStoreSettings()),
+
+  /** متطلّب تحقق الدخول فقط دون كشف إعدادات المتجر أو الفروع أو استعلام قاعدة البيانات. */
+  authChallenge: storefrontPublicReadProcedure.query(({ ctx }) => ({
+    turnstileSiteKey: isAuthLoginTurnstileRequired(ctx.req)
+      ? getPublicStorefrontTurnstileSettings().turnstileSiteKey
+      : null,
+  })),
 
   /** طلب حذف الحساب عبر الويب دون تعداد أرقام العملاء ومع حماية التحقق الأمني عند تفعيلها. */
   requestAccountDeletion: storefrontPublicWriteProcedure

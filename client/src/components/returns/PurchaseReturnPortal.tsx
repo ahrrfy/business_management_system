@@ -566,7 +566,7 @@ function PurchaseReturnPortalScoped({
         {/* العمود الرئيسي: المورد وسلة مرتجع الشراء */}
         <div className="lg:col-span-8 space-y-3.5">
           {/* بطاقة المورد والبيانات المرجعية — تصميم رشيق ومضغوط للأعلى */}
-          <Card className="shadow-xs border-blue-500/20">
+          <Card className="shadow-xs border-border/80">
             <CardContent className="p-3 space-y-2">
               {(selectedSupplierId != null ||
                 purchaseRef.trim().length > 0 ||
@@ -663,7 +663,7 @@ function PurchaseReturnPortalScoped({
             <CardHeader className="p-3 pb-2 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <CardTitle className="text-sm font-bold flex items-center gap-2">
-                  <Package className="size-4 text-blue-600" aria-hidden />
+                  <Package className="size-4 text-primary" aria-hidden />
                   <span>أصناف مرتجع المورد ({purchaseCart.length})</span>
                   {purchaseTotalPieces > 0 && (
                     <Badge
@@ -697,7 +697,7 @@ function PurchaseReturnPortalScoped({
                 onNotify={(msg, kind) =>
                   kind === "error" ? notify.err(msg) : notify.info(msg)
                 }
-                placeholder="ابحث بالاسم أو SKU أو امسح الباركود لإدراج بضاعة المورد ومراجعة سعر الاتفاق... (F2)"
+                placeholder="ابحث بالاسم أو رمز الصنف أو امسح الباركود لإدراج بضاعة المورد ومراجعة سعر الاتفاق... (F2)"
                 compact={true}
                 autoFocus={true}
               />
@@ -739,7 +739,7 @@ function PurchaseReturnPortalScoped({
                               className={cn(
                                 "transition-colors duration-700",
                                 isRecentlyAdded
-                                  ? "bg-blue-500/20 dark:bg-blue-500/25 font-medium"
+                                  ? "bg-[#007AFF]/12 dark:bg-[#0A84FF]/20 font-medium"
                                   : "hover:bg-muted/20",
                               )}
                             >
@@ -879,7 +879,7 @@ function PurchaseReturnPortalScoped({
                       </span>
                       <span>
                         المجموع:{" "}
-                        <strong className="text-blue-700 dark:text-blue-400 font-mono font-bold text-sm">
+                        <strong className="text-primary font-mono tabular-nums font-bold text-sm">
                           {fmt(String(purchaseTotal))} د.ع
                         </strong>
                       </span>
@@ -893,20 +893,20 @@ function PurchaseReturnPortalScoped({
 
         {/* العمود الجانبي: تسوية مرتجع الشراء */}
         <div className="lg:col-span-4 space-y-5">
-          <Card className="shadow-sm border-blue-500/30">
+          <Card className="shadow-sm border-border/80">
             <CardHeader className="p-4 pb-2 border-b bg-muted/20">
               <CardTitle className="text-sm font-bold flex items-center gap-2">
-                <Scale className="size-4 text-blue-600" aria-hidden />
+                <Scale className="size-4 text-primary" aria-hidden />
                 <span>معادلة وتسوية حساب المورد</span>
               </CardTitle>
             </CardHeader>
             <CardContent className="p-4 space-y-4">
               {/* كارت المبلغ الإجمالي */}
-              <div className="p-4 bg-blue-500/10 border border-blue-500/20 rounded-xl text-center space-y-1">
+              <div className="p-4 bg-primary/[0.06] border border-primary/20 rounded-xl text-center space-y-1">
                 <span className="text-xs text-muted-foreground font-medium">
                   إجمالي قيمة مردود المشتريات
                 </span>
-                <div className="text-2xl font-black text-blue-700 dark:text-blue-400 font-mono">
+                <div className="text-2xl font-black text-primary font-mono tabular-nums">
                   {fmt(String(purchaseTotal))}{" "}
                   <span className="text-sm font-bold">د.ع</span>
                 </div>
@@ -927,12 +927,12 @@ function PurchaseReturnPortalScoped({
                     className={cn(
                       "w-full p-3 rounded-lg border text-right transition-all flex items-center justify-between text-xs cursor-pointer",
                       purchaseSettlement === "CREDIT_OFFSET"
-                        ? "border-blue-600 bg-blue-50 dark:bg-blue-950/30 font-bold text-blue-900 dark:text-blue-200"
+                        ? "border-[#007AFF] bg-[#007AFF]/[0.08] font-bold text-foreground dark:border-[#0A84FF] dark:bg-[#0A84FF]/[0.14]"
                         : "border-border hover:bg-muted/50 text-foreground",
                     )}
                   >
                     <div className="flex items-center gap-2.5">
-                      <Scale className="size-4 text-blue-600" />
+                      <Scale className="size-4 text-primary" />
                       <div>
                         <div>معادلة ذمم (تقليل الذمة علينا)</div>
                         <div className="text-[10px] text-muted-foreground font-normal">
@@ -941,7 +941,7 @@ function PurchaseReturnPortalScoped({
                       </div>
                     </div>
                     {purchaseSettlement === "CREDIT_OFFSET" && (
-                      <CheckCircle2 className="size-4 text-blue-600" />
+                      <CheckCircle2 className="size-4 text-[#007AFF] dark:text-[#0A84FF]" />
                     )}
                   </button>
 
@@ -951,12 +951,12 @@ function PurchaseReturnPortalScoped({
                     className={cn(
                       "w-full p-3 rounded-lg border text-right transition-all flex items-center justify-between text-xs cursor-pointer",
                       purchaseSettlement === "CASH_IN"
-                        ? "border-blue-600 bg-blue-50 dark:bg-blue-950/30 font-bold text-blue-900 dark:text-blue-200"
+                        ? "border-[#007AFF] bg-[#007AFF]/[0.08] font-bold text-foreground dark:border-[#0A84FF] dark:bg-[#0A84FF]/[0.14]"
                         : "border-border hover:bg-muted/50 text-foreground",
                     )}
                   >
                     <div className="flex items-center gap-2.5">
-                      <Wallet className="size-4 text-blue-600" />
+                      <Wallet className="size-4 text-primary" />
                       <div>
                         <div>مردود نقدي (توريد نقد للصندوق)</div>
                         <div className="text-[10px] text-muted-foreground font-normal">
@@ -965,14 +965,14 @@ function PurchaseReturnPortalScoped({
                       </div>
                     </div>
                     {purchaseSettlement === "CASH_IN" && (
-                      <CheckCircle2 className="size-4 text-blue-600" />
+                      <CheckCircle2 className="size-4 text-[#007AFF] dark:text-[#0A84FF]" />
                     )}
                   </button>
 
                   {/* قائمة أدراج النقدية المفتوحة للتوريد إليها */}
                   {purchaseSettlement === "CASH_IN" && (
-                    <div className="p-3 rounded-lg border border-blue-200 dark:border-blue-900/60 bg-blue-50/50 dark:bg-blue-950/20 space-y-2">
-                      <div className="flex items-center justify-between text-xs font-bold text-blue-900 dark:text-blue-300">
+                    <div className="p-3 rounded-lg border border-border bg-muted/25 space-y-2">
+                      <div className="flex items-center justify-between text-xs font-bold text-foreground">
                         <div className="flex items-center gap-1.5">
                           <Coins className="size-3.5" />
                           <span>اختيار درج الوردية المودع بها النقد:</span>
@@ -1045,7 +1045,7 @@ function PurchaseReturnPortalScoped({
                                 className={cn(
                                   "w-full p-2 rounded-md border text-right transition-all flex flex-col gap-1 cursor-pointer text-xs",
                                   isSelected
-                                    ? "border-blue-600 bg-white dark:bg-card ring-1 ring-blue-500 font-bold shadow-xs"
+                                    ? "border-[#007AFF] bg-card ring-1 ring-[#007AFF]/50 dark:border-[#0A84FF] dark:ring-[#0A84FF]/50 font-bold shadow-xs"
                                     : "border-border/70 hover:bg-background/80 bg-background/50 text-foreground",
                                 )}
                               >
@@ -1059,22 +1059,28 @@ function PurchaseReturnPortalScoped({
                                       {shiftTypeLabel}
                                     </Badge>
                                     {dr.isMine && (
-                                      <Badge className="text-[9px] py-0 px-1 bg-blue-600 text-white hover:bg-blue-700 font-normal">
+                                      <Badge className="text-[9px] py-0 px-1 bg-primary text-primary-foreground hover:bg-primary/90 font-normal">
                                         درجي
                                       </Badge>
                                     )}
                                   </div>
                                   {isSelected && (
-                                    <CheckCircle2 className="size-3.5 text-blue-600" />
+                                    <CheckCircle2 className="size-3.5 text-[#007AFF] dark:text-[#0A84FF]" />
                                   )}
                                 </div>
                                 <div className="flex items-center justify-between text-[11px] font-normal">
                                   <span className="text-muted-foreground">
                                     النقد الحالي بالدرج:
                                   </span>
-                                  <span className="font-mono font-bold text-foreground">
-                                    {fmt(dr.expectedCash)} د.ع
-                                  </span>
+                                  {dr.expectedCash != null ? (
+                                    <span className="font-mono font-bold text-foreground">
+                                      {fmt(dr.expectedCash)} د.ع
+                                    </span>
+                                  ) : (
+                                    <span className="text-[10px] font-medium text-muted-foreground">
+                                      محمي بالجرد الأعمى
+                                    </span>
+                                  )}
                                 </div>
                               </button>
                             );
@@ -1090,12 +1096,12 @@ function PurchaseReturnPortalScoped({
                     className={cn(
                       "w-full p-3 rounded-lg border text-right transition-all flex items-center justify-between text-xs cursor-pointer",
                       purchaseSettlement === "CARD_TRANSFER"
-                        ? "border-blue-600 bg-blue-50 dark:bg-blue-950/30 font-bold text-blue-900 dark:text-blue-200"
+                        ? "border-[#007AFF] bg-[#007AFF]/[0.08] font-bold text-foreground dark:border-[#0A84FF] dark:bg-[#0A84FF]/[0.14]"
                         : "border-border hover:bg-muted/50 text-foreground",
                     )}
                   >
                     <div className="flex items-center gap-2.5">
-                      <CreditCard className="size-4 text-blue-600" />
+                      <CreditCard className="size-4 text-primary" />
                       <div>
                         <div>حوالة بنكية</div>
                         <div className="text-[10px] text-muted-foreground font-normal">
@@ -1104,7 +1110,7 @@ function PurchaseReturnPortalScoped({
                       </div>
                     </div>
                     {purchaseSettlement === "CARD_TRANSFER" && (
-                      <CheckCircle2 className="size-4 text-blue-600" />
+                      <CheckCircle2 className="size-4 text-[#007AFF] dark:text-[#0A84FF]" />
                     )}
                   </button>
                   {purchaseSettlement === "CARD_TRANSFER" && (
@@ -1139,7 +1145,7 @@ function PurchaseReturnPortalScoped({
                   purchaseCart.length === 0 ||
                   D(purchaseTotal).lte(0)
                 }
-                className="w-full h-12 text-sm font-bold bg-blue-600 hover:bg-blue-700 text-white gap-2 shadow-sm cursor-pointer"
+                className="w-full h-12 text-sm font-bold gap-2 shadow-sm cursor-pointer"
               >
                 <FileText className="size-5" />
                 <span>

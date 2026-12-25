@@ -1,5 +1,5 @@
 import * as React from "react";
-import { AlertTriangle, Inbox, FilterX } from "lucide-react";
+import { AlertTriangle } from "lucide-react";
 import { Spinner } from "@/components/ui/spinner";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -83,17 +83,30 @@ export function TableEmptyRow({
  * ⚠️ استعملها للحالات التي تملأ الصفحة (قوائم رئيسية) — للصفوف داخل جدول قائم استعمل
  * `TableEmptyRow`.
  */
+const CART_EMPTY_RESOURCE_KEYS = new Set([
+  "invoices",
+  "products",
+  "purchases",
+  "transfers",
+  "orders",
+  "returns",
+  "gifts",
+  "quotations",
+  "reservations",
+]);
+
 export function EmptyState({
   resourceKey = "generic",
   reason,
   title,
   description,
   action,
+  visualSrc,
   className,
 }: {
   /** مفتاح domain (invoices/customers/…) — انظر `emptyStateMessages`. */
   resourceKey?: string;
-  /** سبب الفراغ — يحدّد الأيقونة والنصّ الافتراضيّ. */
+  /** سبب الفراغ — يحدّد المشهد البصري والنصّ الافتراضيّ. */
   reason: EmptyStateReason;
   /** تجاوز عنوان الرسالة المشتقّة. */
   title?: React.ReactNode;
@@ -101,17 +114,34 @@ export function EmptyState({
   description?: React.ReactNode;
   /** زرّ عمل رئيسيّ (مثل «أنشئ الأوّل» أو «امسح الفلاتر»). */
   action?: React.ReactNode;
+  /** تجاوز مسار المشهد ثلاثي الأبعاد عند الحاجة. */
+  visualSrc?: string;
   className?: string;
 }) {
   const defaultMsg = pickEmptyMessage(resourceKey, reason === "NO_MATCH_FILTER");
-  const Icon = reason === "NO_MATCH_FILTER" ? FilterX : Inbox;
+  const resolvedVisualSrc =
+    visualSrc ??
+    (reason === "NO_MATCH_FILTER"
+      ? "/visuals/route-compass.webp"
+      : CART_EMPTY_RESOURCE_KEYS.has(resourceKey)
+        ? "/visuals/empty-cart.webp"
+        : "/visuals/all-clear.webp");
   return (
     <div
       role="status"
       aria-live="polite"
       className={cn("flex flex-col items-center justify-center gap-3 p-10 text-center", className)}
     >
-      <Icon aria-hidden className="size-8 text-muted-foreground" />
+      <img
+        src={resolvedVisualSrc}
+        alt=""
+        aria-hidden
+        width={80}
+        height={80}
+        decoding="async"
+        draggable={false}
+        className="size-20 object-contain mx-auto drop-shadow-sm"
+      />
       <div className="space-y-1">
         <p className="text-sm font-semibold">{title ?? defaultMsg.title}</p>
         {(description ?? defaultMsg.description) && (

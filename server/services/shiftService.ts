@@ -3372,6 +3372,17 @@ export async function enrichShiftListProvenance<
         blindCountProtected: true,
       };
     }
+    if (resolvedOptions?.hideOpenShiftCash === true && sh.status === "OPEN") {
+      return {
+        ...sh,
+        expectedCash: null,
+        countedCash: null,
+        variance: null,
+        provenance: undefined,
+        countedProvenance: undefined,
+        blindCountProtected: true,
+      };
+    }
     const shReceipts = filterNettedSameBucketCorrectionReceipts(
       receiptsByShift.get(sid) ?? [],
     );

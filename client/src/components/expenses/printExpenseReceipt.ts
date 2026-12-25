@@ -42,7 +42,7 @@ export async function printExpenseReceipt(r: ExpenseRow, options?: PrintWindowOp
   const warnings = warningsOf(r);
   await printDoc({
     kind: "receipt",
-    title: "الرؤية العربية",
+    title: "مكتبة ومطبعة العربية",
     subtitle: "إيصال صرف — مصروف",
     meta: [
       `مصروف #${r.id}`,

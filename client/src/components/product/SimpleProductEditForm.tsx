@@ -400,7 +400,7 @@ export default function SimpleProductEditForm({
 
   function validate(): string | null {
     if (!finalName) return "اسم المنتج مطلوب.";
-    if (!sku.trim()) return "رمز المنتج (SKU) مطلوب.";
+    if (!sku.trim()) return "رمز الصنف مطلوب.";
     if (actorCanSeeCost && !costPrice.trim()) return "سعر التكلفة مطلوب.";
     if (units.some((u) => !u.name.trim())) return "كل وحدة تحتاج اسماً.";
     if (units.filter((u) => u.isBase).length !== 1) return "حدّد وحدة أساس واحدة فقط.";
@@ -663,7 +663,7 @@ export default function SimpleProductEditForm({
               {categoryOptionElements(categoriesQ.data ?? [])}
             </AppSelect>
           </Field>
-          <Field label="رمز المنتج (SKU)" required className="md:col-span-2">
+          <Field label="رمز الصنف" required className="md:col-span-2">
             <Input id="simpleedit-sku" value={sku} onChange={(e) => setSku(e.target.value.toUpperCase())} dir="ltr" placeholder="PR-BOOK-ARB" />
           </Field>
           <Field label="التوصيات الآلية" hint="يكمل العلاقات اليدوية بمنتجات متاحة من نفس التصنيف."><div className="flex items-center gap-2 h-9"><Switch checked={allowAutoCartRecommendations} onCheckedChange={setAllowAutoCartRecommendations} /><span className="text-xs text-muted-foreground">{allowAutoCartRecommendations ? "مسموح" : "متوقف"}</span></div></Field>
@@ -690,7 +690,7 @@ export default function SimpleProductEditForm({
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
           <div>
             <CardTitle className="text-base">الوحدات والباركود والأسعار</CardTitle>
-            <p className="text-xs text-muted-foreground mt-1">لكل وحدة باركودها المستقل وسعرها. لتفكيك وحدة إلى وحدتين أو تصحيح عبوة مستخدمة اضغط «تفكيك وتصحيح الوحدات».</p>
+            <p className="text-xs text-muted-foreground mt-0.5">لكل وحدة باركود وسعر مستقل؛ استعمل «تفكيك وتصحيح الوحدات» لتعديل عبوة مستخدمة.</p>
           </div>
           <div className="flex items-center gap-2">
             {!product.data?.isService && !product.data?.isBundle && (
@@ -862,7 +862,7 @@ export default function SimpleProductEditForm({
             />
             {isCostLocked && (
               <p className="text-[11px] text-[var(--sem-warn)] mt-1 font-medium leading-normal">
-                مقفل لوجود رصيد مخزني فعلي. لتعديل التكلفة مع إثبات القيود المحاسبية، استعمل «إعادة تقييم التكلفة» من شاشة المخزون أو عبر أذون الاستلام.
+                مقفل لوجود رصيد فعلي؛ عدّل التكلفة عبر «إعادة تقييم التكلفة» أو أذون الاستلام.
               </p>
             )}
             {!isCostLocked &&

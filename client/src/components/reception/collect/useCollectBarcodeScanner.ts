@@ -64,7 +64,7 @@ export function useCollectBarcodeScanner(p: UseCollectBarcodeScannerParams) {
         if (generation !== scanSequence.current || draftBusyRef.current) return;
         setScanContext({ preview, raw });
         if (preview.relations.aftercareExecutionId != null) {
-          notify.info("دفعة معالجة بلا COD من العميل", "افتح المعالجة لإثبات التسليم أو تسوية أجرة الناقل، دون سند قبض عميل.");
+          notify.info("دفعة معالجة بلا دفع عند الاستلام من العميل", "افتح المعالجة لإثبات التسليم أو تسوية أجرة الناقل، دون سند قبض عميل.");
           onBarcodeConsumed?.();
           return;
         }

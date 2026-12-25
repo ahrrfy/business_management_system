@@ -888,7 +888,7 @@ export default function InvoiceDetail() {
               }}
             >
               <FileWarning aria-hidden className="size-4" />
-              {useLimitedCancellation ? "إلغاء COD دون قبض" : "إلغاء الفاتورة"}
+              {useLimitedCancellation ? "إلغاء الدفع عند الاستلام دون قبض" : "إلغاء الفاتورة"}
             </Button>
           )}
           {/* كل فواتير أمر الشغل، ذات البنود والصفرية، تمرّ من طلب تحكم واحد صفري الأثر.

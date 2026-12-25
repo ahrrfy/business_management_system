@@ -279,7 +279,7 @@ export default function SalesReport() {
     <div className="space-y-4">
       <PageHeader
         title="تقارير المبيعات"
-        description="فواتير + أكثر مبيعاً + بطيئات الحركة + ربح حسب الفئة. كل تبويبة بفلاترها وتصدير Excel."
+        description="تقرير الفواتير والأصناف الأكثر والأبطأ مبيعاً والربح حسب الفئة مع التصدير."
       />
 
       {/* تبويبات */}

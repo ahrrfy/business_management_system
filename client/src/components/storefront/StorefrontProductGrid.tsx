@@ -56,7 +56,7 @@ export const StorefrontProductGrid = React.memo(function StorefrontProductGrid({
   const groupSize = inlineGroupSize ?? storefrontInlineBannerGroupSize(isFiveColumn);
 
   return (
-    <div className="grid grid-cols-2 gap-2.5 sm:gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+    <div className="grid grid-cols-2 gap-2.5 pb-24 sm:gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
       {filteredItems.flatMap((p, idx) => {
         const card = (
           <StorefrontProductCard

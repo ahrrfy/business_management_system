@@ -97,156 +97,154 @@ export function UserSecurityActionsGrid({
 
   return (
     <div dir="rtl" className="grid gap-4 lg:grid-cols-2 items-start">
-      {childrenFirstSlot}
+      {/* العمود الأيمن المتراص (بلا فجوات صفوف شبكية): إدارة كلمة المرور + شارة الاعتماد + الحذف النظيف */}
+      <div className="space-y-4 min-w-0">
+        {childrenFirstSlot}
 
-      {/* شارة اعتماد المدير ورمز PIN — محصورة بالحسابات ذات السلطة الإشرافية الفعلية فقط */}
-      {isSupervisoryApprover && (
-        <UserManagerBadgeCard userId={userId} user={user} branches={branches} />
-      )}
+        {isSupervisoryApprover && (
+          <UserManagerBadgeCard userId={userId} user={user} branches={branches} />
+        )}
 
-      {/* إبطال الجلسات النشطة وإنقاذ 2FA */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">إبطال الجلسات النشطة والمصادقة الثنائية</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          <p className="text-xs text-muted-foreground">
-            يطرد المستخدم من جميع جلساته الحالية فوراً عند فقدان جهاز أو انتهاء دوام طارئ بلا تغيير كلمة المرور.
-          </p>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => void doRevokeSessions()}
-            disabled={revokeSessions.isPending}
-          >
-            {revokeSessions.isPending ? "..." : "تسجيل الخروج من كل الأجهزة"}
-          </Button>
-          {revokeMsg && (
-            <p
-              className={`text-sm ${
-                revokeSessions.isSuccess || reset2fa.isSuccess
-                  ? "text-money-positive"
-                  : "text-destructive"
-              }`}
-            >
-              {revokeMsg}
+        {/* الحذف النهائي للحساب النظيف فقط */}
+        <Card className="border-destructive/35">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-base text-destructive">الحذف النهائي للحساب النظيف</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              يُحذف الحساب نهائياً من القاعدة ولا يمكن التراجع. متاح فقط للحساب النظيف الذي لم يُسجّل عليه أي نشاط مالي أو تشغيلي؛ والبديل الآمن هو «تعطيل المستخدم».
             </p>
-          )}
-          <div className="border-t pt-3 space-y-2">
-            <p className="text-xs text-muted-foreground">
-              فقد المستخدم هاتفه ورموز الاسترداد معاً؟ صفّر مصادقته الثنائية ليدخل بكلمة المرور وحدها مع إبطال جلساته السابقة.
-            </p>
+            <UsagePanel usage={usageData} />
             <Button
               type="button"
               variant="outline"
-              onClick={async () => {
-                if (
-                  !(await confirm({
-                    variant: "danger",
-                    title: "تصفير المصادقة الثنائية",
-                    description: `سيُعطَّل رمز التحقق لـ«${displayName}» وتُحذف رموز استرداده وتُبطل جلساته. هل تتابع؟`,
-                    confirmText: "تصفير",
-                  }))
-                ) {
-                  return;
-                }
-                reset2fa.mutate({ userId });
-              }}
-              disabled={reset2fa.isPending}
+              size="sm"
+              className="text-destructive border-destructive/45 hover:bg-destructive/10"
+              disabled={usageLoading || !usageData?.clean || deletePending}
+              onClick={() => void onDelete()}
             >
-              {reset2fa.isPending ? "..." : "تصفير المصادقة الثنائية (2FA)"}
+              {deletePending ? ACTION_LABELS.deleting : "حذف نهائياً"}
             </Button>
-          </div>
-        </CardContent>
-      </Card>
+          </CardContent>
+        </Card>
+      </div>
 
-      {/* الجلسات النشطة فردياً */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">الأجهزة المسجّل دخولها حالياً</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-2">
-          <p className="text-xs text-muted-foreground">
-            يمكنك إنهاء جلسة جهاز واحد بعينه دون طرد المستخدم من بقية الأجهزة.
-          </p>
-          {userSessions.isLoading && (
-            <p className="text-sm text-muted-foreground">{ACTION_LABELS.loading}</p>
-          )}
-          {!userSessions.isLoading && (userSessions.data?.length ?? 0) === 0 && (
-            <p className="text-sm text-muted-foreground">لا توجد جلسات نشطة حالياً.</p>
-          )}
-          <div className="space-y-2">
-            {userSessions.data?.map((s) => (
-              <div
-                key={s.id}
-                className="flex items-center justify-between gap-3 rounded-lg border p-3 text-sm"
-              >
-                <div className="flex items-start gap-3 min-w-0">
-                  <Monitor
-                    aria-hidden
-                    strokeWidth={1.75}
-                    className="size-4 mt-0.5 shrink-0 text-muted-foreground"
-                  />
-                  <div className="min-w-0">
-                    <div className="font-medium">{describeUserAgent(s.userAgent)}</div>
-                    <div className="text-xs text-muted-foreground" dir="ltr">
-                      {s.ipAddress ?? "-"} · آخر نشاط: {fmtDateTime(s.lastSeenAt)} · دخول:{" "}
-                      {fmtDateTime(s.createdAt)}
-                    </div>
-                  </div>
+      {/* العمود الأيسر المتراص (بلا فجوات صفوف شبكية): الأجهزة والجلسات والمصادقة الثنائية + سجل الرقابة */}
+      <div className="space-y-4 min-w-0">
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle className="text-base">الأجهزة المسجّلة والجلسات والمصادقة الثنائية</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3.5">
+            <div className="space-y-2">
+              <p className="text-xs text-muted-foreground">
+                يمكنك إنهاء جلسة جهاز واحد بعينه أو تسجيل الخروج الفوري من جميع الأجهزة عند الطوارئ دون تغيير كلمة المرور.
+              </p>
+              {userSessions.isLoading ? (
+                <p className="text-xs text-muted-foreground">{ACTION_LABELS.loading}</p>
+              ) : (userSessions.data?.length ?? 0) === 0 ? (
+                <div className="rounded-xl border border-border/70 bg-muted/25 px-3 py-2.5 text-xs text-muted-foreground">
+                  لا توجد جلسات نشطة حالياً لهذا الحساب.
                 </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="shrink-0"
-                  disabled={revokeOneSession.isPending}
-                  onClick={async () => {
-                    if (
-                      !(await confirm({
-                        variant: "danger",
-                        title: "إنهاء هذه الجلسة",
-                        description: `سيُطرَد «${displayName}» من هذا الجهاز تحديداً فوراً. هل تتابع؟`,
-                        confirmText: "إنهاء الجلسة",
-                      }))
-                    ) {
-                      return;
-                    }
-                    revokeOneSession.mutate({ userId, sessionId: s.id });
-                  }}
-                >
-                  إنهاء
-                </Button>
-              </div>
-            ))}
-          </div>
-        </CardContent>
-      </Card>
+              ) : (
+                <div className="space-y-2">
+                  {userSessions.data?.map((s) => (
+                    <div
+                      key={s.id}
+                      className="flex items-center justify-between gap-3 rounded-xl border border-border/75 bg-background/60 p-3 text-sm"
+                    >
+                      <div className="flex items-start gap-3 min-w-0">
+                        <Monitor
+                          aria-hidden
+                          strokeWidth={1.75}
+                          className="size-4 mt-0.5 shrink-0 text-muted-foreground"
+                        />
+                        <div className="min-w-0">
+                          <div className="font-medium text-xs sm:text-sm">{describeUserAgent(s.userAgent)}</div>
+                          <div className="text-[11px] tabular-nums text-muted-foreground" dir="ltr">
+                            {s.ipAddress ?? "-"} · آخر نشاط: {fmtDateTime(s.lastSeenAt)} · دخول:{" "}
+                            {fmtDateTime(s.createdAt)}
+                          </div>
+                        </div>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="shrink-0"
+                        disabled={revokeOneSession.isPending}
+                        onClick={async () => {
+                          if (
+                            !(await confirm({
+                              variant: "danger",
+                              title: "إنهاء هذه الجلسة",
+                              description: `سيُطرَد «${displayName}» من هذا الجهاز تحديداً فوراً. هل تتابع؟`,
+                              confirmText: "إنهاء الجلسة",
+                            }))
+                          ) {
+                            return;
+                          }
+                          revokeOneSession.mutate({ userId, sessionId: s.id });
+                        }}
+                      >
+                        إنهاء
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
 
-      {/* سجل الرقابة وتغييرات الصلاحيات */}
-      <PermissionAuditHistoryCard userId={userId} />
+            {revokeMsg && (
+              <p
+                className={`text-xs font-semibold ${
+                  revokeSessions.isSuccess || reset2fa.isSuccess
+                    ? "text-money-positive"
+                    : "text-destructive"
+                }`}
+              >
+                {revokeMsg}
+              </p>
+            )}
 
-      {/* الحذف النهائي للحساب النظيف فقط */}
-      <Card className="border-destructive/40">
-        <CardHeader>
-          <CardTitle className="text-base text-destructive">الحذف النهائي للحساب النظيف</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          <p className="text-xs text-muted-foreground">
-            يُحذف الحساب نهائياً من القاعدة ولا يمكن التراجع. متاح فقط للحساب النظيف الذي لم يُسجّل عليه أي نشاط مالي أو تشغيلي؛ والبديل الآمن هو «تعطيل المستخدم».
-          </p>
-          <UsagePanel usage={usageData} />
-          <Button
-            type="button"
-            variant="outline"
-            className="text-destructive border-destructive/50 hover:bg-destructive/10"
-            disabled={usageLoading || !usageData?.clean || deletePending}
-            onClick={() => void onDelete()}
-          >
-            {deletePending ? ACTION_LABELS.deleting : "حذف نهائياً"}
-          </Button>
-        </CardContent>
-      </Card>
+            <div className="flex flex-wrap items-center gap-2 border-t border-border/70 pt-3">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void doRevokeSessions()}
+                disabled={revokeSessions.isPending}
+              >
+                {revokeSessions.isPending ? ACTION_LABELS.processing : "تسجيل الخروج من كل الأجهزة"}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={async () => {
+                  if (
+                    !(await confirm({
+                      variant: "danger",
+                      title: "تصفير المصادقة الثنائية",
+                      description: `سيُعطَّل رمز التحقق لـ«${displayName}» وتُحذف رموز استرداده وتُبطل جلساته. هل تتابع؟`,
+                      confirmText: "تصفير",
+                    }))
+                  ) {
+                    return;
+                  }
+                  reset2fa.mutate({ userId });
+                }}
+                disabled={reset2fa.isPending}
+              >
+                {reset2fa.isPending ? ACTION_LABELS.processing : "تصفير المصادقة الثنائية (2FA)"}
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* سجل الرقابة وتغييرات الصلاحيات */}
+        <PermissionAuditHistoryCard userId={userId} />
+      </div>
     </div>
   );
 }

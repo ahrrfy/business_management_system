@@ -156,7 +156,7 @@ export default function ProductionReport() {
   return (
     <ReportShell
       title="تقرير الإنتاج"
-      description="مستندات الإنتاج المؤكَّدة ضمن الفترة مع تفصيل كلفة المواد والعمالة والهدر."
+      description="تكاليف المواد والعمالة والهدر لمستندات الإنتاج المؤكدة."
       kpis={kpis}
       onExport={onExport}
       onPrint={onPrint}

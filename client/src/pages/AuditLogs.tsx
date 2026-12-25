@@ -746,50 +746,6 @@ export default function AuditLogs() {
               fetchAll: fetchAllAuditRowsByCursor,
             }}
           />
-          {storageHealth && (
-            <div className="flex flex-wrap items-center gap-2 pt-0.5">
-              <div
-                role="status"
-                data-testid="audit-storage-efficiency"
-                title={`لا يُحمّل المتصفح سوى 50 صفاً في الصفحة، وتُجمَّع نبضات الطوابير الخلفية تلقائياً لمنع تضخم القاعدة والنسخ الاحتياطية — البيانات: ${formatMegabytesAr(storageHealth.dataMb)} م.ب · الفهارس: ${formatMegabytesAr(storageHealth.indexMb)} م.ب`}
-                className="inline-flex flex-wrap items-center gap-1 rounded-lg border bg-muted/60 px-2.5 py-1 text-xs text-muted-foreground"
-              >
-                <Database aria-hidden className="size-3.5 shrink-0 text-primary/80" />
-                <span className="font-medium text-foreground/85">
-                  كفاءة التخزين:{" "}
-                  <bdi dir="ltr" className="tabular-nums">
-                    {formatMegabytesAr(storageHealth.totalMb)}
-                  </bdi>{" "}
-                  م.ب
-                </span>
-                <span aria-hidden> · </span>
-                <span>
-                  تحميل جزئي (<bdi dir="ltr" className="tabular-nums">{limit.toLocaleString("en-US")}</bdi>/صفحة)
-                </span>
-                {storageHealth.coalescingActive && (
-                  <>
-                    <span aria-hidden> · </span>
-                    <span className="inline-flex items-center gap-1">
-                      <ShieldCheck aria-hidden className="size-3.5 shrink-0 text-primary/80" />
-                      تجميع النبضات مفعل
-                    </span>
-                  </>
-                )}
-                {storageHealth.archiveRows > 0 && (
-                  <>
-                    <span aria-hidden> · </span>
-                    <span>
-                      الأرشيف البارد:{" "}
-                      <bdi dir="ltr" className="tabular-nums">
-                        {storageHealth.archiveRows.toLocaleString("en-US")}
-                      </bdi>{" "}
-                      سجل
-                    </span>
-                  </>
-                )}
-              </div>
-            </div>
-          )}
         </CardHeader>
         <CardContent className="p-0">
           <DataTable
@@ -818,6 +774,48 @@ export default function AuditLogs() {
               isFetching: list.isFetching,
             }}
           />
+          {storageHealth && (
+            <div
+              role="status"
+              data-testid="audit-storage-efficiency"
+              title={`لا يُحمّل المتصفح سوى 50 صفاً في الصفحة، وتُجمَّع نبضات الطوابير الخلفية تلقائياً لمنع تضخم القاعدة والنسخ الاحتياطية — البيانات: ${formatMegabytesAr(storageHealth.dataMb)} م.ب · الفهارس: ${formatMegabytesAr(storageHealth.indexMb)} م.ب`}
+              className="flex flex-wrap items-center gap-1 border-t border-border/50 px-3 py-1.5 text-[11px] text-muted-foreground/75"
+            >
+              <Database aria-hidden className="size-3 shrink-0 opacity-60" />
+              <span>
+                كفاءة التخزين:{" "}
+                <bdi dir="ltr" className="tabular-nums">
+                  {formatMegabytesAr(storageHealth.totalMb)}
+                </bdi>{" "}
+                م.ب
+              </span>
+              <span aria-hidden> · </span>
+              <span>
+                تحميل جزئي (<bdi dir="ltr" className="tabular-nums">{limit.toLocaleString("en-US")}</bdi>/صفحة)
+              </span>
+              {storageHealth.coalescingActive && (
+                <>
+                  <span aria-hidden> · </span>
+                  <span className="inline-flex items-center gap-1">
+                    <ShieldCheck aria-hidden className="size-3 shrink-0 opacity-60" />
+                    تجميع النبضات مفعل
+                  </span>
+                </>
+              )}
+              {storageHealth.archiveRows > 0 && (
+                <>
+                  <span aria-hidden> · </span>
+                  <span>
+                    الأرشيف البارد:{" "}
+                    <bdi dir="ltr" className="tabular-nums">
+                      {storageHealth.archiveRows.toLocaleString("en-US")}
+                    </bdi>{" "}
+                    سجل
+                  </span>
+                </>
+              )}
+            </div>
+          )}
         </CardContent>
       </Card>
 

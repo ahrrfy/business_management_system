@@ -67,7 +67,13 @@ import { DEFAULT_STOREFRONT_CUSTOMIZATION_MAX_LENGTH } from "./store/storefrontC
 export { formatStorefrontReservationDeadline } from "@/components/storefront/storefrontCatalogModel";
 export type TrackData = NonNullable<RouterOutputs["storefront"]["trackOrderByToken"]>;
 
-import { STORE_NAME } from "@/components/storefront/storefrontCatalogModel";
+import {
+  STORE_NAME,
+  STORE_ORDERS_PHONE,
+  isRawWarehouseCode,
+  polishStorefrontArabicCopy,
+  toIraqiWhatsAppDigits,
+} from "@/components/storefront/storefrontCatalogModel";
 
 // حفظ السلة + بيانات التوصيل محلياً (مراجعة عدائية ١٢/٧): كان تحديث الصفحة/العودة للتطبيق يفرّغ
 // السلة والنموذج فيهجر الزبون الطلب. نُبقيهما في localStorage فيستأنف الزبون من حيث توقّف.
@@ -248,12 +254,16 @@ function StorefrontContent() {
     trackRequestVersion.current++;
     const saved = loadGuestTrackingOrders();
     setTrustedTrackingOrders(saved);
-    setTrackToken(saved.find((order) => order.orderNumber === orderNumber)?.trackingToken ?? "");
+    const matchedToken = saved.find((order) => order.orderNumber === orderNumber)?.trackingToken ?? "";
+    setTrackToken(matchedToken);
     setTrackResult(null);
     setTrackResultToken(null);
     setTrackState("idle");
     setTrackError(null);
     setPanel("track");
+    if (matchedToken) {
+      void doTrack(matchedToken);
+    }
   };
   const doTrack = async (savedToken?: string) => {
     const requestVersion = ++trackRequestVersion.current;
@@ -806,8 +816,11 @@ function StorefrontContent() {
     [activeOffer?.name, bannerProductIds, categoryId, cats]
   );
   const brands = useMemo(
-    () => Array.from(new Set([...(catalogQ.data?.pages[0]?.brands ?? []), ...(brand ? [brand] : [])])).sort((a, b) => a.localeCompare(b, 'ar')),
-    [catalogQ.data?.pages[0]?.brands, brand]
+    () =>
+      Array.from(new Set([...(catalogQ.data?.pages[0]?.brands ?? []), ...(brand ? [brand] : [])]))
+        .filter((b) => Boolean(b?.trim()) && !/^\s*(?:[\d٠-٩]+(?:[-_./][\d٠-٩]+)*|[A-Za-z][-_/]\d{2,}|(?:sku|pr|prd|item|code|ref|bin|loc|wh)[-_\s.#:/])/i.test(b))
+        .sort((a, b) => a.localeCompare(b, "ar")),
+    [catalogQ.data?.pages[0]?.brands, brand],
   );
   const filteredItems = useMemo(
     () => items.filter((item) => showWishlist || item.inStock !== false),
@@ -888,12 +901,13 @@ function StorefrontContent() {
     if (offers.length) {
       return offers.slice(0, 4).map((o) => ({
         id: -o.id,
-        title: o.name,
-        subtitle:
+        title: polishStorefrontArabicCopy(o.name),
+        subtitle: polishStorefrontArabicCopy(
           o.summary ||
-          (o.type === "PERCENT"
-            ? `خصم ${Number(o.discountPercent)}%`
-            : `خصم ${money(o.discountAmount)} د.ع`),
+            (o.type === "PERCENT"
+              ? `خصم ${Number(o.discountPercent)}%`
+              : `خصم ${money(o.discountAmount)} د.ع`),
+        ),
         ctaLabel: "تسوّق العرض",
         ctaUrl: o.ctaUrl ?? `/store?promo=${o.id}`,
       }));
@@ -956,11 +970,15 @@ function StorefrontContent() {
   function addFeaturedToCart(p: RowProduct, event: React.MouseEvent<HTMLButtonElement>) {
     return addCatalogProduct(p, event);
   }
-  function addCatalogProduct(p: StorefrontProductForCartAction, event: React.MouseEvent<HTMLButtonElement>): boolean {
+  function addCatalogProduct(p: StorefrontProductForCartAction, event: React.MouseEvent<HTMLButtonElement>, selectedProductUnitId?: number | null): boolean {
     if (!storefrontProductCanBeOrdered(p)) { openProduct(p.productId); return false; }
     const availableUnits = [...(p.storeUnits ?? []), ...(p.variants ?? []).flatMap((variant) => variant.units)].filter((unit) => unit.inStock);
-    if (recommendationNeedsSelection(p) || availableUnits.length > 1) { openProduct(p.productId); return false; }
-    const unit = availableUnits[0];
+    const explicitUnit = selectedProductUnitId != null && !p.isCustomizable && (p.variants?.length ?? 0) <= 1 ? availableUnits.find((unit) => unit.productUnitId === selectedProductUnitId) ?? null : null;
+    if (!explicitUnit && (recommendationNeedsSelection(p) || availableUnits.length > 1)) {
+      if (selectedProductUnitId != null) setSelectedStoreUnitId(selectedProductUnitId);
+      openProduct(p.productId); return false;
+    }
+    const unit = explicitUnit ?? availableUnits[0];
     const added = unit ? addToCart({
       productUnitId: unit.productUnitId, productId: p.productId, productName: p.productName,
       price: unit.price, salePrice: unit.salePrice, imageUrl: p.imageUrl, unitName: unit.unitName,
@@ -1194,22 +1212,23 @@ function StorefrontContent() {
   const productLoading = detailQ.isLoading;
   const cartRecommendations = cartRecommendationsQ.data;
   const settings = settingsQ.data;
+  const effectiveWhatsappNumber = settings?.whatsappNumber?.trim() || STORE_ORDERS_PHONE;
   const quoteData = quoteQ.data;
   const quoteFetching = quoteQ.isFetching, quoteError = quoteQ.isError, quoteErrorMessage = quoteQ.error?.message;
   const orderPending = createOrder.isPending, orderFailed = createOrder.isError, orderErrorMessage = createOrder.error?.message;
   const labelData = labelQ.data, labelLoading = labelQ.isLoading, labelFailed = labelQ.isError, labelErrorMessage = labelQ.error?.message;
   return (
     <div className="storefront min-h-dvh overflow-x-clip bg-[var(--store-canvas)] text-[var(--store-ink)] dark:bg-slate-950 dark:text-slate-100" dir="rtl">
-      <div aria-hidden="true" className="pointer-events-none fixed inset-0 bg-[radial-gradient(ellipse_75%_45%_at_50%_-5%,rgba(30,58,138,0.045),transparent)] dark:hidden" />
+      <div aria-hidden="true" className="pointer-events-none fixed inset-0 bg-[radial-gradient(ellipse_75%_45%_at_50%_-5%,rgba(10,107,83,0.05),transparent)] dark:hidden" />
       <a href="#store-main" className="fixed right-4 z-[100] -translate-y-[160%] rounded-xl bg-[var(--store-brand)] px-4 py-3 text-sm font-black text-white shadow-lg transition-transform focus:translate-y-0" style={{ top: "calc(.5rem + env(safe-area-inset-top))" }}>تجاوز إلى محتوى المتجر</a>
       <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">{cartStatus}</div>
-      <StorefrontHeader categoryId={categoryId} search={search} setCategoryId={setCategoryId} setSearch={setSearch} setRawSearch={handleRawSearchChange} rawSearch={rawSearch} submitStoreSearch={submitStoreSearch} openProduct={openProduct} searchScope={searchScope} pulseHeart={pulseHeart} setShowWishlist={setShowWishlist} showWishlist={showWishlist} heartPulseTarget={heartPulseTarget} heartPulseNonce={heartPulseNonce} wishlistIds={wishlistIds} setPanel={setPanel} cartCount={cartCount} onSelectDeals={() => { setActivePromoId(null); setBannerProductIds(null); setPriceFilter("ON_SALE"); scrollToResults(); }} />
+      <StorefrontHeader categoryId={categoryId} search={search} setCategoryId={setCategoryId} setSearch={setSearch} setRawSearch={handleRawSearchChange} rawSearch={rawSearch} submitStoreSearch={submitStoreSearch} openProduct={openProduct} searchScope={searchScope} pulseHeart={pulseHeart} setShowWishlist={setShowWishlist} showWishlist={showWishlist} heartPulseTarget={heartPulseTarget} heartPulseNonce={heartPulseNonce} wishlistIds={wishlistIds} setPanel={setPanel} cartCount={cartCount} whatsappNumber={effectiveWhatsappNumber} onSelectDeals={() => { setActivePromoId(null); setBannerProductIds(null); setPriceFilter("ON_SALE"); scrollToResults(); }} />
 
       <StorefrontCatalogSurface announcement={announcement} shareFeedback={shareFeedback} settingsQ={settingsQ} storeOpen={storeOpen} search={search} categoryId={categoryId} showWishlist={showWishlist} topBanners={topBanners} topBannerSlot={topBannerSlot} cats={cats} selectCategory={selectCategory} availability={availability} activeCatName={activeCatName} filteredItems={filteredItems} scrollToResults={scrollToResults} priceFilter={priceFilter} setPriceFilter={setPriceFilter} brands={brands} brand={brand} setBrand={setBrand} sort={sort} setSort={setSort} hasRefinements={hasRefinements} clearCatalogFilters={clearCatalogFilters} catalogQ={catalogQ} catalogInitialError={catalogInitialError} isEmptyCatalog={isEmptyCatalog} submitStoreSearch={submitStoreSearch} openProduct={openProduct} searchScope={searchScope} wishlistIds={wishlistIds} recentlyAddedProductId={recentlyAddedProductId} heartPulseTarget={heartPulseTarget} heartPulseNonce={heartPulseNonce} sharePulseTarget={sharePulseTarget} sharePulseNonce={sharePulseNonce} addCatalogProduct={addCatalogProduct} toggleWishlist={toggleWishlist} shareProduct={shareProduct} getProductCartQty={getProductCartQty} handleProductQuantityDelta={handleProductQuantityDelta} feedStrips={feedStrips} inlineBanners={inlineBanners} catalogLoadMoreRef={catalogLoadMoreRef} offers={offers} activeOfferId={activePromoId} onSelectOffer={handleSelectOffer} onClearOffer={handleClearOffer} supportingFailures={supportingFailures} retrySupportingSources={retrySupportingSources} />
 
       <div className="mx-auto max-w-[1360px] px-2.5 sm:px-4 lg:px-6">
         <StoreTrustAndHelp
-          whatsappNumber={settings?.whatsappNumber}
+          whatsappNumber={effectiveWhatsappNumber}
           freeShippingThreshold={freeThreshold}
           freeShippingThresholdBaghdad={settings?.freeShippingThreshold}
           freeShippingThresholdGovernorates={settings?.freeShippingThresholdGovernorates}
@@ -1228,17 +1247,18 @@ function StorefrontContent() {
         onOpenCart={() => setPanel("cart")}
       />
 
-      {panel == null && selectedId == null && cartCount === 0 && settings?.whatsappNumber && (
+      {panel == null && selectedId == null && cartCount === 0 && (
         <a
-          href={`https://wa.me/${settings.whatsappNumber.replace(/[^\d]/g, "")}`}
+          href={`https://wa.me/${toIraqiWhatsAppDigits(effectiveWhatsappNumber)}`}
           target="_blank"
           rel="noopener noreferrer"
-          className="fixed left-4 z-20 flex size-11 items-center justify-center rounded-full bg-[#1d1d1f] text-white shadow-lg transition hover:-translate-y-0.5 hover:bg-slate-800 dark:bg-white dark:text-[#1d1d1f]"
-          style={{ bottom: "calc(1rem + env(safe-area-inset-bottom))" }}
-          aria-label="تواصل مع فريق المتجر عبر واتساب"
-          title="تواصل عبر واتساب"
+          className="fixed left-4 z-20 hidden sm:inline-flex h-9 items-center gap-1.5 rounded-full border border-white/20 bg-[#0A6B53]/95 px-3 text-[11px] font-bold text-white shadow-md backdrop-blur-xs transition hover:-translate-y-0.5 hover:bg-[#085743]"
+          style={{ bottom: "calc(0.625rem + env(safe-area-inset-bottom))" }}
+          aria-label="تواصل مع مكتبة ومطبعة العربية عبر واتساب"
+          title={`تواصل عبر واتساب (${effectiveWhatsappNumber})`}
         >
-          <MessageCircle aria-hidden className="size-5" />
+          <MessageCircle aria-hidden className="size-4 shrink-0" />
+          <span>واتساب</span>
         </a>
       )}
 

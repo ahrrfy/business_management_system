@@ -41,7 +41,7 @@ const ITEM_FIELD_LABEL: Array<{ key: string; label: string; kind?: "money" | "us
   { key: "productUnitId", label: "معرّف الوحدة" },
   { key: "productNameSnapshot", label: "الصنف" },
   { key: "variantNameSnapshot", label: "المتغيّر" },
-  { key: "skuSnapshot", label: "رمز SKU" },
+  { key: "skuSnapshot", label: "رمز الصنف" },
   { key: "unitNameSnapshot", label: "الوحدة" },
   { key: "quantity", label: "الكمية", kind: "qty" },
   { key: "baseQuantity", label: "الكمية الأساسية", kind: "qty" },

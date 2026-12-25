@@ -15,7 +15,7 @@ import { deliveryFeeTenderForGoods } from "@/components/pos/feeTenderUi";
  */
 import { newClientRequestId } from "@/lib/countQueue";
 import { confirm } from "@/lib/confirm";
-import { fmtDate, fmtDateTime, fmtTime } from "@/lib/date";
+import { fmtBaghdadDate, fmtBaghdadTime, fmtDateTime } from "@/lib/date";
 import { notify, errMsg, markErrorNotified, notifyPrintFailure } from "@/lib/notify";
 import { D, round2 } from "@/lib/money";
 import { usePOSShiftOpening } from "@/hooks/usePOSShiftOpening";
@@ -67,7 +67,7 @@ import { createPortal } from "react-dom";
 import {
   type Tier, type PaymentMethod, type NumMode, type PosRow, type CartItem, type POSTab, type Receipt, type ShiftData,
   type PosColors as C,
-  lineIdOf, nextCartLineId, POS_COLORS, fmt, money, buildSaleLine, createTab, buildPosReceiptPromoSummary,
+  lineIdOf, nextCartLineId, POS_COLORS, fmt, money, buildSaleLine, createTab, resetTabCheckoutState, buildPosReceiptPromoSummary,
 } from "@/components/pos/posShared";
 import { serializeRecipeSelectionsKey } from "@shared/recipeVariantSelection";
 import { POSHeader } from "@/components/pos/POSHeader";
@@ -118,22 +118,16 @@ export default function POS() {
   const [pickedBranch, setPickedBranch] = useState<number | null>(null);
   const { offlineBoot, offlineSaleOn } = usePOSOfflineBoot(me.data);
   const { printAuthorizedReceipt, printAuthorizedDocument, deferFirstPrint, receiptPrinting } = useInvoiceReceiptPrinter(me.data, offlineBoot?.userId);
-  const branchId = me.data?.branchId ?? offlineBoot?.branchId ?? pickedBranch ?? 1;
-  const activeBranchName = (branches.data ?? []).find((branch) => Number(branch.id) === branchId)?.name ?? `فرع #${branchId}`;
+  const singleCompanyBranchId = (branches.data?.length ?? 0) === 1 ? Number(branches.data![0].id) : null;
+  const branchId = me.data?.branchId ?? offlineBoot?.branchId ?? pickedBranch ?? singleCompanyBranchId ?? -1;
+  const activeBranchName = (branches.data ?? []).find((branch) => Number(branch.id) === branchId)?.name ?? (branchId > 0 ? `فرع #${branchId}` : "اختر الفرع");
   const isElevatedRole = me.data?.role === "admin" || me.data?.role === "manager";
   const noAssignedBranch = me.data != null && me.data.branchId == null && offlineBoot?.branchId == null;
-  const needsBranchChoice = noAssignedBranch && isElevatedRole && pickedBranch == null;
-  useOfflineCatalogSync(me.data ? branchId : null);
+  const needsBranchChoice = noAssignedBranch && isElevatedRole && pickedBranch == null && singleCompanyBranchId == null;
+  useOfflineCatalogSync(me.data && branchId > 0 ? branchId : null);
 
   const shiftQueryStartedEpochRef = useRef<number>(readCrossTabSessionEpoch());
-  const shiftQ = trpc.shifts.current.useQuery(
-    { branchId, shiftType: "RETAIL" },
-    {
-      enabled: !offline,
-      refetchInterval: !offline ? 15 * 60_000 : false,
-      refetchOnWindowFocus: !offline,
-    },
-  );
+  const shiftQ = trpc.shifts.current.useQuery({ branchId, shiftType: "RETAIL" }, { enabled: !offline && branchId > 0, refetchInterval: !offline ? 15 * 60_000 : false, refetchOnWindowFocus: !offline });
   useEffect(() => {
     if (shiftQ.isFetching) {
       shiftQueryStartedEpochRef.current = readCrossTabSessionEpoch();
@@ -212,9 +206,9 @@ export default function POS() {
   const liveCartStockQ = trpc.catalog.stockByUnitIds.useQuery(
     { branchId, productUnitIds: cartUnitIds },
     {
-      enabled: !offline && cartUnitIds.length > 0,
+      enabled: !offline && branchId > 0 && cartUnitIds.length > 0,
       staleTime: 0,
-      refetchInterval: !offline && cartUnitIds.length > 0 ? 15_000 : false,
+      refetchInterval: !offline && branchId > 0 && cartUnitIds.length > 0 ? 15_000 : false,
       refetchOnWindowFocus: true,
     },
   );
@@ -231,7 +225,7 @@ export default function POS() {
   // خطأ بيع حرِج ثابت (نقص مخزون/رفض) — بديلٌ دائم عن toast العابر: يبقى في لوحة الدفع حتى يبدأ الكاشير محاولة جديدة أو يُغلقه.
   const [saleError,      setSaleError]      = useState<string | null>(null);
   const { lastInv, setLastInv, lastReceipt, canReprintLast, reprintLast } = useLastPosReceipt({
-    storageKey: `pos.lastReceipt.${branchId ?? 0}`,
+    storageKey: branchId > 0 ? `pos.lastReceipt.${branchId}` : "pos.lastReceipt.unassigned",
     receipt,
     onReprint: (rec) => { reservePrintWindow(); void printAuthorizedReceipt(rec, true).catch((e) => notify.err(e)); },
   });
@@ -484,7 +478,7 @@ export default function POS() {
     },
     onRefunded:(originScope,meta)=>{
       digitalCheckoutRef.current=null;
-      patchTab(tabIdFromScope(originScope),{cart:[],clientRequestId:crypto.randomUUID(),externalPayment:null,paymentRef:""});
+      patchTab(tabIdFromScope(originScope),{cart:[],selId:null,payInput:"",clientRequestId:crypto.randomUUID(),...resetTabCheckoutState(),externalPayment:null,paymentRef:""});
       notifyDigitalWorkspaceRefunded(notify, meta, { releasedTitle: (id) => `رُحّلت العملية #${id} لطابور معالجة الإدارة وفُتح التبويب`, releasedDesc: "لا تُعد بيع نفس الطلب قبل قرار المدير؛ تبقى الوردية محمية حتى حسمها.", quarantinedTitle: "عُزل السجل المحلي التالف وفُتح التبويب باعتماد المدير", fallbackTitle: "أُغلق أمر البيع بعد حسم العملية" });
     },
     onCompleted:(r,c,originScope)=>{
@@ -494,9 +488,9 @@ export default function POS() {
       const rec: Receipt = {
         invoiceNumber: r.invoiceNumber,
         invoiceId: r.invoiceId,
-        date: fmtDate(now),
-        printDate: fmtDate(now),
-        printTime: now.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }),
+        date: fmtBaghdadDate(now),
+        printDate: fmtBaghdadDate(now),
+        printTime: fmtBaghdadTime(now),
         cashierName: me.data?.name ?? undefined,
         shiftId: r.shiftId,
         customerName: checkout.customerName,
@@ -505,7 +499,7 @@ export default function POS() {
         digitalDetails: r.printDetails,
       };
       // مفتاح جديد للتبويب: الفاتورة التالية عمليةٌ مستقلّة (نفس اصطلاح البيع العادي).
-      patchTab(checkout.tabId, { cart: [], selId: null, payInput: "", clientRequestId: crypto.randomUUID(), couponCode: null, couponLabel: null, paymentRef: "", externalPayment: null, invoiceDiscountPct: "" });
+      patchTab(checkout.tabId, { cart: [], selId: null, payInput: "", clientRequestId: crypto.randomUUID(), ...resetTabCheckoutState() });
       digitalCheckoutRef.current = null;
       setReceipt(rec);
       notify.ok(`تمّت الفاتورة ${r.invoiceNumber}`, `الإجمالي ${r.total} د.ع — سُجِّلت الكروت وتسوية المزوّد.`);
@@ -571,7 +565,7 @@ export default function POS() {
     if (digitalCheckoutRef.current || digitalLines.length + basket.lines.length > 50) return;
     cartHasDigitalRef.current = true;
     if (receipt) setReceipt(null);
-    patchActive({ couponCode: null, couponLabel: null, couponFreeShippingPromo: null, invoiceDiscountPct: "" });
+    patchActive({ couponCode: null, couponLabel: null, couponFreeShippingPromo: null, invoiceDiscountPct: "", invoiceDiscountValue: "" });
     // المعرّف يُشتقّ من **السلة نفسها** لا من عدّاد في ref: السلة تبقى عبر إعادة تركيب الصفحة
     // (تبديل مسار/تبويب) بينما الـref يعود للصفر ⇒ تصادم مفاتيح React. أقلّ معرّف ناقص واحد.
     const firstLineId = nextCartLineId(cart);
@@ -650,7 +644,7 @@ export default function POS() {
   const { debouncedSearch, searchResults, offlineResults, offlineSearching, handleScanKeyDown } = usePOSCatalogSearch({
     search, setSearch, branchId, effectiveTier, customerId: activeTab.customerId, offline,
     addRow: guardedAddRow, setCustId: guardedSetCustId,
-    scannerEnabled: !receipt && !shifting && !creditPrompt && !cashDropping && !showDigitalRecovery && !durable.busy,
+    scannerEnabled: Boolean(shift) && !needsBranchChoice && !receipt && !shifting && !creditPrompt && !cashDropping && !showDigitalRecovery && !durable.busy,
   });
 
   // ── Sale ──────────────────────────────────────────────────────────────────
@@ -712,10 +706,11 @@ export default function POS() {
         invoiceNumber: r.invoiceNumber,
         invoiceId:     r.invoiceId,
         date: fmtDateTime(now),
-        printDate: fmtDate(now),
-        printTime: fmtTime(now),
+        printDate: fmtBaghdadDate(now),
+        printTime: fmtBaghdadTime(now),
         cashierName: ctx.cashierName,
         customerName: ctx.customerName,
+        customerPhone: ctx.customerPhone ?? undefined,
         shiftId: (r as { shiftId?: number | null }).shiftId ?? shift?.id ?? null,
         lines: ctx.lines,
         subtotal: ctx.subtotal,
@@ -725,7 +720,7 @@ export default function POS() {
         credit: ctx.credit, isCredit: ctx.isCredit, paymentMode: ctx.paymentMode ?? null,
         method: ctx.method, methodCode: ctx.methodCode,
         paymentLegs: ctx.paymentLegs,
-        delivery: effDelivery,
+        delivery: effDelivery ? { ...effDelivery, ...ctx.labelMeta } : null,
         consignmentNumber: r.consignmentNumber ?? null,
         qrPayload: r.qrPayload ?? null,
         promoSummary: buildPosReceiptPromoSummary({ cart: ctx.cartSnapshot, invoiceDiscount: ctx.invoiceDiscount, delivery: effDelivery, freeShippingPromoName: ctx.freeShippingPromoName, couponLabel: ctx.couponLabel, serverSummary: srvPromo }),
@@ -738,7 +733,7 @@ export default function POS() {
       const saleMsg = r.consignmentNumber
         ? `أُسند الطرد ${r.consignmentNumber} للتوصيل`
         : alignedRec.bounceBackCoupon ? `قسيمة هدية صادرة: ${alignedRec.bounceBackCoupon.code} (خصم ${alignedRec.bounceBackCoupon.discountText})` : "افتح من شريط «آخر فاتورة» أعلاه";
-      patchTab(ctx.tabId, { extraCharges: undefined, cart: [], payInput: "", selId: null, couponInput: "", couponCode: null, couponLabel: null, couponFreeShippingPromo: null, clientRequestId: newClientRequestId(), paymentRef: "", externalPayment: null, paymentLegs: [], dueDate: "", invoiceDiscountPct: "", delivery: null });
+      patchTab(ctx.tabId, { cart: [], payInput: "", selId: null, clientRequestId: newClientRequestId(), ...resetTabCheckoutState() });
 
       const lblWin = saleLabelWinRef.current; saleLabelWinRef.current = null;
       if (ctx.skipPrint) {
@@ -749,7 +744,7 @@ export default function POS() {
       } else {
         setReceipt(alignedRec);
         notify.ok(`تم البيع — فاتورة ${r.invoiceNumber}`, saleMsg);
-        if (alignedRec.delivery || alignedRec.consignmentNumber) void printPosDeliveryShippingLabel({ ...alignedRec, customerPhone: ctx.customerPhone, delivery: alignedRec.delivery ? { ...alignedRec.delivery, ...ctx.labelMeta } : null }, printAuthorizedDocument, lblWin, false).catch(notifyPrintFailure);
+        if (alignedRec.delivery || alignedRec.consignmentNumber) void printPosDeliveryShippingLabel(alignedRec, printAuthorizedDocument, lblWin, false).catch(notifyPrintFailure);
         else { try { lblWin?.close(); } catch { /* noop */ } }
         try {
           const printed = await printAuthorizedReceipt(alignedRec);
@@ -1048,7 +1043,7 @@ export default function POS() {
       setCart([]);
       setPayInput("");
       setSelId(null);
-      patchActive({ invoiceDiscountPct: "", paymentLegs: [], extraCharges: undefined });
+      patchActive(resetTabCheckoutState());
     },
     setShowDrop,
   });
@@ -1290,7 +1285,7 @@ export default function POS() {
               description: "ستُفقد كل المنتجات المُضافة في هذه السلّة. هل تتابع؟",
               confirmText: "تفريغ",
             }))) return;
-            setCart([]); setSelId(null); setPayInput(""); patchActive({ invoiceDiscountPct: "", extraCharges: undefined });
+            setCart([]); setSelId(null); setPayInput(""); patchActive(resetTabCheckoutState());
           })()}
         />
       </div>
@@ -1310,7 +1305,7 @@ export default function POS() {
           reservePrintWindow();
           void printAuthorizedReceipt(receipt, true).then((printed) => { if (!printed.ok) notify.err("تعذّرت الطباعة", "حجب المتصفح نافذة الطباعة البديلة؛ اسمح بالنوافذ المنبثقة ثم أعد المحاولة"); }).catch((error) => notify.err(error));
         }}
-        onPrintLabel={receipt && (receipt.delivery || receipt.consignmentNumber) ? () => void printPosDeliveryShippingLabel({ ...receipt, customerPhone: selectedCustomer?.phone ?? null }, printAuthorizedDocument, undefined, true).catch((error) => notify.err(error)) : undefined}
+        onPrintLabel={receipt && (receipt.delivery || receipt.consignmentNumber) ? () => void printPosDeliveryShippingLabel({ ...receipt, customerPhone: receipt.customerPhone ?? selectedCustomer?.phone ?? null }, printAuthorizedDocument, undefined, true).catch((error) => notify.err(error)) : undefined}
         shifting={shifting}
         shift={shift}
         branchId={branchId}

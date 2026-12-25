@@ -127,7 +127,7 @@ export default function Vouchers() {
   const branches = trpc.branches.list.useQuery();
   // فلتر الفرع فعّال للأدمن/مدير بلا فرع مُسنَد فقط — الخادم يفرض فرع البقية أياً كان المُرسَل.
   const canFilterBranch =
-    me.data != null && (me.data.role === "admin" || me.data.branchId == null);
+    me.data != null && (me.data.role === "admin" || me.data.isOwner === true || me.data.branchId == null);
   // ٢٤/٨ (Codex P2 على PR #749): بوّابةٌ ضيّقة (`sales:READ`) لا `INVOICE_LIST_GATE` الواسعة.
   // مستخدمو `workorders:FULL` أو `pos:FULL` لهم نطاقُ فواتيرِ محطّتهم فقط عبر
   // `invoiceViewScopeForUser`. لقطةُ السند لا تحمل قناة الفاتورة (`sourceType`/`shiftType`)،
@@ -457,13 +457,16 @@ export default function Vouchers() {
             <Button variant="outline" size="sm" disabled={rows.length === 0 || exporting} onClick={() => void exportAll()}>
               {exporting ? "جار التحضير…" : "تصدير Excel"}
             </Button>
-            <Link href="/voucher-categories"><Button variant="outline" size="sm">إدارة الفئات</Button></Link>
-            <Link href="/vouchers/receipt/new">
-              <Button size="sm" variant="success" disabled={!treasuryOperationAllowed(me.data, "vouchers.create", true)}>+ سند قبض</Button>
-            </Link>
-            <Link href="/vouchers/payment/new">
-              <Button size="sm" variant="destructive" disabled={!treasuryOperationAllowed(me.data, "vouchers.create", true)}>+ طلب صرف</Button>
-            </Link>
+            {treasuryOperationAllowed(me.data, "vouchers.create", true) && (
+              <>
+                <Link href="/vouchers/receipt/new">
+                  <Button size="sm" variant="success">+ سند قبض</Button>
+                </Link>
+                <Link href="/vouchers/payment/new">
+                  <Button size="sm" variant="destructive">+ طلب صرف</Button>
+                </Link>
+              </>
+            )}
           </div>
         }
       />

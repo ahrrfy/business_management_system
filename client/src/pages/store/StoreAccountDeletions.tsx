@@ -8,7 +8,6 @@ import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
-  CardDescription,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
@@ -138,7 +137,7 @@ export default function StoreAccountDeletions() {
     <div className="mx-auto max-w-6xl space-y-4 pb-8">
       <PageHeader
         title="طلبات حذف الحساب والخصوصية"
-        description="مراجعة وتنفيذ طلبات حذف حسابات المتجر الواردة عبر نموذج الويب وفق متطلبات الخصوصية ومتاجر التطبيقات."
+        description="مراجعة وتنفيذ طلبات حذف حسابات المتجر الواردة عبر الويب."
       />
 
       <section
@@ -170,7 +169,6 @@ export default function StoreAccountDeletions() {
             <ShieldAlert aria-hidden className="size-4" />
             {statusLabel(status)} ({rows.length})
           </CardTitle>
-          <CardDescription>{statusDesc(status)}</CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
           {listQ.isLoading ? (

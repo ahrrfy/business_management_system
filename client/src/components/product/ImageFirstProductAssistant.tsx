@@ -1,12 +1,12 @@
 import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAccess";
-import { AlertTriangle, CheckCircle2, ImagePlus, Loader2, Sparkles, X } from "lucide-react";
-import { useRef, useState } from "react";
+import { AlertTriangle, Camera, CheckCircle2, ImagePlus, Loader2, X } from "lucide-react";
+import { useRef, useState, type DragEvent } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { compressImageDataUrl } from "@/components/form/ImageUploader";
 import { describeAiError } from "@/lib/aiProductError";
 import { trpc } from "@/lib/trpc";
+import { cn } from "@/lib/utils";
 import type { ExtractedProductFacts } from "@shared/productContentAi";
 
 /**
@@ -56,6 +56,7 @@ export function ImageFirstProductAssistant({ currentFields, onApply }: Props) {
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [facts, setFacts] = useState<ExtractedProductFacts | null>(null);
   const [applied, setApplied] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const extract = trpc.catalog.extractFactsFromImage.useMutation({
@@ -71,8 +72,30 @@ export function ImageFirstProductAssistant({ currentFields, onApply }: Props) {
     setUploadError(null);
     setFacts(null);
     setApplied(false);
+    setIsDragging(false);
     extract.reset();
     if (fileInputRef.current) fileInputRef.current.value = "";
+  }
+
+  function handleDragOver(e: DragEvent<HTMLLabelElement>) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!pendingUpload) setIsDragging(true);
+  }
+
+  function handleDragLeave(e: DragEvent<HTMLLabelElement>) {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
+  }
+
+  function handleDrop(e: DragEvent<HTMLLabelElement>) {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
+    if (pendingUpload) return;
+    const file = e.dataTransfer?.files?.[0];
+    if (file) void handleFileChosen(file);
   }
 
   async function handleFileChosen(file: File) {
@@ -150,183 +173,183 @@ export function ImageFirstProductAssistant({ currentFields, onApply }: Props) {
         : "منخفضة";
 
   return (
-    <Card
-      dir="rtl"
-      className="border-violet-300/60 bg-gradient-to-bl from-violet-50/70 to-fuchsia-50/40 dark:border-violet-800/60 dark:from-violet-950/20 dark:to-fuchsia-950/10"
-    >
-      <CardHeader className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <CardTitle className="flex items-center gap-2 text-base">
-            <ImagePlus aria-hidden className="size-4 text-violet-600" />
-            بدء من صورة
-          </CardTitle>
-          <p className="mt-1 text-xs text-muted-foreground">
-            التقط صورة المنتج أو ارفعها — يقترح النظام الاسم والنوع والماركة والوصف، وأنت تراجع وتعتمد.
-          </p>
-        </div>
-        {previewUrl && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={reset}
-            className="text-muted-foreground"
-          >
-            <X aria-hidden className="size-4" />
-            بدء من جديد
-          </Button>
-        )}
-      </CardHeader>
-      <CardContent className="space-y-3">
-        {!previewUrl && (
-          <label
-            htmlFor="image-first-file"
-            className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-md border-2 border-dashed border-violet-300/70 bg-background/60 px-4 py-8 text-center text-sm transition hover:bg-violet-50/50 dark:border-violet-800/60 dark:hover:bg-violet-950/20"
-          >
+    <div dir="rtl" className="space-y-2">
+      {!previewUrl ? (
+        <label
+          htmlFor="image-first-file"
+          onDragEnter={handleDragOver}
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onDrop={handleDrop}
+          className={cn(
+            "flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-dashed px-3.5 py-2.5 text-xs transition-colors",
+            isDragging
+              ? "border-primary bg-primary/5"
+              : "border-border/80 bg-muted/25 hover:border-primary/40 hover:bg-muted/40",
+          )}
+        >
+          <div className="flex min-w-0 items-center gap-2.5">
             {pendingUpload ? (
-              <Loader2 aria-hidden className="size-6 animate-spin text-violet-500" />
+              <Loader2 aria-hidden className="size-4 shrink-0 animate-spin text-primary" />
             ) : (
-              <ImagePlus aria-hidden className="size-6 text-violet-500" />
+              <ImagePlus aria-hidden className="size-4 shrink-0 text-primary" />
             )}
-            <span className="font-medium">
-              {pendingUpload ? "جارٍ تحضير الصورة" : "اختر أو التقط صورة المنتج"}
+            <span className="shrink-0 font-semibold text-foreground">
+              بدء من صورة
             </span>
-            <span className="text-[11px] text-muted-foreground">
-              JPEG أو PNG أو WEBP — حتى 900KB (يُضغَط تلقائياً).
+            <span className="hidden truncate text-muted-foreground sm:inline">
+              {pendingUpload
+                ? "جارٍ تحضير الصورة…"
+                : "اسحب صورة المنتج أو اخترها لاقتراح الاسم والبيانات"}
             </span>
-            <input
-              id="image-first-file"
-              ref={fileInputRef}
-              type="file"
-              accept="image/jpeg,image/png,image/webp,image/gif,image/avif"
-              capture="environment"
-              className="sr-only"
-              disabled={pendingUpload}
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) void handleFileChosen(file);
-              }}
-            />
-          </label>
-        )}
-
-        {uploadError && (
-          <div
-            role="alert"
-            className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
-          >
-            <AlertTriangle aria-hidden className="mt-0.5 size-4 shrink-0" />
-            <span>{uploadError}</span>
           </div>
-        )}
-
-        {previewUrl && (
-          <div className="flex items-start gap-3 rounded-md border bg-background/70 p-3">
-            <img
-              src={previewUrl}
-              alt="معاينة"
-              className="size-24 shrink-0 rounded object-cover"
-            />
-            <div className="flex-1 space-y-2">
-              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <span className="inline-flex h-7 shrink-0 items-center rounded-lg border bg-background px-2.5 text-xs font-medium text-foreground shadow-xs">
+            {pendingUpload ? "جارٍ التحضير" : "اختيار صورة"}
+          </span>
+          <input
+            id="image-first-file"
+            ref={fileInputRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp,image/gif,image/avif"
+            capture="environment"
+            className="sr-only"
+            disabled={pendingUpload}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) void handleFileChosen(file);
+            }}
+          />
+        </label>
+      ) : (
+        <div className="space-y-2.5 rounded-xl border bg-card p-3">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <img
+                src={previewUrl}
+                alt="معاينة"
+                className="size-11 shrink-0 rounded-lg border object-cover"
+              />
+              <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                <span className="font-semibold text-foreground">بدء من صورة</span>
                 <Badge variant="outline">{previewSizeKB}KB</Badge>
                 {anyFieldFilled && (
                   <Badge variant="secondary" className="text-[10px]">
-                    سيُملأ الفارغ فقط — لن يُطمَس ما كتبتَه
+                    يملأ الحقول الفارغة فقط
                   </Badge>
                 )}
               </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
               {!facts && (
                 <Button
                   type="button"
                   size="sm"
+                  className="h-8"
                   onClick={runExtract}
-                  disabled={!can("catalog.extractFactsFromImage") || (extract.isPending)}
+                  disabled={!can("catalog.extractFactsFromImage") || extract.isPending}
                 >
                   {extract.isPending ? (
-                    <Loader2 aria-hidden className="size-4 animate-spin" />
+                    <Loader2 aria-hidden className="size-3.5 animate-spin" />
                   ) : (
-                    <Sparkles aria-hidden className="size-4" />
+                    <Camera aria-hidden className="size-3.5" />
                   )}
                   {extract.isPending ? "جارٍ التحليل" : "حلّل الصورة"}
                 </Button>
               )}
-            </div>
-          </div>
-        )}
-
-        {extractError && (
-          <div
-            role="alert"
-            aria-live="assertive"
-            className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
-          >
-            <p className="font-semibold">{extractError.title}</p>
-            <p>{extractError.message}</p>
-            {extractError.action && (
-              <p className="mt-1 text-[11px] opacity-90">{extractError.action}</p>
-            )}
-          </div>
-        )}
-
-        {facts && (
-          <div className="space-y-3 rounded-md border bg-background/80 p-3">
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <Badge variant="secondary" className="border-violet-400/40 bg-violet-100/60 text-violet-800 dark:bg-violet-900/30 dark:text-violet-200">
-                اقتراحات بصريّة
-              </Badge>
-              <Badge variant="outline">الثقة: {confidenceLabel}</Badge>
-              {applied && (
-                <Badge variant="secondary" className="border-emerald-400/40 bg-emerald-100/60 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-200">
-                  طُبِّقَت الحقول الفارغة
-                </Badge>
-              )}
-            </div>
-
-            <dl className="grid gap-2 sm:grid-cols-2">
-              <SuggestionRow label="الاسم المقترح" value={facts.suggestedName} />
-              <SuggestionRow label="النوع" value={facts.productType} />
-              <SuggestionRow label="الماركة" value={facts.brand} />
-              <SuggestionRow label="الموديل" value={facts.modelHint} />
-              <div className="sm:col-span-2">
-                <SuggestionRow label="الوصف" value={facts.description || null} multiline />
-              </div>
-            </dl>
-
-            {facts.keywords.length > 0 && (
-              <div className="rounded border bg-muted/30 p-2 text-xs">
-                <span className="font-semibold">كلمات بحث محتملة: </span>
-                <span>{facts.keywords.join(" · ")}</span>
-              </div>
-            )}
-
-            {facts.unsupportedGuesses.length > 0 && (
-              <div className="rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)]/70 px-3 py-2 text-xs text-[var(--sem-warn)]">
-                <p className="font-semibold">لم تُدرَج تلقائياً (اعتمدها يدوياً إن أردت):</p>
-                <ul className="mt-1 list-disc space-y-1 pe-5">
-                  {facts.unsupportedGuesses.map((g) => (
-                    <li key={`${g.text}-${g.reason}`}>
-                      {g.text}
-                      <span className="text-muted-foreground"> — {g.reason}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            <div className="flex items-center justify-between gap-2 border-t pt-2">
-              <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                <CheckCircle2 aria-hidden className="size-4 text-[var(--sem-pos)]" />
-                راجع القيم أعلاه — الحقول الفارغة فقط تُملأ.
-              </div>
-              <Button type="button" onClick={applyToForm} disabled={applied}>
-                {applied ? "طُبِّقَت" : "طبّق على النموذج"}
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={reset}
+                className="h-8 text-muted-foreground"
+              >
+                <X aria-hidden className="size-3.5" />
+                بدء من جديد
               </Button>
             </div>
           </div>
-        )}
-      </CardContent>
-    </Card>
+
+          {extractError && (
+            <div
+              role="alert"
+              aria-live="assertive"
+              className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+            >
+              <p className="font-semibold">{extractError.title}</p>
+              <p>{extractError.message}</p>
+              {extractError.action && (
+                <p className="mt-1 text-[11px] opacity-90">{extractError.action}</p>
+              )}
+            </div>
+          )}
+
+          {facts && (
+            <div className="space-y-2.5 rounded-lg border bg-muted/15 p-3">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <Badge variant="secondary">اقتراحات بصرية</Badge>
+                <Badge variant="outline">الثقة: {confidenceLabel}</Badge>
+                {applied && (
+                  <Badge variant="secondary" className="text-[var(--sem-pos)]">
+                    طُبِّقَت الحقول الفارغة
+                  </Badge>
+                )}
+              </div>
+
+              <dl className="grid gap-2 sm:grid-cols-2">
+                <SuggestionRow label="الاسم المقترح" value={facts.suggestedName} />
+                <SuggestionRow label="النوع" value={facts.productType} />
+                <SuggestionRow label="الماركة" value={facts.brand} />
+                <SuggestionRow label="الموديل" value={facts.modelHint} />
+                <div className="sm:col-span-2">
+                  <SuggestionRow label="الوصف" value={facts.description || null} multiline />
+                </div>
+              </dl>
+
+              {facts.keywords.length > 0 && (
+                <div className="rounded border bg-muted/30 p-2 text-xs">
+                  <span className="font-semibold">كلمات بحث محتملة: </span>
+                  <span>{facts.keywords.join(" · ")}</span>
+                </div>
+              )}
+
+              {facts.unsupportedGuesses.length > 0 && (
+                <div className="rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)]/70 px-3 py-2 text-xs text-[var(--sem-warn)]">
+                  <p className="font-semibold">لم تُدرَج تلقائياً (اعتمدها يدوياً إن أردت):</p>
+                  <ul className="mt-1 list-disc space-y-1 pe-5">
+                    {facts.unsupportedGuesses.map((g) => (
+                      <li key={`${g.text}-${g.reason}`}>
+                        {g.text}
+                        <span className="text-muted-foreground"> — {g.reason}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between gap-2 border-t pt-2">
+                <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <CheckCircle2 aria-hidden className="size-3.5 text-[var(--sem-pos)]" />
+                  تُملأ الحقول الفارغة فقط.
+                </div>
+                <Button type="button" size="sm" onClick={applyToForm} disabled={applied}>
+                  {applied ? "طُبِّقَت" : "طبّق على النموذج"}
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {uploadError && (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+        >
+          <AlertTriangle aria-hidden className="mt-0.5 size-4 shrink-0" />
+          <span>{uploadError}</span>
+        </div>
+      )}
+    </div>
   );
 }
 

@@ -55,7 +55,7 @@ export default function StoreQuoteRequests() {
     <div className="mx-auto max-w-6xl space-y-4 pb-8">
       <PageHeader
         title="طلبات عروض الأسعار"
-        description="مسار العمل: استفسار العميل ← مراجعة الموظف ← عرض رسمي ← قبول أو إعادة تسعير. لا يحجز الاستفسار مخزوناً ولا يثبت سعراً."
+        description="مسار العمل: استفسار العميل ← مراجعة الموظف ← عرض رسمي ← قبول أو إعادة تسعير."
         icon={<FileText aria-hidden className="size-5" />}
       />
       <div className="flex flex-wrap gap-2">
@@ -111,7 +111,7 @@ export default function StoreQuoteRequests() {
                 )}
                 {request.status === "QUOTED" && (
                   <p className="mt-3 rounded-lg border border-border/70 bg-muted/30 p-3 text-xs leading-5 text-muted-foreground">
-                    العرض الرسمي هو مسار قبول العميل أو طلب إعادة التسعير. عند القبول يعيد النظام التحقق من السعر والتوفر التشغيلي (ATP)؛ إذا تغيّرا يعود العرض لمراجعة الموظف وإعادة التسعير، ولا ينشئ القبول فاتورة أو طلب بيع.
+                    العرض الرسمي هو مسار قبول العميل أو طلب إعادة التسعير. عند القبول يعيد النظام التحقق من السعر والتوفر التشغيلي (المتاح للتجهيز)؛ إذا تغيّرا يعود العرض لمراجعة الموظف وإعادة التسعير، ولا ينشئ القبول فاتورة أو طلب بيع.
                   </p>
                 )}
                 <div className="mt-3 space-y-1.5">

@@ -235,35 +235,46 @@ export function EmployeeAdvanceRepaymentPanel({
 
   return (
     <Card>
-      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
+      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
         <div>
-          <CardTitle className="flex items-center gap-2 text-base">
+          <CardTitle className="flex items-center gap-2 text-sm font-bold">
             <HandCoins className="size-4 text-primary" aria-hidden /> سداد السلف واسترداد السداد
           </CardTitle>
-          <p className="mt-1 text-xs text-muted-foreground">
-            طلب maker/checker موثق: الطلب المعلّق بلا أثر مالي؛ الاعتماد وحده ينشئ الإيصال والقيد ويحدث رصيد السلفة ومسيّر الرواتب.
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            اعتماد ثنائي موثق: الطلب المعلّق بلا أثر مالي حتى اعتماده وإنشاء السند والقيد.
           </p>
         </div>
         <div className="flex items-center gap-2">
-          {owner && <span className="rounded-md border px-3 py-1.5 text-xs">طابور المراجعة: <b dir="ltr">{pendingCount}</b></span>}
-          <Button size="sm" variant="outline" onClick={exportRepaymentLedger} disabled={requests.length === 0}>
-            <FileSpreadsheet className="size-4" aria-hidden /> تصدير سجل الحركات
+          {owner && <span className="rounded-md border px-2.5 py-1 text-xs">طابور المراجعة: <b dir="ltr">{pendingCount}</b></span>}
+          <Button size="sm" variant="outline" className="h-8" onClick={exportRepaymentLedger} disabled={requests.length === 0}>
+            <FileSpreadsheet className="size-3.5" aria-hidden /> تصدير سجل الحركات
           </Button>
-          <Button size="sm" onClick={() => setDialog({ kind: "REPAYMENT" })} disabled={!can("payroll.requestAdvanceRepayment") || employeeBalances.length === 0}>
-            <HandCoins className="size-4" aria-hidden /> تسجيل قبض سداد
+          <Button size="sm" className="h-8" onClick={() => setDialog({ kind: "REPAYMENT" })} disabled={!can("payroll.requestAdvanceRepayment") || employeeBalances.length === 0}>
+            <HandCoins className="size-3.5" aria-hidden /> تسجيل قبض سداد
           </Button>
         </div>
       </CardHeader>
-      <CardContent className="space-y-3">
+      <CardContent className="space-y-2.5 px-3.5 pb-3 pt-0">
         {(advancesQ.isError || requestsQ.isError || ledgerQ.isError) && (
-          <p className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
+          <p className="rounded-md border border-destructive/30 bg-destructive/5 p-2.5 text-xs text-destructive">
             تعذر تحميل أرصدة السلف أو سجل السداد ضمن نطاقك. أعد المحاولة أو تحقق من صلاحية الموارد البشرية.
           </p>
         )}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-          <div className="rounded-md border p-3"><div className="text-xs text-muted-foreground">موظفون برصيد قائم</div><div className="mt-1 text-lg font-bold" dir="ltr">{employeeBalances.length}</div></div>
-          <div className="rounded-md border p-3"><div className="text-xs text-muted-foreground">إجمالي الرصيد ضمن النطاق</div><div className="mt-1 text-lg font-bold"><bdi dir="ltr" className="tabular-nums">{iqd(employeeBalances.reduce((sum, row) => sum.plus(D(row.remaining)), D(0)).toFixed(2))}</bdi> د.ع</div></div>
-          <div className="rounded-md border p-3"><div className="text-xs text-muted-foreground">طلبات معلّقة بلا أثر</div><div className="mt-1 text-lg font-bold" dir="ltr">{pendingCount}</div></div>
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 rounded-xl border border-border/80 bg-muted/25 px-3 py-1.5 text-xs">
+          <div className="flex items-center gap-1.5">
+            <span className="text-muted-foreground">موظفون برصيد قائم:</span>
+            <span className="font-extrabold tabular-nums" dir="ltr">{employeeBalances.length}</span>
+          </div>
+          <span className="text-border" aria-hidden>|</span>
+          <div className="flex items-center gap-1.5">
+            <span className="text-muted-foreground">إجمالي الرصيد ضمن النطاق:</span>
+            <span className="font-extrabold"><bdi dir="ltr" className="tabular-nums">{iqd(employeeBalances.reduce((sum, row) => sum.plus(D(row.remaining)), D(0)).toFixed(2))}</bdi> د.ع</span>
+          </div>
+          <span className="text-border" aria-hidden>|</span>
+          <div className="flex items-center gap-1.5">
+            <span className="text-muted-foreground">طلبات معلّقة بلا أثر:</span>
+            <span className="font-extrabold tabular-nums" dir="ltr">{pendingCount}</span>
+          </div>
         </div>
         <ScrollTableShell>
           <table className="w-full text-xs">
@@ -294,14 +305,14 @@ export function EmployeeAdvanceRepaymentPanel({
                       <div dir="ltr">{request.referenceNumber ?? (request.cardLastFour ? `**** ${request.cardLastFour}` : "—")}</div>
                       <div className="max-w-56 text-muted-foreground">{request.evidenceNote}</div>
                     </td>
-                    <td className="p-2 font-mono text-[11px]" dir="ltr">
-                      <div>{request.receiptId ? `REC-${request.receiptId}` : "PENDING"}</div>
-                      <div>{request.accountingEntryId ? `AE-${request.accountingEntryId}` : "NO-ENTRY"}</div>
+                    <td className="p-2 text-[11px]">
+                      <div>{request.receiptId ? <span className="font-mono" dir="ltr">REC-{request.receiptId}</span> : <span className="text-muted-foreground">بانتظار السند</span>}</div>
+                      <div>{request.accountingEntryId ? <span className="font-mono" dir="ltr">AE-{request.accountingEntryId}</span> : <span className="text-muted-foreground">بلا قيد</span>}</div>
                       {allocations.length ? allocations.map((allocation) => (
-                        <div key={allocation.id} className="mt-1 border-t pt-1">ADV-{allocation.advanceId} · {allocation.direction} · {iqd(allocation.amount)} IQD<br />REC-{allocation.receiptId} · AE-{allocation.accountingEntryId}</div>
-                      )) : <div>NO-ALLOC</div>}
+                        <div key={allocation.id} className="mt-1 border-t pt-1 font-mono" dir="ltr">ADV-{allocation.advanceId} · {iqd(allocation.amount)} د.ع<br />REC-{allocation.receiptId} · AE-{allocation.accountingEntryId}</div>
+                      )) : <div className="text-muted-foreground">بلا تخصيص</div>}
                     </td>
-                    <td className="p-2 tabular-nums" dir="ltr"><div>USER-{request.createdBy}</div><div>{request.reviewedBy ? `USER-${request.reviewedBy}` : "—"}</div></td>
+                    <td className="p-2 tabular-nums"><div>مستخدم #{request.createdBy}</div><div>{request.reviewedBy ? `مستخدم #${request.reviewedBy}` : "—"}</div></td>
                     <td className="p-2 text-center">
                       <span className={`inline-flex rounded-full px-2 py-0.5 ${REQUEST_STATUS_CLS[request.status] ?? "bg-muted"}`}>{REQUEST_STATUS_LABEL[request.status] ?? request.status}</span>
                       {request.rejectionReason && <div className="mt-1 max-w-48 text-destructive">{request.rejectionReason}</div>}

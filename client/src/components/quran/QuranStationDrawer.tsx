@@ -8,9 +8,9 @@ import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   BookOpen,
+  Bookmark,
   Play,
   Pause,
-  Sparkles,
   Mic2,
   ChevronDown,
   SkipForward,
@@ -90,7 +90,7 @@ export function QuranStationDrawer() {
               </div>
               <div className="min-w-0">
                 <SheetTitle className="text-base font-bold">
-                  مشغل القرآن الكريم — إذاعة الرؤية
+                  إذاعة القرآن الكريم — مكتبة ومطبعة العربية
                 </SheetTitle>
                 <p className="text-xs text-muted-foreground">
                   فهرس السور الـ114 ونخبة من كبار القرّاء
@@ -175,7 +175,7 @@ export function QuranStationDrawer() {
               {/* السور الأكثر طلباً */}
               <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 scrollbar-none">
                 <span className="text-[10px] font-medium text-muted-foreground shrink-0 flex items-center gap-1">
-                  <Sparkles className="size-3 text-amber-500" aria-hidden />
+                  <Bookmark className="size-3 text-primary" aria-hidden />
                   المفضلة:
                 </span>
                 {POPULAR_SURAH_IDS.map((id) => {
@@ -202,7 +202,7 @@ export function QuranStationDrawer() {
             </div>
 
             {/* قائمة السور الكاملة */}
-            <ScrollArea className="flex-1 p-2">
+            <ScrollArea className="flex-1 min-h-0 overflow-hidden p-2">
               <div className="space-y-1">
                 {filteredSurahs.map((surah) => {
                   const isCurrent = currentSurah.id === surah.id;

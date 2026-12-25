@@ -39,8 +39,8 @@ export class ErrorBoundary extends Component<Props, State> {
             <p className="text-muted-foreground max-w-md">
               تعذّر فتح هذه الشاشة. أعد المحاولة، وإن تكرر الخلل أرسل الرقم المرجعي للدعم.
             </p>
-            <p className="text-xs font-mono text-muted-foreground" dir="ltr">
-              REF: {this.state.ref ?? "—"}
+            <p className="text-xs text-muted-foreground">
+              رمز المرجع: <span className="font-mono" dir="ltr">{this.state.ref ?? "—"}</span>
             </p>
             <button
               className="px-4 py-2 rounded bg-primary text-primary-foreground text-sm"

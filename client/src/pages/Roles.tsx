@@ -7,6 +7,7 @@ import { AppSelect } from "@/components/ui/AppSelect";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { confirm } from "@/lib/confirm";
+import { errMsg } from "@/lib/notify";
 import { ROLES } from "@/lib/permissionsModel";
 import { printReportDoc } from "@/lib/printing/reportDoc";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
@@ -123,11 +124,12 @@ export default function Roles() {
         accessorFn: (r) => counts[Number(r.id)] ?? 0,
         meta: { kind: "number", align: "center" },
         cell: ({ row }) => {
-          const id = Number(row.original.id);
+          const r = row.original;
+          const id = Number(r.id);
           const count = counts[id] ?? 0;
           return count > 0 ? (
             <Link
-              href={"/users?customRoleId=" + id}
+              href={`/settings?tab=users&customRoleId=${r.id}`}
               className="underline decoration-dotted underline-offset-2 hover:text-primary"
               title="عرض المستخدمين المُسنَد لهم هذا الدور"
             >
@@ -258,7 +260,7 @@ export default function Roles() {
             pageSize={Infinity}
             externalFiltersActive={query.trim() !== "" || status !== ""}
             loading={list.isLoading}
-            errorState={{ isError: list.isError, message: list.error?.message, onRetry: () => void list.refetch() }}
+            errorState={{ isError: list.isError, message: list.error ? errMsg(list.error) : undefined, onRetry: () => void list.refetch() }}
             getRowClassName={(r) => (r.isActive ? undefined : "opacity-60")}
             emptyText="لا أدوار مخصّصة بعد — أضِف دوراً جديداً بصلاحيات حسب حاجتك."
             emptyFilteredState="لا أدوار مطابقة للبحث أو الفلتر."

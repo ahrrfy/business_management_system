@@ -1,9 +1,15 @@
-import React from "react";
+import React, { useMemo, useState } from "react";
 import { Heart, Share2, Plus, Minus, PenTool, Package, Eye, Star } from "lucide-react";
 import { fmtInt } from "@/lib/money";
 import { formatQuantity } from "@shared/quantityFormat";
 import { AnimatedAddToCartButton } from "./AnimatedAddToCartButton";
+import {
+  isRawWarehouseCode,
+  resolveCustomerFacingBrandOrCategory,
+} from "./storefrontCatalogModel";
 import { recommendationNeedsSelection } from "./StorefrontRecommendations";
+
+export { isRawWarehouseCode, resolveCustomerFacingBrandOrCategory };
 
 export interface StorefrontCatalogProduct {
   productId: number;
@@ -32,7 +38,11 @@ interface StorefrontProductCardProps {
   sharePulseTarget?: string | null;
   sharePulseNonce?: number;
   onOpen: (productId: number, options?: { openReview?: boolean; orderNumber?: string | null }) => void;
-  onAdd: (product: any, event: React.MouseEvent<HTMLButtonElement>) => boolean;
+  onAdd: (
+    product: any,
+    event: React.MouseEvent<HTMLButtonElement>,
+    selectedProductUnitId?: number | null,
+  ) => boolean;
   onToggleWishlist: (productId: number) => void;
   onShare: (productId: number, productName: string) => void;
   canBeOrdered: (product: any) => boolean;
@@ -62,19 +72,84 @@ export const StorefrontProductCard = React.memo(function StorefrontProductCard({
   onUpdateQuantity,
 }: StorefrontProductCardProps) {
   const productTitle = p.productName ?? p.name ?? "منتج بدون اسم";
-  const onSale = p.salePrice != null && p.price != null && Number(p.salePrice) < Number(p.price);
-  const pct = onSale ? Math.round((1 - Number(p.salePrice) / Number(p.price)) * 100) : 0;
-  const savings = onSale ? Number(p.price) - Number(p.salePrice) : 0;
-  const currentPrice = p.salePrice ?? p.price;
-  const orderable = canBeOrdered(p);
+  const unitOptions = useMemo(() => {
+    if ((p.variants?.length ?? 0) > 1) return [];
+    const rawUnits: Array<{
+      productUnitId: number;
+      unitName: string;
+      price: string | number | null;
+      salePrice?: string | number | null;
+      inStock?: boolean;
+      stockLeft?: number | null;
+    }> = p.storeUnits?.length
+      ? p.storeUnits
+      : p.variants?.length === 1 && p.variants[0]?.units?.length
+        ? p.variants[0].units
+        : [];
+    const seen = new Set<string>();
+    return rawUnits.filter((u) => {
+      if (!u?.unitName) return false;
+      const key = `${u.productUnitId ?? ""}:${u.unitName.trim()}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [p.storeUnits, p.variants]);
+
+  const [selectedUnitId, setSelectedUnitId] = useState<number | null>(
+    p.productUnitId ?? null,
+  );
+  const activeUnitOption =
+    unitOptions.length > 1
+      ? (unitOptions.find((u) => u.productUnitId === selectedUnitId) ??
+        unitOptions.find((u) => u.inStock !== false) ??
+        unitOptions[0] ??
+        null)
+      : null;
+
+  const basePrice = activeUnitOption ? activeUnitOption.price : p.price;
+  const effectiveSale =
+    activeUnitOption && activeUnitOption.salePrice !== undefined
+      ? activeUnitOption.salePrice
+      : p.salePrice;
+  const effectiveUnitName = (
+    activeUnitOption?.unitName ??
+    p.unitName ??
+    ""
+  ).trim();
+  const effectiveStockLeft =
+    activeUnitOption && activeUnitOption.stockLeft !== undefined
+      ? activeUnitOption.stockLeft
+      : p.stockLeft;
+  const customerMetaLabel = resolveCustomerFacingBrandOrCategory(
+    p.brand,
+    p.category ?? p.categoryName ?? null,
+  );
+
+  const onSale =
+    effectiveSale != null &&
+    basePrice != null &&
+    Number(effectiveSale) < Number(basePrice);
+  const pct = onSale
+    ? Math.round((1 - Number(effectiveSale) / Number(basePrice)) * 100)
+    : 0;
+  const savings = onSale ? Number(basePrice) - Number(effectiveSale) : 0;
+  const currentPrice = effectiveSale ?? basePrice;
+  const selectedUnitOutOfStock =
+    activeUnitOption != null &&
+    (activeUnitOption.inStock === false ||
+      (activeUnitOption.stockLeft != null && activeUnitOption.stockLeft <= 0));
+  const orderable = canBeOrdered(p) && !selectedUnitOutOfStock;
   const showAdded = isRecentlyAdded;
 
-
-  const cardButtonLabel = !p.inStock
-    ? "نافد من المخزون"
-    : (actionLabel ?? "أضف إلى السلة").length > 20
-      ? "غير متاح إلكترونياً"
-      : (actionLabel ?? "أضف إلى السلة");
+  const cardButtonLabel =
+    !p.inStock || selectedUnitOutOfStock
+      ? "نافد من المخزون"
+      : activeUnitOption && !p.isCustomizable
+        ? "أضف إلى السلة"
+        : (actionLabel ?? "أضف إلى السلة").length > 20
+          ? "غير متاح إلكترونياً"
+          : (actionLabel ?? "أضف إلى السلة");
 
   return (
     <article
@@ -112,7 +187,7 @@ export const StorefrontProductCard = React.memo(function StorefrontProductCard({
               </span>
             )}
             {p.inStock && onSale && pct > 0 && (
-              <span className="inline-flex items-center rounded-md bg-[var(--store-accent)] px-1.5 py-0.5 text-[10px] font-bold text-white whitespace-nowrap tabular-nums">
+              <span className="inline-flex items-center rounded-md bg-[var(--store-accent)] px-1.5 py-0.5 text-[10px] font-extrabold text-[#1d1d1f] whitespace-nowrap tabular-nums">
                 خصم {pct}٪
               </span>
             )}
@@ -183,7 +258,7 @@ export const StorefrontProductCard = React.memo(function StorefrontProductCard({
               e.stopPropagation();
               onOpen(p.productId);
             }}
-            className="pointer-events-auto flex touch-manipulation items-center gap-1.5 rounded-full bg-slate-950/85 px-3 py-1 text-[10px] font-black text-white shadow-md backdrop-blur-[12px] transition-[transform,background-color] duration-150 ease-out hover:bg-slate-900 active:scale-[0.95]"
+            className="pointer-events-none group-hover:pointer-events-auto flex touch-manipulation items-center gap-1.5 rounded-full bg-slate-950/85 px-3 py-1 text-[10px] font-black text-white shadow-md backdrop-blur-[12px] transition-[transform,background-color] duration-150 ease-out hover:bg-slate-900 active:scale-[0.95]"
           >
             <Eye aria-hidden className="size-3" />
             <span>نظرة سريعة</span>
@@ -193,67 +268,105 @@ export const StorefrontProductCard = React.memo(function StorefrontProductCard({
 
       {/* تفاصيل ومعلومات المنتج — تدرج بصري هادئ وواضح */}
       <div className="flex flex-1 flex-col p-3 sm:p-4">
-        <div className="flex h-4 items-center justify-between gap-1">
-          <span className="truncate text-[10px] font-medium text-slate-500 dark:text-slate-400">
-            {p.brand ?? "المكتبة العربية"}
-          </span>
-          {p.reviewsCount ? (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onOpen(p.productId, { openReview: true });
-              }}
-              aria-label={`تقييمات ومراجعات ${productTitle}`}
-              className="flex items-center gap-0.5 text-[10px] font-semibold text-slate-600 shrink-0 transition-opacity hover:opacity-80 dark:text-slate-300"
-            >
-              <Star aria-hidden className="size-2.5 fill-amber-500 text-amber-500" />
-              <span className="font-mono tabular-nums">{Number(p.ratingAverage ?? 5).toFixed(1)}</span>
-              <span className="text-slate-400 font-normal font-mono tabular-nums">({formatQuantity(p.reviewsCount)})</span>
-            </button>
-          ) : null}
-        </div>
+        {(customerMetaLabel || Boolean(p.reviewsCount)) && (
+          <div className="mb-1 flex min-h-4 items-center justify-between gap-1">
+            {customerMetaLabel ? (
+              <span className="truncate text-[10px] font-medium text-slate-500 no-underline dark:text-slate-400">
+                {customerMetaLabel}
+              </span>
+            ) : (
+              <span />
+            )}
+            {p.reviewsCount ? (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpen(p.productId, { openReview: true });
+                }}
+                aria-label={`تقييمات ومراجعات ${productTitle}`}
+                className="flex items-center gap-0.5 text-[10px] font-semibold text-slate-600 shrink-0 transition-opacity hover:opacity-80 dark:text-slate-300"
+              >
+                <Star aria-hidden className="size-2.5 fill-amber-500 text-amber-500" />
+                <span className="font-mono tabular-nums">{Number(p.ratingAverage ?? 5).toFixed(1)}</span>
+                <span className="text-slate-400 font-normal font-mono tabular-nums">({formatQuantity(p.reviewsCount)})</span>
+              </button>
+            ) : null}
+          </div>
+        )}
 
-        <div className="mt-1 flex min-h-[2.35rem] sm:min-h-[2.5rem] items-start">
+        <div className="flex min-h-[2.35rem] sm:min-h-[2.5rem] items-start">
           <button
             type="button"
             onClick={() => onOpen(p.productId)}
             className="w-full rounded text-right focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--store-brand)]"
           >
-            <span className="line-clamp-2 text-xs sm:text-[13px] font-semibold leading-snug text-slate-900 transition-colors group-hover:text-[var(--store-brand)] dark:text-slate-100 dark:group-hover:text-blue-400">
+            <span className="line-clamp-2 text-xs sm:text-[13px] font-semibold leading-snug text-slate-900 transition-colors group-hover:text-[var(--store-brand)] dark:text-slate-100 dark:group-hover:text-emerald-400">
               {productTitle}
             </span>
           </button>
         </div>
 
-        <div className="mt-2 flex min-h-[2.25rem] flex-col justify-center">
-          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+        <div className="mt-2 mb-2 flex min-h-[2.25rem] flex-col justify-center">
+          <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
             <span className="text-sm sm:text-base font-bold tracking-tight text-slate-900 whitespace-nowrap tabular-nums dark:text-white">
               {currentPrice != null ? `${fmtInt(Number(currentPrice))} د.ع` : "غير محدد"}
             </span>
-            {onSale && p.price != null && (
+            {effectiveUnitName && unitOptions.length <= 1 && (
+              <span className="inline-flex items-center rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 no-underline whitespace-nowrap dark:bg-slate-800 dark:text-slate-300">
+                / {effectiveUnitName}
+              </span>
+            )}
+            {onSale && basePrice != null && (
               <span className="text-[10px] sm:text-[11px] font-medium text-slate-400 line-through whitespace-nowrap tabular-nums">
-                {fmtInt(Number(p.price))} د.ع
+                {fmtInt(Number(basePrice))} د.ع
               </span>
             )}
           </div>
           {onSale && savings > 0 ? (
-            <span className="mt-0.5 text-[10px] font-medium text-[var(--store-brand)] whitespace-nowrap">
+            <span className="mt-0.5 text-[10px] font-semibold text-[var(--store-brand)] whitespace-nowrap">
               توفير {fmtInt(savings)} د.ع
             </span>
-          ) : (
-            <div className="mt-0.5 h-3.5" />
-          )}
-        </div>
+          ) : null}
 
-        <div className="mt-1.5 mb-2 flex min-h-4 items-center justify-between gap-1 text-[11px] font-medium">
-          {p.stockLeft != null && p.stockLeft > 0 && p.stockLeft <= 5 ? (
-            <span className="text-[var(--store-accent)] truncate">
-              متبقي {formatQuantity(p.stockLeft)} فقط
-            </span>
-          ) : (
-            <span className="truncate text-slate-400 dark:text-slate-500">{p.unitName}</span>
+          {unitOptions.length > 1 && (
+            <div
+              role="group"
+              aria-label={`وحدات بيع ${productTitle}`}
+              className="mt-1.5 inline-flex max-w-full flex-wrap items-center gap-1 rounded-lg bg-[#f5f5f7] p-0.5 dark:bg-slate-800"
+            >
+              {unitOptions.map((u) => {
+                const isActive =
+                  u.productUnitId === activeUnitOption?.productUnitId;
+                return (
+                  <button
+                    key={`${u.productUnitId}-${u.unitName}`}
+                    type="button"
+                    aria-pressed={isActive}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSelectedUnitId(u.productUnitId);
+                    }}
+                    className={`rounded-md px-2 py-0.5 text-[10px] font-bold no-underline transition ${
+                      isActive
+                        ? "bg-white text-[#0A6B53] shadow-2xs ring-1 ring-[#0A6B53]/20 dark:bg-slate-900 dark:text-emerald-400"
+                        : "text-slate-600 hover:text-slate-900 dark:text-slate-300"
+                    }`}
+                  >
+                    {u.unitName}
+                  </button>
+                );
+              })}
+            </div>
           )}
+
+          {effectiveStockLeft != null &&
+            effectiveStockLeft > 0 &&
+            effectiveStockLeft <= 5 && (
+              <span className="mt-1 truncate text-[10.5px] font-semibold text-[#8A6504] no-underline dark:text-amber-400">
+                متبقي {formatQuantity(effectiveStockLeft)} فقط
+              </span>
+            )}
         </div>
 
         {/* زر الإضافة السريع للسلة أو وحدة التحكم بالكمية المتحولة — متطابق أفقياً ومرن للهواتف */}
@@ -274,7 +387,7 @@ export const StorefrontProductCard = React.memo(function StorefrontProductCard({
             <div className="flex min-w-0 flex-1 items-center justify-center gap-1 px-1 font-mono text-xs font-black tabular-nums">
               <span className="text-xs sm:text-sm shrink-0">{formatQuantity(cartQuantity)}</span>
               <span className="truncate text-[8.5px] sm:text-[10px] font-bold text-slate-600 dark:text-slate-300">
-                {p.unitName ? p.unitName : "بالسلة"}
+                {effectiveUnitName || "بالسلة"}
               </span>
             </div>
 
@@ -300,7 +413,11 @@ export const StorefrontProductCard = React.memo(function StorefrontProductCard({
               addedLabel="تمت الإضافة"
               icon={p.isCustomizable ? <PenTool aria-hidden className="size-3.5" /> : undefined}
               onAdd={(btnEl) => {
-                return onAdd(p, { currentTarget: btnEl, stopPropagation: () => {} } as unknown as React.MouseEvent<HTMLButtonElement>);
+                return onAdd(
+                  p,
+                  { currentTarget: btnEl, stopPropagation: () => {} } as unknown as React.MouseEvent<HTMLButtonElement>,
+                  activeUnitOption?.productUnitId ?? null,
+                );
               }}
               cartCount={cartQuantity}
               showCartCount={false}

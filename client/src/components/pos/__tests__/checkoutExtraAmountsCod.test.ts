@@ -339,7 +339,7 @@ describe("Unified COD, Partial-Upfront & Credit Extra Charges across POS, PrintP
     const oldMisleadingPhrase = "تُضاف إلى وسيلة القبض الأولى في العملية نفسها";
 
     const codHtml = renderMode("COD");
-    expect(codHtml).toContain("مشمولة في إجمالي الفاتورة وتُحصَّل عند التسليم (COD) مع جهة التوصيل.");
+    expect(codHtml).toContain("مشمولة في إجمالي الفاتورة وتُحصَّل بالدفع عند الاستلام مع جهة التوصيل.");
     expect(codHtml).toContain("مشمولة في المطلوب عند التسليم (لا قبضَ الآن)");
     expect(codHtml).not.toContain(oldMisleadingPhrase);
 

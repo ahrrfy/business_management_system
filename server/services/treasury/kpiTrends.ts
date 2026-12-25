@@ -140,7 +140,7 @@ async function fetchDailySparkline(
 // scope يحمل userId لتمريره لـgetDashboard (عزل درج الكاشير).
 export async function getKpiTrends(
   input: { branchId?: number },
-  scope: { scopedBranchId: number | null; role: string; userId: number },
+  scope: { scopedBranchId: number | null; role: string; userId: number; hideOpenShiftCash?: boolean },
 ): Promise<KpiTrends> {
   const db = getDb();
   const empty: KpiTrendPoint = { current: "0.00", previous: "0.00", deltaPct: 0, sparkline: [0, 0, 0, 0, 0, 0, 0] };
@@ -156,11 +156,20 @@ export async function getKpiTrends(
 
   const effectiveBranch = scope.scopedBranchId ?? input.branchId ?? null;
   const cashierOwn = isCashier(scope.role);
-  const branchFilterR = effectiveBranch != null ? sql`AND r.branchId = ${effectiveBranch}` : sql``;
-  const branchFilterE = sql`${effectiveBranch != null ? sql`AND e.branchId = ${effectiveBranch}` : sql``} ${cashierOwn ? sql`AND (e.shiftId IN (SELECT s_own.id FROM shifts s_own WHERE s_own.userId = ${scope.userId}) OR (e.shiftId IS NULL AND e.createdBy = ${scope.userId}))` : sql``}`;
-  const bucketFilterR = cashierOwn
-    ? sql`AND ((r.cashBucket = 'DRAWER' AND r.shiftId IN (SELECT s_own.id FROM shifts s_own WHERE s_own.userId = ${scope.userId})) OR (r.cashBucket IS NULL AND r.createdBy = ${scope.userId}))`
+  const hideOpenCash = scope.hideOpenShiftCash === true;
+  const blindOpenReceiptR = hideOpenCash
+    ? sql`AND NOT (r.cashBucket = 'DRAWER' AND r.shiftId IN (SELECT s_blind.id FROM shifts s_blind WHERE s_blind.shiftStatus = 'OPEN'))`
     : sql``;
+  const blindOpenExpenseE = hideOpenCash
+    ? sql`AND NOT (e.shiftId IN (SELECT s_blind.id FROM shifts s_blind WHERE s_blind.shiftStatus = 'OPEN'))`
+    : sql``;
+  const branchFilterR = effectiveBranch != null ? sql`AND r.branchId = ${effectiveBranch}` : sql``;
+  const branchFilterE = sql`${effectiveBranch != null ? sql`AND e.branchId = ${effectiveBranch}` : sql``} ${cashierOwn ? sql`AND (e.shiftId IN (SELECT s_own.id FROM shifts s_own WHERE s_own.userId = ${scope.userId}) OR (e.shiftId IS NULL AND e.createdBy = ${scope.userId}))` : sql``} ${blindOpenExpenseE}`;
+  const bucketFilterR = sql`${
+    cashierOwn
+      ? sql`AND ((r.cashBucket = 'DRAWER' AND r.shiftId IN (SELECT s_own.id FROM shifts s_own WHERE s_own.userId = ${scope.userId})) OR (r.cashBucket IS NULL AND r.createdBy = ${scope.userId}))`
+      : sql``
+  } ${blindOpenReceiptR}`;
 
   const branchFilterB = effectiveBranch != null ? sql`AND b.id = ${effectiveBranch}` : sql``;
   const drawerUserJoin = cashierOwn ? sql`AND s.userId = ${scope.userId}` : sql``;
@@ -323,12 +332,14 @@ export async function getKpiTrends(
       deltaPct: computeDelta(todayExpCur, todayExpPrev),
       sparkline: outflowSpark,
     },
-    drawerTotal: {
-      current: drawerCur,
-      previous: drawerPrev,
-      deltaPct: computeDelta(drawerCur, drawerPrev),
-      sparkline: [],
-    },
+    drawerTotal: scope.hideOpenShiftCash
+      ? { current: "0.00", previous: "0.00", deltaPct: null, sparkline: [] }
+      : {
+          current: drawerCur,
+          previous: drawerPrev,
+          deltaPct: computeDelta(drawerCur, drawerPrev),
+          sparkline: [],
+        },
     treasuryTotal: {
       current: treasuryCurStr,
       previous: treasuryPrevStr,

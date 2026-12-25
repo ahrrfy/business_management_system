@@ -32,7 +32,7 @@ export interface CredentialsMessageInput {
 export function buildCredentialsMessage(o: CredentialsMessageInput): string {
   const L: string[] = [];
   L.push(`أهلاً ${o.name}،`);
-  L.push("تمّ إنشاء حسابك في نظام الرؤية العربية للأعمال.");
+  L.push("تمّ إنشاء حسابك في نظام مكتبة ومطبعة العربية.");
   L.push("");
 
   // — معلوماتك —

@@ -266,8 +266,8 @@ export default function Users() {
           return (
             <span className="text-xs">
               {username ? <span className="block">{username}</span> : null}
-              {row.original.email ? <span className="block text-muted-foreground">{row.original.email}</span> : null}
-              {!username && !row.original.email ? "—" : null}
+              {row.original.email && !row.original.email.toLowerCase().endsWith(".local") ? <span className="block text-muted-foreground">{row.original.email}</span> : null}
+              {!username && (!row.original.email || row.original.email.toLowerCase().endsWith(".local")) ? "—" : null}
             </span>
           );
         },
@@ -413,7 +413,7 @@ export default function Users() {
   );
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-2.5">
       {err && <p className="text-sm text-destructive">{err}</p>}
       {customRoleId != null && (
         <p className="text-xs text-muted-foreground">

@@ -69,16 +69,22 @@ export function resolveColumnPresentation<T>(column: Column<T, unknown>): Resolv
   };
 }
 
-export function columnPresentationClass<T>(column: Column<T, unknown>): string {
+export function columnPresentationClass<T>(
+  column: Column<T, unknown>,
+  options?: { isHeader?: boolean },
+): string {
   const presentation = resolveColumnPresentation(column);
+  const isHeader = options?.isHeader === true;
   return [
     ALIGN_CLASS[presentation.align],
     presentation.width ? WIDTH_CLASS[presentation.width] : "",
     presentation.wrap ? "whitespace-normal [overflow-wrap:anywhere]" : "whitespace-nowrap",
     presentation.kind === "number" || presentation.kind === "money" ? "tabular-nums" : "",
-    presentation.kind === "code" ? "font-mono" : "",
-    presentation.kind === "actions" && column.columnDef.meta?.stickyActions !== false
-      ? "sticky end-0 z-10 bg-card/95 backdrop-blur-xs"
+    !isHeader && presentation.kind === "code" ? "font-mono" : "",
+    presentation.kind === "actions" && column.columnDef.meta?.stickyActions === true
+      ? isHeader
+        ? "sticky end-0 z-10 bg-muted"
+        : "sticky end-0 z-10 bg-card/95 backdrop-blur-xs"
       : "",
   ].filter(Boolean).join(" ");
 }

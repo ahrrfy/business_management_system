@@ -15,7 +15,7 @@ import {
   Home, TrendingUp, Scale, BookOpen, Landmark, Droplet,
   ScrollText, Search, FileText, SearchCheck, CreditCard,
   Package, RefreshCw, ClipboardList, AlertTriangle, FolderOpen, ListOrdered,
-  Calculator, Receipt, Banknote, Clock, Clock8, Palmtree, User, Archive,
+  Calculator, Receipt, Banknote, Clock8, Palmtree, User, Archive,
   Handshake, Recycle, Microscope, ShoppingCart, Users, Truck, Boxes,
   Wallet, Printer, Briefcase, Server, ShieldCheck, Factory, FileStack,
   LayoutDashboard, Star, MessageCircle, UserCheck, type LucideIcon,
@@ -122,9 +122,6 @@ const SECTIONS: Section[] = [
       { title: "تدقيق السالب التاريخي", desc: "محاكاة قراءة فقط لنقطة نشوء السالب وتصنيف كل خروج قبل أي معالجة محاسبية", href: "/reports/cash-remediation", icon: SearchCheck, gate: "manager", status: "ready" },
       { title: "النقد خارج وردية الكاشير", desc: "فصل معاملات الخزينة الادارية عن النقد اليتيم الحقيقي خارج تقارير الورديات", href: "/reports/cash-orphans", icon: AlertTriangle, gate: "manager", status: "ready" },
       { title: "تقرير المصروفات", desc: "بالفئة/جهة الصرف/الفترة", href: "/reports/expenses", icon: Receipt, gate: "manager", status: "ready" },
-      { title: "المصروفات اليومية", desc: "سجلّ المصروفات وإدخالها", href: "/expenses", icon: Banknote, gate: "all", status: "ready" },
-      { title: "سندات القبض والصرف", desc: "سجلّ السندات المستقلّة", href: "/vouchers", icon: Receipt, gate: "all", status: "ready" },
-      { title: "سجلّ الورديات (تقرير Z)", desc: "افتتاح/إغلاق + فروقات الصندوق", href: "/shifts", icon: Clock, gate: "all", status: "ready" },
     ],
   },
   {

@@ -18,11 +18,12 @@ export interface OpenShiftCard {
   cashIn: string;
   cashOut: string;
   openedAt: string;
+  blindCountProtected?: boolean;
 }
 
 export async function getOpenShifts(
   input: { branchId?: number },
-  scope: { scopedBranchId: number | null; role: string; userId: number },
+  scope: { scopedBranchId: number | null; role: string; userId: number; hideOpenShiftCash?: boolean },
 ): Promise<OpenShiftCard[]> {
   const db = getDb();
   if (!db) return [];
@@ -65,7 +66,25 @@ export async function getOpenShifts(
     `),
   );
 
+  const hideOpenCash = scope.hideOpenShiftCash === true;
   return rows.map((r) => {
+    const openedIso = r.openedAt instanceof Date ? r.openedAt.toISOString() : String(r.openedAt);
+    if (hideOpenCash) {
+      return {
+        shiftId: Number(r.shiftId),
+        branchId: Number(r.branchId),
+        branchName: String(r.branchName ?? ""),
+        userId: Number(r.userId),
+        userName: String(r.userName ?? ""),
+        shiftType: String(r.shiftType ?? "RETAIL"),
+        openingBalance: "0.00",
+        expectedCash: "0.00",
+        cashIn: "0.00",
+        cashOut: "0.00",
+        openedAt: openedIso,
+        blindCountProtected: true,
+      };
+    }
     const opening = money(r.openingBalance ?? 0);
     const cIn = money(r.cashIn ?? 0);
     const cOut = money(r.cashOut ?? 0);
@@ -80,7 +99,7 @@ export async function getOpenShifts(
       expectedCash: toDbMoney(opening.plus(cIn).minus(cOut)),
       cashIn: toDbMoney(cIn),
       cashOut: toDbMoney(cOut),
-      openedAt: r.openedAt instanceof Date ? r.openedAt.toISOString() : String(r.openedAt),
+      openedAt: openedIso,
     };
   });
 }

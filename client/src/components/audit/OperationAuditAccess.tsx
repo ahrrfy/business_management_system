@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { trpc } from "@/lib/trpc";
 import { AUDIT_LOGS_GATE, canSeeGate } from "@/lib/navVisibility";
 import type { OperationPolicy } from "@shared/operationPermissions";
@@ -5,53 +7,61 @@ import { History } from "lucide-react";
 import { Link, useLocation } from "wouter";
 
 /**
- * مدخل ثابت لسجلّ حركات الشاشة الحالية.
- *
- * التصميم (٣٠/٨/٢٦ — إصلاح تراكب): زرٌّ دائريٌّ مضغوطٌ (٤٠px) بلا نصٍّ افتراضاً،
- * يتوسّع عند التحويم/التركيز فيُظهر التسمية. البصمةُ الصغيرة تُلغي تراكبَه مع أزرار
- * البطاقات (خصوصاً واتساب في كانبان أوامر الشغل) الذي كان يبتلع النصّ الأصليّ.
- *
- * الموضع: `end-4 lg:bottom-4` — الحافّة الخلفيّة في RTL (يمين المستعمل، وفي أقصى
- * السطر بمعزلٍ عن سلطة السايدبار على `start`). Z-50 يبقي الزرّ فوق أيّ محتوًى.
+ * مدخل مباشر لسجلّ حركات الشاشة الحالية — يُحقَن في شريط رأس الشريط الجانبي والعلوي
+ * بدلاً من الزر العائم السفلي الذي كان يتصادم مع أزرار ترقيم الصفحات والتذييل.
  */
 export function OperationAuditAccess() {
   const me = trpc.auth.me.useQuery();
   const [location] = useLocation();
+  const [slots, setSlots] = useState<HTMLElement[]>([]);
   const screenPath = location.split("?", 1)[0] || "/";
-  const operationPolicy = !me.data?.isOwner && (me.data as { operationPolicyEnabled?: boolean })?.operationPolicyEnabled
-    ? (me.data as { resolvedOperationPolicy?: OperationPolicy }).resolvedOperationPolicy
-    : null;
-  const allowed = !!me.data && (me.data.isOwner === true || canSeeGate(AUDIT_LOGS_GATE, me.data.role, null, operationPolicy));
+
+  const operationPolicy =
+    !me.data?.isOwner &&
+    (me.data as { operationPolicyEnabled?: boolean })?.operationPolicyEnabled
+      ? (me.data as { resolvedOperationPolicy?: OperationPolicy })
+          .resolvedOperationPolicy
+      : null;
+  const allowed =
+    !!me.data &&
+    (me.data.isOwner === true ||
+      canSeeGate(AUDIT_LOGS_GATE, me.data.role, null, operationPolicy));
+
+  useEffect(() => {
+    if (typeof document === "undefined" || !allowed || screenPath === "/audit") return;
+    const syncSlots = () => {
+      const found = Array.from(
+        document.querySelectorAll<HTMLElement>("[data-audit-header-slot]"),
+      );
+      setSlots((prev) =>
+        prev.length === found.length && prev.every((el, i) => el === found[i])
+          ? prev
+          : found,
+      );
+    };
+    syncSlots();
+    const obs = new MutationObserver(syncSlots);
+    obs.observe(document.body, { childList: true, subtree: true });
+    return () => obs.disconnect();
+  }, [screenPath, allowed]);
 
   if (!allowed || screenPath === "/audit") return null;
 
-  return (
+  const btn = (
     <Link
       href={`/audit?screenPath=${encodeURIComponent(screenPath)}`}
       aria-label="عرض سجل حركات الشاشة الحالية"
-      title="سجلّ حركات الشاشة الحالية — من قام بماذا"
-      className="
-        group fixed z-50 print:hidden
-        bottom-[calc(5rem+env(safe-area-inset-bottom))] end-4
-        lg:bottom-4
-        inline-flex items-center gap-2
-        h-10 min-w-10 max-w-10
-        overflow-hidden
-        rounded-full border border-border bg-background/95 shadow-md backdrop-blur-sm
-        text-foreground/85 hover:text-foreground
-        pl-2 pr-2
-        transition-[max-width,box-shadow,background] duration-200 ease-out
-        hover:max-w-[220px] focus-visible:max-w-[220px]
-        hover:shadow-lg hover:bg-background
-        focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring
-      "
+      title="سجلّ حركات الشاشة الحالية"
+      className="inline-flex size-7 items-center justify-center rounded-md text-current opacity-80 transition-colors hover:bg-black/10 dark:hover:bg-white/10 hover:opacity-100"
     >
-      <span className="grid size-6 flex-none place-items-center">
-        <History aria-hidden className="size-4" />
-      </span>
-      <span className="whitespace-nowrap text-xs font-bold opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100">
-        سجلّ حركات الشاشة
-      </span>
+      <History aria-hidden className="size-4" />
     </Link>
+  );
+
+  if (slots.length === 0) return null;
+  return (
+    <>
+      {slots.map((slot, i) => createPortal(<span key={i}>{btn}</span>, slot))}
+    </>
   );
 }

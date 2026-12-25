@@ -4,7 +4,6 @@ import {
   CheckCircle2,
   Copy,
   RotateCcw,
-  Sparkles,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AppSelect } from "@/components/ui/AppSelect";
@@ -43,8 +42,8 @@ export function QuickRecipeTemplatePanel({
     <div className="rounded-lg border border-primary/20 bg-primary/5 p-3 space-y-3">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2 text-xs font-bold text-primary">
-          <Sparkles aria-hidden="true" className="size-4" />
-          <span>النسخ الذكي من وصفة سابقة (قالب)</span>
+          <Copy aria-hidden="true" className="size-4" />
+          <span>نسخ من وصفة سابقة (قالب)</span>
         </div>
         {lines.length > 0 && (
           <Button

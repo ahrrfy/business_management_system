@@ -1,4 +1,5 @@
 import { CO } from "./brand";
+import { getActivePrintDesign } from "./printDesignStore";
 import type { ReceiptBrowserData } from "./printTemplates";
 import type { ReceiptAssets } from "./receiptLayoutAssets";
 import {
@@ -20,20 +21,53 @@ export function drawReceiptHeader(
   data: ReceiptBrowserData,
   assets: ReceiptAssets,
 ): number {
+  const design = getActivePrintDesign().thermal80;
   let y = 8;
-  const logoSize = 52;
-  if (assets.logo)
-    ctx.drawImage(assets.logo, W - PAD - logoSize, y, logoSize, logoSize);
-  const textWidth = W - PAD * 2 - (assets.logo ? logoSize + 10 : 0);
+  const logoSize = design.showLogo ? Math.min(Math.max(design.logoSize, 32), 76) : 0;
+  if (design.showLogo && assets.logo) {
+    const natW = assets.logo.naturalWidth || logoSize;
+    const natH = assets.logo.naturalHeight || logoSize;
+    const scale = Math.min(logoSize / natW, logoSize / natH);
+    const drawW = Math.round(natW * scale);
+    const drawH = Math.round(natH * scale);
+    if (design.logoPosition === "top" || design.logoPosition === "center") {
+      const drawX = Math.round((W - drawW) / 2);
+      ctx.drawImage(assets.logo, drawX, y, drawW, drawH);
+      y += drawH + 6;
+    } else {
+      const drawX = W - PAD - logoSize + Math.round((logoSize - drawW) / 2);
+      const drawY = y + Math.round((logoSize - drawH) / 2);
+      ctx.drawImage(assets.logo, drawX, drawY, drawW, drawH);
+    }
+  }
+  const sideLogoReserve = design.showLogo && assets.logo && design.logoPosition === "right" ? logoSize + 10 : 0;
+  const textWidth = W - PAD * 2 - sideLogoReserve;
   const center = PAD + textWidth / 2;
+  const coNameStr = String(CO.name || "").trim();
+  const coShortStr = String(CO.short || "").trim();
+  const isCustomDynamicShort =
+    Boolean(coShortStr) &&
+    coShortStr !== "مكتبة العربية" &&
+    !coShortStr.includes("الرؤية");
+  const primaryTitle =
+    design.primaryTitle.trim() !== "مكتبة العربية"
+      ? design.primaryTitle.trim()
+      : isCustomDynamicShort
+        ? coShortStr
+        : "مكتبة العربية";
+  const legalCompany = design.showLegalCompany
+    ? (coNameStr && coNameStr !== primaryTitle ? coNameStr : coShortStr && coShortStr !== primaryTitle ? coShortStr : "")
+    : "";
+  const titlePx = Math.min(Math.max(design.primaryTitleSize || 26, 18), 32);
+  const legalPx = Math.min(Math.max(design.legalCompanySize || 14, 11), 19);
   const names = [
     {
-      text: CO.short || CO.sub,
-      font: "900 22px Cairo, sans-serif",
-      lineHeight: 24,
+      text: primaryTitle,
+      font: `900 ${titlePx}px Cairo, sans-serif`,
+      lineHeight: titlePx + 2,
     },
-    { text: CO.subtitle, font: "800 16px Cairo, sans-serif", lineHeight: 19 },
-    { text: CO.name, font: "700 14px Cairo, sans-serif", lineHeight: 17 },
+    ...(legalCompany ? [{ text: legalCompany, font: `700 ${legalPx}px Cairo, sans-serif`, lineHeight: legalPx + 4 }] : []),
+    ...(design.showSubtitle && CO.subtitle ? [{ text: CO.subtitle, font: "700 13px Cairo, sans-serif", lineHeight: 16 }] : []),
   ];
   let nameY = y;
   ctx.textAlign = "center";
@@ -48,7 +82,7 @@ export function drawReceiptHeader(
   y = Math.max(nameY, y + (assets.logo ? logoSize : 0)) + 9;
   receiptRule(ctx, y);
   y += 4;
-  if (assets.barcode) {
+  if (design.showBarcode && assets.barcode) {
     const width = Math.min(assets.barcode.width, W - PAD * 2);
     const barcodeHeight = Math.min(assets.barcode.height || 42, 42);
     ctx.drawImage(
@@ -77,13 +111,14 @@ export function drawReceiptHeader(
   };
   const dateTimeStr = [data.date, data.time?.trim()].filter(Boolean).join(" · ");
   meta(`رقم: ${data.receiptNumber}`, dateTimeStr);
-  if (data.cashierName || data.shiftId != null) {
-    const shiftText = data.shiftId != null ? `الوردية: #${data.shiftId}` : "";
-    if (data.cashierName && shiftText) {
-      meta(`الكاشير: ${data.cashierName}`, shiftText);
-    } else if (data.cashierName) {
-      meta(`الكاشير: ${data.cashierName}`);
-    } else {
+  if ((design.showCashier && data.cashierName) || (design.showShift && data.shiftId != null)) {
+    const shiftText = design.showShift && data.shiftId != null ? `الوردية: #${data.shiftId}` : "";
+    const cashierText = design.showCashier && data.cashierName ? `الكاشير: ${data.cashierName}` : "";
+    if (cashierText && shiftText) {
+      meta(cashierText, shiftText);
+    } else if (cashierText) {
+      meta(cashierText);
+    } else if (shiftText) {
       meta(shiftText);
     }
   }

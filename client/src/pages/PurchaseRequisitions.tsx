@@ -577,7 +577,7 @@ export default function PurchaseRequisitions() {
       <PageHeader
         title="طلبات الشراء الداخلية"
         icon={<ClipboardList aria-hidden className="size-5 text-primary" />}
-        description="الحاجة الداخلية تسبق أمر المورد؛ الإنشاء والإرسال والاعتماد والإلغاء مراحل منفصلة موثّقة."
+        description="تسجيل طلبات الاحتياج الداخلي واعتمادها قبل تحويلها لأمر شراء."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {me.data?.role === "admin" ? (
@@ -750,7 +750,7 @@ export default function PurchaseRequisitions() {
                     <AppSelect
                       id="requisition-product"
                       searchable
-                      searchPlaceholder="ابحث عن صنف أو SKU..."
+                      searchPlaceholder="ابحث عن صنف أو رمز الصنف..."
                       onSearchChange={setCatalogSearch}
                       value={productUnitId}
                       onValueChange={setProductUnitId}

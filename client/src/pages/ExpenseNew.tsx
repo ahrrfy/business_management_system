@@ -481,34 +481,32 @@ export default function ExpenseNew() {
       />
 
       {/* مصدر الصرف: نقدي أو صرف من المخزون (نثرية/تلف) */}
-      <Card className="py-2 gap-1.5">
-        <CardContent className="px-3 py-0 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex flex-wrap gap-1.5">
-            {sourceTabs.map((t) => (
-              <button
-                key={t.value}
-                type="button"
-                onClick={() => {
-                  setSource(t.value);
-                  setError("");
-                  if (t.value === "INTERNAL_USE") selectFirstCategoryOfBucket("SUPPLIES");
-                  if (t.value === "WASTAGE") selectFirstCategoryOfBucket("OTHER");
-                }}
-                className={cn(
-                  "rounded-full px-3 py-1 text-xs font-medium border transition",
-                  source === t.value
-                    ? "bg-primary text-primary-foreground border-primary"
-                    : "bg-transparent hover:bg-accent",
-                )}
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
-          <p className="text-xs text-muted-foreground">
-            {sourceTabs.find((t) => t.value === source)?.hint}
-          </p>
-        </CardContent>
+      <Card className="flex-col gap-2 px-3 py-2 sm:flex-row sm:items-center sm:justify-between">
+        <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-border/75 bg-muted/55 p-1">
+          {sourceTabs.map((t) => (
+            <button
+              key={t.value}
+              type="button"
+              onClick={() => {
+                setSource(t.value);
+                setError("");
+                if (t.value === "INTERNAL_USE") selectFirstCategoryOfBucket("SUPPLIES");
+                if (t.value === "WASTAGE") selectFirstCategoryOfBucket("OTHER");
+              }}
+              className={cn(
+                "inline-flex h-7.5 cursor-pointer select-none items-center rounded-lg border px-3 text-xs font-bold transition-all duration-150",
+                source === t.value
+                  ? "border-border/80 bg-background text-foreground shadow-xs"
+                  : "border-transparent text-muted-foreground hover:bg-background/60 hover:text-foreground",
+              )}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+        <p className="text-xs text-muted-foreground">
+          {sourceTabs.find((t) => t.value === source)?.hint}
+        </p>
       </Card>
 
       <Card>
@@ -644,8 +642,7 @@ export default function ExpenseNew() {
                           : ""}
                       </span>
                       <span className="mt-1 block text-xs text-muted-foreground">
-                        يظهر المصروف في معادلة إغلاق ورديتك المحددة ويُنقص النقد المتوقع
-                        فيها أياً كان نوع الوردية.
+                        يُخصم فوراً من النقد المتوقع في ورديتك النشطة.
                       </span>
                     </button>
                     <button
@@ -665,8 +662,7 @@ export default function ExpenseNew() {
                         الخزينة
                       </span>
                       <span className="mt-1 block text-xs text-muted-foreground">
-                        يُحفظ بلا صرف أو قيد؛ الاعتماد رقابي فقط، والتنفيذ المباشر
-                        من الخزينة إجراء مستقل باسم من سلّم النقد فعلياً.
+                        يُحفظ كطلب اعتماد بلا صرف حتى يُنفَّذ مستقلاً من الخزينة.
                       </span>
                     </button>
                   </div>
@@ -704,7 +700,6 @@ export default function ExpenseNew() {
                     <strong className="text-foreground">
                       {me.data?.name ?? `مستخدم #${me.data?.id ?? "—"}`}
                     </strong>
-                    . المنشئ هو منفذ الصرف من درج ورديته، والمعتمِد يبقى مراجعاً فقط.
                   </p>
                 </div>
               )}
@@ -717,8 +712,7 @@ export default function ExpenseNew() {
                   placeholder="0"
                 />
                 <p className="text-[11px] text-muted-foreground">
-                  النقدي فقط دون 500,000 د.ع من درج ورديتك يُنفذ فوراً؛ الحد وما
-                  فوقه وجميع الطرق غير النقدية تتحول إلى طلب اعتماد المالك.
+                  النقدي دون 500,000 د.ع من درج الوردية يُنفذ فوراً؛ وما فوقه أو غير النقدي يُرفع لاعتماد المالك.
                 </p>
               </div>
             </>

@@ -168,8 +168,8 @@ export default function ItemLedger() {
     try {
       const all = await fetchAllRows();
       exportRows(all, {
-        filename: `بطاقة-المنتج-${variant?.sku ?? picked?.variantId ?? ""}`,
-        title: "بطاقة المنتج (Kardex)",
+        filename: `بطاقة-الصنف-${variant?.sku ?? picked?.variantId ?? ""}`,
+        title: "بطاقة حركة الصنف",
         meta: [
           { label: "الفرع", value: branchLabel },
           { label: "الفترة", value: periodLabel },
@@ -197,10 +197,10 @@ export default function ItemLedger() {
     try {
       const all = await fetchAllRows();
       printReportDoc({
-        title: "بطاقة المنتج (Kardex)",
+        title: "بطاقة حركة الصنف",
         headerExtra: [
           { label: "المنتج", value: variant?.label ?? "—" },
-          { label: "SKU", value: variant?.sku ?? "—" },
+          { label: "رمز الصنف", value: variant?.sku ?? "—" },
           { label: "الفرع", value: branchLabel },
           { label: "الفترة", value: periodLabel },
           { label: "رصيد افتتاحي", value: formatQuantity(opening) },
@@ -281,8 +281,8 @@ export default function ItemLedger() {
 
   return (
     <ReportShell
-      title="بطاقة المنتج (Kardex)"
-      description="حركات منتج واحد زمنياً (وارد/صادر/تحويل/تسوية/مرتجع) مع رصيد متحرّك."
+      title="بطاقة حركة الصنف"
+      description="حركات الصنف زمنياً (وارد، صادر، تحويل، تسوية، مرتجع) مع الرصيد المتحرك."
       kpis={kpis}
       onExport={onExport}
       onPrint={onPrint}
@@ -292,7 +292,7 @@ export default function ItemLedger() {
         <div className="flex flex-wrap items-end gap-3">
           {/* منتقي المتغيّر */}
           <div className="flex flex-col gap-1 min-w-[260px]">
-            <label className="text-[11px] text-muted-foreground">المنتج (اسم/SKU/باركود)</label>
+            <label className="text-[11px] text-muted-foreground">الصنف (اسم / رمز الصنف / باركود)</label>
             <div className="relative">
               <UnifiedSearchInput
                 barcode={false}

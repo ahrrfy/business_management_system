@@ -5,7 +5,7 @@ import {
   ChevronDown,
   ChevronUp,
   Layers,
-  Sparkles,
+  SlidersHorizontal,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -36,8 +36,8 @@ export function PredictiveRecipeSuggestions({
   if (suggestionsQ.isLoading) {
     return (
       <div className="p-3.5 rounded-lg border border-dashed border-primary/30 bg-primary/5 flex items-center justify-center gap-2 text-xs text-muted-foreground">
-        <Sparkles className="size-4 text-primary animate-pulse" />
-        <span>جارٍ تحليل الصنف والاسم لاقتراح الوصفات الأكثر تطابقاً...</span>
+        <SlidersHorizontal aria-hidden className="size-4 text-primary" />
+        <span>جارٍ مطابقة الصنف والاسم لاقتراح الوصفات المشابهة...</span>
       </div>
     );
   }
@@ -51,11 +51,11 @@ export function PredictiveRecipeSuggestions({
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5">
         <div className="flex items-center gap-2">
           <div className="size-7 rounded-md bg-primary/20 text-primary flex items-center justify-center shrink-0">
-            <Sparkles className="size-4" />
+            <SlidersHorizontal aria-hidden className="size-4" />
           </div>
           <div>
             <h4 className="text-xs font-bold text-foreground flex items-center gap-2">
-              وصفات مقترحة لمنتجات مشابهة (ذكاء تنبؤي)
+              وصفات مقترحة لمنتجات مشابهة
               <Badge variant="secondary" className="text-[10px] font-normal py-0 px-1.5">
                 {suggestions.length} اقتراحات
               </Badge>

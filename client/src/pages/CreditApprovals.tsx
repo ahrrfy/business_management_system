@@ -105,24 +105,32 @@ export default function CreditApprovalsPage() {
   });
 
   return (
-    <div className="container mx-auto p-4 space-y-4">
+    <div className="max-w-7xl mx-auto space-y-3">
       <PageHeader
         title="موافقات الائتمان المُسبَقة"
         description="موافقة مؤقتة محددة السقف والمدة تُستعمل مرة واحدة — سلّم رقمها للكاشير."
       />
 
-      <div className="flex gap-1 rounded-lg border p-1 bg-muted/30 w-fit">
+      <div className="inline-flex items-center gap-1 rounded-xl border border-border/75 bg-muted/55 p-1 w-fit">
         <button
           type="button"
           onClick={() => setTab("create")}
-          className={tab === "create" ? "px-4 py-1.5 text-sm font-bold rounded-md bg-background shadow-sm inline-flex items-center gap-1" : "px-4 py-1.5 text-sm text-muted-foreground inline-flex items-center gap-1"}
+          className={`inline-flex h-7.5 cursor-pointer select-none items-center gap-1.5 rounded-lg border px-3 text-xs font-bold transition-all duration-150 ${
+            tab === "create"
+              ? "border-border/80 bg-background text-foreground shadow-xs"
+              : "border-transparent text-muted-foreground hover:bg-background/60 hover:text-foreground"
+          }`}
         >
           <Plus className="size-3.5" aria-hidden /> إنشاء موافقة
         </button>
         <button
           type="button"
           onClick={() => setTab("log")}
-          className={tab === "log" ? "px-4 py-1.5 text-sm font-bold rounded-md bg-background shadow-sm inline-flex items-center gap-1" : "px-4 py-1.5 text-sm text-muted-foreground inline-flex items-center gap-1"}
+          className={`inline-flex h-7.5 cursor-pointer select-none items-center gap-1.5 rounded-lg border px-3 text-xs font-bold transition-all duration-150 ${
+            tab === "log"
+              ? "border-border/80 bg-background text-foreground shadow-xs"
+              : "border-transparent text-muted-foreground hover:bg-background/60 hover:text-foreground"
+          }`}
         >
           <History className="size-3.5" aria-hidden /> السجلّ العامّ
         </button>
@@ -197,7 +205,7 @@ export default function CreditApprovalsPage() {
                     min={1}
                     max={1440}
                     onChange={(e) => setTtlMinutes(Number(e.target.value) || 60)}
-                    className="h-9 px-3 rounded-md border bg-transparent text-sm"
+                    className="h-9 px-3 rounded-md border border-input bg-transparent text-sm"
                   />
                 </div>
 
@@ -209,7 +217,7 @@ export default function CreditApprovalsPage() {
                     onChange={(e) => setNotes(e.target.value)}
                     maxLength={255}
                     placeholder="سبب الموافقة…"
-                    className="h-9 px-3 rounded-md border bg-transparent text-sm"
+                    className="h-9 px-3 rounded-md border border-input bg-transparent text-sm"
                   />
                 </div>
               </div>
@@ -489,7 +497,7 @@ function ApprovalsLog() {
           <DialogHeader>
             <DialogTitle>إلغاء موافقة ائتمان — {cancelTarget?.customerName}</DialogTitle>
             <DialogDescription>
-              ستُصبح الموافقة #{cancelTarget?.id} غير قابلة للاستعمال نهائياً (single-use). لا يمكن التراجع.
+              ستُصبح الموافقة #{cancelTarget?.id} غير قابلة للاستعمال نهائياً، ولا يمكن التراجع عن الإلغاء.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-1">

@@ -21,7 +21,7 @@ type Row = RouterOutputs["reports"]["courierPerformance"]["rows"][number];
 const dateCls = selectCls;
 
 const NOTE =
-  "قناتان لكل جهة: طلبات المتجر الإلكتروني (بتاريخ الطلب) وإرساليات الاستقبال/الفواتير (بتاريخ الإرسال). «المتعذّر» = طلب متجر سجّل له المندوب «تعذّر التسليم». زمن الدوران = متوسط الساعات من الإرسال إلى التوريد للإرساليات المُسوّاة. «العهدة القائمة» لقطة لحظية (لا تخصّ الفترة).";
+  "يشمل طلبات المتجر الإلكتروني (بتاريخ الطلب) وإرساليات الاستقبال (بتاريخ الإرسال)؛ «العهدة القائمة» لقطة لحظية حالية.";
 
 function ymdLocal(d: Date): string {
   const y = d.getFullYear();
@@ -140,7 +140,7 @@ export default function CourierPerformanceReport() {
       },
       {
         id: "codCollected",
-        header: "COD المُحصَّل",
+        header: "الدفع عند الاستلام المُحصَّل",
         accessorFn: (r) => Number(r.codCollected),
         cell: ({ row }) => <span dir="ltr" className="tabular-nums">{fmtAr(row.original.codCollected)}</span>,
       },
@@ -218,7 +218,7 @@ export default function CourierPerformanceReport() {
         { key: "failed", header: "متعذّر", map: (r) => r.failed },
         { key: "failRate", header: "معدّل التعذّر %", map: (r) => r.failRate },
         { key: "deliveredValue", header: "قيمة المُسلَّم", money: true, map: (r) => Number(r.deliveredValue) },
-        { key: "codCollected", header: "COD المُحصَّل", money: true, map: (r) => Number(r.codCollected) },
+        { key: "codCollected", header: "الدفع عند الاستلام المُحصَّل", money: true, map: (r) => Number(r.codCollected) },
         { key: "cnAssigned", header: "إرساليات استقبال", map: (r) => r.cnAssigned },
         { key: "cnDelivered", header: "سُلِّم (استقبال)", map: (r) => r.cnDelivered },
         { key: "cnReturned", header: "مرتجع/مشطوب", map: (r) => r.cnReturned + r.cnWrittenOff },
@@ -260,7 +260,7 @@ export default function CourierPerformanceReport() {
         { key: "delivered", label: "مُسلَّم", align: "left" },
         { key: "failed", label: "متعذّر", align: "left" },
         { key: "rate", label: "معدّل %", align: "left" },
-        { key: "cod", label: "COD المُحصَّل", align: "left" },
+        { key: "cod", label: "الدفع عند الاستلام المُحصَّل", align: "left" },
         { key: "custody", label: "عهدة قائمة", align: "left" },
       ],
       rows: rows.map((r) => ({
@@ -277,7 +277,7 @@ export default function CourierPerformanceReport() {
         ? [
             { label: "عدد الجهات", value: fmtAr(summary.parties) },
             { label: "المُسلَّم", value: fmtAr(summary.delivered) },
-            { label: "COD المُحصَّل", value: formatIqd(summary.codCollected), large: true, bold: true },
+            { label: "الدفع عند الاستلام المُحصَّل", value: formatIqd(summary.codCollected), large: true, bold: true },
           ]
         : undefined,
     });

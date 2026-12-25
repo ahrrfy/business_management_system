@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { confirm } from "@/lib/confirm";
 import { fmtDateTime } from "@/lib/date";
-import { notify } from "@/lib/notify";
+import { errMsg, notify } from "@/lib/notify";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { AlertTriangle, RefreshCw, RotateCcw } from "lucide-react";
 import type { ColumnDef } from "@tanstack/react-table";
@@ -70,8 +70,8 @@ export default function SystemHealth() {
       accessorKey: "lastError",
       header: "سبب الفشل الأخير",
       cell: ({ row }) => (
-        <p className="max-w-md whitespace-pre-wrap break-words text-xs text-destructive" dir="ltr">
-          {row.original.lastError?.trim() || "لم يُسجّل سبب للفشل."}
+        <p className="max-w-md whitespace-pre-wrap break-words text-xs text-destructive" dir="auto">
+          {row.original.lastError?.trim() ? errMsg(row.original.lastError.trim()) : "لم يُسجّل سبب للفشل."}
         </p>
       ),
       meta: { kind: "text", width: "wide", wrap: true },

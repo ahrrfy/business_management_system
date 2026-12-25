@@ -50,9 +50,9 @@ export function OperationalRadarCard({
                 <AlertTriangle className="size-5" aria-hidden />
               </div>
               <div>
-                <p className="text-sm font-semibold text-foreground">تعذّر التحقق الكامل من رادار العمليات</p>
+                <p className="text-sm font-semibold text-foreground">تعذّر التحقق الكامل من مؤشرات المراقبة المالية</p>
                 <p className="text-xs text-muted-foreground">
-                  تعذّر مسح بعض مؤشرات الشذوذ مؤقتاً بسبب خطأ في مصدر البيانات. يمكنك فتح رقيب الشذوذ مباشرة للتحقق.
+                  تعذّر مسح بعض مؤشرات المخالفات مؤقتاً بسبب خطأ في مصدر البيانات. يمكنك فتح رقيب الشذوذ مباشرة للتحقق.
                 </p>
               </div>
             </div>
@@ -76,9 +76,9 @@ export function OperationalRadarCard({
               <ShieldCheck className="size-5" aria-hidden />
             </div>
             <div>
-              <p className="text-sm font-semibold text-foreground">رادار العمليات سليم</p>
+              <p className="text-sm font-semibold text-foreground">مراقبة العمليات المالية سليمة</p>
               <p className="text-xs text-muted-foreground">
-                لم يُرصد أي شذوذ في الحسومات، التكاليف التاريخية، المرتجعات، أو تسلسل الترقيم.
+                لم تُرصد أي مخالفة في الحسومات، الكلف الدفترية، المرتجعات، أو تسلسل الترقيم.
               </p>
             </div>
           </div>
@@ -107,7 +107,7 @@ export function OperationalRadarCard({
             <div>
               <div className="flex items-center gap-2">
                 <CardTitle className="text-base font-semibold text-foreground">
-                  رادار الذكاء التشغيلي ومنع التلاعب
+                  مراقبة العمليات والمخالفات المالية
                 </CardTitle>
                 <span className="inline-flex items-center rounded-full bg-destructive/15 px-2 py-0.5 text-[11px] font-semibold text-destructive">
                   {fmtAr(radarAlerts.length)} مؤشرات
@@ -121,14 +121,14 @@ export function OperationalRadarCard({
                 {isDegraded && (
                   <span
                     className="inline-flex items-center rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground"
-                    title="تعذّر استكمال بعض مصادر الرادار"
+                    title="تعذّر استكمال بعض مصادر الفحص"
                   >
                     فحص جزئي
                   </span>
                 )}
               </div>
               <p className="text-xs text-muted-foreground">
-                كواشف حتمية رصدت إشارات شذوذ في العمليات النقدية أو البيعية تستوجب تدقيق الإدارة.
+                رصدت ضوابط الرقابة فروقات في العمليات النقدية أو البيعية تستوجب تدقيق الإدارة.
               </p>
             </div>
           </div>

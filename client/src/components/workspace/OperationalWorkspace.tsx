@@ -5,11 +5,11 @@ type WorkspaceBarVariant = "command" | "filters" | "status";
 
 const BAR_CLASS: Record<WorkspaceBarVariant, string> = {
   command:
-    "workspace-command-bar min-h-[var(--workspace-command-h)] border-b border-border/70 bg-background py-1",
+    "workspace-command-bar min-h-[var(--workspace-command-h)] rounded-2xl border border-border/80 bg-card/86 backdrop-blur-xl py-1 shadow-[0_2px_10px_-3px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,0.82)] dark:bg-[#131b28]/88 dark:shadow-[0_8px_22px_-8px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.08)]",
   filters:
-    "workspace-filter-bar min-h-[var(--workspace-toolbar-h)] rounded-md border border-border/70 bg-card py-0",
+    "workspace-filter-bar min-h-[var(--workspace-toolbar-h)] rounded-xl border border-border/80 bg-card/82 backdrop-blur-lg py-1 shadow-[0_1px_4px_rgba(15,23,42,0.04),inset_0_1px_0_rgba(255,255,255,0.72)] dark:bg-[#131b28]/82 dark:shadow-[0_4px_14px_-6px_rgba(0,0,0,0.42),inset_0_1px_0_rgba(255,255,255,0.06)]",
   status:
-    "workspace-status-bar sticky bottom-0 z-20 min-h-[var(--workspace-status-h)] border-t border-border/80 bg-card py-0 shadow-[0_-1px_4px_rgb(15_23_42/0.06)]",
+    "workspace-status-bar sticky bottom-0 z-20 min-h-[var(--workspace-status-h)] rounded-b-xl border-t border-border/80 bg-card/90 backdrop-blur-xl py-0 shadow-[0_-2px_8px_rgb(15_23_42/0.06)] dark:bg-[#131b28]/90",
 };
 
 export interface WorkspaceBarProps extends React.HTMLAttributes<HTMLDivElement> {

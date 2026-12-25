@@ -234,14 +234,14 @@ export function ReviewScopeActions({
           <DialogHeader>
             <DialogTitle>اضافة صنف مكتشف الى نطاق الجرد</DialogTitle>
             <DialogDescription>
-              ابحث بالاسم او SKU او الباركود لالحاق الصنف بنطاق الجلسة. عند الاضافة اثناء المراجعة تعود الجلسة الى العد لادخال كمية الصنف المضاف.
+              ابحث بالاسم أو رمز الصنف أو الباركود لإلحاق الصنف بنطاق الجلسة. عند الإضافة أثناء المراجعة تعود الجلسة إلى العد لإدخال كمية الصنف المضاف.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
             <Input
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="ابحث باسم الصنف او SKU او الباركود..."
+              placeholder="ابحث باسم الصنف أو رمز الصنف أو الباركود..."
               autoFocus
             />
             <div className="max-h-72 overflow-y-auto space-y-1.5 rounded border p-2">

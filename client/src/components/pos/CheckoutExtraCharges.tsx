@@ -50,7 +50,7 @@ export function CheckoutExtraCharges(props: {
         : D(0);
   const helperCopy =
     mode === "COD"
-      ? "مشمولة في إجمالي الفاتورة وتُحصَّل عند التسليم (COD) مع جهة التوصيل."
+      ? "مشمولة في إجمالي الفاتورة وتُحصَّل بالدفع عند الاستلام مع جهة التوصيل."
       : mode === "CREDIT"
         ? "مشمولة في إجمالي الفاتورة وتُقيَّد على حساب العميل (آجل) أو تُحصَّل جزئياً حسب المدفوع."
         : mode === "PARTIAL"
@@ -58,28 +58,34 @@ export function CheckoutExtraCharges(props: {
           : props.firstMethodLabel
             ? `تشمل الفاتورة الموحّدة وتُحصَّل مع إجمالي العملية عبر ${props.firstMethodLabel}.`
             : "تشمل الفاتورة الموحّدة وتُحصَّل مع إجمالي العملية.";
+  const showBody = expanded || services.length > 0 || approved.length > 0;
   return (
     <div
       className={
         props.alwaysExpanded
-          ? "space-y-2 text-xs"
+          ? "space-y-1.5 text-xs"
           : props.channel === "RECEPTION"
-            ? "shrink-0 max-h-56 overflow-y-auto border-b border-border px-3 py-2 space-y-2 text-xs"
-            : "shrink-0 border-b border-border px-3 py-2 space-y-2 text-xs"
+            ? showBody
+              ? "shrink-0 max-h-56 overflow-y-auto border-b border-border px-2.5 py-1.5 space-y-1.5 text-xs"
+              : "shrink-0 border-b border-border/60 px-2.5 py-1 text-xs"
+            : showBody
+              ? "shrink-0 border-b border-border px-2.5 py-1.5 space-y-1.5 text-xs"
+              : "shrink-0 border-b border-border/60 px-2.5 py-1 text-xs"
       }
     >
       {!props.alwaysExpanded && (
         <Button
           type="button"
-          variant={total.gt(0) ? "secondary" : "outline"}
+          variant={total.gt(0) ? "secondary" : "ghost"}
           size="sm"
+          className="h-6 px-2 text-[11.5px] font-bold text-primary hover:bg-primary/10"
           disabled={props.disabled}
           onClick={() => setOpen(!open)}
         >
-          أجور إضافية{total.gt(0) ? ` — ${formatIqd(total.toFixed(2))}` : ""}
+          {total.gt(0) ? `أجور إضافية — ${formatIqd(total.toFixed(2))}` : "+ أجور إضافية"}
         </Button>
       )}
-      {(expanded || services.length > 0 || approved.length > 0) && (
+      {showBody && (
         <div className="space-y-2">
           {services.map((line, index) => (
             <div key={index} className="flex gap-1 items-center">

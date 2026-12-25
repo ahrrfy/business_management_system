@@ -568,7 +568,7 @@ export default function UserEdit() {
           دلالة Enter-to-submit). لا يلفّ بطاقات الإجراءات المستقلة أسفله (إعادة تعيين كلمة المرور/
           إبطال الجلسات/2FA/الحذف) — لكلٍّ منها مطفَره الخاص. */}
       <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); submit(); }}>
-        <div className="grid gap-4 lg:grid-cols-2 items-start">
+        <div className="grid gap-4 lg:grid-cols-2">
           <Card>
             <CardHeader><CardTitle className="text-base">البيانات الأساسية</CardTitle></CardHeader>
             <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -667,7 +667,7 @@ export default function UserEdit() {
                     </span>
                   </Label>
                   <p className="text-[11px] text-muted-foreground">
-                يتجاوز كل اعتماد ثنائي على السندات (Maker-Checker + العتبات). لا يمكنك سحب الصفة عن نفسك.
+                يتجاوز الاعتماد الثنائي وسقوف العمليات على السندات. لا يمكنك سحب الصفة عن نفسك.
               </p>
                 </div>
               )}
@@ -687,12 +687,7 @@ export default function UserEdit() {
               <span className="text-muted-foreground">إلزام تغيير كلمة المرور عند أول دخول</span>
             </Label>
             <p id="user-mustchange-lock" className="text-[11px] text-muted-foreground">
-              يُرفَع عند إنشاء الحساب وحده، ويُخفَض تلقائياً حين يستهلك المستخدمُ رمزَ الاستعادة
-              ويختار كلمته. ولا يرفعه حفظُ هذا النموذج ولا إصدارُ رمزٍ جديد، لأنّ رفعه بلا كلمةٍ
-              جديدةٍ يُغيَّر إليها يُلزم بتغييرٍ لا سبيل إليه.
-            </p>
-            <p className="text-[11px] text-muted-foreground">
-              تُدار كلمة المرور ورموز الاستعادة الأحادية أو الحضورية (6 أرقام للوردية المفتوحة) من بطاقة «إدارة كلمة المرور والإنقاذ السريع» أسفل الصفحة.
+              يُرفَع عند إنشاء الحساب وحده، ويُخفَض تلقائياً عند تعيين المستخدم لكلمته الجديدة؛ وتُدار كلمات المرور ورموز الاستعادة من بطاقة «إدارة كلمة المرور» أسفل الصفحة.
             </p>
           </div>
             </CardContent>
@@ -806,11 +801,10 @@ export default function UserEdit() {
                 <div className="flex items-center gap-1.5">
                   <ShieldCheck aria-hidden="true" className="size-4 text-primary shrink-0" />
                   <span>
-                    يستند هذا الحساب إلى الدور المخصّص{" "}
+                    يستند إلى الدور المخصّص{" "}
                     <strong>«{selectedCustomRole?.label || `#${customRoleId}`}»</strong>
-                    .
-                  المصفوفة أدناه تتيح لك تخصيص استثناءات فردية لهذا المستخدم (منح أو حجب).
-                </span>
+                    {" "}— المصفوفة أدناه للاستثناءات الفردية فقط.
+                  </span>
                 </div>
                 <Link className="text-primary underline font-medium" href={`/roles/${customRoleId}/edit`}>
                 تعديل قالب الدور الأصلي

@@ -12,6 +12,7 @@ interface BranchBalanceCardProps {
     expected: string;
     opening: string;
     openShifts: number;
+    blindCountProtected?: boolean;
   };
   treasury?: {
     balance: string;
@@ -58,14 +59,27 @@ export function BranchBalanceCard({
             <Wallet className="h-3.5 w-3.5 text-[var(--sem-pos)]" />
             <span className="text-xs text-muted-foreground">نقد الدرج</span>
           </div>
-          <div className="text-xl font-bold tabular-nums mb-1" dir="ltr">
-            <LiveValue value={fmtAr(drawer.expected)} />
-          </div>
-          <div className="text-[11px] text-muted-foreground">
-            افتتاحي: <span dir="ltr" className="tabular-nums">{fmtAr(drawer.opening)}</span>
-            <span className="mx-1">·</span>
-            {drawer.openShifts.toLocaleString("ar-IQ-u-nu-latn")} وردية مفتوحة
-          </div>
+          {drawer.blindCountProtected ? (
+            <>
+              <div className="text-sm font-bold text-muted-foreground mb-1">
+                محجوب للجرد الأعمى
+              </div>
+              <div className="text-[11px] text-muted-foreground">
+                {drawer.openShifts.toLocaleString("ar-IQ-u-nu-latn")} وردية مفتوحة
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="text-xl font-bold tabular-nums mb-1" dir="ltr">
+                <LiveValue value={fmtAr(drawer.expected)} />
+              </div>
+              <div className="text-[11px] text-muted-foreground">
+                افتتاحي: <span dir="ltr" className="tabular-nums">{fmtAr(drawer.opening)}</span>
+                <span className="mx-1">·</span>
+                {drawer.openShifts.toLocaleString("ar-IQ-u-nu-latn")} وردية مفتوحة
+              </div>
+            </>
+          )}
         </div>
 
         {/* TREASURY (مخفي للكاشير) */}

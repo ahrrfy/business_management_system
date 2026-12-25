@@ -4,6 +4,7 @@
 // تركّز سحوبات بضاعة الأمانة (ضابط تعويضيّ لـSOD السحب أحاديّ الفاعل).
 // الجداول تعرض الجميع والأعلام ترتّب لا تحجب. تصدير Excel متعدد الأوراق (ورقة لكل كاشف).
 import { useState } from "react";
+import { Link, useLocation } from "wouter";
 import {
   ScopedBranchSelect,
   resolveScopedBranchFilter,
@@ -161,6 +162,7 @@ function SectionCard({
 }
 
 export default function AnomalyWatch() {
+  const [, navigate] = useLocation();
   const [period, setPeriod] = useState<PeriodValue>(WEEK_PERIOD);
   const [branchId, setBranchId] = useState<number | "">("");
   const [activeDraftActionId, setActiveDraftActionId] = useState<number | null>(null);
@@ -508,7 +510,7 @@ export default function AnomalyWatch() {
   return (
     <ReportShell
       title="رقيب الشذوذ"
-      description="كواشف حتمية لمنع تسرّب الأموال: بيع دون الكلفة، خصومات، مرتجعات، عجوزات، عكوس، سلامة الترقيم، وسحوبات الأمانة."
+      description="كواشف رقابية حتمية لرصد البيع دون الكلفة والخصومات والمرتجعات والعجوزات وفجوات الترقيم."
       note={NOTE}
       kpis={kpis}
       onExport={onExport}
@@ -808,13 +810,13 @@ export default function AnomalyWatch() {
               <span className="text-muted-foreground">
                 يمكنك متابعة ومعالجة كافة المسودات والطلبات المحفوظة من التبويب المخصص في مركز الاستقبال
               </span>
-              <a
+              <Link
                 href="/reception/operations?tab=drafts"
                 className="inline-flex items-center gap-1 font-bold text-primary hover:underline"
               >
                 <span>فتح تبويب الطلبات المحفوظة</span>
                 <ExternalLink className="size-3" />
-              </a>
+              </Link>
             </div>
             <DataTable<AW["fundedStaleDrafts"]["rows"][number]>
               {...DETECTOR_TABLE}
@@ -828,14 +830,14 @@ export default function AnomalyWatch() {
                   header: "الطلب",
                   meta: { kind: "code" },
                   cell: ({ row }) => (
-                    <a
+                    <Link
                       href={`/reception/operations?tab=drafts&draftId=${row.original.draftId}`}
                       className="font-bold font-mono text-primary hover:underline inline-flex items-center gap-1"
                       title="معاينة في تبويب الطلبات المحفوظة"
                     >
                       <span>{row.original.draftNumber}</span>
                       <ExternalLink className="size-2.5 opacity-60" />
-                    </a>
+                    </Link>
                   ),
                 },
                 txtCol("user", "المُنشئ", (r) => r.userName),
@@ -864,7 +866,7 @@ export default function AnomalyWatch() {
                         variant="outline"
                         className="h-7 px-2 text-[11px] gap-1"
                         onClick={() => {
-                          window.location.href = `/reception?draftId=${row.original.draftId}`;
+                          navigate(`/reception?draftId=${row.original.draftId}`);
                         }}
                         title="إكمال الطلب وتثبيته في الكاشير"
                       >
@@ -902,7 +904,7 @@ export default function AnomalyWatch() {
           {/* D12 (ش٦) — خفض إجمالي طلبٍ مموّل بعد القبض (من حدث تدقيق syncDraft) */}
           <SectionCard
             title="خفض إجمالي طلبٍ بعد قبض عربونه"
-            subtitle="خفضُ الطلب فوق المحتجز مشروعٌ — تكرارُه لدى موظفٍ إشارةُ تلاعبٍ بالأسعار بعد القبض. المؤشر: ≥٣ أحداثٍ بالفترة (من سجلّ التدقيق — best-effort)."
+            subtitle="خفضُ الطلب فوق المحتجز مشروعٌ — تكرارُه لدى موظفٍ إشارةُ تلاعبٍ بالأسعار بعد القبض. المؤشر: ≥٣ أحداثٍ بالفترة (من سجلّ التدقيق المتاح)."
             count={aw.kpis.flaggedFundedReducers}
             failed={failedSet.has("D12")}
           >

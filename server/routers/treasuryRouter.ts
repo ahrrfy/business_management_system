@@ -5,6 +5,7 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { hasOperationPolicy, operationDecision } from "@shared/operationPermissions";
+import { canViewDrawerCash } from "@shared/workOrderControlAuthority";
 import {
   acceptPendingTreasuryReceipt,
   getCashFlowSeries,
@@ -195,6 +196,7 @@ export const treasuryRouter = router({
         scopedBranchId: (ctx as { scopedBranchId: number | null }).scopedBranchId,
         role: ctx.user.role,
         userId: ctx.user.id,
+        hideOpenShiftCash: !canViewDrawerCash(ctx.user),
       });
     }),
 
@@ -279,6 +281,7 @@ export const treasuryRouter = router({
         scopedBranchId: (ctx as { scopedBranchId: number | null }).scopedBranchId,
         role: ctx.user.role,
         userId: ctx.user.id,
+        hideOpenShiftCash: !canViewDrawerCash(ctx.user),
       });
     }),
 
@@ -301,6 +304,7 @@ export const treasuryRouter = router({
         scopedBranchId,
         role: ctx.user.role,
         userId: ctx.user.id,
+        hideOpenShiftCash: !canViewDrawerCash(ctx.user),
       });
     }),
 

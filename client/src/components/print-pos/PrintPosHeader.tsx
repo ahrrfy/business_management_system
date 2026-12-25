@@ -28,7 +28,7 @@ import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
 
 export type OrderChannel = "WALK_IN" | "WHATSAPP" | "TELEGRAM" | "PHONE";
 
-const SHOP = "الرؤية العربية";
+const SHOP = "مكتبة ومطبعة العربية";
 const DEPT = "قسم الطباعة والاستنساخ";
 const fmt = (n: number) => Number(n || 0).toLocaleString("en-US");
 

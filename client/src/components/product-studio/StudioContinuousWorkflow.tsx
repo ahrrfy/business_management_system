@@ -9,8 +9,6 @@ import {
   Plus,
   RotateCcw,
   ScanLine,
-  Search,
-  Sparkles,
   X,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -200,7 +198,9 @@ export function StudioContinuousWorkflow({
     { search: debouncedManualQuery.trim() },
     {
       enabled:
-        manualSearchOpen &&
+        (manualSearchOpen ||
+          (debouncedManualQuery.trim().length >= 2 &&
+            debouncedManualQuery.trim() !== submittedBarcode)) &&
         debouncedManualQuery.trim().length >= 2 &&
         mockLookupData === null,
       retry: false,
@@ -575,6 +575,7 @@ export function StudioContinuousWorkflow({
     setSuccessBanner(null);
     setSubmittedBarcode(cleaned);
     setBarcodeInput(cleaned);
+    setManualQuery("");
     setManualSearchOpen(false);
     setSelectedAction(null);
     setReplaceTargetImageId(null);
@@ -1172,37 +1173,40 @@ export function StudioContinuousWorkflow({
       {/* ==================== الخطوة 1: مسح واستعلام المنتج ==================== */}
       {step === "SCAN" && (
         <div className="space-y-4" data-testid="workflow-step-scan">
-          {/* شريط المسح والبحث السريع */}
-          <Card className="border-border bg-card shadow-sm">
-            <CardContent className="p-3 sm:p-4 space-y-3">
-              <div className="flex items-center justify-between gap-2 border-b border-border/70 pb-2">
+          {/* شريط المسح والبحث الموحّد بنمط macOS */}
+          <Card className="border-border/80 bg-card/95 shadow-2xs">
+            <CardContent className="p-3 sm:p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
                 <span className="text-xs sm:text-sm font-bold text-foreground flex items-center gap-1.5">
                   <ScanLine aria-hidden className="size-4 text-primary" />
-                  <span>مسح واستعلام الباركود</span>
+                  <span>مسح الباركود أو البحث بالاسم</span>
                 </span>
-                <Button
-                  type="button"
-                  variant={manualSearchOpen ? "secondary" : "ghost"}
-                  size="sm"
-                  data-testid="btn-toggle-manual-search"
-                  onClick={() => {
-                    if (!manualSearchOpen && isUnregistered && submittedBarcode) {
-                      setPendingBarcodeToLink(submittedBarcode);
-                    }
-                    setManualSearchOpen((prev) => {
-                      const next = !prev;
-                      if (next) {
-                        setTimeout(() => manualSearchInputRef.current?.focus(), 0);
-                      }
-                      return next;
-                    });
-                  }}
-                  className="h-7 px-2 text-xs gap-1"
-                >
-                  <Search aria-hidden className="size-3.5" />
-                  <span>بحث بالاسم / الباركود</span>
-                </Button>
               </div>
+
+              {pendingBarcodeToLink && (
+                <div
+                  data-testid="pending-barcode-manual-hint"
+                  className="flex items-center justify-between gap-2 rounded-lg border border-primary/25 bg-primary/5 px-3 py-2 text-xs"
+                >
+                  <span className="text-foreground">
+                    الباركود الممسوح:{" "}
+                    <span className="font-mono font-bold dir-ltr inline-block px-1.5 py-0.5 bg-muted rounded">
+                      {pendingBarcodeToLink}
+                    </span>{" "}
+                    {canAttachBarcode
+                      ? "اختر المنتج المطابق لتصويره وربط الباركود به"
+                      : "اختر المنتج المطابق بالاسم لمتابعة التصوير فقط"}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setPendingBarcodeToLink(null)}
+                    aria-label="إلغاء الاحتفاظ بالباركود الممسوح"
+                    className="text-muted-foreground hover:text-foreground p-0.5 rounded"
+                  >
+                    <X aria-hidden className="size-3.5" />
+                  </button>
+                </div>
+              )}
 
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                 <div className="flex-1">
@@ -1211,6 +1215,7 @@ export function StudioContinuousWorkflow({
                     value={barcodeInput}
                     onChange={(val) => {
                       setBarcodeInput(val);
+                      setManualQuery(val);
                       if (!val.trim() && !targetProductId) {
                         setSubmittedBarcode(null);
                       }
@@ -1219,7 +1224,7 @@ export function StudioContinuousWorkflow({
                     onSubmit={(val) => handleStartSearch(val || barcodeInput)}
                     barcode={true}
                     disabled={isQueryLoading}
-                    placeholder="امسح الباركود أو اكتبه ثم اضغط Enter..."
+                    placeholder="امسح الباركود أو ابحث بالاسم أو رمز الصنف…"
                     className="w-full min-h-11"
                   />
                 </div>
@@ -1255,77 +1260,45 @@ export function StudioContinuousWorkflow({
                   </Button>
                 </div>
               </div>
-              {manualSearchOpen && (
-                <div className="space-y-2 border-t border-border/70 pt-3" data-testid="studio-manual-search-panel">
-                  {pendingBarcodeToLink && (
-                    <div
-                      data-testid="pending-barcode-manual-hint"
-                      className="flex items-center justify-between gap-2 rounded-lg border border-primary/25 bg-primary/5 px-3 py-2 text-xs"
-                    >
-                      <span className="text-foreground">
-                        الباركود الممسوح:{" "}
-                        <span className="font-mono font-bold dir-ltr inline-block px-1.5 py-0.5 bg-muted rounded">
-                          {pendingBarcodeToLink}
-                        </span>{" "}
-                        {canAttachBarcode
-                          ? "اختر المنتج المطابق لتصويره وربط الباركود به"
-                          : "اختر المنتج المطابق بالاسم لمتابعة التصوير فقط"}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setPendingBarcodeToLink(null)}
-                        aria-label="إلغاء الاحتفاظ بالباركود الممسوح"
-                        className="text-muted-foreground hover:text-foreground p-0.5 rounded"
-                      >
-                        <X aria-hidden className="size-3.5" />
-                      </button>
-                    </div>
-                  )}
-                  <UnifiedSearchInput
-                    ref={manualSearchInputRef}
-                    value={manualQuery}
-                    onChange={setManualQuery}
-                    barcode={false}
-                    debounceMs={0}
-                    placeholder="ابحث باسم المنتج أو الموديل أو الباركود..."
-                    className="w-full min-h-10"
-                  />
-                  {debouncedManualQuery.trim().length >= 2 && (
-                    <div className="max-h-56 overflow-y-auto rounded-lg border bg-background divide-y">
-                      {manualSearchQuery?.isLoading ? (
-                        <div className="p-3 text-center text-xs text-muted-foreground flex items-center justify-center gap-1.5">
-                          <Loader2 aria-hidden className="size-3.5 animate-spin" />
-                          <span>بحث في المنتجات...</span>
-                        </div>
-                      ) : manualSearchResults.length > 0 ? (
-                        manualSearchResults.map((row) => (
-                          <button
-                            key={`${row.productId}-${row.variantId ?? 0}`}
-                            type="button"
-                            onClick={() => handleSelectManualProduct(row)}
-                            className="flex w-full items-center justify-between gap-2 px-3 py-2 text-right text-xs hover:bg-muted transition-colors"
-                          >
-                            <div className="min-w-0">
-                              <div className="font-semibold text-foreground truncate">
-                                {row.productName}
-                                {row.variantName ? ` — ${row.variantName}` : ""}
-                              </div>
-                              <div className="text-[11px] text-muted-foreground font-mono" dir="ltr">
-                                {[row.sku, row.barcode].filter(Boolean).join(" · ") || `#${row.productId}`}
-                              </div>
+
+              {debouncedManualQuery.trim().length >= 2 &&
+                debouncedManualQuery.trim() !== submittedBarcode && (
+                  <div
+                    className="max-h-56 overflow-y-auto rounded-lg border bg-background divide-y"
+                    data-testid="studio-manual-search-panel"
+                  >
+                    {manualSearchQuery?.isLoading ? (
+                      <div className="p-3 text-center text-xs text-muted-foreground flex items-center justify-center gap-1.5">
+                        <Loader2 aria-hidden className="size-3.5 animate-spin" />
+                        <span>بحث في المنتجات...</span>
+                      </div>
+                    ) : manualSearchResults.length > 0 ? (
+                      manualSearchResults.map((row) => (
+                        <button
+                          key={`${row.productId}-${row.variantId ?? 0}`}
+                          type="button"
+                          onClick={() => handleSelectManualProduct(row)}
+                          className="flex w-full items-center justify-between gap-2 px-3 py-2 text-right text-xs hover:bg-muted transition-colors"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-semibold text-foreground truncate">
+                              {row.productName}
+                              {row.variantName ? ` — ${row.variantName}` : ""}
                             </div>
-                            <span className="shrink-0 text-primary font-semibold">اختيار</span>
-                          </button>
-                        ))
-                      ) : (
-                        <p className="p-3 text-center text-xs text-muted-foreground">
-                          لا توجد منتجات مطابقة للبحث.
-                        </p>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
+                            <div className="text-[11px] text-muted-foreground font-mono" dir="ltr">
+                              {[row.sku, row.barcode].filter(Boolean).join(" · ") || `#${row.productId}`}
+                            </div>
+                          </div>
+                          <span className="shrink-0 text-primary font-semibold">اختيار</span>
+                        </button>
+                      ))
+                    ) : (
+                      <p className="p-3 text-center text-xs text-muted-foreground">
+                        لا توجد منتجات مطابقة للبحث.
+                      </p>
+                    )}
+                  </div>
+                )}
             </CardContent>
           </Card>
 
@@ -1388,8 +1361,9 @@ export function StudioContinuousWorkflow({
               }
               setSubmittedBarcode(null);
               setBarcodeInput("");
+              setManualQuery("");
               setManualSearchOpen(true);
-              setTimeout(() => manualSearchInputRef.current?.focus(), 0);
+              setTimeout(() => searchInputRef.current?.focus(), 0);
             }}
           />
         </div>

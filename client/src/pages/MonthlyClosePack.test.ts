@@ -89,7 +89,7 @@ describe("MonthlyClosePack Excel contract", () => {
 
   it("يميّز الأساس الرسمي عن التقرير التشغيلي المشتق", () => {
     expect(monthlyAccountingBasisLabel("DOUBLE_ENTRY_ACTIVE")).toBe("الدفتر المزدوج المعتمد");
-    expect(monthlyAccountingBasisLabel("LEGACY_DERIVED")).toContain("OFF/SHADOW");
+    expect(monthlyAccountingBasisLabel("LEGACY_DERIVED")).toBe("تقرير تشغيلي مشتق (قبل التفعيل الرسمي)");
   });
 });
 

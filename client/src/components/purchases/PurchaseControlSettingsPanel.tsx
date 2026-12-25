@@ -119,7 +119,7 @@ export function PurchaseControlSettingsPanel() {
       <PageHeader
         title="ضوابط دورة المشتريات"
         icon={<Settings2 aria-hidden className="size-5 text-primary" />}
-        description="سياسة كل فرع لمسار الطلب، الطوارئ، المطابقة الثلاثية وإقفال الاستلامات غير المفوترة."
+        description="ضوابط الفرع لطلبات الشراء والاستثناءات وحدود المطابقة."
         actions={
           <div className="flex flex-wrap gap-2">
             {me.data?.role === "admin" ? (
@@ -200,8 +200,8 @@ export function PurchaseControlSettingsPanel() {
               </div>
               <PolicySwitch
                 id="purchase-block-uninvoiced-close"
-                label="حجب إقفال الشهر عند وجود GRN غير مفوتر"
-                description="يبقي GRNI والاستلامات غير المطابقة ظاهرة كمانع إقفال بدلاً من ترحيلها إلى شهر لاحق بصمت."
+                label="حجب إقفال الشهر عند وجود استلام غير مفوتر"
+                description="يبقي البضاعة المستلمة قيد الفوترة والاستلامات غير المطابقة ظاهرة كمانع إقفال."
                 checked={draft.blockUninvoicedReceiptsAtClose}
                 onCheckedChange={(value) => setDraft((current) => ({ ...current, blockUninvoicedReceiptsAtClose: value }))}
               />

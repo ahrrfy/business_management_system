@@ -37,11 +37,11 @@ import { trpc } from "@/lib/trpc";
 type ItemMode = "simple" | "raw_material" | "variants" | "service" | "bundle";
 
 const MODES: Array<{ v: ItemMode; label: string; Icon: typeof Package; hint: string }> = [
-  { v: "simple", label: "سلعة بسيطة", Icon: Package, hint: "منتج واحد بباركود واحد — كتاب/ملزمة/دفتر مفرد" },
-  { v: "raw_material", label: "مادة خام", Icon: FlaskConical, hint: "ورق/حبر/مادة تشغيل تُستهلك في الوصفات وأوامر العمل ولا تظهر في البيع" },
-  { v: "variants", label: "سلعة بمتغيّرات", Icon: Layers, hint: "ألوان/قياسات — كل تركيبة منتج مستقل بباركوده" },
-  { v: "service", label: "خِدمة", Icon: Wrench, hint: "بلا مخزون — تصوير/تجليد/تصميم" },
-  { v: "bundle", label: "بكج (باندل)", Icon: Boxes, hint: "منتج مركّب من عدّة منتجات يُباع كوحدة — طقم مدرسي/هدية" },
+  { v: "simple", label: "سلعة بسيطة", Icon: Package, hint: "منتج مفرد بباركود واحد أو أكثر" },
+  { v: "raw_material", label: "مادة خام", Icon: FlaskConical, hint: "خامة تشغيل للإنتاج وأوامر العمل" },
+  { v: "variants", label: "سلعة بمتغيّرات", Icon: Layers, hint: "ألوان وقياسات بباركود مستقل لكل تركيبة" },
+  { v: "service", label: "خِدمة", Icon: Wrench, hint: "خدمة بلا مخزون (تصوير، تجليد، تصميم)" },
+  { v: "bundle", label: "بكج (باندل)", Icon: Boxes, hint: "طقم مركّب من عدة منتجات" },
 ];
 
 const TITLE: Record<ItemMode, string> = {
@@ -158,7 +158,7 @@ export default function ProductNew() {
   }
 
   return (
-    <div className="mx-auto max-w-6xl space-y-4 pb-28">
+    <div className="mx-auto max-w-6xl space-y-3 pb-24">
       <PageHeader
         title={TITLE[mode]}
         breadcrumbs={[{ label: "المنتجات", href: "/products" }, { label: "إضافة منتج" }]}
@@ -190,7 +190,7 @@ export default function ProductNew() {
               }
               setMode(t.v);
             }}
-            className={`inline-flex items-center gap-2 rounded-md px-4 py-2 text-sm font-semibold transition-colors ${
+            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-semibold transition-colors ${
               mode === t.v ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
             }`}
             title={t.hint}
@@ -222,7 +222,7 @@ export default function ProductNew() {
           savedMessage="تم حفظ المنتج ومتغيّراته"
           barHint={
             <>
-              سيُحفظ <b className="text-foreground" dir="ltr">{model.variants.length}</b> منتج مخزنيّ مستقل تحت منتج واحد — كلٌّ بباركوداته ورصيده لكل فرع.
+              سيُحفظ <b className="text-foreground" dir="ltr">{model.variants.length}</b> متغيّر مخزني مستقل.
             </>
           }
         >

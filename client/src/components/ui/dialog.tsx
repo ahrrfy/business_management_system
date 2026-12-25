@@ -127,7 +127,7 @@ function DialogContent({
          data-slot="dialog-content"
          onEscapeKeyDown={handleEscapeKeyDown}
          className={cn(
-           "bg-background data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 fixed top-[50%] left-[50%] z-50 grid max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] sm:w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] gap-4 overflow-y-auto rounded-[var(--ui-radius-dialog)] border p-6 shadow-[var(--ui-shadow-dialog)] duration-200 sm:max-w-lg",
+           "bg-popover/95 backdrop-blur-2xl data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 fixed top-[50%] left-[50%] z-50 grid max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] sm:w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] gap-4 overflow-y-auto rounded-2xl border border-border/85 p-6 shadow-[0_24px_64px_-16px_rgba(15,23,42,0.28),inset_0_1px_0_rgba(255,255,255,0.75)] dark:shadow-[0_28px_72px_-16px_rgba(0,0,0,0.78),inset_0_1px_0_rgba(255,255,255,0.09)] duration-200 sm:max-w-lg",
            className
          )}
          {...props}

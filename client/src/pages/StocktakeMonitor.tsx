@@ -743,7 +743,6 @@ export default function StocktakeMonitor() {
             ? `${nf(activeWorkerCount)} نشط · ${nf(removedAssignments.length)} أُزيلوا مع حفظ السجل`
             : submittedCount > 0 ? `${nf(submittedCount)} سلّموا العدّ` : "الكل يعمل الآن"}
         />
-        <Stat label="سياسة الحركة أثناء الجرد" value="البيع مستمر" sub="الحركات اللاحقة تُصحَّح آلياً في المراجعة" />
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
@@ -891,7 +890,7 @@ export default function StocktakeMonitor() {
                   debounceMs={0}
                   value={countSearch}
                   onChange={setCountSearch}
-                  placeholder="بحث في العدّات: اسم / SKU…"
+                  placeholder="بحث في العدّات: اسم / رمز الصنف…"
                   className="w-48"
                   inputClassName="h-8 text-xs"
                 />

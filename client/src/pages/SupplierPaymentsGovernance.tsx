@@ -257,8 +257,6 @@ export default function SupplierPaymentsGovernance() {
         title="حوكمة سداد الموردين"
         description="تخصيص دفعات المورد واستردادها بمستند ودليل واعتماد مستقل."
         icon={<HandCoins aria-hidden className="size-6" />}
-        backHref="/purchases"
-        backLabel="المشتريات"
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <AppSelect

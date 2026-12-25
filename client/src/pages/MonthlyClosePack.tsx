@@ -109,7 +109,7 @@ export function monthlyAccountingBasisLabel(
 ): string {
   return basis === "DOUBLE_ENTRY_ACTIVE"
     ? "الدفتر المزدوج المعتمد"
-    : "تقرير تشغيلي مشتق (OFF/SHADOW)";
+    : "تقرير تشغيلي مشتق (قبل التفعيل الرسمي)";
 }
 
 /** صفوف حزمة الشهر المسطّحة — مصدر واحد يُشارَك بين الطباعة والتصدير.
@@ -280,9 +280,10 @@ export default function MonthlyClosePack() {
   const utils = trpc.useUtils();
   const me = trpc.auth.me.useQuery();
   const isAdmin = me.data?.role === "admin";
+  const canChooseBranch = isAdmin || me.data?.isOwner === true;
   const permissionsOverride = (me.data?.permissionsOverride ??
     null) as PermissionMap | null;
-  const branches = trpc.branches.list.useQuery(undefined, { enabled: isAdmin });
+  const branches = trpc.branches.list.useQuery(undefined, { enabled: canChooseBranch });
 
   const q = trpc.reports.monthlyClosePack.useQuery({
     month,
@@ -514,7 +515,7 @@ export default function MonthlyClosePack() {
             ariaLabel="شهر الإقفال"
           />
         </div>
-        {isAdmin && (
+        {canChooseBranch && (
           <div className="flex items-center gap-1.5">
             <label className="text-[11px] text-muted-foreground">الفرع</label>
             <AppSelect
@@ -695,7 +696,7 @@ export default function MonthlyClosePack() {
                         </Button>
                         <span className="text-xs text-muted-foreground">
                           {useYearEnd
-                            ? "ديسمبر في وضع ACTIVE يُستكمل من الإقفال السنوي بعد ترحيل الأرباح المحتجزة."
+                            ? "شهر كانون الأول في الوضع الفعّال الرسمي يُستكمل من الإقفال السنوي بعد ترحيل الأرباح المحتجزة."
                             : actionReadiness.isLoading ||
                                 (isDecember &&
                                   doubleEntryAvailability.isLoading)

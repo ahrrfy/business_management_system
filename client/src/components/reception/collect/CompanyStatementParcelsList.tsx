@@ -258,7 +258,7 @@ export function CompanyStatementParcelsList({
                   </div>
                 </div>
                 <div className="text-end">
-                  <span className="text-xs text-muted-foreground block">المتبقي للتوريد (COD)</span>
+                  <span className="text-xs text-muted-foreground block">المتبقي للتوريد (الدفع عند الاستلام)</span>
                   <span className="font-extrabold text-sm tabular-nums text-foreground">
                     {fmt(cod.toFixed(2))} د.ع
                   </span>

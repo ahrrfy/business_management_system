@@ -219,7 +219,7 @@ export function StorefrontVariantChoices({
                   return (
                     <div
                       key={unit.productUnitId}
-                      className={`flex items-center justify-between gap-2 rounded-xl border px-2.5 py-2 ${selected ? "border-[var(--store-brand)] bg-[#eff6ff] dark:border-blue-500 dark:bg-blue-950/30" : "border-slate-200 dark:border-slate-700"}`}
+                      className={`flex items-center justify-between gap-2 rounded-xl border px-2.5 py-2 ${selected ? "border-[var(--store-brand)] bg-[#0A6B53]/[0.07] dark:border-emerald-500 dark:bg-emerald-950/30" : "border-slate-200 dark:border-slate-700"}`}
                     >
                       <button
                         type="button"

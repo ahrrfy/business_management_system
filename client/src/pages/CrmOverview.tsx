@@ -8,7 +8,7 @@
  * 4. الحسابات والديون والتحصيل (Finance)
  *
  * مع مؤشرات الأداء الستة المعتمدة بالعقد (Feature 18)، وروابط الوصول السريع الأربعة،
- * وبوابات الأجنحة الهرمية، والبحث المباشر عن الزبون لفتح الملف الشامل 360° بضغطة زر واحدة.
+ * وبوابات الأجنحة الهرمية، والبحث المباشر عن الزبون لفتح ملف الزبون بضغطة زر واحدة.
  *
  * متوافق تماماً مع حراس المستودع: صفر إيموجي، صفر جداول خام، توكنز دلالية حصراً،
  * حماية الصلاحيات المالية (RoleGate)، وطباعة رسمية A4 عبر printReportDoc.
@@ -32,7 +32,6 @@ import {
   MessageSquarePlus,
   FileText,
   Clock,
-  Sparkles,
   ArrowUpRight,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -146,10 +145,11 @@ export default function CrmOverview() {
   const metrics = useMemo(() => {
     const feedbacks = feedbackQ.data ?? [];
     const totalFeedbacks = feedbacks.length;
-    const avgRating = totalFeedbacks > 0
+    const hasFeedbacks = totalFeedbacks > 0;
+    const avgRating = hasFeedbacks
       ? (feedbacks.reduce((sum, item) => sum + (item.rating || 0), 0) / totalFeedbacks).toFixed(1)
       : "0.0";
-    const satisfactionRate = totalFeedbacks > 0 ? Math.round((Number(avgRating) / 5) * 100) : 100;
+    const satisfactionRate = hasFeedbacks ? Math.round((Number(avgRating) / 5) * 100) : null;
     const pendingComplaints = feedbacks.filter((i) => i.issueStatus === "NEW" || i.issueStatus === "IN_PROGRESS").length;
 
     const oppCounts = salesPipelineQ.data?.opportunityCounts;
@@ -173,6 +173,7 @@ export default function CrmOverview() {
     }
 
     return {
+      hasFeedbacks,
       satisfactionScore: avgRating,
       satisfactionRate,
       pendingComplaintsCount: pendingComplaints,
@@ -207,7 +208,7 @@ export default function CrmOverview() {
         { key: "wing", label: "الجناح المسؤول" },
       ],
       rows: [
-        { metric: "معدل رضا الزبائن", value: `${metrics.satisfactionScore} / 5.0 (${metrics.satisfactionRate}%)`, status: Number(metrics.satisfactionScore) >= 4 ? "ممتاز" : "يحتاج متابعة", wing: "خدمة ورعاية الزبائن" },
+        { metric: "معدل رضا الزبائن", value: metrics.hasFeedbacks ? `${metrics.satisfactionScore} / 5.0 (${metrics.satisfactionRate}%)` : "بلا تقييمات بعد", status: !metrics.hasFeedbacks ? "بلا تقييمات بعد" : Number(metrics.satisfactionScore) >= 4 ? "ممتاز" : "يحتاج متابعة", wing: "خدمة ورعاية الزبائن" },
         { metric: "الشكاوى قيد المتابعة", value: `${metrics.pendingComplaintsCount} شكوى`, status: metrics.pendingComplaintsCount === 0 ? "مستقر" : "مفتوحة", wing: "خدمة ورعاية الزبائن" },
         { metric: "الصفقات الجارية في المسار", value: `${metrics.activeDealsCount} صفقة`, status: metrics.activeDealsCount > 0 ? "نشط" : "راكد", wing: "المبيعات وعروض الأسعار" },
         { metric: "الحملات الإعلانية النشطة", value: `${metrics.activeCampaignsCount} حملة`, status: metrics.activeCampaignsCount > 0 ? "جارية" : "لا توجد حملات", wing: "التسويق والكوبونات والولاء" },
@@ -216,7 +217,7 @@ export default function CrmOverview() {
       ],
       summary: [
         { label: "الصفقات الجارية", value: `${metrics.activeDealsCount}` },
-        { label: "معدل الرضا العام", value: `${metrics.satisfactionRate}%` },
+        { label: "معدل الرضا العام", value: metrics.hasFeedbacks ? `${metrics.satisfactionRate}%` : "بلا تقييمات بعد" },
         ...(canViewReports ? [{ label: "إجمالي الذمم القائمة", value: `${fmtAr(metrics.totalReceivablesBalance)} د.ع`, large: true, bold: true }] : []),
       ],
     });
@@ -228,9 +229,15 @@ export default function CrmOverview() {
       label: "معدل رضا الزبائن",
       icon: Star,
       iconCls: "text-[var(--sem-warn)]",
-      val: `${metrics.satisfactionScore} / 5`,
-      chip: `${metrics.satisfactionRate}% رضا`,
-      chipCls: Number(metrics.satisfactionScore) >= 4.0 ? "bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]" : Number(metrics.satisfactionScore) >= 3.0 ? "bg-[var(--sem-warn-bg)] text-[var(--sem-warn)]" : "bg-[var(--sem-neg-bg)] text-[var(--sem-neg)]",
+      val: metrics.hasFeedbacks ? `${metrics.satisfactionScore} / 5` : "—",
+      chip: metrics.hasFeedbacks ? `${metrics.satisfactionRate}% رضا` : "بلا تقييمات بعد",
+      chipCls: !metrics.hasFeedbacks
+        ? "bg-muted text-muted-foreground"
+        : Number(metrics.satisfactionScore) >= 4.0
+          ? "bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]"
+          : Number(metrics.satisfactionScore) >= 3.0
+            ? "bg-[var(--sem-warn-bg)] text-[var(--sem-warn)]"
+            : "bg-[var(--sem-neg-bg)] text-[var(--sem-neg)]",
     },
     {
       id: "complaints",
@@ -301,7 +308,7 @@ export default function CrmOverview() {
         }
       />
 
-      {/* 2. شريط البحث السريع والملف الشامل 360° للزبون */}
+      {/* 2. شريط البحث السريع وملف الزبون */}
       <Card className="border-primary/20 bg-card/60 backdrop-blur-sm">
         <CardHeader className="pb-3">
           <div className="flex items-center justify-between gap-3 flex-wrap">
@@ -310,16 +317,12 @@ export default function CrmOverview() {
                 <User className="size-5" aria-hidden />
               </div>
               <div>
-                <CardTitle className="text-base font-bold">الملف الشامل 360° للزبون</CardTitle>
+                <CardTitle className="text-base font-bold">ملف الزبون</CardTitle>
                 <CardDescription className="text-xs">
-                  ابحث بالاسم، الهاتف (07xx)، أو امسح الباركود لفتح بطاقة العميل وسجل المعاملات والديون فوراً
+                  ابحث بالاسم، الهاتف (07xx)، أو امسح الباركود لفتح بطاقة الزبون وسجل المعاملات والديون فوراً
                 </CardDescription>
               </div>
             </div>
-            <Badge variant="outline" className="gap-1 text-xs">
-              <Sparkles className="size-3 text-primary" aria-hidden />
-              <span>وصول فوري موحّد</span>
-            </Badge>
           </div>
         </CardHeader>
         <CardContent className="pt-0">
@@ -444,7 +447,7 @@ export default function CrmOverview() {
         </div>
       </div>
 
-      {/* 6. درج الملف الشامل للزبون 360° */}
+      {/* 6. درج ملف الزبون */}
       {dossierCustomerId && (
         <CustomerDossierDrawer
           customerId={dossierCustomerId}

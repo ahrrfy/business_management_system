@@ -352,7 +352,7 @@ export default function HrRemediation() {
         <PageHeader title="المعالجة التصحيحية للموارد البشرية" description="شاشة محصورة بمالك النظام لتشخيص ومعالجة حوادث السلف والرواتب وإنهاء الخدمة." />
         <Card><CardContent className="p-6 flex items-center gap-3 text-sm text-muted-foreground">
           <ShieldAlert className="size-5 text-destructive shrink-0" />
-          <span>الوصول إلى أدوات التدقيق الجاف (DRY-RUN) والمعالجة التصحيحية محصور بحساب مالك النظام النشط.</span>
+          <span>الوصول إلى أدوات التدقيق (معاينة تجريبية بلا حفظ) والمعالجة التصحيحية محصور بحساب مالك النظام النشط.</span>
         </CardContent></Card>
       </div>
     );
@@ -363,7 +363,7 @@ export default function HrRemediation() {
     <div className="space-y-4">
       <PageHeader
         title="المعالجة التصحيحية للموارد البشرية"
-        description="فحص تشخيصي غير مُعدِّل (DRY-RUN) لحالات السلف المنتهية والرواتب المصروفة وإنهاء الخدمة بأثر رجعي."
+        description="تشخيص الحالات العالقة (معاينة تجريبية بلا حفظ) للسلف المنتهية والرواتب المصروفة وإنهاء الخدمة بأثر رجعي."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <AppSelect aria-label="فترة التدقيق" value={period} onValueChange={setPeriod} className="w-36">
@@ -387,7 +387,7 @@ export default function HrRemediation() {
           <FlaskConical className="size-4 shrink-0 text-[var(--sem-warn)] mt-0.5" aria-hidden />
           <div className="space-y-1">
             <div className="font-semibold text-[var(--sem-warn)]">
-              وضع التدقيق القرائي الآمن (DRY-RUN) — لا يتم تعديل أي سجل تلقائياً
+              وضع التدقيق الآمن (معاينة تجريبية بلا حفظ) — لا يُعدَّل أي سجل تلقائياً
             </div>
             <p className="text-muted-foreground">
               {data
@@ -431,7 +431,7 @@ export default function HrRemediation() {
           {data.pendingAdvanceReceipts.length > 0 && (
             <Card className="border-[var(--sem-warn)]/40"><CardContent className="p-3 text-xs flex items-center gap-2">
               <AlertTriangle className="size-4 text-[var(--sem-warn)] shrink-0" />
-              <span>توجد {data.pendingAdvanceReceipts.length} سندات صرف سلف بانتظار الاعتماد (PENDING_APPROVAL) بمجموع <strong dir="ltr" className="tabular-nums">{iqd(data.summary.pendingAdvanceReceiptAmount)} د.ع</strong>.</span>
+              <span>توجد {data.pendingAdvanceReceipts.length} سندات صرف سلف بانتظار الاعتماد بمجموع <strong dir="ltr" className="tabular-nums">{iqd(data.summary.pendingAdvanceReceiptAmount)} د.ع</strong>.</span>
             </CardContent></Card>
           )}
 

@@ -200,7 +200,7 @@ export default function DigitalWallets() {
     <div className="space-y-4">
       <PageHeader
         title="أرصدة أجهزة المزوّدين"
-        description="يعرض ما دفعناه مسبقاً لكل جهاز مزوّد، وما عُلّق لعمليات بيع لم تكتمل، وما يمكن البيع به الآن."
+        description="متابعة الأرصدة المدفوعة مسبقاً والمبالغ المعلّقة والمتاح للبيع لكل جهاز."
         actions={
           <Button size="sm" onClick={openAdd} disabled={!digitalAccess.can("digitalCards.wallets.create") || prepaidProviders.length === 0}>
             <Plus className="size-4" /> محفظة جديدة

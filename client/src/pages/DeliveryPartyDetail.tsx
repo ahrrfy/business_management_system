@@ -691,7 +691,7 @@ function CommissionRuleTab({ partyId, canEdit }: { partyId: number; canEdit: boo
               <MoneyInput value={previewFee} onChange={setPreviewFee} ariaLabel="أجرة التوصيل للمعاينة" />
             </div>
             <div className="space-y-1">
-              <label className="text-xs font-bold">قيمة الطلب (COD)</label>
+              <label className="text-xs font-bold">قيمة الطلب (الدفع عند الاستلام)</label>
               <MoneyInput value={previewOrder} onChange={setPreviewOrder} ariaLabel="قيمة الطلب للمعاينة" />
             </div>
             <div className="space-y-1">
@@ -863,7 +863,7 @@ function SettingsTab({ party, canManage, canRecover, onChanged }: { party: Party
               <MoneyInput value={form.floatLimit} onChange={(v) => setForm({ ...form, floatLimit: v })} className="mt-1 h-10 text-end tabular-nums" ariaLabel="سقف العهدة" />
             </label>
           </div>
-          <label className="block text-sm font-bold">عتبة تاخير الطرد المفتوح SLA (بالايام — 0 لايقاف الحجب)
+          <label className="block text-sm font-bold">مهلة التوصيل للطرد المفتوح (بالأيام — 0 لإيقاف الحجب)
             <Input
               type="number"
               min={0}

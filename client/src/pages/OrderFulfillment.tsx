@@ -10,7 +10,7 @@ import { OrderRowQuickActions } from "@/components/store-admin/OrderRowQuickActi
  */
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { useSearch } from "wouter";
-import { AlertTriangle, Check, CheckCircle2, ClipboardList, Eye, Loader2, MapPin, Package, PackageCheck, Printer, RefreshCw, Store, Trophy, Truck, UserCheck, Volume2, VolumeX } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Eye, Info, MapPin, PackageCheck, RefreshCw, Store, Trophy, Truck, UserCheck, Volume2, VolumeX } from "lucide-react";
 import { ReceptionCommandAlert } from "@/components/reception/ReceptionCommandAlert";
 import { ReceptionDuplicateAlertView } from "@/components/reception/ReceptionDuplicateAlert";
 import { canCheckReceptionDuplicates, type ReceptionDuplicateResult } from "@shared/receptionDuplicateOrders";
@@ -53,7 +53,6 @@ import {
   type OnlineOrderStatus,
 } from "@shared/onlineOrderStatus";
 import { PageHeader } from "@/components/PageHeader";
-import { StatCard } from "@/components/StatCard";
 import { DataTable } from "@/components/data-table/DataTable";
 import type { ColumnDef } from "@tanstack/react-table";
 import { ListToolbar } from "@/components/list/ListToolbar";
@@ -127,9 +126,11 @@ const PAGE_SIZE = 200;
 
 export default function OrderFulfillment() {
   const search = useSearch();
-  const linkedOrderId = Number(new URLSearchParams(search).get("orderId"));
+  const searchParams = useMemo(() => new URLSearchParams(search), [search]);
+  const linkedOrderId = Number(searchParams.get("orderId"));
+  const urlSearchQuery = (searchParams.get("search") ?? "").trim();
   const [filter, setFilter] = useState<OnlineOrderStatus | null>(null);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(() => urlSearchQuery);
   const debouncedQuery = useDebouncedValue(query.trim(), 250);
   // مدى تاريخ الطلب (إنشاء الطلب) — محفوظ في querystring (يعيش مع الرجوع من التفاصيل، يُشارَك رابطاً).
   const [f, setF, resetF] = useUrlFilters({ from: "", to: "" });
@@ -162,6 +163,12 @@ export default function OrderFulfillment() {
   useEffect(() => {
     if (Number.isSafeInteger(linkedOrderId) && linkedOrderId > 0) setQuickViewOrderId(linkedOrderId);
   }, [linkedOrderId]);
+  useEffect(() => {
+    if (urlSearchQuery) {
+      setQuery(urlSearchQuery);
+      setFilter(null);
+    }
+  }, [urlSearchQuery]);
   useEffect(() => {
     if (!duplicateReview) return;
     duplicateReviewRef.current?.scrollIntoView({ block: "nearest" });
@@ -464,7 +471,7 @@ export default function OrderFulfillment() {
     },
     {
       id: "total",
-      header: "الإجمالي (COD)",
+      header: "الإجمالي (عند التسليم)",
       accessorFn: (o) => `${money(o.total)} د.ع`,
       meta: { kind: "money" },
       sortDescFirst: true,
@@ -771,7 +778,7 @@ export default function OrderFulfillment() {
         { key: "customerPhone", label: "الهاتف" },
         { key: "governorate", label: "المحافظة" },
         { key: "itemCount", label: "أصناف", align: "center" },
-        { key: "total", label: "الإجمالي (COD)", align: "left" },
+        { key: "total", label: "الإجمالي (عند التسليم)", align: "left" },
         { key: "status", label: "الحالة", align: "center" },
       ],
       rows: visibleOrders.map((o) => {
@@ -791,14 +798,32 @@ export default function OrderFulfillment() {
     });
   }
 
+  const totalCountAll = useMemo(
+    () =>
+      (counts.PENDING ?? 0) +
+      (counts.CONFIRMED ?? 0) +
+      (counts.PROCESSING ?? 0) +
+      (counts.SHIPPED ?? 0) +
+      (counts.DELIVERED ?? 0) +
+      (counts.CANCELLED ?? 0),
+    [counts],
+  );
+  const workflowCustomerHint = `إشعار العميل: «${orderStatusLabelForCustomer("CONFIRMED")}» بعد التثبيت · «${orderStatusLabelForCustomer("SHIPPED")}» عند الإسناد؛ ويؤكّد المندوب التسليم والتحصيل من «توصيلاتي».`;
+
   return (
-    <div className="space-y-2.5">
+    <div className="space-y-2">
       <PageHeader
         title="طلبات الموقع"
-        description={`راجع الطلبات الواردة، ثبّتها وجهّزها للتوصيل — سير العمل: ثبّت الطلب أولاً، ثم اطبع ورقة التجهيز وابدأ العمل. حدّث العميل عبر واتساب: «${orderStatusLabelForCustomer("CONFIRMED")}» بعد التثبيت و«${orderStatusLabelForCustomer("SHIPPED")}» عند إسناده لمندوب؛ ويؤكّد المندوب التسليم والتحصيل من «توصيلاتي».`}
         icon={<Store aria-hidden className="size-5" />}
         actions={
           <div className="flex items-center gap-2">
+            <span
+              className="inline-flex size-8 items-center justify-center rounded-lg border border-border/70 text-muted-foreground"
+              title={workflowCustomerHint}
+              aria-label={workflowCustomerHint}
+            >
+              <Info aria-hidden className="size-4" />
+            </span>
             <Button
               variant={soundEnabled ? "outline" : "ghost"}
               size="sm"
@@ -901,13 +926,54 @@ export default function OrderFulfillment() {
         </section>
       )}
 
-      {/* بطاقات الحالة */}
-      <div className="grid grid-cols-2 gap-2 md:grid-cols-3 lg:grid-cols-5">
-        <StatCard label="وارد" value={counts.PENDING ?? 0} icon={ClipboardList} tone="warning" onClick={() => setFilter("PENDING")} />
-        <StatCard label="مثبَّت" value={counts.CONFIRMED ?? 0} icon={Check} tone="info" onClick={() => setFilter("CONFIRMED")} />
-        <StatCard label="قيد التجهيز" value={counts.PROCESSING ?? 0} icon={Package} tone="info" onClick={() => setFilter("PROCESSING")} />
-        <StatCard label="مع المندوب" value={counts.SHIPPED ?? 0} icon={Truck} onClick={() => setFilter("SHIPPED")} />
-        <StatCard label="سُلّم" value={counts.DELIVERED ?? 0} icon={Check} tone="positive" onClick={() => setFilter("DELIVERED")} />
+      {/* شريط الحالة المدمج — يعمل كفلتر مباشر واحد بلا تكرار الرقاقات */}
+      <div
+        role="tablist"
+        aria-label="تصفية حسب حالة الطلب"
+        className="flex flex-nowrap items-center gap-1.5 overflow-x-auto scrollbar-none rounded-xl border border-border/80 bg-card/90 p-1.5 shadow-2xs"
+      >
+        {FILTERS.map((opt) => {
+          const active = filter === opt.value;
+          const cnt = opt.value == null ? totalCountAll : (counts[opt.value] ?? 0);
+          return (
+            <button
+              key={opt.label}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setFilter(active && opt.value != null ? null : opt.value)}
+              className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-bold transition-colors ${
+                active
+                  ? "bg-primary text-primary-foreground shadow-2xs"
+                  : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
+              }`}
+            >
+              <span>{opt.label}</span>
+              <span
+                className={`rounded-full px-1.5 py-0.5 text-[10px] tabular-nums ${
+                  active ? "bg-primary-foreground/20 text-primary-foreground" : "bg-muted text-foreground/80"
+                }`}
+              >
+                {fmtInt(cnt)}
+              </span>
+            </button>
+          );
+        })}
+
+        <button
+          type="button"
+          aria-pressed={myOrdersOnly}
+          onClick={() => setMyOrdersOnly((v) => !v)}
+          className={`ms-auto inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-colors ${
+            myOrdersOnly
+              ? "border-primary bg-primary/10 text-primary"
+              : "border-border/70 bg-background text-muted-foreground hover:text-foreground"
+          }`}
+          title="تصفية الطلبات التي استلمتها أو جهزتها بنفسك"
+        >
+          <UserCheck aria-hidden className="size-3.5" />
+          طلباتي فقط
+        </button>
       </div>
 
       <ListToolbar
@@ -933,44 +999,18 @@ export default function OrderFulfillment() {
             { key: "customerPhone", header: "الهاتف" },
             { key: "governorate", header: "المحافظة" },
             { key: "itemCount", header: "عدد الأصناف" },
-            { key: "total", header: "الإجمالي", money: true },
+            { key: "total", header: "الإجمالي (عند التسليم)", money: true },
             { key: "claimedByName", header: "المستلم" },
             { key: "preparedByName", header: "المجهّز" },
             { key: "status", header: "الحالة", map: (r) => [r.lifecycle?.label ?? orderStatusLabel(r.status), r.lifecycle?.collectionLabel, r.lifecycle?.remittanceLabel].filter(Boolean).join(" · ") },
           ],
         }}
         filters={
-          <>
-            <div className="flex flex-wrap gap-1">
-              {FILTERS.map((opt) => (
-                <button
-                  key={opt.label}
-                  onClick={() => setFilter(opt.value)}
-                  className={`rounded-full px-2.5 py-1 text-xs font-bold transition ${
-                    filter === opt.value ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:bg-accent"
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-              <button
-                type="button"
-                onClick={() => setMyOrdersOnly((v) => !v)}
-                className={`rounded-full px-2.5 py-1 text-xs font-bold transition flex items-center gap-1 ${
-                  myOrdersOnly ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:bg-accent"
-                }`}
-                title="تصفية الطلبات التي استلمتها أو جهزتها بنفسك"
-              >
-                <UserCheck className="size-3" />
-                طلباتي فقط
-              </button>
-            </div>
-            <div className="flex items-center gap-1">
-              <Input type="date" value={f.from} onChange={(e) => setF({ from: e.target.value })} className="h-8 w-[8.5rem]" aria-label="من تاريخ الطلب" max={f.to || undefined} />
-              <span className="text-xs text-muted-foreground">إلى</span>
-              <Input type="date" value={f.to} onChange={(e) => setF({ to: e.target.value })} className="h-8 w-[8.5rem]" aria-label="إلى تاريخ الطلب" min={f.from || undefined} />
-            </div>
-          </>
+          <div className="flex items-center gap-1">
+            <Input type="date" value={f.from} onChange={(e) => setF({ from: e.target.value })} className="h-8 w-[8.5rem]" aria-label="من تاريخ الطلب" max={f.to || undefined} />
+            <span className="text-xs text-muted-foreground">إلى</span>
+            <Input type="date" value={f.to} onChange={(e) => setF({ to: e.target.value })} className="h-8 w-[8.5rem]" aria-label="إلى تاريخ الطلب" min={f.from || undefined} />
+          </div>
         }
       />
 

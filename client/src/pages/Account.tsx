@@ -26,6 +26,15 @@ import { AUDIO_FEEDBACK_CHANGE_EVENT, isAudioFeedbackEnabled, playAudioFeedback,
 import { printManagerBadge } from "@/lib/printing/managerBadge";
 import type { RoleKey } from "@/lib/permissionsModel";
 
+/** إخفاء عناوين البريد الداخلية الوهمية المنتهية بـ `.local` من العرض الظاهر فقط دون المساس بالقيمة المحفوظة. */
+export function formatAccountEmail(email: string | null | undefined): { label: string; isInternalOrMissing: boolean } {
+  const trimmed = email?.trim() ?? "";
+  if (!trimmed || trimmed.toLowerCase().endsWith(".local")) {
+    return { label: "غير مضاف", isInternalOrMissing: true };
+  }
+  return { label: trimmed, isInternalOrMissing: false };
+}
+
 export default function Account() {
   const [location, navigate] = useLocation();
   const utils = trpc.useUtils();
@@ -98,7 +107,7 @@ export default function Account() {
 
   async function enablePush() {
     if (!pushKey.data?.enabled || !pushKey.data.publicKey) {
-      notify.err("الإشعارات غير مُهيّأة على الخادم.");
+      notify.err("تنبيهات المتصفح غير مفعّلة في هذه البيئة حالياً");
       return;
     }
     setPushBusy(true);
@@ -134,254 +143,300 @@ export default function Account() {
     change.mutate({ oldPassword, newPassword });
   }
 
+  const emailDisplay = formatAccountEmail(me.data?.email);
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <PageHeader title="حسابي" />
 
       {mustChange && (
-        <div className="rounded-lg border border-[var(--stock-low)] badge-stock-low p-4 text-sm flex gap-3 items-start">
-          <AlertTriangle aria-hidden className="size-5 mt-0.5 shrink-0" />
+        <div className="rounded-lg border border-[var(--stock-low)] badge-stock-low px-3.5 py-2.5 text-sm flex gap-2.5 items-start">
+          <AlertTriangle aria-hidden className="size-4 mt-0.5 shrink-0" />
           <div>
-            <p className="font-semibold mb-1">كلمة المرور مؤقتة — يجب تغييرها الآن</p>
-            <p className="text-xs opacity-80">أُنشئ حسابك بكلمة مرور مؤقتة. غيّرها أدناه قبل استخدام النظام.</p>
+            <p className="font-semibold">كلمة المرور مؤقتة — يجب تغييرها الآن</p>
+            <p className="text-xs opacity-80">أُنشئ حسابك بكلمة مرور مؤقتة. غيّرها أدناه للمتابعة.</p>
           </div>
         </div>
       )}
 
-      <Card>
-        <CardHeader><CardTitle className="text-base">بيانات الحساب</CardTitle></CardHeader>
-        <CardContent className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
-          <div><div className="text-muted-foreground text-xs">الاسم</div><div>{me.data?.name ?? "—"}</div></div>
-          <div><div className="text-muted-foreground text-xs">البريد</div><div className="font-mono" dir="ltr">{me.data?.email ?? "—"}</div></div>
-          <div>
-            <div className="text-muted-foreground text-xs">الدور</div>
-            {/* الدور المخصّص (مثل «كاشير طباعة») يُعرض بتسميته الحقيقية لا بفئته الأساس —
-                كان يظهر «كاشير» فيبدو حصر نقطة البيع في قسمٍ واحد غير منطقي لصاحب الحساب. */}
-            <div>
-              {me.data
-                ? ((me.data as any).isOwner ? "مالك النظام" : (me.data.customRoleLabel ?? ROLE_LABEL[me.data.role] ?? me.data.role))
-                : "—"}
-              {me.data && me.data.customRoleLabel ? (
-                <span className="text-muted-foreground text-xs"> (الفئة: {ROLE_LABEL[me.data.role] ?? me.data.role})</span>
-              ) : me.data && Object.keys((me.data.permissionsOverride as Record<string, string> | null) ?? {}).length > 0 ? (
-                /* تخصيص فردي بلا دور مخصّص — نفس فجوة الصدق بطريق ثانٍ (مراجعة عدائية ٢٤/٧). */
-                <span className="text-muted-foreground text-xs"> (صلاحيات مخصّصة)</span>
-              ) : null}
-            </div>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* سلفي وطلب سلفة شهرية — خدمة ذاتية تظهر فقط للموظف المرتبط بسجل وظيفي نشط */}
-      <MyAdvanceSelfServiceCard />
-
-      {/* أدائي — ذاتي بحت (وحدة الأهداف والعمولات)؛ تختفي لمن لا موظف/خطة/هدف له. */}
-      <MyPerformanceCard />
-
-      {myPayslips.data && myPayslips.data.length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base flex items-center gap-2">
-              <FileText className="size-4 text-primary" aria-hidden />
-              قسائم راتبي
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-2 text-sm">
-            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              {myPayslips.data.map((slip) => (
-                <Link
-                  key={slip.runId}
-                  href={`/hr/payslip/${slip.runId}`}
-                  className="flex items-center justify-between gap-2 rounded-lg border p-3 transition hover:border-primary/40 hover:bg-accent"
-                >
-                  <div>
-                    <div className="font-semibold" dir="ltr">{slip.period}</div>
-                    <div className="text-xs text-muted-foreground">
-                      {slip.paidAt ? "مدفوع" : "معتمد"}
-                    </div>
-                  </div>
-                  <div className="font-bold tabular-nums text-primary" dir="ltr">
-                    {formatIqd(slip.net)}
-                  </div>
-                </Link>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base flex items-center gap-2">
-            {soundEnabled ? <Volume2 className="size-4" aria-hidden /> : <VolumeX className="size-4" aria-hidden />}
-            أصوات الواجهة
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="flex flex-wrap items-center justify-between gap-3 text-sm">
-          <div>
-            <p>{soundEnabled ? "مفعّلة على هذا الجهاز" : "مكتومة على هذا الجهاز"}</p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              تشمل قراءة الباركود، نتائج العمليات، التحذيرات، التأكيدات، والنقرات التفاعلية الخفيفة.
-            </p>
-          </div>
-          <Button type="button" size="sm" variant="outline" data-audio-feedback="none" onClick={toggleSoundFeedback}>
-            {soundEnabled ? <VolumeX className="size-3.5" aria-hidden /> : <Volume2 className="size-3.5" aria-hidden />}
-            {soundEnabled ? "كتم الأصوات" : "تشغيل الأصوات"}
-          </Button>
-        </CardContent>
-      </Card>
-
-      {/* إشعارات الدفع لكل حساب. البطاقة لا تختفي
-          صامتةً كلياً حين VAPID غير مضبوطة أو المتصفّح لا يدعم Push — الآن تظهر بحالة معطَّلة
-          مُفسِّرة كي يعرف المستخدم لماذا لا تصل الإشعارات خارج النظام. */}
-      {pushKey.data && (!pushKey.data.enabled || !isPushSupported()) && (
-        <Card>
-          <CardHeader><CardTitle className="text-base flex items-center gap-2"><BellOff className="size-4" aria-hidden /> إشعارات النظام</CardTitle></CardHeader>
-          <CardContent className="text-sm text-muted-foreground">
-            {!pushKey.data.enabled
-              ? "الإشعارات غير مفعَّلة على الخادم (مفاتيح VAPID غير مضبوطة في إعدادات التشغيل) — راجع مدير النظام لتفعيلها."
-              : "متصفّحك الحالي لا يدعم إشعارات الدفع (Web Push) — جرّب متصفّحاً حديثاً أو ثبّت التطبيق على الشاشة الرئيسية."}
-          </CardContent>
-        </Card>
-      )}
-      {pushKey.data?.enabled && isPushSupported() && (
-        <Card>
-          <CardHeader><CardTitle className="text-base flex items-center gap-2"><Bell className="size-4" aria-hidden /> إشعارات النظام</CardTitle></CardHeader>
-          <CardContent className="space-y-3 text-sm">
-            <p className="text-muted-foreground">
-              تصلك خارج النظام إشعارات الحضور والانصراف والمهام والطلبات التي تخص حسابك. ويصل للمدير أيضاً ملخص برنامج اليوم والتنبيهات الإدارية الموجّهة إليه.
-            </p>
-            <div className="flex items-center gap-3 flex-wrap">
-              <span className="text-xs text-muted-foreground">
-                {pushStatus.data
-                  ? pushStatus.data.activeCount > 0
-                    ? `مفعّل على ${pushStatus.data.activeCount} جهاز/متصفّح`
-                    : "غير مفعّل على هذا الحساب"
-                  : "…"}
-              </span>
-              <span className="text-xs text-muted-foreground">
-                {getPermissionState() === "granted" ? "إذن الإشعارات: مُمنوح" :
-                 getPermissionState() === "denied" ? "إذن الإشعارات: مرفوض (فعّله من إعدادات المتصفّح)" :
-                 "إذن الإشعارات: لم يُطلَب بعد"}
-              </span>
-            </div>
-            <div className="flex gap-2 flex-wrap">
-              <Button size="sm" onClick={enablePush} disabled={pushBusy || getPermissionState() === "denied"} className="gap-1">
-                <Bell className="size-3.5" aria-hidden />
-                {pushBusy ? "جارٍ…" : "تفعيل على هذا الجهاز"}
-              </Button>
-              <Button size="sm" variant="outline" onClick={disablePush} disabled={pushBusy} className="gap-1">
-                <BellOff className="size-3.5" aria-hidden />
-                إيقاف على هذا الجهاز
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      <div className="grid gap-4 items-start lg:grid-cols-2">
-        <Card>
-          <CardHeader><CardTitle className="text-base">تغيير كلمة المرور</CardTitle></CardHeader>
-          <CardContent>
-            {/* form حقيقي + autocomplete ⇒ مدير كلمات المرور في المتصفح يعرض تحديث الكلمة المحفوظة */}
-            <form
-              className="space-y-3"
-              onSubmit={(e) => { e.preventDefault(); submit(); }}
-            >
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="space-y-1">
-                  <Label htmlFor="old">كلمة المرور الحالية</Label>
-                  <PasswordInput id="old" name="current-password" autoComplete="current-password" value={oldPassword} onChange={setOldPassword} />
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="new">كلمة المرور الجديدة</Label>
-                  <PasswordInput id="new" name="new-password" autoComplete="new-password" value={newPassword} onChange={setNewPassword} />
-                </div>
-                <div className="space-y-1 sm:col-span-2">
-                  <Label htmlFor="confirm">تأكيد كلمة المرور</Label>
-                  <PasswordInput id="confirm" name="confirm-password" autoComplete="new-password" value={confirm} onChange={setConfirm} />
-                </div>
+      <div className="grid grid-cols-1 xl:grid-cols-2 items-start gap-4">
+        {/* العمود الأيمن: بيانات الحساب، تفضيلات الجهاز، الجلسات النشطة، والخدمة الذاتية */}
+        <div className="space-y-3">
+          <Card className="py-3 gap-2">
+            <CardHeader className="px-4 py-0">
+              <CardTitle className="text-sm font-semibold">بيانات الحساب</CardTitle>
+            </CardHeader>
+            <CardContent className="px-4 py-0 grid grid-cols-1 gap-2.5 text-sm sm:grid-cols-3">
+              <div className="rounded-md bg-muted/35 px-3 py-2">
+                <div className="text-muted-foreground text-[11px]">الاسم</div>
+                <div className="font-medium truncate">{me.data?.name ?? "—"}</div>
               </div>
-              <p className="text-xs text-muted-foreground">{PASSWORD_POLICY_MSG}</p>
-
-              {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-              {done && <p className="text-sm text-money-positive">{done}</p>}
-
-              <Button type="submit" disabled={change.isPending}>
-                {change.isPending ? "جارٍ التغيير…" : "تغيير كلمة المرور"}
-              </Button>
-            </form>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader><CardTitle className="text-base">الأمان</CardTitle></CardHeader>
-          <CardContent className="space-y-2">
-            <p className="text-xs text-muted-foreground">
-              إنهاء كل الجلسات النشطة على جميع الأجهزة. ستحتاج لتسجيل الدخول من جديد.
-            </p>
-            <Button variant="outline" onClick={async () => { if (!(await confirmDialog({ variant: "danger", title: "إنهاء كل الجلسات", description: "سيُسجَّل خروجك من كل الأجهزة فوراً وتحتاج للدخول من جديد. اكتب «إنهاء» للتأكيد.", confirmText: "إنهاء الجلسات", requireText: "إنهاء" }))) return; revoke.mutate(); }} disabled={revoke.isPending}>
-              {revoke.isPending ? "…" : "تسجيل الخروج من كل الأجهزة"}
-            </Button>
-          </CardContent>
-        </Card>
-      </div>
-
-      <TwoFactorCard />
-
-      <ManagerBadgeAndPinCard />
-
-      <Card>
-        <CardHeader><CardTitle className="text-base">الجلسات النشطة</CardTitle></CardHeader>
-        <CardContent className="space-y-2">
-          <p className="text-xs text-muted-foreground">
-            الأجهزة المسجَّل دخولها حالياً بحسابك. جلسات ما قبل آخر تسجيل خروج جماعي لا تظهر هنا.
-          </p>
-          {sessions.isLoading && <p className="text-sm text-muted-foreground">{ACTION_LABELS.loading}</p>}
-          {!sessions.isLoading && (sessions.data?.length ?? 0) === 0 && (
-            <p className="text-sm text-muted-foreground">لا جلسات مسجَّلة (ربما دخلتَ قبل تفعيل هذه الميزة).</p>
-          )}
-          <div className="space-y-2">
-            {sessions.data?.map((s) => (
-              <div key={s.id} className="flex items-center justify-between gap-3 rounded-lg border p-3 text-sm">
-                <div className="flex items-start gap-3 min-w-0">
-                  <Monitor aria-hidden className="size-4 mt-0.5 shrink-0 text-muted-foreground" />
-                  <div className="min-w-0">
-                    <div className="font-medium flex items-center gap-2">
-                      {describeUserAgent(s.userAgent)}
-                      {s.isCurrent && (
-                        <span className="text-xs rounded-full bg-money-positive/15 text-money-positive px-2 py-0.5">هذا الجهاز</span>
-                      )}
-                    </div>
-                    <div className="text-xs text-muted-foreground" dir="ltr">
-                      {s.ipAddress ?? "—"} · آخر نشاط: {fmtDateTime(s.lastSeenAt)} · دخول: {fmtDateTime(s.createdAt)}
-                    </div>
-                  </div>
+              <div className="rounded-md bg-muted/35 px-3 py-2">
+                <div className="text-muted-foreground text-[11px]">
+                  {emailDisplay.isInternalOrMissing && (me.data as { username?: string | null } | undefined)?.username
+                    ? "اسم المستخدم"
+                    : "البريد"}
                 </div>
-                {!s.isCurrent && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="shrink-0"
-                    disabled={revokeOne.isPending}
-                    onClick={async () => {
-                      if (!(await confirmDialog({
-                        variant: "danger",
-                        title: "إنهاء هذه الجلسة",
-                        description: "سيُسجَّل خروج هذا الجهاز فوراً. هل تتابع؟",
-                        confirmText: "إنهاء الجلسة",
-                      }))) return;
-                      revokeOne.mutate({ sessionId: s.id });
-                    }}
-                  >
-                    إنهاء
-                  </Button>
+                {emailDisplay.isInternalOrMissing ? (
+                  (me.data as { username?: string | null } | undefined)?.username ? (
+                    <div className="font-mono text-xs truncate" dir="ltr">
+                      {(me.data as { username?: string | null }).username}
+                    </div>
+                  ) : (
+                    <div className="text-muted-foreground">{emailDisplay.label}</div>
+                  )
+                ) : (
+                  <div className="font-mono text-xs truncate" dir="ltr">{emailDisplay.label}</div>
                 )}
               </div>
-            ))}
-          </div>
-        </CardContent>
-      </Card>
+              <div className="rounded-md bg-muted/35 px-3 py-2">
+                <div className="text-muted-foreground text-[11px]">الدور</div>
+                <div className="font-medium truncate">
+                  {me.data
+                    ? (me.data.isOwner ? "مالك النظام" : (me.data.customRoleLabel ?? ROLE_LABEL[me.data.role] ?? me.data.role))
+                    : "—"}
+                  {me.data && me.data.customRoleLabel ? (
+                    <span className="text-muted-foreground text-xs font-normal"> ({ROLE_LABEL[me.data.role] ?? me.data.role})</span>
+                  ) : me.data && Object.keys((me.data.permissionsOverride as Record<string, string> | null) ?? {}).length > 0 ? (
+                    <span className="text-muted-foreground text-xs font-normal"> (مخصّصة)</span>
+                  ) : null}
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* تفضيلات الصوت وتنبيهات المتصفح بنمط مجموعات إعدادات النظام */}
+          <Card className="py-3 gap-0">
+            <CardHeader className="px-4 pb-2 pt-0">
+              <CardTitle className="text-sm font-semibold">التنبيهات وأصوات الواجهة</CardTitle>
+            </CardHeader>
+            <CardContent className="px-4 py-0 divide-y divide-border/60 text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2.5 pb-2.5">
+                <div className="min-w-0 flex-1">
+                  <div className="font-medium flex items-center gap-1.5">
+                    {soundEnabled ? <Volume2 className="size-4 text-primary" aria-hidden /> : <VolumeX className="size-4 text-muted-foreground" aria-hidden />}
+                    <span>أصوات الواجهة ({soundEnabled ? "مفعّلة" : "مكتومة"})</span>
+                  </div>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    أصوات قراءة الباركود والتأكيدات والتحذيرات على هذا الجهاز.
+                  </p>
+                </div>
+                <Button type="button" size="sm" variant="outline" data-audio-feedback="none" onClick={toggleSoundFeedback}>
+                  {soundEnabled ? <VolumeX className="size-3.5" aria-hidden /> : <Volume2 className="size-3.5" aria-hidden />}
+                  {soundEnabled ? "كتم الأصوات" : "تشغيل الأصوات"}
+                </Button>
+              </div>
+
+              {pushKey.data && (!pushKey.data.enabled || !isPushSupported()) && (
+                <div className="pt-2.5 flex items-start gap-2">
+                  <BellOff className="size-4 mt-0.5 shrink-0 text-muted-foreground" aria-hidden />
+                  <div>
+                    <div className="font-medium">إشعارات النظام</div>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      {!pushKey.data.enabled
+                        ? "تنبيهات المتصفح غير مفعّلة في هذه البيئة حالياً"
+                        : "متصفّحك الحالي لا يدعم تنبيهات المتصفح — جرّب متصفّحاً حديثاً أو ثبّت التطبيق على الشاشة الرئيسية."}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {pushKey.data?.enabled && isPushSupported() && (
+                <div className="pt-2.5 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="font-medium flex items-center gap-1.5">
+                      <Bell className="size-4 text-primary" aria-hidden />
+                      <span>إشعارات النظام</span>
+                    </div>
+                    <div className="flex items-center gap-2 flex-wrap text-xs text-muted-foreground">
+                      <span>
+                        {pushStatus.data
+                          ? pushStatus.data.activeCount > 0
+                            ? `مفعّل (${pushStatus.data.activeCount} جهاز)`
+                            : "غير مفعّل"
+                          : "…"}
+                      </span>
+                      <span>·</span>
+                      <span>
+                        {getPermissionState() === "granted" ? "الإذن: ممنوح" :
+                         getPermissionState() === "denied" ? "الإذن: مرفوض من المتصفح" :
+                         "الإذن: غير مطلوب بعد"}
+                      </span>
+                    </div>
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    تنبيهات الحضور والمهام والطلبات الخاصة بحسابك خارج المتصفح.
+                  </p>
+                  <div className="flex gap-2 flex-wrap">
+                    <Button size="sm" onClick={enablePush} disabled={pushBusy || getPermissionState() === "denied"} className="gap-1">
+                      <Bell className="size-3.5" aria-hidden />
+                      {pushBusy ? "جارٍ…" : "تفعيل على هذا الجهاز"}
+                    </Button>
+                    <Button size="sm" variant="outline" onClick={disablePush} disabled={pushBusy} className="gap-1">
+                      <BellOff className="size-3.5" aria-hidden />
+                      إيقاف على هذا الجهاز
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card className="py-3 gap-2">
+            <CardHeader className="px-4 py-0 flex flex-row flex-wrap items-center justify-between gap-2 space-y-0">
+              <div>
+                <CardTitle className="text-sm font-semibold">الجلسات النشطة والأمان</CardTitle>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  الأجهزة المسجَّل دخولها حالياً بحسابك.
+                </p>
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={async () => {
+                  if (!(await confirmDialog({
+                    variant: "danger",
+                    title: "إنهاء كل الجلسات",
+                    description: "سيُسجَّل خروجك من كل الأجهزة فوراً وتحتاج للدخول من جديد. اكتب «إنهاء» للتأكيد.",
+                    confirmText: "إنهاء الجلسات",
+                    requireText: "إنهاء",
+                  }))) return;
+                  revoke.mutate();
+                }}
+                disabled={revoke.isPending}
+              >
+                {revoke.isPending ? "…" : "تسجيل الخروج من كل الأجهزة"}
+              </Button>
+            </CardHeader>
+            <CardContent className="px-4 py-0 space-y-1.5">
+              {sessions.isLoading && <p className="text-xs text-muted-foreground">{ACTION_LABELS.loading}</p>}
+              {!sessions.isLoading && (sessions.data?.length ?? 0) === 0 && (
+                <p className="text-xs text-muted-foreground">لا جلسات مسجَّلة حالياً.</p>
+              )}
+              <div className="space-y-1.5 max-h-60 overflow-y-auto">
+                {sessions.data?.map((s) => (
+                  <div key={s.id} className="flex items-center justify-between gap-2.5 rounded-md border px-2.5 py-2 text-xs">
+                    <div className="flex items-start gap-2 min-w-0">
+                      <Monitor aria-hidden className="size-3.5 mt-0.5 shrink-0 text-muted-foreground" />
+                      <div className="min-w-0">
+                        <div className="font-medium flex items-center gap-1.5 flex-wrap">
+                          <span className="truncate">{describeUserAgent(s.userAgent)}</span>
+                          {s.isCurrent && (
+                            <span className="text-[11px] rounded-full bg-money-positive/15 text-money-positive px-2 py-0.5">هذا الجهاز</span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-muted-foreground truncate" dir="ltr">
+                          {s.ipAddress ?? "—"} · دخول: {fmtDateTime(s.createdAt)} · آخر نشاط: {fmtDateTime(s.lastSeenAt)}
+                        </div>
+                      </div>
+                    </div>
+                    {!s.isCurrent && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-7 px-2 text-xs shrink-0"
+                        disabled={revokeOne.isPending}
+                        onClick={async () => {
+                          if (!(await confirmDialog({
+                            variant: "danger",
+                            title: "إنهاء هذه الجلسة",
+                            description: "سيُسجَّل خروج هذا الجهاز فوراً. هل تتابع؟",
+                            confirmText: "إنهاء الجلسة",
+                          }))) return;
+                          revokeOne.mutate({ sessionId: s.id });
+                        }}
+                      >
+                        إنهاء
+                      </Button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+
+          {myPayslips.data && myPayslips.data.length > 0 && (
+            <Card className="py-3 gap-2">
+              <CardHeader className="px-4 py-0">
+                <CardTitle className="text-sm font-semibold flex items-center gap-1.5">
+                  <FileText className="size-4 text-primary" aria-hidden />
+                  قسائم راتبي
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="px-4 py-0 text-sm">
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {myPayslips.data.map((slip) => (
+                    <Link
+                      key={slip.runId}
+                      href={`/hr/payslip/${slip.runId}`}
+                      className="flex items-center justify-between gap-2 rounded-md border px-3 py-2 transition hover:border-primary/40 hover:bg-accent"
+                    >
+                      <div>
+                        <div className="font-semibold text-xs" dir="ltr">{slip.period}</div>
+                        <div className="text-[11px] text-muted-foreground">
+                          {slip.paidAt ? "مدفوع" : "معتمد"}
+                        </div>
+                      </div>
+                      <div className="font-bold text-xs tabular-nums text-primary" dir="ltr">
+                        {formatIqd(slip.net)}
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
+          {/* أدائي — ذاتي بحت (وحدة الأهداف والعمولات)؛ تختفي لمن لا موظف/خطة/هدف له. */}
+          <MyPerformanceCard />
+        </div>
+
+        {/* العمود الأيسر: كلمة المرور، المصادقة الثنائية، اعتماد المدير، وطلب السلفة */}
+        <div className="space-y-3">
+          <Card className="py-3 gap-2">
+            <CardHeader className="px-4 py-0">
+              <CardTitle className="text-sm font-semibold">تغيير كلمة المرور</CardTitle>
+            </CardHeader>
+            <CardContent className="px-4 py-0">
+              <form
+                className="space-y-2.5"
+                onSubmit={(e) => { e.preventDefault(); submit(); }}
+              >
+                <div className="grid gap-2.5 sm:grid-cols-3">
+                  <div className="space-y-1">
+                    <Label htmlFor="old" className="text-xs">الحالية</Label>
+                    <PasswordInput id="old" name="current-password" autoComplete="current-password" value={oldPassword} onChange={setOldPassword} />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="new" className="text-xs">الجديدة</Label>
+                    <PasswordInput id="new" name="new-password" autoComplete="new-password" value={newPassword} onChange={setNewPassword} />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="confirm" className="text-xs">تأكيد الجديدة</Label>
+                    <PasswordInput id="confirm" name="confirm-password" autoComplete="new-password" value={confirm} onChange={setConfirm} />
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[11px] text-muted-foreground">{PASSWORD_POLICY_MSG}</p>
+                  <Button type="submit" size="sm" disabled={change.isPending}>
+                    {change.isPending ? "جارٍ التغيير…" : "تغيير كلمة المرور"}
+                  </Button>
+                </div>
+
+                {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+                {done && <p className="text-xs text-money-positive">{done}</p>}
+              </form>
+            </CardContent>
+          </Card>
+
+          <TwoFactorCard />
+
+          <ManagerBadgeAndPinCard />
+
+          {/* سلفي وطلب سلفة شهرية — خدمة ذاتية تظهر فقط للموظف المرتبط بسجل وظيفي نشط */}
+          <MyAdvanceSelfServiceCard />
+        </div>
+      </div>
     </div>
   );
 }
@@ -501,13 +556,13 @@ function TwoFactorCard() {
   );
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-base flex items-center gap-2">
-          <ShieldCheck className="size-4" aria-hidden /> المصادقة الثنائية (2FA)
+    <Card className="py-3 gap-2">
+      <CardHeader className="px-4 py-0">
+        <CardTitle className="text-sm font-semibold flex items-center gap-1.5">
+          <ShieldCheck className="size-4 text-primary" aria-hidden /> المصادقة الثنائية (2FA)
         </CardTitle>
       </CardHeader>
-      <CardContent className="space-y-3 text-sm">
+      <CardContent className="px-4 py-0 space-y-2.5 text-sm">
         {status.isLoading ? (
           <p className="text-muted-foreground">{ACTION_LABELS.loading}</p>
         ) : enabled ? (
@@ -594,13 +649,12 @@ function TwoFactorCard() {
           </>
         ) : (
           <>
-            <p className="text-muted-foreground">
-              حماية إضافية لحسابك: عند الدخول يُطلب — إضافةً لكلمة المرور — رمزٌ متغيّر من تطبيق
-              مصادقة على هاتفك (Google Authenticator أو ما يشبهه). التفعيل اختياري.
+            <p className="text-xs text-muted-foreground">
+              حماية إضافية عند الدخول برمز متغيّر من تطبيق المصادقة على هاتفك (اختياري).
             </p>
             {!cryptoReady && (
               <p className="text-xs text-[var(--stock-low)]">
-                غير متاحة حالياً: يتطلّب التفعيل ضبط مفتاح التشفير على الخادم — راجع مدير النظام.
+                المصادقة الثنائية غير مفعّلة في هذه البيئة حالياً — راجع مدير النظام.
               </p>
             )}
             {step === "idle" && (
@@ -721,45 +775,47 @@ function ManagerBadgeAndPinCard() {
 
   const u = me.data;
   if (!u) return null;
-  const hasBadge = Boolean((u as any).hasBadgeBarcode || issuedBarcode);
-  const isManagerOrAdmin = u.role === "admin" || u.role === "manager" || (u as any).isOwner || (u as any).hasPin || hasBadge;
+  const hasBadge = Boolean(u.hasBadgeBarcode || issuedBarcode);
+  const isManagerOrAdmin = u.role === "admin" || u.role === "manager" || u.isOwner || u.hasPin || hasBadge;
   if (!isManagerOrAdmin) return null;
+  const safeBadgeEmail = formatAccountEmail(u.email);
+  const badgeUserIdentifier = u.username || (safeBadgeEmail.isInternalOrMissing ? "" : safeBadgeEmail.label);
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-base flex items-center gap-2">
-          <ScanLine className="size-4" aria-hidden />
-          اعتماد المدير وشارة الباركود (نقطة البيع والاستقبال)
+    <Card className="py-3 gap-2">
+      <CardHeader className="px-4 py-0">
+        <CardTitle className="text-sm font-semibold flex items-center gap-1.5">
+          <ScanLine className="size-4 text-primary" aria-hidden />
+          اعتماد المدير وشارة الباركود
         </CardTitle>
       </CardHeader>
-      <CardContent className="space-y-2.5">
+      <CardContent className="px-4 py-0 space-y-2.5">
         <p className="text-xs text-muted-foreground">
-          تُتيح لك اعتماد سقف الائتمان، وردّ العربون، وردّ أمانة التوصيل، والتسليم على الحساب بمسح الباركود المباشر أو إدخال رمز PIN السريع دون الحاجة لكتابة كلمة المرور الكاملة في كل عملية.
+          للاعتماد السريع في نقطة البيع والاستقبال عبر مسح الشارة أو إدخال رمز PIN بدل كتابة كلمة المرور.
         </p>
 
         {/* قسم رمز PIN */}
-        <div className="space-y-3 rounded-lg border p-3">
+        <div className="space-y-2 rounded-md border p-2.5">
           <div className="flex items-center justify-between">
-            <span className="text-sm font-semibold flex items-center gap-2">
-              <KeyRound className="size-4 text-primary" aria-hidden />
+            <span className="text-xs font-semibold flex items-center gap-1.5">
+              <KeyRound className="size-3.5 text-primary" aria-hidden />
               رمز PIN السريع (4-8 أرقام)
             </span>
             {(u as any).hasPin ? (
-              <span className="text-xs font-medium text-money-positive bg-money-positive/10 px-2 py-0.5 rounded flex items-center gap-1">
-                <ShieldCheck className="size-3.5" aria-hidden />
+              <span className="text-[11px] font-medium text-money-positive bg-money-positive/10 px-2 py-0.5 rounded flex items-center gap-1">
+                <ShieldCheck className="size-3" aria-hidden />
                 مفعّل
               </span>
             ) : (
-              <span className="text-xs text-muted-foreground bg-muted px-2 py-0.5 rounded">
+              <span className="text-[11px] text-muted-foreground bg-muted px-2 py-0.5 rounded">
                 غير معيّن
               </span>
             )}
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-2 max-w-xl">
+          <div className="grid gap-2 sm:grid-cols-2">
             <div className="space-y-1">
-              <Label htmlFor="my-pin-input">رمز PIN الجديد</Label>
+              <Label htmlFor="my-pin-input" className="text-xs">رمز PIN الجديد</Label>
               <Input
                 id="my-pin-input"
                 type="password"
@@ -767,18 +823,18 @@ function ManagerBadgeAndPinCard() {
                 pattern="[0-9]*"
                 maxLength={8}
                 dir="ltr"
-                placeholder="4-8 أرقام عددية"
+                placeholder="4-8 أرقام"
                 value={pin}
                 onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))}
                 className="text-sm"
               />
             </div>
             <div className="space-y-1">
-              <Label htmlFor="my-pin-pwd">كلمة المرور الحالية (مطلوبة للتأكيد)</Label>
+              <Label htmlFor="my-pin-pwd" className="text-xs">كلمة المرور الحالية</Label>
               <PasswordInput
                 id="my-pin-pwd"
                 autoComplete="current-password"
-                placeholder="كلمة المرور الحالية"
+                placeholder="للتأكيد"
                 value={currentPassword}
                 onChange={setCurrentPassword}
               />
@@ -797,47 +853,60 @@ function ManagerBadgeAndPinCard() {
         </div>
 
         {/* قسم شارة الباركود */}
-        <div className="space-y-3 rounded-lg border p-3">
-          <div className="flex items-center justify-between">
-            <span className="text-sm font-semibold flex items-center gap-2">
-              <ScanLine className="size-4 text-primary" aria-hidden />
-              شارة الاعتماد الممسوحة (باركود مباشر)
+        <div className="space-y-2 rounded-md border p-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold flex items-center gap-1.5">
+              <ScanLine className="size-3.5 text-primary" aria-hidden />
+              شارة الاعتماد الممسوحة (باركود)
             </span>
             {issuedBarcode ? (
               <span className="text-xs font-mono font-bold text-primary bg-primary/10 px-2 py-0.5 rounded" dir="ltr">
                 {issuedBarcode}
               </span>
             ) : hasBadge ? (
-              <span className="text-xs font-medium text-money-positive bg-money-positive/10 px-2 py-0.5 rounded flex items-center gap-1">
-                <ShieldCheck className="size-3.5" aria-hidden />
-                صادرة ومحمية بتشفير أحادي الاتجاه
+              <span className="text-[11px] font-medium text-money-positive bg-money-positive/10 px-2 py-0.5 rounded flex items-center gap-1">
+                <ShieldCheck className="size-3" aria-hidden />
+                صادرة
               </span>
             ) : (
-              <span className="text-xs text-muted-foreground bg-muted px-2 py-0.5 rounded">
-                لا توجد شارة صادرة
+              <span className="text-[11px] text-muted-foreground bg-muted px-2 py-0.5 rounded">
+                غير صادرة
               </span>
             )}
           </div>
 
-          <div className="space-y-1.5 max-w-sm">
-            <Label htmlFor="badge-current-pw">كلمة المرور الحالية لتأكيد الشارة</Label>
-            <PasswordInput
-              id="badge-current-pw"
-              value={badgePassword}
-              onChange={setBadgePassword}
-              placeholder="أدخل كلمة المرور الحالية"
-              autoComplete="current-password"
-            />
+          <div className="grid gap-2 sm:grid-cols-[1fr_auto] sm:items-end">
+            <div className="space-y-1">
+              <Label htmlFor="badge-current-pw" className="text-xs">كلمة المرور الحالية لتأكيد الشارة</Label>
+              <PasswordInput
+                id="badge-current-pw"
+                value={badgePassword}
+                onChange={setBadgePassword}
+                placeholder="أدخل كلمة المرور الحالية"
+                autoComplete="current-password"
+              />
+            </div>
+            {!hasBadge && (
+              <Button
+                type="button"
+                size="sm"
+                disabled={genBadgeMut.isPending || !badgePassword.trim()}
+                onClick={() => genBadgeMut.mutate({ currentPassword: badgePassword })}
+              >
+                <ScanLine className="size-3.5 ml-1" aria-hidden />
+                {genBadgeMut.isPending ? ACTION_LABELS.processing : "إصدار شارة جديدة"}
+              </Button>
+            )}
           </div>
 
-          {hasBadge ? (
+          {hasBadge && (
             <div className="space-y-2">
               {!issuedBarcode && (
-                <p className="text-xs text-muted-foreground">
-                  لأسباب أمنية لا يُخزَّن نص الشارة قابلاً للقراءة بعد إصدارها. لإعادة الطباعة اضغط «تجديد الباركود» ثم اطبع الشارة الجديدة فوراً.
+                <p className="text-[11px] text-muted-foreground">
+                  لإعادة الطباعة اضغط «تجديد الباركود» ثم اطبع الشارة الجديدة فوراً.
                 </p>
               )}
-              <div className="flex gap-2 flex-wrap items-center">
+              <div className="flex gap-1.5 flex-wrap items-center">
                 {issuedBarcode && (
                   <>
                     <Button
@@ -848,13 +917,13 @@ function ManagerBadgeAndPinCard() {
                         printManagerBadge({
                           userName: u.name ?? "",
                           userRole: ROLE_LABEL[u.role as RoleKey] ?? u.role ?? "مدير",
-                          userIdentifier: (u as any).username ?? u.email ?? "",
+                          userIdentifier: badgeUserIdentifier,
                           badgeBarcode: issuedBarcode,
                         }, "card");
                       }}
                     >
                       <Printer className="size-3.5 ml-1" aria-hidden />
-                      طباعة شارة (بطاقة هوية)
+                      بطاقة هوية
                     </Button>
                     <Button
                       type="button"
@@ -864,13 +933,13 @@ function ManagerBadgeAndPinCard() {
                         printManagerBadge({
                           userName: u.name ?? "",
                           userRole: ROLE_LABEL[u.role as RoleKey] ?? u.role ?? "مدير",
-                          userIdentifier: (u as any).username ?? u.email ?? "",
+                          userIdentifier: badgeUserIdentifier,
                           badgeBarcode: issuedBarcode,
                         }, "thermal");
                       }}
                     >
                       <Printer className="size-3.5 ml-1" aria-hidden />
-                      طباعة شارة (طابعة إيصالات 80مم)
+                      إيصال 80مم
                     </Button>
                     <Button
                       type="button"
@@ -880,13 +949,13 @@ function ManagerBadgeAndPinCard() {
                         printManagerBadge({
                           userName: u.name ?? "",
                           userRole: ROLE_LABEL[u.role as RoleKey] ?? u.role ?? "مدير",
-                          userIdentifier: (u as any).username ?? u.email ?? "",
+                          userIdentifier: badgeUserIdentifier,
                           badgeBarcode: issuedBarcode,
                         }, "thermal-58");
                       }}
                     >
                       <Printer className="size-3.5 ml-1" aria-hidden />
-                      طباعة شارة (طابعة إيصالات 58مم)
+                      إيصال 58مم
                     </Button>
                   </>
                 )}
@@ -927,18 +996,6 @@ function ManagerBadgeAndPinCard() {
                   {clearBadgeMut.isPending ? ACTION_LABELS.cancelling : "إلغاء الشارة"}
                 </Button>
               </div>
-            </div>
-          ) : (
-            <div className="flex items-center gap-3">
-              <Button
-                type="button"
-                size="sm"
-                disabled={genBadgeMut.isPending || !badgePassword.trim()}
-                onClick={() => genBadgeMut.mutate({ currentPassword: badgePassword })}
-              >
-                <ScanLine className="size-3.5 ml-1" aria-hidden />
-                {genBadgeMut.isPending ? ACTION_LABELS.processing : "إصدار شارة باركود جديدة"}
-              </Button>
             </div>
           )}
         </div>

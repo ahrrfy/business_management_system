@@ -114,7 +114,7 @@ export function DataTableColumnHeader<TData, TValue = unknown>({
         tabIndex={effectiveTabIndex}
         aria-sort={effectiveAriaSort}
         className={cn(
-          "group inline-flex items-center gap-1 select-none",
+          "group relative inline-flex items-center gap-1 select-none",
           sortable && isInteractive && "cursor-pointer",
           presentation.align === "end" && "flex-row-reverse",
           className

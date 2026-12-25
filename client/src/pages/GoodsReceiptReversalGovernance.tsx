@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useLocation, useSearch } from "wouter";
 import { PackageMinus } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
 import { LoadingState } from "@/components/PageState";
@@ -32,6 +33,14 @@ export default function GoodsReceiptReversalGovernance() {
   const queryBranchId = branchId === null ? 0 : branchId;
   const enabled = queryBranchId > 0;
   const [selectedReceiptId, setSelectedReceiptId] = useState<number | null>(null);
+  const [location] = useLocation();
+  const search = useSearch();
+  const urlPurchaseOrderId = useMemo(() => {
+    const raw = new URLSearchParams(search).get("purchaseOrderId");
+    const n = raw ? Number(raw) : NaN;
+    return Number.isInteger(n) && n > 0 ? n : null;
+  }, [search]);
+  const prefilledPoIdRef = useRef<number | null>(null);
 
   const receiptsQuery = trpc.goodsReceiptReversal.list.useQuery(
     { branchId: queryBranchId, limit: 200 },
@@ -87,6 +96,16 @@ export default function GoodsReceiptReversalGovernance() {
     [detailQuery.data],
   );
 
+  useEffect(() => {
+    if (urlPurchaseOrderId == null || receipts.length === 0) return;
+    if (prefilledPoIdRef.current === urlPurchaseOrderId) return;
+    const matched = receipts.find((r) => r.purchaseOrderId === urlPurchaseOrderId);
+    if (matched) {
+      prefilledPoIdRef.current = urlPurchaseOrderId;
+      setSelectedReceiptId(matched.id);
+    }
+  }, [urlPurchaseOrderId, receipts]);
+
   async function invalidateAll() {
     await Promise.all([
       utils.goodsReceiptReversal.list.invalidate(),
@@ -124,8 +143,8 @@ export default function GoodsReceiptReversalGovernance() {
         title="عكس استلام البضاعة واعادة الاستلام"
         description="عكس اذن استلام مستند لاثر مالي ومخزني حقيقي عبر اعتماد مستقل، مع اتاحة اعادة الاستلام المحكوم بعد العكس."
         icon={<PackageMinus aria-hidden className="size-6" />}
-        backHref="/purchases"
-        backLabel="المشتريات"
+        backHref={location === "/purchases" ? undefined : "/purchases"}
+        backLabel={location === "/purchases" ? undefined : "المشتريات"}
         actions={
           canCrossBranches || me.data?.branchId == null ? (
             <AppSelect

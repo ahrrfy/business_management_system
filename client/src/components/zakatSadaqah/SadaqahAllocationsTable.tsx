@@ -179,11 +179,13 @@ export function SadaqahAllocationsTable({
 
   return (
     <DataTable
+      embedded
+      bounded={false}
+      searchable={false}
       columns={columns}
       data={rows}
       loading={loading}
       externalFiltersActive={externalFiltersActive}
-      searchPlaceholder="بحث برقم الفاتورة أو التفسير..."
       emptyText="لا توجد فواتير مسجلة في صندوق الصدقة لهذا الشهر بعد."
       mobileCardRenderer={(row) => {
         const retained = D(row.realizedProfit).minus(D(row.allocatedAmount));

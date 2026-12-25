@@ -28,14 +28,9 @@ import { ACTION_LABELS } from "@shared/actionLabels";
 import { TurnstileWidget } from "@/components/storefront/TurnstileWidget";
 import { Check } from "lucide-react";
 
-const COMPANY = "الرؤية العربية للتجارة العامة";
-const SUBTITLE = "المكتبة العربية للطباعة والقرطاسية";
-/**
- * الشعار: `/icon-512.png` (٦٦ك) هو **الشعار نفسه** المستعمَل في `/logo.png` (٥٣٩ك، 3450×4484 للطباعة)،
- * بدقّة تكفي أكبر عرضٍ هنا (٢٤٠px @2x) — صفحة عامة تُفتح على شبكات الجوال، فلا نحمّل الزائرَ نصف
- * ميغابايت بلا فائدة. ملفٌ واحد لكل مواضع الشعار (الترويسة/البطل/التذييل/العلامة المائية) ⇒ تنزيلٌ واحد مُخبَّأ.
- */
-const LOGO = "/icon-512.png";
+const COMPANY = "مكتبة ومطبعة العربية";
+const SUBTITLE = "مكتبة العربية للطباعة والقرطاسية";
+const LOGO = "/logo.png";
 /** بيانات تواصل حقيقية (مطابِقة لـbrand.ts) — لا أرقام مخترَعة. */
 const ADDRESS = "بغداد — العامرية / شارع العمل الشعبي";
 const CONTACT_PHONE = "07838666999";
@@ -161,8 +156,8 @@ const CSS = `
 .cj-trust div{display:flex;align-items:center;gap:8px;font-size:13.5px;font-weight:700;color:var(--ink2)}
 .cj-trust svg{color:var(--green);flex-shrink:0}
 
-/* بطاقة البطل — الشعار الحقيقي بطلَ الصورة */
-.cj-art{position:relative}
+/* بطاقة البطل — الشعار الحقيقي بطلَ الصورة، والبطاقة الإحصائية مرتّبة أسفلها بلا تداخل */
+.cj-art{position:relative;display:flex;flex-direction:column;gap:14px}
 .cj-art-card{position:relative;background:var(--surface);border:1px solid var(--line);border-radius:26px;
   padding:clamp(22px,3vw,34px);box-shadow:0 34px 70px -38px rgba(13,59,46,.42);
   display:grid;place-items:center;gap:16px;text-align:center;overflow:hidden;
@@ -172,8 +167,9 @@ const CSS = `
 .cj-hero-logo{width:min(240px,54vw);height:auto;aspect-ratio:1;object-fit:contain;display:block;position:relative}
 .cj-art-card .cap{position:relative;font-size:13px;font-weight:800;color:var(--green-d);
   background:var(--green-soft);padding:7px 14px;border-radius:999px}
-.cj-badge{position:absolute;bottom:-16px;right:-10px;background:var(--green-deep);color:#fff;border-radius:15px;
-  padding:13px 17px;display:flex;align-items:center;gap:11px;box-shadow:0 18px 36px -16px rgba(13,59,46,.65)}
+.cj-badge{position:relative;background:var(--green-deep);color:#fff;border-radius:18px;
+  padding:14px 22px;display:flex;align-items:center;justify-content:center;gap:20px;
+  box-shadow:0 18px 36px -16px rgba(13,59,46,.65);border:1px solid rgba(255,255,255,.08)}
 .cj-badge .n{font-size:24px;font-weight:900;line-height:1;color:#fff;font-variant-numeric:tabular-nums}
 .cj-badge .l{font-size:11.5px;color:#CFE7DE;line-height:1.4}
 .cj-badge .sep{width:1px;height:30px;background:rgba(255,255,255,.18)}
@@ -365,7 +361,6 @@ textarea.cj-input{height:auto;min-height:98px;padding:11px 13px;resize:vertical;
   .cj-form-grid{grid-template-columns:1fr}
   .cj-values{grid-template-columns:1fr}
   .cj-bt span{display:none}
-  .cj-badge{right:auto;left:50%;transform:translateX(-50%)}
 }
 @media(prefers-reduced-motion:reduce){
   .cj-root{scroll-behavior:auto}
@@ -482,7 +477,7 @@ function StatsBand({ openNow }: { openNow: number }) {
         <div className="cj-stat"><b>{ar(branches)}</b><span>فرعان في الخدمة</span></div>
         <div className="cj-stat"><b>{openNow ? ar(openCount) : "—"}</b><span>وظائف مفتوحة الآن</span></div>
         <div className="cj-stat"><b>{ar(depts)}<span className="a">+</span></b><span>أقسام وتخصّصات</span></div>
-        <div className="cj-stat"><b className="a">IQD</b><span>رواتب منتظمة</span></div>
+        <div className="cj-stat"><b className="a">د.ع</b><span>رواتب منتظمة</span></div>
       </div>
     </section>
   );
@@ -884,7 +879,7 @@ function ApplyModal({ target, branches, onClose }: { target: Vacancy | "general"
                 <input id="cj-avail-from" className="cj-input" type="date" value={availableFrom} onChange={(e) => setAvailableFrom(e.target.value)} />
               </div>
               <div className="cj-field">
-                <label htmlFor="cj-portfolio">رابط الأعمال النموذجية (Portfolio)</label>
+                <label htmlFor="cj-portfolio">رابط الأعمال النموذجية</label>
                 <input id="cj-portfolio" className="cj-input" value={portfolioUrl} onChange={(e) => setPortfolioUrl(e.target.value)} maxLength={500} type="url" style={{ direction: "ltr", textAlign: "right" }} placeholder="https://portfolio.example.com" autoComplete="url" />
               </div>
               <div className="cj-field full">
@@ -1038,7 +1033,7 @@ export default function JobApply() {
                 <BranchIcon /> فرعان في الخدمة
               </div>
               <div>
-                <WalletIcon /> رواتب IQD منتظمة
+                <WalletIcon /> رواتب منتظمة بالدينار العراقي
               </div>
               <div>
                 <SparkIcon /> فرص تطوّر وترقية
@@ -1060,7 +1055,7 @@ export default function JobApply() {
               </div>
               <div className="sep" />
               <div>
-                <div className="n a">{ar(2026)}</div>
+                <div className="n a">2026</div>
                 <div className="l">نوظّف هذا العام</div>
               </div>
             </div>
@@ -1095,7 +1090,7 @@ export default function JobApply() {
       <section className="cj-section alt" id="cj-why">
         <div className="cj-wrap">
           <div className="cj-shead reveal">
-            <span className="cj-kicker">لماذا الرؤية العربية</span>
+            <span className="cj-kicker">لماذا مكتبة ومطبعة العربية</span>
             <h2>بيئة تجمع الاحتراف بالاحترام</h2>
             <p>نمنحك أدوات النجاح وفرص التطوّر، ضمن فريقٍ يقدّر الإتقان ويكافئ الجهد.</p>
           </div>

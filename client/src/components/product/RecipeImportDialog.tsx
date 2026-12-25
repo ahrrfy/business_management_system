@@ -6,7 +6,6 @@ import {
   FileSpreadsheet,
   Layers,
   PackageSearch,
-  Sparkles,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -134,7 +133,7 @@ export function RecipeImportDialog({
               setSearchQuery(val);
               setSelectedRecipeId(null);
             }}
-            placeholder="ابحث باسم المنتج، أو اسم الوصفة، أو رمز SKU..."
+            placeholder="ابحث باسم المنتج، أو اسم الوصفة، أو رمز الصنف..."
             className="h-9 text-xs"
           />
         </div>
@@ -247,7 +246,7 @@ export function RecipeImportDialog({
                       <thead className="bg-muted/40 text-muted-foreground border-b">
                         <tr>
                           <th className="py-1.5 px-2.5 text-start font-medium">المادة الخام</th>
-                          <th className="py-1.5 px-2 text-start font-medium">SKU</th>
+                          <th className="py-1.5 px-2 text-start font-medium">رمز الصنف</th>
                           <th className="py-1.5 px-2 text-center font-medium">الكمية</th>
                           <th className="py-1.5 px-2 text-end font-medium">التكلفة</th>
                         </tr>

@@ -209,6 +209,28 @@ export function HybridSidebarNav({
     })
     .slice(0, 3);
   const favoritesFull = workspace.favorites.length >= NAV_FAVORITES_LIMIT;
+  const shortcutActive = [...favoriteLinks, ...recentLinks].some((item) =>
+    isSidebarHrefActive(currentPath, currentSearch, item.href),
+  );
+
+  const renderModuleThumb = (
+    moduleId: string | undefined,
+    FallbackIcon: React.ComponentType<{ className?: string }>,
+    sizeClass = "size-[19px]",
+  ) => {
+    if (moduleId) {
+      return (
+        <img
+          src={`/icons/home/${moduleId}.webp`}
+          alt=""
+          aria-hidden
+          draggable={false}
+          className={cn(sizeClass, "shrink-0 object-contain drop-shadow-[0_1px_2px_rgba(0,0,0,0.22)]")}
+        />
+      );
+    }
+    return <FallbackIcon className="size-4 shrink-0" aria-hidden />;
+  };
 
   return (
     <nav className="sb-scroll flex-1 overflow-y-auto py-1" aria-label="التنقل الرئيسي">
@@ -253,7 +275,7 @@ export function HybridSidebarNav({
                   active ? "sb-active font-semibold" : "sb-item mx-2 rounded-md",
                 )}
               >
-                <Icon className="size-4 shrink-0" aria-hidden />
+                {renderModuleThumb(module?.id, Icon)}
                 <span className="truncate">{item.label}</span>
                 <NavBadge href={item.activePath} count={badge} />
               </Link>
@@ -296,7 +318,7 @@ export function HybridSidebarNav({
           </CollapsibleTrigger>
           <CollapsibleContent>
             {favoriteLinks.map((item) => {
-              const active = isSidebarHrefActive(currentPath, currentSearch, item.href);
+              const active = !primaryRouteActive && isSidebarHrefActive(currentPath, currentSearch, item.href);
               return (
                 <Link
                   key={`favorite:${item.href}`}
@@ -308,13 +330,13 @@ export function HybridSidebarNav({
                     active ? "sb-active font-semibold" : "sb-item mx-2 rounded-md",
                   )}
                 >
-                  <Star className="size-3.5 shrink-0 fill-current" aria-hidden />
+                  {renderModuleThumb(item.id, item.icon, "size-[18px]")}
                   <span className="truncate">{item.label}</span>
                 </Link>
               );
             })}
             {recentLinks.map((item) => {
-              const active = isSidebarHrefActive(currentPath, currentSearch, item.href);
+              const active = !primaryRouteActive && isSidebarHrefActive(currentPath, currentSearch, item.href);
               return (
                 <Link
                   key={`recent:${item.href}`}
@@ -326,7 +348,7 @@ export function HybridSidebarNav({
                     active ? "sb-active font-semibold" : "sb-item mx-2 rounded-md",
                   )}
                 >
-                  <History className="size-3.5 shrink-0" aria-hidden />
+                  {renderModuleThumb(item.id, History, "size-[18px]")}
                   <span className="truncate">{item.label}</span>
                 </Link>
               );
@@ -349,7 +371,9 @@ export function HybridSidebarNav({
               <section key={group.id} aria-label={group.label} className="pb-0.5">
                 <div className="px-3 pb-0.5 pt-1 text-[10px] font-medium sb-sub">{group.label}</div>
                 {group.modules.map((module) => {
-                  const active = isSidebarHrefActive(currentPath, currentSearch, module.href);
+                  const rawActive = isSidebarHrefActive(currentPath, currentSearch, module.href);
+                  const active = rawActive && !primaryRouteActive && !shortcutActive;
+                  const crmVisuallyActive = isCrmRouteActive && !primaryRouteActive && !shortcutActive;
                   const favorite = favoritePaths.has(module.href);
                   const Icon = module.icon;
                   const badge = routeBadge(
@@ -370,13 +394,13 @@ export function HybridSidebarNav({
                           <Link
                             href={module.href}
                             title={module.label}
-                            aria-current={isCrmRouteActive ? "page" : undefined}
+                            aria-current={crmVisuallyActive ? "page" : undefined}
                             className={cn(
-                              "flex flex-1 items-center gap-2 mb-0.5 px-3 pe-20 py-2 min-h-[40px] text-sm transition",
-                              isCrmRouteActive ? "sb-active font-semibold" : "sb-item rounded-md mx-2",
+                              "flex flex-1 items-center gap-2 mb-0.5 px-3 pe-20 py-1.5 min-h-[36px] text-[13px] transition",
+                              crmVisuallyActive ? "sb-active font-semibold" : "sb-item rounded-md mx-2",
                             )}
                           >
-                            <Icon className="size-4 shrink-0" aria-hidden />
+                            {renderModuleThumb(module.id, Icon)}
                             <span className="truncate">{module.label}</span>
                             <NavBadge href={module.href} count={badge} />
                           </Link>
@@ -430,11 +454,13 @@ export function HybridSidebarNav({
                         <CollapsibleContent className="space-y-0.5 ps-5 pe-2 pt-0.5">
                           {CRM_WINGS.map((wing) => {
                             const WingIcon = wing.icon;
-                            const wingActive = isCrmWingActive(
-                              currentPath,
-                              currentSearch,
-                              wing.id,
-                            );
+                            const wingActive =
+                              crmVisuallyActive &&
+                              isCrmWingActive(
+                                currentPath,
+                                currentSearch,
+                                wing.id,
+                              );
                             return (
                               <Link
                                 key={wing.id}
@@ -464,11 +490,11 @@ export function HybridSidebarNav({
                         title={module.label}
                         aria-current={active ? "page" : undefined}
                         className={cn(
-                          "flex items-center gap-2 mb-0.5 px-3 pe-11 py-2 min-h-[40px] text-sm transition",
+                          "flex items-center gap-2 mb-0.5 px-3 pe-11 py-1.5 min-h-[36px] text-[13px] transition",
                           active ? "sb-active font-semibold" : "sb-item rounded-md mx-2",
                         )}
                       >
-                        <Icon className="size-4 shrink-0" aria-hidden />
+                        {renderModuleThumb(module.id, Icon)}
                         <span className="truncate">{module.label}</span>
                         <NavBadge href={module.href} count={badge} />
                       </Link>

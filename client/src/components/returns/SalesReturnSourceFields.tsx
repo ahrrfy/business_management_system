@@ -48,11 +48,11 @@ export function SalesReturnSourceFields({
   handleLookupInvoice,
 }: Props) {
   return (
-    <Card className="shadow-xs border-emerald-500/20">
+    <Card className="shadow-xs border-[var(--sem-pos)]/25">
       <CardContent className="p-3">
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-2.5 items-end">
+        <div className="grid grid-cols-1 sm:grid-cols-2 2xl:grid-cols-4 gap-2.5 items-end">
           {/* حقل الفاتورة الأصلية (اختياري) */}
-          <div className="space-y-1">
+          <div className="min-w-0 space-y-1">
             <div className="flex items-center justify-between">
               <label className="text-[11px] font-semibold text-foreground">
                 رقم الفاتورة (اختياري)
@@ -70,7 +70,7 @@ export function SalesReturnSourceFields({
                 </button>
               )}
             </div>
-            <div className="flex gap-1">
+            <div className="flex min-w-0 gap-1">
               <Input
                 value={salesInvoiceNo}
                 onChange={(e) => setSalesInvoiceNo(e.target.value)}
@@ -81,7 +81,7 @@ export function SalesReturnSourceFields({
                   }
                 }}
                 placeholder="INV-1002 أو 1002..."
-                className="h-8.5 text-xs"
+                className="h-8.5 min-w-0 flex-1 text-xs"
               />
               <Button
                 type="button"
@@ -96,11 +96,11 @@ export function SalesReturnSourceFields({
             </div>
           </div>
 
-          {/* حقل العميل والـ CRM الذكي */}
-          <div className="space-y-1">
+          {/* حقل العميل وسجل الزبائن */}
+          <div className="min-w-0 space-y-1">
             <div className="flex items-center justify-between">
               <label className="text-[11px] font-semibold text-foreground">
-                العميل / CRM (اختياري)
+                العميل / سجل الزبائن (اختياري)
               </label>
               {salesCustomerId && (
                 <button
@@ -116,7 +116,7 @@ export function SalesReturnSourceFields({
                 </button>
               )}
             </div>
-            <div className="relative">
+            <div className="relative min-w-0">
               <UnifiedSearchInput
                 barcode={false}
                 debounceMs={0}
@@ -126,7 +126,8 @@ export function SalesReturnSourceFields({
                   setSalesCustomerName(val);
                   if (salesCustomerId) setSalesCustomerId(null);
                 }}
-                placeholder="اسم العميل أو ابحث في الـ CRM..."
+                placeholder="اسم العميل أو ابحث في سجل الزبائن..."
+                wrapperClassName="w-full min-w-0"
                 className="h-8.5 text-xs"
               />
               {debouncedCustomerSearch.length >= 2 &&
@@ -158,7 +159,7 @@ export function SalesReturnSourceFields({
           </div>
 
           {/* المسار المخزني للصنف: رجوع للرف أو تالف */}
-          <div className="space-y-1">
+          <div className="min-w-0 space-y-1">
             <label className="text-[11px] font-semibold text-foreground">
               المسار المخزني للصنف
             </label>
@@ -169,7 +170,7 @@ export function SalesReturnSourceFields({
                 className={cn(
                   "h-7 px-2 rounded-md text-[11px] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer",
                   salesDisposition === "RESTOCK"
-                    ? "bg-emerald-600 text-white shadow-xs"
+                    ? "bg-[var(--sem-pos)] text-background shadow-xs"
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
@@ -183,7 +184,7 @@ export function SalesReturnSourceFields({
                 className={cn(
                   "h-7 px-2 rounded-md text-[11px] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer",
                   salesDisposition === "DAMAGED"
-                    ? "bg-amber-600 text-white shadow-xs"
+                    ? "bg-[var(--sem-warn)] text-background shadow-xs"
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
@@ -194,7 +195,7 @@ export function SalesReturnSourceFields({
           </div>
 
           {/* سبب الإرجاع */}
-          <div className="space-y-1">
+          <div className="min-w-0 space-y-1">
             <label className="text-[11px] font-semibold text-foreground">
               سبب الإرجاع / ملاحظة
             </label>

@@ -265,7 +265,7 @@ export function BulkPicker({ open, onClose, onAddItems, invoiceType, branchId, t
               setSearchQ(val);
               setLimit(PAGE);
             }}
-            placeholder="فلتر بالاسم أو SKU أو امسح الباركود..."
+            placeholder="فلتر بالاسم أو رمز الصنف أو امسح الباركود..."
             className="flex-1"
             size="default"
             debounceMs={200}

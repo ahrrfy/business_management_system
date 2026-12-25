@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from "react";
-import { Building2, Check, Copy, FileCheck2, Loader2, Send } from "lucide-react";
+import { Building2, Check, Copy, FileCheck2, Loader2, MessageCircle, Phone, Send } from "lucide-react";
 import { GOVERNORATES } from "@shared/governorates";
 import {
   Dialog,
@@ -18,6 +18,13 @@ import {
 } from "@/components/ui/select";
 import { IntlPhoneInput } from "@/components/form/IntlPhoneInput";
 import { TurnstileWidget } from "@/components/storefront/TurnstileWidget";
+import {
+  STORE_B2B_PHONE,
+  STORE_ORDERS_PHONE,
+  STORE_SOCIAL_PRIMARY,
+  STORE_SOCIAL_SECONDARY,
+  toIraqiWhatsAppDigits,
+} from "@/components/storefront/storefrontCatalogModel";
 import { summarizeStorefrontCustomization } from "@/components/storefront/storefrontCustomizationModel";
 import { trpc } from "@/lib/trpc";
 
@@ -495,9 +502,34 @@ export default function StorefrontB2BQuoteDialog({
               <span className="font-black text-foreground tabular-nums">{normalizedLines.length} صنف</span>
             </div>
 
-            <div className="rounded-xl border border-slate-200/80 bg-white px-3 py-2 text-[11px] leading-relaxed text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
-              <strong className="font-bold text-slate-900 dark:text-white">ضوابط التسعير للشركات:</strong>{" "}
-              تسري عروض الأسعار لمدة <strong>5 أيام كحد أقصى</strong> من تاريخ الإصدار، ولا تشمل <strong>ورق الاستنساخ</strong> أو الأصناف المتعامَل بها يومياً ذات الأسعار المتغيّرة.
+            <div className="rounded-xl border border-slate-200/80 bg-white px-3 py-2 text-[11px] leading-relaxed text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 space-y-1.5">
+              <div>
+                <strong className="font-bold text-slate-900 dark:text-white">ضوابط التسعير للشركات والمدارس:</strong>{" "}
+                تسري عروض الأسعار لمدة <strong>5 أيام كحد أقصى</strong> من تاريخ الإصدار، ولا تشمل <strong>ورق الاستنساخ</strong> أو الأصناف المتعامَل بها يومياً ذات الأسعار المتغيّرة.
+              </div>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-slate-100 pt-1.5 text-[11px] dark:border-slate-800">
+                <a
+                  href={`https://wa.me/${toIraqiWhatsAppDigits(STORE_B2B_PHONE)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 font-bold text-primary hover:underline"
+                >
+                  <MessageCircle aria-hidden className="size-3.5" />
+                  <span>المدارس الأهلية ورياض الأطفال والمناهج والجملة:</span>
+                  <span dir="ltr" className="font-mono">{STORE_B2B_PHONE}</span>
+                </a>
+                <a
+                  href={`tel:${STORE_ORDERS_PHONE}`}
+                  className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground"
+                >
+                  <Phone aria-hidden className="size-3" />
+                  <span>المبيعات والطلبات:</span>
+                  <span dir="ltr" className="font-mono font-semibold">{STORE_ORDERS_PHONE}</span>
+                </a>
+                <span dir="ltr" className="font-mono text-muted-foreground">
+                  {STORE_SOCIAL_PRIMARY} · {STORE_SOCIAL_SECONDARY}
+                </span>
+              </div>
             </div>
 
             <div className="space-y-1">
@@ -551,7 +583,7 @@ export default function StorefrontB2BQuoteDialog({
                   value={customerPhone}
                   onChange={setCustomerPhone}
                   ariaLabel="رقم الهاتف"
-                  placeholder="770 123 4567"
+                  placeholder="0783 800 0017"
                   className="bg-background"
                 />
               </div>

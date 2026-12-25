@@ -39,7 +39,7 @@ const remainingColumns: ColumnDef<RemainingRow, unknown>[] = [
   },
   {
     id: "sku",
-    header: "SKU / الباركود",
+    header: "رمز الصنف / الباركود",
     accessorFn: (r) => `${r.sku}${r.barcode ? ` / ${r.barcode}` : ""}`,
     // kind: "code" يتكفّل بالخطّ الأحاديّ وعزل اتّجاه الأرقام ⇒ لا dir="ltr" ولا font-mono يدويّين.
     meta: { kind: "code" },
@@ -166,7 +166,7 @@ export default function StocktakeRemaining() {
       columns: [
         { key: "productName", header: "المنتج" },
         { key: "variantName", header: "المتغيّر", map: (r) => r.variantName ?? "" },
-        { key: "sku", header: "SKU" },
+        { key: "sku", header: "رمز الصنف" },
         { key: "barcode", header: "الباركود", map: (r) => r.barcode ?? "" },
         { key: "baseUnit", header: "الوحدة", map: (r) => r.baseUnit ?? "" },
         { key: "assignmentName", header: "مجموعة التوجيه المقترحة" },
@@ -193,7 +193,7 @@ export default function StocktakeRemaining() {
       columns: [
         { key: "check", label: "تم", align: "center" },
         { key: "product", label: "المنتج" },
-        { key: "sku", label: "SKU" },
+        { key: "sku", label: "رمز الصنف" },
         { key: "barcode", label: "الباركود" },
         { key: "unit", label: "الوحدة" },
         { key: "worker", label: "العامل/المنطقة" },
@@ -251,7 +251,7 @@ export default function StocktakeRemaining() {
         <span className="text-border">|</span>
         <div className="flex items-center gap-1.5 text-muted-foreground">
           <span className="font-semibold text-foreground">كشف توجيه جاهز للعمال:</span>
-          <span>ابحث بالاسم أو SKU أو الباركود، أو اختر العامل/المنطقة، ثم اطبع الكشف أو صدّره (لا يظهر فيه أي رصيد دفتري).</span>
+          <span>ابحث بالاسم أو رمز الصنف أو الباركود، أو اختر العامل/المنطقة، ثم اطبع الكشف أو صدّره (لا يظهر فيه أي رصيد دفتري).</span>
         </div>
       </div>
 
@@ -262,7 +262,7 @@ export default function StocktakeRemaining() {
             debounceMs={0}
             value={q}
             onChange={setQ}
-            placeholder="بحث: اسم المنتج / SKU / العامل / المنطقة…"
+            placeholder="بحث: اسم المنتج / رمز الصنف / العامل / المنطقة…"
             className="min-w-64 flex-1 sm:max-w-md"
             inputClassName="h-9 text-sm"
           />

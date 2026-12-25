@@ -524,7 +524,7 @@ export default function InventoryMovements() {
         { key: "createdAt", header: "التاريخ والوقت", map: (r) => fmtDateTime(r.createdAt) },
         // ملاحظة: التاريخ يُصدَّر كنص معروض (لا قيمة رقمية) — تنسيق موحّد عبر @/lib/date.
         { key: "productName", header: "المنتج", map: (r) => variantLine(r).primary },
-        { key: "sku", header: "SKU" },
+        { key: "sku", header: "رمز الصنف" },
         { key: "movementType", header: "النوع", map: (r) => MTYPE_LABEL[r.movementType as MovementType] ?? r.movementType },
         // Excel: كمية مطلقة كرقم خام (للفرز/الجمع)؛ الاتجاه عبر عمود النوع.
         // Excel: الكمية **الموقَّعة** (تدقيق ١١/٨) — تُجمَع إلى صافي تغيّر الرصيد وتطابق الشاشة/الطباعة
@@ -595,7 +595,7 @@ export default function InventoryMovements() {
               <option value="TRANSFER_OUT">تحويل صادر</option>
             </AppSelect>
           </FilterField>
-          <FilterField label="بحث (اسم / باركود / SKU / رقم مستند)">
+          <FilterField label="بحث (اسم / باركود / رمز الصنف / رقم مستند)">
             <SearchField
               value={q}
               onChange={(value) => {

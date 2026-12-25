@@ -330,7 +330,7 @@ describe("PR #7: Purchases, Duplicate Paper Invoice Guard, Requisitions, Shortfa
       const purchaseNewSrc = readRepoFile("client/src/pages/PurchaseNew.tsx");
       expect(purchaseNewSrc).toContain("pb-24");
       const termsIdx = purchaseNewSrc.indexOf("<TermsAndNotes");
-      const stickyIdx = purchaseNewSrc.indexOf("sticky bottom-0");
+      const stickyIdx = purchaseNewSrc.indexOf("sticky bottom-");
       expect(termsIdx).toBeGreaterThan(-1);
       expect(stickyIdx).toBeGreaterThan(termsIdx);
 

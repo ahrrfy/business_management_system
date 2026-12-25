@@ -11,7 +11,7 @@ import { SecretField } from "@/components/integrations/SecretField";
 import { ImageStudioIntegrationCard, AiImageStudioIntegrationCard } from "@/components/integrations/ImageStudioIntegrations";
 import { NewIntegrationDialog } from "@/components/integrations/NewIntegrationDialog";
 import { fmtDateTime } from "@/lib/date";
-import { notify } from "@/lib/notify";
+import { errMsg, notify } from "@/lib/notify";
 import { confirm } from "@/lib/confirm";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import {
@@ -49,7 +49,7 @@ type Integration = RouterOutputs["integrations"]["list"][number];
 const CHANNEL_META: Record<IntegrationConnectionChannel, { label: string; Icon: typeof MessageSquare; cls: string }> = {
   WHATSAPP: { label: "واتساب", Icon: MessageSquare, cls: "bg-[var(--sem-pos-bg)] text-[var(--sem-pos)] border-[var(--sem-pos)]/30" },
   INSTAGRAM: { label: "انستغرام", Icon: User, cls: "bg-pink-500/10 text-pink-700 dark:text-pink-400 border-pink-500/30" },
-  STORE: { label: "Webhook متجر مخصص", Icon: ShoppingBag, cls: "bg-sky-500/10 text-sky-700 dark:text-sky-400 border-sky-500/30" },
+  STORE: { label: "رابط متجر مخصص", Icon: ShoppingBag, cls: "bg-sky-500/10 text-sky-700 dark:text-sky-400 border-sky-500/30" },
 };
 
 const STATUS_META: Record<IntegrationConnectionStatus, { label: string; cls: string }> = {
@@ -129,7 +129,7 @@ function IntegrationCard({ integ, onChanged, wide = false }: { integ: Integratio
   const utils = trpc.useUtils();
   const upsert = trpc.integrations.upsert.useMutation({
     onSuccess: () => {
-      notify.ok("تم الحفظ", "الـtokens مشفّرة في DB. اضغط «تحقّق» لاختبار الاتصال.");
+      notify.ok("تم الحفظ", "حُفظت رموز الربط مشفّرة في قاعدة البيانات. اضغط «تحقّق» لاختبار الاتصال.");
       setPublicDirty(CLEAN_PUBLIC_DRAFT);
       utils.integrations.list.invalidate();
       onChanged();
@@ -175,7 +175,7 @@ function IntegrationCard({ integ, onChanged, wide = false }: { integ: Integratio
   const copyUrl = async () => {
     try {
       await navigator.clipboard.writeText(integ.webhookUrl);
-      notify.ok("تم النسخ", "نُسخ عنوان webhook إلى الحافظة.");
+      notify.ok("تم النسخ", "نُسخ عنوان الربط إلى الحافظة.");
     } catch {
       notify.err("تعذّر النسخ إلى الحافظة. حدّد العنوان وانسخه يدوياً.");
     }
@@ -212,11 +212,11 @@ function IntegrationCard({ integ, onChanged, wide = false }: { integ: Integratio
         {integ.lastError && integ.status === "FAILED" && (
           <div className="rounded-md border border-destructive/30 bg-destructive/5 p-2.5 text-xs flex items-start gap-2">
             <AlertCircle aria-hidden className="size-4 text-destructive flex-shrink-0 mt-0.5" />
-            <div className="text-destructive break-words">{integ.lastError}</div>
+            <div className="text-destructive break-words">{errMsg(integ.lastError)}</div>
           </div>
         )}
 
-        {/* الحقول الـsecret — مطوية لتقليل الازدحام البصري */}
+        {/* الحقول السرّية — مطوية لتقليل الازدحام البصري */}
         <details open={open} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
           <summary className="inline-flex min-h-9 cursor-pointer select-none items-center gap-1.5 text-sm font-medium text-primary">
             <ChevronDown aria-hidden className={`size-4 transition-transform ${open ? "rotate-0" : "-rotate-90"}`} />
@@ -224,7 +224,7 @@ function IntegrationCard({ integ, onChanged, wide = false }: { integ: Integratio
           </summary>
           <div className="space-y-3 mt-3 pt-3 border-t">
             <div className="rounded-md border bg-muted/30 p-2.5 space-y-1.5">
-              <div className="text-xs text-muted-foreground">عنوان webhook المسجّل لدى المزوّد</div>
+              <div className="text-xs text-muted-foreground">عنوان الاستقبال المسجّل لدى المزوّد</div>
               <div className="flex gap-2 items-center">
                 <code className="flex-1 truncate rounded border bg-background px-2 py-1 text-xs" dir="ltr">{integ.webhookUrl}</code>
                 <Button size="sm" variant="outline" onClick={copyUrl}>
@@ -248,8 +248,8 @@ function IntegrationCard({ integ, onChanged, wide = false }: { integ: Integratio
               </div>
               {integ.channel === "WHATSAPP" && (
                 <div className="space-y-1">
-                  <label className="text-xs font-medium">Phone Number ID</label>
-                  <div className="text-[11px] text-muted-foreground">من WhatsApp Manager → Phone numbers → API setup</div>
+                  <label className="text-xs font-medium">معرّف رقم الهاتف</label>
+                  <div className="text-[11px] text-muted-foreground">من مدير واتساب الأعمال ← أرقام الهواتف ← إعداد الواجهة</div>
                   <input
                     type="text"
                     value={draft.phoneNumberId}
@@ -265,8 +265,8 @@ function IntegrationCard({ integ, onChanged, wide = false }: { integ: Integratio
               )}
               {integ.channel === "WHATSAPP" && (
                 <div className="space-y-1">
-                  <label className="text-xs font-medium">WABA ID (حساب واتساب الأعمال)</label>
-                  <div className="text-[11px] text-muted-foreground">من WhatsApp Manager → Overview — مطلوب لمزامنة القوالب من مركز واتساب.</div>
+                  <label className="text-xs font-medium">معرّف حساب واتساب الأعمال</label>
+                  <div className="text-[11px] text-muted-foreground">من مدير واتساب الأعمال ← نظرة عامة — مطلوب لمزامنة القوالب من مركز واتساب.</div>
                   <input
                     type="text"
                     value={draft.wabaId}
@@ -281,23 +281,23 @@ function IntegrationCard({ integ, onChanged, wide = false }: { integ: Integratio
                 </div>
               )}
               <SecretField
-                label="Verify Token"
-                hint="كلمة سرّية تختارها أنت — الصقها في Meta عند تسجيل webhook."
+                label="رمز التحقّق"
+                hint="كلمة سرّية تختارها أنت — الصقها في لوحة المزوّد عند تسجيل عنوان الاستقبال."
                 masked={integ.verifyTokenMasked}
                 value={draft.verifyToken}
                 onChange={(v) => setDraft({ ...draft, verifyToken: v })}
               />
               <SecretField
-                label="App Secret"
-                hint={integ.channel === "STORE" ? "Webhook secret من منصّة المتجر." : "App Secret من Meta → App Dashboard → Settings → Basic."}
+                label="المفتاح السري للتطبيق"
+                hint={integ.channel === "STORE" ? "المفتاح السري للتوقيع من منصّة المتجر." : "المفتاح السري من لوحة تطبيقات ميتا ← الإعدادات الأساسية."}
                 masked={integ.appSecretMasked}
                 value={draft.appSecret}
                 onChange={(v) => setDraft({ ...draft, appSecret: v })}
               />
               {integ.channel !== "STORE" && (
                 <SecretField
-                  label="Access Token (System User)"
-                  hint="من Meta → Business Settings → System Users → Generate New Token (مع صلاحية whatsapp_business_messaging)."
+                  label="رمز الوصول الدائم"
+                  hint="من إعدادات أعمال ميتا ← مستخدمو النظام ← توليد رمز جديد بصلاحية مراسلات واتساب الأعمال."
                   masked={integ.accessTokenMasked}
                   value={draft.accessToken}
                   onChange={(v) => setDraft({ ...draft, accessToken: v })}
@@ -334,7 +334,7 @@ function IntegrationCard({ integ, onChanged, wide = false }: { integ: Integratio
                   if (!(await confirm({
                     variant: "danger",
                     title: "حذف التكامل",
-                    description: `حذف تكامل ${ch.label} لفرع ${integ.branchName ?? integ.branchId} نهائياً — كل secrets تفقد. اكتب «حذف» للتأكيد.`,
+                    description: `حذف تكامل ${ch.label} لفرع ${integ.branchName ?? integ.branchId} نهائياً — ستُحذف مفاتيح الربط المحفوظة. اكتب «حذف» للتأكيد.`,
                     confirmText: "حذف",
                     cancelText: "تراجع",
                     requireText: "حذف",
@@ -462,7 +462,7 @@ function KillSwitchCard() {
             <Power aria-hidden className="size-5" />
           </div>
           <div>
-            <div className="font-bold text-sm">إيقاف الطوارئ (Kill Switch)</div>
+            <div className="font-bold text-sm">إيقاف الطوارئ الفوري</div>
             <div className="text-xs text-muted-foreground">يوقف كل إرسال آلي فوراً — الإرسال اليدوي من الوارد يبقى يعمل.</div>
           </div>
         </div>
@@ -483,12 +483,12 @@ function KillSwitchCard() {
 }
 
 const FLOW_KEYS: { key: "flowArReminder" | "flowOrderReady" | "flowPurchaseThanks" | "flowConsignmentWithdraw" | "flowReservationNearExpiry" | "csatOnResolve"; label: string }[] = [
-  { key: "flowArReminder", label: "تذكير ذمم آجلة (AR/AP)" },
+  { key: "flowArReminder", label: "تذكير ذمم آجلة" },
   { key: "flowOrderReady", label: "إشعار جاهزية الطلب" },
   { key: "flowPurchaseThanks", label: "شكر الشراء" },
   { key: "flowConsignmentWithdraw", label: "إشعار سحب بضاعة أمانة" },
   { key: "flowReservationNearExpiry", label: "تنبيه قرب انتهاء الحجز" },
-  { key: "csatOnResolve", label: "استبيان رضا (CSAT) عند إغلاق المحادثة" },
+  { key: "csatOnResolve", label: "استبيان رضا العملاء عند إغلاق المحادثة" },
 ];
 
 /** نموذج إعدادات الأتمتة (وضع الفرز/ساعات الدوام/الردود الآلية/مفاتيح التدفّقات/الحدود) —
@@ -635,7 +635,7 @@ function AutomationSettingsCard() {
             onChange={(e) => setDraft({ ...draft, welcomeReply: e.target.value })}
             rows={2}
             maxLength={2000}
-            placeholder="مثال: أهلاً بك في المكتبة العربية للطباعة والقرطاسية! كيف يمكننا خدمتك؟"
+            placeholder="مثال: أهلاً بك في مكتبة العربية للطباعة والقرطاسية! كيف يمكننا خدمتك؟"
             className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
         </div>
@@ -654,7 +654,7 @@ function AutomationSettingsCard() {
 
         <div className="grid gap-3 sm:grid-cols-2 border-t pt-4">
           <div className="space-y-1">
-            <label className="text-xs font-medium">حدّ الإرسال بالدقيقة (throttle)</label>
+            <label className="text-xs font-medium">حدّ الإرسال بالدقيقة</label>
             <input
               type="number"
               min={1}
@@ -677,12 +677,12 @@ function AutomationSettingsCard() {
             />
           </div>
           <div className="space-y-1 sm:col-span-2">
-            <label className="text-xs font-medium">كلمات إلغاء الاشتراك (opt-out)</label>
+            <label className="text-xs font-medium">كلمات إلغاء الاشتراك</label>
             <input
               type="text"
               value={draft.optOutKeywords}
               onChange={(e) => setDraft({ ...draft, optOutKeywords: e.target.value })}
-              placeholder="مثال: إيقاف، الغاء، stop"
+              placeholder="مثال: إيقاف، إلغاء"
               className="w-full h-9 px-3 rounded-md border border-input bg-background text-sm"
             />
           </div>
@@ -769,7 +769,7 @@ function TemplateSyncSection({ branches }: { branches: { id: number; name: strin
     <Card>
       <CardHeader className="pb-3">
         <CardTitle className="text-base flex items-center gap-2">
-          <LayoutTemplate aria-hidden className="size-4.5 text-primary" /> قوالب Meta
+          <LayoutTemplate aria-hidden className="size-4.5 text-primary" /> قوالب المراسلة المعتمدة
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-3">
@@ -786,17 +786,17 @@ function TemplateSyncSection({ branches }: { branches: { id: number; name: strin
           </div>
           <Button variant="outline" onClick={() => sync.mutate({ branchId })} disabled={sync.isPending || !branchId}>
             {sync.isPending ? <Loader2 aria-hidden className="size-4 me-1 animate-spin" /> : <RefreshCw aria-hidden className="size-4 me-1" />}
-            مزامنة القوالب من Meta
+            مزامنة القوالب المعتمدة
           </Button>
         </div>
-        <p className="text-[11px] text-muted-foreground">يتطلّب تكامل واتساب ACTIVE على الفرع المختار + WABA ID مضبوطاً في بطاقة تكامله أعلاه.</p>
+        <p className="text-[11px] text-muted-foreground">يتطلّب تكامل واتساب فعّالاً على الفرع المختار مع ضبط معرّف حساب واتساب الأعمال في بطاقة التكامل أعلاه.</p>
 
         {(templatesQ.data?.length ?? 0) === 0 && !templatesQ.isLoading && !templatesQ.isError ? (
           <div className="text-xs text-muted-foreground border border-dashed rounded-lg p-4 text-center">
-            لا قوالب مزامنة بعد. اضغط «مزامنة القوالب من Meta» بعد ضبط WABA ID.
+            لا قوالب مزامنة بعد. اضغط «مزامنة القوالب المعتمدة» بعد ضبط معرّف حساب واتساب الأعمال.
           </div>
         ) : (
-          /* مُضمَّن: البطاقة تحمل عنوان «قوالب Meta» وأدواتها أعلاه. */
+          /* مُضمَّن: البطاقة تحمل عنوان «قوالب المراسلة المعتمدة» وأدواتها أعلاه. */
           <DataTable<MetaTemplateRow>
             embedded
             searchable={false}
@@ -805,7 +805,7 @@ function TemplateSyncSection({ branches }: { branches: { id: number; name: strin
             columns={metaTemplateColumns}
             data={templatesQ.data ?? []}
             loading={templatesQ.isLoading}
-            errorState={{ isError: templatesQ.isError, message: "تعذّر تحميل قوالب Meta.", onRetry: () => void templatesQ.refetch() }}
+            errorState={{ isError: templatesQ.isError, message: "تعذّر تحميل القوالب المعتمدة.", onRetry: () => void templatesQ.refetch() }}
             emptyText="لا قوالب مزامنة بعد."
           />
         )}
@@ -877,20 +877,11 @@ export default function IntegrationsSettings() {
           </CardHeader>
           <CardContent className="space-y-3 text-sm">
             <p>
-              لإدارة tokens التكاملات بأمان داخل النظام، يلزم توليد مفتاح تشفير 32-byte مرة واحدة:
+              مفتاح تشفير التكاملات غير مهيّأ على الخادم حالياً. راجع مسؤول النظام لإعداد مفتاح التشفير الآمن قبل حفظ رموز القنوات الخارجية.
             </p>
-            <pre dir="ltr" className="bg-muted border rounded-md p-3 text-xs overflow-x-auto"><code>{`# على VPS:
-openssl rand -hex 32
-
-# أضف لـ .env:
-INTEGRATIONS_ENCRYPTION_KEY=<النتيجة>
-
-# أعد تشغيل النظام:
-pnpm prod:deploy
-`}</code></pre>
             <div className="text-xs text-muted-foreground inline-flex items-start gap-1.5">
               <AlertCircle aria-hidden className="size-3.5 flex-shrink-0 mt-0.5 text-[var(--sem-warn)]" />
-              <span>لا تغيّر المفتاح بعد ضبطه — يكسر كل secrets المخزّنة. خذ نسخة احتياطية أوّلاً.</span>
+              <span>لا يُغيَّر مفتاح التشفير بعد اعتماده حفاظاً على الرموز المشفّرة المحفوظة، وتُؤخذ نسخة احتياطية دائماً قبل أي تعديل خادمي.</span>
             </div>
           </CardContent>
         </Card>
@@ -976,7 +967,7 @@ pnpm prod:deploy
                   <option value="ALL">كل القنوات</option>
                   <option value="WHATSAPP">واتساب</option>
                   <option value="INSTAGRAM">انستغرام</option>
-                  <option value="STORE">Webhook متجر</option>
+                  <option value="STORE">رابط متجر مخصص</option>
                 </AppSelect>
                 <AppSelect
                   value={branchFilter == null ? "ALL" : String(branchFilter)}
@@ -1003,7 +994,7 @@ pnpm prod:deploy
                   <Cable aria-hidden className="size-6 text-muted-foreground" />
                 </div>
                 <div className="font-medium">لا توجد قنوات اتصال مهيأة</div>
-                <div className="text-sm text-muted-foreground">أضف واتساب أو انستغرام أو webhook متجر مخصص، ثم اختبر الاتصال قبل الاعتماد عليه.</div>
+                <div className="text-sm text-muted-foreground">أضف واتساب أو انستغرام أو رابط متجر مخصص، ثم اختبر الاتصال قبل الاعتماد عليه.</div>
                 <Button onClick={() => setShowNew(true)} disabled={branches.length === 0}>
                   <Plus aria-hidden className="size-4 me-1" /> إضافة قناة
                 </Button>

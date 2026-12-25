@@ -212,6 +212,9 @@ export function usePOSPreflightReconciliation(options: UsePOSPreflightReconcilia
         cart: [],
         payInput: "",
         selId: null,
+        customerId: null,
+        tierOverride: null,
+        salesRepId: null,
         couponInput: "",
         couponCode: null,
         couponLabel: null,
@@ -222,6 +225,8 @@ export function usePOSPreflightReconciliation(options: UsePOSPreflightReconcilia
         paymentLegs: [],
         dueDate: "",
         invoiceDiscountPct: "",
+        invoiceDiscountValue: "",
+        invoiceDiscountType: "percent",
         delivery: null,
       });
     },

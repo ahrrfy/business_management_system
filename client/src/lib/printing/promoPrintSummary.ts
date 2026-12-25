@@ -183,7 +183,7 @@ export function renderReceiptPromoBoxHtml(
 }
 
 /**
- * شريط ترويجي رسمي لفاتورة المبيعات A4 متناغم مع هوية مكتبة الرؤية العربية.
+ * شريط ترويجي رسمي لفاتورة المبيعات A4 متناغم مع هوية مكتبة ومطبعة العربية.
  */
 export function renderA4PromoBannerHtml(
   summary: PromoPrintSummary | null | undefined,

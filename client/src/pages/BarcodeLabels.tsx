@@ -30,7 +30,7 @@ import { useUnsavedGuard } from "@/hooks/useUnsavedGuard";
 import { keepPreviousData } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Check, Info, Layers, Tag, TriangleAlert, X } from "lucide-react";
-import { Link } from "wouter";
+import { Link, useSearch } from "wouter";
 import { canonicalizeBarcodeInput } from "@shared/barcodeNormalize";
 import { variantDisplayName, variantDescriptor } from "@shared/variantDisplay";
 import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAccess";
@@ -459,15 +459,16 @@ export default function BarcodeLabels() {
    * نجلب صفوفها **حيّةً** بمسار التسعير نفسه ثم نمرّرها على `addRows` — لا مسار بناءٍ ثانٍ لعنصر
    * الطابور، ولا سعرٌ منسوخ من الشاشة الباعثة. تُقرَأ مرّةً وتُمحى (لا تتكرّر مع إعادة التحميل).
    */
-  const queryProductPrefillRef = useRef(false);
+  const urlSearchStr = useSearch();
+  const lastPrefilledPidRef = useRef<number | null>(null);
   useEffect(() => {
-    if (queryProductPrefillRef.current || branchId == null) return;
+    if (branchId == null) return;
     if (typeof window === "undefined") return;
-    const params = new URLSearchParams(window.location.search);
+    const params = new URLSearchParams(urlSearchStr || window.location.search);
     const rawPid = params.get("productId");
     const pid = rawPid ? Number(rawPid) : 0;
-    if (!Number.isInteger(pid) || pid <= 0) return;
-    queryProductPrefillRef.current = true;
+    if (!Number.isInteger(pid) || pid <= 0 || lastPrefilledPidRef.current === pid) return;
+    lastPrefilledPidRef.current = pid;
     params.delete("productId");
     const nextSearch = params.toString();
     const cleanUrl = window.location.pathname + (nextSearch ? `?${nextSearch}` : "") + window.location.hash;
@@ -490,7 +491,7 @@ export default function BarcodeLabels() {
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [branchId]);
+  }, [branchId, urlSearchStr]);
 
   const seedConsumedRef = useRef(false);
   useEffect(() => {
@@ -993,7 +994,7 @@ export default function BarcodeLabels() {
                 void tryResolveBarcode(code);
               }}
               onSubmit={handleSearchSubmit}
-              placeholder={branchId == null ? "اختر الفرع أولاً…" : "ابحث بالاسم/SKU أو امسح الباركود… (F2)"}
+              placeholder={branchId == null ? "اختر الفرع أولاً…" : "ابحث بالاسم أو رمز الصنف أو امسح الباركود… (F2)"}
               disabled={branchId == null}
               autoFocus
               debounceMs={180}

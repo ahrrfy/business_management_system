@@ -39,7 +39,7 @@ export function usePOSCatalogSearch({
   const searchResults = trpc.catalog.posList.useQuery(
     { branchId, tier: effectiveTier, query: debouncedSearch, limit: 20, customerId },
     {
-      enabled: !offline && debouncedSearch.trim().length >= 2,
+      enabled: !offline && branchId > 0 && debouncedSearch.trim().length >= 2,
       placeholderData: keepPreviousData,
       staleTime: 0,
     },
@@ -140,6 +140,16 @@ export function usePOSCatalogSearch({
   );
 
   useBarcodeScanner(handleHidScan, { enabled: scannerEnabled && !priceCheckOpen });
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !scannerEnabled || branchId <= 0) return;
+    const url = new URL(window.location.href);
+    const pendingScan = url.searchParams.get("scan")?.trim();
+    if (!pendingScan) return;
+    url.searchParams.delete("scan");
+    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+    void handleHidScan(pendingScan);
+  }, [scannerEnabled, branchId, handleHidScan]);
 
   return {
     debouncedSearch,

@@ -67,23 +67,23 @@ function ReadinessCard({ readiness }: { readiness: Readiness | undefined }) {
   if (!readiness) return null;
   return (
     <Card className={readiness.ok ? "border-[var(--sem-pos)]/40" : "border-[var(--sem-warn)]/40"}>
-      <CardContent className="flex items-start gap-3 py-4">
-        {readiness.ok ? (
-          <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-money-positive" aria-hidden />
-        ) : (
-          <AlertTriangle className="mt-0.5 size-5 shrink-0 text-[var(--sem-warn)]" aria-hidden />
-        )}
-        <div className="space-y-1">
-          <p className="font-semibold">
-            {readiness.ok ? "الامتثال النظامي جاهز" : "الامتثال النظامي غير مكتمل"}
-          </p>
-          <p className="text-sm text-muted-foreground">{readiness.detail}</p>
-          {readiness.activeProfile && (
-            <p className="text-xs text-muted-foreground">
-              {readiness.activeProfile.name} — الإصدار {readiness.activeProfile.version} — تغطية {readiness.mappedAccounts}/{readiness.totalInternalAccounts}
-            </p>
+      <CardContent className="flex flex-wrap items-center justify-between gap-2 py-2.5 px-4">
+        <div className="flex items-center gap-2.5 min-w-0">
+          {readiness.ok ? (
+            <CheckCircle2 className="size-4 shrink-0 text-money-positive" aria-hidden />
+          ) : (
+            <AlertTriangle className="size-4 shrink-0 text-[var(--sem-warn)]" aria-hidden />
           )}
+          <span className="text-sm font-semibold shrink-0">
+            {readiness.ok ? "الامتثال النظامي جاهز" : "الامتثال النظامي غير مكتمل"}
+          </span>
+          <span className="text-xs text-muted-foreground leading-relaxed">{readiness.detail}</span>
         </div>
+        {readiness.activeProfile && (
+          <span className="text-xs font-medium text-muted-foreground tabular-nums">
+            {readiness.activeProfile.name} (إصدار {readiness.activeProfile.version}) · التغطية {readiness.mappedAccounts}/{readiness.totalInternalAccounts}
+          </span>
+        )}
       </CardContent>
     </Card>
   );
@@ -107,6 +107,8 @@ function SetupTab({ canAdmin }: { canAdmin: boolean }) {
   const [approvalReference, setApprovalReference] = useState("");
   const [mappingSearch, setMappingSearch] = useState("");
   const [onlyUnmapped, setOnlyUnmapped] = useState(false);
+  const [showCreatePanel, setShowCreatePanel] = useState(false);
+  const [showImportPanel, setShowImportPanel] = useState(false);
   const detail = trpc.statutoryAccounting.detail.useQuery(
     { profileId: profileId ?? 0 },
     { enabled: profileId != null },
@@ -257,14 +259,81 @@ function SetupTab({ canAdmin }: { canAdmin: boolean }) {
     if (accepted) replaceAccounts.mutate({ profileId, accounts: importRows });
   }
 
+  const noProfilesYet = profiles.isSuccess && (profiles.data?.length ?? 0) === 0;
+  const createOpen = showCreatePanel || noProfilesYet;
+  const importOpen =
+    showImportPanel ||
+    Boolean(importFileName) ||
+    importRows.length > 0 ||
+    (detail.isSuccess && (detail.data?.accounts.length ?? 0) === 0);
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <ReadinessCard readiness={readiness.data} />
 
-      {canAdmin && (
+      <Card>
+        <CardContent className="py-3 px-4 space-y-2.5">
+          {profiles.isError && <ErrorState message={profiles.error.message} />}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
+              <Label className="text-xs font-bold shrink-0">الإصدار النظامي:</Label>
+              <div className="min-w-60 flex-1 max-w-md">
+                <AppSelect value={profileId == null ? "__NO_PROFILE__" : String(profileId)} onValueChange={(value) => value !== "__NO_PROFILE__" && setProfileId(Number(value))} aria-label="الإصدار النظامي">
+                  <option value="__NO_PROFILE__" disabled>اختر إصداراً</option>
+                  {profiles.data?.map((item) => <option key={item.id} value={item.id}>{item.name} — {item.version} — {STATUS_LABEL[item.status]}</option>)}
+                </AppSelect>
+              </div>
+              {current && (
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <StatusBadge status={current.status} />
+                  <span className="tabular-nums">النفاذ: {current.effectiveFrom}</span>
+                  <span className="text-muted-foreground">المرجع: {current.authorityReference}</span>
+                  {current.contentHash && <code className="text-[11px] text-muted-foreground" dir="ltr">{current.contentHash.slice(0, 12)}…</code>}
+                </div>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {editable && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={importOpen ? "secondary" : "outline"}
+                  onClick={() => setShowImportPanel((prev) => !prev)}
+                >
+                  <Upload className="size-3.5" aria-hidden />
+                  استيراد حسابات الإصدار
+                </Button>
+              )}
+              {canAdmin && (
+                <>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={createOpen ? "secondary" : "outline"}
+                    onClick={() => setShowCreatePanel((prev) => !prev)}
+                  >
+                    إصدار جديد
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={seedIraqi.isPending}
+                    onClick={() => seedIraqi.mutate()}
+                  >
+                    بذر الدليل المحاسبي الموحد العراقي تلقائياً
+                  </Button>
+                </>
+              )}
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      {canAdmin && createOpen && (
         <Card>
-          <CardHeader><CardTitle className="text-base">إنشاء إصدار جديد</CardTitle></CardHeader>
-          <CardContent className="grid gap-3 md:grid-cols-3">
+          <CardHeader className="py-3"><CardTitle className="text-sm">إنشاء إصدار جديد</CardTitle></CardHeader>
+          <CardContent className="grid gap-3 md:grid-cols-3 pt-0">
             <div className="space-y-1"><Label>مفتاح الدليل</Label><Input value={profileKey} onChange={(e) => setProfileKey(e.target.value)} dir="ltr" /></div>
             <div className="space-y-1"><Label>رقم الإصدار</Label><Input type="number" min={1} value={version} onChange={(e) => setVersion(Number(e.target.value))} /></div>
             <div className="space-y-1"><Label>تاريخ النفاذ</Label><Input type="date" value={effectiveFrom} onChange={(e) => setEffectiveFrom(e.target.value)} /></div>
@@ -274,38 +343,16 @@ function SetupTab({ canAdmin }: { canAdmin: boolean }) {
               <Button disabled={createProfile.isPending || !authorityReference.trim()} onClick={() => createProfile.mutate({ profileKey, version, name, authorityReference, effectiveFrom })}>
                 إنشاء مسودة
               </Button>
-              <Button variant="outline" disabled={seedIraqi.isPending} onClick={() => seedIraqi.mutate()}>
-                بذر الدليل المحاسبي الموحد العراقي تلقائياً
-              </Button>
             </div>
           </CardContent>
         </Card>
       )}
 
-      <Card>
-        <CardHeader><CardTitle className="text-base">الإصدارات</CardTitle></CardHeader>
-        <CardContent className="space-y-3">
-          {profiles.isError && <ErrorState message={profiles.error.message} />}
-          <AppSelect value={profileId == null ? "__NO_PROFILE__" : String(profileId)} onValueChange={(value) => value !== "__NO_PROFILE__" && setProfileId(Number(value))} aria-label="الإصدار النظامي">
-            <option value="__NO_PROFILE__" disabled>اختر إصداراً</option>
-            {profiles.data?.map((item) => <option key={item.id} value={item.id}>{item.name} — {item.version} — {STATUS_LABEL[item.status]}</option>)}
-          </AppSelect>
-          {current && (
-            <div className="flex flex-wrap items-center gap-2 text-sm">
-              <StatusBadge status={current.status} />
-              <span>النفاذ: {current.effectiveFrom}</span>
-              <span className="text-muted-foreground">المرجع: {current.authorityReference}</span>
-              {current.contentHash && <code className="text-xs text-muted-foreground" dir="ltr">{current.contentHash.slice(0, 16)}…</code>}
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      {editable && (
+      {editable && importOpen && (
         <Card>
-          <CardHeader><CardTitle className="text-base">1. استيراد حسابات الإصدار</CardTitle></CardHeader>
-          <CardContent className="space-y-3">
-            <p className="text-base text-muted-foreground">اقرأ XLSX أو CSV أو JSON. تُفحص الأعمدة والأنواع وشجرة الحسابات محلياً، ثم يستبدل الخادم حسابات المسودة وخريطتها بصورة ذرية. استعمل حصراً الدليل الذي صادق عليه محاسبك.</p>
+          <CardHeader className="py-3"><CardTitle className="text-sm">1. استيراد حسابات الإصدار</CardTitle></CardHeader>
+          <CardContent className="space-y-3 pt-0">
+            <p className="text-sm text-muted-foreground">استورد ملف الدليل (Excel أو CSV) لفحص الأعمدة وشجرة الحسابات محلياً واستبدال مسودة الدليل وخريطة الربط وفق اعتماد المحاسب.</p>
             <div className="flex flex-wrap gap-2">
               <Button type="button" variant="outline" onClick={downloadTemplate}>
                 <Download className="size-4" aria-hidden />تنزيل القالب
@@ -444,13 +491,13 @@ function FinancialStatementsTab() {
             { profileId: detail.profile.id, profileKey: detail.profile.profileKey, version: detail.profile.version, field: "تاريخ النفاذ", value: detail.profile.effectiveFrom },
             { profileId: detail.profile.id, profileKey: detail.profile.profileKey, version: detail.profile.version, field: "مراقب الحسابات", value: detail.profile.accountantName ?? "—" },
             { profileId: detail.profile.id, profileKey: detail.profile.profileKey, version: detail.profile.version, field: "مرجع المصادقة", value: detail.profile.approvalReference ?? "—" },
-            { profileId: detail.profile.id, profileKey: detail.profile.profileKey, version: detail.profile.version, field: "بصمة SHA-256", value: detail.profile.contentHash ?? "—" },
+            { profileId: detail.profile.id, profileKey: detail.profile.profileKey, version: detail.profile.version, field: "البصمة الرقمية الموثقة", value: detail.profile.contentHash ?? "—" },
           ]),
           columns: [{ key: "profileId", header: "معرّف الدليل" }, { key: "profileKey", header: "مفتاح الدليل", text: true }, { key: "version", header: "الإصدار" }, { key: "field", header: "البيان" }, { key: "value", header: "القيمة" }],
         },
         {
           sheetName: "مواد البصمة",
-          title: "الحمولة القانونية القابلة لإعادة حساب بصمة SHA-256",
+          title: "الحمولة القانونية القابلة لإعادة التحقق من البصمة الرقمية",
           meta,
           rows: buildStatutoryHashMaterial(details),
           columns: [
@@ -460,7 +507,7 @@ function FinancialStatementsTab() {
             { key: "expectedHash", header: "البصمة المتوقعة", text: true },
             { key: "section", header: "القسم", text: true },
             { key: "sequence", header: "التسلسل" },
-            { key: "canonicalJson", header: "JSON القانوني", text: true },
+            { key: "canonicalJson", header: "النص القانوني الموحد", text: true },
           ],
         },
         {
@@ -565,7 +612,7 @@ function FinancialStatementsTab() {
       {trial && !trial.available && <ErrorState message={trial.reason} />}
       {trial?.available && trial.mode !== "ACTIVE" && (
         <div className="rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] p-3 text-base text-[var(--sem-warn)]">
-          هذه أرقام معاينة من دورة SHADOW وليست قوائم رسمية. يتاح تصدير حزمة مراقب الحسابات بعد اجتياز بوابة ACTIVE فقط.
+          هذه أرقام معاينة من دورة المطابقة الموازية وليست قوائم رسمية. يتاح تصدير حزمة مراقب الحسابات بعد اجتياز بوابة التفعيل الرسمي فقط.
         </div>
       )}
       {trial?.available && trial.unmapped.lineCount > 0 && (
@@ -683,7 +730,7 @@ export default function StatutoryAccounting() {
   const canAdmin = me.data?.role === "admin" || me.data?.isOwner === true || canCreateAccount;
   return (
     <div className="space-y-4">
-      <PageHeader title="الدليل المحاسبي النظامي" description="طبقة امتثال مستقلة فوق الدليل التشغيلي: إصدار مصادق، خريطة ثابتة، وتقارير تستند إلى التصنيف المحفوظ وقت القيد." />
+      <PageHeader title="الدليل المحاسبي النظامي" description="إدارة إصدارات الدليل المحاسبي الموحد وخريطة الربط والقوائم النظامية المعتمدة." />
       <div className="flex items-start gap-2 rounded-md border bg-muted/40 p-3 text-sm"><ShieldCheck className="mt-0.5 size-4 shrink-0" aria-hidden /><p>النظام لا يفترض أن نموذجاً عاماً يطابق نشاطك أو تعليماتك. لا يصبح الدليل نافذاً إلا بعد اكتمال الربط وتسجيل اسم المحاسب ومرجع المصادقة.</p></div>
       <Tabs defaultValue="setup">
         <TabsList className="flex h-auto flex-wrap justify-start"><TabsTrigger value="setup">الإصدار والربط</TabsTrigger><TabsTrigger value="statements">القوائم وحزمة المحاسب</TabsTrigger><TabsTrigger value="ledger">كشف حساب نظامي</TabsTrigger><TabsTrigger value="journal">اليومية النظامية</TabsTrigger></TabsList>

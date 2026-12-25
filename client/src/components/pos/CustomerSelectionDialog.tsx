@@ -23,7 +23,6 @@ import {
   Plus,
   RotateCcw,
   CreditCard,
-  Sparkles,
 } from "lucide-react";
 import { CustomerRadarBadges } from "@/components/crm/CustomerRadarBadges";
 import { CustomerDossierDrawer } from "@/components/crm/CustomerDossierDrawer";
@@ -200,8 +199,8 @@ export function CustomerSelectionDialog({
                       onClick={() => setDossierOpen(true)}
                       className="text-xs h-8 gap-1.5"
                     >
-                      <Sparkles className="size-3.5 text-amber-500" aria-hidden />
-                      <span>الملف الشامل 360°</span>
+                      <User className="size-3.5 text-primary" aria-hidden />
+                      <span>ملف الزبون</span>
                     </Button>
                     <Button
                       type="button"

@@ -140,7 +140,7 @@ export default function SeasonPlanning() {
       title: `خطة تجهيز موسم المدارس (${seasonYear})`,
       columns: [
         { key: "productName", header: "المنتج" },
-        { key: "variant", header: "المتغيّر / SKU", map: (r) => `${variantLabel(r)} (${r.sku})` },
+        { key: "variant", header: "المتغيّر / رمز الصنف", map: (r) => `${variantLabel(r)} (${r.sku})` },
         { key: "totalStock", header: "المخزون الكلّيّ", map: (r) => formatQuantity(r.totalStock) },
         { key: "seasonTarget", header: "هدف الموسم", map: (r) => formatQuantity(r.seasonTarget) },
         { key: "gap", header: "الفجوة (شراء مقترح)", map: (r) => formatQuantity(r.gap) },
@@ -164,7 +164,7 @@ export default function SeasonPlanning() {
     },
     {
       id: "variant",
-      header: "المتغيّر / SKU",
+      header: "المتغيّر / رمز الصنف",
       accessorFn: (r) => `${variantLabel(r)} (${r.sku})`,
       meta: { width: "wide" },
       cell: ({ row }) => (
@@ -248,7 +248,7 @@ export default function SeasonPlanning() {
     <div className="space-y-4">
       <PageHeader
         title="تخطيط موسم المدارس"
-        description="المنتجات الموسمية: المخزون الكلّيّ عبر كل الفروع مقابل هدف الموسم — الأبعد عن الهدف أولاً. الفجوة = كمية الشراء المقترحة لتجهيز ذروة أيلول."
+        description="مقارنة المخزون الكلي للأصناف الموسمية بهدف الموسم وتحديد كميات الشراء المقترحة."
         actions={
           canWrite ? (
             <div className="flex items-center gap-2">
@@ -273,7 +273,7 @@ export default function SeasonPlanning() {
               debounceMs={0}
               value={planSearch}
               onChange={setPlanSearch}
-              placeholder="بحث بالاسم أو SKU…"
+              placeholder="بحث بالاسم أو رمز الصنف…"
               aria-label="بحث في المنتجات الموسمية"
               className="w-48"
               inputClassName="h-8 text-xs"
@@ -316,8 +316,7 @@ export default function SeasonPlanning() {
           <DialogHeader>
             <DialogTitle>إضافة منتج لخطة موسم المدارس</DialogTitle>
             <DialogDescription>
-              ابحث عن المنتج باسمه أو SKU، ثم اضبط هدف الموسم (بالوحدة الأساس). المنتجات المُضافة سلفاً
-              تظهر بهدفها الحاليّ. اضبط الهدف إلى صفر لاحقاً لإزالة المنتج من الخطة.
+              ابحث عن المنتج باسمه أو رمز الصنف واضبط هدف الموسم بالوحدة الأساس (اضبطه إلى صفر لإزالته).
             </DialogDescription>
           </DialogHeader>
 
@@ -330,7 +329,7 @@ export default function SeasonPlanning() {
                 id="season-search"
                 value={term}
                 onChange={setTerm}
-                placeholder="اسم المنتج أو SKU…"
+                placeholder="اسم المنتج أو رمز الصنف…"
                 autoFocus
               />
             </div>
@@ -382,7 +381,7 @@ export default function SeasonPlanning() {
                     <TableEmptyRow colSpan={4} message="لا نتائج مطابقة." />
                   )}
                   {debounced.length === 0 && (
-                    <TableEmptyRow colSpan={4} message="اكتب اسم المنتج أو SKU للبحث." />
+                    <TableEmptyRow colSpan={4} message="اكتب اسم المنتج أو رمز الصنف للبحث." />
                   )}
                 </tbody>
               </table>

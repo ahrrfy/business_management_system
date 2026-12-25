@@ -16,7 +16,6 @@ import { DataTable } from "@/components/data-table/DataTable";
 import { StackedEntityCell } from "@/components/data-table/StackedEntityCell";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useFocusHighlight } from "@/components/search/useFocusHighlight";
-import { OperationsSummary } from "@/components/operations/OperationsSummary";
 import { CustomerFollowUpDialog, type FollowUpValue } from "@/components/customers/CustomerFollowUpDialog";
 import { Badge } from "@/components/ui/badge";
 import { useClipboard } from "@/hooks/useClipboard";
@@ -37,6 +36,7 @@ import { Phone, User, Gift, MessageSquarePlus } from "lucide-react";
 import { buildOperationalContactMessage, toIraqiIntl, sanitizeForWhatsApp } from "@/lib/whatsapp";
 import { WhatsAppShare } from "@/components/WhatsAppShare";
 import { selectClsSm } from "@/lib/ui/formStyles";
+import { cn } from "@/lib/utils";
 import { CustomerDossierDrawer } from "@/components/crm/CustomerDossierDrawer";
 import { InstantGiftModal } from "@/components/crm/InstantGiftModal";
 import { FeedbackModal } from "@/components/crm/FeedbackModal";
@@ -48,6 +48,8 @@ type OperationsRow = RouterOutputs["customers"]["operations"]["rows"][number];
 type DisplayRow = CustomerRow | OperationsRow;
 
 const TYPE_OPTIONS = ["فرد", "تاجر", "مؤسسة", "شركة", "حكومي"] as const;
+const customerTypeLabel = (t: string | null | undefined) =>
+  t === "حكومي" ? "مؤسسات ودوائر" : (t ?? "");
 
 
 const COLLECTION_STATUS: Record<string, { label: string; variant: "neutral" | "success" | "danger" | "warning" | "info" | "secondary" }> = {
@@ -252,7 +254,7 @@ export default function Customers() {
     const tsvRows = selectedRows.map((r) => ({
       "الاسم": r.name ?? "",
       "الرقم القديم": legacyCodeOf(r) ?? "",
-      "النوع": r.customerType ?? "",
+      "النوع": customerTypeLabel(r.customerType),
       "الهاتف": r.phone ?? "",
       "المدينة/المنطقة": [r.city, r.district].filter(Boolean).join(" / "),
       "فئة السعر": TIER_LABEL[r.defaultPriceTier as keyof typeof TIER_LABEL] ?? r.defaultPriceTier ?? "",
@@ -360,7 +362,7 @@ export default function Customers() {
       rows: rows.map((r) => ({
         name: r.name ?? "—",
         phone: r.phone ?? "—",
-        type: `${r.customerType ?? ""} · ${TIER_LABEL[r.defaultPriceTier as keyof typeof TIER_LABEL] ?? r.defaultPriceTier ?? ""}`,
+        type: `${customerTypeLabel(r.customerType)} · ${TIER_LABEL[r.defaultPriceTier as keyof typeof TIER_LABEL] ?? r.defaultPriceTier ?? ""}`,
         city: [r.city, r.district].filter(Boolean).join(" / ") || "—",
         balance: `${fmt(r.currentBalance)} د.ع`,
         status: r.isActive ? "مفعّل" : "معطّل",
@@ -455,7 +457,7 @@ export default function Customers() {
       id: "typeTierAndCity",
       header: "الفئة والنوع / المدينة",
       accessorFn: (c) =>
-        [TIER_LABEL[c.defaultPriceTier as keyof typeof TIER_LABEL] ?? c.defaultPriceTier, c.customerType, c.city, c.district]
+        [TIER_LABEL[c.defaultPriceTier as keyof typeof TIER_LABEL] ?? c.defaultPriceTier, customerTypeLabel(c.customerType), c.city, c.district]
           .filter(Boolean)
           .join(" · "),
       cell: ({ row }) => {
@@ -466,7 +468,7 @@ export default function Customers() {
             <div className="flex items-center gap-1">
               <span className="font-medium">{TIER_LABEL[c.defaultPriceTier as keyof typeof TIER_LABEL] ?? c.defaultPriceTier}</span>
               {c.customerType && (
-                <span className="text-muted-foreground text-[11px]">({c.customerType})</span>
+                <span className="text-muted-foreground text-[11px]">({customerTypeLabel(c.customerType)})</span>
               )}
             </div>
             {cityDistrict ? (
@@ -565,8 +567,8 @@ export default function Customers() {
               size="icon-sm"
               className="size-7 text-primary hover:bg-primary/10"
               onClick={() => setSelectedDossierCustomerId(id)}
-              title="الملف الشامل 360°"
-              aria-label={`الملف الشامل 360° للزبون ${c.name}`}
+              title="ملف الزبون"
+              aria-label={`ملف الزبون ${c.name}`}
             >
               <User className="size-3.5" aria-hidden />
             </Button>
@@ -623,7 +625,7 @@ export default function Customers() {
                 {
                   key: "dossier360",
                   kind: "view",
-                  label: "الملف الشامل 360°",
+                  label: "ملف الزبون",
                   icon: User,
                   onSelect: () => setSelectedDossierCustomerId(id),
                   gate: { operations: ["customers.dossier360"], module: "crm", level: "READ" },
@@ -768,106 +770,140 @@ export default function Customers() {
       />
 
       {usesOperations && (
-        <OperationsSummary
-          compact
-          title="ملخص العملاء والتحصيل"
-          subtitle="جميع الصفحات وفق البحث والفلاتر الحالية. المتأخرات محسوبة من الاستحقاقات، ولا تساوي الرصيد الإجمالي بالضرورة."
-          loading={operations.isLoading}
-          metrics={[
-            {
-              key: "total",
-              label: "إجمالي العملاء",
-              value: (summary?.total ?? 0).toLocaleString("ar-IQ-u-nu-latn"),
-              detail: `${summary?.active ?? 0} مفعّل · ${summary?.inactive ?? 0} معطّل`,
-              onClick: resetOperationalFilters,
-            },
-            {
-              key: "receivable",
-              label: "لنا عليهم",
-              value: `${fmt(summary?.receivable ?? 0)} د.ع`,
-              detail: `${summary?.debtors ?? 0} عميلاً`,
-              tone: "danger",
-              active: balanceFilter === "RECEIVABLE",
-              onClick: () => { setBalanceFilter(balanceFilter === "RECEIVABLE" ? "" : "RECEIVABLE"); setPage(0); },
-            },
-            {
-              key: "credit",
-              label: "لهم علينا",
-              value: `${fmt(summary?.customerCredit ?? 0)} د.ع`,
-              detail: `${summary?.creditors ?? 0} عميلاً`,
-              tone: "success",
-              active: balanceFilter === "CREDIT",
-              onClick: () => { setBalanceFilter(balanceFilter === "CREDIT" ? "" : "CREDIT"); setPage(0); },
-            },
-            {
-              key: "net",
-              label: Number(summary?.net ?? 0) === 0 ? "الصافي متعادل" : Number(summary?.net ?? 0) > 0 ? "صافي لنا" : "صافي علينا",
-              value: `${fmt(Math.abs(Number(summary?.net ?? 0)))} د.ع`,
-              detail: `${summary?.cashOnly ?? 0} نقدي فقط · ${summary?.unlimited ?? 0} بلا حد`,
-              tone: Number(summary?.net ?? 0) === 0 ? "neutral" : Number(summary?.net ?? 0) > 0 ? "danger" : "success",
-            },
-            {
-              key: "overdue",
-              label: "متأخرات واجبة التحصيل",
-              value: `${fmt(summary?.overdueAmount ?? 0)} د.ع`,
-              detail: `${summary?.overdueCustomers ?? 0} عميلاً متأخراً`,
-              tone: "warning",
-              active: collectionFilter === "OVERDUE",
-              onClick: () => { setCollectionFilter(collectionFilter === "OVERDUE" ? "" : "OVERDUE"); setPage(0); },
-            },
-            {
-              key: "limits",
-              label: "تجاوزوا الحد الائتماني",
-              value: (summary?.overLimit ?? 0).toLocaleString("ar-IQ-u-nu-latn"),
-              detail: `${summary?.nearLimit ?? 0} بلغوا 80%`,
-              tone: "danger",
-              active: creditFilter === "OVER_LIMIT",
-              onClick: () => { setCreditFilter(creditFilter === "OVER_LIMIT" ? "" : "OVER_LIMIT"); setPage(0); },
-            },
-          ]}
-          footer={
-            <div className="space-y-3 border-t pt-3">
-              <div className="grid gap-2 text-xs sm:grid-cols-2 lg:grid-cols-4">
-                <button type="button" className="rounded-md border p-2 text-start hover:bg-accent" onClick={() => { setCollectionFilter("PROMISE_DUE"); setPage(0); }}>
-                  <strong className="block">وعود مستحقة أو مخلفة</strong>
-                  <span className="text-muted-foreground">{summary?.promiseDue ?? 0} اليوم · {summary?.promiseBroken ?? 0} مخلفة</span>
-                </button>
-                <div className="rounded-md border p-2">
-                  <strong className="block">أعلى مديونية</strong>
-                  <span className="text-muted-foreground">
-                    {summary?.highestDebtor ? `${summary.highestDebtor.customerName} · ${fmt(summary.highestDebtor.amount)} د.ع` : "لا توجد مديونية"}
-                  </span>
-                </div>
-                <div className="rounded-md border p-2">
-                  <strong className="block">تركّز أكبر 5 عملاء</strong>
-                  <span className="text-muted-foreground">{summary?.topFiveConcentrationPct ?? 0}% من إجمالي الذمم</span>
-                </div>
-                <button type="button" className="rounded-md border p-2 text-start hover:bg-accent" onClick={() => { setInactivityDays(30); setPage(0); }}>
-                  <strong className="block">لم يشتروا منذ 30 يوماً</strong>
-                  <span className="text-muted-foreground">{summary?.noRecentPurchase30 ?? 0} عميلاً</span>
-                </button>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <Link href="/reports/ar-reminders"><Button size="sm">برنامج التحصيل اليوم</Button></Link>
-                <Link href="/crm?tab=aging"><Button size="sm" variant="outline">أعمار الذمم</Button></Link>
-                <Link href="/crm?tab=followups"><Button size="sm" variant="outline">سجل المتابعات</Button></Link>
-              </div>
-              {(summary?.collectorActivity30d?.length ?? 0) > 0 && (
-                <details className="text-xs">
-                  <summary className="cursor-pointer font-medium">نشاط فريق التحصيل خلال 30 يوماً</summary>
-                  <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                    {summary!.collectorActivity30d.map((person) => (
-                      <div key={person.userId} className="rounded-md border p-2">
-                        <strong>{person.userName}</strong>
-                        <p className="text-muted-foreground">{person.sent} تذكيراً · {person.promisesRecorded} وعداً مسجلاً</p>
-                      </div>
-                    ))}
-                  </div>
-                </details>
-              )}
-            </div>
-          }
-        />
+        <div
+          aria-label="ملخص الزبائن والتحصيل"
+          className="flex flex-wrap items-center gap-1.5 rounded-xl border border-border/75 bg-muted/40 px-2.5 py-1 text-xs"
+        >
+          <button
+            type="button"
+            onClick={resetOperationalFilters}
+            className="inline-flex h-7 items-center gap-1 rounded-lg border border-border/70 bg-background px-2.5 font-medium transition-colors hover:bg-accent/60"
+            title={`${summary?.active ?? 0} مفعّل · ${summary?.inactive ?? 0} معطّل`}
+          >
+            <span className="text-muted-foreground">الكل:</span>
+            <strong className="font-bold tabular-nums text-foreground">
+              {operations.isLoading ? "…" : (summary?.total ?? 0).toLocaleString("ar-IQ-u-nu-latn")}
+            </strong>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => { setBalanceFilter(balanceFilter === "RECEIVABLE" ? "" : "RECEIVABLE"); setPage(0); }}
+            className={cn(
+              "inline-flex h-7 items-center gap-1 rounded-lg border px-2.5 font-medium transition-colors hover:bg-accent/60",
+              balanceFilter === "RECEIVABLE"
+                ? "border-[var(--sem-neg)] bg-[var(--sem-neg-bg)] text-[var(--sem-neg)]"
+                : "border-border/70 bg-card",
+            )}
+            title={`${summary?.debtors ?? 0} زبوناً مديناً`}
+          >
+            <span className="text-muted-foreground">لنا عليهم:</span>
+            <strong className="font-bold tabular-nums text-[var(--sem-neg)]">
+              {operations.isLoading ? "…" : `${fmt(summary?.receivable ?? 0)} د.ع`}
+            </strong>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => { setBalanceFilter(balanceFilter === "CREDIT" ? "" : "CREDIT"); setPage(0); }}
+            className={cn(
+              "inline-flex h-7 items-center gap-1 rounded-lg border px-2.5 font-medium transition-colors hover:bg-accent/60",
+              balanceFilter === "CREDIT"
+                ? "border-[var(--sem-pos)] bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]"
+                : "border-border/70 bg-card",
+            )}
+            title={`${summary?.creditors ?? 0} زبوناً دائناً`}
+          >
+            <span className="text-muted-foreground">لهم علينا:</span>
+            <strong className="font-bold tabular-nums text-[var(--sem-pos)]">
+              {operations.isLoading ? "…" : `${fmt(summary?.customerCredit ?? 0)} د.ع`}
+            </strong>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => { setCollectionFilter(collectionFilter === "OVERDUE" ? "" : "OVERDUE"); setPage(0); }}
+            className={cn(
+              "inline-flex h-7 items-center gap-1 rounded-lg border px-2.5 font-medium transition-colors hover:bg-accent/60",
+              collectionFilter === "OVERDUE"
+                ? "border-[var(--sem-warn)] bg-[var(--sem-warn-bg)] text-[var(--sem-warn)]"
+                : "border-border/70 bg-card",
+            )}
+            title={`${summary?.overdueCustomers ?? 0} زبوناً متأخراً`}
+          >
+            <span className="text-muted-foreground">متأخرات:</span>
+            <strong className="font-bold tabular-nums text-[var(--sem-warn)]">
+              {operations.isLoading ? "…" : `${fmt(summary?.overdueAmount ?? 0)} د.ع`}
+            </strong>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => { setCreditFilter(creditFilter === "OVER_LIMIT" ? "" : "OVER_LIMIT"); setPage(0); }}
+            className={cn(
+              "inline-flex h-7 items-center gap-1 rounded-lg border px-2.5 font-medium transition-colors hover:bg-accent/60",
+              creditFilter === "OVER_LIMIT"
+                ? "border-[var(--sem-neg)] bg-[var(--sem-neg-bg)] text-[var(--sem-neg)]"
+                : "border-border/70 bg-card",
+            )}
+            title={`${summary?.nearLimit ?? 0} بلغوا 80% من الحد`}
+          >
+            <span className="text-muted-foreground">تجاوز الحد:</span>
+            <strong className="font-bold tabular-nums text-foreground">
+              {operations.isLoading ? "…" : (summary?.overLimit ?? 0).toLocaleString("ar-IQ-u-nu-latn")}
+            </strong>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => { setCollectionFilter(collectionFilter === "PROMISE_DUE" ? "" : "PROMISE_DUE"); setPage(0); }}
+            className={cn(
+              "inline-flex h-7 items-center gap-1 rounded-lg border px-2.5 font-medium transition-colors hover:bg-accent/60",
+              collectionFilter === "PROMISE_DUE"
+                ? "border-[var(--sem-warn)] bg-[var(--sem-warn-bg)] text-[var(--sem-warn)]"
+                : "border-border/70 bg-card",
+            )}
+          >
+            <span className="text-muted-foreground">وعود مستحقة:</span>
+            <strong className="font-bold tabular-nums text-foreground">
+              {operations.isLoading ? "…" : (summary?.promiseDue ?? 0) + (summary?.promiseBroken ?? 0)}
+            </strong>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => { setInactivityDays(inactivityDays === 30 ? "" : 30); setPage(0); }}
+            className={cn(
+              "inline-flex h-7 items-center gap-1 rounded-lg border px-2.5 font-medium transition-colors hover:bg-accent/60",
+              inactivityDays === 30
+                ? "border-[var(--sem-info)] bg-[var(--sem-info-bg)] text-[var(--sem-info)]"
+                : "border-border/70 bg-card",
+            )}
+            title="عملاء لم يشتروا خلال آخر 30 يوماً"
+          >
+            <span className="text-muted-foreground">منقطعون 30ي:</span>
+            <strong className="font-bold tabular-nums text-foreground">
+              {operations.isLoading ? "…" : (summary?.noRecentPurchase30 ?? 0).toLocaleString("ar-IQ-u-nu-latn")}
+            </strong>
+          </button>
+
+          {!operations.isLoading && summary && (
+            <span className="ms-auto inline-flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground tabular-nums">
+              <span>صافي الذمم: <strong className="text-foreground">{fmt(summary.net ?? 0)} د.ع</strong></span>
+              {summary.highestDebtor ? (
+                <span>· أعلى مديونية: <strong className="text-foreground">{summary.highestDebtor.customerName} ({fmt(summary.highestDebtor.amount)} د.ع)</strong></span>
+              ) : null}
+              {summary.topFiveConcentrationPct != null ? (
+                <span>· تركّز أعلى 5: <strong className="text-foreground">{summary.topFiveConcentrationPct}%</strong></span>
+              ) : null}
+              {Array.isArray(summary.collectorActivity30d) && summary.collectorActivity30d.length > 0 ? (
+                <span title={summary.collectorActivity30d.map((c) => `${c.userName}: ${c.sent + c.promisesRecorded}`).join(" · ")}>
+                  · متابعات 30ي: <strong className="text-foreground">{summary.collectorActivity30d.reduce((s, c) => s + c.sent + c.promisesRecorded, 0)}</strong>
+                </span>
+              ) : null}
+            </span>
+          )}
+        </div>
       )}
 
       <Card>
@@ -896,7 +932,7 @@ export default function Customers() {
                     onValueChange={(value) => { setCustomerType(value as any); setPage(0); }}
                   >
                     <option value="">كل الأنواع</option>
-                    {TYPE_OPTIONS.map((t) => <option key={t} value={t}>{t}</option>)}
+                    {TYPE_OPTIONS.map((t) => <option key={t} value={t}>{customerTypeLabel(t)}</option>)}
                   </AppSelect>
                 </FilterField>
                 <FilterField label="فئة السعر">
@@ -908,7 +944,7 @@ export default function Customers() {
                     <option value="">كل الفئات</option>
                     <option value="RETAIL">مفرد</option>
                     <option value="WHOLESALE">جملة</option>
-                    <option value="GOVERNMENT">حكومي</option>
+                    <option value="GOVERNMENT">مؤسسات ودوائر</option>
                   </AppSelect>
                 </FilterField>
                 {/* فلتر مدينة — مدعوم خادمياً في customers.search فقط (المستخدم غير المرتفع)؛

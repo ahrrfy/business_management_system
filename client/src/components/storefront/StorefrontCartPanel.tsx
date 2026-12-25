@@ -82,12 +82,43 @@ export function StorefrontCartPanel({
   settingsQ,
   settings,
 }: StorefrontCartPanelProps) {
+  const [emptyVisualFailed, setEmptyVisualFailed] = React.useState(false);
+
   return (
     <StorefrontPanelShell title="سلة المشتريات" onClose={() => setPanel(null)}>
       {cartLines.length === 0 ? (
-        <div className="flex flex-col items-center justify-center py-20 text-slate-400">
-          <ShoppingCart aria-hidden className="size-10 opacity-50" />
-          <p className="mt-3 text-sm">سلتك فارغة</p>
+        <div className="flex flex-col items-center justify-center py-16 text-center text-slate-500 dark:text-slate-400">
+          {!emptyVisualFailed ? (
+            <img
+              src="/visuals/empty-cart.webp"
+              alt=""
+              aria-hidden="true"
+              onError={() => setEmptyVisualFailed(true)}
+              className="w-24 h-24 mx-auto object-contain select-none"
+              draggable={false}
+            />
+          ) : (
+            <div className="mx-auto flex size-20 items-center justify-center rounded-full bg-[#0A6B53]/10 text-[#0A6B53]">
+              <ShoppingCart aria-hidden className="size-9 opacity-80" />
+            </div>
+          )}
+          <p className="mt-3.5 text-sm font-extrabold text-slate-800 dark:text-slate-100">
+            سلتك فارغة
+          </p>
+          <p className="mt-1 text-xs font-medium text-slate-500 dark:text-slate-400">
+            تصفّح أقسام المكتبة وأضف ما تحتاجه ليصلك لباب البيت
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setPanel(null);
+              setShowWishlist(false);
+              scrollToResults();
+            }}
+            className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-[var(--store-brand)] px-4 py-2.5 text-xs font-extrabold text-white shadow-xs transition hover:bg-[var(--store-brand-strong)] active:scale-[0.98]"
+          >
+            تصفّح المنتجات
+          </button>
         </div>
       ) : (
         <>
@@ -108,7 +139,7 @@ export function StorefrontCartPanel({
                       {l.name}
                     </p>
                     {summarizeStorefrontCustomization(l.customization) && (
-                      <p className="mt-1 line-clamp-2 text-[10px] font-bold leading-relaxed text-[#a16b2a]">
+                      <p className="mt-1 line-clamp-2 text-[10px] font-bold leading-relaxed text-[#0A6B53] dark:text-emerald-400">
                         تخصيص:{" "}
                         {summarizeStorefrontCustomization(l.customization)}
                       </p>

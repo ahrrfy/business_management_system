@@ -390,7 +390,7 @@ describe("M3 HR Remediation UI", () => {
 
     mocks.isOwner = true;
     act(() => root.render(<HrRemediation />));
-    expect(container.textContent).toContain("DRY-RUN");
+    expect(container.textContent).toContain("معاينة تجريبية بلا حفظ");
     expect(container.textContent).toContain("موظف اختبار 1");
     expect(container.textContent).toContain("موظف اختبار 2");
     expect(container.querySelectorAll('[data-testid="mock-datatable"]')).toHaveLength(4);

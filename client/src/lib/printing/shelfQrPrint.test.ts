@@ -15,7 +15,7 @@ describe("printShelfQrDocument", () => {
       qrDataUrl: "data:image/png;base64,FAKE_QR",
       targetUrl: "https://alarabiya.online/shelf-lookup?branch=1",
       branchName: "الفرع الرئيسي",
-      title: "الرؤية العربية",
+      title: "مكتبة ومطبعة العربية",
       subtitle: "امسح لمعرفة السعر",
     };
 
@@ -40,7 +40,7 @@ describe("printShelfQrDocument", () => {
       qrDataUrl: "data:image/png;base64,FAKE_QR",
       targetUrl: "https://alarabiya.online/shelf-lookup",
       branchName: null,
-      title: "الرؤية العربية",
+      title: "مكتبة ومطبعة العربية",
       subtitle: "امسح لمعرفة السعر",
       sheetCount: 12,
     };

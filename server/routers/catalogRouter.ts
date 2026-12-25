@@ -74,6 +74,7 @@ import {
 import { trySyncActiveFullStocktakeScopes } from "../services/stocktakeService";
 import { assertOperationAuthorized } from "../operationAuthorization";
 import {
+  canCrossBranches,
   canSeeCostForUser,
   productsManagerProcedure,
   productsPurchaseProcedure,
@@ -118,11 +119,10 @@ const tier = z.enum(["RETAIL", "WHOLESALE", "GOVERNMENT"]).default("RETAIL");
 // يقرأ مخزون أي فرع بتمرير معرّفه. عزل مدير الفرع (قرار المالك ١٢/٨): غير العابر (كاشير/مخزن/مدير)
 // يُقيَّد بفرعه المُسنَد؛ المالك/الأدمن وحدهما يعبُران. المنتجات/الأسعار مشتركة؛ المحجوب كمية مخزون الفرع.
 function scopeBranch(
-  ctx: { user: { role: string; branchId?: number | null } },
+  ctx: { user: { role: string; isOwner?: boolean | null; branchId?: number | null } },
   requested: number,
 ): number {
-  const elevated = ctx.user.role === "admin";
-  if (elevated) return requested;
+  if (canCrossBranches(ctx.user)) return requested;
   // عزل صارم (تدقيق ١٧/٧): غير المرتفع بلا فرع مُسنَد كان يقرأ مخزون الفرع المطلوب من العميل ⇒ تسريب
   // كميات أي فرع عبر posList/adminList/byBarcode. نرفض بدل الوثوق بمدخل العميل (اتفاقية scopedBranch).
   if (ctx.user.branchId == null) {

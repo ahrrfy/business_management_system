@@ -84,7 +84,7 @@ export default function DeliveryPricingZones() {
     <div className="space-y-4" dir="rtl">
       <PageHeader
         title="مناطق التسعير للتوصيل"
-        description="عرِّف مناطقك بأسعارٍ ثابتةٍ أو بأساسٍ + كم/وزن. المستهلك (كاشير الاستقبال) يستدعي المعاينة عند إدخال المنطقة."
+        description="تعريف مناطق التوصيل وقواعد تسعيرها الثابتة أو المتدرجة."
         icon={<Banknote className="size-5" aria-hidden />}
       />
 

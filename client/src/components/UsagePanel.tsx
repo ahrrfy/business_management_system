@@ -28,12 +28,18 @@ export function UsagePanel({
   );
   const active = usage.categories.filter((c) => c.count > 0);
   return (
-    <div className="space-y-1">
-      <p className="text-sm text-[var(--sem-warn)]">مرتبط بسجلّات في النظام (لا يمكن الحذف النهائي):</p>
-      <div className="flex flex-wrap gap-1">
+    <div className="space-y-1.5">
+      <p className="text-xs font-semibold text-[var(--sem-warn)]">مرتبط بسجلّات في النظام (لا يمكن الحذف النهائي):</p>
+      <div className="flex flex-wrap gap-1.5">
         {active.map((c) => (
-          <span key={c.key} className="text-[11px] rounded bg-muted px-1.5 py-0.5">
-            {c.label}: <span dir="ltr" className="tabular-nums font-medium">{c.count}</span>
+          <span
+            key={c.key}
+            className="inline-flex items-center gap-1 rounded-md border border-border/70 bg-muted/45 px-2 py-0.5 text-[11px] text-foreground"
+          >
+            <span className="text-muted-foreground">{c.label}:</span>
+            <span dir="ltr" className="tabular-nums font-bold">
+              {c.count.toLocaleString("ar-IQ-u-nu-latn")}
+            </span>
           </span>
         ))}
       </div>

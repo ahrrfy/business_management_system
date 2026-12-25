@@ -169,8 +169,8 @@ export function InvoiceDetailDrawer({
 
   return (
     <Sheet open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent side="right" className="w-full sm:max-w-2xl overflow-y-auto space-y-4" dir="rtl">
-        <SheetHeader className="border-b pb-3">
+      <SheetContent side="right" className="w-full sm:max-w-2xl overflow-y-auto p-4 sm:p-5 space-y-4" dir="rtl">
+        <SheetHeader className="border-b px-0 pt-0 pb-3 pe-10">
           <div className="flex items-center justify-between gap-2">
             <SheetTitle className="flex items-center gap-2 text-base">
               <FileText aria-hidden className="size-5 text-primary" />

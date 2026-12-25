@@ -229,7 +229,6 @@ export default function CustomerNotes() {
     <div className="space-y-4">
       <PageHeader
         title="متابعة العملاء"
-        description="سجّل ملاحظات المتابعة مع كل عميل (مكالمة، وعد بالدفع، متابعة تسليم) وحدّد تاريخ متابعة."
       />
 
       {needsBranchChoice && effectiveNoteBranchId == null && (
@@ -290,8 +289,8 @@ export default function CustomerNotes() {
                     size="icon-sm"
                     className="size-8 text-primary hover:bg-primary/10"
                     onClick={() => setSelectedDossierCustomerId(r.customerId)}
-                    title="الملف الشامل 360°"
-                    aria-label={`الملف الشامل 360° للزبون ${r.customerName}`}
+                    title="ملف الزبون"
+                    aria-label={`ملف الزبون ${r.customerName}`}
                   >
                     <User className="size-3.5" aria-hidden />
                   </Button>
@@ -393,7 +392,7 @@ export default function CustomerNotes() {
                   className="text-xs h-8 gap-1.5 text-primary border-primary/30"
                 >
                   <User className="size-3.5" aria-hidden />
-                  <span>الملف الشامل 360°</span>
+                  <span>ملف الزبون</span>
                 </Button>
 
                 {customer.phone && (

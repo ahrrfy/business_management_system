@@ -124,8 +124,8 @@ describe("Adversarial Empirical Stress-Testing: Milestone 3 Hub & Attribution", 
     });
 
     it("verifies Maker-Checker Segregation of Duties (SOD) warning indicator", () => {
-      expect(hubSource).toContain("تحذير فصل المهام (SOD)");
-      expect(hubSource).toContain("أنت من أنشأ هذه المسودة، ويلزم اعتمادها من مراجع/مدير آخر");
+      expect(hubSource).toContain("تحذير فصل المهام:");
+      expect(hubSource).toContain("أنت من أنشأ هذه المسودة؛ يلزم اعتمادها من مدير أو مراجع آخر.");
     });
   });
 });

@@ -45,13 +45,19 @@ export function ReceptionBranchGate({
         onRetry={() => void me.refetch()}
       />
     );
+  const urlBranchId =
+    typeof window !== "undefined"
+      ? Number(new URLSearchParams(window.location.search).get("branchId"))
+      : 0;
   const selectedBranch =
     me.data &&
     selection !== null &&
     selection.userId === me.data.id &&
     selection.companyId === (me.data.companyId ?? null)
       ? selection.branchId
-      : null;
+      : canChoose && Number.isSafeInteger(urlBranchId) && urlBranchId > 0
+        ? urlBranchId
+        : null;
   const branchId =
     me.data?.branchId != null ? Number(me.data.branchId) : selectedBranch;
   if (branchId != null && Number.isSafeInteger(branchId) && branchId > 0)

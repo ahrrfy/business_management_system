@@ -103,9 +103,9 @@ function pctTone(v: string | null, goodAt = 90, warnAt = 70): KpiTone {
 }
 
 const TASK_RESPONSE_NOTE =
-  "زمن أول ردّ/حلّ يُحسَب من إنشاء المهمّة. «SLA» يشمل مهامّاً محلولة ولها موعد استحقاق مضبوط فقط. «الحلّ من أوّل تواصل» = محلولة بلا أي إعادة فتح.";
+  "يُحسب زمن أول رد وزمن الحل منذ إنشاء المهمة. يشمل «الالتزام بالمهلة» المهام المحلولة ذات موعد الاستحقاق، ويعني «الحل من أول تواصل» إنهاء المهمة دون إعادة فتح.";
 const AGENT_VOLUME_NOTE =
-  "قياس حِمل عمل وجودة خدمة — لا مراقبة أداء فردية (لا عدّ رسائل ولا زمن اتصال/أونلاين، فقط الإسناد والإنجاز وCSAT).";
+  "قياس حمل العمل وجودة الخدمة استناداً إلى المهام المسندة والمحلولة وتقييم رضا العملاء.";
 
 /**
  * جداولُ هذه الشاشة كلٌّ داخل بطاقةِ تبويبٍ تحمل عنوانَه وشرحَه ⇒ `embedded` يكتم شريط
@@ -141,7 +141,7 @@ const kindColumns: ColumnDef<KindRow, unknown>[] = [
     meta: { kind: "number" },
     cell: ({ row }) => fmtMinutes(row.original.resolutionAvgMinutes),
   },
-  { id: "sla", header: "التزام SLA", accessorFn: (k) => fmtPctStr(k.slaCompliancePct), meta: { kind: "number" }, cell: ({ row }) => fmtPctStr(row.original.slaCompliancePct) },
+  { id: "sla", header: "الالتزام بالمهلة", accessorFn: (k) => fmtPctStr(k.slaCompliancePct), meta: { kind: "number" }, cell: ({ row }) => fmtPctStr(row.original.slaCompliancePct) },
   {
     id: "fcr",
     header: "الحلّ من أوّل تواصل",
@@ -178,7 +178,7 @@ const agentColumns: ColumnDef<AgentRow, unknown>[] = [
   },
   {
     id: "avgCsat",
-    header: "متوسط CSAT",
+    header: "متوسط رضا العملاء",
     accessorFn: (r) => (r.avgCsat != null ? `${r.avgCsat} / 5 (${fmtAr(r.csatCount)})` : "—"),
     meta: { kind: "number" },
     cell: ({ row }) => (row.original.avgCsat != null ? `${row.original.avgCsat} / 5 (${fmtAr(row.original.csatCount)})` : "—"),
@@ -267,12 +267,12 @@ export default function WhatsappHubReport() {
       if (!o) return [];
       return [
         { label: "إجمالي المهام", value: fmtAr(o.totalTasks) },
-        { label: "أول ردّ P50", value: fmtMinutes(o.firstResponseP50Minutes), tone: "info" },
-        { label: "أول ردّ P90", value: fmtMinutes(o.firstResponseP90Minutes), tone: "info" },
-        { label: "زمن الحلّ P50", value: fmtMinutes(o.resolutionP50Minutes), tone: "info" },
-        { label: "زمن الحلّ P90", value: fmtMinutes(o.resolutionP90Minutes), tone: "info" },
+        { label: "أول رد (الوسيط)", value: fmtMinutes(o.firstResponseP50Minutes), tone: "info" },
+        { label: "أول رد (شريحة 90٪)", value: fmtMinutes(o.firstResponseP90Minutes), tone: "info" },
+        { label: "زمن الحل (الوسيط)", value: fmtMinutes(o.resolutionP50Minutes), tone: "info" },
+        { label: "زمن الحل (شريحة 90٪)", value: fmtMinutes(o.resolutionP90Minutes), tone: "info" },
         {
-          label: "الالتزام بـSLA",
+          label: "الالتزام بالمهلة",
           value: fmtPctStr(o.slaCompliancePct),
           tone: pctTone(o.slaCompliancePct),
           hint: `${o.slaMet} من ${o.slaEligible} مؤهَّلة`,
@@ -340,10 +340,10 @@ export default function WhatsappHubReport() {
           { key: "kind", header: "النوع", map: (r) => resolveKindLabel(r.kind) },
           { key: "totalTasks", header: "المهام", map: (r) => r.totalTasks },
           { key: "firstResponseAvgMinutes", header: "أول ردّ (متوسط)", map: (r) => fmtMinutes(r.firstResponseAvgMinutes) },
-          { key: "firstResponseP50Minutes", header: "أول ردّ P50", map: (r) => fmtMinutes(r.firstResponseP50Minutes) },
-          { key: "firstResponseP90Minutes", header: "أول ردّ P90", map: (r) => fmtMinutes(r.firstResponseP90Minutes) },
+          { key: "firstResponseP50Minutes", header: "أول رد (الوسيط)", map: (r) => fmtMinutes(r.firstResponseP50Minutes) },
+          { key: "firstResponseP90Minutes", header: "أول رد (شريحة 90٪)", map: (r) => fmtMinutes(r.firstResponseP90Minutes) },
           { key: "resolutionAvgMinutes", header: "زمن الحلّ (متوسط)", map: (r) => fmtMinutes(r.resolutionAvgMinutes) },
-          { key: "slaCompliancePct", header: "التزام SLA %", map: (r) => fmtPctStr(r.slaCompliancePct) },
+          { key: "slaCompliancePct", header: "الالتزام بالمهلة %", map: (r) => fmtPctStr(r.slaCompliancePct) },
           { key: "firstContactResolutionPct", header: "الحلّ من أوّل تواصل %", map: (r) => fmtPctStr(r.firstContactResolutionPct) },
           { key: "reopenedPct", header: "إعادة الفتح %", map: (r) => fmtPctStr(r.reopenedPct) },
         ],
@@ -360,15 +360,15 @@ export default function WhatsappHubReport() {
           { key: "resolved", header: "المحلولة" },
           { key: "open", header: "المفتوحة" },
           { key: "avgResolutionMinutes", header: "متوسط زمن الحلّ", map: (r) => fmtMinutes(r.avgResolutionMinutes) },
-          { key: "avgCsat", header: "متوسط CSAT", map: (r) => r.avgCsat ?? "" },
-          { key: "csatCount", header: "عدد تقييمات CSAT" },
+          { key: "avgCsat", header: "متوسط رضا العملاء", map: (r) => r.avgCsat ?? "" },
+          { key: "csatCount", header: "عدد تقييمات الرضا" },
         ],
       });
     } else if (tab === "csat") {
       const rows = csatQ.data?.distribution ?? [];
       exportRows(rows, {
         filename: `تقارير-واتساب-رضا-العملاء-${from}-${to}`,
-        title: "تقارير مركز واتساب — رضا العملاء (CSAT)",
+        title: "تقارير مركز واتساب — رضا العملاء",
         meta: [
           ...periodMeta,
           { label: "طُلب تقييمها", value: String(csatQ.data?.requested ?? 0) },
@@ -445,7 +445,7 @@ export default function WhatsappHubReport() {
           { key: "totalTasks", label: "المهام", align: "left" },
           { key: "firstResponseAvg", label: "أول ردّ (متوسط)", align: "left" },
           { key: "resolutionAvg", label: "زمن الحلّ (متوسط)", align: "left" },
-          { key: "sla", label: "التزام SLA", align: "left" },
+          { key: "sla", label: "الالتزام بالمهلة", align: "left" },
           { key: "fcr", label: "الحلّ من أوّل تواصل", align: "left" },
           { key: "reopened", label: "إعادة الفتح", align: "left" },
         ],
@@ -472,7 +472,7 @@ export default function WhatsappHubReport() {
           { key: "resolved", label: "المحلولة", align: "left" },
           { key: "open", label: "المفتوحة", align: "left" },
           { key: "avgResolution", label: "متوسط زمن الحلّ", align: "left" },
-          { key: "avgCsat", label: "متوسط CSAT", align: "left" },
+          { key: "avgCsat", label: "متوسط رضا العملاء", align: "left" },
         ],
         rows: rows.map((r) => ({
           userName: r.userName,
@@ -488,7 +488,7 @@ export default function WhatsappHubReport() {
       const d = csatQ.data;
       const rows = d?.distribution ?? [];
       ok = printReportDoc({
-        title: "تقارير مركز واتساب — رضا العملاء (CSAT)",
+        title: "تقارير مركز واتساب — رضا العملاء",
         headerExtra,
         columns: [
           { key: "score", label: "الدرجة", align: "left" },
@@ -552,7 +552,7 @@ export default function WhatsappHubReport() {
   return (
     <ReportShell
       title="تقارير مركز واتساب"
-      description="أداء نظام المهام والتذاكر عبر واتساب — استجابة/حلّ، حِمل الموظفين، رضا العملاء، وأداء الحملات التسويقية."
+      description="أداء مهام واتساب: سرعة الاستجابة والحل وحمل الموظفين ورضا العملاء والحملات."
       kpis={kpis}
       onExport={onExport}
       onPrint={onPrint}
@@ -597,7 +597,7 @@ export default function WhatsappHubReport() {
         <TabsList>
           <TabsTrigger value="response">الاستجابة والحل</TabsTrigger>
           <TabsTrigger value="agents">أحجام الموظفين</TabsTrigger>
-          <TabsTrigger value="csat">رضا العملاء (CSAT)</TabsTrigger>
+          <TabsTrigger value="csat">رضا العملاء</TabsTrigger>
           <TabsTrigger value="campaigns">أداء الحملات</TabsTrigger>
         </TabsList>
 

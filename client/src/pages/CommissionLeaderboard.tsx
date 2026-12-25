@@ -230,7 +230,7 @@ export default function CommissionLeaderboard() {
     <div className="space-y-2.5">
       <PageHeader
         title="لوحة الإنجاز"
-        description="ترتيب البائعين بمبيعاتهم المحتسَبة حتى هذه اللحظة (بعد المرتجعات والمرحَّل) مقابل أهدافهم الشهرية. أرقام العمولة هنا تقديرية للمتابعة فقط — لا يُصرَف شيء إلا من كشف شهري معتمد."
+        description="ترتيب البائعين بصافي مبيعاتهم مقابل الأهداف الشهرية (عمولات تقديرية للمتابعة)."
         actions={
           <div className="flex items-center gap-2 flex-wrap">
             <MonthPicker value={period} onChange={setPeriod} ariaLabel="شهر اللوحة" />

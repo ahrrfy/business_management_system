@@ -47,7 +47,7 @@ describe("catalog media UI gate", () => {
     expect(media).not.toContain("<ImageUploader");
     expect(variants).not.toContain("<ImageSlot");
     expect(store).not.toContain("<ImageUploader");
-    expect(store).toContain('href="/catalog/image-studio"');
+    expect(store).toContain("/catalog/image-studio");
   });
 
   it("store catalog retains removal only and never submits image bytes", () => {

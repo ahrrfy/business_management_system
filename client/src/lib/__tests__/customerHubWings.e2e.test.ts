@@ -146,7 +146,7 @@ export const MANDATED_ARABIC_TERMINOLOGY: Record<string, string> = {
   // Operational Tools
   thermalPrint: "طباعة حرارية 80mm",
   officialPrint: "طباعة رسمية احترافية",
-  customer360: "الملف الشامل 360°",
+  customer360: "الملف الشامل",
   instantVoucher: "قسيمة هدية فورية",
 };
 

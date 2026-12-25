@@ -46,4 +46,4 @@ export const TABLE_GRID_CELL_BORDER_CLS =
 
 /** إطار الجدول الشبكي الأصولي الخارجي */
 export const TABLE_GRID_FRAME_CLS =
-  "rounded-md border border-border/80 shadow-xs";
+  "rounded-xl border border-border/80 shadow-2xs dark:shadow-none";

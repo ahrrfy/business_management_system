@@ -86,8 +86,8 @@ export function DueSoonSection({
                             size="icon-sm"
                             onClick={() => onOpenDossier(r.customerId)}
                             className="text-primary hover:bg-primary/10 h-6 w-6 p-0"
-                            title={`الملف الشامل 360° — ${r.customerName}`}
-                            aria-label={`الملف الشامل 360° — ${r.customerName}`}
+                            title={`الملف الشامل — ${r.customerName}`}
+                            aria-label={`الملف الشامل — ${r.customerName}`}
                           >
                             <UserCheck className="size-3.5" aria-hidden />
                           </Button>

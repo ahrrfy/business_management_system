@@ -5,6 +5,7 @@
  * Safari/iOS والمتصفحات التي لا تدعمه. لا تُرسل صور الكاميرا إلى الخادم.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { CameraOff, Flashlight, FlashlightOff, ScanLine, X } from "lucide-react";
 import { normalizeBarcodeScannerInput } from "@/lib/barcodeScannerInput";
 import { dispatchManualCameraEntry } from "./cameraScannerLifecycle";
@@ -438,7 +439,7 @@ export function CameraScanner({ open, onClose, onDetect, onManualDetect, keepOpe
   };
 
   if (!open) return null;
-  return (
+  const content = (
     // ٢٩/٨: `dvh` بدل `vh` كي يعمل ارتفاعُ الشاشة الفعليّ على iOS (شريط عناوين ديناميكيّ)،
     // و`env(safe-area-inset-*)` كي لا يتخفّى زرّ الإغلاق تحت الـnotch ولا يُقصّ الحقلُ اليدويّ
     // تحت الشريط السفليّ / الهوم-إنديكيتور. الحاويةُ استعملَت `justify-center` سابقاً فكان
@@ -523,4 +524,5 @@ export function CameraScanner({ open, onClose, onDetect, onManualDetect, keepOpe
       </div>
     </div>
   );
+  return typeof document !== "undefined" ? createPortal(content, document.body) : content;
 }

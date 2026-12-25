@@ -17,7 +17,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { LoadingState, ErrorState } from "@/components/PageState";
 import { IntlPhoneInput } from "@/components/form/IntlPhoneInput";
 import { trpc } from "@/lib/trpc";
-import { notify } from "@/lib/notify";
+import { errMsg, notify } from "@/lib/notify";
 import { useSaveShortcuts } from "@/hooks/useSaveShortcuts";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { setDynamicCompanyProfile } from "@/lib/printing/brand";
@@ -123,13 +123,13 @@ export default function CompanyProfile() {
       await utils.system.getCompanyProfile.invalidate();
     },
     onError: (err) => {
-      notify.err(err.message || "تعذّر حفظ بيانات المنشأة");
+      notify.err(errMsg(err) || "تعذّر حفظ بيانات المنشأة");
     },
   });
 
   const handleSubmit = () => {
     if (!isAdmin) {
-      notify.err("تعديل بيانات المنشأة محصور بمدير النظام (Admin)");
+      notify.err("تعديل بيانات المنشأة محصور بمدير النظام");
       return;
     }
     if (!name.trim()) {
@@ -185,7 +185,7 @@ export default function CompanyProfile() {
   if (profileQuery.isError) {
     return (
       <ErrorState
-        message={profileQuery.error.message || "تعذّر تحميل بيانات المنشأة"}
+        message={errMsg(profileQuery.error) || "تعذّر تحميل بيانات المنشأة"}
         onRetry={() => { void profileQuery.refetch(); }}
       />
     );
@@ -215,7 +215,7 @@ export default function CompanyProfile() {
         <div className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground flex items-center gap-2.5">
           <ShieldAlert aria-hidden className="size-4 text-[var(--sem-warn)] shrink-0" />
           <span>
-            أنت تستعرض بيانات المنشأة بصفة «مدير» (عرض فقط). تعديل الأرقام القانونية وهوية المنشأة يتطلب صلاحية مدير النظام الكاملة (Admin).
+            أنت تستعرض بيانات المنشأة بصفة «مدير» (عرض فقط). تعديل الأرقام القانونية وهوية المنشأة يتطلب صلاحية مدير النظام الكاملة.
           </span>
         </div>
       )}
@@ -252,7 +252,7 @@ export default function CompanyProfile() {
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     disabled={!isAdmin}
-                    placeholder="شركة الرؤية العربية للتجارة العامة..."
+                    placeholder="مكتبة العربية للطباعة والقرطاسية"
                     required
                   />
                 </div>
@@ -267,7 +267,7 @@ export default function CompanyProfile() {
                       value={tradeName}
                       onChange={(e) => setTradeName(e.target.value)}
                       disabled={!isAdmin}
-                      placeholder="مكتبة العربية للطباعة والقرطاسية"
+                      placeholder="مكتبة ومطبعة العربية"
                     />
                   </div>
 
@@ -280,7 +280,7 @@ export default function CompanyProfile() {
                       value={shortName}
                       onChange={(e) => setShortName(e.target.value)}
                       disabled={!isAdmin}
-                      placeholder="مكتبة العربية"
+                      placeholder="مكتبة ومطبعة العربية"
                     />
                   </div>
                 </div>
@@ -329,7 +329,7 @@ export default function CompanyProfile() {
 
                   <div className="space-y-1.5">
                     <Label htmlFor="company-tax" className="text-sm font-medium">
-                      الرقم الضريبي (TIN)
+                      الرقم الضريبي
                     </Label>
                     <Input
                       id="company-tax"
@@ -512,18 +512,18 @@ export default function CompanyProfile() {
               <CardContent className="space-y-3">
                 <div className="space-y-1.5">
                   <Label htmlFor="company-logo-url" className="text-sm font-medium">
-                    رابط الشعار (Logo URL)
+                    رابط الشعار
                   </Label>
                   <Input
                     id="company-logo-url"
                     value={logoUrl}
                     onChange={(e) => setLogoUrl(e.target.value)}
                     disabled={!isAdmin}
-                    placeholder="/logo.png أو رابط صورة مباشر"
+                    placeholder="https://... رابط مباشر للشعار (اختياري)"
                     dir="ltr"
                   />
                   <p className="text-xs text-muted-foreground">
-                    اتركه فارغاً لاعتماد الشعار الافتراضي للنظام (/logo.png).
+                    اتركه فارغاً لاعتماد الشعار الرسمي المعتمد تلقائياً.
                   </p>
                 </div>
 
@@ -536,7 +536,7 @@ export default function CompanyProfile() {
                     value={footerText}
                     onChange={(e) => setFooterText(e.target.value)}
                     disabled={!isAdmin}
-                    placeholder="شكراً لتعاملكم مع مكتبة العربية"
+                    placeholder="شكراً لتعاملكم مع مكتبة ومطبعة العربية"
                   />
                 </div>
               </CardContent>
@@ -559,10 +559,10 @@ export default function CompanyProfile() {
                   <div className="flex items-start justify-between border-b-2 border-black pb-2.5">
                     <div className="space-y-0.5 text-right">
                       <p className="font-extrabold text-xs text-black leading-tight">
-                        {name || "شركة الرؤية العربية للتجارة العامة"}
+                        {name || "مكتبة العربية للطباعة والقرطاسية"}
                       </p>
                       <p className="text-[11px] font-semibold text-[#0D6B52]">
-                        {tradeName || "مكتبة العربية للطباعة والقرطاسية"}
+                        {tradeName || "مكتبة ومطبعة العربية"}
                       </p>
                       <div className="text-[9.5px] text-[#4E5148] space-y-0.5 pt-1">
                         <p>السجل التجاري: <span dir="ltr" className="font-mono font-bold text-black">{commercialRegistry || "45217"}</span></p>

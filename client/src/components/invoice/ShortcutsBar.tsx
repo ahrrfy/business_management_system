@@ -20,7 +20,7 @@ const DEFAULT_SHORTCUTS = [
 export function ShortcutsBar({ shortcuts = DEFAULT_SHORTCUTS }: ShortcutsBarProps) {
   return (
     <div className="flex shrink-0 items-center gap-2 border-t bg-muted px-5 py-1.5">
-      <span className="text-[11px] font-semibold text-muted-foreground">⌨️ اختصارات:</span>
+      <span className="text-[11px] font-semibold text-muted-foreground">اختصارات:</span>
       {shortcuts.map((s) => (
         <div key={s.key} className="flex items-center gap-1">
           <Kbd className="text-[11px] font-bold">{s.key}</Kbd>

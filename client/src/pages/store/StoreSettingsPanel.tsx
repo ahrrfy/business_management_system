@@ -64,7 +64,7 @@ export default function StoreSettingsPanel() {
           ))}
         </AppSelect>
         <span className="mt-1 block text-xs text-muted-foreground">
-          هذا الفرع هو مصدر المخزون الوحيد للمتجر العام والطلبات ولوحة الكتالوج.
+          فرع تجهيز المخزون والطلبات للمتجر الإلكتروني.
         </span>
       </label>
 

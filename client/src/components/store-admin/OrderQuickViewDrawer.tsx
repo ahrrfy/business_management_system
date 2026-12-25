@@ -280,7 +280,7 @@ export function OrderQuickViewDrawer({
                 )}
 
                 <div className="pt-2 border-t flex justify-between items-center text-sm font-bold text-foreground">
-                  <span>الإجمالي عند الاستلام (COD):</span>
+                  <span>الإجمالي عند الاستلام:</span>
                   <span className="text-primary font-mono text-base">{money(order.total)} د.ع</span>
                 </div>
               </div>

@@ -500,22 +500,12 @@ export default function EmployeeNew() {
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <PageHeader
         title={isEdit ? "تعديل موظف" : "إضافة موظف"}
         backHref="/hr/employees"
         backLabel="رجوع للموظفين"
       />
-      {/* شريط أدوات ثابت أعلى النموذج — نموذجٌ طويل (٤٠+ حقلاً)، والتمرير كان يُغيّب زرّ الحفظ
-          عن النظر تماماً حتى العودة للأعلى. مطابقٌ لشريط الأسفل (نفس الأزرار) لا يفرض قراراً جديداً.
-          استُعمل `<div>` بدل `<h1>` لتفادي تنافسٍ بصريٍّ ودلاليٍّ مع رأس الصفحة الرسميّ (PageHeader) أعلاه. */}
-      <div className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-2 border-b bg-background/95 py-3 backdrop-blur supports-[backdrop-filter]:bg-background/80">
-        <div className="text-lg font-semibold text-muted-foreground">{isEdit ? "تعديل موظف" : "إضافة موظف"}</div>
-        <div className="flex items-center gap-2">
-          <Button onClick={submit} disabled={!canSaveEmployee} title="Ctrl+S">{pending ? ACTION_LABELS.saving : isEdit ? "حفظ التعديلات" : "حفظ الموظف"}</Button>
-          <Link href="/hr/employees"><Button variant="outline">إلغاء</Button></Link>
-        </div>
-      </div>
 
       {applicantQ.data && (
         alreadyConvertedEmployeeId != null ? (
@@ -590,7 +580,7 @@ export default function EmployeeNew() {
                     checked={confirmDuplicateName}
                     onChange={(e) => setConfirmDuplicateName(e.target.checked)}
                   />
-                  <span>اؤكد ان هذا موظف مختلف يحمل نفس الاسم الثلاثي او الرباعي وليس تكرارا للسجل القائم</span>
+                  <span>أؤكد أن هذا موظف مختلف يحمل نفس الاسم الثلاثي أو الرباعي وليس تكراراً للسجل القائم</span>
                 </label>
               )}
             </div>
@@ -715,11 +705,21 @@ export default function EmployeeNew() {
       {isAdmin && !isEdit && (
         <Card className="lg:col-span-2">
           <CardHeader><CardTitle className="text-base">حساب النظام</CardTitle></CardHeader>
-          <CardContent className="space-y-4">
-            <p className="text-xs text-muted-foreground">يستخدم بعض الموظفين النظام والبعض لا — اختر ما يناسب هذا الموظف.</p>
-            <div className="inline-flex flex-wrap rounded-md border p-0.5 gap-0.5">
+          <CardContent className="space-y-3">
+            <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-border/75 bg-muted/55 p-1">
               {([["none", "بلا حساب — موظف فقط"], ["new", "إنشاء حساب جديد"], ["link", "ربط بحساب موجود"]] as const).map(([k, lbl]) => (
-                <button key={k} type="button" onClick={() => pickMode(k)} className={`px-3 h-8 rounded text-sm ${accountMode === k ? "bg-primary text-primary-foreground" : "hover:bg-accent"}`}>{lbl}</button>
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => pickMode(k)}
+                  className={`inline-flex h-7.5 cursor-pointer select-none items-center rounded-lg border px-3 text-xs font-bold transition-all duration-150 ${
+                    accountMode === k
+                      ? "border-border/80 bg-background text-foreground shadow-xs"
+                      : "border-transparent text-muted-foreground hover:bg-background/60 hover:text-foreground"
+                  }`}
+                >
+                  {lbl}
+                </button>
               ))}
             </div>
             {accountMode === "new" && (
@@ -770,9 +770,20 @@ export default function EmployeeNew() {
             ) : (
               <>
                 <p className="text-xs text-muted-foreground">لا حساب مرتبط بهذا الموظف.</p>
-                <div className="inline-flex rounded-md border p-0.5 gap-0.5">
+                <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-border/75 bg-muted/55 p-1">
                   {([["new", "إنشاء حساب جديد"], ["link", "ربط بحساب موجود"]] as const).map(([k, lbl]) => (
-                    <button key={k} type="button" onClick={() => { setEditAccountMode(k); if (k === "new") setAutoSuggestSignal((n) => n + 1); }} className={`px-3 h-8 rounded text-sm ${editAccountMode === k ? "bg-primary text-primary-foreground" : "hover:bg-accent"}`}>{lbl}</button>
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => { setEditAccountMode(k); if (k === "new") setAutoSuggestSignal((n) => n + 1); }}
+                      className={`inline-flex h-7.5 cursor-pointer select-none items-center rounded-lg border px-3 text-xs font-bold transition-all duration-150 ${
+                        editAccountMode === k
+                          ? "border-border/80 bg-background text-foreground shadow-xs"
+                          : "border-transparent text-muted-foreground hover:bg-background/60 hover:text-foreground"
+                      }`}
+                    >
+                      {lbl}
+                    </button>
                   ))}
                 </div>
                 {editAccountMode === "new" ? (

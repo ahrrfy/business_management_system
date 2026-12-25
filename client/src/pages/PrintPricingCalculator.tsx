@@ -228,7 +228,7 @@ export default function PrintPricingCalculator() {
       <PageHeader
         title="حاسبة تسعير الطباعة"
         icon={<Calculator aria-hidden className="size-4 text-primary" />}
-        description="تقدير كلفة وسعر الطباعة الرقمية — بالوجه (المقاس × النمط، الورق مشمول) أو بالمتر المربّع للعريض. الأرقام من الإعدادات."
+        description="حساب كلفة وسعر الطباعة الرقمية والعريضة حسب إعدادات التسعير المعتمدة."
         actions={
           canManageSettings ? (
             <Link href="/work-orders?tab=print-pricing-settings">
@@ -283,7 +283,7 @@ export default function PrintPricingCalculator() {
                     </AppSelect>
                   </div>
                   <div className="space-y-1">
-                    <Label>المقاس (ISO)</Label>
+                    <Label>مقاس الورق</Label>
                     <AppSelect className="h-8" value={paperSize} onValueChange={(next) => setPaperSize(next as PaperSizeCode)}>
                       <option value="">— اختر مقاساً مُسعّراً —</option>
                       {pricedSizes.map((s) => (

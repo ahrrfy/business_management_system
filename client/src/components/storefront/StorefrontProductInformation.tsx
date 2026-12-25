@@ -7,6 +7,7 @@ import {
 import { type CustomizationStudioUploadState } from "@/components/storefront/storefrontCustomizationUpload";
 import { formatQuantity } from "@/lib/money";
 import { ArrowRight, Flame, Star, Store, Tag } from "lucide-react";
+import { isRawWarehouseCode } from "./storefrontCatalogModel";
 import type { StorefrontProductDialogProps } from "./StorefrontProductDialog";
 import { StorefrontVariantChoices } from "./StorefrontVariantChoices";
 
@@ -73,8 +74,8 @@ export function StorefrontProductInformation({
   }, [product.productId, studioSessionKey]);
   return (
     <div className="min-w-0">
-      {product.brand && (
-        <p className="text-xs font-medium text-slate-400">{product.brand}</p>
+      {product.brand && !isRawWarehouseCode(product.brand) && (
+        <p className="text-xs font-medium text-slate-500">{product.brand}</p>
       )}
       <h3 className="text-base font-extrabold leading-snug text-slate-900 dark:text-white">
         {product.productName}

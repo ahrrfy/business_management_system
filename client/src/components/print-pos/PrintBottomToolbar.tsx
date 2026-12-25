@@ -194,8 +194,9 @@ export function PrintBottomToolbar({
     customerId != null || contactName.trim().length > 0 || contactPhone.trim().length > 0;
   const canReserve = cartLen > 0 && !hasZeroLine && hasCustomerInfo && !editingInvoice && !splitMode;
   const effectiveExtConfirmed = payInput.trim() === "" ? externalFullPaymentConfirmed : externalPaymentConfirmed;
+  const hasPayable = cartLen > 0 || extraChargeAmount > 0;
   const canPay =
-    cartLen > 0 &&
+    hasPayable &&
     !hasZeroLine &&
     (editingInvoice != null ||
       (splitMode
@@ -207,10 +208,11 @@ export function PrintBottomToolbar({
     <div
       style={{
         display: "flex",
+        flexWrap: "wrap",
         alignItems: "center",
         justifyContent: "space-between",
-        gap: 10,
-        padding: "7px 16px",
+        gap: "6px 10px",
+        padding: "7px 14px",
         minHeight: 62,
         flexShrink: 0,
         background: C.card,
@@ -220,10 +222,9 @@ export function PrintBottomToolbar({
         boxShadow: "0 -4px 14px rgba(0,0,0,0.07)",
         direction: "rtl",
         boxSizing: "border-box",
-        overflowX: "auto",
-        overflowY: "hidden",
+        overflowX: "visible",
+        overflowY: "visible",
         maxWidth: "100%",
-        scrollbarWidth: "thin",
       }}
     >
       {/* ── اليمين: الإجمالي والمستلم والباقي ── */}

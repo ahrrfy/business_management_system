@@ -120,7 +120,7 @@ export default function StockStatus() {
                 <ArrowUpRight aria-hidden className="size-3.5" />
               </Link>
             </Button>
-            <Button asChild variant="ghost" size="sm" title="بطاقة المنتج (Kardex)">
+            <Button asChild variant="ghost" size="sm" title="بطاقة حركة الصنف">
               <Link href={`/reports/item-ledger?variantId=${row.original.variantId}`}>
                 <ListTree aria-hidden className="size-3.5" />
               </Link>

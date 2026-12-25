@@ -659,7 +659,7 @@ describe("StudioContinuousWorkflow & Components Test Suite", () => {
       const origBtn = host.querySelector('[data-testid="toggle-preview-original"]') as HTMLButtonElement;
       expect(aiBtn).not.toBeNull();
       expect(origBtn).not.toBeNull();
-      expect(aiBtn.textContent).toContain("تحسين بالذكاء الاصطناعي");
+      expect(aiBtn.textContent).toContain("معالجة الاستوديو التلقائية");
       expect(origBtn.textContent).toContain("بدون معالجة (الأصلية)");
 
       await act(async () => {
@@ -682,11 +682,11 @@ describe("StudioContinuousWorkflow & Components Test Suite", () => {
 
       const indicator = host.querySelector('[data-testid="ai-enhancing-loading-indicator"]');
       expect(indicator).not.toBeNull();
-      expect(indicator?.textContent).toContain("جاري المعالجة بذكاء الاستوديو...");
+      expect(indicator?.textContent).toContain("جارٍ معالجة وتجهيز الصورة...");
 
       const submitBtn = host.querySelector('[data-testid="btn-submit-photo-one-click"]') as HTMLButtonElement;
       expect(submitBtn.disabled).toBe(true);
-      expect(submitBtn.textContent).toContain("جاري المعالجة بذكاء الاستوديو...");
+      expect(submitBtn.textContent).toContain("جارٍ معالجة وتجهيز الصورة...");
     });
 
     it("displays safe fallback badge when fallbackApplied is true in AI preview", async () => {
@@ -896,7 +896,7 @@ describe("StudioContinuousWorkflow & Components Test Suite", () => {
       expect(mockSave.mock.calls[0]?.[0]).not.toHaveProperty("originalDataUrl");
     });
 
-    it("allows employee to toggle between «تحسين بالذكاء الاصطناعي» and «بدون معالجة (الأصلية)» and submits selected mode", async () => {
+    it("allows employee to toggle between «معالجة الاستوديو التلقائية» and «بدون معالجة (الأصلية)» and submits selected mode", async () => {
       const mockAiTransform = vi.fn().mockImplementation(async (input: any) => ({
         imageDataUrl: "data:image/jpeg;base64,enhancedStudioImage999",
         sizeKB: 210,

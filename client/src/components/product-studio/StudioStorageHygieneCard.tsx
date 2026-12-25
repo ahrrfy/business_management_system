@@ -7,7 +7,6 @@ import {
   Loader2,
   RefreshCw,
   ShieldCheck,
-  Sparkles,
   Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -137,7 +136,7 @@ function StudioStorageHygieneCardContent({
             >
               <ShieldCheck aria-hidden className="size-3.5 shrink-0" />
               <span>
-                حفظ الصور المعدلة واستوديو الذكاء فقط (لا يتم رفع الصور الاصلية)
+                حفظ الصور المعتمدة فقط دون رفع النسخ الخام الأصلية
               </span>
             </Badge>
 
@@ -234,8 +233,8 @@ function StudioStorageHygieneCardContent({
                 className="rounded-lg border border-border/60 bg-muted/20 p-3 space-y-1.5"
               >
                 <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                  <Sparkles aria-hidden className="size-3.5 shrink-0 text-primary" />
-                  <span>الصور المنشورة المعتمدة (المعدلة والذكاء)</span>
+                  <CheckCircle2 aria-hidden className="size-3.5 shrink-0 text-primary" />
+                  <span>الصور المنشورة المعتمدة</span>
                 </div>
                 <div className="flex items-baseline justify-between gap-2">
                   <span

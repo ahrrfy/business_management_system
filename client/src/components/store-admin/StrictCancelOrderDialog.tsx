@@ -1,13 +1,9 @@
 import { useState, useEffect } from "react";
 import {
   AlertTriangle,
-  Check,
   CheckCircle2,
   Lock,
-  MessageSquare,
-  PhoneCall,
   ShieldAlert,
-  Sparkles,
   X,
   Loader2,
 } from "lucide-react";
@@ -95,7 +91,7 @@ export function StrictCancelOrderDialog({
           <div className="flex items-center justify-between border-b pb-3">
             <div className="flex items-center gap-2 text-[var(--sem-neg)] font-black text-sm sm:text-base">
               <ShieldAlert aria-hidden className="size-5" />
-              <span>بروتوكول منع الإلغاء وحماية المبيعات: طلب #{order.orderNumber}</span>
+              <span>توثيق إلغاء الطلب #{order.orderNumber}</span>
             </div>
             <Button
               type="button"
@@ -115,9 +111,9 @@ export function StrictCancelOrderDialog({
               <div className="rounded-xl border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)]/30 p-3 text-xs leading-relaxed text-foreground">
                 <div className="flex items-center gap-1.5 font-bold text-[var(--sem-warn)] mb-1">
                   <AlertTriangle aria-hidden className="size-4 shrink-0" />
-                  <span>تنبيه نظامي صارم:</span>
+                  <span>خطوات التواصل المطلوبة قبل الإلغاء:</span>
                 </div>
-                إلغاء الطلبات يكلف الشركة مبيعات وسمعة تجارية. لا يُسمح بإلغاء أي طلب قبل تجربة خيارات الاستبقاء والتواصل التالية إجبارياً:
+                تأكد من إتمام خطوات التواصل وعرض البدائل أدناه قبل تسجيل إلغاء الطلب:
               </div>
 
               <div className="space-y-2.5">

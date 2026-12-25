@@ -36,7 +36,7 @@ type NoteRow = RouterOutputs["consignments"]["list"]["rows"][number];
 const TYPE_META: Record<NoteType, { label: string; cls: string }> = {
   DEPOSIT: { label: "إيداع", cls: "bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]" },
   WITHDRAW: { label: "سحب", cls: "bg-[var(--sem-neg-bg)] text-[var(--sem-neg)]" },
-  EXCHANGE: { label: "استبدال", cls: "bg-blue-100 text-blue-800" },
+  EXCHANGE: { label: "استبدال", cls: "bg-[var(--sem-info-bg)] text-[var(--sem-info)]" },
 };
 
 const PAGE = 50;
@@ -199,7 +199,7 @@ export default function ConsignmentNotes() {
     <div className="space-y-2.5">
       <PageHeader
         title="سندات الأمانة"
-        description="إيداع/سحب/استبدال بضاعة المودِعين — حركات مخزون بلا أثر ماليّ (المستحق يتكوّن عند البيع)."
+        description="إيداع وسحب واستبدال بضاعة الأمانة مخزنياً دون أثر مالي فوري."
         actions={
           mode === "list" ? (
             <Button size="sm" onClick={() => setMode("new")}><Plus aria-hidden className="size-4 me-1" /> سند جديد</Button>
