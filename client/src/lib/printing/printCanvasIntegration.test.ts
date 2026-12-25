@@ -9,7 +9,11 @@ import {
   buildStatementV2Html,
   buildVoucherV2Html,
 } from "./printTemplatesV2";
-import { isDockSearchResultFresh } from "@/components/dashboard/MacCommandDock";
+import {
+  canConsumePosScanHref,
+  isDockSearchResultFresh,
+  resolveDockProductHit,
+} from "@/components/dashboard/MacCommandDock";
 
 describe("Print Canvas -> Live Print Engines (Real 1:1 WYSIWYG Verification)", () => {
   afterEach(() => {
@@ -497,5 +501,37 @@ describe("Print Canvas -> Live Print Engines (Real 1:1 WYSIWYG Verification)", (
     expect(statementHtml).toContain('data-floating-el="st_txt"');
     expect(statementHtml).toContain("رصيد مكتبة الرافدين = 125,000 د.ع");
     expect(statementHtml).toContain("يُعدّ الكشف مطابقاً بعد 7 أيام من تاريخ 2026-12-26");
+  });
+
+  it("يقصر تمرير مسحات شريط ماك على محطة كاشير التجزئة ويميّز مطابقة SKU عن الباركود الفعلي", () => {
+    expect(canConsumePosScanHref("/pos")).toBe(true);
+    expect(canConsumePosScanHref("/pos?mode=RETAIL")).toBe(true);
+    expect(canConsumePosScanHref("/pos?mode=PRINT_SERVICES")).toBe(false);
+    expect(canConsumePosScanHref("/pos?mode=RECEPTION")).toBe(false);
+    expect(canConsumePosScanHref("")).toBe(false);
+
+    // مطابقة SKU رقمي مكوّن من 8–14 خانة في meta لا يجوز تصنيفها كباركود قابل للبيع في الكاشير
+    expect(
+      resolveDockProductHit({
+        meta: "الرصيد: 12 · 12345678",
+        barcode: null,
+      }),
+    ).toEqual({
+      price: null,
+      stock: "الرصيد: 12",
+      barcode: null,
+    });
+
+    // مطابقة باركود موثّقة خادمياً تُمرّر الباركود والسعر والرصيد بدقة
+    expect(
+      resolveDockProductHit({
+        meta: "2,500 د.ع · الرصيد: 40 · 6291041500213",
+        barcode: "6291041500213",
+      }),
+    ).toEqual({
+      price: "2,500 د.ع",
+      stock: "الرصيد: 40",
+      barcode: "6291041500213",
+    });
   });
 });

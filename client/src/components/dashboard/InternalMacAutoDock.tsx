@@ -342,16 +342,12 @@ export function InternalMacAutoDock({
                 pulse={metrics.data?.salesPulse ?? null}
                 shiftData={shift.data ?? null}
                 queueItems={queueItems}
-                canUsePos={visibleIds.has("pos")}
+                canUsePos={visibleIds.has("pos") && workspaceProfile.stations.includes("RETAIL")}
                 canUsePrint={visibleIds.has("workOrders")}
                 canUseStudio={visibleIds.has("productStudio")}
                 canViewInventory={visibleIds.has("inventory")}
                 posStationHref={
-                  workspaceProfile.stations[0] === "PRINT_SERVICES"
-                    ? "/pos?mode=PRINT_SERVICES"
-                    : workspaceProfile.stations[0] === "RECEPTION"
-                      ? "/pos?mode=RECEPTION"
-                      : "/pos"
+                  workspaceProfile.stations.includes("RETAIL") ? "/pos?mode=RETAIL" : ""
                 }
                 scannerEnabled={isVisible && !localScannerActive}
                 leadingSlot={leadingLauncher}

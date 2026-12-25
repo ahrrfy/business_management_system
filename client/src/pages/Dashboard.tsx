@@ -513,17 +513,17 @@ function SystemModulesPanel({
         pulse={metrics.data?.salesPulse ?? null}
         shiftData={shift.data ?? null}
         queueItems={queueItems}
-        canUsePos={visibleIds.has("pos")}
+        canUsePos={
+          visibleIds.has("pos") &&
+          resolveWorkspaceProfile({ role, permissionsOverride, operationPolicy }).stations.includes("RETAIL")
+        }
         canUsePrint={visibleIds.has("workOrders")}
         canUseStudio={visibleIds.has("productStudio")}
-        posStationHref={(() => {
-          const st = resolveWorkspaceProfile({ role, permissionsOverride, operationPolicy }).stations[0];
-          return st === "PRINT_SERVICES"
-            ? "/pos?mode=PRINT_SERVICES"
-            : st === "RECEPTION"
-              ? "/pos?mode=RECEPTION"
-              : "/pos";
-        })()}
+        posStationHref={
+          resolveWorkspaceProfile({ role, permissionsOverride, operationPolicy }).stations.includes("RETAIL")
+            ? "/pos?mode=RETAIL"
+            : ""
+        }
       />
     </>
   );

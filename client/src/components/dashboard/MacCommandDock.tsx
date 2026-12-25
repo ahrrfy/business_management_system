@@ -127,6 +127,32 @@ export function isDockSearchResultFresh(state: {
   );
 }
 
+/** تتحقق من أن مسار محطة البيع يستهلك معامل `?scan=` فعلياً (كاشير التجزئة `RETAIL` فقط). */
+export function canConsumePosScanHref(href: string | null | undefined): boolean {
+  if (!href) return false;
+  const [pathname, query = ""] = href.split("?");
+  if (pathname !== "/pos") return false;
+  const params = new URLSearchParams(query);
+  const mode = params.get("mode");
+  return !mode || mode === "RETAIL";
+}
+
+/** يستخرج السعر والرصيد والباركود الموثّق خادمياً فقط (دون استنتاج باركود زائف من رمز SKU في `meta`). */
+export function resolveDockProductHit(hit: Pick<SearchResult, "meta" | "barcode">): {
+  price: string | null;
+  stock: string | null;
+  barcode: string | null;
+} {
+  const parts = (hit.meta ?? "")
+    .split(" · ")
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const price = parts.find((p) => p.endsWith("د.ع")) ?? null;
+  const stock = parts.find((p) => p.startsWith("الرصيد:")) ?? null;
+  const barcode = hit.barcode?.trim() || null;
+  return { price, stock, barcode };
+}
+
 export function MacCommandDock({
   branchScope,
   canViewReports,
@@ -143,7 +169,7 @@ export function MacCommandDock({
   canUsePos,
   canUseStudio,
   canViewInventory = false,
-  posStationHref = "/pos",
+  posStationHref = "/pos?mode=RETAIL",
   scannerEnabled = true,
   leadingSlot,
   onActivityChange,
@@ -285,6 +311,7 @@ export function MacCommandDock({
   const searchHits: SearchResult[] = isSearchFresh
     ? (globalSearchQ.data?.results?.slice(0, 6) ?? [])
     : [];
+  const canSellViaRetailPos = canUsePos && canConsumePosScanHref(posStationHref);
   const buildPosScanHref = useCallback(
     (code: string) => {
       const sep = posStationHref.includes("?") ? "&" : "?";
@@ -292,32 +319,9 @@ export function MacCommandDock({
     },
     [posStationHref],
   );
-  const parseProductMeta = useCallback(
-    (meta: string | null | undefined) => {
-      const parts = (meta ?? "")
-        .split(" · ")
-        .map((p) => p.trim())
-        .filter(Boolean);
-      const price = parts.find((p) => p.endsWith("د.ع")) ?? null;
-      const stock = parts.find((p) => p.startsWith("الرصيد:")) ?? null;
-      const metaBarcode =
-        parts.find(
-          (p) =>
-            !p.endsWith("د.ع") &&
-            !p.startsWith("الرصيد:") &&
-            /^[A-Za-z0-9._/-]{3,64}$/.test(p),
-        ) ?? null;
-      // لا نُلفّق باركوداً من نص بحث عادي كي لا يفشل الكاشير؛ نعتمد باركود النتيجة أو المسحة الليزرية الفعلية فقط
-      const barcode =
-        metaBarcode ??
-        (scannedBarcode && scannedBarcode === debouncedQuery ? scannedBarcode : null);
-      return { price, stock, barcode };
-    },
-    [debouncedQuery, scannedBarcode],
-  );
   const topHit = searchHits[0] ?? null;
   const topProductBarcode =
-    topHit?.type === "PRODUCT" ? parseProductMeta(topHit.meta).barcode : null;
+    topHit?.type === "PRODUCT" ? resolveDockProductHit(topHit).barcode : null;
   const hasBaseline = Boolean(pulse && Number(pulse.avg7d) > 0);
   const urgentCount = queueItems.filter((q) => q.tone === "neg").length;
 
@@ -490,7 +494,7 @@ export function MacCommandDock({
                     <div className="space-y-1.5">
                       {searchHits.map((hit, idx) => {
                         if (hit.type === "PRODUCT") {
-                          const { price, stock, barcode } = parseProductMeta(hit.meta);
+                          const { price, stock, barcode } = resolveDockProductHit(hit);
                           const isPrimaryProduct = idx === 0;
                           return (
                             <div
@@ -536,7 +540,7 @@ export function MacCommandDock({
                               </button>
 
                               <div className="flex items-center gap-1.5 flex-wrap">
-                                {canUsePos && barcode && (
+                                {canSellViaRetailPos && barcode && (
                                   <Link
                                     href={buildPosScanHref(barcode)}
                                     onClick={() => {
@@ -832,7 +836,7 @@ export function MacCommandDock({
                     }
                     return;
                   }
-                  if (topHit?.type === "PRODUCT" && canUsePos && topProductBarcode) {
+                  if (topHit?.type === "PRODUCT" && canSellViaRetailPos && topProductBarcode) {
                     setActivePopover(null);
                     setIslandExpanded(false);
                     setLocation(buildPosScanHref(topProductBarcode));

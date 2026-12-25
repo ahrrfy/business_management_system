@@ -35,6 +35,11 @@ async function searchProducts(
         sku: productVariants.sku,
         unitName: productUnits.unitName,
         barcode: productUnits.barcode,
+        variantActive: productVariants.isActive,
+        unitActive: productUnits.isActive,
+        productType: products.productType,
+        isService: products.isService,
+        stockUsage: products.stockUsage,
       })
       .from(productUnits)
       .innerJoin(productVariants, eq(productVariants.id, productUnits.variantId))
@@ -73,12 +78,23 @@ async function searchProducts(
           metaParts.push(r.barcode);
         }
 
+        const isPosSellableUnit =
+          Boolean(r.variantActive) &&
+          Boolean(r.unitActive) &&
+          (r.productType == null || (r.productType !== "PRINT_SERVICE" && r.productType !== "DIGITAL_CARD")) &&
+          (Boolean(r.isService) ||
+            r.stockUsage == null ||
+            r.stockUsage === "SALE_ONLY" ||
+            r.stockUsage === "SALE_AND_MATERIAL");
+        const resolvedPosBarcode = isPosSellableUnit ? (r.barcode?.trim() || query.trim() || null) : null;
+
         return {
           type: "PRODUCT" as const,
           id: r.productId,
           title: r.variantName ? `${r.productName} — ${r.variantName}` : r.productName,
           subtitle: `${r.sku} · ${r.unitName}`,
           meta: metaParts.length > 0 ? metaParts.join(" · ") : r.barcode,
+          barcode: resolvedPosBarcode,
           // وجهة الـhub مع q (يُحمِّل الصفّ في القائمة الخادمية) + focus (يُبرزه ويمرّر إليه).
           route: `/inventory?tab=products&q=${encodeURIComponent(query)}&focus=${r.productId}`,
           rank: 0,
@@ -119,6 +135,7 @@ async function searchProducts(
         title: r.variantName ? `${r.productName} — ${r.variantName}` : r.productName,
         subtitle: `${r.sku} (مطابقة رمز SKU)`,
         meta: `${stockPart}${r.sku}`,
+        barcode: null,
         route: `/inventory?tab=products&q=${encodeURIComponent(query)}&focus=${r.productId}`,
         rank: 0,
       }];
@@ -155,6 +172,7 @@ async function searchProducts(
       title: r.name,
       subtitle: r.sku ?? null,
       meta: null,
+      barcode: null,
       route: `/inventory?tab=products&q=${encodeURIComponent(query)}&focus=${r.id}`,
       rank: r.name.toLowerCase().startsWith(query.toLowerCase()) ? 1 : 2,
     });
