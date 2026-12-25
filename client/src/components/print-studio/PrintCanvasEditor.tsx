@@ -86,6 +86,7 @@ import {
   getActivePrintDesign,
   setActivePrintDesign,
   subscribePrintDesign,
+  withTemporaryPrintDesign,
 } from "@/lib/printing/printDesignStore";
 import { notify } from "@/lib/notify";
 import {
@@ -462,6 +463,7 @@ export function PrintCanvasEditor() {
   const [realInvoiceId, setRealInvoiceId] = useState<number | null>(null);
   const logoResizeStartRef = useRef<{ x: number; startSize: number } | null>(null);
 
+  const utils = trpc.useUtils();
   const meQuery = trpc.auth.me.useQuery(undefined, { staleTime: 60_000, refetchOnWindowFocus: false });
   const canEdit =
     (meQuery.data?.isOwner === true || meQuery.data?.role === "admin") &&
@@ -485,8 +487,10 @@ export function PrintCanvasEditor() {
 
   useEffect(() => {
     if (serverQuery.data && !dirty) {
-      setConfig(serverQuery.data);
-      setActivePrintDesign(serverQuery.data);
+      setConfig((prev) => (prev.version > serverQuery.data.version ? prev : serverQuery.data));
+      if (getActivePrintDesign().version <= serverQuery.data.version) {
+        setActivePrintDesign(serverQuery.data);
+      }
     }
   }, [serverQuery.data, dirty]);
 
@@ -939,6 +943,7 @@ export function PrintCanvasEditor() {
     }
     try {
       const res = await saveMut.mutateAsync(config);
+      utils.system.getPrintDesign.setData(undefined, res.config);
       setConfig(res.config);
       setActivePrintDesign(res.config);
       setDirty(false);
@@ -947,7 +952,7 @@ export function PrintCanvasEditor() {
     } catch (err) {
       notify.err(err, "تعذّر حفظ التصميم على الخادم؛ لم يُطبَّق محلياً لمنع اختلاف الفواتير بين المحطات.");
     }
-  }, [canEdit, config, historyQuery, saveMut]);
+  }, [canEdit, config, historyQuery, saveMut, utils.system.getPrintDesign]);
 
   const handleRollbackVersion = useCallback(
     async (version: number) => {
@@ -957,6 +962,7 @@ export function PrintCanvasEditor() {
       }
       try {
         const res = await rollbackMut.mutateAsync({ version });
+        utils.system.getPrintDesign.setData(undefined, res.config);
         setConfig(res.config);
         setActivePrintDesign(res.config);
         setDirty(false);
@@ -966,7 +972,7 @@ export function PrintCanvasEditor() {
         notify.err(err, "تعذّر استعادة الإصدار المطلوب.");
       }
     },
-    [canEdit, historyQuery, rollbackMut],
+    [canEdit, historyQuery, rollbackMut, utils.system.getPrintDesign],
   );
 
   const handleCalibrationPrint = () => {
@@ -1126,8 +1132,7 @@ export function PrintCanvasEditor() {
     notify.ok("تم تطبيق قالب فاتورة A4 الرسمية المفصّلة.");
   };
 
-  const buildCurrentEngineHtml = useCallback(() => {
-    setActivePrintDesign(config, { broadcast: false, silent: true });
+  const buildCurrentEngineHtml = useCallback(() => withTemporaryPrintDesign(config, () => {
     if (surface === "thermal80") {
       return buildBrowserReceiptHtml({
         receiptNumber: activeInvoiceNo,
@@ -1316,7 +1321,7 @@ export function PrintCanvasEditor() {
       paymentMethod: samplePaymentMethod,
       paymentMode: sampleScenario === "cod" ? "COD" : sampleScenario === "credit" ? "CREDIT" : "PREPAID",
     });
-  }, [
+  }), [
     activeCustomerName,
     activeInvoiceNo,
     config,

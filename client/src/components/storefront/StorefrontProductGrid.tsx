@@ -75,6 +75,7 @@ export const StorefrontProductGrid = React.memo(function StorefrontProductGrid({
             canBeOrdered={storefrontProductCanBeOrdered}
             actionLabel={recommendationActionLabel(p)}
             cartQuantity={getProductCartQty(p.productId)}
+            getUnitCartQuantity={getProductCartQty}
             onUpdateQuantity={handleProductQuantityDelta}
             mediaComponent={
               <BundleMedia

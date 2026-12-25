@@ -186,10 +186,10 @@ export async function getDashboard(
     ? sql`AND (expenses.shiftId IN (SELECT s3.id FROM shifts s3 WHERE s3.userId = ${scope.userId}) OR (expenses.shiftId IS NULL AND expenses.createdBy = ${scope.userId}))`
     : sql``;
   const blindOpenReceiptFilter = hideOpenCash
-    ? sql`AND NOT (receipts.cashBucket = 'DRAWER' AND receipts.shiftId IN (SELECT s_blind.id FROM shifts s_blind WHERE s_blind.shiftStatus = 'OPEN'))`
+    ? sql`AND NOT (COALESCE(receipts.cashBucket, '') = 'DRAWER' AND EXISTS (SELECT 1 FROM shifts s_blind WHERE s_blind.id = receipts.shiftId AND s_blind.shiftStatus = 'OPEN'))`
     : sql``;
   const blindOpenExpenseFilter = hideOpenCash
-    ? sql`AND NOT (expenses.shiftId IN (SELECT s_blind.id FROM shifts s_blind WHERE s_blind.shiftStatus = 'OPEN'))`
+    ? sql`AND NOT EXISTS (SELECT 1 FROM shifts s_blind WHERE s_blind.id = expenses.shiftId AND s_blind.shiftStatus = 'OPEN')`
     : sql``;
   // العهدة الوسيطة (imprest): استبعاد إيصالات الحركة الداخلية من «مقبوضات اليوم» — CH- (تسليم/إرجاع
   // درج→خزينة)، CD- (سحب)، SF-/STF- (عهدة خزينة→درج)، CT- (تحويل بين فروع)، TF- (تمويل رأس مال)،

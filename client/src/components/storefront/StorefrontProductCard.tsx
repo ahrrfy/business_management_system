@@ -50,7 +50,8 @@ interface StorefrontProductCardProps {
   mediaComponent?: React.ReactNode;
   isRecentlyAdded?: boolean;
   cartQuantity?: number;
-  onUpdateQuantity?: (productId: number, delta: number) => void;
+  getUnitCartQuantity?: (productId: number, productUnitId?: number | null) => number;
+  onUpdateQuantity?: (productId: number, delta: number, productUnitId?: number | null) => void;
 }
 
 export const StorefrontProductCard = React.memo(function StorefrontProductCard({
@@ -69,6 +70,7 @@ export const StorefrontProductCard = React.memo(function StorefrontProductCard({
   mediaComponent,
   isRecentlyAdded = false,
   cartQuantity = 0,
+  getUnitCartQuantity,
   onUpdateQuantity,
 }: StorefrontProductCardProps) {
   const productTitle = p.productName ?? p.name ?? "منتج بدون اسم";
@@ -121,6 +123,11 @@ export const StorefrontProductCard = React.memo(function StorefrontProductCard({
     activeUnitOption && activeUnitOption.stockLeft !== undefined
       ? activeUnitOption.stockLeft
       : p.stockLeft;
+  const activeProductUnitId = activeUnitOption?.productUnitId ?? null;
+  const effectiveCartQuantity =
+    activeProductUnitId != null && getUnitCartQuantity
+      ? getUnitCartQuantity(p.productId, activeProductUnitId)
+      : cartQuantity;
   const customerMetaLabel = resolveCustomerFacingBrandOrCategory(
     p.brand,
     p.category ?? p.categoryName ?? null,
@@ -370,13 +377,13 @@ export const StorefrontProductCard = React.memo(function StorefrontProductCard({
         </div>
 
         {/* زر الإضافة السريع للسلة أو وحدة التحكم بالكمية المتحولة — متطابق أفقياً ومرن للهواتف */}
-        {!p.isCustomizable && cartQuantity > 0 && onUpdateQuantity ? (
+        {!p.isCustomizable && effectiveCartQuantity > 0 && onUpdateQuantity ? (
           <div className="mt-auto flex h-10 w-full items-center justify-between rounded-xl border border-slate-900/12 bg-[#f5f5f7] px-1.5 sm:px-2 text-[#1d1d1f] shadow-2xs dark:border-slate-700 dark:bg-slate-800 dark:text-white">
             <button
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                onUpdateQuantity(p.productId, -1);
+                onUpdateQuantity(p.productId, -1, activeProductUnitId);
               }}
               aria-label={`تقليل كمية ${productTitle}`}
               className="flex size-7 sm:size-8 shrink-0 touch-manipulation items-center justify-center rounded-lg bg-white text-[#1d1d1f] shadow-xs transition-[transform,background-color] duration-100 ease-out hover:bg-slate-100 active:scale-[0.92] dark:bg-slate-900 dark:text-white"
@@ -385,7 +392,7 @@ export const StorefrontProductCard = React.memo(function StorefrontProductCard({
             </button>
 
             <div className="flex min-w-0 flex-1 items-center justify-center gap-1 px-1 font-mono text-xs font-black tabular-nums">
-              <span className="text-xs sm:text-sm shrink-0">{formatQuantity(cartQuantity)}</span>
+              <span className="text-xs sm:text-sm shrink-0">{formatQuantity(effectiveCartQuantity)}</span>
               <span className="truncate text-[8.5px] sm:text-[10px] font-bold text-slate-600 dark:text-slate-300">
                 {effectiveUnitName || "بالسلة"}
               </span>
@@ -395,9 +402,9 @@ export const StorefrontProductCard = React.memo(function StorefrontProductCard({
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                onUpdateQuantity(p.productId, 1);
+                onUpdateQuantity(p.productId, 1, activeProductUnitId);
               }}
-              disabled={!recommendationNeedsSelection(p) && p.stockLeft != null && cartQuantity >= p.stockLeft}
+              disabled={!recommendationNeedsSelection(p) && effectiveStockLeft != null && effectiveCartQuantity >= effectiveStockLeft}
               aria-label={`زيادة كمية ${productTitle}`}
               className="flex size-7 sm:size-8 shrink-0 touch-manipulation items-center justify-center rounded-lg bg-[#1d1d1f] text-white shadow-xs transition-[transform,background-color] duration-100 ease-out hover:bg-slate-800 active:scale-[0.92] disabled:cursor-not-allowed disabled:opacity-40 dark:bg-white dark:text-[#1d1d1f]"
             >
@@ -419,7 +426,7 @@ export const StorefrontProductCard = React.memo(function StorefrontProductCard({
                   activeUnitOption?.productUnitId ?? null,
                 );
               }}
-              cartCount={cartQuantity}
+              cartCount={effectiveCartQuantity}
               showCartCount={false}
             />
           </div>

@@ -51,6 +51,20 @@ export function getActivePrintDesign(): PrintDesignConfig {
   return activeDesign;
 }
 
+/** تشغيل دالة رسم معاينة مؤقتة بتصميم المسودة في الذاكرة دون حفظ في localStorage أو بثّ أو إبقاء التغيير. */
+export function withTemporaryPrintDesign<T>(
+  draft: PrintDesignConfig,
+  render: () => T,
+): T {
+  const prev = activeDesign;
+  activeDesign = enforcePrintDesignLocks(draft);
+  try {
+    return render();
+  } finally {
+    activeDesign = prev;
+  }
+}
+
 /** تحديث التصميم النشط محلياً وبثّه لكل نوافذ الكاشير والنظام فوراً. */
 export function setActivePrintDesign(
   config: PrintDesignConfig,

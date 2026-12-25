@@ -947,6 +947,7 @@ export const UNIT_TEST_FILES: string[] = [
   "server/services/__tests__/digitalWorkspaceEscapeHatch.unit.test.ts",
   "shared/printDesignConfig.test.ts",
   "server/services/__tests__/printDesignAndBlindCount.unit.test.ts",
+  "client/src/lib/printing/printCanvasIntegration.test.ts",
 ];
 
 export default defineConfig({

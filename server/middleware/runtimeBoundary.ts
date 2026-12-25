@@ -8,7 +8,9 @@ import { sendResourceError, withPublicHttpBoundaryWork } from "./storefrontAdmis
 
 export function isPublicWorkProcedure(path: string): boolean {
   return (
-    (path.startsWith("storefront.") && path !== "storefront.settings") ||
+    (path.startsWith("storefront.") &&
+      path !== "storefront.settings" &&
+      path !== "storefront.authChallenge") ||
     path.startsWith("recruitment.") ||
     path === "kiosk.publicBranches" ||
     path === "barcode.verify"

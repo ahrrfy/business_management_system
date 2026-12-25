@@ -4,7 +4,7 @@ import { StorefrontHeader } from "@/components/storefront/StorefrontHeader";
 import { type BannerItem } from "@/components/storefront/StorefrontInlineStrip";
 import { storefrontVariantMedia } from "@/components/storefront/StorefrontMedia";
 import { type StorefrontProductForCartAction,recommendationNeedsSelection,storefrontProductCanBeOrdered } from "@/components/storefront/StorefrontRecommendations";
-import { type CartLine,type StorefrontCartSelection,addStorefrontCartLine,addStorefrontCartLines,applyStorefrontProductQuantityDelta,computeStorefrontCartTotals,findStorefrontVariantIdForUnit,money,reconcileStorefrontCartPricing,reconcileStorefrontCartQuote,recordStorefrontCartChange,resolveQuotedUnitPricesForCartLines,resolveReplacedCartLineKey,resolveStorefrontDetailVariant,setStorefrontCartQuantity,summarizeStorefrontProductCartQuantities } from "@/components/storefront/storefrontCartMath";
+import { type CartLine,type StorefrontCartSelection,addStorefrontCartLine,addStorefrontCartLines,applyStorefrontProductQuantityDelta,computeStorefrontCartTotals,findStorefrontVariantIdForUnit,money,reconcileStorefrontCartPricing,reconcileStorefrontCartQuote,recordStorefrontCartChange,resolveQuotedUnitPricesForCartLines,resolveReplacedCartLineKey,resolveStorefrontDetailVariant,setStorefrontCartQuantity,summarizeSingleStorefrontProductCartQuantity,summarizeStorefrontProductCartQuantities } from "@/components/storefront/storefrontCartMath";
 import { type AvailabilityFilter,type CatalogSort,type Panel,type PriceFilter,type ShareFeedbackTone,STOREFRONT_FIVE_COL_MEDIA_QUERY,collectStorefrontFailures,hasStorefrontAnalyticsConsent,shouldAutoLoadStorefrontNextPage,storefrontCatalogPageLimit } from "@/components/storefront/storefrontCatalogModel";
 import { type StorefrontCustomization,type StorefrontCustomizationField,STOREFRONT_PREVIEW_CUSTOMIZATION_TEMPLATE,applyStorefrontCustomizationFieldUpdate,buildStorefrontCustomizationPayload,computeSelectedStorefrontCustomization,customizationCartKey,getStorefrontCustomizationConfig,resolveVisibleStorefrontCustomizationFields } from "@/components/storefront/storefrontCustomizationModel";
 import { type CustomizationStudioUploadState,isCustomizationUploadBlockingAddToCart } from "@/components/storefront/storefrontCustomizationUpload";
@@ -920,8 +920,11 @@ function StorefrontContent() {
   const cartLines = useMemo(() => Array.from(cart.values()), [cart]);
   const { pulseHeart, toggleWishlist, shareProduct, shareCart } = storefrontSharingActions({setHeartPulseTarget, setHeartPulseNonce, setSharePulseTarget, setSharePulseNonce, setWishlistIds, setShareFeedback, cartLines, createCartShareM});
   const productCartQuantities = useMemo(() => summarizeStorefrontProductCartQuantities(cart), [cart]);
-  const getProductCartQty = (id: number) => productCartQuantities.get(id)?.totalQty ?? 0;
-  const handleProductQuantityDelta = (id: number, delta: number) => {
+  const getProductCartQty = (id: number, productUnitId?: number | null) =>
+    productUnitId != null
+      ? (summarizeSingleStorefrontProductCartQuantity(cart, id, productUnitId)?.totalQty ?? 0)
+      : (productCartQuantities.get(id)?.totalQty ?? 0);
+  const handleProductQuantityDelta = (id: number, delta: number, productUnitId?: number | null) => {
     applyStorefrontProductQuantityDelta(cartRef.current, null, id, delta, {
       setQty,
       openProduct,
@@ -929,7 +932,7 @@ function StorefrontContent() {
         setCartStatus("يوجد أكثر من خيار لهذا المنتج في السلة؛ عدّل الكمية من السلة.");
         setPanel("cart");
       },
-    });
+    }, productUnitId);
   };
   const lastAddedItem = useMemo(() => cartLines[cartLines.length - 1] ?? null, [cartLines]);
   const cartHasCustomization = cartLines.some((line) => Boolean(line.customization));

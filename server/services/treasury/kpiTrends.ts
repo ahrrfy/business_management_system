@@ -158,10 +158,10 @@ export async function getKpiTrends(
   const cashierOwn = isCashier(scope.role);
   const hideOpenCash = scope.hideOpenShiftCash === true;
   const blindOpenReceiptR = hideOpenCash
-    ? sql`AND NOT (r.cashBucket = 'DRAWER' AND r.shiftId IN (SELECT s_blind.id FROM shifts s_blind WHERE s_blind.shiftStatus = 'OPEN'))`
+    ? sql`AND NOT (COALESCE(r.cashBucket, '') = 'DRAWER' AND EXISTS (SELECT 1 FROM shifts s_blind WHERE s_blind.id = r.shiftId AND s_blind.shiftStatus = 'OPEN'))`
     : sql``;
   const blindOpenExpenseE = hideOpenCash
-    ? sql`AND NOT (e.shiftId IN (SELECT s_blind.id FROM shifts s_blind WHERE s_blind.shiftStatus = 'OPEN'))`
+    ? sql`AND NOT EXISTS (SELECT 1 FROM shifts s_blind WHERE s_blind.id = e.shiftId AND s_blind.shiftStatus = 'OPEN')`
     : sql``;
   const branchFilterR = effectiveBranch != null ? sql`AND r.branchId = ${effectiveBranch}` : sql``;
   const branchFilterE = sql`${effectiveBranch != null ? sql`AND e.branchId = ${effectiveBranch}` : sql``} ${cashierOwn ? sql`AND (e.shiftId IN (SELECT s_own.id FROM shifts s_own WHERE s_own.userId = ${scope.userId}) OR (e.shiftId IS NULL AND e.createdBy = ${scope.userId}))` : sql``} ${blindOpenExpenseE}`;

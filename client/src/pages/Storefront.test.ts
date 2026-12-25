@@ -1340,6 +1340,62 @@ describe("branch-15 customer-first product cards, placeholders, banners, and saf
     expect(shelfSource).toContain("useState<boolean>(false)");
     expect(shelfSource).not.toContain("useState<boolean>(!initialBarcode)");
   });
+
+  it("scopes cart quantity stepper and delta updates to the selected selling unit (productUnitId)", () => {
+    const cart = new Map<string, CartLine>([
+      [
+        "10",
+        {
+          cartKey: "10",
+          productId: 500,
+          productUnitId: 10,
+          name: "قلم جاف",
+          price: "500",
+          imageUrl: null,
+          unitName: "قطعة",
+          qty: 3,
+        },
+      ],
+    ]);
+    const setQty = vi.fn();
+    const openProduct = vi.fn();
+    const openCart = vi.fn();
+
+    // Selecting unit 20 (درزن, not yet in cart) returns noop instead of mutating unit 10 (قطعة)
+    const missingUnitAct = applyStorefrontProductQuantityDelta(
+      cart,
+      null,
+      500,
+      1,
+      { setQty, openProduct, openCart },
+      20,
+    );
+    expect(missingUnitAct).toEqual({ kind: "noop" });
+    expect(setQty).not.toHaveBeenCalled();
+
+    // Adding unit 20 to cart alongside unit 10 lets unit-scoped delta update unit 20 directly without opening ambiguity modal
+    cart.set("20", {
+      cartKey: "20",
+      productId: 500,
+      productUnitId: 20,
+      name: "قلم جاف",
+      price: "5500",
+      imageUrl: null,
+      unitName: "درزن",
+      qty: 1,
+    });
+    const dozenAct = applyStorefrontProductQuantityDelta(
+      cart,
+      null,
+      500,
+      1,
+      { setQty, openProduct, openCart },
+      20,
+    );
+    expect(dozenAct).toEqual({ kind: "set-line-qty", cartKey: "20", nextQty: 2 });
+    expect(setQty).toHaveBeenCalledWith("20", 2);
+    expect(openCart).not.toHaveBeenCalled();
+  });
 });
 
 

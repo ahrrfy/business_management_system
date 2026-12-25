@@ -75,7 +75,7 @@ describe("printDesignService & blind-count redaction", () => {
     expect(() => savePrintDesignConfig(bloated, "مدير")).toThrow(/950/);
   });
 
-  it("excludes OPEN-shift DRAWER cash movements from treasury dashboard and kpiTrends when hideOpenShiftCash is true", async () => {
+  it("excludes OPEN-shift DRAWER cash movements via NOT EXISTS (preserving NULL shiftId expenses/receipts) when hideOpenShiftCash is true", async () => {
     const seenSql: string[] = [];
     mockExecute.mockImplementation(async (q: { queryChunks?: unknown[] }) => {
       const flat = JSON.stringify(q);
@@ -87,13 +87,15 @@ describe("printDesignService & blind-count redaction", () => {
       { branchId: 1 },
       { scopedBranchId: 1, role: "accountant", userId: 7, hideOpenShiftCash: true },
     );
-    expect(seenSql.some((s) => s.includes("s_blind") && s.includes("OPEN"))).toBe(true);
+    expect(seenSql.some((s) => s.includes("s_blind") && s.includes("EXISTS"))).toBe(true);
+    expect(seenSql.some((s) => s.includes("expenses.shiftId IN"))).toBe(false);
 
     seenSql.length = 0;
     await getKpiTrends(
       { branchId: 1 },
       { scopedBranchId: 1, role: "accountant", userId: 7, hideOpenShiftCash: true },
     );
-    expect(seenSql.some((s) => s.includes("s_blind") && s.includes("OPEN"))).toBe(true);
+    expect(seenSql.some((s) => s.includes("s_blind") && s.includes("EXISTS"))).toBe(true);
+    expect(seenSql.some((s) => s.includes("e.shiftId IN"))).toBe(false);
   });
 });

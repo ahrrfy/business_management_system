@@ -102,8 +102,8 @@ export interface StorefrontCatalogSurfaceProps {
   ) => boolean;
   toggleWishlist: (productId: number, target?: string) => void;
   shareProduct: (productId: number, productName: string) => void;
-  getProductCartQty: (id: number) => number;
-  handleProductQuantityDelta: (id: number, delta: number) => void;
+  getProductCartQty: (id: number, productUnitId?: number | null) => number;
+  handleProductQuantityDelta: (id: number, delta: number, productUnitId?: number | null) => void;
   feedStrips: BannerItem[];
   inlineBanners: BannerItem[];
   catalogLoadMoreRef: React.RefObject<HTMLDivElement | null>;

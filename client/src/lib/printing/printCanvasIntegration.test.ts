@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { defaultPrintDesignConfig } from "@shared/printDesignConfig";
-import { setActivePrintDesign } from "./printDesignStore";
+import { getActivePrintDesign, setActivePrintDesign, withTemporaryPrintDesign } from "./printDesignStore";
 import { buildBrowserReceiptHtml } from "./receiptLayoutHtml";
 import { buildSalesInvoiceV2Html } from "./printTemplatesV2";
 
@@ -113,5 +113,31 @@ describe("Print Canvas -> Live Print Engines (Real 1:1 WYSIWYG Verification)", (
     expect(html).toContain("ملاحظة رسمية مضافة من الكانفاس");
     expect(html).not.toContain("توقيع المستلم");
     expect(html).not.toContain("فقط ثلاثون ألف");
+  });
+
+  it("يرسم المعاينة المؤقتة بتصميم المسودة دون استبدال التصميم المعتمد أو الحفظ في localStorage", () => {
+    const def = defaultPrintDesignConfig();
+    const approved = setActivePrintDesign(
+      { ...def, thermal80: { ...def.thermal80, primaryTitle: "التصميم المعتمد الأصلي" } },
+      { broadcast: false },
+    );
+    const draft = {
+      ...def,
+      thermal80: { ...def.thermal80, primaryTitle: "مسودة معاينة غير محفوظة" },
+    };
+    const previewHtml = withTemporaryPrintDesign(draft, () =>
+      buildBrowserReceiptHtml({
+        receiptNumber: "INV-PREVIEW",
+        date: "2026-12-23",
+        time: "20:00",
+        cashierName: "أحمد",
+        items: [{ name: "قلم", unitName: "قطعة", quantity: 1, price: 1000, total: 1000 }],
+        subtotal: 1000,
+        total: 1000,
+        paid: 1000,
+      }),
+    );
+    expect(previewHtml).toContain("مسودة معاينة غير محفوظة");
+    expect(getActivePrintDesign().thermal80.primaryTitle).toBe(approved.thermal80.primaryTitle);
   });
 });

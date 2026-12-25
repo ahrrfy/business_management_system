@@ -110,6 +110,8 @@ describe("two-sided process boundary", () => {
       expect(() => assertRuntimeProcedure(path, true)).not.toThrow();
     }
     expect(() => assertRuntimeProcedure("auth.login", false)).not.toThrow();
+    expect(() => assertRuntimeProcedure("storefront.settings", false)).not.toThrow();
+    expect(() => assertRuntimeProcedure("storefront.authChallenge", false)).not.toThrow();
   });
   it("admin denies anonymous image/SEO/sitemap work and retains staff preview", async () => {
     const url = await listener("admin");
