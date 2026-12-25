@@ -49,6 +49,7 @@ export interface StorefrontReadinessVariant {
 export interface StorefrontProductReadiness {
   productId: number;
   isService: boolean;
+  allowBackorder: boolean;
   publishable: boolean;
   inStock: boolean;
   readinessReasons: StorefrontReadinessReason[];
@@ -72,6 +73,7 @@ export async function hasReadyStorefrontCatalog(db: DB | Tx, branchId: number): 
         productUnitId: productUnits.id,
         conversionFactor: productUnits.conversionFactor,
         isService: products.isService,
+        allowBackorder: products.allowBackorder,
       })
       .from(productUnits)
       .innerJoin(productVariants, eq(productUnits.variantId, productVariants.id))
@@ -105,11 +107,13 @@ export async function hasReadyStorefrontCatalog(db: DB | Tx, branchId: number): 
     const availability = await loadVariantAvailability(
       db,
       branchId,
-      candidates.filter((row) => row.isService !== true).map((row) => Number(row.variantId)),
+      candidates
+        .filter((row) => row.isService !== true && row.allowBackorder !== true)
+        .map((row) => Number(row.variantId)),
     );
     for (const candidate of candidates) {
       const factor = Number(candidate.conversionFactor);
-      if (Number.isFinite(factor) && factor > 0 && candidate.isService === true) return true;
+      if (Number.isFinite(factor) && factor > 0 && (candidate.isService === true || candidate.allowBackorder === true)) return true;
       const available = availability.get(Number(candidate.variantId));
       if (Number.isFinite(factor) && factor > 0 && available && available.availableBase >= factor) {
         return true;
@@ -136,6 +140,7 @@ interface MutableProduct {
   productId: number;
   isActive: boolean;
   isService: boolean;
+  allowBackorder: boolean;
   showInStore: boolean;
   stockUsage: typeof products.$inferSelect.stockUsage;
   categoryVisible: boolean;
@@ -165,6 +170,7 @@ export async function loadStorefrontReadiness(input: {
       productId: products.id,
       productActive: products.isActive,
       isService: products.isService,
+      allowBackorder: products.allowBackorder,
       showInStore: products.showInStore,
       stockUsage: products.stockUsage,
       categoryId: products.categoryId,
@@ -210,6 +216,7 @@ export async function loadStorefrontReadiness(input: {
         productId,
         isActive: row.productActive === true,
         isService: !!row.isService,
+        allowBackorder: row.allowBackorder === true,
         showInStore: row.showInStore === true,
         stockUsage: row.stockUsage ?? null,
         categoryVisible: row.categoryId == null
@@ -244,6 +251,7 @@ export async function loadStorefrontReadiness(input: {
     const availableBase = availabilityRow?.availableBase ?? 0;
     const eligibility = evaluateStorefrontUnitEligibility({
       isService: product.isService,
+      allowBackorder: product.allowBackorder,
       isActive: row.unitActive === true,
       isStoreSaleUnit: !!row.isStoreSaleUnit,
       retailPrice: row.retailPrice ?? null,
@@ -278,6 +286,7 @@ export async function loadStorefrontReadiness(input: {
       const variantEligibility = evaluateStorefrontProductEligibility({
         isActive: true,
         isService: product.isService,
+        allowBackorder: product.allowBackorder,
         showInStore: true,
         stockUsage: product.stockUsage,
         categoryVisible: true,
@@ -310,6 +319,7 @@ export async function loadStorefrontReadiness(input: {
     const eligibility = evaluateStorefrontProductEligibility({
       isActive: product.isActive,
       isService: product.isService,
+      allowBackorder: product.allowBackorder,
       showInStore: product.showInStore,
       stockUsage: product.stockUsage,
       categoryVisible: product.categoryVisible,
@@ -335,6 +345,7 @@ export async function loadStorefrontReadiness(input: {
     result.set(product.productId, {
       productId: product.productId,
       isService: product.isService,
+      allowBackorder: product.allowBackorder,
       publishable: eligibility.publishable,
       inStock: eligibility.available,
       readinessReasons: eligibility.reasons,

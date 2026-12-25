@@ -68,4 +68,15 @@ describe("storefront eligibility contract", () => {
       isService: true,
     })).toEqual({ publishable: true, available: true, reasons: [] });
   });
+
+  it("يتيح المنتج المصنوع حسب الطلب (allowBackorder) حتى عند صفر أو سالب المخزون", () => {
+    expect(evaluateStorefrontProductEligibility({
+      ...product([unit({ stockBase: 0 })]),
+      allowBackorder: true,
+    })).toEqual({ publishable: true, available: true, reasons: [] });
+    expect(evaluateStorefrontUnitEligibility({
+      ...unit({ stockBase: -3 }),
+      allowBackorder: true,
+    })).toEqual({ publishable: true, available: true, reasons: [] });
+  });
 });
