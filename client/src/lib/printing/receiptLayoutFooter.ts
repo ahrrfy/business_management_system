@@ -74,6 +74,9 @@ export function drawReceiptFooter(
 
   const qrBlock = design.blocks.find((b) => b.kind === "qr_verify");
   const showQrBlock = !qrBlock || (qrBlock.visible && evaluatePrintCondition(qrBlock.condition, tplCtx));
+  const footerBlk = design.blocks.find((b) => b.kind === "footer_contacts");
+  const showFooterContacts =
+    !footerBlk || (footerBlk.visible && evaluatePrintCondition(footerBlk.condition, tplCtx));
 
   if (showQrBlock && assets.storefront) {
     const blockTop = y + 6;
@@ -86,29 +89,33 @@ export function drawReceiptFooter(
     const colW = W - PAD - colLeft;
     const colCenter = colLeft + colW / 2;
     let textY = blockTop + 22;
-    textY = centeredIn(footerHeadline, "800 18px Cairo, sans-serif", 21, colCenter, colW, textY);
+    if (showFooterContacts) {
+      textY = centeredIn(footerHeadline, "800 18px Cairo, sans-serif", 21, colCenter, colW, textY);
+    }
     textY = centeredIn(qrCaptionText, "800 15px Cairo, sans-serif", 19, colCenter, colW, textY);
     textY = centeredIn(store.displayUrl, "800 16px Cairo, sans-serif", 19, colCenter, colW, textY);
-    if (addressText) {
+    if (showFooterContacts && addressText) {
       textY = centeredIn(addressText, "700 15px Cairo, sans-serif", 18, colCenter, colW, textY);
     }
     y = Math.max(blockTop + qrSize, textY - 12) + 18;
   } else {
     y += 18;
     const fullW = W - PAD * 2;
-    y = centeredIn(footerHeadline, "800 18px Cairo, sans-serif", 20, W / 2, fullW, y);
+    if (showFooterContacts) {
+      y = centeredIn(footerHeadline, "800 18px Cairo, sans-serif", 20, W / 2, fullW, y);
+    }
     if (showQrBlock) {
       y = centeredIn(qrCaptionText, "800 15px Cairo, sans-serif", 18, W / 2, fullW, y);
       y = centeredIn(store.displayUrl, "800 16px Cairo, sans-serif", 18, W / 2, fullW, y);
     }
-    if (addressText) {
+    if (showFooterContacts && addressText) {
       y = centeredIn(addressText, "700 15px Cairo, sans-serif", 18, W / 2, fullW, y);
     }
   }
 
   // أرقام هواتف الفروع والأقسام في شبكة متراصة ثنائية الأعمدة
   const fullW = W - PAD * 2;
-  if (design.showPhones && design.customPhonesText?.trim()) {
+  if (showFooterContacts && design.showPhones && design.customPhonesText?.trim()) {
     y = centeredIn(
       resolvePrintTemplateVars(design.customPhonesText, tplCtx),
       "800 15px Cairo, sans-serif",
@@ -117,7 +124,7 @@ export function drawReceiptFooter(
       fullW,
       y,
     );
-  } else if (design.showPhones && RECEIPT_PHONES.length > 0) {
+  } else if (showFooterContacts && design.showPhones && RECEIPT_PHONES.length > 0) {
     const colGap = 16;
     const colW = (W - PAD * 2 - colGap) / 2;
     for (let index = 0; index < RECEIPT_PHONES.length; index += 2) {
@@ -210,34 +217,36 @@ export function drawReceiptFooter(
     y = boxBottom + 12;
   }
 
-  receiptRule(ctx, y - 5, true);
-  y += 12;
-  if (design.returnPolicyText && design.returnPolicyText !== defDesign.returnPolicyText) {
-    y = centeredIn(
-      resolvePrintTemplateVars(design.returnPolicyText, tplCtx),
-      "800 15px Cairo, sans-serif",
-      18,
-      W / 2,
-      fullW,
-      y,
-    );
-  } else {
-    y = centeredIn(
-      "نعتذر عن قبول الاسترجاع — والاستبدال متاح",
-      "800 15px Cairo, sans-serif",
-      18,
-      W / 2,
-      fullW,
-      y,
-    );
-    y = centeredIn(
-      "خلال 48 ساعة بشرط سلامة المنتج بـ100%",
-      "800 15px Cairo, sans-serif",
-      18,
-      W / 2,
-      fullW,
-      y,
-    );
+  if (showFooterContacts) {
+    receiptRule(ctx, y - 5, true);
+    y += 12;
+    if (design.returnPolicyText && design.returnPolicyText !== defDesign.returnPolicyText) {
+      y = centeredIn(
+        resolvePrintTemplateVars(design.returnPolicyText, tplCtx),
+        "800 15px Cairo, sans-serif",
+        18,
+        W / 2,
+        fullW,
+        y,
+      );
+    } else {
+      y = centeredIn(
+        "نعتذر عن قبول الاسترجاع — والاستبدال متاح",
+        "800 15px Cairo, sans-serif",
+        18,
+        W / 2,
+        fullW,
+        y,
+      );
+      y = centeredIn(
+        "خلال 48 ساعة بشرط سلامة المنتج بـ100%",
+        "800 15px Cairo, sans-serif",
+        18,
+        W / 2,
+        fullW,
+        y,
+      );
+    }
   }
 
   if (data.bounceBackCoupon) {

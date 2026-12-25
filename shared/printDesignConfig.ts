@@ -1309,24 +1309,74 @@ function sanitizeSurface(raw: unknown, fallback: PrintSurfaceDesign): PrintSurfa
             borderRadius: num(el.borderRadius, 6, 0, 99),
           }))
       : [],
-    blocks,
+    blocks: normalizeLockedBlocks(blocks, fallback.blocks),
   };
 }
 
-/** يضمن عدم إخفاء الكتل المحمية محاسبياً حتى عند التعديل اليدوي. */
+function normalizeLockedBlocks(
+  blocks: PrintCanvasBlock[],
+  defaultBlocks: PrintCanvasBlock[],
+): PrintCanvasBlock[] {
+  const normalized = blocks.map((b) =>
+    LOCKED_PRINT_BLOCKS.has(b.kind)
+      ? { ...b, visible: true, condition: { type: "always" as const } }
+      : b,
+  );
+  const presentKinds = new Set(normalized.map((b) => b.kind));
+  for (let i = 0; i < defaultBlocks.length; i++) {
+    const defBlk = defaultBlocks[i]!;
+    if (!LOCKED_PRINT_BLOCKS.has(defBlk.kind) || presentKinds.has(defBlk.kind)) {
+      continue;
+    }
+    const nextPresentKind = defaultBlocks
+      .slice(i + 1)
+      .find((x) => presentKinds.has(x.kind))?.kind;
+    const insertAt = nextPresentKind
+      ? normalized.findIndex((x) => x.kind === nextPresentKind)
+      : -1;
+    const restored: PrintCanvasBlock = {
+      ...defBlk,
+      visible: true,
+      condition: { type: "always" },
+    };
+    if (insertAt >= 0) {
+      normalized.splice(insertAt, 0, restored);
+    } else {
+      normalized.push(restored);
+    }
+    presentKinds.add(defBlk.kind);
+  }
+  return normalized;
+}
+
+/** يضمن وجود الكتل المحاسبية المحمية وعدم إخفائها أو حذفها حتى عبر استيراد JSON خارجي. */
 export function enforcePrintDesignLocks(config: PrintDesignConfig): PrintDesignConfig {
-  const lockBlocks = (blocks: PrintCanvasBlock[]): PrintCanvasBlock[] =>
-    blocks.map((b) => (LOCKED_PRINT_BLOCKS.has(b.kind) ? { ...b, visible: true, condition: { type: "always" } } : b));
+  const def = defaultPrintDesignConfig();
   return {
     ...config,
-    thermal80: { ...config.thermal80, blocks: lockBlocks(config.thermal80.blocks) },
-    a4: { ...config.a4, blocks: lockBlocks(config.a4.blocks) },
-    workOrder80: { ...config.workOrder80, blocks: lockBlocks(config.workOrder80.blocks) },
-    purchaseA4: { ...config.purchaseA4, blocks: lockBlocks(config.purchaseA4.blocks) },
-    barcodeLabel: { ...config.barcodeLabel, blocks: lockBlocks(config.barcodeLabel.blocks) },
-    voucherA4: { ...config.voucherA4, blocks: lockBlocks(config.voucherA4.blocks) },
-    statementA4: { ...config.statementA4, blocks: lockBlocks(config.statementA4.blocks) },
-    shiftClose80: { ...config.shiftClose80, blocks: lockBlocks(config.shiftClose80.blocks) },
+    thermal80: { ...config.thermal80, blocks: normalizeLockedBlocks(config.thermal80.blocks, def.thermal80.blocks) },
+    a4: { ...config.a4, blocks: normalizeLockedBlocks(config.a4.blocks, def.a4.blocks) },
+    workOrder80: { ...config.workOrder80, blocks: normalizeLockedBlocks(config.workOrder80.blocks, def.workOrder80.blocks) },
+    purchaseA4: { ...config.purchaseA4, blocks: normalizeLockedBlocks(config.purchaseA4.blocks, def.purchaseA4.blocks) },
+    barcodeLabel: { ...config.barcodeLabel, blocks: normalizeLockedBlocks(config.barcodeLabel.blocks, def.barcodeLabel.blocks) },
+    voucherA4: { ...config.voucherA4, blocks: normalizeLockedBlocks(config.voucherA4.blocks, def.voucherA4.blocks) },
+    statementA4: { ...config.statementA4, blocks: normalizeLockedBlocks(config.statementA4.blocks, def.statementA4.blocks) },
+    shiftClose80: { ...config.shiftClose80, blocks: normalizeLockedBlocks(config.shiftClose80.blocks, def.shiftClose80.blocks) },
+    ...(config.savedTemplates
+      ? {
+          savedTemplates: config.savedTemplates.map((tpl) => ({
+            ...tpl,
+            thermal80: { ...tpl.thermal80, blocks: normalizeLockedBlocks(tpl.thermal80.blocks, def.thermal80.blocks) },
+            a4: { ...tpl.a4, blocks: normalizeLockedBlocks(tpl.a4.blocks, def.a4.blocks) },
+            ...(tpl.workOrder80 ? { workOrder80: { ...tpl.workOrder80, blocks: normalizeLockedBlocks(tpl.workOrder80.blocks, def.workOrder80.blocks) } } : {}),
+            ...(tpl.purchaseA4 ? { purchaseA4: { ...tpl.purchaseA4, blocks: normalizeLockedBlocks(tpl.purchaseA4.blocks, def.purchaseA4.blocks) } } : {}),
+            ...(tpl.barcodeLabel ? { barcodeLabel: { ...tpl.barcodeLabel, blocks: normalizeLockedBlocks(tpl.barcodeLabel.blocks, def.barcodeLabel.blocks) } } : {}),
+            ...(tpl.voucherA4 ? { voucherA4: { ...tpl.voucherA4, blocks: normalizeLockedBlocks(tpl.voucherA4.blocks, def.voucherA4.blocks) } } : {}),
+            ...(tpl.statementA4 ? { statementA4: { ...tpl.statementA4, blocks: normalizeLockedBlocks(tpl.statementA4.blocks, def.statementA4.blocks) } } : {}),
+            ...(tpl.shiftClose80 ? { shiftClose80: { ...tpl.shiftClose80, blocks: normalizeLockedBlocks(tpl.shiftClose80.blocks, def.shiftClose80.blocks) } } : {}),
+          })),
+        }
+      : {}),
   };
 }
 

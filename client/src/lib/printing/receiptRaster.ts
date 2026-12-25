@@ -10,19 +10,20 @@ import {
   receiptRule,
   receiptTextLines,
 } from "./receiptLayout";
+import { getActivePrintDesign } from "./printDesignStore";
 import { receiptAssets, type ReceiptAssets } from "./receiptLayoutAssets";
 import { drawReceiptHeader } from "./receiptLayoutHeader";
 import { drawReceiptFooter } from "./receiptLayoutFooter";
 import { drawReceiptTotals } from "./receiptLayoutTotals";
 const RECEIPT_THRESHOLD = 160;
 
-function resolveItemColumnGeometry(W: number) {
+function resolveItemColumnGeometry(W: number, showPriceCol = true) {
   if (W <= 384) {
     const colAmountX = PAD;
-    const colAmountMaxW = 78;
+    const colAmountMaxW = showPriceCol ? 78 : 104;
     const colPriceX = PAD + 82;
-    const colPriceMaxW = 68;
-    const colQtyCenter = PAD + 174;
+    const colPriceMaxW = showPriceCol ? 68 : 0;
+    const colQtyCenter = showPriceCol ? PAD + 174 : PAD + 132;
     const colQtyMaxW = 38;
     const colNameR = W - PAD;
     const colNameW = colNameR - (colQtyCenter + 22);
@@ -38,10 +39,10 @@ function resolveItemColumnGeometry(W: number) {
     };
   }
   const colAmountX = PAD;
-  const colAmountMaxW = 118;
+  const colAmountMaxW = showPriceCol ? 118 : 156;
   const colPriceX = PAD + 124;
-  const colPriceMaxW = 108;
-  const colQtyCenter = PAD + 258;
+  const colPriceMaxW = showPriceCol ? 108 : 0;
+  const colQtyCenter = showPriceCol ? PAD + 258 : PAD + 190;
   const colQtyMaxW = 50;
   const colNameR = W - PAD;
   const colNameW = colNameR - (colQtyCenter + 28);
@@ -126,6 +127,9 @@ function drawReceipt(
   assets: ReceiptAssets,
   W: number,
 ): number {
+  const design = getActivePrintDesign().thermal80;
+  const showPriceCol = design.showPriceCol !== false;
+  const colLabels = design.tableColLabels;
   const {
     colAmountX: COL_AMOUNT_X,
     colAmountMaxW: COL_AMOUNT_MAX_W,
@@ -135,7 +139,7 @@ function drawReceipt(
     colQtyMaxW: COL_QTY_MAX_W,
     colNameR: COL_NAME_R,
     colNameW: COL_NAME_W,
-  } = resolveItemColumnGeometry(W);
+  } = resolveItemColumnGeometry(W, showPriceCol);
   ctx.fillStyle = "#000";
   ctx.direction = "rtl";
   ctx.textBaseline = "alphabetic";
@@ -168,18 +172,26 @@ function drawReceipt(
 
   ctx.font = "900 20px Cairo, sans-serif";
   ctx.textAlign = "right";
-  ctx.fillText("المنتج", COL_NAME_R, y);
+  ctx.fillText(colLabels?.name || "المنتج", COL_NAME_R, y);
   ctx.textAlign = "center";
-  ctx.fillText("عدد", COL_QTY_CENTER, y);
+  ctx.fillText(colLabels?.qty || "عدد", COL_QTY_CENTER, y);
   ctx.textAlign = "left";
-  ctx.fillText("السعر", COL_PRICE_X, y);
-  ctx.fillText("المبلغ", COL_AMOUNT_X, y);
+  if (showPriceCol) {
+    ctx.fillText(colLabels?.price || "السعر", COL_PRICE_X, y);
+  }
+  ctx.fillText(colLabels?.total || "المبلغ", COL_AMOUNT_X, y);
   y += 10;
   receiptRule(ctx, y);
   y += 20;
-  for (const item of d.items) {
+  for (let itemIdx = 0; itemIdx < d.items.length; itemIdx++) {
+    const item = d.items[itemIdx]!;
+    const rawItemName = design.showIndexCol ? `${itemIdx + 1}. ${item.name}` : item.name;
+    const itemDisplayName =
+      design.showUnitCol && item.unitName?.trim() && !rawItemName.includes(item.unitName.trim())
+        ? rawItemName
+        : rawItemName;
     ctx.font = "800 22px Cairo, sans-serif";
-    const lines = receiptTextLines(ctx, item.name, COL_NAME_W);
+    const lines = receiptTextLines(ctx, itemDisplayName, COL_NAME_W);
     ctx.textAlign = "right";
     lines.forEach((line, index) =>
       ctx.fillText(line, COL_NAME_R, y + index * 25),
@@ -190,10 +202,14 @@ function drawReceipt(
     ctx.textAlign = "center";
     ctx.fillText(qtyText, COL_QTY_CENTER, y);
 
-    const priceText = fmt(item.price);
-    fitItemColFont(ctx, 800, 21, 12, priceText, COL_PRICE_MAX_W);
-    const priceFont = ctx.font;
-    const priceW = ctx.measureText(priceText).width;
+    const priceText = showPriceCol ? fmt(item.price) : "";
+    let priceFont = ctx.font;
+    let priceW = 0;
+    if (showPriceCol) {
+      fitItemColFont(ctx, 800, 21, 12, priceText, COL_PRICE_MAX_W);
+      priceFont = ctx.font;
+      priceW = ctx.measureText(priceText).width;
+    }
 
     const amountText = fmt(item.total);
     fitItemColFont(ctx, 900, 22, 12, amountText, COL_AMOUNT_MAX_W);
@@ -201,26 +217,32 @@ function drawReceipt(
     const amountW = ctx.measureText(amountText).width;
 
     const qtyLeft = COL_QTY_CENTER - qtyW / 2;
-    const numbersCollide =
-      COL_AMOUNT_X + amountW + 4 > COL_PRICE_X ||
-      COL_PRICE_X + priceW + 4 > qtyLeft;
+    const numbersCollide = showPriceCol
+      ? COL_AMOUNT_X + amountW + 4 > COL_PRICE_X ||
+        COL_PRICE_X + priceW + 4 > qtyLeft
+      : COL_AMOUNT_X + amountW + 4 > qtyLeft;
 
     let extraNumericRows = 0;
     ctx.textAlign = "left";
     if (!numbersCollide) {
-      ctx.font = priceFont;
-      ctx.fillText(priceText, COL_PRICE_X, y);
+      if (showPriceCol) {
+        ctx.font = priceFont;
+        ctx.fillText(priceText, COL_PRICE_X, y);
+      }
       ctx.font = amountFont;
       ctx.fillText(amountText, COL_AMOUNT_X, y);
     } else {
-      // عند المحاكاة بعرض ثابت ضخم جداً يتجاوز الميزانية حتى عند 12px: افصل السطر عمودياً لمنع أي تداخل
       const priceY = y + lines.length * 25;
-      ctx.font = priceFont;
-      ctx.fillText(priceText, COL_PRICE_X, priceY);
-      const amountY = COL_AMOUNT_X + amountW + 6 > COL_PRICE_X ? priceY + 22 : priceY;
+      if (showPriceCol) {
+        ctx.font = priceFont;
+        ctx.fillText(priceText, COL_PRICE_X, priceY);
+      }
+      const amountY =
+        showPriceCol && COL_AMOUNT_X + amountW + 6 > COL_PRICE_X ? priceY + 22 : priceY;
       ctx.font = amountFont;
       ctx.fillText(amountText, COL_AMOUNT_X, amountY);
-      extraNumericRows = COL_AMOUNT_X + amountW + 6 > COL_PRICE_X ? 44 : 22;
+      extraNumericRows =
+        showPriceCol && COL_AMOUNT_X + amountW + 6 > COL_PRICE_X ? 44 : 22;
     }
     y += Math.max(lines.length, 1) * 25 + extraNumericRows;
     if (item.specText) {
@@ -233,7 +255,7 @@ function drawReceipt(
       y += specLines.length * 21 + 3;
     }
   }
-  if (d.items.length > 0) {
+  if (d.items.length > 0 && design.showItemsSummaryRow !== false) {
     y += 2;
     receiptRule(ctx, y, true);
     y += 23;
@@ -309,6 +331,14 @@ export async function receiptToCanvas(
   ctx.fillStyle = "#fff";
   ctx.fillRect(0, 0, W, canvas.height);
   drawReceipt(ctx, d, assets, W);
+  const design = getActivePrintDesign().thermal80;
+  if (design.showPageFrame && height > 8) {
+    ctx.save();
+    ctx.strokeStyle = "#000";
+    ctx.lineWidth = Math.max(1, design.borderWidthPx ?? 1);
+    ctx.strokeRect(4, 4, W - 8, height - 4);
+    ctx.restore();
+  }
   return { canvas, height };
 }
 export async function receiptToRaster(

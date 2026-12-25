@@ -148,4 +148,47 @@ describe("printDesignConfig", () => {
     expect(res.savedTemplates?.[0]?.workOrder80?.footerNote).toBe("مخصص أمر شغل");
     expect(res.savedTemplates?.[0]?.shiftClose80?.footerNote).toBe("مخصص إغلاق");
   });
+
+  it("يعيد إدراج الكتل المحاسبية الإلزامية المحذوفة (items_table, totals_box, qr_verify) عند استيراد JSON يتجاوز القفل", () => {
+    const def = defaultPrintDesignConfig();
+    const strippedBlocks = [
+      { id: "b1", kind: "brand_header", label: "ترويسة", visible: true, align: "center" },
+      { id: "b2", kind: "meta_grid", label: "بيانات", visible: true, align: "right" },
+      { id: "b3", kind: "footer_contacts", label: "تذييل", visible: true, align: "center" },
+    ];
+    const res = resolvePrintDesignConfig({
+      ...def,
+      thermal80: {
+        ...def.thermal80,
+        blocks: strippedBlocks,
+      },
+      savedTemplates: [
+        {
+          id: "tpl_stripped",
+          name: "قالب ناقص",
+          savedAt: "2026-12-26T00:00:00.000Z",
+          thermal80: { ...def.thermal80, blocks: strippedBlocks },
+          a4: { ...def.a4, blocks: strippedBlocks },
+        },
+      ],
+    });
+
+    for (const mandatoryKind of ["items_table", "totals_box", "qr_verify"] as const) {
+      const blk = res.thermal80.blocks.find((b) => b.kind === mandatoryKind);
+      expect(blk).toBeDefined();
+      expect(blk?.visible).toBe(true);
+      expect(blk?.condition?.type).toBe("always");
+
+      const tplBlk = res.savedTemplates?.[0]?.thermal80.blocks.find((b) => b.kind === mandatoryKind);
+      expect(tplBlk).toBeDefined();
+      expect(tplBlk?.visible).toBe(true);
+    }
+    // يتحقق من استعادة الترتيب الطبيعي قبل footer_contacts
+    expect(res.thermal80.blocks.findIndex((b) => b.kind === "items_table")).toBeLessThan(
+      res.thermal80.blocks.findIndex((b) => b.kind === "totals_box"),
+    );
+    expect(res.thermal80.blocks.findIndex((b) => b.kind === "totals_box")).toBeLessThan(
+      res.thermal80.blocks.findIndex((b) => b.kind === "footer_contacts"),
+    );
+  });
 });

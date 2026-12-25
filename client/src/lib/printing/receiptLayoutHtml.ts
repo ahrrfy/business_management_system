@@ -261,7 +261,9 @@ export function buildBrowserReceiptHtml(d: ReceiptBrowserData): string {
           customerDueRow += `<tr><td colspan="2" style="border:1px solid #000;padding:1mm 1.5mm;text-align:center;font-weight:800;font-size:10px;">رصيد البضاعة آجل؛ لا يحصله المندوب</td></tr>`;
         }
 
-        const deliveryAddr = dl.address?.trim() || d.customerAddress?.trim();
+        const deliveryAddr =
+          dl.address?.trim() ||
+          (design.showCustomerAddress !== false ? d.customerAddress?.trim() : "");
         return `
     <table style="width:100%;font-size:11px;border-collapse:collapse;border:1.5px solid #000;margin:2mm 0;color:#000;break-inside:avoid;page-break-inside:avoid;">
       <thead><tr style="background:#000;color:#fff;"><th colspan="2" style="padding:1.2mm;font-weight:900;border:1px solid #000;">بيانات التوصيل</th></tr></thead>

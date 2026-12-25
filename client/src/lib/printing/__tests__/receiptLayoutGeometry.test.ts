@@ -749,4 +749,45 @@ describe("80mm Receipt Layout Geometry, No-Overlap, Bottom Quiet Zone & Simplifi
       setActivePrintDesign(def, { broadcast: false });
     }
   });
+
+  it("hides customer phone and customer address on silent receiptToRaster when showCustomerPhone and showCustomerAddress are disabled", async () => {
+    const def = defaultPrintDesignConfig();
+    setActivePrintDesign(
+      {
+        ...def,
+        thermal80: {
+          ...def.thermal80,
+          showCustomerPhone: false,
+          showCustomerAddress: false,
+        },
+      },
+      { broadcast: false },
+    );
+    try {
+      const harness = setupInstrumentedCanvas({ includeBoxMetrics: true });
+      const raster = await receiptToRaster({
+        receiptNumber: "INV-PRIV-10",
+        date: "2026-12-26",
+        time: "13:00",
+        customerName: "عميل محمي",
+        customerPhone: "07709998877",
+        customerAddress: "بغداد — الكرادة — زقاق سري",
+        items: [{ name: "كتاب", quantity: 1, price: 5000, total: 5000 }],
+        subtotal: 5000,
+        total: 5000,
+        paid: 5000,
+        paymentMethod: "نقدي",
+      });
+      expect(raster).not.toBeNull();
+      const allText = harness
+        .getDrawn()
+        .map((d) => d.value)
+        .join(" ");
+      expect(allText).toContain("عميل محمي");
+      expect(allText).not.toContain("07709998877");
+      expect(allText).not.toContain("زقاق سري");
+    } finally {
+      setActivePrintDesign(def, { broadcast: false });
+    }
+  });
 });
