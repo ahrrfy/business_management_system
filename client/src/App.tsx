@@ -30,6 +30,7 @@ import {
   subscribeOfflineUnlock,
 } from "@/lib/offline/pinLock";
 import { isColdOfflineStudioRoute } from "@/lib/productStudio/coldOfflinePolicy";
+import { setActivePrintDesign } from "@/lib/printing/printDesignStore";
 import { trpc } from "@/lib/trpc";
 import { Redirect, Route, Switch, useLocation } from "wouter";
 import { RedirectKeepQuery } from "@/components/RedirectKeepQuery";
@@ -198,6 +199,16 @@ function Protected({ children }: { children: React.ReactNode }) {
   const me = trpc.auth.me.useQuery(undefined, {
     enabled: !coldOfflineStudio && !(offline && offlineUnlocked),
   });
+  const printDesignQuery = trpc.system.getPrintDesign.useQuery(undefined, {
+    enabled: !coldOfflineStudio && !offline && Boolean(me.data),
+    staleTime: 60_000,
+    refetchOnWindowFocus: true,
+  });
+  useEffect(() => {
+    if (printDesignQuery.data) {
+      setActivePrintDesign(printDesignQuery.data, { broadcast: false });
+    }
+  }, [printDesignQuery.data]);
   const retry = useCallback(() => {
     void me.refetch();
   }, [me.refetch]);

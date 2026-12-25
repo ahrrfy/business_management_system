@@ -46,10 +46,15 @@ function setupInstrumentedCanvas(opts: { includeBoxMetrics: boolean }) {
   const context = {
     save: vi.fn(),
     restore: vi.fn(),
-    fillRect: vi.fn(() => {
-      // Clear measurement-pass draws so only the final sized-canvas pass is inspected.
-      drawn = [];
-      drawnImages = [];
+    translate: vi.fn(),
+    rotate: vi.fn(),
+    strokeRect: vi.fn(),
+    fillRect: vi.fn((x: number, y: number) => {
+      // Clear measurement-pass draws only on full-canvas origin clear (0, 0).
+      if (x === 0 && y === 0) {
+        drawn = [];
+        drawnImages = [];
+      }
     }),
     drawImage: vi.fn((_img: unknown, x: number, y: number, w: number, h: number) => {
       drawnImages.push({
@@ -503,6 +508,88 @@ describe("80mm Receipt Layout Geometry, No-Overlap, Bottom Quiet Zone & Simplifi
       expect(woRaster).not.toBeNull();
       expect(woRaster!.width).toBe(RECEIPT_WIDTH_58);
       expect(woRaster!.data.length).toBe((RECEIPT_WIDTH_58 / 8) * woRaster!.height);
+    } finally {
+      setActivePrintDesign(def, { broadcast: false });
+    }
+  });
+
+  it("renders floating image, QR, and barcode elements onto silent receiptToRaster canvas", async () => {
+    const def = defaultPrintDesignConfig();
+    setActivePrintDesign(
+      {
+        ...def,
+        thermal80: {
+          ...def.thermal80,
+          floatingElements: [
+            {
+              id: "fl_sig_img",
+              type: "image",
+              label: "توقيع",
+              imageDataUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+              xPct: 12,
+              yPx: 320,
+              widthPx: 90,
+              heightPx: 44,
+              rotation: 0,
+              opacity: 100,
+              zIndex: 5,
+            },
+            {
+              id: "fl_qr",
+              type: "qr",
+              label: "رمز تحقق",
+              qrValue: "https://alarabiya.online/verify/{{invoiceNumber}}",
+              text: "تحقق",
+              xPct: 60,
+              yPx: 320,
+              widthPx: 72,
+              heightPx: 84,
+              rotation: 0,
+              opacity: 100,
+              zIndex: 6,
+            },
+            {
+              id: "fl_bc",
+              type: "barcode",
+              label: "باركود حر",
+              text: "{{invoiceNumber}}",
+              xPct: 15,
+              yPx: 410,
+              widthPx: 150,
+              heightPx: 40,
+              rotation: 0,
+              opacity: 100,
+              zIndex: 7,
+            },
+          ],
+        },
+      },
+      { broadcast: false },
+    );
+    try {
+      const harness = setupInstrumentedCanvas({ includeBoxMetrics: true });
+      const baseSample: ReceiptBrowserData = {
+        receiptNumber: "INV-FLOAT-88",
+        date: "2026-12-26",
+        time: "12:00",
+        items: [{ name: "رزمة ورق", quantity: 1, price: 6000, total: 6000 }],
+        subtotal: 6000,
+        total: 6000,
+        paid: 6000,
+        paymentMethod: "نقدي",
+      };
+      // Baseline drawImages without floating elements = logo + header barcode (2 images; storefront QR png returns null in node test env)
+      const rasterWithFloats = await receiptToRaster(baseSample);
+      expect(rasterWithFloats).not.toBeNull();
+      const floatImagesCount = harness.getDrawnImages().length;
+
+      setActivePrintDesign(def, { broadcast: false });
+      const harnessBase = setupInstrumentedCanvas({ includeBoxMetrics: true });
+      await receiptToRaster(baseSample);
+      const baseImagesCount = harnessBase.getDrawnImages().length;
+
+      // All 3 floating elements (image + qr + barcode) must draw images onto the silent raster canvas
+      expect(floatImagesCount).toBe(baseImagesCount + 3);
     } finally {
       setActivePrintDesign(def, { broadcast: false });
     }

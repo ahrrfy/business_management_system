@@ -1,6 +1,9 @@
 import { CO, RECEIPT_PHONES } from "./brand";
 import type { ReceiptBrowserData } from "./printTemplates";
-import type { ReceiptAssets } from "./receiptLayoutAssets";
+import {
+  buildReceiptTemplateContext,
+  type ReceiptAssets,
+} from "./receiptLayoutAssets";
 import {
   RECEIPT_PAD as PAD,
   resolveReceiptDotsWidth,
@@ -14,7 +17,6 @@ import {
   defaultPrintDesignConfig,
   evaluatePrintCondition,
   resolvePrintTemplateVars,
-  type PrintTemplateContext,
 } from "@shared/printDesignConfig";
 
 /** Compact ~17.5mm (140px) storefront QR + 2-column compact contacts grid + live Print Studio blocks & stamps. */
@@ -27,21 +29,7 @@ export function drawReceiptFooter(
   const design = getActivePrintDesign().thermal80;
   const W = resolveReceiptDotsWidth(design.paperWidthMm);
   const defDesign = defaultPrintDesignConfig().thermal80;
-  const tplCtx: PrintTemplateContext = {
-    invoiceNumber: data.receiptNumber,
-    date: data.date,
-    time: data.time,
-    customerName: data.customerName,
-    customerPhone: data.customerPhone,
-    cashierName: data.cashierName,
-    shiftId: data.shiftId,
-    total: String(data.total ?? ""),
-    itemCount: data.items.length,
-    hasDiscount: Number(data.discount ?? 0) > 0,
-    hasDelivery: Boolean(data.delivery),
-    isCredit: Number(data.remainingAmount ?? data.credit ?? 0) > 0,
-    numericTotal: Number(data.total ?? 0) || 0,
-  };
+  const tplCtx = buildReceiptTemplateContext(data);
 
   let y = top + 2;
   receiptRule(ctx, y);
@@ -270,38 +258,114 @@ export function drawReceiptFooter(
     );
   }
 
-  // عناصر الأختام والنصوص الحرة 2D على الإيصال الحراري الصامت
-  const visibleFloats = (design.floatingElements ?? []).filter(
-    (el) => el.type === "stamp" || el.type === "text" || el.type === "badge",
-  );
+  // عناصر الطبقة الحرة 2D على الإيصال الحراري الصامت (صور/تواقيع، QR، باركود، أختام، شارات، صناديق، خطوط، نصوص)
+  const visibleFloats = design.floatingElements ?? [];
+  let maxFloatBottom = y - 6;
+  const scaleX = W / (design.paperWidthMm === 58 ? 268 : 368);
   for (const el of visibleFloats) {
-    const label = resolvePrintTemplateVars(el.text || "", tplCtx).trim();
-    if (!label) continue;
-    const scaleX = W / (design.paperWidthMm === 58 ? 268 : 368);
-    const boxW = Math.min(fullW - 12, Math.max(80, el.widthPx * scaleX));
-    const boxH = Math.max(30, el.heightPx * scaleX);
-    const cx = Math.min(W - PAD - 20, Math.max(PAD + 20, (el.xPct / 100) * W + boxW / 2));
-    const cy = Math.min(Math.max(40, el.yPx * scaleX), Math.max(40, y - 24));
+    const label = resolvePrintTemplateVars(el.text || el.label || "", tplCtx).trim();
+    const floatImg = assets.floatingImages?.[el.id] ?? null;
+    if (
+      (el.type === "stamp" || el.type === "text" || el.type === "badge") &&
+      !label
+    ) {
+      continue;
+    }
+    if (el.type === "image" && !floatImg) continue;
+
+    const minW = el.type === "qr" || el.type === "image" ? 36 : 60;
+    const minH = el.type === "line" ? 4 : 26;
+    const boxW = Math.min(fullW - 4, Math.max(minW, Math.round(el.widthPx * scaleX)));
+    const boxH = Math.max(minH, Math.round(el.heightPx * scaleX));
+    const leftEdge = Math.min(
+      W - PAD - boxW,
+      Math.max(PAD, Math.round((el.xPct / 100) * W)),
+    );
+    const topEdge = Math.max(8, Math.round(el.yPx * scaleX));
+    const cx = leftEdge + boxW / 2;
+    const cy = topEdge + boxH / 2;
+    maxFloatBottom = Math.max(maxFloatBottom, topEdge + boxH + 6);
+
     ctx.save();
     ctx.translate(cx, cy);
     if (el.rotation) {
       ctx.rotate((el.rotation * Math.PI) / 180);
     }
     const rawOpacity =
-      typeof el.opacity === "number" ? (el.opacity > 1 ? el.opacity / 100 : el.opacity) : 0.35;
+      typeof el.opacity === "number" ? (el.opacity > 1 ? el.opacity / 100 : el.opacity) : 1;
     ctx.globalAlpha = Math.max(0.05, Math.min(1, rawOpacity));
     ctx.strokeStyle = "#000";
     ctx.fillStyle = "#000";
-    if (el.type === "stamp" || el.type === "badge") {
-      ctx.lineWidth = el.type === "stamp" ? 3 : 2;
+
+    if (el.type === "image" && floatImg) {
+      const natW = floatImg.naturalWidth || boxW;
+      const natH = floatImg.naturalHeight || boxH;
+      const fit = Math.min(boxW / natW, boxH / natH);
+      const dw = Math.round(natW * fit);
+      const dh = Math.round(natH * fit);
+      ctx.drawImage(floatImg, -dw / 2, -dh / 2, dw, dh);
+    } else if (el.type === "qr") {
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(-boxW / 2, -boxH / 2, boxW, boxH);
+      ctx.lineWidth = 1.5;
       ctx.strokeRect(-boxW / 2, -boxH / 2, boxW, boxH);
+      const hasCaption = Boolean(el.text?.trim());
+      const qrBox = Math.max(28, Math.min(boxW - 6, boxH - (hasCaption ? 20 : 6)));
+      if (floatImg) {
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(
+          floatImg,
+          -qrBox / 2,
+          hasCaption ? -boxH / 2 + 3 : -qrBox / 2,
+          qrBox,
+          qrBox,
+        );
+      }
+      if (hasCaption && label) {
+        ctx.fillStyle = "#000";
+        ctx.font = "800 12px Cairo, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "bottom";
+        ctx.fillText(label, 0, boxH / 2 - 2, boxW - 6);
+      }
+    } else if (el.type === "barcode") {
+      if (floatImg) {
+        ctx.fillStyle = "#fff";
+        ctx.fillRect(-boxW / 2, -boxH / 2, boxW, boxH);
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(floatImg, -boxW / 2, -boxH / 2, boxW, boxH);
+      } else if (label) {
+        ctx.font = "700 15px Cairo, monospace";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(label, 0, 0, boxW - 6);
+      }
+    } else if (el.type === "line") {
+      const lw = Math.max(1, Math.round((el.borderWidth ?? 2) * scaleX * 0.75));
+      ctx.fillRect(-boxW / 2, -lw / 2, boxW, lw);
+    } else if (el.type === "box") {
+      ctx.lineWidth = Math.max(1, el.borderWidth ?? 2);
+      ctx.strokeRect(-boxW / 2, -boxH / 2, boxW, boxH);
+    } else if (el.type === "badge") {
+      ctx.fillStyle = "#000";
+      ctx.fillRect(-boxW / 2, -boxH / 2, boxW, boxH);
+      ctx.fillStyle = "#fff";
+      ctx.font = `900 ${Math.round(Math.max(13, (el.fontSize || 12) * 1.25))}px Cairo, sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, 0, 0, boxW - 10);
+    } else {
+      if (el.type === "stamp" || (el.borderWidth ?? 0) > 0) {
+        ctx.lineWidth = el.type === "stamp" ? 3 : Math.max(1, el.borderWidth ?? 1);
+        ctx.strokeRect(-boxW / 2, -boxH / 2, boxW, boxH);
+      }
+      ctx.font = `900 ${Math.round(Math.max(14, (el.fontSize || 13) * 1.35))}px Cairo, sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, 0, 0, boxW - 10);
     }
-    ctx.font = `900 ${Math.round(Math.max(14, (el.fontSize || 13) * 1.35))}px Cairo, sans-serif`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(label, 0, 0, boxW - 10);
     ctx.restore();
   }
 
-  return y - 6;
+  return maxFloatBottom;
 }

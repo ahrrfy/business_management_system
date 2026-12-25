@@ -109,4 +109,14 @@ describe("printDesignService & blind-count redaction", () => {
     expect(routerSrc).toContain("variantId: z.number().int().positive().optional()");
     expect(posSrc).toContain("eq(productVariants.id, opts.variantId)");
   });
+
+  it("loads server-approved print design inside shared Protected boundary in App.tsx (covering standalone /pos without duplication in AppLayout)", () => {
+    const root = path.resolve(import.meta.dirname, "../../..");
+    const appSrc = fs.readFileSync(path.join(root, "client/src/App.tsx"), "utf8");
+    const layoutSrc = fs.readFileSync(path.join(root, "client/src/components/AppLayout.tsx"), "utf8");
+
+    expect(appSrc).toContain("trpc.system.getPrintDesign.useQuery");
+    expect(appSrc).toContain("setActivePrintDesign(printDesignQuery.data");
+    expect(layoutSrc).not.toContain("trpc.system.getPrintDesign.useQuery");
+  });
 });

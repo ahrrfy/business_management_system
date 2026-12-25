@@ -37,7 +37,6 @@ import {
 } from "@/lib/productStudio/coldOfflinePolicy";
 import { usePrinterConnection } from "@/hooks/usePrinterConnection";
 import { setDynamicCompanyProfile } from "@/lib/printing/brand";
-import { setActivePrintDesign } from "@/lib/printing/printDesignStore";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Menu, Search, Printer, UserCircle2, ChevronLeft, LogOut, Check, PanelRightClose, PanelRightOpen, Pause, Play,
@@ -188,17 +187,6 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
       });
     }
   }, [companyProfileQuery.data]);
-
-  const printDesignQuery = trpc.system.getPrintDesign.useQuery(undefined, {
-    enabled: !coldStudio && Boolean(me.data),
-    staleTime: 5 * 60_000,
-  });
-
-  useEffect(() => {
-    if (printDesignQuery.data) {
-      setActivePrintDesign(printDesignQuery.data, { broadcast: false });
-    }
-  }, [printDesignQuery.data]);
 
   const myStocktakes = trpc.count.mine.useQuery(undefined, {
     enabled: !coldStudio && Boolean(me.data),
